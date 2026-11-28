@@ -1459,6 +1459,17 @@ class PropertyPanel(QWidget):
             self._scanline_glow_spin.setValue(
                 max(self._scanline_display_px(self._style.scanline_glow_px), 0)
             )
+            if hasattr(self, "_wipe_feather_control"):
+                feather_max = max(120, int(round(120 * scale)))
+                self._wipe_feather_control.set_slider_range(0, feather_max)
+                self._wipe_feather_control.setValue(
+                    max(
+                        self._scanline_display_px(
+                            int(getattr(self._style, "wipe_feather_px", 0) or 0)
+                        ),
+                        0,
+                    )
+                )
             if hasattr(self, "_scanline_image_offset_x_control"):
                 offset_max = max(2000, int(round(2000 * scale)))
                 for control, field in (
@@ -1622,6 +1633,15 @@ class PropertyPanel(QWidget):
             self._scanline_glow_spin.setValue(
                 max(self._scanline_display_px(self._style.scanline_glow_px), 0)
             )
+            if hasattr(self, "_wipe_feather_control"):
+                self._wipe_feather_control.setValue(
+                    max(
+                        self._scanline_display_px(
+                            int(getattr(self._style, "wipe_feather_px", 0) or 0)
+                        ),
+                        0,
+                    )
+                )
             self._scanline_brightness_spin.setValue(
                 min(max(int(self._style.scanline_brightness_pct), 0), 100)
             )
@@ -2097,6 +2117,14 @@ class PropertyPanel(QWidget):
         self._scanline_scope_pill.blockSignals(True)
         self._scanline_scope_pill.setCurrentItem(scope)
         self._scanline_scope_pill.blockSignals(False)
+        if hasattr(self, "_scanline_blend_pill"):
+            blend = str(getattr(self._style, "scanline_blend_mode", "normal") or "normal")
+            if blend not in {"normal", "screen", "add"}:
+                blend = "normal"
+            self._scanline_blend_pill.blockSignals(True)
+            self._scanline_blend_pill.setCurrentItem(blend)
+            self._scanline_blend_pill.blockSignals(False)
+            self._scanline_blend_pill.setEnabled(enabled)
         default_color = mode == "default"
         brighten = mode in {"brighten", "follow_before", "follow_after"}
         role = mode == "role"
@@ -7321,6 +7349,7 @@ class PropertyPanel(QWidget):
                 "scanline_reverse_enabled",
                 "scanline_forward_enabled",
                 "scanline_mode",
+                "scanline_blend_mode",
                 "scanline_role_name",
                 "scanline_effect",
                 "scanline_effect_size_pct",

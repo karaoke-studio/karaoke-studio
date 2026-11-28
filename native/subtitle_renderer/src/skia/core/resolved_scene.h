@@ -67,6 +67,7 @@ struct ResolvedRubyGroup {
     GlowImages glowImages{};
     std::array<ImageFill, 2> outlineImages{}, outerOutlineImages{};
     std::vector<BodyPaint> cellPaints;
+    float wipeFeather = 0.f;
 };
 enum class ParticleEntryGlow { None, Standard, SampledSymbols };
 
@@ -107,6 +108,7 @@ struct ResolvedLine {
     float rubySingingOrigin = 0;
     UtopiaTransition utopiaTransition;
     bool transformedWipe = false;
+    float wipeFeather = 0.f;
     ScanlineBand scanline;
     std::optional<ShapeSignal> shapeSignal;
     std::optional<VolumeSignal> volumeSignal;

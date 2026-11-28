@@ -1310,6 +1310,12 @@ class Style:
     """扫字线字形内柔化范围（像素，``SCANLINE_BASE_HEIGHT``=1080 基准，语义
     同 ``scanline_width_px``）；只改变带内透明度，不向字形外扩散。"""
 
+    scanline_blend_mode: str = "normal"
+    """扫字线高亮混合模式：``normal``（正常覆盖）/ ``screen``（滤色）/ ``add``（叠加发光）；仅 Skia 渲染生效。"""
+
+    wipe_feather_px: int = 0
+    """未唱→已唱走字边界的软边羽化宽度（像素，1080 基准，0 = 经典硬切；仅 Skia 渲染生效）。"""
+
     scanline_effect: ScanlineEffect = "none"
     """扫字线粒子特效：沿走字锋面发射装饰粒子（见 :data:`SCANLINE_EFFECT_KINDS`）。
 
@@ -2773,6 +2779,7 @@ def style_from_dict(payload: object, *, legacy_project: bool = False) -> Style:
             "exit_fade_ms",
             "scanline_width_px",
             "scanline_glow_px",
+            "wipe_feather_px",
             "scanline_brightness_pct",
             "scanline_effect_size_pct",
             "scanline_effect_count",
@@ -3128,6 +3135,12 @@ def style_from_dict(payload: object, *, legacy_project: bool = False) -> Style:
                     "role",
                 }
                 else defaults.scanline_mode
+            )
+        elif key == "scanline_blend_mode":
+            changes[key] = (
+                value
+                if value in {"normal", "screen", "add"}
+                else defaults.scanline_blend_mode
             )
         elif key == "scanline_effect":
             if value in {"flame", "bubble"}:
@@ -3673,7 +3686,7 @@ _TITLE_FONT_VISUAL_SIZE_FIELDS: tuple[str, ...] = (
 # 方案 / 样式预设）不含这些字段，因此不能并入 ``_FONT_VISUAL_SIZE_FIELDS``
 # ——``rescale_scheme_font_sizes`` 会按该表对 scheme 逐字段 ``getattr``，
 # 混入会导致 AttributeError。
-_SCANLINE_SIZE_FIELDS: tuple[str, ...] = ("scanline_width_px", "scanline_glow_px")
+_SCANLINE_SIZE_FIELDS: tuple[str, ...] = ("scanline_width_px", "scanline_glow_px", "wipe_feather_px")
 
 SCANLINE_BASE_HEIGHT = 1080
 """扫字线像素字段（:data:`_SCANLINE_SIZE_FIELDS`）的固定存储基准高度。"""
@@ -3711,6 +3724,7 @@ def style_with_output_scanline(style: Style, output_height: int) -> Style:
         style,
         scanline_width_px=scanline_px_for_output(style.scanline_width_px, height),
         scanline_glow_px=scanline_px_for_output(style.scanline_glow_px, height),
+        wipe_feather_px=scanline_px_for_output(style.wipe_feather_px, height),
         scanline_image_offset_x_px=scanline_px_for_output(
             style.scanline_image_offset_x_px, height
         ),

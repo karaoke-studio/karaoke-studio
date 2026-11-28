@@ -373,6 +373,43 @@ void PreparedScene::drawLine(SkCanvas& canvas, const Line& line, int tMs, bool t
             guide.draw(canvas, sung, opacity, tMs);
         }
     };
+    float featherFront = 0.f;
+    float featherHalf = 0.f;
+    std::size_t featherSegFirst = 0;
+    std::size_t featherSegLast = 0;
+    if (line.wipeFeather > 0.f && !line.noWipe && !line.cells.empty()) {
+        const float requestedHalf = line.wipeFeather * 0.5f;
+        std::optional<std::size_t> activeIdx;
+        for (std::size_t i = 0; i < line.cells.size(); ++i) {
+            if (states[i].phase == Phase::Wiping) {
+                activeIdx = i;
+                break;
+            }
+        }
+        if (activeIdx) {
+            const std::size_t w = *activeIdx;
+            const bool animFront = !line.vertical
+                && (utopia || (line.transformedWipe && states[w].transform.transformed));
+            featherFront = animFront ? transformedEdge(w) : states[w].edge;
+            featherSegFirst = w;
+            while (featherSegFirst > 0
+                   && wipeEnd(line.cells[featherSegFirst - 1]) >= wipeStart(line.cells[featherSegFirst]) - 1)
+                --featherSegFirst;
+            featherSegLast = w;
+            while (featherSegLast + 1 < line.cells.size()
+                   && wipeEnd(line.cells[featherSegLast]) >= wipeStart(line.cells[featherSegLast + 1]) - 1)
+                ++featherSegLast;
+            float segMin = low(line.cells[featherSegFirst]);
+            float segMax = high(line.cells[featherSegFirst]);
+            for (std::size_t i = featherSegFirst + 1; i <= featherSegLast; ++i) {
+                segMin = std::min(segMin, low(line.cells[i]));
+                segMax = std::max(segMax, high(line.cells[i]));
+            }
+            const float distStart = line.wipeRightToLeft ? (segMax - featherFront) : (featherFront - segMin);
+            const float distEnd = line.wipeRightToLeft ? (featherFront - segMin) : (segMax - featherFront);
+            featherHalf = std::clamp(std::min({requestedHalf, distStart, distEnd}), 0.f, requestedHalf);
+        }
+    }
     const auto drawCell = [&](std::size_t index, Layer layer, const PhaseShaders& shaders) {
         const auto& cell = line.cells[index];
         if (cell.bitmap) {
@@ -449,6 +486,37 @@ void PreparedScene::drawLine(SkCanvas& canvas, const Line& line, int tMs, bool t
             if (transform.transformed) canvas.concat(transform.matrix); // Clips stay in line space.
             canvas.drawPath(path, paint);
         };
+        if (featherHalf > 0.25f && index >= featherSegFirst && index <= featherSegLast) {
+            SkRect cellBox = posedStroke ? posedStroke->computeTightBounds()
+                : (animatedInk ? animatedInk->computeTightBounds() : path.computeTightBounds());
+            if (!cellBox.isEmpty()) {
+                const float extraPad = (drawOutline && animatedInk && !posedStroke) ? (stroke->width + 4.f) : 4.f;
+                cellBox.outset(extraPad, extraPad);
+                const float boxLo = line.vertical ? cellBox.top() : cellBox.left();
+                const float boxHi = line.vertical ? cellBox.bottom() : cellBox.right();
+                if (boxLo < featherFront + featherHalf && boxHi > featherFront - featherHalf) {
+                    SkAutoCanvasRestore outerRestore(&canvas, false);
+                    canvas.saveLayer(&cellBox, nullptr);
+                    {
+                        SkAutoCanvasRestore r0(&canvas, false);
+                        canvas.saveLayer(&cellBox, nullptr);
+                        draw(false);
+                        applyWipeFeatherMask(canvas, cellBox, featherFront, featherHalf, false,
+                                             line.vertical, line.wipeRightToLeft);
+                    }
+                    {
+                        SkPaint plusPaint;
+                        plusPaint.setBlendMode(SkBlendMode::kPlus);
+                        SkAutoCanvasRestore r1(&canvas, false);
+                        canvas.saveLayer(&cellBox, &plusPaint);
+                        draw(true);
+                        applyWipeFeatherMask(canvas, cellBox, featherFront, featherHalf, true,
+                                             line.vertical, line.wipeRightToLeft);
+                    }
+                    return;
+                }
+            }
+        }
         // Each phase owns its wipe clip, including the viewport's device bounds.
         if (!after) {
             canvas.save();
@@ -769,6 +837,7 @@ void PreparedScene::drawLine(SkCanvas& canvas, const Line& line, int tMs, bool t
                 }
                 const auto& shader = line.scanline.gradients[layer][after];
                 paint.setShader(shader);
+                paint.setBlender(scanlineBlender(line.scanline.paint.blend));
                 paint.setColor(shader ? SK_ColorWHITE
                     : layer < 2 ? line.scanline.paint.shade(stroke->before, stroke->after, after)
                                 : line.scanline.paint.shade(cell.before, cell.after, after));
@@ -777,10 +846,12 @@ void PreparedScene::drawLine(SkCanvas& canvas, const Line& line, int tMs, bool t
                 if (state.animatedInk) {
                     if (layer < 2) drawFixedOutline(canvas, *state.animatedInk, paint, stroke->width);
                     else canvas.drawPath(*state.animatedInk, paint);
+                    paint.setBlender(nullptr);
                     return;
                 }
                 if (state.transform.transformed) canvas.concat(state.transform.matrix);
                 canvas.drawPath(layer < 2 ? stroke->path : cell.path, paint);
+                paint.setBlender(nullptr);
             });
     } else line.scanline.draw(canvas, line.cells, tMs, line.inkStart, line.inkTop, [&](std::size_t index, bool sung) {
         const auto& cell = line.cells[index];

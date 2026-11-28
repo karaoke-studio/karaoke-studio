@@ -79,4 +79,76 @@ void applyScanlineFeather(SkCanvas& canvas, const SkRect& layer, float front, fl
     paint.setBlendMode(SkBlendMode::kDstIn);
     canvas.drawRect(layer, paint);
 }
+
+sk_sp<SkBlender> scanlineBlender(ScanlineBlendMode mode) {
+    if (mode == ScanlineBlendMode::Normal) return nullptr;
+    if (mode == ScanlineBlendMode::Screen) {
+        static const auto screen = [] {
+            auto result = SkRuntimeEffect::MakeForBlender(SkString(R"(
+                half4 main(half4 src, half4 dst) {
+                    if (dst.a <= 0.0 || src.a <= 0.0) return dst;
+                    half3 d = dst.rgb / dst.a;
+                    half3 s = src.rgb / src.a;
+                    half3 blended = 1.0 - (1.0 - d) * (1.0 - s);
+                    half3 outRgb = mix(d, blended, src.a) * dst.a;
+                    return half4(outRgb, dst.a);
+                }
+            )"));
+            if (!result.effect) throw std::runtime_error(result.errorText.c_str());
+            return result.effect->makeBlender(nullptr);
+        }();
+        return screen;
+    }
+    static const auto add = [] {
+        auto result = SkRuntimeEffect::MakeForBlender(SkString(R"(
+            half4 main(half4 src, half4 dst) {
+                if (dst.a <= 0.0 || src.a <= 0.0) return dst;
+                half3 d = dst.rgb / dst.a;
+                half3 s = src.rgb / src.a;
+                half3 blended = min(d + s, half3(1.0));
+                half3 outRgb = mix(d, blended, src.a) * dst.a;
+                return half4(outRgb, dst.a);
+            }
+        )"));
+        if (!result.effect) throw std::runtime_error(result.errorText.c_str());
+        return result.effect->makeBlender(nullptr);
+    }();
+    return add;
+}
+
+void applyWipeFeatherMask(SkCanvas& canvas, const SkRect& bounds, float edge, float halfFeather,
+                          bool after, bool vertical, bool rtl) {
+    if (halfFeather <= 0.f || bounds.isEmpty()) return;
+    static const auto effect = [] {
+        auto result = SkRuntimeEffect::MakeForShader(SkString(R"(
+            uniform float edge;
+            uniform float halfFeather;
+            uniform float2 axis;
+            uniform float flip;
+            uniform float keepAfter;
+
+            half4 main(float2 p) {
+                float along = dot(p, axis);
+                float signedDist = (edge - along) * flip;
+                float t = smoothstep(-halfFeather, halfFeather, signedDist);
+                float weight = keepAfter > 0.5 ? t : (1.0 - t);
+                return half4(weight);
+            }
+        )"));
+        if (!result.effect) throw std::runtime_error(result.errorText.c_str());
+        return result.effect;
+    }();
+    SkRuntimeShaderBuilder builder(effect);
+    builder.uniform("edge") = edge;
+    builder.uniform("halfFeather") = halfFeather;
+    builder.uniform("axis") = vertical ? SkV2{0.f, 1.f} : SkV2{1.f, 0.f};
+    builder.uniform("flip") = rtl ? -1.f : 1.f;
+    builder.uniform("keepAfter") = after ? 1.f : 0.f;
+    auto shader = builder.makeShader();
+    if (!shader) throw std::runtime_error("Skia wipe feather shader unavailable");
+    SkPaint paint;
+    paint.setShader(std::move(shader));
+    paint.setBlendMode(SkBlendMode::kDstIn);
+    canvas.drawRect(bounds, paint);
+}
 }

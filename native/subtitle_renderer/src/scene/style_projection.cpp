@@ -135,6 +135,15 @@ void applyResolvedStyle(
     target.scanlineGlowRadius = static_cast<float>(
         std::max(source.scanlineGlowPx, 0) * scale
     );
+    target.scanlineBlendMode = (
+        source.scanlineBlendMode == QStringLiteral("screen")
+        || source.scanlineBlendMode == QStringLiteral("add")
+    )
+        ? source.scanlineBlendMode.toStdString()
+        : "normal";
+    target.wipeFeather = static_cast<float>(
+        std::max(source.wipeFeatherPx, 0) * scale
+    );
     target.scanlineShape = (
         source.scanlineShape == QStringLiteral("flame")
         || source.scanlineShape == QStringLiteral("bubble")

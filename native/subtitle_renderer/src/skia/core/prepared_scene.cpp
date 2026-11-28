@@ -98,6 +98,7 @@ PreparedScene::PreparedScene(const ResolvedSubtitleInput& input)
                                    : line.singingScale.peakMatrix(pivot);
         };
         line.transformedWipe = source.transformedWipe;
+        line.wipeFeather = std::isfinite(source.wipeFeather) ? std::max(source.wipeFeather, 0.f) : 0.f;
         line.scanline = source.scanline;
         const auto& band = source.scanline;
         if (band.enabled && (!std::isfinite(band.halfWidth) || band.halfWidth < .5f || band.halfWidth > 8192

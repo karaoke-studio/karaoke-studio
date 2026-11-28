@@ -8,6 +8,7 @@
 
 namespace subtitle::skia {
 enum class ScanlineColorMode { Color, FollowBefore, FollowAfter, Brighten };
+enum class ScanlineBlendMode { Normal, Screen, Add };
 
 // Outer outline, primary outline, and body, each indexed by wipe phase.
 using ScanlineGradients = std::array<std::array<sk_sp<SkShader>, 2>, 3>;
@@ -16,6 +17,7 @@ struct ScanlinePaint {
     ScanlineColorMode mode = ScanlineColorMode::Color;
     std::uint32_t argb = 0xffffffff;
     float brightness = 0;
+    ScanlineBlendMode blend = ScanlineBlendMode::Normal;
 
     bool splitAtFront() const { return mode == ScanlineColorMode::Brighten; }
     bool visible() const { return !splitAtFront() || brightness > 0; }

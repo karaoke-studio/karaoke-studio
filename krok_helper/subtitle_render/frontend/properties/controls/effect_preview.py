@@ -21,9 +21,11 @@ from dataclasses import replace
 import math
 from typing import Any, Callable, Optional
 
-from PyQt6.QtCore import QPointF, QRectF, Qt, QTimer
+from PyQt6 import sip
+from PyQt6.QtCore import QEvent, QObject, QPointF, QRectF, Qt, QTimer
 from PyQt6.QtGui import (
     QColor,
+    QCursor,
     QFont,
     QFontMetricsF,
     QImage,
@@ -37,6 +39,11 @@ from PyQt6.QtGui import (
 from PyQt6.QtWidgets import QWidget
 
 from krok_helper.subtitle_render.domain.models import Style
+from krok_helper.subtitle_render.domain.paint import (
+    KaraokeColors,
+    KaraokeColorState,
+    PaintFill,
+)
 from krok_helper.subtitle_render.engine.render.effects.particles import (
     FALL_CHAR_SEED_SALT,
     SCANLINE_FX_DEFAULT_PALETTES,
@@ -74,6 +81,9 @@ from krok_helper.subtitle_render.frontend.properties.controls.animation_preview 
     HoverPreviewComboBox,
     PreviewPopoverFrame,
     WidgetPreviewHoverFilter,
+    _FLUENT_TOOLTIP_FILTER_ATTR,
+    _PreviewTextAppearance,
+    _WIDGET_PREVIEW_HOVER_ATTR,
     _clamp01,
     _resolve_preview_text_appearance,
     _smoothstep,
@@ -139,6 +149,21 @@ STROKE_FLASH_META = AnimationPreviewMeta(
     "唱字闪光",
     "每个字唱到的瞬间，描边沿字形轮廓闪白脉冲约 240ms 后回落；可与任意唱字特效叠加。",
 )
+
+SCANLINE_BLEND_MODE_META: dict[str, AnimationPreviewMeta] = {
+    "normal": AnimationPreviewMeta(
+        "正常",
+        "普通覆盖：光带按设定色直接盖住底层文字，会遮挡原有渐变或纹理。",
+    ),
+    "screen": AnimationPreviewMeta(
+        "滤色",
+        "柔和提亮：保留底层渐变与纹理并自然提亮，柔和通透不易过曝。",
+    ),
+    "add": AnimationPreviewMeta(
+        "叠加",
+        "线性相加：将光带亮度直接叠加到底色上，呈现更强烈的高光发光质感。",
+    ),
+}
 
 SCANLINE_SHAPE_META: dict[str, AnimationPreviewMeta] = {
     "band": AnimationPreviewMeta(
@@ -296,6 +321,7 @@ _CATEGORY_PREFIX: dict[str, str] = {
     "karaoke_anim": "唱字特效 · ",
     "reverse_karaoke_anim": "反向唱字 · ",
     "stroke_flash": "",
+    "scanline_blend_mode": "混合模式 · ",
     "scanline_shape": "扫字线形态 · ",
     "scanline_effect": "扫字线特效 · ",
     "sing_fx": "唱字粒子 · ",
@@ -306,6 +332,7 @@ _CATEGORY_PREFIX: dict[str, str] = {
 _CATEGORY_META_MAP: dict[str, dict[str, AnimationPreviewMeta]] = {
     "karaoke_anim": KARAOKE_ANIM_META,
     "reverse_karaoke_anim": REVERSE_KARAOKE_ANIM_META,
+    "scanline_blend_mode": SCANLINE_BLEND_MODE_META,
     "scanline_shape": SCANLINE_SHAPE_META,
     "scanline_effect": SCANLINE_EFFECT_META,
     "sing_fx": SING_FX_META,
@@ -621,125 +648,139 @@ class SingingEffectPreviewCanvas(QWidget):
             )
 
         # Paint lyric characters (draw larger scaled chars on top so they never clip behind neighbors).
-        colors = self._appearance.colors
-        draw_order = sorted(entries, key=lambda item: (item[3], item[5]))
-        for idx, cx_left, w, scale, wipe, flash, _interval in draw_order:
-            path = self._glyph_paths[idx]
-            char_cx = cx_left + w * 0.5
-            char_rect = QRectF(0.0, -self._ascent, w, self._ascent + self._descent)
-            line_rect = QRectF(
-                start_x - cx_left,
-                -self._ascent,
-                self._line_width,
-                self._ascent + self._descent,
+        if self._category == "scanline_blend_mode":
+            self._paint_scanline_blend_demo(
+                painter,
+                entries,
+                char_xs,
+                start_x,
+                baseline_y,
+                center_y,
+                active_front_x,
+                t_ms,
+                reverse=reverse,
+                karaoke_mode=karaoke_mode,
             )
-            painter.save()
-            tr = QTransform()
-            tr.translate(char_cx, center_y)
-            if scale != 1.0:
-                tr.scale(scale, scale)
-            tr.translate(-w * 0.5, baseline_y - center_y)
-            painter.setTransform(tr, combine=True)
+        else:
+            colors = self._appearance.colors
+            draw_order = sorted(entries, key=lambda item: (item[3], item[5]))
+            for idx, cx_left, w, scale, wipe, flash, _interval in draw_order:
+                path = self._glyph_paths[idx]
+                char_cx = cx_left + w * 0.5
+                char_rect = QRectF(0.0, -self._ascent, w, self._ascent + self._descent)
+                line_rect = QRectF(
+                    start_x - cx_left,
+                    -self._ascent,
+                    self._line_width,
+                    self._ascent + self._descent,
+                )
+                painter.save()
+                tr = QTransform()
+                tr.translate(char_cx, center_y)
+                if scale != 1.0:
+                    tr.scale(scale, scale)
+                tr.translate(-w * 0.5, baseline_y - center_y)
+                painter.setTransform(tr, combine=True)
 
-            if wipe <= 0.0:
-                paint_styled_karaoke_glyph(
-                    painter, path, char_rect, line_rect, colors.before, self._appearance,
-                    after=False, flash_strength=flash,
-                )
-            elif wipe >= 1.0:
-                paint_styled_karaoke_glyph(
-                    painter, path, char_rect, line_rect, colors.after, self._appearance,
-                    after=True, flash_strength=flash,
-                )
-            else:
-                clip_pad = 14.0
-                clip_top = -self._ascent - clip_pad
-                clip_h = self._ascent + self._descent + clip_pad * 2.0
-                if not reverse:
-                    split_x = w * wipe
-                    painter.save()
-                    painter.setClipRect(QRectF(-clip_pad, clip_top, split_x + clip_pad, clip_h))
-                    paint_styled_karaoke_glyph(
-                        painter, path, char_rect, line_rect, colors.after, self._appearance,
-                        after=True, flash_strength=flash,
-                    )
-                    painter.restore()
-                    painter.save()
-                    painter.setClipRect(QRectF(split_x, clip_top, w - split_x + clip_pad, clip_h))
+                if wipe <= 0.0:
                     paint_styled_karaoke_glyph(
                         painter, path, char_rect, line_rect, colors.before, self._appearance,
                         after=False, flash_strength=flash,
                     )
-                    painter.restore()
+                elif wipe >= 1.0:
+                    paint_styled_karaoke_glyph(
+                        painter, path, char_rect, line_rect, colors.after, self._appearance,
+                        after=True, flash_strength=flash,
+                    )
                 else:
-                    split_x = w * (1.0 - wipe)
-                    painter.save()
-                    painter.setClipRect(QRectF(-clip_pad, clip_top, split_x + clip_pad, clip_h))
-                    paint_styled_karaoke_glyph(
-                        painter, path, char_rect, line_rect, colors.before, self._appearance,
-                        after=False, flash_strength=flash,
-                    )
-                    painter.restore()
-                    painter.save()
-                    painter.setClipRect(QRectF(split_x, clip_top, w - split_x + clip_pad, clip_h))
-                    paint_styled_karaoke_glyph(
-                        painter, path, char_rect, line_rect, colors.after, self._appearance,
-                        after=True, flash_strength=flash,
-                    )
-                    painter.restore()
-            ruby_layout = self._ruby_layouts[idx] if idx < len(self._ruby_layouts) else None
-            if ruby_layout is not None:
-                ruby_spec = self._spec_for_visual_index(idx, reverse=reverse)
-                k_count = len(ruby_layout.kana_paths)
-                if ruby_spec is not None:
-                    kana_wipes = tuple(
-                        sample_ruby_kana_progress(
-                            t_ms,
-                            ruby_spec,
-                            k_i,
-                            k_count,
-                            lead_ms=self._LEAD_MS,
-                            reverse=reverse,
-                            no_wipe=(karaoke_mode == "no_wipe"),
+                    clip_pad = 14.0
+                    clip_top = -self._ascent - clip_pad
+                    clip_h = self._ascent + self._descent + clip_pad * 2.0
+                    if not reverse:
+                        split_x = w * wipe
+                        painter.save()
+                        painter.setClipRect(QRectF(-clip_pad, clip_top, split_x + clip_pad, clip_h))
+                        paint_styled_karaoke_glyph(
+                            painter, path, char_rect, line_rect, colors.after, self._appearance,
+                            after=True, flash_strength=flash,
                         )
-                        for k_i in range(k_count)
+                        painter.restore()
+                        painter.save()
+                        painter.setClipRect(QRectF(split_x, clip_top, w - split_x + clip_pad, clip_h))
+                        paint_styled_karaoke_glyph(
+                            painter, path, char_rect, line_rect, colors.before, self._appearance,
+                            after=False, flash_strength=flash,
+                        )
+                        painter.restore()
+                    else:
+                        split_x = w * (1.0 - wipe)
+                        painter.save()
+                        painter.setClipRect(QRectF(-clip_pad, clip_top, split_x + clip_pad, clip_h))
+                        paint_styled_karaoke_glyph(
+                            painter, path, char_rect, line_rect, colors.before, self._appearance,
+                            after=False, flash_strength=flash,
+                        )
+                        painter.restore()
+                        painter.save()
+                        painter.setClipRect(QRectF(split_x, clip_top, w - split_x + clip_pad, clip_h))
+                        paint_styled_karaoke_glyph(
+                            painter, path, char_rect, line_rect, colors.after, self._appearance,
+                            after=True, flash_strength=flash,
+                        )
+                        painter.restore()
+                ruby_layout = self._ruby_layouts[idx] if idx < len(self._ruby_layouts) else None
+                if ruby_layout is not None:
+                    ruby_spec = self._spec_for_visual_index(idx, reverse=reverse)
+                    k_count = len(ruby_layout.kana_paths)
+                    if ruby_spec is not None:
+                        kana_wipes = tuple(
+                            sample_ruby_kana_progress(
+                                t_ms,
+                                ruby_spec,
+                                k_i,
+                                k_count,
+                                lead_ms=self._LEAD_MS,
+                                reverse=reverse,
+                                no_wipe=(karaoke_mode == "no_wipe"),
+                            )
+                            for k_i in range(k_count)
+                        )
+                    else:
+                        kana_wipes = (0.0,) * k_count
+                    paint_styled_ruby_for_char(
+                        painter,
+                        ruby_layout,
+                        ruby_appearance=self._ruby_appearance,
+                        line_start_rel_x=start_x - cx_left,
+                        line_width=self._line_width,
+                        kana_wipes=kana_wipes,
+                        reverse=reverse,
                     )
-                else:
-                    kana_wipes = (0.0,) * k_count
-                paint_styled_ruby_for_char(
-                    painter,
-                    ruby_layout,
-                    ruby_appearance=self._ruby_appearance,
-                    line_start_rel_x=start_x - cx_left,
-                    line_width=self._line_width,
-                    kana_wipes=kana_wipes,
-                    reverse=reverse,
-                )
-            painter.restore()
+                painter.restore()
 
-        # Scanline highlight band / column shape / trailing particles.
-        if self._category == "scanline_shape" and active_front_x is not None:
-            self._paint_scanline_shape(
-                painter, char_xs, start_x, baseline_y, center_y, active_front_x, t_ms, accent
-            )
-        elif self._category == "scanline_effect":
-            if active_front_x is not None:
-                self._paint_scanline_band(
-                    painter,
-                    char_xs,
-                    start_x,
-                    baseline_y,
-                    active_front_x,
-                    self._scaled_scanline_params("band", t_ms),
+            # Scanline highlight band / column shape / trailing particles.
+            if self._category == "scanline_shape" and active_front_x is not None:
+                self._paint_scanline_shape(
+                    painter, char_xs, start_x, baseline_y, center_y, active_front_x, t_ms, accent
                 )
-            if self._effect_key != "none":
-                self._paint_scanline_effect_particles(
-                    painter, char_xs, center_y, t_ms
+            elif self._category == "scanline_effect":
+                if active_front_x is not None:
+                    self._paint_scanline_band(
+                        painter,
+                        char_xs,
+                        start_x,
+                        baseline_y,
+                        active_front_x,
+                        self._scaled_scanline_params("band", t_ms),
+                    )
+                if self._effect_key != "none":
+                    self._paint_scanline_effect_particles(
+                        painter, char_xs, center_y, t_ms
+                    )
+            elif self._category == "sing_fx" and self._effect_key != "none":
+                self._paint_sing_particles(
+                    painter, char_xs, center_y, baseline_y, t_ms, layer="front", accent=accent
                 )
-        elif self._category == "sing_fx" and self._effect_key != "none":
-            self._paint_sing_particles(
-                painter, char_xs, center_y, baseline_y, t_ms, layer="front", accent=accent
-            )
 
         # Bottom timeline progress rail.
         bar_x = 12.0
@@ -801,6 +842,16 @@ class SingingEffectPreviewCanvas(QWidget):
             if karaoke_mode in {"utopia", "zoom_pulse"} and max_scale > 1.02:
                 return (f"反向 {max_scale:.2f}×", True)
             return ("反向走字中" if any_singing else "准备唱字", any_singing)
+        if self._category == "scanline_blend_mode":
+            labels = {
+                "normal": "直接覆盖",
+                "screen": "滤色提亮",
+                "add": "高光叠加",
+            }
+            return (
+                labels.get(self._effect_key, "混合演示") if any_singing else "准备唱字",
+                any_singing,
+            )
         if self._category == "scanline_shape":
             labels = {
                 "band": "锋面高亮扫过",
@@ -854,6 +905,360 @@ class SingingEffectPreviewCanvas(QWidget):
         if tops:
             return min(tops) - 3.5
         return baseline_y - self._ascent - 4.0
+
+    def _blend_demo_palette(self) -> tuple[_PreviewTextAppearance, _PreviewTextAppearance, QColor]:
+        """High-contrast gradient lyric + chromatic band so Normal / Screen / Add read unmistakably."""
+        demo_colors = KaraokeColors(
+            before=KaraokeColorState(
+                text=PaintFill(
+                    mode="gradient_vertical",
+                    start_color="#2563EB",
+                    end_color="#06B6D4",
+                ),
+                stroke=PaintFill(color="#0B1020"),
+            ),
+            after=KaraokeColorState(
+                text=PaintFill(
+                    mode="gradient_vertical",
+                    start_color="#7C3AED",
+                    end_color="#E11D48",
+                ),
+                stroke=PaintFill(color="#0B1020"),
+            ),
+        )
+        main_app = _PreviewTextAppearance(
+            colors=demo_colors,
+            stroke1_px=2.2,
+            stroke2_px=0.0,
+            before_decor="none",
+            after_decor="none",
+            before_glow_px=0.0,
+            after_glow_px=0.0,
+            before_shadow=(0.0, 0.0),
+            after_shadow=(0.0, 0.0),
+        )
+        ruby_app = _PreviewTextAppearance(
+            colors=demo_colors,
+            stroke1_px=1.1,
+            stroke2_px=0.0,
+            before_decor="none",
+            after_decor="none",
+            before_glow_px=0.0,
+            after_glow_px=0.0,
+            before_shadow=(0.0, 0.0),
+            after_shadow=(0.0, 0.0),
+        )
+        # Honor the user's custom scanline color when it is chromatic (so Normal vs Screen vs Add
+        # visibly diverge); fall back to a luminous warm amber-gold when white/near-white.
+        band_color = QColor("#EE8833")
+        if isinstance(self._style, Style):
+            mode = str(getattr(self._style, "scanline_mode", "default") or "default")
+            if mode == "color":
+                raw = QColor(str(getattr(self._style, "scanline_color", "#FFFFFF") or "#FFFFFF"))
+                if raw.isValid():
+                    channels = (raw.red(), raw.green(), raw.blue())
+                    if min(channels) < 220 and max(channels) > 55:
+                        band_color = raw
+        return main_app, ruby_app, band_color
+
+    @staticmethod
+    def _qt_blend_mode(blend_mode: str) -> QPainter.CompositionMode:
+        if blend_mode == "screen":
+            return QPainter.CompositionMode.CompositionMode_Screen
+        if blend_mode == "add":
+            return QPainter.CompositionMode.CompositionMode_Plus
+        return QPainter.CompositionMode.CompositionMode_SourceOver
+
+    def _paint_blend_legend_bar(
+        self,
+        painter: QPainter,
+        blend_mode: str,
+        band_color: QColor,
+    ) -> None:
+        """Draw a compact top visual legend: [底色] + [光带] = [混合结果]."""
+        dpr = max(1.0, float(self.devicePixelRatioF()))
+        bar_y = 10.0
+        pill_h = 12.0
+        font = _ui_font(7.0, bold=False)
+        fm = QFontMetricsF(font)
+        label_color = QColor(255, 255, 255, 165)
+        op_color = QColor(255, 255, 255, 130)
+
+        w_base_lbl = fm.horizontalAdvance("底色")
+        w_band_lbl = fm.horizontalAdvance("光带")
+        w_plus = fm.horizontalAdvance("+")
+        w_eq = fm.horizontalAdvance("=")
+        w_base_pill = 50.0
+        w_band_pill = 24.0
+        w_out_pill = 82.0
+        gap = 5.0
+        total_w = (
+            w_base_lbl + gap + w_base_pill
+            + gap + w_plus + gap
+            + w_band_lbl + gap + w_band_pill
+            + gap + w_eq + gap + w_out_pill
+        )
+        x = (self.width() - total_w) * 0.5
+
+        def _base_grad(rect: QRectF) -> QLinearGradient:
+            grad = QLinearGradient(rect.left(), rect.top(), rect.right(), rect.top())
+            grad.setColorAt(0.0, QColor("#2563EB"))
+            grad.setColorAt(0.35, QColor("#06B6D4"))
+            grad.setColorAt(0.68, QColor("#7C3AED"))
+            grad.setColorAt(1.0, QColor("#E11D48"))
+            return grad
+
+        painter.save()
+        painter.setFont(font)
+        painter.setPen(label_color)
+        painter.drawText(
+            QRectF(x, bar_y, w_base_lbl, pill_h),
+            Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
+            "底色",
+        )
+        x += w_base_lbl + gap
+
+        base_rect = QRectF(x, bar_y, w_base_pill, pill_h)
+        painter.setPen(QPen(QColor(255, 255, 255, 45), 0.8))
+        painter.setBrush(_base_grad(base_rect))
+        painter.drawRoundedRect(base_rect, 3.5, 3.5)
+        x += w_base_pill + gap
+
+        painter.setPen(op_color)
+        painter.drawText(
+            QRectF(x, bar_y, w_plus, pill_h),
+            Qt.AlignmentFlag.AlignCenter,
+            "+",
+        )
+        x += w_plus + gap
+
+        painter.setPen(label_color)
+        painter.drawText(
+            QRectF(x, bar_y, w_band_lbl, pill_h),
+            Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
+            "光带",
+        )
+        x += w_band_lbl + gap
+
+        band_rect = QRectF(x, bar_y, w_band_pill, pill_h)
+        painter.setPen(QPen(QColor(255, 255, 255, 45), 0.8))
+        painter.setBrush(band_color)
+        painter.drawRoundedRect(band_rect, 3.5, 3.5)
+        x += w_band_pill + gap
+
+        painter.setPen(op_color)
+        painter.drawText(
+            QRectF(x, bar_y, w_eq, pill_h),
+            Qt.AlignmentFlag.AlignCenter,
+            "=",
+        )
+        x += w_eq + gap
+
+        out_rect = QRectF(x, bar_y, w_out_pill, pill_h)
+        img_w = max(1, int(math.ceil(w_out_pill * dpr)))
+        img_h = max(1, int(math.ceil(pill_h * dpr)))
+        swatch = QImage(img_w, img_h, QImage.Format.Format_ARGB32_Premultiplied)
+        swatch.setDevicePixelRatio(dpr)
+        swatch.fill(Qt.GlobalColor.transparent)
+        sp = QPainter(swatch)
+        sp.setRenderHint(QPainter.RenderHint.Antialiasing)
+        local_rect = QRectF(0.0, 0.0, w_out_pill, pill_h)
+        clip = QPainterPath()
+        clip.addRoundedRect(local_rect, 3.5, 3.5)
+        sp.setClipPath(clip)
+        sp.fillRect(local_rect, _base_grad(local_rect))
+
+        # Soft-edged vertical light band sweeping across the middle 64% of the result pill.
+        band_grad = QLinearGradient(local_rect.left(), 0.0, local_rect.right(), 0.0)
+        c0 = QColor(band_color.red(), band_color.green(), band_color.blue(), 0)
+        c1 = QColor(band_color.red(), band_color.green(), band_color.blue(), 245)
+        band_grad.setColorAt(0.0, c0)
+        band_grad.setColorAt(0.18, c0)
+        band_grad.setColorAt(0.32, c1)
+        band_grad.setColorAt(0.68, c1)
+        band_grad.setColorAt(0.82, c0)
+        band_grad.setColorAt(1.0, c0)
+        sp.setCompositionMode(self._qt_blend_mode(blend_mode))
+        sp.fillRect(local_rect, band_grad)
+        sp.end()
+
+        painter.drawImage(out_rect.topLeft(), swatch)
+        painter.setPen(QPen(QColor(255, 255, 255, 55), 0.8))
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        painter.drawRoundedRect(out_rect, 3.5, 3.5)
+        painter.restore()
+
+    def _paint_scanline_blend_demo(
+        self,
+        painter: QPainter,
+        entries: list[tuple[int, float, float, float, float, float, Optional[tuple[int, int]]]],
+        char_xs: list[float],
+        start_x: float,
+        baseline_y: float,
+        center_y: float,
+        active_front_x: Optional[float],
+        t_ms: float,
+        *,
+        reverse: bool,
+        karaoke_mode: str,
+    ) -> None:
+        """Render the live blend-mode demo with exact alpha-locked Normal / Screen / Add."""
+        main_app, ruby_app, band_color = self._blend_demo_palette()
+        blend_mode = self._effect_key if self._effect_key in {"normal", "screen", "add"} else "normal"
+        self._paint_blend_legend_bar(painter, blend_mode, band_color)
+
+        dpr = max(1.0, float(self.devicePixelRatioF()))
+        img_w = max(1, int(math.ceil(self.width() * dpr)))
+        img_h = max(1, int(math.ceil(self.height() * dpr)))
+
+        lyric_img = QImage(img_w, img_h, QImage.Format.Format_ARGB32_Premultiplied)
+        lyric_img.setDevicePixelRatio(dpr)
+        lyric_img.fill(Qt.GlobalColor.transparent)
+
+        lp = QPainter(lyric_img)
+        lp.setRenderHint(QPainter.RenderHint.Antialiasing)
+        lp.setRenderHint(QPainter.RenderHint.TextAntialiasing)
+        colors = main_app.colors
+        for idx, cx_left, w, scale, wipe, _flash, _interval in entries:
+            path = self._glyph_paths[idx]
+            char_cx = cx_left + w * 0.5
+            char_rect = QRectF(0.0, -self._ascent, w, self._ascent + self._descent)
+            line_rect = QRectF(
+                start_x - cx_left,
+                -self._ascent,
+                self._line_width,
+                self._ascent + self._descent,
+            )
+            lp.save()
+            tr = QTransform()
+            tr.translate(char_cx, center_y)
+            if scale != 1.0:
+                tr.scale(scale, scale)
+            tr.translate(-w * 0.5, baseline_y - center_y)
+            lp.setTransform(tr, combine=True)
+
+            if wipe <= 0.0:
+                paint_styled_karaoke_glyph(
+                    lp, path, char_rect, line_rect, colors.before, main_app, after=False,
+                )
+            elif wipe >= 1.0:
+                paint_styled_karaoke_glyph(
+                    lp, path, char_rect, line_rect, colors.after, main_app, after=True,
+                )
+            else:
+                clip_pad = 14.0
+                clip_top = -self._ascent - clip_pad
+                clip_h = self._ascent + self._descent + clip_pad * 2.0
+                split_x = w * wipe
+                lp.save()
+                lp.setClipRect(QRectF(-clip_pad, clip_top, split_x + clip_pad, clip_h))
+                paint_styled_karaoke_glyph(
+                    lp, path, char_rect, line_rect, colors.after, main_app, after=True,
+                )
+                lp.restore()
+                lp.save()
+                lp.setClipRect(QRectF(split_x, clip_top, w - split_x + clip_pad, clip_h))
+                paint_styled_karaoke_glyph(
+                    lp, path, char_rect, line_rect, colors.before, main_app, after=False,
+                )
+                lp.restore()
+
+            ruby_layout = self._ruby_layouts[idx] if idx < len(self._ruby_layouts) else None
+            if ruby_layout is not None:
+                ruby_spec = self._spec_for_visual_index(idx, reverse=reverse)
+                k_count = len(ruby_layout.kana_paths)
+                if ruby_spec is not None:
+                    kana_wipes = tuple(
+                        sample_ruby_kana_progress(
+                            t_ms,
+                            ruby_spec,
+                            k_i,
+                            k_count,
+                            lead_ms=self._LEAD_MS,
+                            reverse=reverse,
+                            no_wipe=(karaoke_mode == "no_wipe"),
+                        )
+                        for k_i in range(k_count)
+                    )
+                else:
+                    kana_wipes = (0.0,) * k_count
+                paint_styled_ruby_for_char(
+                    lp,
+                    ruby_layout,
+                    ruby_appearance=ruby_app,
+                    line_start_rel_x=start_x - cx_left,
+                    line_width=self._line_width,
+                    kana_wipes=kana_wipes,
+                    reverse=reverse,
+                )
+            lp.restore()
+        lp.end()
+
+        if active_front_x is not None:
+            band_img = QImage(img_w, img_h, QImage.Format.Format_ARGB32_Premultiplied)
+            band_img.setDevicePixelRatio(dpr)
+            band_img.fill(Qt.GlobalColor.transparent)
+
+            demo_params = ScanlineParams(
+                width_px=18.0,
+                color=band_color.name(),
+                glow_px=5,
+                mode="color",
+                shape="band",
+                time_ms=int(round(t_ms)),
+            )
+            band_top = self._ruby_top_for_line(baseline_y) - 4.0
+            band_bottom = baseline_y + self._descent + 4.0
+            band_rect = QRectF(
+                start_x - 8.0,
+                band_top,
+                self._line_width + 16.0,
+                band_bottom - band_top,
+            )
+            slices = scanline_feather_slices(band_rect, active_front_x, demo_params, vertical=False)
+
+            bp = QPainter(band_img)
+            bp.setRenderHint(QPainter.RenderHint.Antialiasing)
+            bp.setRenderHint(QPainter.RenderHint.TextAntialiasing)
+            for slice_rect, alpha in slices:
+                if alpha <= 0.01:
+                    continue
+                bp.save()
+                bp.setClipRect(slice_rect)
+                bp.setOpacity(alpha)
+                for idx, path in enumerate(self._glyph_paths):
+                    if path.isEmpty():
+                        continue
+                    cx_left = char_xs[idx]
+                    w = self._char_widths[idx]
+                    if cx_left + w + 6.0 < slice_rect.left() or cx_left - 6.0 > slice_rect.right():
+                        continue
+                    bp.save()
+                    bp.translate(cx_left, baseline_y)
+                    bp.fillPath(path, band_color)
+                    ruby_layout = self._ruby_layouts[idx] if idx < len(self._ruby_layouts) else None
+                    if ruby_layout is not None:
+                        for kx, kpath in zip(ruby_layout.kana_xs, ruby_layout.kana_paths):
+                            if kpath.isEmpty():
+                                continue
+                            bp.save()
+                            bp.translate(kx, ruby_layout.baseline_y)
+                            bp.fillPath(kpath, band_color)
+                            bp.restore()
+                    bp.restore()
+                bp.restore()
+            bp.end()
+
+            # Preserve destination alpha strictly (matching Skia's transparent-export-safe SkSL blender).
+            alpha_mask = lyric_img.copy()
+            cp = QPainter(lyric_img)
+            cp.setCompositionMode(self._qt_blend_mode(blend_mode))
+            cp.drawImage(0, 0, band_img)
+            cp.setCompositionMode(QPainter.CompositionMode.CompositionMode_DestinationIn)
+            cp.drawImage(0, 0, alpha_mask)
+            cp.end()
+
+        painter.drawImage(0, 0, lyric_img)
 
     def _paint_scanline_band(
         self,
@@ -1920,18 +2325,207 @@ def install_stroke_flash_hover(
     )
 
 
+class SegmentedPreviewHoverFilter(QObject):
+    """Shared animated hover popover for multi-option segmented pills (e.g. blend modes)."""
+
+    _DEFAULT_SHOW_DELAY_MS = 200
+    _HIDE_DELAY_MS = 120
+
+    def __init__(
+        self,
+        pill: QWidget,
+        popover_factory: Callable[[], PreviewPopoverFrame],
+        configure_popover: Callable[[PreviewPopoverFrame, str], None],
+        *,
+        show_delay_ms: int = _DEFAULT_SHOW_DELAY_MS,
+    ) -> None:
+        super().__init__(pill)
+        self._pill = pill
+        self._popover_factory = popover_factory
+        self._configure_popover = configure_popover
+        self._popover: Optional[PreviewPopoverFrame] = None
+        self._pending_key: Optional[str] = None
+        self._active_key: Optional[str] = None
+        self._widget_to_key: dict[QWidget, str] = {}
+
+        self._show_timer = QTimer(self)
+        self._show_timer.setSingleShot(True)
+        self._show_timer.setInterval(max(0, int(show_delay_ms)))
+        self._show_timer.timeout.connect(self._show_pending)
+
+        self._hide_timer = QTimer(self)
+        self._hide_timer.setSingleShot(True)
+        self._hide_timer.setInterval(self._HIDE_DELAY_MS)
+        self._hide_timer.timeout.connect(self._hide_if_unhovered)
+
+        self._attach_widget(pill)
+        items = getattr(pill, "items", None)
+        if isinstance(items, dict):
+            for key, item_widget in items.items():
+                if isinstance(item_widget, QWidget):
+                    self._widget_to_key[item_widget] = str(key)
+                    self._attach_widget(item_widget)
+
+    def _attach_widget(self, widget: QWidget) -> None:
+        existing_fluent = getattr(widget, _FLUENT_TOOLTIP_FILTER_ATTR, None)
+        if existing_fluent is not None:
+            widget.removeEventFilter(existing_fluent)
+        widget.setMouseTracking(True)
+        widget.installEventFilter(self)
+
+    def popover(self) -> Optional[PreviewPopoverFrame]:
+        if self._popover is not None and sip.isdeleted(self._popover):
+            self._popover = None
+        return self._popover
+
+    def _is_cursor_inside_pill(self) -> bool:
+        if sip.isdeleted(self._pill) or not self._pill.isVisible():
+            return False
+        local_pos = self._pill.mapFromGlobal(QCursor.pos())
+        return self._pill.rect().contains(local_pos)
+
+    def _ensure_popover(self) -> PreviewPopoverFrame:
+        pop = self.popover()
+        if pop is None:
+            pop = self._popover_factory()
+            self._popover = pop
+
+            def _cleanup(_obj: Any = None, target: PreviewPopoverFrame = pop) -> None:
+                if not sip.isdeleted(target):
+                    target.hide()
+                    target.close()
+                    target.deleteLater()
+
+            self._pill.destroyed.connect(_cleanup)
+        return pop
+
+    def show_popover(self, key: str) -> None:
+        self._show_timer.stop()
+        self._hide_timer.stop()
+        if sip.isdeleted(self._pill) or not self._pill.isVisible():
+            return
+        self._pending_key = key
+        self._active_key = key
+        pop = self._ensure_popover()
+        was_visible = pop.isVisible()
+        prev_phase = (
+            pop.canvas.phase
+            if was_visible and hasattr(pop.canvas, "phase")
+            else None
+        )
+        self._configure_popover(pop, key)
+        pop.show_for_anchor(self._pill)
+        if prev_phase is not None and hasattr(pop.canvas, "set_phase"):
+            pop.canvas.set_phase(prev_phase)
+
+    def _show_pending(self) -> None:
+        if self._pending_key is not None:
+            self.show_popover(self._pending_key)
+
+    def hide_popover(self) -> None:
+        self._show_timer.stop()
+        self._hide_timer.stop()
+        self._pending_key = None
+        self._active_key = None
+        pop = self.popover()
+        if pop is not None and pop.isVisible():
+            pop.hide()
+
+    def _hide_if_unhovered(self) -> None:
+        if self._is_cursor_inside_pill():
+            return
+        self.hide_popover()
+
+    def eventFilter(self, watched: QObject, event: QEvent) -> bool:  # noqa: N802
+        etype = event.type()
+        if etype == QEvent.Type.ToolTip:
+            event.accept()
+            return True
+        if watched in self._widget_to_key:
+            key = self._widget_to_key[watched]
+            if etype in (QEvent.Type.Enter, QEvent.Type.HoverEnter):
+                fluent_filter = getattr(watched, _FLUENT_TOOLTIP_FILTER_ATTR, None)
+                if fluent_filter is not None:
+                    watched.removeEventFilter(fluent_filter)
+                self._hide_timer.stop()
+                self._pending_key = key
+                pop = self.popover()
+                if pop is not None and pop.isVisible():
+                    if self._active_key != key:
+                        self.show_popover(key)
+                else:
+                    self._show_timer.start()
+            elif etype in (QEvent.Type.Leave, QEvent.Type.HoverLeave):
+                self._show_timer.stop()
+                self._hide_timer.start()
+            elif etype in (QEvent.Type.MouseButtonPress, QEvent.Type.Hide, QEvent.Type.Wheel):
+                self.hide_popover()
+        elif watched is self._pill:
+            if etype in (QEvent.Type.Leave, QEvent.Type.HoverLeave):
+                self._show_timer.stop()
+                self._hide_timer.start()
+            elif etype in (QEvent.Type.Hide, QEvent.Type.Wheel):
+                self.hide_popover()
+        return super().eventFilter(watched, event)
+
+
+def install_scanline_blend_hover(
+    pill: QWidget,
+    *,
+    style_provider: Optional[Callable[[], Any]] = None,
+) -> SegmentedPreviewHoverFilter:
+    """Attach the live animated blend-mode comparison card to ``混合模式`` pill segments."""
+    existing = getattr(pill, _WIDGET_PREVIEW_HOVER_ATTR, None)
+    if isinstance(existing, SegmentedPreviewHoverFilter):
+        existing.hide_popover()
+        pill.removeEventFilter(existing)
+
+    def _popover_factory() -> PreviewPopoverFrame:
+        canvas = SingingEffectPreviewCanvas("scanline_blend_mode", "normal")
+        return PreviewPopoverFrame(canvas, None, object_name="EffectPreviewPopover")
+
+    def _configure_popover(popover: PreviewPopoverFrame, key: str) -> None:
+        style = None
+        if style_provider is not None:
+            try:
+                style = style_provider()
+            except Exception:
+                style = None
+        assert isinstance(popover.canvas, SingingEffectPreviewCanvas)
+        # Preserve current sweep position when sliding across segments while open.
+        keep_phase = popover.isVisible()
+        prev_phase = popover.canvas.phase
+        popover.canvas.set_effect("scanline_blend_mode", key, style=style)
+        if keep_phase:
+            popover.canvas.set_phase(prev_phase)
+        meta = effect_preview_meta("scanline_blend_mode", key, fallback_title=key)
+        prefix = _CATEGORY_PREFIX.get("scanline_blend_mode", "")
+        popover.set_header_and_summary(f"{prefix}{meta.title}", meta.summary)
+
+    hover_filter = SegmentedPreviewHoverFilter(
+        pill,
+        _popover_factory,
+        _configure_popover,
+    )
+    setattr(pill, _WIDGET_PREVIEW_HOVER_ATTR, hover_filter)
+    return hover_filter
+
+
 __all__ = [
     "KARAOKE_ANIM_META",
     "LIT_STYLE_META",
     "LIT_TRANSITION_META",
     "LitIndicatorPreviewCanvas",
     "REVERSE_KARAOKE_ANIM_META",
+    "SCANLINE_BLEND_MODE_META",
     "SCANLINE_EFFECT_META",
     "SCANLINE_SHAPE_META",
     "SING_FX_META",
     "STROKE_FLASH_META",
+    "SegmentedPreviewHoverFilter",
     "SingingEffectPreviewCanvas",
     "effect_preview_meta",
+    "install_scanline_blend_hover",
     "install_stroke_flash_hover",
     "make_effect_preview_combo",
 ]

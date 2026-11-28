@@ -1957,3 +1957,85 @@ def test_shaped_scanlines_apply_in_every_colour_mode_like_actual_gpu(binary, rea
     assert 'p07_scanline_shape' in ir['required_features']
     case = SimpleNamespace(track=track, style=style, case_id=f'mode-{shape}-{mode}-{"-".join(map(str, extra.values()))}')
     assert_ruby_transition_gpu_parity(binary, case, (250, 400, 650, 950, 1250, 1600))
+
+
+def test_skia_wipe_feather_smooth_transition_and_alpha_conservation(binary, reading):
+    from krok_helper.subtitle_render.domain.paint import PaintFill
+    from test_subtitle_skia_outline_ruby import render_skia
+
+    track, style = reading
+    colors = replace(
+        style.karaoke_colors,
+        before=replace(style.karaoke_colors.before, text=PaintFill(color='#FFFF0000')),
+        after=replace(style.karaoke_colors.after, text=PaintFill(color='#FF0000FF')),
+    )
+    base_style = replace(style, karaoke_colors=colors, karaoke_anim='none', scanline_enabled=False, stroke_width_px=0)
+    times = (650, 1100)
+
+    hard_gpu, hard_raster = render_skia(binary, upper_ir(binary, (track, replace(base_style, wipe_feather_px=0)), 1), times)
+    soft_gpu, soft_raster = render_skia(binary, upper_ir(binary, (track, replace(base_style, wipe_feather_px=40)), 1), times)
+
+    for idx in range(len(times)):
+        # GPU / Raster parity.
+        mask = (soft_gpu[idx][..., 3] > 16) | (soft_raster[idx][..., 3] > 16)
+        assert mask.any()
+        diff = np.abs(soft_gpu[idx][mask].astype(np.int16) - soft_raster[idx][mask].astype(np.int16))
+        assert diff.mean() <= 2.5
+
+        # Alpha conservation: feathered wipe must not introduce a semi-transparent seam
+        # inside opaque glyph interiors compared to hard wipe.
+        hard_opaque = hard_gpu[idx][..., 3] >= 252
+        assert hard_opaque.any()
+        assert int(soft_gpu[idx][hard_opaque, 3].min()) >= 250
+
+    assert any(not np.array_equal(h, s) for h, s in zip(hard_gpu, soft_gpu, strict=True))
+    # Verify smooth intermediate red+blue blended pixels exist across the feathered wipe edge.
+    has_blended = False
+    for frame in soft_gpu:
+        opaque = frame[..., 3] > 240
+        r = frame[opaque, 2].astype(np.int16)
+        b = frame[opaque, 0].astype(np.int16)
+        if ((r > 30) & (r < 225) & (b > 30) & (b < 225)).any():
+            has_blended = True
+    assert has_blended, 'Expected smooth intermediate blended pixels in feathered wipe band'
+
+
+def test_skia_scanline_blend_modes_normal_screen_add_transparent_safe(binary, reading):
+    from krok_helper.subtitle_render.domain.paint import PaintFill
+    from test_subtitle_skia_outline_ruby import render_skia
+
+    track, style = reading
+    colors = replace(
+        style.karaoke_colors,
+        before=replace(style.karaoke_colors.before, text=PaintFill(color='#FF802020')),
+        after=replace(style.karaoke_colors.after, text=PaintFill(color='#FF204080')),
+    )
+    base_style = replace(
+        band(style, 48),
+        karaoke_colors=colors,
+        scanline_mode='color',
+        scanline_color='#FF6080A0',
+        scanline_glow_px=12,
+        stroke_width_px=2,
+    )
+    bare_gpu, _ = render_skia(binary, upper_ir(binary, (track, replace(base_style, scanline_enabled=False)), 1), (1100,))
+    rendered = {}
+    for blend in ('normal', 'screen', 'add'):
+        ir = upper_ir(binary, (track, replace(base_style, scanline_blend_mode=blend)), 1)
+        gpu, raster = render_skia(binary, ir, (1100,))
+        mask = (gpu[0][..., 3] > 16) | (raster[0][..., 3] > 16)
+        assert mask.any()
+        diff = np.abs(gpu[0][mask].astype(np.int16) - raster[0][mask].astype(np.int16))
+        assert diff.mean() <= 2.5, (blend, float(diff.mean()))
+        rendered[blend] = gpu[0]
+
+        # Transparent-export safety: Screen and Add preserve exact destination glyph alpha
+        # with zero bleed onto transparent background or AA silhouette bloat.
+        if blend in {'screen', 'add'}:
+            alpha_delta = np.abs(gpu[0][..., 3].astype(np.int16) - bare_gpu[0][..., 3].astype(np.int16))
+            assert int(alpha_delta.max()) <= 1, (blend, int(alpha_delta.max()))
+
+    assert not np.array_equal(rendered['normal'], rendered['screen'])
+    assert not np.array_equal(rendered['normal'], rendered['add'])
+    assert not np.array_equal(rendered['screen'], rendered['add'])
+

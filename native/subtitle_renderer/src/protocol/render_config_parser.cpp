@@ -1845,6 +1845,19 @@ void applyStyleSection(RenderConfig &cfg, const QJsonObject &style) {
         0,
         intValue(style, QStringLiteral("scanline_glow_px"), base.scanlineGlowPx)
     );
+    const QString blendMode = stringValue(
+        style, QStringLiteral("scanline_blend_mode"), base.scanlineBlendMode
+    );
+    base.scanlineBlendMode = (
+        blendMode == QStringLiteral("screen") || blendMode == QStringLiteral("add")
+    )
+        ? blendMode
+        : QStringLiteral("normal");
+    base.wipeFeatherPx = std::clamp(
+        intValue(style, QStringLiteral("wipe_feather_px"), base.wipeFeatherPx),
+        0,
+        2000
+    );
     const QString scanlineShape = stringValue(
         style, QStringLiteral("scanline_shape"), base.scanlineShape
     );

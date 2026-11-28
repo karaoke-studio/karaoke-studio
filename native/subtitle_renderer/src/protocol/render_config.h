@@ -430,6 +430,8 @@ struct ResolvedStyle {
     QString scanlineColor = QStringLiteral("#FFFFFF");
     int scanlineBrightnessPct = 60;
     int scanlineGlowPx = 8;
+    QString scanlineBlendMode = QStringLiteral("normal");
+    int wipeFeatherPx = 0;
     // 扫字线形态（"band" / "flame" / "bubble" / "image"）：烈焰棒/水泡替换
     // 普通高亮带，由渲染端生成程序化柱状图样；自定义图片在锋面叠加用户
     // 素材（见下方 scanline_image_* 字段组）；缺省 band 兼容旧 IR。

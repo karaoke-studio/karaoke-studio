@@ -104,6 +104,7 @@ private:
         std::optional<float> bitmapLineFrontOrigin;
         SkRect bitmapClipInk = SkRect::MakeEmpty();
         bool transformedWipe = false;
+        float wipeFeather = 0.f;
         ScanlineBand scanline;
         std::optional<ShapeSignal> shapeSignal;
         std::optional<VolumeSignal> volumeSignal;

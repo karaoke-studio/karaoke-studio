@@ -911,6 +911,8 @@ _RENDER_ONLY_ANIM_STYLE_FIELDS: frozenset[str] = frozenset({
     "scanline_role_name",
     "scanline_brightness_pct",
     "scanline_glow_px",
+    "scanline_blend_mode",
+    "wipe_feather_px",
     "scanline_effect",
     "scanline_effect_size_pct",
     "scanline_effect_count",

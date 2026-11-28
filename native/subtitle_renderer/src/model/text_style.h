@@ -299,6 +299,8 @@ struct TextStyle {
     PaintStyle scanlineRolePaint;
     float scanlineBrightness = 0.6f;
     float scanlineGlowRadius = 8.0f;
+    std::string scanlineBlendMode = "normal";
+    float wipeFeather = 0.0f;
     // Scan-line shape: "band" draws the highlight band; "flame" / "bubble"
     // replace it with a procedural fire / bubble column at the wipe front;
     // "image" overlays a user image asset (see scanlineImage* below).

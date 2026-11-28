@@ -406,15 +406,19 @@ void solidUndecodableDecorationImages(RenderScene& scene) {
         }
         const bool transforms = prepared.characterFade.transforms() || geometry;
         prepared.transformedWipe = transforms && allowTransformedWipe;
+        prepared.wipeFeather = std::isfinite(style.wipeFeather) ? std::max(style.wipeFeather, 0.f) : 0.f;
         const bool pivots = transforms || utopia || (!style.vertical && !line.bursts.empty());
         if (line.scanlineEnabled) {
             const float halfWidth = std::max(style.scanlineWidth, 1.f) * .5f;
             using Mode = ::subtitle::skia::ScanlineColorMode;
+            using Blend = ::subtitle::skia::ScanlineBlendMode;
             const auto mode = style.scanlineMode == "brighten" ? Mode::Brighten
                 : style.scanlineMode == "follow_before" ? Mode::FollowBefore
                 : style.scanlineMode == "follow_after" ? Mode::FollowAfter : Mode::Color;
+            const auto blend = style.scanlineBlendMode == "screen" ? Blend::Screen
+                : style.scanlineBlendMode == "add" ? Blend::Add : Blend::Normal;
             const auto color = style.scanlineMode == "role" ? style.scanlineRolePaint.color : style.scanlineColor;
-            prepared.scanline = {true, halfWidth, {mode, argb(color), style.scanlineBrightness},
+            prepared.scanline = {true, halfWidth, {mode, argb(color), style.scanlineBrightness, blend},
                                  std::max(style.strokeWidth, 0.f) + std::max(style.stroke2Width, 0.f) + 4.f,
                                  std::max(style.stroke2Width, 0.f) * .5f + .5f,
                                  std::min(style.scanlineGlowRadius, halfWidth),
@@ -635,6 +639,9 @@ void solidUndecodableDecorationImages(RenderScene& scene) {
         prepared.rubyGroups = resolvedSkiaRubyGroups(source, ir, glyphs, projected, index, timingOffset,
             rubyTransition, imageCache, glowPaints, rolePaintBounds ? &*rolePaintBounds : nullptr,
             totalCells, totalGroups);
+        if (prepared.wipeFeather > 0.f) {
+            for (auto& group : prepared.rubyGroups) group.wipeFeather = prepared.wipeFeather;
+        }
         resolveSkiaParticleAnchors(source.value("particle_box_height"), features, line, style,
                                    rubyParticles, particleSprites, imageCache, glyphs.dpr, prepared);
         const bool primaryOutline = style.strokeWidth > 0, secondaryOutline = style.stroke2Width > 0;

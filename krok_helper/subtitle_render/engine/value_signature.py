@@ -96,6 +96,8 @@ _LYRIC_LAYOUT_EXCLUDED_STYLE_FIELDS = _LYRIC_LAYOUT_TITLE_ONLY_EXCLUDED_STYLE_FI
     "scanline_role_name",
     "scanline_brightness_pct",
     "scanline_glow_px",
+    "scanline_blend_mode",
+    "wipe_feather_px",
     "scanline_effect",
     "scanline_effect_size_pct",
     "scanline_effect_count",

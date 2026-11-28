@@ -100,7 +100,8 @@ PreparedWipeGroup::PreparedWipeGroup(const ResolvedRubyGroup& group, bool noWipe
       outlineGradients_(group.outlineGradients), outerOutlineGradients_(group.outerOutlineGradients),
       scanlineGradients_(group.scanlineGradients),
       outlineImages_(group.outlineImages), outerOutlineImages_(group.outerOutlineImages),
-      cellPaints_(group.cellPaints) {
+      cellPaints_(group.cellPaints),
+      wipeFeather_(std::isfinite(group.wipeFeather) ? std::max(group.wipeFeather, 0.f) : 0.f) {
     if (cells_.empty() || cells_.size() > 4096) throw std::runtime_error("Skia 注音组单元数量无效");
     int previousEnd = -172800000;
     bounds_ = SkRect::MakeEmpty();
@@ -338,6 +339,8 @@ void PreparedWipeGroup::drawScanline(SkCanvas& canvas, const ScanlineBand& band,
     const float inkEnd = vertical_ ? bounds_.bottom() : bounds_.right();
     SkPaint brush;
     brush.setAntiAlias(true);
+    if (auto blender = scanlineBlender(band.paint.blend))
+        brush.setBlender(std::move(blender));
     if (scale.active) {
         // Utopia singing: each unit inside its open wipe window carries its own
         // band at the posed unit's front, as the existing GPU's ruby pass does.
@@ -424,6 +427,37 @@ void PreparedWipeGroup::draw(SkCanvas& canvas, int timeMs, const SingingScale& s
         return;
     }
     if (complete) { draw(true); return; }
+    if (wipeFeather_ > 0.f && !noWipe_) {
+        const float endEdge = vertical_ ? bounds_.bottom() : (rightToLeft_ ? bounds_.left() : bounds_.right());
+        const float distStart = std::abs(edge - startEdge);
+        const float distEnd = std::abs(endEdge - edge);
+        const float effHalf = std::clamp(std::min({wipeFeather_ * 0.5f, distStart, distEnd}), 0.f, wipeFeather_ * 0.5f);
+        if (effHalf > 0.25f) {
+            float outlinePad = 4.f;
+            for (const auto& cell : cells_) {
+                if (cell.outline) outlinePad = std::max(outlinePad, cell.outline->width + 4.f);
+                if (cell.outerOutline) outlinePad = std::max(outlinePad, cell.outerOutline->width + 4.f);
+            }
+            const SkRect layerBounds = bounds_.makeOutset(outlinePad, outlinePad);
+            SkAutoCanvasRestore outerRestore(&canvas, false);
+            canvas.saveLayer(&layerBounds, nullptr);
+            {
+                SkAutoCanvasRestore r0(&canvas, false);
+                canvas.saveLayer(&layerBounds, nullptr);
+                draw(false);
+                applyWipeFeatherMask(canvas, layerBounds, edge, effHalf, false, vertical_, rightToLeft_);
+            }
+            {
+                SkPaint plusPaint;
+                plusPaint.setBlendMode(SkBlendMode::kPlus);
+                SkAutoCanvasRestore r1(&canvas, false);
+                canvas.saveLayer(&layerBounds, &plusPaint);
+                draw(true);
+                applyWipeFeatherMask(canvas, layerBounds, edge, effHalf, true, vertical_, rightToLeft_);
+            }
+            return;
+        }
+    }
     // Completed groups release the wipe clip so overhangs stay fully sung.
     canvas.save();
     clip(false);

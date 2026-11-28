@@ -25,6 +25,7 @@ from krok_helper.subtitle_render.frontend.properties.controls.animation_preview 
     ZoomPulseCurveComboBox,
 )
 from krok_helper.subtitle_render.frontend.properties.controls.effect_preview import (
+    install_scanline_blend_hover,
     install_stroke_flash_hover,
     make_effect_preview_combo,
 )
@@ -690,6 +691,26 @@ class EffectsPropertyPageBuilder:
                 scanline_reverse_enabled=scope in {"reverse", "both"},
             )
         )
+        host._scanline_blend_pill = PropertyPageNavigation(host._scanline_section, compact=True)
+        for label, blend in (
+            ("正常", "normal"),
+            ("滤色", "screen"),
+            ("叠加", "add"),
+        ):
+            host._scanline_blend_pill.addItem(blend, label)
+        host._scanline_blend_pill.setCurrentItem("normal")
+        host._scanline_blend_pill.setToolTip(
+            "扫字线高亮带与底层文字的混合模式（仅作用于字形内部，透明导出安全）："
+            "正常=普通覆盖；滤色=只提亮不压暗、保留渐变与图片纹理；"
+            "叠加=线性减淡增强高光（仅 Skia 渲染生效）"
+        )
+        host._scanline_blend_pill.currentItemChanged.connect(
+            lambda mode: host._update_style(scanline_blend_mode=mode)
+        )
+        host._scanline_blend_hover_filter = install_scanline_blend_hover(
+            host._scanline_blend_pill,
+            style_provider=lambda: getattr(host, "_style", None),
+        )
         host._scanline_mode_combo = WheelFocusedComboBox(host._scanline_section)
         compact_property_control(host._scanline_mode_combo)
         for label, value in (
@@ -854,6 +875,19 @@ class EffectsPropertyPageBuilder:
         )
         host._zoom_pulse_peak_control.valueChanged.connect(
             lambda value: host._update_style(zoom_pulse_peak_pct=value)
+        )
+        host._wipe_feather_control = CanvasSliderSpinBox(
+            self._spin_factory(0, 120, suffix=" px")
+        )
+        host._wipe_feather_control.set_slider_range(0, 120)
+        host._wipe_feather_control.setToolTip(
+            "未唱→已唱走字交界的软边过渡宽度：0 px = 经典硬切，"
+            "调大后走字前后的切换边界呈平滑羽化过渡（仅 Skia 渲染且非「无 Wipe」模式生效）"
+        )
+        host._wipe_feather_control.valueChanged.connect(
+            lambda value: host._update_style(
+                wipe_feather_px=host._scanline_base_px(value)
+            )
         )
         host._zoom_pulse_curve_combo.set_peak_pct_provider(
             lambda: int(host._zoom_pulse_peak_control.value())
@@ -1059,9 +1093,20 @@ class EffectsPropertyPageBuilder:
         scope_layout.setSpacing(8)
         scope_layout.addWidget(host._scanline_scope_pill)
         scope_layout.addStretch(1)
-        host._scanline_layout.addWidget(
-            property_field("应用范围", host._scanline_scope_row)
+        host._scanline_blend_row = QWidget(host._scanline_section)
+        blend_layout = QHBoxLayout(host._scanline_blend_row)
+        blend_layout.setContentsMargins(0, 0, 0, 0)
+        blend_layout.setSpacing(8)
+        blend_layout.addWidget(host._scanline_blend_pill)
+        blend_layout.addStretch(1)
+        host._scanline_scope_blend_row = ResponsiveControlPair(
+            host._scanline_section
         )
+        host._scanline_scope_blend_row.set_widgets(
+            property_field("应用范围", host._scanline_scope_row),
+            property_field("混合模式", host._scanline_blend_row),
+        )
+        host._scanline_layout.addWidget(host._scanline_scope_blend_row)
         host._scanline_layout.addWidget(
             property_field(
                 "模式 · 粗细 · 颜色/亮度/角色 · 柔化半径",
@@ -1096,6 +1141,11 @@ class EffectsPropertyPageBuilder:
             property_field("唱字粒子样式", host._fx_sing_combo)
         )
         layout.addWidget(host._animation_grid)
+        # 走字边界羽化独占一整行：保持上方 2 列动画网格偶数列齐整不留空槽，
+        # 同时给 0~120 px 滑条充裕的横向拖动空间（与粒子速度调整同口径）。
+        layout.addWidget(
+            property_field("走字边界羽化", host._wipe_feather_control)
+        )
         # 粒子设置对象药丸单独成行。
         host._fx_target_row = QWidget(section)
         fx_target_layout = QHBoxLayout(host._fx_target_row)

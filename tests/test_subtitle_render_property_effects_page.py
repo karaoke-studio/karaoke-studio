@@ -486,7 +486,11 @@ def test_effects_animation_builder_preserves_options_and_layout(qapp) -> None:
         for key in host._fx_target_pill.items
     ] == ["入退场动画", "唱字装饰粒子", "扫字线特效"]
     assert host._fx_target_pill.currentRouteKey() == "sing"
-    for selector in (host._fx_target_pill, host._scanline_scope_pill):
+    for selector in (
+        host._fx_target_pill,
+        host._scanline_scope_pill,
+        host._scanline_blend_pill,
+    ):
         assert selector.width() <= 300
         for item in selector.items.values():
             assert item.height() == 28
@@ -945,4 +949,107 @@ def test_stroke_flash_checkbox_hover_preview_and_tooltip_suppression(qapp) -> No
     finally:
         section.close()
         section.deleteLater()
+        qapp.processEvents()
+
+
+def test_effects_wipe_feather_and_scanline_blend_mode_controls(qapp) -> None:
+    from krok_helper.subtitle_render.domain.models import (
+        Style,
+        style_from_dict,
+        style_to_dict,
+        style_with_output_scanline,
+    )
+    from krok_helper.subtitle_render.frontend.properties.property_panel import (
+        PropertyPanel,
+    )
+
+    host = _Host()
+    EffectsPropertyPageBuilder(host).make_animation_section()
+    assert isinstance(host._wipe_feather_control, CanvasSliderSpinBox)
+    assert host._scanline_blend_pill.currentRouteKey() == "normal"
+
+    host._wipe_feather_control.setValue(24)
+    assert host.updates[-1] == {"wipe_feather_px": 24}
+
+    host._scanline_blend_pill.widget("screen").click()
+    assert host.updates[-1] == {"scanline_blend_mode": "screen"}
+    host._scanline_blend_pill.widget("add").click()
+    assert host.updates[-1] == {"scanline_blend_mode": "add"}
+
+    # Serialization + output-height scaling roundtrip.
+    style = Style(wipe_feather_px=30, scanline_blend_mode="screen")
+    restored = style_from_dict(style_to_dict(style))
+    assert restored.wipe_feather_px == 30
+    assert restored.scanline_blend_mode == "screen"
+    assert style_with_output_scanline(style, 2160).wipe_feather_px == 60
+    assert style_from_dict({"scanline_blend_mode": "invalid"}).scanline_blend_mode == "normal"
+
+    panel = PropertyPanel()
+    panel.set_style(Style(scanline_enabled=True, wipe_feather_px=18, scanline_blend_mode="add"))
+    assert panel._wipe_feather_control.value() == 18
+    assert panel._scanline_blend_pill.currentRouteKey() == "add"
+    assert panel._scanline_blend_pill.isEnabled() is True
+    panel.set_style(Style(scanline_enabled=False, scanline_blend_mode="screen"))
+    assert panel._scanline_blend_pill.currentRouteKey() == "screen"
+    assert panel._scanline_blend_pill.isEnabled() is False
+    panel.close()
+    panel.deleteLater()
+
+
+def test_scanline_blend_pill_hover_preview_and_tooltip_suppression(qapp) -> None:
+    """混合模式药丸三档悬停时弹出实时混合说明动画卡片，并屏蔽重复文本 tooltip。"""
+    from PyQt6.QtCore import QEvent, Qt
+    from krok_helper.subtitle_render.frontend.properties.controls import (
+        effect_preview as ep,
+    )
+
+    host = _Host()
+    section = EffectsPropertyPageBuilder(host).make_animation_section()
+    scanline_section = host._scanline_section
+    try:
+        scanline_section.show()
+        qapp.processEvents()
+
+        hover_filter = host._scanline_blend_hover_filter
+        assert isinstance(hover_filter, ep.SegmentedPreviewHoverFilter)
+
+        # Native tooltips on both the pill container and each segment button are suppressed.
+        for target in (host._scanline_blend_pill, *host._scanline_blend_pill.items.values()):
+            tooltip_event = QEvent(QEvent.Type.ToolTip)
+            assert hover_filter.eventFilter(target, tooltip_event) is True
+
+        images = {}
+        for mode in ("normal", "screen", "add"):
+            hover_filter.show_popover(mode)
+            qapp.processEvents()
+            pop = hover_filter.popover()
+            assert pop is not None
+            assert pop.parent() is None
+            assert pop.isVisible()
+            assert pop.testAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+            assert isinstance(pop.canvas, ep.SingingEffectPreviewCanvas)
+            assert pop.canvas.category == "scanline_blend_mode"
+            assert pop.canvas.effect_key == mode
+            assert pop.canvas.is_animating()
+
+            pop.canvas.set_phase(0.42)
+            qapp.processEvents()
+            images[mode] = pop.canvas.grab().toImage()
+
+        # Normal / Screen / Add must render visibly distinct previews on the same frame.
+        assert images["normal"] != images["screen"]
+        assert images["normal"] != images["add"]
+        assert images["screen"] != images["add"]
+
+        hover_filter.hide_popover()
+        qapp.processEvents()
+        pop = hover_filter.popover()
+        assert pop is not None
+        assert not pop.isVisible()
+        assert not pop.canvas.is_animating()
+    finally:
+        section.close()
+        section.deleteLater()
+        scanline_section.close()
+        scanline_section.deleteLater()
         qapp.processEvents()

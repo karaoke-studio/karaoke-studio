@@ -101,9 +101,13 @@ struct ScanlineBand {
                                     : SkRect::MakeLTRB(bandStart, -1e6f, bandEnd, 1e6f);
         SkAutoCanvasRestore restore(&canvas, false);
         SkRect layer = vertical ? band.makeOutset(0.f, 1.f) : band.makeOutset(1.f, 0.f);
-        if (softness > 0) {
+        const bool needsLayer = softness > 0 || paint.blend != ScanlineBlendMode::Normal;
+        if (needsLayer) {
             if (!layer.intersect(canvas.getLocalClipBounds())) return;
-            canvas.saveLayer(layer, nullptr);
+            SkPaint layerPaint;
+            if (auto blender = scanlineBlender(paint.blend))
+                layerPaint.setBlender(std::move(blender));
+            canvas.saveLayer(layer, &layerPaint);
         }
         for (std::size_t i = 0; i < cells.size(); ++i) {
             const auto& c = cells[i];
