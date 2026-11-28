@@ -77,6 +77,54 @@ def export(job, ffmpeg, target):
     return result, len(progress)
 
 
+def test_clip_matches_complete_skia_frame_interval(binary, supported_project, export_target, tmp_path):
+    track, style = supported_project
+    from krok_helper.subtitle_render.engine.text.font_preparation import prepare_fonts
+    prepare_fonts(track, style, [], use_skia_backend=True)
+    job = RenderJob(
+        track, style, tmp_path / 'unused', tmp_path / 'full',
+        background_source=BackgroundSource(kind='solid', color='#183048'),
+        width=WIDTH, height=HEIGHT, fps=60, duration_ms=1000,
+        output_format=OUTPUT_FORMAT_PNG_COMPOSITED, include_audio=False,
+        use_skia_backend=True, gpu_export_enabled=export_target == 'gpu',
+    )
+    ffmpeg = export_ffmpeg(tmp_path)
+    full, full_count = export(job, ffmpeg, export_target)
+    clip, clip_count = export(replace(job, output_path=tmp_path / 'clip',
+                                     export_start_ms=217, export_end_ms=717), ffmpeg, export_target)
+    assert full_count == 60 and clip_count == 30
+    complete = sorted(full.glob('*.png'))
+    selected = sorted(clip.glob('*.png'))
+    for source, frame in zip(complete[13:43], selected):
+        assert np.array_equal(read_png(source), read_png(frame))
+
+
+def test_clip_dialog_uses_selected_skia_preview_and_releases_workers(binary, supported_project, export_target, tmp_path):
+    import time
+    from PyQt6.QtWidgets import QApplication
+    from krok_helper.subtitle_render.frontend.dialogs.export_clip import ExportClipDialog
+
+    track, style = supported_project
+    job = RenderJob(track, style, tmp_path / 'unused', tmp_path / 'clip.mp4',
+                    width=WIDTH, height=HEIGHT, fps=60, duration_ms=1000,
+                    background_source=BackgroundSource(kind='solid'), use_skia_backend=True)
+    dialog = ExportClipDialog(job, position_ms=500, gpu_preview=export_target == 'gpu')
+    try:
+        dialog.show()
+        deadline = time.monotonic() + 15
+        while dialog.preview.current_subtitle_frame() is None and time.monotonic() < deadline:
+            QApplication.processEvents()
+            time.sleep(.01)
+        assert dialog.preview.current_subtitle_frame() is not None
+        assert dialog.preview.canvas._async_renderer.selection.target == export_target
+        assert dialog.preview.canvas._async_renderer.current_backend_mode == ('gpu' if export_target == 'gpu' else 'cpu')
+    finally:
+        dialog.reject()
+        assert dialog.preview.canvas._async_renderer is None
+        dialog.deleteLater()
+        QApplication.processEvents()
+
+
 def test_export_page_skia_checkbox_switches_preview_and_freezes_export(binary, supported_project, monkeypatch, tmp_path):
     import time
     from PyQt6.QtWidgets import QApplication

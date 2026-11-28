@@ -710,6 +710,7 @@ def iter_native_rgba_frames(
     height: int,
     fps: int,
     total_frames: int,
+    start_frame: int = 0,
     duration_ms: int | None = None,
     roll_shift_ms: int = 0,
     renderer_path: str | os.PathLike[str] | None = None,
@@ -723,7 +724,7 @@ def iter_native_rgba_frames(
     frame_total = max(int(total_frames), 0)
     if frame_total <= 0:
         return
-    timestamps = native_export_timestamps(start_frame=0, count=frame_total, fps=fps)
+    timestamps = [frame_timestamp(start_frame + i, fps) for i in range(frame_total)]
     for _t_ms, frame in iter_native_rgba_frames_at_times(
         track,
         style,

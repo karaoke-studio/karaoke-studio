@@ -583,6 +583,7 @@ class ExportWorkspaceControls:
     progress: FluentProgressBar
     status_label: CaptionLabel
     start_button: FluentPrimaryPushButton
+    clip_button: FluentPushButton
     stop_button: FluentPushButton
 
 
@@ -604,6 +605,7 @@ class ExportWorkspaceView(QWidget):
     codecChanged = Signal()
     formatChanged = Signal()
     startRequested = Signal()
+    clipRequested = Signal()
     stopRequested = Signal()
 
     def __init__(
@@ -1010,6 +1012,10 @@ class ExportWorkspaceView(QWidget):
             lambda _checked=False: self.stopRequested.emit()
         )
         action_row.addWidget(start_button, 1)
+        clip_button = FluentPushButton(FIF.CUT, "导出片段…")
+        clip_button.setMinimumHeight(38)
+        clip_button.clicked.connect(lambda _checked=False: self.clipRequested.emit())
+        action_row.addWidget(clip_button)
         action_row.addWidget(stop_button)
         layout.addLayout(action_row)
 
@@ -1050,6 +1056,7 @@ class ExportWorkspaceView(QWidget):
             progress=progress,
             status_label=status_label,
             start_button=start_button,
+            clip_button=clip_button,
             stop_button=stop_button,
         )
 

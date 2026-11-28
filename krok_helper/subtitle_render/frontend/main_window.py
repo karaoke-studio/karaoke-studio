@@ -1462,6 +1462,8 @@ class SubtitleRenderWindow(QWidget):
         self._render_runtime: Optional[ExportRuntimeHandles] = None
         self._render_worker: Optional[Any] = None
         self._export_start_pending = False
+        self._export_clip_range = None
+        self._export_clip_dialog = None
         self._watch_primary_subtitle_source = False
         # 主字幕槽位上一次接受的源解析（.sug 分轴重载合并本地编辑用）。
         self._primary_source_baseline: Optional[TimingTrack] = None
@@ -1619,6 +1621,9 @@ class SubtitleRenderWindow(QWidget):
             return
         self._host_exit_shutdown = True
         self._closing_window = True
+        clip_dialog = getattr(self, "_export_clip_dialog", None)
+        if clip_dialog is not None:
+            clip_dialog.reject()
         if hasattr(self, "_property_panel"):
             self._property_panel.cancel_lit_bpm_detection()
         runtime = self._current_export_runtime()
@@ -2331,6 +2336,7 @@ class SubtitleRenderWindow(QWidget):
                 codec=self._export_codec_value(),
                 output_path=self._export_output_text(),
                 native_export_enabled=False,
+                clip_range=getattr(self, "_export_clip_range", None),
             ),
         )
         return self._merge_unresolved_resource_references(payload)
@@ -2780,6 +2786,12 @@ class SubtitleRenderWindow(QWidget):
             )
 
     def _apply_output_settings(self, output: dict) -> None:
+        clip_range = output.get("clip_range")
+        self._export_clip_range = (
+            tuple(clip_range) if isinstance(clip_range, (list, tuple))
+            and len(clip_range) == 2 and all(type(t) is int for t in clip_range)
+            and 0 <= clip_range[0] < clip_range[1] else None
+        )
         directory_mode = output.get("directory_mode")
         custom_directory = output.get("custom_directory")
         if directory_mode in {EXPORT_DIR_SOURCE_VIDEO, EXPORT_DIR_CUSTOM}:
@@ -3006,6 +3018,7 @@ class SubtitleRenderWindow(QWidget):
         self._loading_project = True
         try:
             self._project_document.clear_loaded_media()
+            self._export_clip_range = None
             self._pre_roll = None
             self._post_roll = None
             self._roll_refresh_generation += 1  # 丢弃在途异步结果
@@ -4232,6 +4245,7 @@ class SubtitleRenderWindow(QWidget):
         page.codecChanged.connect(self._refresh_export_format_label)
         page.formatChanged.connect(self._on_export_format_changed)
         page.startRequested.connect(self._start_render_export)
+        page.clipRequested.connect(self._open_export_clip_dialog)
         page.stopRequested.connect(self._stop_render_export)
 
         controls = page.controls
@@ -4280,6 +4294,7 @@ class SubtitleRenderWindow(QWidget):
         self._export_progress = controls.progress
         self._export_status_label = controls.status_label
         self._export_start_button = controls.start_button
+        self._export_clip_button = controls.clip_button
         self._export_stop_button = controls.stop_button
         self._export_auto_name = ""
         # 本次导出实际使用的输出格式；完成弹窗据此决定是否提供「进入下一步」。
@@ -12573,7 +12588,59 @@ class SubtitleRenderWindow(QWidget):
             return False
         return self._save_project()
 
-    def _start_render_export(self) -> None:
+    def _open_export_clip_dialog(self) -> None:
+        from .dialogs.export_clip import ExportClipDialog
+        from ..engine.export.render_job_policy import validate_render_job
+
+        if self._export_clip_dialog is not None:
+            self._export_clip_dialog.raise_()
+            self._export_clip_dialog.activateWindow()
+            return
+        if self._export_start_pending or self._export_runtime_controller.is_active(self._current_export_runtime()):
+            return
+        try:
+            job = self._build_render_job()
+            validate_render_job(job)
+        except ProcessingError as exc:
+            fluent_error(self, "无法导出片段", str(exc))
+            return
+        self._transport_bar.pause()
+        generation = self._project_generation
+        revision = self._project_session.revision
+        dialog = ExportClipDialog(
+            job, position_ms=self._transport_bar.current_time_ms,
+            previous_range=self._export_clip_range,
+            gpu_preview=self._gpu_preview_check.isChecked(), parent=self,
+        )
+        self._export_clip_dialog = dialog
+        # All export entry points share the existing reentrancy guard. The
+        # dialog remains modeless so the workbench's native preview stays live.
+        self._export_start_button.setEnabled(False)
+        self._export_clip_button.setEnabled(False)
+        selected_job = None
+        try:
+            if dialog.exec():
+                if generation != self._project_generation:
+                    fluent_info(self, "工程已切换", "请在当前工程重新选择导出片段。")
+                elif revision != self._project_session.revision:
+                    fluent_info(self, "工程内容已变化", "请重新打开「导出片段」，确认最新工程的画面与范围。")
+                else:
+                    selected_job = dialog.selected_job()
+                    if self._export_clip_range != dialog.range_ms:
+                        self._export_clip_range = dialog.range_ms
+                        self._mark_project_dirty()
+        finally:
+            dialog.shutdown()
+            dialog.deleteLater()
+            self._export_clip_dialog = None
+            self._export_start_button.setEnabled(True)
+            self._export_clip_button.setEnabled(True)
+        if selected_job is not None and not self._closing_window:
+            self._start_render_export(selected_job)
+
+    def _start_render_export(self, clip_job: RenderJob | None = None) -> None:
+        if getattr(self, "_export_clip_dialog", None) is not None:
+            return
         if self._export_start_pending:
             return
         if self._export_runtime_controller.is_active(
@@ -12588,6 +12655,8 @@ class SubtitleRenderWindow(QWidget):
         # success/cancelled/failed 三个 finish 回调恢复。
         self._export_start_pending = True
         self._export_start_button.setEnabled(False)
+        if hasattr(self, "_export_clip_button"):
+            self._export_clip_button.setEnabled(False)
         # 导出前置检查/字体预热都在 GUI 线程；先把状态画出来再干活，
         # 否则用户点完「开始导出」会看到窗口原样不动，误判成卡死。
         previous_status = self._export_status_label.text()
@@ -12597,11 +12666,15 @@ class SubtitleRenderWindow(QWidget):
         launching = False
         try:
             try:
-                job = self._build_render_job()
+                job = clip_job if clip_job is not None else self._build_render_job()
+                if clip_job is not None:
+                    from ..engine.export.render_job_policy import validate_render_job
+                    validate_render_job(job)
             except ProcessingError as exc:
                 fluent_error(self, "无法导出", str(exc))
                 return
             self._export_active_output_format = job.output_format
+            self._export_active_clip = clip_job is not None
             # 先校验再问保存：素材都没齐时不该先把用户拖进另存为对话框。
             if not self._confirm_project_saved_before_export():
                 return
@@ -12610,6 +12683,8 @@ class SubtitleRenderWindow(QWidget):
             self._export_start_pending = False
             if not launching:
                 self._export_start_button.setEnabled(True)
+                if hasattr(self, "_export_clip_button"):
+                    self._export_clip_button.setEnabled(True)
                 # 早退（构建失败 / 用户取消保存）不能把「正在检查」永久留在
                 # 页脚；恢复点击前的状态文案。
                 self._export_status_label.setText(previous_status)
@@ -12866,11 +12941,13 @@ class SubtitleRenderWindow(QWidget):
         self._export_progress.setValue(1)
         self._export_status_label.setText(f"导出完成: {output_path}")
         self._export_start_button.setEnabled(True)
+        if hasattr(self, "_export_clip_button"):
+            self._export_clip_button.setEnabled(True)
         self._export_stop_button.setEnabled(False)
         play_completion_sound()
         # PNG 序列 / 透明 MOV 不是可交接到第 6 步混流的成片，完成弹窗只保留
         # 「打开文件夹」；只有 MP4 导出才询问「进入下一步」。
-        if self._export_active_output_format != OUTPUT_FORMAT_MP4:
+        if self._export_active_output_format != OUTPUT_FORMAT_MP4 or getattr(self, "_export_active_clip", False):
             fluent_choice(
                 self,
                 "导出完成",
@@ -12984,6 +13061,8 @@ class SubtitleRenderWindow(QWidget):
         self._export_progress.setPaused(True)
         self._export_status_label.setText("导出已停止，未完成文件已清理。" if message else "导出已停止。")
         self._export_start_button.setEnabled(True)
+        if hasattr(self, "_export_clip_button"):
+            self._export_clip_button.setEnabled(True)
         self._export_stop_button.setEnabled(False)
 
     def _finish_render_failure(self, message: str) -> None:
@@ -12995,6 +13074,8 @@ class SubtitleRenderWindow(QWidget):
         self._export_progress.setError(True)
         self._export_status_label.setText("导出失败")
         self._export_start_button.setEnabled(True)
+        if hasattr(self, "_export_clip_button"):
+            self._export_clip_button.setEnabled(True)
         self._export_stop_button.setEnabled(False)
         fluent_error(self, "导出失败", message)
 

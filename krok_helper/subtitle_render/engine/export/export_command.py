@@ -9,6 +9,7 @@ from pathlib import Path
 from PyQt6.QtGui import QColor
 
 from krok_helper.errors import ProcessingError
+from krok_helper.subtitle_render.engine.export.export_range import resolve_export_range
 from krok_helper.subtitle_render.domain.background import (
     BackgroundSource,
     normalize_sequence_fps,
@@ -669,13 +670,23 @@ def background_graph(
     """产出 ``[bg]`` 的滤镜段与背景输入参数（前黑/后黑不活跃时与历史图一致）。"""
 
     if not format_needs_background(job.output_format):
-        return transparent_background_chain(job, duration_seconds), []
-    if plan is not None and plan.active:
-        return roll_background_graph(job, plan, duration_seconds)
-    source = resolved_background(job)
-    return background_scale_chain(job, duration_seconds), [
-        background_input_args(source, job, duration_seconds)
-    ]
+        graph, inputs = transparent_background_chain(job, duration_seconds), []
+    elif plan is not None and plan.active:
+        graph, inputs = roll_background_graph(job, plan, duration_seconds)
+    else:
+        graph, inputs = background_scale_chain(job, duration_seconds), [
+            background_input_args(resolved_background(job), job, duration_seconds)
+        ]
+    if job.export_start_ms or job.export_end_ms is not None:
+        selected = resolve_export_range(
+            resolve_duration_ms(job), job.fps, job.export_start_ms, job.export_end_ms,
+        )
+        # Trim after the complete background timeline (including roll transitions
+        # and frame-rate conversion), before compositing the selected subtitles.
+        graph = graph.replace("[bg];", "[bgfull];")
+        graph += (f"[bgfull]trim=start_frame={selected.start}:end_frame={selected.stop},"
+                  "setpts=PTS-STARTPTS[bg];")
+    return graph, inputs
 
 
 def _roll_audio_chain(index: int, label: str, start_ms: int, segment_seconds: float) -> str:
@@ -886,6 +897,11 @@ def build_render_command(
         raise ProcessingError("TermuxVA 编码仅支持 MP4 输出")
     duration = resolve_duration_ms(job) if duration_ms is None else duration_ms
     duration_seconds = max(duration / 1000.0, 0.001)
+    selected = (
+        resolve_export_range(duration, job.fps, job.export_start_ms, job.export_end_ms)
+        if job.export_start_ms or job.export_end_ms is not None else None
+    )
+    output_seconds = selected.duration_seconds if selected else duration_seconds
     roll_plan = resolve_roll_timeline(job)
     overlay_y = 0
     pipe_w, pipe_h = job.width, job.height
@@ -910,7 +926,7 @@ def build_render_command(
             filter_graph += (
                 ";[v]split=2[venc][vpin];"
                 f"color=c=0x3F444C:s={job.width}x{job.height}:r={frame_rate_text(job.fps)}"
-                f":d={duration_seconds:.6f}[vpbg];"
+                f":d={output_seconds:.9f}[vpbg];"
                 "[vpbg][vpin]overlay=0:0:format=auto[vpcomp];"
                 f"[vpcomp]fps={_PREVIEW_FPS},scale={preview_width}:-2[vprev]"
             )
@@ -979,6 +995,12 @@ def build_render_command(
             command.extend(input_args)
         if audio_chains:
             filter_graph += ";" + "".join(audio_chains).rstrip(";")
+            if selected:
+                filter_graph = filter_graph.replace("[aout]", "[afull]")
+                filter_graph += (
+                    f";[afull]apad,atrim=start={selected.start_seconds:.9f}"
+                    f":duration={output_seconds:.9f},asetpts=PTS-STARTPTS[aout]"
+                )
     elif job.include_audio and not is_png_sequence(job.output_format):
         # MP4 与透明 MOV 都携带音频；PNG 序列的 image2 输出装不下音频。
         if job.audio_path is not None:
@@ -1012,10 +1034,15 @@ def build_render_command(
         command.extend(["-map", f"{audio_input_index}:a:0?"])
         # Keep the audio timeline as long as the rendered video. apad emits
         # silence after EOF; the output -t bounds both streams to the job.
-        command.extend(["-af", "apad"])
+        audio_filter = "apad"
+        if selected:
+            audio_filter += (f",atrim=start={selected.start_seconds:.9f}"
+                             f":duration={output_seconds:.9f},asetpts=PTS-STARTPTS")
+        command.extend(["-af", audio_filter])
     has_output_audio = audio_input_index is not None or roll_audio_mapped
     command.extend(
-        ["-t", f"{duration_seconds:.6f}", "-r", frame_rate_text(job.fps), "-fps_mode", "cfr"]
+        ["-t", f"{output_seconds:.9f}" if selected else f"{duration_seconds:.6f}",
+         "-r", frame_rate_text(job.fps), "-fps_mode", "cfr"]
     )
     if job.output_format == OUTPUT_FORMAT_MP4:
         command.extend(

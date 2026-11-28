@@ -113,3 +113,6 @@ class RenderJob:
     """标题 tail 锚定时长（display 坐标的内容结束时刻；前黑后黑生效时由渲染器冻结）。"""
     use_skia_backend: bool | None = None
     """Session choice captured when export starts. None honors the launch setting."""
+    export_start_ms: int = 0
+    export_end_ms: int | None = None
+    """Optional clip in complete display-timeline coordinates; end is exclusive."""

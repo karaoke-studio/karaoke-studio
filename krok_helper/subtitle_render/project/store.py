@@ -535,6 +535,7 @@ def project_output_payload(
     codec: str = "h264",
     native_export_enabled: bool = False,
     bitrate_mbps: int = DEFAULT_VIDEO_BITRATE_MBPS,
+    clip_range: tuple[int, int] | None = None,
 ) -> dict[str, Any]:
     return {
         "encoder_mode": encoder_mode,
@@ -544,4 +545,5 @@ def project_output_payload(
         "codec": codec,
         "output_path": output_path,
         "native_export_enabled": bool(native_export_enabled),
+        **({"clip_range": list(clip_range)} if clip_range is not None else {}),
     }

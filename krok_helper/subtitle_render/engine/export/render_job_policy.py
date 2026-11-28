@@ -285,6 +285,9 @@ def validate_render_job(job: RenderJob) -> None:
         _validate_roll_segment(job.pre_roll, "前黑")
     if job.post_roll is not None:
         _validate_roll_segment(job.post_roll, "后黑")
+    if job.export_start_ms or job.export_end_ms is not None:
+        from .export_range import resolve_export_range
+        resolve_export_range(resolve_duration_ms(job), job.fps, job.export_start_ms, job.export_end_ms)
 
 
 def resolve_duration_ms(job: RenderJob) -> int:

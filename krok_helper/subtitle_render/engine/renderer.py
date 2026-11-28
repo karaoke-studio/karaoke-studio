@@ -27,7 +27,8 @@ import numpy as np
 from PyQt6.QtGui import QColor, QImage, QPainter
 
 from krok_helper.errors import ExportCancelled, ProcessingError
-from krok_helper.subtitle_render.domain.frame_rate import frame_count, frame_timestamp
+from krok_helper.subtitle_render.domain.frame_rate import frame_count, frame_timestamp, frame_rate
+from krok_helper.subtitle_render.engine.export.export_range import resolve_export_range
 from krok_helper.ffmpeg import _build_subprocess_kwargs, find_tool, terminate_process
 from krok_helper.subtitle_render.engine.export.encoder_select import (
     ENCODER_VIDEOTOOLBOX,
@@ -383,7 +384,9 @@ def _render_subtitle_video_prepared(
             }
         )
     job = replace(job, **freeze_kwargs)
-    total_frames = _frame_count(duration_ms, job.fps)
+    total_frames = resolve_export_range(
+        duration_ms, job.fps, job.export_start_ms, job.export_end_ms,
+    ).count
     from krok_helper.subtitle_render.native.backend import skia_requested
     skia_active = skia_requested(job.use_skia_backend)
     if skia_active:
@@ -798,6 +801,10 @@ def _render_subtitle_video_prepared(
         monitor.set_stage("完成")
         monitor.mark_finished()
     return job.output_path
+
+
+def _export_start_frame(job: RenderJob) -> int:
+    return round(job.export_start_ms * frame_rate(job.fps) / 1000)
 
 
 def _frame_count(duration_ms: int, fps: int | float) -> int:
@@ -1373,14 +1380,15 @@ def _write_frames_native(
         if enabled is None:
             enabled = os.environ.get("KROK_SUBTITLE_GPU_EXPORT", "1").lower() not in {"0", "false", "off", "no"}
         factory = partial(SkiaRendererProcess, selection=SkiaSelection.from_environment(gpu_enabled=bool(enabled)), on_backend_info=logger)
-        timestamps = [frame_timestamp(index, job.fps) for index in range(total_frames)]
+        timestamps = [frame_timestamp(_export_start_frame(job) + index, job.fps) for index in range(total_frames)]
         frames_at_times = iter_native_rgba_frames_at_times(job.track, job.style, timestamps, process_factory=factory,
                                                           extra_tracks=list(job.extra_tracks), verify_frame_identity=True,
                                                           reuse_range_mapping=True, borrow_rgba=True,
                                                           **options)
         frames = (frame for _, frame in frames_at_times)
     else:
-        frames = iter_native_rgba_frames(job.track, job.style, total_frames=total_frames, **options)
+        frames = iter_native_rgba_frames(job.track, job.style, total_frames=total_frames,
+                                         start_frame=_export_start_frame(job), **options)
     try:
         for frame in frames:
             if should_cancel is not None and should_cancel():
@@ -1472,7 +1480,7 @@ def _write_frames_gpu(
     while written < total_frames:
         base_written = written
         remaining = total_frames - written
-        start_frame = written
+        start_frame = _export_start_frame(job) + written
         # 重启后重新打印准备进度；原先的预扫/准备/流水线进度行保持不动。
         last_prepare_bucket = -1
         try:
@@ -1758,7 +1766,7 @@ def _write_frames_single(
         if should_cancel is not None and should_cancel():
             terminate_process(process)
             raise ExportCancelled("已停止导出。")
-        t_ms = frame_timestamp(index, job.fps)
+        t_ms = frame_timestamp(_export_start_frame(job) + index, job.fps)
         if monitor is not None:
             monitor.begin_frame(index)
         frame = _frame_bytes(job, t_ms, strip_top, transparent, buffer, empty_frame)
@@ -1962,7 +1970,7 @@ def _render_worker_chunk(task: tuple[int, int]) -> bytes:
     counter = _W_CTX.get("progress_counter")
     out = bytearray()
     for index in range(start, start + count):
-        t_ms = frame_timestamp(index, job.fps)
+        t_ms = frame_timestamp(_export_start_frame(job) + index, job.fps)
         out += _frame_bytes(job, t_ms, strip_top, transparent, buffer, empty_frame)
         if counter is not None:
             # 逐帧心跳：父进程据此判断「还在渲」而不是按总时长拍脑袋超时。
@@ -2087,7 +2095,7 @@ def _write_frames_single_bands(
         if should_cancel is not None and should_cancel():
             terminate_process(process)
             raise ExportCancelled("已停止导出。")
-        t_ms = frame_timestamp(index, job.fps)
+        t_ms = frame_timestamp(_export_start_frame(job) + index, job.fps)
         if monitor is not None:
             monitor.begin_frame(index)
         frame = _frame_bytes_bands(
@@ -2138,7 +2146,7 @@ def _render_worker_chunk_bands(task: tuple[int, int]) -> bytes:
     counter = _WB_CTX.get("progress_counter")
     out = bytearray()
     for index in range(start, start + count):
-        t_ms = frame_timestamp(index, job.fps)
+        t_ms = frame_timestamp(_export_start_frame(job) + index, job.fps)
         out += _frame_bytes_bands(job, t_ms, bands, transparent, buffer, empty_frame)
         if counter is not None:
             counter.value += 1
