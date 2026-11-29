@@ -4213,6 +4213,37 @@ def test_char_role_dialog_confirm_writes_back_with_undo_redo(
     assert [ch.role_label for ch in track.lines[0].chars] == labels
 
 
+def test_line_edit_dialogs_are_released_after_each_use(qapp, monkeypatch):
+    from PyQt6.QtCore import QEvent
+    from PyQt6.QtWidgets import QDialog
+
+    panel = lyrics_list.LyricsPanel()
+    panel.set_track(_mixed_track())
+    panel.set_role_options(["A", "B"])
+    results = iter([True, False] * 3)
+    for dialog_type in (lyrics_list._CharRoleDialog, lyrics_list._LineAnimationDialog):
+        monkeypatch.setattr(
+            dialog_type, "exec",
+            lambda self: (QDialog.DialogCode.Accepted if next(results)
+                          else QDialog.DialogCode.Rejected),
+        )
+    emitted = []
+    panel.charRolesChanged.connect(lambda *args: emitted.append(args))
+    panel.animationOverrideRequested.connect(lambda *args: emitted.append(args))
+
+    for _ in range(2):
+        panel._edit_char_roles(0)
+    for _ in range(2):
+        panel._edit_animation_rows([0])
+    QApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+
+    # Accepted edits still reach the host; neither branch leaves a hidden
+    # dialog parented to the panel for the rest of the session.
+    assert len(emitted) == 1
+    assert panel.findChildren(lyrics_list._CharRoleDialog) == []
+    assert panel.findChildren(lyrics_list._LineAnimationDialog) == []
+
+
 def test_char_roles_write_back_with_undo_redo(qapp, monkeypatch, tmp_path):
     monkeypatch.setenv("KARAOKE_STUDIO_SETTINGS_DIR", str(tmp_path / "settings"))
     win = _make_window(qapp, monkeypatch)

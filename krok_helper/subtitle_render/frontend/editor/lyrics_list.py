@@ -147,6 +147,14 @@ COL_LAYOUT = 4
 
 _COLUMN_HEADERS = ["轨", "角色", "特效", "内容", "布局"]
 
+
+def _release_dialog(dialog: QDialog) -> None:
+    """Free a per-use dialog; exec() alone leaves it parented to its opener."""
+    try:
+        dialog.deleteLater()
+    except RuntimeError:
+        pass  # Parent destruction may already have ended the nested loop.
+
 _ROW_HEIGHT = 34
 _BLANK_ROW_HEIGHT = 18
 #: 大列表填充时每多少行让出一次事件循环（进度动画保活）。
@@ -1389,9 +1397,12 @@ class _CharRoleDialog(ModelessDialog):
         # 直接打开图片导唱符设置：走字前/后图片由用户自选槽位（不固定进
         # 走字前），走字前选 SVG 时保持原有矢量替换。
         dialog = GuideBitmapSettingsDialog(parent=self)
-        if dialog.exec() != QDialog.DialogCode.Accepted:
-            return
-        symbol = guide_symbol_from_bitmap_dialog(dialog, count=1)
+        try:
+            if dialog.exec() != QDialog.DialogCode.Accepted:
+                return
+            symbol = guide_symbol_from_bitmap_dialog(dialog, count=1)
+        finally:
+            _release_dialog(dialog)
         if symbol is None:
             return
         self._chips.replace_selected_vector_symbol(
@@ -3760,20 +3771,22 @@ class LyricsPanel(DropPanel):
                 None,
             ),
         )
-        if dialog.exec() == QDialog.DialogCode.Accepted:
+        try:
+            if dialog.exec() != QDialog.DialogCode.Accepted:
+                return
             target_rows = list(valid_rows)
-            self.animationOverrideRequested.emit(
-                target_rows, dialog.animation_override()
-            )
-            # 三个行级开关恒按选中值发（无「不修改」档）；宿主 handler
-            # 对等值有快路径，未改动的行不会产生可撤销编辑。
-            self.volumeHostRequested.emit(
-                target_rows, dialog.volume_host_value()
-            )
-            self.litHostRequested.emit(target_rows, dialog.lit_host_value())
-            self.wipeReverseRequested.emit(
-                target_rows, bool(dialog.wipe_reverse_value())
-            )
+            override = dialog.animation_override()
+            volume_host = dialog.volume_host_value()
+            lit_host = dialog.lit_host_value()
+            wipe_reverse = bool(dialog.wipe_reverse_value())
+        finally:
+            _release_dialog(dialog)
+        self.animationOverrideRequested.emit(target_rows, override)
+        # 三个行级开关恒按选中值发（无「不修改」档）；宿主 handler
+        # 对等值有快路径，未改动的行不会产生可撤销编辑。
+        self.volumeHostRequested.emit(target_rows, volume_host)
+        self.litHostRequested.emit(target_rows, lit_host)
+        self.wipeReverseRequested.emit(target_rows, wipe_reverse)
 
     def _edit_char_roles(self, row: int) -> None:
         """打开行内逐字符角色编辑器，确定后按整行标签列表发给宿主。"""
@@ -3829,10 +3842,13 @@ class LyricsPanel(DropPanel):
             protected_prefix_count=protected_count,
             allow_svg_replacement=True,
         )
-        if dialog.exec() != QDialog.DialogCode.Accepted:
-            return
-        labels = dialog.char_labels()
-        vectors = dialog.char_vector_symbols()
+        try:
+            if dialog.exec() != QDialog.DialogCode.Accepted:
+                return
+            labels = dialog.char_labels()
+            vectors = dialog.char_vector_symbols()
+        finally:
+            _release_dialog(dialog)
         if replacement_count:
             # 全序列模式：guide_labels=None 标记，labels/vectors 对齐全部源字符。
             if vectors != original_vectors:
