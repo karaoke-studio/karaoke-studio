@@ -535,8 +535,6 @@ class PreviewPlayerWindow(QWidget):
     def _create_threaded_canvas(self, qml_directory, _viewport):
         from .skia_threaded_canvas import SkiaThreadedCanvas
         self._threaded_canvas = SkiaThreadedCanvas(qml_directory, self)
-        if (probe := getattr(self._owner, '_ui_response_probe', None)) is not None:
-            probe.bind_surface(self._threaded_canvas)
         return self._threaded_canvas
 
     def shutdown(self) -> None:

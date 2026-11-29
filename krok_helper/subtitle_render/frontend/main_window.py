@@ -35,7 +35,6 @@ import subprocess
 import sys
 import tempfile
 import threading
-from .preview.ui_response_probe import trace_ui_phase
 from ..settings.save_runtime import AppPreferenceSaveRuntime
 import time
 from typing import Any, Callable, Collection, Optional, TYPE_CHECKING
@@ -6921,7 +6920,6 @@ class SubtitleRenderWindow(QWidget):
             roll_plan=roll_plan if roll_plan.active else None,
         )
 
-    @trace_ui_phase('style_apply')
     def _apply_style(self, style: Style) -> None:
         previous = self._style
         style = ensure_page_layout_defaults(style)
@@ -7504,7 +7502,6 @@ class SubtitleRenderWindow(QWidget):
         """纯尾沿防抖：每次样式变化只重置计时器，停手后才渲最后一版。"""
         self._preview_style_refresh_timer.start()
 
-    @trace_ui_phase('preview_style')
     def _apply_preview_style_now(self) -> None:
         self._preview_style_refresh_timer.stop()
         # 标题条目编辑走局部重排（歌词布局计划按签名复用）；其余全量。
@@ -11889,7 +11886,6 @@ class SubtitleRenderWindow(QWidget):
         self._preference_save_runtime.invalidate()
         self._persisted_state_save_timer.start()
 
-    @trace_ui_phase('settings_flush')
     def _flush_persisted_state_save(self) -> None:
         """有待落盘的偏好就立刻写一次，否则什么都不做。"""
         self._persisted_state_save_timer.stop()
@@ -11899,7 +11895,6 @@ class SubtitleRenderWindow(QWidget):
             self._splitter_save_timer.stop()
             self._preference_save_runtime.shutdown()
 
-    @trace_ui_phase('settings_save')
     def _save_persisted_state(self) -> None:
         self._persisted_state_save_timer.stop()
         self._persisted_state_dirty = False
@@ -11966,8 +11961,6 @@ class SubtitleRenderWindow(QWidget):
 
     def _on_preference_save_completed(self, revision, snapshot, result, error) -> None:
         current = revision == self._preference_save_runtime.revision
-        if (probe := getattr(self, '_ui_response_probe', None)) is not None:
-            probe.record('settings_background_end', revision=revision, current=current, error=str(error) if error else '')
         if error is not None:
             logging.getLogger(__name__).warning('保存字幕渲染模块设置失败: %s', error)
             if current:

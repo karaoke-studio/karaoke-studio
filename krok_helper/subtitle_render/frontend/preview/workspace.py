@@ -74,11 +74,6 @@ class PreviewWorkspaceView(QWidget):
         outer.setContentsMargins(24, 4, 24, 4)
         outer.setSpacing(4)
 
-        from .ui_response_probe import UiResponseProbe, enabled as ui_probe_enabled
-        if ui_probe_enabled():
-            owner._ui_response_probe = UiResponseProbe(owner)
-            outer.addWidget(owner._ui_response_probe.button, 0, Qt.AlignmentFlag.AlignLeft)
-
         body = QSplitter(Qt.Orientation.Vertical)
         body.setChildrenCollapsible(False)
         workspace = QSplitter(Qt.Orientation.Horizontal)
