@@ -2,7 +2,7 @@
 from PyQt6.QtCore import QObject, pyqtSignal
 from PyQt6.QtQuick import QQuickWindow
 
-from krok_helper.subtitle_render.native.skia_process import resolve_skia_renderer_path
+from krok_helper.subtitle_render.native.skia_process import resolve_skia_renderer_path, skia_qml_import_dir
 from .quick_graphics_api import required_quick_graphics_api
 from .skia_quick_clock import SkiaQuickClock
 from .skia_quick_scene import SkiaQuickScene
@@ -21,7 +21,7 @@ class SkiaQuickPreview(QObject):
         if canvas_factory is None:
             from .skia_quick_canvas import SkiaQuickCanvas
             canvas_factory = SkiaQuickCanvas
-        self._canvas = canvas_factory(self._binary.parent / 'qml', viewport)
+        self._canvas = canvas_factory(skia_qml_import_dir(self._binary), viewport)
         self._surface_widget = getattr(self._canvas, 'container', self._canvas)
         self._surface_widget.hide()
         self._canvas.graphics_reported.connect(self._check_graphics)

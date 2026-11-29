@@ -286,7 +286,7 @@ jobs:
           sudo apt-get install -y g++-12 ninja-build xz-utils libportaudio2 libasound2 \
             libegl1 libgl1 libfontconfig1 libdbus-1-3 libxkbcommon0 libxkbcommon-x11-0 \
             libxcb-cursor0 libxcb-icccm4 libxcb-keysyms1 libxcb-shape0 libnss3 libxcomposite1 \
-            libxdamage1 libxrandr2 libxtst6 libvulkan1 \
+            libxdamage1 libxrandr2 libxtst6 libvulkan1 libpulse0 \
             libgl-dev libegl-dev libxkbcommon-dev libvulkan-dev
           wget -qO- https://apt.llvm.org/llvm-snapshot.gpg.key | sudo tee /etc/apt/trusted.gpg.d/apt.llvm.org.asc
           echo "deb http://apt.llvm.org/jammy/ llvm-toolchain-jammy-21 main" | sudo tee /etc/apt/sources.list.d/llvm-21.list

@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import os
 import re
 from pathlib import Path
 
@@ -113,3 +114,39 @@ def test_native_preview_deployment_fails_before_copying_an_incomplete_module(tmp
     with pytest.raises(FileNotFoundError, match='subtitle_skia_preview.dll'):
         deploy_preview_module(tmp_path / 'native', tmp_path / 'app', 'win32')
     assert not (tmp_path / 'app').exists()
+
+
+def test_macos_bundle_deployment_keeps_data_out_of_code_directories(tmp_path):
+    from scripts.skia_build.deployment import deploy_macos_bundle_module
+
+    source = tmp_path / 'native/qml/Krok/SubtitleSkia'
+    source.mkdir(parents=True)
+    for name in ('qmldir', 'subtitle_skia_preview.qmltypes', 'libsubtitle_skia_preview.dylib'):
+        (source / name).write_bytes(name.encode())
+    app = tmp_path / 'Lin-K Lyrics.app'
+    try:
+        deploy_macos_bundle_module(tmp_path / 'native', app)
+    except OSError as error:  # Windows without symlink privilege
+        pytest.skip(f'symlinks unavailable: {error}')
+    code = app / 'Contents/Frameworks/qml/Krok/SubtitleSkia'
+    data = app / 'Contents/Resources/qml/Krok/SubtitleSkia'
+    assert not (app / 'Contents/MacOS').exists()
+    library = code / 'libsubtitle_skia_preview.dylib'
+    assert library.is_file() and not library.is_symlink()
+    assert {path.name for path in data.iterdir()} == {'qmldir', 'subtitle_skia_preview.qmltypes'}
+    for name in ('qmldir', 'subtitle_skia_preview.qmltypes'):
+        link = code / name
+        assert link.is_symlink() and not Path(os.readlink(link)).is_absolute()
+        assert link.read_bytes() == name.encode()
+
+
+def test_qml_import_dir_prefers_signed_bundle_layout(tmp_path):
+    from krok_helper.subtitle_render.native.skia_process import skia_qml_import_dir
+
+    contents = tmp_path / 'Lin-K Lyrics.app/Contents'
+    binary = contents / 'MacOS/krok_skia_subtitle_renderer'
+    assert skia_qml_import_dir(binary) == contents / 'MacOS/qml'
+    (contents / 'Frameworks/qml').mkdir(parents=True)
+    assert skia_qml_import_dir(binary) == contents / 'Frameworks/qml'
+    plain = tmp_path / 'dist/krok_skia_subtitle_renderer'
+    assert skia_qml_import_dir(plain) == tmp_path / 'dist/qml'

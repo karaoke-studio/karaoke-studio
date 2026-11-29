@@ -430,7 +430,7 @@ fi
 # the bundle is signed inside out below.
 cp -f "$SKIA_NATIVE_DIR/krok_skia_subtitle_renderer" "$APP_DIST/Contents/MacOS/krok_skia_subtitle_renderer"
 chmod +x "$APP_DIST/Contents/MacOS/krok_skia_subtitle_renderer"
-"$PYTHON_BIN" -m scripts.skia_build.deployment "$SKIA_NATIVE_DIR" "$APP_DIST/Contents/MacOS"
+"$PYTHON_BIN" -m scripts.skia_build.deployment --macos-bundle "$SKIA_NATIVE_DIR" "$APP_DIST"
 
 echo "Updating macOS package version and language metadata..."
 "$PYTHON_BIN" "$PROJECT_ROOT/scripts/update_macos_version.py" "$APP_DIST/Contents/Info.plist"

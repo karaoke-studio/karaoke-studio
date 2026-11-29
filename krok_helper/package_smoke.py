@@ -163,7 +163,7 @@ def run_skia_subtitle_smoke() -> int:
         SkiaRendererProcess,
         SkiaSelection,
     )
-    from krok_helper.subtitle_render.native.skia_process import resolve_skia_renderer_path
+    from krok_helper.subtitle_render.native.skia_process import resolve_skia_renderer_path, skia_qml_import_dir
 
     app = QApplication.instance() or QApplication([])
     family = QFontDatabase.systemFont(QFontDatabase.SystemFont.GeneralFont).family()
@@ -192,7 +192,7 @@ def run_skia_subtitle_smoke() -> int:
     from krok_helper.subtitle_render.frontend.preview import skia_quick_canvas
 
     engine = QQmlEngine()
-    engine.addImportPath(str(path.parent / "qml"))
+    engine.addImportPath(str(skia_qml_import_dir(path)))
     component = QQmlComponent(engine, QUrl.fromLocalFile(str(
         Path(skia_quick_canvas.__file__).with_suffix(".qml"))))
     root = component.create()

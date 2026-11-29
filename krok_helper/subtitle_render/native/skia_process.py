@@ -44,6 +44,20 @@ def resolve_skia_renderer_path() -> Path:
     raise NativeRendererError("未找到 Skia 字幕 sidecar，请先用 --qt-root 构建或设置 KROK_SUBTITLE_SKIA_RENDERER")
 
 
+def skia_qml_import_dir(binary: Path) -> Path:
+    """QML import root holding Krok.SubtitleSkia for the sidecar at ``binary``.
+
+    A signed macOS bundle cannot keep the module in Contents/MacOS, so packages
+    place it under Contents/Frameworks/qml; elsewhere it sits beside the binary.
+    """
+    parent = binary.parent
+    if parent.name == "MacOS" and parent.parent.name == "Contents":
+        bundled = parent.parent / "Frameworks" / "qml"
+        if bundled.is_dir():
+            return bundled
+    return parent / "qml"
+
+
 # The sidecar and this client ship from one source tree. Any change to the IR,
 # measurement or frame protocol bumps this single version on both sides.
 SKIA_PROTOCOL = 13

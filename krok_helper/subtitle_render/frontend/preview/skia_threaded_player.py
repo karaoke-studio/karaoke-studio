@@ -16,7 +16,7 @@ from .playback import PlaybackController
 from .preview_view import TransportBar
 from .preview_async import PREVIEW_QUALITY_OPTIONS, preview_quality_render_scale
 from .. import SUBTITLE_RENDER_ASSET_DIR
-from ...native.skia_process import resolve_skia_renderer_path
+from ...native.skia_process import resolve_skia_renderer_path, skia_qml_import_dir
 from ...native.skia_backend import SkiaSelection
 
 _FILTER_KINDS = ('none', 'chromatic', 'wave', 'glitch', 'bloom')
@@ -210,7 +210,7 @@ class SkiaThreadedPlayer(QQuickView, SkiaQuickSurface):
         self.setPersistentSceneGraph(True)
         self._binary = Path(executable) if executable else resolve_skia_renderer_path()
         self._require_hardware = SkiaSelection.from_environment().require_hardware
-        self.engine().addImportPath(str(self._binary.parent / 'qml'))
+        self.engine().addImportPath(str(skia_qml_import_dir(self._binary)))
         # Reuse the existing single-player transport/clock semantics. The hidden
         # widget holds state only; all visible controls belong to the Quick scene.
         self.transport = TransportBar(owner)
