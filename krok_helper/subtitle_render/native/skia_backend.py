@@ -21,6 +21,7 @@ from .backend import (
 )
 from .skia_process import SkiaSidecarProcess, resolve_skia_renderer_path
 from .skia_ipc import OwnedPosixRings
+from .skia_text import SkiaTextMetricsSession
 
 _log = logging.getLogger(__name__)
 
@@ -58,6 +59,7 @@ class SkiaRendererProcess(SkiaSidecarProcess):
     def __init__(self, executable_path=None, *, selection: SkiaSelection | None = None, on_backend_info=None, **kwargs) -> None:
         self._posix_rings = OwnedPosixRings()
         super().__init__(executable_path, **kwargs)
+        self._metrics_session = SkiaTextMetricsSession(self.executable_path)
         self.selection = selection or SkiaSelection.from_environment()
         self.skia_info: dict[str, Any] = {}
         self._on_backend_info = on_backend_info or logging.getLogger(__name__).info
@@ -65,6 +67,8 @@ class SkiaRendererProcess(SkiaSidecarProcess):
     def start(self) -> dict[str, Any]:
         if self.is_running:
             return {"ok": True, "event": "already_running"}
+        if self._metrics_session.closed:
+            self._metrics_session = SkiaTextMetricsSession(self.executable_path)
         started_at = time.monotonic()
         ready = super().start()
         ready_ms = (time.monotonic() - started_at) * 1000.0
@@ -128,6 +132,7 @@ class SkiaRendererProcess(SkiaSidecarProcess):
                     executable=self.executable_path,
                     missing_fallbacks=missing_fallbacks,
                     force_safe_fallback=force_safe,
+                    metrics_session=self._metrics_session,
                     **kwargs,
                 )
             except (ValueError, NotImplementedError) as exc:
@@ -277,10 +282,13 @@ class SkiaRendererProcess(SkiaSidecarProcess):
 
     def close(self):
         try: super().close()
-        finally: self._posix_rings.cleanup()
+        finally:
+            self._metrics_session.close()
+            self._posix_rings.cleanup()
 
     def abort(self, **kwargs):
         try:
+            self._metrics_session.abort(**kwargs)
             super().abort(**kwargs)
             if self._process is not None:
                 try: self._process.wait(timeout=1)

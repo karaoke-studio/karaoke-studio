@@ -9,6 +9,24 @@ from PyQt6.QtCore import QObject, QRunnable, QThreadPool, QTimer, Qt, pyqtSignal
 from krok_helper.subtitle_render.engine.text.font_preparation import iter_prepare_fonts
 from krok_helper.subtitle_render.native.skia_fonts import SkiaFontResourceMissingError
 from krok_helper.subtitle_render.native.skia_scene import prepare_skia_scene_ir
+from krok_helper.subtitle_render.native.skia_text import SkiaTextMetricsSession
+
+
+class _CloseMetrics(QRunnable):
+    def __init__(self, session):
+        super().__init__()
+        self.session = session
+
+    def run(self):
+        self.session.close()
+
+
+def _release_metrics(holder):
+    session = holder.pop('session', None)
+    if session is not None:
+        # A superseded preparation may still hold the connection. Reap it on
+        # the pool after its borrow finishes, never wait on the GUI thread.
+        QThreadPool.globalInstance().start(_CloseMetrics(session))
 
 
 class _SceneResult(QObject):
@@ -16,17 +34,18 @@ class _SceneResult(QObject):
 
 
 class _PrepareScene(QRunnable):
-    def __init__(self, revision, track, style, options):
+    def __init__(self, revision, track, style, options, metrics_session):
         super().__init__()
         self.result = _SceneResult()
         self.revision = revision
         self.track = track
         self.style = style
         self.options = options
+        self.metrics_session = metrics_session
 
     def run(self):
         try:
-            ir = prepare_skia_scene_ir(self.track, self.style, **self.options)
+            ir = prepare_skia_scene_ir(self.track, self.style, metrics_session=self.metrics_session, **self.options)
             data = json.dumps(ir, ensure_ascii=False, allow_nan=False).encode('utf-8')
         except Exception as exc:
             self.result.finished.emit(
@@ -51,6 +70,9 @@ class SkiaQuickScene(QObject):
         self._retried_missing_revision = -1
         self._running = None
         self._font_steps = None
+        self._metrics_holder = {}
+        # Do not capture this QObject in its own destruction callback.
+        self.destroyed.connect(lambda _=None, holder=self._metrics_holder: _release_metrics(holder))
         self._timer = QTimer(self)
         self._timer.setInterval(1)
         self._timer.timeout.connect(self._prepare_fonts)
@@ -72,6 +94,7 @@ class SkiaQuickScene(QObject):
         self._active_source = None
         self._font_steps = None
         self._timer.stop()
+        _release_metrics(self._metrics_holder)
         self._canvas.clear_scene(self._revision)
 
     def _prepare_fonts(self) -> None:
@@ -90,7 +113,15 @@ class SkiaQuickScene(QObject):
                 self._font_steps = None
                 self._active_source = self._pending
                 self._pending = None
-                task = _PrepareScene(revision, track, style, options)
+                executable = options.get('executable')
+                session = self._metrics_holder.get('session')
+                if session is not None and str(session.executable_path) != str(executable):
+                    _release_metrics(self._metrics_holder)
+                    session = None
+                if session is None:
+                    session = SkiaTextMetricsSession(executable)
+                    self._metrics_holder['session'] = session
+                task = _PrepareScene(revision, track, style, options, session)
                 self._running = task
                 task.result.finished.connect(self._python_prepared, Qt.ConnectionType.QueuedConnection)
                 QThreadPool.globalInstance().start(task)

@@ -53,6 +53,7 @@ def prepare_skia_scene_ir(
     executable=None,
     missing_fallbacks=None,
     force_safe_fallback: bool = False,
+    metrics_session=None,
     **options,
 ):
     from krok_helper.subtitle_render.engine.render.skia_ir import build_skia_render_ir
@@ -60,7 +61,8 @@ def prepare_skia_scene_ir(
     started_at = time.monotonic()
 
     def _compile(resolver: SkiaFontResolver):
-        with SkiaTextMetricsProcess(executable) as metrics:
+        connection = metrics_session.borrow() if metrics_session is not None else SkiaTextMetricsProcess(executable)
+        with connection as metrics:
             built = build_skia_render_ir(
                 track,
                 style,

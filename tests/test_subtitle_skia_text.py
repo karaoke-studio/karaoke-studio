@@ -364,3 +364,35 @@ def test_sample_comparison_keeps_resource_and_cluster_identity_exact():
                  ({'run_indices': [0, 1]}, {'run_indices': [0, 1.000001]}),
                  ({'font_identity': 'old'}, {'font_identity': 'new'})):
         with pytest.raises(ValueError): compare(a, b)
+
+
+def test_cached_metrics_reread_replaced_font_content_at_same_path_size_and_mtime(binary, tmp_path, monkeypatch):
+    import hashlib
+    from skia_text_fixture import make_font
+    from krok_helper.subtitle_render.native.skia_text import SkiaTextMetricsSession
+
+    path = make_font(tmp_path / 'cached.ttf', a_width=600)
+    stamp = path.stat()
+    calls = []
+    original = SkiaTextMetricsProcess.measure
+    def measure(process, fonts, runs):
+        calls.append(process.process_id)
+        return original(process, fonts, runs)
+    monkeypatch.setattr(SkiaTextMetricsProcess, 'measure', measure)
+    session = SkiaTextMetricsSession(binary)
+    def snapshot():
+        fonts = {'main': {'path': str(path), 'sha256': hashlib.sha256(path.read_bytes()).hexdigest()}}
+        return session.measure(fonts, [{'font_ids': ['main'], 'size': 48, 'cells': ['A']}])
+    try:
+        first = snapshot()
+        assert snapshot() == first and len(calls) == 1
+        make_font(path, a_width=900)
+        os.utime(path, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+        assert path.stat().st_size == stamp.st_size and path.stat().st_mtime_ns == stamp.st_mtime_ns
+        replaced = snapshot()
+        assert replaced[0]['cells'][0]['advance'] > first[0]['cells'][0]['advance']
+        assert replaced[0]['cells'][0]['font_identity'] != first[0]['cells'][0]['font_identity']
+        assert len(calls) == 2 and calls[0] == calls[1]
+        assert snapshot() == replaced and len(calls) == 2
+    finally:
+        session.close()

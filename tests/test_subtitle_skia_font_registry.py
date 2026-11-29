@@ -898,3 +898,64 @@ def test_in_skia_safe_fallback_recovers_font_resource_error_on_worker(binary, re
     assert missing[broken_family] != broken_family
     rendered = frames(binary, ir, 'raster')
     assert rendered[1][..., 3].max() > 0
+
+
+def test_animation_switches_reuse_metrics_and_keep_complete_scene_ir_identical(binary, registry, monkeypatch):
+    from krok_helper.subtitle_render.native.skia_scene import prepare_skia_scene_ir
+    from krok_helper.subtitle_render.native.skia_text import SkiaTextMetricsSession
+
+    for key, family in [('main', MAIN), ('ruby', RUBY), ('role', ROLE)]:
+        registry.add(key, registry.font(key, family, 600))
+    track, style = source()
+    list(iter_prepare_skia_fallbacks(track, style))
+    calls = []
+    measure = SkiaTextMetricsProcess.measure
+    def measured(process, fonts, runs):
+        calls.append(process.process_id)
+        return measure(process, fonts, runs)
+    monkeypatch.setattr(SkiaTextMetricsProcess, 'measure', measured)
+    session = SkiaTextMetricsSession(binary)
+    options = dict(executable=binary, width=640, height=360, fps=60)
+    try:
+        for entry, exit in [('none', 'none'), ('fade', 'fade'), ('slide_in', 'slide_out'), ('spin_flip', 'fade')]:
+            appearance = replace(style, entry_anim=entry, exit_anim=exit)
+            expected = prepare_skia_scene_ir(track, appearance, **options)
+            calls.clear()
+            actual = prepare_skia_scene_ir(track, appearance, metrics_session=session, **options)
+            assert actual == expected
+            if entry == 'none':
+                assert calls and len(set(calls)) == 1
+            else:
+                assert not calls, 'Animation-only changes must reuse all body/ruby measurements'
+    finally:
+        session.close()
+
+
+def test_renderer_owns_metrics_until_close_and_keeps_reconfiguration_working(binary, registry, monkeypatch):
+    for key, family in [('main', MAIN), ('ruby', RUBY), ('role', ROLE)]:
+        registry.add(key, registry.font(key, family, 600))
+    track, style = source()
+    list(iter_prepare_skia_fallbacks(track, style))
+    calls = []
+    original = SkiaTextMetricsProcess.measure
+    def measure(process, fonts, runs):
+        calls.append(process)
+        return original(process, fonts, runs)
+    monkeypatch.setattr(SkiaTextMetricsProcess, 'measure', measure)
+    with SkiaRendererProcess(binary, selection=selection('raster')) as process:
+        for entry in ['none', 'fade', 'spin_flip']:
+            process.configure(track, replace(style, entry_anim=entry), width=640, height=360, fps=60)
+            if entry == 'none':
+                first_calls = len(calls)
+                assert first_calls > 0 and calls[0].is_running
+            else:
+                assert len(calls) == first_calls
+        assert all(item is calls[0] for item in calls)
+    assert not calls[0].is_running
+    try:
+        process.start()
+        process.configure(track, style, width=640, height=360, fps=60)
+        assert len(calls) > first_calls and calls[-1] is not calls[0]
+    finally:
+        process.close()
+    assert not calls[-1].is_running
