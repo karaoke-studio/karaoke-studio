@@ -125,7 +125,7 @@ def test_macos_bundle_deployment_keeps_data_out_of_code_directories(tmp_path):
         (source / name).write_bytes(name.encode())
     app = tmp_path / 'Lin-K Lyrics.app'
     try:
-        deploy_macos_bundle_module(tmp_path / 'native', app)
+        deploy_macos_bundle_module(tmp_path / 'native', app, bind_qt=False)
     except OSError as error:  # Windows without symlink privilege
         pytest.skip(f'symlinks unavailable: {error}')
     code = app / 'Contents/Frameworks/qml/Krok/SubtitleSkia'
@@ -150,3 +150,44 @@ def test_qml_import_dir_prefers_signed_bundle_layout(tmp_path):
     assert skia_qml_import_dir(binary) == contents / 'Frameworks/qml'
     plain = tmp_path / 'dist/krok_skia_subtitle_renderer'
     assert skia_qml_import_dir(plain) == tmp_path / 'dist/qml'
+
+
+def test_macos_plugin_rebinds_rpath_to_bundled_qt(tmp_path, monkeypatch):
+    import subprocess
+    from types import SimpleNamespace
+    from scripts.skia_build import deployment
+
+    app = tmp_path / 'Lin-K Lyrics.app'
+    qt_lib = app / deployment.BUNDLED_QT_LIB
+    (qt_lib / 'QtCore.framework').mkdir(parents=True)
+    sdk = tmp_path / 'sdk'
+    (sdk / 'lib/QtConcurrent.framework/Versions/A').mkdir(parents=True)
+    (sdk / 'lib/QtConcurrent.framework/Versions/A/QtConcurrent').write_bytes(b'lib')
+    (sdk / 'lib/QtConcurrent.framework/Headers').mkdir()
+    plugin = app / 'Contents/Frameworks' / deployment.MODULE / 'libsubtitle_skia_preview.dylib'
+    plugin.parent.mkdir(parents=True)
+    rpaths = ['/Users/runner/qt-krok/6.11.0/macos/lib']
+    calls = []
+
+    def fake_run(command, **_kwargs):
+        calls.append(command)
+        if command[:2] == ['otool', '-l']:
+            out = ''.join(f'Load command\n          cmd LC_RPATH\n      cmdsize 48\n         path {p} (offset 12)\n'
+                          for p in rpaths)
+        elif command[:2] == ['otool', '-L']:
+            out = (f'{plugin}:\n\t@rpath/QtCore.framework/Versions/A/QtCore (compatibility version 6.0.0)\n'
+                   '\t@rpath/QtConcurrent.framework/Versions/A/QtConcurrent (compatibility version 6.0.0)\n'
+                   '\t/usr/lib/libc++.1.dylib (compatibility version 1.0.0)\n')
+        else:
+            if command[1] == '-delete_rpath':
+                rpaths.remove(command[2])
+            elif command[1] == '-add_rpath':
+                rpaths.append(command[2])
+            out = ''
+        return SimpleNamespace(stdout=out)
+
+    monkeypatch.setattr(subprocess, 'run', fake_run)
+    deployment._bind_macos_plugin_to_bundled_qt(plugin, app, sdk)
+    assert rpaths == ['@loader_path/../../../PyQt6/Qt6/lib']
+    assert (qt_lib / 'QtConcurrent.framework/Versions/A/QtConcurrent').read_bytes() == b'lib'
+    assert not (qt_lib / 'QtConcurrent.framework/Headers').exists()
