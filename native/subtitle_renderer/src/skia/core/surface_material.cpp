@@ -1,8 +1,13 @@
 #include "surface_material.h"
 
+#include "include/core/SkCanvas.h"
 #include "include/core/SkData.h"
 #include "include/core/SkM44.h"
+#include "include/core/SkPaint.h"
+#include "include/core/SkSamplingOptions.h"
 #include "include/core/SkString.h"
+#include "include/core/SkSurface.h"
+#include "include/effects/SkImageFilters.h"
 #include "include/effects/SkRuntimeEffect.h"
 #include <algorithm>
 #include <cmath>
@@ -167,10 +172,149 @@ const sk_sp<SkRuntimeEffect>& sparkleEffect() {
     return effect;
 }
 
+// Glass refraction from the glyph's own bevel. The subtitle layer never sees
+// the video behind it, so light comes from a procedural studio environment and
+// the translucent body lets the composited background show through.
+const sk_sp<SkRuntimeEffect>& glassEffect() {
+    static const auto effect = [] {
+        auto result = SkRuntimeEffect::MakeForShader(SkString(R"(
+            uniform shader u_height; // blurred glyph coverage in local space
+            uniform float4 u_bounds;
+            uniform float4 u_base;
+            uniform float u_time;
+            uniform float u_speed;
+            uniform float u_scale;
+            uniform float u_pxScale;
+            uniform float u_step;    // height-gradient tap distance, local px
+            uniform float u_frost;   // 0 = liquid, 1 = frosted
+
+            float hash21(float2 p) {
+                float3 p3 = fract(float3(p.xyx) * 0.1031);
+                p3 += dot(p3, p3.yzx + 33.33);
+                return fract((p3.x + p3.y) * p3.z);
+            }
+
+            float heightAt(float2 p) { return u_height.eval(p).a; }
+
+            half4 main(float2 p) {
+                float2 uv = clamp((p - u_bounds.xy) / max(u_bounds.zw, float2(1.0)), 0.0, 1.0);
+                float h = heightAt(p);
+                float hx = heightAt(p + float2(u_step, 0.0)) - heightAt(p - float2(u_step, 0.0));
+                float hy = heightAt(p + float2(0.0, u_step)) - heightAt(p - float2(0.0, u_step));
+                float t = u_time * u_speed;
+                // Liquid: slow interfering surface waves tilt the plateau.
+                float2 q = p * (u_scale / (34.0 * u_pxScale));
+                float2 wave = float2(sin(q.y * 1.3 + t * 1.9 + 1.7 * sin(q.x * 0.7 - t * 0.8)),
+                                     cos(q.x * 1.1 - t * 1.5 + 1.3 * sin(q.y * 0.9 + t * 0.6)))
+                            * (0.22 * (1.0 - u_frost));
+                float3 n = normalize(float3(-hx * 4.0 + wave.x * h, -hy * 4.0 + wave.y * h, 1.0));
+                float tilt = 1.0 - n.z;
+                float fres = smoothstep(0.0, 0.55, tilt);
+
+                // Refracted studio environment: bright top, drifting diagonal light bars.
+                float2 e = uv + n.xy * (0.55 - 0.25 * u_frost);
+                float sky = 0.55 + 0.45 * smoothstep(0.85, 0.0, e.y);
+                float bars = 0.5 + 0.5 * sin((e.x * 1.4 - e.y * 0.8) * 7.5398 - t * 0.9);
+                bars = bars * bars;
+                bars = bars * bars;
+                float env = sky * 0.75 + bars * 0.35;
+
+                float3 body = mix(u_base.rgb, mix(u_base.rgb, float3(1.0), 0.38), u_frost);
+                float3 transmit = body * (0.55 + 0.45 * env);
+                float3 reflectCol = mix(float3(env), float3(1.0), 0.3);
+                float3 col = mix(transmit, reflectCol, fres * 0.75);
+
+                // Key light top-left, soft caustic bottom-right.
+                float3 lightDir = normalize(float3(-0.5, -0.75, 0.9));
+                float3 halfDir = normalize(lightDir + float3(0.0, 0.0, 1.0));
+                float spec = pow(max(dot(n, halfDir), 0.0), mix(70.0, 14.0, u_frost)) * mix(1.1, 0.45, u_frost);
+                float caustic = pow(max(dot(n, normalize(float3(0.6, 0.8, 0.5))), 0.0), 6.0)
+                              * 0.35 * (1.0 - 0.5 * u_frost);
+                // Thin dark refraction edge inside the silhouette keeps letters readable.
+                float rim = smoothstep(0.62, 0.30, h) * smoothstep(0.02, 0.18, h);
+                col = col * (1.0 - 0.45 * rim) + float3(spec + caustic);
+                float grainPx = max(1.0, 1.5 * u_pxScale / u_scale);
+                col += (hash21(floor(p / grainPx)) - 0.5) * 0.10 * u_frost;
+                col = clamp(col, 0.0, 1.0);
+
+                float alpha = mix(mix(0.30, 0.62, u_frost), 0.92, fres) + 0.35 * rim;
+                alpha = clamp(alpha + spec * 0.8 + caustic * 0.4, 0.0, 1.0) * u_base.a;
+                return half4(col * alpha, alpha);
+            }
+        )"));
+        if (!result.effect) throw std::runtime_error(result.errorText.c_str());
+        return result.effect;
+    }();
+    return effect;
+}
+
+sk_sp<SkShader> glassShader(const MaterialPaint& material, int timeMs) {
+    SkRuntimeShaderBuilder builder(glassEffect());
+    float step = 0.5f;
+    if (material.glass) {
+        builder.child("u_height") = material.glass.height->makeShader(
+            SkTileMode::kDecal, SkTileMode::kDecal, SkSamplingOptions(SkFilterMode::kLinear),
+            &material.glass.imageToLocal);
+        step = std::max(material.glass.sigma * 0.5f, 0.5f);
+    } else {
+        // No outline available: flat glass with neither bevel nor rim.
+        builder.child("u_height") = SkShaders::Color(SK_ColorWHITE);
+    }
+    const auto& b = material.bounds;
+    builder.uniform("u_bounds") = SkV4{b.left(), b.top(), std::max(b.width(), 1.f), std::max(b.height(), 1.f)};
+    builder.uniform("u_base") = baseColorVec(material.baseColor);
+    builder.uniform("u_time") = float(timeMs) * 0.001f;
+    builder.uniform("u_speed") = material.speed;
+    builder.uniform("u_scale") = material.scale;
+    builder.uniform("u_pxScale") = std::max(material.layoutScale, 0.25f);
+    builder.uniform("u_step") = step;
+    builder.uniform("u_frost") = material.kind == MaterialKind::FrostedGlass ? 1.f : 0.f;
+    return builder.makeShader();
+}
+
 } // namespace
+
+GlassShape makeGlassShape(std::span<const SkPath* const> paths) {
+    SkRect area = SkRect::MakeEmpty();
+    float tallest = 0.f;
+    for (const SkPath* path : paths) {
+        if (!path || path->isEmpty()) continue;
+        const SkRect r = path->computeTightBounds();
+        if (r.isEmpty()) continue;
+        area.join(r);
+        tallest = std::max(tallest, r.height());
+    }
+    if (area.isEmpty() || tallest <= 0.f) return {};
+    // Rounded tube-like strokes: about 5% of the tallest glyph.
+    const float sigma = std::clamp(tallest * 0.05f, 0.75f, 24.f);
+    area.outset(sigma * 3.f + 2.f, sigma * 3.f + 2.f);
+    const float scale = std::min({1.f, 4096.f / area.width(), 4096.f / area.height()});
+    const int width = std::max(1, int(std::ceil(area.width() * scale)));
+    const int height = std::max(1, int(std::ceil(area.height() * scale)));
+    auto surface = SkSurfaces::Raster(SkImageInfo::MakeA8(width, height));
+    if (!surface) throw std::runtime_error("Skia 玻璃材质高度图分配失败");
+    SkCanvas& canvas = *surface->getCanvas();
+    canvas.clear(SK_ColorTRANSPARENT);
+    SkPaint layer;
+    layer.setImageFilter(SkImageFilters::Blur(sigma * scale, sigma * scale, SkTileMode::kDecal, nullptr));
+    canvas.saveLayer(nullptr, &layer);
+    canvas.scale(scale, scale);
+    canvas.translate(-area.left(), -area.top());
+    SkPaint fill;
+    fill.setAntiAlias(true);
+    for (const SkPath* path : paths)
+        if (path && !path->isEmpty()) canvas.drawPath(*path, fill);
+    canvas.restore();
+    GlassShape shape;
+    shape.height = surface->makeImageSnapshot();
+    shape.imageToLocal = SkMatrix::Translate(area.left(), area.top()) * SkMatrix::Scale(1.f / scale, 1.f / scale);
+    shape.sigma = sigma;
+    return shape;
+}
 
 sk_sp<SkShader> MaterialPaint::shaderAt(int timeMs) const {
     if (kind == MaterialKind::None || bounds.isEmpty()) return nullptr;
+    if (isGlass()) return glassShader(*this, timeMs);
     const sk_sp<SkRuntimeEffect>* effect = nullptr;
     if (kind == MaterialKind::Chrome) effect = &chromeEffect();
     else if (kind == MaterialKind::Iridescent) effect = &iridescentEffect();
@@ -195,13 +339,15 @@ MaterialPaint surfaceMaterial(const krok::subtitle::native::PaintStyle& paint, c
     if (!krok::subtitle::native::isMaterialMode(paint.mode) || ink.isEmpty()) return {};
     const auto kind = paint.materialKind == "iridescent" ? MaterialKind::Iridescent
         : paint.materialKind == "halftone" ? MaterialKind::Halftone
-        : paint.materialKind == "sparkle" ? MaterialKind::Sparkle : MaterialKind::Chrome;
+        : paint.materialKind == "sparkle" ? MaterialKind::Sparkle
+        : paint.materialKind == "liquid_glass" ? MaterialKind::LiquidGlass
+        : paint.materialKind == "frosted_glass" ? MaterialKind::FrostedGlass : MaterialKind::Chrome;
     const auto& c = paint.color;
     const std::uint32_t argb = (std::uint32_t(c.alpha) << 24) | (std::uint32_t(c.red) << 16)
         | (std::uint32_t(c.green) << 8) | c.blue;
     const float speed = std::clamp(float(paint.materialSpeedPct) / 100.f, 0.f, 2.f);
     const float scale = std::clamp(float(paint.materialScalePct) / 100.f, 0.25f, 3.f);
-    return MaterialPaint{kind, argb, speed, scale, ink, std::max(layoutScale, 0.25f)};
+    return MaterialPaint{kind, argb, speed, scale, ink, std::max(layoutScale, 0.25f), {}};
 }
 
 } // namespace subtitle::skia

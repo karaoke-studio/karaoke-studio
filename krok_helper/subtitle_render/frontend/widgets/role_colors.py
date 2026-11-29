@@ -7,7 +7,7 @@ from PyQt6.QtCore import QRectF, Qt
 from PyQt6.QtGui import QColor, QIcon, QPainter, QPainterPath, QPen, QPixmap
 
 from krok_helper.subtitle_render.domain.models import Style, SubtitleStyleScheme
-from krok_helper.subtitle_render.domain.paint import PaintFill
+from krok_helper.subtitle_render.domain.paint import MATERIAL_KIND_LABELS, PaintFill
 from krok_helper.subtitle_render.engine.render.effects.fills import (
     brush_for_fill,
     cached_fill_image,
@@ -97,12 +97,7 @@ def fill_description(fill: PaintFill) -> str:
     if fill.mode == "solid":
         return fill.color.upper()
     if fill.mode == "material":
-        mat_label = {
-            "chrome": "流光镀铬",
-            "iridescent": "全息镭射",
-            "halftone": "半调网点",
-            "sparkle": "星尘闪粉",
-        }.get(fill.material_kind, "材质")
+        mat_label = MATERIAL_KIND_LABELS.get(fill.material_kind, "材质")
         return f"材质 · {mat_label} {fill.color.upper()}"
     stops = split_gradient_stops(fill) if fill.mode == "split_vertical" else gradient_stops(fill)
     label = {

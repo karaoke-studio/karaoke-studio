@@ -211,8 +211,7 @@ PaintStyle lowerMaterial(const QJsonObject& payload, const char* phase) {
     const auto c = rgbaPaint(material.value("color"));
     fill.color = RgbaColor{std::uint8_t(c >> 16), std::uint8_t(c >> 8), std::uint8_t(c), std::uint8_t(c >> 24)};
     const auto kind = material.value("material_kind").toString(QStringLiteral("chrome"));
-    fill.materialKind = (kind == "iridescent" || kind == "halftone" || kind == "sparkle")
-        ? kind.toStdString() : std::string("chrome");
+    fill.materialKind = isKnownMaterialKind(kind.toStdString()) ? kind.toStdString() : std::string("chrome");
     fill.materialSpeedPct = std::clamp(material.value("material_speed_pct").toInt(40), 0, 200);
     fill.materialScalePct = std::clamp(material.value("material_scale_pct").toInt(100), 25, 300);
     const auto space = material.value("gradient_space").toString(QStringLiteral("line"));

@@ -13,6 +13,7 @@ from PyQt6.QtCore import QPointF, QRectF
 from PyQt6.QtGui import QColor, QBrush, QImage, QLinearGradient, QRadialGradient, QTransform
 
 from krok_helper.subtitle_render.domain.paint import (
+    GLASS_MATERIAL_KINDS,
     GRADIENT_FILL_MODES,
     KaraokeColorState,
     PaintFill,
@@ -102,6 +103,13 @@ def brush_for_fill(fill: PaintFill, rect: QRectF) -> QBrush:
 def fill_is_alpha(fill: PaintFill) -> bool:
     """Return whether N3 protects the glyph body from its primary edge."""
     if fill.mode == "image":
+        return True
+    if (
+        fill.mode == "material"
+        and fill.material_kind in GLASS_MATERIAL_KINDS
+        and _MATERIAL_BRUSH_FACTORY.get() is not None
+    ):
+        # Previews that draw glass draw it see-through, as Skia does.
         return True
     if fill.mode in {"gradient_horizontal", "gradient_vertical", "gradient_radial"}:
         colors = [color for _position, color in gradient_stops(fill)]

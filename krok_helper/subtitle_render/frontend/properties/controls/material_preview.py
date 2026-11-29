@@ -2,7 +2,7 @@
 
 The formulas mirror ``native/subtitle_renderer/src/skia/core/surface_material.cpp``
 line by line so the property-panel previews show the same chrome / iridescent /
-halftone / sparkle look the Skia backend renders.  Production renderers never
+halftone / sparkle / glass look the Skia backend renders.  Production renderers never
 use this module: the CPU Painter and D2D keep their solid base-color fallback.
 
 Coordinates are project-canvas pixels, the space the Skia shader samples
@@ -17,16 +17,18 @@ from collections import OrderedDict
 from dataclasses import dataclass
 import math
 from threading import Lock
-from typing import Optional
+from typing import Optional, Sequence
 
 import numpy as np
-from PyQt6.QtCore import QRectF
-from PyQt6.QtGui import QBrush, QImage, QTransform
+from PyQt6.QtCore import QRectF, Qt
+from PyQt6.QtGui import QBrush, QImage, QPainter, QPainterPath, QTransform
 
 from krok_helper.subtitle_render.domain.gradient_path import rgba
-from krok_helper.subtitle_render.domain.paint import PaintFill
-
-MATERIAL_KINDS = ("chrome", "iridescent", "halftone", "sparkle")
+from krok_helper.subtitle_render.domain.paint import (
+    GLASS_MATERIAL_KINDS,
+    MATERIAL_KINDS,
+    PaintFill,
+)
 
 
 @dataclass(frozen=True)
@@ -86,6 +88,169 @@ def _hash21(px: np.ndarray, py: np.ndarray) -> np.ndarray:
     return _fract((p3x + p3y) * p3z).astype(np.float64)
 
 
+@dataclass(frozen=True)
+class GlassField:
+    """Blurred glyph coverage on a render grid, as Skia's glass height map.
+
+    ``step`` is the per-pixel gradient tap distance in layout px (each group
+    keeps its own bevel, like a line and its ruby readings in Skia).
+    """
+
+    height: np.ndarray  # (rows, cols) in 0..1
+    step: np.ndarray  # (rows, cols) layout px
+    supersample: float
+
+
+def glass_sigma(paths: Sequence[QPainterPath]) -> float:
+    """Bevel blur sigma: 5% of the tallest glyph, as ``makeGlassShape``."""
+    tallest = max((p.boundingRect().height() for p in paths if not p.isEmpty()), default=0.0)
+    return min(max(tallest * 0.05, 0.75), 24.0) if tallest > 0 else 0.0
+
+
+def _gaussian_blur(image: np.ndarray, sigma_px: float) -> np.ndarray:
+    if sigma_px <= 0.0:
+        return image
+    radius = max(int(math.ceil(sigma_px * 3.0)), 1)
+    xs = np.arange(-radius, radius + 1, dtype=np.float64)
+    kernel = np.exp(-(xs * xs) / (2.0 * sigma_px * sigma_px))
+    kernel /= kernel.sum()
+    padded = np.pad(image, ((radius, radius), (0, 0)))
+    blurred = sum(kernel[i] * padded[i:i + image.shape[0]] for i in range(kernel.size))
+    padded = np.pad(blurred, ((0, 0), (radius, radius)))
+    return sum(kernel[i] * padded[:, i:i + image.shape[1]] for i in range(kernel.size))
+
+
+def glass_field(
+    groups: Sequence[Sequence[QPainterPath]],
+    area: QRectF,
+    supersample: float = 1.0,
+) -> Optional[GlassField]:
+    """Height map for ``area``: each group (a line, a ruby reading) blurs its own glyphs."""
+    ss = max(float(supersample), 0.01)
+    width = max(int(math.ceil(area.width() * ss)), 1)
+    height = max(int(math.ceil(area.height() * ss)), 1)
+    best = np.zeros((height, width), dtype=np.float64)
+    step = np.full((height, width), 0.5, dtype=np.float64)
+    found = False
+    for group in groups:
+        paths = [p for p in group if not p.isEmpty()]
+        sigma = glass_sigma(paths)
+        if sigma <= 0.0:
+            continue
+        mask = QImage(width, height, QImage.Format.Format_Alpha8)
+        mask.fill(Qt.GlobalColor.transparent)
+        painter = QPainter(mask)
+        try:
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+            painter.scale(ss, ss)
+            painter.translate(-area.left(), -area.top())
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(Qt.GlobalColor.white)
+            for p in paths:
+                painter.drawPath(p)
+        finally:
+            painter.end()
+        ptr = mask.constBits()
+        ptr.setsize(mask.sizeInBytes())
+        coverage = np.frombuffer(ptr, np.uint8).reshape(height, mask.bytesPerLine())[:, :width] / 255.0
+        field = _gaussian_blur(coverage, sigma * ss)
+        wins = field > best
+        best = np.where(wins, field, best)
+        step = np.where(wins, max(sigma * 0.5, 0.5), step)
+        found = True
+    return GlassField(best, step, ss) if found else None
+
+
+def _shifted(field: np.ndarray, dx: np.ndarray, dy: np.ndarray) -> np.ndarray:
+    """Bilinear sample of ``field`` at (col + dx, row + dy); zero outside (decal)."""
+    rows, cols = field.shape
+    yy, xx = np.meshgrid(np.arange(rows, dtype=np.float64), np.arange(cols, dtype=np.float64), indexing="ij")
+    x = xx + dx
+    y = yy + dy
+    x0 = np.floor(x).astype(np.int64)
+    y0 = np.floor(y).astype(np.int64)
+    fx = x - x0
+    fy = y - y0
+
+    def at(r, c):
+        inside = (r >= 0) & (r < rows) & (c >= 0) & (c < cols)
+        return np.where(inside, field[np.clip(r, 0, rows - 1), np.clip(c, 0, cols - 1)], 0.0)
+
+    top = at(y0, x0) * (1 - fx) + at(y0, x0 + 1) * fx
+    bottom = at(y0 + 1, x0) * (1 - fx) + at(y0 + 1, x0 + 1) * fx
+    return top * (1 - fy) + bottom * fy
+
+
+def _shade_glass(
+    params: MaterialParams,
+    px: np.ndarray,
+    py: np.ndarray,
+    ux: np.ndarray,
+    uy: np.ndarray,
+    base: np.ndarray,
+    base_alpha: float,
+    t_abs: float,
+    pxs: float,
+    glass: Optional[GlassField],
+) -> tuple[np.ndarray, np.ndarray]:
+    frost = 1.0 if params.kind == "frosted_glass" else 0.0
+    scale = params.scale
+    if glass is None:
+        h = np.ones(px.shape)
+        hx = np.zeros(px.shape)
+        hy = np.zeros(px.shape)
+    else:
+        h = glass.height
+        d = glass.step * glass.supersample
+        zero = np.zeros(px.shape)
+        hx = _shifted(h, d, zero) - _shifted(h, -d, zero)
+        hy = _shifted(h, zero, d) - _shifted(h, zero, -d)
+    t = t_abs * params.speed
+    qx = px * (scale / (34.0 * pxs))
+    qy = py * (scale / (34.0 * pxs))
+    amp = 0.22 * (1.0 - frost)
+    wave_x = np.sin(qy * 1.3 + t * 1.9 + 1.7 * np.sin(qx * 0.7 - t * 0.8)) * amp
+    wave_y = np.cos(qx * 1.1 - t * 1.5 + 1.3 * np.sin(qy * 0.9 + t * 0.6)) * amp
+    nx = -hx * 4.0 + wave_x * h
+    ny = -hy * 4.0 + wave_y * h
+    inv = 1.0 / np.sqrt(nx * nx + ny * ny + 1.0)
+    nx, ny, nz = nx * inv, ny * inv, inv
+    fres = _smoothstep(0.0, 0.55, 1.0 - nz)
+
+    ex = ux[..., 0] + nx * (0.55 - 0.25 * frost)
+    ey = uy[..., 0] + ny * (0.55 - 0.25 * frost)
+    sky = 0.55 + 0.45 * _smoothstep(0.85, 0.0, ey)
+    bars = 0.5 + 0.5 * np.sin((ex * 1.4 - ey * 0.8) * 7.5398 - t * 0.9)
+    bars = bars ** 4
+    env = (sky * 0.75 + bars * 0.35)[..., None]
+
+    body = base + (base + (1.0 - base) * 0.38 - base) * frost
+    transmit = body * (0.55 + 0.45 * env)
+    reflect = env + (1.0 - env) * 0.3
+    col = transmit + (reflect - transmit) * (fres * 0.75)[..., None]
+
+    lx, ly, lz = -0.5, -0.75, 0.9
+    ln = math.sqrt(lx * lx + ly * ly + lz * lz)
+    hx_, hy_, hz_ = lx / ln, ly / ln, lz / ln + 1.0
+    hn = math.sqrt(hx_ * hx_ + hy_ * hy_ + hz_ * hz_)
+    dot_h = np.maximum(nx * hx_ / hn + ny * hy_ / hn + nz * hz_ / hn, 0.0)
+    spec = dot_h ** (70.0 + (14.0 - 70.0) * frost) * (1.1 + (0.45 - 1.1) * frost)
+    cx, cy, cz = 0.6, 0.8, 0.5
+    cn = math.sqrt(cx * cx + cy * cy + cz * cz)
+    caustic = np.maximum(nx * cx / cn + ny * cy / cn + nz * cz / cn, 0.0) ** 6 * 0.35 * (1.0 - 0.5 * frost)
+    rim = _smoothstep(0.62, 0.30, h) * _smoothstep(0.02, 0.18, h)
+    col = col * (1.0 - 0.45 * rim)[..., None] + (spec + caustic)[..., None]
+    if frost:
+        grain_px = max(1.0, 1.5 * pxs / scale)
+        grain = _hash21(np.floor(px / grain_px), np.floor(py / grain_px)) - 0.5
+        col = col + (grain * 0.10 * frost)[..., None]
+    col = np.clip(col, 0.0, 1.0)
+    clear = 0.30 + (0.62 - 0.30) * frost
+    alpha = clear + (0.92 - clear) * fres + 0.35 * rim
+    alpha = np.clip(alpha + spec * 0.8 + caustic * 0.4, 0.0, 1.0) * base_alpha
+    return col, alpha[..., None]
+
+
 def _shade(
     params: MaterialParams,
     px: np.ndarray,
@@ -93,7 +258,8 @@ def _shade(
     bounds: QRectF,
     time_s: float,
     px_scale: float,
-) -> tuple[np.ndarray, float]:
+    glass: Optional[GlassField] = None,
+):
     base = np.array(params.rgba[:3], dtype=np.float64) / 255.0
     alpha = params.rgba[3] / 255.0
     bw = max(bounds.width(), 1.0)
@@ -105,6 +271,8 @@ def _shade(
     scale = params.scale
     pxs = max(px_scale, 0.25)
 
+    if params.kind in GLASS_MATERIAL_KINDS:
+        return _shade_glass(params, px, py, ux, uy, base, alpha, t, pxs, glass)
     if params.kind == "iridescent":
         phase = (
             (ux * 1.45 + uy * 0.75) * scale
@@ -184,11 +352,14 @@ def render_material_image(
     time_s: float,
     px_scale: float = 1.0,
     supersample: float = 1.0,
+    glass: Optional[GlassField] = None,
 ) -> QImage:
     """Shade ``area`` (layout px) into a premultiplied image of ``area * supersample`` pixels.
 
     ``bounds`` is the ink box the shader maps to uv 0..1; pixels outside it get
-    the clamped edge value like the native shader.
+    the clamped edge value like the native shader.  Glass kinds read ``glass``
+    (from :func:`glass_field` on the same ``area`` and ``supersample``); without
+    it they render flat glass, as Skia does for paints with no outline.
     """
     ss = max(float(supersample), 0.01)
     width = max(int(math.ceil(area.width() * ss)), 1)
@@ -196,14 +367,15 @@ def render_material_image(
     xs = area.left() + (np.arange(width, dtype=np.float64) + 0.5) / ss
     ys = area.top() + (np.arange(height, dtype=np.float64) + 0.5) / ss
     px, py = np.meshgrid(xs, ys)
-    col, alpha = _shade(params, px, py, bounds, time_s, px_scale)
+    col, alpha = _shade(params, px, py, bounds, time_s, px_scale, glass)
     out = np.empty((height, width, 4), dtype=np.uint8)
     premul = np.clip(col * alpha * 255.0 + 0.5, 0.0, 255.0).astype(np.uint8)
     # Format_ARGB32_Premultiplied is BGRA in memory on little-endian hosts.
     out[..., 0] = premul[..., 2]
     out[..., 1] = premul[..., 1]
     out[..., 2] = premul[..., 0]
-    out[..., 3] = int(round(alpha * 255.0))
+    alpha_plane = np.broadcast_to(np.asarray(alpha, dtype=np.float64), (height, width, 1))[..., 0]
+    out[..., 3] = np.clip(alpha_plane * 255.0 + 0.5, 0.0, 255.0).astype(np.uint8)
     image = QImage(out.data, width, height, width * 4, QImage.Format.Format_ARGB32_Premultiplied)
     return image.copy()
 
@@ -221,17 +393,28 @@ def material_brush(
     px_scale: float = 1.0,
     supersample: float = 2.0,
     margin: float = 0.0,
+    glass_groups: Sequence[Sequence[QPainterPath]] = (),
+    glass_key: object = None,
 ) -> QBrush:
     """A textured brush that paints ``fill``'s material across ``bounds``.
 
     ``margin`` extends the shaded area so outlines wider than the ink box keep
-    the clamped edge colors instead of a repeated tile.
+    the clamped edge colors instead of a repeated tile.  Glass kinds bevel the
+    ``glass_groups`` outlines; ``glass_key`` identifies them for the cache.
     """
     params = material_params(fill)
     t = representative_time_s(params) if time_s is None else float(time_s)
     pad = max(float(margin), 0.0) + 2.0
     area = bounds.adjusted(-pad, -pad, pad, pad)
+    is_glass = params.kind in GLASS_MATERIAL_KINDS
+    if is_glass and glass_groups:
+        # Cover every glyph the brush may paint, plus the bevel's blur reach.
+        for group in glass_groups:
+            for p in group:
+                if not p.isEmpty():
+                    area = area.united(p.boundingRect().adjusted(-pad, -pad, pad, pad))
     key = (
+        glass_key if is_glass else None,
         params,
         round(t, 4),
         round(px_scale, 4),
@@ -251,6 +434,7 @@ def material_brush(
         time_s=t,
         px_scale=px_scale,
         supersample=supersample,
+        glass=glass_field(glass_groups, area, supersample) if is_glass and glass_groups else None,
     )
     brush = QBrush()
     brush.setTextureImage(image)

@@ -290,7 +290,7 @@ def test_property_panel_gradient_angle_radial_space_and_font_preview(qapp) -> No
 
 def test_surface_material_serialization_property_panel_and_preview(qapp) -> None:
     from dataclasses import replace
-    from krok_helper.subtitle_render.domain.paint import PaintFill
+    from krok_helper.subtitle_render.domain.paint import MATERIAL_KINDS, PaintFill
     from krok_helper.subtitle_render.serialization.paint import (
         paint_fill_from_dict,
         paint_fill_to_dict,
@@ -348,7 +348,7 @@ def test_surface_material_serialization_property_panel_and_preview(qapp) -> None
     assert [
         panel._paint_material_kind_combo.itemData(i)
         for i in range(panel._paint_material_kind_combo.count())
-    ] == ["chrome", "iridescent", "halftone", "sparkle"]
+    ] == list(MATERIAL_KINDS)
     assert [
         panel._paint_material_space_combo.itemData(i)
         for i in range(panel._paint_material_space_combo.count())
@@ -393,10 +393,10 @@ def test_surface_material_serialization_property_panel_and_preview(qapp) -> None
     assert panel._paint_material_scale_control.value() == 140
 
     # Live hover demo produces distinct frames per material kind and over time.
-    assert set(MATERIAL_META) == {"chrome", "iridescent", "halftone", "sparkle"}
+    assert set(MATERIAL_META) == set(MATERIAL_KINDS)
     frames = []
     preview_canvas = SingingEffectPreviewCanvas("material", "chrome", style=panel.subtitle_style)
-    for kind in ("chrome", "iridescent", "halftone", "sparkle"):
+    for kind in MATERIAL_KINDS:
         preview_canvas.set_effect("material", kind)
         preview_canvas._phase = 0.35
         img = preview_canvas.grab().toImage()

@@ -67,6 +67,36 @@ void applyVerticalGeometry(::subtitle::skia::ResolvedCell& glyph, const QJsonObj
             90.f, {float(pivot.toDouble() * dpr), (glyph.top + glyph.bottom) * 0.5f}));
     }
 }
+// Glass materials need the blurred outline of the glyphs they cover. Each line
+// and each ruby group gets one height map, shared by all of its glass paints.
+static void attachGlassShapes(::subtitle::skia::ResolvedLine& line) {
+    using ::subtitle::skia::MaterialPaint;
+    const auto attach = [](const std::vector<::subtitle::skia::ResolvedCell>& cells,
+                           std::vector<MaterialPaint*> materials) {
+        std::erase_if(materials, [](const MaterialPaint* m) { return !m->isGlass(); });
+        if (materials.empty()) return;
+        std::vector<const SkPath*> paths;
+        paths.reserve(cells.size());
+        for (const auto& cell : cells) paths.push_back(&cell.path);
+        const auto shape = ::subtitle::skia::makeGlassShape(paths);
+        for (auto* material : materials) material->glass = shape;
+    };
+    const auto collect = [](::subtitle::skia::LineMaterialFills& fills, std::vector<MaterialPaint*>& out) {
+        for (auto* group : {&fills.body, &fills.outline, &fills.outer})
+            for (auto& material : *group) out.push_back(&material);
+    };
+    std::vector<MaterialPaint*> lineMaterials;
+    collect(line.materials, lineMaterials);
+    for (auto& paint : line.roleBodyPaints) collect(paint.materials, lineMaterials);
+    attach(line.cells, std::move(lineMaterials));
+    for (auto& group : line.rubyGroups) {
+        std::vector<MaterialPaint*> groupMaterials;
+        for (auto* phases : {&group.fillMaterials, &group.outlineMaterials, &group.outerOutlineMaterials})
+            for (auto& material : *phases) groupMaterials.push_back(&material);
+        for (auto& paint : group.cellPaints) collect(paint.materials, groupMaterials);
+        attach(group.cells, std::move(groupMaterials));
+    }
+}
 // The GPU paints an image it cannot decode in the paint's own colour. Glow and
 // shadow paints carry no body protection, so they become plain solid paints.
 void solidUndecodableDecorationImages(RenderScene& scene) {
@@ -931,6 +961,7 @@ void solidUndecodableDecorationImages(RenderScene& scene) {
                 for (auto& index : group.cells) index = last - index;
             std::reverse(prepared.cellShadows.begin(), prepared.cellShadows.end());
         }
+        attachGlassShapes(prepared);
         out.lines.push_back(std::move(prepared));
     }
     return out;

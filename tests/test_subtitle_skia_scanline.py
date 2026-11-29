@@ -2284,6 +2284,65 @@ def test_skia_surface_materials_gpu_raster_parity_animation_and_roles(binary, re
     assert not np.array_equal(static_line[0], static_glyph[0])
 
 
+@pytest.mark.parametrize('kind', ['liquid_glass', 'frosted_glass'])
+def test_skia_glass_material_is_translucent_and_tracks_editor_port(binary, reading, kind):
+    """玻璃材质：字身半透明、倒角边缘更实，且与属性面板预览的移植接近。"""
+    from PyQt6.QtCore import QRectF
+    from PyQt6.QtGui import QImage
+    from krok_helper.subtitle_render.frontend.properties.controls.material_preview import (
+        GlassField,
+        _gaussian_blur,
+        material_params,
+        render_material_image,
+    )
+
+    track, style = reading
+
+    def frame(fill):
+        colors = replace(
+            style.karaoke_colors,
+            before=replace(style.karaoke_colors.before, text=fill),
+            after=replace(style.karaoke_colors.after, text=fill),
+        )
+        styled = replace(style, karaoke_colors=colors, karaoke_anim='none', scanline_enabled=False,
+                         stroke_width_px=0, stroke2_enabled=False,
+                         decoration_kind='none', decoration_kind_before='none')
+        ir = upper_ir(binary, (replace(track, rubies=[]), styled), 1)
+        with SkiaRendererProcess(binary, selection=selection('gpu')) as process:
+            configure(process, ir)
+            frames, _ = collect(process, (1100,))
+        return frames[0]
+
+    coverage = frame(PaintFill(mode='solid', color='#FFFFFF'))[..., 3] / 255.0
+    mat = PaintFill(mode='material', color='#7DD3FC', material_kind=kind, material_speed_pct=40)
+    glass = frame(mat)
+    solid = coverage > 0.98
+    assert solid.any()
+    # See-through body, denser at the bevelled edges than in the middle.
+    alpha = glass[..., 3][solid].astype(np.float64)
+    assert alpha.min() < (110 if kind == 'liquid_glass' else 190)
+    assert alpha.max() > 220
+
+    ys, xs = np.nonzero(coverage > 0.03)
+    bounds = QRectF(float(xs.min()), float(ys.min()),
+                    float(xs.max() + 1 - xs.min()), float(ys.max() + 1 - ys.min()))
+    # makeGlassShape: sigma is 5% of the tallest glyph (one row of equal-height cells here).
+    sigma = min(max(bounds.height() * 0.05, 0.75), 24.0)
+    height, width = coverage.shape
+    field = GlassField(_gaussian_blur(coverage, sigma), np.full(coverage.shape, max(sigma * 0.5, 0.5)), 1.0)
+    image = render_material_image(material_params(mat), bounds=bounds, area=QRectF(0, 0, width, height),
+                                  time_s=1.1, px_scale=1.0, glass=field)
+    image = image.convertToFormat(QImage.Format.Format_RGBA8888_Premultiplied)
+    ptr = image.constBits()
+    ptr.setsize(image.sizeInBytes())
+    port = np.frombuffer(ptr, np.uint8).reshape(height, image.bytesPerLine() // 4, 4)[:, :width].astype(np.float64)
+    skia = glass.astype(np.float64)
+    skia_pm = np.concatenate([skia[..., :3] * skia[..., 3:4] / 255.0, skia[..., 3:4]], axis=-1)
+    # Skia's raster blur approximates the Gaussian; the preview only needs to look the same.
+    diff = np.abs(skia_pm[solid] - port[solid])
+    assert diff.mean() < 9.0, (kind, float(diff.mean()))
+
+
 @pytest.mark.parametrize('kind', ['chrome', 'iridescent', 'halftone', 'sparkle'])
 def test_editor_material_preview_port_matches_skia_shader(binary, reading, kind):
     """属性面板材质预览的 numpy 移植与 Skia 着色器逐像素一致。"""

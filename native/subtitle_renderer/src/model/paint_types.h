@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <string>
+#include <string_view>
 #include <vector>
 #include <array>
 #include <optional>
@@ -65,6 +66,16 @@ inline bool isGradientMode(const std::string& mode) {
 
 inline bool isMaterialMode(const std::string& mode) {
     return mode == "material";
+}
+
+// Authored material kinds; anything else is projected as "chrome".
+inline bool isKnownMaterialKind(std::string_view kind) {
+    return kind == "chrome" || kind == "iridescent" || kind == "halftone" || kind == "sparkle"
+        || kind == "liquid_glass" || kind == "frosted_glass";
+}
+
+inline bool isGlassMaterialKind(std::string_view kind) {
+    return kind == "liquid_glass" || kind == "frosted_glass";
 }
 
 }  // namespace krok::subtitle::native

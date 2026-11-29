@@ -8,6 +8,7 @@ from typing import Optional
 from krok_helper.subtitle_render.domain.gradient_path import MAX_ANCHORS, MAX_PATH_POINTS, rgba
 from krok_helper.subtitle_render.domain.color import linear_rgba
 from krok_helper.subtitle_render.domain.paint import (
+    MATERIAL_KINDS,
     GradientPath,
     KaraokeColors,
     KaraokeColorState,
@@ -214,7 +215,7 @@ def paint_fill_from_dict(payload: object, *, fallback: str = "#FFFFFF") -> Paint
     raw_material_kind = str(payload.get("material_kind", "chrome"))
     material_kind = (
         raw_material_kind
-        if raw_material_kind in {"chrome", "iridescent", "halftone", "sparkle"}
+        if raw_material_kind in MATERIAL_KINDS
         else "chrome"
     )
     material_speed_pct = max(

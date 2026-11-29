@@ -20,6 +20,17 @@ GRADIENT_SPACES: tuple[GradientSpace, ...] = ("line", "canvas", "glyph")
 GRADIENT_FILL_MODES: frozenset[str] = frozenset(
     {"gradient_horizontal", "gradient_vertical", "gradient_radial", "split_vertical"}
 )
+# Surface material kinds (Skia only) and their UI names, in menu order.
+MATERIAL_KIND_LABELS: dict[str, str] = {
+    "chrome": "流光镀铬",
+    "iridescent": "全息镭射",
+    "halftone": "半调网点",
+    "sparkle": "星尘闪粉",
+    "liquid_glass": "液态玻璃",
+    "frosted_glass": "磨砂玻璃",
+}
+MATERIAL_KINDS: tuple[str, ...] = tuple(MATERIAL_KIND_LABELS)
+GLASS_MATERIAL_KINDS: frozenset[str] = frozenset({"liquid_glass", "frosted_glass"})
 ColorStateKey = Literal["before", "after"]
 ColorLayerKey = Literal["text", "stroke", "stroke2", "shadow", "glow"]
 

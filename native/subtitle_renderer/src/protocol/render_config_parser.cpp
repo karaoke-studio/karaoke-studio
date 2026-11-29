@@ -2,6 +2,7 @@
 
 #include "json_protocol.h"
 #include "json_value.h"
+#include "../model/paint_types.h"
 
 #include <QtCore/QByteArray>
 #include <QtCore/QCryptographicHash>
@@ -234,11 +235,7 @@ PaintFillSpec paintFillSpec(const QJsonObject &object, const QString &fallback) 
     fill.radialRadiusXPct = radialNumber(QStringLiteral("radial_radius_x_pct"), 50.0, 1.0, 200.0);
     fill.radialRadiusYPct = radialNumber(QStringLiteral("radial_radius_y_pct"), 50.0, 1.0, 200.0);
     const QString matKind = stringValue(object, QStringLiteral("material_kind"), QStringLiteral("chrome"));
-    fill.materialKind = (
-        matKind == QStringLiteral("iridescent")
-        || matKind == QStringLiteral("halftone")
-        || matKind == QStringLiteral("sparkle")
-    )
+    fill.materialKind = krok::subtitle::native::isKnownMaterialKind(matKind.toStdString())
         ? matKind
         : QStringLiteral("chrome");
     fill.materialSpeedPct = std::clamp(

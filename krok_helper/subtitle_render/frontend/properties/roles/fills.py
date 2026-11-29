@@ -41,7 +41,7 @@ from qfluentwidgets import (
 )
 
 from krok_helper.qfluent_compat import ModelessDialog
-from krok_helper.subtitle_render.domain.paint import PaintFill
+from krok_helper.subtitle_render.domain.paint import MATERIAL_KIND_LABELS, PaintFill
 from krok_helper.subtitle_render.domain.color import linear_rgba, rgba_float, linear_color
 from krok_helper.subtitle_render.frontend.dialogs.fluent_dialogs import (
     fluent_button_row,
@@ -1636,12 +1636,7 @@ class RoleFillPagesBuilder:
             style_provider=lambda: getattr(host, "_style", None),
         )
         compact_property_control(host._paint_material_kind_combo)
-        for label, value in (
-            ("流光镀铬", "chrome"),
-            ("全息镭射", "iridescent"),
-            ("半调网点", "halftone"),
-            ("星尘闪粉", "sparkle"),
-        ):
+        for value, label in MATERIAL_KIND_LABELS.items():
             host._paint_material_kind_combo.addItem(label, value)
         host._paint_material_kind_combo.setToolTip(
             "内置表面材质（仅 Skia 渲染生效，其余后端按主色调纯色回退，透明导出安全）"

@@ -97,6 +97,7 @@ from krok_helper.subtitle_render.engine.render.elements.scanline_image import (
     scanline_image_available,
 )
 from krok_helper.subtitle_render.domain.paint import (
+    MATERIAL_KINDS,
     ColorLayerKey,
     ColorStateKey,
     KaraokeColors,
@@ -5596,7 +5597,7 @@ class PropertyPanel(QWidget):
                 self._paint_image_scale_spin.setValue(fill.image_scale_pct)
             if hasattr(self, "_paint_material_kind_combo"):
                 mat_kind = str(getattr(fill, "material_kind", "chrome") or "chrome")
-                if mat_kind not in {"chrome", "iridescent", "halftone", "sparkle"}:
+                if mat_kind not in MATERIAL_KINDS:
                     mat_kind = "chrome"
                 self._paint_material_kind_combo.setCurrentIndex(
                     max(0, self._paint_material_kind_combo.findData(mat_kind))

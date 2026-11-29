@@ -220,12 +220,19 @@ def _sample_material_factory(
     *,
     supersample: float,
     margin: float,
+    glass_groups: tuple[tuple[QPainterPath, ...], ...] = (),
 ):
     """Brush factory showing Skia surface materials in the static sample.
 
     Skia shades materials on text / stroke / stroke2 only; shadow and glow
     layers keep the solid base color, so fills used only there stay solid.
+    Glass bevels follow ``glass_groups`` (the main glyphs, then the reading).
     """
+    glass_key = tuple(
+        (path.elementCount(), tuple(round(v, 3) for v in path.boundingRect().getRect()))
+        for group in glass_groups
+        for path in group
+    )
     body: list = []
     decor: list = []
     for palette_colors in (colors, ruby_colors):
@@ -238,7 +245,15 @@ def _sample_material_factory(
     def factory(fill, rect: QRectF):
         if fill in decor and fill not in body:
             return None
-        return _material_brush(fill, rect, px_scale=1.0, supersample=supersample, margin=margin)
+        return _material_brush(
+            fill,
+            rect,
+            px_scale=1.0,
+            supersample=supersample,
+            margin=margin,
+            glass_groups=glass_groups,
+            glass_key=glass_key,
+        )
 
     return factory
 
@@ -576,6 +591,7 @@ class _FontSampleCanvas(QWidget):
                 effective_ruby_karaoke_colors(ruby_style),
                 supersample=scale,
                 margin=float(max(stroke + stroke2, ruby_stroke + ruby_stroke2)),
+                glass_groups=((main_path,), (ruby_path,)),
             )
         )
         material_override.__enter__()

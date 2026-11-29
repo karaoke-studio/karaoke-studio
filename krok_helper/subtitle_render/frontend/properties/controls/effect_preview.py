@@ -42,6 +42,8 @@ from PyQt6.QtWidgets import QWidget
 
 from krok_helper.subtitle_render.domain.models import Style
 from krok_helper.subtitle_render.domain.paint import (
+    GLASS_MATERIAL_KINDS,
+    MATERIAL_KIND_LABELS,
     KaraokeColors,
     KaraokeColorState,
     PaintFill,
@@ -103,6 +105,8 @@ from krok_helper.subtitle_render.frontend.properties.controls.animation_preview 
 )
 from krok_helper.subtitle_render.engine.style.style_semantics import effective_karaoke_colors
 from krok_helper.subtitle_render.frontend.properties.controls.material_preview import (
+    glass_field,
+    glass_sigma,
     material_params,
     render_material_image,
 )
@@ -208,6 +212,14 @@ MATERIAL_META: dict[str, AnimationPreviewMeta] = {
     "sparkle": AnimationPreviewMeta(
         "星尘闪粉",
         "笔画内部微粒星点明暗闪烁呼吸，绝不外溢字形边界。",
+    ),
+    "liquid_glass": AnimationPreviewMeta(
+        "液态玻璃",
+        "按字形自动生成圆润倒角，通透字身透出背后画面，边缘折射高光随液面缓缓流动。",
+    ),
+    "frosted_glass": AnimationPreviewMeta(
+        "磨砂玻璃",
+        "半透明雾面字身带细腻颗粒与柔和倒角高光，背景隐约可见、字形依旧清晰。",
     ),
 }
 
@@ -940,13 +952,7 @@ class SingingEffectPreviewCanvas(QWidget):
                 any_singing,
             )
         if self._category == "material":
-            labels = {
-                "chrome": "流光镀铬",
-                "iridescent": "全息镭射",
-                "halftone": "半调网点",
-                "sparkle": "星尘闪粉",
-            }
-            return (labels.get(self._effect_key, "材质演示"), True)
+            return (MATERIAL_KIND_LABELS.get(self._effect_key, "材质演示"), True)
         if self._category == "scanline_shape":
             labels = {
                 "band": "锋面高亮扫过",
@@ -1566,23 +1572,28 @@ class SingingEffectPreviewCanvas(QWidget):
     ) -> None:
         """Render the Skia surface-material shader strictly inside the sample glyph paths."""
         combined = QPainterPath()
+        glyphs: list[QPainterPath] = []
         for idx, cx_left, _w, scale, _wipe, _flash, _interval in entries:
             path = self._glyph_paths[idx]
             if path.isEmpty():
                 continue
             tr = QTransform()
             tr.translate(cx_left, baseline_y)
-            combined.addPath(tr.map(path))
+            placed = tr.map(path)
+            glyphs.append(placed)
+            combined.addPath(placed)
 
         ink = combined.boundingRect()
         if ink.isEmpty():
             return
         fill = self._material_demo_fill()
         params = material_params(fill, kind=self._effect_key)
+        is_glass = params.kind in GLASS_MATERIAL_KINDS
         base_font = max(float(getattr(self._style, "font_size_px", 56) or 56), 16.0)
         px_scale = 23.0 / base_font
         stroke_px = float(self._appearance.stroke1_px)
-        area = ink.adjusted(-stroke_px - 2.0, -stroke_px - 2.0, stroke_px + 2.0, stroke_px + 2.0)
+        reach = stroke_px + 2.0 + (glass_sigma(glyphs) * 3.0 if is_glass else 0.0)
+        area = ink.adjusted(-reach, -reach, reach, reach)
         dpr = max(float(self.devicePixelRatioF()), 1.0)
         image = render_material_image(
             params,
@@ -1591,9 +1602,13 @@ class SingingEffectPreviewCanvas(QWidget):
             time_s=self._material_time_s(t_ms),
             px_scale=px_scale,
             supersample=dpr,
+            glass=glass_field([glyphs], area, dpr) if is_glass else None,
         )
 
         painter.save()
+        if is_glass:
+            # Glass is see-through: give it a scene to sit on, like the video it will cover.
+            self._paint_glass_backdrop(painter)
         if stroke_px > 0.0:
             stroke_fill = self._appearance.colors.after.stroke
             if stroke_fill.mode == "material":
@@ -1613,10 +1628,49 @@ class SingingEffectPreviewCanvas(QWidget):
                 )
             )
             painter.setBrush(Qt.BrushStyle.NoBrush)
-            painter.drawPath(combined)
+            if is_glass:
+                # Skia protects a translucent body: the outline never shows through it.
+                painter.save()
+                outside = QPainterPath()
+                outside.addRect(QRectF(self.rect()))
+                painter.setClipPath(outside.subtracted(combined), Qt.ClipOperation.IntersectClip)
+                painter.drawPath(combined)
+                painter.restore()
+            else:
+                painter.drawPath(combined)
         painter.setClipPath(combined)
         painter.drawImage(area, image)
         painter.restore()
+
+    def _paint_glass_backdrop(self, painter: QPainter) -> None:
+        canvas = QRectF(self.rect())
+        sky = QLinearGradient(canvas.topLeft(), canvas.bottomRight())
+        sky.setColorAt(0.0, QColor("#0E7490"))
+        sky.setColorAt(0.45, QColor("#6D28D9"))
+        sky.setColorAt(1.0, QColor("#F97316"))
+        painter.fillRect(canvas, sky)
+        painter.setPen(Qt.PenStyle.NoPen)
+        for cx, cy, radius, color in (
+            (0.18, 0.30, 34.0, QColor(255, 236, 179, 120)),
+            (0.52, 0.72, 46.0, QColor(125, 211, 252, 105)),
+            (0.83, 0.38, 28.0, QColor(255, 255, 255, 95)),
+        ):
+            glow = QRadialGradient(QPointF(canvas.width() * cx, canvas.height() * cy), radius)
+            glow.setColorAt(0.0, color)
+            glow.setColorAt(1.0, QColor(color.red(), color.green(), color.blue(), 0))
+            painter.setBrush(glow)
+            painter.drawEllipse(QPointF(canvas.width() * cx, canvas.height() * cy), radius, radius)
+        stripes = QColor(255, 255, 255, 26)
+        painter.setBrush(stripes)
+        for i in range(-2, 9):
+            x = i * 46.0
+            band = QPainterPath()
+            band.moveTo(x, canvas.bottom())
+            band.lineTo(x + 14.0, canvas.bottom())
+            band.lineTo(x + 14.0 + canvas.height() * 0.6, canvas.top())
+            band.lineTo(x + canvas.height() * 0.6, canvas.top())
+            band.closeSubpath()
+            painter.drawPath(band)
 
     def _paint_scanline_band(
         self,
