@@ -19,4 +19,10 @@ if(KROK_BUILD_NATIVE_TESTS)
     target_link_libraries(subtitle_skia_resource_cache_tests PRIVATE subtitle_skia_ir)
     add_test(NAME subtitle_skia_resource_cache_tests COMMAND subtitle_skia_resource_cache_tests)
     set_tests_properties(subtitle_skia_resource_cache_tests PROPERTIES TIMEOUT 30)
+    if(WIN32)
+        # Windows has no rpath: without Qt's bin directory the loader blocks
+        # on a missing-DLL error dialog until the ctest timeout.
+        set_tests_properties(subtitle_skia_resource_cache_tests PROPERTIES
+            ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>")
+    endif()
 endif()
