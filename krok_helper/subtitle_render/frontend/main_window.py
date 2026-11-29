@@ -318,6 +318,7 @@ from krok_helper.subtitle_render.frontend.project.source_watch import (
     subtitle_source_digest,
     subtitle_source_key,
 )
+from krok_helper.subtitle_render.frontend.project.line_group_import import prepare_line_group_import
 from krok_helper.subtitle_render.frontend.project.tasks import (
     ProjectIoGuard,
     ProjectTaskCanceled,
@@ -345,6 +346,7 @@ from krok_helper.subtitle_render.domain.timing import (
     remap_track_role_labels,
     GuideSymbol,
     LineAnimationOverride,
+    SourceLineGroup,
     SubtitleLoadingSettings,
     TimingTrack,
     guide_symbol_has_visual,
@@ -456,6 +458,12 @@ from krok_helper.subtitle_render.project.store import (
     save_recovery_project,
 )
 from krok_helper.subtitle_render.sources.loader import SubtitleSourceLoader
+from krok_helper.subtitle_render.sources.line_groups import (
+    SourceLineGroupChanged,
+    detect_source_line_groups,
+    select_source_line_group,
+    source_line_group_from_dict,
+)
 from krok_helper.subtitle_render.sources.loader import SugAxisTrack
 from krok_helper.subtitle_render.sources.reload import (
     apply_reloaded_tracks,
@@ -2506,6 +2514,9 @@ class SubtitleRenderWindow(QWidget):
                 plan.subtitle_path,
                 sug_axis_singer_ids=plan.subtitle_sug_axis_singer_ids,
                 sug_axis_name=plan.subtitle_sug_axis_name,
+                source_line_group=source_line_group_from_dict(
+                    plan.source_data.get("source_line_group")
+                ),
                 generation=generation,
                 refresh_lyrics_panel=False,
             )
@@ -5110,6 +5121,7 @@ class SubtitleRenderWindow(QWidget):
         *,
         sug_axis_singer_ids: Optional[Collection[str]] = None,
         sug_axis_name: Optional[str] = None,
+        source_line_group: Optional[SourceLineGroup] = None,
         generation: Optional[int] = None,
         refresh_lyrics_panel: bool = True,
     ) -> Optional[TimingTrack]:
@@ -5133,6 +5145,7 @@ class SubtitleRenderWindow(QWidget):
             )
         return self._load_single_track_source(
             path,
+            source_line_group=source_line_group,
             generation=generation,
             refresh_lyrics_panel=refresh_lyrics_panel,
         )
@@ -5159,6 +5172,7 @@ class SubtitleRenderWindow(QWidget):
         self,
         path: Path,
         *,
+        source_line_group: Optional[SourceLineGroup] = None,
         generation: Optional[int] = None,
         refresh_lyrics_panel: bool = True,
     ) -> Optional[TimingTrack]:
@@ -5186,6 +5200,41 @@ class SubtitleRenderWindow(QWidget):
             return None
         # 解析是嵌套 I/O：返回后先校验代际，再写会话状态。
         self._assert_assembly_generation(generation)
+        whole_track = track
+        if source_line_group is not None:
+            try:
+                track = self._run_project_io(
+                    lambda: select_source_line_group(whole_track, source_line_group),
+                    label="恢复字幕分轨",
+                )
+            except ValueError as exc:
+                fluent_error(self, "恢复字幕分轨失败", str(exc))
+                return None
+            self._assert_assembly_generation(generation)
+        elif not self._loading_project and path.suffix.lower() in {".lrc", ".kra"}:
+            groups = detect_source_line_groups(track)
+            if groups:
+                choice_generation = self._project_generation
+                choice = fluent_choice(
+                    self,
+                    "检测到跨行时间回退",
+                    f"「{path.name}」包含 {len(groups)} 组重新开始的时间序列。\n"
+                    "这可能是分开记录的不同声部，也可能是打轴错误。\n"
+                    "按段分轨后，各组独立分页；第二组使用独立显示区域。\n"
+                    "保留单轨会沿用原有的解析、分页和布局。",
+                    ["按段分轨", "保留单轨", "取消"],
+                    default=1,
+                )
+                self._assert_assembly_generation(generation)
+                if self._project_generation != choice_generation:
+                    return None
+                if choice not in (0, 1):
+                    return None
+                if choice == 0:
+                    return self._import_source_line_groups(
+                        path, groups,
+                        generation=choice_generation, refresh_lyrics_panel=refresh_lyrics_panel,
+                    )
         self._apply_timing_track(
             track,
             path,
@@ -5193,7 +5242,73 @@ class SubtitleRenderWindow(QWidget):
             generation=generation,
             refresh_lyrics_panel=refresh_lyrics_panel,
         )
+        if source_line_group is not None:
+            self._set_subtitle_source_baseline(path, whole_track)
         return track
+
+    @_suspend_source_reload
+    def _import_source_line_groups(
+        self, path: Path, groups: tuple[SourceLineGroup, ...],
+        *, generation: Optional[int], refresh_lyrics_panel: bool,
+    ) -> Optional[TimingTrack]:
+        style_snapshot = deepcopy(self._style)
+        settings = self._subtitle_loading_defaults
+        loader = self._subtitle_source_loader
+
+        def prepare():
+            # The user may leave the choice open while the tagging editor saves
+            # another revision. Apply only a stable, freshly read source.
+            readout = read_track_source(
+                path, "",
+                lambda source_path: loader.load_file(
+                    source_path, keep_singer_label_text=settings.keep_singer_label_text
+                ),
+                force_parse=True,
+            )
+            if readout.error is not None:
+                raise readout.error
+            if readout.candidate is None:
+                raise ValueError("字幕文件已被删除或移动，请重新导入。")
+            return readout.candidate, prepare_line_group_import(
+                readout.candidate, groups, style_snapshot, settings
+            )
+
+        try:
+            source, prepared = self._run_project_io(prepare, label="准备字幕分轨")
+        except (ValueError, OSError) as exc:
+            fluent_error(self, "字幕分轨失败", str(exc))
+            return None
+        self._assert_assembly_generation(generation)
+        primary = prepared.tracks[0]
+        self._apply_timing_track(
+            primary, path, watch_source=True, generation=generation,
+            refresh_lyrics_panel=refresh_lyrics_panel,
+        )
+        for index, track in enumerate(prepared.tracks[1:], 2):
+            self._extra_sources.append(ExtraSubtitleSource(
+                name=f"{path.stem} · 时间分组 {index}", path=path, track=track,
+            ))
+        self._set_subtitle_source_baseline(path, source)
+        # Import establishes one coherent baseline. A style-only undo here
+        # would remove layouts that the newly created tracks still reference.
+        was_restoring = self._in_history_restore
+        self._in_history_restore = True
+        try:
+            self._apply_style(replace(
+                self._style, layouts=[*self._style.layouts, *prepared.layouts]
+            ))
+        finally:
+            self._in_history_restore = was_restoring
+        for track in prepared.tracks[1:]:
+            self._apply_imported_role_preset_choices(track.role_options)
+        self._property_panel.merge_roles(self._content_role_options())
+        self._refresh_source_ui()
+        self._refresh_lyrics_panel_source()
+        self._sync_extra_tracks_to_preview()
+        self._refresh_transport_duration()
+        self._sync_subtitle_source_watcher()
+        self._mark_project_dirty()
+        return primary
 
     def load_from_sug(
         self,
@@ -5518,6 +5633,17 @@ class SubtitleRenderWindow(QWidget):
         # 写入各自的值）。
         self._project_document.subtitle_axis_singer_ids = None
         self._project_document.subtitle_axis_name = None
+        if (
+            self._timing_track is not None
+            and self._timing_track.source_line_group is not None
+            and self._subtitle_path is not None
+        ):
+            old_key = self._subtitle_source_key(self._subtitle_path)
+            self._extra_sources = [
+                source for source in self._extra_sources
+                if source.track.source_line_group is None
+                or self._subtitle_source_key(source.path) != old_key
+            ]
         # 旧主轴的分组副轴随主轴绑定，一并移除（.sug 分轴路径随后会按新分组
         # 计划重建）；普通（整份）副源是用户独立添加的，保留。
         if any(source.sug_axis_singer_ids is not None for source in self._extra_sources):
@@ -5942,7 +6068,8 @@ class SubtitleRenderWindow(QWidget):
             )
             self._show_error_info_bar(
                 "字幕源更新失败",
-                f"无法读取更新后的字幕文件，已保留当前内容：\n{path}",
+                f"无法读取更新后的字幕文件，已保留当前内容：\n{path}"
+                + (f"\n{preparation.error}" if isinstance(preparation.error, SourceLineGroupChanged) else ""),
                 dedup_key=f"subtitle-source-failed:{path}",
             )
             return
@@ -7340,7 +7467,9 @@ class SubtitleRenderWindow(QWidget):
                 and self._subtitle_source_key(path)
                 == self._subtitle_source_key(self._subtitle_path)
             ):
-                self._set_subtitle_source_baseline(path, track)
+                self._set_subtitle_source_baseline(
+                    path, source_baseline if track.source_line_group is not None else track
+                )
             apply_track_project_data(track, self._style, item)
             name = str(item.get("name") or "").strip() or path.stem
             self._extra_sources.append(
@@ -7437,7 +7566,14 @@ class SubtitleRenderWindow(QWidget):
                     )
             except Exception:  # noqa: BLE001 — 单个副源坏了不阻塞项目打开
                 continue
-            loaded.append((spec, track, deepcopy(track)))
+            whole_track = track
+            try:
+                track = select_source_line_group(
+                    track, source_line_group_from_dict(spec["item"].get("source_line_group"))
+                )
+            except ValueError as exc:
+                raise ValueError(f"无法恢复副字幕分轨「{path.name}」：{exc}") from exc
+            loaded.append((spec, track, deepcopy(whole_track)))
         return loaded
 
     def _all_tracks(self) -> list[TimingTrack]:

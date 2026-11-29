@@ -29,6 +29,7 @@ from krok_helper.subtitle_render.sources.reload import (
     plan_reloaded_tracks,
     source_file_digest,
 )
+from krok_helper.subtitle_render.sources.line_groups import SourceLineGroupChanged
 
 
 def subtitle_source_key(path: Path) -> str:
@@ -482,13 +483,22 @@ class SubtitleSourceWatchRuntime(QObject):
                     digest=readout.digest, candidate=candidate, plan=None
                 ),
             )
-        plan = plan_reloaded_tracks(
-            state.baseline,
-            candidate,
-            primary_track=primary_track,
-            extra_tracks=extra_tracks,
-            style=style,  # type: ignore[arg-type]
-        )
+        try:
+            plan = plan_reloaded_tracks(
+                state.baseline,
+                candidate,
+                primary_track=primary_track,
+                extra_tracks=extra_tracks,
+                style=style,  # type: ignore[arg-type]
+            )
+        except SourceLineGroupChanged as exc:
+            # A stable but incompatible revision must not be retried or applied
+            # partially. A subsequent file edit will enqueue a fresh read.
+            state.seen_digest = readout.digest
+            state.digest_pending = False
+            return SourceReloadPreparation(
+                key=key, path=path, disposition=SourceReloadDisposition.FAILED, error=exc
+            )
         prepared = PreparedTrackReload(
             digest=readout.digest, candidate=candidate, plan=plan
         )

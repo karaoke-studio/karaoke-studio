@@ -36,6 +36,7 @@ from krok_helper.subtitle_render.serialization.timing import (
     subtitle_loading_settings_to_dict,
     track_page_plan_to_dict,
 )
+from krok_helper.subtitle_render.sources.line_groups import source_line_group_to_dict
 
 
 def _sync_scanline_image_search_roots(project_path: Optional[Path]) -> None:
@@ -61,6 +62,7 @@ _PROJECT_OWNED_KEYS = frozenset(
         "subtitle_path",
         "subtitle_sug_axis_singer_ids",
         "subtitle_sug_axis_name",
+        "source_line_group",
         "video_path",
         "audio_path",
         "style",
@@ -422,6 +424,8 @@ def _track_project_data(track: Optional[TimingTrack]) -> dict:
         ),
     }
     display_timing_data = _track_display_timing_dict(track)
+    if track.source_line_group is not None:
+        data["source_line_group"] = source_line_group_to_dict(track.source_line_group)
     if display_timing_data is not None:
         data["display_timing"] = display_timing_data
     if table_payload:

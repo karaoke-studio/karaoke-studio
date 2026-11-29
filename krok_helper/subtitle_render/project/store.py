@@ -322,6 +322,7 @@ def project_payload(
     background: Optional[dict] = None,
     subtitle_sug_axis_singer_ids: Optional[list[str]] = None,
     subtitle_sug_axis_name: Optional[str] = None,
+    source_line_group: Optional[dict] = None,
     line_layout_indices: Optional[list[int]] = None,
     line_breaks_before: Optional[list[str]] = None,
     char_role_labels: Optional[list] = None,
@@ -397,6 +398,8 @@ def project_payload(
     }
     if background is not None:
         payload["background"] = dict(background)
+    if source_line_group is not None:
+        payload["source_line_group"] = dict(source_line_group)
     if subtitle_sug_axis_singer_ids is not None:
         payload["subtitle_sug_axis_singer_ids"] = [
             str(value).strip()

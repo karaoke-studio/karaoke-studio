@@ -184,6 +184,34 @@ def test_custom_tail_lines_preserved():
     assert "% comment line" in track.meta.custom
 
 
+@pytest.mark.parametrize("placement", ["header", "tail", "both"])
+def test_metadata_can_precede_lyrics_without_swallowing_body(placement):
+    body = "[00:01:00]あ[00:02:00]\n\n[00:03:00]い[00:04:00]\n"
+    metadata = "@Title=曲名\n@Offset=-200\n"
+    text = metadata + body if placement != "tail" else body + metadata
+    if placement == "both":
+        text += "\n@Artist=歌手\n% comment line\n"
+
+    track = parse_nicokara_lrc(text)
+
+    assert ["".join(char.text for char in line.chars) for line in track.lines] == [
+        "あ", "", "い",
+    ]
+    assert track.meta.title == "曲名"
+    assert track.meta.offset_ms == -200
+    if placement == "both":
+        assert track.meta.artist == "歌手"
+        assert track.meta.custom == ["% comment line"]
+
+
+def test_metadata_without_lyrics_preserves_custom_tail():
+    track = parse_nicokara_lrc("@Title=曲名\n% comment line\n@Ruby1=恋,こい\n")
+
+    assert track.lines == []
+    assert track.meta.title == "曲名"
+    assert track.meta.custom == ["% comment line"]
+
+
 def test_body_internal_blank_lines_not_swallowed_by_tail():
     # body 中也可以有空行（用户排版意图），不能被尾部元数据吸走
     text = (

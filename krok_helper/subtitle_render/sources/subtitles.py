@@ -52,8 +52,8 @@ from krok_helper.subtitle_render.sources.emoji_options import parse_emoji_margin
 _TS_RE = re.compile(r"\[(\d+):(\d+)[:.](\d{2,3})\]")
 _SINGER_LABEL_RE = re.compile(r"【([^】]+)】")
 _EMOJI_TAG_RE = re.compile(r"^@Emoji\d*=(.*)$", re.IGNORECASE)
-# 尾部元数据边界：任意 ``@<key>=`` 行（@Title/@Artist/@Album/@TaggingBy/@SilencemSec/
-# @Offset/@RubyN/@Emoji/未知）都视为元数据起点。旧实现只认固定几个标签，导致 @Emoji
+# 元数据行：任意 ``@<key>=``（@Title/@Artist/@Album/@TaggingBy/@SilencemSec/
+# @Offset/@RubyN/@Emoji/未知）都可出现在头部标签块或尾部。旧实现只认固定几个标签，导致 @Emoji
 # 等行被当成正文（幻影空行 + 丢失歌手定义）。正文行总以 ``【…】`` 或 ``[ts]`` 开头，
 # 不以 ``@`` 开头，故按 ``@key=`` 判定边界是安全的。
 _META_PATTERN = re.compile(r"^\s*@\w+\s*=", re.IGNORECASE)
@@ -91,10 +91,19 @@ def load_nicokara_lrc(
     p = Path(path)
     raw = p.read_bytes()
     text = _decode_with_bom(raw)
+    return timing_track_from_nicokara_text(
+        text, base_dir=p.parent, keep_singer_label_text=keep_singer_label_text
+    )
+
+
+def timing_track_from_nicokara_text(
+    text: str, *, base_dir: Path, keep_singer_label_text: bool = False
+) -> TimingTrack:
+    """Build a complete source track from already decoded Nicokara text."""
     track = parse_nicokara_lrc(text, keep_singer_label_text=keep_singer_label_text)
     body_lines, _tail_lines = _split_body_tail(_normalized_lines(text))
     _apply_emoji_guides(
-        track, p.parent, body_lines, keep_singer_label_text=keep_singer_label_text
+        track, base_dir, body_lines, keep_singer_label_text=keep_singer_label_text
     )
     # 手工编辑的 LRC 理论上可含整行逆序；入口统一理顺 + 打标记。
     normalize_reversed_wipe_lines(track)
@@ -161,21 +170,36 @@ def _normalized_lines(text: str) -> list[str]:
 
 
 def _split_body_tail(lines: list[str]) -> Tuple[list[str], list[str]]:
-    """切分 body 与 tail。
+    """切分正文与元数据，同时接受文件头的元数据块。
 
-    策略：找第一条匹配 ``@Title|@Artist|@Album|@TaggingBy|@SilencemSec|@Offset|@RubyN``
-    的元数据行；其向前回溯所有空行作为分隔，分隔之前是 body、之后是 tail。
+    RhythmicaLyrics 的 KRA 可以把 @Artist/@Title/@Offset 放在正文前。
+    移出头部标签后，仍按第一条尾部标签划分正文，保留自定义尾部行。
     """
+    header: list[str] = []
+    start = 0
+    while start < len(lines):
+        line = lines[start]
+        if _META_PATTERN.match(line):
+            header.append(line)
+        elif line.strip():
+            break
+        start += 1
+    if header and any(
+        _TS_RE.search(line) for line in lines[start:] if not _META_PATTERN.match(line)
+    ):
+        lines = lines[start:]
+    else:
+        header = []
     first_meta = next(
         (i for i, ln in enumerate(lines) if _META_PATTERN.match(ln)),
         None,
     )
     if first_meta is None:
-        return list(lines), []
+        return list(lines), header
     boundary = first_meta
     while boundary > 0 and lines[boundary - 1].strip() == "":
         boundary -= 1
-    return lines[:boundary], lines[boundary:]
+    return lines[:boundary], header + lines[boundary:]
 
 
 def _emoji_trigger_labels(lines: Iterable[str]) -> frozenset[str]:

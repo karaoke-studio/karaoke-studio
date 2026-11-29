@@ -498,6 +498,15 @@ class TrackDisplayTiming:
     overrides: dict[str, object] = field(default_factory=dict)
 
 
+@dataclass(frozen=True)
+class SourceLineGroup:
+    """Explicit, persisted selection from a file with separate time sequences."""
+
+    start: int
+    end: int
+    structure_digest: str
+
+
 @dataclass
 class TimingTrack:
     """解析 SUG 项目或 Nicokara LRC 后的完整中间表示。"""
@@ -519,6 +528,8 @@ class TimingTrack:
         default_factory=SubtitleLoadingSettings
     )
     """Settings that most recently produced the persisted page plan."""
+    source_line_group: Optional[SourceLineGroup] = None
+    """Opt-in source slice; ordinary sources keep the whole-file contract."""
 
     @property
     def char_count(self) -> int:

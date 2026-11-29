@@ -37,7 +37,7 @@ class SubtitleSourceLoader:
                 singer_filter=singer_filter,
             )
         if path.suffix.lower() == ".kra":
-            return load_kra_timing_track(path)
+            return load_kra_timing_track(path, keep_singer_label_text=keep_singer_label_text)
         return load_nicokara_lrc(path, keep_singer_label_text=keep_singer_label_text)
 
     @staticmethod

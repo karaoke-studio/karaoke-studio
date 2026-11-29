@@ -524,15 +524,28 @@ def test_external_subtitle_timestamp_change_hot_reloads_without_confirmation(
     assert notices == [f"已自动载入 watched{suffix} 的最新时间轴。"]
 
 
-def test_kra_main_and_extra_sources_roundtrip_and_reload(qapp, monkeypatch, tmp_path):
+@pytest.mark.parametrize("nicokara", [False, True])
+def test_kra_main_and_extra_sources_roundtrip_and_reload(qapp, monkeypatch, tmp_path, nicokara):
     from krok_helper.subtitle_render.project.store import save_render_project
 
+    def content(start, text):
+        if nicokara:
+            return (
+                "@Title=曲名\n@Offset=-200\n"
+                f"[00:{start:05.2f}]{text[0]}[00:{start+1:05.2f}]{text[1]}[00:{start+2:05.2f}]\n"
+                f"@Ruby1={text[0]},あ\n"
+            )
+        return (
+            f"[00:{start:05.2f}]<00:{start:05.2f}>{text[0]}"
+            f"<00:{start+1:05.2f}>{text[1]}<00:{start+2:05.2f}>\n"
+        )
+
     main = tmp_path / "main.kra"
-    main.write_text("[00:01.00]<00:01.00>a<00:02.00>b<00:03.00>\n", encoding="utf-8")
+    main.write_text(content(1, "ab"), encoding="utf-8")
     extra = tmp_path / "chorus.kra"
-    extra.write_text("[00:04.00]<00:04.00>x<00:05.00>y<00:06.00>\n", encoding="utf-8")
+    extra.write_text(content(4, "xy"), encoding="utf-8")
     replacement = tmp_path / "replacement.kra"
-    replacement.write_text("[00:07.00]<00:07.00>c<00:08.00>d<00:09.00>\n", encoding="utf-8")
+    replacement.write_text(content(7, "cd"), encoding="utf-8")
     project = tmp_path / "song.yurika"
     win = _make_window(qapp, monkeypatch)
     reopened = None
@@ -558,13 +571,17 @@ def test_kra_main_and_extra_sources_roundtrip_and_reload(qapp, monkeypatch, tmp_
         assert [char.start_ms for char in reopened._timing_track.lines[0].chars] == [1000, 2000]
         assert reopened._timing_track.lines[0].end_ms == 3000
         assert reopened._timing_track.lines[0].chars[0].role_label == "主唱配色"
+        if nicokara:
+            assert reopened._timing_track.meta.title == "曲名"
+            assert reopened._timing_track.meta.offset_ms == -200
+            assert reopened._timing_track.rubies[0].reading == "あ"
         source = reopened._extra_sources[0]
         assert source.path == extra
         assert [char.text for char in source.track.lines[0].chars] == ["x", "y"]
         assert source.track.lines[0].chars[1].role_label == "和声配色"
         assert source.track.lines[0].display_start_override_ms == 3500
 
-        extra.write_text("[00:04.50]<00:04.50>x<00:05.50>y<00:06.50>\n", encoding="utf-8")
+        extra.write_text(content(4.5, "xy"), encoding="utf-8")
         _reload_and_wait(qapp, reopened, reopened._subtitle_source_key(extra))
         line = reopened._extra_sources[0].track.lines[0]
         assert [char.start_ms for char in line.chars] == [4500, 5500]
@@ -581,6 +598,175 @@ def test_kra_main_and_extra_sources_roundtrip_and_reload(qapp, monkeypatch, tmp_
         win.close()
         if reopened is not None:
             reopened.close()
+
+
+@pytest.mark.parametrize("suffix", [".lrc", ".kra"])
+@pytest.mark.parametrize("overlap", [False, True])
+def test_normal_import_matches_original_path_without_group_prompt(qapp, monkeypatch, tmp_path, suffix, overlap):
+    from copy import deepcopy
+    from krok_helper.subtitle_render.sources.loader import SubtitleSourceLoader
+
+    path = tmp_path / f"normal{suffix}"
+    path.write_text(
+        "[00:01:00]歌[00:03:00]\n"
+        + ("[00:02:00]詞[00:04:00]\n" if overlap else "[00:04:00]詞[00:05:00]\n")
+        + "@Ruby1=歌,うた\n@Offset=-200\n",
+        encoding="utf-8-sig",
+    )
+    win = _make_window(qapp, monkeypatch)
+    monkeypatch.setattr(mw, "fluent_choice", lambda *a, **k: pytest.fail("正常文件不应弹出分轨选项"))
+    parsed = SubtitleSourceLoader.load_file(path)
+    win._apply_timing_track(deepcopy(parsed), path, watch_source=True)
+    expected_track = deepcopy(win._timing_track)
+    expected_project = win._current_project_data()
+    win.load_subtitle_source(path)
+    assert win._timing_track == expected_track
+    assert win._current_project_data() == expected_project
+    assert "source_line_group" not in expected_project
+    assert win._extra_sources == []
+
+
+def _grouped_lyrics(first="01:00", second="01:50"):
+    return (
+        f"[00:{first}]歌[00:02:00]\n[00:03:00]詞[00:04:00]\n"
+        f"[00:{second}]声[00:02:50]\n[00:03:50]音[00:04:50]\n"
+        "@Ruby1=歌,うた\n@Ruby2=声,こえ\n@Offset=-200\n"
+    )
+
+
+@pytest.mark.parametrize("choice", [1, 2])
+def test_backwards_import_keep_single_or_cancel(qapp, monkeypatch, tmp_path, choice):
+    from copy import deepcopy
+    from krok_helper.subtitle_render.sources.loader import SubtitleSourceLoader
+
+    path = tmp_path / "groups.kra"
+    path.write_text(_grouped_lyrics(), encoding="utf-8-sig")
+    win = _make_window(qapp, monkeypatch)
+    old = TimingTrack(lines=[TimingLine(chars=[TimingChar("旧", 0)], end_ms=1000)])
+    win._apply_timing_track(old, None)
+    old_project = deepcopy(win._current_project_data())
+    prompts = []
+    def choose(*args, **kwargs):
+        prompts.append(kwargs)
+        return choice
+    monkeypatch.setattr(mw, "fluent_choice", choose)
+    loaded = win.load_subtitle_source(path)
+    assert len(prompts) == 1
+    assert prompts[0]["default"] == 1
+    assert win._extra_sources == []
+    if choice == 2:
+        assert loaded is None
+        assert win._timing_track is old
+        assert win._current_project_data() == old_project
+    else:
+        assert len(loaded.lines) == 4
+        assert loaded.source_line_group is None
+        win._apply_timing_track(deepcopy(SubtitleSourceLoader.load_file(path)), path, watch_source=True)
+        assert win._timing_track == loaded
+
+
+def test_grouped_import_roundtrip_reload_and_replacement(qapp, monkeypatch, tmp_path):
+    from krok_helper.subtitle_render.project.store import save_render_project
+
+    path = tmp_path / "groups.kra"
+    path.write_text(_grouped_lyrics(), encoding="utf-8-sig")
+    win = _make_window(qapp, monkeypatch)
+    monkeypatch.setattr(mw, "fluent_choice", lambda *a, **k: 0)
+    errors = []
+    monkeypatch.setattr(win, "_show_error_info_bar", lambda *a, **k: errors.append(a))
+    win._load_dropped_subtitle(path)
+    assert len(win._timing_track.lines) == 2
+    assert len(win._extra_sources) == 1
+    extra = win._extra_sources[0].track
+    assert [line.chars[0].text for line in extra.lines] == ["声", "音"]
+    assert extra.rubies[0].target_line_index == 0
+    layout_id = extra.page_plan.sections[0].pages[0].layout_id
+    layout = next(item for item in win._style.layouts if item.layout_id == layout_id)
+    assert layout.line_y_position == "top"
+    assert win._undo_stack == []
+    win._timing_track.lines[0].chars[0].role_label = "主唱"
+    extra.lines[0].chars[0].role_label = "应答"
+    extra.lines[0].display_end_override_ms = 2800
+    extra.display_timing.follow_main = False
+    extra.display_timing.overrides = {"line_lead_in_ms": 500}
+    project = tmp_path / "groups.yurika"
+    save_render_project(project, win._current_project_data())
+    win.close()
+
+    reopened = _make_window(qapp, monkeypatch)
+    monkeypatch.setattr(mw, "fluent_choice", lambda *a, **k: pytest.fail("工程重开不应重新询问分轨"))
+    monkeypatch.setattr(reopened, "_show_error_info_bar", lambda *a, **k: errors.append(a))
+    assert reopened._open_project_path(project, confirm_discard=False)
+    while reopened._project_deferred_loads:
+        reopened._project_deferred_load_timer.stop()
+        reopened._process_project_deferred_load()
+    assert len(reopened._timing_track.lines) == 2
+    assert len(reopened._extra_sources) == 1
+    assert reopened._timing_track.lines[0].chars[0].role_label == "主唱"
+    assert reopened._extra_sources[0].track.lines[0].chars[0].role_label == "应答"
+    path.write_text(_grouped_lyrics("01:10", "01:60"), encoding="utf-8-sig")
+    _reload_and_wait(qapp, reopened, reopened._subtitle_source_key(path))
+    main = reopened._timing_track
+    extra = reopened._extra_sources[0].track
+    assert main.lines[0].chars[0].start_ms == 1100
+    assert extra.lines[0].chars[0].start_ms == 1600
+    assert main.lines[0].chars[0].role_label == "主唱"
+    assert extra.lines[0].chars[0].role_label == "应答"
+    assert extra.lines[0].display_end_override_ms == 2800
+    assert extra.display_timing.follow_main is False
+    assert extra.display_timing.overrides == {"line_lead_in_ms": 500}
+    assert extra.page_plan.sections[0].pages[0].layout_id == layout_id
+    assert errors == []
+    # The settings refresh path also parses the whole file before selecting
+    # the saved group, preserving independent overlays on each track.
+    refreshed, parsed, conflicts = reopened._build_refreshed_track(
+        1, extra.loading_settings_snapshot, mode="custom", preserve_page_structure=True,
+    )
+    assert len(refreshed.lines) == 2
+    assert refreshed.lines[0].chars[0].role_label == "应答"
+    assert refreshed.source_line_group == extra.source_line_group
+    assert conflicts == ()
+    # Incompatible structure must preserve every track atomically.
+    path.write_text("[00:00:00]新增[00:00:50]\n" + _grouped_lyrics(), encoding="utf-8-sig")
+    _reload_and_wait(qapp, reopened, reopened._subtitle_source_key(path))
+    assert reopened._timing_track is main
+    assert reopened._extra_sources[0].track is extra
+    assert errors and "重新导入" in errors[-1][1]
+    replacement = tmp_path / "normal.lrc"
+    replacement.write_text("[00:01:00]新[00:02:00]\n", encoding="utf-8")
+    reopened.load_subtitle_source(replacement)
+    assert reopened._extra_sources == []
+    assert reopened._timing_track.source_line_group is None
+    assert "source_line_group" not in reopened._current_project_data()
+    reopened.close()
+
+
+def test_source_change_during_group_choice_is_rechecked_before_import(qapp, monkeypatch, tmp_path):
+    path = tmp_path / "groups.kra"
+    path.write_text(_grouped_lyrics(), encoding="utf-8-sig")
+    win = _make_window(qapp, monkeypatch)
+    def choose(*args, **kwargs):
+        path.write_text(_grouped_lyrics("01:10", "01:60"), encoding="utf-8-sig")
+        return 0
+    monkeypatch.setattr(mw, "fluent_choice", choose)
+    win.load_subtitle_source(path)
+    assert win._timing_track.lines[0].chars[0].start_ms == 1100
+    assert win._extra_sources[0].track.lines[0].chars[0].start_ms == 1600
+
+
+def test_new_session_during_group_choice_cancels_the_old_import(qapp, monkeypatch, tmp_path):
+    path = tmp_path / "groups.kra"
+    path.write_text(_grouped_lyrics(), encoding="utf-8-sig")
+    win = _make_window(qapp, monkeypatch)
+    old = TimingTrack(lines=[TimingLine(chars=[TimingChar("旧", 0)], end_ms=1000)])
+    win._apply_timing_track(old, None)
+    def choose(*args, **kwargs):
+        win._begin_project_generation()
+        return 0
+    monkeypatch.setattr(mw, "fluent_choice", choose)
+    assert win.load_subtitle_source(path) is None
+    assert win._timing_track is old
+    assert win._extra_sources == []
 
 
 def test_external_sug_timestamp_change_uses_same_hot_reload_path(

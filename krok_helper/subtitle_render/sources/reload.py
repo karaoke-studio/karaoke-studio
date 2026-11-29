@@ -17,6 +17,7 @@ from krok_helper.subtitle_render.domain.timing import (
     guide_symbol_replacement_anchored,
 )
 from krok_helper.subtitle_render.engine.layout.line_locator import line_locators
+from krok_helper.subtitle_render.sources.line_groups import select_source_line_group
 
 
 @dataclass(frozen=True)
@@ -224,6 +225,9 @@ def merge_reloaded_track(
     overrides while fresh LRC/SUG role labels continue to come from ``candidate``.
     """
 
+    if current.source_line_group is not None:
+        baseline = select_source_line_group(baseline, current.source_line_group)
+        candidate = select_source_line_group(candidate, current.source_line_group)
     structure_changed = track_structure_signature(baseline) != track_structure_signature(
         candidate
     )
@@ -233,6 +237,8 @@ def merge_reloaded_track(
         and baseline != candidate
     )
     merged = deepcopy(candidate)
+    if current.source_line_group is not None:
+        merged.display_timing = deepcopy(current.display_timing)
     merged.page_plan = deepcopy(current.page_plan) if preserve_page_structure else None
     merged.loading_settings_mode = current.loading_settings_mode
     merged.loading_settings = deepcopy(current.loading_settings)
