@@ -1,7 +1,12 @@
 from __future__ import annotations
 
+import hashlib
+import json
 import subprocess
 from pathlib import Path
+
+import numpy as np
+import pytest
 
 from krok_helper.app_paths import TEMP_DIR_ENV
 from krok_helper.subtitle_render.frontend.preview import preview_media
@@ -104,6 +109,131 @@ def test_high_quality_preparation_remuxes_without_libx264(monkeypatch, tmp_path)
     assert "libx264" not in command
     assert "-vf" not in command
     assert "-fps_mode" not in command
+
+
+def test_high_quality_ignores_legacy_unversioned_proxy(monkeypatch, tmp_path):
+    monkeypatch.setenv(TEMP_DIR_ENV, str(tmp_path))
+    source = tmp_path / "source.mp4"
+    source.write_bytes(b"video")
+    stat = source.stat()
+    old_key = f"{source.resolve()}|{stat.st_size}|{stat.st_mtime_ns}".encode(
+        "utf-8", "surrogatepass"
+    )
+    digest = hashlib.sha256(old_key).hexdigest()[:24]
+    legacy = preview_media._preview_cache_dir() / f"{source.stem}-{digest}.mp4"
+    legacy.parent.mkdir(parents=True, exist_ok=True)
+    legacy.write_bytes(b"proxy with shifted timestamps")
+
+    assert preview_media.prepared_qt_playback_source(source, "high") is None
+    assert preview_media._proxy_path_for(source) != legacy
+    # Cache migration must not alter the project media itself.
+    assert source.read_bytes() == b"video"
+
+
+@pytest.fixture(scope="module")
+def timestamp_media(tmp_path_factory):
+    from tests.test_subtitle_render_roll_export import _ffmpeg_path
+
+    ffmpeg = _ffmpeg_path()
+    if not ffmpeg:
+        pytest.skip("需要 ffmpeg")
+    ffprobe = Path(ffmpeg).with_name("ffprobe" + Path(ffmpeg).suffix)
+    if not ffprobe.is_file():
+        pytest.skip("需要 ffprobe")
+    directory = tmp_path_factory.mktemp("preview-timestamps")
+    sources = {}
+    for name, video_delay, audio_delay in (
+        ("normal", 0, 0),
+        ("video_late", 0.8, 0),
+        ("audio_late", 0, 0.8),
+        ("both_late", 5, 5),
+    ):
+        source = directory / f"{name}.mp4"
+        # Long-GOP video and AAC retain decode preroll when cut between keys.
+        graph = (
+            "[0:v]drawbox=x=0:y=0:w=iw:h=ih:color=blue:t=fill:"
+            f"enable='gte(t,3)',setpts=PTS+{video_delay}/TB[v];"
+            f"[1:a]asetpts=PTS+{audio_delay}/TB[a]"
+        )
+        _run_media_command([
+            ffmpeg, "-v", "error", "-y", "-f", "lavfi", "-i",
+            "color=c=red:s=64x64:r=25:d=12", "-f", "lavfi", "-i",
+            r"aevalsrc=if(gte(t\,3)\,0.3*sin(2*PI*880*t)\,0):s=48000:d=12",
+            "-filter_complex", graph, "-map", "[v]", "-map", "[a]",
+            "-c:v", "libx264", "-bf", "2", "-g", "50", "-pix_fmt", "yuv420p",
+            "-fps_mode", "passthrough", "-c:a", "aac", str(source),
+        ])
+        sources[name] = source
+    for cut in (0.8, 1.6, 2.4):
+        source = directory / f"cut_{cut}.mp4"
+        _run_media_command([
+            ffmpeg, "-v", "error", "-y", "-ss", str(cut), "-i",
+            str(sources["normal"]), "-t", "10", "-c", "copy",
+            "-avoid_negative_ts", "disabled", str(source),
+        ])
+        sources[f"cut_{cut}"] = source
+    return ffmpeg, str(ffprobe), sources
+
+
+def _run_media_command(command):
+    result = subprocess.run(command, capture_output=True, timeout=30)
+    assert result.returncode == 0, result.stderr.decode("utf-8", "replace")
+    return result.stdout
+
+
+def _media_marker_times(ffmpeg, ffprobe, path):
+    payload = json.loads(_run_media_command([
+        ffprobe, "-v", "error", "-show_format", "-show_frames",
+        "-show_entries", "frame=media_type,best_effort_timestamp_time:format=start_time",
+        "-of", "json", str(path),
+    ]))
+    origin = float(payload["format"].get("start_time", 0))
+    video_pts = [float(frame["best_effort_timestamp_time"])
+                 for frame in payload["frames"] if frame["media_type"] == "video"]
+    audio_pts = next(float(frame["best_effort_timestamp_time"])
+                     for frame in payload["frames"] if frame["media_type"] == "audio")
+    rgb = np.frombuffer(_run_media_command([
+        ffmpeg, "-v", "error", "-i", str(path), "-map", "0:v:0",
+        "-vf", "scale=1:1", "-fps_mode", "passthrough",
+        "-f", "rawvideo", "-pix_fmt", "rgb24", "-",
+    ]), dtype=np.uint8).reshape(-1, 3)
+    blue = np.flatnonzero(rgb[:, 2].astype(int) > rgb[:, 0].astype(int) + 50)
+    pcm = np.frombuffer(_run_media_command([
+        ffmpeg, "-v", "error", "-i", str(path), "-map", "0:a:0",
+        "-ac", "1", "-ar", "48000", "-f", "f32le", "-",
+    ]), dtype=np.float32)
+    tone = np.flatnonzero(np.abs(pcm) > 0.08)
+    assert blue.size and tone.size
+    return video_pts[int(blue[0])] - origin, audio_pts + int(tone[0]) / 48000 - origin
+
+
+@pytest.mark.parametrize("source_name,quality,interlaced", [
+    ("normal", "high", False),
+    ("cut_0.8", "high", False),
+    ("cut_1.6", "high", False),
+    ("cut_2.4", "high", False),
+    ("video_late", "high", False),
+    ("audio_late", "high", False),
+    ("both_late", "high", False),
+    ("cut_0.8", "low", False),
+    ("cut_0.8", "medium", False),
+    ("cut_0.8", "high", True),
+])
+def test_real_proxy_preserves_playable_media_timeline(
+    monkeypatch, tmp_path, timestamp_media, source_name, quality, interlaced
+):
+    ffmpeg, ffprobe, sources = timestamp_media
+    monkeypatch.setenv(TEMP_DIR_ENV, str(tmp_path))
+    monkeypatch.setattr(preview_media, "_resolve_ffmpeg_path", lambda: ffmpeg)
+    source = sources[source_name]
+    proxy = preview_media.qt_playback_source(source, quality, interlaced=interlaced)
+    assert proxy != source and proxy.is_file()
+    source_video, source_audio = _media_marker_times(ffmpeg, ffprobe, source)
+    proxy_video, proxy_audio = _media_marker_times(ffmpeg, ffprobe, proxy)
+    # Check decoded presentation, not only stream.start_time: edit lists can
+    # conceal negative preroll even when both streams report a zero start.
+    assert proxy_video == pytest.approx(source_video, abs=0.001)
+    assert proxy_audio == pytest.approx(source_audio, abs=0.002)
 
 
 def test_low_quality_preparation_reuses_normal_scaled_proxy(monkeypatch, tmp_path):

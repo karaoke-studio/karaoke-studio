@@ -4,7 +4,8 @@ Qt's FFmpeg backend is stricter than ffmpeg itself about packet timestamps.
 Some downloaded videos contain packets with ``AV_NOPTS_VALUE`` and trigger
 ``Demuxing failed -22`` during preview playback.  For preview only, remux such
 containers through ffmpeg with generated timestamps and keep the project/export
-source path unchanged.
+source path unchanged. Preserve edit lists and audio skip samples: decode
+preroll before the presentation start must not become visible/audible content.
 """
 
 from __future__ import annotations
@@ -27,6 +28,7 @@ _VIDEO_CONTAINER_SUFFIXES = {".mp4", ".m4v", ".mov", ".mkv", ".webm", ".avi", ".
 _PREVIEW_CACHE_DIR_NAME = "preview-cache"
 _VIDEO_PROXY_MAX_HEIGHT = {"low": 540, "medium": 1080}
 _VIDEO_PROXY_PROFILE_VERSION = 2
+_VIDEO_REMUX_PROFILE_VERSION = 1
 #: 当前播放器正在使用的普通背景/前黑/后黑源文件及引用数；清理时保留其全部画质代理。
 _ACTIVE_PREVIEW_SOURCES: dict[Path, int] = {}
 #: 正在写入的临时代理；缓存清扫不能删掉别的线程正在生成的文件。
@@ -296,12 +298,17 @@ def _build_qt_playback_command(
     ]
     max_height = _VIDEO_PROXY_MAX_HEIGHT.get(quality)
     if max_height is None and not interlaced:
+        # Negative DTS/PTS may be decode preroll hidden by an MP4 edit list.
+        # make_zero exposes that preroll and shifts preview against SUG/export.
+        # Keep it negative and let the muxer preserve the presentation start.
         command.extend(
             [
                 "-c",
                 "copy",
                 "-avoid_negative_ts",
-                "make_zero",
+                "disabled",
+                "-use_editlist",
+                "1",
             ]
         )
     elif max_height is None:
@@ -397,7 +404,10 @@ def _resolve_ffmpeg_path() -> str | None:
 
 def _proxy_path_for(path: Path) -> Path:
     stat = path.stat()
-    key = f"{path.resolve()}|{stat.st_size}|{stat.st_mtime_ns}".encode("utf-8", "surrogatepass")
+    key = (
+        f"{path.resolve()}|{stat.st_size}|{stat.st_mtime_ns}|"
+        f"remux-v{_VIDEO_REMUX_PROFILE_VERSION}"
+    ).encode("utf-8", "surrogatepass")
     digest = hashlib.sha256(key).hexdigest()[:24]
     return _preview_cache_dir() / f"{path.stem}-{digest}.mp4"
 
