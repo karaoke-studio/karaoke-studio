@@ -333,14 +333,15 @@ def _shade(
         sweep_x = t * 0.38 * speed + 0.15
         sweep = (sweep_x - math.floor(sweep_x)) * 1.6 - 0.3
         diag = ux * 0.85 + uy * 0.28
-        d_sheen = (diag - sweep) * (4.5 * scale)
+        d_sheen = (diag - sweep) * (6.5 * scale)
         sheen = np.exp(-(d_sheen * d_sheen)) * (0.72 if speed > 0.001 else 0.45)
         dark = base * 0.24 + np.array([0.05, 0.07, 0.10])
-        bright = base + (1.0 - base) * 0.78
+        bright = base + (1.0 - base) * 0.40
         level = np.clip(env + brush, 0.0, 1.0)
-        mid = base + (bright - base) * 0.45
+        mid = base + (bright - base) * 0.35
         col = dark + (mid - dark) * level
-        col = col + (ridge * 0.45 + sheen * 0.85)
+        highlight = base + (1.0 - base) * 0.55
+        col = col + highlight * (ridge * 0.30 + sheen * 0.55)
     return np.clip(col, 0.0, 1.0), alpha
 
 

@@ -43,13 +43,16 @@ const sk_sp<SkRuntimeEffect>& chromeEffect() {
                 // Moving diagonal specular ribbon across the line/glyph domain.
                 float sweepPos = fract(u_time * 0.38 * u_speed + 0.15) * 1.6 - 0.3;
                 float diag = uv.x * 0.85 + uv.y * 0.28;
-                float dSheen = (diag - sweepPos) * (4.5 * u_scale);
+                float dSheen = (diag - sweepPos) * (6.5 * u_scale);
                 float sheen = exp(-(dSheen * dSheen)) * (u_speed > 0.001 ? 0.72 : 0.45);
                 float3 darkTint = u_base.rgb * 0.24 + float3(0.05, 0.07, 0.10);
-                float3 brightTint = mix(u_base.rgb, float3(1.0), 0.78);
+                float3 brightTint = mix(u_base.rgb, float3(1.0), 0.40);
                 float level = clamp(env + brush, 0.0, 1.0);
-                float3 col = mix(darkTint, mix(u_base.rgb, brightTint, 0.45), level);
-                col += float3(1.0) * (ridge * 0.45 + sheen * 0.85);
+                float3 col = mix(darkTint, mix(u_base.rgb, brightTint, 0.35), level);
+                // Keep the authored tint through the reflections; a narrow ribbon
+                // carries the brightest sheen instead of bleaching a wide white band.
+                float3 highlightTint = mix(u_base.rgb, float3(1.0), 0.55);
+                col += highlightTint * (ridge * 0.30 + sheen * 0.55);
                 col = clamp(col, 0.0, 1.0);
                 return half4(col * u_base.a, u_base.a);
             }
