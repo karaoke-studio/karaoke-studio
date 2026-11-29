@@ -1430,11 +1430,14 @@ class LyricsPanel(DropPanel):
     roleChanged = Signal(int, str)
     roleChangeRequested = Signal(list, str)
     """批量整行角色覆盖：所选 track.lines 行号列表 + 角色名（空串为全局默认）。"""
-    charRolesChanged = Signal(int, list)
+    # Keep these Python payloads out of QVariantList conversion. A native crash
+    # dump from confirming the character-role dialog stopped in QVariant's copy
+    # constructor while PyQt converted this signal's labels back to Python.
+    charRolesChanged = Signal(int, object)
     """逐字符角色编辑：track.lines 行号 + 与该行字符数等长的标签列表（str | None）。"""
-    guideCharRolesChanged = Signal(int, object, list)
+    guideCharRolesChanged = Signal(int, object, object)
     """含导唱符行的逐字符结果：行号、各导唱符角色列表、可见歌词角色列表。"""
-    inlineCharEditChanged = Signal(int, object, list, object)
+    inlineCharEditChanged = Signal(int, object, object, object)
     """逐字符 SVG/角色结果：行号、行前导唱角色、可见字符角色、可见字符 SVG。"""
     guideSymbolImportRequested = Signal(list)
     guideSymbolRemoveRequested = Signal(list)

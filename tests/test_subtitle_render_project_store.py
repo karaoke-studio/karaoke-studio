@@ -4148,6 +4148,71 @@ def test_line_role_overwrite_on_mixed_row_asks_confirmation(qapp, monkeypatch):
     assert emitted[-1] == (1, "B")
 
 
+@pytest.mark.parametrize("signal_name,args,label_index", [
+    ("charRolesChanged", (0, ["合唱", None, "A"]), 1),
+    ("guideCharRolesChanged", (0, [None], ["合唱", None, "A"]), 2),
+    ("inlineCharEditChanged", (0, None, ["合唱", None, "A"], [None] * 3), 2),
+])
+@pytest.mark.parametrize("connection", [
+    Qt.ConnectionType.AutoConnection, Qt.ConnectionType.QueuedConnection,
+])
+def test_character_role_signals_preserve_python_payloads(
+    qapp, signal_name, args, label_index, connection,
+):
+    panel = lyrics_list.LyricsPanel()
+    received = []
+    signal = getattr(panel, signal_name)
+    signal.connect(lambda *values: received.append(values), connection)
+    signal.emit(*args)
+    qapp.processEvents()
+
+    assert len(received) == 1
+    assert received[0] == args
+    # The labels must cross neither a QVariantList conversion nor per-item
+    # QVariant copies, including when Qt queues delivery until a later event.
+    assert received[0][label_index] is args[label_index]
+
+
+@pytest.mark.parametrize("labels", [["B", None, "A"], ["B"] * 3, [None] * 3])
+def test_char_role_dialog_confirm_writes_back_with_undo_redo(
+    qapp, monkeypatch, tmp_path, labels,
+):
+    monkeypatch.setenv("KARAOKE_STUDIO_SETTINGS_DIR", str(tmp_path / "settings"))
+    win = _make_window(qapp, monkeypatch)
+    track = _mixed_track()
+    win._timing_track = track
+    win._lyrics_panel.set_track(track)
+    win._property_panel.set_style(_role_style())
+    win._style = win._property_panel.subtitle_style
+    win._lyrics_panel.set_role_options(["A", "B"])
+    win._clear_undo_history()
+    original_exec = lyrics_list._CharRoleDialog.exec
+    captured = []
+
+    def edit_and_confirm(dialog):
+        captured.append(dialog)
+
+        def confirm():
+            for index, label in enumerate(labels):
+                dialog._chips._selected = {index}
+                dialog._chips.apply_role(label)
+            dialog.accept()
+
+        QTimer.singleShot(0, confirm)
+        return original_exec(dialog)
+
+    monkeypatch.setattr(lyrics_list._CharRoleDialog, "exec", edit_and_confirm)
+    win._lyrics_panel._edit_char_roles(0)
+
+    assert captured
+    assert [ch.role_label for ch in track.lines[0].chars] == labels
+    assert win._undo_stack[-1][0] == "char_roles"
+    win._undo_edit()
+    assert [ch.role_label for ch in track.lines[0].chars] == [None, "A", "A"]
+    win._redo_edit()
+    assert [ch.role_label for ch in track.lines[0].chars] == labels
+
+
 def test_char_roles_write_back_with_undo_redo(qapp, monkeypatch, tmp_path):
     monkeypatch.setenv("KARAOKE_STUDIO_SETTINGS_DIR", str(tmp_path / "settings"))
     win = _make_window(qapp, monkeypatch)
