@@ -2134,6 +2134,35 @@ def test_skia_post_filters_gpu_raster_parity_triggers_and_isolation(binary, read
     assert not np.array_equal(sing_bare[1], sing_filtered[1])
 
 
+def test_skia_bloom_glows_around_text_without_washing_fills(binary, reading):
+    """A wide light outline blooms outward only; covered text keeps its authored colours."""
+    from krok_helper.subtitle_render.domain.paint import PaintFill
+    from test_subtitle_skia_outline_ruby import render_skia
+
+    track, style = reading
+    colors = replace(
+        style.karaoke_colors,
+        before=replace(style.karaoke_colors.before, text=PaintFill(color='#FFFFFFFF'),
+                       stroke=PaintFill(color='#000000FF')),
+        after=replace(style.karaoke_colors.after, text=PaintFill(color='#FFFF0000'),
+                      stroke=PaintFill(color='#FFFFFFFF')),
+    )
+    base_style = replace(style, karaoke_colors=colors, karaoke_anim='none', scanline_enabled=False,
+                         stroke_width_px=15, stroke2_enabled=False)
+    bloom_style = replace(base_style, post_filter_enabled=True, post_filter_kind='bloom',
+                          post_filter_trigger='always', post_filter_strength_pct=50, post_filter_param_pct=50)
+    times = (1100, 2300)
+    for bare, bloomed in zip(*(render_skia(binary, upper_ir(binary, (track, s), 1), times) for s in (base_style, bloom_style)),
+                             strict=True):
+        for plain, glowing in zip(bare, bloomed, strict=True):
+            covered = plain[..., 3] == 255
+            assert covered.any()
+            diff = np.abs(plain[covered][:, :3].astype(np.int16) - glowing[covered][:, :3].astype(np.int16))
+            assert diff.max() <= 2, int(diff.max())
+            # The halo still reaches past the outline onto the transparent canvas.
+            assert ((plain[..., 3] == 0) & (glowing[..., 3] > 0)).sum() > 100
+
+
 def test_skia_surface_materials_gpu_raster_parity_animation_and_roles(binary, reading):
     from krok_helper.subtitle_render.domain.paint import PaintFill
     from test_subtitle_skia_outline_ruby import render_skia

@@ -112,10 +112,11 @@ const sk_sp<SkRuntimeEffect>& bloomEffect() {
                 half4 blur = u_blur.eval(coord);
                 half luma = max(blur.r, max(blur.g, blur.b));
                 half boost = smoothstep(0.08, 0.85, luma) * u_strength * 1.35;
-                half3 bloomRgb = blur.rgb * boost;
-                half3 outRgb = clamp(src.rgb + bloomRgb * (1.0 - src.rgb), half3(0.0), half3(1.0));
-                half outA = clamp(max(src.a, max(outRgb.r, max(outRgb.g, outRgb.b))), 0.0, 1.0);
-                return half4(outRgb, outA);
+                half3 bloomRgb = clamp(blur.rgb * boost, half3(0.0), half3(1.0));
+                half4 bloom = half4(bloomRgb, max(bloomRgb.r, max(bloomRgb.g, bloomRgb.b)));
+                // Halo only: the glow goes where the text does not already cover the pixel,
+                // so a wide light outline cannot wash the authored fill colours.
+                return src + bloom * (1.0 - src.a);
             }
         )"));
         if (!result.effect) throw std::runtime_error(result.errorText.c_str());
