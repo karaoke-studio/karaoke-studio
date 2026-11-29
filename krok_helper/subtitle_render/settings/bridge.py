@@ -38,3 +38,12 @@ class KrokHelperSubtitleRenderSettingsBridge:
         self._app_settings.subtitle_render = deepcopy(latest.subtitle_render)
         # 宿主的整份写盘不该再把这一段当成"自己的改动"端出去。
         sync_baseline_field(self._app_settings, "subtitle_render")
+
+    def background_backend(self):
+        from .store import _NamespaceBackend
+        return _NamespaceBackend(isolate_projection=True)
+
+    def accept_background_preferences(self, data: dict, baseline: dict) -> None:
+        """Adopt independently prepared worker values on the GUI owner only."""
+        from krok_helper.settings import adopt_settings_namespace_snapshot
+        adopt_settings_namespace_snapshot(self._app_settings, 'subtitle_render', data, baseline)

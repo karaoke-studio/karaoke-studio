@@ -1,5 +1,7 @@
 #pragma once
 #include "preview_scene_input.h"
+#include "../../scene/skia_resource_cache.h"
+#include "../../scene/skia_scene_state.h"
 #include <QtCore/QFutureWatcher>
 #include <QtQuick/QQuickRhiItem>
 #include <QtQml/qqmlregistration.h>
@@ -12,13 +14,15 @@ struct PreviewFrame {
     quint64 revision = 0;
     quint64 generation = 0;
     int timeMs = 0;
+    std::shared_ptr<PreviewRecordedFrame> recording;
 
     bool operator==(const PreviewFrame&) const = default;
 };
 
-// Host-side subtitle preview surface. It renders on Qt's scene graph render thread into the
+// Host-side subtitle preview surface. It renders on Qt's scene graph owner thread into the
 // texture QQuickRhiItem owns, so frames reach the screen without a CPU readback. Subtitle
 // drawing itself comes from the shared Skia core; this type only bridges Qt and the GPU.
+// QQuickWidget uses the GUI thread; a threaded QQuickView has a separate render owner.
 //
 // Only the platform's Skia GPU API is accepted (Vulkan on Windows/Linux, Metal on macOS).
 // Any other scene graph backend (Windows' default D3D11, OpenGL, software) is reported through
@@ -48,6 +52,7 @@ public:
     // Render thread, while the GUI thread is blocked in synchronize().
     void publishGraphicsBackend(const QString& backend, bool accepted, bool hardware);
     void publishFrameSubmission(quint64 revision, quint64 generation, int timeMs);
+    void setRecordingTarget(const GrSurfaceCharacterization& target) { recordingTarget_ = target; }
 signals:
     void graphicsBackendChanged();
     void motionProbeEnabledChanged();
@@ -66,6 +71,11 @@ private:
     quint64 preparingRevision_ = 0;
     quint64 sceneRevision_ = 0;
     std::shared_ptr<const ::subtitle::skia::PreparedScene> scene_;
+    GrSurfaceCharacterization recordingTarget_;
+    std::shared_ptr<PreviewRecordedFrame> sceneRecording_;
+    int recordedTimeMs_ = 0;
+    std::shared_ptr<native::scene::SkiaResourceCache> resources_ = std::make_shared<native::scene::SkiaResourceCache>();
+    std::shared_ptr<native::scene::SkiaSceneState> sceneState_ = std::make_shared<native::scene::SkiaSceneState>();
     PreviewFrame frame_;
     std::tuple<quint64, quint64, int> lastReceipt_{};
     QString backend_;

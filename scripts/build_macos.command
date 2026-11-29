@@ -228,6 +228,7 @@ PYINSTALLER_ARGS=(
   --specpath "$SPEC_PATH"
   --paths "$SUG_SRC"
   --add-data "$PROJECT_ROOT/krok_helper/assets:krok_helper/assets"
+  --add-data "$PROJECT_ROOT/krok_helper/subtitle_render/frontend/preview/*.qml:krok_helper/subtitle_render/frontend/preview"
   --add-data "$SUG_PACKAGE/config:strange_uta_game/config"
   --add-data "$SUG_PACKAGE/resource:strange_uta_game/resource"
   --add-data "$SUG_PACKAGE/bass:strange_uta_game/bass"

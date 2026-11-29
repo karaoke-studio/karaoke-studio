@@ -8,7 +8,25 @@ from collections.abc import Iterable
 from copy import deepcopy
 from dataclasses import asdict, dataclass, field
 from datetime import datetime
+from functools import wraps
 from pathlib import Path
+from threading import RLock
+
+
+_SETTINGS_IO_LOCK = RLock()
+
+
+def settings_io_transaction():
+    """Serialize in-process read/merge/replace operations across settings owners."""
+    return _SETTINGS_IO_LOCK
+
+
+def _serialized_settings_io(method):
+    @wraps(method)
+    def serialized(*args, **kwargs):
+        with _SETTINGS_IO_LOCK:
+            return method(*args, **kwargs)
+    return serialized
 
 from krok_helper.config import APP_NAME
 # 路径原语集中在 app_paths（零重依赖），这里重新导出，历史 import 点无需改动。
@@ -321,6 +339,7 @@ def _repair_stale_appdata_paths(payload: dict) -> list[str]:
     return notes
 
 
+@_serialized_settings_io
 def _write_raw_settings(payload: dict) -> Path:
     """原始 payload 的 ``.tmp`` + ``os.replace`` 原子写，写后刷新原文缓存。
 
@@ -338,6 +357,7 @@ def _write_raw_settings(payload: dict) -> Path:
     return path
 
 
+@_serialized_settings_io
 def write_app_settings_namespace(namespace: str, data: object) -> Path:
     """设置桥专用：在盘上原始 JSON 里只替换一个命名空间后原子写回。
 
@@ -355,6 +375,16 @@ def write_app_settings_namespace(namespace: str, data: object) -> Path:
     payload = asdict(AppSettings()) if raw is None else raw
     payload[namespace] = data
     return _write_raw_settings(payload)
+
+
+def read_app_settings_namespace(namespace: str) -> dict:
+    """Read an independent namespace without constructing unrelated settings."""
+    raw = _read_raw_settings()
+    if raw is None:
+        value = getattr(load_app_settings(), namespace, {})
+    else:
+        value = raw.get(namespace, {})
+    return value if isinstance(value, dict) else {}
 
 
 def _persist_repaired_payload(payload: dict, notes: list[str]) -> None:
@@ -553,6 +583,14 @@ def sync_baseline_field(settings: AppSettings, name: str) -> None:
         baseline[name] = deepcopy(getattr(settings, name))
 
 
+def adopt_settings_namespace_snapshot(settings: AppSettings, name: str, data: dict, snapshot: dict) -> None:
+    """Adopt two independently owned worker snapshots without a GUI deep copy."""
+    setattr(settings, name, data)
+    baseline = getattr(settings, _BASELINE_ATTR, None)
+    if isinstance(baseline, dict):
+        baseline[name] = snapshot
+
+
 def _merge_module_namespaces_from_disk(settings: AppSettings, raw: dict | None) -> None:
     """把模块命名空间就地换成盘上的最新值。
 
@@ -583,6 +621,7 @@ def _merge_module_namespaces_from_disk(settings: AppSettings, raw: dict | None) 
             setattr(settings, name, _safe_list(value))
 
 
+@_serialized_settings_io
 def save_app_settings(
     settings: AppSettings, *, merge_module_namespaces: bool = True
 ) -> Path:

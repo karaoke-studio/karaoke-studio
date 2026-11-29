@@ -24,7 +24,7 @@ struct SkiaBackend::Impl {
     std::vector<std::uint8_t> zeros;
     // Reverse destruction: prepared paths, surface, then the owning GPU session.
     sk_sp<SkSurface> surface;
-    std::unique_ptr<::subtitle::skia::PreparedScene> prepared;
+    std::shared_ptr<const ::subtitle::skia::PreparedScene> prepared;
     const char* profile = "p04_ascii_solid_wipe";
 };
 SkiaBackend::SkiaBackend(const SkiaOptions& options) : impl_(std::make_unique<Impl>()) {
@@ -87,13 +87,19 @@ void SkiaBackend::configure(const RenderScene& scene) {
 const char* SkiaBackend::profile() const { requireOwner(); return impl_->profile; }
 void SkiaBackend::configureResolved(const ::subtitle::skia::ResolvedSubtitleInput& input) {
     requireOwner();
-    auto prepared = std::make_unique<::subtitle::skia::PreparedScene>(input);
-    sk_sp<SkSurface> surface;
+    configurePrepared(std::make_shared<const ::subtitle::skia::PreparedScene>(input));
+}
+void SkiaBackend::configurePrepared(std::shared_ptr<const ::subtitle::skia::PreparedScene> prepared) {
+    requireOwner();
+    if (!prepared) throw BackendError("Skia prepared scene is missing");
+    auto surface = impl_->surface;
+    if (!surface || surface->width() != prepared->width() || surface->height() != prepared->height()) {
 #ifdef KROK_SKIA_GPU_ENABLED
-    if (impl_->gpu) surface = impl_->gpu->makeSurface(input.width, input.height);
-    else
+        if (impl_->gpu) surface = impl_->gpu->makeSurface(prepared->width(), prepared->height());
+        else
 #endif
-        surface = ::subtitle::skia::makeRasterSurface(input.width, input.height);
+            surface = ::subtitle::skia::makeRasterSurface(prepared->width(), prepared->height());
+    }
     impl_->surface = std::move(surface);
     impl_->prepared = std::move(prepared);
     impl_->profile = "p05_resolved_horizontal";

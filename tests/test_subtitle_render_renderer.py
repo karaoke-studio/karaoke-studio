@@ -9,6 +9,7 @@ import json
 import math
 import os
 from pathlib import Path
+import shutil
 import threading
 import time
 
@@ -461,10 +462,59 @@ def test_build_render_command_supports_static_image_and_audio(tmp_path):
 
     command = build_render_command("ffmpeg", job)
 
-    assert command[command.index(str(image)) - 5 : command.index(str(image)) + 1] == [
-        "-loop", "1", "-framerate", "60", "-i", str(image)
+    # 静态图只读一帧，缩放后由 loop 滤镜复用，不再每帧重新解码/缩放。
+    assert command[command.index(str(image)) - 3 : command.index(str(image)) + 1] == [
+        "-framerate", "60", "-i", str(image)
     ]
+    assert "-loop" not in command
+    filter_graph = command[command.index("-filter_complex") + 1]
+    assert "crop=320:180,loop=loop=-1:size=1,setpts=N,fps=60,trim=" in filter_graph
     assert "2:a:0?" in command
+
+
+@pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="需要 PATH 上的真实 ffmpeg")
+@pytest.mark.parametrize("fit", ["cover", "contain"])
+@pytest.mark.parametrize("fps", [60, 30000 / 1001])
+def test_static_image_background_decoded_once_matches_legacy_frames(tmp_path, fit, fps):
+    """一图流背景：解码一次 + loop 复用，与旧 ``-loop 1`` 逐帧解码输出逐帧一致。"""
+
+    import subprocess
+
+    from krok_helper.subtitle_render.domain.frame_rate import frame_rate_text
+
+    ffmpeg = shutil.which("ffmpeg")
+    image = tmp_path / "bg.png"
+    subprocess.run(
+        [ffmpeg, "-y", "-loglevel", "error", "-f", "lavfi", "-i",
+         "testsrc2=s=400x300:d=1", "-frames:v", "1", str(image)],
+        check=True,
+    )
+    job = replace(
+        _job(tmp_path),
+        fps=fps,
+        background_video_path=None,
+        background_source=BackgroundSource(kind="image", path=str(image), image_fit=fit),
+        include_audio=False,
+    )
+    duration = 1.5
+    graph = background_scale_chain(job, duration).rstrip(";")
+    rate = frame_rate_text(fps)
+    legacy_graph = graph.replace("loop=loop=-1:size=1,setpts=N,", "")
+    assert legacy_graph != graph
+
+    def frames(inputs: list[str], filter_graph: str) -> list[str]:
+        result = subprocess.run(
+            [ffmpeg, "-loglevel", "error", "-f", "lavfi", "-i", "color=black:s=16x16:d=1",
+             *inputs, "-filter_complex", filter_graph, "-map", "[bg]", "-f", "framemd5", "-"],
+            capture_output=True, text=True, check=True,
+        )
+        return [line for line in result.stdout.splitlines() if not line.startswith("#")]
+
+    current = frames(background_input_args(job.background_source, job, duration), graph)
+    legacy = frames(["-loop", "1", "-framerate", rate, "-i", str(image)], legacy_graph)
+
+    assert len(current) == math.ceil(duration * fps - 1e-9)
+    assert current == legacy
 
 
 def test_build_render_command_supports_image_sequence(tmp_path):

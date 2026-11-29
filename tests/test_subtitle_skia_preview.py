@@ -1021,7 +1021,7 @@ if '--compare-export' in sys.argv:
     sys.exit(0)
 transport.set_time(1350)
 wait_for(lambda: frames[-1] == 1350)
-image = panel.canvas.grab().toImage().convertToFormat(QImage.Format.Format_RGBA8888)
+image = panel.canvas._quick_preview._canvas.grabWindow().convertToFormat(QImage.Format.Format_RGBA8888)
 pixels = image.constBits().asstring(image.sizeInBytes())
 assert sum(r < 60 and g > 210 for r, g in zip(pixels[0::4], pixels[1::4])) > 50
 for index, size in enumerate([(720, 520), (860, 580), (640, 450)]):
@@ -1035,7 +1035,7 @@ for index, size in enumerate([(720, 520), (860, 580), (640, 450)]):
     wait_for(lambda: len(frames) > frame_count and frames[-1] == time_ms)
 panel.set_track(None)
 QTest.qWait(250)
-cleared = panel.canvas.grab().toImage().convertToFormat(QImage.Format.Format_RGBA8888)
+cleared = panel.canvas._quick_preview._canvas.grabWindow().convertToFormat(QImage.Format.Format_RGBA8888)
 pixels = cleared.constBits().asstring(cleared.sizeInBytes())
 assert not any(r < 60 and g > 210 for r, g in zip(pixels[0::4], pixels[1::4]))
 assert not any(r > 210 and g < 60 for r, g in zip(pixels[0::4], pixels[1::4]))

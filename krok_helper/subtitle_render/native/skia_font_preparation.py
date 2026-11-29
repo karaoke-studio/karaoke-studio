@@ -16,8 +16,59 @@ from krok_helper.subtitle_render.engine.ruby.skia_timing import ruby_unit_clock
 from krok_helper.subtitle_render.engine.ruby.skia_reference import MAIN_REFERENCE, UPPER_REFERENCE, LOWER_REFERENCE
 
 
+class SkiaFontPreparationCache:
+    """One GUI owner's completed discovery, never a substitute for byte checks."""
+    def __init__(self):
+        self._key = None
+
+    def clear(self):
+        self._key = None
+
+    @staticmethod
+    def key(track, style, extra_tracks=()):
+        from ..domain.models import Style
+        from ..domain.timing import TimingTrack
+        from krok_helper.subtitle_render.engine.layout.layout_context import layout_pass
+        from krok_helper.subtitle_render.engine.layout.plan.skia_cache import _style_geometry_signature
+        from krok_helper.subtitle_render.engine.text.font_capabilities import capabilities_generation
+        from krok_helper.subtitle_render.engine.value_signature import track_signature_for_windows
+        if not isinstance(track, TimingTrack) or not isinstance(style, Style):
+            return None
+        with layout_pass():
+            return (capabilities_generation(), _style_geometry_signature(style),
+                    tuple(track_signature_for_windows(source) for source in (track, *(extra_tracks or ()))))
+
+    def matches(self, key):
+        return key is not None and key == self._key
+
+    def completed(self, key):
+        self._key = key
+
+    def prepare(self, track, style, extra_tracks=(), *, prepare_function, **options):
+        key = self.key(track, style, extra_tracks)
+        if self.matches(key):
+            return
+        yield from prepare_function(track, style, extra_tracks, **options)
+        # A library/model change between timer callbacks invalidates earlier
+        # steps. Do not mark a partially refreshed discovery as complete.
+        after = self.key(track, style, extra_tracks)
+        if after == key:
+            self.completed(after)
+        else:
+            self.clear()
+
+
 def fallback_requests(track, style):
     buckets = defaultdict(set)
+    role_styles = {}
+
+    def role_style(appearance, role):
+        # Retain the parent as well as its derived styles: a temporary line
+        # style's id must not alias a later line after garbage collection.
+        _, roles = role_styles.setdefault(id(appearance), (appearance, {}))
+        if role not in roles:
+            roles[role] = style_for_role_in_layout(appearance, role)
+        return roles[role]
 
     def add(appearance, text):
         if text:
@@ -38,14 +89,14 @@ def fallback_requests(track, style):
         add(appearance, MAIN_REFERENCE)
         roles = {char.role_label for char in line.chars} | {None}
         for char in line.chars:
-            role_style = style_for_role_in_layout(appearance, char.role_label)
+            effective_role = role_style(appearance, char.role_label)
             if char.vector_glyph is not None:
-                add(role_style, MAIN_REFERENCE)
-            selected, _ = font_style_for_cell(role_style, char.text)
+                add(effective_role, MAIN_REFERENCE)
+            selected, _ = font_style_for_cell(effective_role, char.text)
             add(selected, char.text)
         readings = [*unowned, *owned[line.track_line_index if line.track_line_index is not None else index]]
         for role in roles:
-            effective = style_for_role_in_layout(appearance, role)
+            effective = role_style(appearance, role)
             for unit in readings:
                 selected, _ = font_style_for_ruby_cell(effective, unit)
                 add(selected, unit)
@@ -61,6 +112,14 @@ def fallback_requests(track, style):
 
 
 def scene_fallback_requests(track, style, extra_tracks=()):
+    from krok_helper.subtitle_render.engine.layout.layout_context import layout_pass
+    # Complete this pure collection before yielding back to the GUI. Never
+    # retain a layout-pass memo across timer callbacks or user edits.
+    with layout_pass():
+        return _scene_fallback_requests(track, style, extra_tracks)
+
+
+def _scene_fallback_requests(track, style, extra_tracks):
     from krok_helper.subtitle_render.engine.render.render_ir import titles_to_ir
     from krok_helper.subtitle_render.engine.render.skia_title_ir import title_style, title_rows
     requests = fallback_requests(track, style)
@@ -81,7 +140,7 @@ def scene_fallback_requests(track, style, extra_tracks=()):
 
 def iter_prepare_skia_fallbacks(track, style, extra_tracks=()):
     from krok_helper.subtitle_render.engine.text.font_fallback import prewarm_fallback, grapheme_clusters
-    from .skia_fonts import body_symbol_family
+    from ..engine.text.font_slots import body_symbol_family
     from .skia_font_aliases import gui_font_instance, prepare_safe_system_fallback
     prepare_safe_system_fallback(400, False)
     symbol_requests = set()

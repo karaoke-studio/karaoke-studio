@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from krok_helper.settings import (
     load_app_settings,
+    read_app_settings_namespace,
+    settings_io_transaction,
     write_app_settings_namespace,
 )
 from krok_helper.subtitle_render.contracts import SubtitleRenderSettingsProvider
@@ -34,3 +36,33 @@ class SubtitleRenderSettingsStore:
         # 「load → 只改本命名空间 → save(merge_module_namespaces=False)」
         # 等价——那次 load 的基线就是盘上内容，合并后其余字段全部原样。
         write_app_settings_namespace("subtitle_render", data)
+
+    def transaction(self):
+        from contextlib import nullcontext
+        return settings_io_transaction() if self._provider is None else nullcontext()
+
+    def background_backend(self):
+        if self._provider is None:
+            return _NamespaceBackend()
+        factory = getattr(self._provider, 'background_backend', None)
+        return factory() if callable(factory) else None
+
+    def accept_background_result(self, result):
+        accept = getattr(self._provider, 'accept_background_preferences', None)
+        if callable(accept):
+            accept(result.host_data, result.host_baseline)
+
+
+class _NamespaceBackend:
+    """File-only worker port; it holds no widgets or shared host settings."""
+    def __init__(self, *, isolate_projection=False):
+        self.isolate_projection = isolate_projection
+
+    def transaction(self):
+        return settings_io_transaction()
+
+    def load(self):
+        return read_app_settings_namespace('subtitle_render')
+
+    def save(self, data):
+        write_app_settings_namespace('subtitle_render', data)

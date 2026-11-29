@@ -318,6 +318,7 @@ class PreviewGraphicsView(QGraphicsView):
         super().__init__(parent)
         self.setObjectName("PreviewGraphicsView")
         self._quick_preview = None
+        self._quick_canvas_factory = None
         self._quick_preview_enabled = False
         self._quick_preview_fps = 60
         self._font_preparation_timer = None
@@ -678,6 +679,7 @@ class PreviewGraphicsView(QGraphicsView):
         self._connect_backend_mode_signal()
         self._connect_skia_error_signal()
         self._subtitle_item.set_async_mode(True)
+        self._ensure_quick_preview()
         self._update_quick_preview()
         self._sync_native_subtitle_visibility()
         if hasattr(self._async_renderer, "set_playing"):
@@ -914,8 +916,13 @@ class PreviewGraphicsView(QGraphicsView):
             self._commit_async_state()
             return
         from krok_helper.subtitle_render.engine.text.font_preparation import iter_prepare_fonts
-        steps = iter_prepare_fonts(self._track, self._style, self._subtitle_item._extra_tracks,
-                                   use_skia_backend=self._use_skia_backend)
+        font_cache = getattr(renderer, 'font_preparation_cache', None)
+        if font_cache is None:
+            steps = iter_prepare_fonts(self._track, self._style, self._subtitle_item._extra_tracks,
+                                       use_skia_backend=self._use_skia_backend)
+        else:
+            steps = font_cache.prepare(self._track, self._style, self._subtitle_item._extra_tracks,
+                use_skia_backend=self._use_skia_backend, prepare_function=iter_prepare_fonts)
         timer = QTimer(self)
         timer.setInterval(1)
         self._font_preparation_timer = timer
@@ -1344,13 +1351,21 @@ class PreviewGraphicsView(QGraphicsView):
         controller.set_video_output(self._video_item)
         if hasattr(controller, "set_preview_quality"):
             controller.set_preview_quality(self._preview_quality)
+        self._ensure_quick_preview()
+        if self._update_quick_preview():
+            self._refresh_async_target()
+            self._refresh_async_state()
+
+    def _ensure_quick_preview(self) -> None:
         from krok_helper.subtitle_render.native.backend_selection import skia_direct_preview_requested
 
-        if skia_direct_preview_requested() and self._quick_preview is None:
+        if (self._external_player is not None and self._use_skia_backend
+                and skia_direct_preview_requested() and self._quick_preview is None
+                and getattr(getattr(self._async_renderer, 'selection', None), 'target', None) == 'gpu'):
             try:
                 from .skia_quick_preview import SkiaQuickPreview
 
-                self._quick_preview = SkiaQuickPreview(self.viewport())
+                self._quick_preview = SkiaQuickPreview(self.viewport(), canvas_factory=self._quick_canvas_factory)
             except (ImportError, RuntimeError) as error:
                 self.gpuFallback.emit(str(error))
                 return
@@ -1359,9 +1374,6 @@ class PreviewGraphicsView(QGraphicsView):
             self._quick_preview.frame_painted.connect(self._on_quick_frame)
             self._quick_preview.failed.connect(self._on_quick_failure, Qt.ConnectionType.QueuedConnection)
             self._quick_preview.established_changed.connect(self._on_quick_established)
-        if self._update_quick_preview():
-            self._refresh_async_target()
-            self._refresh_async_state()
 
     def _update_quick_preview(self) -> bool:
         quick = self._quick_preview

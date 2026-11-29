@@ -1,0 +1,244 @@
+"""The production detached window must retain its state and threaded owner."""
+import pytest
+
+from test_subtitle_skia_preview import qml_dir
+from test_subtitle_skia_threaded_player import _run_player
+
+
+_RUN = r'''
+import ctypes, sys, time, faulthandler, os
+from dataclasses import replace
+from pathlib import Path
+faulthandler.dump_traceback_later(25,repeat=True)
+os.environ['KROK_SUBTITLE_RENDER_BACKEND']='skia'
+os.environ['KROK_SUBTITLE_GPU_PREVIEW']='1'
+os.environ.pop('KROK_SUBTITLE_SKIA_DIRECT_PREVIEW',None)
+if 'start-cpu' in sys.argv or 'start-legacy' in sys.argv:
+    os.environ['KROK_SUBTITLE_GPU_PREVIEW']='0'
+if 'start-legacy' in sys.argv:
+    os.environ['KROK_SUBTITLE_RENDER_BACKEND']='native'
+from PyQt6 import sip
+from PyQt6.QtCore import QCoreApplication, QEvent, QPoint, QPointF, QSize, Qt, QTimer, QThreadPool
+from PyQt6.QtQuick import QQuickItem
+from PyQt6.QtTest import QTest
+from PyQt6.QtWidgets import QApplication, QWidget
+from krok_helper.subtitle_render.frontend.preview.quick_graphics_api import select_quick_graphics_api
+from krok_helper.subtitle_render.frontend.preview.player_window import PreviewPlayerWindow
+from krok_helper.subtitle_render.frontend.preview.playback import PlaybackController
+from krok_helper.subtitle_render.domain.models import Style
+from krok_helper.subtitle_render.domain.timing import TimingTrack, TimingLine, TimingChar
+from krok_helper.subtitle_render.domain.background import BackgroundSource
+from krok_helper.subtitle_render.domain.roll import RollSegmentConfig, build_roll_timeline
+select_quick_graphics_api()
+app=QApplication([])
+full_workbench='full-workbench' in sys.argv
+if full_workbench:
+    from krok_helper.subtitle_render.frontend.main_window import SubtitleRenderWindow
+    class Settings:
+        data={}
+        def load(self):return dict(self.data)
+        def save(self,data):self.data=dict(data)
+    owner=SubtitleRenderWindow(embedded=True,settings_provider=Settings())
+    owner.resize(1280,800);owner.show()
+    window=owner._preview_window
+else:
+    owner=QWidget()
+    window=PreviewPlayerWindow(owner)
+window.resize(800,492)
+panel,transport=window.preview_panel,window.transport_bar
+graphics=panel.canvas
+if full_workbench:
+    player=owner._playback
+else:
+    player=PlaybackController(window)
+    transport.attach_playback_controller(player)
+    panel.use_external_player(player)
+    transport.timeChanged.connect(panel.set_time)
+    transport.seekRequested.connect(panel.seek)
+    transport.playbackStateChanged.connect(panel.set_playing)
+    transport.previewQualityChanged.connect(panel.set_preview_quality)
+if 'start-cpu' in sys.argv or 'start-legacy' in sys.argv:
+    assert window._threaded_canvas is None and graphics._quick_preview is None
+    os.environ['KROK_SUBTITLE_RENDER_BACKEND']='skia'
+    panel.set_skia_backend_enabled(True,gpu_enabled=True)
+surface=window._threaded_canvas
+assert surface is not None
+quick=graphics._quick_preview
+frames,errors=[],[]
+surface.frame_submitted.connect(lambda *frame:frames.append(frame))
+quick.failed.connect(errors.append)
+track=TimingTrack(lines=[TimingLine(chars=[TimingChar('AB',400)],end_ms=1000,
+    display_start_override_ms=0,display_end_override_ms=2500)])
+style=Style(font_family='Arial' if sys.platform=='win32' else 'DejaVu Sans',font_size_px=120,
+    stroke_width_px=3,karaoke_anim='none',entry_anim='fade',exit_anim='fade')
+window.set_output_size(640,360)
+panel.set_output_size(640,360)
+panel.set_background_source(BackgroundSource(kind='solid',color='#204080'))
+panel.set_style(style)
+panel.set_track(track)
+panel.set_duration(3000)
+transport.set_duration(3000)
+transport.set_time(650)
+if full_workbench:
+    owner._timing_track=track
+    owner._style=style
+    owner._nav_btns['preview'].click()
+    owner._show_preview_window()
+else:
+    window.show()
+
+def wait(predicate):
+    deadline=time.monotonic()+15
+    while not predicate():
+        assert not errors,errors
+        assert time.monotonic()<deadline,(len(frames),errors)
+        QTest.qWait(10)
+
+def fresh():
+    revision=quick._scene._revision
+    wait(lambda:frames and frames[-1][0]==revision)
+
+def click(name):
+    QTest.qWait(50)
+    item=surface.rootObject().findChild(QQuickItem,name)
+    point=item.mapToScene(QPointF(item.width()/2,item.height()/2))
+    assert 0 <= point.x() < surface.width() and 0 <= point.y() < surface.height(),(name,point,surface.size())
+    QTest.mouseClick(surface,Qt.MouseButton.LeftButton,pos=QPoint(round(point.x()),round(point.y())))
+
+fresh()
+if full_workbench:
+    owner._show_preview_window()
+    owner._nav_btns['export'].click();wait(lambda:not window.isVisible())
+    owner._nav_btns['preview'].click();wait(window.isVisible)
+assert surface.container.isVisible() and not window._top_controls.isVisible()
+assert surface.transport is transport and player is graphics._external_player
+assert 'PyQt6.QtQuickWidgets' not in sys.modules
+assert surface.rootObject().findChild(QQuickItem,'filterControl').isVisible() is False
+assert surface.rootObject().findChild(QQuickItem,'timecode').property('text')==transport._timecode.text()
+assert surface.rootObject().findChild(QQuickItem,'playButton').property('contentItem') is not None
+loader=surface.rootObject().findChild(QQuickItem,'sceneLoader')
+viewport=graphics.viewport()
+origin=viewport.mapTo(window,QPoint())
+assert loader.x()==origin.x() and loader.y()==origin.y()
+assert loader.width()==viewport.width() and loader.height()==viewport.height()
+# The native controls preserve the old QWidget layout, rather than introducing
+# a second preview UI. Compare coordinates against the retained source widgets.
+window._top_controls.layout().activate()
+transport.layout().activate()
+for name,widget in [('closeButton',window._close_button),('fullscreenButton',window._maximize_button),
+                    ('minimizeButton',window._minimize_button),('qualityControl',transport._preview_quality_combo),
+                    ('playButton',transport._play_btn),('seekControl',transport._slider),
+                    ('timecode',transport._timecode),('volumeControl',transport._volume_slider)]:
+    item=surface.rootObject().findChild(QQuickItem,name)
+    actual=item.mapToScene(QPointF(item.width()/2,item.height()/2))
+    expected=widget.mapTo(window,QPoint(widget.width()//2,widget.height()//2))
+    assert abs(actual.x()-expected.x())<=2 and abs(actual.y()-expected.y())<=2,(name,actual,expected)
+window.set_media_title(Path('project.yurika'))
+assert surface.controls.title=='project.yurika'
+transport.set_duration(4500);assert surface.controls.duration==4500
+transport.set_preview_quality('low');assert surface.controls.quality==0
+assert surface.rootObject().findChild(QQuickItem,'qualityControl').property('currentIndex')==0
+surface.controls.setQuality(2);fresh()
+surface.controls.setVolume(37);assert transport._volume_slider.value()==37
+assert surface.rootObject().findChild(QQuickItem,'volumeControl').property('value')==37
+click('playButton');wait(transport.is_playing)
+assert surface.rootObject().findChild(QQuickItem,'playButton').property('text')=='暂停'
+click('playButton');wait(lambda:not transport.is_playing())
+surface.rootObject().forceActiveFocus()
+QTest.keyClick(surface,Qt.Key.Key_Space);wait(transport.is_playing)
+QTest.keyClick(surface,Qt.Key.Key_Space);wait(lambda:not transport.is_playing())
+surface.controls.seek(900);assert transport.current_time_ms==900
+assert surface.rootObject().findChild(QQuickItem,'seekControl').property('value')==900
+click('seekControl')
+assert abs(transport.current_time_ms-transport._slider.maximum()/2)<20,(transport.current_time_ms,transport._slider.maximum(),surface.rootObject().property('controlsVisible'))
+surface.controls.seek(900)
+click('volumeControl');assert abs(transport._volume_slider.value()-50)<=1
+surface.controls.setVolume(37)
+closed=[];window.userClosed.connect(lambda:closed.append(True))
+click('closeButton');wait(lambda:not window.isVisible())
+assert closed and transport.current_time_ms==900 and not transport.is_playing()
+window.show();window.show_controls();wait(surface.container.isVisible)
+assert transport.current_time_ms==900
+click('minimizeButton');wait(window.is_collapsed)
+assert not surface.container.isVisible()
+window._restore_from_collapsed();wait(surface.container.isVisible)
+click('fullscreenButton');wait(window._is_expanded)
+click('fullscreenButton');wait(lambda:not window._is_expanded())
+window.resize(800,492)
+
+# Pre/post roll retains the established compositor and its shared media sink.
+plan=build_roll_timeline(RollSegmentConfig(enabled=True,duration_ms=1000),
+    RollSegmentConfig(enabled=True,duration_ms=1000),main_media_end_ms=3000,track_end_ms=3000)
+panel.set_roll_plan(plan)
+wait(lambda:not surface.container.isVisible())
+assert not graphics.uses_skia_quick_preview and window._top_controls.isVisible()
+panel.set_roll_plan(None)
+wait(surface.container.isVisible);fresh()
+# Explicit CPU selection and return use the same controls and clock.
+panel.set_gpu_preview_enabled(False)
+wait(lambda:not surface.container.isVisible())
+assert graphics._use_skia_backend
+panel.set_gpu_preview_enabled(True)
+wait(surface.container.isVisible);fresh()
+panel.set_skia_backend_enabled(False,gpu_enabled=False)
+wait(lambda:not surface.container.isVisible())
+assert not graphics._use_skia_backend
+panel.set_skia_backend_enabled(True,gpu_enabled=True)
+wait(surface.container.isVisible);fresh()
+for index in range(5):
+    window.hide();QTest.qWait(20);window.show();window.show_controls()
+    panel.set_style(replace(style,post_filter_enabled=True,post_filter_kind=('wave','bloom')[index%2]))
+    fresh()
+assert transport._volume_slider.value()==37
+import tempfile
+with tempfile.TemporaryDirectory() as folder:
+    source=Path(folder)/'video.mp4';source.touch()
+    assert surface.controls.acceptsDrop(source.as_uri())
+    dropped=[];panel.pathDropped.connect(dropped.append)
+    surface.controls.drop(source.as_uri());assert dropped==[source]
+assert not surface.controls.acceptsDrop('https://example.com/video.mp4')
+
+library=ctypes.CDLL(sys.argv[2])
+create=library.krokCreatePreviewTestRenderDelay
+create.argtypes=[ctypes.c_void_p,ctypes.c_int];create.restype=ctypes.c_void_p
+active=library.krokPreviewTestRenderDelayActive
+active.argtypes=[ctypes.c_void_p];active.restype=ctypes.c_bool
+token=create(sip.unwrapinstance(surface),120);assert token
+during=[]
+pulse=QTimer();pulse.setInterval(5);pulse.setTimerType(Qt.TimerType.PreciseTimer)
+pulse.timeout.connect(lambda:during.append(time.perf_counter()) if active(token) else None)
+pulse.start()
+observed=len(frames);started=time.perf_counter()
+quick.clock.seek(750)
+deadline=QTimer();deadline.setSingleShot(True);deadline.timeout.connect(app.quit);deadline.start(15000)
+def check():
+    if len(frames)<=observed or time.perf_counter()-started<.35:return
+    pulse.stop();checker.stop()
+    print('ISOLATION',len(during),flush=True)
+    player.shutdown()
+    quick.deactivate()
+    graphics._stop_async_renderer()
+    if full_workbench:owner.shutdown_for_host_exit()
+    window.close()
+    app.quit()
+checker=QTimer();checker.setInterval(5);checker.timeout.connect(check);checker.start()
+app.exec()
+assert len(frames)>observed and not errors,(frames,errors)
+QThreadPool.globalInstance().waitForDone(10000)
+window.deleteLater();owner.deleteLater()
+QCoreApplication.sendPostedEvents(None,QEvent.Type.DeferredDelete)
+'''
+
+
+@pytest.mark.parametrize('validation',[False,True],ids=['controls-lifecycle','validation'])
+def test_workbench_native_surface_reuses_transport_and_render_thread(qml_dir,tmp_path,validation):
+    _run_player(qml_dir,tmp_path,'threaded',validation,code=_RUN)
+
+
+def test_workbench_page_navigation_and_host_shutdown(qml_dir,tmp_path):
+    _run_player(qml_dir,tmp_path,'threaded',True,extra=('full-workbench',),code=_RUN)
+
+
+@pytest.mark.parametrize('initial',['start-cpu','start-legacy'])
+def test_workbench_creates_native_surface_only_after_enabling_skia_gpu(qml_dir,tmp_path,initial):
+    _run_player(qml_dir,tmp_path,'threaded',False,extra=(initial,),code=_RUN)

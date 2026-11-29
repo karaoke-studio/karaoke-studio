@@ -3,7 +3,7 @@
 Discovery and IPC are supplied capabilities. Main-font baseline metrics remain
 independent of the line's glyph contents, including an all-Latin or empty line.
 """
-from dataclasses import dataclass, replace, asdict
+from dataclasses import dataclass, replace, asdict, field
 import hashlib
 import json
 
@@ -37,6 +37,18 @@ class MeasuredTrack:
     lines: tuple[MeasuredLine, ...]
     snapshot: TextMetricSnapshot
     identity: str
+    identity_inputs: dict = field(default_factory=dict, repr=False, compare=False)
+
+
+def rebind_measured_track(measured, rendered, style):
+    """Bind unchanged geometry to the current style-sensitive timing snapshot."""
+    from ..value_signature import value_signature
+    from ..layout.line.style import style_for_line
+    snapshot = TextMetricSnapshot(tuple(replace(row, style_signature=value_signature(style_for_line(style, line)))
+                                        for row, line in zip(measured.snapshot.lines, rendered.lines, strict=True)))
+    signature = dict(measured.identity_inputs, cells=snapshot.identity)
+    identity = hashlib.sha256(json.dumps(signature, sort_keys=True).encode()).hexdigest()
+    return replace(measured, snapshot=snapshot, identity=identity)
 
 
 def measure_track(track, style, line_styles, *, resolve_font, measure) -> MeasuredTrack:
@@ -116,4 +128,4 @@ def measure_track(track, style, line_styles, *, resolve_font, measure) -> Measur
         signature['font_chains'] = [r['font_chain'] for r in measured]
     identity = hashlib.sha256(json.dumps(signature, sort_keys=True).encode()).hexdigest()
     return MeasuredTrack(batch.fonts, batch.resolved_runs(),
-                         tuple(lines), snapshot, identity)
+                         tuple(lines), snapshot, identity, signature)

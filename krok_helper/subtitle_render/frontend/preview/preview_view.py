@@ -998,6 +998,9 @@ class TransportBar(QWidget):
     previewVolumeChanged = Signal(int)
     """预览音量变化时 emit 0-100（前黑/后黑段音频跟随同一音量）。"""
 
+    controlsChanged = Signal()
+    """Programmatic changes to the presentation state (no user-edit signal)."""
+
     def __init__(self, parent: Optional[QWidget] = None) -> None:
         super().__init__(parent)
         self.setObjectName("TransportBar")
@@ -1173,6 +1176,7 @@ class TransportBar(QWidget):
         """设置时间轴总长（毫秒），决定滑块最大值。"""
         ms = max(ms, 1000)
         self._slider.setMaximum(ms)
+        self.controlsChanged.emit()
 
     def set_roll_plan(self, plan: object) -> None:
         """前黑/后黑时间线：主媒体按 display = 媒体位置 + 前黑偏移 映射。
@@ -1223,6 +1227,7 @@ class TransportBar(QWidget):
         finally:
             self._preview_quality_combo.blockSignals(blocked)
         self._update_preview_quality_tooltip()
+        self.controlsChanged.emit()
 
     def preview_quality(self) -> str:
         return normalize_preview_quality(self._preview_quality_combo.currentData())

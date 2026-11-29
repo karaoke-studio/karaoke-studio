@@ -198,7 +198,8 @@ def test_font_library_change_invalidates_fallback_and_coverage_caches(monkeypatc
     # capture too: offscreen's box font can report isValid() yet crash inside
     # QRawFont.familyName() when no fonts are available.
     current = {"family": "First", "instance": object()}
-    raw = SimpleNamespace(familyName=lambda: current["family"])
+    raw = SimpleNamespace(familyName=lambda: current["family"],
+                          glyphIndexesForString=lambda text: [1] * len(text))
     line = SimpleNamespace(
         setLineWidth=lambda width: None,
         glyphRuns=lambda: [SimpleNamespace(rawFont=lambda: raw)],

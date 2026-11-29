@@ -359,6 +359,29 @@ def test_roll_graph_stretch_fill(tmp_path):
     assert "scale=320:180[2:v:0f]" in graph
 
 
+def test_roll_still_images_decode_once_and_hold(tmp_path):
+    """一图流静态图（主背景与前黑段）只读一帧，缩放/填充后由 loop 复用。"""
+
+    image = tmp_path / "main.png"
+    image.touch()
+    job = _job(
+        tmp_path,
+        background_source=BackgroundSource(kind="image", path=str(image)),
+        pre=RollSegmentConfig(
+            enabled=True,
+            source=BackgroundSource(kind="image", path="D:/img/a.png"),
+            duration_ms=1500,
+            fill=ROLL_FILL_FIT,
+        ),
+    )
+    graph, inputs = roll_background_graph(job, resolve_roll_timeline(job), 7.5)
+    assert inputs[0] == ["-framerate", "30", "-i", str(image)]
+    assert inputs[1] == ["-framerate", "30", "-i", "D:/img/a.png"]
+    assert "[2:v:0f]loop=loop=-1:size=1,setpts=N,fps=30," in graph
+    assert "crop=320:180,loop=loop=-1:size=1,setpts=N,fps=30," in graph
+    assert graph.count("loop=loop=-1:size=1") == 2
+
+
 def test_roll_graph_gif_input_keeps_loop(tmp_path):
     job = _job(
         tmp_path,

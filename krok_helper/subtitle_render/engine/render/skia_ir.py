@@ -247,7 +247,7 @@ def build_skia_render_ir(track, style, *, measure, resolve_font, extra_tracks=No
     sources = tuple(extra_tracks or ())
     if len(sources) > 15:
         raise ValueError('Skia 规范布局最多支持 15 条附加轨道')
-    with font_snapshot(resolve_font):
+    with layout_pass(), font_snapshot(resolve_font):
         ir = _build_source_ir(track, style, measure=measure, resolve_font=resolve_font, **kwargs)
         titles = ir['titles']
         if not sources and not titles:
@@ -273,7 +273,7 @@ def build_skia_render_ir(track, style, *, measure, resolve_font, extra_tracks=No
     return ir
 
 
-def _build_source_ir(track, style, *, measure, resolve_font, title_geometry=None, **kwargs):
+def _build_source_ir(track, style, *, measure, resolve_font, title_geometry=None, layout_cache=None, **kwargs):
     if style.vertical:
         track = use_vertical_line_styles(track)
         if style.lower_ruby_enabled or style.right_to_left:
@@ -298,7 +298,7 @@ def _build_source_ir(track, style, *, measure, resolve_font, title_geometry=None
             for line in source.lines:
                 _validate_style(style_for_line(source_style, line))
             result = prepare_skia_layout(source, source_style, measure=measure, resolve_font=resolve_font,
-                                         dpr=kwargs.get('dpr', 1), **plan_kwargs)
+                                         dpr=kwargs.get('dpr', 1), cache=layout_cache, **plan_kwargs)
         if source_style.vertical:
             result = replace(result, plan=project_vertical_line_animations(result.plan))
         prepared.append(result)

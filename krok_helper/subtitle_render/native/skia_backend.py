@@ -22,6 +22,8 @@ from .backend import (
 from .skia_process import SkiaSidecarProcess, resolve_skia_renderer_path
 from .skia_ipc import OwnedPosixRings
 from .skia_text import SkiaTextMetricsSession
+from krok_helper.subtitle_render.engine.layout.plan.skia_cache import SkiaLayoutCache
+from .skia_incremental import SkiaSceneCompiler
 
 _log = logging.getLogger(__name__)
 
@@ -60,6 +62,8 @@ class SkiaRendererProcess(SkiaSidecarProcess):
         self._posix_rings = OwnedPosixRings()
         super().__init__(executable_path, **kwargs)
         self._metrics_session = SkiaTextMetricsSession(self.executable_path)
+        self._layout_cache = SkiaLayoutCache()
+        self._compiler = SkiaSceneCompiler()
         self.selection = selection or SkiaSelection.from_environment()
         self.skia_info: dict[str, Any] = {}
         self._on_backend_info = on_backend_info or logging.getLogger(__name__).info
@@ -67,8 +71,12 @@ class SkiaRendererProcess(SkiaSidecarProcess):
     def start(self) -> dict[str, Any]:
         if self.is_running:
             return {"ok": True, "event": "already_running"}
+        # Native geometry belongs to one process, even if the CPU metrics
+        # connection survived an unexpected renderer exit.
+        self._compiler.clear()
         if self._metrics_session.closed:
             self._metrics_session = SkiaTextMetricsSession(self.executable_path)
+            self._layout_cache = SkiaLayoutCache()
         started_at = time.monotonic()
         ready = super().start()
         ready_ms = (time.monotonic() - started_at) * 1000.0
@@ -123,16 +131,19 @@ class SkiaRendererProcess(SkiaSidecarProcess):
         started_at = time.monotonic()
         missing_fallbacks: dict[str, str] = {}
 
-        def _prepare(force_safe: bool) -> tuple[dict[str, Any], float]:
+        def _prepare(force_safe: bool, force_full=False) -> tuple[dict[str, Any], float]:
             prep_started = time.monotonic()
             try:
-                built_ir = prepare_skia_scene_ir(
+                built_ir = self._compiler.prepare(
                     track,
                     style,
+                    full_compile=prepare_skia_scene_ir,
+                    force_full=force_full or force_safe,
                     executable=self.executable_path,
                     missing_fallbacks=missing_fallbacks,
                     force_safe_fallback=force_safe,
                     metrics_session=self._metrics_session,
+                    layout_cache=self._layout_cache,
                     **kwargs,
                 )
             except (ValueError, NotImplementedError) as exc:
@@ -184,6 +195,14 @@ class SkiaRendererProcess(SkiaSidecarProcess):
                     self._stderr_excerpt(),
                 )
                 raise
+            except NativeRendererError:
+                if not built_ir.get('skia_update'):
+                    raise
+                self._compiler.clear()
+                retry, retry_ms = _prepare(False, force_full=True)
+                built_ir.clear()
+                built_ir.update(retry)
+                return _rpc_configure(built_ir, retry_ms)
             return response, (time.monotonic() - rpc_started) * 1000.0
 
         ir, ir_ms = _prepare(False)
@@ -231,8 +250,11 @@ class SkiaRendererProcess(SkiaSidecarProcess):
                     exc,
                 )
                 raise SkiaSceneUnsupportedError(f"Skia 无法配置当前工程：{exc}") from exc
-        if out.get('metrics_identity') != ir['skia_layout']['metrics_identity']:
+        if not ir.get('skia_update') and out.get('metrics_identity') != ir['skia_layout']['metrics_identity']:
             raise NativeRendererError('Skia 场景未确认规范度量快照')
+        if ir.get('skia_resource_id') != out.get('skia_resource_id'):
+            raise NativeRendererError('Skia 场景未确认几何资源')
+        self._compiler.accept(ir.get('skia_resource_id'))
         self.skia_info = out.get("backend_info", {})
         info = self.skia_info
         target = "GPU" if info.get("execution_target") == "gpu" else "Raster CPU"
@@ -284,6 +306,8 @@ class SkiaRendererProcess(SkiaSidecarProcess):
         try: super().close()
         finally:
             self._metrics_session.close()
+            self._layout_cache.clear()
+            self._compiler.clear()
             self._posix_rings.cleanup()
 
     def abort(self, **kwargs):

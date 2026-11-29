@@ -4214,7 +4214,17 @@ def test_subtitle_render_window_delegates_runtime_preference_saving() -> None:
         if isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
     }
 
-    assert "prepare_app_preferences" in calls
+    submits = [
+        node for node in ast.walk(method)
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+        and node.func.attr == "submit"
+    ]
+    assert len(submits) == 1
+    assert any(
+        keyword.arg == "prepare" and isinstance(keyword.value, ast.Name)
+        and keyword.value.id == "prepare_app_preferences"
+        for keyword in submits[0].keywords
+    )
     assert "update_app_runtime_preferences" not in calls
 
 

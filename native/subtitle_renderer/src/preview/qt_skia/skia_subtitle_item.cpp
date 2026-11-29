@@ -144,6 +144,9 @@ protected:
         if (!clock_.isValid()) clock_.start();
         if (deviceRhi_ != rhi()) {
             context_.reset();
+            recordingContext_ = nullptr;
+            recordingTarget_ = {};
+            recordingTargetReported_ = false;
             deviceRhi_ = rhi();
             reported_ = false;
             nextResourceSampleMs_ = 0;
@@ -153,11 +156,29 @@ protected:
                 qCWarning(lcPreview) << "Skia could not share Qt's" << kRequiredName << "device:" << error.what();
             }
         }
+        if (context_ && (recordingContext_ != context_.get()
+                || recordingTextureId_ != colorTexture()->globalResourceId()
+                || recordingSize_ != colorTexture()->pixelSize())) {
+            try {
+                GrSurfaceCharacterization target;
+                if (bridge_.wrap(*context_, *colorTexture())->characterize(&target)) {
+                    recordingContext_ = context_.get();
+                    recordingTextureId_ = colorTexture()->globalResourceId();
+                    recordingSize_ = colorTexture()->pixelSize();
+                    recordingTarget_ = target;
+                    recordingTargetReported_ = false;
+                    reportRecordingTarget();
+                }
+            } catch (const std::exception& error) {
+                qCDebug(lcPreview) << "First-frame recording target unavailable:" << error.what();
+            }
+        }
     }
     void synchronize(QQuickRhiItem* item) override {
         requireOwner();
         const auto preview = static_cast<SkiaSubtitleItem*>(item);
         item_ = preview;
+        reportRecordingTarget();
         motionProbe_ = preview->usesMotionProbe();
         frame_ = preview->frameRequest();
         // synchronize() precedes initialize() within a frame, so a fresh result is published
@@ -196,6 +217,17 @@ protected:
         if (motionProbe_ || !reported_) update();
     }
 private:
+    void reportRecordingTarget() {
+        // Qt may initialize the target before the first synchronize(). Wait
+        // until the guarded item exists instead of losing that first report.
+        if (!recordingTargetReported_ && item_ && recordingTarget_.isValid()) {
+            const auto target = recordingTarget_;
+            QMetaObject::invokeMethod(QCoreApplication::instance(), [item = item_, target] {
+                if (item) item->setRecordingTarget(target);
+            }, Qt::QueuedConnection);
+            recordingTargetReported_ = true;
+        }
+    }
     void requireOwner() const {
         if (QThread::currentThread() != owner_)
             qFatal("Skia preview GPU resource accessed outside its owner thread");
@@ -222,17 +254,33 @@ private:
         if (!context_ || (!motionProbe_ && !frame_.scene)) return false;
         QRhiTexture& texture = *colorTexture();
         try {
+            const bool timing = lcPreview().isDebugEnabled();
+            QElapsedTimer elapsed;
+            if (timing) elapsed.start();
             auto surface = bridge_.wrap(*context_, texture);
+            const auto wrapped = timing ? elapsed.nsecsElapsed() : 0;
             auto& canvas = *surface->getCanvas();
+            bool deferred = false;
             if (motionProbe_) {
                 ::subtitle::skia::drawMotionProbe(canvas, texture.pixelSize().width(),
                     texture.pixelSize().height(), clock_.elapsed() / 1000.0);
             } else {
-                canvas.scale(float(texture.pixelSize().width()) / frame_.scene->width(),
-                             float(texture.pixelSize().height()) / frame_.scene->height());
-                frame_.scene->draw(canvas, frame_.timeMs);
+                if (frame_.recording && frame_.recording->commands) {
+                    // Consume on the GPU owner before instantiating any proxies.
+                    // A changed device/size is incompatible and draws normally.
+                    deferred = skgpu::ganesh::DrawDDL(surface.get(), std::move(frame_.recording->commands));
+                }
+                if (!deferred) {
+                    canvas.scale(float(texture.pixelSize().width()) / frame_.scene->width(),
+                                 float(texture.pixelSize().height()) / frame_.scene->height());
+                    frame_.scene->draw(canvas, frame_.timeMs);
+                }
             }
+            const auto drawn = timing ? elapsed.nsecsElapsed() : 0;
             bridge_.submit(*context_, *surface, texture);
+            if (timing) qCDebug(lcPreview) << "frame-cost-us" << "revision" << frame_.revision
+                << "wrap" << wrapped / 1000 << "draw" << (drawn - wrapped) / 1000
+                << "submit" << (elapsed.nsecsElapsed() - drawn) / 1000 << "deferred" << deferred;
             traceResources();
             if (!motionProbe_) qCDebug(lcPreview) << "scene-time" << frame_.timeMs
                 << "generation" << frame_.generation << "revision" << frame_.revision;
@@ -261,6 +309,11 @@ private:
     QRhi* deviceRhi_ = nullptr;
     PlatformBridge bridge_;
     sk_sp<GrDirectContext> context_;
+    GrDirectContext* recordingContext_ = nullptr;
+    quint64 recordingTextureId_ = 0;
+    QSize recordingSize_;
+    GrSurfaceCharacterization recordingTarget_;
+    bool recordingTargetReported_ = false;
 };
 }
 
@@ -281,7 +334,8 @@ bool SkiaSubtitleItem::reserveScene(quint64 revision) {
     requestedRevision_ = revision;
     pendingConfig_.reset();
     awaitingConfig_ = true;
-    update();
+    // Reserving/preparing changes no pixels. Keep the last submitted texture
+    // without forcing a redundant GUI-thread Quick render and GPU fence wait.
     return true;
 }
 
@@ -292,7 +346,6 @@ bool SkiaSubtitleItem::configureScene(const QByteArray& ir, quint64 revision) {
     awaitingConfig_ = false;
     pendingConfig_ = PendingConfig{ir, revision};
     if (!preparingRevision_) startPreparation();
-    update();
     return true;
 }
 
@@ -300,6 +353,9 @@ bool SkiaSubtitleItem::clearScene(quint64 revision) {
     if (!reserveScene(revision)) return false;
     awaitingConfig_ = false;
     scene_.reset();
+    sceneRecording_.reset();
+    resources_ = std::make_shared<native::scene::SkiaResourceCache>();
+    sceneState_ = std::make_shared<native::scene::SkiaSceneState>();
     sceneRevision_ = 0;
     frame_ = {};
     update();
@@ -311,7 +367,11 @@ void SkiaSubtitleItem::startPreparation() {
     auto config = std::move(*pendingConfig_);
     pendingConfig_.reset();
     preparingRevision_ = config.revision;
-    preparation_.setFuture(QtConcurrent::run(preparePreviewScene, std::move(config.ir)));
+    // A paused effect change keeps the existing clock. Record that exact first
+    // frame as part of the same CPU task, without another GUI/pool round trip.
+    const auto target = frame_.scene ? recordingTarget_ : GrSurfaceCharacterization{};
+    preparation_.setFuture(QtConcurrent::run(preparePreviewScene, std::move(config.ir), resources_, sceneState_,
+                                            target, frame_.timeMs));
 }
 
 void SkiaSubtitleItem::finishPreparation() {
@@ -320,6 +380,8 @@ void SkiaSubtitleItem::finishPreparation() {
     preparingRevision_ = 0;
     if (revision == requestedRevision_ && result.scene) {
         scene_ = result.scene;
+        sceneRecording_ = result.recording;
+        recordedTimeMs_ = result.recordedTimeMs;
         sceneRevision_ = revision;
     }
     startPreparation();
@@ -333,6 +395,9 @@ bool SkiaSubtitleItem::requestFrame(quint64 revision, quint64 generation, int ti
         if (generation == frame_.generation && timeMs == frame_.timeMs) return true;
     }
     frame_ = {scene_, revision, generation, timeMs};
+    // Never present a speculative clock after playback or a seek has moved it.
+    if (timeMs == recordedTimeMs_) frame_.recording = std::move(sceneRecording_);
+    else sceneRecording_.reset();
     update();
     return true;
 }

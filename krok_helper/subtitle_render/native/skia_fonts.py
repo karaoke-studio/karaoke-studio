@@ -2,10 +2,9 @@
 from contextlib import contextmanager
 import hashlib
 import os
-import sys
 import threading
 from krok_helper.subtitle_render.engine.text.font_resource import FontResourceError
-from krok_helper.subtitle_render.engine.text.font_slots import is_emoji_text
+from krok_helper.subtitle_render.engine.text.font_slots import body_symbol_family
 from krok_helper.subtitle_render.engine.text.font_weight import resolve_font_instance, prepared_font_instance
 from .backend import NativeRendererError
 from .skia_font_aliases import (
@@ -24,13 +23,6 @@ class SkiaFontNotPreparedError(NativeRendererError):
 
 class SkiaFontResourceMissingError(SkiaFontNotPreparedError):
     """A prepared font snapshot disappeared from disk and must be re-materialized on the GUI thread."""
-
-
-def body_symbol_family(text):
-    """Windows' legacy monochrome slot for single-symbol lyric cells."""
-    if sys.platform == 'win32' and len(text) == 1 and is_emoji_text(text):
-        return 'Segoe UI Symbol'
-    return None
 
 
 def _on_gui_thread():
@@ -114,6 +106,30 @@ class SkiaFontResolver:
     digest and is rejected by native SHA-256 validation rather than mixed.
     """
     allow_mixed_fonts = True
+
+    def cache_identity(self):
+        from krok_helper.subtitle_render.engine.text.font_capabilities import capabilities_generation
+        return capabilities_generation(), self.allow_notdef_fallback, self.force_safe_fallback, self.allow_mixed_fonts
+
+    def validate_cached_resources(self, resources):
+        # A new preparation still verifies bytes, including same-size/mtime
+        # replacements. Reuse the current preparation's digest snapshot only.
+        digests = getattr(self._local, 'digests', None)
+        for resource in resources:
+            path = resource['path']
+            digest = digests.get(path) if digests is not None else None
+            if digest is None:
+                digest = _file_sha256(path)
+                if digests is not None:
+                    digests[path] = digest
+            if digest != resource['sha256']:
+                return False
+        return True
+
+    def cached_resources(self):
+        # Include reference-only fonts as well as fonts present in the final IR.
+        return tuple({'path': path, 'sha256': digest}
+                     for path, digest in (getattr(self._local, 'digests', None) or {}).items())
 
     def __init__(
         self,

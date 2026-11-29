@@ -1,6 +1,8 @@
 #pragma once
 #include "frame_commands.h"
 #include "../../runtime/owner_backend_session.h"
+#include "../../scene/skia_resource_cache.h"
+#include "../../scene/skia_scene_state.h"
 #include <memory>
 namespace krok::subtitle::native::commands {
 class SkiaCommandRouter {
@@ -17,5 +19,7 @@ private:
     std::unique_ptr<runtime::OwnerBackendSession> session_;
     QString requestedTarget_, fallbackReason_;
     bool configured_ = false;
+    scene::SkiaResourceCache resources_;
+    scene::SkiaSceneState scenes_;
 };
 }

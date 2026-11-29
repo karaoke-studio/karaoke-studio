@@ -58,10 +58,13 @@ void SkiaCommandRouter::synchronous(const QJsonObject& request) {
         if (cmd == "configure") {
             const auto ir = request.value("ir").toObject();
             int width = 0, height = 0;
-            if (ir.contains("skia_layout")) {
-                auto input = resolvedSkiaInput(ir);
-                width = input.width; height = input.height;
-                static_cast<SkiaBackend&>(backend).configureResolved(input);
+            if (ir.contains("skia_layout") || ir.value("skia_update").toBool()) {
+                auto candidate = scenes_.prepare(ir, &resources_);
+                width = candidate.input->width; height = candidate.input->height;
+                static_cast<SkiaBackend&>(backend).configurePrepared(candidate.prepared);
+                scenes_.accept(candidate);
+                out.insert("metrics_identity", candidate.metrics);
+                out.insert("skia_resource_id", candidate.id);
             } else {
                 // Protocol-compatibility scenes without a resolved layout use the legacy projection.
                 auto scene = scene::skiaSceneFromIr(ir);
@@ -69,7 +72,10 @@ void SkiaCommandRouter::synchronous(const QJsonObject& request) {
                 backend.configure(scene);
             }
             configured_ = true;
+            const auto state = out;
             out = response(true, "configured");
+            for (auto it = state.begin(); it != state.end(); ++it) out.insert(it.key(), it.value());
+            out.insert("incremental", ir.value("skia_update").toBool());
             out.insert("width", width); out.insert("height", height);
             if (ir.contains("skia_layout")) out.insert("metrics_identity", ir.value("skia_layout").toObject().value("metrics_identity"));
             out.insert("schema", 3);
@@ -91,7 +97,7 @@ bool SkiaCommandRouter::dispatch(const QJsonObject& request) {
         if (cmd == "shutdown") { close(); writeJson(response(true, "shutdown")); return false; }
         if (cmd == "measure_text") {
             if (session_) throw BackendError("字体度量必须使用独立的无 GPU session 连接");
-            writeJson(measureSkiaText(request));
+            writeJson(measureSkiaText(request, &resources_));
         } else if (cmd == "cancel_generation") {
             const int generation = request.value("generation").toInt();
             if (generation < 1) throw BackendError("Invalid cancellation generation");

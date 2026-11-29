@@ -118,6 +118,35 @@ def background_resample_filter(job: RenderJob, kind: str) -> str:
     return f"fps={rate}:round=up" if kind == "image_sequence" else f"fps={rate}"
 
 
+def still_image_input_args(job: RenderJob, path: str) -> list[str]:
+    """一图流静态图输入：只读一帧，由 :func:`still_image_hold_filter` 复用。
+
+    旧写法 ``-loop 1 -framerate R`` 让 image2 每个输出帧都重新读文件、解码
+    并重新缩放裁剪；大图（如 4000x3000 JPG）在 60fps 下仅背景就跑不满实时，
+    CPU 编码时整体导出被拖到十几 fps。``-framerate`` 保留，用于让时间基恰为
+    1/R，使 ``setpts=N`` 给出与旧写法逐帧一致的时间戳。
+    """
+
+    return ["-framerate", frame_rate_text(job.fps), "-i", str(path)]
+
+
+def still_image_hold_filter() -> str:
+    """把已缩放好的单帧无限复用（帧引用，不重复解码/缩放）。
+
+    放在缩放/裁剪/填充之后、``fps`` 重采样之前；下游 ``trim`` 截到目标时长。
+    """
+
+    return "loop=loop=-1:size=1,setpts=N,"
+
+
+def _is_still_roll_image(source: BackgroundSource) -> bool:
+    # 多帧动图在 renderer 中已展开为 .ffconcat；GIF 保留自身循环语义。
+    return source.kind == "image" and Path(str(source.path)).suffix.lower() not in {
+        ".ffconcat",
+        ".gif",
+    }
+
+
 def deinterlace_video_filter(
     *,
     source_fps: float | None = None,
@@ -166,18 +195,19 @@ def background_scale_chain(job: RenderJob, duration_seconds: float) -> str:
     cover = source.kind in {"image", "image_sequence"} and source.image_fit == "cover"
     resample = background_resample_filter(job, source.kind)
     deint = _main_video_deinterlace_prefix(job, source)
+    hold = still_image_hold_filter() if source.kind == "image" else ""
     if cover:
         return (
             f"[1:v:0]scale={job.width}:{job.height}"
             ":force_original_aspect_ratio=increase:force_divisible_by=2,"
             f"crop={job.width}:{job.height},"
-            f"{resample},trim=duration={duration_seconds:.6f},"
+            f"{hold}{resample},trim=duration={duration_seconds:.6f},"
             "setpts=PTS-STARTPTS[bg];"
         )
     return (
         f"[1:v:0]{deint}scale={job.width}:{job.height}:force_original_aspect_ratio=decrease,"
         f"pad={job.width}:{job.height}:(ow-iw)/2:(oh-ih)/2:color=black,"
-        f"{resample},{tail}trim=duration={duration_seconds:.6f},setpts=PTS-STARTPTS[bg];"
+        f"{hold}{resample},{tail}trim=duration={duration_seconds:.6f},setpts=PTS-STARTPTS[bg];"
     )
 
 
@@ -257,7 +287,7 @@ def roll_segment_input_args(
         if suffix == ".gif":
             # GIF 自带循环：保留循环、trim 截到段长（一图流动图语义）。
             return ["-ignore_loop", "0", "-i", str(source.path)]
-        return ["-loop", "1", "-framerate", frame_rate_text(job.fps), "-i", str(source.path)]
+        return still_image_input_args(job, str(source.path))
     if source.kind == "image_sequence":
         fps = normalize_sequence_fps(source.source_fps, job.fps)
         return [
@@ -383,7 +413,8 @@ def _roll_segment_chain(
         deint_prefix = f"[{in_label}]{deinterlace_video_filter()}[{deint_label}];"
         fill_in_label = deint_label
     graph = deint_prefix + _roll_fill_chain(fill_in_label, f"{in_label}f", job, config)
-    chain = f"{background_resample_filter(job, source.kind)},format=yuv420p"
+    hold = still_image_hold_filter() if _is_still_roll_image(source) else ""
+    chain = f"{hold}{background_resample_filter(job, source.kind)},format=yuv420p"
     if prepend_clone_ms > 0:
         chain += f",tpad=start_mode=clone:start_duration={_seconds(prepend_clone_ms)}"
     if source.kind == "video":
@@ -438,7 +469,8 @@ def _roll_main_chain(
         else f"{deint}scale={job.width}:{job.height}:force_original_aspect_ratio=decrease,"
         f"pad={job.width}:{job.height}:(ow-iw)/2:(oh-ih)/2:color=black"
     )
-    chain = f"{scale},{background_resample_filter(job, source.kind)},format=yuv420p"
+    hold = still_image_hold_filter() if source.kind == "image" else ""
+    chain = f"{scale},{hold}{background_resample_filter(job, source.kind)},format=yuv420p"
     if prepend_clone_ms > 0:
         chain += f",tpad=start_mode=clone:start_duration={_seconds(prepend_clone_ms)}"
     if source.kind == "video":
@@ -821,7 +853,7 @@ def background_input_args(
             f"color=c={color.name()}:s={job.width}x{job.height}:r={frame_rate_text(job.fps)}:d={duration_seconds:.6f}",
         ]
     if source.kind == "image":
-        return ["-loop", "1", "-framerate", frame_rate_text(job.fps), "-i", str(source.path)]
+        return still_image_input_args(job, str(source.path))
     if source.kind == "image_sequence":
         fps = normalize_sequence_fps(source.source_fps, job.fps)
         return [

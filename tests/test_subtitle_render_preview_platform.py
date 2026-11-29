@@ -9,6 +9,20 @@ import pytest
 from krok_helper.subtitle_render.frontend.preview import preview_async as pa
 
 
+@pytest.mark.parametrize('backend,override,expected', [
+    ('native', None, False), ('native', '1', False),
+    ('skia', None, True), ('skia', '0', False), ('skia', '1', True),
+])
+def test_quick_presentation_default_preserves_backend_and_explicit_opt_out(monkeypatch, backend, override, expected):
+    from krok_helper.subtitle_render.native.backend_selection import skia_direct_preview_requested
+    monkeypatch.setenv('KROK_SUBTITLE_RENDER_BACKEND', backend)
+    if override is None:
+        monkeypatch.delenv('KROK_SUBTITLE_SKIA_DIRECT_PREVIEW', raising=False)
+    else:
+        monkeypatch.setenv('KROK_SUBTITLE_SKIA_DIRECT_PREVIEW', override)
+    assert skia_direct_preview_requested() is expected
+
+
 @pytest.fixture
 def qapp():
     from PyQt6.QtWidgets import QApplication

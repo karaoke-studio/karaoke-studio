@@ -1,5 +1,6 @@
 #include "resolved_input.h"
 #include "image_fill_cache.h"
+#include "../../scene/skia_text_projection.h"
 #include "../../model/backend_caps.h"
 #include <QtCore/QJsonArray>
 #include <algorithm>
@@ -39,8 +40,10 @@ void countSource(const QJsonObject& source, const QJsonValue& screen, SceneSize&
             throw BackendError("Skia 多轨字形单元总数超限");
     }
 }
-::subtitle::skia::ResolvedSubtitleInput resolvedLyricsInput(const QJsonObject& ir, SkiaImageFillCache& images) {
-    if (!ir.contains("skia_extra_sources")) return resolvedSkiaSource(ir, images);
+::subtitle::skia::ResolvedSubtitleInput resolvedLyricsInput(
+    const QJsonObject& ir, SkiaImageFillCache& images, scene::SkiaResourceCache* resources,
+    scene::SkiaFontFileSnapshot& fontFiles) {
+    if (!ir.contains("skia_extra_sources")) return resolvedSkiaSource(ir, images, nullptr, false, resources, &fontFiles);
 
     const auto input = ir.value("skia_extra_sources");
     const auto extras = input.toArray();
@@ -63,10 +66,10 @@ void countSource(const QJsonObject& source, const QJsonValue& screen, SceneSize&
         countSource(source, screen, size);
     }
 
-    auto result = resolvedSkiaSource(primary, images);
+    auto result = resolvedSkiaSource(primary, images, nullptr, false, resources, &fontFiles);
     result.lines.reserve(size.lines);
     for (const auto& value : extras) {
-        auto source = resolvedSkiaSource(value.toObject(), images, hasBand ? &result.lineBand : nullptr);
+        auto source = resolvedSkiaSource(value.toObject(), images, hasBand ? &result.lineBand : nullptr, false, resources, &fontFiles);
         if (source.viewport != result.viewport)
             throw BackendError("Skia 多轨字幕视口不一致");
         result.lines.insert(result.lines.end(), std::make_move_iterator(source.lines.begin()),
@@ -97,14 +100,17 @@ std::vector<::subtitle::skia::ResolvedLine::TitleWindow> titleWindows(const QJso
 }
 }
 
-::subtitle::skia::ResolvedSubtitleInput resolvedSkiaInput(const QJsonObject& ir) {
+::subtitle::skia::ResolvedSubtitleInput resolvedSkiaInput(const QJsonObject& ir, scene::SkiaResourceCache* resources,
+                                                       scene::SkiaFontFileSnapshot* sharedFontFiles) {
     SkiaImageFillCache images;
-    if (!ir.contains("skia_titles")) return resolvedLyricsInput(ir, images);
+    scene::SkiaFontFileSnapshot localFontFiles;
+    auto& fontFiles = sharedFontFiles ? *sharedFontFiles : localFontFiles;
+    if (!ir.contains("skia_titles")) return resolvedLyricsInput(ir, images, resources, fontFiles);
     const auto titles = ir.value("skia_titles").toArray();
     if (titles.isEmpty() || titles.size() > 16) throw BackendError("Skia 标题数量无效");
     auto lyrics = ir;
     lyrics.remove("skia_titles");
-    auto result = resolvedLyricsInput(lyrics, images);
+    auto result = resolvedLyricsInput(lyrics, images, resources, fontFiles);
 
     std::vector<::subtitle::skia::ResolvedLine> lines;
     lines.reserve(titles.size() + result.lines.size());
@@ -115,7 +121,7 @@ std::vector<::subtitle::skia::ResolvedLine::TitleWindow> titleWindows(const QJso
         const auto source = title.value("source").toObject();
         auto windows = titleWindows(title.value("windows"));
         countSource(source, ir.value("screen"), size);
-        auto prepared = resolvedSkiaSource(source, images, nullptr, /*staticTitle=*/true);
+        auto prepared = resolvedSkiaSource(source, images, nullptr, /*staticTitle=*/true, resources, &fontFiles);
         if (prepared.lines.empty() || prepared.lines.size() > 32
             || !prepared.viewport.isIdentity() || prepared.lineBand.image)
             throw BackendError("Skia 标题布局无效");

@@ -30,13 +30,18 @@ class PreparedSkiaLayout:
     vertical_readings: PreparedVerticalReadings | None = None
 
 
-def prepare_skia_layout(track, style, *, measure, resolve_font, dpr=1, **plan_kwargs):
+def prepare_skia_layout(track, style, *, measure, resolve_font, dpr=1, cache=None, **plan_kwargs):
     with layout_pass(), font_snapshot(resolve_font):
         section_edge_context(track, style)
         styles = [style_for_line(style, line) for line in track.lines]
         validate_vertical_columns(style, styles)
         # Measure the same guide-expanded lines the shared plan lays out.
         rendered = replace(track, lines=[render_line_with_guide_symbols(line) for line in track.lines])
+        cache_key = cache.key(track, style, styles, resolve_font, dpr, plan_kwargs) if cache is not None else None
+        if cache is not None:
+            cached = cache.get(cache_key, track, style, styles, rendered, resolve_font)
+            if cached is not None:
+                return cached
         measured = measure_track(rendered, style, styles, measure=measure, resolve_font=resolve_font)
         ruby = (prepare_ruby_geometry(track, style, styles, measured, rendered_lines=rendered.lines,
                                       measure=measure, resolve_font=resolve_font)
@@ -61,4 +66,7 @@ def prepare_skia_layout(track, style, *, measure, resolve_font, dpr=1, **plan_kw
                                     respect_page_plan=True, retain_plan=False)
         plan = build_track_layout_plan(track, style, ports, **plan_kwargs)
         geometry.set_lanes(plan.lines)
-        return PreparedSkiaLayout(plan, measured, geometry, vertical_readings)
+        result = PreparedSkiaLayout(plan, measured, geometry, vertical_readings)
+        if cache is not None:
+            cache.put(cache_key, result, resolve_font)
+        return result

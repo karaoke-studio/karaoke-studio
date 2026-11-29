@@ -1,12 +1,13 @@
 #include "text_commands.h"
 #include "../../scene/skia_text_projection.h"
+#include "../../scene/skia_resource_cache.h"
 #include "../../scene/skia_ir_contract.h"
 #include "../../protocol/json_protocol.h"
 #include <QtCore/QJsonArray>
 #include <stdexcept>
 
 namespace krok::subtitle::native::commands {
-QJsonObject measureSkiaText(const QJsonObject& request) {
+QJsonObject measureSkiaText(const QJsonObject& request, scene::SkiaResourceCache* cache) {
     if (request.value("skia_protocol").toDouble(-1) != scene::kSkiaProtocolVersion)
         throw std::runtime_error("Skia 批量度量的协议版本与 sidecar 不一致");
     if (!request.value("fonts").isObject() || !request.value("runs").isArray())
@@ -25,7 +26,7 @@ QJsonObject measureSkiaText(const QJsonObject& request) {
         if (!value.isObject()) throw std::runtime_error("Skia 度量 run 必须为对象");
         const auto run = value.toObject();
         if (!run.value("cells").isArray() || !run.value("font_ids").isArray()) throw std::runtime_error("Skia 度量缺少单元或字体链");
-        const auto fonts = scene::skiaRunFonts(run, resources);
+        const auto fonts = scene::skiaRunFonts(run, resources, cache);
         QJsonArray cells;
         const auto inputCells = run.value("cells").toArray();
         for (const auto& cell : inputCells) {
@@ -33,9 +34,11 @@ QJsonObject measureSkiaText(const QJsonObject& request) {
             const auto text = cell.toString().toUtf8();
             totalTextBytes += text.size();
             if (totalTextBytes > 4u * 1024 * 1024) throw std::runtime_error("Skia 度量文本批次超过 4 MiB");
-            cells.append(scene::skiaCellMetricsJson(::subtitle::skia::text::shapeCell(text.toStdString(), fonts,
-                run.value("language").toString("und").toStdString(), run.value("rtl").toBool(),
-                run.value("mixed_fallback").toBool(), run.value("allow_notdef_fallback").toBool())));
+            const auto language = run.value("language").toString("und").toStdString();
+            const bool rtl = run.value("rtl").toBool(), mixed = run.value("mixed_fallback").toBool();
+            const bool notdef = run.value("allow_notdef_fallback").toBool();
+            cells.append(scene::skiaCellMetricsJson(cache ? cache->cell(text.toStdString(), fonts, language, rtl, mixed, notdef)
+                : ::subtitle::skia::text::shapeCell(text.toStdString(), fonts, language, rtl, mixed, notdef)));
             protocol::emitProgress("skia_text_metrics", ++processedCells, totalCells);
         }
         const auto& primary = *fonts.front();

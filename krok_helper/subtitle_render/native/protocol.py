@@ -227,13 +227,13 @@ def _font_face_slot_overrides(payload: dict[str, Any], *, resolve_face: Any = No
     回退链与 C++ 解析端一一对应：latin→main、ruby→main、ruby_latin→
     main_latin→ruby→main（首项均为槽位自身的显式字体族）。
     """
+    if "font_family" not in payload or "font_weight" not in payload:
+        return
     from krok_helper.subtitle_render.engine.text.font_weight import (
         resolve_font_instance,
     )
 
     face_resolver = resolve_face or resolve_font_instance
-    if "font_family" not in payload or "font_weight" not in payload:
-        return
     base_italic = bool(payload.get("italic"))
     main_weight = int(payload["font_weight"] or 400)
 
@@ -384,10 +384,12 @@ def apply_resolved_font_faces(node: Any, *, resolve_face: Any = None) -> None:
     if isinstance(node, dict):
         _font_face_slot_overrides(node, resolve_face=resolve_face)
         for value in node.values():
-            apply_resolved_font_faces(value, resolve_face=resolve_face)
+            if isinstance(value, (dict, list)):
+                apply_resolved_font_faces(value, resolve_face=resolve_face)
     elif isinstance(node, list):
         for item in node:
-            apply_resolved_font_faces(item, resolve_face=resolve_face)
+            if isinstance(item, (dict, list)):
+                apply_resolved_font_faces(item, resolve_face=resolve_face)
 
 
 _FONT_AXIS_FAMILY_FIELD_SUFFIX = ("font_family", "font_family_latin")

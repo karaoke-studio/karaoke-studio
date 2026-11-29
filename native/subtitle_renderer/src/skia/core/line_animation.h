@@ -10,6 +10,9 @@ struct LineAnimation {
     int outMs = 0;
     float inDx = 0, inDy = 0, outDx = 0, outDy = 0;
     bool quantizeOpacity = false;
+    // Stable distances from canonical font/lane geometry. Draw-state updates
+    // select a direction without reconstructing that geometry.
+    float slideDistance = 0, riseDistance = 0;
 
     bool active() const { return inMs > 0 || outMs > 0; }
 

@@ -1,6 +1,14 @@
 """Pure main/Latin slot semantics shared by Qt adapters and canonical text."""
 from dataclasses import replace
+import sys
 from krok_helper.subtitle_render.domain.models import Style
+
+
+def body_symbol_family(text):
+    """Windows' legacy monochrome slot for single-symbol lyric cells."""
+    if sys.platform == 'win32' and len(text) == 1 and is_emoji_text(text):
+        return 'Segoe UI Symbol'
+    return None
 
 
 def latin_font_size(style: Style) -> int:

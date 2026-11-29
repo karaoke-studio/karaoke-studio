@@ -59,6 +59,13 @@ class RubyTrackGeometry:
     lines: tuple[RubyLineGeometry, ...]
     identity: str
     main_identity: str
+    reference_identities: tuple = ()
+
+
+def ruby_geometry_identity(measured, readings, track, styles, reference_identities):
+    signature = (measured.identity, readings.identity, value_signature(track.rubies), value_signature(styles),
+                 reference_identities)
+    return hashlib.sha256(repr(signature).encode('utf-8')).hexdigest()
 
 
 def _box_height(metrics, size, stroke, side):
@@ -222,10 +229,9 @@ def prepare_ruby_geometry(track, style, line_styles, measured, *, resolve_font, 
         anchor = (min(box[0] for box in anchor_boxes), max(box[1] for box in anchor_boxes))
         lines.append(RubyLineGeometry(tuple(clock), tuple(gaps), (left_overflow, right_overflow),
                                       local, tuple(rubies), anchor, placement_ink))
-    signature = (measured.identity, ruby_metrics.identity, value_signature(track.rubies), value_signature(line_styles),
-                 tuple(reference.identity for reference in references))
-    identity = hashlib.sha256(repr(signature).encode('utf-8')).hexdigest()
-    return RubyTrackGeometry(ruby_metrics, tuple(lines), identity, measured.identity)
+    identities = tuple(reference.identity for reference in references)
+    identity = ruby_geometry_identity(measured, ruby_metrics, track, line_styles, identities)
+    return RubyTrackGeometry(ruby_metrics, tuple(lines), identity, measured.identity, identities)
 
 
 def ruby_line_position(item, main_metrics, prepared, width, height, *, inline_width=0):

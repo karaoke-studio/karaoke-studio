@@ -1,4 +1,5 @@
 #include "skia_text_projection.h"
+#include "skia_resource_cache.h"
 #include <QtCore/QCryptographicHash>
 #include <QtCore/QFile>
 #include <QtCore/QJsonArray>
@@ -9,6 +10,22 @@
 #include <stdexcept>
 
 namespace krok::subtitle::native::scene {
+SkiaFontFileSnapshot::File SkiaFontFileSnapshot::read(const QString& path) {
+    if (const auto found = files_.find(path); found != files_.end()) return found->second;
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly) || file.size() < 1 || file.size() > 64 * 1024 * 1024)
+        throw std::runtime_error("Skia 字体文件缺失或大小超限");
+    File result{file.readAll(), {}};
+    if (result.bytes.size() != file.size()) throw std::runtime_error("Skia 字体文件读取不完整");
+    result.sha256 = QCryptographicHash::hash(result.bytes, QCryptographicHash::Sha256).toHex();
+    // The budget limits retention, not accepted inputs. Overflow files are
+    // still verified normally and may simply be read again by another source.
+    if (files_.size() < 64 && bytes_ + result.bytes.size() <= 256 * 1024 * 1024) {
+        bytes_ += result.bytes.size();
+        files_.emplace(path, result);
+    }
+    return result;
+}
 namespace {
 double number(const QJsonObject& object, const char* name, double fallback, double low, double high) {
     const auto v = object.value(QLatin1String(name));
@@ -39,13 +56,8 @@ std::shared_ptr<const Resource> shareLiveResource(std::shared_ptr<Resource> cand
     return candidate;
 }
 
-std::shared_ptr<const Resource> loadFont(const QJsonObject& object) {
-    QFile file(object.value("path").toString());
-    if (!file.open(QIODevice::ReadOnly) || file.size() < 1 || file.size() > 64 * 1024 * 1024)
-        throw std::runtime_error("Skia 字体文件缺失或大小超限");
-    const auto bytes = file.readAll();
-    if (bytes.size() != file.size()) throw std::runtime_error("Skia 字体文件读取不完整");
-    const auto hash = QCryptographicHash::hash(bytes, QCryptographicHash::Sha256).toHex();
+std::shared_ptr<const Resource> loadFont(const QJsonObject& object, SkiaFontFileSnapshot& snapshot) {
+    const auto [bytes, hash] = snapshot.read(object.value("path").toString());
     if (object.contains("sha256") && object.value("sha256").toString().toLatin1() != hash)
         throw std::runtime_error("Skia 字体内容与请求的 SHA-256 不符");
     auto result = std::make_shared<Resource>();
@@ -63,8 +75,7 @@ std::shared_ptr<const Resource> loadFont(const QJsonObject& object) {
         for (auto c : tag) value = (value << 8) | std::uint8_t(c);
         result->axes.push_back({value, float(number(axes, tag.constData(), 0, -1e6, 1e6))});
     }
-    // Always verify the current file first. Reuse only an immutable resource
-    // still owned by a live font engine or an in-flight scene preparation.
+    // Each transaction verifies current bytes before consulting live resources.
     return shareLiveResource(std::move(result), bytes);
 }
 }
@@ -89,13 +100,15 @@ QJsonObject skiaCellMetricsJson(const ::subtitle::skia::text::ShapedCell& cell) 
     }
     return out;
 }
-FontResourceTable loadSkiaFontResources(const QJsonObject& table) {
+FontResourceTable loadSkiaFontResources(const QJsonObject& table, SkiaFontFileSnapshot* sharedSnapshot) {
+    SkiaFontFileSnapshot localSnapshot;
+    auto& snapshot = sharedSnapshot ? *sharedSnapshot : localSnapshot;
     FontResourceTable out;
     std::uint64_t total = 0;
     if (table.isEmpty() || table.size() > 32) throw std::runtime_error("Skia 字体表大小无效");
     for (auto it = table.begin(); it != table.end(); ++it) {
         if (!it.value().isObject()) throw std::runtime_error("Skia 字体资源必须为对象");
-        auto loaded = loadFont(it.value().toObject());
+        auto loaded = loadFont(it.value().toObject(), snapshot);
         total += loaded->bytes.size();
         if (total > 256u * 1024 * 1024) throw std::runtime_error("Skia 字体表超过 256 MiB");
         out.emplace(it.key(), std::move(loaded));
@@ -103,7 +116,8 @@ FontResourceTable loadSkiaFontResources(const QJsonObject& table) {
     return out;
 }
 
-std::vector<std::shared_ptr<const ::subtitle::skia::text::FontInstance>> skiaRunFonts(const QJsonObject& run, const FontResourceTable& resources) {
+std::vector<std::shared_ptr<const ::subtitle::skia::text::FontInstance>> skiaRunFonts(
+    const QJsonObject& run, const FontResourceTable& resources, SkiaResourceCache* cache) {
     std::vector<std::shared_ptr<const Instance>> fonts;
     if (!run.value("font_ids").isArray()) throw std::runtime_error("Skia 显式字体链必须为数组");
     const auto ids = run.value("font_ids").toArray();
@@ -139,7 +153,7 @@ std::vector<std::shared_ptr<const ::subtitle::skia::text::FontInstance>> skiaRun
             if (instance.contains(flag) && !instance.value(flag).isBool()) throw std::runtime_error("Skia 字体/方向开关必须为布尔值");
         spec.syntheticBold = instance.value("synthetic_bold").toBool();
         spec.syntheticItalic = instance.value("synthetic_italic").toBool();
-        fonts.push_back(std::make_shared<Instance>(spec));
+        fonts.push_back(cache ? cache->font(spec) : std::make_shared<Instance>(spec));
     }
     if (fonts.empty() || fonts.size() > 32) throw std::runtime_error("Skia 显式字体链大小无效");
     return fonts;

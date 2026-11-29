@@ -32,7 +32,7 @@ std::uint32_t argb(const RgbaColor& c) {
 
 void applyVerticalGeometry(::subtitle::skia::ResolvedCell& glyph, const QJsonObject& cell,
                            const std::wstring& text, double version, bool japaneseGlyphs,
-                           bool textCells, bool vectorGuide, double dpr) {
+                           bool textCells, bool vectorGuide, double dpr, const ResolvedGlyphContext& glyphs) {
     const auto code = text.size() == 1 ? text.front() : L'\0';
     const bool rotated = verticalRotates(text);
     const bool shifted = verticalShiftedScalar(code);
@@ -63,7 +63,7 @@ void applyVerticalGeometry(::subtitle::skia::ResolvedCell& glyph, const QJsonObj
         const auto pivot = cell.value("rotation_pivot_x");
         if (!pivot.isDouble() || !std::isfinite(pivot.toDouble()) || std::abs(pivot.toDouble()) > 1e6)
             throw BackendError("Skia 竖排旋转轴无效");
-        glyph.path = glyph.path.makeTransform(SkMatrix::RotateDeg(
+        glyph.path = glyphs.transform(glyph.path, SkMatrix::RotateDeg(
             90.f, {float(pivot.toDouble() * dpr), (glyph.top + glyph.bottom) * 0.5f}));
     }
 }
@@ -93,7 +93,7 @@ void solidUndecodableDecorationImages(RenderScene& scene) {
 }
 ::subtitle::skia::ResolvedSubtitleInput resolvedSkiaSource(
     const QJsonObject& ir, SkiaImageFillCache& imageCache, const ::subtitle::skia::LineBandTexture* sharedBand,
-    bool staticTitle) {
+    bool staticTitle, scene::SkiaResourceCache* resourcesCache, scene::SkiaFontFileSnapshot* fontFiles) {
     auto projected = scene::skiaSceneFromIr(ir, staticTitle);
     solidUndecodableDecorationImages(projected);
     solidUndecodableDecorationImages(projected);
@@ -143,7 +143,7 @@ void solidUndecodableDecorationImages(RenderScene& scene) {
         throw BackendError("Skia 缺少版本化的最终布局与度量快照");
     const auto lines = layout.value("lines").toArray();
     const auto resources = lines.isEmpty() && layout.value("fonts").toObject().isEmpty()
-        ? scene::FontResourceTable{} : scene::loadSkiaFontResources(layout.value("fonts").toObject());
+        ? scene::FontResourceTable{} : scene::loadSkiaFontResources(layout.value("fonts").toObject(), fontFiles);
     const auto originalTrack = ir.value("track").toObject();
     const auto originalLines = originalTrack.value("lines").toArray();
     if (lines.size() != int(projected.lines.size()) || lines.size() > 4096)
@@ -151,11 +151,12 @@ void solidUndecodableDecorationImages(RenderScene& scene) {
     const auto runs = layout.value("runs").toArray();
     if (runs.size() > 4096) throw BackendError("Skia 字体实例数量超限");
     ResolvedGlyphContext glyphs;
+    glyphs.resources = resourcesCache;
     for (const auto& value : runs) {
         if (!value.isObject()) throw BackendError("Skia 字体实例必须为对象");
         const auto run = value.toObject();
         if (run.value("rtl").toBool()) throw BackendError("Skia 当前规范布局尚不支持 RTL");
-        glyphs.fonts.push_back(scene::skiaRunFonts(run, resources));
+        glyphs.fonts.push_back(scene::skiaRunFonts(run, resources, resourcesCache));
         glyphs.mixedFallback.push_back(run.value("mixed_fallback").toBool());
         glyphs.allowNotdefFallback.push_back(run.value("allow_notdef_fallback").toBool());
         glyphs.languages.push_back(run.value("language").toString("und").toStdString());
@@ -388,6 +389,8 @@ void solidUndecodableDecorationImages(RenderScene& scene) {
                               line.exitAnimation == "slide_out" ? slide : 0.f,
                               line.exitAnimation == "rise" ? -rise : 0.f,
                               horizontalGlowMotion};
+        prepared.animation.slideDistance = slide;
+        prepared.animation.riseDistance = rise;
         const int delay = cells.size() > 1 ? 350 / (int(cells.size()) - 1) : 0;
         prepared.characterFade = {charEntry && line.entryDurationMs > 0, charExit && line.exitDurationMs > 0,
                                   line.endMs, delay, kindOf(line.entryAnimation), kindOf(line.exitAnimation)};
@@ -529,7 +532,7 @@ void solidUndecodableDecorationImages(RenderScene& scene) {
                               line.chars[clock].endMs, beforeColor, afterColor, wipePad);
             if (style.vertical) {
                 applyVerticalGeometry(glyph, cell, line.chars[j].text, verticalVersion, japaneseGlyphs,
-                                      verticalTextCells, bool(vector), glyphs.dpr);
+                                      verticalTextCells, bool(vector), glyphs.dpr, glyphs);
             } else if (cell.contains("wipe_top") || cell.contains("wipe_bottom") || cell.contains("rotation_pivot_x")) {
                 throw BackendError("Skia 横排单元不能携带竖排单元框");
             }
@@ -547,11 +550,11 @@ void solidUndecodableDecorationImages(RenderScene& scene) {
                 const bool expandedOuter = vector && !bodyAlpha && !strokeAlpha;
                 if (strokeWidth > 0)
                     glyph.outline = ::subtitle::skia::SolidOutline{
-                        ::subtitle::skia::prepareOutlinePath(glyph.path, strokeWidth, staticTitle && vector && !bodyAlpha),
+                        glyphs.outline(glyph.path, strokeWidth, staticTitle && vector && !bodyAlpha),
                         beforeOutline, afterOutline, bodyAlpha, strokeWidth};
                 if (stroke2Width > 0)
                     glyph.outerOutline = ::subtitle::skia::SolidOutline{
-                        ::subtitle::skia::prepareOutlinePath(glyph.path, strokeWidth + stroke2Width, expandedOuter),
+                        glyphs.outline(glyph.path, strokeWidth + stroke2Width, expandedOuter),
                         argb(paint.beforeStroke2Paint.color), argb(paint.afterStroke2Paint.color),
                         bodyAlpha || strokeAlpha, strokeWidth + stroke2Width, expandedOuter};
             }

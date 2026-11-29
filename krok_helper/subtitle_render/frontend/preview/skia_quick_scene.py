@@ -10,23 +10,29 @@ from krok_helper.subtitle_render.engine.text.font_preparation import iter_prepar
 from krok_helper.subtitle_render.native.skia_fonts import SkiaFontResourceMissingError
 from krok_helper.subtitle_render.native.skia_scene import prepare_skia_scene_ir
 from krok_helper.subtitle_render.native.skia_text import SkiaTextMetricsSession
+from krok_helper.subtitle_render.engine.layout.plan.skia_cache import SkiaLayoutCache
+from krok_helper.subtitle_render.native.skia_incremental import SkiaSceneCompiler
+from krok_helper.subtitle_render.native.skia_font_preparation import SkiaFontPreparationCache
 
 
 class _CloseMetrics(QRunnable):
-    def __init__(self, session):
+    def __init__(self, session, layout_cache):
         super().__init__()
         self.session = session
+        self.layout_cache = layout_cache
 
     def run(self):
         self.session.close()
+        self.layout_cache.clear()
 
 
 def _release_metrics(holder):
     session = holder.pop('session', None)
+    layout_cache = holder.pop('layout_cache', None)
     if session is not None:
         # A superseded preparation may still hold the connection. Reap it on
         # the pool after its borrow finishes, never wait on the GUI thread.
-        QThreadPool.globalInstance().start(_CloseMetrics(session))
+        QThreadPool.globalInstance().start(_CloseMetrics(session, layout_cache))
 
 
 class _SceneResult(QObject):
@@ -34,7 +40,7 @@ class _SceneResult(QObject):
 
 
 class _PrepareScene(QRunnable):
-    def __init__(self, revision, track, style, options, metrics_session):
+    def __init__(self, revision, track, style, options, metrics_session, layout_cache, compiler=None):
         super().__init__()
         self.result = _SceneResult()
         self.revision = revision
@@ -42,10 +48,19 @@ class _PrepareScene(QRunnable):
         self.style = style
         self.options = options
         self.metrics_session = metrics_session
+        self.layout_cache = layout_cache
+        self.compiler = compiler
 
     def run(self):
         try:
-            ir = prepare_skia_scene_ir(self.track, self.style, metrics_session=self.metrics_session, **self.options)
+            if self.compiler is None:
+                ir = prepare_skia_scene_ir(self.track, self.style, metrics_session=self.metrics_session,
+                                           layout_cache=self.layout_cache, **self.options)
+            else:
+                ir = self.compiler.prepare(self.track, self.style, full_compile=prepare_skia_scene_ir,
+                    metrics_session=self.metrics_session, layout_cache=self.layout_cache, **self.options)
+            self.resource_id = ir.get('skia_resource_id')
+            self.incremental = ir.get('skia_update', False)
             data = json.dumps(ir, ensure_ascii=False, allow_nan=False).encode('utf-8')
         except Exception as exc:
             self.result.finished.emit(
@@ -71,6 +86,9 @@ class SkiaQuickScene(QObject):
         self._running = None
         self._font_steps = None
         self._metrics_holder = {}
+        self._fonts = SkiaFontPreparationCache()
+        self._compiler = SkiaSceneCompiler()
+        self._submitted = None
         # Do not capture this QObject in its own destruction callback.
         self.destroyed.connect(lambda _=None, holder=self._metrics_holder: _release_metrics(holder))
         self._timer = QTimer(self)
@@ -94,6 +112,9 @@ class SkiaQuickScene(QObject):
         self._active_source = None
         self._font_steps = None
         self._timer.stop()
+        self._fonts.clear()
+        self._compiler.clear()
+        self._submitted = None
         _release_metrics(self._metrics_holder)
         self._canvas.clear_scene(self._revision)
 
@@ -103,7 +124,8 @@ class SkiaQuickScene(QObject):
             return
         revision, track, style, options = self._pending
         if self._font_steps is None:
-            self._font_steps = iter_prepare_fonts(track, style, options.get('extra_tracks'))
+            self._font_steps = self._fonts.prepare(track, style, options.get('extra_tracks'),
+                                                  prepare_function=iter_prepare_fonts)
         deadline = monotonic() + 0.008
         while monotonic() < deadline:
             try:
@@ -117,23 +139,28 @@ class SkiaQuickScene(QObject):
                 session = self._metrics_holder.get('session')
                 if session is not None and str(session.executable_path) != str(executable):
                     _release_metrics(self._metrics_holder)
+                    self._compiler.clear()
                     session = None
                 if session is None:
                     session = SkiaTextMetricsSession(executable)
                     self._metrics_holder['session'] = session
-                task = _PrepareScene(revision, track, style, options, session)
+                    self._metrics_holder['layout_cache'] = SkiaLayoutCache()
+                task = _PrepareScene(revision, track, style, options, session,
+                                     self._metrics_holder['layout_cache'], self._compiler)
                 self._running = task
                 task.result.finished.connect(self._python_prepared, Qt.ConnectionType.QueuedConnection)
                 QThreadPool.globalInstance().start(task)
                 break
 
     def _python_prepared(self, revision, data, error: str, resource_missing: bool = False) -> None:
+        task = self._running
         self._running = None
         if self._pending is not None:
             self._timer.start()
         if revision != self._revision:
             return
         if error:
+            self._fonts.clear()
             if (
                 resource_missing
                 and self._retried_missing_revision != revision
@@ -142,13 +169,30 @@ class SkiaQuickScene(QObject):
             ):
                 self._retried_missing_revision = revision
                 self._pending = self._active_source
+                self._fonts.clear()
+                self._compiler.clear()
                 self._font_steps = None
                 self._timer.start()
                 return
             self.preparation_failed.emit(error)
-        elif not self._canvas.configure_scene(data, revision):
-            self.preparation_failed.emit('Skia 预览场景配置已失效')
+        else:
+            self._submitted = (revision, getattr(task, 'resource_id', None), getattr(task, 'incremental', False))
+            if not self._canvas.configure_scene(data, revision):
+                self.preparation_failed.emit('Skia 预览场景配置已失效')
 
     def _native_prepared(self, revision, accepted: bool, error: str) -> None:
-        if revision == self._revision and not accepted:
+        if revision != self._revision:
+            return
+        submitted = self._submitted
+        if accepted:
+            if submitted is not None and submitted[0] == revision:
+                self._compiler.accept(submitted[1])
+        elif submitted is not None and submitted[0] == revision and submitted[2] and self._active_source is not None:
+            # The base may have been superseded before native prepared it.
+            # Retry once with a fresh full configuration and a new revision.
+            self._compiler.clear()
+            _, track, style, options = self._active_source
+            self.set_scene(track, style, **options)
+        else:
+            self._fonts.clear()
             self.preparation_failed.emit(error)

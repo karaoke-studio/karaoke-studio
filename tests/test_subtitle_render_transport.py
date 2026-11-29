@@ -4671,7 +4671,7 @@ def test_preview_window_drag_uses_system_move_with_manual_fallback(
         qapp.processEvents()
 
 
-def test_packaged_preview_does_not_import_experimental_skia(qapp, monkeypatch):
+def test_packaged_preview_preserves_explicit_legacy_backend(qapp, monkeypatch):
     from krok_helper.subtitle_render.frontend.preview import preview_async as pa
     monkeypatch.setattr(pa, "gpu_preview_supported", lambda **_: True)
     import builtins
@@ -4684,7 +4684,7 @@ def test_packaged_preview_does_not_import_experimental_skia(qapp, monkeypatch):
         assert "skia" not in name, f"Packaged preview imported {name}"
         return original_import(name, *args, **kwargs)
 
-    monkeypatch.setenv("KROK_SUBTITLE_RENDER_BACKEND", "skia")
+    monkeypatch.setenv("KROK_SUBTITLE_RENDER_BACKEND", "native")
     monkeypatch.setattr(sys, "frozen", True, raising=False)
     monkeypatch.setattr(builtins, "__import__", without_skia)
     canvas = pg.PreviewGraphicsView()
@@ -6354,6 +6354,7 @@ def test_busy_badge_prefers_fresh_sidecar_stage(qapp, monkeypatch):
             return self._snapshot
 
     graphics = PreviewGraphicsView()
+    graphics._stop_async_renderer()
     try:
         now = time.monotonic()
         # 带计数的 realize 阶段（新鲜）→ 显示中文标签 + done/total。

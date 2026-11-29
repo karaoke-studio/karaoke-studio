@@ -27,6 +27,7 @@ from krok_helper.subtitle_render.native.skia_fonts import (
     SkiaFontResourceMissingError,
 )
 from krok_helper.subtitle_render.engine.text.font_capabilities import capabilities_generation
+from krok_helper.subtitle_render.native.skia_font_preparation import SkiaFontPreparationCache
 
 _log = logging.getLogger(__name__)
 _TRANSIENT_RETRY_DELAY_S = 0.4
@@ -59,6 +60,7 @@ class SkiaAsyncSubtitleRenderer(QObject):
         self._pending = None
         self._last_request = None
         self._prepared_generation = None  # Font generation the state was GUI-prepared at.
+        self.font_preparation_cache = SkiaFontPreparationCache()
         self._font_change_pending = False  # A fontDatabaseChanged re-preparation is queued.
         self._stopped = False
         self._renderer = None
@@ -104,6 +106,7 @@ class SkiaAsyncSubtitleRenderer(QObject):
                 return
         try:
             # GUI thread and synchronous: no set_state can interleave here.
+            self.font_preparation_cache.clear()
             prepare_fonts(state[0], state[1], state[2], use_skia_backend=True)
         finally:
             with self._condition:

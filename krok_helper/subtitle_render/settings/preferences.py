@@ -314,8 +314,8 @@ class PreparedAppPreferences:
 
     data: dict
     app_default_style: Style
-    style_presets: dict = field(default_factory=dict)
-    """磁盘与本实例增量合并后的预设库；调用方应据此更新自己的内存与基线。"""
+    style_presets: Optional[dict] = field(default_factory=dict)
+    """磁盘与本实例增量合并后的预设库；后台回收可用 None 表示库未变、保留当前值。"""
     layout_presets: Optional[list[LayoutPreset]] = None
     """规范化后的布局预设库；输入为 ``None``（本次未提供）时为 ``None``，
     调用方应保留自己的内存现值。"""
@@ -692,7 +692,7 @@ def app_default_style_to_dict(style: Style) -> dict:
 def merge_app_setting_field(existing: object, current: object, *, key: str) -> Any:
     """Overlay one app setting while retaining nested fields from newer versions."""
     if isinstance(current, (dict, list)) and isinstance(existing, type(current)):
-        source = deepcopy(existing)
+        source = dict(existing) if isinstance(existing, dict) else existing
         if key == "style" and isinstance(source, dict):
             # Application defaults deliberately exclude per-project title text.
             source.pop("title_overlay", None)
@@ -772,7 +772,10 @@ def prepare_app_preferences(
         values.app_default_style,
         values.project_style,
     )
-    data = deepcopy(existing)
+    # Nested projections below produce new values; the runtime projection at
+    # the end detaches the complete result once. Copying everything here too
+    # duplicated the entire unchanged preset library on every animation edit.
+    data = dict(existing)
     data["style"] = merge_app_setting_field(
         data.get("style"),
         app_default_style_to_dict(app_default_style),
@@ -821,7 +824,16 @@ def prepare_app_preferences(
         values.subtitle_loading_defaults,
         key="subtitle_loading_defaults",
     )
-    if values.style_presets_baseline is None:
+    if (values.style_presets_baseline is not None
+            and values.style_presets == values.style_presets_baseline
+            and isinstance(data.get("style_presets"), list)
+            and all(isinstance(row, dict) and row.get("id") and row.get("name")
+                    and isinstance(row.get("scheme"), dict) for row in data["style_presets"])):
+        # No local library delta: retain the latest disk rows directly, including
+        # additions/deletions by another instance, and deserialize only once.
+        data["style_presets"] = data.get("style_presets", [])
+        merged_presets = style_presets_from_dict(data["style_presets"])
+    elif values.style_presets_baseline is None:
         merged_presets = style_presets_from_dict(values.style_presets)
         data["style_presets"] = merge_app_setting_field(
             data.get("style_presets"),
@@ -838,7 +850,12 @@ def prepare_app_preferences(
         data["style_presets"] = rows
         merged_presets = style_presets_from_dict(rows)
     if values.layout_presets is not None:
-        if values.layout_presets_baseline is None:
+        if (values.layout_presets_baseline is not None
+                and values.layout_presets == values.layout_presets_baseline
+                and not values.cleared_layout_rows and not values.asserted_layout_rows
+                and isinstance(data.get("layout_presets"), list)):
+            pass  # The latest disk library already is the merged result.
+        elif values.layout_presets_baseline is None:
             data["layout_presets"] = layout_presets_to_dict(values.layout_presets)
         else:
             # 布局库是多实例共享的：与样式预设库同口径，只提交本实例的

@@ -67,4 +67,4 @@ def set_session_skia_backend(enabled: bool) -> None:
 
 
 def skia_direct_preview_requested() -> bool:
-    return skia_requested() and os.environ.get('KROK_SUBTITLE_SKIA_DIRECT_PREVIEW') == '1'
+    return skia_requested() and os.environ.get('KROK_SUBTITLE_SKIA_DIRECT_PREVIEW', '1') == '1'

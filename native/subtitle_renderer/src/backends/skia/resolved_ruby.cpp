@@ -675,7 +675,7 @@ std::vector<::subtitle::skia::ResolvedRubyGroup> resolvedSkiaRubyGroups(
                     const auto origin = cell.value("origin_x").toDouble();
                     inkMin = y + origin + ink[0].toDouble() - x;
                     inkMax = y + origin + ink[2].toDouble() - x;
-                    glyph.path = glyph.path.makeTransform(SkMatrix::RotateDeg(
+                    glyph.path = glyphs.transform(glyph.path, SkMatrix::RotateDeg(
                         90.f, {float(x * glyphs.dpr), float(y * glyphs.dpr)}));
                 }
                 if (std::abs(top.toDouble() - inkMin) > 1e-4 || std::abs(bottom.toDouble() - inkMax) > 1e-4)
@@ -690,10 +690,10 @@ std::vector<::subtitle::skia::ResolvedRubyGroup> resolvedSkiaRubyGroups(
             if (!glyph.path.isEmpty()) {
                 using namespace ::subtitle::skia;
                 if (primary.width)
-                    glyph.outline = SolidOutline{prepareOutlinePath(glyph.path, innerWidth), primary.before,
+                    glyph.outline = SolidOutline{glyphs.outline(glyph.path, innerWidth), primary.before,
                                                 primary.after, protectFill, innerWidth};
                 if (secondary.width)
-                    glyph.outerOutline = SolidOutline{prepareOutlinePath(glyph.path, outerWidth), secondary.before,
+                    glyph.outerOutline = SolidOutline{glyphs.outline(glyph.path, outerWidth), secondary.before,
                                                      secondary.after,
                                                      protectFill || protectPrimary, outerWidth};
             }

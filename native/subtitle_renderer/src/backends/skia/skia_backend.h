@@ -2,6 +2,7 @@
 #include "../backend_selection.h"
 #include "../render_backend.h"
 #include "core/resolved_scene.h"
+#include "core/prepared_scene.h"
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -18,6 +19,7 @@ public:
     ProbeResult renderProbe(const ProbeOptions&) override;
     void configure(const RenderScene&) override;
     void configureResolved(const ::subtitle::skia::ResolvedSubtitleInput&);
+    void configurePrepared(std::shared_ptr<const ::subtitle::skia::PreparedScene>);
     const char* profile() const;
     ProbeResult renderFrame(int, bool = false) override;
     // One straight-RGBA export frame. `rgba` is valid only during the sink call.

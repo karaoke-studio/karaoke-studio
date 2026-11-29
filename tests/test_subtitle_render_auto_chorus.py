@@ -634,6 +634,9 @@ def test_the_preferences_survive_a_save_load_round_trip(window) -> None:
             "save": lambda _s, data: saved.update(data),
         },
     )()
+    window._preference_save_runtime.drain()
+    window._preference_save_runtime.store = window._settings_store
+    window._preference_save_runtime.backend = None
 
     window._save_persisted_state()
 

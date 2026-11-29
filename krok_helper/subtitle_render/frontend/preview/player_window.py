@@ -8,6 +8,7 @@ from typing import Optional
 from PyQt6.QtCore import (
     QEvent,
     QObject,
+    QMetaObject,
     QPoint,
     QRect,
     QSize,
@@ -177,6 +178,7 @@ class PreviewPlayerWindow(QWidget):
             Qt.WindowType.Window | Qt.WindowType.FramelessWindowHint,
         )
         self._owner = owner
+        self._threaded_canvas = None
         self._drag_origin: Optional[QPoint] = None
         self._suppress_control_show = False
         # 所有输入路径共用坐标去重，包括 G6 转发到顶层的 move/enter。
@@ -211,6 +213,9 @@ class PreviewPlayerWindow(QWidget):
         self._transport_bar = TransportBar(self)
         self._transport_bar.setObjectName("PreviewTransportBar")
         self._bottom_controls = self._transport_bar
+        canvas = self._preview_panel.canvas
+        if hasattr(canvas, '_quick_canvas_factory'):
+            canvas._quick_canvas_factory = self._create_threaded_canvas
         transport_layout = self._transport_bar.layout()
         transport_layout.removeWidget(self._transport_bar._preview_quality_label)
         transport_layout.removeWidget(self._transport_bar._preview_quality_combo)
@@ -390,6 +395,8 @@ class PreviewPlayerWindow(QWidget):
             target.setMouseTracking(True)
 
     def eventFilter(self, watched: QObject, event: QEvent) -> bool:  # noqa: N802
+        if watched is self._preview_panel.canvas and event.type() in (QEvent.Type.Show, QEvent.Type.Hide):
+            QTimer.singleShot(0, self._sync_threaded_surface)
         if self._video_interaction_target(watched):
             if event.type() == QEvent.Type.MouseMove:
                 # 空闲超时无条件隐藏（force=True）后，唤出必须在这里做：
@@ -522,6 +529,42 @@ class PreviewPlayerWindow(QWidget):
         self._media_title = path.name if path is not None else "字幕视频预览"
         if not self._collapsed:
             self._title_label.setText(self._media_title)
+        if self._threaded_canvas is not None:
+            self._threaded_canvas.controls.changed.emit()
+
+    def _create_threaded_canvas(self, qml_directory, _viewport):
+        from .skia_threaded_canvas import SkiaThreadedCanvas
+        self._threaded_canvas = SkiaThreadedCanvas(qml_directory, self)
+        if (probe := getattr(self._owner, '_ui_response_probe', None)) is not None:
+            probe.bind_surface(self._threaded_canvas)
+        return self._threaded_canvas
+
+    def shutdown(self) -> None:
+        """Release scene work while the native window and media owner still exist."""
+        self._transport_bar.pause()
+        graphics = self._preview_panel.canvas
+        quick = getattr(graphics, '_quick_preview', None)
+        if quick is not None:
+            quick.deactivate()
+        if (stop := getattr(graphics, '_stop_async_renderer', None)) is not None:
+            stop()
+
+    def _sync_threaded_surface(self) -> bool:
+        canvas = self._threaded_canvas
+        active = (canvas is not None and canvas.active and not self._collapsed
+                  and self._preview_panel.is_populated())
+        if canvas is not None:
+            canvas.resize_surface()
+            canvas.container.setVisible(active)
+        if active:
+            self._hide_controls_timer.stop()
+            self._top_controls.hide()
+            self._bottom_controls.hide()
+            for grip in self._edge_grips:
+                grip.hide()
+            canvas.container.raise_()
+            canvas.controls.changed.emit()
+        return active
 
     def _set_render_backend_label(self, label: str) -> None:
         """跟随真实出帧后端更新指示，突出旧版后端与 CPU 状态及快捷切换建议。"""
@@ -610,6 +653,8 @@ class PreviewPlayerWindow(QWidget):
             self._backend_label.update()
         self._fit_backend_label()
         self._update_quality_label_visibility()
+        if self._threaded_canvas is not None:
+            self._threaded_canvas.controls.changed.emit()
 
     _BACKEND_LABEL_MIN_WIDTH = 76
     _BACKEND_ALERT_MIN_WIDTH = 128
@@ -707,6 +752,9 @@ class PreviewPlayerWindow(QWidget):
         self.show_controls()
 
     def show_controls(self) -> None:
+        if self._sync_threaded_surface():
+            QMetaObject.invokeMethod(self._threaded_canvas.rootObject(), 'showControls')
+            return
         if self._collapsed:
             self._hide_controls_timer.stop()
             self._top_controls.show()
@@ -757,6 +805,9 @@ class PreviewPlayerWindow(QWidget):
         )
 
     def hide_controls(self, *, force: bool = False) -> None:
+        if self._sync_threaded_surface():
+            self._threaded_canvas.rootObject().setProperty('controlsVisible', False)
+            return
         if self._collapsed:
             self._hide_controls_timer.stop()
             self._top_controls.show()
@@ -791,6 +842,7 @@ class PreviewPlayerWindow(QWidget):
         self._top_controls.raise_()
         self._bottom_controls.raise_()
         self._layout_edge_grips()
+        self._sync_threaded_surface()
 
     def _layout_edge_grips(self) -> None:
         w, h = self.width(), self.height()
@@ -918,6 +970,7 @@ class PreviewPlayerWindow(QWidget):
         if self._collapsed:
             return
         self._collapsed = True
+        self._sync_threaded_surface()
         self._hide_controls_timer.stop()
         self.setWindowState(Qt.WindowState.WindowNoState)
         self.showNormal()

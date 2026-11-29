@@ -1,10 +1,9 @@
-"""Own the opt-in Quick layer inside the existing detached preview."""
+"""Own the Quick layer inside the existing detached preview."""
 from PyQt6.QtCore import QObject, pyqtSignal
 from PyQt6.QtQuick import QQuickWindow
 
 from krok_helper.subtitle_render.native.skia_process import resolve_skia_renderer_path
 from .quick_graphics_api import required_quick_graphics_api
-from .skia_quick_canvas import SkiaQuickCanvas
 from .skia_quick_clock import SkiaQuickClock
 from .skia_quick_scene import SkiaQuickScene
 
@@ -14,13 +13,17 @@ class SkiaQuickPreview(QObject):
     frame_painted = pyqtSignal(int)
     established_changed = pyqtSignal()
 
-    def __init__(self, viewport):
+    def __init__(self, viewport, *, canvas_factory=None):
         super().__init__(viewport)
         if QQuickWindow.graphicsApi() != required_quick_graphics_api():
             raise RuntimeError('Skia 直画需要在窗口创建前配置 Qt Quick 图形接口')
         self._binary = resolve_skia_renderer_path()
-        self._canvas = SkiaQuickCanvas(self._binary.parent / 'qml', viewport)
-        self._canvas.hide()
+        if canvas_factory is None:
+            from .skia_quick_canvas import SkiaQuickCanvas
+            canvas_factory = SkiaQuickCanvas
+        self._canvas = canvas_factory(self._binary.parent / 'qml', viewport)
+        self._surface_widget = getattr(self._canvas, 'container', self._canvas)
+        self._surface_widget.hide()
         self._canvas.graphics_reported.connect(self._check_graphics)
         self._canvas.frame_submitted.connect(self._frame_submitted)
         self.clock = SkiaQuickClock(self._canvas, fps=60)
@@ -38,8 +41,11 @@ class SkiaQuickPreview(QObject):
         self.set_background(background)
         player.set_video_output(self._canvas.video_output)
         self.resize()
-        self._canvas.show()
-        self._canvas.raise_()
+        if hasattr(self._canvas, 'set_active'):
+            self._canvas.set_active(True)
+        else:
+            self._surface_widget.show()
+            self._surface_widget.raise_()
         renderer = self._canvas.renderer
         if backend := renderer.property('graphicsBackend'):
             self._check_graphics(backend, renderer.property('graphicsBackendAccepted'),
@@ -48,12 +54,18 @@ class SkiaQuickPreview(QObject):
     def deactivate(self) -> None:
         self.active = False
         self.established = False
-        self._canvas.hide()
+        if hasattr(self._canvas, 'set_active'):
+            self._canvas.set_active(False)
+        else:
+            self._surface_widget.hide()
         self._scene.clear()
         self._source = self._target = None
 
     def resize(self) -> None:
-        self._canvas.setGeometry(self.parent().rect())
+        if hasattr(self._canvas, 'resize_surface'):
+            self._canvas.resize_surface()
+        else:
+            self._canvas.setGeometry(self.parent().rect())
 
     def set_background(self, source) -> None:
         self.clock.refresh_background()

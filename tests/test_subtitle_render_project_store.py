@@ -1638,6 +1638,7 @@ def test_export_location_preference_persists_and_overrides_project_path(
     assert win._export_dir_edit.text() == str(custom_dir)
     assert win._export_name_edit.text() == "旧文件名"
 
+    win._preference_save_runtime.drain()
     restored = _make_window(qapp, monkeypatch)
     assert restored._export_dir_mode == mw.EXPORT_DIR_CUSTOM
     assert restored._export_custom_dir == str(custom_dir)
@@ -2493,6 +2494,7 @@ def test_auto_save_configuration_persists(qapp, monkeypatch, tmp_path):
     win = _make_window(qapp, monkeypatch)
 
     win._configure_auto_save(False, 7, backup_count=9, persist=True)
+    win._preference_save_runtime.drain()
     restored = _make_window(qapp, monkeypatch)
 
     assert restored._auto_save_enabled is False

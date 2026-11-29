@@ -35,6 +35,8 @@ import subprocess
 import sys
 import tempfile
 import threading
+from .preview.ui_response_probe import trace_ui_phase
+from ..settings.save_runtime import AppPreferenceSaveRuntime
 import time
 from typing import Any, Callable, Collection, Optional, TYPE_CHECKING
 
@@ -1574,6 +1576,8 @@ class SubtitleRenderWindow(QWidget):
         # 编辑手感直接被拖垮。改成脏标记 + 空闲定时器，真正的写在停手后 / 隐藏 /
         # 关闭 / 退出时发生。
         self._persisted_state_dirty = False
+        self._preference_save_runtime = AppPreferenceSaveRuntime(self._settings_store, self)
+        self._preference_save_runtime.completed.connect(self._on_preference_save_completed)
         self._persisted_state_save_timer = QTimer(self)
         self._persisted_state_save_timer.setSingleShot(True)
         self._persisted_state_save_timer.setInterval(_PERSISTED_STATE_SAVE_DEBOUNCE_MS)
@@ -1583,7 +1587,14 @@ class SubtitleRenderWindow(QWidget):
         app = QApplication.instance()
         if app is not None:
             app.aboutToQuit.connect(self._flush_persisted_state_save)
+            app.aboutToQuit.connect(self._preference_save_runtime.shutdown)
         self._load_persisted_state()
+        self._preference_save_runtime.prime_libraries(
+            style_presets=self._style_presets,
+            style_presets_baseline=self._style_presets_baseline,
+            layout_presets=self._layout_presets,
+            layout_presets_baseline=self._layout_presets_baseline,
+        )
         self._recent_project_paths = self._load_recent_projects()
         self._apply_auto_save_timer_config()
 
@@ -1680,6 +1691,7 @@ class SubtitleRenderWindow(QWidget):
             self._layout_issues_dialog.close()
             self._layout_issues_dialog = None
         if hasattr(self, "_preview_window"):
+            self._preview_window.shutdown()
             self._preview_window.close()
 
     def _shutdown_background_import_threads(self) -> None:
@@ -6909,6 +6921,7 @@ class SubtitleRenderWindow(QWidget):
             roll_plan=roll_plan if roll_plan.active else None,
         )
 
+    @trace_ui_phase('style_apply')
     def _apply_style(self, style: Style) -> None:
         previous = self._style
         style = ensure_page_layout_defaults(style)
@@ -7491,6 +7504,7 @@ class SubtitleRenderWindow(QWidget):
         """纯尾沿防抖：每次样式变化只重置计时器，停手后才渲最后一版。"""
         self._preview_style_refresh_timer.start()
 
+    @trace_ui_phase('preview_style')
     def _apply_preview_style_now(self) -> None:
         self._preview_style_refresh_timer.stop()
         # 标题条目编辑走局部重排（歌词布局计划按签名复用）；其余全量。
@@ -11569,6 +11583,7 @@ class SubtitleRenderWindow(QWidget):
             return
         # 待落盘的防抖先停掉：重置过程分多步，中途触发保存会把半新半旧的
         # 状态写盘；收尾的 _save_persisted_state 统一补一次完整投影。
+        self._preference_save_runtime.drain()
         self._persisted_state_save_timer.stop()
         self._persisted_state_dirty = False
         self._splitter_save_timer.stop()
@@ -11871,15 +11886,20 @@ class SubtitleRenderWindow(QWidget):
         隐藏 / 关闭 / 退出时由 :meth:`_flush_persisted_state_save` 补齐。
         """
         self._persisted_state_dirty = True
+        self._preference_save_runtime.invalidate()
         self._persisted_state_save_timer.start()
 
+    @trace_ui_phase('settings_flush')
     def _flush_persisted_state_save(self) -> None:
         """有待落盘的偏好就立刻写一次，否则什么都不做。"""
         self._persisted_state_save_timer.stop()
-        if not self._persisted_state_dirty:
-            return
-        self._save_persisted_state()
+        if self._persisted_state_dirty:
+            self._save_persisted_state()
+        if self._closing_window:
+            self._splitter_save_timer.stop()
+            self._preference_save_runtime.shutdown()
 
+    @trace_ui_phase('settings_save')
     def _save_persisted_state(self) -> None:
         self._persisted_state_save_timer.stop()
         self._persisted_state_dirty = False
@@ -11919,10 +11939,8 @@ class SubtitleRenderWindow(QWidget):
             subtitle_loading_defaults=subtitle_loading_settings_to_dict(
                 self._subtitle_loading_defaults
             ),
-            style_presets=_style_presets_to_dict(self._style_presets),
-            style_presets_baseline=_style_presets_to_dict(
-                self._style_presets_baseline
-            ),
+            style_presets=self._style_presets,
+            style_presets_baseline=self._style_presets_baseline,
             layout_presets=self._layout_presets,
             layout_presets_baseline=self._layout_presets_baseline,
             cleared_layout_rows=tuple(
@@ -11944,45 +11962,46 @@ class SubtitleRenderWindow(QWidget):
             project_backup_count=self._project_backup_count,
             output=output_values,
         )
-        existing = self._load_subtitle_settings()
-        prepared = prepare_app_preferences(existing, save_input)
-        if prepared.layout_presets is not None:
-            # 远端实例的改名要在**写盘之前**折算进标题记忆名：退出清理里的
-            # 最后一次保存之后不会再有防抖保存，靠「采纳后同步 + 等下次保存」
-            # 会把旧名留在盘上。改名结果必然改变落盘内容，故重算一次投影。
-            renamed_title_layout = self._remembered_title_name_after_merge(
-                self._layout_presets, prepared.layout_presets
-            )
-            if renamed_title_layout != self._new_project_title_layout_name:
-                self._new_project_title_layout_name = renamed_title_layout
-                prepared = prepare_app_preferences(
-                    existing,
-                    replace(
-                        save_input,
-                        layout_presets=prepared.layout_presets,
-                        title_layout_name=renamed_title_layout,
-                    ),
-                )
-        self._app_default_style = prepared.app_default_style
-        data = prepared.data
-        data["roll_defaults"] = dict(self._roll_defaults)
-        try:
-            self._settings_store.save(data)
-        except Exception:
-            # 原来是彻底静默的：写盘失败（文件被占用 / 没权限 / 磁盘满）时用户什么
-            # 都看不到，只会觉得"存了但没存上"。仍然不往上抛（保存失败不该把正在
-            # 编辑的界面带崩），但至少要留下痕迹。
-            logging.getLogger(__name__).warning("保存字幕渲染模块设置失败", exc_info=True)
+        self._preference_save_runtime.submit(save_input, dict(self._roll_defaults), prepare=prepare_app_preferences)
+
+    def _on_preference_save_completed(self, revision, snapshot, result, error) -> None:
+        current = revision == self._preference_save_runtime.revision
+        if (probe := getattr(self, '_ui_response_probe', None)) is not None:
+            probe.record('settings_background_end', revision=revision, current=current, error=str(error) if error else '')
+        if error is not None:
+            logging.getLogger(__name__).warning('保存字幕渲染模块设置失败: %s', error)
+            if current:
+                self._persisted_state_dirty = True
+                if not self._closing_window:
+                    self._persisted_state_save_timer.start()
             return
+        if not current:
+            # Keep the new local edits, but advance their delta origin to the
+            # local library that actually committed. Remote-only merged rows
+            # have not been shown here yet and must not become local deletions.
+            if result.local_style_baseline is not None:
+                self._style_presets_baseline = result.local_style_baseline
+            if result.local_layout_baseline is not None:
+                self._layout_presets_baseline = result.local_layout_baseline
+            return
+        prepared = result.prepared
+        self._app_default_style = prepared.app_default_style
+        self._new_project_title_layout_name = result.title_layout_name
         # 本次显式清除 / 显式声明的行数接线已经落盘，下次保存不必重复。
         self._layout_rows_cleared_for_default.clear()
         self._layout_rows_asserted.clear()
         # 合并结果就是此刻盘上的内容：采纳它，本实例才能看到别的实例新增的预设，
         # 下一次保存的增量也才是相对这份新基线算的。
-        self._adopt_saved_style_presets(prepared.style_presets)
+        merged = prepared.style_presets
+        if merged is not None:
+            changed = merged != self._style_presets or list(merged) != list(self._style_presets)
+            self._style_presets = merged
+            self._style_presets_baseline = result.style_baseline
+            if changed and hasattr(self, '_property_panel'):
+                self._property_panel.set_preset_schemes(merged)
         if prepared.layout_presets is not None:
             self._layout_presets = prepared.layout_presets
-            self._layout_presets_baseline = deepcopy(prepared.layout_presets)
+            self._layout_presets_baseline = result.layout_baseline
 
     def _reload_style_presets_from_disk(self) -> None:
         """Pick up preset-library edits made by other running instances.

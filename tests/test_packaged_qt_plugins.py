@@ -71,3 +71,11 @@ def test_webengine_runtime_is_bundled_without_trimming_dependencies(script):
 def test_webengine_runtime_invalidates_old_incremental_package():
     from scripts.build_parts import RUNTIME_PROFILE
     assert RUNTIME_PROFILE != "animated-band-imageformats-v6"
+
+
+@pytest.mark.parametrize('script', ['build_windows.bat', 'build_macos.command', 'build_linux.sh'])
+def test_native_preview_qml_is_included_in_all_desktop_packages(script):
+    text = (SCRIPT.parent / script).read_text(encoding='utf8').replace('\\', '/')
+    assert 'subtitle_render/frontend/preview/*.qml' in text
+    directory = SCRIPT.parents[1] / 'krok_helper/subtitle_render/frontend/preview'
+    assert {'skia_threaded_player.qml', 'skia_quick_canvas.qml'} <= {path.name for path in directory.glob('*.qml')}

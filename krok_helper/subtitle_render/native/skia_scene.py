@@ -31,9 +31,9 @@ def _has_missing_outline(node) -> bool:
     if isinstance(node, dict):
         if node.get("outline_available") is False:
             return True
-        return any(_has_missing_outline(v) for v in node.values())
+        return any(_has_missing_outline(v) for v in node.values() if isinstance(v, (dict, list)))
     if isinstance(node, list):
-        return any(_has_missing_outline(item) for item in node)
+        return any(_has_missing_outline(item) for item in node if isinstance(item, (dict, list)))
     return False
 
 
@@ -54,6 +54,8 @@ def prepare_skia_scene_ir(
     missing_fallbacks=None,
     force_safe_fallback: bool = False,
     metrics_session=None,
+    layout_cache=None,
+    resource_snapshot=None,
     **options,
 ):
     from krok_helper.subtitle_render.engine.render.skia_ir import build_skia_render_ir
@@ -62,17 +64,21 @@ def prepare_skia_scene_ir(
 
     def _compile(resolver: SkiaFontResolver):
         connection = metrics_session.borrow() if metrics_session is not None else SkiaTextMetricsProcess(executable)
-        with connection as metrics:
+        with connection as metrics, resolver.snapshot():
             built = build_skia_render_ir(
                 track,
                 style,
                 measure=metrics.measure,
                 resolve_font=resolver,
+                layout_cache=layout_cache,
                 **options,
             )
-        if _has_missing_outline(built.get("skia_layout")):
-            raise NativeRendererError("Skia 当前绘制仅支持有矢量轮廓的字体单元")
-        apply_resolved_font_faces(built, resolve_face=resolver.resolve_slot_face)
+            if _has_missing_outline(built.get("skia_layout")):
+                raise NativeRendererError("Skia 当前绘制仅支持有矢量轮廓的字体单元")
+            apply_resolved_font_faces(built, resolve_face=resolver.resolve_slot_face)
+            if resource_snapshot is not None:
+                resource_snapshot.update(resources=resolver.cached_resources(),
+                    primary=not resolver.allow_notdef_fallback and not resolver.force_safe_fallback)
         return built
 
     if force_safe_fallback:

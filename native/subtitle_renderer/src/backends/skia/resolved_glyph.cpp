@@ -1,6 +1,8 @@
 #include "resolved_glyph.h"
 #include "../render_backend.h"
 #include "../../scene/skia_text_projection.h"
+#include "../../scene/skia_resource_cache.h"
+#include "core/solid_outline.h"
 #include "include/core/SkMatrix.h"
 #include "include/core/SkPathBuilder.h"
 #include <QtCore/QJsonArray>
@@ -19,6 +21,10 @@ double finite(const QJsonObject& o, const char* key) {
     return n;
 }
 void same(const QJsonValue& expected, const QJsonValue& actual, const QString& key = {}) {
+    // Canonical snapshots normally match exactly. Let Qt compare their value
+    // trees without rebuilding key lists and recursively converting each node.
+    // Numeric differences still use the established tolerance below.
+    if (expected == actual) return;
     bool valid = expected.type() == actual.type();
     if (valid && actual.isObject()) {
         const auto a = actual.toObject(), e = expected.toObject();
@@ -37,6 +43,13 @@ void same(const QJsonValue& expected, const QJsonValue& actual, const QString& k
     if (!valid) throw BackendError("Skia 最终 IR 的字体度量或 cluster 快照已失配");
 }
 }
+SkPath ResolvedGlyphContext::transform(const SkPath& path, const SkMatrix& matrix) const {
+    return resources ? resources->transform(path, matrix) : path.makeTransform(matrix);
+}
+SkPath ResolvedGlyphContext::outline(const SkPath& path, float width, bool includeBody) const {
+    return resources ? resources->outline(path, width, includeBody)
+                     : ::subtitle::skia::prepareOutlinePath(path, width, includeBody);
+}
 ::subtitle::skia::ResolvedCell ResolvedGlyphContext::cell(const QJsonObject& cell, const QString& sourceText,
     int start, int end, std::uint32_t before, std::uint32_t after, double wipePad) const {
     const auto runValue = cell.value("run_index");
@@ -46,8 +59,11 @@ void same(const QJsonValue& expected, const QJsonValue& actual, const QString& k
         throw BackendError("Skia 最终单元引用了无效字体实例");
     const auto text = sourceText.toUtf8();
     const bool allowNotdef = int(runIndex) < int(allowNotdefFallback.size()) && allowNotdefFallback[int(runIndex)];
-    auto shaped = ::subtitle::skia::text::shapeCell(text.toStdString(), fonts[int(runIndex)], languages[int(runIndex)],
-                                                  false, mixedFallback[int(runIndex)], allowNotdef);
+    auto shaped = resources
+        ? resources->cell(text.toStdString(), fonts[int(runIndex)], languages[int(runIndex)],
+                          false, mixedFallback[int(runIndex)], allowNotdef)
+        : ::subtitle::skia::text::shapeCell(text.toStdString(), fonts[int(runIndex)], languages[int(runIndex)],
+                                           false, mixedFallback[int(runIndex)], allowNotdef);
     same(cell.value("metrics"), scene::skiaCellMetricsJson(shaped));
     if (!shaped.outlineAvailable) throw BackendError("Skia 当前绘制仅支持有矢量轮廓的字体单元");
     const auto x = finite(cell, "origin_x"), y = finite(cell, "baseline_y");
@@ -56,8 +72,8 @@ void same(const QJsonValue& expected, const QJsonValue& actual, const QString& k
         && (std::abs(left - x - shaped.ink.left() + wipePad) > 1e-4
             || std::abs(right - x - shaped.ink.right() - wipePad) > 1e-4)))
         throw BackendError("Skia 最终走字边界与字形墨迹不一致");
-    auto path = shaped.outline.makeTransform(SkMatrix::Translate(float(x), float(y)));
-    path = path.makeTransform(SkMatrix::Scale(float(dpr), float(dpr)));
+    auto path = transform(shaped.outline, SkMatrix::Translate(float(x), float(y)));
+    path = transform(path, SkMatrix::Scale(float(dpr), float(dpr)));
     return {path, float(left*dpr), float(right*dpr), start, end, before, after};
 }
 SkPath vectorGlyphPath(const VectorGlyph& glyph, double size) {
@@ -95,7 +111,18 @@ SkPath vectorGlyphPath(const VectorGlyph& glyph, double size) {
                                                               double wipePad) const {
     if (!std::isfinite(size) || size <= 0 || size > 4096 || glyph.commands.empty() || glyph.commands.size() > 65536)
         throw BackendError("Skia 导唱符尺寸或轮廓无效");
-    const SkPath path = vectorGlyphPath(glyph, size);
+    std::string identity;
+    const auto append = [&](const auto& value) {
+        identity.append(reinterpret_cast<const char*>(&value), sizeof(value));
+    };
+    append(size); append(glyph.unitsPerEm);
+    for (const auto& command : glyph.commands) {
+        append(command.kind);
+        append(command.values.size());
+        for (const auto value : command.values) append(value);
+    }
+    const SkPath path = resources ? resources->sourcePath(identity, [&] { return vectorGlyphPath(glyph, size); })
+                                 : vectorGlyphPath(glyph, size);
     const SkRect ink = path.isEmpty() ? SkRect::MakeEmpty() : path.computeTightBounds();
     const double advance = std::max(size * std::max(glyph.advanceWidth, 0.0f) / std::max(glyph.unitsPerEm, 1.0f), 1.0);
     const auto metrics = cell.value("metrics").toObject();
@@ -112,8 +139,8 @@ SkPath vectorGlyphPath(const VectorGlyph& glyph, double size) {
     if (right < left || (!ink.isEmpty() && (std::abs(left - x - ink.left() + wipePad) > 1e-3
                                             || std::abs(right - x - ink.right() - wipePad) > 1e-3)))
         throw BackendError("Skia 导唱符走字边界与轮廓墨迹不一致");
-    auto positioned = path.makeTransform(SkMatrix::Translate(float(x), float(y)));
-    positioned = positioned.makeTransform(SkMatrix::Scale(float(dpr), float(dpr)));
+    auto positioned = transform(path, SkMatrix::Translate(float(x), float(y)));
+    positioned = transform(positioned, SkMatrix::Scale(float(dpr), float(dpr)));
     return {positioned, float(left * dpr), float(right * dpr), start, end, before, after};
 }
 }

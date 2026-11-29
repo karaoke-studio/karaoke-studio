@@ -32,5 +32,5 @@ if(KROK_BUILD_NATIVE_TESTS)
     # Test-only process-local screen scaling: exercises real Qt DPR change notifications and
     # texture recreation without changing the user's desktop settings or the QML API.
     add_library(subtitle_skia_preview_test_control SHARED tests/preview_test_control.cpp)
-    target_link_libraries(subtitle_skia_preview_test_control PRIVATE Qt6::GuiPrivate)
+    target_link_libraries(subtitle_skia_preview_test_control PRIVATE Qt6::GuiPrivate Qt6::Quick)
 endif()
