@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import threading
 import time
 import uuid
 from dataclasses import dataclass
@@ -667,8 +668,23 @@ class BilibiliQrLoginWorker(QThread):
         log.info("哔哩哔哩扫码登录已停止")
 
 
+@dataclass(frozen=True)
+class BilibiliLoginCheck:
+    profile: BilibiliAccountProfile | None
+    logged_in: bool
+
+
+def probe_bilibili_login(cookie_manager: CookieManager) -> BilibiliLoginCheck:
+    """Network-bound; never call on the GUI thread (DNS ignores urllib timeouts)."""
+    profile = cookie_manager.get_account_profile()
+    if profile is not None:
+        return BilibiliLoginCheck(profile, True)
+    return BilibiliLoginCheck(None, cookie_manager.check_login_status())
+
+
 class VideoDownloadPage(QWidget):
     settingsChanged = Signal()
+    _bilibiliLoginChecked = Signal(int, object)
 
     def __init__(self, settings, save_settings: Callable[[], None], parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -706,6 +722,15 @@ class VideoDownloadPage(QWidget):
         self._bilibili_profile: BilibiliAccountProfile | None = None
         self._youtube_profile: BilibiliAccountProfile | None = None
         self._recent_bilibili_login_deadline = 0.0
+        # Login probes run on a daemon thread: a stalled DNS lookup used to
+        # block page construction and hang app startup on the splash screen.
+        # Requests made in the same event-loop turn share one probe; a cookie
+        # reset bumps the generation so in-flight results are dropped.
+        self._bilibili_check_generation = 0
+        self._bilibili_check_queued: list[Callable[[BilibiliLoginCheck], None]] = []
+        self._bilibili_check_inflight: list[Callable[[BilibiliLoginCheck], None]] | None = None
+        self._bilibili_check_scheduled = False
+        self._bilibiliLoginChecked.connect(self._deliver_bilibili_login_check)
         self._panel_cards: dict[str, QWidget] = {}
         self._panel_contents: dict[str, tuple[QWidget, ...]] = {}
         self._panel_collapse_buttons: dict[str, ToolButton] = {}
@@ -725,6 +750,8 @@ class VideoDownloadPage(QWidget):
             lambda _position, _index: self._remember_splitter_sizes("content")
         )
         self._load_settings()
+        self._set_cookie_status_display("检查中…", PLATFORM_STATUS_PENDING)
+        self.qr_placeholder.set_message("正在检查登录状态…")
         self._refresh_cookie_status()
         self._refresh_youtube_cookie_status()
         self._ensure_qr_login()
@@ -1805,21 +1832,66 @@ class VideoDownloadPage(QWidget):
         self._refresh_account_status_rows()
 
     def _handle_refresh_cookie_clicked(self) -> None:
-        self._refresh_cookie_status()
-        if not self.cookie_manager.check_login_status():
-            self._ensure_qr_login(force_restart=True)
+        def apply(result: BilibiliLoginCheck) -> None:
+            self._apply_cookie_status(result.profile)
+            if not result.logged_in:
+                self._start_qr_login_unless_logged_in(None, force_restart=True)
+
+        self._check_bilibili_login(apply)
 
     def _handle_logout_cookie_clicked(self) -> None:
         if self._qr_login_worker is not None and self._qr_login_worker.isRunning():
             self._qr_login_worker.stop()
             self._qr_login_worker.wait(2000)
         self.cookie_manager.clear_cookie()
+        # Results of probes started with the old cookie must not log us back in.
+        self._bilibili_check_generation += 1
         self._recent_bilibili_login_deadline = 0.0
         self._clear_account_profile()
         self._set_cookie_status_display("未登录", PLATFORM_STATUS_LOGGED_OUT)
         self.qr_placeholder.set_message("已退出登录，正在生成新的二维码…")
         self.parse_status_label.setText("已退出 Bilibili 登录，并清空本地 Cookie。")
-        self._ensure_qr_login(force_restart=True)
+        self._start_qr_login_unless_logged_in(None, force_restart=True)
+
+    def _check_bilibili_login(self, on_result: Callable[[BilibiliLoginCheck], None]) -> None:
+        self._bilibili_check_queued.append(on_result)
+        if self._bilibili_check_inflight is None and not self._bilibili_check_scheduled:
+            self._bilibili_check_scheduled = True
+            QTimer.singleShot(0, self._start_bilibili_login_probe)
+
+    def _start_bilibili_login_probe(self) -> None:
+        self._bilibili_check_scheduled = False
+        if self._bilibili_check_inflight is not None or not self._bilibili_check_queued:
+            return
+        self._bilibili_check_inflight = self._bilibili_check_queued
+        self._bilibili_check_queued = []
+        generation = self._bilibili_check_generation
+        cookie_manager = self.cookie_manager
+        notify = self._bilibiliLoginChecked
+
+        def run() -> None:
+            try:
+                result = probe_bilibili_login(cookie_manager)
+            except Exception:  # noqa: BLE001
+                log.exception("检查哔哩哔哩登录状态失败")
+                result = BilibiliLoginCheck(None, False)
+            try:
+                notify.emit(generation, result)
+            except RuntimeError:
+                pass  # page already destroyed
+
+        threading.Thread(target=run, name="krok-bilibili-login-check", daemon=True).start()
+
+    def _deliver_bilibili_login_check(self, generation: int, result: object) -> None:
+        callbacks = self._bilibili_check_inflight or []
+        self._bilibili_check_inflight = None
+        if generation == self._bilibili_check_generation and isinstance(result, BilibiliLoginCheck):
+            for callback in callbacks:
+                callback(result)
+        # Requests made while the probe ran may depend on newer cookie state.
+        if self._bilibili_check_queued and not self._bilibili_check_scheduled:
+            self._bilibili_check_scheduled = True
+            QTimer.singleShot(0, self._start_bilibili_login_probe)
 
     def _refresh_youtube_cookie_status(self) -> None:
         self._youtube_profile = self.cookie_manager.get_profile(SOURCE_YOUTUBE)
@@ -1890,7 +1962,13 @@ class VideoDownloadPage(QWidget):
         super().closeEvent(event)
 
     def _ensure_qr_login(self, force_restart: bool = False) -> None:
-        profile = self.cookie_manager.get_account_profile()
+        self._check_bilibili_login(
+            lambda result: self._start_qr_login_unless_logged_in(result.profile, force_restart)
+        )
+
+    def _start_qr_login_unless_logged_in(
+        self, profile: BilibiliAccountProfile | None, force_restart: bool = False
+    ) -> None:
         if profile is not None:
             self._apply_account_profile(profile)
             self.qr_placeholder.set_message("当前已登录，如需重新扫码可点击刷新状态")
@@ -1972,7 +2050,9 @@ class VideoDownloadPage(QWidget):
             self._refresh_cookie_status()
 
     def _refresh_cookie_status(self) -> None:
-        profile = self.cookie_manager.get_account_profile()
+        self._check_bilibili_login(lambda result: self._apply_cookie_status(result.profile))
+
+    def _apply_cookie_status(self, profile: BilibiliAccountProfile | None) -> None:
         if profile is not None:
             self._apply_account_profile(profile)
             self._set_cookie_status_display("已登录", PLATFORM_STATUS_LOGGED_IN)
@@ -1992,12 +2072,12 @@ class VideoDownloadPage(QWidget):
         self._set_cookie_status_display("未登录", PLATFORM_STATUS_LOGGED_OUT)
 
     def _refresh_cookie_status_with_retry(self, remaining: int) -> None:
-        self._refresh_cookie_status()
-        if remaining <= 0:
-            return
-        if self.cookie_manager.get_account_profile() is not None:
-            return
-        QTimer.singleShot(1000, lambda: self._refresh_cookie_status_with_retry(remaining - 1))
+        def apply(result: BilibiliLoginCheck) -> None:
+            self._apply_cookie_status(result.profile)
+            if remaining > 0 and result.profile is None:
+                QTimer.singleShot(1000, lambda: self._refresh_cookie_status_with_retry(remaining - 1))
+
+        self._check_bilibili_login(apply)
 
     def _choose_save_dir_for(self, target: LineEdit) -> None:
         directory = QFileDialog.getExistingDirectory(self, "选择保存路径", target.text().strip() or str(Path.home()))
