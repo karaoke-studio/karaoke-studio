@@ -80,6 +80,8 @@ struct PaintFillSpec {
     QString materialKind = QStringLiteral("chrome");
     int materialSpeedPct = 40;
     int materialScalePct = 100;
+    int materialSizePct = 100;
+    QString materialSpotColor;
 };
 
 struct TimingLine {

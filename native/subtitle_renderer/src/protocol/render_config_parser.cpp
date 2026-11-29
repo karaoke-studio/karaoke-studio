@@ -248,6 +248,8 @@ PaintFillSpec paintFillSpec(const QJsonObject &object, const QString &fallback) 
         25,
         300
     );
+    fill.materialSpotColor = stringValue(object, QStringLiteral("material_spot_color"), QString());
+    fill.materialSizePct = std::clamp(intValue(object, QStringLiteral("material_size_pct"), 100), 25, 300);
     return fill;
 }
 

@@ -56,6 +56,8 @@ struct PaintStyle {
     std::string materialKind = "chrome";
     int materialSpeedPct = 40;
     int materialScalePct = 100;
+    int materialSizePct = 100;
+    std::optional<RgbaColor> materialSpotColor;
     bool operator==(const PaintStyle &) const = default;
 };
 
@@ -71,7 +73,7 @@ inline bool isMaterialMode(const std::string& mode) {
 // Authored material kinds; anything else is projected as "chrome".
 inline bool isKnownMaterialKind(std::string_view kind) {
     return kind == "chrome" || kind == "iridescent" || kind == "halftone" || kind == "sparkle"
-        || kind == "liquid_glass" || kind == "frosted_glass";
+        || kind == "inverse_grunge" || kind == "liquid_glass" || kind == "frosted_glass";
 }
 
 inline bool isGlassMaterialKind(std::string_view kind) {

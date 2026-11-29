@@ -213,6 +213,10 @@ MATERIAL_META: dict[str, AnimationPreviewMeta] = {
         "星尘闪粉",
         "笔画内部微粒星点明暗闪烁呼吸，绝不外溢字形边界。",
     ),
+    "inverse_grunge": AnimationPreviewMeta(
+        "反相斑驳",
+        "固定斑点与短划痕默认自动反色，也可独立选色；纹理大小控制尺寸，纹理密度控制数量。",
+    ),
     "liquid_glass": AnimationPreviewMeta(
         "液态玻璃",
         "按字形自动生成圆润倒角，通透字身透出背后画面，边缘折射高光随液面缓缓流动。",

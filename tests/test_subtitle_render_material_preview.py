@@ -68,6 +68,103 @@ def test_representative_chrome_frame_parks_sheen_inside_ink() -> None:
     assert abs((x - np.floor(x)) * 1.6 - 0.3 - 0.4) < 1e-9
 
 
+def test_inverse_grunge_swaps_ink_and_marks_without_changing_coverage() -> None:
+    black = _render("inverse_grunge", 0.3, color="#000000").reshape(-1, 4)
+    white = _render("inverse_grunge", 2.7, speed=200, color="#FFFFFF").reshape(-1, 4)
+    assert np.max(np.abs(black[:, :3].astype(int) + white[:, :3].astype(int) - 255)) <= 1
+    assert (black[:, 3] == 255).all() and (white[:, 3] == 255).all()
+    # Mostly intact ink, with visible clusters and fine scars rather than uniform noise.
+    assert .05 < (black[:, 0] > 127).mean() < .35
+    assert (black[:, 0] < 8).mean() > .5
+    assert np.array_equal(_render("inverse_grunge", 0.3), _render("inverse_grunge", 20, speed=200))
+    fill = PaintFill(mode="material", material_kind="inverse_grunge")
+    assert material_brush(fill, BOUNDS, time_s=.3).textureImage().cacheKey() == material_brush(
+        fill, BOUNDS, time_s=20).textureImage().cacheKey()
+
+
+def test_inverse_grunge_persists_density_and_preserves_authored_alpha() -> None:
+    from dataclasses import replace
+
+    fill = PaintFill(mode="material", color="#80102030", material_kind="inverse_grunge",
+                     material_scale_pct=160, material_size_pct=175)
+    restored = paint_fill_from_dict(paint_fill_to_dict(fill))
+    assert restored.material_kind == "inverse_grunge"
+    assert material_params(restored) == material_params(fill)
+    params = material_params(restored)
+    image = render_material_image(params, bounds=BOUNDS, area=BOUNDS, time_s=1).convertToFormat(QImage.Format.Format_RGBA8888)
+    pixels = _pixels(image).reshape(-1, 4)
+    assert (pixels[:, 3] == 128).all()
+    denser = render_material_image(replace(params, scale=2.5), bounds=BOUNDS, area=BOUNDS, time_s=1)
+    assert not np.array_equal(_pixels(image), _pixels(denser))
+    legacy = paint_fill_from_dict({"mode": "material", "material_kind": "inverse_grunge", "material_scale_pct": 160})
+    assert legacy.material_size_pct == 100 and legacy.material_scale_pct == 160
+
+
+def test_inverse_grunge_size_and_density_change_different_properties() -> None:
+    from dataclasses import replace
+
+    area = QRectF(0, 0, 360, 240)
+    base = PaintFill(mode="material", color="#000000", material_kind="inverse_grunge", material_scale_pct=25)
+    def texture(fill):
+        image = render_material_image(material_params(fill), bounds=area, area=area, time_s=0)
+        return _pixels(image.convertToFormat(QImage.Format.Format_RGBA8888)).reshape(240, 360, 4)[..., 0]
+    def components(image):
+        remaining = image > 127
+        areas = []
+        for y, x in zip(*np.nonzero(remaining)):
+            if not remaining[y, x]:
+                continue
+            todo, count = [(y, x)], 0
+            remaining[y, x] = False
+            while todo:
+                yy, xx = todo.pop()
+                count += 1
+                for dy in (-1, 0, 1):
+                    for dx in (-1, 0, 1):
+                        ny, nx = yy + dy, xx + dx
+                        if 0 <= ny < 240 and 0 <= nx < 360 and remaining[ny, nx]:
+                            remaining[ny, nx] = False
+                            todo.append((ny, nx))
+            areas.append(count)
+        return np.array(areas)
+    sparse = texture(base)
+    larger = texture(replace(base, material_size_pct=150))
+    denser = texture(replace(base, material_scale_pct=100))
+    sparse_marks, denser_marks = components(sparse), components(denser)
+    # Whole noise clusters grow with size. Their smallest pores become visible
+    # at larger sizes, so connected pixel components are not a cluster count.
+    assert 1.7 < larger.sum() / sparse.sum() < 2.9
+    assert len(denser_marks) > len(sparse_marks) * 2.5
+    assert (sparse <= denser).all()
+    # Density retains the existing texture byte-for-byte outside newly overlapping clusters.
+    assert (sparse[sparse > 8] == denser[sparse > 8]).mean() > .85
+    # Natural wear contains tiny pores and much larger broken patches.
+    assert np.quantile(sparse_marks, .95) / np.median(sparse_marks) > 8
+
+
+def test_inverse_grunge_custom_spot_color_and_alpha_share_the_fixed_mask() -> None:
+    from dataclasses import replace
+    from krok_helper.subtitle_render.engine.render.effects.fills import fill_signature
+    from krok_helper.subtitle_render.engine.render.skia_lower_ir import _material_payload
+
+    automatic = PaintFill(mode="material", color="#FF7C12", material_kind="inverse_grunge")
+    explicit = replace(automatic, material_spot_color="#804080FF")
+    assert "material_spot_color" not in paint_fill_to_dict(automatic)
+    assert paint_fill_from_dict(paint_fill_to_dict(explicit)).material_spot_color == "#804080FF"
+    assert fill_signature(automatic) != fill_signature(explicit)
+    assert _material_payload(explicit)["material_spot_color"] == [64, 128, 255, 128]
+    with material_brush_override(lambda f, rect: material_brush(f, rect)):
+        assert fill_is_alpha(explicit) and not fill_is_alpha(automatic)
+    mask = _render("inverse_grunge", 0.3, color="#000000").reshape(-1, 4)[:, :1] / 255.0
+    image = render_material_image(material_params(explicit), bounds=BOUNDS, area=BOUNDS, time_s=9)
+    pixels = _pixels(image.convertToFormat(QImage.Format.Format_RGBA8888_Premultiplied)).reshape(-1, 4)
+    # Memory is RGBA after conversion; compare premultiplied RGB and independently mixed alpha.
+    base, spot = np.array([255, 124, 18]), np.array([64, 128, 255])
+    expected = base * (1 - mask) + spot * (128 / 255) * mask
+    assert np.abs(pixels[:, :3].astype(int) - expected).max() <= 2
+    assert np.abs(pixels[:, 3:4].astype(int) - (255 * (1 - mask) + 128 * mask)).max() <= 1
+
+
 def test_production_brush_keeps_solid_fallback_without_override() -> None:
     fill = PaintFill(mode="material", color="#3D434D", material_kind="halftone")
     assert brush_for_fill(fill, BOUNDS).textureImage().isNull()

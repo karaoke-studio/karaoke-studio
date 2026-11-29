@@ -214,6 +214,12 @@ PaintStyle lowerMaterial(const QJsonObject& payload, const char* phase) {
     fill.materialKind = isKnownMaterialKind(kind.toStdString()) ? kind.toStdString() : std::string("chrome");
     fill.materialSpeedPct = std::clamp(material.value("material_speed_pct").toInt(40), 0, 200);
     fill.materialScalePct = std::clamp(material.value("material_scale_pct").toInt(100), 25, 300);
+    fill.materialSizePct = std::clamp(material.value("material_size_pct").toInt(100), 25, 300);
+    if (material.contains("material_spot_color")) {
+        const auto spot = rgbaPaint(material.value("material_spot_color"));
+        fill.materialSpotColor = RgbaColor{std::uint8_t(spot >> 16), std::uint8_t(spot >> 8),
+                                          std::uint8_t(spot), std::uint8_t(spot >> 24)};
+    }
     const auto space = material.value("gradient_space").toString(QStringLiteral("line"));
     fill.gradientSpace = (space == "glyph") ? std::string("glyph") : std::string("line");
     return fill;

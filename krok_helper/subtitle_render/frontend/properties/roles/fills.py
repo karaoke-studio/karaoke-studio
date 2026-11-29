@@ -1649,6 +1649,16 @@ class RoleFillPagesBuilder:
 
         host._paint_material_color_btn = host._paint_color_button("color", "#FFFFFF")
         host._paint_material_color_btn.setToolTip("材质基础色调")
+        host._paint_material_spot_color_btn = host._paint_color_button("material_spot_color", "#000000")
+        host._paint_material_spot_color_btn.setToolTip("斑点与划痕颜色；直接选色即可改为自定义颜色")
+        host._paint_material_spot_auto = CheckBox("自动")
+        host._paint_material_spot_auto.setToolTip("自动使用主色调的反色；取消后可独立设置斑点颜色")
+        host._paint_material_spot_auto.setChecked(True)
+        host._paint_material_spot_auto.toggled.connect(
+            lambda automatic: host._update_current_fill(
+                material_spot_color=None if automatic else host._paint_material_spot_color_btn.color
+            )
+        )
 
         host._paint_material_space_combo = WheelFocusedComboBox(page)
         compact_property_control(host._paint_material_space_combo)
@@ -1676,6 +1686,15 @@ class RoleFillPagesBuilder:
         host._paint_material_speed_control.valueChanged.connect(
             lambda value: host._update_current_fill(material_speed_pct=value)
         )
+        host._paint_material_size_control = CanvasSliderSpinBox(
+            self._spin_factory(25, 300, suffix=" %")
+        )
+        host._paint_material_size_control.set_slider_range(25, 300)
+        host._paint_material_size_control.setValue(100)
+        host._paint_material_size_control.setToolTip("只调整斑点与划痕的大小，不改变其数量或中心位置")
+        host._paint_material_size_control.valueChanged.connect(
+            lambda value: host._update_current_fill(material_size_pct=value)
+        )
 
         host._paint_material_scale_control = CanvasSliderSpinBox(
             self._spin_factory(25, 300, suffix=" %")
@@ -1693,8 +1712,19 @@ class RoleFillPagesBuilder:
 
         layout.addWidget(property_field("材质样式", host._paint_material_kind_combo), 0, 0)
         layout.addWidget(property_field("范围", host._paint_material_space_combo), 0, 1)
-        layout.addWidget(property_field("主色调", host._paint_material_color_btn), 1, 0, 1, 2)
-        layout.addWidget(property_field("流动速度", host._paint_material_speed_control), 2, 0, 1, 2)
+        host._paint_material_grid = layout
+        host._paint_material_color_field = property_field("主色调", host._paint_material_color_btn)
+        host._paint_material_spot_field = property_field(
+            "斑点颜色", host._paint_material_spot_color_btn, label_suffix=host._paint_material_spot_auto
+        )
+        layout.addWidget(host._paint_material_color_field, 1, 0, 1, 2, Qt.AlignmentFlag.AlignBottom)
+        layout.addWidget(host._paint_material_spot_field, 1, 1, Qt.AlignmentFlag.AlignBottom)
+        host._paint_material_spot_field.hide()
+        host._paint_material_speed_field = property_field("流动速度", host._paint_material_speed_control)
+        host._paint_material_size_field = property_field("纹理大小", host._paint_material_size_control)
+        layout.addWidget(host._paint_material_speed_field, 2, 0, 1, 2)
+        layout.addWidget(host._paint_material_size_field, 2, 0, 1, 2)
+        host._paint_material_size_field.hide()
         layout.addWidget(property_field("纹理密度", host._paint_material_scale_control), 3, 0, 1, 2)
         layout.setColumnStretch(0, 3)
         layout.setColumnStretch(1, 2)

@@ -26,6 +26,7 @@ MATERIAL_KIND_LABELS: dict[str, str] = {
     "iridescent": "全息镭射",
     "halftone": "半调网点",
     "sparkle": "星尘闪粉",
+    "inverse_grunge": "反相斑驳",
     "liquid_glass": "液态玻璃",
     "frosted_glass": "磨砂玻璃",
 }
@@ -75,6 +76,8 @@ class PaintFill:
     material_kind: str = "chrome"
     material_speed_pct: int = 40
     material_scale_pct: int = 100
+    material_size_pct: int = 100
+    material_spot_color: Optional[str] = None  # None keeps the inverse-grunge marks automatic.
     gradient_path: Optional[GradientPath] = field(default=None, metadata={"render": False})
 
 

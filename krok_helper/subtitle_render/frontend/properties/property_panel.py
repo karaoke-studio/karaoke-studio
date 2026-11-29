@@ -5173,7 +5173,10 @@ class PropertyPanel(QWidget):
             )
             return
         fill = self._current_paint_fill()
-        current = editing_color(getattr(fill, field_name))
+        current_value = getattr(fill, field_name)
+        if field_name == "material_spot_color" and current_value is None:
+            current_value = self._paint_material_spot_color_btn.color
+        current = editing_color(current_value)
         color = _select_color(current, self, "选择颜色")
         if color.isValid():
             normalized = _normalize_hex(selected_color_value(color))
@@ -5603,11 +5606,33 @@ class PropertyPanel(QWidget):
                     max(0, self._paint_material_kind_combo.findData(mat_kind))
                 )
                 self._paint_material_color_btn.set_color(fill.color)
+                inverse_grunge = mat_kind == "inverse_grunge"
+                self._paint_material_spot_field.setVisible(inverse_grunge)
+                self._paint_material_grid.addWidget(
+                    self._paint_material_color_field, 1, 0, 1, 1 if inverse_grunge else 2,
+                    Qt.AlignmentFlag.AlignBottom,
+                )
+                self._paint_material_grid.setColumnStretch(0, 1 if inverse_grunge else 3)
+                self._paint_material_grid.setColumnStretch(1, 1 if inverse_grunge else 2)
+                spot_color = fill.material_spot_color
+                self._paint_material_spot_auto.setChecked(spot_color is None)
+                if spot_color is None:
+                    base = editing_color(fill.color)
+                    inverse = QColor(255 - base.red(), 255 - base.green(), 255 - base.blue(), base.alpha())
+                    spot_color = inverse.name(QColor.NameFormat.HexArgb if base.alpha() < 255 else QColor.NameFormat.HexRgb)
+                self._paint_material_spot_color_btn.set_color(spot_color)
                 space_idx = max(0, self._paint_material_space_combo.findData(fill.gradient_space))
                 if self._paint_material_space_combo.currentIndex() != space_idx:
                     self._paint_material_space_combo.setCurrentIndex(space_idx)
                 self._paint_material_speed_control.setValue(
                     max(0, min(int(getattr(fill, "material_speed_pct", 40)), 200))
+                )
+                self._paint_material_speed_field.setVisible(not inverse_grunge)
+                self._paint_material_size_field.setVisible(inverse_grunge)
+                self._paint_material_size_control.setValue(max(25, min(fill.material_size_pct, 300)))
+                self._paint_material_scale_control.setToolTip(
+                    "只调整斑点与划痕的数量，已显示的斑点大小保持不变"
+                    if inverse_grunge else "材质纹理频率、网点颗粒或星尘密度"
                 )
                 self._paint_material_scale_control.setValue(
                     max(25, min(int(getattr(fill, "material_scale_pct", 100)), 300))

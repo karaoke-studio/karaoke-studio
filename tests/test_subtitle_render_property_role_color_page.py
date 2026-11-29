@@ -369,6 +369,30 @@ def test_surface_material_serialization_property_panel_and_preview(qapp) -> None
     assert fill.material_speed_pct == 95
     assert fill.material_scale_pct == 160
 
+    panel._paint_material_kind_combo.setCurrentIndex(panel._paint_material_kind_combo.findData("inverse_grunge"))
+    assert panel._current_paint_fill().material_kind == "inverse_grunge"
+    assert panel._paint_material_speed_field.isHidden()
+    assert not panel._paint_material_size_field.isHidden()
+    assert panel._paint_material_size_control.value() == 100
+    panel._paint_material_size_control.setValue(180)
+    panel._paint_material_scale_control.setValue(45)
+    assert panel._current_paint_fill().material_size_pct == 180
+    assert panel._current_paint_fill().material_scale_pct == 45
+    assert not panel._paint_material_spot_field.isHidden()
+    assert panel._paint_material_spot_auto.isChecked()
+    main_index = panel._paint_material_grid.indexOf(panel._paint_material_color_field)
+    spot_index = panel._paint_material_grid.indexOf(panel._paint_material_spot_field)
+    assert panel._paint_material_grid.getItemPosition(main_index) == (1, 0, 1, 1)
+    assert panel._paint_material_grid.getItemPosition(spot_index) == (1, 1, 1, 1)
+    panel._paint_material_spot_color_btn.colorEntered.emit("#123456")
+    assert panel._current_paint_fill().material_spot_color == "#123456"
+    assert not panel._paint_material_spot_auto.isChecked()
+    panel._update_current_fill(color="#FF7C12")
+    assert panel._paint_material_spot_color_btn.color == "#123456"
+    panel._paint_material_spot_auto.setChecked(True)
+    assert panel._current_paint_fill().material_spot_color is None
+    assert panel._paint_material_spot_color_btn.color.upper() == "#0083ED"
+
     synced_fill = PaintFill(
         mode="material",
         color="#88EEFF",
@@ -391,6 +415,10 @@ def test_surface_material_serialization_property_panel_and_preview(qapp) -> None
     assert panel._paint_material_space_combo.currentData() == "line"
     assert panel._paint_material_speed_control.value() == 25
     assert panel._paint_material_scale_control.value() == 140
+    assert panel._paint_material_speed_control.isEnabled()
+    assert not panel._paint_material_speed_field.isHidden()
+    assert panel._paint_material_size_field.isHidden()
+    assert panel._paint_material_spot_field.isHidden()
 
     # Live hover demo produces distinct frames per material kind and over time.
     assert set(MATERIAL_META) == set(MATERIAL_KINDS)

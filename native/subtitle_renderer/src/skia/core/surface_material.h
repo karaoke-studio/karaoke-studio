@@ -8,11 +8,12 @@
 #include "include/core/SkRefCnt.h"
 #include "include/core/SkShader.h"
 #include <cstdint>
+#include <optional>
 #include <span>
 
 namespace subtitle::skia {
 
-enum class MaterialKind { None, Chrome, Iridescent, Halftone, Sparkle, LiquidGlass, FrostedGlass };
+enum class MaterialKind { None, Chrome, Iridescent, Halftone, Sparkle, InverseGrunge, LiquidGlass, FrostedGlass };
 
 // Blurred glyph coverage in the material's local space: the glass bevel height.
 // Built once per line or ruby group; frames only sample it.
@@ -36,6 +37,8 @@ struct MaterialPaint {
     SkRect bounds = SkRect::MakeEmpty();
     float layoutScale = 1.f;  // Render DPR (layoutReferenceScale)
     GlassShape glass;         // Glass kinds only; empty draws flat glass.
+    std::optional<std::uint32_t> spotColor; // Empty keeps inverse-grunge marks automatic.
+    float size = 1.f;         // Inverse-grunge mark size; scale independently controls mark count.
 
     explicit operator bool() const { return kind != MaterialKind::None; }
     bool isGlass() const { return kind == MaterialKind::LiquidGlass || kind == MaterialKind::FrostedGlass; }

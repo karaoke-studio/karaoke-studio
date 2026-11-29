@@ -63,7 +63,10 @@ def _material_payload(fill):
         'material_kind': str(fill.material_kind or 'chrome'),
         'material_speed_pct': int(fill.material_speed_pct),
         'material_scale_pct': int(fill.material_scale_pct),
+        'material_size_pct': int(fill.material_size_pct),
     }
+    if fill.material_spot_color is not None:
+        payload['material_spot_color'] = list(rgba(fill.material_spot_color))
     if fill.gradient_space != 'line':
         payload['gradient_space'] = fill.gradient_space
     return payload

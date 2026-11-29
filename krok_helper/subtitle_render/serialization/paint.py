@@ -89,6 +89,10 @@ def paint_fill_to_dict(fill: PaintFill) -> dict:
         result["material_speed_pct"] = int(fill.material_speed_pct)
     if fill.mode == "material" or fill.material_scale_pct != 100:
         result["material_scale_pct"] = int(fill.material_scale_pct)
+    if fill.material_spot_color is not None:
+        result["material_spot_color"] = fill.material_spot_color
+    if fill.material_kind == "inverse_grunge" or fill.material_size_pct != 100:
+        result["material_size_pct"] = int(fill.material_size_pct)
     if fill.gradient_path is not None:
         route = fill.gradient_path
         result["gradient_path"] = {
@@ -251,6 +255,10 @@ def paint_fill_from_dict(payload: object, *, fallback: str = "#FFFFFF") -> Paint
         material_kind=material_kind,
         material_speed_pct=material_speed_pct,
         material_scale_pct=material_scale_pct,
+        material_size_pct=max(25, min(_int_value(payload.get("material_size_pct"), 100), 300)),
+        material_spot_color=(payload["material_spot_color"]
+                             if isinstance(payload.get("material_spot_color"), str)
+                             and payload["material_spot_color"] else None),
     )
 
 

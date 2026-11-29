@@ -2241,7 +2241,7 @@ def test_skia_surface_materials_gpu_raster_parity_animation_and_roles(binary, re
     solid_gpu, _ = render_skia(binary, upper_ir(binary, (track, base_style), 1), times)
 
     outputs = {}
-    for kind in ('chrome', 'iridescent', 'halftone', 'sparkle'):
+    for kind in ('chrome', 'iridescent', 'halftone', 'sparkle', 'inverse_grunge'):
         mat = PaintFill(
             mode='material',
             color='#FFE699FF',
@@ -2295,11 +2295,12 @@ def test_skia_surface_materials_gpu_raster_parity_animation_and_roles(binary, re
                     'ras_last=', tuple(int(v) for v in raster[idx][tuple(ys[-1])]),
                 ))
         assert not np.array_equal(solid_gpu[0], gpu[0]), kind
-        # Time animation advances shader visuals between t=650ms and t=1100ms.
-        assert not np.array_equal(gpu[0], gpu[1]), kind
+        # The worn ink is static; the other materials animate over time.
+        if kind != 'inverse_grunge':
+            assert not np.array_equal(gpu[0], gpu[1]), kind
         outputs[kind] = gpu[0]
 
-    # All four materials look distinct from each other.
+    # Each material has a distinct appearance.
     kinds = list(outputs)
     for i in range(len(kinds)):
         for j in range(i + 1, len(kinds)):
@@ -2398,8 +2399,59 @@ def test_skia_glass_material_is_translucent_and_tracks_editor_port(binary, readi
     assert diff.mean() < 9.0, (kind, float(diff.mean()))
 
 
-@pytest.mark.parametrize('kind', ['chrome', 'iridescent', 'halftone', 'sparkle'])
-def test_editor_material_preview_port_matches_skia_shader(binary, reading, kind):
+@pytest.mark.parametrize('space', ['line', 'glyph'])
+@pytest.mark.parametrize('role', [False, True])
+@pytest.mark.parametrize('dpr', [1, 1.5])
+def test_inverse_grunge_keeps_marks_fixed_as_the_wipe_inverts_them(binary, reading, space, role, dpr):
+    track, style = reading
+    track = replace(track, rubies=[])
+    if role:
+        track = replace(track, lines=[replace(track.lines[0], chars=[
+            replace(char, role_label='ink') for char in track.lines[0].chars])])
+    style = replace(style, karaoke_anim='none', entry_anim='none', exit_anim='none', scanline_enabled=False,
+                    stroke_width_px=0, stroke2_enabled=False, decoration_kind='none', decoration_kind_before='none')
+    black = PaintFill(mode='material', color='#000000', material_kind='inverse_grunge', gradient_space=space)
+    white = replace(black, color='#FFFFFF')
+    palettes = [colors('#000000', '#000000'), colors('#FFFFFF', '#FFFFFF'), colors('#000000', '#FFFFFF')]
+    for index, (before, after) in enumerate(((black, black), (white, white), (black, white))):
+        palettes[index] = replace(palettes[index], before=replace(palettes[index].before, text=before),
+                                  after=replace(palettes[index].after, text=after))
+    palettes.append(colors('#000000', '#FFFFFF'))  # Locate each fully swept pixel without material noise.
+    irs = []
+    for palette in palettes:
+        look = replace(style, karaoke_colors=palette,
+                       custom_style_schemes={'ink': SubtitleStyleScheme(karaoke_colors=palette)} if role else {})
+        irs.append(upper_ir(binary, (track, look), dpr))
+    times = [299, 550, 1100, 2300]
+    results = []
+    for target in ('gpu', 'raster'):
+        variants = []
+        with SkiaRendererProcess(binary, selection=selection(target)) as process:
+            for generation, ir in enumerate(irs, 1):
+                configure(process, ir)
+                frames, _ = collect(process, times, generation=generation)
+                variants.append(frames)
+        dark, light, swept, phases = (np.array(frames) for frames in variants)
+        assert np.array_equal(dark[0], dark[-1]) and np.array_equal(light[0], light[-1])
+        covered = (dark[0, ..., 3] > 250) & (light[0, ..., 3] > 250)
+        assert covered.any()
+        inverse_error = np.abs(dark[0, covered, :3].astype(int) + light[0, covered, :3].astype(int) - 255)
+        assert inverse_error.max() <= 2, (target, inverse_error.max())
+        assert .03 < (dark[0, covered, 0] > 127).mean() < .4
+        for index, phase in enumerate(phases):
+            stable = covered & ((phase[..., 0] == 0) | (phase[..., 0] == 255))
+            expected = np.where((phase[..., :1] > 127), light[index, ..., :3], dark[index, ..., :3])
+            error = np.abs(swept[index, ..., :3].astype(int) - expected.astype(int))[stable]
+            assert error.max() <= 2, (target, times[index], error.max())
+        results.append(swept)
+    assert np.abs(premultiplied(results[0]) - premultiplied(results[1])).mean() < .2
+
+
+@pytest.mark.parametrize('kind,spot', [
+    ('chrome', None), ('iridescent', None), ('halftone', None), ('sparkle', None),
+    ('inverse_grunge', None), ('inverse_grunge', '#4080FF'), ('inverse_grunge', '#804080FF'),
+], ids=['chrome', 'iridescent', 'halftone', 'sparkle', 'inverse_grunge', 'inverse-grunge-custom', 'inverse-grunge-alpha'])
+def test_editor_material_preview_port_matches_skia_shader(binary, reading, kind, spot):
     """属性面板材质预览的 numpy 移植与 Skia 着色器逐像素一致。"""
     from PyQt6.QtCore import QRectF
     from PyQt6.QtGui import QImage
@@ -2410,7 +2462,8 @@ def test_editor_material_preview_port_matches_skia_shader(binary, reading, kind)
 
     track, style = reading
     mat = PaintFill(mode='material', color='#3D434D', material_kind=kind,
-                    material_speed_pct=40, material_scale_pct=100)
+                    material_speed_pct=40, material_scale_pct=65 if spot else 100,
+                    material_size_pct=170 if spot else 100, material_spot_color=spot)
     colors = replace(
         style.karaoke_colors,
         before=replace(style.karaoke_colors.before, text=mat),
@@ -2423,12 +2476,23 @@ def test_editor_material_preview_port_matches_skia_shader(binary, reading, kind)
     with SkiaRendererProcess(binary, selection=selection('gpu')) as process:
         configure(process, ir)
         frames, _ = collect(process, (1100,))
+        if spot is not None:
+            opaque = PaintFill(color='#FFFFFF')
+            coverage_palette = replace(colors, before=replace(colors.before, text=opaque),
+                                        after=replace(colors.after, text=opaque))
+            configure(process, upper_ir(binary, (replace(track, rubies=[]),
+                                                 replace(styled, karaoke_colors=coverage_palette)), 1))
+            coverage, _ = collect(process, (1100,), generation=2)
     frame = frames[0]
     alpha = frame[..., 3]
     ys, xs = np.nonzero(alpha > 8)
     # Without an outline the line's ink box is the material's uv domain.
     bounds = QRectF(float(xs.min()), float(ys.min()),
                     float(xs.max() + 1 - xs.min()), float(ys.max() + 1 - ys.min()))
+    if kind == 'inverse_grunge':
+        # Fine fixed wear needs the exact subpixel ink origin, not its AA pixel bbox.
+        left, top, right, bottom = ir['skia_layout']['lines'][0]['body_gradient_bounds']
+        bounds = QRectF(left, top, right - left, bottom - top)
     image = render_material_image(
         material_params(mat),
         bounds=bounds,
@@ -2439,10 +2503,16 @@ def test_editor_material_preview_port_matches_skia_shader(binary, reading, kind)
     ptr = image.constBits()
     ptr.setsize(image.sizeInBytes())
     port = np.frombuffer(ptr, np.uint8).reshape(image.height(), image.bytesPerLine() // 4, 4)
-    solid = alpha > 250
+    solid = (coverage[0][..., 3] if spot is not None else alpha) > 250
     assert solid.any()
     diff = np.abs(frame[..., :3][solid].astype(np.int16) - port[: frame.shape[0], : frame.shape[1], :3][solid])
     assert diff.mean() < 3.0, (kind, float(diff.mean()))
+    if spot is not None:
+        assert np.abs(frame[..., 3][solid].astype(int) - port[..., 3][solid].astype(int)).max() <= 2
+        with SkiaRendererProcess(binary, selection=selection('raster')) as process:
+            configure(process, ir)
+            raster, _ = collect(process, (1100,))
+        assert np.abs(premultiplied(frame) - premultiplied(raster[0])).mean() < .2
 
 
 def test_skia_surface_material_compatible_with_particles_signals_scanline_and_decor(binary, reading):

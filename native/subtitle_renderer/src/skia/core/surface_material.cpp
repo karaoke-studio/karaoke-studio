@@ -175,6 +175,87 @@ const sk_sp<SkRuntimeEffect>& sparkleEffect() {
     return effect;
 }
 
+const sk_sp<SkRuntimeEffect>& inverseGrungeEffect() {
+    static const auto effect = [] {
+        auto result = SkRuntimeEffect::MakeForShader(SkString(R"(
+            uniform float4 u_bounds;
+            uniform float4 u_base;
+            uniform float4 u_spot;
+            uniform float u_size;
+            uniform float u_density;
+            uniform float u_pxScale;
+
+            float hash21(float2 p) {
+                // Bounded integer arithmetic stays exact in float on CPU/GPU,
+                // without requiring ES3 operations unsupported by Raster.
+                p = mod(p, 289.0);
+                float h = mod((p.x * 34.0 + 1.0) * p.x, 289.0);
+                h += p.y;
+                return mod((h * 34.0 + 1.0) * h, 289.0) / 289.0;
+            }
+            float noise(float2 p) {
+                float2 cell = floor(p);
+                float2 f = fract(p);
+                f = f * f * (3.0 - 2.0 * f);
+                return mix(mix(hash21(cell), hash21(cell + float2(1.0, 0.0)), f.x),
+                           mix(hash21(cell + float2(0.0, 1.0)), hash21(cell + float2(1.0)), f.x), f.y);
+            }
+            float clusterWear(float2 p, float halfY, float2 seed) {
+                // Preserve the original layered wear inside each independently admitted cluster.
+                float2 grid = p / 6.0 + seed;
+                float coarse = noise(grid * 0.45 + float2(17.0, 53.0));
+                float fine = noise(grid * 1.7 + float2(4.0, 9.0));
+                float chips = smoothstep(0.62, 0.74, coarse * 0.72 + fine * 0.28);
+                float pits = smoothstep(0.81, 0.93, noise(grid * 3.7 + float2(29.0, 11.0)));
+                float scars = smoothstep(0.75, 0.91, noise(grid * float2(0.4, 2.8) + float2(71.0, 37.0)));
+                float window = 1.0 - smoothstep(0.65, 1.0, max(abs(p.x) / 8.0, abs(p.y) / halfY));
+                return max(chips, max(pits, scars)) * window;
+            }
+            float wear(float2 grid) {
+                float2 cell = floor(grid);
+                float mask = 0.0;
+                // The candidate lattice never changes with size or density.
+                // Density only admits whole noise clusters; size scales their internal detail too.
+                for (int oy = -1; oy <= 1; ++oy) {
+                    for (int ox = -1; ox <= 1; ++ox) {
+                        float2 id = cell + float2(ox, oy);
+                        for (int mark = 0; mark < 8; ++mark) {
+                            float2 key = id + float2(float(mark) * 37.0, float(mark) * 59.0);
+                            if (hash21(key + float2(73.0, 19.0)) >= u_density * 0.25) continue;
+                            float2 center = id + 0.2 + 0.6 * float2(
+                                hash21(key + float2(11.0, 31.0)), hash21(key + float2(47.0, 7.0)));
+                            float clusterSize = u_size * (0.7 + 0.3 * hash21(key + float2(23.0, 61.0)));
+                            float halfY = 5.0 + 3.0 * hash21(key + float2(5.0, 97.0));
+                            float2 local = (grid - center) * 24.0 / clusterSize;
+                            float tap = 0.25 / (clusterSize * u_pxScale);
+                            if (abs(local.x) > 8.0 + tap || abs(local.y) > halfY + tap) continue;
+                            float2 seed = float2(hash21(key + float2(41.0, 13.0)),
+                                                 hash21(key + float2(83.0, 43.0))) * 64.0;
+                            float stamp = 0.25 * (clusterWear(local + float2(-tap, -tap), halfY, seed)
+                                + clusterWear(local + float2(tap, -tap), halfY, seed)
+                                + clusterWear(local + float2(-tap, tap), halfY, seed)
+                                + clusterWear(local + float2(tap, tap), halfY, seed));
+                            mask = max(mask, stamp);
+                        }
+                    }
+                }
+                return mask;
+            }
+            half4 main(float2 p) {
+                // Local, time-independent coordinates keep both wipe phases on
+                // the same worn ink, even when the text moves or changes color.
+                float2 grid = (p - u_bounds.xy) / (24.0 * u_pxScale);
+                float mask = wear(grid);
+                return half4(mix(float4(u_base.rgb * u_base.a, u_base.a),
+                                 float4(u_spot.rgb * u_spot.a, u_spot.a), mask));
+            }
+        )"));
+        if (!result.effect) throw std::runtime_error(result.errorText.c_str());
+        return result.effect;
+    }();
+    return effect;
+}
+
 // Glass refraction from the glyph's own bevel. The subtitle layer never sees
 // the video behind it, so light comes from a procedural studio environment and
 // the translucent body lets the composited background show through.
@@ -323,6 +404,7 @@ sk_sp<SkShader> MaterialPaint::shaderAt(int timeMs) const {
     else if (kind == MaterialKind::Iridescent) effect = &iridescentEffect();
     else if (kind == MaterialKind::Halftone) effect = &halftoneEffect();
     else if (kind == MaterialKind::Sparkle) effect = &sparkleEffect();
+    else if (kind == MaterialKind::InverseGrunge) effect = &inverseGrungeEffect();
     else return nullptr;
 
     SkRuntimeShaderBuilder builder(*effect);
@@ -330,10 +412,19 @@ sk_sp<SkShader> MaterialPaint::shaderAt(int timeMs) const {
         bounds.left(), bounds.top(), std::max(bounds.width(), 1.f), std::max(bounds.height(), 1.f)
     };
     builder.uniform("u_base") = baseColorVec(baseColor);
-    builder.uniform("u_time") = float(timeMs) * 0.001f;
-    builder.uniform("u_speed") = speed;
-    builder.uniform("u_scale") = scale;
-    if (kind == MaterialKind::Halftone || kind == MaterialKind::Sparkle)
+    if (kind == MaterialKind::InverseGrunge) {
+        auto spot = baseColorVec(spotColor.value_or((baseColor & 0xff000000U) | (~baseColor & 0x00ffffffU)));
+        builder.uniform("u_spot") = spot;
+    }
+    if (kind != MaterialKind::InverseGrunge) {
+        builder.uniform("u_time") = float(timeMs) * 0.001f;
+        builder.uniform("u_speed") = speed;
+    }
+    if (kind == MaterialKind::InverseGrunge) {
+        builder.uniform("u_size") = size;
+        builder.uniform("u_density") = scale;
+    } else builder.uniform("u_scale") = scale;
+    if (kind == MaterialKind::Halftone || kind == MaterialKind::Sparkle || kind == MaterialKind::InverseGrunge)
         builder.uniform("u_pxScale") = std::max(layoutScale, 0.25f);
     return builder.makeShader();
 }
@@ -343,6 +434,7 @@ MaterialPaint surfaceMaterial(const krok::subtitle::native::PaintStyle& paint, c
     const auto kind = paint.materialKind == "iridescent" ? MaterialKind::Iridescent
         : paint.materialKind == "halftone" ? MaterialKind::Halftone
         : paint.materialKind == "sparkle" ? MaterialKind::Sparkle
+        : paint.materialKind == "inverse_grunge" ? MaterialKind::InverseGrunge
         : paint.materialKind == "liquid_glass" ? MaterialKind::LiquidGlass
         : paint.materialKind == "frosted_glass" ? MaterialKind::FrostedGlass : MaterialKind::Chrome;
     const auto& c = paint.color;
@@ -350,7 +442,14 @@ MaterialPaint surfaceMaterial(const krok::subtitle::native::PaintStyle& paint, c
         | (std::uint32_t(c.green) << 8) | c.blue;
     const float speed = std::clamp(float(paint.materialSpeedPct) / 100.f, 0.f, 2.f);
     const float scale = std::clamp(float(paint.materialScalePct) / 100.f, 0.25f, 3.f);
-    return MaterialPaint{kind, argb, speed, scale, ink, std::max(layoutScale, 0.25f), {}};
+    MaterialPaint material{kind, argb, speed, scale, ink, std::max(layoutScale, 0.25f), {}};
+    material.size = std::clamp(float(paint.materialSizePct) / 100.f, 0.25f, 3.f);
+    if (paint.materialSpotColor) {
+        const auto& spot = *paint.materialSpotColor;
+        material.spotColor = (std::uint32_t(spot.alpha) << 24) | (std::uint32_t(spot.red) << 16)
+            | (std::uint32_t(spot.green) << 8) | spot.blue;
+    }
+    return material;
 }
 
 } // namespace subtitle::skia

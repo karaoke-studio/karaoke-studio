@@ -37,6 +37,8 @@ class MaterialParams:
     rgba: tuple[int, int, int, int] = (255, 255, 255, 255)
     speed: float = 0.4
     scale: float = 1.0
+    spot_rgba: Optional[tuple[int, int, int, int]] = None
+    size: float = 1.0
 
 
 def material_params(fill: Optional[PaintFill], *, kind: Optional[str] = None) -> MaterialParams:
@@ -51,7 +53,14 @@ def material_params(fill: Optional[PaintFill], *, kind: Optional[str] = None) ->
     scale_pct = int(getattr(fill, "material_scale_pct", 100) if fill is not None else 100)
     speed = min(max(min(max(speed_pct, 0), 200) / 100.0, 0.0), 2.0)
     scale = min(max(min(max(scale_pct, 25), 300) / 100.0, 0.25), 3.0)
-    return MaterialParams(resolved_kind, color, speed, scale)
+    raw_spot = getattr(fill, "material_spot_color", None)
+    try:
+        spot = rgba(raw_spot) if raw_spot else None
+    except ValueError:
+        spot = None
+    size_pct = int(getattr(fill, "material_size_pct", 100) if fill is not None else 100)
+    size = min(max(size_pct / 100.0, 0.25), 3.0)
+    return MaterialParams(resolved_kind, color, speed, scale, spot, size)
 
 
 def representative_time_s(params: MaterialParams) -> float:
@@ -86,6 +95,69 @@ def _hash21(px: np.ndarray, py: np.ndarray) -> np.ndarray:
     p3y = p3y + d
     p3z = p3z + d
     return _fract((p3x + p3y) * p3z).astype(np.float64)
+
+
+def _ink_hash(px: np.ndarray, py: np.ndarray) -> np.ndarray:
+    x, y = np.mod(px, 289.0), np.mod(py, 289.0)
+    h = np.mod((x * 34.0 + 1.0) * x, 289.0) + y
+    return np.mod((h * 34.0 + 1.0) * h, 289.0) / 289.0
+
+
+def _ink_noise(px: np.ndarray, py: np.ndarray) -> np.ndarray:
+    cell_x, cell_y = np.floor(px), np.floor(py)
+    fx, fy = _fract(px), _fract(py)
+    fx, fy = fx * fx * (3 - 2 * fx), fy * fy * (3 - 2 * fy)
+    low = _ink_hash(cell_x, cell_y) * (1 - fx) + _ink_hash(cell_x + 1, cell_y) * fx
+    high = _ink_hash(cell_x, cell_y + 1) * (1 - fx) + _ink_hash(cell_x + 1, cell_y + 1) * fx
+    return low * (1 - fy) + high * fy
+
+
+def _ink_cluster(dx, dy, half_y, seed_x, seed_y):
+    """The original multiscale wear, gently bounded so whole clusters can be admitted."""
+    gx, gy = dx / 6.0 + seed_x, dy / 6.0 + seed_y
+    coarse = _ink_noise(gx * .45 + 17, gy * .45 + 53)
+    fine = _ink_noise(gx * 1.7 + 4, gy * 1.7 + 9)
+    chips = _smoothstep(.62, .74, coarse * .72 + fine * .28)
+    pits = _smoothstep(.81, .93, _ink_noise(gx * 3.7 + 29, gy * 3.7 + 11))
+    scars = _smoothstep(.75, .91, _ink_noise(gx * .4 + 71, gy * 2.8 + 37))
+    window = 1 - _smoothstep(.65, 1.0, np.maximum(np.abs(dx) / 8.0, np.abs(dy) / half_y))
+    return np.maximum(chips, np.maximum(pits, scars)) * window
+
+
+def _ink_wear(gx: np.ndarray, gy: np.ndarray, size: float, density: float, px_scale: float) -> np.ndarray:
+    """Admit fixed noise clusters by density; resize their full multiscale texture by size."""
+    cell_x, cell_y = np.floor(gx), np.floor(gy)
+    mask = np.zeros_like(gx)
+    for oy in (-1, 0, 1):
+        for ox in (-1, 0, 1):
+            ix, iy = cell_x + ox, cell_y + oy
+            for mark in range(8):
+                kx, ky = ix + mark * 37.0, iy + mark * 59.0
+                active = _ink_hash(kx + 73.0, ky + 19.0) < density * 0.25
+                if not active.any():
+                    continue
+                # Like the shader's early continue, shade only admitted marks.
+                kx, ky = kx[active], ky[active]
+                cx = ix[active] + 0.2 + 0.6 * _ink_hash(kx + 11.0, ky + 31.0)
+                cy = iy[active] + 0.2 + 0.6 * _ink_hash(kx + 47.0, ky + 7.0)
+                cluster_size = size * (.7 + .3 * _ink_hash(kx + 23, ky + 61))
+                half_y = 5 + 3 * _ink_hash(kx + 5, ky + 97)
+                dx, dy = (gx[active] - cx) * 24 / cluster_size, (gy[active] - cy) * 24 / cluster_size
+                tap = .25 / (cluster_size * px_scale)
+                inside = (np.abs(dx) <= 8 + tap) & (np.abs(dy) <= half_y + tap)
+                active[active] = inside
+                if not inside.any():
+                    continue
+                kx, ky = kx[inside], ky[inside]
+                dx, dy, tap, half_y = dx[inside], dy[inside], tap[inside], half_y[inside]
+                seed_x, seed_y = _ink_hash(kx + 41, ky + 13) * 64, _ink_hash(kx + 83, ky + 43) * 64
+                stamp = .25 * (
+                    _ink_cluster(dx - tap, dy - tap, half_y, seed_x, seed_y)
+                    + _ink_cluster(dx + tap, dy - tap, half_y, seed_x, seed_y)
+                    + _ink_cluster(dx - tap, dy + tap, half_y, seed_x, seed_y)
+                    + _ink_cluster(dx + tap, dy + tap, half_y, seed_x, seed_y))
+                mask[active] = np.maximum(mask[active], stamp)
+    return mask
 
 
 @dataclass(frozen=True)
@@ -273,7 +345,16 @@ def _shade(
 
     if params.kind in GLASS_MATERIAL_KINDS:
         return _shade_glass(params, px, py, ux, uy, base, alpha, t, pxs, glass)
-    if params.kind == "iridescent":
+    if params.kind == "inverse_grunge":
+        gx = (px - bounds.left()) / (24.0 * pxs)
+        gy = (py - bounds.top()) / (24.0 * pxs)
+        mask = _ink_wear(gx, gy, params.size, scale, pxs)[..., None]
+        spot = params.spot_rgba or tuple(255 - v for v in params.rgba[:3]) + (params.rgba[3],)
+        spot_rgb, spot_alpha = np.array(spot[:3], dtype=np.float64) / 255.0, spot[3] / 255.0
+        premul = base * alpha * (1.0 - mask) + spot_rgb * spot_alpha * mask
+        alpha = alpha + (spot_alpha - alpha) * mask
+        col = np.divide(premul, alpha, out=np.zeros_like(premul), where=alpha > 0)
+    elif params.kind == "iridescent":
         phase = (
             (ux * 1.45 + uy * 0.75) * scale
             + 0.22 * np.sin(uy * 7.0 * scale - t * speed * 1.6)
@@ -405,6 +486,8 @@ def material_brush(
     """
     params = material_params(fill)
     t = representative_time_s(params) if time_s is None else float(time_s)
+    if params.kind == "inverse_grunge":
+        t = 0.0
     pad = max(float(margin), 0.0) + 2.0
     area = bounds.adjusted(-pad, -pad, pad, pad)
     is_glass = params.kind in GLASS_MATERIAL_KINDS

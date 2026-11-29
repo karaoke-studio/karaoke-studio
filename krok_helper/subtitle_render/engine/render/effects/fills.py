@@ -117,6 +117,9 @@ def fill_is_alpha(fill: PaintFill) -> bool:
         colors = [color for _position, color in split_gradient_stops(fill)]
     else:
         colors = [fill.color]
+        if (fill.mode == "material" and fill.material_kind == "inverse_grunge"
+                and fill.material_spot_color is not None and _MATERIAL_BRUSH_FACTORY.get() is not None):
+            colors.append(fill.material_spot_color)
     return any(valid_color(color, fill.color).alpha() < 255 for color in colors)
 
 
@@ -334,6 +337,8 @@ def fill_signature(fill: PaintFill) -> tuple:
         fill.material_kind,
         fill.material_speed_pct,
         fill.material_scale_pct,
+        fill.material_spot_color,
+        fill.material_size_pct,
     )
 
 

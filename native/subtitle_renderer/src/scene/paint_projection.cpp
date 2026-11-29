@@ -74,6 +74,9 @@ krok::subtitle::native::PaintStyle projectPaint(
     }
     paint.materialSpeedPct = std::clamp(source.materialSpeedPct, 0, 200);
     paint.materialScalePct = std::clamp(source.materialScalePct, 25, 300);
+    paint.materialSizePct = std::clamp(source.materialSizePct, 25, 300);
+    if (!source.materialSpotColor.isEmpty())
+        paint.materialSpotColor = projectColor(source.materialSpotColor, QStringLiteral("#FFFFFF"));
     if (!source.imagePath.isEmpty()) {
         const QFileInfo info(source.imagePath);
         if (info.exists() && info.isFile()) {

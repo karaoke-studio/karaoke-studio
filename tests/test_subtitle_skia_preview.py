@@ -787,6 +787,11 @@ effect_styles = {
     'band-motion': dict(entry_anim='slide_in', exit_anim='rise', entry_lead_ms=600, exit_fade_ms=600,
                         karaoke_anim='scanline', scanline_enabled=True, scanline_mode='color',
                         scanline_width_px=36, scanline_glow_px=6, scanline_color='#FFE000'),
+    'inverse-grunge': dict(karaoke_anim='none', stroke_width_px=0, stroke2_enabled=False,
+                           decoration_kind='none', ruby_decoration_kind='none', ruby_colors_follow_main=True,
+                           karaoke_colors=KaraokeColors(
+                               before=KaraokeColorState(text=PaintFill(mode='material', color='#000000', material_kind='inverse_grunge')),
+                               after=KaraokeColorState(text=PaintFill(mode='material', color='#FFFFFF', material_kind='inverse_grunge')))),
     'vertical-scanline': dict(vertical=True, karaoke_anim='utopia', scanline_enabled=True,
                               scanline_shape='band', scanline_mode='color', scanline_color='#00FFFF',
                               scanline_width_px=48, scanline_glow_px=5, decoration_kind='glow',
@@ -836,6 +841,11 @@ effect_styles['vertical-decorated-particles'] = dict(
     effect_styles['vertical-zoom-notes'], decoration_kind='glow', glow_after_radius_px=6,
     ruby_decoration_kind='shadow', ruby_shadow_offset_x=8, ruby_shadow_offset_y=-5)
 effect_styles['vertical-no-wipe-particles'] = dict(effect_styles['vertical-notes'], karaoke_anim='no_wipe')
+effect_styles['inverse-grunge-custom'] = dict(
+    effect_styles['inverse-grunge'],
+    karaoke_colors=KaraokeColors(
+        before=KaraokeColorState(text=PaintFill(mode='material', color='#FF7C12', material_kind='inverse_grunge', material_spot_color='#4080FF')),
+        after=KaraokeColorState(text=PaintFill(mode='material', color='#FFFFFF', material_kind='inverse_grunge', material_spot_color='#4080FF'))))
 effect = next((name for name in effect_styles if f'--{name}' in sys.argv), None)
 vertical_scanline = effect in {
     'vertical-scanline', 'vertical-palette', 'vertical-zoom', 'vertical-zoom-band-motion', 'vertical-shadow-viewport',
@@ -968,7 +978,8 @@ if '--compare-export' in sys.argv:
         process.configure(track, style, width=640, height=360, fps=60, duration_ms=2000, extra_tracks=extra_tracks)
         preview_reference = process
         if vertical_effect or effect in {'band-motion', 'particle-image-band', 'petal-sparkle', 'petal-ripple',
-                                        'faded-scanline-particles', 'drip-glow', 'linear-color'}:
+                                        'faded-scanline-particles', 'drip-glow', 'linear-color', 'inverse-grunge',
+                                        'inverse-grunge-custom'}:
             # Compare device-pixel strokes and feathering at the preview's actual
             # rendering scale and keep the export reference at 1x.
             preview_reference = stack.enter_context(SkiaRendererProcess(binary, selection=selection))
@@ -987,6 +998,9 @@ if '--compare-export' in sys.argv:
             if preview_reference is not process:
                 premultiplied = premultiplied.scaled(640, 360, transformMode=Qt.TransformationMode.SmoothTransformation)
             expected, preview = pixels(premultiplied), pixels(captures[index])
+            if effect == 'inverse-grunge':
+                premultiplied.save(str(work / f'expected-{index}.png'))
+                captures[index].save(str(work / f'preview-{index}.png'))
             # The 1750 ms sample is already below half opacity in the line's fade-out.
             alpha = 32 if effect == 'faded-scanline-particles' and index == 105 else 128
             left, right = expected[..., 3] >= alpha, preview[..., 3] >= alpha
@@ -1099,7 +1113,7 @@ def test_floating_preview_selects_opted_in_skia_quick_path(qml_dir):
                                      'vertical-motion-sweep-particles', 'vertical-outlined-particles',
                                      'vertical-multi-sweep', 'vertical-decorated-particles', 'vertical-no-wipe-particles',
                                      'particle-image-band', 'petal-sparkle', 'petal-ripple', 'faded-scanline-particles',
-                                     'drip-glow'],
+                                     'drip-glow', 'inverse-grunge', 'inverse-grunge-custom'],
                          ids=['plain', 'particle-scanline', 'shadow-motion', 'particle-pair',
                               'band-motion', 'vertical-scanline', 'vertical-palette', 'vertical-zoom',
                               'vertical-zoom-motion', 'vertical-zoom-band-motion', 'vertical-shadow-viewport',
@@ -1109,7 +1123,7 @@ def test_floating_preview_selects_opted_in_skia_quick_path(qml_dir):
                               'vertical-motion-sweep-particles', 'vertical-outlined-particles',
                               'vertical-multi-sweep', 'vertical-decorated-particles', 'vertical-no-wipe-particles',
                               'particle-image-band', 'petal-sparkle', 'petal-ripple', 'faded-scanline-particles',
-                              'drip-glow'])
+                              'drip-glow', 'inverse-grunge', 'inverse-grunge-custom'])
 def test_floating_preview_matches_offscreen_and_export_pipe(qml_dir, tmp_path, effects):
     if effects and effects.startswith('vertical-'):
         from skia_text_fixture import make_font
