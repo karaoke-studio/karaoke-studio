@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sys
 from pathlib import Path
 from typing import Optional
 
@@ -172,10 +173,12 @@ class PreviewPlayerWindow(QWidget):
     _COLLAPSED_CENTER_Y_RATIO = 0.70
 
     def __init__(self, owner: QWidget) -> None:
-        super().__init__(
-            owner,
-            Qt.WindowType.Window | Qt.WindowType.FramelessWindowHint,
-        )
+        flags = Qt.WindowType.Window | Qt.WindowType.FramelessWindowHint
+        if sys.platform != "win32":
+            # Windows 靠 owner 窗口关系保证预览不被主窗口遮挡；macOS/linux X11 的
+            # 普通 Qt.Window 无此保证，需显式请求置顶。Linux Wayland 可能会报警告，但不影响使用
+            flags |= Qt.WindowType.WindowStaysOnTopHint
+        super().__init__(owner, flags)
         self._owner = owner
         self._drag_origin: Optional[QPoint] = None
         self._suppress_control_show = False
