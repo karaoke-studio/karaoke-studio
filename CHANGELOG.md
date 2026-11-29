@@ -15,6 +15,47 @@
 ---
 
 
+## [4.5.2] — 2026-11-29
+
+<span style="color:#d64545"><b>Lin-K/SUG 反馈交流群 QQ 1108437280</b></span>
+
+Skia 后端新增表面材质、画面后期滤镜、柔和走字边缘与多层阴影发光，新增片段导出与 KRA 字幕源，特效页补齐悬停动画演示；修复 Skia 小众字体、辉光冲淡文字与启动卡在视频下载模块等问题，并同步最新打轴模块。
+
+### 新增功能
+- **新增表面材质填充（Skia）**：文字填充可选流光镀铬、全息镭射、半调网点、星尘闪粉、反相斑驳、液态玻璃与磨砂玻璃，支持整行连贯或逐字映射，可调流光速度与纹理密度；反相斑驳可单独调节纹理颜色与尺寸，玻璃材质半透明透出背景视频。其他后端按主色纯色回退，透明导出安全。编辑器的材质悬停演示与样式预览同步使用 Skia 同款效果。[@凛夜](https://github.com/Myosotis11037)
+- **新增画面后期滤镜（Skia）**：支持棱镜色散、水波微震、CRT 故障与高光柔焦，作用于文字本体，透明导出安全。[@凛夜](https://github.com/Myosotis11037)
+- **新增走字柔和边缘与扫字线混合模式（Skia）**：走字前沿可设置 0–120 px 的羽化过渡，正文与注音同步；扫字线新增正常、滤色、相加三种混合模式，并提供悬停对比演示。[@凛夜](https://github.com/Myosotis11037)
+- **阴影与发光可叠加并支持柔和阴影（Skia）**：同一行可同时使用阴影和发光，阴影支持柔化。[@凛夜](https://github.com/Myosotis11037)
+- **渐变填充升级**：支持任意角度、径向渐变延展，以及按角色或按单字计算渐变范围。[@凛夜](https://github.com/Myosotis11037)
+- **新增「导出片段」**：可指定开始与结束时间只导出一段字幕视频，导出前可静音预览片段效果。[@凛夜](https://github.com/Myosotis11037)
+- **字幕源支持 KRA 格式**。[@凛夜](https://github.com/Myosotis11037)
+- **特效页新增悬停动画演示**：入退场特效下拉项及特效页核心视觉效果在悬停时展示实时示意动画，注音随正文同步演示，并按描边宽度调整演示字距。[@凛夜](https://github.com/Myosotis11037)
+- **导入歌词到打轴前确认**：打轴模块已有数据时，从歌词检索导入会先弹窗确认，避免误覆盖。[@凛夜](https://github.com/Myosotis11037)
+- **Linux ARM64 支持构建 Skia 后端**：新增 Linux ARM64 平台的 Skia 渲染器源码构建脚本。[@clannadFurukawanagisa](https://github.com/clannadFurukawanagisa)
+
+### 特性改变
+- **静态图片背景导出更快**：导出时只解码一次背景图片，大尺寸图片配合 CPU 编码时不再严重拖慢导出速度。[@凛夜](https://github.com/Myosotis11037)
+- **Skia 预览准备更快**：重复编辑动画等样式时复用已有的文字度量，减少等待。[@凛夜](https://github.com/Myosotis11037)
+- **「全部应用此布局」不再被记住**：该操作只作用于当前字幕源，不会再影响之后加载的字幕源。[@凛夜](https://github.com/Myosotis11037)
+
+### 修复项目
+- **修复启动时卡在「正在加载视频下载模块」**：B 站登录状态改为后台检测，网络或 DNS 异常时不再阻塞启动。[@凛夜](https://github.com/Myosotis11037)
+- **修复 Skia 无法处理部分小众字体**：改善特殊字体的识别与绘制，遇到问题时先在 Skia 内部尝试恢复，减少回退旧渲染器。[@凛夜](https://github.com/Myosotis11037)
+- **修复 Skia 柔焦辉光冲淡文字颜色**：辉光只叠加在文字外侧，粗描边配细字形时文字保持原有配色，与 D2D 一致。[@凛夜](https://github.com/Myosotis11037)
+- **修复 Skia 扫字线高光不跟随渐变**及**流光镀铬高光丢失主色**。[@凛夜](https://github.com/Myosotis11037)
+- **修复角色注音跟随主文字时回退为全局默认样式**。[@凛夜](https://github.com/Myosotis11037)
+- **修复标题字符角色编辑在文本规范化后丢失**。[@凛夜](https://github.com/Myosotis11037)
+- **修复噪点溶解预览与 Skia 实际效果不一致**。[@凛夜](https://github.com/Myosotis11037)
+- **修复部分视频预览与打轴、导出不同步**：带解码预卷的 MP4 视频在预览中不再整体偏移，与打轴模块和导出时间轴保持一致。[@凛夜](https://github.com/Myosotis11037)
+- **修复 macOS 与 Linux X11 下预览窗口无法保持置顶**。[@clannadFurukawanagisa](https://github.com/clannadFurukawanagisa)
+
+### 更新 StrangeUtaGame 子模块
+- 同步到 `6b1cc2db`：罗马音支持半角片假名转换；恢复打轴指引默认开启。[@FMPeach](https://github.com/FMPeach)
+
+本版贡献者：凛夜（@Myosotis11037）、@clannadFurukawanagisa、@FMPeach
+
+---
+
 ## [4.5.1.1] — 2026-11-28
 
 <span style="color:#d64545"><b>Lin-K/SUG 反馈交流群 QQ 1108437280</b></span>
