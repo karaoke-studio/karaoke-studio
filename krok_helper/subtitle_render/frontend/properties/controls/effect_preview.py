@@ -19,11 +19,13 @@ from __future__ import annotations
 
 from dataclasses import replace
 import math
+import time
 from typing import Any, Callable, Optional
 
 from PyQt6 import sip
 from PyQt6.QtCore import QEvent, QObject, QPointF, QRectF, Qt, QTimer
 from PyQt6.QtGui import (
+    QBrush,
     QColor,
     QCursor,
     QFont,
@@ -44,6 +46,7 @@ from krok_helper.subtitle_render.domain.paint import (
     KaraokeColorState,
     PaintFill,
 )
+from krok_helper.subtitle_render.engine.render.effects.fills import brush_for_fill
 from krok_helper.subtitle_render.engine.render.effects.particles import (
     FALL_CHAR_SEED_SALT,
     SCANLINE_FX_DEFAULT_PALETTES,
@@ -97,6 +100,11 @@ from krok_helper.subtitle_render.frontend.properties.controls.animation_preview 
     resolve_preview_ruby_appearance,
     sample_ruby_kana_progress,
     sample_sing_wipe_progress,
+)
+from krok_helper.subtitle_render.engine.style.style_semantics import effective_karaoke_colors
+from krok_helper.subtitle_render.frontend.properties.controls.material_preview import (
+    material_params,
+    render_material_image,
 )
 from krok_helper.subtitle_render.frontend.widgets.theme import palette
 
@@ -434,6 +442,7 @@ class SingingEffectPreviewCanvas(QWidget):
         self._last_status: tuple[str, bool] = ("", False)
         self._scanline_image_cache_path = ""
         self._scanline_image_cache: Optional[QImage] = None
+        self._material_clock: Optional[float] = None
 
         self._timer = QTimer(self)
         self._timer.setInterval(self._FRAME_INTERVAL_MS)
@@ -514,11 +523,13 @@ class SingingEffectPreviewCanvas(QWidget):
 
     def start_animation(self) -> None:
         self._phase = 0.0
+        self._material_clock = time.monotonic()
         if not self._timer.isActive():
             self._timer.start()
         self.update()
 
     def stop_animation(self) -> None:
+        self._material_clock = None
         if self._timer.isActive():
             self._timer.stop()
 
@@ -1525,6 +1536,24 @@ class SingingEffectPreviewCanvas(QWidget):
             return
         painter.drawImage(QPointF(0.0, 0.0), src_img)
 
+    def _material_demo_fill(self) -> Optional[PaintFill]:
+        """The material fill being edited, so the demo uses its color/speed/density."""
+        if not isinstance(self._style, Style):
+            return None
+        colors = effective_karaoke_colors(self._style)
+        for state in (colors.after, colors.before):
+            for fill in (state.text, state.stroke, state.stroke2):
+                if fill.mode == "material":
+                    return fill
+        return None
+
+    def _material_time_s(self, t_ms: float) -> float:
+        # Skia samples absolute time; a continuous clock keeps slow sheens from
+        # jumping when the karaoke demo loop wraps.
+        if self._material_clock is not None:
+            return max(time.monotonic() - self._material_clock, 0.0)
+        return t_ms * 0.001
+
     def _paint_material_demo(
         self,
         painter: QPainter,
@@ -1535,7 +1564,7 @@ class SingingEffectPreviewCanvas(QWidget):
         center_y: float,
         t_ms: float,
     ) -> None:
-        """Render the live surface material fill strictly inside the sample glyph paths."""
+        """Render the Skia surface-material shader strictly inside the sample glyph paths."""
         combined = QPainterPath()
         for idx, cx_left, _w, scale, _wipe, _flash, _interval in entries:
             path = self._glyph_paths[idx]
@@ -1545,87 +1574,48 @@ class SingingEffectPreviewCanvas(QWidget):
             tr.translate(cx_left, baseline_y)
             combined.addPath(tr.map(path))
 
-        rect = combined.boundingRect().adjusted(-2.0, -2.0, 2.0, 2.0)
-        if rect.isEmpty():
+        ink = combined.boundingRect()
+        if ink.isEmpty():
             return
-        sec = t_ms * 0.001
-        kind = self._effect_key
+        fill = self._material_demo_fill()
+        params = material_params(fill, kind=self._effect_key)
+        base_font = max(float(getattr(self._style, "font_size_px", 56) or 56), 16.0)
+        px_scale = 23.0 / base_font
+        stroke_px = float(self._appearance.stroke1_px)
+        area = ink.adjusted(-stroke_px - 2.0, -stroke_px - 2.0, stroke_px + 2.0, stroke_px + 2.0)
+        dpr = max(float(self.devicePixelRatioF()), 1.0)
+        image = render_material_image(
+            params,
+            bounds=ink,
+            area=area,
+            time_s=self._material_time_s(t_ms),
+            px_scale=px_scale,
+            supersample=dpr,
+        )
 
-        # Crisp dark stroke underneath so glyph boundaries read clearly.
         painter.save()
-        painter.setPen(QPen(QColor("#0F172A"), 3.0, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
-        painter.setBrush(Qt.BrushStyle.NoBrush)
-        painter.drawPath(combined)
-
-        painter.setClipPath(combined)
-        if kind == "chrome":
-            base_grad = QLinearGradient(rect.topLeft(), rect.bottomLeft())
-            base_grad.setColorAt(0.0, QColor("#E2E8F0"))
-            base_grad.setColorAt(0.46, QColor("#64748B"))
-            base_grad.setColorAt(0.52, QColor("#1E293B"))
-            base_grad.setColorAt(0.60, QColor("#F8FAFC"))
-            base_grad.setColorAt(1.0, QColor("#475569"))
-            painter.fillRect(rect, base_grad)
-            sweep = (sec * 0.65) % 1.4 - 0.2
-            sheen = QLinearGradient(
-                QPointF(rect.left() + rect.width() * (sweep - 0.16), rect.top()),
-                QPointF(rect.left() + rect.width() * (sweep + 0.16), rect.bottom()),
+        if stroke_px > 0.0:
+            stroke_fill = self._appearance.colors.after.stroke
+            if stroke_fill.mode == "material":
+                outline_brush = QBrush(image)
+                outline_brush.setTransform(
+                    QTransform().translate(area.left(), area.top()).scale(1.0 / dpr, 1.0 / dpr)
+                )
+            else:
+                outline_brush = brush_for_fill(stroke_fill, ink)
+            painter.setPen(
+                QPen(
+                    outline_brush,
+                    stroke_px * 2.0,
+                    Qt.PenStyle.SolidLine,
+                    Qt.PenCapStyle.RoundCap,
+                    Qt.PenJoinStyle.RoundJoin,
+                )
             )
-            sheen.setColorAt(0.0, QColor(255, 255, 255, 0))
-            sheen.setColorAt(0.5, QColor(255, 255, 255, 235))
-            sheen.setColorAt(1.0, QColor(255, 255, 255, 0))
-            painter.fillRect(rect, sheen)
-        elif kind == "iridescent":
-            iri = QLinearGradient(rect.topLeft(), rect.bottomRight())
-            shift = (sec * 0.38) % 1.0
-            stops = [
-                (0.0, QColor("#38BDF8")),
-                (0.25, QColor("#C084FC")),
-                (0.5, QColor("#FB7185")),
-                (0.75, QColor("#FBBF24")),
-                (1.0, QColor("#38BDF8")),
-            ]
-            for pos, col in stops:
-                iri.setColorAt((pos + shift) % 1.0, col)
-            iri.setColorAt(0.0, QColor("#A5F3FC"))
-            iri.setColorAt(1.0, QColor("#F472B6"))
-            painter.fillRect(rect, iri)
-            veil = QLinearGradient(rect.topLeft(), rect.bottomLeft())
-            veil.setColorAt(0.0, QColor(255, 255, 255, 70))
-            veil.setColorAt(0.55, QColor(255, 255, 255, 0))
-            veil.setColorAt(1.0, QColor(255, 255, 255, 55))
-            painter.fillRect(rect, veil)
-        elif kind == "halftone":
-            painter.fillRect(rect, QColor("#1E3A8A"))
-            step = 5.0
-            dot_color = QColor("#38BDF8")
-            painter.setPen(Qt.PenStyle.NoPen)
-            painter.setBrush(dot_color)
-            phase_x = (sec * 14.0) % step
-            y = rect.top() - step
-            row = 0
-            while y <= rect.bottom() + step:
-                x_off = (step * 0.5 if row % 2 else 0.0) + phase_x
-                x = rect.left() - step + x_off
-                while x <= rect.right() + step:
-                    v = (y - rect.top()) / max(rect.height(), 1.0)
-                    r = 1.0 + 1.35 * v
-                    painter.drawEllipse(QPointF(x, y), r, r)
-                    x += step
-                y += step
-                row += 1
-        elif kind == "sparkle":
-            painter.fillRect(rect, QColor("#4C1D95"))
-            painter.setPen(Qt.PenStyle.NoPen)
-            for i in range(42):
-                px = rect.left() + ((i * 73 + 17) % 100) / 100.0 * rect.width()
-                py = rect.top() + ((i * 41 + 29) % 100) / 100.0 * rect.height()
-                twinkle = (0.5 + 0.5 * math.sin(sec * 5.2 + i * 1.37)) ** 3
-                if twinkle < 0.25:
-                    continue
-                rad = 0.8 + 1.8 * twinkle
-                painter.setBrush(QColor(255, 245, 196, int(255 * twinkle)))
-                painter.drawEllipse(QPointF(px, py), rad, rad)
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            painter.drawPath(combined)
+        painter.setClipPath(combined)
+        painter.drawImage(area, image)
         painter.restore()
 
     def _paint_scanline_band(

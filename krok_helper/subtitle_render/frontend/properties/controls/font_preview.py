@@ -70,6 +70,7 @@ from krok_helper.subtitle_render.frontend.widgets.theme import palette, themed
 from krok_helper.subtitle_render.engine.render.effects.fills import (
     brush_for_fill as _brush_for_fill,
     fill_brush_rect as _fill_brush_rect,
+    material_brush_override as _material_brush_override,
 )
 from krok_helper.subtitle_render.engine.render.effects.metrics import (
     decoration_kind_for_state as _decoration_kind_for_state,
@@ -79,6 +80,9 @@ from krok_helper.subtitle_render.engine.render.effects.metrics import (
     shadow_offset_y as _shadow_offset_y,
 )
 from krok_helper.subtitle_render.engine.text.font_weight import build_weight_font
+from krok_helper.subtitle_render.frontend.properties.controls.material_preview import (
+    material_brush as _material_brush,
+)
 from krok_helper.subtitle_render.n3.font_catalog import resolve_qt_font_family
 
 
@@ -193,10 +197,12 @@ def _paint_sample_shadow_layer(
             lp.setBrush(Qt.GlobalColor.white)
             lp.drawPath(path)
             lp.setCompositionMode(QPainter.CompositionMode.CompositionMode_SourceIn)
-            brush = _brush_for_fill(
-                state.shadow,
-                _fill_brush_rect(state.shadow, fill_rect, horizontal_fill_rect),
-            )
+            # Skia paints material shadows with their solid base color.
+            with _material_brush_override(None):
+                brush = _brush_for_fill(
+                    state.shadow,
+                    _fill_brush_rect(state.shadow, fill_rect, horizontal_fill_rect),
+                )
             lp.fillRect(bounds.translated(-float(dx), -float(dy)), brush)
         finally:
             lp.end()
@@ -206,6 +212,35 @@ def _paint_sample_shadow_layer(
         dest_painter.resetTransform()
         dest_painter.drawImage(0, 0, layer)
         dest_painter.restore()
+
+
+def _sample_material_factory(
+    colors: KaraokeColors,
+    ruby_colors: KaraokeColors,
+    *,
+    supersample: float,
+    margin: float,
+):
+    """Brush factory showing Skia surface materials in the static sample.
+
+    Skia shades materials on text / stroke / stroke2 only; shadow and glow
+    layers keep the solid base color, so fills used only there stay solid.
+    """
+    body: list = []
+    decor: list = []
+    for palette_colors in (colors, ruby_colors):
+        for state in (palette_colors.before, palette_colors.after):
+            body.extend((state.text, state.stroke, state.stroke2))
+            decor.append(state.shadow)
+            if state.glow is not None:
+                decor.append(state.glow)
+
+    def factory(fill, rect: QRectF):
+        if fill in decor and fill not in body:
+            return None
+        return _material_brush(fill, rect, px_scale=1.0, supersample=supersample, margin=margin)
+
+    return factory
 
 
 def _ink_fill_rect(path: QPainterPath, fallback: QRectF, pad: int) -> QRectF:
@@ -535,6 +570,15 @@ class _FontSampleCanvas(QWidget):
             QImage.Format.Format_ARGB32_Premultiplied,
         )
         image.fill(Qt.GlobalColor.transparent)
+        material_override = _material_brush_override(
+            _sample_material_factory(
+                colors,
+                effective_ruby_karaoke_colors(ruby_style),
+                supersample=scale,
+                margin=float(max(stroke + stroke2, ruby_stroke + ruby_stroke2)),
+            )
+        )
+        material_override.__enter__()
         painter = QPainter(image)
         try:
             painter.setRenderHint(QPainter.RenderHint.Antialiasing)
@@ -688,6 +732,7 @@ class _FontSampleCanvas(QWidget):
             )
         finally:
             painter.end()
+            material_override.__exit__(None, None, None)
         image.setDevicePixelRatio(scale)
         return cls._fit_sample_image(image, max_ink_size=max_ink_size)
 

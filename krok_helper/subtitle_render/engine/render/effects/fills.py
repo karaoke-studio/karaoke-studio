@@ -4,7 +4,10 @@ from __future__ import annotations
 
 import math
 from collections import OrderedDict
+from contextlib import contextmanager
+from contextvars import ContextVar
 from threading import Lock
+from typing import Callable, Iterator, Optional
 
 from PyQt6.QtCore import QPointF, QRectF
 from PyQt6.QtGui import QColor, QBrush, QImage, QLinearGradient, QRadialGradient, QTransform
@@ -52,7 +55,33 @@ def fill_brush_rect(
     return rect
 
 
+MaterialBrushFactory = Callable[[PaintFill, QRectF], Optional[QBrush]]
+_MATERIAL_BRUSH_FACTORY: ContextVar[Optional[MaterialBrushFactory]] = ContextVar(
+    "material_brush_factory", default=None
+)
+
+
+@contextmanager
+def material_brush_override(factory: Optional[MaterialBrushFactory]) -> Iterator[None]:
+    """Let an editor preview draw ``material`` fills (Skia-only) on this thread.
+
+    Production rendering never sets a factory, so the CPU Painter keeps its
+    solid base-color fallback for materials.
+    """
+    token = _MATERIAL_BRUSH_FACTORY.set(factory)
+    try:
+        yield
+    finally:
+        _MATERIAL_BRUSH_FACTORY.reset(token)
+
+
 def brush_for_fill(fill: PaintFill, rect: QRectF) -> QBrush:
+    if fill.mode == "material":
+        factory = _MATERIAL_BRUSH_FACTORY.get()
+        if factory is not None:
+            brush = factory(fill, rect)
+            if brush is not None:
+                return brush
     if fill.mode == "image" and fill.image_path:
         brush = cached_image_brush(fill.image_path, fill.image_scale_pct)
         if brush is not None:
