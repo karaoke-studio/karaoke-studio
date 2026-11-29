@@ -142,7 +142,8 @@ PY
 
 # sounddevice finds PortAudio through the system; the package ships a copy for
 # users who have not installed libportaudio2 (see linux_portaudio_rthook.py).
-PORTAUDIO_LIB="${PORTAUDIO_LIB:-$(/sbin/ldconfig -p | awk '/libportaudio\.so\.2 \(.*x86-64/ {print $NF; exit}')}"
+# Consume all of ldconfig -p so set -o pipefail does not fail on SIGPIPE.
+PORTAUDIO_LIB="${PORTAUDIO_LIB:-$(/sbin/ldconfig -p | awk '/libportaudio\.so\.2 \(.*x86-64/ && !p {p=$NF} END {if (p) print p}')}"
 if [ -z "$PORTAUDIO_LIB" ] || [ ! -f "$PORTAUDIO_LIB" ]; then
   echo "libportaudio.so.2 not found. Install libportaudio2 or set PORTAUDIO_LIB."
   exit 1
@@ -193,6 +194,7 @@ PYINSTALLER_ARGS=(
   --add-binary "$PROJECT_ROOT/build/vendor/deno/deno:tools/deno"
   --add-data "$PROJECT_ROOT/build/vendor/deno/LICENSE:tools/deno"
   --add-binary "$PORTAUDIO_LIB:."
+  --runtime-hook "$PROJECT_ROOT/scripts/linux_library_path_rthook.py"
   --runtime-hook "$PROJECT_ROOT/scripts/linux_portaudio_rthook.py"
   --collect-all sounddevice
   --collect-all soundfile
@@ -250,6 +252,13 @@ install -m 0755 "$PROJECT_ROOT/krok_helper/updater_app/dist/Updater" "$APP_DIST/
 install -m 0755 "$SKIA_NATIVE_DIR/$SKIA_RENDERER_NAME" "$APP_DIST/$SKIA_RENDERER_NAME"
 "$PYTHON_BIN" -m scripts.skia_build.deployment "$SKIA_NATIVE_DIR" "$APP_DIST"
 
+# Build on Ubuntu 22.04 (oldest supported glibc); newer distros ship a
+# backward-compatible libstdc++.so.6 and libgcc_s.so.1. Keeping the older
+# Ubuntu 22.04 copies in _internal/ breaks in-process dlopen() of host Mesa/
+# Vulkan/PipeWire plugins that require newer GLIBCXX/CXXABI symbols.
+echo "Removing bundled libstdc++.so.6 and libgcc_s.so.1..."
+rm -f "$APP_INTERNAL"/libstdc++.so.6* "$APP_INTERNAL"/libgcc_s.so.1*
+
 echo "Validating Linux package contents..."
 REQUIRED_ROOT=("$APP_NAME" "Updater" "$SKIA_RENDERER_NAME")
 REQUIRED_INTERNAL=(
@@ -273,6 +282,11 @@ done
 for forbidden_dir in torch functorch torchgen pymss pymss_core pip; do
   if find "$APP_INTERNAL" -type d -name "$forbidden_dir" -print -quit | grep -q .; then
     echo "$forbidden_dir must not be bundled in $APP_NAME"; missing=1
+  fi
+done
+for forbidden_lib in libstdc++.so.6 libgcc_s.so.1; do
+  if [ -e "$APP_INTERNAL/$forbidden_lib" ]; then
+    echo "$forbidden_lib must not be bundled in $APP_NAME"; missing=1
   fi
 done
 if [ "$missing" -ne 0 ]; then

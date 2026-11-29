@@ -23,11 +23,17 @@ import os
 from pathlib import Path
 from typing import Optional
 
-from PyQt6.QtCore import QObject, QProcess, QUrl, pyqtSignal as Signal
+from PyQt6.QtCore import QObject, QProcess, QProcessEnvironment, QUrl, pyqtSignal as Signal
 from PyQt6.QtMultimedia import (
     QAudioOutput, QMediaFormat, QMediaMetaData, QMediaPlayer, QPlaybackOptions,
 )
 
+from krok_helper.linux_environment import (
+    LD_LIBRARY_PATH_ENV,
+    LD_LIBRARY_PATH_ORIG_ENV,
+    external_subprocess_env,
+    needs_linux_library_path_cleanup,
+)
 from krok_helper.qt_audio import follow_default_audio_output
 from krok_helper.subtitle_render.frontend.preview import preview_media
 
@@ -265,6 +271,15 @@ class PlaybackController(QObject):
             return
         self._proxy_preparation = preparation
         process = self._ensure_proxy_process()
+        if needs_linux_library_path_cleanup():
+            env = QProcessEnvironment.systemEnvironment()
+            clean_env = external_subprocess_env()
+            env.remove(LD_LIBRARY_PATH_ORIG_ENV)
+            if LD_LIBRARY_PATH_ENV in clean_env:
+                env.insert(LD_LIBRARY_PATH_ENV, clean_env[LD_LIBRARY_PATH_ENV])
+            else:
+                env.remove(LD_LIBRARY_PATH_ENV)
+            process.setProcessEnvironment(env)
         process.setProgram(preparation.command[0])
         process.setArguments(list(preparation.command[1:]))
         process.start()

@@ -277,7 +277,9 @@ def build_urllib_opener_for_current_settings(*handlers):
 
 
 def subprocess_env_for_app_settings(app_settings: Any) -> dict[str, str]:
-    env = os.environ.copy()
+    from krok_helper.linux_environment import external_subprocess_env
+
+    env = external_subprocess_env()
     settings = _updater_settings_from_app_settings(app_settings)
     url = proxy_url_for_app_settings(app_settings)
     if url:
