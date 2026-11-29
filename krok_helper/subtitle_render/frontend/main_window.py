@@ -377,6 +377,7 @@ from krok_helper.subtitle_render.domain.models import (
     layout_display_name,
     layout_id_for_index,
     migrate_spacing_bindings_to_used_layouts,
+    migrate_title_char_role_labels,
     migrate_title_guide_symbols,
     normalize_title_char_role_labels,
     remap_appearance_role_references,
@@ -10084,15 +10085,16 @@ class SubtitleRenderWindow(QWidget):
         return options
 
     def _freeze_title_template_for_character_edit(self) -> None:
-        """首次逐字编辑前把标题元数据模板展开为当前固定文字。"""
+        """逐字编辑前固定实际展示文字，使编辑与写回使用相同的行和单元格。"""
         title = self._active_title_overlay()
-        if (
-            title is None
-            or self._timing_track is None
-            or ("{title}" not in title.text_template and "{artist}" not in title.text_template)
-        ):
+        if title is None or self._timing_track is None:
             return
         resolved = resolve_title_text(title, self._timing_track)
+        # Resolution also strips row-edge whitespace/separators and empty edge
+        # rows, even without placeholders. The picker already uses that result;
+        # retaining the source text would reject its labels on length checks.
+        if resolved == title.text_template:
+            return
         if not resolved:
             InfoBar.warning(
                 title="标题为空",
@@ -10111,16 +10113,16 @@ class SubtitleRenderWindow(QWidget):
         fixed = replace(
             title,
             text_template=resolved,
-            char_role_labels=[
-                [None] * len(title_line_units(line)) for line in resolved.split("\n")
-            ],
+            char_role_labels=migrate_title_char_role_labels(
+                title.text_template, title.char_role_labels, resolved
+            ),
             guide_symbols=row_symbols,
             inline_guide_symbols=inline_symbols,
         )
         self._replace_active_title_overlay(fixed)
         InfoBar.info(
-            title="标题模板已固定",
-            content="已按当前歌曲信息展开为固定文字，可逐字符分配角色。",
+            title="标题文字已固定",
+            content="已固定为当前显示的文字，可逐字符分配角色。",
             parent=self,
             position=InfoBarPosition.BOTTOM_RIGHT,
             duration=2500,

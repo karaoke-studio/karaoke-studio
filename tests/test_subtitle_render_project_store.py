@@ -2892,6 +2892,72 @@ def test_lyrics_panel_title_mode_reuses_character_role_picker(qapp, monkeypatch)
     assert dialog._role_buttons[0].text() == "标题默认"
 
 
+@pytest.mark.parametrize("template", [
+    "标题甲\n标题乙", "{title}\n{artist}", "{TITLE}\n{Vocal}",
+    "なかま歌\n不知火フレアx 尾丸ポルカ xさくらみこx星街すいせい x白銀ノエル \n",
+    "\n 标题甲 \n 标题乙 \n",
+])
+def test_title_character_roles_mouse_edit_persists(qapp, monkeypatch, tmp_path, template):
+    from PyQt6.QtTest import QTest
+
+    monkeypatch.setenv("KARAOKE_STUDIO_SETTINGS_DIR", str(tmp_path / "settings"))
+    win = _make_window(qapp, monkeypatch)
+    win._timing_track = TimingTrack(
+        meta=TimingTrackMeta(title="标题甲", artist="标题乙", custom=["@Vocal=标题乙"]),
+        lines=_mixed_track().lines,
+    )
+    win._property_panel.set_style(replace(
+        _role_style(),
+        title_overlays=[TitleOverlay(enabled=True, text_template=template)],
+    ), emit=True)
+    win._refresh_source_ui()
+    win._on_source_selected(1)
+    win._clear_undo_history()
+    expected = [
+        [None] * len(line.chars) for line in win._lyrics_panel._track.lines
+    ]
+    expected[1][1] = "A"
+    original_exec = lyrics_list._CharRoleDialog.exec
+    failures = []
+
+    def exec_and_edit(dialog):
+        def edit():
+            try:
+                chips = dialog._chips
+                QTest.mouseClick(
+                    dialog.windowHandle(), Qt.MouseButton.LeftButton,
+                    pos=chips.mapTo(dialog, chips._chip_rect(1).center().toPoint()),
+                )
+                assert chips.selected_indices() == {1}
+                button = next(b for b in dialog._role_buttons if b.text() == "A")
+                assert button.isEnabled()
+                QTest.mouseClick(
+                    dialog.windowHandle(), Qt.MouseButton.LeftButton,
+                    pos=button.mapTo(dialog, button.rect().center()),
+                )
+                assert dialog.char_labels() == expected[1]
+            except Exception as error:
+                failures.append(error)
+            finally:
+                dialog.accept()
+
+        QTimer.singleShot(0, edit)
+        return original_exec(dialog)
+
+    monkeypatch.setattr(lyrics_list._CharRoleDialog, "exec", exec_and_edit)
+    win._lyrics_panel._edit_char_roles(1)
+    assert not failures, failures
+    assert win._style.title_overlays[0].char_role_labels == expected
+    win._apply_preview_style_now()
+    preview_title = win._preview_panel.canvas._subtitle_item._style.title_overlays[0]
+    assert preview_title.char_role_labels == expected
+    win._undo_edit()
+    assert not any(label for row in win._style.title_overlays[0].char_role_labels
+                   for label in row)
+    win._redo_edit()
+    assert win._style.title_overlays[0].char_role_labels == expected
+
+
 def test_title_context_menu_applies_role_scheme_and_layout(qapp, monkeypatch):
     panel = lyrics_list.LyricsPanel()
     panel.set_style(
