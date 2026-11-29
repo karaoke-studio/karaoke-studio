@@ -324,9 +324,6 @@ pip install -r requirements-dev.txt                            # 工作台补充
 python -m krok_helper
 ```
 
-也可以直接双击 `启动桌面版.bat`。
-Or just double-click `启动桌面版.bat`.
-
 > **忘了 `--recurse-submodules`？** 补一句就行 / Forgot the flag? Fix it with:
 > ```bash
 > git submodule update --init --recursive
@@ -422,7 +419,6 @@ The script verifies deps, builds and smoke-tests the Direct2D renderer sidecar, 
 ```text
 karaoke-studio/
 ├── app.py                        # 兼容入口 / Compat entry point
-├── 启动桌面版.bat                 # 一键启动 / One-click launcher
 ├── requirements-dev.txt          # 工作台补充依赖与测试工具 / Workbench deps and test tools
 ├── AGENTS.md                     # 协作与开发约定 / Contributor conventions
 ├── CHANGELOG.md / LICENSE / NOTICE / AUTHORS.md
