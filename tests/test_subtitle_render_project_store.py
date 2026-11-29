@@ -799,11 +799,19 @@ def test_app_output_preferences_are_separate_from_project_output_fields(bitrate,
     assert APP_LOCAL_ONLY_OUTPUT_FIELDS.isdisjoint(project_output)
 
 
-def test_prepare_app_preferences_owns_the_complete_save_projection():
+@pytest.mark.parametrize("assignment", [
+    {"mode": "auto"},
+    {"mode": "all", "layout_name": "3 行布局"},
+    None,
+])
+def test_prepare_app_preferences_owns_the_complete_save_projection(assignment):
     existing = {
         "future_root": {"keep": True},
         "style": {"future_style": 1},
-        "new_project_defaults": {"future_default": 2},
+        "new_project_defaults": {
+            "future_default": 2,
+            "layout_assignment": {"mode": "all", "layout_name": "3 行布局"},
+        },
         "output": {"future_output": 3},
     }
     app_default = Style(
@@ -818,7 +826,7 @@ def test_prepare_app_preferences_owns_the_complete_save_projection():
         AppPreferenceSaveInput(
             app_default_style=app_default,
             project_style=project_style,
-            layout_assignment={"mode": "auto"},
+            layout_assignment=assignment,
             subtitle_loading_defaults={"future_loading": 4},
             style_presets={"future_preset": 5},
             screen={"width": 1920, "height": 1080, "fps": 60},
@@ -860,7 +868,10 @@ def test_prepare_app_preferences_owns_the_complete_save_projection():
     assert defaults["title_enabled"] is True
     assert defaults["title_layout_name"] == app_default.layouts[0].name
     assert defaults["title_fades"]["fade_in_ms"] == 123
-    assert defaults["layout_assignment"] == {"mode": "auto"}
+    if assignment == {"mode": "auto"}:
+        assert defaults["layout_assignment"] == assignment
+    else:
+        assert "layout_assignment" not in defaults
     assert prepared.data["output"]["future_output"] == 3
     assert prepared.data["output"]["encoder_mode"] == "nvenc"
     assert prepared.data["output"]["render_workers"] == 8
@@ -871,7 +882,10 @@ def test_prepare_app_preferences_owns_the_complete_save_projection():
     assert existing == {
         "future_root": {"keep": True},
         "style": {"future_style": 1},
-        "new_project_defaults": {"future_default": 2},
+        "new_project_defaults": {
+            "future_default": 2,
+            "layout_assignment": {"mode": "all", "layout_name": "3 行布局"},
+        },
         "output": {"future_output": 3},
     }
 

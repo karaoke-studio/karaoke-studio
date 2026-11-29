@@ -9027,7 +9027,6 @@ class SubtitleRenderWindow(QWidget):
                     "请改用更大布局，或先调整分页。",
                 )
                 return
-        self._remember_layout_assignment("all", int(layout_index))
         mutation = self._project_document.mutate_track(
             self._active_source_index,
             lambda target: assign_layout_to_all(
@@ -9042,7 +9041,8 @@ class SubtitleRenderWindow(QWidget):
         track = self._active_track()
         if track is None:
             return
-        self._remember_layout_assignment("auto")
+        self._layout_assignment_preference = {"mode": "auto"}
+        self._schedule_persisted_state_save()
         mutation = self._project_document.mutate_track(
             self._active_source_index,
             lambda target: auto_assign_layouts_by_page(target, self._style),
@@ -11529,22 +11529,6 @@ class SubtitleRenderWindow(QWidget):
                 ],
             )
 
-    def _remember_layout_assignment(
-        self, mode: str, layout_index: Optional[int] = None
-    ) -> None:
-        """Remember an explicit batch-assignment action for future subtitle sources."""
-
-        if mode == "auto":
-            self._layout_assignment_preference = {"mode": "auto"}
-        else:
-            self._layout_assignment_preference = {
-                "mode": "all",
-                "layout_name": self._layout_name_for_index(
-                    self._style, layout_index
-                ),
-            }
-        self._schedule_persisted_state_save()
-
     def _apply_remembered_layout_assignment(self, track: TimingTrack) -> None:
         preference = self._layout_assignment_preference
         if not isinstance(preference, dict):
@@ -11552,11 +11536,6 @@ class SubtitleRenderWindow(QWidget):
         mode = preference.get("mode")
         if mode == "auto":
             auto_assign_layouts_by_page(track, self._style)
-        elif mode == "all":
-            index = self._layout_index_for_name(
-                self._style, preference.get("layout_name")
-            )
-            assign_layout_to_all(track, index, self._style)
 
     def _reset_app_preferences(self) -> None:
         """「文件管理 → 恢复默认偏好…」：应用级习惯记忆与工作区样式回出厂。

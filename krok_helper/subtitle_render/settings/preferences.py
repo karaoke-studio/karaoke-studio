@@ -588,9 +588,11 @@ def load_app_style_preferences(
     assignment = defaults.get("layout_assignment")
     layout_assignment = (
         deepcopy(assignment)
-        if isinstance(assignment, dict) and assignment.get("mode") in {"all", "auto"}
+        if isinstance(assignment, dict) and assignment.get("mode") == "auto"
         else None
     )
+    # Retire the legacy app-wide "apply to all pages" override on load.
+    changed |= assignment is not None and layout_assignment is None
     remembered_title_layout = defaults.get("title_layout_name")
     return LoadedAppStylePreferences(
         style=app_default_style,
@@ -804,12 +806,15 @@ def prepare_app_preferences(
         {name: getattr(default_title, name) for name in TITLE_TIMING_FIELDS},
         key="title_timing",
     )
-    if values.layout_assignment is None:
-        new_project_defaults.pop("layout_assignment", None)
-    else:
+    if (
+        isinstance(values.layout_assignment, dict)
+        and values.layout_assignment.get("mode") == "auto"
+    ):
         new_project_defaults["layout_assignment"] = deepcopy(
             values.layout_assignment
         )
+    else:
+        new_project_defaults.pop("layout_assignment", None)
     data["new_project_defaults"] = new_project_defaults
     data["subtitle_loading_defaults"] = merge_app_setting_field(
         data.get("subtitle_loading_defaults"),

@@ -2241,41 +2241,65 @@ def test_layout_defaults_require_explicit_save_at_app_reference_height(
     assert "项目新增" not in new_names
 
 
-def test_batch_layout_assignment_is_remembered_for_new_subtitle_sources(qapp):
+@pytest.mark.parametrize("legacy_override", [False, True])
+def test_assign_all_layout_only_affects_current_source(qapp, legacy_override):
     provider = _FontMigrationSettingsProvider(
         {
-            "style": style_to_dict(
-                Style(layouts=[LyricsLayout(name="常用布局")])
-            )
+            "style": style_to_dict(Style()),
+            "new_project_defaults": (
+                {"layout_assignment": {"mode": "all", "layout_name": "3 行布局"}}
+                if legacy_override else {}
+            ),
         }
     )
     win = mw.SubtitleRenderWindow(embedded=True, settings_provider=provider)
+    assert win._layout_assignment_preference is None
+    assert "layout_assignment" not in provider.data.get("new_project_defaults", {})
     first_track = TimingTrack(
         lines=[
             TimingLine(chars=[TimingChar("一", 0)], end_ms=500),
             TimingLine(chars=[TimingChar("二", 500)], end_ms=1000),
+            TimingLine(chars=[TimingChar("三", 1000)], end_ms=1500),
+            TimingLine(chars=[TimingChar("四", 1500)], end_ms=2000),
         ]
     )
-    win._timing_track = first_track
+    win._apply_timing_track(first_track, None)
+    index = next(
+        index for index, layout in enumerate(win._style.layouts, start=1)
+        if layout.layout_id == "builtin-3"
+    )
 
-    win._on_layout_assign_all(1)
-    win._flush_persisted_state_save()
+    win._on_layout_assign_all(index)
+    win._save_persisted_state()
 
-    assert [line.layout_index for line in first_track.lines] == [1, 1]
-    assert provider.data["new_project_defaults"]["layout_assignment"] == {
-        "mode": "all",
-        "layout_name": "常用布局",
-    }
+    assert [line.layout_index for line in first_track.lines] == [index] * 4
+    pages = mw.resolve_page_plan(first_track, win._style).pages
+    assert [(page.line_count, page.layout_id) for page in pages] == [
+        (2, "builtin-3"), (2, "builtin-3")
+    ]
+    assert "layout_assignment" not in provider.data["new_project_defaults"]
 
+    def assert_uses_two_row_defaults(window):
+        next_track = TimingTrack(
+            lines=[
+                TimingLine(chars=[TimingChar(str(i), i * 1000)], end_ms=i * 1000 + 500)
+                for i in range(4)
+            ]
+        )
+        window._apply_timing_track(next_track, None)
+        pages = mw.resolve_page_plan(next_track, window._style).pages
+        assert [page.line_count for page in pages] == [2, 2]
+        assert all(
+            mw.layout_capacity(window._style, page.layout_id) == 2 for page in pages
+        )
+
+    # Neither subsequent imports, new projects, nor restarted windows inherit it.
+    assert_uses_two_row_defaults(win)
+    win._set_project_dirty(False)
+    win._new_project()
+    assert_uses_two_row_defaults(win)
     reloaded = mw.SubtitleRenderWindow(embedded=True, settings_provider=provider)
-    next_track = TimingTrack(
-        lines=[
-            TimingLine(chars=[TimingChar("三", 0)], end_ms=500),
-            TimingLine(chars=[TimingChar("四", 500)], end_ms=1000),
-        ]
-    )
-    reloaded._apply_timing_track(next_track, None)
-    assert [line.layout_index for line in next_track.lines] == [1, 1]
+    assert_uses_two_row_defaults(reloaded)
 
     # Project loading bypasses the app preference; its saved row assignments
     # remain authoritative and are applied later by the project loader.
