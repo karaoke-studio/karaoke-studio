@@ -248,6 +248,7 @@ mkdir -p "$SUG_DST"
 echo "Adding Updater and Skia sidecar..."
 install -m 0755 "$PROJECT_ROOT/krok_helper/updater_app/dist/Updater" "$APP_DIST/Updater"
 install -m 0755 "$SKIA_NATIVE_DIR/$SKIA_RENDERER_NAME" "$APP_DIST/$SKIA_RENDERER_NAME"
+"$PYTHON_BIN" -m scripts.skia_build.deployment "$SKIA_NATIVE_DIR" "$APP_DIST"
 
 echo "Validating Linux package contents..."
 REQUIRED_ROOT=("$APP_NAME" "Updater" "$SKIA_RENDERER_NAME")

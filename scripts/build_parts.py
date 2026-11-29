@@ -81,6 +81,7 @@ NATIVE_RENDERER_EXE_NAME = "krok_subtitle_renderer.exe"
 # 每版重编，属于 app part。
 SKIA_RENDERER_EXE_NAME = "krok_skia_subtitle_renderer.exe"
 SKIA_ICU_DATA_NAME = "icudtl.dat"
+SKIA_PREVIEW_TARGET = "qml/Krok/SubtitleSkia"
 # 根目录的 VC++ 运行时（app-local），让两个 sidecar 不加载用户系统里更旧的版本。
 # 随构建机更新，属于 app part，复用旧 runtime zip 的版本里也会跟着更新。
 ROOT_VC_RUNTIME_NAMES = (
@@ -152,6 +153,7 @@ APP_TARGETS = [
     NATIVE_RENDERER_EXE_NAME,
     SKIA_RENDERER_EXE_NAME,
     SKIA_ICU_DATA_NAME,
+    SKIA_PREVIEW_TARGET,
     *ROOT_VC_RUNTIME_NAMES,
     "_internal/krok_helper",
     "_internal/strange_uta_game",

@@ -109,14 +109,21 @@ class SkiaThreadedCanvas(QQuickView, SkiaQuickSurface):
         self.engine().addImportPath(str(qml_directory))
         self.controls = WorkbenchPlayerControls(self)
         self.rootContext().setContextProperty('playerControls', self.controls)
+        qml_errors = []
+        def collect_qml_errors(errors):
+            qml_errors.extend(error.toString() for error in errors)
+        self.engine().warnings.connect(collect_qml_errors)
         self.setSource(QUrl.fromLocalFile(str(Path(__file__).with_name('skia_threaded_player.qml'))))
+        self.engine().warnings.disconnect(collect_qml_errors)
         root = self.rootObject()
         if root is None:
             errors = '\n'.join(error.toString() for error in self.errors())
             raise RuntimeError(f'无法加载预览窗口\n{errors}')
         loader = root.findChild(QQuickItem, 'sceneLoader')
         if loader is None or loader.property('item') is None:
-            raise RuntimeError('无法加载预览画布')
+            details = '\n'.join(qml_errors) or f'请检查预览模块：{Path(qml_directory) / "Krok/SubtitleSkia"}'
+            self.deleteLater()
+            raise RuntimeError(f'无法加载预览画布\n{details}')
         self._bind_surface(loader.property('item'))
         # Only native Quick content is visible in this container. There are no
         # QWidget overlays and no QQuickWidget to disable threaded rendering.

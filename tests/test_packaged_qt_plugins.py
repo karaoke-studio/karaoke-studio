@@ -79,3 +79,37 @@ def test_native_preview_qml_is_included_in_all_desktop_packages(script):
     assert 'subtitle_render/frontend/preview/*.qml' in text
     directory = SCRIPT.parents[1] / 'krok_helper/subtitle_render/frontend/preview'
     assert {'skia_threaded_player.qml', 'skia_quick_canvas.qml'} <= {path.name for path in directory.glob('*.qml')}
+    assert '-m scripts.skia_build.deployment' in text
+
+
+@pytest.mark.parametrize('platform,library', [
+    ('win32', 'subtitle_skia_preview.dll'), ('darwin', 'libsubtitle_skia_preview.dylib'),
+    ('linux', 'libsubtitle_skia_preview.so'),
+])
+def test_native_preview_deployment_copies_runtime_files_only(tmp_path, platform, library):
+    from scripts.skia_build.deployment import deploy_preview_module
+
+    native = tmp_path / 'build'
+    source = native / 'qml/Krok/SubtitleSkia'
+    source.mkdir(parents=True)
+    expected = {'qmldir', 'subtitle_skia_preview.qmltypes', library}
+    if platform == 'win32':
+        expected.add('icudtl.dat')
+    for name in expected | {'subtitle_skia_preview.lib', 'module_map.qrc'}:
+        (source / name).write_bytes(name.encode())
+    destination = tmp_path / 'app'
+    deploy_preview_module(native, destination, platform)
+    target = destination / 'qml/Krok/SubtitleSkia'
+    assert {path.name for path in target.iterdir()} == expected
+    assert all((target / name).read_bytes() == (source / name).read_bytes() for name in expected)
+
+
+def test_native_preview_deployment_fails_before_copying_an_incomplete_module(tmp_path):
+    from scripts.skia_build.deployment import deploy_preview_module
+
+    source = tmp_path / 'native/qml/Krok/SubtitleSkia'
+    source.mkdir(parents=True)
+    (source / 'qmldir').write_text('module Krok.SubtitleSkia')
+    with pytest.raises(FileNotFoundError, match='subtitle_skia_preview.dll'):
+        deploy_preview_module(tmp_path / 'native', tmp_path / 'app', 'win32')
+    assert not (tmp_path / 'app').exists()

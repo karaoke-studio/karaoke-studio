@@ -63,6 +63,13 @@ def _make_app_dir(tmp_path: Path) -> Path:
     (app / build_parts.LEGACY_APP_EXE_NAME).write_bytes(b"EXE")
     (app / "Updater.exe").write_bytes(b"UPD")
     (app / "krok_subtitle_renderer.exe").write_bytes(b"GPU")
+    for name in (build_parts.SKIA_RENDERER_EXE_NAME, build_parts.SKIA_ICU_DATA_NAME, *build_parts.ROOT_VC_RUNTIME_NAMES):
+        (app / name).write_bytes(b"NATIVE")
+    preview = app / build_parts.SKIA_PREVIEW_TARGET
+    preview.mkdir(parents=True)
+    (preview / "qmldir").write_text("module Krok.SubtitleSkia", encoding="utf-8")
+    (preview / "subtitle_skia_preview.dll").write_bytes(b"PREVIEW")
+    (preview / "icudtl.dat").write_bytes(b"ICU")
     (app / "_internal" / "base_library.zip").write_bytes(b"LIB")
     (app / "_internal" / "PyQt6" / "Qt6Core.dll").write_bytes(b"QT")
     (app / "_internal" / "krok_helper" / "assets" / "logo.ico").write_bytes(b"ICO")
@@ -94,6 +101,8 @@ def test_pack_part_zip_uses_app_relative_arcnames(tmp_path) -> None:
     assert (build_parts.LEGACY_APP_EXE_NAME in names) is build_parts.SHIP_LEGACY_APP_EXE
     assert "Updater.exe" in names
     assert "krok_subtitle_renderer.exe" in names
+    assert "qml/Krok/SubtitleSkia/subtitle_skia_preview.dll" in names
+    assert "qml/Krok/SubtitleSkia/icudtl.dat" in names
     assert "_internal/krok_helper/assets/logo.ico" in names
     assert not any(n.startswith(f"{build_parts.APP_DIR_NAME}/") for n in names)
 
@@ -108,6 +117,15 @@ def test_pack_app_part_rejects_missing_native_renderer(tmp_path) -> None:
             app,
             build_parts.APP_TARGETS,
         )
+
+
+def test_pack_app_part_rejects_missing_native_preview_module(tmp_path) -> None:
+    app = _make_app_dir(tmp_path)
+    for file in (app / build_parts.SKIA_PREVIEW_TARGET).iterdir():
+        file.unlink()
+    (app / build_parts.SKIA_PREVIEW_TARGET).rmdir()
+    with pytest.raises(SystemExit, match='qml/Krok/SubtitleSkia'):
+        build_parts.pack_part_zip(tmp_path / 'app.zip', app, build_parts.APP_TARGETS)
 
 
 def test_pack_full_zip_keeps_single_top_dir(tmp_path) -> None:

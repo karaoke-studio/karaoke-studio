@@ -1744,6 +1744,9 @@ class SubtitleRenderWindow(QWidget):
         root.addWidget(self._project_bar)
         root.addWidget(self._stack, 1)
 
+        # Restoring output preferences can synchronously emit a GPU fallback.
+        # Install its controller and handlers before activating any backend.
+        self._connect_preview_preferences()
         persisted = self._load_subtitle_settings()
         output = persisted.get("output") if isinstance(persisted.get("output"), dict) else {}
         self._apply_output_settings(output)
@@ -1772,8 +1775,8 @@ class SubtitleRenderWindow(QWidget):
         self._stack.setCurrentIndex(0)
         self._refresh_project_title()
 
-    def _connect_project_output_signals(self) -> None:
-        """Connect user-editable project output fields after initial state loading."""
+    def _connect_preview_preferences(self) -> None:
+        """Make preview preference callbacks ready before restoring backend settings."""
         self._preview_preference_controller = PreviewPreferenceController(
             preview_panel=self._preview_panel,
             gpu_checkbox=self._gpu_preview_check,
@@ -1782,6 +1785,19 @@ class SubtitleRenderWindow(QWidget):
             warn_gpu_unavailable=self._warn_gpu_preview_unavailable,
             warn_gpu_fallback=self._show_gpu_preview_fallback,
         )
+        self._transport_bar.previewQualityChanged.connect(self._on_preview_quality_changed)
+        self._preview_panel.gpuFallback.connect(self._on_gpu_preview_fallback)
+        self._preview_panel.skiaFallback.connect(self._on_skia_preview_fallback)
+        # Attaching the player can create the native Quick surface immediately.
+        # Its diagnostics need the export toggles and controller above to exist.
+        if unified_player_enabled():
+            controller = PlaybackController(self)
+            if self._preview_panel.use_external_player(controller):
+                self._playback = controller
+                self._transport_bar.attach_playback_controller(controller)
+
+    def _connect_project_output_signals(self) -> None:
+        """Connect user-editable project output fields after initial state loading."""
         self._export_encoder_combo.currentIndexChanged.connect(
             self._on_output_settings_changed
         )
@@ -4075,9 +4091,6 @@ class SubtitleRenderWindow(QWidget):
         self._transport_bar.playbackStateChanged.connect(
             self._preview_panel.set_playing
         )
-        self._transport_bar.previewQualityChanged.connect(
-            self._on_preview_quality_changed
-        )
         # 段音频走独立播放器，预览音量滑块要同步过去（新建/重建段沿用该值）。
         self._transport_bar.previewVolumeChanged.connect(
             self._preview_panel.set_roll_preview_volume
@@ -4085,16 +4098,9 @@ class SubtitleRenderWindow(QWidget):
         self._preview_panel.canvas.framePainted.connect(
             self._transport_bar.note_preview_frame_painted
         )
-        self._preview_panel.gpuFallback.connect(self._on_gpu_preview_fallback)
-        self._preview_panel.skiaFallback.connect(self._on_skia_preview_fallback)
 
         # Preserve the existing optional unified-player runtime ownership.
         self._playback: Optional[PlaybackController] = None
-        if unified_player_enabled():
-            controller = PlaybackController(self)
-            if self._preview_panel.use_external_player(controller):
-                self._playback = controller
-                self._transport_bar.attach_playback_controller(controller)
 
         self._property_panel.styleChanged.connect(self._apply_style)
         self._property_panel.set_lit_bpm_source_provider(self._lit_bpm_source)

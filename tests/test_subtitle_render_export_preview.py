@@ -41,6 +41,48 @@ class _SettingsProvider:
         self.data = dict(data)
 
 
+@pytest.mark.parametrize("phase", ["player_attach", "output_restore"])
+def test_startup_gpu_fallback_is_reported_before_output_restore_finishes(qapp, monkeypatch, qtbot, phase):
+    """A synchronous backend failure while restoring preferences must not mask its diagnostic."""
+    from krok_helper.subtitle_render.frontend.preview.preview_view import PreviewPanel
+
+    settings = _SettingsProvider()
+    settings.data = {"output": {"preview_quality": "low"}}
+    fallbacks = []
+    calls = []
+    monkeypatch.setattr(SubtitleRenderWindow, "_show_gpu_preview_fallback",
+                        lambda self, message: fallbacks.append(message))
+
+    def failed_gpu_start(panel, *args):
+        calls.append(args)
+        panel.gpuFallback.emit("启动 GPU 预览失败：回归测试诊断")
+        return False
+
+    if phase == "player_attach":
+        from krok_helper.subtitle_render.frontend import main_window
+        monkeypatch.setattr(main_window, "unified_player_enabled", lambda: True)
+        monkeypatch.setattr(PreviewPanel, "use_external_player", failed_gpu_start)
+    else:
+        monkeypatch.setattr(PreviewPanel, "set_gpu_preview_enabled", failed_gpu_start)
+    with qtbot.captureExceptions() as exceptions:
+        window = SubtitleRenderWindow(embedded=True, settings_provider=settings)
+    try:
+        assert not exceptions
+        assert calls
+        assert fallbacks == ["启动 GPU 预览失败：回归测试诊断"] * len(calls)
+        assert window._transport_bar.preview_quality() == "low"
+        # The same controller and signals must remain usable after construction.
+        window._preview_panel.gpuFallback.emit("稍后发生的回退")
+        assert fallbacks[-1] == "稍后发生的回退"
+        window._transport_bar.previewQualityChanged.emit("medium")
+        assert window._local_output_preferences["preview_quality"] == "medium"
+        assert window._preview_preference_controller._local_output_preferences is window._local_output_preferences
+    finally:
+        window.close()
+        window.deleteLater()
+        qapp.processEvents()
+
+
 @pytest.mark.parametrize("remembered", [None, 720, 2160])
 def test_empty_controls_are_usable_and_new_video_defaults_to_source(qapp, monkeypatch, tmp_path, remembered):
     from dataclasses import replace

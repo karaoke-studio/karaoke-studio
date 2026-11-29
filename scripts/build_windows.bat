@@ -368,6 +368,14 @@ if errorlevel 1 (
     exit /b 1
 )
 
+echo Copying native Skia preview module...
+%PYTHON_BIN% -m scripts.skia_build.deployment "%SKIA_NATIVE_DIR%" "%APP_DIST%"
+if errorlevel 1 (
+    echo Skia preview module deployment failed.
+    if not defined IS_CI pause
+    exit /b 1
+)
+
 REM 两个 sidecar 位于安装根目录。Windows 先在程序所在目录找 DLL、再找 System32，
 REM 根目录没有运行时就会用到用户系统里可能更旧的 VC++ 运行时（低于编译工具集时
 REM 可能崩溃，例如 14.40 起的 std::mutex）。这里从构建机 System32 复制同组运行时

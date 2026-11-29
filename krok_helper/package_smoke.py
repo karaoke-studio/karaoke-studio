@@ -144,6 +144,7 @@ def run_skia_subtitle_smoke() -> int:
     target that every user falls back to.
     """
     from functools import partial
+    from pathlib import Path
 
     from PyQt6.QtGui import QFontDatabase
     from PyQt6.QtWidgets import QApplication
@@ -184,6 +185,22 @@ def run_skia_subtitle_smoke() -> int:
         karaoke_anim="none",
     )
     path = resolve_skia_renderer_path()
+    # Raster export does not load the QML plugin. Check it separately so a
+    # package cannot pass smoke while omitting the native preview module.
+    from PyQt6.QtCore import QUrl
+    from PyQt6.QtQml import QQmlComponent, QQmlEngine
+    from krok_helper.subtitle_render.frontend.preview import skia_quick_canvas
+
+    engine = QQmlEngine()
+    engine.addImportPath(str(path.parent / "qml"))
+    component = QQmlComponent(engine, QUrl.fromLocalFile(str(
+        Path(skia_quick_canvas.__file__).with_suffix(".qml"))))
+    root = component.create()
+    if root is None:
+        raise RuntimeError("打包的 Skia 预览模块不可用：\n" + "\n".join(error.toString() for error in component.errors()))
+    from PyQt6 import sip
+    sip.delete(root)
+    sip.delete(engine)
     prepare_fonts(track, style, [], use_skia_backend=True)
     factory = partial(SkiaRendererProcess, selection=SkiaSelection("raster", "none", False))
     frames = list(iter_native_rgba_frames_at_times(
