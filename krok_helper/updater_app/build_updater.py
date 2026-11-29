@@ -85,6 +85,10 @@ def pyinstaller_args(*, clean: bool = False) -> list[str]:
     icon = REPO_ROOT / "krok_helper" / "lyrics_timing" / "src" / "strange_uta_game" / "resource" / "icon.ico"
     if icon.exists():
         args.append(f"--icon={icon}")
+    if sys.platform.startswith("linux"):
+        rthook = REPO_ROOT / "scripts" / "linux_library_path_rthook.py"
+        if rthook.exists():
+            args.extend(["--runtime-hook", str(rthook)])
     if clean:
         args.append("--clean")
     return args

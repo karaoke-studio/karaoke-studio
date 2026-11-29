@@ -8,6 +8,10 @@ from pathlib import Path
 from typing import Callable
 
 from krok_helper.errors import ExportCancelled, MissingMediaToolError, ProcessingError
+from krok_helper.linux_environment import (
+    external_subprocess_env,
+    needs_linux_library_path_cleanup,
+)
 from krok_helper.macos_environment import macos_shell_path
 from krok_helper.models import MediaInfo
 from krok_helper.types import Logger
@@ -15,6 +19,8 @@ from krok_helper.types import Logger
 
 def _build_subprocess_kwargs() -> dict:
     if os.name != "nt":
+        if needs_linux_library_path_cleanup():
+            return {"env": external_subprocess_env()}
         return {}
 
     startupinfo = subprocess.STARTUPINFO()
