@@ -4085,6 +4085,7 @@ def test_subtitle_render_window_delegates_subtitle_source_loading() -> None:
     )
     method_names = {
         "load_from_lrc",
+        "_load_single_track_source",
         "load_from_sug",
         "load_from_sug_project",
         "_load_timing_track_file",
@@ -4101,7 +4102,6 @@ def test_subtitle_render_window_delegates_subtitle_source_loading() -> None:
     }
     assert loader_calls == {
         "load_file",
-        "load_lrc",
         "load_sug",
         "load_sug_axes",
         "load_sug_project",

@@ -368,7 +368,7 @@ class SubtitleLoadingSettingsDialog(ModelessDialog):
             " LRC 的结果一致（负值=提前，正值=延后，不早于 0 秒）。补偿叠加在"
             " .sug 记录的导出偏移之上，且不影响 LRC 的 @Offset 标签和渲染属性"
             "里时间轴的「偏移」字段。保存后会重新读取字幕文件并刷新段落和页面；"
-            "对 .lrc 字幕源无影响。"
+            "对 .lrc、.kra 字幕源无影响。"
         )
         form.addRow("", self._sug_offset_check)
         self._keep_singer_label_check = CheckBox("保留歌词中【xxx】演唱者名", self)
@@ -376,7 +376,7 @@ class SubtitleLoadingSettingsDialog(ModelessDialog):
             "加载 .lrc 时【xxx】标签始终用于角色/配色切换；没有对应 @Emoji 头像的"
             "标签默认就保留原文显示在歌词里。开启后，带 @Emoji 触发的【xxx】标签"
             "也保留原文，不再替换为头像（可见字符触发如 @Emoji=♪ 不受影响，仍替换）。"
-            "保存后会重新读取字幕文件并刷新段落和页面；对 .sug 无影响。"
+            "保存后会重新读取字幕文件并刷新段落和页面；对 .sug、.kra 无影响。"
         )
         form.addRow("", self._keep_singer_label_check)
         self._auto_chorus_button = FluentPushButton("自动识别和声…", self)

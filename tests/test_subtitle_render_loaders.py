@@ -462,16 +462,27 @@ def test_load_subtitle_wires_preview_and_transport(qapp, monkeypatch, tmp_path):
     assert win._preview_panel.canvas.current_time_ms == 1700
 
 
-def test_external_lrc_timestamp_change_hot_reloads_without_confirmation(
-    qapp, monkeypatch, tmp_path
+@pytest.mark.parametrize("suffix", [".lrc", ".kra"])
+def test_external_subtitle_timestamp_change_hot_reloads_without_confirmation(
+    qapp, monkeypatch, tmp_path, suffix
 ):
     win = _make_window(qapp, monkeypatch)
-    lrc = tmp_path / "watched.lrc"
+    lrc = tmp_path / f"watched{suffix}"
+    original = (
+        "[00:01:00]a[00:01:50]b[00:02:00]\n"
+        if suffix == ".lrc"
+        else "[00:01.00]<00:01.00>a<00:01.50>b<00:02.00>\n"
+    )
+    updated = (
+        "[00:02:00]a[00:02:50]b[00:03:00]\n"
+        if suffix == ".lrc"
+        else "[00:02.00]<00:02.00>a<00:02.50>b<00:03.00>\n"
+    )
     lrc.write_text(
-        "[00:01:00]a[00:01:50]b[00:02:00]\n",
+        original,
         encoding="utf-8-sig",
     )
-    assert win.load_from_lrc(lrc) is not None
+    assert win.load_subtitle_source(lrc) is not None
     line = win._timing_track.lines[0]
     line.layout_index = 2
     line.guide_symbol = GuideSymbol(
@@ -495,7 +506,7 @@ def test_external_lrc_timestamp_change_hot_reloads_without_confirmation(
     )
 
     lrc.write_text(
-        "[00:02:00]a[00:02:50]b[00:03:00]\n",
+        updated,
         encoding="utf-8-sig",
     )
     _reload_and_wait(qapp, win, win._subtitle_source_key(lrc))
@@ -510,7 +521,66 @@ def test_external_lrc_timestamp_change_hot_reloads_without_confirmation(
     assert win._undo_stack[0] == ("keep",)
     assert win._transport_bar.current_time_ms == 1200
     assert win._project_dirty is True
-    assert notices == ["已自动载入 watched.lrc 的最新时间轴。"]
+    assert notices == [f"已自动载入 watched{suffix} 的最新时间轴。"]
+
+
+def test_kra_main_and_extra_sources_roundtrip_and_reload(qapp, monkeypatch, tmp_path):
+    from krok_helper.subtitle_render.project.store import save_render_project
+
+    main = tmp_path / "main.kra"
+    main.write_text("[00:01.00]<00:01.00>a<00:02.00>b<00:03.00>\n", encoding="utf-8")
+    extra = tmp_path / "chorus.kra"
+    extra.write_text("[00:04.00]<00:04.00>x<00:05.00>y<00:06.00>\n", encoding="utf-8")
+    replacement = tmp_path / "replacement.kra"
+    replacement.write_text("[00:07.00]<00:07.00>c<00:08.00>d<00:09.00>\n", encoding="utf-8")
+    project = tmp_path / "song.yurika"
+    win = _make_window(qapp, monkeypatch)
+    reopened = None
+    monkeypatch.setattr(mw.InfoBar, "success", lambda **kwargs: None)
+    try:
+        # Existing drop and add-source actions both reach KRA parsing.
+        win._load_dropped_subtitle(main)
+        assert win._subtitle_path == main
+        assert win.add_sug_as_extra_source(extra) is not None
+        win._timing_track.lines[0].chars[0].role_label = "主唱配色"
+        win._extra_sources[0].track.lines[0].chars[1].role_label = "和声配色"
+        win._extra_sources[0].track.lines[0].display_start_override_ms = 3500
+        save_render_project(project, win._current_project_data())
+        win.close()
+
+        reopened = _make_window(qapp, monkeypatch)
+        assert reopened._open_project_path(project, confirm_discard=False)
+        for _ in range(len(reopened._project_deferred_loads)):
+            reopened._project_deferred_load_timer.stop()
+            reopened._process_project_deferred_load()
+        assert not reopened._project_deferred_loads
+        assert reopened._subtitle_path == main
+        assert [char.start_ms for char in reopened._timing_track.lines[0].chars] == [1000, 2000]
+        assert reopened._timing_track.lines[0].end_ms == 3000
+        assert reopened._timing_track.lines[0].chars[0].role_label == "主唱配色"
+        source = reopened._extra_sources[0]
+        assert source.path == extra
+        assert [char.text for char in source.track.lines[0].chars] == ["x", "y"]
+        assert source.track.lines[0].chars[1].role_label == "和声配色"
+        assert source.track.lines[0].display_start_override_ms == 3500
+
+        extra.write_text("[00:04.50]<00:04.50>x<00:05.50>y<00:06.50>\n", encoding="utf-8")
+        _reload_and_wait(qapp, reopened, reopened._subtitle_source_key(extra))
+        line = reopened._extra_sources[0].track.lines[0]
+        assert [char.start_ms for char in line.chars] == [4500, 5500]
+        assert line.end_ms == 6500
+        assert line.chars[1].role_label == "和声配色"
+        assert line.display_start_override_ms == 3500
+
+        reopened._on_source_selected(1)
+        reopened._load_dropped_subtitle(replacement)
+        assert reopened._extra_sources[0].path == replacement
+        assert [char.text for char in reopened._extra_sources[0].track.lines[0].chars] == ["c", "d"]
+        assert reopened._subtitle_path == main
+    finally:
+        win.close()
+        if reopened is not None:
+            reopened.close()
 
 
 def test_external_sug_timestamp_change_uses_same_hot_reload_path(
@@ -3295,6 +3365,9 @@ def test_drop_panel_accepts_correct_extensions(qapp, monkeypatch, tmp_path):
     png.write_bytes(b"\x00")
 
     assert win._lyrics_panel.accepts(lrc) is True
+    kra = tmp_path / "x.KRA"
+    kra.write_text("[00:01.00]<00:01.00>a<00:02.00>", encoding="utf-8")
+    assert win._lyrics_panel.accepts(kra) is True
     assert win._lyrics_panel.accepts(mp4) is False
 
     assert win._preview_panel.accepts(mp4) is True
@@ -3566,39 +3639,35 @@ def test_lrc_and_sug_parsing_run_on_worker_threads(qapp, monkeypatch, tmp_path):
     sug = tmp_path / "worker.sug"
     _save_timing_sug(sug, [("君", 1000, 1400)])
 
-    lrc_threads: list[int] = []
     axes_threads: list[int] = []
-    whole_threads: list[int] = []
-    original_lrc = win._subtitle_source_loader.load_lrc
+    whole_threads: list[tuple[Path, int]] = []
     original_axes = win._subtitle_source_loader.load_sug_axes
     original_file = win._subtitle_source_loader.load_file
-
-    def load_lrc(path, **kwargs):
-        lrc_threads.append(threading.get_ident())
-        return original_lrc(path, **kwargs)
 
     def load_axes(path, **kwargs):
         axes_threads.append(threading.get_ident())
         return original_axes(path, **kwargs)
 
     def load_file(path, **kwargs):
-        whole_threads.append(threading.get_ident())
+        whole_threads.append((Path(path), threading.get_ident()))
         return original_file(path, **kwargs)
 
-    monkeypatch.setattr(win._subtitle_source_loader, "load_lrc", load_lrc)
     monkeypatch.setattr(win._subtitle_source_loader, "load_sug_axes", load_axes)
     monkeypatch.setattr(win._subtitle_source_loader, "load_file", load_file)
     try:
         assert win.load_from_lrc(lrc) is not None
+        kra = tmp_path / "worker.kra"
+        kra.write_text("[00:01.00]<00:01.00>a<00:02.00>\n", encoding="utf-8")
+        assert win.load_subtitle_source(kra) is not None
         assert win.load_from_sug(sug) is not None
         # 副源添加（load_file 路径）同样走 worker 解析。
         extra = tmp_path / "extra.lrc"
         extra.write_text("[00:05:00]x[00:06:00]\n", encoding="utf-8-sig")
         assert win.add_sug_as_extra_source(extra) is not None
         assert whole_threads
-        assert lrc_threads and all(thread != gui_thread for thread in lrc_threads)
+        assert {path for path, _thread in whole_threads} == {lrc, kra, extra}
         assert axes_threads and all(thread != gui_thread for thread in axes_threads)
-        assert all(thread != gui_thread for thread in whole_threads)
+        assert all(thread != gui_thread for _path, thread in whole_threads)
     finally:
         win.close()
 

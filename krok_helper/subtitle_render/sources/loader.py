@@ -6,6 +6,7 @@ from collections.abc import Collection
 from pathlib import Path
 from typing import Optional
 
+from krok_helper.subtitle_render.sources.kra import load_kra_timing_track
 from krok_helper.subtitle_render.sources.subtitles import load_nicokara_lrc
 from krok_helper.subtitle_render.sources.sug import (
     SugAxisTrack,
@@ -27,7 +28,7 @@ class SubtitleSourceLoader:
         singer_filter: Collection[str] | None = None,
         keep_singer_label_text: bool = False,
     ) -> TimingTrack:
-        """Load ``.sug`` with compensation and all other paths as Nicokara LRC."""
+        """Load SUG/KRA explicitly, retaining the legacy Nicokara LRC fallback."""
         path = Path(path)
         if path.suffix.lower() == ".sug":
             return load_sug_timing_track(
@@ -35,6 +36,8 @@ class SubtitleSourceLoader:
                 software_compensation_ms=int(software_compensation_ms),
                 singer_filter=singer_filter,
             )
+        if path.suffix.lower() == ".kra":
+            return load_kra_timing_track(path)
         return load_nicokara_lrc(path, keep_singer_label_text=keep_singer_label_text)
 
     @staticmethod

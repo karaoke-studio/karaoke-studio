@@ -478,7 +478,7 @@ from krok_helper.subtitle_render.frontend.widgets.theme import palette, themed
 apply_qfluent_menu_lifetime_patch()
 apply_qfluent_tooltip_parent_patch()
 
-SUBTITLE_FILTER = "SUG 项目 / Nicokara LRC (*.sug *.lrc);;SUG 项目 (*.sug);;Nicokara 逐字 LRC (*.lrc);;所有文件 (*.*)"
+SUBTITLE_FILTER = "SUG、LRC 等字幕文件 (*.sug *.lrc *.kra);;所有文件 (*.*)"
 
 _UNDO_STACK_LIMIT = 200
 """撤销栈上限（字幕轨道显示/隐藏时间编辑）。"""
@@ -4367,7 +4367,7 @@ class SubtitleRenderWindow(QWidget):
     def _browse_subtitle(self) -> None:
         start_dir = str(self._subtitle_path.parent) if self._subtitle_path else ""
         path_str, _ = QFileDialog.getOpenFileName(
-            self, "选择 SUG 项目或 Nicokara 逐字 LRC 文件", start_dir, SUBTITLE_FILTER
+            self, "选择 SUG、LRC 等字幕文件", start_dir, SUBTITLE_FILTER
         )
         if path_str:
             self.load_subtitle_source(Path(path_str))
@@ -5095,7 +5095,7 @@ class SubtitleRenderWindow(QWidget):
         generation: Optional[int] = None,
         refresh_lyrics_panel: bool = True,
     ) -> Optional[TimingTrack]:
-        """加载字幕源文件。支持 SUG 项目（.sug）与 Nicokara 逐字 LRC（.lrc）。
+        """加载 SUG、Nicokara LRC 或 KRA 字幕源文件。
 
         ``sug_axis_singer_ids`` / ``sug_axis_name`` 仅供工程打开使用：按工程快照
         里持久化的主轴过滤解析 ``.sug``（快照语义），而不是按文件当前的分组计
@@ -5113,7 +5113,7 @@ class SubtitleRenderWindow(QWidget):
                 generation=generation,
                 refresh_lyrics_panel=refresh_lyrics_panel,
             )
-        return self.load_from_lrc(
+        return self._load_single_track_source(
             path,
             generation=generation,
             refresh_lyrics_panel=refresh_lyrics_panel,
@@ -5131,10 +5131,24 @@ class SubtitleRenderWindow(QWidget):
         refresh_lyrics_panel: bool = True,
     ) -> Optional[TimingTrack]:
         """加载 Nicokara 逐字 LRC 文件。返回解析结果（失败返回 None 并弹错）。"""
+        return self._load_single_track_source(
+            path,
+            generation=generation,
+            refresh_lyrics_panel=refresh_lyrics_panel,
+        )
+
+    def _load_single_track_source(
+        self,
+        path: Path,
+        *,
+        generation: Optional[int] = None,
+        refresh_lyrics_panel: bool = True,
+    ) -> Optional[TimingTrack]:
+        """Load a single-track source through the same route used by reloads."""
         keep_labels = self._subtitle_loading_defaults.keep_singer_label_text
         try:
             track = self._run_cancelable_io(
-                lambda: self._subtitle_source_loader.load_lrc(
+                lambda: self._subtitle_source_loader.load_file(
                     Path(path),
                     keep_singer_label_text=keep_labels,
                 ),

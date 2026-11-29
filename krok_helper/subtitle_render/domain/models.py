@@ -10,9 +10,10 @@
    字幕源引用、背景、样式、输出参数。MVP 阶段 :class:`Style` / 序列化等仍为占位，
    后续 P0 任务（A4/A6/A8 等）落地。
 
-**字幕源格式**：支持 SUG 项目（``.sug``）与 Nicokara 逐字 LRC（``.lrc``）。
+**字幕源格式**：支持 SUG 项目（``.sug``）、Nicokara 逐字 LRC（``.lrc``）及 KRA（``.kra``）。
 ``.sug`` 直接读取 SUG domain 中的逐字时间戳、注音、演唱者/分色信息；``.lrc``
-保留对既有 Nicokara 文件的导入能力。不支持 ``.ass`` / ``.nkm``。
+保留对既有 Nicokara 文件的导入能力；``.kra`` 复用 SUG 的歌词导入与时间模型转换。
+不支持 ``.ass`` / ``.nkm``。
 """
 
 from __future__ import annotations
