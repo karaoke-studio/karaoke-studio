@@ -540,9 +540,14 @@ void PreparedScene::drawLine(SkCanvas& canvas, const Line& line, int tMs, bool t
     // Overlapping cells follow the existing GPU's per-character phase order:
     // unsung cells last-to-first, then sung cells, then wiping cells on top.
     // Each cell's own clip and colors are unchanged; only stacking differs.
-    const auto drawLayer = [&](Layer layer, const ImageFill (&images)[2], PhaseShaders shaders) {
-        for (std::size_t phase = 0; phase < shaders.size(); ++phase)
-            if (images[phase]) shaders[phase] = images[phase].shaderAt(canvas.getTotalMatrix());
+    const auto drawLayer = [&](Layer layer, const ImageFill (&images)[2], const MaterialPaint (&materials)[2],
+                               PhaseShaders shaders) {
+        for (std::size_t phase = 0; phase < shaders.size(); ++phase) {
+            if (images[phase])
+                shaders[phase] = images[phase].shaderAt(canvas.getTotalMatrix());
+            else if (materials[phase])
+                shaders[phase] = materials[phase].shaderAt(tMs);
+        }
         std::vector<PhaseShaders> roles;
         if (!line.roleBodyPaints.empty()) {
             roles.reserve(line.roleBodyPaints.size());
@@ -551,8 +556,14 @@ void PreparedScene::drawLine(SkCanvas& canvas, const Line& line, int tMs, bool t
                     : layer == Layer::Outline ? paint.outlineGradients : paint.outerGradients;
                 const auto& roleImages = layer == Layer::Body ? paint.images.body
                     : layer == Layer::Outline ? paint.images.outline : paint.images.outer;
-                for (std::size_t phase = 0; phase < pair.size(); ++phase)
-                    if (roleImages[phase]) pair[phase] = roleImages[phase].shaderAt(canvas.getTotalMatrix());
+                const auto& roleMaterials = layer == Layer::Body ? paint.materials.body
+                    : layer == Layer::Outline ? paint.materials.outline : paint.materials.outer;
+                for (std::size_t phase = 0; phase < pair.size(); ++phase) {
+                    if (roleImages[phase])
+                        pair[phase] = roleImages[phase].shaderAt(canvas.getTotalMatrix());
+                    else if (roleMaterials[phase])
+                        pair[phase] = roleMaterials[phase].shaderAt(tMs);
+                }
                 roles.push_back(std::move(pair));
             }
         }
@@ -617,6 +628,13 @@ void PreparedScene::drawLine(SkCanvas& canvas, const Line& line, int tMs, bool t
         const auto* bounds = line.characterFade.transforms() || rubyGeometryPhase || utopiaExitGlow ? nullptr : &line.paintBounds;
         layered = true;
         canvas.saveLayer(SkCanvas::SaveLayerRec(bounds, nullptr, SkCanvas::kF16ColorType));
+    }
+    std::optional<SkAutoCanvasRestore> postFilterRestore;
+    if (auto filter = line.postFilter.imageFilter(tMs, line.startMs, line.endMs)) {
+        postFilterRestore.emplace(&canvas, false);
+        SkPaint filterPaint;
+        filterPaint.setImageFilter(std::move(filter));
+        canvas.saveLayer(nullptr, &filterPaint);
     }
     // Draw shadows underneath glows so soft/dark shadows do not darken bright outer halos.
     const bool posedShadow = utopia || (titleOpacity >= 1.f
@@ -815,10 +833,12 @@ void PreparedScene::drawLine(SkCanvas& canvas, const Line& line, int tMs, bool t
             });
     }
     if (line.hasOuterOutline)
-        drawLayer(Layer::OuterOutline, line.images.outer, {line.beforeOuterGradient, line.afterOuterGradient});
+        drawLayer(Layer::OuterOutline, line.images.outer, line.materials.outer,
+                  {line.beforeOuterGradient, line.afterOuterGradient});
     if (line.hasOutline)
-        drawLayer(Layer::Outline, line.images.outline, {line.beforeOutlineGradient, line.afterOutlineGradient});
-    drawLayer(Layer::Body, line.images.body, {line.beforeGradient, line.afterGradient});
+        drawLayer(Layer::Outline, line.images.outline, line.materials.outline,
+                  {line.beforeOutlineGradient, line.afterOutlineGradient});
+    drawLayer(Layer::Body, line.images.body, line.materials.body, {line.beforeGradient, line.afterGradient});
     // The GPU repaints the sweeping cells after the body.
     const float scanlineAlpha = line.scanline.alphaAt(tMs);
     if (utopia) {
@@ -913,6 +933,15 @@ void PreparedScene::drawLine(SkCanvas& canvas, const Line& line, int tMs, bool t
         group.draw(canvas, tMs, rubyScale, line.rubySingingOrigin, rubyOpacity(group), wipeViewportHeight,
                    rubyPose(group), ownerPivot, rubyEntryScale(group));
     }
+    // Close the post-filter layer around glyph/scanline-band/ruby passes while keeping
+    // front particles, scanline columns/images, volume bars, and signal lamps sharp outside.
+    if (postFilterRestore) {
+        if (line.scanline.rubyHighlight && line.scanline.repaintsGlyphs()
+            && line.scanline.frontAt(line.cells, tMs, line.inkStart))
+            for (const auto& group : line.rubyGroups)
+                group.drawScanline(canvas, line.scanline, tMs, line.singingScale, line.rubySingingOrigin);
+        postFilterRestore.reset();
+    }
     // The GPU's front particle layer covers the main text and readings.
     if (!line.particles.empty()) {
         SkAutoCanvasRestore keep(&canvas, false);
@@ -920,7 +949,7 @@ void PreparedScene::drawLine(SkCanvas& canvas, const Line& line, int tMs, bool t
             canvas.saveLayer(SkCanvas::SaveLayerRec(nullptr, nullptr, SkCanvas::kF16ColorType));
         drawSingParticles(canvas, line.particles, tMs, true, line.vertical, sampledKind, quantizedKind);
     }
-    if (line.scanline.rubyHighlight && line.scanline.repaintsGlyphs()
+    if (!postFilterRestore && line.scanline.rubyHighlight && line.scanline.repaintsGlyphs()
         && line.scanline.frontAt(line.cells, tMs, line.inkStart))
         for (const auto& group : line.rubyGroups)
             group.drawScanline(canvas, line.scanline, tMs, line.singingScale, line.rubySingingOrigin);

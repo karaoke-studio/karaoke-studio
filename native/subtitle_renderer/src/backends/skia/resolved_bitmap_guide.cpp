@@ -25,7 +25,7 @@ bool near(double value, double expected) { return std::abs(value - expected) <= 
                                                      bool allowGradientGlow) {
     // Like the GPU, an image-painted guide glow tints with the paint's main colour.
     const auto supportsGlowPaint = [](const PaintStyle& paint) {
-        return paint.mode == "solid" || paint.mode == "image"
+        return paint.mode == "solid" || paint.mode == "image" || isMaterialMode(paint.mode)
             || (!paint.stops.empty() && isGradientMode(paint.mode));
     };
     const auto hasGlow = [](const std::string& kind) { return kind == "glow" || kind == "both"; };

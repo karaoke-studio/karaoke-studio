@@ -163,6 +163,7 @@ class RoleColorPropertyPageBuilder:
             ("径向渐变", "gradient_radial"),
             ("纵向拼色", "split_vertical"),
             ("图像", "image"),
+            ("材质", "material"),
         ]:
             host._fill_mode_combo.addItem(label, value)
         host._fill_mode_combo.hide()
@@ -181,6 +182,7 @@ class RoleColorPropertyPageBuilder:
                 ("gradient_radial", "径向"),
                 ("split_vertical", "拼色"),
                 ("image", "图像"),
+                ("material", "材质"),
             ),
             section,
             vertical=True,
@@ -263,6 +265,7 @@ class RoleColorPropertyPageBuilder:
             host._make_gradient_fill_page(),
             host._make_split_fill_page(),
             host._make_image_fill_page(),
+            host._make_material_fill_page(),
         )
         for page in fill_pages:
             host._fill_editor_stack.addWidget(page)

@@ -21,7 +21,7 @@ def reverse_singing_glow(item, source, *, allow_bitmap=False):
                    and not (allow_bitmap and guide_symbol_is_bitmap(c.vector_glyph))) for c in item.render_line.chars)):
         return False
     colors = effective_karaoke_colors(style)
-    return colors.before.shadow.mode == colors.after.shadow.mode == 'solid'
+    return colors.before.shadow.mode in {'solid', 'material'} and colors.after.shadow.mode in {'solid', 'material'}
 
 
 def vertical_singing_lines(ir, plan):

@@ -109,7 +109,8 @@ bool supportedFillMode(const QString &mode) {
         || mode == QStringLiteral("gradient_vertical")
         || mode == QStringLiteral("gradient_radial")
         || mode == QStringLiteral("split_vertical")
-        || mode == QStringLiteral("image");
+        || mode == QStringLiteral("image")
+        || mode == QStringLiteral("material");
 }
 
 PaintFillSpec solidPaintFill(const QString &color) {
@@ -232,6 +233,24 @@ PaintFillSpec paintFillSpec(const QJsonObject &object, const QString &fallback) 
     fill.radialCenterYPct = radialNumber(QStringLiteral("radial_center_y_pct"), 50.0, -50.0, 150.0);
     fill.radialRadiusXPct = radialNumber(QStringLiteral("radial_radius_x_pct"), 50.0, 1.0, 200.0);
     fill.radialRadiusYPct = radialNumber(QStringLiteral("radial_radius_y_pct"), 50.0, 1.0, 200.0);
+    const QString matKind = stringValue(object, QStringLiteral("material_kind"), QStringLiteral("chrome"));
+    fill.materialKind = (
+        matKind == QStringLiteral("iridescent")
+        || matKind == QStringLiteral("halftone")
+        || matKind == QStringLiteral("sparkle")
+    )
+        ? matKind
+        : QStringLiteral("chrome");
+    fill.materialSpeedPct = std::clamp(
+        intValue(object, QStringLiteral("material_speed_pct"), 40),
+        0,
+        200
+    );
+    fill.materialScalePct = std::clamp(
+        intValue(object, QStringLiteral("material_scale_pct"), 100),
+        25,
+        300
+    );
     return fill;
 }
 
@@ -1857,6 +1876,43 @@ void applyStyleSection(RenderConfig &cfg, const QJsonObject &style) {
         intValue(style, QStringLiteral("wipe_feather_px"), base.wipeFeatherPx),
         0,
         2000
+    );
+    base.postFilterEnabled = style.value(
+        QStringLiteral("post_filter_enabled")
+    ).toBool(base.postFilterEnabled);
+    {
+        const QString kind = stringValue(
+            style, QStringLiteral("post_filter_kind"), base.postFilterKind
+        );
+        base.postFilterKind = (
+            kind == QStringLiteral("wave")
+            || kind == QStringLiteral("glitch")
+            || kind == QStringLiteral("bloom")
+            || kind == QStringLiteral("none")
+        )
+            ? kind
+            : QStringLiteral("chromatic");
+    }
+    {
+        const QString trigger = stringValue(
+            style, QStringLiteral("post_filter_trigger"), base.postFilterTrigger
+        );
+        base.postFilterTrigger = (
+            trigger == QStringLiteral("singing")
+            || trigger == QStringLiteral("transition")
+        )
+            ? trigger
+            : QStringLiteral("always");
+    }
+    base.postFilterStrengthPct = std::clamp(
+        intValue(style, QStringLiteral("post_filter_strength_pct"), base.postFilterStrengthPct),
+        0,
+        100
+    );
+    base.postFilterParamPct = std::clamp(
+        intValue(style, QStringLiteral("post_filter_param_pct"), base.postFilterParamPct),
+        0,
+        100
     );
     const QString scanlineShape = stringValue(
         style, QStringLiteral("scanline_shape"), base.scanlineShape

@@ -301,6 +301,11 @@ struct TextStyle {
     float scanlineGlowRadius = 8.0f;
     std::string scanlineBlendMode = "normal";
     float wipeFeather = 0.0f;
+    bool postFilterEnabled = false;
+    std::string postFilterKind = "chromatic";
+    std::string postFilterTrigger = "always";
+    float postFilterStrength = 0.5f;
+    float postFilterParam = 0.5f;
     // Scan-line shape: "band" draws the highlight band; "flame" / "bubble"
     // replace it with a procedural fire / bubble column at the wipe front;
     // "image" overlays a user image asset (see scanlineImage* below).

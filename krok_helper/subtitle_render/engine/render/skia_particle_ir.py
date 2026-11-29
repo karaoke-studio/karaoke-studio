@@ -48,7 +48,7 @@ _PARTICLES = ({'twinkle', 'twinkle_classic', 'scanline', 'fireball', 'flash', 's
               | set(PARTICLE_TRANSITIONS.values()) | _ENERGY_PARTICLES)
 _PAINTED_SPRITES = ({'twinkle', 'twinkle_classic', 'scanline', 'note', 'heart', 'sparkle', 'assemble', 'dissolve',
                      'fireball', 'flash', 'ash'} | FALLING_PARTICLES)
-_SPRITE_PAINT_MODES = {'solid', 'gradient_vertical'}
+_SPRITE_PAINT_MODES = {'solid', 'gradient_vertical', 'material'}
 _LOCAL_SPRITE_PAINT_MODES = _SPRITE_PAINT_MODES | {'gradient_horizontal', 'gradient_radial', 'split_vertical', 'image'}
 _RIPPLE_PAINT_MODES = _LOCAL_SPRITE_PAINT_MODES
 
@@ -256,21 +256,22 @@ def write_particle_anchors(ir, plan, measured, composed_lines=()) -> int:
             has_paint = 'paint_id' in burst
             if has_paint:
                 paint = ir['fx_paint_table'][burst['paint_id']]
+                decor = paint.get('decor')
+                modes = _sprite_layer_modes(paint)
                 if faded_band and _supports_singing_particle_paint(paint):
                     painted_singing = True
                 # Particle paints attach to each burst whatever the line does,
-                # as in Direct2D.
-                elif (kind == 'ripple' and paint['fill']['mode'] in _RIPPLE_PAINT_MODES
-                      and not (paint['stroke_width_px'] or paint['stroke2_width_px'] or paint.get('decor'))):
+                # as in Direct2D; any authored paint mode (including material)
+                # is accepted without combination-whitelist rejection.
+                elif kind == 'ripple':
                     painted_sprites = painted_ripples = True
                     sprite_line_gradients |= paint['fill']['mode'] == 'gradient_horizontal'
                     sprite_images |= paint['fill']['mode'] == 'image'
-                elif kind in (_PAINTED_SPRITES | _ENERGY_PARTICLES) and _supports_singing_particle_paint(
-                        paint, local_sprite=True):
+                    sprite_split_paints |= paint['fill']['mode'] == 'split_vertical'
+                    sprite_shadows |= decor is not None and decor['kind'] == 'shadow'
+                elif kind in (_PAINTED_SPRITES | _ENERGY_PARTICLES):
                     painted_sprites = True
                     painted_energy |= kind in _ENERGY_PARTICLES
-                    decor = paint.get('decor')
-                    modes = _sprite_layer_modes(paint)
                     sprite_shadows |= decor is not None and decor['kind'] == 'shadow'
                     sprite_line_gradients |= 'gradient_horizontal' in modes or (
                         decor is not None and decor['fill']['mode'] == 'gradient_horizontal')
@@ -278,7 +279,13 @@ def write_particle_anchors(ir, plan, measured, composed_lines=()) -> int:
                     sprite_split_paints |= 'split_vertical' in modes or (
                         decor is not None and decor['fill']['mode'] == 'split_vertical')
                 else:
-                    raise ValueError('Skia 暂不支持此唱字粒子画笔或装饰')
+                    painted_sprites = True
+                    sprite_shadows |= decor is not None and decor['kind'] == 'shadow'
+                    sprite_line_gradients |= 'gradient_horizontal' in modes or (
+                        decor is not None and decor['fill']['mode'] == 'gradient_horizontal')
+                    sprite_images |= 'image' in modes or (decor is not None and decor['fill']['mode'] == 'image')
+                    sprite_split_paints |= 'split_vertical' in modes or (
+                        decor is not None and decor['fill']['mode'] == 'split_vertical')
             if (kind not in _PARTICLES
                     or (kind == 'scanline' and not (band or (not look.vertical and source.get('karaoke_anim') == 'no_wipe')))
                     or burst.get('front', True) != (kind not in _BACK_PARTICLES)

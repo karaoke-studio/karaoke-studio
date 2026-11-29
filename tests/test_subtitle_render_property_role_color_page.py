@@ -58,6 +58,9 @@ class _Host:
     def _make_image_fill_page(self):
         return QWidget()
 
+    def _make_material_fill_page(self):
+        return QWidget()
+
     def _on_ruby_colors_follow_main_toggled(self, _checked):
         pass
 
@@ -86,7 +89,7 @@ def test_role_color_builder_preserves_tabs_layers_and_editor_order(qapp) -> None
     assert host._color_subject_combo.count() == 2
     assert host._color_layer_combo.count() == 5
     assert host._color_layer_pill.current() == "text"
-    assert host._fill_mode_combo.count() == 6
+    assert host._fill_mode_combo.count() == 7
     assert host._fill_mode_pill.current() == "solid"
     assert list(host._fill_mode_pill._buttons.keys()) == [
         "solid",
@@ -94,8 +97,9 @@ def test_role_color_builder_preserves_tabs_layers_and_editor_order(qapp) -> None
         "gradient_radial",
         "split_vertical",
         "image",
+        "material",
     ]
-    assert host._fill_editor_stack.count() == 4
+    assert host._fill_editor_stack.count() == 5
     assert host._decoration_type_combo.count() == 3
     assert host._shadow_enabled_check.text() == "阴影"
     assert host._glow_enabled_check.text() == "发光"
@@ -280,5 +284,134 @@ def test_property_panel_gradient_angle_radial_space_and_font_preview(qapp) -> No
     assert imgs[0] != imgs[2]
     assert imgs[0] != imgs[3]
     assert imgs[3] != imgs[4]
+    panel.close()
+    panel.deleteLater()
+
+
+def test_surface_material_serialization_property_panel_and_preview(qapp) -> None:
+    from dataclasses import replace
+    from krok_helper.subtitle_render.domain.paint import PaintFill
+    from krok_helper.subtitle_render.serialization.paint import (
+        paint_fill_from_dict,
+        paint_fill_to_dict,
+    )
+    from krok_helper.subtitle_render.frontend.properties.controls.effect_preview import (
+        MATERIAL_META,
+        SingingEffectPreviewCanvas,
+    )
+    from krok_helper.subtitle_render.frontend.properties.property_panel import (
+        PropertyPanel,
+    )
+
+    solid_payload = paint_fill_to_dict(PaintFill(mode="solid", color="#112233"))
+    assert "material_kind" not in solid_payload
+    assert "material_speed_pct" not in solid_payload
+    assert "material_scale_pct" not in solid_payload
+
+    mat = PaintFill(
+        mode="material",
+        color="#FFCC66",
+        gradient_space="glyph",
+        material_kind="sparkle",
+        material_speed_pct=135,
+        material_scale_pct=210,
+    )
+    payload = paint_fill_to_dict(mat)
+    assert payload["mode"] == "material"
+    assert payload["material_kind"] == "sparkle"
+    restored = paint_fill_from_dict(payload, fallback="#FFFFFF")
+    assert restored.mode == mat.mode
+    assert restored.color == mat.color
+    assert restored.gradient_space == mat.gradient_space
+    assert restored.material_kind == mat.material_kind
+    assert restored.material_speed_pct == mat.material_speed_pct
+    assert restored.material_scale_pct == mat.material_scale_pct
+
+    clamped = paint_fill_from_dict(
+        {
+            "mode": "material",
+            "color": "#FFFFFF",
+            "material_kind": "unknown_kind",
+            "material_speed_pct": 999,
+            "material_scale_pct": 1,
+        },
+        fallback="#FFFFFF",
+    )
+    assert clamped.material_kind == "chrome"
+    assert clamped.material_speed_pct == 200
+    assert clamped.material_scale_pct == 25
+
+    panel = PropertyPanel()
+    panel._fill_mode_pill._buttons["material"].click()
+    assert panel._fill_mode_pill.current() == "material"
+    assert panel._fill_editor_stack.currentIndex() == 4
+    assert [
+        panel._paint_material_kind_combo.itemData(i)
+        for i in range(panel._paint_material_kind_combo.count())
+    ] == ["chrome", "iridescent", "halftone", "sparkle"]
+    assert [
+        panel._paint_material_space_combo.itemData(i)
+        for i in range(panel._paint_material_space_combo.count())
+    ] == ["line", "glyph"]
+
+    panel._paint_material_kind_combo.setCurrentIndex(
+        panel._paint_material_kind_combo.findData("iridescent")
+    )
+    panel._paint_material_space_combo.setCurrentIndex(
+        panel._paint_material_space_combo.findData("glyph")
+    )
+    panel._paint_material_speed_control.setValue(95)
+    panel._paint_material_scale_control.setValue(160)
+    fill = panel._current_paint_fill()
+    assert fill.mode == "material"
+    assert fill.material_kind == "iridescent"
+    assert fill.gradient_space == "glyph"
+    assert fill.material_speed_pct == 95
+    assert fill.material_scale_pct == 160
+
+    synced_fill = PaintFill(
+        mode="material",
+        color="#88EEFF",
+        gradient_space="line",
+        material_kind="halftone",
+        material_speed_pct=25,
+        material_scale_pct=140,
+    )
+    panel.set_style(
+        replace(
+            panel.subtitle_style,
+            karaoke_colors=replace(
+                panel.subtitle_style.karaoke_colors,
+                after=replace(panel.subtitle_style.karaoke_colors.after, text=synced_fill),
+            ),
+        )
+    )
+    assert panel._fill_mode_pill.current() == "material"
+    assert panel._paint_material_kind_combo.currentData() == "halftone"
+    assert panel._paint_material_space_combo.currentData() == "line"
+    assert panel._paint_material_speed_control.value() == 25
+    assert panel._paint_material_scale_control.value() == 140
+
+    # Live hover demo produces distinct frames per material kind and over time.
+    assert set(MATERIAL_META) == {"chrome", "iridescent", "halftone", "sparkle"}
+    frames = []
+    preview_canvas = SingingEffectPreviewCanvas("material", "chrome", style=panel.subtitle_style)
+    for kind in ("chrome", "iridescent", "halftone", "sparkle"):
+        preview_canvas.set_effect("material", kind)
+        preview_canvas._phase = 0.35
+        img = preview_canvas.grab().toImage()
+        assert not img.isNull()
+        frames.append(img)
+    for i in range(len(frames)):
+        for j in range(i + 1, len(frames)):
+            assert frames[i] != frames[j]
+
+    preview_canvas.set_effect("material", "chrome")
+    preview_canvas._phase = 0.75
+    later = preview_canvas.grab().toImage()
+    assert later != frames[0]
+    preview_canvas.close()
+    preview_canvas.deleteLater()
+
     panel.close()
     panel.deleteLater()

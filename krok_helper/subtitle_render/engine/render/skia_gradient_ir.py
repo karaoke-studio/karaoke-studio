@@ -12,7 +12,8 @@ from .skia_scanline_ir import fixed_faded_utopia_band
 
 
 _GRADIENTS = {'gradient_horizontal', 'gradient_vertical', 'gradient_radial', 'split_vertical'}
-_TEXTURED = _GRADIENTS | {'image'}
+_DOMAIN_PAINTS = _GRADIENTS | {'material'}
+_TEXTURED = _DOMAIN_PAINTS | {'image'}
 
 
 def _declare_role_body_paints(ir, plan):
@@ -178,7 +179,7 @@ def write_body_gradient_bounds(ir, plan):
         if annotated:
             colors = effective_ruby_karaoke_colors(look)
             ruby_modes = {colors.before.text.mode, colors.after.text.mode}
-            independent_gradient = bool(ruby_modes & _GRADIENTS) and not modes & _GRADIENTS
+            independent_gradient = bool(ruby_modes & _DOMAIN_PAINTS) and not modes & _DOMAIN_PAINTS
             independent_image = 'image' in ruby_modes and 'image' not in modes
             independent_ruby_fill |= (
                 (independent_gradient or independent_image)
@@ -192,7 +193,7 @@ def write_body_gradient_bounds(ir, plan):
                          and faded_band_singing_particles(source, look) and look.scanline_mode in {'default', 'color'})
         vector_band = ('p07_faded_scanline_prefix_guides' in ir['required_features']
                        and (fixed_faded_utopia_band(source, look) or particle_band))
-        faded_band = (vector_band or particle_band) and modes <= {'solid', 'gradient_vertical'}
+        faded_band = (vector_band or particle_band) and modes <= {'solid', 'gradient_vertical', 'material'}
         paint_fade = ('fade' in animations and animations <= {'none', 'fade'}
                       and source.get('karaoke_anim') == 'none' and not annotated
                       and not (source.get('scanline') or source.get('fx_bursts') or source.get('zoom_pulse')))
@@ -204,10 +205,10 @@ def write_body_gradient_bounds(ir, plan):
         palette_band = (source.get('scanline') and look.scanline_shape == 'band' and look.scanline_mode == 'brighten'
                         and source.get('karaoke_anim') == 'utopia' and not source.get('zoom_pulse')
                         and not source.get('fx_bursts') and 'fade' in animations and animations <= {'none', 'fade'}
-                        and modes <= {'solid', 'gradient_vertical'})
+                        and modes <= {'solid', 'gradient_vertical', 'material'})
         moving = (not source.get('scanline') and not source.get('fx_bursts')
                   and animations != {'none'}
-                  and ordinary_line_animation(source) and modes <= {'solid', 'gradient_vertical'}
+                  and ordinary_line_animation(source) and modes <= {'solid', 'gradient_vertical', 'material'}
                   and source.get('karaoke_anim') == 'utopia' and not source.get('zoom_pulse'))
         unannotated_singing = (not (look.vertical or look.right_to_left or annotated)
                                and animations == {'none'}
@@ -232,10 +233,10 @@ def write_body_gradient_bounds(ir, plan):
         directional_paints |= static_directional
         vertical_paints |= static_vertical
         if annotated:
-            ruby_gradient = ruby_gradient or bool(modes & _GRADIENTS and ruby_modes & _GRADIENTS)
+            ruby_gradient = ruby_gradient or bool(modes & _DOMAIN_PAINTS and ruby_modes & _DOMAIN_PAINTS)
             ruby_image = ruby_image or ('image' in modes and 'image' in ruby_modes)
         images = images or 'image' in modes
-        if not modes & _GRADIENTS:
+        if not modes & _DOMAIN_PAINTS:
             continue
         boxes, bitmap_boxes = [], []
         for cell in final['cells']:

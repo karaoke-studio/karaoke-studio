@@ -45,7 +45,7 @@ private:
     SkMatrix unitPose(const ResolvedCell&, const SkMatrix& pose, std::optional<SkPoint> ownerPivot) const;
     float wipeStart() const;
     float frontAt(int timeMs, float startEdge) const;
-    sk_sp<SkShader> fillShader(const SkCanvas&, bool after) const;
+    sk_sp<SkShader> fillShader(const SkCanvas&, bool after, int timeMs) const;
     std::vector<ResolvedCell> cells_;
     StaticShadow shadow_;
     std::optional<std::size_t> glowOffset_;
@@ -64,10 +64,11 @@ private:
     std::array<sk_sp<SkShader>, 2> outlineGradients_, outerOutlineGradients_;
     ScanlineGradients scanlineGradients_;
     std::array<ImageFill, 2> outlineImages_, outerOutlineImages_;
+    std::array<MaterialPaint, 2> fillMaterials_, outlineMaterials_, outerOutlineMaterials_;
     std::vector<BodyPaint> cellPaints_;
     float wipeFeather_ = 0.f;
     // Outer outline, primary outline and fill shaders of one phase.
-    std::array<sk_sp<SkShader>, 3> layerShaders(const SkCanvas&, bool after) const;
-    std::array<sk_sp<SkShader>, 3> cellShaders(const SkCanvas&, std::size_t index, bool after) const;
+    std::array<sk_sp<SkShader>, 3> layerShaders(const SkCanvas&, bool after, int timeMs) const;
+    std::array<sk_sp<SkShader>, 3> cellShaders(const SkCanvas&, std::size_t index, bool after, int timeMs) const;
 };
 }

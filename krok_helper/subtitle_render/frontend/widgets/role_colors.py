@@ -96,6 +96,14 @@ def fill_description(fill: PaintFill) -> str:
         return f"图片 · {Path(fill.image_path).name}{suffix}"
     if fill.mode == "solid":
         return fill.color.upper()
+    if fill.mode == "material":
+        mat_label = {
+            "chrome": "流光镀铬",
+            "iridescent": "全息镭射",
+            "halftone": "半调网点",
+            "sparkle": "星尘闪粉",
+        }.get(fill.material_kind, "材质")
+        return f"材质 · {mat_label} {fill.color.upper()}"
     stops = split_gradient_stops(fill) if fill.mode == "split_vertical" else gradient_stops(fill)
     label = {
         "gradient_horizontal": "横向渐变",

@@ -79,6 +79,7 @@ private:
         sk_sp<SkShader> beforeGradient, afterGradient;
         sk_sp<SkShader> beforeOutlineGradient, afterOutlineGradient, beforeOuterGradient, afterOuterGradient;
         LineImageFills images;
+        LineMaterialFills materials;
         std::vector<BodyPaint> roleBodyPaints;
         StaticShadow shadow;
         std::vector<StaticShadow> cellShadows;
@@ -105,6 +106,7 @@ private:
         SkRect bitmapClipInk = SkRect::MakeEmpty();
         bool transformedWipe = false;
         float wipeFeather = 0.f;
+        PostFilter postFilter;
         ScanlineBand scanline;
         std::optional<ShapeSignal> shapeSignal;
         std::optional<VolumeSignal> volumeSignal;

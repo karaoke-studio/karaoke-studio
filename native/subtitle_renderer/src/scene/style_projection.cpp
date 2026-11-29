@@ -144,6 +144,27 @@ void applyResolvedStyle(
     target.wipeFeather = static_cast<float>(
         std::max(source.wipeFeatherPx, 0) * scale
     );
+    target.postFilterEnabled = source.postFilterEnabled;
+    if (source.postFilterKind == QStringLiteral("wave")
+        || source.postFilterKind == QStringLiteral("glitch")
+        || source.postFilterKind == QStringLiteral("bloom")
+        || source.postFilterKind == QStringLiteral("none")) {
+        target.postFilterKind = source.postFilterKind.toStdString();
+    } else {
+        target.postFilterKind = "chromatic";
+    }
+    if (source.postFilterTrigger == QStringLiteral("singing")
+        || source.postFilterTrigger == QStringLiteral("transition")) {
+        target.postFilterTrigger = source.postFilterTrigger.toStdString();
+    } else {
+        target.postFilterTrigger = "always";
+    }
+    target.postFilterStrength = std::clamp(
+        static_cast<float>(source.postFilterStrengthPct) / 100.0f, 0.0f, 1.0f
+    );
+    target.postFilterParam = std::clamp(
+        static_cast<float>(source.postFilterParamPct) / 100.0f, 0.0f, 1.0f
+    );
     target.scanlineShape = (
         source.scanlineShape == QStringLiteral("flame")
         || source.scanlineShape == QStringLiteral("bubble")

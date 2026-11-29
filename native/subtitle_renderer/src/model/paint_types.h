@@ -52,12 +52,19 @@ struct PaintStyle {
     float radialCenterY = 0.5f;
     float radialRadiusX = 0.5f;
     float radialRadiusY = 0.5f;
+    std::string materialKind = "chrome";
+    int materialSpeedPct = 40;
+    int materialScalePct = 100;
     bool operator==(const PaintStyle &) const = default;
 };
 
 inline bool isGradientMode(const std::string& mode) {
     return mode == "gradient_horizontal" || mode == "gradient_vertical"
         || mode == "gradient_radial" || mode == "split_vertical";
+}
+
+inline bool isMaterialMode(const std::string& mode) {
+    return mode == "material";
 }
 
 }  // namespace krok::subtitle::native

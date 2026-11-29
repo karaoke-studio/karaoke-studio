@@ -56,6 +56,19 @@ def _image_payload(fill):
     return {'path': str(fill.image_path or ''), 'scale_pct': fill.image_scale_pct}
 
 
+def _material_payload(fill):
+    payload = {
+        'mode': 'material',
+        'color': list(rgba(fill.color)),
+        'material_kind': str(fill.material_kind or 'chrome'),
+        'material_speed_pct': int(fill.material_speed_pct),
+        'material_scale_pct': int(fill.material_scale_pct),
+    }
+    if fill.gradient_space != 'line':
+        payload['gradient_space'] = fill.gradient_space
+    return payload
+
+
 def lower_sources(prepared):
     sources, indices = [], {}
     for line_index, local in enumerate(prepared.geometry.ruby.lines):
@@ -76,7 +89,7 @@ def lower_appearance(style, *, legacy_vertical_gradient=False):
     colors = effective_ruby_karaoke_colors(style)
     result = {'paint': {'before': list(rgba(colors.before.text.color)),
                         'after': list(rgba(colors.after.text.color))}}
-    gradients, static_gradients, images = {}, {}, {}
+    gradients, static_gradients, images, materials = {}, {}, {}, {}
     for phase, palette in (('before', colors.before), ('after', colors.after)):
         fill = palette.text
         if fill.mode == 'solid':
@@ -84,8 +97,11 @@ def lower_appearance(style, *, legacy_vertical_gradient=False):
         if fill.mode == 'image':
             images[phase] = _image_payload(fill)
             continue
+        if fill.mode == 'material':
+            materials[phase] = _material_payload(fill)
+            continue
         if fill.mode not in _GRADIENT_MODES:
-            raise ValueError('Skia 下方注音文字画笔类型不支持')
+            continue
         gradient = _gradient_payload(fill)
         if (legacy_vertical_gradient and fill.mode == 'gradient_vertical'
                 and fill.gradient_angle_deg is None and fill.gradient_space == 'line'):
@@ -99,8 +115,10 @@ def lower_appearance(style, *, legacy_vertical_gradient=False):
         result['fill_gradient_with_main'] = style.ruby_horizontal_gradient_with_main
     if images:
         result['static_fill_image'] = images
+    if materials:
+        result['static_fill_material'] = materials
     # Like the GPU, lower outlines paint with the lower reading's own stroke fills.
-    outline_gradients, outline_images = {}, {}
+    outline_gradients, outline_images, outline_materials = {}, {}, {}
     for layer, width in (('stroke', ruby_stroke_width(style)), ('stroke2', ruby_stroke2_width(style))):
         if width <= 0:
             continue
@@ -110,11 +128,15 @@ def lower_appearance(style, *, legacy_vertical_gradient=False):
                 outline_gradients.setdefault(layer, {})[phase] = _gradient_payload(fill)
             elif fill.mode == 'image':
                 outline_images.setdefault(layer, {})[phase] = _image_payload(fill)
+            elif fill.mode == 'material':
+                outline_materials.setdefault(layer, {})[phase] = _material_payload(fill)
     if outline_gradients:
         result['lower_outline_gradient'] = outline_gradients
         result['outline_gradient_with_main'] = style.ruby_horizontal_gradient_with_main
     if outline_images:
         result['lower_outline_image'] = outline_images
+    if outline_materials:
+        result['lower_outline_material'] = outline_materials
     glow, shadow, shadow_gradients, shadow_images, glow_gradients, glow_images = {}, {}, {}, {}, {}, {}
     ruby_shadow_defaults = materialize_ruby_decoration_changes(style)
     for phase, kind in (('before', before), ('after', after)):
@@ -129,20 +151,16 @@ def lower_appearance(style, *, legacy_vertical_gradient=False):
         glow_layer = state.glow or shadow_layer
         if kind in {'glow', 'both'} and radius > 0:
             layer = glow_layer
-            if layer.mode not in {'solid', 'image', *_GRADIENT_MODES}:
-                raise ValueError('Skia 下方注音发光画笔类型无效')
             color = list(rgba(layer.color))
             glow[phase] = {'radius': radius, 'color': color,
                            'concentration': ruby_glow_concentration_level(style, after=sung),
                            'strength': normalize_glow_strength(style.glow_strength)}
             if layer.mode == 'image':
                 glow_images[phase] = _image_payload(layer)
-            elif layer.mode != 'solid':
+            elif layer.mode in _GRADIENT_MODES:
                 glow_gradients[phase] = _gradient_payload(layer)
         if kind in {'shadow', 'both'}:
             layer = shadow_layer
-            if layer.mode not in {'solid', 'image', *_GRADIENT_MODES}:
-                raise ValueError('Skia 下方注音阴影画笔类型无效')
             color = list(rgba(layer.color))
             blur = style.ruby_shadow_blur_px
             spread = style.ruby_shadow_spread_px
@@ -155,7 +173,7 @@ def lower_appearance(style, *, legacy_vertical_gradient=False):
             shadow[phase] = shadow_state
             if layer.mode == 'image':
                 shadow_images[phase] = _image_payload(layer)
-            elif layer.mode != 'solid':
+            elif layer.mode in _GRADIENT_MODES:
                 shadow_gradients[phase] = _gradient_payload(layer)
     if glow:
         result['lower_glow'] = glow

@@ -120,7 +120,7 @@ def scanline_features(track, style, lines, particle_band_tracks, vertical_singin
             look = replace(look, lower_ruby_enabled=has_lower)
         role_fill = scanline_role_fill(look)
         role_motion = (look.scanline_mode == 'role' and look.scanline_shape == 'band'
-                       and (role_fill is None or role_fill.mode == 'solid')
+                       and (role_fill is None or role_fill.mode in {'solid', 'material'})
                        and line.get('karaoke_anim') == 'none' and not look.lower_ruby_enabled)
         # Like the GPU, every horizontal line draws its chosen shape in place of
         # the band, whatever its colour mode, animation, particles or direction.
@@ -152,7 +152,7 @@ def scanline_features(track, style, lines, particle_band_tracks, vertical_singin
                           and has_readings and ordinary and bool(bursts)
                           and line.get('karaoke_anim') == 'none' and not look.right_to_left and not source.wipe_reverse
                           and not (line.get('zoom_pulse') or line.get('stroke_flash') or look.lower_ruby_enabled)
-                          and (role_fill is None or role_fill.mode == 'solid')
+                          and (role_fill is None or role_fill.mode in {'solid', 'material'})
                           and all(burst['kind'] == 'scanline' for burst in bursts))
         chars = render_line_with_guide_symbols(source).chars
         inline_roles = any(c.role_label is not None for c in chars)
@@ -177,7 +177,7 @@ def scanline_features(track, style, lines, particle_band_tracks, vertical_singin
                                  or has_readings or with_zoom_or_flash or bursts))
         body_shadow = uses_authored_decoration(look, 'shadow')
         role_scaled = (look.scanline_mode == 'role' and look.scanline_shape == 'band' and utopia and ordinary
-                       and (role_fill is None or role_fill.mode == 'solid')
+                       and (role_fill is None or role_fill.mode in {'solid', 'material'})
                        and not (look.right_to_left or look.lower_ruby_enabled or inline_roles or vector_guides
                                 or line.get('stroke_flash') or bursts or body_shadow
                                 or uses_authored_decoration(look, 'glow')))

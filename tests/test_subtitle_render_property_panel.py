@@ -5864,6 +5864,7 @@ def test_property_panel_fill_modes_use_compact_svg_icon_buttons(qapp):
         "gradient_radial": "径向",
         "split_vertical": "拼色",
         "image": "图像",
+        "material": "材质",
     }
 
     for key, label in expected_labels.items():

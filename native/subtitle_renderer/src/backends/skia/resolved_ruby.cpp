@@ -57,6 +57,7 @@ bool matchesOutline(const OutlinePaint& outline, const PaintStyle& before, const
     const auto supported = [allowGradient, allowHorizontal, allowSplit](const PaintStyle& paint) {
         return paint.mode == "solid" || paint.mode == "image" || (allowGradient
             && (paint.mode == "gradient_vertical" || paint.mode == "gradient_radial"
+                || isMaterialMode(paint.mode)
                 || (allowHorizontal && paint.mode == "gradient_horizontal")
                 || (allowSplit && paint.mode == "split_vertical")));
     };
@@ -199,6 +200,24 @@ PaintStyle lowerImage(const QJsonObject& payload, const char* phase) {
     fill.imagePath = path.toString();
     fill.imageScalePct = integer(image.value("scale_pct"), 1, 1000, "Skia 下方注音图片画笔缩放参数无效");
     return scene::projectPaint(fill, QStringLiteral("#FFFFFF"));
+}
+PaintStyle lowerMaterial(const QJsonObject& payload, const char* phase) {
+    const auto value = payload.value(phase);
+    const auto material = value.toObject();
+    if (!value.isObject())
+        throw BackendError("Skia 下方注音材质画笔参数无效");
+    PaintStyle fill;
+    fill.mode = "material";
+    const auto c = rgbaPaint(material.value("color"));
+    fill.color = RgbaColor{std::uint8_t(c >> 16), std::uint8_t(c >> 8), std::uint8_t(c), std::uint8_t(c >> 24)};
+    const auto kind = material.value("material_kind").toString(QStringLiteral("chrome"));
+    fill.materialKind = (kind == "iridescent" || kind == "halftone" || kind == "sparkle")
+        ? kind.toStdString() : std::string("chrome");
+    fill.materialSpeedPct = std::clamp(material.value("material_speed_pct").toInt(40), 0, 200);
+    fill.materialScalePct = std::clamp(material.value("material_scale_pct").toInt(100), 25, 300);
+    const auto space = material.value("gradient_space").toString(QStringLiteral("line"));
+    fill.gradientSpace = (space == "glyph") ? std::string("glyph") : std::string("line");
+    return fill;
 }
 float lowerGlowStrength(const QJsonValue& value) {
     const double n = value.toDouble();
@@ -364,7 +383,8 @@ std::vector<::subtitle::skia::ResolvedRubyGroup> resolvedSkiaRubyGroups(
             const auto& decor = after ? paint.rubyAfterDecorPaint : paint.rubyBeforeDecorPaint;
             const float x = paint.rubyShadowOffsetXForState(after), y = paint.rubyShadowOffsetYForState(after);
             const bool imagePaint = decor.mode == "image";
-            ::subtitle::skia::ShadowState state{true, x, y, (imagePaint || decor.mode == "solid") ? argb(decor.color) : 0u};
+            ::subtitle::skia::ShadowState state{true, x, y,
+                (imagePaint || decor.mode == "solid" || isMaterialMode(decor.mode)) ? argb(decor.color) : 0u};
             state.blur = paint.rubyShadowBlur;
             state.spread = paint.rubyShadowSpread;
             if (imagePaint) state.image = imageCache.fill(decor, scene.layoutReferenceScale);
@@ -404,16 +424,25 @@ std::vector<::subtitle::skia::ResolvedRubyGroup> resolvedSkiaRubyGroups(
             if (payload.contains("before")) lowerBefore = lowerImage(payload, "before");
             if (payload.contains("after")) lowerAfter = lowerImage(payload, "after");
         }
+        if (object.contains("static_fill_material")) {
+            const auto payload = object.value("static_fill_material").toObject();
+            if (!lower || !validPhases(payload))
+                throw BackendError("Skia 下方注音材质画笔参数无效");
+            if (payload.contains("before")) lowerBefore = lowerMaterial(payload, "before");
+            if (payload.contains("after")) lowerAfter = lowerMaterial(payload, "after");
+        }
         const auto& beforeFill = lower ? lowerBefore : paint.rubyBeforeFillPaint;
         const auto& afterFill = lower ? lowerAfter : paint.rubyAfterFillPaint;
         const bool gradientFill = rubyFillGradientMode(beforeFill) || rubyFillGradientMode(afterFill);
+        const bool materialFill = isMaterialMode(beforeFill.mode) || isMaterialMode(afterFill.mode);
         const bool imageFill = beforeFill.mode == "image" || afterFill.mode == "image";
         const bool allowRoleFill = roleBounds && features.contains("p06_ruby_role_paints")
             && (line.karaokeAnimation == "none" || features.contains("p07_role_singing_scale"));
         const bool independentFill = staticLine && roleBounds && !rtl && scene.charStyles.empty()
             && features.contains("p06_independent_ruby_fill");
         const auto validFill = [](const auto& fill) {
-            return fill.mode == "solid" || rubyFillGradientMode(fill) || fill.mode == "image";
+            return fill.mode == "solid" || rubyFillGradientMode(fill) || fill.mode == "image"
+                || isMaterialMode(fill.mode);
         };
         if (!lower && (!validFill(paint.rubyBeforeFillPaint) || !validFill(paint.rubyAfterFillPaint)))
             throw BackendError("Skia 注音填充画笔模式无效");
@@ -465,9 +494,24 @@ std::vector<::subtitle::skia::ResolvedRubyGroup> resolvedSkiaRubyGroups(
                 throw BackendError("Skia 下方注音渐变描边缺少能力声明或格式无效");
             return lowerGradient(authored, phase);
         };
-        const std::array<PaintStyle, 2> lowerStroke{lowerOutlinePaint("stroke", "before"), lowerOutlinePaint("stroke", "after")};
-        const std::array<PaintStyle, 2> lowerStroke2{lowerOutlinePaint("stroke2", "before"),
-                                                     lowerOutlinePaint("stroke2", "after")};
+        std::array<PaintStyle, 2> lowerStroke{lowerOutlinePaint("stroke", "before"), lowerOutlinePaint("stroke", "after")};
+        std::array<PaintStyle, 2> lowerStroke2{lowerOutlinePaint("stroke2", "before"),
+                                               lowerOutlinePaint("stroke2", "after")};
+        if (object.contains("lower_outline_material")) {
+            const auto materials = object.value("lower_outline_material").toObject();
+            if (!lower || materials.isEmpty())
+                throw BackendError("Skia 下方注音材质描边格式无效");
+            const auto loadLowerMaterials = [&](const char* layer, std::array<PaintStyle, 2>& target) {
+                if (!materials.contains(layer)) return;
+                const auto phases = materials.value(layer).toObject();
+                if (!validPhases(phases))
+                    throw BackendError("Skia 下方注音材质描边阶段无效");
+                if (phases.contains("before")) target[0] = lowerMaterial(phases, "before");
+                if (phases.contains("after")) target[1] = lowerMaterial(phases, "after");
+            };
+            loadLowerMaterials("stroke", lowerStroke);
+            loadLowerMaterials("stroke2", lowerStroke2);
+        }
         const auto lowerOutlineWithMain = object.value("outline_gradient_with_main");
         if (object.contains("lower_outline_gradient") != lowerOutlineWithMain.isBool())
             throw BackendError("Skia 下方注音渐变描边缺少能力声明或格式无效");
@@ -479,10 +523,17 @@ std::vector<::subtitle::skia::ResolvedRubyGroup> resolvedSkiaRubyGroups(
             : (paint.rubyBeforeStrokePaint.mode == "image" || paint.rubyAfterStrokePaint.mode == "image");
         const auto& beforePrimary = lower ? lowerStroke[0] : paint.rubyBeforeStrokePaint;
         const auto& afterPrimary = lower ? lowerStroke[1] : paint.rubyAfterStrokePaint;
-        const bool protectPrimary = primary.width && (primary.hasAlpha() || imageOutline || (gradientOutlines
-            && (paintNeedsBodyProtection(beforePrimary) || paintNeedsBodyProtection(afterPrimary))));
-        const bool protectFill = imageFill || (before >> 24) < 255 || (after >> 24) < 255 || (gradientFill
-            && (paintNeedsBodyProtection(beforeFill) || paintNeedsBodyProtection(afterFill)));
+        const auto& beforeSecondary = lower ? lowerStroke2[0] : paint.rubyBeforeStroke2Paint;
+        const auto& afterSecondary = lower ? lowerStroke2[1] : paint.rubyAfterStroke2Paint;
+        const bool materialOutlines = (primary.width
+                && (isMaterialMode(beforePrimary.mode) || isMaterialMode(afterPrimary.mode)))
+            || (secondary.width && (isMaterialMode(beforeSecondary.mode) || isMaterialMode(afterSecondary.mode)));
+        const bool protectPrimary = primary.width && (primary.hasAlpha() || imageOutline
+            || ((gradientOutlines || materialOutlines)
+                && (paintNeedsBodyProtection(beforePrimary) || paintNeedsBodyProtection(afterPrimary))));
+        const bool protectFill = imageFill || (before >> 24) < 255 || (after >> 24) < 255
+            || ((gradientFill || materialFill)
+                && (paintNeedsBodyProtection(beforeFill) || paintNeedsBodyProtection(afterFill)));
         const float innerWidth = float(primary.width * glyphs.dpr);
         const float secondaryWidth = float(secondary.width * glyphs.dpr);
         const float outerWidth = float((primary.width + secondary.width) * glyphs.dpr);
@@ -673,7 +724,8 @@ std::vector<::subtitle::skia::ResolvedRubyGroup> resolvedSkiaRubyGroups(
             glow.after.extendedColor = extended(lowerGlowAfter);
         }
         SkRect ink = SkRect::MakeEmpty();
-        if (gradientFill || gradientOutlines || beforeShadowGradient || afterShadowGradient || lowerGlowGradient
+        if (gradientFill || materialFill || gradientOutlines || materialOutlines
+            || beforeShadowGradient || afterShadowGradient || lowerGlowGradient
             || (hasGlow && glowPaints != GlowPaintSupport::Solid))
             for (const auto& cell : cells)
                 if (!cell.path.isEmpty()) ink.join(cell.path.computeTightBounds());
@@ -766,12 +818,39 @@ std::vector<::subtitle::skia::ResolvedRubyGroup> resolvedSkiaRubyGroups(
                           roleGlow && !lower ? role : -1, std::move(glowGradients), rtl, utopiaExitOwner,
                           std::move(outlineGradients), std::move(outerOutlineGradients), std::move(scanlineGradients),
                           dripComposition});
+        const auto rubyMaterialBounds = [&](const PaintStyle& p, const SkRect& ownInk, const SkRect* sharedMain) {
+            if (followsMain && roleCombined && !roleCombined->isEmpty()) return *roleCombined;
+            if (sharedMain && !sharedMain->isEmpty() && paint.rubyHorizontalGradientWithMain) return *sharedMain;
+            return (roleRuby && !roleRuby->isEmpty()) ? *roleRuby : ownInk;
+        };
+        const auto makeRubyMat = [&](const PaintStyle& p, const SkRect& ownInk, const SkRect* sharedMain) {
+            return ::subtitle::skia::surfaceMaterial(p, rubyMaterialBounds(p, ownInk, sharedMain),
+                                                     scene.layoutReferenceScale);
+        };
+        if (materialFill) {
+            groups.back().fillMaterials = {makeRubyMat(beforeFill, ink, sharedFillBounds),
+                                           makeRubyMat(afterFill, ink, sharedFillBounds)};
+        }
+        if (materialOutlines && primary.width) {
+            groups.back().outlineMaterials = {makeRubyMat(*strokePaints[0], outlineInk, outlineBounds),
+                                              makeRubyMat(*strokePaints[1], outlineInk, outlineBounds)};
+        }
+        if (materialOutlines && secondary.width) {
+            groups.back().outerOutlineMaterials = {makeRubyMat(*stroke2Paints[0], outlineInk, outlineBounds),
+                                                   makeRubyMat(*stroke2Paints[1], outlineInk, outlineBounds)};
+        }
         const auto isGlyphGrad = [](const PaintStyle& p) {
             return isGradientMode(p.mode) && p.gradientSpace == "glyph";
         };
+        const auto isGlyphMat = [](const PaintStyle& p) {
+            return isMaterialMode(p.mode) && p.gradientSpace == "glyph";
+        };
         const bool anyGlyphRuby = (gradientFill && (isGlyphGrad(beforeFill) || isGlyphGrad(afterFill)))
+            || (materialFill && (isGlyphMat(beforeFill) || isGlyphMat(afterFill)))
             || (gradientOutlines && primary.width && (isGlyphGrad(*strokePaints[0]) || isGlyphGrad(*strokePaints[1])))
-            || (gradientOutlines && secondary.width && (isGlyphGrad(*stroke2Paints[0]) || isGlyphGrad(*stroke2Paints[1])));
+            || (materialOutlines && primary.width && (isGlyphMat(*strokePaints[0]) || isGlyphMat(*strokePaints[1])))
+            || (gradientOutlines && secondary.width && (isGlyphGrad(*stroke2Paints[0]) || isGlyphGrad(*stroke2Paints[1])))
+            || (materialOutlines && secondary.width && (isGlyphMat(*stroke2Paints[0]) || isGlyphMat(*stroke2Paints[1])));
         if (anyGlyphRuby) {
             auto& grp = groups.back();
             grp.cellPaints.reserve(grp.cells.size());
@@ -786,17 +865,35 @@ std::vector<::subtitle::skia::ResolvedRubyGroup> resolvedSkiaRubyGroups(
                             if (isGlyphGrad(afterFill))
                                 cellPaint.gradients[1] = ::subtitle::skia::lineGradient(afterFill, cellInk, outlinePad, canvasBounds);
                         }
+                        if (materialFill) {
+                            if (isGlyphMat(beforeFill))
+                                cellPaint.materials.body[0] = ::subtitle::skia::surfaceMaterial(beforeFill, cellInk, scene.layoutReferenceScale);
+                            if (isGlyphMat(afterFill))
+                                cellPaint.materials.body[1] = ::subtitle::skia::surfaceMaterial(afterFill, cellInk, scene.layoutReferenceScale);
+                        }
                         if (gradientOutlines && primary.width) {
                             if (isGlyphGrad(*strokePaints[0]))
                                 cellPaint.outlineGradients[0] = ::subtitle::skia::lineGradient(*strokePaints[0], cellInk, outlinePad, canvasBounds);
                             if (isGlyphGrad(*strokePaints[1]))
                                 cellPaint.outlineGradients[1] = ::subtitle::skia::lineGradient(*strokePaints[1], cellInk, outlinePad, canvasBounds);
                         }
+                        if (materialOutlines && primary.width) {
+                            if (isGlyphMat(*strokePaints[0]))
+                                cellPaint.materials.outline[0] = ::subtitle::skia::surfaceMaterial(*strokePaints[0], cellInk, scene.layoutReferenceScale);
+                            if (isGlyphMat(*strokePaints[1]))
+                                cellPaint.materials.outline[1] = ::subtitle::skia::surfaceMaterial(*strokePaints[1], cellInk, scene.layoutReferenceScale);
+                        }
                         if (gradientOutlines && secondary.width) {
                             if (isGlyphGrad(*stroke2Paints[0]))
                                 cellPaint.outerGradients[0] = ::subtitle::skia::lineGradient(*stroke2Paints[0], cellInk, outlinePad, canvasBounds);
                             if (isGlyphGrad(*stroke2Paints[1]))
                                 cellPaint.outerGradients[1] = ::subtitle::skia::lineGradient(*stroke2Paints[1], cellInk, outlinePad, canvasBounds);
+                        }
+                        if (materialOutlines && secondary.width) {
+                            if (isGlyphMat(*stroke2Paints[0]))
+                                cellPaint.materials.outer[0] = ::subtitle::skia::surfaceMaterial(*stroke2Paints[0], cellInk, scene.layoutReferenceScale);
+                            if (isGlyphMat(*stroke2Paints[1]))
+                                cellPaint.materials.outer[1] = ::subtitle::skia::surfaceMaterial(*stroke2Paints[1], cellInk, scene.layoutReferenceScale);
                         }
                     }
                 }

@@ -252,7 +252,8 @@ RenderScene skiaSceneFromIr(const QJsonObject& ir, bool staticTitle) {
         const bool rubyScanline = !rubyGroups.isEmpty() && features.contains("p07_ruby_scanline");
         const bool roleScanlineParticles = features.contains("p07_role_scanline_particles") && rubyScanline
             && !cfg.vertical && !cfg.rightToLeft && resolved.scanlineMode == "role" && resolved.scanlineShape == "band"
-            && resolved.scanlineRolePaint.mode == "solid" && !source.zoomPulseEnabled
+            && (resolved.scanlineRolePaint.mode == "solid" || resolved.scanlineRolePaint.mode == "material")
+            && !source.zoomPulseEnabled
             && source.entryAnimation == "none" && source.exitAnimation == "none"
             && std::ranges::all_of(source.fxBursts, [](const auto& burst) { return burst.kind == "scanline"; });
         const bool movingRoleScanline = features.contains("p07_role_scanline_line_animation")

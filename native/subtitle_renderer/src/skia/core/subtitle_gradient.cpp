@@ -156,6 +156,8 @@ float outlineVisualPad(float strokeWidth, float stroke2Width, float layoutScale)
 bool paintNeedsBodyProtection(const krok::subtitle::native::PaintStyle& paint) {
     if (krok::subtitle::native::isGradientMode(paint.mode))
         return std::any_of(paint.stops.begin(), paint.stops.end(), [](const auto& stop) { return stop.color.alpha < 255; });
+    if (krok::subtitle::native::isMaterialMode(paint.mode))
+        return paint.color.alpha < 255;
     return paint.mode != "solid" || paint.color.alpha < 255;
 }
 }

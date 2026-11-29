@@ -77,6 +77,9 @@ struct PaintFillSpec {
     double radialCenterYPct = 50.0;
     double radialRadiusXPct = 50.0;
     double radialRadiusYPct = 50.0;
+    QString materialKind = QStringLiteral("chrome");
+    int materialSpeedPct = 40;
+    int materialScalePct = 100;
 };
 
 struct TimingLine {
@@ -432,6 +435,11 @@ struct ResolvedStyle {
     int scanlineGlowPx = 8;
     QString scanlineBlendMode = QStringLiteral("normal");
     int wipeFeatherPx = 0;
+    bool postFilterEnabled = false;
+    QString postFilterKind = QStringLiteral("chromatic");
+    QString postFilterTrigger = QStringLiteral("always");
+    int postFilterStrengthPct = 50;
+    int postFilterParamPct = 50;
     // 扫字线形态（"band" / "flame" / "bubble" / "image"）：烈焰棒/水泡替换
     // 普通高亮带，由渲染端生成程序化柱状图样；自定义图片在锋面叠加用户
     // 素材（见下方 scanline_image_* 字段组）；缺省 band 兼容旧 IR。

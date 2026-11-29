@@ -1316,6 +1316,21 @@ class Style:
     wipe_feather_px: int = 0
     """未唱→已唱走字边界的软边羽化宽度（像素，1080 基准，0 = 经典硬切；仅 Skia 渲染生效）。"""
 
+    post_filter_enabled: bool = False
+    """画面后期开关：作用于文字本体与字内扫字高亮带，绕开行背景与粒子挂件；仅 Skia 渲染生效。"""
+
+    post_filter_kind: str = "chromatic"
+    """画面后期类型：``chromatic``（棱镜色散）/ ``wave``（水波微震）/ ``glitch``（CRT 故障）/ ``bloom``（高光柔焦）。"""
+
+    post_filter_trigger: str = "always"
+    """画面后期触发时机：``always``（全程）/ ``singing``（仅唱字时）/ ``transition``（入退场）。"""
+
+    post_filter_strength_pct: int = 50
+    """画面后期效果强度（0~100%）。"""
+
+    post_filter_param_pct: int = 50
+    """画面后期次级参数（0~100%，按效果分别对应色散角度/波动频率/闪烁节奏/柔焦半径）。"""
+
     scanline_effect: ScanlineEffect = "none"
     """扫字线粒子特效：沿走字锋面发射装饰粒子（见 :data:`SCANLINE_EFFECT_KINDS`）。
 
@@ -3142,6 +3157,22 @@ def style_from_dict(payload: object, *, legacy_project: bool = False) -> Style:
                 if value in {"normal", "screen", "add"}
                 else defaults.scanline_blend_mode
             )
+        elif key == "post_filter_enabled":
+            changes[key] = bool(value) if isinstance(value, bool) else defaults.post_filter_enabled
+        elif key == "post_filter_kind":
+            changes[key] = (
+                value
+                if value in {"chromatic", "wave", "glitch", "bloom", "none"}
+                else defaults.post_filter_kind
+            )
+        elif key == "post_filter_trigger":
+            changes[key] = (
+                value
+                if value in {"always", "singing", "transition"}
+                else defaults.post_filter_trigger
+            )
+        elif key in {"post_filter_strength_pct", "post_filter_param_pct"}:
+            changes[key] = max(0, min(_int_value(value, getattr(defaults, key)), 100))
         elif key == "scanline_effect":
             if value in {"flame", "bubble"}:
                 # 旧试行档位（粒子形态的火焰/气泡）升级为「形态」：读到旧值

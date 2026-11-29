@@ -132,6 +132,12 @@ void resolveRoleBodyPaints(::subtitle::skia::ResolvedLine& line, const TextLine&
     const auto isGlyphGradient = [](const PaintStyle& paint) {
         return isGradientMode(paint.mode) && paint.gradientSpace == "glyph";
     };
+    const auto isGlyphMaterial = [](const PaintStyle& paint) {
+        return isMaterialMode(paint.mode) && paint.gradientSpace == "glyph";
+    };
+    const auto isGlyphDomain = [&](const PaintStyle& paint) {
+        return isGlyphGradient(paint) || isGlyphMaterial(paint);
+    };
     std::map<int, ::subtitle::skia::BodyPaint> glyphBasePaints;
     for (auto& [role, domain] : bounds.roles) {
         const auto& look = role < 0 ? base : styles[role];
@@ -141,30 +147,41 @@ void resolveRoleBodyPaints(::subtitle::skia::ResolvedLine& line, const TextLine&
         const bool outline = look.strokeWidth > 0 && needsPaint(look.beforeStrokePaint, look.afterStrokePaint);
         const bool outer = look.stroke2Width > 0 && needsPaint(look.beforeStroke2Paint, look.afterStroke2Paint);
         if (!needsPaint(look.beforeFillPaint, look.afterFillPaint) && !outline && !outer) continue;
-        const bool hasGlyphSpace = isGlyphGradient(look.beforeFillPaint) || isGlyphGradient(look.afterFillPaint)
-            || (outline && (isGlyphGradient(look.beforeStrokePaint) || isGlyphGradient(look.afterStrokePaint)))
-            || (outer && (isGlyphGradient(look.beforeStroke2Paint) || isGlyphGradient(look.afterStroke2Paint)));
+        const bool hasGlyphSpace = isGlyphDomain(look.beforeFillPaint) || isGlyphDomain(look.afterFillPaint)
+            || (outline && (isGlyphDomain(look.beforeStrokePaint) || isGlyphDomain(look.afterStrokePaint)))
+            || (outer && (isGlyphDomain(look.beforeStroke2Paint) || isGlyphDomain(look.afterStroke2Paint)));
         ::subtitle::skia::BodyPaint prepared;
-        const auto prepare = [&](const PaintStyle& paint, ::subtitle::skia::ImageFill& image, bool stroke) {
+        const auto roleInkRect = [&]() -> const SkRect& {
+            return (look.rubyColorsFollowMain && !domain.rubyInk.isEmpty())
+                ? domain.combinedInk
+                : (!domain.ink.isEmpty() ? domain.ink : bounds.line);
+        };
+        const auto prepare = [&](const PaintStyle& paint, ::subtitle::skia::ImageFill& image,
+                                   ::subtitle::skia::MaterialPaint& material, bool stroke) {
             if (paint.mode == "solid") return sk_sp<SkShader>{};
             if (paint.mode == "image") {
                 image = images.fill(paint, scale);
                 return sk_sp<SkShader>{};
             }
             if (paint.gradientSpace == "glyph") return sk_sp<SkShader>{};
-            const SkRect& roleInk = (look.rubyColorsFollowMain && !domain.rubyInk.isEmpty())
-                ? domain.combinedInk
-                : (!domain.ink.isEmpty() ? domain.ink : bounds.line);
-            return ::subtitle::skia::lineGradient(paint, roleInk, bounds.outlinePad, canvasBounds);
+            if (isMaterialMode(paint.mode)) {
+                material = ::subtitle::skia::surfaceMaterial(paint, roleInkRect(), scale);
+                return sk_sp<SkShader>{};
+            }
+            return ::subtitle::skia::lineGradient(paint, roleInkRect(), bounds.outlinePad, canvasBounds);
         };
-        prepared.gradients = {prepare(look.beforeFillPaint, prepared.images.body[0], false),
-                              prepare(look.afterFillPaint, prepared.images.body[1], false)};
+        prepared.gradients = {prepare(look.beforeFillPaint, prepared.images.body[0], prepared.materials.body[0], false),
+                              prepare(look.afterFillPaint, prepared.images.body[1], prepared.materials.body[1], false)};
         if (outline)
-            prepared.outlineGradients = {prepare(look.beforeStrokePaint, prepared.images.outline[0], true),
-                                         prepare(look.afterStrokePaint, prepared.images.outline[1], true)};
+            prepared.outlineGradients = {prepare(look.beforeStrokePaint, prepared.images.outline[0],
+                                                 prepared.materials.outline[0], true),
+                                         prepare(look.afterStrokePaint, prepared.images.outline[1],
+                                                 prepared.materials.outline[1], true)};
         if (outer)
-            prepared.outerGradients = {prepare(look.beforeStroke2Paint, prepared.images.outer[0], true),
-                                       prepare(look.afterStroke2Paint, prepared.images.outer[1], true)};
+            prepared.outerGradients = {prepare(look.beforeStroke2Paint, prepared.images.outer[0],
+                                               prepared.materials.outer[0], true),
+                                       prepare(look.afterStroke2Paint, prepared.images.outer[1],
+                                               prepared.materials.outer[1], true)};
         if (hasGlyphSpace) {
             glyphBasePaints.emplace(role, std::move(prepared));
         } else {
@@ -179,19 +196,23 @@ void resolveRoleBodyPaints(::subtitle::skia::ResolvedLine& line, const TextLine&
             const auto& look = role < 0 ? base : styles[role];
             const SkRect cellInk = line.cells[index].path.computeTightBounds();
             auto cellPaint = it->second;
-            const auto overrideGlyph = [&](const PaintStyle& paint, sk_sp<SkShader>& target) {
-                if (isGlyphGradient(paint) && !cellInk.isEmpty())
+            const auto overrideGlyph = [&](const PaintStyle& paint, sk_sp<SkShader>& target,
+                                         ::subtitle::skia::MaterialPaint& material) {
+                if (cellInk.isEmpty()) return;
+                if (isGlyphGradient(paint))
                     target = ::subtitle::skia::lineGradient(paint, cellInk, bounds.outlinePad, canvasBounds);
+                else if (isGlyphMaterial(paint))
+                    material = ::subtitle::skia::surfaceMaterial(paint, cellInk, scale);
             };
-            overrideGlyph(look.beforeFillPaint, cellPaint.gradients[0]);
-            overrideGlyph(look.afterFillPaint, cellPaint.gradients[1]);
+            overrideGlyph(look.beforeFillPaint, cellPaint.gradients[0], cellPaint.materials.body[0]);
+            overrideGlyph(look.afterFillPaint, cellPaint.gradients[1], cellPaint.materials.body[1]);
             if (look.strokeWidth > 0) {
-                overrideGlyph(look.beforeStrokePaint, cellPaint.outlineGradients[0]);
-                overrideGlyph(look.afterStrokePaint, cellPaint.outlineGradients[1]);
+                overrideGlyph(look.beforeStrokePaint, cellPaint.outlineGradients[0], cellPaint.materials.outline[0]);
+                overrideGlyph(look.afterStrokePaint, cellPaint.outlineGradients[1], cellPaint.materials.outline[1]);
             }
             if (look.stroke2Width > 0) {
-                overrideGlyph(look.beforeStroke2Paint, cellPaint.outerGradients[0]);
-                overrideGlyph(look.afterStroke2Paint, cellPaint.outerGradients[1]);
+                overrideGlyph(look.beforeStroke2Paint, cellPaint.outerGradients[0], cellPaint.materials.outer[0]);
+                overrideGlyph(look.afterStroke2Paint, cellPaint.outerGradients[1], cellPaint.materials.outer[1]);
             }
             line.cells[index].bodyPaintIndex = int(line.roleBodyPaints.size());
             line.roleBodyPaints.push_back(std::move(cellPaint));
@@ -278,7 +299,7 @@ void resolveRoleShadows(::subtitle::skia::ResolvedLine& line, const TextLine& so
             shadow = skiaStaticShadow(look);
             if (bounds) {
                 const auto prepare = [&](auto& state, const PaintStyle& paint) {
-                    if (!state.enabled || paint.mode == "solid") return;
+                    if (!state.enabled || paint.mode == "solid" || isMaterialMode(paint.mode)) return;
                     if (paint.mode == "image") {
                         state.image = images.fill(paint, layoutScale);
                         state.color = SkColorSetARGB(paint.color.alpha, paint.color.red, paint.color.green, paint.color.blue);

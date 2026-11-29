@@ -32,10 +32,12 @@ void supportedStyle(const TextStyle& s, bool canonical, const SkiaPaintCapabilit
         return !paint.stops.empty() && isGradientMode(paint.mode);
     };
     const auto supportedBodyFill = [&](const PaintStyle& paint) {
-        return paint.mode == "solid" || (caps.bodyGradients && gradient(paint)) || (caps.imageFills && paint.mode == "image");
+        return paint.mode == "solid" || (caps.bodyGradients && (gradient(paint) || isMaterialMode(paint.mode)))
+            || (caps.imageFills && paint.mode == "image");
     };
     const auto supportedOutline = [&](const PaintStyle& paint) {
-        return paint.mode == "solid" || (caps.outlineGradients && gradient(paint)) || (caps.imageFills && paint.mode == "image");
+        return paint.mode == "solid" || (caps.outlineGradients && (gradient(paint) || isMaterialMode(paint.mode)))
+            || (caps.imageFills && paint.mode == "image");
     };
     const auto supportedDecoration = [&](bool after) {
         const auto kind = s.decorationKindForState(after);
@@ -101,7 +103,7 @@ void supportedStyle(const TextStyle& s, bool canonical, const SkiaPaintCapabilit
 }
 }
 bool supportsSkiaGlowPaint(const PaintStyle& paint, GlowPaintSupport support) {
-    if (paint.mode == "solid") return true;
+    if (paint.mode == "solid" || paint.mode == "material") return true;
     if (paint.stops.empty() || support == GlowPaintSupport::Solid) return false;
     return paint.mode == "gradient_vertical"
         || (support == GlowPaintSupport::LineGradients && isGradientMode(paint.mode));
@@ -112,7 +114,7 @@ bool supportsSkiaShadowPaint(const PaintStyle& paint, bool gradients) {
 }
 
 bool hasVisibleGradientStops(const PaintStyle& paint) {
-    return paint.mode != "solid" && supportsSkiaShadowPaint(paint, true)
+    return isGradientMode(paint.mode) && supportsSkiaShadowPaint(paint, true)
         && std::ranges::any_of(paint.stops, [](const auto& stop) { return stop.color.alpha > 0; });
 }
 
@@ -183,7 +185,7 @@ SkMatrix skiaViewport(const RenderScene& scene) {
         const auto kind = style.decorationKindForState(after);
         auto state = ::subtitle::skia::ShadowState{kind == "shadow" || kind == "both",
             style.shadowOffsetXForState(after), style.shadowOffsetYForState(after),
-            paint.mode == "solid" ? argb(paint.color) : 0u};
+            (paint.mode == "solid" || isMaterialMode(paint.mode)) ? argb(paint.color) : 0u};
         state.blur = style.shadowBlur;
         state.spread = style.shadowSpread;
         return state;

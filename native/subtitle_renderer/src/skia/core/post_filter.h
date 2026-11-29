@@ -1,0 +1,29 @@
+#pragma once
+
+#include "include/core/SkImageFilter.h"
+#include "include/core/SkRefCnt.h"
+
+namespace subtitle::skia {
+
+enum class PostFilterKind { None, Chromatic, Wave, Glitch, Bloom };
+enum class PostFilterTrigger { Always, Singing, Transition };
+
+// Per-line post-processing filter wrapping the glyph/glow/stroke/scanline-band stack,
+// keeping line bands, particles, scanline columns, and signal widgets outside the filter.
+struct PostFilter {
+    PostFilterKind kind = PostFilterKind::None;
+    PostFilterTrigger trigger = PostFilterTrigger::Always;
+    float strength = 0.5f;   // Normalized [0, 1]
+    float param = 0.5f;      // Normalized [0, 1]
+    float layoutScale = 1.f; // Output height / 1080
+    int singStartMs = 0;
+    int singEndMs = 0;
+    int entryMs = 0;
+    int exitMs = 0;
+
+    bool active() const { return kind != PostFilterKind::None && strength > 0.f; }
+    float envelopeAt(int tMs, int lineStartMs, int lineEndMs) const;
+    sk_sp<SkImageFilter> imageFilter(int tMs, int lineStartMs, int lineEndMs) const;
+};
+
+} // namespace subtitle::skia

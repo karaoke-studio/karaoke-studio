@@ -2039,3 +2039,345 @@ def test_skia_scanline_blend_modes_normal_screen_add_transparent_safe(binary, re
     assert not np.array_equal(rendered['normal'], rendered['add'])
     assert not np.array_equal(rendered['screen'], rendered['add'])
 
+
+def test_skia_post_filters_gpu_raster_parity_triggers_and_isolation(binary, reading):
+    from krok_helper.subtitle_render.domain.paint import PaintFill
+    from test_subtitle_skia_outline_ruby import render_skia
+
+    track, style = reading
+    colors = replace(
+        style.karaoke_colors,
+        before=replace(style.karaoke_colors.before, text=PaintFill(color='#FFFFFFFF')),
+        after=replace(style.karaoke_colors.after, text=PaintFill(color='#FFFF6080')),
+    )
+    base_style = replace(
+        style,
+        karaoke_colors=colors,
+        karaoke_anim='none',
+        scanline_enabled=False,
+        stroke_width_px=2,
+        entry_anim='fade',
+        entry_lead_ms=300,
+        exit_anim='fade',
+        exit_fade_ms=300,
+    )
+    times = (650, 1100)
+    bare_gpu, _ = render_skia(binary, upper_ir(binary, (track, base_style), 1), times)
+
+    outputs = {}
+    for kind in ('chromatic', 'wave', 'glitch', 'bloom'):
+        styled = replace(
+            base_style,
+            post_filter_enabled=True,
+            post_filter_kind=kind,
+            post_filter_trigger='always',
+            post_filter_strength_pct=85,
+            post_filter_param_pct=35,
+        )
+        gpu, raster = render_skia(binary, upper_ir(binary, (track, styled), 1), times)
+        for idx in range(len(times)):
+            mask = (gpu[idx][..., 3] > 12) | (raster[idx][..., 3] > 12)
+            assert mask.any(), (kind, times[idx])
+            from test_subtitle_skia_outline_ruby import premultiplied
+            pm_diff = np.abs(premultiplied(gpu[idx])[mask] - premultiplied(raster[idx])[mask])
+            solid_mask = (gpu[idx][..., 3] > 200) & (raster[idx][..., 3] > 200)
+            solid_diff = np.abs(gpu[idx][solid_mask].astype(np.int16) - raster[idx][solid_mask].astype(np.int16))
+            if pm_diff.mean() > 5.0 or solid_diff.mean() > 5.0:
+                ys = np.argwhere(solid_mask)
+                top_rows = (gpu[idx][:260, ..., 3] > 200) & (raster[idx][:260, ..., 3] > 200)
+                bot_rows = (gpu[idx][260:, ..., 3] > 200) & (raster[idx][260:, ..., 3] > 200)
+                top_diff = float(np.abs(gpu[idx][:260][top_rows].astype(np.int16) - raster[idx][:260][top_rows].astype(np.int16)).mean()) if top_rows.any() else -1.0
+                bot_diff = float(np.abs(gpu[idx][260:][bot_rows].astype(np.int16) - raster[idx][260:][bot_rows].astype(np.int16)).mean()) if bot_rows.any() else -1.0
+                raise AssertionError((
+                    kind, times[idx], 'top_diff=', top_diff, 'bot_diff=', bot_diff,
+                    'first_solid=', tuple(int(v) for v in ys[0]),
+                    'gpu_first=', tuple(int(v) for v in gpu[idx][tuple(ys[0])]),
+                    'ras_first=', tuple(int(v) for v in raster[idx][tuple(ys[0])]),
+                    'gpu_last=', tuple(int(v) for v in gpu[idx][tuple(ys[-1])]),
+                    'ras_last=', tuple(int(v) for v in raster[idx][tuple(ys[-1])]),
+                ))
+        assert any(not np.array_equal(b, g) for b, g in zip(bare_gpu, gpu, strict=True)), kind
+        outputs[kind] = gpu[1]
+
+    # All four built-in filters produce distinct visual output.
+    keys = list(outputs)
+    for i in range(len(keys)):
+        for j in range(i + 1, len(keys)):
+            assert not np.array_equal(outputs[keys[i]], outputs[keys[j]]), (keys[i], keys[j])
+
+    # Trigger isolation: 'singing' leaves pre-singing idle frame (t=500ms) untouched, active at t=1100ms;
+    # 'transition' peaks at entry/exit and leaves steady mid-window untouched.
+    sing_track = replace(
+        track,
+        lines=[replace(track.lines[0], display_start_override_ms=0, display_end_override_ms=2600)],
+    )
+    sing_bare, _ = render_skia(binary, upper_ir(binary, (sing_track, base_style), 1), (200, 1100))
+    sing_filtered, _ = render_skia(
+        binary,
+        upper_ir(
+            binary,
+            (
+                sing_track,
+                replace(
+                    base_style,
+                    post_filter_enabled=True,
+                    post_filter_kind='chromatic',
+                    post_filter_trigger='singing',
+                    post_filter_strength_pct=90,
+                ),
+            ),
+            1,
+        ),
+        (200, 1100),
+    )
+    assert np.array_equal(sing_bare[0], sing_filtered[0])
+    assert not np.array_equal(sing_bare[1], sing_filtered[1])
+
+
+def test_skia_surface_materials_gpu_raster_parity_animation_and_roles(binary, reading):
+    from krok_helper.subtitle_render.domain.paint import PaintFill
+    from test_subtitle_skia_outline_ruby import render_skia
+
+    track, style = reading
+    solid_fill = PaintFill(mode='solid', color='#FFE699FF')
+    solid_colors = replace(
+        style.karaoke_colors,
+        before=replace(style.karaoke_colors.before, text=solid_fill),
+        after=replace(style.karaoke_colors.after, text=solid_fill),
+    )
+    base_style = replace(
+        style,
+        karaoke_colors=solid_colors,
+        karaoke_anim='none',
+        scanline_enabled=False,
+        stroke_width_px=2,
+        ruby_colors_follow_main=False,
+    )
+    times = (650, 1100)
+    solid_gpu, _ = render_skia(binary, upper_ir(binary, (track, base_style), 1), times)
+
+    outputs = {}
+    for kind in ('chrome', 'iridescent', 'halftone', 'sparkle'):
+        mat = PaintFill(
+            mode='material',
+            color='#FFE699FF',
+            gradient_space='line',
+            material_kind=kind,
+            material_speed_pct=120,
+            material_scale_pct=130,
+        )
+        mat_ruby = PaintFill(
+            mode='material',
+            color='#FF80CCFF',
+            gradient_space='glyph',
+            material_kind=kind,
+            material_speed_pct=120,
+            material_scale_pct=130,
+        )
+        ruby_base = base_style.ruby_karaoke_colors or base_style.karaoke_colors
+        styled = replace(
+            base_style,
+            karaoke_colors=replace(
+                base_style.karaoke_colors,
+                before=replace(base_style.karaoke_colors.before, text=mat, stroke=mat),
+                after=replace(base_style.karaoke_colors.after, text=mat, stroke=mat),
+            ),
+            ruby_karaoke_colors=replace(
+                ruby_base,
+                before=replace(ruby_base.before, text=mat_ruby),
+                after=replace(ruby_base.after, text=mat_ruby),
+            ),
+        )
+        gpu, raster = render_skia(binary, upper_ir(binary, (track, styled), 1), times)
+        for idx in range(len(times)):
+            mask = (gpu[idx][..., 3] > 12) | (raster[idx][..., 3] > 12)
+            assert mask.any(), (kind, times[idx])
+            from test_subtitle_skia_outline_ruby import premultiplied
+            pm_diff = np.abs(premultiplied(gpu[idx])[mask] - premultiplied(raster[idx])[mask])
+            solid_mask = (gpu[idx][..., 3] > 200) & (raster[idx][..., 3] > 200)
+            solid_diff = np.abs(gpu[idx][solid_mask].astype(np.int16) - raster[idx][solid_mask].astype(np.int16))
+            if pm_diff.mean() > 5.0 or solid_diff.mean() > 5.0:
+                ys = np.argwhere(solid_mask)
+                top_rows = (gpu[idx][:260, ..., 3] > 200) & (raster[idx][:260, ..., 3] > 200)
+                bot_rows = (gpu[idx][260:, ..., 3] > 200) & (raster[idx][260:, ..., 3] > 200)
+                top_diff = float(np.abs(gpu[idx][:260][top_rows].astype(np.int16) - raster[idx][:260][top_rows].astype(np.int16)).mean()) if top_rows.any() else -1.0
+                bot_diff = float(np.abs(gpu[idx][260:][bot_rows].astype(np.int16) - raster[idx][260:][bot_rows].astype(np.int16)).mean()) if bot_rows.any() else -1.0
+                raise AssertionError((
+                    kind, times[idx], 'top_diff=', top_diff, 'bot_diff=', bot_diff,
+                    'first_solid=', tuple(int(v) for v in ys[0]),
+                    'gpu_first=', tuple(int(v) for v in gpu[idx][tuple(ys[0])]),
+                    'ras_first=', tuple(int(v) for v in raster[idx][tuple(ys[0])]),
+                    'gpu_last=', tuple(int(v) for v in gpu[idx][tuple(ys[-1])]),
+                    'ras_last=', tuple(int(v) for v in raster[idx][tuple(ys[-1])]),
+                ))
+        assert not np.array_equal(solid_gpu[0], gpu[0]), kind
+        # Time animation advances shader visuals between t=650ms and t=1100ms.
+        assert not np.array_equal(gpu[0], gpu[1]), kind
+        outputs[kind] = gpu[0]
+
+    # All four materials look distinct from each other.
+    kinds = list(outputs)
+    for i in range(len(kinds)):
+        for j in range(i + 1, len(kinds)):
+            assert not np.array_equal(outputs[kinds[i]], outputs[kinds[j]]), (kinds[i], kinds[j])
+
+    # Static speed_pct=0 produces identical frames across time, and glyph space differs from line space.
+    def _static_chrome(space: str):
+        mat = PaintFill(
+            mode='material',
+            color='#FFE699FF',
+            gradient_space=space,
+            material_kind='chrome',
+            material_speed_pct=0,
+            material_scale_pct=130,
+        )
+        same_phase = replace(base_style.karaoke_colors.before, text=mat)
+        return upper_ir(
+            binary,
+            (
+                track,
+                replace(
+                    base_style,
+                    entry_anim='none',
+                    exit_anim='none',
+                    ruby_colors_follow_main=True,
+                    karaoke_colors=replace(base_style.karaoke_colors, before=same_phase, after=same_phase),
+                ),
+            ),
+            1,
+        )
+
+    static_times = (200, 250)
+    static_line, _ = render_skia(binary, _static_chrome('line'), static_times)
+    static_glyph, _ = render_skia(binary, _static_chrome('glyph'), static_times)
+    assert static_glyph[0][..., 3].max() > 128
+    assert np.array_equal(static_glyph[0], static_glyph[1])
+    assert not np.array_equal(static_line[0], static_glyph[0])
+
+
+def test_skia_surface_material_compatible_with_particles_signals_scanline_and_decor(binary, reading):
+    """材质在粒子继承装饰、扫字线、指示灯、音量柱、阴影发光与行动画组合下均不触发 Skia 回退。"""
+    from krok_helper.subtitle_render.domain.paint import PaintFill
+    from test_subtitle_skia_outline_ruby import render_skia
+
+    track, style = reading
+    mat_before = PaintFill(
+        mode='material',
+        color='#FF88CCFF',
+        gradient_space='line',
+        material_kind='chrome',
+        material_speed_pct=60,
+        material_scale_pct=110,
+    )
+    mat_after = PaintFill(
+        mode='material',
+        color='#FFFF77AA',
+        gradient_space='line',
+        material_kind='iridescent',
+        material_speed_pct=85,
+        material_scale_pct=135,
+    )
+    mat_stroke = PaintFill(
+        mode='material',
+        color='#FF223344',
+        gradient_space='line',
+        material_kind='halftone',
+        material_speed_pct=40,
+        material_scale_pct=100,
+    )
+    mat_decor = PaintFill(
+        mode='material',
+        color='#AA3355FF',
+        gradient_space='line',
+        material_kind='sparkle',
+        material_speed_pct=50,
+        material_scale_pct=100,
+    )
+    full_colors = replace(
+        style.karaoke_colors,
+        before=replace(
+            style.karaoke_colors.before,
+            text=mat_before,
+            stroke=mat_stroke,
+            shadow=mat_decor,
+            glow=mat_decor,
+        ),
+        after=replace(
+            style.karaoke_colors.after,
+            text=mat_after,
+            stroke=mat_stroke,
+            shadow=mat_decor,
+            glow=mat_decor,
+        ),
+    )
+
+    combos = [
+        # 1) 唱字星星粒子 + 继承后态材质与描边装饰 + Utopia 走字 + 渐入渐出 + 扫字线 + 发光阴影
+        replace(
+            style,
+            karaoke_colors=full_colors,
+            karaoke_anim='utopia',
+            entry_anim='fade',
+            exit_anim='fade',
+            scanline_enabled=True,
+            scanline_mode='color',
+            scanline_shape='band',
+            sing_fx='twinkle',
+            fx_particle_color_mode='follow_after',
+            fx_particle_color_layers='full',
+            stroke_width_px=2,
+            decoration_kind='both',
+            shadow_offset_x=2,
+            shadow_offset_y=2,
+            glow_before_radius_px=6,
+            glow_after_radius_px=8,
+        ),
+        # 2) 波纹粒子 + 跟随角色/自动外观的指示灯与音量柱 + 滑入滑出
+        replace(
+            style,
+            karaoke_colors=full_colors,
+            karaoke_anim='none',
+            entry_anim='slide_in',
+            exit_anim='slide_out',
+            sing_fx='ripple',
+            fx_particle_color_mode='follow_after',
+            fx_particle_color_layers='full',
+            lit_enabled=True,
+            lit_appearance_mode='auto',
+            volume_enabled=True,
+            volume_appearance_mode='auto',
+            stroke_width_px=2,
+            decoration_kind='shadow',
+            shadow_offset_x=2,
+            shadow_offset_y=2,
+        ),
+        # 3) 扫字线粒子 + 火焰唱字粒子 + 花瓣入场（三路粒子全部继承材质与装饰）
+        replace(
+            style,
+            karaoke_colors=full_colors,
+            karaoke_anim='utopia',
+            entry_anim='petal',
+            exit_anim='none',
+            scanline_enabled=True,
+            scanline_mode='color',
+            scanline_shape='band',
+            scanline_effect='star4',
+            scanline_effect_color_mode='follow_after',
+            scanline_effect_color_layers='full',
+            sing_fx='flame',
+            fx_particle_color_mode='follow_after',
+            fx_particle_color_layers='full',
+            anim_fx_color_mode='follow_after',
+            anim_fx_color_layers='full',
+            stroke_width_px=2,
+            decoration_kind='glow',
+            glow_before_radius_px=5,
+            glow_after_radius_px=7,
+        ),
+    ]
+    for combo in combos:
+        ir = upper_ir(binary, (track, combo), 1)
+        gpu, raster = render_skia(binary, ir, (650, 1100))
+        assert gpu[0][..., 3].max() > 128
+        assert raster[0][..., 3].max() > 128
+

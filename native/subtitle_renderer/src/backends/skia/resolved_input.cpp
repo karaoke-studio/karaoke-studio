@@ -407,6 +407,31 @@ void solidUndecodableDecorationImages(RenderScene& scene) {
         const bool transforms = prepared.characterFade.transforms() || geometry;
         prepared.transformedWipe = transforms && allowTransformedWipe;
         prepared.wipeFeather = std::isfinite(style.wipeFeather) ? std::max(style.wipeFeather, 0.f) : 0.f;
+        if (style.postFilterEnabled && style.postFilterKind != "none" && style.postFilterStrength > 0.f) {
+            using Kind = ::subtitle::skia::PostFilterKind;
+            using Trigger = ::subtitle::skia::PostFilterTrigger;
+            const auto pfKind = style.postFilterKind == "wave" ? Kind::Wave
+                : style.postFilterKind == "glitch" ? Kind::Glitch
+                : style.postFilterKind == "bloom" ? Kind::Bloom
+                : style.postFilterKind == "chromatic" ? Kind::Chromatic : Kind::None;
+            const auto pfTrigger = style.postFilterTrigger == "singing" ? Trigger::Singing
+                : style.postFilterTrigger == "transition" ? Trigger::Transition : Trigger::Always;
+            int singMin = std::numeric_limits<int>::max();
+            int singMax = std::numeric_limits<int>::min();
+            for (const auto& ch : line.chars) {
+                if (ch.startMs < ch.endMs) {
+                    singMin = std::min(singMin, ch.startMs);
+                    singMax = std::max(singMax, ch.endMs);
+                }
+            }
+            if (singMin > singMax) {
+                singMin = prepared.startMs;
+                singMax = prepared.startMs;
+            }
+            const float layoutScale = std::max(float(projected.height) / 1080.f, 0.25f);
+            prepared.postFilter = {pfKind, pfTrigger, style.postFilterStrength, style.postFilterParam,
+                                   layoutScale, singMin, singMax, line.entryDurationMs, line.exitDurationMs};
+        }
         const bool pivots = transforms || utopia || (!style.vertical && !line.bursts.empty());
         if (line.scanlineEnabled) {
             const float halfWidth = std::max(style.scanlineWidth, 1.f) * .5f;
@@ -605,7 +630,7 @@ void solidUndecodableDecorationImages(RenderScene& scene) {
             rubyTransition = RubyTransition::Fade;
         std::optional<RolePaintBounds> rolePaintBounds;
         const bool gradientScanlineRole = line.scanlineEnabled && style.scanlineMode == "role"
-            && style.scanlineRolePaint.mode != "solid" && features.contains("p07_scanline_role_gradient");
+            && isGradientMode(style.scanlineRolePaint.mode) && features.contains("p07_scanline_role_gradient");
         const bool hasRubyGroups = !source.value("ruby_groups").toArray().isEmpty();
         if (roleBodyPaints || roleShadowPaints || gradientGlowWithoutTexturedRoles || gradientScanlineRole || bodyShadowGradients
             || hasRubyGroups
@@ -660,7 +685,7 @@ void solidUndecodableDecorationImages(RenderScene& scene) {
         const bool inlineShadow = roleStaticShadow && hasInlineRoles;
         prepared.shadow = skiaStaticShadow(style);
         const auto prepareShadow = [&](auto& state, const PaintStyle& paint, bool after) {
-            if (!state.enabled || paint.mode == "solid") return;
+            if (!state.enabled || paint.mode == "solid" || isMaterialMode(paint.mode)) return;
             const bool imagePaint = paint.mode == "image";
             // Painted shadows compose with every layout and animation; posed
             // cells paint them in line space like the static shadow.
@@ -718,8 +743,8 @@ void solidUndecodableDecorationImages(RenderScene& scene) {
             }
         }
         const bool lineGradientGlow = gradientGlow
-            && ((prepared.glow.before.radius > 0 && style.beforeGlowPaint.mode != "solid")
-                || (prepared.glow.after.radius > 0 && style.afterGlowPaint.mode != "solid"));
+            && ((prepared.glow.before.radius > 0 && isGradientMode(style.beforeGlowPaint.mode))
+                || (prepared.glow.after.radius > 0 && isGradientMode(style.afterGlowPaint.mode)));
         // Image-painted glows are drawn per style group with the image brush.
         const bool imageGlow = (usesImageGlow(style) && (prepared.glow.before.radius > 0 || prepared.glow.after.radius > 0))
             || std::ranges::any_of(line.chars, [&](const auto& cell) {
@@ -814,46 +839,75 @@ void solidUndecodableDecorationImages(RenderScene& scene) {
                             ? horizontalInk : ink,
                         pad, canvasBounds);
                 };
+                const auto materialFor = [&](const PaintStyle& paint, const SkRect& rect) {
+                    return ::subtitle::skia::surfaceMaterial(paint, rect, projected.layoutReferenceScale);
+                };
                 prepared.beforeGradient = gradientFor(style.beforeFillPaint);
                 prepared.afterGradient = gradientFor(style.afterFillPaint);
+                prepared.materials.body[0] = materialFor(style.beforeFillPaint, ink);
+                prepared.materials.body[1] = materialFor(style.afterFillPaint, ink);
                 if (primaryOutline) {
                     prepared.beforeOutlineGradient = gradientFor(style.beforeStrokePaint);
                     prepared.afterOutlineGradient = gradientFor(style.afterStrokePaint);
+                    prepared.materials.outline[0] = materialFor(style.beforeStrokePaint, ink);
+                    prepared.materials.outline[1] = materialFor(style.afterStrokePaint, ink);
                 }
                 if (secondaryOutline) {
                     prepared.beforeOuterGradient = gradientFor(style.beforeStroke2Paint);
                     prepared.afterOuterGradient = gradientFor(style.afterStroke2Paint);
+                    prepared.materials.outer[0] = materialFor(style.beforeStroke2Paint, ink);
+                    prepared.materials.outer[1] = materialFor(style.afterStroke2Paint, ink);
                 }
                 const auto isGlyphGradient = [](const PaintStyle& p) {
                     return isGradientMode(p.mode) && p.gradientSpace == "glyph";
                 };
-                if (anyLayer(isGlyphGradient)) {
+                const auto isGlyphMaterial = [](const PaintStyle& p) {
+                    return isMaterialMode(p.mode) && p.gradientSpace == "glyph";
+                };
+                const auto isGlyphDomain = [&](const PaintStyle& p) {
+                    return isGlyphGradient(p) || isGlyphMaterial(p);
+                };
+                if (anyLayer(isGlyphDomain)) {
                     for (auto& cell : prepared.cells) {
                         if (cell.path.isEmpty()) continue;
                         const SkRect cellInk = cell.path.computeTightBounds();
                         if (cellInk.isEmpty()) continue;
                         ::subtitle::skia::BodyPaint cellPaint;
                         cellPaint.images = prepared.images;
+                        cellPaint.materials = prepared.materials;
                         const auto cellShader = [&](const PaintStyle& p, const sk_sp<SkShader>& fallback) {
                             return isGlyphGradient(p)
                                 ? ::subtitle::skia::lineGradient(p, cellInk, pad, canvasBounds)
                                 : fallback;
                         };
+                        const auto cellMaterial = [&](const PaintStyle& p, const ::subtitle::skia::MaterialPaint& fallback) {
+                            return isGlyphMaterial(p) ? materialFor(p, cellInk) : fallback;
+                        };
                         cellPaint.gradients = {
                             cellShader(style.beforeFillPaint, prepared.beforeGradient),
                             cellShader(style.afterFillPaint, prepared.afterGradient),
                         };
+                        cellPaint.materials.body[0] = cellMaterial(style.beforeFillPaint, prepared.materials.body[0]);
+                        cellPaint.materials.body[1] = cellMaterial(style.afterFillPaint, prepared.materials.body[1]);
                         if (primaryOutline) {
                             cellPaint.outlineGradients = {
                                 cellShader(style.beforeStrokePaint, prepared.beforeOutlineGradient),
                                 cellShader(style.afterStrokePaint, prepared.afterOutlineGradient),
                             };
+                            cellPaint.materials.outline[0] = cellMaterial(
+                                style.beforeStrokePaint, prepared.materials.outline[0]);
+                            cellPaint.materials.outline[1] = cellMaterial(
+                                style.afterStrokePaint, prepared.materials.outline[1]);
                         }
                         if (secondaryOutline) {
                             cellPaint.outerGradients = {
                                 cellShader(style.beforeStroke2Paint, prepared.beforeOuterGradient),
                                 cellShader(style.afterStroke2Paint, prepared.afterOuterGradient),
                             };
+                            cellPaint.materials.outer[0] = cellMaterial(
+                                style.beforeStroke2Paint, prepared.materials.outer[0]);
+                            cellPaint.materials.outer[1] = cellMaterial(
+                                style.afterStroke2Paint, prepared.materials.outer[1]);
                         }
                         cell.bodyPaintIndex = int(prepared.roleBodyPaints.size());
                         prepared.roleBodyPaints.push_back(std::move(cellPaint));

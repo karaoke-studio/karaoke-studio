@@ -1,0 +1,206 @@
+#include "post_filter.h"
+
+#include "include/core/SkData.h"
+#include "include/core/SkM44.h"
+#include "include/core/SkString.h"
+#include "include/effects/SkImageFilters.h"
+#include "include/effects/SkRuntimeEffect.h"
+#include <algorithm>
+#include <cmath>
+#include <stdexcept>
+#include <string_view>
+
+namespace subtitle::skia {
+namespace {
+
+float smoothstepf(float edge0, float edge1, float x) {
+    if (edge1 <= edge0) return x >= edge1 ? 1.f : 0.f;
+    const float t = std::clamp((x - edge0) / (edge1 - edge0), 0.f, 1.f);
+    return t * t * (3.f - 2.f * t);
+}
+
+const sk_sp<SkRuntimeEffect>& chromaticEffect() {
+    static const auto effect = [] {
+        auto result = SkRuntimeEffect::MakeForShader(SkString(R"(
+            uniform shader u_content;
+            uniform float2 u_delta;
+            half4 main(float2 coord) {
+                half4 r = u_content.eval(coord + u_delta);
+                half4 g = u_content.eval(coord);
+                half4 b = u_content.eval(coord - u_delta);
+                // Keep green core opaque and add bright prism fringes without dark haloes on outlines.
+                half a = clamp(max(g.a, max(r.r, b.b)), 0.0, 1.0);
+                return half4(min(r.r, a), min(g.g, a), min(b.b, a), a);
+            }
+        )"));
+        if (!result.effect) throw std::runtime_error(result.errorText.c_str());
+        return result.effect;
+    }();
+    return effect;
+}
+
+const sk_sp<SkRuntimeEffect>& waveEffect() {
+    static const auto effect = [] {
+        auto result = SkRuntimeEffect::MakeForShader(SkString(R"(
+            uniform shader u_content;
+            uniform float u_time;
+            uniform float u_amp;
+            uniform float u_freq;
+            uniform float u_speed;
+            half4 main(float2 coord) {
+                float dx = sin(coord.y * u_freq + u_time * u_speed)
+                         + 0.45 * cos(coord.y * u_freq * 2.1 - u_time * u_speed * 1.3);
+                float dy = cos(coord.x * u_freq * 0.75 - u_time * u_speed * 0.85) * 0.45;
+                float2 offset = float2(dx, dy) * (u_amp * 0.68);
+                return u_content.eval(coord + offset);
+            }
+        )"));
+        if (!result.effect) throw std::runtime_error(result.errorText.c_str());
+        return result.effect;
+    }();
+    return effect;
+}
+
+const sk_sp<SkRuntimeEffect>& glitchEffect() {
+    static const auto effect = [] {
+        auto result = SkRuntimeEffect::MakeForShader(SkString(R"(
+            uniform shader u_content;
+            uniform float u_time;
+            uniform float u_amp;
+            uniform float u_band_h;
+            uniform float u_rate;
+            uniform float u_strength;
+
+            float hash21(float2 p) {
+                float3 p3 = fract(float3(p.xyx) * 0.1031);
+                p3 += dot(p3, p3.yzx + 33.33);
+                return fract((p3.x + p3.y) * p3.z);
+            }
+
+            half4 main(float2 coord) {
+                float tick = floor(u_time * u_rate);
+                float row = floor(coord.y / max(u_band_h, 2.0));
+                float rnd = hash21(float2(row + 1.0, tick + 7.0));
+                float fine = hash21(float2(floor(coord.y / max(u_band_h * 0.35, 1.0)) + 3.0, tick * 1.37));
+                // Active horizontal slices tear + subtle global scanline micro-split.
+                float burst = rnd > 0.62 ? (fine - 0.5) * 2.0 : (rnd - 0.5) * 0.25;
+                float shift = burst * u_amp;
+                float split = (1.5 + 4.5 * u_strength) * sign(shift == 0.0 ? 1.0 : shift);
+                float2 p = float2(coord.x + shift, coord.y);
+                half4 r = u_content.eval(p + float2(split, 0.0));
+                half4 g = u_content.eval(p);
+                half4 b = u_content.eval(p - float2(split, 0.0));
+                half scan = 1.0 - (0.08 * u_strength) * step(0.5, fract(coord.y / max(u_band_h * 0.28, 2.0)));
+                half a = clamp(max(g.a, max(r.r, b.b)), 0.0, 1.0);
+                return half4(min(r.r, a) * scan, min(g.g, a) * scan, min(b.b, a) * scan, a);
+            }
+        )"));
+        if (!result.effect) throw std::runtime_error(result.errorText.c_str());
+        return result.effect;
+    }();
+    return effect;
+}
+
+const sk_sp<SkRuntimeEffect>& bloomEffect() {
+    static const auto effect = [] {
+        auto result = SkRuntimeEffect::MakeForShader(SkString(R"(
+            uniform shader u_content;
+            uniform shader u_blur;
+            uniform float u_strength;
+            half4 main(float2 coord) {
+                half4 src = u_content.eval(coord);
+                half4 blur = u_blur.eval(coord);
+                half luma = max(blur.r, max(blur.g, blur.b));
+                half boost = smoothstep(0.08, 0.85, luma) * u_strength * 1.35;
+                half3 bloomRgb = blur.rgb * boost;
+                half3 outRgb = clamp(src.rgb + bloomRgb * (1.0 - src.rgb), half3(0.0), half3(1.0));
+                half outA = clamp(max(src.a, max(outRgb.r, max(outRgb.g, outRgb.b))), 0.0, 1.0);
+                return half4(outRgb, outA);
+            }
+        )"));
+        if (!result.effect) throw std::runtime_error(result.errorText.c_str());
+        return result.effect;
+    }();
+    return effect;
+}
+
+} // namespace
+
+float PostFilter::envelopeAt(int tMs, int lineStartMs, int lineEndMs) const {
+    if (!active()) return 0.f;
+    if (trigger == PostFilterTrigger::Always) return 1.f;
+    if (trigger == PostFilterTrigger::Singing) {
+        if (singEndMs <= singStartMs) return 0.f;
+        const float attack = smoothstepf(float(singStartMs), float(singStartMs + 80), float(tMs));
+        const float release = 1.f - smoothstepf(float(singEndMs), float(singEndMs + 160), float(tMs));
+        return std::clamp(attack * release, 0.f, 1.f);
+    }
+    // Transition: peak during line entry and line exit windows, settle to crisp text in between.
+    const int entryWin = std::max(entryMs > 0 ? entryMs : 350, 1);
+    const int exitWin = std::max(exitMs > 0 ? exitMs : 350, 1);
+    float entryEnv = 0.f;
+    if (tMs >= lineStartMs && tMs <= lineStartMs + entryWin)
+        entryEnv = 1.f - smoothstepf(float(lineStartMs), float(lineStartMs + entryWin), float(tMs));
+    float exitEnv = 0.f;
+    if (tMs >= lineEndMs - exitWin && tMs <= lineEndMs)
+        exitEnv = smoothstepf(float(lineEndMs - exitWin), float(lineEndMs), float(tMs));
+    return std::clamp(std::max(entryEnv, exitEnv), 0.f, 1.f);
+}
+
+sk_sp<SkImageFilter> PostFilter::imageFilter(int tMs, int lineStartMs, int lineEndMs) const {
+    const float env = envelopeAt(tMs, lineStartMs, lineEndMs);
+    const float effStrength = std::clamp(strength * env, 0.f, 1.f);
+    if (effStrength <= 1e-4f) return nullptr;
+
+    const float scale = std::max(layoutScale, 0.25f);
+    const float sec = float(tMs) * 0.001f;
+
+    if (kind == PostFilterKind::Chromatic) {
+        constexpr float kPi = 3.14159265358979323846f;
+        const float amp = effStrength * 14.f * scale;
+        const float angle = param * kPi; // 0% horizontal, 25% diagonal 45 deg, 50% vertical
+        const float dx = std::cos(angle) * amp;
+        const float dy = std::sin(angle) * amp;
+        SkRuntimeShaderBuilder builder(chromaticEffect());
+        builder.uniform("u_delta") = SkV2{dx, dy};
+        const float radius = std::ceil(amp) + 1.f;
+        return SkImageFilters::RuntimeShader(builder, radius, "u_content", nullptr);
+    }
+    if (kind == PostFilterKind::Wave) {
+        const float amp = effStrength * 10.f * scale;
+        const float freq = (0.015f + param * 0.045f) / scale;
+        const float speed = 2.0f + param * 4.0f;
+        SkRuntimeShaderBuilder builder(waveEffect());
+        builder.uniform("u_time") = sec;
+        builder.uniform("u_amp") = amp;
+        builder.uniform("u_freq") = freq;
+        builder.uniform("u_speed") = speed;
+        const float radius = std::ceil(amp * 1.15f) + 1.f;
+        return SkImageFilters::RuntimeShader(builder, radius, "u_content", nullptr);
+    }
+    if (kind == PostFilterKind::Glitch) {
+        const float amp = effStrength * 22.f * scale;
+        const float bandH = std::max(5.f, (16.f - param * 7.f) * scale);
+        const float rate = 4.f + param * 16.f;
+        SkRuntimeShaderBuilder builder(glitchEffect());
+        builder.uniform("u_time") = sec;
+        builder.uniform("u_amp") = amp;
+        builder.uniform("u_band_h") = bandH;
+        builder.uniform("u_rate") = rate;
+        builder.uniform("u_strength") = effStrength;
+        const float radius = std::ceil(amp * 1.5f) + 2.f;
+        return SkImageFilters::RuntimeShader(builder, radius, "u_content", nullptr);
+    }
+    if (kind == PostFilterKind::Bloom) {
+        const float sigma = (4.0f + param * 18.0f) * scale;
+        auto blurred = SkImageFilters::Blur(sigma, sigma, SkTileMode::kDecal, nullptr);
+        SkRuntimeShaderBuilder builder(bloomEffect());
+        builder.uniform("u_strength") = effStrength;
+        std::string_view names[2] = {"u_content", "u_blur"};
+        sk_sp<SkImageFilter> inputs[2] = {nullptr, std::move(blurred)};
+        return SkImageFilters::RuntimeShader(builder, 0.f, names, inputs, 2);
+    }
+    return nullptr;
+}
+
+} // namespace subtitle::skia

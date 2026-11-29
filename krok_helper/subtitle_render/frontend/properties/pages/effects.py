@@ -208,6 +208,26 @@ SCANLINE_PARTICLE_COLOR_MODE_OPTIONS = (
     ("特效主题色", "theme"),
 ) + FX_PARTICLE_COLOR_MODE_OPTIONS
 
+POST_FILTER_KIND_OPTIONS = (
+    ("棱镜色散", "chromatic"),
+    ("水波微震", "wave"),
+    ("CRT 故障", "glitch"),
+    ("高光柔焦", "bloom"),
+)
+
+POST_FILTER_TRIGGER_OPTIONS = (
+    ("全程", "always"),
+    ("仅唱字时", "singing"),
+    ("入退场", "transition"),
+)
+
+POST_FILTER_PARAM_LABELS: dict[str, str] = {
+    "chromatic": "色散角度",
+    "wave": "波动频率",
+    "glitch": "闪烁节奏",
+    "bloom": "柔焦半径",
+}
+
 
 class EffectsPropertyPageBuilder:
     """Build effect controls while leaving style transitions with the host."""
@@ -1185,6 +1205,112 @@ class EffectsPropertyPageBuilder:
 
     def make_particle_section(self) -> QFrame:
         return self._host._particle_section
+
+    def make_post_filter_section(self) -> QFrame:
+        """画面后期可折叠卡片：作用于文字本体与字内扫字高亮带，绕开行背景与粒子挂件。"""
+        host = self._host
+        section, layout = property_section("画面后期", switch=True)
+        host._post_filter_section = section
+        host._post_filter_enabled_switch = section.header_switch
+
+        def _on_toggled(checked: bool) -> None:
+            if checked and not section.is_expanded():
+                section.set_expanded(True)
+            host._update_style(post_filter_enabled=checked)
+
+        host._post_filter_enabled_switch.toggled.connect(_on_toggled)
+
+        host._post_filter_kind_combo = self._combo(
+            section,
+            POST_FILTER_KIND_OPTIONS,
+            "post_filter_kind",
+            preview_category="post_filter",
+        )
+        host._post_filter_kind_combo.setMinimumWidth(120)
+        host._post_filter_kind_combo.setToolTip(
+            "画面后期滤镜（仅 Skia 渲染生效，透明导出安全）：作用于文字本体与字内"
+            "扫字高亮带，行背景带、烈焰棒/水泡、粒子、音量柱与指示灯不受影响。"
+        )
+        host._post_filter_trigger_pill = PropertyPageNavigation(section, compact=True)
+        for label, trigger_key in POST_FILTER_TRIGGER_OPTIONS:
+            host._post_filter_trigger_pill.addItem(trigger_key, label)
+        host._post_filter_trigger_pill.setCurrentItem("always")
+        host._post_filter_trigger_pill.setToolTip(
+            "触发时机：全程=整句可见期常驻；仅唱字时=只在该句起唱期间生效；"
+            "入退场=仅在入场与退场动画窗口峰值脉冲，定格演唱期恢复锐利"
+        )
+        host._post_filter_trigger_pill.currentItemChanged.connect(
+            lambda trigger: host._update_style(post_filter_trigger=trigger)
+        )
+        trigger_row = QWidget(section)
+        trigger_layout = QHBoxLayout(trigger_row)
+        trigger_layout.setContentsMargins(0, 0, 0, 0)
+        trigger_layout.setSpacing(6)
+        trigger_layout.addWidget(host._post_filter_trigger_pill)
+        trigger_layout.addStretch(1)
+
+        top_pair = ResponsiveControlPair(section)
+        top_pair.set_widgets(
+            property_field("后期效果", host._post_filter_kind_combo),
+            property_field("触发时机", trigger_row),
+        )
+        layout.addWidget(top_pair)
+
+        host._post_filter_strength_control = CanvasSliderSpinBox(
+            self._spin_factory(0, 100, suffix=" %")
+        )
+        host._post_filter_strength_control.set_slider_range(0, 100)
+        host._post_filter_strength_control.blockSignals(True)
+        try:
+            host._post_filter_strength_control.setValue(50)
+        finally:
+            host._post_filter_strength_control.blockSignals(False)
+        host._post_filter_strength_control.setToolTip(
+            "画面后期总体强度（0% = 无效果，100% = 全强度）"
+        )
+        host._post_filter_strength_control.valueChanged.connect(
+            lambda value: host._update_style(post_filter_strength_pct=value)
+        )
+
+        host._post_filter_param_control = CanvasSliderSpinBox(
+            self._spin_factory(0, 100, suffix=" %")
+        )
+        host._post_filter_param_control.set_slider_range(0, 100)
+        host._post_filter_param_control.blockSignals(True)
+        try:
+            host._post_filter_param_control.setValue(50)
+        finally:
+            host._post_filter_param_control.blockSignals(False)
+        host._post_filter_param_control.setToolTip(
+            "随后期类型变化：棱镜色散=色散角度；水波微震=波动频率；"
+            "CRT 故障=闪烁节奏；高光柔焦=柔焦半径"
+        )
+        host._post_filter_param_control.valueChanged.connect(
+            lambda value: host._update_style(post_filter_param_pct=value)
+        )
+
+        host._post_filter_param_field = property_field(
+            POST_FILTER_PARAM_LABELS["chromatic"], host._post_filter_param_control
+        )
+        host._post_filter_param_label = host._post_filter_param_field.findChild(QLabel)
+
+        def _sync_param_label(_index: int = -1) -> None:
+            kind = str(host._post_filter_kind_combo.currentData() or "chromatic")
+            if host._post_filter_param_label is not None:
+                host._post_filter_param_label.setText(
+                    POST_FILTER_PARAM_LABELS.get(kind, "细节参数")
+                )
+
+        host._post_filter_kind_combo.currentIndexChanged.connect(_sync_param_label)
+
+        host._post_filter_grid = ResponsiveFieldGrid(
+            section, min_column_width=220, max_columns=2
+        )
+        host._post_filter_grid.add_field("效果强度", host._post_filter_strength_control)
+        host._post_filter_grid.add_widget(host._post_filter_param_field)
+        layout.addWidget(host._post_filter_grid)
+        section.set_expanded(False)
+        return section
 
     @staticmethod
     def _fx_color_row(

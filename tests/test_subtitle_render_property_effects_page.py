@@ -1053,3 +1053,110 @@ def test_scanline_blend_pill_hover_preview_and_tooltip_suppression(qapp) -> None
         scanline_section.close()
         scanline_section.deleteLater()
         qapp.processEvents()
+
+
+def test_post_filter_builder_routes_controls_and_hover_previews(qapp) -> None:
+    """画面后期可折叠卡片路由 5 个模型字段，并带实时悬停说明动画预览。"""
+    from PyQt6.QtCore import Qt
+    from krok_helper.subtitle_render.domain.models import (
+        Style,
+        style_from_dict,
+        style_to_dict,
+    )
+    from krok_helper.subtitle_render.frontend.properties.controls import (
+        effect_preview as ep,
+    )
+    from krok_helper.subtitle_render.frontend.properties.property_panel import (
+        PropertyPanel,
+    )
+
+    host = _Host()
+    section = EffectsPropertyPageBuilder(host).make_post_filter_section()
+    try:
+        section.show()
+        qapp.processEvents()
+        assert section.header.text() == "画面后期"
+        assert host._post_filter_enabled_switch.isChecked() is False
+        assert not section.is_expanded()
+        assert host._post_filter_kind_combo.count() == 4
+        assert host._post_filter_trigger_pill.currentRouteKey() == "always"
+        assert host._post_filter_param_label.text() == "色散角度"
+
+        host._post_filter_enabled_switch.setChecked(True)
+        assert section.is_expanded()
+        assert host.updates[-1] == {"post_filter_enabled": True}
+
+        host._post_filter_kind_combo.setCurrentIndex(1)  # wave
+        assert host.updates[-1] == {"post_filter_kind": "wave"}
+        assert host._post_filter_param_label.text() == "波动频率"
+
+        host._post_filter_trigger_pill.widget("singing").click()
+        assert host.updates[-1] == {"post_filter_trigger": "singing"}
+
+        host._post_filter_strength_control.setValue(75)
+        assert host.updates[-1] == {"post_filter_strength_pct": 75}
+
+        host._post_filter_param_control.setValue(35)
+        assert host.updates[-1] == {"post_filter_param_pct": 35}
+
+        # Hover preview renders distinct animated frames across all 4 filters.
+        assert isinstance(host._post_filter_kind_combo, ep.HoverPreviewComboBox)
+        canvas = ep.SingingEffectPreviewCanvas("post_filter", "chromatic")
+        previews = {}
+        try:
+            for key in ("chromatic", "wave", "glitch", "bloom"):
+                assert key in ep.POST_FILTER_META
+                canvas.set_effect("post_filter", key, style=Style(post_filter_strength_pct=85))
+                canvas.set_phase(0.45)
+                qapp.processEvents()
+                previews[key] = canvas.grab().toImage()
+        finally:
+            canvas.close()
+            canvas.deleteLater()
+        assert previews["chromatic"] != previews["wave"]
+        assert previews["wave"] != previews["glitch"]
+        assert previews["glitch"] != previews["bloom"]
+
+        # Serialization & clamping roundtrip.
+        restored = style_from_dict(
+            style_to_dict(
+                Style(
+                    post_filter_enabled=True,
+                    post_filter_kind="bloom",
+                    post_filter_trigger="transition",
+                    post_filter_strength_pct=88,
+                    post_filter_param_pct=20,
+                )
+            )
+        )
+        assert restored.post_filter_enabled is True
+        assert restored.post_filter_kind == "bloom"
+        assert restored.post_filter_trigger == "transition"
+        assert restored.post_filter_strength_pct == 88
+        assert restored.post_filter_param_pct == 20
+        assert style_from_dict({"post_filter_kind": "bogus"}).post_filter_kind == "chromatic"
+        assert style_from_dict({"post_filter_trigger": "bogus"}).post_filter_trigger == "always"
+        assert style_from_dict({"post_filter_strength_pct": 999}).post_filter_strength_pct == 100
+
+        panel = PropertyPanel()
+        panel.set_style(
+            Style(
+                post_filter_enabled=True,
+                post_filter_kind="glitch",
+                post_filter_trigger="singing",
+                post_filter_strength_pct=65,
+                post_filter_param_pct=80,
+            )
+        )
+        assert panel._post_filter_enabled_switch.isChecked() is True
+        assert panel._post_filter_kind_combo.currentData() == "glitch"
+        assert panel._post_filter_trigger_pill.currentRouteKey() == "singing"
+        assert panel._post_filter_strength_control.value() == 65
+        assert panel._post_filter_param_control.value() == 80
+        assert panel._post_filter_param_label.text() == "闪烁节奏"
+        panel.close()
+        panel.deleteLater()
+    finally:
+        section.close()
+        section.deleteLater()
+        qapp.processEvents()

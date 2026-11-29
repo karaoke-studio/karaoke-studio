@@ -82,6 +82,12 @@ def paint_fill_to_dict(fill: PaintFill) -> dict:
         result["radial_radius_x_pct"] = round(float(fill.radial_radius_x_pct), 3)
     if fill.radial_radius_y_pct != 50.0:
         result["radial_radius_y_pct"] = round(float(fill.radial_radius_y_pct), 3)
+    if fill.mode == "material" or fill.material_kind != "chrome":
+        result["material_kind"] = fill.material_kind
+    if fill.mode == "material" or fill.material_speed_pct != 40:
+        result["material_speed_pct"] = int(fill.material_speed_pct)
+    if fill.mode == "material" or fill.material_scale_pct != 100:
+        result["material_scale_pct"] = int(fill.material_scale_pct)
     if fill.gradient_path is not None:
         route = fill.gradient_path
         result["gradient_path"] = {
@@ -162,6 +168,7 @@ def paint_fill_from_dict(payload: object, *, fallback: str = "#FFFFFF") -> Paint
         "gradient_radial",
         "split_vertical",
         "image",
+        "material",
     }:
         mode = default.mode
     color = str(payload.get("color", default.color))
@@ -204,6 +211,19 @@ def paint_fill_from_dict(payload: object, *, fallback: str = "#FFFFFF") -> Paint
             return default_value
         return max(low, min(high, parsed))
 
+    raw_material_kind = str(payload.get("material_kind", "chrome"))
+    material_kind = (
+        raw_material_kind
+        if raw_material_kind in {"chrome", "iridescent", "halftone", "sparkle"}
+        else "chrome"
+    )
+    material_speed_pct = max(
+        0, min(_int_value(payload.get("material_speed_pct"), 40), 200)
+    )
+    material_scale_pct = max(
+        25, min(_int_value(payload.get("material_scale_pct"), 100), 300)
+    )
+
     return PaintFill(
         mode=mode,  # type: ignore[arg-type]
         color=color,
@@ -227,6 +247,9 @@ def paint_fill_from_dict(payload: object, *, fallback: str = "#FFFFFF") -> Paint
         radial_center_y_pct=_clamped_pct("radial_center_y_pct", 50.0, -50.0, 150.0),
         radial_radius_x_pct=_clamped_pct("radial_radius_x_pct", 50.0, 1.0, 200.0),
         radial_radius_y_pct=_clamped_pct("radial_radius_y_pct", 50.0, 1.0, 200.0),
+        material_kind=material_kind,
+        material_speed_pct=material_speed_pct,
+        material_scale_pct=material_scale_pct,
     )
 
 

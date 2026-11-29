@@ -51,7 +51,11 @@ from krok_helper.subtitle_render.frontend.properties.color_controls import (
     _parse_hex_color,
     display_color,
 )
+from krok_helper.subtitle_render.frontend.properties.controls.effect_preview import (
+    make_effect_preview_combo,
+)
 from krok_helper.subtitle_render.frontend.properties.controls.inputs import (
+    CanvasSliderSpinBox,
     WheelFocusedComboBox,
 )
 from krok_helper.subtitle_render.frontend.properties.controls.layout import (
@@ -1613,4 +1617,90 @@ class RoleFillPagesBuilder:
         layout.addWidget(property_field("缩放", host._paint_image_scale_spin), 1, 0)
         layout.setColumnStretch(0, 1)
         layout.setColumnStretch(1, 1)
+        return page
+
+    def make_material_page(self) -> QWidget:
+        host = self._host
+        if self._spin_factory is None:
+            raise RuntimeError("material fill spin factory is required")
+
+        page = QWidget()
+        layout = QGridLayout(page)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setHorizontalSpacing(8)
+        layout.setVerticalSpacing(8)
+
+        host._paint_material_kind_combo = make_effect_preview_combo(
+            "material",
+            page,
+            style_provider=lambda: getattr(host, "_style", None),
+        )
+        compact_property_control(host._paint_material_kind_combo)
+        for label, value in (
+            ("流光镀铬", "chrome"),
+            ("全息镭射", "iridescent"),
+            ("半调网点", "halftone"),
+            ("星尘闪粉", "sparkle"),
+        ):
+            host._paint_material_kind_combo.addItem(label, value)
+        host._paint_material_kind_combo.setToolTip(
+            "内置表面材质（仅 Skia 渲染生效，其余后端按主色调纯色回退，透明导出安全）"
+        )
+        host._paint_material_kind_combo.currentIndexChanged.connect(
+            lambda _index: host._update_current_fill(
+                material_kind=str(host._paint_material_kind_combo.currentData() or "chrome")
+            )
+        )
+
+        host._paint_material_color_btn = host._paint_color_button("color", "#FFFFFF")
+        host._paint_material_color_btn.setToolTip("材质基础色调")
+
+        host._paint_material_space_combo = WheelFocusedComboBox(page)
+        compact_property_control(host._paint_material_space_combo)
+        host._paint_material_space_combo.addItem("整行", "line")
+        host._paint_material_space_combo.addItem("单字", "glyph")
+        host._paint_material_space_combo.setToolTip(
+            "整行=光泽/纹理跨越整句连贯流动；单字=每个字独立映射材质"
+        )
+        host._paint_material_space_combo.currentIndexChanged.connect(
+            lambda _index: host._update_current_fill(
+                gradient_space=str(host._paint_material_space_combo.currentData() or "line")
+            )
+        )
+
+        host._paint_material_speed_control = CanvasSliderSpinBox(
+            self._spin_factory(0, 200, suffix=" %")
+        )
+        host._paint_material_speed_control.set_slider_range(0, 200)
+        host._paint_material_speed_control.blockSignals(True)
+        try:
+            host._paint_material_speed_control.setValue(40)
+        finally:
+            host._paint_material_speed_control.blockSignals(False)
+        host._paint_material_speed_control.setToolTip("材质流光/闪烁/纹理漂移速度（0% = 静态）")
+        host._paint_material_speed_control.valueChanged.connect(
+            lambda value: host._update_current_fill(material_speed_pct=value)
+        )
+
+        host._paint_material_scale_control = CanvasSliderSpinBox(
+            self._spin_factory(25, 300, suffix=" %")
+        )
+        host._paint_material_scale_control.set_slider_range(25, 300)
+        host._paint_material_scale_control.blockSignals(True)
+        try:
+            host._paint_material_scale_control.setValue(100)
+        finally:
+            host._paint_material_scale_control.blockSignals(False)
+        host._paint_material_scale_control.setToolTip("材质纹理频率、网点颗粒或星尘密度")
+        host._paint_material_scale_control.valueChanged.connect(
+            lambda value: host._update_current_fill(material_scale_pct=value)
+        )
+
+        layout.addWidget(property_field("材质样式", host._paint_material_kind_combo), 0, 0)
+        layout.addWidget(property_field("范围", host._paint_material_space_combo), 0, 1)
+        layout.addWidget(property_field("主色调", host._paint_material_color_btn), 1, 0, 1, 2)
+        layout.addWidget(property_field("流动速度", host._paint_material_speed_control), 2, 0, 1, 2)
+        layout.addWidget(property_field("纹理密度", host._paint_material_scale_control), 3, 0, 1, 2)
+        layout.setColumnStretch(0, 3)
+        layout.setColumnStretch(1, 2)
         return page

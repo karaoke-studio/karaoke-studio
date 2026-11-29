@@ -294,6 +294,9 @@ def fill_signature(fill: PaintFill) -> tuple:
         fill.radial_center_y_pct,
         fill.radial_radius_x_pct,
         fill.radial_radius_y_pct,
+        fill.material_kind,
+        fill.material_speed_pct,
+        fill.material_scale_pct,
     )
 
 

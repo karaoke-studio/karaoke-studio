@@ -71,6 +71,7 @@ PreparedScene::PreparedScene(const ResolvedSubtitleInput& input)
         line.beforeOuterGradient = source.beforeOuterGradient;
         line.afterOuterGradient = source.afterOuterGradient;
         line.images = source.images;
+        line.materials = source.materials;
         line.shadow = source.shadow;
         if (!source.cellShadows.empty() && source.cellShadows.size() != source.cells.size())
             throw std::runtime_error("Skia 角色阴影单元数量无效");
@@ -134,6 +135,7 @@ PreparedScene::PreparedScene(const ResolvedSubtitleInput& input)
         }
         line.particles = source.particles;
         line.particleVisibility = source.particleVisibility;
+        line.postFilter = source.postFilter;
         line.shapeSignal = source.shapeSignal;
         line.volumeSignal = source.volumeSignal;
         if (source.wipeRightToLeft && std::ranges::any_of(source.rubyGroups, [](const auto& ruby) {

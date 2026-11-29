@@ -67,6 +67,15 @@ krok::subtitle::native::PaintStyle projectPaint(
     paint.radialCenterY = static_cast<float>(std::clamp(source.radialCenterYPct, -50.0, 150.0) / 100.0);
     paint.radialRadiusX = static_cast<float>(std::clamp(source.radialRadiusXPct, 1.0, 200.0) / 100.0);
     paint.radialRadiusY = static_cast<float>(std::clamp(source.radialRadiusYPct, 1.0, 200.0) / 100.0);
+    if (source.materialKind == QStringLiteral("iridescent")
+        || source.materialKind == QStringLiteral("halftone")
+        || source.materialKind == QStringLiteral("sparkle")) {
+        paint.materialKind = source.materialKind.toStdString();
+    } else {
+        paint.materialKind = "chrome";
+    }
+    paint.materialSpeedPct = std::clamp(source.materialSpeedPct, 0, 200);
+    paint.materialScalePct = std::clamp(source.materialScalePct, 25, 300);
     if (!source.imagePath.isEmpty()) {
         const QFileInfo info(source.imagePath);
         if (info.exists() && info.isFile()) {

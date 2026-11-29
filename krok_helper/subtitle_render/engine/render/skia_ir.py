@@ -595,7 +595,8 @@ def _build_source_ir(track, style, *, measure, resolve_font, title_geometry=None
             if singing or bitmap:
                 appearances = (look, *(style_for_role_in_layout(look, label) for label in _inline_role_labels(item)))
                 palettes = [effective_karaoke_colors(appearance) for appearance in appearances]
-                solid_shadows = all(palette.before.shadow.mode == palette.after.shadow.mode == 'solid'
+                solid_shadows = all(palette.before.shadow.mode in {'solid', 'material'}
+                                    and palette.after.shadow.mode in {'solid', 'material'}
                                     for palette in palettes)
                 singing &= solid_shadows
             role_shadow_motion |= moving

@@ -13,6 +13,7 @@ ColorFillMode = Literal[
     "gradient_radial",
     "split_vertical",
     "image",
+    "material",
 ]
 GradientSpace = Literal["line", "canvas", "glyph"]
 GRADIENT_SPACES: tuple[GradientSpace, ...] = ("line", "canvas", "glyph")
@@ -60,6 +61,9 @@ class PaintFill:
     radial_center_y_pct: float = 50.0
     radial_radius_x_pct: float = 50.0
     radial_radius_y_pct: float = 50.0
+    material_kind: str = "chrome"
+    material_speed_pct: int = 40
+    material_scale_pct: int = 100
     gradient_path: Optional[GradientPath] = field(default=None, metadata={"render": False})
 
 

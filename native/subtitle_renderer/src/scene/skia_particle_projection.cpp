@@ -144,23 +144,17 @@ void projectSkiaParticles(const protocol::RenderConfig& cfg, const protocol::Tim
     // display window determines visibility without rewriting those clocks.
     line.bursts.reserve(source.fxBursts.size());
     // Particle paints attach to each burst whatever the line does, as in Direct2D.
-    const bool paintedSprites = features.contains("p07_singing_sprite_paints");
-    const auto spritePaint = [](const auto& paint) {
-        return paint.mode == "solid" || paint.mode == "gradient_vertical" || paint.mode == "gradient_radial";
-    };
-    const bool lineGradients = features.contains("p07_singing_sprite_line_gradients");
-    const bool imagePaints = features.contains("p07_singing_sprite_images");
-    const bool splitPaints = features.contains("p07_singing_sprite_split_paints");
-    const bool ripplePaints = features.contains("p07_ripple_singing_paints");
-    const auto spriteLocalPaint = [&](const auto& paint) {
-        return spritePaint(paint) || (imagePaints && paint.mode == "image")
-            || (splitPaints && paint.mode == "split_vertical");
-    };
-    const auto spriteLayerPaint = [&](const auto& paint) {
-        return spriteLocalPaint(paint) || (lineGradients && paint.mode == "gradient_horizontal");
+    // Every valid authored PaintFill mode (solid, gradient, split, image, material)
+    // is accepted without combination whitelists; slots without shader support paint
+    // with their base tint colour.
+    const auto supportedParticlePaint = [](const protocol::PaintFillSpec& paint) {
+        return paint.mode == "solid" || paint.mode == "image"
+            || paint.mode == "gradient_horizontal" || paint.mode == "gradient_vertical"
+            || paint.mode == "gradient_radial" || paint.mode == "split_vertical"
+            || paint.mode == "material";
     };
     const auto spriteStroke = [&](double width, const auto& paint) {
-        return width == 0 || (std::isfinite(width) && width > 0 && width <= 2048 && spriteLayerPaint(paint));
+        return width == 0 || (std::isfinite(width) && width > 0 && width <= 2048 && supportedParticlePaint(paint));
     };
     for (const auto& fx : source.fxBursts) {
         const bool symbol = version >= 3 && (fx.kind == "note" || fx.kind == "heart");
@@ -176,26 +170,17 @@ void projectSkiaParticles(const protocol::RenderConfig& cfg, const protocol::Tim
         const bool flame = version >= 6 && (fx.kind == "flame" || fx.kind == "flame_alt" || fx.kind == "flame_glow"
                                             || fx.kind == "smoke" || fx.kind == "ember" || fx.kind == "spark");
         const bool scanline = version >= 7 && fx.kind == "scanline";
-        const bool paintedEnergy = (lightning || flame) && features.contains("p07_energy_singing_paints");
-        const bool fadedPaint = fadedBand && features.contains("p07_faded_scanline_particle_paint")
-            && fx.strokeWidthPx == 0 && fx.stroke2WidthPx == 0 && spritePaint(fx.fill);
-        const bool localPaint = paintedSprites && (star || symbol || falling || paintedEnergy || assemblySprite
-                || scanline || (impact && fx.kind != "shockwave")) && spriteLayerPaint(fx.fill)
-            && spriteStroke(fx.strokeWidthPx, fx.stroke) && spriteStroke(fx.stroke2WidthPx, fx.stroke2);
-        const bool ringPaint = paintedSprites && ripple && ripplePaints
-            && (spritePaint(fx.fill) || fx.fill.mode == "split_vertical"
-                || (lineGradients && fx.fill.mode == "gradient_horizontal")
-                || (imagePaints && fx.fill.mode == "image"))
-            && fx.strokeWidthPx == 0 && fx.stroke2WidthPx == 0 && !fx.hasDecor;
         const bool glow = fx.decorKind == "glow" && std::isfinite(fx.decorRadius)
             && fx.decorRadius >= 0 && fx.decorRadius <= 532
             && fx.decorConcentration >= 0 && fx.decorConcentration <= 2;
-        const bool shadow = localPaint && features.contains("p07_singing_sprite_shadows") && fx.decorKind == "shadow"
+        const bool shadow = fx.decorKind == "shadow"
             && std::isfinite(fx.decorOffsetX) && std::abs(fx.decorOffsetX) <= 1e5
             && std::isfinite(fx.decorOffsetY) && std::abs(fx.decorOffsetY) <= 1e5;
-        const bool painted = fx.hasPaint && (fadedPaint || localPaint || ringPaint)
-            && (!fx.hasDecor || ((glow || shadow) && (spritePaint(fx.decor)
-                || (localPaint && spriteLayerPaint(fx.decor)))));
+        const bool painted = fx.hasPaint
+            && supportedParticlePaint(fx.fill)
+            && spriteStroke(fx.strokeWidthPx, fx.stroke)
+            && spriteStroke(fx.stroke2WidthPx, fx.stroke2)
+            && (!fx.hasDecor || ((glow || shadow) && supportedParticlePaint(fx.decor)));
         const int singingFlameSweep = fx.kind == "flame" || fx.kind == "flame_alt" ? 2 : 0;
         const bool validSweep = animated
             ? (!entry.isEmpty() && fx.sweep == entrySweep && isSkiaTransitionLayer(entry, fx.kind, true))

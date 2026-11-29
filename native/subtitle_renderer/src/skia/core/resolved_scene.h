@@ -5,6 +5,7 @@
 #include "character_transform.h"
 #include "line_animation.h"
 #include "noise_transition.h"
+#include "post_filter.h"
 #include "scanline_band.h"
 #include "shape_signal.h"
 #include "volume_signal.h"
@@ -66,6 +67,7 @@ struct ResolvedRubyGroup {
     std::optional<std::pair<std::size_t, std::size_t>> utopiaExitSpan;
     GlowImages glowImages{};
     std::array<ImageFill, 2> outlineImages{}, outerOutlineImages{};
+    std::array<MaterialPaint, 2> fillMaterials{}, outlineMaterials{}, outerOutlineMaterials{};
     std::vector<BodyPaint> cellPaints;
     float wipeFeather = 0.f;
 };
@@ -90,6 +92,7 @@ struct ResolvedLine {
     sk_sp<SkShader> beforeGradient, afterGradient;
     sk_sp<SkShader> beforeOutlineGradient, afterOutlineGradient, beforeOuterGradient, afterOuterGradient;
     LineImageFills images; // Device-anchored static image paints; take precedence over gradients.
+    LineMaterialFills materials; // Time-evaluated SkSL surface material paints.
     std::vector<BodyPaint> roleBodyPaints;
     StaticShadow shadow;
     std::vector<StaticShadow> cellShadows;
@@ -109,6 +112,7 @@ struct ResolvedLine {
     UtopiaTransition utopiaTransition;
     bool transformedWipe = false;
     float wipeFeather = 0.f;
+    PostFilter postFilter;
     ScanlineBand scanline;
     std::optional<ShapeSignal> shapeSignal;
     std::optional<VolumeSignal> volumeSignal;

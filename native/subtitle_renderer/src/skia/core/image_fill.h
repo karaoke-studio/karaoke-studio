@@ -1,5 +1,6 @@
 #pragma once
 
+#include "surface_material.h"
 #include "include/core/SkImage.h"
 #include "include/core/SkMatrix.h"
 #include "include/core/SkSamplingOptions.h"
@@ -42,6 +43,7 @@ struct LineImageFills {
 struct BodyPaint {
     std::array<sk_sp<SkShader>, 2> gradients;
     LineImageFills images;
+    LineMaterialFills materials;
     std::array<sk_sp<SkShader>, 2> outlineGradients, outerGradients;
 };
 }

@@ -100,6 +100,8 @@ PreparedWipeGroup::PreparedWipeGroup(const ResolvedRubyGroup& group, bool noWipe
       outlineGradients_(group.outlineGradients), outerOutlineGradients_(group.outerOutlineGradients),
       scanlineGradients_(group.scanlineGradients),
       outlineImages_(group.outlineImages), outerOutlineImages_(group.outerOutlineImages),
+      fillMaterials_(group.fillMaterials), outlineMaterials_(group.outlineMaterials),
+      outerOutlineMaterials_(group.outerOutlineMaterials),
       cellPaints_(group.cellPaints),
       wipeFeather_(std::isfinite(group.wipeFeather) ? std::max(group.wipeFeather, 0.f) : 0.f) {
     if (cells_.empty() || cells_.size() > 4096) throw std::runtime_error("Skia 注音组单元数量无效");
@@ -131,31 +133,39 @@ SkMatrix PreparedWipeGroup::spinMatrix(const CharacterTransformState& owner) con
                              shear, scale, y * (1.f - scale) - shear * x, 0, 0, 1);
 }
 
-sk_sp<SkShader> PreparedWipeGroup::fillShader(const SkCanvas& canvas, bool after) const {
-    return fillImages_[after] ? fillImages_[after].shaderAt(canvas.getTotalMatrix()) : fillGradients_[after];
+sk_sp<SkShader> PreparedWipeGroup::fillShader(const SkCanvas& canvas, bool after, int timeMs) const {
+    if (fillImages_[after]) return fillImages_[after].shaderAt(canvas.getTotalMatrix());
+    if (fillMaterials_[after]) return fillMaterials_[after].shaderAt(timeMs);
+    return fillGradients_[after];
 }
 
-std::array<sk_sp<SkShader>, 3> PreparedWipeGroup::layerShaders(const SkCanvas& canvas, bool after) const {
-    const auto pick = [&](const std::array<ImageFill, 2>& images, const std::array<sk_sp<SkShader>, 2>& gradients) {
-        return images[after] ? images[after].shaderAt(canvas.getTotalMatrix()) : gradients[after];
+std::array<sk_sp<SkShader>, 3> PreparedWipeGroup::layerShaders(const SkCanvas& canvas, bool after, int timeMs) const {
+    const auto pick = [&](const std::array<ImageFill, 2>& images, const std::array<MaterialPaint, 2>& materials,
+                          const std::array<sk_sp<SkShader>, 2>& gradients) {
+        if (images[after]) return images[after].shaderAt(canvas.getTotalMatrix());
+        if (materials[after]) return materials[after].shaderAt(timeMs);
+        return gradients[after];
     };
-    return {pick(outerOutlineImages_, outerOutlineGradients_), pick(outlineImages_, outlineGradients_),
-            fillShader(canvas, after)};
+    return {pick(outerOutlineImages_, outerOutlineMaterials_, outerOutlineGradients_),
+            pick(outlineImages_, outlineMaterials_, outlineGradients_),
+            fillShader(canvas, after, timeMs)};
 }
 
 std::array<sk_sp<SkShader>, 3> PreparedWipeGroup::cellShaders(const SkCanvas& canvas, std::size_t index,
-                                                              bool after) const {
-    if (index >= cellPaints_.size()) return layerShaders(canvas, after);
+                                                              bool after, int timeMs) const {
+    if (index >= cellPaints_.size()) return layerShaders(canvas, after, timeMs);
     const auto& paint = cellPaints_[index];
-    const auto fallback = layerShaders(canvas, after);
-    const auto pick = [&](const ImageFill& image, const sk_sp<SkShader>& gradient, const sk_sp<SkShader>& base) {
+    const auto fallback = layerShaders(canvas, after, timeMs);
+    const auto pick = [&](const ImageFill& image, const MaterialPaint& material,
+                          const sk_sp<SkShader>& gradient, const sk_sp<SkShader>& base) {
         if (image) return image.shaderAt(canvas.getTotalMatrix());
+        if (material) return material.shaderAt(timeMs);
         return gradient ? gradient : base;
     };
     return {
-        pick(paint.images.outer[after], paint.outerGradients[after], fallback[0]),
-        pick(paint.images.outline[after], paint.outlineGradients[after], fallback[1]),
-        pick(paint.images.body[after], paint.gradients[after], fallback[2]),
+        pick(paint.images.outer[after], paint.materials.outer[after], paint.outerGradients[after], fallback[0]),
+        pick(paint.images.outline[after], paint.materials.outline[after], paint.outlineGradients[after], fallback[1]),
+        pick(paint.images.body[after], paint.materials.body[after], paint.gradients[after], fallback[2]),
     };
 }
 
@@ -176,7 +186,7 @@ void PreparedWipeGroup::drawSinging(SkCanvas& canvas, int timeMs, const SingingS
     }
     for (bool after : {false, true}) {
         if (after && !afterVisible) break;
-        const auto shaders = layerShaders(canvas, after);
+        const auto shaders = layerShaders(canvas, after, timeMs);
         for (std::size_t index = 0; index < cells_.size(); ++index) {
             const auto& cell = animated[index] ? *animated[index] : cells_[index];
             if (cell.path.isEmpty()) continue;
@@ -193,7 +203,7 @@ void PreparedWipeGroup::drawSinging(SkCanvas& canvas, int timeMs, const SingingS
                 clipViewportWipe(canvas, clip, viewportHeight);
             }
             paintRubyCell(canvas, paint, cell, after, opacity * exitOpacity,
-                          cellPaints_.empty() ? shaders : cellShaders(canvas, index, after));
+                          cellPaints_.empty() ? shaders : cellShaders(canvas, index, after, timeMs));
         }
     }
 }
@@ -386,10 +396,10 @@ void PreparedWipeGroup::draw(SkCanvas& canvas, int timeMs, const SingingScale& s
     SkPaint paint;
     paint.setAntiAlias(true);
     const auto draw = [&](bool after) {
-        const auto shaders = layerShaders(canvas, after);
+        const auto shaders = layerShaders(canvas, after, timeMs);
         for (std::size_t index = 0; index < cells_.size(); ++index) {
             const auto& cell = cells_[index];
-            const auto cellShader = cellPaints_.empty() ? shaders : cellShaders(canvas, index, after);
+            const auto cellShader = cellPaints_.empty() ? shaders : cellShaders(canvas, index, after, timeMs);
             const auto singing = scale.at(timeMs, cell.startMs, cell.endMs, cell.pivot);
             if (pose.isIdentity()) {
                 const auto posed = posedUnit(cell, singing);

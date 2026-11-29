@@ -165,6 +165,44 @@ SCANLINE_BLEND_MODE_META: dict[str, AnimationPreviewMeta] = {
     ),
 }
 
+POST_FILTER_META: dict[str, AnimationPreviewMeta] = {
+    "chromatic": AnimationPreviewMeta(
+        "棱镜色散",
+        "红蓝通道沿角度微错位散发光学棱镜彩边，适合重音冲击与赛博/流行歌词。",
+    ),
+    "wave": AnimationPreviewMeta(
+        "水波微震",
+        "字形与外发光整体隔水柔和摇曳波动，适合古风、雨景或回忆桥段。",
+    ),
+    "glitch": AnimationPreviewMeta(
+        "CRT 故障",
+        "按节奏随机横向错位撕裂并叠加细微色偏与扫描线，强化电音/摇滚爆发感。",
+    ),
+    "bloom": AnimationPreviewMeta(
+        "高光柔焦",
+        "抽取高光字芯做柔和镜头辉光溢出，呈现温润梦幻的胶片柔光质感。",
+    ),
+}
+
+MATERIAL_META: dict[str, AnimationPreviewMeta] = {
+    "chrome": AnimationPreviewMeta(
+        "流光镀铬",
+        "金属拉丝与流动镜面高光带，换主色调即出银/金/玫瑰金/赛博金属字。",
+    ),
+    "iridescent": AnimationPreviewMeta(
+        "全息镭射",
+        "细腻多彩偏光干涉波纹柔和流动，适合偶像曲与轻快梦幻主文字。",
+    ),
+    "halftone": AnimationPreviewMeta(
+        "半调网点",
+        "斜向点阵纹理与抗锯齿圆点层次，透明导出边缘锐利干净。",
+    ),
+    "sparkle": AnimationPreviewMeta(
+        "星尘闪粉",
+        "笔画内部微粒星点明暗闪烁呼吸，绝不外溢字形边界。",
+    ),
+}
+
 SCANLINE_SHAPE_META: dict[str, AnimationPreviewMeta] = {
     "band": AnimationPreviewMeta(
         "普通高亮",
@@ -322,6 +360,8 @@ _CATEGORY_PREFIX: dict[str, str] = {
     "reverse_karaoke_anim": "反向唱字 · ",
     "stroke_flash": "",
     "scanline_blend_mode": "混合模式 · ",
+    "post_filter": "画面后期 · ",
+    "material": "表面材质 · ",
     "scanline_shape": "扫字线形态 · ",
     "scanline_effect": "扫字线特效 · ",
     "sing_fx": "唱字粒子 · ",
@@ -333,6 +373,8 @@ _CATEGORY_META_MAP: dict[str, dict[str, AnimationPreviewMeta]] = {
     "karaoke_anim": KARAOKE_ANIM_META,
     "reverse_karaoke_anim": REVERSE_KARAOKE_ANIM_META,
     "scanline_blend_mode": SCANLINE_BLEND_MODE_META,
+    "post_filter": POST_FILTER_META,
+    "material": MATERIAL_META,
     "scanline_shape": SCANLINE_SHAPE_META,
     "scanline_effect": SCANLINE_EFFECT_META,
     "sing_fx": SING_FX_META,
@@ -661,6 +703,29 @@ class SingingEffectPreviewCanvas(QWidget):
                 reverse=reverse,
                 karaoke_mode=karaoke_mode,
             )
+        elif self._category == "post_filter":
+            self._paint_post_filter_demo(
+                painter,
+                entries,
+                char_xs,
+                start_x,
+                baseline_y,
+                center_y,
+                active_front_x,
+                t_ms,
+                reverse=reverse,
+                karaoke_mode=karaoke_mode,
+            )
+        elif self._category == "material":
+            self._paint_material_demo(
+                painter,
+                entries,
+                char_xs,
+                start_x,
+                baseline_y,
+                center_y,
+                t_ms,
+            )
         else:
             colors = self._appearance.colors
             draw_order = sorted(entries, key=lambda item: (item[3], item[5]))
@@ -852,6 +917,25 @@ class SingingEffectPreviewCanvas(QWidget):
                 labels.get(self._effect_key, "混合演示") if any_singing else "准备唱字",
                 any_singing,
             )
+        if self._category == "post_filter":
+            labels = {
+                "chromatic": "棱镜色散中",
+                "wave": "水波流动中",
+                "glitch": "故障脉冲中",
+                "bloom": "柔焦辉光中",
+            }
+            return (
+                labels.get(self._effect_key, "后期演示") if any_singing else "后期效果",
+                any_singing,
+            )
+        if self._category == "material":
+            labels = {
+                "chrome": "流光镀铬",
+                "iridescent": "全息镭射",
+                "halftone": "半调网点",
+                "sparkle": "星尘闪粉",
+            }
+            return (labels.get(self._effect_key, "材质演示"), True)
         if self._category == "scanline_shape":
             labels = {
                 "band": "锋面高亮扫过",
@@ -1259,6 +1343,290 @@ class SingingEffectPreviewCanvas(QWidget):
             cp.end()
 
         painter.drawImage(0, 0, lyric_img)
+
+    def _paint_post_filter_demo(
+        self,
+        painter: QPainter,
+        entries: list[tuple[int, float, float, float, float, float, Optional[tuple[int, int]]]],
+        char_xs: list[float],
+        start_x: float,
+        baseline_y: float,
+        center_y: float,
+        active_front_x: Optional[float],
+        t_ms: float,
+        *,
+        reverse: bool,
+        karaoke_mode: str,
+    ) -> None:
+        """Render the sample lyric into an offscreen buffer and preview the post-filter."""
+        dpr = max(1.0, float(self.devicePixelRatioF()))
+        img_w = max(1, int(math.ceil(self.width() * dpr)))
+        img_h = max(1, int(math.ceil(self.height() * dpr)))
+        src_img = QImage(img_w, img_h, QImage.Format.Format_ARGB32_Premultiplied)
+        src_img.setDevicePixelRatio(dpr)
+        src_img.fill(Qt.GlobalColor.transparent)
+
+        lp = QPainter(src_img)
+        lp.setRenderHint(QPainter.RenderHint.Antialiasing)
+        lp.setRenderHint(QPainter.RenderHint.TextAntialiasing)
+        colors = self._appearance.colors
+        for idx, cx_left, w, scale, wipe, _flash, _interval in entries:
+            path = self._glyph_paths[idx]
+            char_cx = cx_left + w * 0.5
+            char_rect = QRectF(0.0, -self._ascent, w, self._ascent + self._descent)
+            line_rect = QRectF(
+                start_x - cx_left,
+                -self._ascent,
+                self._line_width,
+                self._ascent + self._descent,
+            )
+            lp.save()
+            tr = QTransform()
+            tr.translate(char_cx, center_y)
+            if scale != 1.0:
+                tr.scale(scale, scale)
+            tr.translate(-w * 0.5, baseline_y - center_y)
+            lp.setTransform(tr, combine=True)
+            if wipe <= 0.0:
+                paint_styled_karaoke_glyph(
+                    lp, path, char_rect, line_rect, colors.before, self._appearance, after=False,
+                )
+            elif wipe >= 1.0:
+                paint_styled_karaoke_glyph(
+                    lp, path, char_rect, line_rect, colors.after, self._appearance, after=True,
+                )
+            else:
+                clip_pad = 14.0
+                clip_top = -self._ascent - clip_pad
+                clip_h = self._ascent + self._descent + clip_pad * 2.0
+                split_x = w * wipe
+                lp.save()
+                lp.setClipRect(QRectF(-clip_pad, clip_top, split_x + clip_pad, clip_h))
+                paint_styled_karaoke_glyph(
+                    lp, path, char_rect, line_rect, colors.after, self._appearance, after=True,
+                )
+                lp.restore()
+                lp.save()
+                lp.setClipRect(QRectF(split_x, clip_top, w - split_x + clip_pad, clip_h))
+                paint_styled_karaoke_glyph(
+                    lp, path, char_rect, line_rect, colors.before, self._appearance, after=False,
+                )
+                lp.restore()
+            ruby_layout = self._ruby_layouts[idx] if idx < len(self._ruby_layouts) else None
+            if ruby_layout is not None:
+                ruby_spec = self._spec_for_visual_index(idx, reverse=reverse)
+                k_count = len(ruby_layout.kana_paths)
+                kana_wipes = tuple(
+                    sample_ruby_kana_progress(
+                        t_ms, ruby_spec, k_i, k_count,
+                        lead_ms=self._LEAD_MS, reverse=reverse,
+                        no_wipe=(karaoke_mode == "no_wipe"),
+                    )
+                    if ruby_spec is not None else 0.0
+                    for k_i in range(k_count)
+                )
+                paint_styled_ruby_for_char(
+                    lp, ruby_layout,
+                    ruby_appearance=self._ruby_appearance,
+                    line_start_rel_x=start_x - cx_left,
+                    line_width=self._line_width,
+                    kana_wipes=kana_wipes,
+                    reverse=reverse,
+                )
+            lp.restore()
+        lp.end()
+
+        strength = 0.65
+        param = 0.35
+        if isinstance(self._style, Style):
+            strength = max(0.15, min(1.0, float(getattr(self._style, "post_filter_strength_pct", 50)) / 100.0))
+            param = max(0.0, min(1.0, float(getattr(self._style, "post_filter_param_pct", 50)) / 100.0))
+
+        sec = t_ms * 0.001
+        kind = self._effect_key
+        if kind == "chromatic":
+            amp = 2.0 + 3.2 * strength
+            angle = param * math.pi
+            dx, dy = math.cos(angle) * amp, math.sin(angle) * amp
+            tint_r = QImage(src_img)
+            tint_b = QImage(src_img)
+            rp = QPainter(tint_r)
+            rp.setCompositionMode(QPainter.CompositionMode.CompositionMode_SourceIn)
+            rp.fillRect(tint_r.rect(), QColor(255, 68, 96, 175))
+            rp.end()
+            bp = QPainter(tint_b)
+            bp.setCompositionMode(QPainter.CompositionMode.CompositionMode_SourceIn)
+            bp.fillRect(tint_b.rect(), QColor(56, 210, 255, 175))
+            bp.end()
+            painter.save()
+            painter.setCompositionMode(QPainter.CompositionMode.CompositionMode_Plus)
+            painter.drawImage(QPointF(dx, dy), tint_r)
+            painter.drawImage(QPointF(-dx, -dy), tint_b)
+            painter.setCompositionMode(QPainter.CompositionMode.CompositionMode_SourceOver)
+            painter.drawImage(QPointF(0.0, 0.0), src_img)
+            painter.restore()
+            return
+        if kind == "wave":
+            amp = 1.6 + 3.2 * strength
+            freq = 0.14 + 0.16 * param
+            speed = 4.0 + 4.0 * param
+            strip_h = 2.0
+            y = 12.0
+            while y < self.height() - 14.0:
+                dx = math.sin(y * freq + sec * speed) * amp
+                dy = math.cos(y * freq * 0.65 - sec * speed * 0.7) * amp * 0.25
+                src_rect = QRectF(0.0, y * dpr, img_w, strip_h * dpr)
+                dst_rect = QRectF(dx, y + dy, self.width(), strip_h)
+                painter.drawImage(dst_rect, src_img, src_rect)
+                y += strip_h
+            return
+        if kind == "glitch":
+            amp = 3.0 + 7.0 * strength
+            rate = 5.0 + 12.0 * param
+            tick = int(math.floor(sec * rate))
+            strip_h = 4.0
+            y = 10.0
+            split = 1.5 + 2.2 * strength
+            while y < self.height() - 12.0:
+                row = int(y // strip_h)
+                hv = math.sin(row * 12.9898 + tick * 78.233) * 43758.5453
+                frac = hv - math.floor(hv)
+                shift = (frac - 0.5) * 2.0 * amp if frac > 0.66 else (frac - 0.5) * 0.35 * amp
+                src_rect = QRectF(0.0, y * dpr, img_w, strip_h * dpr)
+                if frac > 0.72:
+                    painter.save()
+                    painter.setOpacity(0.55)
+                    painter.drawImage(QRectF(shift + split, y, self.width(), strip_h), src_img, src_rect)
+                    painter.drawImage(QRectF(shift - split, y, self.width(), strip_h), src_img, src_rect)
+                    painter.restore()
+                painter.drawImage(QRectF(shift, y, self.width(), strip_h), src_img, src_rect)
+                y += strip_h
+            return
+        if kind == "bloom":
+            blur_scale = max(0.08, 0.24 - 0.12 * param)
+            small_w = max(8, int(round(self.width() * blur_scale)))
+            small_h = max(8, int(round(self.height() * blur_scale)))
+            blurred = src_img.scaled(
+                small_w, small_h,
+                Qt.AspectRatioMode.IgnoreAspectRatio,
+                Qt.TransformationMode.SmoothTransformation,
+            ).scaled(
+                img_w, img_h,
+                Qt.AspectRatioMode.IgnoreAspectRatio,
+                Qt.TransformationMode.SmoothTransformation,
+            )
+            painter.save()
+            painter.setCompositionMode(QPainter.CompositionMode.CompositionMode_Screen)
+            painter.setOpacity(min(1.0, 0.55 + 0.65 * strength))
+            painter.drawImage(QPointF(0.0, 0.0), blurred)
+            painter.drawImage(QPointF(0.0, 0.0), blurred)
+            painter.restore()
+            painter.drawImage(QPointF(0.0, 0.0), src_img)
+            return
+        painter.drawImage(QPointF(0.0, 0.0), src_img)
+
+    def _paint_material_demo(
+        self,
+        painter: QPainter,
+        entries: list[tuple[int, float, float, float, float, float, Optional[tuple[int, int]]]],
+        char_xs: list[float],
+        start_x: float,
+        baseline_y: float,
+        center_y: float,
+        t_ms: float,
+    ) -> None:
+        """Render the live surface material fill strictly inside the sample glyph paths."""
+        combined = QPainterPath()
+        for idx, cx_left, _w, scale, _wipe, _flash, _interval in entries:
+            path = self._glyph_paths[idx]
+            if path.isEmpty():
+                continue
+            tr = QTransform()
+            tr.translate(cx_left, baseline_y)
+            combined.addPath(tr.map(path))
+
+        rect = combined.boundingRect().adjusted(-2.0, -2.0, 2.0, 2.0)
+        if rect.isEmpty():
+            return
+        sec = t_ms * 0.001
+        kind = self._effect_key
+
+        # Crisp dark stroke underneath so glyph boundaries read clearly.
+        painter.save()
+        painter.setPen(QPen(QColor("#0F172A"), 3.0, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        painter.drawPath(combined)
+
+        painter.setClipPath(combined)
+        if kind == "chrome":
+            base_grad = QLinearGradient(rect.topLeft(), rect.bottomLeft())
+            base_grad.setColorAt(0.0, QColor("#E2E8F0"))
+            base_grad.setColorAt(0.46, QColor("#64748B"))
+            base_grad.setColorAt(0.52, QColor("#1E293B"))
+            base_grad.setColorAt(0.60, QColor("#F8FAFC"))
+            base_grad.setColorAt(1.0, QColor("#475569"))
+            painter.fillRect(rect, base_grad)
+            sweep = (sec * 0.65) % 1.4 - 0.2
+            sheen = QLinearGradient(
+                QPointF(rect.left() + rect.width() * (sweep - 0.16), rect.top()),
+                QPointF(rect.left() + rect.width() * (sweep + 0.16), rect.bottom()),
+            )
+            sheen.setColorAt(0.0, QColor(255, 255, 255, 0))
+            sheen.setColorAt(0.5, QColor(255, 255, 255, 235))
+            sheen.setColorAt(1.0, QColor(255, 255, 255, 0))
+            painter.fillRect(rect, sheen)
+        elif kind == "iridescent":
+            iri = QLinearGradient(rect.topLeft(), rect.bottomRight())
+            shift = (sec * 0.38) % 1.0
+            stops = [
+                (0.0, QColor("#38BDF8")),
+                (0.25, QColor("#C084FC")),
+                (0.5, QColor("#FB7185")),
+                (0.75, QColor("#FBBF24")),
+                (1.0, QColor("#38BDF8")),
+            ]
+            for pos, col in stops:
+                iri.setColorAt((pos + shift) % 1.0, col)
+            iri.setColorAt(0.0, QColor("#A5F3FC"))
+            iri.setColorAt(1.0, QColor("#F472B6"))
+            painter.fillRect(rect, iri)
+            veil = QLinearGradient(rect.topLeft(), rect.bottomLeft())
+            veil.setColorAt(0.0, QColor(255, 255, 255, 70))
+            veil.setColorAt(0.55, QColor(255, 255, 255, 0))
+            veil.setColorAt(1.0, QColor(255, 255, 255, 55))
+            painter.fillRect(rect, veil)
+        elif kind == "halftone":
+            painter.fillRect(rect, QColor("#1E3A8A"))
+            step = 5.0
+            dot_color = QColor("#38BDF8")
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(dot_color)
+            phase_x = (sec * 14.0) % step
+            y = rect.top() - step
+            row = 0
+            while y <= rect.bottom() + step:
+                x_off = (step * 0.5 if row % 2 else 0.0) + phase_x
+                x = rect.left() - step + x_off
+                while x <= rect.right() + step:
+                    v = (y - rect.top()) / max(rect.height(), 1.0)
+                    r = 1.0 + 1.35 * v
+                    painter.drawEllipse(QPointF(x, y), r, r)
+                    x += step
+                y += step
+                row += 1
+        elif kind == "sparkle":
+            painter.fillRect(rect, QColor("#4C1D95"))
+            painter.setPen(Qt.PenStyle.NoPen)
+            for i in range(42):
+                px = rect.left() + ((i * 73 + 17) % 100) / 100.0 * rect.width()
+                py = rect.top() + ((i * 41 + 29) % 100) / 100.0 * rect.height()
+                twinkle = (0.5 + 0.5 * math.sin(sec * 5.2 + i * 1.37)) ** 3
+                if twinkle < 0.25:
+                    continue
+                rad = 0.8 + 1.8 * twinkle
+                painter.setBrush(QColor(255, 245, 196, int(255 * twinkle)))
+                painter.drawEllipse(QPointF(px, py), rad, rad)
+        painter.restore()
 
     def _paint_scanline_band(
         self,
@@ -2516,6 +2884,8 @@ __all__ = [
     "LIT_STYLE_META",
     "LIT_TRANSITION_META",
     "LitIndicatorPreviewCanvas",
+    "MATERIAL_META",
+    "POST_FILTER_META",
     "REVERSE_KARAOKE_ANIM_META",
     "SCANLINE_BLEND_MODE_META",
     "SCANLINE_EFFECT_META",

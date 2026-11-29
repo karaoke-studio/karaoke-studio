@@ -57,7 +57,9 @@ std::optional<::subtitle::skia::ShapeSignal> resolveShapeSignal(
     signal.path = ::subtitle::skia::signalPath(style.litStyle, signal.size);
     if (style.litAppearanceMode == "custom") return signal;
     const auto& palette = decorStyle ? *decorStyle : style;
-    const auto solid = [](const auto& paint) { return paint.mode == "solid"; };
+    const auto solid = [](const auto& paint) {
+        return paint.mode == "solid" || isMaterialMode(paint.mode);
+    };
     Signal::Decoration decoration;
     const float ratio = palette.fontSize > 0 ? signal.size / palette.fontSize : 1.f;
     const float maxStroke = std::floor(signal.size * .5f);
@@ -146,7 +148,8 @@ std::optional<::subtitle::skia::VolumeSignal> resolveVolumeSignal(
     StaticGlow glow;
     if (signal.decorated) {
         const auto supportedBrush = [](const PaintStyle& paint) {
-            return paint.mode == "solid" || isGradientMode(paint.mode) || paint.mode == "image";
+            return paint.mode == "solid" || isGradientMode(paint.mode)
+                || paint.mode == "image" || isMaterialMode(paint.mode);
         };
         const float ratio = palette.fontSize > 0 ? geometry.size / palette.fontSize : 1.f;
         const float maximum = std::floor(geometry.columnWidth * .5f);

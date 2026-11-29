@@ -702,6 +702,7 @@ def _fill_mode_icons() -> dict[str, QIcon]:
             ("gradient_radial", "gradient-radial.svg"),
             ("split_vertical", "split-vertical.svg"),
             ("image", "image.svg"),
+            ("material", "material.svg"),
         )
     }
 
@@ -1686,6 +1687,7 @@ class PropertyPanel(QWidget):
             )
             self._sync_scanline_controls()
             self._sync_fx_particle_controls()
+            self._sync_post_filter_controls()
             self._reverse_karaoke_anim_combo.setCurrentIndex(
                 max(
                     0,
@@ -3192,6 +3194,9 @@ class PropertyPanel(QWidget):
     def _make_image_fill_page(self) -> QWidget:
         return self._role_fill_pages_builder.make_image_page()
 
+    def _make_material_fill_page(self) -> QWidget:
+        return self._role_fill_pages_builder.make_material_page()
+
     def _paint_color_button(self, field_name: str, color: str) -> ColorButton:
         button = ColorButton(color)
         self._wire_color_edit_session(button)
@@ -4043,6 +4048,61 @@ class PropertyPanel(QWidget):
 
     def _make_particle_section(self) -> QFrame:
         return self._effects_page_builder.make_particle_section()
+
+    def _make_post_filter_section(self) -> QFrame:
+        return self._effects_page_builder.make_post_filter_section()
+
+    def _sync_post_filter_controls(self) -> None:
+        if not hasattr(self, "_post_filter_enabled_switch"):
+            return
+        from krok_helper.subtitle_render.frontend.properties.pages.effects import (
+            POST_FILTER_PARAM_LABELS,
+        )
+
+        enabled = bool(getattr(self._style, "post_filter_enabled", False))
+        kind = str(getattr(self._style, "post_filter_kind", "chromatic") or "chromatic")
+        if kind not in {"chromatic", "wave", "glitch", "bloom"}:
+            kind = "chromatic"
+        trigger = str(getattr(self._style, "post_filter_trigger", "always") or "always")
+        if trigger not in {"always", "singing", "transition"}:
+            trigger = "always"
+        strength = max(0, min(int(getattr(self._style, "post_filter_strength_pct", 50)), 100))
+        param = max(0, min(int(getattr(self._style, "post_filter_param_pct", 50)), 100))
+
+        self._post_filter_enabled_switch.blockSignals(True)
+        self._post_filter_enabled_switch.setChecked(enabled)
+        self._post_filter_enabled_switch.blockSignals(False)
+
+        self._post_filter_kind_combo.blockSignals(True)
+        self._post_filter_kind_combo.setCurrentIndex(
+            max(0, self._post_filter_kind_combo.findData(kind))
+        )
+        self._post_filter_kind_combo.blockSignals(False)
+
+        self._post_filter_trigger_pill.blockSignals(True)
+        self._post_filter_trigger_pill.setCurrentItem(trigger)
+        self._post_filter_trigger_pill.blockSignals(False)
+
+        self._post_filter_strength_control.blockSignals(True)
+        self._post_filter_strength_control.setValue(strength)
+        self._post_filter_strength_control.blockSignals(False)
+
+        self._post_filter_param_control.blockSignals(True)
+        self._post_filter_param_control.setValue(param)
+        self._post_filter_param_control.blockSignals(False)
+
+        if hasattr(self, "_post_filter_param_label") and self._post_filter_param_label is not None:
+            self._post_filter_param_label.setText(
+                POST_FILTER_PARAM_LABELS.get(kind, "细节参数")
+            )
+
+        for control in (
+            self._post_filter_kind_combo,
+            self._post_filter_trigger_pill,
+            self._post_filter_strength_control,
+            self._post_filter_param_control,
+        ):
+            control.setEnabled(enabled)
 
     def _make_viewport_section(self) -> QFrame:
         return self._layout_page_builder.make_viewport_section()
@@ -5534,6 +5594,23 @@ class PropertyPanel(QWidget):
                 self._paint_image_path_edit.setText(fill.image_path)
             if previous is None or previous.image_scale_pct != fill.image_scale_pct:
                 self._paint_image_scale_spin.setValue(fill.image_scale_pct)
+            if hasattr(self, "_paint_material_kind_combo"):
+                mat_kind = str(getattr(fill, "material_kind", "chrome") or "chrome")
+                if mat_kind not in {"chrome", "iridescent", "halftone", "sparkle"}:
+                    mat_kind = "chrome"
+                self._paint_material_kind_combo.setCurrentIndex(
+                    max(0, self._paint_material_kind_combo.findData(mat_kind))
+                )
+                self._paint_material_color_btn.set_color(fill.color)
+                space_idx = max(0, self._paint_material_space_combo.findData(fill.gradient_space))
+                if self._paint_material_space_combo.currentIndex() != space_idx:
+                    self._paint_material_space_combo.setCurrentIndex(space_idx)
+                self._paint_material_speed_control.setValue(
+                    max(0, min(int(getattr(fill, "material_speed_pct", 40)), 200))
+                )
+                self._paint_material_scale_control.setValue(
+                    max(25, min(int(getattr(fill, "material_scale_pct", 100)), 300))
+                )
             if mode_changed:
                 self._sync_decoration_visibility()
         finally:
@@ -7391,6 +7468,14 @@ class PropertyPanel(QWidget):
                 "fx_apply_to_entry_exit",
             }.intersection(changes):
                 self._sync_fx_particle_controls()
+            if {
+                "post_filter_enabled",
+                "post_filter_kind",
+                "post_filter_trigger",
+                "post_filter_strength_pct",
+                "post_filter_param_pct",
+            }.intersection(changes):
+                self._sync_post_filter_controls()
             if "scanline_color" in changes:
                 # 扫字线颜色不在方案/指示灯的再同步集合里：选色后按钮必须
                 # 立即回显新值（宿主回流 set_style 会走等值快路径跳过）。
@@ -7450,6 +7535,8 @@ def _fill_stack_index(mode: str) -> int:
         return 2
     if mode == "image":
         return 3
+    if mode == "material":
+        return 4
     return 0
 
 
