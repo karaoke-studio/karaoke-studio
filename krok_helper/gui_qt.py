@@ -68,6 +68,7 @@ from krok_helper.qfluent_compat import (
     show_fluent_info,
     show_fluent_warning,
 )
+from strange_uta_game.frontend.dialog_policy import install_frameless_native_sibling_guard
 from krok_helper.alignment import AlignmentHandoffDialog
 from krok_helper.alignment.page import AlignmentPage
 from krok_helper.global_settings.page import SettingsDialogs
@@ -359,6 +360,9 @@ class KrokHelperQtApp(QMainWindow):
     页面只能透过这些接口回头找外壳。
     """
     def __init__(self, startup_progress: Callable[[int, str], None] | None = None) -> None:
+        # Also cover direct construction by embedding hosts and GUI tests.
+        # This must precede the window's native handle/title-bar creation.
+        install_frameless_native_sibling_guard(QApplication.instance())
         super().__init__()
         configure_korean_font_fallback()
         # 启动进度回调（cli.run_gui 注入，驱动 splash 的「阶段 + 百分比」展示）。

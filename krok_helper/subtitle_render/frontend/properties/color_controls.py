@@ -1640,30 +1640,26 @@ def prewarm_color_dialog() -> None:
 def _adopt_color_dialog_owner(
     dialog: _ColorDialog, parent: Optional[QWidget]
 ) -> None:
-    """Make the cached dialog transient for the window it is opened from.
+    """Set native ownership without reparenting the cached QWidget tree.
 
-    Windows only keeps a dialog above the window that owns it. The shared
-    instance used to be shown without any owner, so it could come up behind
-    the main window; re-own it on every open because it outlives the panel
-    (and may be opened from a different top-level window next time).
+    QWidget.setParent() on this already-native frameless dialog promotes host
+    siblings and recreates its HWND. Keep the independent widget lifetime and
+    use QWindow's transient relationship solely for native stacking/focus.
     """
     anchor = parent.window() if parent is not None else None
-    if anchor is None or dialog.parentWidget() is anchor:
+    if anchor is None:
         return
-    dialog.setParent(anchor, dialog.windowFlags())
+    anchor.winId()
+    dialog.winId()
+    dialog.windowHandle().setTransientParent(anchor.windowHandle())
 
 
 def _release_color_dialog_owner(dialog: _ColorDialog) -> None:
-    """Detach the cached dialog so a closed window cannot take it with it.
-
-    The dialog is reused across panels. Keeping the owner between opens would
-    let Qt destroy the cached instance together with that window and leave
-    the module-level cache pointing at a dead C++ object.
-    """
+    """Clear native ownership without destroying/recreating the dialog HWND."""
     try:
-        if dialog.parentWidget() is None:
-            return
-        dialog.setParent(None, dialog.windowFlags())
+        handle = dialog.windowHandle()
+        if handle is not None:
+            handle.setTransientParent(None)
     except RuntimeError:
         # exec() 期间父窗口被销毁时，对话框也已经被 Qt 连带删除了。
         pass
@@ -1678,7 +1674,7 @@ def _select_color(current: QColor, parent: QWidget, title: str) -> QColor:
     global _shared_color_dialog
     dialog = _alive_color_dialog()
     if dialog is None:
-        dialog = _ColorDialog(current, parent)
+        dialog = _ColorDialog(current)
         _shared_color_dialog = dialog
     _adopt_color_dialog_owner(dialog, parent)
     dialog.setWindowTitle(title)

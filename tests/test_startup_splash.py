@@ -272,6 +272,101 @@ def test_workbench_construction_reports_startup_progress(monkeypatch, tmp_path: 
         app.processEvents()
 
 
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows native sibling/input regression")
+def test_workbench_color_dialog_keeps_native_input_after_repeated_opens(tmp_path: Path) -> None:
+    """Use native Windows messages; direct QTest delivery misses covered HWNDs."""
+    env = os.environ.copy()
+    env["QT_QPA_PLATFORM"] = "windows"
+    env["KROK_SUBTITLE_RENDER_BACKEND"] = "native"
+    env["KARAOKE_STUDIO_SETTINGS_DIR"] = str(tmp_path)
+    script = r'''
+import ctypes
+import faulthandler
+import sys
+import time
+faulthandler.enable()
+from PyQt6 import sip
+from PyQt6.QtCore import QTimer, Qt
+from PyQt6.QtGui import QColor
+from PyQt6.QtWidgets import QApplication, QWidget
+from krok_helper.subtitle_render.frontend.preview.quick_graphics_api import select_quick_graphics_api
+select_quick_graphics_api()
+from krok_helper.gui_qt import KrokHelperQtApp
+from krok_helper.subtitle_render.frontend.properties import color_controls as colors
+
+app = QApplication([])
+app.setAttribute(Qt.ApplicationAttribute.AA_DontCreateNativeWidgetSiblings, False)
+host = KrokHelperQtApp()
+host.show()
+app.processEvents()
+sys.excepthook = sys.__excepthook__
+print('HOST_READY', flush=True)
+assert app.testAttribute(Qt.ApplicationAttribute.AA_DontCreateNativeWidgetSiblings)
+# Native video/SUG descendants may legitimately require native ancestors.
+# The regression is promotion of their unrelated, previously alien siblings.
+protected = tuple(w for w in host.findChildren(QWidget)
+                  if not w.testAttribute(Qt.WidgetAttribute.WA_NativeWindow))
+assert protected
+ticks = []
+errors = []
+heartbeat = QTimer()
+heartbeat.timeout.connect(lambda: ticks.append(time.monotonic()))
+heartbeat.start(40)
+user32 = ctypes.WinDLL('user32', use_last_error=True)
+user32.PostMessageW.argtypes = [ctypes.c_void_p, ctypes.c_uint, ctypes.c_size_t, ctypes.c_ssize_t]
+
+for index, accept in enumerate((False, True, False)):
+    def interact(index=index, accept=accept):
+        print('NATIVE_CLICK', index, flush=True)
+        d = colors._shared_color_dialog
+        d._native_probe_index = index
+        if any(not sip.isdeleted(w) and w.testAttribute(Qt.WidgetAttribute.WA_NativeWindow) for w in protected):
+            errors.append('opening the color dialog promoted host siblings')
+        if app.activeModalWidget() is not None:
+            errors.append('host input became modal')
+        d.setCurrentColor(QColor('#13579B'))
+        print('COLOR_SET', index, flush=True)
+        button = d._ok_button if accept else d._cancel_button
+        point = button.mapTo(d, button.rect().center())
+        dpr = d.devicePixelRatioF()
+        x, y = round(point.x() * dpr), round(point.y() * dpr)
+        hwnd = int(d.winId())
+        user32.PostMessageW(hwnd, 0x0201, 1, (y << 16) | x)
+        user32.PostMessageW(hwnd, 0x0202, 0, (y << 16) | x)
+        print('CLICK_POSTED', index, flush=True)
+        def rescue():
+            if d.isVisible() and d._native_probe_index == index:
+                errors.append('native color-dialog click was not delivered')
+                d.reject()
+        QTimer.singleShot(1000, rescue)
+    QTimer.singleShot(12000 if index == 0 else 100, interact)
+    selected = colors._select_color(QColor('#ABCDEF'), host.subtitle_render_page._property_panel, 'color input regression')
+    print('COLOR_RETURNED', index, selected.isValid(), flush=True)
+    assert selected.isValid() == accept, errors
+    if accept:
+        assert selected.name().upper() == '#13579B'
+    assert all(sip.isdeleted(w) or not w.testAttribute(Qt.WidgetAttribute.WA_NativeWindow) for w in protected)
+heartbeat.stop()
+assert len(ticks) > 100, len(ticks)
+assert max(b-a for a,b in zip(ticks,ticks[1:])) < 2
+assert not errors, errors
+host.close()
+host.deleteLater()
+app.processEvents()
+print('NATIVE_COLOR_INPUT_OK')
+'''
+    log_path = tmp_path / "native-color-input.log"
+    with log_path.open("w", encoding="utf-8") as log:
+        result = subprocess.run(
+            [sys.executable, "-c", script],
+            cwd=Path(__file__).parents[1], env=env,
+            stdout=log, stderr=subprocess.STDOUT, timeout=100,
+        )
+    output = log_path.read_text(encoding="utf-8", errors="replace")
+    assert result.returncode == 0, output
+    assert "NATIVE_COLOR_INPUT_OK" in output
+
+
 @pytest.mark.parametrize(
     ("script_path", "packaged_start_image"),
     [

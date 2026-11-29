@@ -706,7 +706,8 @@ def test_shared_fluent_dialog_can_be_reowned_and_reopened(qapp):
         for host in (first, second):
             def close_dialog():
                 dialog = colors._shared_color_dialog
-                assert dialog.parentWidget() is host
+                assert dialog.parentWidget() is None
+                assert dialog.windowHandle().transientParent() is host.windowHandle()
                 assert dialog.titleBar.isVisible()
                 assert dialog.windowFlags() & Qt.WindowType.FramelessWindowHint
                 assert dialog.titleBar.canDrag(QPoint(180, 16))
@@ -716,10 +717,43 @@ def test_shared_fluent_dialog_can_be_reowned_and_reopened(qapp):
             result = colors._select_color(QColor("#804093E9"), host, "选择颜色")
             assert not result.isValid()
             assert colors._shared_color_dialog.parentWidget() is None
+            assert colors._shared_color_dialog.windowHandle().transientParent() is None
     finally:
         first.close()
         second.close()
         colors.clear_recent_colors()
+
+
+def test_changing_color_owner_does_not_reparent_or_recreate_native_window(dialog, qapp):
+    from PyQt6.QtCore import QEvent, QObject
+
+    class ParentChanges(QObject):
+        def __init__(self):
+            super().__init__()
+            self.count = 0
+
+        def eventFilter(self, watched, event):
+            if event.type() == QEvent.Type.ParentChange:
+                self.count += 1
+            return False
+
+    owner = QWidget()
+    owner.show()
+    observer = ParentChanges()
+    dialog.installEventFilter(observer)
+    handle = dialog.windowHandle()
+    native_id = int(dialog.winId())
+    try:
+        colors._adopt_color_dialog_owner(dialog, owner)
+        assert dialog.windowHandle().transientParent() is owner.windowHandle()
+        colors._release_color_dialog_owner(dialog)
+        assert dialog.windowHandle().transientParent() is None
+        assert dialog.windowHandle() is handle
+        assert int(dialog.winId()) == native_id
+        assert observer.count == 0
+    finally:
+        dialog.removeEventFilter(observer)
+        owner.close()
 
 
 def test_wheel_mouse_keyboard_and_black_recovery_preserve_chosen_hue(dialog):
@@ -1108,7 +1142,7 @@ def test_shared_dialog_accept_cancel_owner_and_original_reset(qapp, monkeypatch)
     actions = iter([True, False])
 
     def fake_exec(self):
-        opened.append((self.parentWidget(), rgba(self._original_swatch.color)))
+        opened.append((self.windowHandle().transientParent(), rgba(self._original_swatch.color)))
         self.show()
         self._recent_list.tiles[0].click()
         if next(actions):
@@ -1124,7 +1158,7 @@ def test_shared_dialog_accept_cancel_owner_and_original_reset(qapp, monkeypatch)
         assert rgba(picked) == "#80112233"
         picked = colors._select_color(QColor("#50DDEEFF"), host, "选择背景颜色")
         assert not picked.isValid()
-        assert opened == [(host, "#40AABBCC"), (host, "#50DDEEFF")]
+        assert opened == [(host.windowHandle(), "#40AABBCC"), (host.windowHandle(), "#50DDEEFF")]
         assert colors._shared_color_dialog.parentWidget() is None
         assert colors._shared_color_dialog.windowTitle() == "选择背景颜色"
         assert [rgba(c) for c in colors.recent_colors()] == ["#80112233"]
