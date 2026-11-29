@@ -6,6 +6,7 @@ from pathlib import Path
 import platform
 import sys
 from PyQt6.QtCore import QLibraryInfo
+from krok_helper.linux_environment import restore_linux_library_path
 from .backend import NativeRendererError, NativeRendererProcess, repository_root
 
 _log = logging.getLogger(__name__)
@@ -88,6 +89,7 @@ class SkiaSidecarProcess(NativeRendererProcess):
 
     def _launch_environment(self):
         env = super()._launch_environment() or os.environ.copy()
+        restore_linux_library_path(env)
         qt_lib = QLibraryInfo.path(QLibraryInfo.LibraryPath.LibrariesPath)
         key = "DYLD_FRAMEWORK_PATH" if sys.platform == "darwin" else "LD_LIBRARY_PATH"
         if sys.platform != "win32":

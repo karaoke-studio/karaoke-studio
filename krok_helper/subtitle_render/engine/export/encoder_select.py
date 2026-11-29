@@ -6,6 +6,8 @@ import subprocess
 from functools import lru_cache
 from typing import Literal
 
+from krok_helper.ffmpeg import _build_subprocess_kwargs
+
 EncoderMode = Literal[
     "cpu",
     "auto",
@@ -281,6 +283,7 @@ def _available_encoders(ffmpeg_path: str) -> frozenset[str]:
             encoding="utf-8",
             errors="replace",
             timeout=5,
+            **_build_subprocess_kwargs(),
         )
     except Exception:
         return frozenset()

@@ -6,6 +6,10 @@ from multiprocessing import freeze_support
 # 导出端将永久等不到第一批渲染帧。普通 Python 运行时此调用是安全的 no-op。
 freeze_support()
 
+from krok_helper.linux_environment import restore_linux_library_path
+
+restore_linux_library_path()
+
 # 启动面包屑要第一个就位：出现过「窗口起来了、日志一条没有、进程被 abort 打死」
 # 的现场，那种情况下只有不依赖日志系统的记录才问得出它死在哪一步。
 from krok_helper.startup_trace import mark as _trace
