@@ -287,8 +287,6 @@ std::vector<::subtitle::skia::ResolvedRubyGroup> resolvedSkiaRubyGroups(
     const bool fadedUtopiaScanline = usesFadedUtopiaScanline(line, scanlineStyle);
     const bool roleFadedScanline = fadedUtopiaScanline && fixedScanlinePaint && line.bursts.empty()
         && features.contains("p07_inline_role_faded_scanline");
-    const bool brightenedScanlineGradient = fadedUtopiaScanline && line.bursts.empty()
-        && scanlineStyle.scanlineMode == "brighten" && features.contains("p06_faded_scanline_palette_gradient");
     // Outline gradients span the reading's own ink (or the shared role
     // domain), so they compose with every line layout and transition.
     const bool allowOutlineGradient = features.contains("p06_ruby_outline_gradient");
@@ -798,9 +796,13 @@ std::vector<::subtitle::skia::ResolvedRubyGroup> resolvedSkiaRubyGroups(
             images[1] = imageCache.fill(afterFill, scene.layoutReferenceScale);
         }
         ::subtitle::skia::ScanlineGradients scanlineGradients;
-        if (!lower && brightenedScanlineGradient && (gradientFill || gradientOutlines)) {
+        if (!lower && line.scanlineEnabled && (gradientFill || gradientOutlines)) {
+            using Mode = ::subtitle::skia::ScanlineColorMode;
+            const auto mode = scanlineStyle.scanlineMode == "follow_before" ? Mode::FollowBefore
+                : scanlineStyle.scanlineMode == "follow_after" ? Mode::FollowAfter
+                : scanlineStyle.scanlineMode == "brighten" ? Mode::Brighten : Mode::Color;
             const ::subtitle::skia::ScanlinePaint highlight{
-                ::subtitle::skia::ScanlineColorMode::Brighten, 0, scanlineStyle.scanlineBrightness};
+                mode, 0, scanlineStyle.scanlineBrightness};
             const PaintStyle* layers[]{
                 secondary.width ? &paint.rubyBeforeStroke2Paint : nullptr,
                 secondary.width ? &paint.rubyAfterStroke2Paint : nullptr,
@@ -808,9 +810,13 @@ std::vector<::subtitle::skia::ResolvedRubyGroup> resolvedSkiaRubyGroups(
                 primary.width ? &paint.rubyAfterStrokePaint : nullptr,
                 &paint.rubyBeforeFillPaint, &paint.rubyAfterFillPaint,
             };
-            for (int i = 0; i < 6; ++i)
-                if (layers[i])
-                    scanlineGradients[i / 2][i % 2] = ::subtitle::skia::scanlineGradient(*layers[i], ink, outlinePad, highlight);
+            for (int layer = 0; layer < 3; ++layer)
+                for (int phase = 0; phase < 2; ++phase) {
+                    const auto* paint = layers[2 * layer + highlight.sourceAfter(phase)];
+                    if (paint)
+                        scanlineGradients[layer][phase] = ::subtitle::skia::scanlineGradient(
+                            *paint, ink, outlinePad, highlight, canvasBounds);
+                }
         }
         groups.push_back({std::move(cells), std::move(shadow), hasGlow ? std::optional(glow) : std::nullopt,
                           fadeOwner, spinPivot, affineComposition, lower, std::move(gradients), std::move(images),

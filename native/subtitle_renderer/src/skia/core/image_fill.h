@@ -1,4 +1,5 @@
 #pragma once
+#include "scanline_paint.h"
 
 #include "surface_material.h"
 #include "include/core/SkImage.h"
@@ -45,5 +46,6 @@ struct BodyPaint {
     LineImageFills images;
     LineMaterialFills materials;
     std::array<sk_sp<SkShader>, 2> outlineGradients, outerGradients;
+    ScanlineGradients scanlineGradients;
 };
 }

@@ -1197,6 +1197,61 @@ def gradient_role_band(project, mode, kind='plain'):
     return track, replace(style, custom_style_schemes={'spotlight': replace(role, karaoke_colors=paint)})
 
 
+@pytest.mark.parametrize('mode', ['follow_before', 'follow_after', 'brighten'])
+@pytest.mark.parametrize('scope', ['body', 'role', 'ruby'])
+@pytest.mark.parametrize('gradient', ['gradient_vertical', 'gradient_horizontal', 'split_vertical'])
+@pytest.mark.parametrize('singing', ['none', 'utopia'])
+def test_follow_scanline_uses_active_gradient_not_dormant_solid(binary, reading, mode, scope, gradient, singing):
+    track, style = reading
+    gray = PaintFill(mode=gradient, color='#22C55E', start_color='#646367', end_color='#ACABB2',
+                     gradient_stops=((0, '#646367'), (53.636, '#8E8C92'), (100, '#ACABB2')),
+                     split_top_color='#646367', split_bottom_color='#ACABB2')
+    after_gray = replace(gray, start_color='#ACABB2', end_color='#646367',
+                         gradient_stops=((0, '#ACABB2'), (100, '#646367')),
+                         split_top_color='#ACABB2', split_bottom_color='#646367')
+    palette = colors('#FFFFFF', '#FFFFFF')
+    palette = replace(palette,
+                      before=replace(palette.before, text=gray, stroke=gray, stroke2=gray),
+                      after=replace(palette.after, text=after_gray, stroke=after_gray, stroke2=after_gray))
+    style = replace(band(style, 36), scanline_mode=mode, scanline_glow_px=8,
+                    karaoke_colors=palette, ruby_karaoke_colors=palette, ruby_colors_follow_main=False,
+                    stroke_width_px=5, stroke2_enabled=True, stroke2_width_px=3,
+                    ruby_stroke_width_px=3, ruby_stroke2_enabled=True, ruby_stroke2_width_px=2,
+                    entry_anim='fade', exit_anim='fade', karaoke_anim=singing)
+    if scope != 'ruby':
+        track = replace(track, rubies=[])
+    if scope == 'role':
+        track = replace(track, lines=[replace(track.lines[0], chars=[
+            replace(char, role_label='gray') for char in track.lines[0].chars])])
+        style = replace(style, custom_style_schemes={'gray': SubtitleStyleScheme(karaoke_colors=palette)})
+    ir = upper_ir(binary, (track, style), 1)
+    times = [450, 550, 1100, 1400, 1900]
+    results = []
+    for target in ('gpu', 'raster'):
+        with SkiaRendererProcess(binary, selection=selection(target)) as process:
+            configure(process, ir)
+            frames, _ = collect(process, times)
+            replay, _ = collect(process, times[::-1], generation=2)
+        assert np.array_equal(frames, replay[::-1])
+        for time, frame in zip(times, frames):
+            visible = frame[..., 3] > 32
+            assert visible.any()
+            rgb = frame[visible, :3].astype(int)
+            # Every active stop is near gray. The inactive green must never be drawn.
+            assert (rgb[:, 1] - np.maximum(rgb[:, 0], rgb[:, 2])).max() <= 3, (target, time)
+        results.append(frames)
+    assert np.abs(premultiplied(np.array(results[0])) - premultiplied(np.array(results[1]))).mean() < .2
+    if sys.platform == 'win32':
+        from test_subtitle_render_gpu_backend import _render_g1_frames
+        from test_subtitle_skia_static_glow import assert_glow_parity
+
+        with NativeRendererProcess() as process:
+            _, raw = _render_g1_frames(process, style, tuple(times), force_warp=False, track=track,
+                                       width=640, height=360, realization_enabled=False)
+        reference = [np.frombuffer(frame, np.uint8).reshape(360, 640, 4) for frame in raw]
+        assert_glow_parity(times, reference, *results, (mode, scope, gradient, singing))
+
+
 def test_gradient_role_scanline_uses_role_paint_and_replays(binary, project):
     track, style = gradient_role_band(project, 'gradient_horizontal')
     ir = ir_for(binary, (track, style))

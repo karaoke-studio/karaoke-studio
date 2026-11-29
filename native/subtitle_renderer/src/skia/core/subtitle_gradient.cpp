@@ -134,8 +134,9 @@ sk_sp<SkShader> lineGradient(const krok::subtitle::native::PaintStyle& paint, co
 }
 
 sk_sp<SkShader> scanlineGradient(const krok::subtitle::native::PaintStyle& paint, const SkRect& ink,
-                                float visualPad, const ScanlinePaint& highlight) {
-    if (paint.mode != "gradient_vertical" || highlight.mode != ScanlineColorMode::Brighten || ink.isEmpty())
+                                float visualPad, const ScanlinePaint& highlight, const SkRect& canvasBounds) {
+    if (!krok::subtitle::native::isGradientMode(paint.mode)
+        || highlight.mode == ScanlineColorMode::Color || ink.isEmpty())
         return nullptr;
     auto gradient = paint;
     for (auto& stop : gradient.stops) {
@@ -145,7 +146,7 @@ sk_sp<SkShader> scanlineGradient(const krok::subtitle::native::PaintStyle& paint
         color = {std::uint8_t(SkColorGetR(bright)), std::uint8_t(SkColorGetG(bright)),
                  std::uint8_t(SkColorGetB(bright)), color.alpha};
     }
-    return lineGradient(gradient, ink, visualPad);
+    return lineGradient(gradient, ink, visualPad, canvasBounds);
 }
 
 float outlineVisualPad(float strokeWidth, float stroke2Width, float layoutScale) {

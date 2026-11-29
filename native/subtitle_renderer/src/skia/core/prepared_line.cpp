@@ -841,6 +841,14 @@ void PreparedScene::drawLine(SkCanvas& canvas, const Line& line, int tMs, bool t
     drawLayer(Layer::Body, line.images.body, line.materials.body, {line.beforeGradient, line.afterGradient});
     // The GPU repaints the sweeping cells after the body.
     const float scanlineAlpha = line.scanline.alphaAt(tMs);
+    const auto scanlineShader = [&](const auto& cell, int layer, bool after) -> sk_sp<SkShader> {
+        // Follow the active paint of this role/glyph, including its gradient domain.
+        // The solid color stored beside a gradient is an inactive editor value.
+        return cell.bodyPaintIndex >= 0
+            && line.scanline.paint.mode != ScanlineColorMode::Color
+            ? line.roleBodyPaints[cell.bodyPaintIndex].scanlineGradients[layer][after]
+            : line.scanline.gradients[layer][after];
+    };
     if (utopia) {
         line.scanline.drawPosed(canvas, line.cells, tMs, line.inkStart,
             [&](std::size_t index) { return line.vertical ? states[index].edge : transformedEdge(index); },
@@ -855,7 +863,7 @@ void PreparedScene::drawLine(SkCanvas& canvas, const Line& line, int tMs, bool t
                     canvas.clipPath(cell.path, SkClipOp::kDifference, true);
                     if (layer == 0 && cell.outline) canvas.clipPath(cell.outline->path, SkClipOp::kDifference, true);
                 }
-                const auto& shader = line.scanline.gradients[layer][after];
+                const auto shader = scanlineShader(cell, layer, after);
                 paint.setShader(shader);
                 paint.setBlender(scanlineBlender(line.scanline.paint.blend));
                 paint.setColor(shader ? SK_ColorWHITE
@@ -887,7 +895,7 @@ void PreparedScene::drawLine(SkCanvas& canvas, const Line& line, int tMs, bool t
         }
         const auto& body = state.animatedInk ? *state.animatedInk : cell.path;
         const auto setPaint = [&](int layer, std::uint32_t before, std::uint32_t after) {
-            const auto& shader = line.scanline.gradients[layer][sung];
+            const auto shader = scanlineShader(cell, layer, sung);
             paint.setShader(shader);
             paint.setColor(shader ? SK_ColorWHITE : line.scanline.paint.shade(before, after, sung));
             if (opacity < 1.f) paint.setAlphaf(paint.getAlphaf() * opacity);

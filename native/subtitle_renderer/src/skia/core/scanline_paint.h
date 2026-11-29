@@ -21,11 +21,13 @@ struct ScanlinePaint {
 
     bool splitAtFront() const { return mode == ScanlineColorMode::Brighten; }
     bool visible() const { return !splitAtFront() || brightness > 0; }
+    bool sourceAfter(bool sung) const {
+        return mode == ScanlineColorMode::FollowAfter || (splitAtFront() && sung);
+    }
 
     std::uint32_t shade(std::uint32_t before, std::uint32_t after, bool sung) const {
         if (mode == ScanlineColorMode::Color) return argb;
-        const bool afterColor = mode == ScanlineColorMode::FollowAfter || (splitAtFront() && sung);
-        const std::uint32_t source = afterColor ? after : before;
+        const std::uint32_t source = sourceAfter(sung) ? after : before;
         const auto red = (source >> 16) & 0xff, green = (source >> 8) & 0xff, blue = source & 0xff;
         const float maximum = float(std::max({red, green, blue}));
         const float raised = maximum + (255.f - maximum) * brightness;

@@ -16,7 +16,8 @@ sk_sp<SkShader> subtitleGradient(const krok::subtitle::native::PaintStyle&, cons
 sk_sp<SkShader> lineGradient(const krok::subtitle::native::PaintStyle&, const SkRect& ink, float visualPad,
                              const SkRect& canvasBounds = SkRect::MakeEmpty());
 sk_sp<SkShader> scanlineGradient(const krok::subtitle::native::PaintStyle&, const SkRect& ink,
-                                float visualPad, const ScanlinePaint&);
+                                float visualPad, const ScanlinePaint&,
+                                const SkRect& canvasBounds = SkRect::MakeEmpty());
 // ceil((stroke + stroke2) / scale / 2) * scale, at the layout reference scale.
 float outlineVisualPad(float strokeWidth, float stroke2Width, float layoutScale);
 // Translucent solid colors or any translucent gradient stop require body protection.

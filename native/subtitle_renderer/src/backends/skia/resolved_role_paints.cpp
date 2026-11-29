@@ -138,6 +138,20 @@ void resolveRoleBodyPaints(::subtitle::skia::ResolvedLine& line, const TextLine&
     const auto isGlyphDomain = [&](const PaintStyle& paint) {
         return isGlyphGradient(paint) || isGlyphMaterial(paint);
     };
+    const auto prepareScanline = [&](::subtitle::skia::BodyPaint& prepared, const TextStyle& look,
+                                     const SkRect& ink, bool glyph) {
+        if (!line.scanline.enabled) return;
+        const PaintStyle* layers[]{&look.beforeStroke2Paint, &look.afterStroke2Paint,
+                                  &look.beforeStrokePaint, &look.afterStrokePaint,
+                                  &look.beforeFillPaint, &look.afterFillPaint};
+        for (int layer = 0; layer < 3; ++layer)
+            for (int phase = 0; phase < 2; ++phase) {
+                const auto& sourcePaint = *layers[2 * layer + line.scanline.paint.sourceAfter(phase)];
+                if (isGlyphGradient(sourcePaint) != glyph) continue;
+                prepared.scanlineGradients[layer][phase] = ::subtitle::skia::scanlineGradient(
+                    sourcePaint, ink, bounds.outlinePad, line.scanline.paint, canvasBounds);
+            }
+    };
     std::map<int, ::subtitle::skia::BodyPaint> glyphBasePaints;
     for (auto& [role, domain] : bounds.roles) {
         const auto& look = role < 0 ? base : styles[role];
@@ -182,6 +196,7 @@ void resolveRoleBodyPaints(::subtitle::skia::ResolvedLine& line, const TextLine&
                                                prepared.materials.outer[0], true),
                                        prepare(look.afterStroke2Paint, prepared.images.outer[1],
                                                prepared.materials.outer[1], true)};
+        prepareScanline(prepared, look, roleInkRect(), false);
         if (hasGlyphSpace) {
             glyphBasePaints.emplace(role, std::move(prepared));
         } else {
@@ -214,6 +229,7 @@ void resolveRoleBodyPaints(::subtitle::skia::ResolvedLine& line, const TextLine&
                 overrideGlyph(look.beforeStroke2Paint, cellPaint.outerGradients[0], cellPaint.materials.outer[0]);
                 overrideGlyph(look.afterStroke2Paint, cellPaint.outerGradients[1], cellPaint.materials.outer[1]);
             }
+            prepareScanline(cellPaint, look, cellInk, true);
             line.cells[index].bodyPaintIndex = int(line.roleBodyPaints.size());
             line.roleBodyPaints.push_back(std::move(cellPaint));
         } else {

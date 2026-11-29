@@ -208,8 +208,6 @@ void solidUndecodableDecorationImages(RenderScene& scene) {
         const bool fixedFadedScanline = fadedUtopiaScanline && (style.scanlineMode == "default" || style.scanlineMode == "color");
         const bool roleFadedScanline = fixedFadedScanline && line.bursts.empty()
             && features.contains("p07_inline_role_faded_scanline");
-        const bool brightenedScanlineGradient = fadedUtopiaScanline && line.bursts.empty()
-            && style.scanlineMode == "brighten" && features.contains("p06_faded_scanline_palette_gradient");
         const bool ordinaryLineAnimation = (line.entryAnimation == "none" || line.entryAnimation == "fade"
                 || line.entryAnimation == "slide_in" || line.entryAnimation == "rise")
             && (line.exitAnimation == "none" || line.exitAnimation == "fade" || line.exitAnimation == "slide_out"
@@ -943,14 +941,28 @@ void solidUndecodableDecorationImages(RenderScene& scene) {
                                 style.afterStroke2Paint, prepared.materials.outer[1]);
                         }
                         cell.bodyPaintIndex = int(prepared.roleBodyPaints.size());
+                        if (prepared.scanline.enabled)
+                            for (int layer = 0; layer < 3; ++layer)
+                                for (int phase = 0; phase < 2; ++phase) {
+                                    const auto* paint = layers[2 * (2 - layer)
+                                        + prepared.scanline.paint.sourceAfter(phase)];
+                                    if (!paint) continue;
+                                    const auto& domain = isGlyphGradient(*paint) ? cellInk : ink;
+                                    cellPaint.scanlineGradients[layer][phase] = ::subtitle::skia::scanlineGradient(
+                                        *paint, domain, pad, prepared.scanline.paint, canvasBounds);
+                                }
                         prepared.roleBodyPaints.push_back(std::move(cellPaint));
                     }
                 }
-                if (brightenedScanlineGradient)
-                    for (int i = 0; i < 6; ++i)
-                        if (layers[i])
-                            prepared.scanline.gradients[2 - i / 2][i % 2] =
-                                ::subtitle::skia::scanlineGradient(*layers[i], ink, pad, prepared.scanline.paint);
+                if (prepared.scanline.enabled)
+                    for (int layer = 0; layer < 3; ++layer)
+                        for (int phase = 0; phase < 2; ++phase) {
+                            const auto* paint = layers[2 * (2 - layer) + prepared.scanline.paint.sourceAfter(phase)];
+                            if (paint)
+                                prepared.scanline.gradients[layer][phase] = ::subtitle::skia::scanlineGradient(
+                                    *paint, paint->mode == "gradient_horizontal" ? horizontalInk : ink,
+                                    pad, prepared.scanline.paint, canvasBounds);
+                        }
             }
         }
         if (line.wipeReverse) {
