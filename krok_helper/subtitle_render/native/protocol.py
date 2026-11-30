@@ -530,7 +530,8 @@ def gpu_unsupported_features(
                 reasons.append("scanline_energy_pulse")
                 break
     # 旧 Direct2D 仅支持按时间窗淡出，晶片由 Painter 回退路径完整绘制。
-    if any(title.enabled and title.exit_effect == "crystal_shatter" for title in style.title_overlays):
+    if any(title.enabled and "crystal_shatter" in (title.entry_effect, title.exit_effect)
+           for title in style.title_overlays):
         reasons.append("title_crystal_shatter")
     # 2026-09 新增逐字几何特效（tracking_in / wave_in / scatter_out /
     # converge_out）与粒子/描边闪光由 GPU sidecar 原生渲染（C++ 镜像实现），
@@ -549,8 +550,10 @@ def gpu_unsupported_features(
         }
     ):
         reasons.append("line_animation")
-    # 旧 Direct2D 的段尾覆盖也走整帧 Painter，防止选中整层退场后被旧后端忽略。
-    if style.section_edge_anim_enabled and style.section_tail_anim in VISUAL_EXIT_LABELS:
+    # 段首和段尾覆盖同样需要整层合成，否则旧 Direct2D 会漏掉这些动画。
+    if style.section_edge_anim_enabled and (
+        style.section_head_anim in VISUAL_EXIT_LABELS or style.section_tail_anim in VISUAL_EXIT_LABELS
+    ):
         reasons.append("line_animation")
     # 扫字线档位（scanline / utopia_scanline / zoom_pulse_scanline）由 GPU
     # sidecar 原生渲染：主文字与 ruby 的锋面高亮带在 d2d_backend_render 里与

@@ -403,10 +403,11 @@ def title_show_specs(
         ]
         if rows:
             return rows
-        # 空时间表沿用全程直接显示；显式选择碎裂时，以片尾为终点计算退场。
+        # 无自定义窗口时，仅为主动选择冰晶的那一端启用时长。
+        empty_entry = head_fade_in if title.entry_effect == "crystal_shatter" else 0
         empty_exit = head_fade_out if title.exit_effect == "crystal_shatter" else 0
         return [
-            (begin, end, 0, empty_exit)
+            (begin, end, empty_entry, empty_exit)
             for begin, end in title_show_window(title, track, duration_ms=duration_ms)
         ]
     if title.show_mode == "tail":

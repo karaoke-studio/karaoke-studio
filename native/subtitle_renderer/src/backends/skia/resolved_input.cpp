@@ -26,6 +26,31 @@
 #include <map>
 namespace krok::subtitle::native {
 namespace {
+// 入场与退场使用相同的效果和风向；开唱/唱完两个时间边界分别取自规范歌词时间轴。
+::subtitle::skia::VisualExit resolveVisualTransition(const QJsonValue& value, float fontPx,
+                                                     bool vertical, int singingBoundaryMs) {
+    ::subtitle::skia::VisualExit effect;
+    effect.fontPx = fontPx;
+    if (value.isUndefined()) return effect;
+    const auto spec = value.toObject();
+    effect.kind = ::subtitle::skia::VisualExit::fromId(spec.value("kind").toString().toStdString());
+    const auto duration = spec.value("duration_ms").toDouble(-1.);
+    if (effect.kind == ::subtitle::skia::VisualExitKind::None || !std::isfinite(duration)
+        || duration < 0 || duration > 172800000 || duration != std::floor(duration))
+        throw BackendError("Skia 字幕视觉动画类型或时长无效");
+    effect.durationMs = int(duration);
+    effect.singingBoundaryMs = singingBoundaryMs;
+    if (effect.kind == ::subtitle::skia::VisualExitKind::Wind) {
+        const auto direction = spec.value("direction").toString(QStringLiteral("writing"));
+        if (direction != "writing" && direction != "left" && direction != "right"
+            && direction != "up" && direction != "down")
+            throw BackendError("Skia 风化动画方向无效");
+        effect.windVertical = direction == "writing" ? vertical : direction == "up" || direction == "down";
+        effect.windReverse = direction == "left" || direction == "up";
+    }
+    return effect;
+}
+
 std::uint32_t argb(const RgbaColor& c) {
     return (std::uint32_t(c.alpha) << 24) | (std::uint32_t(c.red) << 16) | (std::uint32_t(c.green) << 8) | c.blue;
 }
@@ -220,27 +245,8 @@ void solidUndecodableDecorationImages(RenderScene& scene) {
         if (cells.size() != int(line.chars.size()) || intervals.size() != cells.size() || (totalCells += cells.size()) > 65536)
             throw BackendError("Skia 最终布局与解析计时单元不一致或超限");
         ::subtitle::skia::ResolvedLine prepared{{}, line.displayWindows[0].startMs, line.displayWindows[0].endMs};
-        // 视觉退场独立于原有字形变换，使用规范排版给出的完整演唱截止时间。
-        prepared.visualExit.fontPx = style.fontSize;
-        if (source.contains("visual_exit")) {
-            const auto exit = source.value("visual_exit").toObject();
-            auto& effect = prepared.visualExit;
-            effect.kind = ::subtitle::skia::VisualExit::fromId(exit.value("kind").toString().toStdString());
-            const auto duration = exit.value("duration_ms").toDouble(-1.);
-            if (effect.kind == ::subtitle::skia::VisualExitKind::None || !std::isfinite(duration)
-                || duration < 0 || duration > 172800000 || duration != std::floor(duration))
-                throw BackendError("Skia 字幕视觉退场类型或时长无效");
-            effect.durationMs = int(duration);
-            effect.singingEndMs = line.endMs;
-            if (effect.kind == ::subtitle::skia::VisualExitKind::Wind) {
-                const auto direction = exit.value("direction").toString(QStringLiteral("writing"));
-                if (direction != "writing" && direction != "left" && direction != "right"
-                    && direction != "up" && direction != "down")
-                    throw BackendError("Skia 风化消散方向无效");
-                effect.windVertical = direction == "writing" ? style.vertical : direction == "up" || direction == "down";
-                effect.windReverse = direction == "left" || direction == "up";
-            }
-        }
+        prepared.visualEntry = resolveVisualTransition(source.value("visual_entry"), style.fontSize, style.vertical, line.startMs);
+        prepared.visualExit = resolveVisualTransition(source.value("visual_exit"), style.fontSize, style.vertical, line.endMs);
         if (projected.lineBand.enabled) {
             const auto rect = source.value("line_band_rect").toArray();
             if (rect.size() != 4 || std::ranges::any_of(rect, [](const auto& value) {

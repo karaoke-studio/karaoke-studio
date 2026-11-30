@@ -26,7 +26,7 @@ def test_title_crystal_control_and_overlapping_windows(qapp):
     track, style = sample()
     base = solid_title(style)
     older = title_overlay_from_dict({"enabled": True})
-    assert older.exit_effect == "fade"
+    assert older.entry_effect == older.exit_effect == "fade"
     title = replace(base, exit_effect="crystal_shatter", custom_windows=[
         TitleTimeWindow(0, 1000, 0, 400), TitleTimeWindow(700, 1200, 0, 200),
     ])
@@ -41,6 +41,16 @@ def test_title_crystal_control_and_overlapping_windows(qapp):
         combo.setCurrentIndex(combo.findData("crystal_shatter"))
         saved = style_from_dict(style_to_dict(panel.subtitle_style))
         assert [t.exit_effect for t in saved.title_overlays] == ["crystal_shatter", "fade"]
+        # 只在第二张标题卡启用倒放，读回后两张卡片仍各自保留出入场。
+        entry = panel._title_cards[1].entry_effect_combo
+        entry.setCurrentIndex(entry.findData("crystal_shatter"))
+        saved = style_from_dict(style_to_dict(panel.subtitle_style))
+        assert [(t.entry_effect, t.exit_effect) for t in saved.title_overlays] == [
+            ("fade", "crystal_shatter"), ("crystal_shatter", "fade")
+        ]
+        from krok_helper.subtitle_render.engine.style.title_semantics import title_show_specs
+        implicit = replace(saved.title_overlays[1], show_mode="custom", custom_windows=[], fade_in_ms=640)
+        assert title_show_specs(implicit, track, duration_ms=3000)[0][2:] == (640, 0)
     finally:
         panel.close()
         panel.deleteLater()

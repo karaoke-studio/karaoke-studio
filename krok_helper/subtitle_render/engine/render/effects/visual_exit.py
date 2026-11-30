@@ -1,4 +1,4 @@
-"""整行退场的 QPainter 实现，供旧后端和属性菜单样片共用。"""
+"""整行入退场的 QPainter 实现，供旧后端和属性菜单样片共用。"""
 from __future__ import annotations
 
 import math
@@ -6,6 +6,16 @@ import math
 import numpy as np
 from PyQt6.QtCore import QPointF, QRectF, Qt
 from PyQt6.QtGui import QImage, QPainter, QPainterPath, QPixmap
+
+
+def entry_reverse_phase(t_ms: int, display_start: int, song_start: int, duration: int) -> float:
+    """返回共用退场算法的反向相位。首音开始或无预留时间时显示完整字形。"""
+    end = min(song_start, display_start + duration)
+    if end <= display_start or t_ms >= end:
+        return 0.0
+    if t_ms <= display_start:
+        return 1.0
+    return (end - t_ms) / (end - display_start)
 
 
 def exit_progress(t_ms: int, song_end: int, display_end: int, duration: int) -> float:
@@ -84,11 +94,15 @@ def _draw_wind(painter, rgba, phase, em, direction):
     _draw_pixels(painter, result, -pad, -pad)
 
 
-def _draw_burn(painter, rgba, phase, em, vertical):
+def _draw_burn(painter, rgba, phase, em, vertical, is_entry):
     """炭色和窄亮边沿不规则前沿行进，已烧过的字形变为透明。"""
     h, w = rgba.shape[:2]
     y, x = np.ogrid[:h, :w]
-    axis, length = (y, h) if vertical else (x, w)
+    if is_entry:
+        # 入场相位从 1 降到 0。从墨迹右边缘量距离，亮边便会从屏幕左侧向右显字。
+        axis, length = w - 1 - x, w
+    else:
+        axis, length = (y, h) if vertical else (x, w)
     front = phase * (length + em) - .5 * em
     irregular = .28 * (_noise(x, y, .40 * em) - .5) + .075 * (_noise(x, y, .105 * em) - .5)
     distance = axis + .5 - front + irregular * em
@@ -158,7 +172,7 @@ def _draw_crystal(painter, image, rgba, phase, em):
     painter.setOpacity(original_opacity)
 
 
-def paint_visual_exit_layer(painter, draw, kind, phase, font_px, vertical=False, direction='writing'):
+def paint_visual_exit_layer(painter, draw, kind, phase, font_px, vertical=False, direction='writing', *, is_entry=False):
     """先画透明字幕层再处理实际墨迹；透明区域、描边、注音与原有扫色统一合成。"""
     if phase <= 0:
         draw(painter)
@@ -201,9 +215,12 @@ def paint_visual_exit_layer(painter, draw, kind, phase, font_px, vertical=False,
             visible = _rank(x // block, y // block, 37) > phase
             _draw_pixels(painter, rgba * visible[..., None])
         elif kind == 'burn_erosion':
-            _draw_burn(painter, rgba, phase, em, vertical)
+            _draw_burn(painter, rgba, phase, em, vertical, is_entry)
         elif kind == 'wind_dissolve':
-            if direction == 'writing':
+            if is_entry:
+                # 碎屑的起点位于落点左侧，随倒放相位向右归位。
+                direction = 'left'
+            elif direction == 'writing':
                 direction = 'down' if vertical else 'right'
             _draw_wind(painter, rgba, phase, em, direction)
         elif kind == 'crystal_shatter':

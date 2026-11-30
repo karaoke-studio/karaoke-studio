@@ -660,6 +660,7 @@ def normalize_decoration_kind(value: object) -> DecorationKind:
 
 def normalize_entry_animation(value: object) -> EntryAnimation:
     if value in {
+        *VISUAL_EXIT_LABELS,
         "none",
         "fade",
         "slide_in",

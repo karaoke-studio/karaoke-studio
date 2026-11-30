@@ -172,9 +172,10 @@ def build_title_sources(titles, build_source, **kwargs):
         source = build_source(TimingTrack(lines=lines), style, title_geometry=geometry,
                               **{**kwargs, 'roll_shift_ms': 0})
         item = {'windows': windows, 'source': source}
-        # 标题的退场跟随其独立显示窗口，普通标题沿用原有的静态来源。
-        if title.get('exit_effect') == 'crystal_shatter':
-            item['exit_effect'] = 'crystal_shatter'
+        # 两端共享标题显示窗口；未启用冰晶的方向仍使用普通淡变。
+        for field in ('entry_effect', 'exit_effect'):
+            if title.get(field) == 'crystal_shatter':
+                item[field] = 'crystal_shatter'
         sources.append(item)
         if len(sources) > 16:
             raise ValueError('Skia 最多支持 16 个标题条目')

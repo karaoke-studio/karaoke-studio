@@ -440,6 +440,8 @@ class TitleOverlay:
     custom_windows: list[TitleTimeWindow] = field(default_factory=list)
     # 每个标题独立选退场效果，仍使用各显示时段原有的淡出时长。
     exit_effect: Literal["fade", "crystal_shatter"] = "fade"
+    # 独立保存入场选择，旧工程缺省时仍使用原来的淡入。
+    entry_effect: Literal["fade", "crystal_shatter"] = "fade"
 
 
 @dataclass
@@ -1291,7 +1293,7 @@ class Style:
     """退场动画时长；在显示窗口结束前开始。"""
 
     wind_exit_direction: str = "writing"
-    """风化消散的前沿与碎屑移动方向。"""
+    """退场碎屑的飘散方向；入场时沿相同轨迹回聚。保留旧工程的字段名。"""
 
     karaoke_anim: KaraokeAnimation = "utopia"
     """唱字动画：inherit（兼容旧 Utopia）/ none / utopia / zoom_pulse。
@@ -3049,6 +3051,7 @@ def style_from_dict(payload: object, *, legacy_project: bool = False) -> Style:
                 if value in {
                     "none", "fade", "slide_in", "rise", "char_fade", "char_drip", "spin_flip", "utopia", "noise",
                     "tracking_in", "wave_in", "stretch_in", "glow_in", "assemble_in", "sparkle", "ripple", "note",
+                    *VISUAL_EXIT_LABELS,
                     "heart", "petal", "snow", "snow_solid", "flame", "feather", "lightning", "random_zoom",
                 }
                 else defaults.entry_anim
@@ -3285,6 +3288,7 @@ def style_from_dict(payload: object, *, legacy_project: bool = False) -> Style:
                 if value in {
                     "none", "fade", "slide_in", "rise", "char_fade", "char_drip", "spin_flip", "utopia", "noise",
                     "stretch_in", "glow_in", "assemble_in", "sparkle", "ripple", "note", "heart", "petal", "snow", "snow_solid", "flame", "feather", "lightning",
+                    *VISUAL_EXIT_LABELS,
                 }
                 else defaults.section_head_anim
             )
@@ -4327,6 +4331,7 @@ def title_overlay_to_dict(title: TitleOverlay) -> dict:
         "tail_fade_in_ms": title.tail_fade_in_ms,
         "tail_fade_out_ms": title.tail_fade_out_ms,
         "exit_effect": title.exit_effect,
+        "entry_effect": title.entry_effect,
         "custom_windows": [
             title_time_window_to_dict(window) for window in title.custom_windows
         ],
@@ -4455,6 +4460,7 @@ def title_overlay_from_dict(payload: object) -> Optional[TitleOverlay]:
         ),
         show_mode=show_mode,  # type: ignore[arg-type]
         exit_effect="crystal_shatter" if payload.get("exit_effect") == "crystal_shatter" else "fade",
+        entry_effect="crystal_shatter" if payload.get("entry_effect") == "crystal_shatter" else "fade",
         head_offset_ms=_int_value(payload.get("head_offset_ms"), defaults.head_offset_ms),
         duration_ms=_int_value(payload.get("duration_ms"), defaults.duration_ms),
         tail_offset_ms=_int_value(payload.get("tail_offset_ms"), defaults.tail_offset_ms),

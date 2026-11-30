@@ -278,6 +278,10 @@ class AnimationPreviewMeta:
 
 
 ENTRY_ANIMATION_META: dict[str, AnimationPreviewMeta] = {
+    "wind_dissolve": AnimationPreviewMeta("风化消散", "细屑从左向右飘回，依次聚成完整的笔画。", 2500),
+    "burn_erosion": AnimationPreviewMeta("燃烧侵蚀", "炽热的亮边从左向右扫过，沿途显出完整笔画。", 2500),
+    "digital_dissolve": AnimationPreviewMeta("数字解体", "方块按退场的相反顺序在原位亮起，拼出整行歌词。", 2300),
+    "crystal_shatter": AnimationPreviewMeta("冰晶破碎", "晶片旋转归位，笔画间的裂纹逐渐合拢。", 2500),
     "none": AnimationPreviewMeta("无", "直接上屏显示，不播放入场过渡动画。", 1800),
     "fade": AnimationPreviewMeta("淡入", "整行歌词由透明平滑淡入显示。", 2200),
     "slide_in": AnimationPreviewMeta("滑入", "整行歌词从侧方平滑滑入到位并渐显。", 2200),
@@ -923,9 +927,10 @@ class AnimationPreviewCanvas(QWidget):
                     target.restore()
 
             if key in VISUAL_EXIT_LABELS:
-                # 菜单直接使用整行 Painter 渲染器，正文与注音共同退场。
-                paint_visual_exit_layer(painter, _draw_full_line, key, anim_progress, font_px,
-                                        direction=self.wind_direction)
+                # 和正式渲染共用相位与方向计算，正文与注音同步显现。
+                progress = anim_progress if is_exit else 1.0 - anim_progress
+                paint_visual_exit_layer(painter, _draw_full_line, key, progress, font_px,
+                                        direction=self.wind_direction, is_entry=not is_exit)
                 return
             if level >= NOISE_STEPS:
                 painter.save()

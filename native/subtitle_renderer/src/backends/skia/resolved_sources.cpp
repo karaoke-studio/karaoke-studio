@@ -120,7 +120,10 @@ std::vector<::subtitle::skia::ResolvedLine::TitleWindow> titleWindows(const QJso
         const auto title = titles.at(index - 1).toObject();
         const auto source = title.value("source").toObject();
         auto windows = titleWindows(title.value("windows"));
+        const auto entry = title.value("entry_effect").toString(QStringLiteral("fade"));
         const auto exit = title.value("exit_effect").toString(QStringLiteral("fade"));
+        if (entry != "fade" && entry != "crystal_shatter")
+            throw BackendError("Skia 标题入场效果无效");
         if (exit != "fade" && exit != "crystal_shatter")
             throw BackendError("Skia 标题退场效果无效");
         countSource(source, ir.value("screen"), size);
@@ -132,6 +135,8 @@ std::vector<::subtitle::skia::ResolvedLine::TitleWindow> titleWindows(const QJso
             if (line.cells.empty() || line.animation.active() || !line.rubyGroups.empty() || !line.particles.empty())
                 throw BackendError("Skia 标题必须使用静态文字布局");
             line.titleWindows = windows;
+            if (entry == "crystal_shatter")
+                line.visualEntry.kind = ::subtitle::skia::VisualExitKind::Crystal;
             if (exit == "crystal_shatter")
                 line.visualExit.kind = ::subtitle::skia::VisualExitKind::Crystal;
             lines.push_back(std::move(line));

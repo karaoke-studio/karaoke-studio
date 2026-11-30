@@ -7459,6 +7459,9 @@ class PropertyPanel(QWidget):
         )
         self._style = result.style
         changes = result.changed_fields
+        if "vertical" in changes:
+            # “沿书写方向”的入退场样片需要随横竖排即时切换。
+            self._sync_wind_controls()
         if "vertical" in changes or any(field.startswith("lower_ruby_") for field in changes):
             self._sync_lower_ruby_controls()
         scheme_names_changed = previous_scheme_names != set(

@@ -72,7 +72,7 @@ ENTRY_ANIMATION_GROUPS: tuple[AnimationGroupSpec, ...] = (
         key="fx",
         tab_label="光效",
         header_label="光效溶解",
-        values=("glow_in", "noise", "assemble_in"),
+        values=("glow_in", "noise", "assemble_in", *VISUAL_EXIT_LABELS),
     ),
     AnimationGroupSpec(
         key="particle",

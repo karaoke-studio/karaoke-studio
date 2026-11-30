@@ -275,22 +275,36 @@ class TitleCard:
         )
         timing_grid = ResponsiveFieldGrid(time_section, min_column_width=160, max_columns=2)
         timing_grid.add_field("显示范围", self.mode_combo)
-        self.exit_effect_combo = WheelFocusedComboBox(time_section)
-        compact_property_control(self.exit_effect_combo)
-        self.exit_effect_combo.addItem("淡出", "fade")
-        self.exit_effect_combo.addItem("冰晶破碎", "crystal_shatter")
-        self.exit_effect_combo.setToolTip("使用所选时段的淡出时长；时长为 0 时直接结束。")
-        self.exit_effect_combo.currentIndexChanged.connect(
-            lambda _: host._update_title(index, exit_effect=self.exit_effect_combo.currentData())
-        )
-        timing_grid.add_field("标题退场", self.exit_effect_combo)
+
+        def transition_combo(label, fade_label, field):
+            """两个方向各自存档，但共用同一套冰晶图案和时长控件。"""
+            combo = WheelFocusedComboBox(time_section)
+            compact_property_control(combo)
+            combo.addItem(fade_label, "fade")
+            combo.addItem("冰晶破碎", "crystal_shatter")
+            combo.setToolTip(f"使用所选时段的{fade_label}时长，0 毫秒时立即切换。")
+            combo.currentIndexChanged.connect(
+                lambda _: host._update_title(index, **{field: combo.currentData()})
+            )
+            timing_grid.add_field(label, combo)
+            return combo
+
+        self.entry_effect_combo = transition_combo("标题入场", "淡入", "entry_effect")
+        self.exit_effect_combo = transition_combo("标题退场", "淡出", "exit_effect")
         time_layout.addWidget(timing_grid)
-        self.empty_crystal_duration = NoWheelSpinBox(time_section)
-        self.empty_crystal_duration.setRange(0, 10000)
-        self.empty_crystal_duration.setSuffix(" ms")
-        self.empty_crystal_duration.valueChanged.connect(lambda ms: host._update_title(index, fade_out_ms=ms))
-        self.empty_crystal_field = property_field("片尾碎裂时长", self.empty_crystal_duration)
-        time_layout.addWidget(self.empty_crystal_field)
+
+        def empty_window_duration(label, field):
+            """无单独时间段时，可直接设定片头聚合或片尾碎裂的时长。"""
+            editor = NoWheelSpinBox(time_section)
+            editor.setRange(0, 10000)
+            editor.setSuffix(" ms")
+            editor.valueChanged.connect(lambda ms: host._update_title(index, **{field: ms}))
+            row = property_field(label, editor)
+            time_layout.addWidget(row)
+            return editor, row
+
+        self.empty_entry_duration, self.empty_entry_field = empty_window_duration("片头聚合时长", "fade_in_ms")
+        self.empty_crystal_duration, self.empty_crystal_field = empty_window_duration("片尾碎裂时长", "fade_out_ms")
 
         self.head_row, self.head_row_label, self.head_edits = _build_head_tail_row(
             section,
@@ -389,6 +403,12 @@ class TitleCard:
                 self.text_edit.blockSignals(blocked_text)
 
         hold(self.mode_combo)
+        hold(self.entry_effect_combo)
+        self.entry_effect_combo.setCurrentIndex(
+            max(0, self.entry_effect_combo.findData(overlay.entry_effect))
+        )
+        hold(self.empty_entry_duration)
+        self.empty_entry_duration.setValue(overlay.fade_in_ms)
         hold(self.exit_effect_combo)
         self.exit_effect_combo.setCurrentIndex(
             max(0, self.exit_effect_combo.findData(overlay.exit_effect))
@@ -469,11 +489,9 @@ class TitleCard:
         self.tail_row.setVisible(mode in {"tail", "head_tail"})
         self.head_row_label.setText("全程" if mode == "whole" else "开头")
         custom = mode == "custom"
-        self.empty_crystal_field.setVisible(
-            custom and overlay.exit_effect == "crystal_shatter" and not any(
-                w.end_ms > w.begin_ms for w in overlay.custom_windows
-            )
-        )
+        empty_window = custom and not any(w.end_ms > w.begin_ms for w in overlay.custom_windows)
+        self.empty_entry_field.setVisible(empty_window and overlay.entry_effect == "crystal_shatter")
+        self.empty_crystal_field.setVisible(empty_window and overlay.exit_effect == "crystal_shatter")
         self.windows_container.setVisible(custom)
         self.add_window_button.setVisible(custom)
 

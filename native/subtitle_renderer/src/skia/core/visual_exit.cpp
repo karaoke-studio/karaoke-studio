@@ -49,11 +49,37 @@ float tileSize(float budgetArea, float requested) {
     return std::max({2.f, requested, std::sqrt(budgetArea / 20000.f)});
 }
 
+// 把字框投影到扫描轴。墨迹在行局部坐标中，视口旋转后屏幕水平方向可能同时跨越 x、y。
+struct SweepAxis {
+    SkVector along, across;
+    bool reverse;
+
+    std::array<float, 2> range(const SkRect& ink) const {
+        const float x0 = along.x() * ink.left(), x1 = along.x() * ink.right();
+        const float y0 = along.y() * ink.top(), y1 = along.y() * ink.bottom();
+        return {std::min(x0, x1) + std::min(y0, y1), std::max(x0, x1) + std::max(y0, y1)};
+    }
+};
+
+SweepAxis sweepAxis(const SkCanvas& canvas, bool entering, bool vertical, bool reverse) {
+    if (entering) {
+        // 入场的消散比例由 1 降至 0；沿屏幕向左的消散轨迹倒放，碎屑与显字锋面便都向右。
+        const auto matrix = canvas.getTotalMatrix();
+        const float x = matrix.getScaleX(), y = matrix.getSkewX();
+        const float scale = std::hypot(x, y);
+        if (scale > 0.f) return {{x / scale, y / scale}, {-y / scale, x / scale}, true};
+        return {{1.f, 0.f}, {0.f, 1.f}, true};
+    }
+    return vertical ? SweepAxis{{0.f, 1.f}, {1.f, 0.f}, reverse}
+                    : SweepAxis{{1.f, 0.f}, {0.f, 1.f}, reverse};
+}
+
 void drawBlocks(SkCanvas& canvas, const SkImage& source, const SkRect& ink, float p, float em,
-                bool wind, bool vertical, bool reverse, float budgetArea) {
+                bool wind, const SweepAxis& axis, float budgetArea) {
     Mesh mesh;
     const float tile = tileSize(budgetArea, std::round(em * (wind ? .055f : .10f)));
-    const float direction = reverse ? -1.f : 1.f;
+    const float direction = axis.reverse ? -1.f : 1.f;
+    const auto [start, end] = axis.range(ink);
     // 格点固定在本行字面，即使相机只看到行尾也必须采样与整行同一批碎屑。
     const float ox = std::floor(ink.left()), oy = std::floor(ink.top());
     const int x0 = int(std::floor(-ox / tile)), x1 = int(std::ceil((source.width() - ox) / tile));
@@ -67,15 +93,15 @@ void drawBlocks(SkCanvas& canvas, const SkImage& source, const SkRect& ink, floa
         float dx = 0.f, dy = 0.f, scale = 1.f, opacity = 1.f;
         if (wind) {
             // 风从一侧逐步剥落笔画，已经离开的碎屑顺风漂移、缩小并变透明。
-            float along = vertical ? (center.y() - ink.top()) / std::max(ink.height(), 1.f)
-                                   : (center.x() - ink.left()) / std::max(ink.width(), 1.f);
-            if (reverse) along = 1.f - along;
+            const float projected = center.x() * axis.along.x() + center.y() * axis.along.y();
+            float along = (projected - start) / std::max(end - start, 1.f);
+            if (axis.reverse) along = 1.f - along;
             const float age = unit((p - .66f * unit(along) - .11f * seed) / .23f);
             if (age >= 1.f) continue;
             const float travel = direction * em * (.55f + .65f * seed) * age * age;
             const float drift = em * (.44f * randomCell(x, y, 83) - .30f) * age;
-            dx = vertical ? drift : travel;
-            dy = vertical ? travel : drift;
+            dx = axis.along.x() * travel + axis.across.x() * drift;
+            dy = axis.along.y() * travel + axis.across.y() * drift;
             opacity = 1.f - age * age;
             scale = 1.f - .62f * age;
         } else if (p >= seed) {
@@ -135,7 +161,7 @@ void drawCrystal(SkCanvas& canvas, const SkImage& source, const SkRect& ink, flo
 
 // 采样实际字面覆盖率，发光只在正在炭化的笔画边缘出现，不染背景透明像素。
 void drawBurn(SkCanvas& canvas, const SkImage& source, const SkRect& ink, float progress,
-              float em, bool vertical, bool reverse) {
+              float em, const SweepAxis& axis) {
     static const auto program = SkRuntimeEffect::MakeForShader(SkString(R"(
         uniform shader content;
         uniform float2 axis;
@@ -171,11 +197,11 @@ void drawBurn(SkCanvas& canvas, const SkImage& source, const SkRect& ink, float 
     SkRuntimeShaderBuilder b(program.effect);
     b.child("content") = source.makeShader(SkTileMode::kDecal, SkTileMode::kDecal,
                                           SkSamplingOptions(SkFilterMode::kNearest));
-    const float direction = reverse ? -1.f : 1.f;
-    b.uniform("axis") = vertical ? SkV2{0.f,direction} : SkV2{direction,0.f};
+    const float direction = axis.reverse ? -1.f : 1.f;
+    b.uniform("axis") = SkV2{axis.along.x() * direction, axis.along.y() * direction};
     b.uniform("anchor") = SkV2{ink.left(),ink.top()};
-    const float start = vertical ? ink.top() : ink.left(), end = vertical ? ink.bottom() : ink.right();
-    const float lo = reverse ? -end : start, hi = reverse ? -start : end;
+    const auto [start, end] = axis.range(ink);
+    const float lo = axis.reverse ? -end : start, hi = axis.reverse ? -start : end;
     // 半个字号的余量覆盖墨边、描边与火线本身，窗口首尾均没有闪跳。
     b.uniform("front") = std::lerp(lo - .5f*em, hi + .5f*em, progress);
     b.uniform("em") = em;
@@ -193,9 +219,18 @@ VisualExitKind VisualExit::fromId(std::string_view id) {
     return VisualExitKind::None;
 }
 
-float VisualExit::progressAt(int timeMs, int displayEndMs) const {
+// 两端都计算“已经消散的比例”。入场按相反方向经过同一组采样位置，首字开唱即完整。
+float VisualExit::entryProgress(int timeMs, int displayStartMs) const {
     if (kind == VisualExitKind::None || durationMs <= 0) return 0.f;
-    const int start = std::max(singingEndMs, displayEndMs - durationMs);
+    const auto end = std::min<std::int64_t>(singingBoundaryMs, std::int64_t(displayStartMs) + durationMs);
+    if (end <= displayStartMs || timeMs >= end) return 0.f;
+    if (timeMs <= displayStartMs) return 1.f;
+    return float(end - timeMs) / float(end - displayStartMs);
+}
+
+float VisualExit::exitProgress(int timeMs, int displayEndMs) const {
+    if (kind == VisualExitKind::None || durationMs <= 0) return 0.f;
+    const int start = std::max(singingBoundaryMs, displayEndMs - durationMs);
     if (timeMs <= start) return 0.f;
     return unit(float(timeMs - start) / float(std::max(1, displayEndMs - start)));
 }
@@ -207,10 +242,10 @@ void VisualExit::composite(SkCanvas& canvas, const SkImage& source, const SkRect
     case VisualExitKind::Wind:
     case VisualExitKind::Digital:
         drawBlocks(canvas, source, ink, progress, em, kind == VisualExitKind::Wind,
-                   windVertical, windReverse, gridBudgetArea);
+                   sweepAxis(canvas, entering, windVertical, windReverse), gridBudgetArea);
         break;
     case VisualExitKind::Crystal: drawCrystal(canvas, source, ink, progress, em, gridBudgetArea); break;
-    case VisualExitKind::Burn: drawBurn(canvas, source, ink, progress, em, vertical, reverse); break;
+    case VisualExitKind::Burn: drawBurn(canvas, source, ink, progress, em, sweepAxis(canvas, entering, vertical, reverse)); break;
     case VisualExitKind::None: break;
     }
 }

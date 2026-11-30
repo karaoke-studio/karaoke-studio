@@ -11,6 +11,7 @@ LineBreakKind = Literal["none", "page", "paragraph"]
 EntryAnimation = Literal[
     "none", "fade", "slide_in", "rise", "char_fade", "char_drip", "spin_flip", "utopia", "noise",
     "tracking_in", "wave_in", "stretch_in", "glow_in", "assemble_in",
+    "wind_dissolve", "burn_erosion", "digital_dissolve", "crystal_shatter",
     "sparkle", "ripple", "note", "heart", "petal", "snow", "snow_solid",
     "flame", "feather", "lightning", "random_zoom",
 ]
@@ -23,7 +24,7 @@ ExitAnimation = Literal[
 ]
 
 # ---- 2026-09 新增线性特效注册表（增删特效只改这里 + transitions.py 求值器） ----
-# 整行退场先合成正文、描边与注音，再按同一进度处理；各项有独立工程 ID。
+# 整行入退场共享 ID 和绘制算法，入场按相反进度还原正文、描边与注音。
 VISUAL_EXIT_LABELS = {
     "wind_dissolve": "风化消散",
     "burn_erosion": "燃烧侵蚀",

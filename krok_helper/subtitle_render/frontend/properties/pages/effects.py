@@ -87,6 +87,7 @@ ENTRY_ANIMATION_OPTIONS = (
     ("雪花飘入·镂空", "snow"),
     ("雪花飘入·实心", "snow_solid"),
     ("随机缩放", "random_zoom"),
+    *((label, key) for key, label in VISUAL_EXIT_LABELS.items()),
 )
 
 EXIT_ANIMATION_OPTIONS = (
@@ -652,7 +653,8 @@ class EffectsPropertyPageBuilder:
         host._wind_direction_combo = self._animation_combo(
             section, tuple((label, key) for key, label in WIND_DIRECTION_LABELS.items()), "wind_exit_direction"
         )
-        host._wind_direction_field = property_field("风化消散方向", host._wind_direction_combo)
+        host._wind_direction_field = property_field("风化退场方向", host._wind_direction_combo)
+        host._wind_direction_combo.setToolTip("选择退场时笔画碎屑飘向的方向。")
         host._animation_grid.add_widget(host._wind_direction_field)
         host._wind_direction_field.hide()
 
@@ -1133,8 +1135,10 @@ class EffectsPropertyPageBuilder:
             host._section_edge_both_check,
         )
         host._animation_grid.add_widget(host._section_edge_row)
+        exit_combos = (host._exit_anim_combo, host._section_tail_anim_combo)
+
         def sync_wind_controls(*_):
-            """全局退场和已启用的段尾退场共用一个风向。"""
+            """全局或启用的段尾使用风化退场时，显示方向并同步两个退场菜单的样片。"""
             visible = host._exit_anim_combo.currentData() == "wind_dissolve" or (
                 host._section_edge_check.isChecked() and host._section_tail_anim_combo.currentData() == "wind_dissolve"
             )
@@ -1143,11 +1147,11 @@ class EffectsPropertyPageBuilder:
                 host._animation_grid.refresh_layout()
             vertical = getattr(getattr(host, "_style", None), "vertical", False)
             direction = resolved_wind_direction(host._wind_direction_combo.currentData(), vertical)
-            for combo in (host._exit_anim_combo, host._section_tail_anim_combo):
+            for combo in exit_combos:
                 combo.setProperty("windDirection", direction)
 
-        host._exit_anim_combo.currentIndexChanged.connect(sync_wind_controls)
-        host._section_tail_anim_combo.currentIndexChanged.connect(sync_wind_controls)
+        for combo in exit_combos:
+            combo.currentIndexChanged.connect(sync_wind_controls)
         host._section_edge_check.toggled.connect(sync_wind_controls)
         host._wind_direction_combo.currentIndexChanged.connect(sync_wind_controls)
         host._sync_wind_controls = sync_wind_controls

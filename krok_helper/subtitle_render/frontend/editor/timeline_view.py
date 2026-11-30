@@ -136,6 +136,7 @@ _ENTRY_ANIMATION_LABELS = {
     "stretch_in": "逐字拉伸入场",
     "glow_in": "辉光浮现",
     "assemble_in": "粒子拼接",
+    **VISUAL_EXIT_LABELS,
     "noise": "噪点溶解",
     "sparkle": "星光闪烁",
     "ripple": "涟漪光环",

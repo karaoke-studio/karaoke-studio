@@ -85,11 +85,13 @@ PreparedScene::PreparedScene(const ResolvedSubtitleInput& input)
         line.isolateVerticalDecoration = line.vertical && (line.shadow.visible() || !line.glow.empty()
             || std::ranges::any_of(source.rubyGroups, [](const auto& group) { return group.shadow.visible() || group.glow; }));
         line.noise = source.noise;
+        line.visualEntry = source.visualEntry;
+        line.visualEntry.entering = true;
         line.visualExit = source.visualExit;
         line.characterFade = source.characterFade;
-        const bool visualExit = line.visualExit.kind != VisualExitKind::None;
+        const bool visualTransition = line.visualEntry.kind != VisualExitKind::None || line.visualExit.kind != VisualExitKind::None;
         const bool needsPaintBounds = line.animation.active() || line.characterFade.active()
-            || line.isolateVerticalDecoration || !line.titleWindows.empty() || visualExit;
+            || line.isolateVerticalDecoration || !line.titleWindows.empty() || visualTransition;
         line.characterGeometry = source.characterGeometry;
         line.rubyGeometryComposition = source.rubyGeometryComposition;
         line.geometryOwnsPose = source.geometryOwnsPose || source.rubyGeometryComposition;
@@ -223,7 +225,7 @@ PreparedScene::PreparedScene(const ResolvedSubtitleInput& input)
                 for (auto index = first; index < last; ++index) line.followingDone[index] = line.followingDone[last];
             }
         }
-        if (line.isolateVerticalDecoration || line.animation.active() || visualExit) {
+        if (line.isolateVerticalDecoration || line.animation.active() || visualTransition) {
             const auto bodyBounds = line.paintBounds;
             includeShadowPaint(line.paintBounds, line.shadow);
             for (const auto& shadow : line.cellShadows) {
@@ -264,12 +266,12 @@ PreparedScene::PreparedScene(const ResolvedSubtitleInput& input)
             if (needsPaintBounds) {
                 SkRect groupBounds = SkRect::MakeEmpty();
                 for (const auto& cell : group.cells) includeCellPaint(groupBounds, cell);
-                if (line.isolateVerticalDecoration || line.animation.active() || visualExit)
+                if (line.isolateVerticalDecoration || line.animation.active() || visualTransition)
                     includeShadowPaint(groupBounds, group.shadow);
                 line.paintBounds.join(groupBounds);
             }
         }
-        if (line.characterFade.active() || line.isolateVerticalDecoration || line.animation.active() || visualExit) {
+        if (line.characterFade.active() || line.isolateVerticalDecoration || line.animation.active() || visualTransition) {
             for (const auto& layer : line.glow) line.paintBounds.join(layer.sourceBounds());
             for (const auto& group : line.roleGlows)
                 for (const auto& layer : group.phases) line.paintBounds.join(layer.sourceBounds());
@@ -409,7 +411,7 @@ void PreparedScene::drawLineBands(SkCanvas& canvas, int timeMs) const {
     }
 }
 
-float PreparedScene::titleOpacity(const Line& line, int tMs, float* exitProgress) {
+float PreparedScene::titleOpacity(const Line& line, int tMs, float* crystalProgress) {
     float opacity = 0.f;
     float strongest = 0.f;
     for (const auto& window : line.titleWindows) {
@@ -419,12 +421,16 @@ float PreparedScene::titleOpacity(const Line& line, int tMs, float* exitProgress
         const float coverage = std::min({1.f, head, tail});
         if (coverage <= strongest) continue;
         strongest = coverage;
-        // 多显示窗重叠时仍按原淡入淡出包络择窗；碎裂自行消隐，避免两次乘退场透明度。
-        if (line.visualExit.kind == VisualExitKind::Crystal && exitProgress) {
-            *exitProgress = std::clamp(1.f - tail, 0.f, 1.f);
-            opacity = std::min(1.f, head);
-        } else {
-            opacity = coverage;
+        opacity = coverage;
+        if (crystalProgress) {
+            // 沿用透明度择窗；晶片承担所选一端的显隐，另一端的普通淡变仍可同时生效。
+            const bool crystalIn = line.visualEntry.kind == VisualExitKind::Crystal;
+            const bool crystalOut = line.visualExit.kind == VisualExitKind::Crystal;
+            const int elapsed = tMs - window.startMs, remaining = window.endMs - tMs;
+            const float inPhase = crystalIn && window.fadeInMs ? float(window.fadeInMs - elapsed) / window.fadeInMs : 0.f;
+            const float outPhase = crystalOut && window.fadeOutMs ? float(window.fadeOutMs - remaining) / window.fadeOutMs : 0.f;
+            *crystalProgress = std::max({0.f, inPhase, outPhase});
+            opacity = std::min({1.f, crystalIn ? 1.f : head, crystalOut ? 1.f : tail});
         }
     }
     return opacity;
@@ -433,6 +439,8 @@ float PreparedScene::titleOpacity(const Line& line, int tMs, float* exitProgress
 int PreparedScene::bodyLevel(const Line& line, int tMs) {
     const bool textVisible = line.startMs <= tMs && tMs < line.endMs;
     if (!textVisible && !line.particleVisibility.outside(line.particles, tMs, line.startMs)) return 0;
+    // 倒放首帧完全透明，使预览与导出共享的空帧判断也符合实际像素。
+    if (tMs == line.startMs && line.visualEntry.entryProgress(tMs, line.startMs) >= 1.f) return 0;
     return line.noise.levelAt(tMs, line.startMs, line.endMs);
 }
 
@@ -441,14 +449,14 @@ void PreparedScene::releaseGlowCaches(const Line& line) {
 }
 
 // 截取当前行一次，完整保留预乘颜色、描边、上下层注音、走字高亮和叠加的画面滤镜。
-void PreparedScene::drawVisualExit(SkCanvas& canvas, const Line& line, int time, float progress,
-                                   int noiseLevel, float titleAlpha, int mediaTimeMs) const {
+void PreparedScene::drawVisualTransition(SkCanvas& canvas, const Line& line, const VisualExit& effect,
+                                         int time, float progress, int noiseLevel, float titleAlpha, int mediaTimeMs) const {
     if (progress >= 1.f) return;
     const auto pose = line.animation.at(time, line.startMs, line.endMs);
     const auto placement = line.translationAt(time);
     auto ink = line.paintBounds.makeOffset(pose.dx + placement.x(), pose.dy + placement.y());
     if (ink.isEmpty()) return;
-    const float em = std::max(4.f, line.visualExit.fontPx);
+    const float em = std::max(4.f, effect.fontPx);
     // 自定义灯柱、图片和粒子可伸出正文框，这些组合沿用画布级捕获；常规歌词只截字面区域。
     const bool fullLine = noiseLevel < 64 || line.shapeSignal || line.volumeSignal || !line.particles.empty()
         || line.scanline.shape || line.singingScale.active || line.utopiaTransition.active()
@@ -466,29 +474,29 @@ void PreparedScene::drawVisualExit(SkCanvas& canvas, const Line& line, int time,
     // 预算跟随原始行/文档分辨率，视口平移或裁剪不会改变随机网格密度。
     const bool needsWideBudget = line.shapeSignal || line.volumeSignal || !line.particles.empty() || line.scanline.shape
         || line.singingScale.active || line.utopiaTransition.active() || line.characterGeometry.active()
-        || line.characterFade.active() || line.noise.entryMs > 0;
+        || line.characterFade.active() || line.noise.entryMs > 0 || line.noise.exitMs > 0;
     const float area = needsWideBudget ? frame.width() * frame.height() : ink.width() * ink.height();
     if ((region.width() > 8192.f || region.height() > 8192.f) && !region.intersect(frame)) return;
     const auto capture = region.roundOut();
     auto scratch = canvas.makeSurface(SkImageInfo::MakeN32Premul(capture.width(), capture.height()));
-    if (!scratch) throw std::runtime_error("Skia 视觉退场字幕图层分配失败");
+    if (!scratch) throw std::runtime_error("Skia 视觉动画字幕图层分配失败");
     auto& target = *scratch->getCanvas();
     target.clear(SK_ColorTRANSPARENT);
     target.translate(float(-capture.left()), float(-capture.top()));
     drawLine(target, line, time, true, titleAlpha, mediaTimeMs);
     auto image = scratch->makeImageSnapshot();
-    if (!image) throw std::runtime_error("Skia 视觉退场字幕快照生成失败");
+    if (!image) throw std::runtime_error("Skia 视觉动画字幕快照生成失败");
     if (noiseLevel < 64) {
-        // 极短句可能与既有噪点入场重合，先按原入场遮罩合成，再把同一帧用于退场。
+        // 极短句两端窗口可能重合，先应用原有噪点遮罩，再绘制本帧的视觉动画。
         target.clear(SK_ColorTRANSPARENT);
         line.noise.composite(target, *image, noiseLevel);
         image = scratch->makeImageSnapshot();
-        if (!image) throw std::runtime_error("Skia 退场前噪点图层生成失败");
+        if (!image) throw std::runtime_error("Skia 视觉动画噪点图层生成失败");
     }
     SkAutoCanvasRestore restore(&canvas, true);
     canvas.translate(float(capture.left()), float(capture.top()));
     ink.offset(float(-capture.left()), float(-capture.top()));
-    line.visualExit.composite(canvas, *image, ink, progress, line.vertical, line.wipeRightToLeft, area);
+    effect.composite(canvas, *image, ink, progress, line.vertical, line.wipeRightToLeft, area);
 }
 
 bool PreparedScene::hasContent(int tMs) const {
@@ -515,10 +523,13 @@ void PreparedScene::draw(SkCanvas& canvas, int tMs) const {
     }
     for (const auto& line : lines_) {
         if (line.titleWindows.empty()) break;
-        float exitProgress = 0.f;
-        const float opacity = titleOpacity(line, tMs, &exitProgress);
+        float crystalProgress = 0.f;
+        const float opacity = titleOpacity(line, tMs, &crystalProgress);
         if (opacity <= 0.f) releaseGlowCaches(line);
-        else if (exitProgress > 0.f) drawVisualExit(canvas, line, 0, exitProgress, 64, opacity, tMs);
+        else if (crystalProgress > 0.f) {
+            const auto& crystal = line.visualEntry.kind == VisualExitKind::Crystal ? line.visualEntry : line.visualExit;
+            drawVisualTransition(canvas, line, crystal, 0, crystalProgress, 64, opacity, tMs);
+        }
         else drawLine(canvas, line, 0, true, opacity, tMs);
     }
     SkAutoCanvasRestore restore(&canvas, !viewport_.isIdentity());
@@ -532,9 +543,15 @@ void PreparedScene::draw(SkCanvas& canvas, int tMs) const {
             releaseGlowCaches(line);
             continue;
         }
-        if (const float progress = line.visualExit.progressAt(tMs, line.endMs); progress > 0.f && textVisible) {
-            drawVisualExit(canvas, line, tMs, progress, level);
-            continue;
+        if (textVisible) {
+            const float entryPhase = line.visualEntry.entryProgress(tMs, line.startMs);
+            const float exitPhase = line.visualExit.exitProgress(tMs, line.endMs);
+            // 唱前只倒放动画相位，歌词颜色、滤镜和媒体贴图一直使用真实播放时间。
+            if (entryPhase > 0.f || exitPhase > 0.f) {
+                const auto& effect = entryPhase > 0.f ? line.visualEntry : line.visualExit;
+                drawVisualTransition(canvas, line, effect, tMs, std::max(entryPhase, exitPhase), level);
+                continue;
+            }
         }
         if (level == 64) {
             drawLine(canvas, line, tMs, textVisible);

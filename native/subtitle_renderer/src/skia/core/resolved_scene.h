@@ -103,7 +103,7 @@ struct ResolvedLine {
     struct RoleGlow { StaticGlow glow; std::vector<std::size_t> cells; GlowGradients gradients; GlowImages images{}; };
     std::vector<RoleGlow> roleGlows;
     NoiseTransition noise;
-    VisualExit visualExit;
+    VisualExit visualEntry, visualExit;
     CharacterFade characterFade;
     CharacterGeometry characterGeometry;
     bool rubyGeometryComposition = false;

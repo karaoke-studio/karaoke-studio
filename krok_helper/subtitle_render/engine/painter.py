@@ -39,7 +39,9 @@ from typing import Hashable, Optional
 import numpy as np
 from krok_helper.subtitle_render.engine.render.effects.energy_pulse import paint_energy_pulse
 from krok_helper.subtitle_render.domain.timing import VISUAL_EXIT_LABELS
-from krok_helper.subtitle_render.engine.render.effects.visual_exit import exit_progress, paint_visual_exit_layer
+from krok_helper.subtitle_render.engine.render.effects.visual_exit import (
+    entry_reverse_phase, exit_progress, paint_visual_exit_layer,
+)
 
 from PyQt6.QtCore import QPointF, QRectF, Qt
 from PyQt6.QtGui import (
@@ -845,7 +847,7 @@ def _frame_title_vertical_bounds(
     overlay: TitleOverlay,
     opacity: float,
 ) -> tuple[int, int] | None:
-    if overlay.exit_effect == "crystal_shatter" and opacity < 1.0:
+    if "crystal_shatter" in (overlay.entry_effect, overlay.exit_effect) and opacity < 1.0:
         # 碎片可以飞出原字框，保守覆盖这一帧以免裁切。
         return 0, logical_h - 1
     resolved_title = resolve_title_overlay(style, overlay)
@@ -1158,15 +1160,19 @@ def _paint_track_to_painter(
     # 随后叠绘的副字幕源都压在它之上（GPU 侧对应 compositeOrder 最小）；多条目按
     # 列表顺序依次叠放。
     for overlay, opacity in title_states:
-        if overlay.exit_effect == "crystal_shatter":
-            _, enter_alpha, phase = _title_overlay_phase(overlay, track, t_ms, duration_ms=duration_ms)
+        crystal_in = overlay.entry_effect == "crystal_shatter"
+        crystal_out = overlay.exit_effect == "crystal_shatter"
+        if crystal_in or crystal_out:
+            _, enter_alpha, leave_phase = _title_overlay_phase(overlay, track, t_ms, duration_ms=duration_ms)
+            # 短窗口两端可能重叠。取碎裂更深的一端，普通淡变仍独立作用于底图。
+            phase = max(1.0 - enter_alpha if crystal_in else 0.0, leave_phase if crystal_out else 0.0)
             if phase > 0:
-                # 标题跟随影片时钟；碎裂段只继承淡入，退场消隐由碎片自身承担。
+                layer_alpha = min(1.0 if crystal_in else enter_alpha, 1.0 if crystal_out else 1.0 - leave_phase)
                 title = resolve_title_overlay(style, overlay)
 
                 def draw_title_layer(target: QPainter) -> None:
                     _paint_title_overlay(
-                        target, logical_w, logical_h, track, style, overlay, enter_alpha, track_t_ms
+                        target, logical_w, logical_h, track, style, overlay, layer_alpha, track_t_ms
                     )
 
                 paint_visual_exit_layer(painter, draw_title_layer, "crystal_shatter", phase, title.font_size_px)
@@ -3563,15 +3569,23 @@ def _paint_line(
     )
 
     def draw(target: QPainter) -> None:
-        if style.exit_anim in VISUAL_EXIT_LABELS:
+        # 两端独立选效果，入场仅倒放字面处理的相位，歌词扫色与注音仍读取真实时钟。
+        kind = style.entry_anim
+        progress = 0.0
+        if kind in VISUAL_EXIT_LABELS:
+            start = display_start_ms if display_start_ms is not None else _line_start_ms(line)
+            progress = entry_reverse_phase(t_ms, start, _line_start_ms(line), style.entry_lead_ms)
+        is_entry = progress > 0
+        if not is_entry and style.exit_anim in VISUAL_EXIT_LABELS:
+            kind = style.exit_anim
             end = display_end_ms if display_end_ms is not None else _line_end_ms(line)
             progress = exit_progress(t_ms, _line_end_ms(line), end, style.exit_fade_ms)
-            if progress > 0:
-                paint_visual_exit_layer(
-                    target, draw_content, style.exit_anim, progress, style.font_size_px,
-                    style.vertical, style.wind_exit_direction,
-                )
-                return
+        if progress > 0:
+            paint_visual_exit_layer(
+                target, draw_content, kind, progress, style.font_size_px,
+                style.vertical, style.wind_exit_direction, is_entry=is_entry,
+            )
+            return
         paint_noise_layer(target, draw_content, level, style.font_size_px, img_h)
 
     if animation.opacity < 1.0:

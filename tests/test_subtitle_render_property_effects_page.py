@@ -434,11 +434,14 @@ def test_effects_animation_builder_preserves_options_and_layout(qapp) -> None:
 
     assert section.header.text() == "入退场/唱字动画"
     assert host._animation_grid._max_columns == 2
-    assert host._entry_anim_combo.count() == 25
+    assert host._entry_anim_combo.count() == 29
     assert host._entry_anim_combo.itemData(5) == "char_drip"
     assert host._entry_anim_combo.itemData(9) == "tracking_in"
     assert host._exit_anim_combo.count() == 29
     for combo in (host._entry_anim_combo, host._exit_anim_combo):
+        assert [combo.itemData(i) for i in range(25, 29)] == [
+            "wind_dissolve", "burn_erosion", "digital_dissolve", "crystal_shatter"
+        ]
         assert combo.itemText(combo.findData("noise")) == "噪点溶解"
         assert combo.findData("noise") == combo.findData("utopia") + 1
         assert [combo.itemData(i) for i in range(21, 25)] == [
@@ -589,7 +592,7 @@ def test_effects_section_edge_builder_defaults_and_order(qapp) -> None:
     assert host._section_edge_both_check.text() == "同时设置出入场"
     assert not host._section_edge_check.isChecked()
     assert not host._section_edge_both_check.isChecked()
-    assert host._section_head_anim_combo.count() == 25
+    assert host._section_head_anim_combo.count() == 29
     assert host._section_tail_anim_combo.count() == 29
     # 主开关默认关：两个下拉与子开关全部禁用；选项表含默认动画（具体显示值
     # 由 set_style 回显）。

@@ -3,7 +3,7 @@ from dataclasses import replace
 
 import numpy as np
 import pytest
-from PyQt6.QtCore import Qt
+from PyQt6.QtCore import QRect, Qt
 from PyQt6.QtGui import QColor, QImage, QPainter
 
 from krok_helper.subtitle_render.domain.models import Style, style_from_dict, style_to_dict, style_with_line_animation
@@ -25,7 +25,6 @@ def test_visual_exits_are_independent_and_wind_direction_restores(qapp):
         assert panel._wind_direction_combo.currentData() == "left"
         for kind, label in VISUAL_EXIT_LABELS.items():
             assert kinds.itemText(kinds.findData(kind)) == label
-            assert panel._entry_anim_combo.findData(kind) == -1
             kinds.setCurrentIndex(kinds.findData(kind))
             saved = style_to_dict(panel.subtitle_style)
             assert style_from_dict(saved).exit_anim == kind
@@ -44,6 +43,52 @@ def test_visual_exits_are_independent_and_wind_direction_restores(qapp):
     finally:
         panel.close()
         panel.deleteLater()
+
+
+def test_visual_entries_are_available_globally_for_section_heads_and_per_line(qapp):
+    """入场可独立选择；重开工程和单行对话框后，入退场和风向均能恢复。"""
+    panel = PropertyPanel()
+    dialog = _LineAnimationDialog(Style(), LineAnimationOverride(exit_anim="glow_out"))
+    try:
+        panel.set_style(Style(exit_anim="glow_out", section_edge_anim_enabled=True))
+        entry, head = panel._entry_anim_combo, panel._section_head_anim_combo
+        for kind, label in VISUAL_EXIT_LABELS.items():
+            for combo in (entry, head, dialog._entry_combo):
+                assert combo.findData(kind) >= 0
+                assert combo.itemText(combo.findData(kind)) == label
+                combo.setCurrentIndex(combo.findData(kind))
+            saved = style_from_dict(style_to_dict(panel.subtitle_style))
+            assert (saved.entry_anim, saved.section_head_anim, saved.exit_anim) == (kind, kind, "glow_out")
+            override = line_animation_override_from_dict(line_animation_override_to_dict(dialog.animation_override()))
+            assert (override.entry_anim, override.exit_anim) == (kind, "glow_out")
+            assert dialog._wind_combo.isHidden()
+
+        head.setCurrentIndex(head.findData("wind_dissolve"))
+        assert panel._wind_direction_field.isHidden()
+        panel._section_edge_check.setChecked(False)
+        assert panel._wind_direction_field.isHidden()
+        entry.setCurrentIndex(entry.findData("wind_dissolve"))
+        assert panel._wind_direction_field.isHidden()
+        # 同一句可由左往右入场、向上退场；只有选中风化退场才显示风向设置。
+        exit_combo = panel._exit_anim_combo
+        exit_combo.setCurrentIndex(exit_combo.findData("wind_dissolve"))
+        assert not panel._wind_direction_field.isHidden()
+        panel._wind_direction_combo.setCurrentIndex(panel._wind_direction_combo.findData("up"))
+        assert exit_combo.property("windDirection") == "up"
+        panel._wind_direction_combo.setCurrentIndex(panel._wind_direction_combo.findData("writing"))
+        panel._update_style(vertical=True)
+        assert exit_combo.property("windDirection") == "down"
+        dialog._entry_combo.setCurrentIndex(dialog._entry_combo.findData("wind_dissolve"))
+        assert dialog._wind_combo.isHidden()
+        dialog._exit_combo.setCurrentIndex(dialog._exit_combo.findData("wind_dissolve"))
+        assert not dialog._wind_combo.isHidden()
+        dialog._wind_combo.setCurrentIndex(dialog._wind_combo.findData("down"))
+        assert dialog._exit_combo.property("windDirection") == "down"
+        assert dialog.animation_override().wind_exit_direction == "down"
+    finally:
+        for widget in (panel, dialog):
+            widget.close()
+            widget.deleteLater()
 
 
 def test_line_override_preserves_wind_without_changing_other_lines(qapp):
@@ -122,6 +167,59 @@ def test_visual_exit_hover_animates_and_seeks(qapp, key):
         assert canvas.grab().toImage() != mid != before
         canvas.set_phase(.53)
         assert canvas.grab().toImage() == mid
+    finally:
+        canvas.close()
+        canvas.deleteLater()
+
+
+@pytest.mark.parametrize("key", ("digital_dissolve", "crystal_shatter"))
+def test_visual_entry_hover_matches_reverse_exit_ink(qapp, key):
+    """截取带注音歌词，剔除底部独立的循环进度条，逐帧核对倒放画面。"""
+    entry = AnimationPreviewCanvas("entry", key)
+    exit_ = AnimationPreviewCanvas("exit", key)
+    stage = QRect(0, 0, entry.width(), entry.height() - 12)
+    try:
+        frames = []
+        for progress in (.18, .5, .82):
+            entry.set_phase(.07 + .55 * progress)
+            exit_.set_phase(.24 + .55 * (1.0 - progress))
+            frame = entry.grab(stage).toImage()
+            assert frame == exit_.grab(stage).toImage()
+            frames.append(frame)
+        assert frames[0] != frames[1] != frames[2]
+    finally:
+        for canvas in (entry, exit_):
+            canvas.close()
+            canvas.deleteLater()
+
+
+@pytest.mark.parametrize("key", ("wind_dissolve", "burn_erosion"))
+def test_directional_hover_reveals_left_side_first(qapp, key):
+    """带底色和注音的菜单样片也按屏幕横轴显字，退场风向不能改动它。"""
+    canvas = AnimationPreviewCanvas("entry", key)
+    stage = QRect(0, 0, canvas.width(), canvas.height() - 12)
+
+    def rgb(phase):
+        canvas.set_phase(phase)
+        image = canvas.grab(stage).toImage().convertToFormat(QImage.Format.Format_RGBA8888)
+        data = image.constBits().asstring(image.sizeInBytes())
+        return np.frombuffer(data, np.uint8).reshape(image.height(), image.width(), 4)[..., :3].astype(np.int16)
+
+    try:
+        blank, full = rgb(0), rgb(.7)
+        mid_phase = .07 + .55 * .5
+        canvas.wind_direction = "up"
+        mid = rgb(mid_phase)
+        canvas.wind_direction = "right"
+        assert np.array_equal(mid, rgb(mid_phase))
+        # 以空场为基准消除背景、基准线和边框，只比较最终字形左右两半的笔画像素。
+        ink = np.abs(full - blank).max(axis=2) > 50
+        mid_ink = np.abs(mid - blank).max(axis=2) > 50
+        half = ink.shape[1] // 2
+        left = mid_ink[:, :half][ink[:, :half]]
+        right = mid_ink[:, half:][ink[:, half:]]
+        assert left.size and right.size
+        assert left.mean() > right.mean() + .25, (left.mean(), right.mean())
     finally:
         canvas.close()
         canvas.deleteLater()

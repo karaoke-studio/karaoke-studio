@@ -204,6 +204,7 @@ _ENTRY_EFFECTS = (
     ("snow", "雪花飘入·镂空"),
     ("snow_solid", "雪花飘入·实心"),
     ("random_zoom", "随机缩放"),
+    *VISUAL_EXIT_LABELS.items(),
 )
 _EXIT_EFFECTS = (
     ("none", "无"),
@@ -420,6 +421,7 @@ class _LineAnimationDialog(ModelessDialog):
         self._entry_combo = GroupedAnimationComboBox(ENTRY_ANIMATION_GROUPS, self)
         self._exit_combo = GroupedAnimationComboBox(EXIT_ANIMATION_GROUPS, self)
         self._wind_combo = _StableFluentComboBox(self)
+        self._wind_combo.setToolTip("选择退场碎屑飘向哪一侧；入场时碎屑从同一侧回到笔画。")
         self._wind_combo.addItem("跟随全局", userData="inherit")
         for key, label in WIND_DIRECTION_LABELS.items():
             self._wind_combo.addItem(label, userData=key)
@@ -496,11 +498,11 @@ class _LineAnimationDialog(ModelessDialog):
         form.addRow("入场", self._entry_combo)
         form.addRow("入场时长", self._entry_duration)
         form.addRow("退场", self._exit_combo)
-        form.addRow("风化消散方向", self._wind_combo)
+        form.addRow("风化退场方向", self._wind_combo)
         self._set_combo_value(self._wind_combo, override.wind_exit_direction if override and override.wind_exit_direction else "inherit")
 
         def sync_wind(*_):
-            """只在本行使用风化退场时显示风向，并把有效方向传给菜单样片。"""
+            """按本行退场选择显示风向，同步退场菜单中的碎屑样片。"""
             form.setRowVisible(self._wind_combo, self._exit_combo.currentData() == "wind_dissolve")
             chosen = self._wind_combo.currentData()
             direction = style.wind_exit_direction if chosen == "inherit" else chosen

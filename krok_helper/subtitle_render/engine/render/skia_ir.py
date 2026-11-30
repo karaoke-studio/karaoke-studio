@@ -307,16 +307,20 @@ def _build_source_ir(track, style, *, measure, resolve_font, title_geometry=None
 
     ir = build_render_ir(track, style, layout_plan_builder=build_plan,
                          serialize_source_baselines=False, vertical_scanline_particles=True, **kwargs)
-    # 行的整层退场独立于逐字变换。保留已排好的显示窗口，将效果稍后写入同行 Skia 布局。
-    visual_exits = {}
+    # 两端整层效果单独描述。其余逐字布局继续使用已排好的显示窗口与原始唱字时间。
+    visual_transitions = {}
     for item in prepared[0].plan.lines:
         index = item.track_index
         source = ir['track']['lines'][index]
-        if source['exit_anim'] in VISUAL_EXIT_LABELS:
-            visual_exits[index] = {'kind': source['exit_anim'], 'duration_ms': source['exit_duration_ms']}
-            if source['exit_anim'] == 'wind_dissolve':
-                visual_exits[index]['direction'] = item.animation_style.wind_exit_direction
-            source.update(exit_anim='none', exit_duration_ms=0)
+        for phase in ('entry', 'exit'):
+            anim_key, duration_key = f'{phase}_anim', f'{phase}_duration_ms'
+            kind = source[anim_key]
+            if kind in VISUAL_EXIT_LABELS:
+                effect = {'kind': kind, 'duration_ms': source[duration_key]}
+                if kind == 'wind_dissolve' and phase == 'exit':
+                    effect['direction'] = item.animation_style.wind_exit_direction
+                visual_transitions[index, f'visual_{phase}'] = effect
+                source[anim_key], source[duration_key] = 'none', 0
     project_vector_guide_roles(ir, prepared[0].plan.lines)
     suppress_inactive_scanline_bands(ir, prepared[0].plan)
     vertical_singing = vertical_singing_lines(ir, prepared[0].plan) if style.vertical else set()
@@ -1070,8 +1074,8 @@ def _build_source_ir(track, style, *, measure, resolve_font, title_geometry=None
     write_line_band(ir, style, prepared[0], width=kwargs['width'], height=kwargs['height'])
     compose_vector_guides(plan.lines, ir)
     declare_bitmap_guides(plan.lines, ir, static_title=title_geometry is not None)
-    for index, effect in visual_exits.items():
-        ir['skia_layout']['lines'][index]['visual_exit'] = effect
+    for (index, field), effect in visual_transitions.items():
+        ir['skia_layout']['lines'][index][field] = effect
     if animated_bitmap_guides:
         ir['required_features'].append('p08_animated_title_guides' if title_geometry is not None
                                        else 'p08_animated_bitmap_guides')
