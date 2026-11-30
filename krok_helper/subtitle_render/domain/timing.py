@@ -255,6 +255,38 @@ class LineAnimationOverride:
     """本行可覆盖风向，空值继承全局设置。"""
 
 
+# 与逐行滤镜一起定义目录，让工程读取器和界面使用同一套稳定 ID。
+# 两个滤镜菜单共用此顺序。分组和中文名只用于展示，工程始终保存组内的稳定 ID。
+_POST_FILTER_CATALOG = (
+    ("光学与模糊", "光学", {
+        "chromatic": "棱镜色散",
+        "bloom": "高光柔焦",
+        "directional_blur": "方向性模糊",
+        "starburst": "星芒衍射",
+    }),
+    ("空间形变", "形变", {
+        "wave": "水波微震",
+        "turbulence": "湍流扭曲",
+    }),
+    ("屏幕与信号", "信号", {
+        "glitch": "CRT 故障",
+        "tape_distortion": "磁带失真",
+    }),
+    ("纹理与介质", "纹理", {
+        "film_grain": "胶片颗粒",
+        "ink_bleed": "油墨洇边",
+    }),
+)
+# 列表标题使用全名，固定导航使用短名，让两个菜单在窄窗口中也能放下全部分类。
+POST_FILTER_GROUPS = tuple((title, members) for title, _, members in _POST_FILTER_CATALOG)
+POST_FILTER_CATEGORY_TABS = tuple((title, short) for title, short, _ in _POST_FILTER_CATALOG)
+POST_FILTER_LABELS = {
+    kind: label for _, members in POST_FILTER_GROUPS for kind, label in members.items()
+}
+# 热浪与标准湍流共用同一滤镜 ID；单独保存预设，切换滤镜时可保留此前的选择。
+POST_FILTER_TURBULENCE_PRESETS = {"standard": "标准湍流", "heat_haze": "热浪扰动"}
+
+
 @dataclass(frozen=True)
 class LinePostFilterOverride:
     """独立于逐行动画的后期设置。行上无此对象时继承全局；none 表示明确关闭。"""

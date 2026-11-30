@@ -6,6 +6,8 @@ import math
 from typing import Optional
 
 from krok_helper.subtitle_render.domain.timing import (
+    POST_FILTER_LABELS,
+    POST_FILTER_TURBULENCE_PRESETS,
     VISUAL_EXIT_LABELS,
     normalized_wind_direction,
     GuideSymbol,
@@ -145,8 +147,6 @@ def line_post_filter_override_to_dict(override: Optional[LinePostFilterOverride]
 
 def line_post_filter_override_from_dict(value: object) -> Optional[LinePostFilterOverride]:
     """按全局目录校验稳定 ID；缺失和未知 ID 不会在旧工程里意外启用滤镜。"""
-    from krok_helper.subtitle_render.domain.models import POST_FILTER_LABELS, POST_FILTER_TURBULENCE_PRESETS
-
     if not isinstance(value, dict):
         return None
     kind = value.get("kind")
