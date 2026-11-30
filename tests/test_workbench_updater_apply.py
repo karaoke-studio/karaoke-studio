@@ -9,6 +9,8 @@ import zipfile
 from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
+
 from krok_helper.updater_app import main as workbench_updater
 
 
@@ -106,6 +108,44 @@ def test_invalid_cached_runtime_part_is_removed_and_redownloaded(
     assert result == cached_zip
     assert workbench_updater.updater_main._content_hash_of_zip(result) == expected_hash
     assert not (parts_dir / f"{asset_name}.part").exists()
+
+
+@pytest.mark.parametrize("repair", [True, False])
+def test_runtime_retries_bad_archive_and_wrong_hash_before_fallback(tmp_path, monkeypatch, repair):
+    """清单源和候选 URL 重复时只访问一次，坏 ZIP 与错内容都应触发同分包换源。"""
+    asset = "KaraokeStudio-windows-runtime.zip"
+    released = tmp_path / "released.zip"
+    wrong = tmp_path / "wrong.zip"
+    for path, data in ((released, b"new runtime"), (wrong, b"wrong runtime")):
+        with zipfile.ZipFile(path, "w") as archive:
+            archive.writestr("_internal/runtime.dll", data)
+    expected = workbench_updater.updater_main._content_hash_of_zip(released)
+    manifest = {"parts": {"runtime": {"asset": asset, "sha256": expected}},
+                "_source_id": "cnb", "_url_prefix": "https://cnb.test"}
+    args = SimpleNamespace(proxy_url="", urls=[(name, f"https://{name}.test/full.zip")
+                                              for name in ("cnb", "github", "proxy")])
+    attempts = []
+
+    def download(url, candidate, _proxies, _log):
+        attempts.append(url)
+        assert not candidate.exists()
+        data = [wrong.read_bytes(), b"broken archive", (released if repair else wrong).read_bytes()]
+        candidate.write_bytes(data[len(attempts) - 1])
+        return True, ""
+
+    workbench_updater._configure_product()
+    monkeypatch.setattr(workbench_updater, "_original_download_one", download)
+    get_part = workbench_updater.updater_main._download_part
+    logger = logging.getLogger("test.part-retries")
+    result = get_part(args, manifest, "runtime", tmp_path, logger)
+    assert attempts == [f"https://{name}.test/{asset}" for name in ("cnb", "github", "proxy")]
+    assert result == (tmp_path / "parts" / asset if repair else None)
+    if repair:
+        assert result.read_bytes() == released.read_bytes()
+        # 同一分包再次被请求时回读已校验缓存，不发网络请求。
+        assert get_part(args, manifest, "runtime", tmp_path, logger) == result
+        assert len(attempts) == 3
+    assert list((tmp_path / "parts").iterdir()) == ([result] if repair else [])
 
 
 def test_interrupted_part_download_never_publishes_final_zip(

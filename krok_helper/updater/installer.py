@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import hashlib
 import json
 import logging
 import os
@@ -15,6 +14,8 @@ from pathlib import Path
 from typing import Callable, Optional
 
 from krok_helper.config import APP_VERSION
+from krok_helper.updater.part_download import content_hash_of_zip as _content_hash_of_zip
+from krok_helper.updater.part_download import download_verified_part
 
 log = logging.getLogger(__name__)
 
@@ -223,18 +224,8 @@ def _manifest_asset_name(asset_name: str) -> str:
     return asset_name.replace("StrangeUtaGame", "manifest", 1).replace(".zip", ".json")
 
 
-def _content_hash_of_zip(zip_path: Path) -> str:
-    """zip 内容哈希，与 updater_app / build_parts 同一算法。"""
-    entries: list[tuple[str, str]] = []
-    with zipfile.ZipFile(str(zip_path), "r") as zf:
-        for info in zf.infolist():
-            if info.is_dir():
-                continue
-            content = zf.read(info.filename)
-            entries.append((info.filename, hashlib.sha256(content).hexdigest()))
-    entries.sort(key=lambda e: e[0])
-    combined = "\n".join(f"{name}:{h}" for name, h in entries)
-    return hashlib.sha256(combined.encode("ascii")).hexdigest().lower()
+class _PartSourcesExhausted(Exception):
+    """宿主已试完本次清单的 app 分包源，通知独立更新器直接尝试完整包。"""
 
 
 def _fetch_remote_manifest(plan: LaunchPlan, proxies: Optional[dict]) -> Optional[dict]:
@@ -281,8 +272,8 @@ def _update_updater_from_remote(
        Updater.exe 替换本地。zip 保留在原地——Updater 随后增量更新时按内容
        哈希直接复用，不会二次下载。
 
-    返回 True 表示 Updater 已是最新或已更新；False 表示失败（降级用旧
-    Updater，不影响后续流程）。``cancel_check`` 返回 True 或 ``progress_cb``
+    所有分包源均失败时抛 _PartSourcesExhausted；返回 True 表示已是最新或已更新，False 表示降级用旧
+    Updater。``cancel_check`` 返回 True 或 ``progress_cb``
     抛 :class:`UpdateCancelledError` 时中止并向上抛。
     """
     from krok_helper.updater import http_client
@@ -316,89 +307,36 @@ def _update_updater_from_remote(
         _notify("更新器已是最新，无需更新")
         return True
 
-    # 下载 app part zip（落到 Updater 的 parts 目录，供其增量复用）
-    parts_dir = Path(tempfile.gettempdir()) / TMP_DIR_NAME / "parts"
-    parts_dir.mkdir(parents=True, exist_ok=True)
-    part_zip = parts_dir / part_asset
+    part_zip = Path(tempfile.gettempdir()) / TMP_DIR_NAME / "parts" / part_asset
+    total_mb = int(app_part.get("size") or 0) / 1024 / 1024
 
-    # 本地已有且哈希一致 → 零下载复用
-    if part_zip.exists():
-        try:
-            if _content_hash_of_zip(part_zip) == remote_sha:
-                log.info("[self-update] 本地已有 app part zip 且哈希一致，跳过下载")
-            else:
-                part_zip.unlink()
-        except (OSError, zipfile.BadZipFile):
-            try:
-                part_zip.unlink()
-            except OSError:
-                pass
-
-    if not part_zip.exists():
-        total_mb = int(app_part.get("size") or 0) / 1024 / 1024
+    def _download(url: str, candidate: Path) -> tuple[bool, str]:
+        """按候选源报告本次下载进度，用户取消时立即退出整个更新。"""
         _notify(f"正在下载更新器… (约 {total_mb:.1f} MB)" if total_mb else "正在下载更新器…")
-
-        last_progress = [-1]
+        last_percent = -1
 
         def _dl_progress(done: int, total: int) -> None:
-            if progress_cb is None:
-                return
-            if total > 0:
-                pct = int(done * 100 / total)
-                if pct != last_progress[0]:
-                    last_progress[0] = pct
+            nonlocal last_percent
+            if progress_cb and total > 0:
+                percent = int(done * 100 / total)
+                if percent != last_percent:
+                    last_percent = percent
                     progress_cb(
-                        f"正在下载更新器… {pct}%  ({done / 1024 / 1024:.1f} / {total / 1024 / 1024:.1f} MB)"
+                        f"正在下载更新器… {percent}%  ({done / 1024 / 1024:.1f} / {total / 1024 / 1024:.1f} MB)"
                     )
 
-        downloaded = False
-        last_error = ""
-        for source_id, url in plan.download_urls:
-            if cancel_check is not None and cancel_check():
-                raise UpdateCancelledError()
-            prefix = url.rsplit("/", 1)[0]
-            part_url = f"{prefix}/{part_asset}"
-            # 切换源前清掉残留，防止跨源续传拼接出损坏的 zip
-            if part_zip.exists():
-                try:
-                    part_zip.unlink()
-                except OSError:
-                    pass
-            result = http_client.download(
-                part_url,
-                str(part_zip),
-                proxies=proxies,
-                progress_cb=_dl_progress,
-                cancel_check=cancel_check,
-            )
-            if result.ok:
-                downloaded = True
-                break
-            last_error = result.error
-            if result.error == "用户取消":
-                raise UpdateCancelledError()
-            log.warning("[self-update] app part 下载失败（%s）: %s", source_id, result.error)
-        if not downloaded:
-            log.warning("[self-update] 所有源下载失败（%s），降级使用旧版 Updater", last_error)
-            return False
+        result = http_client.download(
+            url, str(candidate), proxies=proxies, progress_cb=_dl_progress, cancel_check=cancel_check,
+            raise_file_error=True,
+        )
+        if result.error == "用户取消":
+            raise UpdateCancelledError()
+        return result.ok, result.error
 
-        _notify("正在校验文件完整性…")
-        try:
-            actual = _content_hash_of_zip(part_zip)
-        except (OSError, zipfile.BadZipFile) as exc:
-            log.warning("[self-update] app part zip 无法读取: %s", exc)
-            try:
-                part_zip.unlink()
-            except OSError:
-                pass
-            return False
-        if actual != remote_sha:
-            log.warning("[self-update] app part 内容哈希不匹配，放弃自更新")
-            try:
-                part_zip.unlink()
-            except OSError:
-                pass
-            return False
+    if not download_verified_part(
+        part_zip, remote_sha, plan.download_urls, _download, log, lambda: _notify("正在校验文件完整性…"),
+    ):
+        raise _PartSourcesExhausted()
 
     _notify("正在提取更新器…")
     try:
@@ -469,6 +407,10 @@ def launch_updater(
                 else "fallback_old_updater"
             )
             updater = find_updater_exe(plan.app_dir) or updater
+        except _PartSourcesExhausted:
+            # 只对本次标签跳过已经穷尽的增量源；其他预热失败仍让旧更新器尝试增量。
+            full_only = True
+            bootstrap_result = "part_sources_exhausted"
         except UpdateCancelledError:
             raise
         except Exception as exc:  # noqa: BLE001

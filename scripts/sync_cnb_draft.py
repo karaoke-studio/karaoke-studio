@@ -193,6 +193,11 @@ def release_notes(release):
     }
 
 
+def encode_index(index):
+    """沿用已发布索引的 UTF-8 排序与换行规则，便于对快照逐字节核验。"""
+    return (json.dumps(index, ensure_ascii=False, sort_keys=True, separators=(",", ":")) + "\n").encode("utf-8")
+
+
 def write_update_index(github_repo, cnb_repo, source, directory):
     """构建确定性的发行索引。客户端只在查版本时使用 latest，附件绑定明确标签。"""
     tag = source["tag_name"]
@@ -218,7 +223,7 @@ def write_update_index(github_repo, cnb_repo, source, directory):
     ]
     previous.sort(key=lambda item: (item["published_at"], item["tag_name"]), reverse=True)
     index["recent_releases"] = [release_notes(index), *previous[:99]]
-    raw = (json.dumps(index, ensure_ascii=False, sort_keys=True, separators=(",", ":")) + "\n").encode("utf-8")
+    raw = encode_index(index)
     (directory / INDEX_NAME).write_bytes(raw)
     return len(raw), hashlib.sha256(raw).hexdigest()
 
@@ -262,30 +267,78 @@ def upload(base, token, path):
     api("POST", urljoin(API, ticket["verify_url"]), token, expect_json=False)
 
 
+def download_asset(base, tag, token, name):
+    """从固定标签读取已登记的附件，跳转到对象存储时不转发发布凭据。"""
+    url = f"{base}/download/{tag}/{quote(name)}"
+    req = Request(url, headers={"Authorization": f"Bearer {token}"})
+    try:
+        return DIRECT.open(req, timeout=90)
+    except HTTPError as exc:
+        if exc.code not in (301, 302, 303, 307, 308):
+            raise
+        target = urljoin(url, exc.headers["Location"])
+        if urlsplit(target).scheme != "https":
+            raise ValueError("下载跳转地址必须使用 HTTPS")
+        return urlopen(target, timeout=180)
+
+
+def asset_sha256(asset):
+    """取 CNB 已登记的 SHA-256；使用其他算法的附件需要回读核验。"""
+    if str(asset.get("hash_algo")).lower().replace("-", "") == "sha256":
+        return asset["hash_value"].lower()
+    return None
+
+
 def verify_asset(base, tag, token, asset, expected):
     """优先比对 CNB 记录的 SHA-256；其他算法通过授权下载回读验证。"""
     name = asset["name"]
     size, digest = expected
     if asset["size"] != size:
         raise ValueError(f"CNB 附件大小不符：{name}")
-    if str(asset.get("hash_algo")).lower().replace("-", "") == "sha256":
-        actual = asset["hash_value"].lower()
-    else:
-        url = f"{base}/download/{tag}/{quote(name)}"
-        req = Request(url, headers={"Authorization": f"Bearer {token}"})
-        try:
-            stream = DIRECT.open(req, timeout=90)
-        except HTTPError as exc:
-            if exc.code not in (301, 302, 303, 307, 308):
-                raise
-            target = urljoin(url, exc.headers["Location"])
-            if urlsplit(target).scheme != "https":
-                raise ValueError("下载跳转地址必须使用 HTTPS")
-            stream = urlopen(target, timeout=180)
-        with stream:
+    actual = asset_sha256(asset)
+    if actual is None:
+        with download_asset(base, tag, token, name) as stream:
             actual = sha256(stream)
     if actual != digest:
         raise ValueError(f"CNB 附件 SHA-256 不符：{name}")
+
+
+def published_index_digest(base, tag, token, asset, candidate, candidate_digest):
+    """保留正式版快照，只接受 GitHub 后来编辑版本标题或正文造成的差异。"""
+    if (asset["size"], asset_sha256(asset)) == candidate_digest:
+        return candidate_digest
+
+    # 先确认读到的是 CNB 已登记的原附件，再核对客户端实际使用的更新数据。
+    with download_asset(base, tag, token, INDEX_NAME) as stream:
+        raw = stream.read(asset["size"] + 1)
+    stored_digest = len(raw), hashlib.sha256(raw).hexdigest()
+    if len(raw) != asset["size"]:
+        raise ValueError(f"CNB 附件大小不符：{INDEX_NAME}")
+    algorithm = str(asset.get("hash_algo")).lower().replace("-", "")
+    if algorithm in ("sha256", "sha1", "md5", "sha512"):
+        if hashlib.new(algorithm, raw).hexdigest() != asset["hash_value"].lower():
+            raise ValueError(f"CNB 索引登记的摘要不符：{asset['hash_algo']}")
+    elif stored_digest != candidate_digest:
+        # 旧存储若未提供可核验的摘要，只能凭 GitHub 重新生成的精确字节确认身份。
+        raise ValueError("CNB 索引缺少可核验的登记摘要，无法确认历史说明快照")
+    if stored_digest == candidate_digest:
+        return stored_digest
+    current = json.loads(candidate.read_bytes())
+    snapshot = json.loads(raw)
+    history = snapshot.get("recent_releases") if isinstance(snapshot, dict) else None
+    if not isinstance(history, list) or len(history) != len(current["recent_releases"]):
+        raise ValueError("已发布索引的历史版本清单不符")
+    for old, entry in zip(history, current["recent_releases"]):
+        for field in ("name", "body"):
+            if not isinstance(old, dict) or field not in old or not isinstance(old[field], (str, type(None))):
+                raise ValueError("已发布索引中的版本说明字段无效")
+            entry[field] = old[field]
+    # 顶层版本说明应与历史第一条相同。其他字段（含固定下载链接）必须完整还原原始字节。
+    current["name"] = current["recent_releases"][0]["name"]
+    current["body"] = current["recent_releases"][0]["body"]
+    if encode_index(current) != raw:
+        raise ValueError("已发布索引与 GitHub 在版本说明以外的内容不符")
+    return stored_digest
 
 
 def mirror_release(base, token, source, expected, directory, index_digest):
@@ -312,7 +365,7 @@ def mirror_release(base, token, source, expected, directory, index_digest):
         verify_asset(base, tag, token, assets[name], digest)
         print(f"校验通过 {name}", flush=True)
 
-    # overwrite=False；已有索引只校验，一旦内容不符即停下而不替换它。
+    # 缺少索引时只追加；已发布的快照保留首次发布时的说明。
     if INDEX_NAME not in assets:
         upload(by_id, token, directory / INDEX_NAME)
         final = api("GET", by_id, token)
@@ -320,9 +373,12 @@ def mirror_release(base, token, source, expected, directory, index_digest):
         assets = {a["name"]: a for a in final["assets"] or []}
     if assets.keys() != expected.keys() | {INDEX_NAME}:
         raise ValueError("版本索引上传后的 CNB 附件清单不完整")
-    verify_asset(base, tag, token, assets[INDEX_NAME], index_digest)
+    if not release["draft"] and INDEX_NAME in existing:
+        index_digest = published_index_digest(base, tag, token, assets[INDEX_NAME], directory / INDEX_NAME, index_digest)
+    else:
+        verify_asset(base, tag, token, assets[INDEX_NAME], index_digest)
     print(f"{tag} 已核对 {len(expected)} 个源附件和 {INDEX_NAME}。", flush=True)
-    return final
+    return final, index_digest
 
 
 def cnb_latest_tag(base, token):
@@ -411,7 +467,7 @@ def main():
         github_repo = os.environ["GITHUB_REPOSITORY"]
         source, expected = prepare(github_repo, tag, directory)
         index_digest = write_update_index(github_repo, repo, source, directory)
-        verified = mirror_release(base, token, source, expected, directory, index_digest)
+        verified, index_digest = mirror_release(base, token, source, expected, directory, index_digest)
         latest = publish_verified_release(base, token, github_repo, verified)
         web = f"https://cnb.cool/{repo}/-/releases"
         verify_public_index(f"{web}/download/{tag}/{INDEX_NAME}", index_digest)

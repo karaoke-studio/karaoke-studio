@@ -13,6 +13,7 @@ from datetime import datetime
 from pathlib import Path
 
 from krok_helper import ensure_sug_root_path
+from krok_helper.updater.part_download import download_verified_part
 from krok_helper.updater_app import diagnostics, lock_diag
 
 ensure_sug_root_path()
@@ -124,7 +125,6 @@ _original_try_fetch_manifest = updater_main.try_fetch_manifest
 _original_apply_part = updater_main._apply_part
 _original_wait_for_pid_exit = updater_main.wait_for_pid_exit
 _original_download_one = updater_main.download_one
-_original_verify_content_hash = updater_main.verify_content_hash
 
 
 def _best_effort_diagnostic(func, *args, **kwargs):
@@ -644,30 +644,30 @@ def _run_incremental_workbench(args, manifest, work_dir, log):
     return rc
 
 
-def _discard_invalid_part(zip_path, log, exc: BaseException) -> None:
-    """Remove an unreadable part archive so the updater can recover automatically."""
-    log.warning("分包缓存不是有效 ZIP，将删除后重新获取：%s（%s）", zip_path.name, exc)
-    try:
-        zip_path.unlink()
-    except FileNotFoundError:
-        pass
-    except OSError as remove_exc:
-        log.warning("删除无效分包缓存失败：%s（%s）", zip_path, remove_exc)
+def _download_part_workbench(args, manifest, part_id, work_dir, log):
+    """优先尝试提供清单的源，校验同一分包的所有候选后才允许全量兜底。"""
+    part = manifest["parts"][part_id]
+    asset = part["asset"]
+    expected = (part.get("sha256") or "").lower()
+    if not expected:
+        log.warning("分包 %s 缺少内容 SHA-256，无法验证", asset)
+        return None
+    sources = list(args.urls)
+    prefix = manifest.get("_url_prefix")
+    if prefix:
+        sources.insert(0, (manifest.get("_source_id", "primary"), f"{prefix}/{asset}"))
+    proxies = {"http": args.proxy_url, "https": args.proxy_url} if args.proxy_url else None
 
+    def download(url, candidate):
+        # 共用下载流程已经隔离各源的临时文件；这里沿用 SUG 的单源续传和网络重试。
+        return _original_download_one(url, candidate, proxies, log)
 
-def _verify_content_hash_workbench(zip_path, expected_hex, log) -> bool:
-    """Treat malformed or unreadable part archives as cache misses, not fatal errors."""
+    dest = work_dir / "parts" / asset
     try:
-        return _original_verify_content_hash(zip_path, expected_hex, log)
-    except (
-        zipfile.BadZipFile,
-        EOFError,
-        NotImplementedError,
-        OSError,
-        RuntimeError,
-    ) as exc:
-        _discard_invalid_part(zip_path, log, exc)
-        return False
+        return dest if download_verified_part(dest, expected, sources, download, log) else None
+    except OSError as exc:
+        log.warning("分包 %s 无法写入缓存：%s", asset, exc)
+        return None
 
 
 def _download_one_workbench(url, dest, proxies, log):
@@ -1560,7 +1560,7 @@ def _configure_product() -> None:
     updater_main._retry_on_permission_error = _retry_workbench
     updater_main.wait_for_pid_exit = _wait_for_pid_exit_workbench
     updater_main.download_one = _download_one_workbench
-    updater_main.verify_content_hash = _verify_content_hash_workbench
+    updater_main._download_part = _download_part_workbench
     updater_main.run_incremental = _run_incremental_workbench
     updater_main.try_fetch_manifest = _try_fetch_manifest_workbench
     updater_main._apply_part = _apply_part_workbench

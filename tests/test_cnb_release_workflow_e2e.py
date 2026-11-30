@@ -55,6 +55,7 @@ class TestReleaseWorkflow(TestCase):
         """只替换外部命令及 HTTP 传输，实际执行入口、校验和发布分支。"""
         self.github_latest = TAG
         self.github_flags = {}
+        self.github_history = []
         self.source_files = github_files()
         self.download_bytes = None
         self.cnb_latest = OTHER
@@ -84,7 +85,7 @@ class TestReleaseWorkflow(TestCase):
         if "repos/test/source/releases/latest" in args:
             return json.dumps({"tag_name": self.github_latest, "draft": False, "prerelease": False}).encode()
         if "--paginate" in args:
-            return b""
+            return b"\n".join(json.dumps(entry).encode() for entry in self.github_history)
         self.assertIn(f"repos/test/source/releases/tags/{TAG}", args)
         assets = [{"name": name, "size": len(data), "digest": "sha256:" + hashlib.sha256(data).hexdigest()}
                   for name, data in self.source_files.items()]
@@ -117,6 +118,8 @@ class TestReleaseWorkflow(TestCase):
         if method == "GET" and path == "/latest":
             result = {"id": "42" if self.cnb_latest == TAG else "17", "draft": False,
                       "prerelease": False, "tag_name": self.cnb_latest, "is_latest": True}
+        elif method == "GET" and path == f"/download/{TAG}/{sync.INDEX_NAME}":
+            return io.BytesIO(self.files[sync.INDEX_NAME])
         elif method == "GET" and path in ("/42", f"/tags/{TAG}"):
             if self.release is None:
                 raise HTTPError(req.full_url, 404, "Not Found", {}, None)
@@ -177,6 +180,87 @@ class TestReleaseWorkflow(TestCase):
         with patch.dict(os.environ, CNB_VERIFY_ONLY="true"):
             sync.main()
         self.assertEqual(len(self.published), 1)
+
+    def test_edited_release_notes_preserve_published_files_and_latest(self):
+        """当前和较早版本的说明可同时修订；普通和只读重跑均只读回原快照。"""
+        self.github_history.append({
+            "tag_name": "v4.5.2.1", "name": None, "body": "最初的说明",
+            "html_url": "https://github.com/test/source/releases/tag/v4.5.2.1",
+            "published_at": "2025-12-20T00:00:00Z", "draft": False, "prerelease": False,
+        })
+        sync.main()
+        original_files = self.files.copy()
+        self.github_flags.update(name="修订标题", body="本版说明已经补充")
+        self.github_history[0].update(name="补充旧标题", body="更正旧版说明")
+        for latest in (TAG, OTHER):
+            self.github_latest = self.cnb_latest = latest
+            for mode in ("false", "true"):
+                with self.subTest(latest=latest, mode=mode), patch.dict(os.environ, CNB_VERIFY_ONLY=mode):
+                    sync.DIRECT.open.reset_mock()
+                    sync.urlopen.reset_mock()
+                    sync.main()
+                    public = [PUBLIC_TAG, PUBLIC_LATEST] if latest == TAG else [PUBLIC_TAG]
+                    self.assertEqual([call.args[0] for call in sync.urlopen.call_args_list], public)
+                    self.assertTrue(all(call.args[0].get_method() == "GET" for call in sync.DIRECT.open.call_args_list))
+                    self.assertEqual(self.files, original_files)
+                    self.assertEqual(self.cnb_latest, latest)
+
+    def test_edited_notes_cannot_hide_corrupt_index_or_download_information(self):
+        """即使 CNB 登记了新的摘要，改动链接、文件属性或版本身份也不能切换 Latest。"""
+        self.github_latest = OTHER
+        sync.main()
+        index_asset = next(item for item in self.release["assets"] if item["name"] == sync.INDEX_NAME)
+        original = self.files[sync.INDEX_NAME]
+        self.github_flags["body"] = "修订后的正文"
+        self.github_latest = TAG
+        for section, field, value in (
+            ("assets", "browser_download_url", PUBLIC_LATEST), ("assets", "digest", "sha256:" + "0" * 64),
+            ("assets", "size", True), ("assets", "name", PACKAGE), ("root", "tag_name", OTHER),
+            ("root", "body", "与本版历史记录不一致"), ("root", "html_url", "https://example.test"),
+            ("recent_releases", "published_at", "2099-01-01"), ("recent_releases", "body", {"fake": 1}),
+        ):
+            with self.subTest(section=section, field=field):
+                snapshot = json.loads(original)
+                target = snapshot if section == "root" else snapshot[section][0]
+                target[field] = value
+                data = self.files[sync.INDEX_NAME] = sync.encode_index(snapshot)
+                index_asset.update(size=len(data), hash_value=hashlib.sha256(data).hexdigest())
+                sync.DIRECT.open.reset_mock()
+                with self.assertRaisesRegex(ValueError, "已发布索引"):
+                    sync.main()
+                self.assertTrue(all(call.args[0].get_method() == "GET" for call in sync.DIRECT.open.call_args_list))
+                self.assertEqual(self.cnb_latest, OTHER)
+        # 登记的摘要与真实快照不符时，同样应在重新判定 Latest 之前停止。
+        self.files[sync.INDEX_NAME] = original
+        index_asset.update(size=len(original), hash_value="0" * 64)
+        with self.assertRaisesRegex(ValueError, "登记的摘要"):
+            sync.main()
+        self.assertEqual(self.cnb_latest, OTHER)
+
+    def test_edited_notes_on_legacy_index_check_registered_digest(self):
+        """旧存储登记的 MD5 也要与实际读取的索引字节匹配。"""
+        sync.main()
+        original = self.files[sync.INDEX_NAME]
+        asset = next(item for item in self.release["assets"] if item["name"] == sync.INDEX_NAME)
+        asset.update(hash_algo="md5", hash_value=hashlib.md5(original).hexdigest())
+        self.github_flags["body"] = "较长的新正文，用于覆盖已发布索引大小变化"
+        with patch.dict(os.environ, CNB_VERIFY_ONLY="true"):
+            sync.main()
+            asset["hash_value"] = "0" * 32
+            with self.assertRaisesRegex(ValueError, "登记的摘要"):
+                sync.main()
+        self.assertEqual(self.files[sync.INDEX_NAME], original)
+
+    def test_draft_index_still_requires_current_github_notes(self):
+        """宽容说明变动仅适用于已经公开的快照，草稿仍须与本次源数据一致。"""
+        self.github_latest = OTHER
+        sync.main()
+        self.release["draft"] = True
+        self.github_flags["body"] = "待发布的新版说明"
+        with self.assertRaisesRegex(ValueError, "大小不符|SHA-256"):
+            sync.main()
+        self.assertTrue(self.release["draft"])
+        self.assertEqual(self.cnb_latest, OTHER)
 
     def test_invalid_github_source_stops_before_cnb(self):
         """草稿、预发布以及同大小但内容损坏的源包都必须在访问 CNB 前被拒绝。"""

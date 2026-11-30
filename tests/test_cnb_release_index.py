@@ -1,6 +1,7 @@
 """CNB 版本发现索引与幂等补传回归用例。"""
 
 import hashlib
+import io
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -70,7 +71,8 @@ class TestCNBIndex(TestCase):
             mirror()
             self.assertEqual(calls, [sync.INDEX_NAME])
             release["assets"][-1]["hash_value"] = "0" * 64
-            with self.assertRaisesRegex(ValueError, "SHA-256"):
+            with patch.object(sync, "download_asset", return_value=io.BytesIO(b"x" * index_digest[0])), \
+                    self.assertRaisesRegex(ValueError, "登记的摘要"):
                 mirror()
             self.assertEqual(calls, [sync.INDEX_NAME])
 

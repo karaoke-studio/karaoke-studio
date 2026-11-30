@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import zipfile
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -162,7 +163,8 @@ def test_self_update_rejects_hash_mismatch(tmp_path, monkeypatch) -> None:
         return HttpResult(ok=True, status=200, file_path=dest)
 
     monkeypatch.setattr(http_client, "download", fake_download)
-    assert _update_updater_from_remote(plan) is False
+    with pytest.raises(installer._PartSourcesExhausted):
+        _update_updater_from_remote(plan)
     assert (plan.app_dir / "Updater.exe").read_bytes() == b"OLD"  # 未被替换
 
 
@@ -173,6 +175,49 @@ def test_self_update_cancel_raises(tmp_path, monkeypatch) -> None:
     )
     with pytest.raises(UpdateCancelledError):
         _update_updater_from_remote(plan, cancel_check=lambda: True)
+
+
+@pytest.mark.parametrize("last_result", ["valid", "wrong", "disk-error"])
+def test_launch_hands_off_verified_part_or_exhausted_tag(tmp_path, monkeypatch, last_result) -> None:
+    """宿主按内容验包；全部源失败才交接全量标志，本地磁盘故障另行处理。"""
+    from krok_helper.updater import http_client
+
+    plan = _make_plan(tmp_path)
+    plan.download_urls = [(name, f"https://{name}.test/full.zip") for name in ("cnb", "github")]
+    updater = plan.app_dir / "Updater.exe"
+    updater.write_bytes(b"OLD")
+    good, expected = _make_app_part_zip(tmp_path / "good.zip", b"NEW")
+    wrong, _ = _make_app_part_zip(tmp_path / "wrong.zip", b"WRONG")
+    monkeypatch.setattr(installer, "_fetch_remote_manifest", lambda *_: _remote_manifest(expected))
+    calls = []
+
+    def download(url, dest, **kwargs):
+        calls.append(url)
+        assert not Path(dest).exists()
+        if len(calls) == 2 and last_result == "disk-error":
+            assert kwargs["raise_file_error"]
+            raise PermissionError("缓存不可写")
+        source = good if len(calls) == 2 and last_result == "valid" else wrong
+        Path(dest).write_bytes(source.read_bytes())
+        return HttpResult(ok=True)
+
+    captured = {}
+
+    def launch(_args, **kwargs):
+        captured.update(kwargs["env"])
+        return SimpleNamespace(pid=123)
+
+    monkeypatch.setattr(http_client, "download", download)
+    monkeypatch.setattr(installer, "_copy_updater_to_temp", lambda path: updater)
+    monkeypatch.setattr(installer, "_snapshot_update_descendants", lambda: "[]")
+    monkeypatch.setattr(installer.subprocess, "Popen", launch)
+    assert installer.launch_updater(plan).launched
+    asset = "KaraokeStudio-windows-app.zip"
+    assert calls == [f"https://cnb.test/{asset}", f"https://github.test/{asset}"]
+    assert captured[installer.UPDATE_FULL_ONLY_TAG_ENV] == (plan.target_tag if last_result == "wrong" else "")
+    assert updater.read_bytes() == (b"NEW" if last_result == "valid" else b"OLD")
+    cache = tmp_path / "temp" / installer.TMP_DIR_NAME / "parts"
+    assert [entry.name for entry in cache.iterdir()] == ([asset] if last_result == "valid" else [])
 
 
 def test_self_update_byte_identical_skips_write(tmp_path, monkeypatch) -> None:

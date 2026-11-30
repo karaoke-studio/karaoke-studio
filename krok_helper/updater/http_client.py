@@ -146,12 +146,14 @@ def download(
     progress_cb: Optional[Callable[[int, int], None]] = None,
     cancel_check: Optional[Callable[[], bool]] = None,
     expected_size: Optional[int] = None,
+    raise_file_error: bool = False,
 ) -> HttpResult:
     """流式下载到 ``dest_path``，支持断点续传和重试。
 
     Args:
         progress_cb: ``(bytes_done, bytes_total)``；total 未知时为 ``0``。
         cancel_check: 每次写入前调用；返回 ``True`` 立即放弃下载。
+        raise_file_error: 将本地写入异常交给调用方，便于区分缓存故障和更新源故障。
 
     成功时返回 ``HttpResult.file_path`` 指向已写入的文件。
     """
@@ -220,6 +222,8 @@ def download(
         except requests.RequestException as e:
             last_error = f"网络错误: {e}"
         except OSError as e:
+            if raise_file_error:
+                raise
             last_error = f"写文件失败: {e}"
 
         if attempt < DOWNLOAD_RETRY_COUNT:
