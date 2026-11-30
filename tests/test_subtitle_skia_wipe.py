@@ -301,3 +301,29 @@ def test_resolved_main_ruby_clock_matches_actual_d2d_gpu(binary,project,mode,exp
         a,b=after_bounds(np.frombuffer(reference,np.uint8).reshape(360,640,4)),after_bounds(actual)
         assert (a is None)==(b is None),(mode,explicit,time,a,b)
         if a is not None:assert np.max(np.abs(a-b))<=1,(mode,explicit,time,a,b)
+
+
+@pytest.mark.parametrize('target', ['gpu', 'raster'])
+def test_feather_front_does_not_overshoot_a_timed_blank_cell(binary, project, target):
+    """A sung pause before a space (SUG ``字[释放] [下一字]字``) leaves a timed cell
+    without a glyph. The soft wipe must follow that blank cell's own clock: it must
+    not run ahead into the next glyph and then snap back when that glyph starts."""
+    from test_subtitle_skia_roles import colors
+
+    track, style = project
+    chars = [TimingChar('字', 200), TimingChar('字', 500), TimingChar(' ', 800), TimingChar('字', 1100)]
+    line = replace(track.lines[0], chars=chars, end_ms=1500,
+                   display_start_override_ms=0, display_end_override_ms=2500)
+    style = replace(style, karaoke_anim='utopia', wipe_feather_px=20, stroke_width_px=0,
+                    sing_fx='none', scanline_enabled=False, letter_spacing_px=0,
+                    karaoke_colors=colors('#FF0000', '#0000FF'))
+    ir = ir_for(binary, (replace(track, lines=[line]), style))
+    target_cell = ir['skia_layout']['lines'][0]['cells'][3]
+    left, right = int(target_cell['wipe_left']), int(target_cell['wipe_right']) + 1
+    times = [900, 1000, 1060, 1090, 1100, 1110, 1150, 1250]
+    with SkiaRendererProcess(binary, selection=selection(target)) as process:
+        configure_ir(process, ir)
+        frames, _ = collect(process, times)
+    sung = [int(np.count_nonzero((f[:, left:right, 2] > 128) & (f[:, left:right, 0] < 100))) for f in frames]
+    assert sung[-1] > 0, sung
+    assert all(a <= b for a, b in zip(sung, sung[1:])), dict(zip(times, sung))

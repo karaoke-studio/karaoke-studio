@@ -379,9 +379,14 @@ void PreparedScene::drawLine(SkCanvas& canvas, const Line& line, int tMs, bool t
     std::size_t featherSegLast = 0;
     if (line.wipeFeather > 0.f && !line.noWipe && !line.cells.empty()) {
         const float requestedHalf = line.wipeFeather * 0.5f;
+        // Follow the cell whose own clock covers the sample. The Wiping phase
+        // above keeps a finished cell "wiping" until its follower ends (paint
+        // order only); a timed blank follower (a sung pause before a space)
+        // would then extrapolate the finished cell's front into the next glyph
+        // and snap it back when that glyph starts.
         std::optional<std::size_t> activeIdx;
         for (std::size_t i = 0; i < line.cells.size(); ++i) {
-            if (states[i].phase == Phase::Wiping) {
+            if (wipeStart(line.cells[i]) <= tMs && tMs < wipeEnd(line.cells[i])) {
                 activeIdx = i;
                 break;
             }
