@@ -225,6 +225,18 @@ MATERIAL_META: dict[str, AnimationPreviewMeta] = {
         "磨砂玻璃",
         "半透明雾面字身带细腻颗粒与柔和倒角高光，背景隐约可见、字形依旧清晰。",
     ),
+    "crumpled_foil": AnimationPreviewMeta(
+        "褶皱箔面",
+        "不规则折面与细密折痕反射流动光线；底色选金黄呈现金箔，选灰白呈现银箔。速度为 0 时静止。",
+    ),
+    "satin": AnimationPreviewMeta(
+        "丝绸缎面",
+        "柔和反光沿起伏缎面流动，细密经纬纹保留织物触感；纹理密度调整褶纹疏密，速度为 0 时静止。",
+    ),
+    "watercolor": AnimationPreviewMeta(
+        "水彩染纸",
+        "纸纤维上叠加浓淡水彩与不规则积色边，颜料缓慢晕动；纹理密度调整色块疏密，速度为 0 时静止。",
+    ),
 }
 
 SCANLINE_SHAPE_META: dict[str, AnimationPreviewMeta] = {

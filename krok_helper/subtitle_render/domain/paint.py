@@ -29,6 +29,9 @@ MATERIAL_KIND_LABELS: dict[str, str] = {
     "inverse_grunge": "反相斑驳",
     "liquid_glass": "液态玻璃",
     "frosted_glass": "磨砂玻璃",
+    "crumpled_foil": "褶皱箔面",
+    "satin": "丝绸缎面",
+    "watercolor": "水彩染纸",
 }
 MATERIAL_KINDS: tuple[str, ...] = tuple(MATERIAL_KIND_LABELS)
 GLASS_MATERIAL_KINDS: frozenset[str] = frozenset({"liquid_glass", "frosted_glass"})

@@ -6,7 +6,7 @@ import wave
 
 import numpy as np
 import pytest
-from PyQt6.QtGui import QColor, QImage
+from PyQt6.QtGui import QColor, QFontDatabase, QImage
 
 from krok_helper.errors import ProcessingError
 from krok_helper.subtitle_render.domain.background import BackgroundSource
@@ -75,6 +75,45 @@ def export(job, ffmpeg, target):
     assert any(f'Skia 字幕后端：{executor}' in entry for entry in log), log
     assert progress == [(frame, len(progress)) for frame in range(1, len(progress) + 1)]
     return result, len(progress)
+
+
+@pytest.fixture
+def textured_export_project(supported_project, tmp_path):
+    from skia_text_fixture import make_font
+    font_id = QFontDatabase.addApplicationFont(str(make_font(tmp_path / 'material.ttf', family='Material Export')))
+    assert font_id >= 0
+    track, style = supported_project
+    track = replace(track, lines=[replace(line, chars=[replace(char, text='A') for char in line.chars])
+                                  for line in track.lines])
+    try:
+        yield track, replace(style, font_family='Material Export', font_family_latin=None)
+    finally:
+        QFontDatabase.removeApplicationFont(font_id)
+
+
+@pytest.mark.parametrize('kind', ['crumpled_foil', 'satin', 'watercolor'])
+def test_textured_material_png_export_matches_native(binary, textured_export_project, export_target, tmp_path, kind):
+    track, style = textured_export_project
+    before = PaintFill(mode='material', color='#80D7A639', material_kind=kind)
+    after = replace(before, color='#805A9BC7')
+    palette = style.karaoke_colors or KaraokeColors()
+    style = replace(style, karaoke_colors=replace(palette, before=replace(palette.before, text=before),
+                    after=replace(palette.after, text=after)), karaoke_anim='none', entry_anim='none', exit_anim='none')
+    output = tmp_path / kind
+    job = RenderJob(track, style, tmp_path / 'unused', output, width=WIDTH, height=HEIGHT,
+                    fps=60, duration_ms=1000, output_format=OUTPUT_FORMAT_PNG_TRANSPARENT, include_audio=False,
+                    use_skia_backend=True, gpu_export_enabled=export_target == 'gpu')
+    result, count = export(job, export_ffmpeg(tmp_path), export_target)
+    assert count == 60
+    paths = sorted(result.glob('*.png'))
+    indices = [12, 33, 55]
+    with SkiaRendererProcess(binary, selection=selection(export_target)) as process:
+        process.configure(track, style, width=WIDTH, height=HEIGHT, fps=60, duration_ms=1000)
+        reference, _ = collect(process, [frame_timestamp(i, 60) for i in indices])
+    for index, expected in zip(indices, reference, strict=True):
+        actual = read_png(paths[index])
+        assert (expected[..., 3] > 0).any()
+        assert np.abs(actual.astype(int) - expected.astype(int)).max() <= 1
 
 
 def test_clip_matches_complete_skia_frame_interval(binary, supported_project, export_target, tmp_path):

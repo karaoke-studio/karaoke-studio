@@ -2241,7 +2241,8 @@ def test_skia_surface_materials_gpu_raster_parity_animation_and_roles(binary, re
     solid_gpu, _ = render_skia(binary, upper_ir(binary, (track, base_style), 1), times)
 
     outputs = {}
-    for kind in ('chrome', 'iridescent', 'halftone', 'sparkle', 'inverse_grunge'):
+    for kind in ('chrome', 'iridescent', 'halftone', 'sparkle', 'inverse_grunge',
+                 'crumpled_foil', 'satin', 'watercolor'):
         mat = PaintFill(
             mode='material',
             color='#FFE699FF',
@@ -2447,10 +2448,59 @@ def test_inverse_grunge_keeps_marks_fixed_as_the_wipe_inverts_them(binary, readi
     assert np.abs(premultiplied(results[0]) - premultiplied(results[1])).mean() < .2
 
 
+@pytest.mark.parametrize('kind', ['crumpled_foil', 'satin', 'watercolor'])
+@pytest.mark.parametrize('dpr', [1, 1.5])
+@pytest.mark.parametrize('space,role', [('line', False), ('glyph', True)])
+def test_textured_material_wipe_freeze_alpha_and_seek(binary, reading, kind, dpr, space, role):
+    track, style = reading
+    track = replace(track, rubies=[])
+    if role:
+        track = replace(track, lines=[replace(track.lines[0], chars=[
+            replace(char, role_label='surface') for char in track.lines[0].chars])])
+    style = replace(style, karaoke_anim='none', entry_anim='none', exit_anim='none', scanline_enabled=False,
+                    stroke_width_px=0, stroke2_enabled=False, decoration_kind='none', decoration_kind_before='none')
+    before = PaintFill(mode='material', color='#80D7A639', material_kind=kind,
+                       material_speed_pct=0, material_scale_pct=150, gradient_space=space)
+    after = replace(before, color='#805A9BC7')
+    palettes = []
+    for a, b in ((before, before), (after, after), (before, after)):
+        palette = style.karaoke_colors
+        palettes.append(replace(palette, before=replace(palette.before, text=a), after=replace(palette.after, text=b)))
+    palettes.append(colors('#000000', '#FFFFFF'))
+    irs = [upper_ir(binary, (track, replace(style, karaoke_colors=palette,
+            custom_style_schemes={'surface': SubtitleStyleScheme(karaoke_colors=palette)} if role else {})), dpr)
+           for palette in palettes]
+    times = [299, 550, 1100, 2300, 550]
+    outputs = []
+    for target in ('gpu', 'raster'):
+        variants = []
+        with SkiaRendererProcess(binary, selection=selection(target)) as process:
+            for generation, ir in enumerate(irs, 1):
+                configure(process, ir)
+                frames, _ = collect(process, times, generation=generation)
+                assert np.array_equal(frames[1], frames[4])
+                variants.append(np.array(frames))
+        unsung, sung, wiped, phases = variants
+        assert np.array_equal(unsung[0], unsung[3]) and np.array_equal(sung[0], sung[3])
+        covered = phases[0, ..., 3] > 250
+        assert covered.any()
+        assert (unsung[:, covered, 3] == 128).all() and (sung[:, covered, 3] == 128).all()
+        for index, phase in enumerate(phases):
+            stable = covered & ((phase[..., 0] == 0) | (phase[..., 0] == 255))
+            expected = np.where(phase[..., :1] > 127, sung[index], unsung[index])
+            error = abs(premultiplied(wiped[index])[stable] - premultiplied(expected)[stable])
+            assert error.max() <= 2, (kind, target, times[index], error.max())
+        outputs.append(wiped)
+    occupied = (outputs[0][..., 3] > 0) | (outputs[1][..., 3] > 0)
+    assert abs(premultiplied(outputs[0])[occupied] - premultiplied(outputs[1])[occupied]).mean() < 1
+
+
 @pytest.mark.parametrize('kind,spot', [
     ('chrome', None), ('iridescent', None), ('halftone', None), ('sparkle', None),
     ('inverse_grunge', None), ('inverse_grunge', '#4080FF'), ('inverse_grunge', '#804080FF'),
-], ids=['chrome', 'iridescent', 'halftone', 'sparkle', 'inverse_grunge', 'inverse-grunge-custom', 'inverse-grunge-alpha'])
+    ('crumpled_foil', None), ('satin', None), ('watercolor', None),
+], ids=['chrome', 'iridescent', 'halftone', 'sparkle', 'inverse_grunge', 'inverse-grunge-custom', 'inverse-grunge-alpha',
+        'crumpled-foil', 'satin', 'watercolor'])
 def test_editor_material_preview_port_matches_skia_shader(binary, reading, kind, spot):
     """属性面板材质预览的 numpy 移植与 Skia 着色器逐像素一致。"""
     from PyQt6.QtCore import QRectF
@@ -2489,7 +2539,7 @@ def test_editor_material_preview_port_matches_skia_shader(binary, reading, kind,
     # Without an outline the line's ink box is the material's uv domain.
     bounds = QRectF(float(xs.min()), float(ys.min()),
                     float(xs.max() + 1 - xs.min()), float(ys.max() + 1 - ys.min()))
-    if kind == 'inverse_grunge':
+    if kind in {'inverse_grunge', 'crumpled_foil', 'satin', 'watercolor'}:
         # Fine fixed wear needs the exact subpixel ink origin, not its AA pixel bbox.
         left, top, right, bottom = ir['skia_layout']['lines'][0]['body_gradient_bounds']
         bounds = QRectF(left, top, right - left, bottom - top)
@@ -2515,7 +2565,8 @@ def test_editor_material_preview_port_matches_skia_shader(binary, reading, kind,
         assert np.abs(premultiplied(frame) - premultiplied(raster[0])).mean() < .2
 
 
-def test_skia_surface_material_compatible_with_particles_signals_scanline_and_decor(binary, reading):
+@pytest.mark.parametrize('material_kind', [None, 'crumpled_foil', 'satin', 'watercolor'])
+def test_skia_surface_material_compatible_with_particles_signals_scanline_and_decor(binary, reading, material_kind):
     """材质在粒子继承装饰、扫字线、指示灯、音量柱、阴影发光与行动画组合下均不触发 Skia 回退。"""
     from krok_helper.subtitle_render.domain.paint import PaintFill
     from test_subtitle_skia_outline_ruby import render_skia
@@ -2525,7 +2576,7 @@ def test_skia_surface_material_compatible_with_particles_signals_scanline_and_de
         mode='material',
         color='#FF88CCFF',
         gradient_space='line',
-        material_kind='chrome',
+        material_kind=material_kind or 'chrome',
         material_speed_pct=60,
         material_scale_pct=110,
     )
@@ -2533,7 +2584,7 @@ def test_skia_surface_material_compatible_with_particles_signals_scanline_and_de
         mode='material',
         color='#FFFF77AA',
         gradient_space='line',
-        material_kind='iridescent',
+        material_kind=material_kind or 'iridescent',
         material_speed_pct=85,
         material_scale_pct=135,
     )
@@ -2541,7 +2592,7 @@ def test_skia_surface_material_compatible_with_particles_signals_scanline_and_de
         mode='material',
         color='#FF223344',
         gradient_space='line',
-        material_kind='halftone',
+        material_kind=material_kind or 'halftone',
         material_speed_pct=40,
         material_scale_pct=100,
     )
@@ -2549,7 +2600,7 @@ def test_skia_surface_material_compatible_with_particles_signals_scanline_and_de
         mode='material',
         color='#AA3355FF',
         gradient_space='line',
-        material_kind='sparkle',
+        material_kind=material_kind or 'sparkle',
         material_speed_pct=50,
         material_scale_pct=100,
     )

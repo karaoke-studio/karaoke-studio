@@ -1,8 +1,8 @@
 """CPU (numpy) port of the Skia surface-material shaders for editor previews.
 
 The formulas mirror ``native/subtitle_renderer/src/skia/core/surface_material.cpp``
-line by line so the property-panel previews show the same chrome / iridescent /
-halftone / sparkle / glass look the Skia backend renders.  Production renderers never
+line by line so the property-panel previews show the same material appearance
+the Skia backend renders.  Production renderers never
 use this module: the CPU Painter and D2D keep their solid base-color fallback.
 
 Coordinates are project-canvas pixels, the space the Skia shader samples
@@ -158,6 +158,80 @@ def _ink_wear(gx: np.ndarray, gy: np.ndarray, size: float, density: float, px_sc
                     + _ink_cluster(dx + tap, dy + tap, half_y, seed_x, seed_y))
                 mask[active] = np.maximum(mask[active], stamp)
     return mask
+
+
+def _shade_foil(params, px, py, bounds, time_s, pxs, base):
+    height = max(bounds.height(), 1.0)
+    qx = (px - bounds.left()) / height * (5.0 * params.scale)
+    qy = (py - bounds.top()) / height * (5.0 * params.scale)
+    qx, qy = (qx + _ink_noise(qx * .55 + 17, qy * .55 + 3) * 1.35,
+              qy + _ink_noise(qx * .55 + 5, qy * .55 + 29) * 1.35)
+    cx, cy, lx, ly = np.floor(qx), np.floor(qy), _fract(qx), _fract(qy)
+    first, second = np.full_like(px, 100.0), np.full_like(px, 100.0)
+    facet_x, facet_y, delta_x, delta_y = (np.zeros_like(px) for _ in range(4))
+    for y in (-1, 0, 1):
+        for x in (-1, 0, 1):
+            sx, sy = _ink_hash(cx + x + 11, cy + y + 37), _ink_hash(cx + x + 53, cy + y + 7)
+            dx, dy = x + .18 + sx * .64 - lx, y + .18 + sy * .64 - ly
+            dist = dx * dx + dy * dy
+            nearest = dist < first
+            second = np.where(nearest, first, np.minimum(second, dist))
+            first = np.minimum(first, dist)
+            facet_x, facet_y = np.where(nearest, sx, facet_x), np.where(nearest, sy, facet_y)
+            delta_x, delta_y = np.where(nearest, dx, delta_x), np.where(nearest, dy, delta_y)
+    nx, ny = (facet_x - .5) * 2.8 + delta_x * .55, (facet_y - .5) * 2.8 + delta_y * .55
+    wrinkle = _ink_noise(qx * 2.1 + 7, qy * 2.1 + 43) * 6
+    nx += np.sin(qy * 5 + wrinkle) * .38
+    ny += np.cos(qx * 4.5 + wrinkle) * .38
+    length = np.sqrt(nx * nx + ny * ny + .85 ** 2)
+    nx, ny, nz = nx / length, ny / length, .85 / length
+    t = time_s * params.speed
+    light = np.array([.65 * math.cos(t * .65), -.35 + .45 * math.sin(t * .5), .9])
+    light /= np.linalg.norm(light)
+    halfway = light + np.array([0, 0, 1])
+    halfway /= np.linalg.norm(halfway)
+    diffuse = np.maximum(nx * light[0] + ny * light[1] + nz * light[2], 0)
+    spec = np.maximum(nx * halfway[0] + ny * halfway[1] + nz * halfway[2], 0) ** 22
+    aa = max(.025, 2.5 * params.scale * pxs / height)
+    crease = 1 - _smoothstep(aa * .35, aa + .08, second - first)
+    micro = _ink_noise((px - bounds.left()) / pxs * .65, (py - bounds.top()) / pxs * .65) - .5
+    col = base * ((.38 + .72 * diffuse) * (1 - crease * .12))[..., None]
+    col += (base + (1 - base) * .6) * (spec * .9 + crease * diffuse * .24)[..., None]
+    return col + micro[..., None] * .035
+
+
+def _shade_satin(params, px, py, bounds, time_s, pxs, base):
+    height = max(bounds.height(), 1.0)
+    qx = (px - bounds.left()) / height * params.scale
+    qy = (py - bounds.top()) / height * params.scale
+    fold = (qy + .22 * np.sin(qx * 1.65) + .09 * np.sin(qx * 3.6 + qy * .7)) * 7.5
+    t = time_s * params.speed
+    sheen = (.5 + .5 * np.sin(fold + t * .55)) ** 8
+    soft = .63 + .17 * np.cos(fold - .65)
+    period = max(2.4, 3.0 / params.scale) * pxs
+    tx, ty = (px - bounds.left()) / period * 6.283185, (py - bounds.top()) / period * 6.283185
+    weave = np.sin(tx + .6 * np.sin(qy * 7)) * .018 + np.sin(ty) * .012
+    return base * (soft + weave)[..., None] + (base + (1 - base) * .48) * sheen[..., None] * .52
+
+
+def _shade_watercolor(params, px, py, bounds, time_s, pxs, base):
+    height = max(bounds.height(), 1.0)
+    qx = (px - bounds.left()) / height * (3.0 * params.scale)
+    qy = (py - bounds.top()) / height * (3.0 * params.scale)
+    t = time_s * params.speed
+    fx, fy = math.sin(t * .31) * .16, (math.cos(t * .27) - 1) * .16
+    wash = (_ink_noise(qx * 1.15 + fx + 7, qy * 1.15 + fy + 19) * .65
+            + _ink_noise(qx * 2.7 - fx + 31, qy * 2.7 - fy + 5) * .25
+            + _ink_noise(qx * 6.2 + 3, qy * 6.2 + 47) * .10)
+    pigment = _smoothstep(.22, .78, wash)
+    tide = 1 - _smoothstep(.018, .075, np.abs(wash - .51))
+    paper_x, paper_y = (px - bounds.left()) / pxs, (py - bounds.top()) / pxs
+    grain = _ink_noise(paper_x * .72 + 13, paper_y * .72 + 9) - .5
+    fiber = _ink_noise(paper_x * .12 + 23, paper_y * 1.3 + 41) - .5
+    paper = np.array([.97, .96, .93]) + grain[..., None] * .045 + fiber[..., None] * .025
+    density = np.clip(.28 + pigment * .66 + tide * .13 + grain * .06, 0, 1)[..., None]
+    ink = base * (1 - tide[..., None] * .12)
+    return paper + (ink - paper) * density
 
 
 @dataclass(frozen=True)
@@ -354,6 +428,12 @@ def _shade(
         premul = base * alpha * (1.0 - mask) + spot_rgb * spot_alpha * mask
         alpha = alpha + (spot_alpha - alpha) * mask
         col = np.divide(premul, alpha, out=np.zeros_like(premul), where=alpha > 0)
+    elif params.kind == "crumpled_foil":
+        col = _shade_foil(params, px, py, bounds, t, pxs, base)
+    elif params.kind == "satin":
+        col = _shade_satin(params, px, py, bounds, t, pxs, base)
+    elif params.kind == "watercolor":
+        col = _shade_watercolor(params, px, py, bounds, t, pxs, base)
     elif params.kind == "iridescent":
         phase = (
             (ux * 1.45 + uy * 0.75) * scale
@@ -438,8 +518,9 @@ def render_material_image(
 ) -> QImage:
     """Shade ``area`` (layout px) into a premultiplied image of ``area * supersample`` pixels.
 
-    ``bounds`` is the ink box the shader maps to uv 0..1; pixels outside it get
-    the clamped edge value like the native shader.  Glass kinds read ``glass``
+    ``bounds`` anchors the shader's ink domain. Original gradient-like materials
+    clamp uv to 0..1; foil, satin and watercolor continue their local texture
+    outside the box, matching Skia on outlines. Glass kinds read ``glass``
     (from :func:`glass_field` on the same ``area`` and ``supersample``); without
     it they render flat glass, as Skia does for paints with no outline.
     """

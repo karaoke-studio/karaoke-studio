@@ -5632,7 +5632,7 @@ class PropertyPanel(QWidget):
                 self._paint_material_size_control.setValue(max(25, min(fill.material_size_pct, 300)))
                 self._paint_material_scale_control.setToolTip(
                     "只调整斑点与划痕的数量，已显示的斑点大小保持不变"
-                    if inverse_grunge else "材质纹理频率、网点颗粒或星尘密度"
+                    if inverse_grunge else "调整材质纹理疏密：褶皱、织纹、纸面色块、网点或星尘；数值越大越细密"
                 )
                 self._paint_material_scale_control.setValue(
                     max(25, min(int(getattr(fill, "material_scale_pct", 100)), 300))

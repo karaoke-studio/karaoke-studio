@@ -846,6 +846,13 @@ effect_styles['inverse-grunge-custom'] = dict(
     karaoke_colors=KaraokeColors(
         before=KaraokeColorState(text=PaintFill(mode='material', color='#FF7C12', material_kind='inverse_grunge', material_spot_color='#4080FF')),
         after=KaraokeColorState(text=PaintFill(mode='material', color='#FFFFFF', material_kind='inverse_grunge', material_spot_color='#4080FF'))))
+for material_kind in ('crumpled_foil', 'satin', 'watercolor'):
+    effect_styles[material_kind] = dict(
+        karaoke_anim='none', stroke_width_px=2, decoration_kind='none',
+        ruby_decoration_kind='none', ruby_colors_follow_main=True,
+        karaoke_colors=KaraokeColors(
+            before=KaraokeColorState(text=PaintFill(mode='material', color='#D7A639', material_kind=material_kind)),
+            after=KaraokeColorState(text=PaintFill(mode='material', color='#5A9BC7', material_kind=material_kind))))
 effect = next((name for name in effect_styles if f'--{name}' in sys.argv), None)
 vertical_scanline = effect in {
     'vertical-scanline', 'vertical-palette', 'vertical-zoom', 'vertical-zoom-band-motion', 'vertical-shadow-viewport',
@@ -979,7 +986,7 @@ if '--compare-export' in sys.argv:
         preview_reference = process
         if vertical_effect or effect in {'band-motion', 'particle-image-band', 'petal-sparkle', 'petal-ripple',
                                         'faded-scanline-particles', 'drip-glow', 'linear-color', 'inverse-grunge',
-                                        'inverse-grunge-custom'}:
+                                        'inverse-grunge-custom', 'crumpled_foil', 'satin', 'watercolor'}:
             # Compare device-pixel strokes and feathering at the preview's actual
             # rendering scale and keep the export reference at 1x.
             preview_reference = stack.enter_context(SkiaRendererProcess(binary, selection=selection))
@@ -1113,7 +1120,8 @@ def test_floating_preview_selects_opted_in_skia_quick_path(qml_dir):
                                      'vertical-motion-sweep-particles', 'vertical-outlined-particles',
                                      'vertical-multi-sweep', 'vertical-decorated-particles', 'vertical-no-wipe-particles',
                                      'particle-image-band', 'petal-sparkle', 'petal-ripple', 'faded-scanline-particles',
-                                     'drip-glow', 'inverse-grunge', 'inverse-grunge-custom'],
+                                     'drip-glow', 'inverse-grunge', 'inverse-grunge-custom',
+                                     'crumpled_foil', 'satin', 'watercolor'],
                          ids=['plain', 'particle-scanline', 'shadow-motion', 'particle-pair',
                               'band-motion', 'vertical-scanline', 'vertical-palette', 'vertical-zoom',
                               'vertical-zoom-motion', 'vertical-zoom-band-motion', 'vertical-shadow-viewport',
@@ -1123,7 +1131,8 @@ def test_floating_preview_selects_opted_in_skia_quick_path(qml_dir):
                               'vertical-motion-sweep-particles', 'vertical-outlined-particles',
                               'vertical-multi-sweep', 'vertical-decorated-particles', 'vertical-no-wipe-particles',
                               'particle-image-band', 'petal-sparkle', 'petal-ripple', 'faded-scanline-particles',
-                              'drip-glow', 'inverse-grunge', 'inverse-grunge-custom'])
+                              'drip-glow', 'inverse-grunge', 'inverse-grunge-custom',
+                              'crumpled_foil', 'satin', 'watercolor'])
 def test_floating_preview_matches_offscreen_and_export_pipe(qml_dir, tmp_path, effects):
     if effects and effects.startswith('vertical-'):
         from skia_text_fixture import make_font

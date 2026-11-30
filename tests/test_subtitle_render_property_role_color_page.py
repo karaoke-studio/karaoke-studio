@@ -393,6 +393,15 @@ def test_surface_material_serialization_property_panel_and_preview(qapp) -> None
     assert panel._current_paint_fill().material_spot_color is None
     assert panel._paint_material_spot_color_btn.color.upper() == "#0083ED"
 
+    for kind in ("crumpled_foil", "satin", "watercolor"):
+        panel._paint_material_kind_combo.setCurrentIndex(panel._paint_material_kind_combo.findData(kind))
+        assert panel._current_paint_fill().material_kind == kind
+        assert not panel._paint_material_speed_field.isHidden()
+        assert panel._paint_material_size_field.isHidden()
+        assert panel._paint_material_spot_field.isHidden()
+        assert panel._paint_material_grid.getItemPosition(
+            panel._paint_material_grid.indexOf(panel._paint_material_color_field)) == (1, 0, 1, 2)
+
     synced_fill = PaintFill(
         mode="material",
         color="#88EEFF",

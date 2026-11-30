@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import numpy as np
+import pytest
 from PyQt6.QtCore import QRectF
 from PyQt6.QtGui import QFont, QImage, QPainterPath
 
@@ -21,6 +22,7 @@ from krok_helper.subtitle_render.frontend.properties.controls.material_preview i
 )
 
 BOUNDS = QRectF(10.0, 20.0, 120.0, 60.0)
+TEXTURED_KINDS = ("crumpled_foil", "satin", "watercolor")
 
 
 def _pixels(image: QImage) -> np.ndarray:
@@ -66,6 +68,34 @@ def test_representative_chrome_frame_parks_sheen_inside_ink() -> None:
     t = representative_time_s(params)
     x = t * 0.38 * params.speed + 0.15
     assert abs((x - np.floor(x)) * 1.6 - 0.3 - 0.4) < 1e-9
+
+
+@pytest.mark.parametrize("kind", TEXTURED_KINDS)
+def test_textured_materials_reuse_parameters_freeze_and_preserve_alpha(kind) -> None:
+    from dataclasses import replace
+
+    fill = PaintFill(mode="material", color="#806A82BD", material_kind=kind,
+                     material_speed_pct=120, material_scale_pct=150)
+    payload = paint_fill_to_dict(fill)
+    assert "material_size_pct" not in payload and "material_spot_color" not in payload
+    restored = paint_fill_from_dict(payload)
+    assert restored.material_kind == kind
+    assert material_params(restored) == material_params(fill)
+    params = material_params(fill)
+    def frame(params, t, bounds=BOUNDS, px_scale=1):
+        return _pixels(render_material_image(params, bounds=bounds, area=bounds,
+                                              time_s=t, px_scale=px_scale)).reshape(-1, 4)
+    early, late = frame(params, .3), frame(params, 2.7)
+    assert (early[:, 3] == 128).all()
+    assert (early[:, :3] <= early[:, 3:4]).all()  # Premultiplied transparency.
+    assert not np.array_equal(early, late)
+    frozen = replace(params, speed=0)
+    assert np.array_equal(frame(frozen, .3), frame(frozen, 20))
+    assert not np.array_equal(early, frame(replace(params, scale=.5), .3))
+    assert not np.array_equal(early, frame(replace(params, rgba=(210, 90, 30, 128)), .3))
+    # Canvas translation must not move patterns inside a line/glyph's own bounds.
+    translated = BOUNDS.translated(137, 91)
+    assert np.array_equal(early, frame(params, .3, translated))
 
 
 def test_inverse_grunge_swaps_ink_and_marks_without_changing_coverage() -> None:

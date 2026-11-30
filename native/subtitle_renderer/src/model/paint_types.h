@@ -73,7 +73,8 @@ inline bool isMaterialMode(const std::string& mode) {
 // Authored material kinds; anything else is projected as "chrome".
 inline bool isKnownMaterialKind(std::string_view kind) {
     return kind == "chrome" || kind == "iridescent" || kind == "halftone" || kind == "sparkle"
-        || kind == "inverse_grunge" || kind == "liquid_glass" || kind == "frosted_glass";
+        || kind == "inverse_grunge" || kind == "liquid_glass" || kind == "frosted_glass"
+        || kind == "crumpled_foil" || kind == "satin" || kind == "watercolor";
 }
 
 inline bool isGlassMaterialKind(std::string_view kind) {

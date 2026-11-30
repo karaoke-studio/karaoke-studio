@@ -24,6 +24,122 @@ SkV4 baseColorVec(std::uint32_t argb) {
     return {r, g, b, a};
 }
 
+// Stable polynomial noise avoids sin-based hashes drifting between Raster and GPU.
+// The physical grain uses DPR; larger folds use isotropic, ink-height coordinates.
+sk_sp<SkRuntimeEffect> texturedEffect(const char* body) {
+    SkString source(R"(
+        uniform float4 u_bounds;
+        uniform float4 u_base;
+        uniform float u_time;
+        uniform float u_speed;
+        uniform float u_scale;
+        uniform float u_pxScale;
+
+        float grainHash(float2 p) {
+            p = mod(p, 289.0);
+            float h = mod((p.x * 34.0 + 1.0) * p.x, 289.0) + p.y;
+            return mod((h * 34.0 + 1.0) * h, 289.0) / 289.0;
+        }
+        float grainNoise(float2 p) {
+            float2 i = floor(p), f = fract(p);
+            f = f * f * (3.0 - 2.0 * f);
+            return mix(mix(grainHash(i), grainHash(i + float2(1, 0)), f.x),
+                       mix(grainHash(i + float2(0, 1)), grainHash(i + float2(1, 1)), f.x), f.y);
+        }
+    )");
+    source.append(body);
+    auto result = SkRuntimeEffect::MakeForShader(source);
+    if (!result.effect) throw std::runtime_error(result.errorText.c_str());
+    return result.effect;
+}
+
+const sk_sp<SkRuntimeEffect>& foilEffect() {
+    static const auto effect = texturedEffect(R"(
+        half4 main(float2 p) {
+            float height = max(u_bounds.w, 1.0);
+            float2 q = (p - u_bounds.xy) / height * (5.0 * u_scale);
+            // Fixed irregular facets: only the light moves, never the creases.
+            q += float2(grainNoise(q * 0.55 + float2(17, 3)),
+                        grainNoise(q * 0.55 + float2(5, 29))) * 1.35;
+            float2 cell = floor(q), local = fract(q);
+            float first = 100.0, second = 100.0;
+            float2 facet = float2(0), delta = float2(0);
+            for (int y = -1; y <= 1; ++y) {
+                for (int x = -1; x <= 1; ++x) {
+                    float2 offset = float2(x, y);
+                    float2 seed = float2(grainHash(cell + offset + float2(11, 37)),
+                                        grainHash(cell + offset + float2(53, 7)));
+                    float2 d = offset + 0.18 + seed * 0.64 - local;
+                    float dist = dot(d, d);
+                    if (dist < first) {
+                        second = first; first = dist; facet = seed; delta = d;
+                    } else second = min(second, dist);
+                }
+            }
+            float wrinkle = grainNoise(q * 2.1 + float2(7, 43)) * 6.0;
+            float2 bend = float2(sin(q.y * 5.0 + wrinkle), cos(q.x * 4.5 + wrinkle)) * 0.38;
+            float3 normal = normalize(float3((facet - 0.5) * 2.8 + delta * 0.55 + bend, 0.85));
+            float t = u_time * u_speed;
+            float3 light = normalize(float3(0.65 * cos(t * 0.65), -0.35 + 0.45 * sin(t * 0.5), 0.9));
+            float diffuse = max(dot(normal, light), 0.0);
+            float3 halfway = normalize(light + float3(0, 0, 1));
+            float spec = pow(max(dot(normal, halfway), 0.0), 22.0);
+            float aa = max(0.025, 2.5 * u_scale * u_pxScale / height);
+            float crease = 1.0 - smoothstep(aa * 0.35, aa + 0.08, second - first);
+            float micro = grainNoise((p - u_bounds.xy) / u_pxScale * 0.65) - 0.5;
+            float3 col = u_base.rgb * (0.38 + 0.72 * diffuse) * (1.0 - crease * 0.12);
+            col += mix(u_base.rgb, float3(1), 0.6) * (spec * 0.9 + crease * diffuse * 0.24);
+            col += micro * 0.035;
+            return half4(clamp(col, 0.0, 1.0) * u_base.a, u_base.a);
+        }
+    )");
+    return effect;
+}
+
+const sk_sp<SkRuntimeEffect>& satinEffect() {
+    static const auto effect = texturedEffect(R"(
+        half4 main(float2 p) {
+            float2 q = (p - u_bounds.xy) / max(u_bounds.w, 1.0) * u_scale;
+            float fold = (q.y + 0.22 * sin(q.x * 1.65)
+                          + 0.09 * sin(q.x * 3.6 + q.y * 0.7)) * 7.5;
+            float t = u_time * u_speed;
+            float sheen = pow(0.5 + 0.5 * sin(fold + t * 0.55), 8.0);
+            float soft = 0.63 + 0.17 * cos(fold - 0.65);
+            float period = max(2.4, 3.0 / u_scale) * u_pxScale;
+            float2 threads = (p - u_bounds.xy) / period * 6.283185;
+            float weave = sin(threads.x + 0.6 * sin(q.y * 7.0)) * 0.018 + sin(threads.y) * 0.012;
+            float3 col = u_base.rgb * (soft + weave);
+            col += mix(u_base.rgb, float3(1), 0.48) * sheen * 0.52;
+            return half4(clamp(col, 0.0, 1.0) * u_base.a, u_base.a);
+        }
+    )");
+    return effect;
+}
+
+const sk_sp<SkRuntimeEffect>& watercolorEffect() {
+    static const auto effect = texturedEffect(R"(
+        half4 main(float2 p) {
+            float2 q = (p - u_bounds.xy) / max(u_bounds.w, 1.0) * (3.0 * u_scale);
+            float t = u_time * u_speed;
+            float2 flow = float2(sin(t * 0.31), cos(t * 0.27) - 1.0) * 0.16;
+            float wash = grainNoise(q * 1.15 + flow + float2(7, 19)) * 0.65
+                       + grainNoise(q * 2.7 - flow + float2(31, 5)) * 0.25
+                       + grainNoise(q * 6.2 + float2(3, 47)) * 0.10;
+            float pigment = smoothstep(0.22, 0.78, wash);
+            float tide = 1.0 - smoothstep(0.018, 0.075, abs(wash - 0.51));
+            float2 paper = (p - u_bounds.xy) / u_pxScale;
+            float grain = grainNoise(paper * 0.72 + float2(13, 9)) - 0.5;
+            float fiber = grainNoise(paper * float2(0.12, 1.3) + float2(23, 41)) - 0.5;
+            float3 paperColor = float3(0.97, 0.96, 0.93) + grain * 0.045 + fiber * 0.025;
+            float density = clamp(0.28 + pigment * 0.66 + tide * 0.13 + grain * 0.06, 0.0, 1.0);
+            float3 ink = u_base.rgb * (1.0 - tide * 0.12);
+            float3 col = mix(paperColor, ink, density);
+            return half4(clamp(col, 0.0, 1.0) * u_base.a, u_base.a);
+        }
+    )");
+    return effect;
+}
+
 const sk_sp<SkRuntimeEffect>& chromeEffect() {
     static const auto effect = [] {
         auto result = SkRuntimeEffect::MakeForShader(SkString(R"(
@@ -405,6 +521,9 @@ sk_sp<SkShader> MaterialPaint::shaderAt(int timeMs) const {
     else if (kind == MaterialKind::Halftone) effect = &halftoneEffect();
     else if (kind == MaterialKind::Sparkle) effect = &sparkleEffect();
     else if (kind == MaterialKind::InverseGrunge) effect = &inverseGrungeEffect();
+    else if (kind == MaterialKind::CrumpledFoil) effect = &foilEffect();
+    else if (kind == MaterialKind::Satin) effect = &satinEffect();
+    else if (kind == MaterialKind::Watercolor) effect = &watercolorEffect();
     else return nullptr;
 
     SkRuntimeShaderBuilder builder(*effect);
@@ -424,7 +543,8 @@ sk_sp<SkShader> MaterialPaint::shaderAt(int timeMs) const {
         builder.uniform("u_size") = size;
         builder.uniform("u_density") = scale;
     } else builder.uniform("u_scale") = scale;
-    if (kind == MaterialKind::Halftone || kind == MaterialKind::Sparkle || kind == MaterialKind::InverseGrunge)
+    if (kind == MaterialKind::Halftone || kind == MaterialKind::Sparkle || kind == MaterialKind::InverseGrunge
+        || kind == MaterialKind::CrumpledFoil || kind == MaterialKind::Satin || kind == MaterialKind::Watercolor)
         builder.uniform("u_pxScale") = std::max(layoutScale, 0.25f);
     return builder.makeShader();
 }
@@ -436,7 +556,10 @@ MaterialPaint surfaceMaterial(const krok::subtitle::native::PaintStyle& paint, c
         : paint.materialKind == "sparkle" ? MaterialKind::Sparkle
         : paint.materialKind == "inverse_grunge" ? MaterialKind::InverseGrunge
         : paint.materialKind == "liquid_glass" ? MaterialKind::LiquidGlass
-        : paint.materialKind == "frosted_glass" ? MaterialKind::FrostedGlass : MaterialKind::Chrome;
+        : paint.materialKind == "frosted_glass" ? MaterialKind::FrostedGlass
+        : paint.materialKind == "crumpled_foil" ? MaterialKind::CrumpledFoil
+        : paint.materialKind == "satin" ? MaterialKind::Satin
+        : paint.materialKind == "watercolor" ? MaterialKind::Watercolor : MaterialKind::Chrome;
     const auto& c = paint.color;
     const std::uint32_t argb = (std::uint32_t(c.alpha) << 24) | (std::uint32_t(c.red) << 16)
         | (std::uint32_t(c.green) << 8) | c.blue;

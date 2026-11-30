@@ -13,7 +13,10 @@
 
 namespace subtitle::skia {
 
-enum class MaterialKind { None, Chrome, Iridescent, Halftone, Sparkle, InverseGrunge, LiquidGlass, FrostedGlass };
+enum class MaterialKind {
+    None, Chrome, Iridescent, Halftone, Sparkle, InverseGrunge, LiquidGlass, FrostedGlass,
+    CrumpledFoil, Satin, Watercolor
+};
 
 // Blurred glyph coverage in the material's local space: the glass bevel height.
 // Built once per line or ruby group; frames only sample it.
