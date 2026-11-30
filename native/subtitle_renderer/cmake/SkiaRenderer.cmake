@@ -41,6 +41,15 @@ add_library(subtitle_skia_core STATIC src/skia/core/validation_scene.cpp src/ski
             src/skia/core/scanline_image.cpp src/skia/core/static_glow.cpp
             src/skia/core/post_filter.cpp src/skia/core/surface_material.cpp
             src/skia/core/bitmap_guide.cpp src/skia/core/line_band.cpp src/skia/core/line_band_effects.cpp)
+find_package(Python3 REQUIRED COMPONENTS Interpreter)
+set(ice_asset "${CMAKE_CURRENT_SOURCE_DIR}/../../krok_helper/assets/materials/flowing_ice.png")
+set(ice_embed_script "${CMAKE_CURRENT_SOURCE_DIR}/../../scripts/skia_build/embed_material_asset.py")
+set(ice_embed "${CMAKE_CURRENT_BINARY_DIR}/generated/flowing_ice_png.inc")
+add_custom_command(OUTPUT "${ice_embed}"
+    COMMAND "${Python3_EXECUTABLE}" "${ice_embed_script}" "${ice_asset}" "${ice_embed}"
+    DEPENDS "${ice_asset}" "${ice_embed_script}" VERBATIM)
+target_sources(subtitle_skia_core PRIVATE src/skia/core/material_texture.cpp "${ice_embed}")
+target_include_directories(subtitle_skia_core PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")
 target_sources(subtitle_skia_core PRIVATE src/skia/text/font_instance.cpp src/skia/text/shaped_cell.cpp src/skia/text/glyph_outline.cpp)
 target_sources(subtitle_skia_core PRIVATE src/skia/text/fallback_ranges.cpp src/skia/text/mixed_cell.cpp)
 target_sources(subtitle_skia_core PRIVATE src/skia/text/font_shaping.cpp)

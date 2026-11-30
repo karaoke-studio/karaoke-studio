@@ -135,6 +135,7 @@ def main(argv=None) -> int:
         print("Native CMake cache was created under another cache path; reconfiguring", flush=True)
         clean_native = True
     cmake_args |= {
+        "Python3_EXECUTABLE": Path(sys.executable).as_posix(),
         "KROK_BUILD_LEGACY_SIDECAR": "OFF", "KROK_BUILD_SKIA": "ON",
         "KROK_SKIA_GPU_API": options.gpu_api or "none", "KROK_SKIA_SOURCE": source.as_posix(),
         "KROK_SKIA_LIB_DIR": output.as_posix(), "KROK_SKIA_FINGERPRINT": native_fingerprint,

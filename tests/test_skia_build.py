@@ -46,8 +46,10 @@ Version needs section '.gnu.version_r':
 
 @pytest.mark.parametrize("system,arch,api,cpu", [
     ("windows", "x64", "vulkan", False), ("linux", "x64", "vulkan", False),
+    ("linux", "arm64", "vulkan", False),
     ("macos", "arm64", "metal", False), ("macos", "x64", "metal", False),
     ("windows", "x64", None, True), ("linux", "x64", None, True),
+    ("linux", "arm64", None, True),
     ("macos", "arm64", None, True),
 ])
 def test_supported_selections(system, arch, api, cpu):
@@ -57,7 +59,7 @@ def test_supported_selections(system, arch, api, cpu):
 @pytest.mark.parametrize("system,arch,api,cpu", [
     ("windows", "x64", "metal", False), ("macos", "arm64", "vulkan", False),
     ("linux", "x64", "vulkan", True), ("windows", "x64", None, False),
-    ("linux", "arm64", "vulkan", False),
+    ("linux", "ppc64", "vulkan", False),
 ])
 def test_invalid_selections_fail_closed(system, arch, api, cpu):
     with pytest.raises(ValueError):
@@ -126,6 +128,8 @@ def test_common_core_and_raster_do_not_include_native_gpu_or_qt():
     forbidden = re.compile(r"^\s*#\s*(?:include|import)\s*[<\"](?:Q[A-Z]|Qt|windows[.]h|vulkan/|Metal/|gpu/)", re.M)
     for directory in ("core", "raster"):
         for path in (ROOT / "native/subtitle_renderer/src/skia" / directory).glob("*"):
+            if not path.is_file():
+                continue
             assert not forbidden.search(path.read_text(encoding="utf-8")), path
 
 
@@ -184,3 +188,16 @@ def test_renderer_digest_has_os_independent_case_sensitive_path_order(tmp_path):
     canonical = (b"native/subtitle_renderer/CMakeLists.txt\0a\0"
                  b"native/subtitle_renderer/cmake/z.cmake\0b\0scripts/build_skia_renderer.py\0c\0")
     assert renderer_digest(tmp_path) == hashlib.sha256(canonical).hexdigest()
+
+
+def test_renderer_digest_tracks_bundled_material_pixels(tmp_path):
+    for name in ("native/subtitle_renderer/CMakeLists.txt", "scripts/build_skia_renderer.py"):
+        path = tmp_path / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"source")
+    asset = tmp_path / "krok_helper/assets/materials/flowing_ice.png"
+    asset.parent.mkdir(parents=True)
+    asset.write_bytes(b"first texture")
+    before = renderer_digest(tmp_path)
+    asset.write_bytes(b"other texture")
+    assert renderer_digest(tmp_path) != before

@@ -15,6 +15,8 @@ from __future__ import annotations
 
 from collections import OrderedDict
 from dataclasses import dataclass
+from functools import lru_cache
+from pathlib import Path
 import math
 from threading import Lock
 from typing import Optional, Sequence
@@ -217,28 +219,55 @@ def _shade_satin(params, px, py, bounds, time_s, pxs, base):
     return base * (soft + weave)[..., None] + (base + (1 - base) * .48) * sheen[..., None] * .52
 
 
+@lru_cache(maxsize=1)
+def _ice_texture():
+    path = Path(__file__).resolve().parents[4] / "assets/materials/flowing_ice.png"
+    image = QImage(str(path))
+    if image.isNull():
+        raise ValueError("冰透流光纹理缺失或无法读取")
+    image = image.convertToFormat(QImage.Format.Format_RGBA8888)
+    pointer = image.constBits()
+    pointer.setsize(image.sizeInBytes())
+    values = np.frombuffer(pointer, np.uint8).reshape(image.height(), image.bytesPerLine() // 4, 4)
+    gray = values[:, :image.width(), 0].astype(np.float64) / 255
+    gray.flags.writeable = False
+    return gray
+
+
+def _ice_lookup(u, v):
+    image = _ice_texture()
+    height, width = image.shape
+    px, py = u * width - .5, v * height - .5
+    ix, iy, fx, fy = np.floor(px).astype(np.int64), np.floor(py).astype(np.int64), _fract(px), _fract(py)
+    def pixel(x, y):
+        return image[y % height, x % width]
+    low = pixel(ix, iy) * (1 - fx) + pixel(ix + 1, iy) * fx
+    high = pixel(ix, iy + 1) * (1 - fx) + pixel(ix + 1, iy + 1) * fx
+    return low * (1 - fy) + high * fy
+
+
+def _sample_ice(u, v):
+    fu, fv = _fract(u), _fract(v)
+    bx = 1 - _smoothstep(0, .18, np.minimum(fu, 1 - fu))
+    by = 1 - _smoothstep(0, .18, np.minimum(fv, 1 - fv))
+    a, b = _ice_lookup(u, v), _ice_lookup(u + .5, v)
+    c, d = _ice_lookup(u, v + .5), _ice_lookup(u + .5, v + .5)
+    return (a * (1 - bx) + b * bx) * (1 - by) + (c * (1 - bx) + d * bx) * by
+
+
 def _shade_flowing_ice(params, px, py, bounds, time_s, pxs, base, glass):
     height = max(bounds.height(), 1.0)
-    qx = (px - bounds.left()) / height * params.scale
-    qy = (py - bounds.top()) / height * params.scale
+    factor = params.scale / (height * 2.8)
+    u, v = (px - bounds.left()) * factor, (py - bounds.top()) * factor
+    gray = _sample_ice(u, v)
+    frost = _smoothstep(.50, .95, gray) * .70
+    body = (base + (1 - base) * .12) * (.48 + gray * .72)[..., None]
+    col = body + (1 - body) * frost[..., None]
+    tap = factor * pxs
+    slope = _sample_ice(u + tap * .7, v - tap * .7) - _sample_ice(u - tap * .7, v + tap * .7)
     t = time_s * params.speed
-    vx, vy = qx * 2.6 + math.sin(t * .28) * .08, qy * 2.6 + (math.cos(t * .19) - 1) * .08
-    ix, iy, fx, fy = np.floor(vx), np.floor(vy), _fract(vx), _fract(vy)
-    a, b = _ink_hash(ix + 17, iy + 5), _ink_hash(ix + 18, iy + 5)
-    c, d = _ink_hash(ix + 17, iy + 6), _ink_hash(ix + 18, iy + 6)
-    plane = np.where(fx + fy < 1, a + (b - a) * fx + (c - a) * fy,
-                     d + (c - d) * (1 - fx) + (b - d) * (1 - fy))
-    band = (.5 + .5 * np.sin(qx * 2 + qy * 2.6 - t * .7 + .5 * _ink_noise(qx * .8, qy * .8))) ** 12
-    gx, gy = qx * 7, qy * 7
-    cx, cy = np.floor(gx), np.floor(gy)
-    seed = _ink_hash(cx + 31, cy + 13)
-    center_x, center_y = .2 + seed * .6, .2 + _ink_hash(cx + 7, cy + 53) * .6
-    radius = .035 + seed * .045
-    aa = 3.5 * params.scale * pxs / height
-    bubble = (1 - _smoothstep(.015, .035 + aa,
-              np.abs(np.sqrt((_fract(gx) - center_x) ** 2 + (_fract(gy) - center_y) ** 2) - radius))) * (seed >= .68)
-    col = base * .62 + (base + (1 - base) * .30 - base * .62) * (.30 + plane * .55)[..., None]
-    col += (1 - col) * np.clip(band * .50 + bubble * .20, 0, 1)[..., None]
+    band = (.5 + .5 * np.sin(u * 10 + v * 7 - t * .7)) ** 12
+    col += (1 - col) * np.minimum(band * (.025 + np.abs(slope) * .15), .12)[..., None]
     if glass is None:
         h, hx, hy = np.ones(px.shape), np.zeros(px.shape), np.zeros(px.shape)
     else:
@@ -251,7 +280,7 @@ def _shade_flowing_ice(params, px, py, bounds, time_s, pxs, base, glass):
     light = np.array([-.5, -.7, .85]); light /= np.linalg.norm(light)
     key = np.maximum((nx * light[0] + ny * light[1] + light[2]) * inv, 0)
     rim = 1 - _smoothstep(.50, .92, h)
-    return col + (1 - col) * (rim * (.52 + key * .32))[..., None]
+    return col + (1 - col) * (rim * (.24 + key * .16))[..., None]
 
 
 def _shade_lava_embers(params, px, py, bounds, time_s, pxs, base):

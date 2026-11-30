@@ -139,7 +139,7 @@ def test_lava_keeps_authored_hue_without_warm_color_contamination(color, equal_c
     assert (pixels[:, dominant:dominant + 1] >= pixels[:, :3] - 1).all()
 
 
-def test_flowing_ice_has_a_bright_opaque_glyph_bevel_and_animated_interior(qapp):
+def test_flowing_ice_keeps_opaque_icy_edges_and_animated_interior(qapp):
     path = _glyph()
     area = QRectF(0, 0, 120, 110)
     fill = PaintFill(mode="material", color="#268DDC", material_kind="flowing_ice")
@@ -151,9 +151,21 @@ def test_flowing_ice_has_a_bright_opaque_glyph_bevel_and_animated_interior(qapp)
     shaped, flat = render(.5, field), render(.5, None)
     rim = (field.height > .5) & (field.height < .8)
     assert rim.any()
-    assert shaped[..., :3][rim].mean() > flat[..., :3][rim].mean() + 20
+    assert shaped[..., :3][rim].mean() > flat[..., :3][rim].mean() + 8
     assert (shaped[..., 3] == 255).all()
     assert not np.array_equal(shaped, render(4, field))
+
+
+def test_bundled_ice_repeats_continuously_without_reflecting_the_picture():
+    from krok_helper.subtitle_render.frontend.properties.controls.material_preview import _ice_texture, _sample_ice
+
+    texture = _ice_texture()
+    assert min(texture.shape) >= 512 and not texture.flags.writeable
+    points = np.linspace(.21, .79, 30)
+    assert np.allclose(_sample_ice(points, points), _sample_ice(points + 1, points + 1))
+    assert not np.allclose(_sample_ice(points, points), _sample_ice(-points, points))
+    assert abs(_sample_ice(points, points * 0 + 1e-8) - _sample_ice(points, points * 0 + 1 - 1e-8)).max() < 1e-4
+    assert abs(_sample_ice(points * 0 + 1e-8, points) - _sample_ice(points * 0 + 1 - 1e-8, points)).max() < 1e-4
 
 
 def test_inverse_grunge_swaps_ink_and_marks_without_changing_coverage() -> None:

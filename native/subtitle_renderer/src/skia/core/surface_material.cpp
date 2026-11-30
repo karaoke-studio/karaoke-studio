@@ -1,4 +1,5 @@
 #include "surface_material.h"
+#include "material_texture.h"
 
 #include "include/core/SkCanvas.h"
 #include "include/core/SkData.h"
@@ -118,41 +119,41 @@ const sk_sp<SkRuntimeEffect>& satinEffect() {
 const sk_sp<SkRuntimeEffect>& flowingIceEffect() {
     static const auto effect = texturedEffect(R"(
         uniform shader u_height;
+        uniform shader u_ice;
         uniform float u_step;
+        float iceAt(float2 uv) {
+            // Blend overlapping texture regions near tile edges, without mirrored crack patterns.
+            float2 f = fract(uv);
+            float2 blend = 1.0 - smoothstep(float2(0), float2(0.18), min(f, 1.0 - f));
+            float a = u_ice.eval(uv).r;
+            float b = u_ice.eval(uv + float2(0.5, 0)).r;
+            float c = u_ice.eval(uv + float2(0, 0.5)).r;
+            float d = u_ice.eval(uv + float2(0.5)).r;
+            return mix(mix(a, b, blend.x), mix(c, d, blend.x), blend.y);
+        }
         half4 main(float2 p) {
             float height = max(u_bounds.w, 1.0);
-            float2 q = (p - u_bounds.xy) / height * u_scale;
-            float t = u_time * u_speed;
-            float2 drift = float2(sin(t * 0.28), cos(t * 0.19) - 1.0) * 0.08;
-            float2 v = q * 2.6 + drift;
-            float2 i = floor(v), f = fract(v);
-            float a = grainHash(i + float2(17, 5));
-            float b = grainHash(i + float2(18, 5));
-            float c = grainHash(i + float2(17, 6));
-            float d = grainHash(i + float2(18, 6));
-            // Broad triangular optical planes, rather than printed frost/snowflakes.
-            float plane = f.x + f.y < 1.0 ? a + (b - a) * f.x + (c - a) * f.y
-                : d + (c - d) * (1.0 - f.x) + (b - d) * (1.0 - f.y);
-            float band = pow(0.5 + 0.5 * sin(q.x * 2.0 + q.y * 2.6 - t * 0.7
-                             + 0.5 * grainNoise(q * 0.8)), 12.0);
-            float2 bubbleGrid = q * 7.0;
-            float2 cell = floor(bubbleGrid);
-            float seed = grainHash(cell + float2(31, 13));
-            float2 center = 0.2 + float2(seed, grainHash(cell + float2(7, 53))) * 0.6;
-            float radius = 0.035 + seed * 0.045;
-            float aa = 3.5 * u_scale * u_pxScale / height;
-            float bubble = (1.0 - smoothstep(0.015, 0.035 + aa,
-                             abs(length(fract(bubbleGrid) - center) - radius))) * step(0.68, seed);
+            float factor = u_scale / (height * 2.8);
+            float2 uv = (p - u_bounds.xy) * factor;
+            // The bundled data texture supplies real layered ice, not synthetic crack outlines.
+            float gray = iceAt(uv);
+            float frost = smoothstep(0.50, 0.95, gray) * 0.70;
             float3 white = float3(1.0);
-            float3 col = mix(u_base.rgb * 0.62, mix(u_base.rgb, white, 0.30), 0.30 + plane * 0.55);
-            col = mix(col, white, clamp(band * 0.50 + bubble * 0.20, 0.0, 1.0));
+            float3 body = mix(u_base.rgb, white, 0.12) * (0.48 + gray * 0.72);
+            float3 col = mix(body, white, frost);
+            float tap = factor * u_pxScale;
+            float slope = iceAt(uv + float2(tap * 0.7, -tap * 0.7))
+                        - iceAt(uv - float2(tap * 0.7, -tap * 0.7));
+            float t = u_time * u_speed;
+            float band = pow(0.5 + 0.5 * sin(uv.x * 10.0 + uv.y * 7.0 - t * 0.7), 12.0);
+            col = mix(col, white, min(band * (0.025 + abs(slope) * 0.15), 0.12));
             float h = u_height.eval(p).a;
             float hx = u_height.eval(p + float2(u_step, 0)).a - u_height.eval(p - float2(u_step, 0)).a;
             float hy = u_height.eval(p + float2(0, u_step)).a - u_height.eval(p - float2(0, u_step)).a;
             float3 n = normalize(float3(-hx * 4.0, -hy * 4.0, 1.0));
             float key = max(dot(n, normalize(float3(-0.5, -0.7, 0.85))), 0.0);
             float rim = 1.0 - smoothstep(0.50, 0.92, h);
-            col = mix(col, white, rim * (0.52 + key * 0.32));
+            col = mix(col, white, rim * (0.24 + key * 0.16));
             return half4(clamp(col, 0.0, 1.0) * u_base.a, u_base.a);
         }
     )");
@@ -512,6 +513,7 @@ const sk_sp<SkRuntimeEffect>& glassEffect() {
 
 sk_sp<SkShader> shapedMaterialShader(const MaterialPaint& material, int timeMs) {
     SkRuntimeShaderBuilder builder(material.kind == MaterialKind::FlowingIce ? flowingIceEffect() : glassEffect());
+    if (material.kind == MaterialKind::FlowingIce) builder.child("u_ice") = flowingIceTextureShader();
     float step = 0.5f;
     if (material.glass) {
         builder.child("u_height") = material.glass.height->makeShader(

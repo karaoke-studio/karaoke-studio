@@ -241,7 +241,7 @@ MATERIAL_META: dict[str, AnimationPreviewMeta] = {
     ),
     "flowing_ice": AnimationPreviewMeta(
         "冰透流光",
-        "冰块般的明亮倒角、通透切面与内部细小气泡，反光缓缓流动；主色调决定冰色，速度为 0 时静止。",
+        "层叠冰片、乳白微裂隙、霜雾和细碎冰芯构成通透冰层；主色调决定冰色，光泽缓缓变化，速度为 0 时静止。",
     ),
     "lava_embers": AnimationPreviewMeta(
         "熔岩余烬",
