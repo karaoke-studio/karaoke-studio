@@ -1321,7 +1321,7 @@ class Style:
     """画面后期开关：作用于文字本体与字内扫字高亮带，绕开行背景与粒子挂件；仅 Skia 渲染生效。"""
 
     post_filter_kind: str = "chromatic"
-    """画面后期类型：棱镜色散、水波微震、CRT 故障、高光柔焦、油墨洇边、孔版套印、像素化＋有序抖色。"""
+    """画面后期类型：棱镜色散、水波微震、CRT 故障、高光柔焦、油墨洇边、像素化＋有序抖色。"""
 
     post_filter_trigger: str = "always"
     """画面后期触发时机：``always``（全程）/ ``singing``（仅唱字时）/ ``transition``（入退场）。"""
@@ -3163,7 +3163,7 @@ def style_from_dict(payload: object, *, legacy_project: bool = False) -> Style:
         elif key == "post_filter_kind":
             changes[key] = (
                 value
-                if value in {"chromatic", "wave", "glitch", "bloom", "ink_bleed", "risograph", "pixel_dither", "none"}
+                if value in {"chromatic", "wave", "glitch", "bloom", "ink_bleed", "pixel_dither", "none"}
                 else defaults.post_filter_kind
             )
         elif key == "post_filter_trigger":
@@ -3378,6 +3378,9 @@ def style_from_dict(payload: object, *, legacy_project: bool = False) -> Style:
         changes["volume_time_offset_ms"] = changes.get("lit_time_offset_ms", 0)
         changes["volume_stroke_width"] = changes.get("lit_stroke_width", 2)
         changes["volume_opacity_pct"] = changes.get("lit_opacity_pct", 100)
+    # Removed print filter: disable old saved selections instead of changing their effect.
+    if payload.get("post_filter_kind") == "risograph":
+        changes["post_filter_enabled"] = False
     _migrate_title_references(changes)
     _migrate_scanline_toggle(changes, payload)
     _migrate_scanline_px_base(changes, payload)

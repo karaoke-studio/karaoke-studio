@@ -171,38 +171,6 @@ const sk_sp<SkRuntimeEffect>& printEffect(PostFilterKind kind) {
         if (!result.effect) throw std::runtime_error(result.errorText.c_str());
         return result.effect;
     }();
-    static const auto riso = [&] {
-        SkString source(common);
-        source.append(R"(
-            half4 main(float2 p) {
-                p = floor(p * 256.0 + 0.5) / 256.0;
-                half4 src = u_content.eval(p);
-                float offset = (0.5 + 5.0 * u_detail) * u_scale;
-                half4 warm = u_content.eval(p + float2(offset, -offset * 0.35));
-                half4 cool = u_content.eval(p + float2(-offset * 0.65, offset * 0.5));
-                float grain = paper(p / max(u_scale * 1.1, 0.25));
-                float fibre = paper(float2(p.x / max(u_scale * 5.0, 1.0),
-                                           p.y / max(u_scale, 0.25)));
-                float3 straight = float3(src.rgb) / max(float(src.a), 0.001);
-                float luma = dot(straight, float3(0.2126, 0.7152, 0.0722));
-                float tone = floor(clamp(luma + (grain - 0.5) * 0.18, 0.0, 0.999) * 3.0);
-                half3 pigment = tone < 1.0 ? half3(0.12, 0.16, 0.27)
-                              : tone < 2.0 ? half3(0.78, 0.24, 0.20) : half3(0.82, 0.63, 0.32);
-                // Coloured ink plates, not separated RGB channels. The paper stays transparent.
-                half a = src.a * half(grain < 0.055 ? 0.36 : 0.88 + fibre * 0.12);
-                half4 printed = half4(pigment * a, a);
-                half wa = warm.a * half(0.34 * (0.75 + grain * 0.25));
-                half ca = cool.a * half(0.38 * (0.75 + fibre * 0.25));
-                half4 under = half4(half3(0.78, 0.24, 0.20) * wa, wa);
-                under = half4(half3(0.12, 0.16, 0.27) * ca, ca) + under * (1.0 - ca);
-                printed += under * (1.0 - printed.a);
-                return mix(src, printed, half(u_strength));
-            }
-        )");
-        auto result = SkRuntimeEffect::MakeForShader(source);
-        if (!result.effect) throw std::runtime_error(result.errorText.c_str());
-        return result.effect;
-    }();
     static const auto pixel = [&] {
         SkString source(common);
         source.append(R"(
@@ -228,7 +196,7 @@ const sk_sp<SkRuntimeEffect>& printEffect(PostFilterKind kind) {
         if (!result.effect) throw std::runtime_error(result.errorText.c_str());
         return result.effect;
     }();
-    return kind == PostFilterKind::InkBleed ? ink : kind == PostFilterKind::Risograph ? riso : pixel;
+    return kind == PostFilterKind::InkBleed ? ink : pixel;
 }
 
 } // namespace
@@ -307,7 +275,7 @@ sk_sp<SkImageFilter> PostFilter::imageFilter(int tMs, int lineStartMs, int lineE
         sk_sp<SkImageFilter> inputs[2] = {nullptr, std::move(blurred)};
         return SkImageFilters::RuntimeShader(builder, 0.f, names, inputs, 2);
     }
-    if (kind == PostFilterKind::InkBleed || kind == PostFilterKind::Risograph || kind == PostFilterKind::PixelDither) {
+    if (kind == PostFilterKind::InkBleed || kind == PostFilterKind::PixelDither) {
         SkRuntimeShaderBuilder builder(printEffect(kind));
         builder.uniform("u_strength") = effStrength;
         builder.uniform("u_detail") = param;
@@ -315,7 +283,7 @@ sk_sp<SkImageFilter> PostFilter::imageFilter(int tMs, int lineStartMs, int lineE
         // Maximum sampling displacement, including a pixel block's diagonal corner.
         const float radius = kind == PostFilterKind::PixelDither
             ? std::ceil((3.f + 24.f * param) * scale) + 2.f
-            : std::ceil((kind == PostFilterKind::InkBleed ? 2.f + 7.f * param : 1.f + 6.f * param) * scale) + 2.f;
+            : std::ceil((2.f + 7.f * param) * scale) + 2.f;
         return SkImageFilters::RuntimeShader(builder, radius, "u_content", nullptr);
     }
     return nullptr;

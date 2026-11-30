@@ -12,7 +12,20 @@ from krok_helper.subtitle_render.domain.paint import PaintFill
 from krok_helper.subtitle_render.native.skia_backend import SkiaRendererProcess
 from test_subtitle_skia_ruby_groups import configure
 
-KINDS = ('ink_bleed', 'risograph', 'pixel_dither')
+KINDS = ('ink_bleed', 'pixel_dither')
+
+
+@pytest.mark.parametrize('enabled_first', [False, True])
+def test_removed_risograph_disables_old_project_filter_regardless_of_field_order(enabled_first):
+    from krok_helper.subtitle_render.frontend.properties.pages.effects import POST_FILTER_KIND_OPTIONS
+    from krok_helper.subtitle_render.frontend.properties.controls.effect_preview import POST_FILTER_META
+    fields = [('post_filter_kind', 'risograph'), ('post_filter_enabled', True)]
+    payload = dict(reversed(fields) if enabled_first else fields)
+    restored = style_from_dict(payload)
+    assert not restored.post_filter_enabled
+    assert restored.post_filter_kind == 'chromatic'
+    assert 'risograph' not in dict(POST_FILTER_KIND_OPTIONS).values()
+    assert 'risograph' not in POST_FILTER_META
 
 
 @pytest.fixture(autouse=True)

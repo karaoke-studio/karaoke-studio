@@ -181,9 +181,6 @@ POST_FILTER_META: dict[str, AnimationPreviewMeta] = {
     "ink_bleed": AnimationPreviewMeta(
         "油墨洇边", "字边向外渗出细小、不规则的墨迹并局部积墨，中心笔画保持清晰；适合水墨、旧书与手写歌词。",
     ),
-    "risograph": AnimationPreviewMeta(
-        "孔版套印", "深蓝、朱红与赭黄油墨轻微错位，叠加固定纸纹和漏印颗粒，呈现纸上印刷感；透明区域保留。",
-    ),
     "pixel_dither": AnimationPreviewMeta(
         "像素化＋有序抖色", "字幕转为像素网格，以固定点阵表现中间色；触发选择“入退场”时，由粗像素逐渐恢复清晰。",
     ),

@@ -149,7 +149,6 @@ void applyResolvedStyle(
         || source.postFilterKind == QStringLiteral("glitch")
         || source.postFilterKind == QStringLiteral("bloom")
         || source.postFilterKind == QStringLiteral("ink_bleed")
-        || source.postFilterKind == QStringLiteral("risograph")
         || source.postFilterKind == QStringLiteral("pixel_dither")
         || source.postFilterKind == QStringLiteral("none")) {
         target.postFilterKind = source.postFilterKind.toStdString();

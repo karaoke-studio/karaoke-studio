@@ -4,7 +4,7 @@ from __future__ import annotations
 import numpy as np
 from PyQt6.QtGui import QImage
 
-PRINT_FILTER_KINDS = frozenset({'ink_bleed', 'risograph', 'pixel_dither'})
+PRINT_FILTER_KINDS = frozenset({'ink_bleed', 'pixel_dither'})
 
 
 def render_print_preview(image: QImage, kind: str, strength: float, detail: float, scale: float) -> QImage:
@@ -46,22 +46,6 @@ def render_print_preview(image: QImage, kind: str, strength: float, detail: floa
         ink[..., :3] *= .58
         ink *= (strength*(.18+.5*grain))[..., None]
         result = pixels + ink*(1-pixels[..., 3:])
-    elif kind == 'risograph':
-        offset = (.5+5*detail)*scale
-        warm, cool = sample(x+offset, y-offset*.35), sample(x-offset*.65, y+offset*.5)
-        grain = paper(x/max(scale*1.1, .25), y/max(scale*1.1, .25))
-        fibre = paper(x/max(scale*5, 1), y/max(scale, .25))
-        rgb = pixels[..., :3] / np.maximum(pixels[..., 3:], .001)
-        luma = rgb @ np.array([.2126, .7152, .0722])
-        tone = np.floor(np.clip(luma+(grain-.5)*.18, 0, .999)*3).astype(int)
-        palette = np.array([[.12, .16, .27], [.78, .24, .20], [.82, .63, .32]])
-        alpha = pixels[..., 3] * np.where(grain < .055, .36, .88+fibre*.12)
-        printed = np.concatenate([palette[tone]*alpha[..., None], alpha[..., None]], axis=-1)
-        wa, ca = warm[..., 3]*(.34*(.75+grain*.25)), cool[..., 3]*(.38*(.75+fibre*.25))
-        under = np.concatenate([palette[1]*wa[..., None], wa[..., None]], axis=-1)
-        under = np.concatenate([palette[0]*ca[..., None], ca[..., None]], axis=-1) + under*(1-ca[..., None])
-        printed += under*(1-printed[..., 3:])
-        result = pixels*(1-strength) + printed*strength
     else:
         size = max(1, int(np.floor(1+strength*(3+24*detail)*scale)))
         block = sample((np.floor(x/size)+.5)*size, (np.floor(y/size)+.5)*size)
