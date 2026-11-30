@@ -73,7 +73,7 @@ static void attachGlassShapes(::subtitle::skia::ResolvedLine& line) {
     using ::subtitle::skia::MaterialPaint;
     const auto attach = [](const std::vector<::subtitle::skia::ResolvedCell>& cells,
                            std::vector<MaterialPaint*> materials) {
-        std::erase_if(materials, [](const MaterialPaint* m) { return !m->isGlass(); });
+        std::erase_if(materials, [](const MaterialPaint* m) { return !m->usesShape(); });
         if (materials.empty()) return;
         std::vector<const SkPath*> paths;
         paths.reserve(cells.size());

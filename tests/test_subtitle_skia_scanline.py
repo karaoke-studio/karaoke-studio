@@ -2242,7 +2242,7 @@ def test_skia_surface_materials_gpu_raster_parity_animation_and_roles(binary, re
 
     outputs = {}
     for kind in ('chrome', 'iridescent', 'halftone', 'sparkle', 'inverse_grunge',
-                 'crumpled_foil', 'satin', 'watercolor'):
+                 'crumpled_foil', 'satin', 'flowing_ice', 'lava_embers'):
         mat = PaintFill(
             mode='material',
             color='#FFE699FF',
@@ -2296,8 +2296,8 @@ def test_skia_surface_materials_gpu_raster_parity_animation_and_roles(binary, re
                     'ras_last=', tuple(int(v) for v in raster[idx][tuple(ys[-1])]),
                 ))
         assert not np.array_equal(solid_gpu[0], gpu[0]), kind
-        # The worn ink is static; the other materials animate over time.
-        if kind != 'inverse_grunge':
+        # Static surfaces keep fixed lighting and geometry; other materials animate.
+        if kind not in {'inverse_grunge', 'crumpled_foil'}:
             assert not np.array_equal(gpu[0], gpu[1]), kind
         outputs[kind] = gpu[0]
 
@@ -2448,7 +2448,28 @@ def test_inverse_grunge_keeps_marks_fixed_as_the_wipe_inverts_them(binary, readi
     assert np.abs(premultiplied(results[0]) - premultiplied(results[1])).mean() < .2
 
 
-@pytest.mark.parametrize('kind', ['crumpled_foil', 'satin', 'watercolor'])
+@pytest.mark.parametrize('kind', ['crumpled_foil'])
+@pytest.mark.parametrize('target', ['gpu', 'raster'])
+def test_static_surfaces_ignore_stored_speed_and_absolute_time(binary, reading, kind, target):
+    track, style = reading
+    track = replace(track, rubies=[])
+    style = replace(style, karaoke_anim='none', entry_anim='none', exit_anim='none', scanline_enabled=False,
+                    stroke_width_px=0, stroke2_enabled=False, decoration_kind='none', decoration_kind_before='none')
+    outputs = []
+    with SkiaRendererProcess(binary, selection=selection(target)) as process:
+        for generation, speed in enumerate((0, 200), 1):
+            fill = PaintFill(mode='material', color='#806A82BD', material_kind=kind, material_speed_pct=speed)
+            palette = style.karaoke_colors
+            palette = replace(palette, before=replace(palette.before, text=fill), after=replace(palette.after, text=fill))
+            configure(process, upper_ir(binary, (track, replace(style, karaoke_colors=palette)), 1.5))
+            frames, _ = collect(process, [200, 250, 2300, 250], generation=generation)
+            assert frames[0][..., 3].any()
+            assert all(np.array_equal(frames[0], frame) for frame in frames[1:])
+            outputs.append(frames[0])
+    assert np.array_equal(*outputs)
+
+
+@pytest.mark.parametrize('kind', ['crumpled_foil', 'satin', 'flowing_ice', 'lava_embers'])
 @pytest.mark.parametrize('dpr', [1, 1.5])
 @pytest.mark.parametrize('space,role', [('line', False), ('glyph', True)])
 def test_textured_material_wipe_freeze_alpha_and_seek(binary, reading, kind, dpr, space, role):
@@ -2498,9 +2519,9 @@ def test_textured_material_wipe_freeze_alpha_and_seek(binary, reading, kind, dpr
 @pytest.mark.parametrize('kind,spot', [
     ('chrome', None), ('iridescent', None), ('halftone', None), ('sparkle', None),
     ('inverse_grunge', None), ('inverse_grunge', '#4080FF'), ('inverse_grunge', '#804080FF'),
-    ('crumpled_foil', None), ('satin', None), ('watercolor', None),
+    ('crumpled_foil', None), ('satin', None), ('flowing_ice', None), ('lava_embers', None),
 ], ids=['chrome', 'iridescent', 'halftone', 'sparkle', 'inverse_grunge', 'inverse-grunge-custom', 'inverse-grunge-alpha',
-        'crumpled-foil', 'satin', 'watercolor'])
+        'crumpled-foil', 'satin', 'ice-frost', 'lava-embers'])
 def test_editor_material_preview_port_matches_skia_shader(binary, reading, kind, spot):
     """属性面板材质预览的 numpy 移植与 Skia 着色器逐像素一致。"""
     from PyQt6.QtCore import QRectF
@@ -2539,7 +2560,7 @@ def test_editor_material_preview_port_matches_skia_shader(binary, reading, kind,
     # Without an outline the line's ink box is the material's uv domain.
     bounds = QRectF(float(xs.min()), float(ys.min()),
                     float(xs.max() + 1 - xs.min()), float(ys.max() + 1 - ys.min()))
-    if kind in {'inverse_grunge', 'crumpled_foil', 'satin', 'watercolor'}:
+    if kind in {'inverse_grunge', 'crumpled_foil', 'satin', 'flowing_ice', 'lava_embers'}:
         # Fine fixed wear needs the exact subpixel ink origin, not its AA pixel bbox.
         left, top, right, bottom = ir['skia_layout']['lines'][0]['body_gradient_bounds']
         bounds = QRectF(left, top, right - left, bottom - top)
@@ -2554,6 +2575,12 @@ def test_editor_material_preview_port_matches_skia_shader(binary, reading, kind,
     ptr.setsize(image.sizeInBytes())
     port = np.frombuffer(ptr, np.uint8).reshape(image.height(), image.bytesPerLine() // 4, 4)
     solid = (coverage[0][..., 3] if spot is not None else alpha) > 250
+    if kind == 'flowing_ice':
+        from krok_helper.subtitle_render.frontend.properties.controls.material_preview import _gaussian_blur
+        # The flat port has no glyph-height input; compare its optical interior.
+        # The shaped edge is covered separately by the bevel and floating-preview tests.
+        sigma = min(max(bounds.height() * .05, .75), 24)
+        solid &= _gaussian_blur(alpha / 255.0, sigma) > .95
     assert solid.any()
     diff = np.abs(frame[..., :3][solid].astype(np.int16) - port[: frame.shape[0], : frame.shape[1], :3][solid])
     assert diff.mean() < 3.0, (kind, float(diff.mean()))
@@ -2565,7 +2592,30 @@ def test_editor_material_preview_port_matches_skia_shader(binary, reading, kind,
         assert np.abs(premultiplied(frame) - premultiplied(raster[0])).mean() < .2
 
 
-@pytest.mark.parametrize('material_kind', [None, 'crumpled_foil', 'satin', 'watercolor'])
+@pytest.mark.parametrize('color,equal_channels,dominant', [
+    ('#0000FF', (0, 1), 2), ('#00FF00', (0, 2), 1), ('#00FFFF', (1, 2), 2),
+])
+@pytest.mark.parametrize('target', ['gpu', 'raster'])
+def test_lava_cracks_follow_authored_hue_in_native_frames(binary, reading, color, equal_channels, dominant, target):
+    track, style = reading
+    fill = PaintFill(mode='material', color=color, material_kind='lava_embers')
+    palette = style.karaoke_colors
+    palette = replace(palette, before=replace(palette.before, text=fill), after=replace(palette.after, text=fill))
+    style = replace(style, karaoke_colors=palette, karaoke_anim='none', entry_anim='none', exit_anim='none',
+                    scanline_enabled=False, stroke_width_px=0, stroke2_enabled=False,
+                    decoration_kind='none', decoration_kind_before='none')
+    with SkiaRendererProcess(binary, selection=selection(target)) as process:
+        configure(process, upper_ir(binary, (replace(track, rubies=[]), style), 1.5))
+        frames, _ = collect(process, [550, 1100, 2300])
+    for frame in frames:
+        pixels = frame[frame[..., 3] > 250, :3].astype(int)
+        assert pixels.size and pixels[:, dominant].max() > 150
+        a, b = equal_channels
+        assert abs(pixels[:, a] - pixels[:, b]).max() <= 2
+        assert (pixels[:, dominant:dominant + 1] >= pixels - 2).all()
+
+
+@pytest.mark.parametrize('material_kind', [None, 'crumpled_foil', 'satin', 'flowing_ice', 'lava_embers'])
 def test_skia_surface_material_compatible_with_particles_signals_scanline_and_decor(binary, reading, material_kind):
     """材质在粒子继承装饰、扫字线、指示灯、音量柱、阴影发光与行动画组合下均不触发 Skia 回退。"""
     from krok_helper.subtitle_render.domain.paint import PaintFill

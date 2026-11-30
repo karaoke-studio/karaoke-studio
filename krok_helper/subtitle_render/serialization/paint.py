@@ -217,6 +217,11 @@ def paint_fill_from_dict(payload: object, *, fallback: str = "#FFFFFF") -> Paint
         return max(low, min(high, parsed))
 
     raw_material_kind = str(payload.get("material_kind", "chrome"))
+    if raw_material_kind == "ice_frost":
+        raw_material_kind = "flowing_ice"
+    # The removed watercolor fill retains its authored base color in saved projects.
+    if mode == "material" and raw_material_kind == "watercolor":
+        mode = "solid"
     material_kind = (
         raw_material_kind
         if raw_material_kind in MATERIAL_KINDS

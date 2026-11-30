@@ -42,7 +42,7 @@ from PyQt6.QtWidgets import QWidget
 
 from krok_helper.subtitle_render.domain.models import Style
 from krok_helper.subtitle_render.domain.paint import (
-    GLASS_MATERIAL_KINDS,
+    SHAPED_MATERIAL_KINDS,
     MATERIAL_KIND_LABELS,
     KaraokeColors,
     KaraokeColorState,
@@ -227,15 +227,19 @@ MATERIAL_META: dict[str, AnimationPreviewMeta] = {
     ),
     "crumpled_foil": AnimationPreviewMeta(
         "褶皱箔面",
-        "不规则折面与细密折痕反射流动光线；底色选金黄呈现金箔，选灰白呈现银箔。速度为 0 时静止。",
+        "固定光照下的不规则折面与细密折痕；底色选金黄呈现金箔，选灰白呈现银箔，纹理始终静止。",
     ),
     "satin": AnimationPreviewMeta(
         "丝绸缎面",
         "柔和反光沿起伏缎面流动，细密经纬纹保留织物触感；纹理密度调整褶纹疏密，速度为 0 时静止。",
     ),
-    "watercolor": AnimationPreviewMeta(
-        "水彩染纸",
-        "纸纤维上叠加浓淡水彩与不规则积色边，颜料缓慢晕动；纹理密度调整色块疏密，速度为 0 时静止。",
+    "flowing_ice": AnimationPreviewMeta(
+        "冰透流光",
+        "冰块般的明亮倒角、通透切面与内部细小气泡，反光缓缓流动；主色调决定冰色，速度为 0 时静止。",
+    ),
+    "lava_embers": AnimationPreviewMeta(
+        "熔岩余烬",
+        "暗色岩壳的裂隙透出熔光与余烬；裂隙色相遵循主色调，高光只向白色提亮。速度控制明暗，0 时静止。",
     ),
 }
 
@@ -1604,7 +1608,7 @@ class SingingEffectPreviewCanvas(QWidget):
             return
         fill = self._material_demo_fill()
         params = material_params(fill, kind=self._effect_key)
-        is_glass = params.kind in GLASS_MATERIAL_KINDS
+        is_glass = params.kind in SHAPED_MATERIAL_KINDS
         base_font = max(float(getattr(self._style, "font_size_px", 56) or 56), 16.0)
         px_scale = 23.0 / base_font
         stroke_px = float(self._appearance.stroke1_px)

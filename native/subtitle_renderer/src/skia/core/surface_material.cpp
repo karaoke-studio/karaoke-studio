@@ -58,7 +58,7 @@ const sk_sp<SkRuntimeEffect>& foilEffect() {
         half4 main(float2 p) {
             float height = max(u_bounds.w, 1.0);
             float2 q = (p - u_bounds.xy) / height * (5.0 * u_scale);
-            // Fixed irregular facets: only the light moves, never the creases.
+            // Both the facets and the light are fixed for a static foil surface.
             q += float2(grainNoise(q * 0.55 + float2(17, 3)),
                         grainNoise(q * 0.55 + float2(5, 29))) * 1.35;
             float2 cell = floor(q), local = fract(q);
@@ -79,8 +79,7 @@ const sk_sp<SkRuntimeEffect>& foilEffect() {
             float wrinkle = grainNoise(q * 2.1 + float2(7, 43)) * 6.0;
             float2 bend = float2(sin(q.y * 5.0 + wrinkle), cos(q.x * 4.5 + wrinkle)) * 0.38;
             float3 normal = normalize(float3((facet - 0.5) * 2.8 + delta * 0.55 + bend, 0.85));
-            float t = u_time * u_speed;
-            float3 light = normalize(float3(0.65 * cos(t * 0.65), -0.35 + 0.45 * sin(t * 0.5), 0.9));
+            float3 light = normalize(float3(0.65, -0.35, 0.9));
             float diffuse = max(dot(normal, light), 0.0);
             float3 halfway = normalize(light + float3(0, 0, 1));
             float spec = pow(max(dot(normal, halfway), 0.0), 22.0);
@@ -116,24 +115,87 @@ const sk_sp<SkRuntimeEffect>& satinEffect() {
     return effect;
 }
 
-const sk_sp<SkRuntimeEffect>& watercolorEffect() {
+const sk_sp<SkRuntimeEffect>& flowingIceEffect() {
+    static const auto effect = texturedEffect(R"(
+        uniform shader u_height;
+        uniform float u_step;
+        half4 main(float2 p) {
+            float height = max(u_bounds.w, 1.0);
+            float2 q = (p - u_bounds.xy) / height * u_scale;
+            float t = u_time * u_speed;
+            float2 drift = float2(sin(t * 0.28), cos(t * 0.19) - 1.0) * 0.08;
+            float2 v = q * 2.6 + drift;
+            float2 i = floor(v), f = fract(v);
+            float a = grainHash(i + float2(17, 5));
+            float b = grainHash(i + float2(18, 5));
+            float c = grainHash(i + float2(17, 6));
+            float d = grainHash(i + float2(18, 6));
+            // Broad triangular optical planes, rather than printed frost/snowflakes.
+            float plane = f.x + f.y < 1.0 ? a + (b - a) * f.x + (c - a) * f.y
+                : d + (c - d) * (1.0 - f.x) + (b - d) * (1.0 - f.y);
+            float band = pow(0.5 + 0.5 * sin(q.x * 2.0 + q.y * 2.6 - t * 0.7
+                             + 0.5 * grainNoise(q * 0.8)), 12.0);
+            float2 bubbleGrid = q * 7.0;
+            float2 cell = floor(bubbleGrid);
+            float seed = grainHash(cell + float2(31, 13));
+            float2 center = 0.2 + float2(seed, grainHash(cell + float2(7, 53))) * 0.6;
+            float radius = 0.035 + seed * 0.045;
+            float aa = 3.5 * u_scale * u_pxScale / height;
+            float bubble = (1.0 - smoothstep(0.015, 0.035 + aa,
+                             abs(length(fract(bubbleGrid) - center) - radius))) * step(0.68, seed);
+            float3 white = float3(1.0);
+            float3 col = mix(u_base.rgb * 0.62, mix(u_base.rgb, white, 0.30), 0.30 + plane * 0.55);
+            col = mix(col, white, clamp(band * 0.50 + bubble * 0.20, 0.0, 1.0));
+            float h = u_height.eval(p).a;
+            float hx = u_height.eval(p + float2(u_step, 0)).a - u_height.eval(p - float2(u_step, 0)).a;
+            float hy = u_height.eval(p + float2(0, u_step)).a - u_height.eval(p - float2(0, u_step)).a;
+            float3 n = normalize(float3(-hx * 4.0, -hy * 4.0, 1.0));
+            float key = max(dot(n, normalize(float3(-0.5, -0.7, 0.85))), 0.0);
+            float rim = 1.0 - smoothstep(0.50, 0.92, h);
+            col = mix(col, white, rim * (0.52 + key * 0.32));
+            return half4(clamp(col, 0.0, 1.0) * u_base.a, u_base.a);
+        }
+    )");
+    return effect;
+}
+
+const sk_sp<SkRuntimeEffect>& lavaEmbersEffect() {
     static const auto effect = texturedEffect(R"(
         half4 main(float2 p) {
-            float2 q = (p - u_bounds.xy) / max(u_bounds.w, 1.0) * (3.0 * u_scale);
+            float height = max(u_bounds.w, 1.0);
+            float2 q = (p - u_bounds.xy) / height * (4.0 * u_scale);
+            q += float2(grainNoise(q * 0.8 + float2(5, 29)),
+                        grainNoise(q * 0.8 + float2(37, 11))) * 1.15;
+            float2 cell = floor(q), local = fract(q);
+            float first = 100.0, second = 100.0;
+            for (int y = -1; y <= 1; ++y) {
+                for (int x = -1; x <= 1; ++x) {
+                    float2 id = cell + float2(x, y);
+                    float2 seed = float2(grainHash(id + float2(19, 47)), grainHash(id + float2(61, 13)));
+                    float2 d = float2(x, y) + 0.15 + seed * 0.7 - local;
+                    float dist = dot(d, d);
+                    if (dist < first) { second = first; first = dist; }
+                    else second = min(second, dist);
+                }
+            }
+            float gap = sqrt(second) - sqrt(first);
+            float aa = 2.0 * u_scale * u_pxScale / height;
+            float channel = 1.0 - smoothstep(0.02 + aa, 0.12 + aa, gap);
+            float core = 1.0 - smoothstep(0.2 * aa, 0.03 + aa, gap);
             float t = u_time * u_speed;
-            float2 flow = float2(sin(t * 0.31), cos(t * 0.27) - 1.0) * 0.16;
-            float wash = grainNoise(q * 1.15 + flow + float2(7, 19)) * 0.65
-                       + grainNoise(q * 2.7 - flow + float2(31, 5)) * 0.25
-                       + grainNoise(q * 6.2 + float2(3, 47)) * 0.10;
-            float pigment = smoothstep(0.22, 0.78, wash);
-            float tide = 1.0 - smoothstep(0.018, 0.075, abs(wash - 0.51));
-            float2 paper = (p - u_bounds.xy) / u_pxScale;
-            float grain = grainNoise(paper * 0.72 + float2(13, 9)) - 0.5;
-            float fiber = grainNoise(paper * float2(0.12, 1.3) + float2(23, 41)) - 0.5;
-            float3 paperColor = float3(0.97, 0.96, 0.93) + grain * 0.045 + fiber * 0.025;
-            float density = clamp(0.28 + pigment * 0.66 + tide * 0.13 + grain * 0.06, 0.0, 1.0);
-            float3 ink = u_base.rgb * (1.0 - tide * 0.12);
-            float3 col = mix(paperColor, ink, density);
+            // Heat pulses through fixed cracks, without sliding the rock texture.
+            float heat = 0.70 + 0.22 * sin(t * 2.2 + q.x * 1.7 + q.y * 0.8)
+                              + 0.08 * sin(t * 4.6 + q.y * 3.0);
+            float brightest = max(u_base.r, max(u_base.g, u_base.b));
+            // The authored hue is the sole chromatic source; incandescent highlights are neutral white.
+            float3 tint = u_base.rgb / max(brightest, 0.001);
+            float3 hot = mix(tint, float3(1), core * heat * 0.72);
+            float rough = grainNoise(q * 7.5 + float2(7, 23));
+            float3 rock = u_base.rgb * 0.045 + float3(0.012 + rough * 0.035);
+            float embers = smoothstep(0.76, 0.91, grainNoise(q * 13.0 + float2(43, 3))) * 0.10;
+            float glow = exp(-gap * 9.0) * 0.18;
+            float3 col = rock * (1.0 - channel * 0.75)
+                       + hot * channel * (0.4 + 0.6 * heat) + tint * (glow + embers) * heat;
             return half4(clamp(col, 0.0, 1.0) * u_base.a, u_base.a);
         }
     )");
@@ -448,8 +510,8 @@ const sk_sp<SkRuntimeEffect>& glassEffect() {
     return effect;
 }
 
-sk_sp<SkShader> glassShader(const MaterialPaint& material, int timeMs) {
-    SkRuntimeShaderBuilder builder(glassEffect());
+sk_sp<SkShader> shapedMaterialShader(const MaterialPaint& material, int timeMs) {
+    SkRuntimeShaderBuilder builder(material.kind == MaterialKind::FlowingIce ? flowingIceEffect() : glassEffect());
     float step = 0.5f;
     if (material.glass) {
         builder.child("u_height") = material.glass.height->makeShader(
@@ -468,7 +530,7 @@ sk_sp<SkShader> glassShader(const MaterialPaint& material, int timeMs) {
     builder.uniform("u_scale") = material.scale;
     builder.uniform("u_pxScale") = std::max(material.layoutScale, 0.25f);
     builder.uniform("u_step") = step;
-    builder.uniform("u_frost") = material.kind == MaterialKind::FrostedGlass ? 1.f : 0.f;
+    if (material.isGlass()) builder.uniform("u_frost") = material.kind == MaterialKind::FrostedGlass ? 1.f : 0.f;
     return builder.makeShader();
 }
 
@@ -514,7 +576,7 @@ GlassShape makeGlassShape(std::span<const SkPath* const> paths) {
 
 sk_sp<SkShader> MaterialPaint::shaderAt(int timeMs) const {
     if (kind == MaterialKind::None || bounds.isEmpty()) return nullptr;
-    if (isGlass()) return glassShader(*this, timeMs);
+    if (usesShape()) return shapedMaterialShader(*this, timeMs);
     const sk_sp<SkRuntimeEffect>* effect = nullptr;
     if (kind == MaterialKind::Chrome) effect = &chromeEffect();
     else if (kind == MaterialKind::Iridescent) effect = &iridescentEffect();
@@ -523,7 +585,7 @@ sk_sp<SkShader> MaterialPaint::shaderAt(int timeMs) const {
     else if (kind == MaterialKind::InverseGrunge) effect = &inverseGrungeEffect();
     else if (kind == MaterialKind::CrumpledFoil) effect = &foilEffect();
     else if (kind == MaterialKind::Satin) effect = &satinEffect();
-    else if (kind == MaterialKind::Watercolor) effect = &watercolorEffect();
+    else if (kind == MaterialKind::LavaEmbers) effect = &lavaEmbersEffect();
     else return nullptr;
 
     SkRuntimeShaderBuilder builder(*effect);
@@ -535,7 +597,7 @@ sk_sp<SkShader> MaterialPaint::shaderAt(int timeMs) const {
         auto spot = baseColorVec(spotColor.value_or((baseColor & 0xff000000U) | (~baseColor & 0x00ffffffU)));
         builder.uniform("u_spot") = spot;
     }
-    if (kind != MaterialKind::InverseGrunge) {
+    if (kind != MaterialKind::InverseGrunge && kind != MaterialKind::CrumpledFoil) {
         builder.uniform("u_time") = float(timeMs) * 0.001f;
         builder.uniform("u_speed") = speed;
     }
@@ -544,7 +606,8 @@ sk_sp<SkShader> MaterialPaint::shaderAt(int timeMs) const {
         builder.uniform("u_density") = scale;
     } else builder.uniform("u_scale") = scale;
     if (kind == MaterialKind::Halftone || kind == MaterialKind::Sparkle || kind == MaterialKind::InverseGrunge
-        || kind == MaterialKind::CrumpledFoil || kind == MaterialKind::Satin || kind == MaterialKind::Watercolor)
+        || kind == MaterialKind::CrumpledFoil || kind == MaterialKind::Satin || kind == MaterialKind::FlowingIce
+        || kind == MaterialKind::LavaEmbers)
         builder.uniform("u_pxScale") = std::max(layoutScale, 0.25f);
     return builder.makeShader();
 }
@@ -559,7 +622,8 @@ MaterialPaint surfaceMaterial(const krok::subtitle::native::PaintStyle& paint, c
         : paint.materialKind == "frosted_glass" ? MaterialKind::FrostedGlass
         : paint.materialKind == "crumpled_foil" ? MaterialKind::CrumpledFoil
         : paint.materialKind == "satin" ? MaterialKind::Satin
-        : paint.materialKind == "watercolor" ? MaterialKind::Watercolor : MaterialKind::Chrome;
+        : paint.materialKind == "flowing_ice" ? MaterialKind::FlowingIce
+        : paint.materialKind == "lava_embers" ? MaterialKind::LavaEmbers : MaterialKind::Chrome;
     const auto& c = paint.color;
     const std::uint32_t argb = (std::uint32_t(c.alpha) << 24) | (std::uint32_t(c.red) << 16)
         | (std::uint32_t(c.green) << 8) | c.blue;

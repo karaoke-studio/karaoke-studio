@@ -98,6 +98,7 @@ from krok_helper.subtitle_render.engine.render.elements.scanline_image import (
 )
 from krok_helper.subtitle_render.domain.paint import (
     MATERIAL_KINDS,
+    STATIC_MATERIAL_KINDS,
     ColorLayerKey,
     ColorStateKey,
     KaraokeColors,
@@ -5627,12 +5628,12 @@ class PropertyPanel(QWidget):
                 self._paint_material_speed_control.setValue(
                     max(0, min(int(getattr(fill, "material_speed_pct", 40)), 200))
                 )
-                self._paint_material_speed_field.setVisible(not inverse_grunge)
+                self._paint_material_speed_field.setVisible(mat_kind not in STATIC_MATERIAL_KINDS)
                 self._paint_material_size_field.setVisible(inverse_grunge)
                 self._paint_material_size_control.setValue(max(25, min(fill.material_size_pct, 300)))
                 self._paint_material_scale_control.setToolTip(
                     "只调整斑点与划痕的数量，已显示的斑点大小保持不变"
-                    if inverse_grunge else "调整材质纹理疏密：褶皱、织纹、纸面色块、网点或星尘；数值越大越细密"
+                    if inverse_grunge else "调整材质纹理疏密：褶皱、织纹、冰晶、熔岩裂纹、网点或星尘；数值越大越细密"
                 )
                 self._paint_material_scale_control.setValue(
                     max(25, min(int(getattr(fill, "material_scale_pct", 100)), 300))

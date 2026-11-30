@@ -5,7 +5,7 @@ import pytest
 from PyQt6.QtCore import QRectF
 from PyQt6.QtGui import QFont, QImage, QPainterPath
 
-from krok_helper.subtitle_render.domain.paint import PaintFill
+from krok_helper.subtitle_render.domain.paint import MATERIAL_KINDS, STATIC_MATERIAL_KINDS, PaintFill
 from krok_helper.subtitle_render.engine.render.effects.fills import (
     brush_for_fill,
     fill_is_alpha,
@@ -22,7 +22,7 @@ from krok_helper.subtitle_render.frontend.properties.controls.material_preview i
 )
 
 BOUNDS = QRectF(10.0, 20.0, 120.0, 60.0)
-TEXTURED_KINDS = ("crumpled_foil", "satin", "watercolor")
+TEXTURED_KINDS = ("crumpled_foil", "satin", "flowing_ice", "lava_embers")
 
 
 def _pixels(image: QImage) -> np.ndarray:
@@ -88,7 +88,7 @@ def test_textured_materials_reuse_parameters_freeze_and_preserve_alpha(kind) -> 
     early, late = frame(params, .3), frame(params, 2.7)
     assert (early[:, 3] == 128).all()
     assert (early[:, :3] <= early[:, 3:4]).all()  # Premultiplied transparency.
-    assert not np.array_equal(early, late)
+    assert np.array_equal(early, late) == (kind in STATIC_MATERIAL_KINDS)
     frozen = replace(params, speed=0)
     assert np.array_equal(frame(frozen, .3), frame(frozen, 20))
     assert not np.array_equal(early, frame(replace(params, scale=.5), .3))
@@ -96,6 +96,64 @@ def test_textured_materials_reuse_parameters_freeze_and_preserve_alpha(kind) -> 
     # Canvas translation must not move patterns inside a line/glyph's own bounds.
     translated = BOUNDS.translated(137, 91)
     assert np.array_equal(early, frame(params, .3, translated))
+
+
+@pytest.mark.parametrize("kind", ["crumpled_foil"])
+def test_static_surface_ignores_stored_speed_and_reuses_preview_texture(kind) -> None:
+    from dataclasses import replace
+
+    fill = PaintFill(mode="material", material_kind=kind, material_speed_pct=0)
+    fast = replace(fill, material_speed_pct=200)
+    assert material_params(fill) == material_params(fast)
+    assert material_brush(fill, BOUNDS, time_s=.3).textureImage().cacheKey() == material_brush(
+        fast, BOUNDS, time_s=20).textureImage().cacheKey()
+    assert np.array_equal(_render(kind, .3, speed=0), _render(kind, 20, speed=200))
+
+
+def test_removed_watercolor_projects_keep_the_authored_solid_color() -> None:
+    restored = paint_fill_from_dict({"mode": "material", "material_kind": "watercolor", "color": "#806A82BD"})
+    assert "watercolor" not in MATERIAL_KINDS
+    assert restored.mode == "solid" and restored.color == "#806A82BD"
+    assert "material_kind" not in paint_fill_to_dict(restored)
+
+
+def test_old_ice_frost_projects_load_as_flowing_ice() -> None:
+    fill = paint_fill_from_dict({"mode": "material", "material_kind": "ice_frost", "color": "#7DD3FC",
+                                 "material_speed_pct": 85, "material_scale_pct": 135})
+    assert fill.material_kind == "flowing_ice" and fill.color == "#7DD3FC"
+    assert fill.material_speed_pct == 85 and fill.material_scale_pct == 135
+    assert "ice_frost" not in MATERIAL_KINDS
+
+
+@pytest.mark.parametrize("color,equal_channels,dominant", [
+    ("#0000FF", (0, 1), 2), ("#00FF00", (0, 2), 1), ("#FF0000", (1, 2), 0),
+    ("#00FFFF", (1, 2), 2), ("#FFFFFF", (0, 2), 0),
+])
+def test_lava_keeps_authored_hue_without_warm_color_contamination(color, equal_channels, dominant):
+    fill = PaintFill(mode="material", color=color, material_kind="lava_embers")
+    image = render_material_image(material_params(fill), bounds=BOUNDS, area=BOUNDS, time_s=1.1)
+    pixels = _pixels(image.convertToFormat(QImage.Format.Format_RGBA8888)).reshape(-1, 4).astype(int)
+    a, b = equal_channels
+    assert abs(pixels[:, a] - pixels[:, b]).max() <= 1
+    assert pixels[:, dominant].max() > 120
+    assert (pixels[:, dominant:dominant + 1] >= pixels[:, :3] - 1).all()
+
+
+def test_flowing_ice_has_a_bright_opaque_glyph_bevel_and_animated_interior(qapp):
+    path = _glyph()
+    area = QRectF(0, 0, 120, 110)
+    fill = PaintFill(mode="material", color="#268DDC", material_kind="flowing_ice")
+    params = material_params(fill)
+    field = glass_field([[path]], area)
+    def render(t, glass):
+        return _pixels(render_material_image(params, bounds=path.boundingRect(), area=area,
+                        time_s=t, glass=glass)).reshape(110, 120, 4)
+    shaped, flat = render(.5, field), render(.5, None)
+    rim = (field.height > .5) & (field.height < .8)
+    assert rim.any()
+    assert shaped[..., :3][rim].mean() > flat[..., :3][rim].mean() + 20
+    assert (shaped[..., 3] == 255).all()
+    assert not np.array_equal(shaped, render(4, field))
 
 
 def test_inverse_grunge_swaps_ink_and_marks_without_changing_coverage() -> None:

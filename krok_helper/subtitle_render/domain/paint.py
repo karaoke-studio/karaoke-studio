@@ -31,10 +31,13 @@ MATERIAL_KIND_LABELS: dict[str, str] = {
     "frosted_glass": "磨砂玻璃",
     "crumpled_foil": "褶皱箔面",
     "satin": "丝绸缎面",
-    "watercolor": "水彩染纸",
+    "flowing_ice": "冰透流光",
+    "lava_embers": "熔岩余烬",
 }
 MATERIAL_KINDS: tuple[str, ...] = tuple(MATERIAL_KIND_LABELS)
 GLASS_MATERIAL_KINDS: frozenset[str] = frozenset({"liquid_glass", "frosted_glass"})
+SHAPED_MATERIAL_KINDS: frozenset[str] = GLASS_MATERIAL_KINDS | {"flowing_ice"}
+STATIC_MATERIAL_KINDS: frozenset[str] = frozenset({"inverse_grunge", "crumpled_foil"})
 ColorStateKey = Literal["before", "after"]
 ColorLayerKey = Literal["text", "stroke", "stroke2", "shadow", "glow"]
 

@@ -27,6 +27,8 @@ from krok_helper.subtitle_render.domain.gradient_path import rgba
 from krok_helper.subtitle_render.domain.paint import (
     GLASS_MATERIAL_KINDS,
     MATERIAL_KINDS,
+    STATIC_MATERIAL_KINDS,
+    SHAPED_MATERIAL_KINDS,
     PaintFill,
 )
 
@@ -52,6 +54,8 @@ def material_params(fill: Optional[PaintFill], *, kind: Optional[str] = None) ->
     speed_pct = int(getattr(fill, "material_speed_pct", 40) if fill is not None else 40)
     scale_pct = int(getattr(fill, "material_scale_pct", 100) if fill is not None else 100)
     speed = min(max(min(max(speed_pct, 0), 200) / 100.0, 0.0), 2.0)
+    if resolved_kind in STATIC_MATERIAL_KINDS:
+        speed = 0.0
     scale = min(max(min(max(scale_pct, 25), 300) / 100.0, 0.25), 3.0)
     raw_spot = getattr(fill, "material_spot_color", None)
     try:
@@ -185,8 +189,7 @@ def _shade_foil(params, px, py, bounds, time_s, pxs, base):
     ny += np.cos(qx * 4.5 + wrinkle) * .38
     length = np.sqrt(nx * nx + ny * ny + .85 ** 2)
     nx, ny, nz = nx / length, ny / length, .85 / length
-    t = time_s * params.speed
-    light = np.array([.65 * math.cos(t * .65), -.35 + .45 * math.sin(t * .5), .9])
+    light = np.array([.65, -.35, .9])
     light /= np.linalg.norm(light)
     halfway = light + np.array([0, 0, 1])
     halfway /= np.linalg.norm(halfway)
@@ -214,24 +217,72 @@ def _shade_satin(params, px, py, bounds, time_s, pxs, base):
     return base * (soft + weave)[..., None] + (base + (1 - base) * .48) * sheen[..., None] * .52
 
 
-def _shade_watercolor(params, px, py, bounds, time_s, pxs, base):
+def _shade_flowing_ice(params, px, py, bounds, time_s, pxs, base, glass):
     height = max(bounds.height(), 1.0)
-    qx = (px - bounds.left()) / height * (3.0 * params.scale)
-    qy = (py - bounds.top()) / height * (3.0 * params.scale)
+    qx = (px - bounds.left()) / height * params.scale
+    qy = (py - bounds.top()) / height * params.scale
     t = time_s * params.speed
-    fx, fy = math.sin(t * .31) * .16, (math.cos(t * .27) - 1) * .16
-    wash = (_ink_noise(qx * 1.15 + fx + 7, qy * 1.15 + fy + 19) * .65
-            + _ink_noise(qx * 2.7 - fx + 31, qy * 2.7 - fy + 5) * .25
-            + _ink_noise(qx * 6.2 + 3, qy * 6.2 + 47) * .10)
-    pigment = _smoothstep(.22, .78, wash)
-    tide = 1 - _smoothstep(.018, .075, np.abs(wash - .51))
-    paper_x, paper_y = (px - bounds.left()) / pxs, (py - bounds.top()) / pxs
-    grain = _ink_noise(paper_x * .72 + 13, paper_y * .72 + 9) - .5
-    fiber = _ink_noise(paper_x * .12 + 23, paper_y * 1.3 + 41) - .5
-    paper = np.array([.97, .96, .93]) + grain[..., None] * .045 + fiber[..., None] * .025
-    density = np.clip(.28 + pigment * .66 + tide * .13 + grain * .06, 0, 1)[..., None]
-    ink = base * (1 - tide[..., None] * .12)
-    return paper + (ink - paper) * density
+    vx, vy = qx * 2.6 + math.sin(t * .28) * .08, qy * 2.6 + (math.cos(t * .19) - 1) * .08
+    ix, iy, fx, fy = np.floor(vx), np.floor(vy), _fract(vx), _fract(vy)
+    a, b = _ink_hash(ix + 17, iy + 5), _ink_hash(ix + 18, iy + 5)
+    c, d = _ink_hash(ix + 17, iy + 6), _ink_hash(ix + 18, iy + 6)
+    plane = np.where(fx + fy < 1, a + (b - a) * fx + (c - a) * fy,
+                     d + (c - d) * (1 - fx) + (b - d) * (1 - fy))
+    band = (.5 + .5 * np.sin(qx * 2 + qy * 2.6 - t * .7 + .5 * _ink_noise(qx * .8, qy * .8))) ** 12
+    gx, gy = qx * 7, qy * 7
+    cx, cy = np.floor(gx), np.floor(gy)
+    seed = _ink_hash(cx + 31, cy + 13)
+    center_x, center_y = .2 + seed * .6, .2 + _ink_hash(cx + 7, cy + 53) * .6
+    radius = .035 + seed * .045
+    aa = 3.5 * params.scale * pxs / height
+    bubble = (1 - _smoothstep(.015, .035 + aa,
+              np.abs(np.sqrt((_fract(gx) - center_x) ** 2 + (_fract(gy) - center_y) ** 2) - radius))) * (seed >= .68)
+    col = base * .62 + (base + (1 - base) * .30 - base * .62) * (.30 + plane * .55)[..., None]
+    col += (1 - col) * np.clip(band * .50 + bubble * .20, 0, 1)[..., None]
+    if glass is None:
+        h, hx, hy = np.ones(px.shape), np.zeros(px.shape), np.zeros(px.shape)
+    else:
+        h = glass.height
+        step = glass.step * glass.supersample
+        zero = np.zeros(px.shape)
+        hx, hy = _shifted(h, step, zero) - _shifted(h, -step, zero), _shifted(h, zero, step) - _shifted(h, zero, -step)
+    nx, ny = -hx * 4, -hy * 4
+    inv = 1 / np.sqrt(nx * nx + ny * ny + 1)
+    light = np.array([-.5, -.7, .85]); light /= np.linalg.norm(light)
+    key = np.maximum((nx * light[0] + ny * light[1] + light[2]) * inv, 0)
+    rim = 1 - _smoothstep(.50, .92, h)
+    return col + (1 - col) * (rim * (.52 + key * .32))[..., None]
+
+
+def _shade_lava_embers(params, px, py, bounds, time_s, pxs, base):
+    height = max(bounds.height(), 1.0)
+    qx = (px - bounds.left()) / height * (4.0 * params.scale)
+    qy = (py - bounds.top()) / height * (4.0 * params.scale)
+    qx, qy = (qx + _ink_noise(qx * .8 + 5, qy * .8 + 29) * 1.15,
+              qy + _ink_noise(qx * .8 + 37, qy * .8 + 11) * 1.15)
+    cx, cy, lx, ly = np.floor(qx), np.floor(qy), _fract(qx), _fract(qy)
+    first, second = np.full_like(px, 100.0), np.full_like(px, 100.0)
+    for y in (-1, 0, 1):
+        for x in (-1, 0, 1):
+            sx, sy = _ink_hash(cx + x + 19, cy + y + 47), _ink_hash(cx + x + 61, cy + y + 13)
+            dx, dy = x + .15 + sx * .7 - lx, y + .15 + sy * .7 - ly
+            dist = dx * dx + dy * dy
+            second = np.where(dist < first, first, np.minimum(second, dist))
+            first = np.minimum(first, dist)
+    gap = np.sqrt(second) - np.sqrt(first)
+    aa = 2.0 * params.scale * pxs / height
+    channel = 1 - _smoothstep(.02 + aa, .12 + aa, gap)
+    core = 1 - _smoothstep(.2 * aa, .03 + aa, gap)
+    t = time_s * params.speed
+    heat = .70 + .22 * np.sin(t * 2.2 + qx * 1.7 + qy * .8) + .08 * np.sin(t * 4.6 + qy * 3)
+    brightest = float(base.max())
+    tint = base / max(brightest, .001)
+    hot = tint + (1 - tint) * (core * heat * .72)[..., None]
+    rough = _ink_noise(qx * 7.5 + 7, qy * 7.5 + 23)
+    rock = base * .045 + .012 + rough[..., None] * .035
+    embers = _smoothstep(.76, .91, _ink_noise(qx * 13 + 43, qy * 13 + 3)) * .10
+    glow = np.exp(-gap * 9) * .18
+    return rock * (1 - channel * .75)[..., None] + hot * (channel * (.4 + .6 * heat))[..., None] + tint * ((glow + embers) * heat)[..., None]
 
 
 @dataclass(frozen=True)
@@ -432,8 +483,10 @@ def _shade(
         col = _shade_foil(params, px, py, bounds, t, pxs, base)
     elif params.kind == "satin":
         col = _shade_satin(params, px, py, bounds, t, pxs, base)
-    elif params.kind == "watercolor":
-        col = _shade_watercolor(params, px, py, bounds, t, pxs, base)
+    elif params.kind == "flowing_ice":
+        col = _shade_flowing_ice(params, px, py, bounds, t, pxs, base, glass)
+    elif params.kind == "lava_embers":
+        col = _shade_lava_embers(params, px, py, bounds, t, pxs, base)
     elif params.kind == "iridescent":
         phase = (
             (ux * 1.45 + uy * 0.75) * scale
@@ -519,7 +572,7 @@ def render_material_image(
     """Shade ``area`` (layout px) into a premultiplied image of ``area * supersample`` pixels.
 
     ``bounds`` anchors the shader's ink domain. Original gradient-like materials
-    clamp uv to 0..1; foil, satin and watercolor continue their local texture
+    clamp uv to 0..1; foil, satin, ice and lava continue their local texture
     outside the box, matching Skia on outlines. Glass kinds read ``glass``
     (from :func:`glass_field` on the same ``area`` and ``supersample``); without
     it they render flat glass, as Skia does for paints with no outline.
@@ -567,11 +620,11 @@ def material_brush(
     """
     params = material_params(fill)
     t = representative_time_s(params) if time_s is None else float(time_s)
-    if params.kind == "inverse_grunge":
+    if params.kind in STATIC_MATERIAL_KINDS:
         t = 0.0
     pad = max(float(margin), 0.0) + 2.0
     area = bounds.adjusted(-pad, -pad, pad, pad)
-    is_glass = params.kind in GLASS_MATERIAL_KINDS
+    is_glass = params.kind in SHAPED_MATERIAL_KINDS
     if is_glass and glass_groups:
         # Cover every glyph the brush may paint, plus the bevel's blur reach.
         for group in glass_groups:

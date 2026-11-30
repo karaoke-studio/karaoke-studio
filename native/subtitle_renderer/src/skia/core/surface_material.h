@@ -15,7 +15,7 @@ namespace subtitle::skia {
 
 enum class MaterialKind {
     None, Chrome, Iridescent, Halftone, Sparkle, InverseGrunge, LiquidGlass, FrostedGlass,
-    CrumpledFoil, Satin, Watercolor
+    CrumpledFoil, Satin, FlowingIce, LavaEmbers
 };
 
 // Blurred glyph coverage in the material's local space: the glass bevel height.
@@ -45,6 +45,7 @@ struct MaterialPaint {
 
     explicit operator bool() const { return kind != MaterialKind::None; }
     bool isGlass() const { return kind == MaterialKind::LiquidGlass || kind == MaterialKind::FrostedGlass; }
+    bool usesShape() const { return isGlass() || kind == MaterialKind::FlowingIce; }
     sk_sp<SkShader> shaderAt(int timeMs) const;
 };
 

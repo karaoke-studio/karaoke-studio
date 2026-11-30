@@ -1682,7 +1682,7 @@ class RoleFillPagesBuilder:
             host._paint_material_speed_control.setValue(40)
         finally:
             host._paint_material_speed_control.blockSignals(False)
-        host._paint_material_speed_control.setToolTip("材质流光/闪烁/纹理漂移速度（0% = 静态）")
+        host._paint_material_speed_control.setToolTip("反光流动或明暗闪烁速度；熔岩余烬只改变热光明暗，裂纹保持固定")
         host._paint_material_speed_control.valueChanged.connect(
             lambda value: host._update_current_fill(material_speed_pct=value)
         )
@@ -1720,7 +1720,7 @@ class RoleFillPagesBuilder:
         layout.addWidget(host._paint_material_color_field, 1, 0, 1, 2, Qt.AlignmentFlag.AlignBottom)
         layout.addWidget(host._paint_material_spot_field, 1, 1, Qt.AlignmentFlag.AlignBottom)
         host._paint_material_spot_field.hide()
-        host._paint_material_speed_field = property_field("流动速度", host._paint_material_speed_control)
+        host._paint_material_speed_field = property_field("变化速度", host._paint_material_speed_control)
         host._paint_material_size_field = property_field("纹理大小", host._paint_material_size_control)
         layout.addWidget(host._paint_material_speed_field, 2, 0, 1, 2)
         layout.addWidget(host._paint_material_size_field, 2, 0, 1, 2)
