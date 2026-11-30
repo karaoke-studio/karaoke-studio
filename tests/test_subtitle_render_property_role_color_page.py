@@ -393,7 +393,7 @@ def test_surface_material_serialization_property_panel_and_preview(qapp) -> None
     assert panel._current_paint_fill().material_spot_color is None
     assert panel._paint_material_spot_color_btn.color.upper() == "#0083ED"
 
-    for kind in ("crumpled_foil", "satin", "flowing_ice", "lava_embers"):
+    for kind in ("crumpled_foil", "satin", "flowing_ice", "lava_embers", "water_surface"):
         panel._paint_material_kind_combo.setCurrentIndex(panel._paint_material_kind_combo.findData(kind))
         assert panel._current_paint_fill().material_kind == kind
         assert panel._paint_material_speed_field.isHidden() == (kind in {"crumpled_foil"})

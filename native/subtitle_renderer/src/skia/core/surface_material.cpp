@@ -116,6 +116,58 @@ const sk_sp<SkRuntimeEffect>& satinEffect() {
     return effect;
 }
 
+const sk_sp<SkRuntimeEffect>& waterSurfaceEffect() {
+    static const auto effect = texturedEffect(R"(
+        uniform shader u_height;
+        uniform float u_step;
+
+        half4 main(float2 p) {
+            float h = u_height.eval(p).a;
+            float2 grad = float2(u_height.eval(p + float2(u_step, 0)).a - u_height.eval(p - float2(u_step, 0)).a,
+                                 u_height.eval(p + float2(0, u_step)).a - u_height.eval(p - float2(0, u_step)).a);
+            float frequency = 11.0 * u_scale / max(u_bounds.w, 1.0);
+            float2 q = (p - u_bounds.xy + grad * (2.6 * u_step)) * frequency * float2(0.30, 1);
+            float t = u_time * u_speed * 4.4; // About 1.4 s per main wave at 40%.
+            float swell = 0.43 * sin(dot(q, float2(0.72, 0.42)) - 0.46 * t);
+            float phase = q.y + 0.24 * q.x + swell - 2.55 * t + 1.15;
+            float crossRipple = sin(dot(q, float2(-1.36, 1.83)) + 0.48 * swell - 3.58 * t);
+            float slope = 0.76 * sin(phase) + 0.24 * crossRipple;
+            float detail = 1.0 - smoothstep(0.48, 1.4, frequency * u_pxScale);
+            float face = smoothstep(-0.49, 0.62, slope);
+            float crest = smoothstep(0.54, 0.84, slope);
+
+            float3 base = u_base.rgb;
+            float luma = dot(base, float3(0.2126, 0.7152, 0.0722));
+            float3 deep = clamp(mix(float3(luma), base, 1.28), 0.0, 1.0) * 0.36;
+            float3 sky = mix(base, float3(0.72, 0.87, 1.0), 0.73);
+            float3 body = mix(deep, base * 0.79, mix(0.45, face, detail));
+            float3 col = mix(body, sky, (0.12 * face + 0.65 * crest) * detail);
+
+            // Jittered points have a fixed pixel radius even on short glyphs.
+            float2 pixels = (p - u_bounds.xy) / u_pxScale;
+            float2 grid = pixels / 6.0;
+            float2 cell = floor(grid);
+            float seed = grainHash(cell + float2(11, 53));
+            float2 center = 0.30 + 0.40 * float2(grainHash(cell + float2(47, 13)),
+                                                 grainHash(cell + float2(23, 81)));
+            float point = 1.0 - smoothstep(0.22, 1.24, length((fract(grid) - center) * 6.0));
+            // Keep a separate clock for sparkles, with a true freeze at zero speed.
+            float flashTime = u_speed > 0.0 ? u_time : 0.0;
+            float twinkle = pow(0.5 + 0.5 * sin(flashTime * (12.0 + 6.0 * seed) + seed * 37.0), 3.0);
+            float glint = step(0.78, seed) * point * (0.25 + 0.75 * twinkle) * crest * detail;
+            col = mix(col, float3(0.96, 0.985, 1.0), 0.93 * glint);
+
+            // The upper lip catches the sky while the lower lip darkens into the water.
+            float rim = smoothstep(0.43, 0.61, h) * (1.0 - smoothstep(0.63, 0.88, h));
+            float side = grad.y - 0.21 * grad.x;
+            col *= 1.0 - 0.37 * rim * smoothstep(0.025, 0.23, -side);
+            col = mix(col, sky, 0.55 * rim * smoothstep(0.025, 0.23, side));
+            return half4(clamp(col, 0.0, 1.0) * u_base.a, u_base.a);
+        }
+    )");
+    return effect;
+}
+
 const sk_sp<SkRuntimeEffect>& flowingIceEffect() {
     static const auto effect = texturedEffect(R"(
         uniform shader u_height;
@@ -512,7 +564,9 @@ const sk_sp<SkRuntimeEffect>& glassEffect() {
 }
 
 sk_sp<SkShader> shapedMaterialShader(const MaterialPaint& material, int timeMs) {
-    SkRuntimeShaderBuilder builder(material.kind == MaterialKind::FlowingIce ? flowingIceEffect() : glassEffect());
+    const auto& effect = material.kind == MaterialKind::FlowingIce ? flowingIceEffect()
+        : material.kind == MaterialKind::WaterSurface ? waterSurfaceEffect() : glassEffect();
+    SkRuntimeShaderBuilder builder(effect);
     if (material.kind == MaterialKind::FlowingIce) builder.child("u_ice") = flowingIceTextureShader();
     float step = 0.5f;
     if (material.glass) {
@@ -521,7 +575,7 @@ sk_sp<SkShader> shapedMaterialShader(const MaterialPaint& material, int timeMs) 
             &material.glass.imageToLocal);
         step = std::max(material.glass.sigma * 0.5f, 0.5f);
     } else {
-        // No outline available: flat glass with neither bevel nor rim.
+        // No outline available: shade a flat surface, without an edge.
         builder.child("u_height") = SkShaders::Color(SK_ColorWHITE);
     }
     const auto& b = material.bounds;
@@ -608,8 +662,7 @@ sk_sp<SkShader> MaterialPaint::shaderAt(int timeMs) const {
         builder.uniform("u_density") = scale;
     } else builder.uniform("u_scale") = scale;
     if (kind == MaterialKind::Halftone || kind == MaterialKind::Sparkle || kind == MaterialKind::InverseGrunge
-        || kind == MaterialKind::CrumpledFoil || kind == MaterialKind::Satin || kind == MaterialKind::FlowingIce
-        || kind == MaterialKind::LavaEmbers)
+        || kind == MaterialKind::CrumpledFoil || kind == MaterialKind::Satin || kind == MaterialKind::LavaEmbers)
         builder.uniform("u_pxScale") = std::max(layoutScale, 0.25f);
     return builder.makeShader();
 }
@@ -625,6 +678,7 @@ MaterialPaint surfaceMaterial(const krok::subtitle::native::PaintStyle& paint, c
         : paint.materialKind == "crumpled_foil" ? MaterialKind::CrumpledFoil
         : paint.materialKind == "satin" ? MaterialKind::Satin
         : paint.materialKind == "flowing_ice" ? MaterialKind::FlowingIce
+        : paint.materialKind == "water_surface" ? MaterialKind::WaterSurface
         : paint.materialKind == "lava_embers" ? MaterialKind::LavaEmbers : MaterialKind::Chrome;
     const auto& c = paint.color;
     const std::uint32_t argb = (std::uint32_t(c.alpha) << 24) | (std::uint32_t(c.red) << 16)

@@ -2242,7 +2242,7 @@ def test_skia_surface_materials_gpu_raster_parity_animation_and_roles(binary, re
 
     outputs = {}
     for kind in ('chrome', 'iridescent', 'halftone', 'sparkle', 'inverse_grunge',
-                 'crumpled_foil', 'satin', 'flowing_ice', 'lava_embers'):
+                 'crumpled_foil', 'satin', 'flowing_ice', 'lava_embers', 'water_surface'):
         mat = PaintFill(
             mode='material',
             color='#FFE699FF',
@@ -2469,7 +2469,7 @@ def test_static_surfaces_ignore_stored_speed_and_absolute_time(binary, reading, 
     assert np.array_equal(*outputs)
 
 
-@pytest.mark.parametrize('kind', ['crumpled_foil', 'satin', 'flowing_ice', 'lava_embers'])
+@pytest.mark.parametrize('kind', ['crumpled_foil', 'satin', 'flowing_ice', 'lava_embers', 'water_surface'])
 @pytest.mark.parametrize('dpr', [1, 1.5])
 @pytest.mark.parametrize('space,role', [('line', False), ('glyph', True)])
 def test_textured_material_wipe_freeze_alpha_and_seek(binary, reading, kind, dpr, space, role):
@@ -2519,9 +2519,9 @@ def test_textured_material_wipe_freeze_alpha_and_seek(binary, reading, kind, dpr
 @pytest.mark.parametrize('kind,spot', [
     ('chrome', None), ('iridescent', None), ('halftone', None), ('sparkle', None),
     ('inverse_grunge', None), ('inverse_grunge', '#4080FF'), ('inverse_grunge', '#804080FF'),
-    ('crumpled_foil', None), ('satin', None), ('flowing_ice', None), ('lava_embers', None),
+    ('crumpled_foil', None), ('satin', None), ('flowing_ice', None), ('lava_embers', None), ('water_surface', None),
 ], ids=['chrome', 'iridescent', 'halftone', 'sparkle', 'inverse_grunge', 'inverse-grunge-custom', 'inverse-grunge-alpha',
-        'crumpled-foil', 'satin', 'ice-frost', 'lava-embers'])
+        'crumpled-foil', 'satin', 'ice-frost', 'lava-embers', 'water-surface'])
 def test_editor_material_preview_port_matches_skia_shader(binary, reading, kind, spot):
     """属性面板材质预览的 numpy 移植与 Skia 着色器逐像素一致。"""
     from PyQt6.QtCore import QRectF
@@ -2560,7 +2560,7 @@ def test_editor_material_preview_port_matches_skia_shader(binary, reading, kind,
     # Without an outline the line's ink box is the material's uv domain.
     bounds = QRectF(float(xs.min()), float(ys.min()),
                     float(xs.max() + 1 - xs.min()), float(ys.max() + 1 - ys.min()))
-    if kind in {'inverse_grunge', 'crumpled_foil', 'satin', 'flowing_ice', 'lava_embers'}:
+    if kind in {'inverse_grunge', 'crumpled_foil', 'satin', 'flowing_ice', 'lava_embers', 'water_surface'}:
         # Fine fixed wear needs the exact subpixel ink origin, not its AA pixel bbox.
         left, top, right, bottom = ir['skia_layout']['lines'][0]['body_gradient_bounds']
         bounds = QRectF(left, top, right - left, bottom - top)
@@ -2575,7 +2575,7 @@ def test_editor_material_preview_port_matches_skia_shader(binary, reading, kind,
     ptr.setsize(image.sizeInBytes())
     port = np.frombuffer(ptr, np.uint8).reshape(image.height(), image.bytesPerLine() // 4, 4)
     solid = (coverage[0][..., 3] if spot is not None else alpha) > 250
-    if kind == 'flowing_ice':
+    if kind in {'flowing_ice', 'water_surface'}:
         from krok_helper.subtitle_render.frontend.properties.controls.material_preview import _gaussian_blur
         # The flat port has no glyph-height input; compare its optical interior.
         # The shaped edge is covered separately by the bevel and floating-preview tests.

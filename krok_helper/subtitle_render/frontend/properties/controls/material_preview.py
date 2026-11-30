@@ -219,6 +219,55 @@ def _shade_satin(params, px, py, bounds, time_s, pxs, base):
     return base * (soft + weave)[..., None] + (base + (1 - base) * .48) * sheen[..., None] * .52
 
 
+def _shade_water_surface(params, px, py, bounds, time_s, pxs, base, glass):
+    x, y = px - bounds.left(), py - bounds.top()
+    if glass is None:
+        h, gx, gy, step = 1., 0., 0., .5
+    else:
+        h, step = glass.height, glass.step
+        tap = step * glass.supersample
+        zero = np.zeros_like(h)
+        gx = _shifted(h, tap, zero) - _shifted(h, -tap, zero)
+        gy = _shifted(h, zero, tap) - _shifted(h, zero, -tap)
+
+    frequency = 11 * params.scale / max(bounds.height(), 1.0)
+    qx = (x + gx * (2.6 * step)) * frequency * .30
+    qy = (y + gy * (2.6 * step)) * frequency
+    t = time_s * params.speed * 4.4
+    swell = .43 * np.sin(.72 * qx + .42 * qy - .46 * t)
+    phase = qy + .24 * qx + swell - 2.55 * t + 1.15
+    cross_ripple = np.sin(-1.36 * qx + 1.83 * qy + .48 * swell - 3.58 * t)
+    slope = .76 * np.sin(phase) + .24 * cross_ripple
+    detail = 1 - _smoothstep(.48, 1.4, frequency * pxs)
+    face = _smoothstep(-.49, .62, slope)
+    crest = _smoothstep(.54, .84, slope)
+
+    luma = base @ [.2126, .7152, .0722]
+    deep = np.clip(luma + (base - luma) * 1.28, 0, 1) * .36
+    sky = base * .27 + np.array([.72, .87, 1.]) * .73
+    body = deep + (base * .79 - deep) * (.45 + (face - .45) * detail)[..., None]
+    col = body + (sky - body) * ((.12 * face + .65 * crest) * detail)[..., None]
+
+    grid_x, grid_y = x / pxs / 6, y / pxs / 6
+    cell_x, cell_y = np.floor(grid_x), np.floor(grid_y)
+    seed = _ink_hash(cell_x + 11, cell_y + 53)
+    center_x = .30 + .40 * _ink_hash(cell_x + 47, cell_y + 13)
+    center_y = .30 + .40 * _ink_hash(cell_x + 23, cell_y + 81)
+    distance = np.hypot(_fract(grid_x) - center_x, _fract(grid_y) - center_y) * 6
+    point = 1 - _smoothstep(.22, 1.24, distance)
+    flash_time = time_s if params.speed > 0 else 0.
+    twinkle = (.5 + .5 * np.sin(flash_time * (12 + 6 * seed) + seed * 37)) ** 3
+    glint = (seed >= .78) * point * (.25 + .75 * twinkle) * crest * detail
+    col += (np.array([.96, .985, 1.]) - col) * (.93 * glint)[..., None]
+
+    if glass is not None:
+        rim = _smoothstep(.43, .61, h) * (1 - _smoothstep(.63, .88, h))
+        side = gy - .21 * gx
+        col *= (1 - .37 * rim * _smoothstep(.025, .23, -side))[..., None]
+        col += (sky - col) * (.55 * rim * _smoothstep(.025, .23, side))[..., None]
+    return col
+
+
 @lru_cache(maxsize=1)
 def _ice_texture():
     path = Path(__file__).resolve().parents[4] / "assets/materials/flowing_ice.png"
@@ -514,6 +563,8 @@ def _shade(
         col = _shade_satin(params, px, py, bounds, t, pxs, base)
     elif params.kind == "flowing_ice":
         col = _shade_flowing_ice(params, px, py, bounds, t, pxs, base, glass)
+    elif params.kind == "water_surface":
+        col = _shade_water_surface(params, px, py, bounds, t, pxs, base, glass)
     elif params.kind == "lava_embers":
         col = _shade_lava_embers(params, px, py, bounds, t, pxs, base)
     elif params.kind == "iridescent":
@@ -601,7 +652,7 @@ def render_material_image(
     """Shade ``area`` (layout px) into a premultiplied image of ``area * supersample`` pixels.
 
     ``bounds`` anchors the shader's ink domain. Original gradient-like materials
-    clamp uv to 0..1; foil, satin, ice and lava continue their local texture
+    clamp uv to 0..1; foil, satin, ice, water and lava continue their local texture
     outside the box, matching Skia on outlines. Glass kinds read ``glass``
     (from :func:`glass_field` on the same ``area`` and ``supersample``); without
     it they render flat glass, as Skia does for paints with no outline.

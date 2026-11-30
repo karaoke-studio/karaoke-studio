@@ -91,7 +91,7 @@ def textured_export_project(supported_project, tmp_path):
         QFontDatabase.removeApplicationFont(font_id)
 
 
-@pytest.mark.parametrize('kind', ['crumpled_foil', 'satin', 'flowing_ice', 'lava_embers'])
+@pytest.mark.parametrize('kind', ['crumpled_foil', 'satin', 'flowing_ice', 'lava_embers', 'water_surface'])
 def test_textured_material_png_export_matches_native(binary, textured_export_project, export_target, tmp_path, kind):
     track, style = textured_export_project
     before = PaintFill(mode='material', color='#80D7A639', material_kind=kind)

@@ -246,6 +246,10 @@ MATERIAL_META: dict[str, AnimationPreviewMeta] = {
         "冰透流光",
         "层叠冰片、乳白微裂隙、霜雾和细碎冰芯构成通透冰层；主色调决定冰色，光泽缓缓变化，速度为 0 时静止。",
     ),
+    "water_surface": AnimationPreviewMeta(
+        "水面波光",
+        "横向长波映出偏冷的天空反光，波峰有细碎闪点，笔画边缘有轻微折射。主色调决定水色，速度为 0 时静止。",
+    ),
     "lava_embers": AnimationPreviewMeta(
         "熔岩余烬",
         "暗色岩壳的裂隙透出熔光与余烬；裂隙色相遵循主色调，高光只向白色提亮。速度控制明暗，0 时静止。",

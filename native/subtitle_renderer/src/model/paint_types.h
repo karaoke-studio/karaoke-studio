@@ -74,7 +74,8 @@ inline bool isMaterialMode(const std::string& mode) {
 inline bool isKnownMaterialKind(std::string_view kind) {
     return kind == "chrome" || kind == "iridescent" || kind == "halftone" || kind == "sparkle"
         || kind == "inverse_grunge" || kind == "liquid_glass" || kind == "frosted_glass"
-        || kind == "crumpled_foil" || kind == "satin" || kind == "flowing_ice" || kind == "lava_embers";
+        || kind == "crumpled_foil" || kind == "satin" || kind == "flowing_ice" || kind == "lava_embers"
+        || kind == "water_surface";
 }
 
 inline bool isGlassMaterialKind(std::string_view kind) {

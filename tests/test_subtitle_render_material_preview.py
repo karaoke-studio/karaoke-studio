@@ -22,7 +22,7 @@ from krok_helper.subtitle_render.frontend.properties.controls.material_preview i
 )
 
 BOUNDS = QRectF(10.0, 20.0, 120.0, 60.0)
-TEXTURED_KINDS = ("crumpled_foil", "satin", "flowing_ice", "lava_embers")
+TEXTURED_KINDS = ("crumpled_foil", "satin", "flowing_ice", "lava_embers", "water_surface")
 
 
 def _pixels(image: QImage) -> np.ndarray:
@@ -154,6 +154,34 @@ def test_flowing_ice_keeps_opaque_icy_edges_and_animated_interior(qapp):
     assert shaped[..., :3][rim].mean() > flat[..., :3][rim].mean() + 8
     assert (shaped[..., 3] == 255).all()
     assert not np.array_equal(shaped, render(4, field))
+
+
+def test_water_surface_glints_keep_their_own_clock():
+    # Both frames have the same wave phase. The clock difference should be
+    # visible only in the sparse points on the crests.
+    slow = _render("water_surface", .9, speed=40, color="#38BCE6").reshape(-1, 4)
+    fast = _render("water_surface", .3, speed=120, color="#38BCE6").reshape(-1, 4)
+    delta = np.abs(slow.astype(int) - fast).max(axis=1)
+    assert delta.max() > 8
+    assert (delta > 1).mean() < .05
+
+
+def test_water_surface_height_map_lights_the_upper_edge_and_preserves_alpha(qapp):
+    path = QPainterPath()
+    path.addRect(BOUNDS)
+    area = BOUNDS.adjusted(-16, -16, 16, 16)
+    params = material_params(PaintFill(mode="material", color="#8038BCE6", material_kind="water_surface"))
+    field = glass_field([[path]], area)
+
+    def render(glass):
+        return _pixels(render_material_image(params, bounds=BOUNDS, area=area, time_s=0,
+                                             glass=glass)).reshape(92, 152, 4)
+
+    shaped, flat = render(field), render(None)
+    assert (shaped[..., 3] == 128).all()
+    delta = shaped[..., :3].astype(int) - flat[..., :3]
+    assert delta[16:20, 30:122].mean() > 4
+    assert delta[72:76, 30:122].mean() < -2
 
 
 def test_bundled_ice_repeats_continuously_without_reflecting_the_picture():
