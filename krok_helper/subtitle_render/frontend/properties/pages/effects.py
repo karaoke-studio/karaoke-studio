@@ -244,6 +244,33 @@ def post_filter_param_label(kind: str, percent: int) -> str:
     return POST_FILTER_PARAM_LABELS.get(kind, "细节参数")
 
 
+def make_post_filter_combo(parent: QWidget, style_provider: Callable):
+    """逐行特效和全局属性面板使用同一目录、分类导航和悬停样片。"""
+    combo = make_effect_preview_combo("post_filter", parent, style_provider=style_provider)
+    compact_property_control(combo)
+    tab_labels = dict(POST_FILTER_CATEGORY_TABS)
+    for title, members in POST_FILTER_GROUPS:
+        combo.add_group(title, members, tab_label=tab_labels[title])
+    return combo
+
+
+def make_post_filter_sliders(
+    spin_factory: Callable[..., Any] = timing_spin,
+) -> tuple[CanvasSliderSpinBox, CanvasSliderSpinBox]:
+    """全局面板和逐行弹窗共用强度、细节滑条，两处使用相同的百分比范围和提示。"""
+    strength = CanvasSliderSpinBox(spin_factory(0, 100, suffix=" %"))
+    param = CanvasSliderSpinBox(spin_factory(0, 100, suffix=" %"))
+    for control in (strength, param):
+        control.set_slider_range(0, 100)
+        control.setValue(50)
+    strength.setToolTip("画面后期总体强度（0% = 无效果，100% = 全强度）")
+    param.setToolTip(
+        "细节参数随滤镜类型变化。拖尾角度 0% 为水平、25% 为 45°、50% 为竖直；"
+        "星芒长度越大，亮点向四个方向延伸越远。扰动范围越大，一起偏移的笔画区域越宽。"
+    )
+    return strength, param
+
+
 class EffectsPropertyPageBuilder:
     """Build effect controls while leaving style transitions with the host."""
 
@@ -1273,13 +1300,7 @@ class EffectsPropertyPageBuilder:
 
         host._post_filter_enabled_switch.toggled.connect(_on_toggled)
 
-        combo = make_effect_preview_combo(
-            "post_filter", section, style_provider=lambda: getattr(host, "_style", None),
-        )
-        compact_property_control(combo)
-        tab_labels = dict(POST_FILTER_CATEGORY_TABS)
-        for title, members in POST_FILTER_GROUPS:
-            combo.add_group(title, members, tab_label=tab_labels[title])
+        combo = make_post_filter_combo(section, lambda: getattr(host, "_style", None))
 
         def _select_filter(_index: int) -> None:
             # 类型与建议触发时机一次生效，避免中途按旧触发条件多渲染一次。
@@ -1336,35 +1357,13 @@ class EffectsPropertyPageBuilder:
             )
         )
 
-        host._post_filter_strength_control = CanvasSliderSpinBox(
-            self._spin_factory(0, 100, suffix=" %")
-        )
-        host._post_filter_strength_control.set_slider_range(0, 100)
-        host._post_filter_strength_control.blockSignals(True)
-        try:
-            host._post_filter_strength_control.setValue(50)
-        finally:
-            host._post_filter_strength_control.blockSignals(False)
-        host._post_filter_strength_control.setToolTip(
-            "画面后期总体强度（0% = 无效果，100% = 全强度）"
+        host._post_filter_strength_control, host._post_filter_param_control = make_post_filter_sliders(
+            self._spin_factory
         )
         host._post_filter_strength_control.valueChanged.connect(
             lambda value: host._update_style(post_filter_strength_pct=value)
         )
 
-        host._post_filter_param_control = CanvasSliderSpinBox(
-            self._spin_factory(0, 100, suffix=" %")
-        )
-        host._post_filter_param_control.set_slider_range(0, 100)
-        host._post_filter_param_control.blockSignals(True)
-        try:
-            host._post_filter_param_control.setValue(50)
-        finally:
-            host._post_filter_param_control.blockSignals(False)
-        host._post_filter_param_control.setToolTip(
-            "细节参数随滤镜类型变化。拖尾角度 0% 为水平、25% 为 45°、50% 为竖直；"
-            "星芒长度越大，亮点向四个方向延伸越远。扰动范围越大，一起偏移的笔画区域越宽。"
-        )
         host._post_filter_param_control.valueChanged.connect(
             lambda value: host._update_style(post_filter_param_pct=value)
         )

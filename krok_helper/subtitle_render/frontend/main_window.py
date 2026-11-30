@@ -346,6 +346,7 @@ from krok_helper.subtitle_render.domain.timing import (
     remap_track_role_labels,
     GuideSymbol,
     LineAnimationOverride,
+    LinePostFilterOverride,
     SourceLineGroup,
     SubtitleLoadingSettings,
     TimingTrack,
@@ -4059,6 +4060,9 @@ class SubtitleRenderWindow(QWidget):
         )
         self._lyrics_panel.animationOverrideRequested.connect(
             self._on_line_animation_override_requested
+        )
+        self._lyrics_panel.postFilterOverrideRequested.connect(
+            lambda rows, value: self._on_line_animation_override_requested(rows, value, post_filter=True)
         )
         self._lyrics_panel.wipeReverseRequested.connect(
             self._on_wipe_reverse_requested
@@ -8017,7 +8021,7 @@ class SubtitleRenderWindow(QWidget):
         self._refresh_after_display_edit(track_index)
 
     def _on_line_animation_override_requested(
-        self, rows: list[int], override: Optional[LineAnimationOverride]
+        self, rows: list[int], override: LineAnimationOverride | LinePostFilterOverride | None, *, post_filter: bool = False
     ) -> None:
         """歌词列表批量修改逐行特效：应用、入撤销栈并立即刷新预览。"""
         track_index = self._active_source_index
@@ -8027,14 +8031,16 @@ class SubtitleRenderWindow(QWidget):
         valid_rows = sorted({int(row) for row in rows if 0 <= int(row) < len(track.lines)})
         if not valid_rows:
             return
-        old_values = tuple(track.lines[row].animation_override for row in valid_rows)
+        field = "post_filter_override" if post_filter else "animation_override"
+        old_values = tuple(getattr(track.lines[row], field) for row in valid_rows)
         new_values = tuple(override for _row in valid_rows)
         if old_values == new_values:
             return
         for row in valid_rows:
-            track.lines[row].animation_override = override
+            setattr(track.lines[row], field, override)
+        # 各行原值独立入栈，撤销一次批量指定滤镜可恢复整组选中行。
         self._undo_stack.append(
-            ("animation", track_index, tuple(valid_rows), old_values, new_values)
+            ("post_filter" if post_filter else "animation", track_index, tuple(valid_rows), old_values, new_values)
         )
         del self._undo_stack[:-_UNDO_STACK_LIMIT]
         self._redo_stack.clear()
@@ -8234,15 +8240,16 @@ class SubtitleRenderWindow(QWidget):
         return True
 
     def _restore_animation_overrides(
-        self, track_index: int, rows: object, values: object
+        self, track_index: int, rows: object, values: object, *, post_filter: bool = False
     ) -> bool:
         track = self._track_by_index(track_index)
         if track is None or not isinstance(rows, tuple) or not isinstance(values, tuple):
             return False
         if len(rows) != len(values) or any(not 0 <= row < len(track.lines) for row in rows):
             return False
+        field = "post_filter_override" if post_filter else "animation_override"
         for row, value in zip(rows, values):
-            track.lines[row].animation_override = value
+            setattr(track.lines[row], field, value)
         self._refresh_after_display_edit(track_index)
         if track_index == self._active_source_index:
             for row in rows:

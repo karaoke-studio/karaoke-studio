@@ -10,6 +10,7 @@ from krok_helper.subtitle_render.domain.timing import (
     normalized_wind_direction,
     GuideSymbol,
     LineAnimationOverride,
+    LinePostFilterOverride,
     SubtitleLoadingSettings,
     TrackPage,
     TrackPagePlan,
@@ -125,6 +126,50 @@ def track_page_plan_from_dict(value: object) -> Optional[TrackPagePlan]:
         if pages:
             sections.append(TrackSection(pages=pages))
     return TrackPagePlan(sections=sections)
+
+
+def line_post_filter_override_to_dict(override: Optional[LinePostFilterOverride]) -> Optional[dict]:
+    """按行保存明确的关闭或完整滤镜参数；空值继续继承全局。"""
+    if override is None:
+        return None
+    if override.kind == "none":
+        return {"kind": "none"}
+    return {
+        "kind": override.kind,
+        "trigger": override.trigger,
+        "strength_pct": override.strength_pct,
+        "param_pct": override.param_pct,
+        "turbulence_preset": override.turbulence_preset,
+    }
+
+
+def line_post_filter_override_from_dict(value: object) -> Optional[LinePostFilterOverride]:
+    """按全局目录校验稳定 ID；缺失和未知 ID 不会在旧工程里意外启用滤镜。"""
+    from krok_helper.subtitle_render.domain.models import POST_FILTER_LABELS, POST_FILTER_TURBULENCE_PRESETS
+
+    if not isinstance(value, dict):
+        return None
+    kind = value.get("kind")
+    if kind == "none":
+        return LinePostFilterOverride()
+    if not isinstance(kind, str) or kind not in POST_FILTER_LABELS:
+        return None
+
+    def percent(key: str) -> int:
+        try:
+            return max(0, min(100, int(value.get(key, 50))))
+        except (TypeError, ValueError, OverflowError):
+            return 50
+
+    trigger = value.get("trigger")
+    preset = value.get("turbulence_preset")
+    return LinePostFilterOverride(
+        kind=kind,
+        trigger=trigger if trigger in ("always", "singing", "transition") else "always",
+        strength_pct=percent("strength_pct"),
+        param_pct=percent("param_pct"),
+        turbulence_preset=preset if isinstance(preset, str) and preset in POST_FILTER_TURBULENCE_PRESETS else "standard",
+    )
 
 
 def line_animation_override_to_dict(

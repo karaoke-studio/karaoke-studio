@@ -50,7 +50,7 @@ class EditRestorePort(Protocol):
     ) -> bool: ...
 
     def _restore_animation_overrides(
-        self, track_index: int, rows: object, values: object
+        self, track_index: int, rows: object, values: object, *, post_filter: bool = False
     ) -> bool: ...
 
     def _restore_wipe_reverse_rows(
@@ -169,6 +169,11 @@ def _restore_command(
         _kind, track_index, rows, old_values, new_values = command
         return restorer._restore_animation_overrides(
             track_index, rows, new_values if use_new_value else old_values
+        )
+    if len(command) == 5 and kind == "post_filter":
+        _kind, track_index, rows, old_values, new_values = command
+        return restorer._restore_animation_overrides(
+            track_index, rows, new_values if use_new_value else old_values, post_filter=True
         )
     if len(command) == 5 and kind == "wipe_reverse":
         _kind, track_index, rows, old_values, new_values = command

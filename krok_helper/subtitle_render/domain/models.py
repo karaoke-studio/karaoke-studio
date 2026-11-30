@@ -63,6 +63,7 @@ from krok_helper.subtitle_render.domain.timing import (
     GuideSymbol,
     KaraokeAnimation,
     LineAnimationOverride,
+    LinePostFilterOverride,
     LineBreakKind,
     RubyAnnotation,
     SING_FX_KINDS,
@@ -1963,7 +1964,19 @@ def style_with_line_animation(style: Style, line: TimingLine) -> Style:
             else merged.scanline_forward_enabled
         )
         scanline_active = bool(merged.scanline_enabled and direction_enabled)
-    merged = replace(merged, scanline_enabled=scanline_active)
+    # 滤镜有自己的继承开关。只改滤镜的行仍会使用全局出入场、唱字和段首尾规则。
+    effect = line.post_filter_override
+    paint: dict[str, object] = {"scanline_enabled": scanline_active}
+    if effect is not None:
+        paint.update(
+            post_filter_enabled=effect.kind != "none",
+            post_filter_kind=effect.kind,
+            post_filter_trigger=effect.trigger,
+            post_filter_strength_pct=effect.strength_pct,
+            post_filter_param_pct=effect.param_pct,
+            post_filter_turbulence_preset=effect.turbulence_preset,
+        )
+    merged = replace(merged, **paint)
     if override is not None and override.sing_fx != "inherit":
         # 唱字装饰粒子与唱字动画同语义：inherit 留全局档，其余档写进行样式。
         # sing_fx 不属于 StyleTimingConfig（非时间字段），flat 字段直接替换。

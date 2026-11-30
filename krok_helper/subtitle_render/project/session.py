@@ -33,6 +33,7 @@ from krok_helper.subtitle_render.project.store import (
 from krok_helper.subtitle_render.serialization.timing import (
     guide_symbol_to_dict,
     line_animation_override_to_dict,
+    line_post_filter_override_to_dict,
     subtitle_loading_settings_to_dict,
     track_page_plan_to_dict,
 )
@@ -78,6 +79,7 @@ _PROJECT_OWNED_KEYS = frozenset(
         "guide_symbol_table",
         "line_display_overrides",
         "line_animation_overrides",
+        "line_post_filter_overrides",
         "line_wipe_reverse_overrides",
         "line_volume_host_overrides",
         "line_lit_host_overrides",
@@ -103,6 +105,7 @@ _PROJECT_EXTENSIBLE_FIELDS = frozenset(
         "line_guide_symbols",
         "line_inline_guide_symbols",
         "line_animation_overrides",
+        "line_post_filter_overrides",
         "extra_subtitle_sources",
         "pre_roll",
         "post_roll",
@@ -388,6 +391,7 @@ def _track_project_data(track: Optional[TimingTrack]) -> dict:
             "line_inline_guide_symbols": None,
             "line_display_overrides": None,
             "line_animation_overrides": None,
+            "line_post_filter_overrides": None,
             "line_wipe_reverse_overrides": None,
             "line_volume_host_overrides": None,
             "line_lit_host_overrides": None,
@@ -409,6 +413,7 @@ def _track_project_data(track: Optional[TimingTrack]) -> dict:
         "line_inline_guide_symbols": _inline_guide_symbol_rows(track, glyph_table),
         "line_display_overrides": _display_override_rows(track),
         "line_animation_overrides": _animation_override_rows(track),
+        "line_post_filter_overrides": _post_filter_override_rows(track),
         "line_wipe_reverse_overrides": _wipe_reverse_override_rows(track),
         "line_volume_host_overrides": _head_override_rows(track, "volume_head_override"),
         "line_lit_host_overrides": _head_override_rows(track, "lit_head_override"),
@@ -520,6 +525,12 @@ def _animation_override_rows(track: TimingTrack) -> Optional[list]:
 
 def _wipe_reverse_override_rows(track: TimingTrack) -> Optional[list]:
     rows = [line.wipe_reverse_override for line in track.lines]
+    return rows if any(row is not None for row in rows) else None
+
+
+def _post_filter_override_rows(track: TimingTrack) -> Optional[list]:
+    """与主、副字幕的行下标对齐；全轨继承时省略字段，旧工程保持原格式。"""
+    rows = [line_post_filter_override_to_dict(line.post_filter_override) for line in track.lines]
     return rows if any(row is not None for row in rows) else None
 
 

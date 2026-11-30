@@ -255,6 +255,17 @@ class LineAnimationOverride:
     """本行可覆盖风向，空值继承全局设置。"""
 
 
+@dataclass(frozen=True)
+class LinePostFilterOverride:
+    """独立于逐行动画的后期设置。行上无此对象时继承全局；none 表示明确关闭。"""
+
+    kind: str = "none"
+    trigger: str = "always"
+    strength_pct: int = 50
+    param_pct: int = 50
+    turbulence_preset: str = "standard"
+
+
 @dataclass
 class TimingLine:
     """一行歌词（可能为空行——保留用户排版意图）。"""
@@ -317,6 +328,8 @@ class TimingLine:
     lit_head_override: Optional[bool] = None
     """指示灯挂载行覆盖（特效行开关）：语义同 :attr:`volume_head_override`，
     独立控制形状灯组（两模块可在同一行分别覆盖）。"""
+    post_filter_override: Optional[LinePostFilterOverride] = None
+    """本行的画面后期；未指定时随全局滤镜和参数实时变化。"""
 
 
 @dataclass(frozen=True)

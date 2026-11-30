@@ -38,6 +38,7 @@ from krok_helper.subtitle_render.serialization.timing import (
     guide_symbol_from_dict,
     guide_symbol_to_dict,
     line_animation_override_from_dict,
+    line_post_filter_override_from_dict,
     subtitle_loading_settings_from_dict,
     track_page_plan_from_dict,
 )
@@ -93,6 +94,10 @@ def apply_track_project_data(
     _apply_animation_overrides(
         track, data.get("line_animation_overrides"), style
     )
+    filters = data.get("line_post_filter_overrides")
+    if isinstance(filters, list):
+        for line, row in zip(track.lines, filters):
+            line.post_filter_override = line_post_filter_override_from_dict(row)
     _apply_head_overrides(
         track, data.get("line_volume_host_overrides"), "volume_head_override"
     )

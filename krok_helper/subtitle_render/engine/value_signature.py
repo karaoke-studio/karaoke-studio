@@ -286,9 +286,9 @@ def track_signature_for_windows(track) -> Hashable:
     normalized_lines = tuple(
         (
             line
-            if line.animation_override is None
+            if line.animation_override is None and line.post_filter_override is None
             else _dc_replace(
-                line, animation_override=_normalized_override(
+                line, post_filter_override=None, animation_override=_normalized_override(
                     line.animation_override
                 )
             )

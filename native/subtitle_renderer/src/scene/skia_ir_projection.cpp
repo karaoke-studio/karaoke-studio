@@ -14,6 +14,16 @@
 
 namespace krok::subtitle::native::scene {
 namespace {
+// 只更新本行文字滤镜。相邻行、行背景和装饰粒子沿用各自的绘制路径。
+void applyLinePostFilter(TextStyle& style, const QJsonObject& filter) {
+    style.postFilterKind = filter.value("kind").toString(QStringLiteral("none")).toStdString();
+    style.postFilterEnabled = style.postFilterKind != "none";
+    style.postFilterTrigger = filter.value("trigger").toString(QStringLiteral("always")).toStdString();
+    style.postFilterStrength = std::clamp(filter.value("strength_pct").toInt(50), 0, 100) / 100.f;
+    style.postFilterParam = std::clamp(filter.value("param_pct").toInt(50), 0, 100) / 100.f;
+    style.postFilterHeatHaze = filter.value("turbulence_preset").toString() == QStringLiteral("heat_haze");
+}
+
 // horizontal_rtl_cell_schema=1: multi-codepoint cells whose whole-cell RTL
 // placement is GPU-validated. Mirrors engine/render/skia_ir.py exactly.
 bool validatedRightToLeftScalar(char32_t c) {
@@ -232,7 +242,8 @@ RenderScene skiaSceneFromIr(const QJsonObject& ir, bool staticTitle) {
     const auto layoutLines = ir.value("skia_layout").toObject().value("lines").toArray();
     for (std::size_t lineIndex = 0; lineIndex < cfg.lines.size(); ++lineIndex) {
         const auto& source = cfg.lines[lineIndex];
-        const auto rubyGroups = layoutLines.at(qsizetype(lineIndex)).toObject().value("ruby_groups").toArray();
+        const auto layoutLine = layoutLines.at(qsizetype(lineIndex)).toObject();
+        const auto rubyGroups = layoutLine.value("ruby_groups").toArray();
         const bool hasLowerReading = std::ranges::any_of(rubyGroups, [](const auto& group) {
             return group.toObject().value("lower").toBool();
         });
@@ -343,6 +354,8 @@ RenderScene skiaSceneFromIr(const QJsonObject& ir, bool staticTitle) {
             && source.karaokeAnimation == "none" && !source.strokeFlashEnabled && !source.zoomPulseEnabled
             && source.fxBursts.empty();
         applyResolvedStyle(style, resolved, cfg.dpr);
+        if (const auto filter = layoutLine.value("post_filter"); filter.isObject())
+            applyLinePostFilter(style, filter.toObject());
         if (source.scanlineEnabled && style.scanlineMode == "role" && style.scanlineRolePaint.mode != "solid") {
             const auto& paint = style.scanlineRolePaint.mode;
             const bool gradient = isGradientMode(paint);

@@ -125,7 +125,9 @@ class SkiaLayoutCache:
                                    exit_anim='none' if override.exit_anim == 'none' else 'anim',
                                    wind_exit_direction=None,
                                    karaoke_anim='inherit', sing_fx='inherit', scanline_enabled=None)
-                line = replace(line, animation_override=override)
+            # 后期只在绘制时生效；缓存命中后由 get() 用当前 track 和行样式重新绑定。
+            if override is not None or line.post_filter_override is not None:
+                line = replace(line, animation_override=override, post_filter_override=None)
             lines.append(line)
         normalized = replace(track, lines=lines)
         windows = tuple((entry_animation_ms(style, line), exit_animation_ms(style, line), needs_zoom_reference(appearance))

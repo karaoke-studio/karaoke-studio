@@ -331,6 +331,7 @@ def project_payload(
     guide_symbol_table: Optional[dict] = None,
     line_display_overrides: Optional[list] = None,
     line_animation_overrides: Optional[list] = None,
+    line_post_filter_overrides: Optional[list] = None,
     line_wipe_reverse_overrides: Optional[list] = None,
     line_volume_host_overrides: Optional[list] = None,
     line_lit_host_overrides: Optional[list] = None,
@@ -371,6 +372,8 @@ def project_payload(
 
     ``line_animation_overrides`` 同样与 ``track.lines`` 对齐：每项为 None（继承
     全局特效）或逐行动画覆盖字典。
+
+    ``line_post_filter_overrides`` 独立保存每行的画面后期，空项继承全局。
 
     ``line_wipe_reverse_overrides`` 同样与 ``track.lines`` 对齐：每项为 None
     （按源文件逆序检测自动判定）或该行手动指定的反向走字布尔值（项目 UI
@@ -449,6 +452,10 @@ def project_payload(
         payload["line_animation_overrides"] = [
             dict(row) if isinstance(row, dict) else None
             for row in line_animation_overrides
+        ]
+    if line_post_filter_overrides is not None:
+        payload["line_post_filter_overrides"] = [
+            dict(row) if isinstance(row, dict) else None for row in line_post_filter_overrides
         ]
     if line_wipe_reverse_overrides is not None:
         payload["line_wipe_reverse_overrides"] = [

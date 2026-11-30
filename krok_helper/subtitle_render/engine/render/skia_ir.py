@@ -1076,6 +1076,17 @@ def _build_source_ir(track, style, *, measure, resolve_font, title_geometry=None
     declare_bitmap_guides(plan.lines, ir, static_title=title_geometry is not None)
     for (index, field), effect in visual_transitions.items():
         ir['skia_layout']['lines'][index][field] = effect
+    for item in plan.lines:
+        if track.lines[item.track_index].post_filter_override is not None:
+            # 继承行继续使用轨道样式；仅覆盖行携带最终的滤镜参数，包含显式关闭。
+            look = item.animation_style
+            ir['skia_layout']['lines'][item.track_index]['post_filter'] = {
+                'kind': look.post_filter_kind if look.post_filter_enabled else 'none',
+                'trigger': look.post_filter_trigger,
+                'strength_pct': look.post_filter_strength_pct,
+                'param_pct': look.post_filter_param_pct,
+                'turbulence_preset': look.post_filter_turbulence_preset,
+            }
     if animated_bitmap_guides:
         ir['required_features'].append('p08_animated_title_guides' if title_geometry is not None
                                        else 'p08_animated_bitmap_guides')

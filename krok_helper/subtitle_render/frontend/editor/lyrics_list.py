@@ -50,6 +50,7 @@ from PyQt6.QtWidgets import (
     QStyle,
     QStyleOptionButton,
     QStylePainter,
+    QStackedWidget,
     QStyledItemDelegate,
     QStyleOptionViewItem,
     QTableWidgetItem,
@@ -116,6 +117,7 @@ from krok_helper.subtitle_render.domain.timing import (
     resolved_wind_direction,
     GuideSymbol,
     LineAnimationOverride,
+    LinePostFilterOverride,
     TimingChar,
     TimingLine,
     TimingTrack,
@@ -125,6 +127,8 @@ from krok_helper.subtitle_render.domain.timing import (
     line_visible_chars,
 )
 from krok_helper.subtitle_render.domain.models import (
+    POST_FILTER_LABELS,
+    POST_FILTER_TURBULENCE_PRESETS,
     LYRICS_LAYOUT_FIELDS,
     Style,
     TITLE_SCHEME_NAME,
@@ -141,6 +145,8 @@ from krok_helper.subtitle_render.frontend.properties.controls.grouped_animation_
     GroupedAnimationComboBox,
 )
 from krok_helper.subtitle_render.frontend.widgets.theme import palette, themed
+from krok_helper.subtitle_render.frontend.editor.line_post_filter import LinePostFilterEditor
+from krok_helper.subtitle_render.frontend.properties.controls.page_navigation import PropertyPageNavigation
 
 COL_LANE = 0
 COL_ROLE = 1
@@ -331,6 +337,7 @@ def _animation_summary(
     wipe_reverse: bool = False,
     volume_host: object = None,
     lit_host: object = None,
+    post_filter: Optional[LinePostFilterOverride] = None,
 ) -> str:
     prefix = "全局：" if override is None else ""
     entry = style.entry_anim if override is None else override.entry_anim
@@ -341,6 +348,11 @@ def _animation_summary(
         entry = effective.entry_anim
         exit_ = effective.exit_anim
     summary = f"{prefix}{_ENTRY_LABELS.get(entry, entry)} / {_EXIT_LABELS.get(exit_, exit_)}"
+    if post_filter is not None:
+        label = POST_FILTER_LABELS.get(post_filter.kind, "关闭")
+        if post_filter.kind == "turbulence" and post_filter.turbulence_preset == "heat_haze":
+            label = POST_FILTER_TURBULENCE_PRESETS["heat_haze"]
+        summary += f" · 后期{label}"
     # 唱字只在这一行真的改了它时才标出来，免得每行都拖一截重复文字。
     if override is not None and override.karaoke_anim != "inherit":
         summary += f" · 唱字{_KARAOKE_LABELS.get(override.karaoke_anim, override.karaoke_anim)}"
@@ -401,6 +413,8 @@ class _LineAnimationDialog(ModelessDialog):
         volume_host: object = None,
         lit_host: object = None,
         scanline_host: object = None,
+        post_filter: Optional[LinePostFilterOverride] = None,
+        mixed_post_filters: bool = False,
     ) -> None:
         super().__init__(parent)
         self.setWindowTitle("逐行特效")
@@ -409,9 +423,26 @@ class _LineAnimationDialog(ModelessDialog):
         root.setContentsMargins(20, 18, 20, 18)
         root.setSpacing(14)
 
+        # 后期与动画分别继承全局，分页可保持原弹窗宽度和常用动画控件的位置。
+        self._navigation = PropertyPageNavigation(self, compact=True)
+        self._navigation.addItem("animation", "动画与开关")
+        self._navigation.addItem("post_filter", "画面后期")
+        root.addWidget(self._navigation)
+        self._pages = QStackedWidget(self)
+        root.addWidget(self._pages)
+        animation_page = QWidget(self._pages)
+        animation_layout = QVBoxLayout(animation_page)
+        animation_layout.setContentsMargins(0, 0, 0, 0)
+        self._pages.addWidget(animation_page)
+        self._post_filter = LinePostFilterEditor(style, post_filter, mixed_post_filters, self._pages)
+        self._pages.addWidget(self._post_filter)
+        self._navigation.currentItemChanged.connect(
+            lambda key: self._pages.setCurrentWidget(self._post_filter if key == "post_filter" else animation_page)
+        )
+        self._navigation.setCurrentItem("animation")
         self._inherit_check = CheckBox("继承全局设置", self)
         self._inherit_check.setChecked(override is None)
-        root.addWidget(self._inherit_check)
+        animation_layout.addWidget(self._inherit_check)
 
         form = QFormLayout()
         form.setSpacing(10)
@@ -514,18 +545,18 @@ class _LineAnimationDialog(ModelessDialog):
         form.addRow("退场时长", self._exit_duration)
         form.addRow("唱字特效", self._karaoke_combo)
         form.addRow("唱字装饰粒子", self._sing_combo)
-        root.addLayout(form)
+        animation_layout.addLayout(form)
 
-        root.addSpacing(2)
+        animation_layout.addSpacing(2)
         switch_title = SubtitleLabel("本行开关", self)
-        root.addWidget(switch_title)
+        animation_layout.addWidget(switch_title)
         switch_form = QFormLayout()
         switch_form.setSpacing(10)
         switch_form.addRow("音量柱特效", self._volume_host_combo)
         switch_form.addRow("指示灯特效", self._lit_host_combo)
         switch_form.addRow("扫字线", self._scanline_host_combo)
         switch_form.addRow("反向走字", self._wipe_check)
-        root.addLayout(switch_form)
+        animation_layout.addLayout(switch_form)
 
         buttons = QHBoxLayout()
         buttons.addStretch(1)
@@ -1484,6 +1515,8 @@ class LyricsPanel(DropPanel):
     """标题模式打开逐字符编辑器前，请宿主把动态模板固定为当前实际文字。"""
     animationOverrideRequested = Signal(list, object)
     """逐行动画编辑请求：track.lines 行号列表 + ``LineAnimationOverride | None``。"""
+    postFilterOverrideRequested = Signal(list, object)
+    """单独更新选中行的画面后期；空值恢复继承。"""
     wipeReverseRequested = Signal(list, bool)
     """右键菜单批量设置/取消反向走字：(track.lines 行号列表, 目标值)。"""
     volumeHostRequested = Signal(list, object)
@@ -1971,9 +2004,10 @@ class LyricsPanel(DropPanel):
                         wipe_reverse=bool(line.wipe_reverse),
                         volume_host=line.volume_head_override,
                         lit_host=line.lit_head_override,
+                        post_filter=line.post_filter_override,
                     )
                 )
-                if line.animation_override is None:
+                if line.animation_override is None and line.post_filter_override is None:
                     effect_item.setIcon(QIcon())
                     effect_item.setForeground(QBrush(QColor(palette().text_hint)))
                 else:
@@ -2259,6 +2293,7 @@ class LyricsPanel(DropPanel):
                         wipe_reverse=bool(line.wipe_reverse),
                         volume_host=line.volume_head_override,
                         lit_host=line.lit_head_override,
+                        post_filter=line.post_filter_override,
                     )
                     if line is not None
                     else ""
@@ -3198,9 +3233,10 @@ class LyricsPanel(DropPanel):
                             wipe_reverse=bool(line.wipe_reverse),
                             volume_host=line.volume_head_override,
                             lit_host=line.lit_head_override,
+                            post_filter=line.post_filter_override,
                         )
                     )
-                    if line.animation_override is None:
+                    if line.animation_override is None and line.post_filter_override is None:
                         effect_item.setIcon(QIcon())
                         effect_item.setForeground(QBrush(QColor(palette().text_hint)))
                     else:
@@ -3784,6 +3820,8 @@ class LyricsPanel(DropPanel):
             self._style,
             first,
             self,
+            post_filter=lines[0].post_filter_override,
+            mixed_post_filters=any(line.post_filter_override != lines[0].post_filter_override for line in lines),
             wipe_reverse=uniform(lambda line: line.wipe_reverse, False),
             volume_host=uniform(lambda line: line.volume_head_override, None),
             lit_host=uniform(lambda line: line.lit_head_override, None),
@@ -3797,6 +3835,10 @@ class LyricsPanel(DropPanel):
             ),
         )
         try:
+            before = (dialog.animation_override(), dialog.volume_host_value(),
+                      dialog.lit_host_value(), dialog.wipe_reverse_value())
+            filters = dialog._post_filter
+            filter_before = (filters.mode.currentData(), filters.value())
             if dialog.exec() != QDialog.DialogCode.Accepted:
                 return
             target_rows = list(valid_rows)
@@ -3804,14 +3846,23 @@ class LyricsPanel(DropPanel):
             volume_host = dialog.volume_host_value()
             lit_host = dialog.lit_host_value()
             wipe_reverse = bool(dialog.wipe_reverse_value())
+            filter_mode, post_filter = filters.mode.currentData(), filters.value()
+            filter_changed = filter_mode != "keep" and (filter_mode, post_filter) != filter_before
+            # 批选时只碰后期，不能把第一行的动画和默认挂载状态写到其余行。
+            editing_filter = filter_changed or dialog._pages.currentWidget() is filters
         finally:
             _release_dialog(dialog)
-        self.animationOverrideRequested.emit(target_rows, override)
-        # 三个行级开关恒按选中值发（无「不修改」档）；宿主 handler
-        # 对等值有快路径，未改动的行不会产生可撤销编辑。
-        self.volumeHostRequested.emit(target_rows, volume_host)
-        self.litHostRequested.emit(target_rows, lit_host)
-        self.wipeReverseRequested.emit(target_rows, wipe_reverse)
+        if filter_changed:
+            self.postFilterOverrideRequested.emit(target_rows, post_filter)
+        # 原有动画编辑保留批量统一的行为；同时修改两页时逐项派发实际改过的字段。
+        if not editing_filter or override != before[0]:
+            self.animationOverrideRequested.emit(target_rows, override)
+        if not editing_filter or volume_host != before[1]:
+            self.volumeHostRequested.emit(target_rows, volume_host)
+        if not editing_filter or lit_host != before[2]:
+            self.litHostRequested.emit(target_rows, lit_host)
+        if not editing_filter or wipe_reverse != before[3]:
+            self.wipeReverseRequested.emit(target_rows, wipe_reverse)
 
     def _edit_char_roles(self, row: int) -> None:
         """打开行内逐字符角色编辑器，确定后按整行标签列表发给宿主。"""

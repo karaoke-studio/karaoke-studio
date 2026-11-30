@@ -147,6 +147,8 @@ def style_for_line(style: Style, line: TimingLine) -> Style:
         id(style),
         int(getattr(line, "layout_index", 0) or 0),
         line.singer_id,
+        # 绘制样式缓存按滤镜整组区分，相邻行即使布局相同也能独立控制参数。
+        line.post_filter_override,
         None
         if override is None
         else (

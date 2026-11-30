@@ -344,6 +344,8 @@ def _merge_line_overlays(
     target.display_start_override_ms = current.display_start_override_ms
     target.display_end_override_ms = current.display_end_override_ms
     target.animation_override = deepcopy(current.animation_override)
+    # 重载源文件时，滤镜随已匹配的歌词行迁移，保留独立关闭的意图。
+    target.post_filter_override = current.post_filter_override
     # 手动反向走字覆盖优先于新源解析出的自动逆序判定。
     target.wipe_reverse_override = current.wipe_reverse_override
     if current.wipe_reverse_override is not None:
@@ -441,6 +443,7 @@ def _line_has_local_state(
         or current.display_start_override_ms is not None
         or current.display_end_override_ms is not None
         or current.animation_override is not None
+        or current.post_filter_override is not None
         or current.wipe_reverse_override is not None
         or current.volume_head_override is not None
         or current.lit_head_override is not None
