@@ -7401,48 +7401,20 @@ ProbeResult Direct2DGpuBackend::renderFrameInternal(
             }
             context->SetTransform(previousTransform);
         };
-        auto drawStrokeFlash = [&]() {
-            if (!line->strokeFlashEnabled || style.vertical) {
-                return;
-            }
-            D2D1_MATRIX_3X2_F previousTransform =
-                D2D1::Matrix3x2F::Identity();
-            context->GetTransform(&previousTransform);
-            for (std::size_t index = 0; index < line->chars.size(); ++index) {
-                ID2D1Geometry *geometry = charGeometryAt(index);
-                if (geometry == nullptr) {
-                    continue;
-                }
-                const Impl::CachedChar &ch = line->chars[index];
-                const int elapsed = tMs - ch.startMs;
-                if (elapsed < 0 || elapsed >= kStrokeFlashMs) {
-                    continue;
-                }
-                const TextStyle &charStyle = ch.styleIndex >= 0
-                    && ch.styleIndex < static_cast<int>(scene.charStyles.size())
-                    ? scene.charStyles[static_cast<std::size_t>(ch.styleIndex)]
-                    : style;
-                const float flash = 1.0f
-                    - static_cast<float>(elapsed)
-                        / static_cast<float>(kStrokeFlashMs);
-                float width = std::max(
-                    std::max(charStyle.strokeWidth, 0.0f),
-                    std::max(charStyle.fontSize, 1.0f) * kStrokeFlashMinWidthEm
-                );
-                width *= 1.0f + kStrokeFlashWidthBoost * flash;
-                Microsoft::WRL::ComPtr<ID2D1SolidColorBrush> brush;
-                const float alpha = std::clamp(
-                    kStrokeFlashAlpha * flash * globalOpacity, 0.0f, 1.0f
-                );
-                if (SUCCEEDED(context->CreateSolidColorBrush(
-                    D2D1::ColorF(1.0f, 1.0f, 1.0f, alpha),
-                    brush.ReleaseAndGetAddressOf()
-                ))) {
-                    context->SetTransform(previousTransform);
-                    context->DrawGeometry(geometry, brush.Get(), width);
-                }
-            }
-            context->SetTransform(previousTransform);
+        // 正文和注音共用亮度曲线；调用方提供各自的字形、时钟与动画透明度。
+        auto drawFlashGlyph = [&](ID2D1Geometry *geometry, int startMs, float fontSize,
+                                  float strokeWidth, float opacity) {
+            const int elapsed = tMs - startMs;
+            if (!geometry || opacity <= 0 || line->strokeFlashStrength <= 0
+                || elapsed < 0 || elapsed >= kStrokeFlashMs) return;
+            const float pulse = 1.0f - static_cast<float>(elapsed) / kStrokeFlashMs;
+            const float width = std::max(strokeWidth, fontSize * kStrokeFlashMinWidthEm)
+                * (1.0f + kStrokeFlashWidthBoost * pulse);
+            const float alpha = kStrokeFlashAlpha * pulse * opacity * line->strokeFlashStrength;
+            Microsoft::WRL::ComPtr<ID2D1SolidColorBrush> brush;
+            if (SUCCEEDED(context->CreateSolidColorBrush(D2D1::ColorF(1.f, 1.f, 1.f, alpha),
+                                                         brush.ReleaseAndGetAddressOf())))
+                context->DrawGeometry(geometry, brush.Get(), width);
         };
         ID2D1Bitmap1 *noiseSource = nullptr;
         if (noiseCoverage < 64) {
@@ -9589,7 +9561,14 @@ ProbeResult Direct2DGpuBackend::renderFrameInternal(
         if (line->strokeFlashEnabled) {
             context->SetTransform(realizationBaseTransform);
             sharedInstanceTransformActive = false;
-            drawStrokeFlash();
+            if (!style.vertical) {
+                for (std::size_t i = 0; i < line->chars.size(); ++i) {
+                    const auto &ch = line->chars[i];
+                    const auto &look = ch.styleIndex >= 0 && ch.styleIndex < static_cast<int>(scene.charStyles.size())
+                        ? scene.charStyles[ch.styleIndex] : style;
+                    drawFlashGlyph(charGeometryAt(i), ch.startMs, look.fontSize, look.strokeWidth, globalOpacity);
+                }
+            }
         }
         for (std::size_t rubyIndex = 0; rubyIndex < line->rubies.size(); ++rubyIndex) {
             const Impl::CachedRuby &ruby = line->rubies[rubyIndex];
@@ -9684,6 +9663,19 @@ ProbeResult Direct2DGpuBackend::renderFrameInternal(
                 if (!useUtopiaTransition && !rubyComplete) {
                     context->PopAxisAlignedClip();
                 }
+            }
+        }
+
+        // 注音按自己的分音时间闪光，沿当前帧的字形绘制，避开走字裁剪。
+        if (line->strokeFlashEnabled && !style.vertical) {
+            context->SetTransform(realizationBaseTransform);
+            sharedInstanceTransformActive = false;
+            for (std::size_t r = 0; r < line->rubies.size(); ++r) {
+                const auto &ruby = line->rubies[r];
+                const auto &look = rubyStyleFor(ruby.styleIndex);
+                for (std::size_t u = 0; u < std::min(ruby.chars.size(), ruby.geometries.size()); ++u)
+                    drawFlashGlyph(rubyGeometryAt(r, u), ruby.chars[u].startMs, look.rubyFontSize,
+                                   look.rubyStrokeWidth, globalOpacity * rubyUnitOpacityAt(ruby, u));
             }
         }
 

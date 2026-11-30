@@ -768,6 +768,28 @@ def test_line_animation_override_accepts_new_kinds():
     assert override.exit_anim == "converge_out"
 
 
+def test_painter_ruby_flash_uses_reading_clock(qapp):
+    """正文闪光已结束时，第二个注音仍应按其起点闪白。"""
+    from PyQt6.QtGui import QImage
+    from krok_helper.subtitle_render.domain.timing import RubyAnnotation, TimingChar, TimingTrack
+    from krok_helper.subtitle_render.engine.painter import paint_frame
+
+    track = TimingTrack(
+        lines=[TimingLine(chars=[TimingChar("字", 300)], end_ms=1800, track_line_index=0)],
+        rubies=[RubyAnnotation(kanji="字", reading="かな", pos_start_ms=300, pos_end_ms=1800,
+                              reading_parts=["か", "な"], reading_part_ms=[700], target_line_index=0,
+                              target_char_start=0, target_char_end=1)],
+    )
+    def frame(t_ms, strength):
+        """将同一时刻画到透明底上，隔离强度的影响。"""
+        img = QImage(800, 450, QImage.Format.Format_ARGB32_Premultiplied)
+        img.fill(0)
+        paint_frame(img, track, t_ms, Style(karaoke_stroke_flash=True, stroke_flash_strength_pct=strength))
+        return img
+    assert frame(1050, 0) != frame(1050, 40) != frame(1050, 100)
+    assert frame(1240, 0) == frame(1240, 100)
+
+
 def test_painter_sing_fx_char_anchor_smoke(qapp):
     """CPU painter 唱字粒子（char 锚点）冒烟：不抛异常且画面有粒子。"""
     from PyQt6.QtGui import QImage

@@ -748,6 +748,7 @@ def timing_line_to_ir(
     scanline: bool = False,
     zoom_pulse: bool = False,
     stroke_flash: bool = False,
+    stroke_flash_strength_pct: int = 100,
     fx_bursts: list[dict[str, object]] | None = None,
     layout_offset_x: float = 0.0,
     layout_offset_y: float = 0.0,
@@ -831,6 +832,7 @@ def timing_line_to_ir(
         "zoom_pulse": bool(zoom_pulse),
         # 唱字描边闪光开关（与唱字档位正交）；参数走 style IR。
         "stroke_flash": bool(stroke_flash),
+        "stroke_flash_strength_pct": stroke_flash_strength_pct,
         # 装饰粒子（入场/退场/唱字）：Python 侧规划（与 painter 同一
         # plan_line_bursts），锚点坐标由 native 按自身布局解析。
         # 发射边界表化（color/paint/char_colors → id + 根级表）；表为
@@ -1137,6 +1139,7 @@ def track_to_ir(
                     if style is not None
                     else False
                 ),
+                stroke_flash_strength_pct=animation_styles[index].stroke_flash_strength_pct if style is not None else 100,
                 stroke_flash=(
                     bool(animation_styles[index].karaoke_stroke_flash)
                     if style is not None
@@ -1370,6 +1373,7 @@ def lines_style_to_ir(
                 "zoom_pulse": effective_karaoke_zoom_pulse(
                     animation_styles[index]
                 ),
+                "stroke_flash_strength_pct": animation_styles[index].stroke_flash_strength_pct,
                 "stroke_flash": bool(
                     animation_styles[index].karaoke_stroke_flash
                 ),

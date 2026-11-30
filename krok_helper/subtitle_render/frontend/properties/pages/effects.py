@@ -924,8 +924,15 @@ class EffectsPropertyPageBuilder:
         host._stroke_flash_check = CheckBox("唱字闪光", section)
         host._stroke_flash_check.setToolTip(
             "每个字唱到的瞬间，描边沿字形轮廓闪白脉冲约 240ms 后回落；"
-            "可与任意唱字特效叠加，仅主文字生效（注音不闪）"
+            "正文与注音按各自的唱字时间闪光，强度 100% 为原正文亮度"
         )
+        host._stroke_flash_strength = CanvasSliderSpinBox(self._spin_factory(0, 100, suffix=" %"))
+        host._stroke_flash_strength.set_slider_range(0, 100)
+        host._stroke_flash_strength.setToolTip("闪光强度：0% 为透明，100% 为原正文亮度")
+        host._stroke_flash_strength.valueChanged.connect(
+            lambda value: host._update_style(stroke_flash_strength_pct=value)
+        )
+        host._stroke_flash_check.toggled.connect(host._stroke_flash_strength.setEnabled)
         host._stroke_flash_hover_filter = install_stroke_flash_hover(
             host._stroke_flash_check,
             style_provider=lambda: getattr(host, "_style", None),
@@ -1158,6 +1165,8 @@ class EffectsPropertyPageBuilder:
         stroke_flash_layout.setContentsMargins(0, 0, 0, 0)
         stroke_flash_layout.setSpacing(6)
         stroke_flash_layout.addWidget(host._stroke_flash_check)
+        stroke_flash_layout.addWidget(QLabel("强度", section))
+        stroke_flash_layout.addWidget(host._stroke_flash_strength)
         # 唱字闪光属于唱字动画，不是粒子；留在动画卡片。
         host._animation_grid.add_widget(
             property_field("唱字闪光", host._stroke_flash_row)

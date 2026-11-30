@@ -339,6 +339,7 @@ krok::subtitle::native::RenderScene gpuSceneFromConfig(const RenderConfig &confi
         line.scanlineEnabled = !config.vertical && sourceLine.scanlineEnabled;
         line.zoomPulseEnabled = !config.vertical && sourceLine.zoomPulseEnabled;
         // 唱字描边闪光 / 装饰粒子同为横排专属（与 Painter 同口径）。
+        line.strokeFlashStrength = sourceLine.strokeFlashStrength;
         line.strokeFlashEnabled = !config.vertical && sourceLine.strokeFlashEnabled;
         if (!config.vertical) {
             line.bursts.reserve(sourceLine.fxBursts.size());

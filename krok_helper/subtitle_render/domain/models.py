@@ -1425,6 +1425,9 @@ class Style:
     唱字期间缓出放大到的目标倍数。纯绘制参数，不参与布局推导；跨工程
     口味记忆（见 ``PARTICLE_MODULE_STYLE_FIELDS``）。"""
 
+    stroke_flash_strength_pct: int = 100
+    """正文和注音共用的闪光不透明度百分比。"""
+
     karaoke_stroke_flash: bool = False
     """唱字描边闪光：每个字唱到的瞬间，描边以白色高亮短暂脉冲后回落。
     可与任意唱字动画叠加；纯绘制参数，不参与布局推导。"""
@@ -3172,7 +3175,7 @@ def style_from_dict(payload: object, *, legacy_project: bool = False) -> Style:
                 if value in {"always", "singing", "transition"}
                 else defaults.post_filter_trigger
             )
-        elif key in {"post_filter_strength_pct", "post_filter_param_pct"}:
+        elif key in {"post_filter_strength_pct", "post_filter_param_pct", "stroke_flash_strength_pct"}:
             changes[key] = max(0, min(_int_value(value, getattr(defaults, key)), 100))
         elif key == "scanline_effect":
             if value in {"flame", "bubble"}:

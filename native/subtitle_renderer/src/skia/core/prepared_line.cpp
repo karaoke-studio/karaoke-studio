@@ -930,7 +930,7 @@ void PreparedScene::drawLine(SkCanvas& canvas, const Line& line, int tMs, bool t
         for (std::size_t index = 0; index < line.cells.size(); ++index) {
             const auto& cell = line.cells[index];
             const auto& ink = states[index].animatedInk;
-            drawStrokeFlash(canvas, ink ? *ink : cell.path, tMs - cell.startMs, cell.strokeFlashWidth);
+            drawStrokeFlash(canvas, ink ? *ink : cell.path, tMs - cell.startMs, cell.strokeFlashWidth, cell.strokeFlashStrength);
         }
     for (const auto& group : line.rubyGroups) {
         if (const auto owner = group.utopiaExitOwner(); owner && tMs > line.followingDone[*owner]) {

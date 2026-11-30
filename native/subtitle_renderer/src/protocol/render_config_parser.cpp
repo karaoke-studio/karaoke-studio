@@ -2188,6 +2188,8 @@ static void applyLineStyleSection(
             line.zoomPulseEnabled = lineObject.value(
                 QStringLiteral("zoom_pulse")
             ).toBool(false);
+            line.strokeFlashStrength = std::clamp(lineObject.value(
+                QStringLiteral("stroke_flash_strength_pct")).toInt(100), 0, 100) / 100.0f;
             line.strokeFlashEnabled = lineObject.value(
                 QStringLiteral("stroke_flash")
             ).toBool(false);

@@ -1,3 +1,4 @@
+#include "stroke_flash.h"
 #include "wipe_group.h"
 #include "character_wipe.h"
 #include "include/core/SkCanvas.h"
@@ -204,6 +205,8 @@ void PreparedWipeGroup::drawSinging(SkCanvas& canvas, int timeMs, const SingingS
             }
             paintRubyCell(canvas, paint, cell, after, opacity * exitOpacity,
                           cellPaints_.empty() ? shaders : cellShaders(canvas, index, after, timeMs));
+            drawStrokeFlash(canvas, cell.path, timeMs - cell.startMs, cell.strokeFlashWidth,
+                            opacity * exitOpacity * cell.strokeFlashStrength);
         }
     }
 }
@@ -404,9 +407,13 @@ void PreparedWipeGroup::draw(SkCanvas& canvas, int timeMs, const SingingScale& s
             if (pose.isIdentity()) {
                 const auto posed = posedUnit(cell, singing);
                 paintRubyCell(canvas, paint, posed ? *posed : cell, after, opacity, cellShader);
+                drawStrokeFlash(canvas, (posed ? *posed : cell).path, timeMs - cell.startMs, cell.strokeFlashWidth,
+                                opacity * cell.strokeFlashStrength);
             } else {
                 const auto posed = posedUnit(cell, {opacity, unitPose(cell, pose, ownerPivot), true});
                 paintRubyCell(canvas, paint, *posed, after, opacity, cellShader);
+                drawStrokeFlash(canvas, (*posed).path, timeMs - cell.startMs, cell.strokeFlashWidth,
+                                opacity * cell.strokeFlashStrength);
             }
         }
     };

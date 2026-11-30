@@ -79,6 +79,37 @@ def test_invalid_flash_ir_preserves_scene(binary, project, mutation):
     assert np.array_equal(before, after)
 
 
+def test_ruby_flash_strength_after_body_pulse(binary, reading):
+    """第二个注音的起唱晚于正文；只在正文闪光结束后取帧，隔离注音贡献。"""
+    from test_subtitle_skia_outline_ruby import render_skia
+
+    track, style = reading
+    frames = {}
+    for strength in (0, 40, 100):
+        look = replace(style, karaoke_stroke_flash=True, stroke_flash_strength_pct=strength)
+        ir = upper_ir(binary, (track, look), 1)
+        row = ir['skia_layout']['lines'][0]
+        start = row['ruby_groups'][0]['units'][-1]['interval_ms'][0]
+        body_end = max(pair[0] for pair in ir['track']['lines'][0]['resolved_intervals']) + 240
+        time = max(start, body_end)
+        assert time < start + 240
+        times = (time, start + 240)
+        frames[strength] = render_skia(binary, ir, times)
+        if sys.platform == "win32":
+            from test_subtitle_render_gpu_backend import _render_g1_frames
+
+            with NativeRendererProcess() as process:
+                _, raw = _render_g1_frames(process, look, times, force_warp=False, track=track,
+                                           width=640, height=360, realization_enabled=False)
+            frames[strength].append([np.frombuffer(buf, np.uint8).reshape(360, 640, 4) for buf in raw])
+    for off, soft, full in zip(frames[0], frames[40], frames[100], strict=True):
+        # 两个真实 Skia 目标均须呈现中间强度，240ms 后恢复完全相同的字形。
+        def delta(frame):
+            return np.abs(frame.astype(np.int16) - off[0].astype(np.int16)).sum()
+        assert 0 < delta(soft[0]) < delta(full[0])
+        assert np.array_equal(off[1], soft[1]) and np.array_equal(off[1], full[1])
+
+
 def test_stroke_flash_composes_below_lower_readings(binary, lower_source):
     from test_subtitle_skia_lower_product import ir_for as lower_ir
     from test_subtitle_skia_outline_ruby import render_skia
@@ -98,7 +129,11 @@ def test_stroke_flash_composes_below_lower_readings(binary, lower_source):
                                        width=900, height=600, realization_enabled=False)
         reference = [np.frombuffer(frame, np.uint8).reshape(600, 900, 4) for frame in raw]
     gpu, raster = render_skia(binary, ir, times)
-    assert white_coverage(gpu[1]).max() > white_coverage(gpu[2]).max() > white_coverage(gpu[3]).max() == 0
+    # 只在正文墨迹带核对原脉冲曲线；上下方注音各有独立的触发点。
+    from test_subtitle_skia_outline_ruby import bands
+    _, top, _, bottom = max(bands(gpu[-1]), key=lambda box: box[3] - box[1])
+    peaks = [white_coverage(frame[top:bottom + 1]).max() for frame in gpu]
+    assert peaks[1] > peaks[2] > peaks[3] == 0
     assert_glow_parity(times, reference, gpu, raster, 'flash_below_lower_readings', check_p00_edges=True)
 
 

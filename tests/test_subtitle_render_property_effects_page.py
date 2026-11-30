@@ -903,6 +903,23 @@ def test_core_effect_combos_hover_previews_render_and_hide_on_leave(
             qapp.processEvents()
 
 
+def test_stroke_flash_strength_roundtrip_and_control(qapp):
+    """旧样式保留原亮度，面板数值可保存并在读回时钳制。"""
+    from krok_helper.subtitle_render.domain.models import style_from_dict, style_to_dict
+
+    assert style_from_dict({}).stroke_flash_strength_pct == 100
+    for raw, expected in ((-10, 0), (35, 35), (120, 100)):
+        look = style_from_dict({"stroke_flash_strength_pct": raw})
+        assert style_to_dict(look)["stroke_flash_strength_pct"] == expected
+    host = _Host()
+    EffectsPropertyPageBuilder(host).make_animation_section()
+    host._stroke_flash_check.setChecked(True)
+    host._stroke_flash_strength.setValue(35)
+    assert {"stroke_flash_strength_pct": 35} in host.updates
+    host._stroke_flash_check.setChecked(False)
+    assert not host._stroke_flash_strength.isEnabled()
+
+
 def test_stroke_flash_checkbox_hover_preview_and_tooltip_suppression(qapp) -> None:
     """唱字闪光复选框悬停时弹出走字闪白演示卡片，并屏蔽重复文本 tooltip。"""
     from PyQt6.QtCore import QEvent, Qt

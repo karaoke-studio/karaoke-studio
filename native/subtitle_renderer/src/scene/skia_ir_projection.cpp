@@ -399,6 +399,7 @@ RenderScene skiaSceneFromIr(const QJsonObject& ir, bool staticTitle) {
         line.karaokeAnimation = source.karaokeAnimation.toStdString();
         line.zoomPulseEnabled = source.zoomPulseEnabled;
         line.scanlineEnabled = source.scanlineEnabled;
+        line.strokeFlashStrength = source.strokeFlashStrength;
         line.strokeFlashEnabled = source.strokeFlashEnabled;
         line.lane = source.lane;
         const int offset = cfg.timingOffsetMs + source.sourceOffsetMs;

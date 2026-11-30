@@ -616,6 +616,7 @@ void solidUndecodableDecorationImages(RenderScene& scene) {
             } else if (cell.contains("layout_right") || cell.contains("pivot_y")) {
                 throw BackendError("Skia 版面单元轴心缺少逐字特效能力声明");
             }
+            glyph.strokeFlashStrength = line.strokeFlashStrength;
             if (line.strokeFlashEnabled && !glyph.path.isEmpty())
                 glyph.strokeFlashWidth = ::subtitle::skia::strokeFlashBaseWidth(paint.fontSize, paint.strokeWidth);
             if (!firstVisiblePaint && (!glyph.path.isEmpty() || glyph.bitmap))

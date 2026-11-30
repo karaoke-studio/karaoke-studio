@@ -3934,7 +3934,7 @@ def _paint_stroke_flash_overlay(
     """唱字描边闪光：每个字唱到后的 ``STROKE_FLASH_MS`` 内，沿字形轮廓闪白描边。
 
     与唱字动画档位正交（任意 karaoke_anim 可叠加），逐字独立触发；时间锚
-    为字符唱字起点（与 C++ ch.startMs 同口径）。仅影响主文字，注音不闪。
+    为字符唱字起点（与 C++ ch.startMs 同口径）。注音使用独立的音节时间。
     """
     if not style.karaoke_stroke_flash:
         return
@@ -3949,29 +3949,48 @@ def _paint_stroke_flash_overlay(
         elapsed = t_ms - char_start
         if not (0 <= elapsed < STROKE_FLASH_MS):
             continue
-        flash = 1.0 - elapsed / STROKE_FLASH_MS
-        glyph_style = glyph.style
-        stroke_width = max(
-            float(glyph_style.stroke_width_px),
-            float(glyph_style.font_size_px) * STROKE_FLASH_MIN_WIDTH_EM,
-        )
-        pen = QPen(
-            QColor(255, 255, 255, int(STROKE_FLASH_ALPHA * 255 * flash)),
-            float(stroke_width * (1.0 + STROKE_FLASH_WIDTH_BOOST * flash)),
-        )
-        pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
-        pen.setCapStyle(Qt.PenCapStyle.RoundCap)
-        painter.save()
-        try:
-            painter.setPen(pen)
-            painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-            painter.drawPath(
-                _stroke_outline_path(
-                    _glyph_path(glyph, baseline_y), painter.worldTransform()
-                )
-            )
-        finally:
-            painter.restore()
+        _paint_flash_contour(painter, _glyph_path(glyph, baseline_y), elapsed,
+                             glyph.style.font_size_px, glyph.style.stroke_width_px,
+                             style.stroke_flash_strength_pct)
+
+
+def _paint_flash_contour(painter, path, elapsed, font_size, outline_width, strength_pct):
+    """正文与注音共用 240ms 衰减曲线，强度仅控制描边不透明度。"""
+    if strength_pct <= 0 or not 0 <= elapsed < STROKE_FLASH_MS:
+        return
+    flash = 1.0 - elapsed / STROKE_FLASH_MS
+    width = max(outline_width, font_size * STROKE_FLASH_MIN_WIDTH_EM)
+    alpha = int(STROKE_FLASH_ALPHA * 255 * flash * strength_pct / 100)
+    pen = QPen(QColor(255, 255, 255, alpha), width * (1.0 + STROKE_FLASH_WIDTH_BOOST * flash))
+    pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+    pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+    painter.save()
+    try:
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        painter.setPen(pen)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        painter.drawPath(_stroke_outline_path(path, painter.worldTransform()))
+    finally:
+        painter.restore()
+
+
+def _paint_ruby_flash(painter, layout, style, t_ms):
+    """按已排版的注音位置和各音节独立的起唱时间绘制。"""
+    for group in layout.ruby_layouts:
+        timed = _ruby_visual_units_and_intervals(group.ruby)
+        if not any(0 <= t_ms - start < STROKE_FLASH_MS for _, (start, _) in timed):
+            continue
+        if layout.rtl:
+            timed = list(reversed(timed))
+        units = _ruby_layout_units([unit for unit, _ in timed], group.metrics or layout.ruby_metrics,
+                                   group.x, group.target_width, style=group.style, base_text=group.ruby.kanji)
+        for (unit, x, _), (_, (start, _)) in zip(units, timed):
+            if not 0 <= t_ms - start < STROKE_FLASH_MS:
+                continue
+            font = _build_ruby_font_for_text(group.style, unit)
+            path, _ = _ruby_text_path_and_rect(unit, font, QFontMetrics(font), x, group.baseline_y, None)
+            _paint_flash_contour(painter, path, t_ms - start, font.pixelSize(),
+                                 _ruby_stroke_width(group.style), style.stroke_flash_strength_pct)
 
 
 _FX_SPRITE_PATH_CACHE: dict[str, QPainterPath] = {}
@@ -5168,6 +5187,9 @@ def _paint_line_static(
             draw_glow=transition is not None,
             precomputed_layouts=layout.ruby_layouts,
         )
+
+        if style.karaoke_stroke_flash and style.stroke_flash_strength_pct:
+            _paint_ruby_flash(painter, layout, style, t_ms)
 
     def paint_stroke_flash() -> None:
         # 唱字描边闪光：与静态/过渡路径正交的行内 overlay（扫字线同款挂法）。

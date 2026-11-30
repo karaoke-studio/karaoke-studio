@@ -57,6 +57,7 @@ private:
         float strokeFlashWidth = 0;
         std::shared_ptr<const PreparedBitmapGuide> bitmap;
         int bodyPaintIndex = -1;
+        float strokeFlashStrength = 1.f;
     };
     struct Line {
         std::vector<Cell> cells;

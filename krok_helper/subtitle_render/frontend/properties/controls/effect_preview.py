@@ -101,6 +101,7 @@ from krok_helper.subtitle_render.frontend.properties.controls.animation_preview 
     preview_char_spacing,
     resolve_preview_ruby_appearance,
     sample_ruby_kana_progress,
+    sample_ruby_interval,
     sample_sing_wipe_progress,
 )
 from krok_helper.subtitle_render.engine.style.style_semantics import effective_karaoke_colors
@@ -734,7 +735,7 @@ class SingingEffectPreviewCanvas(QWidget):
             if self._category == "stroke_flash":
                 dt = t_ms - c_start
                 if 0.0 <= dt <= self._STROKE_FLASH_MS:
-                    flash = (1.0 - dt / self._STROKE_FLASH_MS) ** 1.35
+                    flash = (1.0 - dt / self._STROKE_FLASH_MS) * getattr(self._style, "stroke_flash_strength_pct", 100) / 100
                     max_flash = max(max_flash, flash)
 
             entries.append((idx, cx_left, w, scale, wipe, flash, (c_start, c_end)))
@@ -868,6 +869,14 @@ class SingingEffectPreviewCanvas(QWidget):
                         )
                     else:
                         kana_wipes = (0.0,) * k_count
+                    kana_flashes = ()
+                    if self._category == "stroke_flash" and ruby_spec and ruby_spec.is_sung and ruby_spec.end_ms is not None:
+                        strength = getattr(self._style, "stroke_flash_strength_pct", 100) / 100
+                        starts = (sample_ruby_interval(ruby_spec, k, k_count, reverse)[0] for k in range(k_count))
+                        kana_flashes = tuple(
+                            strength * (1 - dt / self._STROKE_FLASH_MS) if 0 <= dt < self._STROKE_FLASH_MS else 0.0
+                            for dt in (t_ms - self._LEAD_MS - start for start in starts)
+                        )
                     paint_styled_ruby_for_char(
                         painter,
                         ruby_layout,
@@ -875,6 +884,7 @@ class SingingEffectPreviewCanvas(QWidget):
                         line_start_rel_x=start_x - cx_left,
                         line_width=self._line_width,
                         kana_wipes=kana_wipes,
+                        kana_flashes=kana_flashes,
                         reverse=reverse,
                     )
                 painter.restore()

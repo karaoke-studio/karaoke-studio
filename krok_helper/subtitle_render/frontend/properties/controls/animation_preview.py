@@ -146,6 +146,21 @@ def sample_sing_wipe_progress(
     return 1.0
 
 
+def sample_ruby_interval(spec, kana_index, kana_count, reverse):
+    """复用演示注音的分音时间，保证走字与闪光同步。"""
+    starts = spec.checkpoints_ms
+    order_idx = (kana_count - 1 - kana_index) if reverse else kana_index
+    if len(starts) == kana_count and not reverse:
+        k_start = float(starts[order_idx])
+        k_end = float(starts[order_idx + 1] if order_idx + 1 < kana_count else spec.end_ms)
+    else:
+        total_start = float(starts[0])
+        total_span = max(float(spec.end_ms) - total_start, 1.0)
+        k_start = total_start + total_span * (order_idx / float(kana_count))
+        k_end = total_start + total_span * ((order_idx + 1) / float(kana_count))
+    return k_start, k_end
+
+
 def sample_ruby_kana_progress(
     t_ms: float,
     spec: SampleSingChar,
@@ -166,16 +181,7 @@ def sample_ruby_kana_progress(
     if not spec.is_sung or spec.end_ms is None or kana_count <= 0:
         return 0.0
     local_t = float(t_ms) - float(lead_ms)
-    starts = spec.checkpoints_ms
-    order_idx = (kana_count - 1 - kana_index) if reverse else kana_index
-    if len(starts) == kana_count and not reverse:
-        k_start = float(starts[order_idx])
-        k_end = float(starts[order_idx + 1] if order_idx + 1 < kana_count else spec.end_ms)
-    else:
-        total_start = float(starts[0])
-        total_span = max(float(spec.end_ms) - total_start, 1.0)
-        k_start = total_start + total_span * (order_idx / float(kana_count))
-        k_end = total_start + total_span * ((order_idx + 1) / float(kana_count))
+    k_start, k_end = sample_ruby_interval(spec, kana_index, kana_count, reverse)
     if no_wipe:
         return 1.0 if local_t >= k_start else 0.0
     if local_t <= k_start:
@@ -1907,12 +1913,12 @@ def paint_styled_ruby_for_char(
     line_width: float,
     kana_wipes: tuple[float, ...],
     reverse: bool = False,
+    kana_flashes: tuple[float, ...] = (),
     override_fill_color: Optional[QColor] = None,
 ) -> None:
     """Paint all ruby kana above the current parent kanji in kanji-local coordinates.
 
     Expects the painter's origin to be at the parent kanji's ``(left, baseline_y)``.
-    Honors the engine rule that ``唱字闪光`` never flashes ruby (``flash_strength=0``).
     """
     if ruby_layout is None:
         return
@@ -1926,6 +1932,7 @@ def paint_styled_ruby_for_char(
         if kpath.isEmpty():
             continue
         wipe = kana_wipes[k_idx] if k_idx < len(kana_wipes) else 0.0
+        flash = kana_flashes[k_idx] if k_idx < len(kana_flashes) else 0.0
         kana_rect = QRectF(0.0, -ruby_layout.ascent, kw, ruby_layout.ascent + ruby_layout.descent)
         line_rect = QRectF(
             line_start_rel_x - kx,
@@ -1948,11 +1955,11 @@ def paint_styled_ruby_for_char(
             )
         elif wipe <= 0.0:
             paint_styled_karaoke_glyph(
-                painter, kpath, kana_rect, line_rect, colors.before, ruby_appearance, after=False
+                painter, kpath, kana_rect, line_rect, colors.before, ruby_appearance, flash_strength=flash, after=False
             )
         elif wipe >= 1.0:
             paint_styled_karaoke_glyph(
-                painter, kpath, kana_rect, line_rect, colors.after, ruby_appearance, after=True
+                painter, kpath, kana_rect, line_rect, colors.after, ruby_appearance, flash_strength=flash, after=True
             )
         else:
             if not reverse:
@@ -1960,13 +1967,13 @@ def paint_styled_ruby_for_char(
                 painter.save()
                 painter.setClipRect(QRectF(-clip_pad, clip_top, split_x + clip_pad, clip_h))
                 paint_styled_karaoke_glyph(
-                    painter, kpath, kana_rect, line_rect, colors.after, ruby_appearance, after=True
+                    painter, kpath, kana_rect, line_rect, colors.after, ruby_appearance, flash_strength=flash, after=True
                 )
                 painter.restore()
                 painter.save()
                 painter.setClipRect(QRectF(split_x, clip_top, kw - split_x + clip_pad, clip_h))
                 paint_styled_karaoke_glyph(
-                    painter, kpath, kana_rect, line_rect, colors.before, ruby_appearance, after=False
+                    painter, kpath, kana_rect, line_rect, colors.before, ruby_appearance, flash_strength=flash, after=False
                 )
                 painter.restore()
             else:
@@ -1974,13 +1981,13 @@ def paint_styled_ruby_for_char(
                 painter.save()
                 painter.setClipRect(QRectF(-clip_pad, clip_top, split_x + clip_pad, clip_h))
                 paint_styled_karaoke_glyph(
-                    painter, kpath, kana_rect, line_rect, colors.before, ruby_appearance, after=False
+                    painter, kpath, kana_rect, line_rect, colors.before, ruby_appearance, flash_strength=flash, after=False
                 )
                 painter.restore()
                 painter.save()
                 painter.setClipRect(QRectF(split_x, clip_top, kw - split_x + clip_pad, clip_h))
                 paint_styled_karaoke_glyph(
-                    painter, kpath, kana_rect, line_rect, colors.after, ruby_appearance, after=True
+                    painter, kpath, kana_rect, line_rect, colors.after, ruby_appearance, flash_strength=flash, after=True
                 )
                 painter.restore()
         painter.restore()

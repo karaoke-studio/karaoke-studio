@@ -247,6 +247,7 @@ struct Direct2DGpuBackend::Impl {
         // Python particles.py 镜像）。粒子 sprite 几何缓存在 Impl 层
         // fxSpriteGeometries，随场景失效重建。
         bool strokeFlashEnabled = false;
+        float strokeFlashStrength = 1.0f;
         std::vector<ParticleBurst> bursts;
         std::vector<DisplayWindow> displayWindows;
         std::vector<PlacementWindow> placementWindows;
