@@ -178,6 +178,15 @@ SCANLINE_BLEND_MODE_META: dict[str, AnimationPreviewMeta] = {
 }
 
 POST_FILTER_META: dict[str, AnimationPreviewMeta] = {
+    "ink_bleed": AnimationPreviewMeta(
+        "油墨洇边", "字边向外渗出细小、不规则的墨迹并局部积墨，中心笔画保持清晰；适合水墨、旧书与手写歌词。",
+    ),
+    "risograph": AnimationPreviewMeta(
+        "孔版套印", "深蓝、朱红与赭黄油墨轻微错位，叠加固定纸纹和漏印颗粒，呈现纸上印刷感；透明区域保留。",
+    ),
+    "pixel_dither": AnimationPreviewMeta(
+        "像素化＋有序抖色", "字幕转为像素网格，以固定点阵表现中间色；触发选择“入退场”时，由粗像素逐渐恢复清晰。",
+    ),
     "chromatic": AnimationPreviewMeta(
         "棱镜色散",
         "红蓝通道沿角度微错位散发光学棱镜彩边，适合重音冲击与赛博/流行歌词。",
@@ -1481,6 +1490,12 @@ class SingingEffectPreviewCanvas(QWidget):
 
         sec = t_ms * 0.001
         kind = self._effect_key
+        from .print_filter_preview import PRINT_FILTER_KINDS, render_print_preview
+        if kind in PRINT_FILTER_KINDS:
+            if isinstance(self._style, Style):
+                strength = max(0.0, min(1.0, self._style.post_filter_strength_pct / 100.0))
+            painter.drawImage(QPointF(0.0, 0.0), render_print_preview(src_img, kind, strength, param, .42 * dpr))
+            return
         if kind == "chromatic":
             amp = 2.0 + 3.2 * strength
             angle = param * math.pi

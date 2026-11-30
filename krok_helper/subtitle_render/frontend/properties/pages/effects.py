@@ -213,6 +213,9 @@ POST_FILTER_KIND_OPTIONS = (
     ("水波微震", "wave"),
     ("CRT 故障", "glitch"),
     ("高光柔焦", "bloom"),
+    ("油墨洇边", "ink_bleed"),
+    ("孔版套印", "risograph"),
+    ("像素化＋有序抖色", "pixel_dither"),
 )
 
 POST_FILTER_TRIGGER_OPTIONS = (
@@ -226,6 +229,9 @@ POST_FILTER_PARAM_LABELS: dict[str, str] = {
     "wave": "波动频率",
     "glitch": "闪烁节奏",
     "bloom": "柔焦半径",
+    "ink_bleed": "洇墨范围",
+    "risograph": "套印偏移",
+    "pixel_dither": "像素大小",
 }
 
 
