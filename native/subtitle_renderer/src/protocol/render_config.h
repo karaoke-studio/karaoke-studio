@@ -448,6 +448,7 @@ struct ResolvedStyle {
     // 普通高亮带，由渲染端生成程序化柱状图样；自定义图片在锋面叠加用户
     // 素材（见下方 scanline_image_* 字段组）；缺省 band 兼容旧 IR。
     QString scanlineShape = QStringLiteral("band");
+    bool scanlineEnergyPulse = false;
     // 自定义图片形态：素材绝对路径（Python 侧已做「绝对路径 → 工程目录
     // 回退」解析，解析不到发空串 = 素材缺失，渲染端回退普通高亮带）。
     QString scanlineImagePath;

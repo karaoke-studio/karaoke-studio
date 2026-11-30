@@ -100,6 +100,7 @@ _LYRIC_LAYOUT_EXCLUDED_STYLE_FIELDS = _LYRIC_LAYOUT_TITLE_ONLY_EXCLUDED_STYLE_FI
     "wipe_feather_px",
     "post_filter_enabled",
     "post_filter_kind",
+    "wind_exit_direction",
     "post_filter_trigger",
     "post_filter_strength_pct",
     "post_filter_param_pct",
@@ -273,6 +274,7 @@ def track_signature_for_windows(track) -> Hashable:
             override,
             entry_anim=("none" if override.entry_anim == "none" else "anim"),
             exit_anim=("none" if override.exit_anim == "none" else "anim"),
+            wind_exit_direction=None,
             karaoke_anim="inherit",
             sing_fx="inherit",
         )

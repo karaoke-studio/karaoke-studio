@@ -5,6 +5,7 @@
 #include "character_transform.h"
 #include "line_animation.h"
 #include "noise_transition.h"
+#include "visual_exit.h"
 #include "post_filter.h"
 #include "scanline_band.h"
 #include "shape_signal.h"
@@ -102,6 +103,7 @@ struct ResolvedLine {
     struct RoleGlow { StaticGlow glow; std::vector<std::size_t> cells; GlowGradients gradients; GlowImages images{}; };
     std::vector<RoleGlow> roleGlows;
     NoiseTransition noise;
+    VisualExit visualExit;
     CharacterFade characterFade;
     CharacterGeometry characterGeometry;
     bool rubyGeometryComposition = false;

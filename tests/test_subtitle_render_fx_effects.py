@@ -4647,7 +4647,7 @@ def test_front_particles_paint_after_ruby_layer():
 
     from krok_helper.subtitle_render.engine import painter as painter_module
 
-    source = inspect.getsource(painter_module._paint_line_static)
+    source = inspect.getsource(painter_module._paint_horizontal_line_contents)
     lines = [line.strip() for line in source.splitlines()]
 
     # 只认括号深度 0 的「顶层语句」：多行调用的实参行不单独算一步，

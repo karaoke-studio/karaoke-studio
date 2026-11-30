@@ -6,6 +6,8 @@ import math
 from typing import Optional
 
 from krok_helper.subtitle_render.domain.timing import (
+    VISUAL_EXIT_LABELS,
+    normalized_wind_direction,
     GuideSymbol,
     LineAnimationOverride,
     SubtitleLoadingSettings,
@@ -150,6 +152,8 @@ def line_animation_override_to_dict(
                 "zoom_pulse_scanline": "zoom_pulse",
             }[karaoke]
         data["karaoke_anim"] = karaoke
+    if override.wind_exit_direction is not None:
+        data["wind_exit_direction"] = normalized_wind_direction(override.wind_exit_direction)
     if override.sing_fx != "inherit":
         data["sing_fx"] = override.sing_fx
     # 新格式在改了唱字动画时显式落盘（含 None），以区分「显式继承」与
@@ -178,6 +182,7 @@ def line_animation_override_from_dict(value: object) -> Optional[LineAnimationOv
         "tracking_in", "wave_in", "stretch_in", "glow_in", "assemble_in", "sparkle", "ripple", "note", "heart", "petal", "snow", "snow_solid", "flame", "feather", "lightning", "random_zoom",
     }
     valid_exit = {
+        *VISUAL_EXIT_LABELS,
         "none", "fade", "slide_out", "rise", "char_fade", "char_drip", "spin_flip", "utopia", "noise",
         "scatter_out", "converge_out", "stretch_out", "glow_out", "dissolve_out", "sparkle", "ripple", "note", "heart", "petal", "snow", "snow_solid", "flame", "feather", "lightning", "random_zoom",
     }
@@ -231,6 +236,8 @@ def line_animation_override_from_dict(value: object) -> Optional[LineAnimationOv
         entry_duration_ms=duration("entry_duration_ms", 300),
         exit_anim=exit_,
         exit_duration_ms=duration("exit_duration_ms", 300),
+        wind_exit_direction=(normalized_wind_direction(value["wind_exit_direction"])
+                             if value.get("wind_exit_direction") is not None else None),
         karaoke_anim=karaoke,
         sing_fx=sing_fx,
         scanline_enabled=scanline_override,

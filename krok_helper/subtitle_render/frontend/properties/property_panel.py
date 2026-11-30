@@ -1715,6 +1715,10 @@ class PropertyPanel(QWidget):
                 )
             )
             self._sync_section_edge_controls()
+            self._wind_direction_combo.setCurrentIndex(
+                max(0, self._wind_direction_combo.findData(self._style.wind_exit_direction))
+            )
+            self._sync_wind_controls()
             self._sync_lit_controls()
             self._sync_line_band_controls()
             self._sync_subtitle_scheme_controls()

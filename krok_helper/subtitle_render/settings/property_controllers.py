@@ -18,6 +18,7 @@ from krok_helper.subtitle_render.domain.models import (
     LyricsLayout,
     N3_FONT_INHERITANCE_FIELDS,
     RUBY_DECORATION_OVERRIDE_FIELDS,
+    SCANLINE_SHAPE_KINDS,
     Style,
     StylePreset,
     SubtitleStyleScheme,
@@ -38,6 +39,7 @@ from krok_helper.subtitle_render.domain.models import (
     resolve_lit_bpm_timing,
 )
 from krok_helper.subtitle_render.domain.timing import (
+    VISUAL_EXIT_LABELS,
     EntryAnimation,
     ExitAnimation,
     KaraokeAnimation,
@@ -690,6 +692,7 @@ def normalize_entry_animation(value: object) -> EntryAnimation:
 
 def normalize_exit_animation(value: object) -> ExitAnimation:
     if value in {
+        *VISUAL_EXIT_LABELS,
         "none",
         "fade",
         "slide_out",
@@ -746,7 +749,7 @@ def normalize_scanline_effect(value: object) -> str:
 
 
 def normalize_scanline_shape(value: object) -> str:
-    if value in {"band", "flame", "bubble", "image"}:
+    if isinstance(value, str) and value in SCANLINE_SHAPE_KINDS:
         return str(value)
     return "band"
 

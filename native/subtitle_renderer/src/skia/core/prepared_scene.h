@@ -94,6 +94,7 @@ private:
         bool hasRubyGlow() const { return !rubyGlows[0].empty() || !rubyGlows[1].empty(); }
         SkRect decorationInk = SkRect::MakeEmpty();
         NoiseTransition noise;
+        VisualExit visualExit;
         CharacterFade characterFade;
         CharacterGeometry characterGeometry;
         bool rubyGeometryComposition = false;
@@ -121,7 +122,9 @@ private:
     void drawLine(SkCanvas&, const Line&, int time, bool textVisible, float titleOpacity = 1.f,
                   int mediaTimeMs = 0) const;
     void drawLineBands(SkCanvas&, int time) const;
-    static float titleOpacity(const Line&, int tMs);
+    void drawVisualExit(SkCanvas&, const Line&, int time, float progress, int noiseLevel,
+                        float titleOpacity = 1.f, int mediaTimeMs = 0) const;
+    static float titleOpacity(const Line&, int tMs, float* exitProgress = nullptr);
     static int bodyLevel(const Line&, int tMs);
     static void releaseGlowCaches(const Line&);
     int width_, height_;

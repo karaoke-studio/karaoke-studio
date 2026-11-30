@@ -17,7 +17,7 @@ def suppress_inactive_scanline_bands(ir, plan):
             continue
         look = item.layout_style
         inactive_vertical_shape = look.vertical and (
-            look.scanline_shape != 'band' or look.scanline_mode not in {'color', 'brighten', 'follow_before', 'follow_after'})
+            look.scanline_geometry_shape != 'band' or look.scanline_mode not in {'color', 'brighten', 'follow_before', 'follow_after'})
         if line.get('karaoke_anim') != 'no_wipe' and not inactive_vertical_shape:
             continue
         # Unsupported vertical shapes have no paint path. Horizontal
@@ -29,7 +29,7 @@ def suppress_inactive_scanline_bands(ir, plan):
 
 def fixed_faded_utopia_band(line, style):
     animations = {line.get('entry_anim'), line.get('exit_anim')}
-    return (line.get('scanline') and style.scanline_shape == 'band'
+    return (line.get('scanline') and style.scanline_geometry_shape == 'band'
             and style.scanline_mode in {'default', 'color'} and line.get('karaoke_anim') == 'utopia'
             and 'fade' in animations and animations <= {'none', 'fade'}
             and not (style.vertical or style.right_to_left or style.lower_ruby_enabled or line.get('wipe_reverse')
@@ -40,7 +40,7 @@ def transformed_cell_band(line, style):
     animations = {line.get('entry_anim'), line.get('exit_anim')}
     transforms = {'char_drip', 'spin_flip'}
     return (line.get('scanline') and bool(animations & transforms) and animations <= transforms | {'none'}
-            and line.get('karaoke_anim') == 'none' and style.scanline_shape == 'band'
+            and line.get('karaoke_anim') == 'none' and style.scanline_geometry_shape == 'band'
             and style.scanline_mode in {'default', 'color'}
             and not (style.vertical or style.right_to_left or style.lower_ruby_enabled or line.get('wipe_reverse')
                      or line.get('stroke_flash') or line.get('zoom_pulse') or line.get('fx_bursts')))
@@ -48,7 +48,7 @@ def transformed_cell_band(line, style):
 
 def utopia_entry_band(line, style):
     return (line.get('scanline') and line.get('entry_anim') == 'utopia' and line.get('exit_anim') == 'none'
-            and line.get('karaoke_anim') == 'utopia' and style.scanline_shape == 'band'
+            and line.get('karaoke_anim') == 'utopia' and style.scanline_geometry_shape == 'band'
             and style.scanline_mode in {'default', 'color'}
             and not (style.vertical or style.right_to_left or style.lower_ruby_enabled or line.get('wipe_reverse')
                      or line.get('stroke_flash') or line.get('zoom_pulse') or line.get('fx_bursts')
@@ -63,7 +63,7 @@ def reverse_singing_scale(line, style, *, allow_outline=False, allow_glow=False,
             and (allow_particles or not line.get('fx_bursts'))
             and (allow_outline or not (style.stroke_width_px or (style.stroke2_enabled and style.stroke2_width_px)))
             and (allow_glow or not uses_authored_decoration(style, 'glow'))
-            and (not line.get('scanline') or (style.scanline_shape == 'band'
+            and (not line.get('scanline') or (style.scanline_geometry_shape == 'band'
                                             and style.scanline_mode in {'default', 'color'})))
 
 
@@ -119,18 +119,18 @@ def scanline_features(track, style, lines, particle_band_tracks, vertical_singin
         if look.lower_ruby_enabled != has_lower:
             look = replace(look, lower_ruby_enabled=has_lower)
         role_fill = scanline_role_fill(look)
-        role_motion = (look.scanline_mode == 'role' and look.scanline_shape == 'band'
+        role_motion = (look.scanline_mode == 'role' and look.scanline_geometry_shape == 'band'
                        and (role_fill is None or role_fill.mode in {'solid', 'material'})
                        and line.get('karaoke_anim') == 'none' and not look.lower_ruby_enabled)
         # Like the GPU, every horizontal line draws its chosen shape in place of
         # the band, whatever its colour mode, animation, particles or direction.
-        solid_shape = look.scanline_shape != 'band'
-        image_during_transition = particle_entry and look.scanline_shape == 'image'
+        solid_shape = look.scanline_geometry_shape != 'band'
+        image_during_transition = particle_entry and look.scanline_geometry_shape == 'image'
         shape_with_singing = (solid_shape and has_readings and bool(bursts)
                               and all(burst['kind'] != 'scanline' for burst in bursts))
         faded_band = faded_band_singing_particles(line, look)
         motion = (not ordinary and ordinary_line_animation(line)
-                  and (look.scanline_shape == 'band' or solid_shape) and (look.scanline_mode != 'role' or role_motion)
+                  and (look.scanline_geometry_shape == 'band' or solid_shape) and (look.scanline_mode != 'role' or role_motion)
                   and line.get('karaoke_anim') in {'none', 'utopia'}
                   and not source.wipe_reverse
                   and not (line.get('zoom_pulse') or line.get('stroke_flash'))
@@ -144,11 +144,11 @@ def scanline_features(track, style, lines, particle_band_tracks, vertical_singin
                   and (reverse_singing or not source.wipe_reverse and (ordinary or motion or particle_entry or entering_utopia)))
         with_zoom_or_flash = line.get('zoom_pulse') or line.get('stroke_flash')
         lower_particles = faded_band and look.scanline_mode in {'default', 'color'}
-        lower_band = (look.lower_ruby_enabled and (ordinary or motion) and look.scanline_shape == 'band'
+        lower_band = (look.lower_ruby_enabled and (ordinary or motion) and look.scanline_geometry_shape == 'band'
                       and look.scanline_mode != 'role' and not (source.wipe_reverse or with_zoom_or_flash)
                       and (not bursts or lower_particles))
         role_composition = look.scanline_mode == 'role' and (has_readings or uses_authored_decoration(look, 'glow'))
-        role_particles = (look.scanline_mode == 'role' and look.scanline_shape == 'band'
+        role_particles = (look.scanline_mode == 'role' and look.scanline_geometry_shape == 'band'
                           and has_readings and ordinary and bool(bursts)
                           and line.get('karaoke_anim') == 'none' and not look.right_to_left and not source.wipe_reverse
                           and not (line.get('zoom_pulse') or line.get('stroke_flash') or look.lower_ruby_enabled)
@@ -159,7 +159,7 @@ def scanline_features(track, style, lines, particle_band_tracks, vertical_singin
         vector_guides = any(c.vector_glyph is not None for c in chars)
         transform_band |= (transformed_cell_band(line, look)
                            and not (has_readings or inline_roles or vector_guides))
-        rtl_scanline = (look.right_to_left and ordinary and look.scanline_shape == 'band'
+        rtl_scanline = (look.right_to_left and ordinary and look.scanline_geometry_shape == 'band'
                         and look.scanline_mode in {'color', 'default', 'brighten', 'follow_before', 'follow_after'}
                         and line.get('karaoke_anim') == 'none' and not has_readings
                         and not (inline_roles or bursts or with_zoom_or_flash or uses_authored_decoration(look, 'glow'))
@@ -169,19 +169,19 @@ def scanline_features(track, style, lines, particle_band_tracks, vertical_singin
         vector_fade = (not inline_roles
                        and (fixed_fade or (faded_band and look.scanline_mode in {'default', 'color'}))
                        and any(c.vector_glyph is not None and not guide_symbol_is_bitmap(c.vector_glyph) for c in chars))
-        fixed_shape = shape and look.scanline_mode == 'color' and look.scanline_shape in {'image', 'flame'}
-        static_cells = ((inline_roles or vector_guides) and ordinary and (look.scanline_shape == 'band' or fixed_shape)
+        fixed_shape = shape and look.scanline_mode == 'color' and look.scanline_geometry_shape in {'image', 'flame'}
+        static_cells = ((inline_roles or vector_guides) and ordinary and (look.scanline_geometry_shape == 'band' or fixed_shape)
                         and look.scanline_mode != 'role' and line.get('karaoke_anim') == 'none'
                         and (not look.right_to_left or rtl_scanline)
                         and not (source.wipe_reverse or look.lower_ruby_enabled
                                  or has_readings or with_zoom_or_flash or bursts))
         body_shadow = uses_authored_decoration(look, 'shadow')
-        role_scaled = (look.scanline_mode == 'role' and look.scanline_shape == 'band' and utopia and ordinary
+        role_scaled = (look.scanline_mode == 'role' and look.scanline_geometry_shape == 'band' and utopia and ordinary
                        and (role_fill is None or role_fill.mode in {'solid', 'material'})
                        and not (look.right_to_left or look.lower_ruby_enabled or inline_roles or vector_guides
                                 or line.get('stroke_flash') or bursts or body_shadow
                                 or uses_authored_decoration(look, 'glow')))
-        static_shadow_band = (body_shadow and ordinary and look.scanline_shape == 'band'
+        static_shadow_band = (body_shadow and ordinary and look.scanline_geometry_shape == 'band'
                               and look.scanline_mode in {'default', 'color'} and line.get('karaoke_anim') == 'none'
                               and not (look.right_to_left or source.wipe_reverse or look.lower_ruby_enabled
                                        or inline_roles or with_zoom_or_flash or bursts or uses_authored_decoration(look, 'glow'))
@@ -206,7 +206,7 @@ def scanline_features(track, style, lines, particle_band_tracks, vertical_singin
         moving_lower_readings |= lower_band and motion
         lower_singing_particles |= lower_band and lower_particles
         if shape:
-            shapes.add(look.scanline_shape)
+            shapes.add(look.scanline_geometry_shape)
             particle_scanline_image |= image_during_transition
             moving_shapes = moving_shapes or motion
             shaped_singing = shaped_singing or shape_with_singing

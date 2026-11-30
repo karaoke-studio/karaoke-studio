@@ -403,10 +403,10 @@ def title_show_specs(
         ]
         if rows:
             return rows
-        # 空「自定义」窗口 = 全程显示且无淡入淡出（直接切显/切隐，与
-        # ``title_show_window`` 的空窗口语义配套）。
+        # 空时间表沿用全程直接显示；显式选择碎裂时，以片尾为终点计算退场。
+        empty_exit = head_fade_out if title.exit_effect == "crystal_shatter" else 0
         return [
-            (begin, end, 0, 0)
+            (begin, end, 0, empty_exit)
             for begin, end in title_show_window(title, track, duration_ms=duration_ms)
         ]
     if title.show_mode == "tail":
@@ -419,26 +419,32 @@ def title_show_specs(
     return [(begin, end, head_fade_in, head_fade_out) for begin, end in windows]
 
 
-def title_overlay_opacity(
+def title_overlay_phase(
     title: Optional[TitleOverlay],
     track: TimingTrack,
     t_ms: int,
     *,
     duration_ms: Optional[int] = None,
-) -> float:
-    """Return title opacity at ``t_ms``, including fade transitions."""
+) -> tuple[float, float, float]:
+    """选中可见度最高的窗口，分别返回实际可见度、入场透明度和退场进度。"""
     if title is None or not title.enabled:
-        return 0.0
-    best = 0.0
+        return 0.0, 0.0, 0.0
+    best = (0.0, 0.0, 0.0)
     for begin, end, fade_in, fade_out in title_show_specs(
         title, track, duration_ms=duration_ms
     ):
         if end <= begin or t_ms < begin or t_ms > end:
             continue
-        alpha = 1.0
-        if fade_in > 0 and t_ms < begin + fade_in:
-            alpha = min(alpha, (t_ms - begin) / fade_in)
-        if fade_out > 0 and t_ms > end - fade_out:
-            alpha = min(alpha, (end - t_ms) / fade_out)
-        best = max(best, max(0.0, min(1.0, alpha)))
+        enter = min(1.0, (t_ms - begin) / fade_in) if fade_in > 0 else 1.0
+        leave = min(1.0, (end - t_ms) / fade_out) if fade_out > 0 else 1.0
+        alpha = min(enter, leave)
+        if alpha > best[0]:
+            best = (alpha, enter, 1.0 - leave)
     return best
+
+
+def title_overlay_opacity(
+    title: Optional[TitleOverlay], track: TimingTrack, t_ms: int, *, duration_ms: Optional[int] = None,
+) -> float:
+    """保留标题时间线原有的可见度接口。"""
+    return title_overlay_phase(title, track, t_ms, duration_ms=duration_ms)[0]

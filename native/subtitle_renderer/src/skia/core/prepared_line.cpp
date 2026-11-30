@@ -837,6 +837,17 @@ void PreparedScene::drawLine(SkCanvas& canvas, const Line& line, int tMs, bool t
                 }
             });
     }
+    std::optional<SkAutoCanvasRestore> pulseLayer;
+    if (line.scanline.energyPulse && !line.bodyInk.isEmpty() && std::ranges::any_of(line.cells,
+        [&](const auto& cell) { return line.scanline.sweeping(cell, tMs); })) {
+        if (const auto front = line.scanline.frontAt(line.cells, tMs, line.inkStart, false)) {
+            // 只让当前正文锋面鼓起。上方注音保留自己的高亮与位置，换字间隙不残留波峰。
+            pulseLayer.emplace(&canvas, false);
+            SkPaint paint;
+            paint.setImageFilter(energyPulseFilter(*front, line.scanline.halfWidth, line.bodyInk, line.vertical));
+            canvas.saveLayer(nullptr, &paint);
+        }
+    }
     if (line.hasOuterOutline)
         drawLayer(Layer::OuterOutline, line.images.outer, line.materials.outer,
                   {line.beforeOuterGradient, line.afterOuterGradient});
@@ -932,6 +943,7 @@ void PreparedScene::drawLine(SkCanvas& canvas, const Line& line, int tMs, bool t
             const auto& ink = states[index].animatedInk;
             drawStrokeFlash(canvas, ink ? *ink : cell.path, tMs - cell.startMs, cell.strokeFlashWidth, cell.strokeFlashStrength);
         }
+    if (pulseLayer) pulseLayer->restore();
     for (const auto& group : line.rubyGroups) {
         if (const auto owner = group.utopiaExitOwner(); owner && tMs > line.followingDone[*owner]) {
             group.drawUtopiaExit(canvas, tMs, line.followingDone[*owner], line.utopiaTransition,

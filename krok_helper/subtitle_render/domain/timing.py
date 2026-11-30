@@ -17,11 +17,34 @@ EntryAnimation = Literal[
 ExitAnimation = Literal[
     "none", "fade", "slide_out", "rise", "char_fade", "char_drip", "spin_flip", "utopia", "noise",
     "scatter_out", "converge_out", "stretch_out", "glow_out", "dissolve_out",
+    "wind_dissolve", "burn_erosion", "digital_dissolve", "crystal_shatter",
     "sparkle", "ripple", "note", "heart", "petal", "snow", "snow_solid",
     "flame", "feather", "lightning", "random_zoom",
 ]
 
 # ---- 2026-09 新增线性特效注册表（增删特效只改这里 + transitions.py 求值器） ----
+# 整行退场先合成正文、描边与注音，再按同一进度处理；各项有独立工程 ID。
+VISUAL_EXIT_LABELS = {
+    "wind_dissolve": "风化消散",
+    "burn_erosion": "燃烧侵蚀",
+    "digital_dissolve": "数字解体",
+    "crystal_shatter": "冰晶破碎",
+}
+WIND_DIRECTION_LABELS = {
+    "writing": "沿书写方向", "left": "向左", "right": "向右", "up": "向上", "down": "向下",
+}
+
+
+def normalized_wind_direction(value: object) -> str:
+    """方向缺失或无法识别时，沿当前横排或竖排的书写轴吹散。"""
+    return value if isinstance(value, str) and value in WIND_DIRECTION_LABELS else "writing"
+
+
+def resolved_wind_direction(value: object, vertical: bool) -> str:
+    """把随书写方向的选项转换成渲染或样片需要的屏幕方向。"""
+    direction = normalized_wind_direction(value)
+    return ("down" if vertical else "right") if direction == "writing" else direction
+
 # 逐字几何变换类入场：进入 _paint_line_with_character_transition 的通用变换分支
 # （dx/dy/rotation/scale 七元组），N3 语义之外的自研档位。
 ENTRY_GEO_ANIMS: frozenset[str] = frozenset({"tracking_in", "wave_in", "random_zoom"})
@@ -227,6 +250,8 @@ class LineAnimationOverride:
 
     scanline_legacy: bool = field(default=False, repr=False, compare=False)
     """解析期迁移标记：项目加载结合行方向与全局设置消解后清除，不参与渲染。"""
+    wind_exit_direction: Optional[str] = None
+    """本行可覆盖风向，空值继承全局设置。"""
 
 
 @dataclass

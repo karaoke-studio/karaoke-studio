@@ -172,6 +172,7 @@ void applyResolvedStyle(
     target.postFilterParam = std::clamp(
         static_cast<float>(source.postFilterParamPct) / 100.0f, 0.0f, 1.0f
     );
+    target.scanlineEnergyPulse = source.scanlineEnergyPulse;
     target.scanlineShape = (
         source.scanlineShape == QStringLiteral("flame")
         || source.scanlineShape == QStringLiteral("bubble")

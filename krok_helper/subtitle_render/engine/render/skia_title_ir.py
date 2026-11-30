@@ -171,7 +171,11 @@ def build_title_sources(titles, build_source, **kwargs):
         geometry = partial(_title_geometry, title=title, row_count=len(rows))
         source = build_source(TimingTrack(lines=lines), style, title_geometry=geometry,
                               **{**kwargs, 'roll_shift_ms': 0})
-        sources.append({'windows': windows, 'source': source})
+        item = {'windows': windows, 'source': source}
+        # 标题的退场跟随其独立显示窗口，普通标题沿用原有的静态来源。
+        if title.get('exit_effect') == 'crystal_shatter':
+            item['exit_effect'] = 'crystal_shatter'
+        sources.append(item)
         if len(sources) > 16:
             raise ValueError('Skia 最多支持 16 个标题条目')
     return sources

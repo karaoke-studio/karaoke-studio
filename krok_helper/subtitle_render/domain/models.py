@@ -52,6 +52,8 @@ from krok_helper.subtitle_render.serialization.paint import (
 )
 
 from krok_helper.subtitle_render.domain.timing import (
+    VISUAL_EXIT_LABELS,
+    normalized_wind_direction,
     ENTRY_FX_KINDS,
     EXIT_FX_KINDS,
     EntryAnimation,
@@ -219,7 +221,7 @@ ScanlineEffect = Literal[
 SCANLINE_EFFECT_KINDS: frozenset[str] = frozenset(
     {"none", "sakura", "feather", "snow", "snow_solid", "star", "note"}
 )
-ScanlineShape = Literal["band", "flame", "bubble", "image"]
+ScanlineShape = Literal["band", "energy_pulse", "flame", "bubble", "image"]
 """扫字线形态：``band`` 普通高亮带；``flame`` 烈焰棒；``bubble`` 水泡；
 ``image`` 自定义图片（2026-10 新增，见 ``scanline_image_*`` 字段组）。
 
@@ -229,7 +231,7 @@ ScanlineShape = Literal["band", "flame", "bubble", "image"]
 固定水蓝/白水感。
 """
 SCANLINE_SHAPE_KINDS: frozenset[str] = frozenset(
-    {"band", "flame", "bubble", "image"}
+    {"band", "energy_pulse", "flame", "bubble", "image"}
 )
 LitAppearanceMode = Literal["custom", "auto", "role"]
 """指示灯外观模式：``custom`` 手动逐项设置；``auto`` 大小自动跟随主文字
@@ -436,6 +438,8 @@ class TitleOverlay:
     # 「自定义」模式的显示时间段；空列表 = 全程显示（见 ``title_show_window``）。
     # ``show_mode != "custom"`` 时忽略不删，切回自定义模式后原样恢复。
     custom_windows: list[TitleTimeWindow] = field(default_factory=list)
+    # 每个标题独立选退场效果，仍使用各显示时段原有的淡出时长。
+    exit_effect: Literal["fade", "crystal_shatter"] = "fade"
 
 
 @dataclass
@@ -883,6 +887,8 @@ class StyleTimingConfig:
     section_edge_both_animations: bool
     section_head_anim: EntryAnimation
     section_tail_anim: ExitAnimation
+    # 保留旧时间配置构造器的默认值，供行级风向和全局动画统一合并。
+    wind_exit_direction: str = "writing"
 
 
 _STYLE_TIMING_FIELDS = tuple(field.name for field in fields(StyleTimingConfig))
@@ -1283,6 +1289,9 @@ class Style:
 
     exit_fade_ms: int = 300
     """退场动画时长；在显示窗口结束前开始。"""
+
+    wind_exit_direction: str = "writing"
+    """风化消散的前沿与碎屑移动方向。"""
 
     karaoke_anim: KaraokeAnimation = "utopia"
     """唱字动画：inherit（兼容旧 Utopia）/ none / utopia / zoom_pulse。
@@ -1798,6 +1807,11 @@ class Style:
     hidden_builtin_layout_ids: list[str] = field(default_factory=list)
 
     @property
+    def scanline_geometry_shape(self) -> str:
+        """脉冲复用普通高亮带的时钟和颜色，笔画形变在绘制阶段单独执行。"""
+        return "band" if self.scanline_shape == "energy_pulse" else self.scanline_shape
+
+    @property
     def timing(self) -> StyleTimingConfig:
         """Return a typed timing view without changing legacy field storage."""
         return StyleTimingConfig(
@@ -1901,6 +1915,8 @@ def style_with_line_animation(style: Style, line: TimingLine) -> Style:
             "exit_anim": override.exit_anim,
             "exit_fade_ms": max(int(override.exit_duration_ms), 0),
         })
+        if override.wind_exit_direction is not None:
+            changes["wind_exit_direction"] = normalized_wind_direction(override.wind_exit_direction)
     scanline_line_override: Optional[bool] = (
         override.scanline_enabled if override is not None else None
     )
@@ -3043,6 +3059,7 @@ def style_from_dict(payload: object, *, legacy_project: bool = False) -> Style:
                 if value in {
                     "none", "fade", "slide_out", "rise", "char_fade", "char_drip", "spin_flip", "utopia", "noise",
                     "scatter_out", "converge_out", "stretch_out", "glow_out", "dissolve_out", "sparkle", "ripple",
+                    *VISUAL_EXIT_LABELS,
                     "note", "heart", "petal", "snow", "snow_solid", "flame", "feather", "lightning", "random_zoom",
                 }
                 else defaults.exit_anim
@@ -3271,12 +3288,15 @@ def style_from_dict(payload: object, *, legacy_project: bool = False) -> Style:
                 }
                 else defaults.section_head_anim
             )
+        elif key == "wind_exit_direction":
+            changes[key] = normalized_wind_direction(value)
         elif key == "section_tail_anim":
             changes[key] = (
                 value
                 if value in {
                     "none", "fade", "slide_out", "rise", "char_fade", "char_drip", "spin_flip", "utopia", "noise",
                     "stretch_out", "glow_out", "dissolve_out", "sparkle", "ripple", "note", "heart", "petal", "snow", "snow_solid", "flame", "feather", "lightning",
+                    *VISUAL_EXIT_LABELS,
                 }
                 else defaults.section_tail_anim
             )
@@ -4306,6 +4326,7 @@ def title_overlay_to_dict(title: TitleOverlay) -> dict:
         "tail_duration_ms": title.tail_duration_ms,
         "tail_fade_in_ms": title.tail_fade_in_ms,
         "tail_fade_out_ms": title.tail_fade_out_ms,
+        "exit_effect": title.exit_effect,
         "custom_windows": [
             title_time_window_to_dict(window) for window in title.custom_windows
         ],
@@ -4433,6 +4454,7 @@ def title_overlay_from_dict(payload: object) -> Optional[TitleOverlay]:
             else None
         ),
         show_mode=show_mode,  # type: ignore[arg-type]
+        exit_effect="crystal_shatter" if payload.get("exit_effect") == "crystal_shatter" else "fade",
         head_offset_ms=_int_value(payload.get("head_offset_ms"), defaults.head_offset_ms),
         duration_ms=_int_value(payload.get("duration_ms"), defaults.duration_ms),
         tail_offset_ms=_int_value(payload.get("tail_offset_ms"), defaults.tail_offset_ms),

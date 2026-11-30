@@ -47,6 +47,8 @@ from qfluentwidgets.components.widgets.combo_box import ComboBoxMenu
 from qfluentwidgets.components.widgets.menu import MenuAnimationType
 
 from .menu_category_tabs import MenuCategoryTabs
+from krok_helper.subtitle_render.domain.timing import VISUAL_EXIT_LABELS
+from krok_helper.subtitle_render.engine.render.effects.visual_exit import paint_visual_exit_layer
 
 from krok_helper.subtitle_render.domain.models import Style
 from krok_helper.subtitle_render.domain.paint import KaraokeColors, KaraokeColorState
@@ -318,6 +320,10 @@ EXIT_ANIMATION_META: dict[str, AnimationPreviewMeta] = {
     "stretch_out": AnimationPreviewMeta("逐字拉伸退场", "清晰字形逐字横向拉伸为光条弥散淡出。", 2400),
     "glow_out": AnimationPreviewMeta("辉光消散", "整行同步横向回声光痕外扩变疏并淡出。", 2300),
     "dissolve_out": AnimationPreviewMeta("粒子消散", "字形先行隐去，化作像素方块向四周飞散。", 2500),
+    "wind_dissolve": AnimationPreviewMeta("风化消散", "笔画从迎风一侧逐渐剥落，细屑沿选定风向飘走。", 2500),
+    "burn_erosion": AnimationPreviewMeta("燃烧侵蚀", "炽热的窄边沿笔画烧过，留下炭色边缘和透明的缺口。", 2500),
+    "digital_dissolve": AnimationPreviewMeta("数字解体", "字幕分割为固定方格，方块按不同顺序在原位熄灭。", 2300),
+    "crystal_shatter": AnimationPreviewMeta("冰晶破碎", "字面先出现细裂纹，再裂成带有原笔画的晶片，旋转滑开。", 2500),
     "sparkle": AnimationPreviewMeta("星光闪烁", "逐字淡出同时伴随四角星光闪耀消散。", 2500),
     "ripple": AnimationPreviewMeta("涟漪光环", "逐字淡出同时向外荡开多层细环水波纹。", 2500),
     "note": AnimationPreviewMeta("音符飘出", "逐字淡出同时有音符轻盈摇曳飘离。", 2500),
@@ -486,6 +492,7 @@ class AnimationPreviewCanvas(QWidget):
         super().__init__(parent)
         self._direction = "exit" if direction == "exit" else "entry"
         self._anim_key = anim_key
+        self.wind_direction = "writing"
         self._meta = animation_preview_meta(self._direction, self._anim_key)
         self._phase = 0.0
         self._on_status_change = on_status_change
@@ -894,10 +901,10 @@ class AnimationPreviewCanvas(QWidget):
 
         # Noise dissolve — reuse the exact engine/Skia deterministic grain +
         # horizontal glitch-slice + downward vertical streak-echo compositing.
-        if key == "noise":
+        if key == "noise" or key in VISUAL_EXIT_LABELS:
             coverage = (1.0 - anim_progress) if is_exit else anim_progress
             level = max(0, min(NOISE_STEPS, int(round(_clamp01(coverage) * NOISE_STEPS))))
-            if level <= 0:
+            if key == "noise" and level <= 0:
                 return
 
             def _draw_full_line(target: QPainter) -> None:
@@ -915,6 +922,11 @@ class AnimationPreviewCanvas(QWidget):
                     )
                     target.restore()
 
+            if key in VISUAL_EXIT_LABELS:
+                # 菜单直接使用整行 Painter 渲染器，正文与注音共同退场。
+                paint_visual_exit_layer(painter, _draw_full_line, key, anim_progress, font_px,
+                                        direction=self.wind_direction)
+                return
             if level >= NOISE_STEPS:
                 painter.save()
                 painter.setOpacity(_clamp01(env_alpha))

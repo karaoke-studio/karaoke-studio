@@ -1926,8 +1926,11 @@ void applyStyleSection(RenderConfig &cfg, const QJsonObject &style) {
         100
     );
     const QString scanlineShape = stringValue(
-        style, QStringLiteral("scanline_shape"), base.scanlineShape
+        style, QStringLiteral("scanline_shape"),
+        base.scanlineEnergyPulse ? QStringLiteral("energy_pulse") : base.scanlineShape
     );
+    // 脉冲沿用普通带的排版与颜色协议；继承行/角色样式时保留独立的位移开关。
+    base.scanlineEnergyPulse = scanlineShape == QStringLiteral("energy_pulse");
     base.scanlineShape = (
         scanlineShape == QStringLiteral("flame")
         || scanlineShape == QStringLiteral("bubble")

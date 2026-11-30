@@ -64,7 +64,7 @@ def _utopia_color_scanline(line, style):
 def petal_scanline_with_note_exit(line, style):
     return (line.get('entry_anim') == 'petal' and line.get('exit_anim') == 'note' and style.sing_fx == 'flame'
             and line['entry_duration_ms'] > 0 and line['exit_duration_ms'] > 0
-            and style.scanline_shape in {'band', 'image'} and _utopia_color_scanline(line, style))
+            and style.scanline_geometry_shape in {'band', 'image'} and _utopia_color_scanline(line, style))
 
 
 def petal_entry_with_flame(line, style):
@@ -74,7 +74,7 @@ def petal_entry_with_flame(line, style):
 
 def petal_entry_with_scanline(line, style):
     return petal_scanline_with_note_exit(line, style) or (
-        petal_entry_with_flame(line, style) and style.scanline_shape == 'band' and _utopia_color_scanline(line, style))
+        petal_entry_with_flame(line, style) and style.scanline_geometry_shape == 'band' and _utopia_color_scanline(line, style))
 
 
 def faded_band_singing_particles(line, style):
@@ -83,7 +83,7 @@ def faded_band_singing_particles(line, style):
     bursts = line.get('fx_bursts', ())
     return (bool(bursts) and 'fade' in animations and animations <= {'none', 'fade'}
             and line.get('scanline') and line.get('karaoke_anim') == 'utopia'
-            and style.scanline_shape == 'band' and style.scanline_mode != 'role'
+            and style.scanline_geometry_shape == 'band' and style.scanline_mode != 'role'
             and not (style.vertical or style.right_to_left or line.get('wipe_reverse')
                      or line.get('zoom_pulse') or line.get('stroke_flash'))
             and all(burst['kind'] in {'twinkle', 'twinkle_classic', 'note', 'heart', 'snow_solid'} for burst in bursts))
@@ -161,7 +161,7 @@ def write_particle_anchors(ir, plan, measured, composed_lines=()) -> int:
         annotated = bool(readings)
         ruby_particles |= annotated
         has_lower = any(group.get('lower') for group in readings)
-        supported_band = not band or (look.scanline_shape == 'band' and look.scanline_mode != 'role')
+        supported_band = not band or (look.scanline_geometry_shape == 'band' and look.scanline_mode != 'role')
         reverse_singing = (item.line.wipe_reverse and not (look.vertical or look.right_to_left or annotated)
                            and supported_band and (entry, exit_) == ('none', 'none')
                            and not (source.get('stroke_flash') or source.get('zoom_pulse'))
@@ -201,10 +201,10 @@ def write_particle_anchors(ir, plan, measured, composed_lines=()) -> int:
         faded_vector_guides = (faded_band and 'p07_faded_scanline_prefix_guides' in ir['required_features']
                                and any(c.vector_glyph is not None and not guide_symbol_is_bitmap(c.vector_glyph)
                                        for c in chars))
-        singing_under_shape = (annotated and band and (not animated or petal_with_band) and look.scanline_shape != 'band'
+        singing_under_shape = (annotated and band and (not animated or petal_with_band) and look.scanline_geometry_shape != 'band'
                                and 'p07_shaped_scanline_singing_particles' in ir['required_features'])
         singing_under_band = (not look.vertical and annotated and band
-                              and (not animated or petal_with_band) and look.scanline_shape == 'band'
+                              and (not animated or petal_with_band) and look.scanline_geometry_shape == 'band'
                               and look.scanline_mode != 'role' and not item.line.wipe_reverse
                               and any(burst['kind'] != 'scanline' for burst in bursts))
         ruby_band_singing = ruby_band_singing or singing_under_band

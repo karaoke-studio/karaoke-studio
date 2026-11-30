@@ -8,6 +8,7 @@ from hashlib import sha256
 
 from krok_helper.subtitle_render.domain.gradient_path import rgba
 from krok_helper.subtitle_render.domain.models import style_for_track
+from krok_helper.subtitle_render.domain.timing import VISUAL_EXIT_LABELS
 from krok_helper.subtitle_render.engine.layout.layout_context import layout_pass
 from krok_helper.subtitle_render.engine.layout.display.section_edges import section_edge_context
 from krok_helper.subtitle_render.engine.layout.line.style import style_for_line
@@ -306,6 +307,16 @@ def _build_source_ir(track, style, *, measure, resolve_font, title_geometry=None
 
     ir = build_render_ir(track, style, layout_plan_builder=build_plan,
                          serialize_source_baselines=False, vertical_scanline_particles=True, **kwargs)
+    # 行的整层退场独立于逐字变换。保留已排好的显示窗口，将效果稍后写入同行 Skia 布局。
+    visual_exits = {}
+    for item in prepared[0].plan.lines:
+        index = item.track_index
+        source = ir['track']['lines'][index]
+        if source['exit_anim'] in VISUAL_EXIT_LABELS:
+            visual_exits[index] = {'kind': source['exit_anim'], 'duration_ms': source['exit_duration_ms']}
+            if source['exit_anim'] == 'wind_dissolve':
+                visual_exits[index]['direction'] = item.animation_style.wind_exit_direction
+            source.update(exit_anim='none', exit_duration_ms=0)
     project_vector_guide_roles(ir, prepared[0].plan.lines)
     suppress_inactive_scanline_bands(ir, prepared[0].plan)
     vertical_singing = vertical_singing_lines(ir, prepared[0].plan) if style.vertical else set()
@@ -1059,6 +1070,8 @@ def _build_source_ir(track, style, *, measure, resolve_font, title_geometry=None
     write_line_band(ir, style, prepared[0], width=kwargs['width'], height=kwargs['height'])
     compose_vector_guides(plan.lines, ir)
     declare_bitmap_guides(plan.lines, ir, static_title=title_geometry is not None)
+    for index, effect in visual_exits.items():
+        ir['skia_layout']['lines'][index]['visual_exit'] = effect
     if animated_bitmap_guides:
         ir['required_features'].append('p08_animated_title_guides' if title_geometry is not None
                                        else 'p08_animated_bitmap_guides')

@@ -311,6 +311,7 @@ struct TextStyle {
     // replace it with a procedural fire / bubble column at the wipe front;
     // "image" overlays a user image asset (see scanlineImage* below).
     std::string scanlineShape = "band";
+    bool scanlineEnergyPulse = false;
     // 自定义图片形态（scanlineShape == "image"）：素材绝对路径（Python 侧
     // 已做「绝对路径 → 工程目录回退」解析，解析不到发空串=素材缺失，
     // 渲染端回退普通高亮带）。(mtime, size) 失效签名同 litImage* 口径，

@@ -114,9 +114,10 @@ def test_grouped_animation_combos_categorize_and_filter_all_options(qapp) -> Non
         assert combo.animation_groups == expected_groups
 
         menu = combo.build_grouped_menu()
-        # All 25 animations appear in the categorized menu (none + 4 groups), plus 4 non-selectable headers.
-        assert len(menu.visible_option_texts()) == 25
-        assert menu.visible_row_count() == 25 + len(expected_groups)
+        # 「无」独占首行；每个有效选项恰好属于一个类别，再加各组表头。
+        expected_count = 1 + sum(len(group.values) for group in expected_groups)
+        assert len(menu.visible_option_texts()) == expected_count
+        assert menu.visible_row_count() == expected_count + len(expected_groups)
         assert combo.findData("random_zoom") != -1
         assert combo.itemText(combo.findData("random_zoom")) == "随机缩放"
 
@@ -130,7 +131,7 @@ def test_grouped_animation_combos_categorize_and_filter_all_options(qapp) -> Non
                 assert "随机缩放" in menu.visible_option_texts()
 
         menu.set_category("all")
-        assert len(menu.visible_option_texts()) == 25
+        assert len(menu.visible_option_texts()) == expected_count
         menu.close()
         menu.deleteLater()
 
@@ -436,7 +437,7 @@ def test_effects_animation_builder_preserves_options_and_layout(qapp) -> None:
     assert host._entry_anim_combo.count() == 25
     assert host._entry_anim_combo.itemData(5) == "char_drip"
     assert host._entry_anim_combo.itemData(9) == "tracking_in"
-    assert host._exit_anim_combo.count() == 25
+    assert host._exit_anim_combo.count() == 29
     for combo in (host._entry_anim_combo, host._exit_anim_combo):
         assert combo.itemText(combo.findData("noise")) == "噪点溶解"
         assert combo.findData("noise") == combo.findData("utopia") + 1
@@ -495,15 +496,15 @@ def test_effects_animation_builder_preserves_options_and_layout(qapp) -> None:
         for item in selector.items.values():
             assert item.height() == 28
             assert item.icon().isNull()
-    # 扫字线形态：普通高亮/烈焰棒/水泡/自定义图片（独立形态替换高亮带）。
+    # 能量脉冲是独立的扫字线形态，与普通带同时可选。
     assert [
         host._scanline_shape_combo.itemData(index)
         for index in range(host._scanline_shape_combo.count())
-    ] == ["band", "flame", "bubble", "image"]
+    ] == ["band", "energy_pulse", "flame", "bubble", "image"]
     assert [
         host._scanline_shape_combo.itemText(index)
         for index in range(host._scanline_shape_combo.count())
-    ] == ["普通高亮", "烈焰棒", "水泡", "自定义图片"]
+    ] == ["普通高亮", "能量脉冲", "烈焰棒", "水泡", "自定义图片"]
     # 下方粒子/闪光单独 3 列网格，和扫字线参数分栏。
     assert host._fx_grid._max_columns == 3
     # 粒子速度调整：项目通用 slider+输入框复合控件，-1000~1000%，默认 0。
@@ -589,7 +590,7 @@ def test_effects_section_edge_builder_defaults_and_order(qapp) -> None:
     assert not host._section_edge_check.isChecked()
     assert not host._section_edge_both_check.isChecked()
     assert host._section_head_anim_combo.count() == 25
-    assert host._section_tail_anim_combo.count() == 25
+    assert host._section_tail_anim_combo.count() == 29
     # 主开关默认关：两个下拉与子开关全部禁用；选项表含默认动画（具体显示值
     # 由 set_style 回显）。
     assert not host._section_head_anim_combo.isEnabled()

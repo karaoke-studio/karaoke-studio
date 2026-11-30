@@ -1,0 +1,217 @@
+#include "visual_exit.h"
+#include "../../effects/unit_hash.h"
+#include "include/core/SkCanvas.h"
+#include "include/core/SkImage.h"
+#include "include/core/SkPaint.h"
+#include "include/core/SkShader.h"
+#include "include/core/SkVertices.h"
+#include "include/effects/SkRuntimeEffect.h"
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstdint>
+#include <stdexcept>
+#include <vector>
+
+namespace subtitle::skia {
+namespace {
+float unit(float value) { return std::clamp(value, 0.f, 1.f); }
+
+// 只由格子位置决定阈值、方向和转速。回拖、跳帧和多线程导出共享同一外观。
+float randomCell(int x, int y, unsigned salt) {
+    const auto key = std::uint32_t(x) * 0x9e3779b1U ^ std::uint32_t(y) * 0x85ebca6bU;
+    return krok::subtitle::native::effects::fxUnitHash(key, salt);
+}
+
+struct Mesh {
+    std::vector<SkPoint> position, texture;
+    std::vector<SkColor> colors;
+
+    // 一次提交所有碎片，避免逐粒生成离屏层或发起绘制调用。
+    void vertex(SkPoint src, SkPoint dst, SkColor color) {
+        texture.push_back(src);
+        position.push_back(dst);
+        colors.push_back(color);
+    }
+    void draw(SkCanvas& canvas, const SkImage& image) const {
+        if (position.empty()) return;
+        auto triangles = SkVertices::MakeCopy(SkVertices::kTriangles_VertexMode, int(position.size()),
+                                              position.data(), texture.data(), colors.data());
+        SkPaint paint;
+        paint.setShader(image.makeShader(SkTileMode::kDecal, SkTileMode::kDecal,
+                                          SkSamplingOptions(SkFilterMode::kLinear)));
+        canvas.drawVertices(triangles, SkBlendMode::kModulate, paint);
+    }
+};
+
+// 大画布和很小的字号也保持有界网格；正常歌词仍按字高决定碎屑大小。
+float tileSize(float budgetArea, float requested) {
+    return std::max({2.f, requested, std::sqrt(budgetArea / 20000.f)});
+}
+
+void drawBlocks(SkCanvas& canvas, const SkImage& source, const SkRect& ink, float p, float em,
+                bool wind, bool vertical, bool reverse, float budgetArea) {
+    Mesh mesh;
+    const float tile = tileSize(budgetArea, std::round(em * (wind ? .055f : .10f)));
+    const float direction = reverse ? -1.f : 1.f;
+    // 格点固定在本行字面，即使相机只看到行尾也必须采样与整行同一批碎屑。
+    const float ox = std::floor(ink.left()), oy = std::floor(ink.top());
+    const int x0 = int(std::floor(-ox / tile)), x1 = int(std::ceil((source.width() - ox) / tile));
+    const int y0 = int(std::floor(-oy / tile)), y1 = int(std::ceil((source.height() - oy) / tile));
+    constexpr int order[] = {0, 1, 2, 0, 2, 3};
+    for (int y = y0; y < y1; ++y) for (int x = x0; x < x1; ++x) {
+        const float left = ox + x * tile, top = oy + y * tile;
+        const float right = left + tile, bottom = top + tile;
+        const SkPoint center{(left + right) * .5f, (top + bottom) * .5f};
+        const float seed = randomCell(x, y, 37);
+        float dx = 0.f, dy = 0.f, scale = 1.f, opacity = 1.f;
+        if (wind) {
+            // 风从一侧逐步剥落笔画，已经离开的碎屑顺风漂移、缩小并变透明。
+            float along = vertical ? (center.y() - ink.top()) / std::max(ink.height(), 1.f)
+                                   : (center.x() - ink.left()) / std::max(ink.width(), 1.f);
+            if (reverse) along = 1.f - along;
+            const float age = unit((p - .66f * unit(along) - .11f * seed) / .23f);
+            if (age >= 1.f) continue;
+            const float travel = direction * em * (.55f + .65f * seed) * age * age;
+            const float drift = em * (.44f * randomCell(x, y, 83) - .30f) * age;
+            dx = vertical ? drift : travel;
+            dy = vertical ? travel : drift;
+            opacity = 1.f - age * age;
+            scale = 1.f - .62f * age;
+        } else if (p >= seed) {
+            // 数字解体原地灭格；没有位移、附加粒子或像素间逐帧重掷阈值。
+            continue;
+        }
+        const SkPoint corners[] = {{left, top}, {right, top}, {right, bottom}, {left, bottom}};
+        const auto color = SkColorSetARGB(unsigned(std::lround(255.f * opacity)), 255, 255, 255);
+        for (const int i : order) {
+            const SkPoint q = corners[i];
+            mesh.vertex(q, {center.x() + (q.x() - center.x()) * scale + dx,
+                            center.y() + (q.y() - center.y()) * scale + dy}, color);
+        }
+    }
+    mesh.draw(canvas, source);
+}
+
+// 邻接晶片共用抖动后的顶点，先出现裂缝，随后整片旋转、分离并下坠。
+void drawCrystal(SkCanvas& canvas, const SkImage& source, const SkRect& ink, float p, float em, float budgetArea) {
+    Mesh mesh;
+    const float tile = tileSize(budgetArea, em * .38f);
+    const float ox = ink.left(), oy = ink.top();
+    const int x0 = int(std::floor(-ox / tile)) - 1, x1 = int(std::ceil((source.width() - ox) / tile)) + 1;
+    const int y0 = int(std::floor(-oy / tile)) - 1, y1 = int(std::ceil((source.height() - oy) / tile)) + 1;
+    const auto corner = [&](int x, int y) -> SkPoint {
+        const float jitterX = .58f * (randomCell(x, y, 19) - .5f);
+        const float jitterY = .58f * (randomCell(x, y, 23) - .5f);
+        return {ox + (x + jitterX) * tile, oy + (y + jitterY) * tile};
+    };
+    for (int y = y0; y < y1; ++y) for (int x = x0; x < x1; ++x) {
+        const std::array<SkPoint, 4> corners{corner(x, y), corner(x+1, y), corner(x+1, y+1), corner(x, y+1)};
+        const int diagonal = randomCell(x, y, 29) < .5f ? 0 : 1;
+        for (int part = 0; part < 2; ++part) {
+            const auto a = corners[diagonal], b = corners[(diagonal + part + 1) % 4],
+                       c = corners[(diagonal + part + 2) % 4];
+            const SkPoint center{(a.x()+b.x()+c.x())/3.f, (a.y()+b.y()+c.y())/3.f};
+            const float seed = randomCell(2*x + part, y, 43);
+            const float move = unit((p - .12f - .13f * seed) / .75f);
+            const float fade = unit((p - .57f - .10f * seed) / (.43f - .10f * seed));
+            const float scale = 1.f - .10f * unit(p/.18f) - .21f * move;
+            const float angle = (seed - .5f) * 1.8f * move;
+            const float cs = scale * std::cos(angle), sn = scale * std::sin(angle);
+            const float radialX = std::clamp((center.x() - ink.centerX()) / std::max(ink.width()*.5f, 1.f), -1.f, 1.f);
+            const float radialY = std::clamp((center.y() - ink.centerY()) / std::max(ink.height()*.5f, 1.f), -1.f, 1.f);
+            const float dx = em * move * (.72f * radialX + .54f * (randomCell(2*x+part,y,47) - .5f));
+            const float dy = em * move * (.47f * radialY + .40f * (seed - .5f) + .72f * move);
+            const auto color = SkColorSetARGB(unsigned(std::lround(255.f * (1.f-fade))), 255, 255, 255);
+            for (const auto q : {a, b, c}) {
+                const float qx = q.x() - center.x(), qy = q.y() - center.y();
+                mesh.vertex(q, {center.x() + dx + cs*qx - sn*qy,
+                                center.y() + dy + sn*qx + cs*qy}, color);
+            }
+        }
+    }
+    mesh.draw(canvas, source);
+}
+
+// 采样实际字面覆盖率，发光只在正在炭化的笔画边缘出现，不染背景透明像素。
+void drawBurn(SkCanvas& canvas, const SkImage& source, const SkRect& ink, float progress,
+              float em, bool vertical, bool reverse) {
+    static const auto program = SkRuntimeEffect::MakeForShader(SkString(R"(
+        uniform shader content;
+        uniform float2 axis;
+        uniform float2 anchor;
+        uniform float front;
+        uniform float em;
+        float hash(float2 p) {
+            float2 c = mod(p, 256.0);
+            float n = mod(dot(c, float2(37,17)), 256.0);
+            n = mod(n*n*17.0 + c.x*29.0 + c.y*43.0, 256.0);
+            return mod(n*47.0 + floor(n/8.0)*31.0, 256.0) / 255.0;
+        }
+        float noise(float2 p) {
+            float2 i = floor(p), f = fract(p);
+            float2 w = f*f*(3.0-2.0*f);
+            return mix(mix(hash(i),hash(i+float2(1,0)),w.x),
+                       mix(hash(i+float2(0,1)),hash(i+1.0),w.x),w.y);
+        }
+        half4 main(float2 pos) {
+            half4 c = content.eval(pos);
+            float2 local = pos - anchor;
+            float irregular = .28*(noise(local/(.40*em))-.5) + .075*(noise(local/(.105*em))-.5);
+            float d = dot(pos,axis) - front + em * irregular;
+            float cover = smoothstep(-.65,.65,d);
+            float rim = 1.0 - smoothstep(.012*em, max(1.1,.052*em), d);
+            float charred = 1.0 - smoothstep(.043*em, max(1.5,.112*em), d);
+            float3 hot = mix(float3(1,.29,.035), float3(1,.90,.43), rim*rim);
+            float3 rgb = mix(float3(c.rgb), float3(.18,.055,.025)*c.a, charred);
+            return half4(mix(rgb,hot*c.a,rim),c.a)*half(cover);
+        }
+    )"));
+    if (!program.effect) throw std::runtime_error(program.errorText.c_str());
+    SkRuntimeShaderBuilder b(program.effect);
+    b.child("content") = source.makeShader(SkTileMode::kDecal, SkTileMode::kDecal,
+                                          SkSamplingOptions(SkFilterMode::kNearest));
+    const float direction = reverse ? -1.f : 1.f;
+    b.uniform("axis") = vertical ? SkV2{0.f,direction} : SkV2{direction,0.f};
+    b.uniform("anchor") = SkV2{ink.left(),ink.top()};
+    const float start = vertical ? ink.top() : ink.left(), end = vertical ? ink.bottom() : ink.right();
+    const float lo = reverse ? -end : start, hi = reverse ? -start : end;
+    // 半个字号的余量覆盖墨边、描边与火线本身，窗口首尾均没有闪跳。
+    b.uniform("front") = std::lerp(lo - .5f*em, hi + .5f*em, progress);
+    b.uniform("em") = em;
+    SkPaint paint;
+    paint.setShader(b.makeShader());
+    canvas.drawRect(SkRect::MakeWH(float(source.width()),float(source.height())),paint);
+}
+}
+
+VisualExitKind VisualExit::fromId(std::string_view id) {
+    if (id == "wind_dissolve") return VisualExitKind::Wind;
+    if (id == "burn_erosion") return VisualExitKind::Burn;
+    if (id == "digital_dissolve") return VisualExitKind::Digital;
+    if (id == "crystal_shatter") return VisualExitKind::Crystal;
+    return VisualExitKind::None;
+}
+
+float VisualExit::progressAt(int timeMs, int displayEndMs) const {
+    if (kind == VisualExitKind::None || durationMs <= 0) return 0.f;
+    const int start = std::max(singingEndMs, displayEndMs - durationMs);
+    if (timeMs <= start) return 0.f;
+    return unit(float(timeMs - start) / float(std::max(1, displayEndMs - start)));
+}
+
+void VisualExit::composite(SkCanvas& canvas, const SkImage& source, const SkRect& ink,
+                           float progress, bool vertical, bool reverse, float gridBudgetArea) const {
+    const float em = std::max(4.f, fontPx);
+    switch (kind) {
+    case VisualExitKind::Wind:
+    case VisualExitKind::Digital:
+        drawBlocks(canvas, source, ink, progress, em, kind == VisualExitKind::Wind,
+                   windVertical, windReverse, gridBudgetArea);
+        break;
+    case VisualExitKind::Crystal: drawCrystal(canvas, source, ink, progress, em, gridBudgetArea); break;
+    case VisualExitKind::Burn: drawBurn(canvas, source, ink, progress, em, vertical, reverse); break;
+    case VisualExitKind::None: break;
+    }
+}
+} // namespace subtitle::skia

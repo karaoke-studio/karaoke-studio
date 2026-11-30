@@ -111,6 +111,9 @@ from krok_helper.subtitle_render.frontend.dialogs.fluent_dialogs import (
     fluent_question,
 )
 from krok_helper.subtitle_render.domain.timing import (
+    VISUAL_EXIT_LABELS,
+    WIND_DIRECTION_LABELS,
+    resolved_wind_direction,
     GuideSymbol,
     LineAnimationOverride,
     TimingChar,
@@ -228,6 +231,7 @@ _EXIT_EFFECTS = (
     ("snow", "雪花飘出·镂空"),
     ("snow_solid", "雪花飘出·实心"),
     ("random_zoom", "随机缩放"),
+    *VISUAL_EXIT_LABELS.items(),
 )
 #: 唱字特效比入退场多一档「跟随全局」——覆盖这一行的入退场时，唱字往往仍想跟着
 #: 主字幕走，不该被迫二选一。
@@ -415,6 +419,10 @@ class _LineAnimationDialog(ModelessDialog):
             self._preset_combo.addItem(label, userData=value)
         self._entry_combo = GroupedAnimationComboBox(ENTRY_ANIMATION_GROUPS, self)
         self._exit_combo = GroupedAnimationComboBox(EXIT_ANIMATION_GROUPS, self)
+        self._wind_combo = _StableFluentComboBox(self)
+        self._wind_combo.addItem("跟随全局", userData="inherit")
+        for key, label in WIND_DIRECTION_LABELS.items():
+            self._wind_combo.addItem(label, userData=key)
         for value, label in _ENTRY_EFFECTS:
             self._entry_combo.addItem(label, userData=value)
         for value, label in _EXIT_EFFECTS:
@@ -488,6 +496,19 @@ class _LineAnimationDialog(ModelessDialog):
         form.addRow("入场", self._entry_combo)
         form.addRow("入场时长", self._entry_duration)
         form.addRow("退场", self._exit_combo)
+        form.addRow("风化消散方向", self._wind_combo)
+        self._set_combo_value(self._wind_combo, override.wind_exit_direction if override and override.wind_exit_direction else "inherit")
+
+        def sync_wind(*_):
+            """只在本行使用风化退场时显示风向，并把有效方向传给菜单样片。"""
+            form.setRowVisible(self._wind_combo, self._exit_combo.currentData() == "wind_dissolve")
+            chosen = self._wind_combo.currentData()
+            direction = style.wind_exit_direction if chosen == "inherit" else chosen
+            self._exit_combo.setProperty("windDirection", resolved_wind_direction(direction, style.vertical))
+
+        self._exit_combo.currentIndexChanged.connect(sync_wind)
+        self._wind_combo.currentIndexChanged.connect(sync_wind)
+        sync_wind()
         form.addRow("退场时长", self._exit_duration)
         form.addRow("唱字特效", self._karaoke_combo)
         form.addRow("唱字装饰粒子", self._sing_combo)
@@ -553,6 +574,7 @@ class _LineAnimationDialog(ModelessDialog):
             self._preset_combo,
             self._entry_duration,
             self._exit_combo,
+            self._wind_combo,
             self._exit_duration,
             self._karaoke_combo,
             self._sing_combo,
@@ -579,6 +601,7 @@ class _LineAnimationDialog(ModelessDialog):
             entry_duration_ms=self._entry_duration.value(),
             exit_anim=str(self._exit_combo.currentData() or "none"),
             exit_duration_ms=self._exit_duration.value(),
+            wind_exit_direction=(None if self._wind_combo.currentData() == "inherit" else self._wind_combo.currentData()),
             karaoke_anim=str(self._karaoke_combo.currentData() or "inherit"),
             sing_fx=str(self._sing_combo.currentData() or "inherit"),
             scanline_enabled=self.scanline_value(),

@@ -33,6 +33,7 @@ from krok_helper.subtitle_render.frontend.properties.controls.inputs import (
     WheelFocusedComboBox,
 )
 from .menu_category_tabs import MenuCategoryTabs
+from krok_helper.subtitle_render.domain.timing import VISUAL_EXIT_LABELS
 
 
 @dataclass(frozen=True)
@@ -118,7 +119,7 @@ EXIT_ANIMATION_GROUPS: tuple[AnimationGroupSpec, ...] = (
         key="fx",
         tab_label="光效",
         header_label="光效溶解",
-        values=("glow_out", "noise", "dissolve_out"),
+        values=("glow_out", "noise", "dissolve_out", *VISUAL_EXIT_LABELS),
     ),
     AnimationGroupSpec(
         key="particle",
@@ -314,6 +315,8 @@ class GroupedComboBoxMenu(ComboBoxMenu):
             return None
         self._hovered_row = row
         pop = self._ensure_preview_popover()
+        if anim_key == "wind_dissolve":
+            pop.canvas.wind_direction = self.property("windDirection") or "writing"
         pop.set_animation(self._direction, anim_key, display_label=label)
         pop.show_beside(self._menu_global_rect(), self._row_global_rect(row))
         if track_cursor and not self._preview_cursor_timer.isActive():
@@ -528,6 +531,7 @@ class GroupedAnimationComboBox(WheelFocusedComboBox):
             self,
             direction=self._direction,
         )
+        menu.setProperty("windDirection", self.property("windDirection"))
         index_by_data: dict[str, int] = {}
         for i, item in enumerate(self.items):
             if item.userData is not None:

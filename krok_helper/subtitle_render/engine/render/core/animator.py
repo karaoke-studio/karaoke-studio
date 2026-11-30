@@ -138,7 +138,7 @@ def max_line_animation_excursion(
     if anims & {
         "char_drip", "spin_flip", "scatter_out",
         "glow_in", "glow_out", "stretch_in", "stretch_out",
-        "assemble_in", "dissolve_out",
+        "assemble_in", "dissolve_out", "wind_dissolve", "crystal_shatter",
     }:
         return None
     font_px = max(

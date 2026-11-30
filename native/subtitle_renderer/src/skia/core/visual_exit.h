@@ -1,0 +1,24 @@
+#pragma once
+#include "include/core/SkRect.h"
+#include <string_view>
+
+class SkCanvas;
+class SkImage;
+
+namespace subtitle::skia {
+enum class VisualExitKind { None, Wind, Burn, Digital, Crystal };
+
+struct VisualExit {
+    VisualExitKind kind = VisualExitKind::None;
+    int durationMs = 0;
+    int singingEndMs = 0;
+    float fontPx = 40.f;
+    bool windVertical = false, windReverse = false;
+
+    static VisualExitKind fromId(std::string_view id);
+    float progressAt(int timeMs, int displayEndMs) const;
+    // source 与字形外框均使用截图局部坐标，碎屑始终取自当前笔画和注音的真实颜色。
+    void composite(SkCanvas& canvas, const SkImage& source, const SkRect& ink,
+                   float progress, bool vertical, bool reverse, float gridBudgetArea) const;
+};
+} // namespace subtitle::skia

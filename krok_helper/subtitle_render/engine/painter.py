@@ -37,6 +37,9 @@ from threading import Lock, local as thread_local
 from typing import Hashable, Optional
 
 import numpy as np
+from krok_helper.subtitle_render.engine.render.effects.energy_pulse import paint_energy_pulse
+from krok_helper.subtitle_render.domain.timing import VISUAL_EXIT_LABELS
+from krok_helper.subtitle_render.engine.render.effects.visual_exit import exit_progress, paint_visual_exit_layer
 
 from PyQt6.QtCore import QPointF, QRectF, Qt
 from PyQt6.QtGui import (
@@ -690,6 +693,7 @@ from krok_helper.subtitle_render.engine.style.title_semantics import (
     resolve_title_text as _resolve_title_text,
     title_layout_source as _title_layout_source,
     title_overlay_opacity as _title_overlay_opacity,
+    title_overlay_phase as _title_overlay_phase,
     title_show_specs as _title_show_specs,
     title_show_window as _title_show_window,
 )
@@ -841,6 +845,9 @@ def _frame_title_vertical_bounds(
     overlay: TitleOverlay,
     opacity: float,
 ) -> tuple[int, int] | None:
+    if overlay.exit_effect == "crystal_shatter" and opacity < 1.0:
+        # 碎片可以飞出原字框，保守覆盖这一帧以免裁切。
+        return 0, logical_h - 1
     resolved_title = resolve_title_overlay(style, overlay)
     title_layout = _layout_title_overlay(
         logical_w,
@@ -1151,6 +1158,19 @@ def _paint_track_to_painter(
     # 随后叠绘的副字幕源都压在它之上（GPU 侧对应 compositeOrder 最小）；多条目按
     # 列表顺序依次叠放。
     for overlay, opacity in title_states:
+        if overlay.exit_effect == "crystal_shatter":
+            _, enter_alpha, phase = _title_overlay_phase(overlay, track, t_ms, duration_ms=duration_ms)
+            if phase > 0:
+                # 标题跟随影片时钟；碎裂段只继承淡入，退场消隐由碎片自身承担。
+                title = resolve_title_overlay(style, overlay)
+
+                def draw_title_layer(target: QPainter) -> None:
+                    _paint_title_overlay(
+                        target, logical_w, logical_h, track, style, overlay, enter_alpha, track_t_ms
+                    )
+
+                paint_visual_exit_layer(painter, draw_title_layer, "crystal_shatter", phase, title.font_size_px)
+                continue
         _paint_title_overlay(
             painter, logical_w, logical_h, track, style, overlay, opacity, track_t_ms
         )
@@ -3351,10 +3371,19 @@ def _paint_line_vertical(
     )
     if layout is None:
         return
-    if _vertical_layer_enabled():
-        _paint_line_vertical_layers(painter, layout, line, t_ms, style)
-    else:
-        _paint_line_vertical_direct(painter, layout, line, t_ms, style)
+    render = _paint_line_vertical_layers if _vertical_layer_enabled() else _paint_line_vertical_direct
+    if style.scanline_shape == "energy_pulse" and effective_karaoke_scanline(style) and any(
+        start <= t_ms < end for start, end in layout.intervals
+    ):
+        band = _vertical_fill_band(layout.cells, layout.intervals, t_ms, line=line,
+                                   active_rubies=layout.active_rubies, ruby_main_progress_mode=style.ruby_main_progress_mode,
+                                   reverse=line.wipe_reverse, karaoke_effect=effective_karaoke_animation(style))
+        if band is not None:
+            paint_energy_pulse(painter, lambda target: render(target, layout, line, t_ms, style),
+                               layout.text_path.boundingRect(), band[0 if line.wipe_reverse else 1],
+                               style.scanline_width_px, vertical=True)
+            return
+    render(painter, layout, line, t_ms, style)
 
 
 def _paint_line_vertical_direct(
@@ -3534,6 +3563,15 @@ def _paint_line(
     )
 
     def draw(target: QPainter) -> None:
+        if style.exit_anim in VISUAL_EXIT_LABELS:
+            end = display_end_ms if display_end_ms is not None else _line_end_ms(line)
+            progress = exit_progress(t_ms, _line_end_ms(line), end, style.exit_fade_ms)
+            if progress > 0:
+                paint_visual_exit_layer(
+                    target, draw_content, style.exit_anim, progress, style.font_size_px,
+                    style.vertical, style.wind_exit_direction,
+                )
+                return
         paint_noise_layer(target, draw_content, level, style.font_size_px, img_h)
 
     if animation.opacity < 1.0:
@@ -5141,6 +5179,29 @@ def _paint_line_static(
     if layout is None:
         return
     render_line = layout.render_line or line
+    if style.scanline_shape == "energy_pulse" and effective_karaoke_scanline(style):
+        # 采用同一次排版和同一条走字线的进度，正文、描边与扫色共同经过波峰。
+        active = next((i for i, (start, end) in enumerate(layout.intervals) if start <= t_ms < end), None)
+        if active is not None and active < len(layout.char_x_ranges):
+            front = _main_scanline_front(layout.fill_segments or [], t_ms, layout.rtl)
+            if front is None:
+                start, end = layout.intervals[active]
+                left, right = layout.char_x_ranges[active]
+                phase = (t_ms - start) / (end - start)
+                front = left + (right - left) * (1 - phase if layout.rtl else phase)
+            def draw(target):
+                _paint_horizontal_line_contents(target, layout, track, line, render_line, t_ms, style,
+                                                img_h, display_start_ms, display_end_ms)
+
+            paint_energy_pulse(painter, draw, layout.line_rect, front, style.scanline_width_px)
+            return
+    _paint_horizontal_line_contents(painter, layout, track, line, render_line, t_ms, style,
+                                    img_h, display_start_ms, display_end_ms)
+
+
+def _paint_horizontal_line_contents(painter, layout, track, line, render_line, t_ms, style,
+                                    img_h, display_start_ms, display_end_ms):
+    """使用已解析的行布局绘制正文、唱字和注音，普通与脉冲图层共用。"""
     # animation 段（依赖 t_ms）：逐字入退场上下文。
     transition = _line_char_transition_context(
         style, render_line, t_ms, display_start_ms, display_end_ms, len(render_line.chars),

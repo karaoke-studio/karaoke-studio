@@ -5,12 +5,16 @@
 #include "include/core/SkCanvas.h"
 #include "include/core/SkColorSpace.h"
 #include "include/core/SkImage.h"
+#include "include/core/SkM44.h"
 #include "include/core/SkPaint.h"
 #include "include/core/SkPixmap.h"
 #include "include/core/SkRRect.h"
 #include "include/effects/SkGradient.h"
+#include "include/effects/SkImageFilters.h"
+#include "include/effects/SkRuntimeEffect.h"
 #include <algorithm>
 #include <cmath>
+#include <stdexcept>
 
 namespace subtitle::skia {
 namespace {
@@ -132,6 +136,37 @@ void drawBubbles(SkCanvas& canvas, const ScanlineShape& shape, int timeMs, float
     pillar();
     for (int i = 1; i < 18; i += 2) bubble(i, true);
 }
+}
+
+sk_sp<SkImageFilter> energyPulseFilter(float front, float halfWidth, const SkRect& ink, bool vertical) {
+    // 平滑波峰在带宽外严格回到原图；用逆向采样一并保留笔画的颜色和覆盖率。
+    static const auto compiled = SkRuntimeEffect::MakeForShader(SkString(R"(
+        uniform shader u_content;
+        uniform float2 u_axis;
+        uniform float u_front;
+        uniform float u_center;
+        uniform float u_radius;
+        uniform float u_maxCross;
+        half4 main(float2 p) {
+            float v = clamp(1.0 - abs(dot(p, u_axis) - u_front) / u_radius, 0.0, 1.0);
+            float swell = 0.30 * v * v * (3.0 - 2.0 * v);
+            float2 crossAxis = u_axis.yx;
+            float crossOffset = clamp(dot(p, crossAxis) - u_center, -u_maxCross, u_maxCross);
+            half4 ink = u_content.eval(p - crossAxis * (crossOffset * swell / (1.0 + swell)));
+            ink.rgb += (ink.a - ink.rgb) * half(0.16 * v * v);
+            return ink;
+        }
+    )"));
+    if (!compiled.effect) throw std::runtime_error(compiled.errorText.c_str());
+    const float thickness = vertical ? ink.width() : ink.height();
+    const float maxCross = std::max(1.f, thickness * .7f);
+    SkRuntimeShaderBuilder builder(compiled.effect);
+    builder.uniform("u_axis") = vertical ? SkV2{0.f, 1.f} : SkV2{1.f, 0.f};
+    builder.uniform("u_front") = front;
+    builder.uniform("u_center") = vertical ? ink.centerX() : ink.centerY();
+    builder.uniform("u_radius") = std::max({1.f, halfWidth * 2.f, thickness * .24f});
+    builder.uniform("u_maxCross") = maxCross;
+    return SkImageFilters::RuntimeShader(builder, std::ceil(maxCross * .30f) + 1.f, "u_content", nullptr);
 }
 
 ScanlineShape ScanlineShape::make(const std::string& name, RgbaColor base, float bandWidth, float fontPx,

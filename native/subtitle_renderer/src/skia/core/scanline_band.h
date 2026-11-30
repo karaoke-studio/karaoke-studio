@@ -33,6 +33,7 @@ struct ScanlineBand {
     ScanlineShape shape;
     std::shared_ptr<const ScanlineImage> image;
     ScanlineGradients gradients;
+    bool energyPulse = false;
 
     bool repaintsGlyphs() const { return !image || image->showBand; }
 

@@ -69,6 +69,7 @@ from krok_helper.subtitle_render.engine.render.adapters.timeline_projection impo
 )
 from krok_helper.subtitle_render.frontend.widgets.theme import palette, themed
 from krok_helper.subtitle_render.domain.timing import (
+    VISUAL_EXIT_LABELS,
     RubyAnnotation,
     TimingLine,
     TimingTrack,
@@ -162,6 +163,7 @@ _EXIT_ANIMATION_LABELS = {
     "stretch_out": "逐字拉伸退场",
     "glow_out": "辉光消散",
     "dissolve_out": "粒子消散",
+    **VISUAL_EXIT_LABELS,
     "noise": "噪点溶解",
     "sparkle": "星光闪烁",
     "ripple": "涟漪光环",

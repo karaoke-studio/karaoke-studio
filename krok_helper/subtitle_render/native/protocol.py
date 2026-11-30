@@ -24,6 +24,7 @@ from krok_helper.subtitle_render.engine.layout.display.signal import (
     volume_signal_head_context,
 )
 from krok_helper.subtitle_render.domain.timing import (
+    VISUAL_EXIT_LABELS,
     GuideSymbol,
     RubyAnnotation,
     TimingChar,
@@ -37,6 +38,8 @@ from krok_helper.subtitle_render.domain.models import (
     effective_karaoke_animation,
     effective_karaoke_scanline,
     effective_karaoke_zoom_pulse,
+    style_for_track,
+    style_with_line_animation,
     title_overlay_to_dict,
 )
 from krok_helper.subtitle_render.serialization.timing import guide_symbol_to_dict
@@ -199,6 +202,8 @@ class LineLayoutTable:
     def payload(self) -> list[dict[str, Any]]:
         return [dict(layout) for layout in self.layouts]
 GPU_UNSUPPORTED_FEATURE_LABELS = {
+    "scanline_energy_pulse": "能量脉冲扫字线",
+    "title_crystal_shatter": "标题冰晶破碎",
     "line_animation": "\u672a\u77e5\u6574\u884c\u52a8\u753b",
     "karaoke_animation": "\u672a\u77e5\u5531\u5b57\u7279\u6548",
     "line_animation_override": "\u672a\u77e5\u9010\u884c\u7279\u6548",
@@ -517,6 +522,16 @@ def gpu_unsupported_features(
     """Return project features that require whole-frame Painter fallback."""
     reasons: list[str] = []
     sources = [track, *(extra_tracks or ())]
+    # 旧 Direct2D 的色带只有高亮；实际启用此形态的行要走能绘制笔画鼓起的 Painter。
+    if style.scanline_shape == "energy_pulse":
+        for source in sources:
+            track_style = style_for_track(style, source)
+            if any(effective_karaoke_scanline(style_with_line_animation(track_style, line)) for line in source.lines):
+                reasons.append("scanline_energy_pulse")
+                break
+    # 旧 Direct2D 仅支持按时间窗淡出，晶片由 Painter 回退路径完整绘制。
+    if any(title.enabled and title.exit_effect == "crystal_shatter" for title in style.title_overlays):
+        reasons.append("title_crystal_shatter")
     # 2026-09 新增逐字几何特效（tracking_in / wave_in / scatter_out /
     # converge_out）与粒子/描边闪光由 GPU sidecar 原生渲染（C++ 镜像实现），
     # 不触发整帧 Painter 回退。
@@ -533,6 +548,9 @@ def gpu_unsupported_features(
             "feather", "lightning",
         }
     ):
+        reasons.append("line_animation")
+    # 旧 Direct2D 的段尾覆盖也走整帧 Painter，防止选中整层退场后被旧后端忽略。
+    if style.section_edge_anim_enabled and style.section_tail_anim in VISUAL_EXIT_LABELS:
         reasons.append("line_animation")
     # 扫字线档位（scanline / utopia_scanline / zoom_pulse_scanline）由 GPU
     # sidecar 原生渲染：主文字与 ruby 的锋面高亮带在 d2d_backend_render 里与

@@ -197,12 +197,12 @@ def write_body_gradient_bounds(ir, plan):
         paint_fade = ('fade' in animations and animations <= {'none', 'fade'}
                       and source.get('karaoke_anim') == 'none' and not annotated
                       and not (source.get('scanline') or source.get('fx_bursts') or source.get('zoom_pulse')))
-        paint_scanline = (bool(source.get('scanline')) and look.scanline_shape == 'band'
+        paint_scanline = (bool(source.get('scanline')) and look.scanline_geometry_shape == 'band'
                           and look.scanline_mode in {'default', 'color'} and animations == {'none'}
                           and source.get('karaoke_anim') == 'none' and not annotated
                           and not (source.get('fx_bursts') or source.get('zoom_pulse')))
         bitmap_paints = not (look.vertical or directional) and (stationary or paint_fade)
-        palette_band = (source.get('scanline') and look.scanline_shape == 'band' and look.scanline_mode == 'brighten'
+        palette_band = (source.get('scanline') and look.scanline_geometry_shape == 'band' and look.scanline_mode == 'brighten'
                         and source.get('karaoke_anim') == 'utopia' and not source.get('zoom_pulse')
                         and not source.get('fx_bursts') and 'fade' in animations and animations <= {'none', 'fade'}
                         and modes <= {'solid', 'gradient_vertical', 'material'})

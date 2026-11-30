@@ -14,6 +14,7 @@ from qfluentwidgets import (
 )
 
 from krok_helper.subtitle_render.domain.band_presets import BAND_PRESETS
+from krok_helper.subtitle_render.domain.timing import VISUAL_EXIT_LABELS, WIND_DIRECTION_LABELS, resolved_wind_direction
 from krok_helper.subtitle_render.domain.models import (
     POST_FILTER_CATEGORY_TABS,
     POST_FILTER_GROUPS,
@@ -114,6 +115,7 @@ EXIT_ANIMATION_OPTIONS = (
     ("雪花飘出·镂空", "snow"),
     ("雪花飘出·实心", "snow_solid"),
     ("随机缩放", "random_zoom"),
+    *((label, key) for key, label in VISUAL_EXIT_LABELS.items()),
 )
 
 FX_PARTICLE_OPTIONS = (
@@ -165,6 +167,7 @@ SCANLINE_EFFECT_OPTIONS = (
 
 SCANLINE_SHAPE_OPTIONS = (
     ("普通高亮", "band"),
+    ("能量脉冲", "energy_pulse"),
     ("烈焰棒", "flame"),
     ("水泡", "bubble"),
     ("自定义图片", "image"),
@@ -646,6 +649,12 @@ class EffectsPropertyPageBuilder:
             "退场动画 / 时长",
             host._exit_animation_row,
         )
+        host._wind_direction_combo = self._animation_combo(
+            section, tuple((label, key) for key, label in WIND_DIRECTION_LABELS.items()), "wind_exit_direction"
+        )
+        host._wind_direction_field = property_field("风化消散方向", host._wind_direction_combo)
+        host._animation_grid.add_widget(host._wind_direction_field)
+        host._wind_direction_field.hide()
 
         host._karaoke_anim_combo = make_effect_preview_combo(
             "karaoke_anim",
@@ -829,7 +838,8 @@ class EffectsPropertyPageBuilder:
         )
         host._scanline_shape_combo.setToolTip(
             "替换普通高亮带的锋面形态（只在唱字/反向唱字选择扫字线档位时"
-            "显示，竖排不生效）：烈焰棒=扫字线本体变成高度固定的发光火棒，"
+            "显示）；能量脉冲=锋面经过时笔画局部鼓起并恢复。烈焰棒、水泡和图片用于横排。"
+            "烈焰棒=扫字线本体变成高度固定的发光火棒，"
             "呼吸只改外圈绕柱半径，火舌围绕柱体旋转；水泡=从锋面底部冒出"
             "镂空水泡，中心浅蓝光柱把水泡分成前后两层，并保留一条高亮扫字线；"
             "自定义图片=在走字锋面叠加自己的图片素材（支持 GIF/动图 WebP 等"
@@ -1123,6 +1133,25 @@ class EffectsPropertyPageBuilder:
             host._section_edge_both_check,
         )
         host._animation_grid.add_widget(host._section_edge_row)
+        def sync_wind_controls(*_):
+            """全局退场和已启用的段尾退场共用一个风向。"""
+            visible = host._exit_anim_combo.currentData() == "wind_dissolve" or (
+                host._section_edge_check.isChecked() and host._section_tail_anim_combo.currentData() == "wind_dissolve"
+            )
+            if host._wind_direction_field.isHidden() == visible:
+                host._wind_direction_field.setVisible(visible)
+                host._animation_grid.refresh_layout()
+            vertical = getattr(getattr(host, "_style", None), "vertical", False)
+            direction = resolved_wind_direction(host._wind_direction_combo.currentData(), vertical)
+            for combo in (host._exit_anim_combo, host._section_tail_anim_combo):
+                combo.setProperty("windDirection", direction)
+
+        host._exit_anim_combo.currentIndexChanged.connect(sync_wind_controls)
+        host._section_tail_anim_combo.currentIndexChanged.connect(sync_wind_controls)
+        host._section_edge_check.toggled.connect(sync_wind_controls)
+        host._wind_direction_combo.currentIndexChanged.connect(sync_wind_controls)
+        host._sync_wind_controls = sync_wind_controls
+        sync_wind_controls()
         # 扫字线单独成栏：参数行、形态、特效都归入上面的「扫字线」卡片，
         # 不再挤在入退场/唱字动画网格里。
         host._scanline_scope_row = QWidget(host._scanline_section)

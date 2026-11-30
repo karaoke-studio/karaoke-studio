@@ -274,6 +274,9 @@ MATERIAL_META: dict[str, AnimationPreviewMeta] = {
 }
 
 SCANLINE_SHAPE_META: dict[str, AnimationPreviewMeta] = {
+    "energy_pulse": AnimationPreviewMeta(
+        "能量脉冲", "走字边界附近的笔画短暂鼓起并提亮；波峰扫过后恢复原字形。",
+    ),
     "band": AnimationPreviewMeta(
         "普通高亮",
         "走字锋面叠加一条柔和亮光带，随歌词着色边界平滑扫过字形。",
@@ -776,8 +779,9 @@ class SingingEffectPreviewCanvas(QWidget):
                 reverse=reverse,
                 karaoke_mode=karaoke_mode,
             )
-        elif self._category == "post_filter":
-            self._paint_post_filter_demo(
+        elif (self._category == "post_filter"
+              or self._category == "scanline_shape" and self._effect_key == "energy_pulse"):
+            self._paint_filtered_lyric_demo(
                 painter,
                 entries,
                 char_xs,
@@ -1023,6 +1027,7 @@ class SingingEffectPreviewCanvas(QWidget):
         if self._category == "scanline_shape":
             labels = {
                 "band": "锋面高亮扫过",
+                "energy_pulse": "笔画随锋面鼓起",
                 "flame": "烈焰火棒扫过",
                 "bubble": "水泡光柱扫过",
                 "image": "素材随锋面移动",
@@ -1428,7 +1433,7 @@ class SingingEffectPreviewCanvas(QWidget):
 
         painter.drawImage(0, 0, lyric_img)
 
-    def _paint_post_filter_demo(
+    def _paint_filtered_lyric_demo(
         self,
         painter: QPainter,
         entries: list[tuple[int, float, float, float, float, float, Optional[tuple[int, int]]]],
@@ -1442,7 +1447,7 @@ class SingingEffectPreviewCanvas(QWidget):
         reverse: bool,
         karaoke_mode: str,
     ) -> None:
-        """Render the sample lyric into an offscreen buffer and preview the post-filter."""
+        """先合成带注音的扫色歌词，再给样片应用选中的像素效果。"""
         dpr = max(1.0, float(self.devicePixelRatioF()))
         img_w = max(1, int(math.ceil(self.width() * dpr)))
         img_h = max(1, int(math.ceil(self.height() * dpr)))
@@ -1518,6 +1523,20 @@ class SingingEffectPreviewCanvas(QWidget):
                     reverse=reverse,
                 )
             lp.restore()
+        if self._effect_key == "energy_pulse":
+            from krok_helper.subtitle_render.engine.render.effects.energy_pulse import paint_energy_pulse
+
+            if active_front_x is None:
+                lp.end()
+                painter.drawImage(QPointF(0, 0), src_img)
+                return
+            params = self._scaled_scanline_params("band", t_ms)
+            self._paint_scanline_band(lp, char_xs, start_x, baseline_y, active_front_x, params)
+            lp.end()
+            ink = QRectF(start_x, baseline_y - self._ascent * .86, self._line_width, self._ascent)
+            paint_energy_pulse(painter, lambda target: target.drawImage(QPointF(0, 0), src_img),
+                               ink, active_front_x, params.width_px)
+            return
         lp.end()
 
         strength = 0.65

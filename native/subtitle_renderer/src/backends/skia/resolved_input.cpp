@@ -220,6 +220,27 @@ void solidUndecodableDecorationImages(RenderScene& scene) {
         if (cells.size() != int(line.chars.size()) || intervals.size() != cells.size() || (totalCells += cells.size()) > 65536)
             throw BackendError("Skia 最终布局与解析计时单元不一致或超限");
         ::subtitle::skia::ResolvedLine prepared{{}, line.displayWindows[0].startMs, line.displayWindows[0].endMs};
+        // 视觉退场独立于原有字形变换，使用规范排版给出的完整演唱截止时间。
+        prepared.visualExit.fontPx = style.fontSize;
+        if (source.contains("visual_exit")) {
+            const auto exit = source.value("visual_exit").toObject();
+            auto& effect = prepared.visualExit;
+            effect.kind = ::subtitle::skia::VisualExit::fromId(exit.value("kind").toString().toStdString());
+            const auto duration = exit.value("duration_ms").toDouble(-1.);
+            if (effect.kind == ::subtitle::skia::VisualExitKind::None || !std::isfinite(duration)
+                || duration < 0 || duration > 172800000 || duration != std::floor(duration))
+                throw BackendError("Skia 字幕视觉退场类型或时长无效");
+            effect.durationMs = int(duration);
+            effect.singingEndMs = line.endMs;
+            if (effect.kind == ::subtitle::skia::VisualExitKind::Wind) {
+                const auto direction = exit.value("direction").toString(QStringLiteral("writing"));
+                if (direction != "writing" && direction != "left" && direction != "right"
+                    && direction != "up" && direction != "down")
+                    throw BackendError("Skia 风化消散方向无效");
+                effect.windVertical = direction == "writing" ? style.vertical : direction == "up" || direction == "down";
+                effect.windReverse = direction == "left" || direction == "up";
+            }
+        }
         if (projected.lineBand.enabled) {
             const auto rect = source.value("line_band_rect").toArray();
             if (rect.size() != 4 || std::ranges::any_of(rect, [](const auto& value) {
@@ -488,6 +509,7 @@ void solidUndecodableDecorationImages(RenderScene& scene) {
                                  style.vertical ? line.wipeReverse : style.rightToLeft != line.wipeReverse,
                                  annotated && features.contains("p07_ruby_scanline") && !(style.vertical && line.wipeReverse),
                                  style.vertical};
+            prepared.scanline.energyPulse = style.scanlineEnergyPulse;
             if (features.contains("p07_scanline_shape") && style.scanlineShape != "band") {
                 int lastCharEnd = line.endMs;
                 for (const auto& cell : line.chars) lastCharEnd = std::max(lastCharEnd, cell.endMs);

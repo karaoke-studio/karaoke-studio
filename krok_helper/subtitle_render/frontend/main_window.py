@@ -925,6 +925,7 @@ _RENDER_ONLY_ANIM_STYLE_FIELDS: frozenset[str] = frozenset({
     "wipe_feather_px",
     "post_filter_enabled",
     "post_filter_kind",
+    "wind_exit_direction",
     "post_filter_trigger",
     "post_filter_strength_pct",
     "post_filter_param_pct",
