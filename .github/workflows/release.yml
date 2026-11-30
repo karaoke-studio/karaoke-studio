@@ -335,6 +335,10 @@ jobs:
 
   release:
     name: Publish Release
+    # GitHub 发布和 CNB 发布共用一把锁，避免其他版本在 Latest 判定期间插入。
+    concurrency:
+      group: lin-k-release-publication
+      queue: max
     needs:
       - build-windows
       - build-macos
@@ -405,3 +409,14 @@ jobs:
             release-assets/linux/KaraokeStudio-linux.tar.xz.sha256
             release-assets/linux/KaraokeStudio-linux.zip
             release-assets/linux/KaraokeStudio-linux.zip.sha256
+
+  sync-cnb:
+    name: 同步 GitHub 正式版到 CNB
+    needs: release
+    permissions:
+      contents: read
+    uses: ./.github/workflows/cnb-sync.yml
+    with:
+      tag: ${{ inputs.release_tag || github.ref_name }}
+    secrets:
+      CNB_RELEASE_TOKEN: ${{ secrets.CNB_RELEASE_TOKEN }}

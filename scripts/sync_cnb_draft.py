@@ -7,6 +7,8 @@ import re
 import subprocess
 import sys
 import tempfile
+import time
+from http.client import HTTPException
 from pathlib import Path
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote, urljoin, urlsplit
@@ -26,6 +28,9 @@ API = "https://api.cnb.cool"
 
 def api(method, url, token, body=None, *, expect_json=True):
     """仅向 CNB 官方 API 发送凭据，确认上传时允许空响应体。"""
+    # 在获取上传票据、创建草稿或改变发布状态之前就阻止写请求。
+    if method != "GET" and os.environ.get("CNB_VERIFY_ONLY", "false").lower() != "false":
+        raise ValueError(f"只读验证需要 {method} 写操作才能继续，未向 CNB 发送该请求")
     if urlsplit(url).scheme != "https" or urlsplit(url).netloc != "api.cnb.cool":
         raise ValueError("CNB 接口地址不合法")
     headers = {"Authorization": f"Bearer {token}", "Accept": "application/json"}
@@ -122,7 +127,7 @@ def require_release(release, tag):
 
 
 def get_release(base, token, source):
-    """复用同标签的已有版本；缺失时只创建草稿，正式发布由维护者决定。"""
+    """复用同标签的已有版本；新版本以草稿开始，等附件核验完毕后发布。"""
     tag = source["tag_name"]
     try:
         draft = api("GET", f"{base}/tags/{tag}", token)
@@ -214,6 +219,78 @@ def mirror_release(base, token, source, expected, directory, index_digest):
         raise ValueError("版本索引上传后的 CNB 附件清单不完整")
     verify_asset(base, tag, token, assets[INDEX_NAME], index_digest)
     print(f"{tag} 已核对 {len(expected)} 个源附件和 {INDEX_NAME}。", flush=True)
+    return final
+
+
+def cnb_latest_tag(base, token):
+    """读取 CNB 实际生效的 Latest 指针；仓库还未指定 Latest 时返回 None。"""
+    try:
+        latest = api("GET", f"{base}/latest", token)
+    except HTTPError as exc:
+        if exc.code == 404:
+            return None
+        raise
+    tag = latest.get("tag_name")
+    if not tag or latest.get("draft") is not False or latest.get("is_latest") is not True:
+        raise ValueError("CNB Latest 接口返回了无效的正式版信息")
+    return tag
+
+
+def github_latest_tag(repo):
+    """读取 GitHub 当前指定的最新正式版，接口异常时不推测标签。"""
+    latest = json.loads(subprocess.check_output(["gh", "api", f"repos/{repo}/releases/latest"]))
+    tag = latest.get("tag_name")
+    if not tag or latest.get("draft") is not False or latest.get("prerelease") is not False:
+        raise ValueError("无法确认 GitHub 当前最新正式版，已停止发布")
+    return tag
+
+
+def publish_verified_release(base, token, github_repo, release):
+    """校验成功后才公开草稿，并以 GitHub 此刻的 Latest 决定是否切换下载入口。"""
+    tag = release["tag_name"]
+    by_id = f"{base}/{quote(str(release['id']), safe='')}"
+    previous = cnb_latest_tag(base, token)
+    # 查询放在耗时的附件同步之后，手动补旧版和任务重试同样按当前状态判断。
+    promote = github_latest_tag(github_repo) == tag
+    expected_latest = tag if promote else previous
+    if release["draft"]:
+        api("PATCH", by_id, token, {"draft": False, "make_latest": "true" if promote else "false"},
+            expect_json=False)
+    elif promote and previous != tag:
+        api("PATCH", by_id, token, {"make_latest": "true"}, expect_json=False)
+    # 已公开的历史版本重跑时保留当前指针；即使新版仍在同步，也不能清空已有 Latest。
+    final = api("GET", by_id, token)
+    require_release(final, tag)
+    if final["draft"] or final.get("is_latest") is not (expected_latest == tag):
+        raise ValueError(f"CNB {tag} 的公开状态或 Latest 标记与预期不一致")
+    if cnb_latest_tag(base, token) != expected_latest:
+        raise ValueError(f"CNB Latest 与预期不一致，预期为 {expected_latest}")
+    if promote and previous != tag:
+        # 两个平台没有跨站事务；外部人工切换 Latest 时要求重新同步新目标。
+        current = github_latest_tag(github_repo)
+        if current != tag:
+            raise ValueError(f"同步期间 GitHub Latest 已变为 {current}，请重新同步该标签")
+    print(f"{tag} 正式版状态校验通过，CNB Latest：{expected_latest or '尚未指定'}。", flush=True)
+    return expected_latest
+
+
+def verify_public_index(url, expected):
+    """从客户端的匿名入口回读完整索引，短暂等待 CDN 更新后再判定失败。"""
+    size, digest = expected
+    for attempt in range(3):
+        try:
+            # 多读一个字节即可发现超长响应，服务器返回错误页面也不会被当成索引。
+            with urlopen(url, timeout=20) as response:
+                data = response.read(size + 1)
+            if len(data) == size and hashlib.sha256(data).hexdigest() == digest:
+                print(f"匿名索引校验通过 {url}", flush=True)
+                return
+            reason = "大小或 SHA-256 不匹配"
+        except (OSError, HTTPException) as exc:
+            reason = f"HTTP {exc.code}" if isinstance(exc, HTTPError) else type(exc).__name__
+        if attempt < 2:
+            time.sleep(2)
+    raise ValueError(f"正式版已公开，但匿名索引校验失败（{reason}）：{url}；可重跑同一标签复核")
 
 
 def main():
@@ -231,7 +308,12 @@ def main():
         github_repo = os.environ["GITHUB_REPOSITORY"]
         source, expected = prepare(github_repo, tag, directory)
         index_digest = write_update_index(github_repo, repo, source, directory)
-        mirror_release(base, token, source, expected, directory, index_digest)
+        verified = mirror_release(base, token, source, expected, directory, index_digest)
+        latest = publish_verified_release(base, token, github_repo, verified)
+        web = f"https://cnb.cool/{repo}/-/releases"
+        verify_public_index(f"{web}/download/{tag}/{INDEX_NAME}", index_digest)
+        if latest == tag:
+            verify_public_index(f"{web}/latest/download/{INDEX_NAME}", index_digest)
 
 
 if __name__ == "__main__":
@@ -241,4 +323,4 @@ if __name__ == "__main__":
     except HTTPError as exc:
         sys.exit(f"HTTP {exc.code}，请求失败：{exc.reason}")
     except URLError:
-        sys.exit("网络请求失败，可重新运行以补传并校验草稿")
+        sys.exit("网络请求失败，可针对同一标签重新运行同步与校验")

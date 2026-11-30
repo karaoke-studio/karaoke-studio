@@ -1,4 +1,4 @@
-name: 同步 GitHub 正式版到 CNB 草稿
+name: 同步 GitHub 正式版到 CNB
 
 on:
   workflow_dispatch:
@@ -7,28 +7,20 @@ on:
         description: 已发布的 GitHub 正式版标签（例如 v4.5.2.2）
         required: true
         type: string
+      verify_only:
+        description: 只读验收已有正式版（需要写入 CNB 时立即停止）
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
-# 同一时间只写一个版本的同一份草稿，重跑可以复用已校验的附件。
-concurrency:
-  group: cnb-draft-${{ inputs.tag }}
-  cancel-in-progress: false
-
 jobs:
   mirror:
     if: github.ref == 'refs/heads/main'
-    runs-on: ubuntu-latest
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - name: 校验 GitHub 附件并同步 CNB 草稿
-        env:
-          GH_TOKEN: ${{ github.token }}
-          CNB_RELEASE_TOKEN: ${{ secrets.CNB_RELEASE_TOKEN }}
-          CNB_RELEASE_REPO: ${{ vars.CNB_RELEASE_REPO }}
-          RELEASE_TAG: ${{ inputs.tag }}
-        run: python3 scripts/sync_cnb_draft.py
+    uses: ./.github/workflows/cnb-sync.yml
+    with:
+      tag: ${{ inputs.tag }}
+      verify_only: ${{ inputs.verify_only }}
+    secrets:
+      CNB_RELEASE_TOKEN: ${{ secrets.CNB_RELEASE_TOKEN }}

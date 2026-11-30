@@ -73,3 +73,51 @@ class TestCNBIndex(TestCase):
             with self.assertRaisesRegex(ValueError, "SHA-256"):
                 mirror()
             self.assertEqual(calls, [sync.INDEX_NAME])
+
+    def test_read_only_stops_all_writes_before_opening_connection(self):
+        """只读回归验证走生产 API 入口，连申请上传地址的请求也不能发出。"""
+        with patch.dict(sync.os.environ, {"CNB_VERIFY_ONLY": "true"}), patch.object(sync.DIRECT, "open") as open_:
+            for method in ("POST", "PATCH", "PUT", "DELETE"):
+                with self.subTest(method=method), self.assertRaisesRegex(ValueError, "只读"):
+                    sync.api(method, "https://api.cnb.cool/team/dist/-/releases", "test")
+            open_.assert_not_called()
+
+    def test_old_first_release_stays_published_without_latest(self):
+        """CNB 还没有 Latest 时补旧版，校验发布状态和空指针均正确。"""
+        draft = dict(source_release("v1.0"), id="42", draft=True, is_latest=False)
+        public = dict(draft, draft=False)
+        not_found = sync.HTTPError("latest", 404, "Not Found", {}, None)
+        with patch.object(sync, "github_latest_tag", return_value="v2.0"), \
+                patch.object(sync, "api", side_effect=[not_found, None, public, not_found]) as api:
+            sync.publish_verified_release("base", "token", "owner/repo", draft)
+        self.assertEqual([call.args[0] for call in api.call_args_list], ["GET", "PATCH", "GET", "GET"])
+        api.assert_any_call("PATCH", "base/42", "token", {"draft": False, "make_latest": "false"}, expect_json=False)
+
+    def test_detects_server_selecting_historical_tag_or_moving_latest(self):
+        """即使 PATCH 返回成功，也必须确认 CNB 仍指向原版本。"""
+        draft = dict(source_release("v1.0"), id="42", draft=True, is_latest=False)
+        for marked_latest, resulting_pointer in ((True, "v1.0"), (False, "v3.0")):
+            with self.subTest(resulting_pointer=resulting_pointer), \
+                    patch.object(sync, "github_latest_tag", return_value="v2.0"), \
+                    patch.object(sync, "cnb_latest_tag", side_effect=["v2.0", resulting_pointer]), \
+                    patch.object(sync, "api", side_effect=[None, dict(draft, draft=False, is_latest=marked_latest)]):
+                with self.assertRaisesRegex(ValueError, "Latest"):
+                    sync.publish_verified_release("base", "token", "owner/repo", draft)
+
+    def test_historical_rerun_preserves_currently_served_cnb_latest(self):
+        """GitHub 发布了新版而 CNB 仍供应旧版时，重跑旧版应保留可用入口。"""
+        release = dict(source_release("v1.0"), id="42", is_latest=True)
+        with patch.object(sync, "github_latest_tag", return_value="v2.0"), \
+                patch.object(sync, "api", return_value=release) as api:
+            sync.publish_verified_release("base", "token", "owner/repo", release)
+        self.assertTrue(all(call.args[0] == "GET" for call in api.call_args_list))
+
+    def test_detects_external_github_latest_change_during_promotion(self):
+        """仓库外部的人工切换可能与 CNB 操作交错，作业应报告新的同步目标。"""
+        release = dict(source_release("v2.0"), id="42", is_latest=False)
+        with patch.object(sync, "github_latest_tag", side_effect=["v2.0", "v3.0"]), \
+                patch.object(sync, "cnb_latest_tag", side_effect=["v1.0", "v2.0"]), \
+                patch.object(sync, "api", side_effect=[None, dict(release, is_latest=True)]) as api:
+            with self.assertRaisesRegex(ValueError, "v3.0"):
+                sync.publish_verified_release("base", "token", "owner/repo", release)
+        api.assert_any_call("PATCH", "base/42", "token", {"make_latest": "true"}, expect_json=False)
