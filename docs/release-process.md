@@ -215,6 +215,11 @@ git push origin vX.Y.Z[.N]
 - **Build macOS**：跑 `scripts/build_macos.command` 后用 `ditto` 打包成 `KaraokeStudio-macos.zip`。Sparkle 公私钥均已配置时，再签署 ZIP、生成 `KaraokeStudio-macos-appcast.xml`，并调用 `scripts/build_macos_deltas.py` 为同次版本的最近 20 个旧版生成直达补丁；通过应用比对和独立签名验证的补丁合并为 `KaraokeStudio-macos-deltas.zip`，范围索引写入 appcast。无可用补丁时仅发布完整包和 appcast；缺任一密钥时发布不含 Sparkle 的普通包，仅支持手动安装。原有 ZIP 名保持不变。
 - **Publish Release**：把全部文件上传到 GitHub Release（仅 tag 推送时执行）。
 
+需要通过 CNB 分发此版本时，在 GitHub Actions 中运行「同步 GitHub 正式版到 CNB 草稿」，输入完整标签，例如 `v4.5.2.2`。
+工作流核对 GitHub 原始附件和 CNB 副本的大小及 SHA-256，最后上传供客户端匿名检查版本的 `update-index.json`。
+在 CNB 的发行版页面核对该标签，确认后发布并设为 Latest，客户端即可发现该版本。
+给已有正式版补索引时，使用相同标签重跑工作流。它只会在原始附件齐全且校验通过后补上缺失索引。
+
 **发布不变量（违反任何一条都会甩掉存量客户端）**：全量 zip / part / manifest 资产名不可改（保持改名前的 `KaraokeStudio-*` 前缀）；主程序改名后必须继续随包分发同内容的 `Karaoke Studio.exe` 兼容副本并保留在 `APP_TARGETS` 中，onedir 布局不可改结构（详见 [auto_update.md §8.1](auto_update.md)）；tag 保持 `vX.Y.Z[.N]`；runtime 依赖未变时必须复用上一版 zip 原文件（CI 已内置 `--require-runtime-reuse` 安全闸，重打会改变内容哈希令全部老用户重下 runtime）。
 
 3 个 job 必须全绿才会创建 release。监控：

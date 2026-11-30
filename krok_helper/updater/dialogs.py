@@ -21,6 +21,7 @@ from PyQt6.QtWidgets import (
 )
 from qfluentwidgets import (
     BodyLabel,
+    CheckBox,
     FluentIcon as FIF,
     ListWidget as FluentListWidget,
     PrimaryPushButton,
@@ -31,6 +32,7 @@ from qfluentwidgets import (
 from krok_helper.config import APP_TITLE
 from krok_helper.qfluent_compat import ModelessDialog
 from krok_helper.theme_workbench import palette, themed
+from krok_helper.ui_kit import StyledComboBox
 from krok_helper.updater.sources import SOURCE_IDS, SOURCE_LABELS, normalize_order
 
 __all__ = ["UpdateSourceOrderDialog", "WorkbenchUpdateDialog"]
@@ -144,19 +146,23 @@ class UpdateSourceOrderDialog(ModelessDialog):
 
 
 class WorkbenchUpdateDialog(ModelessDialog):
-    """Update prompt that shows the GitHub Release body directly."""
+    """展示更新说明，在开始下载前确认本次首选源及是否记住。"""
 
     def __init__(
         self,
         release,
         *,
         local_version: str,
-        source_label: str = "",
+        source_order: list[str] | None = None,
+        download_candidates: list[tuple[str, str]] | None = None,
         all_releases: list | None = None,
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
         self.user_choice = "later"
+        self.source_order = normalize_order(source_order or [])
+        self._download_candidates = download_candidates or []
+        self.remember_source = False
         self._release = release
         self._auto_update_available = True
         if sys.platform == "darwin":
@@ -174,7 +180,7 @@ class WorkbenchUpdateDialog(ModelessDialog):
         self.setModal(False)
         self.setWindowModality(Qt.WindowModality.NonModal)
         self.setMinimumSize(720, 560)
-        self._build_ui(release, local_version, source_label, all_releases or [])
+        self._build_ui(release, local_version, all_releases or [])
         themed(self, self._theme_qss)
 
     @staticmethod
@@ -243,7 +249,7 @@ class WorkbenchUpdateDialog(ModelessDialog):
             sections.append(f"{heading}\n\n{body}")
         return "\n\n---\n\n".join(sections), len(releases)
 
-    def _build_ui(self, release, local_version: str, source_label: str, all_releases: list) -> None:
+    def _build_ui(self, release, local_version: str, all_releases: list) -> None:
         layout = QVBoxLayout(self)
         layout.setContentsMargins(28, 26, 28, 22)
         layout.setSpacing(14)
@@ -257,10 +263,7 @@ class WorkbenchUpdateDialog(ModelessDialog):
         layout.addWidget(version)
 
         published_at = release.published_at[:10] if getattr(release, "published_at", "") else "未知日期"
-        meta_parts = [f"当前版本 v{local_version}", f"发布于 {published_at}"]
-        if source_label:
-            meta_parts.append(f"下载源：{source_label}")
-        meta = QLabel("  |  ".join(meta_parts))
+        meta = QLabel(f"当前版本 v{local_version}  |  发布于 {published_at}")
         meta.setObjectName("UpdateMeta")
         meta.setWordWrap(True)
         layout.addWidget(meta)
@@ -278,7 +281,7 @@ class WorkbenchUpdateDialog(ModelessDialog):
         body_view.setObjectName("UpdateChangelog")
         body_view.setReadOnly(True)
         body_view.setOpenExternalLinks(True)
-        body_view.setMinimumHeight(300)
+        body_view.setMinimumHeight(200)
         if body_text:
             try:
                 body_view.setMarkdown(body_text)
@@ -294,8 +297,22 @@ class WorkbenchUpdateDialog(ModelessDialog):
             open_release_button.clicked.connect(lambda: QDesktopServices.openUrl(QUrl(html_url)))
             layout.addWidget(open_release_button, 0, Qt.AlignmentFlag.AlignHCenter)
 
+        source_row = QHBoxLayout()
+        source_label = BodyLabel("本次首选更新源", self)
+        self.source_picker = StyledComboBox(self)
+        self.source_picker.setAccessibleName(source_label.text())
+        for source in self.source_order:
+            self.source_picker.addItem(SOURCE_LABELS[source])
+        source_label.setBuddy(self.source_picker)
+        source_row.addWidget(source_label)
+        source_row.addWidget(self.source_picker)
+        source_row.addWidget(BodyLabel("国内用户推荐使用腾讯 CNB", self))
+        source_row.addStretch(1)
+        layout.addLayout(source_row)
+        self.remember_check = CheckBox("将此选择用于以后的更新检查和下载", self)
+        layout.addWidget(self.remember_check)
         if not self._auto_update_available:
-            hint = BodyLabel("此版本不支持自动安装，请前往发布页下载并手动安装。", self)
+            hint = BodyLabel("请使用浏览器下载此版本的安装包，然后手动安装。", self)
             hint.setWordWrap(True)
             layout.addWidget(hint)
 
@@ -304,7 +321,7 @@ class WorkbenchUpdateDialog(ModelessDialog):
         skip_button = QPushButton("跳过此版本")
         later_button = QPushButton("稍后再说")
         update_button = PrimaryPushButton("立即更新" if self._auto_update_available else "前往下载")
-        update_button.setEnabled(self._auto_update_available or bool(html_url))
+        update_button.setEnabled(self._auto_update_available or bool(self._download_candidates or html_url))
         skip_button.clicked.connect(self._choose_skip)
         later_button.clicked.connect(self._choose_later)
         update_button.clicked.connect(self._choose_update)
@@ -315,11 +332,17 @@ class WorkbenchUpdateDialog(ModelessDialog):
         layout.addLayout(button_row)
 
     def _choose_update(self) -> None:
+        """只在确定更新时采纳选择，其他备用源保持原来的相对顺序。"""
+        first = self.source_order[self.source_picker.currentIndex()]
+        self.source_order = normalize_order([first, *self.source_order])
+        self.remember_source = self.remember_check.isChecked()
         if self._auto_update_available:
             self.user_choice = "update"
         else:
-            QDesktopServices.openUrl(QUrl(self._release.html_url))
-            self.user_choice = "later"
+            # 手动安装只打开所选源的同版本包；旧的检查结果可能只有发布页。
+            url = next((url for source, url in self._download_candidates if source == first), self._release.html_url)
+            QDesktopServices.openUrl(QUrl(url))
+            self.user_choice = "manual"
         self.accept()
 
     def _choose_later(self) -> None:

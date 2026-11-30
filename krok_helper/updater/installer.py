@@ -24,6 +24,7 @@ UPDATER_EXE_NAME = "Updater" + _EXE_SUFFIX
 UPDATE_DESCENDANTS_ENV = "KROK_UPDATE_DESCENDANTS"
 UPDATE_SOURCE_VERSION_ENV = "KROK_UPDATE_SOURCE_VERSION"
 UPDATE_BOOTSTRAP_RESULT_ENV = "KROK_UPDATE_BOOTSTRAP_RESULT"
+UPDATE_FULL_ONLY_TAG_ENV = "KROK_UPDATE_FULL_ONLY_TAG"
 TMP_DIR_NAME = "KaraokeStudioUpdater"
 #: 主程序 EXE 的正式名。更新一律按它校验/回写/重启（见 :func:`find_app_exe_name`）。
 DEFAULT_APP_EXE_NAME = "Lin-K Lyrics" + _EXE_SUFFIX
@@ -50,6 +51,8 @@ class LaunchPlan:
     expected_sha256: str = ""
     launch_after_update: bool = True
     extras: list[str] = field(default_factory=list)
+    # 跳转兜底只能取得 tag，空元组表示附件清单未知，需要照常探测。
+    release_asset_names: tuple[str, ...] = ()
 
     def command_args(self, updater_exe: Path, current_pid: int) -> list[str]:
         args = [str(updater_exe)]
@@ -450,21 +453,27 @@ def launch_updater(
         )
 
     # 先尝试自更新 Updater.exe（失败仅降级，不阻断更新流程）
-    bootstrap_result = "failed"
-    try:
-        bootstrap_result = (
-            "updated_or_current"
-            if _update_updater_from_remote(
-                plan, progress_cb=progress_cb, cancel_check=cancel_check
+    full_only = bool(plan.release_asset_names) and _manifest_asset_name(plan.asset_name) not in plan.release_asset_names
+    if full_only:
+        # 例如只发布完整 ZIP 的 Linux 版本，预热和独立更新器都可跳过清单请求。
+        if cancel_check is not None and cancel_check():
+            raise UpdateCancelledError()
+        bootstrap_result = "full_package_only"
+    else:
+        try:
+            bootstrap_result = (
+                "updated_or_current"
+                if _update_updater_from_remote(
+                    plan, progress_cb=progress_cb, cancel_check=cancel_check
+                )
+                else "fallback_old_updater"
             )
-            else "fallback_old_updater"
-        )
-        updater = find_updater_exe(plan.app_dir) or updater
-    except UpdateCancelledError:
-        raise
-    except Exception as exc:  # noqa: BLE001
-        log.warning("自更新 Updater.exe 失败（忽略，继续使用旧版）: %s", exc)
-        bootstrap_result = f"exception:{type(exc).__name__}"
+            updater = find_updater_exe(plan.app_dir) or updater
+        except UpdateCancelledError:
+            raise
+        except Exception as exc:  # noqa: BLE001
+            log.warning("自更新 Updater.exe 失败（忽略，继续使用旧版）: %s", exc)
+            bootstrap_result = f"exception:{type(exc).__name__}"
 
     if progress_cb is not None:
         progress_cb("正在启动更新器…")
@@ -490,6 +499,8 @@ def launch_updater(
     env[UPDATE_DESCENDANTS_ENV] = _snapshot_update_descendants()
     env[UPDATE_SOURCE_VERSION_ENV] = APP_VERSION
     env[UPDATE_BOOTSTRAP_RESULT_ENV] = bootstrap_result
+    # 通过子进程环境传递，旧版 Updater 可忽略；每次启动覆盖，避免复用上次的 tag。
+    env[UPDATE_FULL_ONLY_TAG_ENV] = plan.target_tag if full_only else ""
     try:
         proc = subprocess.Popen(
             args,

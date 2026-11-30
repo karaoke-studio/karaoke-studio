@@ -1,9 +1,10 @@
 from __future__ import annotations
 
 import logging
+import re
 import sys
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 from PyQt6.QtCore import QObject, QThread, pyqtSignal
@@ -44,6 +45,8 @@ class LatestRelease:
     prerelease: bool
     published_at: str
     assets: list[ReleaseAsset] = field(default_factory=list)
+    # CNB 索引随最新版携带历史说明，空列表代表只提供本次日志；GitHub 需另外查询。
+    recent_releases: list[LatestRelease] | None = None
 
     def pick_primary_asset(self, preferred_name: str) -> ReleaseAsset | None:
         for asset in self.assets:
@@ -81,7 +84,7 @@ class CheckResult:
     primary_url: str = ""
     primary_source: str = ""
     primary_asset_name: str = ""
-    # 主资产（全量 zip）的 sha256，来自 GitHub API asset digest。传给 Updater 的
+    # 主资产（全量 zip）的 sha256，来自 GitHub 或 CNB 的 asset digest。传给 Updater 的
     # ``--sha256``，让全量兜底路径的完整性校验不依赖运行时再拉 ``.sha256``
     # 旁车文件（代理不稳时旁车拉取失败会导致校验被跳过）。
     primary_sha256: str = ""
@@ -169,6 +172,33 @@ def _parse_release(payload: dict[str, Any]) -> LatestRelease:
     )
 
 
+def _parse_history(items: list[Any]) -> list[LatestRelease]:
+    """提取稳定版日志；单条损坏或预发布记录不应导致整个版本检查失败。"""
+    releases: dict[str, LatestRelease] = {}
+    for item in items:
+        if not isinstance(item, dict) or item.get("draft") or item.get("prerelease"):
+            continue
+        try:
+            release = _parse_release(item)
+        except (TypeError, ValueError, OverflowError):
+            continue
+        if release.tag:
+            releases.setdefault(release.tag, release)
+    return list(releases.values())
+
+
+def _parse_cnb_index(payload: dict[str, Any]) -> LatestRelease:
+    """CNB 下载清单必须给出固定版本和当前平台完整包的大小、原文件摘要。"""
+    release = _parse_release(payload)
+    if not re.fullmatch(r"v[0-9]+(?:\.[0-9]+)+", release.tag):
+        raise ValueError("CNB 索引缺少有效的正式版 tag")
+    asset = next((item for item in release.assets if item.name == current_asset_name()), None)
+    if not asset or asset.size <= 0 or not asset.digest:
+        raise ValueError("CNB 索引缺少当前平台完整包或 SHA-256")
+    history = payload.get("recent_releases")
+    return replace(release, recent_releases=_parse_history(history) if isinstance(history, list) else [])
+
+
 def _proxies_for(settings: UpdaterSettings) -> dict[str, str] | None:
     _session, proxies = requests_session_for_proxy(settings.proxy_mode, settings.proxy_manual_url)
     return proxies
@@ -209,8 +239,7 @@ def _build_check_error(attempts: list[tuple[SourceId, str, str]]) -> str:
     最常见的失败是 ``api.github.com`` 的 403 限流（代理出口 IP 共享，未认证
     额度 60 次/小时被打满），这与"网络不通"完全是两回事，需要单独提示。
     """
-    joined = " ".join(err for _sid, _url, err in attempts if err)
-    if "403" in joined:
+    if any("403" in err for sid, _url, err in attempts if sid in ("github", "gh-proxy")):
         return (
             "GitHub 访问频率超限：代理出口 IP 的未认证 API 配额（60 次/小时）已用尽。"
             "这通常是机场共享节点导致，请稍后重试或更换代理节点后再试。"
@@ -232,12 +261,16 @@ def fetch_latest_release(
         if not isinstance(payload, dict):
             attempts.append((source, url, "响应不是 JSON 对象"))
             continue
-        release = _parse_release(payload)
+        if payload.get("draft") or payload.get("prerelease"):
+            attempts.append((source, url, "命中草稿或预发布版本，已跳过"))
+            continue
+        try:
+            release = _parse_cnb_index(payload) if source == "cnb" else _parse_release(payload)
+        except (TypeError, ValueError, OverflowError) as exc:
+            attempts.append((source, url, f"更新元数据无效：{exc}"))
+            continue
         if not release.tag:
             attempts.append((source, url, "缺少 tag_name"))
-            continue
-        if release.prerelease:
-            attempts.append((source, url, "命中预发布版本，已跳过"))
             continue
         attempts.append((source, url, ""))
         return release, attempts
@@ -299,21 +332,19 @@ def fetch_releases_since(
     session, proxies = requests_session_for_proxy(settings.proxy_mode, settings.proxy_manual_url)
     for source, url in build_api_list_urls(settings.source_order):
         result = http_client.get_json(url, session=session, proxies=proxies, timeout=(5, 20))
-        if not result.ok or not isinstance(result.body, list):
-            attempts.append((source, url, result.error or "响应不是 JSON 数组"))
+        if not result.ok:
+            attempts.append((source, url, result.error or "读取更新日志失败"))
             continue
-        releases: list[LatestRelease] = []
-        for item in result.body:
-            if not isinstance(item, dict):
-                continue
-            try:
-                release = _parse_release(item)
-            except Exception:  # noqa: BLE001
-                continue
-            if not release.tag or release.prerelease:
-                continue
-            if is_newer_version(release.version, current_version):
-                releases.append(release)
+        if source == "cnb" and isinstance(result.body, dict) and result.body.get("tag_name"):
+            # 列表接口回退到 CNB 时，也能利用索引附带的单版或跨版本说明。
+            history = result.body.get("recent_releases")
+            items = [result.body, *(history if isinstance(history, list) else [])]
+        elif source != "cnb" and isinstance(result.body, list):
+            items = result.body
+        else:
+            attempts.append((source, url, "更新日志格式无效"))
+            continue
+        releases = [r for r in _parse_history(items) if is_newer_version(r.version, current_version)]
         attempts.append((source, url, ""))
         releases.sort(key=lambda r: _version_key(r.version), reverse=True)
         return releases, attempts
@@ -394,12 +425,21 @@ class _CheckRunnable(QObject):
         # 跳转兜底模式下 API 必然仍是失败的，跳过聚合以免徒劳的 403 请求。
         all_releases: list[LatestRelease] = []
         if has_update and not redirect_fallback:
-            try:
-                all_releases, _list_attempts = fetch_releases_since(APP_VERSION, self._settings)
-            except Exception:  # noqa: BLE001
-                log.debug("获取全量 releases 列表失败（仅展示最新版 changelog）", exc_info=True)
-            if not all_releases:
-                all_releases = [release]
+            # 命中 CNB 时在内存中过滤日志，避免已经连通 CNB 后又等待 GitHub。
+            history = release.recent_releases
+            if history is None:
+                try:
+                    history, _ = fetch_releases_since(APP_VERSION, self._settings)
+                except Exception:  # noqa: BLE001
+                    log.debug("获取全量 releases 列表失败（仅展示最新版 changelog）", exc_info=True)
+                    history = []
+            intermediate = [
+                item for item in history
+                if is_newer_version(item.version, APP_VERSION)
+                and is_newer_version(release.version, item.version)
+            ]
+            intermediate.sort(key=lambda item: _version_key(item.version), reverse=True)
+            all_releases = [release, *intermediate]
 
         return CheckResult(
             ok=True,

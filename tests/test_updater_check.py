@@ -8,10 +8,12 @@ from __future__ import annotations
 
 from dataclasses import replace
 
+import pytest
+
 import krok_helper.updater.worker as worker
 from krok_helper.updater.http_client import HttpResult, SourceTrialRunner
 from krok_helper.updater.settings import UpdaterSettings
-from krok_helper.updater.sources import build_api_list_urls
+from krok_helper.updater.sources import CNB_INDEX_URL, build_api_list_urls
 from krok_helper.updater.worker import (
     LatestRelease,
     _build_check_error,
@@ -184,12 +186,79 @@ def test_fetch_releases_since_relays_to_next_source(monkeypatch) -> None:
         calls.append(url)
         if len(calls) == 1:
             return HttpResult(ok=False, error="HTTP 403")
-        return HttpResult(ok=True, status=200, body=[{"tag_name": "v9.0.0", "assets": []}])
+        return HttpResult(
+            ok=True, status=200,
+            body={"tag_name": "v9.0.0", "recent_releases": [{"tag_name": "v9.0.0"}]},
+        )
 
     monkeypatch.setattr(worker.http_client, "get_json", fake_get_json)
     releases, _ = fetch_releases_since("3.0.0", UpdaterSettings())
-    assert len(calls) == 2
+    assert len(calls) == 2 and calls[1] == CNB_INDEX_URL
     assert [r.version for r in releases] == ["9.0.0"]
+
+
+def _cnb_index() -> dict:
+    """构造与镜像发布任务相同格式的匿名 CNB 附件。"""
+    return {
+        "tag_name": "v99.1.1",
+        "body": "本次更新",
+        "assets": [{
+            "name": worker.current_asset_name(), "size": 123,
+            "digest": "sha256:" + "b" * 64,
+        }],
+        "recent_releases": [
+            {"tag_name": "v99.1.1", "body": "本次更新"},
+            {"tag_name": "v99.1.0", "body": "上一版"},
+            {"tag_name": "v99.2.0", "body": "草稿", "draft": True},
+            {"tag_name": "v99.1.0.5", "prerelease": True},
+            {"tag_name": "v99.1.0", "body": "重复"},
+            {"tag_name": "v1.0.0"},
+        ],
+    }
+
+
+@pytest.mark.parametrize("cnb_first", [False, True])
+def test_cnb_checks_version_and_history_in_one_request(monkeypatch, cnb_first):
+    """GitHub 不通时只等它一次；CNB 优先时整个检查零 GitHub 请求。"""
+    settings = UpdaterSettings()
+    if cnb_first:
+        settings.source_order = ["cnb", "github", "gh-proxy"]
+    calls = []
+
+    def fake_get_json(url, **kwargs):
+        calls.append(url)
+        if url == CNB_INDEX_URL:
+            return HttpResult(ok=True, status=200, body=_cnb_index())
+        return HttpResult(ok=False, error="连接超时")
+
+    monkeypatch.setattr(worker.http_client, "get_json", fake_get_json)
+    result = worker._CheckRunnable(settings, manual=True)._do_check()
+    assert result.ok and result.has_update
+    assert [source for source, _, _ in result.attempts] == (["cnb"] if cnb_first else ["github", "cnb"])
+    assert calls == [url for _, url, _ in result.attempts]
+    assert calls[-1] == CNB_INDEX_URL
+    assert result.primary_sha256 == "b" * 64
+    assert [item.body for item in result.all_releases] == ["本次更新", "上一版"]
+    assert dict(result.download_candidates)["cnb"].endswith(f"/download/v99.1.1/{worker.current_asset_name()}")
+
+
+@pytest.mark.parametrize("changes", [
+    {"assets": []}, {"assets": [{"name": "unused", "size": "bad"}]},
+    {"tag_name": ""}, {"draft": True}, {"prerelease": True},
+])
+def test_invalid_cnb_index_tries_github(monkeypatch, changes):
+    """旧版、损坏或非正式的 CNB 索引应按顺序切到 GitHub。"""
+    settings = UpdaterSettings(source_order=["cnb", "github", "gh-proxy"])
+
+    def fake_get_json(url, **kwargs):
+        payload = {**_cnb_index(), **changes} if url == CNB_INDEX_URL else {"tag_name": "v9.0.0"}
+        return HttpResult(ok=True, status=200, body=payload)
+
+    monkeypatch.setattr(worker.http_client, "get_json", fake_get_json)
+    release, attempts = worker.fetch_latest_release(settings)
+    assert release and release.tag == "v9.0.0"
+    assert [source for source, _, _ in attempts] == ["cnb", "github"]
+    assert attempts[0][2] and not attempts[1][2]
 
 
 def test_do_check_aggregates_changelogs(monkeypatch) -> None:
@@ -280,9 +349,10 @@ def test_build_api_list_urls_covers_all_sources() -> None:
 
     urls = build_api_list_urls(["github", "ghproxy"])
     assert urls[0][1] == "https://api.github.com/repos/karaoke-studio/karaoke-studio/releases?per_page=100"
-    assert all("releases?per_page=100" in u for _s, u in urls)
+    assert urls[1] == ("cnb", CNB_INDEX_URL)
+    assert all("releases?per_page=100" in url for source, url in urls if source != "cnb")
     # 失效源 id 被过滤兜底；gh-proxy 按镜像节点逐个展开
-    assert len(urls) == 1 + len(GH_PROXY_PREFIXES)
+    assert len(urls) == 2 + len(GH_PROXY_PREFIXES)
 
 
 # ── SourceTrialRunner ────────────────────────────────────────────────

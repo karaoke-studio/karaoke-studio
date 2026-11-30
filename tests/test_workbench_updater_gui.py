@@ -242,6 +242,74 @@ def test_update_progress_ring_survives_workbench_stylesheet_refresh(qapp, monkey
         qapp.setStyleSheet(original_style)
 
 
+@pytest.mark.parametrize(
+    "action,remember",
+    [("update", False), ("update", True), ("later", True), ("skip", True), ("close", True)],
+)
+@pytest.mark.parametrize("manual_only", [False, True], ids=["installer", "macos-browser"])
+def test_update_prompt_applies_source_only_on_confirmation(qapp, monkeypatch, action, remember, manual_only):
+    """覆盖真实弹窗到启动计划的交接，以及设置页未保存的检查草稿。"""
+    from PyQt6.QtWidgets import QWidget
+    from krok_helper.gui_qt import KrokHelperQtApp
+    from krok_helper.updater import dialogs, macos_metadata, settings as settings_module
+    from krok_helper.updater.settings import UpdaterSettings
+    from krok_helper.updater.worker import CheckResult
+
+    monkeypatch.setattr(sys, "platform", "darwin" if manual_only else "win32")
+    monkeypatch.setattr(macos_metadata, "is_auto_update_available", lambda: False)
+    opened = []
+    monkeypatch.setattr(dialogs.QDesktopServices, "openUrl", lambda url: opened.append(url.toString()) or True)
+    monkeypatch.setattr(settings_module, "save_app_settings", lambda data: None)
+    preferred = ["cnb", "gh-proxy", "github"]
+    draft = UpdaterSettings(source_order=["gh-proxy", "github", "cnb"], proxy_mode="off",
+                            last_check_at=42, last_seen_version="8.0")
+    candidates = [("gh-proxy", "node-a"), ("gh-proxy", "node-b"), ("github", "direct"), ("cnb", "mirror")]
+    result = CheckResult(ok=True, has_update=True, release=SimpleNamespace(
+        version="8.0", tag="v8.0", published_at="", body="", html_url="", assets=[],
+    ), primary_url="node-a", primary_source="gh-proxy", primary_sha256="digest", download_candidates=candidates)
+    host = QWidget()
+    host.settings = SimpleNamespace(updater=UpdaterSettings().to_payload())
+    launched = []
+    saved_orders = []
+    host._settings_dialogs = SimpleNamespace(source_order_saved=SimpleNamespace(emit=saved_orders.append))
+    host._launch_workbench_updater = lambda result, settings: launched.append((result, settings))
+    host._show_workbench_update_dialog = lambda result, settings: KrokHelperQtApp._show_workbench_update_dialog(
+        host, result, settings
+    )
+
+    def respond(dialog):
+        assert dialog.source_picker.currentIndex() == 0
+        assert dialog.source_order == draft.source_order
+        assert not dialog.remember_check.isChecked()
+        dialog.source_picker.setCurrentIndex(dialog.source_order.index("cnb"))
+        dialog.remember_check.setChecked(remember)
+        if action == "close":
+            dialog.reject()
+        else:
+            getattr(dialog, "_choose_" + action)()
+
+    monkeypatch.setattr(dialogs.WorkbenchUpdateDialog, "exec", respond)
+    KrokHelperQtApp._handle_workbench_update_result(host, result, manual=True, checker_settings=draft)
+    saved = UpdaterSettings.load(host.settings)
+    assert saved.source_order == (preferred if action == "update" and remember else UpdaterSettings().source_order)
+    assert saved_orders == ([preferred] if action == "update" and remember else [])
+    assert saved.skipped_version == ("8.0" if action == "skip" else "")
+    assert saved.last_check_at == 42 and saved.last_seen_version == "8.0"
+    assert saved.proxy_mode == "system"
+    assert opened == (["mirror"] if action == "update" and manual_only else [])
+    if action == "update" and not manual_only:
+        [(launch_result, launch_settings)] = launched
+        assert launch_result.download_candidates == [candidates[-1], *candidates[:-1]]
+        assert (launch_result.primary_source, launch_result.primary_url) == candidates[-1]
+        assert launch_result.primary_sha256 == result.primary_sha256
+        assert launch_settings.source_order == preferred
+        assert launch_settings.proxy_mode == "off"
+        assert result.download_candidates == candidates
+    else:
+        assert not launched
+    host.close()
+
+
 @pytest.mark.parametrize("platform", ["win32", "darwin"])
 @pytest.mark.parametrize("dark", [False, True])
 def test_update_prompt_colors_follow_theme_while_open(qapp, monkeypatch, platform, dark):
@@ -268,7 +336,7 @@ def test_update_prompt_colors_follow_theme_while_open(qapp, monkeypatch, platfor
     )
     host = QWidget()
     dialog = dialogs.WorkbenchUpdateDialog(
-        release, local_version="4.4.6", source_label="GitHub Release（官方）", parent=host,
+        release, local_version="4.4.6", parent=host,
     )
     dialog.resize(800, 620)
     dialog.show()

@@ -14,7 +14,7 @@ import math
 from pathlib import Path
 from typing import Protocol, runtime_checkable
 
-from PyQt6.QtCore import QObject, QTimer, QUrl, Qt
+from PyQt6.QtCore import QObject, QTimer, QUrl, Qt, pyqtSignal
 from PyQt6.QtGui import QDesktopServices, QIcon, QTextDocument
 from PyQt6.QtWidgets import (
     QApplication,
@@ -231,6 +231,8 @@ class SettingsDialogs(QObject):
     天然满足；对象化之后如果只是个普通对象，换主题会在信号槽里静默抛 TypeError ——
     表现就是"选了主题没反应"。
     """
+
+    source_order_saved = pyqtSignal(list)
 
     def __init__(self, *, host: SettingsHost, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -600,7 +602,7 @@ class SettingsDialogs(QObject):
         proxy_mode_card = SettingCard(
             FIF.GLOBE,
             "代理模式",
-            "选择访问 GitHub 更新源与下载文件时使用的代理方式。",
+            "选择检查更新和下载安装包时使用的网络代理。",
             proxy_group,
         )
         proxy_combo = StyledComboBox(proxy_mode_card)
@@ -767,6 +769,12 @@ class SettingsDialogs(QObject):
                 source_order = order_dialog.order
                 refresh_source_order_label()
 
+        def apply_saved_source_order(order: list[str]) -> None:
+            """同步更新弹窗中已确认的偏好，避免这里再保存时写回旧顺序。"""
+            nonlocal source_order
+            source_order = list(order)
+            refresh_source_order_label()
+
         edit_order_button.clicked.connect(edit_source_order)
         refresh_source_order_label()
 
@@ -925,7 +933,11 @@ class SettingsDialogs(QObject):
             update_status_label.setText("设置已保存到本地。")
 
         save_button.clicked.connect(save_global_settings)
-        dialog.exec()
+        self.source_order_saved.connect(apply_saved_source_order)
+        try:
+            dialog.exec()
+        finally:
+            self.source_order_saved.disconnect(apply_saved_source_order)
 
     def _save_settings_payload(
         self,

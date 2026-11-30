@@ -34,7 +34,7 @@ def test_update_prompt_uses_installer_only_when_supported(monkeypatch, platform,
             assert "立即更新" not in buttons
             buttons["前往下载"].click()
             assert opened == [release.html_url]
-            assert dialog.user_choice == "later"
+            assert dialog.user_choice == "manual"
     finally:
         dialog.close()
 
@@ -42,12 +42,15 @@ def test_update_prompt_uses_installer_only_when_supported(monkeypatch, platform,
 def test_macos_routes_to_native_backend_without_windows_launcher(monkeypatch):
     import sys
     from krok_helper.gui_qt import KrokHelperQtApp
+    from krok_helper.updater.settings import UpdaterSettings
     called = []
-    host = SimpleNamespace(_active_update_task_labels=lambda: [], _launch_macos_updater=called.append)
-    result = SimpleNamespace(release=object(), download_candidates=[("github", "url")])
+    host = SimpleNamespace(_active_update_task_labels=lambda: [],
+                           _launch_macos_updater=lambda result, settings: called.append((result, settings)))
+    settings = UpdaterSettings(source_order=["cnb", "github", "gh-proxy"])
+    result = SimpleNamespace(release=object(), download_candidates=[("cnb", "url")])
     monkeypatch.setattr(sys, "platform", "darwin")
-    KrokHelperQtApp._launch_workbench_updater(host, result)
-    assert called == [result]
+    KrokHelperQtApp._launch_workbench_updater(host, result, settings)
+    assert called == [(result, settings)]
 
 
 

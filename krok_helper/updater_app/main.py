@@ -120,6 +120,7 @@ def _reap_verified_product_lockers(entries, handle_entries, log) -> int:
 
 
 _original_run_incremental = updater_main.run_incremental
+_original_try_fetch_manifest = updater_main.try_fetch_manifest
 _original_apply_part = updater_main._apply_part
 _original_wait_for_pid_exit = updater_main.wait_for_pid_exit
 _original_download_one = updater_main.download_one
@@ -619,6 +620,13 @@ def _remove_stale_backup(path, log, label: str) -> tuple[bool, str]:
         )
         return False, message
     return True, ""
+
+
+def _try_fetch_manifest_workbench(args, log):
+    """宿主确认该 tag 未发布当前平台的增量清单时，直接进入完整包流程。"""
+    if args.target_tag and os.environ.get("KROK_UPDATE_FULL_ONLY_TAG") == args.target_tag:
+        return None
+    return _original_try_fetch_manifest(args, log)
 
 
 def _run_incremental_workbench(args, manifest, work_dir, log):
@@ -1554,6 +1562,7 @@ def _configure_product() -> None:
     updater_main.download_one = _download_one_workbench
     updater_main.verify_content_hash = _verify_content_hash_workbench
     updater_main.run_incremental = _run_incremental_workbench
+    updater_main.try_fetch_manifest = _try_fetch_manifest_workbench
     updater_main._apply_part = _apply_part_workbench
 
 

@@ -68,6 +68,10 @@ def test_the_dialogs_reach_outside_only_through_the_host() -> None:
     tree = ast.parse(PAGE.read_text(encoding="utf-8"))
     cls = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == "SettingsDialogs")
     own = {n.name for n in cls.body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))}
+    # Qt 信号在类体声明，和方法一样属于对话框本身。
+    for member in cls.body:
+        if isinstance(member, ast.Assign):
+            own.update(target.id for target in member.targets if isinstance(target, ast.Name))
 
     assigned: set[str] = set()
     read: set[str] = set()

@@ -7,9 +7,9 @@
 ## 1. Windows 用户视角流程
 
 1. 应用启动后按设置执行异步检查；防抖期内静默跳过，不阻塞主界面。
-2. 检查器按用户配置的更新源依次请求 GitHub Releases。API 全部遇到 403 时，
-   还会用 GitHub `releases/latest` 的 302 跳转探测最新 tag。
-3. 新版本存在时弹出更新说明。跨多个版本升级会按版本分节展示所有中间版本日志。
+2. 默认依次从 GitHub 直连、腾讯 CNB 和 GitHub 代理检查版本。一个源连接失败或返回无效数据时，继续尝试下一个。
+3. 发现新版本后，更新弹窗会显示更新说明，并允许选择本次首先使用的下载源。国内用户推荐选择腾讯 CNB。
+   本次选项随确认更新生效；同时勾选记住首选源后，下次检查版本和下载也会优先使用它。
 4. 用户点「立即更新」后进入更新准备窗。主程序先读取远端 manifest；如 app part
    有变化，先下载并换入新版 `Updater.exe`，然后退出并启动它。
 5. `Updater.exe` 在临时目录运行，等待主进程退出，优先按 manifest 做增量替换；
@@ -27,7 +27,7 @@
 | 组件 | 职责 |
 |---|---|
 | `krok_helper/updater/settings.py` | 更新开关、防抖、源顺序、代理、跳过版本等设置 |
-| `krok_helper/updater/sources.py` | 官方源与三个镜像源的 API/资产 URL 构造 |
+| `krok_helper/updater/sources.py` | 三种更新源的顺序、版本查询地址和按标签固定的附件地址 |
 | `krok_helper/updater/http_client.py` | HTTP 请求、续传下载、重试、取消与逐源接力 |
 | `krok_helper/updater/worker.py` | 异步检查、四段版本比较、302 兜底、跨版本日志聚合 |
 | `krok_helper/updater/installer.py` | 生成交接参数、Updater 自更新、临时副本与进程启动 |
@@ -114,7 +114,7 @@ Ed25519 发布签名配置见
     "enabled": true,
     "check_on_startup": true,
     "min_check_interval_hours": 8,
-    "source_order": ["github", "ghproxy", "gh-proxy", "ghproxy-net"],
+    "source_order": ["github", "cnb", "gh-proxy"],
     "proxy": {
       "mode": "system",
       "manual_url": ""
@@ -129,7 +129,7 @@ Ed25519 发布签名配置见
 - `enabled`：自动更新总开关。
 - `check_on_startup`：是否在启动时检查。
 - `min_check_interval_hours`：启动检查防抖时间；默认 8 小时，设为 0 关闭防抖。
-- `source_order`：更新源优先级；未知项会丢弃，缺少的内置源自动补到末尾。
+- `source_order` 保存检查和下载的先后顺序。旧版默认配置升级后，CNB 排在 GitHub 直连与代理之间。之前已把代理调到首位的用户，升级后仍优先使用代理。
 - `proxy.mode`：`off` / `system` / `auto` / `manual`。
 - `proxy.manual_url`：手动代理地址；省略 scheme 时自动补 `http://`。
 - `skipped_version`：用户选择跳过的版本。
@@ -142,13 +142,13 @@ Ed25519 发布签名配置见
 
 | ID | 说明 |
 |---|---|
-| `github` | GitHub 官方 API / Release |
-| `ghproxy` | `ghfast.top` 镜像 |
-| `gh-proxy` | `gh-proxy.com` 镜像 |
-| `ghproxy-net` | `ghproxy.net` 镜像 |
+| `github` | GitHub 官方 API 与 Release 附件直连 |
+| `cnb` | 腾讯 CNB 上的凛K分发仓库，国内用户推荐 |
+| `gh-proxy` | GitHub 代理，按内置节点顺序尝试 |
 
-检查和下载均按 `source_order` 接力。镜像不可用只会切换到下一源，不会改变资产名或
-manifest 协议。
+例如，选择 CNB 并记住后，默认顺序变为 CNB → GitHub 直连 → GitHub 代理。
+CNB 的版本号、更新说明及附件摘要来自公开的 [Latest 更新索引](https://cnb.cool/lin-k-lyrics/lin-k-releases/-/releases/latest/download/update-index.json)，客户端无需登录。
+确认版本后，清单、增量包和完整包都使用带该版本标签的下载地址，以免下载期间发布新版本时混用两个版本的文件。
 
 ## 5. 增量 part 划分
 

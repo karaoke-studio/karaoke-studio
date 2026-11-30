@@ -32,7 +32,7 @@ def test_workbench_updater_settings_roundtrip_defaults() -> None:
 
     assert updater.enabled is True
     assert updater.check_on_startup is True
-    assert settings.updater["source_order"] == ["github", "gh-proxy"]
+    assert settings.updater["source_order"] == ["github", "cnb", "gh-proxy"]
     assert UpdaterSettings.load(settings).min_check_interval_hours == 8
 
 
@@ -40,6 +40,7 @@ def test_workbench_updater_normalizes_source_order() -> None:
     # 旧设置里遗留的 ghfast.top / ghproxy.net 源 id 会被过滤，收敛到现行清单。
     assert normalize_order(["ghproxy", "bogus", "github", "ghproxy-net"]) == [
         "github",
+        "cnb",
         "gh-proxy",
     ]
 
@@ -57,7 +58,8 @@ def test_workbench_updater_source_urls_expand_gh_proxy_nodes() -> None:
         "github",
         "https://github.com/karaoke-studio/karaoke-studio/releases/download/v3.0.2/app.zip",
     )
-    mirrors = release_urls[1:]
+    assert release_urls[1][0] == "cnb"
+    mirrors = release_urls[2:]
     assert [source for source, _ in mirrors] == ["gh-proxy"] * len(GH_PROXY_PREFIXES)
     assert [url for _, url in mirrors] == [
         f"{prefix}/https://github.com/karaoke-studio/karaoke-studio/releases/download/v3.0.2/app.zip"
@@ -69,7 +71,7 @@ def test_workbench_updater_source_urls_expand_gh_proxy_nodes() -> None:
         "github",
         "https://api.github.com/repos/karaoke-studio/karaoke-studio/releases/latest",
     )
-    assert api_urls[1][1].endswith(
+    assert api_urls[2][1].endswith(
         "/https://api.github.com/repos/karaoke-studio/karaoke-studio/releases/latest"
     )
 

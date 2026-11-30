@@ -172,6 +172,33 @@ def test_application_update_controls_use_setting_cards(monkeypatch) -> None:
     host.close()
 
 
+def test_saved_source_in_update_prompt_syncs_open_settings_page(qapp, monkeypatch) -> None:
+    """更新弹窗记住 CNB 后，已打开的设置页同步显示，再点保存仍保留该顺序。"""
+    from krok_helper.updater import settings as settings_module
+
+    host = _SettingsHost()
+    dialogs = settings_page.SettingsDialogs(host=host, parent=host)
+    preferred = ["cnb", "github", "gh-proxy"]
+    monkeypatch.setattr(settings_module, "save_app_settings", lambda _: None)
+
+    def change_source_while_page_is_open(dialog):
+        updated = UpdaterSettings.load(host.settings)
+        updated.source_order = preferred
+        updated.save(host.settings)
+        dialogs.source_order_saved.emit(preferred)
+        card = next(card for card in dialog.findChildren(settings_page.SettingCard)
+                    if card.titleLabel.text() == "更新源优先级")
+        assert card.contentLabel.text().startswith(settings_page.SOURCE_LABELS["cnb"])
+        next(button for button in dialog.findChildren(settings_page.QPushButton)
+             if button.text() == "保存设置").click()
+        return 0
+
+    monkeypatch.setattr(settings_page.ModelessDialog, "exec", change_source_while_page_is_open)
+    dialogs.open_global_settings()
+    assert UpdaterSettings.load(host.settings).source_order == preferred
+    host.close()
+
+
 def test_using_system_path_saves_empty_ffmpeg_directory(monkeypatch) -> None:
     app, dialog, host = _open_global_settings_dialog(monkeypatch)
     monkeypatch.setattr(UpdaterSettings, "save", lambda self, settings: None)

@@ -7,6 +7,7 @@ import sys
 import threading
 import time
 from copy import deepcopy
+from dataclasses import replace
 from pathlib import Path
 from typing import Callable, Sequence
 
@@ -131,7 +132,6 @@ from krok_helper.ui_kit import (
 from krok_helper.updater import CheckResult, UpdateChecker, ensure_updater_settings
 from krok_helper.updater.dialogs import WorkbenchUpdateDialog
 from krok_helper.updater.settings import UpdaterSettings
-from krok_helper.updater.sources import SOURCE_LABELS
 from krok_helper.video_download import VideoDownloadPage
 from krok_helper.windows import set_explicit_app_user_model_id
 
@@ -2438,7 +2438,12 @@ class KrokHelperQtApp(QMainWindow):
             if manual:
                 show_fluent_error(self, "检查更新失败：返回结果无效。")
             return
-        checker_settings.save(self.settings)
+        # 手动检查可以使用设置页里的草稿；检查结束只记录检测结果。
+        if result.ok and not result.skipped_due_to_cooldown:
+            saved = UpdaterSettings.load(self.settings)
+            saved.last_check_at = checker_settings.last_check_at
+            saved.last_seen_version = checker_settings.last_seen_version
+            saved.save(self.settings)
         if result.skipped_due_to_cooldown:
             if status_label is not None:
                 status_label.setText(f"当前版本 v{APP_VERSION}")
@@ -2468,55 +2473,40 @@ class KrokHelperQtApp(QMainWindow):
         release = result.release
         if release is None:
             return
-        source_label = SOURCE_LABELS.get(result.primary_source, result.primary_source)
         dialog = WorkbenchUpdateDialog(
             release,
             local_version=APP_VERSION,
-            source_label=source_label,
+            source_order=settings.source_order,
+            download_candidates=result.download_candidates,
             all_releases=result.all_releases,
             parent=self,
         )
         dialog.exec()
 
         if dialog.user_choice == "skip":
-            settings.skipped_version = release.version
-            settings.save(self.settings)
+            saved = UpdaterSettings.load(self.settings)
+            saved.skipped_version = release.version
+            saved.save(self.settings)
             return
-        if dialog.user_choice == "later":
+        if dialog.user_choice not in ("update", "manual"):
             return
-        if dialog.user_choice == "update":
-            self._launch_workbench_updater(result)
+        if dialog.remember_source:
+            saved = UpdaterSettings.load(self.settings)
+            saved.source_order = dialog.source_order
+            saved.save(self.settings)
+            self._settings_dialogs.source_order_saved.emit(saved.source_order)
+        if dialog.user_choice == "manual":
             return
-        from krok_helper.subtitle_render.frontend.dialogs.fluent_dialogs import fluent_choice
 
-        source_label = SOURCE_LABELS.get(result.primary_source, result.primary_source)
-        body = release.body.strip()
-        # Fluent 对话框没有 QMessageBox 的 informativeText / detailedText 分层，
-        # 版本信息直接拼进正文；更新说明太长会撑爆弹窗，截断后引导去 Release 页看。
-        if len(body) > 600:
-            body = body[:600].rstrip() + "\n……（完整更新说明见 Release 页面）"
-        content = (
-            f"当前版本 v{APP_VERSION}\n"
-            f"发布于 {release.published_at[:10] or '未知日期'}\n"
-            f"下载源：{source_label}"
-        )
-        if body:
-            content += f"\n\n{body}"
-        choice = fluent_choice(
-            self,
-            f"发现工作台新版本 v{release.version}",
-            content,
-            ("立即更新", "跳过此版本", "稍后再说"),
-            default=0,
-        )
-        if choice == 1:
-            settings.skipped_version = release.version
-            settings.save(self.settings)
-            return
-        if choice == 0:
-            self._launch_workbench_updater(result)
+        # 仅移动所选来源，保留检查阶段的原始 URL、校验值和代理节点内部顺序。
+        launch_settings = replace(settings, source_order=dialog.source_order)
+        candidates = sorted(result.download_candidates, key=lambda item: item[0] != dialog.source_order[0])
+        if candidates:
+            first_source, first_url = candidates[0]
+            result = replace(result, download_candidates=candidates, primary_source=first_source, primary_url=first_url)
+        self._launch_workbench_updater(result, launch_settings)
 
-    def _launch_workbench_updater(self, result: CheckResult) -> None:
+    def _launch_workbench_updater(self, result: CheckResult, settings: UpdaterSettings | None = None) -> None:
         active_labels = self._active_update_task_labels()
         if active_labels:
             show_fluent_info(
@@ -2526,10 +2516,11 @@ class KrokHelperQtApp(QMainWindow):
             )
             return
         if not result.release or not result.download_candidates:
-            show_fluent_error(self, "缺少更新下载信息，请到 GitHub Release 手动下载。")
+            show_fluent_error(self, "缺少更新下载信息，请到项目发布页手动下载。")
             return
+        settings = settings or UpdaterSettings.load(self.settings)
         if sys.platform == "darwin":
-            self._launch_macos_updater(result)
+            self._launch_macos_updater(result, settings)
             return
         try:
             from krok_helper.updater import installer
@@ -2539,12 +2530,11 @@ class KrokHelperQtApp(QMainWindow):
             show_fluent_error(self, f"无法加载更新器：\n{exc}")
             return
         if not installer.is_updater_available():
-            show_fluent_info(self, "缺少 Updater.exe。请到 GitHub Release 手动下载最新版本。")
+            show_fluent_info(self, "缺少 Updater.exe。请到项目发布页手动下载最新版本。")
             return
-        proxy_settings = UpdaterSettings.load(self.settings)
         from krok_helper.network import resolve_proxy
 
-        info, _proxies = resolve_proxy(proxy_settings.proxy_mode, proxy_settings.proxy_manual_url)
+        info, _proxies = resolve_proxy(settings.proxy_mode, settings.proxy_manual_url)
         proxy_url = info.url if info is not None and info.is_valid else ""
         plan = installer.LaunchPlan(
             app_dir=installer.find_app_dir(),
@@ -2557,6 +2547,7 @@ class KrokHelperQtApp(QMainWindow):
             # GitHub API 的 asset digest：让 Updater 的全量兜底校验不依赖
             # 运行时再拉 .sha256 旁车文件（代理不稳时可能拉取失败）。
             expected_sha256=result.primary_sha256,
+            release_asset_names=tuple(asset.name for asset in result.release.assets),
         )
 
         # launch_updater 内部的 Updater.exe 自更新会发起网络下载（数秒到数十秒），
@@ -2587,7 +2578,7 @@ class KrokHelperQtApp(QMainWindow):
         worker.done.connect(_on_launch_done, Qt.ConnectionType.QueuedConnection)
         worker.start()
 
-    def _launch_macos_updater(self, result: CheckResult) -> None:
+    def _launch_macos_updater(self, result: CheckResult, settings: UpdaterSettings | None = None) -> None:
         if getattr(self, "_macos_updater", None) is not None:
             return
         try:
@@ -2607,7 +2598,8 @@ class KrokHelperQtApp(QMainWindow):
                     show_fluent_error(self, error)
 
             controller.finished.connect(finished)
-            controller.start(result, UpdaterSettings.load(self.settings))
+            # 清单和差分包单独生成 URL，需要沿用本次全量包的选源设置。
+            controller.start(result, settings or UpdaterSettings.load(self.settings))
         except Exception as exc:
             self._macos_updater = None
             show_fluent_error(self, f"无法启动 macOS 更新器：\n{exc}")

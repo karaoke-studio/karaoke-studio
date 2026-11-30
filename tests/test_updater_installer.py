@@ -4,6 +4,8 @@ import os
 import sys
 from pathlib import Path
 
+import pytest
+
 from krok_helper.updater import installer
 from krok_helper.updater.installer import LaunchPlan
 
@@ -67,8 +69,13 @@ def test_shipped_updater_parser_roundtrip():
     assert parsed.sha256 == "deadbeef"
 
 
+@pytest.mark.parametrize(("inventory", "full_only"), [
+    ((), False),
+    (("KaraokeStudio-linux.zip", "KaraokeStudio-linux.json"), False),
+    (("KaraokeStudio-linux.zip", "KaraokeStudio-windows.json"), True),
+])
 def test_launch_updater_uses_temp_cwd_and_fresh_pyinstaller_environment(
-    tmp_path: Path, monkeypatch
+    tmp_path: Path, monkeypatch, inventory, full_only
 ):
     app_dir = tmp_path / "app"
     temp_dir = tmp_path / "temp"
@@ -88,8 +95,14 @@ def test_launch_updater_uses_temp_cwd_and_fresh_pyinstaller_environment(
         captured.update(kwargs)
         return FakeProcess()
 
-    plan = _plan(app_dir=app_dir)
-    monkeypatch.setattr(installer, "_update_updater_from_remote", lambda *args, **kwargs: False)
+    plan = _plan(app_dir=app_dir, asset_name="KaraokeStudio-linux.zip", release_asset_names=inventory)
+    bootstrap_calls = []
+
+    def fake_bootstrap(*args, **kwargs):
+        bootstrap_calls.append(args)
+        return False
+
+    monkeypatch.setattr(installer, "_update_updater_from_remote", fake_bootstrap)
     monkeypatch.setattr(installer, "_copy_updater_to_temp", lambda path: temp_updater)
     monkeypatch.setattr(installer.subprocess, "Popen", fake_popen)
 
@@ -101,11 +114,29 @@ def test_launch_updater_uses_temp_cwd_and_fresh_pyinstaller_environment(
     assert captured["env"]["PYINSTALLER_RESET_ENVIRONMENT"] == "1"
     assert captured["env"][installer.UPDATE_DESCENDANTS_ENV].startswith("[")
     assert captured["env"][installer.UPDATE_SOURCE_VERSION_ENV] == installer.APP_VERSION
-    assert (
-        captured["env"][installer.UPDATE_BOOTSTRAP_RESULT_ENV]
-        == "fallback_old_updater"
+    assert bool(bootstrap_calls) == (not full_only)
+    assert captured["env"][installer.UPDATE_BOOTSTRAP_RESULT_ENV] == (
+        "full_package_only" if full_only else "fallback_old_updater"
     )
+    expected_tag = plan.target_tag if full_only else ""
+    assert captured["env"][installer.UPDATE_FULL_ONLY_TAG_ENV] == expected_tag
     assert captured["env"] is not os.environ
+
+
+def test_standalone_skips_manifest_only_for_confirmed_tag(monkeypatch):
+    """独立更新器只对宿主已确认的 tag 跳过网络探测。"""
+    from krok_helper.updater_app import main as standalone
+
+    plan = _plan()
+    args = standalone.updater_main.parse_args(plan.command_args(Path("Updater"), 1)[1:])
+    calls = []
+    monkeypatch.setattr(standalone, "_original_try_fetch_manifest", lambda *arg: calls.append(arg) or {})
+    monkeypatch.setenv(installer.UPDATE_FULL_ONLY_TAG_ENV, plan.target_tag)
+    assert standalone._try_fetch_manifest_workbench(args, None) is None
+    assert not calls
+    monkeypatch.setenv(installer.UPDATE_FULL_ONLY_TAG_ENV, "v1.0.0")
+    assert standalone._try_fetch_manifest_workbench(args, None) == {}
+    assert len(calls) == 1
 
 
 # ───────────────── 启动时的更新残留兜底清理 ─────────────────
