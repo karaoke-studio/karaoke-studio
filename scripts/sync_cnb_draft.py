@@ -1,4 +1,4 @@
-"""把已发布的 GitHub 安装包原样复制到 CNB 草稿。仅使用 Python 标准库和 gh。"""
+"""把已发布的 GitHub 安装包原样复制到 CNB，并生成供客户端匿名读取的版本索引。仅使用 Python 标准库和 gh。"""
 
 import hashlib
 import json
@@ -73,14 +73,56 @@ def prepare(repo, tag, directory):
     return release, expected
 
 
-def require_draft(release, tag):
-    """拒绝向已公开的版本或其他标签写入。"""
-    if release.get("draft") is not True or release.get("tag_name") != tag:
-        raise ValueError(f"目标版本 {tag} 并非可写草稿")
+INDEX_NAME = "update-index.json"
+VERSION_TAG = re.compile(r"v[0-9]+(?:\.[0-9]+)+")
 
 
-def get_draft(base, token, source):
-    """复用同标签草稿，仅在查询明确返回 404 时创建。"""
+def release_notes(release):
+    """只保留弹窗渲染更新日志所需的公开信息。"""
+    return {
+        key: release[key] for key in
+        ("tag_name", "name", "body", "html_url", "published_at", "draft", "prerelease")
+    }
+
+
+def write_update_index(github_repo, cnb_repo, source, directory):
+    """构建确定性的发行索引。客户端只在查版本时使用 latest，附件绑定明确标签。"""
+    tag = source["tag_name"]
+    web = f"https://cnb.cool/{cnb_repo}/-/releases"
+    index = release_notes(source)
+    index["html_url"] = f"{web}/tag/{tag}"
+    # 使用 GitHub 对原文件给出的 SHA-256，保留现有客户端识别的 digest 字段。
+    index["assets"] = [
+        {"name": item["name"], "size": item["size"], "digest": item["digest"],
+         "browser_download_url": f"{web}/download/{tag}/{quote(item['name'])}"}
+        for item in sorted(source["assets"], key=lambda item: item["name"])
+    ]
+    # 将范围锚定到该版本的发布时间；以后出现更新的 Release 不会改变该版本的索引。
+    metadata = subprocess.check_output([
+        "gh", "api", "--paginate", f"repos/{github_repo}/releases?per_page=100",
+        "--jq", ".[] | select(.draft == false and .prerelease == false) "
+                "| {tag_name,name,body,html_url,published_at,draft,prerelease} | @json",
+    ])
+    previous = [
+        item for item in map(json.loads, metadata.splitlines())
+        if VERSION_TAG.fullmatch(item["tag_name"]) and item["tag_name"] != tag
+        and item["published_at"] <= source["published_at"]
+    ]
+    previous.sort(key=lambda item: (item["published_at"], item["tag_name"]), reverse=True)
+    index["recent_releases"] = [release_notes(index), *previous[:99]]
+    raw = (json.dumps(index, ensure_ascii=False, sort_keys=True, separators=(",", ":")) + "\n").encode("utf-8")
+    (directory / INDEX_NAME).write_bytes(raw)
+    return len(raw), hashlib.sha256(raw).hexdigest()
+
+
+def require_release(release, tag):
+    """校验返回记录的标签和状态，避免把附件上传到其他版本。"""
+    if not isinstance(release.get("draft"), bool) or release.get("prerelease") or release.get("tag_name") != tag:
+        raise ValueError(f"CNB 返回了意外的发布状态或标签：{tag}")
+
+
+def get_release(base, token, source):
+    """复用同标签的已有版本；缺失时只创建草稿，正式发布由维护者决定。"""
     tag = source["tag_name"]
     try:
         draft = api("GET", f"{base}/tags/{tag}", token)
@@ -91,7 +133,7 @@ def get_draft(base, token, source):
             "tag_name": tag, "target_commitish": "main", "name": source["name"] or tag,
             "body": source["body"] or "", "draft": True, "make_latest": "false",
         })
-    require_draft(draft, tag)
+    require_release(draft, tag)
     return draft
 
 
@@ -138,36 +180,58 @@ def verify_asset(base, tag, token, asset, expected):
         raise ValueError(f"CNB 附件 SHA-256 不符：{name}")
 
 
+def mirror_release(base, token, source, expected, directory, index_digest):
+    """核对全部安装包后才挂上索引；正式版只允许追加缺失的索引文件。"""
+    tag = source["tag_name"]
+    release = get_release(base, token, source)
+    by_id = f"{base}/{quote(str(release['id']), safe='')}"
+    existing = {item["name"] for item in release["assets"] or []}
+    if existing - expected.keys() - {INDEX_NAME}:
+        raise ValueError("CNB 包含源版本以外的附件")
+    missing = expected.keys() - existing
+    if missing and not release["draft"]:
+        raise ValueError("已发布版本缺少原始附件，不能由补索引操作改写")
+    for name in sorted(missing):
+        print(f"上传 {name}", flush=True)
+        upload(by_id, token, directory / name)
+
+    final = api("GET", by_id, token)
+    require_release(final, tag)
+    assets = {a["name"]: a for a in final["assets"] or []}
+    if assets.keys() - {INDEX_NAME} != expected.keys():
+        raise ValueError("CNB 附件列表与 GitHub 不一致")
+    for name, digest in expected.items():
+        verify_asset(base, tag, token, assets[name], digest)
+        print(f"校验通过 {name}", flush=True)
+
+    # overwrite=False；已有索引只校验，一旦内容不符即停下而不替换它。
+    if INDEX_NAME not in assets:
+        upload(by_id, token, directory / INDEX_NAME)
+        final = api("GET", by_id, token)
+        require_release(final, tag)
+        assets = {a["name"]: a for a in final["assets"] or []}
+    if assets.keys() != expected.keys() | {INDEX_NAME}:
+        raise ValueError("版本索引上传后的 CNB 附件清单不完整")
+    verify_asset(base, tag, token, assets[INDEX_NAME], index_digest)
+    print(f"{tag} 已核对 {len(expected)} 个源附件和 {INDEX_NAME}。", flush=True)
+
+
 def main():
-    """从受控配置读取目标，只新增缺失附件，最后复查草稿的实际内容。"""
+    """读取发布任务配置，验证源文件与版本索引后写入分发仓。"""
     tag = os.environ["RELEASE_TAG"]
     repo = os.environ["CNB_RELEASE_REPO"]
     token = os.environ["CNB_RELEASE_TOKEN"]
-    if not re.fullmatch(r"v[0-9]+(?:\.[0-9]+)+", tag):
+    if not VERSION_TAG.fullmatch(tag):
         raise ValueError("请输入形如 v4.5.2.2 的正式版本号")
     if not token or not re.fullmatch(r"[\w-]+(?:/[\w-]+)+", repo, re.ASCII):
         raise ValueError("请检查 CNB_RELEASE_TOKEN 和 CNB_RELEASE_REPO")
     base = f"{API}/{repo}/-/releases"
     with tempfile.TemporaryDirectory() as folder:
         directory = Path(folder)
-        source, expected = prepare(os.environ["GITHUB_REPOSITORY"], tag, directory)
-        draft = get_draft(base, token, source)
-        by_id = f"{base}/{quote(str(draft['id']), safe='')}"
-        existing = {item["name"] for item in draft["assets"] or []}
-        if existing - expected.keys():
-            raise ValueError("已有草稿包含源版本以外的附件")
-        for name in sorted(expected.keys() - existing):
-            print(f"上传 {name}", flush=True)
-            upload(by_id, token, directory / name)
-        final = api("GET", by_id, token)
-        require_draft(final, tag)
-        assets = final["assets"] or []
-        if len(assets) != len(expected) or {a["name"] for a in assets} != set(expected):
-            raise ValueError("CNB 草稿附件列表与源版本不一致")
-        for asset in assets:
-            verify_asset(base, tag, token, asset, expected[asset["name"]])
-            print(f"校验通过 {asset['name']}", flush=True)
-        print(f"{repo} {tag} 草稿已核对，共 {len(assets)} 个附件。")
+        github_repo = os.environ["GITHUB_REPOSITORY"]
+        source, expected = prepare(github_repo, tag, directory)
+        index_digest = write_update_index(github_repo, repo, source, directory)
+        mirror_release(base, token, source, expected, directory, index_digest)
 
 
 if __name__ == "__main__":
