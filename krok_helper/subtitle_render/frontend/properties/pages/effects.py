@@ -15,6 +15,8 @@ from qfluentwidgets import (
 
 from krok_helper.subtitle_render.domain.band_presets import BAND_PRESETS
 from krok_helper.subtitle_render.domain.models import (
+    POST_FILTER_LABELS,
+    post_filter_selection,
     PARTICLE_SPEED_PCT_MAX,
     PARTICLE_SPEED_PCT_MIN,
     ZOOM_PULSE_PEAK_PCT_DEFAULT,
@@ -25,6 +27,7 @@ from krok_helper.subtitle_render.frontend.properties.controls.animation_preview 
     ZoomPulseCurveComboBox,
 )
 from krok_helper.subtitle_render.frontend.properties.controls.effect_preview import (
+    directional_blur_angle_label,
     install_scanline_blend_hover,
     install_stroke_flash_hover,
     make_effect_preview_combo,
@@ -208,15 +211,7 @@ SCANLINE_PARTICLE_COLOR_MODE_OPTIONS = (
     ("特效主题色", "theme"),
 ) + FX_PARTICLE_COLOR_MODE_OPTIONS
 
-POST_FILTER_KIND_OPTIONS = (
-    ("棱镜色散", "chromatic"),
-    ("水波微震", "wave"),
-    ("CRT 故障", "glitch"),
-    ("高光柔焦", "bloom"),
-    ("油墨洇边", "ink_bleed"),
-    ("胶片颗粒", "film_grain"),
-    ("磁带失真", "tape_distortion"),
-)
+POST_FILTER_KIND_OPTIONS = tuple((label, kind) for kind, label in POST_FILTER_LABELS.items())
 
 POST_FILTER_TRIGGER_OPTIONS = (
     ("全程", "always"),
@@ -232,7 +227,16 @@ POST_FILTER_PARAM_LABELS: dict[str, str] = {
     "ink_bleed": "洇墨范围",
     "film_grain": "颗粒大小",
     "tape_distortion": "抖动节奏",
+    "directional_blur": "拖尾角度",
+    "starburst": "星芒长度",
 }
+
+
+def post_filter_param_label(kind: str, percent: int) -> str:
+    """方向性模糊同时显示物理角度，其余滤镜沿用固定参数名。"""
+    if kind == "directional_blur":
+        return directional_blur_angle_label(percent)
+    return POST_FILTER_PARAM_LABELS.get(kind, "细节参数")
 
 
 class EffectsPropertyPageBuilder:
@@ -1235,12 +1239,20 @@ class EffectsPropertyPageBuilder:
 
         host._post_filter_enabled_switch.toggled.connect(_on_toggled)
 
-        host._post_filter_kind_combo = self._combo(
-            section,
-            POST_FILTER_KIND_OPTIONS,
-            "post_filter_kind",
-            preview_category="post_filter",
+        combo = make_effect_preview_combo(
+            "post_filter", section, style_provider=lambda: getattr(host, "_style", None),
         )
+        compact_property_control(combo)
+        for label, kind in POST_FILTER_KIND_OPTIONS:
+            combo.addItem(label, kind)
+
+        def _select_filter(_index: int) -> None:
+            # 类型与建议触发时机一次生效，避免中途按旧触发条件多渲染一次。
+            previous = getattr(getattr(host, "_style", None), "post_filter_kind", "")
+            host._update_style(**post_filter_selection(previous, combo.currentData()))
+
+        combo.currentIndexChanged.connect(_select_filter)
+        host._post_filter_kind_combo = combo
         host._post_filter_kind_combo.setMinimumWidth(120)
         host._post_filter_kind_combo.setToolTip(
             "画面后期滤镜（仅 Skia 渲染生效，透明导出安全）：作用于文字本体与字内"
@@ -1297,8 +1309,8 @@ class EffectsPropertyPageBuilder:
         finally:
             host._post_filter_param_control.blockSignals(False)
         host._post_filter_param_control.setToolTip(
-            "随后期类型变化：棱镜色散=色散角度；水波微震=波动频率；"
-            "CRT 故障=闪烁节奏；高光柔焦=柔焦半径"
+            "细节参数随滤镜类型变化。拖尾角度 0% 为水平、25% 为 45°、50% 为竖直；"
+            "星芒长度越大，亮点向四个方向延伸越远。"
         )
         host._post_filter_param_control.valueChanged.connect(
             lambda value: host._update_style(post_filter_param_pct=value)
@@ -1313,10 +1325,11 @@ class EffectsPropertyPageBuilder:
             kind = str(host._post_filter_kind_combo.currentData() or "chromatic")
             if host._post_filter_param_label is not None:
                 host._post_filter_param_label.setText(
-                    POST_FILTER_PARAM_LABELS.get(kind, "细节参数")
+                    post_filter_param_label(kind, host._post_filter_param_control.value())
                 )
 
         host._post_filter_kind_combo.currentIndexChanged.connect(_sync_param_label)
+        host._post_filter_param_control.valueChanged.connect(_sync_param_label)
 
         host._post_filter_grid = ResponsiveFieldGrid(
             section, min_column_width=220, max_columns=2

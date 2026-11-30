@@ -723,7 +723,10 @@ transport.timeChanged.connect(panel.set_time)
 transport.seekRequested.connect(panel.seek)
 transport.playbackStateChanged.connect(panel.set_playing)
 frames, errors = [], []
-panel.canvas.framePainted.connect(lambda: frames.append(transport.current_time_ms))
+# 记录原生窗口实际提交的媒体时刻，运输条可能已经移到下一次 seek。
+surface = window._threaded_canvas
+assert surface is not None
+surface.frame_submitted.connect(lambda _revision, _generation, time_ms: frames.append(time_ms))
 panel.gpuFallback.connect(errors.append)
 
 def wait_for(predicate):
@@ -746,6 +749,7 @@ def close_preview():
     app.processEvents()
 
 assert panel.uses_skia_quick_preview
+window.set_output_size(640, 360)
 panel.set_output_size(640, 360)
 panel.set_background_source(BackgroundSource(kind='solid', color='#204080'))
 transport.set_duration(2000)
@@ -757,6 +761,14 @@ style = Style(font_family='DejaVu Sans' if sys.platform == 'linux' else 'Arial',
 track = TimingTrack(lines=[TimingLine(chars=[TimingChar('A', 400), TimingChar('B', 700)],
     end_ms=1000, display_start_override_ms=0, display_end_override_ms=2000)])
 effect_styles = {
+    # 两种后期都经过正式浮窗、离屏和透明导出。白描边给星芒提供真实高光。
+    'directional_blur': dict(post_filter_enabled=True, post_filter_kind='directional_blur',
+                             post_filter_strength_pct=85, post_filter_param_pct=25),
+    'starburst': dict(post_filter_enabled=True, post_filter_kind='starburst',
+                      post_filter_strength_pct=100, post_filter_param_pct=85, stroke_width_px=8,
+                      karaoke_colors=KaraokeColors(
+                          before=KaraokeColorState(text=PaintFill(color='#FF9090'), stroke=PaintFill(color='#FFFFFF')),
+                          after=KaraokeColorState(text=PaintFill(color='#90FF90'), stroke=PaintFill(color='#FFFFFF')))),
     'linear-color': dict(karaoke_colors=KaraokeColors(
         before=KaraokeColorState(text=PaintFill(color='linear(4,0.05,0.05,1)'), shadow=PaintFill(color='linear(4,0.05,0.05,1)')),
         after=KaraokeColorState(text=PaintFill(color='linear(0.05,4,0.05,1)'), shadow=PaintFill(color='linear(0.05,4,0.05,1)'))),
@@ -904,6 +916,9 @@ panel.set_style(style)
 panel.set_track(track)
 if extra_tracks:
     panel.set_extra_tracks(extra_tracks)
+# 生产工作台同时给预览与运输条设置时长，随后用一个有效的非零媒体时刻激活首帧。
+panel.set_duration(2000)
+transport.set_time(650)
 window.show()
 if '--require-hardware' in sys.argv:
     wait_for(lambda: errors or panel.skia_quick_target_established)
@@ -987,7 +1002,7 @@ if '--compare-export' in sys.argv:
         if vertical_effect or effect in {'band-motion', 'particle-image-band', 'petal-sparkle', 'petal-ripple',
                                         'faded-scanline-particles', 'drip-glow', 'linear-color', 'inverse-grunge',
                                         'inverse-grunge-custom', 'crumpled_foil', 'satin', 'flowing_ice', 'lava_embers',
-                                        'water_surface'}:
+                                        'water_surface', 'directional_blur', 'starburst'}:
             # Compare device-pixel strokes and feathering at the preview's actual
             # rendering scale and keep the export reference at 1x.
             preview_reference = stack.enter_context(SkiaRendererProcess(binary, selection=selection))
@@ -1091,6 +1106,7 @@ def run_floating_preview(qml_dir, *, require_hardware=False, compare_path=None, 
         'KROK_SUBTITLE_SKIA_REQUIRE_HARDWARE': '1' if require_hardware or sys.platform == 'win32' else '0',
         'KROK_SUBTITLE_SKIA_FALLBACK': 'raster',
         'KROK_SUBTITLE_SKIA_RENDERER': str(binary), 'QT_FORCE_STDERR_LOGGING': '1',
+        'QSG_RENDER_LOOP': 'threaded',
     }
     args = ['--require-hardware'] if require_hardware else []
     if compare_path is not None:
@@ -1122,7 +1138,8 @@ def test_floating_preview_selects_opted_in_skia_quick_path(qml_dir):
                                      'vertical-multi-sweep', 'vertical-decorated-particles', 'vertical-no-wipe-particles',
                                      'particle-image-band', 'petal-sparkle', 'petal-ripple', 'faded-scanline-particles',
                                      'drip-glow', 'inverse-grunge', 'inverse-grunge-custom',
-                                     'crumpled_foil', 'satin', 'flowing_ice', 'lava_embers', 'water_surface'],
+                                     'crumpled_foil', 'satin', 'flowing_ice', 'lava_embers', 'water_surface',
+                                     'directional_blur', 'starburst'],
                          ids=['plain', 'particle-scanline', 'shadow-motion', 'particle-pair',
                               'band-motion', 'vertical-scanline', 'vertical-palette', 'vertical-zoom',
                               'vertical-zoom-motion', 'vertical-zoom-band-motion', 'vertical-shadow-viewport',
@@ -1133,7 +1150,8 @@ def test_floating_preview_selects_opted_in_skia_quick_path(qml_dir):
                               'vertical-multi-sweep', 'vertical-decorated-particles', 'vertical-no-wipe-particles',
                               'particle-image-band', 'petal-sparkle', 'petal-ripple', 'faded-scanline-particles',
                               'drip-glow', 'inverse-grunge', 'inverse-grunge-custom',
-                              'crumpled_foil', 'satin', 'flowing_ice', 'lava_embers', 'water_surface'])
+                              'crumpled_foil', 'satin', 'flowing_ice', 'lava_embers', 'water_surface',
+                              'directional_blur', 'starburst'])
 def test_floating_preview_matches_offscreen_and_export_pipe(qml_dir, tmp_path, effects):
     if effects and effects.startswith('vertical-'):
         from skia_text_fixture import make_font

@@ -179,6 +179,12 @@ SCANLINE_BLEND_MODE_META: dict[str, AnimationPreviewMeta] = {
 }
 
 POST_FILTER_META: dict[str, AnimationPreviewMeta] = {
+    "directional_blur": AnimationPreviewMeta(
+        "方向性模糊", "沿选定角度拉开笔画，强度控制拖尾长度；默认在入退场生效，演唱中段恢复清晰。",
+    ),
+    "starburst": AnimationPreviewMeta(
+        "星芒衍射", "从字幕局部亮点向横纵方向伸出四芒；星芒长度控制光束延伸距离，实心笔画保留原色。",
+    ),
     "film_grain": AnimationPreviewMeta(
         "胶片颗粒", "细腻明暗颗粒配合轻微暖调和曝光呼吸，呈现复古电影感；保留笔画轮廓和透明背景。",
     ),
@@ -205,6 +211,12 @@ POST_FILTER_META: dict[str, AnimationPreviewMeta] = {
         "抽取高光字芯做柔和镜头辉光溢出，呈现温润梦幻的胶片柔光质感。",
     ),
 }
+
+
+def directional_blur_angle_label(percent: int) -> str:
+    """百分比供工程存储，面板与悬浮样片用同一换算显示实际拖尾方向。"""
+    return f"拖尾角度 {percent * 1.8:g}°"
+
 
 MATERIAL_META: dict[str, AnimationPreviewMeta] = {
     "chrome": AnimationPreviewMeta(
@@ -984,11 +996,16 @@ class SingingEffectPreviewCanvas(QWidget):
                 any_singing,
             )
         if self._category == "post_filter":
+            if self._effect_key == "directional_blur":
+                # 和小图无样式时的默认参数 35% 一致。
+                percent = self._style.post_filter_param_pct if isinstance(self._style, Style) else 35
+                return directional_blur_angle_label(percent), any_singing
             labels = {
                 "chromatic": "棱镜色散中",
                 "wave": "水波流动中",
                 "glitch": "故障脉冲中",
                 "bloom": "柔焦辉光中",
+                "starburst": "星芒衍射",
             }
             return (
                 labels.get(self._effect_key, "后期演示") if any_singing else "后期效果",
@@ -1504,6 +1521,13 @@ class SingingEffectPreviewCanvas(QWidget):
 
         sec = t_ms * 0.001
         kind = self._effect_key
+        from .optical_filter_preview import OPTICAL_FILTER_KINDS, render_optical_preview
+        if kind in OPTICAL_FILTER_KINDS:
+            if isinstance(self._style, Style):
+                strength = max(0.0, min(1.0, self._style.post_filter_strength_pct / 100.0))
+            frame = render_optical_preview(src_img, kind, strength, param, .42 * dpr)
+            painter.drawImage(QPointF(0.0, 0.0), frame)
+            return
         from .analog_filter_preview import ANALOG_FILTER_KINDS, render_analog_preview
         if kind in ANALOG_FILTER_KINDS:
             if isinstance(self._style, Style):

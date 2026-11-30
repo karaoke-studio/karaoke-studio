@@ -125,6 +125,80 @@ const sk_sp<SkRuntimeEffect>& bloomEffect() {
     return effect;
 }
 
+// 编译结果由各滤镜的局部静态变量缓存，拖动参数时只需更新 uniform。
+sk_sp<SkRuntimeEffect> compileOpticalShader(const char* source) {
+    auto result = SkRuntimeEffect::MakeForShader(SkString(source));
+    if (!result.effect) throw std::runtime_error(result.errorText.c_str());
+    return result.effect;
+}
+
+// 在同一条轴上同时积分预乘颜色和覆盖率，黑字也能拖开，透明边缘不会变黑。
+const sk_sp<SkRuntimeEffect>& directionalBlurEffect() {
+    static const auto effect = compileOpticalShader(R"(
+        uniform shader u_content;
+        uniform float2 u_delta;
+        half4 main(float2 p) {
+            float4 sum = float4(0.0);
+            for (int i = -16; i <= 16; ++i) {
+                float t = float(i) / 16.0;
+                sum += float4(u_content.eval(p + t * u_delta)) * (1.0 - 0.5 * abs(t));
+            }
+            return half4(sum / 24.5);
+        }
+    )");
+    return effect;
+}
+
+// 局部亮点直接成星；大块白笔画只在稳定的稀疏窗口内取光，避免整圈描边拉出光网。
+const sk_sp<SkRuntimeEffect>& starburstSeedEffect() {
+    static const auto effect = compileOpticalShader(R"(
+        uniform shader u_content;
+        uniform float u_scale;
+        float luminance(half4 color) {
+            return dot(float3(color.rgb), float3(0.2126, 0.7152, 0.0722));
+        }
+        float neighborPair(float2 p, float2 offset) {
+            return max(luminance(u_content.eval(p + offset)), luminance(u_content.eval(p - offset)));
+        }
+        half4 main(float2 p) {
+            half4 src = u_content.eval(p);
+            float y = luminance(src);
+            if (y <= 0.68) return half4(0.0);
+            float r = 3.5 * u_scale;
+            float around = max(neighborPair(p, float2(r, 0)), neighborPair(p, float2(0, r)));
+            float d = 0.707107 * r;
+            around = max(around, max(neighborPair(p, float2(d, d)), neighborPair(p, float2(d, -d))));
+            float peak = smoothstep(0.32, 0.64, y - around);
+            float2 logical = p / u_scale;
+            float2 span = float2(131.0, 91.0);
+            float2 cell = floor(logical / span);
+            float2 center = float2(31.0 + mod(37.0 * cell.x + 17.0 * cell.y, 68.0),
+                                   22.0 + mod(23.0 * cell.x + 13.0 * cell.y, 46.0));
+            float distanceToSite = length(logical - cell * span - center);
+            float site = 1.0 - smoothstep(1.8, 4.2, distanceToSite);
+            return src * half(smoothstep(0.68, 0.92, y) * max(peak, site));
+        }
+    )");
+    return effect;
+}
+
+// 横纵光束共用同一组真实亮点，按剩余透明度混回可保住字心和扫字颜色。
+const sk_sp<SkRuntimeEffect>& starburstCompositeEffect() {
+    static const auto effect = compileOpticalShader(R"(
+        uniform shader u_content;
+        uniform shader u_horizontal;
+        uniform shader u_vertical;
+        uniform float u_gain;
+        half4 main(float2 p) {
+            half4 src = u_content.eval(p);
+            half3 energy = max(u_horizontal.eval(p).rgb, u_vertical.eval(p).rgb) * half(u_gain);
+            half3 light = energy / (1.0 + max(energy.r, max(energy.g, energy.b)));
+            return src + half4(light, max(light.r, max(light.g, light.b))) * (1.0 - src.a);
+        }
+    )");
+    return effect;
+}
+
 const sk_sp<SkRuntimeEffect>& inkBleedEffect() {
     // Integer lattice noise avoids sin/hash precision differences on GPU and Raster.
     static const SkString common(R"(
@@ -285,13 +359,14 @@ sk_sp<SkImageFilter> PostFilter::imageFilter(int tMs, int lineStartMs, int lineE
     const float scale = std::max(layoutScale, 0.25f);
     const float sec = float(tMs) * 0.001f;
 
-    if (kind == PostFilterKind::Chromatic) {
+    if (kind == PostFilterKind::Chromatic || kind == PostFilterKind::DirectionalBlur) {
         constexpr float kPi = 3.14159265358979323846f;
-        const float amp = effStrength * 14.f * scale;
+        const bool blur = kind == PostFilterKind::DirectionalBlur;
+        const float amp = effStrength * (blur ? 16.f : 14.f) * scale;
         const float angle = param * kPi; // 0% horizontal, 25% diagonal 45 deg, 50% vertical
         const float dx = std::cos(angle) * amp;
         const float dy = std::sin(angle) * amp;
-        SkRuntimeShaderBuilder builder(chromaticEffect());
+        SkRuntimeShaderBuilder builder(blur ? directionalBlurEffect() : chromaticEffect());
         builder.uniform("u_delta") = SkV2{dx, dy};
         const float radius = std::ceil(amp) + 1.f;
         return SkImageFilters::RuntimeShader(builder, radius, "u_content", nullptr);
@@ -329,6 +404,24 @@ sk_sp<SkImageFilter> PostFilter::imageFilter(int tMs, int lineStartMs, int lineE
         std::string_view names[2] = {"u_content", "u_blur"};
         sk_sp<SkImageFilter> inputs[2] = {nullptr, std::move(blurred)};
         return SkImageFilters::RuntimeShader(builder, 0.f, names, inputs, 2);
+    }
+    if (kind == PostFilterKind::Starburst) {
+        // 从当前字幕层提取光源，再沿两条轴分别扩散；子滤镜声明范围以保留字外光束。
+        SkRuntimeShaderBuilder seedBuilder(starburstSeedEffect());
+        seedBuilder.uniform("u_scale") = scale;
+        auto seeds = SkImageFilters::RuntimeShader(seedBuilder, std::ceil(3.5f * scale) + 1.f,
+                                                  "u_content", nullptr);
+        const float width = 8.f + 26.f * param;
+        const float sigma = width * scale;
+        sk_sp<SkImageFilter> inputs[] = {
+            nullptr, SkImageFilters::Blur(sigma, 0.f, SkTileMode::kDecal, seeds),
+            SkImageFilters::Blur(0.f, sigma, SkTileMode::kDecal, std::move(seeds))
+        };
+        std::string_view names[] = {"u_content", "u_horizontal", "u_vertical"};
+        SkRuntimeShaderBuilder builder(starburstCompositeEffect());
+        // 延长光束会摊薄亮点能量；补偿后再在着色器内平滑压亮，保持连续衰减的细尖。
+        builder.uniform("u_gain") = effStrength * (3.f + 0.90f * width);
+        return SkImageFilters::RuntimeShader(builder, 0.f, names, inputs, 3);
     }
     if (kind == PostFilterKind::InkBleed) {
         SkRuntimeShaderBuilder builder(inkBleedEffect());

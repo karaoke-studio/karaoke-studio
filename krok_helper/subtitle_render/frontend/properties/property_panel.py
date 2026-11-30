@@ -4060,12 +4060,12 @@ class PropertyPanel(QWidget):
         if not hasattr(self, "_post_filter_enabled_switch"):
             return
         from krok_helper.subtitle_render.frontend.properties.pages.effects import (
-            POST_FILTER_PARAM_LABELS,
+            post_filter_param_label,
         )
 
         enabled = bool(getattr(self._style, "post_filter_enabled", False))
         kind = str(getattr(self._style, "post_filter_kind", "chromatic") or "chromatic")
-        if kind not in {"chromatic", "wave", "glitch", "bloom", "ink_bleed", "film_grain", "tape_distortion"}:
+        if self._post_filter_kind_combo.findData(kind) < 0:
             kind = "chromatic"
         trigger = str(getattr(self._style, "post_filter_trigger", "always") or "always")
         if trigger not in {"always", "singing", "transition"}:
@@ -4097,7 +4097,7 @@ class PropertyPanel(QWidget):
 
         if hasattr(self, "_post_filter_param_label") and self._post_filter_param_label is not None:
             self._post_filter_param_label.setText(
-                POST_FILTER_PARAM_LABELS.get(kind, "细节参数")
+                post_filter_param_label(kind, param)
             )
 
         for control in (

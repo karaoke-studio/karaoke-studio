@@ -1,0 +1,158 @@
+"""在真实 Skia 字幕帧上核对光学滤镜的方向、光源和透明边缘。"""
+from dataclasses import replace
+
+import numpy as np
+import pytest
+
+from krok_helper.subtitle_render.domain.models import TimingChar, style_from_dict, style_to_dict
+from krok_helper.subtitle_render.domain.paint import PaintFill
+from test_subtitle_skia_line_fade import premultiplied
+from test_subtitle_skia_print_filters import application, binary, frames, print_font, source
+
+
+def optical_line(kind, *, bright=True, detail=75):
+    """同一排矩形测试字带细笔画及粗描边，深色版本用于检查假光源。"""
+    track, style = source(kind)
+    glyphs = [TimingChar(c, 200 + i * 110) for i, c in enumerate('AWifiAWW')]
+    track = replace(track, lines=[replace(track.lines[0], chars=glyphs, end_ms=1300)])
+    fill = PaintFill(color='#FF202020')
+    stroke = PaintFill(color='#FFFFFFFF' if bright else '#FF202020')
+    colors = style.karaoke_colors
+    colors = replace(colors, before=replace(colors.before, text=fill, stroke=stroke),
+                     after=replace(colors.after, text=fill, stroke=stroke))
+    return track, replace(style, karaoke_colors=colors, stroke_width_px=10, post_filter_param_pct=detail)
+
+
+@pytest.mark.parametrize('kind', ['directional_blur', 'starburst'])
+def test_optical_project_and_trigger_round_trip(kind):
+    """保存后的类型、强度、参数及作者指定的触发时机均须原样恢复。"""
+    _, style = optical_line(kind)
+    for trigger in ('always', 'singing', 'transition'):
+        authored = replace(style, post_filter_strength_pct=79, post_filter_trigger=trigger)
+        restored = style_from_dict(style_to_dict(authored))
+        assert (restored.post_filter_enabled, restored.post_filter_kind, restored.post_filter_param_pct,
+                restored.post_filter_strength_pct, restored.post_filter_trigger) == (True, kind, 75, 79, trigger)
+
+
+def test_directional_default_on_selection_preserves_loaded_trigger(application):
+    """手动选择方向性模糊时走入退场，回读或调整参数时保留作者的触发时机。"""
+    from krok_helper.subtitle_render.frontend.properties.property_panel import PropertyPanel
+    panel = PropertyPanel()
+    try:
+        _, old = optical_line('bloom')
+        panel.set_style(old)
+        combo = panel._post_filter_kind_combo
+        combo.setCurrentIndex(combo.findData('directional_blur'))
+        assert panel.subtitle_style.post_filter_trigger == 'transition'
+        panel._post_filter_param_control.setValue(25)
+        assert '45°' in panel._post_filter_param_label.text()
+        for trigger in ('always', 'singing'):
+            panel.set_style(replace(old, post_filter_kind='directional_blur', post_filter_trigger=trigger))
+            panel._post_filter_strength_control.setValue(49)
+            assert panel._post_filter_trigger_pill.currentRouteKey() == trigger
+            assert panel.subtitle_style.post_filter_trigger == trigger
+    finally:
+        panel.close()
+        panel.deleteLater()
+
+
+def test_starburst_thumbnail_uses_bright_point_and_four_axis_aligned_rays():
+    """独立亮点的十字四臂远于对角，纯暗点及空白处保持原样。"""
+    from PyQt6.QtGui import QColor, QImage
+    from krok_helper.subtitle_render.frontend.properties.controls.optical_filter_preview import render_optical_preview
+    image = QImage(96, 96, QImage.Format.Format_RGBA8888_Premultiplied)
+    image.fill(0)
+    for value in (255, 32):
+        image.setPixelColor(48, 48, QColor(value, value, value))
+        result = render_optical_preview(image, 'starburst', 1., 1., 1.)
+        if value == 32:
+            assert result == image
+            continue
+        assert result.pixelColor(48, 48) == image.pixelColor(48, 48)
+        for dx, dy in [(6, 0), (-6, 0), (0, 6), (0, -6)]:
+            assert result.pixelColor(48 + dx, 48 + dy).alpha() > 2
+        assert result.pixelColor(54, 54).alpha() == 0
+        assert result.pixelColor(0, 0).alpha() == 0
+
+
+@pytest.mark.parametrize('kind', ['directional_blur', 'starburst'])
+@pytest.mark.parametrize('dpr', [1, 1.5])
+def test_optical_gpu_raster_transition_replay_and_clear_frame(binary, kind, dpr):
+    """入场出现效果，稳定演唱时收干净；回拖与隐藏行都不能残留上一帧。"""
+    track, style = optical_line(kind)
+    times = (50, 900, 50, 3100)
+    outputs = {}
+    for target in ('gpu', 'raster'):
+        baseline = frames(binary, (track, replace(style, post_filter_enabled=False)), target, times[:2], dpr)
+        active = frames(binary, (track, replace(style, post_filter_trigger='transition')), target, times, dpr)
+        zero, = frames(binary, (track, replace(style, post_filter_strength_pct=0)), target, (times[0],), dpr)
+        assert np.array_equal(baseline[0], zero)
+        assert np.any(active[0][..., 3] != baseline[0][..., 3])
+        assert np.array_equal(active[1], baseline[1])
+        assert np.array_equal(active[0], active[2])
+        assert not active[-1].any()
+        assert not active[0][:30].any() and not active[0][-30:].any()
+        outputs[target] = active[0]
+    gpu, raster = outputs['gpu'], outputs['raster']
+    covered = (gpu[..., 3] > 8) | (raster[..., 3] > 8)
+    delta = np.abs(premultiplied(gpu) - premultiplied(raster))[covered]
+    assert delta.mean() < 3 and np.percentile(delta, 95) < 10
+
+
+@pytest.mark.parametrize('target', ['gpu', 'raster'])
+def test_directional_blur_spreads_monochrome_ink_along_selected_axis(binary, target):
+    """水平、45 度、竖直分别只沿设置的轴扩散，同一暗字也须出现连续拖尾。"""
+    track, style = optical_line('directional_blur', bright=False)
+    # 测试字库的 A 是矩形。仅留一个居中字，直接测量四边与四角落在字外的像素。
+    track = replace(track, lines=[replace(track.lines[0], chars=[TimingChar('A', 200)])])
+    style = replace(style, stroke_width_px=0, line_y_position='center', line_horizontal_layout='center')
+    baseline, = frames(binary, (track, replace(style, post_filter_enabled=False)), target)
+    y, x = np.nonzero(baseline[..., 3] > 3)
+    top, bottom, left, right = y.min(), y.max(), x.min(), x.max()
+    height, width = baseline.shape[:2]
+    assert min(left, width - right - 1, top, height - bottom - 1) >= 10
+    for detail in (0, 25, 50):
+        result, = frames(binary, (track, replace(style, post_filter_param_pct=detail)), target)
+        alpha = result[..., 3]
+        y, x = np.nonzero(alpha > 3)
+        outward_x = (left - x.min(), x.max() - right)
+        outward_y = (top - y.min(), y.max() - bottom)
+        if detail == 0:
+            assert min(outward_x) >= 2 and max(map(abs, outward_y)) <= 1, (outward_x, outward_y)
+        elif detail == 50:
+            assert min(outward_y) >= 2 and max(map(abs, outward_x)) <= 1, (outward_x, outward_y)
+        else:
+            assert min(*outward_x, *outward_y) >= 1
+            # 正 45° 只向左上及右下拖长。圆形模糊或负 45° 无法通过这组四角对照。
+            along = min(alpha[:top, :left].max(), alpha[bottom + 1:, right + 1:].max())
+            across = max(alpha[:top, right + 1:].max(), alpha[bottom + 1:, :left].max())
+            assert int(along) > int(across) + 8, (along, across)
+        # 单色输入不应被误画成 RGB 色散。
+        core = result[..., 3] > 64
+        assert np.ptp(result[..., :3][core], axis=1).max() <= 1
+
+
+@pytest.mark.parametrize('target', ['gpu', 'raster'])
+def test_starburst_draws_sparse_rays_outside_white_outline_only(binary, target):
+    """白色边缘能向外出芒，暗边不发光，实心细笔画仍然可读。"""
+    track, style = optical_line('starburst', detail=100)
+    plain, = frames(binary, (track, replace(style, post_filter_enabled=False)), target)
+    stars, = frames(binary, (track, style), target)
+    core = plain[..., 3] == 255
+    assert core.any() and np.array_equal(stars[core], plain[core])
+    ys, xs = np.nonzero(plain[..., 3])
+    # 跳过紧贴字边的抗锯齿像素，再取上下外缘。整排白边发亮会铺满这些列。
+    outer = (stars[..., 3] > 4)
+    outer[max(ys.min() - 2, 0):ys.max() + 3] = False
+    ray_columns = np.count_nonzero(outer.any(axis=0))
+    assert 0 < ray_columns < (xs.max() - xs.min() + 1) * .45, ray_columns
+    track, dark = optical_line('starburst', bright=False)
+    plain_dark, = frames(binary, (track, replace(dark, post_filter_enabled=False)), target)
+    dark_stars, = frames(binary, (track, dark), target)
+    # Raster 的中间图层可能将抗锯齿 alpha 2 舍入成 1；全透明和实心区须严格不变。
+    assert not dark_stars[plain_dark[..., 3] == 0].any()
+    opaque = plain_dark[..., 3] == 255
+    assert opaque.any() and np.array_equal(dark_stars[opaque], plain_dark[opaque])
+    # 离屏图层与直接绘制的覆盖率最多差 1，重新预乘后边缘 RGB 会再经历一次舍入。
+    assert np.max(np.abs(dark_stars[..., 3].astype(int) - plain_dark[..., 3])) <= 1
+    assert np.max(np.abs(premultiplied(dark_stars) - premultiplied(plain_dark))) <= 2

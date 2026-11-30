@@ -18,8 +18,9 @@ from .preview_async import PREVIEW_QUALITY_OPTIONS, preview_quality_render_scale
 from .. import SUBTITLE_RENDER_ASSET_DIR
 from ...native.skia_process import resolve_skia_renderer_path, skia_qml_import_dir
 from ...native.skia_backend import SkiaSelection
+from ...domain.models import POST_FILTER_LABELS, post_filter_selection
 
-_FILTER_KINDS = ('none', 'chromatic', 'wave', 'glitch', 'bloom')
+_FILTER_KINDS = ('none', *POST_FILTER_LABELS)
 
 
 class _WindowEvents(QObject):
@@ -73,6 +74,11 @@ class ThreadedPlayerControls(QObject):
         style = self.window.style
         return (_FILTER_KINDS.index(style.post_filter_kind)
             if style is not None and style.post_filter_enabled and style.post_filter_kind in _FILTER_KINDS else 0)
+
+    @pyqtProperty('QStringList', constant=True)
+    def filterLabels(self):
+        """快捷菜单按工程目录的顺序显示滤镜，与索引使用相同的数据源。"""
+        return ['无滤镜', *POST_FILTER_LABELS.values()]
 
     @pyqtProperty(str, notify=changed)
     def title(self): return self._title_value()
@@ -149,8 +155,9 @@ class ThreadedPlayerControls(QObject):
     @pyqtSlot(int)
     def setFilter(self, index):
         if self.window.style is not None and 0 <= index < len(_FILTER_KINDS):
-            self.window.set_style(replace(self.window.style, post_filter_enabled=index > 0,
-                                         post_filter_kind=_FILTER_KINDS[index]))
+            style = self.window.style
+            changes = post_filter_selection(style.post_filter_kind, _FILTER_KINDS[index])
+            self.window.set_style(replace(style, post_filter_enabled=index > 0, **changes))
 
     @pyqtSlot()
     def fullscreen(self):

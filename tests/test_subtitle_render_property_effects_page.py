@@ -1095,7 +1095,10 @@ def test_post_filter_builder_routes_controls_and_hover_previews(qapp) -> None:
         assert section.header.text() == "画面后期"
         assert host._post_filter_enabled_switch.isChecked() is False
         assert not section.is_expanded()
-        assert host._post_filter_kind_combo.count() == 4
+        expected_filters = {"chromatic", "wave", "glitch", "bloom", "ink_bleed",
+                            "film_grain", "tape_distortion", "directional_blur", "starburst"}
+        combo = host._post_filter_kind_combo
+        assert {combo.itemData(i) for i in range(combo.count())} == expected_filters
         assert host._post_filter_trigger_pill.currentRouteKey() == "always"
         assert host._post_filter_param_label.text() == "色散角度"
 
@@ -1116,12 +1119,12 @@ def test_post_filter_builder_routes_controls_and_hover_previews(qapp) -> None:
         host._post_filter_param_control.setValue(35)
         assert host.updates[-1] == {"post_filter_param_pct": 35}
 
-        # Hover preview renders distinct animated frames across all 4 filters.
+        # 新滤镜要有自己可辨认的菜单样片，避免下拉框已接线却回落成普通辉光。
         assert isinstance(host._post_filter_kind_combo, ep.HoverPreviewComboBox)
         canvas = ep.SingingEffectPreviewCanvas("post_filter", "chromatic")
         previews = {}
         try:
-            for key in ("chromatic", "wave", "glitch", "bloom"):
+            for key in ("chromatic", "wave", "glitch", "bloom", "directional_blur", "starburst"):
                 assert key in ep.POST_FILTER_META
                 canvas.set_effect("post_filter", key, style=Style(post_filter_strength_pct=85))
                 canvas.set_phase(0.45)
@@ -1133,6 +1136,8 @@ def test_post_filter_builder_routes_controls_and_hover_previews(qapp) -> None:
         assert previews["chromatic"] != previews["wave"]
         assert previews["wave"] != previews["glitch"]
         assert previews["glitch"] != previews["bloom"]
+        assert previews["bloom"] != previews["starburst"]
+        assert previews["directional_blur"] != previews["starburst"]
 
         # Serialization & clamping roundtrip.
         restored = style_from_dict(

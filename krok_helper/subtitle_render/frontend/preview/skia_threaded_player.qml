@@ -154,7 +154,7 @@ Pane {
             ComboBox {
                 objectName: "filterControl"
                 visible: playerControls.experimental
-                model: ["无滤镜", "棱镜色散", "水波微震", "CRT 故障", "高光柔焦"]
+                model: playerControls.filterLabels
                 currentIndex: playerControls.filterIndex
                 implicitWidth: 112
                 onActivated: function(index) { playerControls.setFilter(index) }

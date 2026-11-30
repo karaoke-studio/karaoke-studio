@@ -98,6 +98,28 @@ from krok_helper.subtitle_render.serialization.timing import (
 RubyMainProgressMode = Literal["checkpoint_segments", "reading_units"]
 LayoutSemantics = Literal["legacy", "n3_1074"]
 
+# 按面板顺序登记工程字段与中文名称，浮窗快捷菜单和工程读取共用同一份目录。
+POST_FILTER_LABELS = {
+    "chromatic": "棱镜色散",
+    "wave": "水波微震",
+    "glitch": "CRT 故障",
+    "bloom": "高光柔焦",
+    "ink_bleed": "油墨洇边",
+    "film_grain": "胶片颗粒",
+    "tape_distortion": "磁带失真",
+    "directional_blur": "方向性模糊",
+    "starburst": "星芒衍射",
+}
+
+
+def post_filter_selection(previous_kind: str, kind: str) -> dict[str, str]:
+    """用户切换到方向性模糊时默认在入退场生效；回填已有工程时保留保存的触发模式。"""
+    changes = {"post_filter_kind": kind}
+    if kind == "directional_blur" and kind != previous_kind:
+        changes["post_filter_trigger"] = "transition"
+    return changes
+
+
 SCHEMA_VERSION = 2
 PROJECT_FILE_SUFFIX = ".yurika"
 STYLE_PRESET_FILE_SUFFIX = ".krstyle.json"
@@ -1321,7 +1343,7 @@ class Style:
     """画面后期开关：作用于文字本体与字内扫字高亮带，绕开行背景与粒子挂件；仅 Skia 渲染生效。"""
 
     post_filter_kind: str = "chromatic"
-    """画面后期类型：棱镜色散、水波微震、CRT 故障、高光柔焦、油墨洇边、胶片颗粒、磁带失真。"""
+    """画面后期类型，见 POST_FILTER_LABELS。"""
 
     post_filter_trigger: str = "always"
     """画面后期触发时机：``always``（全程）/ ``singing``（仅唱字时）/ ``transition``（入退场）。"""
@@ -1330,7 +1352,7 @@ class Style:
     """画面后期效果强度（0~100%）。"""
 
     post_filter_param_pct: int = 50
-    """画面后期次级参数（0~100%，按效果分别对应色散角度/波动频率/闪烁节奏/柔焦半径）。"""
+    """画面后期次级参数（0~100%），例如方向性模糊的角度或星芒的长度。"""
 
     scanline_effect: ScanlineEffect = "none"
     """扫字线粒子特效：沿走字锋面发射装饰粒子（见 :data:`SCANLINE_EFFECT_KINDS`）。
@@ -3166,7 +3188,7 @@ def style_from_dict(payload: object, *, legacy_project: bool = False) -> Style:
         elif key == "post_filter_kind":
             changes[key] = (
                 value
-                if value in {"chromatic", "wave", "glitch", "bloom", "ink_bleed", "film_grain", "tape_distortion", "none"}
+                if isinstance(value, str) and (value in POST_FILTER_LABELS or value == "none")
                 else defaults.post_filter_kind
             )
         elif key == "post_filter_trigger":

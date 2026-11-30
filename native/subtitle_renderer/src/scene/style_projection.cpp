@@ -151,6 +151,8 @@ void applyResolvedStyle(
         || source.postFilterKind == QStringLiteral("ink_bleed")
         || source.postFilterKind == QStringLiteral("film_grain")
         || source.postFilterKind == QStringLiteral("tape_distortion")
+        || source.postFilterKind == QStringLiteral("directional_blur")
+        || source.postFilterKind == QStringLiteral("starburst")
         || source.postFilterKind == QStringLiteral("none")) {
         target.postFilterKind = source.postFilterKind.toStdString();
     } else {

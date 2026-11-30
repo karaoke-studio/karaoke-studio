@@ -1890,6 +1890,8 @@ void applyStyleSection(RenderConfig &cfg, const QJsonObject &style) {
             || kind == QStringLiteral("ink_bleed")
             || kind == QStringLiteral("film_grain")
             || kind == QStringLiteral("tape_distortion")
+            || kind == QStringLiteral("directional_blur")
+            || kind == QStringLiteral("starburst")
             || kind == QStringLiteral("none")
         )
             ? kind
