@@ -126,6 +126,9 @@ def effect_style(style, kind, variant=0):
                                            fx_particle_color_mode='color', fx_particle_color='#5599CC')
     if kind == 'filter': return replace(style, post_filter_enabled=True, post_filter_kind='chromatic',
                                         post_filter_strength_pct=40+variant)
+    if kind == 'turbulence':
+        return replace(style, post_filter_enabled=True, post_filter_kind='turbulence',
+                       post_filter_turbulence_preset='heat_haze')
     if kind == 'feather': return replace(style, wipe_feather_px=8+variant)
     if kind == 'role':
         return replace(style, custom_style_schemes=dict(style.custom_style_schemes,
@@ -142,7 +145,7 @@ def effect_style(style, kind, variant=0):
 
 
 @pytest.mark.parametrize('kind', ['color', 'gradient', 'ruby', 'shadow', 'glow', 'ruby_glow',
-                                  'scanline', 'particles', 'filter', 'feather', 'role', 'singer', 'lower'])
+                                  'scanline', 'particles', 'filter', 'turbulence', 'feather', 'role', 'singer', 'lower'])
 @pytest.mark.parametrize('composition', ['horizontal', 'vertical', 'lower'])
 def test_effect_edits_reuse_layout_and_match_fresh_ir(binary, scene, monkeypatch, kind, composition):
     from krok_helper.subtitle_render.domain.models import SubtitleStyleScheme

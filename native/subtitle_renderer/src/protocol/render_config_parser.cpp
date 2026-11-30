@@ -1885,6 +1885,7 @@ void applyStyleSection(RenderConfig &cfg, const QJsonObject &style) {
         );
         base.postFilterKind = (
             kind == QStringLiteral("wave")
+            || kind == QStringLiteral("turbulence")
             || kind == QStringLiteral("glitch")
             || kind == QStringLiteral("bloom")
             || kind == QStringLiteral("ink_bleed")
@@ -1897,6 +1898,12 @@ void applyStyleSection(RenderConfig &cfg, const QJsonObject &style) {
             ? kind
             : QStringLiteral("chromatic");
     }
+    // 未指定时继承已有样式；未知预设退回标准湍流。
+    const QString turbulencePreset = stringValue(
+        style, QStringLiteral("post_filter_turbulence_preset"), base.postFilterTurbulencePreset
+    );
+    base.postFilterTurbulencePreset = turbulencePreset == QStringLiteral("heat_haze")
+        ? turbulencePreset : QStringLiteral("standard");
     {
         const QString trigger = stringValue(
             style, QStringLiteral("post_filter_trigger"), base.postFilterTrigger

@@ -128,7 +128,7 @@ def test_post_filter_catalog_preserves_existing_project_ids(tmp_path):
 
     expected_groups = (
         ("光学与模糊", ("chromatic", "bloom", "directional_blur", "starburst")),
-        ("空间形变", ("wave",)),
+        ("空间形变", ("wave", "turbulence")),
         ("屏幕与信号", ("glitch", "tape_distortion")),
         ("纹理与介质", ("film_grain", "ink_bleed")),
     )
@@ -148,6 +148,22 @@ def test_post_filter_catalog_preserves_existing_project_ids(tmp_path):
             save_render_project(path, {"style": style_to_dict(restored)})
             saved = load_render_project(path)["style"]
             assert {key: saved[key] for key in fields} == fields
+
+
+def test_turbulence_presets_survive_project_reopen(tmp_path):
+    """旧工程和无效预设回到标准湍流，两种有效预设都能独立存盘。"""
+    key = "post_filter_turbulence_preset"
+    assert style_from_dict({}).post_filter_turbulence_preset == "standard"
+    for invalid in ("unknown", {}, None):
+        assert style_from_dict({key: invalid}).post_filter_turbulence_preset == "standard"
+    for preset in ("standard", "heat_haze"):
+        path = tmp_path / f"{preset}.yurika"
+        fields = {key: preset, "post_filter_kind": "turbulence", "post_filter_enabled": True,
+                  "post_filter_strength_pct": 25, "post_filter_param_pct": 50,
+                  "post_filter_trigger": "singing"}
+        save_render_project(path, {"style": style_to_dict(style_from_dict(fields))})
+        reopened = style_to_dict(style_from_dict(load_render_project(path)["style"]))
+        assert {name: reopened[name] for name in fields} == fields
 
 
 def test_project_session_owns_dirty_revision_and_generation_state(tmp_path):

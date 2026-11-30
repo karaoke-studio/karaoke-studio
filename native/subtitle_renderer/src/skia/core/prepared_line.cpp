@@ -953,7 +953,8 @@ void PreparedScene::drawLine(SkCanvas& canvas, const Line& line, int tMs, bool t
             && line.scanline.frontAt(line.cells, tMs, line.inkStart))
             for (const auto& group : line.rubyGroups)
                 group.drawScanline(canvas, line.scanline, tMs, line.singingScale, line.rubySingingOrigin);
-        postFilterRestore.reset();
+        // 合成字幕滤镜后保留「本行已绘制滤镜内注音高亮」的标记，避免下方再叠一遍未扭曲的扫色。
+        postFilterRestore->restore();
     }
     // The GPU's front particle layer covers the main text and readings.
     if (!line.particles.empty()) {

@@ -40,7 +40,7 @@ from PyQt6.QtGui import (
 )
 from PyQt6.QtWidgets import QWidget
 
-from krok_helper.subtitle_render.domain.models import Style
+from krok_helper.subtitle_render.domain.models import POST_FILTER_TURBULENCE_PRESETS, Style
 from krok_helper.subtitle_render.domain.paint import (
     SHAPED_MATERIAL_KINDS,
     MATERIAL_KIND_LABELS,
@@ -179,6 +179,10 @@ SCANLINE_BLEND_MODE_META: dict[str, AnimationPreviewMeta] = {
 }
 
 POST_FILTER_META: dict[str, AnimationPreviewMeta] = {
+    "turbulence": AnimationPreviewMeta(
+        "湍流扭曲", "相邻笔画沿不同方向缓慢漂移；可选热浪扰动，让上升的热流掠过歌词。"
+        "扰动范围越大，一起移动的区域越宽。",
+    ),
     "directional_blur": AnimationPreviewMeta(
         "方向性模糊", "沿选定角度拉开笔画，强度控制拖尾长度；默认在入退场生效，演唱中段恢复清晰。",
     ),
@@ -996,6 +1000,9 @@ class SingingEffectPreviewCanvas(QWidget):
                 any_singing,
             )
         if self._category == "post_filter":
+            if self._effect_key == "turbulence":
+                preset = getattr(self._style, "post_filter_turbulence_preset", "standard")
+                return POST_FILTER_TURBULENCE_PRESETS.get(preset, POST_FILTER_TURBULENCE_PRESETS["standard"]), any_singing
             if self._effect_key == "directional_blur":
                 # 和小图无样式时的默认参数 35% 一致。
                 percent = self._style.post_filter_param_pct if isinstance(self._style, Style) else 35
@@ -1521,6 +1528,14 @@ class SingingEffectPreviewCanvas(QWidget):
 
         sec = t_ms * 0.001
         kind = self._effect_key
+        if kind == "turbulence":
+            from .turbulence_filter_preview import render_turbulence_preview
+            if isinstance(self._style, Style):
+                strength = max(0.0, min(1.0, self._style.post_filter_strength_pct / 100.0))
+            preset = getattr(self._style, "post_filter_turbulence_preset", "standard")
+            frame = render_turbulence_preview(src_img, preset, strength, param, .42 * dpr, t_ms)
+            painter.drawImage(QPointF(0.0, 0.0), frame)
+            return
         from .optical_filter_preview import OPTICAL_FILTER_KINDS, render_optical_preview
         if kind in OPTICAL_FILTER_KINDS:
             if isinstance(self._style, Style):

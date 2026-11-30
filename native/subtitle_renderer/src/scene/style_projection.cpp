@@ -146,6 +146,7 @@ void applyResolvedStyle(
     );
     target.postFilterEnabled = source.postFilterEnabled;
     if (source.postFilterKind == QStringLiteral("wave")
+        || source.postFilterKind == QStringLiteral("turbulence")
         || source.postFilterKind == QStringLiteral("glitch")
         || source.postFilterKind == QStringLiteral("bloom")
         || source.postFilterKind == QStringLiteral("ink_bleed")
@@ -158,6 +159,7 @@ void applyResolvedStyle(
     } else {
         target.postFilterKind = "chromatic";
     }
+    target.postFilterHeatHaze = source.postFilterTurbulencePreset == QStringLiteral("heat_haze");
     if (source.postFilterTrigger == QStringLiteral("singing")
         || source.postFilterTrigger == QStringLiteral("transition")) {
         target.postFilterTrigger = source.postFilterTrigger.toStdString();

@@ -126,15 +126,51 @@ const sk_sp<SkRuntimeEffect>& bloomEffect() {
 }
 
 // 编译结果由各滤镜的局部静态变量缓存，拖动参数时只需更新 uniform。
-sk_sp<SkRuntimeEffect> compileOpticalShader(const char* source) {
+sk_sp<SkRuntimeEffect> compilePostFilterShader(const char* source) {
     auto result = SkRuntimeEffect::MakeForShader(SkString(source));
     if (!result.effect) throw std::runtime_error(result.errorText.c_str());
     return result.effect;
 }
 
+// 两层连续噪声共用一次字幕采样，字芯、描边、注音和字内扫色沿同一个位移场移动。
+const sk_sp<SkRuntimeEffect>& turbulenceEffect() {
+    static const auto effect = compilePostFilterShader(R"(
+        uniform shader u_content;
+        uniform float2 u_invCell;
+        uniform float2 u_drift;
+        uniform float2 u_detailDrift;
+        uniform float2 u_amp;
+
+        // 格点只用可精确表示的整数和二的幂取模，避免 GPU 与栅格后端因三角哈希产生不同噪声。
+        float2 cellVector(float2 cell) {
+            float2 c = mod(cell, 256.0);
+            float2 n = mod(float2(dot(c, float2(37, 17)), dot(c, float2(13, 43))), 256.0);
+            n = mod(n * n * 17.0 + c * 29.0 + c.yx * 43.0, 256.0);
+            n = mod(n * 47.0 + floor(n / 8.0) * 31.0 + c.yx * 11.0, 256.0);
+            return n * (2.0 / 255.0) - 1.0;
+        }
+        // 相邻单元共享四角的随机向量，平滑插值使运动越过单元边界时也不会跳动。
+        float2 driftNoise(float2 p) {
+            float2 cell = floor(p);
+            float2 f = fract(p);
+            float2 w = f * f * (3.0 - 2.0 * f);
+            float2 top = mix(cellVector(cell), cellVector(cell + float2(1, 0)), w.x);
+            float2 bottom = mix(cellVector(cell + float2(0, 1)), cellVector(cell + 1.0), w.x);
+            return mix(top, bottom, w.y);
+        }
+        half4 main(float2 p) {
+            float2 q = p * u_invCell;
+            float2 broad = driftNoise(q + u_drift);
+            float2 detail = driftNoise(q * 2.17 + float2(19, 47) + u_detailDrift);
+            return u_content.eval(p + mix(broad, detail, 0.26) * u_amp);
+        }
+    )");
+    return effect;
+}
+
 // 在同一条轴上同时积分预乘颜色和覆盖率，黑字也能拖开，透明边缘不会变黑。
 const sk_sp<SkRuntimeEffect>& directionalBlurEffect() {
-    static const auto effect = compileOpticalShader(R"(
+    static const auto effect = compilePostFilterShader(R"(
         uniform shader u_content;
         uniform float2 u_delta;
         half4 main(float2 p) {
@@ -151,7 +187,7 @@ const sk_sp<SkRuntimeEffect>& directionalBlurEffect() {
 
 // 局部亮点直接成星；大块白笔画只在稳定的稀疏窗口内取光，避免整圈描边拉出光网。
 const sk_sp<SkRuntimeEffect>& starburstSeedEffect() {
-    static const auto effect = compileOpticalShader(R"(
+    static const auto effect = compilePostFilterShader(R"(
         uniform shader u_content;
         uniform float u_scale;
         float luminance(half4 color) {
@@ -184,7 +220,7 @@ const sk_sp<SkRuntimeEffect>& starburstSeedEffect() {
 
 // 横纵光束共用同一组真实亮点，按剩余透明度混回可保住字心和扫字颜色。
 const sk_sp<SkRuntimeEffect>& starburstCompositeEffect() {
-    static const auto effect = compileOpticalShader(R"(
+    static const auto effect = compilePostFilterShader(R"(
         uniform shader u_content;
         uniform shader u_horizontal;
         uniform shader u_vertical;
@@ -381,6 +417,22 @@ sk_sp<SkImageFilter> PostFilter::imageFilter(int tMs, int lineStartMs, int lineE
         builder.uniform("u_freq") = freq;
         builder.uniform("u_speed") = speed;
         const float radius = std::ceil(amp * 1.15f) + 1.f;
+        return SkImageFilters::RuntimeShader(builder, radius, "u_content", nullptr);
+    }
+    if (kind == PostFilterKind::Turbulence) {
+        const float cell = (18.f + 56.f * param) * scale;
+        const float amp = 16.f * effStrength * scale;
+        SkRuntimeShaderBuilder builder(turbulenceEffect());
+        // 热浪使用纵向细长的扰动区。画面坐标朝下，采样坐标随时间增加会使扰动向上穿过文字。
+        builder.uniform("u_invCell") = heatHaze ? SkV2{1.9f / cell, 0.56f / cell}
+                                               : SkV2{1.f / cell, 1.f / cell};
+        builder.uniform("u_drift") = heatHaze ? SkV2{0.08f * sec, 0.86f * sec}
+                                             : SkV2{0.57f * sec, -0.19f * sec};
+        builder.uniform("u_detailDrift") = heatHaze ? SkV2{-0.12f * sec, 1.43f * sec}
+                                                   : SkV2{-0.29f * sec, 0.73f * sec};
+        builder.uniform("u_amp") = SkV2{amp, amp * (heatHaze ? 0.18f : 1.f)};
+        // 两个噪声分量均在 [-1, 1] 内，以对角线位移预留采样范围。
+        const float radius = std::ceil(1.415f * amp) + 1.f;
         return SkImageFilters::RuntimeShader(builder, radius, "u_content", nullptr);
     }
     if (kind == PostFilterKind::Glitch) {

@@ -43,6 +43,7 @@ _DRAW_FIELDS = frozenset('''
     scanline_shape scanline_image_path scanline_image_band_enabled
     scanline_image_offset_x_px scanline_image_offset_y_px scanline_image_color_layers
     post_filter_enabled post_filter_kind post_filter_trigger
+    post_filter_turbulence_preset
     post_filter_strength_pct post_filter_param_pct zoom_pulse_curve_level zoom_pulse_peak_pct
     entry_fx exit_fx sing_fx fx_particle_size_em fx_particle_count fx_particle_speed_pct
     fx_particle_color fx_particle_color2 fx_particle_color_layers fx_particle_color_mode

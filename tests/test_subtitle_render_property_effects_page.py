@@ -1287,3 +1287,36 @@ def test_post_filter_builder_routes_controls_and_hover_previews(qapp) -> None:
         section.close()
         section.deleteLater()
         qapp.processEvents()
+
+
+def test_turbulence_preset_switch_in_property_panel(qapp) -> None:
+    """检查工程回填、预设切换及滤镜来回切换时的控件和模型值。"""
+    from krok_helper.subtitle_render.domain.models import Style
+    from krok_helper.subtitle_render.frontend.properties.property_panel import PropertyPanel
+
+    panel = PropertyPanel()
+    try:
+        panel.set_style(Style(post_filter_enabled=True, post_filter_kind="turbulence",
+                              post_filter_turbulence_preset="heat_haze", post_filter_trigger="singing",
+                              post_filter_strength_pct=25, post_filter_param_pct=50))
+        kinds = panel._post_filter_kind_combo
+        presets = panel._post_filter_turbulence_preset_combo
+        field = panel._post_filter_turbulence_preset_field
+        assert kinds.findData("heat_haze") == -1
+        assert [presets.itemText(i) for i in range(presets.count())] == ["标准湍流", "热浪扰动"]
+        assert presets.currentData() == "heat_haze" and not field.isHidden()
+        assert panel._post_filter_param_label.text() == "扰动范围"
+        presets.setCurrentIndex(presets.findData("standard"))
+        assert panel.subtitle_style.post_filter_turbulence_preset == "standard"
+        presets.setCurrentIndex(presets.findData("heat_haze"))
+        kinds.setCurrentIndex(kinds.findData("wave"))
+        assert field.isHidden()
+        kinds.setCurrentIndex(kinds.findData("turbulence"))
+        assert presets.currentData() == "heat_haze" and not field.isHidden()
+        assert panel.subtitle_style.post_filter_strength_pct == 25
+        assert panel.subtitle_style.post_filter_param_pct == 50
+        assert panel.subtitle_style.post_filter_trigger == "singing"
+    finally:
+        panel.close()
+        panel.deleteLater()
+        qapp.processEvents()

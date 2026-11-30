@@ -17,6 +17,7 @@ from krok_helper.subtitle_render.domain.band_presets import BAND_PRESETS
 from krok_helper.subtitle_render.domain.models import (
     POST_FILTER_CATEGORY_TABS,
     POST_FILTER_GROUPS,
+    POST_FILTER_TURBULENCE_PRESETS,
     post_filter_selection,
     PARTICLE_SPEED_PCT_MAX,
     PARTICLE_SPEED_PCT_MIN,
@@ -221,6 +222,7 @@ POST_FILTER_TRIGGER_OPTIONS = (
 POST_FILTER_PARAM_LABELS: dict[str, str] = {
     "chromatic": "色散角度",
     "wave": "波动频率",
+    "turbulence": "扰动范围",
     "glitch": "闪烁节奏",
     "bloom": "柔焦半径",
     "ink_bleed": "洇墨范围",
@@ -1283,6 +1285,24 @@ class EffectsPropertyPageBuilder:
         )
         layout.addWidget(top_pair)
 
+        # 两个预设共用一个滤镜 ID，切换时保留已有的强度、范围和触发时机。
+        preset_combo = WheelFocusedComboBox(section)
+        compact_property_control(preset_combo)
+        for key, label in POST_FILTER_TURBULENCE_PRESETS.items():
+            preset_combo.addItem(label, key)
+        preset_combo.currentIndexChanged.connect(
+            lambda _index: host._update_style(post_filter_turbulence_preset=preset_combo.currentData())
+        )
+        host._post_filter_turbulence_preset_combo = preset_combo
+        host._post_filter_turbulence_preset_field = property_field("扰动预设", preset_combo)
+        host._post_filter_turbulence_preset_field.hide()
+        layout.addWidget(host._post_filter_turbulence_preset_field)
+        combo.currentIndexChanged.connect(
+            lambda _index: host._post_filter_turbulence_preset_field.setVisible(
+                combo.currentData() == "turbulence"
+            )
+        )
+
         host._post_filter_strength_control = CanvasSliderSpinBox(
             self._spin_factory(0, 100, suffix=" %")
         )
@@ -1310,7 +1330,7 @@ class EffectsPropertyPageBuilder:
             host._post_filter_param_control.blockSignals(False)
         host._post_filter_param_control.setToolTip(
             "细节参数随滤镜类型变化。拖尾角度 0% 为水平、25% 为 45°、50% 为竖直；"
-            "星芒长度越大，亮点向四个方向延伸越远。"
+            "星芒长度越大，亮点向四个方向延伸越远。扰动范围越大，一起偏移的笔画区域越宽。"
         )
         host._post_filter_param_control.valueChanged.connect(
             lambda value: host._update_style(post_filter_param_pct=value)

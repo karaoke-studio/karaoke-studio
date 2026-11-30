@@ -440,6 +440,7 @@ struct ResolvedStyle {
     int wipeFeatherPx = 0;
     bool postFilterEnabled = false;
     QString postFilterKind = QStringLiteral("chromatic");
+    QString postFilterTurbulencePreset = QStringLiteral("standard");
     QString postFilterTrigger = QStringLiteral("always");
     int postFilterStrengthPct = 50;
     int postFilterParamPct = 50;

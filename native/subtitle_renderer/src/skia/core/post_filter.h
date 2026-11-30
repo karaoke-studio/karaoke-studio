@@ -7,7 +7,7 @@ namespace subtitle::skia {
 
 enum class PostFilterKind {
     None, Chromatic, Wave, Glitch, Bloom, InkBleed, FilmGrain, TapeDistortion,
-    DirectionalBlur, Starburst
+    DirectionalBlur, Starburst, Turbulence
 };
 enum class PostFilterTrigger { Always, Singing, Transition };
 
@@ -23,6 +23,7 @@ struct PostFilter {
     int singEndMs = 0;
     int entryMs = 0;
     int exitMs = 0;
+    bool heatHaze = false;   // 同一个湍流滤镜的热浪预设，只有此滤镜读取它。
 
     bool active() const { return kind != PostFilterKind::None && strength > 0.f; }
     float envelopeAt(int tMs, int lineStartMs, int lineEndMs) const;

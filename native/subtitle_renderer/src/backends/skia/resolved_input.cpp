@@ -442,6 +442,7 @@ void solidUndecodableDecorationImages(RenderScene& scene) {
             using Kind = ::subtitle::skia::PostFilterKind;
             using Trigger = ::subtitle::skia::PostFilterTrigger;
             const auto pfKind = style.postFilterKind == "wave" ? Kind::Wave
+                : style.postFilterKind == "turbulence" ? Kind::Turbulence
                 : style.postFilterKind == "glitch" ? Kind::Glitch
                 : style.postFilterKind == "bloom" ? Kind::Bloom
                 : style.postFilterKind == "ink_bleed" ? Kind::InkBleed
@@ -466,7 +467,8 @@ void solidUndecodableDecorationImages(RenderScene& scene) {
             }
             const float layoutScale = std::max(float(projected.height) / 1080.f, 0.25f);
             prepared.postFilter = {pfKind, pfTrigger, style.postFilterStrength, style.postFilterParam,
-                                   layoutScale, singMin, singMax, line.entryDurationMs, line.exitDurationMs};
+                                   layoutScale, singMin, singMax, line.entryDurationMs, line.exitDurationMs,
+                                   style.postFilterHeatHaze};
         }
         const bool pivots = transforms || utopia || (!style.vertical && !line.bursts.empty());
         if (line.scanlineEnabled) {

@@ -103,6 +103,7 @@ _LYRIC_LAYOUT_EXCLUDED_STYLE_FIELDS = _LYRIC_LAYOUT_TITLE_ONLY_EXCLUDED_STYLE_FI
     "post_filter_trigger",
     "post_filter_strength_pct",
     "post_filter_param_pct",
+    "post_filter_turbulence_preset",
     "scanline_effect",
     "scanline_effect_size_pct",
     "scanline_effect_count",

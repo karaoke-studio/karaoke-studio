@@ -108,6 +108,7 @@ _POST_FILTER_CATALOG = (
     }),
     ("空间形变", "形变", {
         "wave": "水波微震",
+        "turbulence": "湍流扭曲",
     }),
     ("屏幕与信号", "信号", {
         "glitch": "CRT 故障",
@@ -124,6 +125,8 @@ POST_FILTER_CATEGORY_TABS = tuple((title, short) for title, short, _ in _POST_FI
 POST_FILTER_LABELS = {
     kind: label for _, members in POST_FILTER_GROUPS for kind, label in members.items()
 }
+# 热浪与标准湍流共用同一滤镜 ID；单独保存预设，切换滤镜时可保留此前的选择。
+POST_FILTER_TURBULENCE_PRESETS = {"standard": "标准湍流", "heat_haze": "热浪扰动"}
 
 
 def post_filter_selection(previous_kind: str, kind: str) -> dict[str, str]:
@@ -1367,6 +1370,9 @@ class Style:
 
     post_filter_param_pct: int = 50
     """画面后期次级参数（0~100%），例如方向性模糊的角度或星芒的长度。"""
+
+    post_filter_turbulence_preset: str = "standard"
+    """湍流的位移形态。旧工程缺少此字段时使用标准湍流。"""
 
     scanline_effect: ScanlineEffect = "none"
     """扫字线粒子特效：沿走字锋面发射装饰粒子（见 :data:`SCANLINE_EFFECT_KINDS`）。
@@ -3204,6 +3210,11 @@ def style_from_dict(payload: object, *, legacy_project: bool = False) -> Style:
                 value
                 if isinstance(value, str) and (value in POST_FILTER_LABELS or value == "none")
                 else defaults.post_filter_kind
+            )
+        elif key == "post_filter_turbulence_preset":
+            changes[key] = (
+                value if isinstance(value, str) and value in POST_FILTER_TURBULENCE_PRESETS
+                else defaults.post_filter_turbulence_preset
             )
         elif key == "post_filter_trigger":
             changes[key] = (
