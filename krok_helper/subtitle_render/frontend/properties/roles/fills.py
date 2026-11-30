@@ -1154,21 +1154,32 @@ class RoleFillPagesBuilder:
         combo.setObjectName("SubtitleGradientSpaceCombo")
         combo.setAccessibleName("渐变范围")
         combo.setToolTip("单字：每个字与每个注音独立显示完整渐变（默认）；整行：按同角色整行（含注音）包围盒映射")
-        themed(
-            combo,
-            lambda: (
+        def scope_style() -> str:
+            colors = palette()
+            base, accent = QColor(colors.input_bg), QColor(colors.accent_primary)
+
+            def tint(amount: float) -> str:
+                return QColor(*(
+                    round(background * (1 - amount) + highlight * amount)
+                    for background, highlight in zip(base.getRgb()[:3], accent.getRgb()[:3])
+                )).name()
+
+            return (
                 "#SubtitleGradientSpaceCombo {"
-                f" background: {palette().input_bg};"
-                f" color: {palette().text_primary};"
-                f" border: 1px solid {palette().accent_primary};"
-                f" border-bottom: 2px solid {palette().accent_primary};"
+                f" background: {tint(0.10)};"
+                f" color: {colors.text_primary}; border: 0;"
                 " border-radius: 6px; padding: 0 10px; font-weight: 600; }"
                 "#SubtitleGradientSpaceCombo:hover {"
-                f" background: {palette().secondary_button_hover_bg}; }}"
+                f" background: {tint(0.16)}; }}"
                 "#SubtitleGradientSpaceCombo:focus {"
-                f" background: {palette().secondary_button_pressed_bg}; }}"
-            ),
-        )
+                f" background: {tint(0.20)}; }}"
+                "#SubtitleGradientSpaceCombo:pressed {"
+                f" background: {tint(0.24)}; }}"
+                "#SubtitleGradientSpaceCombo:disabled {"
+                f" background: {colors.input_bg}; color: {colors.text_disabled}; }}"
+            )
+
+        themed(combo, scope_style)
         return combo
 
     @staticmethod
