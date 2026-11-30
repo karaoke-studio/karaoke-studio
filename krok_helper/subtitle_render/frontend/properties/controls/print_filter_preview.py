@@ -4,11 +4,11 @@ from __future__ import annotations
 import numpy as np
 from PyQt6.QtGui import QImage
 
-PRINT_FILTER_KINDS = frozenset({'ink_bleed', 'pixel_dither'})
+PRINT_FILTER_KINDS = frozenset({'ink_bleed'})
 
 
 def render_print_preview(image: QImage, kind: str, strength: float, detail: float, scale: float) -> QImage:
-    """Use fixed paper/pixel coordinates so paused hover previews never flicker."""
+    """Use fixed paper coordinates so paused hover previews never flicker."""
     if kind not in PRINT_FILTER_KINDS or strength <= 0:
         return image
     src = image.convertToFormat(QImage.Format.Format_RGBA8888_Premultiplied)
@@ -34,26 +34,17 @@ def render_print_preview(image: QImage, kind: str, strength: float, detail: floa
     def paper(px, py):
         return ((np.floor(px+.001)*13 + np.floor(py+.001)*37) % 101 * 17) % 101 / 100
 
-    if kind == 'ink_bleed':
-        grain = paper(x / (scale*(1+detail*2)), y / (scale*(1+detail*2)))
-        radius = strength*(2+7*detail)*scale*(.25+.75*grain)
-        ink = np.zeros_like(pixels)
-        for dx, dy in [(1, 0), (-1, 0), (0, 1), (0, -1),
-                       (.7071, .7071), (-.7071, .7071), (.7071, -.7071), (-.7071, -.7071)]:
-            tap = sample(x+dx*radius, y+dy*radius)
-            take = tap[..., 3] > ink[..., 3]
-            ink[take] = tap[take]
-        ink[..., :3] *= .58
-        ink *= (strength*(.18+.5*grain))[..., None]
-        result = pixels + ink*(1-pixels[..., 3:])
-    else:
-        # Keep the saved pixel_dither key while rendering the same RGB555 art as Skia.
-        size = max(1, int(np.floor(1+strength*(1+9*detail)*scale)))
-        block = sample((np.floor(x/size)+.5)*size, (np.floor(y/size)+.5)*size)
-        rgb = block[..., :3]/np.maximum(block[..., 3:], .001)
-        rgb = np.floor(np.clip(rgb, 0, 1)*31+.5)/31
-        quantized = np.concatenate([rgb*block[..., 3:], block[..., 3:]], axis=-1)
-        result = pixels*(1-strength)+quantized*strength
+    grain = paper(x / (scale*(1+detail*2)), y / (scale*(1+detail*2)))
+    radius = strength*(2+7*detail)*scale*(.25+.75*grain)
+    ink = np.zeros_like(pixels)
+    for dx, dy in [(1, 0), (-1, 0), (0, 1), (0, -1),
+                   (.7071, .7071), (-.7071, .7071), (.7071, -.7071), (-.7071, -.7071)]:
+        tap = sample(x+dx*radius, y+dy*radius)
+        take = tap[..., 3] > ink[..., 3]
+        ink[take] = tap[take]
+    ink[..., :3] *= .58
+    ink *= (strength*(.18+.5*grain))[..., None]
+    result = pixels + ink*(1-pixels[..., 3:])
     rgba = np.ascontiguousarray(np.rint(np.clip(result, 0, 1)*255), dtype=np.uint8)
     out = QImage(rgba.data, src.width(), src.height(), rgba.strides[0], QImage.Format.Format_RGBA8888_Premultiplied).copy()
     out.setDevicePixelRatio(image.devicePixelRatio())

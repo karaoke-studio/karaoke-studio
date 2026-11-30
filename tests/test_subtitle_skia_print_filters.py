@@ -12,20 +12,21 @@ from krok_helper.subtitle_render.domain.paint import PaintFill
 from krok_helper.subtitle_render.native.skia_backend import SkiaRendererProcess
 from test_subtitle_skia_ruby_groups import configure
 
-KINDS = ('ink_bleed', 'pixel_dither')
+KINDS = ('ink_bleed',)
 
 
 @pytest.mark.parametrize('enabled_first', [False, True])
-def test_removed_risograph_disables_old_project_filter_regardless_of_field_order(enabled_first):
+@pytest.mark.parametrize('removed_kind', ['risograph', 'pixel_dither'])
+def test_removed_print_filters_disable_old_projects_regardless_of_field_order(enabled_first, removed_kind):
     from krok_helper.subtitle_render.frontend.properties.pages.effects import POST_FILTER_KIND_OPTIONS
     from krok_helper.subtitle_render.frontend.properties.controls.effect_preview import POST_FILTER_META
-    fields = [('post_filter_kind', 'risograph'), ('post_filter_enabled', True)]
+    fields = [('post_filter_kind', removed_kind), ('post_filter_enabled', True)]
     payload = dict(reversed(fields) if enabled_first else fields)
     restored = style_from_dict(payload)
     assert not restored.post_filter_enabled
     assert restored.post_filter_kind == 'chromatic'
-    assert 'risograph' not in dict(POST_FILTER_KIND_OPTIONS).values()
-    assert 'risograph' not in POST_FILTER_META
+    assert removed_kind not in dict(POST_FILTER_KIND_OPTIONS).values()
+    assert removed_kind not in POST_FILTER_META
 
 
 @pytest.fixture(autouse=True)
@@ -80,8 +81,6 @@ def test_print_filter_property_panel_round_trip(application, kind):
     try:
         panel.set_style(source(kind)[1])
         assert panel._post_filter_kind_combo.currentData() == kind
-        if kind == 'pixel_dither':
-            assert panel._post_filter_kind_combo.currentText() == '16-bit 像素画'
         assert kind in POST_FILTER_META
         panel._post_filter_param_control.setValue(37)
         assert panel.subtitle_style.post_filter_kind == kind
@@ -143,38 +142,6 @@ def test_ink_bleed_keeps_opaque_centers_and_adds_only_local_irregular_ink(binary
     fringe = (plain[..., 3] == 0) & (ink[..., 3] > 0)
     assert fringe.sum() > 50
     assert np.unique(ink[..., 3][fringe]).size > 8
-
-
-def test_16bit_uses_rgb555_pixels_and_recovers_crisp_mid_transition(binary):
-    track, style = source('pixel_dither')
-    coarse = frames(binary, (track, style))[0]
-    plain = frames(binary, source())[0]
-    assert not np.array_equal(coarse, plain)
-    # RGB555 keeps 32 levels per channel, without the old four-level dot pattern.
-    solid = coarse[..., 3] == 255
-    assert solid.any()
-    palette = np.rint(np.arange(32) * 255 / 31)
-    channels = coarse[..., :3][solid].astype(float)
-    assert np.abs(channels[..., None] - palette).min(axis=-1).max() <= 1
-    assert np.unique(channels).size > 4
-    transition = frames(binary, (track, replace(style, post_filter_trigger='transition')), times=(40, 500))
-    reference = frames(binary, source(), times=(40, 500))
-    assert not np.array_equal(transition[0], reference[0])
-    assert np.array_equal(transition[1], reference[1])
-
-
-def test_16bit_thumbnail_keeps_flat_rgb555_pixels_instead_of_dot_patterns():
-    from PyQt6.QtGui import QColor, QImage
-    from krok_helper.subtitle_render.frontend.properties.controls.print_filter_preview import render_print_preview
-    image = QImage(64, 64, QImage.Format.Format_RGBA8888_Premultiplied)
-    image.fill(QColor(105, 140, 180))
-    output = render_print_preview(image, 'pixel_dither', 1, .65, 1)
-    pixels = np.frombuffer(output.constBits().asstring(output.sizeInBytes()), np.uint8).reshape(64, 64, 4)
-    center = pixels[16:48, 16:48]
-    assert (center[..., 3] == 255).all()
-    assert np.unique(center[..., :3].reshape(-1, 3), axis=0).shape[0] == 1
-    expected = np.rint(np.rint(np.array([105, 140, 180]) / 255 * 31) / 31 * 255)
-    assert np.abs(center[..., :3].astype(float) - expected).max() <= 1
 
 
 @pytest.mark.parametrize('kind', KINDS)

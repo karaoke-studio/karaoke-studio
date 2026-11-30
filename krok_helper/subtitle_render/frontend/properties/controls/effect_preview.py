@@ -181,9 +181,6 @@ POST_FILTER_META: dict[str, AnimationPreviewMeta] = {
     "ink_bleed": AnimationPreviewMeta(
         "油墨洇边", "字边向外渗出细小、不规则的墨迹并局部积墨，中心笔画保持清晰；适合水墨、旧书与手写歌词。",
     ),
-    "pixel_dither": AnimationPreviewMeta(
-        "16-bit 像素画", "细像素网格配合 RGB555 色阶保留原色，呈现 16-bit 游戏像素画质感；触发选择“入退场”时，逐渐恢复清晰。",
-    ),
     "chromatic": AnimationPreviewMeta(
         "棱镜色散",
         "红蓝通道沿角度微错位散发光学棱镜彩边，适合重音冲击与赛博/流行歌词。",

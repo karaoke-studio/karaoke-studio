@@ -125,7 +125,7 @@ const sk_sp<SkRuntimeEffect>& bloomEffect() {
     return effect;
 }
 
-const sk_sp<SkRuntimeEffect>& printEffect(PostFilterKind kind) {
+const sk_sp<SkRuntimeEffect>& inkBleedEffect() {
     // Integer lattice noise avoids sin/hash precision differences on GPU and Raster.
     static const SkString common(R"(
         uniform shader u_content;
@@ -171,28 +171,8 @@ const sk_sp<SkRuntimeEffect>& printEffect(PostFilterKind kind) {
         if (!result.effect) throw std::runtime_error(result.errorText.c_str());
         return result.effect;
     }();
-    static const auto pixel = [&] {
-        SkString source(common);
-        source.append(R"(
-            half4 main(float2 p) {
-                p = floor(p * 256.0 + 0.5) / 256.0;
-                // Fine blocks and an RGB555 palette evoke 16-bit console artwork.
-                float size = max(1.0, floor(1.0 + u_strength * (1.0 + 9.0 * u_detail) * u_scale));
-                float2 cell = floor(p / size);
-                half4 src = u_content.eval(p);
-                half4 block = u_content.eval((cell + 0.5) * size);
-                float3 rgb = float3(block.rgb) / max(float(block.a), 0.001);
-                rgb = floor(clamp(rgb, 0.0, 1.0) * 31.0 + 0.5) / 31.0;
-                half4 quantized = half4(half3(rgb) * block.a, block.a);
-                // Full-strength alpha follows the pixel grid, including the outer silhouette.
-                return mix(src, quantized, half(u_strength));
-            }
-        )");
-        auto result = SkRuntimeEffect::MakeForShader(source);
-        if (!result.effect) throw std::runtime_error(result.errorText.c_str());
-        return result.effect;
-    }();
-    return kind == PostFilterKind::InkBleed ? ink : pixel;
+    return ink;
+
 }
 
 } // namespace
@@ -271,15 +251,13 @@ sk_sp<SkImageFilter> PostFilter::imageFilter(int tMs, int lineStartMs, int lineE
         sk_sp<SkImageFilter> inputs[2] = {nullptr, std::move(blurred)};
         return SkImageFilters::RuntimeShader(builder, 0.f, names, inputs, 2);
     }
-    if (kind == PostFilterKind::InkBleed || kind == PostFilterKind::PixelDither) {
-        SkRuntimeShaderBuilder builder(printEffect(kind));
+    if (kind == PostFilterKind::InkBleed) {
+        SkRuntimeShaderBuilder builder(inkBleedEffect());
         builder.uniform("u_strength") = effStrength;
         builder.uniform("u_detail") = param;
         builder.uniform("u_scale") = scale;
-        // Maximum sampling displacement, including a pixel block's diagonal corner.
-        const float radius = kind == PostFilterKind::PixelDither
-            ? std::ceil((3.f + 24.f * param) * scale) + 2.f
-            : std::ceil((2.f + 7.f * param) * scale) + 2.f;
+        // Conservative sampling margin for irregular outward ink.
+        const float radius = std::ceil((2.f + 7.f * param) * scale) + 2.f;
         return SkImageFilters::RuntimeShader(builder, radius, "u_content", nullptr);
     }
     return nullptr;

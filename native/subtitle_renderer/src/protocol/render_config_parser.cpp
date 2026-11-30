@@ -1888,7 +1888,6 @@ void applyStyleSection(RenderConfig &cfg, const QJsonObject &style) {
             || kind == QStringLiteral("glitch")
             || kind == QStringLiteral("bloom")
             || kind == QStringLiteral("ink_bleed")
-            || kind == QStringLiteral("pixel_dither")
             || kind == QStringLiteral("none")
         )
             ? kind

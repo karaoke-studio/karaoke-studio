@@ -4063,7 +4063,7 @@ class PropertyPanel(QWidget):
 
         enabled = bool(getattr(self._style, "post_filter_enabled", False))
         kind = str(getattr(self._style, "post_filter_kind", "chromatic") or "chromatic")
-        if kind not in {"chromatic", "wave", "glitch", "bloom", "ink_bleed", "pixel_dither"}:
+        if kind not in {"chromatic", "wave", "glitch", "bloom", "ink_bleed"}:
             kind = "chromatic"
         trigger = str(getattr(self._style, "post_filter_trigger", "always") or "always")
         if trigger not in {"always", "singing", "transition"}:
