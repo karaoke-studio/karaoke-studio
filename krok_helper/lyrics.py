@@ -609,60 +609,30 @@ class QqMusicLyricsProvider:
     source_priority = _PROVIDER_PRIORITIES["qm"]
 
     def search(self, keyword: str, *, limit: int = DEFAULT_LYRICS_SEARCH_LIMIT, page: int = 1) -> list[LyricsSearchCandidate]:
+        """按 QQ 音乐的歌曲结果分页，保留每个版本的名称和歌词标识。"""
         page_size = PROVIDER_PAGE_SIZE
         items: list[LyricsSearchCandidate] = []
         request_page = max(1, page)
         for current_page in range(request_page, request_page + _page_count(limit, page_size)):
-            # The Lite/desktop RPCs can reject anonymous searches with 2001.
-            # The web search endpoint still supports them. Do not add new_json=1:
-            # that response mode can silently return an empty song list.
-            request = Request(
-                "https://c.y.qq.com/soso/fcgi-bin/client_search_cp?" + urlencode({
-                    "w": keyword,
-                    "n": page_size,
-                    "p": current_page,
-                    "format": "json",
-                    "platform": "yqq.json",
-                    "ct": 24,
-                    "t": 0,
-                }),
-                headers={
-                    "Accept-Encoding": "gzip",
-                    "Referer": "https://y.qq.com/",
-                    "User-Agent": "Mozilla/5.0",
-                },
-            )
-            try:
-                response = _load_json_from_request(request)
-            except LyricsSearchError as exc:
-                raise LyricsSearchError(f"{self.provider_name} 搜索失败: {exc}") from exc
-
-            response = _check_api_response(response, self.provider_name)
-            data = response.get("data")
-            song_group = data.get("song") if isinstance(data, dict) else None
-            songs = song_group.get("list") if isinstance(song_group, dict) else None
-            if not isinstance(songs, list):
-                raise LyricsSearchError(f"{self.provider_name} 返回了无效的歌曲列表。")
-            if not songs:
-                break
+            songs = self._search_page(keyword, current_page, page_size)
             for position, song in enumerate(songs, start=1):
                 if not isinstance(song, dict):
                     continue
                 singers = song.get("singer") or []
                 singer_names = [str(singer.get("name") or "").strip() for singer in singers if isinstance(singer, dict)]
+                album = song.get("album")
+                song_id = str(song.get("id") or "")
+                song_mid = str(song.get("mid") or "")
                 items.append(
                     LyricsSearchCandidate(
                         provider_id=self.provider_id,
                         provider_name=self.provider_name,
-                        track_id=str(song.get("songid") or ""),
-                        title=str(song.get("songname") or "").strip(),
+                        track_id=song_id or song_mid,
+                        title=str(song.get("title") or song.get("name") or "").strip(),
                         artist=" / ".join([name for name in singer_names if name]),
-                        album=str(song.get("albumname") or "").strip(),
+                        album=str(album.get("name") or "").strip() if isinstance(album, dict) else "",
                         duration_seconds=_coerce_float(song.get("interval")),
-                        provider_payload={
-                            "id": str(song.get("songid") or ""),
-                            "mid": str(song.get("songmid") or ""),
-                        },
+                        provider_payload={"id": song_id, "mid": song_mid},
                         source_priority=self.source_priority,
                         provider_position=((current_page - 1) * page_size) + position,
                     )
@@ -672,6 +642,48 @@ class QqMusicLyricsProvider:
             if len(songs) < page_size:
                 break
         return items[:limit]
+
+    def _search_page(self, keyword: str, page: int, page_size: int) -> list:
+        """通过移动网页的游客搜索获取一页完整单曲记录。"""
+        payload = {
+            "comm": {"ct": 23, "cv": 0, "format": "json", "uin": 0},
+            "req_0": {
+                "module": "music.search.SearchCgiService",
+                "method": "DoSearchForQQMusicDesktop",
+                "param": {
+                    "remoteplace": "txt.mqq.all",
+                    "query": keyword,
+                    "search_type": 0,
+                    "page_num": page,
+                    "num_per_page": page_size,
+                },
+            },
+        }
+        request = Request(
+            "https://u.y.qq.com/cgi-bin/musicu.fcg",
+            data=json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8"),
+            headers={
+                "Content-Type": "application/json",
+                "Accept-Encoding": "gzip",
+                "Referer": "https://i2.y.qq.com/n3/other/pages/myqq/index.html",
+                "User-Agent": "Mozilla/5.0",
+            },
+        )
+        try:
+            response = _load_json_from_request(request)
+        except LyricsSearchError as exc:
+            raise LyricsSearchError(f"{self.provider_name} 搜索失败: {exc}") from exc
+
+        # 网关成功时搜索子请求仍可能失败，只有实际返回的空列表才表示没有匹配。
+        response = _check_api_response(response, self.provider_name)
+        search = _check_api_response(response.get("req_0"), self.provider_name)
+        data = search.get("data")
+        body = _check_api_response(data, self.provider_name).get("body") if isinstance(data, dict) else None
+        song_group = body.get("song") if isinstance(body, dict) else None
+        songs = song_group.get("list") if isinstance(song_group, dict) else None
+        if not isinstance(songs, list):
+            raise LyricsSearchError(f"{self.provider_name} 返回了无效的歌曲列表。")
+        return songs
 
     def fetch_lyrics(self, candidate: LyricsSearchCandidate) -> LyricsSearchCandidate:
         if candidate.lyrics_loaded:
