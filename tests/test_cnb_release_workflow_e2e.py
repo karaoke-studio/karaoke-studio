@@ -4,6 +4,7 @@ import hashlib
 import io
 import json
 import os
+import zipfile
 from pathlib import Path
 from unittest import TestCase
 from unittest.mock import patch
@@ -13,13 +14,40 @@ from urllib.parse import urlsplit
 from scripts import sync_cnb_draft as sync
 
 
-TAG = "v1.2.3"
-OTHER = "v2.0.0"
+TAG = "v4.5.2.2"
+OTHER = "v4.6.0"
 PACKAGE = "KaraokeStudio-windows.zip"
-DATA = b"test release package"
+MANIFEST = "KaraokeStudio-windows.json"
 BASE = "/team/dist/-/releases"
 PUBLIC_TAG = f"https://cnb.cool{BASE}/download/{TAG}/{sync.INDEX_NAME}"
 PUBLIC_LATEST = f"https://cnb.cool{BASE}/latest/download/{sync.INDEX_NAME}"
+
+
+def github_files():
+    """构造可由生产代码解压核验的完整三端附件，刻意省略可选的 Sparkle 附件。"""
+    files = {"KaraokeStudio-macos.zip": b"macOS", "KaraokeStudio-linux.zip": b"Linux ZIP",
+             "KaraokeStudio-linux.tar.xz": b"Linux tar.xz"}
+    manifest = {"version": TAG[1:], "schema": 1, "parts": {}}
+    for part, entry in (("app", "Lin-K Lyrics.exe"), ("runtime", "_internal/runtime.dll"),
+                        ("full", "Lin-K Lyrics/Lin-K Lyrics.exe")):
+        package = PACKAGE if part == "full" else f"KaraokeStudio-windows-{part}.zip"
+        content = part.encode()
+        buffer = io.BytesIO()
+        with zipfile.ZipFile(buffer, "w") as archive:
+            archive.writestr(entry, content)
+        files[package] = buffer.getvalue()
+        line = f"{entry}:{hashlib.sha256(content).hexdigest()}"
+        payload = {"asset": package, "size": len(files[package]),
+                   "sha256": hashlib.sha256(line.encode()).hexdigest()}
+        if part == "full":
+            manifest[part] = payload
+        else:
+            manifest["parts"][part] = dict(payload, targets=[entry.split("/")[0]])
+    for name, data in list(files.items()):
+        if name != "KaraokeStudio-macos.zip":
+            files[name + ".sha256"] = f"{hashlib.sha256(data).hexdigest()}  {name}\n".encode()
+    files[MANIFEST] = json.dumps(manifest).encode()
+    return files
 
 
 class TestReleaseWorkflow(TestCase):
@@ -27,7 +55,8 @@ class TestReleaseWorkflow(TestCase):
         """只替换外部命令及 HTTP 传输，实际执行入口、校验和发布分支。"""
         self.github_latest = TAG
         self.github_flags = {}
-        self.download_bytes = DATA
+        self.source_files = github_files()
+        self.download_bytes = None
         self.cnb_latest = OTHER
         self.release = None
         self.files = {}
@@ -57,16 +86,20 @@ class TestReleaseWorkflow(TestCase):
         if "--paginate" in args:
             return b""
         self.assertIn(f"repos/test/source/releases/tags/{TAG}", args)
-        asset = {"name": PACKAGE, "size": len(DATA), "digest": "sha256:" + hashlib.sha256(DATA).hexdigest()}
+        assets = [{"name": name, "size": len(data), "digest": "sha256:" + hashlib.sha256(data).hexdigest()}
+                  for name, data in self.source_files.items()]
         return json.dumps({"tag_name": TAG, "name": TAG, "body": "测试发布", "html_url": "https://example.test",
                            "published_at": "2026-01-01T00:00:00Z", "draft": False,
-                           "prerelease": False, "assets": [asset], **self.github_flags}).encode()
+                           "prerelease": False, "assets": assets, **self.github_flags}).encode()
 
     def github_download(self, args, check):
         """按实际 CLI 传入的目录写入可校验的二进制内容。"""
         self.assertTrue(check)
         self.assertEqual(args[:4], ["gh", "release", "download", TAG])
-        (Path(args[args.index("--dir") + 1]) / PACKAGE).write_bytes(self.download_bytes)
+        for name, data in self.source_files.items():
+            if name == PACKAGE and self.download_bytes is not None:
+                data = self.download_bytes
+            (Path(args[args.index("--dir") + 1]) / name).write_bytes(data)
 
     def cnb_request(self, req, **kwargs):
         """模拟 CNB API 与签名上传地址，依据实际请求数据生成附件摘要。"""
@@ -134,11 +167,12 @@ class TestReleaseWorkflow(TestCase):
         sync.main()
         self.assertFalse(self.release["draft"])
         self.assertEqual(self.cnb_latest, TAG)
-        self.assertEqual(self.files[PACKAGE], DATA)
+        self.assertEqual(self.files[PACKAGE], self.source_files[PACKAGE])
         self.assertEqual([call.args[0] for call in sync.urlopen.call_args_list], [PUBLIC_TAG, PUBLIC_LATEST])
         index = json.loads(self.files[sync.INDEX_NAME])
         self.assertEqual(index["tag_name"], TAG)
-        self.assertEqual(index["assets"][0]["digest"], "sha256:" + hashlib.sha256(DATA).hexdigest())
+        full = next(item for item in index["assets"] if item["name"] == PACKAGE)
+        self.assertEqual(full["digest"], "sha256:" + hashlib.sha256(self.source_files[PACKAGE]).hexdigest())
         sync.main()
         with patch.dict(os.environ, CNB_VERIFY_ONLY="true"):
             sync.main()
@@ -153,10 +187,65 @@ class TestReleaseWorkflow(TestCase):
                     sync.main()
                 sync.DIRECT.open.assert_not_called()
         self.github_flags = {}
-        self.download_bytes = b"X" + DATA[1:]
+        self.download_bytes = b"X" + self.source_files[PACKAGE][1:]
         with self.assertRaisesRegex(ValueError, "完整性校验"):
             sync.main()
         sync.DIRECT.open.assert_not_called()
+
+    def test_missing_mandatory_asset_stops_before_cnb(self):
+        """GitHub 即使成功发布了其余附件，少任一必需件都不能推到 CNB。"""
+        for name in list(self.source_files):
+            with self.subTest(name=name), patch.dict(self.source_files):
+                del self.source_files[name]
+                with self.assertRaisesRegex(ValueError, "缺少必需附件"):
+                    sync.main()
+                sync.DIRECT.open.assert_not_called()
+
+    def test_inconsistent_package_metadata_stops_before_cnb(self):
+        """即使 GitHub 原文件摘要全部正确，也拒绝错误旁车和错配清单。"""
+        for group, field, value in [
+            ("manifest", "version", "4.5.2.1"), ("manifest", "schema", True),
+            ("app", "asset", PACKAGE), ("app", "size", 1), ("runtime", "targets", []),
+            ("app", "targets", ["../Lin-K Lyrics.exe"]), ("app", "targets", ["C:/Lin-K Lyrics.exe"]),
+            ("app", "targets", ["missing.exe"]), ("app", "targets", ["Lin-K Lyrics.exe", "missing.exe"]),
+            ("runtime", "sha256", "0" * 64), ("full", "sha256", "0" * 64),
+        ]:
+            with self.subTest(group=group, field=field), patch.dict(self.source_files):
+                manifest = json.loads(self.source_files[MANIFEST])
+                target = manifest if group == "manifest" else (
+                    manifest["full"] if group == "full" else manifest["parts"][group])
+                target[field] = value
+                self.source_files[MANIFEST] = json.dumps(manifest).encode()
+                with self.assertRaises(ValueError):
+                    sync.main()
+                sync.DIRECT.open.assert_not_called()
+        self.source_files[PACKAGE + ".sha256"] = f"{'0' * 64}  {PACKAGE}\n".encode()
+        with self.assertRaisesRegex(ValueError, "SHA-256"):
+            sync.main()
+        sync.DIRECT.open.assert_not_called()
+
+    def test_overlapping_windows_targets_stop_before_cnb(self):
+        """两个分包不能认领同一个 Windows 路径或认领对方目录下的文件。"""
+        for target in ("lin-k lyrics.exe", "Lin-K Lyrics.exe/duplicate"):
+            with self.subTest(target=target), patch.dict(self.source_files):
+                manifest = json.loads(self.source_files[MANIFEST])
+                manifest["parts"]["runtime"]["targets"] = [target]
+                self.source_files[MANIFEST] = json.dumps(manifest).encode()
+                with self.assertRaisesRegex(ValueError, "路径重叠"):
+                    sync.main()
+                sync.DIRECT.open.assert_not_called()
+
+    def test_historical_platform_assets_follow_release_history(self):
+        """历史版本只要求当时提供的平台和包格式。"""
+        windows = {PACKAGE, PACKAGE + ".sha256"}
+        macos = {"KaraokeStudio-macos.zip"}
+        parts = set(self.source_files) - {n for n in self.source_files if "-linux." in n}
+        linux_zip = {"KaraokeStudio-linux.zip", "KaraokeStudio-linux.zip.sha256"}
+        self.assertEqual(sync.required_assets("v3.0.2"), windows)
+        self.assertEqual(sync.required_assets("v3.0.2.1"), windows | macos)
+        self.assertEqual(sync.required_assets("v4.0.0"), parts)
+        self.assertEqual(sync.required_assets("v4.5.0"), parts | linux_zip)
+        self.assertEqual(sync.required_assets("v4.5.1"), set(self.source_files))
 
     def test_verify_only_missing_release_sends_only_get(self):
         """只读模式首次查询返回 404 时，在发出创建草稿的请求前退出。"""
@@ -197,12 +286,12 @@ class TestReleaseWorkflow(TestCase):
         self.interrupt_index_upload = True
         with self.assertRaises(HTTPError):
             sync.main()
-        self.assertEqual(set(self.files), {PACKAGE})
+        self.assertEqual(set(self.files), set(self.source_files))
         self.assertTrue(self.release["draft"])
         self.assertEqual(self.cnb_latest, OTHER)
         self.interrupt_index_upload = False
         sync.main()
-        self.assertEqual(set(self.files), {PACKAGE, sync.INDEX_NAME})
+        self.assertEqual(set(self.files), set(self.source_files) | {sync.INDEX_NAME})
         self.assertEqual(self.cnb_latest, TAG)
         self.assertFalse(self.release["draft"])
 

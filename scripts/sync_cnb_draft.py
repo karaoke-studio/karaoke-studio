@@ -8,11 +8,18 @@ import subprocess
 import sys
 import tempfile
 import time
+import zipfile
 from http.client import HTTPException
 from pathlib import Path
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote, urljoin, urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener, urlopen
+
+# 工作流以脚本运行，离线测试以包导入；两处使用打包端同一套 ZIP 内容哈希。
+if __package__:
+    from .build_parts import ASSET_BASE, MANIFEST_SCHEMA, content_hash_of_zip
+else:
+    from build_parts import ASSET_BASE, MANIFEST_SCHEMA, content_hash_of_zip
 
 
 class NoRedirect(HTTPRedirectHandler):
@@ -50,6 +57,98 @@ def sha256(stream):
     return digest.hexdigest()
 
 
+def required_assets(tag):
+    """按各平台实际开始发布的标签确定必需资产，历史标签仍可手动补同步。"""
+    version = tuple(map(int, tag[1:].split(".")))
+    archives = []
+    required = set()
+    if version >= (3, 0, 1):
+        archives.append(f"{ASSET_BASE}.zip")
+    if version >= (3, 0, 2, 1):
+        required.add("KaraokeStudio-macos.zip")
+    if version >= (4, 0, 0):
+        required.add(f"{ASSET_BASE}.json")
+        archives.extend((f"{ASSET_BASE}-app.zip", f"{ASSET_BASE}-runtime.zip"))
+    if version >= (4, 5, 0):
+        archives.append("KaraokeStudio-linux.zip")
+    if version >= (4, 5, 1):
+        archives.append("KaraokeStudio-linux.tar.xz")
+    for name in archives:
+        required.update((name, f"{name}.sha256"))
+    return required
+
+
+def windows_relative_path(value):
+    """更新器会把分包路径拼在安装目录下，仅接受规范的相对路径。"""
+    if not isinstance(value, str) or "\\" in value or ":" in value:
+        raise ValueError(f"Windows 分包路径无效：{value!r}")
+    if any(not segment or segment != segment.rstrip(" .") for segment in value.split("/")):
+        raise ValueError(f"Windows 分包路径无效：{value!r}")
+    return value.casefold()
+
+
+def verify_part_targets(path, targets, claimed):
+    """核对清单与 ZIP 中的文件；不能让一个分包替换另一个分包拥有的目录。"""
+    if not isinstance(targets, list) or not targets:
+        raise ValueError(f"{path.name} 缺少有效的 targets")
+    declared = set()
+    for target in targets:
+        name = windows_relative_path(target)
+        if any(name == old or name.startswith(old + "/") or old.startswith(name + "/") for old in claimed):
+            raise ValueError(f"{path.name} 中的 target 路径重叠：{target}")
+        declared.add(name)
+        claimed.add(name)
+
+    matched = set()
+    with zipfile.ZipFile(path) as archive:
+        for entry in archive.infolist():
+            name = windows_relative_path(entry.filename.removesuffix("/"))
+            if entry.is_dir():
+                continue
+            # 文件本身或其某级父目录必须对应一个 target；只有这些路径会被更新器搬回安装目录。
+            while name not in declared:
+                name, slash, _ = name.rpartition("/")
+                if not slash:
+                    raise ValueError(f"{path.name} 中有未列入 targets 的文件：{entry.filename}")
+            matched.add(name)
+    if matched != declared:
+        raise ValueError(f"{path.name} 的 targets 在 ZIP 中找不到：" + "、".join(sorted(declared - matched)))
+
+
+def verify_update_files(directory, tag, expected):
+    """校验旁车原文件哈希，以及更新器实际使用的分包清单和解压内容哈希。"""
+    for name in expected:
+        if name.endswith(".sha256"):
+            package = name.removesuffix(".sha256")
+            fields = (directory / name).read_text(encoding="ascii").split()
+            if package not in expected or fields != [expected[package][1], package]:
+                raise ValueError(f"{name} 与安装包的 SHA-256 或文件名不符")
+
+    manifest_name = f"{ASSET_BASE}.json"
+    if manifest_name not in expected:
+        return
+    manifest = json.loads((directory / manifest_name).read_text(encoding="utf-8"))
+    if not isinstance(manifest, dict) or type(manifest.get("schema")) is not int or (
+        manifest["schema"] != MANIFEST_SCHEMA or manifest.get("version") != tag[1:]
+    ):
+        raise ValueError(f"{manifest_name} 的 schema 或 version 与版本 {tag} 不符")
+    parts = manifest.get("parts")
+    if not isinstance(parts, dict) or set(parts) != {"app", "runtime"}:
+        raise ValueError(f"{manifest_name} 需要 app 和 runtime 两个分包")
+    claimed = set()
+    for part, payload in [*parts.items(), ("full", manifest.get("full"))]:
+        name = f"{ASSET_BASE}.zip" if part == "full" else f"{ASSET_BASE}-{part}.zip"
+        if not isinstance(payload, dict) or name not in expected or payload.get("asset") != name:
+            raise ValueError(f"清单 {part} 的 asset 与安装包 {name} 不符")
+        if type(payload.get("size")) is not int or payload["size"] != expected[name][0]:
+            raise ValueError(f"清单 {part} 的 size 与安装包 {name} 不符")
+        if part != "full":
+            verify_part_targets(directory / name, payload.get("targets"), claimed)
+        # 发布清单中是展开 ZIP 后的内容哈希，GitHub digest 和旁车中才是 ZIP 原文件哈希。
+        if payload.get("sha256") != content_hash_of_zip(directory / name):
+            raise ValueError(f"清单 {part} 与安装包 {name} 的内容 SHA-256 不符")
+
+
 def prepare(repo, tag, directory):
     """先下载并验证全部源文件，再允许创建或修改 CNB 草稿。"""
     raw = subprocess.check_output(["gh", "api", f"repos/{repo}/releases/tags/{tag}"])
@@ -67,6 +166,9 @@ def prepare(repo, tag, directory):
         expected[name] = (item["size"], digest[7:])
     if not expected:
         raise ValueError("GitHub Release 没有附件")
+    missing = required_assets(tag) - expected.keys()
+    if missing:
+        raise ValueError(f"{tag} 的 GitHub Release 缺少必需附件：" + "、".join(sorted(missing)))
     subprocess.run(["gh", "release", "download", tag, "--repo", repo, "--dir", str(directory)], check=True)
     if {p.name for p in directory.iterdir()} != set(expected):
         raise ValueError("下载结果与 GitHub Release 附件列表不同")
@@ -75,6 +177,7 @@ def prepare(repo, tag, directory):
         with path.open("rb") as stream:
             if path.stat().st_size != size or sha256(stream) != digest:
                 raise ValueError(f"{name} 未通过 GitHub 完整性校验")
+    verify_update_files(directory, tag, expected)
     return release, expected
 
 
