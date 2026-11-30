@@ -5970,6 +5970,11 @@ def test_horizontal_gradient_shared_ruby_progress_switch_defaults_on(qapp):
     panel._fill_mode_combo.setCurrentIndex(
         panel._fill_mode_combo.findData("gradient_horizontal")
     )
+    assert panel._current_paint_fill().gradient_space == "glyph"
+    assert panel._ruby_horizontal_gradient_with_main_check.isHidden()
+    panel._gradient_space_combo.setCurrentIndex(
+        panel._gradient_space_combo.findData("line")
+    )
     assert not panel._ruby_horizontal_gradient_with_main_check.isHidden()
     assert panel._ruby_horizontal_gradient_with_main_check.isChecked()
 

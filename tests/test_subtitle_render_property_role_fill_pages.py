@@ -1,5 +1,7 @@
 """Focused contracts for role fill-editor pages."""
 
+import pytest
+
 from PyQt6.QtCore import QEvent, QPointF, QRectF, QSize, Qt
 from PyQt6.QtGui import QMouseEvent
 from PyQt6.QtWidgets import QPushButton
@@ -123,6 +125,13 @@ def test_gradient_fill_page_preserves_editor_and_control_contracts(qapp) -> None
     assert host._gradient_stop_delete_btn.toolTip() == "删除关键点"
     assert host._ruby_horizontal_gradient_with_main_check.isChecked()
     assert page.layout() is host._gradient_editor_layout
+    for combo, field in (
+        (host._gradient_space_combo, host._gradient_space_field),
+        (host._radial_space_combo, host._radial_space_field),
+    ):
+        assert combo.currentData() == "glyph"
+        assert combo.accessibleName() == "渐变范围"
+        assert field.layout().itemAt(0).widget().text() == "渐变范围"
     host._gradient_path_btn.click()
     assert host.requests[-1] == "gradient_path"
     assert host.arrangements[0][1] == {
@@ -152,12 +161,70 @@ def test_split_fill_page_preserves_hard_stop_and_vertical_contracts(qapp) -> Non
     assert host._split_editor._hard_edges is True
     assert host._split_stop_position_spin.decimals() == 3
     assert host._split_stop_delete_btn.toolTip() == "删除分段点"
+    assert host._split_space_combo.currentData() == "glyph"
+    assert host._split_space_field.layout().itemAt(0).widget().text() == "拼色范围"
     assert host.arrangements[0][1] == {
         "vertical": True,
         "footer": host._split_options_row,
         "actions": host._split_actions_row,
     }
     assert page.layout() is host.arrangements[0][0][0]
+
+
+@pytest.mark.parametrize("mode", [
+    "gradient_horizontal", "gradient_vertical", "gradient_radial", "split_vertical",
+])
+@pytest.mark.parametrize("subject", ["main", "ruby"])
+@pytest.mark.parametrize("state", ["before", "after"])
+def test_new_gradient_slots_default_to_glyph(qapp, mode, subject, state) -> None:
+    from krok_helper.subtitle_render.frontend.properties.property_panel import PropertyPanel
+    from krok_helper.subtitle_render.domain.models import style_from_dict, style_to_dict
+
+    panel = PropertyPanel()
+    panel._color_subject_combo.setCurrentIndex(panel._color_subject_combo.findData(subject))
+    panel._color_state_combo.setCurrentIndex(panel._color_state_combo.findData(state))
+    for layer in ("text", "stroke", "stroke2", "shadow", "glow"):
+        panel._color_layer_combo.setCurrentIndex(panel._color_layer_combo.findData(layer))
+        panel._fill_mode_combo.setCurrentIndex(panel._fill_mode_combo.findData(mode))
+        fill = panel._current_paint_fill()
+        assert fill.mode == mode
+        assert fill.gradient_space == "glyph"
+        combo = (
+            panel._split_space_combo if mode == "split_vertical" else
+            panel._radial_space_combo if mode == "gradient_radial" else
+            panel._gradient_space_combo
+        )
+        assert combo.currentData() == "glyph"
+    restored = style_from_dict(style_to_dict(panel.subtitle_style))
+    colors = restored.ruby_karaoke_colors if subject == "ruby" else restored.karaoke_colors
+    assert getattr(colors, state).text.gradient_space == "glyph"
+
+
+@pytest.mark.parametrize("space", ["line", "canvas", "glyph"])
+def test_existing_gradient_scope_survives_edits_and_mode_switches(qapp, space) -> None:
+    from dataclasses import replace
+    from krok_helper.subtitle_render.domain.models import Style
+    from krok_helper.subtitle_render.domain.paint import KaraokeColors
+    from krok_helper.subtitle_render.serialization.paint import paint_fill_from_dict
+    from krok_helper.subtitle_render.frontend.properties.property_panel import PropertyPanel
+
+    # Missing scope in old projects still means line, as does an N3 paint.
+    payload = {
+        "mode": "gradient_vertical", "start_color": "#FF0000", "end_color": "#0000FF",
+    }
+    if space != "line":
+        payload["gradient_space"] = space
+    existing = paint_fill_from_dict(payload)
+    colors = KaraokeColors()
+    colors.after.text = existing
+    panel = PropertyPanel()
+    panel.set_style(Style(karaoke_colors=colors))
+    assert panel._current_paint_fill() == existing
+    panel._update_current_fill(gradient_angle_deg=45.0)
+    for mode in ("gradient_horizontal", "gradient_radial", "split_vertical", "solid", "gradient_vertical"):
+        panel._update_current_fill(mode=mode)
+        assert panel._current_paint_fill().gradient_space == space
+    assert panel._current_paint_fill() == replace(existing, gradient_angle_deg=45.0)
 
 
 def test_image_fill_page_preserves_path_and_scale_contracts(qapp) -> None:

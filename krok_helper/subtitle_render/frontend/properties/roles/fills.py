@@ -23,6 +23,7 @@ from PyQt6.QtWidgets import (
     QDialog,
     QGridLayout,
     QHBoxLayout,
+    QLabel,
     QSizePolicy,
     QToolButton,
     QVBoxLayout,
@@ -1149,8 +1150,41 @@ class RoleFillPagesBuilder:
         compact_property_control(combo)
         for label, value in self._SPACE_ITEMS:
             combo.addItem(label, value)
-        combo.setToolTip("整行：按同角色整行（含注音）包围盒映射；单字：每个字与每个注音独立映射")
+        combo.setCurrentIndex(combo.findData("glyph"))
+        combo.setObjectName("SubtitleGradientSpaceCombo")
+        combo.setAccessibleName("渐变范围")
+        combo.setToolTip("单字：每个字与每个注音独立显示完整渐变（默认）；整行：按同角色整行（含注音）包围盒映射")
+        themed(
+            combo,
+            lambda: (
+                "#SubtitleGradientSpaceCombo {"
+                f" background: {palette().input_bg};"
+                f" color: {palette().text_primary};"
+                f" border: 1px solid {palette().accent_primary};"
+                f" border-bottom: 2px solid {palette().accent_primary};"
+                " border-radius: 6px; padding: 0 10px; font-weight: 600; }"
+                "#SubtitleGradientSpaceCombo:hover {"
+                f" background: {palette().secondary_button_hover_bg}; }}"
+                "#SubtitleGradientSpaceCombo:focus {"
+                f" background: {palette().secondary_button_pressed_bg}; }}"
+            ),
+        )
         return combo
+
+    @staticmethod
+    def _make_space_field(combo: QWidget, label: str = "渐变范围") -> QWidget:
+        field = QWidget()
+        layout = QVBoxLayout(field)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(4)
+        title = QLabel(label, field)
+        themed(
+            title,
+            lambda: f"color: {palette().accent_primary}; font-size: 9pt; font-weight: 600;",
+        )
+        layout.addWidget(title)
+        layout.addWidget(combo)
+        return field
 
     @staticmethod
     def _make_quick_angle_button(label: str, tooltip: str, parent: QWidget) -> QToolButton:
@@ -1347,9 +1381,7 @@ class RoleFillPagesBuilder:
                 gradient_space=str(host._gradient_space_combo.currentData() or "line")
             )
         )
-        host._gradient_space_field = property_field(
-            "范围", host._gradient_space_combo
-        )
+        host._gradient_space_field = self._make_space_field(host._gradient_space_combo)
         linear_opts_layout.addWidget(host._gradient_angle_field, 1)
         linear_opts_layout.addWidget(host._gradient_space_field, 0)
         footer_layout.addWidget(host._gradient_linear_options_row)
@@ -1379,7 +1411,7 @@ class RoleFillPagesBuilder:
                 gradient_space=str(host._radial_space_combo.currentData() or "line")
             )
         )
-        host._radial_space_field = property_field("范围", host._radial_space_combo)
+        host._radial_space_field = self._make_space_field(host._radial_space_combo)
         host._radial_lock_aspect_check = CheckBox("等比", radial_bottom_row)
         host._radial_lock_aspect_check.setChecked(True)
         host._radial_lock_aspect_check.setToolTip(
@@ -1567,7 +1599,7 @@ class RoleFillPagesBuilder:
                 gradient_space=str(host._split_space_combo.currentData() or "line")
             )
         )
-        host._split_space_field = property_field("范围", host._split_space_combo)
+        host._split_space_field = self._make_space_field(host._split_space_combo, "拼色范围")
         split_opts_layout.addWidget(host._split_angle_field, 1)
         split_opts_layout.addWidget(host._split_space_field, 0)
 
