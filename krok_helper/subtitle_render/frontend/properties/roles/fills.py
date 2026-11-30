@@ -1123,6 +1123,26 @@ class RadialGradientPad(QWidget):
             self.reset_geometry()
 
 
+def _scope_text_color(colors) -> str:
+    """选中值使用品牌色，按主题调整明度，让两种底色上的文字都清晰。"""
+    accent = QColor(colors.accent_primary)
+    return (accent.lighter(140) if colors.is_dark else accent.darker(170)).name()
+
+
+class _GradientSpaceComboBox(WheelFocusedComboBox):
+    """让实际弹出的渐变范围菜单也沿用按钮的选中配色。"""
+
+    def _createComboMenu(self):  # noqa: N802 - Fluent 的菜单创建入口
+        menu = super()._createComboMenu()
+        colors = palette()
+        # 弹层有自己的 Fluent 样式表，选中行的颜色需要设在列表上。
+        menu.view.setStyleSheet(
+            "QListWidget#comboListWidget::item:selected {"
+            f" background: {colors.preview_selection_bg}; color: {_scope_text_color(colors)}; }}"
+        )
+        return menu
+
+
 class RoleFillPagesBuilder:
     """Build fill editors while color mutations remain on the panel host."""
 
@@ -1143,7 +1163,7 @@ class RoleFillPagesBuilder:
         self._color_button_factory = color_button_factory
         self._double_spin_factory = double_spin_factory
         self._spin_factory = spin_factory
-        self._combo_factory = combo_factory or WheelFocusedComboBox
+        self._combo_factory = combo_factory or _GradientSpaceComboBox
 
     def _make_space_combo(self, parent: QWidget) -> Any:
         combo = self._combo_factory(parent)
@@ -1154,7 +1174,9 @@ class RoleFillPagesBuilder:
         combo.setObjectName("SubtitleGradientSpaceCombo")
         combo.setAccessibleName("渐变范围")
         combo.setToolTip("单字：每个字与每个注音独立显示完整渐变（默认）；整行：按同角色整行（含注音）包围盒映射")
+
         def scope_style() -> str:
+            """用主题强调色标出范围选项，并给键盘焦点保留独立轮廓。"""
             colors = palette()
             base, accent = QColor(colors.input_bg), QColor(colors.accent_primary)
 
@@ -1166,19 +1188,24 @@ class RoleFillPagesBuilder:
 
             return (
                 "#SubtitleGradientSpaceCombo {"
-                f" background: {tint(0.10)};"
-                f" color: {colors.text_primary}; border: 0;"
-                " border-radius: 6px; padding: 0 10px; font-weight: 600; }"
+                f" background: {tint(0.22)}; color: {_scope_text_color(colors)};"
+                f" border: 2px solid {colors.accent_primary};"
+                " border-radius: 6px; padding: 0 10px; font-weight: 700; }"
                 "#SubtitleGradientSpaceCombo:hover {"
-                f" background: {tint(0.16)}; }}"
+                f" background: {tint(0.32)}; }}"
                 "#SubtitleGradientSpaceCombo:focus {"
-                f" background: {tint(0.20)}; }}"
+                f" background: {tint(0.28)}; border-color: {colors.input_border_focus}; }}"
                 "#SubtitleGradientSpaceCombo:pressed {"
-                f" background: {tint(0.24)}; }}"
+                f" background: {tint(0.42)}; }}"
                 "#SubtitleGradientSpaceCombo:disabled {"
-                f" background: {colors.input_bg}; color: {colors.text_disabled}; }}"
+                f" background: {colors.input_bg}; color: {colors.text_disabled};"
+                f" border-color: {colors.input_border}; }}"
             )
 
+        # 隐藏的属性页首次显示时，Fluent 的延迟刷新也应保留范围控件的样式。
+        from krok_helper.theme_workbench import detach_fluent_qss
+
+        detach_fluent_qss(combo)
         themed(combo, scope_style)
         return combo
 

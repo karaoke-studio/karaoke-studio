@@ -1102,7 +1102,6 @@ class PropertyPanel(QWidget):
             color_button_factory=ColorButton,
             double_spin_factory=_double_spin,
             spin_factory=_spin,
-            combo_factory=_WheelFocusedComboBox,
         )
         self._preset_schemes: dict[str, StylePreset] = {}
         self._pages: list[QWidget] = []

@@ -11,8 +11,10 @@ from PyQt6.QtCore import QThread, QTimer
 from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QApplication, QPushButton
 
-from krok_helper.subtitle_render.domain.models import Style, StylePreset, SubtitleStyleScheme
-from krok_helper.subtitle_render.settings.preferences import AppPreferenceSaveInput, prepare_app_preferences
+from krok_helper.subtitle_render.domain.models import TITLE_SCHEME_NAME, Style, StylePreset, SubtitleStyleScheme, style_from_dict
+from krok_helper.subtitle_render.settings.preferences import (
+    AppPreferenceSaveInput, load_app_style_preferences, prepare_app_preferences,
+)
 from krok_helper.subtitle_render.settings.save_runtime import AppPreferenceSaveRuntime, value_snapshot
 from krok_helper.subtitle_render.settings.store import SubtitleRenderSettingsStore
 
@@ -66,6 +68,58 @@ def values(**changes):
         preview_splitter_ratio=0.4, auto_save_enabled=True,
         auto_save_interval_minutes=5, project_backup_count=5,
     ), **changes)
+
+
+@pytest.mark.parametrize("previous_scope", [None, "line", "canvas", "glyph"])
+def test_gradient_scope_app_default_migrates_once_and_remembers_manual_choice(previous_scope):
+    """旧版显式/省略的范围都迁为单字；随后保存整行应能覆盖磁盘上的单字。"""
+    gradient = {"mode": "gradient_radial", "start_color": "#123456", "future_paint_key": 7}
+    if previous_scope is not None:
+        gradient["gradient_space"] = previous_scope
+    colors = {"after": {"text": gradient, "glow": {"mode": "material", "gradient_space": "line"}}}
+    raw = {"style": {
+        "karaoke_colors": colors, "ruby_karaoke_colors": colors,
+        "custom_style_schemes": {TITLE_SCHEME_NAME: {"karaoke_colors": colors}},
+    }}
+    before = deepcopy(raw)
+    migrated = load_app_style_preferences(raw)
+    assert migrated.changed
+    style = migrated.style
+    assert style.karaoke_colors.after.glow.gradient_space == "line"
+    assert style.karaoke_colors.after.text.start_color == "#123456"
+    assert style.ruby_karaoke_colors.after.text.gradient_space == "glyph"
+    assert style.custom_style_schemes[TITLE_SCHEME_NAME].karaoke_colors.after.text.gradient_space == "glyph"
+    assert style.karaoke_colors.after.text.gradient_space == "glyph"
+    # 同一数据作为已保存工程打开仍按工程自有范围解释，偏好加载也不原地改写来源。
+    assert style_from_dict(raw["style"], legacy_project=True).karaoke_colors.after.text.gradient_space == (
+        previous_scope or "line"
+    )
+    assert raw == before
+    first = prepare_app_preferences(raw, values(app_default_style=style)).data
+    style.karaoke_colors.after.text.gradient_space = "line"
+    second = prepare_app_preferences(first, values(app_default_style=style)).data
+    assert second["style"]["karaoke_colors"]["after"]["text"]["future_paint_key"] == 7
+    assert load_app_style_preferences(second).style.karaoke_colors.after.text.gradient_space == "line"
+
+
+@pytest.mark.parametrize("follow_main", [False, True])
+def test_legacy_gradient_default_preserves_ruby_colors_and_inheritance(follow_main):
+    """只有旧版起止色时，保留已有渐变颜色及注音跟随设置。"""
+    migrated = load_app_style_preferences({"style": {
+        "fill_gradient_enabled": True, "fill_gradient_start_color": "#112233",
+        "fill_gradient_end_color": "#445566", "ruby_color": "#888888",
+        "ruby_colors_follow_main": follow_main,
+        "custom_style_schemes": {TITLE_SCHEME_NAME: {"fill_gradient_enabled": True}},
+    }}).style
+    after = migrated.karaoke_colors.after.text
+    assert after.gradient_space == "glyph"
+    assert (after.start_color, after.end_color) == ("#112233", "#445566")
+    assert migrated.custom_style_schemes[TITLE_SCHEME_NAME].karaoke_colors.after.text.gradient_space == "glyph"
+    assert migrated.ruby_colors_follow_main is follow_main
+    if follow_main:
+        assert migrated.ruby_karaoke_colors is None
+    else:
+        assert migrated.ruby_karaoke_colors.after.text.color == "#888888"
 
 
 def cpu_heavy_prepare(existing, snapshot):
