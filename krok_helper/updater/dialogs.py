@@ -186,6 +186,8 @@ class WorkbenchUpdateDialog(ModelessDialog):
     @staticmethod
     def _theme_qss() -> str:
         p = palette()
+        # 浅色背景上用较深的品牌红，深色背景上用较亮的品牌红。
+        recommendation_color = p.accent_primary if p.is_dark else p.accent_pressed
         return f"""
             QDialog#WorkbenchUpdateDialog {{
                 background: {p.shell_bg};
@@ -210,6 +212,10 @@ class WorkbenchUpdateDialog(ModelessDialog):
                 color: {p.text_secondary};
             }}
             QLabel#UpdateContentLabel {{ font-size: 10.5pt; }}
+            QLabel#UpdateSourceRecommendation {{
+                color: {recommendation_color};
+                font-weight: 700;
+            }}
             QTextBrowser#UpdateChangelog {{
                 background: {p.panel_bg};
                 border: 1px solid {p.input_border};
@@ -306,7 +312,9 @@ class WorkbenchUpdateDialog(ModelessDialog):
         source_label.setBuddy(self.source_picker)
         source_row.addWidget(source_label)
         source_row.addWidget(self.source_picker)
-        source_row.addWidget(BodyLabel("国内用户推荐使用腾讯 CNB", self))
+        recommendation = QLabel("国内用户推荐使用腾讯 CNB", self)
+        recommendation.setObjectName("UpdateSourceRecommendation")
+        source_row.addWidget(recommendation)
         source_row.addStretch(1)
         layout.addLayout(source_row)
         self.remember_check = CheckBox("将此选择用于以后的更新检查和下载", self)

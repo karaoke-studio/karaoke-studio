@@ -355,6 +355,11 @@ def test_update_prompt_colors_follow_theme_while_open(qapp, monkeypatch, platfor
         p = theme_workbench.palette()
         background = dialog.grab().toImage().pixelColor(8, 8)
         assert background == QColor(p.shell_bg)
+        recommendation = dialog.findChild(QLabel, "UpdateSourceRecommendation")
+        assert recommendation.font().bold()
+        color = recommendation.palette().color(QPalette.ColorRole.WindowText)
+        assert color == QColor(p.accent_primary if p.is_dark else p.accent_pressed)
+        assert contrast(color, background) >= 4.5
         for label in dialog.findChildren(QLabel):
             if label.text().startswith(("发现新版本", "v4.", "当前版本", "更新内容")):
                 assert contrast(label.palette().color(QPalette.ColorRole.WindowText), background) >= 4.5
