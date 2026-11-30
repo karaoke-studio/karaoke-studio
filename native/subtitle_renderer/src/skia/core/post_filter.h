@@ -5,7 +5,7 @@
 
 namespace subtitle::skia {
 
-enum class PostFilterKind { None, Chromatic, Wave, Glitch, Bloom, InkBleed };
+enum class PostFilterKind { None, Chromatic, Wave, Glitch, Bloom, InkBleed, FilmGrain, TapeDistortion };
 enum class PostFilterTrigger { Always, Singing, Transition };
 
 // Per-line post-processing filter wrapping the glyph/glow/stroke/scanline-band stack,

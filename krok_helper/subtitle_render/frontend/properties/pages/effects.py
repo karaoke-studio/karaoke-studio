@@ -214,6 +214,8 @@ POST_FILTER_KIND_OPTIONS = (
     ("CRT 故障", "glitch"),
     ("高光柔焦", "bloom"),
     ("油墨洇边", "ink_bleed"),
+    ("胶片颗粒", "film_grain"),
+    ("磁带失真", "tape_distortion"),
 )
 
 POST_FILTER_TRIGGER_OPTIONS = (
@@ -228,6 +230,8 @@ POST_FILTER_PARAM_LABELS: dict[str, str] = {
     "glitch": "闪烁节奏",
     "bloom": "柔焦半径",
     "ink_bleed": "洇墨范围",
+    "film_grain": "颗粒大小",
+    "tape_distortion": "抖动节奏",
 }
 
 

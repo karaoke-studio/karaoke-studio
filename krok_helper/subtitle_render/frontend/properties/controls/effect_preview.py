@@ -178,6 +178,12 @@ SCANLINE_BLEND_MODE_META: dict[str, AnimationPreviewMeta] = {
 }
 
 POST_FILTER_META: dict[str, AnimationPreviewMeta] = {
+    "film_grain": AnimationPreviewMeta(
+        "胶片颗粒", "细腻明暗颗粒配合轻微暖调和曝光呼吸，呈现复古电影感；保留笔画轮廓和透明背景。",
+    ),
+    "tape_distortion": AnimationPreviewMeta(
+        "磁带失真", "柔和水平晃动、短拖影与稀疏掉磁条纹，呈现旧磁带放映质感；保持歌词清晰，不覆盖透明背景。",
+    ),
     "ink_bleed": AnimationPreviewMeta(
         "油墨洇边", "字边向外渗出细小、不规则的墨迹并局部积墨，中心笔画保持清晰；适合水墨、旧书与手写歌词。",
     ),
@@ -1484,6 +1490,12 @@ class SingingEffectPreviewCanvas(QWidget):
 
         sec = t_ms * 0.001
         kind = self._effect_key
+        from .analog_filter_preview import ANALOG_FILTER_KINDS, render_analog_preview
+        if kind in ANALOG_FILTER_KINDS:
+            if isinstance(self._style, Style):
+                strength = max(0.0, min(1.0, self._style.post_filter_strength_pct / 100.0))
+            painter.drawImage(QPointF(0.0, 0.0), render_analog_preview(src_img, kind, strength, param, .42 * dpr, t_ms))
+            return
         from .print_filter_preview import PRINT_FILTER_KINDS, render_print_preview
         if kind in PRINT_FILTER_KINDS:
             if isinstance(self._style, Style):

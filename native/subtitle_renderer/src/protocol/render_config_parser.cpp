@@ -1888,6 +1888,8 @@ void applyStyleSection(RenderConfig &cfg, const QJsonObject &style) {
             || kind == QStringLiteral("glitch")
             || kind == QStringLiteral("bloom")
             || kind == QStringLiteral("ink_bleed")
+            || kind == QStringLiteral("film_grain")
+            || kind == QStringLiteral("tape_distortion")
             || kind == QStringLiteral("none")
         )
             ? kind

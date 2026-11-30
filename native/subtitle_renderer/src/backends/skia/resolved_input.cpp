@@ -445,6 +445,8 @@ void solidUndecodableDecorationImages(RenderScene& scene) {
                 : style.postFilterKind == "glitch" ? Kind::Glitch
                 : style.postFilterKind == "bloom" ? Kind::Bloom
                 : style.postFilterKind == "ink_bleed" ? Kind::InkBleed
+                : style.postFilterKind == "film_grain" ? Kind::FilmGrain
+                : style.postFilterKind == "tape_distortion" ? Kind::TapeDistortion
                 : style.postFilterKind == "chromatic" ? Kind::Chromatic : Kind::None;
             const auto pfTrigger = style.postFilterTrigger == "singing" ? Trigger::Singing
                 : style.postFilterTrigger == "transition" ? Trigger::Transition : Trigger::Always;

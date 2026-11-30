@@ -175,6 +175,85 @@ const sk_sp<SkRuntimeEffect>& inkBleedEffect() {
 
 }
 
+const sk_sp<SkRuntimeEffect>& analogEffect(PostFilterKind kind) {
+    // ES2 runtime effects need float arithmetic; power-of-two reductions stay exact.
+    static const SkString noise(R"(
+        float noiseAt(float2 p, float tick) {
+            float2 q = mod(floor(p + 0.001), 128.0);
+            float n = mod(q.x * 13.0 + q.y * 37.0 + mod(tick, 128.0) * 17.0, 128.0);
+            n = mod(n * n * 17.0 + q.x * 29.0 + q.y * 43.0, 128.0);
+            return mod(n * 47.0 + floor(n / 8.0) * 31.0 + q.x * 11.0, 128.0) / 127.0;
+        }
+    )");
+    static const auto film = [&] {
+        SkString source(noise);
+        source.append(R"(
+            uniform shader u_content;
+            uniform float u_strength;
+            uniform float u_detail;
+            uniform float u_scale;
+            uniform float u_tick;
+            uniform float u_time;
+            half4 main(float2 coord) {
+                half4 src = u_content.eval(coord);
+                float2 p = floor(coord * 256.0 + 0.5) / 256.0;
+                float size = max(0.75, (1.0 + 3.0 * u_detail) * u_scale);
+                float2 q = floor(p / size + 0.001);
+                float grain = (noiseAt(q, u_tick) + noiseAt(q + float2(43.0, 17.0), u_tick + 13.0)
+                             + noiseAt(q + float2(11.0, 59.0), u_tick + 37.0) - 1.5) / 1.5;
+                float3 rgb = float3(src.rgb) / max(float(src.a), 0.001);
+                float luma = dot(rgb, float3(0.2126, 0.7152, 0.0722));
+                float3 aged = mix(rgb, float3(luma), 0.10) * float3(1.04, 1.0, 0.90);
+                rgb = mix(rgb, aged, u_strength * 0.65);
+                rgb *= 1.0 + 0.018 * u_strength * sin(u_time * 1.7);
+                rgb = clamp(rgb + grain * (0.13 * u_strength), 0.0, 1.0);
+                // Grain changes luminance, never the glyph's coverage or transparent canvas.
+                return half4(half3(rgb) * src.a, src.a);
+            }
+        )");
+        auto result = SkRuntimeEffect::MakeForShader(source);
+        if (!result.effect) throw std::runtime_error(result.errorText.c_str());
+        return result.effect;
+    }();
+    static const auto tape = [&] {
+        SkString source(noise);
+        source.append(R"(
+            uniform shader u_content;
+            uniform float u_strength;
+            uniform float u_detail;
+            uniform float u_scale;
+            uniform float u_tick;
+            uniform float u_time;
+            half4 main(float2 coord) {
+                float2 p = floor(coord * 256.0 + 0.5) / 256.0;
+                float y = p.y / max(u_scale, 0.25);
+                float pace = 0.7 + u_detail * 1.3;
+                float wobble = 0.55 * sin(y * 0.025 + u_time * 1.9 * pace)
+                             + 0.35 * sin(y * 0.011 - u_time * 0.9 * pace)
+                             + 0.10 * (noiseAt(float2(3.0, 7.0), u_tick) * 2.0 - 1.0);
+                float band = mod(y - u_time * (45.0 + u_detail * 90.0), 180.0);
+                float tracking = 1.0 - smoothstep(0.0, 5.0, abs(band - 90.0));
+                float dx = (wobble * 2.8 + tracking * 4.0) * u_strength * u_scale;
+                half4 src = u_content.eval(coord + float2(dx, 0.0));
+                half4 trail = u_content.eval(coord + float2(dx + 2.5 * u_scale, 0.0));
+                half4 smear = mix(src, trail, half(0.22 * u_strength));
+                half luma = dot(smear.rgb, half3(0.2126, 0.7152, 0.0722));
+                half3 rgb = mix(smear.rgb, half3(luma), half(0.12 * u_strength));
+                rgb *= half3(1.0 + 0.02 * u_strength, 1.0, 1.0 - 0.05 * u_strength);
+                float exposure = 1.0 - 0.035 * u_strength * (0.5 + 0.5 * sin(u_time * 0.8));
+                float row = noiseAt(float2(17.0, floor(y + 0.001)), u_tick);
+                rgb *= half(exposure * (1.0 - tracking * 0.16 * u_strength));
+                rgb += smear.a * half((row - 0.5) * 0.04 * u_strength);
+                return half4(clamp(rgb, half3(0.0), half3(smear.a)), smear.a);
+            }
+        )");
+        auto result = SkRuntimeEffect::MakeForShader(source);
+        if (!result.effect) throw std::runtime_error(result.errorText.c_str());
+        return result.effect;
+    }();
+    return kind == PostFilterKind::FilmGrain ? film : tape;
+}
+
 } // namespace
 
 float PostFilter::envelopeAt(int tMs, int lineStartMs, int lineEndMs) const {
@@ -258,6 +337,16 @@ sk_sp<SkImageFilter> PostFilter::imageFilter(int tMs, int lineStartMs, int lineE
         builder.uniform("u_scale") = scale;
         // Conservative sampling margin for irregular outward ink.
         const float radius = std::ceil((2.f + 7.f * param) * scale) + 2.f;
+        return SkImageFilters::RuntimeShader(builder, radius, "u_content", nullptr);
+    }
+    if (kind == PostFilterKind::FilmGrain || kind == PostFilterKind::TapeDistortion) {
+        SkRuntimeShaderBuilder builder(analogEffect(kind));
+        builder.uniform("u_strength") = effStrength;
+        builder.uniform("u_detail") = param;
+        builder.uniform("u_scale") = scale;
+        builder.uniform("u_tick") = std::floor(sec * 24.f);
+        builder.uniform("u_time") = sec;
+        const float radius = kind == PostFilterKind::FilmGrain ? 0.f : std::ceil(11.f * scale) + 2.f;
         return SkImageFilters::RuntimeShader(builder, radius, "u_content", nullptr);
     }
     return nullptr;
