@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import ast
 import pathlib
+import re
 from types import SimpleNamespace
 
 import pytest
@@ -183,6 +184,63 @@ def _select_lyrics_source(widget, label: str) -> None:
         if option_label == label
     )
     widget.lyrics_source_combo.setCurrentIndex(index)
+
+
+@pytest.mark.parametrize(
+    ("source_id", "source_name"), [("utaten", "UtaTen"), ("qm", "QQ音乐")]
+)
+def test_recommended_link_selects_source_without_starting_search(page, monkeypatch, source_id, source_name):
+    """推荐入口复用现有来源选择，输入中的歌名只在用户点击搜索后才提交。"""
+    widget, _ = page
+    guide = widget.lyrics_source_guide
+    widget.lyrics_keyword_edit.setText("結び")
+    started = []
+    monkeypatch.setattr(lyrics_page.BackgroundTask, "start", lambda task: started.append(task))
+
+    # 从能看到的推荐文字中核实入口确实存在，随后模拟 QLabel 激活该内部链接。
+    assert re.findall(r"""href=["']([^"']+)["']""", guide.text()) == ["utaten", "qm"]
+    guide.linkActivated.emit(source_id)
+
+    assert widget.lyrics_source_combo.currentText() == source_name
+    assert widget._current_lyrics_source_ids() == (source_id,)
+    assert widget._host.settings.lyrics_source_ids == (source_id,)
+    assert widget.lyrics_artist_edit.isHidden() == (source_id != "utaten")
+    assert widget.lyrics_keyword_edit.text() == "結び"
+    assert not started
+
+
+def test_changing_recommended_source_during_search_keeps_result_source(page, monkeypatch):
+    """切换下一次的来源时，当前查询返回的结果仍按原来源说明。"""
+    widget, _ = page
+    monkeypatch.setattr(lyrics_page.BackgroundTask, "start", lambda task: None)
+    widget.lyrics_keyword_edit.setText("結び")
+    widget.lyrics_source_guide.linkActivated.emit("utaten")
+    widget._start_lyrics_search()
+    widget.lyrics_source_guide.linkActivated.emit("qm")
+    widget._finish_lyrics_search_success([_loaded_candidate()])
+
+    assert widget.lyrics_source_combo.currentText() == "QQ音乐"
+    assert "UtaTen" in widget.lyrics_status_label.text()
+    assert "UtaTen" in widget.lyrics_results_summary_label.text()
+
+
+def test_source_guide_keeps_saved_source_and_manual_selection(page, monkeypatch):
+    """打开页面沿用上次保存的来源，用户仍可直接通过下拉框更换来源。"""
+    widget, _ = page
+    settings = widget._host.settings
+    settings.lyrics_source_ids = ("utaten",)
+    writes = []
+    monkeypatch.setattr(lyrics_page, "save_app_settings", lambda state: writes.append(state.lyrics_source_ids))
+
+    widget.restore_preferences()
+    assert widget.lyrics_source_combo.currentText() == "UtaTen"
+    assert not widget.lyrics_artist_edit.isHidden()
+    assert not writes
+
+    _select_lyrics_source(widget, "酷狗音乐")
+    assert widget.lyrics_artist_edit.isHidden()
+    assert settings.lyrics_source_ids == ("kg",)
+    assert writes == [("kg",)]
 
 
 def test_artist_field_is_visible_only_for_utaten(page) -> None:

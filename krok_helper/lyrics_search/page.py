@@ -279,7 +279,8 @@ class LyricsSearchPage(QWidget):
         self._persist_lyrics_preferences()
 
     def rerender_after_theme_change(self) -> None:
-        """主题切换后重画结果表 —— 表格单元格的配色是自绘的。"""
+        """随主题更新选源指引的链接颜色和自绘结果表。"""
+        self._refresh_lyrics_source_guide()
         if not self.lyrics_search_results:
             return
         selected = self.lyrics_selected_candidate
@@ -391,13 +392,17 @@ class LyricsSearchPage(QWidget):
         header.setSpacing(6)
         title = QLabel("歌词检索")
         title.setObjectName("PageTitle")
-        desc = QLabel(
-            "输入歌名、歌手、专辑或歌词片段后搜索歌曲；结果会优先保留各来源原始搜索顺位，再用歌名、歌手、专辑等匹配度修正。"
+        self.lyrics_source_guide = QLabel()
+        self.lyrics_source_guide.setObjectName("LyricsPageDescription")
+        self.lyrics_source_guide.setWordWrap(True)
+        self.lyrics_source_guide.setTextFormat(Qt.TextFormat.RichText)
+        self.lyrics_source_guide.setTextInteractionFlags(
+            Qt.TextInteractionFlag.LinksAccessibleByMouse | Qt.TextInteractionFlag.LinksAccessibleByKeyboard
         )
-        desc.setObjectName("LyricsPageDescription")
-        desc.setWordWrap(True)
+        self.lyrics_source_guide.linkActivated.connect(self._select_recommended_lyrics_source)
+        self._refresh_lyrics_source_guide()
         header.addWidget(title)
-        header.addWidget(desc)
+        header.addWidget(self.lyrics_source_guide)
         shell.addLayout(header)
 
         search_panel = CardWidget(radius=10, padding=(18, 18, 18, 16), spacing=10)
@@ -449,7 +454,7 @@ class LyricsSearchPage(QWidget):
         self.lyrics_search_button.setObjectName("LyricsSearchButton")
         self.lyrics_search_button.setFixedSize(128, 42)
         self.lyrics_search_button.clicked.connect(self._start_lyrics_search)
-        self.lyrics_status_label = QLabel("聚合模式覆盖 QQ音乐 / 酷狗音乐 / 网易云音乐 / LRCLIB；UtaTen 走带注音的日文专用通道，请单独选择。")
+        self.lyrics_status_label = QLabel("不确定歌曲版本时，可选「聚合」，对照不同来源的歌手、专辑和时长。")
         self.lyrics_status_label.setObjectName("LyricsStatusText")
         self.lyrics_status_label.setWordWrap(True)
         self.lyrics_status_label.setFont(build_lyrics_ui_font(point_size=9.5))
@@ -700,13 +705,16 @@ class LyricsSearchPage(QWidget):
 
         selected_key = self.lyrics_selected_candidate.key if self.lyrics_selected_candidate is not None else ""
         self._render_lyrics_results_table(selected_key=selected_key if load_more else "")
-        selected_source = self.lyrics_source_combo.currentText()
+        # 搜索或翻页期间仍可选下次使用的来源，结果说明应对应发起本次查询的来源。
+        selected_source = next(
+            label for label, ids in LYRICS_SOURCE_OPTIONS if ids == self.lyrics_search_provider_ids
+        )
         if selected_source == "聚合":
             self.lyrics_status_label.setText(
                 f"已加载 {len(self.lyrics_search_results)} 条候选结果，来源优先级：QQ > 酷狗 > 网易云 > LRCLIB。"
             )
         else:
-            self.lyrics_status_label.setText(f"已加载 {len(self.lyrics_search_results)} 条候选结果，当前来源：{selected_source}。")
+            self.lyrics_status_label.setText(f"已加载 {len(self.lyrics_search_results)} 条候选结果，结果来自{selected_source}。")
         # 只要这次搜索拿到了结果，就不弹错误提示：失败的来源已经不影响用户
         # 继续选歌，错误细节留在日志里即可。
         self.lyrics_results_summary_label.setText(
@@ -1069,6 +1077,25 @@ class LyricsSearchPage(QWidget):
                 break
         self.lyrics_strip_intro_checkbox.setChecked(bool(self._host.settings.lyrics_strip_intro_lines))
         self._sync_lyrics_artist_visibility()
+
+    def _refresh_lyrics_source_guide(self) -> None:
+        """随明暗主题调整页头链接的对比度，窄窗沿用标签自动换行。"""
+        from krok_helper.theme_workbench import palette
+
+        colors = palette()
+        link_color = colors.accent_primary if colors.is_dark else colors.accent_pressed
+        self.lyrics_source_guide.setText(
+            f"<style>a {{ color: {link_color}; }}</style>"
+            '按用途选源&nbsp;&nbsp; <a href="utaten">日语注音 · UtaTen</a> &nbsp;│&nbsp; '
+            '<a href="qm">逐行时间轴 · QQ音乐</a>。选歌后可在预览中核对注音和时间轴。'
+        )
+
+    def _select_recommended_lyrics_source(self, provider_id: str) -> None:
+        """快捷入口只切换下拉选项，沿用原有的来源偏好保存和歌手框联动。"""
+        for index, (_, provider_ids) in enumerate(LYRICS_SOURCE_OPTIONS):
+            if provider_ids == (provider_id,):
+                self.lyrics_source_combo.setCurrentIndex(index)
+                return
 
     def _current_lyrics_source_ids(self) -> tuple[str, ...]:
         return LYRICS_SOURCE_MAP.get(self.lyrics_source_combo.currentText(), DEFAULT_LYRICS_PROVIDER_IDS)
