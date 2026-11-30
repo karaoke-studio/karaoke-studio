@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
 
-from PyQt6.QtCore import QRectF, QThread, Qt, QTimer, QUrl, pyqtSignal as Signal
+from PyQt6.QtCore import QObject, QRectF, QThread, Qt, QTimer, QUrl, pyqtSignal as Signal
 from PyQt6.QtGui import QColor, QDesktopServices, QFont, QIcon, QPainter, QPen, QPixmap
 from PyQt6.QtWidgets import (
     QDialog,
@@ -56,7 +56,7 @@ from krok_helper.windows import open_in_explorer
 
 log = logging.getLogger(__name__)
 
-from .bilibili_auth import BilibiliQrLoginService
+from .bilibili_auth import BilibiliQrLoginService, QrLoginStatus, QrLoginTicket
 from .cookie_manager import BilibiliAccountProfile, CookieManager
 from .download_task import (
     DEFAULT_TIMEOUT,
@@ -621,51 +621,50 @@ class YtDlpUpdateWorker(QThread):
         self.updateSucceeded.emit(version_text, update_output)
 
 
-class BilibiliQrLoginWorker(QThread):
-    qrReady = Signal(bytes, str)
-    loginStatusChanged = Signal(object)
-    loginSucceeded = Signal(str)
-    loginFailed = Signal(str)
+class BilibiliQrLoginWorker(QObject):
+    """扫码网络请求可阻塞于 DNS，页面仅持有结果信号，不持有网络 QThread。"""
 
-    def __init__(self, cookie_manager: CookieManager, parent: QWidget | None = None) -> None:
+    resultReady = Signal(object)
+
+    def __init__(self, cookie_manager: CookieManager, parent: QWidget) -> None:
         super().__init__(parent)
         self._cookie_manager = cookie_manager
-        self._stop_requested = False
+        self._cancelled = threading.Event()
+        self._delivery_lock = threading.Lock()
+        parent.destroyed.connect(self.stop)
+
+    def start(self) -> None:
+        threading.Thread(target=self._run, name="krok-bilibili-qr-login", daemon=True).start()
 
     def stop(self) -> None:
-        self._stop_requested = True
+        # 锁只保护投递，不覆盖网络 I/O。返回后，后台线程不会再访问 Qt 对象。
+        with self._delivery_lock:
+            self._cancelled.set()
 
-    def run(self) -> None:  # noqa: D401
-        service = BilibiliQrLoginService(self._cookie_manager)
-        log.info("开始哔哩哔哩扫码登录")
+    def _post(self, result: object) -> None:
+        with self._delivery_lock:
+            if not self._cancelled.is_set():
+                self.resultReady.emit(result)
+
+    def _run(self) -> None:
+        """复用后台登录探测的守护线程模式；所有界面更新和 Cookie 落盘都交回主线程。"""
         try:
+            service = BilibiliQrLoginService(self._cookie_manager)
             ticket = service.request_qr_ticket()
+            self._post(ticket)
+            while not self._cancelled.is_set():
+                status = service.poll_login(ticket.qrcode_key, save_cookies=False)
+                if status.success:
+                    self._post(service)
+                    break
+                self._post(status)
+                if status.code == 86038 or self._cancelled.wait(1.8):
+                    break
         except Exception as exc:  # noqa: BLE001
-            log.exception("获取哔哩哔哩登录二维码失败")
-            self.loginFailed.emit(str(exc))
-            return
-
-        self.qrReady.emit(ticket.image_bytes, ticket.login_url)
-        self.loginStatusChanged.emit({"code": 86101, "message": "请使用哔哩哔哩 App 扫码"})
-
-        while not self._stop_requested:
-            try:
-                status = service.poll_login(ticket.qrcode_key)
-            except Exception as exc:  # noqa: BLE001
-                log.exception("轮询哔哩哔哩扫码登录状态失败")
-                self.loginFailed.emit(str(exc))
-                return
-
-            self.loginStatusChanged.emit({"code": status.code, "message": status.message, "success": status.success})
-            if status.success:
-                log.info("哔哩哔哩扫码登录成功")
-                self.loginSucceeded.emit(self._cookie_manager.get_cookie_path() or "")
-                return
-            if status.code == 86038:
-                log.info("哔哩哔哩扫码登录二维码已过期")
-                return
-            self.msleep(1800)
-        log.info("哔哩哔哩扫码登录已停止")
+            log.exception("哔哩哔哩扫码登录失败")
+            self._post(str(exc))
+        finally:
+            self._post(None)
 
 
 @dataclass(frozen=True)
@@ -700,6 +699,7 @@ class VideoDownloadPage(QWidget):
         self._cookie_import_worker: CookieImportWorker | None = None
         self._ytdlp_update_worker: YtDlpUpdateWorker | None = None
         self._qr_login_worker: BilibiliQrLoginWorker | None = None
+        self._login_shut_down = False
         self._running_workers: dict[str, DownloadWorker] = {}
         self._tasks: list[DownloadTask] = []
         self._task_index: dict[str, DownloadTask] = {}
@@ -1840,9 +1840,7 @@ class VideoDownloadPage(QWidget):
         self._check_bilibili_login(apply)
 
     def _handle_logout_cookie_clicked(self) -> None:
-        if self._qr_login_worker is not None and self._qr_login_worker.isRunning():
-            self._qr_login_worker.stop()
-            self._qr_login_worker.wait(2000)
+        self._stop_qr_login()
         self.cookie_manager.clear_cookie()
         # Results of probes started with the old cookie must not log us back in.
         self._bilibili_check_generation += 1
@@ -1854,6 +1852,8 @@ class VideoDownloadPage(QWidget):
         self._start_qr_login_unless_logged_in(None, force_restart=True)
 
     def _check_bilibili_login(self, on_result: Callable[[BilibiliLoginCheck], None]) -> None:
+        if self._login_shut_down:
+            return
         self._bilibili_check_queued.append(on_result)
         if self._bilibili_check_inflight is None and not self._bilibili_check_scheduled:
             self._bilibili_check_scheduled = True
@@ -1957,8 +1957,24 @@ class VideoDownloadPage(QWidget):
     def shutdown_youtube_login(self) -> None:
         self._youtube_login.cancel()
 
-    def closeEvent(self, event) -> None:
+    def shutdown_login(self) -> None:
+        """工作台交接或关窗时一并撤销自动扫码和未返回的登录探测。"""
+        if self._login_shut_down:
+            return
+        self._login_shut_down = True
+        self._bilibili_check_generation += 1
+        self._bilibili_check_queued.clear()
+        self._stop_qr_login()
         self.shutdown_youtube_login()
+
+    def _stop_qr_login(self) -> None:
+        worker, self._qr_login_worker = self._qr_login_worker, None
+        if worker is not None:
+            worker.stop()
+            worker.deleteLater()
+
+    def closeEvent(self, event) -> None:
+        self.shutdown_login()
         super().closeEvent(event)
 
     def _ensure_qr_login(self, force_restart: bool = False) -> None:
@@ -1969,26 +1985,45 @@ class VideoDownloadPage(QWidget):
     def _start_qr_login_unless_logged_in(
         self, profile: BilibiliAccountProfile | None, force_restart: bool = False
     ) -> None:
+        if self._login_shut_down:
+            return
         if profile is not None:
             self._apply_account_profile(profile)
             self.qr_placeholder.set_message("当前已登录，如需重新扫码可点击刷新状态")
             return
 
         self._clear_account_profile()
-        if self._qr_login_worker is not None and self._qr_login_worker.isRunning():
+        if self._qr_login_worker is not None:
             if not force_restart:
                 return
-            self._qr_login_worker.stop()
-            self._qr_login_worker.wait(2000)
+            self._stop_qr_login()
 
         self.qr_placeholder.set_message("正在生成二维码…")
         self._qr_login_worker = BilibiliQrLoginWorker(self.cookie_manager, self)
-        self._qr_login_worker.qrReady.connect(self._handle_qr_ready)
-        self._qr_login_worker.loginStatusChanged.connect(self._handle_qr_status_changed)
-        self._qr_login_worker.loginSucceeded.connect(self._handle_qr_login_succeeded)
-        self._qr_login_worker.loginFailed.connect(self._handle_qr_login_failed)
-        self._qr_login_worker.finished.connect(self._handle_qr_worker_finished)
+        self._qr_login_worker.resultReady.connect(self._handle_qr_result, Qt.ConnectionType.QueuedConnection)
         self._qr_login_worker.start()
+
+    def _handle_qr_result(self, result: object) -> None:
+        """已排队的结果可能属于已注销或已刷新的一轮，只有当前会话能更改帐号。"""
+        if self._qr_login_worker is None or self.sender() is not self._qr_login_worker:
+            return
+        if isinstance(result, QrLoginTicket):
+            self._handle_qr_ready(result.image_bytes, result.login_url)
+            self._handle_qr_status_changed({"code": 86101, "message": "请使用哔哩哔哩 App 扫码"})
+        elif isinstance(result, QrLoginStatus):
+            self._handle_qr_status_changed({"code": result.code, "message": result.message, "success": result.success})
+        elif isinstance(result, BilibiliQrLoginService):
+            try:
+                path = result.save_login_cookies()
+            except OSError as exc:
+                self._handle_qr_login_failed(str(exc))
+            else:
+                self._handle_qr_login_succeeded(str(path))
+        elif isinstance(result, str):
+            self._handle_qr_login_failed(result)
+        elif result is None:
+            self._stop_qr_login()
+            self._handle_qr_worker_finished()
 
     def _handle_qr_ready(self, image_bytes: bytes, login_url: str) -> None:
         self.qr_placeholder.set_qr_image(image_bytes, login_url)
@@ -2041,7 +2076,6 @@ class VideoDownloadPage(QWidget):
         self.parse_status_label.setText(f"Bilibili 扫码登录失败：{message}")
 
     def _handle_qr_worker_finished(self) -> None:
-        self._qr_login_worker = None
         if (
             self._bilibili_profile is not None
             or self.cookie_manager.has_cookie()

@@ -3,11 +3,15 @@ from __future__ import annotations
 import threading
 import time
 from collections.abc import Callable, Iterator
+from email.message import Message
 
 import pytest
-from PyQt6.QtWidgets import QApplication
+from PyQt6 import sip
+from PyQt6.QtCore import QThread, Qt
+from PyQt6.QtWidgets import QApplication, QMainWindow, QStackedWidget, QWidget
 
 from krok_helper.settings import AppSettings
+from krok_helper.video_download.bilibili_auth import BilibiliQrLoginService, QrLoginTicket
 from krok_helper.video_download.cookie_manager import BilibiliAccountProfile, CookieManager
 from krok_helper.video_download.video_download_page import VideoDownloadPage
 
@@ -119,3 +123,68 @@ def test_request_during_probe_runs_a_fresh_probe(monkeypatch, qr_starts) -> None
         probe.release.set()
 
         _wait_until(lambda: probe.calls == 2 and page._bilibili_check_inflight is None)
+
+
+@pytest.mark.parametrize("action", ["complete", "cancel_queued", "destroy_during_poll"])
+def test_qr_result_only_commits_while_its_page_owns_the_login(monkeypatch, tmp_path, action):
+    """真实页面自动启动扫码。覆盖主窗口销毁时的在途请求，以及已排队的扫码成功回调。"""
+    cookie = tmp_path / "bilibili.txt"
+    monkeypatch.setattr(CookieManager, "resolved_cookie_path", lambda *args: cookie)
+    monkeypatch.setattr(CookieManager, "get_account_profile", lambda *args: None)
+    monkeypatch.setattr(CookieManager, "check_login_status", lambda *args: False)
+    monkeypatch.setattr(VideoDownloadPage, "_refresh_youtube_cookie_status", lambda self: None)
+    monkeypatch.setattr(BilibiliQrLoginService, "request_qr_ticket", lambda self: QrLoginTicket("", "qa", b""))
+    entered, release = threading.Event(), threading.Event()
+    threads = []
+
+    def poll_response(service, url):
+        threads.append(threading.current_thread())
+        entered.set()
+        assert release.wait(10), "测试未放行正在等待的扫码请求"
+        headers = Message()
+        headers["Set-Cookie"] = "SESSDATA=qa-cookie; Domain=.bilibili.com; Path=/"
+        return {"data": {"code": 0}}, headers
+
+    monkeypatch.setattr(BilibiliQrLoginService, "_request_json_with_headers", poll_response)
+    # 复现 .ips 中的对象父链：QMainWindow → QWidget → QWidget → QStackedWidget → 下载页。
+    host = QMainWindow()
+    central = QWidget(host)
+    host.setCentralWidget(central)
+    stack = QStackedWidget(QWidget(central))
+    page = VideoDownloadPage(AppSettings(), lambda: None, host)
+    stack.addWidget(page)
+    try:
+        _wait_until(entered.is_set)
+        assert page.parent() is stack
+        assert not page.findChildren(QThread, options=Qt.FindChildOption.FindDirectChildrenOnly)
+        if action == "destroy_during_poll":
+            page.shutdown_login()
+            sip.delete(host)
+        release.set()
+        # 网络已完成，但 GUI 队列尚未处理这次成功结果，Cookie 必须尚未写入。
+        threads[0].join(5)
+        assert not threads[0].is_alive() and not cookie.exists()
+        if action == "complete":
+            _wait_until(lambda: page._qr_login_worker is None)
+            assert "qa-cookie" in cookie.read_text(encoding="utf-8")
+        else:
+            if action == "cancel_queued":
+                page.shutdown_login()
+            QApplication.processEvents()
+            assert not cookie.exists()
+    finally:
+        release.set()
+        if not sip.isdeleted(host):
+            page.shutdown_login()
+            sip.delete(host)
+
+
+def test_shutdown_drops_inflight_login_probe_before_it_can_start_qr(monkeypatch, qr_starts):
+    """工作台已交接后，先前的匿名登录探测不能补开一轮新的二维码请求。"""
+    probe = _BlockingProbe(None)
+    for page in _make_page(monkeypatch, probe):
+        _wait_until(lambda: probe.calls == 1)
+        page.shutdown_login()
+        probe.release.set()
+        _wait_until(lambda: page._bilibili_check_inflight is None)
+        assert qr_starts == []

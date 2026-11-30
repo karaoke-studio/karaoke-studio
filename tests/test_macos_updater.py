@@ -87,13 +87,14 @@ def test_update_handoff_retains_dirty_sug_recovery(tmp_path):
     host = SimpleNamespace(
         lyrics_timing_page=page,
         audio_merge_page=SimpleNamespace(shutdown=lambda: released.append("merge")),
+        video_download_page=SimpleNamespace(shutdown_login=lambda: released.append("login")),
         _shutdown_audio_separation=lambda **_: True,
         _save_all_settings=lambda: None,
     )
     KrokHelperQtApp._prepare_force_quit_for_update(host)
     KrokHelperQtApp._prepare_force_quit_for_update(host)
     assert recovery.read_bytes() == b"recoverable project"
-    assert released == ["merge", True]
+    assert released == ["merge", "login", True]
 
 
 @pytest.mark.parametrize("failure", ["disk", "busy", "subtitle"])

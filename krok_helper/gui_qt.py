@@ -2708,19 +2708,8 @@ class KrokHelperQtApp(QMainWindow):
                         "强制退出前保存 %s 恢复数据失败", attr_name, exc_info=True
                     )
 
-        subtitle_page = getattr(self, "subtitle_render_page", None)
-        shutdown_subtitle = (
-            getattr(subtitle_page, "shutdown_for_host_exit", None)
-            if subtitle_page is not None
-            else None
-        )
-        if callable(shutdown_subtitle):
-            try:
-                shutdown_subtitle()
-            except Exception:
-                logging.getLogger(__name__).warning(
-                    "更新强制退出前关闭字幕预览资源失败", exc_info=True
-                )
+        # 更新不会逐个关闭页面，复用普通退出的登录和字幕资源收尾。
+        KrokHelperQtApp._release_embedded_page_workers(self)
 
         # Update handoff has no save/discard decision: flush_unsaved() wrote the
         # only recoverable copy. Normal close cleanup would delete that copy.
@@ -2797,7 +2786,7 @@ class KrokHelperQtApp(QMainWindow):
         from the host or live QThreads/QMediaPlayers get destroyed while running.
         """
         download_page = getattr(self, "video_download_page", None)
-        shutdown_login = getattr(download_page, "shutdown_youtube_login", None)
+        shutdown_login = getattr(download_page, "shutdown_login", None)
         if callable(shutdown_login):
             shutdown_login()
         subtitle_page = getattr(self, "subtitle_render_page", None)

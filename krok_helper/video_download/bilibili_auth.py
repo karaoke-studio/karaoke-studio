@@ -6,6 +6,7 @@ import json
 import urllib.parse
 import urllib.request
 from dataclasses import dataclass
+from pathlib import Path
 
 from .cookie_manager import CookieManager
 
@@ -49,7 +50,7 @@ class BilibiliQrLoginService:
             image_bytes=self._fetch_qr_image_bytes(login_url),
         )
 
-    def poll_login(self, qrcode_key: str) -> QrLoginStatus:
+    def poll_login(self, qrcode_key: str, *, save_cookies: bool = True) -> QrLoginStatus:
         poll_url = f"{BILIBILI_QR_POLL_URL}?qrcode_key={urllib.parse.quote(qrcode_key)}"
         payload, response_headers = self._request_json_with_headers(poll_url)
         data = payload.get("data") or {}
@@ -60,9 +61,14 @@ class BilibiliQrLoginService:
             self._persist_login_cookies(response_headers, redirect_url)
             if redirect_url:
                 self._request_text(redirect_url)
-            self._cookie_manager.save_cookie_jar(self._cookie_jar)
+            if save_cookies:
+                self.save_login_cookies()
             return QrLoginStatus(code=code, message="登录成功", success=True)
         return QrLoginStatus(code=code, message=message or self._fallback_message(code), success=False)
+
+    def save_login_cookies(self) -> Path:
+        """写入本轮扫码产生的 Cookie；界面可在确认仍是当前会话后再提交。"""
+        return self._cookie_manager.save_cookie_jar(self._cookie_jar)
 
     def _request_json(self, url: str) -> dict:
         with self._opener.open(self._make_request(url), timeout=20) as response:
