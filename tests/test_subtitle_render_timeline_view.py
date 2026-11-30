@@ -208,6 +208,142 @@ def test_single_line_mode_badge_is_one_of_one() -> None:
     assert [row.label for row in data.rows.values()] == ["1/1", "1/1"]
 
 
+@pytest.mark.parametrize("manual_end", [None, 3000])
+def test_takeover_warning_matches_real_render_handoff(qapp, manual_end) -> None:
+    from krok_helper.subtitle_render.engine.painter import display_lines_for_style
+    from krok_helper.subtitle_render.engine.layout.display.schedule import display_schedule_from_items
+    from krok_helper.subtitle_render.engine.render.adapters.timeline_projection import (
+        timeline_display_for_style,
+    )
+
+    track = TimingTrack(lines=[
+        TimingLine(chars=[TimingChar("前句", 1000)], end_ms=2000,
+                   display_end_override_ms=manual_end),
+        TimingLine(chars=[TimingChar("后句", 2050)], end_ms=5000, break_before="page"),
+    ])
+    style = Style(
+        font_family="Arial", font_family_latin="Arial",
+        entry_anim="none", exit_anim="fade", exit_fade_ms=400,
+        exit_anim_protect_ms=250, overlap_fallback_mode="displace",
+    )
+    items = display_lines_for_style(track, style, logical_w=1280, logical_h=720)
+    schedule = display_schedule_from_items(track, items)
+    data = timeline_display_for_style(
+        track, style, display_lines=display_lines_for_style, logical_w=1280, logical_h=720,
+    )
+    warning = data.wipe_warnings[0]
+    assert warning.hide_ms == schedule[0][2] == schedule[1][1] == 2050
+    assert warning.start_ms == warning.exit_start_ms == 1800
+    assert warning.end_ms == 2000
+    assert 1 not in data.wipe_warnings
+    assert data.windows[0] == (items[0].display_start_ms, items[0].display_end_ms)
+    if manual_end is not None:
+        assert data.windows[0][1] == manual_end
+    assert track.lines[0].end_ms == 2000
+    assert track.lines[0].display_end_override_ms == manual_end
+
+
+@pytest.mark.parametrize(
+    "hide,exit_ms,animation,expected",
+    [
+        (1500, 250, "fade", (1250, 2000)),
+        (2050, 250, "fade", (1800, 2000)),
+        (2050, 250, "none", None),  # Disabled exit cannot eat the final 200ms.
+        (1500, 250, "none", (1500, 2000)),  # Instant takeover still clips singing.
+        (2250, 250, "fade", None),  # Exactly at the singing end is safe.
+        (1100, 500, "fade", (1000, 2000)),  # Entire singing interval is affected.
+    ],
+)
+def test_takeover_warning_uses_effective_animation_and_singing_bounds(
+    hide, exit_ms, animation, expected,
+) -> None:
+    from krok_helper.subtitle_render.engine.timing.timeline import DisplayLine
+    from krok_helper.subtitle_render.engine.render.adapters.timeline_projection import (
+        timeline_display_for_style,
+    )
+
+    line = TimingLine(chars=[TimingChar("字", 1000)], end_ms=2000,
+                      animation_override=LineAnimationOverride(exit_anim=animation))
+    track = TimingTrack(lines=[line])
+    item = DisplayLine(line, 0, 0, 3000, takeover_end_ms=hide, takeover_exit_ms=exit_ms)
+    data = timeline_display_for_style(
+        track, Style(exit_anim="fade"), display_lines=lambda *_a, **_k: [item],
+    )
+    if expected is None:
+        assert data.wipe_warnings == {}
+    else:
+        warning = data.wipe_warnings[0]
+        assert (warning.start_ms, warning.end_ms) == expected
+    assert data.windows[0] == (0, 3000)
+
+
+def test_wipe_warning_paint_hover_offset_and_clear(qapp, monkeypatch) -> None:
+    from krok_helper.subtitle_render.engine.render.adapters.timeline_projection import (
+        TimelineDisplay, TimelineRow, TimelineWipeWarning,
+    )
+
+    track = _make_track()
+    widget = TrackTimelineView()
+    widget.resize(1000, 180)
+    widget.set_tracks([("主字幕", track), ("副字幕", track)])
+    widget.set_duration(10_000)
+    rows = {0: TimelineRow(0, 2, "default", "二行布局")}
+    windows = {0: (500, 3200)}
+    normal = TimelineDisplay(windows, rows)
+    warning = TimelineWipeWarning(1800, 2600, 1800, 2050)
+    warned = TimelineDisplay(windows, rows, {0: warning})
+    widget.set_display_windows([normal, normal])
+    before = widget.grab().toImage()
+    widget.set_display_windows([warned, normal])
+    assert widget._lanes_pixmap is None
+    after = widget.grab().toImage()
+    assert before != after
+    block = widget._lanes[0].blocks[0]
+    assert (block.start_ms, block.end_ms) == (1000, 2600)
+    assert widget._lanes[1].blocks[0].wipe_warning is None
+    _lane, lane_rect = widget._lane_geometry()[0]
+    # Original lyric cells remain clickable and unaffected cells retain their fill.
+    x, y = round(widget._x_for_ms(1200)), round(lane_rect.top() + 5)
+    assert before.pixelColor(x, y) == after.pixelColor(x, y)
+    x = round(widget._x_for_ms(2400))
+    assert before.pixelColor(x, y) != after.pixelColor(x, y)
+    assert widget._hit_test(x, y)[1] == block
+    shown = []
+    monkeypatch.setattr(
+        "krok_helper.subtitle_render.frontend.editor.timeline_view.show_fluent_tooltip",
+        lambda text, **_kwargs: shown.append(text),
+    )
+    badge = widget._row_badge_rect(block, lane_rect)
+    _move(widget, badge.center().x(), badge.center().y())
+    assert "走字受挤压" in shown[-1]
+    assert "退场开始：00:01.800" in shown[-1]
+    assert "完全消失：00:02.050" in shown[-1]
+    assert "原走字结束：00:02.600" in shown[-1]
+    assert "受影响走字：800 ms" in shown[-1]
+    _click(widget, widget._x_for_ms(2400), lane_rect.center().y())
+    assert widget._selected == (0, 0)
+    assert "走字受挤压" in widget._animation_tooltip(0, block, entry=False)
+    assert not widget.grab().isNull()
+
+    widget.refresh_tracks()
+    widget.set_timing_display_offset(2000)
+    shifted = widget._lanes[0].blocks[0].wipe_warning
+    assert shifted == TimelineWipeWarning(3800, 4600, 3800, 4050)
+    widget.set_timing_display_offset(3000)
+    assert widget._lanes[0].blocks[0].wipe_warning.hide_ms == 5050
+    assert track.lines[0].end_ms == 2600
+    assert track.lines[0].display_end_override_ms is None
+    # New resolver results and old-style window callers both clear stale warnings.
+    widget.set_display_windows([normal, normal])
+    assert widget._lanes[0].blocks[0].wipe_warning is None
+    widget.set_display_windows([warned, normal])
+    widget.set_display_windows([windows, windows])
+    assert widget._lanes[0].blocks[0].wipe_warning is None
+    widget.set_display_windows([warned, normal])
+    widget.set_tracks([("新轨道", track)])
+    assert widget._lanes[0].blocks[0].wipe_warning is None
+
+
 def test_timeline_accepts_focus_for_host_shortcuts(qapp) -> None:
     widget = TrackTimelineView()
     assert widget.focusPolicy() == Qt.FocusPolicy.StrongFocus

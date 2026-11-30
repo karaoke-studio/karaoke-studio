@@ -63,6 +63,7 @@ from krok_helper.qfluent_compat import hide_fluent_tooltip, show_fluent_tooltip
 from krok_helper.subtitle_render.engine.render.adapters.timeline_projection import (
     TimelineDisplay,
     TimelineRow,
+    TimelineWipeWarning,
     resolve_utopia_visual_intervals,
     source_char_intervals,
 )
@@ -203,6 +204,7 @@ class LineBlock:
     lit_head: object = None
     """指示灯特效挂载行覆盖（None/True/False）；块右下画圆点标记。"""
     display_row: TimelineRow | None = None
+    wipe_warning: TimelineWipeWarning | None = None
 
 
 @dataclass(frozen=True)
@@ -358,6 +360,7 @@ class TrackTimelineView(QWidget):
         self._windows: list[dict[int, tuple[int, int]]] = []
         """宿主推送的显示窗口：每轨 ``行索引 → (上屏, 消失)``（含全局提前/延迟）。"""
         self._display_rows: list[dict[int, TimelineRow]] = []
+        self._wipe_warnings: list[dict[int, TimelineWipeWarning]] = []
         self._color_mode = "row"
         self._style = Style()
         self._selected: Optional[tuple[int, int]] = None
@@ -413,6 +416,7 @@ class TrackTimelineView(QWidget):
         self._track_refs = [track for _name, track in tracks]
         self._windows = []
         self._display_rows = []
+        self._wipe_warnings = []
         self._selected = None
         self._hide_margin_editor()
         self._view_start_ms = 0.0
@@ -426,11 +430,14 @@ class TrackTimelineView(QWidget):
         self, windows: Sequence[dict[int, tuple[int, int]] | TimelineDisplay]
     ) -> None:
         """安装源坐标窗口及可选行位；兼容只推送显示窗口的调用者。"""
-        if any(isinstance(item, TimelineDisplay) for item in windows):
-            self._display_rows = [
-                item.rows if isinstance(item, TimelineDisplay) else {} for item in windows
-            ]
-            self._apply_display_rows()
+        self._display_rows = [
+            item.rows if isinstance(item, TimelineDisplay) else {} for item in windows
+        ]
+        self._wipe_warnings = [
+            item.wipe_warnings if isinstance(item, TimelineDisplay) else {}
+            for item in windows
+        ]
+        self._apply_display_rows()
         offset = self._timing_display_offset_ms
         self._windows = [
             {
@@ -445,11 +452,25 @@ class TrackTimelineView(QWidget):
 
     def _apply_display_rows(self) -> None:
         lanes = []
+        offset = self._timing_display_offset_ms
         for index, lane in enumerate(self._lanes):
             rows = self._display_rows[index] if index < len(self._display_rows) else {}
-            blocks = tuple(replace(block, display_row=rows.get(block.line_index))
-                           for block in lane.blocks)
-            lanes.append(replace(lane, blocks=blocks))
+            warnings = self._wipe_warnings[index] if index < len(self._wipe_warnings) else {}
+            blocks = []
+            for block in lane.blocks:
+                warning = warnings.get(block.line_index)
+                if warning is not None:
+                    warning = replace(
+                        warning,
+                        start_ms=warning.start_ms + offset,
+                        end_ms=warning.end_ms + offset,
+                        exit_start_ms=warning.exit_start_ms + offset,
+                        hide_ms=warning.hide_ms + offset,
+                    )
+                blocks.append(replace(
+                    block, display_row=rows.get(block.line_index), wipe_warning=warning,
+                ))
+            lanes.append(replace(lane, blocks=tuple(blocks)))
         self._lanes = tuple(lanes)
         self._lanes_pixmap = None
 
@@ -1186,6 +1207,9 @@ class TrackTimelineView(QWidget):
         painter.setBrush(fill)
         painter.drawRoundedRect(block_rect, 2.0, 2.0)
 
+        if block.wipe_warning is not None:
+            self._paint_wipe_warning(painter, block, block_rect, rect)
+
         if block.wipe_reverse:
             _paint_wipe_reverse_marker(painter, block_rect, border)
         if block.volume_head is not None or block.lit_head is not None:
@@ -1218,16 +1242,48 @@ class TrackTimelineView(QWidget):
             painter.save()
             badge_font = self._row_badge_font()
             painter.setFont(badge_font)
-            painter.setPen(border)
-            painter.setBrush(QColor(palette().panel_bg))
+            warning = block.wipe_warning is not None
+            painter.setPen(QColor("#B7791F") if warning else border)
+            painter.setBrush(QColor("#FFF3D6") if warning else QColor(palette().panel_bg))
             painter.drawRoundedRect(badge, 2.0, 2.0)
-            if badge.width() >= QFontMetrics(badge_font).horizontalAdvance(block.display_row.label) + 4:
-                painter.setPen(QColor(palette().text_primary))
-                painter.drawText(
-                    badge,
-                    Qt.AlignmentFlag.AlignCenter, block.display_row.label,
-                )
+            label = QFontMetrics(badge_font).elidedText(
+                self._row_badge_text(block), Qt.TextElideMode.ElideRight,
+                max(int(badge.width()) - 4, 0),
+            )
+            painter.setPen(QColor("#855000") if warning else QColor(palette().text_primary))
+            painter.drawText(badge, Qt.AlignmentFlag.AlignCenter, label)
             painter.restore()
+
+    def _paint_wipe_warning(
+        self, painter: QPainter, block: LineBlock, block_rect: QRectF, lane_rect: QRectF,
+    ) -> None:
+        warning = block.wipe_warning
+        left = max(self._x_for_ms(warning.start_ms), block_rect.left(), lane_rect.left())
+        right = min(self._x_for_ms(warning.end_ms), block_rect.right(), lane_rect.right())
+        if right <= left:
+            return
+        area = QRectF(left, block_rect.top(), right - left, block_rect.height())
+        painter.save()
+        painter.setClipRect(area, Qt.ClipOperation.IntersectClip)
+        painter.fillRect(area, QColor(255, 190, 60, 72))
+        painter.setPen(QPen(QColor(180, 110, 15, 100), 1.0))
+        height = area.height()
+        for x in range(math.floor(left - height), math.ceil(right), 8):
+            painter.drawLine(QPointF(x, area.bottom()), QPointF(x + height, area.top()))
+        painter.restore()
+        painter.save()
+        painter.setPen(QPen(QColor("#B7791F"), 1.5, Qt.PenStyle.DashLine))
+        boundary = self._x_for_ms(warning.start_ms)
+        if lane_rect.left() <= boundary <= lane_rect.right():
+            painter.drawLine(QPointF(boundary, area.top()), QPointF(boundary, area.bottom()))
+        painter.restore()
+
+    @staticmethod
+    def _row_badge_text(block: LineBlock) -> str:
+        label = block.display_row.label if block.display_row is not None else ""
+        if block.wipe_warning is not None:
+            return f"! {label} 走字受挤压".strip()
+        return label
 
     @staticmethod
     def _row_badge_font() -> QFont:
@@ -1237,13 +1293,13 @@ class TrackTimelineView(QWidget):
         return font
 
     def _row_badge_rect(self, block: LineBlock, rect: QRectF) -> QRectF | None:
-        if block.display_row is None:
+        if block.display_row is None and block.wipe_warning is None:
             return None
         x0 = max(self._x_for_ms(block.start_ms), rect.left())
         x1 = min(self._x_for_ms(block.end_ms), rect.right())
         if x1 <= x0:
             return None
-        width = QFontMetrics(self._row_badge_font()).horizontalAdvance(block.display_row.label) + 8
+        width = QFontMetrics(self._row_badge_font()).horizontalAdvance(self._row_badge_text(block)) + 8
         return QRectF(x0, rect.top() + 3 - _ROW_BADGE_H,
                       min(float(width), x1 - x0), float(_ROW_BADGE_H))
 
@@ -1705,8 +1761,10 @@ class TrackTimelineView(QWidget):
             f"{_format_precise_ms(range_end)}（{margin_ms} ms）"
         )
         if animation == "none":
-            return f"{head}：{label}"
-        return f"{head}：{label}（{duration_ms} ms）"
+            text = f"{head}：{label}"
+        else:
+            text = f"{head}：{label}（{duration_ms} ms）"
+        return text + _wipe_warning_tooltip(block)
 
     def _line_override_values(
         self, lane_index: int, line_index: int
@@ -1941,4 +1999,19 @@ def _line_block_tooltip(block: LineBlock) -> str:
         f"开始：{_format_precise_ms(block.start_ms)}\n"
         f"结束：{_format_precise_ms(block.end_ms)}\n"
         f"{singer}{block.text}{position}{reverse}{volume}{lit}"
+        f"{_wipe_warning_tooltip(block)}"
+    )
+
+
+def _wipe_warning_tooltip(block: LineBlock) -> str:
+    warning = block.wipe_warning
+    if warning is None:
+        return ""
+    return (
+        "\n\n⚠ 走字受挤压：为给下一句让位，本句在走字完成前退场。"
+        f"\n退场开始：{_format_precise_ms(warning.exit_start_ms)}"
+        f"\n完全消失：{_format_precise_ms(warning.hide_ms)}"
+        f"\n原走字结束：{_format_precise_ms(warning.end_ms)}"
+        f"\n受影响走字：{warning.end_ms - warning.start_ms} ms（斜纹区域）"
+        "\n可缩短入退场动画或调整分页、布局，为本句留出更多时间。"
     )
