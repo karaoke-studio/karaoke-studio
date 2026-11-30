@@ -925,6 +925,7 @@ _original_apply_update = updater_main.apply_update
 
 # Linux 包（4.5.0 起）的可执行文件没有后缀，也不带 D2D sidecar。
 _IS_WINDOWS = sys.platform == "win32"
+_IS_LINUX = sys.platform.startswith("linux")
 _EXE_SUFFIX = ".exe" if _IS_WINDOWS else ""
 PRIMARY_APP_EXE_NAME = "Lin-K Lyrics" + _EXE_SUFFIX
 # 改名前的主程序名。全量更新路径必须与新版主程序一起回写（详见
@@ -1549,7 +1550,13 @@ def _configure_product() -> None:
     updater_main.DEFAULT_USER_AGENT = "KaraokeStudio-Updater/standalone"
     updater_main.setup_logger = _setup_workbench_logger
     updater_main._cleanup_temp_workdir = _cleanup_workbench_temp_workdir
-    updater_main.apply_update = _apply_workbench_update
+    if _IS_LINUX:
+        # Linux 完整包携带 POSIX 链接及外置 QML 模块，走原生文件替换路径。
+        from krok_helper.updater_app.linux_install import apply_update
+
+        updater_main.apply_update = apply_update
+    else:
+        updater_main.apply_update = _apply_workbench_update
     updater_main.launch_main_app = _launch_main_app_workbench
     # 文件锁相关工作台口径（详见各函数 docstring）：
     # - 3s 间隔重试 + 诊断后的最终尝试；
