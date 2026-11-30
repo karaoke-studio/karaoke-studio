@@ -1072,10 +1072,117 @@ def test_scanline_blend_pill_hover_preview_and_tooltip_suppression(qapp) -> None
         qapp.processEvents()
 
 
+def test_post_filter_group_headers_and_hover_follow_the_catalog(qapp) -> None:
+    """逐行检查真实菜单，标题不可选，增加标题后悬停仍显示对应滤镜的样片。"""
+    from PyQt6.QtCore import Qt
+    from PyQt6.QtTest import QTest
+    from krok_helper.subtitle_render.domain.models import POST_FILTER_GROUPS, Style
+
+    host = _Host()
+    host._style = Style()
+    section = EffectsPropertyPageBuilder(host).make_post_filter_section()
+    host._post_filter_enabled_switch.setChecked(True)
+    combo = host._post_filter_kind_combo
+    menu = combo.build_preview_menu()
+    try:
+        section.show()
+        menu.show()
+        qapp.processEvents()
+        row = 0
+        for title, members in POST_FILTER_GROUPS:
+            item = menu.view.item(row)
+            assert menu.view.itemWidget(item).accessibleName() == title
+            assert not (item.flags() & Qt.ItemFlag.ItemIsSelectable)
+            assert menu.row_item_data(row) is None
+            assert menu.preview_for_row(row) is None
+            if row == 0:
+                # 实际点击标题，检查界面既没有换滤镜，也没有提交样式修改。
+                previous = combo.currentData(), host.updates.copy()
+                QTest.mouseClick(
+                    menu.view.viewport(), Qt.MouseButton.LeftButton,
+                    pos=menu.view.visualItemRect(item).center(),
+                )
+                assert (combo.currentData(), host.updates) == previous
+            row += 1
+            for kind, label in members.items():
+                assert menu.row_item_data(row) == kind
+                assert combo.itemText(combo.findData(kind)) == label
+                popover = menu.preview_for_row(row)
+                assert popover is not None and popover.isVisible()
+                assert popover.canvas.effect_key == kind
+                row += 1
+        assert menu.view.count() == row
+        # 末行与原下标差四个标题，触发它应准确选中最后一项。
+        menu.action_for_combo_index(combo.findData("ink_bleed")).trigger()
+        assert combo.currentData() == "ink_bleed"
+        assert host.updates[-1] == {"post_filter_kind": "ink_bleed"}
+    finally:
+        menu.close()
+        menu.deleteLater()
+        section.close()
+        section.deleteLater()
+        qapp.processEvents()
+
+
+def test_post_filter_popup_tabs_filter_without_changing_the_selected_effect(qapp) -> None:
+    """从按钮打开下拉框，逐个点击固定表头，再从筛选结果选中工程滤镜。"""
+    from PyQt6.QtCore import Qt
+    from PyQt6.QtTest import QTest
+    from krok_helper.subtitle_render.domain.models import POST_FILTER_CATEGORY_TABS, POST_FILTER_GROUPS, Style
+
+    host = _Host()
+    host._style = Style()
+    section = EffectsPropertyPageBuilder(host).make_post_filter_section()
+    section.resize(370, 350)
+    host._post_filter_enabled_switch.setChecked(True)
+    combo = host._post_filter_kind_combo
+    try:
+        section.show()
+        qapp.processEvents()
+        QTest.mouseClick(combo, Qt.MouseButton.LeftButton)
+        menu = combo.dropMenu
+        assert menu is not None and menu.isVisible()
+        strip = menu.tab_strip
+        assert strip.isVisible() and strip.geometry().bottom() < menu.view.viewport().geometry().top()
+        buttons = strip.buttons()
+        assert [button.text() for button in buttons.values()] == ["全部", "光学", "形变", "信号", "纹理"]
+        assert buttons["all"].isChecked()
+        selected_before = combo.currentData(), host.updates.copy()
+        for title, members in POST_FILTER_GROUPS:
+            button = buttons[title]
+            assert button.accessibleName() == title
+            QTest.mouseClick(button, Qt.MouseButton.LeftButton)
+            assert menu.isVisible() and button.isChecked()
+            assert (combo.currentData(), host.updates) == selected_before
+            rows = [i for i in range(menu.view.count()) if not menu.view.item(i).isHidden()]
+            assert [menu.row_item_data(i) for i in rows] == list(members)
+        QTest.mouseClick(buttons["all"], Qt.MouseButton.LeftButton)
+        assert all(not menu.view.item(row).isHidden() for row in range(menu.view.count()))
+        assert menu.view.count() == len(POST_FILTER_GROUPS) + combo.count()
+        assert [buttons[title].text() for title, _ in POST_FILTER_GROUPS] == [
+            label for _, label in POST_FILTER_CATEGORY_TABS
+        ]
+
+        # 「纹理」的末行与组合框索引不同，点击实际列表行检查工程里仍选中油墨洇边。
+        QTest.mouseClick(buttons["纹理与介质"], Qt.MouseButton.LeftButton)
+        last = menu.view.item(menu.view.count() - 1)
+        QTest.mouseClick(menu.view.viewport(), Qt.MouseButton.LeftButton,
+                         pos=menu.view.visualItemRect(last).center())
+        assert combo.currentData() == "ink_bleed"
+        assert host.updates[-1] == {"post_filter_kind": "ink_bleed"}
+    finally:
+        if combo.dropMenu is not None:
+            combo.dropMenu.close()
+        section.close()
+        section.deleteLater()
+        # 覆盖快速点选后立即销毁宿主：原菜单淡入时长内不能再访问视口。
+        QTest.qWait(300)
+
+
 def test_post_filter_builder_routes_controls_and_hover_previews(qapp) -> None:
     """画面后期可折叠卡片路由 5 个模型字段，并带实时悬停说明动画预览。"""
-    from PyQt6.QtCore import Qt
     from krok_helper.subtitle_render.domain.models import (
+        POST_FILTER_LABELS,
         Style,
         style_from_dict,
         style_to_dict,
@@ -1095,10 +1202,8 @@ def test_post_filter_builder_routes_controls_and_hover_previews(qapp) -> None:
         assert section.header.text() == "画面后期"
         assert host._post_filter_enabled_switch.isChecked() is False
         assert not section.is_expanded()
-        expected_filters = {"chromatic", "wave", "glitch", "bloom", "ink_bleed",
-                            "film_grain", "tape_distortion", "directional_blur", "starburst"}
         combo = host._post_filter_kind_combo
-        assert {combo.itemData(i) for i in range(combo.count())} == expected_filters
+        assert [combo.itemData(i) for i in range(combo.count())] == list(POST_FILTER_LABELS)
         assert host._post_filter_trigger_pill.currentRouteKey() == "always"
         assert host._post_filter_param_label.text() == "色散角度"
 
@@ -1106,7 +1211,7 @@ def test_post_filter_builder_routes_controls_and_hover_previews(qapp) -> None:
         assert section.is_expanded()
         assert host.updates[-1] == {"post_filter_enabled": True}
 
-        host._post_filter_kind_combo.setCurrentIndex(1)  # wave
+        combo.setCurrentIndex(combo.findData("wave"))
         assert host.updates[-1] == {"post_filter_kind": "wave"}
         assert host._post_filter_param_label.text() == "波动频率"
 

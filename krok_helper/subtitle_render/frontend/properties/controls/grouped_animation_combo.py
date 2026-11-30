@@ -16,26 +16,23 @@ from PyQt6.QtCore import (
     QEvent,
     QObject,
     QPoint,
-    QPointF,
     QRect,
-    QRectF,
-    QSize,
     QTimer,
     Qt,
-    pyqtSignal as Signal,
 )
-from PyQt6.QtGui import QAction, QColor, QCursor, QFont, QPainter, QPen
-from PyQt6.QtWidgets import QHBoxLayout, QSizePolicy, QToolButton, QWidget
+from PyQt6.QtGui import QAction, QCursor
+from PyQt6.QtWidgets import QWidget
 from qfluentwidgets.components.widgets.combo_box import ComboBoxMenu
 from qfluentwidgets.components.widgets.menu import MenuAnimationType
 
 from krok_helper.subtitle_render.frontend.properties.controls.animation_preview import (
     AnimationPreviewPopover,
+    MenuGroupHeader,
 )
 from krok_helper.subtitle_render.frontend.properties.controls.inputs import (
     WheelFocusedComboBox,
 )
-from krok_helper.subtitle_render.frontend.widgets.theme import palette
+from .menu_category_tabs import MenuCategoryTabs
 
 
 @dataclass(frozen=True)
@@ -143,161 +140,6 @@ EXIT_ANIMATION_GROUPS: tuple[AnimationGroupSpec, ...] = (
 )
 
 
-class _CategoryTabButton(QToolButton):
-    """Self-painted compact category pill following the live theme palette."""
-
-    def __init__(self, key: str, label: str, parent: Optional[QWidget] = None) -> None:
-        super().__init__(parent)
-        self._key = key
-        self._label = label
-        self.setCheckable(True)
-        self.setAutoExclusive(True)
-        self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        self.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.setFixedHeight(25)
-        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
-
-    @property
-    def category_key(self) -> str:
-        return self._key
-
-    def enterEvent(self, event: Any) -> None:  # noqa: N802
-        self.update()
-        super().enterEvent(event)
-
-    def leaveEvent(self, event: Any) -> None:  # noqa: N802
-        self.update()
-        super().leaveEvent(event)
-
-    def sizeHint(self) -> QSize:  # noqa: N802
-        return QSize(44, 24)
-
-    def paintEvent(self, event: Any) -> None:  # noqa: N802
-        p = palette()
-        dark = bool(getattr(p, "is_dark", False))
-        painter = QPainter(self)
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-
-        rect = QRectF(0.5, 0.5, self.width() - 1.0, self.height() - 1.0)
-        if self.isChecked():
-            bg = QColor(p.accent_primary)
-            border = QColor(p.accent_primary)
-            fg = QColor("#FFFFFF")
-        elif self.underMouse():
-            bg = QColor(p.secondary_button_hover_bg)
-            border = QColor(p.secondary_button_hover_border)
-            fg = QColor(p.text_primary)
-        else:
-            bg = QColor(p.progress_bg if not dark else p.secondary_button_bg)
-            border = QColor(p.card_border)
-            fg = QColor(p.text_secondary)
-
-        painter.setPen(QPen(border, 1.0))
-        painter.setBrush(bg)
-        painter.drawRoundedRect(rect, 6.0, 6.0)
-
-        font = QFont("Microsoft YaHei UI")
-        font.setPointSizeF(8.2)
-        if self.isChecked():
-            font.setWeight(QFont.Weight.DemiBold)
-        painter.setFont(font)
-        painter.setPen(fg)
-        painter.drawText(rect, Qt.AlignmentFlag.AlignCenter, self._label)
-        painter.end()
-
-
-class _CategoryTabStrip(QWidget):
-    """Pinned top filter bar inside :class:`GroupedComboBoxMenu`."""
-
-    categoryChanged = Signal(str)
-
-    def __init__(
-        self,
-        groups: Sequence[AnimationGroupSpec],
-        parent: Optional[QWidget] = None,
-    ) -> None:
-        super().__init__(parent)
-        self._buttons: dict[str, _CategoryTabButton] = {}
-        layout = QHBoxLayout(self)
-        layout.setContentsMargins(0, 0, 0, 5)
-        layout.setSpacing(5)
-
-        tabs = [("all", "全部")] + [(g.key, g.tab_label) for g in groups]
-        for key, label in tabs:
-            btn = _CategoryTabButton(key, label, self)
-            btn.clicked.connect(lambda _checked=False, k=key: self.categoryChanged.emit(k))
-            layout.addWidget(btn, 1)
-            self._buttons[key] = btn
-
-        self._buttons["all"].setChecked(True)
-        self.setFixedHeight(31)
-
-    def paintEvent(self, event: Any) -> None:  # noqa: N802
-        # Crisp hairline separating the pinned category bar from the scrolling list.
-        p = palette()
-        painter = QPainter(self)
-        painter.setPen(QPen(QColor(p.card_border), 1.0))
-        y = float(self.height()) - 0.5
-        painter.drawLine(QPointF(0.0, y), QPointF(float(self.width()), y))
-        painter.end()
-
-    def set_category(self, key: str) -> None:
-        btn = self._buttons.get(key)
-        if btn is not None:
-            btn.setChecked(True)
-
-    def buttons(self) -> dict[str, _CategoryTabButton]:
-        return dict(self._buttons)
-
-
-class _GroupHeaderWidget(QWidget):
-    """Non-selectable visual section divider inside the animation popup list."""
-
-    _HEIGHT = 24
-
-    def __init__(self, title: str, count: int, parent: Optional[QWidget] = None) -> None:
-        super().__init__(parent)
-        self._title = f"{title} ({count})"
-        self.setFixedHeight(self._HEIGHT)
-        self.resize(240, self._HEIGHT)
-
-    def paintEvent(self, event: Any) -> None:  # noqa: N802
-        p = palette()
-        painter = QPainter(self)
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-
-        font = QFont("Microsoft YaHei UI")
-        font.setPointSizeF(7.8)
-        font.setWeight(QFont.Weight.DemiBold)
-        painter.setFont(font)
-        fm = painter.fontMetrics()
-
-        left = 12.0
-        cy = self.height() / 2.0 + 1.0
-        # Small accent dot before the group name.
-        dot = QColor(p.accent_primary)
-        dot.setAlpha(185)
-        painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(dot)
-        painter.drawEllipse(QPointF(left + 2.5, cy), 2.3, 2.3)
-
-        text_x = left + 9.0
-        painter.setPen(QColor(p.text_hint))
-        painter.drawText(
-            QRectF(text_x, 0.0, self.width() - text_x - 10.0, float(self.height())),
-            Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
-            self._title,
-        )
-
-        # Subtle horizontal divider line extending to the right edge.
-        line_x = text_x + fm.horizontalAdvance(self._title) + 8.0
-        if line_x < self.width() - 10.0:
-            divider = QColor(p.card_border)
-            painter.setPen(QPen(divider, 1.0))
-            painter.drawLine(QPointF(line_x, cy), QPointF(self.width() - 10.0, cy))
-        painter.end()
-
-
 def _infer_animation_direction(groups: Sequence[AnimationGroupSpec]) -> str:
     """Infer ``'exit'`` vs ``'entry'`` from a group specification tuple."""
     values = {val for group in groups for val in group.values}
@@ -309,10 +151,7 @@ def _infer_animation_direction(groups: Sequence[AnimationGroupSpec]) -> str:
 class GroupedComboBoxMenu(ComboBoxMenu):
     """Stable Fluent dropdown menu with pinned category tabs and group headers."""
 
-    _TAB_TOP_INSET = 6
-    _TAB_SIDE_INSET = 10
-    _TAB_GAP = 6
-    _MIN_MENU_WIDTH = 276
+    _MIN_MENU_WIDTH = MenuCategoryTabs.MIN_MENU_WIDTH
     _PREVIEW_SHOW_DELAY_MS = 110
     _PREVIEW_HIDE_DELAY_MS = 60
     _PREVIEW_CURSOR_POLL_MS = 50
@@ -354,11 +193,10 @@ class GroupedComboBoxMenu(ComboBoxMenu):
         self._preview_cursor_timer.setInterval(self._PREVIEW_CURSOR_POLL_MS)
         self._preview_cursor_timer.timeout.connect(self._sync_preview_with_cursor)
 
-        self._tab_strip = _CategoryTabStrip(self._groups, self.view)
+        tabs = tuple((group.key, group.tab_label, group.header_label) for group in self._groups)
+        self._tab_strip = MenuCategoryTabs(tabs, self.view)
         self._tab_strip.categoryChanged.connect(self.set_category)
         self._tab_strip.installEventFilter(self)
-        self._tab_strip.raise_()
-        self._tab_strip.show()
 
         self.setMouseTracking(True)
         self.view.setMouseTracking(True)
@@ -371,8 +209,6 @@ class GroupedComboBoxMenu(ComboBoxMenu):
         )
         self.aboutToHide.connect(self.hide_preview)
 
-        top_margin = self._TAB_TOP_INSET + self._tab_strip.height() + self._TAB_GAP
-        self.view.setViewportMargins(0, top_margin, 0, 6)
         self.setMaxVisibleItems(12)
 
     @property
@@ -384,7 +220,7 @@ class GroupedComboBoxMenu(ComboBoxMenu):
         return self._active_category
 
     @property
-    def tab_strip(self) -> _CategoryTabStrip:
+    def tab_strip(self) -> MenuCategoryTabs:
         return self._tab_strip
 
     def preview_popover(self) -> Optional[AnimationPreviewPopover]:
@@ -408,7 +244,7 @@ class GroupedComboBoxMenu(ComboBoxMenu):
         return pop
 
     def add_group_header(self, category_key: str, title: str, count: int) -> None:
-        header = _GroupHeaderWidget(title, count, self)
+        header = MenuGroupHeader(title, count, self)
         self.addWidget(header, selectable=False)
         self._row_meta.append((category_key, True))
         self._row_anim.append(("", ""))
@@ -650,26 +486,11 @@ class GroupedComboBoxMenu(ComboBoxMenu):
         self.view.verticalScrollBar().setValue(0)
         self.view.viewport().update()
 
-    def _layout_tab_strip(self) -> None:
-        width = max(120, self.view.width() - self._TAB_SIDE_INSET * 2)
-        self._tab_strip.setGeometry(
-            self._TAB_SIDE_INSET,
-            self._TAB_TOP_INSET,
-            width,
-            self._tab_strip.height(),
-        )
-        self._tab_strip.raise_()
-
-    def resizeEvent(self, event: Any) -> None:  # noqa: N802
-        super().resizeEvent(event)
-        self._layout_tab_strip()
-
     def exec(self, pos, ani=True, aniType=MenuAnimationType.DROP_DOWN):  # noqa: A003
         # Use MenuAnimationType.NONE to avoid qfluentwidgets 1.11.2 close-animation race.
         self.view.setMinimumWidth(max(self.view.minimumWidth(), self._MIN_MENU_WIDTH))
         self.view.adjustSize(pos, MenuAnimationType.NONE)
         self.adjustSize()
-        self._layout_tab_strip()
         return super().exec(pos, False, MenuAnimationType.NONE)
 
 

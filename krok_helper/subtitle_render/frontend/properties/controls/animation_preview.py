@@ -9,6 +9,7 @@ live QPainter preview of the hovered animation using the sample lyric
 from __future__ import annotations
 
 import math
+from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any, Callable, Optional
 
@@ -44,6 +45,8 @@ from PyQt6.QtWidgets import (
 )
 from qfluentwidgets.components.widgets.combo_box import ComboBoxMenu
 from qfluentwidgets.components.widgets.menu import MenuAnimationType
+
+from .menu_category_tabs import MenuCategoryTabs
 
 from krok_helper.subtitle_render.domain.models import Style
 from krok_helper.subtitle_render.domain.paint import KaraokeColors, KaraokeColorState
@@ -3081,6 +3084,48 @@ class PreviewPopoverFrame(QFrame):
         super().hideEvent(event)
 
 
+class MenuGroupHeader(QWidget):
+    """入退场动画与画面滤镜共用的弹出菜单分组标题。"""
+
+    def __init__(self, title: str, count: int, parent: Optional[QWidget] = None) -> None:
+        super().__init__(parent)
+        self._title = f"{title} ({count})"
+        self.setAccessibleName(title)
+        self.setFixedHeight(24)
+        self.resize(240, self.height())
+
+    def paintEvent(self, event: Any) -> None:  # noqa: N802
+        p = palette()
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        font = QFont("Microsoft YaHei UI")
+        font.setPointSizeF(7.8)
+        font.setWeight(QFont.Weight.DemiBold)
+        painter.setFont(font)
+
+        # 标题沿用动画菜单的小圆点、分组数量和随主题变化的横线。
+        left = 12.0
+        cy = self.height() / 2.0 + 1.0
+        dot = QColor(p.accent_primary)
+        dot.setAlpha(185)
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(dot)
+        painter.drawEllipse(QPointF(left + 2.5, cy), 2.3, 2.3)
+
+        text_x = left + 9.0
+        painter.setPen(QColor(p.text_hint))
+        painter.drawText(
+            QRectF(text_x, 0.0, self.width() - text_x - 10.0, float(self.height())),
+            Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
+            self._title,
+        )
+        line_x = text_x + painter.fontMetrics().horizontalAdvance(self._title) + 8.0
+        if line_x < self.width() - 10.0:
+            painter.setPen(QPen(QColor(p.card_border), 1.0))
+            painter.drawLine(QPointF(line_x, cy), QPointF(self.width() - 10.0, cy))
+        painter.end()
+
+
 class HoverPreviewComboMenu(ComboBoxMenu):
     """Generic Fluent dropdown menu with reliable Windows hover preview + cursor watchdog."""
 
@@ -3097,11 +3142,13 @@ class HoverPreviewComboMenu(ComboBoxMenu):
         super().__init__(parent=parent)
         self._popover_factory = popover_factory
         self._configure_popover = configure_popover
-        self._row_payloads: list[tuple[Any, str]] = []
+        # 按可视行号查找预览数据。标题没有条目，鼠标移到标题时会收起样片。
+        self._row_payloads: dict[int, tuple[Any, str]] = {}
         self._combo_actions: dict[int, QAction] = {}
         self._preview_popover: Optional[PreviewPopoverFrame] = None
         self._hovered_row = -1
         self._pending_preview_row = -1
+        self.tab_strip: Optional[MenuCategoryTabs] = None
 
         self._preview_show_timer = QTimer(self)
         self._preview_show_timer.setSingleShot(True)
@@ -3128,16 +3175,42 @@ class HoverPreviewComboMenu(ComboBoxMenu):
         )
         self.aboutToHide.connect(self.hide_preview)
 
+    def add_category_tabs(self, labels: Mapping[str, str], group_for_id: Mapping[str, str]) -> None:
+        """在有分组的菜单上方固定筛选按钮，短名用于显示，全名用于提示。"""
+        tabs = tuple((title, short_label, title) for title, short_label in labels.items())
+        self.tab_strip = MenuCategoryTabs(tabs, self.view)
+        self.tab_strip.installEventFilter(self)
+        self.view.setMinimumWidth(max(self.view.minimumWidth(), self.tab_strip.MIN_MENU_WIDTH))
+
+        def filter_rows(category: str) -> None:
+            """筛选仅改变可见行，不触发滤镜选择；分组视图只显示匹配的选项。"""
+            self.hide_preview()
+            for row in range(self.view.count()):
+                visible = category == "all" or group_for_id.get(self.row_item_data(row)) == category
+                self.view.item(row).setHidden(not visible)
+            # 键盘焦点不能留在隐藏的旧行上。
+            current = self.view.currentItem()
+            if current is not None and current.isHidden():
+                self.view.setCurrentRow(-1)
+            self.view.verticalScrollBar().setValue(0)
+
+        self.tab_strip.categoryChanged.connect(filter_rows)
+
+    def add_group_header(self, title: str, count: int) -> None:
+        """插入不可选的标题行，不占用组合框内的选项索引。"""
+        header = MenuGroupHeader(title, count, self)
+        self.addWidget(header, selectable=False)
+
     def add_preview_action(self, combo_index: int, item_data: Any, action: QAction) -> None:
         self.addAction(action)
-        self._row_payloads.append((item_data, action.text()))
+        self._row_payloads[self.view.count() - 1] = (item_data, action.text())
         self._combo_actions[combo_index] = action
 
     def action_for_combo_index(self, combo_index: int) -> Optional[QAction]:
         return self._combo_actions.get(combo_index)
 
     def row_item_data(self, row: int) -> Any:
-        if 0 <= row < len(self._row_payloads):
+        if row in self._row_payloads:
             return self._row_payloads[row][0]
         return None
 
@@ -3182,7 +3255,7 @@ class HoverPreviewComboMenu(ComboBoxMenu):
         if item is None or item.isHidden():
             return -1
         row = self.view.row(item)
-        return row if 0 <= row < len(self._row_payloads) else -1
+        return row if row in self._row_payloads else -1
 
     def preview_for_row(
         self,
@@ -3192,7 +3265,7 @@ class HoverPreviewComboMenu(ComboBoxMenu):
     ) -> Optional[PreviewPopoverFrame]:
         self._preview_show_timer.stop()
         self._preview_hide_timer.stop()
-        if not (0 <= row < len(self._row_payloads)):
+        if row not in self._row_payloads:
             self.hide_preview()
             return None
         item = self.view.item(row)
@@ -3225,7 +3298,7 @@ class HoverPreviewComboMenu(ComboBoxMenu):
             viewport.update()
 
     def _schedule_preview_for_row(self, row: int) -> None:
-        if not (0 <= row < len(self._row_payloads)):
+        if row not in self._row_payloads:
             self._schedule_hide_preview()
             return
         self._preview_hide_timer.stop()
@@ -3300,6 +3373,8 @@ class HoverPreviewComboMenu(ComboBoxMenu):
         elif watched is self.view:
             if event.type() in (QEvent.Type.Leave, QEvent.Type.HoverLeave):
                 self.hide_preview()
+        elif watched is self.tab_strip and event.type() in (QEvent.Type.Enter, QEvent.Type.HoverEnter):
+            self.hide_preview()
         return super().eventFilter(watched, event)
 
     def mouseMoveEvent(self, event: Any) -> None:  # noqa: N802
@@ -3315,6 +3390,13 @@ class HoverPreviewComboMenu(ComboBoxMenu):
 
     def hideEvent(self, event: Any) -> None:  # noqa: N802
         self.hide_preview()
+        # 宿主主题可以给菜单强制启用淡入。快速选中时先停掉位置和透明度动画，
+        # 避免关闭后到达的 valueChanged 再访问已释放的列表视口。
+        manager = getattr(self, "aniManager", None)
+        if manager is not None:
+            position_animation = manager.ani
+            animation_group = position_animation.group()
+            (animation_group or position_animation).stop()
         super().hideEvent(event)
 
     def closeEvent(self, event: Any) -> None:  # noqa: N802
@@ -3342,6 +3424,15 @@ class HoverPreviewComboBox(WheelFocusedComboBox):
         self._popover_factory = popover_factory
         self._configure_popover = configure_popover
         self._min_menu_width = int(min_menu_width)
+        self._group_for_id: dict[str, str] = {}
+        self._group_tab_labels: dict[str, str] = {}
+
+    def add_group(self, title: str, members: Mapping[str, str], *, tab_label: str) -> None:
+        """登记同组的筛选按钮和滤镜行；组合框索引始终只包含滤镜。"""
+        self._group_tab_labels[title] = tab_label
+        for key, label in members.items():
+            self._group_for_id[key] = title
+            self.addItem(label, key)
 
     def build_preview_menu(self) -> HoverPreviewComboMenu:
         menu = HoverPreviewComboMenu(
@@ -3349,17 +3440,27 @@ class HoverPreviewComboBox(WheelFocusedComboBox):
             self._configure_popover,
             self,
         )
+        sections: dict[str, list[int]] = {}
         for idx, item in enumerate(self.items):
-            action = QAction(
-                item.icon,
-                item.text,
-                menu,
-                triggered=lambda _c=False, x=idx: self._onItemClicked(x),
-            )
-            action.setEnabled(item.isEnabled)
-            menu.add_preview_action(idx, item.userData, action)
+            title = self._group_for_id.get(item.userData, "") if self._group_for_id else ""
+            sections.setdefault(title, []).append(idx)
+        for title, indices in sections.items():
+            if title:
+                menu.add_group_header(title, len(indices))
+            for idx in indices:
+                item = self.items[idx]
+                action = QAction(
+                    item.icon,
+                    item.text,
+                    menu,
+                    triggered=lambda _c=False, x=idx: self._onItemClicked(x),
+                )
+                action.setEnabled(item.isEnabled)
+                menu.add_preview_action(idx, item.userData, action)
 
         menu.view.setMinimumWidth(max(self.width(), self._min_menu_width))
+        if self._group_tab_labels:
+            menu.add_category_tabs(self._group_tab_labels, self._group_for_id)
         menu.adjustSize()
         current = self.currentIndex()
         if current >= 0:

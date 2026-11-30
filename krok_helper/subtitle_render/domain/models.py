@@ -98,17 +98,31 @@ from krok_helper.subtitle_render.serialization.timing import (
 RubyMainProgressMode = Literal["checkpoint_segments", "reading_units"]
 LayoutSemantics = Literal["legacy", "n3_1074"]
 
-# 按面板顺序登记工程字段与中文名称，浮窗快捷菜单和工程读取共用同一份目录。
+# 两个滤镜菜单共用此顺序。分组和中文名只用于展示，工程始终保存组内的稳定 ID。
+_POST_FILTER_CATALOG = (
+    ("光学与模糊", "光学", {
+        "chromatic": "棱镜色散",
+        "bloom": "高光柔焦",
+        "directional_blur": "方向性模糊",
+        "starburst": "星芒衍射",
+    }),
+    ("空间形变", "形变", {
+        "wave": "水波微震",
+    }),
+    ("屏幕与信号", "信号", {
+        "glitch": "CRT 故障",
+        "tape_distortion": "磁带失真",
+    }),
+    ("纹理与介质", "纹理", {
+        "film_grain": "胶片颗粒",
+        "ink_bleed": "油墨洇边",
+    }),
+)
+# 列表标题使用全名，固定导航使用短名，让两个菜单在窄窗口中也能放下全部分类。
+POST_FILTER_GROUPS = tuple((title, members) for title, _, members in _POST_FILTER_CATALOG)
+POST_FILTER_CATEGORY_TABS = tuple((title, short) for title, short, _ in _POST_FILTER_CATALOG)
 POST_FILTER_LABELS = {
-    "chromatic": "棱镜色散",
-    "wave": "水波微震",
-    "glitch": "CRT 故障",
-    "bloom": "高光柔焦",
-    "ink_bleed": "油墨洇边",
-    "film_grain": "胶片颗粒",
-    "tape_distortion": "磁带失真",
-    "directional_blur": "方向性模糊",
-    "starburst": "星芒衍射",
+    kind: label for _, members in POST_FILTER_GROUPS for kind, label in members.items()
 }
 
 

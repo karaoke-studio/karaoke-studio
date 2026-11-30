@@ -122,6 +122,34 @@ def test_save_render_project_round_trip(tmp_path):
     assert loaded["style"]["font_size_px"] == 80
 
 
+def test_post_filter_catalog_preserves_existing_project_ids(tmp_path):
+    """用旧工程中的字符串 ID 逐项打开、保存、重读，分组排序不能改变滤镜或触发模式。"""
+    from krok_helper.subtitle_render.domain.models import POST_FILTER_GROUPS
+
+    expected_groups = (
+        ("光学与模糊", ("chromatic", "bloom", "directional_blur", "starburst")),
+        ("空间形变", ("wave",)),
+        ("屏幕与信号", ("glitch", "tape_distortion")),
+        ("纹理与介质", ("film_grain", "ink_bleed")),
+    )
+    assert tuple((title, tuple(members)) for title, members in POST_FILTER_GROUPS) == expected_groups
+
+    path = tmp_path / "legacy.yurika"
+    for _title, kinds in expected_groups:
+        for kind in kinds:
+            # 直接构造历史格式，包括方向性模糊手动设为仅唱字，防止读档时套用新选项默认值。
+            fields = {
+                "post_filter_kind": kind, "post_filter_enabled": True,
+                "post_filter_trigger": "singing", "post_filter_strength_pct": 71,
+                "post_filter_param_pct": 23,
+            }
+            path.write_text(json.dumps({"schema_version": 2, "style": fields}), encoding="utf-8")
+            restored = style_from_dict(load_render_project(path)["style"])
+            save_render_project(path, {"style": style_to_dict(restored)})
+            saved = load_render_project(path)["style"]
+            assert {key: saved[key] for key in fields} == fields
+
+
 def test_project_session_owns_dirty_revision_and_generation_state(tmp_path):
     session = SubtitleProjectSession(
         path=tmp_path / "demo.yurika",

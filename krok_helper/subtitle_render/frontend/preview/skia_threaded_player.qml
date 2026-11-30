@@ -152,12 +152,190 @@ Pane {
             }
             Label { text: "滤镜"; color: "#dddddd"; visible: playerControls.experimental && root.width > 760 }
             ComboBox {
+                id: filterCombo
                 objectName: "filterControl"
                 visible: playerControls.experimental
-                model: playerControls.filterLabels
+                model: playerControls.filterModel
+                textRole: "display"
                 currentIndex: playerControls.filterIndex
                 implicitWidth: 112
                 onActivated: function(index) { playerControls.setFilter(index) }
+                popup: Popup {
+                    id: filterPopup
+                    property int categoryIndex: 0
+                    readonly property var category: playerControls.filterCategories[categoryIndex]
+                    // 切页只改变浏览位置，点击选项或按回车时再写入样式。
+                    function browse(index) {
+                        categoryIndex = index
+                        const row = filterCombo.currentIndex - category.first
+                        filterList.currentIndex = row >= 0 && row < category.count ? row : 0
+                        filterList.forceLayout()
+                        filterList.positionViewAtIndex(filterList.currentIndex, ListView.Contain)
+                        filterList.forceActiveFocus()
+                    }
+                    function choose(row) {
+                        if (row < 0 || row >= category.count) return
+                        filterCombo.activated(category.first + row)
+                        close()
+                    }
+                    y: filterCombo.height
+                    width: Math.min(root.width - 12, Math.max(filterCombo.width, 296))
+                    height: Math.min(categoryBar.height + 6 + filterList.contentHeight + topPadding + bottomPadding,
+                                     Math.max(0, root.height - top.height - 12))
+                    margins: 6
+                    padding: 4
+                    focus: true
+                    palette: root.palette
+                    closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutsideParent
+                    onOpened: browse(0)
+                    onClosed: categoryIndex = 0
+                    background: Rectangle {
+                        radius: 6
+                        color: root.palette.base
+                        border.color: "#40ffffff"
+                    }
+                    contentItem: Item {
+                        // 分类栏在滚动区外，列表滚到末尾后仍可直接切换。
+                        RowLayout {
+                            id: categoryBar
+                            objectName: "filterCategoryBar"
+                            anchors.top: parent.top
+                            anchors.left: parent.left
+                            anchors.right: parent.right
+                            height: 30
+                            spacing: 4
+                            Repeater {
+                                model: playerControls.filterCategories
+                                delegate: Button {
+                                    id: categoryButton
+                                    objectName: "filterCategoryTab"
+                                    required property int index
+                                    required property var modelData
+                                    readonly property bool active: index === filterPopup.categoryIndex
+                                    Layout.fillWidth: true
+                                    Layout.preferredWidth: 1
+                                    Layout.fillHeight: true
+                                    padding: 0
+                                    text: modelData.label
+                                    Accessible.name: modelData.title
+                                    ToolTip.visible: hovered
+                                    ToolTip.text: modelData.title
+                                    onClicked: filterPopup.browse(index)
+                                    contentItem: Label {
+                                        text: categoryButton.text
+                                        font.weight: categoryButton.active ? Font.DemiBold : Font.Normal
+                                        horizontalAlignment: Text.AlignHCenter
+                                        verticalAlignment: Text.AlignVCenter
+                                        color: categoryButton.active ? "#101a26" : "#ecf1f7"
+                                    }
+                                    background: Rectangle {
+                                        radius: 5
+                                        color: categoryButton.active ? root.palette.highlight
+                                             : categoryButton.hovered ? "#374759" : "#30353b"
+                                    }
+                                }
+                            }
+                        }
+                        ListView {
+                            id: filterList
+                            anchors.top: categoryBar.bottom
+                            anchors.topMargin: 6
+                            anchors.left: parent.left
+                            anchors.right: parent.right
+                            anchors.bottom: parent.bottom
+                            clip: true
+                            model: filterPopup.categoryIndex === 0 ? filterCombo.model : filterPopup.category.count
+                            highlightMoveDuration: 0
+                            keyNavigationEnabled: true
+                            Keys.onPressed: function(event) {
+                                if (event.key === Qt.Key_Home || event.key === Qt.Key_End) {
+                                    currentIndex = event.key === Qt.Key_Home ? 0 : count - 1
+                                    event.accepted = true
+                                }
+                            }
+                            Keys.onReturnPressed: filterPopup.choose(currentIndex)
+                            Keys.onEnterPressed: filterPopup.choose(currentIndex)
+                            Keys.onSpacePressed: filterPopup.choose(currentIndex)
+                            ScrollBar.vertical: ScrollBar { }
+                            delegate: ItemDelegate {
+                                id: filterOption
+                                objectName: "filterOption"
+                                required property int index
+                                readonly property int sourceIndex: filterPopup.category.first + index
+                                width: filterList.width
+                                height: 28
+                                leftPadding: 20
+                                text: playerControls.filterLabels[sourceIndex] || ""
+                                highlighted: filterList.currentIndex === index
+                                hoverEnabled: true
+                                onClicked: filterPopup.choose(index)
+                                contentItem: Text {
+                                    text: filterOption.text
+                                    font: filterOption.font
+                                    color: "#f5f7fa"
+                                    elide: Text.ElideRight
+                                    verticalAlignment: Text.AlignVCenter
+                                }
+                                background: Rectangle {
+                                    radius: 4
+                                    color: filterOption.hovered || filterOption.highlighted ? "#374759"
+                                         : filterOption.sourceIndex === filterCombo.currentIndex ? "#30353b" : "transparent"
+                                    // 短线跟随正在生效的滤镜，浏览别的选项时仍可辨认。
+                                    Rectangle {
+                                        visible: filterOption.sourceIndex === filterCombo.currentIndex
+                                        x: 3
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        width: 3
+                                        height: 14
+                                        radius: 1.5
+                                        color: root.palette.highlight
+                                    }
+                                }
+                            }
+                            // 分类页仅有选项，整数模型不创建任何分组标题委托。
+                            section.property: "groupTitle"
+                            section.delegate: filterPopup.categoryIndex === 0 ? groupHeaderComponent : null
+                            Component {
+                                id: groupHeaderComponent
+                                Item {
+                                    id: groupHeader
+                                    required property string section
+                                    width: filterList.width
+                                    height: section.length > 0 ? 24 : 0
+                                    clip: true
+                                    Rectangle {
+                                        x: 10
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        width: 5
+                                        height: 5
+                                        radius: 2.5
+                                        color: root.palette.highlight
+                                    }
+                                    Label {
+                                        id: groupLabel
+                                        objectName: groupHeader.height > 0 ? "filterGroupHeading" : ""
+                                        x: 20
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        text: groupHeader.section
+                                        font.family: "Microsoft YaHei UI"
+                                        font.pointSize: 8
+                                        font.weight: Font.DemiBold
+                                        color: "#b3ffffff"
+                                    }
+                                    Rectangle {
+                                        anchors.left: groupLabel.right
+                                        anchors.leftMargin: 8
+                                        anchors.right: parent.right
+                                        anchors.rightMargin: 10
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        height: 1
+                                        color: "#30ffffff"
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
             }
             Label {
                 text: "预览质量"; color: "#a0ffffff"; font.family: "Microsoft YaHei UI"; font.pointSize: 9

@@ -15,7 +15,8 @@ from qfluentwidgets import (
 
 from krok_helper.subtitle_render.domain.band_presets import BAND_PRESETS
 from krok_helper.subtitle_render.domain.models import (
-    POST_FILTER_LABELS,
+    POST_FILTER_CATEGORY_TABS,
+    POST_FILTER_GROUPS,
     post_filter_selection,
     PARTICLE_SPEED_PCT_MAX,
     PARTICLE_SPEED_PCT_MIN,
@@ -210,8 +211,6 @@ PARTICLE_TARGET_FIELDS: dict[str, dict[str, str | None]] = {
 SCANLINE_PARTICLE_COLOR_MODE_OPTIONS = (
     ("特效主题色", "theme"),
 ) + FX_PARTICLE_COLOR_MODE_OPTIONS
-
-POST_FILTER_KIND_OPTIONS = tuple((label, kind) for kind, label in POST_FILTER_LABELS.items())
 
 POST_FILTER_TRIGGER_OPTIONS = (
     ("全程", "always"),
@@ -1243,8 +1242,9 @@ class EffectsPropertyPageBuilder:
             "post_filter", section, style_provider=lambda: getattr(host, "_style", None),
         )
         compact_property_control(combo)
-        for label, kind in POST_FILTER_KIND_OPTIONS:
-            combo.addItem(label, kind)
+        tab_labels = dict(POST_FILTER_CATEGORY_TABS)
+        for title, members in POST_FILTER_GROUPS:
+            combo.add_group(title, members, tab_label=tab_labels[title])
 
         def _select_filter(_index: int) -> None:
             # 类型与建议触发时机一次生效，避免中途按旧触发条件多渲染一次。

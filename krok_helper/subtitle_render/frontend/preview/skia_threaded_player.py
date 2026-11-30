@@ -3,10 +3,10 @@ from dataclasses import replace
 from pathlib import Path
 
 from PyQt6.QtCore import (
-    QObject, QRect, QSize, QEvent, QMetaObject, Qt, QTimer, QUrl,
+    QAbstractItemModel, QObject, QRect, QSize, QEvent, QMetaObject, Qt, QTimer, QUrl,
     pyqtSignal, pyqtSlot, pyqtProperty,
 )
-from PyQt6.QtGui import QCursor
+from PyQt6.QtGui import QCursor, QStandardItem, QStandardItemModel
 from PyQt6.QtQuick import QQuickItem, QQuickView
 
 from .skia_quick_surface import SkiaQuickSurface
@@ -18,9 +18,27 @@ from .preview_async import PREVIEW_QUALITY_OPTIONS, preview_quality_render_scale
 from .. import SUBTITLE_RENDER_ASSET_DIR
 from ...native.skia_process import resolve_skia_renderer_path, skia_qml_import_dir
 from ...native.skia_backend import SkiaSelection
-from ...domain.models import POST_FILTER_LABELS, post_filter_selection
+from ...domain.models import (
+    POST_FILTER_CATEGORY_TABS, POST_FILTER_GROUPS, POST_FILTER_LABELS, post_filter_selection,
+)
 
 _FILTER_KINDS = ('none', *POST_FILTER_LABELS)
+
+
+def _make_filter_model(parent):
+    """按共享目录生成菜单行，分组名作为 Qt 角色供列表绘制标题。"""
+    model = QStandardItemModel(parent)
+    group_role = Qt.ItemDataRole.UserRole
+    model.setItemRoleNames({**model.roleNames(), group_role: b'groupTitle'})
+    off = QStandardItem('无滤镜')
+    off.setData('', group_role)
+    model.appendRow(off)
+    for title, members in POST_FILTER_GROUPS:
+        for label in members.values():
+            item = QStandardItem(label)
+            item.setData(f'{title} ({len(members)})', group_role)
+            model.appendRow(item)
+    return model
 
 
 class _WindowEvents(QObject):
@@ -50,6 +68,7 @@ class ThreadedPlayerControls(QObject):
         self.status_text = '等待字幕'
         self.busy = False
         self._resize_start = None
+        self._filter_model = _make_filter_model(self)
 
     @pyqtProperty(int, notify=changed)
     def position(self): return self.window.transport.current_time_ms
@@ -79,6 +98,22 @@ class ThreadedPlayerControls(QObject):
     def filterLabels(self):
         """快捷菜单按工程目录的顺序显示滤镜，与索引使用相同的数据源。"""
         return ['无滤镜', *POST_FILTER_LABELS.values()]
+
+    @pyqtProperty(QAbstractItemModel, constant=True)
+    def filterModel(self):
+        """每一行对应一个可选项，分组标题不会占用工程滤镜的索引。"""
+        return self._filter_model
+
+    @pyqtProperty('QVariantList', constant=True)
+    def filterCategories(self):
+        """分类页只浏览总目录中的连续区段，选择时按起始位置还原原滤镜。"""
+        tabs = [{'label': '全部', 'title': '全部', 'first': 0, 'count': self._filter_model.rowCount()}]
+        short_labels = dict(POST_FILTER_CATEGORY_TABS)
+        first = 1  # 总目录第一项是“无滤镜”，只在“全部”页展示。
+        for title, members in POST_FILTER_GROUPS:
+            tabs.append({'label': short_labels[title], 'title': title, 'first': first, 'count': len(members)})
+            first += len(members)
+        return tabs
 
     @pyqtProperty(str, notify=changed)
     def title(self): return self._title_value()

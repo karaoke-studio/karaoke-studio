@@ -18,14 +18,14 @@ KINDS = ('ink_bleed',)
 @pytest.mark.parametrize('enabled_first', [False, True])
 @pytest.mark.parametrize('removed_kind', ['risograph', 'pixel_dither'])
 def test_removed_print_filters_disable_old_projects_regardless_of_field_order(enabled_first, removed_kind):
-    from krok_helper.subtitle_render.frontend.properties.pages.effects import POST_FILTER_KIND_OPTIONS
+    from krok_helper.subtitle_render.domain.models import POST_FILTER_LABELS
     from krok_helper.subtitle_render.frontend.properties.controls.effect_preview import POST_FILTER_META
     fields = [('post_filter_kind', removed_kind), ('post_filter_enabled', True)]
     payload = dict(reversed(fields) if enabled_first else fields)
     restored = style_from_dict(payload)
     assert not restored.post_filter_enabled
     assert restored.post_filter_kind == 'chromatic'
-    assert removed_kind not in dict(POST_FILTER_KIND_OPTIONS).values()
+    assert removed_kind not in POST_FILTER_LABELS
     assert removed_kind not in POST_FILTER_META
 
 

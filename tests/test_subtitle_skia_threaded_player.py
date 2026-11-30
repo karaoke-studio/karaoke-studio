@@ -12,6 +12,32 @@ from test_subtitle_skia_preview import (
 )
 
 
+def test_preview_filter_choices_match_saved_style_and_catalog(qapp):
+    """不启动渲染线程，逐项核对预览菜单显示的名称、回填索引和实际写入的 ID。"""
+    from PyQt6.QtCore import QObject
+    from krok_helper.subtitle_render.domain.models import POST_FILTER_LABELS, style_from_dict
+    from krok_helper.subtitle_render.frontend.preview.skia_threaded_player import ThreadedPlayerControls
+
+    class Window(QObject):
+        def set_style(self, style):
+            self.style = style
+
+    window = Window()
+    controls = ThreadedPlayerControls(window)
+    model = controls.filterModel
+    assert model.rowCount() == 1 + len(POST_FILTER_LABELS)
+    assert model.data(model.index(0, 0)) == "无滤镜"
+    for index, (kind, label) in enumerate(POST_FILTER_LABELS.items(), 1):
+        window.style = style_from_dict({"post_filter_enabled": True, "post_filter_kind": kind})
+        assert controls.filterIndex == index
+        assert model.data(model.index(index, 0)) == label
+        # 从关闭状态重新选择同一行，同时覆盖读取与写入两个方向的映射。
+        controls.setFilter(0)
+        assert controls.filterIndex == 0 and not window.style.post_filter_enabled
+        controls.setFilter(index)
+        assert window.style.post_filter_enabled and window.style.post_filter_kind == kind
+
+
 _RUN = r'''
 import ctypes, json, sys, time, faulthandler
 faulthandler.dump_traceback_later(25,repeat=True)
@@ -24,7 +50,7 @@ from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QApplication, QWidget
 from krok_helper.subtitle_render.frontend.preview.quick_graphics_api import select_quick_graphics_api
 from krok_helper.subtitle_render.frontend.preview.skia_threaded_player import SkiaThreadedPlayer
-from krok_helper.subtitle_render.domain.models import Style
+from krok_helper.subtitle_render.domain.models import POST_FILTER_CATEGORY_TABS, POST_FILTER_GROUPS, POST_FILTER_LABELS, Style
 from krok_helper.subtitle_render.domain.timing import TimingTrack, TimingLine, TimingChar, RubyAnnotation
 from krok_helper.subtitle_render.domain.background import BackgroundSource
 select_quick_graphics_api()
@@ -60,10 +86,32 @@ def fresh():
     revision=window.scene._revision
     wait(lambda:frames and frames[-1][0]==revision)
 
-def click(name):
-    item=window.rootObject().findChild(QQuickItem,name)
+def click_item(item):
     point=item.mapToScene(QPointF(item.width()/2,item.height()/2))
     QTest.mouseClick(window,Qt.MouseButton.LeftButton,pos=QPoint(round(point.x()),round(point.y())))
+
+def click(name):
+    click_item(window.rootObject().findChild(QQuickItem,name))
+
+def popup_items(name):
+    """沿视觉树定位可见控件，按从上到下、从左到右的显示顺序排列。"""
+    pending=[window.contentItem()]
+    found=[]
+    while pending:
+        item=pending.pop()
+        if item.isVisible():
+            if item.objectName()==name:
+                found.append(item)
+            pending.extend(item.childItems())
+    return sorted(found,key=lambda item:(item.mapToScene(QPointF()).y(),item.mapToScene(QPointF()).x()))
+
+def choose_category(index, labels):
+    """实际点击分类按钮，等菜单换成该组可选项。"""
+    tabs=popup_items('filterCategoryTab')
+    assert len(tabs)==1+len(POST_FILTER_GROUPS)
+    click_item(tabs[index])
+    wait(lambda:[item.property('text') for item in popup_items('filterOption')]==labels)
+    assert not popup_items('filterGroupHeading')
 
 def capture():
     grab=window.renderer.grabToImage(QSize(640,360))
@@ -98,9 +146,43 @@ if 'video' in sys.argv:
             QTest.qWait(30)
 if not validate:
     before=capture()
-    window.controls.setFilter(2)
+    click('filterControl')
+    wait(lambda:len(popup_items('filterGroupHeading')) == len(POST_FILTER_GROUPS))
+    headings=popup_items('filterGroupHeading')
+    assert [item.property('text') for item in headings] == [
+        f'{title} ({len(members)})' for title,members in POST_FILTER_GROUPS]
+    click_item(headings[0])
+    assert not window.style.post_filter_enabled
+    # 从“无滤镜”用方向键跨过两个组标题，回车选择原来的水波效果。
+    for _ in range(list(POST_FILTER_LABELS).index('wave')+1):
+        QTest.keyClick(window,Qt.Key.Key_Down)
+    QTest.keyClick(window,Qt.Key.Key_Return)
+    wait(lambda:window.style.post_filter_enabled and window.style.post_filter_kind=='wave')
     fresh()
     assert before!=capture()
+    click('filterControl')
+    wait(lambda:len(popup_items('filterCategoryTab'))==1+len(POST_FILTER_GROUPS))
+    tabs=popup_items('filterCategoryTab')
+    assert [tab.property('text') for tab in tabs]==['全部',*[short for _,short in POST_FILTER_CATEGORY_TABS]]
+    for group_index, (_title,members) in enumerate(POST_FILTER_GROUPS,1):
+        choose_category(group_index,list(members.values()))
+        assert window.style.post_filter_kind=='wave'
+    # 从末组切回全部，分组标题和“无滤镜”重新出现，工程选项仍为水波。
+    click_item(popup_items('filterCategoryTab')[0])
+    wait(lambda:len(popup_items('filterGroupHeading'))==len(POST_FILTER_GROUPS))
+    assert any(item.property('text')=='无滤镜' for item in popup_items('filterOption'))
+    choose_category(4,list(POST_FILTER_GROUPS[3][1].values()))
+    click_item(popup_items('filterOption')[-1])
+    wait(lambda:window.style.post_filter_kind=='ink_bleed')
+    fresh()
+    click('filterControl')
+    wait(lambda:len(popup_items('filterGroupHeading'))==len(POST_FILTER_GROUPS))
+    # 当前滤镜在另一组，方向键须在屏幕组的两行之间移动并写回磁带失真的 ID。
+    choose_category(3,list(POST_FILTER_GROUPS[2][1].values()))
+    QTest.keyClick(window,Qt.Key.Key_Down)
+    QTest.keyClick(window,Qt.Key.Key_Return)
+    wait(lambda:window.style.post_filter_kind=='tape_distortion')
+    fresh()
     # The controls are inside the same Quick scene, above the video/subtitles.
     click('playButton');wait(window.transport.is_playing)
     QTest.qWait(100)
