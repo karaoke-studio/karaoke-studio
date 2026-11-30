@@ -1321,7 +1321,7 @@ class Style:
     """画面后期开关：作用于文字本体与字内扫字高亮带，绕开行背景与粒子挂件；仅 Skia 渲染生效。"""
 
     post_filter_kind: str = "chromatic"
-    """画面后期类型：棱镜色散、水波微震、CRT 故障、高光柔焦、油墨洇边、像素化＋有序抖色。"""
+    """画面后期类型：棱镜色散、水波微震、CRT 故障、高光柔焦、油墨洇边、16-bit 像素画（保留存储键 ``pixel_dither``）。"""
 
     post_filter_trigger: str = "always"
     """画面后期触发时机：``always``（全程）/ ``singing``（仅唱字时）/ ``transition``（入退场）。"""

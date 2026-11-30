@@ -47,14 +47,11 @@ def render_print_preview(image: QImage, kind: str, strength: float, detail: floa
         ink *= (strength*(.18+.5*grain))[..., None]
         result = pixels + ink*(1-pixels[..., 3:])
     else:
-        size = max(1, int(np.floor(1+strength*(3+24*detail)*scale)))
+        # Keep the saved pixel_dither key while rendering the same RGB555 art as Skia.
+        size = max(1, int(np.floor(1+strength*(1+9*detail)*scale)))
         block = sample((np.floor(x/size)+.5)*size, (np.floor(y/size)+.5)*size)
-        dot_x, dot_y = np.floor(x/scale+.001) % 4, np.floor(y/scale+.001) % 4
-        def bayer(px, py):
-            return np.where(py < 1, np.where(px < 1, 0, 2), np.where(px < 1, 3, 1))
-        threshold = (4*bayer(dot_x % 2, dot_y % 2)+bayer(np.floor(dot_x/2), np.floor(dot_y/2))+.5)/16
         rgb = block[..., :3]/np.maximum(block[..., 3:], .001)
-        rgb = np.floor(np.clip(rgb, 0, 1)*3+threshold[..., None])/3
+        rgb = np.floor(np.clip(rgb, 0, 1)*31+.5)/31
         quantized = np.concatenate([rgb*block[..., 3:], block[..., 3:]], axis=-1)
         result = pixels*(1-strength)+quantized*strength
     rgba = np.ascontiguousarray(np.rint(np.clip(result, 0, 1)*255), dtype=np.uint8)

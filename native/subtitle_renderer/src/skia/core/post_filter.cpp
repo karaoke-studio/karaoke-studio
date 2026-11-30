@@ -174,19 +174,15 @@ const sk_sp<SkRuntimeEffect>& printEffect(PostFilterKind kind) {
     static const auto pixel = [&] {
         SkString source(common);
         source.append(R"(
-            float bayer2(float2 p) {
-                return p.y < 1.0 ? (p.x < 1.0 ? 0.0 : 2.0) : (p.x < 1.0 ? 3.0 : 1.0);
-            }
             half4 main(float2 p) {
                 p = floor(p * 256.0 + 0.5) / 256.0;
-                float size = max(1.0, floor(1.0 + u_strength * (3.0 + 24.0 * u_detail) * u_scale));
+                // Fine blocks and an RGB555 palette evoke 16-bit console artwork.
+                float size = max(1.0, floor(1.0 + u_strength * (1.0 + 9.0 * u_detail) * u_scale));
                 float2 cell = floor(p / size);
                 half4 src = u_content.eval(p);
                 half4 block = u_content.eval((cell + 0.5) * size);
-                float2 dot = mod(floor(p / max(u_scale, 0.25) + 0.001), 4.0);
-                float threshold = (4.0 * bayer2(mod(dot, 2.0)) + bayer2(floor(dot / 2.0)) + 0.5) / 16.0;
                 float3 rgb = float3(block.rgb) / max(float(block.a), 0.001);
-                rgb = floor(clamp(rgb, 0.0, 1.0) * 3.0 + threshold) / 3.0;
+                rgb = floor(clamp(rgb, 0.0, 1.0) * 31.0 + 0.5) / 31.0;
                 half4 quantized = half4(half3(rgb) * block.a, block.a);
                 // Full-strength alpha follows the pixel grid, including the outer silhouette.
                 return mix(src, quantized, half(u_strength));

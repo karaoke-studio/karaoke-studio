@@ -80,6 +80,8 @@ def test_print_filter_property_panel_round_trip(application, kind):
     try:
         panel.set_style(source(kind)[1])
         assert panel._post_filter_kind_combo.currentData() == kind
+        if kind == 'pixel_dither':
+            assert panel._post_filter_kind_combo.currentText() == '16-bit 像素画'
         assert kind in POST_FILTER_META
         panel._post_filter_param_control.setValue(37)
         assert panel.subtitle_style.post_filter_kind == kind
@@ -143,19 +145,36 @@ def test_ink_bleed_keeps_opaque_centers_and_adds_only_local_irregular_ink(binary
     assert np.unique(ink[..., 3][fringe]).size > 8
 
 
-def test_pixel_dither_uses_a_fixed_grid_and_recovers_crisp_mid_transition(binary):
+def test_16bit_uses_rgb555_pixels_and_recovers_crisp_mid_transition(binary):
     track, style = source('pixel_dither')
     coarse = frames(binary, (track, style))[0]
     plain = frames(binary, source())[0]
     assert not np.array_equal(coarse, plain)
-    # Palette quantization uses four channel levels; intermediate colours are fixed dots.
+    # RGB555 keeps 32 levels per channel, without the old four-level dot pattern.
     solid = coarse[..., 3] == 255
     assert solid.any()
-    assert set(np.unique(coarse[..., :3][solid])) <= {0, 85, 170, 255}
+    palette = np.rint(np.arange(32) * 255 / 31)
+    channels = coarse[..., :3][solid].astype(float)
+    assert np.abs(channels[..., None] - palette).min(axis=-1).max() <= 1
+    assert np.unique(channels).size > 4
     transition = frames(binary, (track, replace(style, post_filter_trigger='transition')), times=(40, 500))
     reference = frames(binary, source(), times=(40, 500))
     assert not np.array_equal(transition[0], reference[0])
     assert np.array_equal(transition[1], reference[1])
+
+
+def test_16bit_thumbnail_keeps_flat_rgb555_pixels_instead_of_dot_patterns():
+    from PyQt6.QtGui import QColor, QImage
+    from krok_helper.subtitle_render.frontend.properties.controls.print_filter_preview import render_print_preview
+    image = QImage(64, 64, QImage.Format.Format_RGBA8888_Premultiplied)
+    image.fill(QColor(105, 140, 180))
+    output = render_print_preview(image, 'pixel_dither', 1, .65, 1)
+    pixels = np.frombuffer(output.constBits().asstring(output.sizeInBytes()), np.uint8).reshape(64, 64, 4)
+    center = pixels[16:48, 16:48]
+    assert (center[..., 3] == 255).all()
+    assert np.unique(center[..., :3].reshape(-1, 3), axis=0).shape[0] == 1
+    expected = np.rint(np.rint(np.array([105, 140, 180]) / 255 * 31) / 31 * 255)
+    assert np.abs(center[..., :3].astype(float) - expected).max() <= 1
 
 
 @pytest.mark.parametrize('kind', KINDS)
