@@ -14452,11 +14452,17 @@ def test_gpu_g3_shadow_wipe_splits_source_before_offset(monkeypatch) -> None:
         assert xs
         return min(xs), max(xs)
 
-    for blue in (False, True):
-        gpu = colored_x(frames[0], blue)
-        cpu = colored_x(painter, blue)
-        assert abs(gpu[0] - cpu[0]) <= 5
-        assert abs(gpu[1] - cpu[1]) <= 5
+    # The centered block is half sung. Both halves of its shadow must move
+    # with the source glyph's projected midpoint, including the shared edge.
+    # Painter clips its already-offset bitmap at screen x=320.
+    after_left, after_right = colored_x(frames[0], True)
+    before_left, before_right = colored_x(frames[0], False)
+    assert abs(after_left - colored_x(painter, True)[0]) <= 5
+    assert abs(before_right - colored_x(painter, False)[1]) <= 5
+    midpoint = 640 // 2 + style.shadow_offset_x
+    assert after_left < midpoint - 20 and before_right > midpoint + 20
+    assert abs(after_right + 1 - midpoint) <= 2
+    assert abs(before_left - midpoint) <= 2
 
 
 @pytest.mark.skipif(os.name != "nt", reason="Direct2D GPU backend is Windows-only")
@@ -17685,6 +17691,7 @@ def test_gpu_scanline_reuses_variable_font_body_geometry(weight, animation, with
     )
     for effect in effects
     if effect not in {"none", "fade", "rise", "slide_in", "slide_out", "utopia", "char_fade", "char_drip", "spin_flip"}
+    if "line_animation" not in gpu_unsupported_features(TimingTrack(lines=[]), Style(**{phase + "_anim": effect}))
 ])
 @pytest.mark.parametrize("force_warp", [True, False])
 def test_gpu_inline_volume_uses_registered_geometry_transition(animation, phase, force_warp):
@@ -17907,7 +17914,8 @@ def test_gpu_band_staff_without_notes_keeps_clef_and_lines():
 @pytest.mark.skipif(os.name != "nt", reason="Direct2D GPU backend is Windows-only")
 @pytest.mark.parametrize("appearance", ["custom", "auto"])
 @pytest.mark.parametrize("effect", [effect for effect in get_args(EntryAnimation)
-    if effect not in {"none", "fade", "rise", "slide_in"}])
+    if effect not in {"none", "fade", "rise", "slide_in"}
+    if "line_animation" not in gpu_unsupported_features(TimingTrack(lines=[]), Style(entry_anim=effect))])
 def test_floating_lamp_entry_uses_shared_transitions(effect, appearance, tmp_path, force_warp=True):
     track = TimingTrack(lines=[TimingLine(
         chars=[TimingChar("A", 2000), TimingChar("B", 2500)], end_ms=3000,

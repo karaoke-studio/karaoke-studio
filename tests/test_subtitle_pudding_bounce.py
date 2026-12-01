@@ -45,6 +45,9 @@ def test_independent_pudding_ids_and_short_window():
     assert pudding_pose(.6, 220, 80, entering=False).squash > 0
     assert pudding_pose(1, 220, 80, entering=True).squash == 0
     track, style = source()
+    for phase in ("entry_anim", "exit_anim"):
+        plain = replace(style, entry_anim="none", exit_anim="none", section_edge_anim_enabled=False)
+        assert "line_animation" in gpu_unsupported_features(track, replace(plain, **{phase: EFFECT}))
     assert "line_animation" in gpu_unsupported_features(track, replace(
         style, section_edge_anim_enabled=True, section_head_anim=EFFECT))
 
