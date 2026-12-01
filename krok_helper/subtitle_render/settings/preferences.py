@@ -492,8 +492,8 @@ def update_app_runtime_preferences(
     return data
 
 
-def _migrate_app_gradient_scopes(style: Style) -> None:
-    """在刚加载的软件默认样式中，将全局和标题方案的渐变范围改为单字。"""
+def _materialize_legacy_app_gradient_colors(style: Style) -> None:
+    """补全只有渐变起止色的旧软件方案；已存画笔按各自的范围读取。"""
     for role in (None, TITLE_SCHEME_NAME):
         owner = style if role is None else style.custom_style_schemes[role]
         effective = style_for_role(style, role)
@@ -503,15 +503,6 @@ def _migrate_app_gradient_scopes(style: Style) -> None:
             if not effective.ruby_colors_follow_main and effective.ruby_karaoke_colors is None:
                 owner.ruby_karaoke_colors = effective_ruby_karaoke_colors(effective)
             owner.karaoke_colors = effective_karaoke_colors(effective)
-        for colors in (owner.karaoke_colors, owner.ruby_karaoke_colors):
-            if colors is None:
-                continue
-            for state in (colors.before, colors.after):
-                for layer in fields(state):
-                    fill = getattr(state, layer.name)
-                    # 单色/图片槽也可能暂存上一次的渐变；材质另用此字段控制纹理范围。
-                    if fill is not None and fill.mode != "material":
-                        fill.gradient_space = "glyph"
 
 
 def load_app_style_preferences(
@@ -521,9 +512,9 @@ def load_app_style_preferences(
 ) -> LoadedAppStylePreferences:
     """Load app defaults while migrating legacy title and font settings."""
     loaded_style = migrate_legacy_app_title_default(style_from_dict(data.get("style")))
-    migrate_gradient_scopes = data.get("glyph_gradient_defaults_migrated") is not True
-    if migrate_gradient_scopes:
-        _migrate_app_gradient_scopes(loaded_style)
+    migrate_legacy_colors = data.get("glyph_gradient_defaults_migrated") is not True
+    if migrate_legacy_colors:
+        _materialize_legacy_app_gradient_colors(loaded_style)
     normalized_style, changed = normalize_style_font_families(
         loaded_style,
         font_catalog if font_catalog is not None else get_n3_font_catalog(),
@@ -627,7 +618,7 @@ def load_app_style_preferences(
     return LoadedAppStylePreferences(
         style=app_default_style,
         layout_assignment=layout_assignment,
-        changed=changed or migrate_gradient_scopes,
+        changed=changed or migrate_legacy_colors,
         title_layout_name=(
             remembered_title_layout
             if isinstance(remembered_title_layout, str) and remembered_title_layout
@@ -716,15 +707,6 @@ def app_default_style_to_dict(style: Style) -> dict:
     payload = style_to_dict(style)
     payload.pop("title_overlay", None)
     payload.pop("title_overlays", None)
-    # 工程编码会省略「整行」，软件偏好则要与磁盘旧字典合并。显式写入才能
-    # 用整行覆盖旧的单字，同时保留同一颜料下由新版保存的其他字段。
-    for owner in (payload, payload["custom_style_schemes"].get(TITLE_SCHEME_NAME, {})):
-        for key in ("karaoke_colors", "ruby_karaoke_colors"):
-            colors = owner.get(key)
-            if colors is not None:
-                for state in colors.values():
-                    for fill in state.values():
-                        fill.setdefault("gradient_space", "line")
     return payload
 
 

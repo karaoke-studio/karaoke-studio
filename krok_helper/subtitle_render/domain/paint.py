@@ -75,7 +75,8 @@ class PaintFill:
     image_path: str = ""
     image_scale_pct: int = 100
     gradient_angle_deg: Optional[float] = None
-    gradient_space: GradientSpace = "line"
+    # 新画笔与旧工程缺字段时共用单字默认值。
+    gradient_space: GradientSpace = "glyph"
     radial_center_x_pct: float = 50.0
     radial_center_y_pct: float = 50.0
     radial_radius_x_pct: float = 50.0

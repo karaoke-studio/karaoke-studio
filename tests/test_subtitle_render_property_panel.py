@@ -6122,7 +6122,9 @@ def test_property_panel_gradient_controls_emit_style(qapp):
     assert panel._paint_gradient_end_btn.color == "#FFCC00"
 
 
-def test_horizontal_gradient_shared_ruby_progress_switch_defaults_on(qapp):
+def test_horizontal_gradient_shared_ruby_progress_switch_defaults_on(qapp, tmp_path):
+    from krok_helper.subtitle_render.project.store import load_render_project, save_render_project
+
     panel = PropertyPanel()
     emitted: list[Style] = []
     panel.styleChanged.connect(emitted.append)
@@ -6140,8 +6142,14 @@ def test_horizontal_gradient_shared_ruby_progress_switch_defaults_on(qapp):
 
     panel._ruby_horizontal_gradient_with_main_check.setChecked(False)
     assert emitted[-1].ruby_horizontal_gradient_with_main is False
-    restored = style_from_dict(style_to_dict(emitted[-1]))
+    # 把面板手选的整行落盘，再从实际工程文件恢复。
+    path = tmp_path / "渐变范围.yurika"
+    save_render_project(path, {"style": style_to_dict(emitted[-1])})
+    saved_style = load_render_project(path)["style"]
+    assert saved_style["karaoke_colors"]["after"]["text"]["gradient_space"] == "line"
+    restored = style_from_dict(saved_style, legacy_project=True)
     assert restored.ruby_horizontal_gradient_with_main is False
+    assert restored.karaoke_colors.after.text.gradient_space == "line"
 
     panel._fill_mode_combo.setCurrentIndex(
         panel._fill_mode_combo.findData("gradient_vertical")

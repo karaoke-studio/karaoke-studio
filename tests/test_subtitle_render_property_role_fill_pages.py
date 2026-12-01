@@ -208,12 +208,11 @@ def test_existing_gradient_scope_survives_edits_and_mode_switches(qapp, space) -
     from krok_helper.subtitle_render.serialization.paint import paint_fill_from_dict
     from krok_helper.subtitle_render.frontend.properties.property_panel import PropertyPanel
 
-    # Missing scope in old projects still means line, as does an N3 paint.
+    # 显式保存的范围在切换渐变类型或临时改为纯色后仍然有效。
     payload = {
         "mode": "gradient_vertical", "start_color": "#FF0000", "end_color": "#0000FF",
+        "gradient_space": space,
     }
-    if space != "line":
-        payload["gradient_space"] = space
     existing = paint_fill_from_dict(payload)
     colors = KaraokeColors()
     colors.after.text = existing

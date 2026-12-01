@@ -710,7 +710,7 @@ class _FontSampleCanvas(QWidget):
                     "gradient_radial",
                     "split_vertical",
                 }
-                and getattr(getattr(state, layer, None), "gradient_space", "line") == "line"
+                and getattr(getattr(state, layer, None), "gradient_space", "glyph") == "line"
                 for state in (colors.before, colors.after)
                 for layer in ("text", "stroke", "stroke2")
             ):

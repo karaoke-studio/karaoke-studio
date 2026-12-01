@@ -72,7 +72,7 @@ struct PaintFillSpec {
     QString imagePath;
     int imageScalePct = 100;
     std::optional<double> gradientAngleDeg;
-    QString gradientSpace = QStringLiteral("line");
+    QString gradientSpace = QStringLiteral("glyph");
     double radialCenterXPct = 50.0;
     double radialCenterYPct = 50.0;
     double radialRadiusXPct = 50.0;

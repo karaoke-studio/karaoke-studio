@@ -30,9 +30,10 @@ def gradient_source(project, mode, translucent=False):
     before, after = style.karaoke_colors.before, style.karaoke_colors.after
     colors = replace(
         style.karaoke_colors,
-        before=replace(before, text=PaintFill(mode=mode, start_color='#E04418', end_color='#179BCA',
+        # 本组用例验证整行映射，显式指定范围以独立于新工程的单字默认值。
+        before=replace(before, text=PaintFill(mode=mode, gradient_space='line', start_color='#E04418', end_color='#179BCA',
                                              split_stops=[(0, '#E04418'), (50, '#179BCA')])),
-        after=replace(after, text=PaintFill(mode=mode, start_color='#28CB53', end_color='#BB37AF',
+        after=replace(after, text=PaintFill(mode=mode, gradient_space='line', start_color='#28CB53', end_color='#BB37AF',
                                            split_stops=[(0, '#28CB53'), (50, '#BB37AF')])),
     )
     if translucent:
@@ -190,7 +191,8 @@ def test_p00_inherited_ruby_image_matches_actual_gpu(binary, application, tmp_pa
 @pytest.mark.parametrize('target', ['gpu', 'raster'])
 def test_ruby_gradient_can_use_its_ink_or_the_shared_body_domain(binary, reading, target):
     track, style = reading
-    shades = PaintFill(mode='gradient_horizontal', start_color='#FFDD1100', end_color='#FF2211DD')
+    # 共享正文包围盒只在整行范围内有效。
+    shades = PaintFill(mode='gradient_horizontal', gradient_space='line', start_color='#FFDD1100', end_color='#FF2211DD')
     body = replace(style.karaoke_colors, before=replace(style.karaoke_colors.before, text=shades))
     ruby = replace(style.ruby_karaoke_colors, before=replace(style.ruby_karaoke_colors.before, text=shades))
     style = replace(style, karaoke_anim='utopia', karaoke_colors=body, ruby_karaoke_colors=ruby)
@@ -635,18 +637,17 @@ def test_skia_radial_gradient_and_ellipse_gpu_raster_parity(binary, project):
 
 def test_skia_gradient_spaces_line_canvas_glyph_distinct_and_parity(binary, project):
     frames_by_space = {}
-    for space in ('line', 'canvas', 'glyph'):
-        fill = PaintFill(
-            mode='gradient_horizontal',
-            start_color='#FF0000',
-            end_color='#00FF00',
-            gradient_space=space,
-        )
+    for space in (None, 'line', 'canvas', 'glyph'):
+        fill = PaintFill(mode='gradient_horizontal', start_color='#FF0000', end_color='#00FF00')
+        if space is not None:
+            fill = replace(fill, gradient_space=space)
         ir = ir_for(binary, _style_with_text_fill(project, fill, stroke_width_px=4))
         gpu, raster = _render_skia_pair(binary, ir, times=(750,))
         _assert_gpu_raster_close(gpu, raster, f'space_{space}')
         frames_by_space[space] = gpu[0]
 
+    # 底层未指定范围时，实际输出与显式单字逐像素一致。
+    assert np.array_equal(frames_by_space[None], frames_by_space['glyph'])
     assert not np.array_equal(frames_by_space['line'], frames_by_space['canvas'])
     assert not np.array_equal(frames_by_space['line'], frames_by_space['glyph'])
     assert not np.array_equal(frames_by_space['canvas'], frames_by_space['glyph'])

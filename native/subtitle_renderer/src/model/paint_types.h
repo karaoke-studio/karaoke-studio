@@ -48,7 +48,7 @@ struct PaintStyle {
     std::uint64_t imageModifiedMs = 0;
     std::uint64_t imageSize = 0;
     std::optional<float> gradientAngleDeg;
-    std::string gradientSpace = "line";
+    std::string gradientSpace = "glyph";
     float radialCenterX = 0.5f;
     float radialCenterY = 0.5f;
     float radialRadiusX = 0.5f;

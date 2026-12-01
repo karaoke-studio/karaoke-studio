@@ -72,7 +72,7 @@ def values(**changes):
 
 @pytest.mark.parametrize("previous_scope", [None, "line", "canvas", "glyph"])
 def test_gradient_scope_app_default_migrates_once_and_remembers_manual_choice(previous_scope):
-    """旧版显式/省略的范围都迁为单字；随后保存整行应能覆盖磁盘上的单字。"""
+    """旧软件默认和工程遵守同一规则：缺字段用单字，显式范围按原值读。"""
     gradient = {"mode": "gradient_radial", "start_color": "#123456", "future_paint_key": 7}
     if previous_scope is not None:
         gradient["gradient_space"] = previous_scope
@@ -85,14 +85,18 @@ def test_gradient_scope_app_default_migrates_once_and_remembers_manual_choice(pr
     migrated = load_app_style_preferences(raw)
     assert migrated.changed
     style = migrated.style
+    expected = previous_scope or "glyph"
     assert style.karaoke_colors.after.glow.gradient_space == "line"
     assert style.karaoke_colors.after.text.start_color == "#123456"
-    assert style.ruby_karaoke_colors.after.text.gradient_space == "glyph"
-    assert style.custom_style_schemes[TITLE_SCHEME_NAME].karaoke_colors.after.text.gradient_space == "glyph"
-    assert style.karaoke_colors.after.text.gradient_space == "glyph"
+    assert style.ruby_karaoke_colors.after.text.gradient_space == expected
+    assert style.custom_style_schemes[TITLE_SCHEME_NAME].karaoke_colors.after.text.gradient_space == expected
+    assert style.karaoke_colors.after.text.gradient_space == expected
+    from krok_helper.subtitle_render.settings.layout_presets import style_for_new_project
+
+    assert style_for_new_project(style, []).karaoke_colors.after.text.gradient_space == expected
     # 同一数据作为已保存工程打开仍按工程自有范围解释，偏好加载也不原地改写来源。
     assert style_from_dict(raw["style"], legacy_project=True).karaoke_colors.after.text.gradient_space == (
-        previous_scope or "line"
+        previous_scope or "glyph"
     )
     assert raw == before
     first = prepare_app_preferences(raw, values(app_default_style=style)).data
@@ -120,6 +124,21 @@ def test_legacy_gradient_default_preserves_ruby_colors_and_inheritance(follow_ma
         assert migrated.ruby_karaoke_colors is None
     else:
         assert migrated.ruby_karaoke_colors.after.text.color == "#888888"
+
+
+def test_new_project_and_legacy_color_pair_use_glyph_scope():
+    """新建工程和只存起止色的老工程都应在打开面板前得到单字画笔。"""
+    from krok_helper.subtitle_render.engine.style.style_semantics import effective_karaoke_colors
+    from krok_helper.subtitle_render.settings.layout_presets import style_for_new_project
+
+    fresh = style_for_new_project(load_app_style_preferences({}).style, [])
+    assert effective_karaoke_colors(fresh).after.text.gradient_space == "glyph"
+    old = style_from_dict({
+        "fill_gradient_enabled": True, "fill_gradient_start_color": "#112233",
+        "fill_gradient_end_color": "#445566",
+    }, legacy_project=True)
+    fill = effective_karaoke_colors(old).after.text
+    assert (fill.start_color, fill.end_color, fill.gradient_space) == ("#112233", "#445566", "glyph")
 
 
 def cpu_heavy_prepare(existing, snapshot):

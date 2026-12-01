@@ -164,6 +164,8 @@ PaintStyle lowerGradient(const QJsonObject& authored, const char* phase, const Q
         fill.radialRadiusY = radialPct("radial_radius_y_pct", 0.5f, 1.0, 200.0);
         stops = paint.value("stops").toArray();
     } else if (legacy.contains(phase)) {
+        // 该紧凑渲染协议专门表示整行纵向渐变，工程加载已先解析范围。
+        fill.gradientSpace = "line";
         fill.mode = "gradient_vertical";
         stops = legacy.value(phase).toArray();
     } else {

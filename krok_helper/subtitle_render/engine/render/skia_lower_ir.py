@@ -43,8 +43,8 @@ def _gradient_payload(fill):
                                             for position, color in stops]}
     if fill.gradient_angle_deg is not None:
         payload['gradient_angle_deg'] = round(float(fill.gradient_angle_deg) % 360.0, 3)
-    if fill.gradient_space != 'line':
-        payload['gradient_space'] = fill.gradient_space
+    # 显式传递范围，使新旧渲染进程都能区分单字与整行。
+    payload['gradient_space'] = fill.gradient_space
     if fill.mode == 'gradient_radial':
         payload['radial_center_x_pct'] = float(fill.radial_center_x_pct)
         payload['radial_center_y_pct'] = float(fill.radial_center_y_pct)

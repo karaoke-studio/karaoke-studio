@@ -5843,22 +5843,6 @@ class PropertyPanel(QWidget):
         layer_key = self._current_color_layer_key()
         state = deepcopy(getattr(colors, state_key))
         previous_fill = getattr(state, layer_key) or state.shadow
-        if (
-            changes.get("mode") in {
-                "gradient_horizontal", "gradient_vertical", "gradient_radial", "split_vertical"
-            }
-            and previous_fill.mode == "solid"
-            and previous_fill.gradient_space == "line"
-            and previous_fill.gradient_angle_deg is None
-            and previous_fill.gradient_path is None
-            and previous_fill.start_color == previous_fill.end_color == previous_fill.color
-            and all(color == previous_fill.color for _, color in previous_fill.gradient_stops)
-            and previous_fill.split_top_color == previous_fill.split_bottom_color == previous_fill.color
-            and all(color == previous_fill.color for _, color in previous_fill.split_stops)
-        ):
-            # Initialize an unconfigured solid slot at glyph scope. Keep authored
-            # gradients (including inactive ones) and legacy/imported paints intact.
-            changes.setdefault("gradient_space", "glyph")
         fill = _replace_fill(previous_fill, **changes)
         if (
             str(changes.get("mode") or "")

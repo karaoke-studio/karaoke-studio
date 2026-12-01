@@ -216,7 +216,9 @@ PaintFillSpec paintFillSpec(const QJsonObject &object, const QString &fallback) 
             fill.gradientAngleDeg = deg;
         }
     }
-    const QString space = stringValue(object, QStringLiteral("gradient_space"), QStringLiteral("line"));
+    // 工程未写范围时使用画笔默认值，材质继续使用原来的整行纹理范围。
+    const QString defaultSpace = fill.mode == QStringLiteral("material") ? QStringLiteral("line") : fill.gradientSpace;
+    const QString space = stringValue(object, QStringLiteral("gradient_space"), defaultSpace);
     if (space == QStringLiteral("canvas") || space == QStringLiteral("glyph")) {
         fill.gradientSpace = space;
     } else {

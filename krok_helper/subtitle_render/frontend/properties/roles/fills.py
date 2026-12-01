@@ -1413,7 +1413,7 @@ class RoleFillPagesBuilder:
         host._gradient_space_combo.setFixedWidth(96)
         host._gradient_space_combo.currentIndexChanged.connect(
             lambda _index: host._update_current_fill(
-                gradient_space=str(host._gradient_space_combo.currentData() or "line")
+                gradient_space=str(host._gradient_space_combo.currentData() or "glyph")
             )
         )
         host._gradient_space_field = self._make_space_field(host._gradient_space_combo)
@@ -1443,7 +1443,7 @@ class RoleFillPagesBuilder:
         host._radial_space_combo = self._make_space_combo(radial_bottom_row)
         host._radial_space_combo.currentIndexChanged.connect(
             lambda _index: host._update_current_fill(
-                gradient_space=str(host._radial_space_combo.currentData() or "line")
+                gradient_space=str(host._radial_space_combo.currentData() or "glyph")
             )
         )
         host._radial_space_field = self._make_space_field(host._radial_space_combo)
@@ -1627,7 +1627,7 @@ class RoleFillPagesBuilder:
         host._split_space_combo.setFixedWidth(96)
         host._split_space_combo.currentIndexChanged.connect(
             lambda _index: host._update_current_fill(
-                gradient_space=str(host._split_space_combo.currentData() or "line")
+                gradient_space=str(host._split_space_combo.currentData() or "glyph")
             )
         )
         host._split_space_field = self._make_space_field(host._split_space_combo, "拼色范围")

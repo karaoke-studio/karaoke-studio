@@ -134,7 +134,13 @@ def test_gradient_upgrade_paint_serialization_roundtrip_and_legacy_omission() ->
     legacy = PaintFill(mode="gradient_vertical", start_color="#FF0000", end_color="#0000FF")
     legacy_payload = paint_fill_to_dict(legacy)
     assert "gradient_angle_deg" not in legacy_payload
-    assert "gradient_space" not in legacy_payload
+    assert legacy.gradient_space == legacy_payload["gradient_space"] == "glyph"
+    # 模拟完全省略范围的老工程，同时验证三个已保存的合法值。
+    del legacy_payload["gradient_space"]
+    assert paint_fill_from_dict(legacy_payload).gradient_space == "glyph"
+    for scope in ("glyph", "line", "canvas"):
+        restored = paint_fill_from_dict({**legacy_payload, "gradient_space": scope})
+        assert paint_fill_to_dict(restored)["gradient_space"] == scope
     assert "radial_center_x_pct" not in legacy_payload
     assert effective_gradient_angle_deg(legacy) == 90.0
     assert effective_gradient_angle_deg(PaintFill(mode="gradient_horizontal")) == 0.0

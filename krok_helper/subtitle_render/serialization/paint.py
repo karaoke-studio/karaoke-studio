@@ -70,11 +70,11 @@ def paint_fill_to_dict(fill: PaintFill) -> dict:
         "split_stops": list(fill.split_stops),
         "image_path": fill.image_path,
         "image_scale_pct": fill.image_scale_pct,
+        # 显式保存范围，手选整行后重开工程也能恢复。
+        "gradient_space": fill.gradient_space,
     }
     if fill.gradient_angle_deg is not None:
         result["gradient_angle_deg"] = round(float(fill.gradient_angle_deg) % 360.0, 3)
-    if fill.gradient_space != "line":
-        result["gradient_space"] = fill.gradient_space
     if fill.radial_center_x_pct != 50.0:
         result["radial_center_x_pct"] = round(float(fill.radial_center_x_pct), 3)
     if fill.radial_center_y_pct != 50.0:
@@ -201,7 +201,9 @@ def paint_fill_from_dict(payload: object, *, fallback: str = "#FFFFFF") -> Paint
                 gradient_angle_deg = round(parsed_angle % 360.0, 3)
         except (TypeError, ValueError):
             gradient_angle_deg = None
-    raw_space = str(payload.get("gradient_space", "line"))
+    # 材质沿用旧版纹理范围；渐变缺字段时跟随画笔的单字默认值。
+    missing_space = "line" if mode == "material" else default.gradient_space
+    raw_space = str(payload.get("gradient_space", missing_space))
     gradient_space = raw_space if raw_space in {"line", "canvas", "glyph"} else "line"
 
     def _clamped_pct(key: str, default_value: float, low: float, high: float) -> float:
