@@ -28,6 +28,37 @@ def test_white_combo_menu_is_a_fluent_menu() -> None:
     assert issubclass(WhiteComboBoxMenu, ComboBoxMenu)
 
 
+def test_interface_fonts_preserve_size_weight_and_content_hinting(qapp):
+    from PyQt6.QtWidgets import QGraphicsView, QLabel
+    from krok_helper.ui_kit import build_app_ui_font, workbench_ui_fonts
+
+    content_hinting = QFont().hintingPreference()
+    fonts = workbench_ui_fonts()
+    fonts.refresh()
+    explicit = build_app_ui_font(point_size=11.5, bold=True)
+    assert explicit.pointSizeF() == 11.5
+    assert explicit.weight() == QFont.Weight.Bold
+    assert explicit.hintingPreference() == (
+        QFont.HintingPreference.PreferNoHinting if sys.platform == "win32"
+        else QFont.HintingPreference.PreferFullHinting
+    )
+    ui_hinting = QFont.HintingPreference.PreferNoHinting if sys.platform == "win32" else content_hinting
+    assert fonts.interfaceFont.hintingPreference() == ui_hinting
+    assert fonts.fixedFont.hintingPreference() == ui_hinting
+
+    view = QGraphicsView()
+    label = QLabel("UI", view)
+    label.setStyleSheet("font-size: 13px; font-weight: 500")
+    view.ensurePolished()
+    assert label.font().pixelSize() == 13
+    assert label.font().weight() == QFont.Weight.Medium
+    if sys.platform == "win32":
+        assert label.font().hintingPreference() == ui_hinting
+    assert view.viewport().font().hintingPreference() == content_hinting
+    assert QFont().hintingPreference() == content_hinting
+    view.close()
+
+
 def test_styled_combo_box_uses_the_white_menu() -> None:
     """下拉面板的白底样式靠这个覆写生效。"""
     assert StyledComboBox._createComboMenu is not ComboBox._createComboMenu

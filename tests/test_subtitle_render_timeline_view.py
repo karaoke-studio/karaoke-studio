@@ -107,6 +107,43 @@ def test_build_lanes_multiple_sources() -> None:
     assert [lane.name for lane in lanes] == ["主字幕", "コーラス"]
 
 
+def test_cached_timeline_labels_follow_widget_font_and_display_scale(qapp, monkeypatch):
+    from PyQt6.QtGui import QFont, QFontDatabase, QPainter, QPixmap
+
+    class FontTestTimeline(TrackTimelineView):
+        pass
+
+    widget = FontTestTimeline()
+    widget.resize(900, 180)
+    widget.set_tracks([("主字幕", _make_track())])
+    font = QFontDatabase.systemFont(QFontDatabase.SystemFont.FixedFont)
+    font.setHintingPreference(QFont.HintingPreference.PreferNoHinting)
+    qapp.setFont(font, "FontTestTimeline")
+    widget.ensurePolished()
+    tile = QPixmap(widget.size())
+    painter = QPainter(tile)
+    try:
+        widget._paint_ruler(painter)
+        assert painter.font().hintingPreference() == font.hintingPreference()
+        assert painter.font().families() == widget.font().families()
+    finally:
+        painter.end()
+
+    monkeypatch.setattr(widget, "devicePixelRatioF", lambda: 1.0)
+    widget.grab()
+    original = widget._lanes_pixmap.cacheKey()
+    widget.grab()
+    assert widget._lanes_pixmap.cacheKey() == original
+    font.setHintingPreference(QFont.HintingPreference.PreferFullHinting)
+    widget.setFont(font)
+    widget.grab()
+    assert widget._lanes_pixmap.cacheKey() != original
+    monkeypatch.setattr(widget, "devicePixelRatioF", lambda: 1.5)
+    widget.grab()
+    assert widget._lanes_pixmap.devicePixelRatio() == 1.5
+    assert widget._lanes_pixmap.width() == round(widget.width() * 1.5)
+
+
 @pytest.mark.parametrize("row_count", [1, 2, 3, 8])
 def test_row_badges_follow_resolved_render_schedule(qapp, row_count) -> None:
     from krok_helper.subtitle_render.engine.painter import display_lines_for_style

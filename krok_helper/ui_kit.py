@@ -34,6 +34,8 @@ from qfluentwidgets import ComboBox as QComboBox
 from qfluentwidgets.components.widgets.combo_box import ComboBoxMenu
 from qfluentwidgets.components.widgets.menu import MenuAnimationType
 
+from .qt_ui_font import apply_windows_ui_font_hinting
+
 #: Win11 圆角策略：下拉菜单自绘边框，交给 DWM 会多一层描边。
 DWMWA_WINDOW_CORNER_PREFERENCE = 33
 DWMWCP_DONOTROUND = 1
@@ -51,6 +53,7 @@ __all__ = [
     "ElidedLabel",
     "build_app_ui_font",
     "configure_korean_font_fallback",
+    "apply_workbench_ui_font_hinting",
     "workbench_ui_fonts",
 ]
 
@@ -88,10 +91,22 @@ def build_app_ui_font(*, point_size: float = 10.5, bold: bool = False) -> QFont:
     font.setFamilies(ui_font_families())
     font.setPointSizeF(point_size)
     font.setStyleStrategy(QFont.StyleStrategy.PreferDefault)
-    font.setHintingPreference(QFont.HintingPreference.PreferFullHinting)
+    font.setHintingPreference(
+        QFont.HintingPreference.PreferNoHinting if sys.platform == "win32"
+        else QFont.HintingPreference.PreferFullHinting
+    )
     if bold:
         font.setBold(True)
     return font
+
+
+def apply_workbench_ui_font_hinting() -> None:
+    # These paint their own labels, markers, or timecodes on a QWidget.
+    apply_windows_ui_font_hinting(QGuiApplication.instance(), painted_controls=(
+        "WaveformView", "ArrangementView", "WizardStepper", "TrackTimelineView",
+        "ClipRangeBar", "MenuGroupHeader", "_RenderBusyBadge", "_CharChipsView",
+        "GradientPathWheel", "RadialGradientPad", "ScreenColorPicker", "InterfacePreview",
+    ))
 
 
 class _WorkbenchUiFonts(QObject):
@@ -107,10 +122,14 @@ class _WorkbenchUiFonts(QObject):
             else QFontDatabase.systemFont(QFontDatabase.SystemFont.FixedFont).family()
         )
         self._override: str | None = None
+        apply_workbench_ui_font_hinting()
 
     @pyqtProperty(QFont, notify=changed)
     def interfaceFont(self) -> QFont:
-        return QGuiApplication.font()
+        font = QGuiApplication.font()
+        if sys.platform == "win32":
+            font.setHintingPreference(QFont.HintingPreference.PreferNoHinting)
+        return font
 
     @pyqtProperty(QFont, notify=changed)
     def fixedFont(self) -> QFont:
@@ -139,7 +158,9 @@ class _WorkbenchUiFonts(QObject):
             self.refresh()
 
     def refresh(self) -> None:
-        # A language change updates the fallback chain even with a custom family.
+        # SUG's language/family switch calls QApplication.setFont(), which clears
+        # Qt's per-class widget fonts and also updates the fallback family chain.
+        apply_workbench_ui_font_hinting()
         for widget in tuple(self._widgets):
             if not sip.isdeleted(widget):
                 self._apply(widget)

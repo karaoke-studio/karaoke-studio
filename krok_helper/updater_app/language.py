@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 
 from krok_helper.messages import SourceMessage
+from krok_helper.qt_ui_font import apply_windows_ui_font_hinting
 from krok_helper.updater import UI_FONT_FAMILIES_ENV
 
 from PyQt6.QtCore import QCoreApplication, QLibraryInfo, QLocale, QTranslator
@@ -49,6 +50,7 @@ def load_translator(app, app_dir: str, locale: str, internal_name: str = "_inter
         font.setFamilies(families)
         app.setFont(font)
         setFontFamilies(families)
+    apply_windows_ui_font_hinting(app)
 
     if not locale or locale == "auto":
         language = QLocale.system().name().split("_", 1)[0]

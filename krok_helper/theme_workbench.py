@@ -45,6 +45,12 @@ from krok_helper.settings import (
     UI_THEME_DARK,
     UI_THEME_LIGHT,
 )
+from krok_helper.ui_kit import apply_workbench_ui_font_hinting
+
+# Installing the first global style sheet resets Qt's per-class font table.
+# The SUG theme installs it when first imported and reapplies it on theme changes.
+apply_workbench_ui_font_hinting()
+theme.changed.connect(apply_workbench_ui_font_hinting)
 
 __all__ = [
     "ThemeMode",

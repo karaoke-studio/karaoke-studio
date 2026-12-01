@@ -45,6 +45,7 @@ from PyQt6.QtWidgets import (
 )
 
 from krok_helper.subtitle_render.frontend.widgets.theme import palette, themed
+from krok_helper.ui_kit import workbench_ui_fonts
 from ..text import PropertyPopover, bind, caption, t as translate
 
 
@@ -224,7 +225,7 @@ def _lerp(a: float, b: float, t: float) -> float:
 
 
 def _ui_font(point_size: float, *, bold: bool = False) -> QFont:
-    font = QFont()
+    font = workbench_ui_fonts().interfaceFont
     font.setPointSizeF(point_size)
     if bold:
         font.setWeight(QFont.Weight.DemiBold)

@@ -212,6 +212,7 @@ def _exercise_editor(tmp_path, monkeypatch):
     from krok_helper.gui_qt import KrokHelperQtApp
     from krok_helper.subtitle_render.frontend import main_window as render_window
     from krok_helper.subtitle_render.frontend.render_text import show_status
+    from krok_helper.ui_kit import workbench_ui_fonts
     from krok_helper.workflow import WORKFLOW_LYRICS_TIMING
     from strange_uta_game.backend.domain import Character, Sentence
     from strange_uta_game.backend.domain.project import Project
@@ -221,6 +222,7 @@ def _exercise_editor(tmp_path, monkeypatch):
     from strange_uta_game.frontend.editor.timing.guide_bpm import GuideBpmControl
 
     app = QApplication.instance() or QApplication([])
+    content_hinting = QFont().hintingPreference()
     families = [name for name in QFontDatabase.families()
                 if QFontDatabase.isSmoothlyScalable(name) and not QFontDatabase.isPrivateFamily(name)]
     if len(families) < 2:  # Some headless Qt plugins expose only application fonts.
@@ -262,15 +264,27 @@ def _exercise_editor(tmp_path, monkeypatch):
         step = window.workflow_stepper._items[3]
 
         def assert_interface_font(family):
-            for font in (app.font(), QToolTip.font(), step.title_label.font(),
-                         sug.exportInterface.btn_export_to_next.font(), render._file_menu_btn.font()):
+            assert app.font().families()[0] == family
+            assert QFont().hintingPreference() == content_hinting
+            # A painter on the live lyrics canvas resolves unset font attributes
+            # against the widget, including the hinting of its main/ruby glyphs.
+            assert preview.font().hintingPreference() == content_hinting
+            for font in (QToolTip.font(), step.title_label.font(), sug.exportInterface.btn_export_to_next.font(),
+                         render._file_menu_btn.font()):
                 assert font.families()[0] == family, (font.families(), family)
+                if sys.platform == "win32":
+                    assert font.hintingPreference() == QFont.HintingPreference.PreferNoHinting
+            time_font = transport.lbl_time.font()
+            assert time_font.families() == workbench_ui_fonts().fixedFont.families()
+            if sys.platform == "win32":
+                assert time_font.hintingPreference() == QFont.HintingPreference.PreferNoHinting
 
         preview = sug.editorInterface.preview
         lyric_fonts = {name: QFont(getattr(preview, name)) for name in
                        ("_font_current", "_font_context", "_font_ruby", "_font_current_ipa", "_font_ruby_ipa")}
         assert lyric_fonts["_font_current"].families()[0] == main_family
         assert lyric_fonts["_font_ruby"].families()[0] == ruby_family
+        assert all(font.hintingPreference() == content_hinting for font in lyric_fonts.values())
         assert_interface_font(main_family)
         assert transport.lbl_time.font().families()[0] == main_family
 

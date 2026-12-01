@@ -142,6 +142,7 @@ def test_standalone_updater_uses_its_own_catalog_for_controls_and_logs(qapp, tmp
     from updater_app import gui
 
     # A freshly copied updater may run before the old application has any catalogs.
+    original_font = qapp.font()
     translator = gui._load_translator(qapp, str(tmp_path), locale)
     window = gui._UpdaterWindow("v5.0")
     try:
@@ -175,6 +176,7 @@ def test_standalone_updater_uses_its_own_catalog_for_controls_and_logs(qapp, tmp
         for child in translator.findChildren(QTranslator):
             qapp.removeTranslator(child)
         qapp.removeTranslator(translator)
+        qapp.setFont(original_font)
 
 
 def test_workbench_registers_sug_gui_import_alias() -> None:
@@ -190,8 +192,10 @@ def test_workbench_registers_sug_gui_import_alias() -> None:
             sys.modules["gui"] = previous
 
 
-def test_standalone_updater_inherits_host_font_chain(qapp, tmp_path, monkeypatch):
+@pytest.mark.parametrize("families", [None, ["Arial", "Yu Gothic UI"]])
+def test_standalone_updater_ui_font(qapp, tmp_path, monkeypatch, families):
     from PyQt6.QtCore import QTranslator
+    from PyQt6.QtGui import QFont
     from qfluentwidgets import fontFamilies, setFontFamilies
     from krok_helper.updater import UI_FONT_FAMILIES_ENV
 
@@ -200,16 +204,22 @@ def test_standalone_updater_inherits_host_font_chain(qapp, tmp_path, monkeypatch
 
     original_font = qapp.font()
     original_fluent = fontFamilies()
-    families = ["Arial", "Yu Gothic UI"]
-    monkeypatch.setenv(UI_FONT_FAMILIES_ENV, json.dumps(families))
+    if families:
+        monkeypatch.setenv(UI_FONT_FAMILIES_ENV, json.dumps(families))
+    else:
+        monkeypatch.delenv(UI_FONT_FAMILIES_ENV, raising=False)
     translator = gui._load_translator(qapp, str(tmp_path), "ja_JP")
     try:
         window = gui._UpdaterWindow("v5.0")
         window.show()
-        assert qapp.font().families() == families
-        assert fontFamilies() == families
+        assert qapp.font().families() == (families or original_font.families())
+        assert fontFamilies() == (families or original_fluent)
+        assert window._btn.sizeHint().width() <= window._btn.width()
         for widget in (window._btn, window._status, window._title, window._log, window._ring):
-            assert widget.font().families()[0] == families[0]
+            if families:
+                assert widget.font().families()[0] == families[0]
+            if sys.platform == "win32":
+                assert widget.font().hintingPreference() == QFont.HintingPreference.PreferNoHinting
     finally:
         for child in translator.findChildren(QTranslator):
             qapp.removeTranslator(child)

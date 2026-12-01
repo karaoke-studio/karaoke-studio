@@ -1,6 +1,7 @@
 """Workflow navigation keeps live state and stays within its width after translation."""
 
 from PyQt6.QtCore import Qt
+from PyQt6.QtGui import QFont
 from PyQt6.QtTest import QTest
 
 from krok_helper import workflow_bar
@@ -64,6 +65,7 @@ def test_long_labels_fit_and_all_six_steps_remain_clickable(qapp, monkeypatch):
         assert bar.minimumSizeHint().width() <= 830
         assert bar.rect().contains(bar._items[-1].geometry())
         for item in bar._items:
+            assert item.title_label.font().weight() == QFont.Weight.Bold
             for label in (item.title_label, item.desc_label):
                 if label.isVisible():
                     text_width = label.fontMetrics().horizontalAdvance(label.text())

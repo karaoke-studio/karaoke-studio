@@ -81,6 +81,7 @@ from krok_helper.subtitle_render.frontend.properties.controls.inputs import (
 )
 from .effect_variants import EffectChoiceComboBox, EffectFamilyPreview
 from krok_helper.subtitle_render.frontend.widgets.theme import palette, themed
+from krok_helper.ui_kit import workbench_ui_fonts
 from ..text import PropertyPopover, add_choice, bind, t
 
 
@@ -443,7 +444,7 @@ def _smoothstep(value: float) -> float:
 
 
 def _ui_font(point_size: float, *, bold: bool = False) -> QFont:
-    font = QFont()
+    font = workbench_ui_fonts().interfaceFont
     font.setPointSizeF(point_size)
     if bold:
         font.setWeight(QFont.Weight.DemiBold)

@@ -994,6 +994,8 @@ class TrackTimelineView(QWidget):
         key = (
             self.width(),
             self.height(),
+            self.devicePixelRatioF(),
+            self.font(),
             self._timeline_duration_ms(),
             self._lanes,
             round(self._view_start_ms),
@@ -1034,6 +1036,14 @@ class TrackTimelineView(QWidget):
         painter.end()
         return pixmap
 
+    def _timeline_label_font(self) -> QFont:
+        font = self.font()
+        # QPainter resolves inherited font attributes against its paint device.
+        # An offscreen lane pixmap must use the same UI face and hinting as this widget.
+        font.setFamilies(font.families())
+        font.setHintingPreference(font.hintingPreference())
+        return font
+
     def _paint_ruler(self, painter: QPainter) -> None:
         p = palette()
         rect = self._ruler_rect()
@@ -1049,7 +1059,7 @@ class TrackTimelineView(QWidget):
         )
         minor = max(major // 5, 200)
 
-        font = self.font()
+        font = self._timeline_label_font()
         font.setPointSizeF(7.5)
         painter.setFont(font)
         metrics = QFontMetrics(font)
@@ -1083,7 +1093,7 @@ class TrackTimelineView(QWidget):
     def _paint_lanes(self, painter: QPainter) -> None:
         p = palette()
         dark = bool(getattr(p, "is_dark", False))
-        label_font = self.font()
+        label_font = self._timeline_label_font()
         label_font.setPointSizeF(8.5)
         label_font.setWeight(QFont.Weight.DemiBold)
         metrics = QFontMetrics(label_font)
@@ -1130,7 +1140,7 @@ class TrackTimelineView(QWidget):
     ) -> None:
         top = rect.top() + 2
         height = rect.height() - 4
-        char_font = self.font()
+        char_font = self._timeline_label_font()
         char_font.setPointSizeF(max(6.5, min(10.5, height * 0.42)))
         char_metrics = QFontMetrics(char_font)
         text_color = QColor("#1F2937")  # 淡色块上固定深色文字（对标 Sayatoo）
@@ -1226,9 +1236,8 @@ class TrackTimelineView(QWidget):
             return t("! {label} 走字受挤压", label=label).strip()
         return label
 
-    @staticmethod
-    def _row_badge_font() -> QFont:
-        font = QFont()
+    def _row_badge_font(self) -> QFont:
+        font = self._timeline_label_font()
         font.setPixelSize(10)
         font.setWeight(QFont.Weight.DemiBold)
         return font
