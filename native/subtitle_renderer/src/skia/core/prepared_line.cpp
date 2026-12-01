@@ -667,7 +667,7 @@ void PreparedScene::drawLine(SkCanvas& canvas, const Line& line, int tMs, bool t
             : (reverse ? line.decorationInk.right() : line.decorationInk.left());
         const float edge = lineWipeFront(line.cells, tMs, origin, line.shadow.secondaryWidth / 2 + .5f,
                                         reverse, line.vertical);
-        line.shadow.drawAnimated(canvas, line.cells, line.decorationInk, edge, lineWipeComplete(line.cells, tMs),
+        line.shadow.drawAnimated(canvas, line.cells, line.decorationInk, tMs, edge, lineWipeComplete(line.cells, tMs),
             line.shadow.outlineWidth + line.shadow.secondaryWidth + 4.f, [&](std::size_t index) {
                 const auto& state = states[index];
                 if (!line.vertical) {

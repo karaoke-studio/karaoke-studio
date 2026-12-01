@@ -337,10 +337,12 @@ void resolveRoleShadows(::subtitle::skia::ResolvedLine& line, const TextLine& so
             shadow = skiaStaticShadow(look);
             if (bounds) {
                 const auto prepare = [&](auto& state, const PaintStyle& paint) {
-                    if (!state.enabled || paint.mode == "solid" || isMaterialMode(paint.mode)) return;
+                    if (!state.enabled || paint.mode == "solid") return;
                     if (paint.mode == "image") {
                         state.image = images.fill(paint, layoutScale);
                         state.color = SkColorSetARGB(paint.color.alpha, paint.color.red, paint.color.green, paint.color.blue);
+                    } else if (isMaterialMode(paint.mode)) {
+                        state.material = ::subtitle::skia::surfaceMaterial(paint, bounds->forBodyPaint(role), layoutScale);
                     } else if (hasVisibleGradientStops(paint)) {
                         const auto& ink = bounds->forBodyPaint(role);
                         if (!ink.isEmpty())
@@ -352,13 +354,27 @@ void resolveRoleShadows(::subtitle::skia::ResolvedLine& line, const TextLine& so
             }
         }
         auto cellShadow = shadow;
+        if (auto& guide = line.cells[index].bitmap; guide && guide->decorate && role >= 0) {
+            const auto prepareGuide = [&](bool after, const PaintStyle& paint, const PaintStyle& basePaint) {
+                if (!isMaterialMode(paint.mode) && !isMaterialMode(basePaint.mode)) return;
+                auto& state = guide->shadow[after];
+                state = after ? shadow.after : shadow.before;
+                if (state.enabled && isMaterialMode(paint.mode) && (!state.material || paint.gradientSpace == "glyph"))
+                    state.material = ::subtitle::skia::surfaceMaterial(paint, guide->box, layoutScale);
+            };
+            prepareGuide(false, look.beforeDecorPaint, base.beforeDecorPaint);
+            prepareGuide(true, look.afterDecorPaint, base.afterDecorPaint);
+        }
         if (bounds && !line.cells[index].path.isEmpty()) {
             const SkRect cellInk = line.cells[index].path.computeTightBounds();
             if (!cellInk.isEmpty()) {
                 const float pad = ::subtitle::skia::outlineVisualPad(look.strokeWidth, look.stroke2Width, layoutScale);
                 const auto overrideGlyph = [&](auto& state, const PaintStyle& paint) {
-                    if (state.enabled && isGradientMode(paint.mode) && paint.gradientSpace == "glyph"
-                        && hasVisibleGradientStops(paint)) {
+                    if (!state.enabled || paint.gradientSpace != "glyph") return;
+                    if (isMaterialMode(paint.mode)) {
+                        state.material = ::subtitle::skia::surfaceMaterial(paint, cellInk, layoutScale);
+                        state.glyphShader = true;
+                    } else if (hasVisibleGradientStops(paint)) {
                         state.shader = ::subtitle::skia::lineGradient(paint, cellInk, pad, canvasBounds);
                         state.glyphShader = true;
                     }

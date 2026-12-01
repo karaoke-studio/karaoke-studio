@@ -24,6 +24,34 @@ from scripts.subtitle_gpu_baseline.policy import COMPARISON_BUDGETS
 _LINE_MOTIONS = [('fade', 'fade'), ('slide_in', 'slide_out'), ('rise', 'rise')]
 
 
+@pytest.mark.parametrize('target', ['gpu', 'raster'])
+def test_shadow_material_animates_on_stationary_text(binary, project, target):
+    from krok_helper.subtitle_render.domain.paint import KaraokeColors
+
+    track, style = project
+    style = replace(style, custom_style_schemes={}, decoration_kind='shadow', decoration_before_sync=True,
+                    shadow_offset_x=20, shadow_offset_y=18)
+    palette = KaraokeColors()
+
+    def frames(fill):
+        colors = replace(palette, before=replace(palette.before, shadow=fill), after=replace(palette.after, shadow=fill))
+        with SkiaRendererProcess(binary, selection=selection(target)) as process:
+            process.configure(track, replace(style, karaoke_colors=colors), width=640, height=360, fps=60,
+                              duration_ms=2000)
+            return collect(process, [30, 150, 750, 1150, 30])[0]
+
+    solid = PaintFill(color='#55AADD')
+    ice = replace(solid, mode='material', material_kind='flowing_ice', material_speed_pct=100, gradient_space='line')
+    plain, moving = frames(solid), frames(ice)
+    for baseline, actual in zip(plain, moving, strict=True):
+        assert np.count_nonzero(np.any(baseline != actual, axis=2)) > 100
+    assert not np.array_equal(moving[0], moving[1])  # Both frames precede the first syllable.
+    assert np.array_equal(moving[0], moving[-1])
+    frozen = frames(replace(ice, material_speed_pct=0))
+    assert np.array_equal(frozen[0], frozen[1])
+    assert not np.array_equal(moving[0], frames(replace(ice, gradient_space='glyph'))[0])
+
+
 @pytest.mark.skipif(sys.platform != 'win32', reason='Actual Direct2D GPU reference')
 @pytest.mark.parametrize('case', ['solid', 'textured', 'motion', 'utopia', 'vector_guide'])
 def test_inline_role_shadows_match_actual_d2d_gpu(binary, project, tmp_path, case):

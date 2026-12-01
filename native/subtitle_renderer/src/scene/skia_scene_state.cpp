@@ -38,7 +38,7 @@ void recolor(std::uint32_t& color, const ColorMap& colors) {
 }
 void recolor(StaticShadow& shadow, const ColorMap& colors) {
     for (auto* state : {&shadow.before, &shadow.after}) {
-        if (state->shader || state->image) throw BackendError("Skia colour update needs a full painted-shadow configuration");
+        if (state->shader || state->image || state->material) throw BackendError("Skia colour update needs a full painted-shadow configuration");
         recolor(state->color, colors);
     }
 }

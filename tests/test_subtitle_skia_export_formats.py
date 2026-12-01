@@ -91,14 +91,19 @@ def textured_export_project(supported_project, tmp_path):
         QFontDatabase.removeApplicationFont(font_id)
 
 
-@pytest.mark.parametrize('kind', ['crumpled_foil', 'satin', 'flowing_ice', 'lava_embers', 'water_surface'])
-def test_textured_material_png_export_matches_native(binary, textured_export_project, export_target, tmp_path, kind):
+@pytest.mark.parametrize('kind,layer', [
+    ('crumpled_foil', 'text'), ('satin', 'text'), ('flowing_ice', 'text'), ('lava_embers', 'text'),
+    ('water_surface', 'text'), ('flowing_ice', 'shadow'),
+])
+def test_textured_material_png_export_matches_native(binary, textured_export_project, export_target, tmp_path, kind, layer):
     track, style = textured_export_project
     before = PaintFill(mode='material', color='#80D7A639', material_kind=kind)
     after = replace(before, color='#805A9BC7')
     palette = style.karaoke_colors or KaraokeColors()
-    style = replace(style, karaoke_colors=replace(palette, before=replace(palette.before, text=before),
-                    after=replace(palette.after, text=after)), karaoke_anim='none', entry_anim='none', exit_anim='none')
+    colors = replace(palette, before=replace(palette.before, **{layer: before}), after=replace(palette.after, **{layer: after}))
+    style = replace(style, karaoke_colors=colors, karaoke_anim='none', entry_anim='none', exit_anim='none')
+    if layer == 'shadow':
+        style = replace(style, decoration_kind='shadow', decoration_before_sync=True, shadow_offset_x=12, shadow_offset_y=9)
     output = tmp_path / kind
     job = RenderJob(track, style, tmp_path / 'unused', output, width=WIDTH, height=HEIGHT,
                     fps=60, duration_ms=1000, output_format=OUTPUT_FORMAT_PNG_TRANSPARENT, include_audio=False,

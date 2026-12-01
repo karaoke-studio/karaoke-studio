@@ -856,6 +856,11 @@ effect_styles['vertical-decorated-particles'] = dict(
     effect_styles['vertical-zoom-notes'], decoration_kind='glow', glow_after_radius_px=6,
     ruby_decoration_kind='shadow', ruby_shadow_offset_x=8, ruby_shadow_offset_y=-5)
 effect_styles['vertical-no-wipe-particles'] = dict(effect_styles['vertical-notes'], karaoke_anim='no_wipe')
+effect_styles['shadow-material'] = dict(
+    effect_styles['shadow-motion'], shadow_blur_px=2, shadow_spread_px=1,
+    karaoke_colors=KaraokeColors(
+        before=KaraokeColorState(shadow=PaintFill(mode='material', material_kind='flowing_ice', color='#88AAFF')),
+        after=KaraokeColorState(shadow=PaintFill(mode='material', material_kind='satin', color='#FFAA88'))))
 effect_styles['inverse-grunge-custom'] = dict(
     effect_styles['inverse-grunge'],
     karaoke_colors=KaraokeColors(
@@ -1011,7 +1016,7 @@ if '--compare-export' in sys.argv:
         preview_reference = process
         if vertical_effect or effect in {'band-motion', 'particle-image-band', 'petal-sparkle', 'petal-ripple',
                                         'faded-scanline-particles', 'drip-glow', 'linear-color', 'inverse-grunge',
-                                        'inverse-grunge-custom', 'crumpled_foil', 'satin', 'flowing_ice', 'lava_embers',
+                                        'inverse-grunge-custom', 'shadow-material', 'crumpled_foil', 'satin', 'flowing_ice', 'lava_embers',
                                         'water_surface', 'directional_blur', 'starburst', 'starburst-twinkle', 'cute-slow', 'cute-fast'}:
             # Compare device-pixel strokes and feathering at the preview's actual
             # rendering scale and keep the export reference at 1x.
@@ -1145,7 +1150,7 @@ def test_cute_lyrics_match_preview_and_export(qml_dir, tmp_path, speed):
     assert "Quick, offscreen GPU and export pipe compared" in result
 
 
-@pytest.mark.parametrize('effects', [None, 'particle-scanline', 'shadow-motion', 'particle-pair',
+@pytest.mark.parametrize('effects', [None, 'particle-scanline', 'shadow-motion', 'shadow-material', 'particle-pair',
                                      'band-motion', 'vertical-scanline', 'vertical-palette', 'vertical-zoom',
                                      'vertical-zoom-motion', 'vertical-zoom-band-motion', 'vertical-shadow-viewport',
                                      'vertical-stars', 'vertical-notes', 'vertical-zoom-notes', 'vertical-petals',
@@ -1157,7 +1162,7 @@ def test_cute_lyrics_match_preview_and_export(qml_dir, tmp_path, speed):
                                      'drip-glow', 'inverse-grunge', 'inverse-grunge-custom',
                                      'crumpled_foil', 'satin', 'flowing_ice', 'lava_embers', 'water_surface',
                                      'directional_blur', 'starburst', 'starburst-twinkle'],
-                         ids=['plain', 'particle-scanline', 'shadow-motion', 'particle-pair',
+                         ids=['plain', 'particle-scanline', 'shadow-motion', 'shadow-material', 'particle-pair',
                               'band-motion', 'vertical-scanline', 'vertical-palette', 'vertical-zoom',
                               'vertical-zoom-motion', 'vertical-zoom-band-motion', 'vertical-shadow-viewport',
                               'vertical-stars', 'vertical-notes', 'vertical-zoom-notes', 'vertical-petals',

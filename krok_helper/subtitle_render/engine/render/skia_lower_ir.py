@@ -180,6 +180,8 @@ def lower_appearance(style, *, legacy_vertical_gradient=False):
             spread_px = int(spread if spread is not None else ruby_shadow_defaults['ruby_shadow_spread_px'])
             if blur_px or spread_px:
                 shadow_state.update(blur=blur_px, spread=spread_px)
+            if layer.mode == 'material':
+                result.setdefault('lower_shadow_material', {})[phase] = _material_payload(layer)
             shadow[phase] = shadow_state
             if layer.mode == 'image':
                 shadow_images[phase] = _image_payload(layer)

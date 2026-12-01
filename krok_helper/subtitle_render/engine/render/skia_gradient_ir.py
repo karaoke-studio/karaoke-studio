@@ -125,7 +125,7 @@ def write_body_gradient_bounds(ir, plan):
             _decoration_paints(effective_karaoke_colors(item.layout_style),
                                *_body_decoration_kinds(item.layout_style), 'shadow') for item in plan.lines
         ))
-        if body_modes & _GRADIENTS:
+        if body_modes & _DOMAIN_PAINTS:
             features.append('p06_body_gradient_shadow')
         if 'image' in body_modes:
             features.append('p06_body_image_shadow')

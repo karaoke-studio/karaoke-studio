@@ -228,8 +228,9 @@ void PreparedBitmapGuide::draw(SkCanvas& canvas, bool after, float opacity, int 
         SkPaint paint;
         paint.setAlphaf(opacity);
         const auto destination = box_.makeOffset(shadow.x, shadow.y);
-        auto shader = shadow.image ? shadow.image.shaderAt(canvas.getTotalMatrix()) : shadow.shader;
+        auto shader = shadow.shaderAt(mediaTimeMs, canvas.getTotalMatrix());
         if (shader) {
+            if (shadow.material) shader = shader->makeWithLocalMatrix(SkMatrix::Translate(shadow.x, shadow.y));
             const auto mapping = SkMatrix::RectToRect(imageRect, destination);
             auto mask = image->makeShader(SkTileMode::kClamp, SkTileMode::kClamp, linear, mapping);
             paint.setShader(SkShaders::Blend(SkBlendMode::kDstIn, std::move(shader), std::move(mask)));

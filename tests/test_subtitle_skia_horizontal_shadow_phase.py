@@ -50,12 +50,13 @@ def regions_for(line):
     return regions
 
 
-@pytest.mark.parametrize("target", [
-    "gpu", "raster",
-    pytest.param("d2d", marks=pytest.mark.skipif(sys.platform != "win32", reason="Windows Direct2D GPU")),
+@pytest.mark.parametrize("target,change", [
+    ("gpu", "color"), ("raster", "color"),
+    ("gpu", "material"), ("raster", "material"),
+    pytest.param("d2d", "color", marks=pytest.mark.skipif(sys.platform != "win32", reason="Windows Direct2D GPU")),
 ])
 @pytest.mark.parametrize("animated", [False, True], ids=["static", "singing-animation"])
-def test_horizontal_shadow_uses_only_the_current_phase(application, binary, target, animated):
+def test_horizontal_shadow_uses_only_the_current_phase(application, binary, target, change, animated):
     """M2 唱完时 Main 下一字仍未开始；此时完全移除 M2 前态，并保留其后态。"""
     track, style = shadow_sample(animated)
     ir = ir_for(binary, (track, style))
@@ -87,7 +88,9 @@ def test_horizontal_shadow_uses_only_the_current_phase(application, binary, targ
         for phase in ("before", "after"):
             # 每次只改 M2 某个阶段的一支笔，同一帧的其他参数保持完全相同。
             old = getattr(palette, phase)
-            state = replace(old, shadow=replace(old.shadow, color=old.shadow.color[:3] + "2BE84D"))
+            shadow = (replace(old.shadow, mode="material", material_kind="flowing_ice", gradient_space="glyph")
+                      if change == "material" else replace(old.shadow, color=old.shadow.color[:3] + "2BE84D"))
+            state = replace(old, shadow=shadow)
             modified = replace(roles["M2"], **{field: replace(palette, **{phase: state})})
             actual = frames(replace(style, custom_style_schemes={**roles, "M2": modified}))
             for ms, base, changed in zip(clocks[:-1], original, actual, strict=True):

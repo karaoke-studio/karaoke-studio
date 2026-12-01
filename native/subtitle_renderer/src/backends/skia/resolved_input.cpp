@@ -112,7 +112,16 @@ static void attachGlassShapes(::subtitle::skia::ResolvedLine& line) {
         for (auto* group : {&fills.body, &fills.outline, &fills.outer})
             for (auto& material : *group) out.push_back(&material);
     };
+    const auto collectShadows = [](auto& owner, std::vector<MaterialPaint*>& out) {
+        const auto collect = [&](auto& shadow) {
+            out.push_back(&shadow.before.material);
+            out.push_back(&shadow.after.material);
+        };
+        collect(owner.shadow);
+        for (auto& shadow : owner.cellShadows) collect(shadow);
+    };
     std::vector<MaterialPaint*> lineMaterials;
+    collectShadows(line, lineMaterials);
     collect(line.materials, lineMaterials);
     for (auto& paint : line.roleBodyPaints) collect(paint.materials, lineMaterials);
     attach(line.cells, std::move(lineMaterials));
@@ -121,6 +130,7 @@ static void attachGlassShapes(::subtitle::skia::ResolvedLine& line) {
         for (auto* phases : {&group.fillMaterials, &group.outlineMaterials, &group.outerOutlineMaterials})
             for (auto& material : *phases) groupMaterials.push_back(&material);
         for (auto& paint : group.cellPaints) collect(paint.materials, groupMaterials);
+        collectShadows(group, groupMaterials);
         attach(group.cells, std::move(groupMaterials));
     }
 }
@@ -760,7 +770,7 @@ void solidUndecodableDecorationImages(RenderScene& scene) {
         const bool inlineShadow = roleStaticShadow && hasInlineRoles;
         prepared.shadow = skiaStaticShadow(style);
         const auto prepareShadow = [&](auto& state, const PaintStyle& paint, bool after) {
-            if (!state.enabled || paint.mode == "solid" || isMaterialMode(paint.mode)) return;
+            if (!state.enabled || paint.mode == "solid") return;
             const bool imagePaint = paint.mode == "image";
             // Painted shadows compose with every layout and animation; posed
             // cells paint them in line space like the static shadow.
@@ -770,7 +780,7 @@ void solidUndecodableDecorationImages(RenderScene& scene) {
                 state.image = imageCache.fill(paint, projected.layoutReferenceScale);
                 state.color = argb(paint.color);
             } else {
-                if (!hasVisibleGradientStops(paint)) return;
+                if (!isMaterialMode(paint.mode) && !hasVisibleGradientStops(paint)) return;
                 auto ink = rolePaintBounds->forBodyPaint(-1);
                 if (hasBitmapGuide && ink.isEmpty()) {
                     for (const auto& cell : prepared.cells)
@@ -784,14 +794,20 @@ void solidUndecodableDecorationImages(RenderScene& scene) {
                         }
                 }
                 if (ink.isEmpty()) return;
-                state.shader = ::subtitle::skia::lineGradient(paint, ink, rolePaintBounds->outlinePad, canvasBounds);
+                if (isMaterialMode(paint.mode))
+                    state.material = ::subtitle::skia::surfaceMaterial(paint, ink, projected.layoutReferenceScale);
+                else
+                    state.shader = ::subtitle::skia::lineGradient(paint, ink, rolePaintBounds->outlinePad, canvasBounds);
             }
             if (hasBitmapGuide)
                 for (auto& cell : prepared.cells) {
                     if (!cell.bitmap || !cell.bitmap->shadow[after].enabled) continue;
                     auto& bitmapShadow = cell.bitmap->shadow[after];
                     bitmapShadow = state;
-                    if (!imagePaint && paint.gradientSpace == "glyph" && hasVisibleGradientStops(paint))
+                    if (state.material && paint.gradientSpace == "glyph")
+                        bitmapShadow.material = ::subtitle::skia::surfaceMaterial(
+                            paint, cell.bitmap->box, projected.layoutReferenceScale);
+                    else if (!imagePaint && paint.gradientSpace == "glyph" && hasVisibleGradientStops(paint))
                         bitmapShadow.shader = ::subtitle::skia::lineGradient(
                             paint, cell.bitmap->box, rolePaintBounds->outlinePad, canvasBounds);
                 }
@@ -842,8 +858,8 @@ void solidUndecodableDecorationImages(RenderScene& scene) {
             && roleVectorGuides && features.contains("p06_static_shadow") && !line.scanlineEnabled
             && !line.strokeFlashEnabled && line.bursts.empty();
         const auto usesGlyphShadow = [](const auto& state, const PaintStyle& paint) {
-            return state.enabled && isGradientMode(paint.mode) && paint.gradientSpace == "glyph"
-                && hasVisibleGradientStops(paint);
+            return state.enabled && paint.gradientSpace == "glyph"
+                && (isMaterialMode(paint.mode) || hasVisibleGradientStops(paint));
         };
         const bool baseGlyphShadow = rolePaintBounds && prepared.shadow.visible() &&
             (usesGlyphShadow(prepared.shadow.before, style.beforeDecorPaint)

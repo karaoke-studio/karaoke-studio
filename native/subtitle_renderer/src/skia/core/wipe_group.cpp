@@ -301,7 +301,7 @@ void PreparedWipeGroup::drawShadow(SkCanvas& canvas, int timeMs, const SingingSc
         return;
     }
     // The shadow takes the pose and opacity its reading is drawn with.
-    shadow_.drawAnimated(canvas, cells_, bounds_, edge, complete, pad, [&](std::size_t index) {
+    shadow_.drawAnimated(canvas, cells_, bounds_, timeMs, edge, complete, pad, [&](std::size_t index) {
         const auto& cell = cells_[index];
         auto transform = posed ? CharacterTransformState{1.f, unitPose(cell, motion.pose, motion.ownerPivot), true}
             : singing ? readingMotion(cell, timeMs, scale, motion.exit, motion.followingDone, motion.entryScale)
