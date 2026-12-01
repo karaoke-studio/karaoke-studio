@@ -11371,6 +11371,45 @@ def test_preview_player_window_keeps_full_16_9_canvas_below_title_bar(qapp):
     assert combo.fontMetrics().horizontalAdvance("清晰（1/1）") + 26 <= combo.width()
 
 
+def test_preview_player_keeps_geometry_when_workspace_changes(qapp):
+    """缩放、移动主窗口或临时切页时，保留预览窗的位置和尺寸。"""
+    win = mw.SubtitleRenderWindow(embedded=False)
+    win.resize(1600, 900)
+    win.show()
+    qapp.processEvents()
+    try:
+        win._show_preview_window()
+        qapp.processEvents()
+        preview = win._preview_window
+        assert preview.isVisible()
+        chosen_geometry = QRect(win.mapToGlobal(QPoint(90, 70)), QSize(624, 393))
+        preview.move(chosen_geometry.topLeft())
+        preview.resize(chosen_geometry.size())
+        qapp.processEvents()
+        assert preview.geometry() == chosen_geometry
+
+        # 连续缩小、放大主窗口，逐次检查用户手动设置的浮窗区域。
+        for size in (QSize(1280, 720), QSize(1500, 850)):
+            win.resize(size)
+            qapp.processEvents()
+            assert preview.geometry() == chosen_geometry
+
+        win.move(win.pos() + QPoint(30, 20))
+        qapp.processEvents()
+        assert preview.geometry() == chosen_geometry
+
+        win._nav_btns["export"].click()
+        qapp.processEvents()
+        assert not preview.isVisible()
+        win.resize(1500, 900)
+        win._nav_btns["preview"].click()
+        qapp.processEvents()
+        assert preview.isVisible()
+        assert preview.geometry() == chosen_geometry
+    finally:
+        win.close()
+
+
 def test_preview_player_maximize_button_restores_from_fullscreen_state(qapp):
     win = mw.SubtitleRenderWindow(embedded=False)
     win.resize(1600, 900)

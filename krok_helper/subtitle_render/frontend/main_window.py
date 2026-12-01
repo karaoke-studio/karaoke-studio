@@ -1618,15 +1618,23 @@ class SubtitleRenderWindow(QWidget):
         self._init_layout()
         self._init_shortcuts()
 
+    def _sync_preview_workspace_geometry(self) -> None:
+        """主窗口移动或缩放时，仅更新折叠条和等待默认定位的预览窗。"""
+        if not hasattr(self, "_preview_window"):
+            return
+        preview = self._preview_window
+        if preview.is_collapsed() or (
+            self._preview_window_controller.reposition_on_next_show and not preview.isVisible()
+        ):
+            preview.apply_workspace_geometry()
+
     def resizeEvent(self, event):  # noqa: N802
         super().resizeEvent(event)
-        if hasattr(self, "_preview_window"):
-            self._preview_window.apply_workspace_geometry()
+        self._sync_preview_workspace_geometry()
 
     def moveEvent(self, event):  # noqa: N802
         super().moveEvent(event)
-        if hasattr(self, "_preview_window"):
-            self._preview_window.apply_workspace_geometry()
+        self._sync_preview_workspace_geometry()
 
     def showEvent(self, event):  # noqa: N802
         super().showEvent(event)

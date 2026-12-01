@@ -482,6 +482,9 @@ class PreviewPlayerWindow(QWidget):
         self._layout_edge_grips()
 
     def apply_workspace_geometry(self) -> None:
+        """根据当前工作区计算默认预览区域或折叠条的位置。"""
+        if self._is_expanded():
+            return
         if self._collapsed:
             self._apply_collapsed_geometry()
             return
