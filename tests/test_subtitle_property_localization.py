@@ -20,6 +20,47 @@ def _use_catalog(monkeypatch, language):
     monkeypatch.setattr(localization, "_catalog", translator)
 
 
+def test_cute_effects_keep_selections_across_languages(qapp, monkeypatch):
+    """切换全局与逐行菜单的显示语言，已选的入退场、装饰、滤镜及其节奏保持独立。"""
+    from krok_helper.subtitle_render.domain.timing import LineAnimationOverride, LinePostFilterOverride
+    from krok_helper.subtitle_render.frontend.editor.lyrics_list import _LineAnimationDialog
+
+    _use_catalog(monkeypatch, "zh_CN")
+    style = Style(entry_anim="pudding_bounce", exit_anim="fade", sing_fx="paw_stamp",
+                  post_filter_enabled=True, post_filter_kind="line_boil")
+    panel = PropertyPanel()
+    panel.set_style(style)
+    override = LineAnimationOverride(entry_anim="fade", exit_anim="pudding_bounce", sing_fx="paw_stamp")
+    dialog = _LineAnimationDialog(style, override, post_filter=LinePostFilterOverride(kind="line_boil"))
+    picks = [
+        (panel._entry_anim_combo, "pudding_bounce", "布丁回弹"),
+        (panel._fx_sing_combo, "paw_stamp", "猫爪点拍"),
+        (panel._post_filter_kind_combo, "line_boil", "手绘跳线"),
+        (dialog._exit_combo, "pudding_bounce", "布丁回弹"),
+        (dialog._sing_combo, "paw_stamp", "猫爪点拍"),
+        (dialog._post_filter.kind, "line_boil", "手绘跳线"),
+    ]
+    writes = []
+    panel.styleChanged.connect(writes.append)
+    try:
+        for locale in ("en_US", "ja_JP", "zh_CN"):
+            _use_catalog(monkeypatch, locale)
+            retranslate_properties(panel)
+            qapp.sendEvent(dialog, QEvent(QEvent.Type.LanguageChange))
+            for combo, key, source in picks:
+                label = str(t(source))
+                assert locale == "zh_CN" or label != source
+                assert combo.currentData() == key and combo.itemText(combo.findData(key)) == label
+            assert panel._post_filter_param_label.text() == dialog._post_filter.param_label.text() == str(t("换帧节奏"))
+            assert panel._exit_anim_combo.currentData() == dialog._entry_combo.currentData() == "fade"
+        assert not writes
+    finally:
+        dialog.close()
+        panel.close()
+        dialog.deleteLater()
+        panel.deleteLater()
+
+
 def test_wind_and_burn_directions_survive_language_change(qapp, monkeypatch):
     """在已打开的全局、段首尾和逐行设置中切换语言，检查标题、方向值与工程写回。"""
     from krok_helper.subtitle_render.domain.timing import LineAnimationOverride

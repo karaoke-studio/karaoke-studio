@@ -73,6 +73,15 @@ void PreparedScene::drawLine(SkCanvas& canvas, const Line& line, int tMs, bool t
     if (animation.dx != 0 || animation.dy != 0)
         canvas.translate(animation.dx, animation.dy);
     if (placement.x() != 0 || placement.y() != 0) canvas.translate(placement.x(), placement.y());
+    if (animation.squash != 0.f && !line.puddingInk.isEmpty()) {
+        // 整行在相同变换下绘制，扫色与注音保持对齐。上限抑制长句或长列的边缘位移。
+        const auto& b = line.puddingInk;
+        const float limit = .45f * line.animation.puddingEm;
+        canvas.translate(b.centerX(), b.bottom());
+        canvas.scale(1.f + animation.squash * std::min(.075f, limit / std::max(b.width(), 1.f)),
+                     1.f - animation.squash * std::min(.18f, limit / std::max(b.height(), 1.f)));
+        canvas.translate(-b.centerX(), -b.bottom());
+    }
     const bool geometryPhase = line.geometryOwnsPose
         && line.characterGeometry.inWindow(tMs, line.startMs, line.endMs);
     const bool rubyGeometryPhase = line.rubyGeometryComposition
@@ -143,7 +152,8 @@ void PreparedScene::drawLine(SkCanvas& canvas, const Line& line, int tMs, bool t
         || line.images.body[0] || line.images.body[1];
     // Signals, particles and stroke flashes can extend outside the text paint bounds.
     const bool dynamicPaint = movingCells || line.volumeSignal || (line.shapeSignal && !decoratedLamp)
-        || !line.particles.empty() || line.hasStrokeFlash;
+        || !line.particles.empty() || line.hasStrokeFlash
+        || (line.postFilter.kind == PostFilterKind::LineBoil && line.postFilter.active());
     // A glow composited into a layer is not cached: the blurred passes take
     // the layer's format, which the cache does not reproduce.
     bool layered = false;
@@ -635,12 +645,15 @@ void PreparedScene::drawLine(SkCanvas& canvas, const Line& line, int tMs, bool t
         canvas.saveLayer(SkCanvas::SaveLayerRec(bounds, nullptr, SkCanvas::kF16ColorType));
     }
     std::optional<SkAutoCanvasRestore> postFilterRestore;
-    if (auto filter = line.postFilter.imageFilter(tMs, line.startMs, line.endMs)) {
+    auto filter = line.postFilter.imageFilter(tMs, line.startMs, line.endMs);
+    const bool filterBodyOnly = line.postFilter.kind == PostFilterKind::LineBoil;
+    const auto beginPostFilter = [&] {
         postFilterRestore.emplace(&canvas, false);
         SkPaint filterPaint;
         filterPaint.setImageFilter(std::move(filter));
         canvas.saveLayer(nullptr, &filterPaint);
-    }
+    };
+    if (filter && !filterBodyOnly) beginPostFilter();
     // Draw shadows underneath glows so soft/dark shadows do not darken bright outer halos.
     const bool posedShadow = utopia || (titleOpacity >= 1.f
         && std::ranges::any_of(states, [](const State& state) {
@@ -848,13 +861,22 @@ void PreparedScene::drawLine(SkCanvas& canvas, const Line& line, int tMs, bool t
             canvas.saveLayer(nullptr, &paint);
         }
     }
-    if (line.hasOuterOutline)
-        drawLayer(Layer::OuterOutline, line.images.outer, line.materials.outer,
-                  {line.beforeOuterGradient, line.afterOuterGradient});
-    if (line.hasOutline)
-        drawLayer(Layer::Outline, line.images.outline, line.materials.outline,
-                  {line.beforeOutlineGradient, line.afterOutlineGradient});
-    drawLayer(Layer::Body, line.images.body, line.materials.body, {line.beforeGradient, line.afterGradient});
+    const auto drawGlyphPaint = [&] {
+        if (line.hasOuterOutline)
+            drawLayer(Layer::OuterOutline, line.images.outer, line.materials.outer,
+                      {line.beforeOuterGradient, line.afterOuterGradient});
+        if (line.hasOutline)
+            drawLayer(Layer::Outline, line.images.outline, line.materials.outline,
+                      {line.beforeOutlineGradient, line.afterOutlineGradient});
+        drawLayer(Layer::Body, line.images.body, line.materials.body, {line.beforeGradient, line.afterGradient});
+    };
+    if (filter && filterBodyOnly) {
+        // 离屏层只产生正文外缘的一圈笔触。原字与扫色继续直接画到目标，避免二次栅格量化。
+        beginPostFilter();
+        drawGlyphPaint();
+        postFilterRestore.reset();
+    }
+    drawGlyphPaint();
     // The GPU repaints the sweeping cells after the body.
     const float scanlineAlpha = line.scanline.alphaAt(tMs);
     const auto scanlineShader = [&](const auto& cell, int layer, bool after) -> sk_sp<SkShader> {

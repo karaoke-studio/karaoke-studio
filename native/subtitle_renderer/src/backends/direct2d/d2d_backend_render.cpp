@@ -6782,6 +6782,8 @@ ProbeResult Direct2DGpuBackend::renderFrameInternal(
                     originY = anchor.pivotY;
                     boxW = std::max(anchor.right - anchor.left, 1.0f);
                     boxH = lineHeight;
+                    // 盖在已唱字下沿，为中心锚点以外的掌垫留出半个精灵。
+                    if (burst.kind == "paw_stamp") originY += boxH * .5f + burst.sizePx * .63f;
                 } else {
                     // 行锚点用 fillBounds（对齐/智能水平同款行盒）。
                     const auto content = lineContentBounds(*line);

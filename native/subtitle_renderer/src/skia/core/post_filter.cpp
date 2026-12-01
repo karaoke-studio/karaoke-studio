@@ -132,6 +132,43 @@ sk_sp<SkRuntimeEffect> compilePostFilterShader(const char* source) {
     return result.effect;
 }
 
+// 对三张固定笔触进行逐拍切换。只借用邻近较高的覆盖率，保留实心笔画与扫色交界。
+const sk_sp<SkRuntimeEffect>& lineBoilEffect() {
+    static const auto effect = compilePostFilterShader(R"(
+        uniform shader u_content;
+        uniform float u_pose;
+        uniform float u_scale;
+        uniform float u_amp;
+
+        float strokeWave(float position) {
+            float t = abs(fract(position) * 2.0 - 1.0);
+            return t * t * (3.0 - 2.0 * t) * 2.0 - 1.0;
+        }
+
+        half4 main(float2 p) {
+            half4 src = u_content.eval(p);
+            if (src.a >= 1.0) return half4(0);
+            float2 q = p / u_scale;
+            float2 offset = float2(
+                strokeWave(dot(q, float2(0.027, 0.041)) + u_pose),
+                strokeWave(dot(q, float2(-0.037, 0.022)) - u_pose + 0.21));
+            // 显式双线性采样让低强度的亚像素线宽在 GPU 与栅格后端都可见。
+            float2 point = p + offset * u_amp - 0.5;
+            float2 origin = floor(point) + 0.5;
+            float2 f = fract(point);
+            half4 donor = mix(mix(u_content.eval(origin), u_content.eval(origin + float2(1, 0)), half(f.x)),
+                              mix(u_content.eval(origin + float2(0, 1)), u_content.eval(origin + float2(1, 1)),
+                                  half(f.x)), half(f.y));
+            if (donor.a <= src.a) return half4(0);
+            // 字内半透明渐变或两侧唱色可能本就有不同覆盖率，另一侧仍有墨迹就不扩边。
+            if (src.a > 0.0 && u_content.eval(p - offset * u_amp).a > 0.0) return half4(0);
+            // 只输出垫在原字下的新增覆盖。按 SrcOver 反推其 alpha，使半透明边缘不重复加深。
+            return donor * ((donor.a - src.a) / (donor.a * (1.0 - src.a)));
+        }
+    )");
+    return effect;
+}
+
 // 两层连续噪声共用一次字幕采样，字芯、描边、注音和字内扫色沿同一个位移场移动。
 const sk_sp<SkRuntimeEffect>& turbulenceEffect() {
     static const auto effect = compilePostFilterShader(R"(
@@ -418,6 +455,17 @@ sk_sp<SkImageFilter> PostFilter::imageFilter(int tMs, int lineStartMs, int lineE
         builder.uniform("u_speed") = speed;
         const float radius = std::ceil(amp * 1.15f) + 1.f;
         return SkImageFilters::RuntimeShader(builder, radius, "u_content", nullptr);
+    }
+    if (kind == PostFilterKind::LineBoil) {
+        // 歌词行自己的时钟决定笔触相位；相同时间回拖、逐帧导出始终得到同一个结果。
+        const int holdMs = std::lround(300.f - 200.f * param);
+        const int pose = (std::max(0, tMs - lineStartMs) / holdMs) % 3;
+        const float amplitude = 2.75f * effStrength * scale;
+        SkRuntimeShaderBuilder builder(lineBoilEffect());
+        builder.uniform("u_pose") = float(pose) / 3.f;
+        builder.uniform("u_scale") = scale;
+        builder.uniform("u_amp") = amplitude;
+        return SkImageFilters::RuntimeShader(builder, std::ceil(1.415f * amplitude) + 2.f, "u_content", nullptr);
     }
     if (kind == PostFilterKind::Turbulence) {
         const float cell = (18.f + 56.f * param) * scale;

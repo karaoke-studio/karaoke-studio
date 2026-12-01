@@ -392,7 +392,7 @@ from krok_helper.subtitle_render.engine.layout.page.assignment import (
     assign_layout_to_all,
     auto_assign_layouts_by_page,
 )
-from krok_helper.subtitle_render.engine.render.core.animator import line_animation_state
+from krok_helper.subtitle_render.engine.render.core.animator import line_animation_state, scale_pudding
 from krok_helper.subtitle_render.engine.render.effects.noise import (
     noise_level, paint_noise_layer,
 )
@@ -1587,7 +1587,8 @@ def _display_line_vertical_bounds(
         else _line_end_ms(line),
         lane=display_line.lane if line_style.dual_line_layout else None,
     )
-    if animation.opacity <= 0.0:
+    if animation.opacity <= 0.0 or animation.squash:
+        # 整行含注音的纵向缩放会改变包络，活动帧使用完整画布。
         return None
 
     line_layout = line_layouts.get(id(display_line.line))
@@ -3359,6 +3360,7 @@ def _paint_line_vertical(
     column_x: int | None,
     lane: int | None = None,
     line_plan: LineLayoutPlan | None = None,
+    squash: float = 0.0,
 ) -> None:
     """竖排单列渲染：字符上→下堆叠、卡拉ok 扫光上→下。
 
@@ -3377,6 +3379,8 @@ def _paint_line_vertical(
     )
     if layout is None:
         return
+    if squash:
+        scale_pudding(painter, layout.text_path.boundingRect(), style.font_size_px, squash)
     render = _paint_line_vertical_layers if _vertical_layer_enabled() else _paint_line_vertical_direct
     if style.scanline_shape == "energy_pulse" and effective_karaoke_scanline(style) and any(
         start <= t_ms < end for start, end in layout.intervals
@@ -3388,8 +3392,17 @@ def _paint_line_vertical(
             paint_energy_pulse(painter, lambda target: render(target, layout, line, t_ms, style),
                                layout.text_path.boundingRect(), band[0 if line.wipe_reverse else 1],
                                style.scanline_width_px, vertical=True)
-            return
-    render(painter, layout, line, t_ms, style)
+        else:
+            render(painter, layout, line, t_ms, style)
+    else:
+        render(painter, layout, line, t_ms, style)
+    if style.sing_fx == "paw_stamp":
+        # 足印绘在正文与脉冲外侧，竖排注音占右侧，足印取左侧。
+        _paint_line_fx_particles(
+            painter, layout, line, style, t_ms, _track_line_index(track, source_line),
+            line_plan.display_start_ms if line_plan else None,
+            line_plan.display_end_ms if line_plan else None, front=True,
+        )
 
 
 def _paint_line_vertical_direct(
@@ -3557,6 +3570,7 @@ def _paint_line(
                 display_end_ms=display_end_ms,
                 layout_cache_sig=layout_cache_sig,
                 line_plan=line_plan,
+                squash=animation.squash,
             )
         finally:
             target.restore()
@@ -4447,7 +4461,7 @@ def _paint_particle_only_items(
 
 def _paint_line_fx_particles(
     painter: QPainter,
-    layout: _LineLayout,
+    layout: _LineLayout | _VerticalLineLayout,
     render_line: TimingLine,
     style: Style,
     t_ms: int,
@@ -4460,12 +4474,12 @@ def _paint_line_fx_particles(
     """行级装饰粒子（星光闪烁/涟漪光环/唱字闪烁·音符）。
 
     burst 规划与渲染 IR 同源（plan_line_bursts），锚点用 painter 自身布局
-    解析；轨迹见 particles.burst_particles_at（与 C++ 镜像）。竖排暂不支持。
+    解析；轨迹见 particles.burst_particles_at（与 C++ 镜像）。竖排支持猫爪点拍。
     颜色模式非单色时 burst 带 ``paint`` 装饰规格：sprite 按完整 PaintFill
     绘制（渐变/拼色直接复用、描边/二重描边同比缩放），涟漪的非横向渐变
     做径向映射（每环按扩散进度在渐变轴上采样实心色）——与 D2D 侧同口径。
     """
-    if style.vertical:
+    if style.vertical and (not front or style.sing_fx != "paw_stamp"):
         return
     # 早退护栏与退场尾奏淘汰界共用 particles.line_has_fx_particles：sparkle/
     # ripple/note 既是入退场动画也携带粒子，assemble/dissolve 同理，扫字线
@@ -4517,7 +4531,7 @@ def _paint_line_fx_particles(
                 for ch in render_line.chars
             ],
             char_styles=char_styles,
-            reverse=bool(layout.rtl),
+            reverse=not style.vertical and bool(layout.rtl),
         )
         # LineLayout 是 frozen dataclass：绕过 __setattr__ 挂缓存。
         object.__setattr__(
@@ -4537,12 +4551,12 @@ def _paint_line_fx_particles(
         bursts = plan_cache[6]
     if not bursts:
         return
-    char_x_ranges = layout.char_x_ranges
+    char_x_ranges = () if style.vertical else layout.char_x_ranges
     metrics = layout.metrics
-    line_left = layout.content_bounds.left()
-    line_right = layout.content_bounds.right()
+    bounds = layout.line_rect if style.vertical else layout.content_bounds
+    line_left, line_right = bounds.left(), bounds.right()
     line_center_x = (line_left + line_right) / 2.0
-    line_center_y = (
+    line_center_y = bounds.center().y() if style.vertical else (
         layout.baseline_y - metrics.ascent() + metrics.height() / 2.0
     )
     line_box_w = float(line_right - line_left)
@@ -4555,7 +4569,9 @@ def _paint_line_fx_particles(
     brushes: dict[str, QBrush] = {}
     radial_brushes: dict[float, QBrush] = {}
     for burst in bursts:
-        if bool(burst["front"]) != front:
+        if bool(burst["front"]) != front or not (burst["start_ms"] <= t_ms <= burst["end_ms"]):
+            continue
+        if style.vertical and burst["kind"] != "paw_stamp":
             continue
         spec = burst.get("paint")
         burst_size = float(burst["size_px"])
@@ -4667,7 +4683,13 @@ def _paint_line_fx_particles(
             )
         else:
             glow_halo_strokes = ()
-        if burst["anchor"] == "char":
+        if style.vertical:
+            char_index = int(burst["char_index"])
+            top, bottom = layout.cells[char_index]
+            box_w, box_h = float(layout.cell_w), float(bottom - top)
+            origin_x = layout.column_x - box_w * .5 - burst_size * .63
+            origin_y = (top + bottom) * .5
+        elif burst["anchor"] == "char":
             char_index = int(burst["char_index"])
             if char_index >= len(char_x_ranges):
                 continue
@@ -4679,6 +4701,13 @@ def _paint_line_fx_particles(
             )
             box_w = float(char_right - char_left)
             box_h = float(metrics.height())
+            if kind == "paw_stamp":
+                # 下置注音也属于歌词占用的空间，足印应落在对应读音的下方。
+                edge = origin_y + box_h * .5
+                for reading in layout.ruby_layouts:
+                    if char_index in reading.indices:
+                        edge = max(edge, reading.gradient_rect.bottom())
+                origin_y = edge + burst_size * .63
         else:
             origin_x = line_center_x
             origin_y = line_center_y
@@ -5079,13 +5108,13 @@ def _paint_line_bands(
             p = max(0.0, min(1.0, progress))
             return p * p * (3.0 - 2.0 * p)
         if (
-            effective_style.entry_anim not in {"none", "fade", "slide_in", "rise"}
+            effective_style.entry_anim not in {"none", "fade", "slide_in", "rise", "pudding_bounce"}
             and end_ms > start_ms
         ):
             entry_ms = max(int(effective_style.entry_lead_ms), 0) or 600
             opacity *= eased((t_ms - start_ms) / entry_ms)
         if (
-            effective_style.exit_anim not in {"none", "fade", "slide_out", "rise"}
+            effective_style.exit_anim not in {"none", "fade", "slide_out", "rise", "pudding_bounce"}
             and end_ms > start_ms
         ):
             exit_ms = max(int(effective_style.exit_fade_ms), 0) or 600
@@ -5170,6 +5199,7 @@ def _paint_line_static(
     display_end_ms: int | None = None,
     layout_cache_sig: tuple | None = None,
     line_plan: LineLayoutPlan | None = None,
+    squash: float = 0.0,
 ) -> None:
     if style.vertical:
         _paint_line_vertical(
@@ -5183,6 +5213,7 @@ def _paint_line_static(
             column_x=baseline_y,
             lane=lane,
             line_plan=line_plan,
+            squash=squash,
         )
         return
     # layout 段（纯几何，不依赖 t_ms）：算字符几何 / 基线 / fill_segments。
@@ -5194,6 +5225,8 @@ def _paint_line_static(
     )
     if layout is None:
         return
+    if squash:
+        scale_pudding(painter, layout.line_rect, style.font_size_px, squash)
     render_line = layout.render_line or line
     if style.scanline_shape == "energy_pulse" and effective_karaoke_scanline(style):
         # 采用同一次排版和同一条走字线的进度，正文、描边与扫色共同经过波峰。

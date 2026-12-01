@@ -130,7 +130,7 @@ def test_post_filter_catalog_preserves_existing_project_ids(tmp_path):
         ("光学与模糊", ("chromatic", "bloom", "directional_blur", "starburst")),
         ("空间形变", ("wave", "turbulence")),
         ("屏幕与信号", ("glitch", "tape_distortion")),
-        ("纹理与介质", ("film_grain", "ink_bleed")),
+        ("纹理与介质", ("film_grain", "line_boil", "ink_bleed")),
     )
     assert tuple((title, tuple(members)) for title, members in POST_FILTER_GROUPS) == expected_groups
 

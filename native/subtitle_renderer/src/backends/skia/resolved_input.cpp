@@ -446,6 +446,9 @@ void solidUndecodableDecorationImages(RenderScene& scene) {
                               line.exitAnimation == "slide_out" ? slide : 0.f,
                               line.exitAnimation == "rise" ? -rise : 0.f,
                               horizontalGlowMotion};
+        prepared.animation.puddingInMs = std::max(0, source.value("pudding_entry_ms").toInt());
+        prepared.animation.puddingOutMs = std::max(0, source.value("pudding_exit_ms").toInt());
+        prepared.animation.puddingEm = style.fontSize;
         prepared.animation.slideDistance = slide;
         prepared.animation.riseDistance = rise;
         const int delay = cells.size() > 1 ? 350 / (int(cells.size()) - 1) : 0;
@@ -475,6 +478,7 @@ void solidUndecodableDecorationImages(RenderScene& scene) {
                 : style.postFilterKind == "glitch" ? Kind::Glitch
                 : style.postFilterKind == "bloom" ? Kind::Bloom
                 : style.postFilterKind == "ink_bleed" ? Kind::InkBleed
+                : style.postFilterKind == "line_boil" ? Kind::LineBoil
                 : style.postFilterKind == "film_grain" ? Kind::FilmGrain
                 : style.postFilterKind == "tape_distortion" ? Kind::TapeDistortion
                 : style.postFilterKind == "directional_blur" ? Kind::DirectionalBlur

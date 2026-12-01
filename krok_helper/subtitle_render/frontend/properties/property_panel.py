@@ -4143,9 +4143,7 @@ class PropertyPanel(QWidget):
         self._post_filter_param_control.blockSignals(False)
 
         if hasattr(self, "_post_filter_param_label") and self._post_filter_param_label is not None:
-            self._post_filter_param_label.setText(
-                post_filter_param_label(kind, param)
-            )
+            bind(self._post_filter_param_label.setText, post_filter_param_label(kind, param))
 
         for control in (
             self._post_filter_kind_combo,

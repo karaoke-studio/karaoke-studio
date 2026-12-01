@@ -316,7 +316,11 @@ def _build_source_ir(track, style, *, measure, resolve_font, title_geometry=None
         for phase in ('entry', 'exit'):
             anim_key, duration_key = f'{phase}_anim', f'{phase}_duration_ms'
             kind = source[anim_key]
-            if kind in VISUAL_EXIT_LABELS:
+            if kind == 'pudding_bounce':
+                # 交给完整行组做变换，逐字填色、注音、粒子仍走各自原始时钟。
+                visual_transitions[index, f'pudding_{phase}_ms'] = source[duration_key]
+                source[anim_key], source[duration_key] = 'none', 0
+            elif kind in VISUAL_EXIT_LABELS:
                 effect = {'kind': kind, 'duration_ms': source[duration_key]}
                 field = visual_direction_field(kind, phase == 'entry')
                 if field:

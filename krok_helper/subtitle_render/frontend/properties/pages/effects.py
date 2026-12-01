@@ -162,6 +162,7 @@ POST_FILTER_PARAM_LABELS: dict[str, str] = {
     "glitch": "闪烁节奏",
     "bloom": "柔焦半径",
     "ink_bleed": "洇墨范围",
+    "line_boil": "换帧节奏",
     "film_grain": "颗粒大小",
     "tape_distortion": "抖动节奏",
     "directional_blur": "拖尾角度",
@@ -1209,9 +1210,9 @@ class EffectsPropertyPageBuilder:
         def _sync_param_label(_index: int = -1) -> None:
             kind = str(host._post_filter_kind_combo.currentData() or "chromatic")
             if host._post_filter_param_label is not None:
-                host._post_filter_param_label.setText(
-                    post_filter_param_label(kind, host._post_filter_param_control.value())
-                )
+                # 同时更新翻译绑定，打开页面切换语言后仍显示当前滤镜的参数。
+                bind(host._post_filter_param_label.setText,
+                     post_filter_param_label(kind, host._post_filter_param_control.value()))
 
         host._post_filter_kind_combo.currentIndexChanged.connect(_sync_param_label)
         host._post_filter_param_control.valueChanged.connect(_sync_param_label)

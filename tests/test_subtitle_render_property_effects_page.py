@@ -114,9 +114,9 @@ def test_grouped_animation_combos_categorize_and_filter_all_options(qapp) -> Non
         assert combo.animation_groups == expected_groups
 
         menu = combo.build_grouped_menu()
-        # 29 个存档 ID 在一级菜单归入 24 项，主菜单只列一次同族动画。
-        expected_count = 24
-        counts = {"basic": 2, "char": 8, "fx": 7, "particle": 6}
+        # 30 个存档 ID 在一级菜单归入 25 项，主菜单只列一次同族动画。
+        expected_count = 25
+        counts = {"basic": 3, "char": 8, "fx": 7, "particle": 6}
         assert len(menu.visible_option_texts()) == expected_count
         assert menu.visible_row_count() == expected_count + len(expected_groups)
         assert {"整行移动", "符号飘出", "飘舞"} <= set(menu.visible_option_texts())
@@ -129,6 +129,8 @@ def test_grouped_animation_combos_categorize_and_filter_all_options(qapp) -> Non
             assert menu.active_category == group.key
             assert len(menu.visible_option_texts()) == counts[group.key]
             assert menu.visible_row_count() == counts[group.key]
+            if group.key == "basic":
+                assert "布丁回弹" in menu.visible_option_texts()
             if group.key == "char":
                 assert "随机缩放" in menu.visible_option_texts()
 
@@ -436,21 +438,23 @@ def test_effects_animation_builder_preserves_options_and_layout(qapp) -> None:
 
     assert section.header.text() == "入退场/唱字动画"
     assert host._animation_grid._max_columns == 2
-    assert host._entry_anim_combo.count() == 29
-    assert host._entry_anim_combo.itemData(5) == "char_drip"
-    assert host._entry_anim_combo.itemData(9) == "tracking_in"
-    assert host._exit_anim_combo.count() == 29
-    for combo in (host._entry_anim_combo, host._exit_anim_combo):
-        assert [combo.itemData(i) for i in range(25, 29)] == [
-            "wind_dissolve", "burn_erosion", "digital_dissolve", "crystal_shatter"
+    # 新增整行动画后，旧存档的 ID 和相对顺序继续有效；两端独立选择。
+    for combo, slide, geo, light, particles in (
+        (host._entry_anim_combo, "slide_in", ("tracking_in", "wave_in", "stretch_in"), "glow_in", "assemble_in"),
+        (host._exit_anim_combo, "slide_out", ("scatter_out", "converge_out", "stretch_out"), "glow_out", "dissolve_out"),
+    ):
+        ids = [combo.itemData(i) for i in range(combo.count())]
+        assert ids == [
+            "none", "fade", slide, "pudding_bounce", "rise", "char_fade", "char_drip", "spin_flip",
+            "utopia", "noise", *geo, light, particles, "sparkle", "ripple", "note", "heart", "flame",
+            "feather", "lightning", "petal", "snow", "snow_solid", "random_zoom",
+            "wind_dissolve", "burn_erosion", "digital_dissolve", "crystal_shatter",
         ]
         assert combo.itemText(combo.findData("noise")) == "噪点溶解"
-        assert combo.findData("noise") == combo.findData("utopia") + 1
-        assert [combo.itemData(i) for i in range(21, 25)] == [
-            "petal", "snow", "snow_solid", "random_zoom"
-        ]
-    assert host._exit_anim_combo.itemData(2) == "slide_out"
-    assert host._exit_anim_combo.itemData(9) == "scatter_out"
+        assert combo.itemText(combo.findData("pudding_bounce")) == "布丁回弹"
+    # 猫爪只属于唱字装饰；入退场和扫字线各自的目录在本测试中单独核对。
+    assert host._fx_sing_combo.findData("paw_stamp") >= 0
+    assert host._fx_sing_combo.itemText(host._fx_sing_combo.findData("paw_stamp")) == "猫爪点拍"
     assert host._entry_lead_spin.maximum() == 3000
     assert host._exit_fade_spin.maximum() == 3000
     assert host._entry_lead_spin.toolTip() == "入场动画时长"
@@ -583,8 +587,13 @@ def test_effects_section_edge_builder_defaults_and_order(qapp) -> None:
     assert host._section_edge_both_check.text() == "同时设置出入场"
     assert not host._section_edge_check.isChecked()
     assert not host._section_edge_both_check.isChecked()
-    assert host._section_head_anim_combo.count() == 29
-    assert host._section_tail_anim_combo.count() == 29
+    # 段首、段尾沿用对应全局目录，顺序和 ID 均可对照。
+    for section_combo, global_combo in ((host._section_head_anim_combo, host._entry_anim_combo),
+                                        (host._section_tail_anim_combo, host._exit_anim_combo)):
+        assert [section_combo.itemData(i) for i in range(section_combo.count())] == [
+            global_combo.itemData(i) for i in range(global_combo.count())
+        ]
+        assert section_combo.findData("pudding_bounce") >= 0
     # 主开关默认关：两个下拉与子开关全部禁用；选项表含默认动画（具体显示值
     # 由 set_style 回显）。
     assert not host._section_head_anim_combo.isEnabled()
@@ -605,14 +614,17 @@ def test_effects_section_edge_builder_routes_controls_to_style_fields(qapp) -> N
 
     host._section_edge_check.setChecked(True)
     host._section_edge_both_check.setChecked(True)
-    host._section_head_anim_combo.setCurrentIndex(3)
-    host._section_tail_anim_combo.setCurrentIndex(2)
+    host._section_head_anim_combo.setCurrentIndex(host._section_head_anim_combo.findData("rise"))
+    host._section_tail_anim_combo.setCurrentIndex(host._section_tail_anim_combo.findData("slide_out"))
+    host._section_head_anim_combo.setCurrentIndex(host._section_head_anim_combo.findData("pudding_bounce"))
+    assert host._section_tail_anim_combo.currentData() == "slide_out"
 
     assert host.updates == [
         {"section_edge_anim_enabled": True},
         {"section_edge_both_animations": True},
         {"section_head_anim": "rise"},
         {"section_tail_anim": "slide_out"},
+        {"section_head_anim": "pudding_bounce"},
     ]
 
 

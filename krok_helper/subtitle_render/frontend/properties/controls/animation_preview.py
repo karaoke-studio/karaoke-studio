@@ -8,6 +8,8 @@ live QPainter preview of the hovered animation using the sample lyric
 
 from __future__ import annotations
 
+from krok_helper.subtitle_render.engine.render.core.animator import pudding_pose, scale_pudding
+
 import math
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -287,6 +289,7 @@ ENTRY_ANIMATION_META: dict[str, AnimationPreviewMeta] = {
     "crystal_shatter": AnimationPreviewMeta("冰晶破碎", "晶片旋转归位，笔画间的裂纹逐渐合拢。", 2500),
     "none": AnimationPreviewMeta("无", "直接上屏显示，不播放入场过渡动画。", 1800),
     "fade": AnimationPreviewMeta("淡入", "整行歌词由透明平滑淡入显示。", 2200),
+    "pudding_bounce": AnimationPreviewMeta("布丁回弹", "整行轻轻落下，压扁后回弹一次，在开唱前停稳。", 2200),
     "slide_in": AnimationPreviewMeta("滑入", "整行歌词从侧方平滑滑入到位并渐显。", 2200),
     "rise": AnimationPreviewMeta("上移", "整行歌词从下方柔和上浮到位并渐显。", 2200),
     "char_fade": AnimationPreviewMeta("逐文字渐显", "歌词按从左到右的顺序逐字错峰淡入。", 2300),
@@ -315,6 +318,7 @@ ENTRY_ANIMATION_META: dict[str, AnimationPreviewMeta] = {
 EXIT_ANIMATION_META: dict[str, AnimationPreviewMeta] = {
     "none": AnimationPreviewMeta("无", "直接消失清屏，不播放退场过渡动画。", 1800),
     "fade": AnimationPreviewMeta("淡出", "整行歌词平滑降低透明度淡出消失。", 2200),
+    "pudding_bounce": AnimationPreviewMeta("布丁回弹", "整行微微下蹲，向上弹起并淡出。", 2200),
     "slide_out": AnimationPreviewMeta("滑出", "整行歌词向侧方平滑滑出并渐隐。", 2200),
     "rise": AnimationPreviewMeta("上移", "整行歌词向上柔和飘移并渐隐消失。", 2200),
     "char_fade": AnimationPreviewMeta("逐文字渐隐", "歌词按从左到右的顺序逐字错峰淡出。", 2300),
@@ -810,8 +814,12 @@ class AnimationPreviewCanvas(QWidget):
             return
 
         # Whole-line transforms: fade / slide_in / slide_out / rise.
-        if key in {"fade", "slide_in", "slide_out", "rise"}:
-            if not is_exit:
+        if key in {"fade", "slide_in", "slide_out", "rise", "pudding_bounce"}:
+            if key == "pudding_bounce":
+                pose = pudding_pose(1.0 - anim_progress if is_exit else anim_progress, 300, font_px,
+                                    entering=not is_exit)
+                alpha, dx, dy = pose.opacity, 0.0, pose.dy
+            elif not is_exit:
                 eased = 1.0 - (1.0 - anim_progress) ** 2
                 alpha = eased
                 dx = -34.0 * (1.0 - eased) if key == "slide_in" else 0.0
@@ -822,6 +830,14 @@ class AnimationPreviewCanvas(QWidget):
                 dx = 34.0 * (1.0 - remaining) if key == "slide_out" else 0.0
                 dy = -22.0 * (1.0 - remaining) if key == "rise" else 0.0
             painter.save()
+            if key == "pudding_bounce":
+                # 从实际样片字符串计算锚点，与整行渲染使用相同的相位和缩放上限。
+                ink = QRectF()
+                for x, glyph in zip(char_xs, self._glyph_paths):
+                    ink = ink.united(glyph.boundingRect().translated(x, baseline_y))
+                painter.translate(0.0, dy)
+                scale_pudding(painter, ink, font_px, pose.squash)
+                dy = 0.0
             painter.setOpacity(_clamp01(alpha * env_alpha))
             for idx, path in enumerate(self._glyph_paths):
                 if path.isEmpty():
@@ -1747,6 +1763,7 @@ def paint_styled_karaoke_glyph(
     after: bool,
     flash_strength: float = 0.0,
     override_fill_color: Optional[QColor] = None,
+    decoration_target: Optional[QPainter] = None,
 ) -> None:
     """Draw shadow/glow -> stroke2 -> stroke1 -> text fill for one karaoke state.
 
@@ -1781,6 +1798,15 @@ def paint_styled_karaoke_glyph(
     decor = appearance.after_decor if after else appearance.before_decor
     glow_px = appearance.after_glow_px if after else appearance.before_glow_px
     sdx, sdy = appearance.after_shadow if after else appearance.before_shadow
+
+    # 手绘跳线样片将阴影与发光画在字形图层下方，仍使用原来的字符姿态与扫色裁剪。
+    glyph_target = painter
+    if decoration_target is not None:
+        decoration_target.save()
+        decoration_target.setWorldTransform(painter.worldTransform(), combine=True)
+        if painter.hasClipping():
+            decoration_target.setClipPath(painter.clipPath(), Qt.ClipOperation.IntersectClip)
+        painter = decoration_target
 
     # 1. Shadow underneath soft multi-ring glow (both may be active simultaneously).
     if decor in {"shadow", "both"} and (abs(sdx) > 0.05 or abs(sdy) > 0.05):
@@ -1825,6 +1851,10 @@ def paint_styled_karaoke_glyph(
             painter.setBrush(Qt.BrushStyle.NoBrush)
             painter.drawPath(path)
             painter.restore()
+
+    if decoration_target is not None:
+        painter.restore()
+        painter = glyph_target
 
     # Optional white contour flash halo behind strokes during 「唱字闪光」.
     flash = _clamp01(flash_strength)

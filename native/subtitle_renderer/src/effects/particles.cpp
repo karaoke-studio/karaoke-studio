@@ -46,6 +46,13 @@ std::vector<FxParticle> burstParticlesAt(
     const float emitX = burst.emitX * boxW;
 
     const particles::Frame frame{burst, tau, life, size, travel, emitX, originX, originY, boxW, boxH};
+    if (burst.kind == "paw_stamp") {
+        // 与 Python 共用绝对打轴时钟，压印结束后只淡出，回拖同一帧得到相同落点。
+        const float p = tau / life;
+        const float press = std::clamp(p / .15f, 0.f, 1.f);
+        const float opacity = press * std::clamp((1.f - p) / .45f, 0.f, 1.f);
+        return {{originX, originY, burst.seed % 2 ? -10.f : 10.f, size * (1.13f - .13f * press), opacity}};
+    }
     if (burst.kind == "ripple") {
         // 水波纹（镜像 particles.burst_particles_at）：3 枚细描边圆环错峰
         // 扩散（第 i 环延迟 150ms），「自小圈快速扩开 → 满径时淡出」。

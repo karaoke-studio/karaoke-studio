@@ -19,7 +19,7 @@ bool hasFadedScanlineSingingParticles(const protocol::RenderConfig& cfg, const p
         && (source.entryAnimation == "fade" || source.exitAnimation == "fade") && !source.fxBursts.empty()
         && std::ranges::all_of(source.fxBursts, [](const auto& burst) {
             return burst.kind == "twinkle" || burst.kind == "twinkle_classic" || burst.kind == "note"
-                || burst.kind == "heart" || burst.kind == "snow_solid";
+                || burst.kind == "heart" || burst.kind == "paw_stamp" || burst.kind == "snow_solid";
         });
 }
 
@@ -157,7 +157,7 @@ void projectSkiaParticles(const protocol::RenderConfig& cfg, const protocol::Tim
         return width == 0 || (std::isfinite(width) && width > 0 && width <= 2048 && supportedParticlePaint(paint));
     };
     for (const auto& fx : source.fxBursts) {
-        const bool symbol = version >= 3 && (fx.kind == "note" || fx.kind == "heart");
+        const bool symbol = version >= 3 && (fx.kind == "note" || fx.kind == "heart" || fx.kind == "paw_stamp");
         const bool ripple = version >= 4 && fx.kind == "ripple";
         const bool star = fx.kind == "twinkle" || (version >= 2 && fx.kind == "twinkle_classic")
             || (version >= 10 && animated && fx.kind == "sparkle");

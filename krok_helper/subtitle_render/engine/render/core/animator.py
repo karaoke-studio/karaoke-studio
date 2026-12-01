@@ -13,6 +13,38 @@ class LineAnimationState:
     opacity: float = 1.0
     dx: float = 0.0
     dy: float = 0.0
+    squash: float = 0.0
+
+
+def pudding_pose(visible: float, duration_ms: int, font_px: float, *, entering: bool) -> LineAnimationState:
+    """以可见度相位求一次落地压缩、回弹或起跳，短保护窗口成比例减小行程。"""
+    if duration_ms <= 0 or visible >= 0.94:
+        return LineAnimationState()
+
+    def ramp(start: float, end: float) -> float:
+        t = min(1.0, max(0.0, (visible - start) / (end - start)))
+        return t * t * (3.0 - 2.0 * t)
+
+    amplitude = min(1.0, max(0, duration_ms) / 160.0)
+    if entering:
+        squash = ramp(0.24, 0.44) - 1.30 * ramp(0.44, 0.69) + 0.30 * ramp(0.69, 0.94)
+    else:
+        # 退场从右端向左读曲线：先下蹲，再拉伸离地、淡出。
+        squash = -0.30 * ramp(0.08, 0.30) + 1.30 * ramp(0.30, 0.60) - ramp(0.60, 0.94)
+    dy = -0.30 * font_px * amplitude * (1.0 - ramp(0.0, 0.38))
+    return LineAnimationState(opacity=ramp(0.0, 0.27), dy=dy, squash=amplitude * squash)
+
+
+def scale_pudding(painter, bounds, font_px: float, squash: float) -> None:
+    """以下缘中点为固定锚点；限制长行、长列两端的最大位移。"""
+    if not squash or bounds.isEmpty():
+        return
+    anchor_x, anchor_y = bounds.center().x(), bounds.bottom()
+    scale_x = 1.0 + squash * min(0.075, 0.45 * font_px / max(bounds.width(), 1.0))
+    scale_y = 1.0 - squash * min(0.18, 0.45 * font_px / max(bounds.height(), 1.0))
+    painter.translate(anchor_x, anchor_y)
+    painter.scale(scale_x, scale_y)
+    painter.translate(-anchor_x, -anchor_y)
 
 
 def line_animation_state(
@@ -33,11 +65,18 @@ def line_animation_state(
     opacity = 1.0
     dx = 0.0
     dy = 0.0
+    squash = 0.0
 
     entry_duration = max(style.entry_lead_ms, 0)
     if style.entry_anim != "none" and entry_duration > 0:
         progress = _ease_out(_progress(t_ms - display_start_ms, entry_duration))
-        if style.entry_anim == "fade":
+        if style.entry_anim == "pudding_bounce":
+            pose = pudding_pose(_progress(t_ms - display_start_ms, entry_duration), entry_duration,
+                                style.font_size_px, entering=True)
+            opacity *= pose.opacity
+            dy += pose.dy
+            squash += pose.squash
+        elif style.entry_anim == "fade":
             opacity *= progress
         elif style.entry_anim == "slide_in":
             opacity *= progress
@@ -51,13 +90,19 @@ def line_animation_state(
         return LineAnimationState(
             opacity=max(0.0, min(1.0, opacity)),
             dx=dx,
-            dy=dy,
+            dy=dy, squash=squash,
         )
 
     exit_duration = max(style.exit_fade_ms, 0)
     if style.exit_anim != "none" and exit_duration > 0:
         remaining = _ease_in(_progress(display_end_ms - t_ms, exit_duration))
-        if style.exit_anim == "fade":
+        if style.exit_anim == "pudding_bounce":
+            pose = pudding_pose(_progress(display_end_ms - t_ms, exit_duration), exit_duration,
+                                style.font_size_px, entering=False)
+            opacity *= pose.opacity
+            dy += pose.dy
+            squash += pose.squash
+        elif style.exit_anim == "fade":
             opacity *= remaining
         elif style.exit_anim == "slide_out":
             opacity *= remaining
@@ -70,7 +115,7 @@ def line_animation_state(
     return LineAnimationState(
         opacity=max(0.0, min(1.0, opacity)),
         dx=dx,
-        dy=dy,
+        dy=dy, squash=squash,
     )
 
 
@@ -136,7 +181,7 @@ def max_line_animation_excursion(
     # scatter_out 带逐字旋转飞散（纵向包络随旋转角增长，无法给出可靠上界），
     # 与 char_drip / spin_flip 同口径：禁用条带/多带优化退回整帧。
     if anims & {
-        "char_drip", "spin_flip", "scatter_out",
+        "char_drip", "spin_flip", "scatter_out", "pudding_bounce",
         "glow_in", "glow_out", "stretch_in", "stretch_out",
         "assemble_in", "dissolve_out", "wind_dissolve", "crystal_shatter",
     }:

@@ -49,10 +49,28 @@ void resolveSkiaParticleAnchors(const QJsonValue& box, const QJsonArray& feature
         const auto index = std::size_t(burst.charIndex);
         const auto& anchor = prepared.cells[line.wipeReverse ? prepared.cells.size() - 1 - index : index];
         // The vertical anchor uses the final glyph's ink center and vertical cell box.
-        const float x = style.vertical ? (anchor.left + anchor.right) * .5f
+        float x = style.vertical ? (anchor.left + anchor.right) * .5f
                                        : (anchor.pivot.layoutLeft + anchor.pivot.layoutRight) * .5f;
-        const float y = style.vertical ? (anchor.top + anchor.bottom) * .5f : anchor.pivot.centerY;
+        float y = style.vertical ? (anchor.top + anchor.bottom) * .5f : anchor.pivot.centerY;
         const float height = style.vertical ? anchor.bottom - anchor.top : float(lineHeight * dpr);
+        if (burst.kind == "paw_stamp") {
+            // 竖排的右侧留给注音；横排先用字身下缘，遇到下置注音再让开该组。
+            const float gap = burst.sizePx * .63f;
+            if (style.vertical) {
+                x = anchor.left - gap;
+            } else {
+                float bottom = std::max(y + height * .5f, anchor.path.getBounds().bottom());
+                for (const auto& group : prepared.rubyGroups) {
+                    if (!group.lower) continue;
+                    for (const auto& ruby : group.cells) {
+                        const auto bounds = ruby.path.getBounds();
+                        if (bounds.right() > x - gap && bounds.left() < x + gap)
+                            bottom = std::max(bottom, bounds.bottom());
+                    }
+                }
+                y = bottom + gap;
+            }
+        }
         // Flame emitters travel along the wipe axis. Their plumes still rise on screen.
         auto localBurst = burst;
         const float verticalEmit = style.vertical ? localBurst.emitX * height * (line.wipeReverse ? -1.f : 1.f) : 0.f;

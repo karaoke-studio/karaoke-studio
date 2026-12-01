@@ -7,6 +7,7 @@ from dataclasses import dataclass, replace
 from typing import Callable, Optional
 from uuid import uuid4
 
+from krok_helper.subtitle_render.domain.effect_catalog import effect_options
 from krok_helper.subtitle_render.domain.models import (
     DecorationKind,
     HORIZONTAL_ALIGNS,
@@ -39,7 +40,6 @@ from krok_helper.subtitle_render.domain.models import (
     resolve_lit_bpm_timing,
 )
 from krok_helper.subtitle_render.domain.timing import (
-    VISUAL_EXIT_LABELS,
     EntryAnimation,
     ExitAnimation,
     KaraokeAnimation,
@@ -658,68 +658,21 @@ def normalize_decoration_kind(value: object) -> DecorationKind:
     return "shadow"
 
 
+# 下拉菜单和写回校验共用各自方向的目录，包含折叠在主项下面的原始效果 ID。
+_ENTRY_ANIMATION_IDS = frozenset(key for _, key in effect_options("entry"))
+_EXIT_ANIMATION_IDS = frozenset(key for _, key in effect_options("exit"))
+
+
 def normalize_entry_animation(value: object) -> EntryAnimation:
-    if value in {
-        *VISUAL_EXIT_LABELS,
-        "none",
-        "fade",
-        "slide_in",
-        "rise",
-        "char_fade",
-        "char_drip",
-        "spin_flip",
-        "utopia",
-        "tracking_in",
-        "wave_in",
-        "stretch_in",
-        "glow_in",
-        "noise",
-        "assemble_in",
-        "sparkle",
-        "ripple",
-        "note",
-        "heart",
-        "flame",
-        "petal",
-        "snow",
-        "snow_solid",
-        "feather",
-        "lightning",
-        "random_zoom",
-    }:
+    """校验全局和段首的入场动画，未知值沿用无动画。"""
+    if isinstance(value, str) and value in _ENTRY_ANIMATION_IDS:
         return value  # type: ignore[return-value]
     return "none"
 
 
 def normalize_exit_animation(value: object) -> ExitAnimation:
-    if value in {
-        *VISUAL_EXIT_LABELS,
-        "none",
-        "fade",
-        "slide_out",
-        "rise",
-        "char_fade",
-        "char_drip",
-        "spin_flip",
-        "utopia",
-        "scatter_out",
-        "converge_out",
-        "stretch_out",
-        "glow_out",
-        "noise",
-        "dissolve_out",
-        "sparkle",
-        "ripple",
-        "note",
-        "heart",
-        "flame",
-        "petal",
-        "snow",
-        "snow_solid",
-        "feather",
-        "lightning",
-        "random_zoom",
-    }:
+    """校验全局和段尾的退场动画，按退场目录保留原有效果。"""
+    if isinstance(value, str) and value in _EXIT_ANIMATION_IDS:
         return value  # type: ignore[return-value]
     return "none"
 

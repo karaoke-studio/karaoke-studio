@@ -1,5 +1,13 @@
 {
   "RenderProperties": {
+    "布丁回弹": ["Pudding bounce", "プリンバウンス"],
+    "整行轻轻落下，压扁后回弹一次，在开唱前停稳。": ["The line lands softly, squashes and bounces once before singing starts.", "行全体がふわっと着地し、一度弾んで歌い始める前に静止します。"],
+    "整行微微下蹲，向上弹起并淡出。": ["The line dips, springs upward and fades out.", "行全体が少し沈んでから上へ弾み、フェードアウトします。"],
+    "猫爪点拍": ["Paw stamps", "肉球スタンプ"],
+    "唱过的字旁留下短暂的爪印，快句自动减少落点。": ["Paw prints linger beside sung characters, with fewer stamps in fast phrases.", "歌い終えた文字のそばに肉球の跡が少し残ります。速いフレーズではスタンプの数を抑えます。"],
+    "手绘跳线": ["Hand-drawn line boil", "手描きの線ゆらぎ"],
+    "换帧节奏": ["Redraw speed", "描き替えの速さ"],
+    "正文外缘在三种手绘线条间轻轻切换；字心、注音和逐字扫色保持清晰。": ["The outer contour cycles through three hand-drawn shapes while the glyph interiors, readings and karaoke wipe stay clear.", "本文の輪郭が3種類の手描き線に切り替わります。文字の内側、ルビ、歌詞のワイプは鮮明に保たれます。"],
     "{filename}：{reason}": ["{filename}: {reason}", "{filename}：{reason}"],
     "← 反向走字方向": ["← Reverse wipe", "← 逆方向のワイプ"],
     "{title}说明": ["Help for {title}", "{title}の説明"],

@@ -7,7 +7,7 @@ namespace subtitle::skia {
 
 enum class PostFilterKind {
     None, Chromatic, Wave, Glitch, Bloom, InkBleed, FilmGrain, TapeDistortion,
-    DirectionalBlur, Starburst, Turbulence
+    DirectionalBlur, Starburst, Turbulence, LineBoil
 };
 enum class PostFilterTrigger { Always, Singing, Transition };
 

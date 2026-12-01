@@ -9,14 +9,14 @@ from typing import Literal, Optional
 
 LineBreakKind = Literal["none", "page", "paragraph"]
 EntryAnimation = Literal[
-    "none", "fade", "slide_in", "rise", "char_fade", "char_drip", "spin_flip", "utopia", "noise",
+    "none", "fade", "slide_in", "rise", "pudding_bounce", "char_fade", "char_drip", "spin_flip", "utopia", "noise",
     "tracking_in", "wave_in", "stretch_in", "glow_in", "assemble_in",
     "wind_dissolve", "burn_erosion", "digital_dissolve", "crystal_shatter",
     "sparkle", "ripple", "note", "heart", "petal", "snow", "snow_solid",
     "flame", "feather", "lightning", "random_zoom",
 ]
 ExitAnimation = Literal[
-    "none", "fade", "slide_out", "rise", "char_fade", "char_drip", "spin_flip", "utopia", "noise",
+    "none", "fade", "slide_out", "rise", "pudding_bounce", "char_fade", "char_drip", "spin_flip", "utopia", "noise",
     "scatter_out", "converge_out", "stretch_out", "glow_out", "dissolve_out",
     "wind_dissolve", "burn_erosion", "digital_dissolve", "crystal_shatter",
     "sparkle", "ripple", "note", "heart", "petal", "snow", "snow_solid",
@@ -106,19 +106,19 @@ ExitFx = Literal["none", "sparkle", "ripple"]
 # ``twinkle_classic`` = 2026-10 运动学改造前的旧版唱字星光（原地 sin 包络
 # 闪烁、对称铺满字框），与新版扫过+漂移运动学并存供用户选择。
 SingFx = Literal[
-    "none", "twinkle", "twinkle_classic", "note", "heart", "ripple", "petal", "snow",
+    "none", "twinkle", "twinkle_classic", "note", "heart", "paw_stamp", "ripple", "petal", "snow",
     "snow_solid", "flame", "feather", "lightning"
 ]
 # 逐行唱字装饰粒子覆盖比全局多一档「跟随全局」，语义与 KaraokeAnimation 的 inherit 对齐。
 LineSingFx = Literal[
-    "inherit", "none", "twinkle", "twinkle_classic", "note", "heart", "ripple", "petal",
+    "inherit", "none", "twinkle", "twinkle_classic", "note", "heart", "paw_stamp", "ripple", "petal",
     "snow", "snow_solid", "flame", "feather", "lightning"
 ]
 # 入退场 fx 字段保留作工程兼容（UI 已并入入退场动画档，规划器不再消费）。
 ENTRY_FX_KINDS: frozenset[str] = frozenset({"none", "sparkle", "ripple"})
 EXIT_FX_KINDS: frozenset[str] = frozenset({"none", "sparkle", "ripple"})
 SING_FX_KINDS: frozenset[str] = frozenset(
-    {"none", "twinkle", "twinkle_classic", "note", "heart", "ripple", "petal", "snow",
+    {"none", "twinkle", "twinkle_classic", "note", "heart", "paw_stamp", "ripple", "petal", "snow",
     "snow_solid", "flame", "feather", "lightning"}
 )
 KaraokeAnimation = Literal[
@@ -295,6 +295,7 @@ _POST_FILTER_CATALOG = (
     }),
     ("纹理与介质", "纹理", {
         "film_grain": "胶片颗粒",
+        "line_boil": "手绘跳线",
         "ink_bleed": "油墨洇边",
     }),
 )

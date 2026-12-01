@@ -761,6 +761,8 @@ style = Style(font_family='DejaVu Sans' if sys.platform == 'linux' else 'Arial',
 track = TimingTrack(lines=[TimingLine(chars=[TimingChar('A', 400), TimingChar('B', 700)],
     end_ms=1000, display_start_override_ms=0, display_end_override_ms=2000)])
 effect_styles = {
+    'cute-slow': {},
+    'cute-fast': {},
     # 两种后期都经过正式浮窗、离屏和透明导出。白描边给星芒提供真实高光。
     'directional_blur': dict(post_filter_enabled=True, post_filter_kind='directional_blur',
                              post_filter_strength_pct=85, post_filter_param_pct=25),
@@ -884,7 +886,12 @@ if effect:
     style = replace(style, **effect_styles[effect])
     if effect == 'particle-image-band':
         style = replace(style, scanline_image_path=str(Path(sys.argv[-1]) / 'scanline.gif'))
-    if vertical_effect:
+    if effect in {'cute-slow', 'cute-fast'}:
+        # 子进程从仓库根启动，加载两句有真实注音时间的共用验收歌词。
+        sys.path.insert(0, str(Path.cwd() / 'tests'))
+        from skia_cute_fixture import cute_lyric_sample
+        track, style = cute_lyric_sample(effect == 'cute-fast')
+    elif vertical_effect:
         from PyQt6.QtGui import QFontDatabase
 
         font_id = QFontDatabase.addApplicationFont(str(Path(sys.argv[-1]) / 'vertical.ttf'))
@@ -947,6 +954,8 @@ if '--compare-export' in sys.argv:
     quick = panel.canvas._quick_preview
     binary = quick._binary
     indices = {
+        'cute-slow': {9: 150, 21: 350, 38: 633, 58: 967, 86: 1433, 107: 1783},
+        'cute-fast': {9: 150, 21: 350, 34: 567, 52: 867, 68: 1133, 107: 1783},
         'shadow-motion': {24: 400, 48: 800, 90: 1500},
         'particle-pair': {18: 300, 57: 950, 108: 1800},
         'faded-scanline-particles': {18: 300, 30: 500, 57: 950, 105: 1750},
@@ -1002,7 +1011,7 @@ if '--compare-export' in sys.argv:
         if vertical_effect or effect in {'band-motion', 'particle-image-band', 'petal-sparkle', 'petal-ripple',
                                         'faded-scanline-particles', 'drip-glow', 'linear-color', 'inverse-grunge',
                                         'inverse-grunge-custom', 'crumpled_foil', 'satin', 'flowing_ice', 'lava_embers',
-                                        'water_surface', 'directional_blur', 'starburst'}:
+                                        'water_surface', 'directional_blur', 'starburst', 'cute-slow', 'cute-fast'}:
             # Compare device-pixel strokes and feathering at the preview's actual
             # rendering scale and keep the export reference at 1x.
             preview_reference = stack.enter_context(SkiaRendererProcess(binary, selection=selection))
@@ -1126,6 +1135,13 @@ def test_linear_color_floating_preview_matches_offscreen_and_export_pipe(qml_dir
 
 def test_floating_preview_selects_opted_in_skia_quick_path(qml_dir):
     assert 'floating preview verified' in run_floating_preview(qml_dir)
+
+
+@pytest.mark.parametrize("speed", ("slow", "fast"))
+def test_cute_lyrics_match_preview_and_export(qml_dir, tmp_path, speed):
+    """同一时钟对齐入场、唱字和退场实帧，检查三个效果叠加后的注音与逐字扫色。"""
+    result = run_floating_preview(qml_dir, compare_path=tmp_path, effects=f"cute-{speed}")
+    assert "Quick, offscreen GPU and export pipe compared" in result
 
 
 @pytest.mark.parametrize('effects', [None, 'particle-scanline', 'shadow-motion', 'particle-pair',

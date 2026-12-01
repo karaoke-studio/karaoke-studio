@@ -1721,6 +1721,42 @@ def _ash_commands() -> list[list[object]]:
     ]
 
 
+def _paw_commands() -> list[list[object]]:
+    """独立掌垫和四个趾垫使用矢量曲线，缩放和透明导出均保留轮廓。"""
+    pad = [
+        ["M", -302, 235], ["C", -310, 116, -204, 100, -137, 4],
+        ["C", -58, -119, 53, -119, 140, 4], ["C", 205, 99, 309, 122, 299, 235],
+        ["C", 290, 369, 145, 398, 54, 351], ["C", 17, 333, -16, 333, -55, 351],
+        ["C", -164, 397, -287, 365, -302, 235], ["Z"],
+    ]
+    for x, y, rx, ry, tilt in ((-319, -101, 93, 132, -.38), (-119, -264, 98, 143, -.12),
+                                 (119, -264, 98, 143, .12), (319, -101, 93, 132, .38)):
+        cs, sn = math.cos(tilt), math.sin(tilt)
+        for op, *coords in _circle_commands(0, 0, 1):
+            points = []
+            for px, py in zip(coords[::2], coords[1::2]):
+                points.extend((x + rx * px * cs - ry * py * sn, y + rx * px * sn + ry * py * cs))
+            pad.append([op, *points])
+    return pad
+
+
+def paw_stamp_events(char_windows, char_visible, count):
+    """以唱完时刻触发，每个字最多盖一次；密句按时间而不是字符序稀疏采样。"""
+    # 低密度约每半秒一枚；高密度仍给注音与扫色留出间隔。
+    min_gap = max(200, 490 - 12 * count)
+    next_stamp = None
+    # QPainter 的反向走字窗按画面字序排列，先按演唱时间排序再限密度。
+    for index, (start, end) in sorted(enumerate(char_windows), key=lambda item: item[1][1]):
+        if end <= start or (char_visible is not None and not char_visible[index]):
+            continue
+        if next_stamp is None or end >= next_stamp:
+            yield index, int(end)
+            next_stamp = end + min_gap
+
+
+PAW_STAMP_LIFE_MS = 440
+
+
 def _heart_commands() -> list[list[object]]:
     """爱心剪影（kind ``heart``，2026-10 用户口径：全面克隆音符飘出的
     三档特效，只换形状与默认红/粉双色）。形状取自 **Twemoji ❤️（U+2764，
@@ -1867,6 +1903,7 @@ FX_SPRITES: dict[str, dict[str, object]] = {
     "snow": _sprite_ir(_snow_commands()),
     "snow_solid": _sprite_ir(_snow_solid_commands()),
     "heart": _sprite_ir(_heart_commands()),
+    "paw_stamp": _sprite_ir(_paw_commands()),
     "smoke": _sprite_ir(_smoke_commands()),
     "flame": _sprite_ir(_flame_commands()),
     "flame_tall": _sprite_ir(_flame_tall_commands()),
@@ -1896,6 +1933,7 @@ _SPRITE_FOR_KIND = {
     "snow": "snow",
     "snow_solid": "snow_solid",
     "heart": "heart",
+    "paw_stamp": "paw_stamp",
     "flame": "flame",
     "flame_tall": "flame_tall",
     "flame_wide": "flame_wide",
@@ -3400,7 +3438,17 @@ def plan_line_bursts(
 
     # 唱字装饰粒子：默认唯一吃粒子旋钮（尺寸/数量/颜色）的档位。
     scope = "sing"
-    if style.sing_fx == "ripple":
+    if style.sing_fx == "paw_stamp":
+        stamp_size = size * .72
+        for ordinal, (char_index, end) in enumerate(paw_stamp_events(char_windows, char_visible, count)):
+            paints = _burst_paint(char_index, stamp_size, anim=False)
+            _variant_bursts({
+                "kind": "paw_stamp", "sprite": "paw_stamp", "anchor": "char", "char_index": char_index,
+                "start_ms": end, "end_ms": end + PAW_STAMP_LIFE_MS, "count": 1,
+                "seed": seed_base + ordinal, "size_px": stamp_size, "travel_px": 0.0,
+                "front": True, "sweep": 0,
+            }, paints, variant_salt=ordinal)
+    elif style.sing_fx == "ripple":
         for char_index, (start_ms, end_ms) in enumerate(char_windows):
             duration = int(end_ms) - int(start_ms)
             if duration <= 0:
@@ -3730,6 +3778,14 @@ def burst_particles_at(
     life = max((end_ms - start_ms) / time_scale, 1.0)
     tau = float(t_ms - start_ms) / time_scale
     out: list[ParticleDraw] = []
+
+    if kind == "paw_stamp":
+        # 先压印、定住、最后只减透明度，整个足迹不会在落点上漂移。
+        p = tau / life
+        press = min(p / .15, 1.0)
+        opacity = press * min(1.0, max(0.0, (1.0 - p) / .45))
+        return [ParticleDraw(origin_x, origin_y, -10.0 if seed % 2 else 10.0,
+                             size * (1.13 - .13 * press), opacity)]
 
     if kind == "ripple":
         # 水波纹（Aegisub/AE 同款口径）：每个落点 3 枚细描边圆环错峰扩散

@@ -51,6 +51,8 @@ from krok_helper.subtitle_render.domain.paint import (
 from krok_helper.subtitle_render.engine.render.effects.fills import brush_for_fill
 from krok_helper.subtitle_render.engine.render.effects.particles import (
     FALL_CHAR_SEED_SALT,
+    PAW_STAMP_LIFE_MS,
+    paw_stamp_events,
     SCANLINE_FX_DEFAULT_PALETTES,
     SCANLINE_FX_SPRITES,
     SCANLINE_FX_TAIL_MS,
@@ -196,6 +198,9 @@ POST_FILTER_META: dict[str, AnimationPreviewMeta] = {
     "tape_distortion": AnimationPreviewMeta(
         "磁带失真", "柔和水平晃动、短拖影与稀疏掉磁条纹，呈现旧磁带放映质感；保持歌词清晰，不覆盖透明背景。",
     ),
+    "line_boil": AnimationPreviewMeta(
+        "手绘跳线", "正文外缘在三种手绘线条间轻轻切换；字心、注音和逐字扫色保持清晰。",
+    ),
     "ink_bleed": AnimationPreviewMeta(
         "油墨洇边", "字边向外渗出细小、不规则的墨迹并局部积墨，中心笔画保持清晰；适合水墨、旧书与手写歌词。",
     ),
@@ -328,6 +333,9 @@ SCANLINE_EFFECT_META: dict[str, AnimationPreviewMeta] = {
 }
 
 SING_FX_META: dict[str, AnimationPreviewMeta] = {
+    "paw_stamp": AnimationPreviewMeta(
+        "猫爪点拍", "唱过的字旁留下短暂的爪印，快句自动减少落点。",
+    ),
     "none": AnimationPreviewMeta(
         "无",
         "走字时不触发额外的逐字装饰粒子。",
@@ -1465,6 +1473,12 @@ class SingingEffectPreviewCanvas(QWidget):
         lp.setRenderHint(QPainter.RenderHint.Antialiasing)
         lp.setRenderHint(QPainter.RenderHint.TextAntialiasing)
         colors = self._appearance.colors
+        # 正文单独过滤；注音用同一变换记录，在滤镜合成后按原色绘制。
+        boil = self._effect_key == "line_boil"
+        reading_image = src_img.copy() if boil else None
+        reading_painter = QPainter(reading_image) if boil else None
+        if reading_painter is not None:
+            reading_painter.setRenderHints(lp.renderHints())
         for idx, cx_left, w, scale, wipe, _flash, _interval in entries:
             path = self._glyph_paths[idx]
             char_cx = cx_left + w * 0.5
@@ -1485,10 +1499,12 @@ class SingingEffectPreviewCanvas(QWidget):
             if wipe <= 0.0:
                 paint_styled_karaoke_glyph(
                     lp, path, char_rect, line_rect, colors.before, self._appearance, after=False,
+                    decoration_target=painter if boil else None,
                 )
             elif wipe >= 1.0:
                 paint_styled_karaoke_glyph(
                     lp, path, char_rect, line_rect, colors.after, self._appearance, after=True,
+                    decoration_target=painter if boil else None,
                 )
             else:
                 clip_pad = 14.0
@@ -1499,12 +1515,14 @@ class SingingEffectPreviewCanvas(QWidget):
                 lp.setClipRect(QRectF(-clip_pad, clip_top, split_x + clip_pad, clip_h))
                 paint_styled_karaoke_glyph(
                     lp, path, char_rect, line_rect, colors.after, self._appearance, after=True,
+                    decoration_target=painter if boil else None,
                 )
                 lp.restore()
                 lp.save()
                 lp.setClipRect(QRectF(split_x, clip_top, w - split_x + clip_pad, clip_h))
                 paint_styled_karaoke_glyph(
                     lp, path, char_rect, line_rect, colors.before, self._appearance, after=False,
+                    decoration_target=painter if boil else None,
                 )
                 lp.restore()
             ruby_layout = self._ruby_layouts[idx] if idx < len(self._ruby_layouts) else None
@@ -1520,8 +1538,10 @@ class SingingEffectPreviewCanvas(QWidget):
                     if ruby_spec is not None else 0.0
                     for k_i in range(k_count)
                 )
+                if reading_painter is not None:
+                    reading_painter.setWorldTransform(lp.worldTransform())
                 paint_styled_ruby_for_char(
-                    lp, ruby_layout,
+                    reading_painter if reading_painter is not None else lp, ruby_layout,
                     ruby_appearance=self._ruby_appearance,
                     line_start_rel_x=start_x - cx_left,
                     line_width=self._line_width,
@@ -1529,6 +1549,8 @@ class SingingEffectPreviewCanvas(QWidget):
                     reverse=reverse,
                 )
             lp.restore()
+        if reading_painter is not None:
+            reading_painter.end()
         if self._effect_key == "energy_pulse":
             from krok_helper.subtitle_render.engine.render.effects.energy_pulse import paint_energy_pulse
 
@@ -1578,7 +1600,9 @@ class SingingEffectPreviewCanvas(QWidget):
         if kind in PRINT_FILTER_KINDS:
             if isinstance(self._style, Style):
                 strength = max(0.0, min(1.0, self._style.post_filter_strength_pct / 100.0))
-            painter.drawImage(QPointF(0.0, 0.0), render_print_preview(src_img, kind, strength, param, .42 * dpr))
+            painter.drawImage(QPointF(0.0, 0.0), render_print_preview(src_img, kind, strength, param, .42 * dpr, t_ms))
+            if reading_image is not None:
+                painter.drawImage(QPointF(0.0, 0.0), reading_image)
             return
         if kind == "chromatic":
             amp = 2.0 + 3.2 * strength
@@ -2155,6 +2179,20 @@ class SingingEffectPreviewCanvas(QWidget):
     ) -> None:
         key = self._effect_key
         if key == "none":
+            return
+
+        if key == "paw_stamp":
+            # 菜单样片与正式渲染使用相同的唱完触发、节流与停留曲线。
+            windows = [(spec.start_ms or 0, spec.end_ms or 0) for spec in self._sing_chars]
+            visible = [spec.is_sung for spec in self._sing_chars]
+            for ordinal, (idx, end) in enumerate(paw_stamp_events(windows, visible, 14)):
+                start = self._LEAD_MS + end
+                burst = {"kind": key, "seed": ordinal, "size_px": 12., "travel_px": 0.,
+                         "start_ms": start, "end_ms": start + PAW_STAMP_LIFE_MS}
+                cx = char_xs[idx] + self._char_widths[idx] * .5
+                for mark in burst_particles_at(burst, t_ms, cx, baseline_y + 9., 0., 0.):
+                    draw_preview_sprite(painter, key, mark.x, mark.y, mark.size_px,
+                                        color=accent, alpha=mark.alpha, angle_deg=mark.rotation_deg)
             return
 
         for idx, spec in enumerate(self._sing_chars):

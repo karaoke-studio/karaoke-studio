@@ -553,6 +553,7 @@ def gpu_unsupported_features(
     # 段首和段尾覆盖同样需要整层合成，否则旧 Direct2D 会漏掉这些动画。
     if style.section_edge_anim_enabled and (
         style.section_head_anim in VISUAL_EXIT_LABELS or style.section_tail_anim in VISUAL_EXIT_LABELS
+        or "pudding_bounce" in (style.section_head_anim, style.section_tail_anim)
     ):
         reasons.append("line_animation")
     # 扫字线档位（scanline / utopia_scanline / zoom_pulse_scanline）由 GPU

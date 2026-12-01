@@ -77,6 +77,7 @@ private:
         bool hasRubyShadow = false;
         bool hasStrokeFlash = false;
         LineAnimation animation;
+        SkRect puddingInk = SkRect::MakeEmpty(); // 正文字面包络（含导唱图像），注音随同这条底边变换。
         sk_sp<SkShader> beforeGradient, afterGradient;
         sk_sp<SkShader> beforeOutlineGradient, afterOutlineGradient, beforeOuterGradient, afterOuterGradient;
         LineImageFills images;

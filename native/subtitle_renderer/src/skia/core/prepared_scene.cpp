@@ -122,7 +122,7 @@ PreparedScene::PreparedScene(const ResolvedSubtitleInput& input)
             const bool verticalStar = (burst.kind == "twinkle" && burst.sweep == 1)
                 || (burst.kind == "twinkle_classic" && burst.sweep == 0);
             const bool verticalShape = burst.sweep == 0
-                && (burst.kind == "note" || burst.kind == "heart" || burst.kind == "ripple"
+                && (burst.kind == "note" || burst.kind == "heart" || burst.kind == "paw_stamp" || burst.kind == "ripple"
                     || burst.kind == "petal" || burst.kind == "feather" || burst.kind == "snow"
                     || burst.kind == "snow_solid" || burst.kind == "lightning" || burst.kind == "lightning_glow");
             const bool verticalFlame = (burst.sweep == 2 && (burst.kind == "flame" || burst.kind == "flame_alt"))
@@ -300,7 +300,7 @@ PreparedScene::PreparedScene(const ResolvedSubtitleInput& input)
             const float end = line.vertical ? ink.bottom() : ink.right();
             line.bitmapLineFrontOrigin = line.wipeRightToLeft ? end : start;
         }
-        if (line.scanline.enabled || line.characterGeometry.active() || line.shadow.visible() || !line.cellShadows.empty()) {
+        if (line.animation.hasPudding() || line.scanline.enabled || line.characterGeometry.active() || line.shadow.visible() || !line.cellShadows.empty()) {
             SkRect ink = SkRect::MakeEmpty();
             for (const auto& cell : line.cells)
                 if (!cell.path.isEmpty()) ink.join(cell.path.computeTightBounds());
@@ -316,6 +316,7 @@ PreparedScene::PreparedScene(const ResolvedSubtitleInput& input)
             for (const auto& cell : line.cells)
                 if (cell.bitmap) motionInk.join(cell.bitmap->box());
             if (!motionInk.isEmpty()) line.characterMotionCenter = motionInk.centerX();
+            if (line.animation.hasPudding()) line.puddingInk = motionInk;
             if (line.shadow.visible() || !line.cellShadows.empty()) line.decorationInk = ink;
             line.bodyInk = ink;
         }

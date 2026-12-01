@@ -3046,7 +3046,7 @@ def style_from_dict(payload: object, *, legacy_project: bool = False) -> Style:
             changes[key] = (
                 value
                 if value in {
-                    "none", "fade", "slide_in", "rise", "char_fade", "char_drip", "spin_flip", "utopia", "noise",
+                    "none", "fade", "slide_in", "rise", "pudding_bounce", "char_fade", "char_drip", "spin_flip", "utopia", "noise",
                     "tracking_in", "wave_in", "stretch_in", "glow_in", "assemble_in", "sparkle", "ripple", "note",
                     *VISUAL_EXIT_LABELS,
                     "heart", "petal", "snow", "snow_solid", "flame", "feather", "lightning", "random_zoom",
@@ -3057,7 +3057,7 @@ def style_from_dict(payload: object, *, legacy_project: bool = False) -> Style:
             changes[key] = (
                 value
                 if value in {
-                    "none", "fade", "slide_out", "rise", "char_fade", "char_drip", "spin_flip", "utopia", "noise",
+                    "none", "fade", "slide_out", "rise", "pudding_bounce", "char_fade", "char_drip", "spin_flip", "utopia", "noise",
                     "scatter_out", "converge_out", "stretch_out", "glow_out", "dissolve_out", "sparkle", "ripple",
                     *VISUAL_EXIT_LABELS,
                     "note", "heart", "petal", "snow", "snow_solid", "flame", "feather", "lightning", "random_zoom",
@@ -3283,7 +3283,7 @@ def style_from_dict(payload: object, *, legacy_project: bool = False) -> Style:
             changes[key] = (
                 value
                 if value in {
-                    "none", "fade", "slide_in", "rise", "char_fade", "char_drip", "spin_flip", "utopia", "noise",
+                    "none", "fade", "slide_in", "rise", "pudding_bounce", "char_fade", "char_drip", "spin_flip", "utopia", "noise",
                     "stretch_in", "glow_in", "assemble_in", "sparkle", "ripple", "note", "heart", "petal", "snow", "snow_solid", "flame", "feather", "lightning",
                     *VISUAL_EXIT_LABELS,
                 }
@@ -3295,7 +3295,7 @@ def style_from_dict(payload: object, *, legacy_project: bool = False) -> Style:
             changes[key] = (
                 value
                 if value in {
-                    "none", "fade", "slide_out", "rise", "char_fade", "char_drip", "spin_flip", "utopia", "noise",
+                    "none", "fade", "slide_out", "rise", "pudding_bounce", "char_fade", "char_drip", "spin_flip", "utopia", "noise",
                     "stretch_out", "glow_out", "dissolve_out", "sparkle", "ripple", "note", "heart", "petal", "snow", "snow_solid", "flame", "feather", "lightning",
                     *VISUAL_EXIT_LABELS,
                 }

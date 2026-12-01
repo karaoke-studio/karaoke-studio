@@ -19,7 +19,7 @@ ENTRY_ANIMATION_GROUPS: tuple[AnimationGroupSpec, ...] = (
         key="basic",
         tab_label="基础",
         header_label="基础整体",
-        values=("fade", "slide_in", "rise"),
+        values=("fade", "slide_in", "rise", "pudding_bounce"),
     ),
     AnimationGroupSpec(
         key="char",
@@ -66,7 +66,7 @@ EXIT_ANIMATION_GROUPS: tuple[AnimationGroupSpec, ...] = (
         key="basic",
         tab_label="基础",
         header_label="基础整体",
-        values=("fade", "slide_out", "rise"),
+        values=("fade", "slide_out", "rise", "pudding_bounce"),
     ),
     AnimationGroupSpec(
         key="char",
@@ -113,6 +113,7 @@ ENTRY_ANIMATION_OPTIONS = (
     ("无", "none"),
     ("淡入", "fade"),
     ("滑入", "slide_in"),
+    ("布丁回弹", "pudding_bounce"),
     ("上移", "rise"),
     ("逐文字渐显", "char_fade"),
     ("文字垂下", "char_drip"),
@@ -142,6 +143,7 @@ EXIT_ANIMATION_OPTIONS = (
     ("无", "none"),
     ("淡出", "fade"),
     ("滑出", "slide_out"),
+    ("布丁回弹", "pudding_bounce"),
     ("上移", "rise"),
     ("逐文字渐隐", "char_fade"),
     ("文字垂出", "char_drip"),
@@ -180,6 +182,7 @@ FX_SING_OPTIONS = (
     ("闪电闪烁", "lightning"),
     ("雪花飘动·镂空", "snow"),
     ("雪花飘动·实心", "snow_solid"),
+    ("猫爪点拍", "paw_stamp"),
 )
 
 SCANLINE_EFFECT_OPTIONS = (
