@@ -66,6 +66,11 @@ def test_long_labels_fit_and_all_six_steps_remain_clickable(qapp, monkeypatch):
         assert bar.rect().contains(bar._items[-1].geometry())
         for item in bar._items:
             assert item.title_label.font().weight() == QFont.Weight.Bold
+            for label in (item.number_label, item.title_label, item.desc_label):
+                if label.isVisible():
+                    # A separately hovered child can open a second tooltip.
+                    point = label.mapTo(bar, label.rect().center())
+                    assert bar.childAt(point) is item
             for label in (item.title_label, item.desc_label):
                 if label.isVisible():
                     text_width = label.fontMetrics().horizontalAdvance(label.text())

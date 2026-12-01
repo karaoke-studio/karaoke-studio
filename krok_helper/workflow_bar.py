@@ -107,6 +107,9 @@ class WorkflowStepButton(QWidget):
         self.desc_label = ElidedLabel()
         self.desc_label.setObjectName("WorkflowStepDescription")
         self.desc_label.setTextFormat(Qt.TextFormat.PlainText)
+        # Labels display the step's content; the whole button owns hover and clicks.
+        for label in (self.number_label, self.title_label, self.desc_label):
+            label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
         self.bottom_line = QFrame(self)
         self.bottom_line.setObjectName("WorkflowStepUnderline")
         self.bottom_line.setFixedHeight(2)
@@ -170,8 +173,6 @@ class WorkflowStepButton(QWidget):
         self.setAccessibleName(self._title)
         self.setAccessibleDescription(detail)
         self.setToolTip(f"{self._title}\n{detail}")
-        # 文本上悬停也应给出整个步骤的说明，尤其是紧凑模式。
-        self.desc_label.setToolTip(self.toolTip())
         self._fit_title_margins()
         self._render_title()
 
@@ -192,7 +193,6 @@ class WorkflowStepButton(QWidget):
                 if available > 0 and suffix:
                     title = f"{title} · {suffix}"
         self.title_label.setText(title)
-        self.title_label.setToolTip(self.toolTip())
 
     def eventFilter(self, watched, event):  # noqa: N802
         if watched is self.title_label and event.type() in (QEvent.Type.Resize, QEvent.Type.FontChange):
