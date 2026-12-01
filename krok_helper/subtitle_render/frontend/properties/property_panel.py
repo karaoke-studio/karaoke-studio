@@ -1188,16 +1188,9 @@ class PropertyPanel(QWidget):
         )
         for page, (route_key, label) in zip(pages, self._PAGE_SPECS):
             self._add_navigation_page(page, route_key, label)
-        # 空间足够时与主标签平齐，否则在其下方靠右留位；两处都在卡片视口之外。
+        # 导航随特效页显示，直接借用卡片标题行的空白区域。
         effects_page = self.widget(property_page_index("effects"))
-        self._card_tabs_row = QWidget(self)
-        self._card_tabs_layout = QHBoxLayout(self._card_tabs_row)
-        self._card_tabs_layout.setContentsMargins(11, 2, 11, 4)
-        self._card_tabs = EffectsCardTabs(effects_page, self._card_tabs_row)
-        self._card_tabs_layout.addWidget(self._card_tabs, 0, Qt.AlignmentFlag.AlignRight)
-        root.insertWidget(root.indexOf(self._stack), self._card_tabs_row)
-        self._stack.currentChanged.connect(self._place_card_tabs)
-        self._place_card_tabs()
+        self._card_tabs = EffectsCardTabs(effects_page)
         self._refresh_canvas_slider_ranges()
         self.setCurrentIndex(0)
         self.set_roles([])
@@ -1233,32 +1226,6 @@ class PropertyPanel(QWidget):
                 0,
                 Qt.AlignmentFlag.AlignVCenter,
             )
-        self._place_card_tabs()
-
-    def resizeEvent(self, event) -> None:  # noqa: N802
-        """面板宽度变化时重新判断两组标签能否同排。"""
-        super().resizeEvent(event)
-        if hasattr(self, "_card_tabs"):
-            self._place_card_tabs()
-
-    def _place_card_tabs(self, *_args) -> None:
-        """优先给主标题和预览按钮留足宽度；切页及调整窗口时复用同一组卡片标签。"""
-        if self.currentIndex() != property_page_index("effects"):
-            self._card_tabs.hide()
-            self._card_tabs_row.hide()
-            return
-        header = self._navigation_layout
-        margins = header.contentsMargins()
-        actions_width = sum(max(w.minimumWidth(), w.sizeHint().width()) for w in self._navigation_actions)
-        required = (margins.left() + self._navigation.width() + self._card_tabs.sizeHint().width()
-                    + actions_width + (len(self._navigation_actions) + 1) * header.spacing() + margins.right())
-        inline = self.width() >= required
-        if inline and self._card_tabs.parentWidget() is not self._navigation_row:
-            header.insertWidget(header.indexOf(self._navigation_next) + 1, self._card_tabs)
-        elif not inline and self._card_tabs.parentWidget() is not self._card_tabs_row:
-            self._card_tabs_layout.addWidget(self._card_tabs, 0, Qt.AlignmentFlag.AlignRight)
-        self._card_tabs_row.setVisible(not inline)
-        self._card_tabs.show()
 
     def _add_navigation_page(
         self,
