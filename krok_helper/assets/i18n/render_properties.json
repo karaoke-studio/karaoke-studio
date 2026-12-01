@@ -1001,7 +1001,7 @@
     "视图": ["View", "ビュー"],
     "视频": ["Video", "映像"],
     "角度": ["Angle", "角度"],
-    "角色": ["Roles", "役割"],
+    "角色": ["Roles", "キャラ"],
     "角色名称": ["Role name", "役名"],
     "触发时机": ["Trigger", "適用タイミング"],
     "触发时机：全程=整句可见期常驻；仅唱字时=只在该句起唱期间生效；入退场=仅在入场与退场动画窗口峰值脉冲，定格演唱期恢复锐利": ["Always applies while the line is visible. While singing restricts the effect to singing time. Entry/exit pulses during transitions and stays sharp during stable display.", "常時は行が表示されている間、歌唱中はその行を歌っている間に適用します。入退場では切替区間にのみ強調し、安定表示時は鮮明に戻ります。"],
