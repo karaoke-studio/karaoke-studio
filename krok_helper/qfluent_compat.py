@@ -188,6 +188,8 @@ def apply_qfluent_tooltip_parent_patch() -> None:
 
     from qfluentwidgets import ToolTip
     from qfluentwidgets.components.widgets.tool_tip import ToolTipFilter
+    from PyQt6.QtGui import QCursor
+    from PyQt6.QtWidgets import QApplication
 
     current_init: Callable = ToolTip.__init__
     if not getattr(current_init, _TOOLTIP_SHADOW_PATCH_MARKER, False):
@@ -208,11 +210,30 @@ def apply_qfluent_tooltip_parent_patch() -> None:
         return
 
     def _create_parentless_tooltip(self):
-        return ToolTip(self.parent().toolTip())
+        tip = ToolTip(self.parent().toolTip())
+        self.destroyed.connect(tip.deleteLater)
+        return tip
+
+    original_show = ToolTipFilter.showToolTip
+
+    def _show_hovered_tooltip(self):
+        # Enter can arrive while building a hidden dialog, or become stale during the delay.
+        owner = self.parent()
+        if not self.isEnter or not owner.isVisible() or not self._canShowToolTip():
+            self.hideToolTip()
+            return
+        hovered = QApplication.widgetAt(QCursor.pos())
+        if hovered is not owner and (hovered is None or not owner.isAncestorOf(hovered)):
+            self.hideToolTip()
+            return
+        if self._tooltip.duration() <= 0:
+            self._tooltip.setDuration(10_000)
+        original_show(self)
 
     setattr(_create_parentless_tooltip, _TOOLTIP_PATCH_MARKER, True)
     setattr(_create_parentless_tooltip, "_krok_original", current)
     ToolTipFilter._createToolTip = _create_parentless_tooltip
+    ToolTipFilter.showToolTip = _show_hovered_tooltip
 
 
 def install_fluent_tooltip(widget, show_delay: int = 300, position=None):

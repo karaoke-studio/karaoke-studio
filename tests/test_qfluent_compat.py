@@ -95,3 +95,29 @@ def test_fluent_tooltips_restart_delay_for_each_adjacent_widget(qapp):
     assert second_filter.timer.remainingTime() > 0
     assert second_filter._tooltip is not None
     assert not second_filter._tooltip.isVisible()
+
+
+def test_delayed_tooltip_requires_visible_hover_owner_and_expires(qtbot, monkeypatch):
+    owner = PushButton("颜色")
+    qtbot.addWidget(owner)
+    owner.setToolTip("左右调整色相")
+    hover = install_fluent_tooltip(owner, show_delay=10)
+
+    def enter():
+        QApplication.sendEvent(owner, QEvent(QEvent.Type.Enter))
+        qtbot.waitUntil(lambda: not hover.timer.isActive())
+
+    monkeypatch.setattr(QApplication, "widgetAt", lambda pos: owner)
+    enter()
+    assert not hover._tooltip.isVisible()
+    owner.show()
+    enter()
+    assert hover._tooltip.isVisible() and hover._tooltip.timer.isActive()
+    hover.hideToolTip()
+    owner.setToolTipDuration(60)
+    enter()
+    assert hover._tooltip.duration() == 60
+    qtbot.waitUntil(lambda: not hover._tooltip.isVisible())
+    monkeypatch.setattr(QApplication, "widgetAt", lambda pos: None)
+    enter()
+    assert not hover._tooltip.isVisible()
