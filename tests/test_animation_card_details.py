@@ -38,16 +38,18 @@ def test_default_card_disclosures_preserve_project_style(panel):
     snapshot = style_to_dict(panel.subtitle_style)
     writes = QSignalSpy(panel.styleChanged)
     for control in (panel._entry_anim_combo, panel._entry_lead_spin, panel._exit_anim_combo,
-                    panel._exit_fade_spin, panel._karaoke_anim_combo):
+                    panel._exit_fade_spin, panel._karaoke_anim_combo, panel._reverse_karaoke_anim_combo,
+                    panel._stroke_flash_check, panel._fx_sing_combo):
         assert control.isVisible()
-    for control in (panel._reverse_karaoke_anim_combo, panel._section_head_anim_combo,
-                    panel._zoom_pulse_peak_control, panel._stroke_flash_check, panel._fx_sing_combo):
+    for control in (panel._section_head_anim_combo, panel._zoom_pulse_peak_control):
         assert not control.isVisible()
     assert "跟随" in card.section_edges.summary.text()
 
     click_disclosure(panel, card.section_edges)
     assert panel._section_edge_check.isVisible() and not panel._section_edge_check.isChecked()
     click_disclosure(panel, card.section_edges)
+    click_disclosure(panel, card.sing_details)
+    assert not card.sing_details.body.isVisible()
     click_disclosure(panel, card.sing_details)
     assert panel._reverse_karaoke_anim_combo.isVisible()
     assert panel._fx_sing_combo.isVisible()
@@ -69,7 +71,6 @@ def test_open_card_summaries_follow_language_at_narrow_width(panel, monkeypatch,
     panel.set_style(Style(section_edge_anim_enabled=True, karaoke_stroke_flash=True,
                           stroke_flash_strength_pct=70, wipe_feather_px=8))
     card = panel._animation_card
-    click_disclosure(panel, card.sing_details)
     snapshot = style_to_dict(panel.subtitle_style)
     writes = QSignalSpy(panel.styleChanged)
     for code, flash, feather in (("en_US", "Flash 70%", "Feather 8 px"),
@@ -108,7 +109,7 @@ def test_existing_project_summaries_and_reverse_only_zoom(panel):
     })
     writes = QSignalSpy(panel.styleChanged)
     panel.set_style(saved)
-    assert not card.section_edges.body.isVisible() and not card.sing_details.body.isVisible()
+    assert not card.section_edges.body.isVisible() and card.sing_details.body.isVisible()
     assert "风化" in card.section_edges.summary.text()
     detail = card.sing_details.summary.text()
     for hint in ("放大", "70", "音符", "羽化"):
@@ -118,7 +119,6 @@ def test_existing_project_summaries_and_reverse_only_zoom(panel):
     assert panel._section_tail_anim_combo.currentData() == "wind_dissolve"
     assert panel._wind_direction_combo.isVisible() and panel._wind_direction_combo.currentData() == "up"
     click_disclosure(panel, card.section_edges)
-    click_disclosure(panel, card.sing_details)
     assert panel._zoom_pulse_peak_control.isVisible() and panel._zoom_pulse_peak_control.value() == 161
     assert panel._stroke_flash_check.isChecked() and panel._stroke_flash_strength.value() == 70
     assert panel._fx_sing_combo.currentData() == "note"
@@ -164,7 +164,6 @@ def test_animation_and_duration_reflow_together(qtbot, panel, width, stacked):
         panel.set_style(Style(section_edge_anim_enabled=True, section_tail_anim="wind_dissolve",
                               reverse_karaoke_anim="zoom_pulse", karaoke_stroke_flash=True))
         click_disclosure(panel, panel._animation_card.section_edges)
-        click_disclosure(panel, panel._animation_card.sing_details)
         for field in (panel._section_head_anim_combo, panel._section_tail_anim_combo, panel._wind_direction_combo,
                       panel._reverse_karaoke_anim_combo, panel._zoom_pulse_peak_control, panel._stroke_flash_strength,
                       panel._fx_sing_combo, panel._wipe_feather_control):
@@ -179,7 +178,6 @@ def test_sing_detail_control_layout_and_particle_variant(qtbot, panel, width, wi
     panel.resize(width, 760)
     panel.set_style(Style(sing_fx="twinkle", karaoke_stroke_flash=False))
     details = panel._animation_card.sing_details
-    click_disclosure(panel, details)
     viewport = panel.widget(3).viewport()
     reverse = panel._reverse_karaoke_anim_combo
     particle = panel._fx_sing_combo

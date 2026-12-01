@@ -169,6 +169,7 @@ class AnimationCardBody(QWidget):
         self._forward_field = _sing_choice_field("唱字动画", host._karaoke_anim_combo)
         root.addWidget(self._forward_field)
         self.sing_details = _Disclosure("唱字细节", self)
+        self.sing_details.button.setChecked(True)
         root.addWidget(self.sing_details)
         # 同行的两个字段分别负责选动画和选粒子，下一行再调闪光与羽化。
         # 列数随细节区实际宽度改变；字段顶部对齐，展开变体或放大参数不挪动同排标题。

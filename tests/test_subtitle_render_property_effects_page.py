@@ -928,8 +928,6 @@ def test_stroke_flash_checkbox_hover_preview_and_tooltip_suppression(qapp) -> No
         section.show()
         qapp.processEvents()
 
-        # 用户需要先展开唱字细节，复选框可见后才会触发悬停预览。
-        host._animation_card.sing_details.button.click()
         assert host._stroke_flash_check.isVisible()
         hover_filter = host._stroke_flash_hover_filter
         assert isinstance(hover_filter, ap.WidgetPreviewHoverFilter)
