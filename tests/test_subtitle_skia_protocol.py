@@ -167,6 +167,36 @@ def test_multiline_title_keeps_blank_row_and_per_row_alignment(binary, target):
     assert not frames[2].any() and np.array_equal(frames[1], frames[-1])
 
 
+@pytest.mark.parametrize('anchor', ['top', 'center', 'bottom'])
+@pytest.mark.parametrize('blank', [False, True], ids=['adjacent', 'blank'])
+def test_multiline_title_stacks_mixed_role_heights(binary, anchor, blank):
+    from test_subtitle_skia_resolved import ir_for
+
+    track, style = sample()
+    base = replace(solid_title(style), text_template='A', anchor='top_left', offset_y=0,
+                   font_size_px=40, stroke_width_px=4)
+    tall = replace(base, char_role_labels=[['large']])
+    rows = ['A', '', 'A', 'A'] if blank else ['A', 'A', 'A']
+    labels = [['large']] + [[None] if row else [] for row in rows[1:]]
+    title = replace(base, text_template='\n'.join(rows), char_role_labels=labels, layout_index=1)
+    layout = LyricsLayout(layout_id='mixed', line_y_position=anchor, line_y_margin_px=21, line_gap_px=9)
+    large = SubtitleStyleScheme(font_family=base.font_family, font_size_px=72, stroke_width_px=8)
+    style = replace(style, title_overlays=[base, tall, title], layouts=[layout],
+                    custom_style_schemes={'large': large})
+    ir = ir_for(binary, (track, style))
+    base_lines, tall_lines, mixed_lines = [t['source']['skia_layout']['lines'] for t in ir['skia_titles']]
+    # The isolated top-anchored rows give the ascent for the installed face.
+    base_ascent = base_lines[0]['cells'][0]['baseline_y']
+    tall_ascent = tall_lines[0]['cells'][0]['baseline_y']
+    first_step, base_step = 72 + 8 + 9, 40 + 4 + 9
+    block_height = first_step + (len(rows) - 1) * base_step - 9
+    top = {'top': 21, 'center': (360 - block_height) / 2, 'bottom': 360 - block_height - 21}[anchor]
+    expected = [top + tall_ascent] + [
+        top + first_step + (i - 1) * base_step + base_ascent for i in range(1, len(rows)) if rows[i]
+    ]
+    assert [row['cells'][0]['baseline_y'] for row in mixed_lines] == pytest.approx(expected)
+
+
 @pytest.mark.skipif(sys.platform != 'win32', reason='Actual Direct2D GPU reference')
 @pytest.mark.parametrize('anchor', ['top', 'center', 'bottom'])
 def test_multiline_title_matches_actual_d2d_gpu(binary, anchor):

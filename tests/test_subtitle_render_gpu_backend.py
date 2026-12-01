@@ -10134,7 +10134,8 @@ def test_gpu_centered_title_layout_ignores_margins_like_painter(monkeypatch) -> 
 
 
 @pytest.mark.skipif(os.name != "nt", reason="Direct2D GPU backend is Windows-only")
-def test_gpu_g3_multiline_title_role_styles_match_painter(monkeypatch) -> None:
+@pytest.mark.parametrize("anchor", ["top_left", "center", "bottom_left"])
+def test_gpu_g3_multiline_title_role_styles_match_painter(monkeypatch, anchor) -> None:
     monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
 
     def role_scheme(color: str, size: int) -> SubtitleStyleScheme:
@@ -10156,8 +10157,8 @@ def test_gpu_g3_multiline_title_role_styles_match_painter(monkeypatch) -> None:
     )
     title = TitleOverlay(
         enabled=True,
-        text_template="AB\n日C",
-        char_role_labels=[["red", "green"], [None, "red"]],
+        text_template="AB\n\n日C",
+        char_role_labels=[["red", "green"], [], [None, "red"]],
         font_family="Meiryo",
         font_family_latin="Meiryo",
         font_size_px=44,
@@ -10168,7 +10169,7 @@ def test_gpu_g3_multiline_title_role_styles_match_painter(monkeypatch) -> None:
         shadow=PaintFill(mode="solid", color="#00000000"),
         shadow_offset_x=0,
         shadow_offset_y=0,
-        anchor="top_left",
+        anchor=anchor,
         align="left",
         offset_x=32,
         offset_y=24,
@@ -10183,7 +10184,7 @@ def test_gpu_g3_multiline_title_role_styles_match_painter(monkeypatch) -> None:
         line_tail_ms=0,
         custom_style_schemes={
             "red": role_scheme("#FF2020", 52),
-            "green": role_scheme("#20FF40", 38),
+            "green": role_scheme("#20FF40", 96),
         },
         title_overlays=[title],
     )
@@ -10204,10 +10205,22 @@ def test_gpu_g3_multiline_title_role_styles_match_painter(monkeypatch) -> None:
     )
     gpu_bounds = _payload_alpha_bounds(gpu)
     painter_bounds = _payload_alpha_bounds(painter)
-    assert all(
-        abs(actual - expected) <= 24
-        for actual, expected in zip(gpu_bounds, painter_bounds)
-    ), (gpu_bounds, painter_bounds)
+    assert gpu_bounds == pytest.approx(painter_bounds, abs=24)
+
+    # The green glyph occurs only in the large first row, the white glyph
+    # only in the smaller last row. Check both positions independently.
+    def row_extents(payload):
+        rgba = np.frombuffer(payload, dtype=np.uint8).reshape(360, 640, 4)
+        visible = rgba[..., 3] > 128
+        green = visible & (rgba[..., 1] > 160) & (rgba[..., 0] < 96)
+        white = visible & (rgba[..., :3].min(axis=2) > 160)
+        extents = []
+        for mask in (green, white):
+            ys = np.flatnonzero(mask.any(axis=1))
+            extents.extend((ys.min(), ys.max()))
+        return extents
+
+    assert row_extents(gpu) == pytest.approx(row_extents(painter), abs=5)
 
 
 @pytest.mark.skipif(os.name != "nt", reason="Direct2D GPU backend is Windows-only")

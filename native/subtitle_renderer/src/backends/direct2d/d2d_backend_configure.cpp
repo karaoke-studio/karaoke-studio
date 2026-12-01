@@ -3759,7 +3759,42 @@ void Direct2DGpuBackend::configure(const RenderScene &scene) {
         if (!lineHasBounds) {
             cached.bounds = D2D1::RectF(0.0f, 0.0f, 0.0f, 0.0f);
         }
-    impl_->lines.push_back(std::move(cached));
+        impl_->lines.push_back(std::move(cached));
+    }
+    // Title lines are projected in row order. Blank rows have no CachedLine
+    // and reserve the title's base font box. Anchor the whole measured block.
+    std::map<int, std::vector<Impl::CachedLine *>> titleRows;
+    for (Impl::CachedLine &line : impl_->lines) {
+        if (line.staticOverlay && line.style.dualLineLayout) {
+            titleRows[line.sourceIndex].push_back(&line);
+        }
+    }
+    for (const auto &[sourceIndex, rows] : titleRows) {
+        const TextStyle &style = rows.front()->style;
+        const float blankStep = rows.front()->n3DrawHeight + style.lineGap;
+        float rowTop = 0.0f;
+        int nextLane = 0;
+        for (Impl::CachedLine *row : rows) {
+            rowTop += static_cast<float>(row->lane - nextLane) * blankStep;
+            const float rowHeight = row->hasN3CharBox
+                ? row->n3CharAscent + row->n3CharDescent : row->n3DrawHeight;
+            const float ascent = row->hasN3CharBox
+                ? row->n3CharAscent : rowHeight - row->n3Descent;
+            row->resolvedBaselineY = rowTop + ascent;
+            rowTop += rowHeight + style.lineGap;
+            nextLane = row->lane + 1;
+        }
+        const float height = rowTop + static_cast<float>(style.laneCount - nextLane) * blankStep
+            - style.lineGap;
+        float top = style.bottomMargin;
+        if (style.verticalPosition == "center") {
+            top = (static_cast<float>(scene.height) - height) * 0.5f;
+        } else if (style.verticalPosition == "bottom") {
+            top = static_cast<float>(scene.height) - style.bottomMargin - height;
+        }
+        for (Impl::CachedLine *row : rows) {
+            *row->resolvedBaselineY += top;
+        }
     }
     // Ruby drawing keeps geometry arrays for historical phase ordering. Mirror
     // their final post-layout/post-interference geometry into CachedChar so the

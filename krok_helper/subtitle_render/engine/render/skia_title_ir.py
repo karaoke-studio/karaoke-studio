@@ -1,7 +1,5 @@
 """Adapt resolved project titles to the canonical Skia text input."""
 
-from functools import partial
-
 from krok_helper.messages import SourceMessage
 from ...domain.models import GuideSymbol, Style, SubtitleStyleScheme, TimingChar, TimingLine, TimingTrack, title_line_units
 from ...domain.paint import KaraokeColorState, KaraokeColors
@@ -11,32 +9,54 @@ from ..layout.line.skia_geometry import local_line_geometry
 from ..layout.line.skia_placement import LinePosition
 
 
-def _title_geometry(local, item, measured, width, height, *, title, row_count):
-    # Titles use the maximum fractional char box of their actual font slots.
-    # The ordinary N3 lyric lanes use the base font box with integer descent.
-    style = item.layout_style
-    line = measured.lines[item.track_index]
-    roles = title['role_styles']
-    spacings = [roles.get(char.role_label, title)['letter_spacing_px'] for char in item.render_line.chars]
-    if any(spacing != style.letter_spacing_px for spacing in spacings):
-        local = local_line_geometry(line, style, letter_spacings=spacings)
+def _title_row_box(line, runs, title):
+    """Ascent and descent of the font slots actually drawn in this row."""
     ascent = descent = 0
     for cell, run, metrics, edge in zip(line.cells, line.run_indices, line.slot_metrics, line.edge_sizes, strict=True):
         if cell.get('bitmap_guide'):
             continue
-        size = measured.runs[run]['size']
+        size = runs[run]['size']
         below = size * metrics['descent'] / max(metrics['ascent'] + metrics['descent'], 1)
         ascent = max(ascent, size - below + edge / 2)
         descent = max(descent, below + edge / 2)
-    row = item.line.track_line_index
-    step = ascent + descent + title['line_gap_px']
-    block_height = step * row_count - title['line_gap_px']
-    if style.line_y_position == 'top':
-        top = style.line_y_margin_px
-    elif style.line_y_position == 'bottom':
-        top = height - style.line_y_margin_px - block_height
+    if ascent + descent == 0:
+        # A bitmap-only row uses the base font box, as in the D2D title layout.
+        size, edge = title['font_size_px'], title['stroke_width_px']
+        metrics = line.baseline_metrics
+        descent = int(size * metrics['descent'] / max(metrics['ascent'] + metrics['descent'], 1)) + edge // 2
+        ascent = size + edge - descent
+    return ascent, descent
+
+
+def title_row_baselines(title, track, measured, height):
+    """Anchor the whole title, then advance by the height of each preceding row."""
+    # Empty rows have no measured glyphs but still reserve the base title box.
+    blank_height = title['font_size_px'] + title['stroke_width_px']
+    boxes = [(0, blank_height)] * len(title['resolved_role_labels'])
+    for row, line in zip(track.lines, measured.lines, strict=True):
+        boxes[row.track_line_index] = _title_row_box(line, measured.runs, title)
+    gap = title['line_gap_px']
+    block_height = sum(ascent + descent for ascent, descent in boxes) + gap * (len(boxes) - 1)
+    if title['anchor'].startswith('top'):
+        top = title['offset_y']
+    elif title['anchor'].startswith('bottom'):
+        top = height - title['offset_y'] - block_height
     else:
         top = (height - block_height) / 2
+    baselines = []
+    for ascent, descent in boxes:
+        baselines.append(top + ascent)
+        top += ascent + descent + gap
+    return baselines
+
+
+def position_title_row(title, local, item, line, width, baselines):
+    style = item.layout_style
+    roles = title['role_styles']
+    spacings = [roles.get(char.role_label, title)['letter_spacing_px'] for char in item.render_line.chars]
+    if any(spacing != style.letter_spacing_px for spacing in spacings):
+        local = local_line_geometry(line, style, letter_spacings=spacings)
+    row = item.line.track_line_index
     alignments = title.get('row_alignments') or ()
     offsets = title.get('row_offsets_x') or ()
     align = alignments[row] if row < len(alignments) else style.line_alignments[0]
@@ -48,7 +68,7 @@ def _title_geometry(local, item, measured, width, height, *, title, row_count):
         x = width - style.horizontal_margin_px - half_edge - local.layout_width
     else:
         x = (width - local.layout_width) / 2
-    return local, LinePosition(x + row_offset, top + ascent + step * row)
+    return local, LinePosition(x + row_offset, baselines[row])
 
 
 def _title_color(title):
@@ -169,8 +189,7 @@ def build_title_sources(titles, build_source, **kwargs):
         if len(rows) > 32:
             raise ValueError(SourceMessage('Skia 单个标题最多支持 32 行'))
         lines = list(_title_lines(title, rows))
-        geometry = partial(_title_geometry, title=title, row_count=len(rows))
-        source = build_source(TimingTrack(lines=lines), style, title_geometry=geometry,
+        source = build_source(TimingTrack(lines=lines), style, title=title,
                               **{**kwargs, 'roll_shift_ms': 0})
         item = {'windows': windows, 'source': source}
         # 两端共享标题显示窗口；未启用冰晶的方向仍使用普通淡变。
