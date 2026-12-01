@@ -156,10 +156,17 @@ git submodule status
 
 ## 7. 代码约定
 
-- **语言**：用户可见字符串（UI / CHANGELOG / release body / 弹窗）一律**中文**；commit message / code comment / docstring 用英文或中文都可以，跟现有文件保持一致。
+- **语言**：界面文案以简体中文为源文，随界面语言显示中文、英文或日文（见下节）。CHANGELOG 和 release body 使用中文；commit message / code comment / docstring 用英文或中文都可以，跟现有文件保持一致。
 - **commit 风格**：现有历史混用 `fix:` / `feat:` / `chore:` 前缀（Conventional Commits）和 `Release X.Y.Z` 形式。新功能/修复用前缀；发版 commit 用 `Release X.Y.Z`。
 - **测试**：tests 目录下；命名 `test_<module>.py`。改一个模块时优先扩对应测试。
 - **GUI 改动**：`gui_qt.py` 是主窗口外壳，各步页面在对应子包（多为 `page.py`，见 §2）；定位时 grep `class XxxCard` / `class XxxPage` 比硬翻快得多。
+
+### 7.1 界面多语言
+
+- **新增或修改文案时同步提供译文。** 按所属模块选用现有翻译上下文，覆盖按钮、菜单、窗口标题、提示、无障碍名称和面向用户的错误消息。主程序在 `krok_helper/assets/i18n/` 对应的 JSON 词表中维护中文源文及英、日译文；独立更新器和 SUG 沿用各自的词表与加载入口。
+- **让已打开的控件响应语言切换。** 创建控件时登记源文和更新方法，收到 Qt 的 `LanguageChange` 后刷新显示。例如字幕属性面板用 `bind(button.setText, "上移")` 绑定按钮文字，用 `icon_tip(button, "新建角色")` 同时绑定提示和无障碍名称；该面板的独立窗口可复用 `PropertyDialog`。其他页面沿用各自已有的绑定或重译入口。
+- **程序用稳定键，用户输入保留原文。** 内置选项把显示文字和 `itemData` 分开，选择、排序、保存都使用业务键。动态提示翻译完整模板，再填入参数，例如 `bind(label.setText, "当前角色：{name}", name=role_name)`。若角色也叫「上移」，切到英文后按钮显示 `Move up`，角色仍显示「上移」。歌词、文件路径等用户数据同样按原值展示。
+- **验证语言包和正在使用的界面。** 工作台词条变更后，用 `scripts/build_workbench_translations.py` 重新生成 `.qm`，运行 `tests/test_workbench_language.py` 中的词表一致性用例，核对译文和占位符。对有交互的改动，在打开的页面或对话框切换中、英、日文，检查长文案布局、当前选择、排序、未确认的编辑，以及单纯切换语言是否误触发工程修改。属性面板可参照 `tests/test_subtitle_property_localization.py`。
 
 ---
 
