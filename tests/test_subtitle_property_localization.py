@@ -8,8 +8,8 @@ from krok_helper.subtitle_render.domain.models import Style, TitleOverlay
 from krok_helper.subtitle_render.frontend.properties.color_controls import _ColorDialog
 from krok_helper.subtitle_render.frontend.properties.controls.timing_help import TimingHelpButton
 from krok_helper.subtitle_render.frontend.properties.pages.registry import PROPERTY_PAGE_DEFINITIONS
-from krok_helper.subtitle_render.frontend.properties.property_panel import PropertyPanel
-from krok_helper.subtitle_render.frontend.properties.text import retranslate_properties, t
+from krok_helper.subtitle_render.frontend.properties.property_panel import PropertyPanel, retranslate_properties
+from krok_helper.subtitle_render.frontend.properties.text import t
 
 
 def _use_catalog(monkeypatch, language):

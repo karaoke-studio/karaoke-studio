@@ -65,7 +65,8 @@ def test_default_card_disclosures_preserve_project_style(panel):
 def test_open_card_summaries_follow_language_at_narrow_width(panel, monkeypatch, qtbot):
     from PyQt6.QtCore import QTranslator
     from krok_helper import localization
-    from krok_helper.subtitle_render.frontend.properties.text import retranslate_properties, t
+    from krok_helper.subtitle_render.frontend.properties.property_panel import retranslate_properties
+    from krok_helper.subtitle_render.frontend.properties.text import t
 
     panel.resize(320, 760)
     panel.set_style(Style(section_edge_anim_enabled=True, karaoke_stroke_flash=True,

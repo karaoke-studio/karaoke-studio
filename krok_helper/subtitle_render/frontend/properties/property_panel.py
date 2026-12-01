@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any, Callable, Optional, Sequence
 
 from ..render_text import render_text
+from krok_helper.localization import refresh_bound_text
 from .text import add_choice, bind, caption, icon_tip, t
 
 from PyQt6.QtCore import (
@@ -912,6 +913,20 @@ class _TitleTagDialog(QDialog):
         row = self._list.currentRow()
         if 0 <= row < len(self._tag_rows):
             self.tagChosen.emit(self._tag_rows[row][0])
+
+
+def retranslate_properties(panel: QWidget) -> None:
+    """Update registered captions without calling any editor's style or model setters."""
+    refresh_bound_text(panel)
+    # Summaries include the newly translated choices. Preserve open disclosures and style values.
+    if getattr(panel, "_animation_card", None) is not None:
+        panel._animation_card.refresh()
+    for combo in panel.findChildren(WheelFocusedFontComboBox):
+        combo.refresh_inheritance_caption()
+    if hasattr(panel, "_singer_combo"):
+        panel._sync_scheme_combo_width()
+    for nav in panel.findChildren(PropertyPageNavigation):
+        nav.refresh_caption_widths()
 
 
 class PropertyPanel(QWidget):

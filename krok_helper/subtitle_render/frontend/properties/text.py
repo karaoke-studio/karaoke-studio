@@ -1,7 +1,7 @@
 """Presentation strings in the subtitle property editor."""
 
 from PyQt6.QtCore import QEvent
-from PyQt6.QtWidgets import QFrame, QWidget
+from PyQt6.QtWidgets import QFrame
 
 from krok_helper.localization import add_choice as add_workbench_choice
 from krok_helper.localization import LocalizedText, bind_text, bound_widget, refresh_bound_text
@@ -45,20 +45,3 @@ class PropertyDialog(ModelessDialog):
         super().changeEvent(event)
         if event.type() == QEvent.Type.LanguageChange:
             refresh_bound_text(self)
-
-
-def retranslate_properties(panel: QWidget) -> None:
-    """Update registered captions without calling any editor's style or model setters."""
-    from .controls.page_navigation import PropertyPageNavigation
-    from .controls.inputs import WheelFocusedFontComboBox
-
-    refresh_bound_text(panel)
-    # Summaries include the newly translated choices. Preserve open disclosures and style values.
-    if getattr(panel, "_animation_card", None) is not None:
-        panel._animation_card.refresh()
-    for combo in panel.findChildren(WheelFocusedFontComboBox):
-        combo.refresh_inheritance_caption()
-    if hasattr(panel, "_singer_combo"):
-        panel._sync_scheme_combo_width()
-    for nav in panel.findChildren(PropertyPageNavigation):
-        nav.refresh_caption_widths()

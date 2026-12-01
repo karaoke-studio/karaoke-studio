@@ -87,7 +87,7 @@ from krok_helper.errors import ProcessingError
 from krok_helper.messages import exception_message
 from krok_helper.localization import LocalizedText, bind_text, localized_processing_message, refresh_bound_text
 from .render_text import RenderProgressTip, file_filter, progress_text, project_status_text, render_text, show_status
-from .properties.text import retranslate_properties
+from .properties.property_panel import retranslate_properties
 from krok_helper.ffmpeg import find_tool, probe_media
 from krok_helper.models import MediaInfo
 from krok_helper.notifications import play_completion_sound
