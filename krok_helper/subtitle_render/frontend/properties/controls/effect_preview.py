@@ -552,6 +552,11 @@ class SingingEffectPreviewCanvas(QWidget):
         return self._effect_key
 
     @property
+    def cycle_ms(self) -> int:
+        """合并项的每个样式都展示一轮完整的示例歌词。"""
+        return self._total_ms
+
+    @property
     def phase(self) -> float:
         return self._phase
 
@@ -2784,6 +2789,9 @@ def make_effect_preview_combo(
         display_label: str,
     ) -> None:
         key = str(item_data if item_data is not None else "none")
+        # 逐行“跟随全局”的样片应实际演示全局唱字装饰；工程仍保留继承语义。
+        if category == "sing_fx" and key == "inherit" and inherit_key_provider is not None:
+            key = str(inherit_key_provider() or "none")
         style = None
         if style_provider is not None:
             try:

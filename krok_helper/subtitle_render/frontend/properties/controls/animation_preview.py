@@ -79,6 +79,7 @@ from krok_helper.subtitle_render.engine.style.style_semantics import (
 from krok_helper.subtitle_render.frontend.properties.controls.inputs import (
     WheelFocusedComboBox,
 )
+from .effect_variants import EffectChoiceComboBox, EffectFamilyPreview
 from krok_helper.subtitle_render.frontend.widgets.theme import palette, themed
 
 
@@ -3155,10 +3156,14 @@ class HoverPreviewComboMenu(ComboBoxMenu):
         popover_factory: Callable[[], PreviewPopoverFrame],
         configure_popover: Callable[[PreviewPopoverFrame, Any, str], None],
         parent: Optional[QWidget] = None,
+        *,
+        family_scope: str = "",
     ) -> None:
         super().__init__(parent=parent)
         self._popover_factory = popover_factory
         self._configure_popover = configure_popover
+        self._family_scope = family_scope
+        self._family_preview = EffectFamilyPreview(self)
         # 按可视行号查找预览数据。标题没有条目，鼠标移到标题时会收起样片。
         self._row_payloads: dict[int, tuple[Any, str]] = {}
         self._combo_actions: dict[int, QAction] = {}
@@ -3218,9 +3223,11 @@ class HoverPreviewComboMenu(ComboBoxMenu):
         header = MenuGroupHeader(title, count, self)
         self.addWidget(header, selectable=False)
 
-    def add_preview_action(self, combo_index: int, item_data: Any, action: QAction) -> None:
+    def add_preview_action(
+        self, combo_index: int, item_data: Any, action: QAction, *, preview_label: str = ""
+    ) -> None:
         self.addAction(action)
-        self._row_payloads[self.view.count() - 1] = (item_data, action.text())
+        self._row_payloads[self.view.count() - 1] = (item_data, preview_label or action.text())
         self._combo_actions[combo_index] = action
 
     def action_for_combo_index(self, combo_index: int) -> Optional[QAction]:
@@ -3292,13 +3299,19 @@ class HoverPreviewComboMenu(ComboBoxMenu):
         item_data, label = self._row_payloads[row]
         self._hovered_row = row
         pop = self._ensure_preview_popover()
-        self._configure_popover(pop, item_data, label)
-        pop.show_beside(self._menu_global_rect(), self._row_global_rect(row))
+        def play_variant(key: Any, title: str) -> int:
+            """只配置悬停样片；菜单动作继续对应原来的选择项。"""
+            self._configure_popover(pop, key, title or label)
+            pop.show_beside(self._menu_global_rect(), self._row_global_rect(row))
+            return pop.canvas.cycle_ms if title else 0
+
+        self._family_preview.show(row, self._family_scope, item_data, play_variant)
         if track_cursor and not self._preview_cursor_timer.isActive():
             self._preview_cursor_timer.start()
         return pop
 
     def hide_preview(self) -> None:
+        self._family_preview.stop()
         self._preview_show_timer.stop()
         self._preview_hide_timer.stop()
         self._preview_cursor_timer.stop()
@@ -3426,7 +3439,7 @@ class HoverPreviewComboMenu(ComboBoxMenu):
         return super().exec(pos, False, MenuAnimationType.NONE)
 
 
-class HoverPreviewComboBox(WheelFocusedComboBox):
+class HoverPreviewComboBox(EffectChoiceComboBox):
     """Combo box whose dropdown rows display live animated hover previews."""
 
     def __init__(
@@ -3451,11 +3464,16 @@ class HoverPreviewComboBox(WheelFocusedComboBox):
             self._group_for_id[key] = title
             self.addItem(label, key)
 
+    def make_variant_combo(self, parent: QWidget) -> "HoverPreviewComboBox":
+        """唱字和扫字线的具体样式复用主项的样片工厂及当前样式来源。"""
+        return HoverPreviewComboBox(self._popover_factory, self._configure_popover, parent)
+
     def build_preview_menu(self) -> HoverPreviewComboMenu:
         menu = HoverPreviewComboMenu(
             self._popover_factory,
             self._configure_popover,
             self,
+            family_scope=self.variant_field.scope if self.variant_field is not None else "",
         )
         sections: dict[str, list[int]] = {}
         for idx, item in enumerate(self.items):
@@ -3464,16 +3482,16 @@ class HoverPreviewComboBox(WheelFocusedComboBox):
         for title, indices in sections.items():
             if title:
                 menu.add_group_header(title, len(indices))
-            for idx in indices:
+            for idx, label in self.popup_choices(indices):
                 item = self.items[idx]
                 action = QAction(
                     item.icon,
-                    item.text,
+                    label,
                     menu,
                     triggered=lambda _c=False, x=idx: self._onItemClicked(x),
                 )
                 action.setEnabled(item.isEnabled)
-                menu.add_preview_action(idx, item.userData, action)
+                menu.add_preview_action(idx, item.userData, action, preview_label=item.text)
 
         menu.view.setMinimumWidth(max(self.width(), self._min_menu_width))
         if self._group_tab_labels:

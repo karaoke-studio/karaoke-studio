@@ -1,0 +1,250 @@
+"""字幕动画选择目录：标签与样式可合并，项目字段始终使用原有渲染 ID。"""
+from dataclasses import dataclass
+
+from .timing import VISUAL_EXIT_LABELS
+
+
+@dataclass(frozen=True)
+class AnimationGroupSpec:
+    """动画列表中的分类页，包括分组标题和原始效果 ID。"""
+
+    key: str
+    tab_label: str
+    header_label: str
+    values: tuple[str, ...]
+
+
+ENTRY_ANIMATION_GROUPS: tuple[AnimationGroupSpec, ...] = (
+    AnimationGroupSpec(
+        key="basic",
+        tab_label="基础",
+        header_label="基础整体",
+        values=("fade", "slide_in", "rise"),
+    ),
+    AnimationGroupSpec(
+        key="char",
+        tab_label="逐字",
+        header_label="逐字动态",
+        values=(
+            "char_fade",
+            "char_drip",
+            "spin_flip",
+            "utopia",
+            "tracking_in",
+            "wave_in",
+            "stretch_in",
+            "random_zoom",
+        ),
+    ),
+    AnimationGroupSpec(
+        key="fx",
+        tab_label="光效",
+        header_label="光效溶解",
+        values=("glow_in", "noise", "assemble_in", *VISUAL_EXIT_LABELS),
+    ),
+    AnimationGroupSpec(
+        key="particle",
+        tab_label="粒子",
+        header_label="装饰粒子",
+        values=(
+            "sparkle",
+            "ripple",
+            "note",
+            "heart",
+            "flame",
+            "feather",
+            "lightning",
+            "petal",
+            "snow",
+            "snow_solid",
+        ),
+    ),
+)
+
+EXIT_ANIMATION_GROUPS: tuple[AnimationGroupSpec, ...] = (
+    AnimationGroupSpec(
+        key="basic",
+        tab_label="基础",
+        header_label="基础整体",
+        values=("fade", "slide_out", "rise"),
+    ),
+    AnimationGroupSpec(
+        key="char",
+        tab_label="逐字",
+        header_label="逐字动态",
+        values=(
+            "char_fade",
+            "char_drip",
+            "spin_flip",
+            "utopia",
+            "scatter_out",
+            "converge_out",
+            "stretch_out",
+            "random_zoom",
+        ),
+    ),
+    AnimationGroupSpec(
+        key="fx",
+        tab_label="光效",
+        header_label="光效溶解",
+        values=("glow_out", "noise", "dissolve_out", *VISUAL_EXIT_LABELS),
+    ),
+    AnimationGroupSpec(
+        key="particle",
+        tab_label="粒子",
+        header_label="装饰粒子",
+        values=(
+            "sparkle",
+            "ripple",
+            "note",
+            "heart",
+            "flame",
+            "feather",
+            "lightning",
+            "petal",
+            "snow",
+            "snow_solid",
+        ),
+    ),
+)
+
+
+ENTRY_ANIMATION_OPTIONS = (
+    ("无", "none"),
+    ("淡入", "fade"),
+    ("滑入", "slide_in"),
+    ("上移", "rise"),
+    ("逐文字渐显", "char_fade"),
+    ("文字垂下", "char_drip"),
+    ("旋转翻转", "spin_flip"),
+    ("Utopia", "utopia"),
+    ("噪点溶解", "noise"),
+    ("字距收拢", "tracking_in"),
+    ("波浪上浮", "wave_in"),
+    ("逐字拉伸入场", "stretch_in"),
+    ("辉光浮现", "glow_in"),
+    ("粒子拼接", "assemble_in"),
+    ("星光闪烁", "sparkle"),
+    ("涟漪光环", "ripple"),
+    ("音符飘出", "note"),
+    ("爱心飘出", "heart"),
+    ("火焰燃起", "flame"),
+    ("羽毛飘入", "feather"),
+    ("闪电劈落", "lightning"),
+    ("花瓣飘入", "petal"),
+    ("雪花飘入·镂空", "snow"),
+    ("雪花飘入·实心", "snow_solid"),
+    ("随机缩放", "random_zoom"),
+    *((label, key) for key, label in VISUAL_EXIT_LABELS.items()),
+)
+
+EXIT_ANIMATION_OPTIONS = (
+    ("无", "none"),
+    ("淡出", "fade"),
+    ("滑出", "slide_out"),
+    ("上移", "rise"),
+    ("逐文字渐隐", "char_fade"),
+    ("文字垂出", "char_drip"),
+    ("旋转翻转", "spin_flip"),
+    ("Utopia", "utopia"),
+    ("噪点溶解", "noise"),
+    ("碎散爆开", "scatter_out"),
+    ("收拢消散", "converge_out"),
+    ("逐字拉伸退场", "stretch_out"),
+    ("辉光消散", "glow_out"),
+    ("粒子消散", "dissolve_out"),
+    ("星光闪烁", "sparkle"),
+    ("涟漪光环", "ripple"),
+    ("音符飘出", "note"),
+    ("爱心飘出", "heart"),
+    ("火焰烧尽", "flame"),
+    ("羽毛飘散", "feather"),
+    ("闪电消散", "lightning"),
+    ("花瓣飘散", "petal"),
+    ("雪花飘出·镂空", "snow"),
+    ("雪花飘出·实心", "snow_solid"),
+    ("随机缩放", "random_zoom"),
+    *((label, key) for key, label in VISUAL_EXIT_LABELS.items()),
+)
+
+FX_SING_OPTIONS = (
+    ("无", "none"),
+    ("星光闪烁", "twinkle"),
+    ("星光闪烁（旧版）", "twinkle_classic"),
+    ("音符飘出", "note"),
+    ("爱心飘出", "heart"),
+    ("火焰燃烧", "flame"),
+    ("涟漪光环", "ripple"),
+    ("花瓣飘动", "petal"),
+    ("羽毛飘动", "feather"),
+    ("闪电闪烁", "lightning"),
+    ("雪花飘动·镂空", "snow"),
+    ("雪花飘动·实心", "snow_solid"),
+)
+
+SCANLINE_EFFECT_OPTIONS = (
+    ("无", "none"),
+    ("樱花飘散", "sakura"),
+    ("羽毛飘散", "feather"),
+    ("雪花飘散·镂空", "snow"),
+    ("雪花飘散·实心", "snow_solid"),
+    ("星光飞散", "star"),
+    ("音符飘散", "note"),
+)
+
+
+@dataclass(frozen=True)
+class EffectFamily:
+    """一个可见动画及其参数，首个样式是首次选中该项时使用的默认效果。"""
+
+    title: str
+    parameter: str
+    variants: tuple[tuple[str, str], ...]
+
+
+_SYMBOL = EffectFamily("符号飘出", "图案", (("note", "音符"), ("heart", "爱心")))
+_FLOAT = EffectFamily("飘舞", "样式", (
+    ("petal", "花瓣"), ("feather", "羽毛"), ("snow", "雪花（镂空）"), ("snow_solid", "雪花（实心）"),
+))
+_SNOW = EffectFamily("雪花", "样式", (("snow", "镂空"), ("snow_solid", "实心")))
+_TWINKLE = EffectFamily("星光闪烁", "样式", (("twinkle", "上飘"), ("twinkle_classic", "原地闪烁（旧版）")))
+_FAMILIES = {
+    "entry": (EffectFamily("整行移动", "方向", (("slide_in", "横向滑动"), ("rise", "向上移动"))), _SYMBOL, _FLOAT),
+    "exit": (EffectFamily("整行移动", "方向", (("slide_out", "横向滑动"), ("rise", "向上移动"))), _SYMBOL, _FLOAT),
+    "sing_fx": (_TWINKLE, _SYMBOL, _SNOW),
+    "scanline_effect": (_SNOW,),
+}
+
+_OPTIONS = {
+    "entry": ENTRY_ANIMATION_OPTIONS, "exit": EXIT_ANIMATION_OPTIONS,
+    "sing_fx": FX_SING_OPTIONS, "scanline_effect": SCANLINE_EFFECT_OPTIONS,
+}
+
+
+def _build_catalog(scope: str) -> dict[str, tuple[str, EffectFamily | None]]:
+    """在原有 ID 的位置更新显示名。同一 ID 在入场、唱字等阶段可以属于不同组。"""
+    entries: dict[str, tuple[str, EffectFamily | None]] = {
+        key: (label, None) for label, key in _OPTIONS[scope]
+    }
+    for family in _FAMILIES[scope]:
+        for key, label in family.variants:
+            entries[key] = (f"{family.title} · {label}", family)
+    return entries
+
+
+_CATALOG = {scope: _build_catalog(scope) for scope in _OPTIONS}
+
+
+def effect_family(scope: str, key: str) -> EffectFamily | None:
+    """按作用阶段及原 ID 查询二级参数；单项动画没有额外参数。"""
+    return _CATALOG[scope].get(key, ("", None))[1]
+
+
+def effect_label(scope: str, key: str) -> str:
+    """主控件、逐行摘要和时间轴使用相同的具体样式名。"""
+    return _CATALOG[scope].get(key, (key, None))[0]
+
+
+def effect_options(scope: str) -> tuple[tuple[str, str], ...]:
+    """保留历史底层索引及效果 ID；下拉展开时才把同族变体折叠。"""
+    return tuple((label, key) for key, (label, _family) in _CATALOG[scope].items())

@@ -8,7 +8,6 @@ with one-click category filtering.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
 from typing import Any, Optional, Sequence
 
 from PyQt6 import sip
@@ -27,117 +26,14 @@ from qfluentwidgets.components.widgets.menu import MenuAnimationType
 
 from krok_helper.subtitle_render.frontend.properties.controls.animation_preview import (
     AnimationPreviewPopover,
+    HoverPreviewComboBox,
     MenuGroupHeader,
+    animation_preview_meta,
 )
-from krok_helper.subtitle_render.frontend.properties.controls.inputs import (
-    WheelFocusedComboBox,
-)
+from .effect_variants import EffectChoiceComboBox, EffectFamilyPreview
 from .menu_category_tabs import MenuCategoryTabs
-from krok_helper.subtitle_render.domain.timing import VISUAL_EXIT_LABELS
-
-
-@dataclass(frozen=True)
-class AnimationGroupSpec:
-    """One semantic category shown in the animation dropdown."""
-
-    key: str
-    tab_label: str
-    header_label: str
-    values: tuple[str, ...]
-
-
-ENTRY_ANIMATION_GROUPS: tuple[AnimationGroupSpec, ...] = (
-    AnimationGroupSpec(
-        key="basic",
-        tab_label="基础",
-        header_label="基础整体",
-        values=("fade", "slide_in", "rise"),
-    ),
-    AnimationGroupSpec(
-        key="char",
-        tab_label="逐字",
-        header_label="逐字动态",
-        values=(
-            "char_fade",
-            "char_drip",
-            "spin_flip",
-            "utopia",
-            "tracking_in",
-            "wave_in",
-            "stretch_in",
-            "random_zoom",
-        ),
-    ),
-    AnimationGroupSpec(
-        key="fx",
-        tab_label="光效",
-        header_label="光效溶解",
-        values=("glow_in", "noise", "assemble_in", *VISUAL_EXIT_LABELS),
-    ),
-    AnimationGroupSpec(
-        key="particle",
-        tab_label="粒子",
-        header_label="装饰粒子",
-        values=(
-            "sparkle",
-            "ripple",
-            "note",
-            "heart",
-            "flame",
-            "feather",
-            "lightning",
-            "petal",
-            "snow",
-            "snow_solid",
-        ),
-    ),
-)
-
-EXIT_ANIMATION_GROUPS: tuple[AnimationGroupSpec, ...] = (
-    AnimationGroupSpec(
-        key="basic",
-        tab_label="基础",
-        header_label="基础整体",
-        values=("fade", "slide_out", "rise"),
-    ),
-    AnimationGroupSpec(
-        key="char",
-        tab_label="逐字",
-        header_label="逐字动态",
-        values=(
-            "char_fade",
-            "char_drip",
-            "spin_flip",
-            "utopia",
-            "scatter_out",
-            "converge_out",
-            "stretch_out",
-            "random_zoom",
-        ),
-    ),
-    AnimationGroupSpec(
-        key="fx",
-        tab_label="光效",
-        header_label="光效溶解",
-        values=("glow_out", "noise", "dissolve_out", *VISUAL_EXIT_LABELS),
-    ),
-    AnimationGroupSpec(
-        key="particle",
-        tab_label="粒子",
-        header_label="装饰粒子",
-        values=(
-            "sparkle",
-            "ripple",
-            "note",
-            "heart",
-            "flame",
-            "feather",
-            "lightning",
-            "petal",
-            "snow",
-            "snow_solid",
-        ),
-    ),
+from krok_helper.subtitle_render.domain.effect_catalog import (
+    AnimationGroupSpec, ENTRY_ANIMATION_GROUPS, EXIT_ANIMATION_GROUPS,
 )
 
 
@@ -163,10 +59,13 @@ class GroupedComboBoxMenu(ComboBoxMenu):
         parent: Optional[QWidget] = None,
         *,
         direction: Optional[str] = None,
+        family_scope: str = "",
     ) -> None:
         super().__init__(parent=parent)
         self._groups = tuple(groups)
         self._direction = direction or _infer_animation_direction(self._groups)
+        self._family_scope = family_scope
+        self._family_preview = EffectFamilyPreview(self)
         self._active_category = "all"
         # Maps list-widget row -> (category_key, is_header).
         self._row_meta: list[tuple[str, bool]] = []
@@ -257,10 +156,11 @@ class GroupedComboBoxMenu(ComboBoxMenu):
         action: QAction,
         *,
         anim_key: str = "",
+        preview_label: str = "",
     ) -> None:
         self.addAction(action)
         self._row_meta.append((category_key, False))
-        self._row_anim.append((anim_key, action.text()))
+        self._row_anim.append((anim_key, preview_label or action.text()))
         self._combo_actions[combo_index] = action
 
     def row_animation_key(self, row: int) -> str:
@@ -315,15 +215,22 @@ class GroupedComboBoxMenu(ComboBoxMenu):
             return None
         self._hovered_row = row
         pop = self._ensure_preview_popover()
-        if anim_key == "wind_dissolve":
-            pop.canvas.wind_direction = self.property("windDirection") or "writing"
-        pop.set_animation(self._direction, anim_key, display_label=label)
-        pop.show_beside(self._menu_global_rect(), self._row_global_rect(row))
+
+        def play_variant(key: str, title: str) -> int:
+            """播放当前样式的完整周期，只更新预览窗，保留菜单选择和工程参数。"""
+            if key == "wind_dissolve":
+                pop.canvas.wind_direction = self.property("windDirection") or "writing"
+            pop.set_animation(self._direction, key, display_label=title or label)
+            pop.show_beside(self._menu_global_rect(), self._row_global_rect(row))
+            return animation_preview_meta(self._direction, key).cycle_ms
+
+        self._family_preview.show(row, self._family_scope, anim_key, play_variant)
         if track_cursor and not self._preview_cursor_timer.isActive():
             self._preview_cursor_timer.start()
         return pop
 
     def hide_preview(self) -> None:
+        self._family_preview.stop()
         self._preview_show_timer.stop()
         self._preview_hide_timer.stop()
         self._preview_cursor_timer.stop()
@@ -497,7 +404,7 @@ class GroupedComboBoxMenu(ComboBoxMenu):
         return super().exec(pos, False, MenuAnimationType.NONE)
 
 
-class GroupedAnimationComboBox(WheelFocusedComboBox):
+class GroupedAnimationComboBox(EffectChoiceComboBox):
     """Animation combo box whose popup groups options by animation category.
 
     Underlying ``self.items`` preserve insertion order so ``count()``,
@@ -524,12 +431,20 @@ class GroupedAnimationComboBox(WheelFocusedComboBox):
     def direction(self) -> str:
         return self._direction
 
+    def make_variant_combo(self, parent: QWidget) -> HoverPreviewComboBox:
+        """样式下拉中的每个具体 ID 都沿用相应入场或退场样片。"""
+        def configure(popover, key, label):
+            popover.set_animation(self._direction, key, display_label=label)
+
+        return HoverPreviewComboBox(lambda: AnimationPreviewPopover(None), configure, parent)
+
     def build_grouped_menu(self) -> GroupedComboBoxMenu:
         """Build the categorized popup menu (exposed for testing and reuse)."""
         menu = GroupedComboBoxMenu(
             self._animation_groups,
             self,
             direction=self._direction,
+            family_scope=self.variant_field.scope if self.variant_field is not None else "",
         )
         menu.setProperty("windDirection", self.property("windDirection"))
         index_by_data: dict[str, int] = {}
@@ -562,12 +477,13 @@ class GroupedAnimationComboBox(WheelFocusedComboBox):
             ]
             if not member_indices:
                 continue
-            menu.add_group_header(group.key, group.header_label, len(member_indices))
-            for idx in member_indices:
+            choices = self.popup_choices(member_indices)
+            menu.add_group_header(group.key, group.header_label, len(choices))
+            for idx, label in choices:
                 item = self.items[idx]
                 action = QAction(
                     item.icon,
-                    item.text,
+                    label,
                     menu,
                     triggered=lambda _c=False, x=idx: self._onItemClicked(x),
                 )
@@ -577,8 +493,10 @@ class GroupedAnimationComboBox(WheelFocusedComboBox):
                     idx,
                     action,
                     anim_key=str(item.userData or ""),
+                    preview_label=item.text,
                 )
-                placed.add(idx)
+            # 其余变体已由样式参数承接，不应再出现在“其他”分组。
+            placed.update(member_indices)
 
         # Defensive fallback: include any uncategorized item so nothing is ever lost.
         remaining = [i for i in range(len(self.items)) if i not in placed]

@@ -114,10 +114,12 @@ def test_grouped_animation_combos_categorize_and_filter_all_options(qapp) -> Non
         assert combo.animation_groups == expected_groups
 
         menu = combo.build_grouped_menu()
-        # 「无」独占首行；每个有效选项恰好属于一个类别，再加各组表头。
-        expected_count = 1 + sum(len(group.values) for group in expected_groups)
+        # 29 个存档 ID 在一级菜单归入 24 项，主菜单只列一次同族动画。
+        expected_count = 24
+        counts = {"basic": 2, "char": 8, "fx": 7, "particle": 6}
         assert len(menu.visible_option_texts()) == expected_count
         assert menu.visible_row_count() == expected_count + len(expected_groups)
+        assert {"整行移动", "符号飘出", "飘舞"} <= set(menu.visible_option_texts())
         assert combo.findData("random_zoom") != -1
         assert combo.itemText(combo.findData("random_zoom")) == "随机缩放"
 
@@ -125,8 +127,8 @@ def test_grouped_animation_combos_categorize_and_filter_all_options(qapp) -> Non
         for group in expected_groups:
             menu.set_category(group.key)
             assert menu.active_category == group.key
-            assert len(menu.visible_option_texts()) == len(group.values)
-            assert menu.visible_row_count() == len(group.values)
+            assert len(menu.visible_option_texts()) == counts[group.key]
+            assert menu.visible_row_count() == counts[group.key]
             if group.key == "char":
                 assert "随机缩放" in menu.visible_option_texts()
 
@@ -150,7 +152,7 @@ def test_grouped_animation_combos_categorize_and_filter_all_options(qapp) -> Non
 
 
 def test_animation_preview_covers_all_entry_and_exit_options_with_sample_lyric(qapp) -> None:
-    """全部 25 种入场与 25 种退场动画均具备元数据与跨相位可见变化，示例歌词固定。"""
+    """全部入退场存档 ID 都能选择对应样片，并产生跨相位可见变化。"""
     from krok_helper.subtitle_render.frontend.properties.controls.animation_preview import (
         ANIMATION_PREVIEW_LYRIC,
         AnimationPreviewCanvas,
@@ -196,7 +198,7 @@ def test_grouped_animation_menu_hover_shows_switches_and_hides_preview(qapp) -> 
     EffectsPropertyPageBuilder(host).make_animation_section()
 
     for combo, expected_dir, sample_key_a, sample_key_b in (
-        (host._entry_anim_combo, "entry", "random_zoom", "petal"),
+        (host._entry_anim_combo, "entry", "random_zoom", "lightning"),
         (host._exit_anim_combo, "exit", "scatter_out", "flame"),
     ):
         menu = combo.build_grouped_menu()
@@ -1290,6 +1292,53 @@ def test_post_filter_builder_routes_controls_and_hover_previews(qapp) -> None:
     finally:
         section.close()
         section.deleteLater()
+        qapp.processEvents()
+
+
+def test_effect_family_fields_restore_and_edit_each_legacy_id_independently(qapp) -> None:
+    """工程回填六处原有效果；编辑某个变体只写回所属字段。"""
+    from krok_helper.subtitle_render.domain.models import Style, style_to_dict
+    from krok_helper.subtitle_render.frontend.properties.property_panel import PropertyPanel
+
+    panel = PropertyPanel()
+    changes = []
+    panel.styleChanged.connect(changes.append)
+    try:
+        bindings = (
+            ("entry_anim", panel._entry_anim_combo, "snow_solid", "feather"),
+            ("exit_anim", panel._exit_anim_combo, "rise", "slide_out"),
+            ("section_head_anim", panel._section_head_anim_combo, "heart", "note"),
+            ("section_tail_anim", panel._section_tail_anim_combo, "snow", "petal"),
+            ("sing_fx", panel._fx_sing_combo, "twinkle_classic", "twinkle"),
+            ("scanline_effect", panel._scanline_effect_combo, "snow_solid", "snow"),
+        )
+        persisted = {key: old for key, _, old, _ in bindings}
+        panel.set_style(Style(section_edge_anim_enabled=True, scanline_enabled=True, **persisted), emit=False)
+        assert not changes
+        for _, main, old, _ in bindings:
+            assert not main.variant_field.isHidden()
+            assert main.currentData() == main.variant_field.combo.currentData() == old
+        assert panel._entry_anim_combo.currentText() == "飘舞 · 雪花（实心）"
+
+        for key, main, _, new in bindings:
+            variants = main.variant_field.combo
+            variants.setCurrentIndex(variants.findData(new))
+            persisted[key] = new
+            saved = style_to_dict(panel.subtitle_style)
+            assert main.currentData() == new
+            assert {field: saved[field] for field in persisted} == persisted
+        assert len(changes) == len(bindings)
+
+        # 只禁用本身的栏目时保留当前变体，全局控件仍可操作。
+        panel._section_edge_check.setChecked(False)
+        panel._scanline_enabled_switch.setChecked(False)
+        for main in (panel._section_head_anim_combo, panel._section_tail_anim_combo, panel._scanline_effect_combo):
+            assert not main.variant_field.combo.isEnabled()
+            assert main.variant_field.combo.currentData() == main.currentData()
+        assert panel._entry_anim_combo.variant_field.combo.isEnabled()
+    finally:
+        panel.close()
+        panel.deleteLater()
         qapp.processEvents()
 
 

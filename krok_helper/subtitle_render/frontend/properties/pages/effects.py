@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import Any, Callable
 
+from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import QFrame, QHBoxLayout, QLabel, QVBoxLayout, QWidget
 from qfluentwidgets import (
     CheckBox,
@@ -14,7 +15,8 @@ from qfluentwidgets import (
 )
 
 from krok_helper.subtitle_render.domain.band_presets import BAND_PRESETS
-from krok_helper.subtitle_render.domain.timing import VISUAL_EXIT_LABELS, WIND_DIRECTION_LABELS, resolved_wind_direction
+from krok_helper.subtitle_render.domain.effect_catalog import effect_options
+from krok_helper.subtitle_render.domain.timing import WIND_DIRECTION_LABELS, resolved_wind_direction
 from krok_helper.subtitle_render.domain.models import (
     POST_FILTER_CATEGORY_TABS,
     POST_FILTER_GROUPS,
@@ -35,6 +37,7 @@ from krok_helper.subtitle_render.frontend.properties.controls.effect_preview imp
     install_stroke_flash_hover,
     make_effect_preview_combo,
 )
+from krok_helper.subtitle_render.frontend.properties.controls.effect_variants import make_variant_field
 from krok_helper.subtitle_render.frontend.properties.controls.grouped_animation_combo import (
     AnimationGroupSpec,
     ENTRY_ANIMATION_GROUPS,
@@ -49,6 +52,7 @@ from krok_helper.subtitle_render.frontend.properties.controls.page_navigation im
 from krok_helper.subtitle_render.frontend.properties.controls.layout import (
     ResponsiveControlPair,
     ResponsiveFieldGrid,
+    ResponsivePropertyPair,
     compact_property_control,
     property_field,
     property_section,
@@ -61,63 +65,9 @@ from krok_helper.subtitle_render.frontend.properties.controls.widgets import (
 )
 
 
-ENTRY_ANIMATION_OPTIONS = (
-    ("无", "none"),
-    ("淡入", "fade"),
-    ("滑入", "slide_in"),
-    ("上移", "rise"),
-    ("逐文字渐显", "char_fade"),
-    ("文字垂下", "char_drip"),
-    ("旋转翻转", "spin_flip"),
-    ("utopia", "utopia"),
-    ("噪点溶解", "noise"),
-    ("字距收拢", "tracking_in"),
-    ("波浪上浮", "wave_in"),
-    ("逐字拉伸入场", "stretch_in"),
-    ("辉光浮现", "glow_in"),
-    ("粒子拼接", "assemble_in"),
-    ("星光闪烁", "sparkle"),
-    ("涟漪光环", "ripple"),
-    ("音符飘出", "note"),
-    ("爱心飘出", "heart"),
-    ("火焰燃起", "flame"),
-    ("羽毛飘入", "feather"),
-    ("闪电劈落", "lightning"),
-    ("花瓣飘入", "petal"),
-    ("雪花飘入·镂空", "snow"),
-    ("雪花飘入·实心", "snow_solid"),
-    ("随机缩放", "random_zoom"),
-    *((label, key) for key, label in VISUAL_EXIT_LABELS.items()),
-)
+ENTRY_ANIMATION_OPTIONS = effect_options("entry")
 
-EXIT_ANIMATION_OPTIONS = (
-    ("无", "none"),
-    ("淡出", "fade"),
-    ("滑出", "slide_out"),
-    ("上移", "rise"),
-    ("逐文字渐隐", "char_fade"),
-    ("文字垂出", "char_drip"),
-    ("旋转翻转", "spin_flip"),
-    ("utopia", "utopia"),
-    ("噪点溶解", "noise"),
-    ("碎散爆开", "scatter_out"),
-    ("收拢消散", "converge_out"),
-    ("逐字拉伸退场", "stretch_out"),
-    ("辉光消散", "glow_out"),
-    ("粒子消散", "dissolve_out"),
-    ("星光闪烁", "sparkle"),
-    ("涟漪光环", "ripple"),
-    ("音符飘出", "note"),
-    ("爱心飘出", "heart"),
-    ("火焰烧尽", "flame"),
-    ("羽毛飘散", "feather"),
-    ("闪电消散", "lightning"),
-    ("花瓣飘散", "petal"),
-    ("雪花飘出·镂空", "snow"),
-    ("雪花飘出·实心", "snow_solid"),
-    ("随机缩放", "random_zoom"),
-    *((label, key) for key, label in VISUAL_EXIT_LABELS.items()),
-)
+EXIT_ANIMATION_OPTIONS = effect_options("exit")
 
 FX_PARTICLE_OPTIONS = (
     ("无", "none"),
@@ -125,20 +75,7 @@ FX_PARTICLE_OPTIONS = (
     ("涟漪光环", "ripple"),
 )
 
-FX_SING_OPTIONS = (
-    ("无", "none"),
-    ("星光闪烁", "twinkle"),
-    ("星光闪烁（旧版）", "twinkle_classic"),
-    ("音符飘出", "note"),
-    ("爱心飘出", "heart"),
-    ("火焰燃烧", "flame"),
-    ("涟漪光环", "ripple"),
-    ("花瓣飘动", "petal"),
-    ("羽毛飘动", "feather"),
-    ("闪电闪烁", "lightning"),
-    ("雪花飘动·镂空", "snow"),
-    ("雪花飘动·实心", "snow_solid"),
-)
+FX_SING_OPTIONS = effect_options("sing_fx")
 
 FX_PARTICLE_COLOR_MODE_OPTIONS = (
     ("默认颜色", "sakura"),
@@ -156,15 +93,7 @@ FX_PARTICLE_LAYER_OPTIONS = (
     ("全有", "all"),
 )
 
-SCANLINE_EFFECT_OPTIONS = (
-    ("无", "none"),
-    ("樱花飘散", "sakura"),
-    ("羽毛飘散", "feather"),
-    ("雪花飘散·镂空", "snow"),
-    ("雪花飘散·实心", "snow_solid"),
-    ("星光飞散", "star"),
-    ("音符飘散", "note"),
-)
+SCANLINE_EFFECT_OPTIONS = effect_options("scanline_effect")
 
 SCANLINE_SHAPE_OPTIONS = (
     ("普通高亮", "band"),
@@ -269,6 +198,15 @@ def make_post_filter_sliders(
         "星芒长度越大，亮点向四个方向延伸越远。扰动范围越大，一起偏移的笔画区域越宽。"
     )
     return strength, param
+
+
+def _effect_property(label: str, row: QWidget, variant: QWidget | None = None) -> QWidget:
+    """标题与控件顶端对齐；相邻列展开变体时，这一列仍保持原来的间距。"""
+    field = property_field(label, row)
+    field.layout().setAlignment(Qt.AlignmentFlag.AlignTop)
+    if variant is not None:
+        field.layout().addWidget(variant)
+    return field
 
 
 class EffectsPropertyPageBuilder:
@@ -632,7 +570,8 @@ class EffectsPropertyPageBuilder:
         host._particle_section, host._particle_layout = property_section("粒子设置")
         host._animation_grid = ResponsiveFieldGrid(
             section,
-            min_column_width=260,
+            # 段首、段尾并排时各要能显示“飘舞 · 雪花（实心）”和下拉箭头。
+            min_column_width=330,
             max_columns=2,
         )
 
@@ -652,9 +591,11 @@ class EffectsPropertyPageBuilder:
             host._entry_lead_spin,
             "入场动画时长",
         )
-        host._animation_grid.add_field(
-            "入场动画 / 时长",
-            host._entry_animation_row,
+        host._animation_grid.add_widget(
+            _effect_property(
+                "入场动画 / 时长", host._entry_animation_row,
+                make_variant_field(host._entry_anim_combo, "entry"),
+            )
         )
 
         host._exit_anim_combo = self._animation_combo(
@@ -673,9 +614,11 @@ class EffectsPropertyPageBuilder:
             host._exit_fade_spin,
             "退场动画时长",
         )
-        host._animation_grid.add_field(
-            "退场动画 / 时长",
-            host._exit_animation_row,
+        host._animation_grid.add_widget(
+            _effect_property(
+                "退场动画 / 时长", host._exit_animation_row,
+                make_variant_field(host._exit_anim_combo, "exit"),
+            )
         )
         host._wind_direction_combo = self._animation_combo(
             section, tuple((label, key) for key, label in WIND_DIRECTION_LABELS.items()), "wind_exit_direction"
@@ -740,7 +683,7 @@ class EffectsPropertyPageBuilder:
             host._karaoke_anim_combo,
             host._reverse_karaoke_anim_combo,
         )
-        host._animation_grid.add_field("唱字 / 反向唱字特效", host._karaoke_pair_row)
+        host._animation_grid.add_widget(_effect_property("唱字 / 反向唱字特效", host._karaoke_pair_row))
 
         host._scanline_scope_pill = PropertyPageNavigation(host._scanline_section, compact=True)
         for label, scope in (
@@ -1217,7 +1160,8 @@ class EffectsPropertyPageBuilder:
         )
         host._scanline_shape_effect_row.set_widgets(
             property_field("扫字线形态", host._scanline_shape_combo),
-            property_field("扫字线特效", host._scanline_effect_combo),
+            _effect_property("扫字线特效", host._scanline_effect_combo,
+                             make_variant_field(host._scanline_effect_combo, "scanline_effect")),
         )
         host._scanline_layout.addWidget(host._scanline_shape_effect_row)
         host._scanline_layout.addWidget(
@@ -1234,11 +1178,12 @@ class EffectsPropertyPageBuilder:
         stroke_flash_layout.addWidget(host._stroke_flash_strength)
         # 唱字闪光属于唱字动画，不是粒子；留在动画卡片。
         host._animation_grid.add_widget(
-            property_field("唱字闪光", host._stroke_flash_row)
+            _effect_property("唱字闪光", host._stroke_flash_row)
         )
         # 唱字粒子样式只作用于唱字装饰粒子，归入唱字动画卡片。
         host._animation_grid.add_widget(
-            property_field("唱字粒子样式", host._fx_sing_combo)
+            _effect_property("唱字粒子样式", host._fx_sing_combo,
+                             make_variant_field(host._fx_sing_combo, "sing_fx"))
         )
         layout.addWidget(host._animation_grid)
         # 走字边界羽化独占一整行：保持上方 2 列动画网格偶数列齐整不留空槽，
@@ -1906,14 +1851,16 @@ class EffectsPropertyPageBuilder:
         block_layout = QVBoxLayout(block)
         block_layout.setContentsMargins(0, 0, 0, 0)
         block_layout.setSpacing(4)
-        row = QWidget(block)
-        row_layout = QHBoxLayout(row)
-        row_layout.setContentsMargins(0, 0, 0, 0)
-        row_layout.setSpacing(6)
-        row_layout.addWidget(check, 0)
-        row_layout.addWidget(head_combo, 1)
-        row_layout.addWidget(tail_combo, 1)
-        block_layout.addWidget(row)
+        # 主开关单列，段首和段尾各自带变体；窄面板可把两组字段上下排列。
+        block_layout.addWidget(check)
+        stages = ResponsivePropertyPair(block, min_side_width=160)
+        stages.set_spacing(6)
+        stages.set_widgets(
+            _effect_property("段首入场", head_combo, make_variant_field(head_combo, "entry")),
+            None,
+            _effect_property("段尾退场", tail_combo, make_variant_field(tail_combo, "exit")),
+        )
+        block_layout.addWidget(stages)
         block_layout.addWidget(both_check)
         # 主开关关闭时子选项与两个下拉一起失效（回显时由宿主按样式同步）。
         head_combo.setEnabled(False)

@@ -111,8 +111,8 @@ from krok_helper.subtitle_render.frontend.dialogs.fluent_dialogs import (
     fluent_get_text,
     fluent_question,
 )
+from krok_helper.subtitle_render.domain.effect_catalog import effect_label, effect_options
 from krok_helper.subtitle_render.domain.timing import (
-    VISUAL_EXIT_LABELS,
     WIND_DIRECTION_LABELS,
     resolved_wind_direction,
     GuideSymbol,
@@ -139,6 +139,8 @@ from krok_helper.subtitle_render.domain.models import (
     layout_display_name,
     title_line_units,
 )
+from krok_helper.subtitle_render.frontend.properties.controls.effect_preview import make_effect_preview_combo
+from krok_helper.subtitle_render.frontend.properties.controls.effect_variants import make_variant_field
 from krok_helper.subtitle_render.frontend.properties.controls.grouped_animation_combo import (
     ENTRY_ANIMATION_GROUPS,
     EXIT_ANIMATION_GROUPS,
@@ -184,62 +186,6 @@ class LyricsPresentationRow:
     lane: Optional[int] = None
     layout_id: Optional[str] = None
 
-_ENTRY_EFFECTS = (
-    ("none", "无"),
-    ("fade", "淡入"),
-    ("slide_in", "滑入"),
-    ("rise", "上升"),
-    ("char_fade", "逐字淡入"),
-    ("char_drip", "文字垂下"),
-    ("spin_flip", "翻转"),
-    ("utopia", "Utopia"),
-    ("tracking_in", "字距收拢"),
-    ("wave_in", "波浪上浮"),
-    ("stretch_in", "逐字拉伸入场"),
-    ("glow_in", "辉光浮现"),
-    ("assemble_in", "粒子拼接"),
-    ("noise", "噪点溶解"),
-    ("sparkle", "星光闪烁"),
-    ("ripple", "涟漪光环"),
-    ("note", "音符飘出"),
-    ("heart", "爱心飘出"),
-    ("flame", "火焰燃起"),
-    ("feather", "羽毛飘入"),
-    ("lightning", "闪电劈落"),
-    ("petal", "花瓣飘入"),
-    ("snow", "雪花飘入·镂空"),
-    ("snow_solid", "雪花飘入·实心"),
-    ("random_zoom", "随机缩放"),
-    *VISUAL_EXIT_LABELS.items(),
-)
-_EXIT_EFFECTS = (
-    ("none", "无"),
-    ("fade", "淡出"),
-    ("slide_out", "滑出"),
-    ("rise", "上升"),
-    ("char_fade", "逐字淡出"),
-    ("char_drip", "文字垂出"),
-    ("spin_flip", "翻转"),
-    ("utopia", "Utopia"),
-    ("scatter_out", "碎散爆开"),
-    ("converge_out", "收拢消散"),
-    ("stretch_out", "逐字拉伸退场"),
-    ("glow_out", "辉光消散"),
-    ("dissolve_out", "粒子消散"),
-    ("noise", "噪点溶解"),
-    ("sparkle", "星光闪烁"),
-    ("ripple", "涟漪光环"),
-    ("note", "音符飘出"),
-    ("heart", "爱心飘出"),
-    ("flame", "火焰烧尽"),
-    ("feather", "羽毛飘散"),
-    ("lightning", "闪电消散"),
-    ("petal", "花瓣飘散"),
-    ("snow", "雪花飘出·镂空"),
-    ("snow_solid", "雪花飘出·实心"),
-    ("random_zoom", "随机缩放"),
-    *VISUAL_EXIT_LABELS.items(),
-)
 #: 唱字特效比入退场多一档「跟随全局」——覆盖这一行的入退场时，唱字往往仍想跟着
 #: 主字幕走，不该被迫二选一。
 _KARAOKE_EFFECTS = (
@@ -249,84 +195,22 @@ _KARAOKE_EFFECTS = (
     ("utopia", "Utopia"),
     ("zoom_pulse", "整字放大"),
 )
-#: 唱字装饰粒子逐行只切档位，与属性面板「动画」页同一套语义；粒子尺寸/数量/
-#: 颜色仍只看全局，避免弹窗塞满与逐行无关的参数。
-_SING_FX_EFFECTS = (
-    ("inherit", "跟随全局"),
-    ("none", "无"),
-    ("twinkle", "星光闪烁"),
-    ("twinkle_classic", "星光闪烁（旧版）"),
-    ("note", "音符飘出"),
-    ("heart", "爱心飘出"),
-    ("ripple", "涟漪光环"),
-    ("petal", "花瓣飘动"),
-    ("feather", "羽毛飘动"),
-    ("lightning", "闪电闪烁"),
-    ("flame", "火焰燃烧"),
-    ("snow", "雪花飘动·镂空"),
-    ("snow_solid", "雪花飘动·实心"),
-)
-_ENTRY_LABELS = dict(_ENTRY_EFFECTS)
-_EXIT_LABELS = dict(_EXIT_EFFECTS)
 _KARAOKE_LABELS = dict(_KARAOKE_EFFECTS)
-_SING_FX_LABELS = dict(_SING_FX_EFFECTS)
-
-#: 快捷组合。入退场成对档覆盖 2026-09 上架的逐字/粒子新特效（星光、涟漪、
-#: 音符、粒子拼散、辉光、波浪、拉伸）；唱字系组合只动装饰粒子档，入退场
-#: 保持用户已选的值，方便「只给这一行加唱字星光」的定向用法。
-_PRESET_COMBO_ITEMS = (
-    ("custom", "自定义"),
-    ("none", "无特效"),
-    ("fade", "淡入淡出"),
-    ("slide", "滑入滑出"),
-    ("char_fade", "逐字淡入淡出"),
-    ("char_drip", "逐字垂落"),
-    ("utopia", "Utopia"),
-    ("sparkle", "星光闪烁"),
-    ("fx_ripple", "涟漪光环"),
-    ("fx_note", "音符飘出"),
-    ("assemble", "粒子拼散"),
-    ("glow", "辉光浮现"),
-    ("wave", "波浪上浮"),
-    ("stretch", "逐字拉伸"),
-    ("sing_twinkle", "唱字·星光闪烁"),
-    ("sing_note", "唱字·音符飘出"),
-    ("sing_heart", "唱字·爱心飘出"),
-    ("sing_ripple", "唱字·涟漪光环"),
-    ("sing_petal", "唱字·花瓣飘动"),
-    ("sing_feather", "唱字·羽毛飘动"),
-    ("sing_lightning", "唱字·闪电闪烁"),
-    ("sing_flame", "唱字·火焰燃烧"),
-    ("sing_snow", "唱字·雪花飘动·镂空"),
-    ("sing_snow_solid", "唱字·雪花飘动·实心"),
-)
-_PRESET_ENTRY_EXIT = {
-    "none": ("none", "none"),
-    "fade": ("fade", "fade"),
-    "slide": ("slide_in", "slide_out"),
-    "char_fade": ("char_fade", "char_fade"),
-    "char_drip": ("char_drip", "char_drip"),
-    "utopia": ("utopia", "utopia"),
-    "sparkle": ("sparkle", "sparkle"),
-    "fx_ripple": ("ripple", "ripple"),
-    "fx_note": ("note", "note"),
-    "assemble": ("assemble_in", "dissolve_out"),
-    "glow": ("glow_in", "glow_out"),
-    # 波浪档只有入场侧，退场配一个最朴素的淡出收尾。
-    "wave": ("wave_in", "fade"),
-    "stretch": ("stretch_in", "stretch_out"),
-}
-_PRESET_SING_FX = {
-    "sing_twinkle": "twinkle",
-    "sing_note": "note",
-    "sing_heart": "heart",
-    "sing_ripple": "ripple",
-    "sing_petal": "petal",
-    "sing_feather": "feather",
-    "sing_lightning": "lightning",
-    "sing_flame": "flame",
-    "sing_snow": "snow",
-    "sing_snow_solid": "snow_solid",
+# 快捷组合只改入场和退场；名称、两侧的旧 ID 同表保存，回填时也使用这张表。
+_LINE_ANIMATION_PRESETS = {
+    "none": ("无特效", "none", "none"),
+    "fade": ("淡入淡出", "fade", "fade"),
+    "slide": ("滑入滑出", "slide_in", "slide_out"),
+    "char_fade": ("逐字淡入淡出", "char_fade", "char_fade"),
+    "char_drip": ("逐字垂落", "char_drip", "char_drip"),
+    "utopia": ("Utopia", "utopia", "utopia"),
+    "sparkle": ("星光闪烁", "sparkle", "sparkle"),
+    "fx_ripple": ("涟漪光环", "ripple", "ripple"),
+    "fx_note": ("音符飘出", "note", "note"),
+    "assemble": ("粒子拼散", "assemble_in", "dissolve_out"),
+    "glow": ("辉光浮现", "glow_in", "glow_out"),
+    "wave": ("波浪上浮", "wave_in", "fade"),
+    "stretch": ("逐字拉伸", "stretch_in", "stretch_out"),
 }
 
 
@@ -347,7 +231,7 @@ def _animation_summary(
         effective = apply_section_edge_animation(style, *edge_flags)
         entry = effective.entry_anim
         exit_ = effective.exit_anim
-    summary = f"{prefix}{_ENTRY_LABELS.get(entry, entry)} / {_EXIT_LABELS.get(exit_, exit_)}"
+    summary = f"{prefix}{effect_label('entry', entry)} / {effect_label('exit', exit_)}"
     if post_filter is not None:
         label = POST_FILTER_LABELS.get(post_filter.kind, "关闭")
         if post_filter.kind == "turbulence" and post_filter.turbulence_preset == "heat_haze":
@@ -361,7 +245,7 @@ def _animation_summary(
     elif override is not None and override.scanline_enabled is False:
         summary += " · 扫字线强制关"
     if override is not None and override.sing_fx != "inherit":
-        summary += f" · 装饰粒子{_SING_FX_LABELS.get(override.sing_fx, override.sing_fx)}"
+        summary += f" · 装饰粒子{effect_label('sing_fx', override.sing_fx)}"
     if wipe_reverse:
         summary += " · 反向走字"
     # 挂载行开关只在覆盖时标出（None = 默认段首模式，不占版面）。
@@ -430,14 +314,20 @@ class _LineAnimationDialog(ModelessDialog):
         root.addWidget(self._navigation)
         self._pages = QStackedWidget(self)
         root.addWidget(self._pages)
-        animation_page = QWidget(self._pages)
+        # 三组样式均展开时允许滚动动画内容，底部的确认按钮始终可见。
+        animation_scroll = QScrollArea(self._pages)
+        animation_scroll.setWidgetResizable(True)
+        animation_scroll.setFrameShape(QFrame.Shape.NoFrame)
+        animation_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        animation_page = QWidget()
         animation_layout = QVBoxLayout(animation_page)
         animation_layout.setContentsMargins(0, 0, 0, 0)
-        self._pages.addWidget(animation_page)
+        animation_scroll.setWidget(animation_page)
+        self._pages.addWidget(animation_scroll)
         self._post_filter = LinePostFilterEditor(style, post_filter, mixed_post_filters, self._pages)
         self._pages.addWidget(self._post_filter)
         self._navigation.currentItemChanged.connect(
-            lambda key: self._pages.setCurrentWidget(self._post_filter if key == "post_filter" else animation_page)
+            lambda key: self._pages.setCurrentWidget(self._post_filter if key == "post_filter" else animation_scroll)
         )
         self._navigation.setCurrentItem("animation")
         self._inherit_check = CheckBox("继承全局设置", self)
@@ -447,7 +337,8 @@ class _LineAnimationDialog(ModelessDialog):
         form = QFormLayout()
         form.setSpacing(10)
         self._preset_combo = _StableFluentComboBox(self)
-        for value, label in _PRESET_COMBO_ITEMS:
+        self._preset_combo.addItem("自定义", userData="custom")
+        for value, (label, _entry, _exit) in _LINE_ANIMATION_PRESETS.items():
             self._preset_combo.addItem(label, userData=value)
         self._entry_combo = GroupedAnimationComboBox(ENTRY_ANIMATION_GROUPS, self)
         self._exit_combo = GroupedAnimationComboBox(EXIT_ANIMATION_GROUPS, self)
@@ -456,15 +347,18 @@ class _LineAnimationDialog(ModelessDialog):
         self._wind_combo.addItem("跟随全局", userData="inherit")
         for key, label in WIND_DIRECTION_LABELS.items():
             self._wind_combo.addItem(label, userData=key)
-        for value, label in _ENTRY_EFFECTS:
+        for label, value in effect_options("entry"):
             self._entry_combo.addItem(label, userData=value)
-        for value, label in _EXIT_EFFECTS:
+        for label, value in effect_options("exit"):
             self._exit_combo.addItem(label, userData=value)
         self._karaoke_combo = _StableFluentComboBox(self)
         for value, label in _KARAOKE_EFFECTS:
             self._karaoke_combo.addItem(label, userData=value)
-        self._sing_combo = _StableFluentComboBox(self)
-        for value, label in _SING_FX_EFFECTS:
+        self._sing_combo = make_effect_preview_combo(
+            "sing_fx", self, style_provider=lambda: style, inherit_key_provider=lambda: style.sing_fx,
+        )
+        self._sing_combo.addItem("跟随全局", userData="inherit")
+        for label, value in effect_options("sing_fx"):
             self._sing_combo.addItem(label, userData=value)
         self._sing_combo.setToolTip(
             "唱字装饰粒子：唱到哪个字就在那个字上生效——星光闪烁=按伪随机"
@@ -525,10 +419,19 @@ class _LineAnimationDialog(ModelessDialog):
         self._set_combo_value(self._sing_combo, sing_fx)
         self._entry_duration.setValue(max(int(entry_ms), 0))
         self._exit_duration.setValue(max(int(exit_ms), 0))
+        def add_animation_row(label, combo, scope):
+            """将样式放在所属动画名下，单一效果不占用第二行。"""
+            choices = QVBoxLayout()
+            choices.setContentsMargins(0, 0, 0, 0)
+            choices.setSpacing(4)
+            choices.addWidget(combo)
+            choices.addWidget(make_variant_field(combo, scope))
+            form.addRow(label, choices)
+
         form.addRow("快捷组合", self._preset_combo)
-        form.addRow("入场", self._entry_combo)
+        add_animation_row("入场", self._entry_combo, "entry")
         form.addRow("入场时长", self._entry_duration)
-        form.addRow("退场", self._exit_combo)
+        add_animation_row("退场", self._exit_combo, "exit")
         form.addRow("风化退场方向", self._wind_combo)
         self._set_combo_value(self._wind_combo, override.wind_exit_direction if override and override.wind_exit_direction else "inherit")
 
@@ -544,7 +447,7 @@ class _LineAnimationDialog(ModelessDialog):
         sync_wind()
         form.addRow("退场时长", self._exit_duration)
         form.addRow("唱字特效", self._karaoke_combo)
-        form.addRow("唱字装饰粒子", self._sing_combo)
+        add_animation_row("唱字装饰粒子", self._sing_combo, "sing_fx")
         animation_layout.addLayout(form)
 
         animation_layout.addSpacing(2)
@@ -570,7 +473,14 @@ class _LineAnimationDialog(ModelessDialog):
 
         self._inherit_check.toggled.connect(self._sync_enabled)
         self._preset_combo.activated.connect(self._apply_preset)
+        self._entry_combo.currentIndexChanged.connect(self._sync_preset)
+        self._exit_combo.currentIndexChanged.connect(self._sync_preset)
+        self._sync_preset()
         self._sync_enabled(self._inherit_check.isChecked())
+        # 正常屏幕按内容给出初始高度，较矮屏幕中的附加样式通过滚动访问。
+        chrome_height = self.sizeHint().height() - self._pages.sizeHint().height()
+        target_height = animation_page.sizeHint().height() + chrome_height
+        self.resize(self.sizeHint().width(), min(target_height, self.screen().availableGeometry().height() - 64))
 
     @staticmethod
     def _set_combo_value(combo: FluentComboBox, value: str) -> None:
@@ -617,14 +527,17 @@ class _LineAnimationDialog(ModelessDialog):
 
     def _apply_preset(self, _index: int) -> None:
         preset = str(self._preset_combo.currentData() or "custom")
-        pair = _PRESET_ENTRY_EXIT.get(preset)
-        if pair is not None:
-            self._set_combo_value(self._entry_combo, pair[0])
-            self._set_combo_value(self._exit_combo, pair[1])
-        # 唱字系组合只动装饰粒子档，入退场保持用户已选的值。
-        sing = _PRESET_SING_FX.get(preset)
-        if sing is not None:
-            self._set_combo_value(self._sing_combo, sing)
+        if preset in _LINE_ANIMATION_PRESETS:
+            _label, entry, exit_ = _LINE_ANIMATION_PRESETS[preset]
+            self._set_combo_value(self._entry_combo, entry)
+            self._set_combo_value(self._exit_combo, exit_)
+
+    def _sync_preset(self) -> None:
+        """回显实际入退场组合；单独换了某个方向或图案后，显示匹配项或自定义。"""
+        pair = (self._entry_combo.currentData(), self._exit_combo.currentData())
+        key = next((key for key, (_, entry, exit_) in _LINE_ANIMATION_PRESETS.items()
+                    if (entry, exit_) == pair), "custom")
+        self._set_combo_value(self._preset_combo, key)
 
     def animation_override(self) -> Optional[LineAnimationOverride]:
         if self._inherit_check.isChecked():

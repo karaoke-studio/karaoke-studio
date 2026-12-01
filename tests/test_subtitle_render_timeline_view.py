@@ -887,8 +887,8 @@ def test_handle_hover_shows_effective_animation_name_and_duration(
 
     # 括号里的第一个时长是虚线框本身（上屏 500 → 走字 1000、2600 → 消失 3200）
     assert shown == [
-        "入场覆盖：00:00.500 → 00:01.000（500 ms）：滑入（500 ms）",
-        "退场覆盖：00:02.600 → 00:03.200（600 ms）：逐字淡出（600 ms）",
+        "入场覆盖：00:00.500 → 00:01.000（500 ms）：整行移动 · 横向滑动（500 ms）",
+        "退场覆盖：00:02.600 → 00:03.200（600 ms）：逐文字渐隐（600 ms）",
     ]
     assert all("本句" not in text and "全局" not in text for text in shown)
 
@@ -941,7 +941,7 @@ def test_handle_hover_uses_global_animation_when_line_has_no_override(
 
     assert shown == [
         "入场覆盖：00:00.500 → 00:01.000（500 ms）：淡入（300 ms）",
-        "退场覆盖：00:02.600 → 00:03.200（600 ms）：滑出（500 ms）",
+        "退场覆盖：00:02.600 → 00:03.200（600 ms）：整行移动 · 横向滑动（500 ms）",
     ]
 
 

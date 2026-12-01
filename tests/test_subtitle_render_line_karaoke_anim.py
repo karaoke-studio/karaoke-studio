@@ -331,7 +331,7 @@ class TestSingFxDialog:
 
 
 class TestPresetCombos:
-    """快捷组合：新特效成对档 + 只动唱字装饰粒子的唱字系组合。"""
+    """快捷组合只设置成对入退场，唱字装饰从独立入口选择。"""
 
     @staticmethod
     def _apply(dialog, preset: str):
@@ -342,24 +342,19 @@ class TestPresetCombos:
         return dialog
 
     def test_new_effect_pairs_are_offered(self) -> None:
-        from krok_helper.subtitle_render.frontend.editor.lyrics_list import (
-            _PRESET_COMBO_ITEMS,
-            _PRESET_ENTRY_EXIT,
-            _PRESET_SING_FX,
-        )
-
-        values = {value for value, _label in _PRESET_COMBO_ITEMS}
-        assert {
+        dialog = self._dialog()
+        combo = dialog._preset_combo
+        assert combo.count() == 14
+        assert {combo.itemData(i) for i in range(combo.count())} == {
+            "custom", "none", "fade", "slide", "char_fade", "char_drip", "utopia",
             "sparkle", "fx_ripple", "fx_note", "assemble", "glow", "wave", "stretch",
-        } <= values
-        sing_values = {value for value in values if value.startswith("sing_")}
-        # 每个非唱字、非 custom 的组合都必须能落到一对入退场档；
-        # 唱字系组合不允许顺带入退场，且各自指向有效的唱字粒子档。
-        for value in values - {"custom"} - sing_values:
-            assert value in _PRESET_ENTRY_EXIT
-        for value in sing_values:
-            assert value not in _PRESET_ENTRY_EXIT
-        assert sing_values == set(_PRESET_SING_FX)
+        }
+        assert combo.currentData() == "fade"
+        self._apply(dialog, "wave")
+        assert (dialog._entry_combo.currentData(), dialog._exit_combo.currentData()) == ("wave_in", "fade")
+        assert combo.currentData() == "wave"
+        dialog._entry_combo.setCurrentIndex(dialog._entry_combo.findData("snow_solid"))
+        assert combo.currentData() == "custom"
 
     def test_assemble_preset_sets_the_pair(self) -> None:
         dialog = self._dialog()
@@ -368,12 +363,12 @@ class TestPresetCombos:
         assert dialog._entry_combo.currentData() == "assemble_in"
         assert dialog._exit_combo.currentData() == "dissolve_out"
 
-    def test_sing_presets_only_touch_the_particle_combo(self) -> None:
+    def test_changing_singing_particles_preserves_entry_and_exit(self) -> None:
         dialog = self._dialog()
         dialog._inherit_check.setChecked(False)
-        dialog = self._apply(dialog, "sing_twinkle")
+        dialog._sing_combo.setCurrentIndex(dialog._sing_combo.findData("twinkle"))
         assert dialog._sing_combo.currentData() == "twinkle"
-        # 入退场保持弹窗打开时的值，不被组合顺手改掉。
+        # 独立切换唱字装饰，保持原有入退场。
         assert dialog._entry_combo.currentData() == "fade"
         assert dialog._exit_combo.currentData() == "fade"
         assert dialog.animation_override().sing_fx == "twinkle"
@@ -715,9 +710,9 @@ class TestSectionEdgeSummary:
             section_tail_anim="slide_out",
         )
         assert _animation_summary(style, None, (True, False)) == "全局：Utopia / 淡出"
-        assert _animation_summary(style, None, (False, True)) == "全局：淡入 / 滑出"
+        assert _animation_summary(style, None, (False, True)) == "全局：淡入 / 整行移动 · 横向滑动"
         # 单页段两侧都替换。
-        assert _animation_summary(style, None, (True, True)) == "全局：Utopia / 滑出"
+        assert _animation_summary(style, None, (True, True)) == "全局：Utopia / 整行移动 · 横向滑动"
         assert _animation_summary(style, None) == "全局：淡入 / 淡出"
 
     def test_both_mode_replaces_the_other_side_too(self) -> None:
@@ -731,8 +726,8 @@ class TestSectionEdgeSummary:
             section_head_anim="utopia",
             section_tail_anim="slide_out",
         )
-        assert _animation_summary(style, None, (True, False)) == "全局：Utopia / 滑出"
-        assert _animation_summary(style, None, (False, True)) == "全局：Utopia / 滑出"
+        assert _animation_summary(style, None, (True, False)) == "全局：Utopia / 整行移动 · 横向滑动"
+        assert _animation_summary(style, None, (False, True)) == "全局：Utopia / 整行移动 · 横向滑动"
 
     def test_a_manual_override_still_wins_in_the_summary(self) -> None:
         from krok_helper.subtitle_render.frontend.editor.lyrics_list import (
@@ -745,7 +740,7 @@ class TestSectionEdgeSummary:
             section_tail_anim="slide_out",
         )
         override = LineAnimationOverride(entry_anim="rise", exit_anim="rise")
-        assert _animation_summary(style, override, (True, False)) == "上升 / 上升"
+        assert _animation_summary(style, override, (True, False)) == "整行移动 · 向上移动 / 整行移动 · 向上移动"
 
 
 class TestSectionEdgeGpuParity:
@@ -810,10 +805,10 @@ class TestSectionEdgeListRefresh:
             "全局：Utopia / 淡出",
             "全局：淡入 / 淡出",
             "全局：淡入 / 淡出",
-            "全局：淡入 / 滑出",
-            "全局：淡入 / 滑出",
-            "全局：Utopia / 滑出",
-            "全局：Utopia / 滑出",
+            "全局：淡入 / 整行移动 · 横向滑动",
+            "全局：淡入 / 整行移动 · 横向滑动",
+            "全局：Utopia / 整行移动 · 横向滑动",
+            "全局：Utopia / 整行移动 · 横向滑动",
         ]
 
         # 打开「同时设置出入场」：段边缘页两侧一起换。
@@ -826,14 +821,14 @@ class TestSectionEdgeListRefresh:
             )
         )
         assert self._effect_texts(panel) == [
-            "全局：Utopia / 滑出",
-            "全局：Utopia / 滑出",
+            "全局：Utopia / 整行移动 · 横向滑动",
+            "全局：Utopia / 整行移动 · 横向滑动",
             "全局：淡入 / 淡出",
             "全局：淡入 / 淡出",
-            "全局：Utopia / 滑出",
-            "全局：Utopia / 滑出",
-            "全局：Utopia / 滑出",
-            "全局：Utopia / 滑出",
+            "全局：Utopia / 整行移动 · 横向滑动",
+            "全局：Utopia / 整行移动 · 横向滑动",
+            "全局：Utopia / 整行移动 · 横向滑动",
+            "全局：Utopia / 整行移动 · 横向滑动",
         ]
 
         # 关掉开关回到全局值——来回切都要跟得上。

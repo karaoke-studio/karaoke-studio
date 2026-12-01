@@ -68,8 +68,8 @@ from krok_helper.subtitle_render.engine.render.adapters.timeline_projection impo
     source_char_intervals,
 )
 from krok_helper.subtitle_render.frontend.widgets.theme import palette, themed
+from krok_helper.subtitle_render.domain.effect_catalog import effect_label
 from krok_helper.subtitle_render.domain.timing import (
-    VISUAL_EXIT_LABELS,
     RubyAnnotation,
     TimingLine,
     TimingTrack,
@@ -121,64 +121,6 @@ _MIN_VIEW_SPAN_MS = 2_000
 
 _TICK_LADDER_MS = (1_000, 2_000, 5_000, 10_000, 15_000, 30_000, 60_000, 120_000, 300_000)
 """刻度主格挡位，按缩放自适应选择。"""
-
-_ENTRY_ANIMATION_LABELS = {
-    "none": "无",
-    "fade": "淡入",
-    "slide_in": "滑入",
-    "rise": "上升",
-    "char_fade": "逐字淡入",
-    "char_drip": "文字垂下",
-    "spin_flip": "翻转",
-    "utopia": "Utopia",
-    "tracking_in": "字距收拢",
-    "wave_in": "波浪上浮",
-    "stretch_in": "逐字拉伸入场",
-    "glow_in": "辉光浮现",
-    "assemble_in": "粒子拼接",
-    **VISUAL_EXIT_LABELS,
-    "noise": "噪点溶解",
-    "sparkle": "星光闪烁",
-    "ripple": "涟漪光环",
-    "note": "音符飘出",
-    "heart": "爱心飘出",
-    "flame": "火焰燃起",
-    "feather": "羽毛飘入",
-    "lightning": "闪电劈落",
-    "petal": "花瓣飘入",
-    "snow": "雪花飘入·镂空",
-    "snow_solid": "雪花飘入·实心",
-    "random_zoom": "随机缩放",
-}
-_EXIT_ANIMATION_LABELS = {
-    "none": "无",
-    "fade": "淡出",
-    "slide_out": "滑出",
-    "rise": "上升",
-    "char_fade": "逐字淡出",
-    "char_drip": "文字垂出",
-    "spin_flip": "翻转",
-    "utopia": "Utopia",
-    "scatter_out": "碎散爆开",
-    "converge_out": "收拢消散",
-    "stretch_out": "逐字拉伸退场",
-    "glow_out": "辉光消散",
-    "dissolve_out": "粒子消散",
-    **VISUAL_EXIT_LABELS,
-    "noise": "噪点溶解",
-    "sparkle": "星光闪烁",
-    "ripple": "涟漪光环",
-    "note": "音符飘出",
-    "heart": "爱心飘出",
-    "flame": "火焰烧尽",
-    "feather": "羽毛飘散",
-    "lightning": "闪电消散",
-    "petal": "花瓣飘散",
-    "snow": "雪花飘出·镂空",
-    "snow_solid": "雪花飘出·实心",
-    "random_zoom": "随机缩放",
-}
-
 
 @dataclass(frozen=True)
 class CharCell:
@@ -1746,7 +1688,7 @@ class TrackTimelineView(QWidget):
         show_ms, hide_ms = self._selected_window(lane_index, block)
         if entry:
             animation = effective.entry_anim
-            label = _ENTRY_ANIMATION_LABELS.get(animation, animation)
+            label = effect_label("entry", animation)
             # 余量 = 把手框本身的宽度（上屏 → 开始走字），与特效时长各算各的
             margin_ms = max(block.start_ms - show_ms, 0)
             duration_ms = min(max(int(effective.entry_lead_ms), 0), margin_ms)
@@ -1754,7 +1696,7 @@ class TrackTimelineView(QWidget):
             range_start, range_end = show_ms, block.start_ms
         else:
             animation = effective.exit_anim
-            label = _EXIT_ANIMATION_LABELS.get(animation, animation)
+            label = effect_label("exit", animation)
             margin_ms = max(hide_ms - block.end_ms, 0)
             duration_ms = min(max(int(effective.exit_fade_ms), 0), margin_ms)
             phase = "退场"
