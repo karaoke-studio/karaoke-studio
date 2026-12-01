@@ -45,6 +45,7 @@ from PyQt6.QtWidgets import (
 )
 
 from krok_helper.subtitle_render.frontend.widgets.theme import palette, themed
+from krok_helper.qt_ui_font import windows_ui_font
 from krok_helper.ui_kit import workbench_ui_fonts
 from ..text import PropertyPopover, bind, caption, t as translate
 
@@ -224,12 +225,12 @@ def _lerp(a: float, b: float, t: float) -> float:
     return a + (b - a) * t
 
 
-def _ui_font(point_size: float, *, bold: bool = False) -> QFont:
+def _ui_font(point_size: float, *, bold: bool = False, device: QWidget | None = None) -> QFont:
     font = workbench_ui_fonts().interfaceFont
     font.setPointSizeF(point_size)
     if bold:
         font.setWeight(QFont.Weight.DemiBold)
-    return font
+    return windows_ui_font(font, device=device)
 
 
 class TimingHelpCanvas(QWidget):
@@ -388,7 +389,7 @@ class TimingHelpCanvas(QWidget):
         painter.setPen(QPen(QColor(p.card_border), 1.0))
         painter.drawLine(QPointF(0.0, baseline), QPointF(float(self.width()), baseline))
 
-        font = _ui_font(7.0)
+        font = _ui_font(7.0, device=self)
         painter.setFont(font)
         metrics = QFontMetrics(font)
         tick_color = QColor(p.text_hint)
@@ -468,7 +469,7 @@ class TimingHelpCanvas(QWidget):
                 painter.drawLine(QPointF(cx, rect.top() + 1.5), QPointF(cx, rect.bottom() - 1.5))
 
         if label_text and rect.width() >= 28.0:
-            painter.setFont(_ui_font(7.8))
+            painter.setFont(_ui_font(7.8, device=self))
             painter.setPen(text_color)
             painter.drawText(rect, Qt.AlignmentFlag.AlignCenter, translate(label_text))
 
@@ -730,7 +731,7 @@ class TimingHelpCanvas(QWidget):
                 accent,
             )
         else:
-            painter.setFont(_ui_font(7.2))
+            painter.setFont(_ui_font(7.2, device=self))
             painter.setPen(QColor(p.text_secondary))
             painter.drawText(
                 QRectF(ctx["left"], ctx["handle_top"] + ctx["handle_h"] + 3.0, ctx["width"], 16.0),
@@ -764,7 +765,7 @@ class TimingHelpCanvas(QWidget):
                 ctx["handle_top"] + ctx["handle_h"] - ctx["ruler_bottom"] + 1.0,
             )
         )
-        painter.setFont(_ui_font(7.2))
+        painter.setFont(_ui_font(7.2, device=self))
         painter.setPen(QColor(p.text_hint))
         painter.drawText(
             QRectF(section_end_x, ctx["lane_top"], next_sec_x - section_end_x, ctx["lane_h"]),
@@ -1232,7 +1233,7 @@ class TimingHelpCanvas(QWidget):
         painter.drawText(QRectF(seg_split_x, ruby_top, right - seg_split_x, ruby_h), Qt.AlignmentFlag.AlignCenter, "う")
 
         # Small checkpoint badges above ruby bar.
-        painter.setFont(_ui_font(6.8))
+        painter.setFont(_ui_font(6.8, device=self))
         painter.setPen(QColor(p.text_hint))
         painter.drawText(QRectF(left, 5.0, seg_split_x - left, 14.0), Qt.AlignmentFlag.AlignCenter, translate("时间段 1（2 字）"))
         painter.drawText(QRectF(seg_split_x, 5.0, right - seg_split_x, 14.0), Qt.AlignmentFlag.AlignCenter, translate("时间段 2（1 字）"))

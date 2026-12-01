@@ -19,6 +19,7 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
+from krok_helper.qt_ui_font import windows_ui_font
 from krok_helper.subtitle_render.domain.models import Style
 from krok_helper.subtitle_render.engine.render.elements.band import (
     band_artwork,
@@ -597,7 +598,7 @@ class LineBandCapPreview(QWidget):
                 painter.setBrush(Qt.BrushStyle.NoBrush)
             font = painter.font()
             font.setPixelSize(10)
-            painter.setFont(font)
+            painter.setFont(windows_ui_font(font, device=self))
             painter.setPen(left_color)
             painter.drawText(
                 QRectF(4, 2, 110, 14),

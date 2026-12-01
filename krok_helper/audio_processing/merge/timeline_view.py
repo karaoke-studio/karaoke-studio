@@ -17,11 +17,12 @@
 from __future__ import annotations
 
 from PyQt6.QtCore import QPoint, QRectF, Qt, pyqtSignal
-from PyQt6.QtGui import QColor, QFontMetrics, QPainter, QPen
+from PyQt6.QtGui import QColor, QPainter, QPen
 from PyQt6.QtWidgets import QSizePolicy, QWidget
 
 from krok_helper.audio_processing.merge.model import MergeClip
 from krok_helper.localization import tr
+from krok_helper.qt_ui_font import windows_ui_font
 
 __all__ = ["ArrangementView"]
 
@@ -511,7 +512,7 @@ class ArrangementView(QWidget):
             painter.setPen(QColor(p.text_hint))
             label_font = self.font()
             label_font.setPointSize(10)
-            painter.setFont(label_font)
+            painter.setFont(windows_ui_font(label_font, device=self))
             painter.drawText(
                 self.rect(), Qt.AlignmentFlag.AlignCenter | Qt.TextFlag.TextWordWrap,
                 tr("Merge", "拖入多条音频后，在这里排列剪辑并试听整体效果"),
@@ -607,7 +608,7 @@ class ArrangementView(QWidget):
         badge_font = self.font()
         badge_font.setPointSize(9)
         badge_font.setBold(True)
-        painter.setFont(badge_font)
+        painter.setFont(windows_ui_font(badge_font, device=self))
         painter.drawText(
             QRectF(rect.left() + 6, rect.top() + 2, 20.0, 16.0),
             Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
@@ -616,8 +617,8 @@ class ArrangementView(QWidget):
         if width > 90:
             name_font = self.font()
             name_font.setPointSize(8)
-            painter.setFont(name_font)
-            metrics = QFontMetrics(name_font)
+            painter.setFont(windows_ui_font(name_font, device=self))
+            metrics = painter.fontMetrics()
             elided = metrics.elidedText(clip.path.name, Qt.TextElideMode.ElideRight, int(width - 34))
             painter.setPen(QColor(p.text_primary))
             painter.drawText(
@@ -657,7 +658,7 @@ class ArrangementView(QWidget):
         painter.setPen(QColor("#94a3b8"))
         label_font = self.font()
         label_font.setPointSize(8)
-        painter.setFont(label_font)
+        painter.setFont(windows_ui_font(label_font, device=self))
         left, width = self._plot_bounds()
         tick = 0
         while tick * step <= total + 1e-9:

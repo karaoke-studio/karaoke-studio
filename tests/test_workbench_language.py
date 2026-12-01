@@ -210,6 +210,7 @@ def test_language_menu_and_embedded_editor_preserve_live_state(tmp_path):
 def _exercise_editor(tmp_path, monkeypatch):
     from krok_helper.global_settings import page as global_settings
     from krok_helper.gui_qt import KrokHelperQtApp
+    from krok_helper.qt_ui_font import windows_ui_font
     from krok_helper.subtitle_render.frontend import main_window as render_window
     from krok_helper.subtitle_render.frontend.render_text import show_status
     from krok_helper.ui_kit import workbench_ui_fonts
@@ -269,15 +270,17 @@ def _exercise_editor(tmp_path, monkeypatch):
             # A painter on the live lyrics canvas resolves unset font attributes
             # against the widget, including the hinting of its main/ruby glyphs.
             assert preview.font().hintingPreference() == content_hinting
-            for font in (QToolTip.font(), step.title_label.font(), sug.exportInterface.btn_export_to_next.font(),
-                         render._file_menu_btn.font()):
+            for widget in (None, step.title_label, sug.exportInterface.btn_export_to_next, render._file_menu_btn):
+                font = QToolTip.font() if widget is None else widget.font()
                 assert font.families()[0] == family, (font.families(), family)
                 if sys.platform == "win32":
-                    assert font.hintingPreference() == QFont.HintingPreference.PreferNoHinting
+                    expected = windows_ui_font(font, device=widget).hintingPreference()
+                    assert font.hintingPreference() == expected, (font.toString(), font.hintingPreference())
             time_font = transport.lbl_time.font()
             assert time_font.families() == workbench_ui_fonts().fixedFont.families()
             if sys.platform == "win32":
-                assert time_font.hintingPreference() == QFont.HintingPreference.PreferNoHinting
+                expected = windows_ui_font(time_font, device=transport.lbl_time).hintingPreference()
+                assert time_font.hintingPreference() == expected
 
         preview = sug.editorInterface.preview
         lyric_fonts = {name: QFont(getattr(preview, name)) for name in

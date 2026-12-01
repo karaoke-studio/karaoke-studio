@@ -38,6 +38,7 @@ from PyQt6.QtWidgets import QAbstractButton, QButtonGroup, QHBoxLayout, QWidget
 
 from qfluentwidgets import FluentIconBase
 from krok_helper.localization import tr
+from krok_helper.qt_ui_font import windows_ui_font
 
 _WIDGET_HEIGHT = 32
 _TRACK_MARGIN = 3
@@ -122,8 +123,11 @@ class _WorkspaceSwitchItem(QAbstractButton):
                 radius = self.height() / 2.0
                 painter.drawRoundedRect(QRectF(self.rect()), radius, radius)
 
-        metrics = self.fontMetrics()
-        text_width = metrics.horizontalAdvance(self.text())
+        font = self.font()
+        if checked:
+            font.setWeight(QFont.Weight.DemiBold)
+        painter.setFont(windows_ui_font(font, device=self))
+        text_width = painter.fontMetrics().horizontalAdvance(self.text())
         content_width = text_width
         if self._icon is not None:
             content_width += _ICON_SIZE + _ICON_TEXT_GAP
@@ -142,10 +146,6 @@ class _WorkspaceSwitchItem(QAbstractButton):
             )
             x += _ICON_SIZE + _ICON_TEXT_GAP
 
-        font = QFont(self.font())
-        if checked:
-            font.setWeight(QFont.Weight.DemiBold)
-        painter.setFont(font)
         painter.setPen(foreground)
         painter.drawText(
             QRectF(x, 0, text_width + 2, self.height()),

@@ -18,6 +18,7 @@ from __future__ import annotations
 
 from krok_helper.subtitle_render.frontend.widgets.text import EditorDialogLanguage, bind, caption, choice, property_text, t
 from krok_helper.localization import LocalizedText, refresh_bound_text
+from krok_helper.qt_ui_font import windows_ui_font
 
 import contextlib
 from collections import Counter, OrderedDict
@@ -1183,7 +1184,7 @@ class _CharChipsView(QWidget):
         font = QFont(self.font())
         font.setPixelSize(24)
         font.setBold(True)
-        painter.setFont(font)
+        painter.setFont(windows_ui_font(font))
         for index, text in enumerate(self._texts):
             rect = self._chip_rect(index)
             label = self._labels[index] or ""

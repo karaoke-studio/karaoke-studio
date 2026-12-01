@@ -16,6 +16,7 @@ from PyQt6.QtGui import QFont, QFontDatabase, QTextLayout
 from qfluentwidgets import ComboBox
 from qfluentwidgets.components.widgets.combo_box import ComboBoxMenu
 
+from krok_helper.qt_ui_font import windows_ui_font
 from krok_helper.ui_kit import StyledComboBox, WhiteComboBoxMenu
 from krok_helper.ui_kit import configure_korean_font_fallback
 
@@ -42,9 +43,8 @@ def test_interface_fonts_preserve_size_weight_and_content_hinting(qapp):
         QFont.HintingPreference.PreferNoHinting if sys.platform == "win32"
         else QFont.HintingPreference.PreferFullHinting
     )
-    ui_hinting = QFont.HintingPreference.PreferNoHinting if sys.platform == "win32" else content_hinting
-    assert fonts.interfaceFont.hintingPreference() == ui_hinting
-    assert fonts.fixedFont.hintingPreference() == ui_hinting
+    assert fonts.interfaceFont.hintingPreference() == windows_ui_font(qapp.font()).hintingPreference()
+    assert fonts.fixedFont.hintingPreference() == windows_ui_font(fonts.fixedFont).hintingPreference()
 
     view = QGraphicsView()
     label = QLabel("UI", view)
@@ -53,10 +53,137 @@ def test_interface_fonts_preserve_size_weight_and_content_hinting(qapp):
     assert label.font().pixelSize() == 13
     assert label.font().weight() == QFont.Weight.Medium
     if sys.platform == "win32":
-        assert label.font().hintingPreference() == ui_hinting
+        assert label.font().hintingPreference() == windows_ui_font(label.font(), device=label).hintingPreference()
     assert view.viewport().font().hintingPreference() == content_hinting
     assert QFont().hintingPreference() == content_hinting
     view.close()
+
+
+@pytest.fixture
+def yahei_ui(qapp):
+    if sys.platform != "win32":
+        pytest.skip("Windows Microsoft YaHei UI required")
+    family = "Microsoft YaHei UI"
+    if family in QFontDatabase.families():
+        yield family
+        return
+    path = Path(r"C:\Windows\Fonts\msyh.ttc")
+    if not path.is_file():
+        pytest.skip("Microsoft YaHei UI is not installed")
+    font_id = QFontDatabase.addApplicationFont(str(path))
+    assert family in QFontDatabase.applicationFontFamilies(font_id)
+    try:
+        yield family
+    finally:
+        QFontDatabase.removeApplicationFont(font_id)
+
+
+def test_yahei_ui_uses_physical_size_for_symmetric_smoothing(yahei_ui):
+    from PyQt6.QtGui import QImage
+
+    font = QFont(yahei_ui)
+    display = QImage(64, 64, QImage.Format.Format_RGB32)
+    hint = QFont.HintingPreference
+    # The Windows font's gasp v1 table requests symmetric smoothing above 21 ppem.
+    for px, dpr, expected in (
+        (21, 1.0, hint.PreferVerticalHinting),
+        (22, 1.0, hint.PreferNoHinting),
+        (18, 1.0, hint.PreferVerticalHinting),
+        (18, 1.25, hint.PreferNoHinting),
+    ):
+        font.setPixelSize(px)
+        display.setDevicePixelRatio(dpr)
+        assert windows_ui_font(font, device=display).hintingPreference() == expected
+    assert font.hintingPreference() == QFont().hintingPreference()
+
+
+def test_symmetric_smoothing_respects_the_face_grid_fitting_preference(qapp, yahei_ui, monkeypatch):
+    from PyQt6.QtGui import QImage
+
+    if "Segoe UI" not in QFontDatabase.families():
+        pytest.skip("requires the Windows Segoe UI font")
+    display = QImage(64, 64, QImage.Format.Format_RGB32)
+    display.setDevicePixelRatio(1.25)
+    monkeypatch.setattr(qapp, "devicePixelRatio", lambda: 1.25)
+    # Both faces request symmetric smoothing at 25 ppem. Only Segoe requests
+    # symmetric grid fitting too, which DirectWrite keeps with Qt's default.
+    for family, expected in (("Segoe UI", QFont.HintingPreference.PreferDefaultHinting),
+                             (yahei_ui, QFont.HintingPreference.PreferNoHinting)):
+        font = QFont(family)
+        font.setPixelSize(20)
+        assert windows_ui_font(font, device=display).hintingPreference() == expected
+    # A 12 DIP Segoe label at 200% is still in its symmetric grid-fitting
+    # range, but Qt's default raster mode depends on the logical size.
+    display.setDevicePixelRatio(2.0)
+    font = QFont("Segoe UI")
+    font.setPixelSize(12)
+    assert windows_ui_font(font, device=display).hintingPreference() == QFont.HintingPreference.PreferVerticalHinting
+
+
+def test_small_japanese_settings_text_keeps_grid_fitting(qapp):
+    from PyQt6.QtGui import QImage
+
+    if sys.platform != "win32" or "Yu Gothic UI" not in QFontDatabase.families():
+        pytest.skip("requires the Windows Yu Gothic UI font")
+    display = QImage(64, 64, QImage.Format.Format_RGB32)
+    display.setDevicePixelRatio(1.25)
+    font = QFont("Yu Gothic UI")
+    for px in (11, 14):
+        font.setPixelSize(px)
+        assert windows_ui_font(font, device=display).hintingPreference() == QFont.HintingPreference.PreferVerticalHinting
+
+
+def test_ui_hinting_updates_on_screen_density_change(qapp, yahei_ui, monkeypatch):
+    from PyQt6.QtCore import QEvent
+    from PyQt6.QtWidgets import QLabel
+    from krok_helper.ui_kit import workbench_ui_fonts
+
+    workbench_ui_fonts().refresh()
+    label = QLabel("界面")
+    label.setStyleSheet(f'font-family: "{yahei_ui}"; font-size: 18px; font-weight: 400')
+    label.ensurePolished()
+    for dpr, expected in ((1.0, QFont.HintingPreference.PreferVerticalHinting),
+                          (1.25, QFont.HintingPreference.PreferNoHinting),
+                          (1.0, QFont.HintingPreference.PreferVerticalHinting)):
+        monkeypatch.setattr(label, "devicePixelRatioF", lambda ratio=dpr: ratio)
+        qapp.sendEvent(label, QEvent(QEvent.Type.DevicePixelRatioChange))
+        assert label.font().hintingPreference() == expected
+        assert label.font().pixelSize() == 18
+        assert label.font().weight() == QFont.Weight.Normal
+
+
+def test_ui_hinting_follows_stylesheet_size_and_weight_without_pinning_them(qapp, yahei_ui):
+    from PyQt6.QtWidgets import QLabel
+    from krok_helper.ui_kit import workbench_ui_fonts
+
+    workbench_ui_fonts().refresh()
+    label = QLabel("UI")
+    initial = label.font()
+    for size, weight in ((32, 400), (12, 400), (12, 700), (32, 500), (12, 600), (12, 400)):
+        label.setStyleSheet(f'font-family: "{yahei_ui}"; font-size: {size}px; font-weight: {weight}')
+        label.ensurePolished()
+        assert label.font().pixelSize() == size
+        assert label.font().weight() == weight
+        ppem = int(size * label.devicePixelRatioF() + 0.5)
+        expected = (QFont.HintingPreference.PreferNoHinting if weight >= 600 or ppem > 21
+                    else QFont.HintingPreference.PreferVerticalHinting)
+        assert label.font().hintingPreference() == expected
+    label.setStyleSheet("")
+    assert label.font().weight() == initial.weight()
+    assert label.font().pointSizeF() == initial.pointSizeF()
+    assert label.font().families() == initial.families()
+
+    explicit = QFontDatabase.systemFont(QFontDatabase.SystemFont.FixedFont)
+    explicit.setPointSizeF(15)
+    explicit.setBold(True)
+    label.setFont(explicit)
+    label.setStyleSheet("font-size: 11px; font-weight: 400")
+    assert label.font().hintingPreference() == windows_ui_font(label.font(), device=label).hintingPreference()
+    label.setStyleSheet("")
+    assert label.font().families() == explicit.families()
+    assert label.font().pointSizeF() == 15
+    assert label.font().bold()
+    assert label.font().hintingPreference() == QFont.HintingPreference.PreferNoHinting
 
 
 def test_styled_combo_box_uses_the_white_menu() -> None:

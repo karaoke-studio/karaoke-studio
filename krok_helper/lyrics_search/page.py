@@ -61,6 +61,7 @@ from krok_helper.lyrics import (
 )
 from krok_helper.media_formats import format_media_duration
 from krok_helper.qfluent_compat import show_fluent_tooltip
+from krok_helper.qt_ui_font import windows_ui_font
 from krok_helper.settings import save_app_settings
 from krok_helper.ui_kit import CardWidget, ElidedLabel, StyledComboBox, build_lyrics_ui_font
 
@@ -141,6 +142,8 @@ class LyricsResultsDelegate(TableItemDelegate):
         # Qt resolves the item's size/weight against the table font. Fluent's
         # override replaces the result with the original, unresolved item font.
         QStyledItemDelegate.initStyleOption(self, option, index)
+        option.font = windows_ui_font(option.font, device=option.widget)
+        option.fontMetrics = QFontMetrics(option.font, option.widget)
 
     def paint(self, painter: QPainter, option: QStyleOptionViewItem, index) -> None:  # noqa: D401
         from krok_helper.theme_workbench import palette

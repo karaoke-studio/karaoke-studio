@@ -50,6 +50,7 @@ from qfluentwidgets import (
 from qframelesswindow import FramelessDialog
 from qframelesswindow.titlebar.title_bar_buttons import TitleBarButtonState
 
+from krok_helper.qt_ui_font import windows_ui_font
 from krok_helper.subtitle_render.frontend.widgets.theme import palette, themed
 from krok_helper.ui_kit import workbench_ui_fonts
 from krok_helper.workspace_switcher import WorkspaceSwitcher
@@ -633,13 +634,13 @@ class ScreenColorPicker(QWidget):
             font = QFont(self.font())
             font.setPixelSize(16)
             font.setBold(True)
-            painter.setFont(font)
+            painter.setFont(windows_ui_font(font, device=self))
             painter.setPen(QColor("#FFFFFF"))
             painter.drawText(QRect(rect.left() + 64, rect.top() + 10, 132, 24),
                              Qt.AlignmentFlag.AlignVCenter, self._preview_color.name().upper())
             font.setPixelSize(12)
             font.setBold(False)
-            painter.setFont(font)
+            painter.setFont(windows_ui_font(font, device=self))
             painter.setPen(QColor("#D8DEE8"))
             color = self._preview_color
             painter.drawText(QRect(rect.left() + 64, rect.top() + 36, 132, 22),

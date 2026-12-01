@@ -41,6 +41,7 @@ from qfluentwidgets import (
     TransparentToolButton as FluentTransparentToolButton,
 )
 
+from krok_helper.qt_ui_font import windows_ui_font
 from krok_helper.subtitle_render.domain.paint import MATERIAL_KIND_LABELS, PaintFill
 from krok_helper.subtitle_render.domain.color import linear_rgba, rgba_float, linear_color
 from krok_helper.subtitle_render.frontend.dialogs.fluent_dialogs import (
@@ -1009,7 +1010,7 @@ class RadialGradientPad(QWidget):
                 badge = f"{self._cx:.0f}%, {self._cy:.0f}% · {self._rx:.0f}%×{self._ry:.0f}%"
                 font = painter.font()
                 font.setPixelSize(10)
-                painter.setFont(font)
+                painter.setFont(windows_ui_font(font, device=self))
                 fm = painter.fontMetrics()
                 tw = fm.horizontalAdvance(badge) + 10
                 th = fm.height() + 4

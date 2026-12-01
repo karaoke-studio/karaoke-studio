@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import sys
 from types import SimpleNamespace
 
 import pytest
@@ -57,7 +58,7 @@ class _SettingsHost(QWidget):
         pass
 
 
-def _open_global_settings_dialog(monkeypatch):
+def _open_global_settings_dialog(monkeypatch, *, host_stylesheet=None):
     app = QApplication.instance() or QApplication([])
     captured: dict[str, settings_page.QDialog] = {}
 
@@ -76,9 +77,47 @@ def _open_global_settings_dialog(monkeypatch):
     monkeypatch.setattr(settings_page.ModelessDialog, "exec", capture_dialog)
 
     host = _SettingsHost()
+    if host_stylesheet is not None:
+        host.setStyleSheet(host_stylesheet)
     settings_page.SettingsDialogs(host=host, parent=host).open_global_settings()
 
     return app, captured["dialog"], host
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows text rendering")
+def test_settings_interface_uses_physical_text_size_for_each_role(qapp, monkeypatch):
+    from PyQt6.QtGui import QFont, QFontDatabase, QFontInfo
+    from PyQt6.QtWidgets import QAbstractButton
+    from qfluentwidgets import fontFamilies, setFontFamilies
+    from krok_helper.theme_workbench import build_app_qss
+    from krok_helper.ui_kit import workbench_ui_fonts
+
+    family = "Microsoft YaHei UI"
+    if family not in QFontDatabase.families():
+        pytest.skip("requires the Windows Microsoft YaHei UI font")
+    original_families = fontFamilies()
+    try:
+        setFontFamilies([family])
+        workbench_ui_fonts().refresh()
+        _, dialog, host = _open_global_settings_dialog(monkeypatch, host_stylesheet=build_app_qss())
+        pivot = dialog.findChild(settings_page.Pivot)
+        tab = next(button for button in pivot.findChildren(QAbstractButton) if button.text() == "界面")
+        tab.click()
+        qapp.processEvents()
+        card = dialog.findChild(settings_page.ComboBox, "WorkbenchLanguageCombo").parentWidget()
+        for control in (dialog.findChild(settings_page.SubtitleLabel), tab, card.titleLabel, card.contentLabel):
+            assert control.isVisible()
+            font = control.font()
+            assert QFontInfo(font).family() == family
+            assert font.weight() == QFont.Weight.Normal
+            ppem = int(font.pixelSize() * control.devicePixelRatioF() + 0.5)
+            expected = (QFont.HintingPreference.PreferNoHinting if ppem > 21
+                        else QFont.HintingPreference.PreferVerticalHinting)
+            assert font.hintingPreference() == expected, (control.text(), ppem)
+        dialog.close()
+        host.close()
+    finally:
+        setFontFamilies(original_families)
 
 
 def test_imported_sug_settings_are_applied_without_restart(monkeypatch) -> None:

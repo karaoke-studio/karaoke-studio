@@ -195,8 +195,8 @@ def test_workbench_registers_sug_gui_import_alias() -> None:
 @pytest.mark.parametrize("families", [None, ["Arial", "Yu Gothic UI"]])
 def test_standalone_updater_ui_font(qapp, tmp_path, monkeypatch, families):
     from PyQt6.QtCore import QTranslator
-    from PyQt6.QtGui import QFont
     from qfluentwidgets import fontFamilies, setFontFamilies
+    from krok_helper.qt_ui_font import windows_ui_font
     from krok_helper.updater import UI_FONT_FAMILIES_ENV
 
     workbench_updater._enable_gui()
@@ -219,7 +219,9 @@ def test_standalone_updater_ui_font(qapp, tmp_path, monkeypatch, families):
             if families:
                 assert widget.font().families()[0] == families[0]
             if sys.platform == "win32":
-                assert widget.font().hintingPreference() == QFont.HintingPreference.PreferNoHinting
+                font = widget.font()
+                expected = windows_ui_font(font, device=widget).hintingPreference()
+                assert font.hintingPreference() == expected
     finally:
         for child in translator.findChildren(QTranslator):
             qapp.removeTranslator(child)

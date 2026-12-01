@@ -52,6 +52,7 @@ from krok_helper.qfluent_compat import (
     resolve_fluent_dialog_parent,
     show_fluent_info,
 )
+from krok_helper.qt_ui_font import windows_ui_font
 from krok_helper.ui_kit import StyledComboBox
 from krok_helper.windows import open_in_explorer
 
@@ -403,7 +404,7 @@ class QrPlaceholder(QLabel):
         painter.setPen(QColor("#94a3b8"))
         font = QFont(self.font())
         font.setPointSize(10)
-        painter.setFont(font)
+        painter.setFont(windows_ui_font(font, device=self))
         painter.drawText(rect.adjusted(12, 136, -12, -8),
                          Qt.AlignmentFlag.AlignCenter | Qt.TextFlag.TextWordWrap, _t(self._message))
 
@@ -450,7 +451,7 @@ class AvatarLabel(QLabel):
         font = self.font()
         font.setPointSize(24)
         font.setBold(True)
-        painter.setFont(font)
+        painter.setFont(windows_ui_font(font))
         painter.drawText(rect, Qt.AlignmentFlag.AlignCenter, self._fallback_text)
 
     def _build_clip_path(self, rect):
@@ -509,7 +510,7 @@ class MiniAvatarLabel(QLabel):
         font = self.font()
         font.setPointSize(10)
         font.setBold(True)
-        painter.setFont(font)
+        painter.setFont(windows_ui_font(font))
         painter.drawText(rect, Qt.AlignmentFlag.AlignCenter, self._text)
 
 

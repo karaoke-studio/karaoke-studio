@@ -58,6 +58,7 @@ from krok_helper.audio_processing.separation.audio_io import (
 )
 from krok_helper.localization import refresh_bound_text
 from krok_helper.messages import SourceMessage
+from krok_helper.qt_ui_font import windows_ui_font
 from .ui_text import Message, bind, caption, service_error, t
 
 _LEVEL_COLORS = {
@@ -162,6 +163,7 @@ class WizardStepper(QWidget):
                 )
 
         font = QFont(self.font())
+        font.setPointSizeF(max(8.0, font.pointSizeF() - 1))
         for i, title in enumerate(self._titles):
             cx = centers[i]
             rect = QRectF(cx - self._DOT / 2, dot_y, self._DOT, self._DOT)
@@ -177,18 +179,13 @@ class WizardStepper(QWidget):
 
             # 编号 / 对勾
             painter.setPen(QColor("#FFFFFF") if (done or active) else muted)
-            font.setPointSizeF(max(8.0, self.font().pointSizeF() - 1))
             font.setWeight(QFont.Weight.DemiBold if active else QFont.Weight.Normal)
-            painter.setFont(font)
+            painter.setFont(windows_ui_font(font, device=self))
             painter.drawText(
                 rect, Qt.AlignmentFlag.AlignCenter, "✓" if done else str(i + 1)
             )
 
             # 步骤标题
-            label_font = QFont(self.font())
-            label_font.setPointSizeF(max(8.0, self.font().pointSizeF() - 1))
-            label_font.setWeight(QFont.Weight.DemiBold if active else QFont.Weight.Normal)
-            painter.setFont(label_font)
             painter.setPen(QColor(p.text_primary) if active else muted)
             painter.drawText(
                 QRectF(cx - cell / 2, dot_y + self._DOT + 3, cell, 16),

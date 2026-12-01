@@ -11,11 +11,12 @@ import sys
 import time
 
 from PyQt6.QtCore import QEvent, Qt, pyqtSignal as Signal
-from PyQt6.QtGui import QColor, QFontMetrics, QInputDevice, QPainter, QPen
+from PyQt6.QtGui import QColor, QInputDevice, QPainter, QPen
 from PyQt6.QtWidgets import QSizePolicy, QWidget
 
 from krok_helper.alignment.text import bind_text, text as _t
 from krok_helper.audio_alignment import WaveformData, format_offset
+from krok_helper.qt_ui_font import windows_ui_font
 from krok_helper.settings import ALIGN_TARGET_AUDIO, ALIGN_TARGET_VIDEO
 
 __all__ = ["WaveformView"]
@@ -444,7 +445,7 @@ class WaveformView(QWidget):
             painter.setPen(QColor(p.text_hint))
             label_font = self.font()
             label_font.setPointSize(8)
-            painter.setFont(label_font)
+            painter.setFont(windows_ui_font(label_font, device=self))
             painter.drawText(end_x_int + 4, rect.top() + 12, _t("结束"))
 
     def _draw_label_block(self, painter: QPainter, rect, title: str, offset_text: str, title_color: QColor) -> None:
@@ -455,33 +456,28 @@ class WaveformView(QWidget):
         title_font = self.font()
         title_font.setPointSize(11)
         title_font.setBold(True)
-        title_metrics = QFontMetrics(title_font)
-        offset_font = self.font()
-        offset_font.setPointSize(11)
-        offset_font.setBold(True)
-        offset_metrics = QFontMetrics(offset_font)
+        painter.setFont(windows_ui_font(title_font, device=self))
+        metrics = painter.fontMetrics()
         line_gap = 4 if offset_text else 0
-        content_height = title_metrics.height() + line_gap + (offset_metrics.height() if offset_text else 0)
+        content_height = metrics.height() * (2 if offset_text else 1) + line_gap
         start_y = text_rect.top() + max(0, (text_rect.height() - content_height) // 2)
-        painter.setFont(title_font)
         painter.setPen(title_color)
-        title_display = title_metrics.elidedText(title, Qt.TextElideMode.ElideRight, text_rect.width())
+        title_display = metrics.elidedText(title, Qt.TextElideMode.ElideRight, text_rect.width())
         painter.drawText(
             text_rect.left(),
             start_y,
             text_rect.width(),
-            title_metrics.height(),
+            metrics.height(),
             int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter),
             title_display,
         )
         if offset_text:
-            painter.setFont(offset_font)
-            offset_display = offset_metrics.elidedText(offset_text, Qt.TextElideMode.ElideRight, text_rect.width())
+            offset_display = metrics.elidedText(offset_text, Qt.TextElideMode.ElideRight, text_rect.width())
             painter.drawText(
                 text_rect.left(),
-                start_y + title_metrics.height() + line_gap,
+                start_y + metrics.height() + line_gap,
                 text_rect.width(),
-                offset_metrics.height(),
+                metrics.height(),
                 int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter),
                 offset_display,
             )

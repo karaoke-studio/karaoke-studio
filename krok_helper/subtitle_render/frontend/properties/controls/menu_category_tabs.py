@@ -7,6 +7,7 @@ from PyQt6.QtCore import QEvent, QObject, QPointF, QRectF, QSize, Qt, pyqtSignal
 from PyQt6.QtGui import QColor, QFont, QPainter, QPen
 from PyQt6.QtWidgets import QHBoxLayout, QListWidget, QSizePolicy, QToolButton, QWidget
 
+from krok_helper.qt_ui_font import windows_ui_font
 from krok_helper.subtitle_render.frontend.widgets.theme import palette
 
 
@@ -72,7 +73,7 @@ class _CategoryTabButton(QToolButton):
         font.setPointSizeF(8.2)
         if self.isChecked():
             font.setWeight(QFont.Weight.DemiBold)
-        painter.setFont(font)
+        painter.setFont(windows_ui_font(font, device=self))
         painter.setPen(fg)
         text = painter.fontMetrics().elidedText(self.text(), Qt.TextElideMode.ElideRight, self.width() - 6)
         painter.drawText(rect, Qt.AlignmentFlag.AlignCenter, text)

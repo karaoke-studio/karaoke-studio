@@ -12,6 +12,7 @@ from qfluentwidgets import BodyLabel, CaptionLabel, LineEdit, PrimaryPushButton,
 
 from krok_helper.errors import ProcessingError
 from krok_helper.qfluent_compat import ModelessDialog
+from krok_helper.qt_ui_font import windows_ui_font
 from krok_helper.subtitle_render.domain.frame_rate import frame_count, frame_rate, frame_timestamp
 from krok_helper.subtitle_render.engine.export.export_range import resolve_export_range
 from krok_helper.subtitle_render.engine.export.render_job import RenderJob, is_png_sequence
@@ -174,7 +175,7 @@ class ClipRangeBar(QWidget):
         p.setPen(QColor(theme.text_secondary))
         font = p.font()
         font.setPointSizeF(8.5)
-        p.setFont(font)
+        p.setFont(windows_ui_font(font, device=self))
         p.drawText(QRectF(14, 54, 160, 20), Qt.AlignmentFlag.AlignLeft, format_clip_time(0))
         p.drawText(QRectF(self.width() - 174, 54, 160, 20), Qt.AlignmentFlag.AlignRight,
                    format_clip_time(self.duration_ms))

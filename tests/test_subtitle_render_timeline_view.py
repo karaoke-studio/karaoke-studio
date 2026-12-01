@@ -109,6 +109,7 @@ def test_build_lanes_multiple_sources() -> None:
 
 def test_cached_timeline_labels_follow_widget_font_and_display_scale(qapp, monkeypatch):
     from PyQt6.QtGui import QFont, QFontDatabase, QPainter, QPixmap
+    from krok_helper.qt_ui_font import windows_ui_font
 
     class FontTestTimeline(TrackTimelineView):
         pass
@@ -124,8 +125,14 @@ def test_cached_timeline_labels_follow_widget_font_and_display_scale(qapp, monke
     painter = QPainter(tile)
     try:
         widget._paint_ruler(painter)
-        assert painter.font().hintingPreference() == font.hintingPreference()
+        reference_font = QFont(widget.font())
+        reference_font.setPointSizeF(painter.font().pointSizeF())
+        regular_hint = windows_ui_font(reference_font, device=widget).hintingPreference()
+        assert painter.font().hintingPreference() == regular_hint
         assert painter.font().families() == widget.font().families()
+        painter.setFont(widget._row_badge_font())
+        assert painter.font().weight() == QFont.Weight.DemiBold
+        assert painter.font().hintingPreference() == QFont.HintingPreference.PreferNoHinting
     finally:
         painter.end()
 
@@ -134,7 +141,7 @@ def test_cached_timeline_labels_follow_widget_font_and_display_scale(qapp, monke
     original = widget._lanes_pixmap.cacheKey()
     widget.grab()
     assert widget._lanes_pixmap.cacheKey() == original
-    font.setHintingPreference(QFont.HintingPreference.PreferFullHinting)
+    font.setFamilies([*font.families(), "serif"])
     widget.setFont(font)
     widget.grab()
     assert widget._lanes_pixmap.cacheKey() != original

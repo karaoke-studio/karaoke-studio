@@ -7,6 +7,7 @@ from PyQt6.QtWidgets import (
     QSizePolicy, QToolButton, QWidget,
 )
 
+from krok_helper.qt_ui_font import windows_ui_font
 from krok_helper.subtitle_render.frontend.widgets.theme import palette, themed
 from .effects_header_dock import EffectsHeaderDock
 from .page_navigation import PropertyNavigationScrollArea, PropertyNavigationScrollButton
@@ -48,7 +49,7 @@ class _CardTextTab(QToolButton):
         """始终按选中时的字重留宽，来回切换时相邻标签不会移动。"""
         font = self.font()
         font.setWeight(QFont.Weight.DemiBold)
-        return QSize(QFontMetrics(font).horizontalAdvance(self.text()) + 22, 30)
+        return QSize(QFontMetrics(windows_ui_font(font)).horizontalAdvance(self.text()) + 22, 30)
 
     def paintEvent(self, event) -> None:  # noqa: N802
         """点击后只保留选中标记；键盘用户另有独立的焦点提示。"""
@@ -66,7 +67,7 @@ class _CardTextTab(QToolButton):
         font = self.font()
         if self.isChecked():
             font.setWeight(QFont.Weight.DemiBold)
-        painter.setFont(font)
+        painter.setFont(windows_ui_font(font, device=self))
         painter.setPen(QColor(p.text_primary if self.isChecked() else p.text_secondary))
         painter.drawText(bounds.adjusted(0, 0, 0, -2), Qt.AlignmentFlag.AlignCenter, self.text())
         if self.isChecked():

@@ -34,7 +34,7 @@ from qfluentwidgets import ComboBox as QComboBox
 from qfluentwidgets.components.widgets.combo_box import ComboBoxMenu
 from qfluentwidgets.components.widgets.menu import MenuAnimationType
 
-from .qt_ui_font import apply_windows_ui_font_hinting
+from .qt_ui_font import apply_windows_ui_font_hinting, windows_ui_font
 
 #: Win11 圆角策略：下拉菜单自绘边框，交给 DWM 会多一层描边。
 DWMWA_WINDOW_CORNER_PREFERENCE = 33
@@ -91,13 +91,11 @@ def build_app_ui_font(*, point_size: float = 10.5, bold: bool = False) -> QFont:
     font.setFamilies(ui_font_families())
     font.setPointSizeF(point_size)
     font.setStyleStrategy(QFont.StyleStrategy.PreferDefault)
-    font.setHintingPreference(
-        QFont.HintingPreference.PreferNoHinting if sys.platform == "win32"
-        else QFont.HintingPreference.PreferFullHinting
-    )
+    if sys.platform != "win32":
+        font.setHintingPreference(QFont.HintingPreference.PreferFullHinting)
     if bold:
         font.setBold(True)
-    return font
+    return windows_ui_font(font)
 
 
 def apply_workbench_ui_font_hinting() -> None:
@@ -126,17 +124,14 @@ class _WorkbenchUiFonts(QObject):
 
     @pyqtProperty(QFont, notify=changed)
     def interfaceFont(self) -> QFont:
-        font = QGuiApplication.font()
-        if sys.platform == "win32":
-            font.setHintingPreference(QFont.HintingPreference.PreferNoHinting)
-        return font
+        return windows_ui_font(QGuiApplication.font())
 
     @pyqtProperty(QFont, notify=changed)
     def fixedFont(self) -> QFont:
-        font = self.interfaceFont
+        font = QGuiApplication.font()
         if not self._override:
             font.setFamilies(list(dict.fromkeys([self._default, *font.families()])))
-        return font
+        return windows_ui_font(font)
 
     def _apply(self, widget: QWidget) -> None:
         families = self.fixedFont.families()

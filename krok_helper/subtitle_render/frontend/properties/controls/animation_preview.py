@@ -83,6 +83,7 @@ from krok_helper.subtitle_render.frontend.properties.controls.inputs import (
 )
 from .effect_variants import EffectChoiceComboBox, EffectFamilyPreview
 from krok_helper.subtitle_render.frontend.widgets.theme import palette, themed
+from krok_helper.qt_ui_font import windows_ui_font
 from krok_helper.ui_kit import workbench_ui_fonts
 from ..text import PropertyPopover, add_choice, bind, t
 
@@ -452,7 +453,7 @@ def _ui_font(point_size: float, *, bold: bool = False) -> QFont:
     font.setPointSizeF(point_size)
     if bold:
         font.setWeight(QFont.Weight.DemiBold)
-    return font
+    return windows_ui_font(font)
 
 
 def _lyric_font() -> QFont:
@@ -3153,7 +3154,7 @@ class MenuGroupHeader(QWidget):
         font = self.font()
         font.setPointSizeF(7.8)
         font.setWeight(QFont.Weight.DemiBold)
-        painter.setFont(font)
+        painter.setFont(windows_ui_font(font))
 
         # 标题沿用动画菜单的小圆点、分组数量和随主题变化的横线。
         left = 12.0

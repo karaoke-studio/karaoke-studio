@@ -9,6 +9,7 @@ from PyQt6.QtWidgets import QAbstractButton, QFrame, QScrollArea, QSizePolicy, Q
 from qfluentwidgets import SegmentedWidget
 from qfluentwidgets.components.navigation.segmented_widget import SegmentedItem
 
+from krok_helper.qt_ui_font import windows_ui_font
 from krok_helper.subtitle_render.frontend.widgets.theme import palette
 from ..text import bind
 
@@ -141,7 +142,7 @@ class _PropertyNavigationItem(SegmentedItem):
             painter.drawRoundedRect(QRectF(self.rect()).adjusted(2, 2, -2, -2), 6, 6)
         font = self.font()
         font.setWeight(font.Weight.DemiBold if selected else font.Weight.Normal)
-        painter.setFont(font)
+        painter.setFont(windows_ui_font(font, device=self))
         text_width = painter.fontMetrics().horizontalAdvance(self.text())
         icon_slot = self._icon_size + self._icon_gap if self._page_icon is not None else 0
         left = (self.width() - text_width - icon_slot) / 2

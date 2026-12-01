@@ -62,6 +62,7 @@ from qfluentwidgets import (
 )
 
 from krok_helper.qfluent_compat import hide_fluent_tooltip, show_fluent_tooltip
+from krok_helper.qt_ui_font import windows_ui_font
 from krok_helper.subtitle_render.engine.render.adapters.timeline_projection import (
     TimelineDisplay,
     TimelineRow,
@@ -1014,9 +1015,7 @@ class TrackTimelineView(QWidget):
     def _paint_empty_hint(self, painter: QPainter) -> None:
         p = palette()
         painter.setPen(QColor(p.text_hint))
-        font = self.font()
-        font.setPointSizeF(9.5)
-        painter.setFont(font)
+        painter.setFont(self._timeline_label_font(9.5))
         painter.drawText(
             self.rect(),
             Qt.AlignmentFlag.AlignCenter,
@@ -1036,13 +1035,19 @@ class TrackTimelineView(QWidget):
         painter.end()
         return pixmap
 
-    def _timeline_label_font(self) -> QFont:
+    def _timeline_label_font(self, size: float, *, semibold: bool = False, pixels: bool = False) -> QFont:
         font = self.font()
         # QPainter resolves inherited font attributes against its paint device.
         # An offscreen lane pixmap must use the same UI face and hinting as this widget.
         font.setFamilies(font.families())
         font.setHintingPreference(font.hintingPreference())
-        return font
+        if pixels:
+            font.setPixelSize(int(size))
+        else:
+            font.setPointSizeF(size)
+        if semibold:
+            font.setWeight(QFont.Weight.DemiBold)
+        return windows_ui_font(font, device=self)
 
     def _paint_ruler(self, painter: QPainter) -> None:
         p = palette()
@@ -1059,8 +1064,7 @@ class TrackTimelineView(QWidget):
         )
         minor = max(major // 5, 200)
 
-        font = self._timeline_label_font()
-        font.setPointSizeF(7.5)
+        font = self._timeline_label_font(7.5)
         painter.setFont(font)
         metrics = QFontMetrics(font)
         tick_color = QColor(p.text_hint)
@@ -1093,9 +1097,7 @@ class TrackTimelineView(QWidget):
     def _paint_lanes(self, painter: QPainter) -> None:
         p = palette()
         dark = bool(getattr(p, "is_dark", False))
-        label_font = self._timeline_label_font()
-        label_font.setPointSizeF(8.5)
-        label_font.setWeight(QFont.Weight.DemiBold)
+        label_font = self._timeline_label_font(8.5, semibold=True)
         metrics = QFontMetrics(label_font)
         for index, (lane, rect) in enumerate(self._lane_geometry()):
             # 左侧轨道名：T1 主字幕
@@ -1140,8 +1142,7 @@ class TrackTimelineView(QWidget):
     ) -> None:
         top = rect.top() + 2
         height = rect.height() - 4
-        char_font = self._timeline_label_font()
-        char_font.setPointSizeF(max(6.5, min(10.5, height * 0.42)))
+        char_font = self._timeline_label_font(max(6.5, min(10.5, height * 0.42)))
         char_metrics = QFontMetrics(char_font)
         text_color = QColor("#1F2937")  # 淡色块上固定深色文字（对标 Sayatoo）
 
@@ -1237,10 +1238,7 @@ class TrackTimelineView(QWidget):
         return label
 
     def _row_badge_font(self) -> QFont:
-        font = self._timeline_label_font()
-        font.setPixelSize(10)
-        font.setWeight(QFont.Weight.DemiBold)
-        return font
+        return self._timeline_label_font(10, semibold=True, pixels=True)
 
     def _row_badge_rect(self, block: LineBlock, rect: QRectF) -> QRectF | None:
         if block.display_row is None and block.wipe_warning is None:
@@ -1367,8 +1365,7 @@ class TrackTimelineView(QWidget):
         if content is None:
             return
         line1, line2, current_ms = content
-        font = self.font()
-        font.setPointSizeF(8.0)
+        font = self._timeline_label_font(8.0)
         painter.setFont(font)
         metrics = QFontMetrics(font)
         pad = 5
