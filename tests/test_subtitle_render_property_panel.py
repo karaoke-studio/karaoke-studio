@@ -26,6 +26,7 @@ from PyQt6.QtGui import (  # noqa: E402
     QImage,
     QMouseEvent,
     QPainterPath,
+    QRegion,
     QWheelEvent,
 )
 from PyQt6.QtTest import QTest  # noqa: E402
@@ -33,6 +34,7 @@ from PyQt6.QtWidgets import (  # noqa: E402
     QApplication,
     QDialog,
     QLabel,
+    QStackedWidget,
     QWidget,
 )
 from qfluentwidgets import (  # noqa: E402
@@ -40,6 +42,7 @@ from qfluentwidgets import (  # noqa: E402
     ComboBox,
     Dialog,
     EditableComboBox,
+    FluentTitleBar,
     LineEdit,
     PlainTextEdit,
     PrimaryPushButton,
@@ -4623,8 +4626,8 @@ def test_font_preview_resolves_localized_families_before_worker(qapp, monkeypatc
         "japanese",
     )
 
-    assert preview._pending_render is not None
-    resolved = preview._pending_render[1]
+    assert preview.canvas._pending_render is not None
+    resolved = preview.canvas._pending_render[1]
     assert resolved.font_family == "UD デジタル 教科書体 N-B"
     assert resolved.font_family_latin == "Latin Runtime Family"
     assert resolved.ruby_font_family == "Ruby Runtime Family"
@@ -4947,6 +4950,163 @@ def test_font_preview_caption_tracks_scheme_selection(qapp):
 
     panel._add_custom_scheme("角色A")
     assert preview.target_caption.text() == "编辑对象：角色A"
+
+
+def test_role_font_preview_window_opens_once_and_scales_visible_glyphs(qapp):
+    """从角色页样字打开独立窗口，拉伸时实际可见的笔画也要变大。"""
+    panel = PropertyPanel()
+    panel.show()
+    qapp.processEvents()
+    preview = panel._font_preview_widget
+    assert preview._sample_window is None
+
+    QTest.mouseClick(preview.canvas, Qt.MouseButton.LeftButton)
+    window = preview._sample_window
+    assert window is not None and window.isWindow() and window.isVisible()
+    assert window.windowModality() == Qt.WindowModality.NonModal
+    assert isinstance(window.titleBar, FluentTitleBar)
+    assert window.titleBar.isVisible() and window.titleBar.closeBtn.isVisible()
+    QTest.mouseClick(preview.canvas, Qt.MouseButton.LeftButton)
+    assert preview._sample_window is window
+
+    def ink_height():
+        # 只量透明背景上的墨迹，避免把“画布变大，字保持原尺寸”误判为通过。
+        qapp.processEvents()
+        _wait_for_font_preview(window, qapp)
+        sample = window.canvas._sample
+        assert not sample.isNull()
+        return QRegion(sample.mask()).boundingRect().height() / sample.devicePixelRatio()
+
+    window.resize(320, 220)
+    small = ink_height()
+    window.resize(640, 440)
+    assert small > 0 and ink_height() > small * 1.5
+    assert window.titleBar.width() == window.width()
+    assert window.titleBar.closeBtn.geometry().right() == window.titleBar.rect().right()
+    assert preview.canvas.size() == QSize(168, 76)
+    # 把浮窗停在自己选的位置后，移动和拉伸主窗均应保留浮窗的位置和大小。
+    window.move(panel.pos() + QPoint(60, 40))
+    qapp.processEvents()
+    floating_geometry = window.frameGeometry()
+    panel.move(panel.pos() + QPoint(24, 32))
+    qapp.processEvents()
+    assert window.frameGeometry() == floating_geometry
+    panel.resize(panel.size() + QSize(60, 48))
+    qapp.processEvents()
+    assert window.frameGeometry() == floating_geometry
+    # 即使先收起内嵌小样，关闭宿主时也不能留下一个独立浮窗。
+    panel._font_preview_button.click()
+    assert window.isVisible()
+    panel.close()
+    qapp.processEvents()
+    assert not window.isVisible()
+
+
+def test_role_font_preview_window_tracks_style_and_role_after_reopen(qapp):
+    """在角色页修改字体与配色、切换角色、关闭再打开，逐次核对浮窗画面。"""
+    panel = PropertyPanel()
+    panel.set_roles(["主唱", "合唱"])
+    panel.show()
+    qapp.processEvents()
+    panel.set_current_scheme_key("custom:主唱")
+    preview = panel._font_preview_widget
+    QTest.keyClick(preview.canvas, Qt.Key.Key_Return)
+    window = preview._sample_window
+    assert window is not None and "主唱" in window.windowTitle()
+    assert window.titleBar.titleLabel.text() == window.windowTitle()
+
+    def current_image():
+        qapp.processEvents()
+        _wait_for_font_preview(window, qapp)
+        image = window.canvas._sample.toImage()
+        assert not image.isNull()
+        return image
+
+    initial = current_image()
+    panel._font_size_spin.setValue(28)
+    font_changed = current_image()
+    assert font_changed != initial
+    panel._set_color("fill_color", "#00AAEE")
+    color_changed = current_image()
+    assert color_changed != font_changed
+
+    panel.set_current_scheme_key("custom:合唱")
+    assert "合唱" in window.windowTitle()
+    assert window.titleBar.titleLabel.text() == window.windowTitle()
+    assert current_image() != color_changed
+    # 窗口关闭期间切回主唱，再次打开应读取当前角色的最新样式。
+    QTest.mouseClick(window.titleBar.closeBtn, Qt.MouseButton.LeftButton)
+    assert not window.isVisible()
+    panel.set_current_scheme_key("custom:主唱")
+    QTest.mouseClick(preview.canvas, Qt.MouseButton.LeftButton)
+    assert preview._sample_window is window
+    assert window.isVisible() and "主唱" in window.windowTitle()
+    assert current_image() == color_changed
+    window.close()
+    panel.close()
+
+
+def test_role_font_preview_window_follows_workspace_navigation(qapp):
+    """浮窗随工作区暂时隐藏，编辑页内部换属性和手动关闭则各自独立。"""
+    host = QStackedWidget()
+    workspace = mw.SubtitleRenderWindow(
+        embedded=True, settings_provider=_FontMigrationSettingsProvider({})
+    )
+    other_module = QWidget()
+    host.addWidget(workspace)
+    host.addWidget(other_module)
+    host.resize(1100, 760)
+    host.show()
+    try:
+        qapp.processEvents()
+        panel = workspace._property_panel
+        preview = panel._font_preview_widget
+        QTest.mouseClick(preview.canvas, Qt.MouseButton.LeftButton)
+        window = preview._sample_window
+        assert window is not None and window.isVisible()
+        window.move(host.pos() + QPoint(80, 64))
+        window.resize(390, 280)
+        qapp.processEvents()
+        geometry = window.frameGeometry()
+
+        # 切属性页仍属于编辑工作区，样字应继续显示；切导出页才临时收起。
+        panel.setCurrentIndex(1)
+        qapp.processEvents()
+        assert window.isVisible()
+        workspace._nav_btns["export"].click()
+        qapp.processEvents()
+        assert not window.isVisible()
+        workspace._nav_btns["preview"].click()
+        qapp.processEvents()
+        assert window.isVisible() and window.frameGeometry() == geometry
+
+        # 模拟外层工作流切走并返回，验证宿主的 hide/show 生命周期。
+        host.setCurrentWidget(other_module)
+        qapp.processEvents()
+        assert not window.isVisible()
+        host.setCurrentWidget(workspace)
+        qapp.processEvents()
+        assert window.isVisible() and window.frameGeometry() == geometry
+
+        # 复用视频预览的后台导出状态，无需实际启动编码器。
+        workspace._render_thread = object()
+        workspace._sync_preview_window_visibility()
+        qapp.processEvents()
+        assert not window.isVisible()
+        workspace._render_thread = None
+        workspace._sync_preview_window_visibility()
+        qapp.processEvents()
+        assert window.isVisible() and window.frameGeometry() == geometry
+
+        QTest.mouseClick(window.titleBar.closeBtn, Qt.MouseButton.LeftButton)
+        workspace._nav_btns["export"].click()
+        workspace._nav_btns["preview"].click()
+        qapp.processEvents()
+        assert not window.isVisible()
+    finally:
+        workspace._render_thread = None
+        workspace.close()
+        host.close()
 
 
 def test_font_preview_restores_open_state_after_page_round_trip(qapp):

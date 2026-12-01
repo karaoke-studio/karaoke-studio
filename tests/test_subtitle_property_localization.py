@@ -1,5 +1,6 @@
 from PyQt6.QtCore import QEvent, QPoint, QTranslator, Qt
 from PyQt6.QtGui import QColor
+from PyQt6.QtTest import QTest
 
 from krok_helper import localization
 from krok_helper.subtitle_render.domain.models import Style, TitleOverlay
@@ -16,6 +17,54 @@ def _use_catalog(monkeypatch, language):
         translator = QTranslator()
         assert translator.load(str(localization._CATALOG_DIR / f"workbench.{language}.qm"))
     monkeypatch.setattr(localization, "_catalog", translator)
+
+
+def test_role_sample_window_keeps_geometry_custom_name_and_render_on_language_change(qapp, monkeypatch):
+    from krok_helper.subtitle_render.frontend.properties.controls.font_preview import _FontPreviewWidget
+
+    _use_catalog(monkeypatch, "zh_CN")
+    preview = _FontPreviewWidget(None, compact=True)
+    preview.show()
+    role = "布局 <b>歌手</b> " + "長い名前" * 8
+    preview.set_preview_state(Style(), "custom:" + role, "latin")
+    QTest.keyClick(preview.canvas, Qt.Key.Key_Space)
+    window = preview._sample_window
+    try:
+        window.resize(290, 230)
+        window.move(60, 75)
+        qapp.processEvents()
+        geometry = window.frameGeometry()
+        generation = window.canvas._render_generation
+        for language in ("en_US", "ja_JP", "zh_CN"):
+            _use_catalog(monkeypatch, language)
+            retranslate_properties(preview)
+            qapp.processEvents()
+            assert window is preview._sample_window and window.isVisible()
+            title = t("样式预览 · {name}", name=role)
+            assert window.windowTitle() == window.titleBar.titleLabel.toolTip() == title
+            assert window.titleBar.titleLabel.textFormat() == Qt.TextFormat.PlainText
+            assert preview.target_caption.text() == t("编辑对象：{name}", name=role)
+            assert window.titleBar.closeBtn.accessibleName() == t("关闭样字预览")
+            assert preview.canvas.accessibleDescription() == t("点击打开独立预览")
+            assert window.frameGeometry() == geometry
+            assert window.titleBar.closeBtn.geometry().right() == window.titleBar.rect().right()
+            assert window.canvas._render_generation == generation
+            assert (preview._sample_text, preview._ruby_text) == ("LinK", "リンク")
+        preview.set_sample_window_context_allowed(False)
+        _use_catalog(monkeypatch, "ja_JP")
+        retranslate_properties(preview)
+        assert not window.isVisible()
+        assert window.windowTitle() == t("样式预览 · {name}", name=role)
+        preview.set_sample_window_context_allowed(True)
+        assert window.isVisible() and window.frameGeometry() == geometry
+        preview.set_preview_state(Style(), "global", "japanese")
+        _use_catalog(monkeypatch, "en_US")
+        retranslate_properties(preview)
+        assert window.windowTitle() == "Style preview · Global default"
+        assert (preview._sample_text, preview._ruby_text) == ("人", "ひと")
+    finally:
+        window.close()
+        preview.close()
 
 
 def test_property_language_switch_keeps_role_title_and_navigation(qapp, monkeypatch):

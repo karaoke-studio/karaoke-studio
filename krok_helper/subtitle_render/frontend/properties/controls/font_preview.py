@@ -7,11 +7,13 @@ import math
 from typing import Optional
 
 import numpy as np
-from ..text import bind, caption, t
+from ..text import bind, caption, icon_tip, t
 
 from PyQt6.QtCore import (
+    QEvent,
     QObject,
     QPoint,
+    QPointF,
     QRunnable,
     QRectF,
     QSize,
@@ -41,6 +43,9 @@ from PyQt6.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
+from qfluentwidgets import FluentTitleBar
+from qframelesswindow import FramelessDialog
+from qframelesswindow.titlebar.title_bar_buttons import TitleBarButtonState
 
 from krok_helper.subtitle_render.domain.models import Style
 from krok_helper.subtitle_render.domain.paint import KaraokeColors
@@ -315,18 +320,74 @@ class _FontSampleCanvas(QWidget):
         *,
         max_ink_size: Optional[QSize] = None,
         padding: Optional[int] = None,
+        fit_to_window: bool = False,
     ) -> None:
         super().__init__(parent)
         self._sample = QPixmap()
         self._rendering = False
+        bind(self.setAccessibleName, "字体预览")
         self._max_ink_size = QSize(max_ink_size or self._MAX_INK_SIZE)
         self._padding = self._PADDING if padding is None else int(padding)
-        self.setFixedSize(
-            QSize(
-                self._max_ink_size.width() + self._padding * 2,
-                self._max_ink_size.height() + self._padding * 2,
+        self._fit_to_window = fit_to_window
+        self._render_limit = max_ink_size
+        if not fit_to_window:
+            self.setFixedSize(
+                self._max_ink_size + QSize(self._padding * 2, self._padding * 2)
             )
+        # 小样和浮窗各自合并渲染请求，拖动浮窗不会触发小样重复绘制。
+        self._render_generation = 0
+        self._pending_render: Optional[tuple[int, Style, str]] = None
+        self._active_render_task: Optional[_FontSampleRenderTask] = None
+        self._render_debounce = QTimer(self)
+        self._render_debounce.setSingleShot(True)
+        self._render_debounce.setInterval(80)
+        self._render_debounce.timeout.connect(self._dispatch_render)
+
+    def request_sample(self, style: Style, script: str) -> None:
+        """只保留最新的样式和尺寸请求，过期任务返回时不覆盖当前样字。"""
+        self._render_generation += 1
+        self._pending_render = (self._render_generation, style, script)
+        self.set_rendering(True)
+        self._render_debounce.start()
+
+    def cancel_sample(self) -> None:
+        """浮窗隐藏后停止派发；已经运行的任务仍可安全收尾。"""
+        self._render_generation += 1
+        self._pending_render = None
+        self._render_debounce.stop()
+        self._sample = QPixmap()
+        self.set_rendering(False)
+
+    def _dispatch_render(self) -> None:
+        if self._active_render_task is not None or self._pending_render is None:
+            return
+        generation, style, script = self._pending_render
+        self._pending_render = None
+        fit_size = None
+        if self._fit_to_window:
+            fit_size = self.size() - QSize(self._padding * 2, self._padding * 2)
+        task = _FontSampleRenderTask(
+            style, script, generation,
+            max_ink_size=self._render_limit,
+            fit_size=fit_size,
+            device_pixel_ratio=self.devicePixelRatioF(),
         )
+        self._active_render_task = task
+        task.signals.completed.connect(self._on_render_completed, Qt.ConnectionType.QueuedConnection)
+        task.signals.failed.connect(self._finish_render_task, Qt.ConnectionType.QueuedConnection)
+        QThreadPool.globalInstance().start(task)
+
+    def _on_render_completed(self, image: QImage, generation: int) -> None:
+        if generation == self._render_generation:
+            self.apply_sample(image)
+        self._finish_render_task()
+
+    def _finish_render_task(self) -> None:
+        self._active_render_task = None
+        if self._pending_render is None:
+            self.set_rendering(False)
+        elif not self._render_debounce.isActive():
+            self._dispatch_render()
 
     def set_rendering(self, rendering: bool) -> None:
         if self._rendering == bool(rendering):
@@ -415,7 +476,12 @@ class _FontSampleCanvas(QWidget):
         script: str,
         *,
         max_ink_size: Optional[QSize] = None,
+        fit_size: Optional[QSize] = None,
+        device_pixel_ratio: float = 1.0,
     ) -> QImage:
+        """绘制同一套样式；浮窗按可用区域缩放，嵌入预览沿用原有尺寸限制。"""
+        if fit_size is not None and fit_size.isEmpty():
+            return QImage()
         latin = script == "latin"
         main_text = "LinK" if latin else "人"
         ruby_text = "link" if latin else "ひと"
@@ -569,6 +635,9 @@ class _FontSampleCanvas(QWidget):
             else 0
         )
         bounds = main_rect.united(ruby_rect)
+        if fit_size is not None:
+            # 斜体及部分字体的墨迹会伸出度量框，放大时仍要给这些笔画留空间。
+            bounds = bounds.united(main_path.boundingRect()).united(ruby_path.boundingRect())
         margin = max(
             stroke + stroke2,
             ruby_stroke + ruby_stroke2,
@@ -581,9 +650,27 @@ class _FontSampleCanvas(QWidget):
         ) + 4
         bounds = bounds.adjusted(-margin, -margin, margin, margin)
         scale = cls._SUPERSAMPLE
+        density = scale
+        material_scale = scale
+        if fit_size is not None:
+            # 样字在窗口中的逻辑倍率与屏幕采样密度分开，否则 Qt 会抵消放大效果。
+            zoom = min(fit_size.width() / bounds.width(), fit_size.height() / bounds.height())
+            logical_width, logical_height = bounds.width() * zoom, bounds.height() * zoom
+            # 柔化阴影需要数个浮点工作缓冲；超大窗口仍铺满显示，但限制后台图像分配。
+            pixel_budget = 1024 ** 2 if main_shadow_extra or ruby_shadow_extra else 4096 * 2160
+            density = min(
+                max(1.0, device_pixel_ratio),
+                math.sqrt(pixel_budget / (logical_width * logical_height)),
+                8192 / max(logical_width, logical_height),
+            )
+            scale = zoom * density
+            # 材质纹理单独采样，限制玻璃等逐像素效果的工作量；字形边缘始终按目标分辨率绘制。
+            material_scale = min(scale, 768 / max(bounds.width(), bounds.height()))
+        # 浮窗向下取整，防止小数 DPR 或非整数比例使成图溢出可用区域。
+        pixel_extent = math.floor if fit_size is not None else math.ceil
         image = QImage(
-            max(int(math.ceil(bounds.width() * scale)), 1),
-            max(int(math.ceil(bounds.height() * scale)), 1),
+            max(pixel_extent(bounds.width() * scale), 1),
+            max(pixel_extent(bounds.height() * scale), 1),
             QImage.Format.Format_ARGB32_Premultiplied,
         )
         image.fill(Qt.GlobalColor.transparent)
@@ -591,7 +678,7 @@ class _FontSampleCanvas(QWidget):
             _sample_material_factory(
                 colors,
                 effective_ruby_karaoke_colors(ruby_style),
-                supersample=scale,
+                supersample=material_scale,
                 margin=float(max(stroke + stroke2, ruby_stroke + ruby_stroke2)),
                 glass_groups=((main_path,), (ruby_path,)),
             )
@@ -601,6 +688,8 @@ class _FontSampleCanvas(QWidget):
         try:
             painter.setRenderHint(QPainter.RenderHint.Antialiasing)
             painter.setRenderHint(QPainter.RenderHint.TextAntialiasing)
+            if fit_size is not None:
+                painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
             painter.scale(scale, scale)
             painter.translate(-bounds.left(), -bounds.top())
             main_fill_rect = _ink_fill_rect(
@@ -751,7 +840,9 @@ class _FontSampleCanvas(QWidget):
         finally:
             painter.end()
             material_override.__exit__(None, None, None)
-        image.setDevicePixelRatio(scale)
+        image.setDevicePixelRatio(density)
+        if fit_size is not None:
+            return image
         return cls._fit_sample_image(image, max_ink_size=max_ink_size)
 
     @classmethod
@@ -763,24 +854,40 @@ class _FontSampleCanvas(QWidget):
         painter = QPainter(self)
         try:
             painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-            # Keep the sample theme-compatible while separating it slightly
-            # from the surrounding property card.
-            painter.setBrush(QColor("#202124" if palette().is_dark else "#F3F5F8"))
-            border = QColor(palette().input_border_focus)
-            if not border.isValid():
-                border = QColor("#FF5A6F")
-            painter.setPen(QPen(border, 1.5))
+            colors = palette()
+            if self._fit_to_window:
+                # 浮窗内是展示面，使用 Fluent 卡片的中性细边框，便于辨认样字本身的描边。
+                painter.setBrush(QColor(colors.card_bg))
+                frame_pen = QPen(QColor(colors.card_border), 1)
+            else:
+                painter.setBrush(QColor("#202124" if colors.is_dark else "#F3F5F8"))
+                border = QColor(colors.input_border_focus)
+                frame_pen = QPen(border if border.isValid() else QColor("#FF5A6F"), 1.5)
+                if self.hasFocus():
+                    frame_pen.setStyle(Qt.PenStyle.DashLine)
+            painter.setPen(frame_pen)
             painter.drawRoundedRect(
                 QRectF(self.rect()).adjusted(1, 1, -1, -1), 10, 10
             )
             if not self._sample.isNull():
                 logical = self._sample.deviceIndependentSize()
-                painter.drawPixmap(
-                    round((self.width() - logical.width()) / 2),
-                    round((self.height() - logical.height()) / 2),
-                    self._sample,
-                )
-            if self._rendering:
+                if self._fit_to_window:
+                    # 拖动边框时先等比显示上一帧，新的清晰样字在后台完成后替换。
+                    area = QRectF(self.rect()).adjusted(
+                        self._padding, self._padding, -self._padding, -self._padding
+                    )
+                    size = logical.scaled(area.size(), Qt.AspectRatioMode.KeepAspectRatio)
+                    target = QRectF(QPointF(), size)
+                    target.moveCenter(area.center())
+                    painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+                    painter.drawPixmap(target, self._sample, QRectF(self._sample.rect()))
+                else:
+                    painter.drawPixmap(
+                        round((self.width() - logical.width()) / 2),
+                        round((self.height() - logical.height()) / 2),
+                        self._sample,
+                    )
+            if self._rendering and (not self._fit_to_window or self._sample.isNull()):
                 overlay = QRectF(self.rect()).adjusted(2, 2, -2, -2)
                 painter.setPen(Qt.PenStyle.NoPen)
                 painter.setBrush(
@@ -793,7 +900,7 @@ class _FontSampleCanvas(QWidget):
                 painter.drawText(
                     overlay,
                     Qt.AlignmentFlag.AlignCenter,
-                    "正在渲染…",
+                    t("正在渲染…"),
                 )
         finally:
             painter.end()
@@ -814,17 +921,26 @@ class _FontSampleRenderTask(QRunnable):
         generation: int,
         *,
         max_ink_size: Optional[QSize] = None,
+        fit_size: Optional[QSize] = None,
+        device_pixel_ratio: float = 1.0,
     ) -> None:
         super().__init__()
         self._style = style
         self._script = script
         self._generation = generation
         self._max_ink_size = max_ink_size
+        self._fit_size = fit_size
+        self._device_pixel_ratio = device_pixel_ratio
         self.signals = _FontSampleRenderSignals()
 
     def run(self) -> None:
         try:
-            if self._max_ink_size is None:
+            if self._fit_size is not None:
+                image = _FontSampleCanvas._render_sample_image(
+                    self._style, self._script, fit_size=self._fit_size,
+                    device_pixel_ratio=self._device_pixel_ratio,
+                )
+            elif self._max_ink_size is None:
                 image = _FontSampleCanvas._render_sample_image(
                     self._style,
                     self._script,
@@ -850,12 +966,118 @@ def _scheme_display_name(scheme_key: str) -> str:
     return t("全局默认")
 
 
+class _RoleSampleButton(_FontSampleCanvas):
+    """整块角色样字响应鼠标和键盘，预设管理器的小样仍只用于展示。"""
+
+    activated = Signal()
+
+    def __init__(self, parent: QWidget) -> None:
+        super().__init__(
+            parent, max_ink_size=self._COMPACT_MAX_INK_SIZE, padding=self._COMPACT_PADDING
+        )
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        bind(self.setToolTip, "点击打开独立预览")
+        bind(self.setAccessibleDescription, "点击打开独立预览")
+
+    def mousePressEvent(self, event):  # noqa: N802
+        if event.button() == Qt.MouseButton.LeftButton:
+            event.accept()
+            return
+        super().mousePressEvent(event)
+
+    def mouseReleaseEvent(self, event):  # noqa: N802
+        if event.button() == Qt.MouseButton.LeftButton and self.rect().contains(event.position().toPoint()):
+            self.activated.emit()
+            event.accept()
+            return
+        super().mouseReleaseEvent(event)
+
+    def keyPressEvent(self, event):  # noqa: N802
+        if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter, Qt.Key.Key_Space):
+            if not event.isAutoRepeat():
+                self.activated.emit()
+            event.accept()
+            return
+        super().keyPressEvent(event)
+
+
+class _FontSampleWindow(FramelessDialog):
+    """沿用渲染模块取色器的 Fluent 窗框，以非模态方式独立查看样字。"""
+
+    renderRequested = Signal()
+
+    def __init__(self, owner: QWidget) -> None:
+        super().__init__(owner)
+        self._host_window = owner.window()
+        self._host_window.installEventFilter(self)
+        self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
+        self.setObjectName("SubtitleRoleSampleWindow")
+        self.setTitleBar(FluentTitleBar(self))
+        self.titleBar.titleLabel.setTextFormat(Qt.TextFormat.PlainText)
+        self.windowTitleChanged.connect(self.titleBar.titleLabel.setToolTip)
+        self.titleBar.setFixedHeight(36)
+        self.titleBar.hBoxLayout.setContentsMargins(16, 0, 0, 0)
+        self.titleBar.iconLabel.hide()
+        self.titleBar.minBtn.hide()
+        self.titleBar.maxBtn.hide()
+        self.titleBar.setDoubleClickEnabled(False)
+        icon_tip(self.titleBar.closeBtn, "关闭样字预览")
+        self.canvas = _FontSampleCanvas(self, fit_to_window=True)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(0)
+        # 将标题栏纳入布局，拉伸后关闭按钮始终贴右，整条标题栏都能用来拖动。
+        layout.addWidget(self.titleBar)
+        body = QVBoxLayout()
+        body.setContentsMargins(12, 4, 12, 12)
+        body.addWidget(self.canvas)
+        layout.addLayout(body, 1)
+        themed(self, lambda: f"QDialog#SubtitleRoleSampleWindow {{ background: {palette().shell_bg}; }}")
+        self.titleBar.raise_()
+        self.setMinimumSize(200, 144)
+        self.resize(360, 260)
+
+    def eventFilter(self, watched, event):  # noqa: N802
+        # 内嵌小样可能早已隐藏，直接监听宿主，关闭工作台时一并收起浮窗。
+        if (event.type() == QEvent.Type.Hide and watched is getattr(self, "_host_window", None)
+                and not watched.isMinimized()):
+            self.hide()
+        return super().eventFilter(watched, event)
+
+    def resizeEvent(self, event):  # noqa: N802
+        super().resizeEvent(event)
+        if self.isVisible():
+            self.renderRequested.emit()
+
+    def event(self, event):
+        result = super().event(event)
+        # 拖到另一台 DPI 不同的显示器时，即使逻辑尺寸没变也需要重新采样。
+        if event.type() == QEvent.Type.DevicePixelRatioChange and self.isVisible():
+            self.renderRequested.emit()
+        return result
+
+    def hideEvent(self, event):  # noqa: N802
+        self.canvas.cancel_sample()
+        # 关闭按钮可能尚未来得及收到鼠标移出事件，复用浮窗时须恢复标题栏的可拖动状态。
+        self.titleBar.closeBtn.setDown(False)
+        self.titleBar.closeBtn.setState(TitleBarButtonState.NORMAL)
+        super().hideEvent(event)
+
+    def showEvent(self, event):  # noqa: N802
+        super().showEvent(event)
+        self.renderRequested.emit()
+
+
 class _FontPreviewWidget(QWidget):
     """Small embedded sample owned exclusively by ``PropertyPanel``."""
 
     def __init__(self, parent: QWidget, *, compact: bool = False) -> None:
         super().__init__(parent)
         self.setObjectName("SubtitleFontPreviewWidget")
+        self._sample_window: Optional[_FontSampleWindow] = None
+        self._sample_window_requested = False
+        self._sample_window_context_allowed = True
         self._compact = bool(compact)
         if self._compact:
             outer = QVBoxLayout(self)
@@ -908,11 +1130,8 @@ class _FontPreviewWidget(QWidget):
             info_layout.addStretch(1)
             strip_layout.addLayout(info_layout, 1)
 
-            self.canvas = _FontSampleCanvas(
-                strip,
-                max_ink_size=_FontSampleCanvas._COMPACT_MAX_INK_SIZE,
-                padding=_FontSampleCanvas._COMPACT_PADDING,
-            )
+            self.canvas = _RoleSampleButton(strip)
+            self.canvas.activated.connect(self._open_sample_window)
             strip_layout.addWidget(self.canvas, 0, Qt.AlignmentFlag.AlignVCenter)
             outer.addWidget(strip)
             self.setSizePolicy(
@@ -930,6 +1149,7 @@ class _FontPreviewWidget(QWidget):
             self.target_caption.setObjectName("SubtitleFontPreviewTargetCaption")
             self.target_caption.setAlignment(Qt.AlignmentFlag.AlignCenter)
             layout.addWidget(self.target_caption)
+        self.target_caption.setTextFormat(Qt.TextFormat.PlainText)
         themed(
             self.target_caption,
             lambda: (
@@ -945,15 +1165,38 @@ class _FontPreviewWidget(QWidget):
         self._script = "japanese"
         self._sample_text = "人"
         self._ruby_text = "ひと"
-        self._render_generation = 0
-        self._render_busy = False
-        self._pending_render: Optional[tuple[int, Style, str]] = None
-        self._active_render_task: Optional[_FontSampleRenderTask] = None
-        self._render_debounce = QTimer(self)
-        self._render_debounce.setSingleShot(True)
-        self._render_debounce.setInterval(80)
-        self._render_debounce.timeout.connect(self._dispatch_render)
         self._refresh_sample()
+
+    def sample_window_visible(self) -> bool:
+        return self._sample_window is not None and self._sample_window.isVisible()
+
+    def set_sample_window_context_allowed(self, allowed: bool) -> None:
+        """切页或导出仅暂时隐藏浮窗；返回编辑区时沿用用户上次的开关和窗口位置。"""
+        self._sample_window_context_allowed = allowed
+        if self._sample_window is not None:
+            self._sample_window.setVisible(allowed and self._sample_window_requested)
+
+    def _sample_window_dismissed(self) -> None:
+        """只有用户关窗或按 Esc 时才取消后续恢复，普通 hide 不会结束对话框。"""
+        self._sample_window_requested = False
+
+    def _open_sample_window(self) -> None:
+        """每个角色页复用一个浮窗，再次点击时保留用户选好的窗口位置和大小。"""
+        if self._sample_window is None:
+            self._sample_window = _FontSampleWindow(self)
+            self._sample_window.renderRequested.connect(self._refresh_sample_window)
+            self._sample_window.rejected.connect(self._sample_window_dismissed)
+        self._sample_window_requested = True
+        if self._sample_window_context_allowed:
+            self._sample_window.show()
+            self._sample_window.raise_()
+            self._sample_window.activateWindow()
+
+    def _refresh_sample_window(self) -> None:
+        if self.sample_window_visible():
+            bind(self._sample_window.setWindowTitle, "样式预览 · {name}",
+                 name=_scheme_display_name(self._scheme_key))
+            self._sample_window.canvas.request_sample(self._resolved_style, self._script)
 
     def set_preview_state(self, style: Style, scheme_key: str, script: str) -> None:
         self._style = replace(
@@ -993,55 +1236,9 @@ class _FontPreviewWidget(QWidget):
         )
         self._sample_text = "LinK" if self._script == "latin" else "人"
         self._ruby_text = "リンク" if self._script == "latin" else "ひと"
-        self._render_generation += 1
-        resolved = _resolve_font_preview_families(
+        self._resolved_style = _resolve_font_preview_families(
             style_for_role(self._style, role_label)
         )
-        self._pending_render = (
-            self._render_generation,
-            resolved,
-            self._script,
-        )
-        self.canvas.set_rendering(True)
-        self._render_debounce.start()
-
-    def _dispatch_render(self) -> None:
-        if self._render_busy or self._pending_render is None:
-            return
-        generation, style, script = self._pending_render
-        self._pending_render = None
-        self._render_busy = True
-        task = _FontSampleRenderTask(
-            style,
-            script,
-            generation,
-            max_ink_size=self.canvas._max_ink_size if self._compact else None,
-        )
-        self._active_render_task = task
-        task.signals.completed.connect(
-            self._on_render_completed,
-            Qt.ConnectionType.QueuedConnection,
-        )
-        task.signals.failed.connect(
-            self._on_render_failed,
-            Qt.ConnectionType.QueuedConnection,
-        )
-        QThreadPool.globalInstance().start(task)
-
-    def _on_render_completed(self, image: QImage, generation: int) -> None:
-        if generation == self._render_generation:
-            self.canvas.apply_sample(image)
-        self._finish_render_task()
-
-    def _on_render_failed(self, _generation: int) -> None:
-        self._finish_render_task()
-
-    def _finish_render_task(self) -> None:
-        self._render_busy = False
-        self._active_render_task = None
-        if self._pending_render is not None:
-            self._render_debounce.start()
-            return
-        self.canvas.set_rendering(False)
-
-
+        if not self.isHidden() or not self.sample_window_visible():
+            self.canvas.request_sample(self._resolved_style, self._script)
+        self._refresh_sample_window()

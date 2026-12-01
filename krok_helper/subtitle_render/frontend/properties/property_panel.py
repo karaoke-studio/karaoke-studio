@@ -1902,13 +1902,24 @@ class PropertyPanel(QWidget):
     def _sync_font_preview(self) -> None:
         if not hasattr(self, "_font_preview_widget"):
             return
-        if not self._font_preview_requested or self.currentIndex() != 0:
+        inline_visible = self._font_preview_requested and self.currentIndex() == 0
+        if not inline_visible and not self._font_preview_widget.sample_window_visible():
             return
         self._font_preview_widget.set_preview_state(
             self._style,
             self.current_scheme_key(),
             self.current_font_script(),
         )
+
+    def set_role_sample_context_allowed(self, allowed: bool) -> None:
+        """让独立样字窗跟随编辑工作区，恢复时补上隐藏期间的角色和样式修改。"""
+        preview = getattr(self, "_font_preview_widget", None)
+        if preview is None:
+            return
+        was_visible = preview.sample_window_visible()
+        preview.set_sample_window_context_allowed(allowed)
+        if not was_visible and preview.sample_window_visible():
+            self._sync_font_preview()
 
     def _toggle_font_preview(self) -> None:
         self._font_preview_requested = not self._font_preview_requested
