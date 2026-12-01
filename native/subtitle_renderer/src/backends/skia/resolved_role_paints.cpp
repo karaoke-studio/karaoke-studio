@@ -45,14 +45,27 @@ const SkRect& RolePaintBounds::forRole(int role) const {
     return it == roles.end() ? line : it->second.ink;
 }
 
-const SkRect& RolePaintBounds::forRoleRuby(int role) const {
+const SkRect& RolePaintBounds::forBodyPaint(int role) const {
     const auto it = roles.find(role);
-    return it == roles.end() ? allRuby : it->second.rubyInk;
+    return it == roles.end() ? line : it->second.combinedInk;
 }
 
-const SkRect& RolePaintBounds::forRoleCombined(int role) const {
+const SkRect& RolePaintBounds::forReadingPaint(int role, ReadingPaintDomain domain) const {
     const auto it = roles.find(role);
-    return it == roles.end() ? lineWithRuby : it->second.combinedInk;
+    if (it == roles.end()) return line;
+    if (domain == ReadingPaintDomain::Upper) return it->second.rubyInk;
+    if (domain == ReadingPaintDomain::Lower) return it->second.lowerInk;
+    return it->second.combinedInk;
+}
+
+ReadingPaintDomain readingPaintDomain(const QJsonObject& group, const TextStyle& roleStyle) {
+    if (!group.value("lower").toBool())
+        return roleStyle.rubyColorsFollowMain ? ReadingPaintDomain::Body : ReadingPaintDomain::Upper;
+    const auto domain = group.value("lower_paint_domain").toString();
+    if (domain == "body") return ReadingPaintDomain::Body;
+    if (domain == "upper") return ReadingPaintDomain::Upper;
+    if (domain == "lower") return ReadingPaintDomain::Lower;
+    throw BackendError("Skia 下方注音缺少有效的整行绘制范围");
 }
 
 std::optional<int> RolePaintBounds::leftmostRole() const {
@@ -82,18 +95,21 @@ RolePaintBounds collectRolePaintBounds(const ::subtitle::skia::ResolvedLine& lin
     for (auto& [role, domain] : bounds.roles) {
         domain.combinedInk = domain.ink;
     }
-    bounds.lineWithRuby = bounds.line;
     return bounds;
 }
 
-void joinRubyPaintBounds(RolePaintBounds& bounds, const QJsonObject& source, const TextLine& line, double dpr) {
+void joinRubyPaintBounds(RolePaintBounds& bounds, const QJsonObject& source, const TextLine& line,
+                         const TextStyle& base, std::span<const TextStyle> styles, double dpr) {
     const auto groups = source.value(QStringLiteral("ruby_groups")).toArray();
     for (const auto& groupVal : groups) {
         const auto group = groupVal.toObject();
-        if (group.value(QStringLiteral("lower")).toBool()) continue;
         const int styleCell = group.value(QStringLiteral("style_cell")).toInt(-1);
         const int role = (styleCell >= 0 && styleCell < int(line.chars.size()))
             ? line.chars[styleCell].styleIndex : -1;
+        const auto paintDomain = readingPaintDomain(group, role < 0 ? base : styles[role]);
+        auto& domain = bounds.roles[role];
+        auto& readingInk = paintDomain == ReadingPaintDomain::Body ? domain.combinedInk
+            : paintDomain == ReadingPaintDomain::Upper ? domain.rubyInk : domain.lowerInk;
         const auto units = group.value(QStringLiteral("units")).toArray();
         for (const auto& unitVal : units) {
             const auto unit = unitVal.toObject();
@@ -114,16 +130,9 @@ void joinRubyPaintBounds(RolePaintBounds& bounds, const QJsonObject& source, con
                     rect.fBottom = float(wb * dpr);
                 }
             }
-            bounds.roles[role].rubyInk.join(rect);
-            bounds.allRuby.join(rect);
+            readingInk.join(rect);
         }
     }
-    for (auto& [role, domain] : bounds.roles) {
-        domain.combinedInk = domain.ink;
-        if (!domain.rubyInk.isEmpty()) domain.combinedInk.join(domain.rubyInk);
-    }
-    bounds.lineWithRuby = bounds.line;
-    if (!bounds.allRuby.isEmpty()) bounds.lineWithRuby.join(bounds.allRuby);
 }
 
 void resolveRoleBodyPaints(::subtitle::skia::ResolvedLine& line, const TextLine& source, const TextStyle& base,
@@ -139,7 +148,7 @@ void resolveRoleBodyPaints(::subtitle::skia::ResolvedLine& line, const TextLine&
         return isGlyphGradient(paint) || isGlyphMaterial(paint);
     };
     const auto prepareScanline = [&](::subtitle::skia::BodyPaint& prepared, const TextStyle& look,
-                                     const SkRect& ink, bool glyph) {
+                                     const SkRect& ink, float pad, bool glyph) {
         if (!line.scanline.enabled) return;
         const PaintStyle* layers[]{&look.beforeStroke2Paint, &look.afterStroke2Paint,
                                   &look.beforeStrokePaint, &look.afterStrokePaint,
@@ -149,7 +158,7 @@ void resolveRoleBodyPaints(::subtitle::skia::ResolvedLine& line, const TextLine&
                 const auto& sourcePaint = *layers[2 * layer + line.scanline.paint.sourceAfter(phase)];
                 if (isGlyphGradient(sourcePaint) != glyph) continue;
                 prepared.scanlineGradients[layer][phase] = ::subtitle::skia::scanlineGradient(
-                    sourcePaint, ink, bounds.outlinePad, line.scanline.paint, canvasBounds);
+                    sourcePaint, ink, pad, line.scanline.paint, canvasBounds);
             }
     };
     std::map<int, ::subtitle::skia::BodyPaint> glyphBasePaints;
@@ -165,11 +174,7 @@ void resolveRoleBodyPaints(::subtitle::skia::ResolvedLine& line, const TextLine&
             || (outline && (isGlyphDomain(look.beforeStrokePaint) || isGlyphDomain(look.afterStrokePaint)))
             || (outer && (isGlyphDomain(look.beforeStroke2Paint) || isGlyphDomain(look.afterStroke2Paint)));
         ::subtitle::skia::BodyPaint prepared;
-        const auto roleInkRect = [&]() -> const SkRect& {
-            return (look.rubyColorsFollowMain && !domain.rubyInk.isEmpty())
-                ? domain.combinedInk
-                : (!domain.ink.isEmpty() ? domain.ink : bounds.line);
-        };
+        const auto& roleInk = bounds.forBodyPaint(role);
         const auto prepare = [&](const PaintStyle& paint, ::subtitle::skia::ImageFill& image,
                                    ::subtitle::skia::MaterialPaint& material, bool stroke) {
             if (paint.mode == "solid") return sk_sp<SkShader>{};
@@ -179,10 +184,10 @@ void resolveRoleBodyPaints(::subtitle::skia::ResolvedLine& line, const TextLine&
             }
             if (paint.gradientSpace == "glyph") return sk_sp<SkShader>{};
             if (isMaterialMode(paint.mode)) {
-                material = ::subtitle::skia::surfaceMaterial(paint, roleInkRect(), scale);
+                material = ::subtitle::skia::surfaceMaterial(paint, roleInk, scale);
                 return sk_sp<SkShader>{};
             }
-            return ::subtitle::skia::lineGradient(paint, roleInkRect(), bounds.outlinePad, canvasBounds);
+            return ::subtitle::skia::lineGradient(paint, roleInk, bounds.outlinePad, canvasBounds);
         };
         prepared.gradients = {prepare(look.beforeFillPaint, prepared.images.body[0], prepared.materials.body[0], false),
                               prepare(look.afterFillPaint, prepared.images.body[1], prepared.materials.body[1], false)};
@@ -196,7 +201,7 @@ void resolveRoleBodyPaints(::subtitle::skia::ResolvedLine& line, const TextLine&
                                                prepared.materials.outer[0], true),
                                        prepare(look.afterStroke2Paint, prepared.images.outer[1],
                                                prepared.materials.outer[1], true)};
-        prepareScanline(prepared, look, roleInkRect(), false);
+        prepareScanline(prepared, look, roleInk, bounds.outlinePad, false);
         if (hasGlyphSpace) {
             glyphBasePaints.emplace(role, std::move(prepared));
         } else {
@@ -210,12 +215,13 @@ void resolveRoleBodyPaints(::subtitle::skia::ResolvedLine& line, const TextLine&
         if (auto it = glyphBasePaints.find(role); it != glyphBasePaints.end()) {
             const auto& look = role < 0 ? base : styles[role];
             const SkRect cellInk = line.cells[index].path.computeTightBounds();
+            const float pad = ::subtitle::skia::outlineVisualPad(look.strokeWidth, look.stroke2Width, scale);
             auto cellPaint = it->second;
             const auto overrideGlyph = [&](const PaintStyle& paint, sk_sp<SkShader>& target,
                                          ::subtitle::skia::MaterialPaint& material) {
                 if (cellInk.isEmpty()) return;
                 if (isGlyphGradient(paint))
-                    target = ::subtitle::skia::lineGradient(paint, cellInk, bounds.outlinePad, canvasBounds);
+                    target = ::subtitle::skia::lineGradient(paint, cellInk, pad, canvasBounds);
                 else if (isGlyphMaterial(paint))
                     material = ::subtitle::skia::surfaceMaterial(paint, cellInk, scale);
             };
@@ -229,7 +235,7 @@ void resolveRoleBodyPaints(::subtitle::skia::ResolvedLine& line, const TextLine&
                 overrideGlyph(look.beforeStroke2Paint, cellPaint.outerGradients[0], cellPaint.materials.outer[0]);
                 overrideGlyph(look.afterStroke2Paint, cellPaint.outerGradients[1], cellPaint.materials.outer[1]);
             }
-            prepareScanline(cellPaint, look, cellInk, true);
+            prepareScanline(cellPaint, look, cellInk, pad, true);
             line.cells[index].bodyPaintIndex = int(line.roleBodyPaints.size());
             line.roleBodyPaints.push_back(std::move(cellPaint));
         } else {
@@ -255,9 +261,9 @@ void resolveRoleGlows(::subtitle::skia::ResolvedLine& line, const TextLine& sour
     // The existing GPU composites phase layers in first-use role order.
     for (std::size_t index = 0; index < line.cells.size(); ++index) {
         const int role = source.chars[index].styleIndex;
+        const auto& style = role < 0 ? base : styles[role];
         auto [it, inserted] = groups.try_emplace(role, -1);
         if (inserted) {
-            const auto& style = role < 0 ? base : styles[role];
             const auto glow = skiaStaticGlow(style);
             if (glow.before.radius > 0 || glow.after.radius > 0) {
                 ::subtitle::skia::GlowGradients gradients;
@@ -265,9 +271,8 @@ void resolveRoleGlows(::subtitle::skia::ResolvedLine& line, const TextLine& sour
                 const bool hasBitmapFallback = !hasTextBounds && bitmapGradients && !horizontalBitmapSpan.isEmpty();
                 if (hasTextBounds || hasBitmapFallback) {
                     const auto shader = [&](const PaintStyle& paint) {
-                        auto ink = hasTextBounds
-                            ? (paint.mode == "gradient_horizontal" ? gradientBounds->forRole(role) : gradientBounds->line)
-                            : horizontalBitmapSpan;
+                        if (paint.gradientSpace == "glyph") return sk_sp<SkShader>{};
+                        auto ink = hasTextBounds ? gradientBounds->forBodyPaint(role) : horizontalBitmapSpan;
                         if (hasTextBounds && role < 0 && paint.mode == "gradient_horizontal" && !horizontalBitmapSpan.isEmpty()) {
                             ink.fLeft = std::min(ink.fLeft, horizontalBitmapSpan.left());
                             ink.fRight = std::max(ink.fRight, horizontalBitmapSpan.right());
@@ -290,13 +295,32 @@ void resolveRoleGlows(::subtitle::skia::ResolvedLine& line, const TextLine& sour
         if (it->second < 0) continue;
         auto& group = line.roleGlows[it->second];
         auto& cell = line.cells[index];
-        if (!cell.path.isEmpty()) group.cells.push_back(index);
-        if (bitmapGradients && cell.bitmap && cell.bitmap->decorate)
-            cell.bitmap->glowGradients = group.gradients;
+        if (cell.path.isEmpty() && !(bitmapGradients && cell.bitmap && cell.bitmap->decorate)) continue;
+        auto gradients = group.gradients;
+        const auto glyphPhase = [&](const PaintStyle& paint, bool after) {
+            return (after ? group.glow.after : group.glow.before).radius > 0
+                && isGradientMode(paint.mode) && paint.gradientSpace == "glyph";
+        };
+        cell.glyphGlow = {glyphPhase(style.beforeGlowPaint, false), glyphPhase(style.afterGlowPaint, true)};
+        if (cell.glyphGlow[0] || cell.glyphGlow[1]) {
+            const auto ink = cell.bitmap ? cell.bitmap->box : cell.path.computeTightBounds();
+            const auto pad = ::subtitle::skia::outlineVisualPad(style.strokeWidth, style.stroke2Width, layoutScale);
+            if (cell.glyphGlow[0])
+                gradients[0] = ::subtitle::skia::lineGradient(style.beforeGlowPaint, ink, pad, canvasBounds);
+            if (cell.glyphGlow[1])
+                gradients[1] = ::subtitle::skia::lineGradient(style.afterGlowPaint, ink, pad, canvasBounds);
+        }
+        if (cell.bitmap) {
+            cell.bitmap->glowGradients = std::move(gradients);
+        } else {
+            cell.glowGradients = std::move(gradients);
+            group.cells.push_back(index);
+        }
     }
 }
 
-void resolveRoleShadows(::subtitle::skia::ResolvedLine& line, const TextLine& source, std::span<const TextStyle> styles,
+void resolveRoleShadows(::subtitle::skia::ResolvedLine& line, const TextLine& source, const TextStyle& base,
+                       std::span<const TextStyle> styles,
                        const RolePaintBounds* bounds, SkiaImageFillCache& images, float layoutScale,
                        const SkRect& canvasBounds) {
     std::map<int, ::subtitle::skia::StaticShadow> roles;
@@ -304,14 +328,12 @@ void resolveRoleShadows(::subtitle::skia::ResolvedLine& line, const TextLine& so
     for (std::size_t index = 0; index < source.chars.size(); ++index) {
         const auto& cell = source.chars[index];
         const int role = cell.styleIndex;
-        if (role < 0) {
-            line.cellShadows.push_back(line.shadow);
-            continue;
-        }
         auto [entry, inserted] = roles.try_emplace(role);
         auto& shadow = entry->second;
-        const auto& look = styles[role];
-        if (inserted) {
+        const auto& look = role < 0 ? base : styles[role];
+        if (inserted && role < 0) {
+            shadow = line.shadow;
+        } else if (inserted) {
             shadow = skiaStaticShadow(look);
             if (bounds) {
                 const auto prepare = [&](auto& state, const PaintStyle& paint) {
@@ -320,7 +342,7 @@ void resolveRoleShadows(::subtitle::skia::ResolvedLine& line, const TextLine& so
                         state.image = images.fill(paint, layoutScale);
                         state.color = SkColorSetARGB(paint.color.alpha, paint.color.red, paint.color.green, paint.color.blue);
                     } else if (hasVisibleGradientStops(paint)) {
-                        const auto& ink = paint.mode == "gradient_horizontal" ? bounds->forRole(role) : bounds->line;
+                        const auto& ink = bounds->forBodyPaint(role);
                         if (!ink.isEmpty())
                             state.shader = ::subtitle::skia::lineGradient(paint, ink, bounds->outlinePad, canvasBounds);
                     }
@@ -330,13 +352,16 @@ void resolveRoleShadows(::subtitle::skia::ResolvedLine& line, const TextLine& so
             }
         }
         auto cellShadow = shadow;
-        if (bounds && index < line.cells.size() && !line.cells[index].path.isEmpty()) {
+        if (bounds && !line.cells[index].path.isEmpty()) {
             const SkRect cellInk = line.cells[index].path.computeTightBounds();
             if (!cellInk.isEmpty()) {
+                const float pad = ::subtitle::skia::outlineVisualPad(look.strokeWidth, look.stroke2Width, layoutScale);
                 const auto overrideGlyph = [&](auto& state, const PaintStyle& paint) {
                     if (state.enabled && isGradientMode(paint.mode) && paint.gradientSpace == "glyph"
-                        && hasVisibleGradientStops(paint))
-                        state.shader = ::subtitle::skia::lineGradient(paint, cellInk, bounds->outlinePad, canvasBounds);
+                        && hasVisibleGradientStops(paint)) {
+                        state.shader = ::subtitle::skia::lineGradient(paint, cellInk, pad, canvasBounds);
+                        state.glyphShader = true;
+                    }
                 };
                 overrideGlyph(cellShadow.before, look.beforeDecorPaint);
                 overrideGlyph(cellShadow.after, look.afterDecorPaint);

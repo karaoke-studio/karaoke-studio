@@ -127,7 +127,7 @@ SkPaint PreparedGlow::strokePaint() const {
 }
 
 void PreparedGlow::appendCell(const SkPath& path, const SkMatrix& peak, const GlowGradients& gradients,
-                              const GlowImages& images) {
+                              const GlowImages& images, std::array<bool, 2> glyphSpace) {
     if (path.isEmpty()) {
         cells_.emplace_back();
         return;
@@ -142,7 +142,7 @@ void PreparedGlow::appendCell(const SkPath& path, const SkMatrix& peak, const Gl
     if (!peak.isIdentity()) ink_.join(peak.mapRect(bounds));
     for (std::size_t phase = 0; phase < gradients.size(); ++phase)
         hasGradient_[phase] |= bool(gradients[phase]) || bool(images[phase]);
-    cells_.push_back({std::move(outline), gradients, images});
+    cells_.push_back({std::move(outline), gradients, images, glyphSpace});
 }
 
 SkRect PreparedGlow::sourceBounds() const {
@@ -194,7 +194,8 @@ bool PreparedGlow::visible(bool after) const {
 }
 
 void PreparedGlow::drawCell(SkCanvas& canvas, std::size_t index, bool after, std::optional<float> edge,
-                            const SkPath* posed, float opacity, bool vertical, bool reverse, bool sampleCoverage) const {
+                            const SkPath* posed, float opacity, bool vertical, bool reverse, bool sampleCoverage,
+                            const SkMatrix* pose) const {
     const auto& cell = cells_[index];
     const auto& path = posed ? *posed : cell.path;
     if (!visible(after) || path.isEmpty() || opacity <= 0) return;
@@ -210,6 +211,7 @@ void PreparedGlow::drawCell(SkCanvas& canvas, std::size_t index, bool after, std
     auto paint = posed ? strokePaint() : SkPaint{};
     paint.setAntiAlias(true);
     auto shader = cellShader(cell, after);
+    if (shader && pose && cell.glyphSpace[after]) shader = shader->makeWithLocalMatrix(*pose);
     paint.setColor(shader ? SK_ColorWHITE : after ? after_ : before_);
     if (opacity < 1.f) paint.setAlphaf(paint.getAlphaf() * opacity);
     if (sampleCoverage && posed && !shader) {

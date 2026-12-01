@@ -22,9 +22,10 @@ struct ShadowState {
     float blur = 0, spread = 0;
     sk_sp<SkShader> shader;
     ImageFill image;
+    bool glyphShader = false;
 
     bool visible() const { return enabled && (x != 0 || y != 0 || blur > 0 || spread > 0)
-        && (shader || image || (color >> 24)); }
+        && (shader || glyphShader || image || (color >> 24)); }
     bool soft() const { return blur > 0.f || spread > 0.f; }
     float extent() const { return visible() ? blur + spread : 0.f; }
 };
@@ -41,18 +42,18 @@ inline void configureShadowBrush(SkPaint& brush, const ShadowState& state) {
 
 template <class DrawSilhouette>
 inline void drawShadowState(SkCanvas& canvas, const ShadowState& state, float opacity,
-                            DrawSilhouette&& drawSilhouette) {
+                            DrawSilhouette&& drawSilhouette, const SkMatrix* pose = nullptr) {
+    auto shader = state.image ? state.image.shaderAt(canvas.getTotalMatrix()) : state.shader;
+    if (shader && pose && state.glyphShader) shader = shader->makeWithLocalMatrix(*pose);
     if (!state.soft()) {
         SkPaint brush;
         brush.setAntiAlias(true);
-        auto shader = state.image ? state.image.shaderAt(canvas.getTotalMatrix()) : state.shader;
         brush.setColor(shader ? SK_ColorWHITE : state.color);
         brush.setShader(std::move(shader));
         if (opacity < 1.f) brush.setAlphaf(brush.getAlphaf() * opacity);
         drawSilhouette(brush);
         return;
     }
-    auto shader = state.image ? state.image.shaderAt(canvas.getTotalMatrix()) : state.shader;
     SkPaint layerPaint;
     if (state.blur > 0.f)
         layerPaint.setImageFilter(SkImageFilters::Blur(state.blur / 3.f, state.blur / 3.f,
@@ -131,7 +132,7 @@ struct StaticShadow {
     void drawAt(SkCanvas& canvas, const std::vector<Cell>& cells, const SkRect& ink,
                 int time, float edge, bool complete, float beforePad, bool vertical, bool reverse,
                 bool noWipe, float opacity = 1.f,
-                std::span<const StaticShadow> cellShadows = {}) const {
+                std::span<const StaticShadow> cellShadows = {}, bool shareUniformPhases = false) const {
         const auto inPhase = [&](const Cell& cell, bool sung) {
             return horizontalShadowPhase(cell, time, noWipe) != (sung ? ShadowPhase::Before : ShadowPhase::After);
         };
@@ -145,7 +146,8 @@ struct StaticShadow {
             canvas.drawPath(cell.path, brush);
         };
         const auto paint = [&](bool sung, const SkRect* clip) {
-            if (!cellShadows.empty()) {
+            const auto& state = sung ? after : before;
+            if (!cellShadows.empty() && (!shareUniformPhases || state.glyphShader)) {
                 SkAutoCanvasRestore keep(&canvas, clip != nullptr);
                 if (clip) canvas.clipRect(*clip, SkClipOp::kIntersect, true);
                 for (std::size_t index = 0; index < cells.size(); ++index) {
@@ -160,7 +162,6 @@ struct StaticShadow {
                 }
                 return;
             }
-            const auto& state = sung ? after : before;
             if (!state.visible()) return;
             SkAutoCanvasRestore restore(&canvas, true);
             // The front clips the silhouette in the line's coordinates
@@ -262,7 +263,7 @@ struct StaticShadow {
                         else if (cell.outline) canvas.drawPath(cell.outline->path, paint);
                     }
                     canvas.drawPath(path, paint);
-                });
+                }, pose.transform.transformed ? &pose.transform.matrix : nullptr);
             }
         }
     }

@@ -780,7 +780,8 @@ void PreparedScene::drawLine(SkCanvas& canvas, const Line& line, int tMs, bool t
                         const auto* ink = state.animatedInk ? &*state.animatedInk : nullptr;
                         // Role glows clip on the line's physical wipe side, like the line glow.
                         layer.drawCell(*source.surface->getCanvas(), local, after, edge, ink,
-                                       state.transform.opacity * titleOpacity, line.vertical, line.wipeRightToLeft);
+                                       state.transform.opacity * titleOpacity, line.vertical, line.wipeRightToLeft,
+                                       false, ink ? &state.transform.matrix : nullptr);
                     }
                     layer.composite(canvas, source);
                 }

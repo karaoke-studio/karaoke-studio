@@ -93,6 +93,12 @@ def lower_appearance(style, *, legacy_vertical_gradient=False):
     colors = effective_ruby_karaoke_colors(style)
     result = {'paint': {'before': list(rgba(colors.before.text.color)),
                         'after': list(rgba(colors.after.text.color))}}
+    if style.ruby_colors_follow_main:
+        result['lower_paint_domain'] = 'body'
+    elif style.lower_ruby_follow_upper or not style.lower_ruby_style:
+        result['lower_paint_domain'] = 'upper'
+    else:
+        result['lower_paint_domain'] = 'lower'
     gradients, static_gradients, images, materials = {}, {}, {}, {}
     for phase, palette in (('before', colors.before), ('after', colors.after)):
         fill = palette.text

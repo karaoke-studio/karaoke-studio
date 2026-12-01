@@ -49,6 +49,8 @@ void recolor(StaticGlow& glow, const ColorMap& colors) {
 }
 void recolor(ResolvedCell& cell, const ColorMap& colors) {
     if (cell.bitmap) throw BackendError("Skia bitmap update needs full configuration");
+    if (cell.glowGradients[0] || cell.glowGradients[1])
+        throw BackendError("Skia painted glow update needs full configuration");
     recolor(cell.before, colors); recolor(cell.after, colors);
     for (auto* outline : {&cell.outline, &cell.outerOutline})
         if (*outline) { recolor((*outline)->before, colors); recolor((*outline)->after, colors); }
@@ -77,12 +79,13 @@ void recolor(ResolvedSubtitleInput& input, const ColorMap& colors) {
                     || group.outlineGradients[i] || group.outerOutlineGradients[i]
                     || group.outlineImages[i] || group.outerOutlineImages[i]
                     || group.outlineMaterials[i] || group.outerOutlineMaterials[i]
-                    || group.glowGradients[i] || group.glowImages[i])
+                    || group.glowImages[i])
                     throw BackendError("Skia reading paint update needs full configuration");
             for (const auto& paint : group.cellPaints)
                 if (!plain(paint)) throw BackendError("Skia reading role paint update needs full configuration");
             for (auto& cell : group.cells) recolor(cell, colors);
             recolor(group.shadow, colors);
+            for (auto& shadow : group.cellShadows) recolor(shadow, colors);
             if (group.glow) recolor(*group.glow, colors);
         }
     }

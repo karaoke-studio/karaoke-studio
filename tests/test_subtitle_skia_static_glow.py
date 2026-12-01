@@ -421,19 +421,20 @@ PLAIN_GRADIENT_CASES = [
 ]
 
 
-def plain_gradient_glow(project, reading, mode, ruby, shared, fade):
+def plain_gradient_glow(project, reading, mode, ruby, shared, fade, *, body_scope='glyph', ruby_scope='glyph'):
     track, style = glowing_ruby(reading, 'two_groups') if ruby else glow_source(project, 'split')
     paint = PaintFill(mode=mode, start_color='#CCF02440', end_color='#CC247CE0',
                      split_stops=[(0, '#CCF02440'), (45, '#CC247CE0'), (100, '#CC247CE0')])
 
-    def apply(palette):
+    def apply(palette, scope):
+        scoped = replace(paint, gradient_space=scope)
         if mode == 'split_vertical':
-            return replace(palette, after=replace(palette.after, shadow=paint))
-        return replace(palette, before=replace(palette.before, shadow=paint))
+            return replace(palette, after=replace(palette.after, shadow=scoped))
+        return replace(palette, before=replace(palette.before, shadow=scoped))
 
-    style = replace(style, karaoke_colors=apply(style.karaoke_colors))
+    style = replace(style, karaoke_colors=apply(style.karaoke_colors, body_scope))
     if ruby:
-        style = replace(style, ruby_colors_follow_main=False, ruby_karaoke_colors=apply(style.ruby_karaoke_colors),
+        style = replace(style, ruby_colors_follow_main=False, ruby_karaoke_colors=apply(style.ruby_karaoke_colors, ruby_scope),
                         ruby_horizontal_gradient_with_main=shared)
     if fade:
         style = replace(style, entry_anim='fade', entry_lead_ms=300, exit_anim='fade', exit_fade_ms=300)
@@ -463,7 +464,10 @@ def test_plain_gradient_glow_keeps_previous_scene_when_capability_is_missing(
 def test_plain_gradient_glow_matches_actual_gpu(binary, project, reading, mode, ruby, shared, fade):
     from test_subtitle_render_gpu_backend import _render_g1_frames
 
-    track, style = plain_gradient_glow(project, reading, mode, ruby, shared, fade)
+    # D2D spans the main line. Its independent readings span one group each
+    # (a single "A" here); shared horizontal readings span the main line.
+    track, style = plain_gradient_glow(project, reading, mode, ruby, shared, fade,
+                                      body_scope='line', ruby_scope='line' if shared else 'glyph')
     times = sorted({*TIMES, *UPPER_TIMES}) if ruby else TIMES
     ir = upper_ir(binary, (track, style), 1)
     if fade:

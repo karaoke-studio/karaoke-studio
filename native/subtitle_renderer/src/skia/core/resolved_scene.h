@@ -47,6 +47,8 @@ struct ResolvedCell {
     // A reading's own pivot for affine owner motion, kept apart from the
     // singing pivot so a zoom pulse and a geometry transition compose.
     std::optional<SkPoint> affinePivot;
+    std::array<bool, 2> glyphGlow{};
+    GlowGradients glowGradients{};
 };
 struct ResolvedRubyGroup {
     std::vector<ResolvedCell> cells;
@@ -59,7 +61,6 @@ struct ResolvedRubyGroup {
     std::array<sk_sp<SkShader>, 2> fillGradients;
     std::array<ImageFill, 2> fillImages;
     int glowStyle = -1;
-    GlowGradients glowGradients;
     bool rightToLeft = false;
     std::optional<std::size_t> utopiaExitOwner;
     std::array<sk_sp<SkShader>, 2> outlineGradients, outerOutlineGradients;
@@ -72,6 +73,7 @@ struct ResolvedRubyGroup {
     std::array<MaterialPaint, 2> fillMaterials{}, outlineMaterials{}, outerOutlineMaterials{};
     std::vector<BodyPaint> cellPaints;
     float wipeFeather = 0.f;
+    std::vector<StaticShadow> cellShadows;
 };
 enum class ParticleEntryGlow { None, Standard, SampledSymbols };
 

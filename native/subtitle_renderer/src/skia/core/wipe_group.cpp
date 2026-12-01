@@ -92,7 +92,8 @@ SkMatrix readingDrip(const ResolvedCell& cell, const SkMatrix& pose) {
 
 PreparedWipeGroup::PreparedWipeGroup(const ResolvedRubyGroup& group, bool noWipe, bool vertical,
                                      std::optional<std::size_t> glowOffset)
-    : cells_(group.cells), shadow_(group.shadow), glowOffset_(glowOffset), fadeOwner_(group.fadeOwner),
+    : cells_(group.cells), shadow_(group.shadow), cellShadows_(group.cellShadows),
+      glowOffset_(glowOffset), fadeOwner_(group.fadeOwner),
       utopiaExitOwner_(group.utopiaExitOwner),
       noWipe_(noWipe), vertical_(vertical), rightToLeft_(group.rightToLeft),
       spinPivot_(group.spinPivot), affine_(group.affine), lower_(group.lower),
@@ -106,6 +107,8 @@ PreparedWipeGroup::PreparedWipeGroup(const ResolvedRubyGroup& group, bool noWipe
       cellPaints_(group.cellPaints),
       wipeFeather_(std::isfinite(group.wipeFeather) ? std::max(group.wipeFeather, 0.f) : 0.f) {
     if (cells_.empty() || cells_.size() > 4096) throw std::runtime_error("Skia 注音组单元数量无效");
+    if (!cellShadows_.empty() && cellShadows_.size() != cells_.size())
+        throw std::runtime_error("Skia 注音阴影单元数量无效");
     int previousEnd = -172800000;
     bounds_ = SkRect::MakeEmpty();
     for (const auto& cell : cells_) {
@@ -234,7 +237,8 @@ void PreparedWipeGroup::drawGlowSource(SkCanvas& canvas, const PreparedGlow& glo
                             : singingFront(cell, timeMs, originX, ink, rightToLeft_);
             }
             glow.drawCell(canvas, *glowOffset_ + index, after, edge, posed ? &*posed : nullptr,
-                          opacity * transform.opacity, false, rightToLeft_, entryScale && opacity < .125f);
+                          opacity * transform.opacity, false, rightToLeft_, entryScale && opacity < .125f,
+                          transform.transformed ? &transform.matrix : nullptr);
         }
         return;
     }
@@ -246,7 +250,8 @@ void PreparedWipeGroup::drawGlowSource(SkCanvas& canvas, const PreparedGlow& glo
         const auto& cell = cells_[i];
         const auto transform = scale.at(timeMs, cell.startMs, cell.endMs, cell.pivot);
         const auto posed = transform.transformed ? std::optional(cell.path.makeTransform(transform.matrix)) : std::nullopt;
-        glow.drawCell(canvas, *glowOffset_ + i, after, edge, posed ? &*posed : nullptr, opacity, vertical_, rightToLeft_);
+        glow.drawCell(canvas, *glowOffset_ + i, after, edge, posed ? &*posed : nullptr, opacity, vertical_, rightToLeft_,
+                      false, transform.transformed ? &transform.matrix : nullptr);
     }
 }
 
@@ -291,7 +296,8 @@ void PreparedWipeGroup::drawShadow(SkCanvas& canvas, int timeMs, const SingingSc
     const bool posed = !motion.pose.isIdentity();
     const bool singing = (scale.active || motion.entryScale || motion.exit) && !vertical_;
     if (!singing && !posed && motion.opacity >= 1.f && !(scale.active && vertical_)) {
-        shadow_.drawAt(canvas, cells_, bounds_, timeMs, edge, complete, pad, vertical_, rightToLeft_, noWipe_);
+        shadow_.drawAt(canvas, cells_, bounds_, timeMs, edge, complete, pad, vertical_, rightToLeft_, noWipe_,
+                       1.f, cellShadows_, true);
         return;
     }
     // The shadow takes the pose and opacity its reading is drawn with.
@@ -313,7 +319,7 @@ void PreparedWipeGroup::drawShadow(SkCanvas& canvas, int timeMs, const SingingSc
                 : wipeCoordinate(cell, timeMs, rightToLeft_, false, noWipe_);
         }
         return StaticShadow::WipePose{transform, before && !motion.exit, clip};
-    }, vertical_, rightToLeft_); // Horizontal RTL readings sing from the right like reverse vertical ones.
+    }, vertical_, rightToLeft_, cellShadows_);
 }
 
 float PreparedWipeGroup::wipeStart() const {

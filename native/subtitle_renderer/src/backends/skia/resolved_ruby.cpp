@@ -292,7 +292,6 @@ std::vector<::subtitle::skia::ResolvedRubyGroup> resolvedSkiaRubyGroups(
     // Outline gradients span the reading's own ink (or the shared role
     // domain), so they compose with every line layout and transition.
     const bool allowOutlineGradient = features.contains("p06_ruby_outline_gradient");
-    const bool allowHorizontalOutline = features.contains("p06_ruby_horizontal_outline");
     const bool verticalSinging = vertical && line.karaokeAnimation == "utopia"
         && features.contains("p07_vertical_singing_scale");
     const bool zoom = !vertical && line.zoomPulseEnabled && features.contains("p07_ruby_zoom_pulse");
@@ -430,10 +429,6 @@ std::vector<::subtitle::skia::ResolvedRubyGroup> resolvedSkiaRubyGroups(
         const bool gradientFill = rubyFillGradientMode(beforeFill) || rubyFillGradientMode(afterFill);
         const bool materialFill = isMaterialMode(beforeFill.mode) || isMaterialMode(afterFill.mode);
         const bool imageFill = beforeFill.mode == "image" || afterFill.mode == "image";
-        const bool allowRoleFill = roleBounds && features.contains("p06_ruby_role_paints")
-            && (line.karaokeAnimation == "none" || features.contains("p07_role_singing_scale"));
-        const bool independentFill = staticLine && roleBounds && !rtl && scene.charStyles.empty()
-            && features.contains("p06_independent_ruby_fill");
         const auto validFill = [](const auto& fill) {
             return fill.mode == "solid" || rubyFillGradientMode(fill) || fill.mode == "image"
                 || isMaterialMode(fill.mode);
@@ -739,10 +734,11 @@ std::vector<::subtitle::skia::ResolvedRubyGroup> resolvedSkiaRubyGroups(
             outlineInk.fBottom = float(bottom * glyphs.dpr);
         }
         const SkRect canvasBounds = SkRect::MakeWH(float(scene.width), float(scene.height));
-        const bool followsMain = !lower && paint.rubyColorsFollowMain;
-        const SkRect* roleMain = roleBounds ? (lower ? &roleBounds->line : &roleBounds->forRole(role)) : nullptr;
-        const SkRect* roleRuby = (!lower && roleBounds) ? &roleBounds->forRoleRuby(role) : nullptr;
-        const SkRect* roleCombined = (!lower && roleBounds) ? &roleBounds->forRoleCombined(role) : nullptr;
+        const auto paintDomain = readingPaintDomain(object, paint);
+        const bool followsMain = paintDomain == ReadingPaintDomain::Body;
+        const SkRect* roleMain = roleBounds ? &roleBounds->forRole(role) : nullptr;
+        const SkRect* roleRuby = roleBounds ? &roleBounds->forReadingPaint(role, paintDomain) : nullptr;
+        const SkRect* roleCombined = roleBounds ? &roleBounds->forBodyPaint(role) : nullptr;
         const float sharedPad = roleBounds ? roleBounds->outlinePad : outlinePad;
         if (beforeShadowGradient || afterShadowGradient) {
             auto shaders = rubyGradients({beforeShadowGradient ? beforeShadowPaint : nullptr,
@@ -753,16 +749,14 @@ std::vector<::subtitle::skia::ResolvedRubyGroup> resolvedSkiaRubyGroups(
             shadow.after.shader = std::move(shaders[1]);
         }
         const bool shareHorizontalFill = lower ? shareLowerGradient.toBool() : paint.rubyHorizontalGradientWithMain;
-        const auto* sharedFillBounds = lower ? (roleBounds ? &roleBounds->line : nullptr)
-            : (allowRoleFill || independentFill || roleBounds) ? roleMain : nullptr;
+        const auto* sharedFillBounds = roleMain;
         auto gradients = gradientFill ? rubyGradients({&beforeFill, &afterFill},
             shareHorizontalFill, source, ink, outlinePad, glyphs.dpr, sharedFillBounds,
             roleRuby, roleCombined, followsMain, sharedPad, canvasBounds)
             : std::array<sk_sp<SkShader>, 2>{};
         std::array<sk_sp<SkShader>, 2> outlineGradients, outerOutlineGradients;
         // Lower outlines span the main line like the lower fill.
-        const auto* outlineBounds = lower ? (roleBounds ? &roleBounds->line : nullptr)
-            : (allowHorizontalOutline || roleBounds) ? roleMain : nullptr;
+        const auto* outlineBounds = roleMain;
         const bool sharedHorizontalOutline = lower ? lowerOutlineWithMain.toBool()
             : outlineBounds && paint.rubyHorizontalGradientWithMain;
         const std::array<const PaintStyle*, 2> strokePaints = lower
@@ -784,7 +778,7 @@ std::vector<::subtitle::skia::ResolvedRubyGroup> resolvedSkiaRubyGroups(
             glowGradients = rubyGradients({glow.before.radius > 0 ? &lowerGlowBefore : nullptr,
                                            glow.after.radius > 0 ? &lowerGlowAfter : nullptr},
                                           lowerGlowWithMain.toBool(), source, ink, outlinePad, glyphs.dpr,
-                                          roleBounds ? &roleBounds->line : nullptr, nullptr, nullptr, false, outlinePad,
+                                          roleMain, roleRuby, roleCombined, followsMain, sharedPad,
                                           canvasBounds);
         } else if (hasGlow && glowPaints != GlowPaintSupport::Solid && !lower) {
             glowGradients = rubyGradients({glow.before.radius > 0 ? &paint.rubyBeforeGlowPaint : nullptr,
@@ -820,11 +814,40 @@ std::vector<::subtitle::skia::ResolvedRubyGroup> resolvedSkiaRubyGroups(
                             *paint, ink, outlinePad, highlight, canvasBounds);
                 }
         }
+        const auto isGlyphGrad = [](const PaintStyle& p) {
+            return isGradientMode(p.mode) && p.gradientSpace == "glyph";
+        };
+        const auto& beforeGlowPaint = lower ? lowerGlowBefore : paint.rubyBeforeGlowPaint;
+        const auto& afterGlowPaint = lower ? lowerGlowAfter : paint.rubyAfterGlowPaint;
+        const std::array<bool, 2> glyphGlow{
+            glow.before.radius > 0 && isGlyphGrad(beforeGlowPaint),
+            glow.after.radius > 0 && isGlyphGrad(afterGlowPaint)};
+        shadow.before.glyphShader = beforeShadowGradient && isGlyphGrad(*beforeShadowPaint);
+        shadow.after.glyphShader = afterShadowGradient && isGlyphGrad(*afterShadowPaint);
+        const bool glyphShadow = shadow.before.glyphShader || shadow.after.glyphShader;
+        std::vector<::subtitle::skia::StaticShadow> cellShadows;
+        if (glyphShadow) cellShadows.reserve(cells.size());
+        for (auto& cell : cells) {
+            cell.glowGradients = glowGradients;
+            if (glyphShadow) cellShadows.push_back(shadow);
+            if (!(glyphGlow[0] || glyphGlow[1] || glyphShadow) || cell.path.isEmpty()) continue;
+            const SkRect cellInk = cell.path.computeTightBounds();
+            if (cellInk.isEmpty()) continue;
+            const auto gradient = [&](const PaintStyle& fill) {
+                return ::subtitle::skia::lineGradient(fill, cellInk, outlinePad, canvasBounds);
+            };
+            cell.glyphGlow = glyphGlow;
+            if (glyphGlow[0]) cell.glowGradients[0] = gradient(beforeGlowPaint);
+            if (glyphGlow[1]) cell.glowGradients[1] = gradient(afterGlowPaint);
+            if (shadow.before.glyphShader) cellShadows.back().before.shader = gradient(*beforeShadowPaint);
+            if (shadow.after.glyphShader) cellShadows.back().after.shader = gradient(*afterShadowPaint);
+        }
         groups.push_back({std::move(cells), std::move(shadow), hasGlow ? std::optional(glow) : std::nullopt,
                           fadeOwner, spinPivot, affineComposition, lower, std::move(gradients), std::move(images),
-                          glowStyle, std::move(glowGradients), rtl, utopiaExitOwner,
+                          glowStyle, rtl, utopiaExitOwner,
                           std::move(outlineGradients), std::move(outerOutlineGradients), std::move(scanlineGradients),
                           dripComposition});
+        groups.back().cellShadows = std::move(cellShadows);
         const auto rubyMaterialBounds = [&](const PaintStyle& p, const SkRect& ownInk, const SkRect* sharedMain) {
             if (followsMain && roleCombined && !roleCombined->isEmpty()) return *roleCombined;
             if (sharedMain && !sharedMain->isEmpty() && paint.rubyHorizontalGradientWithMain) return *sharedMain;
@@ -846,9 +869,6 @@ std::vector<::subtitle::skia::ResolvedRubyGroup> resolvedSkiaRubyGroups(
             groups.back().outerOutlineMaterials = {makeRubyMat(*stroke2Paints[0], outlineInk, outlineBounds),
                                                    makeRubyMat(*stroke2Paints[1], outlineInk, outlineBounds)};
         }
-        const auto isGlyphGrad = [](const PaintStyle& p) {
-            return isGradientMode(p.mode) && p.gradientSpace == "glyph";
-        };
         const auto isGlyphMat = [](const PaintStyle& p) {
             return isMaterialMode(p.mode) && p.gradientSpace == "glyph";
         };

@@ -705,7 +705,7 @@ void solidUndecodableDecorationImages(RenderScene& scene) {
         const bool gradientScanlineRole = line.scanlineEnabled && style.scanlineMode == "role"
             && isGradientMode(style.scanlineRolePaint.mode) && features.contains("p07_scanline_role_gradient");
         const bool hasRubyGroups = !source.value("ruby_groups").toArray().isEmpty();
-        if (roleBodyPaints || roleShadowPaints || gradientGlowWithoutTexturedRoles || gradientScanlineRole || bodyShadowGradients
+        if (roleBodyPaints || roleShadowPaints || gradientGlow || gradientScanlineRole || bodyShadowGradients
             || hasRubyGroups
             || features.contains("p06_ruby_horizontal_outline") || features.contains("p06_lower_ruby_static_gradient")
             || features.contains("p06_lower_ruby_outline_gradient") || features.contains("p06_lower_ruby_glow_gradient")
@@ -714,11 +714,13 @@ void solidUndecodableDecorationImages(RenderScene& scene) {
             rolePaintBounds = collectRolePaintBounds(prepared, line, style, projected.charStyles,
                                                      projected.layoutReferenceScale, staticTitle && roleBodyPaints);
             if (hasRubyGroups)
-                joinRubyPaintBounds(*rolePaintBounds, source, line, glyphs.dpr);
+                joinRubyPaintBounds(*rolePaintBounds, source, line, style, projected.charStyles, glyphs.dpr);
         }
         if (rolePaintBounds && volumeBandLeft) {
-            if (auto first = rolePaintBounds->roles.find(*leftmostVolumeRole); first != rolePaintBounds->roles.end())
+            if (auto first = rolePaintBounds->roles.find(*leftmostVolumeRole); first != rolePaintBounds->roles.end()) {
                 first->second.ink.fLeft = std::min(first->second.ink.left(), *volumeBandLeft);
+                first->second.combinedInk.fLeft = std::min(first->second.combinedInk.left(), *volumeBandLeft);
+            }
         }
         if (gradientScanlineRole && !rolePaintBounds->line.isEmpty()) {
             const auto& ink = style.scanlineRolePaint.mode == "gradient_horizontal"
@@ -769,8 +771,7 @@ void solidUndecodableDecorationImages(RenderScene& scene) {
                 state.color = argb(paint.color);
             } else {
                 if (!hasVisibleGradientStops(paint)) return;
-                auto ink = inlineShadow && paint.mode == "gradient_horizontal"
-                    ? rolePaintBounds->forRole(-1) : rolePaintBounds->line;
+                auto ink = rolePaintBounds->forBodyPaint(-1);
                 if (hasBitmapGuide && ink.isEmpty()) {
                     for (const auto& cell : prepared.cells)
                         if (cell.bitmap) ink.join(cell.bitmap->box);
@@ -786,8 +787,14 @@ void solidUndecodableDecorationImages(RenderScene& scene) {
                 state.shader = ::subtitle::skia::lineGradient(paint, ink, rolePaintBounds->outlinePad, canvasBounds);
             }
             if (hasBitmapGuide)
-                for (auto& cell : prepared.cells)
-                    if (cell.bitmap && cell.bitmap->shadow[after].enabled) cell.bitmap->shadow[after] = state;
+                for (auto& cell : prepared.cells) {
+                    if (!cell.bitmap || !cell.bitmap->shadow[after].enabled) continue;
+                    auto& bitmapShadow = cell.bitmap->shadow[after];
+                    bitmapShadow = state;
+                    if (!imagePaint && paint.gradientSpace == "glyph" && hasVisibleGradientStops(paint))
+                        bitmapShadow.shader = ::subtitle::skia::lineGradient(
+                            paint, cell.bitmap->box, rolePaintBounds->outlinePad, canvasBounds);
+                }
         };
         prepareShadow(prepared.shadow.before, style.beforeDecorPaint, false);
         prepareShadow(prepared.shadow.after, style.afterDecorPaint, true);
@@ -834,36 +841,17 @@ void solidUndecodableDecorationImages(RenderScene& scene) {
         const bool roleGuideShadow = lineAnimation && (!hasInlineRoles || roleSinging)
             && roleVectorGuides && features.contains("p06_static_shadow") && !line.scanlineEnabled
             && !line.strokeFlashEnabled && line.bursts.empty();
-        if ((roleGuideShadow && hasInlineRoles) || inlineShadow)
-            resolveRoleShadows(prepared, line, projected.charStyles,
-                               roleShadowPaints && inlineShadow ? &*rolePaintBounds : nullptr,
+        const auto usesGlyphShadow = [](const auto& state, const PaintStyle& paint) {
+            return state.enabled && isGradientMode(paint.mode) && paint.gradientSpace == "glyph"
+                && hasVisibleGradientStops(paint);
+        };
+        const bool baseGlyphShadow = rolePaintBounds && prepared.shadow.visible() &&
+            (usesGlyphShadow(prepared.shadow.before, style.beforeDecorPaint)
+             || usesGlyphShadow(prepared.shadow.after, style.afterDecorPaint));
+        if ((roleGuideShadow && hasInlineRoles) || inlineShadow || baseGlyphShadow)
+            resolveRoleShadows(prepared, line, style, projected.charStyles,
+                               rolePaintBounds ? &*rolePaintBounds : nullptr,
                                imageCache, projected.layoutReferenceScale, canvasBounds);
-        if (prepared.cellShadows.empty() && prepared.shadow.visible() && rolePaintBounds) {
-            const bool glyphBeforeShadow = prepared.shadow.before.enabled
-                && isGradientMode(style.beforeDecorPaint.mode) && style.beforeDecorPaint.gradientSpace == "glyph"
-                && hasVisibleGradientStops(style.beforeDecorPaint);
-            const bool glyphAfterShadow = prepared.shadow.after.enabled
-                && isGradientMode(style.afterDecorPaint.mode) && style.afterDecorPaint.gradientSpace == "glyph"
-                && hasVisibleGradientStops(style.afterDecorPaint);
-            if (glyphBeforeShadow || glyphAfterShadow) {
-                prepared.cellShadows.reserve(prepared.cells.size());
-                for (const auto& cell : prepared.cells) {
-                    auto cellShadow = prepared.shadow;
-                    if (!cell.path.isEmpty()) {
-                        const SkRect cellInk = cell.path.computeTightBounds();
-                        if (!cellInk.isEmpty()) {
-                            if (glyphBeforeShadow)
-                                cellShadow.before.shader = ::subtitle::skia::lineGradient(
-                                    style.beforeDecorPaint, cellInk, rolePaintBounds->outlinePad, canvasBounds);
-                            if (glyphAfterShadow)
-                                cellShadow.after.shader = ::subtitle::skia::lineGradient(
-                                    style.afterDecorPaint, cellInk, rolePaintBounds->outlinePad, canvasBounds);
-                        }
-                    }
-                    prepared.cellShadows.push_back(std::move(cellShadow));
-                }
-            }
-        }
         const bool hasShadow = prepared.shadow.before.enabled || prepared.shadow.after.enabled || !prepared.cellShadows.empty();
         const bool hasDecoration = hasGlow || hasShadow;
         // The band repaints the glyph stack above its existing static glow.
@@ -901,9 +889,8 @@ void solidUndecodableDecorationImages(RenderScene& scene) {
                 // Every layer shares the line's visual pad at the layout reference scale.
                 const float pad = verticalPaints ? 0.f : ::subtitle::skia::outlineVisualPad(
                     style.strokeWidth, style.stroke2Width, projected.layoutReferenceScale);
-                if (style.rubyColorsFollowMain && rolePaintBounds && !rolePaintBounds->allRuby.isEmpty()) {
-                    ink.join(rolePaintBounds->allRuby);
-                }
+                if (hasRubyGroups && rolePaintBounds)
+                    ink.join(rolePaintBounds->forBodyPaint(-1));
                 auto horizontalInk = ink;
                 if (volumeBandLeft) horizontalInk.fLeft = std::min(ink.left(), *volumeBandLeft);
                 const auto gradientFor = [&](const PaintStyle& paint) {

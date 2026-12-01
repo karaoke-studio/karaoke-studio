@@ -48,6 +48,7 @@ private:
     sk_sp<SkShader> fillShader(const SkCanvas&, bool after, int timeMs) const;
     std::vector<ResolvedCell> cells_;
     StaticShadow shadow_;
+    std::vector<StaticShadow> cellShadows_;
     std::optional<std::size_t> glowOffset_;
     std::optional<std::size_t> fadeOwner_;
     std::optional<std::size_t> utopiaExitOwner_;

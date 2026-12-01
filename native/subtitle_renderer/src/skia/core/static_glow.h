@@ -73,14 +73,14 @@ public:
     static std::vector<PreparedGlow> prepare(const StaticGlow&, bool mergeMatchingPhases = true);
     void prepareBytePasses();
     void appendCell(const SkPath&, const SkMatrix& peak = SkMatrix::I(), const GlowGradients& gradients = {},
-                    const GlowImages& images = {});
+                    const GlowImages& images = {}, std::array<bool, 2> glyphSpace = {});
     bool visible(bool after) const;
     SkRect sourceBounds() const;
     Source createSource(SkCanvas&, const SkRect& transitionBounds = SkRect::MakeEmpty(),
                         bool canonical = false) const;
     void drawCell(SkCanvas&, std::size_t index, bool after, std::optional<float> edge,
                   const SkPath* posed = nullptr, float opacity = 1.f, bool vertical = false, bool reverse = false,
-                  bool sampleCoverage = false) const;
+                  bool sampleCoverage = false, const SkMatrix* pose = nullptr) const;
     void drawCellWithShader(SkCanvas&, std::size_t index, bool after, const sk_sp<SkShader>&, float opacity = 1.f) const;
     void composite(SkCanvas&, const Source&, bool bytePasses = false, bool cropRaster = false) const;
     // The plain composite under an integer translation, keeping each blurred
@@ -106,7 +106,7 @@ private:
     bool extendedColor_ = false;
     std::vector<sk_sp<SkImageFilter>> filters_;
     std::vector<sk_sp<SkImageFilter>> byteFilters_;
-    struct Cell { SkPath path; GlowGradients gradients; GlowImages images; };
+    struct Cell { SkPath path; GlowGradients gradients; GlowImages images; std::array<bool, 2> glyphSpace; };
     std::vector<Cell> cells_;
     std::array<bool, 2> hasGradient_{};
     SkRect ink_ = SkRect::MakeEmpty();
