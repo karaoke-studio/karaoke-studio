@@ -219,6 +219,7 @@ class EffectsCardTabs(QFrame):
             arrow.setFixedWidth(16 if compact else 22)
         self._previous.setVisible(overflow)
         self._next.setVisible(overflow)
+        self.layout().activate()
         self._update_arrows()
 
     def _update_arrows(self, *_args) -> None:
