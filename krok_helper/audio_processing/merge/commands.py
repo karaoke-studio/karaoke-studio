@@ -13,6 +13,7 @@ import subprocess
 from pathlib import Path
 from typing import Callable
 
+from krok_helper.messages import SourceMessage, exception_message
 from krok_helper.audio_processing.merge.analysis import MIN_TRIM_SECONDS
 from krok_helper.audio_processing.merge.model import MergeClip
 from krok_helper.errors import ExportCancelled, ProcessingError
@@ -32,7 +33,7 @@ def _seconds(value: float) -> str:
 def _resolve_format(output_path: Path) -> str:
     suffix = output_path.suffix.lower().lstrip(".")
     if suffix not in SUPPORTED_OUTPUT_FORMATS:
-        raise ProcessingError(f"音频合成只支持输出 WAV 或 FLAC，无法输出: {output_path.name}")
+        raise ProcessingError(SourceMessage("音频合成只支持输出 WAV 或 FLAC，无法输出: {name}", name=output_path.name))
     return suffix
 
 
@@ -40,11 +41,13 @@ def _clip_duration(clip: MergeClip) -> float:
     end = clip.duration if clip.trim_end is None else clip.trim_end
     duration = end - clip.trim_start
     if clip.duration <= 0:
-        raise ProcessingError(f"素材还没分析完成，无法确定时长: {clip.path.name}")
+        raise ProcessingError(SourceMessage("素材还没分析完成，无法确定时长: {name}", name=clip.path.name))
     if clip.trim_start < -1e-6 or end > clip.duration + 0.05 or duration < MIN_TRIM_SECONDS:
         raise ProcessingError(
-            f"{clip.path.name} 的裁剪区间无效（{clip.trim_start:.3f}s ~ {end:.3f}s，"
-            f"素材时长 {clip.duration:.3f}s），请调整后再合成。"
+            SourceMessage(
+                "{name} 的裁剪区间无效（{start:.3f}s ~ {end:.3f}s，素材时长 {duration:.3f}s），请调整后再合成。",
+                name=clip.path.name, start=clip.trim_start, end=end, duration=clip.duration,
+            )
         )
     return duration
 
@@ -180,7 +183,7 @@ def build_merge_command(
 ) -> list[str]:
     """构建合成导出命令（纯函数，不碰文件系统）。"""
     if not clips:
-        raise ProcessingError("还没有可合成的音频素材。")
+        raise ProcessingError(SourceMessage("还没有可合成的音频素材。"))
     output_format = _resolve_format(output_path)
     input_args, filter_graph = _build_inputs_and_filter(
         clips,
@@ -213,7 +216,7 @@ def unique_output_path(root: Path, filename: str) -> Path:
         candidate = root / f"{stem} ({index}){suffix}"
         if not candidate.exists():
             return candidate
-    raise ProcessingError("输出目录中存在过多同名文件，请换个文件名。")
+    raise ProcessingError(SourceMessage("输出目录中存在过多同名文件，请换个文件名。"))
 
 
 def run_merge(
@@ -242,9 +245,10 @@ def run_merge(
         splice_mode=splice_mode,
     )
     logger(
-        f"开始合成 {len(clips)} 条音频（{mode_label}），"
-        f"接缝淡化 {_seconds(joint_fade_seconds)}s、间隔 {_seconds(gap_seconds)}s，"
-        f"预计成品约 {estimated:.3f}s"
+        SourceMessage(
+            "开始合成 {count} 条音频（{mode}），接缝淡化 {fade}s、间隔 {gap}s，预计成品约 {duration:.3f}s",
+            count=len(clips), mode=SourceMessage(mode_label), fade=_seconds(joint_fade_seconds), gap=_seconds(gap_seconds), duration=estimated,
+        )
     )
     command = command_builder(
         ffmpeg_path=ffmpeg_path,
@@ -268,12 +272,15 @@ def run_merge(
         raise
     except ProcessingError as exc:
         _remove_incomplete_output(output_path, logger)
-        raise ProcessingError(f"音频合成失败: {output_path.name}\n{exc}") from exc
+        raise ProcessingError(SourceMessage(
+            "音频合成失败: {name}\n{exc}",
+            name=output_path.name, exc=exception_message(exc),
+        )) from exc
 
     if not output_path.is_file() or os.path.getsize(output_path) == 0:
         _remove_incomplete_output(output_path, logger)
-        raise ProcessingError(f"合成失败，未生成有效文件: {output_path}")
-    logger(f"音频合成完成: {output_path}")
+        raise ProcessingError(SourceMessage("合成失败，未生成有效文件: {path}", path=output_path))
+    logger(SourceMessage("音频合成完成: {path}", path=output_path))
     return output_path
 
 
@@ -282,9 +289,12 @@ def _remove_incomplete_output(output_path: Path, logger: Logger) -> None:
         return
     try:
         output_path.unlink()
-        logger(f"已清理未完成的输出文件: {output_path}")
+        logger(SourceMessage("已清理未完成的输出文件: {output_path}", output_path=output_path))
     except OSError as exc:
-        logger(f"清理未完成的输出文件失败: {output_path} ({exc})")
+        logger(SourceMessage(
+            "清理未完成的输出文件失败: {output_path} ({exc})",
+            output_path=output_path, exc=exception_message(exc),
+        ))
 
 
 __all__ = [

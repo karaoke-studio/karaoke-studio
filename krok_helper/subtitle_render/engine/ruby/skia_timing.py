@@ -10,6 +10,7 @@ import struct
 import unicodedata
 from strange_uta_game.backend.domain.graphemes import split_graphemes
 
+from krok_helper.messages import SourceMessage
 from .timing import (ruby_main_wipe_intervals, ruby_visual_units_and_intervals,
                      ruby_main_uses_base_timing, is_utopia_group_marker)
 
@@ -60,14 +61,14 @@ def main_wipe_points(intervals, base_count):
     caller supplies already-resolved/clamped intervals, never glyph advances.
     """
     if not intervals or type(base_count) is not int or not 0 < base_count <= 65536 or len(intervals) > 2048:
-        raise ValueError('分段走字缺少有效区间或主字单元')
+        raise ValueError(SourceMessage('分段走字缺少有效区间或主字单元'))
     count = len(intervals)
     raw = []
     previous = intervals[0][0]
     for index, (start, end) in enumerate(intervals):
         if (type(start) is not int or type(end) is not int or start < previous
                 or end < start or abs(start) > 86400000 or abs(end) > 86400000):
-            raise ValueError('分段走字包含无效、反向或非整数区间')
+            raise ValueError(SourceMessage('分段走字包含无效、反向或非整数区间'))
         raw.extend(((start, _f32(index / count)), (end, _f32((index + 1) / count))))
         previous = end
 
@@ -106,7 +107,7 @@ def prepare_ruby_target_timing(line, targets, mode):
     for target in targets:
         ruby, indices = target.effective, target.indices
         if not indices or any(type(i) is not int or not 0 <= i < len(line.chars) for i in indices):
-            raise ValueError('注音走字目标超出正文单元范围')
+            raise ValueError(SourceMessage('注音走字目标超出正文单元范围'))
         readings.append(ruby_unit_clock(ruby, target.annotation_index))
         if getattr(target, 'lower', False) or is_utopia_group_marker(ruby) or assigned.intersection(indices):
             continue

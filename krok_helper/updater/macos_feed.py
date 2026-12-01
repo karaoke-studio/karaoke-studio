@@ -9,6 +9,7 @@ from dataclasses import dataclass
 
 from krok_helper.updater.sources import build_download_url
 from krok_helper.updater.macos_metadata import validate_ed_key
+from krok_helper.updater.progress_text import UpdateStatus
 
 ASSET_NAME = "KaraokeStudio-macos.zip"
 FEED_NAME = "KaraokeStudio-macos-appcast.xml"
@@ -64,26 +65,26 @@ def parse_feed(data: bytes, *, tag: str, version: str) -> MacFeed:
     """
     _, build = macos_versions(version)
     if tag != f"v{version}":
-        raise ValueError("更新标签与版本号不一致。")
+        raise ValueError(UpdateStatus("更新标签与版本号不一致。"))
     if len(data) > MAX_FEED_SIZE:
-        raise ValueError("macOS 更新清单过大或含不支持的 XML 声明。")
+        raise ValueError(UpdateStatus("macOS 更新清单过大或含不支持的 XML 声明。"))
     # UTF-8 only, so UTF-16 cannot conceal a DTD/entity declaration from this guard.
     text = data.decode("utf-8")
     if "<!" in text:
-        raise ValueError("macOS 更新清单含不支持的 XML 声明。")
+        raise ValueError(UpdateStatus("macOS 更新清单含不支持的 XML 声明。"))
     root = ET.fromstring(text)
     items = root.findall("./channel/item")
     if root.tag != "rss" or len(items) != 1:
-        raise ValueError("macOS 更新清单必须只包含本次更新。")
+        raise ValueError(UpdateStatus("macOS 更新清单必须只包含本次更新。"))
     item = items[0]
     enclosure = item.find("enclosure")
     if enclosure is None or item.findtext(f"{{{SPARKLE_NS}}}version") != build:
-        raise ValueError("macOS 更新清单的构建版本不匹配。")
+        raise ValueError(UpdateStatus("macOS 更新清单的构建版本不匹配。"))
     if item.findtext(f"{{{SPARKLE_NS}}}shortVersionString") != version:
-        raise ValueError("macOS 更新清单的显示版本不匹配。")
+        raise ValueError(UpdateStatus("macOS 更新清单的显示版本不匹配。"))
     url = enclosure.get("url", "")
     if url != build_download_url("github", tag, ASSET_NAME):
-        raise ValueError("macOS 更新清单指向了其他更新包。")
+        raise ValueError(UpdateStatus("macOS 更新清单指向了其他更新包。"))
     signature = enclosure.get(f"{{{SPARKLE_NS}}}edSignature", "")
     try:
         if len(base64.b64decode(signature, validate=True)) != 64:
@@ -92,7 +93,7 @@ def parse_feed(data: bytes, *, tag: str, version: str) -> MacFeed:
         if length <= 0:
             raise ValueError("archive length")
     except ValueError as exc:
-        raise ValueError("macOS 更新清单缺少有效的签名或文件大小。") from exc
+        raise ValueError(UpdateStatus("macOS 更新清单缺少有效的签名或文件大小。")) from exc
     # Rebuild a minimal feed: do not let a mirror add install-on-quit, package
     # installers, release-notes downloads or other Sparkle policy overrides.
     deltas = ()

@@ -9,6 +9,8 @@ import plistlib
 import subprocess
 import threading
 from pathlib import Path
+from krok_helper.messages import SourceMessage
+
 
 _prepare_lock = threading.Lock()
 
@@ -133,7 +135,7 @@ def prepare_ai_python(python: Path, work_root: Path) -> str:
             env=env, capture_output=True, text=True, timeout=120,
         )
         if result.returncode:
-            raise RuntimeError(f'无法创建 AI 打轴增量环境：{result.stderr[-2000:]}')
+            raise RuntimeError(SourceMessage("无法创建 AI 打轴增量环境：{detail}", detail=result.stderr[-2000:]))
         # AI workers may start before the separation service. Refuse a stale
         # base even then, instead of mixing new Studio packages with old extras.
         guard = (
@@ -176,7 +178,7 @@ def prepare_ai_python(python: Path, work_root: Path) -> str:
             env=env, capture_output=True, text=True, timeout=90,
         )
         if result.returncode:
-            raise RuntimeError(f'AI 打轴增量环境检测失败：{result.stderr[-2000:]}')
+            raise RuntimeError(SourceMessage("AI 打轴增量环境检测失败：{detail}", detail=result.stderr[-2000:]))
         prefix, base, pip_file, torch_version = json.loads(result.stdout.strip().splitlines()[-1])
         if Path(prefix).resolve() != root.resolve() or prefix == base or not Path(pip_file).resolve().is_relative_to(root.resolve()):
             raise RuntimeError('AI 打轴环境未正确隔离，已阻止向 Studio 安装依赖。')

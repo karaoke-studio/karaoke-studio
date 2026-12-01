@@ -1,4 +1,5 @@
 """Materialize lower-reading provenance and appearance at the IR boundary."""
+from krok_helper.messages import SourceMessage
 from krok_helper.subtitle_render.domain.gradient_path import rgba
 from krok_helper.subtitle_render.domain.color import linear_rgba
 from krok_helper.subtitle_render.domain.models import materialize_ruby_decoration_changes, normalize_glow_strength
@@ -80,7 +81,7 @@ def lower_sources(prepared):
                 continue
             key = group.target.annotation_index
             if key in indices:
-                raise ValueError('Skia 下方注音来源身份重复')
+                raise ValueError(SourceMessage('Skia 下方注音来源身份重复'))
             indices[key] = len(prepared.geometry.track.rubies)+len(sources)
             sources.append({**ruby_to_ir(group.target.effective), 'lower': True,
                             'lower_line_index': line_index})

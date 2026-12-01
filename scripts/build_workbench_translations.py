@@ -51,7 +51,7 @@ def embedded_english_supplement() -> ET.ElementTree:
     """Let the pinned SUG catalog take over entries it now translates."""
     upstream = (CATALOG_DIR.parents[1] / "lyrics_timing/src/strange_uta_game/frontend"
                 / "localization/translations/app.en_US.ts")
-    exact = set()
+    exact = {}
     by_source = {}
     for context in ET.parse(upstream).findall("context"):
         for message in context.findall("message"):
@@ -59,7 +59,7 @@ def embedded_english_supplement() -> ET.ElementTree:
             if target is None or not target.text or target.get("type") == "unfinished":
                 continue
             source = message.findtext("source")
-            exact.add((context.findtext("name"), source))
+            exact[context.findtext("name"), source] = target.text
             by_source.setdefault(source, set()).add(target.text)
 
     supplement = ET.parse(CATALOG_DIR / "embedded_sug.en_US.ts")
@@ -67,7 +67,13 @@ def embedded_english_supplement() -> ET.ElementTree:
         for message in context.findall("message"):
             source = message.findtext("source")
             # SUG also finds a translation from another context if it is unique.
-            if (context.findtext("name"), source) in exact or len(by_source.get(source, ())) == 1:
+            upstream_text = exact.get((context.findtext("name"), source))
+            candidates = by_source.get(source, ())
+            if not upstream_text and len(candidates) == 1:
+                upstream_text = next(iter(candidates))
+            # A pinned SUG version shipped a Japanese caption in the English
+            # catalog. Retire that correction when upstream changes the text.
+            if upstream_text and upstream_text != message.findtext("extra-replaces-translation"):
                 context.remove(message)
     return supplement
 

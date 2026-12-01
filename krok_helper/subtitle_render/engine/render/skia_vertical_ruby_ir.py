@@ -1,6 +1,7 @@
 """Final vertical ruby positions and clips over the shared upper-reading clocks."""
 import hashlib
 
+from krok_helper.messages import SourceMessage
 from ..layout.line.skia_vertical import (
     vertical_cells, vertical_glyph_rotates, vertical_glyph_shift, vertical_line_box,
 )
@@ -19,7 +20,7 @@ def _reading_units(reading, clock, ruby_column, reading_top, span_height, run_of
         name, cell_width, glyph_offset, *_ = layout
         left, ink_top, right, ink_bottom = metrics['ink']
         if right <= left or ink_bottom <= ink_top:
-            raise ValueError('Skia 竖排注音需要有墨迹的矢量字形')
+            raise ValueError(SourceMessage('Skia 竖排注音需要有墨迹的矢量字形'))
         shift = vertical_glyph_shift(name)
         x = ruby_column + glyph_offset - cell_width / 2 + font_size * shift
         cell_top = reading_top + index * span_height / len(reading.cells)
@@ -54,7 +55,7 @@ def vertical_ruby_layout(prepared, *, width, height, dpr, singing_tracks):
     fonts = dict(measured.fonts)
     for key, font in ruby.fonts.items():
         if key in fonts and fonts[key] != font:
-            raise ValueError('Skia 注音字体资源身份冲突')
+            raise ValueError(SourceMessage('Skia 注音字体资源身份冲突'))
         fonts[key] = font
 
     lines = []

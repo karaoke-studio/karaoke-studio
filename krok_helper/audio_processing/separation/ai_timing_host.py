@@ -20,6 +20,8 @@ import time
 from pathlib import Path
 from typing import Callable
 
+from krok_helper.messages import SourceMessage
+from .ui_text import service_error, t
 from krok_helper.audio_processing.separation.backend import SeparationBackend
 from krok_helper.audio_processing.separation.states import (
     ServiceState,
@@ -62,7 +64,10 @@ def _ailog(message: str) -> None:
 
 
 class AiTimingHostError(RuntimeError):
-    """宿主能力错误（中文消息，SUG 直接展示）。"""
+    """Host diagnostic displayed directly by the embedded timing editor."""
+
+    def __init__(self, message: str) -> None:
+        super().__init__(service_error(message))
 
 
 class KaraokeAiTimingHost:
@@ -123,7 +128,7 @@ class KaraokeAiTimingHost:
                 # 等宿主空闲后重试；不识别该字段的旧 SUG 行为不变
                 "busy": True,
                 "model": str(snap.current_model or ""),
-                "message": "分离环境正在执行任务，请稍候",
+                "message": service_error("分离环境正在执行任务，请稍候"),
             }
         # INSTALLED_STOPPED / SERVICE_STARTING 也算可用：环境已配置，
         # separate_vocal 会在执行前自动拉起/等待服务（配置好但服务
@@ -145,7 +150,7 @@ class KaraokeAiTimingHost:
         return {
             "available": bool(available),
             "model": str(snap.current_model or ""),
-            "message": message,
+            "message": service_error(message),
         }
 
     def effective_identity(self) -> dict:
@@ -203,17 +208,16 @@ class KaraokeAiTimingHost:
             ):
                 return
             if state is ServiceState.SERVICE_STARTING:
-                on_progress("vocal", 10, "正在启动工作台分离服务…")
+                on_progress("vocal", 10, t("正在启动工作台分离服务…"))
             elif state is ServiceState.INSTALLED_STOPPED and not start_attempted:
-                on_progress("vocal", 8, "工作台分离服务未运行，正在自动启动…")
+                on_progress("vocal", 8, t("工作台分离服务未运行，正在自动启动…"))
                 _ailog("分离服务未运行，separate_vocal 自动拉起服务")
                 self._backend.start_service()
                 start_attempted = True
             else:
                 raise AiTimingHostError(
                     snap.error
-                    or f"工作台分离环境不可用（{getattr(state, 'value', state)}），"
-                    "请到第 2 步「音频分离」页检查"
+                    or SourceMessage("工作台分离环境不可用（{state}），请到第 2 步「音频分离」页检查", state=getattr(state, 'value', state))
                 )
             if time.monotonic() > deadline:
                 _ailog(
@@ -241,7 +245,7 @@ class KaraokeAiTimingHost:
         """
         source = Path(source_path)
         if not source.is_file():
-            raise AiTimingHostError(f"音频文件不存在：{source}")
+            raise AiTimingHostError(SourceMessage("音频文件不存在：{source}", source=source))
         self._ensure_service_ready(on_progress, is_cancelled)
 
         backend = self._backend
@@ -261,7 +265,7 @@ class KaraokeAiTimingHost:
                 cur = int(progress.processing_done or 0)
                 percent = int(cur * 100 / total) if total else 0
                 on_progress(
-                    "separation", percent, progress.stage_name or progress.title or ""
+                    "separation", percent, t(progress.stage_name or progress.title or "")
                 )
             except Exception:
                 pass
@@ -327,9 +331,10 @@ class KaraokeAiTimingHost:
                         f"看门狗已取消任务：{source.name}"
                     )
                     raise AiTimingHostError(
-                        f"人声分离长时间无响应"
-                        f"（{int(self._STALL_TIMEOUT_S // 60)} 分钟无进展），已自动取消。"
-                        "请到第 2 步「音频分离」页检查分离环境与显卡驱动后重试"
+                        SourceMessage(
+                            "人声分离长时间无响应（{minutes} 分钟无进展），已自动取消。请到第 2 步「音频分离」页检查分离环境与显卡驱动后重试",
+                            minutes=int(self._STALL_TIMEOUT_S // 60),
+                        )
                     )
                 # 按周期读一次快照：捕获「不发结果信号的终态」——信号
                 # 谓词（_on_snapshot）只认 ERROR 且无挂起任务，服务中途
@@ -352,7 +357,7 @@ class KaraokeAiTimingHost:
                     _ailog(
                         f"人声模型缺失（MODEL_REQUIRED），自动触发下载：{source.name}"
                     )
-                    on_progress("separation", 9, "人声模型缺失，正在自动下载模型…")
+                    on_progress("separation", 9, t("人声模型缺失，正在自动下载模型…"))
                     backend.start_model_download()
                 elif state is ServiceState.ERROR:
                     _ailog(f"分离环境进入错误态：{snap.error or state.value}")
@@ -361,20 +366,19 @@ class KaraokeAiTimingHost:
                     _ailog(f"分离环境进入终态 {state.value}：{snap.error}")
                     raise AiTimingHostError(
                         str(snap.error)
-                        or f"分离环境不可用（{getattr(state, 'value', state)}），"
-                        "请到第 2 步「音频分离」页检查"
+                        or SourceMessage("分离环境不可用（{state}），请到第 2 步「音频分离」页检查", state=getattr(state, 'value', state))
                     )
 
             elapsed = time.monotonic() - started
             if "error" in outcome:
                 _ailog(f"人声分离失败（{elapsed:.1f}s）：{outcome['error']}")
-                raise AiTimingHostError(str(outcome["error"]))
+                raise AiTimingHostError(outcome["error"])
             result = outcome.get("result")
             if result is None:
                 _ailog(f"人声分离失败：任务没有返回结果（{elapsed:.1f}s）")
                 raise AiTimingHostError("分离任务没有返回结果")
             if getattr(result, "failed", False):
-                message = str(result.error or "人声分离失败")
+                message = result.error or "人声分离失败"
                 _ailog(f"人声分离失败（{elapsed:.1f}s）：{message}")
                 raise AiTimingHostError(message)
             # 记录本次产物供后续 find_session_vocal 零分离复用。用户在
@@ -484,7 +488,7 @@ class KaraokeAiTimingHost:
         if snap.pending_task is not None:
             return {
                 "stopped": False,
-                "message": "分离环境正在执行任务，无法腾出安装环境，请稍后重试",
+                "message": service_error("分离环境正在执行任务，无法腾出安装环境，请稍后重试"),
             }
         if snap.state not in self._NO_SERVICE_STATES:
             self._backend.stop_service()
@@ -499,18 +503,18 @@ class KaraokeAiTimingHost:
                 ServiceState.INSTALLED_STOPPED,
                 ServiceState.EXTERNAL_OFFLINE,
             ):
-                return {"stopped": True, "message": "分离服务已停止"}
+                return {"stopped": True, "message": service_error("分离服务已停止")}
             if snap.state in self._NO_SERVICE_STATES:
-                return {"stopped": True, "message": "分离服务未在运行"}
+                return {"stopped": True, "message": service_error("分离服务未在运行")}
             if snap.state is ServiceState.ERROR:
                 return {
                     "stopped": False,
-                    "message": snap.error or "停止分离服务失败",
+                    "message": service_error(snap.error or "停止分离服务失败"),
                 }
             if time.monotonic() > deadline:
                 return {
                     "stopped": False,
-                    "message": "停止分离服务超时，请到第 2 步「音频分离」页检查",
+                    "message": service_error("停止分离服务超时，请到第 2 步「音频分离」页检查"),
                 }
             time.sleep(0.2)
 

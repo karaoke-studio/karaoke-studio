@@ -37,6 +37,7 @@ from qfluentwidgets import (
     ToolTip,
 )
 
+from krok_helper.localization import localized_processing_message
 from krok_helper.subtitle_render.domain.models import (
     PRESET_REFERENCE_HEIGHT,
     StylePreset,
@@ -1025,7 +1026,7 @@ class StylePresetManagerDialog(PropertyDialog):
             t("成功 {imported} 个，跳过 {skipped} 个，失败 {failed} 个", imported=len(merged.imported_names), skipped=len(batch.skipped) + len(merged.skipped_names), failed=len(batch.failed))
         )
         if batch.failed:
-            details = "\n".join(f"{path.name}：{reason}" for path, reason in batch.failed[:8])
+            details = "\n".join(t("{filename}：{reason}", filename=path.name, reason=localized_processing_message(reason)) for path, reason in batch.failed[:8])
             fluent_warning(
                 self,
                 t("N3 模板导入完成"),

@@ -11,6 +11,8 @@ import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 
+from .ui_text import t
+
 
 def is_studio_overlay(executable: str) -> bool:
     return bool(executable and (Path(executable).resolve().parent.parent / 'lin-k-ready.json').is_file())
@@ -35,8 +37,8 @@ def configure_runtime(runtime) -> None:
         def summary(self):
             if not self.available or not self.mps_available or self.cuda_available:
                 return super().summary
-            return (f'PyTorch {self.torch_version} · Transformers '
-                    f'{self.transformers_version} · Apple GPU（MPS 可用）')
+            return t("PyTorch {torch} · Transformers {transformers} · Apple GPU（MPS 可用）",
+                     torch=self.torch_version, transformers=self.transformers_version)
 
     def probe(python_exe='', timeout_s=30.0):
         if not is_studio_overlay(python_exe):
@@ -56,7 +58,7 @@ def configure_runtime(runtime) -> None:
                                     text=True, timeout=max(timeout_s, 90))
             if result.returncode:
                 return RuntimeStatus(available=False, python_path=python_exe,
-                                     message='对齐环境尚未就绪，请点击安装 / 修复。' + result.stderr[-500:])
+                                     message=t('对齐环境尚未就绪，请点击安装 / 修复。') + result.stderr[-500:])
             info = json.loads(result.stdout.strip().splitlines()[-1])
             return StudioRuntimeStatus(available=True, python_path=python_exe,
                                  torch_version=info['torch'], torchaudio_version=info['torchaudio'],
@@ -65,7 +67,7 @@ def configure_runtime(runtime) -> None:
                                  gpu_name=str(info.get('gpu_name') or ''),
                                  mps_available=bool(info.get('mps')))
         except (OSError, ValueError, IndexError, subprocess.TimeoutExpired) as exc:
-            return RuntimeStatus(available=False, python_path=python_exe, message=f'对齐环境检测失败：{exc}')
+            return RuntimeStatus(available=False, python_path=python_exe, message=t('对齐环境检测失败：{error}', error=exc))
 
     def install_shared(python_exe, *, mirror='', proxy='', progress=None, cancel=None, log=None):
         if not is_studio_overlay(python_exe):
@@ -74,10 +76,10 @@ def configure_runtime(runtime) -> None:
         progress = progress or (lambda *_: None)
         cancel = cancel or (lambda: False)
         if cancel():
-            raise AiRuntimeError('已取消')
+            raise AiRuntimeError(t('已取消'))
         build = detect_torch_build(python_exe)
         if build is None:
-            raise AiRuntimeError('Studio 底座已变化或 PyTorch 不可用，请重新关联 Studio。')
+            raise AiRuntimeError(t('Studio 底座已变化或 PyTorch 不可用，请重新关联 Studio。'))
         if log is None:
             log = open_install_log(Path(python_exe).resolve().parent.parent)
         runtime._install_log = log
@@ -89,7 +91,7 @@ def configure_runtime(runtime) -> None:
                 'soundfile', 'huggingface_hub', 'librosa==0.10.2.post1']
         if proxy:
             args += ['--proxy', proxy]
-        progress(2, '复用 Studio 的 PyTorch，正在 Lin-K 环境安装 AI 对齐依赖…')
+        progress(2, t('复用 Studio 的 PyTorch，正在 Lin-K 环境安装 AI 对齐依赖…'))
         return runtime._pip_install_requirements(python_exe, args, progress=progress, cancel=cancel)
 
     runtime.probe = probe

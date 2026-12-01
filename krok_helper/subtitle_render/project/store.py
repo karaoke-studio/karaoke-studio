@@ -24,6 +24,7 @@ from pathlib import Path
 from typing import Any, Optional
 from uuid import uuid4
 
+from krok_helper.messages import SourceMessage
 from krok_helper.subtitle_render.engine.export.encoder_select import (
     DEFAULT_VIDEO_BITRATE_MBPS,
 )
@@ -77,7 +78,7 @@ def inspect_project_file(path: Path) -> ProjectFileRevision:
         stat_before.st_mtime_ns != stat_after.st_mtime_ns
         or stat_before.st_size != stat_after.st_size
     ):
-        raise OSError("项目文件在检查期间发生了变化，请重试")
+        raise OSError(SourceMessage("项目文件在检查期间发生了变化，请重试"))
     return ProjectFileRevision(
         exists=True,
         mtime_ns=stat_after.st_mtime_ns,
@@ -198,9 +199,9 @@ def load_render_project(path: Path, *, resolve_resources: bool = True) -> dict:
     try:
         data = json.loads(raw)
     except json.JSONDecodeError as exc:
-        raise ValueError(f"项目文件不是合法 JSON：{exc}") from exc
+        raise ValueError(SourceMessage("项目文件不是合法 JSON：{exc}", exc=exc)) from exc
     if not isinstance(data, dict):
-        raise ValueError("项目文件内容不是对象")
+        raise ValueError(SourceMessage("项目文件内容不是对象"))
     return resolve_resource_paths(data, Path(path)) if resolve_resources else data
 
 
@@ -269,13 +270,13 @@ def scan_recovery_projects(
             data = load_render_project(path)
             recovery = data.get("recovery")
             if not isinstance(recovery, dict):
-                raise ValueError("缺少 recovery 元数据")
+                raise ValueError(SourceMessage("缺少 recovery 元数据"))
             source_text = str(recovery.get("source_project_path") or "").strip()
             source_path = Path(source_text) if source_text else None
             created_at = float(recovery.get("created_at_unix") or 0.0)
             snapshot_id = int(recovery.get("snapshot_id") or 0)
             if created_at <= 0 or snapshot_id <= 0:
-                raise ValueError("recovery 元数据无效")
+                raise ValueError(SourceMessage("recovery 元数据无效"))
             if (
                 source_path is not None
                 and source_path.is_file()

@@ -2,6 +2,7 @@
 
 from functools import partial
 
+from krok_helper.messages import SourceMessage
 from ...domain.models import GuideSymbol, Style, SubtitleStyleScheme, TimingChar, TimingLine, TimingTrack, title_line_units
 from ...domain.paint import KaraokeColorState, KaraokeColors
 from ...serialization.paint import paint_fill_from_dict
@@ -127,7 +128,7 @@ def _title_guide(payload):
                            bitmap_margin_bottom_px=payload['margin_bottom_px'])
     result = guide_symbol_from_dict(payload['vector_glyph'])
     if result is None:
-        raise ValueError('Skia 标题导唱符轮廓无效')
+        raise ValueError(SourceMessage('Skia 标题导唱符轮廓无效'))
     return result
 
 
@@ -139,7 +140,7 @@ def _title_lines(title, rows):
         prefix = prefixes.get(row)
         if prefix:
             if not 1 <= prefix['count'] <= 64:
-                raise ValueError('Skia 标题的行首导唱符数量超限')
+                raise ValueError(SourceMessage('Skia 标题的行首导唱符数量超限'))
             symbol = _title_guide(prefix)
             labels = prefix['role_labels']
             chars.extend(TimingChar('\uFFFC', row, role_label=labels[index] if index < len(labels) else None,
@@ -163,10 +164,10 @@ def build_title_sources(titles, build_source, **kwargs):
             continue
         style = title_style(title)
         if style is None:
-            raise ValueError('Skia 标题包含尚未支持的外观、角色组合或导唱符')
+            raise ValueError(SourceMessage('Skia 标题包含尚未支持的外观、角色组合或导唱符'))
         rows = list(title_rows(title))
         if len(rows) > 32:
-            raise ValueError('Skia 单个标题最多支持 32 行')
+            raise ValueError(SourceMessage('Skia 单个标题最多支持 32 行'))
         lines = list(_title_lines(title, rows))
         geometry = partial(_title_geometry, title=title, row_count=len(rows))
         source = build_source(TimingTrack(lines=lines), style, title_geometry=geometry,
@@ -178,5 +179,5 @@ def build_title_sources(titles, build_source, **kwargs):
                 item[field] = 'crystal_shatter'
         sources.append(item)
         if len(sources) > 16:
-            raise ValueError('Skia 最多支持 16 个标题条目')
+            raise ValueError(SourceMessage('Skia 最多支持 16 个标题条目'))
     return sources

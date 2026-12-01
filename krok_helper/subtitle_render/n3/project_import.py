@@ -230,7 +230,7 @@ def load_n3proj(
     background: dict[str, Any]
     if source_kind == 0:
         video_path = _resolve_media(
-            source.get("MoviePath"), source.get("MovieRelativePath"), base_dir, warnings, "背景视频"
+            source.get("MoviePath"), source.get("MovieRelativePath"), base_dir, warnings, SourceMessage("背景视频")
         )
         background = {
             "kind": "video", "path": str(video_path) if video_path else None,
@@ -240,7 +240,7 @@ def load_n3proj(
     elif source_kind in (1, 2):
         image_path = _resolve_media(
             source.get("ImagePath"), source.get("ImageRelativePath"), base_dir, warnings,
-            "背景图片序列" if source_kind == 2 else "背景图片",
+            SourceMessage("背景图片序列") if source_kind == 2 else SourceMessage("背景图片"),
         )
         sequence_path, sequence_start = (
             infer_image_sequence_pattern(image_path)
@@ -267,10 +267,10 @@ def load_n3proj(
         }
 
     audio_path = _resolve_media(
-        source.get("SoundPath"), source.get("SoundRelativePath"), base_dir, warnings, "音频"
+        source.get("SoundPath"), source.get("SoundRelativePath"), base_dir, warnings, SourceMessage("音频")
     )
     if source_kind == 0 and audio_path is not None:
-        warnings.append("视频背景不使用独立音频，已忽略 SoundPath 并沿用视频内嵌音轨")
+        warnings.append(SourceMessage("视频背景不使用独立音频，已忽略 SoundPath 并沿用视频内嵌音轨"))
         audio_path = None
 
     lyrics_infos = [_dict(item) for item in _list(data.get("SourceLyricsInfos"))]
@@ -291,7 +291,7 @@ def load_n3proj(
             lyrics_with_source[0].get("SourceLyricsRelativePath"),
             base_dir,
             warnings,
-            "字幕源",
+            SourceMessage("字幕源"),
         )
         subtitle_track = _load_track(subtitle_path, warnings)
         subtitle_path, subtitle_track, subtitle_shift_ms = _ensure_usable_subtitle_source(
@@ -421,7 +421,7 @@ def load_n3proj(
         changes.update(animation_changes)
         track = subtitle_track
         if track is None:
-            warnings.append("已跳过每行布局、分页与逐字配色导入")
+            warnings.append(SourceMessage("已跳过每行布局、分页与逐字配色导入"))
         if track is not None:
             if report is not None:
                 report(90, "正在对齐行级数据…")
@@ -460,7 +460,7 @@ def load_n3proj(
                 info.get("SourceLyricsRelativePath"),
                 base_dir,
                 warnings,
-                f"字幕源「{name}」",
+                SourceMessage("字幕源「{name}」", name=name),
             )
             if extra_path is None:
                 continue
@@ -537,10 +537,13 @@ def load_n3proj(
     elif dest_format == 3:
         output["output_format"] = OUTPUT_FORMAT_PNG_TRANSPARENT
     elif dest_format != 1:
-        format_names = {0: "未压缩 AVI"}
+        format_names = {0: SourceMessage("未压缩 AVI")}
         warnings.append(
-            f"N3 输出格式「{format_names.get(dest_format, dest_format)}」不支持，"
-            "已回退 MP4，请手动设置输出路径"
+            SourceMessage(
+                "N3 输出格式「{format_name}」不支持，"
+                "已回退 MP4，请手动设置输出路径",
+                format_name=format_names.get(dest_format, dest_format),
+            )
         )
     dest_path = str(data.get("DestPath") or "").strip()
     if dest_path and dest_format in (1, 2, 3):
@@ -598,17 +601,17 @@ def _read_payload(path: Path) -> dict:
         with zipfile.ZipFile(path) as archive:
             names = archive.namelist()
             if not names:
-                raise ValueError("压缩包为空")
+                raise ValueError(SourceMessage("压缩包为空"))
             entry = "0" if "0" in names else names[0]
             raw = archive.read(entry)
     except zipfile.BadZipFile as exc:
-        raise ValueError("不是有效的 NicoKaraMaker3 项目文件（zip 解包失败）") from exc
+        raise ValueError(SourceMessage("不是有效的 NicoKaraMaker3 项目文件（zip 解包失败）")) from exc
     try:
         data = json.loads(raw.decode("utf-8-sig"))
     except (UnicodeDecodeError, json.JSONDecodeError) as exc:
-        raise ValueError(f"项目内容不是合法 JSON：{exc}") from exc
+        raise ValueError(SourceMessage("项目内容不是合法 JSON：{exc}", exc=exc)) from exc
     if not isinstance(data, dict):
-        raise ValueError("项目内容不是对象")
+        raise ValueError(SourceMessage("项目内容不是对象"))
     return data
 
 
@@ -694,7 +697,7 @@ def _resolve_media(
         if candidate.is_file():
             return candidate
     missing = absolute_text or relative_text
-    warnings.append(f"{label}文件不存在：{missing}")
+    warnings.append(SourceMessage("{label}文件不存在：{missing}", label=label, missing=missing))
     return Path(absolute_text) if absolute_text else base_dir / relative_text
 
 
@@ -729,7 +732,7 @@ def _parse_emoji_tags(
             for part in match.group(1).replace("，", ",").split(",")
         ]
         if len(parts) < 2 or not parts[0] or not parts[1]:
-            warnings.append(f"N3 Emoji 标签格式无法识别：{line}")
+            warnings.append(SourceMessage("N3 Emoji 标签格式无法识别：{line}", line=line))
             continue
         trigger = parts[0]
         if trigger in seen:
@@ -742,9 +745,9 @@ def _parse_emoji_tags(
             else None
         )
         if not before.is_file():
-            warnings.append(f"N3 Emoji 图片不存在：{before}")
+            warnings.append(SourceMessage("N3 Emoji 图片不存在：{before}", before=before))
         if after is not None and not after.is_file():
-            warnings.append(f"N3 Emoji 后图片不存在：{after}")
+            warnings.append(SourceMessage("N3 Emoji 后图片不存在：{after}", after=after))
         zoom_percent = 100
         fix_size = False
         no_decor = False
@@ -953,7 +956,7 @@ def _build_title_overlays(
             kwargs["show_mode"] = "whole"
             if head_offset or tail_offset:
                 warnings.append(
-                    "标题显示时段「開始～終了」带首尾偏移，本模块按整段显示导入"
+                    SourceMessage("标题显示时段「開始～終了」带首尾偏移，本模块按整段显示导入")
                 )
         else:
             kwargs["show_mode"] = "tail"
@@ -974,7 +977,7 @@ def _load_track(subtitle_path: Optional[Path], warnings: list[str]) -> Optional[
     try:
         return load_nicokara_lrc(subtitle_path)
     except Exception:  # noqa: BLE001 — 主窗口加载时会再次报错，这里先记录再交给重建决策
-        warnings.append("字幕源文件解析失败")
+        warnings.append(SourceMessage("字幕源文件解析失败"))
         return None
 
 
@@ -1320,8 +1323,11 @@ def _rebuild_sug_source(
     target, renamed = _claim_rebuild_target(target)
     if renamed:
         warnings.append(
-            f"{label}重建文件名与既有文件冲突（该文件不是本模块 N3 重建产物，"
-            f"未覆盖），已改用：{target.name}"
+            SourceMessage(
+                "{label}重建文件名与既有文件冲突（该文件不是本模块 N3 重建产物，"
+                "未覆盖），已改用：{name}",
+                label=label, name=target.name,
+            )
         )
     # 内嵌重建标记：既标识产物归属（撞名校验），也记录源字幕名便于追溯。
     tags = dict(tags or {})
@@ -1343,11 +1349,11 @@ def _rebuild_sug_source(
             target, software_compensation_ms=compensation_ms
         )
     except Exception as exc:  # noqa: BLE001 — 重建任何一步失败都退回原行为
-        warnings.append(f"{label}无法按 N3 数据重建 .sug 字幕源（{exc}）")
+        warnings.append(SourceMessage("{label}无法按 N3 数据重建 .sug 字幕源（{exc}）", label=label, exc=exc))
         return None
     if has_inline_ruby:
         warnings.append(
-            f"{label}字符流内嵌注音（IsRuby）无法无损关联基底字，已跳过该部分注音"
+            SourceMessage("{label}字符流内嵌注音（IsRuby）无法无损关联基底字，已跳过该部分注音", label=label)
         )
     return target, track
 
@@ -1416,17 +1422,20 @@ def _ensure_usable_subtitle_source(
     sug_path, sug_track = rebuilt
     if track is None:
         if path is not None and path.is_file():
-            warnings.append(f"{label}解析失败，已改用按 N3 数据重建的字幕源：{sug_path}")
+            warnings.append(SourceMessage("{label}解析失败，已改用按 N3 数据重建的字幕源：{sug_path}", label=label, sug_path=sug_path))
         else:
             warnings.append(
-                f"{label}文件不存在，已按 N3 内嵌歌词数据重建：{sug_path}"
+                SourceMessage("{label}文件不存在，已按 N3 内嵌歌词数据重建：{sug_path}", label=label, sug_path=sug_path)
             )
     else:
         our_count = sum(1 for line in track.lines if not line.is_blank)
         warnings.append(
-            f"歌词行数与 N3 项目记录不一致（歌词 {our_count} 行 / N3 记录 "
-            f"{n3_count} 行），已按 N3 数据重建字幕源：{sug_path}"
-            "（原歌词文件未改动）"
+            SourceMessage(
+                "歌词行数与 N3 项目记录不一致（歌词 {our_count} 行 / N3 记录 "
+                "{n3_count} 行），已按 N3 数据重建字幕源：{sug_path}"
+                "（原歌词文件未改动）",
+                our_count=our_count, n3_count=n3_count, sug_path=sug_path,
+            )
         )
     return sug_path, sug_track, compensation_ms
 
@@ -1598,7 +1607,7 @@ def _animation_changes(
             continue
         counts[signature] = counts.get(signature, 0) + 1
     for action_id in sorted(unknown):
-        warnings.append(f"字幕动作「{action_id}」暂不支持，这些行将继承全局特效")
+        warnings.append(SourceMessage("字幕动作「{action_id}」暂不支持，这些行将继承全局特效", action_id=action_id))
     default = max(counts, key=counts.get) if counts else ("none", 0, "none", 0)
     return _signature_changes(default), default
 
@@ -1707,14 +1716,17 @@ def _per_line_payloads(
     )
     if len(pairs) < len(our_indexed) or len(pairs) < len(n3_lines):
         counts = (
-            f"歌词 {len(our_indexed)} 行、N3 记录 {len(n3_lines)} 行"
+            SourceMessage("歌词 {lyrics} 行、N3 记录 {records} 行", lyrics=len(our_indexed), records=len(n3_lines))
             if len(our_indexed) != len(n3_lines)
-            else f"共 {len(our_indexed)} 行"
+            else SourceMessage("共 {count} 行", count=len(our_indexed))
         )
         warnings.append(
-            f"歌词与 N3 项目记录不一致（{counts}，歌词文件可能已改动）："
-            f"已按文本对齐 {len(pairs)} 行并导入其布局与逐字配色，"
-            "未对齐的行保持默认值"
+            SourceMessage(
+                "歌词与 N3 项目记录不一致（{counts}，歌词文件可能已改动）："
+                "已按文本对齐 {matched} 行并导入其布局与逐字配色，"
+                "未对齐的行保持默认值",
+                counts=counts, matched=len(pairs),
+            )
         )
 
     raw_layout_indices = [

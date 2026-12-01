@@ -479,16 +479,16 @@
       "実行ファイルのバックアップ"
     ],
     "备份 EXE 失败: {error}（主程序可能未完全退出）": [
-      "Could not back up executable: {error} (the application may still be running)",
-      "実行ファイルをバックアップできませんでした：{error}（アプリがまだ終了していない可能性があります）"
+      "Could not back up the executable: {error} (the system refused to rename the file)",
+      "実行ファイルをバックアップできません：{error}（システムがファイル名の変更を拒否しました）"
     ],
     "备份 {internal_name}": [
       "Back up {internal_name}",
       "{internal_name} をバックアップ"
     ],
     "备份 {internal_name} 失败: {error}（主程序可能仍未完全释放文件句柄）": [
-      "Could not back up {internal_name}: {error} (the application may still hold file handles)",
-      "{internal_name} をバックアップできませんでした：{error}（アプリがファイルをまだ使用している可能性があります）"
+      "Could not back up {internal_name}: {error} (the system refused to rename the directory)",
+      "{internal_name} をバックアップできません：{error}（システムがディレクトリ名の変更を拒否しました）"
     ],
     "备份 {rel}": [
       "Back up {rel}",
@@ -921,6 +921,130 @@
     "Lin-K Lyrics Updater 启动": [
       "Lin-K Lyrics Updater started",
       "Lin-K Lyrics 更新ツールを起動しました"
+    ],
+    "Linux 完整包文件替换完成": [
+      "Linux package files installed.",
+      "Linux 完全版パッケージのファイルを置き換えました。"
+    ],
+    "Linux 完整包安装失败：%s": [
+      "Failed to install the full Linux package: %s",
+      "Linux 完全版パッケージのインストールに失敗しました：%s"
+    ],
+    "清理更新暂存目录 %s 失败：%s": [
+      "Could not remove update staging directory %s: %s",
+      "更新の一時ディレクトリ %s を削除できません：%s"
+    ],
+    "恢复 %s 失败：%s，备份在 %s": [
+      "Could not restore %s: %s. Backup: %s",
+      "%s を復元できません：%s。バックアップ先：%s"
+    ],
+    "清理新建的空目录 %s 失败：%s": [
+      "Could not remove empty directory %s: %s",
+      "作成した空のディレクトリ %s を削除できません：%s"
+    ],
+    "分包 %s 的内容 SHA-256 与清单不符": [
+      "The SHA-256 digest of part %s does not match the manifest.",
+      "分割パッケージ %s の SHA-256 がマニフェストと一致しません。"
+    ],
+    "分包 %s 的压缩数据损坏：%s": [
+      "Compressed data in part %s is damaged: %s",
+      "分割パッケージ %s の圧縮データが破損しています：%s"
+    ],
+    "无法校验分包 %s：%s": [
+      "Could not verify part %s: %s",
+      "分割パッケージ %s を検証できません：%s"
+    ],
+    "复用已校验分包 %s": [
+      "Reusing verified part %s.",
+      "検証済みの分割パッケージ %s を再利用します。"
+    ],
+    "[%s] 分包 %s 获取失败：%s": [
+      "[%s] Could not retrieve part %s: %s",
+      "[%s] 分割パッケージ %s を取得できません：%s"
+    ],
+    "[%s] 分包 %s 已通过内容校验": [
+      "[%s] Part %s passed verification.",
+      "[%s] 分割パッケージ %s の検証に成功しました。"
+    ],
+    "内容校验失败": [
+      "Content verification failed.",
+      "内容の検証に失敗しました。"
+    ],
+    "清理旧备份目标 {label}": [
+      "Remove old backup {label}",
+      "古いバックアップ {label} を削除"
+    ],
+    "清理旧备份目标 {label} 失败: {error}": [
+      "Could not remove old backup {label}: {error}",
+      "古いバックアップ {label} を削除できません：{error}"
+    ],
+    "清理旧备份目标 {label} 失败: 删除操作结束后目标仍然存在": [
+      "Old backup {label} still exists after deletion.",
+      "削除後も古いバックアップ {label} が残っています。"
+    ],
+    "备份 {rel} 失败: {error}": [
+      "Could not back up {rel}: {error}",
+      "{rel} をバックアップできません：{error}"
+    ],
+    "写入 {rel} 失败: {error}": [
+      "Could not write {rel}: {error}",
+      "{rel} に書き込めません：{error}"
+    ],
+    "下载结果不是有效 ZIP: {error}": [
+      "The downloaded file is not a valid ZIP: {error}",
+      "ダウンロードしたファイルは有効な ZIP ではありません：{error}"
+    ],
+    "提交下载文件失败: {error}": [
+      "Could not finalize the downloaded file: {error}",
+      "ダウンロードしたファイルを保存できません：{error}"
+    ],
+    "无效的安装项名称：{name}": [
+      "Invalid installation entry name: {name}",
+      "インストール項目の名前が無効です：{name}"
+    ],
+    "QML 模块路径是符号链接：{path}": [
+      "The QML module path is a symbolic link: {path}",
+      "QML モジュールのパスがシンボリックリンクです：{path}"
+    ],
+    "更新包缺少有效的安装项：{path}": [
+      "The update package lacks a valid installation entry: {path}",
+      "更新パッケージに有効なインストール項目がありません：{path}"
+    ],
+    "产品文件位置被目录占用：{path}": [
+      "A directory occupies the product file path: {path}",
+      "製品ファイルの場所にディレクトリがあります：{path}"
+    ],
+    "{error}；未恢复的旧文件保留在 {path}": [
+      "{error}. Previous files that could not be restored are in {path}.",
+      "{error}。復元できなかったファイルの保存先：{path}"
+    ],
+    "另一个更新器正在替换此安装目录的文件": [
+      "Another updater is replacing files in this installation directory.",
+      "別のアップデーターがこのインストール先のファイルを置き換えています。"
+    ],
+    "压缩包路径越界: {path}": [
+      "Archive entry points outside the extraction directory: {path}",
+      "アーカイブ内のパスが展開先の外を指しています：{path}"
+    ],
+    "拒绝绝对路径符号链接: {path} -> {target}": [
+      "Rejected a symbolic link to an absolute path: {path} -> {target}",
+      "絶対パスへのシンボリックリンクを拒否しました：{path} -> {target}"
+    ],
+    "拒绝指向包外的符号链接: {path} -> {target}": [
+      "Rejected a symbolic link outside the package: {path} -> {target}",
+      "パッケージ外へのシンボリックリンクを拒否しました：{path} -> {target}"
+    ],
+    "占用进程：{names}": [
+      "Processes using these files: {names}",
+      "ファイルを使用中のプロセス：{names}"
+    ],
+    "{left}、{right}": [
+      "{left}, {right}",
+      "{left}、{right}"
+    ],
+    "{error}（{holders}）": [
+      "{error} ({holders})",
+      "{error}（{holders}）"
     ]
   }
 }

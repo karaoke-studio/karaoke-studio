@@ -20,6 +20,7 @@ from typing import Callable
 
 import requests
 
+from krok_helper.messages import SourceMessage, exception_message
 from krok_helper.network import github_url_attempts
 from krok_helper.windows import hidden_subprocess_kwargs
 
@@ -105,11 +106,11 @@ class RuntimePackage:
     @classmethod
     def from_payload(cls, payload: dict) -> "RuntimePackage":
         if not isinstance(payload, dict) or payload.get("schema") != _MANIFEST_SCHEMA:
-            raise ValueError("PyMSS Runtime 清单格式不受支持。")
+            raise ValueError(SourceMessage("PyMSS Runtime 清单格式不受支持。"))
         archive = payload.get("archive")
         raw_files = payload.get("files")
         if not isinstance(archive, dict) or not isinstance(raw_files, list):
-            raise ValueError("PyMSS Runtime 清单缺少 archive 或 files。")
+            raise ValueError(SourceMessage("PyMSS Runtime 清单缺少 archive 或 files。"))
         files = tuple(
             RuntimeFile(
                 path=_safe_relative_path(item.get("path", "")),
@@ -120,12 +121,12 @@ class RuntimePackage:
             if isinstance(item, dict)
         )
         if not files:
-            raise ValueError("PyMSS Runtime 清单没有文件记录。")
+            raise ValueError(SourceMessage("PyMSS Runtime 清单没有文件记录。"))
         raw_parts = archive.get("parts")
         if raw_parts is None:
             raw_parts = [archive]
         if not isinstance(raw_parts, list) or not raw_parts:
-            raise ValueError("PyMSS Runtime 清单没有下载分片。")
+            raise ValueError(SourceMessage("PyMSS Runtime 清单没有下载分片。"))
         parts = tuple(
             RuntimeArchivePart(
                 url=str(item.get("url", "")).strip(),
@@ -136,21 +137,21 @@ class RuntimePackage:
             if isinstance(item, dict)
         )
         if not parts or any(not item.url for item in parts):
-            raise ValueError("PyMSS Runtime 清单的下载分片地址无效。")
+            raise ValueError(SourceMessage("PyMSS Runtime 清单的下载分片地址无效。"))
         archive_size = _positive_int(archive.get("size"), "archive.size")
         if sum(item.size for item in parts) != archive_size:
-            raise ValueError("PyMSS Runtime 清单的分片总大小与压缩包大小不一致。")
+            raise ValueError(SourceMessage("PyMSS Runtime 清单的分片总大小与压缩包大小不一致。"))
         torch_payload = payload.get("torch")
         torch_wheel = None
         if torch_payload is not None:
             if not isinstance(torch_payload, dict) or not isinstance(
                 torch_payload.get("wheel"), dict
             ):
-                raise ValueError("PyMSS Runtime 清单的 torch 依赖格式无效。")
+                raise ValueError(SourceMessage("PyMSS Runtime 清单的 torch 依赖格式无效。"))
             wheel = torch_payload["wheel"]
             filename = str(wheel.get("filename", "")).strip()
             if not filename.lower().endswith(".whl") or Path(filename).name != filename:
-                raise ValueError("PyMSS Runtime 清单的 torch wheel 文件名无效。")
+                raise ValueError(SourceMessage("PyMSS Runtime 清单的 torch wheel 文件名无效。"))
             torch_wheel = RuntimeDependencyWheel(
                 name="torch",
                 version=str(torch_payload.get("version", "")).strip(),
@@ -160,7 +161,7 @@ class RuntimePackage:
                 sha256=_sha256_text(wheel.get("sha256"), "torch.wheel.sha256"),
             )
             if not torch_wheel.version or not torch_wheel.url:
-                raise ValueError("PyMSS Runtime 清单的 torch wheel 信息不完整。")
+                raise ValueError(SourceMessage("PyMSS Runtime 清单的 torch wheel 信息不完整。"))
         return cls(
             runtime_version=str(payload.get("runtime_version", "")).strip(),
             pymss_version=str(payload.get("pymss_version", "")).strip(),
@@ -212,9 +213,9 @@ def _positive_int(value, field: str) -> int:
     try:
         parsed = int(value)
     except (TypeError, ValueError) as exc:
-        raise ValueError(f"PyMSS Runtime 清单字段 {field} 无效。") from exc
+        raise ValueError(SourceMessage("PyMSS Runtime 清单字段 {field} 无效。", field=field)) from exc
     if parsed <= 0:
-        raise ValueError(f"PyMSS Runtime 清单字段 {field} 必须大于 0。")
+        raise ValueError(SourceMessage("PyMSS Runtime 清单字段 {field} 必须大于 0。", field=field))
     return parsed
 
 
@@ -222,16 +223,16 @@ def _nonnegative_int(value, field: str) -> int:
     try:
         parsed = int(value)
     except (TypeError, ValueError) as exc:
-        raise ValueError(f"PyMSS Runtime 清单字段 {field} 无效。") from exc
+        raise ValueError(SourceMessage("PyMSS Runtime 清单字段 {field} 无效。", field=field)) from exc
     if parsed < 0:
-        raise ValueError(f"PyMSS Runtime 清单字段 {field} 不能小于 0。")
+        raise ValueError(SourceMessage("PyMSS Runtime 清单字段 {field} 不能小于 0。", field=field))
     return parsed
 
 
 def _sha256_text(value, field: str) -> str:
     text = str(value or "").strip().lower()
     if len(text) != 64 or any(ch not in "0123456789abcdef" for ch in text):
-        raise ValueError(f"PyMSS Runtime 清单字段 {field} 不是有效 SHA-256。")
+        raise ValueError(SourceMessage("PyMSS Runtime 清单字段 {field} 不是有效 SHA-256。", field=field))
     return text
 
 
@@ -239,7 +240,7 @@ def _safe_relative_path(value: str) -> str:
     text = str(value or "").replace("\\", "/").strip()
     path = PurePosixPath(text)
     if not text or path.is_absolute() or ".." in path.parts or path.parts[0] != "runtime":
-        raise ValueError(f"PyMSS Runtime 清单包含不安全路径：{value!r}")
+        raise ValueError(SourceMessage("PyMSS Runtime 清单包含不安全路径：{value!r}", value=value))
     return path.as_posix()
 
 
@@ -302,7 +303,7 @@ def sha256_file(path: Path, *, cancelled=None) -> str:
     with path.open("rb") as stream:
         while True:
             if cancelled is not None and cancelled.is_set():
-                raise InterruptedError("操作已取消。")
+                raise InterruptedError(SourceMessage("操作已取消。"))
             chunk = stream.read(_CHUNK_SIZE)
             if not chunk:
                 return digest.hexdigest()
@@ -330,30 +331,37 @@ def fetch_runtime_package(
             response = None
     if response is None:
         raise last_error if last_error is not None else RuntimeError(
-            "Runtime 清单拉取失败。"
+            SourceMessage("Runtime 清单拉取失败。")
         )
     package = RuntimePackage.from_payload(response.json())
     if package.pymss_version != PYMSS_VERSION:
         raise ValueError(
-            f"Runtime 清单要求 PyMSS {package.pymss_version}，工作台要求 {PYMSS_VERSION}。"
+            SourceMessage(
+                "Runtime 清单要求 PyMSS {version}，工作台要求 {required}。",
+                version=package.pymss_version, required=PYMSS_VERSION,
+            )
         )
     if package.runtime_version != PYMSS_RUNTIME_VERSION:
         raise ValueError(
-            "Runtime 清单修订不匹配："
-            f"得到 r{package.runtime_version}，工作台要求 r{PYMSS_RUNTIME_VERSION}。"
+            SourceMessage(
+                "Runtime 清单修订不匹配：得到 r{revision}，工作台要求 r{required}。",
+                revision=package.runtime_version, required=PYMSS_RUNTIME_VERSION,
+            )
         )
     if package.python_version != PYMSS_PYTHON_VERSION:
         raise ValueError(
-            f"Runtime 清单要求 Python {package.python_version}，"
-            f"工作台要求 {PYMSS_PYTHON_VERSION}。"
+            SourceMessage(
+                "Runtime 清单要求 Python {version}，工作台要求 {required}。",
+                version=package.python_version, required=PYMSS_PYTHON_VERSION,
+            )
         )
     if package.torch_wheel is None or package.torch_wheel.version != PYMSS_TORCH_VERSION:
         raise ValueError(
-            f"Runtime 清单必须提供 torch {PYMSS_TORCH_VERSION} 官方 wheel。"
+            SourceMessage("Runtime 清单必须提供 torch {required} 官方 wheel。", required=PYMSS_TORCH_VERSION)
         )
     expected_wheel = TORCH_WHEELS.get(package.variant)
     if expected_wheel is None:
-        raise ValueError(f"Runtime 清单包含不支持的类型：{package.variant}。")
+        raise ValueError(SourceMessage("Runtime 清单包含不支持的类型：{variant}。", variant=package.variant))
     actual_wheel = package.torch_wheel
     expected_fields = {
         "url": str(expected_wheel["url"]),
@@ -368,7 +376,7 @@ def fetch_runtime_package(
         "sha256": actual_wheel.sha256,
     }
     if actual_fields != expected_fields:
-        raise ValueError("Runtime 清单中的 torch wheel 与工作台固定的 PyTorch 官方文件不一致。")
+        raise ValueError(SourceMessage("Runtime 清单中的 torch wheel 与工作台固定的 PyTorch 官方文件不一致。"))
     forbidden_roots = {"torch", "functorch", "torchgen"}
     for item in package.files:
         parts = PurePosixPath(item.path).parts
@@ -380,7 +388,7 @@ def fetch_runtime_package(
             continue
         name = parts[3].lower()
         if name in forbidden_roots or name.startswith("torch-"):
-            raise ValueError("PyMSS 底座清单不得包含 torch；torch 必须由客户端单独下载。")
+            raise ValueError(SourceMessage("PyMSS 底座清单不得包含 torch；torch 必须由客户端单独下载。"))
     return package
 
 
@@ -437,7 +445,7 @@ def load_installed_package(install_dir: Path) -> RuntimePackage:
     with path.open("r", encoding="utf-8") as stream:
         payload = json.load(stream)
     if not payload.get("complete"):
-        raise ValueError("PyMSS Runtime 安装尚未完成。")
+        raise ValueError(SourceMessage("PyMSS Runtime 安装尚未完成。"))
     # Installed manifests intentionally omit the archive. Supply validated
     # placeholders so one parser defines all version/file invariants.
     parsed = dict(payload)
@@ -457,36 +465,48 @@ def validate_runtime(
 ) -> RuntimeValidation:
     root = Path(install_dir)
     if not root.exists():
-        return RuntimeValidation(RuntimeStatus.MISSING, "PyMSS 安装目录不存在。")
+        return RuntimeValidation(RuntimeStatus.MISSING, SourceMessage("PyMSS 安装目录不存在。"))
     manifest = _installed_manifest_path(root)
     if not manifest.is_file():
-        return RuntimeValidation(RuntimeStatus.DAMAGED, "缺少 PyMSS Runtime 清单。")
+        return RuntimeValidation(RuntimeStatus.DAMAGED, SourceMessage("缺少 PyMSS Runtime 清单。"))
     try:
         package = load_installed_package(root)
     except (OSError, ValueError, json.JSONDecodeError) as exc:
-        return RuntimeValidation(RuntimeStatus.DAMAGED, str(exc))
+        return RuntimeValidation(RuntimeStatus.DAMAGED, exception_message(exc))
     if package.pymss_version != PYMSS_VERSION:
         return RuntimeValidation(
             RuntimeStatus.INCOMPATIBLE,
-            f"已安装 PyMSS {package.pymss_version}，需要 {PYMSS_VERSION}。",
+            SourceMessage(
+                "已安装 PyMSS {version}，需要 {required}。",
+                version=package.pymss_version, required=PYMSS_VERSION,
+            ),
             package=package,
         )
     if package.runtime_version != PYMSS_RUNTIME_VERSION:
         return RuntimeValidation(
             RuntimeStatus.INCOMPATIBLE,
-            f"已安装 Runtime 修订 r{package.runtime_version}，需要 r{PYMSS_RUNTIME_VERSION}。",
+            SourceMessage(
+                "已安装 Runtime 修订 r{revision}，需要 r{required}。",
+                revision=package.runtime_version, required=PYMSS_RUNTIME_VERSION,
+            ),
             package=package,
         )
     if package.python_version != PYMSS_PYTHON_VERSION:
         return RuntimeValidation(
             RuntimeStatus.INCOMPATIBLE,
-            f"已安装 Python {package.python_version}，需要 {PYMSS_PYTHON_VERSION}。",
+            SourceMessage(
+                "已安装 Python {version}，需要 {required}。",
+                version=package.python_version, required=PYMSS_PYTHON_VERSION,
+            ),
             package=package,
         )
     if expected_variant and package.variant != expected_variant:
         return RuntimeValidation(
             RuntimeStatus.INCOMPATIBLE,
-            f"Runtime 类型为 {package.variant}，当前需要 {expected_variant}。",
+            SourceMessage(
+                "Runtime 类型为 {variant}，当前需要 {expected_variant}。",
+                variant=package.variant, expected_variant=expected_variant,
+            ),
             package=package,
         )
     missing: list[str] = []
@@ -506,12 +526,12 @@ def validate_runtime(
     if missing or damaged:
         return RuntimeValidation(
             RuntimeStatus.DAMAGED,
-            "PyMSS Runtime 文件缺失或损坏。",
+            SourceMessage("PyMSS Runtime 文件缺失或损坏。"),
             tuple(missing),
             tuple(damaged),
             package,
         )
-    return RuntimeValidation(RuntimeStatus.READY, "PyMSS Runtime 可用。", package=package)
+    return RuntimeValidation(RuntimeStatus.READY, SourceMessage("PyMSS Runtime 可用。"), package=package)
 
 
 def _path_is_within(path: Path, parent: Path) -> bool:
@@ -533,15 +553,15 @@ def preflight_install_destination(install_dir: str | os.PathLike) -> Path:
     """
     raw = str(install_dir or "").strip()
     if not raw:
-        raise ValueError("请选择 PyMSS 安装目录。")
+        raise ValueError(SourceMessage("请选择 PyMSS 安装目录。"))
     root = Path(raw).expanduser().resolve()
     if root.exists() and not root.is_dir():
-        raise ValueError("PyMSS 安装位置指向了文件，请选择一个目录。")
+        raise ValueError(SourceMessage("PyMSS 安装位置指向了文件，请选择一个目录。"))
     if any(part.lower() == "_internal" for part in root.parts):
-        raise ValueError("不能把 PyMSS 安装到工作台的 _internal 目录中。")
+        raise ValueError(SourceMessage("不能把 PyMSS 安装到工作台的 _internal 目录中。"))
     updater_temp = Path(tempfile.gettempdir()) / "KaraokeStudioUpdater"
     if _path_is_within(root, updater_temp):
-        raise ValueError("不能把 PyMSS 安装到工作台更新器的临时目录中。")
+        raise ValueError(SourceMessage("不能把 PyMSS 安装到工作台更新器的临时目录中。"))
 
     try:
         root.mkdir(parents=True, exist_ok=True)
@@ -558,7 +578,7 @@ def preflight_install_destination(install_dir: str | os.PathLike) -> Path:
             probe.unlink(missing_ok=True)
             renamed.unlink(missing_ok=True)
     except OSError as exc:
-        raise OSError(f"PyMSS 安装目录不可写，请选择其他目录：{exc}") from exc
+        raise OSError(SourceMessage("PyMSS 安装目录不可写，请选择其他目录：{error}", error=exception_message(exc))) from exc
     return root
 
 
@@ -602,9 +622,10 @@ class ManagedRuntimeInstaller:
         available = shutil.disk_usage(root).free
         if available < required_free:
             raise OSError(
-                "PyMSS 安装目录空间不足："
-                f"至少还需要约 {required_free / 1024**3:.1f} GB，"
-                f"当前可用 {available / 1024**3:.1f} GB。"
+                SourceMessage(
+                    "PyMSS 安装目录空间不足：至少还需要约 {required:.1f} GB，当前可用 {available:.1f} GB。",
+                    required=required_free / 1024**3, available=available / 1024**3,
+                )
             )
         token = uuid.uuid4().hex
         archive = staging / f"runtime-{token}.zip.part"
@@ -677,7 +698,7 @@ class ManagedRuntimeInstaller:
                 )
                 if final_validation.status is not RuntimeStatus.READY:
                     raise RuntimeError(
-                        f"PyMSS 新 Runtime 切换后复检失败：{final_validation.message}"
+                        SourceMessage("PyMSS 新 Runtime 切换后复检失败：{error}", error=final_validation.message)
                     )
                 if post_install_check is not None:
                     post_install_check(root)
@@ -746,7 +767,7 @@ class ManagedRuntimeInstaller:
         last_error: Exception | None = None
         for attempt in range(attempts):
             if cancelled is not None and cancelled.is_set():
-                raise InterruptedError("下载已取消。")
+                raise InterruptedError(SourceMessage("下载已取消。"))
             try:
                 self._download_once(
                     package,
@@ -782,12 +803,15 @@ class ManagedRuntimeInstaller:
                     delay = _DOWNLOAD_RETRY_DELAYS[-1]
                 if delay <= 0:
                     if cancelled is not None and cancelled.is_set():
-                        raise InterruptedError("下载已取消。")
+                        raise InterruptedError(SourceMessage("下载已取消。"))
                     continue
                 if _sleep_cancelable(delay, cancelled):
-                    raise InterruptedError("下载已取消。")
+                    raise InterruptedError(SourceMessage("下载已取消。"))
         raise ValueError(
-            f"PyMSS Runtime 下载失败（已重试 {attempts - 1} 次）：{last_error}"
+            SourceMessage(
+                "PyMSS Runtime 下载失败（已重试 {retries} 次）：{error}",
+                retries=attempts - 1, error=str(last_error),
+            )
         )
 
     def _download_once(
@@ -812,7 +836,7 @@ class ManagedRuntimeInstaller:
                     response.raise_for_status()
                     for chunk in response.iter_content(_CHUNK_SIZE):
                         if cancelled is not None and cancelled.is_set():
-                            raise InterruptedError("下载已取消。")
+                            raise InterruptedError(SourceMessage("下载已取消。"))
                         if not chunk:
                             continue
                         stream.write(chunk)
@@ -824,18 +848,24 @@ class ManagedRuntimeInstaller:
                             progress(done, package.download_size)
                 if part_done != part.size:
                     raise ValueError(
-                        f"PyMSS Runtime 第 {index} 个分片大小不符：得到 {part_done}，应为 {part.size}。"
+                        SourceMessage(
+                            "PyMSS Runtime 第 {index} 个分片大小不符：得到 {done}，应为 {expected}。",
+                            index=index, done=part_done, expected=part.size,
+                        )
                     )
                 if part_digest.hexdigest() != part.sha256:
-                    raise ValueError(f"PyMSS Runtime 第 {index} 个分片校验失败。")
+                    raise ValueError(SourceMessage("PyMSS Runtime 第 {index} 个分片校验失败。", index=index))
             stream.flush()
             os.fsync(stream.fileno())
         if done != package.archive_size:
             raise ValueError(
-                f"PyMSS Runtime 下载大小不符：得到 {done}，应为 {package.archive_size}。"
+                SourceMessage(
+                    "PyMSS Runtime 下载大小不符：得到 {done}，应为 {expected}。",
+                    done=done, expected=package.archive_size,
+                )
             )
         if archive_digest.hexdigest() != package.archive_sha256:
-            raise ValueError("PyMSS Runtime 下载校验失败（SHA-256 不匹配）。")
+            raise ValueError(SourceMessage("PyMSS Runtime 下载校验失败（SHA-256 不匹配）。"))
 
     def _download_wheel(self, package, destination, *, progress=None, cancelled=None) -> None:
         dependency = package.torch_wheel
@@ -851,7 +881,7 @@ class ManagedRuntimeInstaller:
                 with destination.open("rb") as existing:
                     for chunk in iter(lambda: existing.read(_CHUNK_SIZE), b""):
                         if cancelled is not None and cancelled.is_set():
-                            raise InterruptedError("torch 下载已取消。")
+                            raise InterruptedError(SourceMessage("torch 下载已取消。"))
                         digest.update(chunk)
                         done += len(chunk)
                 if done == dependency.size:
@@ -871,7 +901,7 @@ class ManagedRuntimeInstaller:
         state = {"done": done, "digest": digest}
         for attempt in range(attempts):
             if cancelled is not None and cancelled.is_set():
-                raise InterruptedError("torch 下载已取消。")
+                raise InterruptedError(SourceMessage("torch 下载已取消。"))
             try:
                 self._download_wheel_segment(
                     package,
@@ -894,20 +924,26 @@ class ManagedRuntimeInstaller:
                 if _sleep_cancelable(
                     _DOWNLOAD_RETRY_DELAYS[attempt], cancelled
                 ):
-                    raise InterruptedError("torch 下载已取消。")
+                    raise InterruptedError(SourceMessage("torch 下载已取消。"))
         else:
             raise ValueError(
-                f"torch wheel 下载失败（已重试 {attempts - 1} 次）：{last_error}"
+                SourceMessage(
+                    "torch wheel 下载失败（已重试 {retries} 次）：{error}",
+                    retries=attempts - 1, error=str(last_error),
+                )
             )
         if state["done"] != dependency.size:
             if state["done"] > dependency.size:
                 destination.unlink(missing_ok=True)
             raise ValueError(
-                f"torch wheel 下载大小不符：得到 {state['done']}，应为 {dependency.size}。"
+                SourceMessage(
+                    "torch wheel 下载大小不符：得到 {done}，应为 {expected}。",
+                    done=state['done'], expected=dependency.size,
+                )
             )
         if state["digest"].hexdigest() != dependency.sha256:
             destination.unlink(missing_ok=True)
-            raise ValueError("torch wheel 校验失败（SHA-256 不匹配）。")
+            raise ValueError(SourceMessage("torch wheel 校验失败（SHA-256 不匹配）。"))
 
     def _download_wheel_segment(
         self,
@@ -937,7 +973,7 @@ class ManagedRuntimeInstaller:
             with destination.open("ab" if append else "wb") as stream_out:
                 for chunk in response.iter_content(_CHUNK_SIZE):
                     if cancelled is not None and cancelled.is_set():
-                        raise InterruptedError("torch 下载已取消。")
+                        raise InterruptedError(SourceMessage("torch 下载已取消。"))
                     if not chunk:
                         continue
                     stream_out.write(chunk)
@@ -966,7 +1002,7 @@ class ManagedRuntimeInstaller:
         runtime = payload / "runtime"
         python = runtime / "python.exe"
         if not python.is_file():
-            raise ValueError("PyMSS 底座缺少嵌入式 python.exe。")
+            raise ValueError(SourceMessage("PyMSS 底座缺少嵌入式 python.exe。"))
         target = runtime / "Lib" / "site-packages"
         target.mkdir(parents=True, exist_ok=True)
         before = {
@@ -1010,10 +1046,10 @@ class ManagedRuntimeInstaller:
                         process.wait(timeout=3)
                     except subprocess.TimeoutExpired:
                         process.kill()
-                    raise InterruptedError("torch 安装已取消。")
+                    raise InterruptedError(SourceMessage("torch 安装已取消。"))
                 time.sleep(0.05)
             if process.returncode != 0:
-                raise RuntimeError(f"私有 pip 安装 torch 失败，退出码 {process.returncode}。")
+                raise RuntimeError(SourceMessage("私有 pip 安装 torch 失败，退出码 {code}。", code=process.returncode))
         finally:
             # pip has already exited here, but Windows Defender and other file
             # scanners can briefly retain a handle to a multi-gigabyte wheel.
@@ -1039,7 +1075,7 @@ class ManagedRuntimeInstaller:
             **hidden_subprocess_kwargs(),
         )
         if smoke.returncode != 0:
-            raise RuntimeError("torch 安装后导入冒烟失败。")
+            raise RuntimeError(SourceMessage("torch 安装后导入冒烟失败。"))
         added = sorted(
             (
                 path
@@ -1049,7 +1085,7 @@ class ManagedRuntimeInstaller:
             key=lambda path: path.relative_to(payload).as_posix().lower(),
         )
         if not added:
-            raise RuntimeError("私有 pip 未安装任何 torch 文件。")
+            raise RuntimeError(SourceMessage("私有 pip 未安装任何 torch 文件。"))
         return tuple(
             RuntimeFile(
                 path=path.relative_to(payload).as_posix(),
@@ -1063,13 +1099,16 @@ class ManagedRuntimeInstaller:
         with zipfile.ZipFile(archive) as bundle:
             for member in bundle.infolist():
                 if cancelled is not None and cancelled.is_set():
-                    raise InterruptedError("解压已取消。")
+                    raise InterruptedError(SourceMessage("解压已取消。"))
                 rel = PurePosixPath(member.filename)
                 mode = member.external_attr >> 16
                 if rel.is_absolute() or ".." in rel.parts or stat.S_ISLNK(mode):
-                    raise ValueError(f"PyMSS Runtime 压缩包包含不安全路径：{member.filename!r}")
+                    raise ValueError(SourceMessage(
+                        "PyMSS Runtime 压缩包包含不安全路径：{filename!r}",
+                        filename=member.filename,
+                    ))
                 if not rel.parts or rel.parts[0] != "runtime":
-                    raise ValueError("PyMSS Runtime 压缩包必须只包含 runtime/ 目录。")
+                    raise ValueError(SourceMessage("PyMSS Runtime 压缩包必须只包含 runtime/ 目录。"))
                 target = destination.joinpath(*rel.parts)
                 if member.is_dir():
                     target.mkdir(parents=True, exist_ok=True)
@@ -1083,7 +1122,7 @@ class ManagedRuntimeInstaller:
         damaged: list[str] = []
         for item in package.files:
             if cancelled is not None and cancelled.is_set():
-                raise InterruptedError("校验已取消。")
+                raise InterruptedError(SourceMessage("校验已取消。"))
             path = payload / Path(item.path)
             if not path.is_file():
                 missing.append(item.path)
@@ -1092,12 +1131,12 @@ class ManagedRuntimeInstaller:
         if missing or damaged:
             return RuntimeValidation(
                 RuntimeStatus.DAMAGED,
-                "解压后的 PyMSS Runtime 文件不完整。",
+                SourceMessage("解压后的 PyMSS Runtime 文件不完整。"),
                 tuple(missing),
                 tuple(damaged),
                 package,
             )
-        return RuntimeValidation(RuntimeStatus.READY, "PyMSS Runtime 包校验通过。", package=package)
+        return RuntimeValidation(RuntimeStatus.READY, SourceMessage("PyMSS Runtime 包校验通过。"), package=package)
 
 
 def _atomic_json_write(path: Path, payload: dict) -> None:

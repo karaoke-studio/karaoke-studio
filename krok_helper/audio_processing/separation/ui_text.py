@@ -1,5 +1,6 @@
 """Audio separation's presentation strings, including its shared output card."""
 
+from krok_helper.messages import SourceMessage, exception_message
 from krok_helper.localization import LocalizedText, bind_text, bound_widget, tr
 
 
@@ -16,8 +17,11 @@ def t(source: str, **fields) -> str:
     return text.format(**fields) if fields else text
 
 
-def service_error(message: str) -> LocalizedText:
+def service_error(message: str | BaseException) -> LocalizedText:
     """Only translate diagnostics produced by the workbench's separation backend."""
+    message = exception_message(message)
+    if isinstance(message, SourceMessage):
+        return message.format_with(lambda source, /, **fields: LocalizedText("SeparationError", source, **fields))
     return LocalizedText("SeparationError", message)
 
 

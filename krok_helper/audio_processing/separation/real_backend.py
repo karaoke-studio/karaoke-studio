@@ -19,6 +19,8 @@ from urllib.parse import unquote, urlsplit
 
 from PyQt6.QtCore import QObject, QTimer
 
+from krok_helper.messages import SourceMessage, exception_message
+
 from krok_helper.app_paths import LEGACY_APP_NAMES, effective_app_name
 from krok_helper.config import APP_NAME
 from krok_helper.windows import hidden_subprocess_kwargs
@@ -93,7 +95,7 @@ from .states import (
 
 class _ExternalModelLoadFailure(RuntimeError):
     def __init__(self, task: TaskType, error: Exception) -> None:
-        super().__init__(str(error))
+        super().__init__(exception_message(error))
         self.task = task
 
 
@@ -266,7 +268,7 @@ class RealSeparationBackend(SeparationBackend):
         return future
 
     def _fail(self, error: Exception | str) -> None:
-        message = str(error).strip() or type(error).__name__
+        message = exception_message(error) or type(error).__name__
         self._release_demux()
         self._log(f"操作失败：{message}")
         self._set_state(ServiceState.ERROR, error=message)
@@ -609,7 +611,7 @@ class RealSeparationBackend(SeparationBackend):
             FLOW_REMAP_MSST,
             FLOW_UPGRADE,
         }:
-            raise ValueError(f"未知配置流程：{flow}")
+            raise ValueError(SourceMessage("未知配置流程：{flow}", flow=flow))
         if flow not in {FLOW_EXISTING, FLOW_REMAP_MSST, FLOW_UPGRADE}:
             self._set_state(ServiceState.LOCATION_REQUIRED)
 
@@ -749,8 +751,8 @@ class RealSeparationBackend(SeparationBackend):
             checks = service.client.capability_checks()
             failed = [name for name, ok, _detail in checks if not ok]
             if not checks or failed:
-                detail = "、".join(failed) if failed else "未返回能力检测结果"
-                raise RuntimeError(f"PyMSS 安装后服务能力检查失败：{detail}。")
+                detail = SourceMessage.join_parts("{left}、{right}", (SourceMessage(name) for name in failed)) if failed else SourceMessage("未返回能力检测结果")
+                raise RuntimeError(SourceMessage("PyMSS 安装后服务能力检查失败：{detail}。", detail=detail))
         finally:
             if not service.stop(timeout_seconds=5.0):
                 raise RuntimeError("PyMSS 安装冒烟服务未能正常停止。")
@@ -959,7 +961,7 @@ class RealSeparationBackend(SeparationBackend):
 
         def failure(exc: Exception) -> None:
             if not cancelled.is_set():
-                self.msstScanFailed.emit(str(exc))
+                self.msstScanFailed.emit(exception_message(exc))
 
         self._submit(lambda: scan_msst_models(root, cancelled=cancelled), success, failure)
 
@@ -1032,7 +1034,7 @@ class RealSeparationBackend(SeparationBackend):
         self._submit(
             operation,
             success,
-            lambda exc: self.folderScanFailed.emit(str(exc).strip() or type(exc).__name__),
+            lambda exc: self.folderScanFailed.emit(exception_message(exc) or type(exc).__name__),
         )
 
     def import_local_model(
@@ -1062,7 +1064,7 @@ class RealSeparationBackend(SeparationBackend):
         def success(candidate: ExternalModelCandidate) -> None:
             if not candidate.bindable:
                 self.localImportFailed.emit(
-                    f"{candidate.status}：{candidate.detail}".strip("：")
+                    SourceMessage("{status}：{detail}", status=SourceMessage(candidate.status), detail=candidate.detail)
                 )
                 return
             name = registry.bind(task, candidate)
@@ -1086,7 +1088,7 @@ class RealSeparationBackend(SeparationBackend):
         self._submit(
             operation,
             success,
-            lambda exc: self.localImportFailed.emit(str(exc).strip() or type(exc).__name__),
+            lambda exc: self.localImportFailed.emit(exception_message(exc) or type(exc).__name__),
         )
 
     def unbind_external_model(self, task: TaskType) -> None:
@@ -1137,7 +1139,7 @@ class RealSeparationBackend(SeparationBackend):
             operation,
             lambda models: self.catalogModelsFinished.emit(models),
             lambda exc: self.catalogModelsFailed.emit(
-                f"读取模型列表失败：{exc}".strip()
+                SourceMessage("读取模型列表失败：{exc}", exc=exception_message(exc))
             ),
             detached=bool(self._external_url),
         )
@@ -1169,7 +1171,10 @@ class RealSeparationBackend(SeparationBackend):
         self._submit(
             operation,
             success,
-            lambda exc: self.modelStemsFailed.emit(name, f"读取模型配置失败：{exc}".strip()),
+            lambda exc: self.modelStemsFailed.emit(name, SourceMessage(
+                "读取模型配置失败：{exc}",
+                exc=exception_message(exc),
+            )),
             detached=bool(self._external_url),
         )
 
@@ -1564,7 +1569,7 @@ class RealSeparationBackend(SeparationBackend):
                 overlay = prepare_ai_python(path, self._external_work_root())
                 capability.append(("AI 打轴增量环境", True, overlay))
             except Exception as exc:
-                capability.append(("AI 打轴增量环境", False, str(exc)))
+                capability.append(("AI 打轴增量环境", False, exception_message(exc)))
         return [*checks, *capability], version
 
     def start_existing_check(
@@ -1596,7 +1601,7 @@ class RealSeparationBackend(SeparationBackend):
         self._submit(
             operation,
             success,
-            lambda exc: self.existingCheckFailed.emit(str(exc)),
+            lambda exc: self.existingCheckFailed.emit(exception_message(exc)),
         )
 
     def connect_existing(
@@ -1732,7 +1737,7 @@ class RealSeparationBackend(SeparationBackend):
                 self._set_state(ServiceState.INSTALLED_STOPPED)
                 self._log("PyMSS 服务启动已取消。")
             elif isinstance(exc, _ExternalVersionMismatch):
-                self._set_state(ServiceState.EXTERNAL_VERSION_INCOMPATIBLE, error=str(exc))
+                self._set_state(ServiceState.EXTERNAL_VERSION_INCOMPATIBLE, error=exception_message(exc))
             elif not executable:
                 self._diagnose_managed_runtime_failure(exc)
             else:
@@ -1822,7 +1827,7 @@ class RealSeparationBackend(SeparationBackend):
             return
         active_check = self._runtime_check_future
         if active_check is not None and not active_check.done():
-            original_error = str(error).strip() or type(error).__name__
+            original_error = exception_message(error) or type(error).__name__
             self._log("已有 Runtime 检查正在进行，完成后继续执行故障完整校验。")
             self._set_state(ServiceState.RUNTIME_VERIFYING)
             active_check.add_done_callback(
@@ -1830,7 +1835,7 @@ class RealSeparationBackend(SeparationBackend):
             )
             return
 
-        original_error = str(error).strip() or type(error).__name__
+        original_error = exception_message(error) or type(error).__name__
         self._log(f"运行失败，正在完整校验 PyMSS Runtime：{original_error}")
         self._set_state(ServiceState.RUNTIME_VERIFYING)
 
@@ -1850,8 +1855,10 @@ class RealSeparationBackend(SeparationBackend):
                 # （pending 的清理由 _emit_task_failure_result 完成）
                 self._emit_task_failure_result(
                     task,
-                    f"分离失败：PyMSS Runtime 校验未通过"
-                    f"（{result.message}）；原始错误：{original_error}",
+                    SourceMessage(
+                        "分离失败：PyMSS Runtime 校验未通过（{validation}）；原始错误：{reason}",
+                        validation=result.message, reason=original_error,
+                    ),
                 )
             self._emit()
 
@@ -1949,7 +1956,7 @@ class RealSeparationBackend(SeparationBackend):
                 self._external_url = False
                 with self._lock:
                     self._rebuild_dependencies()
-                self._set_state(ServiceState.EXTERNAL_OFFLINE, error=str(exc))
+                self._set_state(ServiceState.EXTERNAL_OFFLINE, error=exception_message(exc))
                 # 外部服务掉线时若仍有挂起任务，补发失败结果防等待方挂死
                 self._report_pending_task_failure(f"外部 PyMSS 服务连接断开：{exc}")
             elif self._service is not None:
@@ -2090,7 +2097,7 @@ class RealSeparationBackend(SeparationBackend):
             ):
                 pass
         except OSError as exc:
-            self._fail(f"输入文件或输出目录不可读写：{exc}")
+            self._fail(SourceMessage("输入文件或输出目录不可读写：{exc}", exc=exception_message(exc)))
             return
         self._task_context = {
             "input_path": input_path,
@@ -2184,7 +2191,7 @@ class RealSeparationBackend(SeparationBackend):
         if not steps:
             self._fail(
                 self._external_stem_problem(task)
-                or f"无法确定{TASK_SPECS[task].title}要使用的模型。"
+                or SourceMessage("无法确定{task}要使用的模型。", task=SourceMessage(TASK_SPECS[task].title))
             )
             return
         external_names = set(self._external_bindings().values())
@@ -2312,10 +2319,10 @@ class RealSeparationBackend(SeparationBackend):
         binding = self._external_bindings().get(task)
         if not binding or self._external_stem(task, binding):
             return ""
-        declared = "、".join(self._external_model_stems(binding)) or "未知"
-        return (
-            f"无法确定该外部模型上要保存哪条输出轨（模型声明的轨：{declared}）。"
-            "请在设置的「模型与输出轨」里改用其他模型。"
+        declared = "、".join(self._external_model_stems(binding)) or SourceMessage("未知")
+        return SourceMessage(
+            "无法确定该外部模型上要保存哪条输出轨（模型声明的轨：{stems}）。请在设置的「模型与输出轨」里改用其他模型。",
+            stems=declared,
         )
 
     def _external_model_stems(self, binding: str) -> tuple[str, ...]:
@@ -2605,13 +2612,13 @@ class RealSeparationBackend(SeparationBackend):
                 self._emit_task_failure_result(
                     exc.task, f"外部模型未通过加载验证：{exc}"
                 )
-                self._set_state(ServiceState.EXTERNAL_MODEL_UNSUPPORTED, error=str(exc))
+                self._set_state(ServiceState.EXTERNAL_MODEL_UNSUPPORTED, error=exception_message(exc))
                 return
             if self._progress.stage_index in {STAGE_LOAD, STAGE_SEPARATE}:
                 self._diagnose_managed_runtime_failure(exc)
                 return
             # 任务级失败只记这一项，队列继续跑剩下的（三个任务相互独立）。
-            self._report_task_failure(task, str(exc).strip() or type(exc).__name__)
+            self._report_task_failure(task, exception_message(exc) or type(exc).__name__)
 
         self._submit(operation, success, failure, detached=self._external_url)
 
@@ -2621,7 +2628,7 @@ class RealSeparationBackend(SeparationBackend):
         for key, path in outputs.items():
             if key.lower() == wanted:
                 return path
-        raise ValueError(f"PyMSS 结果中缺少所需音轨：{stem}")
+        raise ValueError(SourceMessage("PyMSS 结果中缺少所需音轨：{stem}", stem=stem))
 
     @staticmethod
     def _unique_output_path(source: Path, output_dir: Path, base_name: str) -> Path:
@@ -2651,7 +2658,7 @@ class RealSeparationBackend(SeparationBackend):
             for label in labels:
                 source = collected.get(label)
                 if source is None:
-                    raise ValueError(f"分离结果中缺少用户输出：{label}")
+                    raise ValueError(SourceMessage("分离结果中缺少用户输出：{label}", label=label))
                 candidate = cls._unique_output_path(
                     source, output_dir, f"{source_stem}_{label}"
                 )

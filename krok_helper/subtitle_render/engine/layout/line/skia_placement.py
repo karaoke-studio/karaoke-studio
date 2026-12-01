@@ -5,6 +5,7 @@ rubyless lines. N3 anchors the cell grid and uses an integer em-height box.
 """
 from dataclasses import dataclass
 import math
+from krok_helper.messages import SourceMessage
 from .alignment import lane_alignment, lane_offset_x, row_layout_params
 
 
@@ -28,12 +29,12 @@ def place_horizontal_line(item, metrics, *, width, height, ink_left, ink_right, 
     style = item.layout_style
     mode = style.line_horizontal_layout
     if mode not in {'center', 'asymmetric', 'per_row'}:
-        raise ValueError('Skia 行水平布局无效')
+        raise ValueError(SourceMessage('Skia 行水平布局无效'))
     lanes = max(len(style.line_alignments), 1) if style.dual_line_layout else 1
     if not 0 <= item.lane < lanes:
-        raise ValueError('Skia 行网格索引无效')
+        raise ValueError(SourceMessage('Skia 行网格索引无效'))
     if style.line_y_position not in {'top', 'center', 'bottom'}:
-        raise ValueError('Skia 行纵向位置无效')
+        raise ValueError(SourceMessage('Skia 行纵向位置无效'))
     edge = max(int(style.stroke_width_px), 0)
     if style.layout_semantics == 'legacy':
         left, right = ink_left, ink_right
@@ -51,7 +52,7 @@ def place_horizontal_line(item, metrics, *, width, height, ink_left, ink_right, 
         descent += edge // 2
         ascent, extra = size + edge - descent, 0
     else:
-        raise ValueError('Skia 不支持此布局语义')
+        raise ValueError(SourceMessage('Skia 不支持此布局语义'))
     if inline_width:
         left, right = min(left, -inline_width), max(right, 0)
     if row_frame is not None:
@@ -68,7 +69,7 @@ def place_horizontal_line(item, metrics, *, width, height, ink_left, ink_right, 
     else:
         # Use page metadata from the shared plan, never the current visible text.
         if not style.line_alignments:
-            raise ValueError('Skia 非对称布局至少需要一个对齐项')
+            raise ValueError(SourceMessage('Skia 非对称布局至少需要一个对齐项'))
         align = lane_alignment(style, item.lane, item.page_line_count)
     if align == 'left':
         x = margin - left
@@ -77,7 +78,7 @@ def place_horizontal_line(item, metrics, *, width, height, ink_left, ink_right, 
     elif align == 'center':
         x = (width - left - right) / 2
     else:
-        raise ValueError('Skia 行水平对齐无效')
+        raise ValueError(SourceMessage('Skia 行水平对齐无效'))
     step = ascent + descent + style.line_gap_px
     if style.line_y_position == 'top':
         baseline = style.line_y_margin_px + extra + ascent

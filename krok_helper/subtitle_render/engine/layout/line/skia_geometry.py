@@ -1,6 +1,7 @@
 """Canonical cell placement shared by final IR and collision measurements."""
 from dataclasses import dataclass
 import math
+from krok_helper.messages import SourceMessage
 from .skia_placement import place_horizontal_line
 from ...text.cell_positions import char_left_positions
 
@@ -18,7 +19,7 @@ def local_line_geometry(measured, style, *, char_gaps=None, letter_spacings=None
     lefts = None
     if char_gaps is not None:
         if len(char_gaps) != len(measured.cells):
-            raise ValueError('Skia 注音间距与正文单元数量不一致')
+            raise ValueError(SourceMessage('Skia 注音间距与正文单元数量不一致'))
         lefts = char_left_positions(measured.widths, 0, False, style.letter_spacing_px,
             char_gaps=char_gaps, n3_no_backtracking=style.layout_semantics == 'n3_1074')
     for i, (metrics, width, offset) in enumerate(zip(measured.cells, measured.widths, measured.offsets, strict=True)):

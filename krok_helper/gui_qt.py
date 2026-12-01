@@ -75,7 +75,9 @@ from krok_helper.alignment.page import AlignmentPage
 from krok_helper.global_settings.page import SettingsDialogs, set_update_status
 from krok_helper.hires.page import DropZoneCard, HiResPage
 from krok_helper.lyrics_search.page import LyricsSearchPage
-from krok_helper.localization import apply_language, language_options, normalize_language, tr
+from krok_helper.localization import (
+    LocalizedText, apply_language, language_options, localized_processing_message, normalize_language, tr,
+)
 from krok_helper.config import (
     APP_LOGO_PATH,
     APP_TITLE,
@@ -145,9 +147,8 @@ apply_qfluent_tooltip_parent_patch()
 PAGE_TRANSITION_SETTLE_MS = 320
 
 
-def _shell_text(source: str, **values) -> str:
-    text = tr("Shell", source)
-    return text.format(**values) if values else text
+def _shell_text(source: str, /, **values) -> LocalizedText:
+    return LocalizedText("Shell", source, **values)
 
 
 from krok_helper.subtitle_render.frontend.render_text import project_status_text as _subtitle_status_text
@@ -1632,7 +1633,7 @@ class KrokHelperQtApp(QMainWindow):
 
         def on_failed(message: str) -> None:
             disconnect_callbacks()
-            show_fluent_error(self, str(message), title=_shell_text("保存项目失败"))
+            show_fluent_error(self, message, title=_shell_text("保存项目失败"))
 
         finished_signal.connect(on_saved)
         failed_signal.connect(on_failed)
@@ -1641,7 +1642,7 @@ class KrokHelperQtApp(QMainWindow):
         except Exception as exc:
             disconnect_callbacks()
             logging.getLogger(__name__).exception("发起歌词打轴项目保存失败")
-            show_fluent_error(self, str(exc), title=_shell_text("保存项目失败"))
+            show_fluent_error(self, localized_processing_message(exc), title=_shell_text("保存项目失败"))
             return
         if not started:
             # 未命名项目关闭了“另存为”对话框，或保存任务未能启动。
@@ -2103,7 +2104,7 @@ class KrokHelperQtApp(QMainWindow):
                     if editor is not None:
                         editor._preserve_audio_on_project_load = False
                     logging.getLogger(__name__).exception("准备待保存打轴项目失败")
-                    show_fluent_error(self, str(exc), title=_shell_text("保存项目失败"))
+                    show_fluent_error(self, localized_processing_message(exc), title=_shell_text("保存项目失败"))
                     return
 
         self._lyrics_timing_import_waiting_for_save = True
@@ -2130,7 +2131,7 @@ class KrokHelperQtApp(QMainWindow):
 
         def on_failed(message: str) -> None:
             disconnect_callbacks()
-            show_fluent_error(self, str(message), title=_shell_text("保存项目失败"))
+            show_fluent_error(self, message, title=_shell_text("保存项目失败"))
 
         finished_signal.connect(on_saved)
         failed_signal.connect(on_failed)
@@ -2139,7 +2140,7 @@ class KrokHelperQtApp(QMainWindow):
         except Exception as exc:
             disconnect_callbacks()
             logging.getLogger(__name__).exception("发起歌词打轴项目保存失败")
-            show_fluent_error(self, str(exc), title=_shell_text("保存项目失败"))
+            show_fluent_error(self, localized_processing_message(exc), title=_shell_text("保存项目失败"))
             return
         if not started:
             # 未命名项目取消了「保存」对话框，或当前已有保存任务在进行中。
@@ -2494,7 +2495,7 @@ class KrokHelperQtApp(QMainWindow):
                 set_update_status(status_label, "检查更新失败。")
             if manual:
                 details = "\n".join(
-                    f"[{'OK' if not err else 'FAIL'}] {source} - {url}\n{err}"
+                    f"[{'OK' if not err else 'FAIL'}] {source} - {url}\n{localized_update_text(err)}"
                     for source, url, err in result.attempts
                 )
                 error = localized_update_text(result.error)

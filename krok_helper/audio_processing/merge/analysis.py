@@ -20,6 +20,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
 
+from krok_helper.messages import SourceMessage
 from krok_helper.audio_alignment import (
     WAVEFORM_PEAKS_PER_SECOND,
     WAVEFORM_SAMPLE_RATE,
@@ -189,9 +190,9 @@ def analyze_clip(
     ffprobe_path = find_tool("ffprobe.exe", ffmpeg_dir)
     info = probe_media(ffprobe_path, media_path)
     if info.audio_streams == 0:
-        raise ProcessingError(f"{label} 里没有检测到音频流。")
+        raise ProcessingError(SourceMessage("{label} 里没有检测到音频流。", label=label))
 
-    logger(f"正在分析 {label}: {media_path.name}")
+    logger(SourceMessage("正在分析 {label}: {name}", label=label, name=media_path.name))
     process = subprocess.Popen(
         build_analysis_command(
             ffmpeg_path,
@@ -226,7 +227,7 @@ def analyze_clip(
             pcm_chunks.append(chunk)
             if should_cancel is not None and should_cancel():
                 terminate_process(process, timeout=1.0)
-                raise ExportCancelled("已停止分析。")
+                raise ExportCancelled(SourceMessage("已停止分析。"))
         return_code = process.wait()
     finally:
         drain_thread.join(timeout=2.0)
@@ -238,11 +239,14 @@ def analyze_clip(
 
     if return_code != 0:
         stderr_text = b"".join(stderr_chunks).decode("utf-8", errors="replace").strip()
-        raise ProcessingError(f"{label} 分析失败: {media_path.name}\n{stderr_text}")
+        raise ProcessingError(SourceMessage(
+            "{label} 分析失败: {name}\n{detail}",
+            label=label, name=media_path.name, detail=stderr_text,
+        ))
 
     samples = _samples_from_pcm(b"".join(pcm_chunks))
     if not samples:
-        raise ProcessingError(f"{label} 没有可用于绘制波形的音频采样。")
+        raise ProcessingError(SourceMessage("{label} 没有可用于绘制波形的音频采样。", label=label))
 
     duration = info.duration or (len(samples) / WAVEFORM_SAMPLE_RATE)
     window_size = max(1, WAVEFORM_SAMPLE_RATE // WAVEFORM_PEAKS_PER_SECOND)
@@ -259,8 +263,10 @@ def analyze_clip(
     bounds = derive_trim_bounds(silences, duration, margin_seconds=margin_seconds)
     bounds_end = duration if bounds[1] is None else bounds[1]
     logger(
-        f"{label} 分析完成: 时长 {duration:.3f}s，静音 {len(silences)} 处，"
-        f"建议裁剪 {bounds[0]:.3f}s ~ {bounds_end:.3f}s"
+        SourceMessage(
+            "{label} 分析完成: 时长 {duration:.3f}s，静音 {count} 处，建议裁剪 {start:.3f}s ~ {end:.3f}s",
+            label=label, duration=duration, count=len(silences), start=bounds[0], end=bounds_end,
+        )
     )
     return ClipAnalysis(
         waveform=waveform,

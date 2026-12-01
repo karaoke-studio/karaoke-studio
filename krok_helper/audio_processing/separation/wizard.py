@@ -401,7 +401,7 @@ class ConfirmStep(WizardStep):
             self._choice_ready = False
             choice_rows = [
                 ("设备方案", Message("检测失败")),
-                ("无法继续", str(exc)),
+                ("无法继续", Message("{error}", error=service_error(exc))),
             ]
         rows = [
             ("安装目录", snap.install_dir),
@@ -645,7 +645,7 @@ class MsstMappingStep(WizardStep):
             combo.clear()
             combo.setEnabled(False)
             self._status_pills[task].set_state("扫描失败", StateLevel.ERROR)
-            bind(self._detail_labels[task].setText, "{value}", value=message)
+            bind(self._detail_labels[task].setText, "{value}", value=service_error(message))
         self.wizard.refresh_footer()
 
     def _candidate_by_id(self, candidate_id: str) -> ExternalModelCandidate | None:
@@ -661,7 +661,7 @@ class MsstMappingStep(WizardStep):
             architecture=candidate.architecture or t('未知'),
             path=candidate.model_path or '—',
             config=candidate.config_path or '—',
-            detail=candidate.detail,
+            detail=service_error(candidate.detail),
         )
 
     def _update_candidate_detail(self, task: TaskType) -> None:
@@ -966,9 +966,14 @@ class CapabilityStep(WizardStep):
             icon = IconWidget((FIF.COMPLETED if ok else FIF.CLOSE).icon(), self)
             icon.setFixedSize(16, 16)
             row.addWidget(icon)
-            row.addWidget(BodyLabel(name, self))
+            name_label = BodyLabel("", self)
+            bind(name_label.setText, service_error(name))
+            row.addWidget(name_label)
             row.addStretch(1)
-            row.addWidget(CaptionLabel(detail, self))
+            detail_label = CaptionLabel("", self)
+            bind(detail_label.setText, service_error(detail))
+            detail_label.setWordWrap(True)
+            row.addWidget(detail_label)
             self._rows.addLayout(row)
         self.wizard.refresh_footer()
 
@@ -977,7 +982,8 @@ class CapabilityStep(WizardStep):
         self._all_ok = False
         row = QHBoxLayout()
         row.addWidget(IconWidget(FIF.CLOSE.icon(), self))
-        label = BodyLabel(message, self) if message else caption(BodyLabel("能力检测失败", self))
+        label = BodyLabel("", self)
+        bind(label.setText, service_error(message) if message else "能力检测失败")
         label.setWordWrap(True)
         row.addWidget(label, 1)
         self._rows.addLayout(row)

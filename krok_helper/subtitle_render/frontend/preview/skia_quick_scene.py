@@ -1,6 +1,8 @@
 """Prepare direct-preview revisions without blocking the Qt host."""
 from __future__ import annotations
 
+from krok_helper.localization import localized_processing_message
+from krok_helper.messages import exception_message
 from krok_helper.subtitle_render.frontend.widgets.text import t
 
 import json
@@ -38,7 +40,7 @@ def _release_metrics(holder):
 
 
 class _SceneResult(QObject):
-    finished = pyqtSignal(object, object, str, bool)
+    finished = pyqtSignal(object, object, object, bool)
 
 
 class _PrepareScene(QRunnable):
@@ -68,7 +70,7 @@ class _PrepareScene(QRunnable):
             self.result.finished.emit(
                 self.revision,
                 None,
-                str(exc) or type(exc).__name__,
+                exception_message(exc) or type(exc).__name__,
                 isinstance(exc, SkiaFontResourceMissingError),
             )
         else:
@@ -176,7 +178,7 @@ class SkiaQuickScene(QObject):
                 self._font_steps = None
                 self._timer.start()
                 return
-            self.preparation_failed.emit(error)
+            self.preparation_failed.emit(localized_processing_message(error))
         else:
             self._submitted = (revision, getattr(task, 'resource_id', None), getattr(task, 'incremental', False))
             if not self._canvas.configure_scene(data, revision):

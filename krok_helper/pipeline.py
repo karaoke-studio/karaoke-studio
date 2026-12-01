@@ -426,7 +426,7 @@ def align_audio_for_video(
     on_process_started: Callable[[subprocess.Popen | None], None] | None = None,
 ) -> Path:
     if should_cancel is not None and should_cancel():
-        raise ExportCancelled("生成已取消。")
+        raise ExportCancelled(SourceMessage("生成已取消。"))
     target_sample_rate = max(
         audio_info.sample_rate or 0,
         MIN_HIRES_SAMPLE_RATE,
@@ -479,7 +479,7 @@ def normalize_audio(
     on_process_started: Callable[[subprocess.Popen | None], None] | None = None,
 ) -> int:
     if should_cancel is not None and should_cancel():
-        raise ExportCancelled("生成已取消。")
+        raise ExportCancelled(SourceMessage("生成已取消。"))
     target_sample_rate = max(
         audio_info.sample_rate or 0,
         MIN_HIRES_SAMPLE_RATE,
@@ -507,7 +507,7 @@ def normalize_audio(
         )) from exc
 
     if should_cancel is not None and should_cancel():
-        raise ExportCancelled("生成已取消。")
+        raise ExportCancelled(SourceMessage("生成已取消。"))
     logger(SourceMessage("{label} 预处理完成: {name}", label=label, name=output_path.name))
     return target_sample_rate
 
@@ -525,7 +525,7 @@ def mux_output(
     on_process_started: Callable[[subprocess.Popen | None], None] | None = None,
 ) -> Path:
     if should_cancel is not None and should_cancel():
-        raise ExportCancelled("生成已取消。")
+        raise ExportCancelled(SourceMessage("生成已取消。"))
     logger(SourceMessage("开始封装 {label}: 写入标准化音频流", label=label))
 
     command = build_mux_command(
@@ -546,7 +546,7 @@ def mux_output(
         )) from exc
 
     if should_cancel is not None and should_cancel():
-        raise ExportCancelled("生成已取消。")
+        raise ExportCancelled(SourceMessage("生成已取消。"))
     logger(SourceMessage("生成完成: {name}", name=output_path.name))
     return output_path
 
@@ -770,7 +770,7 @@ def run_pipeline(
     logger(describe_tool_source(ffmpeg_path, ffmpeg_dir))
     logger(SourceMessage("正在分析输入文件..."))
     if should_cancel is not None and should_cancel():
-        raise ExportCancelled("生成已取消。")
+        raise ExportCancelled(SourceMessage("生成已取消。"))
 
     if on_vocal_path is None and not off_paths:
         raise ProcessingError(SourceMessage("至少需要提供原唱音频或伴奏音频中的一个。"))
@@ -838,7 +838,7 @@ def run_pipeline(
     for info in off_vocal_infos:
         warn_duration_mismatch(logger, video_info, info, SourceMessage("伴奏无损"))
     if should_cancel is not None and should_cancel():
-        raise ExportCancelled("生成已取消。")
+        raise ExportCancelled(SourceMessage("生成已取消。"))
 
     output_dir = resolve_output_dir(video_path, output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
@@ -910,7 +910,7 @@ def run_pipeline(
             )
 
     if should_cancel is not None and should_cancel():
-        raise ExportCancelled("生成已取消。")
+        raise ExportCancelled(SourceMessage("生成已取消。"))
     logger(SourceMessage("输出目录: {output_dir}", output_dir=output_dir))
     logger(SourceMessage("全部处理完成。"))
     return outputs

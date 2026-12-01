@@ -1,5 +1,7 @@
 {
   "Download": {
+    "{fps}帧": ["{fps} fps", "{fps} fps"],
+    "登录状态未知": ["Unknown sign-in status", "ログイン状態が不明です"],
     "视频下载": [
       "Video downloads",
       "動画のダウンロード"
@@ -751,6 +753,24 @@
     "{url}：{error}": ["{url}: {error}", "{url}：{error}"]
   },
   "DownloadError": {
+    "无法查询 yt-dlp 最新版本：{exc}": ["Could not check the latest yt-dlp version: {exc}", "yt-dlp の最新バージョンを確認できません：{exc}"],
+    "未在系统 PATH 上找到独立的 yt-dlp CLI。打包版的 {app} 内置 yt-dlp 是只读的，无法热更新；请整体升级应用，或者单独安装 yt-dlp 到系统 PATH 后再点更新。": ["No standalone yt-dlp was found on PATH. The copy bundled with {app} is read-only. Update the app or install yt-dlp on PATH and try again.", "PATH に単体版の yt-dlp がありません。{app} 同梱版は読み取り専用です。アプリを更新するか、単体版を PATH にインストールしてから再試行してください。"],
+    "yt-dlp 命令行自更新不可用，已改用对应 Python 环境的 pip 更新 yt-dlp。\n{output}": ["The yt-dlp CLI could not update itself. Updated it with pip in its Python environment.\n{output}", "yt-dlp CLI の自動更新が利用できないため、対応する Python 環境の pip で更新しました。\n{output}"],
+    "打包版无法定位独立的 Python 解释器来跑 pip 更新 yt-dlp。请整体升级 {app}，或者单独安装 yt-dlp CLI 到系统 PATH 后再试。": ["No standalone Python was found to update yt-dlp with pip. Update {app} or install the yt-dlp CLI on PATH.", "pip で yt-dlp を更新するための Python が見つかりません。{app} を更新するか、単体版の yt-dlp CLI を PATH にインストールしてください。"],
+    "自定义命名模板无效：{exc}": ["Invalid filename template: {exc}", "ファイル名のテンプレートが無効です：{exc}"],
+    "无法清理下载临时文件 {name}，已停止回退，请关闭占用该文件的程序后重试。": ["Could not remove the temporary download {name}. Close the program using it and retry.", "一時ファイル {name} を削除できず再試行を中断しました。使用中のプログラムを閉じて再試行してください。"],
+    "下载的文件不完整：实际时长仅 {actual:.0f} 秒，应为约 {expected:.0f} 秒。损坏文件已删除，请重试；如果反复出现，可在下载设置里换一个清晰度。": ["The download lasted {actual:.0f} s instead of about {expected:.0f} s. The incomplete file was removed. Retry or select a different quality in Download Settings.", "ダウンロードしたファイルは約 {expected:.0f} 秒のはずが {actual:.0f} 秒しかなく、削除しました。再試行するか、ダウンロード設定で画質を変更してください。"],
+    "未找到 {missing}，请前往「全局设置 → 工具 → FFmpeg」安装或配置工具包。": ["{missing} was not found. Install or configure FFmpeg in Global Settings → Tools → FFmpeg.", "{missing} が見つかりません。全般設定 → ツール → FFmpeg でインストールまたは設定してください。"],
+    "从 {browser} 导入 Cookie 失败：{exc}": ["Could not import cookies from {browser}: {exc}", "{browser} から Cookie をインポートできません：{exc}"],
+    "yt-dlp 更新命令已执行，但当前实际使用的版本仍不是最新版：{active}，最新版 {latest}。\n请检查 PATH 中的 yt-dlp 是否来自另一个 Python 环境。": ["The update ran, but yt-dlp {active} is still active. The latest version is {latest}.\nCheck whether yt-dlp on PATH belongs to another Python environment.", "更新を実行しましたが、使用中の yt-dlp は {active} です。最新版は {latest} です。\nPATH 上の yt-dlp が別の Python 環境のものか確認してください。"],
+    "yt-dlp 已更新。": ["yt-dlp is up to date.", "yt-dlp を更新しました。"],
+    "无法读取 Cookie 文件，请选择 Netscape 格式的 cookies.txt。": ["Cannot read the cookie file. Select a Netscape-format cookies.txt.", "Cookie ファイルを読み取れません。Netscape 形式の cookies.txt を選択してください。"],
+    "文件中没有有效的 YouTube 登录 Cookie，请登录后重新导出。": ["No valid YouTube sign-in cookies were found. Sign in and export them again.", "有効な YouTube ログイン Cookie がありません。ログインして再度エクスポートしてください。"],
+    "当前仅支持导入 YouTube 浏览器 Cookie。": ["Only YouTube browser cookies can be imported.", "インポートできるのは YouTube のブラウザー Cookie のみです。"],
+    "此浏览器直接读取接口仅支持 Firefox；其他浏览器请使用网页登录或导入 Cookie 文件。": ["Only Firefox cookies can be read directly. For other browsers, use web sign-in or import a cookie file.", "Cookie の直接読み取りは Firefox のみ対応しています。他のブラウザーではウェブログインまたは Cookie ファイルのインポートを利用してください。"],
+    "未能从浏览器导入有效 Cookie。请确认浏览器中已登录 YouTube。": ["No valid cookies could be imported. Check that you are signed in to YouTube in the browser.", "有効な Cookie をインポートできませんでした。ブラウザーで YouTube にログインしているか確認してください。"],
+    "未找到 yt-dlp。请安装 yt-dlp 后再导入浏览器 Cookie。": ["Install yt-dlp before importing browser cookies.", "ブラウザーの Cookie をインポートするには yt-dlp をインストールしてください。"],
+    "yt-dlp 导入失败": ["yt-dlp import failed.", "yt-dlp でのインポートに失敗しました。"],
     "没有可用格式，请重新解析。": ["No format is available. Parse the link again.", "利用できる形式がありません。リンクを解析し直してください。"],
     "登录窗口未能正常完成。请确认已安装完整客户端，或使用 Cookie 文件导入。": ["Sign-in could not finish. Check that the full app is installed, or import a cookie file.", "ログインを完了できませんでした。アプリのインストールを確認するか、Cookie ファイルを取り込んでください。"],
     "未能导入登录状态，原有 Cookie 已保留，请重新登录或导入 Cookie 文件。": ["Could not import the session. Your existing cookies were kept. Sign in again or import a cookie file.", "ログイン情報を取り込めませんでした。既存の Cookie は保持されています。再度ログインするか、Cookie ファイルを取り込んでください。"],

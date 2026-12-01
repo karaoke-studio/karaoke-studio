@@ -12,9 +12,12 @@ only the clock (and its curve) moves to the mirrored owner.
 """
 
 
+from krok_helper.messages import SourceMessage
+
+
 def validate_reverse_source(track):
     if any(type(line.wipe_reverse) is not bool for line in track.lines):
-        raise ValueError('Skia 反向走字标记必须是布尔值')
+        raise ValueError(SourceMessage('Skia 反向走字标记必须是布尔值'))
 
 
 def project_reverse_wipe(ir):
@@ -24,12 +27,12 @@ def project_reverse_wipe(ir):
             continue
         reverse = True
         if final.get('ruby_groups'):
-            raise ValueError('Skia 反向走字行不能携带注音组（现有 GPU 省略该行注音）')
+            raise ValueError(SourceMessage('Skia 反向走字行不能携带注音组（现有 GPU 省略该行注音）'))
         cells = final['cells']
         if any('clock_index' in cell for cell in cells):
-            raise ValueError('Skia 反向走字时钟不能重复投影')
+            raise ValueError(SourceMessage('Skia 反向走字时钟不能重复投影'))
         if any('wipe_end_position' not in cell for cell in cells):
-            raise ValueError('Skia 反向走字缺少 GPU 重叠终点')
+            raise ValueError(SourceMessage('Skia 反向走字缺少 GPU 重叠终点'))
         overlap = overlap or bool(cells)
         clocks = [cell.get('wipe_points') for cell in cells]
         for index, cell in enumerate(cells):

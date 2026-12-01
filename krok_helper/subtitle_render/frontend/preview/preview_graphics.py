@@ -735,7 +735,8 @@ class PreviewGraphicsView(QGraphicsView):
                 raw_reason,
             )
             self.set_skia_backend_enabled(False, gpu_enabled=gpu)
-            if "暂不支持" in raw_reason or "无法配置" in raw_reason:
+            # Older renderers deliver an untyped Chinese reason.
+            if getattr(reason, "unsupported_scene", "暂不支持" in raw_reason or "无法配置" in raw_reason):
                 reason = (
                     t("Skia 暂不支持当前工程，预览已自动改用旧渲染器，导出也会自动回退。重新勾选「使用 Skia 后端」可再次尝试。原因：") + raw_reason
                 )

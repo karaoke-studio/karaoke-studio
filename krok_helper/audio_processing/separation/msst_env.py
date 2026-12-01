@@ -18,6 +18,8 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
+from krok_helper.messages import SourceMessage, exception_message
+
 #: MSST 自带的 Python 解释器相对路径（官方整合包固定为 workenv）。
 _PYTHON_CANDIDATES = (
     "workenv/python.exe",
@@ -99,7 +101,7 @@ def check_environment(path: str | os.PathLike) -> list[tuple[str, bool, str]]:
     )
     for relative, label in _REQUIRED_FILES:
         exists = (root / relative).is_file()
-        checks.append((label, exists, relative if exists else f"缺少 {relative}"))
+        checks.append((label, exists, relative if exists else SourceMessage("缺少 {path}", path=relative)))
     model_map = next((rel for rel in _MODEL_MAPS if (root / rel).is_file()), "")
     checks.append(
         ("模型映射", bool(model_map), model_map or "缺少 msst_model_map.json，无法识别已有模型")
@@ -143,12 +145,12 @@ def probe_runtime(
     except subprocess.TimeoutExpired:
         return False, "探测超时：MSST 环境加载时间过长。"
     except OSError as exc:
-        return False, f"无法启动 MSST 的 Python 解释器：{exc}"
+        return False, SourceMessage("无法启动 MSST 的 Python 解释器：{exc}", exc=exception_message(exc))
 
     if completed.returncode != 0:
         tail = (completed.stderr or completed.stdout or "").strip().splitlines()
-        reason = tail[-1] if tail else f"退出码 {completed.returncode}"
-        return False, f"MSST 环境无法加载推理模块：{reason}"
+        reason = tail[-1] if tail else SourceMessage("退出码 {code}", code=completed.returncode)
+        return False, SourceMessage("MSST 环境无法加载推理模块：{reason}", reason=reason)
 
     line = (completed.stdout or "").strip().splitlines()
     try:
@@ -158,7 +160,10 @@ def probe_runtime(
     except (ValueError, IndexError):
         return True, "推理模块可加载。"
     device = "CUDA 可用" if info.get("cuda") else "仅 CPU"
-    return True, f"torch {info.get('torch', '未知')}，{device}，支持 {info.get('types', 0)} 种模型架构。"
+    return True, SourceMessage(
+        "torch {version}，{device}，支持 {count} 种模型架构。",
+        version=info.get("torch") or SourceMessage("未知"), device=SourceMessage(device), count=info.get("types", 0),
+    )
 
 
 __all__ = [

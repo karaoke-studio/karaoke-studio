@@ -28,6 +28,7 @@ from qfluentwidgets import (
 )
 
 from krok_helper.qfluent_compat import ModelessDialog
+from krok_helper.localization import LocalizedText, localized_processing_message
 from krok_helper.subtitle_render.domain.timing import SubtitleLoadingSettings
 from krok_helper.subtitle_render.engine.layout.display.diagnostics import (
     LayoutMarginWarning,
@@ -168,14 +169,15 @@ class LayoutIssuesDialog(WorkflowLanguageMixin, ModelessDialog):
         summary = t("、").join(parts) if parts else t("未发现字幕布局或时间问题")
         self._summary_label.setText(t("{summary}。点击任一项可跳转歌词与预览。", summary=summary))
         for issue in issues:
+            source_name = issue.source_name.render() if isinstance(issue.source_name, LocalizedText) else issue.source_name
             if isinstance(issue, TimingIssue):
                 diagnostic = issue.diagnostic
                 primary_line = diagnostic.line_indices[-1]
                 display = (
-                    f"{issue.source_name} · {diagnostic.title}　"
-                    f"{diagnostic.summary}"
+                    f"{source_name} · {localized_processing_message(diagnostic.title)}　"
+                    f"{localized_processing_message(diagnostic.summary)}"
                 )
-                detail = f"{issue.source_name}\n{diagnostic.detail}"
+                detail = f"{source_name}\n{localized_processing_message(diagnostic.detail)}"
             else:
                 warning = issue.warning
                 primary_line = warning.line_index
@@ -185,13 +187,13 @@ class LayoutIssuesDialog(WorkflowLanguageMixin, ModelessDialog):
                     else "左右余白无法确保"
                 )
                 text = " ".join(warning.text.split()) or t("（空歌词）")
-                label = warning.location or t("第 {number} 行", number=warning.line_index + 1)
+                label = localized_processing_message(warning.location) or t("第 {number} 行", number=warning.line_index + 1)
                 display = (
-                    f"{issue.source_name} · {label}　"
+                    f"{source_name} · {label}　"
                     f"{kind}　{text}"
                 )
                 detail = (
-                    f"{issue.source_name} · {label}\n"
+                    f"{source_name} · {label}\n"
                     f"{kind}\n{text}\n"
                     + t("测得范围：left={left:.1f}, right={right:.1f}", left=warning.left, right=warning.right)
                 )

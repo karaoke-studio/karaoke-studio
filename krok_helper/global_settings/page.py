@@ -56,7 +56,7 @@ from krok_helper.config import (
 )
 from krok_helper.errors import ProcessingError
 from krok_helper.logging_config import get_active_log_dir
-from krok_helper.localization import localized_processing_message, language_options, tr
+from krok_helper.localization import LocalizedText, language_options, localized_processing_message, tr
 from krok_helper.media_tools_ui import MediaToolsController
 from krok_helper.pipeline import (
     DEFAULT_OFF_NAME_TEMPLATE,
@@ -79,6 +79,7 @@ from krok_helper.settings import (
 from krok_helper.ui_kit import StyledComboBox
 from krok_helper.updater import ensure_updater_settings
 from krok_helper.updater.dialogs import UpdateSourceOrderDialog
+from krok_helper.updater.progress_text import localized_update_text
 from krok_helper.updater.settings import UpdaterSettings
 from krok_helper.updater.sources import SOURCE_LABELS, normalize_order
 
@@ -229,8 +230,8 @@ def build_settings_tab_page(parent: QWidget, groups: list[SettingCardGroup]) -> 
     return page
 
 
-def _t(source: str) -> str:
-    return tr("Settings", source)
+def _t(source: str, /, **fields) -> LocalizedText:
+    return LocalizedText("Settings", source, **fields)
 
 
 def set_update_status(label: QLabel, source: str, **values) -> None:
@@ -460,7 +461,7 @@ class SettingsDialogs(QObject):
                 return
 
             status.set("设置已保存到本地。")
-            show_fluent_info(dialog, _t("设置已保存：\n{path}").format(path=saved_path))
+            show_fluent_info(dialog, _t("设置已保存：\n{path}", path=saved_path))
 
         save_button.clicked.connect(save_settings_from_dialog)
         controls.addWidget(save_button)
@@ -509,7 +510,7 @@ class SettingsDialogs(QObject):
             report = import_legacy_sug_settings(src, self._host.settings)
             save_app_settings(self._host.settings)
         except Exception as exc:
-            show_fluent_info(parent, _t("导入失败：\n{error}").format(error=exc))
+            show_fluent_info(parent, _t("导入失败：\n{error}", error=exc))
             return
 
         applied_immediately = False
@@ -788,9 +789,8 @@ class SettingsDialogs(QObject):
                     current_proxy_mode(),
                     proxy_manual_edit.text().strip(),
                 )
-                prefix = "连通性测试失败: "
-                if not ok and message.startswith(prefix):
-                    proxy_status.set("连通性测试失败: {error}", error=message[len(prefix):])
+                if not ok:
+                    proxy_status.set("{message}", message=lambda: localized_update_text(message))
                 else:
                     proxy_status.set(message)
             except Exception as exc:  # noqa: BLE001
@@ -964,7 +964,7 @@ class SettingsDialogs(QObject):
                     raise OSError(_t("系统未能打开该目录"))
             except Exception as exc:  # noqa: BLE001
                 logging.getLogger(__name__).exception("打开日志目录失败")
-                show_fluent_info(dialog, _t("无法打开日志目录：{error}").format(error=exc))
+                show_fluent_info(dialog, _t("无法打开日志目录：{error}", error=exc))
 
         log_card.clicked.connect(open_log_directory)
 

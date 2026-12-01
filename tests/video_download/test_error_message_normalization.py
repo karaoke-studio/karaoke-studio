@@ -51,3 +51,19 @@ def test_timed_out_maps_to_friendly() -> None:
 
 def test_unknown_error_returned_verbatim() -> None:
     assert normalize("some unknown failure") == "some unknown failure"
+
+
+def test_missing_tool_error_preserves_data_for_display(monkeypatch):
+    from PyQt6.QtCore import QTranslator
+    from krok_helper import localization
+    from krok_helper.messages import exception_message
+    from krok_helper.video_download.video_download_page import _download_message
+    from krok_helper.video_download.ytdlp_service import VideoDownloadError
+
+    failure = VideoDownloadError(normalize("ffmpeg not found"))
+    for code, expected in (("en_US", "ffmpeg was not found."), ("ja_JP", "ffmpeg が見つかりません。")):
+        catalog = QTranslator()
+        assert catalog.load(str(localization._CATALOG_DIR / f"workbench.{code}.qm"))
+        monkeypatch.setattr(localization, "_catalog", catalog)
+        assert _download_message(exception_message(failure)).startswith(expected)
+        assert _download_message("外部工具 {detail}") == "外部工具 {detail}"

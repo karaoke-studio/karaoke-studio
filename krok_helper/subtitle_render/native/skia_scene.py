@@ -2,6 +2,7 @@
 import logging
 import time
 
+from krok_helper.messages import SourceMessage
 from .backend import NativeRendererError
 from .protocol import apply_resolved_font_faces
 from .skia_fonts import SkiaFontResolver
@@ -74,7 +75,7 @@ def prepare_skia_scene_ir(
                 **options,
             )
             if _has_missing_outline(built.get("skia_layout")):
-                raise NativeRendererError("Skia 当前绘制仅支持有矢量轮廓的字体单元")
+                raise NativeRendererError(SourceMessage("Skia 当前绘制仅支持有矢量轮廓的字体单元"))
             apply_resolved_font_faces(built, resolve_face=resolver.resolve_slot_face)
             if resource_snapshot is not None:
                 resource_snapshot.update(resources=resolver.cached_resources(),

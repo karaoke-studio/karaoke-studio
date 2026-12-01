@@ -1090,7 +1090,7 @@ def format_warning_lines(warnings: list) -> str:
     无法在分页排版里找到那一句。
     """
     labels = [
-        warning.label() if hasattr(warning, "label") else t("第 {number} 行", number=warning.line_index + 1)
+        localized_processing_message(warning.label()) if hasattr(warning, "label") else t("第 {number} 行", number=warning.line_index + 1)
         for warning in warnings[:4]
     ]
     text = t("、").join(labels)

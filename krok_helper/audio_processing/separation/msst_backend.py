@@ -20,6 +20,8 @@ from pathlib import Path
 
 from PyQt6.QtCore import QObject, QTimer
 
+from krok_helper.messages import SourceMessage, exception_message
+
 from .audio_io import _unique_output_path
 from .backend import (
     ResultFile,
@@ -161,7 +163,7 @@ class MsstSeparationBackend(SeparationBackend):
         threading.Thread(target=run, name="krok-msst-stop", daemon=True).start()
 
     def _fail(self, error) -> None:
-        message = str(error).strip() or type(error).__name__
+        message = exception_message(error) or type(error).__name__
         self._set_state(ServiceState.ERROR, error=message)
         self._log(message)
 
@@ -200,12 +202,12 @@ class MsstSeparationBackend(SeparationBackend):
             config = Path(str(binding.get("config_path", ""))) if binding.get("config_path") else None
             if not weight.is_file():
                 dependencies[task] = TaskDependency(
-                    task, False, "模型文件缺失", f"找不到模型文件：{weight}"
+                    task, False, "模型文件缺失", SourceMessage("找不到模型文件：{path}", path=weight)
                 )
                 continue
             if config is not None and not config.is_file():
                 dependencies[task] = TaskDependency(
-                    task, False, "配置缺失", f"找不到模型配置：{config}"
+                    task, False, "配置缺失", SourceMessage("找不到模型配置：{path}", path=config)
                 )
                 continue
             if not str(binding.get("stem", "")).strip():
@@ -238,7 +240,7 @@ class MsstSeparationBackend(SeparationBackend):
         self._submit(
             operation,
             lambda checks: self.existingCheckFinished.emit(checks),
-            lambda exc: self.existingCheckFailed.emit(str(exc)),
+            lambda exc: self.existingCheckFailed.emit(exception_message(exc)),
         )
 
     def connect_existing(self, *, executable: str = "", server_url: str = "", api_key: str = "") -> None:
@@ -332,7 +334,7 @@ class MsstSeparationBackend(SeparationBackend):
             self._scan_candidates = {c.candidate_id: c for c in candidates}
             self.msstScanFinished.emit(candidates)
 
-        self._submit(operation, success, lambda exc: self.msstScanFailed.emit(str(exc)))
+        self._submit(operation, success, lambda exc: self.msstScanFailed.emit(exception_message(exc)))
 
     def start_folder_scan(self, folder: str) -> None:
         self.folderScanStarted.emit()
@@ -352,7 +354,7 @@ class MsstSeparationBackend(SeparationBackend):
                 candidates, {task: c.candidate_id for task, c in matched.items()}
             )
 
-        self._submit(operation, success, lambda exc: self.folderScanFailed.emit(str(exc)))
+        self._submit(operation, success, lambda exc: self.folderScanFailed.emit(exception_message(exc)))
 
     # ── 环境生命周期 ─────────────────────────────────────────────
     def start_service(self) -> None:
@@ -526,7 +528,7 @@ class MsstSeparationBackend(SeparationBackend):
             if self._task_cancel.is_set():
                 self._log("分离已取消。")
                 return
-            self._report_failure(task, str(exc).strip() or type(exc).__name__)
+            self._report_failure(task, exception_message(exc) or type(exc).__name__)
 
         self._submit(operation, success, failure)
 
@@ -643,7 +645,7 @@ class MsstSeparationBackend(SeparationBackend):
             self.bind_external_model(task, candidate.candidate_id)
             self.localImportFinished.emit(candidate)
 
-        self._submit(operation, success, lambda exc: self.localImportFailed.emit(str(exc)))
+        self._submit(operation, success, lambda exc: self.localImportFailed.emit(exception_message(exc)))
 
     def finish_external_mapping(self) -> None:
         # MSST 模式没有需要重载的进程内清单：模型路径每次任务直接传给桥接进程。

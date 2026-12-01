@@ -8,6 +8,8 @@ from __future__ import annotations
 import colorsys
 import math
 
+from krok_helper.messages import SourceMessage
+
 MAX_LINEAR_CHANNEL = 65504.0  # Largest finite value supported by the F16 paint surfaces.
 
 
@@ -31,7 +33,7 @@ def linear_rgba(value: object) -> tuple[float, float, float, float] | None:
                 or not 0 <= channels[3] <= 1):
             raise ValueError
     except (ValueError, OverflowError) as exc:
-        raise ValueError('线性颜色必须包含有限的 RGB 强度和 0–1 的不透明度') from exc
+        raise ValueError(SourceMessage('线性颜色必须包含有限的 RGB 强度和 0–1 的不透明度')) from exc
     return channels
 
 
@@ -50,7 +52,7 @@ def rgba_float(value: str) -> tuple[float, float, float, float]:
     if len(digits) == 6:
         digits = 'FF' + digits
     if len(digits) != 8:
-        raise ValueError('颜色必须为 RGB/ARGB 色号或显式线性颜色')
+        raise ValueError(SourceMessage('颜色必须为 RGB/ARGB 色号或显式线性颜色'))
     a, r, g, b = (int(digits[i:i+2], 16) / 255 for i in range(0, 8, 2))
     return srgb_to_linear(r), srgb_to_linear(g), srgb_to_linear(b), a
 

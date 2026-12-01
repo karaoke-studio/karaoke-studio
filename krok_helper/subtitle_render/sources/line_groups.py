@@ -6,6 +6,7 @@ from copy import deepcopy
 import hashlib
 import json
 
+from krok_helper.messages import SourceMessage
 from krok_helper.subtitle_render.domain.timing import SourceLineGroup, TimingTrack
 
 
@@ -59,8 +60,8 @@ def select_source_line_group(
         or _structure_digest(track) != group.structure_digest
     ):
         raise SourceLineGroupChanged(
-            "歌词内容或行结构已变化，无法可靠匹配原有分轨。"
-            "请重新导入原文件并确认分组；当前内容已保留。"
+            SourceMessage("歌词内容或行结构已变化，无法可靠匹配原有分轨。"
+            "请重新导入原文件并确认分组；当前内容已保留。")
         )
     selected = deepcopy(track)
     selected.lines = selected.lines[group.start:group.end]
@@ -94,4 +95,4 @@ def source_line_group_from_dict(value: object) -> SourceLineGroup | None:
             and all(char in "0123456789abcdef" for char in digest)
         ):
             return SourceLineGroup(start, end, digest)
-    raise ValueError("工程中的字幕分轨信息无效，请重新导入字幕文件。")
+    raise ValueError(SourceMessage("工程中的字幕分轨信息无效，请重新导入字幕文件。"))

@@ -1,6 +1,7 @@
 """Configuration-scoped canonical geometry adapter for shared page policies."""
 from types import SimpleNamespace
 from dataclasses import replace
+from krok_helper.messages import SourceMessage
 from .resolver import CollisionLineGeometry, build_measured_collision_bands
 from .schedule import collision_time_window_name, display_line_collision_time_window
 from .signal import volume_signal_head_context
@@ -27,12 +28,12 @@ class SkiaCollisionGeometry:
             else (0.0,) * len(track.lines))
         if ruby_geometry is not None and (ruby_geometry.main_identity != measured.identity
                 or len(ruby_geometry.lines) != len(track.lines)):
-            raise ValueError('Skia 注音几何与正文度量不一致或已过期')
+            raise ValueError(SourceMessage('Skia 注音几何与正文度量不一致或已过期'))
         # Ruby clocks belong to the measured guide-expanded cells.
         if self.ruby is not None and any(
                 tuple(measured.snapshot.resolve_intervals(render_line_with_guide_symbols(line), style)) != ruby.intervals
                 for line, ruby in zip(track.lines, self.ruby.lines, strict=True)):
-            raise ValueError('Skia 注音几何与正文时间区间不一致或已过期')
+            raise ValueError(SourceMessage('Skia 注音几何与正文时间区间不一致或已过期'))
         self.identity = (('skia', measured.identity) if self.ruby is None
                          else ('skia-ruby', measured.identity, self.ruby.identity))
         if vertical_readings is not None:

@@ -6,7 +6,7 @@ from string import Formatter
 import xml.etree.ElementTree as ET
 
 from pytest import MonkeyPatch
-from PyQt6.QtCore import QThread, QTimer, QTranslator
+from PyQt6.QtCore import QEvent, QThread, QTimer, QTranslator
 from PyQt6.QtWidgets import QApplication, QDialogButtonBox, QMenu
 
 from krok_helper import localization
@@ -96,6 +96,39 @@ def test_media_task_logs_translate_owned_messages_only(qtbot, monkeypatch):
     ]
 
 
+def test_open_error_dialog_retranslates_nested_cause(qtbot, monkeypatch):
+    from krok_helper.errors import ProcessingError
+    from krok_helper.gui_qt import _shell_text
+    from krok_helper.messages import SourceMessage
+    from krok_helper.qfluent_compat import HostFluentMessageDialog
+
+    monkeypatch.setattr(localization, "_catalog", None)
+    filename = "工程{error}.mp4"
+    cause = ProcessingError(SourceMessage("生成已取消。"))
+    message = SourceMessage("无法读取媒体信息: {name}\n{detail}", name=filename, detail=cause)
+    body = _shell_text("导入到打轴失败：\n{error}", error=ProcessingError(message))
+    box = HostFluentMessageDialog(_shell_text("保存项目失败"), body)
+    qtbot.addWidget(box)
+    box.show()
+    for code, phrase in (("en_US", "Generation canceled."), ("ja_JP", "生成をキャンセルしました。")):
+        catalog = QTranslator()
+        assert catalog.load(str(CATALOG_DIR / f"workbench.{code}.qm"))
+        monkeypatch.setattr(localization, "_catalog", catalog)
+        QApplication.sendEvent(box, QEvent(QEvent.Type.LanguageChange))
+        assert box.titleLabel.text() == localization.tr("Shell", "保存项目失败")
+        assert phrase in box.contentLabel.text() and filename in box.contentLabel.text()
+
+
+def test_large_diagnostic_list_preserves_order_and_formatting():
+    from krok_helper.messages import SourceMessage
+
+    items = [SourceMessage("第 {n} 行", n=n) for n in range(1500)]
+    report = SourceMessage.join_parts("{left}\n{right}", items)
+    templates = {"第 {n} 行": "Line {n}"}
+    rendered = report.format_with(lambda s, **v: templates.get(s, s).format(**v))
+    assert rendered.splitlines() == [f"Line {n}" for n in range(len(items))]
+
+
 def test_language_preference_is_independent_of_lyrics_and_legacy_sug(tmp_path, monkeypatch):
     monkeypatch.setenv("KARAOKE_STUDIO_SETTINGS_DIR", str(tmp_path))
     (tmp_path / "settings.json").write_text(
@@ -163,6 +196,8 @@ def _exercise_editor(tmp_path, monkeypatch):
     from krok_helper.workflow import WORKFLOW_LYRICS_TIMING
     from strange_uta_game.backend.domain import Character, Sentence
     from strange_uta_game.backend.domain.project import Project
+    from strange_uta_game.backend.application.project_service import ProjectCallbacks, ProjectService
+    from strange_uta_game.backend.application.ai_timing.wire_text import render_worker_message
     from strange_uta_game.frontend.editor.line_interface import LineDetailDialog
     from strange_uta_game.frontend.editor.timing.guide_bpm import GuideBpmControl
 
@@ -222,6 +257,19 @@ def _exercise_editor(tmp_path, monkeypatch):
             for _ in range(4):
                 app.processEvents()
             assert load_app_settings().ui_language == code
+            errors = []
+            empty_project = ProjectService(ProjectCallbacks(on_error=errors.append))
+            assert not empty_project.save_project(str(tmp_path / "不会写入.sug"))
+            expected_error, expected_progress = {
+                "en_US": ("No current project to save", "Alignment progress: 2/3"),
+                "ja_JP": ("保存するプロジェクトがありません", "アラインメントの進捗 2/3"),
+                "zh_CN": ("没有当前项目可保存", "对齐进度 2/3"),
+            }[code]
+            assert errors == [expected_error]
+            assert render_worker_message({
+                "message": "对齐进度 2/3",
+                "i18n": {"source": "对齐进度 {done}/{total}", "values": {"done": 2, "total": 3}},
+            }) == expected_progress
             bpm = GuideBpmControl(parent=sug)
             bpm.activate()
             expected = {

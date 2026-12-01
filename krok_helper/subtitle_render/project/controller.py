@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 
+from krok_helper.messages import SourceMessage
 from krok_helper.subtitle_render.project.resources import (
     find_missing_project_resources,
 )
@@ -54,7 +55,7 @@ class SubtitleProjectController:
         data = load_render_project(path)
         revision_after = inspect_project_file(path)
         if revision_before != revision_after:
-            raise OSError("项目文件在打开期间发生了变化，请重试")
+            raise OSError(SourceMessage("项目文件在打开期间发生了变化，请重试"))
         return LoadedSubtitleProject(
             path=path,
             data=data,

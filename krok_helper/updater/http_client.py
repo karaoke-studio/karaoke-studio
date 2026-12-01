@@ -18,6 +18,7 @@ from typing import Callable, Dict, Iterable, List, Optional, Tuple
 import requests
 
 from krok_helper.config import APP_VERSION
+from krok_helper.updater.progress_text import UpdateStatus
 
 # 默认超时（连接 / 读取）。
 DEFAULT_TIMEOUT: Tuple[float, float] = (10.0, 30.0)
@@ -67,13 +68,13 @@ def get_json(
             allow_redirects=True,
         )
     except requests.RequestException as e:
-        return HttpResult(ok=False, error=f"网络错误: {e}")
+        return HttpResult(ok=False, error=UpdateStatus("网络错误: {error}", error=str(e)))
     if resp.status_code != 200:
         return HttpResult(ok=False, status=resp.status_code, error=f"HTTP {resp.status_code}")
     try:
         data = resp.json()
     except ValueError as e:
-        return HttpResult(ok=False, status=resp.status_code, error=f"JSON 解析失败: {e}")
+        return HttpResult(ok=False, status=resp.status_code, error=UpdateStatus("JSON 解析失败: {error}", error=str(e)))
     return HttpResult(ok=True, status=resp.status_code, body=data)
 
 
@@ -95,7 +96,7 @@ def get_text(
             allow_redirects=True,
         )
     except requests.RequestException as e:
-        return HttpResult(ok=False, error=f"网络错误: {e}")
+        return HttpResult(ok=False, error=UpdateStatus("网络错误: {error}", error=str(e)))
     if resp.status_code != 200:
         return HttpResult(ok=False, status=resp.status_code, error=f"HTTP {resp.status_code}")
     return HttpResult(ok=True, status=resp.status_code, body=resp.text)
@@ -127,12 +128,12 @@ def get_redirect_location(
             allow_redirects=False,
         )
     except requests.RequestException as e:
-        return HttpResult(ok=False, error=f"网络错误: {e}")
+        return HttpResult(ok=False, error=UpdateStatus("网络错误: {error}", error=str(e)))
     if resp.status_code in (301, 302, 303, 307, 308):
         loc = resp.headers.get("Location") or ""
         if loc:
             return HttpResult(ok=True, status=resp.status_code, body=loc)
-        return HttpResult(ok=False, status=resp.status_code, error="重定向缺少 Location 头")
+        return HttpResult(ok=False, status=resp.status_code, error=UpdateStatus("重定向缺少 Location 头"))
     return HttpResult(ok=False, status=resp.status_code, error=f"HTTP {resp.status_code}")
 
 
@@ -198,7 +199,7 @@ def download(
                 if existing_size > 0 and resp.status_code == 206:
                     total += existing_size
                 if expected_size is not None and total > expected_size:
-                    return HttpResult(ok=False, error="更新包超过清单声明的大小")
+                    return HttpResult(ok=False, error=UpdateStatus("更新包超过清单声明的大小"))
                 done = existing_size
 
                 os.makedirs(os.path.dirname(os.path.abspath(dest_path)), exist_ok=True)
@@ -210,7 +211,7 @@ def download(
                         if not chunk:
                             continue
                         if expected_size is not None and done + len(chunk) > expected_size:
-                            return HttpResult(ok=False, error="更新包超过清单声明的大小")
+                            return HttpResult(ok=False, error=UpdateStatus("更新包超过清单声明的大小"))
                         f.write(chunk)
                         done += len(chunk)
                         if progress_cb:
@@ -220,11 +221,11 @@ def download(
                                 pass
             return HttpResult(ok=True, status=200, file_path=dest_path)
         except requests.RequestException as e:
-            last_error = f"网络错误: {e}"
+            last_error = UpdateStatus("网络错误: {error}", error=str(e))
         except OSError as e:
             if raise_file_error:
                 raise
-            last_error = f"写文件失败: {e}"
+            last_error = UpdateStatus("写文件失败: {error}", error=str(e))
 
         if attempt < DOWNLOAD_RETRY_COUNT:
             time.sleep(DOWNLOAD_RETRY_INTERVAL)
@@ -239,7 +240,7 @@ def download_range(
 ) -> HttpResult:
     """Fetch exactly one stored payload; never turn an ignored Range into a full download."""
     if offset < 0 or length <= 0 or offset + length > resource_size:
-        return HttpResult(ok=False, error="增量包范围无效")
+        return HttpResult(ok=False, error=UpdateStatus("增量包范围无效"))
     expected_range = f"bytes {offset}-{offset + length - 1}/{resource_size}"
     headers = {**_headers(), "Range": f"bytes={offset}-{offset + length - 1}", "Accept-Encoding": "identity"}
     last_error = ""
@@ -254,7 +255,7 @@ def download_range(
                 if (response.status_code != 206 or response.headers.get("Content-Range") != expected_range
                         or response.headers.get("Content-Encoding", "identity").lower() != "identity"
                         or int(response.headers.get("Content-Length", length)) != length):
-                    return HttpResult(ok=False, status=response.status_code, error="更新源未返回准确的增量包范围")
+                    return HttpResult(ok=False, status=response.status_code, error=UpdateStatus("更新源未返回准确的增量包范围"))
                 done = 0
                 os.makedirs(os.path.dirname(os.path.abspath(dest_path)), exist_ok=True)
                 with open(dest_path, "wb") as output:
@@ -264,17 +265,17 @@ def download_range(
                         if not chunk:
                             continue
                         if done + len(chunk) > length:
-                            return HttpResult(ok=False, error="增量包超过指定范围")
+                            return HttpResult(ok=False, error=UpdateStatus("增量包超过指定范围"))
                         output.write(chunk)
                         done += len(chunk)
                         if progress_cb:
                             progress_cb(done, length)
                 if done != length:
-                    last_error = "增量包下载不完整"
+                    last_error = UpdateStatus("增量包下载不完整")
                 else:
                     return HttpResult(ok=True, status=206, file_path=dest_path)
         except (requests.RequestException, OSError, ValueError) as exc:
-            last_error = f"增量包下载失败: {exc}"
+            last_error = UpdateStatus("增量包下载失败: {error}", error=str(exc))
         if attempt + 1 < DOWNLOAD_RETRY_COUNT:
             time.sleep(DOWNLOAD_RETRY_INTERVAL)
     return HttpResult(ok=False, error=last_error)

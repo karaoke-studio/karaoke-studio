@@ -26,7 +26,7 @@ from typing import Callable
 import numpy as np
 from PyQt6.QtGui import QColor, QImage, QPainter
 
-from krok_helper.messages import SourceMessage
+from krok_helper.messages import SourceMessage, exception_message
 from krok_helper.errors import ExportCancelled, ProcessingError
 from krok_helper.subtitle_render.domain.frame_rate import frame_count, frame_timestamp, frame_rate
 from krok_helper.subtitle_render.engine.export.export_range import resolve_export_range
@@ -127,6 +127,17 @@ from krok_helper.subtitle_render.native.protocol import (
 _STRIP_MARGIN_PX = 8  # 基础安全边（1080p 基准，随输出高度等比放大）
 _STRIP_MIN_GAIN_RATIO = 0.85  # 并集 ≥ 全高的此比例则不值当，退回整帧
 _STRIP_MAX_SAMPLES = 200  # 纵向并集预扫的最大采样帧数
+
+
+def _export_error_summary(error: BaseException, limit: int) -> str:
+    """Keep backend message fields available when the GUI displays export retries."""
+    message = exception_message(error)
+    if isinstance(message, SourceMessage):
+        if len(message) <= limit:
+            return message
+        return SourceMessage("{reason:.{width}s}...", reason=message, width=limit - 3)
+    summary = " ".join(message.split())
+    return summary if len(summary) <= limit else summary[:limit - 3] + "..."
 
 
 def _referenced_style_sources(style: Style, tracks: list[TimingTrack]) -> list[object]:
@@ -655,9 +666,7 @@ def _render_subtitle_video_prepared(
             # 对用户必须仍然是「已停止」而不是「导出失败」。
             raise ExportCancelled("已停止导出。") from exc
         if gpu_export_active:
-            reason = " ".join(str(exc).split())
-            if len(reason) > 300:
-                reason = reason[:297] + "..."
+            reason = _export_error_summary(exc, 300)
             logger(
                 SourceMessage(
                     "GPU 字幕导出失败，已自动回退到 CPU Painter 从头渲染（进度会重新从 0 开始计数，导出仍会正常完成），原因：{reason}",
@@ -683,7 +692,7 @@ def _render_subtitle_video_prepared(
                 exc,
                 exc_info=True,
             )
-            retry_skia_raster_reason = str(exc)
+            retry_skia_raster_reason = exception_message(exc)
         elif skia_active:
             # 用户选定的口径：Skia 不支持或失败时自动回退旧渲染器从头导出
             # （Windows 走 D2D GPU，其余平台走 CPU Painter）。
@@ -693,9 +702,7 @@ def _render_subtitle_video_prepared(
                 exc,
                 exc_info=True,
             )
-            reason = " ".join(str(exc).split())
-            if len(reason) > 300:
-                reason = reason[:297] + "..."
+            reason = _export_error_summary(exc, 300)
             logger(
                 SourceMessage("Skia 字幕导出失败，已自动回退到旧渲染器从头渲染（进度会重新从 0 开始计数，导出仍会正常完成），原因：{reason}", reason=reason)
             )
@@ -1578,7 +1585,7 @@ def _write_frames_gpu(
                     on_progress(written, total_frames)
             if written < total_frames:
                 raise NativeRendererError(
-                    f"GPU 渲染器提前结束：只写入了 {written}/{total_frames} 帧"
+                    SourceMessage("GPU 渲染器提前结束：只写入了 {written}/{total_frames} 帧", written=written, total_frames=total_frames)
                 )
             break
         except ExportCancelled:
@@ -1640,9 +1647,7 @@ def _write_frames_gpu(
                 budget.refund()
                 raise ExportCancelled("已停止导出。")
             restart_attempts += 1
-            reason = " ".join(str(exc).split())
-            if len(reason) > 200:
-                reason = reason[:197] + "..."
+            reason = _export_error_summary(exc, 200)
             logger(
                 SourceMessage(
                     "GPU 渲染进程停滞/失效（{reason}），正在重启 GPU 进程并继续：第 {restart_attempts} 次重试，已写 {written}/{total_frames} 帧，从第 {written} 帧继续（剩余重启额度 {remaining}/{max_retries}）",

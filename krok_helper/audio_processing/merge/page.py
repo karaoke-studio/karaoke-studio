@@ -84,7 +84,8 @@ from krok_helper.audio_processing.separation.audio_io import (
     ACCEPTED_VIDEO_EXTENSIONS,
 )
 from krok_helper.audio_processing.separation.widgets import OutputSettingsCard
-from krok_helper.localization import bind_text, bound_widget, refresh_bound_text, tr
+from krok_helper.messages import SourceMessage, exception_message
+from krok_helper.localization import localized_processing_message, bind_text, bound_widget, refresh_bound_text, tr
 from krok_helper.background import BackgroundTask
 from krok_helper.errors import ExportCancelled, ProcessingError
 from krok_helper.ffmpeg import terminate_process
@@ -569,8 +570,9 @@ class _ClipRow(QFrame):
         color = self._STATUS_COLORS.get(status, "#94a3b8")
         self._status_label.setStyleSheet(f"color: {color};")
         if self.clip.error:
-            self._info_label.setText(self.clip.error)
-            self._info_label.setToolTip(self.clip.error)
+            detail = localized_processing_message(self.clip.error)
+            self._info_label.setText(detail)
+            self._info_label.setToolTip(detail)
         elif self.clip.duration > 0:
             trim = ""
             if self.clip.trim_source != "full":
@@ -1300,7 +1302,7 @@ class MergePage(QWidget):
         try:
             ffmpeg_dir = self._host.resolve_ffmpeg_dir()
         except ProcessingError as exc:
-            show_fluent_error(self.window(), str(exc))
+            show_fluent_error(self.window(), localized_processing_message(exc))
             return
         threshold_db = self._threshold_row.value()
         min_silence = self._min_silence_row.value()
@@ -1315,7 +1317,7 @@ class MergePage(QWidget):
             failures: list = []
             for position, clip in enumerate(targets, 1):
                 if self._cancel_requested:
-                    raise ExportCancelled("已停止分析。")
+                    raise ExportCancelled(SourceMessage("已停止分析。"))
                 logger(tr("Merge", "({i}/{total}) 正在分析: {name}").format(i=position, total=len(targets), name=clip.path.name))
                 clip.error = ""
                 try:
@@ -1323,7 +1325,7 @@ class MergePage(QWidget):
                         clip.path,
                         ffmpeg_dir,
                         logger,
-                        label=f"素材 {position}",
+                        label=SourceMessage("素材 {position}", position=position),
                         threshold_db=threshold_db,
                         min_silence_seconds=min_silence,
                         margin_seconds=margin,
@@ -1335,7 +1337,7 @@ class MergePage(QWidget):
                     from krok_helper.media_tools import report_missing_tool
 
                     report_missing_tool(exc)
-                    clip.error = str(exc)
+                    clip.error = exception_message(exc)
                     failures.append(clip.path.name)
                     logger(tr("Merge", "分析失败: {name}").format(name=clip.path.name))
                     continue
@@ -1374,7 +1376,7 @@ class MergePage(QWidget):
         self._set_busy(False, "素材分析失败")
         self._rebuild_clip_rows()
         self._refresh_selected_clip()
-        if "已停止" in message or "取消" in message:
+        if self._cancel_requested:
             bind_text(self._status_label.setText, "Merge", "已停止")
             self._append_log(tr("Merge", "分析已停止。"))
         else:
@@ -1449,7 +1451,7 @@ class MergePage(QWidget):
         try:
             ffmpeg_dir = self._host.resolve_ffmpeg_dir()
         except ProcessingError as exc:
-            show_fluent_error(self.window(), str(exc))
+            show_fluent_error(self.window(), localized_processing_message(exc))
             return
         if preview:
             # 先清旧预览再取名：正常情况下目录里始终只有 preview.wav 一个文件，
@@ -1508,7 +1510,7 @@ class MergePage(QWidget):
     def _on_export_failed(self, message: str) -> None:
         self._set_busy(False, "合成失败")
         self._cleanup_preview()
-        if "已停止" in message or "取消" in message:
+        if self._cancel_requested:
             bind_text(self._status_label.setText, "Merge", "已停止")
             self._append_log(tr("Merge", "任务已停止。"))
             return

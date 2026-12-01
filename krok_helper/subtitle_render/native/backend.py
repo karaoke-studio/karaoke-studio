@@ -24,6 +24,7 @@ from typing import Any, Callable
 
 import numpy as np
 
+from krok_helper.messages import SourceMessage
 from krok_helper.subtitle_render.engine.render.render_ir import build_render_ir
 from krok_helper.subtitle_render.engine.export.progress_watchdog import (
     sidecar_send_stall_grace_s,
@@ -141,17 +142,28 @@ def _is_transient_launch_os_error(exc: OSError) -> bool:
 def _format_launch_os_error(executable_path: Path, exc: OSError) -> str:
     winerror = getattr(exc, "winerror", None)
     if isinstance(exc, PermissionError) or winerror == 5:
-        return (
+        return SourceMessage(
             "无法启动字幕渲染进程（[WinError 5] 拒绝访问，可能被安全软件或 "
             "Windows Defender 拦截/锁定，请将软件安装目录加入白名单）："
-            f"{executable_path}（{exc}）"
+            "{path}（{error}）", path=executable_path, error=exc,
         )
     if winerror == 32:
-        return (
+        return SourceMessage(
             "无法启动字幕渲染进程（[WinError 32] 文件正被其他程序占用，可能正在被安全软件扫描）："
-            f"{executable_path}（{exc}）"
+            "{path}（{error}）", path=executable_path, error=exc,
         )
-    return f"无法启动字幕渲染进程：{executable_path}（{exc}）"
+    return SourceMessage("无法启动字幕渲染进程：{path}（{error}）", path=executable_path, error=exc)
+
+
+def sidecar_diagnostic(message: str) -> SourceMessage:
+    """Decode the native protocol's five compound errors without parsing their details."""
+    prefix, separator, detail = message.partition("：")
+    if separator and prefix in {
+        "Skia 共享帧创建失败", "Skia 共享帧容量分配失败", "Skia 图片导唱符几何无效",
+        "Skia 度量参数无效", "Skia 最终几何无效",
+    }:
+        return SourceMessage(prefix + "：{detail}", detail=detail)
+    return SourceMessage(message)
 
 
 class NativeRendererError(RuntimeError):
@@ -186,7 +198,7 @@ class NativeQueueFullError(NativeRendererError):
     """
 
     def __init__(self, response: dict[str, Any]) -> None:
-        super().__init__(str(response.get("error") or response))
+        super().__init__(sidecar_diagnostic(str(response.get("error") or response)))
         self.response = response
 
 
@@ -265,7 +277,7 @@ class SharedFrameRingReader:
             from PyQt6.QtCore import QNativeIpcKey
             native_key = QNativeIpcKey.fromString(self.shm_key)
             if native_key.isEmpty() or native_key.type() != QNativeIpcKey.Type.PosixRealtime:
-                raise NativeRendererError("无效的 POSIX 共享内存键")
+                raise NativeRendererError(SourceMessage("无效的 POSIX 共享内存键"))
             shared = QSharedMemory(native_key)
         else:
             shared = QSharedMemory(self.shm_key)
@@ -2027,7 +2039,7 @@ class NativeRendererProcess:
     def _expect_ok(self, response: dict[str, Any]) -> dict[str, Any]:
         if response.get("ok"):
             return response
-        raise NativeRendererError(str(response.get("error") or response))
+        raise NativeRendererError(sidecar_diagnostic(str(response.get("error") or response)))
 
     @staticmethod
     def _response_matches_request(

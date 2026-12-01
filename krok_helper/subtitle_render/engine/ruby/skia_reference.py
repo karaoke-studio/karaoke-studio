@@ -4,6 +4,7 @@ import hashlib
 import json
 import math
 
+from krok_helper.messages import SourceMessage
 from ..text.skia_batch import TextMeasurementBatch
 from ..text.metric_snapshot import CellMetric
 from ..layout.line.skia_rows import RowFrame, fixed_row_frame
@@ -77,12 +78,12 @@ def measure_references(pairs, *, resolve_font, measure):
         for text, cell in zip((MAIN_REFERENCE, UPPER_REFERENCE, LOWER_REFERENCE), cells, strict=True):
             CellMetric.from_payload(text, cell)
             if not cell.get('outline_available') or cell['ink'][2] <= cell['ink'][0] or cell['ink'][3] <= cell['ink'][1]:
-                raise ValueError('Skia 注音参考字形缺少可用轮廓')
+                raise ValueError(SourceMessage('Skia 注音参考字形缺少可用轮廓'))
         lower_metrics = result[lr]['font_metrics']
         if 'cap_height' not in lower_metrics:
-            raise ValueError('Skia sidecar 缺少字体大写高度，请重新构建')
+            raise ValueError(SourceMessage('Skia sidecar 缺少字体大写高度，请重新构建'))
         if not math.isfinite(float(lower_metrics['cap_height'])) or lower_metrics['cap_height'] <= 0:
-            raise ValueError('Skia 下方注音缺少有效字体大写高度')
+            raise ValueError(SourceMessage('Skia 下方注音缺少有效字体大写高度'))
         references.append(RubyReference(result[mr]['font_metrics'], result[ur]['font_metrics'], lower_metrics,
             *(tuple(c['ink']) for c in cells), upper.font_size_px, japanese.font_size_px,
             upper.stroke_width_px, ruby_stroke_width(upper),

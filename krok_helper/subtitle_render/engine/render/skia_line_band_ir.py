@@ -2,6 +2,7 @@
 
 import math
 
+from krok_helper.messages import SourceMessage
 from ...domain.band_presets import band_preset, preset_id_for_image
 from ..layout.line.skia_placement import legacy_ruby_allowance
 from ..ruby.style_semantics import ruby_stroke2_width, ruby_stroke_width
@@ -59,12 +60,12 @@ def write_line_band(ir, style, prepared, *, width, height):
     if ((not preset and preset_id is not None)
             or style.line_band_fill_mode not in {'stretch', 'repeat', 'cover', 'three_slice'}
             or (stroke and style.line_band_stroke_position not in {'outside', 'inside', 'center'})):
-        raise ValueError('Skia 行背景带的预设、填充或描边配置无效')
+        raise ValueError(SourceMessage('Skia 行背景带的预设、填充或描边配置无效'))
     if preset and not material:
-        raise ValueError('Skia 行背景带无法读取预设图片')
+        raise ValueError(SourceMessage('Skia 行背景带无法读取预设图片'))
     if staff and any(not ir['style'].get(key) for key in
                      ('line_band_image', 'line_band_lines_image', 'line_band_clef_image')):
-        raise ValueError('Skia 五线谱背景带缺少预设图层')
+        raise ValueError(SourceMessage('Skia 五线谱背景带缺少预设图层'))
     if any(not ordinary_line_animation(source) for source in ir['track']['lines']):
         ir['required_features'].append('p08_line_band_transition')
     if any(source.get('scanline') or source.get('fx_bursts') for source in ir['track']['lines']):

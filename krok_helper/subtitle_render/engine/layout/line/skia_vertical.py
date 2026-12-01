@@ -10,6 +10,7 @@ glyph transform. The vertical wipe always follows the original cell box.
 from dataclasses import replace
 import unicodedata
 
+from krok_helper.messages import SourceMessage
 from krok_helper.subtitle_render.domain.timing import TimingTrack, remap_track_role_labels
 from .alignment import lane_offset_x
 
@@ -74,7 +75,7 @@ def validate_vertical_source(track):
     for line in track.lines:
         for char in line.chars:
             if any(unicodedata.category(scalar) in {'Cc', 'Cs'} for scalar in char.text):
-                raise ValueError('Skia 竖排单元包含控制字符或无效码点')
+                raise ValueError(SourceMessage('Skia 竖排单元包含控制字符或无效码点'))
 
 
 def use_vertical_line_styles(track: TimingTrack) -> TimingTrack:
@@ -96,7 +97,7 @@ def validate_vertical_columns(style, line_styles):
     for appearance in line_styles:
         if (appearance.vertical != style.vertical or appearance.dual_line_layout != style.dual_line_layout
                 or len(appearance.line_alignments) != len(style.line_alignments)):
-            raise ValueError('Skia 多列竖排暂需统一的列数')
+            raise ValueError(SourceMessage('Skia 多列竖排暂需统一的列数'))
 
 
 def vertical_line_box(item, measured, count, width, height, ruby_allowance=0):

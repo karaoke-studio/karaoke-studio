@@ -11,6 +11,8 @@ import zlib
 from collections.abc import Callable, Iterable
 from pathlib import Path
 
+from krok_helper.messages import SourceMessage
+
 
 def content_hash_of_zip(path: Path) -> str:
     """按打包端的顺序组合文件路径及内容摘要，忽略 ZIP 压缩元数据。"""
@@ -76,6 +78,6 @@ def download_verified_part(
                     candidate.replace(dest)
                     log.info("[%s] 分包 %s 已通过内容校验", source_id, dest.name)
                     return True
-                error = "内容校验失败"
+                error = SourceMessage("内容校验失败")
             log.warning("[%s] 分包 %s 获取失败：%s", source_id, dest.name, error)
     return False

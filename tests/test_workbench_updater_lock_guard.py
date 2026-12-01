@@ -211,8 +211,9 @@ def test_retry_uses_three_second_intervals_and_names_holders(
     assert any("最终重试仍被系统拒绝" in message for message in caplog.messages)
 
 
+@pytest.mark.parametrize("operation", ["备份 {rel}", "Back up {rel}", "{rel} をバックアップ"])
 def test_sug_backup_reaps_verified_locker_and_keeps_waiting(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, operation: str
 ) -> None:
     app_dir = tmp_path / "app"
     app_dir.mkdir()
@@ -241,8 +242,9 @@ def test_sug_backup_reaps_verified_locker_and_keeps_waiting(
             raise _lock_error(app_dir / "_internal" / "strange_uta_game", app_dir / "_internal" / "strange_uta_game.bak")
         return "ready"
 
+    monkeypatch.setattr(workbench_updater.updater_main, "_tr", lambda source: operation if source == "备份 {rel}" else source)
     assert workbench_updater._retry_workbench(
-        "备份 _internal/strange_uta_game", blocked_then_ready,
+        operation.format(rel="_internal/strange_uta_game"), blocked_then_ready,
         logging.getLogger("sug.updater"), max_retries=1, interval=0,
     ) == "ready"
     assert calls == 3

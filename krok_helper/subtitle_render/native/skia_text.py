@@ -9,6 +9,7 @@ import logging
 import threading
 import time
 
+from krok_helper.messages import SourceMessage
 from .backend import NativeRendererError, heartbeat_lease_s
 from .skia_process import SKIA_METRICS_TIMEOUT_S, SKIA_PROTOCOL, SkiaSidecarProcess
 
@@ -40,7 +41,7 @@ class SkiaTextMetricsProcess(SkiaSidecarProcess):
             )
             raise
         if out.get("gpu_initialized") is not False or out.get("execution_target") != "cpu_metrics":
-            raise NativeRendererError("Skia 规范度量意外创建了 GPU session")
+            raise NativeRendererError(SourceMessage("Skia 规范度量意外创建了 GPU session"))
         elapsed_ms = (time.monotonic() - started_at) * 1000.0
         if elapsed_ms >= 2000.0:
             _log.warning(
@@ -88,7 +89,7 @@ class SkiaTextMetricsSession:
 
     def _require_open(self):
         if self._closed.is_set():
-            raise NativeRendererError('Skia 字体度量会话已关闭')
+            raise NativeRendererError(SourceMessage('Skia 字体度量会话已关闭'))
 
     def measure(self, fonts: dict, runs: list[dict]) -> list[dict]:
         with self._lock:

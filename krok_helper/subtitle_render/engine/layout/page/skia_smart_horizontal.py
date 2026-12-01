@@ -4,6 +4,7 @@ The output is a secondary logical X translation, before authored line offsets.
 Page membership comes from the shared pager; visibility never filters siblings.
 """
 import math
+from krok_helper.messages import SourceMessage
 from ..line.alignment import lane_alignment, row_layout_params
 from .pagination import renderable_page_map, line_center_override
 from ...style.style_semantics import style_for_role_in_layout
@@ -20,7 +21,7 @@ def smart_horizontal_shift(mode, *, width, own_width, own_font, alignment, margi
             return math.floor(width / 2 - own_font / 2) - (width - margin - own_width)
         return threshold - margin
     if mode != 'equal_margins':
-        raise ValueError('Skia 智能水平布局模式无效')
+        raise ValueError(SourceMessage('Skia 智能水平布局模式无效'))
     if maxima['left'] <= 0 or maxima['right'] <= 0:
         return 0
     slack = width - margin * 2 - sum(maxima.values()) + page_head_font
@@ -84,7 +85,7 @@ class SmartHorizontalPages:
             for line, lane in page:
                 align = self.alignment(line, lane, len(page))
                 if align not in maxima:
-                    raise ValueError('Skia 行水平对齐无效')
+                    raise ValueError(SourceMessage('Skia 行水平对齐无效'))
                 maxima[align] = max(maxima[align], self.anchor_width(self.indices[id(line)]))
             self.maxima[head] = maxima
         return smart_horizontal_shift(style.smart_horizontal, width=width,

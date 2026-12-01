@@ -1,6 +1,7 @@
 """Bind layout diagnostic policies to Painter geometry and scheduling ports."""
 
 import krok_helper.subtitle_render.engine.painter as painter_impl
+from krok_helper.messages import SourceMessage
 from krok_helper.subtitle_render.engine.layout.display.schedule import (
     apply_constrained_page_sync,
 )
@@ -115,9 +116,9 @@ def layout_timing_diagnostics_for_style(
     # signal-window style. Diagnostics must inspect the same display window.
     style = display_style_for_signal_window(style)
     collision_window_label = (
-        "稳定主文字行盒"
+        SourceMessage("稳定主文字行盒")
         if style.allow_entry_exit_animation_overlap
-        else "完整显示行盒"
+        else SourceMessage("完整显示行盒")
     )
     logical_w = max(int(logical_w), 1)
     logical_h = max(int(logical_h), 1)

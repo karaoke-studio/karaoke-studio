@@ -10,6 +10,7 @@ from types import MappingProxyType
 import hashlib
 import math
 
+from krok_helper.messages import SourceMessage
 from krok_helper.subtitle_render.domain.models import Style
 from krok_helper.subtitle_render.domain.timing import GuideSymbol, TimingLine
 from krok_helper.subtitle_render.engine.layout.line.geometry import resolve_char_intervals
@@ -32,24 +33,24 @@ class CellMetric:
         ink = tuple(float(v) for v in payload['ink'])
         values = tuple(float(payload[key]) for key in ('advance', 'ascent', 'descent'))
         if len(ink) != 4 or not all(math.isfinite(v) for v in (*ink, *values)) or not payload['font_identity']:
-            raise ValueError("字体度量包含无效或非有限值")
+            raise ValueError(SourceMessage("字体度量包含无效或非有限值"))
         encoded = text.encode('utf-8')
         boundaries = {len(encoded)} | {i for i, b in enumerate(encoded) if b & 0xc0 != 0x80}
         clusters = tuple((int(g['cluster_start']), int(g['cluster_end'])) for g in payload['glyphs'])
         if payload.get('bitmap_guide'):
             # bitmap_guide_schema=1: an expanded image guide cell has no glyphs.
             if text != '￼' or clusters or not str(payload['font_identity']).startswith('bitmap:'):
-                raise ValueError("字体度量包含无效 cluster 映射")
+                raise ValueError(SourceMessage("字体度量包含无效 cluster 映射"))
         elif payload.get('vector_glyph_id'):
             # vector_guide_schema=1: an expanded guide cell is a glyphless outline reference.
             if text != '\uFFFC' or clusters or not str(payload['font_identity']).startswith('vector:'):
-                raise ValueError("字体度量包含无效 cluster 映射")
+                raise ValueError(SourceMessage("字体度量包含无效 cluster 映射"))
         elif not text:
             # empty_cell_schema=1: an authored empty cell is glyphless and inkless.
             if clusters or any(ink) or values[0]:
-                raise ValueError("字体度量包含无效 cluster 映射")
+                raise ValueError(SourceMessage("字体度量包含无效 cluster 映射"))
         elif not clusters or any(a not in boundaries or b not in boundaries or not 0 <= a < b <= len(encoded) for a, b in clusters):
-            raise ValueError("字体度量包含无效 cluster 映射")
+            raise ValueError(SourceMessage("字体度量包含无效 cluster 映射"))
         return cls(text, str(payload['font_identity']), values[0], ink, values[1], values[2], clusters)
 
 
@@ -67,9 +68,9 @@ class LineMetric:
         cells = tuple(metrics)
         widths = tuple(layout_widths)
         if tuple(c.text for c in cells) != tuple(c.text for c in line.chars) or len(widths) != len(cells):
-            raise ValueError("度量快照与歌词单元不一致")
+            raise ValueError(SourceMessage("度量快照与歌词单元不一致"))
         if any(type(w) is not int or w < 0 for w in widths):
-            raise ValueError("布局宽度必须为非负整数")
+            raise ValueError(SourceMessage("布局宽度必须为非负整数"))
         guides = tuple(c.vector_glyph for c in line.chars)
         ink_widths = tuple(width if guide is not None else max(math.ceil(cell.ink[2] - cell.ink[0]), 0)
                            for cell, width, guide in zip(cells, widths, guides, strict=True))
@@ -103,7 +104,7 @@ class TextMetricSnapshot:
         guides = tuple(c.vector_glyph for c in line.chars)
         candidates = self._lookup.get((texts, roles, signature, guides if any(guides) else ()), ())
         if not candidates or any(m != candidates[0] for m in candidates):
-            raise ValueError("规范度量快照缺失、过期或存在冲突")
+            raise ValueError(SourceMessage("规范度量快照缺失、过期或存在冲突"))
         measured = candidates[0]
         return resolve_char_intervals(line, style, lambda *_: measured.layout_widths,
                                       char_ink_widths_for=lambda *_: measured.ink_widths)

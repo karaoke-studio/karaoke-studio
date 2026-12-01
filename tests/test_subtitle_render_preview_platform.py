@@ -221,7 +221,6 @@ def test_skia_preview_error_distinguishes_startup_failure_from_unsupported(monke
         pg.PreviewGraphicsView._on_skia_error(view, reason)
         return emitted[0]
 
-    monkeypatch.setattr(pg.os, "name", "nt")
     with caplog.at_level(logging.WARNING):
         startup_msg = run_case("Skia 后端启动失败：[WinError 5] 拒绝访问")
         unsupported_msg = run_case("Skia 字幕渲染失败：Skia 暂不支持当前工程：rtl")
@@ -229,6 +228,27 @@ def test_skia_preview_error_distinguishes_startup_failure_from_unsupported(monke
     assert "Skia 暂不支持当前工程" not in startup_msg
     assert "Skia 暂不支持当前工程" in unsupported_msg
     assert any("Skia 预览出错，自动切换旧渲染器" in rec.message for rec in caplog.records)
+
+    from PyQt6.QtCore import QTranslator
+    from krok_helper import localization
+    from krok_helper.subtitle_render.frontend.preview.skia_async import SkiaPreviewError
+    from krok_helper.subtitle_render.native.backend import NativeRendererError, NativeRendererProcess
+    from krok_helper.subtitle_render.native.skia_backend import SkiaSceneUnsupportedError
+    from scripts.build_workbench_translations import CATALOG_DIR
+
+    native_error = "Skia 图片导唱符几何无效：路径{song}"
+    process = NativeRendererProcess(sys.executable)
+    with pytest.raises(NativeRendererError) as failure:
+        process._expect_ok({"ok": False, "error": native_error})
+    for code, category, detail in (
+        ("en_US", "Skia does not support this project", "Invalid image cue geometry"),
+        ("ja_JP", "Skiaが未対応", "画像ガイドの形状が無効"),
+    ):
+        qm = QTranslator()
+        assert qm.load(str(CATALOG_DIR / f"workbench.{code}.qm"))
+        monkeypatch.setattr(localization, "_catalog", qm)
+        message = run_case(SkiaPreviewError("", SkiaSceneUnsupportedError(failure.value.args[0])))
+        assert category in message and detail in message and "路径{song}" in message
 
 
 def test_sidecar_start_retries_transient_winerror5_and_wraps_final_failure(tmp_path, monkeypatch, caplog):

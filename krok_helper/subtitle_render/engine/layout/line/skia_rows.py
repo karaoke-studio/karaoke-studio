@@ -7,6 +7,7 @@ from dataclasses import dataclass
 import math
 import hashlib
 
+from krok_helper.messages import SourceMessage
 from ...style.style_semantics import style_for_role_in_layout
 from ...text.font_slots import font_style_for_cell, main_script_stroke_style, is_n3_latin_text
 from ...ruby.style_semantics import ruby_stroke_width
@@ -79,7 +80,7 @@ def source_row_frames(track, style, styles, measured, *, resolve_frames=None):
     resolved = (resolve_frames(requests) if resolve_frames is not None
                 else [fixed_row_frame(s, m) for s, m in requests])
     if len(resolved) != len(requests):
-        raise ValueError('Skia 源行框参考度量数量失配')
+        raise ValueError(SourceMessage('Skia 源行框参考度量数量失配'))
     frames = {}
     for layout, offsets in indices.items():
         used = [resolved[i] for i in offsets]

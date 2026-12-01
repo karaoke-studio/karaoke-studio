@@ -4,13 +4,15 @@ from fractions import Fraction
 from functools import lru_cache
 from math import ceil
 
+from krok_helper.messages import SourceMessage
+
 
 @lru_cache(maxsize=64)
 def frame_rate(fps: int | float) -> Fraction:
     # Recover ffprobe ratios such as 30000/1001 from their full-precision float.
     rate = Fraction(str(fps)).limit_denominator(1_000_000)
     if rate <= 0:
-        raise ValueError("帧率必须大于零。")
+        raise ValueError(SourceMessage("帧率必须大于零。"))
     return rate
 
 

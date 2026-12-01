@@ -3,6 +3,7 @@
 Source ownership, page placement and timing are resolved before this boundary.
 """
 from strange_uta_game.backend.domain.graphemes import split_graphemes
+from krok_helper.messages import SourceMessage
 from krok_helper.subtitle_render.engine.layout.line.skia_geometry import positioned_cells
 from krok_helper.subtitle_render.engine.ruby.skia_timing import prepare_ruby_wipe_timing, wipe_points_to_ir
 from krok_helper.subtitle_render.engine.ruby.timing import is_utopia_group_marker
@@ -20,9 +21,9 @@ def prepared_ruby_layout(prepared, *, width, height, dpr=1, lower_source_indices
     geometry, measured = prepared.geometry, prepared.measured
     ruby = geometry.ruby
     if ruby is None:
-        raise ValueError('Skia 最终注音布局缺少准备几何')
+        raise ValueError(SourceMessage('Skia 最终注音布局缺少准备几何'))
     if lower_source_indices is None and any(group.target.lower for line in ruby.lines for group in line.rubies):
-        raise ValueError('Skia 下方注音最终绘制需要完整来源映射')
+        raise ValueError(SourceMessage('Skia 下方注音最终绘制需要完整来源映射'))
     markers = any(is_utopia_group_marker(r) for r in geometry.track.rubies)
     # Ruby targets index the guide-expanded render cells, as in the GPU's line layout.
     timings = [prepare_ruby_wipe_timing(item.render_line, local, item.layout_style.ruby_main_progress_mode)
@@ -34,7 +35,7 @@ def prepared_ruby_layout(prepared, *, width, height, dpr=1, lower_source_indices
     fonts = dict(measured.fonts)
     for key, resource in ruby.measured.fonts.items():
         if key in fonts and fonts[key] != resource:
-            raise ValueError('Skia 注音字体资源身份冲突')
+            raise ValueError(SourceMessage('Skia 注音字体资源身份冲突'))
         fonts[key] = resource
     run_offset = len(measured.runs)
     lines = []
@@ -56,7 +57,7 @@ def prepared_ruby_layout(prepared, *, width, height, dpr=1, lower_source_indices
         zoom = line_index in zoom_lines
         reverse = item.line.wipe_reverse
         if reverse and (local.rubies or any(curve is not None for curve in timing.main)):
-            raise ValueError('Skia 反向走字行不能携带注音组或注音分段时钟（现有 GPU 省略该行注音）')
+            raise ValueError(SourceMessage('Skia 反向走字行不能携带注音组或注音分段时钟（现有 GPU 省略该行注音）'))
         # The GPU adjusts every main/annotation endpoint (skia_overlap).
         rtl = item.layout_style.right_to_left
         overlap = prepare_overlap_wipes(local, measured.lines[item.track_index], timing,
@@ -69,9 +70,9 @@ def prepared_ruby_layout(prepared, *, width, height, dpr=1, lower_source_indices
         groups = []
         for group_index, (group, clock) in enumerate(zip(local.rubies, timing.readings, strict=True)):
             if clock.glyph_units != group.glyph_units:
-                raise ValueError('Skia 注音计时单元与已测量字形不一致')
+                raise ValueError(SourceMessage('Skia 注音计时单元与已测量字形不一致'))
             if len(clock.units) != len(group.cells):
-                raise ValueError('Skia 注音最终时钟与已测量字形数量不一致')
+                raise ValueError(SourceMessage('Skia 注音最终时钟与已测量字形数量不一致'))
             if not clock.units:
                 continue
             indices = group.target.indices
@@ -111,7 +112,7 @@ def prepared_ruby_layout(prepared, *, width, height, dpr=1, lower_source_indices
                 serialized['utopia_exit_first'] = indices[0]
             if line_index in spin_lines:
                 if group.zoom_center_offset is None:
-                    raise ValueError('Skia 注音翻转缺少规范字体轴心')
+                    raise ValueError(SourceMessage('Skia 注音翻转缺少规范字体轴心'))
                 # The run's layout span; RTL readings list their rightmost unit first.
                 center_x = (min(cell['layout_left'] for cell in group.cells)
                             + max(cell['layout_right'] for cell in group.cells)) / 2
@@ -119,11 +120,11 @@ def prepared_ruby_layout(prepared, *, width, height, dpr=1, lower_source_indices
                     position.baseline_y + group.baseline_offset + group.zoom_center_offset]
             if line_index in affine_lines:
                 if group.zoom_center_offset is None:
-                    raise ValueError('Skia 注音几何退场缺少规范字体轴心')
+                    raise ValueError(SourceMessage('Skia 注音几何退场缺少规范字体轴心'))
                 serialized['affine_pivot_y'] = position.baseline_y + group.baseline_offset + group.zoom_center_offset
             if zoom:
                 if group.zoom_center_offset is None:
-                    raise ValueError('Skia 注音整字放大缺少规范字体轴心')
+                    raise ValueError(SourceMessage('Skia 注音整字放大缺少规范字体轴心'))
                 serialized['zoom_pivot_y'] = position.baseline_y + group.baseline_offset + group.zoom_center_offset
             if outlines:
                 serialized['outlines'] = outlines

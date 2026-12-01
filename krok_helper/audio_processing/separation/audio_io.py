@@ -10,6 +10,7 @@ import time
 import zipfile
 from pathlib import Path, PurePosixPath
 
+from krok_helper.messages import SourceMessage
 from krok_helper.ffmpeg import _build_subprocess_kwargs, find_tool, probe_media, terminate_process
 from krok_helper.media_formats import VIDEO_EXTENSIONS
 
@@ -71,7 +72,7 @@ def prepare_pcm(
 ) -> tuple[Path, float]:
     source = Path(input_path)
     if not source.is_file():
-        raise FileNotFoundError(f"找不到输入音频：{source}")
+        raise FileNotFoundError(SourceMessage("找不到输入音频：{source}", source=source))
     configured = Path(ffmpeg_dir) if ffmpeg_dir else None
     ffprobe = find_tool("ffprobe.exe", configured)
     info = probe_media(ffprobe, source)
@@ -80,7 +81,7 @@ def prepare_pcm(
     if info.duration <= 0:
         raise ValueError("无法确定输入音频时长。")
     if max_seconds > 0 and info.duration > max_seconds:
-        raise ValueError(f"输入音频超过当前 {max_seconds / 60:g} 分钟限制。")
+        raise ValueError(SourceMessage("输入音频超过当前 {minutes:g} 分钟限制。", minutes=max_seconds / 60))
     work = Path(work_dir)
     work.mkdir(parents=True, exist_ok=True)
     required_bytes = int(info.duration * sample_rate * 2 * 4 * 1.1) + 64 * 1024**2
@@ -106,7 +107,7 @@ def prepare_pcm(
             "utf-8", errors="replace"
         )
         if process.returncode != 0:
-            raise RuntimeError(f"FFmpeg 准备音频失败：{stderr.strip()}")
+            raise RuntimeError(SourceMessage("FFmpeg 准备音频失败：{detail}", detail=stderr.strip()))
         partial.replace(output)
         return output, info.duration
     finally:
@@ -161,7 +162,7 @@ def extract_audio_track(
 
     source = Path(input_path)
     if not source.is_file():
-        raise FileNotFoundError(f"找不到输入文件：{source}")
+        raise FileNotFoundError(SourceMessage("找不到输入文件：{source}", source=source))
     configured = Path(ffmpeg_dir) if ffmpeg_dir else None
     ffprobe = find_tool("ffprobe.exe", configured)
     info = probe_media(ffprobe, source)
@@ -195,7 +196,7 @@ def extract_audio_track(
             "utf-8", errors="replace"
         )
         if process.returncode != 0:
-            raise RuntimeError(f"提取视频音轨失败：{stderr.strip()}")
+            raise RuntimeError(SourceMessage("提取视频音轨失败：{detail}", detail=stderr.strip()))
         partial.replace(output)
         return output
     finally:
@@ -237,7 +238,7 @@ def extract_result_stems(
             try:
                 member = bundle.getinfo(filename)
             except KeyError as exc:
-                raise ValueError(f"PyMSS 结果缺少音轨：{filename}") from exc
+                raise ValueError(SourceMessage("PyMSS 结果缺少音轨：{filename}", filename=filename)) from exc
             suffix = Path(filename).suffix.lower()
             label = (labels or {}).get(stem, stem)
             final = _unique_output_path(target_root, f"{base_name}_{label}{suffix}")

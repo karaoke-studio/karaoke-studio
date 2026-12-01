@@ -1,8 +1,26 @@
 """Translation scope for the updater process, including its temporary one-file copy."""
 
+from copy import copy
 from pathlib import Path
 
+from krok_helper.messages import SourceMessage
+
 from PyQt6.QtCore import QCoreApplication, QLibraryInfo, QLocale, QTranslator
+
+
+class LocalizedLogArguments:
+    """Render owned error details only on the GUI handler's copy of a log record."""
+
+    def format(self, record):
+        def render(source, /, **fields):
+            template = QCoreApplication.translate("UpdaterLog", source)
+            return template.format(**fields) if fields else template
+
+        if isinstance(record.args, tuple) and any(isinstance(arg, SourceMessage) for arg in record.args):
+            record = copy(record)
+            record.args = tuple(arg.format_with(render) if isinstance(arg, SourceMessage) else arg
+                                for arg in record.args)
+        return super().format(record)
 
 
 def ui_text(source: str, /, **fields) -> str:

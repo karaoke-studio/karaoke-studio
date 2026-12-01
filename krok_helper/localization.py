@@ -50,6 +50,8 @@ class LocalizedText(str):
     """A string usable by Qt that also retains the template for an open dialog."""
 
     def __new__(cls, context: str, source: str, /, **fields):
+        fields = {key: localized_processing_message(value) if isinstance(value, BaseException) else value
+                  for key, value in fields.items()}
         result = super().__new__(cls, cls._format(context, source, fields))
         result.context = context
         result.source = source
@@ -82,6 +84,8 @@ class _Caption:
 
 def localized_processing_message(message: BaseException | str) -> str:
     if isinstance(message, BaseException):
+        if len(message.args) == 1 and isinstance(message.args[0], LocalizedText):
+            return message.args[0]
         message = exception_message(message)
     if isinstance(message, SourceMessage):
         return message.format_with(lambda source, /, **fields: LocalizedText("MediaProcessing", source, **fields))

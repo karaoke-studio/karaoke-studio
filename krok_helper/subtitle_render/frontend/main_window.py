@@ -2218,7 +2218,7 @@ class SubtitleRenderWindow(QWidget):
                 )
                 self._show_error_info_bar(
                     render_text("紧急备份失败"),
-                    str(exc),
+                    localized_processing_message(exc),
                     dedup_key="emergency-backup-failed",
                 )
         self._set_project_dirty(False)
@@ -3787,7 +3787,7 @@ class SubtitleRenderWindow(QWidget):
         fluent_error(
             self,
             render_text("导入失败"),
-            render_text("无法读取 NicoKaraMaker3 项目文件：\n{path}\n\n{message}", path=path, message=message),
+            render_text("无法读取 NicoKaraMaker3 项目文件：\n{path}\n\n{message}", path=path, message=localized_processing_message(message)),
         )
 
     def _finish_n3_import(
@@ -3898,7 +3898,7 @@ class SubtitleRenderWindow(QWidget):
                 self,
                 render_text("导入完成（部分设置需注意）"),
                 render_text("已导入 N3 项目，以下内容请检查：\n\n")
-                + "\n".join(f"• {warning}" for warning in result.warnings),
+                + "\n".join(f"• {localized_processing_message(warning)}" for warning in result.warnings),
                 copyable=True,
             )
         else:
@@ -3951,7 +3951,7 @@ class SubtitleRenderWindow(QWidget):
             fluent_error(
                 self,
                 render_text("无法检查项目文件"),
-                render_text("保存前无法确认文件是否被外部修改：\n{path}\n\n{error}", path=path, error=preflight.error),
+                render_text("保存前无法确认文件是否被外部修改：\n{path}\n\n{error}", path=path, error=localized_processing_message(preflight.error)),
                 copyable=True,
             )
             return False
@@ -3974,7 +3974,7 @@ class SubtitleRenderWindow(QWidget):
                 backup_count=self._project_backup_count,
             )
         except (OSError, TypeError, ValueError) as exc:
-            self._project_session.fail_save(str(exc))
+            self._project_session.fail_save(localized_processing_message(exc))
             self._refresh_project_title()
             self._schedule_recovery_auto_save()
             logging.getLogger(__name__).warning(
@@ -4753,7 +4753,7 @@ class SubtitleRenderWindow(QWidget):
         try:
             ffprobe_path = self._resolve_ffprobe_path()
         except ProcessingError as exc:
-            fluent_error(self, render_text("无法加载素材"), str(exc))
+            fluent_error(self, render_text("无法加载素材"), localized_processing_message(exc))
             if kind == "video":
                 return
             # Still images and numbered sequences do not require ffprobe.
@@ -5259,7 +5259,7 @@ class SubtitleRenderWindow(QWidget):
                     label=render_text("恢复字幕分轨"),
                 )
             except ValueError as exc:
-                fluent_error(self, render_text("恢复字幕分轨失败"), str(exc))
+                fluent_error(self, render_text("恢复字幕分轨失败"), localized_processing_message(exc))
                 return None
             self._assert_assembly_generation(generation)
         elif not self._loading_project and path.suffix.lower() in {".lrc", ".kra"}:
@@ -5324,7 +5324,7 @@ class SubtitleRenderWindow(QWidget):
         try:
             source, prepared = self._run_project_io(prepare, label=render_text("准备字幕分轨"))
         except (ValueError, OSError) as exc:
-            fluent_error(self, render_text("字幕分轨失败"), str(exc))
+            fluent_error(self, render_text("字幕分轨失败"), localized_processing_message(exc))
             return None
         self._assert_assembly_generation(generation)
         primary = prepared.tracks[0]
@@ -6131,7 +6131,7 @@ class SubtitleRenderWindow(QWidget):
             return
         plan = prepared.plan
         if plan.conflicts:
-            details = "\n".join(f"• {item}" for item in plan.conflicts[:8])
+            details = "\n".join(f"• {localized_processing_message(item)}" for item in plan.conflicts[:8])
             suffix = render_text("\n• 还有其他冲突……") if len(plan.conflicts) > 8 else ""
             accepted = fluent_question(
                 self,
@@ -6550,7 +6550,7 @@ class SubtitleRenderWindow(QWidget):
             self._sync_subtitle_source_watcher()
             return
         if plan.conflicts:
-            details = "\n".join(f"• {item}" for item in plan.conflicts[:8])
+            details = "\n".join(f"• {localized_processing_message(item)}" for item in plan.conflicts[:8])
             suffix = render_text("\n• 还有其他冲突……") if len(plan.conflicts) > 8 else ""
             accepted = fluent_question(
                 self,
@@ -6985,7 +6985,7 @@ class SubtitleRenderWindow(QWidget):
         try:
             ffprobe_path = self._resolve_ffprobe_path()
         except ProcessingError as exc:
-            fluent_error(self, render_text("无法加载媒体"), str(exc))
+            fluent_error(self, render_text("无法加载媒体"), localized_processing_message(exc))
             return
         thread = QThread(self)
         worker = _MediaProbeWorker(ffprobe_path, path, as_video)
@@ -7055,7 +7055,7 @@ class SubtitleRenderWindow(QWidget):
         except ProjectTaskCanceled:
             raise
         except ProcessingError as exc:
-            fluent_error(self, render_text("加载{label}失败", label=label), str(exc))
+            fluent_error(self, render_text("加载{label}失败", label=label), localized_processing_message(exc))
             return None
         except Exception as exc:  # noqa: BLE001
             fluent_error(
@@ -8814,7 +8814,7 @@ class SubtitleRenderWindow(QWidget):
             )
             return False
         if conflicts:
-            details = "\n".join(f"• {item}" for item in dict.fromkeys(conflicts))
+            details = "\n".join(f"• {localized_processing_message(item)}" for item in dict.fromkeys(conflicts))
             if not fluent_question(
                 self,
                 render_text("部分设置无法匹配"),
@@ -9773,7 +9773,7 @@ class SubtitleRenderWindow(QWidget):
                     settings = replace(settings, fps_mode=old.fps_mode)
         except ValueError as exc:
             self._set_export_screen_controls(self._screen_settings)
-            fluent_warning(self, render_text("画面配置不可用"), str(exc))
+            fluent_warning(self, render_text("画面配置不可用"), localized_processing_message(exc))
             return
         self._screen_settings = replace(
             settings,
@@ -10011,7 +10011,7 @@ class SubtitleRenderWindow(QWidget):
                     self._skia_backend_check.setChecked(False)
                 finally:
                     self._skia_backend_check.blockSignals(previous)
-                self._show_gpu_preview_fallback(str(error))
+                self._show_gpu_preview_fallback(localized_processing_message(error))
                 return
             for checkbox in (self._gpu_preview_check, self._gpu_export_check):
                 previous = checkbox.blockSignals(True)
@@ -10719,7 +10719,7 @@ class SubtitleRenderWindow(QWidget):
                     **bitmap_options_kwargs(options),
                 )
         except GuideSymbolImportError as exc:
-            fluent_error(dialog, render_text("无法导入导唱符"), str(exc))
+            fluent_error(dialog, render_text("无法导入导唱符"), localized_processing_message(exc))
             return
 
         candidate_rows = tuple(

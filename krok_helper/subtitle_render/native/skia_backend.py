@@ -10,6 +10,7 @@ import os
 import time
 import subprocess
 from typing import Any
+from krok_helper.messages import SourceMessage
 from .backend import (
     NativeRendererError,
     NativeRendererExitError,
@@ -17,6 +18,7 @@ from .backend import (
     NativeRendererStallError,
     NativeRendererTimeoutError,
     heartbeat_lease_s,
+    sidecar_diagnostic,
     skia_requested,
 )
 from .skia_process import SkiaSidecarProcess, resolve_skia_renderer_path
@@ -36,7 +38,7 @@ class SkiaSelection:
 
     def __post_init__(self) -> None:
         if self.target not in {"gpu", "raster"} or self.fallback not in {"none", "raster"}:
-            raise ValueError("无效的 Skia 执行目标或回退策略")
+            raise ValueError(SourceMessage("无效的 Skia 执行目标或回退策略"))
 
     @classmethod
     def from_environment(cls, *, gpu_enabled: bool = True) -> SkiaSelection:
@@ -83,7 +85,7 @@ class SkiaRendererProcess(SkiaSidecarProcess):
         select_started = time.monotonic()
         try:
             if "raster" not in ready.get("execution_targets", []):
-                raise NativeRendererError("Skia sidecar 未声明编译执行目标")
+                raise NativeRendererError(SourceMessage("Skia sidecar 未声明编译执行目标"))
             self._send({"cmd": "select_backend", "selection_version": 1, "backend": "skia",
                         "target": self.selection.target, "fallback": self.selection.fallback,
                         "require_hardware": self.selection.require_hardware})
@@ -153,7 +155,7 @@ class SkiaRendererProcess(SkiaSidecarProcess):
                     (time.monotonic() - started_at) * 1000.0,
                     exc,
                 )
-                raise SkiaSceneUnsupportedError(f"Skia 暂不支持当前工程：{exc}") from exc
+                raise SkiaSceneUnsupportedError(SourceMessage("Skia 暂不支持当前工程：{exc}", exc=exc)) from exc
             except NativeRendererError as exc:
                 _log.error(
                     "Skia 场景准备（含字体度量）失败: pid=%s elapsed=%.0fms err_type=%s err=%s",
@@ -240,7 +242,7 @@ class SkiaRendererProcess(SkiaSidecarProcess):
                         self.process_id,
                         retry_exc,
                     )
-                    raise SkiaSceneUnsupportedError(f"Skia 无法配置当前工程：{retry_exc}") from retry_exc
+                    raise SkiaSceneUnsupportedError(SourceMessage("Skia 无法配置当前工程：{exc}", exc=retry_exc)) from retry_exc
             else:
                 _log.warning(
                     "Skia configure 拒绝当前工程: pid=%s prepare_ir=%.0fms elapsed=%.0fms err=%s",
@@ -249,11 +251,11 @@ class SkiaRendererProcess(SkiaSidecarProcess):
                     (time.monotonic() - started_at) * 1000.0,
                     exc,
                 )
-                raise SkiaSceneUnsupportedError(f"Skia 无法配置当前工程：{exc}") from exc
+                raise SkiaSceneUnsupportedError(SourceMessage("Skia 无法配置当前工程：{exc}", exc=exc)) from exc
         if not ir.get('skia_update') and out.get('metrics_identity') != ir['skia_layout']['metrics_identity']:
-            raise NativeRendererError('Skia 场景未确认规范度量快照')
+            raise NativeRendererError(SourceMessage('Skia 场景未确认规范度量快照'))
         if ir.get('skia_resource_id') != out.get('skia_resource_id'):
-            raise NativeRendererError('Skia 场景未确认几何资源')
+            raise NativeRendererError(SourceMessage('Skia 场景未确认几何资源'))
         self._compiler.accept(ir.get('skia_resource_id'))
         self.skia_info = out.get("backend_info", {})
         info = self.skia_info
@@ -268,20 +270,27 @@ class SkiaRendererProcess(SkiaSidecarProcess):
             cfg_ms,
             (time.monotonic() - started_at) * 1000.0,
         )
-        self._on_backend_info(f"Skia 字幕后端：{target}，API={info.get('api')}，设备={info.get('adapter_name')}，"
-                              f"硬件={'是' if info.get('hardware') else '否'}，"
-                              f"回退原因={info.get('fallback_reason') or '无'}")
+        fallback = info.get("fallback_reason")
+        self._on_backend_info(SourceMessage(
+            "Skia 字幕后端：{target}，API={api}，设备={device}，硬件={hardware}，回退原因={reason}",
+            target=target, api=info.get("api"), device=info.get("adapter_name"),
+            hardware=SourceMessage("是") if info.get("hardware") else SourceMessage("否"),
+            reason=sidecar_diagnostic(fallback) if fallback else SourceMessage("无"),
+        ))
         if missing_fallbacks:
-            pairs = "、".join(f"「{src}」→「{dst}」" for src, dst in sorted(missing_fallbacks.items()))
-            self._on_backend_info(
-                f"Skia 字体回退：未找到工程字体，已自动回退使用系统字体（{pairs}）"
-            )
+            pairs = SourceMessage.join_parts("{left}、{right}", (
+                SourceMessage("「{src}」→「{dst}」", src=src, dst=dst)
+                for src, dst in sorted(missing_fallbacks.items())
+            ))
+            self._on_backend_info(SourceMessage(
+                "Skia 字体回退：未找到工程字体，已自动回退使用系统字体（{pairs}）", pairs=pairs,
+            ))
         return out
 
     def _expect_ok(self, response):
         if (not response.get('ok') and response.get('error_code') == 'skia_gpu_device'
                 and self.skia_info.get('execution_target') == 'gpu'):
-            raise SkiaGpuDeviceError(str(response.get('error') or 'Skia GPU 设备故障'),
+            raise SkiaGpuDeviceError(sidecar_diagnostic(str(response.get('error') or 'Skia GPU 设备故障')),
                                      raster_allowed=self.selection.fallback == 'raster')
         return super()._expect_ok(response)
 
@@ -292,7 +301,7 @@ class SkiaRendererProcess(SkiaSidecarProcess):
         if event.get("event") == "frame_ready" and event.get("payload") == "shared_memory":
             alpha = {"rgba8888": "straight", "bgra8888_premultiplied": "premultiplied"}.get(event.get("pixel_format"))
             if alpha is None or event.get("alpha_type") != alpha or event.get("origin") != "top_left" or event.get("color_space") != "srgb":
-                raise NativeRendererError("Skia 帧格式、alpha、方向或色彩空间与声明不符")
+                raise NativeRendererError(SourceMessage("Skia 帧格式、alpha、方向或色彩空间与声明不符"))
         return event
 
     def _read_response_or_none(self, *, timeout_s=None, waiting_for='protocol response'):

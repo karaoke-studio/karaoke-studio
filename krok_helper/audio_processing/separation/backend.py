@@ -12,6 +12,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from PyQt6.QtCore import QObject, QTimer, pyqtSignal
 
+from krok_helper.messages import exception_message
+
 from krok_helper.audio_processing.separation.states import (
     STAGE_DOWNLOAD,
     STAGE_ENCODE,
@@ -152,21 +154,21 @@ class SeparationBackend(QObject):
     logAppended = pyqtSignal(str)
     msstScanStarted = pyqtSignal()
     msstScanFinished = pyqtSignal(object)        # list[ExternalModelCandidate]
-    msstScanFailed = pyqtSignal(str)
+    msstScanFailed = pyqtSignal(object)
     existingCheckStarted = pyqtSignal()
     existingCheckFinished = pyqtSignal(object)  # list[tuple[str, bool, str]]
-    existingCheckFailed = pyqtSignal(str)
+    existingCheckFailed = pyqtSignal(object)
     #: 设置里挑模型用：catalog 列表与「某模型的真实输出轨」都要联网/读盘，
     #: 一律异步，GUI 只连信号（§1.5：界面不直接依赖 HTTP 字段）。
     catalogModelsFinished = pyqtSignal(object)   # list[CatalogModel]
-    catalogModelsFailed = pyqtSignal(str)
+    catalogModelsFailed = pyqtSignal(object)
     modelStemsFinished = pyqtSignal(str, object)  # model, tuple[str, ...]
-    modelStemsFailed = pyqtSignal(str, str)       # model, 中文原因
+    modelStemsFailed = pyqtSignal(str, object)       # model, 中文原因
     localImportFinished = pyqtSignal(object)      # ExternalModelCandidate
-    localImportFailed = pyqtSignal(str)           # 中文原因
+    localImportFailed = pyqtSignal(object)           # 中文原因
     folderScanStarted = pyqtSignal()
     folderScanFinished = pyqtSignal(object, object)  # list[候选], dict[TaskType, candidate_id]
-    folderScanFailed = pyqtSignal(str)
+    folderScanFailed = pyqtSignal(object)
 
     def snapshot(self) -> SeparationSnapshot:
         raise NotImplementedError
@@ -673,7 +675,7 @@ class MockSeparationBackend(SeparationBackend):
             try:
                 candidates = scan_folder(folder, install_dir=self._snap.install_dir)
             except Exception as exc:
-                self.folderScanFailed.emit(str(exc).strip() or type(exc).__name__)
+                self.folderScanFailed.emit(exception_message(exc) or type(exc).__name__)
                 return
             preferred = {t: TASK_PRESETS[t].steps[-1].model for t in TaskType}
             matched = match_tasks(candidates, preferred)
@@ -706,7 +708,7 @@ class MockSeparationBackend(SeparationBackend):
                     display_name=display_name,
                 )
             except Exception as exc:
-                self.localImportFailed.emit(str(exc).strip() or type(exc).__name__)
+                self.localImportFailed.emit(exception_message(exc) or type(exc).__name__)
                 return
             if not candidate.bindable:
                 self.localImportFailed.emit(

@@ -52,7 +52,7 @@ from krok_helper.audio_processing.separation.presets import TASK_PRESETS, task_o
 from krok_helper.audio_processing.separation.states import STATE_META, TASK_SPECS, TaskType
 from krok_helper.qfluent_compat import ModelessDialog, ask_fluent_confirm, show_fluent_info
 from krok_helper.localization import refresh_bound_text
-from .ui_text import bind, caption, t
+from .ui_text import bind, caption, service_error, t
 
 _DOWNLOAD_SOURCES = (
     ("ModelScope（推荐）", "modelscope"),
@@ -201,7 +201,7 @@ class ModelPickerDialog(ModelessDialog):
                     break
 
     def _on_models_failed(self, reason: str) -> None:
-        bind(self._hint.setText, "{value}", value=reason)
+        bind(self._hint.setText, "{value}", value=service_error(reason))
 
     def retranslate_ui(self) -> None:
         task = t(TASK_SPECS[self._task].title)
@@ -273,7 +273,7 @@ class ModelPickerDialog(ModelessDialog):
         self._stems = ()
         self._stem_combo.clear()
         self._stem_combo.setEnabled(False)
-        bind(self._hint.setText, "{value}", value=reason)
+        bind(self._hint.setText, "{value}", value=service_error(reason))
         self._refresh_ok()
 
     def _refresh_ok(self) -> None:
@@ -428,7 +428,7 @@ class LocalModelImportDialog(ModelessDialog):
         self.accept()
 
     def _on_failed(self, reason: str) -> None:
-        bind(self._hint.setText, "{value}", value=reason)
+        bind(self._hint.setText, "{value}", value=service_error(reason))
         self._ok.setEnabled(True)
 
 
@@ -557,7 +557,7 @@ class FolderImportDialog(ModelessDialog):
             bind(self._hint.setText, "扫描完成，但没有找到可用的模型。")
 
     def _on_failed(self, reason: str) -> None:
-        bind(self._hint.setText, "{value}", value=reason)
+        bind(self._hint.setText, "{value}", value=service_error(reason))
         self._ok.setEnabled(False)
 
     def selection(self) -> dict:
@@ -578,7 +578,7 @@ class FolderImportDialog(ModelessDialog):
             try:
                 self._backend.bind_external_model(task, candidate_id)
             except Exception as exc:
-                bind(self._hint.setText, "绑定失败：{error}", error=str(exc))
+                bind(self._hint.setText, "绑定失败：{error}", error=service_error(exc))
                 return
         # 整批绑完再收尾一次：PyMSS 在进程内缓存用户模型清单，不重载会报
         # "Unknown pymss model"。逐个重启服务没有必要，这里只做一次。
@@ -993,7 +993,7 @@ class SeparationSettingsDialog(ModelessDialog):
                 path=snap.install_dir or '—',
             )
             + ("\n".join(dependency_lines) if dependency_lines else t("任务依赖：尚未检测"))
-            + (t("\n最近错误：{error}", error=snap.error) if snap.error else ""),
+            + (t("\n最近错误：{error}", error=service_error(snap.error)) if snap.error else ""),
         )
 
     def _open_log_dir(self) -> None:

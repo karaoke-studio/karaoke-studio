@@ -10,6 +10,7 @@ import hashlib
 from pathlib import Path
 from typing import Callable, Protocol
 
+from krok_helper.messages import SourceMessage
 from krok_helper.subtitle_render.domain.models import Style
 from krok_helper.subtitle_render.domain.timing import (
     TimingLine,
@@ -121,7 +122,7 @@ def prepare_reloaded_tracks(
     candidate = load_candidate(source_path)
     after = source_path.stat()
     if (before.st_mtime_ns, before.st_size) != (after.st_mtime_ns, after.st_size):
-        raise OSError("字幕文件仍在写入")
+        raise OSError(SourceMessage("字幕文件仍在写入"))
     if baseline == candidate:
         return PreparedTrackReload(digest=digest, candidate=candidate, plan=None)
 
@@ -204,7 +205,7 @@ def _conflict_ref(track: TimingTrack, style: Style | None) -> Callable[[int], st
     def ref(line_index: int) -> str:
         locator = locators.get(int(line_index))
         if locator is None:
-            return f"第 {int(line_index) + 1} 行"
+            return SourceMessage("第 {number} 行", number=int(line_index) + 1)
         return locator.label()
 
     return ref
@@ -257,7 +258,7 @@ def merge_reloaded_track(
             baseline.lines[old_index],
             include_page_projection=preserve_page_structure,
         ):
-            conflicts.append(f"{ref(old_index)}歌词重复，原有字幕设置无法唯一定位")
+            conflicts.append(SourceMessage("{line}歌词重复，原有字幕设置无法唯一定位", line=ref(old_index)))
             continue
         _merge_line_overlays(
             current.lines[old_index],
@@ -279,7 +280,7 @@ def merge_reloaded_track(
             old_source,
             include_page_projection=preserve_page_structure,
         ):
-            conflicts.append(f"{ref(old_index)}已被删除，原有字幕设置无法定位")
+            conflicts.append(SourceMessage("{line}已被删除，原有字幕设置无法定位", line=ref(old_index)))
 
     return TrackReloadMerge(
         track=merged,
@@ -361,7 +362,7 @@ def _merge_line_overlays(
         if symbol.replacement_prefix and not guide_symbol_replacement_anchored(
             target, symbol
         ):
-            conflicts.append(f"{ref(old_index)}的前缀导唱符与新歌词不匹配")
+            conflicts.append(SourceMessage("{line}的前缀导唱符与新歌词不匹配", line=ref(old_index)))
         else:
             target.guide_symbol = symbol
 
@@ -383,7 +384,7 @@ def _merge_line_overlays(
             )
             target.inline_guide_symbols = merged
         else:
-            conflicts.append(f"{ref(old_index)}的行内导唱符无法可靠定位")
+            conflicts.append(SourceMessage("{line}的行内导唱符无法可靠定位", line=ref(old_index)))
 
     if exact_text:
         for char_index, (old_char, source_char, new_char) in enumerate(
@@ -406,7 +407,7 @@ def _merge_line_overlays(
         new_index = mapped.get(char_index)
         if new_index is None:
             conflicts.append(
-                f"{ref(old_index)}第 {char_index + 1} 字的角色覆盖无法定位"
+                SourceMessage("{line}第 {number} 字的角色覆盖无法定位", line=ref(old_index), number=char_index + 1)
             )
             continue
         target.chars[new_index].role_label = old_char.role_label

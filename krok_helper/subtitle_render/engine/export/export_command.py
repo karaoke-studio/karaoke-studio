@@ -8,6 +8,7 @@ from pathlib import Path
 
 from PyQt6.QtGui import QColor
 
+from krok_helper.messages import SourceMessage
 from krok_helper.errors import ProcessingError
 from krok_helper.subtitle_render.engine.export.export_range import resolve_export_range
 from krok_helper.subtitle_render.domain.background import (
@@ -272,7 +273,7 @@ def roll_segment_input_args(
     if source.kind == "solid":
         color = QColor(source.color)
         if not color.isValid():
-            raise ProcessingError(f"前黑/后黑背景颜色无效: {source.color}")
+            raise ProcessingError(SourceMessage("前黑/后黑背景颜色无效: {color}", color=source.color))
         return [
             "-f",
             "lavfi",
@@ -845,7 +846,7 @@ def background_input_args(
     if source.kind == "solid":
         color = QColor(source.color)
         if not color.isValid():
-            raise ProcessingError(f"背景颜色无效: {source.color}")
+            raise ProcessingError(SourceMessage("背景颜色无效: {color}", color=source.color))
         return [
             "-f",
             "lavfi",
@@ -926,7 +927,7 @@ def build_render_command(
     vaapi_mode = is_termuxva_mode(job.encoder_mode)
     if vaapi_mode and job.output_format != OUTPUT_FORMAT_MP4:
         # VAAPI 编码器只能封进 MP4；透明 MOV / qtrle / PNG 序列都不是合法目标。
-        raise ProcessingError("TermuxVA 编码仅支持 MP4 输出")
+        raise ProcessingError(SourceMessage("TermuxVA 编码仅支持 MP4 输出"))
     duration = resolve_duration_ms(job) if duration_ms is None else duration_ms
     duration_seconds = max(duration / 1000.0, 0.001)
     selected = (

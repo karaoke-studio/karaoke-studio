@@ -6,6 +6,7 @@ from pathlib import Path
 import platform
 import sys
 from PyQt6.QtCore import QLibraryInfo
+from krok_helper.messages import SourceMessage
 from krok_helper.linux_environment import restore_linux_library_path
 from .backend import NativeRendererError, NativeRendererProcess, repository_root
 
@@ -42,7 +43,7 @@ def resolve_skia_renderer_path() -> Path:
         override,
         [str(c) for c in candidates],
     )
-    raise NativeRendererError("未找到 Skia 字幕 sidecar，请先用 --qt-root 构建或设置 KROK_SUBTITLE_SKIA_RENDERER")
+    raise NativeRendererError(SourceMessage("未找到 Skia 字幕 sidecar，请先用 --qt-root 构建或设置 KROK_SUBTITLE_SKIA_RENDERER"))
 
 
 def skia_qml_import_dir(binary: Path) -> Path:
@@ -84,7 +85,7 @@ class SkiaSidecarProcess(NativeRendererProcess):
                 ready,
             )
             self.abort(reason="Skia protocol handshake failed")
-            raise NativeRendererError("Skia sidecar 的协议版本与当前程序不一致，请重新构建")
+            raise NativeRendererError(SourceMessage("Skia sidecar 的协议版本与当前程序不一致，请重新构建"))
         return ready
 
     def _launch_environment(self):

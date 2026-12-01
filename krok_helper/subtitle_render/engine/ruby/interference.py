@@ -2,6 +2,7 @@
 from dataclasses import dataclass
 import math
 
+from krok_helper.messages import SourceMessage
 from krok_helper.subtitle_render.engine.text.cell_positions import char_left_positions
 
 
@@ -22,7 +23,7 @@ def _measure_span(char_widths, style, gaps, span, draw_bounds):
     target_width = float(max(right - left, 1))
     ruby_left, ruby_right = draw_bounds(span, float(left), target_width)
     if not all(math.isfinite(v) for v in (ruby_left, ruby_right)) or ruby_right < ruby_left:
-        raise ValueError('注音间距度量包含无效或非有限边界')
+        raise ValueError(SourceMessage('注音间距度量包含无效或非有限边界'))
     return float(left), target_width, ruby_left, ruby_right
 
 
@@ -34,7 +35,7 @@ def _apply_upper_pushes(char_widths, style, gaps, spans, *, draw_bounds):
     previous_right = None
     for span in sorted(spans, key=lambda item: item.first):
         if not 0 <= span.first <= span.last < len(char_widths):
-            raise ValueError('注音间距目标超出正文单元范围')
+            raise ValueError(SourceMessage('注音间距目标超出正文单元范围'))
         _left, _target, ruby_left, ruby_right = _measure_span(
             char_widths, style, gaps, span, draw_bounds
         )
@@ -71,7 +72,7 @@ def _apply_lower_slots(
     boundary = [0.0] * len(char_widths)
     for span in sorted(spans, key=lambda item: item.first):
         if not 0 <= span.first <= span.last < len(char_widths):
-            raise ValueError('注音间距目标超出正文单元范围')
+            raise ValueError(SourceMessage('注音间距目标超出正文单元范围'))
         _left, target_width, ruby_left, ruby_right = _measure_span(
             char_widths, style, base_gaps, span, draw_bounds
         )

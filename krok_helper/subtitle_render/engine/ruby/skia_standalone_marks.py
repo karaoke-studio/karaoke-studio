@@ -1,6 +1,8 @@
 """Skia part-local marks, never permission to join authored timing units."""
 import unicodedata
 
+from krok_helper.messages import SourceMessage
+
 
 def starts_with_mark(unit):
     return bool(unit) and unicodedata.category(unit[0]).startswith('M')
@@ -17,8 +19,8 @@ def supported_standalone_mark(unit):
 
 def validate_mark_metrics(unit, metrics):
     if not supported_standalone_mark(unit):
-        raise ValueError('Skia 注音 part 的独立组合标记尚未完成 GPU 字形兼容')
+        raise ValueError(SourceMessage('Skia 注音 part 的独立组合标记尚未完成 GPU 字形兼容'))
     glyphs = metrics.get('glyphs', [])
     if (len(glyphs) != 1 or glyphs[0]['x'] != 0 or glyphs[0]['y'] != 0
             or metrics.get('selected_font', -1) < 0):
-        raise ValueError('Skia 独立组合标记必须是单字体原位字形，不能插入占位圆圈')
+        raise ValueError(SourceMessage('Skia 独立组合标记必须是单字体原位字形，不能插入占位圆圈'))

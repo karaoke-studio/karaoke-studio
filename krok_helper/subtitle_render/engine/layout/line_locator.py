@@ -20,6 +20,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Optional
 
+from krok_helper.messages import SourceMessage
 from krok_helper.subtitle_render.domain.models import (
     Style,
     layout_capacity as _layout_capacity,
@@ -43,9 +44,9 @@ class LineLocator:
 
     def label(self) -> str:
         """``S2 P3 T1（第 17 行）`` for line index 16."""
-        return (
-            f"S{self.section} P{self.page} T{self.track}"
-            f"（第 {self.line_index + 1} 行）"
+        return SourceMessage(
+            "S{section} P{page} T{track}（第 {number} 行）",
+            section=self.section, page=self.page, track=self.track, number=self.line_index + 1,
         )
 
 

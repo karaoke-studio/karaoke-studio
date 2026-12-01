@@ -13,6 +13,8 @@ Background (§9 A4 诊断)：预览预览的真实帧率天花板**不是单帧�
 
 from __future__ import annotations
 
+from krok_helper.localization import localized_processing_message
+from krok_helper.messages import exception_message
 from krok_helper.subtitle_render.frontend.widgets.text import t
 
 import errno
@@ -1619,7 +1621,7 @@ class GpuAsyncSubtitleRenderer(QObject):
                                         ),
                                     )
                                 except NativeRendererError as exc:
-                                    raise _ConfigPhaseError(str(exc)) from exc
+                                    raise _ConfigPhaseError(exception_message(exc)) from exc
                                 self._active_worker_count = max(
                                     1, min(int(configured.get("worker_count", 1)), 8)
                                 )
@@ -1658,7 +1660,7 @@ class GpuAsyncSubtitleRenderer(QObject):
                                             ),
                                         )
                                     except NativeRendererError as exc:
-                                        raise _ConfigPhaseError(str(exc)) from exc
+                                        raise _ConfigPhaseError(exception_message(exc)) from exc
                                     self._active_worker_count = 1
                                 with self._stats_lock:
                                     self._stats["worker_count"] = self._active_worker_count
@@ -1687,7 +1689,7 @@ class GpuAsyncSubtitleRenderer(QObject):
                                 worker_count=self._worker_request_for_mode(),
                             )
                         except NativeRendererError as exc:
-                            raise _ConfigPhaseError(str(exc)) from exc
+                            raise _ConfigPhaseError(exception_message(exc)) from exc
                         self._active_worker_count = max(
                             1, min(int(configured.get("worker_count", 1)), 8)
                         )
@@ -2079,7 +2081,7 @@ class GpuAsyncSubtitleRenderer(QObject):
                         self._close_renderer()
                     self._note_backend_mode("cpu")
                     self._report_fallback(
-                        t("GPU 字幕预览异常，当前帧已回退 Painter，稍后会自动重试：{exc}", exc=exc)
+                        t("GPU 字幕预览异常，当前帧已回退 Painter，稍后会自动重试：{exc}", exc=localized_processing_message(exc))
                     )
                     if breaker_open:
                         _preview_diagnostic(
@@ -2317,7 +2319,7 @@ class GpuAsyncSubtitleRenderer(QObject):
                 self._replace_pending_locked(self._latest_t, self._request_serial, False)
             self._condition.notify_all()
         if switch_to_readback:
-            self._report_fallback(t("GPU 直画窗口连续创建失败，已切换到 G5 GPU 预览：{exc}", exc=exc))
+            self._report_fallback(t("GPU 直画窗口连续创建失败，已切换到 G5 GPU 预览：{exc}", exc=localized_processing_message(exc)))
         return True
 
     def _project_playback_timestamp(
@@ -3525,7 +3527,7 @@ class NativeAsyncSubtitleRenderer(QObject):
                 if _env_enabled("KROK_SUBTITLE_NATIVE_DEBUG_FAILURES", "0"):
                     _preview_diagnostic(f"native preview failed: {exc}")
                 self._report_fallback(
-                    t("native 字幕预览异常，当前帧已回退 Painter：{exc}", exc=exc)
+                    t("native 字幕预览异常，当前帧已回退 Painter：{exc}", exc=localized_processing_message(exc))
                 )
                 self._renderer_failed = True
                 self._close_renderer()
@@ -3537,7 +3539,7 @@ class NativeAsyncSubtitleRenderer(QObject):
             except Exception as exc:  # noqa: BLE001 - worker 线程必须自愈，不得静默死亡
                 _log.exception("native 预览路径出现非预期异常（本帧回退 Painter）")
                 self._report_fallback(
-                    t("native 预览路径出现非预期异常，当前帧已回退 Painter：{exc}", exc=exc)
+                    t("native 预览路径出现非预期异常，当前帧已回退 Painter：{exc}", exc=localized_processing_message(exc))
                 )
                 self._renderer_failed = True
                 self._close_renderer()

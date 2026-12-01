@@ -15,6 +15,7 @@ import math
 
 from PyQt6.QtGui import QImageReader
 
+from krok_helper.messages import SourceMessage
 from ..render.skia_line_animation_ir import ordinary_line_animation
 from ..style.style_semantics import effective_karaoke_colors, style_for_role_in_layout, uses_authored_decoration
 from .metrics import bitmap_guide_image, vector_glyph_width
@@ -37,7 +38,7 @@ def bitmap_guide_box(symbol, size, font_metrics, edge_size):
             content_w = max(content_h * image_w / image_h, 1.0)
     ascent, descent = float(font_metrics['ascent']), float(font_metrics['descent'])
     if not (ascent >= 0 and descent >= 0 and ascent + descent > 0):
-        raise ValueError('Skia 图片导唱符缺少有效的字体纵向度量')
+        raise ValueError(SourceMessage('Skia 图片导唱符缺少有效的字体纵向度量'))
     # Integer design-unit ratio of the existing GPU; tolerate float noise only.
     anchor = math.floor(unit * descent / (ascent + descent) + 1e-6) + max(int(edge_size), 0) // 2
     left = float(symbol.bitmap_margin_left_px)

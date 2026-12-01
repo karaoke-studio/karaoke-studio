@@ -29,6 +29,7 @@ from qfluentwidgets import (
     StrongBodyLabel,
     TableWidget,
 )
+from krok_helper.localization import localized_processing_message
 from krok_helper.qfluent_compat import ModelessDialog
 
 from krok_helper.subtitle_render.frontend.dialogs.fluent_dialogs import (
@@ -695,7 +696,7 @@ def guide_symbol_from_bitmap_dialog(
             **bitmap_options_kwargs(dialog.options()),
         )
     except GuideSymbolImportError as exc:
-        fluent_error(dialog, t("无法导入导唱符"), str(exc))
+        fluent_error(dialog, t("无法导入导唱符"), localized_processing_message(exc))
         return None
 
 

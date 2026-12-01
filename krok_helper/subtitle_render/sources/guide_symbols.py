@@ -13,6 +13,7 @@ from fontTools.pens.transformPen import TransformPen
 from fontTools.svgLib.path import parse_path
 from PyQt6.QtGui import QImage, QPainterPath, QTransform
 
+from krok_helper.messages import SourceMessage
 from krok_helper.subtitle_render.domain.timing import GuideSymbol
 
 
@@ -65,7 +66,7 @@ def import_svg_guide_symbol(
     try:
         root = ET.parse(path).getroot()
     except (ET.ParseError, OSError) as exc:
-        raise GuideSymbolImportError(f"无法读取 SVG：{exc}") from exc
+        raise GuideSymbolImportError(SourceMessage("无法读取 SVG：{exc}", exc=exc)) from exc
 
     outline = QPainterPath()
     pen = _PainterPathPen(outline)
@@ -77,12 +78,12 @@ def import_svg_guide_symbol(
         try:
             parse_path(path_data, TransformPen(pen, transform))
         except Exception as exc:  # fontTools exposes parser-specific exceptions
-            raise GuideSymbolImportError(f"{path.name} 的轮廓解析失败：{exc}") from exc
+            raise GuideSymbolImportError(SourceMessage("{name} 的轮廓解析失败：{exc}", name=path.name, exc=exc)) from exc
         drawable_count += 1
     bounds = outline.boundingRect()
     if drawable_count == 0 or outline.isEmpty() or bounds.width() <= 0 or bounds.height() <= 0:
         raise GuideSymbolImportError(
-            "SVG 中没有可用的 path/shape；仅描边图形请先在矢量软件中扩展描边。"
+            SourceMessage("SVG 中没有可用的 path/shape；仅描边图形请先在矢量软件中扩展描边。")
         )
 
     units_per_em = 1000
@@ -104,7 +105,7 @@ def import_svg_guide_symbol(
     fitted = transform.map(outline)
     commands = _path_commands(fitted)
     if not commands:
-        raise GuideSymbolImportError("SVG 转换后的字形轮廓为空。")
+        raise GuideSymbolImportError(SourceMessage("SVG 转换后的字形轮廓为空。"))
     if any(
         not math.isfinite(float(value))
         for command in commands
@@ -113,7 +114,7 @@ def import_svg_guide_symbol(
         # NaN/∞ 坐标能穿过 boundingRect 的宽度/高度校验（NaN 比较恒为 False），
         # 但会让渲染 IR 序列化出非法 JSON、GPU 几何与 QPainter 路径全部失效。
         raise GuideSymbolImportError(
-            "SVG 轮廓包含非法坐标（NaN 或无穷大），无法导入；请检查源文件。"
+            SourceMessage("SVG 轮廓包含非法坐标（NaN 或无穷大），无法导入；请检查源文件。")
         )
     return GuideSymbol(
         name=path.stem or "导唱符",
@@ -153,14 +154,14 @@ def import_bitmap_guide_symbol(
     before = str(before_path).strip() if before_path else ""
     after = str(after_path).strip() if after_path else ""
     if not before and not after:
-        raise GuideSymbolImportError("走字前后图片不能都为空。")
-    for label, value in (("走字前图片", before), ("走字后图片", after)):
+        raise GuideSymbolImportError(SourceMessage("走字前后图片不能都为空。"))
+    for label, value in ((SourceMessage("走字前图片"), before), (SourceMessage("走字后图片"), after)):
         if not value:
             continue
         if not Path(value).is_file():
-            raise GuideSymbolImportError(f"{label}不存在：{value}")
+            raise GuideSymbolImportError(SourceMessage("{label}不存在：{value}", label=label, value=value))
         if QImage(str(value)).isNull():
-            raise GuideSymbolImportError(f"{label}无法读取：{value}")
+            raise GuideSymbolImportError(SourceMessage("{label}无法读取：{value}", label=label, value=value))
     primary = Path(before if before else after)
     return GuideSymbol(
         name=primary.stem or "导唱符",

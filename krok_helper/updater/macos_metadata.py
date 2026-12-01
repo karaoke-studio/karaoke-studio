@@ -7,15 +7,17 @@ import plistlib
 import sys
 from pathlib import Path
 
+from krok_helper.updater.progress_text import UpdateStatus
+
 
 def validate_ed_key(value: str) -> str:
     value = value.strip()
     try:
         decoded = base64.b64decode(value, validate=True)
     except ValueError as exc:
-        raise ValueError("macOS 更新公钥不是有效的 Base64。") from exc
+        raise ValueError(UpdateStatus("macOS 更新公钥不是有效的 Base64。")) from exc
     if len(decoded) != 32:
-        raise ValueError("macOS 更新公钥必须是 32 字节的 Ed25519 公钥。")
+        raise ValueError(UpdateStatus("macOS 更新公钥必须是 32 字节的 Ed25519 公钥。"))
     return value
 
 

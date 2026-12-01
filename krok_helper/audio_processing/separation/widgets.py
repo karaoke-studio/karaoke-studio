@@ -57,6 +57,7 @@ from krok_helper.audio_processing.separation.audio_io import (
     is_video_input,
 )
 from krok_helper.localization import refresh_bound_text
+from krok_helper.messages import SourceMessage
 from .ui_text import Message, bind, caption, service_error, t
 
 _LEVEL_COLORS = {
@@ -507,7 +508,7 @@ class StatusActionBar(CardWidget):
         self._detail_fields["安装位置"].setText(snapshot.install_dir or "—")
         self._detail_fields["PyMSS 版本"].setText(snapshot.pymss_version or "—")
         device = snapshot.device or "—"
-        if device in ("自动选择", "待模型加载后确认"):
+        if device in ("自动选择", "待模型加载后确认", "由 MSST 自行选择"):
             bind(self._detail_fields["当前设备"].setText, device)
         else:
             bind(self._detail_fields["当前设备"].setText, "{value}", value=device)
@@ -1024,7 +1025,7 @@ class TaskCard(CardWidget):
         必须走同一个入口：只在某一条分支里 setStyleSheet，红色会残留到后面的状态上。
         另外给 qfluent 标签设 QSS 会顶掉它原本的透明底，得显式写回去。
         """
-        bind(self._reason.setText, text)
+        bind(self._reason.setText, service_error(text) if isinstance(text, SourceMessage) else text)
         if level is None:
             self._reason.setStyleSheet("background: transparent;")
         else:
@@ -1317,7 +1318,7 @@ class ResultsPanel(CardWidget):
         if failed:
             # 队列里失败的任务也记一条，否则用户只看到「少了一个结果」。
             reason = CaptionLabel(group)
-            bind(reason.setText, service_error(str(result.error)))
+            bind(reason.setText, service_error(result.error))
             reason.setWordWrap(True)
             reason.setStyleSheet(f"color: {_level_color(StateLevel.ERROR)};")
             group_layout.addWidget(reason)

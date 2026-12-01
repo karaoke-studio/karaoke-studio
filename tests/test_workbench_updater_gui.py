@@ -54,6 +54,14 @@ def test_open_update_dialogs_keep_source_ids_notes_and_progress(qapp, monkeypatc
             assert localized_update_text(error_detail(ValueError(error))) == localization.tr(
                 "Updater", error.template
             ).format(error=notes) != str(error)
+            from krok_helper.updater.macos_feed import parse_feed
+
+            with pytest.raises(ValueError) as caught:
+                parse_feed(b"", tag="mismatch", version="5.0.0")
+            detail = error_detail(caught.value)
+            nested = UpdateStatus("无法获取 macOS 更新签名，请稍后重试。\n{details}", details=detail)
+            translated = localized_update_text(pickle.loads(pickle.dumps(nested)))
+            assert detail not in translated and localized_update_text(detail) in translated
         progress.set_status(notes)
         qapp.sendEvent(progress, QEvent(QEvent.Type.LanguageChange))
         assert progress._status.text() == notes
@@ -147,6 +155,15 @@ def test_standalone_updater_uses_its_own_catalog_for_controls_and_logs(qapp, tmp
         assert record.getMessage() == "校验 SHA-256 中..."
         assert window._status.text() == checking
         assert window._log.toPlainText() != record.getMessage()
+        # A translated log line may carry a separate, structured failure reason.
+        from krok_helper.messages import SourceMessage
+        failure = SourceMessage("更新包中找不到 {app_exe}", app_exe="校验.exe")
+        record = logging.LogRecord("updater", logging.ERROR, "", 0, "Linux 完整包安装失败：%s", (failure,), None)
+        handler.emit(record)
+        visible = window._log.toPlainText().splitlines()[-1]
+        assert "校验.exe" in visible
+        assert "安装失败" not in visible and "找不到" not in visible
+        assert record.getMessage() == "Linux 完整包安装失败：更新包中找不到 校验.exe"
         diagnostic = "User filename: 校验 SHA-256 中... / 46%"
         handler.emit(logging.LogRecord("updater", logging.INFO, "", 0, diagnostic, (), None))
         assert diagnostic in window._log.toPlainText()

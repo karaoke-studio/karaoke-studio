@@ -1138,6 +1138,21 @@ class TestTaskQueue:
         assert page._input_card._drop_zone.toolTip() == path
         assert page._run_button.mapTo(page, page._run_button.rect().topRight()).x() < page.width()
 
+    def test_language_switch_rerenders_a_worker_error_and_keeps_its_path(self, monkeypatch, tmp_path):
+        from krok_helper.audio_processing.separation.audio_io import prepare_pcm
+        from krok_helper.messages import exception_message
+
+        page, backend = self._ready_page()
+        missing = tmp_path / "原曲 {source}.flac"
+        with pytest.raises(FileNotFoundError) as caught:
+            prepare_pcm(missing, tmp_path)
+        backend._set_state(ServiceState.ERROR, error=exception_message(caught.value))
+
+        for code, label in (("en_US", "Input audio not found: "), ("ja_JP", "入力音声が見つかりません："),
+                            ("zh_CN", "找不到输入音频：")):
+            _switch_page_language(monkeypatch, page, code)
+            assert page._status_bar._detail_label.text() == label + str(missing)
+
     def test_language_switch_retains_running_queue_and_output_format(self, monkeypatch):
         page, backend = self._ready_page()
         path = "D:/素材/{当前任务}.flac"

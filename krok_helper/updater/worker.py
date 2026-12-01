@@ -12,7 +12,7 @@ from PyQt6.QtCore import QObject, QThread, pyqtSignal
 from krok_helper.config import APP_VERSION
 from krok_helper.network import requests_session_for_proxy
 from krok_helper.updater import http_client
-from krok_helper.updater.progress_text import UpdateStatus
+from krok_helper.updater.progress_text import UpdateStatus, error_detail
 from krok_helper.updater.settings import UpdaterSettings
 from krok_helper.updater.sources import (
     REPO_NAME,
@@ -192,10 +192,10 @@ def _parse_cnb_index(payload: dict[str, Any]) -> LatestRelease:
     """CNB 下载清单必须给出固定版本和当前平台完整包的大小、原文件摘要。"""
     release = _parse_release(payload)
     if not re.fullmatch(r"v[0-9]+(?:\.[0-9]+)+", release.tag):
-        raise ValueError("CNB 索引缺少有效的正式版 tag")
+        raise ValueError(UpdateStatus("CNB 索引缺少有效的正式版 tag"))
     asset = next((item for item in release.assets if item.name == current_asset_name()), None)
     if not asset or asset.size <= 0 or not asset.digest:
-        raise ValueError("CNB 索引缺少当前平台完整包或 SHA-256")
+        raise ValueError(UpdateStatus("CNB 索引缺少当前平台完整包或 SHA-256"))
     history = payload.get("recent_releases")
     return replace(release, recent_releases=_parse_history(history) if isinstance(history, list) else [])
 
@@ -231,7 +231,7 @@ def probe_github_connectivity(proxy_mode: str, proxy_manual_url: str = "") -> tu
                 "检查更新会自动改用网页端探测，通常不受影响。",
             )
         return True, "连通性测试成功。"
-    return False, f"连通性测试失败: {reach.error or f'HTTP {reach.status}'}"
+    return False, UpdateStatus("连通性测试失败: {error}", error=reach.error or f"HTTP {reach.status}")
 
 
 def _build_check_error(attempts: list[tuple[SourceId, str, str]]) -> str:
@@ -256,22 +256,22 @@ def fetch_latest_release(
     for source, url in build_api_urls(settings.source_order):
         result = http_client.get_json(url, session=session, proxies=proxies, timeout=(5, 20))
         if not result.ok:
-            attempts.append((source, url, result.error or "未知错误"))
+            attempts.append((source, url, result.error or UpdateStatus("未知错误")))
             continue
         payload = result.body
         if not isinstance(payload, dict):
-            attempts.append((source, url, "响应不是 JSON 对象"))
+            attempts.append((source, url, UpdateStatus("响应不是 JSON 对象")))
             continue
         if payload.get("draft") or payload.get("prerelease"):
-            attempts.append((source, url, "命中草稿或预发布版本，已跳过"))
+            attempts.append((source, url, UpdateStatus("命中草稿或预发布版本，已跳过")))
             continue
         try:
             release = _parse_cnb_index(payload) if source == "cnb" else _parse_release(payload)
         except (TypeError, ValueError, OverflowError) as exc:
-            attempts.append((source, url, f"更新元数据无效：{exc}"))
+            attempts.append((source, url, UpdateStatus("更新元数据无效：{error}", error=error_detail(exc))))
             continue
         if not release.tag:
-            attempts.append((source, url, "缺少 tag_name"))
+            attempts.append((source, url, UpdateStatus("缺少 tag_name")))
             continue
         attempts.append((source, url, ""))
         return release, attempts
@@ -296,14 +296,14 @@ def fetch_latest_release_via_redirect(
     session, proxies = requests_session_for_proxy(settings.proxy_mode, settings.proxy_manual_url)
     result = http_client.get_redirect_location(url, session=session, proxies=proxies)
     if not result.ok or not isinstance(result.body, str):
-        attempts.append(("github", url, result.error or "未知错误"))
+        attempts.append(("github", url, result.error or UpdateStatus("未知错误")))
         return None, attempts
 
     location = result.body
     # Location 形如 ``https://github.com/<owner>/<repo>/releases/tag/v3.1.7.4``
     tag = location.rstrip("/").rsplit("/tag/", 1)[-1] if "/tag/" in location else ""
     if not tag:
-        attempts.append(("github", url, f"无法从跳转地址解析 tag: {location}"))
+        attempts.append(("github", url, UpdateStatus("无法从跳转地址解析 tag: {location}", location=location)))
         return None, attempts
 
     attempts.append(("github", url, ""))
@@ -334,7 +334,7 @@ def fetch_releases_since(
     for source, url in build_api_list_urls(settings.source_order):
         result = http_client.get_json(url, session=session, proxies=proxies, timeout=(5, 20))
         if not result.ok:
-            attempts.append((source, url, result.error or "读取更新日志失败"))
+            attempts.append((source, url, result.error or UpdateStatus("读取更新日志失败")))
             continue
         if source == "cnb" and isinstance(result.body, dict) and result.body.get("tag_name"):
             # 列表接口回退到 CNB 时，也能利用索引附带的单版或跨版本说明。
@@ -343,7 +343,7 @@ def fetch_releases_since(
         elif source != "cnb" and isinstance(result.body, list):
             items = result.body
         else:
-            attempts.append((source, url, "更新日志格式无效"))
+            attempts.append((source, url, UpdateStatus("更新日志格式无效")))
             continue
         releases = [r for r in _parse_history(items) if is_newer_version(r.version, current_version)]
         attempts.append((source, url, ""))
@@ -366,7 +366,7 @@ class _CheckRunnable(QObject):
             result = self._do_check()
         except Exception as exc:  # noqa: BLE001
             log.exception("更新检查异常")
-            result = CheckResult(ok=False, error=UpdateStatus("检查异常: {error}", error=str(exc)))
+            result = CheckResult(ok=False, error=UpdateStatus("检查异常: {error}", error=error_detail(exc)))
         log.info(
             "应用更新检查结束 ok=%s has_update=%s skipped=%s error=%s",
             result.ok,
@@ -490,7 +490,7 @@ class LaunchUpdaterWorker(QThread):
             result = installer.LaunchResult(launched=False, reason="用户取消更新")
         except Exception as exc:  # noqa: BLE001
             log.exception("启动 Updater 异常")
-            result = installer.LaunchResult(launched=False, reason=str(exc))
+            result = installer.LaunchResult(launched=False, reason=error_detail(exc))
         log.info("Updater 启动流程结束 launched=%s reason=%s", result.launched, result.reason)
         self.done.emit(result)
 

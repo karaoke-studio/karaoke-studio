@@ -13,6 +13,7 @@ from datetime import datetime
 from pathlib import Path
 
 from krok_helper import ensure_sug_root_path
+from krok_helper.messages import SourceMessage, exception_message
 from krok_helper.updater.part_download import download_verified_part
 from krok_helper.updater_app import diagnostics, lock_diag
 
@@ -317,7 +318,8 @@ def _retry_workbench(op_desc, func, log, max_retries=None, interval=FILE_LOCK_RE
             diagnosis.win32_error,
         )
 
-    sug_backup = op_desc == "备份 _internal/strange_uta_game"
+    # SUG passes the translated operation name to its retry callback.
+    sug_backup = op_desc == updater_main._tr("备份 {rel}").format(rel="_internal/strange_uta_game")
     if sug_backup:
         _best_effort_diagnostic(
             _reap_verified_product_lockers, entries, handle_entries, log
@@ -425,7 +427,7 @@ def _retry_workbench(op_desc, func, log, max_retries=None, interval=FILE_LOCK_RE
         detail=holders,
         diagnostic_path=str(bundle_path) if bundle_path is not None else "",
     )
-    raise PersistentFileLock(f"{final_exc}（{holders}）") from final_exc
+    raise PersistentFileLock(SourceMessage("{error}（{holders}）", error=exception_message(final_exc), holders=holders)) from final_exc
 
 
 def _flush_logger(log) -> None:
@@ -603,15 +605,15 @@ def _remove_stale_backup(path, log, label: str) -> tuple[bool, str]:
             shutil.rmtree(str(path), ignore_errors=False)
 
     try:
-        _retry_workbench(f"清理旧备份目标 {label}", remove_once, log)
+        _retry_workbench(SourceMessage("清理旧备份目标 {label}", label=label), remove_once, log)
     except OSError as exc:
-        message = f"清理旧备份目标 {label} 失败: {exc}"
-        log.error(message)
+        message = SourceMessage("清理旧备份目标 {label} 失败: {error}", label=label, error=exception_message(exc))
+        log.error("%s", message)
         return False, message
 
     if _path_lexists(path):
-        message = f"清理旧备份目标 {label} 失败: 删除操作结束后目标仍然存在"
-        log.error(message)
+        message = SourceMessage("清理旧备份目标 {label} 失败: 删除操作结束后目标仍然存在", label=label)
+        log.error("%s", message)
         _flush_logger(log)
         _persist_diagnostic_failure(
             f"清理旧备份目标 {label}: verification_failed",
@@ -695,13 +697,13 @@ def _download_one_workbench(url, dest, proxies, log):
             partial.unlink()
         except OSError:
             pass
-        return False, f"下载结果不是有效 ZIP: {exc}"
+        return False, SourceMessage("下载结果不是有效 ZIP: {error}", error=str(exc))
     try:
         dest.parent.mkdir(parents=True, exist_ok=True)
         os.replace(str(partial), str(dest))
     except OSError as exc:
         log.error("提交下载文件失败：%s → %s（%s）", partial, dest, exc)
-        return False, f"提交下载文件失败: {exc}"
+        return False, SourceMessage("提交下载文件失败: {error}", error=str(exc))
     return True, ""
 
 
@@ -1119,7 +1121,7 @@ def _replace_root_payload_file(source: Path, app_dir: Path, log) -> tuple[bool, 
     if dest.exists():
         try:
             _retry_workbench(
-                f"备份 {source.name}",
+                SourceMessage("备份 {rel}", rel=source.name),
                 lambda d=dest, b=backup: os.rename(str(d), str(b)),
                 log,
             )
@@ -1130,10 +1132,10 @@ def _replace_root_payload_file(source: Path, app_dir: Path, log) -> tuple[bool, 
                 exc=exc,
                 extra_paths=[dest, backup],
             )
-            return False, f"备份 {source.name} 失败: {exc}"
+            return False, SourceMessage("备份 {rel} 失败: {error}", rel=source.name, error=exception_message(exc))
     try:
         _retry_workbench(
-            f"写入 {source.name}",
+            SourceMessage("写入 {rel}", rel=source.name),
             lambda s=source, d=dest: shutil.copy2(str(s), str(d)),
             log,
         )
@@ -1155,7 +1157,7 @@ def _replace_root_payload_file(source: Path, app_dir: Path, log) -> tuple[bool, 
                 log.error(
                     "回滚 %s 失败: %s（备份保留在 %s）", source.name, rollback_exc, backup
                 )
-        return False, f"写入 {source.name} 失败: {exc}"
+        return False, SourceMessage("写入 {rel} 失败: {error}", rel=source.name, error=exception_message(exc))
     try:
         if backup.exists():
             backup.unlink()
@@ -1390,7 +1392,7 @@ def _apply_workbench_update(app_dir, app_exe, internal_name, new_root, log):
     # implementation performs the same validation, but its cleanup silently
     # ignores failures and then continues into rename.
     if not (new_root / app_exe).is_file():
-        error = f"更新包中找不到 {app_exe}"
+        error = SourceMessage("更新包中找不到 {app_exe}", app_exe=app_exe)
         _persist_diagnostic_failure(
             "full_update_package_validation_failed",
             extra_paths=[new_root / app_exe],
@@ -1398,7 +1400,7 @@ def _apply_workbench_update(app_dir, app_exe, internal_name, new_root, log):
         )
         return False, error
     if not (new_root / internal_name).is_dir():
-        error = f"更新包中找不到 {internal_name}/"
+        error = SourceMessage("更新包中找不到 {internal_name}/", internal_name=internal_name)
         _persist_diagnostic_failure(
             "full_update_package_validation_failed",
             extra_paths=[new_root / internal_name],
@@ -1413,7 +1415,7 @@ def _apply_workbench_update(app_dir, app_exe, internal_name, new_root, log):
     # 残余风险——该放宽必须先于首个无旧名包发布（随 4.3.0 提前发出）。
     for required_name in REQUIRED_ROOT_PAYLOAD:
         if not (new_root / required_name).is_file():
-            error = f"更新包中找不到 {required_name}"
+            error = SourceMessage("更新包中找不到 {app_exe}", app_exe=required_name)
             _persist_diagnostic_failure(
                 "full_update_package_validation_failed",
                 extra_paths=[new_root / required_name],
@@ -1537,7 +1539,7 @@ def _extract_archive_posix(archive, extract_dir, log):
     try:
         posix_zip.extract(archive, extract_dir)
     except (zipfile.BadZipFile, OSError) as exc:
-        log.error("解压失败: %s", exc)
+        log.error("解压失败: %s", exception_message(exc))
         return None
     entries = [p for p in extract_dir.iterdir() if not p.name.startswith(".")]
     if len(entries) == 1 and entries[0].is_dir():
@@ -1582,10 +1584,15 @@ def _enable_gui() -> None:
     """Expose SUG's package-local GUI under its legacy top-level import name."""
 
     from PyQt6.QtCore import QTimer
-    from krok_helper.updater_app.language import load_translator
+    from krok_helper.updater_app.language import LocalizedLogArguments, load_translator
     from updater_app import gui as updater_gui
 
     updater_gui._load_translator = load_translator
+    if not issubclass(updater_gui._SignalLogHandler, LocalizedLogArguments):
+        class _WorkbenchLogHandler(LocalizedLogArguments, updater_gui._SignalLogHandler):
+            pass
+
+        updater_gui._SignalLogHandler = _WorkbenchLogHandler
     window_class = updater_gui._UpdaterWindow
     if not getattr(window_class, "_workbench_foreground_patch", False):
         original_show_event = window_class.showEvent

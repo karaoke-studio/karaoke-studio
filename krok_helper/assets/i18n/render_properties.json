@@ -1,5 +1,6 @@
 {
   "RenderProperties": {
+    "{filename}：{reason}": ["{filename}: {reason}", "{filename}：{reason}"],
     "← 反向走字方向": ["← Reverse wipe", "← 逆方向のワイプ"],
     "{title}说明": ["Help for {title}", "{title}の説明"],
     "强制顶底（N3）": ["Force top/bottom (N3)", "上下端に固定（N3）"],

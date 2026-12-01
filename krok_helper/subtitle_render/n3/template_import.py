@@ -16,6 +16,7 @@ from dataclasses import dataclass, fields as dataclass_fields
 from pathlib import Path
 from typing import Iterable, Mapping, Sequence
 
+from krok_helper.messages import SourceMessage, exception_message
 from krok_helper.subtitle_render.domain.models import StylePreset, SubtitleStyleScheme
 from krok_helper.subtitle_render.n3.font_scheme import convert_n3_font_scheme
 
@@ -137,22 +138,22 @@ def _read_n3_template_payload(path: Path) -> dict:
     try:
         with zipfile.ZipFile(path) as archive:
             if "0" not in archive.namelist():
-                raise ValueError("模板压缩包缺少固定条目 0")
+                raise ValueError(SourceMessage("模板压缩包缺少固定条目 0"))
             raw = archive.read("0")
     except zipfile.BadZipFile as exc:
-        raise ValueError("不是有效的 NicoKaraMaker3 字体模板（zip 解包失败）") from exc
+        raise ValueError(SourceMessage("不是有效的 NicoKaraMaker3 字体模板（zip 解包失败）")) from exc
     try:
         payload = json.loads(raw.decode("utf-8-sig"))
     except (UnicodeDecodeError, json.JSONDecodeError) as exc:
-        raise ValueError(f"模板内容不是合法 JSON：{exc}") from exc
+        raise ValueError(SourceMessage("模板内容不是合法 JSON：{exc}", exc=exc)) from exc
     if not isinstance(payload, dict):
-        raise ValueError("模板内容不是对象")
+        raise ValueError(SourceMessage("模板内容不是对象"))
     if not isinstance(payload.get("FontInfos"), list):
-        raise ValueError("模板缺少 FontInfos 字段")
+        raise ValueError(SourceMessage("模板缺少 FontInfos 字段"))
     if not isinstance(payload.get("BrushInfos"), list):
-        raise ValueError("模板缺少 BrushInfos 字段")
+        raise ValueError(SourceMessage("模板缺少 BrushInfos 字段"))
     if not str(payload.get("SettingsName") or "").strip():
-        raise ValueError("模板缺少 SettingsName 字段")
+        raise ValueError(SourceMessage("模板缺少 SettingsName 字段"))
     return payload
 
 
@@ -163,13 +164,13 @@ def _validate_template_guid(path: Path, payload: Mapping[str, object]) -> str:
     except ValueError:
         return guid
     if not guid:
-        raise ValueError("模板文件名是 GUID，但内容缺少 Guid 字段")
+        raise ValueError(SourceMessage("模板文件名是 GUID，但内容缺少 Guid 字段"))
     try:
         payload_guid = str(uuid.UUID(guid))
     except ValueError as exc:
-        raise ValueError(f"模板 Guid 格式不正确：{guid}") from exc
+        raise ValueError(SourceMessage("模板 Guid 格式不正确：{guid}", guid=guid)) from exc
     if payload_guid.casefold() != file_guid.casefold():
-        raise ValueError(f"模板 Guid 与文件名不一致：{guid} != {path.stem}")
+        raise ValueError(SourceMessage("模板 Guid 与文件名不一致：{guid} != {filename}", guid=guid, filename=path.stem))
     return guid
 
 
@@ -208,7 +209,7 @@ def load_n3_font_template(
     template_path = Path(path)
     payload = _read_n3_template_payload(template_path)
     if payload.get("Synchronize") is not True and not include_unsynchronized:
-        raise N3TemplateNotSynchronized("Synchronize=false，已按 N3 删除态模板跳过")
+        raise N3TemplateNotSynchronized(SourceMessage("Synchronize=false，已按 N3 删除态模板跳过"))
     guid = _validate_template_guid(template_path, payload)
     name = str(payload.get("SettingsName") or "").strip()
     warnings: list[str] = []
@@ -298,9 +299,9 @@ def load_n3_font_templates(
                 )
             )
         except N3TemplateNotSynchronized as exc:
-            skipped.append((path, str(exc)))
+            skipped.append((path, exception_message(exc)))
         except (OSError, ValueError) as exc:
-            failed.append((path, str(exc)))
+            failed.append((path, exception_message(exc)))
     loaded.sort(key=lambda item: (item.name.casefold(), str(item.path).casefold()))
     return N3TemplateBatchResult(tuple(loaded), tuple(skipped), tuple(failed))
 
@@ -314,7 +315,7 @@ def merge_n3_template_presets(
     """Merge imported templates using ``overwrite``, ``rename`` or ``skip``."""
 
     if conflict_policy not in {"overwrite", "rename", "skip"}:
-        raise ValueError(f"未知同名处理策略：{conflict_policy}")
+        raise ValueError(SourceMessage("未知同名处理策略：{conflict_policy}", conflict_policy=conflict_policy))
     presets = {preset_id: deepcopy(preset) for preset_id, preset in existing.items()}
     for preset_id, preset in presets.items():
         if not preset.preset_id:

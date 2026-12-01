@@ -11,6 +11,8 @@ from urllib.parse import urlparse
 
 import requests
 
+from krok_helper.messages import SourceMessage, exception_message
+
 
 @dataclass(frozen=True)
 class PyMSSAPIError(RuntimeError):
@@ -63,14 +65,15 @@ class PyMSSClient:
         if response.ok:
             return
         code = "http_error"
-        message = f"PyMSS 服务返回 HTTP {response.status_code}。"
+        message = SourceMessage("PyMSS 服务返回 HTTP {code}。", code=response.status_code)
         parameter = ""
         try:
             payload = response.json()
             error = payload.get("error", {}) if isinstance(payload, dict) else {}
             if isinstance(error, dict):
                 code = str(error.get("code") or code)
-                message = str(error.get("message") or message)
+                if error.get("message"):
+                    message = str(error["message"])
                 parameter = str(error.get("param") or "")
         except (ValueError, json.JSONDecodeError):
             pass
@@ -160,7 +163,7 @@ class PyMSSClient:
             None,
         )
         if config is None:
-            raise PyMSSAPIError(0, "config_not_found", f"模型 {model} 没有配置文件。")
+            raise PyMSSAPIError(0, "config_not_found", SourceMessage("模型 {model} 没有配置文件。", model=model))
 
         relpath = str(config.get("relpath") or "")
         if config.get("exists") and model_dir and relpath:
@@ -172,7 +175,7 @@ class PyMSSClient:
 
         url = str(config.get("remote_url") or "")
         if not url:
-            raise PyMSSAPIError(0, "config_not_found", f"模型 {model} 的配置无下载地址。")
+            raise PyMSSAPIError(0, "config_not_found", SourceMessage("模型 {model} 的配置无下载地址。", model=model))
         response = self.session.get(url, timeout=self.timeout)
         self._raise_api_error(response)
         return response.text
@@ -278,7 +281,7 @@ class PyMSSClient:
                 last_error = exc
             time.sleep(0.2)
         detail = f"：{last_error}" if last_error else ""
-        raise TimeoutError(f"等待 PyMSS 服务启动超时{detail}")
+        raise TimeoutError(SourceMessage("等待 PyMSS 服务启动超时{detail}", detail=detail))
 
     def capability_checks(self) -> list[tuple[str, bool, str]]:
         checks: list[tuple[str, bool, str]] = []
@@ -287,7 +290,7 @@ class PyMSSClient:
             ok = health.get("status") == "ok"
             checks.append(("健康检查", ok, "/health 正常" if ok else "状态不是 ok"))
         except Exception as exc:
-            return [("健康检查", False, str(exc))]
+            return [("健康检查", False, exception_message(exc))]
         try:
             openapi = self.openapi()
             version = str(openapi.get("info", {}).get("version", "未知"))
@@ -303,18 +306,18 @@ class PyMSSClient:
                 (
                     "模型管理与分离端点",
                     not missing,
-                    "端点完整" if not missing else "缺少 " + "、".join(missing),
+                    "端点完整" if not missing else SourceMessage("缺少 {path}", path=", ".join(missing)),
                 )
             )
         except Exception as exc:
             checks.extend(
-                [("Server API 版本", False, str(exc)), ("模型管理与分离端点", False, str(exc))]
+                [("Server API 版本", False, exception_message(exc)), ("模型管理与分离端点", False, exception_message(exc))]
             )
         try:
             info = self.server_info()
             checks.append(("服务能力信息", info.get("object") == "server.info", "协议兼容"))
         except Exception as exc:
-            checks.append(("服务能力信息", False, str(exc)))
+            checks.append(("服务能力信息", False, exception_message(exc)))
         return checks
 
 

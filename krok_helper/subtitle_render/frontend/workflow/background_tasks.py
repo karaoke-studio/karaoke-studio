@@ -11,6 +11,7 @@ from PyQt6.QtCore import QObject, QThread, pyqtSignal as Signal
 from PyQt6.QtGui import QImage, QImageReader
 
 from krok_helper.errors import ExportCancelled
+from krok_helper.localization import localized_processing_message
 from krok_helper.messages import exception_message
 from krok_helper.ffmpeg import probe_media, terminate_process
 from krok_helper.models import MediaInfo
@@ -46,7 +47,7 @@ class _N3ImportWorker(QObject):
 
     progressChanged = Signal(int, object)
     succeeded = Signal(object, object)  # (worker, N3ImportResult)
-    failed = Signal(object, str)  # (worker, message)
+    failed = Signal(object, object)  # Keep the source error intact until the UI receives it.
 
     def __init__(self, path: Path, loader: Callable[[Path, Callable[[int, str], None]], object]) -> None:
         super().__init__()
@@ -58,13 +59,13 @@ class _N3ImportWorker(QObject):
             try:
                 result = self._loader(self.path, self.progressChanged.emit)
             except (OSError, ValueError) as exc:
-                self.failed.emit(self, str(exc))
+                self.failed.emit(self, exception_message(exc))
                 return
             except Exception as exc:  # noqa: BLE001 — 绝不让线程带着异常常驻
                 logging.getLogger(__name__).warning(
                     "N3 导入失败: %s", exc, exc_info=exc
                 )
-                self.failed.emit(self, str(exc))
+                self.failed.emit(self, exception_message(exc))
                 return
             self.succeeded.emit(self, result)
         finally:
@@ -103,7 +104,7 @@ class _RecoverySaveWorker(QObject):
                     self._generation,
                     self._revision,
                     self._snapshot_id,
-                    str(exc),
+                    localized_processing_message(exc),
                 )
                 return
             self.saved.emit(
@@ -326,7 +327,7 @@ class _RollMediaLoadWorker(QObject):
             else:
                 result.error = t("未知的素材类型。")
         except Exception as exc:  # noqa: BLE001 - 错误文本回 GUI 提示
-            result.error = str(exc) or exc.__class__.__name__
+            result.error = localized_processing_message(exc) or exc.__class__.__name__
         self.done.emit(result)
         QThread.currentThread().quit()
 

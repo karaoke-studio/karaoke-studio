@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from krok_helper.messages import exception_message
 from krok_helper.subtitle_render.frontend.widgets.text import t
 from krok_helper.subtitle_render.frontend.render_text import file_filter
 
@@ -230,7 +231,7 @@ class ProjectCommandController:
         except OSError as exc:
             return ProjectSavePreflight(
                 ProjectSaveAction.INSPECTION_FAILED,
-                error=str(exc),
+                error=exception_message(exc),
             )
         if known_disk_revision is None or disk_revision == known_disk_revision:
             return ProjectSavePreflight(ProjectSaveAction.CONTINUE)

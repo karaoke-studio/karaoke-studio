@@ -7,6 +7,7 @@ These functions prepare that single final endpoint once; no time changes.
 """
 import math
 
+from krok_helper.messages import SourceMessage
 from .skia_timing import _f32
 
 
@@ -29,7 +30,7 @@ def _reverse_endpoint(left, right, following_right, dpr):
 
 def _valid_dpr(dpr):
     if not math.isfinite(dpr) or dpr <= 0:
-        raise ValueError('Skia 走字终点需要有效像素比例')
+        raise ValueError(SourceMessage('Skia 走字终点需要有效像素比例'))
 
 
 def _main_endpoints(cells, measured, dpr, reverse, right_to_left):
@@ -71,7 +72,7 @@ def line_endpoints(main_cells, measured, rubies=(), *, dpr=1, reverse=False, rig
     """
     _valid_dpr(dpr)
     if reverse and rubies:
-        raise ValueError('Skia 反向走字行不能携带注音组（现有 GPU 省略该行注音）')
+        raise ValueError(SourceMessage('Skia 反向走字行不能携带注音组（现有 GPU 省略该行注音）'))
     return (_main_endpoints(main_cells, measured, dpr, reverse, right_to_left),
             _ruby_endpoints(rubies, dpr, right_to_left))
 
@@ -84,5 +85,5 @@ def reverse_main_endpoints(cells, measured, *, dpr=1):
 def prepare_overlap_wipes(local, measured, timing, *, dpr=1, reverse=False, right_to_left=False):
     """Endpoints for a prepared annotation line; ``timing`` fixes the cell count."""
     if len(timing.main) != len(local.main.cells):
-        raise ValueError('Skia 走字终点与正文单元数量不一致')
+        raise ValueError(SourceMessage('Skia 走字终点与正文单元数量不一致'))
     return line_endpoints(local.main.cells, measured, local.rubies, dpr=dpr, reverse=reverse, right_to_left=right_to_left)

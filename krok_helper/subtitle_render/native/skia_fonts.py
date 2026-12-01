@@ -3,6 +3,7 @@ from contextlib import contextmanager
 import hashlib
 import os
 import threading
+from krok_helper.messages import SourceMessage
 from krok_helper.subtitle_render.engine.text.font_resource import FontResourceError
 from krok_helper.subtitle_render.engine.text.font_slots import body_symbol_family
 from krok_helper.subtitle_render.engine.text.font_weight import resolve_font_instance, prepared_font_instance
@@ -58,10 +59,10 @@ def font_instance(family, weight, italic):
     if (instance is None or missing_family(instance)) and (fallback := prepared_missing_fallback(family)):
         instance = prepared_font_instance(fallback, weight, italic) or prepared_font_instance(fallback, 400, False)
     if instance is None:
-        raise SkiaFontNotPreparedError(f'Skia 字体资源未在界面线程准备（字体库可能已变化）：{family}')
+        raise SkiaFontNotPreparedError(SourceMessage("Skia 字体资源未在界面线程准备（字体库可能已变化）：{family}", family=family))
     if instance.resource_path and not os.path.isfile(instance.resource_path):
         raise SkiaFontResourceMissingError(
-            f'Skia 字体快照文件已丢失，需要重新准备：{family}（{instance.resource_path}）'
+            SourceMessage("Skia 字体快照文件已丢失，需要重新准备：{family}（{path}）", family=family, path=instance.resource_path)
         )
     return instance
 
@@ -78,13 +79,13 @@ def _file_sha256(path, family=''):
     except FileNotFoundError as exc:
         label = f'{family}（{path}）' if family else str(path)
         raise SkiaFontResourceMissingError(
-            f'Skia 字体快照文件已丢失，需要重新准备：{label}'
+            SourceMessage("Skia 字体快照文件已丢失，需要重新准备：{label}", label=label)
         ) from exc
 
 
 def _export_instance(instance, family, digest=None):
     if not instance.resource_path:
-        raise NativeRendererError(f'无法取得 Skia 字体资源：{family}')
+        raise NativeRendererError(SourceMessage("无法取得 Skia 字体资源：{family}", family=family))
     resource = {'path': instance.resource_path, 'face_index': 0,
                 'sha256': digest or _file_sha256(instance.resource_path, family),
                 'axes': dict(instance.axis_values)}

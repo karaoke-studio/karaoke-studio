@@ -12,6 +12,7 @@ import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
 
+from krok_helper.messages import SourceMessage, exception_message
 from krok_helper.app_paths import LEGACY_APP_NAMES
 from krok_helper.config import APP_NAME
 from krok_helper.network import (
@@ -299,7 +300,10 @@ class CookieManager:
             with youtube_dl(options) as ydl:
                 ydl.cookiejar.save(str(path), ignore_discard=True, ignore_expires=True)
         except Exception as exc:  # noqa: BLE001
-            raise RuntimeError(f"从 {browser_name.title()} 导入 Cookie 失败：{exc}") from exc
+            raise RuntimeError(SourceMessage(
+                "从 {browser} 导入 Cookie 失败：{exc}",
+                browser=browser_name.title(), exc=exception_message(exc),
+            )) from exc
 
     def _import_from_browser_with_cli(self, browser_name: str, path: Path) -> None:
         cli = shutil.which("yt-dlp")

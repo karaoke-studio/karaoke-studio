@@ -80,15 +80,15 @@ def prepare_update(
                         check_cancel()
                         data.extend(chunk)
                         if len(data) > MAX_FEED_SIZE:
-                            raise ValueError("更新清单过大。")
+                            raise ValueError(UpdateStatus("更新清单过大。"))
                 feed = parse_feed(bytes(data), tag=release.tag, version=release.version)
                 break
             except UpdateCancelled:
                 raise
             except Exception as exc:
-                errors.append(f"{source}: {exc}")
+                errors.append(UpdateStatus("{source}: {error}", source=source, error=error_detail(exc)))
         if feed is None:
-            raise ValueError(UpdateStatus("无法获取 macOS 更新签名，请稍后重试。\n{details}", details="\n".join(errors)))
+            raise ValueError(UpdateStatus("无法获取 macOS 更新签名，请稍后重试。\n{details}", details=UpdateStatus.join_parts("{left}\n{right}", errors)))
 
         delta = next((d for d in feed.deltas if macos_versions(d.from_version)[1] == current_build), None)
         if delta is not None:
@@ -130,10 +130,10 @@ def prepare_update(
             )
             check_cancel()
             if not downloaded.ok:
-                errors.append(f"{source}: {downloaded.error}")
+                errors.append(UpdateStatus("{source}: {error}", source=source, error=downloaded.error))
                 continue
             if archive.stat().st_size != feed.length:
-                errors.append(f"{source}: 更新包大小与签名清单不一致")
+                errors.append(UpdateStatus("{source}: 更新包大小与签名清单不一致", source=source))
                 continue
             if result.primary_sha256:
                 progress(UpdateStatus("正在校验更新包…"))
@@ -141,10 +141,10 @@ def prepare_update(
                     digest = hashlib.file_digest(stream, "sha256").hexdigest()
                 check_cancel()
                 if digest != result.primary_sha256:
-                    errors.append(f"{source}: 更新包 SHA256 不匹配")
+                    errors.append(UpdateStatus("{source}: 更新包 SHA256 不匹配", source=source))
                     continue
             return PreparedMacUpdate(temporary, archive, feed)
-        raise ValueError(UpdateStatus("所有更新源均下载失败。\n{details}", details="\n".join(errors)))
+        raise ValueError(UpdateStatus("所有更新源均下载失败。\n{details}", details=UpdateStatus.join_parts("{left}\n{right}", errors)))
     except BaseException:
         if temporary is not None:
             temporary.cleanup()

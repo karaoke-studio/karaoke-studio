@@ -17,6 +17,8 @@ from typing import Any, Iterable, List, Tuple
 
 from ctypes import wintypes
 
+from krok_helper.messages import SourceMessage
+
 _CCH_RM_SESSION_KEY = 32
 _CCH_RM_MAX_APP_NAME = 255
 _CCH_RM_MAX_SVC_NAME = 63
@@ -581,7 +583,8 @@ def format_lockers(entries: List[Tuple[int, str]]) -> str:
     """把 :func:`find_lockers` 的结果格式化为「占用进程：A(PID x)、B(PID y)」。"""
     if not entries:
         return ""
-    return f"占用进程：{'、'.join(f'{name}(PID {pid})' for pid, name in entries)}"
+    processes = SourceMessage.join_parts("{left}、{right}", (f"{name}(PID {pid})" for pid, name in entries))
+    return SourceMessage("占用进程：{names}", names=processes)
 
 
 def describe_lockers(paths: Iterable[object]) -> str:

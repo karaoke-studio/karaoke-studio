@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import dataclass
 
+from krok_helper.messages import SourceMessage
 from krok_helper.subtitle_render.engine.layout.layout_context import layout_pass
 from krok_helper.subtitle_render.engine.layout.line.style import (
     line_end_ms,
@@ -62,7 +63,7 @@ class LayoutMarginWarning:
 
     def label(self) -> str:
         """User-facing line reference, always carrying the source line."""
-        return self.location or f"第 {self.line_index + 1} 行"
+        return self.location or SourceMessage("第 {number} 行", number=self.line_index + 1)
 
 
 @dataclass(frozen=True)
@@ -137,7 +138,7 @@ def format_diagnostic_ms(value: int) -> str:
 
 
 def diagnostic_line_text(line: TimingLine) -> str:
-    return " ".join("".join(char.text for char in line.chars).split()) or "（空歌词）"
+    return " ".join("".join(char.text for char in line.chars).split()) or SourceMessage("（空歌词）")
 
 
 def _line_refs(track: TimingTrack, style: Style) -> Callable[[int], str]:
@@ -152,7 +153,7 @@ def _line_refs(track: TimingTrack, style: Style) -> Callable[[int], str]:
     def ref(track_index: int) -> str:
         locator = locators.get(int(track_index))
         if locator is None:
-            return f"第 {int(track_index) + 1} 行"
+            return SourceMessage("第 {number} 行", number=int(track_index) + 1)
         return locator.label()
 
     return ref
@@ -222,9 +223,13 @@ def build_timing_window_diagnostics(
                 continue
             final_boundary = int(final_item.display_end_ms)
             message = (
-                f"与{ref(incoming)}「{incoming_text}」发生行盒时间碰撞，"
-                f"按优先级先压缩本行退场：{format_diagnostic_ms(action.before_ms)}"
-                f" → {format_diagnostic_ms(final_boundary)}。"
+                SourceMessage(
+                    "与{incoming}「{incoming_text}」发生行盒时间碰撞，按优先级先压缩本行退场：{before} → {after}。",
+                    incoming=ref(incoming),
+                    incoming_text=incoming_text,
+                    before=format_diagnostic_ms(action.before_ms),
+                    after=format_diagnostic_ms(final_boundary),
+                )
             )
         else:
             affected = incoming
@@ -236,9 +241,13 @@ def build_timing_window_diagnostics(
                 continue
             final_boundary = int(final_item.display_start_ms)
             message = (
-                f"{ref(previous)}「{previous_text}」的退场已无法继续压缩，"
-                f"因此推迟本行入场：{format_diagnostic_ms(action.before_ms)}"
-                f" → {format_diagnostic_ms(final_boundary)}。"
+                SourceMessage(
+                    "{previous}「{previous_text}」的退场已无法继续压缩，因此推迟本行入场：{before} → {after}。",
+                    previous=ref(previous),
+                    previous_text=previous_text,
+                    before=format_diagnostic_ms(action.before_ms),
+                    after=format_diagnostic_ms(final_boundary),
+                )
             )
         actions_by_track.setdefault(affected, []).append(message)
 
@@ -261,37 +270,65 @@ def build_timing_window_diagnostics(
         text = diagnostic_line_text(line)
         changes = []
         if compressed_entry:
-            changes.append("入场被推迟")
+            changes.append(SourceMessage("入场被推迟"))
         if compressed_exit:
-            changes.append("退场被提前")
+            changes.append(SourceMessage("退场被提前"))
         detail_lines = [
-            f"{ref(track_index)}「{text}」",
-            f"演唱区间：{format_diagnostic_ms(line_start_ms(line))} – "
-            f"{format_diagnostic_ms(line_end_ms(line))}",
-            "N3 初始排期窗口（已受换页约束）："
-            f"{format_diagnostic_ms(ideal_item.display_start_ms)} – "
-            f"{format_diagnostic_ms(ideal_item.display_end_ms)}",
-            f"同步最长候选：{format_diagnostic_ms(sync_item.display_start_ms)} – "
-            f"{format_diagnostic_ms(sync_item.display_end_ms)}",
-            f"保留完整动画后：{format_diagnostic_ms(animation_item.display_start_ms)} – "
-            f"{format_diagnostic_ms(animation_item.display_end_ms)}",
-            f"最终消费窗口：{format_diagnostic_ms(item.display_start_ms)} – "
-            f"{format_diagnostic_ms(item.display_end_ms)}",
-            f"动画保护：入场 {entry_animation_ms_of(style, line)} ms；"
-            f"退场至少 {auto_exit_reserve_ms_of(style, line)} ms",
-            f"自动窗口参数：提前 {max(int(style.line_lead_in_ms), 0)} ms；"
-            f"尾留 {max(int(style.line_tail_ms), 0)} ms（上限，换页时可压缩稳定停留段）",
-            f"手动覆盖：入场 {line.display_start_override_ms if line.display_start_override_ms is not None else '无'}；"
-            f"退场 {line.display_end_override_ms if line.display_end_override_ms is not None else '无'}",
+            SourceMessage("{line}「{text}」", line=ref(track_index), text=text),
+            SourceMessage(
+                "演唱区间：{start} – {end}",
+                start=format_diagnostic_ms(line_start_ms(line)),
+                end=format_diagnostic_ms(line_end_ms(line)),
+            ),
+            SourceMessage(
+                "N3 初始排期窗口（已受换页约束）：{start} – {end}",
+                start=format_diagnostic_ms(ideal_item.display_start_ms),
+                end=format_diagnostic_ms(ideal_item.display_end_ms),
+            ),
+            SourceMessage(
+                "同步最长候选：{start} – {end}",
+                start=format_diagnostic_ms(sync_item.display_start_ms),
+                end=format_diagnostic_ms(sync_item.display_end_ms),
+            ),
+            SourceMessage(
+                "保留完整动画后：{start} – {end}",
+                start=format_diagnostic_ms(animation_item.display_start_ms),
+                end=format_diagnostic_ms(animation_item.display_end_ms),
+            ),
+            SourceMessage(
+                "最终消费窗口：{start} – {end}",
+                start=format_diagnostic_ms(item.display_start_ms),
+                end=format_diagnostic_ms(item.display_end_ms),
+            ),
+            SourceMessage(
+                "动画保护：入场 {entry} ms；退场至少 {exit} ms",
+                entry=entry_animation_ms_of(style, line),
+                exit=auto_exit_reserve_ms_of(style, line),
+            ),
+            SourceMessage(
+                "自动窗口参数：提前 {lead} ms；尾留 {tail} ms（上限，换页时可压缩稳定停留段）",
+                lead=max(int(style.line_lead_in_ms), 0),
+                tail=max(int(style.line_tail_ms), 0),
+            ),
+            SourceMessage(
+                "手动覆盖：入场 {entry}；退场 {exit}",
+                entry=line.display_start_override_ms if line.display_start_override_ms is not None else SourceMessage("无"),
+                exit=line.display_end_override_ms if line.display_end_override_ms is not None else SourceMessage("无"),
+            ),
         ]
         detail_lines.extend(actions_by_track.get(track_index, ()))
         diagnostics.append(
             LayoutTimingDiagnostic(
                 kind="timing",
                 line_indices=(track_index,),
-                title="时间窗口自动压缩",
-                summary=f"{ref(track_index)}「{text}」：{'、'.join(changes) or '窗口已调整'}",
-                detail="\n".join(detail_lines),
+                title=SourceMessage("时间窗口自动压缩"),
+                summary=SourceMessage(
+                    "{line}「{text}」：{changes}",
+                    line=ref(track_index),
+                    text=text,
+                    changes=SourceMessage.join_parts("{left}、{right}", changes) or SourceMessage("窗口已调整"),
+                ),
+                detail=SourceMessage.join_parts("{left}\n{right}", detail_lines),
             )
         )
     return diagnostics
@@ -352,11 +389,19 @@ def build_force_bottom_diagnostics(
         previous_band = bands.get(previous_render)
         incoming_band = bands.get(incoming_render)
         detail_lines = [
-            f"触发行：{ref(previous_track)}「{previous_text}」与"
-            f"{ref(incoming_track)}「{incoming_text}」",
-            "避让路径：ForceBottom 单行底部页行位切换",
-            f"消费行位：第 {int(before_item.lane) + 1} 行位 → "
-            f"第 {int(after_item.lane) + 1} 行位（画面上移）",
+            SourceMessage(
+                "触发行：{previous}「{previous_text}」与{incoming}「{incoming_text}」",
+                previous=ref(previous_track),
+                previous_text=previous_text,
+                incoming=ref(incoming_track),
+                incoming_text=incoming_text,
+            ),
+            SourceMessage("避让路径：ForceBottom 单行底部页行位切换"),
+            SourceMessage(
+                "消费行位：第 {before} 行位 → 第 {after} 行位（画面上移）",
+                before=int(before_item.lane) + 1,
+                after=int(after_item.lane) + 1,
+            ),
         ]
         if previous_band is not None and incoming_band is not None:
             overlap_start = max(
@@ -369,25 +414,39 @@ def build_force_bottom_diagnostics(
             )
             detail_lines.extend(
                 (
-                    f"触发前{collision_window_label}时间交集："
-                    f"{format_diagnostic_ms(overlap_start)} – "
-                    f"{format_diagnostic_ms(overlap_end)}",
-                    f"前行纵向盒：{previous_band.axis_min:.1f} – "
-                    f"{previous_band.axis_max:.1f}",
-                    f"后行原始纵向盒：{incoming_band.axis_min:.1f} – "
-                    f"{incoming_band.axis_max:.1f}",
+                    SourceMessage(
+                        "触发前{window}时间交集：{start} – {end}",
+                        window=collision_window_label,
+                        start=format_diagnostic_ms(overlap_start),
+                        end=format_diagnostic_ms(overlap_end),
+                    ),
+                    SourceMessage(
+                        "前行纵向盒：{start:.1f} – {end:.1f}",
+                        start=previous_band.axis_min,
+                        end=previous_band.axis_max,
+                    ),
+                    SourceMessage(
+                        "后行原始纵向盒：{start:.1f} – {end:.1f}",
+                        start=incoming_band.axis_min,
+                        end=incoming_band.axis_max,
+                    ),
                 )
             )
         diagnostics.append(
             LayoutTimingDiagnostic(
                 kind="force_bottom_shift",
                 line_indices=(previous_track, incoming_track),
-                title="单行页发生避让抬升",
+                title=SourceMessage("单行页发生避让抬升"),
                 summary=(
-                    f"{ref(previous_track)}「{previous_text}」 ↔ "
-                    f"{ref(incoming_track)}「{incoming_text}」"
+                    SourceMessage(
+                        "{previous}「{previous_text}」 ↔ {incoming}「{incoming_text}」",
+                        previous=ref(previous_track),
+                        previous_text=previous_text,
+                        incoming=ref(incoming_track),
+                        incoming_text=incoming_text,
+                    )
                 ),
-                detail="\n".join(detail_lines),
+                detail=SourceMessage.join_parts("{left}\n{right}", detail_lines),
             )
         )
     return diagnostics
@@ -437,25 +496,38 @@ def build_page_shift_diagnostics(
                 int(incoming_band.display_end_ms),
                 int(previous_band.display_end_ms),
             )
-            axis_name = "横向" if style.vertical else "纵向"
+            axis_name = SourceMessage("横向") if style.vertical else SourceMessage("纵向")
             diagnostics.append(
                 LayoutTimingDiagnostic(
                     kind="page_shift",
                     line_indices=(previous_track, incoming_track),
-                    title="页面发生横向避让" if style.vertical else "页面发生避让抬升",
+                    title=SourceMessage("页面发生横向避让") if style.vertical else SourceMessage("页面发生避让抬升"),
                     summary=(
-                        f"{ref(previous_track)}「{previous_text}」 ↔ "
-                        f"{ref(incoming_track)}「{incoming_text}」"
+                        SourceMessage(
+                            "{previous}「{previous_text}」 ↔ {incoming}「{incoming_text}」",
+                            previous=ref(previous_track),
+                            previous_text=previous_text,
+                            incoming=ref(incoming_track),
+                            incoming_text=incoming_text,
+                        )
                     ),
                     detail=(
-                        f"触发行：{ref(previous_track)}「{previous_text}」与"
-                        f"{ref(incoming_track)}「{incoming_text}」\n"
-                        f"{collision_window_label}时间交集："
-                        f"{format_diagnostic_ms(overlap_start)} – "
-                        f"{format_diagnostic_ms(overlap_end)}\n"
-                        f"前行{axis_name}盒：{previous_band.axis_min:.1f} – {previous_band.axis_max:.1f}\n"
-                        f"后行{axis_name}盒：{incoming_band.axis_min:.1f} – {incoming_band.axis_max:.1f}\n"
-                        f"最终整页偏移：{offset:+.1f} px"
+                        SourceMessage(
+                            "触发行：{previous}「{previous_text}」与{incoming}「{incoming_text}」\n{window}时间交集：{start} – {end}\n前行{axis}盒：{previous_min:.1f} – {previous_max:.1f}\n后行{axis}盒：{incoming_min:.1f} – {incoming_max:.1f}\n最终整页偏移：{offset:+.1f} px",
+                            previous=ref(previous_track),
+                            previous_text=previous_text,
+                            incoming=ref(incoming_track),
+                            incoming_text=incoming_text,
+                            window=collision_window_label,
+                            start=format_diagnostic_ms(overlap_start),
+                            end=format_diagnostic_ms(overlap_end),
+                            axis=axis_name,
+                            previous_min=previous_band.axis_min,
+                            previous_max=previous_band.axis_max,
+                            incoming_min=incoming_band.axis_min,
+                            incoming_max=incoming_band.axis_max,
+                            offset=offset,
+                        )
                     ),
                 )
             )

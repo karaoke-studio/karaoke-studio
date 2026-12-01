@@ -4,6 +4,8 @@ import hashlib
 import json
 import math
 
+from krok_helper.messages import SourceMessage
+
 
 def font_snapshot(resolve_font):
     """Optional resolver capability: one physical content snapshot per preparation.
@@ -33,7 +35,7 @@ class TextMeasurementBatch:
             chain = (discover(appearance, text) if text is not None and discover is not None
                      else [self.resolve_font(appearance)])
             if not chain or len(chain) > 32:
-                raise ValueError('Skia 显式字体链大小无效')
+                raise ValueError(SourceMessage('Skia 显式字体链大小无效'))
             ids, instances = [], []
             for resource, options in chain:
                 font_id = hashlib.sha256(json.dumps(resource, sort_keys=True).encode()).hexdigest()
@@ -67,20 +69,20 @@ class TextMeasurementBatch:
     def measure(self, measure):
         results = measure(self.fonts, self.runs) if self.runs else []
         if len(results) != len(self.runs):
-            raise ValueError('Skia 批量度量字体实例数量失配')
+            raise ValueError(SourceMessage('Skia 批量度量字体实例数量失配'))
         for run, result in zip(self.runs, results, strict=True):
             baseline = result.get('font_metrics')
             if not isinstance(baseline, dict):
-                raise ValueError('Skia sidecar 缺少字体基线度量，请重新构建')
+                raise ValueError(SourceMessage('Skia sidecar 缺少字体基线度量，请重新构建'))
             if (len(result['cells']) != len(run['cells']) or not baseline.get('font_identity')
                     or not all(math.isfinite(float(baseline[k])) for k in ('ascent', 'descent', 'leading'))):
-                raise ValueError('Skia 批量度量单元或主字基线无效')
+                raise ValueError(SourceMessage('Skia 批量度量单元或主字基线无效'))
             if len(run['font_ids']) > 1 and (len(result.get('font_chain', [])) != len(run['font_ids'])
                     or any(not isinstance(v, str) or not v for v in result['font_chain'])):
-                raise ValueError('Skia 批量度量缺少完整字体链身份')
+                raise ValueError(SourceMessage('Skia 批量度量缺少完整字体链身份'))
             if 'cap_height' in baseline and (not math.isfinite(float(baseline['cap_height']))
                                             or float(baseline['cap_height']) < 0):
-                raise ValueError('Skia 字体大写高度包含无效或非有限值')
+                raise ValueError(SourceMessage('Skia 字体大写高度包含无效或非有限值'))
         return results
 
     def resolved_runs(self):

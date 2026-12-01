@@ -7,6 +7,7 @@ if TYPE_CHECKING:
     from PyQt6.QtGui import QFontMetrics
 from strange_uta_game.backend.domain.graphemes import split_graphemes
 
+from krok_helper.messages import SourceMessage
 from krok_helper.subtitle_render.domain.models import (
     Style,
     effective_karaoke_animation,
@@ -41,7 +42,7 @@ def ruby_main_wipe_intervals(ruby: RubyAnnotation, mode: str, *, round_boundary=
     pauses. checkpoint_segments keeps one equal share per checkpoint segment.
     """
     if mode not in {'reading_units', 'checkpoint_segments'}:
-        raise ValueError('无效的注音主字走字模式')
+        raise ValueError(SourceMessage('无效的注音主字走字模式'))
     if mode == 'reading_units':
         units = ruby_visual_units_and_intervals(ruby, round_boundary=round_boundary, split_reading_units=split_reading_units)
         if units:

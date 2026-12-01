@@ -6,6 +6,7 @@ measurement or rendering is used here, and frame draws never call this module.
 from dataclasses import replace
 from hashlib import sha256
 
+from krok_helper.messages import SourceMessage
 from krok_helper.subtitle_render.domain.gradient_path import rgba
 from krok_helper.subtitle_render.domain.models import style_for_track
 from krok_helper.subtitle_render.domain.timing import VISUAL_EXIT_LABELS
@@ -93,16 +94,16 @@ def _rtl_kana_cell(text):
 
 def _validate_style(style):
     if style.layout_semantics not in {'legacy', 'n3_1074'}:
-        raise ValueError('Skia 当前规范布局不支持此语义')
+        raise ValueError(SourceMessage('Skia 当前规范布局不支持此语义'))
     if style.vertical:
         validate_vertical_style(style)
     if type(style.right_to_left) is not bool:
-        raise ValueError('Skia 右至左单元排列标记必须是布尔值')
+        raise ValueError(SourceMessage('Skia 右至左单元排列标记必须是布尔值'))
     if style.dual_line_layout:
         if style.line_horizontal_layout == 'asymmetric' and style.smart_horizontal not in {'none','center_position','equal_margins'}:
-            raise ValueError('Skia 智能水平布局模式无效')
+            raise ValueError(SourceMessage('Skia 智能水平布局模式无效'))
         if len(style.line_alignments) > 32:
-            raise ValueError('Skia 当前最多支持 32 行网格')
+            raise ValueError(SourceMessage('Skia 当前最多支持 32 行网格'))
 
 
 def _inline_role_labels(item):
@@ -247,7 +248,7 @@ def build_skia_render_ir(track, style, *, measure, resolve_font, extra_tracks=No
     style = linear_paint_style(style)
     sources = tuple(extra_tracks or ())
     if len(sources) > 15:
-        raise ValueError('Skia 规范布局最多支持 15 条附加轨道')
+        raise ValueError(SourceMessage('Skia 规范布局最多支持 15 条附加轨道'))
     with layout_pass(), font_snapshot(resolve_font):
         ir = _build_source_ir(track, style, measure=measure, resolve_font=resolve_font, **kwargs)
         titles = ir['titles']
@@ -287,7 +288,7 @@ def _build_source_ir(track, style, *, measure, resolve_font, title_geometry=None
         _validate_style(source_style)
         if source_style.right_to_left:
             if any(len(char.text) > 1 and not _validated_rtl_cell(char.text) for line in source.lines for char in line.chars):
-                raise ValueError('Skia 右至左排列的多码点单元包含尚未验证的字符')
+                raise ValueError(SourceMessage('Skia 右至左排列的多码点单元包含尚未验证的字符'))
         validate_reverse_source(source)
         if source_style.vertical:
             validate_vertical_source(source)

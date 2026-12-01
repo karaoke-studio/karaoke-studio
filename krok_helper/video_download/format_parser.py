@@ -5,6 +5,8 @@ from dataclasses import replace
 from typing import Any
 from urllib.parse import unquote, urlsplit
 
+from krok_helper.messages import SourceMessage
+
 from .download_task import FormatOption
 
 
@@ -180,12 +182,12 @@ class FormatParser:
             elif width > 0:
                 base_label = f"{width}px"
             else:
-                base_label = "未知"
+                base_label = SourceMessage("未知")
 
         suffixes: list[str] = []
         fps = self._coalesce_fps(item)
         if fps >= 49 and "60" not in base_label and "50" not in base_label:
-            suffixes.append(f"{int(round(fps))}帧")
+            suffixes.append(SourceMessage("{fps}帧", fps=int(round(fps))))
 
         note = self._clean_note(str(item.get("format_note") or ""))
         if note and not self._note_redundant(note, base_label):
@@ -195,7 +197,7 @@ class FormatParser:
         if dynamic_range and dynamic_range != "SDR" and dynamic_range not in suffixes:
             suffixes.append(dynamic_range)
 
-        return " ".join([base_label, *suffixes]).strip()
+        return SourceMessage.join_parts("{left} {right}", [base_label, *suffixes])
 
     def _extract_quality_label(self, item: dict[str, Any]) -> str:
         quality_label = str(item.get("quality_label") or "").strip()

@@ -7,6 +7,7 @@ from dataclasses import dataclass, replace, asdict, field
 import hashlib
 import json
 
+from krok_helper.messages import SourceMessage
 from .skia_batch import TextMeasurementBatch
 from .font_slots import font_style_for_cell, main_script_stroke_style
 from .metric_snapshot import CellMetric, LineMetric, TextMetricSnapshot
@@ -92,7 +93,7 @@ def measure_track(track, style, line_styles, *, resolve_font, measure) -> Measur
                 glyph_table = VectorGlyphTable()
             glyph_id = glyph_table.reference(char.vector_glyph)
             if glyph_id is None:
-                raise ValueError('Skia 导唱符缺少矢量轮廓')
+                raise ValueError(SourceMessage('Skia 导唱符缺少矢量轮廓'))
             row.append(vector_guide_metrics(glyph_table.payload[glyph_id], selected.font_size_px,
                                             measured[run]['font_metrics'], glyph_id))
         cells = tuple(row)

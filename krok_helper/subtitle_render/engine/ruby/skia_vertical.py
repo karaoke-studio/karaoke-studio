@@ -2,6 +2,7 @@
 from dataclasses import dataclass, replace
 import math
 
+from krok_helper.messages import SourceMessage
 from ..layout.line.skia_vertical import upright_vertical_text, vertical_glyph_rotates, vertical_glyph_shift
 from ..text.font_slots import is_n3_latin_text
 from .skia_geometry import upper_ruby_targets
@@ -52,7 +53,7 @@ def prepare_vertical_readings(track, style, styles, measured, *, dpr, resolve_fo
                     or any(not (upright_vertical_text(unit) or vertical_glyph_shift(unit) or vertical_glyph_rotates(unit)
                                 or extended_reading_unit(unit))
                            for unit in glyph_units)):
-                raise ValueError('Skia 竖排注音包含未验证的读音字符')
+                raise ValueError(SourceMessage('Skia 竖排注音包含未验证的读音字符'))
             extended |= any(extended_reading_unit(unit) for unit in glyph_units)
             authored_units |= clock.units != glyph_units
             shifted |= any(vertical_glyph_shift(unit) for unit in glyph_units)

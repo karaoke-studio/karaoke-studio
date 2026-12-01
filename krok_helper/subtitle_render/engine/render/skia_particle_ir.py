@@ -1,4 +1,5 @@
 """Canonical anchors and capabilities for the singing-particle planner."""
+from krok_helper.messages import SourceMessage
 from ..guide.semantics import guide_symbol_is_bitmap
 from ..layout.line.skia_geometry import write_horizontal_pivots
 from ..style.style_semantics import uses_authored_decoration
@@ -290,11 +291,11 @@ def write_particle_anchors(ir, plan, measured, composed_lines=()) -> int:
                     or (kind == 'scanline' and not (band or (not look.vertical and source.get('karaoke_anim') == 'no_wipe')))
                     or burst.get('front', True) != (kind not in _BACK_PARTICLES)
                     or 'char_color_ids' in burst):
-                raise ValueError('Skia 暂不支持此粒子类型、配色或扫字线组合')
+                raise ValueError(SourceMessage('Skia 暂不支持此粒子类型、配色或扫字线组合'))
             if animated:
                 sweep = burst['sweep']
             elif kind in {'fireball', 'flash', 'shockwave', 'ash'}:
-                raise ValueError('Skia 暂不支持此粒子类型、配色或扫字线组合')
+                raise ValueError(SourceMessage('Skia 暂不支持此粒子类型、配色或扫字线组合'))
             if kind == 'ripple':
                 version = max(version, 4)
             if kind in FALLING_PARTICLES:

@@ -7,6 +7,7 @@ the metric snapshot; interference only inserts spatial gaps.
 from dataclasses import dataclass, replace
 import hashlib
 
+from krok_helper.messages import SourceMessage
 from krok_helper.subtitle_render.domain.models import Style
 from krok_helper.subtitle_render.domain.timing import RubyAnnotation
 from krok_helper.subtitle_render.engine.layout.line.skia_geometry import LocalLineGeometry, local_line_geometry
@@ -126,7 +127,7 @@ def prepare_ruby_geometry(track, style, line_styles, measured, *, resolve_font, 
         # Reverse singing is not text direction. The shared selection below
         # returns no annotation for a reverse line, exactly as the GPU does.
         if appearance.vertical:
-            raise ValueError('Skia 当前注音几何准备仅支持横排注音')
+            raise ValueError(SourceMessage('Skia 当前注音几何准备仅支持横排注音'))
         clock = measured.snapshot.resolve_intervals(line, style)
         intervals.append(clock)
         # Resolve annotation ownership in authored cells before projecting the
@@ -183,7 +184,7 @@ def prepare_ruby_geometry(track, style, line_styles, measured, *, resolve_font, 
                 # move an internal wipe boundary by an extra pixel.
                 initial = ruby_target_x_range(original, authored, clock[prefix:], initial_ranges[prefix:])
                 if initial is None:
-                    raise ValueError('Skia 注音缺少初始正文几何')
+                    raise ValueError(SourceMessage('Skia 注音缺少初始正文几何'))
                 shift = lefts[min(target.indices)]-initial_lefts[min(target.indices)]
                 origins = [(text, x+shift, width, pen) for text, x, width, pen in
                            reading_origins(target, metrics, initial[0], max(initial[1]-initial[0], 1))]

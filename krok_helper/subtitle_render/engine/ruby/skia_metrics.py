@@ -10,6 +10,7 @@ import json
 
 from strange_uta_game.backend.domain.graphemes import split_graphemes
 
+from krok_helper.messages import SourceMessage
 from krok_helper.subtitle_render.domain.models import effective_karaoke_zoom_pulse
 from krok_helper.subtitle_render.engine.text.skia_batch import TextMeasurementBatch
 from krok_helper.subtitle_render.engine.text.skia_width import cell_geometry
@@ -55,7 +56,7 @@ def measure_readings(readings, *, resolve_font, measure, visual_units=None) -> M
         visual_units = tuple(visual_units)
         for (reading, _), units in zip(readings, visual_units, strict=True):
             if any(not isinstance(u, str) or not u for u in units) or ''.join(units) != reading:
-                raise ValueError('Skia 注音计时单元与来源文本不一致')
+                raise ValueError(SourceMessage('Skia 注音计时单元与来源文本不一致'))
     batch, references = TextMeasurementBatch(resolve_font), []
     for (reading, style), text_units in zip(readings, visual_units, strict=True):
         main, _ = font_style_for_ruby_cell(style, '')
@@ -116,7 +117,7 @@ def measure_timed_readings(readings, *, resolve_font, measure):
     clocks = [ruby_unit_clock(ruby, index) for index, (ruby, _) in enumerate(readings)]
     units = [clock.glyph_units for clock in clocks]
     if any(starts_with_mark(unit) and not supported_standalone_mark(unit) for row in units for unit in row):
-        raise ValueError('Skia 注音 part 以独立组合标记开头，尚未完成 GPU 字形兼容')
+        raise ValueError(SourceMessage('Skia 注音 part 以独立组合标记开头，尚未完成 GPU 字形兼容'))
     # Normalizing each unit can differ from normalizing the concatenated text.
     result = measure_readings([(''.join(row), style) for row, (_, style) in zip(units, readings, strict=True)],
                               visual_units=units, resolve_font=resolve_font, measure=measure)

@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import math
 
+from krok_helper.messages import SourceMessage
 from ...domain.models import effective_karaoke_animation
 from ..render.skia_line_animation_ir import ordinary_line_animation
 from ..style.style_semantics import uses_authored_decoration
@@ -59,7 +60,7 @@ def vector_guide_ink(glyph, size):
     for command in glyph['path_commands']:
         kind, values = command[0], [v * scale for v in command[1:]]
         if not all(math.isfinite(value) for value in values):
-            raise ValueError('Skia 导唱符轮廓包含非有限坐标')
+            raise ValueError(SourceMessage('Skia 导唱符轮廓包含非有限坐标'))
         pairs = [(values[i], values[i + 1]) for i in range(0, len(values) - 1, 2)]
         if kind == 'M' and len(values) == 2:
             current, open_figure = pairs[0], True
@@ -78,7 +79,7 @@ def vector_guide_ink(glyph, size):
         return None
     xs, ys = [p[0] for p in points], [p[1] for p in points]
     if not all(math.isfinite(v) for v in (*xs, *ys)):
-        raise ValueError('Skia 导唱符轮廓包含非有限坐标')
+        raise ValueError(SourceMessage('Skia 导唱符轮廓包含非有限坐标'))
     return min(xs), min(ys), max(xs), max(ys)
 
 
@@ -96,7 +97,7 @@ def validate_vector_guides(track, style):
             continue
         appearance = style_for_line(style, line)
         if any(guide_symbol_is_bitmap(c.vector_glyph) or not c.vector_glyph.path_commands for c in cells):
-            raise ValueError('Skia 导唱符当前仅支持矢量轮廓')
+            raise ValueError(SourceMessage('Skia 导唱符当前仅支持矢量轮廓'))
         if any(c.role_label in appearance.custom_style_schemes for c in cells):
             role_guides |= effective_karaoke_animation(appearance) == 'utopia'
     return role_guides

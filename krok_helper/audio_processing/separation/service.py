@@ -9,6 +9,7 @@ import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 
+from krok_helper.messages import SourceMessage
 from krok_helper.windows import hidden_subprocess_kwargs
 
 from .client import PyMSSClient
@@ -113,8 +114,10 @@ def _startup_failure_message(log_path: Path, exit_code: int) -> str:
             break
     detail = f"：{reason}" if reason else ""
     return (
-        f"PyMSS 服务进程启动后立即退出（退出码 {exit_code}）{detail}"
-        f"\n完整日志：{log_path}"
+        SourceMessage(
+            "PyMSS 服务进程启动后立即退出（退出码 {exit_code}）{detail}\n完整日志：{log_path}",
+            exit_code=exit_code, detail=detail, log_path=log_path,
+        )
     )
 
 
@@ -225,7 +228,7 @@ class ManagedServiceProcess:
         managed_runtime = executable is None
         exe = Path(executable) if executable else runtime_python(root)
         if not exe.is_file():
-            raise FileNotFoundError(f"找不到 PyMSS Runtime 入口：{exe}")
+            raise FileNotFoundError(SourceMessage("找不到 PyMSS Runtime 入口：{path}", path=exe))
         models = Path(model_dir) if model_dir else root / "models"
         manifests = root / "manifests"
         logs = root / "logs"
@@ -292,8 +295,10 @@ class ManagedServiceProcess:
                         _startup_failure_message(log_path, exited)
                     ) from exc
                 raise RuntimeError(
-                    f"PyMSS 服务在 {startup_timeout:.0f} 秒内没有就绪。"
-                    f"进程仍在运行但健康检查未通过，详见日志：{log_path}"
+                    SourceMessage(
+                        "PyMSS 服务在 {seconds:.0f} 秒内没有就绪。进程仍在运行但健康检查未通过，详见日志：{log_path}",
+                        seconds=startup_timeout, log_path=log_path,
+                    )
                 ) from exc
             return handle
         except Exception:

@@ -1,6 +1,7 @@
 """Latest-request Skia preview using the existing G5 shared-memory transport."""
 from __future__ import annotations
 
+from krok_helper.localization import localized_processing_message
 from krok_helper.subtitle_render.frontend.widgets.text import t
 
 import logging
@@ -18,6 +19,7 @@ from krok_helper.subtitle_render.native.backend import (
     NativeRendererStallError,
     NativeRendererTimeoutError,
     SharedFrameRingReader,
+    sidecar_diagnostic,
 )
 from krok_helper.subtitle_render.native.skia_backend import (
     SkiaRendererProcess,
@@ -43,11 +45,20 @@ _RETRYABLE_PREVIEW_ERRORS = (
 )
 
 
+class SkiaPreviewError(str):
+    """Keep the failure category when Qt delivers the translated text to the view."""
+
+    def __new__(cls, prefix: str, error: Exception):
+        message = super().__new__(cls, prefix + localized_processing_message(error))
+        message.unsupported_scene = isinstance(error, SkiaSceneUnsupportedError)
+        return message
+
+
 class SkiaAsyncSubtitleRenderer(QObject):
     frame_ready = pyqtSignal(QImage, int)
     renderProgress = pyqtSignal(int, str)
     backendModeChanged = pyqtSignal(str)
-    renderError = pyqtSignal(str)
+    renderError = pyqtSignal(object)
     _reprepareRequested = pyqtSignal()
     supports_font_preparation_steps = True
 
@@ -228,7 +239,8 @@ class SkiaAsyncSubtitleRenderer(QObject):
                                 info["fallback_reason"],
                                 info,
                             )
-                            self.renderProgress.emit(100, t("Skia GPU 初始化失败，已使用 Skia Raster：") + info["fallback_reason"])
+                            detail = localized_processing_message(sidecar_diagnostic(info["fallback_reason"]))
+                            self.renderProgress.emit(100, t("Skia GPU 初始化失败，已使用 Skia Raster：") + detail)
                         self.backendModeChanged.emit(self.current_backend_mode)
                     stage = "render"
                     generation += 1
@@ -238,7 +250,7 @@ class SkiaAsyncSubtitleRenderer(QObject):
                     while True:
                         event = renderer.read_event()
                         if not event.get("ok"):
-                            raise NativeRendererError(str(event.get("error") or event))
+                            raise NativeRendererError(sidecar_diagnostic(str(event.get("error") or event)))
                         if event.get("generation") != generation:
                             continue
                         if event.get("event") == "frame_ready":
@@ -371,7 +383,7 @@ class SkiaAsyncSubtitleRenderer(QObject):
                         prefix = t("Skia 后端启动失败：")
                     else:
                         prefix = t("Skia 字幕渲染失败：")
-                    self.renderError.emit(prefix + str(exc))
+                    self.renderError.emit(SkiaPreviewError(prefix, exc))
         finally:
             try:
                 if renderer is not None:

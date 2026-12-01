@@ -108,7 +108,10 @@ def probe_media(ffprobe_path: str, media_path: Path) -> MediaInfo:
     except FileNotFoundError as exc:
         raise MissingMediaToolError("ffprobe") from exc
     if result.returncode != 0:
-        raise ProcessingError(f"无法读取媒体信息: {media_path.name}\n{result.stderr.strip()}")
+        raise ProcessingError(SourceMessage(
+            "无法读取媒体信息: {name}\n{detail}",
+            name=media_path.name, detail=result.stderr.strip(),
+        ))
 
     # ffprobe 正常情况下输出合法 UTF-8 JSON，但遇到异常构建 / 损坏文件 / 非常规
     # 元数据时，stdout 可能是空、被截断或夹杂非 JSON 文本，json.loads 会抛
@@ -116,9 +119,9 @@ def probe_media(ffprobe_path: str, media_path: Path) -> MediaInfo:
     try:
         payload = json.loads(result.stdout or "{}")
     except (json.JSONDecodeError, ValueError) as exc:
-        raise ProcessingError(f"无法解析媒体信息: {media_path.name}") from exc
+        raise ProcessingError(SourceMessage("无法解析媒体信息: {name}", name=media_path.name)) from exc
     if not isinstance(payload, dict):
-        raise ProcessingError(f"无法解析媒体信息: {media_path.name}")
+        raise ProcessingError(SourceMessage("无法解析媒体信息: {name}", name=media_path.name))
     streams = payload.get("streams", [])
     format_info = payload.get("format", {})
 
@@ -214,7 +217,7 @@ def run_command(
     should_cancel: Callable[[], bool] | None = None,
     on_process_started: Callable[[subprocess.Popen | None], None] | None = None,
 ) -> None:
-    logger("执行命令:")
+    logger(SourceMessage("执行命令:"))
     logger(" ".join(f'"{part}"' if " " in part else part for part in command))
     try:
         process = subprocess.Popen(
@@ -246,6 +249,6 @@ def run_command(
             on_process_started(None)
 
     if should_cancel is not None and should_cancel():
-        raise ExportCancelled("已停止导出。")
+        raise ExportCancelled(SourceMessage("已停止导出。"))
     if return_code != 0:
-        raise ProcessingError(f"ffmpeg 执行失败，退出码: {return_code}")
+        raise ProcessingError(SourceMessage("ffmpeg 执行失败，退出码: {code}", code=return_code))

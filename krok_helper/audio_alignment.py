@@ -540,7 +540,7 @@ def extract_waveform(
 
 def _raise_if_export_cancelled(should_cancel: Callable[[], bool] | None) -> None:
     if should_cancel is not None and should_cancel():
-        raise ExportCancelled("已停止导出。")
+        raise ExportCancelled(SourceMessage("已停止导出。"))
 
 
 def _remove_incomplete_output(output_path: Path, logger: Logger) -> None:

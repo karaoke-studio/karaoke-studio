@@ -12,6 +12,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from krok_helper.messages import SourceMessage
+
 from .backend import ExternalModelCandidate
 from .msst import _SUPPORTED_TYPES, _config_instruments, build_candidate
 from .states import TaskType
@@ -73,7 +75,7 @@ def build_local_candidate(
         raise FileNotFoundError("所选权重文件不存在。")
     normalized = str(model_type or "").strip().lower()
     if normalized not in _SUPPORTED_TYPES:
-        raise ValueError(f"PyMSS 不支持的模型架构：{model_type or '未选择'}。")
+        raise ValueError(SourceMessage("PyMSS 不支持的模型架构：{model}。", model=model_type or SourceMessage("未选择")))
 
     config = Path(config_path) if config_path else None
     if config is not None and not config.is_file():

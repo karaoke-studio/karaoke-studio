@@ -18,6 +18,7 @@ from functools import wraps
 from pathlib import Path
 from typing import Any, Callable
 
+from krok_helper.messages import SourceMessage, exception_message
 from krok_helper.config import APP_NAME
 from krok_helper.ffmpeg import find_tool
 from krok_helper.network import (
@@ -312,7 +313,7 @@ class YtDlpService:
             with build_urllib_opener_for_app_settings(self._settings()).open(request, timeout=15) as response:
                 payload = json.load(response)
         except Exception as exc:  # noqa: BLE001
-            raise VideoDownloadError(f"无法查询 yt-dlp 最新版本：{exc}") from exc
+            raise VideoDownloadError(SourceMessage("无法查询 yt-dlp 最新版本：{exc}", exc=exception_message(exc))) from exc
         version = str((payload.get("info") or {}).get("version") or "").strip()
         if not version:
             raise VideoDownloadError("PyPI 未返回 yt-dlp 最新版本。")
@@ -1332,9 +1333,10 @@ class YtDlpService:
         # 打包版用户没装独立 yt-dlp 时给出更准确的引导——pip / Python 包对他们没用
         if getattr(sys, "frozen", False):
             raise VideoDownloadError(
-                "未在系统 PATH 上找到独立的 yt-dlp CLI。"
-                f"打包版的 {APP_NAME} 内置 yt-dlp 是只读的，无法热更新；"
-                "请整体升级应用，或者单独安装 yt-dlp 到系统 PATH 后再点更新。"
+                SourceMessage(
+                    "未在系统 PATH 上找到独立的 yt-dlp CLI。打包版的 {app} 内置 yt-dlp 是只读的，无法热更新；请整体升级应用，或者单独安装 yt-dlp 到系统 PATH 后再点更新。",
+                    app=APP_NAME,
+                )
             )
         raise VideoDownloadError("未找到 yt-dlp。请安装 `yt-dlp` 命令或 Python 包。")
 
@@ -1398,8 +1400,7 @@ class YtDlpService:
                 python_executable = self._python_executable_for_cli(cli)
                 pip_output = self._update_ytdlp_python_package(python_executable)
                 return (
-                    "yt-dlp 命令行自更新不可用，已改用对应 Python 环境的 pip 更新 yt-dlp。\n"
-                    f"{pip_output}"
+                    SourceMessage("yt-dlp 命令行自更新不可用，已改用对应 Python 环境的 pip 更新 yt-dlp。\n{output}", output=pip_output)
                 )
             raise
 
@@ -1421,8 +1422,10 @@ class YtDlpService:
         # 原始 CLI 错误传给用户。
         if getattr(sys, "frozen", False):
             raise VideoDownloadError(
-                "打包版无法定位独立的 Python 解释器来跑 pip 更新 yt-dlp。"
-                f"请整体升级 {APP_NAME}，或者单独安装 yt-dlp CLI 到系统 PATH 后再试。"
+                SourceMessage(
+                    "打包版无法定位独立的 Python 解释器来跑 pip 更新 yt-dlp。请整体升级 {app}，或者单独安装 yt-dlp CLI 到系统 PATH 后再试。",
+                    app=APP_NAME,
+                )
             )
         return sys.executable
 
@@ -1560,7 +1563,7 @@ class YtDlpService:
             try:
                 stem = template.format(title=safe_title, uploader=safe_uploader, author=safe_uploader)
             except Exception as exc:  # noqa: BLE001
-                raise VideoDownloadError(f"自定义命名模板无效：{exc}") from exc
+                raise VideoDownloadError(SourceMessage("自定义命名模板无效：{exc}", exc=exception_message(exc))) from exc
         elif options.naming_rule == NAMING_RULE_TITLE:
             stem = safe_title
         else:
@@ -1815,7 +1818,7 @@ class YtDlpService:
             except FileNotFoundError:
                 pass
             except OSError as exc:
-                raise VideoDownloadError(f"无法清理下载临时文件 {path.name}，已停止回退，请关闭占用该文件的程序后重试。") from exc
+                raise VideoDownloadError(SourceMessage("无法清理下载临时文件 {name}，已停止回退，请关闭占用该文件的程序后重试。", name=path.name)) from exc
 
     def _prepare_native_resume(self, save_dir: Path, output_stem: str) -> None:
         """Keep only the verified contiguous prefix when switching from aria2 to HTTP."""
@@ -1866,8 +1869,10 @@ class YtDlpService:
                 pass
             setattr(task, attr, None)
             raise VideoDownloadError(
-                f"下载的文件不完整：实际时长仅 {actual:.0f} 秒，应为约 {expected:.0f} 秒。"
-                "损坏文件已删除，请重试；如果反复出现，可在下载设置里换一个清晰度。"
+                SourceMessage(
+                    "下载的文件不完整：实际时长仅 {actual:.0f} 秒，应为约 {expected:.0f} 秒。损坏文件已删除，请重试；如果反复出现，可在下载设置里换一个清晰度。",
+                    actual=actual, expected=expected,
+                )
             )
 
     def _probe_shortest_stream_duration(self, path: Path) -> float | None:
@@ -2192,7 +2197,10 @@ class YtDlpService:
     def _normalize_error_message(self, exc: Exception) -> str:
         # yt-dlp 会给 "ERROR:" 加 ANSI 颜色码，直接塞进 Qt label 会显示成
         # ``[0;31mERROR:[0m`` 这种乱码。
-        message = ANSI_ESCAPE_PATTERN.sub("", str(exc)).strip() or exc.__class__.__name__
+        original = exception_message(exc)
+        if isinstance(original, SourceMessage):
+            return original
+        message = ANSI_ESCAPE_PATTERN.sub("", original).strip() or exc.__class__.__name__
         lower = message.lower()
         if "aria2c" in lower and "exited with code" in lower:
             return (
@@ -2203,7 +2211,7 @@ class YtDlpService:
 
         missing = missing_tool(message)
         if missing:
-            return f"未找到 {missing}，请前往「全局设置 → 工具 → FFmpeg」安装或配置工具包。"
+            return SourceMessage("未找到 {missing}，请前往「全局设置 → 工具 → FFmpeg」安装或配置工具包。", missing=missing)
         if "requested format is not available" in lower:
             return "当前清晰度不可用，请重新解析后选择其他格式。"
         if "downloaded file is empty" in lower or "empty file" in lower:

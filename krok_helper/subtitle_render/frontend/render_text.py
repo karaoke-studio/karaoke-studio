@@ -3,12 +3,15 @@
 from PyQt6.QtCore import Qt
 from qfluentwidgets import StateToolTip
 
-from krok_helper.localization import LocalizedText, tr
+from krok_helper.localization import LocalizedText, localized_processing_message, tr
 from krok_helper.messages import SourceMessage
 
 
 def render_text(source: str, /, **fields) -> LocalizedText:
-    return LocalizedText("RenderWindow", source, **fields)
+    return LocalizedText("RenderWindow", source, **{
+        name: localized_processing_message(value) if isinstance(value, BaseException) else value
+        for name, value in fields.items()
+    })
 
 
 def show_status(label, message: str) -> None:

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Callable
 
-from PyQt6.QtCore import QEventLoop, Qt, QTimer
+from PyQt6.QtCore import QEvent, QEventLoop, Qt, QTimer
 from PyQt6.QtWidgets import QDialog, QWidget
 from qfluentwidgets import Dialog
 
@@ -100,8 +100,26 @@ class HostFluentMessageDialog(Dialog):
     def __init__(self, title: str, content: str, parent=None) -> None:
         anchor = resolve_fluent_dialog_parent(parent)
         super().__init__(title, content, anchor)
+        self._message_title = title
+        self._message_body = content
         self.setTitleBarVisible(False)
         _prepare_modeless_dialog(self)
+
+    def changeEvent(self, event) -> None:  # noqa: N802
+        super().changeEvent(event)
+        if event.type() != QEvent.Type.LanguageChange or not hasattr(self, "_message_body"):
+            return
+        from krok_helper.localization import LocalizedText, refresh_bound_text
+
+        refresh_bound_text(self)
+        if isinstance(self._message_title, LocalizedText):
+            title = self._message_title.render()
+            self.titleLabel.setText(title)
+            self.windowTitleLabel.setText(title)
+        if isinstance(self._message_body, LocalizedText):
+            self.content = self._message_body.render()
+            self._adjustText()
+        self.setFixedSize(self.sizeHint())
 
     def _ensure_active(self) -> None:
         self.raise_()
@@ -309,14 +327,14 @@ def show_fluent_info(parent, text: str, *, title: str = "", yes_text: str = "确
     """以 Fluent 风格弹一个只有确认按钮的提示框（替代 ``QMessageBox.information``）。"""
 
     from krok_helper.config import APP_TITLE
-    from krok_helper.localization import tr
+    from krok_helper.localization import bind_text
     from krok_helper.media_tools_ui import offer_media_tools
 
     if offer_media_tools(parent, text):
         return
 
     box = HostFluentMessageDialog(title or APP_TITLE, text, parent)
-    box.yesButton.setText(tr("Dialogs", yes_text))
+    bind_text(box.yesButton.setText, "Dialogs", yes_text)
     box.cancelButton.hide()
     show_modeless_dialog(box)
 
@@ -330,17 +348,7 @@ def show_fluent_error(parent, text: str, *, title: str = "", yes_text: str = "�
     告知，调用处一般紧接着 ``return``，不需要等用户点确认。
     """
 
-    from krok_helper.config import APP_TITLE
-    from krok_helper.localization import tr
-    from krok_helper.media_tools_ui import offer_media_tools
-
-    if offer_media_tools(parent, text):
-        return
-
-    box = HostFluentMessageDialog(title or APP_TITLE, text, parent)
-    box.yesButton.setText(tr("Dialogs", yes_text))
-    box.cancelButton.hide()
-    show_modeless_dialog(box)
+    show_fluent_info(parent, text, title=title, yes_text=yes_text)
 
 
 def show_fluent_warning(parent, text: str, *, title: str = "", yes_text: str = "确定") -> None:
@@ -360,9 +368,9 @@ def ask_fluent_confirm(
     """以 Fluent 风格弹确认框（替代 ``QMessageBox.question``）；点 ``yes_text`` 返回 True。"""
 
     from krok_helper.config import APP_TITLE
-    from krok_helper.localization import tr
+    from krok_helper.localization import bind_text
 
     box = HostFluentMessageDialog(title or APP_TITLE, text, parent)
-    box.yesButton.setText(tr("Dialogs", yes_text))
-    box.cancelButton.setText(tr("Dialogs", cancel_text))
+    bind_text(box.yesButton.setText, "Dialogs", yes_text)
+    bind_text(box.cancelButton.setText, "Dialogs", cancel_text)
     return bool(box.exec())

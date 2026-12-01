@@ -32,6 +32,7 @@ from krok_helper.subtitle_render.native.backend import (
     SharedFrameRingReader,
     SharedFrameSlot,
     heartbeat_lease_s,
+    sidecar_diagnostic,
 )
 
 _DEFAULT_TARGET_CHUNK_BYTES = 128 * 1024 * 1024
@@ -555,9 +556,7 @@ def _configure_gpu_export_with_preflight(
                     renderer.close()
                     _detach_sidecar()
                     raise NativeRendererError(
-                        f"GPU 显存不足：单 worker configure 后已用 "
-                        f"{usage / 1048576:.0f} MiB / 预算 "
-                        f"{budget / 1048576:.0f} MiB"
+                        SourceMessage("GPU 显存不足：单 worker configure 后已用 {usage_mib:.0f} MiB / 预算 {budget_mib:.0f} MiB", usage_mib=usage / 1048576, budget_mib=budget / 1048576)
                     )
                 if logger is not None:
                     logger(
@@ -568,7 +567,7 @@ def _configure_gpu_export_with_preflight(
                     )
         return renderer, configured, shm_key
 
-    raise NativeRendererError("GPU 显存预检未产生可用配置")  # pragma: no cover
+    raise NativeRendererError(SourceMessage("GPU 显存预检未产生可用配置"))  # pragma: no cover
 
 
 def native_export_timestamps(
@@ -828,7 +827,7 @@ def iter_native_rgba_frames_at_times(
                         raise ExportCancelled("已停止导出。")
                     event = renderer.read_event()
                     if not event.get("ok", False):
-                        raise NativeRendererError(str(event.get("error") or event))
+                        raise NativeRendererError(sidecar_diagnostic(str(event.get("error") or event)))
                     if int(event.get("generation", generation)) != generation:
                         continue
                     kind = event.get("event")
@@ -844,7 +843,7 @@ def iter_native_rgba_frames_at_times(
                             if (event.get("frame_index") != next_emit or next_emit >= count
                                     or event.get("t_ms") != timestamps[next_emit]
                                     or event.get("width") != width or event.get("height") != height):
-                                raise NativeRendererError("Skia 导出共享帧的序号、时间或尺寸与请求不一致")
+                                raise NativeRendererError(SourceMessage("Skia 导出共享帧的序号、时间或尺寸与请求不一致"))
                             assert range_reader is not None
                             with range_reader.borrow_packed_rgba_view(event) as frame:
                                 yield timestamps[next_emit], frame
@@ -861,7 +860,7 @@ def iter_native_rgba_frames_at_times(
                             or slot.t_ms != timestamps[frame_index]
                             or slot.width != width or slot.height != height
                         ):
-                            raise NativeRendererError("Skia 导出共享帧的序号、时间或尺寸与请求不一致")
+                            raise NativeRendererError(SourceMessage("Skia 导出共享帧的序号、时间或尺寸与请求不一致"))
                         pending[frame_index] = shared_slot_rgba_bytes(slot)
                         while next_emit in pending:
                             yield timestamps[next_emit], pending.pop(next_emit)

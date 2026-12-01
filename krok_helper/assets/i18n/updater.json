@@ -299,6 +299,142 @@
     "正在校验更新包…": [
       "Verifying update package…",
       "更新パッケージを検証中…"
+    ],
+    "网络错误: {error}": [
+      "Network error: {error}",
+      "ネットワークエラー：{error}"
+    ],
+    "JSON 解析失败: {error}": [
+      "Could not parse JSON: {error}",
+      "JSON を解析できません：{error}"
+    ],
+    "重定向缺少 Location 头": [
+      "The redirect response is missing the Location header.",
+      "リダイレクト応答に Location ヘッダーがありません。"
+    ],
+    "写文件失败: {error}": [
+      "Could not write the file: {error}",
+      "ファイルに書き込めません：{error}"
+    ],
+    "更新包超过清单声明的大小": [
+      "The update exceeds the size specified in the manifest.",
+      "更新パッケージがマニフェストに記載されたサイズを超えています。"
+    ],
+    "增量包范围无效": [
+      "The byte range for the delta is invalid.",
+      "差分パッケージのバイト範囲が無効です。"
+    ],
+    "更新源未返回准确的增量包范围": [
+      "The server did not return the requested byte range for the delta.",
+      "更新元から差分パッケージの指定範囲が返されませんでした。"
+    ],
+    "增量包超过指定范围": [
+      "The delta exceeds the requested range.",
+      "差分パッケージが指定範囲を超えています。"
+    ],
+    "增量包下载不完整": [
+      "The delta download is incomplete.",
+      "差分パッケージのダウンロードが完了しませんでした。"
+    ],
+    "增量包下载失败: {error}": [
+      "Could not download the delta: {error}",
+      "差分パッケージをダウンロードできません：{error}"
+    ],
+    "CNB 索引缺少有效的正式版 tag": [
+      "The CNB index has no valid release tag.",
+      "CNB インデックスに有効な正式版のタグがありません。"
+    ],
+    "CNB 索引缺少当前平台完整包或 SHA-256": [
+      "The CNB index lacks the full package or its SHA-256 digest for this platform.",
+      "CNB インデックスにこのプラットフォームの完全版パッケージまたは SHA-256 がありません。"
+    ],
+    "连通性测试失败: {error}": [
+      "Connection test failed: {error}",
+      "接続テストに失敗しました：{error}"
+    ],
+    "未知错误": [
+      "Unknown error",
+      "不明なエラー"
+    ],
+    "响应不是 JSON 对象": [
+      "The response is not a JSON object.",
+      "応答が JSON オブジェクトではありません。"
+    ],
+    "命中草稿或预发布版本，已跳过": [
+      "Skipped a draft or prerelease.",
+      "ドラフトまたはプレリリースのためスキップしました。"
+    ],
+    "更新元数据无效：{error}": [
+      "Invalid release metadata: {error}",
+      "更新情報が無効です：{error}"
+    ],
+    "缺少 tag_name": [
+      "Missing tag_name.",
+      "tag_name がありません。"
+    ],
+    "无法从跳转地址解析 tag: {location}": [
+      "Could not read a release tag from the redirect URL: {location}",
+      "リダイレクト先からリリースタグを取得できません：{location}"
+    ],
+    "读取更新日志失败": [
+      "Could not load the release notes.",
+      "更新履歴を読み込めません。"
+    ],
+    "更新日志格式无效": [
+      "Invalid release notes format.",
+      "更新履歴の形式が無効です。"
+    ],
+    "更新标签与版本号不一致。": [
+      "The release tag and version do not match.",
+      "リリースタグとバージョンが一致しません。"
+    ],
+    "macOS 更新清单过大或含不支持的 XML 声明。": [
+      "The macOS update manifest is too large or contains an unsupported XML declaration.",
+      "macOS 更新マニフェストのサイズが大きすぎるか、未対応の XML 宣言が含まれています。"
+    ],
+    "macOS 更新清单含不支持的 XML 声明。": [
+      "The macOS update manifest contains an unsupported XML declaration.",
+      "macOS 更新マニフェストに未対応の XML 宣言が含まれています。"
+    ],
+    "macOS 更新清单必须只包含本次更新。": [
+      "The macOS update manifest must contain only the selected release.",
+      "macOS 更新マニフェストには選択したリリースのみを指定できます。"
+    ],
+    "macOS 更新清单的构建版本不匹配。": [
+      "The build version in the macOS update manifest does not match.",
+      "macOS 更新マニフェストのビルド番号が一致しません。"
+    ],
+    "macOS 更新清单的显示版本不匹配。": [
+      "The display version in the macOS update manifest does not match.",
+      "macOS 更新マニフェストの表示バージョンが一致しません。"
+    ],
+    "macOS 更新清单指向了其他更新包。": [
+      "The macOS update manifest points to a different package.",
+      "macOS 更新マニフェストが別のパッケージを参照しています。"
+    ],
+    "macOS 更新清单缺少有效的签名或文件大小。": [
+      "The macOS update manifest lacks a valid signature or file size.",
+      "macOS 更新マニフェストに有効な署名またはファイルサイズがありません。"
+    ],
+    "更新清单过大。": [
+      "The update manifest is too large.",
+      "更新マニフェストのサイズが大きすぎます。"
+    ],
+    "{source}: 更新包大小与签名清单不一致": [
+      "{source}: The package size does not match the signed manifest.",
+      "{source}：パッケージのサイズが署名付きマニフェストと一致しません。"
+    ],
+    "{source}: 更新包 SHA256 不匹配": [
+      "{source}: The package SHA-256 digest does not match.",
+      "{source}：パッケージの SHA-256 が一致しません。"
+    ],
+    "macOS 更新公钥不是有效的 Base64。": [
+      "The macOS update public key is not valid Base64.",
+      "macOS 更新用の公開鍵が有効な Base64 ではありません。"
+    ],
+    "macOS 更新公钥必须是 32 字节的 Ed25519 公钥。": [
+      "The macOS update public key must be a 32-byte Ed25519 key.",
+      "macOS 更新用の公開鍵には 32 バイトの Ed25519 公開鍵が必要です。"
     ]
   }
 }

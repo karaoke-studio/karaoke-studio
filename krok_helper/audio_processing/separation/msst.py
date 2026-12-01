@@ -9,6 +9,8 @@ import re
 import uuid
 from pathlib import Path
 
+from krok_helper.messages import SourceMessage
+
 from .backend import ExternalModelCandidate
 from .stems import parse_model_stems
 from .runtime import sha256_file
@@ -144,19 +146,18 @@ def build_candidate(
         else ""
     )
     target_stem = "/".join(instruments)
-    detail_parts = []
     if bindable:
-        detail_parts.append("权重、配置和模型类型可由 PyMSS 读取；首次使用时执行真实加载验证。")
+        detail = SourceMessage("权重、配置和模型类型可由 PyMSS 读取；首次使用时执行真实加载验证。")
     elif missing_model:
-        detail_parts.append(
+        detail = SourceMessage(
             "映射中存在记录，但模型权重不在预期位置。"
             if source == "msst"
             else "所选权重文件不存在。"
         )
     elif missing_config:
-        detail_parts.append("该架构需要 YAML 配置文件。")
+        detail = SourceMessage("该架构需要 YAML 配置文件。")
     else:
-        detail_parts.append(f"PyMSS {normalized_type or model_type} 加载器不受支持。")
+        detail = SourceMessage("PyMSS {model} 加载器不受支持。", model=normalized_type or model_type)
     return ExternalModelCandidate(
         candidate_id=stable_candidate_id(model_path, task, source=source),
         display_name=name,
@@ -165,7 +166,7 @@ def build_candidate(
         architecture=normalized_type or "未知",
         model_path=str(model_path.resolve()),
         config_path=str(config_path.resolve()) if config_path and config_path.is_file() else "",
-        detail="".join(detail_parts),
+        detail=detail,
         bindable=bindable,
         model_type=normalized_type,
         target_stem=target_stem,
@@ -423,7 +424,7 @@ class ExternalModelRegistry:
             krok["validation_error"] = message
             found = True
         if not found:
-            raise KeyError(f"没有找到 {task.value} 的外部模型映射。")
+            raise KeyError(SourceMessage("没有找到 {task} 的外部模型映射。", task=task.value))
         self._save(payload)
 
     @staticmethod

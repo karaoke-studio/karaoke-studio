@@ -42,6 +42,7 @@ from qfluentwidgets import (
     ToolButton,
     ToolTipPosition,
 )
+from krok_helper.messages import SourceMessage, exception_message
 from krok_helper.background_throttle import UiActivityGuard, ui_active
 from krok_helper.localization import LocalizedText, bind_text, bound_widget, refresh_bound_text, tr
 from krok_helper.qfluent_compat import (
@@ -88,9 +89,15 @@ from .video_logic import (
 from .ytdlp_service import DownloadCancelledError, VideoDownloadError, YtDlpService
 
 
-def _t(source: str, **values) -> str:
+def _t(source: str, /, **values) -> str:
     text = tr("Download", source)
     return text.format(**values) if values else text
+
+
+def _download_message(message: str) -> LocalizedText:
+    if isinstance(message, SourceMessage):
+        return message.format_with(lambda source, /, **fields: LocalizedText("DownloadError", source, **fields))
+    return LocalizedText("DownloadError", message)
 
 
 def _caption(widget):
@@ -100,6 +107,10 @@ def _caption(widget):
 def _file_size(size: int | None, *, estimated: bool = False) -> str:
     display = format_bytes(size)
     return _t("约 {size}", size=display) if estimated and display != "-" else display
+
+
+def _resolution_label(value: str) -> str:
+    return value.format_with(_t) if isinstance(value, SourceMessage) else value
 
 
 def _format_label(option: FormatOption) -> str:
@@ -542,7 +553,7 @@ class ParseLinksWorker(QThread):
             except Exception as exc:  # noqa: BLE001
                 log.exception("视频链接解析失败 source=%s", source)
                 errors.append(LocalizedText("Download", "{url}：{error}", url=url,
-                                            error=LocalizedText("DownloadError", str(exc))))
+                                            error=_download_message(exception_message(exc))))
                 continue
             infos.extend(parsed_infos)
             groups.append(ParsedVideoGroup(source_url=url, infos=parsed_infos))
@@ -553,7 +564,7 @@ class ParseLinksWorker(QThread):
 class DownloadWorker(QThread):
     progressChanged = Signal(str, object)
     taskSucceeded = Signal(str)
-    taskFailed = Signal(str, str)
+    taskFailed = Signal(str, object)
     taskCancelled = Signal(str)
 
     def __init__(self, task: DownloadTask, options: DownloadOptions, app_settings=None, parent: QWidget | None = None) -> None:
@@ -586,7 +597,7 @@ class DownloadWorker(QThread):
             return
         except Exception as exc:  # noqa: BLE001
             log.exception("下载任务失败 task_id=%s", self._task.task_id)
-            self.taskFailed.emit(self._task.task_id, str(exc))
+            self.taskFailed.emit(self._task.task_id, exception_message(exc))
             return
         log.info("下载任务完成 task_id=%s output=%s", self._task.task_id, self._task.local_file)
         self.taskSucceeded.emit(self._task.task_id)
@@ -594,7 +605,7 @@ class DownloadWorker(QThread):
 
 class CookieImportWorker(QThread):
     importSucceeded = Signal(str)
-    importFailed = Signal(str)
+    importFailed = Signal(object)
 
     def __init__(self, cookie_manager: CookieManager, platform: str, browser: str, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -608,15 +619,15 @@ class CookieImportWorker(QThread):
             path = self._cookie_manager.import_from_browser(self._platform, self._browser)
         except Exception as exc:  # noqa: BLE001
             log.exception("从浏览器导入 Cookie 失败 platform=%s browser=%s", self._platform, self._browser)
-            self.importFailed.emit(str(exc))
+            self.importFailed.emit(exception_message(exc))
             return
         log.info("从浏览器导入 Cookie 完成 platform=%s path=%s", self._platform, path)
         self.importSucceeded.emit(str(path))
 
 
 class YtDlpUpdateWorker(QThread):
-    updateSucceeded = Signal(str, str)
-    updateFailed = Signal(str)
+    updateSucceeded = Signal(str, object)
+    updateFailed = Signal(object)
 
     def __init__(self, app_settings=None, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -632,7 +643,7 @@ class YtDlpUpdateWorker(QThread):
             latest_version = service.get_latest_ytdlp_version()
         except Exception as exc:  # noqa: BLE001
             log.exception("yt-dlp 更新失败")
-            self.updateFailed.emit(str(exc))
+            self.updateFailed.emit(exception_message(exc))
             return
         if service.normalize_version(after_version) != service.normalize_version(latest_version):
             log.warning(
@@ -641,9 +652,10 @@ class YtDlpUpdateWorker(QThread):
                 latest_version,
             )
             self.updateFailed.emit(
-                "yt-dlp 更新命令已执行，但当前实际使用的版本仍不是最新版："
-                f"{after_version}，最新版 {latest_version}。\n"
-                "请检查 PATH 中的 yt-dlp 是否来自另一个 Python 环境。"
+                SourceMessage(
+                    "yt-dlp 更新命令已执行，但当前实际使用的版本仍不是最新版：{active}，最新版 {latest}。\n请检查 PATH 中的 yt-dlp 是否来自另一个 Python 环境。",
+                    active=after_version, latest=latest_version,
+                )
             )
             return
         version_text = after_version if before_version == after_version else f"{before_version} → {after_version}"
@@ -842,6 +854,8 @@ class VideoDownloadPage(QWidget):
         self._action_widget_state.clear()
         task = self._current_task()
         if task and task.info:
+            if task.selected_format:
+                self.info_value_labels["resolution"].setText(_resolution_label(task.selected_format.resolution))
             self.info_value_labels["filesize"].setText(self._task_filesize_text(task))
             if not task.info.thumbnail_bytes:
                 self.thumbnail_label.setText(_t("暂无封面"))
@@ -2044,7 +2058,7 @@ class VideoDownloadPage(QWidget):
         self._refresh_youtube_cookie_status()
 
     def _handle_youtube_cookie_import_failed(self, message: str) -> None:
-        self._set_parse_status("YouTube Cookie 导入失败：{message}", message=lambda: tr("DownloadError", message))
+        self._set_parse_status("YouTube Cookie 导入失败：{message}", message=lambda: _download_message(message))
         self._refresh_youtube_cookie_status()
 
     def _handle_cookie_import_worker_finished(self) -> None:
@@ -2176,7 +2190,7 @@ class VideoDownloadPage(QWidget):
     def _handle_qr_login_failed(self, message: str) -> None:
         self._clear_account_profile()
         self.qr_placeholder.set_message("二维码加载失败，点击二维码可在浏览器中打开登录页")
-        self._set_parse_status("Bilibili 扫码登录失败：{message}", message=lambda: tr("DownloadError", message))
+        self._set_parse_status("Bilibili 扫码登录失败：{message}", message=lambda: _download_message(message))
 
     def _handle_qr_worker_finished(self) -> None:
         if (
@@ -2271,15 +2285,15 @@ class VideoDownloadPage(QWidget):
             pass
         self._set_parse_status("yt-dlp 更新完成。")
         if output:
-            self._parse_tooltip_errors = []
-            self.parse_status_label.setToolTip(output)
+            self._parse_tooltip_errors = [_download_message(output)]
+            self._refresh_parse_error_tooltip()
 
     def _handle_ytdlp_update_failed(self, version_label: QLabel, message: str) -> None:
         try:
             self._set_current_ytdlp_version(version_label)
         except RuntimeError:  # the settings dialog closed while the update ran
             pass
-        self._set_parse_status("yt-dlp 更新失败：{message}", message=lambda: tr("DownloadError", message))
+        self._set_parse_status("yt-dlp 更新失败：{message}", message=lambda: _download_message(message))
 
     def _handle_ytdlp_update_worker_finished(self) -> None:
         self._ytdlp_update_worker = None
@@ -2810,7 +2824,7 @@ class VideoDownloadPage(QWidget):
             self.thumbnail_label.setText(_t("暂无封面"))
 
         selected_format = task.selected_format
-        resolution = selected_format.resolution if selected_format else (f"{info.height}p" if info.height else "-")
+        resolution = _resolution_label(selected_format.resolution) if selected_format else (f"{info.height}p" if info.height else "-")
         size_text = self._task_filesize_text(task)
         self._set_info_value_text("title", info.title or "-")
         self._set_info_value_text("uploader", info.uploader or "-")
@@ -2850,7 +2864,7 @@ class VideoDownloadPage(QWidget):
             )
             self.format_table.setItem(row, 0, choose_item)
             self.format_table.setItem(row, 1, QTableWidgetItem(_format_label(option)))
-            self.format_table.setItem(row, 2, QTableWidgetItem(option.resolution))
+            self.format_table.setItem(row, 2, QTableWidgetItem(_resolution_label(option.resolution)))
             self.format_table.setItem(row, 3, QTableWidgetItem(option.video_codec))
             self.format_table.setItem(row, 4, QTableWidgetItem(option.audio_codec))
             self.format_table.setItem(row, 5, QTableWidgetItem(_file_size(option.filesize, estimated=option.filesize_is_estimate)))
@@ -2911,7 +2925,7 @@ class VideoDownloadPage(QWidget):
             choose_item.setCheckState(Qt.CheckState.Checked if is_selected else Qt.CheckState.Unchecked)
             self.format_table.setItem(row, 0, choose_item)
             self.format_table.setItem(row, 1, QTableWidgetItem(_format_label(option)))
-            self.format_table.setItem(row, 2, QTableWidgetItem(option.resolution))
+            self.format_table.setItem(row, 2, QTableWidgetItem(_resolution_label(option.resolution)))
             self.format_table.setItem(row, 3, QTableWidgetItem(option.video_codec))
             self.format_table.setItem(row, 4, QTableWidgetItem(option.audio_codec))
             self.format_table.setItem(row, 5, QTableWidgetItem(_file_size(option.filesize, estimated=option.filesize_is_estimate)))
@@ -2974,7 +2988,7 @@ class VideoDownloadPage(QWidget):
 
     def _format_option_text(self, option: FormatOption) -> str:
         codecs = " / ".join(part for part in (option.video_codec, option.audio_codec) if part and part != "-")
-        resolution = option.resolution or _t("未知清晰度")
+        resolution = _resolution_label(option.resolution) or _t("未知清晰度")
         if option.is_recommended:
             resolution = _t("{resolution}（推荐）", resolution=resolution)
         parts = [resolution, _format_label(option) or _t("默认格式")]
@@ -2996,7 +3010,7 @@ class VideoDownloadPage(QWidget):
         if option.is_recommended:
             format_text = _t("推荐 | {format}", format=format_text)
         self.format_value_labels["format"].setText(format_text)
-        self.format_value_labels["resolution"].setText(option.resolution or "-")
+        self.format_value_labels["resolution"].setText(_resolution_label(option.resolution) or "-")
         self.format_value_labels["video_codec"].setText(option.video_codec or "-")
         self.format_value_labels["audio_codec"].setText(option.audio_codec or "-")
         self.format_value_labels["filesize"].setText(_file_size(option.filesize, estimated=option.filesize_is_estimate))
@@ -3042,7 +3056,7 @@ class VideoDownloadPage(QWidget):
         return _t("共 {total} 个任务。已结束 {finished}/{total}（{details}）", total=total, finished=finished, details=_t("，").join(details))
 
     def _write_task_row(self, row: int, task: DownloadTask) -> None:
-        resolution = task.selected_format.resolution if task.selected_format else "-"
+        resolution = _resolution_label(task.selected_format.resolution) if task.selected_format else "-"
         if task.status == TASK_STATUS_COMPLETED:
             progress_text = "100%"
         elif task.progress_merge_active:
@@ -3053,7 +3067,7 @@ class VideoDownloadPage(QWidget):
         progress_tooltip = " / ".join(part for part in (_t(task.progress_phase_name), _t(task.speed_text)) if part)
 
         center = Qt.AlignmentFlag.AlignCenter
-        self._write_task_cell(row, 0, _t(task.status), center, tr("DownloadError", task.error_message))
+        self._write_task_cell(row, 0, _t(task.status), center, _download_message(task.error_message))
         self._write_task_cell(
             row,
             1,
@@ -3490,7 +3504,7 @@ class VideoDownloadPage(QWidget):
         task.speed_samples.clear()
         task.error_message = message
         self._set_parse_status("下载失败：{title}，{message}", title=task.title,
-                               message=lambda: tr("DownloadError", message))
+                               message=lambda: _download_message(message))
         self._refresh_download_table()
         from krok_helper.media_tools_ui import offer_media_tools
 

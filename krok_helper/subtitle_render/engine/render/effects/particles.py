@@ -26,6 +26,7 @@ import math
 from collections import OrderedDict
 from dataclasses import dataclass
 
+from krok_helper.messages import SourceMessage
 from krok_helper.subtitle_render.domain.models import (
     PARTICLE_SPEED_STYLE_FIELDS,
     Style,
@@ -1243,7 +1244,7 @@ def _smoke_commands() -> list[list[object]]:
         ]
     )
     if len(loops) != 1:
-        raise ValueError(f"smoke 并集轮廓环数异常：{len(loops)}（期望单外环）")
+        raise ValueError(SourceMessage("smoke 并集轮廓环数异常：{count}（期望单外环）", count=len(loops)))
     return _loops_to_commands(loops)
 
 
@@ -1411,7 +1412,7 @@ def _union_outline(
                 break
             current = following
         if _key(segments[current][1]) != start_key or len(loop) < 3:
-            raise ValueError("多边形并集边界串联失败（元素几何退化）")
+            raise ValueError(SourceMessage("多边形并集边界串联失败（元素几何退化）"))
         loops.append(loop)
     return loops
 
@@ -1550,7 +1551,7 @@ def _snow_loops() -> list[list[tuple[float, float]]]:
     loops = _union_outline(_snow_element_polygons())
     if len(loops) != 8:
         raise ValueError(
-            f"雪花并集轮廓环数异常：{len(loops)}（期望 1 外环 + 6 窗洞 + 1 中心洞）"
+            SourceMessage("雪花并集轮廓环数异常：{count}（期望 1 外环 + 6 窗洞 + 1 中心洞）", count=len(loops))
         )
     return loops
 
@@ -1847,7 +1848,7 @@ def _lightning_commands(preset: int = 0) -> list[list[object]]:
     loops = _union_outline(_lightning_element_polygons(preset))
     if len(loops) != 1:
         raise ValueError(
-            f"闪电并集轮廓环数异常：{len(loops)}（期望单外环）"
+            SourceMessage("闪电并集轮廓环数异常：{count}（期望单外环）", count=len(loops))
         )
     return _loops_to_commands(loops)
 

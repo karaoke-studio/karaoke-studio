@@ -25,6 +25,8 @@ import threading
 from dataclasses import dataclass
 from pathlib import Path
 
+from krok_helper.messages import SourceMessage
+
 from .msst_env import find_python, locate_root
 
 #: 桥接脚本源码。用 MSST 自带解释器执行，通过 stdin/stdout 收发行分隔 JSON。
@@ -312,8 +314,10 @@ class MsstWorker:
             if self.process.poll() is not None:
                 self.stop()
                 raise RuntimeError(
-                    f"MSST 桥接进程启动后立即退出（退出码 {self.process.returncode}）。"
-                    f"\n完整日志：{log_path}"
+                    SourceMessage(
+                        "MSST 桥接进程启动后立即退出（退出码 {code}）。\n完整日志：{path}",
+                        code=self.process.returncode, path=log_path,
+                    )
                 )
             line = self.process.stdout.readline() if self.process.stdout else ""
             if not line:
@@ -325,7 +329,10 @@ class MsstWorker:
             if payload.get("event") == "ready":
                 return
         self.stop()
-        raise TimeoutError(f"MSST 桥接进程在 {timeout:.0f} 秒内没有就绪。详见日志：{log_path}")
+        raise TimeoutError(SourceMessage(
+            "MSST 桥接进程在 {timeout:.0f} 秒内没有就绪。详见日志：{path}",
+            timeout=timeout, path=log_path,
+        ))
 
     def separate(self, job: dict, *, on_stage=None, on_progress=None) -> str:
         """提交一个分离任务并等待完成，返回产出的文件路径。"""

@@ -28,6 +28,8 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
+from krok_helper.messages import SourceMessage, exception_message
+
 from krok_helper.windows import hidden_subprocess_kwargs
 
 #: 桥接脚本源码。由工作台写入自己的目录，用 PyMSS 运行时的解释器执行。
@@ -317,7 +319,7 @@ class PyMSSWorker:
     ) -> "PyMSSWorker":
         python = Path(executable)
         if not python.is_file():
-            raise FileNotFoundError(f"找不到 PyMSS 运行时解释器：{python}")
+            raise FileNotFoundError(SourceMessage("找不到 PyMSS 运行时解释器：{path}", path=python))
 
         work = Path(work_root)
         work.mkdir(parents=True, exist_ok=True)
@@ -365,8 +367,10 @@ class PyMSSWorker:
             if self.process.poll() is not None:
                 self.stop(force=True)
                 raise RuntimeError(
-                    f"PyMSS 桥接进程启动后立即退出（退出码 {self.process.returncode}）。"
-                    f"\n完整日志：{log_path}"
+                    SourceMessage(
+                        "PyMSS 桥接进程启动后立即退出（退出码 {code}）。\n完整日志：{path}",
+                        code=self.process.returncode, path=log_path,
+                    )
                 )
             line = self.process.stdout.readline() if self.process.stdout else ""
             if not line:
@@ -378,7 +382,10 @@ class PyMSSWorker:
             if payload.get("event") == "ready":
                 return
         self.stop(force=True)
-        raise TimeoutError(f"PyMSS 桥接进程在 {timeout:.0f} 秒内没有就绪。详见日志：{log_path}")
+        raise TimeoutError(SourceMessage(
+            "PyMSS 桥接进程在 {timeout:.0f} 秒内没有就绪。详见日志：{path}",
+            timeout=timeout, path=log_path,
+        ))
 
     def separate(self, job: dict, *, on_stage=None, on_progress=None, on_device=None) -> str:
         """提交一个分离任务并等待完成，返回产出的文件路径。"""
@@ -513,7 +520,7 @@ class PyMSSBridgeEngine:
         files = (detail.get("pymss") or {}).get("files") or []
         config = next((f for f in files if isinstance(f, dict) and f.get("role") == "config"), None)
         if config is None:
-            raise RuntimeError(f"模型 {model} 没有配置文件。")
+            raise RuntimeError(SourceMessage("模型 {model} 没有配置文件。", model=model))
         relpath = str(config.get("relpath") or "")
         base = Path(model_dir or self._model_dir)
         if config.get("exists") and relpath and base:
@@ -525,7 +532,7 @@ class PyMSSBridgeEngine:
 
         url = str(config.get("remote_url") or "")
         if not url:
-            raise RuntimeError(f"模型 {model} 的配置无下载地址。")
+            raise RuntimeError(SourceMessage("模型 {model} 的配置无下载地址。", model=model))
         try:
             from krok_helper.network import build_urllib_opener_for_current_settings
 
@@ -551,7 +558,7 @@ class PyMSSBridgeEngine:
         try:
             info = self._call({"action": "capability"}) or {}
         except Exception as exc:
-            return [("PyMSS 推理环境", False, str(exc))]
+            return [("PyMSS 推理环境", False, exception_message(exc))]
 
         models = int(info.get("models") or 0)
         torch_version = str(info.get("torch") or "")
@@ -560,8 +567,8 @@ class PyMSSBridgeEngine:
         # pymss 包本身没有 __version__，在这里再查一次只会假失败。
         return [
             ("PyMSS 推理进程", True, "已就绪（不经 HTTP 服务）"),
-            ("推理与模型目录", models > 0, f"可用模型 {models} 个" if models else "无法列出模型目录"),
-            ("运行设备", bool(torch_version), f"torch {torch_version}，{device}" if torch_version else "无法加载 torch"),
+            ("推理与模型目录", models > 0, SourceMessage("可用模型 {count} 个", count=models) if models else "无法列出模型目录"),
+            ("运行设备", bool(torch_version), SourceMessage("torch {version}，{device}", version=torch_version, device=SourceMessage(device)) if torch_version else "无法加载 torch"),
         ]
 
     def separate_file(self, *, model: str, stem: str, input_path: str, output_dir: str,

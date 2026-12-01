@@ -13,6 +13,8 @@ from pathlib import Path, PurePosixPath
 import stat
 import zipfile
 
+from krok_helper.messages import SourceMessage
+
 _UNIX = 3  # ZipInfo.create_system for Unix
 
 
@@ -55,7 +57,7 @@ def extract(archive: Path, destination: Path) -> None:
         for info in zf.infolist():
             target = (destination / info.filename).resolve()
             if target != destination and destination not in target.parents:
-                raise OSError(f"压缩包路径越界: {info.filename}")
+                raise OSError(SourceMessage("压缩包路径越界: {path}", path=info.filename))
             mode = info.external_attr >> 16
             if info.create_system == _UNIX and stat.S_ISLNK(mode):
                 link = zf.read(info).decode("utf-8")
@@ -78,11 +80,11 @@ def extract(archive: Path, destination: Path) -> None:
 
 def _check_link(root: Path, link_path: Path, target: str) -> None:
     if os.path.isabs(target):
-        raise OSError(f"拒绝绝对路径符号链接: {link_path} -> {target}")
+        raise OSError(SourceMessage("拒绝绝对路径符号链接: {path} -> {target}", path=link_path, target=target))
     resolved = (Path(link_path).parent / target).resolve()
     base = Path(root).resolve()
     if resolved != base and base not in resolved.parents:
-        raise OSError(f"拒绝指向包外的符号链接: {link_path} -> {target}")
+        raise OSError(SourceMessage("拒绝指向包外的符号链接: {path} -> {target}", path=link_path, target=target))
 
 
 if __name__ == "__main__":  # pragma: no cover - build-time entry point

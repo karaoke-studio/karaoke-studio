@@ -7,6 +7,7 @@ Lower readings never own main-text wipe curves; settings must be frozen.
 from dataclasses import dataclass, replace
 import hashlib
 
+from krok_helper.messages import SourceMessage
 from krok_helper.subtitle_render.domain.models import Style
 from krok_helper.subtitle_render.engine.value_signature import value_signature
 from .lower_semantics import LowerRuby, lower_rubies_for_line
@@ -49,10 +50,10 @@ def select_lower_targets(track, style, line_styles, measured, *, rendered_lines=
         # A reverse line derives nothing (shared lower_rubies_for_line), but
         # the enabled setting still owns the source row frame like the GPU.
         if appearance.vertical:
-            raise ValueError('Skia 下方注音准备仅支持横排')
+            raise ValueError(SourceMessage('Skia 下方注音准备仅支持横排'))
         options = appearance._lower_romaji_options
         if options is None or len(options) != 4 or any(type(v) is not bool for v in options):
-            raise ValueError('Skia 下方注音准备需要已冻结的罗马音选项')
+            raise ValueError(SourceMessage('Skia 下方注音准备需要已冻结的罗马音选项'))
         intervals = measured.snapshot.resolve_intervals(rendered, style)
         owner = line if line.track_line_index is not None else replace(line, track_line_index=index)
         prefix = len(rendered.chars) - len(line.chars)
@@ -68,7 +69,7 @@ def select_lower_targets(track, style, line_styles, measured, *, rendered_lines=
         for ruby in derived:
             indices = tuple(ruby_target_indices(ruby, rendered, intervals))
             if not indices:
-                raise ValueError('Skia 下方注音缺少有效正文目标')
+                raise ValueError(SourceMessage('Skia 下方注音缺少有效正文目标'))
             effective_style = ruby_script_stroke_style(ruby.render_style, ruby.reading)
             clock = ruby_unit_clock(ruby, count)
             groups.append(LowerReadingTarget(indices, ruby, effective_style, clock))
