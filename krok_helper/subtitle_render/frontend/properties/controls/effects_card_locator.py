@@ -205,7 +205,7 @@ class EffectsCardTabs(QFrame):
 
     def sizeHint(self) -> QSize:  # noqa: N802
         """宽屏只占七个标签的实际宽度，剩余空间留给左侧。"""
-        return QSize(self._strip.sizeHint().width() + 8, self.height())
+        return QSize(self._strip.sizeHint().width() + 8 + 2 * self.frameWidth(), self.height())
 
     def resizeEvent(self, event) -> None:  # noqa: N802
         super().resizeEvent(event)
