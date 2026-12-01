@@ -130,9 +130,10 @@ def _for_legacy_style() -> list[LyricsLayout]:
 
 
 def test_new_project_disables_lower_readings_from_remembered_style() -> None:
-    remembered = Style(lower_ruby_enabled=True, lower_ruby_gap_px=8,
+    remembered = Style(include_ruby_in_line_width=True, lower_ruby_enabled=True, lower_ruby_gap_px=8,
                        lower_ruby_style={"ruby_latin_font_size_px": 31})
     style = style_for_new_project(remembered, default_layout_presets())
+    assert style.include_ruby_in_line_width is False
     assert style.lower_ruby_enabled is False
     assert style.lower_ruby_gap_px == 8
     assert style.lower_ruby_style == remembered.lower_ruby_style

@@ -8,6 +8,7 @@ namespace krok::subtitle::native {
 
 struct TextStyle {
     std::string layoutSemantics = "legacy";
+    bool includeRubyInLineWidth = false;
     std::string smartHorizontal = "none";
     std::wstring fontFamily;
     std::optional<std::wstring> latinFontFamily;

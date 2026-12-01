@@ -542,6 +542,7 @@ def test_import_keeps_global_and_title_roles_at_factory_defaults(imported):
     assert style.custom_style_schemes["标题"] == default_title_scheme()
     # 版式（布局域）仍然照 N3 导入，只有配色域不碰全局。
     assert style.layout_semantics == "n3_1074"
+    assert style.include_ruby_in_line_width is False
     assert style.line_y_margin_px == 90
 
 

@@ -376,3 +376,38 @@ def test_interference_line_anchor_matches_d2d_gpu(binary,annotated,semantics):
     style=replace(style,layout_semantics=semantics,font_family='Meiryo',font_family_latin='Arial',
                   ruby_font_family='Meiryo',ruby_font_family_latin='Arial')
     _assert_gpu_bounds(binary,track,style)
+
+
+@pytest.mark.parametrize('semantics', ['legacy', 'n3_1074'])
+@pytest.mark.parametrize('upper', [False, True])
+def test_outlined_ink_sets_horizontal_edges_and_smart_page_width(binary, annotated, semantics, upper):
+    from krok_helper.subtitle_render.engine.layout.plan.skia_plan import prepare_skia_layout
+
+    track, style = annotated
+    style = replace(style, layout_semantics=semantics, include_ruby_in_line_width=True,
+                    line_horizontal_layout='asymmetric', line_alignments=['left'], horizontal_margin_px=8,
+                    stroke_width_px=2, stroke2_enabled=False,
+                    ruby_stroke_width_px=10, ruby_stroke2_enabled=True, ruby_stroke2_width_px=6,
+                    custom_style_schemes={'edge': SubtitleStyleScheme(
+                        font_family=style.font_family, stroke_width_px=12, stroke2_enabled=True, stroke2_width_px=18)})
+    chars = list(track.lines[0].chars)
+    chars[-1] = replace(chars[-1], role_label='edge')
+    track = replace(track, lines=[replace(track.lines[0], chars=chars)], rubies=track.rubies[:1] if upper else [])
+    with SkiaTextMetricsProcess(binary) as metrics:
+        prepared = prepare_skia_layout(track, style, resolve_font=resolve_skia_font, measure=metrics.measure,
+                                       logical_w=640, logical_h=360)
+    geometry = prepared.geometry
+    main = geometry.locals[0].cells
+    left = main[0]['origin_x'] + main[0]['metrics']['ink'][0] - 1
+    right = main[-1]['origin_x'] + main[-1]['metrics']['ink'][2] + 15
+    if upper:
+        first = geometry.ruby.lines[0].rubies[0].cells[0]
+        ruby_left = first['origin_x'] + first['metrics']['ink'][0] - 8
+        assert ruby_left < left
+        left = ruby_left
+    assert geometry.smart.anchor_width(0) == pytest.approx(right - left)
+    item = prepared.plan.lines[0]
+    for alignment, expected in [('left', 8 - left), ('right', 632 - right), ('center', (640 - left - right) / 2)]:
+        aligned = replace(item, layout_style=replace(item.layout_style, line_alignments=[alignment]),
+                          center_override=False)
+        assert geometry.position(aligned, 640, 360).offset_x == pytest.approx(expected)

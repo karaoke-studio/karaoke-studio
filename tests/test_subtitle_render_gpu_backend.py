@@ -468,6 +468,35 @@ def test_gpu_legacy_lower_overhang_keeps_main_aligned_with_painter(monkeypatch):
     assert main_left(annotated[0]) > main_left(plain[0]) + 5
 
 
+@pytest.mark.parametrize("alignment,offset", [("left", 12), ("right", -12)])
+@pytest.mark.parametrize("semantics", ["legacy", "n3_1074"])
+def test_gpu_line_width_can_anchor_the_outlined_upper_reading(alignment, offset, semantics):
+    line = TimingLine(chars=[TimingChar("同", 0)], end_ms=1000, track_line_index=0)
+    ruby = RubyAnnotation("同", "おんな", pos_start_ms=0, pos_end_ms=1000,
+                          target_line_index=0, target_char_start=0, target_char_end=1)
+    track = TimingTrack(lines=[line], rubies=[ruby])
+    style = _g1_style(
+        layout_semantics=semantics, font_family="Meiryo", ruby_font_family="Meiryo",
+        font_size_px=54, ruby_font_size_px=36, layout_reference_height=360,
+        line_horizontal_layout="per_row", row1_align=alignment, row1_offset_x=offset,
+        line_y_position="center", dual_line_layout=False, decoration_kind="none",
+        ruby_decoration_kind="none", ruby_stroke_width_px=6, ruby_stroke2_enabled=True,
+        ruby_stroke2_width_px=6, title_overlays=[],
+    )
+    with NativeRendererProcess(_renderer_path()) as renderer:
+        def visible_edge(look):
+            _, frames = _render_g1_frames(renderer, look, (500,), force_warp=True, track=track)
+            rgba = np.frombuffer(frames[0], dtype=np.uint8).reshape(360, 640, 4)
+            _, x = np.where(rgba[:, :, 3] > 64)
+            return x.min() if alignment == "left" else 639 - x.max()
+
+        original = visible_edge(style)
+        assert visible_edge(replace(style, include_ruby_in_line_width=True)) == pytest.approx(12, abs=1)
+        assert visible_edge(style) == original
+        if semantics == "legacy":
+            assert original == 0
+
+
 def test_gpu_lower_ruby_follow_colors_survive_style_patch(monkeypatch):
     monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
     from krok_helper.subtitle_render.engine.render.render_ir import build_style_patch_ir

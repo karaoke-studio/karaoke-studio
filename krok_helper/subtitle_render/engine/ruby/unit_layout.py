@@ -4,6 +4,7 @@ Each unit is (text, integer box width, pen offset, ink left, ink right).
 The Qt adapter and Skia metrics use these exact same alignment/rounding rules.
 """
 from collections.abc import Sequence
+import math
 from krok_helper.subtitle_render.domain.models import Style
 from krok_helper.subtitle_render.engine.text.font_slots import is_n3_latin_text
 from krok_helper.subtitle_render.engine.layout.line.width_policy import truncate_div
@@ -208,6 +209,7 @@ def measured_ruby_origins(
     *,
     style: Style | None = None,
     base_text: str | None = None,
+    translation_invariant: bool = False,
 ) -> list[tuple[str, float, float, float]]:
     """Return N3 ``CharPoint.X`` positions before path-bearing correction."""
     units = [unit[0] for unit in unit_layouts]
@@ -254,7 +256,11 @@ def measured_ruby_origins(
     for index, (unit, width, offset, _ink_left, _ink_right) in enumerate(
         unit_layouts
     ):
-        origin = float(int(cursor)) if alignment == "equal_space" else cursor
+        origin = cursor
+        if alignment == "equal_space":
+            # The ink anchor is measured locally and then translated in whole
+            # pixels. Floor preserves distances when a reading straddles zero.
+            origin = float(math.floor(cursor) if translation_invariant else int(cursor))
         result.append((unit, origin, width, offset))
         cursor += width + (gaps[index] if index < len(gaps) else 0.0)
     return result

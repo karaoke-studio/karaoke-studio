@@ -68,10 +68,9 @@ from krok_helper.subtitle_render.engine.ruby import (
     ruby_stroke_width,
     ruby_style_for_target_indices,
     ruby_target_indices,
-    ruby_target_x_range,
     ruby_visual_units_and_intervals,
 )
-from krok_helper.subtitle_render.engine.text.font_weight import embolden_glyph_path
+from krok_helper.subtitle_render.engine.text.layout import positioned_glyph_path
 from krok_helper.subtitle_render.engine.text import (
     TextLayout,
     build_font,
@@ -81,6 +80,7 @@ from krok_helper.subtitle_render.engine.ruby.timing import (
     _ruby_progress_ratio as ruby_progress_ratio,
     _ruby_utopia_visual_units as ruby_utopia_visual_units,
 )
+from krok_helper.subtitle_render.engine.ruby.layout import positioned_ruby_targets
 
 
 HORIZONTAL_RUBY_GLOW_CACHE = LayerCache(max_items=128)
@@ -532,11 +532,9 @@ def ruby_wipe_geometry(
         visual_units,
         unit_layouts,
     ):
-        path = QPainterPath()
         # GPU 对齐：扫光墨水盒也用逐单元脚本字体，与绘制/测量同源。
         unit_font = build_ruby_font_for_text(style, unit)
-        path.addText(float(unit_x), float(baseline_y), unit_font, unit)
-        path = embolden_glyph_path(path, unit_font)
+        path = positioned_glyph_path(unit, unit_font, float(unit_x), float(baseline_y), style)
         ink = path.boundingRect()
         if ink.isEmpty():
             ink_left = float(unit_x)
@@ -611,11 +609,7 @@ def layout_rubies(
     渐变与主文字/柱体保持同一条带（仅横向渐变消费，见
     ``apply_signal_band_left``）。
     """
-    lower_rubies = []
-    if style.lower_ruby_enabled:
-        from krok_helper.subtitle_render.engine.ruby.lower import lower_rubies_for_line
-        lower_rubies = lower_rubies_for_line(line, rubies, intervals, style)
-    if not rubies and not lower_rubies:
+    if not rubies and not style.lower_ruby_enabled:
         return []
     main_box_ascent: Optional[float] = None
     if main_ascent_px is not None and text_layout is not None and text_layout.glyphs:
@@ -654,27 +648,9 @@ def layout_rubies(
             style.stroke_width_px,
         )
     layouts: list[RubyLayout] = []
-    for ruby in [*rubies, *lower_rubies]:
-        indices = ruby_target_indices(ruby, line, intervals)
-        if not indices:
-            continue
-        paint_ruby = effective_ruby_for_target(ruby, indices, intervals)
-        target_range = ruby_target_x_range(
-            ruby,
-            line,
-            intervals,
-            char_x_ranges,
-        )
-        if target_range is None:
-            continue
-        ruby_brush_style = (
-            ruby.render_style if ruby in lower_rubies
-            else ruby_style_for_target_indices(style, line, indices)
-        )
-        ruby_style = ruby_script_stroke_style(
-            ruby_brush_style,
-            paint_ruby.reading,
-        )
+    for paint_ruby, indices, target_range, ruby_brush_style, ruby_style, lower in positioned_ruby_targets(
+        line, intervals, char_x_ranges, rubies, style
+    ):
         target_ruby_font = build_ruby_font_for_text(
             ruby_style,
             paint_ruby.reading,
@@ -707,7 +683,7 @@ def layout_rubies(
                 font_size_px=target_ruby_size,
             )
         )
-        if ruby in lower_rubies:
+        if lower:
             baseline_y = int(round(main_baseline_y + lower_ruby_baseline_offset(
                 ruby_style_for_target_indices(style, line, indices), ruby_style,
             )))
@@ -937,8 +913,7 @@ def ruby_text_path_and_rect(
     path = QPainterPath()
     path.setFillRule(Qt.FillRule.WindingFill)
     if target_width is None:
-        path.addText(float(x), float(baseline_y), ruby_font, reading)
-        path = embolden_glyph_path(path, ruby_font)
+        path = positioned_glyph_path(reading, ruby_font, float(x), float(baseline_y), style)
         width = ruby_metrics.horizontalAdvance(reading)
         return path, QRectF(
             float(x),
@@ -961,9 +936,7 @@ def ruby_text_path_and_rect(
         unit_font = (
             build_ruby_font_for_text(style, unit) if style is not None else ruby_font
         )
-        unit_path = QPainterPath()
-        unit_path.addText(float(unit_x), float(baseline_y), unit_font, unit)
-        path.addPath(embolden_glyph_path(unit_path, unit_font))
+        path.addPath(positioned_glyph_path(unit, unit_font, float(unit_x), float(baseline_y), style))
     layout_width = ruby_layout_width(
         reading,
         ruby_metrics,

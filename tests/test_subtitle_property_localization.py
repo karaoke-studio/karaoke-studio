@@ -205,6 +205,46 @@ def test_property_language_switch_keeps_role_title_and_navigation(qapp, monkeypa
     panel.close()
 
 
+def test_ruby_line_width_checkbox_applies_to_all_layouts_and_retranslates(qapp, monkeypatch):
+    from krok_helper.subtitle_render.domain.models import LyricsLayout
+
+    _use_catalog(monkeypatch, "zh_CN")
+    panel = PropertyPanel()
+    try:
+        panel.setAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen)
+        panel.resize(320, 760)
+        panel.show()
+        panel.setCurrentIndex(1)
+        panel.set_style(Style(layouts=[LyricsLayout(name="A"), LyricsLayout(name="B")]))
+        panel.select_layout_index(1)
+        switch = panel._include_ruby_in_line_width_check
+        assert not switch.isChecked()
+        layouts = panel.subtitle_style.layouts
+        writes = []
+        panel.styleChanged.connect(writes.append)
+        switch.setChecked(True)
+        assert len(writes) == 1 and writes[0].include_ruby_in_line_width
+        assert panel.subtitle_style.layouts == layouts
+        writes.clear()
+        for index, language in enumerate(("en_US", "ja_JP", "zh_CN")):
+            panel.select_layout_index(index)
+            _use_catalog(monkeypatch, language)
+            retranslate_properties(panel)
+            qapp.processEvents()
+            assert switch.isChecked() and switch.text() == t("行宽包含注音")
+            assert language == "zh_CN" or switch.text() != "行宽包含注音"
+            assert switch.width() >= switch.sizeHint().width()
+        assert not writes
+        panel._vertical_check.setChecked(True)
+        assert not switch.isEnabled()
+        panel._vertical_check.setChecked(False)
+        assert switch.isEnabled() and switch.isChecked()
+        switch.setChecked(False)
+        assert not panel.subtitle_style.include_ruby_in_line_width
+    finally:
+        panel.close()
+
+
 def test_property_popover_and_prewarmed_color_dialog_retranslate(qapp, monkeypatch):
     _use_catalog(monkeypatch, "en_US")
     panel = PropertyPanel()

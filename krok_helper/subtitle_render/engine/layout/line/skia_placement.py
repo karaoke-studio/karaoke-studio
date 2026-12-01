@@ -25,7 +25,7 @@ def legacy_ruby_allowance(style):
 
 
 def place_horizontal_line(item, metrics, *, width, height, ink_left, ink_right, layout_width, row_frame=None,
-                          inline_width=0):
+                          inline_width=0, anchor=None):
     style = item.layout_style
     mode = style.line_horizontal_layout
     if mode not in {'center', 'asymmetric', 'per_row'}:
@@ -53,6 +53,8 @@ def place_horizontal_line(item, metrics, *, width, height, ink_left, ink_right, 
         ascent, extra = size + edge - descent, 0
     else:
         raise ValueError(SourceMessage('Skia 不支持此布局语义'))
+    if anchor is not None:
+        left, right = anchor
     if inline_width:
         left, right = min(left, -inline_width), max(right, 0)
     if row_frame is not None:

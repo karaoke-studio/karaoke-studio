@@ -348,7 +348,8 @@ def style_for_new_project(
         )
     style = replace(
         app_default_style,
-        # 新工程始终由用户主动开启，不沿用上个工程记住的生成开关。
+        # 这两个注音开关均由当前工程主动开启。
+        include_ruby_in_line_width=False,
         lower_ruby_enabled=False,
         layouts=loaded,
         hidden_builtin_layout_ids=hidden,

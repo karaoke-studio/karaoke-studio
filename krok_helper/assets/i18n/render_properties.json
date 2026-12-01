@@ -860,6 +860,8 @@
     "独立谱号层（高音谱号 + 升降号）的颜色，仅 staff 预设生效。": ["Color of the separate treble clef and accidental layer in staff presets.", "五線譜プリセットのト音記号と臨時記号のレイヤー色です。"],
     "独立音频（填写后取代背景素材的声音）": ["Separate audio (replaces background audio)", "独立音声（背景の音声を置換）"],
     "独立音频（非视频背景的配乐）": ["Separate audio for a non-video background", "独立音声（動画以外の背景用）"],
+    "行宽包含注音": ["Include ruby in line width", "行幅にルビを含める"],
+    "横排时，根据正文、上方注音和下方注音的可见边缘（含描边）对齐整行。此设置适用于工程内的所有布局。": ["Align horizontal lines using the visible edges of the lyrics and the ruby above and below, including outlines. Applies to all layouts in this project.", "横書きでは、本文と上下のルビの見える端（縁取りを含む）に合わせて行を配置します。プロジェクト内のすべてのレイアウトに適用されます。"],
     "生成下层罗马音注音": ["Generate lower romaji ruby", "下段のローマ字ルビを生成"],
     "用预设默认色": ["Use preset colors", "プリセット色を使用"],
     "画面后期": ["Post-processing", "画面の後処理"],

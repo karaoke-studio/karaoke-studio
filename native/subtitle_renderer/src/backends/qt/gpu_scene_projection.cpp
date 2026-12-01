@@ -71,6 +71,7 @@ krok::subtitle::native::RenderScene gpuSceneFromConfig(const RenderConfig &confi
     scene.viewportAlign = config.viewportAlign.toStdString();
     applyResolvedStyle(scene.style, sourceStyle, scale);
     scene.style.layoutSemantics = config.layoutSemantics.toStdString();
+    scene.style.includeRubyInLineWidth = config.includeRubyInLineWidth;
     scene.style.smartHorizontal = config.lineHorizontalLayout == QStringLiteral("asymmetric")
         ? config.smartHorizontal.toStdString()
         : "none";

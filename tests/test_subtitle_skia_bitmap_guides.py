@@ -103,6 +103,24 @@ def test_guide_box_follows_the_gpu_sizing_contract(tmp_path):
     assert collapsed == 0
 
 
+@pytest.mark.parametrize('alignment,margin_left,margin_right,expected_ink', [
+    ('left', 7, 9, (15, 27)), ('right', 7, 9, (611, 623)),
+    ('left', -4, 9, (8, 20)), ('right', 7, -4, (620, 632)),
+])
+def test_opt_in_line_edges_keep_bitmap_guide_margins(binary, project, tmp_path,
+                                                    alignment, margin_left, margin_right, expected_ink):
+    track, style = project
+    guide = GuideSymbol(kind='bitmap', bitmap_before_path=image(tmp_path / 'margin.png'), bitmap_fix_size=True,
+                        bitmap_margin_left_px=margin_left, bitmap_margin_right_px=margin_right)
+    line = track.lines[0]
+    track = replace(track, lines=[replace(line, chars=line.chars[:1], inline_guide_symbols={0: guide})])
+    style = replace(style, include_ruby_in_line_width=True, line_horizontal_layout='asymmetric',
+                    line_alignments=[alignment], horizontal_margin_px=8)
+    cell = ir_for(binary, (track, style))['skia_layout']['lines'][0]['cells'][0]
+    left, _, right, _ = cell['metrics']['ink']
+    assert (cell['origin_x'] + left, cell['origin_x'] + right) == pytest.approx(expected_ink)
+
+
 @pytest.mark.parametrize('target', ['gpu', 'raster'])
 def test_p00_bitmap_guide_ir_and_forgeries_keep_scene(binary, project, tmp_path, target):
     case, track = p00_guide(tmp_path, family=project[1].font_family)

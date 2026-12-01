@@ -13633,6 +13633,76 @@ def test_line_total_width_includes_ruby_push_and_overhang(qapp):
     assert _line_total_width(line, style, rubies) > _line_total_width(line, style)
 
 
+@pytest.mark.parametrize("role", [None, "lead"])
+@pytest.mark.parametrize("alignment", ["left", "center", "right"])
+def test_line_alignment_uses_painted_ruby_and_body_edges(qapp, role, alignment):
+    line = TimingLine(chars=[TimingChar("同", 0, role_label=role), TimingChar("じ", 500)], end_ms=1000)
+    track = TimingTrack(lines=[line], rubies=[RubyAnnotation("同", "おんな", pos_end_ms=500)])
+    style = Style(
+        include_ruby_in_line_width=True, layout_semantics="n3_1074", smart_horizontal="none",
+        line_alignments=[alignment], horizontal_margin_px=15, ruby_alignment="center",
+        font_size_px=54, ruby_font_size_px=46, stroke_width_px=8,
+        ruby_stroke_width_px=6, ruby_stroke2_enabled=True, ruby_stroke2_width_px=14,
+        custom_style_schemes={"lead": SubtitleStyleScheme(font_size_px=60)},
+    )
+    canvas_width = 500
+    layout = _layout_line(track, line, style, canvas_width, 300, lane=0)
+    ruby = layout.ruby_layouts[0]
+    ruby_pad = (horizontal_ruby.ruby_stroke_width(ruby.style) + horizontal_ruby.ruby_stroke2_width(ruby.style)) / 2
+    spans = [(ruby.gradient_rect.left() - ruby_pad, ruby.gradient_rect.right() + ruby_pad)]
+    for glyph in layout.text_layout.glyphs:
+        path = subtitle_painter._glyph_path(glyph, 0).boundingRect()
+        pad = (glyph.style.stroke_width_px + subtitle_painter._main_stroke2_width(glyph.style)) / 2
+        spans.append((path.left() - pad, path.right() + pad))
+    left, right = math.floor(min(s[0] for s in spans)), math.ceil(max(s[1] for s in spans))
+    assert left == {"left": 15, "center": (canvas_width - (right - left)) // 2,
+                    "right": canvas_width - 15 - (right - left)}[alignment]
+    assert _line_total_width(line, style, track.rubies, track=track) == right - left
+    assert _sayatoo_layout_for(track, style, 150, w=canvas_width, h=300).text_x == layout.x0
+    original = _layout_line(track, line, replace(style, include_ruby_in_line_width=False), canvas_width, 300, lane=0)
+    assert original.intervals == layout.intervals
+    assert [x - original.x0 for x in original.char_lefts] == [x - layout.x0 for x in layout.char_lefts]
+
+
+def test_equal_space_ruby_ink_translates_across_the_left_edge(qapp):
+    line = TimingLine(chars=[TimingChar("同", 0), TimingChar("じ", 500)], end_ms=1000)
+    track = TimingTrack(lines=[line], rubies=[RubyAnnotation("同", "おんな", pos_end_ms=500)])
+    style = Style(
+        include_ruby_in_line_width=True, ruby_alignment="equal_space", smart_horizontal="none",
+        line_alignments=["left"], horizontal_margin_px=15, font_size_px=55, ruby_font_size_px=30,
+        stroke_width_px=0, stroke2_enabled=False, ruby_stroke_width_px=0, ruby_stroke2_enabled=False,
+    )
+    local = _layout_line(track, line, style, 500, 250, lane=0, line_x=0)
+    placed = _layout_line(track, line, style, 500, 250, lane=0)
+    reading_x = placed.ruby_layouts[0].gradient_rect.left()
+    assert abs(reading_x - local.ruby_layouts[0].gradient_rect.left() - placed.x0) < 0.05
+    assert style.horizontal_margin_px - 0.05 <= reading_x < style.horizontal_margin_px + 1.05
+
+
+@pytest.mark.parametrize("lower", [False, True])
+def test_line_ink_anchor_includes_independent_lower_reading_and_skips_blank_cells(qapp, lower):
+    line = TimingLine(chars=[TimingChar(" ", 0), TimingChar("し", 300)], end_ms=900)
+    track = TimingTrack(lines=[line])
+    style = Style(
+        include_ruby_in_line_width=True, line_alignments=["right"], smart_horizontal="none",
+        horizontal_margin_px=10, stroke_width_px=6, stroke2_enabled=True, stroke2_width_px=8,
+        lower_ruby_enabled=lower, lower_ruby_follow_upper=False,
+        lower_ruby_style={"ruby_latin_font_size_px": 120, "ruby_font_family_latin": "Arial"},
+    )
+    layout = _layout_line(track, line, style, 640, 360, lane=0)
+    glyph = layout.text_layout.glyphs[1]
+    ink = subtitle_painter._glyph_path(glyph, 0).boundingRect()
+    left, right = ink.left() - 7, ink.right() + 7
+    if lower:
+        (reading,) = layout.ruby_layouts
+        pad = (horizontal_ruby.ruby_stroke_width(reading.style) + horizontal_ruby.ruby_stroke2_width(reading.style)) / 2
+        left = min(left, reading.gradient_rect.left() - pad)
+        assert reading.gradient_rect.right() + pad > right
+        right = reading.gradient_rect.right() + pad
+    assert math.ceil(right) == 630
+    assert _line_total_width(line, style, track.rubies) == 630 - math.floor(left)
+
+
 def test_layout_line_applies_ruby_gaps_to_boxes_and_glyphs(qapp):
     line, rubies = _wide_ruby_line()
     track = TimingTrack(lines=[line], rubies=rubies)

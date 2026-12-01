@@ -181,6 +181,29 @@ def test_lower_geometry_keeps_main_clock_and_centers_main_cells(binary, source, 
     (tmp_path/'lower-ruby-geometry.json').write_text(json.dumps(payload, sort_keys=True), encoding='utf-8')
 
 
+@pytest.mark.parametrize('semantics', ['legacy', 'n3_1074'])
+def test_horizontal_ink_anchor_includes_independent_lower_outlines(binary, source, semantics):
+    track, style, resolve = source
+    style = replace(style, include_ruby_in_line_width=True, layout_semantics=semantics,
+                    lower_ruby_follow_upper=False, lower_ruby_style={
+                        'ruby_latin_stroke_width_px': 18, 'ruby_latin_stroke2_enabled': True,
+                        'ruby_latin_stroke2_width_px': 12})
+    result = prepared(binary, (track, style, resolve))
+    line = result.geometry.ruby.lines[0]
+    main = line.main.ink
+    left, right = main[0], main[2]
+    for group in line.rubies:
+        radius = 15 if group.target.lower else 0
+        for cell in group.cells:
+            a, b, c, d = cell['metrics']['ink']
+            if a < c and b < d:
+                left = min(left, cell['origin_x'] + a - radius)
+                right = max(right, cell['origin_x'] + c + radius)
+    assert left < main[0] and right > main[2]
+    assert line.anchor == pytest.approx((left, right))
+    assert result.geometry.smart.anchor_width(0) == pytest.approx(right - left)
+
+
 def test_lower_role_reference_and_invisible_peer_rows_are_stable(binary, source):
     track, style, resolve = source
     role = SubtitleStyleScheme(font_size_px=80, ruby_font_size_px=32, ruby_latin_font_size_px=40)

@@ -11,6 +11,15 @@ class LocalLineGeometry:
     cells: tuple
     ink: tuple | None
     layout_width: float
+    visual_anchor: tuple[float, float] | None = None
+
+
+def outlined_cell_x(cell, radius):
+    left, top, right, bottom = cell['metrics']['ink']
+    if left < right and top < bottom:
+        x = cell['origin_x']
+        return x + left - radius, x + right + radius
+    return None
 
 
 def local_line_geometry(measured, style, *, char_gaps=None, letter_spacings=None):
@@ -52,14 +61,27 @@ def local_line_geometry(measured, style, *, char_gaps=None, letter_spacings=None
                                   cell['origin_x']+bounds[2], bounds[3]))
     ink = (min(b[0] for b in ink_boxes), min(b[1] for b in ink_boxes),
            max(b[2] for b in ink_boxes), max(b[3] for b in ink_boxes)) if ink_boxes else None
-    return LocalLineGeometry(tuple(cells), ink, cursor)
+    visual_anchor = None
+    if style.include_ruby_in_line_width and not style.vertical:
+        boxes = []
+        for cell, radius, width in zip(cells, measured.ink_outline_radii, measured.widths, strict=True):
+            if (box := outlined_cell_x(cell, radius)) is not None:
+                boxes.append(box)
+            metrics = cell['metrics']
+            if metrics.get('bitmap_guide') or 'vector_glyph_id' in metrics:
+                # A guide reserves its complete advance, including authored image margins.
+                left = cell['origin_x']
+                boxes.append((left, left + width))
+        if boxes:
+            visual_anchor = min(box[0] for box in boxes), max(box[1] for box in boxes)
+    return LocalLineGeometry(tuple(cells), ink, cursor, visual_anchor)
 
 
 def line_position(item, measured, local, width, height, *, inline_width=0):
     return place_horizontal_line(item, measured.baseline_metrics, width=width, height=height,
         ink_left=local.ink[0] if local.ink else 0,
         ink_right=local.ink[2] if local.ink else max(local.layout_width, 1), layout_width=local.layout_width,
-        row_frame=measured.row_frame, inline_width=inline_width)
+        row_frame=measured.row_frame, inline_width=inline_width, anchor=local.visual_anchor)
 
 
 def positioned_cells(local, position):

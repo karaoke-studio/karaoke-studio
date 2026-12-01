@@ -29,6 +29,7 @@ class MeasuredLine:
     baseline_metrics: dict
     row_frame: RowFrame | None = None
     slot_metrics: tuple = ()
+    ink_outline_radii: tuple[float, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -77,7 +78,7 @@ def measure_track(track, style, line_styles, *, resolve_font, measure) -> Measur
     measured = batch.measure(measure)
     lines, snapshots = [], []
     glyph_table = None
-    for line, (main, references) in zip(track.lines, references, strict=True):
+    for line, appearance, (main, references) in zip(track.lines, line_styles, references, strict=True):
         row = []
         for char, (run, index, selected) in zip(line.chars, references, strict=True):
             if index is not None:
@@ -110,9 +111,17 @@ def measure_track(track, style, line_styles, *, resolve_font, measure) -> Measur
             else interval_width(char.text, cell, selected, edge_size=edge)
             for char, width, cell, (_, _, selected), edge
             in zip(line.chars, widths, cells, references, edge_sizes, strict=True))
+        ink_outline_radii = ()
+        if appearance.include_ruby_in_line_width and not appearance.vertical:
+            # Bitmap guides paint the image directly, without either glyph outline.
+            ink_outline_radii = tuple(
+                0.0 if cell.get('bitmap_guide') else
+                (edge + (max(selected.stroke2_width_px, 0) if selected.stroke2_enabled else 0)) / 2
+                for cell, (_, _, selected), edge in zip(cells, references, edge_sizes, strict=True))
         lines.append(MeasuredLine(cells, tuple(r for r, _, _ in references), widths,
                                   tuple(g[1] for g in geometry), edge_sizes, measured[main]['font_metrics'],
-                                  slot_metrics=tuple(measured[r]['font_metrics'] for r, _, _ in references)))
+                                  slot_metrics=tuple(measured[r]['font_metrics'] for r, _, _ in references),
+                                  ink_outline_radii=ink_outline_radii))
         snapshots.append(LineMetric.capture(line, style,
             [CellMetric.from_payload(c.text, m) for c, m in zip(line.chars, cells, strict=True)], layout_widths=timing_widths))
     snapshot = TextMetricSnapshot(tuple(snapshots))

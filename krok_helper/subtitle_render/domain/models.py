@@ -1039,6 +1039,8 @@ class Style:
     """
 
     # ふりがな / ruby（B1）
+    include_ruby_in_line_width: bool = False
+    """横排整行按正文与上下方注音的可见边界对齐，含描边。"""
     lower_ruby_enabled: bool = False
     lower_ruby_follow_upper: bool = True
     lower_ruby_gap_px: int = 0
@@ -2926,6 +2928,7 @@ def style_from_dict(payload: object, *, legacy_project: bool = False) -> Style:
             "affects_ruby_anchor",
             "allow_biting",
             "allow_inter_page_line_overlap",
+            "include_ruby_in_line_width",
             "force_top_bottom_n3",
             "stroke2_enabled",
             "ruby_font_follow_main",

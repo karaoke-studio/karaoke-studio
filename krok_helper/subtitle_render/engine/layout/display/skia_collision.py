@@ -47,11 +47,12 @@ class SkiaCollisionGeometry:
                                    for i, s in enumerate(self.styles))
         self.volume_widths = tuple(self._volume_width(s) if s is not None else 0 for s in self.volume_styles)
         anchors = None
-        if any(self.volume_widths):
+        if any(self.volume_widths) or any(local.visual_anchor for local in self.locals):
             anchors = tuple(self._horizontal_anchor(i) for i in range(len(self.locals)))
-            self.identity += (self.volume_widths,)
         elif self.ruby is not None:
             anchors = tuple(line.anchor for line in self.ruby.lines)
+        if any(self.volume_widths):
+            self.identity += (self.volume_widths,)
         self.smart = SmartHorizontalPages(track, style, styles, self.locals,
             anchors=anchors)
         self.cache = {}
@@ -76,6 +77,8 @@ class SkiaCollisionGeometry:
         local = self.locals[index]
         if self.ruby is not None:
             left, right = self.ruby.lines[index].anchor
+        elif local.visual_anchor is not None:
+            left, right = local.visual_anchor
         elif self.styles[index].layout_semantics == 'n3_1074' or local.ink is None:
             left, right = 0, max(local.layout_width, 1)
         else:

@@ -10,7 +10,7 @@ import hashlib
 from krok_helper.messages import SourceMessage
 from krok_helper.subtitle_render.domain.models import Style
 from krok_helper.subtitle_render.domain.timing import RubyAnnotation
-from krok_helper.subtitle_render.engine.layout.line.skia_geometry import LocalLineGeometry, local_line_geometry
+from krok_helper.subtitle_render.engine.layout.line.skia_geometry import LocalLineGeometry, local_line_geometry, outlined_cell_x
 from krok_helper.subtitle_render.engine.layout.line.skia_placement import place_horizontal_line
 from krok_helper.subtitle_render.engine.text.cell_positions import char_left_positions
 from krok_helper.subtitle_render.engine.style.style_semantics import style_for_role_in_layout
@@ -18,7 +18,7 @@ from krok_helper.subtitle_render.engine.text.font_slots import font_style_for_ce
 from krok_helper.subtitle_render.engine.value_signature import value_signature
 from .selection import active_rubies_for_line, ruby_target_indices, effective_ruby_for_target, ruby_target_x_range
 from .skia_metrics import MeasuredRubyReadings, measure_timed_readings
-from .style_semantics import ruby_style_for_target_indices, ruby_script_stroke_style, ruby_stroke_width
+from .style_semantics import ruby_style_for_target_indices, ruby_script_stroke_style, ruby_stroke_width, ruby_stroke2_width
 from .skia_lower import select_lower_targets
 from .skia_reference import measure_references
 from .skia_spacing import reading_origins, resolve_line_spacing
@@ -216,7 +216,16 @@ def prepare_ruby_geometry(track, style, line_styles, measured, *, resolve_font, 
                                       c+cell['origin_x'], d+cell['baseline_y']))
         placement_ink = (min(b[0] for b in boxes), min(b[1] for b in boxes),
                          max(b[2] for b in boxes), max(b[3] for b in boxes)) if boxes else None
-        if appearance.layout_semantics == 'n3_1074':
+        if appearance.include_ruby_in_line_width:
+            anchor_boxes = [local.visual_anchor] if local.visual_anchor else []
+            for group in rubies:
+                brush = group.target.style
+                radius = (ruby_stroke_width(brush) + ruby_stroke2_width(brush)) / 2
+                anchor_boxes.extend(box for cell in group.cells
+                                    if (box := outlined_cell_x(cell, radius)) is not None)
+            if not anchor_boxes:
+                anchor_boxes = [(0, max(local.layout_width, 1))]
+        elif appearance.layout_semantics == 'n3_1074':
             # N3 aligns the union of the main grid and ruby UNIT BOXES. Ink
             # bearings are irrelevant here; overflow on either side shifts
             # every path together and must later enter page-width statistics.
@@ -242,10 +251,6 @@ def ruby_line_position(item, main_metrics, prepared, width, height, *, inline_wi
     shift would detach the main text and its wipe clips.
     """
     left, right = prepared.anchor
-    if inline_width:
-        left, right = min(left, -inline_width), max(right, 0)
-    position = place_horizontal_line(item, main_metrics.baseline_metrics, width=width, height=height,
-                                     ink_left=left, ink_right=right, layout_width=right-left,
-                                     row_frame=main_metrics.row_frame)
-    return (replace(position, offset_x=position.offset_x-left)
-            if item.layout_style.layout_semantics == 'n3_1074' else position)
+    return place_horizontal_line(item, main_metrics.baseline_metrics, width=width, height=height,
+                                 ink_left=left, ink_right=right, layout_width=right-left,
+                                 row_frame=main_metrics.row_frame, inline_width=inline_width, anchor=prepared.anchor)

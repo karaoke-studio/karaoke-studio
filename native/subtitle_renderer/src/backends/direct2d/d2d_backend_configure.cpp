@@ -3531,6 +3531,24 @@ void Direct2DGpuBackend::configure(const RenderScene &scene) {
                 }
             }
         }
+        const bool measureOutlinedSpan = style.includeRubyInLineWidth && !style.vertical;
+        const auto includeSpan = [&](float left, float right) {
+            auto &span = cached.outlinedLineSpan;
+            if (span) {
+                span->first = std::min(span->first, left);
+                span->second = std::max(span->second, right);
+            } else {
+                span.emplace(left, right);
+            }
+        };
+        if (measureOutlinedSpan) {
+            // Guide slots carry authored margins. Read them in source order before reversing the wipe.
+            for (std::size_t i = 0; i < sourceLine.chars.size(); ++i) {
+                if (sourceLine.chars[i].vectorGlyph || sourceLine.chars[i].bitmapGuide) {
+                    includeSpan(cached.chars[i].layoutLeft, cached.chars[i].layoutRight);
+                }
+            }
+        }
         if (cached.wipeReverse) {
             // Python 在源加载入口已把整行时间戳严格逆序的行镜像理顺为顺序，
             // 仅保留 wipeReverse 标记。这里把缓存字符反转为演唱时间序，并把
@@ -3630,6 +3648,13 @@ void Direct2DGpuBackend::configure(const RenderScene &scene) {
             if (!hasInk) {
                 continue;
             }
+            if (measureOutlinedSpan) {
+                const TextStyle &charStyle = ch.styleIndex >= 0
+                    && ch.styleIndex < static_cast<int>(scene.charStyles.size())
+                    ? scene.charStyles[static_cast<std::size_t>(ch.styleIndex)] : style;
+                const float pad = ch.bitmapGuide ? 0.0f : (charStyle.strokeWidth + charStyle.stroke2Width) * 0.5f;
+                includeSpan(inkBounds.left - pad, inkBounds.right + pad);
+            }
             const auto found = cached.horizontalFillBoundsByStyle.find(
                 ch.styleIndex
             );
@@ -3702,6 +3727,12 @@ void Direct2DGpuBackend::configure(const RenderScene &scene) {
                 if (ruby.bounds.right > ruby.bounds.left) {
                     localHorizontalBounds.left = ruby.bounds.left;
                     localHorizontalBounds.right = ruby.bounds.right;
+                    if (measureOutlinedSpan) {
+                        const float pad = (ruby.latin
+                            ? rubyStyle.rubyLatinStrokeWidth + rubyStyle.rubyLatinStroke2Width
+                            : rubyStyle.rubyStrokeWidth + rubyStyle.rubyStroke2Width) * 0.5f;
+                        includeSpan(ruby.bounds.left - pad, ruby.bounds.right + pad);
+                    }
                 }
                 D2D1_RECT_F sharedHorizontalBounds = sharedVerticalBounds;
                 const auto roleBounds = cached.horizontalFillBoundsByStyle.find(

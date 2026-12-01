@@ -6,9 +6,10 @@ from dataclasses import dataclass, replace
 from .font_slots import main_script_stroke_style
 
 from PyQt6.QtCore import QRectF
-from PyQt6.QtGui import QFont, QFontMetrics
+from PyQt6.QtGui import QFont, QFontMetrics, QPainterPath
 
-from krok_helper.subtitle_render.engine.guide import guide_symbol_is_bitmap, vector_glyph_width
+from krok_helper.subtitle_render.engine.guide import bitmap_guide_content_size, guide_symbol_is_bitmap, vector_glyph_width
+from krok_helper.subtitle_render.sources.guide_symbols import scaled_guide_symbol_path
 from krok_helper.subtitle_render.engine.style.style_semantics import style_for_role, style_for_role_in_layout
 from krok_helper.subtitle_render.engine.text.metrics import (
     build_font,
@@ -21,6 +22,7 @@ from krok_helper.subtitle_render.engine.text.metrics import (
     make_font_for,
 )
 from krok_helper.subtitle_render.engine.text.cell_positions import char_left_positions
+from krok_helper.subtitle_render.engine.text.font_weight import embolden_glyph_path
 from krok_helper.subtitle_render.domain.models import Style
 from krok_helper.subtitle_render.domain.timing import TimingLine
 
@@ -55,6 +57,38 @@ class TextLayout:
     descent: int
     height: int
     line_rect: QRectF
+
+
+def positioned_glyph_path(text: str, font: QFont, x: float, y: float, style: Style | None) -> QPainterPath:
+    path = QPainterPath()
+    if style is not None and style.include_ruby_in_line_width and not style.vertical:
+        # Qt rounds fractional addText positions to its shaping grid. Shape at
+        # the same origin as char_glyph_ink_box, then place that precise outline.
+        path.addText(0.0, 0.0, font, text)
+        return embolden_glyph_path(path, font).translated(x, y)
+    path.addText(x, y, font, text)
+    return embolden_glyph_path(path, font)
+
+
+def glyph_ink_box(glyph: GlyphLayout, baseline_y: int, *, bitmap_descent: int = 0):
+    """Placed fill bounds before outlines. Empty glyphs have no visible extent."""
+    symbol = glyph.vector_glyph
+    if guide_symbol_is_bitmap(symbol):
+        width, height = bitmap_guide_content_size(symbol, glyph.style)
+        left = glyph.left + int(symbol.bitmap_margin_left_px)
+        bottom = baseline_y + bitmap_descent - int(symbol.bitmap_margin_bottom_px)
+        return left, bottom - max(height, 1), left + max(width, 1), bottom
+    if glyph.ink_box is not None:
+        left, top, right, bottom = glyph.ink_box
+        x = glyph.left + glyph.path_offset_x
+        return x + left, baseline_y + top, x + right, baseline_y + bottom
+    if symbol is not None:
+        ink = scaled_guide_symbol_path(
+            symbol, pixel_size=max(glyph.font.pixelSize(), 1), left=glyph.left, baseline_y=baseline_y,
+        ).boundingRect()
+        if not ink.isEmpty():
+            return ink.left(), ink.top(), ink.right(), ink.bottom()
+    return None
 
 
 def build_text_layout(

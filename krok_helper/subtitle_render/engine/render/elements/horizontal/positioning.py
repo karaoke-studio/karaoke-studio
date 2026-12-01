@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import math
+
 from PyQt6.QtGui import QFontMetrics
 
 from krok_helper.subtitle_render.domain.models import Style
@@ -11,6 +13,7 @@ from krok_helper.subtitle_render.domain.timing import (
     TimingTrack,
 )
 from krok_helper.subtitle_render.engine.guide import (
+    guide_symbol_is_bitmap,
     render_line_with_guide_symbols,
     vector_glyph_width,
 )
@@ -26,6 +29,10 @@ from krok_helper.subtitle_render.engine.layout.page.pagination import (
     line_center_override,
     renderable_page_lines,
 )
+from krok_helper.subtitle_render.engine.render.effects.metrics import main_stroke2_width
+from krok_helper.subtitle_render.engine.ruby.layout import ruby_ink_spans
+from krok_helper.subtitle_render.engine.text.layout import glyph_ink_box
+from krok_helper.subtitle_render.engine.timing.timeline import compute_char_intervals
 from krok_helper.subtitle_render.engine.render_progress import yield_to_gui
 from krok_helper.subtitle_render.engine.ruby import (
     active_rubies_for_line,
@@ -35,6 +42,9 @@ from krok_helper.subtitle_render.engine.text import (
     build_font,
     build_latin_font,
     build_role_text_layout,
+    build_text_layout,
+    char_left_positions,
+    letter_spacing,
     char_layout_width,
     line_text_width,
     make_font_for,
@@ -115,6 +125,47 @@ def aligned_x0(img_w: int, total_w: int, align: str) -> int:
     return 0
 
 
+def horizontal_ink_anchor(
+    line: TimingLine,
+    style: Style,
+    char_widths: list[int],
+    gaps: list[int],
+    intervals: list[tuple[int, int]] | None,
+    active: list[RubyAnnotation],
+) -> tuple[int, int]:
+    """Local horizontal edges of the painted lyric and readings, before alignment."""
+    has_roles = line_has_role_labels(line)
+    local = build_text_layout(line, style, x0=0, baseline_y=0, inline_styles=has_roles, char_gaps=gaps)
+    spans = []
+    for glyph in local.glyphs:
+        if glyph.vector_glyph is not None:
+            # Keep the guide's authored slot, including transparent bitmap margins.
+            spans.append((glyph.left, glyph.left + glyph.width))
+        ink = glyph_ink_box(glyph, 0)
+        if ink is not None:
+            pad = 0 if guide_symbol_is_bitmap(glyph.vector_glyph) else (
+                max(glyph.style.stroke_width_px, 0) + main_stroke2_width(glyph.style)
+            ) / 2
+            spans.append((ink[0] - pad, ink[2] + pad))
+    if active or style.lower_ruby_enabled:
+        if intervals is None:
+            intervals = compute_char_intervals(line, char_widths)
+            if line.wipe_reverse:
+                intervals.reverse()
+        if has_roles:
+            _, ranges = role_char_geometry_by_index(line, local)
+        else:
+            lefts = char_left_positions(
+                char_widths, 0, style.right_to_left, letter_spacing(style),
+                char_gaps=gaps, n3_no_backtracking=style.layout_semantics == "n3_1074",
+            )
+            ranges = [(left, left + width) for left, width in zip(lefts, char_widths)]
+        spans.extend(ruby_ink_spans(line, intervals, ranges, active, style))
+    if not spans:
+        return 0, max(local.total_width, 1)
+    return math.floor(min(left for left, _ in spans)), math.ceil(max(right for _, right in spans))
+
+
 def line_total_width(
     line: TimingLine,
     style: Style,
@@ -188,7 +239,8 @@ def _line_total_width_uncached(
             )
         text_width = line_text_width(char_widths, style)
     left_ext = right_ext = 0
-    gap_total = 0
+    gaps = []
+    active = []
     if rubies or style.lower_ruby_enabled:
         active = active_rubies_for_line(rubies, source_line)
         if active or style.lower_ruby_enabled:
@@ -198,20 +250,21 @@ def _line_total_width_uncached(
                 active,
                 style,
             )
-            gap_total = sum(gaps)
             left_ext = ruby_left
             right_ext = ruby_right
+    left, right = -left_ext, text_width + sum(gaps) + right_ext
+    if style.include_ruby_in_line_width and not style.vertical:
+        left, right = horizontal_ink_anchor(line, style, char_widths, gaps, None, active)
     if track is not None:
         from krok_helper.subtitle_render.engine.render.elements.signal import (
             inline_volume_geometry,
         )
         inline = inline_volume_geometry(track, source_line, style)
         if inline is not None:
-            left_ext = max(left_ext, inline[1].group_width)
-    return max(
-        int(round(text_width + gap_total + left_ext + right_ext)),
-        1,
-    )
+            left = min(left, -inline[1].group_width)
+            if style.include_ruby_in_line_width and not style.vertical:
+                right = max(right, 0)
+    return max(int(round(right - left)), 1)
 
 
 def smart_horizontal_dx(

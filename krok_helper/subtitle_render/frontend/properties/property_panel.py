@@ -4444,7 +4444,7 @@ class PropertyPanel(QWidget):
             self._syncing = was_syncing
 
     def _sync_layout_editor_controls(self) -> None:
-        self._sync_lower_ruby_controls()
+        self._sync_project_ruby_controls()
         values = self._current_layout_values()
         was_syncing = self._syncing
         self._syncing = True
@@ -7317,12 +7317,14 @@ class PropertyPanel(QWidget):
             groups.add("color")
         return groups or None
 
-    def _sync_lower_ruby_controls(self) -> None:
+    def _sync_project_ruby_controls(self) -> None:
         if not hasattr(self, "_lower_ruby_enabled_check"):
             return
         syncing = self._syncing
         self._syncing = True
         try:
+            self._include_ruby_in_line_width_check.setChecked(self._style.include_ruby_in_line_width)
+            self._include_ruby_in_line_width_check.setEnabled(not self._style.vertical)
             enabled = self._style.lower_ruby_enabled and not self._style.vertical
             follows = self._style.lower_ruby_follow_upper
             self._lower_ruby_enabled_check.setChecked(enabled)
@@ -7482,8 +7484,10 @@ class PropertyPanel(QWidget):
         if "vertical" in changes:
             # “沿书写方向”的入退场样片需要随横竖排即时切换。
             self._sync_animation_directions()
-        if "vertical" in changes or any(field.startswith("lower_ruby_") for field in changes):
-            self._sync_lower_ruby_controls()
+        if {"vertical", "include_ruby_in_line_width"} & changes or any(
+            field.startswith("lower_ruby_") for field in changes
+        ):
+            self._sync_project_ruby_controls()
         scheme_names_changed = previous_scheme_names != set(
             self._style.custom_style_schemes
         )

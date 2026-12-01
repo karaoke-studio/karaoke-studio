@@ -54,7 +54,7 @@ from krok_helper.subtitle_render.engine.ruby import (
 from krok_helper.subtitle_render.engine.style.style_semantics import (
     effective_karaoke_colors,
 )
-from krok_helper.subtitle_render.engine.text.font_weight import embolden_glyph_path
+from krok_helper.subtitle_render.engine.text.layout import glyph_ink_box, positioned_glyph_path
 from krok_helper.subtitle_render.engine.text import (
     GlyphLayout,
     TextLayout,
@@ -78,6 +78,7 @@ from krok_helper.subtitle_render.engine.render.elements.horizontal.contracts imp
     RubyLayout,
 )
 from krok_helper.subtitle_render.engine.render.elements.horizontal.positioning import (
+    horizontal_ink_anchor,
     line_lane_alignment,
     line_total_width,
     resolve_line_x_smart,
@@ -669,14 +670,9 @@ def glyph_path(glyph: GlyphLayout, baseline_y: int) -> QPainterPath:
             left=float(glyph.left),
             baseline_y=float(baseline_y),
         )
-    path = QPainterPath()
-    path.addText(
-        float(glyph.left + glyph.path_offset_x),
-        float(baseline_y),
-        glyph.font,
-        glyph.text,
+    return positioned_glyph_path(
+        glyph.text, glyph.font, float(glyph.left + glyph.path_offset_x), float(baseline_y), glyph.style,
     )
-    return embolden_glyph_path(path, glyph.font)
 
 
 def role_visual_text_padding(layout: TextLayout) -> int:
@@ -926,36 +922,11 @@ def glyph_ink_bounds(
     ink_top: float | None = None
     ink_bottom: float | None = None
     for glyph in glyphs:
-        if glyph_is_bitmap_guide(glyph):
-            symbol = glyph.vector_glyph
-            content_width, content_height = bitmap_guide_content_size(
-                symbol, glyph.style
-            )
-            left = float(glyph.left + int(symbol.bitmap_margin_left_px))
-            right = left + float(max(int(content_width), 1))
-            bottom = float(
-                baseline_y
-                + bitmap_guide_anchor_descent(glyph)
-                - int(symbol.bitmap_margin_bottom_px)
-            )
-            top = bottom - float(max(int(content_height), 1))
-        elif glyph.ink_box is not None:
-            # 文本墨迹盒（字体签名进程级缓存）平移合成，免逐字符 path。
-            base_x = glyph.left + glyph.path_offset_x
-            left = base_x + glyph.ink_box[0]
-            right = base_x + glyph.ink_box[2]
-            top = baseline_y + glyph.ink_box[1]
-            bottom = baseline_y + glyph.ink_box[3]
-        else:
-            if glyph.vector_glyph is None:
-                continue
-            bounds = glyph_path(glyph, baseline_y).boundingRect()
-            if bounds.isEmpty():
-                continue
-            left = float(bounds.left())
-            right = float(bounds.right())
-            top = float(bounds.top())
-            bottom = float(bounds.bottom())
+        descent = bitmap_guide_anchor_descent(glyph) if glyph_is_bitmap_guide(glyph) else 0
+        ink = glyph_ink_box(glyph, baseline_y, bitmap_descent=descent)
+        if ink is None:
+            continue
+        left, top, right, bottom = ink
         ink_left = left if ink_left is None else min(ink_left, left)
         ink_right = right if ink_right is None else max(ink_right, right)
         ink_top = top if ink_top is None else min(ink_top, top)
@@ -980,6 +951,23 @@ def glyph_ink_x_bounds(
     if bounds is None:
         return None
     return bounds[0], bounds[1]
+
+
+def _aligned_text_origin(track, source_line, line, style, img_w, lane, center_override,
+                         total_w, char_widths, gaps, intervals, active, ruby_left, ruby_right):
+    if center_override is None:
+        center_override = line_center_override(track, source_line, style)
+    if style.include_ruby_in_line_width:
+        left, right = horizontal_ink_anchor(line, style, char_widths, gaps, intervals, active)
+    elif (style.layout_semantics == "n3_1074" and not center_override
+          and style.line_horizontal_layout == "asymmetric"
+          and line_lane_alignment(track, source_line, style, lane) == "center"):
+        left, right = 0, total_w
+    else:
+        left, right = -ruby_left, total_w + ruby_right
+    return resolve_line_x_smart(
+        img_w, right - left, track, source_line, style, lane, center_override=center_override,
+    ) - left
 
 
 def n3_main_fill_rect(layout: TextLayout, baseline_y: int) -> QRectF:
@@ -1191,39 +1179,9 @@ def layout_plain_line(
         intervals,
     )
     total_w = line_text_width(char_widths, style) + sum(char_gaps)
-    left_ext = ruby_left_ext
-    right_ext = ruby_right_ext
-    if center_override is None:
-        center_override = line_center_override(track, source_line, style)
-    n3_main_center = (
-        style.layout_semantics == "n3_1074"
-        and not center_override
-        and style.line_horizontal_layout == "asymmetric"
-        and line_lane_alignment(track, source_line, style, lane) == "center"
-    )
-    x0 = (
-        line_x
-        if line_x is not None
-        else resolve_line_x_smart(
-            img_w,
-            total_w,
-            track,
-            source_line,
-            style,
-            lane,
-            center_override=False,
-        )
-        if n3_main_center
-        else resolve_line_x_smart(
-            img_w,
-            total_w + left_ext + right_ext,
-            track,
-            source_line,
-            style,
-            lane,
-            center_override=center_override,
-        )
-        + left_ext
+    x0 = line_x if line_x is not None else _aligned_text_origin(
+        track, source_line, line, style, img_w, lane, center_override, total_w, char_widths,
+        char_gaps, intervals, active_rubies, ruby_left_ext, ruby_right_ext,
     )
     y = (
         baseline_y
@@ -1390,40 +1348,10 @@ def layout_role_line(
         style,
         intervals,
     )
-    left_ext = ruby_left_ext
-    right_ext = ruby_right_ext
     total_w = measure_layout.total_width + sum(char_gaps)
-    if center_override is None:
-        center_override = line_center_override(track, source_line, style)
-    n3_main_center = (
-        style.layout_semantics == "n3_1074"
-        and not center_override
-        and style.line_horizontal_layout == "asymmetric"
-        and line_lane_alignment(track, source_line, style, lane) == "center"
-    )
-    x0 = (
-        line_x
-        if line_x is not None
-        else resolve_line_x_smart(
-            img_w,
-            total_w,
-            track,
-            source_line,
-            style,
-            lane,
-            center_override=False,
-        )
-        if n3_main_center
-        else resolve_line_x_smart(
-            img_w,
-            total_w + left_ext + right_ext,
-            track,
-            source_line,
-            style,
-            lane,
-            center_override=center_override,
-        )
-        + left_ext
+    x0 = line_x if line_x is not None else _aligned_text_origin(
+        track, source_line, line, style, img_w, lane, center_override, total_w, char_widths,
+        char_gaps, intervals, active_rubies, ruby_left_ext, ruby_right_ext,
     )
     y = (
         baseline_y

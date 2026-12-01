@@ -10,6 +10,7 @@ from krok_helper.subtitle_render.engine.layout.layout_context import _LAYOUT_PAS
 from krok_helper.subtitle_render.engine.ruby.selection import (
     effective_ruby_for_target,
     ruby_target_indices,
+    ruby_target_x_range,
 )
 from krok_helper.subtitle_render.engine.ruby.style import (
     build_ruby_font,
@@ -99,12 +100,8 @@ def ruby_layout_units(
     base_text: str | None = None,
 ) -> list[tuple[str, float, float]]:
     origins = ruby_layout_origins(
-        units,
-        ruby_metrics,
-        x,
-        target_width,
-        style=style,
-        base_text=base_text,
+        units, ruby_metrics, x, target_width, style=style, base_text=base_text,
+        translation_invariant=bool(style and style.include_ruby_in_line_width and not style.vertical),
     )
     return [
         (unit, origin + offset, width)
@@ -114,11 +111,11 @@ def ruby_layout_units(
 
 def ruby_layout_origins(
     units: list[str], ruby_metrics: QFontMetrics, x: int | float, target_width: int | float | None,
-    *, style: Style | None = None, base_text: str | None = None,
+    *, style: Style | None = None, base_text: str | None = None, translation_invariant: bool = False,
 ) -> list[tuple[str, float, float, float]]:
     """Qt measurement adapter for shared N3 ruby placement."""
     return measured_ruby_origins(ruby_unit_layouts(units, ruby_metrics, style), x, target_width,
-                                 style=style, base_text=base_text)
+                                 style=style, base_text=base_text, translation_invariant=translation_invariant)
 
 
 def ruby_layout_draw_bounds(
@@ -145,6 +142,20 @@ def ruby_layout_draw_bounds(
         min(origin for _unit, origin, _width, _offset in origins),
         max(origin + width for _unit, origin, width, _offset in origins),
     )
+
+
+def ruby_layout_ink_bounds(units, metrics, left, target_width, *, style, base_text,
+                           translation_invariant=False):
+    """Translate the measured ink of each reading unit to its final layout origin."""
+    measured = ruby_unit_layouts(units, metrics, style)
+    origins = measured_ruby_origins(measured, left, target_width, style=style, base_text=base_text,
+                                    translation_invariant=translation_invariant)
+    bounds = [(origin + ink_left, origin + ink_right)
+              for (_, origin, _, _), (_, _, _, ink_left, ink_right) in zip(origins, measured, strict=True)
+              if ink_right > ink_left]
+    if not bounds:
+        return None
+    return min(left for left, _ in bounds), max(right for _, right in bounds)
 
 
 def _ruby_measure_key(style: Style) -> tuple:
@@ -248,6 +259,40 @@ def ruby_unit_layouts(
         _RUBY_UNIT_LAYOUT_CACHE.clear()
     _RUBY_UNIT_LAYOUT_CACHE[layout_key] = result
     return result
+
+
+def positioned_ruby_targets(line, intervals, char_x_ranges, rubies, style):
+    """Resolve the same target cells, styles and spans for drawing and alignment."""
+    lower_rubies = []
+    if style.lower_ruby_enabled:
+        from krok_helper.subtitle_render.engine.ruby.lower import lower_rubies_for_line
+        lower_rubies = lower_rubies_for_line(line, rubies, intervals, style)
+    for ruby in [*rubies, *lower_rubies]:
+        indices = ruby_target_indices(ruby, line, intervals)
+        if not indices:
+            continue
+        target_range = ruby_target_x_range(ruby, line, intervals, char_x_ranges)
+        if target_range is None:
+            continue
+        paint_ruby = effective_ruby_for_target(ruby, indices, intervals)
+        lower = ruby in lower_rubies
+        brush_style = ruby.render_style if lower else ruby_style_for_target_indices(style, line, indices)
+        ruby_style = ruby_script_stroke_style(brush_style, paint_ruby.reading)
+        yield paint_ruby, indices, target_range, brush_style, ruby_style, lower
+
+
+def ruby_ink_spans(line, intervals, char_x_ranges, rubies, style):
+    for reading, _, (left, right), _, ruby_style, _ in positioned_ruby_targets(
+        line, intervals, char_x_ranges, rubies, style
+    ):
+        font = build_ruby_font_for_text(ruby_style, reading.reading)
+        ink = ruby_layout_ink_bounds(
+            _ruby_utopia_visual_units(reading.reading), QFontMetrics(font), left, max(right - left, 1),
+            style=ruby_style, base_text=reading.kanji, translation_invariant=True,
+        )
+        if ink is not None:
+            pad = (ruby_stroke_width(ruby_style) + ruby_stroke2_width(ruby_style)) / 2
+            yield ink[0] - pad, ink[1] + pad
 
 
 def ruby_char_gaps(
@@ -357,14 +402,9 @@ def _ruby_char_gaps_uncached(
     def lower_ink_bounds(span, left, target_width):
         _first, _last, paint_ruby, ruby, ruby_style = entries[span.key]
         metrics = QFontMetrics(build_ruby_font_for_text(ruby_style, paint_ruby.reading))
-        units = ruby_unit_layouts(_ruby_utopia_visual_units(paint_ruby.reading), metrics, ruby_style)
-        origins = measured_ruby_origins(units, left, target_width, style=ruby_style, base_text=ruby.kanji)
-        bounds = [(origin + ink_left, origin + ink_right)
-                  for (_text, origin, _width, _offset), (_unit, _w, _o, ink_left, ink_right)
-                  in zip(origins, units) if ink_right > ink_left]
-        if not bounds:
-            return draw_bounds(span, left, target_width)
-        return min(bound[0] for bound in bounds), max(bound[1] for bound in bounds)
+        ink = ruby_layout_ink_bounds(_ruby_utopia_visual_units(paint_ruby.reading), metrics, left,
+                                     target_width, style=ruby_style, base_text=ruby.kanji)
+        return ink if ink is not None else draw_bounds(span, left, target_width)
 
     return resolve_ruby_spacing(char_widths, style, spans, draw_bounds=draw_bounds,
                                 main_ink_bounds=main_ink_bounds, lower_ink_bounds=lower_ink_bounds)

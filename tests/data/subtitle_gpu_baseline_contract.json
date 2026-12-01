@@ -194,6 +194,10 @@
         "feature": "F01",
         "render_metadata": true
       },
+      "include_ruby_in_line_width": {
+        "feature": "F03",
+        "render_metadata": true
+      },
       "lower_ruby_enabled": {
         "feature": "F04",
         "render_metadata": true

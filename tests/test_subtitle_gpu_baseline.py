@@ -21,7 +21,7 @@ def cases(qapp, tmp_path_factory):
 def test_model_and_enum_inventory_requires_explicit_review_for_new_fields():
     frozen = json.loads((ROOT / "tests/data/subtitle_gpu_baseline_contract.json").read_text(encoding="utf8"))
     assert contract() == frozen
-    assert len(frozen["models"]["Style"]) == 282
+    assert len(frozen["models"]["Style"]) == 283
     for name in ("lit_bpm_enabled", "lit_bpm"):
         assert frozen["models"]["Style"][name]["feature"] == "F23"
         assert frozen["models"]["Style"][name]["render_metadata"] is False

@@ -822,7 +822,10 @@ ProbeResult Direct2DGpuBackend::renderFrameInternal(
     };
     const auto lineAnchorBounds = [&](const Impl::CachedLine &line) {
         auto bounds = line.bounds;
-        if (!line.style.vertical) {
+        if (line.outlinedLineSpan) {
+            bounds.left = line.outlinedLineSpan->first;
+            bounds.right = line.outlinedLineSpan->second;
+        } else if (!line.style.vertical) {
             if (line.style.layoutSemantics == "n3_1074") {
                 bounds = line.fillBounds;
                 for (const auto &ruby : line.rubies) {

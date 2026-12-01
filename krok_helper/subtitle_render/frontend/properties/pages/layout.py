@@ -202,6 +202,13 @@ class LayoutPropertyPageBuilder:
         )
         grid.add_field("排布", host._ruby_alignment_combo)
         layout.addWidget(grid)
+        host._include_ruby_in_line_width_check = caption(CheckBox("行宽包含注音", section))
+        bind(host._include_ruby_in_line_width_check.setToolTip,
+             "横排时，根据正文、上方注音和下方注音的可见边缘（含描边）对齐整行。此设置适用于工程内的所有布局。")
+        host._include_ruby_in_line_width_check.toggled.connect(
+            lambda checked: host._update_style(_force_global=True, include_ruby_in_line_width=checked)
+        )
+        layout.addWidget(host._include_ruby_in_line_width_check)
         host._lower_ruby_enabled_check = caption(CheckBox("生成下层罗马音注音", section))
         bind(host._lower_ruby_enabled_check.setToolTip, "横排字幕：根据已有注音及正文假名生成下层罗马音，沿用原有分组与走字时间。"
             "转换选项沿用打轴模块的自动注音设置。"

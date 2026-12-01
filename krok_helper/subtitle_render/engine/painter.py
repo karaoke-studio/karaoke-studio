@@ -642,6 +642,8 @@ from krok_helper.subtitle_render.engine.render.elements.horizontal import (
     utopia_ruby_scope_rect as _utopia_ruby_scope_rect,
     utopia_scope_id as _utopia_scope_id,
 )
+from krok_helper.subtitle_render.engine.render.elements.horizontal.positioning import horizontal_ink_anchor as _horizontal_ink_anchor
+from krok_helper.subtitle_render.engine.text.layout import positioned_glyph_path as _positioned_glyph_path
 from krok_helper.subtitle_render.engine.render.elements.horizontal.layout import (
     lower_annotation_ink_rect as _lower_annotation_ink_rect,
 )
@@ -2464,10 +2466,13 @@ def _resolve_sayatoo_line_layouts(
             render_line, char_widths, active_rubies, line_style
         )
         text_w = _line_text_width(char_widths, line_style) + sum(char_gaps)
-        # 行盒左右不给描边留位（见 _line_total_width），只让 ruby 溢出撑开。
-        left_ext = ruby_left
-        right_ext = ruby_right
-        text_line_w = max(int(round(text_w)) + left_ext + right_ext, 1)
+        if line_style.include_ruby_in_line_width and not line_style.vertical:
+            text_left, text_right = _horizontal_ink_anchor(
+                render_line, line_style, char_widths, char_gaps, None, active_rubies,
+            )
+        else:
+            text_left, text_right = -ruby_left, text_w + ruby_right
+        text_line_w = max(int(round(text_right - text_left)), 1)
         center_line = _line_center_override(track, line, line_style)
         signal_x: float | None = None
         # 信号模块关闭时下方 if 不进入，但 _SayatooLineLayout 构造恒引用
@@ -2515,11 +2520,11 @@ def _resolve_sayatoo_line_layouts(
             if signal_metrics.is_volume:
                 natural_left = draw_left - _signal_offset_x(active_signal_style)
                 natural_right = natural_left + signal_metrics.group_width
-                union_left = min(-float(left_ext), natural_left)
-                union_right = max(float(text_w) + right_ext, natural_right)
+                union_left = min(text_left, natural_left)
+                union_right = max(text_right, natural_right)
             else:
-                union_left = -float(left_ext)
-                union_right = float(text_w) + right_ext
+                union_left = text_left
+                union_right = text_right
             union_w = max(int(round(union_right - union_left)), 1)
             union_x = _resolve_line_x_smart(
                 img_w, union_w, track, line, line_style, display_line.lane,
@@ -2573,7 +2578,7 @@ def _resolve_sayatoo_line_layouts(
                     img_w, text_line_w, track, line, line_style, display_line.lane,
                     center_override=center_line,
                 )
-                + left_ext
+                - text_left
             )
         if int(getattr(line, "layout_index", 0) or 0) > 0:
             # 行引用了额外布局 → 垂直几何（锚点/余白/行距/行数）按该布局单独解析。
@@ -6559,12 +6564,9 @@ def _paint_line_with_character_transition(
                     )
                 )
             else:
-                glyph_path = QPainterPath()
-                glyph_path.addText(
-                    float(glyph_left + path_offset_x), float(baseline_y),
-                    glyph_font, glyph.text,
-                )
-                path.addPath(_embolden_glyph_path(glyph_path, glyph_font))
+                path.addPath(_positioned_glyph_path(
+                    glyph.text, glyph_font, float(glyph_left + path_offset_x), float(baseline_y), style,
+                ))
         paint_path = path
         paint_rect = line_rect
         paint_left = float(left)
@@ -7648,9 +7650,7 @@ def _paint_ruby_text_fragment(
     horizontal_gradient_rect: QRectF | None = None,
     scanline_params: _ScanlineParams | None = None,
 ) -> None:
-    path = QPainterPath()
-    path.addText(float(x), float(baseline_y), ruby_font, text)
-    path = _embolden_glyph_path(path, ruby_font)
+    path = _positioned_glyph_path(text, ruby_font, float(x), float(baseline_y), style)
     rect = QRectF(
         float(x),
         float(baseline_y - ruby_metrics.ascent()),

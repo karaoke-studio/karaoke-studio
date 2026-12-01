@@ -701,6 +701,7 @@ struct RenderConfig {
     // 行背景带为全局样式字段（不按角色/歌手分层）。
     LineBandConfig lineBand;
     QString layoutSemantics = QStringLiteral("legacy");
+    bool includeRubyInLineWidth = false;
     int lineYMarginPx = 80;
     int lineGapPx = 90;
     int lineLeadInMs = 1800;
