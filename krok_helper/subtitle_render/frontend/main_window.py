@@ -1878,6 +1878,8 @@ class SubtitleRenderWindow(QWidget):
 
     def _hide_preview_window_for_context(self) -> None:
         """Pause and hide without treating the action as a user close."""
+        if hasattr(self, "_property_panel"):
+            self._property_panel.set_role_sample_context_allowed(False)
         if not hasattr(self, "_preview_window"):
             return
         self._preview_window_controller.hide(
@@ -1889,10 +1891,14 @@ class SubtitleRenderWindow(QWidget):
         """Keep the top-level preview inside the preview-tab lifecycle."""
         if not hasattr(self, "_preview_window"):
             return
+        # 视频与样字共用编辑页/工作流/导出条件，各自保留用户是否主动打开过窗口。
+        allowed = self._preview_window_context_allowed()
+        if hasattr(self, "_property_panel"):
+            self._property_panel.set_role_sample_context_allowed(allowed)
         self._preview_window_controller.sync(
             self._preview_window,
             self._transport_bar,
-            context_allowed=self._preview_window_context_allowed(),
+            context_allowed=allowed,
         )
 
     def _request_preview_window(self) -> None:
