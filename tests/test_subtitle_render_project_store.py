@@ -3702,7 +3702,7 @@ def test_lyrics_table_shows_global_and_overridden_line_effects(qapp):
     assert panel.table_widget.columnCount() == 5
     assert panel.table_widget.horizontalHeaderItem(lyrics_list.COL_EFFECT).text() == "特效"
     assert panel.table_widget.item(0, lyrics_list.COL_EFFECT).text() == "全局：淡入 / 淡出"
-    assert panel.table_widget.item(1, lyrics_list.COL_EFFECT).text() == "滑入 / 无"
+    assert panel.table_widget.item(1, lyrics_list.COL_EFFECT).text() == "整行移动 · 横向滑动 / 无"
 
 
 def _role_style() -> Style:
