@@ -4260,7 +4260,12 @@ def test_subtitle_render_window_delegates_n3_import_commands() -> None:
         and isinstance(node.func.value, ast.Attribute)
         and node.func.value.attr == "_n3_import_controller"
     }
-    assert controller_calls == {"choose_path", "load"}
+    assert controller_calls == {"choose_path"}
+    load_worker = next(node for method in window_class.body
+                       if isinstance(method, ast.FunctionDef) and method.name == "_import_n3_project_path"
+                       for node in ast.walk(method) if isinstance(node, ast.Call)
+                       and isinstance(node.func, ast.Name) and node.func.id == "_N3ImportWorker")
+    assert ast.unparse(load_worker.args[1]) == "self._n3_import_controller.load"
 
 def test_subtitle_render_window_delegates_preview_window_state() -> None:
     window_path = ROOT / "frontend" / "main_window.py"

@@ -13,9 +13,9 @@ from krok_helper.subtitle_render.frontend.properties.controls.grouped_animation_
 
 
 @pytest.mark.parametrize(("scope", "old_id", "expected", "family_name", "count"), (
-    ("entry", "snow_solid", "雪花（实心）", "飘舞", 24),
-    ("exit", "rise", "向上移动", "整行移动", 24),
-    ("sing_fx", "twinkle_classic", "原地闪烁（旧版）", "星光闪烁", 9),
+    ("entry", "snow_solid", "雪花（实心）", "飘舞", 25),
+    ("exit", "rise", "向上移动", "整行移动", 25),
+    ("sing_fx", "twinkle_classic", "原地闪烁（旧版）", "星光闪烁", 10),
     ("scanline_effect", "snow_solid", "实心", "雪花", 6),
 ))
 def test_read_old_style_reselect_family_and_edit_with_keyboard(qapp, scope, old_id, expected, family_name, count):
