@@ -39,7 +39,7 @@ from PyQt6.QtCore import (
     QTimer,
     pyqtSignal as Signal,
 )
-from PyQt6.QtGui import QBrush, QColor, QFont, QIcon, QKeySequence, QPainter, QPainterPath, QPen, QPixmap
+from PyQt6.QtGui import QBrush, QColor, QFont, QIcon, QKeySequence, QPainter, QPen, QPixmap
 from PyQt6.QtWidgets import (
     QAbstractItemView,
     QApplication,
@@ -84,13 +84,12 @@ from krok_helper.qfluent_compat import ModelessDialog, hide_fluent_tooltip, show
 from krok_helper.subtitle_render.frontend.widgets.role_colors import (
     role_swatch_icon as _swatch_icon_uncached,
     scheme_swatch_color as _scheme_swatch_color,
-    scheme_swatch_fill as _scheme_swatch_fill,
-    paint_fill_swatch,
+    role_swatch_state,
     scheme_color_tooltip,
     swatch_key,
     swatch_icon_from_pixmap,
 )
-from krok_helper.subtitle_render.domain.paint import PaintFill
+from krok_helper.subtitle_render.domain.paint import KaraokeColorState
 from krok_helper.subtitle_render.engine.layout.display.section_edges import (
     apply_section_edge_animation,
     section_edge_line_flags,
@@ -660,10 +659,6 @@ _SWATCH_ICON_CACHE_MAX = 256
 _SWATCH_REFRESH_DEBOUNCE_MS = 250
 
 
-def _swatch_cache_key(color: PaintFill | QColor | None) -> tuple:
-    return swatch_key(color)
-
-
 def _cached_icon(key: tuple, build) -> QIcon:
     icon = _SWATCH_ICON_CACHE.get(key)
     if icon is None:
@@ -676,36 +671,29 @@ def _cached_icon(key: tuple, build) -> QIcon:
     return icon
 
 
-def _swatch_icon(color: PaintFill | QColor | None) -> QIcon:
+def _swatch_icon(color: KaraokeColorState | QColor | None) -> QIcon:
     """圆形配色色点；``None``（未定义方案）画空心灰圈。"""
-    return _cached_icon(("solid", *_swatch_cache_key(color)), lambda: _swatch_icon_uncached(color))
+    return _cached_icon(("single", swatch_key(color)), lambda: _swatch_icon_uncached(color))
 
 
-def _mixed_swatch_icon(colors: list[PaintFill | QColor | None]) -> QIcon:
-    """混合角色行的双色点（左右各半圆，取行内前两种代表色）。"""
-    key = ("mixed",) + tuple(
-        _swatch_cache_key(color) for color in (colors + [None, None])[:2]
-    )
-    return _cached_icon(key, lambda: _mixed_swatch_icon_uncached(colors))
+def _mixed_swatch_icon(colors: list[KaraokeColorState | None]) -> QIcon:
+    """行内前两个角色各占半圆，两侧分别保留自己的文字色和描边色。"""
+    halves = (colors + [None, None])[:2]
+    key = ("mixed", *(swatch_key(color) for color in halves))
+    return _cached_icon(key, lambda: _mixed_swatch_icon_uncached(halves))
 
 
-def _mixed_swatch_icon_uncached(colors: list[PaintFill | QColor | None]) -> QIcon:
+def _mixed_swatch_icon_uncached(halves: list[KaraokeColorState | None]) -> QIcon:
     pixmap = QPixmap(24, 24)
     pixmap.fill(Qt.GlobalColor.transparent)
     painter = QPainter(pixmap)
     painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-    halves = (colors + [None, None])[:2]
     for index, color in enumerate(halves):
         painter.save()
-        circle = QPainterPath()
-        circle.addEllipse(QRectF(5, 5, 14, 14))
-        painter.setClipPath(circle)
-        painter.setClipRect(QRectF(5 + index * 7, 5, 7, 14), Qt.ClipOperation.IntersectClip)
-        paint_fill_swatch(painter, QRectF(5, 5, 14, 14), color if color is not None else QColor(148, 163, 184, 120))
+        painter.setClipRect(index * 12, 0, 12, 24)
+        # 直接裁切同一个角色图标，保证混合行的渐变方向与单角色预览一致。
+        _swatch_icon(color).paint(painter, 0, 0, 24, 24)
         painter.restore()
-    painter.setBrush(Qt.BrushStyle.NoBrush)
-    painter.setPen(QPen(QColor(0, 0, 0, 64), 1.5))
-    painter.drawEllipse(5, 5, 14, 14)
     painter.end()
     return swatch_icon_from_pixmap(pixmap)
 
@@ -858,6 +846,8 @@ _LAYOUT_PRESENTATION_FIELDS: tuple[str, ...] = (
 """会改变行内容或列宽的字段——只有它们需要重新量列宽。"""
 
 _SWATCH_PRESENTATION_FIELDS: tuple[str, ...] = (
+    "base_color",
+    "stroke_color",
     "fill_color",
     "karaoke_colors",
     "custom_style_schemes",
@@ -1356,7 +1346,7 @@ class _CharRoleDialog(EditorDialogLanguage, ModelessDialog):
             bind(button.setText, text)
         button.setProperty("roleLabel", label)
         swatch_role = label or self._default_swatch_role
-        button.setIcon(_swatch_icon(_scheme_swatch_fill(self._style, swatch_role)))
+        button.setIcon(_swatch_icon(role_swatch_state(self._style, swatch_role)))
         button.clicked.connect(
             lambda _checked=False, l=label: self._chips.apply_role(l or None)
         )
@@ -1514,6 +1504,7 @@ class LyricsPanel(DropPanel):
         themed(self, self._panel_qss)
 
         self._style: Style = Style()
+        self._role_swatch_states: dict[str, KaraokeColorState | None] = {}
         self._track: Optional[TimingTrack] = None
         self._title_mode = False
         self._role_options: list[str] = []
@@ -1749,6 +1740,7 @@ class LyricsPanel(DropPanel):
         """样式（布局 / 配色方案）变化时刷新色点、对齐与双行分组。"""
         previous = self._style
         self._style = style
+        self._role_swatch_states.clear()
         if not self._populated:
             return
         # 字号、描边、发光这类只影响画面的字段占了属性面板绝大多数控件，
@@ -1782,7 +1774,8 @@ class LyricsPanel(DropPanel):
                     self._refresh_layout_columns()
             else:
                 self._refresh_effect_column()
-            if absorb_swatch:
+            if (absorb_swatch or swatch_changed) and not (layout_changed and animation_changed):
+                # 窄刷新也要吸收同一批样式里的改色，只有整表刷新会自行重画角色列。
                 self._refresh_role_swatch_column()
             return
         # 只有色点变了：攒起来，停手后再刷一次。
@@ -1797,6 +1790,13 @@ class LyricsPanel(DropPanel):
         if self._populated:
             self._refresh_role_swatch_column()
 
+    def _swatch_state_for(self, role: str) -> KaraokeColorState | None:
+        """同一份样式中每个角色只解析一次，避免长歌词逐行合并旧方案。"""
+        name = role or (TITLE_SCHEME_NAME if self._title_mode else "")
+        if name not in self._role_swatch_states:
+            self._role_swatch_states[name] = role_swatch_state(self._style, name)
+        return self._role_swatch_states[name]
+
     def _role_swatch_icon_for(
         self, line: Optional[TimingLine], role: str
     ) -> QIcon:
@@ -1809,21 +1809,8 @@ class LyricsPanel(DropPanel):
             for label in _line_role_labels(line):
                 if label not in seen:
                     seen.append(label)
-            return _mixed_swatch_icon(
-                [
-                    _scheme_swatch_fill(
-                        self._style,
-                        label or (TITLE_SCHEME_NAME if self._title_mode else ""),
-                    )
-                    for label in seen[:2]
-                ]
-            )
-        return _swatch_icon(
-            _scheme_swatch_fill(
-                self._style,
-                role or (TITLE_SCHEME_NAME if self._title_mode else ""),
-            )
-        )
+            return _mixed_swatch_icon([self._swatch_state_for(label) for label in seen[:2]])
+        return _swatch_icon(self._swatch_state_for(role))
 
     def _role_swatch_tooltip_for(self, line: Optional[TimingLine], role: str) -> str:
         labels = list(dict.fromkeys(_line_role_labels(line))) if line is not None and _line_role_mixed(line) else [role]
@@ -3634,7 +3621,7 @@ class LyricsPanel(DropPanel):
             menu.addSeparator()
         for display, name, swatch_name in choices:
             action = Action(
-                _swatch_icon(_scheme_swatch_fill(self._style, swatch_name)),
+                _swatch_icon(self._swatch_state_for(swatch_name)),
                 display,
                 menu,
             )

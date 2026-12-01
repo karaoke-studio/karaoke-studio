@@ -7,7 +7,7 @@ from qfluentwidgets import FluentIcon as FIF
 from krok_helper.subtitle_render.frontend.properties.controls.inputs import WheelFocusedComboBox
 from krok_helper.subtitle_render.frontend.widgets.theme import palette
 from krok_helper.subtitle_render.frontend.widgets.role_colors import role_swatch_icon, swatch_key
-from krok_helper.subtitle_render.domain.paint import PaintFill
+from krok_helper.subtitle_render.domain.paint import KaraokeColorState
 
 
 class RoleTargetComboBox(WheelFocusedComboBox):
@@ -23,14 +23,15 @@ class RoleTargetComboBox(WheelFocusedComboBox):
         font.setWeight(QFont.Weight.DemiBold)
         self.setFont(font)
 
-    def set_identity(self, color: QColor | None, *, global_target: bool, fill: PaintFill | None = None) -> None:
+    def set_identity(self, color: QColor | None, *, global_target: bool, state: KaraokeColorState | None = None) -> None:
+        """背景按角色标识色着色，小圆点独立预览走字前的文字和描边。"""
         color = QColor(color) if color is not None and color.isValid() else None
-        key = (swatch_key(fill if fill is not None else color), global_target)
+        key = (swatch_key(state), global_target)
         if color == self._identity_color and key == self._identity_key:
             return
         self._identity_key = key
         self._identity_color = color
-        self._identity_icon = role_swatch_icon(fill if fill is not None else color)
+        self._identity_icon = role_swatch_icon(state)
         self._global_target = global_target
         self.update()
 

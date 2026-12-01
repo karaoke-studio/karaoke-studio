@@ -74,7 +74,7 @@ from qfluentwidgets import (
 from krok_helper.qfluent_compat import install_fluent_tooltip
 from krok_helper.subtitle_render.frontend.properties.controls.role_target import RoleTargetComboBox
 from krok_helper.subtitle_render.frontend.widgets.role_colors import (
-    role_swatch_icon, scheme_swatch_color, scheme_swatch_fill,
+    role_swatch_icon, role_swatch_state, scheme_swatch_color,
 )
 from krok_helper.subtitle_render.frontend.properties.controls.effects_card_locator import EffectsCardTabs
 from krok_helper.subtitle_render.frontend.properties.controls.page_navigation import (
@@ -6136,7 +6136,7 @@ class PropertyPanel(QWidget):
         self._singer_combo.set_identity(
             scheme_swatch_color(self._style, name) if name else None,
             global_target=name is None,
-            fill=scheme_swatch_fill(self._style, name) if name else None,
+            state=role_swatch_state(self._style, name) if name else None,
         )
         target = t("正在编辑：{name}", name=self._current_target_label())
         bind(self._singer_combo.setAccessibleName, target)
@@ -6149,8 +6149,8 @@ class PropertyPanel(QWidget):
         for index in range(self._singer_combo.count()):
             key = self._singer_combo.itemData(index)
             name = key.removeprefix(_CUSTOM_SCHEME_PREFIX) if isinstance(key, str) else ""
-            fill = scheme_swatch_fill(self._style, name) if key != _GLOBAL_SCHEME_KEY else neutral
-            self._singer_combo.setItemIcon(index, role_swatch_icon(fill if fill is not None else neutral))
+            state = role_swatch_state(self._style, name) if key != _GLOBAL_SCHEME_KEY else None
+            self._singer_combo.setItemIcon(index, role_swatch_icon(state if state is not None else neutral))
 
     def _add_custom_scheme(self, name: Optional[str] = None) -> None:
         if name is None or isinstance(name, bool):

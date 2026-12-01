@@ -9968,7 +9968,7 @@ def test_style_preset_manager_dialog_saves_current_scheme(qapp):
 @pytest.mark.parametrize("mode", ["solid", "gradient_horizontal", "gradient_vertical", "split_vertical", "image"])
 def test_style_preset_swatches_use_saved_matrix_and_keep_list_concise(qapp, tmp_path, mode):
     from krok_helper.subtitle_render.frontend.widgets.role_colors import (
-        role_swatch_icon, scheme_swatch_fill,
+        role_swatch_icon, role_swatch_state,
     )
 
     texture = QImage(8, 8, QImage.Format.Format_ARGB32)
@@ -10006,14 +10006,55 @@ def test_style_preset_swatches_use_saved_matrix_and_keep_list_concise(qapp, tmp_
         assert image.pixelColor(38, 3).red() > 200
         assert image.pixelColor(38, 18).blue() > 200
 
-    role_fill = scheme_swatch_fill(Style(custom_style_schemes={"测试角色": scheme}), "测试角色")
-    role_image = role_swatch_icon(role_fill).pixmap(24, 24).toImage()
+    # 把同一组渐变/图片放在走字前，检查角色图标两层分别取对字段。
+    before = KaraokeColorState(text=after, stroke=PaintFill(color="#123456"))
+    role_scheme = replace(scheme, karaoke_colors=KaraokeColors(before=before))
+    state = role_swatch_state(Style(custom_style_schemes={"测试角色": role_scheme}), "测试角色")
+    role_image = role_swatch_icon(state).pixmap(24, 24).toImage()
+    assert role_image.pixelColor(4, 12) == QColor("#123456")
     if mode in {"solid", "image"}:
         assert role_image.pixelColor(12, 12) == QColor("#FF0000")
     elif mode == "gradient_horizontal":
         assert role_image.pixelColor(7, 12).red() > role_image.pixelColor(16, 12).red()
     else:
         assert role_image.pixelColor(12, 7).red() > role_image.pixelColor(12, 16).red()
+
+
+@pytest.mark.parametrize("scale", [1.0, 1.25, 1.5, 2.0])
+def test_role_swatch_uses_target_pixel_grid(qapp, scale):
+    """收起态的直接绘制与菜单索取的位图都在目标设备的像素网格上画圆。"""
+    from PyQt6.QtGui import QIcon, QPainter
+    from krok_helper.subtitle_render.frontend.widgets.role_colors import role_swatch_icon
+
+    state = KaraokeColorState(text=PaintFill(color="#F2E6FF"), stroke=PaintFill(color="#603882"))
+    icon = role_swatch_icon(state)
+    logical = QSize(24, 24)
+    physical = logical * scale
+    surface = QImage(physical, QImage.Format.Format_ARGB32_Premultiplied)
+    surface.setDevicePixelRatio(scale)
+    surface.fill(Qt.GlobalColor.transparent)
+    painter = QPainter(surface)
+    icon.paint(painter, QRect(QPoint(0, 0), logical))
+    painter.end()
+
+    # 菜单选中态也保留原色；高倍率时不能把原先的 24 像素放大充数。
+    pixmap = icon.pixmap(logical, scale, QIcon.Mode.Selected)
+    assert pixmap.size() == physical
+    assert pixmap.devicePixelRatio() == pytest.approx(scale)
+    menu = pixmap.toImage()
+    for image in (surface, menu):
+        assert image.pixelColor(round(12 * scale), round(12 * scale)) == QColor("#F2E6FF")
+        assert image.pixelColor(round(4 * scale), round(12 * scale)) == QColor("#603882")
+    if scale > 1:
+        enlarged = icon.pixmap(logical, 1.0).toImage().scaled(
+            physical, Qt.AspectRatioMode.IgnoreAspectRatio, Qt.TransformationMode.SmoothTransformation,
+        )
+        # 检查斜向边缘的抗锯齿覆盖率，排除「低清位图 + 平滑插值」。
+        for image in (surface, menu):
+            assert any(
+                abs(image.pixelColor(x, y).alpha() - enlarged.pixelColor(x, y).alpha()) > 10
+                for x in range(physical.width() // 2) for y in range(physical.height() // 2)
+            )
 
 
 def test_style_preset_swatches_keep_legacy_colors_and_show_transparency(qapp):
@@ -12779,15 +12820,21 @@ def test_role_navigation_selects_target_without_card_header(qapp):
     assert not hasattr(panel._font_color_section, "header")
 
     schemes = dict(panel.subtitle_style.custom_style_schemes)
-    schemes["主唱"] = replace(schemes["主唱"], fill_color="#39C5BB", karaoke_colors=None)
+    schemes["主唱"] = replace(
+        schemes["主唱"], base_color="#F0E1D2", stroke_color="#123456",
+        fill_color="#39C5BB", karaoke_colors=None,
+    )
     panel.set_style(replace(panel.subtitle_style, custom_style_schemes=schemes))
     assert panel._singer_combo._identity_color == QColor("#39C5BB")
     menu = panel._singer_combo._createComboMenu()
     for index in range(panel._singer_combo.count()):
         assert not panel._singer_combo.itemIcon(index).isNull()
     role_index = panel._singer_combo.findData("custom:主唱")
-    color = panel._singer_combo.itemIcon(role_index).pixmap(24, 24).toImage().pixelColor(12, 12)
-    assert color == QColor("#39C5BB")
+    # 收起和展开显示同一个双色图标；角色背景仍使用走字后的标识色。
+    menu_image = panel._singer_combo.itemIcon(role_index).pixmap(24, 24).toImage()
+    assert panel._singer_combo._identity_icon.pixmap(24, 24).toImage() == menu_image
+    assert menu_image.pixelColor(12, 12) == QColor("#F0E1D2")
+    assert menu_image.pixelColor(4, 12) == QColor("#123456")
     menu.deleteLater()
 
     panel._singer_combo.setCurrentIndex(0)  # 回全局默认

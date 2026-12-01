@@ -6,6 +6,7 @@ import os
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import pytest
+from PyQt6.QtGui import QColor
 from PyQt6.QtWidgets import QApplication, QWidget
 
 from krok_helper.subtitle_render.engine.layout.page.plan import (
@@ -187,21 +188,22 @@ def test_swatch_flush_updates_role_column_only(qapp):
 
     before = icon_center_color()
 
-    panel.set_style(replace(style, fill_color="#FF0000"))
+    panel.set_style(replace(style, base_color="#FF0000"))
     panel._flush_swatch_refresh()
 
     after = icon_center_color()
-    # 无方案行取全局 fill_color 作代表色：色点应变红。
+    # 无角色行预览全局方案走字前的文字和描边，修改其一即可触发窄刷新。
     assert after.name().lower() == "#ff0000"
     assert before.name().lower() != after.name().lower()
     assert content_item.text() == "sentinel-content"
     assert effect_item.text() == "sentinel-effect"
 
-    # 窄刷新与整表刷新共用同一取色口径：整表刷新（布局签名变化）后色点颜色一致。
+    # 同批修改描边和布局时，布局列和角色列都要更新。
     panel.set_style(
-        replace(style, fill_color="#FF0000", line_alignments=["left", "left"])
+        replace(style, base_color="#FF0000", stroke_color="#112233", line_alignments=["left", "left"])
     )
     assert icon_center_color().name().lower() == after.name().lower()
+    assert role_item.icon().pixmap(24, 24).toImage().pixelColor(4, 12) == QColor("#112233")
 
     panel.deleteLater()
     qapp.processEvents()
@@ -214,25 +216,35 @@ def test_gradient_swatch_refresh_invalidates_cached_icons_without_rebuilding_row
     panel = LyricsPanel()
     fill = PaintFill(mode="gradient_horizontal", color="#FF5A6F",
                      gradient_stops=[(0, "#FF0000"), (100, "#0000FF")])
-    style = Style(karaoke_colors=KaraokeColors(after=KaraokeColorState(text=fill)))
+    state = KaraokeColorState(text=fill, stroke=PaintFill(color="#FFCC00"))
+    style = Style(karaoke_colors=KaraokeColors(before=state))
     panel.set_style(style)
     panel.set_track(_track())
     role_item = panel.table_widget.item(2, COL_ROLE)
     content_item = panel.table_widget.item(2, COL_CONTENT)
     content_item.setText("sentinel")
     first = role_item.icon().pixmap(24, 24).toImage()
-    first_mixed = _mixed_swatch_icon([fill, None])
+    second_role = KaraokeColorState(text=PaintFill(color="#112233"), stroke=PaintFill(color="#445566"))
+    first_mixed = _mixed_swatch_icon([state, second_role])
+    mixed_image = first_mixed.pixmap(24, 24).toImage()
+    assert mixed_image.pixelColor(4, 12) == QColor("#FFCC00")
+    assert mixed_image.pixelColor(19, 12) == QColor("#445566")
+    assert mixed_image.pixelColor(13, 12) == QColor("#112233")
 
     changed = replace(fill, gradient_stops=[(0, "#00FF00"), (100, "#0000FF")])
-    panel.set_style(replace(style, karaoke_colors=KaraokeColors(after=KaraokeColorState(text=changed))))
+    changed_state = replace(state, text=changed)
+    panel.set_style(replace(style, karaoke_colors=KaraokeColors(before=changed_state)))
     panel._flush_swatch_refresh()
     current = role_item.icon().pixmap(24, 24).toImage()
     assert current.pixelColor(7, 12).green() > first.pixelColor(7, 12).green() + 100
     assert "#00FF00" in role_item.toolTip()
     assert panel.table_widget.item(2, COL_CONTENT) is content_item
     assert content_item.text() == "sentinel"
-    assert _mixed_swatch_icon([changed, None]).cacheKey() != first_mixed.cacheKey()
-    assert _mixed_swatch_icon([changed, None]).cacheKey() == _mixed_swatch_icon([changed, None]).cacheKey()
+    current_mixed = _mixed_swatch_icon([changed_state, second_role])
+    assert current_mixed.cacheKey() != first_mixed.cacheKey()
+    assert current_mixed.cacheKey() == _mixed_swatch_icon([changed_state, second_role]).cacheKey()
+    new_stroke = replace(changed_state, stroke=PaintFill(color="#DD0022"))
+    assert _mixed_swatch_icon([new_stroke, second_role]).cacheKey() != current_mixed.cacheKey()
 
 
 def test_loading_settings_card_is_isolated_and_fully_described(qapp):
