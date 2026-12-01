@@ -3905,6 +3905,71 @@ def test_unassigned_imported_project_role_round_trips_in_project_data(
     assert restored._style.custom_style_schemes["尚未分配"].fill_color == "#654321"
 
 
+def test_manual_role_order_survives_project_save_and_reopen(qapp, monkeypatch, tmp_path):
+    """角色排序写回 .yurika，歌词先后顺序与已有角色绑定分别保留。"""
+    monkeypatch.setenv("KARAOKE_STUDIO_SETTINGS_DIR", str(tmp_path / "settings"))
+    win = _make_window(qapp, monkeypatch)
+    lrc = _write_demo_lrc(
+        tmp_path / "roles.lrc",
+        "【主唱】[00:01:00]甲[00:02:00]\n【和声】[00:03:00]乙[00:04:00]\n",
+    )
+    assert win.load_from_lrc(lrc) is not None
+    panel = win._property_panel
+    panel._add_custom_scheme("备用")
+    panel.set_current_scheme_key("custom:和声")
+    assert panel.role_names == ["主唱", "和声", "备用"]
+    bindings = [[ch.role_label for ch in line.chars] for line in win._timing_track.lines]
+    assert win._timing_track.role_options == ["主唱", "和声"]
+    win._set_project_dirty(False)
+
+    order = ["备用", "和声", "主唱"]
+    panel.apply_role_order(order)
+    assert panel.current_scheme_key() == "custom:和声"
+    assert win._lyrics_panel._role_options == order
+    assert win.has_unsaved_changes()
+    path = tmp_path / "roles.yurika"
+    assert win._write_project(path)
+    assert load_render_project(path)["project_role_names"] == order
+    panel.apply_role_order(order)
+    assert not win.has_unsaved_changes()
+    win.close()
+
+    restored = _make_window(qapp, monkeypatch)
+    assert restored._open_project_path(path, confirm_discard=False)
+    assert restored._property_panel.role_names == restored._lyrics_panel._role_options == order
+    assert restored._property_panel.current_scheme_key() == "custom:和声"
+    assert [[ch.role_label for ch in line.chars] for line in restored._timing_track.lines] == bindings
+    assert not restored.has_unsaved_changes()
+    restored.close()
+
+
+def test_legacy_role_order_appends_deferred_subtitle_roles(qapp, monkeypatch, tmp_path):
+    """旧工程按内容初始化；副字幕加载前确认的人工顺序仍有效。"""
+    monkeypatch.setenv("KARAOKE_STUDIO_SETTINGS_DIR", str(tmp_path / "settings"))
+    main = _write_demo_lrc(
+        tmp_path / "main.lrc",
+        "【A】[00:01:00]甲[00:02:00]\n【B】[00:03:00]乙[00:04:00]\n",
+    )
+    extra = _write_demo_lrc(tmp_path / "extra.lrc", "【C】[00:05:00]丙[00:06:00]\n")
+    path = tmp_path / "legacy.yurika"
+    save_render_project(path, {
+        "subtitle_path": str(main),
+        "extra_subtitle_sources": [{"name": "副字幕", "path": str(extra)}],
+        "style": style_to_dict(Style()),
+    })
+    win = _make_window(qapp, monkeypatch)
+    assert win._open_project_path(path, confirm_discard=False)
+    win._project_deferred_load_timer.stop()
+    assert win._property_panel.role_names == ["A", "B"]
+    win._property_panel.apply_role_order(["B", "A"])
+    win._process_project_deferred_load()
+    assert win._extra_sources[0].track.role_options == ["C"]
+    assert win._property_panel.role_names == win._lyrics_panel._role_options == ["B", "A", "C"]
+    assert win._current_project_data()["project_role_names"] == ["B", "A", "C"]
+    win.discard_unsaved()
+    win.close()
+
+
 def test_replacing_lrc_preserves_all_existing_project_roles(
     qapp, monkeypatch, tmp_path
 ):

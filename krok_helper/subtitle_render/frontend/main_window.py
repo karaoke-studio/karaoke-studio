@@ -2541,12 +2541,14 @@ class SubtitleRenderWindow(QWidget):
         )
         # 布局目录随工程自包含：打开 .yurika / N3 导入不再自动把工程里的
         # 布局积累进布局预设库（2026-10 口径，入库只经手动「保存到布局库」）。
-        if plan.selected_scheme_key is not None:
-            self._selected_scheme_key = plan.selected_scheme_key
+        # 自定义角色导航在工程装配末尾才齐全。保留待选的业务键，避免提前回填落到全局默认。
+        selected_key = (
+            plan.selected_scheme_key
+            if plan.selected_scheme_key is not None
+            else self._selected_scheme_key
+        )
         self._property_panel.set_style(self._style)
         self._property_panel.mark_style_relayout_full()
-        self._property_panel.set_current_scheme_key(self._selected_scheme_key)
-        self._selected_scheme_key = self._property_panel.current_scheme_key()
         self._preview_panel.set_style(self._style)
         self._lyrics_panel.set_style(self._style)
         self._set_export_screen_controls(self._screen_settings)
@@ -2677,22 +2679,22 @@ class SubtitleRenderWindow(QWidget):
         # otherwise a transient ``【アクア】`` marker can auto-create an unrelated
         # palette before FontIndex=0 clears it back to the global N3 scheme.
         self._apply_project_role_options(plan.project_role_names)
+        self._assert_project_generation(generation)
+        self._property_panel.set_current_scheme_key(selected_key)
+        self._selected_scheme_key = self._property_panel.current_scheme_key()
 
     def _apply_project_role_options(self, project_roles: object) -> None:
+        """恢复工程保存的角色顺序，再追加歌词或标题中新发现的角色。"""
         content_roles = self._content_role_options()
+        saved_order = []
         if isinstance(project_roles, list):
-            seen = set(content_roles)
+            # 忽略已无方案也未被内容引用的旧名字，避免载入时意外复活已删除的角色。
+            available = set(content_roles).union(self._style.custom_style_schemes)
             for value in project_roles:
                 name = str(value or "").strip()
-                if (
-                    name
-                    and name != TITLE_SCHEME_NAME
-                    and name in self._style.custom_style_schemes
-                    and name not in seen
-                ):
-                    seen.add(name)
-                    content_roles.append(name)
-        self._property_panel.set_roles(content_roles)
+                if name and name != TITLE_SCHEME_NAME and name in available:
+                    saved_order.append(name)
+        self._property_panel.set_roles(list(dict.fromkeys(saved_order + content_roles)))
         self._pump_load_events()
         self._apply_project_role_names(self._property_panel.role_names)
         self._lyrics_panel.set_role_options(self._merged_role_options())
@@ -2723,8 +2725,6 @@ class SubtitleRenderWindow(QWidget):
         """Mirror the UI role registry into project-owned document state."""
         self._project_document.role_names = [str(name) for name in role_names if name]
 
-    def _queue_project_deferred_loads(
-        self,
     def _on_role_order_changed(self, role_names: list[str]) -> None:
         """确认排序后同步工程与歌词菜单；歌词按角色名绑定，只需刷新选项。"""
         if role_names == self._project_document.role_names:
@@ -2733,6 +2733,8 @@ class SubtitleRenderWindow(QWidget):
         self._lyrics_panel.set_role_options(self._merged_role_options())
         self._mark_project_dirty()
 
+    def _queue_project_deferred_loads(
+        self,
         plan: ProjectLoadPlan,
         generation: int,
         token: object,
@@ -2837,12 +2839,10 @@ class SubtitleRenderWindow(QWidget):
                     self._assert_project_generation(queue_generation)
                     if payload != self._video_path:
                         self.load_audio(payload, generation=queue_generation)
-            elif kind == "extra_subtitle_sources" and isinstance(payload, tuple):
-                sources, project_roles = payload
+            elif kind == "extra_subtitle_sources" and isinstance(payload, list):
                 self._apply_extra_subtitle_sources(
-                    sources, generation=queue_generation
+                    payload, generation=queue_generation
                 )
-                self._apply_project_role_options(project_roles)
                 refresh_tracks = True
         except ProjectTaskTimeout:
             # 超时不是取消：提示超时并清掉本队列（不能用「已取消」成功态）。
@@ -7535,6 +7535,8 @@ class SubtitleRenderWindow(QWidget):
                     source_baseline=source_baseline,
                 )
             )
+        # 延迟装配副字幕时，用户可能已调整过顺序；只追加新角色，再刷新歌词菜单。
+        self._property_panel.merge_roles(self._content_role_options())
         self._refresh_source_ui()
         if (
             not self._title_source_active
@@ -7546,7 +7548,6 @@ class SubtitleRenderWindow(QWidget):
             self._lyrics_panel.set_role_options(self._merged_role_options())
         else:
             self._refresh_lyrics_panel_source(yield_cb=self._pump_load_events)
-        self._property_panel.set_roles(self._content_role_options())
         self._sync_extra_tracks_to_preview()
         self._refresh_transport_duration()
         self._sync_subtitle_source_watcher()

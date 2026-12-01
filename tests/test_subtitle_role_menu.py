@@ -151,3 +151,54 @@ def test_drag_near_bottom_scrolls_to_roles_below_initial_view(panel, qtbot):
     QTest.mouseRelease(viewport, Qt.MouseButton.LeftButton, pos=visible_bottom)
     assert panel.role_names.index("主唱") > initial_last_row - 2
     assert panel.current_scheme_key() == "custom:上移"
+
+
+def test_two_menu_drags_save_and_reopen_with_same_lyrics(qapp, monkeypatch, tmp_path):
+    """同一个菜单连续向上拖两次，真实写盘并用另一个窗口打开工程。"""
+    from tests.test_subtitle_render_project_store import _make_window, _write_demo_lrc
+
+    monkeypatch.setenv("KARAOKE_STUDIO_SETTINGS_DIR", str(tmp_path / "settings"))
+    path = tmp_path / "角色顺序.yurika"
+    win = _make_window(qapp, monkeypatch)
+    try:
+        lrc = _write_demo_lrc(
+            tmp_path / "roles.lrc",
+            "【主唱】[00:01:00]甲[00:02:00]\n【和声】[00:03:00]乙[00:04:00]\n",
+        )
+        assert win.load_from_lrc(lrc) is not None
+        prop = win._property_panel
+        prop._add_custom_scheme("备用")
+        prop.set_current_scheme_key("custom:和声")
+        labels = [[ch.role_label for ch in line.chars] for line in win._timing_track.lines]
+        assert win._timing_track.role_options == ["主唱", "和声"]
+        win._set_project_dirty(False)
+        win.show()
+        menu = _open_menu(prop)
+        view = menu.view
+        _drag(view, _row_point(view, 4), _row_point(view, 2))
+        assert prop.role_names == ["备用", "主唱", "和声"]
+        _drag(view, _row_point(view, 4), _row_point(view, 3))
+        order = ["备用", "和声", "主唱"]
+        assert prop.role_names == win._lyrics_panel._role_options == order
+        assert win.has_unsaved_changes() and prop.current_scheme_key() == "custom:和声"
+        menu.close()
+        assert win._write_project(path) and path.is_file()
+    finally:
+        win.discard_unsaved()
+        win.close()
+
+    restored = _make_window(qapp, monkeypatch)
+    try:
+        assert restored._open_project_path(path, confirm_discard=False)
+        restored.show()
+        prop = restored._property_panel
+        menu = _open_menu(prop)
+        assert [menu.view.item(row).text().strip() for row in range(2, menu.view.count())] == order
+        assert restored._lyrics_panel._role_options == order
+        assert prop.current_scheme_key() == "custom:和声"
+        assert [[ch.role_label for ch in line.chars] for line in restored._timing_track.lines] == labels
+        assert not restored.has_unsaved_changes()
+        menu.close()
+    finally:
+        restored.discard_unsaved()
+        restored.close()

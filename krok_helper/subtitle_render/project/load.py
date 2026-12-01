@@ -735,10 +735,7 @@ class ProjectLoadPlan:
             loads.append(
                 DeferredProjectAsset(
                     "extra_subtitle_sources",
-                    (
-                        deepcopy(self.extra_subtitle_sources),
-                        deepcopy(self.project_role_names),
-                    ),
+                    deepcopy(self.extra_subtitle_sources),
                 )
             )
         return tuple(loads)

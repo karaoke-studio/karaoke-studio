@@ -201,21 +201,18 @@ def test_project_load_plan_parses_paths_and_track_payloads(tmp_path: Path) -> No
 def test_project_load_plan_builds_detached_deferred_assets(tmp_path: Path) -> None:
     background = {"kind": "image", "path": str(tmp_path / "background.png")}
     extras = [{"name": "和声", "path": str(tmp_path / "chorus.lrc")}]
-    roles = ["主唱", "和声"]
     audio = tmp_path / "missing-but-deferred.flac"
     plan = ProjectLoadPlan.from_data(
         {
             "background": background,
             "audio_path": str(audio),
             "extra_subtitle_sources": extras,
-            "project_role_names": roles,
         }
     )
 
     loads = plan.deferred_assets()
     background["path"] = "changed"
     extras[0]["name"] = "changed"
-    roles.append("changed")
 
     assert [load.kind for load in loads] == [
         "background",
@@ -223,9 +220,7 @@ def test_project_load_plan_builds_detached_deferred_assets(tmp_path: Path) -> No
         "extra_subtitle_sources",
     ]
     assert loads[0].payload["path"] != "changed"
-    deferred_extras, deferred_roles = loads[2].payload
-    assert deferred_extras[0]["name"] == "和声"
-    assert deferred_roles == ["主唱", "和声"]
+    assert loads[2].payload[0]["name"] == "和声"
 
 
 def test_project_load_plan_uses_existing_legacy_video_for_deferred_load(
