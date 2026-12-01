@@ -880,8 +880,7 @@ krok::subtitle::native::RenderScene gpuSceneFromConfig(const RenderConfig &confi
             // 第二个标题被当成同一行丢掉（无法同时显示）。
             titleLine.sourceIndex = -titleIndex;
             titleLine.sourceLineIndex = rowIndex;
-            // lane 只表示标题块内的行号（纵向 dy = firstBaseline + step*lane），
-            // 不能做跨标题唯一化，否则第二个标题会被推出屏幕。
+            // 保留标题内原始行号，供 D2D 累加行高时补上空行。
             titleLine.lane = rowIndex;
             titleLine.compositeOrder =
                 krok::subtitle::native::kTitleCompositeOrder - (titleIndex - 1);
