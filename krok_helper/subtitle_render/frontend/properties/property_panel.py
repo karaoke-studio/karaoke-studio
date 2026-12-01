@@ -21,6 +21,7 @@ from PyQt6.QtCore import (
     QPoint,
     QRect,
     QRectF,
+    QSignalBlocker,
     QSize,
     Qt,
     QTimer,
@@ -361,7 +362,8 @@ _SCHEME_HELP = (
     "「标题」：标题文字专用的样式（在「标题」页开启标题后生效），"
     "不参与歌词分色。\n"
     "其余条目：角色方案。通过歌词列表「角色」列、逐字符分配或"
-    "「自动识别和声」把角色分给文字后，这些文字就按对应方案渲染。"
+    "「自动识别和声」把角色分给文字后，这些文字就按对应方案渲染。\n"
+    "在下拉菜单中拖动角色即可调整顺序。"
 )
 _FONT_WEIGHT_LABELS = {
     100: "极细",
@@ -920,6 +922,7 @@ class PropertyPanel(QWidget):
     styleChanged = Signal(Style)
     pageChanged = Signal(int)
     rolesChanged = Signal(list)
+    roleOrderChanged = Signal(list)  # 拖放完成后，宿主同步角色菜单并标记工程已修改。
     roleReferencesRemapped = Signal(str, object)
     """(旧角色名, 新角色名 或 None=删除)；在样式改动落地之前发出，让主窗口把内容里的引用一起改写并合成一步撤销。"""
     schemeSelectionChanged = Signal(str)
@@ -1354,8 +1357,22 @@ class PropertyPanel(QWidget):
         """当前角色导航中可分配给歌词的角色名（不含全局默认与标题）。"""
         return self._role_controller.names
 
+    def apply_role_order(self, role_names: list[str]) -> None:
+        """只重排已有角色；单纯移动条目不需要改写样式或歌词引用。"""
+        previous = self.role_names
+        if role_names == previous or sorted(role_names) != sorted(previous):
+            return
+        selected_key = self.current_scheme_key()
+        self._role_controller.replace(role_names)
+        # 按键恢复当前目标，屏蔽清空和重建下拉时的临时选择信号。
+        with QSignalBlocker(self._singer_combo):
+            self._refresh_scheme_combo(selected_key)
+        self.roleOrderChanged.emit(self.role_names)
+
     def set_project_generation(self, generation: int) -> None:
         """记录当前编辑的工程代号（宿主切换工程时推进）。"""
+        if self._project_generation != generation:
+            self._singer_combo.close_stale_role_menu()
         self._project_generation = int(generation)
 
     def apply_role_registry_delta(
@@ -3279,6 +3296,7 @@ class PropertyPanel(QWidget):
         # 内部仍叫 _singer_combo（少改动），但现在装的是「角色」：全局默认 + 各角色名。
         self._singer_combo = RoleTargetComboBox(nav)
         self._singer_combo.menuAboutToShow.connect(self._sync_role_menu_icons)
+        self._singer_combo.roleOrderRequested.connect(self.apply_role_order)
         _compact_control(self._singer_combo)
         self._singer_combo.setSizePolicy(
             QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed
@@ -6068,6 +6086,7 @@ class PropertyPanel(QWidget):
         self._split_editor.set_selected_position(value)
 
     def _refresh_scheme_combo(self, selected_key: Optional[str] = None) -> None:
+        self._singer_combo.close_stale_role_menu()
         self._singer_combo.clear()
         add_choice(self._singer_combo, "全局默认", _GLOBAL_SCHEME_KEY)
         # 「标题」是内置方案：恒在列表中（标题外观由它描述），不参与角色分配。

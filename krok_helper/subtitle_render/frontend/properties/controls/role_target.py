@@ -5,6 +5,7 @@ from PyQt6.QtGui import QColor, QFont, QPainter, QPen
 from qfluentwidgets import FluentIcon as FIF
 
 from krok_helper.subtitle_render.frontend.properties.controls.inputs import WheelFocusedComboBox
+from krok_helper.subtitle_render.frontend.properties.controls.role_menu import RoleOrderMenu
 from krok_helper.subtitle_render.frontend.widgets.theme import palette
 from krok_helper.subtitle_render.frontend.widgets.role_colors import role_swatch_icon, swatch_key
 from krok_helper.subtitle_render.domain.paint import KaraokeColorState
@@ -12,6 +13,7 @@ from krok_helper.subtitle_render.domain.paint import KaraokeColorState
 
 class RoleTargetComboBox(WheelFocusedComboBox):
     menuAboutToShow = Signal()
+    roleOrderRequested = Signal(list)
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -37,7 +39,20 @@ class RoleTargetComboBox(WheelFocusedComboBox):
 
     def _createComboMenu(self):
         self.menuAboutToShow.emit()
-        return super()._createComboMenu()
+        # Fluent 的 action 回调捕获建菜单时的下标，排序后按当时的键定位同一角色。
+        self._menu_role_keys = [self.itemData(i) for i in range(self.count())]
+        return RoleOrderMenu(self)
+
+    def _onItemClicked(self, index):  # noqa: N802
+        current = self.findData(self._menu_role_keys[index])
+        if current >= 0:
+            super()._onItemClicked(current)
+
+    def close_stale_role_menu(self):
+        """外部增删角色或切工程时关闭旧列表；本次拖动引起的回显可以原地更新。"""
+        menu = self.dropMenu
+        if menu is not None and not menu.committing_order:
+            self._closeComboMenu()
 
     def paintEvent(self, event):  # noqa: N802
         p = palette()

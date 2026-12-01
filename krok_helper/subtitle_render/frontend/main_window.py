@@ -2725,6 +2725,14 @@ class SubtitleRenderWindow(QWidget):
 
     def _queue_project_deferred_loads(
         self,
+    def _on_role_order_changed(self, role_names: list[str]) -> None:
+        """确认排序后同步工程与歌词菜单；歌词按角色名绑定，只需刷新选项。"""
+        if role_names == self._project_document.role_names:
+            return
+        self._apply_project_role_names(role_names)
+        self._lyrics_panel.set_role_options(self._merged_role_options())
+        self._mark_project_dirty()
+
         plan: ProjectLoadPlan,
         generation: int,
         token: object,
@@ -4189,6 +4197,7 @@ class SubtitleRenderWindow(QWidget):
         self._property_panel.rolesChanged.connect(
             self._apply_project_role_names
         )
+        self._property_panel.roleOrderChanged.connect(self._on_role_order_changed)
         self._property_panel.roleReferencesRemapped.connect(
             self._on_role_references_remapped
         )
