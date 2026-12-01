@@ -1724,6 +1724,8 @@ class PropertyPanel(QWidget):
             self._sync_line_band_controls()
             self._sync_subtitle_scheme_controls()
             self._sync_title_controls()
+            # 工程回填结束后统一重算详情摘要，覆盖信号被屏蔽的控件。
+            self._animation_card.refresh()
         finally:
             self._syncing = False
         self._style_synced = True

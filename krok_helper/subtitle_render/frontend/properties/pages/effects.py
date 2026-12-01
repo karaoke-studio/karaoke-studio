@@ -28,6 +28,7 @@ from krok_helper.subtitle_render.domain.models import (
     ZOOM_PULSE_PEAK_PCT_MAX,
     ZOOM_PULSE_PEAK_PCT_MIN,
 )
+from krok_helper.subtitle_render.frontend.properties.controls.animation_card import AnimationCardBody
 from krok_helper.subtitle_render.frontend.properties.controls.animation_preview import (
     ZoomPulseCurveComboBox,
 )
@@ -553,8 +554,7 @@ class EffectsPropertyPageBuilder:
 
     def make_animation_section(self) -> QFrame:
         host = self._host
-        # 该卡片同时承载入退场动画与唱字特效（唱字/反向唱字档位、扫字线、
-        # 整字放大、装饰粒子），标题按用户口径改名，避免只看到「入退场」。
+        # 此处共用一组样式控件；扫字线和粒子设置分别挂到自己的卡片。
         section, layout = property_section("入退场/唱字动画")
         host._scanline_section, host._scanline_layout = property_section(
             "扫字线", switch=True
@@ -568,13 +568,6 @@ class EffectsPropertyPageBuilder:
             lambda checked: host._update_style(scanline_enabled=checked)
         )
         host._particle_section, host._particle_layout = property_section("粒子设置")
-        host._animation_grid = ResponsiveFieldGrid(
-            section,
-            # 段首、段尾并排时各要能显示“飘舞 · 雪花（实心）”和下拉箭头。
-            min_column_width=330,
-            max_columns=2,
-        )
-
         host._entry_anim_combo = self._animation_combo(
             section,
             ENTRY_ANIMATION_OPTIONS,
@@ -591,11 +584,9 @@ class EffectsPropertyPageBuilder:
             host._entry_lead_spin,
             "入场动画时长",
         )
-        host._animation_grid.add_widget(
-            _effect_property(
-                "入场动画 / 时长", host._entry_animation_row,
-                make_variant_field(host._entry_anim_combo, "entry"),
-            )
+        entry_field = _effect_property(
+            "入场动画 / 时长", host._entry_animation_row,
+            make_variant_field(host._entry_anim_combo, "entry"),
         )
 
         host._exit_anim_combo = self._animation_combo(
@@ -614,18 +605,15 @@ class EffectsPropertyPageBuilder:
             host._exit_fade_spin,
             "退场动画时长",
         )
-        host._animation_grid.add_widget(
-            _effect_property(
-                "退场动画 / 时长", host._exit_animation_row,
-                make_variant_field(host._exit_anim_combo, "exit"),
-            )
+        exit_field = _effect_property(
+            "退场动画 / 时长", host._exit_animation_row,
+            make_variant_field(host._exit_anim_combo, "exit"),
         )
         host._wind_direction_combo = self._animation_combo(
             section, tuple((label, key) for key, label in WIND_DIRECTION_LABELS.items()), "wind_exit_direction"
         )
         host._wind_direction_field = property_field("风化退场方向", host._wind_direction_combo)
         host._wind_direction_combo.setToolTip("选择退场时笔画碎屑飘向的方向。")
-        host._animation_grid.add_widget(host._wind_direction_field)
         host._wind_direction_field.hide()
 
         host._karaoke_anim_combo = make_effect_preview_combo(
@@ -678,13 +666,6 @@ class EffectsPropertyPageBuilder:
                 reverse_karaoke_anim=host._reverse_karaoke_anim_combo.currentData()
             )
         )
-        host._karaoke_pair_row = self._karaoke_pair_row(
-            section,
-            host._karaoke_anim_combo,
-            host._reverse_karaoke_anim_combo,
-        )
-        host._animation_grid.add_widget(_effect_property("唱字 / 反向唱字特效", host._karaoke_pair_row))
-
         host._scanline_scope_pill = PropertyPageNavigation(host._scanline_section, compact=True)
         for label, scope in (
             ("仅正向", "forward"),
@@ -908,12 +889,14 @@ class EffectsPropertyPageBuilder:
         host._zoom_pulse_curve_combo.set_style_provider(
             lambda: getattr(host, "_style", None)
         )
-        host._stroke_flash_check = CheckBox("唱字闪光", section)
+        host._stroke_flash_check = CheckBox("启用", section)
+        host._stroke_flash_check.setAccessibleName("启用唱字闪光")
         host._stroke_flash_check.setToolTip(
             "每个字唱到的瞬间，描边沿字形轮廓闪白脉冲约 240ms 后回落；"
             "正文与注音按各自的唱字时间闪光，强度 100% 为原正文亮度"
         )
         host._stroke_flash_strength = CanvasSliderSpinBox(self._spin_factory(0, 100, suffix=" %"))
+        host._stroke_flash_strength.setAccessibleName("闪光强度")
         host._stroke_flash_strength.set_slider_range(0, 100)
         host._stroke_flash_strength.setToolTip("闪光强度：0% 为透明，100% 为原正文亮度")
         host._stroke_flash_strength.valueChanged.connect(
@@ -1097,32 +1080,17 @@ class EffectsPropertyPageBuilder:
         host._section_edge_both_check.toggled.connect(
             host._on_section_edge_both_toggled
         )
-        host._section_edge_row = self._section_edge_block(
-            section,
-            host._section_edge_check,
-            host._section_head_anim_combo,
-            host._section_tail_anim_combo,
-            host._section_edge_both_check,
-        )
-        host._animation_grid.add_widget(host._section_edge_row)
+        for control in (host._section_head_anim_combo, host._section_tail_anim_combo, host._section_edge_both_check):
+            control.setEnabled(False)
         exit_combos = (host._exit_anim_combo, host._section_tail_anim_combo)
 
         def sync_wind_controls(*_):
-            """全局或启用的段尾使用风化退场时，显示方向并同步两个退场菜单的样片。"""
-            visible = host._exit_anim_combo.currentData() == "wind_dissolve" or (
-                host._section_edge_check.isChecked() and host._section_tail_anim_combo.currentData() == "wind_dissolve"
-            )
-            if host._wind_direction_field.isHidden() == visible:
-                host._wind_direction_field.setVisible(visible)
-                host._animation_grid.refresh_layout()
+            """菜单悬停样片沿用工程的风化方向与横竖排设置。"""
             vertical = getattr(getattr(host, "_style", None), "vertical", False)
             direction = resolved_wind_direction(host._wind_direction_combo.currentData(), vertical)
             for combo in exit_combos:
                 combo.setProperty("windDirection", direction)
 
-        for combo in exit_combos:
-            combo.currentIndexChanged.connect(sync_wind_controls)
-        host._section_edge_check.toggled.connect(sync_wind_controls)
         host._wind_direction_combo.currentIndexChanged.connect(sync_wind_controls)
         host._sync_wind_controls = sync_wind_controls
         sync_wind_controls()
@@ -1167,30 +1135,16 @@ class EffectsPropertyPageBuilder:
         host._scanline_layout.addWidget(
             self._make_scanline_image_group(host._scanline_section)
         )
-        host._animation_grid.add_field("整字放大速度等级", host._zoom_pulse_curve_combo)
-        host._animation_grid.add_field("整字放大倍数", host._zoom_pulse_peak_control)
-        host._stroke_flash_row = QWidget(section)
-        stroke_flash_layout = QHBoxLayout(host._stroke_flash_row)
-        stroke_flash_layout.setContentsMargins(0, 0, 0, 0)
-        stroke_flash_layout.setSpacing(6)
-        stroke_flash_layout.addWidget(host._stroke_flash_check)
-        stroke_flash_layout.addWidget(QLabel("强度", section))
-        stroke_flash_layout.addWidget(host._stroke_flash_strength)
-        # 唱字闪光属于唱字动画，不是粒子；留在动画卡片。
-        host._animation_grid.add_widget(
-            _effect_property("唱字闪光", host._stroke_flash_row)
+        # 动画卡复用原控件和信号；段落覆盖与唱字细节的展开状态只属于界面。
+        host._animation_card = AnimationCardBody(
+            host, section, entry_field, exit_field,
+            _effect_property("段首入场", host._section_head_anim_combo,
+                             make_variant_field(host._section_head_anim_combo, "entry")),
+            _effect_property("段尾退场", host._section_tail_anim_combo,
+                             make_variant_field(host._section_tail_anim_combo, "exit")),
+            make_variant_field(host._fx_sing_combo, "sing_fx"),
         )
-        # 唱字粒子样式只作用于唱字装饰粒子，归入唱字动画卡片。
-        host._animation_grid.add_widget(
-            _effect_property("唱字粒子样式", host._fx_sing_combo,
-                             make_variant_field(host._fx_sing_combo, "sing_fx"))
-        )
-        layout.addWidget(host._animation_grid)
-        # 走字边界羽化独占一整行：保持上方 2 列动画网格偶数列齐整不留空槽，
-        # 同时给 0~120 px 滑条充裕的横向拖动空间（与粒子速度调整同口径）。
-        layout.addWidget(
-            property_field("走字边界羽化", host._wipe_feather_control)
-        )
+        layout.addWidget(host._animation_card)
         # 粒子设置对象药丸单独成行。
         host._fx_target_row = QWidget(section)
         fx_target_layout = QHBoxLayout(host._fx_target_row)
@@ -1838,49 +1792,6 @@ class EffectsPropertyPageBuilder:
         button = factory(model_field, getattr(host._style, model_field))
         setattr(host, attribute, button)
         return add(label, button)
-
-    @staticmethod
-    def _section_edge_block(
-        parent: QWidget,
-        check: CheckBox,
-        head_combo: WheelFocusedComboBox,
-        tail_combo: WheelFocusedComboBox,
-        both_check: CheckBox,
-    ) -> QWidget:
-        block = QWidget(parent)
-        block_layout = QVBoxLayout(block)
-        block_layout.setContentsMargins(0, 0, 0, 0)
-        block_layout.setSpacing(4)
-        # 主开关单列，段首和段尾各自带变体；窄面板可把两组字段上下排列。
-        block_layout.addWidget(check)
-        stages = ResponsivePropertyPair(block, min_side_width=160)
-        stages.set_spacing(6)
-        stages.set_widgets(
-            _effect_property("段首入场", head_combo, make_variant_field(head_combo, "entry")),
-            None,
-            _effect_property("段尾退场", tail_combo, make_variant_field(tail_combo, "exit")),
-        )
-        block_layout.addWidget(stages)
-        block_layout.addWidget(both_check)
-        # 主开关关闭时子选项与两个下拉一起失效（回显时由宿主按样式同步）。
-        head_combo.setEnabled(False)
-        tail_combo.setEnabled(False)
-        both_check.setEnabled(False)
-        return block
-
-    @staticmethod
-    def _karaoke_pair_row(
-        parent: QWidget,
-        karaoke_combo: Any,
-        reverse_combo: Any,
-    ) -> QWidget:
-        row = QWidget(parent)
-        row_layout = QHBoxLayout(row)
-        row_layout.setContentsMargins(0, 0, 0, 0)
-        row_layout.setSpacing(6)
-        row_layout.addWidget(karaoke_combo, 1)
-        row_layout.addWidget(reverse_combo, 1)
-        return row
 
     def _make_scanline_image_group(self, parent: QWidget) -> QWidget:
         """自定义图片形态的专属配置组：仅形态选「自定义图片」时显示。

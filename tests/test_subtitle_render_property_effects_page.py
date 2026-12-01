@@ -526,7 +526,7 @@ def test_effects_animation_builder_preserves_options_and_layout(qapp) -> None:
     assert host._particle_section.header.text() == "粒子设置"
     animation_labels = [label.text() for label in section.findChildren(QLabel)]
     assert "唱字粒子样式" in animation_labels
-    assert "唱字闪光" in animation_labels
+    assert section.isAncestorOf(host._stroke_flash_check)
     assert host._scanline_section.header.text() == "扫字线"
     assert host._scanline_enabled_switch.isChecked() is False
     assert host._scanline_scope_pill.currentRouteKey() == "forward"
@@ -562,23 +562,12 @@ def test_effects_animation_builder_preserves_options_and_layout(qapp) -> None:
     assert not host._scanline_color_btn.isHidden()
     assert host._scanline_brightness_spin.isHidden()
     assert host._scanline_role_combo.isHidden()
-    # 网格行序：唱字对（第 2 行第 1 栏）→ 段首尾区块（第 2 行第 2 栏）
-    # → 扫字线整行（第 3 行）。
-    items = host._animation_grid._items
-
-    def grid_index(widget) -> int:
-        for index, item in enumerate(items):
-            node = widget
-            while node is not None:
-                if node is item:
-                    return index
-                node = node.parent()
-        return -1
-
-    assert (
-        grid_index(host._karaoke_pair_row)
-        < grid_index(host._section_edge_row)
-    )
+    # 两项整行动画共享响应式网格，唱字主项位于同卡的独立分组。
+    grid = host._animation_grid
+    assert grid.isAncestorOf(host._entry_anim_combo)
+    assert grid.isAncestorOf(host._exit_anim_combo)
+    assert not grid.isAncestorOf(host._karaoke_anim_combo)
+    assert section.isAncestorOf(host._karaoke_anim_combo)
     assert host._scanline_section.header.text() == "扫字线"
     node = host._scanline_row
     while node is not None and node is not host._scanline_section:
@@ -604,23 +593,10 @@ def test_effects_section_edge_builder_defaults_and_order(qapp) -> None:
     assert host._section_head_anim_combo.findData("fade") != -1
     assert host._section_tail_anim_combo.findData("fade") != -1
 
-    # 唱字特效在第三行（退场动画之后），段首尾区块最后。
-    items = host._animation_grid._items
-
-    def grid_index(widget) -> int:
-        for index, item in enumerate(items):
-            node = widget
-            while node is not None:
-                if node is item:
-                    return index
-                node = node.parent()
-        return -1
-
-    assert (
-        grid_index(host._exit_anim_combo)
-        < grid_index(host._karaoke_anim_combo)
-        < grid_index(host._section_edge_row)
-    )
+    # 两项段落覆盖都属于段首段尾详情，不会挤入顶层入退场网格。
+    edges = host._animation_card.section_edges
+    assert edges.isAncestorOf(host._section_head_anim_combo)
+    assert edges.isAncestorOf(host._section_tail_anim_combo)
 
 
 def test_effects_section_edge_builder_routes_controls_to_style_fields(qapp) -> None:
@@ -940,6 +916,9 @@ def test_stroke_flash_checkbox_hover_preview_and_tooltip_suppression(qapp) -> No
         section.show()
         qapp.processEvents()
 
+        # 用户需要先展开唱字细节，复选框可见后才会触发悬停预览。
+        host._animation_card.sing_details.button.click()
+        assert host._stroke_flash_check.isVisible()
         hover_filter = host._stroke_flash_hover_filter
         assert isinstance(hover_filter, ap.WidgetPreviewHoverFilter)
 
