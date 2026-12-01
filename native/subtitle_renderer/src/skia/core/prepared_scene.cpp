@@ -234,7 +234,10 @@ PreparedScene::PreparedScene(const ResolvedSubtitleInput& input)
                 line.paintBounds.join(bounds);
             }
         }
-        struct RubyGlowEntry { std::size_t index, nextCell; };
+        struct RubyGlowEntry {
+            std::size_t index = 0, nextCell = 0;
+            std::optional<StaticGlow> parameters;
+        };
         std::map<std::pair<bool, int>, RubyGlowEntry> rubyGlowEntries;
         for (const auto& group : source.rubyGroups) {
             line.hasRubyShadow |= group.shadow.visible();
@@ -245,16 +248,17 @@ PreparedScene::PreparedScene(const ResolvedSubtitleInput& input)
             std::optional<std::size_t> glowOffset;
             if (group.glow) {
                 auto& lane = line.rubyGlows[group.lower];
-                auto [entry, inserted] = rubyGlowEntries.try_emplace(std::pair{group.lower, group.glowStyle},
-                                                                    RubyGlowEntry{lane.size(), 0});
-                if (inserted) {
+                auto& entry = rubyGlowEntries[{group.lower, group.glowStyle}];
+                // 横排仅在同一角色的前后态光晕及描边宽度均相同时合批；渐变和纹理仍按字形绑定。
+                if (!entry.parameters || (!source.vertical && *entry.parameters != *group.glow)) {
+                    entry = {lane.size(), 0, group.glow};
                     lane.push_back({PreparedGlow::prepare(*group.glow, false), {}});
                     if (rubyUtopiaEntry)
                         for (auto& phase : lane.back().phases) phase.prepareBytePasses();
                 }
-                auto& preparedGlow = lane[entry->second.index];
-                glowOffset = entry->second.nextCell;
-                entry->second.nextCell += group.cells.size();
+                auto& preparedGlow = lane[entry.index];
+                glowOffset = entry.nextCell;
+                entry.nextCell += group.cells.size();
                 preparedGlow.readings.push_back(line.rubyGroups.size());
                 for (auto& layer : preparedGlow.phases)
                     for (const auto& cell : group.cells)

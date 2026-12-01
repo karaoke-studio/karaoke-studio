@@ -285,15 +285,8 @@ std::vector<::subtitle::skia::ResolvedRubyGroup> resolvedSkiaRubyGroups(
     const bool vertical = scene.lineStyles[lineIndex].vertical;
     const bool rtl = scene.lineStyles[lineIndex].rightToLeft;
     const auto features = ir.value("required_features").toArray();
-    const bool fadeOnly = (line.entryAnimation == "none" || line.entryAnimation == "fade")
-        && (line.exitAnimation == "none" || line.exitAnimation == "fade");
     const bool staticLine = line.entryAnimation == "none" && line.exitAnimation == "none";
-    const bool roleLineFade = features.contains("p07_role_line_fade") && fadeOnly;
     const auto& scanlineStyle = scene.lineStyles[lineIndex];
-    const bool fixedScanlinePaint = scanlineStyle.scanlineMode == "default" || scanlineStyle.scanlineMode == "color";
-    const bool fadedUtopiaScanline = usesFadedUtopiaScanline(line, scanlineStyle);
-    const bool roleFadedScanline = fadedUtopiaScanline && fixedScanlinePaint && line.bursts.empty()
-        && features.contains("p07_inline_role_faded_scanline");
     // Outline gradients span the reading's own ink (or the shared role
     // domain), so they compose with every line layout and transition.
     const bool allowOutlineGradient = features.contains("p06_ruby_outline_gradient");
@@ -301,13 +294,6 @@ std::vector<::subtitle::skia::ResolvedRubyGroup> resolvedSkiaRubyGroups(
     const bool verticalSinging = vertical && line.karaokeAnimation == "utopia"
         && features.contains("p07_vertical_singing_scale");
     const bool zoom = !vertical && line.zoomPulseEnabled && features.contains("p07_ruby_zoom_pulse");
-    const bool allowSingingGlow = features.contains("p07_singing_glow")
-        && line.karaokeAnimation == "utopia"
-        && (!line.zoomPulseEnabled || features.contains("p07_zoom_pulse_decoration"));
-    const bool roleGlow = features.contains("p06_ruby_role_glow") && !vertical && (staticLine || roleLineFade)
-        && (line.karaokeAnimation == "none" || (allowSingingGlow && features.contains("p07_role_singing_glow")))
-        && !line.wipeReverse && !line.zoomPulseEnabled
-        && (!line.scanlineEnabled || roleFadedScanline) && !line.strokeFlashEnabled && line.bursts.empty();
     const double verticalSchema = ir.value("skia_layout").toObject().value("vertical_ruby_schema").toDouble(-1);
     const bool allowVerticalShift = features.contains("p05_vertical_shifted_ruby");
     const bool allowVerticalRotation = features.contains("p05_vertical_rotated_ruby");
@@ -380,6 +366,8 @@ std::vector<::subtitle::skia::ResolvedRubyGroup> resolvedSkiaRubyGroups(
         if (multipleVertical)
             previousSpanEnd = integer(object.value("span_end_cell"), index + 1, int(line.chars.size()));
         const int role = line.chars[index].styleIndex;
+        // 横排假名和罗马音的光晕都归属其正文角色，入退场与走字动画只影响位置和时序。
+        const int glowStyle = vertical ? -1 : role;
         const auto& paint = role >= 0 ? scene.charStyles[role] : scene.lineStyles[lineIndex];
         const auto shadowState = [&](bool after) -> ::subtitle::skia::ShadowState {
             const auto kind = paint.rubyDecorationKindForState(after);
@@ -832,7 +820,7 @@ std::vector<::subtitle::skia::ResolvedRubyGroup> resolvedSkiaRubyGroups(
         }
         groups.push_back({std::move(cells), std::move(shadow), hasGlow ? std::optional(glow) : std::nullopt,
                           fadeOwner, spinPivot, affineComposition, lower, std::move(gradients), std::move(images),
-                          roleGlow && !lower ? role : -1, std::move(glowGradients), rtl, utopiaExitOwner,
+                          glowStyle, std::move(glowGradients), rtl, utopiaExitOwner,
                           std::move(outlineGradients), std::move(outerOutlineGradients), std::move(scanlineGradients),
                           dripComposition});
         const auto rubyMaterialBounds = [&](const PaintStyle& p, const SkRect& ownInk, const SkRect* sharedMain) {
