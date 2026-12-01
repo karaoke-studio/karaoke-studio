@@ -180,7 +180,7 @@ class CardFlipOverlay(QWidget):
 
 class DropZoneCard(CardWidget):
     pathChanged = Signal(Path)
-    #: 多文件模式下条目增删（翻页不发）。
+    #: 点击移除角标后发出，供页面同步依赖该素材的字段。
     pathsChanged = Signal()
     browseRequested = Signal()
 
@@ -279,7 +279,7 @@ class DropZoneCard(CardWidget):
         )
         self._status_badge.hide()
 
-        # ── 多文件：序号角标 + 移除按钮 ───────────────────────────
+        # 多文件卡用序号翻页，所有卡片都可移除当前素材。
         self._page_badge = CornerBadge("1 / 1", self)
         self._page_badge.setObjectName("DropZonePageBadge")
         self._page_badge.setFixedHeight(22)
@@ -291,7 +291,7 @@ class DropZoneCard(CardWidget):
         self._remove_badge = CornerBadge("✕", self)
         self._remove_badge.setObjectName("DropZoneRemoveBadge")
         self._remove_badge.setFixedSize(22, 22)
-        self._remove_badge.setToolTip("移除当前这条")
+        self._remove_badge.setToolTip("移除当前素材")
         self._remove_badge.clicked.connect(self._on_remove_clicked)
         self._remove_badge.hide()
 
@@ -397,13 +397,12 @@ class DropZoneCard(CardWidget):
         if show_pager:
             self._page_badge.setText(f"{min(self._index, total - 1) + 1} / {total}")
             self._page_badge.setToolTip("左键下一条，右键上一条")
-        self._remove_badge.setVisible(self.multiple and total > 0)
-        if self.multiple and total > 1:
+        self._remove_badge.setVisible(current is not None)
+        if show_pager:
             self.hint_label.setText(f"已放入 {total} 个伴奏音频，将各生成一个混流视频。")
         else:
             self.hint_label.setText(self._base_hint)
         self._refresh_style()
-        self._position_status_badge()
 
     def _flip_to(self, index: int) -> None:
         anim, self._flip_anim = self._flip_anim, None
@@ -596,9 +595,6 @@ class DropZoneCard(CardWidget):
         self._status_badge.setVisible(selected)
         # 翻转覆盖层要用卡片当前底色铺满，才能压住下面没变的内容。
         self._background_color = background
-        total = len(self.paths)
-        self._page_badge.setVisible(self.multiple and total > 1)
-        self._remove_badge.setVisible(self.multiple and total > 0)
         self._page_badge.setStyleSheet(
             f"""
             QLabel#DropZonePageBadge {{
@@ -908,6 +904,7 @@ class HiResPage(QWidget):
         )
         self.video_zone.browseRequested.connect(self._choose_video)
         self.video_zone.pathChanged.connect(self.set_video_path)
+        self.video_zone.pathsChanged.connect(self._refresh_video_fields)
 
         self.on_vocal_zone = DropZoneCard(
             title="原唱音频",
@@ -1072,7 +1069,26 @@ class HiResPage(QWidget):
         post_roll_audio_path: str | None = None,
     ) -> None:
         self.video_zone.set_path(path)
-        self.output_dir_label.setText(str(resolve_output_dir(path)))
+        self._refresh_video_fields(
+            pre_roll_ms=pre_roll_ms,
+            post_roll_ms=post_roll_ms,
+            pre_roll_audio_path=pre_roll_audio_path,
+            post_roll_audio_path=post_roll_audio_path,
+        )
+
+    def _refresh_video_fields(
+        self,
+        *,
+        pre_roll_ms: int | None = None,
+        post_roll_ms: int | None = None,
+        pre_roll_audio_path: str | None = None,
+        post_roll_audio_path: str | None = None,
+    ) -> None:
+        """同步当前视频的输出目录和前后黑设置，移除视频时恢复空态。"""
+        path = self.video_zone.path
+        self.output_dir_label.setText(
+            str(resolve_output_dir(path)) if path is not None else "跟随字幕视频所在目录"
+        )
         # 工作流转交会显式带入；手动选择视频则回到“无前后黑”，由用户按秒填写。
         self.pre_roll_edit.setText(self._format_roll_seconds(pre_roll_ms or 0))
         self.post_roll_edit.setText(self._format_roll_seconds(post_roll_ms or 0))
@@ -1440,7 +1456,7 @@ class HiResPage(QWidget):
         self.video_zone.clear_path()
         self.on_vocal_zone.clear_path()
         self.off_vocal_zone.clear_path()
-        self.output_dir_label.setText("跟随字幕视频所在目录")
+        self._refresh_video_fields()
         self.hires_status_label.setText("已清空已选文件")
         self._set_hires_status_color(None)
 

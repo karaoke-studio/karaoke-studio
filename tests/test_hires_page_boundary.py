@@ -17,6 +17,9 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from PyQt6.QtCore import QMimeData, QPointF, Qt, QUrl
+from PyQt6.QtGui import QDropEvent
+from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QApplication
 
 from krok_helper.hires.page import HiResHost, HiResPage
@@ -92,6 +95,57 @@ def test_material_handoff_lands_in_the_cards(page) -> None:
     assert widget.on_vocal_zone.path == Path("D:/tmp/原唱.flac")
     assert len(accepted) == 2
     assert ("toast", "伴奏已交给下一步") in calls
+
+
+@pytest.mark.parametrize("zone_name", ["on_vocal_zone", "video_zone"])
+def test_removing_a_single_material_only_clears_its_card(page, tmp_path, zone_name) -> None:
+    """实际点击 ×，检查其他卡片，再向刚清空的卡片拖入新素材。"""
+    widget, _ = page
+    video, vocal = tmp_path / "成片.mp4", tmp_path / "原唱.flac"
+    accompaniments = [tmp_path / "伴奏.wav", tmp_path / "和声伴奏.wav"]
+    for path in (video, vocal, *accompaniments):
+        path.touch()
+    empty_output = widget.output_dir_label.text()
+    widget.set_video_path(
+        video, pre_roll_ms=1200, post_roll_ms=800,
+        pre_roll_audio_path=str(accompaniments[0]), post_roll_audio_path=str(accompaniments[1]),
+    )
+    loaded_output = widget.output_dir_label.text()
+    widget.set_on_vocal_path(vocal)
+    widget.add_off_vocal_paths(accompaniments)
+
+    zone = getattr(widget, zone_name)
+    original = zone.path
+    assert not zone._remove_badge.isHidden()
+    QTest.mouseClick(zone._remove_badge, Qt.MouseButton.LeftButton)
+    assert zone.path is None and zone._remove_badge.isHidden()
+    assert original.is_file()
+    assert widget.off_vocal_zone.paths == accompaniments
+
+    # 输出目录和前后黑时长、音源都跟随视频，移除原唱时应完整保留。
+    if zone is widget.video_zone:
+        assert widget.on_vocal_zone.path == vocal
+        assert widget.output_dir_label.text() == empty_output
+        assert (float(widget.pre_roll_edit.text()), float(widget.post_roll_edit.text())) == (0, 0)
+        assert (widget._pre_roll_audio_path, widget._post_roll_audio_path) == (None, None)
+        assert (widget.pre_roll_audio_edit.text(), widget.post_roll_audio_edit.text()) == ("", "")
+    else:
+        assert widget.video_zone.path == video
+        assert widget.output_dir_label.text() == loaded_output
+        assert (widget.pre_roll_edit.text(), widget.post_roll_edit.text()) == ("1.200", "0.800")
+        assert [widget._pre_roll_audio_path, widget._post_roll_audio_path] == accompaniments
+
+    # 一次拖入两个有效文件，单素材卡仍只收第一个，并恢复移除入口。
+    replacement = tmp_path / ("替换" + original.suffix)
+    replacement.touch()
+    mime = QMimeData()
+    mime.setUrls([QUrl.fromLocalFile(str(path)) for path in (replacement, original)])
+    zone.dropEvent(QDropEvent(
+        QPointF(5, 5), Qt.DropAction.CopyAction, mime,
+        Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier,
+    ))
+    assert zone.paths == [replacement]
+    assert not zone._remove_badge.isHidden()
 
 
 def test_roll_timing_handoff_fills_seconds_fields(page) -> None:
