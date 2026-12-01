@@ -118,7 +118,8 @@ def primary_feature(model: str, field: str) -> str:
         return "F17"
     if field.startswith(("fx_", "anim_fx_")) or field == "sing_fx":
         return "F16"
-    if field.startswith(("entry_", "exit_", "section_edge_", "section_head_anim", "section_tail_anim")):
+    if field.startswith(("entry_", "exit_", "section_edge_", "section_head_anim", "section_tail_anim",
+                         "wind_entry_", "wind_exit_", "burn_entry_", "burn_exit_")):
         return "F10"
     if field.startswith("zoom_") or field == "karaoke_stroke_flash":
         return "F13"

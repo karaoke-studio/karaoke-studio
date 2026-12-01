@@ -539,6 +539,22 @@
         "feature": "F10",
         "render_metadata": true
       },
+      "wind_exit_direction": {
+        "feature": "F10",
+        "render_metadata": true
+      },
+      "wind_entry_direction": {
+        "feature": "F10",
+        "render_metadata": true
+      },
+      "burn_entry_direction": {
+        "feature": "F10",
+        "render_metadata": true
+      },
+      "burn_exit_direction": {
+        "feature": "F10",
+        "render_metadata": true
+      },
       "karaoke_anim": {
         "feature": "F09",
         "render_metadata": true
@@ -1962,6 +1978,22 @@
       "scanline_legacy": {
         "feature": "F10",
         "render_metadata": true
+      },
+      "wind_exit_direction": {
+        "feature": "F10",
+        "render_metadata": true
+      },
+      "wind_entry_direction": {
+        "feature": "F10",
+        "render_metadata": true
+      },
+      "burn_entry_direction": {
+        "feature": "F10",
+        "render_metadata": true
+      },
+      "burn_exit_direction": {
+        "feature": "F10",
+        "render_metadata": true
       }
     },
     "TrackPage": {
@@ -2235,6 +2267,7 @@
       "fade",
       "slide_in",
       "rise",
+      "pudding_bounce",
       "char_fade",
       "char_drip",
       "spin_flip",
@@ -2261,6 +2294,7 @@
       "fade",
       "slide_out",
       "rise",
+      "pudding_bounce",
       "char_fade",
       "char_drip",
       "spin_flip",
@@ -2298,6 +2332,7 @@
       "twinkle_classic",
       "note",
       "heart",
+      "paw_stamp",
       "ripple",
       "petal",
       "snow",
@@ -2313,6 +2348,7 @@
       "twinkle_classic",
       "note",
       "heart",
+      "paw_stamp",
       "ripple",
       "petal",
       "snow",
