@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Callable, Protocol, runtime_checkable
 
 from PyQt6.QtCore import QEvent, QSize, QTimer, Qt, pyqtSignal as Signal
-from PyQt6.QtGui import QBrush, QColor, QFontMetrics, QPainter, QPalette
+from PyQt6.QtGui import QBrush, QColor, QFont, QFontMetrics, QPainter, QPalette
 from PyQt6.QtWidgets import (
     QAbstractItemView,
     QApplication,
@@ -136,6 +136,11 @@ class LyricsResultsDelegate(TableItemDelegate):
         super().__init__(parent)
         self.margin = 1
         self.setCheckedColor("#D85C6C", "#D85C6C")
+
+    def initStyleOption(self, option: QStyleOptionViewItem, index) -> None:
+        # Qt resolves the item's size/weight against the table font. Fluent's
+        # override replaces the result with the original, unresolved item font.
+        QStyledItemDelegate.initStyleOption(self, option, index)
 
     def paint(self, painter: QPainter, option: QStyleOptionViewItem, index) -> None:  # noqa: D401
         from krok_helper.theme_workbench import palette
@@ -808,6 +813,13 @@ class LyricsSearchPage(QWidget):
         self.lyrics_results_table.clearSpans()
         self.lyrics_results_table.setRowCount(row_count)
         self._resize_lyrics_results_columns()
+        # Leave the font family unresolved so existing items inherit the table's live UI font.
+        title_font = QFont()
+        title_font.setBold(True)
+        detail_font = QFont()
+        detail_font.setPointSizeF(9.5)
+        source_font = QFont(detail_font)
+        source_font.setBold(True)
         selected_row = -1
         for row, candidate in enumerate(self.lyrics_search_results):
             duration_text = format_media_duration(candidate.duration_seconds) if candidate.duration_seconds else "-"
@@ -820,7 +832,8 @@ class LyricsSearchPage(QWidget):
             ]
             for column, item in enumerate(items):
                 item.setData(Qt.ItemDataRole.UserRole, row)
-                item.setFont(build_lyrics_ui_font(point_size=10.5, bold=(column == 0)))
+                if column == 0:
+                    item.setFont(title_font)
                 if column in (1, 2):
                     item.setForeground(QBrush(QColor(muted_text)))
                 if column == 3:
@@ -828,7 +841,7 @@ class LyricsSearchPage(QWidget):
                     item.setForeground(QBrush(QColor(duration_text_color)))
                 elif column == 4:
                     item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
-                    item.setFont(build_lyrics_ui_font(point_size=9.5, bold=True))
+                    item.setFont(source_font)
                     item.setForeground(QBrush(QColor(source_text)))
                 else:
                     item.setTextAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
@@ -840,7 +853,7 @@ class LyricsSearchPage(QWidget):
             loading_row = len(self.lyrics_search_results)
             loading_item = QTableWidgetItem(_t("加载中..."))
             loading_item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
-            loading_item.setFont(build_lyrics_ui_font(point_size=9.5))
+            loading_item.setFont(detail_font)
             loading_item.setForeground(QBrush(QColor(muted_text)))
             loading_item.setFlags(Qt.ItemFlag.ItemIsEnabled)
             self.lyrics_results_table.setSpan(loading_row, 0, 1, self.lyrics_results_table.columnCount())

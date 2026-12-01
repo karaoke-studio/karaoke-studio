@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Callable, Optional
 
 from krok_helper.config import APP_VERSION
+from krok_helper.updater import UI_FONT_FAMILIES_ENV
 from krok_helper.updater.part_download import content_hash_of_zip as _content_hash_of_zip
 from krok_helper.updater.part_download import download_verified_part
 from krok_helper.updater.progress_text import UpdateStatus
@@ -56,6 +57,7 @@ class LaunchPlan:
     # 跳转兜底只能取得 tag，空元组表示附件清单未知，需要照常探测。
     release_asset_names: tuple[str, ...] = ()
     locale: str = "zh_CN"
+    ui_font_families: tuple[str, ...] = ()
 
     def command_args(self, updater_exe: Path, current_pid: int) -> list[str]:
         args = [str(updater_exe)]
@@ -449,6 +451,8 @@ def launch_updater(
     env[UPDATE_DESCENDANTS_ENV] = _snapshot_update_descendants()
     env[UPDATE_SOURCE_VERSION_ENV] = APP_VERSION
     env[UPDATE_BOOTSTRAP_RESULT_ENV] = bootstrap_result
+    # The installed updater can predate font support; keep its CLI compatible.
+    env[UI_FONT_FAMILIES_ENV] = json.dumps(plan.ui_font_families)
     # 通过子进程环境传递，旧版 Updater 可忽略；每次启动覆盖，避免复用上次的 tag。
     env[UPDATE_FULL_ONLY_TAG_ENV] = plan.target_tag if full_only else ""
     try:

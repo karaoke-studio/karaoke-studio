@@ -1,5 +1,6 @@
 """LaunchPlan 与随包 Updater CLI 的交接契约测试。"""
 
+import json
 import os
 import sys
 from pathlib import Path
@@ -96,7 +97,13 @@ def test_launch_updater_uses_temp_cwd_and_fresh_pyinstaller_environment(
         captured.update(kwargs)
         return FakeProcess()
 
-    plan = _plan(app_dir=app_dir, asset_name="KaraokeStudio-linux.zip", release_asset_names=inventory)
+    fonts = ("A Font With Spaces", "日本語フォント")
+    plan = _plan(
+        app_dir=app_dir,
+        asset_name="KaraokeStudio-linux.zip",
+        release_asset_names=inventory,
+        ui_font_families=fonts,
+    )
     bootstrap_calls = []
 
     def fake_bootstrap(*args, **kwargs):
@@ -115,6 +122,7 @@ def test_launch_updater_uses_temp_cwd_and_fresh_pyinstaller_environment(
     assert captured["env"]["PYINSTALLER_RESET_ENVIRONMENT"] == "1"
     assert captured["env"][installer.UPDATE_DESCENDANTS_ENV].startswith("[")
     assert captured["env"][installer.UPDATE_SOURCE_VERSION_ENV] == installer.APP_VERSION
+    assert json.loads(captured["env"][installer.UI_FONT_FAMILIES_ENV]) == list(fonts)
     assert bool(bootstrap_calls) == (not full_only)
     assert captured["env"][installer.UPDATE_BOOTSTRAP_RESULT_ENV] == (
         "full_package_only" if full_only else "fallback_old_updater"

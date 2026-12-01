@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from importlib import import_module
 
+UI_FONT_FAMILIES_ENV = "KROK_UPDATE_UI_FONT_FAMILIES"
+
 __all__ = [
     "CheckResult",
     "UpdateChecker",

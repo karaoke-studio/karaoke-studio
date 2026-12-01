@@ -11,7 +11,7 @@ import sys
 import time
 
 from PyQt6.QtCore import QEvent, Qt, pyqtSignal as Signal
-from PyQt6.QtGui import QColor, QFont, QFontMetrics, QInputDevice, QPainter, QPen
+from PyQt6.QtGui import QColor, QFontMetrics, QInputDevice, QPainter, QPen
 from PyQt6.QtWidgets import QSizePolicy, QWidget
 
 from krok_helper.alignment.text import bind_text, text as _t
@@ -442,7 +442,9 @@ class WaveformView(QWidget):
             painter.setPen(QPen(QColor(p.text_hint), 1, Qt.PenStyle.DashLine))
             painter.drawLine(end_x_int, rect.top() + 1, end_x_int, rect.bottom() - 1)
             painter.setPen(QColor(p.text_hint))
-            painter.setFont(QFont("Microsoft YaHei UI", 8))
+            label_font = self.font()
+            label_font.setPointSize(8)
+            painter.setFont(label_font)
             painter.drawText(end_x_int + 4, rect.top() + 12, _t("结束"))
 
     def _draw_label_block(self, painter: QPainter, rect, title: str, offset_text: str, title_color: QColor) -> None:
@@ -450,10 +452,12 @@ class WaveformView(QWidget):
 
         painter.fillRect(rect, QColor(palette().card_bg))
         text_rect = rect.adjusted(10, 8, -10, -8)
-        title_font = QFont("Microsoft YaHei UI", 11)
+        title_font = self.font()
+        title_font.setPointSize(11)
         title_font.setBold(True)
         title_metrics = QFontMetrics(title_font)
-        offset_font = QFont("Microsoft YaHei UI", 11)
+        offset_font = self.font()
+        offset_font.setPointSize(11)
         offset_font.setBold(True)
         offset_metrics = QFontMetrics(offset_font)
         line_gap = 4 if offset_text else 0

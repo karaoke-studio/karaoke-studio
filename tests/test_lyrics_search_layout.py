@@ -68,3 +68,28 @@ def test_the_button_is_repositioned_after_a_resize(page) -> None:
 
     panel = widget.lyrics_preview_panel
     assert panel.width() - (button.x() + button.width()) < 40
+
+
+def test_populated_result_rows_inherit_the_current_table_font(page) -> None:
+    from PyQt6.QtWidgets import QStyleOptionViewItem
+    from krok_helper.lyrics import LyricsSearchCandidate
+
+    widget, app = page
+    widget.lyrics_search_results = [
+        LyricsSearchCandidate("utaten", "UtaTen", "1", "Song", "Artist", "", None, lyrics_loaded=True)
+    ]
+    widget._render_lyrics_results_table()
+    table = widget.lyrics_results_table
+    for family in ("serif", "monospace"):
+        font = table.font()
+        font.setFamily(family)
+        table.setFont(font)
+        _settle(app)
+        for column in range(table.columnCount()):
+            option = QStyleOptionViewItem()
+            table.initViewItemOption(option)
+            table.itemDelegate().initStyleOption(option, table.model().index(0, column))
+            assert option.font.family() == family
+            assert option.font.bold() == (column in (0, 4))
+            if column == 4:
+                assert option.font.pointSizeF() == 9.5

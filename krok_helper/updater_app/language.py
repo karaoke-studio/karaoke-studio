@@ -1,9 +1,12 @@
-"""Translation scope for the updater process, including its temporary one-file copy."""
+"""Interface language and fonts for the updater's temporary one-file process."""
 
 from copy import copy
+import json
+import os
 from pathlib import Path
 
 from krok_helper.messages import SourceMessage
+from krok_helper.updater import UI_FONT_FAMILIES_ENV
 
 from PyQt6.QtCore import QCoreApplication, QLibraryInfo, QLocale, QTranslator
 
@@ -34,6 +37,19 @@ def append_ui_log(window, source: str, /, **fields) -> None:
 
 def load_translator(app, app_dir: str, locale: str, internal_name: str = "_internal"):
     """Match SUG's loader signature and keep catalogs alive until its event loop ends."""
+    # This hook runs on the GUI thread, before the first updater widget exists.
+    try:
+        families = json.loads(os.environ.get(UI_FONT_FAMILIES_ENV, "[]"))
+    except ValueError:
+        families = []
+    if isinstance(families, list) and families and all(isinstance(f, str) and f for f in families):
+        from qfluentwidgets import setFontFamilies
+
+        font = app.font()
+        font.setFamilies(families)
+        app.setFont(font)
+        setFontFamilies(families)
+
     if not locale or locale == "auto":
         language = QLocale.system().name().split("_", 1)[0]
         locale = {"zh": "zh_CN", "ja": "ja_JP"}.get(language, "en_US")

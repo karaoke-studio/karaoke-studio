@@ -28,7 +28,7 @@ def _serialized_settings_io(method):
             return method(*args, **kwargs)
     return serialized
 
-from krok_helper.config import APP_NAME, DEFAULT_UI_LANGUAGE, normalize_language
+from krok_helper.config import APP_NAME, DEFAULT_UI_LANGUAGE, normalize_language, normalize_ui_font_family
 # 路径原语集中在 app_paths（零重依赖），这里重新导出，历史 import 点无需改动。
 from krok_helper.app_paths import (  # noqa: F401
     LEGACY_APP_NAMES,
@@ -120,6 +120,7 @@ class AppSettings:
     # ``load_app_settings`` 中 fallback 到 ``auto`` 并 warn。
     ui_theme: str = UI_THEME_AUTO
     ui_language: str = DEFAULT_UI_LANGUAGE
+    ui_font_family: str = ""  # An empty family follows the interface language.
 
     # ── 顶部工作流栏紧凑模式 ──
     # True 时把 6 步切换条折叠成一条窄行（只剩编号 + 当前步骤名），所有步骤仍可点。
@@ -417,6 +418,8 @@ def _persist_repaired_payload(payload: dict, notes: list[str]) -> None:
 
 
 def _settings_from_payload(payload: dict) -> AppSettings:
+    timing_settings = _safe_dict(payload.get("lyrics_timing"))
+    legacy_ui = _safe_dict(timing_settings.get("ui"))
     align_target = str(payload.get("align_target", ALIGN_TARGET_VIDEO))
     if align_target not in {ALIGN_TARGET_VIDEO, ALIGN_TARGET_AUDIO}:
         align_target = ALIGN_TARGET_VIDEO
@@ -488,7 +491,8 @@ def _settings_from_payload(payload: dict) -> AppSettings:
         updater=_safe_dict(payload.get("updater")),
         ui_theme=ui_theme_raw,
         ui_language=normalize_language(payload.get("ui_language")),
-        lyrics_timing=_safe_dict(payload.get("lyrics_timing")),
+        ui_font_family=normalize_ui_font_family(payload.get("ui_font_family", legacy_ui.get("interface_font"))),
+        lyrics_timing=timing_settings,
         lyrics_timing_dictionary=_safe_list(payload.get("lyrics_timing_dictionary")),
         lyrics_timing_singers=_safe_list(payload.get("lyrics_timing_singers")),
         lyrics_timing_network_dictionary=_safe_dict(payload.get("lyrics_timing_network_dictionary")),

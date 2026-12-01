@@ -127,8 +127,10 @@ def run_gui(args: argparse.Namespace) -> int:
     install_font_diagnostics(qt_app)
     trace("gui.qapplication_ready")
     from krok_helper.localization import apply_language
+    from krok_helper.ui_kit import workbench_ui_fonts
     startup_settings = load_app_settings()
     apply_language(startup_settings.ui_language)
+    workbench_ui_fonts().set_family(startup_settings.ui_font_family)
     from krok_helper.startup_splash import StartupSplashWindow
 
     splash = StartupSplashWindow()

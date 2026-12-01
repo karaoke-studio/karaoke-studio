@@ -51,6 +51,7 @@ from qframelesswindow import FramelessDialog
 from qframelesswindow.titlebar.title_bar_buttons import TitleBarButtonState
 
 from krok_helper.subtitle_render.frontend.widgets.theme import palette, themed
+from krok_helper.ui_kit import workbench_ui_fonts
 from krok_helper.workspace_switcher import WorkspaceSwitcher
 from krok_helper.subtitle_render.settings.recent_colors import RECENT_COLOR_LIMIT, RecentColorStore
 from krok_helper.subtitle_render.settings.store import SubtitleRenderSettingsStore
@@ -158,6 +159,7 @@ class _ColorSwatchButton(QPushButton):
     def __init__(self, color: str, parent: Optional[QWidget] = None) -> None:
         super().__init__(parent)
         self._color = _normalize_hex(color)
+        workbench_ui_fonts().bind_fixed(self)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setFixedHeight(30)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
@@ -196,7 +198,6 @@ class _ColorSwatchButton(QPushButton):
                 border: 1px solid {palette().card_border};
                 border-radius: 6px;
                 padding: 0 8px;
-                font-family: "Consolas", "Courier New", monospace;
                 font-size: 9pt;
             }}
             QPushButton:hover {{

@@ -690,7 +690,6 @@ def build_app_qss() -> str:
             background: {p.log_bg};
             border: 0;
             color: {p.log_text};
-            font-family: "Consolas";
             font-size: 10pt;
         }}
         QPlainTextEdit#LyricsPreviewText {{

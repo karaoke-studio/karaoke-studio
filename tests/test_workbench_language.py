@@ -1,3 +1,4 @@
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -6,8 +7,10 @@ from string import Formatter
 import xml.etree.ElementTree as ET
 
 from pytest import MonkeyPatch
-from PyQt6.QtCore import QEvent, QThread, QTimer, QTranslator
-from PyQt6.QtWidgets import QApplication, QDialogButtonBox, QMenu
+from PyQt6.QtCore import QEvent, Qt, QThread, QTimer, QTranslator
+from PyQt6.QtGui import QFont, QFontDatabase
+from PyQt6.QtTest import QTest
+from PyQt6.QtWidgets import QApplication, QDialogButtonBox, QMenu, QToolTip
 
 from krok_helper import localization
 from krok_helper.settings import load_app_settings, save_app_settings
@@ -143,6 +146,21 @@ def test_language_preference_is_independent_of_lyrics_and_legacy_sug(tmp_path, m
     assert load_app_settings().lyrics_language == "translation"
 
 
+def test_font_preference_only_migrates_the_legacy_interface_font(tmp_path, monkeypatch):
+    monkeypatch.setenv("KARAOKE_STUDIO_SETTINGS_DIR", str(tmp_path))
+    path = tmp_path / "settings.json"
+    ui = {"main_font": "Main", "ruby_font": "Ruby", "ipa_font": "IPA"}
+    payload = {"lyrics_timing": {"ui": ui}}
+    path.write_text(json.dumps(payload), encoding="utf-8")
+    assert load_app_settings().ui_font_family == ""
+    ui["interface_font"] = " Imported Family "
+    path.write_text(json.dumps(payload), encoding="utf-8")
+    assert load_app_settings().ui_font_family == "Imported Family"
+    for explicit in ("", "auto", None, 123):
+        path.write_text(json.dumps({**payload, "ui_font_family": explicit}), encoding="utf-8")
+        assert load_app_settings().ui_font_family == ""
+
+
 def test_n3_progress_keeps_fields_across_the_worker_thread(qapp, tmp_path, monkeypatch):
     from krok_helper.messages import SourceMessage
     from krok_helper.subtitle_render.frontend.render_text import progress_text
@@ -190,6 +208,7 @@ def test_language_menu_and_embedded_editor_preserve_live_state(tmp_path):
 
 
 def _exercise_editor(tmp_path, monkeypatch):
+    from krok_helper.global_settings import page as global_settings
     from krok_helper.gui_qt import KrokHelperQtApp
     from krok_helper.subtitle_render.frontend import main_window as render_window
     from krok_helper.subtitle_render.frontend.render_text import show_status
@@ -201,15 +220,29 @@ def _exercise_editor(tmp_path, monkeypatch):
     from strange_uta_game.frontend.editor.line_interface import LineDetailDialog
     from strange_uta_game.frontend.editor.timing.guide_bpm import GuideBpmControl
 
+    app = QApplication.instance() or QApplication([])
+    families = [name for name in QFontDatabase.families()
+                if QFontDatabase.isSmoothlyScalable(name) and not QFontDatabase.isPrivateFamily(name)]
+    if len(families) < 2:  # Some headless Qt plugins expose only application fonts.
+        from skia_text_fixture import make_font
+        from strange_uta_game.frontend import font_cache
+
+        for name in ("WorkbenchTestMain", "WorkbenchTestRuby"):
+            path = make_font(tmp_path / f"{name}.ttf", family=name, ps_name=name)
+            assert QFontDatabase.addApplicationFont(str(path)) >= 0
+            families.append(name)
+        font_cache.invalidate()
+    main_family, ruby_family = families[:2]
     settings = load_app_settings()
     settings.lyrics_timing_migrated_v1 = True
     settings.ui_language = "ja_JP"
+    settings.ui_font_family = main_family
+    settings.lyrics_timing = {"ui": {"main_font": main_family, "ruby_font": ruby_family}}
     save_app_settings(settings)
     monkeypatch.setattr(KrokHelperQtApp, "_check_for_workbench_update_on_startup", lambda self: None)
     # This project is deliberately made dirty while startup timers are still
     # pending. Its newly created autosave is not a previous-session recovery.
     monkeypatch.setattr(KrokHelperQtApp, "_check_lyrics_timing_crash_recovery", lambda self: None)
-    app = QApplication.instance() or QApplication([])
     window = KrokHelperQtApp()
     sug = window.lyrics_timing_page
     render = window.subtitle_render_page
@@ -227,6 +260,43 @@ def _exercise_editor(tmp_path, monkeypatch):
         slider = transport.slider_speed
         sug.exportInterface.line_filename.setText("lyrics-日本語")
         step = window.workflow_stepper._items[3]
+
+        def assert_interface_font(family):
+            for font in (app.font(), QToolTip.font(), step.title_label.font(),
+                         sug.exportInterface.btn_export_to_next.font(), render._file_menu_btn.font()):
+                assert font.families()[0] == family, (font.families(), family)
+
+        preview = sug.editorInterface.preview
+        lyric_fonts = {name: QFont(getattr(preview, name)) for name in
+                       ("_font_current", "_font_context", "_font_ruby", "_font_current_ipa", "_font_ruby_ipa")}
+        assert lyric_fonts["_font_current"].families()[0] == main_family
+        assert lyric_fonts["_font_ruby"].families()[0] == ruby_family
+        assert_interface_font(main_family)
+        assert transport.lbl_time.font().families()[0] == main_family
+
+        def select_font(dialog):
+            dialog.show()
+            combo = dialog.findChild(global_settings.ComboBox, "WorkbenchFontCombo")
+            assert combo.currentData() == main_family
+            QTest.mouseClick(combo, Qt.MouseButton.LeftButton)
+            menu = combo.dropMenu
+            menu.actions()[combo.findData(ruby_family)].trigger()
+            menu.close()
+            app.processEvents()
+            assert combo.currentData() == ruby_family
+            assert dialog.font().families()[0] == ruby_family
+            dialog.close()
+            return 0
+
+        with monkeypatch.context() as patches:
+            patches.setattr(global_settings.ModelessDialog, "exec", select_font)
+            window._settings_dialogs.open_global_settings()
+        app.processEvents()
+        assert_interface_font(ruby_family)
+        assert transport.lbl_time.font().families()[0] == ruby_family
+        assert load_app_settings().ui_font_family == ruby_family
+        assert sug.settingInterface.get_settings().get("ui.interface_font") == ruby_family
+        assert all(getattr(preview, name) == font for name, font in lyric_fonts.items())
         render._export_name_edit.setText("保存-{title}")
         render._switch_tab("export")
         style = render._style
@@ -257,6 +327,8 @@ def _exercise_editor(tmp_path, monkeypatch):
             for _ in range(4):
                 app.processEvents()
             assert load_app_settings().ui_language == code
+            assert_interface_font(ruby_family)
+            assert all(getattr(preview, name) == font for name, font in lyric_fonts.items())
             errors = []
             empty_project = ProjectService(ProjectCallbacks(on_error=errors.append))
             assert not empty_project.save_project(str(tmp_path / "不会写入.sug"))
@@ -332,6 +404,18 @@ def _exercise_editor(tmp_path, monkeypatch):
         for _ in range(4):
             app.processEvents()
         assert load_app_settings().ui_language == "en_US"
+        # A profile copied from another OS can name an unavailable family.
+        window.set_ui_font_family("Unavailable Workbench Font 93245")
+        app.processEvents()
+        from strange_uta_game.frontend.font_utils import ui_font_families
+        assert_interface_font(ui_font_families()[0])
+        assert ui_font_families()[0] != "Unavailable Workbench Font 93245"
+        window.set_ui_font_family("")
+        assert all(getattr(preview, name) == font for name, font in lyric_fonts.items())
+        stored = load_app_settings()
+        assert stored.ui_font_family == ""
+        assert stored.lyrics_timing["ui"]["main_font"] == main_family
+        assert stored.lyrics_timing["ui"]["ruby_font"] == ruby_family
     finally:
         sug._store.close_project()
         window.close()

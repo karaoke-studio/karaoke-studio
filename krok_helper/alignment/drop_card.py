@@ -525,11 +525,11 @@ class AlignmentDropCard(CardWidget):
         )
         self.file_state_badge.setFont(build_app_ui_font(point_size=9.5, bold=True))
         self.ready_duration_label.setStyleSheet(
-            f'color: {_p2.text_secondary}; font-family: "Microsoft YaHei UI"; font-size: 11pt;'
+            f'color: {_p2.text_secondary}; font-size: 11pt;'
             ' font-weight: 400; background: transparent; border: 0;'
         )
         self.detail_label.setStyleSheet(
-            f'color: {_p2.text_hint}; font-family: "Microsoft YaHei UI"; font-size: 11pt;'
+            f'color: {_p2.text_hint}; font-size: 11pt;'
             ' font-weight: 400; background: transparent; border: 0;'
         )
         self.icon_button.setStyleSheet(

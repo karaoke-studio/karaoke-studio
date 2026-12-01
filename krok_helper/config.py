@@ -28,3 +28,8 @@ APP_LOGO_PATH = Path(__file__).resolve().parent / "assets" / "logo" / "logo.jpg"
 
 def normalize_language(value: object) -> str:
     return value if isinstance(value, str) and value in WORKBENCH_LANGUAGE_CODES else DEFAULT_UI_LANGUAGE
+
+
+def normalize_ui_font_family(value: object) -> str:
+    family = value.strip() if isinstance(value, str) else ""
+    return "" if family.casefold() == "auto" else family

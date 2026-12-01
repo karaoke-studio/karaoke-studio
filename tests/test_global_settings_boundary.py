@@ -41,6 +41,9 @@ class _Host(QWidget):
     def set_ui_language(self, code: str) -> None:
         self.settings.ui_language = code
 
+    def set_ui_font_family(self, family: str) -> None:
+        self.settings.ui_font_family = family
+
     def sync_ffmpeg_labels(self) -> None: ...
 
     def sync_lyrics_timing_host_paths(self) -> None: ...

@@ -52,6 +52,7 @@ from PyQt6.QtWidgets import (
 
 from krok_helper.background_throttle import UiActivityGuard
 from krok_helper.qt_audio import follow_default_audio_output
+from krok_helper.ui_kit import workbench_ui_fonts
 from krok_helper.subtitle_render.engine.painter import paint_frame_to_painter
 from krok_helper.subtitle_render.frontend import SUBTITLE_RENDER_ASSET_DIR
 from krok_helper.subtitle_render.frontend.widgets.drop_panel import DropPanel
@@ -1053,11 +1054,11 @@ class TransportBar(QWidget):
         self._slider.valueChanged.connect(self._on_slider_changed)
 
         self._timecode = QLabel("00:00.00", self)
+        workbench_ui_fonts().bind_fixed(self._timecode)
         themed(
             self._timecode,
             lambda: (
                 f"color: {palette().text_primary}; "
-                f'font-family: "Consolas", "Courier New", monospace; '
                 f"font-size: 10pt;"
             ),
         )
@@ -1065,11 +1066,11 @@ class TransportBar(QWidget):
         self._timecode.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
 
         self._fps_label = QLabel("FPS --", self)
+        workbench_ui_fonts().bind_fixed(self._fps_label)
         themed(
             self._fps_label,
             lambda: (
                 f"color: {palette().text_secondary}; "
-                f'font-family: "Consolas", "Courier New", monospace; '
                 f"font-size: 9.5pt;"
             ),
         )

@@ -11,6 +11,8 @@ from PyQt6.QtCore import (
 from PyQt6.QtGui import QCursor, QStandardItem, QStandardItemModel
 from PyQt6.QtQuick import QQuickItem, QQuickView
 
+from krok_helper.ui_kit import workbench_ui_fonts
+
 from .skia_quick_surface import SkiaQuickSurface
 from .skia_quick_scene import SkiaQuickScene
 from .skia_quick_clock import SkiaQuickClock
@@ -75,6 +77,10 @@ class ThreadedPlayerControls(QObject):
         self.busy = False
         self._resize_start = None
         self._filter_model = _make_filter_model(self)
+
+    @pyqtProperty(QObject, constant=True)
+    def uiFonts(self):
+        return workbench_ui_fonts()
 
     @pyqtProperty("QVariantMap", notify=languageChanged)
     def captions(self):

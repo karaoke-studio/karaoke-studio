@@ -91,7 +91,7 @@ from krok_helper.errors import ExportCancelled, ProcessingError
 from krok_helper.ffmpeg import terminate_process
 from krok_helper.notifications import play_completion_sound
 from krok_helper.qfluent_compat import show_fluent_error, show_fluent_info
-from krok_helper.ui_kit import CardWidget, ElidedLabel
+from krok_helper.ui_kit import CardWidget, ElidedLabel, workbench_ui_fonts
 from krok_helper.windows import open_in_explorer
 
 __all__ = ["MergeHost", "MergePage"]
@@ -985,6 +985,7 @@ class MergePage(QWidget):
 
         self._log_view = QPlainTextEdit(card)
         self._log_view.setObjectName("LogText")
+        workbench_ui_fonts().bind_fixed(self._log_view)
         self._log_view.setReadOnly(True)
         bind_text(self._log_view.setPlaceholderText, "Merge", "运行日志")
         self._log_view.setFixedHeight(120)

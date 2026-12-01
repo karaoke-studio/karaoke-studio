@@ -90,7 +90,7 @@ from krok_helper.settings import (
     ALIGN_TARGET_VIDEO,
     save_app_settings,
 )
-from krok_helper.ui_kit import CardWidget, build_app_ui_font
+from krok_helper.ui_kit import CardWidget, build_app_ui_font, workbench_ui_fonts
 from krok_helper.windows import open_in_explorer
 from krok_helper.workflow import WORKFLOW_WAVEFORM_ALIGN
 
@@ -761,6 +761,7 @@ class AlignmentPage(QWidget):
         log_body_layout.setSpacing(0)
         self.align_log = QPlainTextEdit()
         self.align_log.setObjectName("LogText")
+        workbench_ui_fonts().bind_fixed(self.align_log)
         self.align_log.setReadOnly(True)
         self.align_log.setMinimumHeight(120)
         self.log_text = self.align_log
@@ -1182,7 +1183,7 @@ class AlignmentPage(QWidget):
         self.align_offset_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         # 数字偏移 —— 蓝色强调（深色下用稍亮变体）
         _wb_th3(self.align_offset_label, lambda: (
-            'color: {color}; font-family: "Microsoft YaHei UI"; font-size: 24pt;'
+            'color: {color}; font-size: 24pt;'
             ' background: transparent; border: 0;'
         ).format(color="#6FA3FF" if _wb_pal3().is_dark else "#2F6BFF"))
         self.align_offset_label.setFont(build_app_ui_font(point_size=24, bold=True))
@@ -1222,7 +1223,7 @@ class AlignmentPage(QWidget):
         self.align_export_duration_label = QLabel(_t("预计时长 —:—（时长未知）"))
         self.align_export_duration_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         _wb_th3(self.align_export_duration_label, lambda: (
-            'color: {color}; font-family: "Microsoft YaHei UI"; font-size: 18pt;'
+            'color: {color}; font-size: 18pt;'
             ' font-weight: 500; background: transparent; border: 0;'
         ).format(color=_wb_pal3().text_primary))
         self.align_export_origin_label = BodyLabel(_t("(原始 时长未知)"))
@@ -1457,7 +1458,7 @@ class AlignmentPage(QWidget):
         if hasattr(self, "align_offset_label"):
             self.align_offset_label.setText(format_offset(self.waveform_view.offset_seconds))
             self.align_offset_label.setStyleSheet(
-                f'color: {accent}; font-family: "Microsoft YaHei UI"; font-size: 24pt; background: transparent; border: 0;'
+                f'color: {accent}; font-size: 24pt; background: transparent; border: 0;'
             )
             self.align_offset_label.setFont(build_app_ui_font(point_size=24, bold=True))
         if hasattr(self, "align_nudge_panel"):
@@ -1533,14 +1534,14 @@ class AlignmentPage(QWidget):
             if export_seconds is None or export_seconds <= 0:
                 self.align_export_duration_label.setText(_t("预计时长 —:—（时长未知）"))
                 self.align_export_duration_label.setStyleSheet(
-                    f'color: {p.text_secondary}; font-family: "Microsoft YaHei UI"; font-size: 16pt;'
+                    f'color: {p.text_secondary}; font-size: 16pt;'
                     ' font-weight: 500; background: transparent; border: 0;'
                 )
                 self.align_export_origin_label.setText("")
             else:
                 self.align_export_duration_label.setText(_t("预计时长 {duration}", duration=duration_text))
                 self.align_export_duration_label.setStyleSheet(
-                    f'color: {p.text_primary}; font-family: "Microsoft YaHei UI"; font-size: 18pt;'
+                    f'color: {p.text_primary}; font-size: 18pt;'
                     ' font-weight: 500; background: transparent; border: 0;'
                 )
                 self.align_export_origin_label.setText(_t("(原始 {original})", original=origin_text))

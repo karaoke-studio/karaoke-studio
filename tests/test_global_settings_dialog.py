@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+from types import SimpleNamespace
+
+import pytest
 from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import QApplication, QScrollArea, QWidget
 
@@ -26,6 +29,9 @@ class _SettingsHost(QWidget):
 
     def set_ui_language(self, code: str) -> None:
         self.settings.ui_language = code
+
+    def set_ui_font_family(self, family: str) -> None:
+        self.settings.ui_font_family = family
 
     def set_ffmpeg_dir(self, path) -> None:
         # 与外壳的实现同义：None 表示"走系统 PATH"，记成空串。
@@ -175,7 +181,16 @@ def test_application_update_controls_use_setting_cards(monkeypatch) -> None:
     host.close()
 
 
-def test_language_switch_preserves_open_settings_drafts_and_scroll(qapp, monkeypatch) -> None:
+@pytest.fixture
+def ui_font_catalog(monkeypatch):
+    monkeypatch.setattr(settings_page, "QFontDatabase", SimpleNamespace(
+        families=lambda: ["Test UI Family", "Second Test UI Family"],
+        isSmoothlyScalable=lambda family: True,
+        isPrivateFamily=lambda family: False,
+    ))
+
+
+def test_language_switch_preserves_open_settings_drafts_and_scroll(qapp, monkeypatch, ui_font_catalog) -> None:
     from PyQt6.QtCore import QTranslator
     from krok_helper import localization
 
@@ -188,6 +203,9 @@ def test_language_switch_preserves_open_settings_drafts_and_scroll(qapp, monkeyp
         catalogs[code] = catalog
     monkeypatch.setattr(localization, "_catalog", None)
     calls = []
+    font_changes = []
+    missing_family = "Missing Test Family With An Exceptionally Long Name " * 3
+    host.settings.ui_font_family = missing_family
 
     def choose(code):
         calls.append(code)
@@ -195,7 +213,12 @@ def test_language_switch_preserves_open_settings_drafts_and_scroll(qapp, monkeyp
         monkeypatch.setattr(localization, "_catalog", catalogs[code])
         dialogs.retranslate_ui()
 
+    def choose_font(family):
+        font_changes.append(family)
+        host.settings.ui_font_family = family
+
     monkeypatch.setattr(host, "set_ui_language", choose)
+    monkeypatch.setattr(host, "set_ui_font_family", choose_font)
     monkeypatch.setattr(settings_page, "ensure_updater_settings", lambda _: UpdaterSettings())
 
     def exercise(dialog):
@@ -211,6 +234,10 @@ def test_language_switch_preserves_open_settings_drafts_and_scroll(qapp, monkeyp
                      if edit.placeholderText().startswith("http://"))
         proxy.setText("http://手動.example:5432")
         combo = dialog.findChild(settings_page.StyledComboBox, "WorkbenchLanguageCombo")
+        font_combo = dialog.findChild(settings_page.ComboBox, "WorkbenchFontCombo")
+        assert font_combo.currentData() == missing_family
+        assert font_combo.toolTip().startswith(missing_family)
+        assert font_combo.fontMetrics().horizontalAdvance(font_combo.text()) < font_combo.width()
         update_status = next(label for label in dialog.findChildren(settings_page.QLabel)
                              if label.text().startswith("当前版本 v"))
         settings_page.set_update_status(update_status, "发现新版本 v{version}", version="10.0")
@@ -218,6 +245,10 @@ def test_language_switch_preserves_open_settings_drafts_and_scroll(qapp, monkeyp
             combo.setCurrentIndex(combo.findData(code))
             qapp.processEvents()
             assert combo.currentData() == code
+            assert font_combo.currentData() == missing_family
+            assert font_combo.toolTip() == localization.tr("Settings", "{family}（不可用）").format(family=missing_family)
+            assert font_combo.itemText(0) == localization.tr("Settings", "跟随界面语言")
+            assert font_combo.accessibleName() == localization.tr("Settings", "界面字体")
             assert stack.currentIndex() == 2
             assert scroll.value() == 40
             assert proxy.text() == "http://手動.example:5432"
@@ -226,11 +257,57 @@ def test_language_switch_preserves_open_settings_drafts_and_scroll(qapp, monkeyp
             for card in stack.currentWidget().findChildren(settings_page.SettingCard):
                 assert card.titleLabel.height() >= card.titleLabel.heightForWidth(card.titleLabel.width())
         assert calls == ["en_US", "ja_JP", "zh_CN"]
+        assert not font_changes
+        font_combo.setCurrentIndex(1)
+        qapp.processEvents()
+        assert host.settings.ui_font_family == "Test UI Family"
+        font_combo.setCurrentIndex(0)
+        qapp.processEvents()
+        assert font_changes == ["Test UI Family", ""]
         dialog.close()
         return 0
 
     monkeypatch.setattr(settings_page.ModelessDialog, "exec", exercise)
     dialogs.open_global_settings()
+    host.close()
+
+
+def test_interface_font_syncs_across_open_settings_windows(qapp, monkeypatch, ui_font_catalog) -> None:
+    host = _SettingsHost()
+    dialogs = settings_page.SettingsDialogs(host=host, parent=host)
+    host.settings.ui_font_family = "Missing saved font"
+    calls = []
+    selectors = []
+
+    def apply_font(family):
+        calls.append(family)
+        host.settings.ui_font_family = family
+        dialogs.ui_font_family_changed.emit(family)
+
+    def exercise(dialog):
+        selectors.append(dialog.findChild(settings_page.ComboBox, "WorkbenchFontCombo"))
+        if len(selectors) == 1:
+            dialogs.open_global_settings()
+        else:
+            first, second = selectors
+            assert first.currentData() == second.currentData() == "Missing saved font"
+            first.setCurrentIndex(1)
+            qapp.processEvents()
+            assert first.currentData() == second.currentData() == "Test UI Family"
+            # Both user choices can be pending before the first font is applied.
+            first.setCurrentIndex(2)
+            second.setCurrentIndex(0)
+            qapp.processEvents()
+            assert first.currentData() == second.currentData() == ""
+        dialog.close()
+        return 0
+
+    monkeypatch.setattr(host, "set_ui_font_family", apply_font)
+    monkeypatch.setattr(settings_page, "ensure_updater_settings", lambda _: UpdaterSettings())
+    monkeypatch.setattr(settings_page.ModelessDialog, "exec", exercise)
+    dialogs.open_global_settings()
+    qapp.processEvents()
+    assert calls == ["Test UI Family", "Second Test UI Family", ""]
     host.close()
 
 

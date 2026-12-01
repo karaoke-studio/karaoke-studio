@@ -101,7 +101,8 @@ class DropPanel(QFrame):
 
         self._title_label = caption(QLabel(empty_title, self._empty_page))
         self._title_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        title_font = QFont("Microsoft YaHei UI", 11)
+        title_font = self.font()
+        title_font.setPointSize(11)
         title_font.setBold(True)
         self._title_label.setFont(title_font)
         self._title_label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)

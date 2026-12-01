@@ -196,6 +196,8 @@ class WorkflowStepButton(QWidget):
 
     def eventFilter(self, watched, event):  # noqa: N802
         if watched is self.title_label and event.type() in (QEvent.Type.Resize, QEvent.Type.FontChange):
+            if event.type() == QEvent.Type.FontChange:
+                self._fit_title_margins()
             self._render_title()
         return super().eventFilter(watched, event)
 

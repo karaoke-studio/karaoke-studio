@@ -68,7 +68,7 @@ class _CategoryTabButton(QToolButton):
         painter.setBrush(bg)
         painter.drawRoundedRect(rect, 6.0, 6.0)
 
-        font = QFont("Microsoft YaHei UI")
+        font = self.font()
         font.setPointSizeF(8.2)
         if self.isChecked():
             font.setWeight(QFont.Weight.DemiBold)

@@ -224,7 +224,7 @@ def _lerp(a: float, b: float, t: float) -> float:
 
 
 def _ui_font(point_size: float, *, bold: bool = False) -> QFont:
-    font = QFont("Microsoft YaHei UI")
+    font = QFont()
     font.setPointSizeF(point_size)
     if bold:
         font.setWeight(QFont.Weight.DemiBold)

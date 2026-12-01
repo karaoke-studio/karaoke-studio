@@ -447,7 +447,8 @@ class AvatarLabel(QLabel):
             return
 
         painter.setPen(QColor("#2563eb"))
-        font = QFont("Microsoft YaHei UI", 24)
+        font = self.font()
+        font.setPointSize(24)
         font.setBold(True)
         painter.setFont(font)
         painter.drawText(rect, Qt.AlignmentFlag.AlignCenter, self._fallback_text)
@@ -505,7 +506,8 @@ class MiniAvatarLabel(QLabel):
             return
 
         painter.setPen(QColor("white"))
-        font = QFont("Microsoft YaHei UI", 10)
+        font = self.font()
+        font.setPointSize(10)
         font.setBold(True)
         painter.setFont(font)
         painter.drawText(rect, Qt.AlignmentFlag.AlignCenter, self._text)

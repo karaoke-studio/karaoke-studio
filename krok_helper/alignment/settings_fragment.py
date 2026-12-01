@@ -47,7 +47,7 @@ def _hint(text: str) -> QLabel:
     label.setWordWrap(True)
     wb_themed(
         label,
-        lambda: f'font-family: "Microsoft YaHei UI"; font-size: 9pt; color: {wb_palette().text_hint};',
+        lambda: f'font-size: 9pt; color: {wb_palette().text_hint};',
     )
     return label
 

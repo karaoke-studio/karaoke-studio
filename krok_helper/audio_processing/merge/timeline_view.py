@@ -17,7 +17,7 @@
 from __future__ import annotations
 
 from PyQt6.QtCore import QPoint, QRectF, Qt, pyqtSignal
-from PyQt6.QtGui import QColor, QFont, QFontMetrics, QPainter, QPen
+from PyQt6.QtGui import QColor, QFontMetrics, QPainter, QPen
 from PyQt6.QtWidgets import QSizePolicy, QWidget
 
 from krok_helper.audio_processing.merge.model import MergeClip
@@ -509,7 +509,9 @@ class ArrangementView(QWidget):
         if not self._clips:
             painter.setRenderHint(QPainter.RenderHint.Antialiasing)
             painter.setPen(QColor(p.text_hint))
-            painter.setFont(QFont("Microsoft YaHei UI", 10))
+            label_font = self.font()
+            label_font.setPointSize(10)
+            painter.setFont(label_font)
             painter.drawText(
                 self.rect(), Qt.AlignmentFlag.AlignCenter | Qt.TextFlag.TextWordWrap,
                 tr("Merge", "拖入多条音频后，在这里排列剪辑并试听整体效果"),
@@ -602,7 +604,8 @@ class ArrangementView(QWidget):
             painter.drawRoundedRect(rect.adjusted(1, 1, -1, -1), _BAR_RADIUS, _BAR_RADIUS)
 
         painter.setPen(QColor("#FFFFFF"))
-        badge_font = QFont("Microsoft YaHei UI", 9)
+        badge_font = self.font()
+        badge_font.setPointSize(9)
         badge_font.setBold(True)
         painter.setFont(badge_font)
         painter.drawText(
@@ -611,7 +614,8 @@ class ArrangementView(QWidget):
             str(index + 1),
         )
         if width > 90:
-            name_font = QFont("Microsoft YaHei UI", 8)
+            name_font = self.font()
+            name_font.setPointSize(8)
             painter.setFont(name_font)
             metrics = QFontMetrics(name_font)
             elided = metrics.elidedText(clip.path.name, Qt.TextElideMode.ElideRight, int(width - 34))
@@ -651,7 +655,9 @@ class ArrangementView(QWidget):
                 break
             step = candidate
         painter.setPen(QColor("#94a3b8"))
-        painter.setFont(QFont("Microsoft YaHei UI", 8))
+        label_font = self.font()
+        label_font.setPointSize(8)
+        painter.setFont(label_font)
         left, width = self._plot_bounds()
         tick = 0
         while tick * step <= total + 1e-9:

@@ -12,8 +12,10 @@ from __future__ import annotations
 
 import ctypes
 import sys
+from weakref import WeakSet
 
-from PyQt6.QtCore import QChar, Qt
+from PyQt6 import sip
+from PyQt6.QtCore import QChar, QObject, Qt, pyqtProperty, pyqtSignal
 from PyQt6.QtGui import QColor, QFont, QFontDatabase, QFontMetrics, QGuiApplication, QPainter, QPen
 from PyQt6.QtWidgets import (
     QFrame,
@@ -49,6 +51,7 @@ __all__ = [
     "ElidedLabel",
     "build_app_ui_font",
     "configure_korean_font_fallback",
+    "workbench_ui_fonts",
 ]
 
 
@@ -89,6 +92,65 @@ def build_app_ui_font(*, point_size: float = 10.5, bold: bool = False) -> QFont:
     if bold:
         font.setBold(True)
     return font
+
+
+class _WorkbenchUiFonts(QObject):
+    """Share SUG's application font with fixed-width controls and Qt Quick."""
+
+    changed = pyqtSignal()
+
+    def __init__(self, app: QGuiApplication) -> None:
+        super().__init__(app)
+        self._widgets: WeakSet[QWidget] = WeakSet()
+        self._default = (
+            "Consolas" if "Consolas" in QFontDatabase.families()
+            else QFontDatabase.systemFont(QFontDatabase.SystemFont.FixedFont).family()
+        )
+        self._override: str | None = None
+
+    @pyqtProperty(QFont, notify=changed)
+    def interfaceFont(self) -> QFont:
+        return QGuiApplication.font()
+
+    @pyqtProperty(QFont, notify=changed)
+    def fixedFont(self) -> QFont:
+        font = self.interfaceFont
+        if not self._override:
+            font.setFamilies(list(dict.fromkeys([self._default, *font.families()])))
+        return font
+
+    def _apply(self, widget: QWidget) -> None:
+        families = self.fixedFont.families()
+        font = widget.font()
+        if font.families() != families:
+            font.setFamilies(families)
+            widget.setFont(font)
+
+    def bind_fixed(self, widget: QWidget) -> None:
+        self._widgets.add(widget)
+        self._apply(widget)
+
+    def set_family(self, family: str) -> None:
+        from strange_uta_game.frontend.font_utils import resolve_ui_font_override, set_ui_font_override
+
+        effective = resolve_ui_font_override(family)
+        if effective != self._override:
+            self._override = set_ui_font_override(effective)
+            self.refresh()
+
+    def refresh(self) -> None:
+        # A language change updates the fallback chain even with a custom family.
+        for widget in tuple(self._widgets):
+            if not sip.isdeleted(widget):
+                self._apply(widget)
+        self.changed.emit()
+
+
+def workbench_ui_fonts() -> _WorkbenchUiFonts:
+    app = QGuiApplication.instance()
+    if not hasattr(app, "_workbench_ui_fonts"):
+        app._workbench_ui_fonts = _WorkbenchUiFonts(app)
+    return app._workbench_ui_fonts
 
 
 class CardWidget(QFrame):

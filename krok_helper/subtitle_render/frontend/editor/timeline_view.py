@@ -1012,7 +1012,7 @@ class TrackTimelineView(QWidget):
     def _paint_empty_hint(self, painter: QPainter) -> None:
         p = palette()
         painter.setPen(QColor(p.text_hint))
-        font = QFont("Microsoft YaHei UI")
+        font = self.font()
         font.setPointSizeF(9.5)
         painter.setFont(font)
         painter.drawText(
@@ -1049,7 +1049,7 @@ class TrackTimelineView(QWidget):
         )
         minor = max(major // 5, 200)
 
-        font = QFont("Microsoft YaHei UI")
+        font = self.font()
         font.setPointSizeF(7.5)
         painter.setFont(font)
         metrics = QFontMetrics(font)
@@ -1083,7 +1083,7 @@ class TrackTimelineView(QWidget):
     def _paint_lanes(self, painter: QPainter) -> None:
         p = palette()
         dark = bool(getattr(p, "is_dark", False))
-        label_font = QFont("Microsoft YaHei UI")
+        label_font = self.font()
         label_font.setPointSizeF(8.5)
         label_font.setWeight(QFont.Weight.DemiBold)
         metrics = QFontMetrics(label_font)
@@ -1130,7 +1130,7 @@ class TrackTimelineView(QWidget):
     ) -> None:
         top = rect.top() + 2
         height = rect.height() - 4
-        char_font = QFont("Microsoft YaHei UI")
+        char_font = self.font()
         char_font.setPointSizeF(max(6.5, min(10.5, height * 0.42)))
         char_metrics = QFontMetrics(char_font)
         text_color = QColor("#1F2937")  # 淡色块上固定深色文字（对标 Sayatoo）
@@ -1228,7 +1228,7 @@ class TrackTimelineView(QWidget):
 
     @staticmethod
     def _row_badge_font() -> QFont:
-        font = QFont("Microsoft YaHei UI")
+        font = QFont()
         font.setPixelSize(10)
         font.setWeight(QFont.Weight.DemiBold)
         return font
@@ -1358,7 +1358,7 @@ class TrackTimelineView(QWidget):
         if content is None:
             return
         line1, line2, current_ms = content
-        font = QFont("Microsoft YaHei UI")
+        font = self.font()
         font.setPointSizeF(8.0)
         painter.setFont(font)
         metrics = QFontMetrics(font)

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import logging
 import re
 import sys
@@ -187,6 +188,34 @@ def test_workbench_registers_sug_gui_import_alias() -> None:
         sys.modules.pop("gui", None)
         if previous is not None:
             sys.modules["gui"] = previous
+
+
+def test_standalone_updater_inherits_host_font_chain(qapp, tmp_path, monkeypatch):
+    from PyQt6.QtCore import QTranslator
+    from qfluentwidgets import fontFamilies, setFontFamilies
+    from krok_helper.updater import UI_FONT_FAMILIES_ENV
+
+    workbench_updater._enable_gui()
+    from updater_app import gui
+
+    original_font = qapp.font()
+    original_fluent = fontFamilies()
+    families = ["Arial", "Yu Gothic UI"]
+    monkeypatch.setenv(UI_FONT_FAMILIES_ENV, json.dumps(families))
+    translator = gui._load_translator(qapp, str(tmp_path), "ja_JP")
+    try:
+        window = gui._UpdaterWindow("v5.0")
+        window.show()
+        assert qapp.font().families() == families
+        assert fontFamilies() == families
+        for widget in (window._btn, window._status, window._title, window._log, window._ring):
+            assert widget.font().families()[0] == families[0]
+    finally:
+        for child in translator.findChildren(QTranslator):
+            qapp.removeTranslator(child)
+        qapp.removeTranslator(translator)
+        qapp.setFont(original_font)
+        setFontFamilies(original_fluent)
 
 
 def test_workbench_rebrands_sug_updater_log_messages() -> None:

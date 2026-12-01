@@ -443,7 +443,7 @@ def _smoothstep(value: float) -> float:
 
 
 def _ui_font(point_size: float, *, bold: bool = False) -> QFont:
-    font = QFont("Microsoft YaHei UI")
+    font = QFont()
     font.setPointSizeF(point_size)
     if bold:
         font.setWeight(QFont.Weight.DemiBold)
@@ -3119,7 +3119,7 @@ class MenuGroupHeader(QWidget):
         p = palette()
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        font = QFont("Microsoft YaHei UI")
+        font = self.font()
         font.setPointSizeF(7.8)
         font.setWeight(QFont.Weight.DemiBold)
         painter.setFont(font)

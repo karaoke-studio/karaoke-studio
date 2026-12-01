@@ -166,6 +166,8 @@ def apply_language(choice: str) -> str:
         app.removeTranslator(_supplement)
         _supplement = None
     sug_languages.apply_language(choice)
+    from krok_helper.ui_kit import workbench_ui_fonts
+    workbench_ui_fonts().refresh()
     supplement_path = None
     if effective == "zh_CN":
         qt_dir = Path(QLibraryInfo.path(QLibraryInfo.LibraryPath.TranslationsPath))

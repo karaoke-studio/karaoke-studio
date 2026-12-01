@@ -30,7 +30,7 @@ from PyQt6.QtCore import (
     pyqtSignal as Signal,
     pyqtSlot,
 )
-from PyQt6.QtGui import QColor, QDoubleValidator, QFont, QPainter, QPixmap
+from PyQt6.QtGui import QColor, QDoubleValidator, QPainter, QPixmap
 from PyQt6.QtWidgets import (
     QApplication,
     QFileDialog,
@@ -68,6 +68,7 @@ from krok_helper.ui_kit import (
     ControlBar,
     apply_card_shadow,
     apply_safe_label_metrics,
+    workbench_ui_fonts,
 )
 from krok_helper.windows import open_in_explorer
 
@@ -241,7 +242,8 @@ class DropZoneCard(CardWidget):
         self.title_label = QLabel(title)
         self.title_label.setObjectName("DropZoneTitle")
         self.title_label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
-        title_font = QFont("Microsoft YaHei UI", 12)
+        title_font = self.font()
+        title_font.setPointSize(12)
         title_font.setBold(True)
         apply_safe_label_metrics(self.title_label, title_font)
         title_row.addWidget(self.icon_label, 0, Qt.AlignmentFlag.AlignVCenter)
@@ -260,6 +262,7 @@ class DropZoneCard(CardWidget):
 
         self.path_label = QLabel("未选择文件")
         self.path_label.setObjectName("DropZonePath")
+        workbench_ui_fonts().bind_fixed(self.path_label)
         self.path_label.setWordWrap(True)
         policy = self.path_label.sizePolicy()
         policy.setHorizontalPolicy(QSizePolicy.Policy.Ignored)
@@ -625,7 +628,6 @@ class DropZoneCard(CardWidget):
                 color: white;
                 border-radius: 11px;
                 padding: 0 8px;
-                font-family: "Microsoft YaHei UI";
                 font-size: 9.5pt;
                 font-weight: 700;
             }}
@@ -665,7 +667,6 @@ class DropZoneCard(CardWidget):
                 background: transparent;
                 border: 0;
                 color: {_title_color};
-                font-family: "Microsoft YaHei UI";
                 font-size: 12pt;
                 font-weight: 700;
             }}
@@ -673,28 +674,24 @@ class DropZoneCard(CardWidget):
                 background: transparent;
                 border: 0;
                 color: {_hint_color};
-                font-family: "Microsoft YaHei UI";
                 font-size: 10pt;
             }}
             QLabel#DropZonePlaceholder {{
                 background: transparent;
                 border: 0;
                 color: {_placeholder_color};
-                font-family: "Microsoft YaHei UI";
                 font-size: 48px;
             }}
             QLabel#DropZonePath {{
                 background: transparent;
                 border: 0;
                 color: {_path_color};
-                font-family: "Consolas";
                 font-size: 10pt;
             }}
             QLabel#DropZoneAction {{
                 background: transparent;
                 border: 0;
                 color: {accent};
-                font-family: "Microsoft YaHei UI";
                 font-size: 10pt;
                 font-weight: 700;
             }}
@@ -1022,6 +1019,7 @@ class HiResPage(QWidget):
         _wb_th(clear_log_btn, _log_button_qss)
         self.hires_log = QPlainTextEdit()
         self.hires_log.setObjectName("LogText")
+        workbench_ui_fonts().bind_fixed(self.hires_log)
         self.hires_log.setReadOnly(True)
         clear_log_btn.clicked.connect(self.hires_log.clear)
         self.hires_log.setPlaceholderText("运行后将在此显示 FFmpeg 输出与处理进度...")
@@ -1031,7 +1029,6 @@ class HiResPage(QWidget):
             " border: 1px solid {border};"
             " border-radius: 8px;"
             " color: {color};"
-            ' font-family: "Consolas", "JetBrains Mono", monospace;'
             " font-size: 10pt;"
             " padding: 10px;"
             "}}"
@@ -1322,7 +1319,7 @@ class HiResPage(QWidget):
             from krok_helper.theme_workbench import palette as _wb_pal
             color = _wb_pal().text_secondary
         self.hires_status_label.setStyleSheet(
-            f'font-family: "Microsoft YaHei UI"; font-size: 10pt; font-weight: 400; color: {color};'
+            f'font-size: 10pt; font-weight: 400; color: {color};'
         )
 
     def _copy_hires_log(self) -> None:

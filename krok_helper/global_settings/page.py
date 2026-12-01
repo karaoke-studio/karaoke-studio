@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Protocol, runtime_checkable
 
 from PyQt6.QtCore import QEvent, QObject, QSignalBlocker, QTimer, QUrl, Qt, pyqtSignal
-from PyQt6.QtGui import QDesktopServices, QIcon, QTextDocument
+from PyQt6.QtGui import QDesktopServices, QFontDatabase, QIcon, QTextDocument
 from PyQt6.QtWidgets import (
     QApplication,
     QButtonGroup,
@@ -32,6 +32,7 @@ from PyQt6.QtWidgets import (
 )
 from qfluentwidgets import (
     BodyLabel,
+    ComboBox,
     FluentIcon as FIF,
     HyperlinkCard,
     LineEdit as QLineEdit,
@@ -106,6 +107,8 @@ class SettingsHost(Protocol):
     settings: object
 
     def set_ui_language(self, code: str) -> None: ...
+
+    def set_ui_font_family(self, family: str) -> None: ...
 
     def set_ffmpeg_dir(self, path: Path | None) -> None: ...
 
@@ -285,9 +288,58 @@ class _CardLayoutRefit(QObject):
         stack.installEventFilter(self)
 
     def eventFilter(self, watched, event) -> bool:
-        if event.type() == QEvent.Type.Resize:
+        if event.type() in (QEvent.Type.Resize, QEvent.Type.FontChange):
             self.timer.start(0)
         return False
+
+
+class _InterfaceFontCombo(ComboBox):
+    """Keep the selector compact while allowing the installed font list to scroll."""
+
+    def __init__(self, family: str, parent: QWidget) -> None:
+        super().__init__(parent)
+        self.setFixedWidth(226)
+        self.setMaxVisibleItems(12)
+        self.setObjectName("WorkbenchFontCombo")
+        self.addItem("", userData="")
+        self._families_by_name = {}
+        for name in QFontDatabase.families():
+            if QFontDatabase.isSmoothlyScalable(name) and not QFontDatabase.isPrivateFamily(name):
+                self._families_by_name[name.casefold()] = name
+                self.addItem(name, userData=name)
+        self._missing_family = ""
+        self.select_family(family)
+
+    def select_family(self, family: str) -> None:
+        family = self._families_by_name.get(family.casefold(), family)
+        with QSignalBlocker(self):
+            if self._missing_family and self._missing_family != family:
+                self.removeItem(self.findData(self._missing_family))
+                self._missing_family = ""
+            index = self.findData(family)
+            if index < 0:
+                self._missing_family = family
+                self.addItem(_t("{family}（不可用）", family=family), userData=family)
+                index = self.count() - 1
+                self.setItemEnabled(index, False)
+            self.setCurrentIndex(index)
+
+    def retranslate(self) -> None:
+        self.setAccessibleName(_t("界面字体"))
+        self.setItemText(0, _t("跟随界面语言"))
+        if self._missing_family:
+            self.setItemText(self.findData(self._missing_family),
+                             _t("{family}（不可用）", family=self._missing_family))
+
+    def setText(self, text: str) -> None:
+        self.setToolTip(text)
+        self.setAccessibleDescription(text)
+        super().setText(self.fontMetrics().elidedText(text, Qt.TextElideMode.ElideRight, self.width() - 42))
+
+    def changeEvent(self, event) -> None:
+        super().changeEvent(event)
+        if event.type() == QEvent.Type.FontChange and hasattr(self, "items"):
+            self.setText(self.currentText())
 
 
 class SettingsDialogs(QObject):
@@ -300,6 +352,7 @@ class SettingsDialogs(QObject):
     """
 
     source_order_saved = pyqtSignal(list)
+    ui_font_family_changed = pyqtSignal(str)
     _language_changed = pyqtSignal()
 
     def retranslate_ui(self) -> None:
@@ -660,6 +713,16 @@ class SettingsDialogs(QObject):
             lambda _index: self._host.set_ui_language(language_combo.currentData())
         )
 
+        font_card = SettingCard(FIF.FONT, "界面字体", "用于工作台和歌词打轴的菜单、按钮及对话框。", theme_group)
+        font_combo = _InterfaceFontCombo(self._host.settings.ui_font_family, font_card)
+        add_setting_card_actions(font_card, font_combo)
+        theme_group.addSettingCard(font_card)
+        # Let the Fluent popup finish closing before the global font repolishes its widgets.
+        font_combo.currentIndexChanged.connect(
+            lambda index: self._host.set_ui_font_family(font_combo.itemData(index)),
+            Qt.ConnectionType.QueuedConnection,
+        )
+
         tools_group = SettingCardGroup("外部工具", dialog)
         ffmpeg_card = SettingCard(
             FIF.FOLDER,
@@ -975,7 +1038,7 @@ class SettingsDialogs(QObject):
 
         def _relax_all_setting_cards(available_width: int = 740) -> None:
             for _card in (
-                theme_card, language_card, ffmpeg_card, ffmpeg_setup_card, import_card,
+                theme_card, language_card, font_card, ffmpeg_card, ffmpeg_setup_card, import_card,
                 proxy_mode_card, proxy_manual_card, proxy_status_card,
                 auto_update_card, startup_check_card, interval_card, order_card, check_now_card,
                 product_card, github_card, log_card,
@@ -1040,7 +1103,7 @@ class SettingsDialogs(QObject):
             update_status.set("设置已保存到本地。")
 
         groups = (theme_group, tools_group, migrate_group, proxy_group, update_group, about_group)
-        static_cards = (theme_card, language_card, ffmpeg_card, ffmpeg_setup_card, import_card,
+        static_cards = (theme_card, language_card, font_card, ffmpeg_card, ffmpeg_setup_card, import_card,
                         proxy_mode_card, proxy_manual_card, auto_update_card, startup_check_card,
                         interval_card, log_card)
         captions = _DialogTexts(
@@ -1066,6 +1129,7 @@ class SettingsDialogs(QObject):
                         combo.setItemText(i, _t(label))
             with QSignalBlocker(language_combo):
                 language_combo.setCurrentIndex(language_combo.findData(self._host.settings.ui_language))
+            font_combo.retranslate()
             for switch in (updater_enabled_check, startup_check):
                 switch.setOnText(_t("开"))
                 switch.setOffText(_t("关"))
@@ -1080,6 +1144,7 @@ class SettingsDialogs(QObject):
 
         save_button.clicked.connect(save_global_settings)
         self.source_order_saved.connect(apply_saved_source_order)
+        self.ui_font_family_changed.connect(font_combo.select_family)
         self._language_changed.connect(refresh)
         try:
             _relax_all_setting_cards()
@@ -1087,6 +1152,7 @@ class SettingsDialogs(QObject):
             dialog.exec()
         finally:
             self.source_order_saved.disconnect(apply_saved_source_order)
+            self.ui_font_family_changed.disconnect(font_combo.select_family)
             self._language_changed.disconnect(refresh)
 
     def _save_settings_payload(

@@ -87,6 +87,7 @@ from krok_helper.config import (
     WINDOW_MIN_HEIGHT,
     WINDOW_MIN_WIDTH,
     WINDOW_WIDTH,
+    normalize_ui_font_family,
 )
 from krok_helper.errors import ProcessingError
 from krok_helper.ffmpeg import find_tool, probe_media
@@ -131,6 +132,7 @@ from krok_helper.ui_kit import (
     CardWidget,
     ElidedLabel,
     configure_korean_font_fallback,
+    workbench_ui_fonts,
 )
 from krok_helper.updater import CheckResult, UpdateChecker, ensure_updater_settings
 from krok_helper.updater.dialogs import WorkbenchUpdateDialog
@@ -255,6 +257,7 @@ class KrokHelperSettingsBridge:
         """
         ffmpeg_path = _resolve_sug_ffmpeg_path(self._app_settings.ffmpeg_dir)
         self._set_nested(config, "tools.ffmpeg_path", ffmpeg_path)
+        self._set_nested(config, "ui.interface_font", self._app_settings.ui_font_family)
 
         proxy = UpdaterSettings.load(self._app_settings)
         self._set_nested(config, "updater.proxy.mode", proxy.proxy_mode)
@@ -379,6 +382,7 @@ class KrokHelperQtApp(QMainWindow):
         self._startup_progress = startup_progress
         self.settings = load_app_settings()
         self.settings.ui_language = apply_language(self.settings.ui_language)
+        workbench_ui_fonts().set_family(self.settings.ui_font_family)
         self._language_timer = QTimer(self)
         self._language_timer.setSingleShot(True)
         self._language_timer.timeout.connect(self._apply_pending_language)
@@ -1113,6 +1117,9 @@ class KrokHelperQtApp(QMainWindow):
             self._report_startup(60, "正在检查系统字体")
             font_report = register_missing_system_fonts()
             if font_report.registered:
+                # A saved family with localized names may only now be visible to Qt.
+                if self.settings.ui_font_family:
+                    workbench_ui_fonts().set_family(self.settings.ui_font_family)
                 logging.getLogger(__name__).info(
                     "已补注册系统字体：%s", "、".join(font_report.registered)
                 )
@@ -1145,7 +1152,12 @@ class KrokHelperQtApp(QMainWindow):
         except Exception:
             pass
         fit_embedded_editor_toolbar(self.lyrics_timing_page.editorInterface.toolbar)
-        preserve_transport_on_language_change(self.lyrics_timing_page.editorInterface.transport)
+        transport = self.lyrics_timing_page.editorInterface.transport
+        preserve_transport_on_language_change(transport)
+        # The pinned transport forces monospace through local QSS, which wins
+        # over the application's font even when the user selects a family.
+        transport.lbl_time.setStyleSheet("font-size: 12px;")
+        workbench_ui_fonts().bind_fixed(transport.lbl_time)
         # The pinned SUG exposes its ProjectStore on the editor window. A title
         # change is a notification only; the translated title is never parsed.
         self.lyrics_timing_page.windowTitleChanged.connect(self._refresh_timing_step_status)
@@ -1786,6 +1798,25 @@ class KrokHelperQtApp(QMainWindow):
         menu.triggered.connect(lambda action: self.set_ui_language(action.data()))
         menu.aboutToHide.connect(menu.deleteLater)
         menu.popup(self.language_button.mapToGlobal(self.language_button.rect().bottomLeft()))
+
+    def set_ui_font_family(self, family: str) -> None:
+        family = normalize_ui_font_family(family)
+        workbench_ui_fonts().set_family(family)
+        if family == self.settings.ui_font_family:
+            return
+        self.settings.ui_font_family = family
+        # Update only SUG's interface preference. Reloading its settings here
+        # would discard edits pending in an open SUG settings panel.
+        timing_settings = self.lyrics_timing_page.settingInterface.get_settings()
+        timing_settings.set("ui.interface_font", family)
+        self._settings_dialogs.ui_font_family_changed.emit(family)
+        try:
+            latest = load_app_settings()
+            latest.ui_font_family = family
+            save_app_settings(latest)
+            sync_baseline_field(self.settings, "ui_font_family")
+        except OSError:
+            logging.getLogger(__name__).warning("保存界面字体失败", exc_info=True)
 
     def set_ui_language(self, code: str) -> None:
         self._pending_language = normalize_language(code)
@@ -2592,6 +2623,7 @@ class KrokHelperQtApp(QMainWindow):
             expected_sha256=result.primary_sha256,
             release_asset_names=tuple(asset.name for asset in result.release.assets),
             locale=self.settings.ui_language,
+            ui_font_families=tuple(QApplication.font().families()),
         )
 
         # launch_updater 内部的 Updater.exe 自更新会发起网络下载（数秒到数十秒），
@@ -3162,7 +3194,9 @@ def launch_qt_app() -> int:
     set_explicit_app_user_model_id("KaraokeStudio.Desktop")
     _install_global_excepthook()
     app = QApplication.instance() or QApplication([])
-    apply_language(load_app_settings().ui_language)
+    settings = load_app_settings()
+    apply_language(settings.ui_language)
+    workbench_ui_fonts().set_family(settings.ui_font_family)
     app_icon = load_taskbar_icon()
     # Keep the system-rendered bundle icon in the Dock for macOS builds.
     if app_icon is not None and not (

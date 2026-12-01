@@ -22,6 +22,7 @@ def main(argv=None) -> int:
     from krok_helper.localization import apply_language, bind_text, refresh_bound_text, tr
     from krok_helper.settings import get_settings_path
     from krok_helper.network import load_current_app_settings, proxy_url_for_app_settings
+    from krok_helper.ui_kit import workbench_ui_fonts
     from krok_helper.video_download.cookie_manager import CookieManager
     from krok_helper.video_download.youtube_web_login import WebViewCookieSnapshot, verify_and_import
 
@@ -29,6 +30,8 @@ def main(argv=None) -> int:
     app = QApplication(sys.argv[:1])
     settings = load_current_app_settings()
     language = apply_language(settings.ui_language)
+    ui_fonts = workbench_ui_fonts()
+    ui_fonts.set_family(settings.ui_font_family)
     manager = CookieManager(app_settings=settings)
     proxy_url = proxy_url_for_app_settings(settings)
     managed = args.request is not None
@@ -198,17 +201,18 @@ def main(argv=None) -> int:
 
     dialog = LoginDialog()
     # settings.json is replaced atomically by the host. Watching its directory
-    # lets the same Chromium session follow the language throughout sign-in.
-    def sync_language():
+    # keeps the dialog in sync while preserving the active Chromium session.
+    def sync_appearance():
         nonlocal language
-        choice = load_current_app_settings().ui_language
-        if choice != language:
-            language = apply_language(choice)
+        latest = load_current_app_settings()
+        if latest.ui_language != language:
+            language = apply_language(latest.ui_language)
             refresh_bound_text(dialog)
+        ui_fonts.set_family(latest.ui_font_family)
 
     watcher = QFileSystemWatcher([str(get_settings_path().parent)], dialog)
-    watcher.directoryChanged.connect(sync_language)
-    sync_language()
+    watcher.directoryChanged.connect(sync_appearance)
+    sync_appearance()
     dialog.show()
     result = app.exec()
     # Chromium pages must be destroyed before their profile.

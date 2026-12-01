@@ -67,7 +67,7 @@ class _EmbeddedEditorToolbar(QObject):
             # empty edit with "-100". Keep that draft as well.
             if not toolbar.edit_offset.text():
                 self.empty_offset = toolbar.edit_offset
-        if kind in (QEvent.Type.LanguageChange, QEvent.Type.LayoutRequest,
+        if kind in (QEvent.Type.LanguageChange, QEvent.Type.FontChange, QEvent.Type.LayoutRequest,
                     QEvent.Type.Resize, QEvent.Type.Show):
             self.refresh.start(0)
         return False

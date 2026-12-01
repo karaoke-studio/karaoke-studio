@@ -14,7 +14,16 @@ Pane {
     palette.windowText: "#ffffff"
     palette.highlight: "#6ca9eb"
     palette.highlightedText: "#ffffff"
-    font.pixelSize: 14
+    font: {
+        const uiFont = playerControls.uiFonts.interfaceFont
+        uiFont.pixelSize = 14
+        return uiFont
+    }
+    readonly property font timecodeFont: {
+        const uiFont = playerControls.uiFonts.fixedFont
+        uiFont.pointSize = 9.5
+        return uiFont
+    }
     focus: true
     property bool controlsVisible: true
     property real canvasX: (width-canvasWidth)/2
@@ -32,7 +41,6 @@ Pane {
         implicitWidth: 28
         implicitHeight: 28
         padding: 0
-        font.family: "Microsoft YaHei UI"
         font.pointSize: 13
         contentItem: Text { text: parent.text; font: parent.font; color: "white"; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
         background: Rectangle { radius: 4; color: parent.down ? "#48ffffff" : parent.hovered ? "#30ffffff" : "transparent" }
@@ -140,7 +148,7 @@ Pane {
             anchors.leftMargin: 12
             anchors.rightMargin: 8
             spacing: 8
-            Label { text: playerControls.title; color: "#F8FAFC"; font.family: "Microsoft YaHei UI"; font.pointSize: 9.5; elide: Text.ElideRight; Layout.fillWidth: true; Layout.minimumWidth: 0 }
+            Label { text: playerControls.title; color: "#F8FAFC"; font.pointSize: 9.5; elide: Text.ElideRight; Layout.fillWidth: true; Layout.minimumWidth: 0 }
             WindowButton {
                 text: playerControls.backendText
                 visible: !playerControls.experimental
@@ -317,9 +325,12 @@ Pane {
                                         x: 20
                                         anchors.verticalCenter: parent.verticalCenter
                                         text: groupHeader.section
-                                        font.family: "Microsoft YaHei UI"
-                                        font.pointSize: 8
-                                        font.weight: Font.DemiBold
+                                        font: {
+                                            const headerFont = playerControls.uiFonts.interfaceFont
+                                            headerFont.pointSize = 8
+                                            headerFont.weight = Font.DemiBold
+                                            return headerFont
+                                        }
                                         color: "#b3ffffff"
                                     }
                                     Rectangle {
@@ -338,7 +349,7 @@ Pane {
                 }
             }
             Label {
-                text: playerControls.captions.quality; color: "#a0ffffff"; font.family: "Microsoft YaHei UI"; font.pointSize: 9
+                text: playerControls.captions.quality; color: "#a0ffffff"; font.pointSize: 9
                 Layout.preferredWidth: 48; horizontalAlignment: Text.AlignRight
                 visible: !playerControls.experimental && root.width >= 560
             }
@@ -349,7 +360,6 @@ Pane {
                 currentIndex: playerControls.quality
                 implicitWidth: 120
                 implicitHeight: 28
-                font.family: "Microsoft YaHei UI"
                 font.pointSize: 9
                 leftPadding: 6; rightPadding: 22
                 contentItem: Text { text: qualityCombo.displayText; font: qualityCombo.font; color: "#d2ffffff"; verticalAlignment: Text.AlignVCenter }
@@ -398,9 +408,9 @@ Pane {
                 stepSize: 50
                 onUserChanged: function(value) { playerControls.seek(Math.round(value)); root.showControls() }
             }
-            Label { objectName: "timecode"; text: root.clockText(playerControls.position); color: "#d2ffffff"; font.family: "Consolas"; font.pointSize: 9.5; Layout.preferredWidth: 80; horizontalAlignment: Text.AlignRight }
-            Label { text: playerControls.fpsText; color: "#d2ffffff"; font.family: "Consolas"; font.pointSize: 9.5; Layout.preferredWidth: 58; horizontalAlignment: Text.AlignRight }
-            Label { text: playerControls.captions.volume; color: "#d2ffffff"; font.family: "Consolas"; font.pointSize: 9.5; Layout.preferredWidth: 28; horizontalAlignment: Text.AlignHCenter }
+            Label { objectName: "timecode"; text: root.clockText(playerControls.position); color: "#d2ffffff"; font: root.timecodeFont; Layout.preferredWidth: 80; horizontalAlignment: Text.AlignRight }
+            Label { text: playerControls.fpsText; color: "#d2ffffff"; font: root.timecodeFont; Layout.preferredWidth: 58; horizontalAlignment: Text.AlignRight }
+            Label { text: playerControls.captions.volume; color: "#d2ffffff"; font.pointSize: 9.5; Layout.preferredWidth: 28; horizontalAlignment: Text.AlignHCenter }
             PlayerSlider {
                 objectName: "volumeControl"
                 Layout.preferredWidth: 64

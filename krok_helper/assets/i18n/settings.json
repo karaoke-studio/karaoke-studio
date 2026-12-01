@@ -40,6 +40,22 @@
       "Change the language of the workbench and lyrics timing editor together.",
       "ワークベンチと歌詞タイミングエディターの表示言語を一緒に切り替えます。"
     ],
+    "界面字体": [
+      "Interface font",
+      "表示フォント"
+    ],
+    "用于工作台和歌词打轴的菜单、按钮及对话框。": [
+      "Used for menus, buttons and dialogs in the workbench and lyrics timing editor.",
+      "ワークベンチと歌詞タイミングエディターのメニュー、ボタン、ダイアログに使用します。"
+    ],
+    "跟随界面语言": [
+      "Language default",
+      "表示言語に合わせる"
+    ],
+    "{family}（不可用）": [
+      "{family} (unavailable)",
+      "{family}（利用不可）"
+    ],
     "跟随系统": [
       "System default",
       "システム設定"

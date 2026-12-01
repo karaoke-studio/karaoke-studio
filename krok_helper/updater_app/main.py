@@ -14,6 +14,7 @@ from pathlib import Path
 
 from krok_helper import ensure_sug_root_path
 from krok_helper.messages import SourceMessage, exception_message
+from krok_helper.updater import UI_FONT_FAMILIES_ENV
 from krok_helper.updater.part_download import download_verified_part
 from krok_helper.updater_app import diagnostics, lock_diag
 
@@ -1496,6 +1497,7 @@ def _launch_main_app_workbench(app_dir, app_exe, log) -> bool:
     env = os.environ.copy()
     env["PYINSTALLER_RESET_ENVIRONMENT"] = "1"
     env.pop(_UPDATE_DESCENDANTS_ENV, None)
+    env.pop(UI_FONT_FAMILIES_ENV, None)
     try:
         subprocess.Popen(  # noqa: S603
             [str(exe_path)],
@@ -1598,6 +1600,9 @@ def _enable_gui() -> None:
         original_show_event = window_class.showEvent
 
         def _show_event(self, event):
+            log_font = self._log.font()
+            log_font.setFamilies(self.font().families())
+            self._log.setFont(log_font)
             self._btn.setFixedWidth(max(100, self._btn.sizeHint().width()))
             original_show_event(self, event)
 

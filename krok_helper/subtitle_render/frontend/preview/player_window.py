@@ -298,7 +298,6 @@ class PreviewPlayerWindow(QWidget):
                 #PreviewTitleLabel {
                     color: #F8FAFC;
                     font-size: 9.5pt;
-                    font-family: "Microsoft YaHei UI";
                 }
                 #PreviewTopControls QPushButton {
                     background: transparent;
@@ -318,7 +317,6 @@ class PreviewPlayerWindow(QWidget):
                     border: 1px solid rgba(255, 255, 255, 36);
                     border-radius: 4px;
                     font-size: 9pt;
-                    font-family: "Microsoft YaHei UI";
                 }
                 #PreviewTopControls QPushButton#PreviewBackendLabel[backendAlert="true"] {
                     color: #653600;
@@ -342,7 +340,6 @@ class PreviewPlayerWindow(QWidget):
                     padding: 0 20px 0 6px;
                     text-align: left;
                     font-size: 9pt;
-                    font-family: "Microsoft YaHei UI";
                 }
                 #PreviewTopControls QComboBox#PreviewQualityCombo:hover {
                     background: rgba(255, 255, 255, 18);
@@ -1078,7 +1075,6 @@ class PreviewPlayerWindow(QWidget):
                 QLabel {
                     color: rgba(255, 255, 255, 210);
                     background: transparent;
-                    font-family: "Consolas", "Courier New", monospace;
                     font-size: 9.5pt;
                 }
                 """
@@ -1088,7 +1084,6 @@ class PreviewPlayerWindow(QWidget):
             QLabel {
                 color: rgba(255, 255, 255, 160);
                 background: transparent;
-                font-family: "Microsoft YaHei UI";
                 font-size: 9pt;
             }
             """
