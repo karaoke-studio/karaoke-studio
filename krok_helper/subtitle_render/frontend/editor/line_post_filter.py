@@ -1,4 +1,6 @@
 """歌词列表的逐行画面后期编辑器。"""
+
+from krok_helper.subtitle_render.frontend.widgets.text import caption, choice
 from dataclasses import replace
 
 from PyQt6.QtWidgets import QFormLayout, QLabel, QVBoxLayout, QWidget
@@ -24,10 +26,10 @@ class LinePostFilterEditor(QWidget):
         layout.addLayout(form)
         self.mode = WheelFocusedComboBox(self)
         if mixed:
-            self.mode.addItem("保留各行设置", userData="keep")
+            choice(self.mode, "保留各行设置", userData="keep")
         for key, label in (("inherit", "跟随全局"), ("off", "本行关闭"), ("custom", "本行指定")):
-            self.mode.addItem(label, userData=key)
-        form.addRow("应用方式", self.mode)
+            choice(self.mode, label, userData=key)
+        form.addRow(caption(QLabel("应用方式")), self.mode)
 
         self.details = QWidget(self)
         detail = QFormLayout(self.details)
@@ -38,16 +40,16 @@ class LinePostFilterEditor(QWidget):
         self.kind = make_post_filter_combo(self.details, self._preview_style)
         self.trigger = WheelFocusedComboBox(self.details)
         for label, key in POST_FILTER_TRIGGER_OPTIONS:
-            self.trigger.addItem(label, userData=key)
+            choice(self.trigger, label, context="RenderProperties", userData=key)
         self.preset = WheelFocusedComboBox(self.details)
         for key, label in POST_FILTER_TURBULENCE_PRESETS.items():
-            self.preset.addItem(label, userData=key)
+            choice(self.preset, label, context="RenderProperties", userData=key)
         self.strength, self.param = make_post_filter_sliders()
         self.param_label = QLabel(self.details)
-        detail.addRow("后期效果", self.kind)
-        detail.addRow("扰动预设", self.preset)
-        detail.addRow("触发时机", self.trigger)
-        detail.addRow("效果强度", self.strength)
+        detail.addRow(caption(QLabel("后期效果")), self.kind)
+        detail.addRow(caption(QLabel("扰动预设")), self.preset)
+        detail.addRow(caption(QLabel("触发时机")), self.trigger)
+        detail.addRow(caption(QLabel("效果强度")), self.strength)
         detail.addRow(self.param_label, self.param)
         self._form = detail
 

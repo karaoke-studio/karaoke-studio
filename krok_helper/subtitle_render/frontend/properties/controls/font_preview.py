@@ -7,6 +7,8 @@ import math
 from typing import Optional
 
 import numpy as np
+from ..text import bind, caption, icon_tip, t
+
 from PyQt6.QtCore import (
     QEvent,
     QObject,
@@ -323,6 +325,7 @@ class _FontSampleCanvas(QWidget):
         super().__init__(parent)
         self._sample = QPixmap()
         self._rendering = False
+        bind(self.setAccessibleName, "字体预览")
         self._max_ink_size = QSize(max_ink_size or self._MAX_INK_SIZE)
         self._padding = self._PADDING if padding is None else int(padding)
         self._fit_to_window = fit_to_window
@@ -390,7 +393,7 @@ class _FontSampleCanvas(QWidget):
         if self._rendering == bool(rendering):
             return
         self._rendering = bool(rendering)
-        self.setAccessibleName("字体预览（正在渲染）" if rendering else "字体预览")
+        bind(self.setAccessibleName, "字体预览（正在渲染）" if rendering else "字体预览")
         self.update()
 
     def apply_sample(self, image: QImage) -> None:
@@ -897,7 +900,7 @@ class _FontSampleCanvas(QWidget):
                 painter.drawText(
                     overlay,
                     Qt.AlignmentFlag.AlignCenter,
-                    "正在渲染…",
+                    t("正在渲染…"),
                 )
         finally:
             painter.end()
@@ -956,9 +959,11 @@ class _FontSampleRenderTask(QRunnable):
 
 def _scheme_display_name(scheme_key: str) -> str:
     """角色导航的方案键转显示名：全局键之外都带 ``custom:`` 前缀。"""
+    if scheme_key == "custom:标题":
+        return t("标题")
     if scheme_key.startswith("custom:"):
         return scheme_key.removeprefix("custom:")
-    return "全局默认"
+    return t("全局默认")
 
 
 class _RoleSampleButton(_FontSampleCanvas):
@@ -972,8 +977,8 @@ class _RoleSampleButton(_FontSampleCanvas):
         )
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
-        self.setToolTip("点击打开独立预览")
-        self.setAccessibleDescription(self.toolTip())
+        bind(self.setToolTip, "点击打开独立预览")
+        bind(self.setAccessibleDescription, "点击打开独立预览")
 
     def mousePressEvent(self, event):  # noqa: N802
         if event.button() == Qt.MouseButton.LeftButton:
@@ -1009,13 +1014,15 @@ class _FontSampleWindow(FramelessDialog):
         self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
         self.setObjectName("SubtitleRoleSampleWindow")
         self.setTitleBar(FluentTitleBar(self))
+        self.titleBar.titleLabel.setTextFormat(Qt.TextFormat.PlainText)
+        self.windowTitleChanged.connect(self.titleBar.titleLabel.setToolTip)
         self.titleBar.setFixedHeight(36)
         self.titleBar.hBoxLayout.setContentsMargins(16, 0, 0, 0)
         self.titleBar.iconLabel.hide()
         self.titleBar.minBtn.hide()
         self.titleBar.maxBtn.hide()
         self.titleBar.setDoubleClickEnabled(False)
-        self.titleBar.closeBtn.setAccessibleName("关闭样字预览")
+        icon_tip(self.titleBar.closeBtn, "关闭样字预览")
         self.canvas = _FontSampleCanvas(self, fit_to_window=True)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -1096,7 +1103,7 @@ class _FontPreviewWidget(QWidget):
             info_layout.setContentsMargins(0, 0, 0, 0)
             info_layout.setSpacing(2)
             info_layout.addStretch(1)
-            self.title_label = QLabel("样式预览", strip)
+            self.title_label = caption(QLabel("样式预览", strip))
             self.title_label.setObjectName("SubtitleFontPreviewTitle")
             themed(
                 self.title_label,
@@ -1142,6 +1149,7 @@ class _FontPreviewWidget(QWidget):
             self.target_caption.setObjectName("SubtitleFontPreviewTargetCaption")
             self.target_caption.setAlignment(Qt.AlignmentFlag.AlignCenter)
             layout.addWidget(self.target_caption)
+        self.target_caption.setTextFormat(Qt.TextFormat.PlainText)
         themed(
             self.target_caption,
             lambda: (
@@ -1186,7 +1194,8 @@ class _FontPreviewWidget(QWidget):
 
     def _refresh_sample_window(self) -> None:
         if self.sample_window_visible():
-            self._sample_window.setWindowTitle(f"样式预览 · {_scheme_display_name(self._scheme_key)}")
+            bind(self._sample_window.setWindowTitle, "样式预览 · {name}",
+                 name=_scheme_display_name(self._scheme_key))
             self._sample_window.canvas.request_sample(self._resolved_style, self._script)
 
     def set_preview_state(self, style: Style, scheme_key: str, script: str) -> None:
@@ -1219,7 +1228,7 @@ class _FontPreviewWidget(QWidget):
         self._refresh_sample()
 
     def _refresh_sample(self) -> None:
-        self.target_caption.setText(f"编辑对象：{_scheme_display_name(self._scheme_key)}")
+        bind(self.target_caption.setText, "编辑对象：{name}", name=_scheme_display_name(self._scheme_key))
         role_label = (
             self._scheme_key.removeprefix("custom:")
             if self._scheme_key.startswith("custom:")

@@ -10,6 +10,8 @@ APP_VERSION = "4.5.3"
 APP_TITLE = "凛K"
 #: 主窗口标题栏与启动画面用的完整品牌串（英文名 + 中文名）。
 APP_WINDOW_TITLE = f"{APP_NAME} {APP_TITLE}"
+DEFAULT_UI_LANGUAGE = "zh_CN"
+WORKBENCH_LANGUAGE_CODES = ("auto", DEFAULT_UI_LANGUAGE, "en_US", "ja_JP")
 MIN_HIRES_SAMPLE_RATE = 48_000
 DURATION_WARNING_SECONDS = 2.0
 WINDOW_WIDTH = 1480
@@ -22,3 +24,7 @@ FFMPEG_DIR_PLACEHOLDER = "未设置，将优先使用系统 PATH 中的 ffmpeg"
 
 #: 关于页与任务栏图标用的产品 logo。
 APP_LOGO_PATH = Path(__file__).resolve().parent / "assets" / "logo" / "logo.jpg"
+
+
+def normalize_language(value: object) -> str:
+    return value if isinstance(value, str) and value in WORKBENCH_LANGUAGE_CODES else DEFAULT_UI_LANGUAGE

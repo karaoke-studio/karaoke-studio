@@ -56,6 +56,8 @@ from krok_helper.audio_processing.separation.audio_io import (
     ACCEPTED_VIDEO_EXTENSIONS,
     is_video_input,
 )
+from krok_helper.localization import refresh_bound_text
+from .ui_text import Message, bind, caption, t
 
 _LEVEL_COLORS = {
     StateLevel.INFO: "#3a7bd5",
@@ -190,7 +192,7 @@ class WizardStepper(QWidget):
             painter.drawText(
                 QRectF(cx - cell / 2, dot_y + self._DOT + 3, cell, 16),
                 Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignTop,
-                title,
+                painter.fontMetrics().elidedText(t(title), Qt.TextElideMode.ElideRight, int(cell)),
             )
 
 
@@ -223,9 +225,9 @@ class OptionCard(CardWidget):
         text_col = QVBoxLayout()
         text_col.setContentsMargins(0, 0, 0, 0)
         text_col.setSpacing(2)
-        self._title = StrongBodyLabel(title, self)
+        self._title = caption(StrongBodyLabel(title, self))
         text_col.addWidget(self._title)
-        self._description = CaptionLabel(description, self)
+        self._description = caption(CaptionLabel(description, self))
         self._description.setWordWrap(True)
         self._description.setVisible(bool(description))
         text_col.addWidget(self._description)
@@ -241,8 +243,8 @@ class OptionCard(CardWidget):
         self._indicator.set_checked(checked)
         self._apply_style()
 
-    def set_description(self, text: str) -> None:
-        self._description.setText(text)
+    def set_description(self, text: str, **fields) -> None:
+        bind(self._description.setText, text, **fields)
         self._description.setVisible(bool(text))
 
     def _apply_style(self) -> None:
@@ -312,7 +314,7 @@ class InfoGrid(QWidget):
         self._grid.setVerticalSpacing(6)
         self._grid.setColumnStretch(1, 1)
 
-    def set_rows(self, rows: list[tuple[str, str]]) -> None:
+    def set_rows(self, rows: list[tuple[str, str | Message]]) -> None:
         # 整体重建：隐藏旧行会在 QGridLayout 里留下残余行高，导致行数变化时错位。
         while self._grid.count():
             item = self._grid.takeAt(0)
@@ -322,9 +324,13 @@ class InfoGrid(QWidget):
                 widget.deleteLater()
 
         for index, (label, value) in enumerate(rows):
-            name_label = CaptionLabel(label, self)
+            name_label = caption(CaptionLabel(label, self))
             name_label.setMinimumWidth(96)
-            value_label = BodyLabel(value, self)
+            if isinstance(value, Message):
+                value_label = BodyLabel("", self)
+                bind(value_label.setText, value.source, **value.fields)
+            else:
+                value_label = BodyLabel(value, self)
             value_label.setWordWrap(True)
             self._grid.addWidget(name_label, index, 0, Qt.AlignmentFlag.AlignTop)
             self._grid.addWidget(value_label, index, 1, Qt.AlignmentFlag.AlignTop)
@@ -351,7 +357,7 @@ class HintBox(QWidget):
         column.setSpacing(4)
         self._labels: list[CaptionLabel] = []
         for line in lines:
-            label = CaptionLabel(line, self)
+            label = caption(CaptionLabel(line, self))
             label.setWordWrap(True)
             column.addWidget(label)
             self._labels.append(label)
@@ -378,9 +384,9 @@ class PillLabel(QLabel):
         self.setObjectName("SeparationPill")
         self.setAlignment(Qt.AlignmentFlag.AlignCenter)
 
-    def set_state(self, text: str, level: StateLevel) -> None:
+    def set_state(self, text: str, level: StateLevel, **fields) -> None:
         color = _level_color(level)
-        self.setText(text)
+        bind(self.setText, text, **fields)
         self.setStyleSheet(
             f"#SeparationPill {{ color: {color}; border: 1px solid {color}; "
             f"border-radius: 9px; padding: 1px 10px; background: transparent; }}"
@@ -413,7 +419,7 @@ class StatusActionBar(CardWidget):
         text_col = QVBoxLayout()
         text_col.setContentsMargins(0, 0, 0, 0)
         text_col.setSpacing(2)
-        self._state_label = StrongBodyLabel("未配置", self)
+        self._state_label = caption(StrongBodyLabel("未配置", self))
         self._detail_label = CaptionLabel("", self)
         self._detail_label.setWordWrap(True)
         text_col.addWidget(self._state_label)
@@ -427,19 +433,19 @@ class StatusActionBar(CardWidget):
         )
         top.addWidget(self._secondary_button, 0, Qt.AlignmentFlag.AlignVCenter)
 
-        self._primary_button = PrimaryPushButton("开始配置", self)
+        self._primary_button = caption(PrimaryPushButton("开始配置", self))
         self._primary_button.clicked.connect(
             lambda: self.primaryRequested.emit(self._primary_action)
         )
         top.addWidget(self._primary_button, 0, Qt.AlignmentFlag.AlignVCenter)
 
         self._details_button = ToolButton(FIF.CARE_DOWN_SOLID, self)
-        self._details_button.setToolTip("详细信息")
+        bind(self._details_button.setToolTip, "详细信息")
         self._details_button.clicked.connect(self._toggle_details)
         top.addWidget(self._details_button, 0, Qt.AlignmentFlag.AlignVCenter)
 
         self._settings_button = ToolButton(FIF.SETTING, self)
-        self._settings_button.setToolTip("音频分离设置")
+        bind(self._settings_button.setToolTip, "音频分离设置")
         self._settings_button.clicked.connect(
             lambda: self.settingsRequested.emit("")
         )
@@ -455,7 +461,7 @@ class StatusActionBar(CardWidget):
         details.setVerticalSpacing(4)
         self._detail_fields: dict[str, CaptionLabel] = {}
         for row, key in enumerate(("安装位置", "PyMSS 版本", "当前设备", "当前模型")):
-            title = CaptionLabel(key, self._details_panel)
+            title = caption(CaptionLabel(key, self._details_panel))
             value = CaptionLabel("—", self._details_panel)
             value.setWordWrap(True)
             details.addWidget(title, row, 0, Qt.AlignmentFlag.AlignTop)
@@ -480,19 +486,22 @@ class StatusActionBar(CardWidget):
 
         assert isinstance(snapshot, SeparationSnapshot)
         meta = STATE_META[snapshot.state]
-        self._state_label.setText(meta.label)
+        bind(self._state_label.setText, meta.label)
         detail = snapshot.error or meta.detail
-        self._detail_label.setText(detail)
+        if snapshot.error:
+            bind(self._detail_label.setText, "{error}", error=snapshot.error)
+        else:
+            bind(self._detail_label.setText, meta.detail)
         self._detail_label.setVisible(bool(detail))
 
         color = _level_color(meta.level)
         self._state_label.setStyleSheet(f"color: {color};")
 
         self._primary_action = meta.primary_action or ""
-        self._primary_button.setText(meta.primary_label or "")
+        bind(self._primary_button.setText, meta.primary_label or "")
         self._primary_button.setVisible(bool(meta.primary_action))
         self._secondary_action = meta.secondary_action or ""
-        self._secondary_button.setText(meta.secondary_label or "")
+        bind(self._secondary_button.setText, meta.secondary_label or "")
         self._secondary_button.setVisible(bool(meta.secondary_action))
 
         self._detail_fields["安装位置"].setText(snapshot.install_dir or "—")
@@ -630,10 +639,10 @@ class AudioInputCard(CardWidget):
 
         header = QHBoxLayout()
         header.setContentsMargins(0, 0, 0, 0)
-        header.addWidget(StrongBodyLabel("音频素材", self))
+        header.addWidget(caption(StrongBodyLabel("音频素材", self)))
         header.addStretch(1)
         self._clear_button = ToolButton(FIF.CLOSE, self)
-        self._clear_button.setToolTip("清除已选音频")
+        bind(self._clear_button.setToolTip, "清除已选音频")
         self._clear_button.setVisible(False)
         # 隐藏时仍然占位：否则标题行会在 14px（只有文字）和 32px（按钮出现）之间跳，
         # 选中音频的一瞬间整张卡片跟着长高 18px。
@@ -656,6 +665,8 @@ class AudioInputCard(CardWidget):
         zone_layout.addWidget(self._zone_label)
         self._zone_hint = CaptionLabel(self._FORMAT_HINT, self._drop_zone)
         self._zone_hint.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        for label in (self._zone_label, self._zone_hint):
+            label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
         zone_layout.addWidget(self._zone_hint)
         layout.addWidget(self._drop_zone)
 
@@ -697,6 +708,9 @@ class AudioInputCard(CardWidget):
     _EMPTY_LABEL = "点击选择文件，或拖拽音频 / 视频到此处"
     _FORMAT_HINT = "支持 wav / flac / mp3 / m4a / aac / ape / alac"
 
+    def retranslate_ui(self) -> None:
+        self._refresh_zone(dragging=self._drop_zone._dragging)
+
     def _refresh_zone(self, *, dragging: bool = False) -> None:
         """按「拖拽经过 / 已载入 / 空」三种情形刷新图标与文案。
 
@@ -712,9 +726,9 @@ class AudioInputCard(CardWidget):
         self._zone_hint.setStyleSheet(plain)
         if dragging:
             self._zone_icon.setIcon(FIF.DOWNLOAD.icon(color=QColor(accent)))
-            self._zone_label.setText("松开即可载入")
+            self._zone_label.setText(t("松开即可载入"))
             self._zone_label.setStyleSheet(emphasis)
-            self._zone_hint.setText(self._FORMAT_HINT)
+            self._zone_hint.setText(t(self._FORMAT_HINT))
         elif self._path:
             # 载入后整块换装：对勾图标 + 强调色文件名，跟「还是空的」一眼可分。
             self._zone_icon.setIcon(FIF.COMPLETED.icon(color=QColor(accent)))
@@ -723,12 +737,13 @@ class AudioInputCard(CardWidget):
             self._zone_hint.setText(self._path)
         else:
             self._zone_icon.setIcon(FIF.MUSIC.icon())
-            self._zone_label.setText(self._EMPTY_LABEL)
+            self._zone_label.setText(t(self._EMPTY_LABEL))
             self._zone_label.setStyleSheet(plain)
-            self._zone_hint.setText(self._FORMAT_HINT)
+            self._zone_hint.setText(t(self._FORMAT_HINT))
 
     def set_path(self, path: str, *, emit: bool = True) -> None:
         self._path = path
+        self._drop_zone.setToolTip(path)
         has = bool(path)
         self._clear_button.setVisible(has)
         self._drop_zone.set_filled(has)
@@ -751,12 +766,16 @@ class AudioInputCard(CardWidget):
         )
         filters = ";;".join(
             (
-                f"音频或视频 ({audio_patterns} {video_patterns})",
-                f"音频文件 ({audio_patterns})",
-                f"视频文件 ({video_patterns})",
+                t(
+                    "音频或视频 ({audio_patterns} {video_patterns})",
+                    audio_patterns=audio_patterns,
+                    video_patterns=video_patterns,
+                ),
+                t("音频文件 ({audio_patterns})", audio_patterns=audio_patterns),
+                t("视频文件 ({video_patterns})", video_patterns=video_patterns),
             )
         )
-        path, _ = QFileDialog.getOpenFileName(self, "选择待处理素材", "", filters)
+        path, _ = QFileDialog.getOpenFileName(self, t("选择待处理素材"), "", filters)
         if path:
             self.set_path(path)
 
@@ -775,10 +794,10 @@ class OutputSettingsCard(CardWidget):
 
         header = QHBoxLayout()
         header.setContentsMargins(0, 0, 0, 0)
-        header.addWidget(StrongBodyLabel(title, self))
+        header.addWidget(caption(StrongBodyLabel(title, self)))
         header.addStretch(1)
         self._open_dir_button = ToolButton(FIF.FOLDER, self)
-        self._open_dir_button.setToolTip("打开输出目录")
+        bind(self._open_dir_button.setToolTip, "打开输出目录")
         self._open_dir_button.setEnabled(False)
         self._open_dir_button.clicked.connect(self._open_output_dir)
         header.addWidget(self._open_dir_button)
@@ -789,9 +808,9 @@ class OutputSettingsCard(CardWidget):
         dir_row.setSpacing(8)
         self._dir_edit = LineEdit(self)
         self._dir_edit.setReadOnly(True)
-        self._dir_edit.setPlaceholderText("选择输出目录（默认同素材目录）")
+        bind(self._dir_edit.setPlaceholderText, "选择输出目录（默认同素材目录）")
         dir_row.addWidget(self._dir_edit, 1)
-        browse = PushButton(FIF.FOLDER, "浏览", self)
+        browse = caption(PushButton(FIF.FOLDER, "浏览", self))
         browse.clicked.connect(self._browse)
         dir_row.addWidget(browse)
         layout.addLayout(dir_row)
@@ -799,10 +818,10 @@ class OutputSettingsCard(CardWidget):
         format_row = QHBoxLayout()
         format_row.setContentsMargins(0, 0, 0, 0)
         format_row.setSpacing(8)
-        format_row.addWidget(CaptionLabel("输出格式", self))
+        format_row.addWidget(caption(CaptionLabel("输出格式", self)))
         self._format_combo = ComboBox(self)
         for label, _value in self.FORMATS:
-            self._format_combo.addItem(label)
+            self._format_combo.addItem(t(label))
         self._format_combo.setMinimumWidth(140)
         self._format_combo.currentIndexChanged.connect(
             lambda _i: self.formatChanged.emit(self.output_format())
@@ -812,6 +831,11 @@ class OutputSettingsCard(CardWidget):
         layout.addLayout(format_row)
         # 与素材卡等高后多出来的高度收在底部，内容保持顶对齐。
         layout.addStretch(1)
+
+    def retranslate_ui(self) -> None:
+        refresh_bound_text(self)
+        for index, (label, _value) in enumerate(self.FORMATS):
+            self._format_combo.setItemText(index, t(label))
 
     def output_dir(self) -> str:
         return self._dir_edit.text().strip()
@@ -833,7 +857,7 @@ class OutputSettingsCard(CardWidget):
                 return
 
     def _browse(self) -> None:
-        path = QFileDialog.getExistingDirectory(self, "选择输出目录")
+        path = QFileDialog.getExistingDirectory(self, t("选择输出目录"))
         if path:
             self.set_output_dir(path)
 
@@ -918,17 +942,17 @@ class TaskCard(CardWidget):
         icon = IconWidget(spec.icon.icon(), self)
         icon.setFixedSize(26, 26)
         header.addWidget(icon, 0, Qt.AlignmentFlag.AlignVCenter)
-        header.addWidget(StrongBodyLabel(spec.title, self), 0, Qt.AlignmentFlag.AlignVCenter)
+        header.addWidget(caption(StrongBodyLabel(spec.title, self)), 0, Qt.AlignmentFlag.AlignVCenter)
         header.addStretch(1)
         self._pill = PillLabel(self)
         header.addWidget(self._pill, 0, Qt.AlignmentFlag.AlignVCenter)
         layout.addLayout(header)
 
-        desc = BodyLabel(spec.description, self)
+        desc = caption(BodyLabel(spec.description, self))
         desc.setWordWrap(True)
         layout.addWidget(desc)
 
-        outputs = CaptionLabel(spec.expected_outputs, self)
+        outputs = caption(CaptionLabel(spec.expected_outputs, self))
         outputs.setWordWrap(True)
         layout.addWidget(outputs)
 
@@ -996,7 +1020,7 @@ class TaskCard(CardWidget):
         必须走同一个入口：只在某一条分支里 setStyleSheet，红色会残留到后面的状态上。
         另外给 qfluent 标签设 QSS 会顶掉它原本的透明底，得显式写回去。
         """
-        self._reason.setText(text)
+        bind(self._reason.setText, text)
         if level is None:
             self._reason.setStyleSheet("background: transparent;")
         else:
@@ -1012,11 +1036,12 @@ class TaskCard(CardWidget):
         service_ready: bool,
         unavailable_reason: str = "",
         queue_label: str = "",
+        queue_index: int = 0,
     ) -> None:
         """刷新卡片。``queue_label`` 非空表示这张卡正在跑或已排队，禁止改选。"""
         self._download_bytes = 0
         if queue_label:
-            self._pill.set_state(queue_label, StateLevel.BUSY)
+            self._pill.set_state(queue_label, StateLevel.BUSY, index=queue_index)
             self._set_reason("任务进行中，无法更改选择")
             self._selectable = False
             self._apply_look()
@@ -1041,7 +1066,11 @@ class TaskCard(CardWidget):
             self._set_reason("")
             self._selectable = True
         elif dep.download_bytes > 0:
-            self._pill.set_state(dep.badge, StateLevel.WARNING)
+            size = format_size(dep.download_bytes)
+            if dep.badge and dep.badge != f"需下载 {size}":
+                self._pill.set_state(dep.badge, StateLevel.WARNING)
+            else:
+                self._pill.set_state("需下载 {size}", StateLevel.WARNING, size=size)
             self._set_reason(dep.reason or "开始时会先下载所需模型")
             self._download_bytes = dep.download_bytes
             self._selectable = True
@@ -1066,12 +1095,12 @@ class CurrentTaskPanel(CardWidget):
 
         header = QHBoxLayout()
         header.setContentsMargins(0, 0, 0, 0)
-        self._title = StrongBodyLabel("当前任务", self)
+        self._title = caption(StrongBodyLabel("当前任务", self))
         header.addWidget(self._title)
         header.addStretch(1)
-        self._elapsed_label = CaptionLabel("已用时 00:00", self)
+        self._elapsed_label = caption(CaptionLabel("已用时 00:00", self))
         header.addWidget(self._elapsed_label)
-        self._cancel_button = PushButton(FIF.CLOSE, "停止任务", self)
+        self._cancel_button = caption(PushButton(FIF.CLOSE, "停止任务", self))
         self._cancel_button.clicked.connect(self.cancelRequested.emit)
         header.addWidget(self._cancel_button)
         layout.addLayout(header)
@@ -1137,7 +1166,7 @@ class CurrentTaskPanel(CardWidget):
             dot = QLabel("○", self)
             dot.setFixedWidth(16)
             dot.setAlignment(Qt.AlignmentFlag.AlignCenter)
-            label = BodyLabel(name, self)
+            label = caption(BodyLabel(name, self))
             row.addWidget(dot)
             row.addWidget(label)
             row.addStretch(1)
@@ -1150,10 +1179,10 @@ class CurrentTaskPanel(CardWidget):
 
     def set_title(self, title: str) -> None:
         """只换标题，不重置阶段与计时——队列换到下一个任务时用。"""
-        self._title.setText(f"当前任务：{title}")
+        bind(self._title.setText, "当前任务：{title}", title=title)
 
     def start(self, title: str) -> None:
-        self._title.setText(f"当前任务：{title}")
+        bind(self._title.setText, "当前任务：{title}", title=title)
         self._current_stage = -1
         self._busy_bar.setVisible(True)
         self._download_row.setVisible(False)
@@ -1179,19 +1208,22 @@ class CurrentTaskPanel(CardWidget):
         if progress.is_download_stage and progress.download_total > 0:
             ratio = progress.download_done / progress.download_total
             self._download_bar.setValue(int(ratio * 1000))
-            self._download_text.setText(
+            bind(self._download_text.setText, "{value}", value=(
                 f"{format_size(progress.download_done)} / {format_size(progress.download_total)}"
-            )
+            ))
         elif progress.is_processing_stage and progress.processing_total > 0:
             ratio = progress.processing_done / progress.processing_total
             self._download_bar.setValue(int(ratio * 1000))
-            self._download_text.setText(
-                f"已处理 {format_elapsed(progress.processing_done)} / "
-                f"{format_elapsed(progress.processing_total)}（{ratio:.0%}）"
+            bind(
+                self._download_text.setText,
+                "已处理 {done} / {total}（{ratio:.0%}）",
+                done=format_elapsed(progress.processing_done),
+                total=format_elapsed(progress.processing_total),
+                ratio=ratio,
             )
         self._file_label.setVisible(bool(progress.current_file))
         if progress.current_file:
-            self._file_label.setText(f"当前文件：{progress.current_file}")
+            bind(self._file_label.setText, "当前文件：{filename}", filename=progress.current_file)
 
     def stop(self) -> None:
         self._elapsed_activity.set_desired(False)
@@ -1204,7 +1236,11 @@ class CurrentTaskPanel(CardWidget):
             self.update_progress(progress)
 
     def _update_elapsed(self) -> None:
-        self._elapsed_label.setText(f"已用时 {format_elapsed(self._elapsed.elapsed() / 1000)}")
+        bind(
+            self._elapsed_label.setText,
+            "已用时 {elapsed}",
+            elapsed=format_elapsed(self._elapsed.elapsed() / 1000),
+        )
 
     def _refresh_stages(self, current: int) -> None:
         if current == self._current_stage:
@@ -1238,9 +1274,9 @@ class ResultsPanel(CardWidget):
         layout = self.createVBoxLayout()
         header = QHBoxLayout()
         header.setContentsMargins(0, 0, 0, 0)
-        header.addWidget(StrongBodyLabel("分离结果", self))
+        header.addWidget(caption(StrongBodyLabel("分离结果", self)))
         header.addStretch(1)
-        self._clear_button = PushButton(FIF.DELETE, "清空", self)
+        self._clear_button = caption(PushButton(FIF.DELETE, "清空", self))
         self._clear_button.clicked.connect(self.clear_results)
         header.addWidget(self._clear_button)
         layout.addLayout(header)
@@ -1250,7 +1286,7 @@ class ResultsPanel(CardWidget):
         self._list_col.setSpacing(10)
         layout.addLayout(self._list_col)
 
-        self._empty_hint = CaptionLabel("暂无结果，完成的任务会显示在这里。", self)
+        self._empty_hint = caption(CaptionLabel("暂无结果，完成的任务会显示在这里。", self))
         self._list_col.addWidget(self._empty_hint)
 
     def add_result(self, result) -> None:
@@ -1264,10 +1300,12 @@ class ResultsPanel(CardWidget):
         head = QHBoxLayout()
         head.setContentsMargins(0, 0, 0, 0)
         mark = "✗" if failed else "✓"
-        head.addWidget(BodyLabel(f"{mark} {result.title} · {result.finished_at}", group))
+        head.addWidget(BodyLabel(mark, group))
+        head.addWidget(caption(BodyLabel(result.title, group)))
+        head.addWidget(BodyLabel(f"· {result.finished_at}", group))
         head.addStretch(1)
         remove_button = ToolButton(FIF.CLOSE, group)
-        remove_button.setToolTip("移除该组结果（不删除文件）")
+        bind(remove_button.setToolTip, "移除该组结果（不删除文件）")
         remove_button.clicked.connect(lambda: self._remove_group(group))
         head.addWidget(remove_button)
         group_layout.addLayout(head)
@@ -1310,29 +1348,31 @@ class ResultsPanel(CardWidget):
 
         name = BodyLabel(Path(file.path).name, parent)
         name.setWordWrap(False)
+        name.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
+        name.setToolTip(str(file.path))
         row.addWidget(name, 1)
 
         size = CaptionLabel(format_size(file.size_bytes), parent)
         row.addWidget(size)
 
-        play_button = PushButton(FIF.PLAY, "试听", parent)
+        play_button = caption(PushButton(FIF.PLAY, "试听", parent))
         play_button.clicked.connect(lambda: self._toggle_play(file.path, play_button))
         row.addWidget(play_button)
 
         open_file = ToolButton(FIF.DOCUMENT, parent)
-        open_file.setToolTip("打开文件")
+        bind(open_file.setToolTip, "打开文件")
         open_file.clicked.connect(lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(file.path)))
         row.addWidget(open_file)
 
         open_dir = ToolButton(FIF.FOLDER, parent)
-        open_dir.setToolTip("打开所在目录")
+        bind(open_dir.setToolTip, "打开所在目录")
         open_dir.clicked.connect(
             lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(str(Path(file.path).parent)))
         )
         row.addWidget(open_dir)
 
         copy_path = ToolButton(FIF.COPY, parent)
-        copy_path.setToolTip("复制路径")
+        bind(copy_path.setToolTip, "复制路径")
         copy_path.clicked.connect(
             lambda: QApplication.clipboard().setText(file.path)
         )
@@ -1360,7 +1400,7 @@ class ResultsPanel(CardWidget):
         self._player.setSource(QUrl.fromLocalFile(path))
         self._player.play()
         self._playing_button = button
-        button.setText("停止")
+        bind(button.setText, "停止")
         button.setIcon(FIF.PAUSE.icon())
 
     def _on_playback_state(self, state) -> None:
@@ -1376,6 +1416,6 @@ class ResultsPanel(CardWidget):
 
     def _reset_play_button(self) -> None:
         if self._playing_button is not None:
-            self._playing_button.setText("试听")
+            bind(self._playing_button.setText, "试听")
             self._playing_button.setIcon(FIF.PLAY.icon())
             self._playing_button = None

@@ -1,0 +1,63 @@
+{
+  "MediaTabs": {
+    "波形对齐": ["Waveform alignment", "波形合わせ"],
+    "音频分离": ["Separation", "音源分離"],
+    "音频合成": ["Audio merge", "音声結合"]
+  },
+  "Dialogs": {
+    "确定": ["OK", "OK"],
+    "取消": ["Cancel", "キャンセル"],
+    "停止任务并退出": ["Stop and quit", "タスクを停止して終了"]
+  },
+  "Workflow": {
+    "视频下载": ["Download", "動画取得"],
+    "下载在线视频": ["Get online videos", "動画をダウンロード"],
+    "音视频处理": ["Media", "音声・映像"],
+    "波形对齐与音频分离": ["Align or split audio", "波形合わせ・音源分離"],
+    "歌词检索": ["Lyrics", "歌詞検索"],
+    "搜索并获取歌词": ["Find lyrics", "歌詞を探す"],
+    "歌词打轴": ["Timing", "タイミング"],
+    "逐字 / 逐句打轴": ["Time lyrics", "歌詞に時間を付ける"],
+    "字幕视频生成": ["Subtitles", "字幕作成"],
+    "渲染字幕样式": ["Render subtitles", "字幕を描画"],
+    "Hi-Res 混流": ["Hi-Res", "Hi-Res"],
+    "音视频混流导出": ["Mux audio and video", "映像と音声を多重化"],
+    "未保存": ["Unsaved", "未保存"],
+    "未命名": ["Untitled", "無題"],
+    "未命名项目": ["Untitled project", "無題のプロジェクト"],
+    "正在保存": ["Saving", "保存中"],
+    "保存失败": ["Save failed", "保存失敗"],
+    "导出中": ["Exporting", "書き出し中"],
+    "素材缺失 {count} 项": ["Missing assets: {count}", "素材不足 {count} 件"],
+    "全局设置": ["Settings", "全体設定"],
+    "成片已交给下一步": ["Video sent to the next step", "動画を次のステップへ送りました"],
+    "「{name}」已放入第 6 步 Hi-Res 混流的视频卡。": ["{name} is ready in the Step 6 video input.", "ステップ6の映像入力に「{name}」を設定しました。"],
+    "界面语言": ["Interface language", "表示言語"],
+    "时长未知": ["Unknown duration", "長さ不明"],
+    "展开工作流栏": ["Expand workflow bar", "ステップバーを展開"],
+    "折叠工作流栏": ["Collapse workflow bar", "ステップバーを折りたたむ"]
+  },
+  "Startup": {
+    "正在加载": ["Loading", "読み込み中"],
+    "正在加载...": ["Loading...", "読み込み中..."],
+    "正在应用界面主题": ["Applying theme", "テーマを適用中"],
+    "正在加载界面框架": ["Loading interface", "画面を準備中"],
+    "正在初始化工作台": ["Starting workbench", "ワークベンチを起動中"],
+    "正在清理预览临时文件": ["Clearing preview files", "プレビュー用の一時ファイルを整理中"],
+    "正在构建工作台框架": ["Preparing workspace", "作業画面を準備中"],
+    "正在加载视频下载模块": ["Loading downloads", "動画取得を準備中"],
+    "正在加载波形对齐模块": ["Loading waveform alignment", "波形合わせを準備中"],
+    "正在加载音频处理模块": ["Loading audio tools", "音声ツールを準備中"],
+    "正在加载歌词检索模块": ["Loading lyrics search", "歌詞検索を準備中"],
+    "正在初始化 AI 打轴服务": ["Starting AI timing service", "AI タイミングサービスを起動中"],
+    "正在加载歌词打轴模块": ["Loading timing editor", "タイミング編集を準備中"],
+    "正在检查系统字体": ["Checking fonts", "フォントを確認中"],
+    "正在预热字幕字体": ["Preparing subtitle fonts", "字幕フォントを準備中"],
+    "正在加载字幕渲染模块": ["Loading subtitle renderer", "字幕レンダラーを準備中"],
+    "正在加载 Hi-Res 混流模块": ["Loading Hi-Res muxer", "Hi-Res 多重化を準備中"],
+    "正在组装工作流页面": ["Preparing workflow pages", "各ステップを準備中"],
+    "正在应用用户设置": ["Applying preferences", "設定を適用中"],
+    "正在绑定快捷键": ["Setting up shortcuts", "ショートカットを設定中"],
+    "启动完成": ["Ready", "準備完了"]
+  }
+}

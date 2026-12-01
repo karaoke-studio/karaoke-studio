@@ -28,6 +28,7 @@ from PyQt6.QtCore import (
     Qt,
     pyqtProperty,
     pyqtSignal as Signal,
+    pyqtSlot,
 )
 from PyQt6.QtGui import QColor, QDoubleValidator, QFont, QPainter, QPixmap
 from PyQt6.QtWidgets import (
@@ -35,6 +36,7 @@ from PyQt6.QtWidgets import (
     QFileDialog,
     QHBoxLayout,
     QLabel,
+    QSizePolicy,
     QVBoxLayout,
     QWidget,
 )
@@ -51,6 +53,7 @@ from krok_helper.background import BackgroundTask
 from krok_helper.config import FFMPEG_DIR_PLACEHOLDER
 from krok_helper.errors import ProcessingError
 from krok_helper.ffmpeg import terminate_process
+from krok_helper.localization import tr
 from krok_helper.media_formats import HIRES_AUDIO_EXTENSIONS, VIDEO_EXTENSIONS
 from krok_helper.notifications import play_completion_sound
 from krok_helper.pipeline import (
@@ -69,6 +72,11 @@ from krok_helper.ui_kit import (
 from krok_helper.windows import open_in_explorer
 
 __all__ = ["CardFlipOverlay", "CornerBadge", "DropZoneCard", "HiResHost", "HiResPage"]
+
+
+def _t(source: str, **values) -> str:
+    text = tr("HiRes", source)
+    return text.format(**values) if values else text
 
 
 @runtime_checkable
@@ -206,6 +214,7 @@ class DropZoneCard(CardWidget):
         self._index = 0
         self._hovered = False
         self._drag_state = "idle"
+        self._source_title = title
         self._default_action_text = "点击选择文件，或直接拖进这个区域"
 
         self.setObjectName("DropZoneCard")
@@ -252,6 +261,9 @@ class DropZoneCard(CardWidget):
         self.path_label = QLabel("未选择文件")
         self.path_label.setObjectName("DropZonePath")
         self.path_label.setWordWrap(True)
+        policy = self.path_label.sizePolicy()
+        policy.setHorizontalPolicy(QSizePolicy.Policy.Ignored)
+        self.path_label.setSizePolicy(policy)
         self.path_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         self.path_label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
 
@@ -304,17 +316,27 @@ class DropZoneCard(CardWidget):
         layout.addWidget(self.placeholder_label, 0, Qt.AlignmentFlag.AlignCenter)
         layout.addWidget(self.path_label)
         layout.addWidget(self.action_label)
-        self._refresh_style()
+        self.retranslate_ui()
         # 跟随主题切换重刷颜色（延迟到下个 event loop iter，参见
         # WorkflowStepButton 同名说明）。
-        from krok_helper.theme_workbench import schedule_theme_refresh, theme as _wb_theme
-        _wb_theme.changed.connect(lambda: schedule_theme_refresh(self, self._refresh_style_safe))
+        from krok_helper.theme_workbench import theme
+        theme.changed.connect(self._on_theme_changed)
+
+    @pyqtSlot()
+    def _on_theme_changed(self) -> None:
+        from krok_helper.theme_workbench import schedule_theme_refresh
+        schedule_theme_refresh(self, self._refresh_style_safe)
 
     def _refresh_style_safe(self) -> None:
         try:
             self._refresh_style()
         except RuntimeError:
             pass
+
+    def retranslate_ui(self) -> None:
+        self.title_label.setText(_t(self._source_title))
+        self._remove_badge.setToolTip(_t("移除当前素材"))
+        self._refresh_paths_ui()
 
     def _current_background(self) -> str:
         return getattr(self, "_background_color", "#FFFFFF")
@@ -390,18 +412,19 @@ class DropZoneCard(CardWidget):
 
     def _refresh_paths_ui(self) -> None:
         current = self.path
-        self.path_label.setText(str(current) if current is not None else "未选择文件")
+        self.path_label.setText(str(current) if current is not None else _t("未选择文件"))
+        self.setToolTip(str(current) if current is not None else "")
         total = len(self.paths)
         show_pager = self.multiple and total > 1
         self._page_badge.setVisible(show_pager)
         if show_pager:
             self._page_badge.setText(f"{min(self._index, total - 1) + 1} / {total}")
-            self._page_badge.setToolTip("左键下一条，右键上一条")
+            self._page_badge.setToolTip(_t("左键下一条，右键上一条"))
         self._remove_badge.setVisible(current is not None)
         if show_pager:
-            self.hint_label.setText(f"已放入 {total} 个伴奏音频，将各生成一个混流视频。")
+            self.hint_label.setText(_t("已放入 {total} 个伴奏音频，将各生成一个混流视频。", total=total))
         else:
-            self.hint_label.setText(self._base_hint)
+            self.hint_label.setText(_t(self._base_hint))
         self._refresh_style()
 
     def _flip_to(self, index: int) -> None:
@@ -590,7 +613,7 @@ class DropZoneCard(CardWidget):
             accent = _idle_accent
             action_text = self._default_action_text
 
-        self.action_label.setText(action_text)
+        self.action_label.setText(_t(action_text))
         self.placeholder_label.setVisible(self.path is None and bool(self.placeholder_label.text()))
         self._status_badge.setVisible(selected)
         # 翻转覆盖层要用卡片当前底色铺满，才能压住下面没变的内容。
@@ -698,7 +721,12 @@ class HiResPage(QWidget):
         self._status_color: str | None = None
         self._pre_roll_audio_path: Path | None = None
         self._post_roll_audio_path: Path | None = None
+        self._static_texts: list[tuple[Callable[[str], None], str]] = []
+        self._status_source = "准备就绪"
+        self._status_values = {}
+        self._ffmpeg_dir_text = ""
         self._build_ui()
+        self.retranslate_ui()
 
     def _register_task(self, task: BackgroundTask) -> BackgroundTask:
         self._task = task
@@ -710,7 +738,25 @@ class HiResPage(QWidget):
 
     def set_ffmpeg_dir_text(self, text: str) -> None:
         """外壳改了 ffmpeg 目录后调一次 —— 页面上那行说明文字跟着更新。"""
-        self.hires_ffmpeg_label.setText(text or FFMPEG_DIR_PLACEHOLDER)
+        self._ffmpeg_dir_text = text
+        self.hires_ffmpeg_label.setText(text or _t(FFMPEG_DIR_PLACEHOLDER))
+
+    def _set_hires_status(self, source: str, **values) -> None:
+        self._status_source = source
+        self._status_values = values
+        self.hires_status_label.setText(_t(source, **values))
+
+    def retranslate_ui(self) -> None:
+        for setter, source in self._static_texts:
+            setter(_t(source))
+        for zone in (self.video_zone, self.on_vocal_zone, self.off_vocal_zone):
+            zone.retranslate_ui()
+        if self.video_zone.path is None:
+            self.output_dir_label.setText(_t("跟随字幕视频所在目录"))
+        self.set_ffmpeg_dir_text(self._ffmpeg_dir_text)
+        self._update_roll_audio_field("pre", self._pre_roll_audio_path)
+        self._update_roll_audio_field("post", self._post_roll_audio_path)
+        self._set_hires_status(self._status_source, **self._status_values)
 
     def is_busy(self) -> bool:
         """本页是否有活儿在跑 —— 外壳关窗前会问。"""
@@ -720,7 +766,7 @@ class HiResPage(QWidget):
         return [self._task] if self._task is not None and self._task.isRunning() else []
 
     def update_blocking_labels(self) -> list[str]:
-        return ["Hi-Res 混流－混流处理中"] if self.is_busy() else []
+        return [_t("Hi-Res 混流－混流处理中")] if self.is_busy() else []
 
     def accept_separated_accompaniment(self, paths: Sequence[Path]) -> list[Path]:
         """第 2 步分离出的伴奏放进第 6 步的伴奏卡（追加，不顶掉已有的）。
@@ -730,11 +776,11 @@ class HiResPage(QWidget):
         accepted = self.add_off_vocal_paths(paths)
         if accepted:
             detail = (
-                f"「{accepted[0].name}」已放入第 6 步 Hi-Res 混流的伴奏卡。"
+                _t("「{name}」已放入第 6 步 Hi-Res 混流的伴奏卡。", name=accepted[0].name)
                 if len(accepted) == 1
-                else f"{len(accepted)} 个伴奏已放入第 6 步 Hi-Res 混流的伴奏卡。"
+                else _t("{count} 个伴奏已放入第 6 步 Hi-Res 混流的伴奏卡。", count=len(accepted))
             )
-            self._host.notify_handoff("伴奏已交给下一步", detail)
+            self._host.notify_handoff(_t("伴奏已交给下一步"), detail)
         return accepted
 
     def accept_source_as_on_vocal(self, path: Path) -> bool:
@@ -749,13 +795,16 @@ class HiResPage(QWidget):
             return False
         previous = self.on_vocal_zone.path
         self.set_on_vocal_path(path)
-        detail = f"「{path.name}」已放入第 6 步 Hi-Res 混流的原唱卡。"
+        detail = _t("「{name}」已放入第 6 步 Hi-Res 混流的原唱卡。", name=path.name)
         if previous is not None and previous != path:
-            detail += f"\n原先的「{previous.name}」已被替换。"
-        self._host.notify_handoff("原唱已交给下一步", detail)
+            detail += "\n" + _t("原先的「{name}」已被替换。", name=previous.name)
+        self._host.notify_handoff(_t("原唱已交给下一步"), detail)
         return True
 
     def _build_ui(self) -> None:
+        def bind_captions(*widgets):
+            self._static_texts.extend((w.setText, w.text()) for w in widgets)
+
         shell = QVBoxLayout(self)
         shell.setContentsMargins(20, 20, 20, 20)
         shell.setSpacing(16)
@@ -782,6 +831,9 @@ class HiResPage(QWidget):
         _wb_th(output_label, lambda: f'font-size: 11pt; font-weight: 400; color: {_wb_pal().text_secondary};')
         self.output_dir_label = QLabel("跟随字幕视频所在目录")
         self.output_dir_label.setWordWrap(True)
+        policy = self.output_dir_label.sizePolicy()
+        policy.setHorizontalPolicy(QSizePolicy.Policy.Ignored)
+        self.output_dir_label.setSizePolicy(policy)
         _wb_th(self.output_dir_label, lambda: f'font-size: 11pt; color: {_wb_pal().text_primary}; font-weight: 500;')
         ffmpeg_title = QLabel("FFmpeg 目录 ⓘ")
         ffmpeg_title.setToolTip('FFmpeg 目录、输出命名等偏好设置可在"设置"窗口中调整并保存到本地。')
@@ -858,6 +910,11 @@ class HiResPage(QWidget):
             row.addWidget(path_edit, 1)
             row.addWidget(tag)
             row.addWidget(browse)
+            bind_captions(time_label, seconds_label, path_label, tag, browse)
+            self._static_texts.extend((
+                (time_edit.setToolTip, timing_hint),
+                (path_edit.setPlaceholderText, path_edit.placeholderText()),
+            ))
             if segment == "pre":
                 self.pre_roll_edit = time_edit
                 self.pre_roll_audio_edit = path_edit
@@ -1029,6 +1086,16 @@ class HiResPage(QWidget):
         controls.addWidget(self.hires_status_label)
         controls_bar.apply_button_metrics(self.hires_start_button, self.hires_cancel_button, clear_button, open_output_button)
         shell.addWidget(controls_bar)
+        bind_captions(title, desc, output_label, ffmpeg_title, settings_button, log_title,
+                      self.hires_start_button, self.hires_cancel_button, clear_button, open_output_button)
+        self._static_texts.extend((
+            (ffmpeg_title.setToolTip, ffmpeg_title.toolTip()),
+            (copy_log_btn.setToolTip, copy_log_btn.toolTip()),
+            (copy_log_btn.setAccessibleName, copy_log_btn.toolTip()),
+            (clear_log_btn.setToolTip, clear_log_btn.toolTip()),
+            (clear_log_btn.setAccessibleName, clear_log_btn.toolTip()),
+            (self.hires_log.setPlaceholderText, self.hires_log.placeholderText()),
+        ))
 
     @staticmethod
     def _format_roll_seconds(value_ms: int | None) -> str:
@@ -1054,9 +1121,9 @@ class HiResPage(QWidget):
         try:
             value = float(text)
         except ValueError as exc:
-            raise ProcessingError(f"{label}需填写秒数，例如 1.200。") from exc
+            raise ProcessingError(_t("{label}需填写秒数，例如 1.200。", label=_t(label))) from exc
         if not math.isfinite(value) or value < 0:
-            raise ProcessingError(f"{label}需填写不小于 0 的秒数，例如 1.200。")
+            raise ProcessingError(_t("{label}需填写不小于 0 的秒数，例如 1.200。", label=_t(label)))
         return int(round(value * 1000))
 
     def set_video_path(
@@ -1087,8 +1154,9 @@ class HiResPage(QWidget):
         """同步当前视频的输出目录和前后黑设置，移除视频时恢复空态。"""
         path = self.video_zone.path
         self.output_dir_label.setText(
-            str(resolve_output_dir(path)) if path is not None else "跟随字幕视频所在目录"
+            str(resolve_output_dir(path)) if path is not None else _t("跟随字幕视频所在目录")
         )
+        self.output_dir_label.setToolTip(self.output_dir_label.text() if path is not None else "")
         # 工作流转交会显式带入；手动选择视频则回到“无前后黑”，由用户按秒填写。
         self.pre_roll_edit.setText(self._format_roll_seconds(pre_roll_ms or 0))
         self.post_roll_edit.setText(self._format_roll_seconds(post_roll_ms or 0))
@@ -1115,7 +1183,7 @@ class HiResPage(QWidget):
         edit.setToolTip(
             str(path)
             if available
-            else "未设置路径时从所选视频成片截取；第五步交接会自动带入路径。"
+            else _t("未设置路径时从所选视频成片截取；第五步交接会自动带入路径。")
         )
 
     def _choose_roll_audio(self, segment: str) -> None:
@@ -1125,9 +1193,9 @@ class HiResPage(QWidget):
         start_dir = str(current.parent) if current is not None else ""
         path_str, _ = QFileDialog.getOpenFileName(
             self,
-            "选择视频内前黑音频" if segment == "pre" else "选择视频内后黑音频",
+            _t("选择视频内前黑音频") if segment == "pre" else _t("选择视频内后黑音频"),
             start_dir,
-            "音频/视频文件 (*.flac *.wav *.mp3 *.m4a *.aac *.ape *.alac *.mp4 *.mkv *.mov *.avi);;所有文件 (*.*)",
+            _t("音频/视频文件 (*.flac *.wav *.mp3 *.m4a *.aac *.ape *.alac *.mp4 *.mkv *.mov *.avi);;所有文件 (*.*)"),
         )
         if not path_str:
             return
@@ -1149,16 +1217,16 @@ class HiResPage(QWidget):
         return self.off_vocal_zone.add_paths(list(paths))
 
     def _choose_video(self) -> None:
-        path, _ = QFileDialog.getOpenFileName(self, "选择字幕视频", "", "视频文件 (*.mkv *.mp4 *.mov *.avi);;所有文件 (*.*)")
+        path, _ = QFileDialog.getOpenFileName(self, _t("选择字幕视频"), "", _t("视频文件 (*.mkv *.mp4 *.mov *.avi);;所有文件 (*.*)"))
         if path:
             self.set_video_path(Path(path))
 
     def _choose_on_audio(self) -> None:
         path, _ = QFileDialog.getOpenFileName(
             self,
-            "选择原唱音频",
+            _t("选择原唱音频"),
             "",
-            "音频文件 (*.flac *.wav *.mp3 *.m4a *.aac *.ape *.alac *.mkv *.mp4);;所有文件 (*.*)",
+            _t("音频文件 (*.flac *.wav *.mp3 *.m4a *.aac *.ape *.alac *.mkv *.mp4);;所有文件 (*.*)"),
         )
         if path:
             self.set_on_vocal_path(Path(path))
@@ -1167,9 +1235,9 @@ class HiResPage(QWidget):
         # 伴奏可以有多条，每条各出一个混流视频，所以这里允许多选。
         paths, _ = QFileDialog.getOpenFileNames(
             self,
-            "选择伴奏音频（可多选）",
+            _t("选择伴奏音频（可多选）"),
             "",
-            "音频文件 (*.flac *.wav *.mp3 *.m4a *.aac *.ape *.alac *.mkv *.mp4);;所有文件 (*.*)",
+            _t("音频文件 (*.flac *.wav *.mp3 *.m4a *.aac *.ape *.alac *.mkv *.mp4);;所有文件 (*.*)"),
         )
         if paths:
             self.add_off_vocal_paths([Path(item) for item in paths])
@@ -1198,21 +1266,21 @@ class HiResPage(QWidget):
 
         missing: list[str] = []
         if video_path is None or not video_path.is_file():
-            missing.append("字幕视频")
+            missing.append(_t("字幕视频"))
         if on_vocal_path is not None and not on_vocal_path.is_file():
-            missing.append("原唱音频")
+            missing.append(_t("原唱音频"))
         if any(not path.is_file() for path in off_vocal_paths):
-            missing.append("伴奏音频")
+            missing.append(_t("伴奏音频"))
         if missing:
-            raise ProcessingError(f"请先选择有效的文件: {', '.join(missing)}")
+            raise ProcessingError(_t("请先选择有效的文件: {files}", files=", ".join(missing)))
         assert video_path is not None
 
         if on_vocal_path is None and not off_vocal_paths:
-            raise ProcessingError("请至少选择原唱音频或伴奏音频中的一个。")
+            raise ProcessingError(_t("请至少选择原唱音频或伴奏音频中的一个。"))
         if on_vocal_path is not None:
             on_resolved = on_vocal_path.resolve()
             if any(path.resolve() == on_resolved for path in off_vocal_paths):
-                raise ProcessingError("原唱音频和伴奏音频不能是同一个文件。")
+                raise ProcessingError(_t("原唱音频和伴奏音频不能是同一个文件。"))
 
         output_dir = resolve_output_dir(video_path)
         if output_name_mode == OUTPUT_NAME_MODE_TEMPLATE:
@@ -1273,9 +1341,9 @@ class HiResPage(QWidget):
                 continue
             try:
                 path.unlink()
-                self._append_hires_log(f"已清理未完成的输出文件: {path}")
+                self._append_hires_log(_t("已清理未完成的输出文件: {path}", path=path))
             except OSError as exc:
-                self._append_hires_log(f"清理未完成的输出文件失败: {path} ({exc})")
+                self._append_hires_log(_t("清理未完成的输出文件失败: {path} ({error})", path=path, error=exc))
 
     def _reset_hires_cancel_state(self) -> None:
         self._hires_cancel_requested = False
@@ -1290,16 +1358,16 @@ class HiResPage(QWidget):
         if not self._hires_cancel_requested:
             self._hires_cancel_requested = True
             self.hires_cancel_button.setEnabled(False)
-            self.hires_status_label.setText("正在取消…")
+            self._set_hires_status("正在取消…")
             self._set_hires_status_color(None)
-            self._append_hires_log("正在取消生成…")
+            self._append_hires_log(_t("正在取消生成…"))
         process = self._hires_process
         if process is not None:
             terminate_process(process)
 
     def _start_hires(self) -> None:
         if self._is_hires_running():
-            show_fluent_info(self, "当前任务还在处理中，请稍等。")
+            show_fluent_info(self, _t("当前任务还在处理中，请稍等。"))
             return
 
         try:
@@ -1352,7 +1420,7 @@ class HiResPage(QWidget):
         self.hires_cancel_button.setEnabled(True)
         self.hires_progress.setRange(0, 0)
         total = len(self._hires_expected_outputs)
-        self.hires_status_label.setText("处理中…" if total < 2 else f"处理中…（共 {total} 个输出）")
+        self._set_hires_status("处理中…" if total < 2 else "处理中…（共 {total} 个输出）", total=total)
         self._set_hires_status_color("#2f6fed")
 
         def runner(logger: Callable[[str], None]) -> list[Path]:
@@ -1409,12 +1477,12 @@ class HiResPage(QWidget):
         self.hires_cancel_button.setEnabled(False)
         if was_cancelled:
             self._cleanup_incomplete_hires_outputs()
-            self.hires_status_label.setText("生成已取消")
+            self._set_hires_status("生成已取消")
             self._set_hires_status_color(None)
-            self._append_hires_log("生成已取消，临时文件和未完成输出已清理。")
+            self._append_hires_log(_t("生成已取消，临时文件和未完成输出已清理。"))
             self._reset_hires_cancel_state()
             return
-        self.hires_status_label.setText("完成")
+        self._set_hires_status("完成")
         self._set_hires_status_color("#10B981")
         self._reset_hires_cancel_state()
         lines = "\n".join(str(path) for path in outputs) if isinstance(outputs, list) else str(outputs)
@@ -1423,9 +1491,9 @@ class HiResPage(QWidget):
 
         fluent_info(
             self,
-            "Hi-Res 导出完成",
-            f"文件已成功导出：\n{lines}",
-            ok_text="确定",
+            _t("Hi-Res 导出完成"),
+            _t("文件已成功导出：\n{lines}", lines=lines),
+            ok_text=_t("确定"),
             copyable=True,
         )
 
@@ -1438,32 +1506,32 @@ class HiResPage(QWidget):
         self.hires_cancel_button.setEnabled(False)
         if was_cancelled:
             self._cleanup_incomplete_hires_outputs()
-            self.hires_status_label.setText("生成已取消")
+            self._set_hires_status("生成已取消")
             self._set_hires_status_color(None)
-            self._append_hires_log("生成已取消，临时文件和未完成输出已清理。")
+            self._append_hires_log(_t("生成已取消，临时文件和未完成输出已清理。"))
             self._reset_hires_cancel_state()
             return
-        self.hires_status_label.setText("失败")
+        self._set_hires_status("失败")
         self._set_hires_status_color("#EF4444")
         self._reset_hires_cancel_state()
-        self._append_hires_log(f"处理失败: {message}")
+        self._append_hires_log(_t("处理失败: {message}", message=message))
         show_fluent_error(self, message)
 
     def _clear_hires_inputs(self) -> None:
         if self._task is not None and self._task.isRunning():
-            show_fluent_info(self, "当前生成任务还在处理中，请稍等。")
+            show_fluent_info(self, _t("当前生成任务还在处理中，请稍等。"))
             return
         self.video_zone.clear_path()
         self.on_vocal_zone.clear_path()
         self.off_vocal_zone.clear_path()
         self._refresh_video_fields()
-        self.hires_status_label.setText("已清空已选文件")
+        self._set_hires_status("已清空已选文件")
         self._set_hires_status_color(None)
 
     def _open_hires_output_dir(self) -> None:
         video_path = self.video_zone.path
         if video_path is None:
-            show_fluent_info(self, "请先选择字幕视频。")
+            show_fluent_info(self, _t("请先选择字幕视频。"))
             return
         output_dir = resolve_output_dir(video_path)
         output_dir.mkdir(parents=True, exist_ok=True)

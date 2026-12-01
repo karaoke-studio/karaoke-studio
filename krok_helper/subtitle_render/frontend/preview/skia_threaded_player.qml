@@ -150,7 +150,7 @@ Pane {
                 contentItem: Text { text: parent.text; font: parent.font; color: "#d2ffffff"; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
                 background: Rectangle { color: parent.down ? "#1cffffff" : parent.hovered ? "#12ffffff" : "transparent"; radius: 4; border.color: "#24ffffff" }
             }
-            Label { text: "滤镜"; color: "#dddddd"; visible: playerControls.experimental && root.width > 760 }
+            Label { text: playerControls.captions.filter; color: "#dddddd"; visible: playerControls.experimental && root.width > 760 }
             ComboBox {
                 id: filterCombo
                 objectName: "filterControl"
@@ -338,14 +338,14 @@ Pane {
                 }
             }
             Label {
-                text: "预览质量"; color: "#a0ffffff"; font.family: "Microsoft YaHei UI"; font.pointSize: 9
+                text: playerControls.captions.quality; color: "#a0ffffff"; font.family: "Microsoft YaHei UI"; font.pointSize: 9
                 Layout.preferredWidth: 48; horizontalAlignment: Text.AlignRight
                 visible: !playerControls.experimental && root.width >= 560
             }
             ComboBox {
                 id: qualityCombo
                 objectName: "qualityControl"
-                model: ["流畅（1/4）", "均衡（1/2）", "清晰（1/1）"]
+                model: playerControls.captions.qualities
                 currentIndex: playerControls.quality
                 implicitWidth: 120
                 implicitHeight: 28
@@ -381,9 +381,9 @@ Pane {
             spacing: 10
             ToolButton {
                 objectName: "playButton"
-                text: playerControls.playing ? "暂停" : "播放"
+                text: playerControls.playing ? playerControls.captions.pause : playerControls.captions.play
                 implicitWidth: 36; implicitHeight: 36
-                ToolTip.text: "播放 / 暂停 (Space)"
+                ToolTip.text: playerControls.captions.playHint
                 ToolTip.visible: hovered
                 HoverHandler { cursorShape: Qt.PointingHandCursor }
                 contentItem: Item { Image { anchors.centerIn: parent; width: 24; height: 24; source: playerControls.playIcon } }
@@ -400,14 +400,14 @@ Pane {
             }
             Label { objectName: "timecode"; text: root.clockText(playerControls.position); color: "#d2ffffff"; font.family: "Consolas"; font.pointSize: 9.5; Layout.preferredWidth: 80; horizontalAlignment: Text.AlignRight }
             Label { text: playerControls.fpsText; color: "#d2ffffff"; font.family: "Consolas"; font.pointSize: 9.5; Layout.preferredWidth: 58; horizontalAlignment: Text.AlignRight }
-            Label { text: "音量"; color: "#d2ffffff"; font.family: "Consolas"; font.pointSize: 9.5; Layout.preferredWidth: 28; horizontalAlignment: Text.AlignHCenter }
+            Label { text: playerControls.captions.volume; color: "#d2ffffff"; font.family: "Consolas"; font.pointSize: 9.5; Layout.preferredWidth: 28; horizontalAlignment: Text.AlignHCenter }
             PlayerSlider {
                 objectName: "volumeControl"
                 Layout.preferredWidth: 64
                 from: 0; to: 100; externalValue: playerControls.volume
                 stepSize: 1
                 ToolTip.visible: hovered
-                ToolTip.text: "预览音量：" + playerControls.volume + "%"
+                ToolTip.text: playerControls.captions.volumeHint.arg(playerControls.volume)
                 onUserChanged: function(value) { playerControls.setVolume(Math.round(value)); root.showControls() }
             }
         }

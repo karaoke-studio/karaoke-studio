@@ -29,6 +29,7 @@ from krok_helper.subtitle_render.frontend.properties.controls.layout import (
 from krok_helper.subtitle_render.frontend.properties.pages.timing import timing_spin
 from krok_helper.subtitle_render.frontend.properties.controls.widgets import FolderTabPanel, PillSelector
 from krok_helper.subtitle_render.frontend.widgets.theme import palette, themed
+from ..text import add_choice, bind, caption
 
 
 def _plain_double_spin(minimum: float, maximum: float, *, decimals: int = 2):
@@ -75,16 +76,16 @@ class RoleColorPropertyPageBuilder:
         # 界面换成文件夹式 tab + 竖排按钮列；依赖 currentData 的取值 / 同步
         # 逻辑与测试都无需改动。
         host._color_subject_combo = self._combo_factory(section)
-        host._color_subject_combo.addItem("主文字", "main")
-        host._color_subject_combo.addItem("注音", "ruby")
+        add_choice(host._color_subject_combo, "主文字", "main")
+        add_choice(host._color_subject_combo, "注音", "ruby")
         host._color_subject_combo.hide()
         host._color_subject_combo.currentIndexChanged.connect(
             lambda _index: host._on_color_subject_changed()
         )
 
         host._color_state_combo = self._combo_factory(section)
-        host._color_state_combo.addItem("走字前", "before")
-        host._color_state_combo.addItem("走字后", "after")
+        add_choice(host._color_state_combo, "走字前", "before")
+        add_choice(host._color_state_combo, "走字后", "after")
         host._color_state_combo.setCurrentIndex(1)
         host._color_state_combo.hide()
         host._color_state_combo.currentIndexChanged.connect(
@@ -92,11 +93,11 @@ class RoleColorPropertyPageBuilder:
         )
 
         host._color_layer_combo = self._combo_factory(section)
-        host._color_layer_combo.addItem("文字", "text")
-        host._color_layer_combo.addItem("描边", "stroke")
-        host._color_layer_combo.addItem("描边2", "stroke2")
-        host._color_layer_combo.addItem("阴影", "shadow")
-        host._color_layer_combo.addItem("发光", "glow")
+        add_choice(host._color_layer_combo, "文字", "text")
+        add_choice(host._color_layer_combo, "描边", "stroke")
+        add_choice(host._color_layer_combo, "描边2", "stroke2")
+        add_choice(host._color_layer_combo, "阴影", "shadow")
+        add_choice(host._color_layer_combo, "发光", "glow")
         host._color_layer_combo.hide()
         host._color_layer_combo.currentIndexChanged.connect(
             lambda _index: host._on_color_target_combo_changed()
@@ -122,7 +123,7 @@ class RoleColorPropertyPageBuilder:
         host._color_state_swap_button.setFixedSize(22, 22)
         host._color_state_swap_button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         host._color_state_swap_button.setCursor(Qt.CursorShape.PointingHandCursor)
-        host._color_state_swap_button.setToolTip("交换走字前后配色")
+        bind(host._color_state_swap_button.setToolTip, "交换走字前后配色")
         host._color_state_swap_button.clicked.connect(
             host._swap_karaoke_color_states
         )
@@ -165,7 +166,7 @@ class RoleColorPropertyPageBuilder:
             ("图像", "image"),
             ("材质", "material"),
         ]:
-            host._fill_mode_combo.addItem(label, value)
+            add_choice(host._fill_mode_combo, label, value)
         host._fill_mode_combo.hide()
         host._fill_mode_combo.currentIndexChanged.connect(
             lambda _index: host._update_current_fill(
@@ -219,7 +220,7 @@ class RoleColorPropertyPageBuilder:
         # callers; the user-facing controls are independent switches.
         host._decoration_type_combo = self._combo_factory(section)
         for label, value in (("无", "none"), ("阴影", "shadow"), ("发光", "glow")):
-            host._decoration_type_combo.addItem(label, value)
+            add_choice(host._decoration_type_combo, label, value)
         host._decoration_type_combo.hide()
         def legacy_decoration_changed(_index: int) -> None:
             kind = str(host._decoration_type_combo.currentData())
@@ -229,20 +230,18 @@ class RoleColorPropertyPageBuilder:
                 )
             host._update_shared_decoration(decoration_kind=kind)
         host._decoration_type_combo.currentIndexChanged.connect(legacy_decoration_changed)
-        host._shadow_enabled_check = CheckBox("阴影", section)
-        host._glow_enabled_check = CheckBox("发光", section)
+        host._shadow_enabled_check = caption(CheckBox("阴影", section))
+        host._glow_enabled_check = caption(CheckBox("发光", section))
         host._shadow_enabled_check.toggled.connect(
             lambda checked: host._toggle_decoration_layer("shadow", checked)
         )
         host._glow_enabled_check.toggled.connect(
             lambda checked: host._toggle_decoration_layer("glow", checked)
         )
-        host._decoration_sync_check = CheckBox("同步", section)
+        host._decoration_sync_check = caption(CheckBox("同步", section))
         host._decoration_sync_check.setChecked(True)
-        host._decoration_sync_check.setToolTip(
-            "勾选时，走字前的装饰类型、发光浓度、阴影 X/Y 与走字后保持一致；"
-            "发光宽度始终前后独立。旧工程默认不勾选。"
-        )
+        bind(host._decoration_sync_check.setToolTip, "勾选时，走字前的装饰类型、发光浓度、阴影 X/Y 与走字后保持一致；"
+            "发光宽度始终前后独立。旧工程默认不勾选。")
         host._decoration_sync_check.toggled.connect(
             host._on_decoration_sync_toggled
         )
@@ -339,7 +338,7 @@ class RoleColorPropertyPageBuilder:
         host._glow_concentration_combo = self._combo_factory(section)
         compact_property_control(host._glow_concentration_combo)
         for label, value in [("无", -1), ("低", 0), ("中", 1), ("高", 2)]:
-            host._glow_concentration_combo.addItem(label, value)
+            add_choice(host._glow_concentration_combo, label, value)
         host._glow_concentration_combo.currentIndexChanged.connect(
             lambda _index: host._update_shared_decoration(
                 glow_concentration_level=int(
@@ -356,10 +355,8 @@ class RoleColorPropertyPageBuilder:
             GLOW_STRENGTH_MIN, GLOW_STRENGTH_MAX, decimals=1
         )
         host._glow_strength_spin.setPrefix("×")
-        host._glow_strength_spin.setToolTip(
-            "×1.0 为原样；调高时靠近文字的光晕更亮、核心逐渐发白，调低时变淡，"
-            "×0 不发光。光晕范围不随之扩大。走字前后与注音共用；仅 Skia 渲染时生效。"
-        )
+        bind(host._glow_strength_spin.setToolTip, "×1.0 为原样；调高时靠近文字的光晕更亮、核心逐渐发白，调低时变淡，"
+            "×0 不发光。光晕范围不随之扩大。走字前后与注音共用；仅 Skia 渲染时生效。")
         host._glow_strength_spin.valueChanged.connect(
             lambda value: host._update_glow_strength(value)
         )
@@ -385,20 +382,18 @@ class RoleColorPropertyPageBuilder:
         ruby_color_actions_layout = QHBoxLayout(host._ruby_color_actions_row)
         ruby_color_actions_layout.setContentsMargins(0, 0, 0, 0)
         ruby_color_actions_layout.setSpacing(10)
-        host._ruby_colors_follow_main_check = CheckBox(
+        host._ruby_colors_follow_main_check = caption(CheckBox(
             "默认跟随主文字", host._ruby_color_actions_row
-        )
+        ))
         host._ruby_colors_follow_main_check.setChecked(True)
-        host._ruby_colors_follow_main_check.setToolTip(
-            "勾选后，注音的文字、描边、描边2、装饰及全部填充参数实时跟随主文字配色；"
-            "取消勾选后整卡转为独立设置（当前值自动保留）。"
-        )
+        bind(host._ruby_colors_follow_main_check.setToolTip, "勾选后，注音的文字、描边、描边2、装饰及全部填充参数实时跟随主文字配色；"
+            "取消勾选后整卡转为独立设置（当前值自动保留）。")
         host._ruby_colors_follow_main_check.toggled.connect(
             host._on_ruby_colors_follow_main_toggled
         )
-        host._ruby_apply_main_btn = FluentPushButton(
+        host._ruby_apply_main_btn = caption(FluentPushButton(
             "应用主文字配色", host._ruby_color_actions_row
-        )
+        ))
         host._ruby_apply_main_btn.setMinimumHeight(32)
         host._ruby_apply_main_btn.clicked.connect(host._apply_main_colors_to_ruby)
         ruby_color_actions_layout.addWidget(host._ruby_colors_follow_main_check, 0)

@@ -547,3 +547,45 @@ def test_macos_non_authoritative_catalog_resolves_japanese_alias_and_skips_hidde
         assert all(fam != ".AppleSystemUIFont" for fam, _ in probed_families)
     finally:
         fc.invalidate_n3_font_caches()
+
+
+def test_live_player_language_preserves_media_and_transport(qapp):
+    from pathlib import Path
+    from PyQt6.QtTest import QSignalSpy
+    from PyQt6.QtWidgets import QWidget
+    from krok_helper import localization
+    from krok_helper.localization import apply_language
+    from krok_helper.subtitle_render.frontend.preview.player_window import PreviewPlayerWindow
+
+    previous = localization._choice or "zh_CN"
+    apply_language("zh_CN")
+    owner = QWidget()
+    window = PreviewPlayerWindow(owner)
+    bar = window.transport_bar
+    try:
+        window.set_media_title(Path("字幕视频预览"))
+        bar.set_duration(8000)
+        bar.set_time(1250)
+        bar.set_volume(36)
+        bar.set_preview_quality("low")
+        quality_changes = QSignalSpy(bar.previewQualityChanged)
+        volume_changes = QSignalSpy(bar.previewVolumeChanged)
+        for code, title, quality in (
+            ("en_US", "Subtitle preview", "Fast (¼)"),
+            ("ja_JP", "字幕プレビュー", "軽量（¼）"),
+        ):
+            apply_language(code)
+            window.retranslate_ui()
+            assert window.windowTitle() == title
+            assert window._title_label.text() == "字幕视频预览"
+            assert bar.current_time_ms == 1250
+            assert bar._volume_slider.value() == 36
+            assert bar.preview_quality() == "low"
+            assert bar._preview_quality_combo.currentText() == quality
+            assert bar._volume_slider.toolTip().endswith("36%")
+        assert len(quality_changes) == len(volume_changes) == 0
+    finally:
+        apply_language(previous)
+        window.shutdown()
+        owner.close()
+        owner.deleteLater()

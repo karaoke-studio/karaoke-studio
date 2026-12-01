@@ -25,6 +25,7 @@ from krok_helper.subtitle_render.engine.render.elements.band import (
     band_spec,
 )
 from krok_helper.subtitle_render.frontend.widgets.theme import palette, themed
+from ..text import bind, caption
 
 
 _COMPACT_CONTROL_HEIGHT = 32
@@ -84,7 +85,8 @@ class CollapsibleSection(QFrame):
         self._content.setObjectName("SubtitlePropertySectionContent")
         self._header = QToolButton(self)
         self._header.setObjectName("SubtitlePropertySectionHeader")
-        self._header.setText(title)
+        self.title_source = title
+        bind(self._header.setText, title)
         self._header.setCheckable(True)
         self._header.setChecked(True)
         self._header.setArrowType(Qt.ArrowType.DownArrow)
@@ -189,9 +191,10 @@ class PillSelector(QWidget):
                 icon_extent = _COMPACT_CONTROL_HEIGHT * 3 // 4
                 btn.setIconSize(QSize(icon_extent, icon_extent))
                 btn.setFixedSize(_COMPACT_CONTROL_HEIGHT, _COMPACT_CONTROL_HEIGHT)
-                btn.setToolTip(label)
-                btn.setAccessibleName(label)
+                bind(btn.setToolTip, label)
+                bind(btn.setAccessibleName, label)
             if icon is None:
+                caption(btn)
                 btn.setSizePolicy(
                     QSizePolicy.Policy.Expanding
                     if vertical
@@ -298,7 +301,7 @@ class FolderTabPanel(QWidget):
         self._refresh_checked()
 
     def _make_tab(self, side: str, key: str, label: str) -> QPushButton:
-        btn = QPushButton(label, self)
+        btn = caption(QPushButton(label, self))
         btn.setObjectName("FolderTabButton")
         btn.setCheckable(True)
         btn.setFixedHeight(self._TAB_HEIGHT)
@@ -408,7 +411,7 @@ class ClickableRow(QWidget):
 
 def subgroup_label(text: str) -> QLabel:
     """Build the accent-bar heading shared by nested property groups."""
-    label = QLabel(text)
+    label = caption(QLabel(text))
     label.setObjectName("SubtitlePropertySubheading")
     themed(
         label,
@@ -507,10 +510,8 @@ class LineBandCapPreview(QWidget):
         )
         self.setMouseTracking(True)
         self.setCursor(Qt.CursorShape.ArrowCursor)
-        self.setToolTip(
-            "拖动两侧把手设置左/右端点宽度（源图像素）；"
-            "中间是会被平铺/裁切/拉伸的中段。"
-        )
+        bind(self.setToolTip, "拖动两侧把手设置左/右端点宽度（源图像素）；"
+            "中间是会被平铺/裁切/拉伸的中段。")
 
     # ---- data
     def set_style(self, style: Style) -> None:

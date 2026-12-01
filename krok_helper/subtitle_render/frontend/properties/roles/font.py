@@ -17,6 +17,7 @@ from krok_helper.subtitle_render.frontend.properties.controls.layout import (
     property_field,
 )
 from krok_helper.subtitle_render.frontend.properties.pages.timing import timing_spin
+from ..text import bind, caption
 
 
 FONT_SIZE_MAX_PX = 4096
@@ -165,11 +166,11 @@ class RoleFontSettingsPageBuilder:
         stroke_width_field, stroke2_enabled_field, stroke2_width_field = stroke_fields
         stroke_width_spin = self._spin_factory(0, 120, suffix=" px")
         stroke2_enabled_check = CheckBox("", page)
-        stroke2_enabled_check.setToolTip("启用或关闭描边 2")
+        bind(stroke2_enabled_check.setToolTip, "启用或关闭描边 2")
         inherits_stroke2 = inherits_script or subject == "ruby"
         if inherits_stroke2:
             stroke2_enabled_check.setTristate(True)
-            stroke2_enabled_check.setToolTip("半选表示跟随上一级字体槽（0）")
+            bind(stroke2_enabled_check.setToolTip, "半选表示跟随上一级字体槽（0）")
         stroke2_enabled_check.setFixedWidth(28)
         stroke2_enabled_check.setSizePolicy(
             QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed
@@ -226,7 +227,7 @@ class RoleFontSettingsPageBuilder:
         inherits_italic = slot != ("main", "japanese")
         if inherits_italic:
             italic_check.setTristate(True)
-            italic_check.setToolTip(
+            bind(italic_check.setToolTip,
                 {
                     ("main", "latin"): "半选表示跟随主文字日文（斜体）。",
                     ("ruby", "japanese"): "半选表示跟随主文字（斜体）。",
@@ -239,7 +240,7 @@ class RoleFontSettingsPageBuilder:
             )
             host._font_italic_checks[slot] = italic_check
         else:
-            italic_check.setToolTip("主文字·日文槽的斜体；其他字体槽默认跟随这里。")
+            bind(italic_check.setToolTip, "主文字·日文槽的斜体；其他字体槽默认跟随这里。")
             italic_check.toggled.connect(
                 lambda checked: host._update_style(italic=checked)
             )
@@ -267,7 +268,7 @@ class RoleFontSettingsPageBuilder:
         if script == "latin":
             stretch_spin = self._spin_factory(50, 200, suffix=" %")
             stretch_spin.setValue(100)
-            stretch_spin.setToolTip("100% 为字体原宽；小于 100% 压窄，大于 100% 拉宽。")
+            bind(stretch_spin.setToolTip, "100% 为字体原宽；小于 100% 压窄，大于 100% 拉宽。")
             if subject == "main":
                 host._latin_font_stretch_spin = stretch_spin
                 stretch_spin.valueChanged.connect(
@@ -289,9 +290,9 @@ class RoleFontSettingsPageBuilder:
             ("ruby", "latin"): "字号跟随注音日文",
         }.get((subject, script))
         if follow_label is not None:
-            follow_check = CheckBox(follow_label, page)
+            follow_check = caption(CheckBox(follow_label, page))
             follow_check.setChecked(True)
-            follow_check.setToolTip("勾选后，改日文字号时英数字号跟着一起变。")
+            bind(follow_check.setToolTip, "勾选后，改日文字号时英数字号跟着一起变。")
             follow_check.toggled.connect(
                 lambda checked, current_slot=slot:
                 host._on_font_size_follow_toggled(current_slot, checked)
@@ -307,9 +308,9 @@ class RoleFontSettingsPageBuilder:
             ("ruby", "latin"): "字重跟随注音日文",
         }.get((subject, script))
         if weight_follow_label is not None:
-            weight_follow_check = CheckBox(weight_follow_label, page)
+            weight_follow_check = caption(CheckBox(weight_follow_label, page))
             weight_follow_check.setChecked(True)
-            weight_follow_check.setToolTip("勾选后，改日文字重时英数字重跟着一起变。")
+            bind(weight_follow_check.setToolTip, "勾选后，改日文字重时英数字重跟着一起变。")
             weight_follow_check.toggled.connect(
                 lambda checked, current_slot=slot:
                 host._on_font_weight_follow_toggled(current_slot, checked)

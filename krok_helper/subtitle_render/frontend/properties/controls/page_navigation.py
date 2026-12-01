@@ -10,6 +10,7 @@ from qfluentwidgets import SegmentedWidget
 from qfluentwidgets.components.navigation.segmented_widget import SegmentedItem
 
 from krok_helper.subtitle_render.frontend.widgets.theme import palette
+from ..text import bind
 
 
 class PropertyNavigationScrollButton(QAbstractButton):
@@ -27,8 +28,8 @@ class PropertyNavigationScrollButton(QAbstractButton):
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         label = "向左滚动标签" if direction < 0 else "向右滚动标签"
-        self.setAccessibleName(label)
-        self.setToolTip(label)
+        bind(self.setAccessibleName, label)
+        bind(self.setToolTip, label)
 
     def _set_hover(self, value):
         self._hover = float(value)
@@ -90,7 +91,7 @@ class PropertyNavigationScrollButton(QAbstractButton):
 class _PropertyNavigationItem(SegmentedItem):
     def __init__(self, text, icon, parent, *, compact=False):
         super().__init__(parent=parent)
-        self.setText(text)
+        bind(self.setText, text)
         self._page_icon = icon
         self._compact = compact
         self._icon_size = 14 if compact else 16
@@ -103,7 +104,8 @@ class _PropertyNavigationItem(SegmentedItem):
         self.setFont(font)
         self.setFixedHeight(28 if compact else 32)
         self.setMinimumWidth(self.sizeHint().width())
-        self.setToolTip(text)
+        bind(self.setToolTip, text)
+        bind(self.setAccessibleName, text)
 
     def sizeHint(self):  # noqa: N802
         padding = (30 if self._compact else 38) if self._page_icon is not None else 20
@@ -188,6 +190,12 @@ class PropertyPageNavigation(SegmentedWidget):
         painter.setPen(QPen(QColor(p.card_border), 1))
         painter.setBrush(QColor(p.card_bg))
         painter.drawRoundedRect(QRectF(self.rect()).adjusted(.5, .5, -.5, -.5), 10, 10)
+
+    def refresh_caption_widths(self):
+        for item in self.findChildren(_PropertyNavigationItem):
+            item.setMinimumWidth(item.sizeHint().width())
+        self.hBoxLayout.invalidate()
+        self.setFixedWidth(self.hBoxLayout.sizeHint().width())
 
 
 class PropertyNavigationScrollArea(QScrollArea):

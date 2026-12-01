@@ -24,6 +24,8 @@ waiter.
 
 from __future__ import annotations
 
+from krok_helper.subtitle_render.frontend.widgets.text import t
+
 import logging
 import queue
 import threading
@@ -352,7 +354,7 @@ class ProjectTaskRunner(QObject):
         if entry is None:
             return
         _on_done, on_error = entry
-        timeout = ProjectTaskTimeout("后台任务超时")
+        timeout = ProjectTaskTimeout(t("后台任务超时"))
         if on_error is not None:
             try:
                 on_error(timeout)
@@ -475,7 +477,7 @@ class ProjectTaskRunner(QObject):
         if box.get("timeout"):
             self.discard(task_id)
             raise ProjectTaskTimeout(
-                f"后台任务超时（{timeout_s:.0f}s）" if timeout_s else "后台任务超时"
+                t("后台任务超时（{timeout_s:.0f}s）", timeout_s=timeout_s) if timeout_s else t("后台任务超时")
             )
         error = box.get("error")
         if error is not None:

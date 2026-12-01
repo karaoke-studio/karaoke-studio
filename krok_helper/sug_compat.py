@@ -2,11 +2,121 @@ from __future__ import annotations
 
 from collections.abc import Callable
 
+from PyQt6.QtCore import QEvent, QObject, Qt, QTimer
+from PyQt6.QtWidgets import QBoxLayout, QHBoxLayout, QLabel, QLayout, QSizePolicy
+
 from krok_helper import ensure_sug_src_path
 
 
 _ORIGINAL_UTATEN_SPLIT = "_krok_helper_original_legacy_utaten_split"
 _ORIGINAL_REFERENCE_SPLIT = "_krok_helper_original_split_reading_by_reference"
+
+
+class _TransportLanguageFilter(QObject):
+    """Keep the pinned embedded SUG's live playback controls during retranslation."""
+
+    def __init__(self, transport, labels):
+        super().__init__(transport)
+        self.labels = labels
+
+    def eventFilter(self, transport, event) -> bool:
+        if event.type() != QEvent.Type.LanguageChange:
+            return False
+        for label, source in self.labels:
+            label.setText(transport.tr(source))
+        # Its normal handler rebuilds both sliders and loses their current
+        # values, custom ranges and double-click defaults. Only these two
+        # captions in this version of the bar need static retranslation.
+        return True
+
+
+def preserve_transport_on_language_change(transport) -> None:
+    layout = transport.layout()
+    labels = []
+    for slider, source in ((transport.slider_speed, "速度"), (transport.slider_volume, "音量")):
+        index = layout.indexOf(slider)
+        if index <= 0:
+            return
+        label = layout.itemAt(index - 1).widget()
+        if not isinstance(label, QLabel) or label.text() != transport.tr(source):
+            return
+        labels.append((label, source))
+    transport.installEventFilter(_TransportLanguageFilter(transport, labels))
+
+
+class _EmbeddedEditorToolbar(QObject):
+    """Wrap SUG's existing controls onto two rows when their preferred widths do not fit."""
+
+    def __init__(self, toolbar):
+        super().__init__(toolbar)
+        self.toolbar = toolbar
+        self.layout = None
+        self.rows = ()
+        self.empty_offset = None
+        self.refresh = QTimer(self)
+        self.refresh.setSingleShot(True)
+        self.refresh.timeout.connect(self.update_rows)
+        toolbar.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
+        toolbar.installEventFilter(self)
+        self.update_rows()
+
+    def eventFilter(self, toolbar, event) -> bool:
+        kind = event.type()
+        if kind == QEvent.Type.LanguageChange:
+            # SUG restores nonempty offsets on rebuild, but replaces an unfinished
+            # empty edit with "-100". Keep that draft as well.
+            if not toolbar.edit_offset.text():
+                self.empty_offset = toolbar.edit_offset
+        if kind in (QEvent.Type.LanguageChange, QEvent.Type.LayoutRequest,
+                    QEvent.Type.Resize, QEvent.Type.Show):
+            self.refresh.start(0)
+        return False
+
+    def update_rows(self) -> None:
+        toolbar = self.toolbar
+        layout = toolbar.layout()
+        if not isinstance(layout, QHBoxLayout):
+            return
+        if layout is not self.layout:
+            # The pinned toolbar creates a fresh layout on LanguageChange.
+            # Keep each original widget, menu, signal connection and tab order.
+            rows = (QHBoxLayout(), QHBoxLayout())
+            for row in rows:
+                row.setSpacing(layout.spacing())
+            row = rows[0]
+            while layout.count():
+                item = layout.takeAt(0)
+                if item.widget() is toolbar.btn_fulltext:
+                    row = rows[1]
+                row.addItem(item)
+            layout.setSizeConstraint(QLayout.SizeConstraint.SetNoConstraint)
+            layout.addLayout(rows[0])
+            layout.addLayout(rows[1], 1)
+            rows[0].setAlignment(Qt.AlignmentFlag.AlignLeft)
+            self.rows = rows
+            self.layout = layout
+        if self.empty_offset is not None and self.empty_offset is not toolbar.edit_offset:
+            if toolbar.edit_offset.text() == "-100":
+                toolbar.edit_offset.clear()
+            self.empty_offset = None
+        first, last = self.rows
+        margins = layout.contentsMargins()
+        available = toolbar.width() - margins.left() - margins.right()
+        width = first.sizeHint().width() + layout.spacing() + last.sizeHint().width()
+        wrap = width > available
+        direction = QBoxLayout.Direction.TopToBottom if wrap else QBoxLayout.Direction.LeftToRight
+        if layout.direction() != direction:
+            layout.setDirection(direction)
+        row_height = first.sizeHint().height()
+        height = margins.top() + margins.bottom() + row_height
+        if wrap:
+            height += layout.spacing() + last.sizeHint().height()
+        if toolbar.minimumHeight() != height:
+            toolbar.setFixedHeight(height)
+
+
+def fit_embedded_editor_toolbar(toolbar) -> None:
+    _EmbeddedEditorToolbar(toolbar)
 
 
 def _kata_to_hira(text: str) -> str:

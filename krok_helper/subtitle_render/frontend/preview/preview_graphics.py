@@ -8,6 +8,8 @@ handled by ``QGraphicsVideoItem`` and the subtitles are painted by a transparent
 
 from __future__ import annotations
 
+from krok_helper.subtitle_render.frontend.widgets.text import t
+
 import logging
 import os
 import time
@@ -452,7 +454,7 @@ class PreviewGraphicsView(QGraphicsView):
         # 卡住/整轨重排时区间持续增长 → 徽标出现并跟随进度事件更新文本）。
         self._render_busy_badge = _RenderBusyBadge(self)
         self._render_pending_since: Optional[float] = None
-        self._render_progress_text: Optional[str] = None
+        self._render_progress_percent: Optional[int] = None
         self._render_progress_label: Optional[str] = None
         self._render_progress_at: Optional[float] = None
         self._render_duration_history: list[float] = []
@@ -735,14 +737,11 @@ class PreviewGraphicsView(QGraphicsView):
             self.set_skia_backend_enabled(False, gpu_enabled=gpu)
             if "暂不支持" in raw_reason or "无法配置" in raw_reason:
                 reason = (
-                    "Skia 暂不支持当前工程，预览已自动改用旧渲染器，导出也会自动回退。"
-                    "重新勾选「使用 Skia 后端」可再次尝试。原因：" + raw_reason
+                    t("Skia 暂不支持当前工程，预览已自动改用旧渲染器，导出也会自动回退。重新勾选「使用 Skia 后端」可再次尝试。原因：") + raw_reason
                 )
             else:
                 reason = (
-                    "Skia 预览后端启动或运行失败，预览已自动改用旧渲染器。"
-                    "如频繁出现请检查安全软件是否拦截了渲染进程，重新勾选「使用 Skia 后端」可再次尝试。"
-                    "原因：" + raw_reason
+                    t("Skia 预览后端启动或运行失败，预览已自动改用旧渲染器。如频繁出现请检查安全软件是否拦截了渲染进程，重新勾选「使用 Skia 后端」可再次尝试。原因：") + raw_reason
                 )
         else:
             _log.warning("收到 Skia 预览错误通知（当前未启用 Skia）: reason=%s", raw_reason)
@@ -977,7 +976,7 @@ class PreviewGraphicsView(QGraphicsView):
             return
         if self._render_pending_since is None:
             self._render_pending_since = time.monotonic()
-            self._render_progress_text = None
+            self._render_progress_percent = None
             self._render_progress_label = None
             self._render_progress_at = None
         if not self._render_busy_timer.isActive():
@@ -994,7 +993,7 @@ class PreviewGraphicsView(QGraphicsView):
                 self._render_duration_history.append(duration)
                 del self._render_duration_history[:-_RENDER_DURATION_HISTORY_MAX]
         self._render_pending_since = None
-        self._render_progress_text = None
+        self._render_progress_percent = None
         self._render_progress_label = None
         self._render_progress_at = None
         self._render_busy_badge.setVisible(False)
@@ -1003,7 +1002,7 @@ class PreviewGraphicsView(QGraphicsView):
     def _on_render_progress(self, percent: int, label: str) -> None:
         if self._render_pending_since is None:
             return
-        self._render_progress_text = f"字幕渲染 · {label} {int(percent)}%"
+        self._render_progress_percent = int(percent)
         self._render_progress_label = label
         self._render_progress_at = time.monotonic()
         if self._render_busy_badge.isVisible():
@@ -1045,8 +1044,8 @@ class PreviewGraphicsView(QGraphicsView):
         done = int(snapshot.get("done", 0) or 0)
         total = int(snapshot.get("total", 0) or 0)
         if total > 0:
-            return f"字幕渲染 · {label}中 {done}/{total}"
-        return f"字幕渲染 · {label}中"
+            return t("字幕渲染 · {label}中 {done}/{total}", label=t(label), done=done, total=total)
+        return t("字幕渲染 · {label}中", label=t(label))
 
     def _update_render_busy_badge(self) -> None:
         since = self._render_pending_since
@@ -1065,7 +1064,7 @@ class PreviewGraphicsView(QGraphicsView):
         # 进度事件停驻超阈值 = 进入无 Python 刻度的等待段（sidecar 场景构建 /
         # 首帧实现）：撤掉冻结的百分比，但保留阶段名，让用户看得出卡在哪一段。
         stalled = (
-            self._render_progress_text is not None
+            self._render_progress_percent is not None
             and self._render_progress_at is not None
             and now - self._render_progress_at > _RENDER_PROGRESS_STALL_S
         )
@@ -1073,14 +1072,16 @@ class PreviewGraphicsView(QGraphicsView):
             text = sidecar_stage
         elif stalled:
             label = self._render_progress_label
-            text = f"字幕渲染 · {label}中" if label else "字幕渲染"
+            text = t("字幕渲染 · {label}中", label=t(label)) if label else t("字幕渲染")
         else:
-            text = self._render_progress_text or "字幕渲染中"
+            text = (t("字幕渲染 · {label} {percent}%", label=t(self._render_progress_label or ""),
+                      percent=self._render_progress_percent) if self._render_progress_percent is not None
+                    else t("字幕渲染中"))
         # 尾缀优先「预计还需」（按历史慢渲染时长估算），超出预估或尚无样本时
         # 退回走字耗时——保证任何场景下都有在推进的可信反馈。
         remaining = self._render_eta_remaining(elapsed)
         if remaining is not None:
-            suffix = f"预计还需 {remaining:.1f}s"
+            suffix = t("预计还需 {remaining:.1f}s", remaining=remaining)
         else:
             suffix = f"{elapsed:.1f}s"
         self._render_busy_badge.set_status(f"{text} · {suffix}")

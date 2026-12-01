@@ -9,6 +9,8 @@ of letting the preview run silently on an unsupported API.
 """
 from __future__ import annotations
 
+from krok_helper.subtitle_render.frontend.widgets.text import t
+
 import sys
 
 from PyQt6.QtQuick import QQuickWindow, QSGRendererInterface
@@ -53,13 +55,12 @@ def verify_quick_graphics_api(window: QQuickWindow, platform: str = sys.platform
     """
     interface = window.rendererInterface()
     if interface is None:
-        raise RuntimeError("Qt Quick 场景图尚未初始化，无法确认字幕预览使用的图形接口")
+        raise RuntimeError(t("Qt Quick 场景图尚未初始化，无法确认字幕预览使用的图形接口"))
     actual = interface.graphicsApi()
     required = required_quick_graphics_api(platform)
     if actual != required:
         raise RuntimeError(
-            f"字幕预览需要 {required.name} 图形接口，但 Qt Quick 实际使用 {actual.name}；"
-            "请在创建任何 Qt Quick 窗口之前调用 select_quick_graphics_api()"
+            t("字幕预览需要 {name} 图形接口，但 Qt Quick 实际使用 {name2}；请在创建任何 Qt Quick 窗口之前调用 select_quick_graphics_api()", name=required.name, name2=actual.name)
         )
     return actual
 

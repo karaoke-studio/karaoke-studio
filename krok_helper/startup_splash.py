@@ -4,6 +4,8 @@ import random
 import time
 from pathlib import Path
 
+from krok_helper.localization import tr
+
 from PyQt6.QtCore import (
     QEasingCurve,
     QPropertyAnimation,
@@ -104,7 +106,7 @@ class StartupSplashWindow(QWidget):
             self.background_path,
             self.target_screen,
         )
-        self._stage_text = "正在加载"
+        self._stage_text = tr("Startup", "正在加载")
         self._anchor = 0.0
         self._last_creep_at = time.monotonic()
         self._creep_timer = QTimer(self)
@@ -136,7 +138,7 @@ class StartupSplashWindow(QWidget):
         layout.addWidget(title)
         layout.addSpacing(10)
 
-        status = QLabel("正在加载...", self)
+        status = QLabel(tr("Startup", "正在加载..."), self)
         status.setObjectName("startupStatus")
         status.setAlignment(Qt.AlignmentFlag.AlignCenter)
         status.setStyleSheet(
@@ -164,7 +166,7 @@ class StartupSplashWindow(QWidget):
         """
 
         if stage is not None:
-            self._stage_text = stage
+            self._stage_text = tr("Startup", stage)
         clamped = max(0.0, min(100.0, float(percent)))
         self._anchor = max(self._anchor, clamped)
         if clamped >= 100.0:

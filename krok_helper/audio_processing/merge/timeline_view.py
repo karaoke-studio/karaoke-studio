@@ -21,6 +21,7 @@ from PyQt6.QtGui import QColor, QFont, QFontMetrics, QPainter, QPen
 from PyQt6.QtWidgets import QSizePolicy, QWidget
 
 from krok_helper.audio_processing.merge.model import MergeClip
+from krok_helper.localization import tr
 
 __all__ = ["ArrangementView"]
 
@@ -510,7 +511,8 @@ class ArrangementView(QWidget):
             painter.setPen(QColor(p.text_hint))
             painter.setFont(QFont("Microsoft YaHei UI", 10))
             painter.drawText(
-                self.rect(), Qt.AlignmentFlag.AlignCenter, "拖入多条音频后，在这里排列剪辑并试听整体效果"
+                self.rect(), Qt.AlignmentFlag.AlignCenter | Qt.TextFlag.TextWordWrap,
+                tr("Merge", "拖入多条音频后，在这里排列剪辑并试听整体效果"),
             )
             return
 

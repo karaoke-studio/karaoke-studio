@@ -43,6 +43,7 @@ from qfluentwidgets import (
 from qfluentwidgets.components.widgets.table_view import TableItemDelegate
 
 from krok_helper.background import BackgroundTask
+from krok_helper.localization import tr
 from krok_helper.lyrics import (
     DEFAULT_LYRICS_PROVIDER_IDS,
     DEFAULT_LYRICS_SEARCH_LIMIT,
@@ -124,6 +125,10 @@ LYRICS_LANGUAGE_OPTIONS = [
 ]
 
 LYRICS_LANGUAGE_MAP = {label: value for label, value in LYRICS_LANGUAGE_OPTIONS}
+
+
+def _t(source: str) -> str:
+    return tr("LyricsSearch", source)
 
 
 class LyricsResultsDelegate(TableItemDelegate):
@@ -236,7 +241,7 @@ class LyricsSearchPage(QWidget):
     def __init__(self, *, host: LyricsSearchHost, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self._host = host
-        self._search_service = LyricsSearchService()
+        self._search_service = LyricsSearchService(translate=_t)
         self._search_task: BackgroundTask | None = None
         self._fetch_task: BackgroundTask | None = None
         self.lyrics_search_results: list[LyricsSearchCandidate] = []
@@ -249,6 +254,8 @@ class LyricsSearchPage(QWidget):
         self.lyrics_has_more_results = False
         self._lyrics_loading_more = False
         self._lyrics_loading_key = ""
+        self._status_source = "不确定歌曲版本时，可选「聚合」，对照不同来源的歌手、专辑和时长。"
+        self._summary_source = "还没有搜索结果。"
         #: 正在把设置灌进控件 —— 期间控件变化不该回写，否则会把偏好覆盖成中间态。
         #: 同对齐页：建界面时控件变化会触发回写，而那时
         #: :meth:`restore_preferences` 还没跑过，页面上全是默认值。加载过一次
@@ -256,12 +263,47 @@ class LyricsSearchPage(QWidget):
         self._restoring_preferences = True
         self._build_ui()
         self.restore_preferences()
+        self.retranslate_ui()
 
     # ── 外壳会调的公开入口 ────────────────────────────────────────
 
     def refresh_layout_direction(self) -> None:
         """窗口尺寸变化时由外壳调 —— 窄了就把左右两栏改成上下。"""
         self._refresh_lyrics_layout_direction()
+
+    def retranslate_ui(self) -> None:
+        """Refresh labels in place while search, selection and editable inputs stay live."""
+        self.lyrics_page_title.setText(_t("歌词检索"))
+        self.lyrics_results_title.setText(_t("匹配结果"))
+        self.lyrics_preview_heading.setText(_t("歌词预览"))
+        self.lyrics_search_button.setText(_t("搜索歌曲"))
+        self.copy_lyrics_button.setText(_t("复制歌词"))
+        self.lyrics_strip_intro_checkbox.setText(_t("省略歌曲介绍"))
+        self.import_lyrics_to_timing_button.setText(_t("导入到打轴"))
+        self.lyrics_artist_edit.setPlaceholderText(_t("歌手（可选，仅 UtaTen）"))
+        self.lyrics_artist_edit.setToolTip(_t("仅 UtaTen：歌手名与歌名分开填写，歌名框仍输入完整标题（可含空格）。"))
+        self.lyrics_preview_edit.setPlaceholderText(_t("歌词会显示在这里。"))
+        self.lyrics_language_combo.setToolTip(_t("切换原文 / 中文译文（无译文时禁用）"))
+        for combo, options in (
+            (self.lyrics_source_combo, LYRICS_SOURCE_OPTIONS),
+            (self.lyrics_language_combo, LYRICS_LANGUAGE_OPTIONS),
+            (self.lyrics_preview_mode_combo, LYRICS_PREVIEW_MODE_OPTIONS),
+        ):
+            for index, (label, _value) in enumerate(options):
+                combo.setItemText(index, _t(label))
+        self._sync_lyrics_artist_visibility()
+        self._refresh_lyrics_source_guide()
+        self.lyrics_results_table.setHorizontalHeaderLabels([_t(s) for s in ("歌曲", "艺术家", "专辑", "时长", "来源")])
+        for row, candidate in enumerate(self.lyrics_search_results):
+            item = self.lyrics_results_table.item(row, 4)
+            if item is not None:
+                item.setText(_t(candidate.provider_name))
+        if self._lyrics_loading_more:
+            loading = self.lyrics_results_table.item(len(self.lyrics_search_results), 0)
+            if loading is not None:
+                loading.setText(_t("加载中..."))
+        self._refresh_search_feedback()
+        self._refresh_lyrics_preview()
 
     def restore_preferences(self) -> None:
         self._restoring_preferences = True
@@ -294,34 +336,23 @@ class LyricsSearchPage(QWidget):
         """
         candidate = self.lyrics_selected_candidate
         if candidate is None or candidate.load_error or not candidate.lyrics_loaded:
-            self._show_search_info_bar("info", "请先选择并加载一条歌词。", title="歌词检索")
+            self._show_search_info_bar("info", _t("请先选择并加载一条歌词。"))
             return None
         preview = self._build_current_lyrics_preview(candidate)
         text = preview.text.strip()
         if not text:
-            self._show_search_info_bar("info", "当前筛选结果没有可导入的歌词。", title="歌词检索")
+            self._show_search_info_bar("info", _t("当前筛选结果没有可导入的歌词。"))
             self._refresh_lyrics_import_button(preview)
             return None
         return text
 
     def eventFilter(self, watched, event):  # noqa: N802
-        """结果表与预览面板的尺寸变化 —— 列宽和「导入到打轴」按钮要跟着重排。
-
-        对象化之前这段住在主窗口的 ``eventFilter`` 里（那时 ``self`` 就是窗口）。
-        页面在 ``_build_ui`` 里给这两个控件装了过滤器，接收端也得跟过来，否则
-        按钮只在首次布局那一下摆过位置，一直到选中歌曲才被重排——表现就是没搜索
-        时按钮压在「歌词预览」标题上。
-        """
+        """Keep the result columns proportional to the available width."""
         if watched is getattr(self, "lyrics_results_table", None) and event.type() in {
             QEvent.Type.Resize,
             QEvent.Type.Show,
         }:
             QTimer.singleShot(0, self._resize_lyrics_results_columns)
-        if watched is getattr(self, "lyrics_preview_panel", None) and event.type() in {
-            QEvent.Type.Resize,
-            QEvent.Type.Show,
-        }:
-            QTimer.singleShot(0, self._position_lyrics_import_button)
         return super().eventFilter(watched, event)
 
     def running_tasks(self) -> list[BackgroundTask]:
@@ -332,7 +363,7 @@ class LyricsSearchPage(QWidget):
             (self._search_task, "歌词检索－搜索中"),
             (self._fetch_task, "歌词检索－歌词获取中"),
         )
-        return [label for task, label in candidates if task is not None and task.isRunning()]
+        return [_t(label) for task, label in candidates if task is not None and task.isRunning()]
 
     def _register_task(self, slot: str, task: BackgroundTask) -> BackgroundTask:
         setattr(self, slot, task)
@@ -351,7 +382,7 @@ class LyricsSearchPage(QWidget):
         try:
             method = getattr(InfoBar, level, InfoBar.warning)
             bar = method(
-                title=title,
+                title=_t(title),
                 content=text,
                 parent=self,
                 position=InfoBarPosition.TOP,
@@ -390,8 +421,8 @@ class LyricsSearchPage(QWidget):
         header = QVBoxLayout()
         header.setContentsMargins(0, 0, 0, 0)
         header.setSpacing(6)
-        title = QLabel("歌词检索")
-        title.setObjectName("PageTitle")
+        self.lyrics_page_title = QLabel()
+        self.lyrics_page_title.setObjectName("PageTitle")
         self.lyrics_source_guide = QLabel()
         self.lyrics_source_guide.setObjectName("LyricsPageDescription")
         self.lyrics_source_guide.setWordWrap(True)
@@ -400,8 +431,7 @@ class LyricsSearchPage(QWidget):
             Qt.TextInteractionFlag.LinksAccessibleByMouse | Qt.TextInteractionFlag.LinksAccessibleByKeyboard
         )
         self.lyrics_source_guide.linkActivated.connect(self._select_recommended_lyrics_source)
-        self._refresh_lyrics_source_guide()
-        header.addWidget(title)
+        header.addWidget(self.lyrics_page_title)
         header.addWidget(self.lyrics_source_guide)
         shell.addLayout(header)
 
@@ -413,7 +443,8 @@ class LyricsSearchPage(QWidget):
 
         self.lyrics_source_combo = StyledComboBox()
         self.lyrics_source_combo.setObjectName("LyricsSourceCombo")
-        self.lyrics_source_combo.addItems([label for label, _provider_ids in LYRICS_SOURCE_OPTIONS])
+        for label, provider_ids in LYRICS_SOURCE_OPTIONS:
+            self.lyrics_source_combo.addItem(_t(label), userData=provider_ids)
         self.lyrics_source_combo.setFont(build_lyrics_ui_font(point_size=10.5))
         self.lyrics_source_combo.setFixedWidth(156)
         self.lyrics_source_combo.setFixedHeight(42)
@@ -423,10 +454,6 @@ class LyricsSearchPage(QWidget):
 
         self.lyrics_keyword_edit = LyricsKeywordLineEdit()
         self.lyrics_keyword_edit.setObjectName("LyricsKeywordEdit")
-        self._default_keyword_placeholder = (
-            "例如：Recollect / Reweave / Redo / Realize（也可以把歌词文件拖到这里自动提取歌名）"
-        )
-        self.lyrics_keyword_edit.setPlaceholderText(self._default_keyword_placeholder)
         # 与来源下拉/搜索按钮保持同一个 42px 高度；QLineEdit 自身可能带
         # 更小的 max-height，只设 minimum 会被它和布局拉扯成不同高度。
         self.lyrics_keyword_edit.setFixedHeight(42)
@@ -435,10 +462,6 @@ class LyricsSearchPage(QWidget):
         # 其它来源完全不显示这个控件，避免改变它们原有的检索体验。
         self.lyrics_artist_edit = QLineEdit()
         self.lyrics_artist_edit.setObjectName("LyricsArtistEdit")
-        self.lyrics_artist_edit.setPlaceholderText("歌手（可选，仅 UtaTen）")
-        self.lyrics_artist_edit.setToolTip(
-            "仅 UtaTen：歌手名与歌名分开填写，歌名框仍输入完整标题（可含空格）。"
-        )
         self.lyrics_artist_edit.setFixedHeight(42)
         self.lyrics_artist_edit.returnPressed.connect(self._start_lyrics_search)
         self.lyrics_artist_edit.setVisible(False)
@@ -450,11 +473,11 @@ class LyricsSearchPage(QWidget):
         search_fields_layout.setSpacing(10)
         search_fields_layout.addWidget(self.lyrics_keyword_edit, 1)
         search_fields_layout.addWidget(self.lyrics_artist_edit, 1)
-        self.lyrics_search_button = PrimaryPushButton("搜索歌曲")
+        self.lyrics_search_button = PrimaryPushButton()
         self.lyrics_search_button.setObjectName("LyricsSearchButton")
         self.lyrics_search_button.setFixedSize(128, 42)
         self.lyrics_search_button.clicked.connect(self._start_lyrics_search)
-        self.lyrics_status_label = QLabel("不确定歌曲版本时，可选「聚合」，对照不同来源的歌手、专辑和时长。")
+        self.lyrics_status_label = QLabel()
         self.lyrics_status_label.setObjectName("LyricsStatusText")
         self.lyrics_status_label.setWordWrap(True)
         self.lyrics_status_label.setFont(build_lyrics_ui_font(point_size=9.5))
@@ -479,16 +502,16 @@ class LyricsSearchPage(QWidget):
         result_panel = CardWidget(radius=10, padding=(16, 16, 16, 16), spacing=12)
         result_panel.setObjectName("LyricsResultPanel")
         result_layout = result_panel.createVBoxLayout()
-        result_title = QLabel("匹配结果")
-        result_title.setObjectName("PanelTitle")
-        self.lyrics_results_summary_label = QLabel("还没有搜索结果。")
+        self.lyrics_results_title = QLabel()
+        self.lyrics_results_title.setObjectName("PanelTitle")
+        self.lyrics_results_summary_label = QLabel()
+        self.lyrics_results_summary_label.setWordWrap(True)
         self.lyrics_results_summary_label.setObjectName("LyricsResultsSummary")
         self.lyrics_results_summary_label.setFont(build_lyrics_ui_font(point_size=9.5))
         self.lyrics_results_table = QTableWidget()
         self.lyrics_results_table.setRowCount(0)
         self.lyrics_results_table.setColumnCount(5)
         self.lyrics_results_table.setObjectName("LyricsResultsTable")
-        self.lyrics_results_table.setHorizontalHeaderLabels(["歌曲", "艺术家", "专辑", "时长", "来源"])
         self.lyrics_results_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
         self.lyrics_results_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.lyrics_results_table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
@@ -515,7 +538,7 @@ class LyricsSearchPage(QWidget):
         self.lyrics_results_table.installEventFilter(self)
         self.lyrics_results_table.currentCellChanged.connect(self._handle_lyrics_result_selected)
         self.lyrics_results_table.verticalScrollBar().valueChanged.connect(self._maybe_load_more_lyrics_results)
-        result_layout.addWidget(result_title)
+        result_layout.addWidget(self.lyrics_results_title)
         result_layout.addWidget(self.lyrics_results_summary_label)
         result_layout.addWidget(self.lyrics_results_table, 1)
         QTimer.singleShot(0, self._resize_lyrics_results_columns)
@@ -524,28 +547,27 @@ class LyricsSearchPage(QWidget):
         preview_panel = CardWidget(radius=10, padding=(16, 16, 16, 16), spacing=12)
         preview_panel.setObjectName("LyricsPreviewPanel")
         self.lyrics_preview_panel = preview_panel
-        preview_panel.installEventFilter(self)
         preview_layout = preview_panel.createVBoxLayout()
         preview_header = QHBoxLayout()
         preview_header.setContentsMargins(0, 0, 0, 0)
         preview_header.setSpacing(8)
-        preview_title = QLabel("歌词预览")
-        preview_title.setObjectName("PanelTitle")
-        preview_header.addWidget(preview_title)
+        self.lyrics_preview_heading = QLabel()
+        self.lyrics_preview_heading.setObjectName("PanelTitle")
+        preview_header.addWidget(self.lyrics_preview_heading)
         preview_header.addStretch(1)
 
         preview_controls = QHBoxLayout()
         preview_controls.setContentsMargins(0, 0, 0, 0)
         preview_controls.setSpacing(8)
 
-        self.copy_lyrics_button = QPushButton("复制歌词")
+        self.copy_lyrics_button = QPushButton()
         self.copy_lyrics_button.setObjectName("LyricsCopyButton")
         self.copy_lyrics_button.setIcon(FIF.COPY.icon())
         self.copy_lyrics_button.setIconSize(QSize(16, 16))
         self.copy_lyrics_button.clicked.connect(self._copy_current_lyrics_preview)
         self.copy_lyrics_button.setFixedHeight(36)
-        preview_controls.addWidget(self.copy_lyrics_button)
-        self.lyrics_strip_intro_checkbox = QCheckBox("省略歌曲介绍")
+        preview_header.addWidget(self.copy_lyrics_button)
+        self.lyrics_strip_intro_checkbox = QCheckBox()
         self.lyrics_strip_intro_checkbox.setObjectName("LyricsStripIntroCheck")
         self.lyrics_strip_intro_checkbox.setMinimumHeight(36)
         self.lyrics_strip_intro_checkbox.setChecked(True)
@@ -554,44 +576,45 @@ class LyricsSearchPage(QWidget):
         preview_controls.addWidget(self.lyrics_strip_intro_checkbox)
         self.lyrics_language_combo = StyledComboBox()
         self.lyrics_language_combo.setObjectName("LyricsLanguageCombo")
-        self.lyrics_language_combo.addItems([label for label, _value in LYRICS_LANGUAGE_OPTIONS])
+        for label, value in LYRICS_LANGUAGE_OPTIONS:
+            self.lyrics_language_combo.addItem(_t(label), userData=value)
         self.lyrics_language_combo.setFixedWidth(112)
         self.lyrics_language_combo.setFixedHeight(36)
-        self.lyrics_language_combo.setToolTip("切换原文 / 中文译文（无译文时禁用）")
         self.lyrics_language_combo.currentIndexChanged.connect(lambda _: self._refresh_lyrics_preview())
         self.lyrics_language_combo.currentIndexChanged.connect(self._persist_lyrics_preferences)
         self._host.install_single_click_combo_behavior(self.lyrics_language_combo)
         preview_controls.addWidget(self.lyrics_language_combo)
         self.lyrics_preview_mode_combo = StyledComboBox()
         self.lyrics_preview_mode_combo.setObjectName("LyricsPreviewModeCombo")
-        self.lyrics_preview_mode_combo.addItems([label for label, _mode in LYRICS_PREVIEW_MODE_OPTIONS])
+        for label, mode in LYRICS_PREVIEW_MODE_OPTIONS:
+            self.lyrics_preview_mode_combo.addItem(_t(label), userData=mode)
         self.lyrics_preview_mode_combo.setFixedWidth(138)
         self.lyrics_preview_mode_combo.setFixedHeight(36)
         self.lyrics_preview_mode_combo.currentIndexChanged.connect(lambda _: self._refresh_lyrics_preview())
         self.lyrics_preview_mode_combo.currentIndexChanged.connect(self._persist_lyrics_preferences)
         self._host.install_single_click_combo_behavior(self.lyrics_preview_mode_combo)
         preview_controls.addWidget(self.lyrics_preview_mode_combo)
-        self.import_lyrics_to_timing_button = QPushButton("导入到打轴", preview_panel)
+        self.import_lyrics_to_timing_button = QPushButton(preview_panel)
         self.import_lyrics_to_timing_button.setObjectName("LyricsImportButton")
         self.import_lyrics_to_timing_button.setIcon(FIF.SEND.icon())
         self.import_lyrics_to_timing_button.setIconSize(QSize(16, 16))
         self.import_lyrics_to_timing_button.clicked.connect(self._host.import_current_lyrics_to_timing)
         self.import_lyrics_to_timing_button.setFixedSize(138, 36)
-        self.import_lyrics_to_timing_button.raise_()
-        preview_header.addLayout(preview_controls)
+        preview_header.addWidget(self.import_lyrics_to_timing_button)
+        preview_controls.addStretch(1)
 
-        self.lyrics_preview_title_label = ElidedLabel("未选择歌曲")
+        self.lyrics_preview_title_label = ElidedLabel("")
         self.lyrics_preview_title_label.setObjectName("LyricsPreviewTitle")
         self.lyrics_preview_title_label.setFont(build_lyrics_ui_font(point_size=14, bold=True))
-        self.lyrics_preview_meta_label = QLabel("来源: -")
+        self.lyrics_preview_meta_label = QLabel()
         self.lyrics_preview_meta_label.setObjectName("LyricsPreviewMeta")
         self.lyrics_preview_meta_label.setWordWrap(True)
         self.lyrics_preview_meta_label.setFont(build_lyrics_ui_font(point_size=10.5))
-        self.lyrics_match_summary_label = QLabel("匹配字段: -")
+        self.lyrics_match_summary_label = QLabel()
         self.lyrics_match_summary_label.setObjectName("LyricsMatchSummary")
         self.lyrics_match_summary_label.setWordWrap(True)
         self.lyrics_match_summary_label.setFont(build_lyrics_ui_font(point_size=9.5))
-        self.lyrics_preview_hint_label = QLabel("搜索后选择一首歌，即可查看逐行或按字的 LRC 预览。")
+        self.lyrics_preview_hint_label = QLabel()
         self.lyrics_preview_hint_label.setObjectName("LyricsPreviewHint")
         self.lyrics_preview_hint_label.setWordWrap(True)
         self.lyrics_preview_hint_label.setFont(build_lyrics_ui_font(point_size=9.5))
@@ -602,16 +625,15 @@ class LyricsSearchPage(QWidget):
         self.lyrics_preview_edit.setFont(build_lyrics_ui_font(point_size=11))
         self.lyrics_preview_edit.setLineWrapMode(QPlainTextEdit.LineWrapMode.NoWrap)
         self.lyrics_preview_edit.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
-        self.lyrics_preview_edit.setPlaceholderText("歌词会显示在这里。")
         self.lyrics_preview_edit.setTabStopDistance(QFontMetrics(self.lyrics_preview_edit.font()).horizontalAdvance(" ") * 4)
 
         preview_layout.addLayout(preview_header)
+        preview_layout.addLayout(preview_controls)
         preview_layout.addWidget(self.lyrics_preview_title_label)
         preview_layout.addWidget(self.lyrics_preview_meta_label)
         preview_layout.addWidget(self.lyrics_match_summary_label)
         preview_layout.addWidget(self.lyrics_preview_hint_label)
         preview_layout.addWidget(self.lyrics_preview_edit, 1)
-        QTimer.singleShot(0, self._position_lyrics_import_button)
         content.addWidget(preview_panel, 6)
 
         shell.addLayout(content, 1)
@@ -627,8 +649,9 @@ class LyricsSearchPage(QWidget):
         artist = self.lyrics_search_artist if load_more else self._current_lyrics_artist()
         if not keyword and not artist:
             message = "请输入歌名或歌手。" if self._is_utaten_selected() else "请输入搜索关键词。"
-            self.lyrics_status_label.setText(message)
-            self._show_search_info_bar("info", message, title="歌词检索")
+            self._status_source = message
+            self._refresh_search_feedback()
+            self._show_search_info_bar("info", _t(message))
             return
 
         self.lyrics_search_button.setEnabled(False)
@@ -637,10 +660,10 @@ class LyricsSearchPage(QWidget):
             self._lyrics_loading_more = True
             selected_key = self.lyrics_selected_candidate.key if self.lyrics_selected_candidate is not None else ""
             self._render_lyrics_results_table(selected_key=selected_key)
-            self.lyrics_status_label.setText(f"已加载 {len(self.lyrics_search_results)} 条结果，正在加载更多…")
+            self._status_source = "已加载 {count} 条结果，正在加载更多…"
         else:
             self._lyrics_loading_more = False
-            self.lyrics_status_label.setText("正在搜索歌词候选歌曲…")
+            self._status_source = "正在搜索歌词候选歌曲…"
             self.lyrics_search_keyword = keyword
             self.lyrics_search_artist = artist
             self.lyrics_search_provider_ids = provider_ids
@@ -648,6 +671,7 @@ class LyricsSearchPage(QWidget):
             self.lyrics_has_more_results = False
             self.lyrics_pending_results = []
             self._clear_lyrics_results()
+        self._refresh_search_feedback()
 
         def runner(logger: Callable[[str], None]) -> tuple[bool, LyricsSearchBatch]:
             _ = logger
@@ -693,36 +717,20 @@ class LyricsSearchPage(QWidget):
 
         if not self.lyrics_search_results:
             self._clear_lyrics_results()
-            self.lyrics_status_label.setText("没有找到匹配的歌词结果。")
-            self.lyrics_results_summary_label.setText("没有找到匹配的歌词结果。")
+            self._status_source = self._summary_source = "没有找到匹配的歌词结果。"
+            self._refresh_search_feedback()
             if batch is not None and batch.errors:
                 self._show_search_info_bar(
                     "warning",
-                    "部分来源搜索失败：" + "；".join(batch.errors),
+                    _t("部分来源搜索失败：{errors}").format(errors="\n".join(batch.errors)),
                     title="歌词搜索未找到结果",
                 )
             return
 
         selected_key = self.lyrics_selected_candidate.key if self.lyrics_selected_candidate is not None else ""
-        self._render_lyrics_results_table(selected_key=selected_key if load_more else "")
-        # 搜索或翻页期间仍可选下次使用的来源，结果说明应对应发起本次查询的来源。
-        selected_source = next(
-            label for label, ids in LYRICS_SOURCE_OPTIONS if ids == self.lyrics_search_provider_ids
-        )
-        if selected_source == "聚合":
-            self.lyrics_status_label.setText(
-                f"已加载 {len(self.lyrics_search_results)} 条候选结果，来源优先级：QQ > 酷狗 > 网易云 > LRCLIB。"
-            )
-        else:
-            self.lyrics_status_label.setText(f"已加载 {len(self.lyrics_search_results)} 条候选结果，结果来自{selected_source}。")
         # 只要这次搜索拿到了结果，就不弹错误提示：失败的来源已经不影响用户
         # 继续选歌，错误细节留在日志里即可。
-        self.lyrics_results_summary_label.setText(
-            ("UtaTen：第一条人气最高，第二条为其余歌曲中发行日期最新的一首，第三条起按相关性排序。"
-             if selected_source == "UtaTen" else
-             "结果优先保留各来源原始搜索顺位，再按歌曲、艺术家、专辑匹配度修正；同一首歌会保留不同来源。")
-            + (" 向下滚动可继续加载更多结果。" if self.lyrics_has_more_results else "")
-        )
+        self._set_results_feedback()
         self._lyrics_loading_more = False
         self._render_lyrics_results_table(selected_key=selected_key if load_more else "")
 
@@ -735,18 +743,41 @@ class LyricsSearchPage(QWidget):
         """
         self.lyrics_search_button.setEnabled(True)
         self._lyrics_loading_more = False
-        text = message or "歌词搜索失败。"
+        text = message or _t("歌词搜索失败。")
         if self.lyrics_search_results:
             selected_key = self.lyrics_selected_candidate.key if self.lyrics_selected_candidate is not None else ""
             self._render_lyrics_results_table(selected_key=selected_key)
-            self.lyrics_status_label.setText(
-                f"歌词搜索失败，已保留 {len(self.lyrics_search_results)} 条已有结果。"
-            )
+            self._status_source = "歌词搜索失败，已保留 {count} 条已有结果。"
+            self._refresh_search_feedback()
             return
         self._clear_lyrics_results()
-        self.lyrics_status_label.setText("歌词搜索失败。")
-        self.lyrics_results_summary_label.setText("歌词搜索失败。")
+        self._status_source = self._summary_source = "歌词搜索失败。"
+        self._refresh_search_feedback()
         self._show_search_info_bar("warning", text, title="歌词搜索失败")
+
+    def _set_results_feedback(self) -> None:
+        # Describe the completed query even if the user has already selected another source.
+        self._status_source = (
+            "已加载 {count} 条候选结果，来源优先级：QQ > 酷狗 > 网易云 > LRCLIB。"
+            if self.lyrics_search_provider_ids == DEFAULT_LYRICS_PROVIDER_IDS else
+            "已加载 {count} 条候选结果，结果来自{provider}。"
+        )
+        self._summary_source = (
+            "UtaTen：第一条人气最高，第二条为其余歌曲中发行日期最新的一首，第三条起按相关性排序。"
+            if self.lyrics_search_provider_ids == ("utaten",) else
+            "结果优先保留各来源原始搜索顺位，再按歌曲、艺术家、专辑匹配度修正；同一首歌会保留不同来源。"
+        )
+        self._refresh_search_feedback()
+
+    def _refresh_search_feedback(self) -> None:
+        provider = next((label for label, ids in LYRICS_SOURCE_OPTIONS if ids == self.lyrics_search_provider_ids), "")
+        self.lyrics_status_label.setText(_t(self._status_source).format(
+            count=len(self.lyrics_search_results), provider=_t(provider),
+        ))
+        summary = _t(self._summary_source)
+        if self.lyrics_search_results and self.lyrics_has_more_results:
+            summary += " " + _t("向下滚动可继续加载更多结果。")
+        self.lyrics_results_summary_label.setText(summary)
 
     def _resize_lyrics_results_columns(self) -> None:
         viewport_width = self.lyrics_results_table.viewport().width()
@@ -785,7 +816,7 @@ class LyricsSearchPage(QWidget):
                 QTableWidgetItem(candidate.artist or "-"),
                 QTableWidgetItem(candidate.album or "-"),
                 QTableWidgetItem(duration_text),
-                QTableWidgetItem(candidate.provider_name),
+                QTableWidgetItem(_t(candidate.provider_name)),
             ]
             for column, item in enumerate(items):
                 item.setData(Qt.ItemDataRole.UserRole, row)
@@ -807,7 +838,7 @@ class LyricsSearchPage(QWidget):
 
         if self._lyrics_loading_more and self.lyrics_search_results:
             loading_row = len(self.lyrics_search_results)
-            loading_item = QTableWidgetItem("加载中...")
+            loading_item = QTableWidgetItem(_t("加载中..."))
             loading_item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
             loading_item.setFont(build_lyrics_ui_font(point_size=9.5))
             loading_item.setForeground(QBrush(QColor(muted_text)))
@@ -852,17 +883,7 @@ class LyricsSearchPage(QWidget):
                 existing_keys.add(candidate.key)
         self.lyrics_has_more_results = bool(self.lyrics_pending_results or self.lyrics_next_provider_pages)
         self._render_lyrics_results_table(selected_key=selected_key)
-        selected_source = self.lyrics_source_combo.currentText()
-        if selected_source == "聚合":
-            self.lyrics_status_label.setText(
-                f"已加载 {len(self.lyrics_search_results)} 条候选结果，来源优先级：QQ > 酷狗 > 网易云 > LRCLIB。"
-            )
-        else:
-            self.lyrics_status_label.setText(f"已加载 {len(self.lyrics_search_results)} 条候选结果，当前来源：{selected_source}。")
-        self.lyrics_results_summary_label.setText(
-            "结果优先保留各来源原始搜索顺位，再按歌曲、艺术家、专辑匹配度修正；同一首歌会保留不同来源。"
-            + (" 向下滚动可继续加载更多结果。" if self.lyrics_has_more_results else "")
-        )
+        self._set_results_feedback()
 
     def _handle_lyrics_result_selected(
         self,
@@ -884,54 +905,49 @@ class LyricsSearchPage(QWidget):
         candidate = self.lyrics_selected_candidate
         self._update_lyrics_language_combo_state(candidate)
         if candidate is None:
-            self.lyrics_preview_title_label.setText("未选择歌曲")
-            self.lyrics_preview_meta_label.setText("来源: -")
-            self.lyrics_match_summary_label.setText("匹配字段: -")
-            self.lyrics_preview_hint_label.setText("搜索后选择一首歌，即可查看逐行或按字的 LRC 预览。")
+            self.lyrics_preview_title_label.setText(_t("未选择歌曲"))
+            self.lyrics_preview_meta_label.setText(_t("来源: -"))
+            self.lyrics_match_summary_label.setText(_t("匹配字段: -"))
+            self.lyrics_preview_hint_label.setText(_t("搜索后选择一首歌，即可查看逐行或按字的 LRC 预览。"))
             self.lyrics_preview_edit.clear()
             self._refresh_lyrics_import_button(None)
             return
 
+        provider = _t(candidate.provider_name)
+        self.lyrics_preview_title_label.setText(candidate.title or _t("未命名"))
+        self.lyrics_preview_meta_label.setText(_t("歌手: {artist}    专辑: {album}    来源: {provider}").format(
+            artist=candidate.artist or "-", album=candidate.album or "-", provider=provider,
+        ))
         if candidate.load_error:
-            self.lyrics_preview_title_label.setText(f"{candidate.title or '未命名'}")
-            self.lyrics_preview_meta_label.setText(
-                f"歌手: {candidate.artist or '-'}    专辑: {candidate.album or '-'}    来源: {candidate.provider_name}"
-            )
-            self.lyrics_match_summary_label.setText("歌词加载失败")
+            self.lyrics_match_summary_label.setText(_t("歌词加载失败"))
             self.lyrics_preview_hint_label.setText(candidate.load_error)
-            self.lyrics_preview_edit.setPlainText(candidate.load_error)
+            self._set_preview_text(candidate.load_error)
             self._refresh_lyrics_import_button(None)
             return
 
+        scores = _t("匹配字段: {field}；歌名 {title:.0f} / 歌手 {artist:.0f} / 专辑 {album:.0f}").format(
+            field=_t(candidate.match_source), title=candidate.title_score,
+            artist=candidate.artist_score, album=candidate.album_score,
+        )
         if not candidate.lyrics_loaded:
-            self.lyrics_preview_title_label.setText(f"{candidate.title or '未命名'}")
-            self.lyrics_preview_meta_label.setText(
-                f"歌手: {candidate.artist or '-'}    专辑: {candidate.album or '-'}    来源: {candidate.provider_name}"
-            )
-            self.lyrics_match_summary_label.setText(
-                "匹配字段: "
-                f"{candidate.match_source}；歌名 {candidate.title_score:.0f} / "
-                f"歌手 {candidate.artist_score:.0f} / 专辑 {candidate.album_score:.0f}"
-            )
-            self.lyrics_preview_hint_label.setText(f"正在从 {candidate.provider_name} 加载歌词…")
-            self.lyrics_preview_edit.setPlainText("正在加载歌词…")
+            self.lyrics_match_summary_label.setText(scores)
+            self.lyrics_preview_hint_label.setText(_t("正在从 {provider} 加载歌词…").format(provider=provider))
+            self._set_preview_text(_t("正在加载歌词…"))
             self._refresh_lyrics_import_button(None)
             return
 
         preview = self._build_current_lyrics_preview(candidate)
-        self.lyrics_preview_title_label.setText(f"{candidate.title or '未命名'}")
-        self.lyrics_preview_meta_label.setText(
-            f"歌手: {candidate.artist or '-'}    专辑: {candidate.album or '-'}    来源: {candidate.provider_name}"
-        )
         self.lyrics_match_summary_label.setText(
-            "匹配字段: "
-            f"{candidate.match_source}；歌名 {candidate.title_score:.0f} / "
-            f"歌手 {candidate.artist_score:.0f} / 专辑 {candidate.album_score:.0f} / "
-            f"歌词 {candidate.lyrics_score:.0f}"
+            scores + _t(" / 歌词 {lyrics:.0f}").format(lyrics=candidate.lyrics_score)
         )
         self.lyrics_preview_hint_label.setText(self._build_lyrics_preview_hint(candidate, preview))
-        self.lyrics_preview_edit.setPlainText(preview.text or "当前结果没有可显示的歌词。")
+        self._set_preview_text(preview.text or _t("当前结果没有可显示的歌词。"))
         self._refresh_lyrics_import_button(preview)
+
+    def _set_preview_text(self, text: str) -> None:
+        # Replacing an unchanged document resets text selection and scrolling.
+        if self.lyrics_preview_edit.toPlainText() != text:
+            self.lyrics_preview_edit.setPlainText(text)
 
     def _build_current_lyrics_preview(self, candidate: LyricsSearchCandidate) -> LyricsPreview:
         return build_lyrics_preview(
@@ -946,45 +962,21 @@ class LyricsSearchPage(QWidget):
         if button is None:
             return
         button.setEnabled(bool(preview is not None and preview.text.strip()))
-        self._position_lyrics_import_button()
-
-    def _position_lyrics_import_button(self) -> None:
-        button = getattr(self, "import_lyrics_to_timing_button", None)
-        panel = getattr(self, "lyrics_preview_panel", None)
-        combo = getattr(self, "lyrics_preview_mode_combo", None)
-        if button is None or panel is None or combo is None:
-            return
-        if not panel.isVisible():
-            return
-        combo_pos = combo.mapTo(panel, combo.rect().topLeft())
-        x = combo_pos.x()
-        y = combo_pos.y() + combo.height() + 8
-        max_x = max(0, panel.width() - button.width() - 16)
-        max_y = max(0, panel.height() - button.height() - 16)
-        button_x = min(max(x, 0), max_x)
-        button.move(button_x, min(max(y, 0), max_y))
-        button.raise_()
-
-        title_label = getattr(self, "lyrics_preview_title_label", None)
-        if title_label is not None:
-            title_pos = title_label.mapTo(panel, title_label.rect().topLeft())
-            available_width = button_x - title_pos.x() - 12
-            title_label.setMaximumWidth(max(120, available_width))
 
     def _build_lyrics_preview_hint(self, candidate: LyricsSearchCandidate, preview: LyricsPreview) -> str:
         if candidate.provider_id == "utaten" and UTATEN_RUBY_MARKER in (preview.text or ""):
-            return (
-                f"{candidate.provider_name} 提供带注音的无时间戳 LRC；"
+            return _t(
+                "{provider} 提供带注音的无时间戳 LRC；"
                 "导入打轴后会按 ruby 块自动连词、不会重新注音。"
-            )
+            ).format(provider=_t(candidate.provider_name))
         if preview.used_synced_lyrics and preview.used_estimated_char_timing:
-            return (
-                f"{candidate.provider_name} 提供了逐行同步歌词；当前“按字 LRC”是基于相邻行时间做的轻量估算，"
+            return _t(
+                "{provider} 提供了逐行同步歌词；当前“按字 LRC”是基于相邻行时间做的轻量估算，"
                 "方便先预览卡拉 OK 节奏。"
-            )
+            ).format(provider=_t(candidate.provider_name))
         if preview.used_synced_lyrics:
-            return f"{candidate.provider_name} 提供了同步歌词，当前优先显示这个来源的字幕。"
-        return f"{candidate.provider_name} 当前只有纯文本歌词，暂时无法提供真实时间轴。"
+            return _t("{provider} 提供了同步歌词，当前优先显示这个来源的字幕。").format(provider=_t(candidate.provider_name))
+        return _t("{provider} 当前只有纯文本歌词，暂时无法提供真实时间轴。").format(provider=_t(candidate.provider_name))
 
     def _copy_current_lyrics_preview(self) -> None:
         clipboard = QApplication.clipboard()
@@ -992,7 +984,7 @@ class LyricsSearchPage(QWidget):
             return
         clipboard.setText(self.lyrics_preview_edit.toPlainText())
         show_fluent_tooltip(
-            "歌词已复制到剪切板",
+            _t("歌词已复制到剪切板"),
             parent=self.copy_lyrics_button,
             global_pos=self.copy_lyrics_button.mapToGlobal(self.copy_lyrics_button.rect().center()),
             duration=1600,
@@ -1035,7 +1027,7 @@ class LyricsSearchPage(QWidget):
         self._lyrics_loading_key = ""
         for candidate in self.lyrics_search_results:
             if candidate.key == failed_key:
-                candidate.load_error = message or f"{candidate.provider_name} 歌词加载失败。"
+                candidate.load_error = message or _t("{provider} 歌词加载失败。").format(provider=_t(candidate.provider_name))
                 if self.lyrics_selected_candidate is not None and self.lyrics_selected_candidate.key == failed_key:
                     self.lyrics_selected_candidate = candidate
                 break
@@ -1053,7 +1045,8 @@ class LyricsSearchPage(QWidget):
         self._lyrics_loading_key = ""
         self.lyrics_results_table.clearContents()
         self.lyrics_results_table.setRowCount(0)
-        self.lyrics_results_summary_label.setText("还没有搜索结果。")
+        self._summary_source = "还没有搜索结果。"
+        self._refresh_search_feedback()
         self._refresh_lyrics_preview()
 
     def _restore_lyrics_preferences(self) -> None:
@@ -1086,8 +1079,10 @@ class LyricsSearchPage(QWidget):
         link_color = colors.accent_primary if colors.is_dark else colors.accent_pressed
         self.lyrics_source_guide.setText(
             f"<style>a {{ color: {link_color}; }}</style>"
-            '按用途选源&nbsp;&nbsp; <a href="utaten">日语注音 · UtaTen</a> &nbsp;│&nbsp; '
-            '<a href="qm">逐行时间轴 · QQ音乐</a>。选歌后可在预览中核对注音和时间轴。'
+            + _t("按用途选源&nbsp;&nbsp; {ruby} &nbsp;│&nbsp; {timed}。选歌后可在预览中核对注音和时间轴。").format(
+                ruby='<a href="utaten">' + _t("日语注音 · UtaTen") + "</a>",
+                timed='<a href="qm">' + _t("逐行时间轴 · QQ音乐") + "</a>",
+            )
         )
 
     def _select_recommended_lyrics_source(self, provider_id: str) -> None:
@@ -1098,7 +1093,7 @@ class LyricsSearchPage(QWidget):
                 return
 
     def _current_lyrics_source_ids(self) -> tuple[str, ...]:
-        return LYRICS_SOURCE_MAP.get(self.lyrics_source_combo.currentText(), DEFAULT_LYRICS_PROVIDER_IDS)
+        return self.lyrics_source_combo.currentData() or DEFAULT_LYRICS_PROVIDER_IDS
 
     def _is_utaten_selected(self) -> bool:
         return self._current_lyrics_source_ids() == ("utaten",)
@@ -1114,15 +1109,15 @@ class LyricsSearchPage(QWidget):
         visible = self._is_utaten_selected()
         self.lyrics_artist_edit.setVisible(visible)
         if visible:
-            self.lyrics_keyword_edit.setPlaceholderText("输入完整歌名（可含空格）")
+            self.lyrics_keyword_edit.setPlaceholderText(_t("输入完整歌名（可含空格）"))
         else:
-            self.lyrics_keyword_edit.setPlaceholderText(self._default_keyword_placeholder)
+            self.lyrics_keyword_edit.setPlaceholderText(_t("例如：Recollect / Reweave / Redo / Realize（也可以把歌词文件拖到这里自动提取歌名）"))
 
     def _current_lyrics_preview_mode(self) -> str:
-        return LYRICS_PREVIEW_MODE_MAP.get(self.lyrics_preview_mode_combo.currentText(), LYRICS_PREVIEW_LINE)
+        return self.lyrics_preview_mode_combo.currentData() or LYRICS_PREVIEW_LINE
 
     def _current_lyrics_language(self) -> str:
-        return LYRICS_LANGUAGE_MAP.get(self.lyrics_language_combo.currentText(), LYRICS_LANGUAGE_ORIGINAL)
+        return self.lyrics_language_combo.currentData() or LYRICS_LANGUAGE_ORIGINAL
 
     def _update_lyrics_language_combo_state(self, candidate: LyricsSearchCandidate | None) -> None:
         combo = getattr(self, "lyrics_language_combo", None)

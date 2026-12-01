@@ -427,22 +427,24 @@ def test_find_aria2c_returns_empty_when_missing(tmp_path, monkeypatch) -> None:
     assert service.find_aria2c() == ""
 
 
-def test_aria2c_setting_reaches_download_options() -> None:
-    from PyQt6.QtWidgets import QApplication
+def test_aria2c_setting_reaches_download_options(monkeypatch) -> None:
+    from PyQt6.QtWidgets import QApplication, QLabel
 
     from krok_helper.settings import AppSettings
     from krok_helper.video_download.video_download_page import VideoDownloadPage
 
     app = QApplication.instance() or QApplication([])
     for name in ("_refresh_cookie_status", "_refresh_youtube_cookie_status", "_ensure_qr_login"):
-        setattr(VideoDownloadPage, name, lambda _self: None)
+        monkeypatch.setattr(VideoDownloadPage, name, lambda _self: None)
 
     page = VideoDownloadPage(AppSettings(video_download_use_aria2c=False), lambda: None)
     try:
         assert page._build_download_options().use_aria2c is False
         page.settings.video_download_use_aria2c = True
         assert page._build_download_options().use_aria2c is True
-        assert page._aria2c_availability_text()
+        hint = QLabel(page)
+        page._set_aria2c_hint(hint)
+        assert hint.text()
     finally:
         page.close()
         page.deleteLater()

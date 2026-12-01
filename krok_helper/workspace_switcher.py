@@ -83,7 +83,7 @@ class _WorkspaceSwitchItem(QAbstractButton):
         parent: Optional[QWidget] = None,
     ) -> None:
         super().__init__(parent)
-        self._text = text
+        self.setText(text)
         self._icon = icon
         self.setCheckable(True)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -91,7 +91,7 @@ class _WorkspaceSwitchItem(QAbstractButton):
         self.setAttribute(Qt.WidgetAttribute.WA_Hover, True)
 
     def sizeHint(self) -> QSize:
-        width = _ITEM_H_PADDING * 2 + self.fontMetrics().horizontalAdvance(self._text)
+        width = _ITEM_H_PADDING * 2 + self.fontMetrics().horizontalAdvance(self.text())
         if self._icon is not None:
             width += _ICON_SIZE + _ICON_TEXT_GAP
         return QSize(max(_ITEM_MIN_WIDTH, width), _WIDGET_HEIGHT - _TRACK_MARGIN * 2)
@@ -121,7 +121,7 @@ class _WorkspaceSwitchItem(QAbstractButton):
                 painter.drawRoundedRect(QRectF(self.rect()), radius, radius)
 
         metrics = self.fontMetrics()
-        text_width = metrics.horizontalAdvance(self._text)
+        text_width = metrics.horizontalAdvance(self.text())
         content_width = text_width
         if self._icon is not None:
             content_width += _ICON_SIZE + _ICON_TEXT_GAP
@@ -148,7 +148,7 @@ class _WorkspaceSwitchItem(QAbstractButton):
         painter.drawText(
             QRectF(x, 0, text_width + 2, self.height()),
             Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
-            self._text,
+            self.text(),
         )
 
 

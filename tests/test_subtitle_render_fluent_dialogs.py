@@ -17,6 +17,39 @@ from krok_helper.subtitle_render.frontend.dialogs.fluent_dialogs import (
 )
 
 
+def test_open_message_retranslates_its_template_but_preserves_supplied_text(qapp, monkeypatch):
+    from PyQt6.QtCore import QEvent, QTranslator
+    from krok_helper import localization
+    from krok_helper.subtitle_render.frontend.dialogs.fluent_dialogs import FluentMessageDialog, FluentMultiChoiceDialog
+    from krok_helper.subtitle_render.frontend.render_text import render_text
+
+    title = render_text("保存项目失败")
+    source = "确定移除副字幕源「{name}」？\n（不会删除歌词文件本身）"
+    name = "保存项目失败"
+    message = FluentMessageDialog(title, render_text(source, name=name))
+    diagnostic = FluentMessageDialog(title, name)
+    choices = FluentMultiChoiceDialog(title, name, [name, "Other"], checked=[True, False])
+    try:
+        for code in ("en_US", "ja_JP"):
+            catalog = QTranslator()
+            assert catalog.load(str(localization._CATALOG_DIR / f"workbench.{code}.qm"))
+            monkeypatch.setattr(localization, "_catalog", catalog)
+            for dialog in (message, diagnostic):
+                qapp.sendEvent(dialog, QEvent(QEvent.Type.LanguageChange))
+                assert dialog.titleLabel.text() == title.render() != name
+            assert message.content == localization.tr("RenderWindow", source).format(name=name)
+            assert diagnostic.content == name
+            qapp.sendEvent(choices, QEvent(QEvent.Type.LanguageChange))
+            assert choices._checked_names() == [name]
+            assert choices.ok_button.text() == localization.tr("RenderWorkflow", "{action}（{selected}）").format(
+                action=localization.tr("RenderWorkflow", "应用"), selected=1
+            )
+    finally:
+        message.close()
+        diagnostic.close()
+        choices.close()
+
+
 @pytest.fixture(scope="module")
 def qapp():
     return QApplication.instance() or QApplication([])

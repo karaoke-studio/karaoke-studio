@@ -1,0 +1,748 @@
+{
+  "Alignment": {
+    "时长未知": [
+      "Unknown duration",
+      "長さ不明"
+    ],
+    "点击选择文件，或直接拖拽进入区域": [
+      "Choose or drop a file here",
+      "クリックまたはドロップでファイルを選択"
+    ],
+    "未选择文件": [
+      "No file selected",
+      "ファイル未選択"
+    ],
+    "已选择": [
+      "Selected",
+      "選択済み"
+    ],
+    "更换": [
+      "Replace",
+      "変更"
+    ],
+    "移除": [
+      "Remove",
+      "削除"
+    ],
+    "松开鼠标即可导入这个文件": [
+      "Drop to import this file",
+      "ドロップして取り込み"
+    ],
+    "文件类型不支持，请重新选择": [
+      "Unsupported file type. Choose another file.",
+      "未対応の形式です。別のファイルを選択してください。"
+    ],
+    "点击更换文件，或拖入新文件覆盖": [
+      "Click or drop a new file to replace it",
+      "クリックまたはドロップでファイルを変更"
+    ],
+    "点击更换": [
+      "Click to replace",
+      "クリックして変更"
+    ],
+    "✓ 已就绪": [
+      "✓ Ready",
+      "✓ 準備完了"
+    ],
+    "{label}模板不能为空。": [
+      "The {label} template cannot be empty.",
+      "{label}のテンプレートを入力してください。"
+    ],
+    "{label}模板包含非法字符: {joined}": [
+      "Invalid characters in the {label} template: {joined}",
+      "{label}のテンプレートに使えない文字があります：{joined}"
+    ],
+    "{label}模板的大括号不配对，请检查占位符是否写完整。": [
+      "Unmatched braces in the {label} template. Check the placeholders.",
+      "{label}のテンプレートの波括弧が対応していません。"
+    ],
+    "{label}模板包含不支持的占位符 {field_name}。当前支持 {supported}。": [
+      "Unsupported placeholder {field_name} in the {label} template. Supported: {supported}.",
+      "{label}のテンプレートで {field_name} は使用できません。使用可能：{supported}。"
+    ],
+    "请先在波形对齐设置中选择对齐导出的保存目录。": [
+      "Choose an export folder in the alignment settings first.",
+      "先に波形位置合わせの設定で保存先を選んでください。"
+    ],
+    "波形对齐设置中的保存目录无效，请重新选择。": [
+      "The alignment export folder is invalid. Choose another folder.",
+      "波形位置合わせの保存先が無効です。選び直してください。"
+    ],
+    "{label}模板无法生成文件名: {exc}": [
+      "The {label} template could not generate a filename: {exc}",
+      "{label}のテンプレートで名前を生成できません：{exc}"
+    ],
+    "导出文件名不能为空。": [
+      "The export filename cannot be empty.",
+      "出力ファイル名を入力してください。"
+    ],
+    "文件名包含非法字符: {characters}": [
+      "Invalid filename characters: {characters}",
+      "ファイル名に使えない文字があります：{characters}"
+    ],
+    "对齐视频导出完成": [
+      "Aligned video exported",
+      "位置合わせ済みの動画を書き出しました"
+    ],
+    "对齐音频导出完成": [
+      "Aligned audio exported",
+      "位置合わせ済みの音声を書き出しました"
+    ],
+    "文件已保存到：\n{path}\n\n请选择要自动填入的后续模块素材：": [
+      "Saved to:\n{path}\n\nChoose which assets to use in the next steps.",
+      "保存先：\n{path}\n\n後続のステップに渡す素材を選んでください。"
+    ],
+    "将导出的对齐视频作为字幕渲染背景素材": [
+      "Use the exported video as the subtitle background",
+      "書き出した動画を字幕の背景に使う"
+    ],
+    "将用于对齐的视频作为字幕渲染背景素材": [
+      "Use the input video as the subtitle background",
+      "入力動画を字幕の背景に使う"
+    ],
+    "将用于对齐的原唱音源作为 Hi-Res 混流原唱音源": [
+      "Use the input vocal track for Hi-Res muxing",
+      "入力した原曲音声を Hi-Res 多重化に使う"
+    ],
+    "将导出的对齐音频作为 Hi-Res 混流原唱音源": [
+      "Use the exported audio for the Hi-Res vocal track",
+      "書き出した音声を Hi-Res 多重化の原曲音声に使う"
+    ],
+    "确认": [
+      "Confirm",
+      "決定"
+    ],
+    "取消": [
+      "Cancel",
+      "キャンセル"
+    ],
+    "波形对齐－音频分析中": [
+      "Alignment – analyzing audio",
+      "波形位置合わせ（音声解析中）"
+    ],
+    "波形对齐－自动对齐中": [
+      "Alignment – aligning waveforms",
+      "波形位置合わせ（自動処理中）"
+    ],
+    "波形对齐－导出处理中": [
+      "Alignment – exporting",
+      "波形位置合わせ（書き出し中）"
+    ],
+    "当前：平移视图，Alt+V 切换为移动偏移": [
+      "Panning the view. Alt+V switches to offset adjustment.",
+      "表示を移動中。Alt+V で位置調整に切り替えます。"
+    ],
+    "当前：移动偏移，Alt+V 切换为平移视图": [
+      "Adjusting the offset. Alt+V switches to panning.",
+      "位置調整中。Alt+V で表示の移動に切り替えます。"
+    ],
+    "字幕视频": [
+      "Subtitle video",
+      "字幕動画"
+    ],
+    "选择字幕视频": [
+      "Choose subtitle video",
+      "字幕動画を選択"
+    ],
+    "支持 mkv / mp4 / mov / avi": [
+      "Supported: MKV / MP4 / MOV / AVI",
+      "対応形式：MKV / MP4 / MOV / AVI"
+    ],
+    "原唱音源": [
+      "Vocal track",
+      "原曲音声"
+    ],
+    "选择原唱音频": [
+      "Choose vocal audio",
+      "原曲音声を選択"
+    ],
+    "支持 flac / wav / mp3 / m4a / aac / ape / alac / mkv / mp4": [
+      "Supported: FLAC / WAV / MP3 / M4A / AAC / APE / ALAC / MKV / MP4",
+      "対応形式：FLAC / WAV / MP3 / M4A / AAC / APE / ALAC / MKV / MP4"
+    ],
+    "清空": [
+      "Clear",
+      "クリア"
+    ],
+    "停止导出": [
+      "Stop export",
+      "書き出しを停止"
+    ],
+    "打开输出目录": [
+      "Open folder",
+      "出力先を開く"
+    ],
+    "素材输入": [
+      "Input files",
+      "入力素材"
+    ],
+    "① 先导入素材": [
+      "① Import files",
+      "① 素材を取り込む"
+    ],
+    "波形对齐设置": [
+      "Alignment settings",
+      "波形位置合わせの設定"
+    ],
+    "波形工作区": [
+      "Waveforms",
+      "波形"
+    ],
+    "导入字幕视频与原唱音源后，点击「生成波形」即可在此查看对齐视图": [
+      "Import the video and vocal track, then click Waveforms to see their alignment.",
+      "動画と原曲音声を取り込み、「波形生成」を押すと位置を確認できます。"
+    ],
+    "切换拖动模式 (Alt+V)": [
+      "Switch drag mode (Alt+V)",
+      "ドラッグ操作を切り替え (Alt+V)"
+    ],
+    "归零": [
+      "Zero",
+      "ゼロ"
+    ],
+    "▸  对齐日志": [
+      "▸  Alignment log",
+      "▸  位置合わせログ"
+    ],
+    "清空日志": [
+      "Clear log",
+      "ログを消去"
+    ],
+    "▾  对齐日志": [
+      "▾  Alignment log",
+      "▾  位置合わせログ"
+    ],
+    "生成波形": [
+      "Waveforms",
+      "波形生成"
+    ],
+    "生成波形 (空格)": [
+      "Generate waveforms (Space)",
+      "波形を生成（スペース）"
+    ],
+    "自动对齐": [
+      "Auto-align",
+      "自動調整"
+    ],
+    "自动对齐 (Ctrl+D)": [
+      "Auto-align (Ctrl+D)",
+      "自動調整 (Ctrl+D)"
+    ],
+    "播放": [
+      "Play",
+      "再生"
+    ],
+    "播放 (空格)": [
+      "Play (Space)",
+      "再生（スペース）"
+    ],
+    "移动字幕视频": [
+      "Move video",
+      "字幕動画を移動"
+    ],
+    "平移视图": [
+      "Pan view",
+      "表示を移動"
+    ],
+    "回到开头": [
+      "Start",
+      "先頭へ"
+    ],
+    "跳到末尾": [
+      "End",
+      "末尾へ"
+    ],
+    "准备生成波形": [
+      "Ready to generate waveforms",
+      "波形生成の準備完了"
+    ],
+    "对齐控制": [
+      "Alignment",
+      "位置調整"
+    ],
+    "对齐字幕视频": [
+      "Align video",
+      "動画を調整"
+    ],
+    "对齐原唱音频": [
+      "Align audio",
+      "音声を調整"
+    ],
+    "请先导入素材并生成波形": [
+      "Import both files and generate waveforms",
+      "素材を取り込み、波形を生成してください"
+    ],
+    "裁剪": [
+      "Trim",
+      "カット"
+    ],
+    "补黑": [
+      "Black",
+      "黒画面"
+    ],
+    "补白": [
+      "White",
+      "白画面"
+    ],
+    "首帧定格": [
+      "Freeze",
+      "先頭静止"
+    ],
+    "片头：": [
+      "Start:",
+      "冒頭："
+    ],
+    "不处理": [
+      "Keep end",
+      "変更なし"
+    ],
+    "裁到音频末尾": [
+      "Trim to audio end",
+      "音声末尾に揃える"
+    ],
+    "片尾：": [
+      "End:",
+      "末尾："
+    ],
+    "未设置": [
+      "Not set",
+      "未設定"
+    ],
+    "设置尾裁点": [
+      "Set end",
+      "終点を設定"
+    ],
+    "清除尾裁点": [
+      "Clear end",
+      "終点を解除"
+    ],
+    "编码：": [
+      "Encoder:",
+      "エンコード："
+    ],
+    "软编(CPU)": [
+      "CPU",
+      "CPU"
+    ],
+    "硬编(GPU)": [
+      "GPU",
+      "GPU"
+    ],
+    "重编码1080p60": [
+      "Encode 1080p60",
+      "1080p60 に変換"
+    ],
+    "保留源音轨": [
+      "Keep audio",
+      "元音声を保持"
+    ],
+    "原唱音源偏移": [
+      "Vocal offset",
+      "原曲音声のオフセット"
+    ],
+    "导出": [
+      "Export",
+      "書き出し"
+    ],
+    "预计时长 —:—（时长未知）": [
+      "Duration —:— (unknown)",
+      "予定時間 —:—（不明）"
+    ],
+    "(原始 时长未知)": [
+      "(Original duration unknown)",
+      "（元の長さは不明）"
+    ],
+    "导出对齐视频  Ctrl+S": [
+      "Export video  Ctrl+S",
+      "動画を書き出す  Ctrl+S"
+    ],
+    "(原始时长: 时长未知)": [
+      "(Original: unknown duration)",
+      "（元の長さ：不明）"
+    ],
+    "导出对齐 WAV  Ctrl+S": [
+      "Export WAV  Ctrl+S",
+      "WAV を書き出す  Ctrl+S"
+    ],
+    "(原始时长: {original})": [
+      "(Original duration: {original})",
+      "（元の長さ：{original}）"
+    ],
+    "预计时长 {duration}": [
+      "Estimated duration {duration}",
+      "予定時間 {duration}"
+    ],
+    "(原始 {original})": [
+      "(Original {original})",
+      "（元の長さ {original}）"
+    ],
+    "对齐输出位置无效，请重新选择。": [
+      "Invalid alignment output location. Choose another folder.",
+      "位置合わせの出力先が無効です。選び直してください。"
+    ],
+    "请选择对齐导出的保存目录。": [
+      "Select a folder for alignment exports.",
+      "位置合わせの保存先を選んでください。"
+    ],
+    "所选对齐导出目录无效，请重新选择。": [
+      "Invalid export folder. Choose another folder.",
+      "保存先が無効です。選び直してください。"
+    ],
+    "选择用于对齐的字幕视频": [
+      "Choose a subtitle video to align",
+      "位置合わせに使う字幕動画を選択"
+    ],
+    "视频文件 (*.mkv *.mp4 *.mov *.avi);;所有文件 (*.*)": [
+      "Video (*.mkv *.mp4 *.mov *.avi);;All files (*.*)",
+      "動画 (*.mkv *.mp4 *.mov *.avi);;すべてのファイル (*.*)"
+    ],
+    "选择需要对齐的原唱音源": [
+      "Choose a vocal track to align",
+      "位置合わせに使う原曲音声を選択"
+    ],
+    "音频或 MP4 文件 (*.flac *.wav *.mp3 *.m4a *.aac *.ape *.alac *.mkv *.mp4);;所有文件 (*.*)": [
+      "Audio or MP4 (*.flac *.wav *.mp3 *.m4a *.aac *.ape *.alac *.mkv *.mp4);;All files (*.*)",
+      "音声・MP4 (*.flac *.wav *.mp3 *.m4a *.aac *.ape *.alac *.mkv *.mp4);;すべてのファイル (*.*)"
+    ],
+    "原唱音频": [
+      "Vocal audio",
+      "原曲音声"
+    ],
+    "● 已导入 1/2 · 还差{missing}": [
+      "● 1/2 imported · Missing: {missing}",
+      "● 1/2 取込済み · 未選択：{missing}"
+    ],
+    "还需导入字幕视频": [
+      "Add the subtitle video",
+      "字幕動画が必要です"
+    ],
+    "还需导入原唱音频": [
+      "Add the vocal track",
+      "原曲音声が必要です"
+    ],
+    "已导入 2/2": [
+      "2/2 imported",
+      "2/2 取込済み"
+    ],
+    "再导入{missing}后，点击「生成波形」即可在此查看对齐视图": [
+      "Add {missing}, then click Waveforms to see the alignment.",
+      "{missing}を追加し、「波形生成」を押すと位置を確認できます。"
+    ],
+    "对齐后视频": [
+      "aligned video",
+      "位置合わせ後の動画"
+    ],
+    "对齐后音频": [
+      "aligned audio",
+      "位置合わせ後の音声"
+    ],
+    "请先选择有效的字幕视频。": [
+      "Select a valid subtitle video first.",
+      "有効な字幕動画を選択してください。"
+    ],
+    "请先选择有效的原唱音源。": [
+      "Select a valid vocal track first.",
+      "有効な原曲音声を選択してください。"
+    ],
+    "当前波形任务还在处理中，请稍等。": [
+      "Waveform analysis is already running.",
+      "波形を解析しています。完了までお待ちください。"
+    ],
+    "生成波形中…": [
+      "Generating waveforms…",
+      "波形を生成中…"
+    ],
+    "字幕视频音轨": [
+      "Video audio",
+      "動画音声"
+    ],
+    "波形结果无效。": [
+      "Invalid waveform result.",
+      "波形の解析結果が無効です。"
+    ],
+    "字幕视频: {duration}": [
+      "Subtitle video: {duration}",
+      "字幕動画: {duration}"
+    ],
+    "原唱音源: {duration}": [
+      "Vocal track: {duration}",
+      "原曲音声: {duration}"
+    ],
+    "波形已生成": [
+      "Waveforms ready",
+      "波形を生成しました"
+    ],
+    "波形生成失败": [
+      "Waveform generation failed",
+      "波形生成に失敗"
+    ],
+    "波形生成失败: {message}": [
+      "Waveform generation failed: {message}",
+      "波形生成に失敗しました：{message}"
+    ],
+    "当前自动对齐任务还在处理中，请稍等。": [
+      "Auto-alignment is already running.",
+      "自動調整を実行中です。完了までお待ちください。"
+    ],
+    "请先生成波形。": [
+      "Generate waveforms first.",
+      "先に波形を生成してください。"
+    ],
+    "自动对齐中…": [
+      "Aligning…",
+      "自動調整中…"
+    ],
+    "自动对齐分析从当前视图左边界开始: 视频 {video_start_seconds:.3f}s，音频 {audio_start_seconds:.3f}s": [
+      "Starting at the left edge of the view: video {video_start_seconds:.3f}s, audio {audio_start_seconds:.3f}s",
+      "表示範囲の左端から解析：動画 {video_start_seconds:.3f} 秒、音声 {audio_start_seconds:.3f} 秒"
+    ],
+    "自动对齐结果无效。": [
+      "Invalid auto-alignment result.",
+      "自動調整の結果が無効です。"
+    ],
+    "自动对齐完成，置信度 {confidence_percent}%": [
+      "Aligned · {confidence_percent}% confidence",
+      "調整完了 · 信頼度 {confidence_percent}%"
+    ],
+    "自动对齐完成: 移动{target_label} {target_offset}，媒体相对偏移 {media_offset}，置信度 {confidence_percent}%": [
+      "Aligned: {target_label} shifted {target_offset}, relative media offset {media_offset}, confidence {confidence_percent}%",
+      "調整完了：{target_label}を {target_offset} 移動、素材間の差 {media_offset}、信頼度 {confidence_percent}%"
+    ],
+    "自动对齐评分: score={score:.3f}, second={second_score:.3f}, overlap={overlap_seconds:.2f}s, search=±{search_seconds:.0f}s": [
+      "Alignment scores: best={score:.3f}, second={second_score:.3f}, overlap={overlap_seconds:.2f}s, search=±{search_seconds:.0f}s",
+      "自動調整の評価：最良={score:.3f}、次点={second_score:.3f}、重複={overlap_seconds:.2f} 秒、探索範囲=±{search_seconds:.0f} 秒"
+    ],
+    "自动对齐置信度偏低，建议先试听预览再确认。": [
+      "Low alignment confidence. Listen to the preview before confirming.",
+      "自動調整の信頼度が低いため、プレビューを試聴して確認してください。"
+    ],
+    "自动对齐失败": [
+      "Auto-alignment failed",
+      "自動調整に失敗"
+    ],
+    "移动原唱音源": [
+      "Move vocal track",
+      "原曲音声を移動"
+    ],
+    "导出对齐视频": [
+      "Export aligned video",
+      "位置合わせ済みの動画を書き出す"
+    ],
+    "导出对齐音频": [
+      "Export aligned audio",
+      "位置合わせ済みの音声を書き出す"
+    ],
+    "仅在导出字幕视频时生效": [
+      "Video export only",
+      "動画の書き出し時のみ有効"
+    ],
+    "手动尾裁到 {manual_trim:.3f}s": [
+      "Trim end at {manual_trim:.3f}s",
+      "終点 {manual_trim:.3f} 秒"
+    ],
+    "自动最多保留到音频末尾 {duration:.3f}s": [
+      "Limit to audio end ({duration:.3f}s)",
+      "音声の末尾まで（{duration:.3f} 秒）"
+    ],
+    "自动尾裁已开启": [
+      "Auto-trim enabled",
+      "自動トリム有効"
+    ],
+    "停止": [
+      "Stop",
+      "停止"
+    ],
+    "停止 (空格)": [
+      "Stop (Space)",
+      "停止（スペース）"
+    ],
+    "还需导入字幕视频后即可生成波形": [
+      "Add the subtitle video to generate waveforms",
+      "字幕動画を追加すると波形を生成できます"
+    ],
+    "还需导入原唱音频后即可生成波形": [
+      "Add the vocal track to generate waveforms",
+      "原曲音声を追加すると波形を生成できます"
+    ],
+    "已清理未完成的输出文件: {path}": [
+      "Removed incomplete output: {path}",
+      "未完成の出力ファイルを削除しました：{path}"
+    ],
+    "清理未完成的输出文件失败: {path} ({exc})": [
+      "Could not remove incomplete output: {path} ({exc})",
+      "未完成の出力ファイルを削除できません：{path}（{exc}）"
+    ],
+    "正在停止导出…": [
+      "Stopping export…",
+      "書き出しを停止中…"
+    ],
+    "请先生成波形并完成对齐。": [
+      "Generate the waveforms and complete alignment first.",
+      "先に波形を生成して位置を調整してください。"
+    ],
+    "预览音量: {volume}%": [
+      "Preview volume: {volume}%",
+      "試聴音量：{volume}%"
+    ],
+    "播放预览失败: {exc}": [
+      "Preview playback failed: {exc}",
+      "試聴できませんでした：{exc}"
+    ],
+    "播放预览失败:\n{exc}": [
+      "Preview playback failed:\n{exc}",
+      "試聴できませんでした：\n{exc}"
+    ],
+    "正在播放预览": [
+      "Playing preview",
+      "試聴中"
+    ],
+    "播放预览已停止": [
+      "Preview stopped",
+      "試聴を停止しました"
+    ],
+    "预览播放结束": [
+      "Preview ended",
+      "試聴終了"
+    ],
+    "播放预览结束": [
+      "Preview playback ended",
+      "試聴が終了しました"
+    ],
+    "当前导出任务还在处理中，请稍等。": [
+      "An export is already running.",
+      "書き出し中です。完了までお待ちください。"
+    ],
+    "对齐视频": [
+      "Aligned video",
+      "位置合わせ済みの動画"
+    ],
+    "对齐音频": [
+      "Aligned audio",
+      "位置合わせ済みの音声"
+    ],
+    "MP4 视频 (*.mp4);;Matroska 视频 (*.mkv);;所有文件 (*.*)": [
+      "MP4 video (*.mp4);;Matroska video (*.mkv);;All files (*.*)",
+      "MP4 動画 (*.mp4);;Matroska 動画 (*.mkv);;すべてのファイル (*.*)"
+    ],
+    "WAV 音频 (*.wav);;所有文件 (*.*)": [
+      "WAV audio (*.wav);;All files (*.*)",
+      "WAV 音声 (*.wav);;すべてのファイル (*.*)"
+    ],
+    "导出中…": [
+      "Exporting…",
+      "書き出し中…"
+    ],
+    "对齐文件": [
+      "Aligned file",
+      "位置合わせ済みのファイル"
+    ],
+    "导出已停止": [
+      "Export stopped",
+      "書き出しを停止しました"
+    ],
+    "导出任务已终止，未完成的输出文件已清理。": [
+      "Export stopped and incomplete output removed.",
+      "書き出しを停止し、未完成のファイルを削除しました。"
+    ],
+    "导出完成": [
+      "Export complete",
+      "書き出し完了"
+    ],
+    "导出失败": [
+      "Export failed",
+      "書き出しに失敗"
+    ],
+    "导出失败: {message}": [
+      "Export failed: {message}",
+      "書き出しに失敗しました：{message}"
+    ],
+    "背景素材已交给字幕渲染": [
+      "Background sent to subtitle rendering",
+      "背景素材を字幕生成に渡しました"
+    ],
+    "「{name}」已放入第 5 步字幕视频生成。": [
+      "“{name}” was added to step 5, Subtitle video.",
+      "「{name}」をステップ 5 の字幕動画生成に追加しました。"
+    ],
+    "原唱音源已交给 Hi-Res": [
+      "Vocal track sent to Hi-Res",
+      "原曲音声を Hi-Res に渡しました"
+    ],
+    "「{name}」已放入第 6 步 Hi-Res 混流的原唱卡。": [
+      "“{name}” was added as the vocal track in step 6, Hi-Res muxing.",
+      "「{name}」をステップ 6 の Hi-Res 多重化に原曲音声として追加しました。"
+    ],
+    "当前对齐任务还在处理中，请稍等。": [
+      "Alignment is in progress. Wait for it to finish.",
+      "位置合わせ中です。完了までお待ちください。"
+    ],
+    "请先选择文件。": [
+      "Choose a file first.",
+      "先にファイルを選択してください。"
+    ],
+    "对齐导出命名": [
+      "Export filenames",
+      "書き出しファイル名"
+    ],
+    "对齐后视频模板": [
+      "Video name template",
+      "動画名のテンプレート"
+    ],
+    "对齐后音频模板": [
+      "Audio name template",
+      "音声名のテンプレート"
+    ],
+    "默认: 对齐后视频 {video_name}_aligned.mp4；对齐后音频 {audio_name}_aligned.wav。": [
+      "Defaults: {video_name}_aligned.mp4 for video and {audio_name}_aligned.wav for audio.",
+      "既定値：動画は {video_name}_aligned.mp4、音声は {audio_name}_aligned.wav。"
+    ],
+    "视频模板支持 {video_name}；音频模板支持 {audio_name} 和 {video_name}。不用写扩展名。": [
+      "Use {video_name} for video, and {audio_name} or {video_name} for audio. Omit the extension.",
+      "動画には {video_name}、音声には {audio_name} と {video_name} が使えます。拡張子は不要です。"
+    ],
+    "对齐导出位置": [
+      "Export folder",
+      "書き出し先"
+    ],
+    "保存在字幕视频所在目录": [
+      "Save next to the subtitle video",
+      "字幕動画と同じフォルダーに保存"
+    ],
+    "保存在指定目录": [
+      "Use a custom folder",
+      "指定フォルダーに保存"
+    ],
+    "点击选择保存文件夹": [
+      "Click to choose a folder",
+      "クリックして保存先を選択"
+    ],
+    "选择文件夹": [
+      "Browse",
+      "参照"
+    ],
+    "指定目录": [
+      "Folder",
+      "保存先"
+    ],
+    "导出时会以这里作为另存为窗口的默认目录。": [
+      "The Save As dialog will open in this folder.",
+      "書き出し時にこのフォルダーが最初に開きます。"
+    ],
+    "选择对齐导出保存目录": [
+      "Choose the alignment export folder",
+      "位置合わせの保存先を選択"
+    ],
+    "双指左右移动视图，捏合缩放；手动操作后暂停跟随播放头 6 秒。": [
+      "Pan with two fingers or pinch to zoom. Manual navigation pauses playhead tracking for six seconds.",
+      "2 本指で左右に移動し、ピンチで拡大・縮小できます。操作後 6 秒間は再生ヘッドの追従を停止します。"
+    ],
+    "结束": [
+      "End",
+      "終了"
+    ],
+    "{media}: {duration}": [
+      "{media}: {duration}",
+      "{media}: {duration}"
+    ]
+  }
+}

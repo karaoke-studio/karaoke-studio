@@ -2165,9 +2165,14 @@ def test_roll_media_worker_reuses_normal_preview_preparation(
     qapp, tmp_path, monkeypatch
 ):
     """段视频后台准备与普通背景同口径：同一个 qt_playback_source，无帧率参数。"""
+    from PyQt6.QtCore import QTranslator
+    from krok_helper import localization
     from krok_helper.models import MediaInfo
     from krok_helper.subtitle_render.frontend.workflow import background_tasks as tasks
 
+    catalog = QTranslator()
+    assert catalog.load(str(localization._CATALOG_DIR / "workbench.en_US.qm"))
+    monkeypatch.setattr(localization, "_catalog", catalog)
     video = tmp_path / "intro.mp4"
     video.write_bytes(b"fake")
     calls: list[tuple[Path, str]] = []

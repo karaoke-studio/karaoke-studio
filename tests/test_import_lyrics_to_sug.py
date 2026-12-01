@@ -363,8 +363,8 @@ def test_import_lyrics_save_then_new_project_aborts_on_save_error(
     )
     errors: list[tuple[str, str]] = []
     monkeypatch.setattr(
-        "krok_helper.subtitle_render.frontend.dialogs.fluent_dialogs.fluent_error",
-        lambda _parent, title, content: errors.append((title, content)),
+        "krok_helper.gui_qt.show_fluent_error",
+        lambda _parent, content, *, title: errors.append((title, content)),
     )
 
     finished = _FakeSignal()

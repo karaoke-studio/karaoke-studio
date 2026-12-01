@@ -1,0 +1,440 @@
+{
+  "Settings": {
+    "波形对齐设置": [
+      "Waveform alignment settings",
+      "波形位置合わせの設定"
+    ],
+    "Hi-Res 生成设置": [
+      "Hi-Res export settings",
+      "ハイレゾ出力の設定"
+    ],
+    "保存设置": [
+      "Save",
+      "設定を保存"
+    ],
+    "关闭": [
+      "Close",
+      "閉じる"
+    ],
+    "全局设置": [
+      "Settings",
+      "全体設定"
+    ],
+    "外观": [
+      "Appearance",
+      "外観"
+    ],
+    "界面主题": [
+      "Theme",
+      "テーマ"
+    ],
+    "自动跟随系统在 Win10/Win11 上均生效；强制浅色 / 深色会覆盖系统 Mica 材质。": [
+      "Follow the Windows 10 or 11 theme, or choose Light or Dark to override the system Mica material.",
+      "Windows 10／11 のシステム設定に従います。ライトまたはダークを指定すると、システムの Mica 素材を上書きします。"
+    ],
+    "界面语言": [
+      "Interface language",
+      "表示言語"
+    ],
+    "同步切换工作台和歌词打轴的界面语言。": [
+      "Change the language of the workbench and lyrics timing editor together.",
+      "ワークベンチと歌詞タイミングエディターの表示言語を一緒に切り替えます。"
+    ],
+    "跟随系统": [
+      "System default",
+      "システム設定"
+    ],
+    "浅色": [
+      "Light",
+      "ライト"
+    ],
+    "深色": [
+      "Dark",
+      "ダーク"
+    ],
+    "外部工具": [
+      "External tools",
+      "外部ツール"
+    ],
+    "FFmpeg 目录": [
+      "FFmpeg folder",
+      "FFmpeg フォルダー"
+    ],
+    "推荐选择 ffmpeg 的 bin 目录，例如 D:\\tools\\ffmpeg\\bin。波形对齐、Hi-Res 混流和嵌入式打轴模块都会使用这里的设置。": [
+      "Choose the FFmpeg bin folder (e.g. D:\\tools\\ffmpeg\\bin). Waveform alignment, Hi-Res muxing and the timing editor share this setting.",
+      "FFmpeg の bin フォルダー（例：D:\\tools\\ffmpeg\\bin）を選択します。波形位置合わせ、ハイレゾ合成、タイミングエディターで共通の設定です。"
+    ],
+    "未设置，将优先使用系统 PATH 中的 ffmpeg": [
+      "Use FFmpeg from the system PATH",
+      "未設定時はシステムの PATH の ffmpeg を使用"
+    ],
+    "选择目录": [
+      "Browse…",
+      "参照…"
+    ],
+    "使用系统 PATH": [
+      "System PATH",
+      "システム PATH"
+    ],
+    "安装 / 检测": [
+      "Set up / Check",
+      "導入・確認"
+    ],
+    "FFmpeg 工具包": [
+      "FFmpeg tools",
+      "FFmpeg ツール"
+    ],
+    "一键安装 FFmpeg、FFprobe 和 FFplay，或检测已有工具。检测通过后立即应用，无需重启。": [
+      "Install FFmpeg, FFprobe and FFplay, or check an existing installation. Verified tools are available immediately.",
+      "FFmpeg、FFprobe、FFplay のインストールや既存ツールの確認ができます。確認できたツールはすぐに使用できます。"
+    ],
+    "数据迁移": [
+      "Data migration",
+      "データ移行"
+    ],
+    "选择旧版 SUG 数据目录…": [
+      "Browse…",
+      "参照…"
+    ],
+    "打轴模块数据导入": [
+      "Import SUG data",
+      "SUG データの取り込み"
+    ],
+    "导入旧版 StrangeUtaGame standalone 的设置、词典、演唱者和网络词典缓存。主配置未知项会被忽略，缺失项使用默认值；词典 / 演唱者按名称去重合并，工作台已有的同名条目优先保留。导入完成后会立即应用，无需重启工作台。": [
+      "Import settings, dictionaries, singers and the network dictionary cache from standalone StrangeUtaGame. Unknown settings are skipped and missing ones use defaults. Dictionary entries and singers are merged by name, keeping existing workbench entries. Changes apply immediately.",
+      "単体版 StrangeUtaGame の設定、辞書、歌手、ネット辞書のキャッシュを取り込みます。不明な設定は無視され、不足項目には既定値を使用します。辞書と歌手は名前で統合し、同名の場合はワークベンチの項目を優先します。取り込み結果はすぐに反映されます。"
+    ],
+    "网络与代理": [
+      "Network and proxy",
+      "ネットワークとプロキシ"
+    ],
+    "代理模式": [
+      "Proxy mode",
+      "プロキシの方式"
+    ],
+    "选择检查更新和下载安装包时使用的网络代理。": [
+      "Choose the proxy for checking updates and downloading packages.",
+      "更新確認とパッケージのダウンロードに使うプロキシを選択します。"
+    ],
+    "使用系统代理": [
+      "System proxy",
+      "システム設定"
+    ],
+    "自动检测代理": [
+      "Auto-detect",
+      "自動検出"
+    ],
+    "不使用代理": [
+      "No proxy",
+      "使用しない"
+    ],
+    "手动指定代理": [
+      "Manual proxy",
+      "手動指定"
+    ],
+    "手动代理地址": [
+      "Proxy address",
+      "プロキシのアドレス"
+    ],
+    "仅「手动指定代理」模式生效，例如 http://127.0.0.1:7890。": [
+      "Used in manual mode, e.g. http://127.0.0.1:7890.",
+      "手動指定で使用します。例：http://127.0.0.1:7890"
+    ],
+    "当前生效代理": [
+      "Active proxy",
+      "使用中のプロキシ"
+    ],
+    "正在解析代理…": [
+      "Checking proxy…",
+      "プロキシを確認中…"
+    ],
+    "自动检测": [
+      "Auto-detect",
+      "自動検出"
+    ],
+    "测试连通性": [
+      "Test connection",
+      "接続テスト"
+    ],
+    "应用更新": [
+      "App updates",
+      "アプリの更新"
+    ],
+    "启用工作台自动更新": [
+      "Automatic updates",
+      "自動更新"
+    ],
+    "关闭后工作台不再自动检查和提示新版本。": [
+      "Check for new versions and show an update notification automatically.",
+      "新しいバージョンを自動で確認し、通知を表示します。"
+    ],
+    "开": [
+      "On",
+      "オン"
+    ],
+    "关": [
+      "Off",
+      "オフ"
+    ],
+    "启动时静默检查更新": [
+      "Check on startup",
+      "起動時の更新確認"
+    ],
+    "每次启动工作台时在后台检查一次新版本。": [
+      "Check for updates in the background when the workbench starts.",
+      "起動時にバックグラウンドで更新を確認します。"
+    ],
+    "启动检查间隔": [
+      "Startup check interval",
+      "起動時の確認間隔"
+    ],
+    "两次启动时检查更新之间的最小时间间隔。": [
+      "Minimum time between update checks on startup.",
+      "起動時の更新確認から次の確認までの最短間隔を指定します。"
+    ],
+    "小时": [
+      "hours",
+      "時間"
+    ],
+    "更新源优先级": [
+      "Update source priority",
+      "更新元の優先順位"
+    ],
+    "编辑顺序": [
+      "Reorder",
+      "順序を変更"
+    ],
+    "立即检查更新": [
+      "Check for updates",
+      "更新の確認"
+    ],
+    "当前版本 v{version}": [
+      "Current version v{version}",
+      "現在のバージョン v{version}"
+    ],
+    "检查更新": [
+      "Check now",
+      "今すぐ確認"
+    ],
+    "关于": [
+      "About",
+      "このアプリについて"
+    ],
+    "打开": [
+      "Open",
+      "開く"
+    ],
+    "打开日志目录": [
+      "Open log folder",
+      "ログを開く"
+    ],
+    "诊断日志": [
+      "Diagnostic logs",
+      "診断ログ"
+    ],
+    "遇到崩溃或任务失败时，请将此目录中的日志文件发给开发者。": [
+      "If the app crashes or a task fails, send the log files in this folder to the developers.",
+      "クラッシュや処理エラーの際は、このフォルダーのログファイルを開発者にお送りください。"
+    ],
+    "输出命名": [
+      "Output filenames",
+      "出力ファイル名"
+    ],
+    "默认命名: on_vocal.mkv / off_vocal.mkv": [
+      "Default: on_vocal.mkv / off_vocal.mkv",
+      "既定：on_vocal.mkv ／ off_vocal.mkv"
+    ],
+    "自定义模板: 使用你自己的命名样式": [
+      "Custom filename template",
+      "ファイル名を指定"
+    ],
+    "支持占位符 {video_name} 和 {audio_name}（这条音频自己的文件名）。不用写 .mkv。示例: {video_name}_karaoke_on": [
+      "Use {video_name} and {audio_name} (the name of this audio file). Omit .mkv. Example: {video_name}_karaoke_on",
+      "{video_name} と {audio_name}（この音源のファイル名）が使えます。.mkv は省略します。例：{video_name}_karaoke_on"
+    ],
+    "原唱模板": [
+      "Vocal template",
+      "ボーカル用テンプレート"
+    ],
+    "伴奏模板": [
+      "Backing track template",
+      "伴奏用テンプレート"
+    ],
+    "设置已保存到本地。": [
+      "Settings saved.",
+      "設定を保存しました。"
+    ],
+    "选择 ffmpeg 所在目录": [
+      "Choose the FFmpeg folder",
+      "ffmpeg のフォルダーを選択"
+    ],
+    "选择旧版 StrangeUtaGame 数据目录（含 config.json / dictionary.json 等）": [
+      "Choose the old StrangeUtaGame data folder containing config.json and dictionary.json",
+      "旧版 StrangeUtaGame のデータフォルダーを選択（config.json、dictionary.json などを含む）"
+    ],
+    "工具": [
+      "Tools",
+      "ツール"
+    ],
+    "界面": [
+      "Interface",
+      "表示"
+    ],
+    "网络与更新": [
+      "Network & updates",
+      "ネットワークと更新"
+    ],
+    "该目录下未找到任何可导入的 SUG 数据文件。": [
+      "No importable SUG data files were found in this folder.",
+      "このフォルダーには取り込み可能な SUG データがありません。"
+    ],
+    "所选 ffmpeg 目录无效，请重新选择。": [
+      "Choose a valid FFmpeg folder.",
+      "有効な ffmpeg フォルダーを選択してください。"
+    ],
+    "输出命名模式无效，请重新选择。": [
+      "Choose a valid output naming mode.",
+      "有効なファイル名の設定を選択してください。"
+    ],
+    "原唱": [
+      "Vocals",
+      "ボーカル"
+    ],
+    "伴奏": [
+      "Backing track",
+      "伴奏"
+    ],
+    "导入": [
+      "Import",
+      "取り込む"
+    ],
+    "系统代理": [
+      "system proxy",
+      "システムプロキシ"
+    ],
+    "手动代理": [
+      "manual proxy",
+      "手動設定"
+    ],
+    "代理": [
+      "proxy",
+      "プロキシ"
+    ],
+    "当前生效代理: {url}（{source}）": [
+      "Active proxy: {url} ({source})",
+      "使用中のプロキシ：{url}（{source}）"
+    ],
+    "代理解析失败: {error}": [
+      "Could not resolve the proxy: {error}",
+      "プロキシを確認できませんでした：{error}"
+    ],
+    "连通性测试失败: {error}": [
+      "Connection test failed: {error}",
+      "接続テストに失敗しました：{error}"
+    ],
+    "正在测试 GitHub 连通性…": [
+      "Testing GitHub connection…",
+      "GitHub への接続をテスト中…"
+    ],
+    "连通性测试成功。": [
+      "Connection test passed.",
+      "接続テストに成功しました。"
+    ],
+    "代理可正常访问 GitHub，但官方 API 对当前出口 IP 限流（403）。检查更新会自动改用网页端探测，通常不受影响。": [
+      "GitHub is reachable, but its API is rate-limiting this IP (403). Update checks will use the website instead.",
+      "GitHub に接続できましたが、API に IP の利用制限（403）があります。更新確認はウェブサイト経由に切り替わります。"
+    ],
+    "当前不使用代理。": [
+      "No proxy in use.",
+      "プロキシは使用していません。"
+    ],
+    "当前未检测到可用代理。": [
+      "No proxy detected.",
+      "使用可能なプロキシが見つかりません。"
+    ],
+    "启动检查间隔必须是 0 或正整数。": [
+      "Enter zero or a positive whole number for the check interval.",
+      "確認間隔には 0 または正の整数を入力してください。"
+    ],
+    "系统未能打开该目录": [
+      "The system could not open the folder",
+      "システムがフォルダーを開けませんでした"
+    ],
+    "已导入：{items}": [
+      "Imported: {items}",
+      "取り込み完了：{items}"
+    ],
+    "未找到（已跳过）：{items}": [
+      "Missing (skipped): {items}",
+      "見つからなかった項目（スキップ）：{items}"
+    ],
+    "词典新增条目：{count}": [
+      "Dictionary entries added: {count}",
+      "追加した辞書項目：{count} 件"
+    ],
+    "演唱者新增：{count}": [
+      "Singers added: {count}",
+      "追加した歌手：{count} 人"
+    ],
+    "…（共 {count} 个）": [
+      "… ({count} total)",
+      "…（全 {count} 件）"
+    ],
+    "主配置忽略未知项：{items}": [
+      "Unknown settings skipped: {items}",
+      "スキップした不明な設定：{items}"
+    ],
+    "以下文件解析失败：{items}": [
+      "Could not read these files: {items}",
+      "読み込めなかったファイル：{items}"
+    ],
+    "已立即应用到打轴模块，无需重启工作台。": [
+      "The changes are now available in the timing editor.",
+      "タイミングエディターに反映しました。"
+    ],
+    "导入已保存；打轴模块热刷新失败，重启工作台后即可生效。": [
+      "The import was saved. Restart the workbench to apply it in the timing editor.",
+      "取り込み結果を保存しました。タイミングエディターへの反映にはワークベンチを再起動してください。"
+    ],
+    "无法打开日志目录：{error}": [
+      "Could not open the log folder: {error}",
+      "ログフォルダーを開けませんでした：{error}"
+    ],
+    "GitHub Release（官方）": [
+      "GitHub Releases (official)",
+      "GitHub Releases（公式）"
+    ],
+    "腾讯 CNB（国内推荐）": [
+      "Tencent CNB (recommended in China)",
+      "Tencent CNB（中国国内向け）"
+    ],
+    "GitHub Proxy（gh-proxy 多节点）": [
+      "GitHub Proxy (gh-proxy mirrors)",
+      "GitHub Proxy（gh-proxy ミラー）"
+    ],
+    "、": [
+      ", ",
+      "、"
+    ],
+    "版本 v{version}  |  B站 @凛夜delin": [
+      "Version v{version}  |  Bilibili @凛夜delin",
+      "バージョン v{version}  |  Bilibili @凛夜delin"
+    ],
+    "设置已保存：\n{path}": [
+      "Settings saved to:\n{path}",
+      "設定を保存しました：\n{path}"
+    ],
+    "导入失败：\n{error}": [
+      "Import failed:\n{error}",
+      "取り込みに失敗しました：\n{error}"
+    ],
+    "默认: 原唱 on_vocal.mkv；伴奏 off_vocal.mkv。\n放多条伴奏时每条各出一个视频：模板里写了 {audio_name} 就按你写的位置放，没写则自动在末尾补上音频文件名以免重名。": [
+      "Defaults: on_vocal.mkv for vocals and off_vocal.mkv for backing tracks.\nEach backing track produces its own video. Place {audio_name} in the template to set its position; otherwise the name is appended to avoid duplicates.",
+      "既定はボーカルが on_vocal.mkv、伴奏が off_vocal.mkv です。\n伴奏ごとに動画を作成します。{audio_name} があれば指定位置に、なければ重複を避けるため末尾に音源名を追加します。"
+    ],
+    "将从该目录导入旧版 SUG 数据到工作台：\n\n  {src}\n\n• 主配置：未知项会被忽略，缺失项使用默认值，整体覆盖现有配置\n• 词典 / 演唱者：按名称合并，工作台已有的同名条目优先保留\n• 网络词典缓存：整体覆盖\n\n是否继续？": [
+      "Import legacy SUG data from this folder?\n\n  {src}\n\n• Settings replace the current configuration. Unknown options are skipped and missing ones use defaults.\n• Dictionaries and singers are merged by name. Existing workbench entries take priority.\n• The network dictionary cache is replaced.",
+      "このフォルダーから旧版の SUG データを取り込みますか？\n\n  {src}\n\n• 設定は全体を上書きします。不明な項目は無視し、不足項目には既定値を使います。\n• 辞書・歌手は名前で統合し、同名の場合はワークベンチの項目を優先します。\n• ネット辞書のキャッシュは全体を上書きします。"
+    ]
+  }
+}

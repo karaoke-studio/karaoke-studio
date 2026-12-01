@@ -10,6 +10,7 @@ from ...domain.color import hsv_linear, linear_hsv, linear_to_srgb
 from PyQt6.QtWidgets import QAbstractButton, QWidget
 
 from krok_helper.subtitle_render.frontend.widgets.theme import palette
+from .text import bind
 
 
 def paint_checkerboard(painter: QPainter, rect: QRectF, tile: int = 8) -> None:
@@ -54,8 +55,8 @@ class HueSaturationPlane(QWidget):
         self.setMinimumSize(280, 220)
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.setCursor(Qt.CursorShape.CrossCursor)
-        self.setAccessibleName("色相与饱和度")
-        self.setToolTip("左右调整色相，上下调整饱和度；方向键微调，Shift 加速")
+        bind(self.setAccessibleName, "色相与饱和度")
+        bind(self.setToolTip, "左右调整色相，上下调整饱和度；方向键微调，Shift 加速")
 
     def surface_rect(self) -> QRectF:
         return QRectF(self.rect()).adjusted(9, 9, -9, -9)
@@ -163,8 +164,8 @@ class HueSaturationWheel(QWidget):
         self.setMinimumSize(320, 320)
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.setCursor(Qt.CursorShape.CrossCursor)
-        self.setAccessibleName("HSV 色相与饱和度色盘")
-        self.setToolTip("HSV 色盘：沿圆周选择色相，从圆心向外增加饱和度；"
+        bind(self.setAccessibleName, "HSV 色相与饱和度色盘")
+        bind(self.setToolTip, "HSV 色盘：沿圆周选择色相，从圆心向外增加饱和度；"
                         "左右键调整色相，上下键调整饱和度，Shift 加速；明度由下方滑条调整")
 
     def sizeHint(self) -> QSize:  # noqa: N802

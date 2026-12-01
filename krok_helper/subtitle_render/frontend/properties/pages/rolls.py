@@ -34,6 +34,7 @@ from krok_helper.subtitle_render.frontend.properties.controls.layout import (
     property_section,
 )
 from krok_helper.subtitle_render.frontend.widgets.theme import palette, themed
+from ..text import add_choice, bind, caption
 
 _SEGMENT_KEYS = ("pre", "post")
 _SEGMENT_LABELS = {"pre": "前黑", "post": "后黑"}
@@ -78,10 +79,10 @@ class RollsPropertyPageBuilder:
 
         host = self._host
         section, layout = property_section("前黑 / 后黑")
-        hint = CaptionLabel(
+        hint = caption(CaptionLabel(
             "前黑插入片头、后黑追加片尾，两段参数互不联动；"
             "过渡只作用于背景画面，不影响字幕渲染。"
-        )
+        ))
         hint.setWordWrap(True)
         themed(hint, lambda: f"color: {palette().text_secondary};")
         layout.addWidget(hint)
@@ -142,7 +143,7 @@ class RollsPropertyPageBuilder:
         kind_layout = QVBoxLayout(kind_pill_holder)
         kind_layout.setContentsMargins(0, 0, 0, 0)
         kind_layout.setSpacing(6)
-        kind_caption = CaptionLabel("背景素材类型", kind_pill_holder)
+        kind_caption = caption(CaptionLabel("背景素材类型", kind_pill_holder))
         themed(kind_caption, lambda: f"color: {palette().text_secondary};")
         kind_layout.addWidget(kind_caption)
 
@@ -180,7 +181,7 @@ class RollsPropertyPageBuilder:
         # 2 填充风格。
         fill_combo = FluentComboBox(seg_section)
         for mode in ROLL_FILL_MODES:
-            fill_combo.addItem(ROLL_FILL_LABELS[mode], userData=mode)
+            add_choice(fill_combo, ROLL_FILL_LABELS[mode], userData=mode)
         fill_combo.setCurrentIndex(max(fill_combo.findData(ROLL_FILL_FIT), 0))
         fill_combo.currentIndexChanged.connect(
             lambda _index, key=segment, combo=fill_combo: (
@@ -198,7 +199,7 @@ class RollsPropertyPageBuilder:
         duration_spin.setDecimals(2)
         duration_spin.setValue(3.0)
         duration_spin.setSuffix(" s")
-        duration_spin.setToolTip("默认 3 秒；0 = 该段关闭；选视频/图片序列时取素材时长，可手动截断。")
+        bind(duration_spin.setToolTip, "默认 3 秒；0 = 该段关闭；选视频/图片序列时取素材时长，可手动截断。")
         duration_spin.setKeyboardTracking(False)
         duration_spin.valueChanged.connect(
             lambda value, key=segment: (
@@ -229,7 +230,7 @@ class RollsPropertyPageBuilder:
         # 7 与主视频过渡风格。默认交叉溶解。
         main_style = FluentComboBox(seg_section)
         for value, text in ROLL_MAIN_TRANSITION_LABELS.items():
-            main_style.addItem(text, userData=value)
+            add_choice(main_style, text, userData=value)
         main_style.setCurrentIndex(
             max(main_style.findData(ROLL_MAIN_TRANSITION_CROSSFADE), 0)
         )
@@ -269,7 +270,7 @@ class RollsPropertyPageBuilder:
         # 9 自我过渡风格（黑场 / 白场）。
         self_style = FluentComboBox(seg_section)
         for value, text in ROLL_SELF_TRANSITION_LABELS.items():
-            self_style.addItem(text, userData=value)
+            add_choice(self_style, text, userData=value)
         self_style.currentIndexChanged.connect(
             lambda _index, key=segment, combo=self_style: (
                 host.rollConfigChanged.emit(
@@ -357,10 +358,10 @@ class RollsPropertyPageBuilder:
             page_layout.addLayout(row)
             return page
         path_edit = FluentLineEdit(page)
-        path_edit.setPlaceholderText(placeholder)
+        bind(path_edit.setPlaceholderText, placeholder)
         path_edit.setReadOnly(True)
         row.addWidget(path_edit, 1)
-        browse = FluentPushButton("浏览...", page)
+        browse = caption(FluentPushButton("浏览...", page))
         browse.setMinimumHeight(30)
         browse.setIcon(FIF.FOLDER)
         browse.clicked.connect(
@@ -387,19 +388,19 @@ class RollsPropertyPageBuilder:
         wrapper_layout = QVBoxLayout(wrapper)
         wrapper_layout.setContentsMargins(0, 0, 0, 0)
         wrapper_layout.setSpacing(4)
-        audio_label = CaptionLabel("独立音频（填写后取代背景素材的声音）", wrapper)
+        audio_label = caption(CaptionLabel("独立音频（填写后取代背景素材的声音）", wrapper))
         themed(audio_label, lambda: f"color: {palette().text_secondary};")
         wrapper_layout.addWidget(audio_label)
         audio_edit = FluentLineEdit(wrapper)
-        audio_edit.setPlaceholderText("未设置（点击右侧按钮选择音频）")
+        bind(audio_edit.setPlaceholderText, "未设置（点击右侧按钮选择音频）")
         audio_edit.setReadOnly(True)
-        audio_browse = FluentPushButton("浏览...", wrapper)
+        audio_browse = caption(FluentPushButton("浏览...", wrapper))
         audio_browse.setMinimumHeight(30)
         audio_browse.setIcon(FIF.MUSIC)
         audio_browse.clicked.connect(
             lambda _checked=False, key=segment: host.rollAudioBrowseRequested.emit(key)
         )
-        audio_remove = FluentPushButton("移除", wrapper)
+        audio_remove = caption(FluentPushButton("移除", wrapper))
         audio_remove.setMinimumHeight(30)
         audio_remove.clicked.connect(
             lambda _checked=False, key=segment: host.rollAudioClearRequested.emit(key)

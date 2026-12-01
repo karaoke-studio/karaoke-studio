@@ -67,3 +67,4 @@ def test_update_version_metadata_writes_plist(tmp_path):
     metadata = plistlib.loads(plist.read_bytes())
     assert metadata["CFBundleShortVersionString"] == "4.3.6"
     assert metadata["CFBundleVersion"] == "4.3.6005"
+    assert metadata["CFBundleLocalizations"] == ["zh-Hans", "en", "ja"]

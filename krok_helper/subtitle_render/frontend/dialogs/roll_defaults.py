@@ -29,9 +29,10 @@ from krok_helper.subtitle_render.domain.roll import (
     ROLL_SELF_TRANSITION_STYLES,
     roll_defaults_from_dict,
 )
+from krok_helper.subtitle_render.frontend.workflow.ui_text import WorkflowLanguageMixin, add_choice, bind, caption
 
 
-class RollDefaultsDialog(ModelessDialog):
+class RollDefaultsDialog(WorkflowLanguageMixin, ModelessDialog):
     """「前黑/后黑默认值…」：只保存新建段默认，不覆盖当前工程段。"""
 
     def __init__(
@@ -40,7 +41,7 @@ class RollDefaultsDialog(ModelessDialog):
         parent: Optional[QWidget] = None,
     ) -> None:
         super().__init__(parent)
-        self.setWindowTitle("前黑 / 后黑默认值")
+        bind(self.setWindowTitle, "前黑 / 后黑默认值")
         self.setWindowModality(Qt.WindowModality.NonModal)
         self.setMinimumWidth(480)
         normalized = roll_defaults_from_dict(defaults)
@@ -48,16 +49,16 @@ class RollDefaultsDialog(ModelessDialog):
         layout.setContentsMargins(20, 18, 20, 18)
         layout.setSpacing(12)
 
-        layout.addWidget(StrongBodyLabel("新建前黑 / 后黑的默认参数", self))
-        hint = CaptionLabel(
+        layout.addWidget(caption(StrongBodyLabel("新建前黑 / 后黑的默认参数", self)))
+        hint = caption(CaptionLabel(
             "只影响之后新建的段；当前工程里已配置的前黑/后黑保持不变。",
             self,
-        )
+        ))
         hint.setWordWrap(True)
         layout.addWidget(hint)
 
         duration_row = QHBoxLayout()
-        duration_row.addWidget(CaptionLabel("持续时长", self))
+        duration_row.addWidget(caption(CaptionLabel("持续时长", self)))
         self.duration_spin = FluentDoubleSpinBox(self)
         self.duration_spin.setRange(0.0, 36_000.0)
         self.duration_spin.setDecimals(2)
@@ -68,10 +69,10 @@ class RollDefaultsDialog(ModelessDialog):
         layout.addLayout(duration_row)
 
         fill_row = QHBoxLayout()
-        fill_row.addWidget(CaptionLabel("背景填充风格", self))
+        fill_row.addWidget(caption(CaptionLabel("背景填充风格", self)))
         self.fill_combo = FluentComboBox(self)
         for value in ROLL_FILL_MODES:
-            self.fill_combo.addItem(ROLL_FILL_LABELS[value], userData=value)
+            add_choice(self.fill_combo, ROLL_FILL_LABELS[value], userData=value)
         self.fill_combo.setCurrentIndex(
             max(self.fill_combo.findData(normalized["fill"]), 0)
         )
@@ -80,11 +81,10 @@ class RollDefaultsDialog(ModelessDialog):
         layout.addLayout(fill_row)
 
         main_style_row = QHBoxLayout()
-        main_style_row.addWidget(CaptionLabel("与主视频过渡风格", self))
+        main_style_row.addWidget(caption(CaptionLabel("与主视频过渡风格", self)))
         self.main_style_combo = FluentComboBox(self)
         for value in ROLL_MAIN_TRANSITION_STYLES:
-            self.main_style_combo.addItem(
-                ROLL_MAIN_TRANSITION_LABELS[value], userData=value
+            add_choice(self.main_style_combo, ROLL_MAIN_TRANSITION_LABELS[value], userData=value
             )
         self.main_style_combo.setCurrentIndex(
             max(self.main_style_combo.findData(normalized["main_transition_style"]), 0)
@@ -94,7 +94,7 @@ class RollDefaultsDialog(ModelessDialog):
         layout.addLayout(main_style_row)
 
         main_ms_row = QHBoxLayout()
-        main_ms_row.addWidget(CaptionLabel("与主视频过渡时长", self))
+        main_ms_row.addWidget(caption(CaptionLabel("与主视频过渡时长", self)))
         self.main_ms_spin = FluentSpinBox(self)
         self.main_ms_spin.setRange(0, 1_800_000)
         self.main_ms_spin.setSuffix(" ms")
@@ -112,11 +112,10 @@ class RollDefaultsDialog(ModelessDialog):
         )
 
         self_ms_row = QHBoxLayout()
-        self_ms_row.addWidget(CaptionLabel("自我过渡风格", self))
+        self_ms_row.addWidget(caption(CaptionLabel("自我过渡风格", self)))
         self.self_style_combo = FluentComboBox(self)
         for value in ROLL_SELF_TRANSITION_STYLES:
-            self.self_style_combo.addItem(
-                ROLL_SELF_TRANSITION_LABELS[value], userData=value
+            add_choice(self.self_style_combo, ROLL_SELF_TRANSITION_LABELS[value], userData=value
             )
         self.self_style_combo.setCurrentIndex(
             max(self.self_style_combo.findData(normalized["self_transition_style"]), 0)
@@ -126,7 +125,7 @@ class RollDefaultsDialog(ModelessDialog):
         layout.addLayout(self_ms_row)
 
         self_ms_spin_row = QHBoxLayout()
-        self_ms_spin_row.addWidget(CaptionLabel("自我过渡时长", self))
+        self_ms_spin_row.addWidget(caption(CaptionLabel("自我过渡时长", self)))
         self.self_ms_spin = FluentSpinBox(self)
         self.self_ms_spin.setRange(0, 1_800_000)
         self.self_ms_spin.setSuffix(" ms")
@@ -143,14 +142,14 @@ class RollDefaultsDialog(ModelessDialog):
             self.self_style_combo.currentData() != ROLL_SELF_TRANSITION_NONE
         )
 
-        self.auto_offset_check = CheckBox("自动偏移非标题时间戳（仅前黑）", self)
+        self.auto_offset_check = caption(CheckBox("自动偏移非标题时间戳（仅前黑）", self))
         self.auto_offset_check.setChecked(bool(normalized["auto_offset_subtitles"]))
         layout.addWidget(self.auto_offset_check)
 
         button_row = QHBoxLayout()
         button_row.addStretch(1)
-        cancel_button = FluentPushButton("取消", self)
-        ok_button = FluentPrimaryPushButton("保存默认值", self)
+        cancel_button = caption(FluentPushButton("取消", self))
+        ok_button = caption(FluentPrimaryPushButton("保存默认值", self))
         cancel_button.clicked.connect(self.reject)
         ok_button.clicked.connect(self.accept)
         button_row.addWidget(cancel_button)

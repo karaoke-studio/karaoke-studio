@@ -118,6 +118,31 @@ class TestMergePageBasics:
         _wait_for_idle(page)
         assert len(page._clips) == 1
 
+    def test_language_change_preserves_clip_output_and_trim_draft(self, page, tmp_path, monkeypatch):
+        from krok_helper.localization import apply_language
+
+        monkeypatch.setattr(merge_page_module, "analyze_clip", lambda *a, **k: _analysis())
+        media = _fake_wav(tmp_path, "交叉淡化.wav")
+        page._on_files_dropped([str(media)])
+        _wait_for_idle(page)
+        page._splice_combo.setCurrentIndex(1)
+        page._trim_start_edit.setText("1:23")
+        page._output_card.name_edit.setText("就绪")
+        page._set_busy(True, "正在合成: {name}", name=media.name)
+        clip, row = page._clips[0], page._clip_rows[0]
+        try:
+            apply_language("en_US")
+            page.retranslate_ui()
+            assert page._splice_combo.currentText() == "Crossfade"
+            assert page._status_label.text() == "Merging: 交叉淡化.wav"
+            assert page._output_card.name_edit.text() == "就绪"
+            assert page._trim_start_edit.text() == "1:23"
+            assert page._selected_name_label.text() == media.name
+            assert page._clips[0] is clip and page._clip_rows[0] is row
+        finally:
+            page._set_busy(False, "就绪")
+            apply_language("zh_CN")
+
     def test_unsupported_extension_rejected(self, page: MergePage, tmp_path) -> None:
         page._on_files_dropped([str(tmp_path / "notes.txt")])
         assert page._clips == []

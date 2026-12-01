@@ -20,6 +20,8 @@ from qfluentwidgets import BodyLabel, CheckBox, PrimaryPushButton, PushButton, T
 
 from krok_helper.audio_processing.separation.states import TaskType
 from krok_helper.qfluent_compat import ModelessDialog
+from krok_helper.localization import refresh_bound_text
+from .ui_text import bind, caption, t
 
 #: 哪些任务的产物算「伴奏」，以及在对话框里怎么称呼。
 ACCOMPANIMENT_TASKS: dict[TaskType, str] = {
@@ -73,44 +75,42 @@ class AccompanimentHandoffDialog(ModelessDialog):
         self._source_audio = source_audio if source_audio and source_audio.is_file() else None
         self._source_check: CheckBox | None = None
 
-        self.setWindowTitle("音频分离完成")
+        bind(self.setWindowTitle, "音频分离完成")
         if parent is not None:
             self.setWindowIcon(parent.windowIcon())
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(24, 24, 24, 24)
         layout.setSpacing(12)
-        layout.addWidget(TitleLabel("音频分离完成", self))
+        layout.addWidget(caption(TitleLabel("音频分离完成", self)))
 
         # 两条伴奏几乎总在同一个目录，把目录提到说明里，勾选项只留文件名，
         # 免得每一项都拖一条长路径。
-        folders = {path.parent for _label, path in candidates}
-        location = f"文件已保存到：\n{folders.pop()}\n\n" if len(folders) == 1 else ""
-        summary = BodyLabel(
-            f"{location}请选择要放进第 6 步 Hi-Res 混流的伴奏音频：", self
-        )
-        summary.setWordWrap(True)
-        summary.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-        layout.addWidget(summary)
+        self._candidates = list(candidates)
+        self._summary = BodyLabel("", self)
+        self._summary.setWordWrap(True)
+        self._summary.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        layout.addWidget(self._summary)
 
         for label, path in candidates:
-            check = CheckBox(f"{label}：{path.name}", self)
+            check = CheckBox("", self)
             check.setChecked(True)
             check.setToolTip(str(path))
             layout.addWidget(check)
             self._checks.append((check, path))
 
         if len(candidates) > 1:
-            note = BodyLabel("放入多条伴奏时，Hi-Res 会为每条各生成一个混流视频。", self)
+            note = caption(BodyLabel("放入多条伴奏时，Hi-Res 会为每条各生成一个混流视频。", self))
             note.setWordWrap(True)
             layout.addWidget(note)
 
         if self._source_audio is not None:
             layout.addSpacing(6)
-            source_hint = BodyLabel("这次用来分离的音频如果是最终想要使用原唱音频，也可以一并放入 Hi-Res 混流：", self)
+            source_hint = caption(BodyLabel("这次用来分离的音频如果是最终想要使用原唱音频，也可以一并放入 Hi-Res 混流：", self))
             source_hint.setWordWrap(True)
             layout.addWidget(source_hint)
-            self._source_check = CheckBox(f"原唱：{self._source_audio.name}", self)
+            self._source_check = CheckBox("", self)
+            bind(self._source_check.setText, "原唱：{name}", name=self._source_audio.name)
             # 默认不勾：原唱卡只有一张，放进去是覆盖。
             self._source_check.setChecked(False)
             self._source_check.setToolTip(str(self._source_audio))
@@ -119,10 +119,10 @@ class AccompanimentHandoffDialog(ModelessDialog):
         layout.addSpacing(8)
         buttons = QHBoxLayout()
         buttons.setSpacing(12)
-        self.yesButton = PrimaryPushButton("放入 Hi-Res 混流", self)
+        self.yesButton = caption(PrimaryPushButton("放入 Hi-Res 混流", self))
         # 必须也是 qfluentwidgets 的按钮：裸 QPushButton 的高度和内边距跟
         # PrimaryPushButton 对不上，并排放会明显矮一圈。
-        self.cancelButton = PushButton("暂不放入", self)
+        self.cancelButton = caption(PushButton("暂不放入", self))
         self.yesButton.clicked.connect(self.accept)
         self.cancelButton.clicked.connect(self.reject)
         buttons.addWidget(self.yesButton, 1)
@@ -134,7 +134,16 @@ class AccompanimentHandoffDialog(ModelessDialog):
         if self._source_check is not None:
             self._source_check.toggled.connect(self._sync_confirm_enabled)
         self._sync_confirm_enabled()
+        self.retranslate_ui()
         self.setMinimumWidth(620)
+
+    def retranslate_ui(self) -> None:
+        refresh_bound_text(self)
+        folders = {path.parent for _, path in self._candidates}
+        location = t("文件已保存到：\n{folder}\n\n", folder=folders.pop()) if len(folders) == 1 else ""
+        self._summary.setText(t("{location}请选择要放进第 6 步 Hi-Res 混流的伴奏音频：", location=location))
+        for (label, path), (check, _) in zip(self._candidates, self._checks):
+            check.setText(t("{label}：{name}", label=t(label), name=path.name))
 
     def _sync_confirm_enabled(self) -> None:
         # 一条都没勾还点确认没有意义 —— 原唱那条也算数。

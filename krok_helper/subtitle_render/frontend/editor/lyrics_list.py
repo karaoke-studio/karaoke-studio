@@ -16,6 +16,9 @@ UI 设计：
 
 from __future__ import annotations
 
+from krok_helper.subtitle_render.frontend.widgets.text import EditorDialogLanguage, bind, caption, choice, property_text, t
+from krok_helper.localization import LocalizedText, refresh_bound_text
+
 import contextlib
 from collections import Counter, OrderedDict
 from pathlib import Path
@@ -26,6 +29,7 @@ from dataclasses import dataclass, replace as _dataclass_replace
 from PyQt6.QtCore import (
     QEvent,
     QItemSelectionModel,
+    QSignalBlocker,
     QPoint,
     QPointF,
     QRectF,
@@ -136,7 +140,7 @@ from krok_helper.subtitle_render.domain.models import (
     normalize_title_char_role_labels,
     normalize_title_guide_symbols,
     layout_capacity,
-    layout_display_name,
+    layout_index_for_id,
     title_line_units,
 )
 from krok_helper.subtitle_render.frontend.properties.controls.effect_preview import make_effect_preview_combo
@@ -157,6 +161,13 @@ COL_CONTENT = 3
 COL_LAYOUT = 4
 
 _COLUMN_HEADERS = ["轨", "角色", "特效", "内容", "布局"]
+
+
+def layout_display_name(style: Style, layout_id: str) -> str:
+    index = layout_index_for_id(style, layout_id)
+    if index > 0:
+        return style.layouts[index - 1].name
+    return t("{lines} 行布局（默认）", lines=layout_capacity(style, "default"))
 
 
 def _release_dialog(dialog: QDialog) -> None:
@@ -223,7 +234,7 @@ def _animation_summary(
     lit_host: object = None,
     post_filter: Optional[LinePostFilterOverride] = None,
 ) -> str:
-    prefix = "全局：" if override is None else ""
+    prefix = t("全局：") if override is None else ""
     entry = style.entry_anim if override is None else override.entry_anim
     exit_ = style.exit_anim if override is None else override.exit_anim
     if override is None and any(edge_flags):
@@ -231,32 +242,32 @@ def _animation_summary(
         effective = apply_section_edge_animation(style, *edge_flags)
         entry = effective.entry_anim
         exit_ = effective.exit_anim
-    summary = f"{prefix}{effect_label('entry', entry)} / {effect_label('exit', exit_)}"
+    summary = f"{prefix}{property_text(effect_label('entry', entry))} / {property_text(effect_label('exit', exit_))}"
     if post_filter is not None:
-        label = POST_FILTER_LABELS.get(post_filter.kind, "关闭")
+        label = POST_FILTER_LABELS.get(post_filter.kind, t("关闭"))
         if post_filter.kind == "turbulence" and post_filter.turbulence_preset == "heat_haze":
             label = POST_FILTER_TURBULENCE_PRESETS["heat_haze"]
-        summary += f" · 后期{label}"
+        summary += t(" · 后期{label}", label=property_text(label))
     # 唱字只在这一行真的改了它时才标出来，免得每行都拖一截重复文字。
     if override is not None and override.karaoke_anim != "inherit":
-        summary += f" · 唱字{_KARAOKE_LABELS.get(override.karaoke_anim, override.karaoke_anim)}"
+        summary += t(" · 唱字{karaoke_anim}", karaoke_anim=t(_KARAOKE_LABELS.get(override.karaoke_anim, override.karaoke_anim)))
     if override is not None and override.scanline_enabled is True:
-        summary += " · 扫字线强制开"
+        summary += t(" · 扫字线强制开")
     elif override is not None and override.scanline_enabled is False:
-        summary += " · 扫字线强制关"
+        summary += t(" · 扫字线强制关")
     if override is not None and override.sing_fx != "inherit":
-        summary += f" · 装饰粒子{effect_label('sing_fx', override.sing_fx)}"
+        summary += t(" · 装饰粒子{value}", value=property_text(effect_label('sing_fx', override.sing_fx)))
     if wipe_reverse:
-        summary += " · 反向走字"
+        summary += t(" · 反向走字")
     # 挂载行开关只在覆盖时标出（None = 默认段首模式，不占版面）。
     if volume_host is True:
-        summary += " · 音量柱特效强制开"
+        summary += t(" · 音量柱特效强制开")
     elif volume_host is False:
-        summary += " · 音量柱特效强制关"
+        summary += t(" · 音量柱特效强制关")
     if lit_host is True:
-        summary += " · 指示灯特效强制开"
+        summary += t(" · 指示灯特效强制开")
     elif lit_host is False:
-        summary += " · 指示灯特效强制关"
+        summary += t(" · 指示灯特效强制关")
     return summary
 
 
@@ -279,7 +290,7 @@ _HOST_SWITCH_ITEMS = (
 )
 
 
-class _LineAnimationDialog(ModelessDialog):
+class _LineAnimationDialog(EditorDialogLanguage, ModelessDialog):
     """歌词列表逐行动画的紧凑编辑弹窗。
 
     除入退场/唱字动画外，还以独立分栏承载三个行级开关——音量柱特效、
@@ -301,7 +312,7 @@ class _LineAnimationDialog(ModelessDialog):
         mixed_post_filters: bool = False,
     ) -> None:
         super().__init__(parent)
-        self.setWindowTitle("逐行特效")
+        bind(self.setWindowTitle, "逐行特效")
         self.setMinimumWidth(360)
         root = QVBoxLayout(self)
         root.setContentsMargins(20, 18, 20, 18)
@@ -309,8 +320,9 @@ class _LineAnimationDialog(ModelessDialog):
 
         # 后期与动画分别继承全局，分页可保持原弹窗宽度和常用动画控件的位置。
         self._navigation = PropertyPageNavigation(self, compact=True)
-        self._navigation.addItem("animation", "动画与开关")
-        self._navigation.addItem("post_filter", "画面后期")
+        for key, source in (("animation", "动画与开关"), ("post_filter", "画面后期")):
+            self._navigation.addItem(key, source)
+            bind(self._navigation.items[key].setText, source)
         root.addWidget(self._navigation)
         self._pages = QStackedWidget(self)
         root.addWidget(self._pages)
@@ -330,62 +342,51 @@ class _LineAnimationDialog(ModelessDialog):
             lambda key: self._pages.setCurrentWidget(self._post_filter if key == "post_filter" else animation_scroll)
         )
         self._navigation.setCurrentItem("animation")
-        self._inherit_check = CheckBox("继承全局设置", self)
+        self._inherit_check = caption(CheckBox("继承全局设置", self))
         self._inherit_check.setChecked(override is None)
         animation_layout.addWidget(self._inherit_check)
 
         form = QFormLayout()
         form.setSpacing(10)
         self._preset_combo = _StableFluentComboBox(self)
-        self._preset_combo.addItem("自定义", userData="custom")
+        choice(self._preset_combo, "自定义", userData="custom")
         for value, (label, _entry, _exit) in _LINE_ANIMATION_PRESETS.items():
-            self._preset_combo.addItem(label, userData=value)
+            choice(self._preset_combo, label, userData=value)
         self._entry_combo = GroupedAnimationComboBox(ENTRY_ANIMATION_GROUPS, self)
         self._exit_combo = GroupedAnimationComboBox(EXIT_ANIMATION_GROUPS, self)
         self._wind_combo = _StableFluentComboBox(self)
-        self._wind_combo.setToolTip("选择退场碎屑飘向哪一侧；入场时碎屑从同一侧回到笔画。")
-        self._wind_combo.addItem("跟随全局", userData="inherit")
+        bind(self._wind_combo.setToolTip, "选择退场碎屑飘向哪一侧；入场时碎屑从同一侧回到笔画。")
+        choice(self._wind_combo, "跟随全局", userData="inherit")
         for key, label in WIND_DIRECTION_LABELS.items():
-            self._wind_combo.addItem(label, userData=key)
+            choice(self._wind_combo, label, context="RenderProperties", userData=key)
         for label, value in effect_options("entry"):
-            self._entry_combo.addItem(label, userData=value)
+            choice(self._entry_combo, label, context="RenderProperties", userData=value)
         for label, value in effect_options("exit"):
-            self._exit_combo.addItem(label, userData=value)
+            choice(self._exit_combo, label, context="RenderProperties", userData=value)
         self._karaoke_combo = _StableFluentComboBox(self)
         for value, label in _KARAOKE_EFFECTS:
-            self._karaoke_combo.addItem(label, userData=value)
+            choice(self._karaoke_combo, label, userData=value)
         self._sing_combo = make_effect_preview_combo(
             "sing_fx", self, style_provider=lambda: style, inherit_key_provider=lambda: style.sing_fx,
         )
-        self._sing_combo.addItem("跟随全局", userData="inherit")
+        choice(self._sing_combo, "跟随全局", userData="inherit")
         for label, value in effect_options("sing_fx"):
-            self._sing_combo.addItem(label, userData=value)
-        self._sing_combo.setToolTip(
-            "唱字装饰粒子：唱到哪个字就在那个字上生效——星光闪烁=按伪随机"
-            "位置冒星、音符飘出=自字框升起、涟漪光环=每字两圈细环扩散；"
-            "粒子尺寸/数量/颜色仍用全局设置（属性面板·动画页）"
-        )
+            choice(self._sing_combo, label, context="RenderProperties", userData=value)
+        bind(self._sing_combo.setToolTip, "唱字装饰粒子：唱到哪个字就在那个字上生效——星光闪烁=按伪随机位置冒星、音符飘出=自字框升起、涟漪光环=每字两圈细环扩散；粒子尺寸/数量/颜色仍用全局设置（属性面板·动画页）")
         self._volume_host_combo = _StableFluentComboBox(self)
         self._lit_host_combo = _StableFluentComboBox(self)
         self._scanline_host_combo = _StableFluentComboBox(self)
         for combo in (self._volume_host_combo, self._lit_host_combo):
             for value, label in _HOST_SWITCH_ITEMS:
-                combo.addItem(label, userData=value)
-            combo.setToolTip(
-                "本行挂载覆盖（总开关未开启时仅记录、不生效）：跟随默认"
-                "（段首）= 只挂每段第一行；强制开启 = 非段首行也挂；"
-                "强制关闭 = 段首行也不挂"
-            )
+                choice(combo, label, userData=value)
+            bind(combo.setToolTip, "本行挂载覆盖（总开关未开启时仅记录、不生效）：跟随默认（段首）= 只挂每段第一行；强制开启 = 非段首行也挂；强制关闭 = 段首行也不挂")
         for value, label in (
             (None, "跟随全局"),
             (True, "强制开启"),
             (False, "强制关闭"),
         ):
-            self._scanline_host_combo.addItem(label, userData=value)
-        self._scanline_host_combo.setToolTip(
-            "本行扫字线覆盖：跟随全局按总开关与应用范围；"
-            "强制开启/关闭则只改本行"
-        )
+            choice(self._scanline_host_combo, label, userData=value)
+        bind(self._scanline_host_combo.setToolTip, "本行扫字线覆盖：跟随全局按总开关与应用范围；强制开启/关闭则只改本行")
         self._select_by_data(self._volume_host_combo, volume_host)
         self._select_by_data(self._lit_host_combo, lit_host)
         self._select_by_data(
@@ -394,12 +395,9 @@ class _LineAnimationDialog(ModelessDialog):
                 None if override is None else override.scanline_enabled
             ),
         )
-        self._wipe_check = CheckBox("反向走字", self)
+        self._wipe_check = caption(CheckBox("反向走字", self))
         self._wipe_check.setChecked(bool(wipe_reverse))
-        self._wipe_check.setToolTip(
-            "勾选 = 反向消费本行时间戳（横排从右往左、竖排从下往上走字）；"
-            "不勾 = 按正常顺序走字"
-        )
+        bind(self._wipe_check.setToolTip, "勾选 = 反向消费本行时间戳（横排从右往左、竖排从下往上走字）；不勾 = 按正常顺序走字")
         self._entry_duration = FluentSpinBox(self)
         self._exit_duration = FluentSpinBox(self)
         for spin in (self._entry_duration, self._exit_duration):
@@ -426,13 +424,13 @@ class _LineAnimationDialog(ModelessDialog):
             choices.setSpacing(4)
             choices.addWidget(combo)
             choices.addWidget(make_variant_field(combo, scope))
-            form.addRow(label, choices)
+            form.addRow(caption(QLabel(label)), choices)
 
-        form.addRow("快捷组合", self._preset_combo)
+        form.addRow(caption(QLabel("快捷组合")), self._preset_combo)
         add_animation_row("入场", self._entry_combo, "entry")
-        form.addRow("入场时长", self._entry_duration)
+        form.addRow(caption(QLabel("入场时长")), self._entry_duration)
         add_animation_row("退场", self._exit_combo, "exit")
-        form.addRow("风化退场方向", self._wind_combo)
+        form.addRow(caption(QLabel("风化退场方向")), self._wind_combo)
         self._set_combo_value(self._wind_combo, override.wind_exit_direction if override and override.wind_exit_direction else "inherit")
 
         def sync_wind(*_):
@@ -445,26 +443,26 @@ class _LineAnimationDialog(ModelessDialog):
         self._exit_combo.currentIndexChanged.connect(sync_wind)
         self._wind_combo.currentIndexChanged.connect(sync_wind)
         sync_wind()
-        form.addRow("退场时长", self._exit_duration)
-        form.addRow("唱字特效", self._karaoke_combo)
+        form.addRow(caption(QLabel("退场时长")), self._exit_duration)
+        form.addRow(caption(QLabel("唱字特效")), self._karaoke_combo)
         add_animation_row("唱字装饰粒子", self._sing_combo, "sing_fx")
         animation_layout.addLayout(form)
 
         animation_layout.addSpacing(2)
-        switch_title = SubtitleLabel("本行开关", self)
+        switch_title = caption(SubtitleLabel("本行开关", self))
         animation_layout.addWidget(switch_title)
         switch_form = QFormLayout()
         switch_form.setSpacing(10)
-        switch_form.addRow("音量柱特效", self._volume_host_combo)
-        switch_form.addRow("指示灯特效", self._lit_host_combo)
-        switch_form.addRow("扫字线", self._scanline_host_combo)
-        switch_form.addRow("反向走字", self._wipe_check)
+        switch_form.addRow(caption(QLabel("音量柱特效")), self._volume_host_combo)
+        switch_form.addRow(caption(QLabel("指示灯特效")), self._lit_host_combo)
+        switch_form.addRow(caption(QLabel("扫字线")), self._scanline_host_combo)
+        switch_form.addRow(caption(QLabel("反向走字")), self._wipe_check)
         animation_layout.addLayout(switch_form)
 
         buttons = QHBoxLayout()
         buttons.addStretch(1)
-        cancel = FluentPushButton("取消", self)
-        confirm = FluentPrimaryPushButton("确定", self)
+        cancel = caption(FluentPushButton("取消", self))
+        confirm = caption(FluentPrimaryPushButton("确定", self))
         cancel.clicked.connect(self.reject)
         confirm.clicked.connect(self.accept)
         buttons.addWidget(cancel)
@@ -524,6 +522,13 @@ class _LineAnimationDialog(ModelessDialog):
             self._scanline_host_combo,
         ):
             widget.setEnabled(not inherit)
+
+    def retranslate_ui(self):
+        super().retranslate_ui()
+        if hasattr(self, "_post_filter"):
+            self._post_filter._sync_fields()
+        if hasattr(self, "_navigation"):
+            self._navigation.refresh_caption_widths()
 
     def _apply_preset(self, _index: int) -> None:
         preset = str(self._preset_combo.currentData() or "custom")
@@ -587,7 +592,7 @@ class _SourceComboBox(_StableFluentComboBox):
     def setText(self, text):  # noqa: N802
         # Fluent's implementation calls adjustSize(), expanding to the full name.
         QPushButton.setText(self, text)
-        self.setToolTip(text or "切换列表显示的字幕源（预览与导出始终同时渲染全部源）")
+        self.setToolTip(text or t("切换列表显示的字幕源（预览与导出始终同时渲染全部源）"))
 
     def paintEvent(self, event):  # noqa: N802
         option = QStyleOptionButton()
@@ -734,13 +739,11 @@ def _line_guide_tooltip(line: TimingLine) -> str:
         if line.guide_symbol.replacement_prefix:
             marker = "".join(line.guide_symbol.replacement_prefix)
             parts.append(
-                f"行首标记替换：{marker} → {line.guide_symbol.name} · "
-                f"{line.guide_symbol.count} 个 · 保留原打轴时间"
+                t("行首标记替换：{marker} → {name} · {count} 个 · 保留原打轴时间", marker=marker, name=line.guide_symbol.name, count=line.guide_symbol.count)
             )
         else:
             parts.append(
-                f"行前导唱符：{line.guide_symbol.name} · "
-                f"{line.guide_symbol.count} 个 · 间隔 {line.guide_symbol.duration_ms} ms"
+                t("行前导唱符：{name} · {count} 个 · 间隔 {duration_ms} ms", name=line.guide_symbol.name, count=line.guide_symbol.count, duration_ms=line.guide_symbol.duration_ms)
             )
     inline_count = sum(
         1
@@ -748,7 +751,7 @@ def _line_guide_tooltip(line: TimingLine) -> str:
         if 0 <= index < len(line.chars) and guide_symbol_has_visual(symbol)
     )
     if inline_count:
-        parts.append(f"行内导唱符：{inline_count} 个 · 保留原字符打轴时间")
+        parts.append(t("行内导唱符：{inline_count} 个 · 保留原字符打轴时间", inline_count=inline_count))
     return "\n".join(parts)
 
 
@@ -1001,8 +1004,8 @@ class _CharChipsView(QWidget):
     def role_tooltip_text(self, index: int) -> str:
         if not 0 <= index < len(self._labels):
             return ""
-        prefix = "导唱符 · " if self._vector_symbols[index] is not None else ""
-        return f"{prefix}角色方案：{self._labels[index] or self._default_role_text}"
+        prefix = t("导唱符 · ") if self._vector_symbols[index] is not None else ""
+        return t("{prefix}角色方案：{value}", prefix=prefix, value=self._labels[index] or t(self._default_role_text))
 
     def apply_role(self, label: Optional[str]) -> None:
         for index in self._selected:
@@ -1224,7 +1227,7 @@ class _CharChipsView(QWidget):
         painter.end()
 
 
-class _CharRoleDialog(ModelessDialog):
+class _CharRoleDialog(EditorDialogLanguage, ModelessDialog):
     """行内逐字符角色编辑器：拖选字符块 → 点角色按钮应用 → 确定写回。"""
 
     def __init__(
@@ -1243,7 +1246,7 @@ class _CharRoleDialog(ModelessDialog):
         allow_svg_replacement: bool = True,
     ) -> None:
         super().__init__(parent)
-        self.setWindowTitle(f"逐字符角色 · 第 {row + 1} 行")
+        bind(self.setWindowTitle, "逐字符角色 · 第 {row} 行", row=row + 1)
         self._style = style
         self._role_buttons: list[FluentToggleButton] = []
         self._default_role_text = default_role_text
@@ -1253,7 +1256,7 @@ class _CharRoleDialog(ModelessDialog):
         layout.setContentsMargins(16, 16, 16, 12)
         layout.setSpacing(10)
 
-        hint = QLabel("拖动选择字符（Ctrl 点选 / Shift 连选 / Ctrl+A 全选），再点下方角色应用。", self)
+        hint = caption(QLabel("拖动选择字符（Ctrl 点选 / Shift 连选 / Ctrl+A 全选），再点下方角色应用。", self))
         hint.setWordWrap(True)
         themed(hint, lambda: f"color: {palette().text_secondary}; font-size: 9pt;")
         layout.addWidget(hint)
@@ -1276,7 +1279,7 @@ class _CharRoleDialog(ModelessDialog):
         scroll.setMaximumHeight((self._chips._CHIP_H + self._chips._GAP) * 4)
         layout.addWidget(scroll, 1)
 
-        self._roles_label = QLabel("分配为：", self)
+        self._roles_label = caption(QLabel("分配为：", self))
         themed(
             self._roles_label,
             lambda: f"color: {palette().text_secondary}; font-size: 9pt;",
@@ -1290,27 +1293,27 @@ class _CharRoleDialog(ModelessDialog):
         self._add_role_button("", default_role_text)
         for name in role_options:
             self._add_role_button(name, name)
-        new_button = FluentPushButton("＋新建角色", roles_host)
+        new_button = caption(FluentPushButton("＋新建角色", roles_host))
         new_button.clicked.connect(self._create_role)
         self._roles_flow.addWidget(new_button)
         layout.addWidget(roles_host)
 
         buttons = QHBoxLayout()
         buttons.addStretch(1)
-        self._replace_symbol_button = FluentPushButton("替换为图片导唱符…", self)
+        self._replace_symbol_button = caption(FluentPushButton("替换为图片导唱符…", self))
         self._replace_symbol_button.setAutoDefault(False)
         self._replace_symbol_button.clicked.connect(self._replace_selected_with_symbol)
         self._replace_symbol_button.setVisible(bool(allow_svg_replacement))
         buttons.addWidget(self._replace_symbol_button)
-        self._restore_symbol_button = FluentPushButton("还原导唱符为原字符", self)
+        self._restore_symbol_button = caption(FluentPushButton("还原导唱符为原字符", self))
         self._restore_symbol_button.setAutoDefault(False)
         self._restore_symbol_button.clicked.connect(self._restore_selected_symbol)
         self._restore_symbol_button.setVisible(bool(allow_svg_replacement))
         buttons.addWidget(self._restore_symbol_button)
-        cancel = FluentPushButton("取消", self)
+        cancel = caption(FluentPushButton("取消", self))
         cancel.clicked.connect(self.reject)
         buttons.addWidget(cancel)
-        ok = FluentPrimaryPushButton("确定", self)
+        ok = caption(FluentPrimaryPushButton("确定", self))
         ok.clicked.connect(self.accept)
         buttons.addWidget(ok)
         layout.addLayout(buttons)
@@ -1320,8 +1323,15 @@ class _CharRoleDialog(ModelessDialog):
         self._sync_role_buttons_enabled()
         self.resize(720, 380)
 
+    def retranslate_ui(self):
+        super().retranslate_ui()
+        if hasattr(self, "_restore_symbol_button"):
+            self._sync_role_buttons_enabled()
+
     def _add_role_button(self, label: str, text: str) -> None:
         button = FluentToggleButton(text, self)
+        if not label:
+            bind(button.setText, text)
         button.setProperty("roleLabel", label)
         swatch_role = label or self._default_swatch_role
         button.setIcon(_swatch_icon(_scheme_swatch_fill(self._style, swatch_role)))
@@ -1336,13 +1346,11 @@ class _CharRoleDialog(ModelessDialog):
         assigned = self._chips.selected_role_labels()
         current = next(iter(assigned)) if len(assigned) == 1 else None
         if not enabled:
-            self._roles_label.setText("分配为：")
+            bind(self._roles_label.setText, "分配为：")
         elif len(assigned) == 1:
-            self._roles_label.setText(
-                f"当前分配：{current or self._default_role_text}"
-            )
+            bind(self._roles_label.setText, "当前分配：{value}", value=current or t(self._default_role_text))
         else:
-            self._roles_label.setText(f"当前分配：混合（{len(assigned)} 种方案）")
+            bind(self._roles_label.setText, "当前分配：混合（{assigned} 种方案）", assigned=len(assigned))
         for button in self._role_buttons:
             button.setEnabled(enabled)
             button.setChecked(
@@ -1384,7 +1392,7 @@ class _CharRoleDialog(ModelessDialog):
         )
 
     def _create_role(self) -> None:
-        name, ok = fluent_get_text(self, "新建角色", "角色名称")
+        name, ok = fluent_get_text(self, t("新建角色"), t("角色名称"))
         if not ok:
             return
         name = name.strip()
@@ -1506,7 +1514,7 @@ class LyricsPanel(DropPanel):
         self._table = FluentTableWidget(self)
         self._table.setObjectName("LyricsTable")
         self._table.setColumnCount(5)
-        self._table.setHorizontalHeaderLabels(_COLUMN_HEADERS)
+        self._table.setHorizontalHeaderLabels([t(s) for s in _COLUMN_HEADERS])
 
         self._table.setFrameShape(FluentTableWidget.Shape.NoFrame)
         self._table.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
@@ -1581,35 +1589,26 @@ class LyricsPanel(DropPanel):
         source_layout = QHBoxLayout(self._source_bar)
         source_layout.setContentsMargins(8, 6, 8, 0)
         source_layout.setSpacing(6)
+        self._source_names: tuple[str, ...] = ()
         self._source_combo = _SourceComboBox(self._source_bar)
-        self._source_combo.setToolTip("切换列表显示的字幕源（预览与导出始终同时渲染全部源）")
+        bind(self._source_combo.setToolTip, "切换列表显示的字幕源（预览与导出始终同时渲染全部源）")
         self._source_combo.currentIndexChanged.connect(self._on_source_combo_changed)
         self._add_source_btn = TransparentToolButton(FIF.ADD, self._source_bar)
-        self._add_source_btn.setToolTip("添加副字幕源（SUG、LRC 等字幕文件，与主字幕同时显示）")
+        bind(self._add_source_btn.setToolTip, "添加副字幕源（SUG、LRC 等字幕文件，与主字幕同时显示）")
         self._add_source_btn.clicked.connect(self.sourceAddRequested)
         self._remove_source_btn = TransparentToolButton(FIF.REMOVE, self._source_bar)
-        self._remove_source_btn.setToolTip("移除当前副字幕源")
+        bind(self._remove_source_btn.setToolTip, "移除当前副字幕源")
         self._remove_source_btn.clicked.connect(self._on_remove_source_clicked)
         self._replace_source_btn = TransparentToolButton(FIF.FOLDER, self._source_bar)
-        self._replace_source_btn.setToolTip(
-            "换掉当前选中字幕源的歌词文件（保留该源的其他设置槽位）。"
-            "把文件直接拖到歌词列表上等效。"
-        )
+        bind(self._replace_source_btn.setToolTip, "换掉当前选中字幕源的歌词文件（保留该源的其他设置槽位）。把文件直接拖到歌词列表上等效。")
         self._replace_source_btn.clicked.connect(self._on_replace_source_clicked)
         self._refresh_source_btn = TransparentToolButton(FIF.SYNC, self._source_bar)
-        self._refresh_source_btn.setToolTip(
-            "使用已保存的加载设置重新读取当前字幕源，并重新生成段落、页面和按行数布局。"
-            "歌词角色、逐行特效、导唱符及手动显示时间会在能够可靠匹配时保留；"
-            "手工调整的分页将被覆盖。"
-        )
+        bind(self._refresh_source_btn.setToolTip, "使用已保存的加载设置重新读取当前字幕源，并重新生成段落、页面和按行数布局。歌词角色、逐行特效、导唱符及手动显示时间会在能够可靠匹配时保留；手工调整的分页将被覆盖。")
         self._refresh_source_btn.clicked.connect(
             lambda: self.sourceRefreshRequested.emit()
         )
         self._settings_source_btn = TransparentToolButton(FIF.SETTING, self._source_bar)
-        self._settings_source_btn.setToolTip(
-            "设置字幕源的分段和分页方式。加载设置独立于字体、颜色、位置等渲染样式；"
-            "保存后会自动重新加载受影响的字幕源。"
-        )
+        bind(self._settings_source_btn.setToolTip, "设置字幕源的分段和分页方式。加载设置独立于字体、颜色、位置等渲染样式；保存后会自动重新加载受影响的字幕源。")
         self._settings_source_btn.clicked.connect(
             lambda: self.sourceSettingsRequested.emit(self._settings_source_btn)
         )
@@ -1649,6 +1648,18 @@ class LyricsPanel(DropPanel):
 
     # ------------------------------------------------------------------ public
 
+    def retranslate_ui(self) -> None:
+        refresh_bound_text(self)
+        headers = ["行", "角色", "", "内容", "布局"] if self._title_mode else _COLUMN_HEADERS
+        self._table.setHorizontalHeaderLabels([t(s) for s in headers])
+        self._refresh_presentation(update_widths=False)
+        with QSignalBlocker(self._source_combo):
+            for index, name in enumerate(self._source_names):
+                if isinstance(name, LocalizedText):
+                    self._source_combo.setItemText(index, name.render())
+            self._source_combo.setText(self._source_combo.currentText())
+        self._clamp_columns_to_viewport()
+
     def set_sources(
         self,
         names: list[str],
@@ -1674,6 +1685,7 @@ class LyricsPanel(DropPanel):
         )
         try:
             self._source_combo.clear()
+            self._source_names = tuple(names)
             self._source_combo.addItems(list(names))
             if names:
                 self._source_combo.setCurrentIndex(
@@ -1797,9 +1809,9 @@ class LyricsPanel(DropPanel):
         for label in labels:
             name = label or (TITLE_SCHEME_NAME if self._title_mode else "")
             scheme = self._style.custom_style_schemes.get(name) if name else self._style
-            parts.append(f"{name or '默认'}\n{scheme_color_tooltip(scheme) if scheme is not None else '未定义样式'}")
+            parts.append("\n".join((name or t("默认"), scheme_color_tooltip(scheme) if scheme is not None else t("未定义样式"))))
         if len(labels) > 1:
-            parts.insert(0, "混合角色 · 双击内容列编辑")
+            parts.insert(0, t("混合角色 · 双击内容列编辑"))
         return "\n\n".join(parts)
 
     def _presentation_row_line(self, row: int) -> Optional[TimingLine]:
@@ -1869,10 +1881,10 @@ class LyricsPanel(DropPanel):
                     if self._title_mode
                     else (f"T{lane + 1}" if dual else "")
                 )
-                lane_item.setToolTip(f"布局：{layout_name}")
+                lane_item.setToolTip(t("布局：{layout_name}", layout_name=layout_name))
                 layout_item.setText(layout_name)
                 layout_item.setToolTip(
-                    f"当前页面使用“{layout_item.text()}”。单击可选择同容量或更大容量的布局。"
+                    t("当前页面使用“{value}”。单击可选择同容量或更大容量的布局。", value=layout_item.text())
                 )
                 lane_item.setForeground(QBrush(lane_color))
                 lane_font = lane_item.font()
@@ -1928,7 +1940,7 @@ class LyricsPanel(DropPanel):
                         _swatch_icon(QColor(palette().accent_primary))
                     )
                     effect_item.setForeground(QBrush(QColor(palette().accent_primary)))
-                effect_item.setToolTip("双击编辑该行特效；右键可批量设置选中行。")
+                effect_item.setToolTip(t("双击编辑该行特效；右键可批量设置选中行。"))
         finally:
             self._table.blockSignals(False)
         self._schedule_min_width_refresh()
@@ -1982,15 +1994,15 @@ class LyricsPanel(DropPanel):
                         Qt.ItemDataRole.UserRole, "" if mixed else role
                     )
                 if mixed:
-                    role_item.setText("混合")
+                    role_item.setText(t("混合"))
                     role_item.setToolTip(
-                        "该行包含逐字符角色分配（双击内容列或右键「逐字符分配角色…」编辑）。"
+                        t("该行包含逐字符角色分配（双击内容列或右键「逐字符分配角色…」编辑）。")
                     )
                 elif line is not None:
                     role_item.setText(
                         role
                         if role
-                        else ("标题默认" if self._title_mode else _DEFAULT_ROLE_TEXT)
+                        else (t("标题默认") if self._title_mode else t(_DEFAULT_ROLE_TEXT))
                     )
                     role_item.setToolTip("")
                 role_item.setIcon(self._role_swatch_icon_for(line, role))
@@ -2134,7 +2146,7 @@ class LyricsPanel(DropPanel):
         yield_cb=None,
     ) -> None:
         self._title_mode = False
-        self._table.setHorizontalHeaderLabels(_COLUMN_HEADERS)
+        self._table.setHorizontalHeaderLabels([t(s) for s in _COLUMN_HEADERS])
         self._table.setColumnHidden(COL_EFFECT, False)
         self._track = track
         self._table.blockSignals(True)
@@ -2187,7 +2199,7 @@ class LyricsPanel(DropPanel):
                 role = _dominant_role(line) if line is not None else ""
                 mixed = lyric and line is not None and _line_role_mixed(line)
                 role_item = QTableWidgetItem(
-                    "混合" if mixed else (role if role else _DEFAULT_ROLE_TEXT)
+                    t("混合") if mixed else (role if role else t(_DEFAULT_ROLE_TEXT))
                 )
                 role_item.setData(Qt.ItemDataRole.UserRole, role)
                 role_item.setFlags(
@@ -2318,7 +2330,7 @@ class LyricsPanel(DropPanel):
         ]
         self.set_track(TimingTrack(lines=lines))
         self._title_mode = True
-        self._table.setHorizontalHeaderLabels(["行", "角色", "", "内容", "布局"])
+        self._table.setHorizontalHeaderLabels([t("行"), t("角色"), "", t("内容"), t("布局")])
         with self._frozen_lane_measurement():
             self._refresh_presentation()
         self._apply_measured_column_widths()
@@ -2479,7 +2491,7 @@ class LyricsPanel(DropPanel):
             self._header_width_hint(COL_ROLE),
             self._table.iconSize().width()
             + 2 * self._table.style().pixelMetric(QStyle.PixelMetric.PM_FocusFrameHMargin)
-            + self._table.fontMetrics().horizontalAdvance(_DEFAULT_ROLE_TEXT),
+            + self._table.fontMetrics().horizontalAdvance(t(_DEFAULT_ROLE_TEXT)),
         )
 
     def _effect_minimum_width(self) -> int:
@@ -2516,7 +2528,7 @@ class LyricsPanel(DropPanel):
         if column == COL_LAYOUT:
             return max(
                 self._header_width_hint(COL_LAYOUT),
-                self._table.fontMetrics().horizontalAdvance("2 行布局（默认）") + 20,
+                self._table.fontMetrics().horizontalAdvance(t("2 行布局（默认）")) + 20,
             )
         return self._content_minimum_width()
 
@@ -2733,8 +2745,7 @@ class LyricsPanel(DropPanel):
                         self.pageMoveRequested.emit(*move)
                     else:
                         show_fluent_tooltip(
-                            "拖动只调整分页：请将一页的首行拖入上一页，"
-                            "或将一页的末行拖入下一页。",
+                            t("拖动只调整分页：请将一页的首行拖入上一页，或将一页的末行拖入下一页。"),
                             parent=self._table,
                             global_pos=event.globalPosition().toPoint(),
                         )
@@ -2821,7 +2832,7 @@ class LyricsPanel(DropPanel):
         if move is None or self._resolved_page_plan is None:
             self._page_drag_indicator.hide()
             show_fluent_tooltip(
-                "此处不能调整分页",
+                t("此处不能调整分页"),
                 parent=self._table,
                 global_pos=global_pos,
             )
@@ -2843,7 +2854,7 @@ class LyricsPanel(DropPanel):
         self._page_drag_indicator.show()
         self._page_drag_indicator.raise_()
         show_fluent_tooltip(
-            f"目标页将变为 {page.line_count + direction} 行",
+            t("目标页将变为 {line_count} 行", line_count=page.line_count + direction),
             parent=self._table,
             global_pos=global_pos,
         )
@@ -3071,10 +3082,10 @@ class LyricsPanel(DropPanel):
                     if 1 <= layout_ref <= len(style.layouts)
                     else layout_display_name(style, "default")
                 )
-                lane_item.setToolTip(f"布局：{layout_name}")
+                lane_item.setToolTip(t("布局：{layout_name}", layout_name=layout_name))
                 layout_item.setText(layout_name)
                 layout_item.setToolTip(
-                    f"当前页面使用“{layout_item.text()}”。单击可选择同容量或更大容量的布局。"
+                    t("当前页面使用“{value}”。单击可选择同容量或更大容量的布局。", value=layout_item.text())
                 )
                 lane_item.setForeground(QBrush(lane_color))
                 lane_font = lane_item.font()
@@ -3121,17 +3132,17 @@ class LyricsPanel(DropPanel):
                     )
                 if line_role_mixed:
                     # 行内混合角色：显示「混合」+ 双色点（前两种代表色）
-                    role_item.setText("混合")
+                    role_item.setText(t("混合"))
                     role_item.setIcon(self._role_swatch_icon_for(line, role))
                     role_item.setToolTip(
-                        "该行包含逐字符角色分配（双击内容列或右键「逐字符分配角色…」编辑）。"
+                        t("该行包含逐字符角色分配（双击内容列或右键「逐字符分配角色…」编辑）。")
                     )
                 else:
                     if line is not None:
                         role_item.setText(
                             role
                             if role
-                            else ("标题默认" if self._title_mode else _DEFAULT_ROLE_TEXT)
+                            else (t("标题默认") if self._title_mode else t(_DEFAULT_ROLE_TEXT))
                         )
                         role_item.setToolTip("")
                     role_item.setIcon(self._role_swatch_icon_for(line, role))
@@ -3156,7 +3167,7 @@ class LyricsPanel(DropPanel):
                         effect_item.setIcon(_swatch_icon(QColor(palette().accent_primary)))
                         effect_item.setForeground(QBrush(QColor(palette().accent_primary)))
                     effect_item.setToolTip(
-                        "双击编辑该行特效；右键可批量设置选中行。"
+                        t("双击编辑该行特效；右键可批量设置选中行。")
                     )
         finally:
             self._table.blockSignals(False)
@@ -3217,7 +3228,7 @@ class LyricsPanel(DropPanel):
             return
         menu = _StableRoundMenu(parent=self._table)
         if len(rows) == 1:
-            char_role_action = Action("逐字符分配角色…", menu)
+            char_role_action = Action(t("逐字符分配角色…"), menu)
             char_role_action.triggered.connect(
                 lambda _checked=False, r=rows[0]: self._edit_char_roles(r)
             )
@@ -3225,19 +3236,19 @@ class LyricsPanel(DropPanel):
             menu.addSeparator()
         # 图片导唱符：歌词与标题共用同一条通道（标题恒显示「走字前」一侧）；
         # 行首标记批量识别依赖打轴前缀，标题没有前缀标记，仅歌词模式提供。
-        guide_action = Action("导入图片导唱符…", menu)
+        guide_action = Action(t("导入图片导唱符…"), menu)
         guide_action.triggered.connect(
             lambda _checked=False, rs=list(rows): self.guideSymbolImportRequested.emit(rs)
         )
         menu.addAction(guide_action)
         if not self._title_mode:
-            replace_prefix_action = Action("批量识别导唱标记…", menu)
+            replace_prefix_action = Action(t("批量识别导唱标记…"), menu)
             replace_prefix_action.triggered.connect(
                 lambda _checked=False: self.guidePrefixReplaceRequested.emit()
             )
             menu.addAction(replace_prefix_action)
         if any(self._track.lines[row].guide_symbol is not None for row in rows):
-            remove_guide_action = Action("移除所选行导唱符", menu)
+            remove_guide_action = Action(t("移除所选行导唱符"), menu)
             remove_guide_action.triggered.connect(
                 lambda _checked=False, rs=list(rows): self.guideSymbolRemoveRequested.emit(rs)
             )
@@ -3245,14 +3256,14 @@ class LyricsPanel(DropPanel):
         menu.addSeparator()
         if not self._title_mode:
             anchor_row = rows[0]
-            insert_page = Action("在此行前插入分页", menu)
+            insert_page = Action(t("在此行前插入分页"), menu)
             insert_page.triggered.connect(
                 lambda _checked=False, r=anchor_row: self.pageBoundaryRequested.emit(
                     "insert_page", r
                 )
             )
             menu.addAction(insert_page)
-            insert_section = Action("在此行前插入分段", menu)
+            insert_section = Action(t("在此行前插入分段"), menu)
             insert_section.triggered.connect(
                 lambda _checked=False, r=anchor_row: self.pageBoundaryRequested.emit(
                     "insert_section", r
@@ -3263,7 +3274,7 @@ class LyricsPanel(DropPanel):
                 resolved_line = self._resolved_page_plan.line_for_track_index(anchor_row)
                 if resolved_line is not None and resolved_line.render_line_index > 0:
                     if resolved_line.page_index_in_section > 0:
-                        delete_page = Action("删除此分页", menu)
+                        delete_page = Action(t("删除此分页"), menu)
                         delete_page.triggered.connect(
                             lambda _checked=False, r=anchor_row: (
                                 self.pageBoundaryRequested.emit("delete_page", r)
@@ -3271,7 +3282,7 @@ class LyricsPanel(DropPanel):
                         )
                         menu.addAction(delete_page)
                     elif resolved_line.section_index > 0:
-                        delete_section = Action("删除此分段", menu)
+                        delete_section = Action(t("删除此分段"), menu)
                         delete_section.triggered.connect(
                             lambda _checked=False, r=anchor_row: (
                                 self.pageBoundaryRequested.emit("delete_section", r)
@@ -3279,12 +3290,12 @@ class LyricsPanel(DropPanel):
                         )
                         menu.addAction(delete_section)
             menu.addSeparator()
-        role_menu = _StableRoundMenu("应用角色方案", menu)
+        role_menu = _StableRoundMenu(t("应用角色方案"), menu)
         current_roles = {
             _dominant_role(self._track.lines[row]) for row in rows
         }
         has_mixed_rows = any(_line_role_mixed(self._track.lines[row]) for row in rows)
-        default_role_text = "标题默认" if self._title_mode else _DEFAULT_ROLE_TEXT
+        default_role_text = t("标题默认") if self._title_mode else t(_DEFAULT_ROLE_TEXT)
         role_choices = [(default_role_text, "")] + [
             (name, name) for name in self._role_options
         ]
@@ -3300,20 +3311,20 @@ class LyricsPanel(DropPanel):
             role_menu.addAction(action)
         menu.addMenu(role_menu)
         if not self._title_mode:
-            auto_chorus_action = Action("自动识别和声…", menu)
-            auto_chorus_action.setToolTip("按括号把和声部分整源分配到一个角色方案")
+            auto_chorus_action = Action(t("自动识别和声…"), menu)
+            auto_chorus_action.setToolTip(t("按括号把和声部分整源分配到一个角色方案"))
             auto_chorus_action.triggered.connect(
                 lambda _checked=False: self.autoChorusRequested.emit()
             )
             menu.addAction(auto_chorus_action)
         menu.addSeparator()
         if not self._title_mode:
-            effect_action = Action("设置所选行特效…", menu)
+            effect_action = Action(t("设置所选行特效…"), menu)
             effect_action.triggered.connect(
                 lambda _checked=False, rs=list(rows): self._edit_animation_rows(rs)
             )
             menu.addAction(effect_action)
-            reset_action = Action("所选行恢复全局特效", menu)
+            reset_action = Action(t("所选行恢复全局特效"), menu)
             reset_action.triggered.connect(
                 lambda _checked=False, rs=list(rows): self.animationOverrideRequested.emit(rs, None)
             )
@@ -3323,10 +3334,10 @@ class LyricsPanel(DropPanel):
                 for row in rows
                 if row < len(self._track.lines)
             }
-            wipe_action = Action("反向走字", menu)
+            wipe_action = Action(t("反向走字"), menu)
             wipe_action.setCheckable(True)
             wipe_action.setChecked(wipe_values == {True})
-            wipe_action.setToolTip("反向消费所选行时间戳（横排从右往左、竖排从下往上走字）")
+            wipe_action.setToolTip(t("反向消费所选行时间戳（横排从右往左、竖排从下往上走字）"))
             wipe_action.triggered.connect(
                 lambda checked=False, rs=list(rows): self.wipeReverseRequested.emit(
                     rs, bool(checked)
@@ -3336,8 +3347,8 @@ class LyricsPanel(DropPanel):
             # 挂载行开关（三态子菜单）：音量柱/指示灯各自独立，批量作用于
             # 所选行；勾选态 = 所选行全部一致（混合态显示为全不勾）。
             for fx_title, fx_field, fx_signal in (
-                ("音量柱特效", "volume_head_override", self.volumeHostRequested),
-                ("指示灯特效", "lit_head_override", self.litHostRequested),
+                (t("音量柱特效"), "volume_head_override", self.volumeHostRequested),
+                (t("指示灯特效"), "lit_head_override", self.litHostRequested),
             ):
                 fx_menu = _StableRoundMenu(fx_title, menu)
                 fx_values = {
@@ -3347,19 +3358,19 @@ class LyricsPanel(DropPanel):
                 }
                 for fx_label, fx_value, fx_tip in (
                     (
-                        "跟随默认（段首）",
+                        t("跟随默认（段首）"),
                         None,
-                        "默认模式：只挂每段第一行",
+                        t("默认模式：只挂每段第一行"),
                     ),
                     (
-                        "强制开启",
+                        t("强制开启"),
                         True,
-                        "本行强制挂载（非段首行也生效）",
+                        t("本行强制挂载（非段首行也生效）"),
                     ),
                     (
-                        "强制关闭",
+                        t("强制关闭"),
                         False,
-                        "本行强制不挂（段首行也不挂）",
+                        t("本行强制不挂（段首行也不挂）"),
                     ),
                 ):
                     fx_action = Action(fx_label, fx_menu)
@@ -3374,7 +3385,7 @@ class LyricsPanel(DropPanel):
                     fx_menu.addAction(fx_action)
                 menu.addMenu(fx_menu)
             menu.addSeparator()
-        layout_menu = _StableRoundMenu("应用布局", menu)
+        layout_menu = _StableRoundMenu(t("应用布局"), menu)
         current_indices = {
             int(getattr(self._track.lines[row], "layout_index", 0) or 0)
             for row in rows
@@ -3405,7 +3416,7 @@ class LyricsPanel(DropPanel):
             else set()
         )
         if len(selected_layouts) > 1:
-            mixed = Action("当前：多个布局", layout_menu)
+            mixed = Action(t("当前：多个布局"), layout_menu)
             mixed.setEnabled(False)
             layout_menu.addAction(mixed)
             layout_menu.addSeparator()
@@ -3425,12 +3436,11 @@ class LyricsPanel(DropPanel):
             if layout_capacity(self._style, layout_id) < max_page_rows:
                 action.setEnabled(False)
                 action.setToolTip(
-                    f"所选页面最多有 {max_page_rows} 行，此布局无法容纳。"
+                    t("所选页面最多有 {max_page_rows} 行，此布局无法容纳。", max_page_rows=max_page_rows)
                 )
             else:
                 action.setToolTip(
-                    f"应用到 {max(len(selected_page_indices), 1)} 页，"
-                    f"共 {max(affected_lines, len(rows))} 行。"
+                    t("应用到 {value} 页，共 {affected_lines} 行。", value=max(len(selected_page_indices), 1), affected_lines=max(affected_lines, len(rows)))
                 )
             action.triggered.connect(
                 lambda _checked=False, idx=index, rs=list(rows): (
@@ -3453,15 +3463,14 @@ class LyricsPanel(DropPanel):
         )
         if mixed_count:
             display = role_name or (
-                "标题默认" if self._title_mode else _DEFAULT_ROLE_TEXT
+                t("标题默认") if self._title_mode else t(_DEFAULT_ROLE_TEXT)
             )
             confirmed = fluent_question(
                 self,
-                "整行覆盖角色",
-                f"所选行中有 {mixed_count} 行包含逐字符角色分配，"
-                f"确定全部整行覆盖为“{display}”吗？",
-                yes_text="覆盖",
-                no_text="取消",
+                t("整行覆盖角色"),
+                t("所选行中有 {mixed_count} 行包含逐字符角色分配，确定全部整行覆盖为“{display}”吗？", mixed_count=mixed_count, display=display),
+                yes_text=t("覆盖"),
+                no_text=t("取消"),
                 default_cancel=True,
             )
             if not confirmed:
@@ -3591,13 +3600,13 @@ class LyricsPanel(DropPanel):
             for r in rows
             if r < len(self._track.lines)
         )
-        default_text = "标题默认" if self._title_mode else _DEFAULT_ROLE_TEXT
+        default_text = t("标题默认") if self._title_mode else t(_DEFAULT_ROLE_TEXT)
         default_swatch = TITLE_SCHEME_NAME if self._title_mode else ""
         choices = [(default_text, "", default_swatch)] + [
             (name, name, name) for name in self._role_options
         ]
         if len(rows) > 1:
-            scope = Action(f"应用到所选 {len(rows)} 行", menu)
+            scope = Action(t("应用到所选 {rows} 行", rows=len(rows)), menu)
             scope.setEnabled(False)
             menu.addAction(scope)
             menu.addSeparator()
@@ -3653,11 +3662,11 @@ class LyricsPanel(DropPanel):
         }
         menu = _StableRoundMenu(parent=self._table)
         if len(rows) > 1:
-            scope = Action(f"应用到所选 {len(rows)} 行", menu)
+            scope = Action(t("应用到所选 {rows} 行", rows=len(rows)), menu)
             scope.setEnabled(False)
             menu.addAction(scope)
             if len(current_indices) > 1:
-                mixed = Action("当前：多个布局", menu)
+                mixed = Action(t("当前：多个布局"), menu)
                 mixed.setEnabled(False)
                 menu.addAction(mixed)
             menu.addSeparator()
@@ -3676,9 +3685,9 @@ class LyricsPanel(DropPanel):
             if layout_capacity(self._style, layout_id) < page_rows:
                 action.setEnabled(False)
                 action.setToolTip(
-                    f"所选页面最多有 {page_rows} 行，此布局无法容纳。"
+                    t("所选页面最多有 {page_rows} 行，此布局无法容纳。", page_rows=page_rows)
                     if len(rows) > 1
-                    else f"当前页面有 {page_rows} 行，此布局无法容纳。"
+                    else t("当前页面有 {page_rows} 行，此布局无法容纳。", page_rows=page_rows)
                 )
             action.triggered.connect(
                 lambda _checked=False, idx=index, rs=list(rows): (
@@ -3886,14 +3895,14 @@ class LyricsPanel(DropPanel):
             and _line_role_mixed(self._track.lines[row])
         ):
             display = role_name if role_name else (
-                "标题默认" if self._title_mode else _DEFAULT_ROLE_TEXT
+                t("标题默认") if self._title_mode else t(_DEFAULT_ROLE_TEXT)
             )
             confirmed = fluent_question(
                 self,
-                "整行覆盖角色",
-                f"该行包含逐字符角色分配，确定整行覆盖为“{display}”吗？",
-                yes_text="覆盖",
-                no_text="取消",
+                t("整行覆盖角色"),
+                t("该行包含逐字符角色分配，确定整行覆盖为“{display}”吗？", display=display),
+                yes_text=t("覆盖"),
+                no_text=t("取消"),
                 default_cancel=True,
             )
             if not confirmed:

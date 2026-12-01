@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from typing import Any, Optional
 
+from ..text import bind
+
 from PyQt6.QtCore import (
     QPointF,
     QRectF,
@@ -57,7 +59,8 @@ def property_field(
     layout = QVBoxLayout(box)
     layout.setContentsMargins(0, 0, 0, 0)
     layout.setSpacing(4)
-    label = QLabel(label_text)
+    label = QLabel()
+    bind(label.setText, label_text)
     label.setWordWrap(wrap_label)
     themed(label, lambda: f"color: {palette().text_secondary}; font-size: 9pt;")
     control.setParent(box)
@@ -678,8 +681,8 @@ class _GlyphSegment(QWidget):
         self._value = options[0][0]
         for value, glyph, tooltip in options:
             btn = _GlyphToggleButton(glyph, self)
-            btn.setToolTip(tooltip)
-            btn.setAccessibleName(tooltip)
+            bind(btn.setToolTip, tooltip)
+            bind(btn.setAccessibleName, tooltip)
             btn.clicked.connect(lambda _checked=False, v=value: self._on_clicked(v))
             layout.addWidget(btn, 0)
             self._buttons[value] = btn

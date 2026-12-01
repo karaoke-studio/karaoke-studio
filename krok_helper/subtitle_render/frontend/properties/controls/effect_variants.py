@@ -7,6 +7,7 @@ from PyQt6.QtWidgets import QHBoxLayout, QLabel, QWidget
 from krok_helper.subtitle_render.domain.effect_catalog import EffectFamily, effect_family
 from .inputs import WheelFocusedComboBox
 from .layout import compact_property_control
+from ..text import add_choice, bind, t
 
 
 class EffectFamilyPreview(QObject):
@@ -45,7 +46,7 @@ class EffectFamilyPreview(QObject):
         if family is None or self._play is None:
             return
         key, label = family.variants[self._index]
-        title = f"{family.title} · {label}  {self._index + 1}/{len(family.variants)}"
+        title = f"{t(family.title)} · {t(label)}  {self._index + 1}/{len(family.variants)}"
         duration = self._play(key, title)
         if self._family is family:
             self._timer.start(duration)
@@ -88,7 +89,7 @@ class EffectChoiceComboBox(WheelFocusedComboBox):
                 seen.add(family)
                 # 当前样式决定高亮、点击和样片起点；首次选中时使用目录首项。
                 chosen = current if family == selected_family else self.findData(family.variants[0][0])
-                result.append((chosen if chosen >= 0 else i, family.title))
+                result.append((chosen if chosen >= 0 else i, t(family.title)))
         return result
 
     def setCurrentIndex(self, index: int) -> None:  # noqa: N802 - Qt API
@@ -149,9 +150,9 @@ class EffectVariantField(QWidget):
                 if self._family != family:
                     self.combo.clear()
                     for variant, label in family.variants:
-                        self.combo.addItem(label, variant)
-                    self.label.setText(family.parameter)
-                    self.combo.setAccessibleName(f"{family.title}的{family.parameter}")
+                        add_choice(self.combo, label, variant)
+                    bind(self.label.setText, family.parameter)
+                    bind(self.combo.setAccessibleName, "{effect}的{parameter}", effect=t(family.title), parameter=t(family.parameter))
                 self.combo.setCurrentIndex(self.combo.findData(key))
         self._family = family
         self.setVisible(family is not None)

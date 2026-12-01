@@ -1,4 +1,6 @@
 """Native Quick preview prototype; uses the shared scene compiler and transport."""
+
+from krok_helper.subtitle_render.frontend.widgets.text import bind, property_text, t
 from dataclasses import replace
 from pathlib import Path
 
@@ -30,13 +32,13 @@ def _make_filter_model(parent):
     model = QStandardItemModel(parent)
     group_role = Qt.ItemDataRole.UserRole
     model.setItemRoleNames({**model.roleNames(), group_role: b'groupTitle'})
-    off = QStandardItem('无滤镜')
+    off = QStandardItem(t("无滤镜"))
     off.setData('', group_role)
     model.appendRow(off)
     for title, members in POST_FILTER_GROUPS:
         for label in members.values():
-            item = QStandardItem(label)
-            item.setData(f'{title} ({len(members)})', group_role)
+            item = QStandardItem(property_text(label))
+            item.setData(f'{property_text(title)} ({len(members)})', group_role)
             model.appendRow(item)
     return model
 
@@ -52,6 +54,9 @@ class _WindowEvents(QObject):
             event.ignore()
             self.window.shutdown()
             return True
+        if event.type() == QEvent.Type.LanguageChange and hasattr(self.window, "controls"):
+            self.window.setTitle(t("字幕视频预览"))
+            self.window.controls.retranslate_ui()
         if event.type() == QEvent.Type.DevicePixelRatioChange:
             QTimer.singleShot(0, self.window._update_target)
         return False
@@ -59,6 +64,7 @@ class _WindowEvents(QObject):
 
 class ThreadedPlayerControls(QObject):
     changed = pyqtSignal()
+    languageChanged = pyqtSignal()
 
     def __init__(self, window):
         super().__init__(window)
@@ -69,6 +75,28 @@ class ThreadedPlayerControls(QObject):
         self.busy = False
         self._resize_start = None
         self._filter_model = _make_filter_model(self)
+
+    @pyqtProperty("QVariantMap", notify=languageChanged)
+    def captions(self):
+        return {
+            "filter": t("滤镜"), "quality": t("预览质量"), "volume": t("音量"),
+            "play": t("播放"), "pause": t("暂停"), "playHint": t("播放 / 暂停 (Space)"),
+            "volumeHint": t("预览音量：{percent}%").replace("{percent}", "%1"),
+            "qualities": [t(label) for _, label, _ in PREVIEW_QUALITY_OPTIONS],
+        }
+
+    def retranslate_ui(self):
+        group_role = Qt.ItemDataRole.UserRole
+        self._filter_model.item(0).setText(t("无滤镜"))
+        row = 1
+        for title, members in POST_FILTER_GROUPS:
+            for source in members.values():
+                item = self._filter_model.item(row)
+                item.setText(property_text(source))
+                item.setData(f"{property_text(title)} ({len(members)})", group_role)
+                row += 1
+        self.languageChanged.emit()
+        self.changed.emit()
 
     @pyqtProperty(int, notify=changed)
     def position(self): return self.window.transport.current_time_ms
@@ -94,34 +122,34 @@ class ThreadedPlayerControls(QObject):
         return (_FILTER_KINDS.index(style.post_filter_kind)
             if style is not None and style.post_filter_enabled and style.post_filter_kind in _FILTER_KINDS else 0)
 
-    @pyqtProperty('QStringList', constant=True)
+    @pyqtProperty('QStringList', notify=languageChanged)
     def filterLabels(self):
         """快捷菜单按工程目录的顺序显示滤镜，与索引使用相同的数据源。"""
-        return ['无滤镜', *POST_FILTER_LABELS.values()]
+        return [t('无滤镜'), *(property_text(label) for label in POST_FILTER_LABELS.values())]
 
     @pyqtProperty(QAbstractItemModel, constant=True)
     def filterModel(self):
         """每一行对应一个可选项，分组标题不会占用工程滤镜的索引。"""
         return self._filter_model
 
-    @pyqtProperty('QVariantList', constant=True)
+    @pyqtProperty('QVariantList', notify=languageChanged)
     def filterCategories(self):
         """分类页只浏览总目录中的连续区段，选择时按起始位置还原原滤镜。"""
-        tabs = [{'label': '全部', 'title': '全部', 'first': 0, 'count': self._filter_model.rowCount()}]
+        tabs = [{'label': t('全部'), 'title': t('全部'), 'first': 0, 'count': self._filter_model.rowCount()}]
         short_labels = dict(POST_FILTER_CATEGORY_TABS)
         first = 1  # 总目录第一项是“无滤镜”，只在“全部”页展示。
         for title, members in POST_FILTER_GROUPS:
-            tabs.append({'label': short_labels[title], 'title': title, 'first': first, 'count': len(members)})
+            tabs.append({'label': property_text(short_labels[title]), 'title': property_text(title), 'first': first, 'count': len(members)})
             first += len(members)
         return tabs
 
     @pyqtProperty(str, notify=changed)
     def title(self): return self._title_value()
 
-    def _title_value(self): return self.title_text
+    def _title_value(self): return t(self.title_text)
 
     @pyqtProperty(str, notify=changed)
-    def status(self): return self.status_text
+    def status(self): return t(self.status_text)
 
     @pyqtProperty(bool, notify=changed)
     def loading(self): return self.busy
@@ -244,7 +272,7 @@ class SkiaThreadedPlayer(QQuickView, SkiaQuickSurface):
     def __init__(self, owner, *, executable=None):
         super().__init__()
         self.setFlags(Qt.WindowType.Window | Qt.WindowType.FramelessWindowHint)
-        self.setTitle('字幕视频预览')
+        bind(self.setTitle, "字幕视频预览")
         self.setMinimumSize(QSize(640, 360))
         self.resize(960, 540)
         self.setResizeMode(QQuickView.ResizeMode.SizeRootObjectToView)
@@ -271,10 +299,10 @@ class SkiaThreadedPlayer(QQuickView, SkiaQuickSurface):
         self.setSource(QUrl.fromLocalFile(str(Path(__file__).with_suffix('.qml'))))
         root = self.rootObject()
         if root is None:
-            raise RuntimeError('无法加载预览窗口：'+'\n'.join(error.toString() for error in self.errors()))
+            raise RuntimeError(t("无法加载预览窗口：")+'\n'.join(error.toString() for error in self.errors()))
         loader = root.findChild(QQuickItem, 'sceneLoader')
         if loader is None or loader.property('item') is None:
-            raise RuntimeError('无法加载预览画布')
+            raise RuntimeError(t("无法加载预览画布"))
         self._bind_surface(loader.property('item'))
         self.player.set_video_output(self.video_output)
         self.scene = SkiaQuickScene(self)
@@ -351,7 +379,7 @@ class SkiaThreadedPlayer(QQuickView, SkiaQuickSurface):
 
     def _graphics(self, backend, accepted, hardware):
         if not accepted or (self._require_hardware and not hardware):
-            self._failed(f'预览图形接口不可用：{backend}')
+            self._failed(t("预览图形接口不可用：{backend}", backend=backend))
 
     def _failed(self, error):
         self.controls.busy = False

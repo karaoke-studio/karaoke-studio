@@ -41,6 +41,7 @@ from krok_helper.subtitle_render.frontend.properties.controls.widgets import (
     CollapsibleSection,
     subgroup_label,
 )
+from ..text import add_choice, bind, caption, t
 
 
 TITLE_TIME_MAX_MS = 5_999_990
@@ -91,7 +92,7 @@ class _TitleWindowRow(QWidget):
             else:
                 editor = timecode_factory(0, maximum)
                 tooltip = f"时间段{label}时间（分:秒.毫秒）。"
-            editor.setToolTip(tooltip)
+            bind(editor.setToolTip, tooltip)
             editor.setValue(int(getattr(window, field_name)))  # type: ignore[attr-defined]
             editor.valueChanged.connect(  # type: ignore[attr-defined]
                 lambda _value: self._host._on_title_card_windows_changed(self._card_index)
@@ -101,7 +102,7 @@ class _TitleWindowRow(QWidget):
         layout.addWidget(grid, 1)
 
         remove_button = FluentTransparentToolButton(FIF.CLOSE, self)
-        remove_button.setToolTip("删除此时间段")
+        bind(remove_button.setToolTip, "删除此时间段")
         remove_button.clicked.connect(
             lambda: self._host._on_title_card_window_removed(
                 self._card_index, self
@@ -149,14 +150,14 @@ class TitleCard:
         self._host = host
         self.index = index
         name = overlay.name or f"标题 {index + 1}"
-        section, content = _card_section(name)
+        section, content = _card_section(t("{name}", name=overlay.name) if overlay.name else t("标题 {number}", number=index + 1))
         self.section = section
 
         # 头部只保留：折叠标题（动态显示条目名）+ 启用开关 + 删除按钮。
         header_row = section.header.parentWidget()
         header_layout = header_row.layout()
         self.delete_button = FluentTransparentToolButton(FIF.DELETE, header_row)
-        self.delete_button.setToolTip("删除此标题条目")
+        bind(self.delete_button.setToolTip, "删除此标题条目")
         self.delete_button.clicked.connect(
             lambda: host._on_title_card_delete_requested(index)
         )
@@ -174,7 +175,7 @@ class TitleCard:
         self.name_edit = FluentLineEdit(info_section)
         compact_property_control(self.name_edit)
         self.name_edit.setText(name)
-        self.name_edit.setToolTip("标题条目名称（卡片折叠标题与字幕源下拉共用）")
+        bind(self.name_edit.setToolTip, "标题条目名称（卡片折叠标题与字幕源下拉共用）")
         self.name_edit.editingFinished.connect(
             lambda: host._on_title_card_renamed(index, self.name_edit.text())
         )
@@ -195,9 +196,7 @@ class TitleCard:
             QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed
         )
         self.text_edit.setMinimumWidth(0)
-        self.text_edit.setToolTip(
-            "支持换行；{title} / {artist} 等占位符按字幕源标签替换（点「可用标签」查看全部）。"
-        )
+        bind(self.text_edit.setToolTip, "支持换行；{title} / {artist} 等占位符按字幕源标签替换（点「可用标签」查看全部）。")
         self.text_edit.textChanged.connect(
             lambda: host._on_title_card_text_changed(index)
         )
@@ -206,7 +205,7 @@ class TitleCard:
         )
         text_row_layout.addWidget(self.text_edit, 1)
 
-        self.tags_button = FluentPushButton("可用标签", text_row)
+        self.tags_button = caption(FluentPushButton("可用标签", text_row))
         compact_property_control(self.tags_button)
         self.tags_button.setMinimumWidth(84)
         # 行内不能两个控件都是 Ignored 水平策略：Qt 的盒式分配会把
@@ -215,10 +214,8 @@ class TitleCard:
         self.tags_button.setSizePolicy(
             QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed
         )
-        self.tags_button.setToolTip(
-            "查看当前字幕源文件读到的全部标签（@Title、@Artist 与自定义标签），"
-            "点击标签把 {占位符} 插入到光标处；插入后不关窗，可连续插入。"
-        )
+        bind(self.tags_button.setToolTip, "查看当前字幕源文件读到的全部标签（@Title、@Artist 与自定义标签），"
+            "点击标签把 {占位符} 插入到光标处；插入后不关窗，可连续插入。")
         self.tags_button.clicked.connect(
             lambda: host._on_title_tags_requested(index)
         )
@@ -233,10 +230,8 @@ class TitleCard:
 
         self.layout_combo = WheelFocusedComboBox(style_section)
         compact_property_control(self.layout_combo)
-        self.layout_combo.setToolTip(
-            "标题引用的布局方案（与布局页管理的是同一份列表）："
-            "决定标题的锚点、余白与行间距。"
-        )
+        bind(self.layout_combo.setToolTip, "标题引用的布局方案（与布局页管理的是同一份列表）："
+            "决定标题的锚点、余白与行间距。")
         self.layout_combo.currentIndexChanged.connect(
             lambda _index: host._on_title_card_layout_changed(index)
         )
@@ -244,17 +239,15 @@ class TitleCard:
 
         self.scheme_combo = WheelFocusedComboBox(style_section)
         compact_property_control(self.scheme_combo)
-        self.scheme_combo.setToolTip(
-            "标题的基础字体与颜色：默认用内置「标题」方案，也可引用角色页的配色方案。"
-        )
+        bind(self.scheme_combo.setToolTip, "标题的基础字体与颜色：默认用内置「标题」方案，也可引用角色页的配色方案。")
         self.scheme_combo.currentIndexChanged.connect(
             lambda _index: host._on_title_card_scheme_changed(index)
         )
         grid.add_field("配色方案", self.scheme_combo)
 
-        self.scheme_edit_button = FluentPushButton("编辑配色", style_section)
+        self.scheme_edit_button = caption(FluentPushButton("编辑配色", style_section))
         compact_property_control(self.scheme_edit_button)
-        self.scheme_edit_button.setToolTip("前往字体页编辑该配色方案。")
+        bind(self.scheme_edit_button.setToolTip, "前往字体页编辑该配色方案。")
         self.scheme_edit_button.clicked.connect(
             lambda: host._open_title_scheme(index)
         )
@@ -267,7 +260,7 @@ class TitleCard:
         self.mode_combo = WheelFocusedComboBox(section)
         compact_property_control(self.mode_combo)
         for label, value in _TITLE_MODE_OPTIONS:
-            self.mode_combo.addItem(label, value)
+            add_choice(self.mode_combo, label, value)
         self.mode_combo.currentIndexChanged.connect(
             lambda _index: host._update_title(
                 index, show_mode=self.mode_combo.currentData()
@@ -280,8 +273,8 @@ class TitleCard:
             """两个方向各自存档，但共用同一套冰晶图案和时长控件。"""
             combo = WheelFocusedComboBox(time_section)
             compact_property_control(combo)
-            combo.addItem(fade_label, "fade")
-            combo.addItem("冰晶破碎", "crystal_shatter")
+            add_choice(combo, fade_label, "fade")
+            add_choice(combo, "冰晶破碎", "crystal_shatter")
             combo.setToolTip(f"使用所选时段的{fade_label}时长，0 毫秒时立即切换。")
             combo.currentIndexChanged.connect(
                 lambda _: host._update_title(index, **{field: combo.currentData()})
@@ -342,9 +335,9 @@ class TitleCard:
         self.windows_layout.setSpacing(8)
         time_layout.addWidget(self.windows_container)
 
-        self.add_window_button = FluentPushButton("＋ 添加时间段", section)
+        self.add_window_button = caption(FluentPushButton("＋ 添加时间段", section))
         self.add_window_button.setMinimumHeight(30)
-        self.add_window_button.setToolTip("为「自定义」模式增加一个显示时间段。")
+        bind(self.add_window_button.setToolTip, "为「自定义」模式增加一个显示时间段。")
         self.add_window_button.clicked.connect(
             lambda: host._on_title_card_window_added(index)
         )
@@ -389,8 +382,8 @@ class TitleCard:
         if self.name_edit.text() != name:
             self.name_edit.setText(name)
         # 折叠标题（头部文字）与摘要跟随条目名。
-        if section.header.text() != name:
-            section.header.setText(name)
+        title = t("{name}", name=overlay.name) if overlay.name else t("标题 {number}", number=self.index + 1)
+        bind(section.header.setText, title)
         section.set_collapsed_summary(name)
 
         # 仅在内容不同才回填，避免实时输入时把光标弹到末尾；阻塞信号，
@@ -438,7 +431,7 @@ class TitleCard:
         blocked = combo.blockSignals(True)
         try:
             combo.clear()
-            combo.addItem(self._host._layout_display_name(style, "default"), 0)
+            add_choice(combo, self._host._layout_display_name(style, "default"), 0)
             for index, layout_def in enumerate(style.layouts, start=1):
                 combo.addItem(layout_def.name, index)
             target = overlay.layout_index if overlay.layout_index is not None else 0
@@ -459,7 +452,7 @@ class TitleCard:
                     # 目录里没有出厂标题布局（布局库取消默认加载/删除）：
                     # 追加一条与引用一一对应的「出厂回退」条目，既如实显示
                     # 渲染结果，也让用户能一眼看出标题不跟随工程布局目录。
-                    combo.addItem(f"{fallback.name}（出厂回退）", int(target))
+                    add_choice(combo, "{name}（出厂回退）", int(target), fields={"name": fallback.name})
                     row = combo.count() - 1
             combo.setCurrentIndex(max(0, row))
         finally:
@@ -470,7 +463,7 @@ class TitleCard:
         blocked = combo.blockSignals(True)
         try:
             combo.clear()
-            combo.addItem(f"内置「{TITLE_SCHEME_NAME}」", None)
+            add_choice(combo, "内置「标题」", None)
             for name in style.custom_style_schemes:
                 if name == TITLE_SCHEME_NAME:
                     continue
@@ -546,7 +539,7 @@ class TitlePropertyPageBuilder:
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(10)
 
-        self.empty_label = QLabel("暂无标题条目。")
+        self.empty_label = caption(QLabel("暂无标题条目。"))
         self.empty_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.empty_label.setVisible(False)
         layout.addWidget(self.empty_label)
@@ -557,9 +550,9 @@ class TitlePropertyPageBuilder:
         self.cards_layout.setSpacing(10)
         layout.addWidget(cards_container)
 
-        self.add_button = FluentPushButton("＋ 添加标题", page)
+        self.add_button = caption(FluentPushButton("＋ 添加标题", page))
         self.add_button.setMinimumHeight(34)
-        self.add_button.setToolTip("新增一个标题条目（文字、外观与显示时段独立配置）。")
+        bind(self.add_button.setToolTip, "新增一个标题条目（文字、外观与显示时段独立配置）。")
         self.add_button.clicked.connect(self._host._on_title_add_requested)
         layout.addWidget(self.add_button)
 

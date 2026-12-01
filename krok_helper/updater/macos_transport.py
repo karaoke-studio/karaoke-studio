@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING, Callable
 
 from krok_helper.network import requests_session_for_proxy
 from krok_helper.updater import http_client
+from krok_helper.updater.progress_text import UpdateStatus, error_detail
 from krok_helper.updater.macos_feed import (
     ASSET_NAME, DELTA_ASSET_NAME, FEED_NAME, MAX_FEED_SIZE, MacDelta, MacFeed, macos_versions, parse_feed, render_feed,
 )
@@ -55,7 +56,7 @@ def prepare_update(
 ) -> PreparedMacUpdate:
     release = result.release
     if release is None or result.primary_asset_name != ASSET_NAME:
-        raise ValueError("本次发布没有可用于 macOS 自动更新的完整包。")
+        raise ValueError(UpdateStatus("本次发布没有可用于 macOS 自动更新的完整包。"))
     # A supervised download process writes into a directory owned by its host.
     temporary = tempfile.TemporaryDirectory(prefix="Lin-K-macos-update-") if cache_dir is None else None
     archive = (Path(temporary.name) if temporary else cache_dir) / ASSET_NAME
@@ -70,7 +71,7 @@ def prepare_update(
         feeds = feed_candidates if feed_candidates is not None else build_release_urls(settings.source_order, release.tag, FEED_NAME)
         for source, url in ([] if feed is not None else feeds):
             check_cancel()
-            progress(f"正在获取 macOS 更新签名（{source}）…")
+            progress(UpdateStatus("正在获取 macOS 更新签名（{source}）…", source=source))
             try:
                 with session.get(url, proxies=proxies, stream=True, timeout=http_client.DEFAULT_TIMEOUT) as response:
                     response.raise_for_status()
@@ -87,7 +88,7 @@ def prepare_update(
             except Exception as exc:
                 errors.append(f"{source}: {exc}")
         if feed is None:
-            raise ValueError("无法获取 macOS 更新签名，请稍后重试。\n" + "\n".join(errors))
+            raise ValueError(UpdateStatus("无法获取 macOS 更新签名，请稍后重试。\n{details}", details="\n".join(errors)))
 
         delta = next((d for d in feed.deltas if macos_versions(d.from_version)[1] == current_build), None)
         if delta is not None:
@@ -95,11 +96,11 @@ def prepare_update(
             candidates = delta_candidates if delta_candidates is not None else build_release_urls(settings.source_order, release.tag, DELTA_ASSET_NAME)
             for source, url in candidates:
                 check_cancel()
-                progress(f"正在连接增量更新源（{source}）…")
+                progress(UpdateStatus("正在连接增量更新源（{source}）…", source=source))
                 downloaded = http_client.download_range(
                     url, str(patch), offset=delta.offset, length=delta.length,
                     resource_size=feed.delta_container_length, session=session, proxies=proxies,
-                    progress_cb=lambda done, total: progress(f"正在下载增量包：{min(100, done * 100 // total)}%"),
+                    progress_cb=lambda done, total: progress(UpdateStatus("正在下载增量包：{percent}%", percent=min(100, done * 100 // total))),
                     cancel_check=cancelled,
                 )
                 check_cancel()
@@ -110,10 +111,10 @@ def prepare_update(
                     if digest == delta.sha256:
                         return PreparedMacUpdate(temporary, archive, feed, delta, patch)
             patch.unlink(missing_ok=True)
-            progress("增量包下载不可用，正在改用完整包…")
+            progress(UpdateStatus("增量包下载不可用，正在改用完整包…"))
 
         def download_progress(done, total):
-            progress(f"正在下载更新包：{min(100, done * 100 // feed.length)}%")
+            progress(UpdateStatus("正在下载更新包：{percent}%", percent=min(100, done * 100 // feed.length)))
 
         errors.clear()
         for source, url in result.download_candidates:
@@ -121,7 +122,7 @@ def prepare_update(
             # Resume within the same source. A different mirror starts a new file
             # so bytes from two different archives can never be spliced together.
             archive.unlink(missing_ok=True)
-            progress(f"正在连接更新源（{source}）…")
+            progress(UpdateStatus("正在连接更新源（{source}）…", source=source))
             downloaded = http_client.download(
                 url, str(archive), session=session, proxies=proxies,
                 progress_cb=download_progress, cancel_check=cancelled,
@@ -135,7 +136,7 @@ def prepare_update(
                 errors.append(f"{source}: 更新包大小与签名清单不一致")
                 continue
             if result.primary_sha256:
-                progress("正在校验更新包…")
+                progress(UpdateStatus("正在校验更新包…"))
                 with archive.open("rb") as stream:
                     digest = hashlib.file_digest(stream, "sha256").hexdigest()
                 check_cancel()
@@ -143,7 +144,7 @@ def prepare_update(
                     errors.append(f"{source}: 更新包 SHA256 不匹配")
                     continue
             return PreparedMacUpdate(temporary, archive, feed)
-        raise ValueError("所有更新源均下载失败。\n" + "\n".join(errors))
+        raise ValueError(UpdateStatus("所有更新源均下载失败。\n{details}", details="\n".join(errors)))
     except BaseException:
         if temporary is not None:
             temporary.cleanup()
@@ -184,7 +185,7 @@ def prepare_in_process(spec: dict, cache_dir: str, channel) -> None:
         }))
     except Exception as exc:
         try:
-            channel.send(("error", str(exc)))
+            channel.send(("error", error_detail(exc)))
         except (BrokenPipeError, EOFError, OSError):
             pass
     finally:

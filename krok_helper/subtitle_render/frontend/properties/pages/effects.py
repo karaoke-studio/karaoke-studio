@@ -64,6 +64,7 @@ from krok_helper.subtitle_render.frontend.properties.controls.widgets import (
     LineBandCapPreview,
     SubGroup,
 )
+from ..text import add_choice, bind, caption, t
 
 
 ENTRY_ANIMATION_OPTIONS = effect_options("entry")
@@ -171,7 +172,7 @@ def post_filter_param_label(kind: str, percent: int) -> str:
     """方向性模糊同时显示物理角度，其余滤镜沿用固定参数名。"""
     if kind == "directional_blur":
         return directional_blur_angle_label(percent)
-    return POST_FILTER_PARAM_LABELS.get(kind, "细节参数")
+    return t(POST_FILTER_PARAM_LABELS.get(kind, "细节参数"))
 
 
 def make_post_filter_combo(parent: QWidget, style_provider: Callable):
@@ -193,11 +194,9 @@ def make_post_filter_sliders(
     for control in (strength, param):
         control.set_slider_range(0, 100)
         control.setValue(50)
-    strength.setToolTip("画面后期总体强度（0% = 无效果，100% = 全强度）")
-    param.setToolTip(
-        "细节参数随滤镜类型变化。拖尾角度 0% 为水平、25% 为 45°、50% 为竖直；"
-        "星芒长度越大，亮点向四个方向延伸越远。扰动范围越大，一起偏移的笔画区域越宽。"
-    )
+    bind(strength.setToolTip, "画面后期总体强度（0% = 无效果，100% = 全强度）")
+    bind(param.setToolTip, "细节参数随滤镜类型变化。拖尾角度 0% 为水平、25% 为 45°、50% 为竖直；"
+        "星芒长度越大，亮点向四个方向延伸越远。扰动范围越大，一起偏移的笔画区域越宽。")
     return strength, param
 
 
@@ -269,25 +268,21 @@ class EffectsPropertyPageBuilder:
             ),
             "volume_appearance_mode",
         )
-        host._volume_appearance_mode_combo.setToolTip(
-            "自动配合字体：整体高度、柱宽按主文字字号推导（比例由「相对字号」"
+        bind(host._volume_appearance_mode_combo.setToolTip, "自动配合字体：整体高度、柱宽按主文字字号推导（比例由「相对字号」"
             "调整）；柱体改用段首行第一个角色的完整装饰管线——填充/渐变、描边"
             "与二重描边、发光/阴影、整字放大动画与该角色同款同比缩放。对应控件"
             "停用并回显推导值，改字号或输出高度后自动跟随；"
             "复用配色方案：大小推导同自动配合字体，但装饰管线固定改用"
             "「配色来源」所选方案（全局默认/「标题」/角色方案）的配色，"
             "不随所在行的角色变化（与扫字线「复用配色方案」同口径）；"
-            "自定义：全部参数独立设置"
-        )
+            "自定义：全部参数独立设置")
         add("外观模式", host._volume_appearance_mode_combo)
         host._volume_role_combo = WheelFocusedComboBox(section)
         compact_property_control(host._volume_role_combo)
-        host._volume_role_combo.setToolTip(
-            "复用配色方案模式下装饰管线引用的来源（全局默认/「标题」方案或"
+        bind(host._volume_role_combo.setToolTip, "复用配色方案模式下装饰管线引用的来源（全局默认/「标题」方案或"
             "角色方案）；在「角色」卡片编辑该来源的配色与描边/发光等装饰，"
             "音量柱即可使用渐变/拼色等效果。来源悬空时按「自动配合字体」"
-            "口径回退（段首行第一个角色）"
-        )
+            "口径回退（段首行第一个角色）")
         host._volume_role_combo.currentIndexChanged.connect(
             lambda _index: host._update_style(
                 volume_role_name=host._volume_role_combo.currentData()
@@ -305,10 +300,8 @@ class EffectsPropertyPageBuilder:
             "hard",
             suffix=" %",
         )
-        host._volume_auto_size_ratio_spin.setToolTip(
-            "auto/复用配色方案模式下整体高度相对主文字字号的百分比"
-            "（默认 50%）；自定义模式下停用"
-        )
+        bind(host._volume_auto_size_ratio_spin.setToolTip, "auto/复用配色方案模式下整体高度相对主文字字号的百分比"
+            "（默认 50%）；自定义模式下停用")
         self._add_canvas_spin(
             add,
             "_volume_auto_column_ratio_spin",
@@ -319,10 +312,8 @@ class EffectsPropertyPageBuilder:
             "hard",
             suffix=" %",
         )
-        host._volume_auto_column_ratio_spin.setToolTip(
-            "auto/复用配色方案模式下柱宽相对整体高度的百分比（默认 25%，"
-            "与 N3 默认比例一致）；描边上限随柱宽推导。自定义模式下停用"
-        )
+        bind(host._volume_auto_column_ratio_spin.setToolTip, "auto/复用配色方案模式下柱宽相对整体高度的百分比（默认 25%，"
+            "与 N3 默认比例一致）；描边上限随柱宽推导。自定义模式下停用")
         self._add_canvas_spin(add, "_volume_size_spin", "整体高度", 4, 240, "volume_size", "short_quarter", suffix=" px")
         self._add_canvas_spin(add, "_volume_column_width_spin", "柱宽", 1, 120, "volume_column_width", "short_twelfth", suffix=" px")
         self._add_canvas_spin(add, "_volume_column_count_spin", "柱数", 1, 16, "volume_column_count", "hard")
@@ -414,16 +405,16 @@ class EffectsPropertyPageBuilder:
         add("形状", host._lit_style_combo)
         host._lit_image_path_edit = FluentLineEdit(section)
         compact_property_control(host._lit_image_path_edit)
-        host._lit_image_path_edit.setPlaceholderText("形状=图片时的素材文件")
+        bind(host._lit_image_path_edit.setPlaceholderText, "形状=图片时的素材文件")
         host._lit_image_path_edit.editingFinished.connect(
             lambda: host._update_style(
                 lit_image_path=host._lit_image_path_edit.text().strip()
             )
         )
-        host._lit_image_browse_btn = FluentPushButton("浏览...", section)
+        host._lit_image_browse_btn = caption(FluentPushButton("浏览...", section))
         host._lit_image_browse_btn.setMinimumHeight(32)
         host._lit_image_browse_btn.clicked.connect(host._choose_lit_image)
-        host._lit_image_clear_btn = FluentPushButton("清除", section)
+        host._lit_image_clear_btn = caption(FluentPushButton("清除", section))
         host._lit_image_clear_btn.setMinimumHeight(32)
         host._lit_image_clear_btn.clicked.connect(host._clear_lit_image)
         lit_image_row = QWidget(section)
@@ -444,8 +435,7 @@ class EffectsPropertyPageBuilder:
             ),
             "lit_appearance_mode",
         )
-        host._lit_appearance_mode_combo.setToolTip(
-            "自动配合字体：灯大小按主文字字号推导（比例由「相对字号」调整）；"
+        bind(host._lit_appearance_mode_combo.setToolTip, "自动配合字体：灯大小按主文字字号推导（比例由「相对字号」调整）；"
             "矢量灯改用段首行第一个角色的完整装饰管线——填充/渐变、描边与"
             "二重描边、发光/阴影与高光取该角色走字后配色并同比缩放，且不跟随"
             "行入退场动画（独立悬浮，靠自身倒计时转场淡出）。对应控件停用并"
@@ -453,17 +443,14 @@ class EffectsPropertyPageBuilder:
             "复用配色方案：大小推导同自动配合字体，但装饰管线固定改用"
             "「配色来源」所选方案（全局默认/「标题」/角色方案）的配色，"
             "不随所在行的角色变化（与扫字线「复用配色方案」同口径）；"
-            "自定义：全部参数独立设置"
-        )
+            "自定义：全部参数独立设置")
         add("外观模式", host._lit_appearance_mode_combo)
         host._lit_role_combo = WheelFocusedComboBox(section)
         compact_property_control(host._lit_role_combo)
-        host._lit_role_combo.setToolTip(
-            "复用配色方案模式下装饰管线引用的来源（全局默认/「标题」方案或"
+        bind(host._lit_role_combo.setToolTip, "复用配色方案模式下装饰管线引用的来源（全局默认/「标题」方案或"
             "角色方案）；在「角色」卡片编辑该来源的配色与描边/发光等装饰，"
             "指示灯即可使用渐变/拼色等效果。来源悬空时按「自动配合字体」"
-            "口径回退（段首行第一个角色）"
-        )
+            "口径回退（段首行第一个角色）")
         host._lit_role_combo.currentIndexChanged.connect(
             lambda _index: host._update_style(
                 lit_role_name=host._lit_role_combo.currentData()
@@ -481,10 +468,8 @@ class EffectsPropertyPageBuilder:
             "hard",
             suffix=" %",
         )
-        host._lit_auto_size_ratio_spin.setToolTip(
-            "auto/复用配色方案模式下灯边长相对主文字字号的百分比"
-            "（默认 50%）；自定义模式下停用"
-        )
+        bind(host._lit_auto_size_ratio_spin.setToolTip, "auto/复用配色方案模式下灯边长相对主文字字号的百分比"
+            "（默认 50%）；自定义模式下停用")
         self._add_canvas_spin(add, "_lit_number_spin", "数量", 1, 8, "lit_number", "hard")
         self._add_canvas_spin(add, "_lit_size_spin", "大小", 4, 160, "lit_size", "short_quarter", suffix=" px")
         self._add_canvas_spin(add, "_lit_tracking_spin", "间距", 0, 200, "lit_tracking", "short_twelfth", suffix=" px")
@@ -519,7 +504,7 @@ class EffectsPropertyPageBuilder:
         self._add_spin(add, "_lit_opacity_spin", "透明度", 0, 100, "lit_opacity_pct", suffix=" %")
         self._add_spin(add, "_lit_edge_brightness_spin", "高光亮度", 0, 100, "lit_edge_brightness_pct", suffix=" %")
         self._add_spin(add, "_lit_stroke_soften_spin", "描边柔化", 0, 40, "lit_stroke_soften", suffix=" px")
-        host._lit_shadow_check = CheckBox("启用", section)
+        host._lit_shadow_check = caption(CheckBox("启用", section))
         host._lit_shadow_check.toggled.connect(
             lambda checked: host._update_style(lit_shadow=checked)
         )
@@ -560,10 +545,8 @@ class EffectsPropertyPageBuilder:
             "扫字线", switch=True
         )
         host._scanline_enabled_switch = host._scanline_section.header_switch
-        host._scanline_enabled_switch.setToolTip(
-            "扫字线总开关：开启后按下方范围在唱字锋面叠加高亮；"
-            "与音量柱/形状指示灯一样独立于唱字动画档位"
-        )
+        bind(host._scanline_enabled_switch.setToolTip, "扫字线总开关：开启后按下方范围在唱字锋面叠加高亮；"
+            "与音量柱/形状指示灯一样独立于唱字动画档位")
         host._scanline_enabled_switch.toggled.connect(
             lambda checked: host._update_style(scanline_enabled=checked)
         )
@@ -613,7 +596,7 @@ class EffectsPropertyPageBuilder:
             section, tuple((label, key) for key, label in WIND_DIRECTION_LABELS.items()), "wind_exit_direction"
         )
         host._wind_direction_field = property_field("风化退场方向", host._wind_direction_combo)
-        host._wind_direction_combo.setToolTip("选择退场时笔画碎屑飘向的方向。")
+        bind(host._wind_direction_combo.setToolTip, "选择退场时笔画碎屑飘向的方向。")
         host._wind_direction_field.hide()
 
         host._karaoke_anim_combo = make_effect_preview_combo(
@@ -628,12 +611,10 @@ class EffectsPropertyPageBuilder:
             ("utopia", "utopia"),
             ("整字放大", "zoom_pulse"),
         ):
-            host._karaoke_anim_combo.addItem(label, value)
-        host._karaoke_anim_combo.setToolTip(
-            "控制歌词正在着色时的逐字动画；旧项目的 Utopia 入退场会自动兼容。"
+            add_choice(host._karaoke_anim_combo, label, value)
+        bind(host._karaoke_anim_combo.setToolTip, "控制歌词正在着色时的逐字动画；旧项目的 Utopia 入退场会自动兼容。"
             "扫字线由下方独立扫字线总开关控制，可叠加在任意唱字动画上；"
-            "整字放大在唱字期间持续放大、唱字结束后缓慢缩回"
-        )
+            "整字放大在唱字期间持续放大、唱字结束后缓慢缩回")
         host._karaoke_anim_combo.currentIndexChanged.connect(
             lambda _index: host._update_style(
                 karaoke_anim=host._karaoke_anim_combo.currentData()
@@ -656,11 +637,9 @@ class EffectsPropertyPageBuilder:
             ("Utopia", "utopia"),
             ("整字放大", "zoom_pulse"),
         ):
-            host._reverse_karaoke_anim_combo.addItem(label, value)
-        host._reverse_karaoke_anim_combo.setToolTip(
-            "仅对标记为反向唱字的歌词行生效；扫字线在下方扫字线配置里用"
-            "「应用于反向唱字特效」控制"
-        )
+            add_choice(host._reverse_karaoke_anim_combo, label, value)
+        bind(host._reverse_karaoke_anim_combo.setToolTip, "仅对标记为反向唱字的歌词行生效；扫字线在下方扫字线配置里用"
+            "「应用于反向唱字特效」控制")
         host._reverse_karaoke_anim_combo.currentIndexChanged.connect(
             lambda _index: host._update_style(
                 reverse_karaoke_anim=host._reverse_karaoke_anim_combo.currentData()
@@ -674,10 +653,8 @@ class EffectsPropertyPageBuilder:
         ):
             host._scanline_scope_pill.addItem(scope, label)
         host._scanline_scope_pill.setCurrentItem("forward")
-        host._scanline_scope_pill.setToolTip(
-            "扫字线应用范围：仅正向=普通唱字行；仅反向=只给反向唱字行；"
-            "全部=两者都应用"
-        )
+        bind(host._scanline_scope_pill.setToolTip, "扫字线应用范围：仅正向=普通唱字行；仅反向=只给反向唱字行；"
+            "全部=两者都应用")
         host._scanline_scope_pill.currentItemChanged.connect(
             lambda scope: host._update_style(
                 scanline_forward_enabled=scope in {"forward", "both"},
@@ -692,11 +669,9 @@ class EffectsPropertyPageBuilder:
         ):
             host._scanline_blend_pill.addItem(blend, label)
         host._scanline_blend_pill.setCurrentItem("normal")
-        host._scanline_blend_pill.setToolTip(
-            "扫字线高亮带与底层文字的混合模式（仅作用于字形内部，透明导出安全）："
+        bind(host._scanline_blend_pill.setToolTip, "扫字线高亮带与底层文字的混合模式（仅作用于字形内部，透明导出安全）："
             "正常=普通覆盖；滤色=只提亮不压暗、保留渐变与图片纹理；"
-            "叠加=线性减淡增强高光（仅 Skia 渲染生效）"
-        )
+            "叠加=线性减淡增强高光（仅 Skia 渲染生效）")
         host._scanline_blend_pill.currentItemChanged.connect(
             lambda mode: host._update_style(scanline_blend_mode=mode)
         )
@@ -714,17 +689,15 @@ class EffectsPropertyPageBuilder:
             ("跟随字体·走字后", "follow_after"),
             ("复用配色方案", "role"),
         ):
-            host._scanline_mode_combo.addItem(label, value)
-        host._scanline_mode_combo.setToolTip(
-            "默认颜色：稳定回到出厂火色/水蓝，忽略单独颜色残留；"
+            add_choice(host._scanline_mode_combo, label, value)
+        bind(host._scanline_mode_combo.setToolTip, "默认颜色：稳定回到出厂火色/水蓝，忽略单独颜色残留；"
             "单独颜色：外沿/水泡主色用设定色，内焰与火芯自动提亮；"
             "选纯白就渲染纯白，不会套用默认色；"
             "底色发光：保留锋面两侧原有前后色的色相和饱和度，只提高 HSV 明度；"
             "跟随字体·走字前/后：与底色发光同一通路，但整条高亮带固定用当前行"
             "实际配色的走字前/走字后颜色（可再提亮，0 = 原色）；"
             "复用配色方案：整条高亮带用所选来源（全局默认/「标题」/角色方案）"
-            "「走字后-主文字」的填充，渐变/拼色取首尾色、图片取平均色"
-        )
+            "「走字后-主文字」的填充，渐变/拼色取首尾色、图片取平均色")
         host._scanline_mode_combo.currentIndexChanged.connect(
             lambda _index: host._update_style(
                 scanline_mode=host._scanline_mode_combo.currentData()
@@ -732,48 +705,40 @@ class EffectsPropertyPageBuilder:
         )
         host._scanline_role_combo = WheelFocusedComboBox(host._scanline_section)
         compact_property_control(host._scanline_role_combo)
-        host._scanline_role_combo.setToolTip(
-            "复用配色方案模式下引用的来源（全局默认/「标题」方案或角色方案）；"
+        bind(host._scanline_role_combo.setToolTip, "复用配色方案模式下引用的来源（全局默认/「标题」方案或角色方案）；"
             "在「角色」卡片编辑该来源「走字后-主文字」的填充方式，"
-            "扫字线即可使用渐变/拼色等效果"
-        )
+            "扫字线即可使用渐变/拼色等效果")
         host._scanline_role_combo.currentIndexChanged.connect(
             lambda _index: host._update_style(
                 scanline_role_name=host._scanline_role_combo.currentData()
             )
         )
         host._scanline_width_spin = self._spin_factory(1, 400, suffix=" px")
-        host._scanline_width_spin.setToolTip("扫字线高亮带宽度（以走字锋面为中心）")
+        bind(host._scanline_width_spin.setToolTip, "扫字线高亮带宽度（以走字锋面为中心）")
         host._scanline_width_spin.valueChanged.connect(
             lambda value: host._update_style(
                 scanline_width_px=host._scanline_base_px(value)
             )
         )
         host._scanline_glow_spin = self._spin_factory(0, 200, suffix=" px")
-        host._scanline_glow_spin.setToolTip(
-            "扫字线字形内柔化范围；半径越大边缘越柔和，不会向字形外扩散"
-        )
+        bind(host._scanline_glow_spin.setToolTip, "扫字线字形内柔化范围；半径越大边缘越柔和，不会向字形外扩散")
         host._scanline_glow_spin.valueChanged.connect(
             lambda value: host._update_style(
                 scanline_glow_px=host._scanline_base_px(value)
             )
         )
         host._scanline_brightness_spin = self._spin_factory(0, 100, suffix=" %")
-        host._scanline_brightness_spin.setToolTip(
-            "底色发光/跟随字体的亮度提升程度；0 = 不提亮（跟随字体时为原色），"
-            "100 = 提到纯白"
-        )
+        bind(host._scanline_brightness_spin.setToolTip, "底色发光/跟随字体的亮度提升程度；0 = 不提亮（跟随字体时为原色），"
+            "100 = 提到纯白")
         host._scanline_brightness_spin.valueChanged.connect(
             lambda value: host._update_style(scanline_brightness_pct=value)
         )
         host._scanline_color_btn = host._color_button(
             "scanline_color", getattr(host._style, "scanline_color", "#FFFFFF")
         )
-        host._scanline_color_btn.setToolTip(
-            "单独颜色：柱体外沿/水泡主色取此色，内焰与火芯自动提亮；"
+        bind(host._scanline_color_btn.setToolTip, "单独颜色：柱体外沿/水泡主色取此色，内焰与火芯自动提亮；"
             "选纯白就是纯白，不再套用默认火色/水蓝。要回到出厂色请把"
-            "左侧模式切到「默认颜色」。"
-        )
+            "左侧模式切到「默认颜色」。")
         host._scanline_row = self._scanline_param_row(
             host._scanline_section,
             host._scanline_mode_combo,
@@ -789,8 +754,7 @@ class EffectsPropertyPageBuilder:
             "scanline_shape",
             preview_category="scanline_shape",
         )
-        host._scanline_shape_combo.setToolTip(
-            "替换普通高亮带的锋面形态（只在唱字/反向唱字选择扫字线档位时"
+        bind(host._scanline_shape_combo.setToolTip, "替换普通高亮带的锋面形态（只在唱字/反向唱字选择扫字线档位时"
             "显示）；能量脉冲=锋面经过时笔画局部鼓起并恢复。烈焰棒、水泡和图片用于横排。"
             "烈焰棒=扫字线本体变成高度固定的发光火棒，"
             "呼吸只改外圈绕柱半径，火舌围绕柱体旋转；水泡=从锋面底部冒出"
@@ -802,21 +766,18 @@ class EffectsPropertyPageBuilder:
             "烈焰棒/水泡沿用上方扫字线颜色方案：默认颜色=出厂火色/水蓝，"
             "单独颜色=外沿取所选色、内焰/火芯自动提亮，复用配色方案=取来源"
             "渐变/拼色首尾色，图片填充取平均色。形态与下方「扫字线特效」粒子"
-            "可同时使用。上方「柔化半径」只对普通高亮生效"
-        )
+            "可同时使用。上方「柔化半径」只对普通高亮生效")
         host._scanline_effect_combo = self._combo(
             host._scanline_section,
             SCANLINE_EFFECT_OPTIONS,
             "scanline_effect",
             preview_category="scanline_effect",
         )
-        host._scanline_effect_combo.setToolTip(
-            "沿扫字线锋面发射装饰粒子。唱字或反向唱字选择扫字线档位时可用，"
+        bind(host._scanline_effect_combo.setToolTip, "沿扫字线锋面发射装饰粒子。唱字或反向唱字选择扫字线档位时可用，"
             "Skia 的竖排高亮带也可用。樱花、羽毛、雪花、星光和音符"
             "从锋面向后飘出，越晚出生的粒子越靠近当前走字位置，换字后继续"
             "拖尾。颜色/尺寸/数量在下方「粒子设置对象」切到「扫字线特效」"
-            "编辑，与入退场、唱字装饰粒子彻底解耦"
-        )
+            "编辑，与入退场、唱字装饰粒子彻底解耦")
         host._scanline_effect_row = host._scanline_effect_combo
         host._zoom_pulse_curve_combo = ZoomPulseCurveComboBox(section)
         compact_property_control(host._zoom_pulse_curve_combo)
@@ -828,12 +789,10 @@ class EffectsPropertyPageBuilder:
             ("4级（快）", 4),
             ("5级（极快）", 5),
         ):
-            host._zoom_pulse_curve_combo.addItem(label, value)
-        host._zoom_pulse_curve_combo.setToolTip(
-            "整字放大速度等级：0=线性（匀速放大缩小）；1~5 为缓出/缓入曲线阶数，"
+            add_choice(host._zoom_pulse_curve_combo, label, value)
+        bind(host._zoom_pulse_curve_combo.setToolTip, "整字放大速度等级：0=线性（匀速放大缩小）；1~5 为缓出/缓入曲线阶数，"
             "等级越高放大越快贴近峰值、在峰值附近停留越久（默认 1，"
-            "画面与 0 级相同；觉得放大拖沓可调高）"
-        )
+            "画面与 0 级相同；觉得放大拖沓可调高）")
         host._zoom_pulse_curve_combo.currentIndexChanged.connect(
             lambda _index: host._update_style(
                 zoom_pulse_curve_level=host._zoom_pulse_curve_combo.currentData()
@@ -859,14 +818,12 @@ class EffectsPropertyPageBuilder:
             host._zoom_pulse_peak_control.setValue(ZOOM_PULSE_PEAK_PCT_DEFAULT)
         finally:
             host._zoom_pulse_peak_control.blockSignals(False)
-        host._zoom_pulse_peak_control.setToolTip(
-            "整字放大倍数：唱字期间缓出放大到的目标倍数（100% = 不放大，"
+        bind(host._zoom_pulse_peak_control.setToolTip, "整字放大倍数：唱字期间缓出放大到的目标倍数（100% = 不放大，"
             "200% = 2.00×，默认 125% = 历史固定 1.25×）。唱字结束后仍按"
             "固定 300ms 从峰值缩回原大；「整字放大速度等级」控制逼近峰值的"
             "快慢，本值控制峰值本身。此偏好改一次一直沿用：之后新建的工程"
             "默认采用；已有工程保留各自保存的倍数，打开它们也不会冲掉这份"
-            "记忆"
-        )
+            "记忆")
         host._zoom_pulse_peak_control.valueChanged.connect(
             lambda value: host._update_style(zoom_pulse_peak_pct=value)
         )
@@ -874,10 +831,8 @@ class EffectsPropertyPageBuilder:
             self._spin_factory(0, 120, suffix=" px")
         )
         host._wipe_feather_control.set_slider_range(0, 120)
-        host._wipe_feather_control.setToolTip(
-            "未唱→已唱走字交界的软边过渡宽度：0 px = 经典硬切，"
-            "调大后走字前后的切换边界呈平滑羽化过渡（仅 Skia 渲染且非「无 Wipe」模式生效）"
-        )
+        bind(host._wipe_feather_control.setToolTip, "未唱→已唱走字交界的软边过渡宽度：0 px = 经典硬切，"
+            "调大后走字前后的切换边界呈平滑羽化过渡（仅 Skia 渲染且非「无 Wipe」模式生效）")
         host._wipe_feather_control.valueChanged.connect(
             lambda value: host._update_style(
                 wipe_feather_px=host._scanline_base_px(value)
@@ -889,16 +844,14 @@ class EffectsPropertyPageBuilder:
         host._zoom_pulse_curve_combo.set_style_provider(
             lambda: getattr(host, "_style", None)
         )
-        host._stroke_flash_check = CheckBox("启用", section)
-        host._stroke_flash_check.setAccessibleName("启用唱字闪光")
-        host._stroke_flash_check.setToolTip(
-            "每个字唱到的瞬间，描边沿字形轮廓闪白脉冲约 240ms 后回落；"
-            "正文与注音按各自的唱字时间闪光，强度 100% 为原正文亮度"
-        )
+        host._stroke_flash_check = caption(CheckBox("启用", section))
+        bind(host._stroke_flash_check.setAccessibleName, "启用唱字闪光")
+        bind(host._stroke_flash_check.setToolTip, "每个字唱到的瞬间，描边沿字形轮廓闪白脉冲约 240ms 后回落；"
+            "正文与注音按各自的唱字时间闪光，强度 100% 为原正文亮度")
         host._stroke_flash_strength = CanvasSliderSpinBox(self._spin_factory(0, 100, suffix=" %"))
         host._stroke_flash_strength.setAccessibleName("闪光强度")
         host._stroke_flash_strength.set_slider_range(0, 100)
-        host._stroke_flash_strength.setToolTip("闪光强度：0% 为透明，100% 为原正文亮度")
+        bind(host._stroke_flash_strength.setToolTip, "闪光强度：0% 为透明，100% 为原正文亮度")
         host._stroke_flash_strength.valueChanged.connect(
             lambda value: host._update_style(stroke_flash_strength_pct=value)
         )
@@ -917,28 +870,23 @@ class EffectsPropertyPageBuilder:
             "sing_fx",
             preview_category="sing_fx",
         )
-        host._fx_sing_combo.setToolTip(
-            "唱字装饰粒子：唱到哪个字就在那个字上生效——星光闪烁=按伪随机"
+        bind(host._fx_sing_combo.setToolTip, "唱字装饰粒子：唱到哪个字就在那个字上生效——星光闪烁=按伪随机"
             "位置冒星、音符飘出=自字框升起、涟漪光环=每字两圈细环扩散"
-            "（随机位置/大小/时机）"
-        )
+            "（随机位置/大小/时机）")
         host._fx_target_pill = PropertyPageNavigation(section, compact=True)
         for label, target_key in PARTICLE_TARGET_OPTIONS:
             host._fx_target_pill.addItem(target_key, label)
         host._fx_target_pill.setCurrentItem("sing")
-        host._fx_target_pill.setToolTip(
-            "粒子设置对象：切换下方颜色/尺寸/数量设置作用于哪一类粒子。"
-            "入退场动画 / 唱字装饰粒子 / 扫字线特效各自独立保存，互不影响"
-        )
+        bind(host._fx_target_pill.setToolTip, "粒子设置对象：切换下方颜色/尺寸/数量设置作用于哪一类粒子。"
+            "入退场动画 / 唱字装饰粒子 / 扫字线特效各自独立保存，互不影响")
         host._fx_target_pill.currentItemChanged.connect(
             host._on_fx_target_changed
         )
         host._fx_particle_mode_combo = WheelFocusedComboBox(section)
         compact_property_control(host._fx_particle_mode_combo)
         for label, value in FX_PARTICLE_COLOR_MODE_OPTIONS:
-            host._fx_particle_mode_combo.addItem(label, value)
-        host._fx_particle_mode_combo.setToolTip(
-            "当前粒子设置对象的颜色模式：默认颜色=按档位/粒子类型的默认双色；"
+            add_choice(host._fx_particle_mode_combo, label, value)
+        bind(host._fx_particle_mode_combo.setToolTip, "当前粒子设置对象的颜色模式：默认颜色=按档位/粒子类型的默认双色；"
             "单独颜色=颜色一/颜色二双色槽随机混发（两色相同为单色）；"
             "跟随字体·前后各一=所在行实际配色的走字前/后主文字实色双色随机混发"
             "（渐变/拼色取平均色）；"
@@ -946,8 +894,7 @@ class EffectsPropertyPageBuilder:
             "完整装饰（渐变/描边按取色层级下发，渐变/拼色取平均色仅作回退）；"
             "复用配色方案=用所选来源（全局默认/「标题」/角色方案）的配色。"
             "扫字线特效额外提供「特效主题色」档（樱花粉/羽毛白/雪花蓝白/"
-            "星光金/音符白粉）"
-        )
+            "星光金/音符白粉）")
         host._fx_particle_mode_combo.currentIndexChanged.connect(
             lambda _index: host._on_fx_color_mode_changed(
                 host._fx_particle_mode_combo.currentData()
@@ -955,11 +902,9 @@ class EffectsPropertyPageBuilder:
         )
         host._fx_particle_role_combo = WheelFocusedComboBox(section)
         compact_property_control(host._fx_particle_role_combo)
-        host._fx_particle_role_combo.setToolTip(
-            "「复用配色方案」模式下粒子引用的来源（全局默认/「标题」方案或"
+        bind(host._fx_particle_role_combo.setToolTip, "「复用配色方案」模式下粒子引用的来源（全局默认/「标题」方案或"
             "角色方案）；在「角色」卡片编辑该来源「走字后-主文字」的填充方式，"
-            "渐变/拼色折算为平均色"
-        )
+            "渐变/拼色折算为平均色")
         host._fx_particle_role_combo.currentIndexChanged.connect(
             lambda _index: host._on_fx_role_name_changed(
                 host._fx_particle_role_combo.currentData()
@@ -968,33 +913,27 @@ class EffectsPropertyPageBuilder:
         host._fx_particle_layers_combo = WheelFocusedComboBox(section)
         compact_property_control(host._fx_particle_layers_combo)
         for label, value in FX_PARTICLE_LAYER_OPTIONS:
-            host._fx_particle_layers_combo.addItem(label, value)
-        host._fx_particle_layers_combo.setToolTip(
-            "取色层级（仅对从配色方案取色的四档生效：跟随字体·走字前/"
+            add_choice(host._fx_particle_layers_combo, label, value)
+        bind(host._fx_particle_layers_combo.setToolTip, "取色层级（仅对从配色方案取色的四档生效：跟随字体·走字前/"
             "走字后/前后各一、复用配色方案）：仅实色=只取该态主文字色，"
             "粒子呈纯色剪影（默认）；+描边=按角色方案的描边栈（方案启用"
             "二重描边时一起加）、不加装饰；+装饰=不加描边、仅加装饰层；"
             "全有=描边栈 + 装饰层，完全按角色方案。装饰层随角色方案的"
-            "装饰设置（阴影/发光）走；改一次一直沿用"
-        )
+            "装饰设置（阴影/发光）走；改一次一直沿用")
         host._fx_particle_layers_combo.currentIndexChanged.connect(
             lambda _index: host._on_fx_layers_changed(
                 host._fx_particle_layers_combo.currentData()
             )
         )
         host._fx_size_spin = self._spin_factory(5, 200, suffix=" %")
-        host._fx_size_spin.setToolTip(
-            "当前粒子设置对象的尺寸（相对主字号的百分比）；入退场目标下"
-            "作用于入退场动画粒子，扫字线目标下作用于扫字线粒子特效"
-        )
+        bind(host._fx_size_spin.setToolTip, "当前粒子设置对象的尺寸（相对主字号的百分比）；入退场目标下"
+            "作用于入退场动画粒子，扫字线目标下作用于扫字线粒子特效")
         host._fx_size_spin.valueChanged.connect(
             lambda value: host._on_fx_size_changed(value)
         )
         host._fx_count_spin = self._spin_factory(1, 64, suffix=" 个")
-        host._fx_count_spin.setToolTip(
-            "当前粒子设置对象的每字数量；入退场动画粒子数量固定为 14，"
-            "目标为入退场时控件停用但保持显示"
-        )
+        bind(host._fx_count_spin.setToolTip, "当前粒子设置对象的每字数量；入退场动画粒子数量固定为 14，"
+            "目标为入退场时控件停用但保持显示")
         host._fx_count_spin.valueChanged.connect(
             lambda value: host._on_fx_count_changed(value)
         )
@@ -1011,8 +950,7 @@ class EffectsPropertyPageBuilder:
         host._fx_speed_control.set_slider_range(
             PARTICLE_SPEED_PCT_MIN, PARTICLE_SPEED_PCT_MAX
         )
-        host._fx_speed_control.setToolTip(
-            "当前粒子设置对象的速度调整：负值减速、0 为原速、正值加速。"
+        bind(host._fx_speed_control.setToolTip, "当前粒子设置对象的速度调整：负值减速、0 为原速、正值加速。"
             "百分比走对数轴（速度倍率 = 10^(百分比/1000)）："
             "±250% ≈ 1.78×/0.56×，±500% ≈ 3.16×/0.32×，"
             "±1000% = 10×/0.1×，0% 恰在滑条正中。"
@@ -1020,22 +958,17 @@ class EffectsPropertyPageBuilder:
             "错峰）都会同步缩放，密度观感不随速度突变；"
             "逐字错峰与入场提前量仍跟文字时间轴，不随速度变化。"
             "入退场动画 / 唱字装饰粒子 / 扫字线特效各自独立保存，"
-            "GPU 预览与 CPU/GPU 导出同口径"
-        )
+            "GPU 预览与 CPU/GPU 导出同口径")
         host._fx_speed_control.valueChanged.connect(host._on_fx_speed_changed)
         host._fx_color_btn = host._fx_color_button(
             "color", getattr(host._style, "fx_particle_color", "#FFFFFF")
         )
-        host._fx_color_btn.setToolTip(
-            "当前粒子设置对象的颜色一；单独颜色档下与颜色二双色随机混发"
-        )
+        bind(host._fx_color_btn.setToolTip, "当前粒子设置对象的颜色一；单独颜色档下与颜色二双色随机混发")
         host._fx_color_btn2 = host._fx_color_button(
             "color2",
             getattr(host._style, "fx_particle_color2", "#FFFFFF"),
         )
-        host._fx_color_btn2.setToolTip(
-            "当前粒子设置对象的颜色二（默认白色）：单独颜色档恒为双色随机混发"
-        )
+        bind(host._fx_color_btn2.setToolTip, "当前粒子设置对象的颜色二（默认白色）：单独颜色档恒为双色随机混发")
         # 双色槽容器：两颗颜色按钮并排，共占参数行的「颜色/来源」列位。
         # 窄窗下自动改竖排——两颗颜色按钮并排要 344px，会把特效页网格的
         # 最小宽度顶到 539px，360px 窄窗就再也降不到 1 列（响应式失效）。
@@ -1053,7 +986,7 @@ class EffectsPropertyPageBuilder:
         # 粒子参数拆成三个字段：单行塞六控件会把网格最小宽度顶到 539px，
         # 特效页在 360px 窄窗下再也降不到 1 列（响应式失效）。
 
-        host._section_edge_check = CheckBox("段首尾独立动画", section)
+        host._section_edge_check = caption(CheckBox("段首尾独立动画", section))
         host._section_edge_check.toggled.connect(host._on_section_edge_toggled)
         host._section_head_anim_combo = self._animation_combo(
             section,
@@ -1061,22 +994,16 @@ class EffectsPropertyPageBuilder:
             "section_head_anim",
             groups=ENTRY_ANIMATION_GROUPS,
         )
-        host._section_head_anim_combo.setToolTip(
-            "段首页各行替换全局入场动画；单页段两侧都替换"
-        )
+        bind(host._section_head_anim_combo.setToolTip, "段首页各行替换全局入场动画；单页段两侧都替换")
         host._section_tail_anim_combo = self._animation_combo(
             section,
             EXIT_ANIMATION_OPTIONS,
             "section_tail_anim",
             groups=EXIT_ANIMATION_GROUPS,
         )
-        host._section_tail_anim_combo.setToolTip(
-            "段尾页各行替换全局退场动画；单页段两侧都替换"
-        )
-        host._section_edge_both_check = CheckBox("同时设置出入场", section)
-        host._section_edge_both_check.setToolTip(
-            "开启后段首页与段尾页同时替换入场和退场动画；默认各页只替换自己一侧"
-        )
+        bind(host._section_tail_anim_combo.setToolTip, "段尾页各行替换全局退场动画；单页段两侧都替换")
+        host._section_edge_both_check = caption(CheckBox("同时设置出入场", section))
+        bind(host._section_edge_both_check.setToolTip, "开启后段首页与段尾页同时替换入场和退场动画；默认各页只替换自己一侧")
         host._section_edge_both_check.toggled.connect(
             host._on_section_edge_both_toggled
         )
@@ -1209,18 +1136,14 @@ class EffectsPropertyPageBuilder:
         combo.currentIndexChanged.connect(_select_filter)
         host._post_filter_kind_combo = combo
         host._post_filter_kind_combo.setMinimumWidth(120)
-        host._post_filter_kind_combo.setToolTip(
-            "画面后期滤镜（仅 Skia 渲染生效，透明导出安全）：作用于文字本体与字内"
-            "扫字高亮带，行背景带、烈焰棒/水泡、粒子、音量柱与指示灯不受影响。"
-        )
+        bind(host._post_filter_kind_combo.setToolTip, "画面后期滤镜（仅 Skia 渲染生效，透明导出安全）：作用于文字本体与字内"
+            "扫字高亮带，行背景带、烈焰棒/水泡、粒子、音量柱与指示灯不受影响。")
         host._post_filter_trigger_pill = PropertyPageNavigation(section, compact=True)
         for label, trigger_key in POST_FILTER_TRIGGER_OPTIONS:
             host._post_filter_trigger_pill.addItem(trigger_key, label)
         host._post_filter_trigger_pill.setCurrentItem("always")
-        host._post_filter_trigger_pill.setToolTip(
-            "触发时机：全程=整句可见期常驻；仅唱字时=只在该句起唱期间生效；"
-            "入退场=仅在入场与退场动画窗口峰值脉冲，定格演唱期恢复锐利"
-        )
+        bind(host._post_filter_trigger_pill.setToolTip, "触发时机：全程=整句可见期常驻；仅唱字时=只在该句起唱期间生效；"
+            "入退场=仅在入场与退场动画窗口峰值脉冲，定格演唱期恢复锐利")
         host._post_filter_trigger_pill.currentItemChanged.connect(
             lambda trigger: host._update_style(post_filter_trigger=trigger)
         )
@@ -1242,7 +1165,7 @@ class EffectsPropertyPageBuilder:
         preset_combo = WheelFocusedComboBox(section)
         compact_property_control(preset_combo)
         for key, label in POST_FILTER_TURBULENCE_PRESETS.items():
-            preset_combo.addItem(label, key)
+            add_choice(preset_combo, label, key)
         preset_combo.currentIndexChanged.connect(
             lambda _index: host._update_style(post_filter_turbulence_preset=preset_combo.currentData())
         )
@@ -1324,7 +1247,7 @@ class EffectsPropertyPageBuilder:
         )
         compact_property_control(combo)
         for label, value in options:
-            combo.addItem(label, value)
+            add_choice(combo, label, value)
         combo.currentIndexChanged.connect(
             lambda _index, field=model_field, control=combo: host._update_style(
                 **{field: control.currentData()}
@@ -1373,13 +1296,11 @@ class EffectsPropertyPageBuilder:
         host._line_band_source_grid = source_grid
         host._line_band_preset_combo = WheelFocusedComboBox(section)
         compact_property_control(host._line_band_preset_combo)
-        host._line_band_preset_combo.setToolTip(
-            "内置预设会同时写入左右端点与四边建议边距；选「自定义图片」后"
-            "再挑自己的图。上传的图默认按整张重复，端点归零。"
-        )
-        host._line_band_preset_combo.addItem("自定义图片…", "")
+        bind(host._line_band_preset_combo.setToolTip, "内置预设会同时写入左右端点与四边建议边距；选「自定义图片」后"
+            "再挑自己的图。上传的图默认按整张重复，端点归零。")
+        add_choice(host._line_band_preset_combo, "自定义图片…", "")
         for preset in BAND_PRESETS:
-            host._line_band_preset_combo.addItem(preset.label, preset.image_spec)
+            add_choice(host._line_band_preset_combo, preset.label, preset.image_spec)
         host._line_band_preset_combo.currentIndexChanged.connect(
             host._on_line_band_preset_changed
         )
@@ -1395,11 +1316,9 @@ class EffectsPropertyPageBuilder:
             "line_band_fill_mode",
             force_global=True,
         )
-        host._line_band_fill_combo.setToolTip(
-            "三段式：左右端点原样缩放、中段按需平铺，适合带装饰的横幅；"
+        bind(host._line_band_fill_combo.setToolTip, "三段式：左右端点原样缩放、中段按需平铺，适合带装饰的横幅；"
             "拉伸：整图非等比铺满；重复：按带子高度等比缩放后横向平铺；"
-            "裁切：等比覆盖后居中裁掉溢出。"
-        )
+            "裁切：等比覆盖后居中裁掉溢出。")
         add("填充方式", host._line_band_fill_combo)
         host._line_band_mid_combo = self._combo(
             section,
@@ -1407,19 +1326,15 @@ class EffectsPropertyPageBuilder:
             "line_band_mid_mode",
             force_global=True,
         )
-        host._line_band_mid_combo.setToolTip(
-            "三段式下中段的行为：重复=按带子高度等比后横向平铺；"
-            "拉伸=整段非等比铺满；裁切=等比覆盖整段并居中裁掉溢出。"
-        )
+        bind(host._line_band_mid_combo.setToolTip, "三段式下中段的行为：重复=按带子高度等比后横向平铺；"
+            "拉伸=整段非等比铺满；裁切=等比覆盖整段并居中裁掉溢出。")
         add("中段", host._line_band_mid_combo)
 
         # 五线谱预设：左右两端静态音符 / 中段动态音符各自独立开关。
         # 只对该预设显示（同步时按预设是否有音符变体整行显隐）。
-        host._line_band_static_notes_check = CheckBox("两边静态音符", section)
-        host._line_band_static_notes_check.setToolTip(
-            "五线谱预设左右两端的静态彩色音符；关闭后只保留谱线与谱号，"
-            "中段动态音符由下一个开关单独控制。"
-        )
+        host._line_band_static_notes_check = caption(CheckBox("两边静态音符", section))
+        bind(host._line_band_static_notes_check.setToolTip, "五线谱预设左右两端的静态彩色音符；关闭后只保留谱线与谱号，"
+            "中段动态音符由下一个开关单独控制。")
         host._line_band_static_notes_check.setChecked(
             bool(getattr(host._style, "line_band_static_notes_enabled", True))
         )
@@ -1432,11 +1347,9 @@ class EffectsPropertyPageBuilder:
             None, host._line_band_static_notes_check
         )
 
-        host._line_band_dynamic_notes_check = CheckBox("中间动态音符", section)
-        host._line_band_dynamic_notes_check.setToolTip(
-            "五线谱预设中段漂浮的小音符（会随时间缓慢移动）；关闭后中段只保留"
-            "谱线，两端的静态音符不受影响。"
-        )
+        host._line_band_dynamic_notes_check = caption(CheckBox("中间动态音符", section))
+        bind(host._line_band_dynamic_notes_check.setToolTip, "五线谱预设中段漂浮的小音符（会随时间缓慢移动）；关闭后中段只保留"
+            "谱线，两端的静态音符不受影响。")
         host._line_band_dynamic_notes_check.setChecked(
             bool(getattr(host._style, "line_band_dynamic_notes_enabled", True))
         )
@@ -1453,11 +1366,11 @@ class EffectsPropertyPageBuilder:
         host._line_band_image_label = FluentLineEdit(section)
         compact_property_control(host._line_band_image_label)
         host._line_band_image_label.setReadOnly(True)
-        host._line_band_image_label.setPlaceholderText("未选择图片")
-        host._line_band_pick_btn = FluentPushButton("选择图片...", section)
+        bind(host._line_band_image_label.setPlaceholderText, "未选择图片")
+        host._line_band_pick_btn = caption(FluentPushButton("选择图片...", section))
         host._line_band_pick_btn.setMinimumHeight(32)
         host._line_band_pick_btn.clicked.connect(host._choose_line_band_image)
-        host._line_band_clear_btn = FluentPushButton("清除", section)
+        host._line_band_clear_btn = caption(FluentPushButton("清除", section))
         host._line_band_clear_btn.setMinimumHeight(32)
         host._line_band_clear_btn.clicked.connect(host._clear_line_band_image)
         image_row = QWidget(section)
@@ -1477,18 +1390,14 @@ class EffectsPropertyPageBuilder:
                 line_band_cap_right_px=int(right),
             )
         )
-        host._line_band_preview.setToolTip(
-            "棋盘格是透明底；拖左右两个把手设置端点（左蓝右红），"
-            "中间就是中段实际铺出来的样子。"
-        )
+        bind(host._line_band_preview.setToolTip, "棋盘格是透明底；拖左右两个把手设置端点（左蓝右红），"
+            "中间就是中段实际铺出来的样子。")
         layout.addWidget(host._line_band_preview)
 
         host._line_band_real_preview = QLabel(section)
         host._line_band_real_preview.setMinimumHeight(96)
-        host._line_band_real_preview.setToolTip(
-            "真实效果（与成片同一比例尺：端点缩放、中段铺法、上色、整图投影"
-            "发光），随参数实时刷新。"
-        )
+        bind(host._line_band_real_preview.setToolTip, "真实效果（与成片同一比例尺：端点缩放、中段铺法、上色、整图投影"
+            "发光），随参数实时刷新。")
         layout.addWidget(host._line_band_real_preview)
 
         # 端点不再单独给数字输入框：直接在预览图上拖把手（用户口径
@@ -1505,11 +1414,9 @@ class EffectsPropertyPageBuilder:
                                   "short_quarter", suffix=" px")
         self._add_canvas_spin(add, "_line_band_offset_y_spin", "垂直偏移", -500, 500,
                               "line_band_offset_y_px", "offset_y", suffix=" px", force_global=True)
-        host._line_band_include_ruby_check = CheckBox("上边距按注音顶计算", section)
-        host._line_band_include_ruby_check.setToolTip(
-            "勾选后上边距从注音顶量起（带子会把注音一起包住）；关闭时从主文字顶量起。"
-            "下缘始终跟主文字底走。"
-        )
+        host._line_band_include_ruby_check = caption(CheckBox("上边距按注音顶计算", section))
+        bind(host._line_band_include_ruby_check.setToolTip, "勾选后上边距从注音顶量起（带子会把注音一起包住）；关闭时从主文字顶量起。"
+            "下缘始终跟主文字底走。")
         host._line_band_include_ruby_check.toggled.connect(
             lambda checked: host._update_style(
             _force_global=True, line_band_include_ruby=checked
@@ -1536,7 +1443,7 @@ class EffectsPropertyPageBuilder:
                 force_global=True,
             ),
         )
-        host._line_band_tint_reset_btn = FluentPushButton("用预设默认色", section)
+        host._line_band_tint_reset_btn = caption(FluentPushButton("用预设默认色", section))
         host._line_band_tint_reset_btn.setMinimumHeight(32)
         host._line_band_tint_reset_btn.clicked.connect(host._reset_line_band_tint)
         host._line_band_color_rows["tint"] += (
@@ -1554,12 +1461,8 @@ class EffectsPropertyPageBuilder:
                 "line_band_clef_color", force_global=True,
             ),
         )
-        host._line_band_line_color_btn.setToolTip(
-            "五线谱等带独立谱线层的预设才生效；其余预设没有谱线层，这一行隐藏。"
-        )
-        host._line_band_clef_color_btn.setToolTip(
-            "独立谱号层（高音谱号 + 升降号）的颜色，仅 staff 预设生效。"
-        )
+        bind(host._line_band_line_color_btn.setToolTip, "五线谱等带独立谱线层的预设才生效；其余预设没有谱线层，这一行隐藏。")
+        bind(host._line_band_clef_color_btn.setToolTip, "独立谱号层（高音谱号 + 升降号）的颜色，仅 staff 预设生效。")
 
         # 图片非透明部分的投影 / 发光（作用于合成后的整张带子图）。
         # 图层效果：胶囊式分段控件（与其它特效同款），点选后显示该效果自己
@@ -1568,13 +1471,12 @@ class EffectsPropertyPageBuilder:
         for key, label in (
             ("shadow", "阴影"), ("stroke", "描边"), ("glow", "发光"),
         ):
-            host._line_band_fx_pill.addItem(key, label)
+            button = host._line_band_fx_pill.addItem(key, label)
+            bind(button.setText, label)
         host._line_band_fx_pill.setCurrentItem("shadow")
         host._line_band_fx_pill.setFixedWidth(270)
-        host._line_band_fx_pill.setToolTip(
-            "像 PS 图层样式一样作用于合成后的整张带子图（含 alpha）。"
-            "每个效果尺寸为 0 即关闭。"
-        )
+        bind(host._line_band_fx_pill.setToolTip, "像 PS 图层样式一样作用于合成后的整张带子图（含 alpha）。"
+            "每个效果尺寸为 0 即关闭。")
         layout.addWidget(host._line_band_fx_pill)
 
         host._line_band_fx_pages: dict[str, QWidget] = {}
@@ -1635,7 +1537,7 @@ class EffectsPropertyPageBuilder:
                     "line_band_shadow_angle_deg", "hard", suffix=" °",
                     force_global=True,
                 )
-                host._line_band_shadow_size_spin.setToolTip("0 = 关闭投影")
+                bind(host._line_band_shadow_size_spin.setToolTip, "0 = 关闭投影")
             elif key == "stroke":
                 # PS 图层样式 · 描边：宽度 / 位置（外/中/内）
                 self._add_canvas_spin(
@@ -1643,7 +1545,7 @@ class EffectsPropertyPageBuilder:
                     "line_band_stroke_size_px", "hard", suffix=" px",
                     force_global=True,
                 )
-                host._line_band_stroke_size_spin.setToolTip("0 = 关闭描边")
+                bind(host._line_band_stroke_size_spin.setToolTip, "0 = 关闭描边")
                 host._line_band_stroke_position_combo = self._combo(
                     page,
                     (("外侧", "outside"), ("居中", "center"), ("内侧", "inside")),
@@ -1668,7 +1570,7 @@ class EffectsPropertyPageBuilder:
                     "line_band_glow_range_pct", "hard", suffix=" %",
                     force_global=True,
                 )
-                host._line_band_glow_size_spin.setToolTip("0 = 关闭发光")
+                bind(host._line_band_glow_size_spin.setToolTip, "0 = 关闭发光")
 
         def show_fx_page(key: str) -> None:
             for name, widget in host._line_band_fx_pages.items():
@@ -1701,7 +1603,7 @@ class EffectsPropertyPageBuilder:
         )
         compact_property_control(combo)
         for label, value in options:
-            combo.addItem(label, value)
+            add_choice(combo, label, value)
         combo.currentIndexChanged.connect(
             lambda _index, field=model_field, control=combo, convert=transform,
             global_scope=force_global: (
@@ -1811,11 +1713,11 @@ class EffectsPropertyPageBuilder:
         host._scanline_image_path_edit = FluentLineEdit(group)
         compact_property_control(host._scanline_image_path_edit)
         host._scanline_image_path_edit.setReadOnly(True)
-        host._scanline_image_path_edit.setPlaceholderText("未选择图片（支持 png / gif / webp 等含透明通道素材）")
-        host._scanline_image_pick_btn = FluentPushButton("选择图片...", group)
+        bind(host._scanline_image_path_edit.setPlaceholderText, "未选择图片（支持 png / gif / webp 等含透明通道素材）")
+        host._scanline_image_pick_btn = caption(FluentPushButton("选择图片...", group))
         host._scanline_image_pick_btn.setMinimumHeight(32)
         host._scanline_image_pick_btn.clicked.connect(host._choose_scanline_image)
-        host._scanline_image_clear_btn = FluentPushButton("清除", group)
+        host._scanline_image_clear_btn = caption(FluentPushButton("清除", group))
         host._scanline_image_clear_btn.setMinimumHeight(32)
         host._scanline_image_clear_btn.clicked.connect(host._clear_scanline_image)
         image_row = QWidget(group)
@@ -1830,20 +1732,16 @@ class EffectsPropertyPageBuilder:
         host._scanline_image_missing_label = QLabel(group)
         host._scanline_image_missing_label.setStyleSheet("color: #d64545;")
         host._scanline_image_missing_label.setWordWrap(True)
-        host._scanline_image_missing_label.setToolTip(
-            "仅提示，不改变设置：渲染会回退普通高亮扫字线；"
-            "把素材放回原路径或放到工程（.yurika）所在目录即可恢复"
-        )
+        bind(host._scanline_image_missing_label.setToolTip, "仅提示，不改变设置：渲染会回退普通高亮扫字线；"
+            "把素材放回原路径或放到工程（.yurika）所在目录即可恢复")
         layout.addWidget(host._scanline_image_missing_label)
 
-        host._scanline_image_band_check = CheckBox(
+        host._scanline_image_band_check = caption(CheckBox(
             "同时绘制文字高亮扫字线", group
-        )
-        host._scanline_image_band_check.setToolTip(
-            "自定义图片形态下是否保留普通高亮带（颜色沿用上方扫字线颜色"
+        ))
+        bind(host._scanline_image_band_check.setToolTip, "自定义图片形态下是否保留普通高亮带（颜色沿用上方扫字线颜色"
             "方案，与旧模式完全相同）；默认开启。素材缺失时无论开关如何都"
-            "自动回退绘制普通高亮"
-        )
+            "自动回退绘制普通高亮")
         host._scanline_image_band_check.toggled.connect(
             lambda checked: host._update_style(
                 scanline_image_band_enabled=checked
@@ -1857,7 +1755,7 @@ class EffectsPropertyPageBuilder:
             spin = self._spin_factory(-8000, 8000, suffix=" px")
             control = CanvasSliderSpinBox(spin)
             control.set_slider_range(-2000, 2000)
-            control.setToolTip(tooltip)
+            bind(control.setToolTip, tooltip)
             control.valueChanged.connect(
                 lambda value: host._update_style(
                     **{field: host._scanline_base_px(value)}
@@ -1930,8 +1828,8 @@ class EffectsPropertyPageBuilder:
                 "decoration_kind 二选一）",
             ),
         ):
-            check = CheckBox(label, layers_row)
-            check.setToolTip(tooltip)
+            check = caption(CheckBox(label, layers_row))
+            bind(check.setToolTip, tooltip)
             check.toggled.connect(
                 lambda _checked, _token=token: host._on_scanline_image_layers_changed()
             )
@@ -1939,10 +1837,10 @@ class EffectsPropertyPageBuilder:
             layers_layout.addWidget(check)
         layers_layout.addStretch(1)
         layout.addWidget(property_field("取色层级", layers_row))
-        hint = QLabel(
+        hint = caption(QLabel(
             "取色层级可任意组合；动图（GIF/WebP）的上色/描边/装饰会跟随"
             "每一帧轮廓变化", group
-        )
+        ))
         hint.setWordWrap(True)
         hint.setStyleSheet("color: rgba(128, 128, 128, 200);")
         layout.addWidget(hint)
@@ -1996,6 +1894,6 @@ class EffectsPropertyPageBuilder:
         row_layout.setContentsMargins(0, 0, 0, 0)
         row_layout.setSpacing(6)
         row_layout.addWidget(combo, 2)
-        duration_spin.setToolTip(tooltip)
+        bind(duration_spin.setToolTip, tooltip)
         row_layout.addWidget(duration_spin, 1)
         return row

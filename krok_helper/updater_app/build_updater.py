@@ -16,6 +16,8 @@ def pyinstaller_args(*, clean: bool = False) -> list[str]:
         "--name=Updater",
         "--onefile",
         "--windowed",
+        "--add-data",
+        f"{PROJECT_ROOT / 'i18n' / 'updater.*.qm'}:krok_helper/updater_app/i18n",
         "--noconfirm",
         "--distpath",
         str(PROJECT_ROOT / "dist"),
@@ -113,10 +115,16 @@ def main() -> int:
     # Missing imports can be warnings only; reject an unusable frozen payload.
     from PyInstaller.archive.readers import CArchiveReader
 
-    archive = CArchiveReader(str(exe)).open_embedded_archive("PYZ.pyz")
-    if "strange_uta_game.app_dirs" not in archive.toc:
+    archive = CArchiveReader(str(exe))
+    if "strange_uta_game.app_dirs" not in archive.open_embedded_archive("PYZ.pyz").toc:
         print("Updater.exe is missing strange_uta_game.app_dirs.", file=sys.stderr)
         return 1
+    files = {name.replace("\\", "/") for name in archive.toc}
+    for locale in ("en_US", "ja_JP"):
+        catalog = f"krok_helper/updater_app/i18n/updater.{locale}.qm"
+        if catalog not in files:
+            print(f"Updater is missing {catalog}.", file=sys.stderr)
+            return 1
     print(f"Built {exe} ({exe.stat().st_size / 1024 / 1024:.1f} MB)")
     return 0
 

@@ -1,0 +1,926 @@
+{
+  "UpdaterGUI": {
+    "关闭": [
+      "Close",
+      "閉じる"
+    ],
+    "取消更新": [
+      "Cancel",
+      "キャンセル"
+    ],
+    "更新失败（退出码 {code}），请查看日志": [
+      "Update failed (exit code {code}). See the log.",
+      "更新に失敗しました（終了コード {code}）。ログをご確認ください"
+    ],
+    "更新完成": [
+      "Update complete",
+      "更新完了"
+    ],
+    "更新正在进行中，确定要关闭吗？\n强制关闭可能导致程序损坏。": [
+      "An update is in progress. Close the updater?\nClosing it now could damage the installation.",
+      "更新中です。閉じますか？\n強制終了するとアプリが破損するおそれがあります。"
+    ],
+    "正在下载…": [
+      "Downloading…",
+      "ダウンロードしています…"
+    ],
+    "正在写入文件…": [
+      "Writing files…",
+      "ファイルを書き込んでいます…"
+    ],
+    "正在初始化…": [
+      "Initializing…",
+      "初期化中…"
+    ],
+    "正在启动主程序…": [
+      "Starting the application…",
+      "アプリを起動しています…"
+    ],
+    "正在备份…": [
+      "Backing up…",
+      "バックアップしています…"
+    ],
+    "正在执行增量更新…": [
+      "Applying incremental update…",
+      "差分更新を適用しています…"
+    ],
+    "正在更新…": [
+      "Updating…",
+      "更新しています…"
+    ],
+    "正在更新到 v{version}": [
+      "Updating to v{version}",
+      "v{version} に更新しています"
+    ],
+    "正在校验…": [
+      "Verifying…",
+      "検証しています…"
+    ],
+    "正在解压…": [
+      "Extracting…",
+      "展開しています…"
+    ],
+    "确认": [
+      "Confirm",
+      "確認"
+    ],
+    "等待主程序退出…": [
+      "Waiting for the application to exit…",
+      "アプリの終了を待っています…"
+    ],
+    "更新文件替换受阻": [
+      "Update files are in use",
+      "更新ファイルを置換できません"
+    ],
+    "结束正在使用的程序可能丢失其中未保存的内容（资源管理器结束后会自动重新启动）。\n系统进程与安全软件不会被更新器结束；如仍失败，请重启电脑后再次尝试更新。": [
+      "Closing applications can discard unsaved changes. File Explorer restarts automatically if closed.\nThe updater leaves system and security processes running. If the update still fails, restart your computer and try again.",
+      "アプリを終了すると未保存の内容が失われる可能性があります。エクスプローラーは終了後に自動で再起動します。\nシステムやセキュリティソフトは終了しません。更新できない場合は、パソコンを再起動してから再度お試しください。"
+    ],
+    "未知进程": [
+      "Unknown process",
+      "不明なプロセス"
+    ],
+    "{name}（PID {pid}）": [
+      "{name} (PID {pid})",
+      "{name}（PID {pid}）"
+    ],
+    "诊断资料：{path}": [
+      "Diagnostics: {path}",
+      "診断情報：{path}"
+    ],
+    "以下进程不会被更新器结束：{names}。": [
+      "The updater will leave these processes running: {names}.",
+      "次のプロセスは更新ツールで終了しません：{names}。"
+    ],
+    "结束占用进程并重试": [
+      "End processes and retry",
+      "プロセスを終了して再試行"
+    ],
+    "重试": [
+      "Retry",
+      "再試行"
+    ],
+    "占用方不适合由更新器结束。\n请重启电脑后再次尝试更新。": [
+      "The updater cannot close these processes.\nRestart your computer, then try the update again.",
+      "更新ツールではこれらのプロセスを終了できません。\nパソコンを再起動してから、更新をやり直してください。"
+    ],
+    "目录重命名被系统拒绝；检测到以下程序可能正在使用相关文件：": [
+      "The system refused to rename the directory. These applications may be using its files:",
+      "ディレクトリ名を変更できませんでした。次のアプリが関連ファイルを使用している可能性があります："
+    ],
+    "正在结束占用进程：{name}（PID {pid}）": [
+      "Closing process: {name} (PID {pid})",
+      "使用中のプロセスを終了中：{name}（PID {pid}）"
+    ],
+    "结束 {name}（PID {pid}）失败，将直接重试更新": [
+      "Could not end {name} (PID {pid}). Retrying the update.",
+      "{name}（PID {pid}）を終了できませんでした。更新を再試行します。"
+    ],
+    "正在重试更新…": [
+      "Retrying update…",
+      "更新を再試行中…"
+    ],
+    "打开诊断目录": [
+      "Open diagnostics",
+      "診断フォルダーを開く"
+    ],
+    "复制诊断路径": [
+      "Copy path",
+      "診断パスをコピー"
+    ],
+    "诊断资料已保存：{path}": [
+      "Diagnostic files saved: {path}",
+      "診断情報を保存しました：{path}"
+    ],
+    "、": [
+      ", ",
+      "、"
+    ]
+  },
+  "UpdaterLog": {
+    "  [%s] %s": [
+      "  [%s] %s",
+      "  [%s] %s"
+    ],
+    "  [%s] 失败: %s": [
+      "  [%s] Failed: %s",
+      "  [%s] 失敗：%s"
+    ],
+    "  下载中: %3d%%  (%.1f / %.1f MB)": [
+      "  Downloading: %3d%%  (%.1f / %.1f MB)",
+      "  ダウンロード中：%3d%%（%.1f / %.1f MB）"
+    ],
+    "  下载失败: %s，%.1fs 后重试 (%d/%d)": [
+      "  Download failed: %s. Retrying in %.1fs (%d/%d)",
+      "  ダウンロードに失敗しました：%s。%.1f 秒後に再試行します（%d/%d）"
+    ],
+    "  下载失败，已重试 %d 次: %s": [
+      "  Download failed after %d retries: %s",
+      "  %d 回再試行しましたが、ダウンロードに失敗しました：%s"
+    ],
+    "  切换源 [%s] → [%s]，删除残留部分文件以防跨源数据混合": [
+      "  Switching sources [%s] → [%s]. Removing partial files to avoid mixing sources",
+      "  配信元を [%s] → [%s] に変更します。データが混在しないよう、取得途中のファイルを削除します"
+    ],
+    "  删除部分文件失败: %s": [
+      "  Could not remove partial file: %s",
+      "  取得途中のファイルを削除できませんでした：%s"
+    ],
+    "  发现已下载部分: %.1f MB，尝试续传": [
+      "  Found %.1f MB already downloaded. Attempting to resume",
+      "  ダウンロード済みのデータが %.1f MB 見つかりました。続きから取得します"
+    ],
+    "  收到 HTTP 416，本地文件已完整（%.1f MB），跳过下载": [
+      "  HTTP 416: the local file is complete (%.1f MB). Skipping download",
+      "  HTTP 416 を受信しました。ローカルファイルは完全なため（%.1f MB）、ダウンロードをスキップします"
+    ],
+    "  服务器不支持断点续传，重新下载": [
+      "  Server does not support resuming. Restarting the download",
+      "  サーバーが再開に対応していないため、最初からダウンロードします"
+    ],
+    "  服务器支持断点续传，从 %.1f MB 处继续": [
+      "  Server supports resuming. Continuing from %.1f MB",
+      "  サーバーが再開に対応しています。%.1f MB から続行します"
+    ],
+    "  跳过 %d 个重型依赖，复制 %d 个条目": [
+      "  Skipped %d large dependencies and copied %d entries",
+      "  大容量の依存ファイル %d 件を除外し、%d 件をコピーします"
+    ],
+    "%s 第 %d/%d 次失败：%s；%.1fs 后重试…": [
+      "%s failed on attempt %d/%d: %s. Retrying in %.1fs…",
+      "%s に失敗しました（%d/%d 回目）：%s。%.1f 秒後に再試行します…"
+    ],
+    "SHA-256 不匹配（期望 %s，实际 %s）": [
+      "SHA-256 mismatch (expected %s, got %s)",
+      "SHA-256 が一致しません（期待値 %s、実際の値 %s）"
+    ],
+    "SHA-256 拉取失败（将跳过校验）: %s": [
+      "Could not fetch SHA-256 (verification will be skipped): %s",
+      "SHA-256 を取得できませんでした（検証をスキップします）：%s"
+    ],
+    "SHA-256 文件 HTTP %s（将跳过校验）": [
+      "SHA-256 file returned HTTP %s (verification will be skipped)",
+      "SHA-256 ファイルの取得結果は HTTP %s です（検証をスキップします）"
+    ],
+    "SHA-256 文件内容无法解析（将跳过校验）": [
+      "Could not parse the SHA-256 file (verification will be skipped)",
+      "SHA-256 ファイルを解析できませんでした（検証をスキップします）"
+    ],
+    "SHA-256 校验通过": [
+      "SHA-256 verified",
+      "SHA-256 を検証しました"
+    ],
+    "StrangeUtaGame Updater 启动": [
+      "StrangeUtaGame Updater started",
+      "StrangeUtaGame アップデーターを起動しました"
+    ],
+    "Updater 致命错误": [
+      "Fatal updater error",
+      "アップデーターの致命的なエラー"
+    ],
+    "[%s]   删除 %s 失败（可忽略）: %s": [
+      "[%s]   Could not remove %s (nonfatal): %s",
+      "[%s]   %s を削除できませんでした（無視できます）：%s"
+    ],
+    "[%s]   已删除: %s（%.1f MB）": [
+      "[%s]   Removed %s (%.1f MB)",
+      "[%s]   削除しました：%s（%.1f MB）"
+    ],
+    "[%s] manifest HTTP %d（该源可能未上传 manifest）": [
+      "[%s] Manifest returned HTTP %d (this source may lack a manifest)",
+      "[%s] マニフェストの取得結果は HTTP %d です（この配信元では未公開の可能性があります）"
+    ],
+    "[%s] manifest schema=%d 超出当前 Updater 支持版本 %d，回退全量": [
+      "[%s] Manifest schema %d is newer than supported version %d. Switching to full update",
+      "[%s] マニフェストのスキーマ %d はこのアップデーターの対応上限 %d を超えているため、完全更新に切り替えます"
+    ],
+    "[%s] manifest 不是合法 JSON: %s": [
+      "[%s] Manifest is not valid JSON: %s",
+      "[%s] マニフェストは有効な JSON ではありません：%s"
+    ],
+    "[%s] manifest 拉取异常: %s": [
+      "[%s] Could not fetch manifest: %s",
+      "[%s] マニフェストを取得できませんでした：%s"
+    ],
+    "[%s] manifest 缺少 parts 字段": [
+      "[%s] Manifest has no parts field",
+      "[%s] マニフェストに parts フィールドがありません"
+    ],
+    "[%s] manifest 缺少 targets，无法增量应用": [
+      "[%s] Manifest has no targets. Cannot apply incremental update",
+      "[%s] マニフェストに targets がないため、差分を適用できません"
+    ],
+    "[%s] manifest 解析成功（version=%s, parts=%s）": [
+      "[%s] Manifest parsed (version=%s, parts=%s)",
+      "[%s] マニフェストを読み込みました（version=%s、parts=%s）"
+    ],
+    "[%s] part 包内缺少 %s，跳过": [
+      "[%s] Part archive has no %s. Skipping",
+      "[%s] パートに %s が含まれていないため、スキップします"
+    ],
+    "[%s] rename %s 失败（忽略）: %s": [
+      "[%s] Could not rename %s (ignored): %s",
+      "[%s] %s の名前を変更できませんでした（処理を続けます）：%s"
+    ],
+    "[%s] 下载成功 (%.1f MB)": [
+      "[%s] Downloaded %.1f MB",
+      "[%s] ダウンロードが完了しました（%.1f MB）"
+    ],
+    "[%s] 写入新 %s 失败（不影响主程序更新）: %s": [
+      "[%s] Could not write new %s (main app update unaffected): %s",
+      "[%s] 新しい %s を書き込めませんでした（アプリの更新には影響しません）：%s"
+    ],
+    "[%s] 回滚 %s 失败: %s": [
+      "[%s] Could not roll back %s: %s",
+      "[%s] %s を復元できませんでした：%s"
+    ],
+    "[%s] 回滚 …": [
+      "[%s] Rolling back…",
+      "[%s] 復元しています…"
+    ],
+    "[%s] 失败: %s": [
+      "[%s] Failed: %s",
+      "[%s] 失敗：%s"
+    ],
+    "[%s] 孤儿清理完成，释放约 %.1f MB": [
+      "[%s] Removed obsolete files, freeing about %.1f MB",
+      "[%s] 旧ファイルを削除し、約 %.1f MB の空き容量を確保しました"
+    ],
+    "[%s] 尝试下载: %s": [
+      "[%s] Trying download: %s",
+      "[%s] ダウンロードを試みています：%s"
+    ],
+    "[%s] 尝试拉取 manifest: %s": [
+      "[%s] Fetching manifest: %s",
+      "[%s] マニフェストを取得しています：%s"
+    ],
+    "[%s] 已写入新 %s": [
+      "[%s] Wrote new %s",
+      "[%s] 新しい %s を書き込みました"
+    ],
+    "[%s] 应用失败：%s": [
+      "[%s] Could not apply: %s",
+      "[%s] 適用に失敗しました：%s"
+    ],
+    "[%s] 应用成功": [
+      "[%s] Applied successfully",
+      "[%s] 適用しました"
+    ],
+    "[%s] 应用更新失败: %s": [
+      "[%s] Could not apply update: %s",
+      "[%s] 更新を適用できませんでした：%s"
+    ],
+    "[%s] 检测到 %d 个孤儿条目（旧版有、新版无），开始清理": [
+      "[%s] Removing %d obsolete entries from the previous version",
+      "[%s] 新しいバージョンで使用しない旧ファイルが %d 件見つかりました。削除します"
+    ],
+    "[%s] 清理备份 %s 失败（不影响功能）: %s": [
+      "[%s] Could not remove backup %s (nonfatal): %s",
+      "[%s] バックアップ %s を削除できませんでした（機能には影響しません）：%s"
+    ],
+    "[%s] 自更新: rename %s → %s.old": [
+      "[%s] Self-update: rename %s → %s.old",
+      "[%s] アップデーターを更新するため %s を %s.old に変更します"
+    ],
+    "[%s] 解压 part 包...": [
+      "[%s] Extracting part archive…",
+      "[%s] パートを展開しています…"
+    ],
+    "[%s] 预先获取 SHA256: %s": [
+      "[%s] Fetching SHA-256 in advance: %s",
+      "[%s] SHA-256 を事前に取得しました：%s"
+    ],
+    "part %s 本地已存在且内容哈希一致（%.1f MB），跳过下载": [
+      "Part %s already exists and its content hash matches (%.1f MB). Skipping download",
+      "パート %s は取得済みで内容のハッシュも一致しています（%.1f MB）。ダウンロードをスキップします"
+    ],
+    "part %s 本地文件哈希不匹配，重新下载": [
+      "Content hash differs for local part %s. Downloading again",
+      "パート %s のローカルハッシュが一致しないため、再ダウンロードします"
+    ],
+    "part %s 的内容哈希校验失败": [
+      "Content hash check failed for part %s",
+      "パート %s の内容のハッシュを検証できませんでした"
+    ],
+    "rename %s 失败（可能未在运行，忽略）: %s": [
+      "Could not rename %s (it may be inactive, ignoring): %s",
+      "%s の名前を変更できませんでした（実行中でない可能性があるため、処理を続けます）：%s"
+    ],
+    "下载 part %s（预期 %.1f MB）": [
+      "Downloading part %s (expected %.1f MB)",
+      "パート %s をダウンロードします（予定サイズ %.1f MB）"
+    ],
+    "下载候选: %d 个源": [
+      "Download sources: %d",
+      "ダウンロード候補：%d 件の配信元"
+    ],
+    "主程序 EXE: %s": [
+      "Application executable: %s",
+      "アプリの実行ファイル：%s"
+    ],
+    "主程序目录: %s": [
+      "Application directory: %s",
+      "アプリのフォルダー：%s"
+    ],
+    "主程序进程已结束": [
+      "Application process has exited",
+      "アプリのプロセスが終了しました"
+    ],
+    "使用代理: %s": [
+      "Using proxy: %s",
+      "使用するプロキシ：%s"
+    ],
+    "依赖迁移完毕，正在重启更新器…": [
+      "Dependencies transferred. Restarting the updater…",
+      "依存ファイルの移動が完了しました。アップデーターを再起動します…"
+    ],
+    "保留备份（对应原始文件不存在，可能上次回滚未完成）: %s": [
+      "Keeping backup because its original file is missing (an earlier rollback may be incomplete): %s",
+      "元のファイルが見つからず、前回の復元が未完了の可能性があるため、バックアップを保持します：%s"
+    ],
+    "内容哈希不匹配（期望 %s，实际 %s）": [
+      "Content hash mismatch (expected %s, got %s)",
+      "内容のハッシュが一致しません（期待値 %s、実際の値 %s）"
+    ],
+    "内容哈希校验通过": [
+      "Content hash verified",
+      "内容のハッシュを検証しました"
+    ],
+    "内部目录名: %s": [
+      "Internal directory name: %s",
+      "内部フォルダー名：%s"
+    ],
+    "写入 {app_exe}": [
+      "Write {app_exe}",
+      "{app_exe} を書き込み"
+    ],
+    "写入 {internal_name}": [
+      "Write {internal_name}",
+      "{internal_name} を書き込み"
+    ],
+    "写入 {rel}": [
+      "Write {rel}",
+      "{rel} を書き込み"
+    ],
+    "写入 {rel}/": [
+      "Write {rel}/",
+      "{rel}/ を書き込み"
+    ],
+    "写入失败: {error}\n回滚也遇到问题，旧版本备份文件：{backup_exe} / {backup_internal}\n请手动将 .old 文件恢复为原文件名。": [
+      "Write failed: {error}\nRollback also failed. Previous backups: {backup_exe} / {backup_internal}\nRestore the original names of the .old files manually.",
+      "書き込みに失敗しました：{error}\n復元にも失敗しました。旧版のバックアップ：{backup_exe} / {backup_internal}\n.old ファイルの名前を手動で元に戻してください。"
+    ],
+    "写入失败: {error}（旧版本已恢复）": [
+      "Write failed: {error} (previous version restored)",
+      "書き込みに失敗しました：{error}（旧版に復元しました）"
+    ],
+    "写入新 %s": [
+      "Writing new %s",
+      "新しい %s を書き込みます"
+    ],
+    "写入新 %s 失败（不影响主程序更新）: %s": [
+      "Could not write new %s (main app update unaffected): %s",
+      "新しい %s を書き込めませんでした（アプリの更新には影響しません）：%s"
+    ],
+    "写入新 %s/": [
+      "Writing new %s/",
+      "新しい %s/ を書き込みます"
+    ],
+    "写入新文件失败，尝试回滚: %s": [
+      "Could not write new files. Attempting rollback: %s",
+      "新しいファイルを書き込めませんでした。復元を試みます：%s"
+    ],
+    "写文件失败: {error}": [
+      "Could not write file: {error}",
+      "ファイルを書き込めませんでした：{error}"
+    ],
+    "写本地 manifest 失败（不影响本次更新成功）: %s": [
+      "Could not write local manifest (update succeeded): %s",
+      "ローカルのマニフェストを書き込めませんでした（今回の更新結果には影響しません）：%s"
+    ],
+    "切换源 [%s] → [%s]，删除残留部分文件以防跨源数据混合": [
+      "Switching sources [%s] → [%s]. Removing partial files to avoid mixing sources",
+      "配信元を [%s] → [%s] に変更します。データが混在しないよう、取得途中のファイルを削除します"
+    ],
+    "删除部分文件失败: %s": [
+      "Could not remove partial file: %s",
+      "取得途中のファイルを削除できませんでした：%s"
+    ],
+    "启动主程序失败: %s": [
+      "Could not start application: %s",
+      "アプリを起動できませんでした：%s"
+    ],
+    "启动新版本: %s": [
+      "Starting new version: %s",
+      "新しいバージョンを起動します：%s"
+    ],
+    "回滚 %s 失败: %s（备份保留在 %s）": [
+      "Could not roll back %s: %s (backup retained at %s)",
+      "%s を復元できませんでした：%s（バックアップの保存先：%s）"
+    ],
+    "增量下载量约：%.1f MB（全量包约 %.1f MB）": [
+      "Estimated incremental download: %.1f MB (full package: %.1f MB)",
+      "差分のダウンロード量は約 %.1f MB です（完全版は約 %.1f MB）"
+    ],
+    "增量更新失败（rc=%d），回退到全量更新流程 ...": [
+      "Incremental update failed (rc=%d). Switching to full update…",
+      "差分更新に失敗したため（終了コード %d）、完全更新に切り替えます…"
+    ],
+    "增量更新完成 ✓（已应用 part: %s）": [
+      "Incremental update complete ✓ (applied parts: %s)",
+      "差分更新が完了しました ✓（適用したパート：%s）"
+    ],
+    "备份 %s → %s": [
+      "Backup %s → %s",
+      "バックアップ：%s → %s"
+    ],
+    "备份 EXE": [
+      "Back up executable",
+      "実行ファイルのバックアップ"
+    ],
+    "备份 EXE 失败: {error}（主程序可能未完全退出）": [
+      "Could not back up executable: {error} (the application may still be running)",
+      "実行ファイルをバックアップできませんでした：{error}（アプリがまだ終了していない可能性があります）"
+    ],
+    "备份 {internal_name}": [
+      "Back up {internal_name}",
+      "{internal_name} をバックアップ"
+    ],
+    "备份 {internal_name} 失败: {error}（主程序可能仍未完全释放文件句柄）": [
+      "Could not back up {internal_name}: {error} (the application may still hold file handles)",
+      "{internal_name} をバックアップできませんでした：{error}（アプリがファイルをまだ使用している可能性があります）"
+    ],
+    "备份 {rel}": [
+      "Back up {rel}",
+      "{rel} をバックアップ"
+    ],
+    "尝试增量更新（manifest schema=%d）": [
+      "Trying incremental update (manifest schema=%d)",
+      "差分更新を試みています（マニフェストのスキーマ：%d）"
+    ],
+    "尝试拉取 SHA-256 校验: %s": [
+      "Fetching SHA-256 checksum: %s",
+      "SHA-256 チェックサムを取得しています：%s"
+    ],
+    "已写入新 %s": [
+      "Wrote new %s",
+      "新しい %s を書き込みました"
+    ],
+    "已写入本地 manifest: %s": [
+      "Wrote local manifest: %s",
+      "ローカルのマニフェストを書き込みました：%s"
+    ],
+    "已恢复 %s 备份": [
+      "Restored backup of %s",
+      "%s のバックアップを復元しました"
+    ],
+    "已清理旧备份: %s": [
+      "Removed old backup: %s",
+      "古いバックアップを削除しました：%s"
+    ],
+    "已清理旧版 %s（已被 %s 取代）": [
+      "Removed old %s (replaced by %s)",
+      "旧版 %s を削除しました（%s に置き換え済み）"
+    ],
+    "应用 part {part_id} 失败: {error}": [
+      "Could not apply part {part_id}: {error}",
+      "パート {part_id} を適用できませんでした：{error}"
+    ],
+    "应用更新失败: %s": [
+      "Could not apply update: %s",
+      "更新を適用できませんでした：%s"
+    ],
+    "当前 Updater 仅支持 .zip 格式（收到 %s）。若仓库发布的是 .rar，请改为发布 .zip。": [
+      "The updater only supports .zip archives (received %s). Publish a .zip instead of a .rar archive.",
+      "このアップデーターは .zip 形式のみに対応しています（受信形式：%s）。.rar で公開している場合は .zip で公開してください。"
+    ],
+    "所有 part sha256 均一致，本地已是最新版本，跳过更新": [
+      "All part SHA-256 hashes match. The application is up to date.",
+      "すべてのパートで SHA-256 が一致しています。ローカル版は最新のため更新をスキップします"
+    ],
+    "所有 part 的 sha256 都已匹配，本地已是最新（异常路径，记录后退出）": [
+      "All part SHA-256 hashes match. The application is up to date (unexpected path; exiting after logging)",
+      "全パートの SHA-256 が一致しました。ローカル版は最新のため処理を終了します"
+    ],
+    "所有源均下载失败": [
+      "All download sources failed",
+      "すべての配信元でダウンロードに失敗しました"
+    ],
+    "所有源均下载失败：part=%s": [
+      "All download sources failed for part %s",
+      "すべての配信元でダウンロードに失敗しました：パート %s"
+    ],
+    "找不到主程序 EXE: %s": [
+      "Application executable not found: %s",
+      "アプリの実行ファイルが見つかりません：%s"
+    ],
+    "拿到 SHA-256: %s": [
+      "Received SHA-256: %s",
+      "取得した SHA-256：%s"
+    ],
+    "搬迁失败: {error}\n{traceback}": [
+      "Relocation failed: {error}\n{traceback}",
+      "実行環境を移動できませんでした：{error}\n{traceback}"
+    ],
+    "搬迁失败，退出码 %d": [
+      "Relocation failed with exit code %d",
+      "移動に失敗しました（終了コード %d）"
+    ],
+    "文件替换完成": [
+      "Files replaced",
+      "ファイルを置き換えました"
+    ],
+    "无法预先获取 SHA256，将在下载后尝试": [
+      "Could not fetch SHA-256 in advance. Will retry after downloading",
+      "SHA-256 を事前に取得できませんでした。ダウンロード後に再試行します"
+    ],
+    "更新包中找不到 {app_exe}": [
+      "Update archive does not contain {app_exe}",
+      "更新パッケージに {app_exe} がありません"
+    ],
+    "更新包中找不到 {internal_name}/": [
+      "Update archive does not contain {internal_name}/",
+      "更新パッケージに {internal_name}/ がありません"
+    ],
+    "更新完成 ✓（全量路径）": [
+      "Update complete ✓ (full package)",
+      "更新が完了しました ✓（完全更新）"
+    ],
+    "更新完成 ✓（增量路径）": [
+      "Update complete ✓ (incremental)",
+      "更新が完了しました ✓（差分更新）"
+    ],
+    "更新完成 ✓（已是最新）": [
+      "Update complete ✓ (already up to date)",
+      "更新が完了しました ✓（すでに最新です）"
+    ],
+    "未传 --proxy，主程序代理设置（mode=%s）未解析出可用代理，使用直连/系统环境变量": [
+      "No --proxy argument. No usable proxy in app settings (mode=%s). Using a direct connection or system environment variables",
+      "--proxy が未指定で、アプリのプロキシ設定（モード：%s）から有効な接続先が見つかりません。直接接続またはシステムの環境変数を使用します"
+    ],
+    "未传 --proxy，按主程序设置解析代理（mode=%s）: %s": [
+      "No --proxy argument. Proxy from app settings (mode=%s): %s",
+      "--proxy が未指定のため、アプリ設定のプロキシを使用します（モード：%s）：%s"
+    ],
+    "未发现 manifest，使用全量更新流程": [
+      "Manifest not found. Switching to full update",
+      "マニフェストが見つからないため、完全更新を実行します"
+    ],
+    "未提供任何下载 URL": [
+      "No download URL was provided",
+      "ダウンロード URL が指定されていません"
+    ],
+    "未提供内容哈希，跳过校验": [
+      "No content hash provided. Skipping verification",
+      "内容のハッシュが未指定のため、検証をスキップします"
+    ],
+    "未获取到 SHA-256（.sha256 拉取失败或未传 --sha256），拒绝安装": [
+      "SHA-256 unavailable (.sha256 download failed or --sha256 missing). Installation stopped",
+      "SHA-256 がありません（.sha256 の取得に失敗したか、--sha256 が未指定です）。インストールを中止します"
+    ],
+    "本地 .installed_manifest.json 不存在（视为首次升级，走全量）": [
+      "Local .installed_manifest.json not found. Treating this as the first upgrade and using a full update",
+      "ローカルに .installed_manifest.json がないため、初回更新として完全更新します"
+    ],
+    "本地 manifest 读取失败：%s": [
+      "Could not read local manifest: %s",
+      "ローカルのマニフェストを読み込めませんでした：%s"
+    ],
+    "校验 SHA-256 中...": [
+      "Checking SHA-256…",
+      "SHA-256 を検証しています…"
+    ],
+    "校验内容哈希中...": [
+      "Checking content hash…",
+      "内容のハッシュを検証しています…"
+    ],
+    "校验失败": [
+      "Verification failed",
+      "検証に失敗しました"
+    ],
+    "检测到单一顶层目录: %s": [
+      "Found a single top-level directory: %s",
+      "最上位のフォルダーが 1 つ見つかりました：%s"
+    ],
+    "检测到运行环境与主程序共享，准备搬迁到临时目录…": [
+      "Runtime is shared with the application. Preparing to relocate to a temporary directory…",
+      "アプリと実行環境を共有しているため、一時フォルダーに移動します…"
+    ],
+    "正在准备独立运行环境…": [
+      "Preparing a separate runtime…",
+      "独立した実行環境を準備しています…"
+    ],
+    "正在复制更新器程序文件…": [
+      "Copying updater files…",
+      "アップデーターのファイルをコピーしています…"
+    ],
+    "正在迁移运行依赖（来源: JSON 清单）…": [
+      "Transferring runtime dependencies (from the JSON manifest)…",
+      "依存ファイルを移動しています（JSON マニフェストを使用）…"
+    ],
+    "正在迁移运行依赖（来源: 目录扫描 + 黑名单）…": [
+      "Transferring runtime dependencies (from a filtered directory scan)…",
+      "依存ファイルを移動しています（フォルダーを走査し、除外リストを適用）…"
+    ],
+    "清理上次搬迁残留…": [
+      "Cleaning up the previous relocation…",
+      "前回の移動で残ったファイルを削除しています…"
+    ],
+    "清理备份时出错（不影响功能）: %s": [
+      "Could not remove backups (nonfatal): %s",
+      "バックアップの削除中にエラーが発生しました（機能には影響しません）：%s"
+    ],
+    "清理旧备份 %s 失败（可忽略）: %s": [
+      "Could not remove old backup %s (nonfatal): %s",
+      "古いバックアップ %s を削除できませんでした（無視できます）：%s"
+    ],
+    "清理旧备份: %s": [
+      "Removing old backup: %s",
+      "古いバックアップを削除します：%s"
+    ],
+    "清理旧版 %s 失败（可忽略）: %s": [
+      "Could not remove old %s (nonfatal): %s",
+      "旧版 %s を削除できませんでした（無視できます）：%s"
+    ],
+    "目标版本: v%s  (tag: %s)": [
+      "Target version: v%s  (tag: %s)",
+      "更新先：v%s（タグ：%s）"
+    ],
+    "等待主程序退出 (PID=%d)...": [
+      "Waiting for application to exit (PID=%d)…",
+      "アプリの終了を待っています（PID=%d）…"
+    ],
+    "等待主程序退出超时 (%.0fs)，将强制继续": [
+      "Timed out waiting for application exit (%.0fs). Continuing",
+      "アプリが %.0f 秒以内に終了しなかったため、処理を続けます"
+    ],
+    "等待文件句柄释放（%.1fs）...": [
+      "Waiting for file handles to be released (%.1fs)…",
+      "ファイルの解放を待っています（%.1f 秒）…"
+    ],
+    "网络异常: {error}": [
+      "Network error: {error}",
+      "ネットワークエラー：{error}"
+    ],
+    "自更新: rename %s → %s.old": [
+      "Self-update: rename %s → %s.old",
+      "アップデーターを更新するため %s を %s.old に変更します"
+    ],
+    "解压 part {part_id} 失败: {error}": [
+      "Could not extract part {part_id}: {error}",
+      "パート {part_id} を展開できませんでした：{error}"
+    ],
+    "解压: %s → %s": [
+      "Extracting %s → %s",
+      "展開：%s → %s"
+    ],
+    "解压失败: %s": [
+      "Extraction failed: %s",
+      "展開に失敗しました：%s"
+    ],
+    "读取下载文件失败: %s": [
+      "Could not read downloaded file: %s",
+      "ダウンロードしたファイルを読み込めませんでした：%s"
+    ],
+    "选择性复制失败，回退到全量复制": [
+      "Selective copy failed. Switching to a full copy",
+      "選択したファイルのコピーに失敗したため、すべてのファイルをコピーします"
+    ],
+    "需要更新的 part: %s": [
+      "Parts to update: %s",
+      "更新するパート：%s"
+    ],
+    "需要更新的 part: %s，走增量更新": [
+      "Parts to update: %s. Applying incremental update",
+      "更新するパート：%s。差分更新を実行します"
+    ],
+    "%s Restart Manager 未发现文件占用（源扫描完整=%s，注册文件=%d；目录句柄状态=%s，扫描完整=%s）": [
+      "%s: Restart Manager found no file locks (source scan complete=%s, files registered=%d, directory handle status=%s, handle scan complete=%s)",
+      "%s：Restart Manager はファイルのロックを検出しませんでした（走査完了=%s、登録ファイル数=%d、ディレクトリハンドル=%s、ハンドル走査完了=%s）"
+    ],
+    "%s Restart Manager 诊断失败（阶段=%s，返回码=%s）": [
+      "%s: Restart Manager diagnosis failed (stage=%s, return code=%s)",
+      "%s：Restart Manager の診断に失敗（段階=%s、戻り値=%s）"
+    ],
+    "%s 仍被占用，%.1fs 后继续等待并重试": [
+      "%s is still in use. Retrying in %.1fs",
+      "%s は使用中です。%.1f 秒後に再試行します"
+    ],
+    "%s 最终重试仍被系统拒绝；%s": [
+      "%s: the system denied the final attempt. %s",
+      "%s：最後の試行もシステムに拒否されました。%s"
+    ],
+    "%s 最终重试成功": [
+      "%s: final attempt succeeded",
+      "%s：最後の試行に成功しました"
+    ],
+    "%s 目录句柄诊断发现占用：%s": [
+      "%s: directory handles are held by %s",
+      "%s：ディレクトリハンドルの使用元：%s"
+    ],
+    "%s 第 %d/%d 次失败：%s；正在诊断后执行最终重试…": [
+      "%s failed on attempt %d/%d: %s. Diagnosing before the final retry…",
+      "%s の試行 %d/%d に失敗：%s。最後の再試行前に診断中…"
+    ],
+    "%s 访问拒绝分类：%s": [
+      "%s: access denial classification: %s",
+      "%s：アクセス拒否の分類：%s"
+    ],
+    "%s 诊断发现可能使用目标路径的进程：%s": [
+      "%s: processes that may be using the target path: %s",
+      "%s：対象パスを使用している可能性があるプロセス：%s"
+    ],
+    "%s 诊断完成，执行最终重试": [
+      "%s: diagnosis complete. Making final attempt",
+      "%s：診断完了。最後の試行を実行します"
+    ],
+    "[%s] 备份清理失败，残留：%s（下次更新会先尝试清理残留，不影响本次更新结果）": [
+      "[%s] Some backups remain: %s. Cleanup will be retried at the next update; this update succeeded",
+      "[%s] バックアップが残っています：%s。次回更新時に再度削除します。今回の更新は成功しました"
+    ],
+    "下载结果不是有效 ZIP：%s（%s）": [
+      "The download is not a valid ZIP: %s (%s)",
+      "ダウンロードしたファイルは有効な ZIP ではありません：%s（%s）"
+    ],
+    "主程序仍未退出 (PID=%d)，继续等待，不会替换程序文件": [
+      "The application is still running (PID=%d). Waiting before replacing files",
+      "アプリはまだ実行中です（PID=%d）。ファイルを置換する前に終了を待機します"
+    ],
+    "主程序子进程交接快照无效，回退到 Updater 实时进程树": [
+      "Invalid child process snapshot. Checking the current process tree instead",
+      "子プロセスのスナップショットが無効です。現在のプロセスツリーを確認します"
+    ],
+    "主程序子进程清理完成：候选 %d，结束 %d，延长等待 %d": [
+      "Child process cleanup: %d candidates, %d terminated, %d still waiting",
+      "子プロセスの整理完了：候補 %d、終了 %d、待機延長 %d"
+    ],
+    "主程序退出后仍有子进程存活，正在结束: %s (PID=%d)": [
+      "Terminating a child process still running after app exit: %s (PID=%d)",
+      "アプリの終了後も残っている子プロセスを終了：%s（PID=%d）"
+    ],
+    "主程序退出后仍有未识别子进程，保留并写入诊断: %s (PID=%d)": [
+      "Leaving an unrecognized child process running and recording diagnostics: %s (PID=%d)",
+      "不明な子プロセスを終了せずに診断情報へ記録：%s（PID=%d）"
+    ],
+    "保留增量备份残留（对应本体不存在，可能上次更新未完成）: %s": [
+      "Retaining incremental backup because the original is missing (a previous update may be incomplete): %s",
+      "元ファイルがないため差分更新のバックアップを保持（前回の更新が未完了の可能性があります）：%s"
+    ],
+    "全量包根目录存在未识别文件，跳过: %s": [
+      "Skipping unrecognized file in the root of the full package: %s",
+      "完全版パッケージのルートにある不明なファイルをスキップ：%s"
+    ],
+    "分包 %s 无法写入缓存：%s": [
+      "Could not cache part %s: %s",
+      "部分パッケージ %s をキャッシュに保存できません：%s"
+    ],
+    "分包 %s 缺少内容 SHA-256，无法验证": [
+      "Part %s lacks a content SHA-256 and cannot be verified",
+      "部分パッケージ %s に内容の SHA-256 がなく検証できません"
+    ],
+    "占用 PID %d 的可执行文件不属于本次安装的产品进程，保留": [
+      "Keeping PID %d: its executable is outside this installation",
+      "PID %d の実行ファイルはこのインストールの対象外のため終了しません"
+    ],
+    "占用 PID %d 身份无法稳定核验，保留": [
+      "Keeping PID %d: its identity could not be verified reliably",
+      "PID %d を確実に識別できないため終了しません"
+    ],
+    "占用 PID %d 非已验证的主程序子进程，不自动结束": [
+      "Keeping PID %d: it is not a verified child of the application",
+      "PID %d は確認済みのアプリ子プロセスではないため終了しません"
+    ],
+    "受控子进程仍未退出: %s (PID=%d)，继续等待": [
+      "Managed child process is still running: %s (PID=%d). Waiting",
+      "管理対象の子プロセスが実行中：%s（PID=%d）。終了を待機中"
+    ],
+    "已写入 %s": [
+      "Wrote %s",
+      "%s を書き込みました"
+    ],
+    "已清理增量更新备份残留: %s": [
+      "Removed leftover incremental backup: %s",
+      "差分更新のバックアップ残留物を削除：%s"
+    ],
+    "已清理旧名主程序副本: %s": [
+      "Removed the old application executable: %s",
+      "旧名の実行ファイルを削除：%s"
+    ],
+    "当前 Updater 仅支持 .zip 格式（收到 %s）。": [
+      "The updater supports only .zip archives (received %s)",
+      "更新ツールは .zip のみ対応しています（受信：%s）"
+    ],
+    "提交下载文件失败：%s → %s（%s）": [
+      "Could not finalize download: %s → %s (%s)",
+      "ダウンロードを確定できません：%s → %s（%s）"
+    ],
+    "新名主程序 %s 不存在，跳过旧名副本清理（保留可用入口）": [
+      "New executable %s was not found. Keeping the old executable so the application can still open",
+      "新名の実行ファイル %s がないため、起動できるよう旧名の実行ファイルを保持します"
+    ],
+    "无法归档上一份 updater.log，本次日志将追加写入以避免丢失": [
+      "Could not archive the previous updater.log. Appending to it to preserve its contents",
+      "前回の updater.log を保管できないため、内容を保持するよう追記します"
+    ],
+    "无法验证残留子进程身份，保留并写入诊断: PID=%d": [
+      "Could not verify remaining child process. Keeping it and recording diagnostics: PID=%d",
+      "残っている子プロセスを特定できないため、終了せずに診断情報へ記録：PID=%d"
+    ],
+    "旧名主程序副本 %s 仍被占用，已暂存为 .old 待下次清理": [
+      "Old executable %s is still in use. Renamed to .old for removal later",
+      "旧名の実行ファイル %s は使用中です。.old に変更し次回削除します"
+    ],
+    "旧名快捷方式迁移扫描完成": [
+      "Finished scanning shortcuts to the old executable",
+      "旧名を参照するショートカットの走査が終了しました"
+    ],
+    "旧名快捷方式迁移未能执行（%s）；仍按既定策略清理旧名副本，旧名快捷方式可能失效": [
+      "Could not migrate old shortcuts (%s). Continuing old executable cleanup; old shortcuts may stop working",
+      "旧名のショートカットを移行できませんでした（%s）。旧名の実行ファイルの削除を続行します。古いショートカットは使用できなくなる可能性があります"
+    ],
+    "旧名快捷方式迁移脚本退出码 %s；仍按既定策略清理旧名副本，旧名快捷方式可能失效": [
+      "Shortcut migration returned %s. Continuing old executable cleanup; old shortcuts may stop working",
+      "ショートカット移行の終了コード：%s。旧名の実行ファイルの削除を続行します。古いショートカットは使用できなくなる可能性があります"
+    ],
+    "更新器发生未处理异常": [
+      "Unhandled updater exception",
+      "更新ツールで未処理の例外が発生しました"
+    ],
+    "清理增量备份残留 %s 失败（不影响更新结果，下次更新会话重试）: %s": [
+      "Could not remove leftover incremental backup %s (the update succeeded; cleanup will be retried): %s",
+      "差分バックアップ %s を削除できません（更新は成功しました。次回再試行します）：%s"
+    ],
+    "清理备份 %s 失败（不影响更新结果）: %s": [
+      "Could not remove backup %s (update unaffected): %s",
+      "バックアップ %s を削除できません（更新に影響はありません）：%s"
+    ],
+    "清理旧名主程序副本 %s 失败（不影响更新结果）: %s": [
+      "Could not remove old executable %s (update unaffected): %s",
+      "旧名の実行ファイル %s を削除できません（更新に影響はありません）：%s"
+    ],
+    "清理旧备份目标: %s": [
+      "Removing old backup target: %s",
+      "古いバックアップ先を削除：%s"
+    ],
+    "清理未完成下载失败：%s（%s）": [
+      "Could not remove unfinished download: %s (%s)",
+      "未完了のダウンロードを削除できません：%s（%s）"
+    ],
+    "结束占用进程 PID %d 未确认成功，继续等待目录可替换": [
+      "Could not confirm PID %d terminated. Waiting for the directory to become available",
+      "PID %d の終了を確認できないため、ディレクトリが使用可能になるまで待機します"
+    ],
+    "自动结束已验证的残留产品进程: %s (PID=%d)": [
+      "Terminating a verified leftover product process: %s (PID=%d)",
+      "確認済みの残留プロセスを終了：%s（PID=%d）"
+    ],
+    "诊断资料已保存：%s": [
+      "Diagnostic files saved: %s",
+      "診断情報を保存しました：%s"
+    ],
+    "Lin-K Lyrics Updater 启动": [
+      "Lin-K Lyrics Updater started",
+      "Lin-K Lyrics 更新ツールを起動しました"
+    ]
+  }
+}

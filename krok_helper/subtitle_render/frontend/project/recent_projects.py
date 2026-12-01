@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from krok_helper.subtitle_render.frontend.widgets.text import t
+
 import logging
 from pathlib import Path
 from typing import Any, Callable
@@ -83,7 +85,7 @@ class RecentProjectsController:
                 widget.deleteLater()
 
         if not self._paths:
-            empty_action = Action("暂无最近打开的项目", menu)
+            empty_action = Action(t("暂无最近打开的项目"), menu)
             empty_action.setEnabled(False)
             menu.addAction(empty_action)
             return
@@ -104,7 +106,7 @@ class RecentProjectsController:
         menu.addAction(
             Action(
                 FIF.DELETE,
-                "清除最近打开记录",
+                t("清除最近打开记录"),
                 menu,
                 triggered=clear_recent,
             )
@@ -142,8 +144,8 @@ class RecentProjectsController:
             self.set_paths(self.load(), rebuild=rebuild)
             show_warning(
                 parent,
-                "文件不存在",
-                "最近打开的项目已被移动或删除。",
+                t("文件不存在"),
+                t("最近打开的项目已被移动或删除。"),
             )
             return
         open_project(path)

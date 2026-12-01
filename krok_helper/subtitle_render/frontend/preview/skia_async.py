@@ -1,6 +1,8 @@
 """Latest-request Skia preview using the existing G5 shared-memory transport."""
 from __future__ import annotations
 
+from krok_helper.subtitle_render.frontend.widgets.text import t
+
 import logging
 import threading
 import time
@@ -226,7 +228,7 @@ class SkiaAsyncSubtitleRenderer(QObject):
                                 info["fallback_reason"],
                                 info,
                             )
-                            self.renderProgress.emit(100, "Skia GPU 初始化失败，已使用 Skia Raster：" + info["fallback_reason"])
+                            self.renderProgress.emit(100, t("Skia GPU 初始化失败，已使用 Skia Raster：") + info["fallback_reason"])
                         self.backendModeChanged.emit(self.current_backend_mode)
                     stage = "render"
                     generation += 1
@@ -241,7 +243,7 @@ class SkiaAsyncSubtitleRenderer(QObject):
                             continue
                         if event.get("event") == "frame_ready":
                             if image is not None or event.get("frame_index") != 0 or event.get("t_ms") != t_ms:
-                                raise NativeRendererError("Skia 预览共享帧的序号或时间与请求不一致")
+                                raise NativeRendererError(t("Skia 预览共享帧的序号或时间与请求不一致"))
                             with SharedFrameRingReader.from_event(event) as reader:
                                 with reader.borrow_packed_rgba_view(event) as payload:
                                     # Preserve the GUI image when the next request overwrites the slot.
@@ -251,7 +253,7 @@ class SkiaAsyncSubtitleRenderer(QObject):
                         elif event.get("event") == "range_done":
                             break
                     if image is None or image.isNull():
-                        raise NativeRendererError("Skia 字幕帧缺失")
+                        raise NativeRendererError(t("Skia 字幕帧缺失"))
                     retry_count = 0
                     missing_reprepare_count = 0
                     with self._condition:
@@ -366,9 +368,9 @@ class SkiaAsyncSubtitleRenderer(QObject):
                     )
                     self.backend_label = "Skia 错误"
                     if stage == "start" or isinstance(exc, (NativeRendererLaunchError, NativeRendererTimeoutError)):
-                        prefix = "Skia 后端启动失败："
+                        prefix = t("Skia 后端启动失败：")
                     else:
-                        prefix = "Skia 字幕渲染失败："
+                        prefix = t("Skia 字幕渲染失败：")
                     self.renderError.emit(prefix + str(exc))
         finally:
             try:

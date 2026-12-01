@@ -120,6 +120,36 @@ def test_settings_dialog_cancel_keeps_settings(page, monkeypatch) -> None:
     assert page.settings.video_download_concurrent_count == 5
 
 
+def test_open_download_settings_retranslates_with_an_unsaved_selection(page, monkeypatch) -> None:
+    from PyQt6.QtCore import QTranslator
+    from PyQt6.QtWidgets import QLabel
+    from krok_helper import localization
+    from krok_helper.ui_kit import StyledComboBox
+    from krok_helper.video_download.ytdlp_service import YtDlpService
+
+    monkeypatch.setattr(YtDlpService, "find_aria2c", lambda self: "D:/工具/aria2c.exe")
+
+    def exercise(dialog):
+        concurrency = dialog.findChildren(StyledComboBox)[0]
+        concurrency.setCurrentIndex(concurrency.count() - 1)
+        selected = concurrency.currentText()
+        hint = next(label for label in dialog.findChildren(QLabel) if "D:/工具/" in label.text())
+        for code in ("en_US", "ja_JP"):
+            catalog = QTranslator()
+            assert catalog.load(str(localization._CATALOG_DIR / f"workbench.{code}.qm"))
+            monkeypatch.setattr(localization, "_catalog", catalog)
+            page.retranslate_ui()
+            assert dialog.windowTitle() == localization.tr("Download", "下载设置")
+            assert concurrency.currentText() == selected
+            assert hint.text() == localization.tr("Download", "已检测到 aria2c：{path}").format(path="D:/工具/aria2c.exe")
+        return 0
+
+    monkeypatch.setattr("krok_helper.video_download.video_download_page.exec_modeless_dialog", exercise)
+    original = page.settings.video_download_concurrent_count
+    page._open_download_settings_dialog()
+    assert page.settings.video_download_concurrent_count == original
+
+
 def test_part_picker_is_mask_free_and_returns_selection(page, monkeypatch) -> None:
     infos = [
         VideoInfo(url=f"u{i}", source="Bilibili", title=f"P{i}", uploader="", duration=1.0)

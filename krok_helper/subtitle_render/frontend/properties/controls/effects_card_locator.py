@@ -11,6 +11,7 @@ from krok_helper.subtitle_render.frontend.widgets.theme import palette, themed
 from .effects_header_dock import EffectsHeaderDock
 from .page_navigation import PropertyNavigationScrollArea, PropertyNavigationScrollButton
 from .widgets import CollapsibleSection
+from ..text import bind
 
 
 class _CardTextTab(QToolButton):
@@ -87,7 +88,7 @@ class EffectsCardTabs(QFrame):
     def __init__(self, scroll: QScrollArea) -> None:
         super().__init__(scroll)
         self.setObjectName("EffectsCardTabs")
-        self.setAccessibleName("特效卡片导航")
+        bind(self.setAccessibleName, "特效卡片导航")
         self.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
         self.setFixedHeight(34)
         self._scroll = scroll
@@ -127,11 +128,13 @@ class EffectsCardTabs(QFrame):
             card = cards.itemAt(i).widget()
             if isinstance(card, CollapsibleSection):
                 self._dock.arrange_switch(card)
-                title = card.header.text()
+                title = card.title_source
+                if card.header_switch is not None:
+                    bind(card.header_switch.setAccessibleName, title)
                 button = _CardTextTab(self._strip)
-                button.setText(short_labels.get(title, title))
-                button.setToolTip(title)
-                button.setAccessibleName(title)
+                bind(button.setText, short_labels.get(title, title))
+                bind(button.setToolTip, title)
+                bind(button.setAccessibleName, title)
                 button.setCheckable(True)
                 button.setAutoExclusive(True)
                 button.setFocusPolicy(Qt.FocusPolicy.ClickFocus)
@@ -167,8 +170,8 @@ class EffectsCardTabs(QFrame):
         """箭头仅翻看标签，不切换效果卡片。"""
         button = PropertyNavigationScrollButton(direction, self)
         button.setObjectName(name)
-        button.setAccessibleName(label)
-        button.setToolTip(label)
+        bind(button.setAccessibleName, label)
+        bind(button.setToolTip, label)
         button.setFixedSize(22, 24)
         button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         button.clicked.connect(lambda: self._browse(direction))

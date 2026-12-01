@@ -382,3 +382,38 @@ def test_search_with_no_results_and_errors_is_consistent(page, monkeypatch) -> N
     assert widget.lyrics_status_label.text() == "没有找到匹配的歌词结果。"
     assert widget.lyrics_results_table.rowCount() == 0
     assert bars and "UtaTen 返回空白搜索页面" in bars[0]["content"]
+
+
+def test_ui_language_switch_keeps_selected_source_lyrics_and_preview(page, monkeypatch):
+    from krok_helper.localization import apply_language
+
+    widget, _ = page
+    monkeypatch.setattr(lyrics_page, "save_app_settings", lambda settings: None)
+    candidate = _loaded_candidate()
+    candidate.translation_lyrics = "[00:01.00]不要翻译这句歌词"
+    candidate.line_lyrics = "[00:01.00]結び"
+    widget.lyrics_source_guide.linkActivated.emit("utaten")
+    widget.lyrics_keyword_edit.setText("保存修改")
+    widget.lyrics_search_provider_ids = ("utaten",)
+    widget._finish_lyrics_search_success([candidate])
+    widget.lyrics_language_combo.setCurrentIndex(1)
+    expected = widget.current_lyrics_for_timing()
+    assert expected == candidate.translation_lyrics
+    cursor = widget.lyrics_preview_edit.textCursor()
+    cursor.select(cursor.SelectionType.Document)
+    widget.lyrics_preview_edit.setTextCursor(cursor)
+    try:
+        for code, caption in (("en_US", "Search"), ("ja_JP", "検索"), ("zh_CN", "搜索歌曲")):
+            apply_language(code)
+            widget.retranslate_ui()
+            assert widget.lyrics_search_button.text() == caption
+            assert widget._current_lyrics_source_ids() == ("utaten",)
+            assert widget._current_lyrics_language() == "translation"
+            assert widget.lyrics_keyword_edit.text() == "保存修改"
+            assert widget.lyrics_selected_candidate is candidate
+            assert widget.current_lyrics_for_timing() == expected
+            assert widget.lyrics_preview_edit.textCursor().selectedText() == expected
+            assert widget.lyrics_results_table.currentRow() == 0
+            assert widget.import_lyrics_to_timing_button.isEnabled()
+    finally:
+        apply_language("zh_CN")

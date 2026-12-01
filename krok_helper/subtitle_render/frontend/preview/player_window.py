@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+from krok_helper.localization import refresh_bound_text
+from krok_helper.subtitle_render.frontend.widgets.text import t
+
 import sys
 from pathlib import Path
 from typing import Optional
@@ -190,8 +193,8 @@ class PreviewPlayerWindow(QWidget):
         self._gpu_preview_confirmation_open = False
         self._backend_action = "none"
         self._output_aspect = 16 / 9
-        self._media_title = "字幕视频预览"
-        self.setWindowTitle("字幕视频预览")
+        self._media_name = ""
+        self.setWindowTitle(t("字幕视频预览"))
         self.setObjectName("SubtitlePreviewPlayerWindow")
         self.setMouseTracking(True)
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
@@ -208,7 +211,7 @@ class PreviewPlayerWindow(QWidget):
         top_layout = QHBoxLayout(self._top_controls)
         top_layout.setContentsMargins(12, 0, 8, 0)
         top_layout.setSpacing(8)
-        self._title_label = QLabel("字幕视频预览", self._top_controls)
+        self._title_label = QLabel(self._media_title, self._top_controls)
         self._title_label.setObjectName("PreviewTitleLabel")
         self._title_label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         top_layout.addWidget(self._title_label, 1)
@@ -531,8 +534,21 @@ class PreviewPlayerWindow(QWidget):
         self.show()
         self.show_controls()
 
+    @property
+    def _media_title(self):
+        return self._media_name or t("字幕视频预览")
+
+    def retranslate_ui(self) -> None:
+        refresh_bound_text(self)
+        self._title_label.setText(t("预览窗口") if self._collapsed else self._media_title)
+        self.setWindowTitle(t("预览窗口") if self._collapsed else t("字幕视频预览"))
+        self._transport_bar.retranslate_ui()
+        self._set_render_backend_label(self._backend_label.property("renderBackend") or "CPU")
+        if self._threaded_canvas is not None:
+            self._threaded_canvas.controls.retranslate_ui()
+
     def set_media_title(self, path: Optional[Path]) -> None:
-        self._media_title = path.name if path is not None else "字幕视频预览"
+        self._media_name = path.name if path is not None else ""
         if not self._collapsed:
             self._title_label.setText(self._media_title)
         if self._threaded_canvas is not None:
@@ -601,44 +617,35 @@ class PreviewPlayerWindow(QWidget):
         )
         if is_legacy_cpu:
             text = (
-                "CPU渲染中\n建议切换 Skia"
+                t("CPU渲染中\n建议切换 Skia")
                 if skia_available
-                else "CPU渲染中\nSkia 后端暂不可用"
+                else t("CPU渲染中\nSkia 后端暂不可用")
             )
             tooltip = (
-                "当前使用旧版 CPU 渲染，建议在「导出」页开启「使用 Skia 后端」，"
-                "以获得完整特效支持与更高性能。\n"
-                "点击此处确认后可一键切换到 Skia 后端，并同步开启 GPU 预览与 GPU 导出。"
+                t("当前使用旧版 CPU 渲染，建议在「导出」页开启「使用 Skia 后端」，以获得完整特效支持与更高性能。\n点击此处确认后可一键切换到 Skia 后端，并同步开启 GPU 预览与 GPU 导出。")
                 if skia_available
-                else "当前环境未找到 Skia 渲染后端，正在使用旧版 CPU 绘制。"
-                "可降低预览质量以改善流畅度。"
+                else t("当前环境未找到 Skia 渲染后端，正在使用旧版 CPU 绘制。可降低预览质量以改善流畅度。")
             )
         elif is_legacy_d2d:
             text = (
-                "D2D渲染中\n建议切换 Skia"
+                t("D2D渲染中\n建议切换 Skia")
                 if skia_available
-                else "D2D渲染中\nSkia 后端暂不可用"
+                else t("D2D渲染中\nSkia 后端暂不可用")
             )
             tooltip = (
-                "当前使用旧版 D2D GPU 渲染（已停止功能更新，部分新增特效仅在 Skia 后端生效），"
-                "建议在「导出」页开启「使用 Skia 后端」。\n"
-                "点击此处确认后可一键切换到 Skia 后端，并同步开启 GPU 预览与 GPU 导出。"
+                t("当前使用旧版 D2D GPU 渲染（已停止功能更新，部分新增特效仅在 Skia 后端生效），建议在「导出」页开启「使用 Skia 后端」。\n点击此处确认后可一键切换到 Skia 后端，并同步开启 GPU 预览与 GPU 导出。")
                 if skia_available
-                else "当前使用旧版 D2D GPU 渲染；本地未找到 Skia 渲染后端，暂无法切换。"
+                else t("当前使用旧版 D2D GPU 渲染；本地未找到 Skia 渲染后端，暂无法切换。")
             )
         elif is_skia_cpu:
-            text = "Skia CPU渲染中\n建议开启 GPU"
+            text = t("Skia CPU渲染中\n建议开启 GPU")
             tooltip = (
-                "当前使用 Skia CPU（Raster）渲染，建议在「导出」页开启「使用 GPU 渲染字幕预览」，"
-                "以提升预览流畅度。\n"
-                "如果是从 Skia GPU 初始化失败自动降级到 CPU，"
-                "可以点击此处确认后重新尝试开启 GPU 渲染。"
+                t("当前使用 Skia CPU（Raster）渲染，建议在「导出」页开启「使用 GPU 渲染字幕预览」，以提升预览流畅度。\n如果是从 Skia GPU 初始化失败自动降级到 CPU，可以点击此处确认后重新尝试开启 GPU 渲染。")
             )
         else:
-            text = f"{label}渲染中"
+            text = t("{label}渲染中", label=t(label))
             tooltip = (
-                "当前实际渲染后端：Skia 渲染失败或工程包含暂不支持的功能时，"
-                "预览自动回退旧渲染器。"
+                t("当前实际渲染后端：Skia 渲染失败或工程包含暂不支持的功能时，预览自动回退旧渲染器。")
             )
         self._backend_label.setText(text)
         self._backend_label.setToolTip(tooltip)
@@ -697,14 +704,14 @@ class PreviewPlayerWindow(QWidget):
         self._backend_label.setEnabled(False)
         if action == "skia":
             dialog = FluentMessageDialog(
-                "Skia 后端渲染",
-                "是否切换到 Skia 后端渲染？\n将同时开启 GPU 预览与 GPU 导出。",
+                t("Skia 后端渲染"),
+                t("是否切换到 Skia 后端渲染？\n将同时开启 GPU 预览与 GPU 导出。"),
                 self,
             )
         else:
-            dialog = FluentMessageDialog("GPU 渲染", "是否尝试开启 GPU 渲染？", self)
-        dialog.yesButton.setText("是")
-        dialog.cancelButton.setText("否")
+            dialog = FluentMessageDialog(t("GPU 渲染"), t("是否尝试开启 GPU 渲染？"), self)
+        dialog.yesButton.setText(t("是"))
+        dialog.cancelButton.setText(t("否"))
         try:
             confirmed = bool(dialog.exec())
         finally:
@@ -985,9 +992,9 @@ class PreviewPlayerWindow(QWidget):
         self._transport_bar._preview_quality_combo.hide()
         self._backend_label.hide()
         self._minimize_button.hide()
-        self._maximize_button.setToolTip("恢复预览窗口")
-        self._title_label.setText("预览窗口")
-        self.setWindowTitle("预览窗口")
+        self._maximize_button.setToolTip(t("恢复预览窗口"))
+        self._title_label.setText(t("预览窗口"))
+        self.setWindowTitle(t("预览窗口"))
         self._apply_collapsed_geometry()
         self._top_controls.show()
         self._top_controls.raise_()
@@ -1006,7 +1013,7 @@ class PreviewPlayerWindow(QWidget):
         self._minimize_button.show()
         self._maximize_button.setToolTip("")
         self._title_label.setText(self._media_title)
-        self.setWindowTitle("字幕视频预览")
+        self.setWindowTitle(t("字幕视频预览"))
         self._preview_frame.show()
         self.showNormal()
         self.apply_workspace_geometry()

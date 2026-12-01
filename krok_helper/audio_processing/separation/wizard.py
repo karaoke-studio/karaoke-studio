@@ -70,6 +70,7 @@ from krok_helper.audio_processing.separation.widgets import (
     StateLevel,
     WizardStepper,
 )
+from .ui_text import Message, bind, caption, t
 
 #: 向导内容列最大宽度：阅读型页面限宽居中，避免宽屏下每行过长。
 WIZARD_COLUMN_MAX_WIDTH = 780
@@ -123,7 +124,7 @@ class EntryCard(CardWidget):
         icon_widget = IconWidget(icon.icon(), self)
         icon_widget.setFixedSize(30, 30)
         header.addWidget(icon_widget, 0, Qt.AlignmentFlag.AlignVCenter)
-        self._title = StrongBodyLabel(title, self)
+        self._title = caption(StrongBodyLabel(title, self))
         header.addWidget(self._title, 0, Qt.AlignmentFlag.AlignVCenter)
         header.addStretch(1)
         arrow = IconWidget(FIF.CHEVRON_RIGHT_MED.icon(), self)
@@ -131,7 +132,7 @@ class EntryCard(CardWidget):
         header.addWidget(arrow, 0, Qt.AlignmentFlag.AlignVCenter)
         layout.addLayout(header)
 
-        desc = BodyLabel(description, self)
+        desc = caption(BodyLabel(description, self))
         desc.setWordWrap(True)
         layout.addWidget(desc)
 
@@ -164,11 +165,11 @@ class WelcomeView(QWidget):
         icon = IconWidget(FIF.MIX_VOLUMES.icon(), column)
         icon.setFixedSize(40, 40)
         layout.addWidget(icon, 0, Qt.AlignmentFlag.AlignHCenter)
-        layout.addWidget(TitleLabel("音频分离", column), 0, Qt.AlignmentFlag.AlignHCenter)
-        intro = BodyLabel(
+        layout.addWidget(caption(TitleLabel("音频分离", column)), 0, Qt.AlignmentFlag.AlignHCenter)
+        intro = caption(BodyLabel(
             "把歌曲拆成人声、伴奏与和声。首次使用请先选择一种方式：",
             column,
-        )
+        ))
         intro.setWordWrap(True)
         intro.setAlignment(Qt.AlignmentFlag.AlignCenter)
         layout.addWidget(intro)
@@ -263,11 +264,8 @@ class InstallLocationStep(WizardStep):
         layout.setContentsMargins(0, 4, 0, 0)
         layout.setSpacing(10)
 
-        self._root_option = OptionCard(
-            "软件根目录（推荐）",
-            f"安装到 {default_install_root() / RUNTIME_DIR_NAME}",
-            self,
-        )
+        self._root_option = OptionCard("软件根目录（推荐）", parent=self)
+        self._root_option.set_description("安装到 {path}", path=str(default_install_root() / RUNTIME_DIR_NAME))
         self._custom_option = OptionCard(
             "其他目录",
             "自行指定，仍会创建独立的 ai_runtime 子目录。",
@@ -284,9 +282,9 @@ class InstallLocationStep(WizardStep):
         path_row.setSpacing(8)
         self._path_edit = LineEdit(self._path_row)
         self._path_edit.setReadOnly(True)
-        self._path_edit.setPlaceholderText("尚未选择目录")
+        bind(self._path_edit.setPlaceholderText, "尚未选择目录")
         path_row.addWidget(self._path_edit, 1)
-        self._browse_button = PushButton(FIF.FOLDER, "浏览", self._path_row)
+        self._browse_button = caption(PushButton(FIF.FOLDER, "浏览", self._path_row))
         self._browse_button.clicked.connect(self._browse)
         path_row.addWidget(self._browse_button)
         self._path_row.setVisible(False)
@@ -335,24 +333,24 @@ class InstallLocationStep(WizardStep):
     def _refresh_info(self) -> None:
         path = self.install_path()
         if not path:
-            self._info.set_rows([("最终路径", "请选择安装目录")])
+            self._info.set_rows([("最终路径", Message("请选择安装目录"))])
             return
         try:
             usage = shutil.disk_usage(Path(path).anchor or path)
             free = format_size(usage.free)
         except Exception:
-            free = "未知"
+            free = Message("未知")
         self._info.set_rows(
             [
                 ("最终路径", path),
                 ("可用磁盘空间", free),
-                ("预计下载", "CPU 约数百 MB；NVIDIA CUDA 约 3–4 GB"),
-                ("解压后占用", "根据设备与依赖版本约 1–7 GB"),
+                ("预计下载", Message("CPU 约数百 MB；NVIDIA CUDA 约 3–4 GB")),
+                ("解压后占用", Message("根据设备与依赖版本约 1–7 GB")),
             ]
         )
 
     def _browse(self) -> None:
-        directory = QFileDialog.getExistingDirectory(self, "选择安装目录")
+        directory = QFileDialog.getExistingDirectory(self, t("选择安装目录"))
         if directory:
             self._path_edit.setText(str(resolve_install_path(directory)))
         self._refresh_info()
@@ -397,23 +395,23 @@ class ConfirmStep(WizardStep):
             self._choice_ready = True
             choice_rows = [
                 ("设备方案", device_label),
-                ("预计下载", f"约 {format_size(download_bytes)}"),
+                ("预计下载", Message("约 {size}", size=format_size(download_bytes))),
             ]
         except Exception as exc:
             self._choice_ready = False
             choice_rows = [
-                ("设备方案", "检测失败"),
+                ("设备方案", Message("检测失败")),
                 ("无法继续", str(exc)),
             ]
         rows = [
             ("安装目录", snap.install_dir),
-            ("安装内容", "PyMSS 托管 Runtime（独立 Python，不影响系统环境）"),
+            ("安装内容", Message("PyMSS 托管 Runtime（独立 Python，不影响系统环境）")),
             *choice_rows,
         ]
         if reuse:
-            rows.append(("模型", "稍后扫描并复用已有 MSST 模型"))
+            rows.append(("模型", Message("稍后扫描并复用已有 MSST 模型")))
         else:
-            rows.append(("模型", "按需下载，此步骤不下载"))
+            rows.append(("模型", Message("按需下载，此步骤不下载")))
         self._summary.set_rows(rows)
 
     def can_proceed(self) -> bool:
@@ -440,14 +438,14 @@ class ProgressStep(WizardStep):
         self._bar = ProgressBar(self)
         self._bar.setRange(0, 1000)
         layout.addWidget(self._bar)
-        self._status = CaptionLabel("准备下载…", self)
+        self._status = caption(CaptionLabel("准备下载…", self))
         self._status.setWordWrap(True)
         layout.addWidget(self._status)
-        hint = CaptionLabel(
+        hint = caption(CaptionLabel(
             "下载完成后还需要解压、安装和校验，可能需要几分钟；"
             "点击底部「取消」可中止安装。",
             self,
-        )
+        ))
         hint.setWordWrap(True)
         layout.addWidget(hint)
         layout.addStretch(1)
@@ -466,22 +464,22 @@ class ProgressStep(WizardStep):
             ratio = snapshot.download_done / snapshot.download_total
             self._bar.setValue(int(ratio * 1000))
             if snapshot.download_done >= snapshot.download_total:
-                self._status.setText(
-                    "下载完成，正在解压并安装音频分离组件，请耐心等待…"
-                )
+                bind(self._status.setText, "下载完成，正在解压并安装音频分离组件，请耐心等待…")
             else:
-                self._status.setText(
-                    f"正在下载音频分离组件：{format_size(snapshot.download_done)} / "
-                    f"{format_size(snapshot.download_total)}"
+                bind(
+                    self._status.setText,
+                    "正在下载音频分离组件：{done} / {total}",
+                    done=format_size(snapshot.download_done),
+                    total=format_size(snapshot.download_total),
                 )
         elif snapshot.state == ServiceState.RUNTIME_VERIFYING:
             self._bar.setValue(1000)
-            self._status.setText("正在校验安装并启动服务检查…")
+            bind(self._status.setText, "正在校验安装并启动服务检查…")
         elif snapshot.state == ServiceState.LOCATION_REQUIRED:
-            self._status.setText("下载已取消。")
+            bind(self._status.setText, "下载已取消。")
         elif snapshot.state == ServiceState.ERROR:
             self._bar.setValue(0)
-            self._status.setText(f"安装失败：{snapshot.error or '请检查日志后重试。'}")
+            bind(self._status.setText, "安装失败：{error}", error=snapshot.error or t('请检查日志后重试。'))
 
 
 class MsstMappingStep(WizardStep):
@@ -508,12 +506,12 @@ class MsstMappingStep(WizardStep):
         root_row.setContentsMargins(0, 0, 0, 0)
         root_row.setSpacing(8)
         self._root_edit = LineEdit(self)
-        self._root_edit.setPlaceholderText("选择 MSST-WebUI 根目录")
+        bind(self._root_edit.setPlaceholderText, "选择 MSST-WebUI 根目录")
         root_row.addWidget(self._root_edit, 1)
-        browse = PushButton(FIF.FOLDER, "浏览", self)
+        browse = caption(PushButton(FIF.FOLDER, "浏览", self))
         browse.clicked.connect(self._browse)
         root_row.addWidget(browse)
-        self._scan_button = PrimaryPushButton(FIF.SEARCH, "开始扫描", self)
+        self._scan_button = caption(PrimaryPushButton(FIF.SEARCH, "开始扫描", self))
         self._scan_button.clicked.connect(self._scan)
         root_row.addWidget(self._scan_button)
         layout.addLayout(root_row)
@@ -529,13 +527,13 @@ class MsstMappingStep(WizardStep):
             head = QHBoxLayout()
             head.setContentsMargins(0, 0, 0, 0)
             head.setSpacing(8)
-            head.addWidget(StrongBodyLabel(spec.title, row_card))
+            head.addWidget(caption(StrongBodyLabel(spec.title, row_card)))
             pill = PillLabel(row_card)
             pill.set_state("未扫描", StateLevel.INFO)
             head.addWidget(pill)
             head.addStretch(1)
             details_button = ToolButton(FIF.CARE_DOWN_SOLID, row_card)
-            details_button.setToolTip("查看详情")
+            bind(details_button.setToolTip, "查看详情")
             head.addWidget(details_button)
             row_layout.addLayout(head)
 
@@ -559,9 +557,9 @@ class MsstMappingStep(WizardStep):
             self._status_pills[task] = pill
             self._detail_labels[task] = detail
 
-        note = CaptionLabel(
+        note = caption(CaptionLabel(
             "三个任务不必一次全部映射；未映射的任务以后按需下载推荐模型即可。", self
-        )
+        ))
         note.setWordWrap(True)
         layout.addWidget(note)
         layout.addStretch(1)
@@ -582,7 +580,7 @@ class MsstMappingStep(WizardStep):
         button.setIcon(FIF.CARE_UP_SOLID.icon() if show else FIF.CARE_DOWN_SOLID.icon())
 
     def _browse(self) -> None:
-        directory = QFileDialog.getExistingDirectory(self, "选择 MSST-WebUI 根目录")
+        directory = QFileDialog.getExistingDirectory(self, t("选择 MSST-WebUI 根目录"))
         if directory:
             self._root_edit.setText(directory)
 
@@ -595,18 +593,18 @@ class MsstMappingStep(WizardStep):
     def _on_scan_started(self) -> None:
         self._scanning = True
         self._scan_button.setEnabled(False)
-        self._scan_button.setText("扫描中…")
+        bind(self._scan_button.setText, "扫描中…")
         for task, combo in self._combos.items():
             combo.clear()
             combo.setEnabled(False)
             self._status_pills[task].set_state("扫描中", StateLevel.BUSY)
-            self._detail_labels[task].setText("")
+            bind(self._detail_labels[task].setText, "")
         self.wizard.refresh_footer()
 
     def _on_scan_finished(self, candidates) -> None:
         self._scanning = False
         self._scan_button.setEnabled(True)
-        self._scan_button.setText("重新扫描")
+        bind(self._scan_button.setText, "重新扫描")
         self._candidates = [
             candidate
             for candidate in candidates
@@ -616,7 +614,7 @@ class MsstMappingStep(WizardStep):
             combo.clear()
             task_candidates = [c for c in self._candidates if c.task is task]
             bindable = [candidate for candidate in task_candidates if candidate.bindable]
-            combo.addItem("不映射（以后按需下载推荐模型）", "")
+            combo.addItem(t("不映射（以后按需下载推荐模型）"), "")
             for candidate in bindable:
                 combo.addItem(candidate.display_name, candidate.candidate_id)
             if bindable:
@@ -633,18 +631,18 @@ class MsstMappingStep(WizardStep):
             else:
                 combo.setEnabled(False)
                 self._status_pills[task].set_state("未发现候选", StateLevel.INFO)
-                self._detail_labels[task].setText("")
+                bind(self._detail_labels[task].setText, "")
         self.wizard.refresh_footer()
 
     def _on_scan_failed(self, message: str) -> None:
         self._scanning = False
         self._scan_button.setEnabled(True)
-        self._scan_button.setText("重试扫描")
+        bind(self._scan_button.setText, "重试扫描")
         for task, combo in self._combos.items():
             combo.clear()
             combo.setEnabled(False)
             self._status_pills[task].set_state("扫描失败", StateLevel.ERROR)
-            self._detail_labels[task].setText(message)
+            bind(self._detail_labels[task].setText, "{value}", value=message)
         self.wizard.refresh_footer()
 
     def _candidate_by_id(self, candidate_id: str) -> ExternalModelCandidate | None:
@@ -654,11 +652,13 @@ class MsstMappingStep(WizardStep):
         )
 
     def _set_candidate_detail(self, task: TaskType, candidate: ExternalModelCandidate) -> None:
-        self._detail_labels[task].setText(
-            f"架构：{candidate.architecture or '未知'}\n"
-            f"权重：{candidate.model_path or '—'}\n"
-            f"配置：{candidate.config_path or '—'}\n"
-            f"{candidate.detail}"
+        bind(
+            self._detail_labels[task].setText,
+            "架构：{architecture}\n权重：{path}\n配置：{config}\n{detail}",
+            architecture=candidate.architecture or t('未知'),
+            path=candidate.model_path or '—',
+            config=candidate.config_path or '—',
+            detail=candidate.detail,
         )
 
     def _update_candidate_detail(self, task: TaskType) -> None:
@@ -668,7 +668,7 @@ class MsstMappingStep(WizardStep):
         if candidate is None:
             if combo.isEnabled():
                 self._status_pills[task].set_state("未映射", StateLevel.INFO)
-                self._detail_labels[task].setText("该任务以后按需下载工作台推荐模型。")
+                bind(self._detail_labels[task].setText, "该任务以后按需下载工作台推荐模型。")
             return
         self._status_pills[task].set_state(candidate.status, StateLevel.SUCCESS)
         self._set_candidate_detail(task, candidate)
@@ -720,9 +720,9 @@ class ConnectStep(WizardStep):
         exe_row.setContentsMargins(30, 0, 0, 0)
         exe_row.setSpacing(8)
         self._exe_edit = LineEdit(self._exe_row)
-        self._exe_edit.setPlaceholderText("例如 D:/tools/pymss/runtime/python.exe")
+        bind(self._exe_edit.setPlaceholderText, "例如 D:/tools/pymss/runtime/python.exe")
         if sys.platform == "darwin":
-            self._exe_edit.setPlaceholderText("选择 Pymss Studio.app 或 Python 解释器")
+            bind(self._exe_edit.setPlaceholderText, "选择 Pymss Studio.app 或 Python 解释器")
             from .studio_runtime import discover_studio
 
             studio = discover_studio()
@@ -730,7 +730,7 @@ class ConnectStep(WizardStep):
                 self._exe_edit.setText(str(studio))
         self._exe_edit.textChanged.connect(lambda _t: self.wizard.refresh_footer())
         exe_row.addWidget(self._exe_edit, 1)
-        browse = PushButton(FIF.FOLDER, "浏览", self._exe_row)
+        browse = caption(PushButton(FIF.FOLDER, "浏览", self._exe_row))
         browse.clicked.connect(self._browse_exe)
         exe_row.addWidget(browse)
         layout.addWidget(self._exe_row)
@@ -739,9 +739,9 @@ class ConnectStep(WizardStep):
         model_row = QHBoxLayout(self._model_row)
         model_row.setContentsMargins(30, 0, 0, 0)
         self._model_edit = LineEdit(self._model_row)
-        self._model_edit.setPlaceholderText("已有模型目录（可选；留空使用 PyMSS 默认缓存）")
+        bind(self._model_edit.setPlaceholderText, "已有模型目录（可选；留空使用 PyMSS 默认缓存）")
         model_row.addWidget(self._model_edit, 1)
-        model_browse = PushButton(FIF.FOLDER, "模型目录", self._model_row)
+        model_browse = caption(PushButton(FIF.FOLDER, "模型目录", self._model_row))
         model_browse.clicked.connect(self._browse_models)
         model_row.addWidget(model_browse)
         layout.addWidget(self._model_row)
@@ -753,7 +753,7 @@ class ConnectStep(WizardStep):
         url_row.setContentsMargins(30, 0, 0, 0)
         url_row.setSpacing(8)
         self._url_edit = LineEdit(self._url_row)
-        self._url_edit.setPlaceholderText("例如 http://127.0.0.1:8000")
+        bind(self._url_edit.setPlaceholderText, "例如 http://127.0.0.1:8000")
         self._url_edit.textChanged.connect(lambda _t: self.wizard.refresh_footer())
         url_row.addWidget(self._url_edit, 1)
         layout.addWidget(self._url_row)
@@ -763,7 +763,7 @@ class ConnectStep(WizardStep):
         api_key_row.setContentsMargins(30, 0, 0, 0)
         api_key_row.setSpacing(8)
         self._api_key_edit = LineEdit(self._api_key_row)
-        self._api_key_edit.setPlaceholderText("API key（服务未启用认证时可留空）")
+        bind(self._api_key_edit.setPlaceholderText, "API key（服务未启用认证时可留空）")
         self._api_key_edit.setEchoMode(QLineEdit.EchoMode.Password)
         api_key_row.addWidget(self._api_key_edit, 1)
         layout.addWidget(self._api_key_row)
@@ -795,16 +795,16 @@ class ConnectStep(WizardStep):
             # Qt's native open panel can descend into .app packages. A directory
             # picker explicitly lets the user select the bundle itself.
             path = QFileDialog.getExistingDirectory(
-                self, "选择 Pymss Studio.app（也可在输入框填写 Python 路径）", "/Applications",
+                self, t("选择 Pymss Studio.app（也可在输入框填写 Python 路径）"), "/Applications",
                 QFileDialog.Option.ShowDirsOnly | QFileDialog.Option.DontUseNativeDialog,
             )
         else:
-            path, _ = QFileDialog.getOpenFileName(self, "选择 PyMSS 可执行环境")
+            path, _ = QFileDialog.getOpenFileName(self, t("选择 PyMSS 可执行环境"))
         if path:
             self._exe_edit.setText(path)
 
     def _browse_models(self) -> None:
-        path = QFileDialog.getExistingDirectory(self, "选择已有 PyMSS 模型目录")
+        path = QFileDialog.getExistingDirectory(self, t("选择已有 PyMSS 模型目录"))
         if path:
             self._model_edit.setText(path)
 
@@ -842,13 +842,13 @@ class MsstConnectStep(WizardStep):
         row = QHBoxLayout()
         row.setContentsMargins(0, 0, 0, 0)
         row.setSpacing(8)
-        row.addWidget(BodyLabel("MSST 目录", self))
+        row.addWidget(caption(BodyLabel("MSST 目录", self)))
         self._root_edit = LineEdit(self)
         self._root_edit.setReadOnly(True)
-        self._root_edit.setPlaceholderText("选择 MSST-WebUI 根目录（含 workenv 与 inference）")
+        bind(self._root_edit.setPlaceholderText, "选择 MSST-WebUI 根目录（含 workenv 与 inference）")
         self._root_edit.textChanged.connect(lambda _t: self.wizard.refresh_footer())
         row.addWidget(self._root_edit, 1)
-        browse = PushButton(FIF.FOLDER, "浏览", self)
+        browse = caption(PushButton(FIF.FOLDER, "浏览", self))
         browse.clicked.connect(self._browse)
         row.addWidget(browse)
         layout.addLayout(row)
@@ -867,7 +867,7 @@ class MsstConnectStep(WizardStep):
         layout.addStretch(1)
 
     def _browse(self) -> None:
-        directory = QFileDialog.getExistingDirectory(self, "选择 MSST-WebUI 根目录")
+        directory = QFileDialog.getExistingDirectory(self, t("选择 MSST-WebUI 根目录"))
         if not directory:
             return
         from krok_helper.audio_processing.separation.msst_env import (
@@ -906,7 +906,7 @@ class CapabilityStep(WizardStep):
         self._rows.setContentsMargins(0, 0, 0, 0)
         self._rows.setSpacing(4)
         layout.addLayout(self._rows)
-        retry = PushButton(FIF.SYNC, "重新检测", self)
+        retry = caption(PushButton(FIF.SYNC, "重新检测", self))
         retry.clicked.connect(self.on_enter)
         layout.addWidget(retry, 0, Qt.AlignmentFlag.AlignLeft)
         layout.addStretch(1)
@@ -946,8 +946,10 @@ class CapabilityStep(WizardStep):
         self._clear_rows()
         row = QHBoxLayout()
         name = environment_label(self.wizard.flow)
-        detail = "环境与推理能力" if name == "MSST" else "环境与服务能力"
-        row.addWidget(BodyLabel(f"正在检测 {name} {detail}…", self))
+        label = BodyLabel("", self)
+        template = "正在检测 {name} 环境与推理能力…" if name == "MSST" else "正在检测 {name} 环境与服务能力…"
+        bind(label.setText, template, name=name)
+        row.addWidget(label)
         row.addStretch(1)
         self._rows.addLayout(row)
 
@@ -972,7 +974,7 @@ class CapabilityStep(WizardStep):
         self._all_ok = False
         row = QHBoxLayout()
         row.addWidget(IconWidget(FIF.CLOSE.icon(), self))
-        label = BodyLabel(message or "能力检测失败", self)
+        label = BodyLabel(message, self) if message else caption(BodyLabel("能力检测失败", self))
         label.setWordWrap(True)
         row.addWidget(label, 1)
         self._rows.addLayout(row)
@@ -1011,23 +1013,20 @@ class DoneStep(WizardStep):
     def on_enter(self) -> None:
         snap = self.backend.snapshot()
         if self.wizard.flow == FLOW_MSST:
-            self._text.setText(
-                "已接入你的 MSST 环境，三个任务已按推荐模型自动映射。\n"
-                "接下来在工作区启动即可开始分离；模型仍留在 MSST 目录，未被复制或修改。"
-            )
+            bind(self._text.setText, "已接入你的 MSST 环境，三个任务已按推荐模型自动映射。\n"
+                "接下来在工作区启动即可开始分离；模型仍留在 MSST 目录，未被复制或修改。")
         elif self.wizard.flow == FLOW_EXISTING:
-            self._text.setText("已连接已有 PyMSS 环境，服务就绪。")
+            bind(self._text.setText, "已连接已有 PyMSS 环境，服务就绪。")
         elif self.wizard.flow == FLOW_REMAP_MSST:
-            self._text.setText("MSST 模型映射已更新；托管服务会重新加载模型清单。")
+            bind(self._text.setText, "MSST 模型映射已更新；托管服务会重新加载模型清单。")
         elif self.wizard.flow == FLOW_UPGRADE:
-            self._text.setText(
-                f"PyMSS 托管 Runtime 已更新：{snap.install_dir}\n"
-                "已有模型、MSST 映射、缓存与日志均已保留。"
+            bind(
+                self._text.setText,
+                "PyMSS 托管 Runtime 已更新：{path}\n已有模型、MSST 映射、缓存与日志均已保留。",
+                path=snap.install_dir,
             )
         else:
-            self._text.setText(
-                f"安装完成：{snap.install_dir}\n接下来在工作区启动服务即可。"
-            )
+            bind(self._text.setText, "安装完成：{path}\n接下来在工作区启动服务即可。", path=snap.install_dir)
 
 
 class WizardView(QWidget):
@@ -1077,11 +1076,11 @@ class WizardView(QWidget):
         footer = QHBoxLayout()
         footer.setContentsMargins(0, 0, 0, 0)
         footer.setSpacing(8)
-        self._back_button = PushButton(FIF.RETURN, "返回", column)
+        self._back_button = caption(PushButton(FIF.RETURN, "返回", column))
         self._back_button.clicked.connect(self._go_back)
-        self._cancel_button = PushButton(FIF.CLOSE, "取消", column)
+        self._cancel_button = caption(PushButton(FIF.CLOSE, "取消", column))
         self._cancel_button.clicked.connect(self._cancel)
-        self._primary_button = PrimaryPushButton("下一步", column)
+        self._primary_button = caption(PrimaryPushButton("下一步", column))
         self._primary_button.setMinimumWidth(120)
         self._primary_button.clicked.connect(self._go_next)
         footer.addWidget(self._back_button)
@@ -1147,8 +1146,8 @@ class WizardView(QWidget):
         step = self._steps[self._index]
         self._stack.setCurrentWidget(step)
         self._stepper.set_current(self._index)
-        self._step_title.setText(step.title)
-        self._step_hint.setText(step.hint)
+        bind(self._step_title.setText, step.title)
+        bind(self._step_hint.setText, step.hint)
         self._step_hint.setVisible(bool(step.hint))
         step.on_enter()
         self.refresh_footer()
@@ -1165,7 +1164,7 @@ class WizardView(QWidget):
             in {ServiceState.RUNTIME_DOWNLOADING, ServiceState.RUNTIME_VERIFYING}
         )
         self._back_button.setEnabled(self._index > 0 and not runtime_busy)
-        self._primary_button.setText(step.primary_label)
+        bind(self._primary_button.setText, step.primary_label)
         self._primary_button.setEnabled(step.can_proceed())
 
     def _go_next(self) -> None:
@@ -1178,6 +1177,14 @@ class WizardView(QWidget):
             return
         self._index += 1
         self._show_current()
+
+    def retranslate_ui(self) -> None:
+        self._stepper.update()
+        for step in self._steps:
+            if isinstance(step, MsstMappingStep):
+                for combo in step._combos.values():
+                    if combo.count() and combo.itemData(0) == "":
+                        combo.setItemText(0, t("不映射（以后按需下载推荐模型）"))
 
     def _go_back(self) -> None:
         current = self._steps[self._index] if self._steps else None

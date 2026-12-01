@@ -97,6 +97,54 @@ def test_material_handoff_lands_in_the_cards(page) -> None:
     assert ("toast", "伴奏已交给下一步") in calls
 
 
+def test_long_material_paths_fit_a_narrow_workbench(page):
+    widget, _ = page
+    path = Path("D:/素材") / ("long_folder_name_" * 10) / ("long_file_name_" * 15 + ".mp4")
+    widget.resize(988, 665)
+    widget.show()
+    widget.set_video_path(path)
+    QApplication.processEvents()
+    assert widget.width() == 988
+    assert widget.minimumSizeHint().width() <= 988
+    assert widget.video_zone.toolTip() == str(path)
+    assert widget.output_dir_label.toolTip() == widget.output_dir_label.text()
+
+
+def test_retranslate_while_muxing_keeps_inputs_task_and_log(page, tmp_path, monkeypatch):
+    import json
+    from krok_helper.hires import page as hires
+
+    widget, _ = page
+    video = tmp_path / "原唱音频.mp4"
+    tracks = [tmp_path / "伴奏.wav", tmp_path / "準備完了.wav"]
+    for path in (video, *tracks):
+        path.touch()
+    widget.set_video_path(video, pre_roll_audio_path=str(tracks[0]))
+    widget.add_off_vocal_paths(tracks)
+    widget.off_vocal_zone._go_to(1, animate=False)
+    widget.pre_roll_edit.setText("1.20")
+    widget.set_ffmpeg_dir_text(str(tmp_path))
+    task = SimpleNamespace(isRunning=lambda: True)
+    widget._task = task
+    widget._set_hires_status("处理中…（共 {total} 个输出）", total=2)
+    widget.hires_start_button.setEnabled(False)
+    widget.hires_log.setPlainText("FFmpeg\n原始日志")
+    entries = json.loads((PAGE.parents[1] / "assets/i18n/hires.json").read_text(encoding="utf-8"))["HiRes"]
+    for index in (0, 1):
+        monkeypatch.setattr(hires, "tr", lambda ctx, source: entries[source][index])
+        widget.retranslate_ui()
+        assert widget.hires_status_label.text() == entries["处理中…（共 {total} 个输出）"][index].format(total=2)
+        assert widget.on_vocal_zone.title_label.text() == entries["原唱音频"][index]
+        assert widget.off_vocal_zone.path_label.text() == str(tracks[1])
+        assert widget.video_zone.path_label.text() == str(video)
+        assert widget.pre_roll_edit.text() == "1.20"
+        assert widget.pre_roll_audio_edit.text() == str(tracks[0])
+        assert widget.hires_ffmpeg_label.text() == str(tmp_path)
+        assert widget.hires_log.toPlainText() == "FFmpeg\n原始日志"
+        assert widget.running_tasks() == [task]
+        assert not widget.hires_start_button.isEnabled()
+
+
 @pytest.mark.parametrize("zone_name", ["on_vocal_zone", "video_zone"])
 def test_removing_a_single_material_only_clears_its_card(page, tmp_path, zone_name) -> None:
     """实际点击 ×，检查其他卡片，再向刚清空的卡片拖入新素材。"""

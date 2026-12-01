@@ -13,6 +13,9 @@ import math
 from pathlib import Path
 from typing import Any, Callable, Optional, Sequence
 
+from ..render_text import render_text
+from .text import add_choice, bind, caption, icon_tip, t
+
 from PyQt6.QtCore import (
     QEvent,
     QPoint,
@@ -53,6 +56,7 @@ from PyQt6.QtWidgets import (
     QWIDGETSIZE_MAX,
 )
 from qfluentwidgets import (
+    FlowLayout,
     Action,
     CaptionLabel,
     CheckBox,
@@ -243,6 +247,7 @@ from krok_helper.subtitle_render.domain.models import (
     ZOOM_PULSE_PEAK_PCT_DEFAULT,
     clamp_zoom_pulse_peak_pct,
     effective_karaoke_animation,
+    layout_capacity,
     layout_display_name,
     LYRICS_LAYOUT_CHAR_FIELDS,
     materialize_ruby_decoration_changes,
@@ -350,6 +355,14 @@ _AUTO_ROLE_COLORS = (
     "#EC4899",
 )
 _DEFAULT_FONT_WEIGHTS = (400, 500, 600, 700, 800, 900)
+_SCHEME_HELP = (
+    "选择要编辑哪一套样式。\n"
+    "「全局默认」：所有字幕的基础样式，角色方案里没单独设置的属性都沿用它。\n"
+    "「标题」：标题文字专用的样式（在「标题」页开启标题后生效），"
+    "不参与歌词分色。\n"
+    "其余条目：角色方案。通过歌词列表「角色」列、逐字符分配或"
+    "「自动识别和声」把角色分给文字后，这些文字就按对应方案渲染。"
+)
 _FONT_WEIGHT_LABELS = {
     100: "极细",
     200: "特细",
@@ -448,7 +461,7 @@ def _available_font_weights(family: str) -> tuple[int, ...]:
 
 def _font_weight_label(weight: int) -> str:
     label = _FONT_WEIGHT_LABELS.get(int(weight), "字重")
-    return f"{label} {int(weight)}"
+    return t("{weight} {value}", weight=t(label), value=int(weight))
 
 
 # 标准字重预设：与真实字重（含可变字体命名实例）合并成完整选项表。
@@ -487,10 +500,10 @@ def _font_weight_combo_items(family: str) -> tuple[tuple[int, str], ...]:
         label = _font_weight_label(weight)
         style = style_names.get(weight)
         if style is not None and style.casefold() not in _GENERIC_FONT_STYLE_NAMES:
-            label += f" · {style}"
+            label = t("{label} · {style}", label=label, style=style)
         mark = resolve_weight_plan(str(family), weight).mark
         if mark:
-            label += f"（{mark}）"
+            label = t("{label}（{mark}）", label=label, mark=t(mark))
         items.append((weight, label))
     result = tuple(items)
     if len(_FONT_WEIGHT_ITEMS_CACHE) > 64:
@@ -840,7 +853,7 @@ class _TitleTagDialog(QDialog):
         parent: Optional[QWidget] = None,
     ) -> None:
         super().__init__(parent)
-        self.setWindowTitle("可用标签")
+        bind(self.setWindowTitle, "可用标签")
         self.setModal(True)
         self.setMinimumSize(420, 300)
         self._tag_rows = list(tags)
@@ -848,11 +861,11 @@ class _TitleTagDialog(QDialog):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(16, 16, 16, 16)
         layout.setSpacing(10)
-        hint = QLabel(
+        hint = caption(QLabel(
             "以下标签读自当前字幕源文件（已排除 @Emoji 图片标签）。"
             "双击或选中后点「插入」，把 {占位符} 加到标题文字光标处；"
             "插入后窗口不关闭，可调整光标继续插入。"
-        )
+        ))
         hint.setWordWrap(True)
         themed(hint, lambda: f"color: {palette().text_secondary}; font-size: 9pt;")
         layout.addWidget(hint)
@@ -882,11 +895,11 @@ class _TitleTagDialog(QDialog):
         button_layout = QHBoxLayout(button_row)
         button_layout.setContentsMargins(0, 0, 0, 0)
         button_layout.setSpacing(8)
-        insert_button = QPushButton("插入", button_row)
+        insert_button = caption(QPushButton("插入", button_row))
         insert_button.setMinimumHeight(32)
         insert_button.setDefault(True)
         insert_button.clicked.connect(self._emit_chosen)
-        close_button = QPushButton("关闭", button_row)
+        close_button = caption(QPushButton("关闭", button_row))
         close_button.setMinimumHeight(32)
         close_button.clicked.connect(self.accept)
         button_layout.addStretch(1)
@@ -1126,7 +1139,7 @@ class PropertyPanel(QWidget):
         if self._appearance_only:
             self._lower_ruby_editor_mode = True
             self._singer_combo = FluentComboBox(self)
-            self._singer_combo.addItem("全局默认", _GLOBAL_SCHEME_KEY)
+            add_choice(self._singer_combo, "全局默认", _GLOBAL_SCHEME_KEY)
             self._singer_combo.hide()
             self._font_color_section = self._make_font_color_section()
             root.addWidget(self._font_color_section)
@@ -1145,7 +1158,7 @@ class PropertyPanel(QWidget):
 
         self._navigation = PropertyPageNavigation(navigation_row)
         self._navigation.setObjectName("PropertyNavigation")
-        self._navigation.setAccessibleName("字幕属性分类")
+        bind(self._navigation.setAccessibleName, "字幕属性分类")
         self._navigation.currentItemChanged.connect(self._on_navigation_changed)
         self._navigation_scroll = PropertyNavigationScrollArea(navigation_row)
         self._navigation_scroll.setWidget(self._navigation)
@@ -1227,6 +1240,11 @@ class PropertyPanel(QWidget):
                 Qt.AlignmentFlag.AlignVCenter,
             )
 
+    def resizeEvent(self, event) -> None:  # noqa: N802
+        super().resizeEvent(event)
+        if hasattr(self, "_role_navigation_layout"):
+            self._fit_role_navigation()
+
     def _add_navigation_page(
         self,
         page: QWidget,
@@ -1245,8 +1263,8 @@ class PropertyPanel(QWidget):
             }[route_key],
         )
         item = self._navigation.widget(route_key)
-        item.setAccessibleName(label)
-        page.setAccessibleName(label)
+        bind(item.setAccessibleName, label)
+        bind(page.setAccessibleName, label)
 
     def _on_navigation_changed(self, route_key: str) -> None:
         index = property_page_index(route_key)
@@ -2331,7 +2349,7 @@ class PropertyPanel(QWidget):
                 ] != [value for _label, value in options]:
                     combo.clear()
                     for label, value in options:
-                        combo.addItem(label, value)
+                        add_choice(combo, label, value)
                 combo.setCurrentIndex(max(0, combo.findData(mode)))
             finally:
                 combo.blockSignals(False)
@@ -2556,7 +2574,10 @@ class PropertyPanel(QWidget):
             if selected and selected not in names:
                 entries.append((selected, selected))
             for label, value in entries:
-                combo.addItem(label, value)
+                if value in (SCANLINE_GLOBAL_ROLE_KEY, TITLE_SCHEME_NAME):
+                    add_choice(combo, label, value)
+                else:
+                    combo.addItem(label, value)
             combo.setCurrentIndex(max(0, combo.findData(selected)))
             combo.setEnabled(bool(combo.count()))
         finally:
@@ -2639,9 +2660,9 @@ class PropertyPanel(QWidget):
         try:
             weight_combo.clear()
             if inheritance_label is not None:
-                weight_combo.addItem(inheritance_label, 0)
+                add_choice(weight_combo, inheritance_label, 0)
             for weight, label in items:
-                weight_combo.addItem(label, weight)
+                add_choice(weight_combo, label, weight)
             weight_combo.setCurrentIndex(
                 max(0, weight_combo.findData(selected_weight))
             )
@@ -2749,7 +2770,7 @@ class PropertyPanel(QWidget):
         self._letter_spacing_spin.setSizePolicy(
             QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed
         )
-        self._letter_spacing_spin.setToolTip(
+        bind(self._letter_spacing_spin.setToolTip,
             "同一行内相邻字形之间的额外间距（N3 字間），可为负让文字收紧；"
             "默认 7px 来自 N3。"
         )
@@ -2763,7 +2784,7 @@ class PropertyPanel(QWidget):
         self._space_width_spin.setSizePolicy(
             QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed
         )
-        self._space_width_spin.setToolTip(
+        bind(self._space_width_spin.setToolTip,
             "半角空格的渲染宽度相对原字体的百分比；日文歌词里的英文词间距用它微调。"
         )
         self._space_width_spin.valueChanged.connect(
@@ -3155,15 +3176,15 @@ class PropertyPanel(QWidget):
     def _show_color_info_paste_success(self, kind: str) -> None:
         InfoBar.success(
             title="粘贴成功",
-            content=f"{kind}信息已应用到当前图层。",
+            content=t("{kind}信息已应用到当前图层。", kind=t(kind)),
             parent=self,
             duration=2500,
         )
 
     def _show_color_info_paste_invalid(self, kind: str, reason: str) -> None:
         InfoBar.warning(
-            title=f"无法直接粘贴{kind}信息",
-            content=f"{reason} 请在弹出的窗口中检查或修改。",
+            title=t("无法直接粘贴{kind}信息", kind=t(kind)),
+            content=t("{reason} 请在弹出的窗口中检查或修改。", reason=reason),
             parent=self,
             duration=3500,
         )
@@ -3249,11 +3270,12 @@ class PropertyPanel(QWidget):
         nav.setSizePolicy(
             QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed
         )
-        row_layout = QHBoxLayout(nav)
+        row_layout = FlowLayout(nav)
         self._role_navigation_layout = row_layout
         self._role_navigation_action: Optional[QWidget] = None
         row_layout.setContentsMargins(6, 6, 6, 6)
-        row_layout.setSpacing(4)
+        row_layout.setHorizontalSpacing(4)
+        row_layout.setVerticalSpacing(4)
 
         # 单行排布：角色下拉吸收剩余宽度，操作收成紧凑图标按钮。
         # 内部仍叫 _singer_combo（少改动），但现在装的是「角色」：全局默认 + 各角色名。
@@ -3264,22 +3286,22 @@ class PropertyPanel(QWidget):
             QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed
         )
         self._singer_combo.currentIndexChanged.connect(self._on_scheme_combo_changed)
-        row_layout.addWidget(self._singer_combo, 1)
+        row_layout.addWidget(self._singer_combo)
 
         self._add_scheme_button = FluentTransparentToolButton(FIF.ADD, nav)
-        self._add_scheme_button.setToolTip("新建角色")
+        icon_tip(self._add_scheme_button, "新建角色")
         self._add_scheme_button.clicked.connect(lambda _checked=False: self._add_custom_scheme())
         self._rename_role_button = FluentTransparentToolButton(FIF.EDIT, nav)
-        self._rename_role_button.setToolTip("重命名当前角色")
+        icon_tip(self._rename_role_button, "重命名当前角色")
         self._rename_role_button.clicked.connect(lambda _checked=False: self._rename_current_role())
         self._delete_role_button = FluentTransparentToolButton(FIF.DELETE, nav)
-        self._delete_role_button.setToolTip("删除当前角色")
+        icon_tip(self._delete_role_button, "删除当前角色")
         self._delete_role_button.clicked.connect(lambda _checked=False: self._delete_current_role())
         self._manage_presets_button = FluentTransparentToolButton(FIF.PALETTE, nav)
-        self._manage_presets_button.setToolTip("管理样式预设库")
+        icon_tip(self._manage_presets_button, "管理样式预设库")
         self._manage_presets_button.clicked.connect(lambda _checked=False: self._open_preset_manager())
         self._save_scheme_button = FluentTransparentToolButton(FIF.SAVE, nav)
-        self._save_scheme_button.setToolTip("保存当前方案")
+        icon_tip(self._save_scheme_button, "保存当前方案")
         self._save_scheme_button.clicked.connect(
             lambda _checked=False: self._save_current_scheme()
         )
@@ -3292,17 +3314,15 @@ class PropertyPanel(QWidget):
         ):
             btn.setFixedSize(30, 30)
             btn.setCursor(Qt.CursorShape.PointingHandCursor)
-            # 图标按钮无文字，可访问名沿用中文提示
-            btn.setAccessibleName(btn.toolTip())
-            row_layout.addWidget(btn, 0)
+            row_layout.addWidget(btn)
 
-        self._font_preview_button = FluentPushButton("显示/隐藏预览", nav)
+        self._font_preview_button = caption(FluentPushButton("显示/隐藏预览", nav))
         self._font_preview_button.setFixedSize(
             self._font_preview_button.sizeHint().width(), 30
         )
-        self._font_preview_button.setToolTip("显示/隐藏预览")
+        bind(self._font_preview_button.setToolTip, "显示或隐藏样式预览")
         self._font_preview_button.clicked.connect(self._toggle_font_preview)
-        row_layout.addWidget(self._font_preview_button, 0)
+        row_layout.addWidget(self._font_preview_button)
 
         themed(
             nav,
@@ -3388,8 +3408,9 @@ class PropertyPanel(QWidget):
                         and bool(normalized.source.path)
                         and normalized.source_duration_ms > 0
                     )
-                    hint.setText(
-                        format_roll_source_duration(normalized.source_duration_ms)
+                    bind(
+                        hint.setText,
+                        format_roll_source_duration(normalized.source_duration_ms, format_message=render_text)
                         if timed
                         else ""
                     )
@@ -3454,7 +3475,7 @@ class PropertyPanel(QWidget):
 
     def _choose_solid_color_dialog(self) -> None:
         color = _select_color(
-            QColor(self._solid_color_btn.color), self, "选择纯色背景"
+            QColor(self._solid_color_btn.color), self, t("选择纯色背景")
         )
         if color.isValid():
             self._apply_solid_color(color)
@@ -3682,12 +3703,12 @@ class PropertyPanel(QWidget):
         parts = []
         pages, lines = usage
         if pages:
-            parts.append(f"{pages} 个页面")
+            parts.append(t("{pages} 个页面", pages=pages))
         if lines:
-            parts.append(f"{lines} 行歌词")
+            parts.append(t("{lines} 行歌词", lines=lines))
         if not parts:
             return ""
-        return f"当前工程正在使用该布局（{'、'.join(parts)}）。"
+        return t("当前工程正在使用该布局（{usage}）。", usage='、'.join(parts))
 
     def _title_total_duration_ms(self) -> Optional[int]:
         if self._title_duration_provider is None:
@@ -3715,8 +3736,8 @@ class PropertyPanel(QWidget):
         if not tags:
             fluent_info(
                 self,
-                "暂无可用标签",
-                "当前字幕源没有读到可用的标签；先在前面步骤加载字幕文件。",
+                t("暂无可用标签"),
+                t("当前字幕源没有读到可用的标签；先在前面步骤加载字幕文件。"),
             )
             return
         dialog = _TitleTagDialog(tags, self)
@@ -4051,6 +4072,8 @@ class PropertyPanel(QWidget):
             card.sync_layout_combo(overlay, self._style)
 
     def _layout_display_name(self, style: Style, key: str) -> str:
+        if key == "default":
+            return t("{count} 行布局（默认）", count=layout_capacity(style, key))
         return layout_display_name(style, key)
 
     def _make_lit_section(self) -> QFrame:
@@ -4149,7 +4172,7 @@ class PropertyPanel(QWidget):
 
         self._layout_combo = _WheelFocusedComboBox(nav)
         _compact_control(self._layout_combo)
-        self._layout_combo.setToolTip(
+        bind(self._layout_combo.setToolTip,
             "布局方案（N3 レイアウト設定）：下方「行位置 / 行距 / 余白 / 行布局」"
             "编辑的是当前选中的布局；歌词行可分别引用不同布局（歌词列表右键应用）。"
         )
@@ -4166,24 +4189,24 @@ class PropertyPanel(QWidget):
         combo_row_layout.addWidget(self._layout_combo, 1)
 
         self._add_layout_btn = FluentTransparentToolButton(FIF.ADD, nav)
-        self._add_layout_btn.setToolTip(
+        icon_tip(self._add_layout_btn,
             "新建布局（以当前布局的值复制），只加入当前工程的布局目录。"
         )
         self._add_layout_btn.clicked.connect(lambda _checked=False: self._add_layout_now())
         self._rename_layout_btn = FluentTransparentToolButton(FIF.EDIT, nav)
-        self._rename_layout_btn.setToolTip("重命名当前布局")
+        icon_tip(self._rename_layout_btn, "重命名当前布局")
         self._rename_layout_btn.clicked.connect(
             lambda _checked=False: self._on_rename_layout()
         )
         self._delete_layout_btn = FluentTransparentToolButton(FIF.DELETE, nav)
-        self._delete_layout_btn.setToolTip("删除当前布局")
+        icon_tip(self._delete_layout_btn, "删除当前布局")
         self._delete_layout_btn.clicked.connect(
             lambda _checked=False: self._on_delete_layout()
         )
         # 与角色导航条同构：新建 → 重命名 → 删除 → 库入口 → 保存。
         # 库入口紧邻删除键、位于保存键之前（角色条的「管理样式预设库」同位置）。
         self._layout_library_btn = FluentTransparentToolButton(FIF.PALETTE, nav)
-        self._layout_library_btn.setToolTip(
+        icon_tip(self._layout_library_btn,
             "管理布局库：浏览 / 勾选默认加载 / 重命名 / 删除 / 恢复出厂"
             "预设，或把库中布局载入当前工程。"
         )
@@ -4191,7 +4214,7 @@ class PropertyPanel(QWidget):
             lambda _checked=False: self.layoutLibraryRequested.emit()
         )
         self._save_layout_btn = FluentTransparentToolButton(FIF.SAVE, nav)
-        self._save_layout_btn.setToolTip(
+        icon_tip(self._save_layout_btn,
             "将当前布局保存到布局库并设为默认加载；以后新建的工程中，"
             "相同行数的页面将默认使用该布局；不会应用到当前页面。"
         )
@@ -4207,8 +4230,6 @@ class PropertyPanel(QWidget):
         ):
             btn.setFixedSize(24, 24)
             btn.setCursor(Qt.CursorShape.PointingHandCursor)
-            # 图标按钮无文字，可访问名沿用中文提示
-            btn.setAccessibleName(btn.toolTip())
             combo_row_layout.addWidget(btn, 0)
         layout.addWidget(combo_row)
 
@@ -4234,8 +4255,8 @@ class PropertyPanel(QWidget):
             ("中心位置对齐", "center_position"),
             ("不调整", "none"),
         ]:
-            self._smart_horizontal_combo.addItem(label, value)
-        self._smart_horizontal_combo.setToolTip(
+            add_choice(self._smart_horizontal_combo, label, value)
+        bind(self._smart_horizontal_combo.setToolTip,
             "智能水平配置：短行自动向画面中央收拢。左右余白对齐 = "
             "按页整体判断（N3 默认）；中心位置对齐 = 逐行判断；"
             "不调整 = 行永远贴左右边距，同时关闭单行页居中。"
@@ -4254,8 +4275,8 @@ class PropertyPanel(QWidget):
         assign_btn_layout = QHBoxLayout(assign_btn_row)
         assign_btn_layout.setContentsMargins(0, 0, 0, 0)
         assign_btn_layout.setSpacing(6)
-        self._assign_all_btn = FluentPushButton("应用到全部页", assign_btn_row)
-        self._assign_all_btn.setToolTip(
+        self._assign_all_btn = caption(FluentPushButton("应用到全部页", assign_btn_row))
+        bind(self._assign_all_btn.setToolTip,
             "让当前字幕源的所有页面统一使用当前布局；若该布局无法容纳某一页，"
             "则不会修改。"
         )
@@ -4264,10 +4285,10 @@ class PropertyPanel(QWidget):
                 self._current_layout_index()
             )
         )
-        self._auto_assign_btn = FluentPushButton(
+        self._auto_assign_btn = caption(FluentPushButton(
             "各页按行数自动布局", assign_btn_row
-        )
-        self._auto_assign_btn.setToolTip(
+        ))
+        bind(self._auto_assign_btn.setToolTip,
             "不改变段落和分页；每一页按实际行数使用项目中对应的 1～8 行布局映射。"
         )
         self._auto_assign_btn.clicked.connect(
@@ -4299,7 +4320,7 @@ class PropertyPanel(QWidget):
             return
         position = self._current_layout_values().get("line_y_position")
         if hasattr(self, "_vertical_margin_label"):
-            self._vertical_margin_label.setText("上余白" if position == "top" else "下余白")
+            bind(self._vertical_margin_label.setText, "上余白" if position == "top" else "下余白")
         if hasattr(self, "_vertical_margin_field"):
             self._vertical_margin_field.setVisible(position != "center")
 
@@ -4368,7 +4389,7 @@ class PropertyPanel(QWidget):
         blocked = combo.blockSignals(True)
         try:
             combo.clear()
-            combo.addItem(layout_display_name(self._style, "default"), 0)
+            add_choice(combo, self._layout_display_name(self._style, "default"), 0)
             for index, layout_def in enumerate(self._style.layouts, start=1):
                 combo.addItem(layout_def.name, index)
             combo.setCurrentIndex(max(0, combo.findData(selected)))
@@ -4471,7 +4492,7 @@ class PropertyPanel(QWidget):
         if index <= 0:
             return
         old = self._style.layouts[index - 1].name
-        new, ok = fluent_get_text(self, "重命名布局", "布局名称", text=old)
+        new, ok = fluent_get_text(self, t("重命名布局"), t("布局名称"), text=old)
         if not ok:
             return
         new = new.strip()
@@ -4501,10 +4522,8 @@ class PropertyPanel(QWidget):
         # 提供「本次运行不再提示」。
         if not dont_ask_active("layout_project_delete") and not fluent_question(
             self,
-            "删除布局（1/2）",
-            f"确定要删除布局“{name}”吗？\n"
-            f"{usage_hint}"
-            f"使用它的页面（和标题）会回到“{fallback_name}”。{preset_hint}",
+            t("删除布局（1/2）"),
+            t("确定要删除布局“{name}”吗？\n{usage_hint}使用它的页面（和标题）会回到“{fallback_name}”。{preset_hint}", name=name, usage_hint=usage_hint, fallback_name=fallback_name, preset_hint=preset_hint),
             yes_text="下一步",
             no_text="取消",
             default_cancel=True,
@@ -4512,9 +4531,8 @@ class PropertyPanel(QWidget):
             return
         if not fluent_confirm_dont_ask(
             self,
-            "删除布局（2/2）",
-            f"再次确认：从当前工程移除布局“{name}”？\n"
-            "工程内的页面会改用默认布局；布局库中的同名条目不受影响。",
+            t("删除布局（2/2）"),
+            t("再次确认：从当前工程移除布局“{name}”？\n工程内的页面会改用默认布局；布局库中的同名条目不受影响。", name=name),
             key="layout_project_delete",
             yes_text="删除",
             no_text="取消",
@@ -4537,10 +4555,8 @@ class PropertyPanel(QWidget):
             name = layout_display_name(self._style, "default")
             if not fluent_question(
                 self,
-                "保存为软件默认布局",
-                f"是否把布局“{name}”的当前参数保存为新建工程的默认布局？\n"
-                "以后新建项目中相同行数的页面将默认使用该布局；"
-                "不会应用到当前页面，也不会在布局库中新增条目。",
+                t("保存为软件默认布局"),
+                t("是否把布局“{name}”的当前参数保存为新建工程的默认布局？\n以后新建项目中相同行数的页面将默认使用该布局；不会应用到当前页面，也不会在布局库中新增条目。", name=name),
                 yes_text="保存",
                 no_text="取消",
                 default_cancel=True,
@@ -4551,10 +4567,8 @@ class PropertyPanel(QWidget):
         name = self._style.layouts[index - 1].name
         if not fluent_question(
             self,
-            "保存到布局库",
-            f"是否将布局“{name}”保存到布局库并设为默认加载？\n"
-            "以后新建的项目中，相同行数的页面将默认使用该布局；"
-            "不会应用到当前页面。默认加载可随时在布局库中调整。",
+            t("保存到布局库"),
+            t("是否将布局“{name}”保存到布局库并设为默认加载？\n以后新建的项目中，相同行数的页面将默认使用该布局；不会应用到当前页面。默认加载可随时在布局库中调整。", name=name),
             yes_text="保存",
             no_text="取消",
             default_cancel=True,
@@ -4577,9 +4591,9 @@ class PropertyPanel(QWidget):
         self._line_alignment_rows.setSpacing(6)
         root.addWidget(self._line_alignment_rows_host)
 
-        self._add_line_alignment_btn = FluentPushButton("添加一行", box)
+        self._add_line_alignment_btn = caption(FluentPushButton("添加一行", box))
         self._add_line_alignment_btn.setMinimumHeight(30)
-        self._add_line_alignment_btn.setToolTip(
+        bind(self._add_line_alignment_btn.setToolTip,
             "底部锚定时在上方插入一行（复制第一行对齐），顶部/居中锚定时在下方"
             "追加一行（复制最后一行对齐）——与 N3 一致。"
         )
@@ -4664,13 +4678,13 @@ class PropertyPanel(QWidget):
             row_layout.setContentsMargins(0, 0, 0, 0)
             row_layout.setSpacing(6)
             seg = _GlyphSegment(_ALIGN_SEGMENT_OPTIONS, row)
-            seg.setToolTip(f"第 {index + 1} 行对齐")
+            bind(seg.setToolTip, "第 {row} 行对齐", row=index + 1)
             seg.setValue(align)  # 先设值再连信号，避免建行时误触更新
             seg.valueChanged.connect(
                 lambda value, idx=index: self._on_line_alignment_changed(idx, value)
             )
             remove_btn = FluentTransparentToolButton(FIF.CLOSE, row)
-            remove_btn.setToolTip("删除此行")
+            bind(remove_btn.setToolTip, "删除此行")
             remove_btn.setEnabled(removable)
             remove_btn.setCursor(Qt.CursorShape.PointingHandCursor)
             remove_btn.clicked.connect(
@@ -4678,7 +4692,7 @@ class PropertyPanel(QWidget):
             )
             offset_spin = _spin(-16_384, 16_384, suffix=" px", cls=_LineOffsetSpinBox)
             offset_spin.setObjectName(f"line_offset_x_{index}")
-            offset_spin.setToolTip(f"第 {index + 1} 行额外水平偏移：正值向右，负值向左")
+            bind(offset_spin.setToolTip, "第 {row} 行额外水平偏移：正值向右，负值向左", row=index + 1)
             offset_spin.setValue(offsets[index])
             offset_spin.valueChanged.connect(
                 lambda value, idx=index: self._on_line_offset_changed(idx, value)
@@ -5011,7 +5025,7 @@ class PropertyPanel(QWidget):
             )
             return
         current = editing_color(self._fx_color_value(slot))
-        color = _select_color(current, self, "选择颜色")
+        color = _select_color(current, self, t("选择颜色"))
         if color.isValid():
             self._set_fx_color(slot, selected_color_value(color))
 
@@ -5084,7 +5098,7 @@ class PropertyPanel(QWidget):
             return
         # 颜色槽值缺失时回白色作对话框初始值（防御旧工程/未初始化字段）。
         current = editing_color(self._scheme_value(field_name) or "#FFFFFF")
-        color = _select_color(current, self, "选择颜色")
+        color = _select_color(current, self, t("选择颜色"))
         if color.isValid():
             self._set_color(field_name, selected_color_value(color))
 
@@ -5121,7 +5135,7 @@ class PropertyPanel(QWidget):
             if button is not None:
                 raw = button.color()
         current = editing_color(raw or "#FFFFFF")
-        color = _select_color(current, self, "选择颜色")
+        color = _select_color(current, self, t("选择颜色"))
         if color.isValid():
             self._set_global_color(
                 field_name, selected_color_value(color)
@@ -5207,7 +5221,7 @@ class PropertyPanel(QWidget):
         if field_name == "material_spot_color" and current_value is None:
             current_value = self._paint_material_spot_color_btn.color
         current = editing_color(current_value)
-        color = _select_color(current, self, "选择颜色")
+        color = _select_color(current, self, t("选择颜色"))
         if color.isValid():
             normalized = _normalize_hex(selected_color_value(color))
             self._update_current_fill(**{field_name: normalized})
@@ -5215,10 +5229,10 @@ class PropertyPanel(QWidget):
     def _choose_paint_image(self) -> None:
         path, _selected_filter = QFileDialog.getOpenFileName(
             self,
-            "选择填充图像",
+            t("选择填充图像"),
             self._paint_image_path_edit.text(),
-            "图像文件 (*.bmp *.gif *.ico *.jpeg *.jpg *.png *.tif *.tiff *.webp);;"
-            "所有文件 (*.*)",
+            t("图像文件 (*.bmp *.gif *.ico *.jpeg *.jpg *.png *.tif *.tiff *.webp);;"
+            "所有文件 (*.*)"),
         )
         if path:
             self._paint_image_path_edit.setText(path)
@@ -5228,10 +5242,10 @@ class PropertyPanel(QWidget):
         current = self._lit_image_path_edit.text().strip()
         path, _selected_filter = QFileDialog.getOpenFileName(
             self,
-            "选择指示灯图片",
+            t("选择指示灯图片"),
             current or "",
-            "图像文件 (*.bmp *.gif *.ico *.jpeg *.jpg *.png *.tif *.tiff *.webp);;"
-            "所有文件 (*.*)",
+            t("图像文件 (*.bmp *.gif *.ico *.jpeg *.jpg *.png *.tif *.tiff *.webp);;"
+            "所有文件 (*.*)"),
         )
         if path:
             self._lit_image_path_edit.setText(path)
@@ -5280,10 +5294,10 @@ class PropertyPanel(QWidget):
         start = "" if current.startswith("preset:") else current
         path, _selected_filter = QFileDialog.getOpenFileName(
             self,
-            "选择行背景图",
+            t("选择行背景图"),
             start,
-            "图像文件 (*.png *.gif *.apng *.webp *.jpg *.jpeg *.bmp *.tif *.tiff);;"
-            "所有文件 (*.*)",
+            t("图像文件 (*.png *.gif *.apng *.webp *.jpg *.jpeg *.bmp *.tif *.tiff);;"
+            "所有文件 (*.*)"),
         )
         if path:
             # 上传的图多半不是三段式素材：端点归零，退化为整条重复。
@@ -5305,10 +5319,10 @@ class PropertyPanel(QWidget):
         ).strip()
         path, _selected_filter = QFileDialog.getOpenFileName(
             self,
-            "选择扫字线图片",
+            t("选择扫字线图片"),
             current,
-            "图像文件 (*.png *.gif *.apng *.webp *.jpg *.jpeg *.bmp *.tif *.tiff);;"
-            "所有文件 (*.*)",
+            t("图像文件 (*.png *.gif *.apng *.webp *.jpg *.jpeg *.bmp *.tif *.tiff);;"
+            "所有文件 (*.*)"),
         )
         if path:
             # 绝对路径原样入工程；形态由「扫字线形态」下拉控制（本组只在
@@ -5968,7 +5982,7 @@ class PropertyPanel(QWidget):
             # Keep the workbench usable without publishing to another layer or
             # overwriting external edits, including the main window's undo.
             if target() != original_target or self._current_paint_fill() != expected_fill:
-                dialog.set_apply_error("当前配色或编辑对象已变化，请关闭后重新打开勾勒渐变。")
+                dialog.set_apply_error(t("当前配色或编辑对象已变化，请关闭后重新打开勾勒渐变。"))
                 return
             if requested != expected_fill:
                 self._update_current_fill(
@@ -6015,7 +6029,7 @@ class PropertyPanel(QWidget):
             )
             return
         current = editing_color(self._gradient_editor.selected_stop[1])
-        color = _select_color(current, self, "选择颜色")
+        color = _select_color(current, self, t("选择颜色"))
         if color.isValid():
             normalized = _normalize_hex(selected_color_value(color))
             self._gradient_editor.set_selected_color(normalized)
@@ -6063,7 +6077,7 @@ class PropertyPanel(QWidget):
             )
             return
         current = editing_color(self._split_editor.selected_stop[1])
-        color = _select_color(current, self, "选择分段颜色")
+        color = _select_color(current, self, t("选择分段颜色"))
         if color.isValid():
             normalized = _normalize_hex(selected_color_value(color))
             self._split_editor.set_selected_color(normalized)
@@ -6075,10 +6089,10 @@ class PropertyPanel(QWidget):
 
     def _refresh_scheme_combo(self, selected_key: Optional[str] = None) -> None:
         self._singer_combo.clear()
-        self._singer_combo.addItem("全局默认", _GLOBAL_SCHEME_KEY)
+        add_choice(self._singer_combo, "全局默认", _GLOBAL_SCHEME_KEY)
         # 「标题」是内置方案：恒在列表中（标题外观由它描述），不参与角色分配。
-        self._singer_combo.addItem(
-            TITLE_SCHEME_NAME, f"{_CUSTOM_SCHEME_PREFIX}{TITLE_SCHEME_NAME}"
+        add_choice(
+            self._singer_combo, TITLE_SCHEME_NAME, f"{_CUSTOM_SCHEME_PREFIX}{TITLE_SCHEME_NAME}"
         )
         # 这里只显示当前字幕里出现过、或用户手动新建的角色目标。
         # 用户保存过的可复用预设由「样式预设库」维护，避免未分色文件自动套用历史方案。
@@ -6092,14 +6106,7 @@ class PropertyPanel(QWidget):
             index = self._singer_combo.findData(selected_key)
             if index >= 0:
                 self._singer_combo.setCurrentIndex(index)
-        self._singer_combo.setAccessibleDescription(
-            "选择要编辑哪一套样式。\n"
-            "「全局默认」：所有字幕的基础样式，角色方案里没单独设置的属性都沿用它。\n"
-            "「标题」：标题文字专用的样式（在「标题」页开启标题后生效），"
-            "不参与歌词分色。\n"
-            "其余条目：角色方案。通过歌词列表「角色」列、逐字符分配或"
-            "「自动识别和声」把角色分给文字后，这些文字就按对应方案渲染。"
-        )
+        bind(self._singer_combo.setAccessibleDescription, _SCHEME_HELP)
         self._sync_scheme_combo_width()
         self._sync_role_target_identity()
         # 扫字线「复用角色配色」按名字引用角色：角色注册表变化的每个
@@ -6121,6 +6128,26 @@ class PropertyPanel(QWidget):
         # 为色点、文字左右留白和下拉箭头预留 60px；超长角色名交给
         # ComboBox 内部省略，不让导航条再次铺满整张卡片。
         self._singer_combo.setFixedWidth(max(120, min(280, text_width + 60)))
+        self._fit_role_navigation()
+
+    def _fit_role_navigation(self) -> None:
+        if not hasattr(self, "_font_preview_button"):
+            return
+        layout = self._role_navigation_layout
+        self._font_preview_button.setFixedWidth(self._font_preview_button.sizeHint().width())
+        margins = layout.contentsMargins()
+        buttons = [layout.itemAt(index).widget() for index in range(layout.count())]
+        inset = margins.left() + margins.right()
+        ideal = sum(button.width() for button in buttons) + inset
+        ideal += layout.horizontalSpacing() * (len(buttons) - 1) + 1
+        # The flow layout operates inside the two QFrame borders.
+        border = 2 * self._role_navigation.frameWidth()
+        available = self.width() - 64 - border  # scroll page and card insets
+        widest = max(button.width() for button in buttons) + inset
+        inner_width = min(ideal, max(available, widest))
+        self._role_navigation.setFixedSize(
+            inner_width + border, layout.heightForWidth(inner_width) + border,
+        )
 
     def _sync_role_target_identity(self) -> None:
         if not isinstance(self._singer_combo, RoleTargetComboBox):
@@ -6131,9 +6158,9 @@ class PropertyPanel(QWidget):
             global_target=name is None,
             fill=scheme_swatch_fill(self._style, name) if name else None,
         )
-        target = f"正在编辑：{self._current_target_label()}"
-        self._singer_combo.setAccessibleName(target)
-        self._singer_combo.setToolTip(f"{target}\n\n{self._singer_combo.accessibleDescription()}")
+        target = t("正在编辑：{name}", name=self._current_target_label())
+        bind(self._singer_combo.setAccessibleName, target)
+        bind(self._singer_combo.setToolTip, "{target}\n\n{description}", target=target, description=t(_SCHEME_HELP))
 
     def _sync_role_menu_icons(self) -> None:
         # Refresh only when opening the menu: many-role projects must not
@@ -6147,7 +6174,7 @@ class PropertyPanel(QWidget):
 
     def _add_custom_scheme(self, name: Optional[str] = None) -> None:
         if name is None or isinstance(name, bool):
-            name, ok = fluent_get_text(self, "新建角色", "角色名称")
+            name, ok = fluent_get_text(self, t("新建角色"), t("角色名称"))
             if not ok:
                 return
         name = name.strip()
@@ -6179,6 +6206,7 @@ class PropertyPanel(QWidget):
             presets=self._preset_schemes,
             current_scheme=self._current_scheme_snapshot(),
             target_label=self._current_target_label(),
+            suggested_preset_name=self._current_custom_scheme_name() or "",
             existing_role_names=set(self._role_controller.names)
             | {TITLE_SCHEME_NAME},
             target_height=self._n3_template_target_height,
@@ -6208,9 +6236,8 @@ class PropertyPanel(QWidget):
             target = "全局默认" if key == _GLOBAL_SCHEME_KEY else "标题"
             if not fluent_question(
                 self,
-                f"保存{target}",
-                f"将当前“{target}”方案保存为软件默认值？\n"
-                "新建项目时将自动使用该方案。",
+                t("保存{target}", target=t(target)),
+                t("将当前“{target}”方案保存为软件默认值？\n新建项目时将自动使用该方案。", target=target),
             ):
                 return
             self.defaultSchemeSaveRequested.emit(key)
@@ -6268,13 +6295,13 @@ class PropertyPanel(QWidget):
         InfoBar.success(
             title="已保存到预设库",
             content=(
-                f"已更新“{group} / {name}”。"
+                t("已更新“{group} / {name}”。", group=group, name=name)
                 if matching_ids and group
-                else f"已更新“{name}”。"
+                else t("已更新“{name}”。", name=name)
                 if matching_ids
-                else f"已保存“{group} / {name}”。"
+                else t("已保存“{group} / {name}”。", group=group, name=name)
                 if group
-                else f"已保存“{name}”。"
+                else t("已保存“{name}”。", name=name)
             ),
             parent=self,
             duration=2500,
@@ -6337,7 +6364,7 @@ class PropertyPanel(QWidget):
 
     def _current_target_label(self) -> str:
         role_name = self._current_custom_scheme_name()
-        return role_name if role_name is not None else "全局默认"
+        return t("全局默认") if role_name is None else t("标题") if role_name == TITLE_SCHEME_NAME else role_name
 
     def _apply_preset_to_current_target(self, scheme: SubtitleStyleScheme) -> None:
         role_name = self._current_custom_scheme_name()
@@ -6376,10 +6403,9 @@ class PropertyPanel(QWidget):
         ]
         selected, ok = fluent_get_multiple(
             self,
-            "应用到其他角色",
+            t("应用到其他角色"),
             (
-                f"将“{self._current_target_label()}”的字体设置"
-                "（主文字/注音 × 日文/英数）应用到所选角色："
+                t("将“{target}”的字体设置（主文字/注音 × 日文/英数）应用到所选角色：", target=self._current_target_label())
             ),
             candidates,
             icons=icons,
@@ -6398,7 +6424,7 @@ class PropertyPanel(QWidget):
         if source is not None and source not in schemes:
             InfoBar.warning(
                 title="无法应用",
-                content=f"方案“{source}”已不存在。",
+                content=t("方案“{source}”已不存在。", source=source),
                 parent=self,
                 duration=2500,
             )
@@ -6432,7 +6458,7 @@ class PropertyPanel(QWidget):
         self._update_style(custom_style_schemes=schemes)
         InfoBar.success(
             title="已应用字体设置",
-            content=f"已应用到 {len(applied)} 个角色。",
+            content=t("已应用到 {count} 个角色。", count=len(applied)),
             parent=self,
             duration=2500,
         )
@@ -6509,7 +6535,7 @@ class PropertyPanel(QWidget):
         """
         InfoBar.success(
             title="编辑目标已切换",
-            content=f"正在编辑「{self._current_target_label()}」的样式",
+            content=t("正在编辑「{target}」的样式", target=self._current_target_label()),
             parent=self,
             duration=2500,
         )
@@ -6543,7 +6569,7 @@ class PropertyPanel(QWidget):
         old = self._current_custom_scheme_name()
         if old is None or old == TITLE_SCHEME_NAME:
             return  # 全局默认 / 内置「标题」方案不能重命名（标题按名字引用它）
-        new, ok = fluent_get_text(self, "重命名角色", "角色名称", text=old)
+        new, ok = fluent_get_text(self, t("重命名角色"), t("角色名称"), text=old)
         if not ok:
             return
         new = new.strip()
@@ -6555,7 +6581,7 @@ class PropertyPanel(QWidget):
         ):
             InfoBar.warning(
                 title="名称已存在",
-                content=f"项目中已经存在角色“{new}”。",
+                content=t("项目中已经存在角色“{new}”。", new=new),
                 parent=self,
                 duration=2000,
             )
@@ -6651,7 +6677,7 @@ class PropertyPanel(QWidget):
         if self._project_generation != generation:
             InfoBar.warning(
                 title="删除已取消",
-                content=f"确认期间切换了工程，未删除「{name}」。",
+                content=t("确认期间切换了工程，未删除「{name}」。", name=name),
                 parent=self,
                 duration=4000,
             )
@@ -6663,7 +6689,7 @@ class PropertyPanel(QWidget):
         ):
             InfoBar.warning(
                 title="删除已取消",
-                content=f"确认期间删除目标已变化，未删除「{name}」。",
+                content=t("确认期间删除目标已变化，未删除「{name}」。", name=name),
                 parent=self,
                 duration=4000,
             )
@@ -6676,7 +6702,7 @@ class PropertyPanel(QWidget):
         ):
             InfoBar.warning(
                 title="删除已取消",
-                content=f"迁移目标「{target}」已不可用，未删除「{name}」。",
+                content=t("迁移目标「{target}」已不可用，未删除「{name}」。", target=target, name=name),
                 parent=self,
                 duration=4000,
             )
@@ -7342,7 +7368,7 @@ class PropertyPanel(QWidget):
 
         generation = self._project_generation
         dialog = ModelessDialog(self)
-        dialog.setWindowTitle("下层注音样式")
+        bind(dialog.setWindowTitle, "下层注音样式")
         dialog.resize(940, 720)
         root = QVBoxLayout(dialog)
         independent = style_from_dict({**style_to_dict(self._style),
@@ -7362,7 +7388,7 @@ class PropertyPanel(QWidget):
         editor._ruby_color_actions_row.hide()
         for panel in (editor._font_tab_panel, editor._color_tab_panel):
             panel._buttons[("right", "main")].hide()
-            panel._buttons[("right", "ruby")].setText("下层注音")
+            bind(panel._buttons[("right", "ruby")].setText, "下层注音")
         root.addWidget(section, 1)
         editor.hide()
 

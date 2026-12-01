@@ -11,11 +11,13 @@ from dataclasses import dataclass
 from PyQt6.QtCore import (
     QAbstractAnimation,
     QEasingCurve,
+    QEvent,
     QPropertyAnimation,
     QRect,
     QTimer,
     Qt,
     pyqtSignal as Signal,
+    pyqtSlot,
 )
 from PyQt6.QtWidgets import (
     QFrame,
@@ -26,6 +28,8 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
+from krok_helper.localization import tr
+from krok_helper.ui_kit import ElidedLabel
 from krok_helper.workflow import (
     WORKFLOW_HIRES_MIX,
     WORKFLOW_LYRICS_SEARCH,
@@ -73,6 +77,7 @@ class WorkflowStepButton(QWidget):
         # 由宿主写入的瞬时状态文本（如打轴步骤的「当前 .sug 文件名 + 未保存」），
         # None 时回退到步骤的默认描述。
         self._status_text: str | None = None
+        self._dirty = False
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setFixedHeight(60)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
@@ -96,11 +101,12 @@ class WorkflowStepButton(QWidget):
         self._text_layout.setContentsMargins(0, 0, 0, 0)
         self._text_layout.setSpacing(1)
 
-        self.title_label = QLabel(step.title)
+        self.title_label = ElidedLabel()
         self.title_label.setObjectName("WorkflowStepTitle")
-        self.desc_label = QLabel(step.description)
+        self.title_label.setTextFormat(Qt.TextFormat.PlainText)
+        self.desc_label = ElidedLabel()
         self.desc_label.setObjectName("WorkflowStepDescription")
-        self.desc_label.setWordWrap(False)
+        self.desc_label.setTextFormat(Qt.TextFormat.PlainText)
         self.bottom_line = QFrame(self)
         self.bottom_line.setObjectName("WorkflowStepUnderline")
         self.bottom_line.setFixedHeight(2)
@@ -114,11 +120,18 @@ class WorkflowStepButton(QWidget):
         outer_layout.addLayout(self._content_layout)
         outer_layout.addWidget(self.bottom_line)
         self._refresh_style()
+        self.retranslate_ui()
+        self.title_label.installEventFilter(self)
         # 跟随主题切换重刷颜色 —— 延迟到下个 event loop iter 避免与 SUG
         # ``_refresh_all_widgets`` 同步链上的 polish 操作重入（Win11 上
         # 与 Mica + qfluentwidgets lazy QSS 共同时序敏感）。
-        from krok_helper.theme_workbench import schedule_theme_refresh, theme as _wb_theme
-        _wb_theme.changed.connect(lambda: schedule_theme_refresh(self, self._refresh_style_safe))
+        from krok_helper.theme_workbench import theme
+        theme.changed.connect(self._on_theme_changed)
+
+    @pyqtSlot()
+    def _on_theme_changed(self) -> None:
+        from krok_helper.theme_workbench import schedule_theme_refresh
+        schedule_theme_refresh(self, self._refresh_style_safe)
 
     def _refresh_style_safe(self) -> None:
         try:
@@ -139,32 +152,70 @@ class WorkflowStepButton(QWidget):
         self._shared_underline = shared
         self._refresh_style()
 
-    def set_status_text(self, text: str | None) -> None:
-        """展示瞬时状态（如当前 .sug 文件名 / 未保存）。
-
-        ``None`` 或空串恢复步骤的默认描述。非紧凑模式显示在描述行；紧凑模式
-        描述行被隐藏，故并入标题行展示，保证收紧后状态依然可见。
-        """
+    def set_status_text(self, text: str | None, *, dirty: bool = False) -> None:
+        """接受宿主已本地化的工程状态；单独传入脏标记以避免解析文件名。"""
         self._status_text = text or None
+        self._dirty = dirty
+        self._render_text()
+
+    def retranslate_ui(self) -> None:
+        self._title = tr("Workflow", self.step.title)
+        self._description = tr("Workflow", self.step.description)
         self._render_text()
 
     def _render_text(self) -> None:
-        """根据紧凑态 + 状态文本决定标题/描述两行的内容与可见性。
+        detail = self._status_text or self._description
+        self.desc_label.setText(detail)
+        self.desc_label.setVisible(not self._compact)
+        self.setAccessibleName(self._title)
+        self.setAccessibleDescription(detail)
+        self.setToolTip(f"{self._title}\n{detail}")
+        # 文本上悬停也应给出整个步骤的说明，尤其是紧凑模式。
+        self.desc_label.setToolTip(self.toolTip())
+        self._fit_title_margins()
+        self._render_title()
 
-        - 非紧凑：标题=步骤名；描述=状态文本（无则默认描述），可见。
-        - 紧凑：仅一行（编号+标题），描述行隐藏，状态并入标题行
-          （``步骤名 · 状态``），无状态时回到纯步骤名。
-        """
-        status = self._status_text
-        if self._compact:
-            self.desc_label.hide()
-            self.title_label.setText(
-                f"{self.step.title} · {status}" if status else self.step.title
+    def _render_title(self) -> None:
+        title = self._title
+        if self._compact and self._status_text:
+            metrics = self.title_label.fontMetrics()
+            width = self.title_label.contentsRect().width()
+            full = f"{title} · {self._status_text}"
+            if metrics.horizontalAdvance(full) <= width:
+                title = full
+            else:
+                # 仅在状态行放不下时，将可能被截去的脏标记提到标题前。
+                if self._dirty:
+                    title = f"* {title}"
+                available = width - metrics.horizontalAdvance(f"{title} · ")
+                suffix = metrics.elidedText(self._status_text, Qt.TextElideMode.ElideRight, available)
+                if available > 0 and suffix:
+                    title = f"{title} · {suffix}"
+        self.title_label.setText(title)
+        self.title_label.setToolTip(self.toolTip())
+
+    def eventFilter(self, watched, event):  # noqa: N802
+        if watched is self.title_label and event.type() in (QEvent.Type.Resize, QEvent.Type.FontChange):
+            self._render_title()
+        return super().eventFilter(watched, event)
+
+    def _fit_title_margins(self) -> None:
+        # 给步骤名让出横向空间，长文件名只使用余量，不参与布局宽度协商。
+        spacing = 6 if self._compact else 10
+        title = f"* {self._title}" if self._compact and self._dirty else self._title
+        text_width = self.title_label.fontMetrics().horizontalAdvance(title)
+        spare = self.width() - self.number_label.width() - spacing - text_width
+        margin = max(4, min(10 if self._compact else 18, spare // 2))
+        layout = self._content_layout
+        if layout.contentsMargins().left() != margin:
+            layout.setContentsMargins(
+                margin, 2 if self._compact else 10,
+                margin, 2 if self._compact else 8,
             )
-        else:
-            self.title_label.setText(self.step.title)
-            self.desc_label.setText(status or self.step.description)
-            self.desc_label.show()
+
+    def resizeEvent(self, event) -> None:  # noqa: N802
+        super().resizeEvent(event)
+        self._fit_title_margins()
 
     def setCompact(self, compact: bool) -> None:
         if self._compact == compact:
@@ -172,6 +223,7 @@ class WorkflowStepButton(QWidget):
         self._compact = compact
         self._apply_compact_layout()
         self._refresh_style()
+        self._render_text()
 
     def _apply_compact_layout(self) -> None:
         # 紧凑模式：编号 + 标题保留 → 整条像 ①视频下载 ②波形对齐 …；副标题（含
@@ -186,8 +238,6 @@ class WorkflowStepButton(QWidget):
             self._content_layout.setContentsMargins(18, 10, 18, 8)
             self._content_layout.setSpacing(10)
             self.number_label.setFixedSize(32, 32)
-        self.title_label.setVisible(True)
-        self._render_text()
 
     def enterEvent(self, event) -> None:  # noqa: N802
         self._hovered = True
@@ -453,12 +503,16 @@ class WorkflowStepper(QWidget):
     def moduleIdAt(self, index: int) -> str:
         return self._steps[index].module_id
 
-    def setStepStatus(self, module_id: str, text: str | None) -> None:
+    def setStepStatus(self, module_id: str, text: str | None, *, dirty: bool = False) -> None:
         """把某一步的描述行替换为瞬时状态文本（None 恢复默认描述）。"""
         for index, step in enumerate(self._steps):
             if step.module_id == module_id:
-                self._items[index].set_status_text(text)
+                self._items[index].set_status_text(text, dirty=dirty)
                 return
+
+    def retranslate_ui(self) -> None:
+        for item in self._items:
+            item.retranslate_ui()
 
     def updateStepStyles(self) -> None:
         for index, item in enumerate(self._items):

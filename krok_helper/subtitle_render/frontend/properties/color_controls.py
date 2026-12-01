@@ -55,6 +55,8 @@ from krok_helper.workspace_switcher import WorkspaceSwitcher
 from krok_helper.subtitle_render.settings.recent_colors import RECENT_COLOR_LIMIT, RecentColorStore
 from krok_helper.subtitle_render.settings.store import SubtitleRenderSettingsStore
 from .color_picker_widgets import ColorChannelSlider, ColorTile, HueSaturationPlane, HueSaturationWheel
+from .text import bind, caption
+from krok_helper.localization import refresh_bound_text
 
 
 COLOR_COMMIT_DEBOUNCE_MS = 250
@@ -292,14 +294,14 @@ class ColorButton(QWidget):
 
         self.palette_button = FluentToolButton(FIF.PALETTE, self)
         self.palette_button.setFixedSize(30, 30)
-        self.palette_button.setToolTip("打开颜色选择窗口")
-        self.palette_button.setAccessibleName("打开颜色选择窗口")
+        bind(self.palette_button.setToolTip, "打开颜色选择窗口")
+        bind(self.palette_button.setAccessibleName, "打开颜色选择窗口")
         self.palette_button.clicked.connect(self.clicked.emit)
 
         self.screen_picker_button = FluentToolButton(_eyedropper_icon(), self)
         self.screen_picker_button.setFixedSize(30, 30)
-        self.screen_picker_button.setToolTip("从屏幕取色")
-        self.screen_picker_button.setAccessibleName("从屏幕取色")
+        bind(self.screen_picker_button.setToolTip, "从屏幕取色")
+        bind(self.screen_picker_button.setAccessibleName, "从屏幕取色")
         self.screen_picker_button.clicked.connect(self.screenPickRequested.emit)
 
         layout = QHBoxLayout(self)
@@ -362,24 +364,24 @@ class ColorButton(QWidget):
         self._entry_original_color = self.color
         self.editStarted.emit()
         self._color_edit.setText(self.color)
-        self._color_edit.setToolTip("输入 RGB 或 ARGB 色号，完成后自动应用")
+        bind(self._color_edit.setToolTip, "输入 RGB 或 ARGB 色号，完成后自动应用")
         self._swatch_stack.setCurrentWidget(self._color_edit)
         self._color_edit.setFocus(Qt.FocusReason.MouseFocusReason)
         self._color_edit.selectAll()
 
     def _schedule_live_color_entry(self, _text: str) -> None:
-        self._color_edit.setToolTip("输入 RGB 或 ARGB 色号，完成后自动应用")
+        bind(self._color_edit.setToolTip, "输入 RGB 或 ARGB 色号，完成后自动应用")
         self._live_apply_timer.start()
 
     def _apply_color_entry(self) -> bool:
         color = _parse_hex_color(self._color_edit.text())
         if color is None:
-            self._color_edit.setToolTip("色号无效，请输入 RGB 或 ARGB 十六进制色号")
+            bind(self._color_edit.setToolTip, "色号无效，请输入 RGB 或 ARGB 十六进制色号")
             return False
         if color != self.color:
             self.set_color(color)
             self.colorEntered.emit(color)
-        self._color_edit.setToolTip("色号已自动应用")
+        bind(self._color_edit.setToolTip, "色号已自动应用")
         return True
 
     def _apply_live_color_entry(self) -> None:
@@ -761,7 +763,7 @@ class _RecentColorList(FluentScrollArea):
     def __init__(self, parent: QWidget) -> None:
         super().__init__(parent)
         self.setAcceptDrops(True)
-        self.setAccessibleName("最近使用的颜色")
+        bind(self.setAccessibleName, "最近使用的颜色")
         self.setWidgetResizable(True)
         self.setFrameShape(FluentScrollArea.Shape.NoFrame)
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
@@ -776,7 +778,7 @@ class _RecentColorList(FluentScrollArea):
         rows.setContentsMargins(0, 0, 12, 0)
         rows.setSpacing(8)
         rows.setAlignment(Qt.AlignmentFlag.AlignTop)
-        self._empty_hint = CaptionLabel("暂无最近颜色", content)
+        self._empty_hint = caption(CaptionLabel("暂无最近颜色", content))
         self._empty_hint.setWordWrap(True)
         rows.addWidget(self._empty_hint, 0, 0, 1, 4)
         for column in range(4):
@@ -897,12 +899,14 @@ class _ProColorChannels(QWidget):
         self._active_channel = None
         self._numeric_mode = "standard"
         mode_row = QHBoxLayout()
-        mode_row.addWidget(CaptionLabel("数值表示", self))
+        mode_row.addWidget(caption(CaptionLabel("数值表示", self)))
         self._numeric_mode_switch = WorkspaceSwitcher(self)
-        self._numeric_mode_switch.setAccessibleName("调色器数值范围")
-        self._numeric_mode_switch.setToolTip("常规和归一化使用 sRGB；UE 线性使用线性 RGB，RGB 与 V 可超过 1，H 使用角度")
+        bind(self._numeric_mode_switch.setAccessibleName, "调色器数值范围")
+        bind(self._numeric_mode_switch.setToolTip, "常规和归一化使用 sRGB；UE 线性使用线性 RGB，RGB 与 V 可超过 1，H 使用角度")
         for mode, label in (("standard", "常规"), ("normalized", "归一化"), ("linear", "UE 线性")):
-            self._numeric_mode_switch.addItem(mode, label).setAccessibleName(label)
+            button = self._numeric_mode_switch.addItem(mode, label)
+            bind(button.setText, label)
+            bind(button.setAccessibleName, label)
         self._numeric_mode_switch.currentItemChanged.connect(self.numericModeChanged.emit)
         mode_row.addWidget(self._numeric_mode_switch)
         mode_row.addStretch(1)
@@ -1010,6 +1014,12 @@ class _ColorDialog(FramelessDialog):
 
     currentColorChanged = Signal(QColor)
     colorValueChanged = Signal(str)
+
+    def changeEvent(self, event) -> None:  # noqa: N802
+        super().changeEvent(event)
+        if event.type() == QEvent.Type.LanguageChange:
+            refresh_bound_text(self)
+
     def __init__(self, current: QColor, parent: Optional[QWidget] = None) -> None:
         super().__init__(parent)
         self.setTitleBar(FluentTitleBar(self))
@@ -1019,9 +1029,9 @@ class _ColorDialog(FramelessDialog):
         self.titleBar.minBtn.hide()
         self.titleBar.maxBtn.hide()
         self.titleBar.setDoubleClickEnabled(False)
-        self.titleBar.closeBtn.setAccessibleName("关闭颜色选择窗口")
+        bind(self.titleBar.closeBtn.setAccessibleName, "关闭颜色选择窗口")
         self.setObjectName("SubtitleColorDialog")
-        self.setWindowTitle("选择颜色")
+        bind(self.setWindowTitle, "选择颜色")
         self.setWindowFlag(Qt.WindowType.WindowContextHelpButtonHint, False)
         self.setMinimumWidth(700)
         self._current = QColor("#FFFFFF")
@@ -1037,9 +1047,11 @@ class _ColorDialog(FramelessDialog):
         root.setContentsMargins(16, self.titleBar.height() + 12, 16, 16)
         root.setSpacing(12)
         self._detail_mode_switch = WorkspaceSwitcher(self)
-        self._detail_mode_switch.setAccessibleName("调色器功能模式")
+        bind(self._detail_mode_switch.setAccessibleName, "调色器功能模式")
         for mode, label in (("simple", "简约"), ("pro", "专业")):
-            self._detail_mode_switch.addItem(mode, label).setAccessibleName(label)
+            button = self._detail_mode_switch.addItem(mode, label)
+            bind(button.setText, label)
+            bind(button.setAccessibleName, label)
         mode_row = QHBoxLayout()
         root.addLayout(mode_row)
         body = QHBoxLayout()
@@ -1047,9 +1059,11 @@ class _ColorDialog(FramelessDialog):
         left = QVBoxLayout()
         left.setSpacing(8)
         self._picker_mode_switch = WorkspaceSwitcher(self)
-        self._picker_mode_switch.setAccessibleName("调色模式")
+        bind(self._picker_mode_switch.setAccessibleName, "调色模式")
         for mode, label in (("wheel", "色盘"), ("palette", "调色板")):
-            self._picker_mode_switch.addItem(mode, label).setAccessibleName(label)
+            button = self._picker_mode_switch.addItem(mode, label)
+            bind(button.setText, label)
+            bind(button.setAccessibleName, label)
         mode_row.addWidget(self._picker_mode_switch)
         mode_row.addStretch(1)
         mode_row.addWidget(self._detail_mode_switch)
@@ -1086,13 +1100,13 @@ class _ColorDialog(FramelessDialog):
         hex_row.setSpacing(20)
         self._hex_edit = FluentLineEdit(self)
         self._hex_edit.setMaxLength(9)
-        self._hex_edit.setAccessibleName("十六进制色号")
+        bind(self._hex_edit.setAccessibleName, "十六进制色号")
         self._hex_edit.setPlaceholderText("#RRGGBB / #AARRGGBB")
-        self._hex_edit.setToolTip("支持 RGB / ARGB 色号；8 位格式的前两位为 Alpha")
+        bind(self._hex_edit.setToolTip, "支持 RGB / ARGB 色号；8 位格式的前两位为 Alpha")
         self._hex_edit.textEdited.connect(self._edit_hex)
         self._hex_edit.editingFinished.connect(self._finish_hex)
         hex_row.addWidget(self._hex_edit, 1)
-        self._hex_hint = CaptionLabel("请输入有效色号：#RRGGBB 或 #AARRGGBB", self)
+        self._hex_hint = caption(CaptionLabel("请输入有效色号：#RRGGBB 或 #AARRGGBB", self))
         self._hex_hint.hide()
         body.addLayout(left, 1)
 
@@ -1103,21 +1117,21 @@ class _ColorDialog(FramelessDialog):
         self._current_swatch.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self._current_swatch.setCursor(Qt.CursorShape.ArrowCursor)
         compare = QHBoxLayout()
-        for caption, tile in (("原色", self._original_swatch), ("新色", self._current_swatch)):
+        for source, tile in (("原色", self._original_swatch), ("新色", self._current_swatch)):
             column = QVBoxLayout()
             column.setSpacing(4)
             tile.setFixedHeight(24)
-            column.addWidget(CaptionLabel(caption, self))
+            column.addWidget(caption(CaptionLabel(source, self)))
             column.addWidget(tile)
             compare.addLayout(column, 1)
         right.addLayout(compare)
         self._original_swatch.clicked.connect(lambda: self.set_color_value(self._original_value))
-        right.addWidget(CaptionLabel("最近使用", self))
+        right.addWidget(caption(CaptionLabel("最近使用", self)))
         self._recent_list = _RecentColorList(self)
         self._recent_list.valuePicked.connect(self.set_color_value)
         self._recent_list.valueDropped.connect(lambda value: self._record_dropped_color(editing_color(value)))
         right.addWidget(self._recent_list, 1)
-        self._delete_recent_button = FluentPushButton("删除当前色", self)
+        self._delete_recent_button = caption(FluentPushButton("删除当前色", self))
         self._delete_recent_button.setAutoDefault(False)
         self._delete_recent_button.setEnabled(False)
         self._delete_recent_button.clicked.connect(self._delete_current_color)
@@ -1134,7 +1148,7 @@ class _ColorDialog(FramelessDialog):
         # surface and history. Neither column borrows space from the other.
         root.addWidget(self._pro_channels)
         exposure_row = QHBoxLayout()
-        self._exposure_label = CaptionLabel('预览曝光（EV，仅影响色块）', self)
+        self._exposure_label = caption(CaptionLabel('预览曝光（EV，仅影响色块）', self))
         self._exposure_spin = _ChannelSpinBox(self)
         self._exposure_spin.setSymbolVisible(False)
         self._exposure_spin.setRange(-16, 16)
@@ -1145,7 +1159,7 @@ class _ColorDialog(FramelessDialog):
         exposure_row.addWidget(self._exposure_label)
         exposure_row.addWidget(self._exposure_spin)
         exposure_row.addStretch()
-        self._linear_hint = CaptionLabel('线性 RGB / V 可超过 1；色号为 SDR sRGB，超范围裁切', self)
+        self._linear_hint = caption(CaptionLabel('线性 RGB / V 可超过 1；色号为 SDR sRGB，超范围裁切', self))
         exposure_row.addWidget(self._linear_hint)
         root.addLayout(exposure_row)
         hex_row.addWidget(self._delete_recent_button)
@@ -1159,8 +1173,8 @@ class _ColorDialog(FramelessDialog):
         self._screen_button.clicked.connect(self._pick_screen_color)
         footer.addWidget(self._screen_button)
         footer.addStretch(1)
-        self._cancel_button = FluentPushButton("取消", self)
-        self._ok_button = PrimaryPushButton("确定", self)
+        self._cancel_button = caption(FluentPushButton("取消", self))
+        self._ok_button = caption(PrimaryPushButton("确定", self))
         self._cancel_button.setFixedWidth(96)
         self._ok_button.setFixedWidth(96)
         self._cancel_button.clicked.connect(self.reject)

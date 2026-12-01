@@ -1,0 +1,444 @@
+{
+  "LyricsSearch": {
+    "{provider} 返回了无效数据。": [
+      "{provider} returned invalid data.",
+      "{provider} から無効なデータが返されました。"
+    ],
+    "{provider} 接口返回错误（{key}={code}）。": [
+      "{provider} returned an API error ({key}={code}).",
+      "{provider} の API エラー（{key}={code}）。"
+    ],
+    "LRCLIB 请求失败: {error}": [
+      "LRCLIB request failed: {error}",
+      "LRCLIB に接続できません：{error}"
+    ],
+    "LRCLIB 返回数据格式异常。": [
+      "LRCLIB returned data in an unexpected format.",
+      "LRCLIB の応答形式が不正です。"
+    ],
+    "LRCLIB 候选数据无效，无法加载歌词。": [
+      "This LRCLIB result is invalid. Its lyrics cannot be loaded.",
+      "LRCLIB の検索結果が無効なため、歌詞を取得できません。"
+    ],
+    "LRCLIB 没有返回可用歌词。": [
+      "LRCLIB returned no usable lyrics.",
+      "LRCLIB から利用可能な歌詞が返されませんでした。"
+    ],
+    "{provider} 搜索失败: {error}": [
+      "Search failed on {provider}: {error}",
+      "{provider} を検索できません：{error}"
+    ],
+    "{provider} 缺少歌曲 ID，无法加载歌词。": [
+      "No track ID from {provider}. Cannot load lyrics.",
+      "{provider} の曲 ID がないため、歌詞を取得できません。"
+    ],
+    "{provider} 加载歌词失败: {error}": [
+      "Could not fetch lyrics from {provider}: {error}",
+      "{provider} から歌詞を取得できません：{error}"
+    ],
+    "{provider} 没有返回可用歌词。": [
+      "{provider} returned no usable lyrics.",
+      "{provider} から利用可能な歌詞が返されませんでした。"
+    ],
+    "新接口：{primary}；回退接口：{fallback}": [
+      "Primary API: {primary}; fallback API: {fallback}",
+      "新 API：{primary}、代替 API：{fallback}"
+    ],
+    "回退接口：{fallback}": [
+      "Fallback API: {fallback}",
+      "代替 API：{fallback}"
+    ],
+    "UtaTen 候选数据无效，无法加载歌词。": [
+      "This UtaTen result is invalid. Its lyrics cannot be loaded.",
+      "UtaTen の検索結果が無効なため、歌詞を取得できません。"
+    ],
+    "UtaTen 没有返回可用歌词。": [
+      "UtaTen returned no usable lyrics.",
+      "UtaTen から利用可能な歌詞が返されませんでした。"
+    ],
+    "{provider} 返回了无效的歌曲列表。": [
+      "{provider} returned an invalid track list.",
+      "{provider} の曲リストが無効です。"
+    ],
+    "{provider} 缺少 songmid，无法加载歌词。": [
+      "Missing songmid from {provider}. Cannot load lyrics.",
+      "{provider} の songmid がないため、歌詞を取得できません。"
+    ],
+    "主接口：{error}；": [
+      "Primary API: {error}; ",
+      "メイン API：{error}、 "
+    ],
+    "{provider} 加载歌词失败：{detail}备用接口：{error}": [
+      "Could not load lyrics from {provider}. {detail}Fallback API: {error}",
+      "{provider} から歌詞を取得できません。{detail}代替 API：{error}"
+    ],
+    "{provider} 缺少必要参数，无法加载歌词。": [
+      "Missing parameters for {provider}. Cannot load lyrics.",
+      "{provider} で必要なパラメーターがないため、歌詞を取得できません。"
+    ],
+    "{provider} 没有找到歌词。": [
+      "{provider} found no lyrics.",
+      "{provider} で歌詞が見つかりませんでした。"
+    ],
+    "{provider} 返回了无效歌词数据。": [
+      "{provider} returned invalid lyrics data.",
+      "{provider} の歌詞データが無効です。"
+    ],
+    "{provider} 下载歌词失败: {error}": [
+      "Lyrics download from {provider} failed: {error}",
+      "{provider} から歌詞をダウンロードできません：{error}"
+    ],
+    "{provider} 没有返回歌词内容。": [
+      "{provider} returned no lyrics text.",
+      "{provider} から歌詞本文が返されませんでした。"
+    ],
+    "{provider} 解密歌词失败: {error}": [
+      "Could not decrypt lyrics from {provider}: {error}",
+      "{provider} の歌詞を復号できません：{error}"
+    ],
+    "{provider} 没有返回可显示的歌词。": [
+      "{provider} returned no lyrics to display.",
+      "{provider} から表示できる歌詞が返されませんでした。"
+    ],
+    "{detail}": [
+      "{detail}",
+      "{detail}"
+    ],
+    "接口返回错误": [
+      "The API returned an error.",
+      "API からエラーが返されました。"
+    ],
+    "歌手搜索仅支持 UtaTen。": [
+      "Artist search is available on UtaTen only.",
+      "歌手名での検索は UtaTen のみ対応しています。"
+    ],
+    "没有可用的歌词来源。": [
+      "No lyrics sources are available.",
+      "利用可能な歌詞の提供元がありません。"
+    ],
+    "未找到歌词来源适配器: {provider}": [
+      "No adapter for lyrics source {provider}.",
+      "歌詞提供元 {provider} のアダプターが見つかりません。"
+    ],
+    "未找到 UtaTen 歌词正文。": [
+      "Could not find the lyrics on the UtaTen page.",
+      "UtaTen のページに歌詞本文が見つかりませんでした。"
+    ],
+    "UtaTen 歌词正文为空。": [
+      "The UtaTen lyrics text is empty.",
+      "UtaTen の歌詞本文が空です。"
+    ],
+    "HTTP {code}": [
+      "HTTP {code}",
+      "HTTP {code}"
+    ],
+    "网络错误: {reason}": [
+      "Network error: {reason}",
+      "ネットワークエラー：{reason}"
+    ],
+    "请求超时": [
+      "Request timed out",
+      "リクエストがタイムアウトしました"
+    ],
+    "返回了无法解析的数据": [
+      "Could not parse the response",
+      "応答を解析できませんでした"
+    ],
+    "歌词检索": [
+      "Lyrics search",
+      "歌詞検索"
+    ],
+    "匹配结果": [
+      "Results",
+      "検索結果"
+    ],
+    "歌词预览": [
+      "Preview",
+      "歌詞プレビュー"
+    ],
+    "搜索歌曲": [
+      "Search",
+      "検索"
+    ],
+    "复制歌词": [
+      "Copy lyrics",
+      "歌詞をコピー"
+    ],
+    "省略歌曲介绍": [
+      "Skip credits",
+      "クレジットを省略"
+    ],
+    "导入到打轴": [
+      "To timing",
+      "編集に送る"
+    ],
+    "歌手（可选，仅 UtaTen）": [
+      "Artist (optional)",
+      "歌手名（任意）"
+    ],
+    "仅 UtaTen：歌手名与歌名分开填写，歌名框仍输入完整标题（可含空格）。": [
+      "For UtaTen, enter the artist separately. The song title can include spaces.",
+      "UtaTen では曲名と歌手名を別々に入力します。曲名には空白も使えます。"
+    ],
+    "歌词会显示在这里。": [
+      "Lyrics appear here.",
+      "歌詞がここに表示されます。"
+    ],
+    "切换原文 / 中文译文（无译文时禁用）": [
+      "Choose the original lyrics or their Chinese translation, when available.",
+      "原文と中国語訳を切り替えます。訳がない場合は原文のみ表示できます。"
+    ],
+    "聚合": [
+      "All sources",
+      "すべての提供元"
+    ],
+    "QQ音乐": [
+      "QQ Music",
+      "QQ音楽"
+    ],
+    "酷狗音乐": [
+      "Kugou",
+      "酷狗音楽"
+    ],
+    "网易云音乐": [
+      "NetEase",
+      "網易雲音楽"
+    ],
+    "LRCLIB": [
+      "LRCLIB",
+      "LRCLIB"
+    ],
+    "UtaTen": [
+      "UtaTen",
+      "UtaTen"
+    ],
+    "原文": [
+      "Original",
+      "原文"
+    ],
+    "中文译文": [
+      "Chinese",
+      "中国語訳"
+    ],
+    "按行 LRC": [
+      "Line LRC",
+      "行単位 LRC"
+    ],
+    "按字 LRC": [
+      "Word LRC",
+      "文字単位 LRC"
+    ],
+    "歌曲": [
+      "Song",
+      "曲名"
+    ],
+    "艺术家": [
+      "Artist",
+      "歌手"
+    ],
+    "专辑": [
+      "Album",
+      "アルバム"
+    ],
+    "时长": [
+      "Length",
+      "時間"
+    ],
+    "来源": [
+      "Source",
+      "提供元"
+    ],
+    "加载中...": [
+      "Loading…",
+      "読み込み中…"
+    ],
+    "歌词检索－搜索中": [
+      "Lyrics search – searching",
+      "歌詞検索（検索中）"
+    ],
+    "歌词检索－歌词获取中": [
+      "Lyrics search – fetching lyrics",
+      "歌詞検索（取得中）"
+    ],
+    "请先选择并加载一条歌词。": [
+      "Select a song and wait for its lyrics to load.",
+      "曲を選択し、歌詞の読み込みをお待ちください。"
+    ],
+    "当前筛选结果没有可导入的歌词。": [
+      "No lyrics to import with these filters.",
+      "現在の条件には取り込める歌詞がありません。"
+    ],
+    "不确定歌曲版本时，可选「聚合」，对照不同来源的歌手、专辑和时长。": [
+      "Choose All sources to compare versions by artist, album and duration.",
+      "同じ曲の別バージョンは「すべての提供元」で歌手・アルバム・再生時間を比較できます。"
+    ],
+    "还没有搜索结果。": [
+      "No results yet.",
+      "まだ検索結果はありません。"
+    ],
+    "请输入歌名或歌手。": [
+      "Enter a song title or artist.",
+      "曲名または歌手名を入力してください。"
+    ],
+    "请输入搜索关键词。": [
+      "Enter a search term.",
+      "検索語を入力してください。"
+    ],
+    "已加载 {count} 条结果，正在加载更多…": [
+      "{count} results loaded. Loading more…",
+      "{count} 件を表示しています。続きを読み込み中…"
+    ],
+    "正在搜索歌词候选歌曲…": [
+      "Searching for songs…",
+      "曲を検索中…"
+    ],
+    "没有找到匹配的歌词结果。": [
+      "No matching lyrics found.",
+      "該当する歌詞が見つかりませんでした。"
+    ],
+    "部分来源搜索失败：{errors}": [
+      "Some sources could not be searched:\n{errors}",
+      "一部の提供元を検索できませんでした。\n{errors}"
+    ],
+    "歌词搜索未找到结果": [
+      "No lyrics found",
+      "歌詞が見つかりません"
+    ],
+    "歌词搜索失败": [
+      "Lyrics search failed",
+      "歌詞の検索に失敗しました"
+    ],
+    "歌词搜索失败。": [
+      "Lyrics search failed.",
+      "歌詞を検索できませんでした。"
+    ],
+    "歌词搜索失败，已保留 {count} 条已有结果。": [
+      "Search failed. Kept {count} existing results.",
+      "検索に失敗しました。取得済みの {count} 件を表示しています。"
+    ],
+    "已加载 {count} 条候选结果，来源优先级：QQ > 酷狗 > 网易云 > LRCLIB。": [
+      "{count} results. Source priority: QQ, Kugou, NetEase, LRCLIB.",
+      "{count} 件。提供元の優先順は QQ、酷狗、網易雲、LRCLIB です。"
+    ],
+    "已加载 {count} 条候选结果，结果来自{provider}。": [
+      "{count} results from {provider}.",
+      "{provider} から {count} 件取得しました。"
+    ],
+    "UtaTen：第一条人气最高，第二条为其余歌曲中发行日期最新的一首，第三条起按相关性排序。": [
+      "UtaTen lists the most popular song first, then the newest remaining release, followed by other matches ranked by relevance.",
+      "UtaTen は一番人気の曲、残りの中で発売日が最新の曲、その他の関連度順に表示します。"
+    ],
+    "结果优先保留各来源原始搜索顺位，再按歌曲、艺术家、专辑匹配度修正；同一首歌会保留不同来源。": [
+      "Results follow each source’s ranking, adjusted for title, artist and album matches. The same song may appear from several sources.",
+      "各提供元の順位を基に、曲名・歌手・アルバムの一致度で並べています。同じ曲でも提供元ごとに表示します。"
+    ],
+    "向下滚动可继续加载更多结果。": [
+      "Scroll down for more results.",
+      "下にスクロールすると続きを読み込めます。"
+    ],
+    "未选择歌曲": [
+      "No song selected",
+      "曲が選択されていません"
+    ],
+    "来源: -": [
+      "Source: -",
+      "提供元：-"
+    ],
+    "匹配字段: -": [
+      "Match: -",
+      "一致項目：-"
+    ],
+    "搜索后选择一首歌，即可查看逐行或按字的 LRC 预览。": [
+      "Select a search result to preview line- or word-timed lyrics.",
+      "検索結果から曲を選ぶと、行単位または文字単位の LRC を確認できます。"
+    ],
+    "未命名": [
+      "Untitled",
+      "無題"
+    ],
+    "歌手: {artist}    专辑: {album}    来源: {provider}": [
+      "Artist: {artist}    Album: {album}    Source: {provider}",
+      "歌手：{artist}    アルバム：{album}    提供元：{provider}"
+    ],
+    "歌词加载失败": [
+      "Could not load lyrics",
+      "歌詞の読み込みに失敗しました"
+    ],
+    "匹配字段: {field}；歌名 {title:.0f} / 歌手 {artist:.0f} / 专辑 {album:.0f}": [
+      "Match: {field} · Title {title:.0f} / Artist {artist:.0f} / Album {album:.0f}",
+      "一致項目：{field}　曲名 {title:.0f} / 歌手 {artist:.0f} / アルバム {album:.0f}"
+    ],
+    " / 歌词 {lyrics:.0f}": [
+      " / Lyrics {lyrics:.0f}",
+      " / 歌詞 {lyrics:.0f}"
+    ],
+    "歌名": [
+      "Title",
+      "曲名"
+    ],
+    "歌手": [
+      "Artist",
+      "歌手"
+    ],
+    "歌词片段": [
+      "Lyrics excerpt",
+      "歌詞の一部"
+    ],
+    "正在从 {provider} 加载歌词…": [
+      "Fetching lyrics from {provider}…",
+      "{provider} から歌詞を取得中…"
+    ],
+    "正在加载歌词…": [
+      "Loading lyrics…",
+      "歌詞を読み込み中…"
+    ],
+    "当前结果没有可显示的歌词。": [
+      "This result has no lyrics to display.",
+      "この曲には表示できる歌詞がありません。"
+    ],
+    "{provider} 提供带注音的无时间戳 LRC；导入打轴后会按 ruby 块自动连词、不会重新注音。": [
+      "{provider} supplies untimed LRC with readings. The timing editor groups ruby blocks and retains their readings.",
+      "{provider} は時刻のないルビ付き LRC を提供します。編集に送るとルビ単位で連結し、元の読みを保持します。"
+    ],
+    "{provider} 提供了逐行同步歌词；当前“按字 LRC”是基于相邻行时间做的轻量估算，方便先预览卡拉 OK 节奏。": [
+      "{provider} provides line timing. Word timing is estimated from adjacent lines for this karaoke preview.",
+      "{provider} は行ごとの時刻を提供しています。文字単位のプレビューでは前後の行の時刻からタイミングを推定しています。"
+    ],
+    "{provider} 提供了同步歌词，当前优先显示这个来源的字幕。": [
+      "Showing the synchronized lyrics from {provider}.",
+      "{provider} の時刻付き歌詞を表示しています。"
+    ],
+    "{provider} 当前只有纯文本歌词，暂时无法提供真实时间轴。": [
+      "{provider} only has plain lyrics for this song. Timing is unavailable.",
+      "{provider} には歌詞本文のみがあり、タイムタグはありません。"
+    ],
+    "歌词已复制到剪切板": [
+      "Lyrics copied to clipboard",
+      "歌詞をコピーしました"
+    ],
+    "{provider} 歌词加载失败。": [
+      "Could not fetch lyrics from {provider}.",
+      "{provider} から歌詞を取得できませんでした。"
+    ],
+    "按用途选源&nbsp;&nbsp; {ruby} &nbsp;│&nbsp; {timed}。选歌后可在预览中核对注音和时间轴。": [
+      "Choose a source&nbsp;&nbsp; {ruby} &nbsp;│&nbsp; {timed}. Select a song to check its readings and timing.",
+      "目的別の提供元&nbsp;&nbsp; {ruby} &nbsp;│&nbsp; {timed}。選曲後に読みとタイミングを確認できます。"
+    ],
+    "日语注音 · UtaTen": [
+      "Japanese readings · UtaTen",
+      "ふりがな · UtaTen"
+    ],
+    "逐行时间轴 · QQ音乐": [
+      "Line timing · QQ Music",
+      "行単位のタイムタグ · QQ音楽"
+    ],
+    "输入完整歌名（可含空格）": [
+      "Full song title (spaces allowed)",
+      "曲名を入力（空白も使用可）"
+    ],
+    "例如：Recollect / Reweave / Redo / Realize（也可以把歌词文件拖到这里自动提取歌名）": [
+      "Enter a song title or drop a lyrics file to use its title",
+      "曲名を入力するか、歌詞ファイルをドロップして曲名を取得"
+    ]
+  }
+}

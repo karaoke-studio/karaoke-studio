@@ -79,12 +79,14 @@ from qfluentwidgets import (
     InfoBar,
     InfoBarPosition,
     RoundMenu,
-    StateToolTip,
     TitleLabel,
 )
 
 from krok_helper.background_throttle import UiActivityGuard, ui_active
 from krok_helper.errors import ProcessingError
+from krok_helper.localization import LocalizedText, bind_text, refresh_bound_text
+from .render_text import RenderProgressTip, file_filter, progress_text, project_status_text, render_text, show_status
+from .properties.text import retranslate_properties
 from krok_helper.ffmpeg import find_tool, probe_media
 from krok_helper.models import MediaInfo
 from krok_helper.notifications import play_completion_sound
@@ -691,7 +693,7 @@ def _run_project_steps(
             timer.start()
 
     timer.timeout.connect(advance)
-    owner.begin("正在恢复工程界面，请稍候…", scope)
+    owner.begin(render_text("正在恢复工程界面，请稍候…"), scope)
     # 关窗/宿主强退时守卫会 quit 这个 loop，装配不会把进程挂住。
     owner.register_stage_loop(loop)
     aborted = False
@@ -1445,9 +1447,9 @@ class SubtitleRenderWindow(QWidget):
         )
         self._io_scope: Optional[ProjectTaskScope] = None
         self._io_scope_owner: Optional[str] = None
-        self._project_load_tooltip: Optional[StateToolTip] = None
+        self._project_load_tooltip: Optional[RenderProgressTip] = None
         self._project_load_progress_token: Optional[object] = None
-        self._project_load_progress = (0, "准备中…")
+        self._project_load_progress = (0, render_text("准备中…"))
         self._project_deferred_load_progress_token: Optional[object] = None
         self._loading_project = False
         self._syncing_screen_controls = False
@@ -1458,7 +1460,7 @@ class SubtitleRenderWindow(QWidget):
         self._n3_import_thread: Optional[QThread] = None
         self._n3_import_worker: Optional[_N3ImportWorker] = None
         self._n3_import_path: Optional[Path] = None
-        self._n3_import_tooltip: Optional[StateToolTip] = None
+        self._n3_import_tooltip: Optional[RenderProgressTip] = None
         self._n3_import_tooltip_timer = QTimer(self)
         self._n3_import_tooltip_timer.setSingleShot(True)
         self._n3_import_tooltip_timer.setInterval(400)
@@ -1540,7 +1542,7 @@ class SubtitleRenderWindow(QWidget):
         self._margin_check_busy = False
         self._margin_check_rerun_pending = False
         self._margin_check_waiting_for_tracks = False
-        self._layout_check_tooltip: Optional[StateToolTip] = None
+        self._layout_check_tooltip: Optional[RenderProgressTip] = None
         self._layout_check_tooltip_timer = QTimer(self)
         self._layout_check_tooltip_timer.setSingleShot(True)
         self._layout_check_tooltip_timer.setInterval(600)
@@ -1617,6 +1619,33 @@ class SubtitleRenderWindow(QWidget):
 
         self._init_layout()
         self._init_shortcuts()
+        retranslate_properties(self._property_panel)
+
+    def retranslate_ui(self) -> None:
+        """Update the workspace in place, including open menus and active exports."""
+        refresh_bound_text(self._project_bar)
+        recent = self._recent_projects_menu
+        title = render_text("最近打开的项目")
+        if recent.title() != title:
+            parent = recent.parentMenu
+            parent.removeMenu(recent)
+            recent.setTitle(title)
+            parent.insertMenu(self._save_project_action, recent)
+        self._rebuild_recent_projects_menu()
+        self._refresh_project_title()
+        self._video_settings_panel.retranslate_empty_state()
+        retranslate_properties(self._property_panel)
+        self._lyrics_panel.retranslate_ui()
+        self._preview_window.retranslate_ui()
+        refresh_bound_text(self._tracks_view)
+        self._tracks_view.update()
+        self._export_tab.retranslate_ui()
+        for tip in self.findChildren(RenderProgressTip, options=Qt.FindChildOption.FindDirectChildrenOnly):
+            tip.retranslate_ui()
+        for label in (self._export_status_label, self._export_eta_label, self._export_format_label):
+            if hasattr(label, "_render_status_message"):
+                show_status(label, label._render_status_message)
+        self._refresh_export_format_label()
 
     def _sync_preview_workspace_geometry(self) -> None:
         """主窗口移动或缩放时，仅更新折叠条和等待默认定位的预览窗。"""
@@ -1936,11 +1965,12 @@ class SubtitleRenderWindow(QWidget):
 
         # 「文件管理 ▾」单个下拉，菜单含 新建/打开/保存/另存为（仿 SUG，省横向空间）。
         self._file_menu_btn = DropDownPushButton(FIF.FOLDER, "文件管理")
+        bind_text(self._file_menu_btn.setText, "RenderWindow", "文件管理")
         self._file_menu_btn.setFixedHeight(30)
         menu = RoundMenu(parent=self._file_menu_btn)
         menu.addAction(Action(FIF.ADD, "新建", triggered=self._new_project))
         menu.addAction(Action(FIF.FOLDER, "打开", triggered=self._open_project))
-        self._recent_projects_menu = RoundMenu("最近打开的项目", menu)
+        self._recent_projects_menu = RoundMenu(render_text("最近打开的项目"), menu)
         self._recent_projects_menu.setIcon(FIF.HISTORY)
         self._rebuild_recent_projects_menu()
         menu.addMenu(self._recent_projects_menu)
@@ -1973,6 +2003,7 @@ class SubtitleRenderWindow(QWidget):
         left_layout.addWidget(self._file_menu_btn)
 
         self._background_menu_btn = DropDownPushButton("添加背景素材")
+        bind_text(self._background_menu_btn.setText, "RenderWindow", "添加背景素材")
         self._background_menu_btn.setFixedHeight(30)
         background_menu = RoundMenu(parent=self._background_menu_btn)
         background_menu.addAction(Action("背景视频…", triggered=self._browse_video))
@@ -1984,6 +2015,11 @@ class SubtitleRenderWindow(QWidget):
         background_menu.addAction(audio_action)
         self._audio_menu_actions.append(audio_action)
         self._background_menu_btn.setMenu(background_menu)
+        for command_menu in (menu, background_menu):
+            for action in command_menu.actions():
+                if action.text() and not action.isSeparator():
+                    action.setParent(command_menu)
+                    bind_text(action.setText, "RenderWindow", action.text())
         left_layout.addWidget(self._background_menu_btn)
 
         # 项目名：超长用 … 截断（完整名放 tooltip）。
@@ -2011,6 +2047,7 @@ class SubtitleRenderWindow(QWidget):
                 icon=icon,
             )
             self._nav_btns[key] = btn
+            bind_text(btn.setText, "RenderWindow", text)
         layout.addWidget(self._bottom_navigation)
         layout.addStretch(1)
 
@@ -2090,7 +2127,7 @@ class SubtitleRenderWindow(QWidget):
         if not hasattr(self, "_project_name_label"):
             return
         state = self.project_state()
-        full = state.status_text() or state.display_name
+        full = project_status_text(state)
         metrics = self._project_name_label.fontMetrics()
         elided = metrics.elidedText(
             full, Qt.TextElideMode.ElideRight, self._project_name_label.maximumWidth()
@@ -2179,7 +2216,7 @@ class SubtitleRenderWindow(QWidget):
                     "保留字幕项目已放弃修改备份失败: %s", exc
                 )
                 self._show_error_info_bar(
-                    "紧急备份失败",
+                    render_text("紧急备份失败"),
                     str(exc),
                     dedup_key="emergency-backup-failed",
                 )
@@ -2191,7 +2228,7 @@ class SubtitleRenderWindow(QWidget):
         return self._render_thread is not None
 
     def update_blocking_labels(self) -> list[str]:
-        return ["字幕视频生成－视频导出中"] if self.is_busy() else []
+        return [render_text("字幕视频生成－视频导出中")] if self.is_busy() else []
 
     def _set_project_dirty(self, dirty: bool) -> None:
         self._project_session.set_dirty(dirty)
@@ -2237,8 +2274,8 @@ class SubtitleRenderWindow(QWidget):
         self._property_panel.set_rolls_state(self._pre_roll, self._post_roll)
         self._save_persisted_state()
         InfoBar.success(
-            title="前黑/后黑默认值已更新",
-            content="之后新建的前黑/后黑将使用这些默认值；当前工程段保持不变。",
+            title=render_text("前黑/后黑默认值已更新"),
+            content=render_text("之后新建的前黑/后黑将使用这些默认值；当前工程段保持不变。"),
             parent=self,
             position=InfoBarPosition.BOTTOM_RIGHT,
             duration=2500,
@@ -2258,12 +2295,11 @@ class SubtitleRenderWindow(QWidget):
             enabled, interval, backup_count=backup_count, persist=True
         )
         InfoBar.success(
-            title="自动保存设置已更新",
+            title=render_text("自动保存设置已更新"),
             content=(
-                f"已启用，每 {interval} 分钟保存一次恢复快照；"
-                f"手动保存保留 {backup_count} 份历史备份。"
+                render_text("已启用，每 {interval} 分钟保存一次恢复快照；手动保存保留 {backup_count} 份历史备份。", interval=interval, backup_count=backup_count)
                 if enabled
-                else f"已关闭自动保存；手动保存保留 {backup_count} 份历史备份。"
+                else render_text("已关闭自动保存；手动保存保留 {backup_count} 份历史备份。", backup_count=backup_count)
             ),
             parent=self,
             position=InfoBarPosition.BOTTOM_RIGHT,
@@ -2349,7 +2385,7 @@ class SubtitleRenderWindow(QWidget):
             return
         self._last_auto_save_error = error
         self._show_error_info_bar(
-            "自动保存失败",
+            render_text("自动保存失败"),
             error,
             dedup_key="auto-save-failed",
         )
@@ -2482,14 +2518,14 @@ class SubtitleRenderWindow(QWidget):
                 ProjectLoadPlan.from_data(data),
                 deepcopy(data) if isinstance(data, dict) else {},
             ),
-            label="解析工程数据",
+            label=render_text("解析工程数据"),
         )
         # 解析是嵌套 I/O：返回后先校验代际，再写任何会话状态。
         self._assert_project_generation(generation)
         self._project_document.remember_project_data_snapshot(preserved_snapshot)
         # 项目内容整体替换，旧的样式/轨道撤销记录全部失效
         self._clear_undo_history()
-        yield 15, "恢复样式与字体"
+        yield 15, render_text("恢复样式与字体")
         # 1) 样式 / 屏幕 / 配色方案
         self._assert_project_generation(generation)
         self._screen_settings = plan.screen
@@ -2514,16 +2550,16 @@ class SubtitleRenderWindow(QWidget):
         self._set_export_screen_controls(self._screen_settings)
         self._sync_preview_output_size()
         self._pump_load_events()
-        yield 30, "恢复导出设置"
+        yield 30, render_text("恢复导出设置")
         # 2) 导出参数
         self._assert_project_generation(generation)
         self._apply_output_settings(plan.output)
         self._pump_load_events()
-        yield 40, "加载主字幕"
+        yield 40, render_text("加载主字幕")
         # 3) 素材（存在才加载；缺失静默跳过，不阻塞打开）
         self._assert_project_generation(generation)
         if plan.subtitle_path is not None and self._run_project_io(
-            lambda: plan.subtitle_path.is_file(), label="检查字幕文件"
+            lambda: plan.subtitle_path.is_file(), label=render_text("检查字幕文件")
         ):
             # 检查/解析都是嵌套 I/O：进入加载和返回后都要校验代际。
             self._assert_project_generation(generation)
@@ -2565,8 +2601,8 @@ class SubtitleRenderWindow(QWidget):
                 suffix = "…" if len(guide_mismatches) > 12 else ""
                 fluent_warning(
                     self,
-                    "部分导唱符替换未应用",
-                    f"源字幕的行首标记已经变化，以下歌词行保持原文：{rows}{suffix}",
+                    render_text("部分导唱符替换未应用"),
+                    render_text("源字幕的行首标记已经变化，以下歌词行保持原文：{rows}{suffix}", rows=rows, suffix=suffix),
                 )
             self._lyrics_panel.set_track(
                 self._timing_track, yield_cb=self._pump_load_events
@@ -2578,7 +2614,7 @@ class SubtitleRenderWindow(QWidget):
         # 把素材装进已经被新动作接管（甚至已清空）的会话。
         self._assert_project_generation(generation)
         self._pump_load_events()
-        yield 65, "恢复字幕布局"
+        yield 65, render_text("恢复字幕布局")
         # 旧工程（schema < v3）与 N3 导入产物：空格宽度/字间距从方案域迁移到
         # 布局域。轨道可能缺失（无字幕源），此时按空行统计退化为全局值绑定。
         self._assert_project_generation(generation)
@@ -2594,7 +2630,7 @@ class SubtitleRenderWindow(QWidget):
                 self._preview_panel.set_style(self._style)
                 self._lyrics_panel.set_style(self._style)
                 self._mark_project_dirty()
-        yield 75, "安排素材加载"
+        yield 75, render_text("安排素材加载")
         self._assert_project_generation(generation)
         self._pump_load_events()
         if self._defer_project_assets:
@@ -2610,7 +2646,7 @@ class SubtitleRenderWindow(QWidget):
                 )
             elif plan.fallback_video_path is not None:
                 if self._run_project_io(
-                    lambda: plan.fallback_video_path.is_file(), label="检查背景视频"
+                    lambda: plan.fallback_video_path.is_file(), label=render_text("检查背景视频")
                 ):
                     self._assert_project_generation(generation)
                     self.load_video(
@@ -2618,11 +2654,11 @@ class SubtitleRenderWindow(QWidget):
                     )
             audio = plan.audio_path
             if audio is not None:
-                if self._run_project_io(lambda: audio.is_file(), label="检查独立音频"):
+                if self._run_project_io(lambda: audio.is_file(), label=render_text("检查独立音频")):
                     self._assert_project_generation(generation)
                     if audio != self._video_path:
                         self.load_audio(audio, generation=generation)
-        yield 85, "恢复前后黑与角色"
+        yield 85, render_text("恢复前后黑与角色")
         self._assert_project_generation(generation)
         self._pump_load_events()
         # 前黑/后黑配置只在工程打开时整体替换（加载态不发信号/不平移标题）。
@@ -2694,7 +2730,7 @@ class SubtitleRenderWindow(QWidget):
         # deferred_assets() 会 stat 背景视频（网络盘可达秒级）：一并离线程。
         assets = self._run_project_io(
             lambda: [(asset.kind, asset.payload) for asset in plan.deferred_assets()],
-            label="检查工程素材",
+            label=render_text("检查工程素材"),
         )
         # 这段 I/O 期间可能已被新装配接管：绝不改写新工程的队列/token。
         self._assert_project_generation(generation)
@@ -2711,7 +2747,7 @@ class SubtitleRenderWindow(QWidget):
         self,
         *,
         finish_progress: bool,
-        message: str = "工程加载完成",
+        message: str | None = None,
         expected_generation: Optional[int] = None,
     ) -> None:
         """Drop the deferred queue in *every* termination path.
@@ -2760,16 +2796,16 @@ class SubtitleRenderWindow(QWidget):
         total = max(1, getattr(self, "_project_deferred_load_total", 1))
         completed = total - len(self._project_deferred_loads) - 1
         labels = {
-            "background": "加载背景",
-            "video": "加载视频",
-            "audio": "加载音频",
-            "extra_subtitle_sources": "加载副字幕",
+            "background": render_text("加载背景"),
+            "video": render_text("加载视频"),
+            "audio": render_text("加载音频"),
+            "extra_subtitle_sources": render_text("加载副字幕"),
         }
         progress_token = queue_token
         self._on_project_load_progress(
             progress_token,
             90 + int(9 * completed / total),
-            labels.get(kind, "加载附加素材"),
+            labels.get(kind, render_text("加载附加素材")),
         )
         was_loading = self._loading_project
         self._loading_project = True
@@ -2780,13 +2816,13 @@ class SubtitleRenderWindow(QWidget):
                 self._load_background_payload(payload, generation=queue_generation)
             elif kind == "video" and isinstance(payload, Path):
                 if self._run_project_io(
-                    lambda: payload.is_file(), label="检查背景视频"
+                    lambda: payload.is_file(), label=render_text("检查背景视频")
                 ):
                     self._assert_project_generation(queue_generation)
                     self.load_video(payload, generation=queue_generation)
             elif kind == "audio" and isinstance(payload, Path):
                 if self._run_project_io(
-                    lambda: payload.is_file(), label="检查独立音频"
+                    lambda: payload.is_file(), label=render_text("检查独立音频")
                 ):
                     self._assert_project_generation(queue_generation)
                     if payload != self._video_path:
@@ -2809,7 +2845,7 @@ class SubtitleRenderWindow(QWidget):
         except ProjectTaskCanceled:
             self._clear_project_deferred_loads(
                 finish_progress=True,
-                message="已取消加载素材",
+                message=render_text("已取消加载素材"),
                 expected_generation=queue_generation,
             )
             return
@@ -2820,7 +2856,7 @@ class SubtitleRenderWindow(QWidget):
             # 队列绝不能留在半截（见 _clear_project_deferred_loads 注释）。
             self._clear_project_deferred_loads(
                 finish_progress=True,
-                message="素材加载中断",
+                message=render_text("素材加载中断"),
                 expected_generation=queue_generation,
             )
             raise
@@ -3057,8 +3093,8 @@ class SubtitleRenderWindow(QWidget):
             self._notify_io_timeout()
             self._abort_project_open(
                 Path("(新建工程)"),
-                title="新建工程超时",
-                content="读取/初始化超时，已清空未命名工程。",
+                title=render_text("新建工程超时"),
+                content=render_text("读取/初始化超时，已清空未命名工程。"),
                 is_error=True,
             )
             return
@@ -3174,7 +3210,7 @@ class SubtitleRenderWindow(QWidget):
         percent = max(previous, min(100, int(percent)))
         self._project_load_progress = (percent, message)
         try:
-            tooltip.setContent(f"{message} {percent}%")
+            tooltip.setContent(progress_text(message, percent))
         except RuntimeError:  # tooltip already destroyed
             self._project_load_tooltip = None
             self._project_load_progress_token = None
@@ -3184,15 +3220,17 @@ class SubtitleRenderWindow(QWidget):
 
     def _start_project_load_progress(
         self,
-        title: str = "正在加载工程",
-        label: str = "读取工程文件",
+        title: str | None = None,
+        label: str | None = None,
     ) -> object:
         """Open a fresh progress tooltip and return its ownership token."""
+        title = render_text("正在加载工程") if title is None else title
+        label = render_text("读取工程文件") if label is None else label
         self._clear_project_load_progress()
         token = object()
         self._project_load_progress_token = token
         self._project_load_progress = (0, label)
-        tooltip = StateToolTip(title, f"{label} 0%", self)
+        tooltip = RenderProgressTip(title, progress_text(label, 0), self)
         # 用户点掉提示只关 UI，不改变装配本身；同时断开 token，避免继续写它。
         tooltip.closedSignal.connect(
             lambda: self._forget_project_load_tooltip(tooltip)
@@ -3202,17 +3240,18 @@ class SubtitleRenderWindow(QWidget):
         self._project_load_tooltip = tooltip
         return token
 
-    def _forget_project_load_tooltip(self, tooltip: StateToolTip) -> None:
+    def _forget_project_load_tooltip(self, tooltip: RenderProgressTip) -> None:
         if self._project_load_tooltip is tooltip:
             self._project_load_tooltip = None
             self._project_load_progress_token = None
 
     def _finish_project_load_progress(
         self,
-        message: str = "工程加载完成",
+        message: str | None = None,
         token: object = None,
     ) -> None:
         """Mark the load described by ``token`` as done (stale tokens are ignored)."""
+        message = render_text("工程加载完成") if message is None else message
         if token is not None and token is not self._project_load_progress_token:
             return
         tooltip = self._project_load_tooltip
@@ -3221,7 +3260,7 @@ class SubtitleRenderWindow(QWidget):
         if tooltip is None:
             return
         try:
-            tooltip.setContent(f"{message} 100%")
+            tooltip.setContent(progress_text(message, 100))
             tooltip.setState(True)
         except RuntimeError:  # already destroyed
             return
@@ -3233,7 +3272,7 @@ class SubtitleRenderWindow(QWidget):
         tooltip = self._project_load_tooltip
         self._project_load_tooltip = None
         self._project_load_progress_token = None
-        self._project_load_progress = (0, "准备中…")
+        self._project_load_progress = (0, render_text("准备中…"))
         if tooltip is None:
             return
         try:
@@ -3344,8 +3383,8 @@ class SubtitleRenderWindow(QWidget):
 
     def _notify_io_canceled(self) -> None:
         InfoBar.info(
-            title="已取消加载",
-            content="已停止读取，当前内容保持不变。",
+            title=render_text("已取消加载"),
+            content=render_text("已停止读取，当前内容保持不变。"),
             parent=self,
             position=InfoBarPosition.BOTTOM_RIGHT,
             duration=2500,
@@ -3353,8 +3392,8 @@ class SubtitleRenderWindow(QWidget):
 
     def _notify_io_timeout(self) -> None:
         self._show_error_info_bar(
-            "加载超时",
-            "读取/解析超时（磁盘或外置工具无响应），已中止本次操作。",
+            render_text("加载超时"),
+            render_text("读取/解析超时（磁盘或外置工具无响应），已中止本次操作。"),
             dedup_key="io-timeout",
         )
 
@@ -3362,11 +3401,12 @@ class SubtitleRenderWindow(QWidget):
         self,
         path: Path,
         *,
-        title: str = "已取消打开项目",
+        title: str | None = None,
         content: str = "",
         is_error: bool = False,
     ) -> None:
         """Return to a coherent empty project after a cancelled/superseded open."""
+        title = render_text("已取消打开项目") if title is None else title
         # 旧工程在途的前/后黑素材回调按代际丢弃：取消也要推进代际。
         self._begin_project_generation()
         self._clear_project_deferred_loads(finish_progress=False)
@@ -3380,7 +3420,7 @@ class SubtitleRenderWindow(QWidget):
             disk_revision=None,
         )
         self._set_project_dirty(False)
-        message = content or f"已停止加载：\n{path}"
+        message = content or render_text("已停止加载：\n{path}", path=path)
         if is_error:
             self._show_error_info_bar(
                 title,
@@ -3446,8 +3486,8 @@ class SubtitleRenderWindow(QWidget):
                 # 装配已经开始且仍是我们的会话：收口到 coherent 空状态。
                 self._abort_project_open(
                     path,
-                    title="加载工程超时",
-                    content=f"读取或解析超时，已停止加载：\n{path}",
+                    title=render_text("加载工程超时"),
+                    content=render_text("读取或解析超时，已停止加载：\n{path}", path=path),
                     is_error=True,
                 )
             elif phase["mutating"]:
@@ -3456,8 +3496,8 @@ class SubtitleRenderWindow(QWidget):
             elif self._project_generation == attempt_generation:
                 self._clear_project_load_progress(token)
                 self._show_error_info_bar(
-                    "加载工程超时",
-                    f"读取工程文件超时，当前工程保持不变：\n{path}",
+                    render_text("加载工程超时"),
+                    render_text("读取工程文件超时，当前工程保持不变：\n{path}", path=path),
                     dedup_key=f"project-open-timeout:{path}",
                 )
             return False
@@ -3486,13 +3526,13 @@ class SubtitleRenderWindow(QWidget):
     ) -> bool:
         try:
             loaded = self._run_project_io(
-                lambda: self._project_controller.open(path), label="读取工程文件"
+                lambda: self._project_controller.open(path), label=render_text("读取工程文件")
             )
         except (OSError, ValueError) as exc:
             fluent_error(
                 self,
-                "打开项目失败",
-                f"无法读取项目文件：\n{path}\n\n{exc}",
+                render_text("打开项目失败"),
+                render_text("无法读取项目文件：\n{path}\n\n{exc}", path=path, exc=exc),
                 copyable=True,
             )
             return False
@@ -3533,13 +3573,13 @@ class SubtitleRenderWindow(QWidget):
         self._on_project_load_progress(
             token,
             90 if self._project_deferred_loads else 100,
-            "加载附加素材" if self._project_deferred_loads else "工程加载完成",
+            render_text("加载附加素材") if self._project_deferred_loads else render_text("工程加载完成"),
         )
         if missing_resources:
             fluent_warning(
                 self,
-                "项目已打开，但部分素材未找到",
-                "以下素材路径无效，已跳过加载：\n\n"
+                render_text("项目已打开，但部分素材未找到"),
+                render_text("以下素材路径无效，已跳过加载：\n\n")
                 + "\n".join(
                     f"• {label}：{path}" for label, path in missing_resources
                 ),
@@ -3562,8 +3602,8 @@ class SubtitleRenderWindow(QWidget):
         """Refresh availability only; never load assets or mark project dirty."""
         if not self._missing_resources:
             InfoBar.info(
-                title="素材状态",
-                content="当前项目没有已知的缺失素材。",
+                title=render_text("素材状态"),
+                content=render_text("当前项目没有已知的缺失素材。"),
                 parent=self,
                 position=InfoBarPosition.BOTTOM_RIGHT,
                 duration=2500,
@@ -3582,7 +3622,7 @@ class SubtitleRenderWindow(QWidget):
 
         try:
             still_missing = self._run_cancelable_io(
-                still_missing_rows, label="检查素材状态", owner="resource-status"
+                still_missing_rows, label=render_text("检查素材状态"), owner="resource-status"
             )
         except ProjectTaskCanceled:
             raise
@@ -3595,11 +3635,11 @@ class SubtitleRenderWindow(QWidget):
         self._missing_resources = remaining
         self._refresh_project_title()
         InfoBar.success(
-            title="素材状态已刷新",
+            title=render_text("素材状态已刷新"),
             content=(
-                f"已恢复 {recovered_count} 项素材路径，项目内容未自动修改。"
+                render_text("已恢复 {recovered_count} 项素材路径，项目内容未自动修改。", recovered_count=recovered_count)
                 if recovered_count
-                else f"仍有 {len(remaining)} 项素材缺失。"
+                else render_text("仍有 {count} 项素材缺失。", count=len(remaining))
             ),
             parent=self,
             position=InfoBarPosition.BOTTOM_RIGHT,
@@ -3613,7 +3653,7 @@ class SubtitleRenderWindow(QWidget):
         except OSError as exc:
             fluent_error(
                 self,
-                "无法打开备份目录",
+                render_text("无法打开备份目录"),
                 f"{directory}\n\n{exc}",
                 copyable=True,
             )
@@ -3621,7 +3661,7 @@ class SubtitleRenderWindow(QWidget):
         if not QDesktopServices.openUrl(QUrl.fromLocalFile(str(directory))):
             fluent_error(
                 self,
-                "无法打开备份目录",
+                render_text("无法打开备份目录"),
                 str(directory),
                 copyable=True,
             )
@@ -3656,19 +3696,14 @@ class SubtitleRenderWindow(QWidget):
             return False
         if self._n3_import_worker is not None:
             InfoBar.info(
-                title="正在导入 N3 项目",
-                content="请等待当前导入完成后再试。",
+                title=render_text("正在导入 N3 项目"),
+                content=render_text("请等待当前导入完成后再试。"),
                 parent=self,
                 position=InfoBarPosition.BOTTOM_RIGHT,
                 duration=2500,
             )
             return False
-        worker = _N3ImportWorker(
-            path,
-            loader=lambda source: self._n3_import_controller.load(
-                source, progress_cb=self._on_n3_import_progress
-            ),
-        )
+        worker = _N3ImportWorker(path, self._n3_import_controller.load)
         thread = QThread(self)
         worker.moveToThread(thread)
         thread.started.connect(worker.run)
@@ -3684,7 +3719,7 @@ class SubtitleRenderWindow(QWidget):
         self._n3_import_thread = thread
         self._n3_import_path = path
         self._n3_import_generation = self._project_generation
-        self._n3_import_tooltip: Optional[StateToolTip] = None
+        self._n3_import_tooltip: Optional[RenderProgressTip] = None
         # 短导入（<400ms）不打扰用户；仍在跑才弹 StateToolTip。
         self._n3_import_tooltip_timer.start()
         thread.start()
@@ -3694,12 +3729,12 @@ class SubtitleRenderWindow(QWidget):
         if self._n3_import_worker is None or getattr(self, "_closing_window", False):
             return
         if self._n3_import_tooltip is not None:
-            self._n3_import_tooltip.setContent(f"{message} {percent}%")
+            self._n3_import_tooltip.setContent(progress_text(message, percent))
 
     def _show_n3_import_tooltip(self) -> None:
         if self._n3_import_worker is None or self._n3_import_tooltip is not None:
             return
-        tooltip = StateToolTip("正在导入 N3 项目", "准备中…", self)
+        tooltip = RenderProgressTip(render_text("正在导入 N3 项目"), render_text("准备中…"), self)
         tooltip.move(tooltip.getSuitablePos())
         tooltip.show()
         self._n3_import_tooltip = tooltip
@@ -3725,8 +3760,8 @@ class SubtitleRenderWindow(QWidget):
         if generation is not None and generation != self._project_generation:
             # 导入期间用户已经打开/恢复了别的工程：丢弃这份旧结果，不能覆盖。
             InfoBar.info(
-                title="已忽略过期的 N3 导入",
-                content=f"导入期间已切换到其他工程，本次导入已丢弃：\n{path}",
+                title=render_text("已忽略过期的 N3 导入"),
+                content=render_text("导入期间已切换到其他工程，本次导入已丢弃：\n{path}", path=path),
                 parent=self,
                 position=InfoBarPosition.BOTTOM_RIGHT,
                 duration=4000,
@@ -3750,8 +3785,8 @@ class SubtitleRenderWindow(QWidget):
             return  # 过期失败也不再打扰用户
         fluent_error(
             self,
-            "导入失败",
-            f"无法读取 NicoKaraMaker3 项目文件：\n{path}\n\n{message}",
+            render_text("导入失败"),
+            render_text("无法读取 NicoKaraMaker3 项目文件：\n{path}\n\n{message}", path=path, message=message),
         )
 
     def _finish_n3_import(
@@ -3766,7 +3801,7 @@ class SubtitleRenderWindow(QWidget):
         attempt_generation = self._project_generation
         phase = {"mutating": False}
         scope, created = self._begin_io_scope("n3-import")
-        token = self._start_project_load_progress("正在导入 N3 项目", "套用工程设置")
+        token = self._start_project_load_progress(render_text("正在导入 N3 项目"), render_text("套用工程设置"))
         try:
             self._finish_n3_import_scoped(
                 result, path, token, attempt_generation, phase
@@ -3775,8 +3810,8 @@ class SubtitleRenderWindow(QWidget):
             if phase["mutating"] and self._project_generation == attempt_generation:
                 self._abort_project_open(
                     path,
-                    title="导入 N3 项目超时",
-                    content=f"读取或解析超时，已停止导入：\n{path}",
+                    title=render_text("导入 N3 项目超时"),
+                    content=render_text("读取或解析超时，已停止导入：\n{path}", path=path),
                     is_error=True,
                 )
             elif self._project_generation == attempt_generation:
@@ -3785,8 +3820,8 @@ class SubtitleRenderWindow(QWidget):
                 )
                 self._clear_project_load_progress(token)
                 self._show_error_info_bar(
-                    "导入 N3 项目超时",
-                    f"读取或解析超时，已停止导入：\n{path}",
+                    render_text("导入 N3 项目超时"),
+                    render_text("读取或解析超时，已停止导入：\n{path}", path=path),
                     dedup_key=f"n3-import-timeout:{path}",
                 )
             # 代际已变：旧导入的超时不得碰新会话的队列/进度/提示。
@@ -3795,8 +3830,8 @@ class SubtitleRenderWindow(QWidget):
                 self._clear_project_deferred_loads(finish_progress=False)
                 self._abort_project_open(
                     path,
-                    title="已取消导入 N3 项目",
-                    content="已停止导入，当前项目已清空。",
+                    title=render_text("已取消导入 N3 项目"),
+                    content=render_text("已停止导入，当前项目已清空。"),
                 )
         finally:
             self._end_io_scope(scope, created)
@@ -3843,7 +3878,7 @@ class SubtitleRenderWindow(QWidget):
         # 导入的是外来工程：保存时必须另存为 .yurika，因此视为未命名 + 有改动。
         missing_resources = self._run_project_io(
             lambda: self._missing_project_resources(result.project_data),
-            label="检查工程素材",
+            label=render_text("检查工程素材"),
         )
         if generation != self._project_generation:
             return
@@ -3856,18 +3891,18 @@ class SubtitleRenderWindow(QWidget):
             source_snapshot=self._project_document.preserved_project_data,
         )
         self._set_project_dirty(True)
-        self._on_project_load_progress(token, 100, "工程加载完成")
+        self._on_project_load_progress(token, 100, render_text("工程加载完成"))
         if result.warnings:
             fluent_info(
                 self,
-                "导入完成（部分设置需注意）",
-                "已导入 N3 项目，以下内容请检查：\n\n"
+                render_text("导入完成（部分设置需注意）"),
+                render_text("已导入 N3 项目，以下内容请检查：\n\n")
                 + "\n".join(f"• {warning}" for warning in result.warnings),
                 copyable=True,
             )
         else:
             InfoBar.success(
-                title="N3 项目导入完成",
+                title=render_text("N3 项目导入完成"),
                 content=path.name,
                 parent=self,
                 position=InfoBarPosition.BOTTOM_RIGHT,
@@ -3914,8 +3949,8 @@ class SubtitleRenderWindow(QWidget):
             self._refresh_project_title()
             fluent_error(
                 self,
-                "无法检查项目文件",
-                f"保存前无法确认文件是否被外部修改：\n{path}\n\n{preflight.error}",
+                render_text("无法检查项目文件"),
+                render_text("保存前无法确认文件是否被外部修改：\n{path}\n\n{error}", path=path, error=preflight.error),
                 copyable=True,
             )
             return False
@@ -3951,19 +3986,17 @@ class SubtitleRenderWindow(QWidget):
                 # 只剩一个 WinError：给用户换个位置把工程存下来，导出才能继续。
                 if fluent_question(
                     self,
-                    "工程保存位置不可用",
-                    f"无法写入项目文件：\n{path}\n\n{exc}\n\n"
-                    "该位置可能已被删除、磁盘未连接或网络共享已断开。"
-                    "是否另选位置保存工程？",
-                    yes_text="另选位置保存",
-                    no_text="取消",
+                    render_text("工程保存位置不可用"),
+                    render_text("无法写入项目文件：\n{path}\n\n{exc}\n\n该位置可能已被删除、磁盘未连接或网络共享已断开。是否另选位置保存工程？", path=path, exc=exc),
+                    yes_text=render_text("另选位置保存"),
+                    no_text=render_text("取消"),
                     default_cancel=True,
                 ):
                     return self._save_project_as()
             fluent_error(
                 self,
-                "保存项目失败",
-                f"无法写入项目文件：\n{path}\n\n{exc}",
+                render_text("保存项目失败"),
+                render_text("无法写入项目文件：\n{path}\n\n{exc}", path=path, exc=exc),
                 copyable=True,
             )
             return False
@@ -3977,7 +4010,7 @@ class SubtitleRenderWindow(QWidget):
         self._cleanup_recovery_file(previous_recovery_path)
         self._cleanup_recovery_file()
         InfoBar.success(
-            title="项目已保存",
+            title=render_text("项目已保存"),
             content=str(path),
             parent=self,
             position=InfoBarPosition.BOTTOM_RIGHT,
@@ -4417,7 +4450,7 @@ class SubtitleRenderWindow(QWidget):
     def _browse_subtitle(self) -> None:
         start_dir = str(self._subtitle_path.parent) if self._subtitle_path else ""
         path_str, _ = QFileDialog.getOpenFileName(
-            self, "选择 SUG、LRC 等字幕文件", start_dir, SUBTITLE_FILTER
+            self, render_text("选择 SUG、LRC 等字幕文件"), start_dir, file_filter(SUBTITLE_FILTER)
         )
         if path_str:
             self.load_subtitle_source(Path(path_str))
@@ -4425,7 +4458,7 @@ class SubtitleRenderWindow(QWidget):
     def _browse_video(self) -> None:
         start_dir = str(self._video_path.parent) if self._video_path else ""
         path_str, _ = QFileDialog.getOpenFileName(
-            self, "选择背景视频", start_dir, VIDEO_FILTER
+            self, render_text("选择背景视频"), start_dir, file_filter(VIDEO_FILTER)
         )
         if path_str:
             self.load_video(Path(path_str))
@@ -4438,7 +4471,7 @@ class SubtitleRenderWindow(QWidget):
         )
         start_dir = str(current.parent) if current is not None else ""
         path_str, _ = QFileDialog.getOpenFileName(
-            self, "选择背景视频或静态图片", start_dir, BACKGROUND_MEDIA_FILTER
+            self, render_text("选择背景视频或静态图片"), start_dir, file_filter(BACKGROUND_MEDIA_FILTER)
         )
         if path_str:
             self._load_dropped_background(Path(path_str))
@@ -4633,10 +4666,9 @@ class SubtitleRenderWindow(QWidget):
                     self._apply_style(shifted)
                 if clamped > 0:
                     InfoBar.warning(
-                        title="前黑时长已变化",
+                        title=render_text("前黑时长已变化"),
                         content=(
-                            f"{clamped} 个标题的显示时间随前黑平移时落入负值，"
-                            "已自动钳回到 0。"
+                            render_text("{clamped} 个标题的显示时间随前黑平移时落入负值，已自动钳回到 0。", clamped=clamped)
                         ),
                         parent=self,
                         position=InfoBarPosition.BOTTOM_RIGHT,
@@ -4672,25 +4704,25 @@ class SubtitleRenderWindow(QWidget):
         return existing or roll_config_with_defaults(self._roll_defaults)
 
     def _on_roll_browse(self, segment: str, kind: str) -> None:
-        label = "前黑" if segment == "pre" else "后黑"
+        label = render_text("前黑") if segment == "pre" else render_text("后黑")
         current = self._roll_config_for(segment)
         start_dir = str(Path(current.source.path).parent) if current.source.path else ""
         sequence_fps = None
         if kind == "video":
             path_str, _ = QFileDialog.getOpenFileName(
-                self, f"选择{label}视频", start_dir, VIDEO_FILTER
+                self, render_text("选择{label}视频", label=label), start_dir, file_filter(VIDEO_FILTER)
             )
         elif kind == "image_sequence":
             path_str, _ = QFileDialog.getOpenFileName(
-                self, f"选择{label}图片序列首帧", start_dir, IMAGE_FILTER
+                self, render_text("选择{label}图片序列首帧", label=label), start_dir, file_filter(IMAGE_FILTER)
             )
             if not path_str:
                 return
             # 与主背景同款筛选式帧率弹窗：默认带回当前段已设帧率，否则工程帧率。
             sequence_fps, ok = fluent_get_fps(
                 self,
-                f"{label}图片序列帧率",
-                "源帧率（每秒图片数），可输小数或分数：0.5 = 每张 2 秒，1/30 = 每张 30 秒",
+                render_text("{label}图片序列帧率", label=label),
+                render_text("源帧率（每秒图片数），可输小数或分数：0.5 = 每张 2 秒，1/30 = 每张 30 秒"),
                 value=(
                     normalize_sequence_fps(current.source.source_fps)
                     if current.source.kind == "image_sequence"
@@ -4702,7 +4734,7 @@ class SubtitleRenderWindow(QWidget):
                 return
         elif kind == "image":
             path_str, _ = QFileDialog.getOpenFileName(
-                self, f"选择{label}一图流图片", start_dir, IMAGE_FILTER
+                self, render_text("选择{label}一图流图片", label=label), start_dir, file_filter(IMAGE_FILTER)
             )
         else:
             return
@@ -4720,7 +4752,7 @@ class SubtitleRenderWindow(QWidget):
         try:
             ffprobe_path = self._resolve_ffprobe_path()
         except ProcessingError as exc:
-            fluent_error(self, "无法加载素材", str(exc))
+            fluent_error(self, render_text("无法加载素材"), str(exc))
             if kind == "video":
                 return
             # Still images and numbered sequences do not require ffprobe.
@@ -4736,7 +4768,10 @@ class SubtitleRenderWindow(QWidget):
             previous.close()
             previous.deleteLater()
         from qfluentwidgets import ProgressBar, IndeterminateProgressBar
-        tooltip = StateToolTip("正在加载前黑素材" if segment == "pre" else "正在加载后黑素材", "读取素材信息…", self)
+        tooltip = RenderProgressTip(
+            render_text("正在加载前黑素材" if segment == "pre" else "正在加载后黑素材"),
+            render_text("读取素材信息…"), self,
+        )
         tooltip.setFixedSize(max(tooltip.width(), 320), 72)
         tooltip.closeButton.move(tooltip.width() - 24, 19)
         tooltip.progressBar = ProgressBar(tooltip)
@@ -4755,14 +4790,7 @@ class SubtitleRenderWindow(QWidget):
         tooltip.busyBar.setCustomBarColor(foreground, foreground)
         tooltip.raise_()
         self._roll_media_tooltips[segment] = tooltip
-        hint = self._property_panel._roll_duration_hints.get(segment, {}).get(kind)
-        if hint is not None:
-            hint.setText("读取素材信息…")
-            hint.setVisible(True)
-            hint.setToolTip("读取素材信息…")
-            path_edit = self._property_panel._roll_path_edits.get(segment, {}).get(kind)
-            if path_edit is not None:
-                path_edit.setToolTip("读取素材信息…")
+        self._on_roll_media_stage(generation, segment, kind, "读取素材信息…")
 
         thread = QThread(self)
         worker = _RollMediaLoadWorker(
@@ -4797,16 +4825,17 @@ class SubtitleRenderWindow(QWidget):
         if generation != self._roll_media_generations.get(segment):
             return
         tooltip = self._roll_media_tooltips.get(segment)
+        message = LocalizedText("RenderWorkflow", text)
         if tooltip is not None:
-            tooltip.setContent(str(text))
+            tooltip.setContent(message)
         hint = self._property_panel._roll_duration_hints.get(segment, {}).get(kind)
         if hint is not None:
-            hint.setText(str(text))
+            bind_text(hint.setText, "RenderWorkflow", message)
             hint.setVisible(True)
-            hint.setToolTip(str(text))
+            bind_text(hint.setToolTip, "RenderWorkflow", message)
             path_edit = self._property_panel._roll_path_edits.get(segment, {}).get(kind)
             if path_edit is not None:
-                path_edit.setToolTip(str(text))
+                bind_text(path_edit.setToolTip, "RenderWorkflow", message)
 
 
     def _on_roll_media_progress(self, generation: int, segment: str, percent: int) -> None:
@@ -4819,7 +4848,7 @@ class SubtitleRenderWindow(QWidget):
             tooltip.progressBar.show()
             tooltip.progressBar.setRange(0, 100)
             tooltip.progressBar.setValue(percent)
-            tooltip.setContent(f"正在准备预览… {percent}%")
+            tooltip.setContent(render_text("正在准备预览… {percent}%", percent=percent))
 
     def _forget_roll_media_load_task(self, thread) -> None:
         self._roll_media_load_tasks = [
@@ -4872,19 +4901,19 @@ class SubtitleRenderWindow(QWidget):
             tooltip.progressBar.show()
             tooltip.progressBar.setRange(0, 100)
             tooltip.progressBar.setValue(100 if not error else 0)
-            tooltip.setContent("加载失败" if error else "预览素材已就绪")
+            tooltip.setContent(render_text("加载失败") if error else render_text("预览素材已就绪"))
             tooltip.setState(True)
         if error:
             if hint is not None:
-                hint.setText("")
+                bind_text(hint.setText, "RenderWindow", "")
                 hint.setVisible(False)
-                hint.setToolTip("")
+                bind_text(hint.setToolTip, "RenderWindow", "")
             path_edit = self._property_panel._roll_path_edits.get(segment, {}).get(kind)
             if path_edit is not None:
-                path_edit.setToolTip("")
+                bind_text(path_edit.setToolTip, "RenderWindow", "")
             QToolTip.hideText()
-            label = "前黑" if segment == "pre" else "后黑"
-            fluent_warning(self, f"加载{label}素材失败", error)
+            label = render_text("前黑") if segment == "pre" else render_text("后黑")
+            fluent_warning(self, render_text("加载{label}素材失败", label=label), error)
             return
         source = getattr(result, "source", None)
         if source is None:
@@ -4911,16 +4940,16 @@ class SubtitleRenderWindow(QWidget):
                 and config.source_duration_ms > 0
             )
             text = (
-                format_roll_source_duration(config.source_duration_ms)
+                format_roll_source_duration(config.source_duration_ms, format_message=render_text)
                 if timed
                 else ""
             )
-            hint.setText(text)
+            bind_text(hint.setText, "RenderWindow", text)
             hint.setVisible(bool(text))
-            hint.setToolTip(text)
+            bind_text(hint.setToolTip, "RenderWindow", text)
         path_edit = self._property_panel._roll_path_edits.get(segment, {}).get(kind)
         if path_edit is not None:
-            path_edit.setToolTip(text)
+            bind_text(path_edit.setToolTip, "RenderWindow", text)
         QToolTip.hideText()
 
     def _apply_roll_source(
@@ -4951,15 +4980,15 @@ class SubtitleRenderWindow(QWidget):
         )
 
     def _on_roll_audio_browse(self, segment: str) -> None:
-        label = "前黑" if segment == "pre" else "后黑"
+        label = render_text("前黑") if segment == "pre" else render_text("后黑")
         current = self._roll_config_for(segment)
         start_dir = str(Path(current.audio_path).parent) if current.audio_path else ""
         path_str, _ = QFileDialog.getOpenFileName(
-            self, f"选择{label}独立音频", start_dir, AUDIO_FILTER
+            self, render_text("选择{label}独立音频", label=label), start_dir, file_filter(AUDIO_FILTER)
         )
         if not path_str:
             return
-        info = self._probe(Path(path_str), f"{label}独立音频")
+        info = self._probe(Path(path_str), render_text("{label}独立音频", label=label))
         if info is None or info.audio_streams <= 0:
             return
         self._commit_roll_config(
@@ -4978,7 +5007,7 @@ class SubtitleRenderWindow(QWidget):
     def _on_roll_solid_color_dialog(self, segment: str) -> None:
         current = self._roll_config_for(segment)
         color = _select_color(
-            QColor(current.source.color or "#000000"), self, "选择前黑/后黑背景颜色"
+            QColor(current.source.color or "#000000"), self, render_text("选择前黑/后黑背景颜色")
         )
         if not color.isValid():
             return
@@ -5047,18 +5076,18 @@ class SubtitleRenderWindow(QWidget):
 
     def _browse_background_image(self) -> None:
         start_dir = str(Path(self._background_source.path).parent) if self._background_source and self._background_source.path else ""
-        path_str, _ = QFileDialog.getOpenFileName(self, "选择静态背景图片", start_dir, IMAGE_FILTER)
+        path_str, _ = QFileDialog.getOpenFileName(self, render_text("选择静态背景图片"), start_dir, file_filter(IMAGE_FILTER))
         if path_str:
             self.load_background_image(Path(path_str))
 
     def _browse_background_sequence(self) -> None:
         start_dir = str(Path(self._background_source.path).parent) if self._background_source and self._background_source.path else ""
-        path_str, _ = QFileDialog.getOpenFileName(self, "选择图片序列首帧", start_dir, IMAGE_FILTER)
+        path_str, _ = QFileDialog.getOpenFileName(self, render_text("选择图片序列首帧"), start_dir, file_filter(IMAGE_FILTER))
         if path_str:
             fps, ok = fluent_get_fps(
                 self,
-                "图片序列帧率",
-                "源帧率（每秒图片数），可输小数或分数：0.5 = 每张 2 秒，1/30 = 每张 30 秒",
+                render_text("图片序列帧率"),
+                render_text("源帧率（每秒图片数），可输小数或分数：0.5 = 每张 2 秒，1/30 = 每张 30 秒"),
                 value=(
                     normalize_sequence_fps(
                         self._background_source.source_fps
@@ -5073,21 +5102,21 @@ class SubtitleRenderWindow(QWidget):
 
     def _choose_solid_background(self) -> None:
         initial = self._background_source.color if self._background_source else "#000000"
-        color = _select_color(QColor(initial), self, "选择纯色背景")
+        color = _select_color(QColor(initial), self, render_text("选择纯色背景"))
         if color.isValid():
             # 背景只收不透明色：name() 丢掉调色板滑条上的 alpha 是有意的。
             self.set_solid_background(color.name())
 
     def _browse_audio(self) -> None:
         start_dir = str(self._audio_path.parent) if self._audio_path else ""
-        path_str, _ = QFileDialog.getOpenFileName(self, "选择独立音频", start_dir, AUDIO_FILTER)
+        path_str, _ = QFileDialog.getOpenFileName(self, render_text("选择独立音频"), start_dir, file_filter(AUDIO_FILTER))
         if path_str:
             self.load_audio(Path(path_str))
 
     def _browse_export_output(self) -> None:
         raw = self._export_dir_edit.text().strip() or str(self._default_export_dir())
         path_str = QFileDialog.getExistingDirectory(
-            self, "选择输出文件夹", nearest_existing_directory(raw)
+            self, render_text("选择输出文件夹"), nearest_existing_directory(raw)
         )
         if path_str:
             self._set_export_directory_settings(
@@ -5123,11 +5152,11 @@ class SubtitleRenderWindow(QWidget):
                 self._export_name_edit.setText(name)
                 self._export_auto_name = name
         InfoBar.success(
-            title="导出设置已保存",
+            title=render_text("导出设置已保存"),
             content=(
-                "将保存在指定目录。"
+                render_text("将保存在指定目录。")
                 if mode == EXPORT_DIR_CUSTOM
-                else "将保存在字幕视频所在目录。"
+                else render_text("将保存在字幕视频所在目录。")
             ),
             parent=self,
             position=InfoBarPosition.BOTTOM_RIGHT,
@@ -5205,7 +5234,7 @@ class SubtitleRenderWindow(QWidget):
                     Path(path),
                     keep_singer_label_text=keep_labels,
                 ),
-                label="解析字幕文件",
+                label=render_text("解析字幕文件"),
                 owner="subtitle-import",
             )
         except ProjectTaskCanceled:
@@ -5213,8 +5242,8 @@ class SubtitleRenderWindow(QWidget):
         except Exception as exc:  # noqa: BLE001 — 暴露给用户的统一错误处理
             fluent_error(
                 self,
-                "加载字幕失败",
-                f"无法解析字幕文件：\n{path}\n\n错误：{exc}",
+                render_text("加载字幕失败"),
+                render_text("无法解析字幕文件：\n{path}\n\n错误：{exc}", path=path, exc=exc),
             )
             return None
         if track is _IO_CANCELED:
@@ -5226,10 +5255,10 @@ class SubtitleRenderWindow(QWidget):
             try:
                 track = self._run_project_io(
                     lambda: select_source_line_group(whole_track, source_line_group),
-                    label="恢复字幕分轨",
+                    label=render_text("恢复字幕分轨"),
                 )
             except ValueError as exc:
-                fluent_error(self, "恢复字幕分轨失败", str(exc))
+                fluent_error(self, render_text("恢复字幕分轨失败"), str(exc))
                 return None
             self._assert_assembly_generation(generation)
         elif not self._loading_project and path.suffix.lower() in {".lrc", ".kra"}:
@@ -5238,12 +5267,9 @@ class SubtitleRenderWindow(QWidget):
                 choice_generation = self._project_generation
                 choice = fluent_choice(
                     self,
-                    "检测到跨行时间回退",
-                    f"「{path.name}」包含 {len(groups)} 组重新开始的时间序列。\n"
-                    "这可能是分开记录的不同声部，也可能是打轴错误。\n"
-                    "按段分轨后，各组独立分页；第二组使用独立显示区域。\n"
-                    "保留单轨会沿用原有的解析、分页和布局。",
-                    ["按段分轨", "保留单轨", "取消"],
+                    render_text("检测到跨行时间回退"),
+                    render_text("「{name}」包含 {count} 组重新开始的时间序列。\n这可能是分开记录的不同声部，也可能是打轴错误。\n按段分轨后，各组独立分页；第二组使用独立显示区域。\n保留单轨会沿用原有的解析、分页和布局。", name=path.name, count=len(groups)),
+                    [render_text("按段分轨"), render_text("保留单轨"), render_text("取消")],
                     default=1,
                 )
                 self._assert_assembly_generation(generation)
@@ -5289,15 +5315,15 @@ class SubtitleRenderWindow(QWidget):
             if readout.error is not None:
                 raise readout.error
             if readout.candidate is None:
-                raise ValueError("字幕文件已被删除或移动，请重新导入。")
+                raise ValueError(render_text("字幕文件已被删除或移动，请重新导入。"))
             return readout.candidate, prepare_line_group_import(
                 readout.candidate, groups, style_snapshot, settings
             )
 
         try:
-            source, prepared = self._run_project_io(prepare, label="准备字幕分轨")
+            source, prepared = self._run_project_io(prepare, label=render_text("准备字幕分轨"))
         except (ValueError, OSError) as exc:
-            fluent_error(self, "字幕分轨失败", str(exc))
+            fluent_error(self, render_text("字幕分轨失败"), str(exc))
             return None
         self._assert_assembly_generation(generation)
         primary = prepared.tracks[0]
@@ -5365,7 +5391,7 @@ class SubtitleRenderWindow(QWidget):
                         software_compensation_ms=compensation,
                         singer_filter=persisted_filter,
                     ),
-                    label="解析 SUG 字幕",
+                    label=render_text("解析 SUG 字幕"),
                 )
             else:
                 # 解析与分组拆分都不碰 Qt，放到工作线程；用户可取消。
@@ -5375,7 +5401,7 @@ class SubtitleRenderWindow(QWidget):
                         path,
                         software_compensation_ms=compensation,
                     ),
-                    label="解析 SUG 字幕",
+                    label=render_text("解析 SUG 字幕"),
                     owner="subtitle-import",
                 )
                 if axes is _IO_CANCELED:
@@ -5385,7 +5411,7 @@ class SubtitleRenderWindow(QWidget):
             raise
         except Exception as exc:  # noqa: BLE001 — 暴露给用户的统一错误处理
             fluent_error(
-                self, "加载字幕失败", f"无法解析 SUG 项目：\n{path}\n\n错误：{exc}"
+                self, render_text("加载字幕失败"), render_text("无法解析 SUG 项目：\n{path}\n\n错误：{exc}", path=path, exc=exc)
             )
             return None
         # 解析是嵌套 I/O：返回后先校验代际，再写会话状态。
@@ -5404,11 +5430,9 @@ class SubtitleRenderWindow(QWidget):
             if len(axes) > 1:
                 primary_name = axes[0].name
                 InfoBar.success(
-                    title="已按 SUG 分组分轴",
+                    title=render_text("已按 SUG 分组分轴"),
                     content=(
-                        f"「{path.name}」共 {len(axes)} 个分组：主分组"
-                        f"「{primary_name}」进入主字幕，"
-                        "其余分组已添加为副字幕源。"
+                        render_text("「{name}」共 {count} 个分组：主分组「{primary_name}」进入主字幕，其余分组已添加为副字幕源。", name=path.name, count=len(axes), primary_name=primary_name)
                     ),
                     parent=self,
                     position=InfoBarPosition.BOTTOM_RIGHT,
@@ -5439,7 +5463,7 @@ class SubtitleRenderWindow(QWidget):
         # 副轴轨道此刻尚未发布给任何面板，深拷贝放工作线程不会与 GUI 竞态。
         secondary_baselines = self._run_project_io(
             lambda: [deepcopy(axis.track) for axis in axes[1:]],
-            label="复制字幕基线",
+            label=render_text("复制字幕基线"),
         )
         # 深拷贝是嵌套 I/O：返回后先校验代际，再写轴身份/副源列表。
         self._assert_assembly_generation(generation)
@@ -5509,8 +5533,8 @@ class SubtitleRenderWindow(QWidget):
                 self._reload_external_subtitle_source_blocking(key)
             except ProjectTaskTimeout:
                 self._show_error_info_bar(
-                    "字幕源更新超时",
-                    "外部字幕源仍在更新，已取消本次交接，请稍后重试。",
+                    render_text("字幕源更新超时"),
+                    render_text("外部字幕源仍在更新，已取消本次交接，请稍后重试。"),
                     dedup_key="subtitle-source-timeout",
                 )
                 return None
@@ -5545,7 +5569,7 @@ class SubtitleRenderWindow(QWidget):
         """
         if self._timing_track is None:
             fluent_info(
-                self, "无法新建字幕轨道", "当前项目没有主字幕，请先导入主字幕。"
+                self, render_text("无法新建字幕轨道"), render_text("当前项目没有主字幕，请先导入主字幕。")
             )
             return None
         try:
@@ -5559,14 +5583,14 @@ class SubtitleRenderWindow(QWidget):
                         self._subtitle_loading_defaults.keep_singer_label_text
                     ),
                 ),
-                label="解析字幕文件",
+                label=render_text("解析字幕文件"),
                 owner="subtitle-import",
             )
         except ProjectTaskCanceled:
             raise
         except Exception as exc:  # noqa: BLE001 — 统一错误弹窗
             fluent_error(
-                self, "加载字幕失败", f"无法解析字幕文件：\n{path}\n\n错误：{exc}"
+                self, render_text("加载字幕失败"), render_text("无法解析字幕文件：\n{path}\n\n错误：{exc}", path=path, exc=exc)
             )
             return None
         if track is _IO_CANCELED:
@@ -5619,14 +5643,14 @@ class SubtitleRenderWindow(QWidget):
                     software_compensation_ms=compensation,
                     base_dir=base_dir,
                 ),
-                label="读取打轴项目",
+                label=render_text("读取打轴项目"),
                 owner="subtitle-import",
             )
         except ProjectTaskCanceled:
             raise
         except Exception as exc:  # noqa: BLE001
             fluent_error(
-                self, "加载字幕失败", f"无法读取打轴项目：\n{exc}"
+                self, render_text("加载字幕失败"), render_text("无法读取打轴项目：\n{exc}", exc=exc)
             )
             return None
         if track is _IO_CANCELED:
@@ -5676,7 +5700,7 @@ class SubtitleRenderWindow(QWidget):
         # Deep-copy the pristine baseline *before* the track is published to the
         # panels: doing it off-thread afterwards would race with GUI mutations.
         self._primary_source_baseline = self._run_project_io(
-            lambda: deepcopy(track), label="复制字幕基线"
+            lambda: deepcopy(track), label=render_text("复制字幕基线")
         )
         # 深拷贝是嵌套 I/O：返回后先校验代际再发布轨道，旧解析不得进新会话。
         self._assert_assembly_generation(generation)
@@ -5889,7 +5913,7 @@ class SubtitleRenderWindow(QWidget):
         """
         # 已有异步重载在途时先等它落定，否则宿主会拿到过期轨道。
         if not self._wait_for_source_reload(key):
-            raise ProjectTaskTimeout("等待字幕源更新超时")
+            raise ProjectTaskTimeout(render_text("等待字幕源更新超时"))
         self._start_external_source_reload(key, blocking=True)
 
     def _wait_for_source_reload(
@@ -6014,7 +6038,7 @@ class SubtitleRenderWindow(QWidget):
 
         if blocking:
             try:
-                readout = self._run_project_io(work, label="读取字幕更新")
+                readout = self._run_project_io(work, label=render_text("读取字幕更新"))
             except BaseException:
                 self._source_reload_inflight.discard(key)
                 if not getattr(self, "_closing_window", False):
@@ -6074,8 +6098,8 @@ class SubtitleRenderWindow(QWidget):
         if disposition == SourceReloadDisposition.MISSING:
             if preparation.notify:
                 self._show_error_info_bar(
-                    "字幕源不可用",
-                    f"外部字幕文件已被删除或移动，当前内容将继续保留：\n{path}",
+                    render_text("字幕源不可用"),
+                    render_text("外部字幕文件已被删除或移动，当前内容将继续保留：\n{path}", path=path),
                     dedup_key=f"subtitle-source-missing:{path}",
                 )
             return
@@ -6088,8 +6112,8 @@ class SubtitleRenderWindow(QWidget):
                 preparation.error,
             )
             self._show_error_info_bar(
-                "字幕源更新失败",
-                f"无法读取更新后的字幕文件，已保留当前内容：\n{path}"
+                render_text("字幕源更新失败"),
+                render_text("无法读取更新后的字幕文件，已保留当前内容：\n{path}", path=path)
                 + (f"\n{preparation.error}" if isinstance(preparation.error, SourceLineGroupChanged) else ""),
                 dedup_key=f"subtitle-source-failed:{path}",
             )
@@ -6107,14 +6131,13 @@ class SubtitleRenderWindow(QWidget):
         plan = prepared.plan
         if plan.conflicts:
             details = "\n".join(f"• {item}" for item in plan.conflicts[:8])
-            suffix = "\n• 还有其他冲突……" if len(plan.conflicts) > 8 else ""
+            suffix = render_text("\n• 还有其他冲突……") if len(plan.conflicts) > 8 else ""
             accepted = fluent_question(
                 self,
-                "字幕源结构已变化",
-                "更新后的歌词结构与当前项目不同，以下设置无法自动迁移：\n"
-                f"{details}{suffix}\n\n是否仍然载入新字幕？",
-                yes_text="载入新字幕",
-                no_text="保留当前内容",
+                render_text("字幕源结构已变化"),
+                render_text("更新后的歌词结构与当前项目不同，以下设置无法自动迁移：\n{details}{suffix}\n\n是否仍然载入新字幕？", details=details, suffix=suffix),
+                yes_text=render_text("载入新字幕"),
+                no_text=render_text("保留当前内容"),
                 default_cancel=True,
             )
             if not accepted:
@@ -6147,11 +6170,11 @@ class SubtitleRenderWindow(QWidget):
         self._margin_check_timer.start()
         self._mark_project_dirty()
         InfoBar.success(
-            title="字幕源已更新",
+            title=render_text("字幕源已更新"),
             content=(
-                f"已自动载入 {path.name} 的最新时间轴。"
+                render_text("已自动载入 {name} 的最新时间轴。", name=path.name)
                 if plan.timing_only
-                else f"已自动载入 {path.name} 的最新内容。"
+                else render_text("已自动载入 {name} 的最新内容。", name=path.name)
             ),
             parent=self,
             position=InfoBarPosition.BOTTOM_RIGHT,
@@ -6252,7 +6275,7 @@ class SubtitleRenderWindow(QWidget):
 
         if blocking:
             try:
-                readout = self._run_project_io(work, label="读取 SUG 更新")
+                readout = self._run_project_io(work, label=render_text("读取 SUG 更新"))
             except BaseException:
                 self._source_reload_inflight.discard(key)
                 if not getattr(self, "_closing_window", False):
@@ -6311,8 +6334,8 @@ class SubtitleRenderWindow(QWidget):
         if disposition == SourceReloadDisposition.MISSING:
             if preparation.notify:
                 self._show_error_info_bar(
-                    "字幕源不可用",
-                    f"外部字幕文件已被删除或移动，当前内容将继续保留：\n{path}",
+                    render_text("字幕源不可用"),
+                    render_text("外部字幕文件已被删除或移动，当前内容将继续保留：\n{path}", path=path),
                     dedup_key=f"subtitle-source-missing:{path}",
                 )
             return
@@ -6325,8 +6348,8 @@ class SubtitleRenderWindow(QWidget):
                 preparation.error,
             )
             self._show_error_info_bar(
-                "字幕源更新失败",
-                f"无法读取更新后的 SUG 项目，已保留当前内容：\n{path}",
+                render_text("字幕源更新失败"),
+                render_text("无法读取更新后的 SUG 项目，已保留当前内容：\n{path}", path=path),
                 dedup_key=f"subtitle-source-failed:{path}",
             )
             return
@@ -6410,11 +6433,11 @@ class SubtitleRenderWindow(QWidget):
             self._lyrics_panel.set_track(self._timing_track)
             self._preview_panel.set_track(self._timing_track)
             InfoBar.success(
-                title="SUG 分组已变化",
+                title=render_text("SUG 分组已变化"),
                 content=(
-                    f"「{path.name}」已按 {len(axes)} 个分组重新分轴。"
+                    render_text("「{name}」已按 {count} 个分组重新分轴。", name=path.name, count=len(axes))
                     if file_split
-                    else f"「{path.name}」的分组已清除，已恢复单轴。"
+                    else render_text("「{name}」的分组已清除，已恢复单轴。", name=path.name)
                 ),
                 parent=self,
                 position=InfoBarPosition.BOTTOM_RIGHT,
@@ -6484,7 +6507,7 @@ class SubtitleRenderWindow(QWidget):
                             path,
                             software_compensation_ms=compensation_ms,
                         ),
-                        label="解析 SUG 字幕",
+                        label=render_text("解析 SUG 字幕"),
                     )
                 if generation != self._project_generation:
                     return
@@ -6527,14 +6550,13 @@ class SubtitleRenderWindow(QWidget):
             return
         if plan.conflicts:
             details = "\n".join(f"• {item}" for item in plan.conflicts[:8])
-            suffix = "\n• 还有其他冲突……" if len(plan.conflicts) > 8 else ""
+            suffix = render_text("\n• 还有其他冲突……") if len(plan.conflicts) > 8 else ""
             accepted = fluent_question(
                 self,
-                "字幕源结构已变化",
-                "更新后的歌词结构与当前项目不同，以下设置无法自动迁移：\n"
-                f"{details}{suffix}\n\n是否仍然载入新字幕？",
-                yes_text="载入新字幕",
-                no_text="保留当前内容",
+                render_text("字幕源结构已变化"),
+                render_text("更新后的歌词结构与当前项目不同，以下设置无法自动迁移：\n{details}{suffix}\n\n是否仍然载入新字幕？", details=details, suffix=suffix),
+                yes_text=render_text("载入新字幕"),
+                no_text=render_text("保留当前内容"),
                 default_cancel=True,
             )
             if not accepted:
@@ -6615,11 +6637,11 @@ class SubtitleRenderWindow(QWidget):
         self._margin_check_timer.start()
         self._mark_project_dirty()
         InfoBar.success(
-            title="字幕源已更新",
+            title=render_text("字幕源已更新"),
             content=(
-                f"已自动载入 {path.name} 的最新时间轴。"
+                render_text("已自动载入 {name} 的最新时间轴。", name=path.name)
                 if plan.timing_only
-                else f"已自动载入 {path.name} 的最新内容。"
+                else render_text("已自动载入 {name} 的最新内容。", name=path.name)
             ),
             parent=self,
             position=InfoBarPosition.BOTTOM_RIGHT,
@@ -6661,7 +6683,7 @@ class SubtitleRenderWindow(QWidget):
         """
         if info is None:
             try:
-                info = self._probe(path, "视频")
+                info = self._probe(path, render_text("视频"))
             except ProjectTaskCanceled:
                 if self._io_scope is not None:
                     raise
@@ -6671,7 +6693,7 @@ class SubtitleRenderWindow(QWidget):
         if info is None:
             return None
         if info.video_streams == 0:
-            fluent_warning(self, "背景视频不可用", f"该文件不含视频流：\n{path}")
+            fluent_warning(self, render_text("背景视频不可用"), render_text("该文件不含视频流：\n{path}", path=path))
             return None
         old_video = self._video_path
         had_independent_audio = (
@@ -6725,8 +6747,8 @@ class SubtitleRenderWindow(QWidget):
         self._sync_background_panel_state()
         if had_independent_audio:
             InfoBar.warning(
-                title="已移除独立音频",
-                content="视频背景只使用内嵌音轨，避免双时钟造成音画不同步。",
+                title=render_text("已移除独立音频"),
+                content=render_text("视频背景只使用内嵌音轨，避免双时钟造成音画不同步。"),
                 parent=self,
                 position=InfoBarPosition.BOTTOM_RIGHT,
                 duration=3500,
@@ -6743,8 +6765,8 @@ class SubtitleRenderWindow(QWidget):
         width, height = self._screen_settings.width, self._screen_settings.height
         if (width, height) != old_size:
             InfoBar.info(
-                title="输出尺寸已跟随背景视频",
-                content=f"宽度和高度已改为 {width}×{height}；如需其他尺寸请在导出页选择「自定义」。",
+                title=render_text("输出尺寸已跟随背景视频"),
+                content=render_text("宽度和高度已改为 {width}×{height}；如需其他尺寸请在导出页选择「自定义」。", width=width, height=height),
                 parent=self,
                 position=InfoBarPosition.BOTTOM_RIGHT,
                 duration=3500,
@@ -6758,7 +6780,7 @@ class SubtitleRenderWindow(QWidget):
                 raise
             return False
         if image is None:
-            fluent_warning(self, "背景图片不可用", f"无法读取图片：\n{path}")
+            fluent_warning(self, render_text("背景图片不可用"), render_text("无法读取图片：\n{path}", path=path))
             return False
         source = BackgroundSource(kind="image", path=str(path))
         self._preview_panel.seed_background_image(Path(path), image)
@@ -6772,8 +6794,8 @@ class SubtitleRenderWindow(QWidget):
         if pattern == first_frame:
             fluent_warning(
                 self,
-                "图片序列命名无效",
-                "首帧文件名需要以连续编号结尾，例如 frame_0001.png。",
+                render_text("图片序列命名无效"),
+                render_text("首帧文件名需要以连续编号结尾，例如 frame_0001.png。"),
             )
             return False
         source = BackgroundSource(
@@ -6790,7 +6812,7 @@ class SubtitleRenderWindow(QWidget):
                 raise
             return False
         if image is None:
-            fluent_warning(self, "图片序列不可用", f"无法读取首帧：\n{first_frame}")
+            fluent_warning(self, render_text("图片序列不可用"), render_text("无法读取首帧：\n{first_frame}", first_frame=first_frame))
             return False
         self._preview_panel.seed_background_image(Path(first_path), image)
         self._set_non_video_background(source)
@@ -6800,7 +6822,7 @@ class SubtitleRenderWindow(QWidget):
         """Decode one background frame on a worker thread (``None`` = unreadable)."""
         try:
             image = self._run_project_io(
-                lambda: decode_background_image(path), label="读取背景图片"
+                lambda: decode_background_image(path), label=render_text("读取背景图片")
             )
         except ProjectTaskCanceled:
             raise
@@ -6886,7 +6908,7 @@ class SubtitleRenderWindow(QWidget):
         )
         if kind == "video" and path is not None:
             if self._run_project_io(
-                lambda: path.is_file(), label="检查背景视频"
+                lambda: path.is_file(), label=render_text("检查背景视频")
             ):
                 # is_file/probe 都是嵌套 I/O：写媒体状态前先校验代际。
                 self._assert_assembly_generation(generation)
@@ -6896,7 +6918,7 @@ class SubtitleRenderWindow(QWidget):
                 self._preview_panel.set_background_source(source)
         elif kind == "image" and path is not None:
             if self._run_project_io(
-                lambda: path.is_file(), label="检查背景图片"
+                lambda: path.is_file(), label=render_text("检查背景图片")
             ):
                 self._assert_assembly_generation(generation)
                 self._set_non_video_background(source)
@@ -6921,13 +6943,13 @@ class SubtitleRenderWindow(QWidget):
         if self._background_source is not None and self._background_source.kind == "video":
             fluent_warning(
                 self,
-                "无法添加独立音频",
-                "视频背景只使用视频内嵌音轨，以避免双时钟造成音画不同步。",
+                render_text("无法添加独立音频"),
+                render_text("视频背景只使用视频内嵌音轨，以避免双时钟造成音画不同步。"),
             )
             return None
         if info is None:
             try:
-                info = self._probe(path, "音频")
+                info = self._probe(path, render_text("音频"))
             except ProjectTaskCanceled:
                 if self._io_scope is not None:
                     raise
@@ -6936,7 +6958,7 @@ class SubtitleRenderWindow(QWidget):
         if info is None:
             return None
         if info.audio_streams == 0:
-            fluent_warning(self, "音频不可用", f"该文件不含音频流：\n{path}")
+            fluent_warning(self, render_text("音频不可用"), render_text("该文件不含音频流：\n{path}", path=path))
             return None
         self._audio_path = path
         if not self._loading_project:
@@ -6962,7 +6984,7 @@ class SubtitleRenderWindow(QWidget):
         try:
             ffprobe_path = self._resolve_ffprobe_path()
         except ProcessingError as exc:
-            fluent_error(self, "无法加载媒体", str(exc))
+            fluent_error(self, render_text("无法加载媒体"), str(exc))
             return
         thread = QThread(self)
         worker = _MediaProbeWorker(ffprobe_path, path, as_video)
@@ -7026,19 +7048,19 @@ class SubtitleRenderWindow(QWidget):
             ffprobe_path = self._resolve_ffprobe_path()
             result = self._run_cancelable_io(
                 lambda: probe_media(ffprobe_path, path),
-                label=f"探测{label}",
+                label=render_text("探测{label}", label=label),
                 owner="media-probe",
             )
         except ProjectTaskCanceled:
             raise
         except ProcessingError as exc:
-            fluent_error(self, f"加载{label}失败", str(exc))
+            fluent_error(self, render_text("加载{label}失败", label=label), str(exc))
             return None
         except Exception as exc:  # noqa: BLE001
             fluent_error(
                 self,
-                f"加载{label}失败",
-                f"无法读取媒体信息：\n{path}\n\n错误：{exc}",
+                render_text("加载{label}失败", label=label),
+                render_text("无法读取媒体信息：\n{path}\n\n错误：{exc}", path=path, exc=exc),
             )
             return None
         if result is _IO_CANCELED:
@@ -7255,10 +7277,10 @@ class SubtitleRenderWindow(QWidget):
                 self._record_style_undo(previous, style)
         if affected_pages:
             InfoBar.warning(
-                title="布局行数已缩小",
+                title=render_text("布局行数已缩小"),
                 content=(
-                    f"{affected_pages} 个引用页面已按新容量自动重排"
-                    + (f"，新增 {added_pages} 页" if added_pages else "")
+                    render_text("{affected_pages} 个引用页面已按新容量自动重排", affected_pages=affected_pages)
+                    + (render_text("，新增 {added_pages} 页", added_pages=added_pages) if added_pages else "")
                     + "。"
                 ),
                 parent=self,
@@ -7466,7 +7488,7 @@ class SubtitleRenderWindow(QWidget):
         loaded = (
             self._run_project_io(
                 lambda: self._load_extra_source_tracks(specs),
-                label="加载副字幕",
+                label=render_text("加载副字幕"),
             )
             if specs
             else []
@@ -7593,7 +7615,7 @@ class SubtitleRenderWindow(QWidget):
                     track, source_line_group_from_dict(spec["item"].get("source_line_group"))
                 )
             except ValueError as exc:
-                raise ValueError(f"无法恢复副字幕分轨「{path.name}」：{exc}") from exc
+                raise ValueError(render_text("无法恢复副字幕分轨「{name}」：{exc}", name=path.name, exc=exc)) from exc
             loaded.append((spec, track, deepcopy(whole_track)))
         return loaded
 
@@ -7616,7 +7638,7 @@ class SubtitleRenderWindow(QWidget):
     @staticmethod
     def _title_source_names(style: Style) -> list[str]:
         """标题条目在字幕源下拉里的显示名（识别结构变化的签名）。"""
-        return [overlay.name or "标题" for overlay in style.title_overlays]
+        return [overlay.name or render_text("标题") for overlay in style.title_overlays]
 
     def _clamp_active_title_index(self) -> None:
         """条目被删除 / 撤销后修正越界的活动标题下标。"""
@@ -7785,7 +7807,7 @@ class SubtitleRenderWindow(QWidget):
     def _primary_source_label(self) -> str:
         """主字幕在字幕源下拉 / 时间卡片里的显示名：分轴时附上主分组名。"""
         name = self._primary_axis_group_name()
-        return f"主字幕（{name}）" if name else "主字幕"
+        return render_text("主字幕（{name}）", name=name) if name else render_text("主字幕")
 
     def _refresh_source_ui(self) -> None:
         """刷新歌词面板的字幕源下拉；无主字幕时隐藏。"""
@@ -7909,7 +7931,7 @@ class SubtitleRenderWindow(QWidget):
             self._tracks_view.set_tracks([])
             return
         # T1 恒标注「主字幕」（轨道名列宽有限，分组名在下拉/时间卡片里展示）。
-        named = [("主字幕", self._timing_track)]
+        named = [(render_text("主字幕"), self._timing_track)]
         named.extend((source.name, source.track) for source in self._extra_sources)
         self._tracks_view.set_tracks(named)
         # 拖入/装配路径的整轨窗口重算按平台路由（见开关 docstring）；把手数据
@@ -8633,8 +8655,8 @@ class SubtitleRenderWindow(QWidget):
         if mutation is None or not mutation.result:
             fluent_info(
                 self,
-                "无法修改边界",
-                "当前位置没有可修改的边界，或合并后的页面超过 8 行。",
+                render_text("无法修改边界"),
+                render_text("当前位置没有可修改的边界，或合并后的页面超过 8 行。"),
             )
             return
         if mutation.changed:
@@ -8660,8 +8682,8 @@ class SubtitleRenderWindow(QWidget):
         if mutation is None or not mutation.result:
             fluent_info(
                 self,
-                "无法移动歌词行",
-                "目标页面已经达到 8 行、相邻页面不存在，或当前行不是可移动的分页边界行。",
+                render_text("无法移动歌词行"),
+                render_text("目标页面已经达到 8 行、相邻页面不存在，或当前行不是可移动的分页边界行。"),
             )
             return
         if mutation.changed:
@@ -8678,7 +8700,7 @@ class SubtitleRenderWindow(QWidget):
     ) -> tuple[TimingTrack, Optional[TimingTrack], tuple[str, ...]]:
         current = self._track_by_index(track_index)
         if current is None:
-            raise ValueError("字幕源不存在")
+            raise ValueError(render_text("字幕源不存在"))
         path = self._source_path_for_track_index(track_index)
         singer_filter = self._sug_axis_filter_for_track_index(track_index)
         compensation_ms = _resolve_compensation_ms(
@@ -8686,7 +8708,7 @@ class SubtitleRenderWindow(QWidget):
         )
         parsed_source: Optional[TimingTrack] = None
         if path is not None and self._run_project_io(
-            lambda: path.is_file(), label="检查字幕文件"
+            lambda: path.is_file(), label=render_text("检查字幕文件")
         ):
             # 解析整份 .sug/.lrc 是这条路径唯一的磁盘重活：交给工作线程，
             # 合并计划仍在 GUI 线程按当前（可能在编辑中的）轨道计算。
@@ -8697,7 +8719,7 @@ class SubtitleRenderWindow(QWidget):
                     keep_singer_label_text=settings.keep_singer_label_text,
                     singer_filter=singer_filter,
                 ),
-                label="解析字幕文件",
+                label=render_text("解析字幕文件"),
             )
             baseline = self._sug_axis_baseline_for_track_index(track_index)
             if baseline is None:
@@ -8760,11 +8782,9 @@ class SubtitleRenderWindow(QWidget):
         if manual_count:
             choice = fluent_choice(
                 self,
-                "刷新包含手工结构的字幕源",
-                f"{manual_count} 个字幕源包含手工分页、分段或逐页布局。可以保留这些"
-                "手工结构、只刷新歌词内容与时间，也可以按加载设置全部重新生成；"
-                "两种刷新都会尽量保留角色、特效、导唱符和显示时间。",
-                ("保留手工结构", "全部重新生成", "取消"),
+                render_text("刷新包含手工结构的字幕源"),
+                render_text("{manual_count} 个字幕源包含手工分页、分段或逐页布局。可以保留这些手工结构、只刷新歌词内容与时间，也可以按加载设置全部重新生成；两种刷新都会尽量保留角色、特效、导唱符和显示时间。", manual_count=manual_count),
+                (render_text("保留手工结构"), render_text("全部重新生成"), render_text("取消")),
                 default=2,
             )
             if choice not in (0, 1):
@@ -8788,18 +8808,18 @@ class SubtitleRenderWindow(QWidget):
         except Exception as exc:  # noqa: BLE001 - transactional refresh
             fluent_error(
                 self,
-                "刷新字幕失败",
-                f"无法重新读取字幕，当前项目未作任何更改。\n\n错误：{exc}",
+                render_text("刷新字幕失败"),
+                render_text("无法重新读取字幕，当前项目未作任何更改。\n\n错误：{exc}", exc=exc),
             )
             return False
         if conflicts:
             details = "\n".join(f"• {item}" for item in dict.fromkeys(conflicts))
             if not fluent_question(
                 self,
-                "部分设置无法匹配",
-                f"{details}\n\n是否继续使用能够可靠匹配的设置？",
-                yes_text="继续刷新",
-                no_text="取消",
+                render_text("部分设置无法匹配"),
+                render_text("{details}\n\n是否继续使用能够可靠匹配的设置？", details=details),
+                yes_text=render_text("继续刷新"),
+                no_text=render_text("取消"),
                 default_cancel=True,
             ):
                 return False
@@ -8847,13 +8867,13 @@ class SubtitleRenderWindow(QWidget):
         ):
             if getattr(self, "_last_refresh_preserved_manual", False):
                 content = (
-                    "已重新读取字幕并刷新歌词内容与时间；"
-                    "手工分页、分段和逐页布局已保留。"
+                    render_text("已重新读取字幕并刷新歌词内容与时间；"
+                    "手工分页、分段和逐页布局已保留。")
                 )
             else:
-                content = "已按保存的加载设置重新读取字幕，并生成段落、页面和按行数布局。"
+                content = render_text("已按保存的加载设置重新读取字幕，并生成段落、页面和按行数布局。")
             InfoBar.success(
-                title="字幕已刷新",
+                title=render_text("字幕已刷新"),
                 content=content,
                 parent=self,
                 position=InfoBarPosition.BOTTOM_RIGHT,
@@ -8911,11 +8931,11 @@ class SubtitleRenderWindow(QWidget):
 
     def _on_source_add_requested(self) -> None:
         if self._timing_track is None:
-            fluent_info(self, "先加载主字幕", "请先加载主字幕文件，再添加副字幕源。")
+            fluent_info(self, render_text("先加载主字幕"), render_text("请先加载主字幕文件，再添加副字幕源。"))
             return
         start_dir = str(self._subtitle_path.parent) if self._subtitle_path else ""
         path_str, _ = QFileDialog.getOpenFileName(
-            self, "添加副字幕源（与主字幕同时显示）", start_dir, SUBTITLE_FILTER
+            self, render_text("添加副字幕源（与主字幕同时显示）"), start_dir, file_filter(SUBTITLE_FILTER)
         )
         if not path_str:
             return
@@ -8931,14 +8951,14 @@ class SubtitleRenderWindow(QWidget):
                         self._subtitle_loading_defaults.keep_singer_label_text
                     ),
                 ),
-                label="解析副字幕文件",
+                label=render_text("解析副字幕文件"),
                 owner="subtitle-import",
             )
         except ProjectTaskCanceled:
             raise
         except Exception as exc:  # noqa: BLE001 — 统一错误弹窗
             fluent_error(
-                self, "加载字幕失败", f"无法解析字幕文件：\n{path}\n\n错误：{exc}"
+                self, render_text("加载字幕失败"), render_text("无法解析字幕文件：\n{path}\n\n错误：{exc}", path=path, exc=exc)
             )
             return
         if track is _IO_CANCELED:
@@ -9025,17 +9045,17 @@ class SubtitleRenderWindow(QWidget):
             # 分组副轴随主轴绑定，不单独移除（拖入/其他入口统一拦截）。
             fluent_info(
                 self,
-                "分组副轴不能单独移除",
-                "该副字幕源来自主字幕 .sug 的分组拆分，随主轴绑定。"
-                "请在打轴侧调整分组，或替换主字幕的歌词文件。",
+                render_text("分组副轴不能单独移除"),
+                render_text("该副字幕源来自主字幕 .sug 的分组拆分，随主轴绑定。"
+                "请在打轴侧调整分组，或替换主字幕的歌词文件。"),
             )
             return
         confirmed = fluent_question(
             self,
-            "移除副字幕源",
-            f"确定移除副字幕源「{source.name}」？\n（不会删除歌词文件本身）",
-            yes_text="移除",
-            no_text="取消",
+            render_text("移除副字幕源"),
+            render_text("确定移除副字幕源「{name}」？\n（不会删除歌词文件本身）", name=source.name),
+            yes_text=render_text("移除"),
+            no_text=render_text("取消"),
             default_cancel=True,
         )
         if not confirmed:
@@ -9059,9 +9079,9 @@ class SubtitleRenderWindow(QWidget):
             return
         current = self._source_path_for_track_index(track_index)
         start_dir = str(current.parent) if current is not None else ""
-        name = "主字幕" if track_index == 0 else self._extra_sources[track_index - 1].name
+        name = render_text("主字幕") if track_index == 0 else self._extra_sources[track_index - 1].name
         path_str, _ = QFileDialog.getOpenFileName(
-            self, f"替换「{name}」的歌词文件", start_dir, SUBTITLE_FILTER
+            self, render_text("替换「{name}」的歌词文件", name=name), start_dir, file_filter(SUBTITLE_FILTER)
         )
         if not path_str:
             return
@@ -9080,9 +9100,9 @@ class SubtitleRenderWindow(QWidget):
             # 主轴绑定（拖入也走这里，统一拦截）。
             fluent_info(
                 self,
-                "分组副轴不能单独换文件",
-                "该副字幕源来自主字幕 .sug 的分组拆分，随主轴绑定。"
-                "如需更换，请替换主字幕的歌词文件或先移除该副轴。",
+                render_text("分组副轴不能单独换文件"),
+                render_text("该副字幕源来自主字幕 .sug 的分组拆分，随主轴绑定。"
+                "如需更换，请替换主字幕的歌词文件或先移除该副轴。"),
             )
             return
         try:
@@ -9096,14 +9116,14 @@ class SubtitleRenderWindow(QWidget):
                         self._subtitle_loading_defaults.keep_singer_label_text
                     ),
                 ),
-                label="解析字幕文件",
+                label=render_text("解析字幕文件"),
                 owner="subtitle-import",
             )
         except ProjectTaskCanceled:
             raise
         except Exception as exc:  # noqa: BLE001 — 统一错误弹窗
             fluent_error(
-                self, "加载字幕失败", f"无法解析字幕文件：\n{path}\n\n错误：{exc}"
+                self, render_text("加载字幕失败"), render_text("无法解析字幕文件：\n{path}\n\n错误：{exc}", path=path, exc=exc)
             )
             return
         if track is _IO_CANCELED:
@@ -9200,9 +9220,8 @@ class SubtitleRenderWindow(QWidget):
             if capacity < max_rows:
                 fluent_warning(
                     self,
-                    "布局无法应用到全部页",
-                    f"当前布局只能容纳 {capacity} 行，但字幕中存在 {max_rows} 行页面。"
-                    "请改用更大布局，或先调整分页。",
+                    render_text("布局无法应用到全部页"),
+                    render_text("当前布局只能容纳 {capacity} 行，但字幕中存在 {max_rows} 行页面。请改用更大布局，或先调整分页。", capacity=capacity, max_rows=max_rows),
                 )
                 return
         mutation = self._project_document.mutate_track(
@@ -9267,9 +9286,9 @@ class SubtitleRenderWindow(QWidget):
         pages, lines = usage
         parts = []
         if pages:
-            parts.append(f"{pages} 个页面")
+            parts.append(render_text("{pages} 个页面", pages=pages))
         if lines:
-            parts.append(f"{lines} 行歌词")
+            parts.append(render_text("{lines} 行歌词", lines=lines))
         return "、".join(parts)
 
     def _on_layout_deleted(
@@ -9339,12 +9358,11 @@ class SubtitleRenderWindow(QWidget):
                     mutation.after,
                 )
             InfoBar.warning(
-                title="已替换被删除的布局",
+                title=render_text("已替换被删除的布局"),
                 content=(
-                    f"当前工程正在使用该布局（{affected_usage}），"
-                    "已改用能够容纳当前行数的项目布局。"
+                    render_text("当前工程正在使用该布局（{affected_usage}），已改用能够容纳当前行数的项目布局。", affected_usage=affected_usage)
                     if affected_usage
-                    else "引用该布局的页面已改用能够容纳当前行数的项目布局。"
+                    else render_text("引用该布局的页面已改用能够容纳当前行数的项目布局。")
                 ),
                 parent=self,
                 position=InfoBarPosition.BOTTOM_RIGHT,
@@ -9401,14 +9419,14 @@ class SubtitleRenderWindow(QWidget):
             logical_w = self._screen_settings.width
         if logical_h is None:
             logical_h = self._screen_settings.height
-        source_names = ["主字幕", *(source.name for source in self._extra_sources)]
+        source_names = [render_text("主字幕"), *(source.name for source in self._extra_sources)]
         issues: list[_LayoutIssue | _TimingIssue] = []
         for track_index, track in enumerate(tracks):
             yield_to_gui()
             source_name = (
                 source_names[track_index]
                 if track_index < len(source_names)
-                else f"字幕源 {track_index + 1}"
+                else render_text("字幕源 {track_index}", track_index=track_index + 1)
             )
             # 诊断结果只由 (track 内容, 样式的布局相关字段, 画面宽高) 决定。
             # 按输入签名逐轨缓存后，纯绘制字段（配色/发光/装饰等白名单项）
@@ -9493,11 +9511,13 @@ class SubtitleRenderWindow(QWidget):
         self._layout_issues_ready = True
         if hasattr(self, "_layout_issues_button"):
             count = len(issues)
-            self._layout_issues_button.setToolTip(
-                f"当前字幕诊断（{count} 条）" if count else "当前字幕没有诊断信息"
+            bind_text(
+                self._layout_issues_button.setToolTip, "RenderWindow",
+                "当前字幕诊断（{count} 条）" if count else "当前字幕没有诊断信息", count=count,
             )
-            self._layout_issues_button.setAccessibleName(
-                f"当前字幕诊断，{count} 条" if count else "当前字幕没有诊断信息"
+            bind_text(
+                self._layout_issues_button.setAccessibleName, "RenderWindow",
+                "当前字幕诊断，{count} 条" if count else "当前字幕没有诊断信息", count=count,
             )
             self._layout_issues_button.setVisible(bool(issues))
         if self._layout_issues_dialog is not None:
@@ -9515,8 +9535,8 @@ class SubtitleRenderWindow(QWidget):
         if self._layout_issues_ready and not self._layout_issues:
             fluent_info(
                 self,
-                "当前字幕诊断",
-                "没有发现歌词溢出、时间压缩或页面避让问题。",
+                render_text("当前字幕诊断"),
+                render_text("没有发现歌词溢出、时间压缩或页面避让问题。"),
             )
             return
         if self._layout_issues_dialog is None:
@@ -9652,17 +9672,16 @@ class SubtitleRenderWindow(QWidget):
         self._last_margin_warning_key = key
         if overflow:
             InfoBar.warning(
-                title="字幕溢出画面",
-                content=f"{self._format_layout_issue_lines(overflow)}超出画面范围，"
-                "请调小字号或缩短该行。",
+                title=render_text("字幕溢出画面"),
+                content=render_text("{layout_issue_lines}超出画面范围，请调小字号或缩短该行。", layout_issue_lines=self._format_layout_issue_lines(overflow)),
                 parent=self,
                 position=InfoBarPosition.BOTTOM_RIGHT,
                 duration=5000,
             )
         elif margin:
             InfoBar.info(
-                title="左右余白无法确保",
-                content=f"{self._format_layout_issue_lines(margin)}侵入左右余白。",
+                title=render_text("左右余白无法确保"),
+                content=render_text("{layout_issue_lines}侵入左右余白。", layout_issue_lines=self._format_layout_issue_lines(margin)),
                 parent=self,
                 position=InfoBarPosition.BOTTOM_RIGHT,
                 duration=4000,
@@ -9674,7 +9693,7 @@ class SubtitleRenderWindow(QWidget):
             return
         if not self._margin_check_busy or self._layout_check_tooltip is not None:
             return
-        tooltip = StateToolTip("正在检查字幕布局", "准备中…", self)
+        tooltip = RenderProgressTip(render_text("正在检查字幕布局"), render_text("准备中…"), self)
         tooltip.move(tooltip.getSuitablePos())
         tooltip.show()
         self._layout_check_tooltip = tooltip
@@ -9682,7 +9701,7 @@ class SubtitleRenderWindow(QWidget):
     def _on_layout_check_progress(self, percent: int, stage: str) -> None:
         if self._layout_check_tooltip is not None:
             self._layout_check_tooltip.setContent(
-                f"{_RENDER_STAGE_LABELS.get(stage, stage)} {percent}%"
+                progress_text(LocalizedText("RenderEditor", _RENDER_STAGE_LABELS.get(stage, stage)), percent)
             )
 
     def _dismiss_layout_check_tooltip(self) -> None:
@@ -9753,7 +9772,7 @@ class SubtitleRenderWindow(QWidget):
                     settings = replace(settings, fps_mode=old.fps_mode)
         except ValueError as exc:
             self._set_export_screen_controls(self._screen_settings)
-            fluent_warning(self, "画面配置不可用", str(exc))
+            fluent_warning(self, render_text("画面配置不可用"), str(exc))
             return
         self._screen_settings = replace(
             settings,
@@ -10011,7 +10030,7 @@ class SubtitleRenderWindow(QWidget):
         if not self._preview_panel.set_skia_backend_enabled(
             enabled, gpu_enabled=gpu_controls_visible and self._gpu_preview_check.isChecked()
         ) and enabled:
-            self._show_gpu_preview_fallback("当前预览模式不支持 Skia，导出仍可使用 Skia。")
+            self._show_gpu_preview_fallback(render_text("当前预览模式不支持 Skia，导出仍可使用 Skia。"))
         self._save_persisted_state()
 
     def _on_gpu_preview_changed(self, enabled: bool) -> None:
@@ -10084,11 +10103,11 @@ class SubtitleRenderWindow(QWidget):
         from .preview.preview_async import gpu_preview_supported
         fluent_warning(
             self,
-            "GPU 预览不可用",
-            ("当前预览模式不支持 GPU 字幕层，已继续使用 Painter。"
+            render_text("GPU 预览不可用"),
+            (render_text("当前预览模式不支持 GPU 字幕层，已继续使用 Painter。")
              if gpu_preview_supported() else
-             "当前平台尚未提供正式 GPU 字幕渲染后端，已继续使用 CPU 绘制。"
-             "可降低预览质量以改善流畅度。"),
+             render_text("当前平台尚未提供正式 GPU 字幕渲染后端，已继续使用 CPU 绘制。"
+             "可降低预览质量以改善流畅度。")),
         )
 
     def _on_preview_quality_changed(self, quality: str) -> None:
@@ -10184,7 +10203,7 @@ class SubtitleRenderWindow(QWidget):
     def _show_gpu_preview_fallback(self, message: str) -> None:
         # 错误细节常带 sidecar 诊断（stderr 尾巴等），常驻显示直到用户手动关闭。
         is_skia_message = self._skia_backend_check.isChecked() or "Skia" in str(message)
-        title = "Skia 字幕渲染" if is_skia_message else "GPU 预览已回退"
+        title = render_text("Skia 字幕渲染") if is_skia_message else render_text("GPU 预览已回退")
         logging.getLogger(__name__).warning("界面提示[%s]: %s", title, message)
         self._show_error_info_bar(
             title,
@@ -10263,8 +10282,8 @@ class SubtitleRenderWindow(QWidget):
             return
         if not resolved:
             InfoBar.warning(
-                title="标题为空",
-                content="请先在标题页输入文字，再进行逐字符角色分配。",
+                title=render_text("标题为空"),
+                content=render_text("请先在标题页输入文字，再进行逐字符角色分配。"),
                 parent=self,
                 position=InfoBarPosition.BOTTOM_RIGHT,
                 duration=3000,
@@ -10287,8 +10306,8 @@ class SubtitleRenderWindow(QWidget):
         )
         self._replace_active_title_overlay(fixed)
         InfoBar.info(
-            title="标题文字已固定",
-            content="已固定为当前显示的文字，可逐字符分配角色。",
+            title=render_text("标题文字已固定"),
+            content=render_text("已固定为当前显示的文字，可逐字符分配角色。"),
             parent=self,
             position=InfoBarPosition.BOTTOM_RIGHT,
             duration=2500,
@@ -10479,13 +10498,13 @@ class SubtitleRenderWindow(QWidget):
         if not changed_rows:
             fluent_info(
                 self,
-                "没有找到和声",
-                "整个歌词源里没有成对的起止字符，或者括号里的字符都已经分配过角色。",
+                render_text("没有找到和声"),
+                render_text("整个歌词源里没有成对的起止字符，或者括号里的字符都已经分配过角色。"),
             )
             return
         InfoBar.success(
-            title="已识别和声",
-            content=f"{len(changed_rows)} 行的括号内容已分配到「{role}」。",
+            title=render_text("已识别和声"),
+            content=render_text("{count} 行的括号内容已分配到「{role}」。", count=len(changed_rows), role=role),
             parent=self,
             position=InfoBarPosition.BOTTOM_RIGHT,
             duration=2500,
@@ -10579,10 +10598,9 @@ class SubtitleRenderWindow(QWidget):
             # 没有括号的源每次导入都弹提示只会变成噪音。
             return
         InfoBar.success(
-            title="已自动识别和声",
+            title=render_text("已自动识别和声"),
             content=(
-                f"导入时按括号把 {len(changed_rows)} 行内容分配到「{role}」。"
-                "可在「加载字幕设置 → 自动识别和声…」里调整。"
+                render_text("导入时按括号把 {count} 行内容分配到「{role}」。可在「加载字幕设置 → 自动识别和声…」里调整。", count=len(changed_rows), role=role)
             ),
             parent=self,
             position=InfoBarPosition.BOTTOM_RIGHT,
@@ -10654,8 +10672,8 @@ class SubtitleRenderWindow(QWidget):
         def source_is_current() -> bool:
             if self._title_source_active or self._active_track() is not track:
                 fluent_warning(
-                    dialog, "字幕源已切换",
-                    "请切回打开此窗口时的字幕源后再应用；如果原字幕源已移除，请关闭窗口并重新打开。",
+                    dialog, render_text("字幕源已切换"),
+                    render_text("请切回打开此窗口时的字幕源后再应用；如果原字幕源已移除，请关闭窗口并重新打开。"),
                 )
                 return False
             return True
@@ -10700,7 +10718,7 @@ class SubtitleRenderWindow(QWidget):
                     **bitmap_options_kwargs(options),
                 )
         except GuideSymbolImportError as exc:
-            fluent_error(dialog, "无法导入导唱符", str(exc))
+            fluent_error(dialog, render_text("无法导入导唱符"), str(exc))
             return
 
         candidate_rows = tuple(
@@ -10749,8 +10767,8 @@ class SubtitleRenderWindow(QWidget):
         if not applied_rows:
             fluent_warning(
                 dialog,
-                "没有可替换项",
-                "候选歌词在窗口打开后已发生变化，无法确认原标记位置。请重新检测后再试。",
+                render_text("没有可替换项"),
+                render_text("候选歌词在窗口打开后已发生变化，无法确认原标记位置。请重新检测后再试。"),
             )
             return
         row_tuple = tuple(sorted(applied_rows))
@@ -10787,8 +10805,8 @@ class SubtitleRenderWindow(QWidget):
 
         role_name = choose_guide_role_scheme(
             self._guide_role_scheme_options(),
-            prompt="是否将刚刚批量替换的导唱符统一应用为以下角色方案？",
-            cancel_text="暂不应用",
+            prompt=render_text("是否将刚刚批量替换的导唱符统一应用为以下角色方案？"),
+            cancel_text=render_text("暂不应用"),
             on_do_not_prompt=remember_prompt_choice,
             parent=dialog,
         )
@@ -10801,7 +10819,7 @@ class SubtitleRenderWindow(QWidget):
             ):
                 self._apply_guide_match_role_scheme(applied_matches, role_name)
             else:
-                fluent_warning(dialog, "字幕源已切换", "角色方案尚未应用，请切回原字幕源后重试。")
+                fluent_warning(dialog, render_text("字幕源已切换"), render_text("角色方案尚未应用，请切回原字幕源后重试。"))
 
     def _guide_role_scheme_options(self) -> list[str]:
         """Return project role schemes in navigation order, excluding title."""
@@ -11729,8 +11747,8 @@ class SubtitleRenderWindow(QWidget):
         """
         if not fluent_question(
             self,
-            "恢复默认偏好",
-            "将把字幕视频生成模块记住的偏好恢复为出厂默认，包括：\n"
+            render_text("恢复默认偏好"),
+            render_text("将把字幕视频生成模块记住的偏好恢复为出厂默认，包括：\n"
             "· 新建工程的默认样式与标题习惯（淡入淡出、显示时段等），以及"
             "音量柱/指示灯的开关与参数习惯\n"
             "· 按行数记住的「软件默认布局」选择与当前配色方案选择\n"
@@ -11740,9 +11758,9 @@ class SubtitleRenderWindow(QWidget):
             "· 自动保存与备份设置\n"
             "当前工程的通用样式与标题外观/显示时段习惯也会回到默认（标题"
             "文字、时间段等逐曲内容保留，可作为未保存改动放弃）；自定义样式"
-            "预设库保留，最近打开的项目列表保持不变。",
-            yes_text="恢复默认",
-            no_text="取消",
+            "预设库保留，最近打开的项目列表保持不变。"),
+            yes_text=render_text("恢复默认"),
+            no_text=render_text("取消"),
             default_cancel=True,
         ):
             return
@@ -11771,7 +11789,7 @@ class SubtitleRenderWindow(QWidget):
                 "清空字幕渲染模块设置失败", exc_info=True
             )
             fluent_warning(
-                self, "恢复默认偏好", "写入设置文件失败，本次未能恢复默认。"
+                self, render_text("恢复默认偏好"), render_text("写入设置文件失败，本次未能恢复默认。")
             )
             return
         # 与启动装载走同一入口，只带恢复出厂的布局预设库，其余字段全部
@@ -11901,8 +11919,8 @@ class SubtitleRenderWindow(QWidget):
             self._property_panel.set_rolls_state(self._pre_roll, self._post_roll)
         self._save_persisted_state()
         InfoBar.success(
-            title="已恢复默认偏好",
-            content="记忆偏好与当前工程样式已回到出厂默认；标题文字等逐曲内容保留。",
+            title=render_text("已恢复默认偏好"),
+            content=render_text("记忆偏好与当前工程样式已回到出厂默认；标题文字等逐曲内容保留。"),
             parent=self,
             position=InfoBarPosition.BOTTOM_RIGHT,
             duration=2500,
@@ -12202,7 +12220,7 @@ class SubtitleRenderWindow(QWidget):
                 for field_name in _BUILTIN_SCHEME_STYLE_FIELDS
             }
             self._app_default_style = replace(self._app_default_style, **changes)
-            target = "全局默认"
+            target = render_text("全局默认")
         elif key == f"custom:{TITLE_SCHEME_NAME}":
             scheme = source_style.custom_style_schemes.get(TITLE_SCHEME_NAME)
             if scheme is None:
@@ -12213,13 +12231,13 @@ class SubtitleRenderWindow(QWidget):
                 self._app_default_style,
                 custom_style_schemes=schemes,
             )
-            target = "标题"
+            target = render_text("标题")
         else:
             return
         self._save_persisted_state()
         InfoBar.success(
-            title="已保存软件默认值",
-            content=f"新建项目时将使用当前“{target}”方案。",
+            title=render_text("已保存软件默认值"),
+            content=render_text("新建项目时将使用当前“{target}”方案。", target=target),
             parent=self,
             position=InfoBarPosition.BOTTOM_RIGHT,
             duration=2500,
@@ -12361,16 +12379,16 @@ class SubtitleRenderWindow(QWidget):
         self._apply_style(style)
         self._property_panel.select_layout_index(selected_index)
         InfoBar.success(
-            title="已载入到当前工程",
+            title=render_text("已载入到当前工程"),
             content=(
                 (
-                    f"布局“{names[0]}”已加入当前工程"
+                    render_text("布局“{names}”已加入当前工程", names=names[0])
                     if len(names) == 1
-                    else f"已载入 {len(names)} 个布局："
+                    else render_text("已载入 {count} 个布局：", count=len(names))
                     + "、".join(f"“{name}”" for name in names[:4])
                     + ("…" if len(names) > 4 else "")
                 )
-                + "；页面布局引用不受影响，可在布局列或「应用到全部页」中指派。"
+                + render_text("；页面布局引用不受影响，可在布局列或「应用到全部页」中指派。")
             ),
             parent=self,
             position=InfoBarPosition.BOTTOM_RIGHT,
@@ -12488,10 +12506,9 @@ class SubtitleRenderWindow(QWidget):
         self._save_persisted_state()
         if index == 0:
             InfoBar.success(
-                title="已保存软件默认布局",
+                title=render_text("已保存软件默认布局"),
                 content=(
-                    f"新建工程中 {rows} 行页面将默认使用布局“{target}”；"
-                    "当前工程不受影响（未在布局库中新增条目）。"
+                    render_text("新建工程中 {rows} 行页面将默认使用布局“{target}”；当前工程不受影响（未在布局库中新增条目）。", rows=rows, target=target)
                 ),
                 parent=self,
                 position=InfoBarPosition.BOTTOM_RIGHT,
@@ -12499,11 +12516,9 @@ class SubtitleRenderWindow(QWidget):
             )
             return
         InfoBar.success(
-            title="已保存到布局库",
+            title=render_text("已保存到布局库"),
             content=(
-                f"布局“{target}”已存入布局库并设为默认加载；"
-                f"以后新建项目中 {rows} 行页面将默认使用它。"
-                "默认加载可随时在布局库中调整；当前工程不受影响。"
+                render_text("布局“{target}”已存入布局库并设为默认加载；以后新建项目中 {rows} 行页面将默认使用它。默认加载可随时在布局库中调整；当前工程不受影响。", target=target, rows=rows)
             ),
             parent=self,
             position=InfoBarPosition.BOTTOM_RIGHT,
@@ -12611,7 +12626,7 @@ class SubtitleRenderWindow(QWidget):
         values = self._export_name_template_values()
         for template in (self._export_name_template, DEFAULT_EXPORT_NAME_TEMPLATE):
             try:
-                rendered = render_name_template(template, "导出文件名", values)
+                rendered = render_name_template(template, render_text("导出文件名"), values)
             except Exception:
                 continue
             if rendered:
@@ -12749,18 +12764,18 @@ class SubtitleRenderWindow(QWidget):
         if present and not self._project_dirty:
             return True
         if path is None:
-            detail = f"当前项目还没有保存成工程文件（{PROJECT_FILE_SUFFIX}）。"
+            detail = render_text("当前项目还没有保存成工程文件（{PROJECT_FILE_SUFFIX}）。", PROJECT_FILE_SUFFIX=PROJECT_FILE_SUFFIX)
         elif not present:
             # 保存过 ≠ 文件还在：被外部删除或随移动盘拔走后，只剩内存里的路径。
-            detail = f"当前项目的工程文件已不在原位置（{path}）。"
+            detail = render_text("当前项目的工程文件已不在原位置（{path}）。", path=path)
         else:
-            detail = "当前项目有未保存的改动。"
+            detail = render_text("当前项目有未保存的改动。")
         if not fluent_question(
             self,
-            "导出前先保存项目",
-            f"{detail}\n保存后导出的成片才有对应的工程可以回头再改。",
-            yes_text="保存并导出",
-            no_text="取消导出",
+            render_text("导出前先保存项目"),
+            render_text("{detail}\n保存后导出的成片才有对应的工程可以回头再改。", detail=detail),
+            yes_text=render_text("保存并导出"),
+            no_text=render_text("取消导出"),
             default_cancel=True,
         ):
             return False
@@ -12780,7 +12795,7 @@ class SubtitleRenderWindow(QWidget):
             job = self._build_render_job()
             validate_render_job(job)
         except ProcessingError as exc:
-            fluent_error(self, "无法导出片段", str(exc))
+            fluent_error(self, render_text("无法导出片段"), str(exc))
             return
         self._transport_bar.pause()
         generation = self._project_generation
@@ -12799,9 +12814,9 @@ class SubtitleRenderWindow(QWidget):
         try:
             if dialog.exec():
                 if generation != self._project_generation:
-                    fluent_info(self, "工程已切换", "请在当前工程重新选择导出片段。")
+                    fluent_info(self, render_text("工程已切换"), render_text("请在当前工程重新选择导出片段。"))
                 elif revision != self._project_session.revision:
-                    fluent_info(self, "工程内容已变化", "请重新打开「导出片段」，确认最新工程的画面与范围。")
+                    fluent_info(self, render_text("工程内容已变化"), render_text("请重新打开「导出片段」，确认最新工程的画面与范围。"))
                 else:
                     selected_job = dialog.selected_job()
                     if self._export_clip_range != dialog.range_ms:
@@ -12824,7 +12839,7 @@ class SubtitleRenderWindow(QWidget):
         if self._export_runtime_controller.is_active(
             self._current_export_runtime()
         ):
-            fluent_info(self, "导出中", "当前导出任务还在处理中，请稍等。")
+            fluent_info(self, render_text("导出中"), render_text("当前导出任务还在处理中，请稍等。"))
             return
         # 「保存并导出」确认框是非模态嵌套事件循环，期间主窗口仍可交互，而
         # _render_thread 要到 prepare 之后才赋值，is_active 拦不住确认框期间的
@@ -12837,8 +12852,8 @@ class SubtitleRenderWindow(QWidget):
             self._export_clip_button.setEnabled(False)
         # 导出前置检查/字体预热都在 GUI 线程；先把状态画出来再干活，
         # 否则用户点完「开始导出」会看到窗口原样不动，误判成卡死。
-        previous_status = self._export_status_label.text()
-        self._export_status_label.setText("正在检查导出设置…")
+        previous_status = getattr(self._export_status_label, "_render_status_message", self._export_status_label.text())
+        show_status(self._export_status_label, render_text("正在检查导出设置…"))
         self._export_stop_button.setEnabled(False)
         _pump_paint_events()
         launching = False
@@ -12849,7 +12864,7 @@ class SubtitleRenderWindow(QWidget):
                     from ..engine.export.render_job_policy import validate_render_job
                     validate_render_job(job)
             except ProcessingError as exc:
-                fluent_error(self, "无法导出", str(exc))
+                fluent_error(self, render_text("无法导出"), str(exc))
                 return
             self._export_active_output_format = job.output_format
             self._export_active_clip = clip_job is not None
@@ -12865,12 +12880,12 @@ class SubtitleRenderWindow(QWidget):
                     self._export_clip_button.setEnabled(True)
                 # 早退（构建失败 / 用户取消保存）不能把「正在检查」永久留在
                 # 页脚；恢复点击前的状态文案。
-                self._export_status_label.setText(previous_status)
+                show_status(self._export_status_label, previous_status)
 
         self._export_progress.setPaused(False)
         self._export_progress.setError(False)
         self._export_progress.setRange(0, 0)
-        self._export_status_label.setText("正在准备导出…")
+        show_status(self._export_status_label, render_text("正在准备导出…"))
         _pump_paint_events()
         # 导出预览：临时目录承接 ffmpeg 持续覆盖写入的合成帧
         self._cleanup_export_preview_dir()
@@ -12882,8 +12897,8 @@ class SubtitleRenderWindow(QWidget):
             self._export_preview_file = None
         self._export_preview_mtime_ns = 0
         self._export_monitor_view.clear_frame()
-        self._export_eta_label.setText("正在准备…")
-        self._export_format_label.setText(self._export_format_text(job))
+        show_status(self._export_eta_label, render_text("正在准备…"))
+        show_status(self._export_format_label, self._export_format_text(job))
         self._export_started_monotonic = time.monotonic()
         self._export_preview_activity.set_desired(True)
 
@@ -12896,7 +12911,7 @@ class SubtitleRenderWindow(QWidget):
         # prepare_fonts() 必须在 GUI 线程做字体能力预热；工程字体多时会有
         # 几秒空档，先明确告诉用户在预热而不是卡死（导出线程尚未启动，
         # 这时心跳还没开始）。
-        self._export_status_label.setText("正在预热字体与渲染环境…")
+        show_status(self._export_status_label, render_text("正在预热字体与渲染环境…"))
         _pump_paint_events()
         runtime = self._export_runtime_controller.prepare(
             parent=self,
@@ -12931,10 +12946,10 @@ class SubtitleRenderWindow(QWidget):
             return
         confirmed = fluent_question(
             self,
-            "停止导出",
-            "确定要停止当前导出吗？\n未完成文件将被清理。",
-            yes_text="停止导出",
-            no_text="继续导出",
+            render_text("停止导出"),
+            render_text("确定要停止当前导出吗？\n未完成文件将被清理。"),
+            yes_text=render_text("停止导出"),
+            no_text=render_text("继续导出"),
             default_cancel=True,
         )
         if not confirmed:
@@ -12946,7 +12961,7 @@ class SubtitleRenderWindow(QWidget):
         if not self._export_runtime_controller.is_active(runtime):
             return
         self._export_stop_button.setEnabled(False)
-        self._export_status_label.setText("正在停止导出…")
+        show_status(self._export_status_label, render_text("正在停止导出…"))
         self._export_runtime_controller.cancel(runtime)
 
     def _current_export_runtime(self) -> Optional[ExportRuntimeHandles]:
@@ -12971,13 +12986,14 @@ class SubtitleRenderWindow(QWidget):
     def _apply_render_progress(self, done: int, total: int) -> None:
         self._export_progress.setRange(0, max(total, 1))
         self._export_progress.setValue(done)
-        self._export_status_label.setText(f"正在导出… {done}/{total} 帧")
+        show_status(self._export_status_label, render_text("正在导出… {done}/{total} 帧", done=done, total=total))
         elapsed = time.monotonic() - self._export_started_monotonic
         if done > 0 and elapsed >= 1.0:
             rate = done / elapsed
             remaining = max(total - done, 0) / max(rate, 1e-6)
-            self._export_eta_label.setText(
-                f"剩余约 {_format_eta_seconds(remaining)} · {rate:.0f} 帧/秒"
+            show_status(
+                self._export_eta_label,
+                render_text("剩余约 {eta_seconds} · {rate:.0f} 帧/秒", eta_seconds=_format_eta_seconds(remaining), rate=rate)
             )
 
     def _flush_pending_export_progress(self) -> None:
@@ -12991,7 +13007,7 @@ class SubtitleRenderWindow(QWidget):
         log = self._export_pending_log
         if log is not None:
             self._export_pending_log = None
-            self._export_status_label.setText(log)
+            show_status(self._export_status_label, log)
 
     def _on_render_log(self, message: str) -> None:
         if message == "执行命令:":
@@ -13011,9 +13027,9 @@ class SubtitleRenderWindow(QWidget):
             # 会一直停留在「正在准备导出…」，用户无从得知当前阶段。
             # pending 仍照旧记录，保持恢复可见时的重放语义。
             self._export_pending_log = message
-            self._export_status_label.setText(message)
+            show_status(self._export_status_label, message)
             return
-        self._export_status_label.setText(message)
+        show_status(self._export_status_label, message)
 
     def _export_codec_value(self) -> str:
         return str(self._export_codec_combo.currentData() or CODEC_H264)
@@ -13028,7 +13044,8 @@ class SubtitleRenderWindow(QWidget):
             return
         directory_text = self._export_dir_edit.text().strip()
         directory = Path(directory_text).expanduser() if directory_text else None
-        self._export_format_label.setText(
+        show_status(
+            self._export_format_label,
             self._export_format_values_text(
                 codec=self._export_codec_value(),
                 width=self._export_width_spin.value(),
@@ -13059,21 +13076,18 @@ class SubtitleRenderWindow(QWidget):
         output_directory: Optional[Path],
         output_format: str = OUTPUT_FORMAT_MP4,
     ) -> str:
-        format_name = (
-            f"MP4 · {self._codec_display(codec)}"
-            if output_format == OUTPUT_FORMAT_MP4
-            else dict(EXPORT_FORMAT_CHOICES).get(output_format, output_format)
+        if output_format == OUTPUT_FORMAT_MP4:
+            format_name = f"MP4 · {self._codec_display(codec)}"
+        else:
+            format_name = LocalizedText(
+                "RenderWorkflow", dict(EXPORT_FORMAT_CHOICES).get(output_format, output_format)
+            )
+        free_gb = _local_disk_free_gb(output_directory) if output_directory is not None else None
+        space = render_text(" · 磁盘可用 {free_gb:.0f} GB", free_gb=free_gb) if free_gb is not None else ""
+        return render_text(
+            "输出格式: {format_name} · {width}×{height} @ {fps:g}fps{space}",
+            format_name=format_name, width=width, height=height, fps=fps, space=space,
         )
-        text = (
-            f"输出格式: {format_name}"
-            f" · {width}×{height} @ {fps:g}fps"
-        )
-        if output_directory is None:
-            return text
-        free_gb = _local_disk_free_gb(output_directory)
-        if free_gb is not None:
-            text += f" · 磁盘可用 {free_gb:.0f} GB"
-        return text
 
     def _poll_export_preview(self) -> None:
         path = self._export_preview_file
@@ -13114,10 +13128,10 @@ class SubtitleRenderWindow(QWidget):
             else 0.0
         )
         elapsed_text = _format_elapsed_seconds(elapsed)
-        self._export_eta_label.setText("已完成")
+        show_status(self._export_eta_label, render_text("已完成"))
         self._export_progress.setRange(0, 1)
         self._export_progress.setValue(1)
-        self._export_status_label.setText(f"导出完成: {output_path}")
+        show_status(self._export_status_label, render_text("导出完成: {output_path}", output_path=output_path))
         self._export_start_button.setEnabled(True)
         if hasattr(self, "_export_clip_button"):
             self._export_clip_button.setEnabled(True)
@@ -13128,25 +13142,22 @@ class SubtitleRenderWindow(QWidget):
         if self._export_active_output_format != OUTPUT_FORMAT_MP4 or getattr(self, "_export_active_clip", False):
             fluent_choice(
                 self,
-                "导出完成",
+                render_text("导出完成"),
                 (
-                    f"字幕已成功导出：\n{output_path}"
-                    f"\n\n本次导出耗时：{elapsed_text}"
+                    render_text("字幕已成功导出：\n{output_path}\n\n本次导出耗时：{elapsed_text}", output_path=output_path, elapsed_text=elapsed_text)
                 ),
-                ("打开文件夹", "关闭"),
+                (render_text("打开文件夹"), render_text("关闭")),
                 default=1,
                 sticky={0: lambda: self._open_export_folder(output_path)},
             )
             return
         choice = fluent_choice(
             self,
-            "视频导出完成",
+            render_text("视频导出完成"),
             (
-                f"视频已成功导出：\n{output_path}"
-                f"\n\n本次导出耗时：{elapsed_text}"
-                "\n\n是否自动进入下一步？"
+                render_text("视频已成功导出：\n{output_path}\n\n本次导出耗时：{elapsed_text}\n\n是否自动进入下一步？", output_path=output_path, elapsed_text=elapsed_text)
             ),
-            ("打开文件夹", "进入下一步", "取消"),
+            (render_text("打开文件夹"), render_text("进入下一步"), render_text("取消")),
             default=1,
             # 「打开文件夹」保持弹窗不关，方便检查完成片后再决定下一步。
             sticky={0: lambda: self._open_export_folder(output_path)},
@@ -13231,13 +13242,13 @@ class SubtitleRenderWindow(QWidget):
 
     def _finish_render_cancelled(self, message: str) -> None:
         self._stop_export_preview_polling()
-        self._export_eta_label.setText("已停止")
+        show_status(self._export_eta_label, render_text("已停止"))
         # 保留已完成的进度并转入「暂停」黄色态；若仍是忙碌态才重置。
         if self._export_progress.maximum() <= 0:
             self._export_progress.setRange(0, 1)
             self._export_progress.setValue(0)
         self._export_progress.setPaused(True)
-        self._export_status_label.setText("导出已停止，未完成文件已清理。" if message else "导出已停止。")
+        show_status(self._export_status_label, render_text("导出已停止，未完成文件已清理。") if message else render_text("导出已停止。"))
         self._export_start_button.setEnabled(True)
         if hasattr(self, "_export_clip_button"):
             self._export_clip_button.setEnabled(True)
@@ -13245,17 +13256,17 @@ class SubtitleRenderWindow(QWidget):
 
     def _finish_render_failure(self, message: str) -> None:
         self._stop_export_preview_polling()
-        self._export_eta_label.setText("")
+        show_status(self._export_eta_label, "")
         if self._export_progress.maximum() <= 0:
             self._export_progress.setRange(0, 1)
             self._export_progress.setValue(0)
         self._export_progress.setError(True)
-        self._export_status_label.setText("导出失败")
+        show_status(self._export_status_label, render_text("导出失败"))
         self._export_start_button.setEnabled(True)
         if hasattr(self, "_export_clip_button"):
             self._export_clip_button.setEnabled(True)
         self._export_stop_button.setEnabled(False)
-        fluent_error(self, "导出失败", message)
+        fluent_error(self, render_text("导出失败"), message)
 
     def _clear_render_thread(self) -> None:
         self._render_runtime = None
@@ -13297,7 +13308,7 @@ class SubtitleRenderWindow(QWidget):
         def write_snapshot() -> None:
             try:
                 if not save_recovery_project(recovery_path, payload):
-                    errors.append(ValueError("恢复快照未写入"))
+                    errors.append(ValueError(render_text("恢复快照未写入")))
             except (OSError, TypeError, ValueError) as exc:
                 errors.append(exc)
 
@@ -13340,21 +13351,21 @@ class SubtitleRenderWindow(QWidget):
             try:
                 loaded = self._run_project_io(
                     lambda: self._project_controller.open_recovery(candidate),
-                    label="读取恢复文件",
+                    label=render_text("读取恢复文件"),
                 )
             except (OSError, ValueError) as exc:
                 fluent_error(
                     self,
-                    "恢复字幕项目失败",
-                    f"无法读取恢复文件：\n{candidate.path}\n\n{exc}",
+                    render_text("恢复字幕项目失败"),
+                    render_text("无法读取恢复文件：\n{path}\n\n{exc}", path=candidate.path, exc=exc),
                 )
                 return False
             except ProjectTaskCanceled:
                 return False
             if attempt_generation != self._project_generation:
                 InfoBar.info(
-                    title="已忽略过期的恢复",
-                    content="恢复期间已切换到其他工程，本次恢复已丢弃。",
+                    title=render_text("已忽略过期的恢复"),
+                    content=render_text("恢复期间已切换到其他工程，本次恢复已丢弃。"),
                     parent=self,
                     position=InfoBarPosition.BOTTOM_RIGHT,
                     duration=4000,
@@ -13389,7 +13400,7 @@ class SubtitleRenderWindow(QWidget):
             attempt_generation = self._project_generation
             scope, created = self._begin_io_scope("recovery-assembly")
             token = self._start_project_load_progress(
-                "正在恢复字幕项目", "套用工程设置"
+                render_text("正在恢复字幕项目"), render_text("套用工程设置")
             )
             try:
                 self._clear_loaded_media()
@@ -13411,20 +13422,20 @@ class SubtitleRenderWindow(QWidget):
                     source_snapshot=self._project_document.preserved_project_data,
                 )
                 self._set_project_dirty(True)
-                self._on_project_load_progress(token, 100, "工程加载完成")
+                self._on_project_load_progress(token, 100, render_text("工程加载完成"))
                 if missing_resources:
                     fluent_warning(
                         self,
-                        "项目已恢复，但部分素材未找到",
-                        "以下素材路径无效，已跳过加载：\n\n"
+                        render_text("项目已恢复，但部分素材未找到"),
+                        render_text("以下素材路径无效，已跳过加载：\n\n")
                         + "\n".join(
                             f"• {label}：{path}" for label, path in missing_resources
                         ),
                         copyable=True,
                     )
                 InfoBar.success(
-                    title="字幕项目已恢复",
-                    content="恢复内容尚未写入正式项目，请及时保存。",
+                    title=render_text("字幕项目已恢复"),
+                    content=render_text("恢复内容尚未写入正式项目，请及时保存。"),
                     parent=self,
                     position=InfoBarPosition.BOTTOM_RIGHT,
                     duration=5000,
@@ -13435,8 +13446,8 @@ class SubtitleRenderWindow(QWidget):
                 if self._project_generation == attempt_generation:
                     self._abort_project_open(
                         candidate.path,
-                        title="已取消恢复项目",
-                        content="已停止恢复，当前项目已清空。",
+                        title=render_text("已取消恢复项目"),
+                        content=render_text("已停止恢复，当前项目已清空。"),
                     )
             finally:
                 self._end_io_scope(scope, created)

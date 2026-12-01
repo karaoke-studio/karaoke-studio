@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from krok_helper.subtitle_render.frontend.widgets.text import caption
+
 import contextlib
 from collections.abc import Iterator
 from typing import Optional
@@ -32,7 +34,7 @@ class FontListLoadingOverlay(QWidget):
         card_layout = QVBoxLayout(card)
         card_layout.setContentsMargins(24, 20, 24, 20)
         card_layout.setSpacing(12)
-        label = StrongBodyLabel("正在读取字体列表…")
+        label = caption(StrongBodyLabel("正在读取字体列表…"))
         label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         bar = IndeterminateProgressBar()
         bar.setFixedWidth(220)

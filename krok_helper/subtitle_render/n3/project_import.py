@@ -51,6 +51,7 @@ from dataclasses import dataclass, fields as dataclass_fields, replace
 from pathlib import Path
 from typing import Any, Callable, Optional
 
+from krok_helper.messages import SourceMessage
 from krok_helper.settings import load_app_settings
 
 from krok_helper.subtitle_render.n3.font_scheme import (
@@ -299,7 +300,7 @@ def load_n3proj(
             subtitle_track,
             base_dir,
             warnings,
-            "字幕源",
+            SourceMessage("字幕源"),
             compensation_ms=compensation_ms,
             report=report,
             rebuild_percent=40,
@@ -474,7 +475,7 @@ def load_n3proj(
                 extra_track,
                 base_dir,
                 warnings,
-                f"字幕源「{name}」",
+                SourceMessage("字幕源「{name}」", name=name),
                 # 同名防撞：副源重建文件名带上源名（主源保持纯 <原名>_从N3重建）
                 name_suffix=f"_{_safe_file_name(name)}",
                 compensation_ms=compensation_ms,
@@ -1328,10 +1329,10 @@ def _rebuild_sug_source(
 
     def save_stage(stage: str) -> None:
         if report is not None:
-            report(rebuild_percent, f"正在重建{label}：{stage}")
+            report(rebuild_percent, SourceMessage("正在重建{label}：{stage}", label=label, stage=stage))
 
     if report is not None:
-        report(rebuild_percent, f"正在按 N3 数据重建{label}…")
+        report(rebuild_percent, SourceMessage("正在按 N3 数据重建{label}…", label=label))
     try:
         SugProjectParser.save(
             project, str(target), nicokara_tags=tags, progress_cb=save_stage

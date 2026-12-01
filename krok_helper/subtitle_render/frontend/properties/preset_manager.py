@@ -37,7 +37,6 @@ from qfluentwidgets import (
     ToolTip,
 )
 
-from krok_helper.qfluent_compat import ModelessDialog
 from krok_helper.subtitle_render.domain.models import (
     PRESET_REFERENCE_HEIGHT,
     StylePreset,
@@ -70,6 +69,7 @@ from krok_helper.subtitle_render.n3.template_import import (
     merge_n3_template_presets,
     resolve_n3_template_preset,
 )
+from .text import PropertyDialog, add_choice, bind, caption, t
 
 
 _PRESET_NO_GROUP = "\x00ungrouped"
@@ -97,7 +97,7 @@ class _PresetStylePreviewTip(ToolTip):
         caption = self.preview.target_caption
         caption.setText(caption.fontMetrics().elidedText(name, Qt.TextElideMode.ElideRight, caption.width()))
         caption.setAccessibleName(name)
-        self.setAccessibleName(f"样式预设预览：{name}")
+        self.setAccessibleName(t("样式预设预览：{name}", name=name))
         self.container.adjustSize()
         self.adjustSize()
 
@@ -279,9 +279,8 @@ def _confirm_preset_overwrite(
     group_text = existing.group or "未分组"
     choice = fluent_choice(
         parent,
-        "同名样式预设",
-        f"样式预设“{existing.name}”已存在，位于“{group_text}”。\n"
-        f"是否用当前目标“{target_label}”的样式覆盖它？",
+        t("同名样式预设"),
+        t("样式预设“{name}”已存在，位于“{group_text}”。\n是否用当前目标“{target_label}”的样式覆盖它？", name=existing.name, group_text=group_text, target_label=target_label),
         ("覆盖现有预设", "返回修改名称", "取消"),
         default=2,
     )
@@ -292,7 +291,7 @@ def _confirm_preset_overwrite(
     return "cancel"
 
 
-class _StylePresetDetailsDialog(ModelessDialog):
+class _StylePresetDetailsDialog(PropertyDialog):
     """Fluent form for a preset name and optional organizational group."""
 
     def __init__(
@@ -304,27 +303,27 @@ class _StylePresetDetailsDialog(ModelessDialog):
         parent: Optional[QWidget] = None,
     ) -> None:
         super().__init__(parent.window() if parent is not None else None)
-        self.setWindowTitle("保存到软件预设库")
+        bind(self.setWindowTitle, "保存到软件预设库")
         self.setWindowModality(Qt.WindowModality.NonModal)
         self.setMinimumWidth(440)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(20, 18, 20, 18)
         layout.setSpacing(10)
-        hint = CaptionLabel("保存后可在其他项目中复用该角色方案。", self)
+        hint = caption(CaptionLabel("保存后可在其他项目中复用该角色方案。", self))
         hint.setWordWrap(True)
         layout.addWidget(hint)
 
-        layout.addWidget(BodyLabel("预设名称", self))
+        layout.addWidget(caption(BodyLabel("预设名称", self)))
         self.name_edit = FluentLineEdit(self)
         self.name_edit.setText(name)
-        self.name_edit.setPlaceholderText("输入唯一的预设名称")
+        bind(self.name_edit.setPlaceholderText, "输入唯一的预设名称")
         self.name_edit.selectAll()
         layout.addWidget(self.name_edit)
 
-        layout.addWidget(BodyLabel("分组", self))
+        layout.addWidget(caption(BodyLabel("分组", self)))
         self.group_combo = FluentEditableComboBox(self)
         self.group_combo.setClearButtonEnabled(True)
-        self.group_combo.setPlaceholderText("留空则归入未分组")
+        bind(self.group_combo.setPlaceholderText, "留空则归入未分组")
         for value in groups:
             if value:
                 self.group_combo.addItem(value)
@@ -332,7 +331,7 @@ class _StylePresetDetailsDialog(ModelessDialog):
         layout.addWidget(self.group_combo)
 
         button_row, self.ok_button, _cancel_button = fluent_button_row(
-            self, ok_text="保存", cancel_text="取消"
+            self, ok_text=t("保存"), cancel_text=t("取消")
         )
         layout.addLayout(button_row)
         self.name_edit.textChanged.connect(
@@ -344,7 +343,7 @@ class _StylePresetDetailsDialog(ModelessDialog):
         return self.name_edit.text().strip(), self.group_combo.text().strip()
 
 
-class _RolePresetGroupDialog(ModelessDialog):
+class _RolePresetGroupDialog(PropertyDialog):
     """Resolve cross-group preset-name collisions one imported role at a time."""
 
     def __init__(
@@ -353,7 +352,7 @@ class _RolePresetGroupDialog(ModelessDialog):
         parent: Optional[QWidget] = None,
     ) -> None:
         super().__init__(parent.window() if parent is not None else None)
-        self.setWindowTitle("选择角色预设分组")
+        bind(self.setWindowTitle, "选择角色预设分组")
         self.setWindowModality(Qt.WindowModality.NonModal)
         self.setMinimumWidth(520)
         self._combos: dict[str, FluentComboBox] = {}
@@ -361,10 +360,10 @@ class _RolePresetGroupDialog(ModelessDialog):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(20, 18, 20, 18)
         layout.setSpacing(12)
-        layout.addWidget(SubtitleLabel("选择角色预设分组", self))
-        prompt = BodyLabel(
+        layout.addWidget(caption(SubtitleLabel("选择角色预设分组", self)))
+        prompt = caption(BodyLabel(
             "多个分组中存在以下角色，请分别选择想要应用的分组。", self
-        )
+        ))
         prompt.setWordWrap(True)
         layout.addWidget(prompt)
 
@@ -373,13 +372,13 @@ class _RolePresetGroupDialog(ModelessDialog):
         grid.setContentsMargins(0, 0, 0, 0)
         grid.setHorizontalSpacing(12)
         grid.setVerticalSpacing(10)
-        grid.addWidget(CaptionLabel("角色", rows), 0, 0)
-        grid.addWidget(CaptionLabel("应用分组", rows), 0, 1)
+        grid.addWidget(caption(CaptionLabel("角色", rows)), 0, 0)
+        grid.addWidget(caption(CaptionLabel("应用分组", rows)), 0, 1)
         for row, (role_name, presets) in enumerate(candidates.items(), start=1):
             grid.addWidget(BodyLabel(role_name, rows), row, 0)
             combo = FluentComboBox(rows)
             combo.setMinimumWidth(260)
-            combo.addItem("请选择分组", userData=None)
+            add_choice(combo, "请选择分组", userData=None)
             for preset in presets:
                 combo.addItem(
                     preset.group or "（未分组）",
@@ -392,7 +391,7 @@ class _RolePresetGroupDialog(ModelessDialog):
         layout.addWidget(rows)
 
         button_row, self.apply_button, _cancel_button = fluent_button_row(
-            self, ok_text="应用", cancel_text="取消"
+            self, ok_text=t("应用"), cancel_text=t("取消")
         )
         layout.addLayout(button_row)
         self._sync_apply_enabled()
@@ -411,7 +410,7 @@ class _RolePresetGroupDialog(ModelessDialog):
         }
 
 
-class StylePresetManagerDialog(ModelessDialog):
+class StylePresetManagerDialog(PropertyDialog):
     """Manage independent, grouped subtitle style presets."""
 
     presetLibraryChanged = Signal(dict)
@@ -427,9 +426,11 @@ class StylePresetManagerDialog(ModelessDialog):
         lyrics_dir: Optional[Path] = None,
         preview_style: Optional[Style] = None,
         parent: Optional[QWidget] = None,
+        *,
+        suggested_preset_name: Optional[str] = None,
     ) -> None:
         super().__init__(parent)
-        self.setWindowTitle("样式预设库")
+        bind(self.setWindowTitle, "样式预设库")
         self.resize(640, 520)
         self._target_height = max(1, int(target_height))
         self._lyrics_dir = Path(lyrics_dir) if lyrics_dir is not None else None
@@ -443,7 +444,11 @@ class StylePresetManagerDialog(ModelessDialog):
             resolved.preset_id = preset_id
             self._presets[preset_id] = resolved
         self._current_scheme = deepcopy(current_scheme)
-        self._target_label = str(target_label)
+        self._target_label = target_label
+        self._suggested_preset_name = (
+            suggested_preset_name if suggested_preset_name is not None
+            else "" if target_label == "全局默认" else target_label
+        )
         self._existing_role_names = set(existing_role_names or set())
         self._applied_scheme: Optional[SubtitleStyleScheme] = None
         self._imported_schemes: dict[str, StylePreset] = {}
@@ -460,7 +465,7 @@ class StylePresetManagerDialog(ModelessDialog):
         layout.setContentsMargins(18, 18, 18, 18)
         layout.setSpacing(10)
 
-        title = SubtitleLabel("样式预设库", self)
+        title = caption(SubtitleLabel("样式预设库", self))
         themed(
             title,
             lambda: (
@@ -470,17 +475,19 @@ class StylePresetManagerDialog(ModelessDialog):
             ),
         )
         layout.addWidget(title)
-        layout.addWidget(BodyLabel(f"当前目标：{target_label}", self))
+        target = BodyLabel(self)
+        bind(target.setText, "当前目标：{target_label}", target_label=target_label)
+        layout.addWidget(target)
 
         filter_row = QHBoxLayout()
         filter_row.setContentsMargins(0, 0, 0, 0)
         filter_row.setSpacing(8)
-        filter_row.addWidget(BodyLabel("过滤:", self))
+        filter_row.addWidget(caption(BodyLabel("过滤:", self)))
         self._filter_edit = FluentLineEdit(self)
-        self._filter_edit.setPlaceholderText("输入名称搜索...")
+        bind(self._filter_edit.setPlaceholderText, "输入名称搜索...")
         self._filter_edit.textChanged.connect(self._apply_filter)
         filter_row.addWidget(self._filter_edit, 1)
-        filter_row.addWidget(BodyLabel("分组:", self))
+        filter_row.addWidget(caption(BodyLabel("分组:", self)))
         self._group_filter = FluentComboBox(self)
         self._group_filter.setMinimumWidth(120)
         self._group_filter.currentIndexChanged.connect(self._apply_filter)
@@ -503,13 +510,13 @@ class StylePresetManagerDialog(ModelessDialog):
         self._preset_list.verticalScrollBar().valueChanged.connect(self._hide_preset_preview)
         self._preset_list.horizontalScrollBar().valueChanged.connect(self._hide_preset_preview)
         layout.addWidget(self._preset_list, 1)
-        layout.addWidget(CaptionLabel("拖动排序 · 色块：左侧走字前 / 右侧走字后", self))
+        layout.addWidget(caption(CaptionLabel("拖动排序 · 色块：左侧走字前 / 右侧走字后", self)))
 
         selection_row = QHBoxLayout()
         selection_row.setContentsMargins(0, 0, 0, 0)
-        self._select_all_btn = FluentPushButton("全选当前结果", self)
+        self._select_all_btn = caption(FluentPushButton("全选当前结果", self))
         self._select_all_btn.clicked.connect(self._select_all_visible)
-        self._clear_selection_btn = FluentPushButton("全部取消", self)
+        self._clear_selection_btn = caption(FluentPushButton("全部取消", self))
         self._clear_selection_btn.clicked.connect(self._clear_checks)
         self._selection_stats = CaptionLabel("", self)
         selection_row.addWidget(self._select_all_btn)
@@ -518,21 +525,21 @@ class StylePresetManagerDialog(ModelessDialog):
         selection_row.addWidget(self._selection_stats)
         layout.addLayout(selection_row)
 
-        self._empty_label = BodyLabel("暂无预设。可以把当前样式保存为新预设。", self)
+        self._empty_label = caption(BodyLabel("暂无预设。可以把当前样式保存为新预设。", self))
         layout.addWidget(self._empty_label)
 
         edit_row = QHBoxLayout()
         edit_row.setContentsMargins(0, 0, 0, 0)
         edit_row.setSpacing(8)
-        self._import_n3_btn = FluentPushButton("从 N3 导入", self)
+        self._import_n3_btn = caption(FluentPushButton("从 N3 导入", self))
         self._import_n3_btn.clicked.connect(self._on_import_n3)
-        self._save_current_btn = FluentPushButton("保存当前样式为预设", self)
+        self._save_current_btn = caption(FluentPushButton("保存当前样式为预设", self))
         self._save_current_btn.clicked.connect(self._on_save_current)
-        self._rename_btn = FluentPushButton("重命名", self)
+        self._rename_btn = caption(FluentPushButton("重命名", self))
         self._rename_btn.clicked.connect(self._on_rename)
-        self._set_group_btn = FluentPushButton("设置分组", self)
+        self._set_group_btn = caption(FluentPushButton("设置分组", self))
         self._set_group_btn.clicked.connect(self._on_set_group)
-        self._delete_btn = FluentPushButton("删除", self)
+        self._delete_btn = caption(FluentPushButton("删除", self))
         self._delete_btn.clicked.connect(self._on_delete)
         edit_row.addWidget(self._import_n3_btn)
         edit_row.addWidget(self._save_current_btn)
@@ -544,11 +551,11 @@ class StylePresetManagerDialog(ModelessDialog):
         button_row = QHBoxLayout()
         button_row.setContentsMargins(0, 4, 0, 0)
         button_row.addStretch(1)
-        self._apply_btn = FluentPushButton("应用到当前目标", self)
+        self._apply_btn = caption(FluentPushButton("应用到当前目标", self))
         self._apply_btn.clicked.connect(self._on_apply)
-        self._import_btn = FluentPrimaryPushButton("导入选中项为项目角色", self)
+        self._import_btn = caption(FluentPrimaryPushButton("导入选中项为项目角色", self))
         self._import_btn.clicked.connect(self._on_import_selected)
-        close_btn = FluentPushButton("关闭", self)
+        close_btn = caption(FluentPushButton("关闭", self))
         close_btn.clicked.connect(self.accept)
         button_row.addWidget(self._apply_btn)
         button_row.addWidget(self._import_btn)
@@ -585,6 +592,17 @@ class StylePresetManagerDialog(ModelessDialog):
         if event.type() == QEvent.Type.ActivationChange and not self.isActiveWindow():
             self._hide_preset_preview()
         super().changeEvent(event)
+        if event.type() == QEvent.Type.LanguageChange and hasattr(self, "_preset_list"):
+            blocked = self._preset_list.blockSignals(True)
+            try:
+                for row in range(self._preset_list.count()):
+                    item = self._preset_list.item(row)
+                    preset = self._presets.get(item.data(Qt.ItemDataRole.UserRole))
+                    if preset is not None:
+                        self._set_row_caption(item, preset)
+            finally:
+                self._preset_list.blockSignals(blocked)
+
 
     def _track_preset_hover(self, position: QPoint) -> None:
         item = self._preset_list.itemAt(position)
@@ -675,22 +693,9 @@ class StylePresetManagerDialog(ModelessDialog):
         self._preset_list.blockSignals(True)
         self._preset_list.clear()
         for preset_id, preset in self._presets.items():
-            group_text = f" [{preset.group}]" if preset.group else ""
-            existing_text = (
-                "  （同名角色）"
-                if preset.name in self._existing_role_names
-                else ""
-            )
             item = QListWidgetItem()
-            item.setText(
-                f"{preset.name}{group_text}{existing_text}    "
-                f"{self._scheme_summary(preset.scheme)}"
-            )
+            self._set_row_caption(item, preset)
             item.setIcon(_scheme_icon(preset.scheme))
-            tooltip = f"{preset.name}\n{scheme_color_tooltip(preset.scheme)}"
-            if existing_text:
-                tooltip += "\n项目中有同名角色，预设与项目样式独立保存。"
-            item.setToolTip(tooltip)
             item.setData(Qt.ItemDataRole.UserRole, preset_id)
             item.setData(Qt.ItemDataRole.UserRole + 1, preset.group)
             # Only insert between rows; dropping onto a row must not replace it.
@@ -720,9 +725,9 @@ class StylePresetManagerDialog(ModelessDialog):
         has_ungrouped = any(not preset.group for preset in self._presets.values())
         blocked = self._group_filter.blockSignals(True)
         self._group_filter.clear()
-        self._group_filter.addItem("全部分组", userData=None)
+        add_choice(self._group_filter, "全部分组", userData=None)
         if has_ungrouped:
-            self._group_filter.addItem("（未分组）", userData=_PRESET_NO_GROUP)
+            add_choice(self._group_filter, "（未分组）", userData=_PRESET_NO_GROUP)
         for group in groups:
             self._group_filter.addItem(group, userData=group)
         index = self._group_filter.findData(current)
@@ -772,9 +777,25 @@ class StylePresetManagerDialog(ModelessDialog):
         self._rename_btn.setEnabled(current is not None)
         self._set_group_btn.setEnabled(has_batch_target)
         self._delete_btn.setEnabled(has_batch_target)
-        self._selection_stats.setText(
-            f"已选 {checked_count}/{self._preset_list.count()}"
+        bind(self._selection_stats.setText,
+            t("已选 {checked_count}/{total}", checked_count=checked_count, total=self._preset_list.count())
         )
+
+    def _set_row_caption(self, item, preset: StylePreset) -> None:
+        group_text = f" [{preset.group}]" if preset.group else ""
+        existing_text = (
+            t("  （同名角色）")
+            if preset.name in self._existing_role_names
+            else ""
+        )
+        item.setText(
+            f"{preset.name}{group_text}{existing_text}    "
+            f"{self._scheme_summary(preset.scheme)}"
+        )
+        tooltip = f"{preset.name}\n{scheme_color_tooltip(preset.scheme)}"
+        if existing_text:
+            tooltip += t("\n项目中有同名角色，预设与项目样式独立保存。")
+        item.setToolTip(tooltip)
 
     def _on_preset_item_changed(self, item: QListWidgetItem) -> None:
         """勾选预设时同步「应用」所使用的当前行。
@@ -875,12 +896,12 @@ class StylePresetManagerDialog(ModelessDialog):
 
     def _scheme_summary(self, scheme: SubtitleStyleScheme) -> str:
         font_size = scheme.font_size_px
-        font = scheme.font_family or "继承字体"
+        font = scheme.font_family or t("继承字体")
         size_text = f" {font_size}px" if font_size is not None else ""
         return f"{font}{size_text}"
 
     def _on_save_current(self) -> None:
-        suggested_name = self._target_label if self._target_label != "全局默认" else ""
+        suggested_name = self._suggested_preset_name
         suggested_group = ""
         while True:
             details = self._prompt_preset_details(suggested_name, suggested_group)
@@ -911,8 +932,8 @@ class StylePresetManagerDialog(ModelessDialog):
         if discovered:
             choice = fluent_choice(
                 self,
-                "从 N3 导入字体模板",
-                f"已自动发现 {len(discovered)} 个有效扩展名的 N3 字体模板。请选择导入来源。",
+                t("从 N3 导入字体模板"),
+                t("已自动发现 {count} 个有效扩展名的 N3 字体模板。请选择导入来源。", count=len(discovered)),
                 ("导入已发现模板", "选择模板文件", "选择模板目录", "取消"),
                 default=0,
             )
@@ -927,8 +948,8 @@ class StylePresetManagerDialog(ModelessDialog):
         else:
             choice = fluent_choice(
                 self,
-                "从 N3 导入字体模板",
-                "没有自动发现 N3 的 TemplateFont 目录，请手动选择模板文件或目录。",
+                t("从 N3 导入字体模板"),
+                t("没有自动发现 N3 的 TemplateFont 目录，请手动选择模板文件或目录。"),
                 ("选择模板文件", "选择模板目录", "取消"),
                 default=0,
             )
@@ -971,11 +992,11 @@ class StylePresetManagerDialog(ModelessDialog):
                 for name, group in conflicts[:5]
             )
             if len(conflicts) > 5:
-                shown += f" 等 {len(conflicts)} 项"
+                shown += t(" 等 {count} 项", count=len(conflicts))
             decision = fluent_choice(
                 self,
-                "同名 N3 字体模板",
-                f"以下模板与预设库重名：{shown}\n请选择本批次统一处理方式。",
+                t("同名 N3 字体模板"),
+                t("以下模板与预设库重名：{shown}\n请选择本批次统一处理方式。", shown=shown),
                 ("覆盖", "自动改名", "跳过", "取消导入"),
                 default=2,
             )
@@ -1001,21 +1022,20 @@ class StylePresetManagerDialog(ModelessDialog):
 
         warning_count = sum(len(item.warnings) for item in batch.templates)
         summary = (
-            f"成功 {len(merged.imported_names)} 个，跳过 "
-            f"{len(batch.skipped) + len(merged.skipped_names)} 个，失败 {len(batch.failed)} 个"
+            t("成功 {imported} 个，跳过 {skipped} 个，失败 {failed} 个", imported=len(merged.imported_names), skipped=len(batch.skipped) + len(merged.skipped_names), failed=len(batch.failed))
         )
         if batch.failed:
             details = "\n".join(f"{path.name}：{reason}" for path, reason in batch.failed[:8])
             fluent_warning(
                 self,
-                "N3 模板导入完成",
+                t("N3 模板导入完成"),
                 f"{summary}\n\n{details}",
                 copyable=True,
             )
         elif warning_count:
             InfoBar.warning(
                 title="N3 模板已导入",
-                content=f"{summary}；另有 {warning_count} 条素材或字段提示。",
+                content=t("{summary}；另有 {warning_count} 条素材或字段提示。", summary=summary, warning_count=warning_count),
                 parent=self,
                 duration=5000,
             )
@@ -1031,7 +1051,7 @@ class StylePresetManagerDialog(ModelessDialog):
     def _select_n3_template_files(self) -> list[Path]:
         paths, _filter = QFileDialog.getOpenFileNames(
             self,
-            "选择 N3 字体模板",
+            t("选择 N3 字体模板"),
             self._n3_dialog_start_directory(),
             N3_TEMPLATE_FILTER,
         )
@@ -1040,7 +1060,7 @@ class StylePresetManagerDialog(ModelessDialog):
     def _select_n3_template_directory(self) -> list[Path]:
         path = QFileDialog.getExistingDirectory(
             self,
-            "选择 N3 字体模板目录",
+            t("选择 N3 字体模板目录"),
             self._n3_dialog_start_directory(),
         )
         return [Path(path)] if path else []
@@ -1135,7 +1155,7 @@ class StylePresetManagerDialog(ModelessDialog):
             InfoBar.warning(
                 title="名称已存在",
                 content=(
-                    f"分组“{preset.group or '未分组'}”中已经存在样式预设“{new}”。"
+                    t("分组“{group}”中已经存在样式预设“{new}”。", group=preset.group or t("未分组"), new=new)
                 ),
                 parent=self,
                 duration=2000,
@@ -1209,12 +1229,11 @@ class StylePresetManagerDialog(ModelessDialog):
         names = [self._presets[preset_id].name for preset_id in preset_ids]
         name_text = "、".join(names[:5])
         if len(names) > 5:
-            name_text += f" 等 {len(names)} 个"
+            name_text += t(" 等 {count} 个", count=len(names))
         confirmed = fluent_question(
             self,
             "删除预设",
-            f"确定要从样式预设库删除“{name_text}”吗？\n"
-            "当前工程中的同名角色和样式不会受到影响。",
+            t("确定要从样式预设库删除“{name_text}”吗？\n当前工程中的同名角色和样式不会受到影响。", name_text=name_text),
             yes_text="删除",
             no_text="取消",
             default_cancel=True,

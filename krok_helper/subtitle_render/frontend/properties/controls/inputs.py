@@ -49,6 +49,7 @@ from krok_helper.subtitle_render.n3.font_catalog import (
     n3_font_families,
 )
 from krok_helper.subtitle_render.engine.timing.timecode import format_timecode_ms, parse_timecode_ms
+from ..text import bind, caption, t
 
 
 _TIMECODE_PATTERN = QRegularExpression(
@@ -199,7 +200,7 @@ class TimecodeEdit(FluentLineEdit):
         self._value = self._minimum
 
         self.setValidator(QRegularExpressionValidator(_TIMECODE_PATTERN))
-        self.setPlaceholderText("分:秒.毫秒")
+        bind(self.setPlaceholderText, "分:秒.毫秒")
         self.setAlignment(
             Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
         )
@@ -207,11 +208,9 @@ class TimecodeEdit(FluentLineEdit):
         self.setFixedHeight(32)
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
-        self.setToolTip(
-            "时间格式「分:秒.毫秒」，如 1:23.450；直接输入数字按秒计"
+        bind(self.setToolTip, "时间格式「分:秒.毫秒」，如 1:23.450；直接输入数字按秒计"
             "（90 = 90 秒），也接受 时:分:秒。回车或点击别处后自动规范化。"
-            "聚焦时滚轮 / 上下方向键 ±1 秒，按住 Ctrl ±10 毫秒。"
-        )
+            "聚焦时滚轮 / 上下方向键 ±1 秒，按住 Ctrl ±10 毫秒。")
 
         self._commit_timer = QTimer(self)
         self._commit_timer.setSingleShot(True)
@@ -562,7 +561,7 @@ class _FontMenuSearchEdit(FluentLineEdit):
     def __init__(self, menu: _FilterableFontMenu) -> None:
         super().__init__(menu)
         self._menu = menu
-        self.setPlaceholderText("输入以筛选字体")
+        bind(self.setPlaceholderText, "输入以筛选字体")
         self.setClearButtonEnabled(True)
         self.setFixedHeight(33)
 
@@ -612,7 +611,7 @@ class _FilterableFontMenu(ComboBoxMenu):
             0,
             6,
         )
-        self._empty_hint = BodyLabel("未找到匹配的字体", self)
+        self._empty_hint = caption(BodyLabel("未找到匹配的字体", self))
         self.addWidget(self._empty_hint, selectable=False)
         self.view.item(self._EMPTY_HINT_ROW).setHidden(True)
         self._search.textChanged.connect(self._apply_filter)
@@ -924,7 +923,7 @@ class WheelFocusedFontComboBox(WheelFocusedComboBox):
             application.fontDatabaseChanged.connect(self._mark_font_catalog_dirty)
         self.currentIndexChanged.connect(self._on_font_index_changed)
         if self.count() >= self.filter_min_items:
-            self.setToolTip("展开后可在顶部输入框输入关键字筛选字体")
+            bind(self.setToolTip, "展开后可在顶部输入框输入关键字筛选字体")
             self._schedule_font_menu_warmup()
 
     def _on_font_index_changed(self, index: int) -> None:
@@ -951,7 +950,7 @@ class WheelFocusedFontComboBox(WheelFocusedComboBox):
                 self._cached_font_menu = None
             self.clear()
             if self._inheritance_label is not None:
-                self.addItem(self._inheritance_label, userData=0)
+                self.addItem(t(self._inheritance_label), userData=0)
             self.addItems(families)
             if unresolved is not None and not inherited:
                 canonical = self._canonicalize_family(unresolved)
@@ -979,7 +978,17 @@ class WheelFocusedFontComboBox(WheelFocusedComboBox):
         if self._inheritance_label is not None:
             return
         self._inheritance_label = str(label)
-        self.insertItem(0, self._inheritance_label, 0)
+        self.insertItem(0, t(self._inheritance_label), 0)
+
+    def refresh_inheritance_caption(self) -> None:
+        if self._inheritance_label is not None and self.count():
+            label = t(self._inheritance_label)
+            if self.itemText(0) != label:
+                blocked = self.blockSignals(True)
+                try:
+                    self.setItemText(0, label)
+                finally:
+                    self.blockSignals(blocked)
 
     def is_inherited(self) -> bool:
         return self._inheritance_label is not None and self.currentIndex() == 0

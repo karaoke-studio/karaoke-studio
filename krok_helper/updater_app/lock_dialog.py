@@ -14,6 +14,7 @@ from __future__ import annotations
 from typing import Optional
 
 from qfluentwidgets import MessageBox
+from krok_helper.updater_app.language import ui_text
 
 DEFAULT_INFORMATIVE_TEXT = (
     "结束正在使用的程序可能丢失其中未保存的内容"
@@ -37,16 +38,16 @@ class LockRecoveryDialog(MessageBox):
             # MaskDialogBase 按父窗口尺寸铺蒙层，没有 parent 无法工作
             raise ValueError("LockRecoveryDialog 必须提供 parent")
         if informative_text is None:
-            informative_text = DEFAULT_INFORMATIVE_TEXT
+            informative_text = ui_text(DEFAULT_INFORMATIVE_TEXT)
 
         content = f"{body_text}\n{detail_text}\n{informative_text}"
-        super().__init__("更新文件替换受阻", content, parent)
+        super().__init__(ui_text("更新文件替换受阻"), content, parent)
 
         self.retry_requested = False
         self.yesSignal.connect(self._mark_retry)
         self.yesButton.setText(retry_label)
         self.yesButton.adjustSize()
-        self.cancelButton.setText("关闭")
+        self.cancelButton.setText(ui_text("关闭"))
         # 进程清单可选中复制，方便用户反馈
         self.setContentCopyable(True)
 

@@ -30,6 +30,7 @@ from krok_helper.subtitle_render.frontend.widgets.canvas_preset import (
 )
 from krok_helper.subtitle_render.frontend.properties.controls.widgets import PillSelector
 from krok_helper.subtitle_render.settings.screen import SCREEN_FPS_OPTIONS
+from ..text import add_choice, bind, caption
 
 
 BACKGROUND_KIND_PAGES = (
@@ -65,10 +66,10 @@ class BackgroundPropertyPageBuilder:
     def make_source_section(self) -> QFrame:
         host = self._host
         section, layout = property_section("背景素材")
-        hint = CaptionLabel(
+        hint = caption(CaptionLabel(
             "四种背景互斥：左侧选择类型，右侧选择素材；"
             "视频与画面比例不同时等比缩放并自动加黑边。"
-        )
+        ))
         hint.setWordWrap(True)
         themed(hint, lambda: f"color: {palette().text_secondary};")
         layout.addWidget(hint)
@@ -90,14 +91,10 @@ class BackgroundPropertyPageBuilder:
                 self.make_detail_page(kind, label, placeholder, section)
             )
 
-        host._image_fit_cover_radio = RadioButton("铺满屏幕", section)
-        host._image_fit_contain_radio = RadioButton("加入黑边", section)
-        host._image_fit_cover_radio.setToolTip(
-            "等比放大铺满画面并居中裁掉超出部分（旧工程默认观感）。"
-        )
-        host._image_fit_contain_radio.setToolTip(
-            "等比缩小完整放入画面，不足处补纯黑边，与视频背景和导出一致。"
-        )
+        host._image_fit_cover_radio = caption(RadioButton("铺满屏幕", section))
+        host._image_fit_contain_radio = caption(RadioButton("加入黑边", section))
+        bind(host._image_fit_cover_radio.setToolTip, "等比放大铺满画面并居中裁掉超出部分（旧工程默认观感）。")
+        bind(host._image_fit_contain_radio.setToolTip, "等比缩小完整放入画面，不足处补纯黑边，与视频背景和导出一致。")
         host._image_fit_cover_radio.toggled.connect(
             lambda checked: (
                 host.imageFitChanged.emit("cover")
@@ -128,7 +125,7 @@ class BackgroundPropertyPageBuilder:
         fit_group_layout = QVBoxLayout(host._image_fit_group)
         fit_group_layout.setContentsMargins(0, 0, 0, 0)
         fit_group_layout.setSpacing(4)
-        fit_title = CaptionLabel("图片缩放策略", host._image_fit_group)
+        fit_title = caption(CaptionLabel("图片缩放策略", host._image_fit_group))
         themed(fit_title, lambda: f"color: {palette().text_secondary};")
         fit_group_layout.addWidget(fit_title)
         fit_group_layout.addLayout(fit_row)
@@ -154,7 +151,7 @@ class BackgroundPropertyPageBuilder:
         clear_row = QHBoxLayout()
         clear_row.setContentsMargins(0, 0, 0, 0)
         clear_row.addStretch(1)
-        clear_button = FluentPushButton("清除背景（恢复纯色黑）", section)
+        clear_button = caption(FluentPushButton("清除背景（恢复纯色黑）", section))
         clear_button.setMinimumHeight(30)
         clear_button.clicked.connect(host.backgroundClearRequested.emit)
         clear_row.addWidget(clear_button)
@@ -198,10 +195,10 @@ class BackgroundPropertyPageBuilder:
             path_row.setContentsMargins(0, 0, 0, 0)
             path_row.setSpacing(8)
             path_edit = FluentLineEdit(page)
-            path_edit.setPlaceholderText(placeholder)
+            bind(path_edit.setPlaceholderText, placeholder)
             path_edit.setReadOnly(True)
             path_row.addWidget(path_edit, 1)
-            browse_button = FluentPushButton("浏览...", page)
+            browse_button = caption(FluentPushButton("浏览...", page))
             browse_button.setMinimumHeight(30)
             browse_button.setIcon(FIF.FOLDER)
             browse_button.clicked.connect(
@@ -214,22 +211,22 @@ class BackgroundPropertyPageBuilder:
             host._background_path_edits[kind] = path_edit
 
         if kind != "video":
-            audio_label = CaptionLabel("独立音频（非视频背景的配乐）", page)
+            audio_label = caption(CaptionLabel("独立音频（非视频背景的配乐）", page))
             themed(audio_label, lambda: f"color: {palette().text_secondary};")
             page_layout.addWidget(audio_label)
             audio_row = QHBoxLayout()
             audio_row.setContentsMargins(0, 0, 0, 0)
             audio_row.setSpacing(8)
             audio_edit = FluentLineEdit(page)
-            audio_edit.setPlaceholderText("未设置（点击右侧按钮选择音频）")
+            bind(audio_edit.setPlaceholderText, "未设置（点击右侧按钮选择音频）")
             audio_edit.setReadOnly(True)
             audio_row.addWidget(audio_edit, 1)
-            audio_browse = FluentPushButton("浏览...", page)
+            audio_browse = caption(FluentPushButton("浏览...", page))
             audio_browse.setMinimumHeight(30)
             audio_browse.setIcon(FIF.MUSIC)
             audio_browse.clicked.connect(host.audioBrowseRequested.emit)
             audio_row.addWidget(audio_browse)
-            audio_remove = FluentPushButton("移除", page)
+            audio_remove = caption(FluentPushButton("移除", page))
             audio_remove.setMinimumHeight(30)
             audio_remove.clicked.connect(host.audioClearRequested.emit)
             audio_row.addWidget(audio_remove)
@@ -240,7 +237,7 @@ class BackgroundPropertyPageBuilder:
     def make_screen_size_section(self) -> QFrame:
         host = self._host
         section, layout = property_section("画面尺寸")
-        hint = CaptionLabel("宽度 / 高度 / 帧率与预览页「画面」及导出页设置双向联动。")
+        hint = caption(CaptionLabel("宽度 / 高度 / 帧率与预览页「画面」及导出页设置双向联动。"))
         hint.setWordWrap(True)
         themed(hint, lambda: f"color: {palette().text_secondary};")
         layout.addWidget(hint)
@@ -258,11 +255,11 @@ class BackgroundPropertyPageBuilder:
         host._screen_size_height_spin.setKeyboardTracking(False)
 
         host._screen_size_fps_combo = self._fps_combo_factory(section)
-        host._screen_size_fps_combo.addItem("跟随原视频", userData="source")
-        host._screen_size_fps_combo.addItem("原视频 2×", userData="source_2x")
+        add_choice(host._screen_size_fps_combo, "跟随原视频", userData="source")
+        add_choice(host._screen_size_fps_combo, "原视频 2×", userData="source_2x")
         for fps in self._fps_options:
             host._screen_size_fps_combo.addItem(f"{fps} fps", userData=fps)
-        host._screen_size_fps_combo.addItem("自定义", userData="custom")
+        add_choice(host._screen_size_fps_combo, "自定义", userData="custom")
         host._screen_size_fps_combo.setCurrentIndex(host._screen_size_fps_combo.findData(60))
         host._screen_size_fps_spin = FluentDoubleSpinBox(section)
         host._screen_size_fps_spin.setRange(0.01, 1000)
@@ -270,7 +267,7 @@ class BackgroundPropertyPageBuilder:
         host._screen_size_fps_spin.setValue(60)
         host._screen_size_fps_spin.setSuffix(" fps")
         host._screen_size_fps_spin.setKeyboardTracking(False)
-        host._screen_size_fps_combo.setToolTip("2× 按原视频帧率计算；背景复制帧，字幕按输出帧率渲染。")
+        bind(host._screen_size_fps_combo.setToolTip, "2× 按原视频帧率计算；背景复制帧，字幕按输出帧率渲染。")
 
         host._screen_size_preset_combo = self._fps_combo_factory(section)
         preset_controller = (self._preset_controller_factory or CanvasSizePresetController)(

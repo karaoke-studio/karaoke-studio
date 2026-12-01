@@ -64,6 +64,46 @@ def test_toggling_the_boxes_is_remembered_in_settings(page) -> None:
     assert widget._saved, "改了偏好应该落一次盘"
 
 
+def test_language_switch_keeps_task_data_templates_and_input_selection(page, monkeypatch) -> None:
+    from PyQt6.QtCore import QTranslator
+    from krok_helper import localization
+    from krok_helper.video_download.download_task import NAMING_RULE_CUSTOM, TASK_STATUS_DOWNLOADING
+    from krok_helper.video_download.video_download_page import BilibiliAccountProfile
+
+    widget = page(AppSettings(video_download_naming_rule=NAMING_RULE_CUSTOM))
+    task = widget._create_download_task(_video_info())
+    task.title = "下载中"
+    task.status = TASK_STATUS_DOWNLOADING
+    task.custom_template = "{title} - 原唱"
+    widget._tasks.append(task)
+    widget._task_index[task.task_id] = task
+    widget._current_task_id = task.task_id
+    worker = object()
+    monkeypatch.setitem(widget._running_workers, task.task_id, worker)
+    widget._refresh_preview()
+    widget._apply_account_profile(BilibiliAccountProfile(nickname="未登录"))
+    widget.custom_template_edit.setSelection(0, 7)
+    widget.link_input.setPlainText("BV1 / 尚未解析")
+    widget._set_parse_status("下载完成：{title}", title=task.title)
+    for code in ("en_US", "ja_JP"):
+        catalog = QTranslator()
+        assert catalog.load(str(localization._CATALOG_DIR / f"workbench.{code}.qm"))
+        monkeypatch.setattr(localization, "_catalog", catalog)
+        widget.retranslate_ui()
+        assert widget._running_workers[task.task_id] is worker
+        assert widget._current_task_id == task.task_id
+        assert widget.naming_rule_combo.currentData() == task.naming_rule == NAMING_RULE_CUSTOM
+        assert widget.naming_rule_combo.currentText() != NAMING_RULE_CUSTOM
+        assert widget.custom_template_edit.selectedText() == "{title}"
+        assert widget.custom_template_edit.text() == task.custom_template == "{title} - 原唱"
+        assert widget.link_input.toPlainText() == "BV1 / 尚未解析"
+        assert widget.account_name_label.text() == "未登录"
+        assert widget.download_table.item(0, 0).text() != task.status
+        assert widget.download_table.item(0, 1).text() == task.title == "下载中"
+        assert widget.parse_status_label.text() == localization.tr("Download", "下载完成：{title}").format(title=task.title)
+        assert widget._build_download_options(task).naming_rule == NAMING_RULE_CUSTOM
+
+
 def test_a_new_task_starts_from_the_remembered_choice(page) -> None:
     """记住的值要真的用在下一个视频上 —— 封面那项原先是写死 False 的。"""
     widget = page(

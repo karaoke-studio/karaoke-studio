@@ -10,6 +10,8 @@ from typing import Protocol
 
 from PyQt6.QtWidgets import QComboBox
 
+from .text import bind, choice
+
 from krok_helper.subtitle_render.settings.screen import (
     CANVAS_SIZE_CUSTOM_KEY,
     CANVAS_SIZE_PRESETS,
@@ -44,24 +46,17 @@ class CanvasSizePresetController:
         self._matching_combo = False
 
         if source_modes:
-            combo.addItem("跟随原视频", userData="source")
-            combo.addItem("原视频 2×", userData="source_2x")
+            choice(combo, "跟随原视频", userData="source")
+            choice(combo, "原视频 2×", userData="source_2x")
         for key, label, width, height in CANVAS_SIZE_PRESETS:
             combo.addItem(label, userData=key)
-        combo.addItem("自定义", userData=CANVAS_SIZE_CUSTOM_KEY)
-        combo.setToolTip(
-            "常用画布格式：选择后自动填充宽高；手动改宽高则变为「自定义」。\n"
-            + "；".join(
-                f"{label} {width}×{height}"
-                for _key, label, width, height in CANVAS_SIZE_PRESETS
-            )
-        )
+        choice(combo, "自定义", userData=CANVAS_SIZE_CUSTOM_KEY)
+        hint = "常用画布格式：选择后自动填充宽高；手动改宽高则变为「自定义」。\n{sizes}"
+        sizes = " / ".join(f"{label} {w}×{h}" for _, label, w, h in CANVAS_SIZE_PRESETS)
         if source_modes:
-            combo.setToolTip(
-                "跟随原视频使用背景视频宽高；原视频 2× 将宽高各乘 2。\n"
-                "奇数尺寸向下对齐为偶数，以满足视频编码要求。\n"
-                + combo.toolTip()
-            )
+            hint = ("跟随原视频使用背景视频宽高；原视频 2× 将宽高各乘 2。\n"
+                    "奇数尺寸向下对齐为偶数，以满足视频编码要求。\n") + hint
+        bind(combo.setToolTip, hint, sizes=sizes)
         self._select_key(match_canvas_size_key(width_field.value(), height_field.value()))
 
         combo.currentIndexChanged.connect(self._on_combo_changed)

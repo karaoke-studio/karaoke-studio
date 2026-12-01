@@ -58,7 +58,7 @@ def test_shipped_updater_parser_roundtrip():
     try:
         from updater_app.main import parse_args
 
-        command = _plan().command_args(Path("C:/Temp/Updater.exe"), current_pid=777)
+        command = _plan(locale="ja_JP").command_args(Path("C:/Temp/Updater.exe"), current_pid=777)
         parsed = parse_args(command[1:])
     finally:
         sys.path.remove(str(submodule_root))
@@ -67,6 +67,7 @@ def test_shipped_updater_parser_roundtrip():
     assert parsed.asset_name == "KaraokeStudio-windows.zip"
     assert parsed.pid == 777
     assert parsed.sha256 == "deadbeef"
+    assert parsed.locale == "ja_JP"
 
 
 @pytest.mark.parametrize(("inventory", "full_only"), [

@@ -1,5 +1,7 @@
 """Shared fill previews for the preset library and role indicators."""
 
+from krok_helper.subtitle_render.frontend.widgets.text import property_text, t
+
 from pathlib import Path
 from collections import OrderedDict
 
@@ -92,30 +94,30 @@ def paint_fill_swatch(painter: QPainter, rect: QRectF, fill: PaintFill | QColor)
 
 def fill_description(fill: PaintFill) -> str:
     if fill.mode == "image":
-        suffix = "" if image_file_signature(fill.image_path) is not None else "（缺失）"
-        return f"图片 · {Path(fill.image_path).name}{suffix}"
+        suffix = "" if image_file_signature(fill.image_path) is not None else t("（缺失）")
+        return t("图片 · {name}{suffix}", name=Path(fill.image_path).name, suffix=suffix)
     if fill.mode == "solid":
         return fill.color.upper()
     if fill.mode == "material":
-        mat_label = MATERIAL_KIND_LABELS.get(fill.material_kind, "材质")
-        return f"材质 · {mat_label} {fill.color.upper()}"
+        mat_label = MATERIAL_KIND_LABELS.get(fill.material_kind, t("材质"))
+        return t("材质 · {mat_label} {upper}", mat_label=property_text(mat_label), upper=fill.color.upper())
     stops = split_gradient_stops(fill) if fill.mode == "split_vertical" else gradient_stops(fill)
     label = {
-        "gradient_horizontal": "横向渐变",
-        "gradient_vertical": "纵向渐变",
-        "gradient_radial": "径向渐变",
-        "split_vertical": "拼色",
-    }.get(fill.mode, "渐变")
+        "gradient_horizontal": t("横向渐变"),
+        "gradient_vertical": t("纵向渐变"),
+        "gradient_radial": t("径向渐变"),
+        "split_vertical": t("拼色"),
+    }.get(fill.mode, t("渐变"))
     if fill.mode in {"gradient_horizontal", "gradient_vertical"} and fill.gradient_angle_deg is not None:
-        label = f"线性渐变 {fill.gradient_angle_deg:g}°"
+        label = t("线性渐变 {gradient_angle_deg:g}°", gradient_angle_deg=fill.gradient_angle_deg)
     elif fill.mode == "split_vertical" and fill.gradient_angle_deg is not None:
-        label = f"拼色 {fill.gradient_angle_deg:g}°"
+        label = t("拼色 {gradient_angle_deg:g}°", gradient_angle_deg=fill.gradient_angle_deg)
     return label + " · " + " / ".join(f"{position:g}% {color.upper()}" for position, color in stops)
 
 
 def scheme_color_tooltip(scheme: Style | SubtitleStyleScheme) -> str:
     before, after = scheme_text_fills(scheme)
-    return f"走字前：{fill_description(before)}\n走字后：{fill_description(after)}"
+    return t("走字前：{before}\n走字后：{after}", before=fill_description(before), after=fill_description(after))
 
 
 def scheme_swatch_color(style: Style, role: str) -> QColor | None:

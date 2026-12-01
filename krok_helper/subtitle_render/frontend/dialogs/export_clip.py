@@ -20,6 +20,7 @@ from krok_helper.subtitle_render.frontend.preview.player_window import AspectRat
 from krok_helper.subtitle_render.frontend.preview.playback import PlaybackController
 from krok_helper.subtitle_render.frontend.preview.preview_view import PreviewPanel
 from krok_helper.subtitle_render.frontend.widgets.theme import palette, themed
+from krok_helper.subtitle_render.frontend.workflow.ui_text import WorkflowLanguageMixin, bind, caption
 
 
 def format_clip_time(ms: int) -> str:
@@ -60,7 +61,7 @@ class FrameTimeEdit(SpinBox):
         self.setRange(0, maximum)
         self.setKeyboardTracking(False)
         self.setMinimumWidth(170)
-        self.setToolTip("输入 时:分:秒.毫秒、分:秒 或秒数；上下箭头逐帧调整")
+        bind(self.setToolTip, "输入 时:分:秒.毫秒、分:秒 或秒数；上下箭头逐帧调整")
 
     def textFromValue(self, value):  # noqa: N802
         return format_clip_time(min(frame_timestamp(value, self._fps), self._duration_ms))
@@ -102,8 +103,8 @@ class ClipRangeBar(QWidget):
         self.setMinimumHeight(78)
         self.setMouseTracking(True)
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
-        self.setAccessibleName("片段导出范围")
-        self.setToolTip("拖动左右把手选择范围，点击横条定位预览；方向键逐帧调整把手")
+        bind(self.setAccessibleName, "片段导出范围")
+        bind(self.setToolTip, "拖动左右把手选择范围，点击横条定位预览；方向键逐帧调整把手")
 
     def set_range(self, start, stop):
         self.start, self.stop = start, stop
@@ -230,10 +231,10 @@ class ClipRangeBar(QWidget):
         self.update()
 
 
-class ExportClipDialog(ModelessDialog):
+class ExportClipDialog(WorkflowLanguageMixin, ModelessDialog):
     def __init__(self, job: RenderJob, *, position_ms=0, previous_range=None, gpu_preview=True, parent=None):
         super().__init__(parent)
-        self.setWindowTitle("导出片段")
+        bind(self.setWindowTitle, "导出片段")
         self.setObjectName("ExportClipDialog")
         themed(self, lambda: f"#ExportClipDialog {{ background: {palette().shell_bg}; }}")
         self.resize(820, 720)
@@ -260,7 +261,7 @@ class ExportClipDialog(ModelessDialog):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(24, 18, 24, 20)
         layout.setSpacing(10)
-        layout.addWidget(StrongBodyLabel("导出片段", self))
+        layout.addWidget(caption(StrongBodyLabel("导出片段", self)))
         self.preview = PreviewPanel(self)
         self.preview.setAcceptDrops(False)
         layout.addWidget(AspectRatioBox(self.preview, aspect_ratio=job.width / job.height), 1)
@@ -289,7 +290,7 @@ class ExportClipDialog(ModelessDialog):
         self.preview.set_roll_plan(plan if plan.active else None)
         self.preview.set_duration(plan.content_end_ms if plan.active else self.duration_ms)
         range_header = QHBoxLayout()
-        range_header.addWidget(BodyLabel("片段范围", self))
+        range_header.addWidget(caption(BodyLabel("片段范围", self)))
         range_header.addStretch(1)
         self.position_label = CaptionLabel(self)
         range_header.addWidget(self.position_label)
@@ -298,33 +299,33 @@ class ExportClipDialog(ModelessDialog):
         layout.addWidget(self.range_bar)
         self.start_edit = FrameTimeEdit(job.fps, self.total_frames, self.duration_ms, self)
         self.end_edit = FrameTimeEdit(job.fps, self.total_frames, self.duration_ms, self)
-        self.start_edit.setAccessibleName("片段开始时间")
-        self.end_edit.setAccessibleName("片段结束时间")
+        bind(self.start_edit.setAccessibleName, "片段开始时间")
+        bind(self.end_edit.setAccessibleName, "片段结束时间")
         for label, edit, is_start in (("开始时间", self.start_edit, True), ("结束时间", self.end_edit, False)):
             row = QHBoxLayout()
-            row.addWidget(BodyLabel(label, self))
+            row.addWidget(caption(BodyLabel(label, self)))
             row.addWidget(edit, 1)
-            take = PushButton("使用当前画面位置", self)
+            take = caption(PushButton("使用当前画面位置", self))
             take.clicked.connect(lambda _=False, begin=is_start: self._take_position(begin))
             row.addWidget(take)
-            seek = PushButton("定位", self)
+            seek = caption(PushButton("定位", self))
             seek.clicked.connect(lambda _=False, begin=is_start: self._seek_frame(self.start_edit.value() if begin else self.end_edit.value() - 1))
             row.addWidget(seek)
             layout.addLayout(row)
         self.summary = CaptionLabel(self)
         layout.addWidget(self.summary)
         audition_row = QHBoxLayout()
-        self.audition = PushButton("预览片段", self)
+        self.audition = caption(PushButton("预览片段", self))
         self.audition.clicked.connect(self._audition)
         audition_row.addWidget(self.audition)
         for text, delta in (("上一帧", -1), ("下一帧", 1)):
-            button = PushButton(text, self)
+            button = caption(PushButton(text, self))
             button.clicked.connect(lambda _=False, d=delta: self._step_preview(d))
             audition_row.addWidget(button)
         audition_row.addStretch(1)
         layout.addLayout(audition_row)
         name_row = QHBoxLayout()
-        name_row.addWidget(BodyLabel("输出名称", self))
+        name_row.addWidget(caption(BodyLabel("输出名称", self)))
         self.name_edit = LineEdit(self)
         self.name_edit.textEdited.connect(self._edit_name)
         name_row.addWidget(self.name_edit, 1)
@@ -333,15 +334,15 @@ class ExportClipDialog(ModelessDialog):
         self.path_label.setWordWrap(True)
         layout.addWidget(self.path_label)
         self.name_edit.textChanged.connect(self._update_output)
-        hint = CaptionLabel("沿用导出页的格式、分辨率、帧率和编码设置；范围包含片头片尾，结束时间不包含在内。", self)
+        hint = caption(CaptionLabel("沿用导出页的格式、分辨率、帧率和编码设置；范围包含片头片尾，结束时间不包含在内。", self))
         hint.setWordWrap(True)
         layout.addWidget(hint)
         actions = QHBoxLayout()
         actions.addStretch(1)
-        cancel = PushButton("取消", self)
+        cancel = caption(PushButton("取消", self))
         cancel.clicked.connect(self.reject)
         actions.addWidget(cancel)
-        self.export_button = PrimaryPushButton("导出片段", self)
+        self.export_button = caption(PrimaryPushButton("导出片段", self))
         self.export_button.clicked.connect(self.accept)
         actions.addWidget(self.export_button)
         layout.addLayout(actions)
@@ -371,7 +372,7 @@ class ExportClipDialog(ModelessDialog):
         self._name_edited = True
 
     def _update_output(self):
-        self.path_label.setText(f"输出位置：{self.output_path()}")
+        bind(self.path_label.setText, "输出位置：{path}", path=str(self.output_path()))
         valid = (self.start_edit.hasAcceptableInput() and self.end_edit.hasAcceptableInput()
                  and self.start_edit.value() < self.end_edit.value())
         self.export_button.setEnabled(bool(self.name_edit.text().strip()) and valid)
@@ -379,7 +380,7 @@ class ExportClipDialog(ModelessDialog):
 
     def accept(self):
         if not self.start_edit.hasAcceptableInput() or not self.end_edit.hasAcceptableInput():
-            self.summary.setText("请输入有效的开始和结束时间。")
+            bind(self.summary.setText, "请输入有效的开始和结束时间。")
             return
         self.start_edit.interpretText()
         self.end_edit.interpretText()
@@ -399,7 +400,11 @@ class ExportClipDialog(ModelessDialog):
         start, stop = self.start_edit.value(), self.end_edit.value()
         self.range_bar.set_range(start, stop)
         count = stop - start
-        self.summary.setText(f"片段时长：{format_clip_time(round(max(count, 0) * 1000 / frame_rate(self.job.fps)))} · {max(count, 0)} 帧" if count > 0 else "开始时间须早于结束时间。")
+        if count > 0:
+            duration = format_clip_time(round(count * 1000 / frame_rate(self.job.fps)))
+            bind(self.summary.setText, "片段时长：{time} · {count} 帧", time=duration, count=count)
+        else:
+            bind(self.summary.setText, "开始时间须早于结束时间。")
         self.audition.setEnabled(count > 0)
         if not self._name_edited:
             begin, end = self.range_ms
@@ -426,7 +431,7 @@ class ExportClipDialog(ModelessDialog):
         self._playback_start_ms = self.range_ms[0]
         self._preview_clock.start()
         self._auditioning = True
-        self.audition.setText("停止预览")
+        bind(self.audition.setText, "停止预览")
         self.preview.set_playing(True)
         self._sync_picture_player()
         self._preview_timer.start()
@@ -438,7 +443,7 @@ class ExportClipDialog(ModelessDialog):
             self.preview.set_playing(False)
         self._auditioning = False
         if hasattr(self, "audition"):
-            self.audition.setText("预览片段")
+            bind(self.audition.setText, "预览片段")
 
     def _set_preview_time(self, ms, *, seek=False):
         self._position_ms = ms
@@ -451,7 +456,7 @@ class ExportClipDialog(ModelessDialog):
             # Explicit positioning must bypass the silent video's playback
             # drift tolerance, including one-frame steps while paused.
             self.preview.set_playing(False)
-        self.position_label.setText(f"当前画面  {format_clip_time(ms)}")
+        bind(self.position_label.setText, "当前画面  {time}", time=format_clip_time(ms))
         self.range_bar.set_position(round(ms * frame_rate(self.job.fps) / 1000))
 
     def _sync_picture_player(self, *, seek=False):

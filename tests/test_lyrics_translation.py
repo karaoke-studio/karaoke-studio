@@ -107,6 +107,27 @@ def test_search_batch_preserves_partial_errors():
     assert batch.errors == ("网易云音乐：HTTP 503",)
 
 
+def test_service_translates_nested_errors_without_altering_server_details():
+    from krok_helper.lyrics import LyricsSearchError, LyricsSearchService
+
+    class Source:
+        provider_id = "qm"
+        provider_name = "QQ音乐"
+
+        def search(self, *args, **kwargs):
+            cause = LyricsSearchError("网络错误: {reason}", reason="服务器 {id}: 503")
+            raise LyricsSearchError("{provider} 搜索失败: {error}", provider=self.provider_name, error=cause)
+
+    translations = {
+        "{provider} 搜索失败: {error}": "Search failed on {provider}: {error}",
+        "网络错误: {reason}": "Network error: {reason}",
+        "QQ音乐": "QQ Music",
+    }
+    service = LyricsSearchService([Source()], translate=lambda source: translations.get(source, source))
+    assert service.search_batch("歌").errors == ("Search failed on QQ Music: Network error: 服务器 {id}: 503",)
+    assert LyricsSearchService([Source()]).search_batch("歌").errors == ("QQ音乐 搜索失败: 网络错误: 服务器 {id}: 503",)
+
+
 def test_search_batch_allows_artist_only_with_empty_keyword():
     import krok_helper.lyrics as lyrics
     seen: dict[str, str] = {}

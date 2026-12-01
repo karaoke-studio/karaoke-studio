@@ -14,7 +14,7 @@ import math
 from pathlib import Path
 from typing import Protocol, runtime_checkable
 
-from PyQt6.QtCore import QObject, QTimer, QUrl, Qt, pyqtSignal
+from PyQt6.QtCore import QEvent, QObject, QSignalBlocker, QTimer, QUrl, Qt, pyqtSignal
 from PyQt6.QtGui import QDesktopServices, QIcon, QTextDocument
 from PyQt6.QtWidgets import (
     QApplication,
@@ -56,6 +56,7 @@ from krok_helper.config import (
 )
 from krok_helper.errors import ProcessingError
 from krok_helper.logging_config import get_active_log_dir
+from krok_helper.localization import language_options, tr
 from krok_helper.media_tools_ui import MediaToolsController
 from krok_helper.pipeline import (
     DEFAULT_OFF_NAME_TEMPLATE,
@@ -102,6 +103,8 @@ class SettingsHost(Protocol):
 
     # ── 普通宿主服务 ──
     settings: object
+
+    def set_ui_language(self, code: str) -> None: ...
 
     def set_ffmpeg_dir(self, path: Path | None) -> None: ...
 
@@ -159,6 +162,7 @@ def relax_setting_card_height(
     contentLabel 写 minimumHeight、再按内容总高把卡片高度写死。
     对话框显示后可用真实卡宽再调一次以修正估算误差。
     """
+    card.titleLabel.setWordWrap(True)
     card.contentLabel.setWordWrap(True)
     layout = card.hBoxLayout
     for index in range(layout.count()):
@@ -193,7 +197,9 @@ def relax_setting_card_height(
             card.contentLabel.fontMetrics().height() * min_content_lines,
         )
     card.contentLabel.setMinimumHeight(content_height)
-    block_height = card.titleLabel.sizeHint().height() + content_height
+    title_height = max(card.titleLabel.fontMetrics().height(), card.titleLabel.heightForWidth(text_width))
+    card.titleLabel.setMinimumHeight(title_height)
+    block_height = title_height + content_height
     card.setFixedHeight(max(70 if card.contentLabel.text() else 50, block_height + 24))
 
 
@@ -223,6 +229,66 @@ def build_settings_tab_page(parent: QWidget, groups: list[SettingCardGroup]) -> 
     return page
 
 
+def _t(source: str) -> str:
+    return tr("Settings", source)
+
+
+def set_update_status(label: QLabel, source: str, **values) -> None:
+    """Store the live update message so an open settings window can retranslate it."""
+    text = tr("Shell", source).format(**values)
+    label.setProperty("workbenchUpdateStatus", (source, values, text))
+    label.setText(text)
+
+
+class _DialogTexts:
+    """Keep original captions for this dialog's static controls only."""
+
+    def __init__(self, *widgets) -> None:
+        self.captions = [(widget, widget.text()) for widget in widgets]
+
+    def refresh(self) -> None:
+        for widget, source in self.captions:
+            widget.setText(_t(source))
+
+
+class _StatusText:
+    """Retain the message template while a settings-owned status is displayed."""
+
+    def __init__(self, label: QLabel) -> None:
+        self.label = label
+        self.source = ""
+        self.values = {}
+        self.displayed = ""
+
+    def set(self, source: str, **values) -> None:
+        self.source, self.values = source, values
+        rendered = _t(source)
+        if values:
+            rendered = rendered.format(**{key: value() if callable(value) else value
+                                          for key, value in values.items()})
+        self.displayed = rendered
+        self.label.setText(self.displayed)
+
+    def refresh(self) -> None:
+        # The update checker can take ownership of the same status label.
+        if self.source and self.label.text() == self.displayed:
+            self.set(self.source, **self.values)
+
+
+class _CardLayoutRefit(QObject):
+    def __init__(self, stack, refit) -> None:
+        super().__init__(stack)
+        self.timer = QTimer(self)
+        self.timer.setSingleShot(True)
+        self.timer.timeout.connect(refit)
+        stack.installEventFilter(self)
+
+    def eventFilter(self, watched, event) -> bool:
+        if event.type() == QEvent.Type.Resize:
+            self.timer.start(0)
+        return False
+
+
 class SettingsDialogs(QObject):
     """按需搭建并弹出两个设置对话框。
 
@@ -233,6 +299,10 @@ class SettingsDialogs(QObject):
     """
 
     source_order_saved = pyqtSignal(list)
+    _language_changed = pyqtSignal()
+
+    def retranslate_ui(self) -> None:
+        self._language_changed.emit()
 
     def __init__(self, *, host: SettingsHost, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -280,12 +350,14 @@ class SettingsDialogs(QObject):
         shell.setSpacing(18)
 
         heading = QLabel(title)
-        heading.setStyleSheet('font-family: "Microsoft YaHei UI"; font-size: 18pt; font-weight: 700;')
+        heading.setStyleSheet('font-size: 18pt; font-weight: 700;')
         shell.addWidget(heading)
 
         status_label = QLabel("")
         from krok_helper.theme_workbench import palette as _wb_pal, themed as _wb_th
-        _wb_th(status_label, lambda: f'font-family: "Microsoft YaHei UI"; font-size: 9pt; color: {_wb_pal().text_hint};')
+        _wb_th(status_label, lambda: f'font-size: 9pt; color: {_wb_pal().text_hint};')
+        status = _StatusText(status_label)
+        static_widgets = [heading]
 
         alignment_fragment = None
         if context == "align":
@@ -328,7 +400,7 @@ class SettingsDialogs(QObject):
             )
             naming_help_1.setWordWrap(True)
             from krok_helper.theme_workbench import palette as _wb_pal, themed as _wb_th
-            _wb_th(naming_help_1, lambda: f'font-family: "Microsoft YaHei UI"; font-size: 9pt; color: {_wb_pal().text_hint};')
+            _wb_th(naming_help_1, lambda: f'font-size: 9pt; color: {_wb_pal().text_hint};')
             naming_help_2 = QLabel(
                 "默认: 原唱 on_vocal.mkv；伴奏 off_vocal.mkv。\n"
                 "放多条伴奏时每条各出一个视频：模板里写了 {audio_name} 就按你写的位置放，"
@@ -336,18 +408,22 @@ class SettingsDialogs(QObject):
             )
             naming_help_2.setWordWrap(True)
             from krok_helper.theme_workbench import palette as _wb_pal, themed as _wb_th
-            _wb_th(naming_help_2, lambda: f'font-family: "Microsoft YaHei UI"; font-size: 9pt; color: {_wb_pal().text_hint};')
+            _wb_th(naming_help_2, lambda: f'font-size: 9pt; color: {_wb_pal().text_hint};')
             naming_layout.addWidget(naming_title, 0, 0)
             naming_layout.addWidget(fixed_radio, 1, 1)
             naming_layout.addWidget(template_radio, 2, 1)
-            naming_layout.addWidget(QLabel("原唱模板"), 3, 0)
+            on_label = QLabel("原唱模板")
+            off_label = QLabel("伴奏模板")
+            naming_layout.addWidget(on_label, 3, 0)
             naming_layout.addWidget(on_template_edit, 3, 1)
-            naming_layout.addWidget(QLabel("伴奏模板"), 4, 0)
+            naming_layout.addWidget(off_label, 4, 0)
             naming_layout.addWidget(off_template_edit, 4, 1)
             naming_layout.addWidget(naming_help_1, 5, 1)
             naming_layout.addWidget(naming_help_2, 6, 1)
             naming_layout.setColumnStretch(1, 1)
             shell.addWidget(naming_panel)
+            static_widgets.extend((naming_title, fixed_radio, template_radio, on_label,
+                                   off_label, naming_help_1, naming_help_2))
 
         shell.addWidget(status_label)
 
@@ -383,23 +459,35 @@ class SettingsDialogs(QObject):
                 show_fluent_error(dialog, str(exc))
                 return
 
-            status_label.setText("设置已保存到本地。")
-            show_fluent_info(dialog, f"设置已保存：\n{saved_path}")
+            status.set("设置已保存到本地。")
+            show_fluent_info(dialog, _t("设置已保存：\n{path}").format(path=saved_path))
 
         save_button.clicked.connect(save_settings_from_dialog)
         controls.addWidget(save_button)
         controls.addWidget(close_button)
         shell.addLayout(controls)
-        dialog.exec()
+        captions = _DialogTexts(*static_widgets, save_button, close_button)
+
+        def refresh() -> None:
+            captions.refresh()
+            status.refresh()
+            dialog.setWindowTitle(f"{APP_TITLE} - {_t(title)}")
+
+        refresh()
+        self._language_changed.connect(refresh)
+        try:
+            dialog.exec()
+        finally:
+            self._language_changed.disconnect(refresh)
 
     def _choose_ffmpeg_for_dialog(self, parent: QWidget, target: QLineEdit) -> None:
-        path = QFileDialog.getExistingDirectory(parent, "选择 ffmpeg 所在目录")
+        path = QFileDialog.getExistingDirectory(parent, _t("选择 ffmpeg 所在目录"))
         if path:
             target.setText(path)
 
     def _import_legacy_sug_for_dialog(self, parent: QWidget) -> None:
         path = QFileDialog.getExistingDirectory(
-            parent, "选择旧版 StrangeUtaGame 数据目录（含 config.json / dictionary.json 等）"
+            parent, _t("选择旧版 StrangeUtaGame 数据目录（含 config.json / dictionary.json 等）")
         )
         if not path:
             return
@@ -407,13 +495,13 @@ class SettingsDialogs(QObject):
         # 二次确认（主 config 是覆盖，词典/演唱者是合并）
         if not ask_fluent_confirm(
             parent,
-            "将从该目录导入旧版 SUG 数据到工作台：\n\n"
-            f"  {src}\n\n"
+            _t("将从该目录导入旧版 SUG 数据到工作台：\n\n"
+            "  {src}\n\n"
             "• 主配置：未知项会被忽略，缺失项使用默认值，整体覆盖现有配置\n"
             "• 词典 / 演唱者：按名称合并，工作台已有的同名条目优先保留\n"
             "• 网络词典缓存：整体覆盖\n\n"
-            "是否继续？",
-            yes_text="导入",
+            "是否继续？").format(src=src),
+            yes_text=_t("导入"),
         ):
             return
 
@@ -421,7 +509,7 @@ class SettingsDialogs(QObject):
             report = import_legacy_sug_settings(src, self._host.settings)
             save_app_settings(self._host.settings)
         except Exception as exc:
-            show_fluent_info(parent, f"导入失败：\n{exc}")
+            show_fluent_info(parent, _t("导入失败：\n{error}").format(error=exc))
             return
 
         applied_immediately = False
@@ -430,27 +518,28 @@ class SettingsDialogs(QObject):
 
         lines: list[str] = []
         if report["imported"]:
-            lines.append("已导入：" + "、".join(report["imported"]))
+            lines.append(_t("已导入：{items}").format(items=_t("、").join(report["imported"])))
         if report["missing"]:
-            lines.append("未找到（已跳过）：" + "、".join(report["missing"]))
+            lines.append(_t("未找到（已跳过）：{items}").format(items=_t("、").join(report["missing"])))
         if report["added_dict_entries"]:
-            lines.append(f"词典新增条目：{report['added_dict_entries']}")
+            lines.append(_t("词典新增条目：{count}").format(count=report["added_dict_entries"]))
         if report["added_singers"]:
-            lines.append(f"演唱者新增：{report['added_singers']}")
+            lines.append(_t("演唱者新增：{count}").format(count=report["added_singers"]))
         if report["skipped_unknown_keys"]:
-            sample = "、".join(report["skipped_unknown_keys"][:5])
-            extra = f"…（共 {len(report['skipped_unknown_keys'])} 个）" if len(report["skipped_unknown_keys"]) > 5 else ""
-            lines.append(f"主配置忽略未知项：{sample}{extra}")
+            unknown = report["skipped_unknown_keys"]
+            sample = _t("、").join(unknown[:5])
+            extra = _t("…（共 {count} 个）").format(count=len(unknown)) if len(unknown) > 5 else ""
+            lines.append(_t("主配置忽略未知项：{items}").format(items=sample + extra))
         if report["errors"]:
-            lines.append("以下文件解析失败：" + "、".join(name for name, _ in report["errors"]))
+            lines.append(_t("以下文件解析失败：{items}").format(items=_t("、").join(name for name, _ in report["errors"])))
         if not lines:
-            lines.append("该目录下未找到任何可导入的 SUG 数据文件。")
+            lines.append(_t("该目录下未找到任何可导入的 SUG 数据文件。"))
         elif report["imported"]:
             lines.append("")
             if applied_immediately:
-                lines.append("已立即应用到打轴模块，无需重启工作台。")
+                lines.append(_t("已立即应用到打轴模块，无需重启工作台。"))
             else:
-                lines.append("导入已保存；打轴模块热刷新失败，重启工作台后即可生效。")
+                lines.append(_t("导入已保存；打轴模块热刷新失败，重启工作台后即可生效。"))
 
         show_fluent_info(parent, "\n".join(lines))
 
@@ -555,7 +644,20 @@ class SettingsDialogs(QObject):
             )
 
         theme_combo.currentIndexChanged.connect(_on_theme_combo_changed)
-        # 关闭时若未保存则回退。回退同样延迟到 dialog 关闭事件之后。
+
+        language_card = SettingCard(FIF.LANGUAGE, "界面语言", "同步切换工作台和歌词打轴的界面语言。", theme_group)
+        language_combo = StyledComboBox(language_card)
+        language_combo.setObjectName("WorkbenchLanguageCombo")
+        languages = language_options()
+        for code, native_name in languages:
+            language_combo.addItem(native_name, userData=code)
+        self._host.install_single_click_combo_behavior(language_combo)
+        add_setting_card_actions(language_card, language_combo)
+        theme_group.addSettingCard(language_card)
+
+        language_combo.currentIndexChanged.connect(
+            lambda _index: self._host.set_ui_language(language_combo.currentData())
+        )
 
         tools_group = SettingCardGroup("外部工具", dialog)
         ffmpeg_card = SettingCard(
@@ -568,7 +670,7 @@ class SettingsDialogs(QObject):
         ffmpeg_display = QLineEdit(ffmpeg_card)
         ffmpeg_display.setText(self._host.ffmpeg_dir_text)
         ffmpeg_display.setPlaceholderText(FFMPEG_DIR_PLACEHOLDER)
-        ffmpeg_display.setMinimumWidth(260)
+        ffmpeg_display.setMinimumWidth(160)
         choose_button = QPushButton("选择目录", ffmpeg_card)
         choose_button.clicked.connect(lambda: self._choose_ffmpeg_for_dialog(dialog, ffmpeg_display))
         system_button = QPushButton("使用系统 PATH", ffmpeg_card)
@@ -637,6 +739,7 @@ class SettingsDialogs(QObject):
             proxy_group,
         )
         proxy_status_label = proxy_status_card.contentLabel
+        proxy_status = _StatusText(proxy_status_label)
         auto_detect_button = QPushButton("自动检测", proxy_status_card)
         test_proxy_button = QPushButton("测试连通性", proxy_status_card)
         add_setting_card_actions(proxy_status_card, auto_detect_button, test_proxy_button)
@@ -645,24 +748,25 @@ class SettingsDialogs(QObject):
         def current_proxy_mode() -> str:
             return proxy_options[proxy_combo.currentIndex()][1]
 
-        def resolve_proxy_status() -> tuple[str, dict[str, str] | None]:
+        def refresh_proxy_status() -> bool:
             try:
                 from krok_helper.network import resolve_proxy
 
-                info, proxies = resolve_proxy(current_proxy_mode(), proxy_manual_edit.text().strip())
+                info, _proxies = resolve_proxy(current_proxy_mode(), proxy_manual_edit.text().strip())
                 if info is not None and info.is_valid:
                     source_names = {"system": "系统代理", "scan": "自动检测", "manual": "手动代理"}
-                    return f"当前生效代理: {info.url}（{source_names.get(info.source, info.source or '代理')}）", proxies
-                if current_proxy_mode() == "off":
-                    return "当前不使用代理。", None
-                return "当前未检测到可用代理。", None
+                    name = source_names.get(info.source, info.source or "代理")
+                    proxy_status.set("当前生效代理: {url}（{source}）", url=info.url, source=lambda: _t(name))
+                elif current_proxy_mode() == "off":
+                    proxy_status.set("当前不使用代理。")
+                else:
+                    proxy_status.set("当前未检测到可用代理。")
+                    return False
             except Exception as exc:  # noqa: BLE001
-                return f"代理解析失败: {exc}", None
-
-        def refresh_proxy_status() -> None:
-            text, _proxies = resolve_proxy_status()
-            proxy_status_label.setText(text)
-            relax_setting_card_height(proxy_status_card, min_content_lines=2)
+                proxy_status.set("代理解析失败: {error}", error=str(exc))
+            finally:
+                relax_setting_card_height(proxy_status_card, min_content_lines=2)
+            return True
 
         def auto_detect_proxy() -> None:
             previous_index = proxy_combo.currentIndex()
@@ -670,26 +774,27 @@ class SettingsDialogs(QObject):
                 if value == "auto":
                     proxy_combo.setCurrentIndex(index)
                     break
-            text, _proxies = resolve_proxy_status()
-            proxy_status_label.setText(text)
-            relax_setting_card_height(proxy_status_card, min_content_lines=2)
-            if "未检测到" in text:
+            if not refresh_proxy_status():
                 proxy_combo.setCurrentIndex(previous_index)
 
         def test_proxy_connectivity() -> None:
-            proxy_status_label.setText("正在测试 GitHub 连通性…")
+            proxy_status.set("正在测试 GitHub 连通性…")
             relax_setting_card_height(proxy_status_card, min_content_lines=2)
             QApplication.processEvents()
             try:
                 from krok_helper.updater.worker import probe_github_connectivity
 
-                _ok, message = probe_github_connectivity(
+                ok, message = probe_github_connectivity(
                     current_proxy_mode(),
                     proxy_manual_edit.text().strip(),
                 )
-                proxy_status_label.setText(message)
+                prefix = "连通性测试失败: "
+                if not ok and message.startswith(prefix):
+                    proxy_status.set("连通性测试失败: {error}", error=message[len(prefix):])
+                else:
+                    proxy_status.set(message)
             except Exception as exc:  # noqa: BLE001
-                proxy_status_label.setText(f"连通性测试失败: {exc}")
+                proxy_status.set("连通性测试失败: {error}", error=str(exc))
             relax_setting_card_height(proxy_status_card, min_content_lines=2)
 
         auto_detect_button.clicked.connect(auto_detect_proxy)
@@ -732,7 +837,8 @@ class SettingsDialogs(QObject):
         interval_edit = QLineEdit(interval_card)
         interval_edit.setText(str(updater_settings.min_check_interval_hours))
         interval_edit.setFixedWidth(72)
-        add_setting_card_actions(interval_card, interval_edit, BodyLabel("小时", interval_card))
+        hours_label = BodyLabel("小时", interval_card)
+        add_setting_card_actions(interval_card, interval_edit, hours_label)
         update_group.addSettingCard(interval_card)
 
         source_order = list(updater_settings.source_order)
@@ -754,12 +860,14 @@ class SettingsDialogs(QObject):
             update_group,
         )
         update_status_label = check_now_card.contentLabel
+        update_status = _StatusText(update_status_label)
+        update_status.set("当前版本 v{version}", version=APP_VERSION)
         check_now_button = QPushButton("检查更新", check_now_card)
         add_setting_card_actions(check_now_card, check_now_button)
         update_group.addSettingCard(check_now_card)
 
         def refresh_source_order_label() -> None:
-            source_order_label.setText(" → ".join(SOURCE_LABELS.get(source, source) for source in source_order))
+            source_order_label.setText(" → ".join(_t(SOURCE_LABELS.get(source, source)) for source in source_order))
             relax_setting_card_height(order_card)
 
         def edit_source_order() -> None:
@@ -784,7 +892,7 @@ class SettingsDialogs(QObject):
                 if interval < 0:
                     raise ValueError
             except ValueError:
-                update_status_label.setText("启动检查间隔必须是 0 或正整数。")
+                update_status.set("启动检查间隔必须是 0 或正整数。")
                 return None
             updated = UpdaterSettings.load(self._host.settings)
             updated.enabled = updater_enabled_check.isChecked()
@@ -853,10 +961,10 @@ class SettingsDialogs(QObject):
                 directory = get_active_log_dir()
                 directory.mkdir(parents=True, exist_ok=True)
                 if not QDesktopServices.openUrl(QUrl.fromLocalFile(str(directory))):
-                    raise OSError("系统未能打开该目录")
+                    raise OSError(_t("系统未能打开该目录"))
             except Exception as exc:  # noqa: BLE001
                 logging.getLogger(__name__).exception("打开日志目录失败")
-                show_fluent_info(dialog, f"无法打开日志目录：{exc}")
+                show_fluent_info(dialog, _t("无法打开日志目录：{error}").format(error=exc))
 
         log_card.clicked.connect(open_log_directory)
 
@@ -867,7 +975,7 @@ class SettingsDialogs(QObject):
 
         def _relax_all_setting_cards(available_width: int = 740) -> None:
             for _card in (
-                theme_card, ffmpeg_card, ffmpeg_setup_card, import_card,
+                theme_card, language_card, ffmpeg_card, ffmpeg_setup_card, import_card,
                 proxy_mode_card, proxy_manual_card, proxy_status_card,
                 auto_update_card, startup_check_card, interval_card, order_card, check_now_card,
                 product_card, github_card, log_card,
@@ -878,22 +986,21 @@ class SettingsDialogs(QObject):
                     min_content_lines=_card_min_lines.get(_card, 0),
                 )
 
-        _relax_all_setting_cards()
-
         def _refit_setting_cards() -> None:
-            # 各页卡宽一致；隐藏页的卡尚未布局，统一用首页（可见页）组宽精调。
-            _relax_all_setting_cards(available_width=tools_group.width())
-
-        QTimer.singleShot(0, _refit_setting_cards)
+            page = settings_stack.currentWidget()
+            if page:
+                _relax_all_setting_cards(available_width=page.viewport().width() - 12)
+            for group in groups:
+                group.adjustSize()
 
         settings_stack.addWidget(build_settings_tab_page(settings_stack, [tools_group, migrate_group]))
         settings_stack.addWidget(build_settings_tab_page(settings_stack, [theme_group]))
         settings_stack.addWidget(build_settings_tab_page(settings_stack, [proxy_group, update_group]))
         settings_stack.addWidget(build_settings_tab_page(settings_stack, [about_group]))
-        pivot.addItem(routeKey="tools", text="工具", onClick=lambda _checked: settings_stack.setCurrentIndex(0))
-        pivot.addItem(routeKey="ui", text="界面", onClick=lambda _checked: settings_stack.setCurrentIndex(1))
-        pivot.addItem(routeKey="network", text="网络与更新", onClick=lambda _checked: settings_stack.setCurrentIndex(2))
-        pivot.addItem(routeKey="about", text="关于", onClick=lambda _checked: settings_stack.setCurrentIndex(3))
+        tabs = (("tools", "工具"), ("ui", "界面"), ("network", "网络与更新"), ("about", "关于"))
+        for index, (route, caption) in enumerate(tabs):
+            pivot.addItem(routeKey=route, text=caption,
+                          onClick=lambda _checked, i=index: settings_stack.setCurrentIndex(i))
         pivot.setCurrentItem("tools")
         settings_stack.setCurrentIndex(0)
 
@@ -902,12 +1009,12 @@ class SettingsDialogs(QObject):
                 ffmpeg_dir_text = ffmpeg_display.text().strip()
                 ffmpeg_dir = Path(ffmpeg_dir_text).expanduser() if ffmpeg_dir_text else None
                 if ffmpeg_dir is not None and not ffmpeg_dir.is_dir():
-                    raise ProcessingError("所选 ffmpeg 目录无效，请重新选择。")
+                    raise ProcessingError(_t("所选 ffmpeg 目录无效，请重新选择。"))
                 interval = int(interval_edit.text().strip() or "0")
                 if interval < 0:
                     raise ValueError
             except ValueError:
-                show_fluent_info(dialog, "启动检查间隔必须是 0 或正整数。")
+                show_fluent_info(dialog, _t("启动检查间隔必须是 0 或正整数。"))
                 return
             except ProcessingError as exc:
                 show_fluent_info(dialog, str(exc))
@@ -930,14 +1037,57 @@ class SettingsDialogs(QObject):
             updated.source_order = normalize_order(source_order)
             updated.save(self._host.settings)
             self._host.sync_lyrics_timing_host_paths()
-            update_status_label.setText("设置已保存到本地。")
+            update_status.set("设置已保存到本地。")
+
+        groups = (theme_group, tools_group, migrate_group, proxy_group, update_group, about_group)
+        static_cards = (theme_card, language_card, ffmpeg_card, ffmpeg_setup_card, import_card,
+                        proxy_mode_card, proxy_manual_card, auto_update_card, startup_check_card,
+                        interval_card, log_card)
+        captions = _DialogTexts(
+            heading, save_button, close_button, hours_label,
+            choose_button, system_button, auto_detect_button, test_proxy_button, edit_order_button,
+            check_now_button, import_card.button, ffmpeg_setup_card.button, log_card.button, github_card.linkButton,
+            *(group.titleLabel for group in groups),
+            *(card.titleLabel for card in (*static_cards, check_now_card, order_card, proxy_status_card)),
+            *(card.contentLabel for card in static_cards),
+        )
+        refit = _CardLayoutRefit(settings_stack, _refit_setting_cards)
+
+        def refresh() -> None:
+            captions.refresh()
+            dialog.setWindowTitle(f"{APP_TITLE} - {_t('全局设置')}")
+            product_card.contentLabel.setText(_t("版本 v{version}  |  B站 @凛夜delin").format(version=APP_VERSION))
+            ffmpeg_display.setPlaceholderText(_t(FFMPEG_DIR_PLACEHOLDER))
+            for route, caption in tabs:
+                pivot.setItemText(route, _t(caption))
+            for combo, options in ((theme_combo, _theme_options), (proxy_combo, proxy_options)):
+                with QSignalBlocker(combo):
+                    for i, (label, _) in enumerate(options):
+                        combo.setItemText(i, _t(label))
+            with QSignalBlocker(language_combo):
+                language_combo.setCurrentIndex(language_combo.findData(self._host.settings.ui_language))
+            for switch in (updater_enabled_check, startup_check):
+                switch.setOnText(_t("开"))
+                switch.setOffText(_t("关"))
+            refresh_source_order_label()
+            proxy_status.refresh()
+            message = update_status_label.property("workbenchUpdateStatus")
+            if message and message[2] == update_status_label.text():
+                set_update_status(update_status_label, message[0], **message[1])
+            else:
+                update_status.refresh()
+            refit.timer.start(0)
 
         save_button.clicked.connect(save_global_settings)
         self.source_order_saved.connect(apply_saved_source_order)
+        self._language_changed.connect(refresh)
         try:
+            _relax_all_setting_cards()
+            refresh()
             dialog.exec()
         finally:
             self.source_order_saved.disconnect(apply_saved_source_order)
+            self._language_changed.disconnect(refresh)
 
     def _save_settings_payload(
         self,
@@ -954,13 +1104,13 @@ class SettingsDialogs(QObject):
         """
         ffmpeg_dir = Path(ffmpeg_dir_text).expanduser() if ffmpeg_dir_text.strip() else None
         if ffmpeg_dir is not None and not ffmpeg_dir.is_dir():
-            raise ProcessingError("所选 ffmpeg 目录无效，请重新选择。")
+            raise ProcessingError(_t("所选 ffmpeg 目录无效，请重新选择。"))
 
         if output_name_mode not in {OUTPUT_NAME_MODE_FIXED, OUTPUT_NAME_MODE_TEMPLATE}:
-            raise ProcessingError("输出命名模式无效，请重新选择。")
+            raise ProcessingError(_t("输出命名模式无效，请重新选择。"))
         if output_name_mode == OUTPUT_NAME_MODE_TEMPLATE:
-            on_template = validate_output_name_template(on_template, "原唱")
-            off_template = validate_output_name_template(off_template, "伴奏")
+            on_template = validate_output_name_template(on_template, _t("原唱"))
+            off_template = validate_output_name_template(off_template, _t("伴奏"))
 
         self._host.output_name_mode_value = output_name_mode
         self._host.on_name_template_value = on_template

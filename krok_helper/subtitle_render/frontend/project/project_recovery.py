@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from krok_helper.subtitle_render.frontend.widgets.text import t
+
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -58,28 +60,28 @@ class ProjectRecoveryController:
         for path in scan.invalid_paths:
             choice = choose(
                 parent,
-                "字幕项目恢复文件损坏",
-                f"无法读取以下恢复文件：\n{path}\n\n可以删除该文件，或保留以便手动检查。",
-                ("删除", "保留"),
+                t("字幕项目恢复文件损坏"),
+                t("无法读取以下恢复文件：\n{path}\n\n可以删除该文件，或保留以便手动检查。", path=path),
+                (t("删除"), t("保留")),
                 default=1,
             )
             if choice == 0:
                 try:
                     path.unlink(missing_ok=True)
                 except OSError as exc:
-                    show_error(parent, "删除恢复文件失败", f"{path}\n\n{exc}")
+                    show_error(parent, t("删除恢复文件失败"), f"{path}\n\n{exc}")
 
         for candidate in scan.candidates:
             source = candidate.source_project_path
-            source_text = str(source) if source is not None else "未命名字幕项目"
+            source_text = str(source) if source is not None else t("未命名字幕项目")
             saved_at = datetime.fromtimestamp(candidate.created_at_unix).strftime(
                 "%Y-%m-%d %H:%M:%S"
             )
             choice = choose(
                 parent,
-                "发现字幕项目恢复数据",
-                f"项目：{source_text}\n恢复快照时间：{saved_at}\n\n是否恢复？",
-                ("恢复", "放弃", "稍后处理"),
+                t("发现字幕项目恢复数据"),
+                t("项目：{source_text}\n恢复快照时间：{saved_at}\n\n是否恢复？", source_text=source_text, saved_at=saved_at),
+                (t("恢复"), t("放弃"), t("稍后处理")),
                 default=2,
             )
             if choice == 1:
@@ -99,9 +101,8 @@ class ProjectRecoveryController:
                         except OSError as exc:
                             show_error(
                                 parent,
-                                "备份恢复文件失败",
-                                "未能为放弃的快照创建备份，原文件已保留，"
-                                f"可手动复制后再处理：\n{candidate.path}\n\n{exc}",
+                                t("备份恢复文件失败"),
+                                t("未能为放弃的快照创建备份，原文件已保留，可手动复制后再处理：\n{path}\n\n{exc}", path=candidate.path, exc=exc),
                             )
                             continue
                 try:
@@ -109,7 +110,7 @@ class ProjectRecoveryController:
                 except OSError as exc:
                     show_error(
                         parent,
-                        "删除恢复文件失败",
+                        t("删除恢复文件失败"),
                         f"{candidate.path}\n\n{exc}",
                     )
                 continue

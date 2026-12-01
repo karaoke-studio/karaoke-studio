@@ -79,8 +79,10 @@ def configure_korean_font_fallback() -> bool:
 
 
 def build_app_ui_font(*, point_size: float = 10.5, bold: bool = False) -> QFont:
+    from strange_uta_game.frontend.font_utils import ui_font_families
+
     font = QFont()
-    font.setFamilies(DEFAULT_UI_FONT_FAMILIES)
+    font.setFamilies(ui_font_families())
     font.setPointSizeF(point_size)
     font.setStyleStrategy(QFont.StyleStrategy.PreferDefault)
     font.setHintingPreference(QFont.HintingPreference.PreferFullHinting)

@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from typing import Callable
 
 from krok_helper.updater.macos_metadata import validate_ed_key
+from krok_helper.updater.progress_text import UpdateStatus, error_detail
 
 _native_classes = None
 
@@ -29,12 +30,12 @@ def find_host_bundle() -> Path:
     executable = Path(sys.executable).resolve()
     bundle = executable.parent.parent.parent
     if not getattr(sys, "frozen", False) or bundle.suffix != ".app" or executable.parent.name != "MacOS":
-        raise ValueError("macOS 自动更新需要从已安装的 .app 中运行。")
+        raise ValueError(UpdateStatus("macOS 自动更新需要从已安装的 .app 中运行。"))
     with (bundle / "Contents/Info.plist").open("rb") as stream:
         metadata = plistlib.load(stream)
     validate_ed_key(metadata.get("SUPublicEDKey", ""))
     if not (bundle / "Contents/Frameworks/Sparkle.framework").is_dir():
-        raise ValueError("应用包缺少 Sparkle 更新框架。")
+        raise ValueError(UpdateStatus("应用包缺少 Sparkle 更新框架。"))
     return bundle
 
 
@@ -94,7 +95,7 @@ def load_native_classes(bundle: Path):
             pass
 
         def showUpdateNotFoundWithError_acknowledgement_(self, error, acknowledgement):
-            self.owner.error_text = "本次更新不可用：\n" + str(error.localizedDescription())
+            self.owner.error_text = UpdateStatus("本次更新不可用：\n{error}", error=str(error.localizedDescription()))
             acknowledgement()
 
         def showUpdaterError_acknowledgement_(self, error, acknowledgement):
@@ -104,7 +105,7 @@ def load_native_classes(bundle: Path):
         def showDownloadInitiatedWithCancellation_(self, cancellation):
             self.owner.cancel_callback = cancellation
             self.owner.callbacks.cancellable(True)
-            self.owner.callbacks.status("正在将更新包交给 macOS 更新器…")
+            self.owner.callbacks.status(UpdateStatus("正在将更新包交给 macOS 更新器…"))
 
         def showDownloadDidReceiveExpectedContentLength_(self, length):
             pass
@@ -115,27 +116,28 @@ def load_native_classes(bundle: Path):
         def showDownloadDidStartExtractingUpdate(self):
             self.owner.cancel_callback = None
             self.owner.callbacks.cancellable(False)
-            self.owner.callbacks.status("签名校验通过，正在应用增量更新…" if self.owner.downloading_delta else "签名校验通过，正在解压更新包…")
+            template = "签名校验通过，正在应用增量更新…" if self.owner.downloading_delta else "签名校验通过，正在解压更新包…"
+            self.owner.callbacks.status(UpdateStatus(template))
 
         def showExtractionReceivedProgress_(self, progress):
-            action = "应用增量更新" if self.owner.downloading_delta else "解压更新包"
-            self.owner.callbacks.status(f"正在{action}：{int(progress * 100)}%")
+            template = "正在应用增量更新：{percent}%" if self.owner.downloading_delta else "正在解压更新包：{percent}%"
+            self.owner.callbacks.status(UpdateStatus(template, percent=int(progress * 100)))
 
         def showReadyToInstallAndRelaunch_(self, reply):
             if self.owner.cancelled or not self.owner.callbacks.can_install():
                 self.owner.retry_full = False
-                self.owner.error_text = "当前有任务正在运行，本次更新已取消。"
+                self.owner.error_text = UpdateStatus("当前有任务正在运行，本次更新已取消。")
                 reply(0)
                 return
             if not self.owner.verify_recovery():
                 self.owner.retry_full = False
                 reply(0)
                 return
-            self.owner.callbacks.status("正在准备安装并重新启动…")
+            self.owner.callbacks.status(UpdateStatus("正在准备安装并重新启动…"))
             reply(1)
 
         def showInstallingUpdateWithApplicationTerminated_retryTerminatingApplication_(self, terminated, retry):
-            self.owner.callbacks.status("正在安装更新，完成后会自动重新启动…")
+            self.owner.callbacks.status(UpdateStatus("正在安装更新，完成后会自动重新启动…"))
 
         def showUpdateInstalledAndRelaunched_acknowledgement_(self, relaunched, acknowledgement):
             acknowledgement()
@@ -198,7 +200,7 @@ class SparkleSession:
 
     def resource_url(self, delta: bool) -> str:
         if delta and not self.delta_url:
-            raise ValueError("本次更新没有已准备的增量包。")
+            raise ValueError(UpdateStatus("本次更新没有已准备的增量包。"))
         return self.delta_url if delta else self.archive_url
 
     def start(self) -> None:
@@ -217,7 +219,7 @@ class SparkleSession:
         self.updater.setAutomaticallyDownloadsUpdates_(False)
         started, error = self.updater.startUpdater_(None)
         if not started:
-            raise RuntimeError(str(error.localizedDescription()) if error else "Sparkle 无法启动")
+            raise RuntimeError(str(error.localizedDescription()) if error else UpdateStatus("Sparkle 无法启动"))
         self.updater.checkForUpdates()
 
     def cancel(self) -> None:
@@ -234,14 +236,14 @@ class SparkleSession:
             self.retry_full = False
             self.error_text = ""
         elif not self.cancelled and not self.error_text:
-            self.error_text = "macOS 更新失败：\n" + str(error.localizedDescription())
+            self.error_text = UpdateStatus("macOS 更新失败：\n{error}", error=str(error.localizedDescription()))
 
     def verify_recovery(self) -> bool:
         """Reject installation before handoff if the host cannot save current edits."""
         try:
             self.callbacks.verify_recovery()
         except Exception as exc:
-            self.error_text = f"更新已取消，工作台保持打开：\n{exc}"
+            self.error_text = UpdateStatus("更新已取消，工作台保持打开：\n{error}", error=error_detail(exc))
             return False
         return True
 

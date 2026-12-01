@@ -1,10 +1,4 @@
-"""歌词检索页的浮动「导入到打轴」按钮。
-
-这个按钮不在布局里，是浮在预览面板右上角的，位置靠面板的 Resize/Show 事件重排。
-页面对象化时接收这些事件的 ``eventFilter`` 一度没跟着搬过来，按钮就停在
-面板左上角 (0, 0)，压在「歌词预览」标题上 —— 而且只有选中歌曲后才会被摆正，
-所以"搜过歌就正常"，一进页面反而是歪的。
-"""
+"""歌词预览的导入按钮应始终贴右，不遮住标题。"""
 
 from __future__ import annotations
 
@@ -37,7 +31,6 @@ def page():
 
 
 def _settle(app) -> None:
-    # 重排走的是 QTimer.singleShot(0)，多转几圈让它落定。
     for _ in range(6):
         app.processEvents()
 
@@ -65,7 +58,7 @@ def test_the_import_button_does_not_cover_the_preview_title(page) -> None:
 
 
 def test_the_button_is_repositioned_after_a_resize(page) -> None:
-    """这条才是那次回归的守卫：漏掉 ``eventFilter`` 时按钮不会跟着重排。"""
+    """变更窗口大小后，布局仍把导入按钮放在面板右上角。"""
     widget, app = page
     _settle(app)
     button = widget.import_lyrics_to_timing_button
