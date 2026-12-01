@@ -108,7 +108,8 @@ def property_section(
                 font-weight: 700;
                 text-align: left;
             }}
-            QToolButton#SubtitlePropertySectionHeader:hover {{
+            QToolButton#SubtitlePropertySectionHeader:hover,
+            QToolButton#SubtitlePropertySectionHeader[cardLocated="true"] {{
                 color: {palette().accent_primary};
             }}
             QFrame#SubtitlePropertySection QWidget {{
