@@ -16,6 +16,7 @@ from typing import Callable, Optional
 from krok_helper.config import APP_VERSION
 from krok_helper.updater.part_download import content_hash_of_zip as _content_hash_of_zip
 from krok_helper.updater.part_download import download_verified_part
+from krok_helper.updater.progress_text import UpdateStatus
 
 log = logging.getLogger(__name__)
 
@@ -54,6 +55,7 @@ class LaunchPlan:
     extras: list[str] = field(default_factory=list)
     # 跳转兜底只能取得 tag，空元组表示附件清单未知，需要照常探测。
     release_asset_names: tuple[str, ...] = ()
+    locale: str = "zh_CN"
 
     def command_args(self, updater_exe: Path, current_pid: int) -> list[str]:
         args = [str(updater_exe)]
@@ -64,6 +66,7 @@ class LaunchPlan:
         args += ["--asset-name", self.asset_name]
         args += ["--internal-name", self.internal_dir_name]
         args += ["--pid", str(current_pid)]
+        args += ["--locale", self.locale]
         if self.proxy_url:
             args += ["--proxy", self.proxy_url]
         if self.expected_sha256:
@@ -284,7 +287,7 @@ def _update_updater_from_remote(
         if progress_cb is not None:
             progress_cb(text)
 
-    _notify("正在检查更新器版本…")
+    _notify(UpdateStatus("正在检查更新器版本…"))
     proxies = {"http": plan.proxy_url, "https": plan.proxy_url} if plan.proxy_url else None
     remote = _fetch_remote_manifest(plan, proxies)
     if remote is None:
@@ -304,7 +307,7 @@ def _update_updater_from_remote(
         local_sha = str(((local.get("parts") or {}).get("app") or {}).get("sha256") or "").lower()
     if local_sha and local_sha == remote_sha:
         log.info("[self-update] app part sha256 一致（%s…），Updater 无需更新", remote_sha[:12])
-        _notify("更新器已是最新，无需更新")
+        _notify(UpdateStatus("更新器已是最新，无需更新"))
         return True
 
     part_zip = Path(tempfile.gettempdir()) / TMP_DIR_NAME / "parts" / part_asset
@@ -312,7 +315,9 @@ def _update_updater_from_remote(
 
     def _download(url: str, candidate: Path) -> tuple[bool, str]:
         """按候选源报告本次下载进度，用户取消时立即退出整个更新。"""
-        _notify(f"正在下载更新器… (约 {total_mb:.1f} MB)" if total_mb else "正在下载更新器…")
+        message = (UpdateStatus("正在下载更新器… (约 {size:.1f} MB)", size=total_mb)
+                   if total_mb else UpdateStatus("正在下载更新器…"))
+        _notify(message)
         last_percent = -1
 
         def _dl_progress(done: int, total: int) -> None:
@@ -322,7 +327,10 @@ def _update_updater_from_remote(
                 if percent != last_percent:
                     last_percent = percent
                     progress_cb(
-                        f"正在下载更新器… {percent}%  ({done / 1024 / 1024:.1f} / {total / 1024 / 1024:.1f} MB)"
+                        UpdateStatus(
+                            "正在下载更新器… {percent}%  ({done:.1f} / {total:.1f} MB)",
+                            percent=percent, done=done / 1024 / 1024, total=total / 1024 / 1024,
+                        )
                     )
 
         result = http_client.download(
@@ -334,11 +342,11 @@ def _update_updater_from_remote(
         return result.ok, result.error
 
     if not download_verified_part(
-        part_zip, remote_sha, plan.download_urls, _download, log, lambda: _notify("正在校验文件完整性…"),
+        part_zip, remote_sha, plan.download_urls, _download, log, lambda: _notify(UpdateStatus("正在校验文件完整性…")),
     ):
         raise _PartSourcesExhausted()
 
-    _notify("正在提取更新器…")
+    _notify(UpdateStatus("正在提取更新器…"))
     try:
         with zipfile.ZipFile(str(part_zip)) as zf:
             entry = next(
@@ -358,7 +366,7 @@ def _update_updater_from_remote(
         try:
             if local_target.read_bytes() == new_bytes:
                 log.info("[self-update] Updater.exe 字节一致，无需替换")
-                _notify("更新器已是最新，无需更新")
+                _notify(UpdateStatus("更新器已是最新，无需更新"))
                 return True
         except OSError:
             pass
@@ -374,7 +382,7 @@ def _update_updater_from_remote(
                 log.warning("[self-update] 写入新 Updater.exe 失败（句柄未释放），降级使用旧版")
                 return False
     log.info("[self-update] 已更新 Updater.exe（%d bytes）；app part zip 保留供增量复用", len(new_bytes))
-    _notify("更新器更新完毕")
+    _notify(UpdateStatus("更新器更新完毕"))
     return True
 
 
@@ -387,7 +395,7 @@ def launch_updater(
     if updater is None:
         return LaunchResult(
             launched=False,
-            reason="未找到 Updater.exe。请重新下载完整安装包，或确保 Updater.exe 与主程序位于同一目录。",
+            reason=UpdateStatus("未找到 Updater.exe。请重新下载完整安装包，或确保 Updater.exe 与主程序位于同一目录。"),
         )
 
     # 先尝试自更新 Updater.exe（失败仅降级，不阻断更新流程）
@@ -418,12 +426,12 @@ def launch_updater(
             bootstrap_result = f"exception:{type(exc).__name__}"
 
     if progress_cb is not None:
-        progress_cb("正在启动更新器…")
+        progress_cb(UpdateStatus("正在启动更新器…"))
 
     try:
         temp_copy = _copy_updater_to_temp(updater)
     except Exception as exc:  # noqa: BLE001
-        return LaunchResult(launched=False, reason=f"Failed to copy Updater.exe: {exc}")
+        return LaunchResult(launched=False, reason=UpdateStatus("无法复制 Updater.exe：{error}", error=str(exc)))
 
     args = plan.command_args(temp_copy, os.getpid())
 

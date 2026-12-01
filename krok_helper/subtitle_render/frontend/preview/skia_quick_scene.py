@@ -1,6 +1,8 @@
 """Prepare direct-preview revisions without blocking the Qt host."""
 from __future__ import annotations
 
+from krok_helper.subtitle_render.frontend.widgets.text import t
+
 import json
 from time import monotonic
 
@@ -99,7 +101,7 @@ class SkiaQuickScene(QObject):
     def set_scene(self, track, style, **options) -> int:
         self._revision += 1
         if not self._canvas.reserve_scene(self._revision):
-            raise RuntimeError('Skia 预览场景版本必须递增')
+            raise RuntimeError(t("Skia 预览场景版本必须递增"))
         self._pending = (self._revision, track, style, options)
         self._active_source = None
         self._font_steps = None
@@ -178,7 +180,7 @@ class SkiaQuickScene(QObject):
         else:
             self._submitted = (revision, getattr(task, 'resource_id', None), getattr(task, 'incremental', False))
             if not self._canvas.configure_scene(data, revision):
-                self.preparation_failed.emit('Skia 预览场景配置已失效')
+                self.preparation_failed.emit(t("Skia 预览场景配置已失效"))
 
     def _native_prepared(self, revision, accepted: bool, error: str) -> None:
         if revision != self._revision:

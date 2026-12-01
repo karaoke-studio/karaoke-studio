@@ -32,6 +32,7 @@ from krok_helper.subtitle_render.engine.export.progress_watchdog import (
 from krok_helper.subtitle_render.engine.export.render_job import RenderJob
 from krok_helper.subtitle_render.engine.renderer import render_subtitle_video
 from krok_helper.subtitle_render.project.store import save_recovery_project
+from krok_helper.subtitle_render.frontend.workflow.ui_text import t
 
 
 class _N3ImportWorker(QObject):
@@ -42,11 +43,11 @@ class _N3ImportWorker(QObject):
     :attr:`succeeded` / :attr:`failed` 交还。读取/重建全程不碰任何 Qt 控件。
     """
 
-    progressChanged = Signal(int, str)
+    progressChanged = Signal(int, object)
     succeeded = Signal(object, object)  # (worker, N3ImportResult)
     failed = Signal(object, str)  # (worker, message)
 
-    def __init__(self, path: Path, loader: Callable[[Path], object]) -> None:
+    def __init__(self, path: Path, loader: Callable[[Path, Callable[[int, str], None]], object]) -> None:
         super().__init__()
         self.path = Path(path)
         self._loader = loader
@@ -54,7 +55,7 @@ class _N3ImportWorker(QObject):
     def run(self) -> None:
         try:
             try:
-                result = self._loader(self.path)
+                result = self._loader(self.path, self.progressChanged.emit)
             except (OSError, ValueError) as exc:
                 self.failed.emit(self, str(exc))
                 return
@@ -165,7 +166,7 @@ class _RenderWorker(QObject):
     def run(self) -> None:
         worker_log = logging.getLogger("krok_helper.subtitle_render.export")
         if self._cancel_requested:
-            self.cancelled.emit("导出已取消")
+            self.cancelled.emit(t("导出已取消"))
             return
         worker_log.info(
             "字幕视频导出开始 output=%s size=%sx%s fps=%s",
@@ -209,7 +210,7 @@ class _RenderWorker(QObject):
             clear_active_export_monitor(monitor)
 
         if outcome is None:  # pragma: no cover - defensive; try covers all paths
-            outcome = ("failed", "导出未正常结束")
+            outcome = ("failed", t("导出未正常结束"))
         kind, payload = outcome
         if kind == "finished":
             worker_log.info("字幕视频导出完成 output=%s", payload)
@@ -284,7 +285,7 @@ class _RollMediaLoadWorker(QObject):
 
     done = Signal(object)  # RollMediaLoadResult
     metadataReady = Signal(object)  # 探针/首帧信息已就绪（预览准备前）
-    stageChanged = Signal(str)  # 当前加载阶段（中文提示）
+    stageChanged = Signal(str)  # Stable source caption; translated by the GUI thread.
     progressChanged = Signal(int, str, int)  # generation, segment, percent
 
     def __init__(
@@ -322,7 +323,7 @@ class _RollMediaLoadWorker(QObject):
             elif self._kind == "image":
                 self._load_image(result)
             else:
-                result.error = "未知的素材类型。"
+                result.error = t("未知的素材类型。")
         except Exception as exc:  # noqa: BLE001 - 错误文本回 GUI 提示
             result.error = str(exc) or exc.__class__.__name__
         self.done.emit(result)
@@ -332,7 +333,7 @@ class _RollMediaLoadWorker(QObject):
         self.stageChanged.emit("读取素材信息…")
         info = probe_media(self._ffprobe_path, self._path)
         if info is None or info.video_streams <= 0:
-            result.error = f"该文件不含视频流：\n{self._path}"
+            result.error = t("该文件不含视频流：\n{path}", path=self._path)
             return
         result.source = BackgroundSource(kind="video", path=str(self._path))
         result.source_duration_ms = (
@@ -366,11 +367,11 @@ class _RollMediaLoadWorker(QObject):
         self.stageChanged.emit("读取素材信息…")
         image = QImage(str(self._path))
         if image.isNull():
-            result.error = f"无法读取首帧： {self._path}"
+            result.error = t("无法读取首帧： {path}", path=self._path)
             return
         pattern, start_number = infer_image_sequence_pattern(self._path)
         if pattern == self._path:
-            result.error = "首帧文件名需要以连续编号结尾，例如 frame_0001.png。"
+            result.error = t("首帧文件名需要以连续编号结尾，例如 frame_0001.png。")
             return
         # 弹窗选定的源帧率优先；未询问时回退工程帧率（历史行为）。
         fps = normalize_sequence_fps(
@@ -402,7 +403,7 @@ class _RollMediaLoadWorker(QObject):
         reader = QImageReader(str(self._path))
         image = reader.read()
         if image.isNull():
-            result.error = f"无法读取图片： {self._path}"
+            result.error = t("无法读取图片： {path}", path=self._path)
             return
         source_duration_ms = 0
         if self._ffprobe_path and reader.supportsAnimation() and reader.imageCount() > 1:

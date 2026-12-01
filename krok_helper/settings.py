@@ -28,7 +28,7 @@ def _serialized_settings_io(method):
             return method(*args, **kwargs)
     return serialized
 
-from krok_helper.config import APP_NAME
+from krok_helper.config import APP_NAME, DEFAULT_UI_LANGUAGE, normalize_language
 # 路径原语集中在 app_paths（零重依赖），这里重新导出，历史 import 点无需改动。
 from krok_helper.app_paths import (  # noqa: F401
     LEGACY_APP_NAMES,
@@ -119,6 +119,7 @@ class AppSettings:
     # 页面共享同一份主题状态（由 ``theme_workbench`` 单例驱动）。非法值在
     # ``load_app_settings`` 中 fallback 到 ``auto`` 并 warn。
     ui_theme: str = UI_THEME_AUTO
+    ui_language: str = DEFAULT_UI_LANGUAGE
 
     # ── 顶部工作流栏紧凑模式 ──
     # True 时把 6 步切换条折叠成一条窄行（只剩编号 + 当前步骤名），所有步骤仍可点。
@@ -486,6 +487,7 @@ def _settings_from_payload(payload: dict) -> AppSettings:
         ),
         updater=_safe_dict(payload.get("updater")),
         ui_theme=ui_theme_raw,
+        ui_language=normalize_language(payload.get("ui_language")),
         lyrics_timing=_safe_dict(payload.get("lyrics_timing")),
         lyrics_timing_dictionary=_safe_list(payload.get("lyrics_timing_dictionary")),
         lyrics_timing_singers=_safe_list(payload.get("lyrics_timing_singers")),

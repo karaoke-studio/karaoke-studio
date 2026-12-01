@@ -187,3 +187,29 @@ def test_download_page_theme_connection_is_released_with_page(qapp, monkeypatch)
     assert sip.isdeleted(page)
     theme.changed.emit()
     QTest.qWait(250)  # Must not schedule a timer on a deleted page.
+
+
+def test_open_setup_retranslates_detected_status_without_reinstalling(setup_window, qapp):
+    from krok_helper import localization
+    from krok_helper.localization import apply_language
+
+    _, controller, applied, statuses = setup_window
+    previous = localization._choice or "zh_CN"
+    try:
+        apply_language("zh_CN")
+        controller.open()
+        _wait_idle(controller)
+        for code, title, status in (
+            ("en_US", "FFmpeg setup", "available"),
+            ("ja_JP", "FFmpegの設定と確認", "利用可能"),
+        ):
+            apply_language(code)
+            qapp.processEvents()
+            assert controller._dialog.windowTitle() == title
+            text = controller._status_labels["ffmpeg"].text()
+            assert status in text and statuses[0].path in text
+            assert not applied
+            assert not controller.is_busy()
+    finally:
+        apply_language(previous)
+        qapp.processEvents()

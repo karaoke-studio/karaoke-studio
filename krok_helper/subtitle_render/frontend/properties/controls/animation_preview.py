@@ -81,6 +81,7 @@ from krok_helper.subtitle_render.frontend.properties.controls.inputs import (
 )
 from .effect_variants import EffectChoiceComboBox, EffectFamilyPreview
 from krok_helper.subtitle_render.frontend.widgets.theme import palette, themed
+from ..text import PropertyPopover, add_choice, bind, t
 
 
 ANIMATION_PREVIEW_LYRIC = "渇いた 心で駆け抜ける"
@@ -1416,7 +1417,7 @@ class AnimationPreviewCanvas(QWidget):
                 self._draw_sprite(painter, sprite, px, fall_y, size, color=col, alpha=alpha, angle_deg=angle, scale_x=sx)
 
 
-class AnimationPreviewPopover(QFrame):
+class AnimationPreviewPopover(PropertyPopover):
     """Floating theme-aware card displaying live animation previews beside dropdowns."""
 
     def __init__(self, parent: Optional[QWidget] = None) -> None:
@@ -1542,8 +1543,8 @@ class AnimationPreviewPopover(QFrame):
     ) -> None:
         meta = animation_preview_meta(direction, anim_key, fallback_title=display_label)
         prefix = "退场 · " if direction == "exit" else "入场 · "
-        self._title_label.setText(f"{prefix}{display_label or meta.title}")
-        self._summary_label.setText(meta.summary)
+        self._title_label.setText(f"{t(prefix)}{display_label or t(meta.title)}")
+        bind(self._summary_label.setText, meta.summary)
         self._canvas.set_animation(direction, anim_key)
         self.adjustSize()
 
@@ -2399,7 +2400,7 @@ class ZoomPulseCurvePreviewCanvas(QWidget):
         painter.end()
 
 
-class ZoomPulseCurvePopover(QFrame):
+class ZoomPulseCurvePopover(PropertyPopover):
     """Floating theme-aware card displaying zoom-pulse curve previews beside dropdowns."""
 
     def __init__(self, parent: Optional[QWidget] = None) -> None:
@@ -2525,8 +2526,8 @@ class ZoomPulseCurvePopover(QFrame):
         style: Any = None,
     ) -> None:
         meta = zoom_pulse_curve_meta(curve_level)
-        self._title_label.setText(f"整字放大 · {display_label or meta.title}")
-        self._summary_label.setText(meta.summary)
+        self._title_label.setText(f"{t('整字放大')} · {display_label or t(meta.title)}")
+        bind(self._summary_label.setText, meta.summary)
         self._canvas.set_curve(curve_level, peak_pct=peak_pct, style=style)
         self.adjustSize()
 
@@ -2905,7 +2906,7 @@ class ZoomPulseCurveComboBox(WheelFocusedComboBox):
             menu.exec(top_pos, aniType=MenuAnimationType.PULL_UP)
 
 
-class PreviewPopoverFrame(QFrame):
+class PreviewPopoverFrame(PropertyPopover):
     """Reusable theme-aware floating card shell hosting any animated preview canvas."""
 
     def __init__(
@@ -2968,7 +2969,7 @@ class PreviewPopoverFrame(QFrame):
 
     def set_header_and_summary(self, title: str, summary: str) -> None:
         self._title_label.setText(title)
-        self._summary_label.setText(summary)
+        bind(self._summary_label.setText, summary)
         self.adjustSize()
 
     def _build_qss(self) -> str:
@@ -3462,7 +3463,7 @@ class HoverPreviewComboBox(EffectChoiceComboBox):
         self._group_tab_labels[title] = tab_label
         for key, label in members.items():
             self._group_for_id[key] = title
-            self.addItem(label, key)
+            add_choice(self, label, key)
 
     def make_variant_combo(self, parent: QWidget) -> "HoverPreviewComboBox":
         """唱字和扫字线的具体样式复用主项的样片工厂及当前样式来源。"""

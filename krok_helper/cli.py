@@ -126,6 +126,9 @@ def run_gui(args: argparse.Namespace) -> int:
     install_frameless_native_sibling_guard(qt_app)
     install_font_diagnostics(qt_app)
     trace("gui.qapplication_ready")
+    from krok_helper.localization import apply_language
+    startup_settings = load_app_settings()
+    apply_language(startup_settings.ui_language)
     from krok_helper.startup_splash import StartupSplashWindow
 
     splash = StartupSplashWindow()
@@ -147,7 +150,7 @@ def run_gui(args: argparse.Namespace) -> int:
         # 构造期会装平台监听器）。
         from krok_helper.theme_workbench import apply_settings_theme
 
-        apply_settings_theme(load_app_settings())
+        apply_settings_theme(startup_settings)
         trace("gui.theme_applied")
 
         # gui_qt is intentionally imported only after the splash is visible;

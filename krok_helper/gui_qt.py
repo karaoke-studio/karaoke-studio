@@ -44,6 +44,7 @@ from PyQt6.QtWidgets import (
     QDoubleSpinBox,
     QLabel,
     QMainWindow,
+    QMenu,
     QStackedWidget,
     QVBoxLayout,
     QWidget,
@@ -58,7 +59,6 @@ from qfluentwidgets import (
     PushButton as QPushButton,
     setThemeColor,
     ToolButton,
-    qconfig,
 )
 
 from krok_helper.qfluent_compat import (
@@ -72,9 +72,10 @@ from krok_helper.qfluent_compat import (
 from strange_uta_game.frontend.dialog_policy import install_frameless_native_sibling_guard
 from krok_helper.alignment import AlignmentHandoffDialog
 from krok_helper.alignment.page import AlignmentPage
-from krok_helper.global_settings.page import SettingsDialogs
+from krok_helper.global_settings.page import SettingsDialogs, set_update_status
 from krok_helper.hires.page import DropZoneCard, HiResPage
 from krok_helper.lyrics_search.page import LyricsSearchPage
+from krok_helper.localization import apply_language, language_options, normalize_language, tr
 from krok_helper.config import (
     APP_LOGO_PATH,
     APP_TITLE,
@@ -109,7 +110,9 @@ from krok_helper.media_formats import (
     HIRES_AUDIO_EXTENSIONS,
     format_media_duration,
 )
-from krok_helper.sug_compat import apply_sug_compat_patches
+from krok_helper.sug_compat import (
+    apply_sug_compat_patches, fit_embedded_editor_toolbar, preserve_transport_on_language_change,
+)
 from krok_helper.workflow_bar import (
     WORKFLOW_STEPS,
     WorkflowStepper,
@@ -124,13 +127,12 @@ from krok_helper.workflow import (
 )
 from krok_helper.ui_kit import (
     CardWidget,
-    DEFAULT_UI_FONT_FAMILIES,
     ElidedLabel,
-    build_app_ui_font,
     configure_korean_font_fallback,
 )
 from krok_helper.updater import CheckResult, UpdateChecker, ensure_updater_settings
 from krok_helper.updater.dialogs import WorkbenchUpdateDialog
+from krok_helper.updater.progress_text import error_detail, localized_update_text
 from krok_helper.updater.settings import UpdaterSettings
 from krok_helper.video_download import VideoDownloadPage
 from krok_helper.windows import set_explicit_app_user_model_id
@@ -141,6 +143,16 @@ apply_qfluent_tooltip_parent_patch()
 
 #: 换页动画 240ms；转交提示要等它跑完再弹，否则 InfoBar 的滑入动画会被卡住。
 PAGE_TRANSITION_SETTLE_MS = 320
+
+
+def _shell_text(source: str, **values) -> str:
+    text = tr("Shell", source)
+    return text.format(**values) if values else text
+
+
+from krok_helper.subtitle_render.frontend.render_text import project_status_text as _subtitle_status_text
+
+
 class KrokHelperSettingsBridge:
     """Bridge StrangeUtaGame config into krok-helper's settings namespace."""
 
@@ -277,10 +289,6 @@ def load_taskbar_icon() -> QIcon | None:
     return load_app_icon()
 
 
-def sync_fluent_ui_fonts() -> None:
-    qconfig.set(qconfig.fontFamilies, DEFAULT_UI_FONT_FAMILIES, save=False)
-
-
 class PageTransitionOverlay(QWidget):
     """工作流换页动画的快照覆盖层。
 
@@ -368,8 +376,14 @@ class KrokHelperQtApp(QMainWindow):
         # 启动进度回调（cli.run_gui 注入，驱动 splash 的「阶段 + 百分比」展示）。
         # 必须在任何里程碑上报之前就位。
         self._startup_progress = startup_progress
-        self._report_startup(32, "正在初始化工作台")
         self.settings = load_app_settings()
+        self.settings.ui_language = apply_language(self.settings.ui_language)
+        self._language_timer = QTimer(self)
+        self._language_timer.setSingleShot(True)
+        self._language_timer.timeout.connect(self._apply_pending_language)
+        self._pending_language = self.settings.ui_language
+        self._language_waiting_for: QDialog | None = None
+        self._report_startup(32, "正在初始化工作台")
         # 取走「上次 load 是否检测到 settings.json 损坏」的状态。要在 super().__init__
         # 之后、`self.show()` 之前留住；真正弹窗在主窗口显示后再触发，避免和 splash
         # / 初始化对话框打架。
@@ -621,7 +635,7 @@ class KrokHelperQtApp(QMainWindow):
         labels: list[str] = []
         settings_dialogs = getattr(self, "_settings_dialogs", None)
         if settings_dialogs is not None and settings_dialogs.media_tools_busy():
-            labels.append("FFmpeg 安装或检测中")
+            labels.append(_shell_text("FFmpeg 安装或检测中"))
         for fallback_label, attr_name in (
             ("波形对齐－后台任务运行中", "align_page"),
             ("歌词检索－后台任务运行中", "lyrics_page"),
@@ -645,7 +659,7 @@ class KrokHelperQtApp(QMainWindow):
             if callable(is_busy):
                 try:
                     if is_busy():
-                        labels.append(fallback_label)
+                        labels.append(_shell_text(fallback_label))
                 except Exception:
                     logging.getLogger(__name__).warning(
                         "检查%s任务状态失败", fallback_label, exc_info=True
@@ -660,7 +674,7 @@ class KrokHelperQtApp(QMainWindow):
                 bool(getattr(ai_dialog, "_busy", False))
                 or (ai_thread is not None and ai_thread.isRunning())
             ):
-                labels.append("歌词打轴－AI 打轴中")
+                labels.append(_shell_text("歌词打轴－AI 打轴中"))
         except (AttributeError, RuntimeError):
             pass
 
@@ -669,7 +683,7 @@ class KrokHelperQtApp(QMainWindow):
             thread = getattr(store, thread_name, None)
             try:
                 if thread is not None and thread.isRunning():
-                    labels.append("歌词打轴－项目保存中")
+                    labels.append(_shell_text("歌词打轴－项目保存中"))
                     break
             except RuntimeError:
                 pass
@@ -1003,9 +1017,15 @@ class KrokHelperQtApp(QMainWindow):
         self.workflow_compact_button.clicked.connect(self._toggle_workflow_compact)
         self._workflow_bar_layout.addWidget(self.workflow_compact_button, 0, Qt.AlignmentFlag.AlignVCenter)
 
+        self.language_button = ToolButton(FIF.LANGUAGE)
+        self.language_button.setObjectName("InterfaceLanguageButton")
+        self.language_button.setFixedSize(48, 48)
+        self.language_button.clicked.connect(self._open_language_menu)
+        self._workflow_bar_layout.addWidget(self.language_button, 0, Qt.AlignmentFlag.AlignVCenter)
+
         self.global_settings_button = ToolButton(FIF.SETTING)
         self.global_settings_button.setObjectName("GlobalSettingsButton")
-        self.global_settings_button.setToolTip("全局设置")
+        self._refresh_workflow_tool_labels()
         self.global_settings_button.setFixedSize(48, 48)
         self.global_settings_button.setIconSize(QSize(20, 20))
         self.global_settings_button.clicked.connect(self._settings_dialogs.open_global_settings)
@@ -1123,15 +1143,11 @@ class KrokHelperQtApp(QMainWindow):
                 timeline.set_zoom_enabled(True)
         except Exception:
             pass
-        # SUG embedded mode hides its title bar, but _update_title() keeps
-        # calling setWindowTitle(), so mirror the current .sug file state to
-        # the workflow description line for the lyrics timing step.
-        try:
-            self.lyrics_timing_page.windowTitleChanged.connect(
-                self._on_lyrics_timing_title_changed
-            )
-        except Exception:
-            pass
+        fit_embedded_editor_toolbar(self.lyrics_timing_page.editorInterface.toolbar)
+        preserve_transport_on_language_change(self.lyrics_timing_page.editorInterface.transport)
+        # The pinned SUG exposes its ProjectStore on the editor window. A title
+        # change is a notification only; the translated title is never parsed.
+        self.lyrics_timing_page.windowTitleChanged.connect(self._refresh_timing_step_status)
 
         from krok_helper.subtitle_render import create_embedded_subtitle_render
         from krok_helper.subtitle_render.settings.bridge import (
@@ -1407,7 +1423,10 @@ class KrokHelperQtApp(QMainWindow):
             # 外部宿主/旧兼容层可能仍只实现单参 set_video_path。
             self.set_video_path(path)
         self._show_module(WORKFLOW_HIRES_MIX)
-        self._notify_handoff("成片已交给下一步", f"「{path.name}」已放入第 6 步 Hi-Res 混流的视频卡。")
+        self._notify_handoff(
+            tr("Workflow", "成片已交给下一步"),
+            tr("Workflow", "「{name}」已放入第 6 步 Hi-Res 混流的视频卡。").format(name=path.name),
+        )
 
     def _export_lyrics_timing_to_next(self) -> None:
         """确保 SUG 项目落盘后，从该文件加载字幕并切换到第 5 步。
@@ -1416,19 +1435,13 @@ class KrokHelperQtApp(QMainWindow):
         等 ``project_save_finished`` 后重入本方法），保存期间 UI 不阻塞、
         也不会提前切页；切换后媒体加载由渲染页后台探测完成。
         """
-        from krok_helper.subtitle_render.frontend.dialogs.fluent_dialogs import (
-            fluent_choice,
-            fluent_error,
-            fluent_warning,
-        )
+        from krok_helper.subtitle_render.frontend.dialogs.fluent_dialogs import fluent_choice
 
         timing_page = getattr(self, "lyrics_timing_page", None)
         render_page = getattr(self, "subtitle_render_page", None)
         if timing_page is None or render_page is None:
-            fluent_warning(
-                self,
-                "无法进入下一步",
-                "下一步模块尚未准备好，请稍后重试。",
+            show_fluent_warning(
+                self, _shell_text("下一步模块尚未准备好，请稍后重试。"), title=_shell_text("无法进入下一步"),
             )
             return
 
@@ -1436,17 +1449,13 @@ class KrokHelperQtApp(QMainWindow):
             payload = timing_page.export_to_next_payload()
         except Exception as exc:
             logging.getLogger(__name__).exception("读取歌词打轴项目失败")
-            fluent_error(
-                self,
-                "进入下一步失败",
-                f"无法读取当前打轴项目：\n{exc}",
+            show_fluent_error(
+                self, _shell_text("无法读取当前打轴项目：\n{error}", error=exc), title=_shell_text("进入下一步失败"),
             )
             return
         if not isinstance(payload, dict) or payload.get("project") is None:
-            fluent_warning(
-                self,
-                "无法进入下一步",
-                "当前没有可导出的打轴项目。",
+            show_fluent_warning(
+                self, _shell_text("当前没有可导出的打轴项目。"), title=_shell_text("无法进入下一步"),
             )
             return
 
@@ -1470,9 +1479,9 @@ class KrokHelperQtApp(QMainWindow):
         if has_unsaved_changes:
             choice = fluent_choice(
                 self,
-                "保存打轴项目",
-                "当前项目包含未保存的修改。保存到 .sug 文件后再进入下一步吗？",
-                ("保存并进入下一步", "取消"),
+                _shell_text("保存打轴项目"),
+                _shell_text("当前项目包含未保存的修改。保存到 .sug 文件后再进入下一步吗？"),
+                (_shell_text("保存并进入下一步"), _shell_text("取消")),
                 default=0,
             )
             if choice != 0:
@@ -1542,7 +1551,7 @@ class KrokHelperQtApp(QMainWindow):
         if not needs_choice:
             return render_page.load_or_reload_sug(source_path), True
 
-        project_name = "当前项目"
+        project_name = _shell_text("当前项目")
         state_provider = getattr(render_page, "project_state", None)
         if callable(state_provider):
             try:
@@ -1553,16 +1562,17 @@ class KrokHelperQtApp(QMainWindow):
                 )
         choice = fluent_choice(
             self,
-            "第 5 步已有打开的项目",
-            (
-                f"第 5 步已打开项目「{project_name}」，其主字幕不是"
-                f"「{source_path.name}」。\n"
-                f"要如何安置「{source_path.name}」的打轴结果？\n\n"
+            _shell_text("第 5 步已有打开的项目"),
+            _shell_text(
+                "第 5 步已打开项目「{project_name}」，其主字幕不是「{filename}」。\n"
+                "要如何安置「{filename}」的打轴结果？\n\n"
                 "· 新建视频渲染项目：先保存或放弃当前项目，再为这份打轴新建项目\n"
                 "· 直接导入：替换当前项目的主字幕，样式与背景保留\n"
-                "· 新建字幕轨道：作为副字幕源加入当前项目，与现有主字幕同时显示"
+                "· 新建字幕轨道：作为副字幕源加入当前项目，与现有主字幕同时显示",
+                project_name=project_name,
+                filename=source_path.name,
             ),
-            ("新建视频渲染项目", "直接导入", "新建字幕轨道", "取消"),
+            (_shell_text("新建视频渲染项目"), _shell_text("直接导入"), _shell_text("新建字幕轨道"), _shell_text("取消")),
             default=0,
         )
         if choice == 0:
@@ -1580,8 +1590,6 @@ class KrokHelperQtApp(QMainWindow):
         force_save_as: bool = False,
     ) -> None:
         """等待 SUG 异步保存成功后重新执行下一步导出。"""
-        from krok_helper.subtitle_render.frontend.dialogs.fluent_dialogs import fluent_error
-
         if getattr(self, "_lyrics_timing_export_waiting_for_save", False):
             return
         finished_signal = getattr(timing_page, "project_save_finished", None)
@@ -1596,14 +1604,12 @@ class KrokHelperQtApp(QMainWindow):
             or not callable(trigger_save)
         ):
             detail = (
-                "歌词打轴模块不支持另存为当前项目，请重启应用后重试。"
+                _shell_text("歌词打轴模块不支持另存为当前项目，请重启应用后重试。")
                 if force_save_as
-                else "歌词打轴模块不支持保存完成通知，请重启应用后重试。"
+                else _shell_text("歌词打轴模块不支持保存完成通知，请重启应用后重试。")
             )
-            fluent_error(
-                self,
-                "无法保存项目",
-                detail,
+            show_fluent_error(
+                self, detail, title=_shell_text("无法保存项目"),
             )
             return
 
@@ -1626,7 +1632,7 @@ class KrokHelperQtApp(QMainWindow):
 
         def on_failed(message: str) -> None:
             disconnect_callbacks()
-            fluent_error(self, "保存项目失败", str(message))
+            show_fluent_error(self, str(message), title=_shell_text("保存项目失败"))
 
         finished_signal.connect(on_saved)
         failed_signal.connect(on_failed)
@@ -1635,7 +1641,7 @@ class KrokHelperQtApp(QMainWindow):
         except Exception as exc:
             disconnect_callbacks()
             logging.getLogger(__name__).exception("发起歌词打轴项目保存失败")
-            fluent_error(self, "保存项目失败", str(exc))
+            show_fluent_error(self, str(exc), title=_shell_text("保存项目失败"))
             return
         if not started:
             # 未命名项目关闭了“另存为”对话框，或保存任务未能启动。
@@ -1671,56 +1677,25 @@ class KrokHelperQtApp(QMainWindow):
                 pass
         return started
 
-    def _on_lyrics_timing_title_changed(self, title: str) -> None:
-        """把 SUG 窗口标题里的项目状态镜像到「歌词打轴」步骤描述行。
-
-        SUG 在 embedded 模式下标题栏不可见，但仍持续 setWindowTitle，这里据此
-        把「当前 .sug 文件名 + 未保存」状态转贴到工作流步骤上（信息仅属于打轴
-        这一功能，故只更新该步骤而非全局）。
-        """
-        stepper = getattr(self, "workflow_stepper", None)
-        if stepper is None:
+    def _refresh_timing_step_status(self) -> None:
+        store = self.lyrics_timing_page._store
+        if store.project is None:
+            self.workflow_stepper.setStepStatus(WORKFLOW_LYRICS_TIMING, None)
             return
-        stepper.setStepStatus(
-            WORKFLOW_LYRICS_TIMING, self._parse_lyrics_timing_status(title)
-        )
+        path = store.save_path
+        name = Path(path).name if path and not store.is_temp_save_path(path) else tr("Workflow", "未命名")
+        status = f"{name} · {tr('Workflow', '未保存')}" if store.dirty else name
+        self.workflow_stepper.setStepStatus(WORKFLOW_LYRICS_TIMING, status, dirty=store.dirty)
 
     def _on_subtitle_project_state_changed(self, state: object) -> None:
         """Mirror the explicit subtitle project state to workflow step 5."""
         stepper = getattr(self, "workflow_stepper", None)
         if stepper is None:
             return
-        status_factory = getattr(state, "status_text", None)
-        try:
-            status = status_factory() if callable(status_factory) else None
-        except Exception:
-            status = None
-        stepper.setStepStatus(WORKFLOW_SUBTITLE_RENDER, status)
-
-    @staticmethod
-    def _parse_lyrics_timing_status(title: str) -> "str | None":
-        """从 SUG 窗口标题解析「文件名 + 未保存」状态，无项目/格式不符时返回 None。
-
-        SUG 标题格式（strange_uta_game/frontend/main_window.py::_update_title）：
-          - 无项目: ``StrangeUtaGame - 歌词打轴工具 Bilibili@...``
-          - 有项目: ``StrangeUtaGame - {name}{[未保存]} //Bilibili@...``
-        这里耦合 SUG 的标题字面量，但解析容错：不匹配即返回 None，回退到步骤
-        默认描述，绝不抛错。SUG 若改标题格式，最坏只是状态不再显示。
-        """
-        if not title or " //Bilibili@" not in title:
-            return None
-        core = title.split(" //Bilibili@", 1)[0]
-        prefix = "StrangeUtaGame - "
-        if core.startswith(prefix):
-            core = core[len(prefix):]
-        core = core.strip()
-        dirty_mark = "[未保存]"
-        dirty = core.endswith(dirty_mark)
-        if dirty:
-            core = core[: -len(dirty_mark)].strip()
-        if not core:
-            return None
-        return f"{core} · 未保存" if dirty else core
+        if not state.has_project:
+            stepper.setStepStatus(WORKFLOW_SUBTITLE_RENDER, None)
+            return
+        stepper.setStepStatus(WORKFLOW_SUBTITLE_RENDER, _subtitle_status_text(state), dirty=state.dirty)
 
     def open_project_file(self, project_path: Path) -> None:
         """Open a project path received from the command line or Windows shell."""
@@ -1733,21 +1708,21 @@ class KrokHelperQtApp(QMainWindow):
             return
         show_fluent_error(
             self,
-            f"不支持的项目文件：\n{project_path}\n\n支持 .sug 和 .yurika 项目。",
+            _shell_text("不支持的项目文件：\n{path}\n\n支持 .sug 和 .yurika 项目。", path=project_path),
         )
 
     def open_lyrics_timing_project(self, project_path: Path) -> None:
         project_path = project_path.expanduser()
         if project_path.suffix.lower() != ".sug":
-            show_fluent_error(self, f"不支持的项目文件:\n{project_path}")
+            show_fluent_error(self, _shell_text("不支持的项目文件:\n{path}", path=project_path))
             return
         if not project_path.is_file():
-            show_fluent_error(self, f"项目文件不存在:\n{project_path}")
+            show_fluent_error(self, _shell_text("项目文件不存在:\n{path}", path=project_path))
             return
 
         lyrics_timing_page = getattr(self, "lyrics_timing_page", None)
         if lyrics_timing_page is None or not hasattr(lyrics_timing_page, "open_initial_project"):
-            show_fluent_error(self, "打轴模块尚未准备好，无法打开 .sug 项目。")
+            show_fluent_error(self, _shell_text("打轴模块尚未准备好，无法打开 .sug 项目。"))
             return
 
         self._show_module(WORKFLOW_LYRICS_TIMING)
@@ -1756,10 +1731,10 @@ class KrokHelperQtApp(QMainWindow):
     def open_subtitle_render_project(self, project_path: Path) -> None:
         project_path = project_path.expanduser()
         if project_path.suffix.lower() != ".yurika":
-            show_fluent_error(self, f"不支持的项目文件:\n{project_path}")
+            show_fluent_error(self, _shell_text("不支持的项目文件:\n{path}", path=project_path))
             return
         if not project_path.is_file():
-            show_fluent_error(self, f"项目文件不存在:\n{project_path}")
+            show_fluent_error(self, _shell_text("项目文件不存在:\n{path}", path=project_path))
             return
 
         subtitle_render_page = getattr(self, "subtitle_render_page", None)
@@ -1768,7 +1743,7 @@ class KrokHelperQtApp(QMainWindow):
         ):
             show_fluent_error(
                 self,
-                "字幕渲染模块尚未准备好，无法打开 .yurika 项目。",
+                _shell_text("字幕渲染模块尚未准备好，无法打开 .yurika 项目。"),
             )
             return
 
@@ -1800,6 +1775,73 @@ class KrokHelperQtApp(QMainWindow):
             import logging
             logging.getLogger(__name__).warning("保存 workflow_compact 失败", exc_info=True)
 
+    def _open_language_menu(self) -> None:
+        menu = QMenu(self.language_button)
+        for code, label in language_options():
+            action = menu.addAction(label)
+            action.setCheckable(True)
+            action.setChecked(code == self.settings.ui_language)
+            action.setData(code)
+        menu.triggered.connect(lambda action: self.set_ui_language(action.data()))
+        menu.aboutToHide.connect(menu.deleteLater)
+        menu.popup(self.language_button.mapToGlobal(self.language_button.rect().bottomLeft()))
+
+    def set_ui_language(self, code: str) -> None:
+        self._pending_language = normalize_language(code)
+        self._language_timer.start(0)
+
+    def _apply_pending_language(self) -> None:
+        choice = self._pending_language
+        if choice == self.settings.ui_language:
+            return
+        from strange_uta_game.frontend.editor.line_interface import LineDetailDialog
+
+        # This editor parses its pause-point cells in the language they were
+        # displayed in. Some dialog policies let it stay open alongside the host.
+        detail = next((w for w in QApplication.topLevelWidgets()
+                       if isinstance(w, LineDetailDialog) and w.isVisible()), None)
+        if detail is not None:
+            if self._language_waiting_for is not detail:
+                self._language_waiting_for = detail
+                detail.finished.connect(
+                    self._resume_language_change, type=Qt.ConnectionType.SingleShotConnection
+                )
+            return
+        self.settings.ui_language = apply_language(choice)
+        try:
+            latest = load_app_settings()
+            latest.ui_language = self.settings.ui_language
+            save_app_settings(latest)
+            sync_baseline_field(self.settings, "ui_language")
+        except OSError:
+            logging.getLogger(__name__).warning("保存界面语言失败", exc_info=True)
+        self._refresh_workflow_tool_labels()
+        self.workflow_stepper.retranslate_ui()
+        self._refresh_timing_step_status()
+        self._on_subtitle_project_state_changed(self.subtitle_render_page.project_state())
+        for page in (
+            self.video_download_page, self.audio_processing_page, self.align_page,
+            self.audio_separation_page, self.audio_merge_page, self.lyrics_page,
+            self.subtitle_render_page, self.hires_page,
+        ):
+            page.retranslate_ui()
+        self._settings_dialogs.retranslate_ui()
+
+    def _resume_language_change(self, _result: int) -> None:
+        self._language_waiting_for = None
+        self._language_timer.start(0)
+
+    def _refresh_workflow_tool_labels(self) -> None:
+        compact_label = "展开工作流栏" if self.workflow_stepper.isCompact() else "折叠工作流栏"
+        for button, source in (
+            (self.workflow_compact_button, compact_label),
+            (self.language_button, "界面语言"),
+            (self.global_settings_button, "全局设置"),
+        ):
+            label = tr("Workflow", source)
+            button.setToolTip(label)
+            button.setAccessibleName(label)
+
     def _apply_workflow_compact(self, compact: bool) -> None:
         # 紧凑模式：bar 高度 80 → 44；同时收紧 bar 内边距、缩小右上角两个 48px 工具按钮，
         # 否则 48 高的按钮会撑爆 44 高的 bar。stepper 自己负责步条内部缩小。
@@ -1819,11 +1861,14 @@ class KrokHelperQtApp(QMainWindow):
         if hasattr(self, "global_settings_button"):
             self.global_settings_button.setFixedSize(button_size, button_size)
             self.global_settings_button.setIconSize(icon_size)
+        if hasattr(self, "language_button"):
+            self.language_button.setFixedSize(button_size, button_size)
+            self.language_button.setIconSize(icon_size)
         if hasattr(self, "workflow_compact_button"):
             self.workflow_compact_button.setFixedSize(button_size, button_size)
             self.workflow_compact_button.setIconSize(QSize(12, 12) if compact else QSize(16, 16))
             self.workflow_compact_button.setIcon(FIF.DOWN if compact else FIF.UP)
-            self.workflow_compact_button.setToolTip("展开工作流栏" if compact else "折叠工作流栏")
+            self._refresh_workflow_tool_labels()
 
     def _save_all_settings(self) -> Path:
         """把界面上的值收进 ``settings`` 并落盘。
@@ -1976,7 +2021,7 @@ class KrokHelperQtApp(QMainWindow):
         try:
             imported = bool(timing_page.import_lyrics_from_text(lyrics_text))
         except Exception as exc:
-            show_fluent_error(self, f"导入到打轴失败：\n{exc}")
+            show_fluent_error(self, _shell_text("导入到打轴失败：\n{error}", error=exc))
             return
         if not imported:
             return
@@ -1994,14 +2039,14 @@ class KrokHelperQtApp(QMainWindow):
                 create_fresh(inherit_audio=False)
             except Exception as exc:
                 logging.getLogger(__name__).exception("新建歌词打轴项目失败")
-                show_fluent_error(self, f"新建打轴项目失败：\n{exc}")
+                show_fluent_error(self, _shell_text("新建打轴项目失败：\n{error}", error=exc))
                 return
         else:
             store = getattr(timing_page, "_store", None)
             load_project = getattr(store, "load_project", None)
             if not callable(load_project):
                 show_fluent_error(
-                    self, "打轴模块不支持新建空项目，无法继续导入。"
+                    self, _shell_text("打轴模块不支持新建空项目，无法继续导入。")
                 )
                 return
             try:
@@ -2010,7 +2055,7 @@ class KrokHelperQtApp(QMainWindow):
                 load_project(ProjectService().create_project(), audio_path=None)
             except Exception as exc:
                 logging.getLogger(__name__).exception("新建歌词打轴项目失败")
-                show_fluent_error(self, f"新建打轴项目失败：\n{exc}")
+                show_fluent_error(self, _shell_text("新建打轴项目失败：\n{error}", error=exc))
                 return
 
         KrokHelperQtApp._finish_import_lyrics_to_timing(
@@ -2021,10 +2066,6 @@ class KrokHelperQtApp(QMainWindow):
         self, timing_page: object, lyrics_text: str
     ) -> None:
         """先异步保存当前 SUG 项目，保存成功后新建空项目并导入歌词。"""
-        from krok_helper.subtitle_render.frontend.dialogs.fluent_dialogs import (
-            fluent_error,
-        )
-
         if getattr(self, "_lyrics_timing_import_waiting_for_save", False):
             return
 
@@ -2036,10 +2077,8 @@ class KrokHelperQtApp(QMainWindow):
             or failed_signal is None
             or not callable(trigger_save)
         ):
-            fluent_error(
-                self,
-                "无法保存项目",
-                "歌词打轴模块不支持保存完成通知，无法在保存后新建项目。",
+            show_fluent_error(
+                self, _shell_text("歌词打轴模块不支持保存完成通知，无法在保存后新建项目。"), title=_shell_text("无法保存项目"),
             )
             return
 
@@ -2064,7 +2103,7 @@ class KrokHelperQtApp(QMainWindow):
                     if editor is not None:
                         editor._preserve_audio_on_project_load = False
                     logging.getLogger(__name__).exception("准备待保存打轴项目失败")
-                    fluent_error(self, "保存项目失败", str(exc))
+                    show_fluent_error(self, str(exc), title=_shell_text("保存项目失败"))
                     return
 
         self._lyrics_timing_import_waiting_for_save = True
@@ -2091,7 +2130,7 @@ class KrokHelperQtApp(QMainWindow):
 
         def on_failed(message: str) -> None:
             disconnect_callbacks()
-            fluent_error(self, "保存项目失败", str(message))
+            show_fluent_error(self, str(message), title=_shell_text("保存项目失败"))
 
         finished_signal.connect(on_saved)
         failed_signal.connect(on_failed)
@@ -2100,7 +2139,7 @@ class KrokHelperQtApp(QMainWindow):
         except Exception as exc:
             disconnect_callbacks()
             logging.getLogger(__name__).exception("发起歌词打轴项目保存失败")
-            fluent_error(self, "保存项目失败", str(exc))
+            show_fluent_error(self, str(exc), title=_shell_text("保存项目失败"))
             return
         if not started:
             # 未命名项目取消了「保存」对话框，或当前已有保存任务在进行中。
@@ -2118,13 +2157,13 @@ class KrokHelperQtApp(QMainWindow):
             return
         lyrics_timing_page = getattr(self, "lyrics_timing_page", None)
         if lyrics_timing_page is None or not hasattr(lyrics_timing_page, "import_lyrics_from_text"):
-            show_fluent_error(self, "打轴模块尚未准备好，无法导入歌词。")
+            show_fluent_error(self, _shell_text("打轴模块尚未准备好，无法导入歌词。"))
             return
         if getattr(self, "_lyrics_timing_import_waiting_for_save", False):
-            show_fluent_info(self, "正在保存当前打轴项目，请等待保存完成后再试。")
+            show_fluent_info(self, _shell_text("正在保存当前打轴项目，请等待保存完成后再试。"))
             return
         if KrokHelperQtApp._lyrics_timing_is_parsing_lyrics(lyrics_timing_page):
-            show_fluent_info(self, "打轴模块正在解析歌词，请稍后再试。")
+            show_fluent_info(self, _shell_text("打轴模块正在解析歌词，请稍后再试。"))
             return
 
         if KrokHelperQtApp._lyrics_timing_has_data(lyrics_timing_page):
@@ -2134,15 +2173,15 @@ class KrokHelperQtApp(QMainWindow):
 
             choice = fluent_choice(
                 self,
-                "打轴模块已有数据",
-                (
+                _shell_text("打轴模块已有数据"),
+                _shell_text(
                     "歌词打轴模块当前已有项目数据，继续导入将影响现有内容。\n"
                     "请选择处理方式：\n\n"
                     "· 保存后新建项目：先保存当前打轴项目，再新建空项目并导入新歌词\n"
                     "· 直接覆盖：不保存当前项目，直接用新歌词覆盖当前歌词内容\n"
                     "· 取消：中止本次导入，保留现有内容"
                 ),
-                ("保存后新建项目", "直接覆盖", "取消"),
+                (_shell_text("保存后新建项目"), _shell_text("直接覆盖"), _shell_text("取消")),
                 default=0,
             )
             if choice == 0:
@@ -2222,10 +2261,12 @@ class KrokHelperQtApp(QMainWindow):
         # Fluent 对话框没有 informativeText 那一层，正文直接拼在一起。
         show_fluent_warning(
             self,
-            "检测到上次的配置文件 settings.json 损坏，已使用默认值重建。\n\n"
-            f"原文件已备份到：\n{backup}\n\n"
-            "打轴模块的设置 / 词典 / 演唱者 / 网络词典缓存如丢失，可在「全局设置 → "
-            "工具 → 打轴模块数据导入」从原 StrangeUtaGame 目录或备份中恢复。",
+            _shell_text(
+                "检测到上次的配置文件 settings.json 损坏，已使用默认值重建。\n\n"
+                "原文件已备份到：\n{backup}\n\n"
+                "打轴模块的设置 / 词典 / 演唱者 / 网络词典缓存如丢失，可在「全局设置 → 工具 → 打轴模块数据导入」从原 StrangeUtaGame 目录或备份中恢复。",
+                backup=backup,
+            ),
         )
 
     def _check_lyrics_timing_crash_recovery(self) -> None:
@@ -2361,7 +2402,7 @@ class KrokHelperQtApp(QMainWindow):
             mode = OUTPUT_NAME_MODE_TEMPLATE
             self.set_output_name_templates(DEFAULT_ON_NAME_TEMPLATE, DEFAULT_OFF_NAME_TEMPLATE)
         if mode not in {OUTPUT_NAME_MODE_FIXED, OUTPUT_NAME_MODE_TEMPLATE}:
-            raise ProcessingError(f"不支持的输出命名模式: {mode}")
+            raise ProcessingError(_shell_text("不支持的输出命名模式: {mode}", mode=mode))
         self.output_name_mode_value = mode
 
     def set_output_name_templates(self, on_template: str, off_template: str) -> None:
@@ -2370,7 +2411,7 @@ class KrokHelperQtApp(QMainWindow):
 
     def _build_media_info(self, path: Path | None, label: str) -> str:
         if path is None:
-            return f"{label}: 时长未知"
+            return f"{label}: {tr('Workflow', '时长未知')}"
         cache_key = path.expanduser()
         cached_duration = self._media_duration_cache.get(cache_key)
         if cached_duration is not None:
@@ -2382,7 +2423,7 @@ class KrokHelperQtApp(QMainWindow):
             from krok_helper.media_tools import report_missing_tool
 
             report_missing_tool(exc)
-            return f"{label}: 时长未知"
+            return f"{label}: {tr('Workflow', '时长未知')}"
         duration_text = format_media_duration(info.duration)
         self._media_duration_cache[cache_key] = duration_text
         return f"{label}: {duration_text}"
@@ -2405,7 +2446,7 @@ class KrokHelperQtApp(QMainWindow):
         if self._update_checker is not None:
             return
         if status_label is not None:
-            status_label.setText("正在检查更新…")
+            set_update_status(status_label, "正在检查更新…")
         if trigger_button is not None:
             trigger_button.setEnabled(False)
         checker = UpdateChecker(settings, manual=manual, parent=self)
@@ -2436,7 +2477,7 @@ class KrokHelperQtApp(QMainWindow):
     ) -> None:
         if not isinstance(result, CheckResult):
             if manual:
-                show_fluent_error(self, "检查更新失败：返回结果无效。")
+                show_fluent_error(self, _shell_text("检查更新失败：返回结果无效。"))
             return
         # 手动检查可以使用设置页里的草稿；检查结束只记录检测结果。
         if result.ok and not result.skipped_due_to_cooldown:
@@ -2446,27 +2487,28 @@ class KrokHelperQtApp(QMainWindow):
             saved.save(self.settings)
         if result.skipped_due_to_cooldown:
             if status_label is not None:
-                status_label.setText(f"当前版本 v{APP_VERSION}")
+                set_update_status(status_label, "当前版本 v{version}", version=APP_VERSION)
             return
         if not result.ok:
             if status_label is not None:
-                status_label.setText("检查更新失败。")
+                set_update_status(status_label, "检查更新失败。")
             if manual:
                 details = "\n".join(
                     f"[{'OK' if not err else 'FAIL'}] {source} - {url}\n{err}"
                     for source, url, err in result.attempts
                 )
-                show_fluent_error(self, f"{result.error}\n\n{details}" if details else result.error)
+                error = localized_update_text(result.error)
+                show_fluent_error(self, f"{error}\n\n{details}" if details else error)
             return
         if not result.has_update or result.release is None:
             if status_label is not None:
                 remote = result.release.version if result.release is not None else APP_VERSION
-                status_label.setText(f"已是最新版本。当前 v{APP_VERSION}，远端 v{remote}。")
+                set_update_status(status_label, "已是最新版本。当前 v{version}，远端 v{remote}。", version=APP_VERSION, remote=remote)
             elif manual:
-                show_fluent_info(self, f"当前已经是最新版本：v{APP_VERSION}")
+                show_fluent_info(self, _shell_text("当前已经是最新版本：v{version}", version=APP_VERSION))
             return
         if status_label is not None:
-            status_label.setText(f"发现新版本 v{result.release.version}")
+            set_update_status(status_label, "发现新版本 v{version}", version=result.release.version)
         self._show_workbench_update_dialog(result, checker_settings)
 
     def _show_workbench_update_dialog(self, result: CheckResult, settings: UpdaterSettings) -> None:
@@ -2511,12 +2553,12 @@ class KrokHelperQtApp(QMainWindow):
         if active_labels:
             show_fluent_info(
                 self,
-                "以下任务仍在运行，请等待完成或取消后再更新：\n"
-                + "、".join(active_labels),
+                _shell_text("以下任务仍在运行，请等待完成或取消后再更新：\n{tasks}",
+                           tasks=_shell_text("、").join(active_labels)),
             )
             return
         if not result.release or not result.download_candidates:
-            show_fluent_error(self, "缺少更新下载信息，请到项目发布页手动下载。")
+            show_fluent_error(self, _shell_text("缺少更新下载信息，请到项目发布页手动下载。"))
             return
         settings = settings or UpdaterSettings.load(self.settings)
         if sys.platform == "darwin":
@@ -2527,10 +2569,10 @@ class KrokHelperQtApp(QMainWindow):
             from krok_helper.updater.progress_window import UpdateProgressWindow
             from krok_helper.updater.worker import LaunchUpdaterWorker
         except Exception as exc:  # noqa: BLE001
-            show_fluent_error(self, f"无法加载更新器：\n{exc}")
+            show_fluent_error(self, _shell_text("无法加载更新器：\n{error}", error=exc))
             return
         if not installer.is_updater_available():
-            show_fluent_info(self, "缺少 Updater.exe。请到项目发布页手动下载最新版本。")
+            show_fluent_info(self, _shell_text("缺少 Updater.exe。请到项目发布页手动下载最新版本。"))
             return
         from krok_helper.network import resolve_proxy
 
@@ -2548,6 +2590,7 @@ class KrokHelperQtApp(QMainWindow):
             # 运行时再拉 .sha256 旁车文件（代理不稳时可能拉取失败）。
             expected_sha256=result.primary_sha256,
             release_asset_names=tuple(asset.name for asset in result.release.assets),
+            locale=self.settings.ui_language,
         )
 
         # launch_updater 内部的 Updater.exe 自更新会发起网络下载（数秒到数十秒），
@@ -2569,8 +2612,9 @@ class KrokHelperQtApp(QMainWindow):
             if getattr(lr, "reason", "") == "用户取消更新":
                 return
             if not getattr(lr, "launched", False):
+                reason = localized_update_text(getattr(lr, "reason", _shell_text("未知错误")))
                 show_fluent_error(
-                    self, f"无法启动 Updater：\n{getattr(lr, 'reason', '未知错误')}"
+                    self, _shell_text("无法启动 Updater：\n{reason}", reason=reason)
                 )
                 return
             self.request_force_quit()
@@ -2602,7 +2646,8 @@ class KrokHelperQtApp(QMainWindow):
             controller.start(result, settings or UpdaterSettings.load(self.settings))
         except Exception as exc:
             self._macos_updater = None
-            show_fluent_error(self, f"无法启动 macOS 更新器：\n{exc}")
+            error = localized_update_text(error_detail(exc))
+            show_fluent_error(self, _shell_text("无法启动 macOS 更新器：\n{error}", error=error))
 
     def _verify_macos_update_recovery(self) -> None:
         """Require fresh recovery writes before accepting installation.
@@ -2618,7 +2663,7 @@ class KrokHelperQtApp(QMainWindow):
 
             for thread in (store._save_thread, store._bg_save_thread):
                 if thread is not None and thread.isRunning() and not thread.wait(3000):
-                    raise ProcessingError("歌词打轴项目仍在保存，请稍后重试更新。")
+                    raise ProcessingError(_shell_text("歌词打轴项目仍在保存，请稍后重试更新。"))
             try:
                 SugProjectParser.save(
                     store.project, str(store.get_temp_path()),
@@ -2626,10 +2671,10 @@ class KrokHelperQtApp(QMainWindow):
                     media_path=store.get_saveable_media_path(),
                 )
             except Exception as exc:
-                raise ProcessingError(f"无法保存歌词打轴恢复数据：{exc}") from exc
+                raise ProcessingError(_shell_text("无法保存歌词打轴恢复数据：{error}", error=exc)) from exc
         subtitle = getattr(self, "subtitle_render_page", None)
         if subtitle is not None and not subtitle.flush_unsaved():
-            raise ProcessingError("无法保存字幕项目恢复数据，请检查磁盘空间和写入权限。")
+            raise ProcessingError(_shell_text("无法保存字幕项目恢复数据，请检查磁盘空间和写入权限。"))
 
     def _prepare_macos_update_relaunch(self) -> None:
         """Sparkle owns termination; only persist and stop resources here."""
@@ -2638,15 +2683,15 @@ class KrokHelperQtApp(QMainWindow):
 
     def _resolve_output_name_mode(self) -> str:
         if self.output_name_mode_value not in {OUTPUT_NAME_MODE_FIXED, OUTPUT_NAME_MODE_TEMPLATE}:
-            raise ProcessingError("输出命名模式无效，请重新选择。")
+            raise ProcessingError(_shell_text("输出命名模式无效，请重新选择。"))
         return self.output_name_mode_value
 
     def _resolve_output_name_templates(self, *, require_valid: bool) -> tuple[str, str]:
         on_template = self.on_name_template_value or DEFAULT_ON_NAME_TEMPLATE
         off_template = self.off_name_template_value or DEFAULT_OFF_NAME_TEMPLATE
         if require_valid:
-            on_template = validate_output_name_template(on_template, "原唱")
-            off_template = validate_output_name_template(off_template, "伴奏")
+            on_template = validate_output_name_template(on_template, _shell_text("原唱"))
+            off_template = validate_output_name_template(off_template, _shell_text("伴奏"))
         return on_template, off_template
 
     def _resolve_ffmpeg_dir(self) -> Path | None:
@@ -2654,7 +2699,7 @@ class KrokHelperQtApp(QMainWindow):
             return None
         path = Path(self.ffmpeg_dir_text).expanduser()
         if not path.is_dir():
-            raise ProcessingError("所选 ffmpeg 目录无效，请重新选择。")
+            raise ProcessingError(_shell_text("所选 ffmpeg 目录无效，请重新选择。"))
         return path
 
     def request_force_quit(self) -> None:
@@ -2720,7 +2765,7 @@ class KrokHelperQtApp(QMainWindow):
     def closeEvent(self, event) -> None:  # noqa: N802
         settings_dialogs = getattr(self, "_settings_dialogs", None)
         if settings_dialogs is not None and settings_dialogs.media_tools_busy():
-            show_fluent_info(self, "FFmpeg 安装或检测仍在运行，请等待完成后再退出。")
+            show_fluent_info(self, _shell_text("FFmpeg 安装或检测仍在运行，请等待完成后再退出。"))
             event.ignore()
             return
         if getattr(self, "_force_quitting_for_update", False):
@@ -2748,14 +2793,13 @@ class KrokHelperQtApp(QMainWindow):
         except Exception:
             audio_separation_busy = False
         if self._running_background_tasks() or subtitle_busy:
-            show_fluent_info(self, "当前后台任务仍在运行，请等待完成后再关闭窗口。")
+            show_fluent_info(self, _shell_text("当前后台任务仍在运行，请等待完成后再关闭窗口。"))
             event.ignore()
             return
         if audio_separation_busy and not ask_fluent_confirm(
             self,
-            "音频分离任务仍在运行。现在退出会停止当前任务并关闭工作台启动的 PyMSS 服务，"
-            "外部服务中的请求可能仍会继续。是否停止任务并退出？",
-            yes_text="停止任务并退出",
+            _shell_text("音频分离任务仍在运行。现在退出会停止当前任务并关闭工作台启动的 PyMSS 服务，外部服务中的请求可能仍会继续。是否停止任务并退出？"),
+            yes_text=_shell_text("停止任务并退出"),
         ):
             event.ignore()
             return
@@ -2767,7 +2811,7 @@ class KrokHelperQtApp(QMainWindow):
         if not self._shutdown_audio_separation():
             show_fluent_warning(
                 self,
-                "PyMSS 服务未能正常停止，请稍后重试或先在音频分离页面停止服务。",
+                _shell_text("PyMSS 服务未能正常停止，请稍后重试或先在音频分离页面停止服务。"),
             )
             event.ignore()
             return
@@ -2837,9 +2881,11 @@ class KrokHelperQtApp(QMainWindow):
             logging.getLogger(__name__).warning("音频合成页收尾失败", exc_info=True)
 
     def _confirm_unsaved_projects(self, event, pages=None) -> bool:
+        from krok_helper.subtitle_render.contracts import SubtitleProjectState
+
         candidates = pages or (
-            ("歌词打轴", getattr(self, "lyrics_timing_page", None)),
-            ("字幕视频生成", getattr(self, "subtitle_render_page", None)),
+            (_shell_text("歌词打轴"), getattr(self, "lyrics_timing_page", None)),
+            (_shell_text("字幕视频生成"), getattr(self, "subtitle_render_page", None)),
         )
         dirty_pages: list[tuple[str, object]] = []
         for label, page in candidates:
@@ -2851,11 +2897,12 @@ class KrokHelperQtApp(QMainWindow):
                 if state is not None and hasattr(state, "dirty"):
                     dirty = bool(state.dirty)
                     status_factory = getattr(state, "status_text", None)
-                    status = (
-                        status_factory() if callable(status_factory) else None
-                    )
+                    if isinstance(state, SubtitleProjectState):
+                        status = _subtitle_status_text(state) if state.has_project else None
+                    else:
+                        status = status_factory() if callable(status_factory) else None
                     if status:
-                        label = f"{label}（{status}）"
+                        label = _shell_text("{label}（{status}）", label=label, status=status)
                 else:
                     dirty = bool(
                         hasattr(page, "has_unsaved_changes")
@@ -2879,11 +2926,10 @@ class KrokHelperQtApp(QMainWindow):
 
         choice = fluent_choice(
             self,
-            "未保存的更改",
-            "以下项目有未保存的更改：\n\n"
-            + "\n".join(f"• {label}" for label, _page in dirty_pages)
-            + "\n\n是否在退出前全部保存？",
-            ("全部保存", "全部放弃", "取消"),
+            _shell_text("未保存的更改"),
+            _shell_text("以下项目有未保存的更改：\n\n{projects}\n\n是否在退出前全部保存？",
+                       projects="\n".join(f"• {label}" for label, _page in dirty_pages)),
+            (_shell_text("全部保存"), _shell_text("全部放弃"), _shell_text("取消")),
             default=0,
         )
 
@@ -2926,7 +2972,7 @@ class KrokHelperQtApp(QMainWindow):
         """Save one embedded page and wait for SUG's asynchronous save result."""
         trigger_save = getattr(page, "trigger_save", None)
         if not callable(trigger_save):
-            show_fluent_error(self, f"{label}模块无法保存当前项目。")
+            show_fluent_error(self, _shell_text("{label}模块无法保存当前项目。", label=label))
             return False
 
         store = getattr(page, "_store", None)
@@ -2973,7 +3019,7 @@ class KrokHelperQtApp(QMainWindow):
             if state["timeout"]:
                 show_fluent_error(
                     self,
-                    f"等待{label}项目保存完成超时，工作台将保持打开。",
+                    _shell_text("等待{label}项目保存完成超时，工作台将保持打开。", label=label),
                 )
                 return False
             if state["error"]:
@@ -2987,7 +3033,7 @@ class KrokHelperQtApp(QMainWindow):
             except Exception:
                 return bool(state["finished"] or result is True)
         except Exception as exc:
-            show_fluent_error(self, f"{label}项目保存失败：\n{exc}")
+            show_fluent_error(self, _shell_text("{label}项目保存失败：\n{error}", label=label, error=exc))
             return False
         finally:
             if supports_async_wait:
@@ -3007,7 +3053,7 @@ class KrokHelperQtApp(QMainWindow):
         if page is None:
             return True
         if not KrokHelperQtApp._confirm_unsaved_projects(
-            self, event, (("歌词打轴", page),)
+            self, event, ((_shell_text("歌词打轴"), page),)
         ):
             return False
         KrokHelperQtApp._finalize_lyrics_timing_shutdown(self)
@@ -3102,7 +3148,7 @@ def _install_global_excepthook() -> None:
                             )
                 show_fluent_error(
                     None,
-                    f"发生未处理的错误，操作已中断：\n\n{exc_type.__name__}: {exc_value}",
+                    _shell_text("发生未处理的错误，操作已中断：\n\n{kind}: {error}", kind=exc_type.__name__, error=exc_value),
                 )
         except Exception:
             pass
@@ -3113,10 +3159,9 @@ def _install_global_excepthook() -> None:
 
 def launch_qt_app() -> int:
     set_explicit_app_user_model_id("KaraokeStudio.Desktop")
-    sync_fluent_ui_fonts()
     _install_global_excepthook()
     app = QApplication.instance() or QApplication([])
-    app.setFont(build_app_ui_font())
+    apply_language(load_app_settings().ui_language)
     app_icon = load_taskbar_icon()
     # Keep the system-rendered bundle icon in the Dock for macOS builds.
     if app_icon is not None and not (

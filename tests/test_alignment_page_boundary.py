@@ -153,6 +153,44 @@ def test_settings_round_trip_through_the_page(page) -> None:
     assert isinstance(custom_dir, str)
 
 
+def test_switch_ui_language_keeps_the_waveform_and_controls(page, monkeypatch) -> None:
+    from krok_helper.alignment import page as alignment_ui
+    from krok_helper.localization import apply_language
+
+    widget, _ = page
+    widget.resize(960, 800)
+    widget.show()
+    monkeypatch.setattr(alignment_ui, "save_app_settings", lambda settings: None)
+    wave = widget.waveform_view
+    sample = WaveformData(path=Path("原唱.wav"), duration=90, peaks_per_second=1, peaks=[0.5] * 90)
+    wave.set_waveforms(video_waveform=sample, audio_waveform=sample)
+    widget.align_target_audio_radio.setChecked(True)
+    wave.set_offset(1.25)
+    wave.set_playhead(12.5)
+    wave.set_trim_end(75)
+    wave.view_start_seconds = 8
+    widget.align_volume_slider.setValue(65)
+    widget.set_name_templates("{video_name}_原版", "{audio_name}_原唱")
+    try:
+        for code, name in (("ja_JP", "自動調整"), ("en_US", "Auto-align"), ("zh_CN", "自动对齐")):
+            apply_language(code)
+            widget.retranslate_ui()
+            QApplication.processEvents()
+            assert widget.align_auto_button.text() == name
+            button = widget.align_auto_button
+            assert button.width() <= max(button.minimumWidth(), button.sizeHint().width())
+            status = widget.align_status_label
+            assert status.mapTo(widget, status.rect().topRight()).x() < widget.width()
+            assert widget.waveform_view is wave and wave.video_waveform is sample
+            assert (wave.offset_seconds, wave.playhead_seconds, wave.view_start_seconds) == (1.25, 12.5, 8)
+            assert wave.trim_end_seconds == 75
+            assert widget.align_target_audio_radio.isChecked()
+            assert widget.align_volume_slider.value() == 65
+            assert widget.name_templates() == ("{video_name}_原版", "{audio_name}_原唱")
+    finally:
+        apply_language("zh_CN")
+
+
 def test_materials_land_in_the_cards(page) -> None:
     widget, _ = page
 

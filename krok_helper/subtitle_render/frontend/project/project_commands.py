@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+from krok_helper.subtitle_render.frontend.widgets.text import t
+from krok_helper.subtitle_render.frontend.render_text import file_filter
+
 from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
@@ -131,9 +134,9 @@ class ProjectCommandController:
             return True
         choice = choose(
             parent,
-            "未保存的改动",
-            "当前项目有未保存的改动，是否先保存？",
-            ["保存", "放弃", "取消"],
+            t("未保存的改动"),
+            t("当前项目有未保存的改动，是否先保存？"),
+            [t("保存"), t("放弃"), t("取消")],
             default=2,
         )
         if choice not in (0, 1):
@@ -156,9 +159,9 @@ class ProjectCommandController:
         )
         path_text, _selected_filter = choose_file(
             parent,
-            "打开字幕渲染项目",
+            t("打开字幕渲染项目"),
             start_dir,
-            self.project_filter,
+            file_filter(self.project_filter),
         )
         return Path(path_text) if path_text else None
 
@@ -198,9 +201,9 @@ class ProjectCommandController:
             start = str(directory / f"{name}{self.project_suffix}")
         path_text, _selected_filter = choose_file(
             parent,
-            "保存字幕渲染项目",
+            t("保存字幕渲染项目"),
             start,
-            self.project_filter,
+            file_filter(self.project_filter),
         )
         if not path_text:
             return None
@@ -234,10 +237,9 @@ class ProjectCommandController:
 
         choice = choose(
             parent,
-            "项目文件已被外部修改",
-            f"磁盘上的项目文件在打开或上次保存后发生了变化：\n"
-            f"{path}\n\n直接覆盖可能丢失其他程序的修改。",
-            ("覆盖", "另存为", "取消"),
+            t("项目文件已被外部修改"),
+            t("磁盘上的项目文件在打开或上次保存后发生了变化：\n{path}\n\n直接覆盖可能丢失其他程序的修改。", path=path),
+            (t("覆盖"), t("另存为"), t("取消")),
             default=2,
         )
         if choice == 0:

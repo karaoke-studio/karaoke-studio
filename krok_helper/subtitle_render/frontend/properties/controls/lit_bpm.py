@@ -15,6 +15,7 @@ from qfluentwidgets import CaptionLabel, CheckBox, PushButton
 from krok_helper.ffmpeg import _build_subprocess_kwargs
 from krok_helper.subtitle_render.domain.models import Style
 from .inputs import WheelFocusedComboBox, WheelFocusedDoubleSpinBox
+from ..text import add_choice, bind, caption
 
 
 class MediaBpmWorker(QObject):
@@ -86,7 +87,7 @@ class LitBpmControls(QWidget):
         self._waiting = 0
         root = QVBoxLayout(self)
         root.setContentsMargins(0, 0, 0, 0)
-        self.enabled = CheckBox("按 BPM 计算（每盏灯一拍）", self)
+        self.enabled = caption(CheckBox("按 BPM 计算（每盏灯一拍）", self))
         root.addWidget(self.enabled)
         row = QHBoxLayout()
         self.bpm = WheelFocusedDoubleSpinBox(self)
@@ -96,7 +97,7 @@ class LitBpmControls(QWidget):
         self.bpm.setSuffix(" BPM")
         self.bpm.setMinimumWidth(180)
         row.addWidget(self.bpm)
-        self.detect = PushButton("自动检测", self)
+        self.detect = caption(PushButton("自动检测", self))
         self.detect.clicked.connect(self._detect_or_cancel)
         row.addWidget(self.detect)
         row.addStretch()
@@ -108,7 +109,7 @@ class LitBpmControls(QWidget):
         self.summary = CaptionLabel("", self)
         self.summary.setWordWrap(True)
         root.addWidget(self.summary)
-        self.status = CaptionLabel("使用背景视频音轨或当前独立音频检测", self)
+        self.status = caption(CaptionLabel("使用背景视频音轨或当前独立音频检测", self))
         self.status.setWordWrap(True)
         root.addWidget(self.status)
         self.enabled.toggled.connect(self._toggle)
@@ -125,7 +126,7 @@ class LitBpmControls(QWidget):
             self.cancel()
             self._source = source
             self._clear_candidates()
-            self.status.setText("音源已更新，可自动检测或手动输入 BPM")
+            bind(self.status.setText, "音源已更新，可自动检测或手动输入 BPM")
 
     def _current_source(self):
         self._source_error = False
@@ -148,10 +149,9 @@ class LitBpmControls(QWidget):
 
     def _refresh_summary(self):
         beat = 60_000 / self.bpm.value()
-        self.summary.setText(
-            f"每拍 {beat:.3f}ms，{self._number} 盏灯倒计时 "
-            f"{self._number * beat:.3f}ms；持续时间含结束等待 {self._waiting}ms。"
-        )
+        bind(self.summary.setText,
+             "每拍 {beat:.3f}ms，{count} 盏灯倒计时 {duration:.3f}ms；持续时间含结束等待 {waiting}ms。",
+             beat=beat, count=self._number, duration=self._number * beat, waiting=self._waiting)
 
     def _edit(self, *_args):
         if not self._syncing:
@@ -170,7 +170,7 @@ class LitBpmControls(QWidget):
 
     def _clear_candidates(self):
         self.candidates.clear()
-        self.candidates.addItem("检测后自动填入，可选半速 / 原值 / 倍速")
+        add_choice(self.candidates, "检测后自动填入，可选半速 / 原值 / 倍速")
 
     def _detect_or_cancel(self):
         if self._worker is None:
@@ -192,8 +192,8 @@ class LitBpmControls(QWidget):
         from strange_uta_game.frontend.editor.timing import task_runner
 
         self._worker = MediaBpmWorker(self._source[0], self._source[1])
-        self.detect.setText("取消检测")
-        self.status.setText("正在检测音轨 BPM，完成后自动填入…")
+        bind(self.detect.setText, "取消检测")
+        bind(self.status.setText, "正在检测音轨 BPM，完成后自动填入…")
         task_runner.start_task(
             self, self._worker, on_finished=self._finished, on_error=self._error,
             is_current=self._is_current,
@@ -211,12 +211,12 @@ class LitBpmControls(QWidget):
         if self._worker is not None:
             self._worker.request_cancel()
             self._worker = None
-            self.detect.setText("自动检测")
-            self.status.setText("检测已取消，可手动输入或重新检测 BPM")
+            bind(self.detect.setText, "自动检测")
+            bind(self.status.setText, "检测已取消，可手动输入或重新检测 BPM")
 
     def _finished(self, result):
         self._worker = None
-        self.detect.setText("自动检测")
+        bind(self.detect.setText, "自动检测")
         try:
             bpm = float(result["bpm"])
             confidence = float(result["confidence"])
@@ -225,7 +225,7 @@ class LitBpmControls(QWidget):
             if not math.isfinite(confidence) or confidence < 0.05:
                 raise ValueError
         except (TypeError, KeyError, ValueError):
-            self.status.setText("未能可靠识别 BPM，请手动输入或重新检测")
+            bind(self.status.setText, "未能可靠识别 BPM，请手动输入或重新检测")
             return
         detected_index = 0
         for value, label in ((bpm / 2, "半速"), (bpm, "检测值"), (bpm * 2, "倍速")):
@@ -234,7 +234,7 @@ class LitBpmControls(QWidget):
                     detected_index = self.candidates.count()
                 self.candidates.addItem(f"{value:g} BPM（{label}）", userData=value)
         self.candidates.setCurrentIndex(detected_index)
-        self.status.setText("已填入检测值，可选择半速 / 原值 / 倍速或手动修改")
+        bind(self.status.setText, "已填入检测值，可选择半速 / 原值 / 倍速或手动修改")
 
     def _choose(self, index):
         value = self.candidates.itemData(index) if index >= 0 else None
@@ -246,5 +246,5 @@ class LitBpmControls(QWidget):
 
     def _error(self, _message):
         self._worker = None
-        self.detect.setText("自动检测")
-        self.status.setText("检测失败，请检查音轨和 FFmpeg 配置，或手动输入 BPM")
+        bind(self.detect.setText, "自动检测")
+        bind(self.status.setText, "检测失败，请检查音轨和 FFmpeg 配置，或手动输入 BPM")

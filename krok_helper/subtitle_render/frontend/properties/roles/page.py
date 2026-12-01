@@ -17,6 +17,7 @@ from krok_helper.subtitle_render.frontend.properties.controls.layout import (
 )
 from krok_helper.subtitle_render.frontend.widgets.theme import palette, themed
 from krok_helper.subtitle_render.frontend.properties.controls.widgets import FolderTabPanel
+from ..text import bind, caption
 
 
 class RolePropertyPageBuilder:
@@ -144,8 +145,8 @@ class RolePropertyPageBuilder:
 
         # 斜体勾选框已按字体槽纳入上方四个页面（日文-主文字为主组，其余三槽
         # 与描边 2 同一套三态跟随），不再放在卡片底部。
-        host._ruby_anchor_check = CheckBox("参与注音高度计算", section)
-        host._ruby_anchor_check.setToolTip("该角色的注音参与高度计算")
+        host._ruby_anchor_check = caption(CheckBox("参与注音高度计算", section))
+        bind(host._ruby_anchor_check.setToolTip, "该角色的注音参与高度计算")
         host._ruby_anchor_check.toggled.connect(
             lambda checked: host._update_style(affects_ruby_anchor=checked)
         )
@@ -153,10 +154,8 @@ class RolePropertyPageBuilder:
         # ResponsivePropertyPair 按两张卡片 sizeHint 宽度之和判定是否并排，
         # 文字按钮的最小宽度会显著抬高字体卡的横向宽度，非最大化窗口下
         # 会把颜色卡和字体卡提前挤成上下堆叠。
-        host._apply_font_to_roles_button = PushButton("应用到其他角色", section)
-        host._apply_font_to_roles_button.setToolTip(
-            "把当前方案的字体设置（主文字/注音 × 日文/英数）应用到其他角色。"
-        )
+        host._apply_font_to_roles_button = caption(PushButton("应用到其他角色", section))
+        bind(host._apply_font_to_roles_button.setToolTip, "把当前方案的字体设置（主文字/注音 × 日文/英数）应用到其他角色。")
         host._apply_font_to_roles_button.setCursor(Qt.CursorShape.PointingHandCursor)
         host._apply_font_to_roles_button.clicked.connect(
             lambda _checked=False: host._on_apply_font_to_roles_requested()

@@ -13,6 +13,7 @@ from krok_helper.subtitle_render.n3.project_import import (
     ProgressCallback,
     load_n3proj,
 )
+from krok_helper.subtitle_render.frontend.workflow.ui_text import t
 
 
 FilePicker = Callable[..., tuple[str, str]]
@@ -33,9 +34,9 @@ class N3ProjectImportController:
         )
         path_text, _selected_filter = choose_file(
             parent,
-            "导入 NicoKaraMaker3 项目",
+            t("导入 NicoKaraMaker3 项目"),
             start_dir,
-            N3_PROJECT_FILTER,
+            t(N3_PROJECT_FILTER),
         )
         return Path(path_text) if path_text else None
 

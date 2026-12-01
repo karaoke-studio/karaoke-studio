@@ -45,6 +45,7 @@ from PyQt6.QtWidgets import (
 )
 
 from krok_helper.subtitle_render.frontend.widgets.theme import palette, themed
+from ..text import PropertyPopover, bind, caption, t as translate
 
 
 @dataclass(frozen=True)
@@ -731,7 +732,7 @@ class TimingHelpCanvas(QWidget):
             painter.drawText(
                 QRectF(ctx["left"], ctx["handle_top"] + ctx["handle_h"] + 3.0, ctx["width"], 16.0),
                 Qt.AlignmentFlag.AlignCenter,
-                "基准位置（0 ms）",
+                translate("基准位置（0 ms）"),
             )
 
         ms = int(round(wave * 500.0 / 50.0) * 50)
@@ -765,7 +766,7 @@ class TimingHelpCanvas(QWidget):
         painter.drawText(
             QRectF(section_end_x, ctx["lane_top"], next_sec_x - section_end_x, ctx["lane_h"]),
             Qt.AlignmentFlag.AlignCenter,
-            "间奏",
+            translate("间奏"),
         )
 
         # Section-end divider line.
@@ -1197,8 +1198,8 @@ class TimingHelpCanvas(QWidget):
         label_font = _ui_font(7.5, bold=True)
         painter.setFont(label_font)
         painter.setPen(QColor(p.text_secondary))
-        painter.drawText(QRectF(ctx["left"], 20.0, 42.0, 26.0), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, "注音")
-        painter.drawText(QRectF(ctx["left"], 62.0, 42.0, 34.0), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, "正文")
+        painter.drawText(QRectF(ctx["left"], 20.0, 42.0, 26.0), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, translate("注音"))
+        painter.drawText(QRectF(ctx["left"], 62.0, 42.0, 34.0), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, translate("正文"))
 
         # Top bar: 3 ruby characters (あ, い, う) grouped into 2 timing checkpoints: [あ い] (68%) + [う] (32%).
         ruby_top, ruby_h = 20.0, 26.0
@@ -1230,8 +1231,8 @@ class TimingHelpCanvas(QWidget):
         # Small checkpoint badges above ruby bar.
         painter.setFont(_ui_font(6.8))
         painter.setPen(QColor(p.text_hint))
-        painter.drawText(QRectF(left, 5.0, seg_split_x - left, 14.0), Qt.AlignmentFlag.AlignCenter, "时间段 1（2 字）")
-        painter.drawText(QRectF(seg_split_x, 5.0, right - seg_split_x, 14.0), Qt.AlignmentFlag.AlignCenter, "时间段 2（1 字）")
+        painter.drawText(QRectF(left, 5.0, seg_split_x - left, 14.0), Qt.AlignmentFlag.AlignCenter, translate("时间段 1（2 字）"))
+        painter.drawText(QRectF(seg_split_x, 5.0, right - seg_split_x, 14.0), Qt.AlignmentFlag.AlignCenter, translate("时间段 2（1 字）"))
 
         # Bottom bar: 2 main kanji characters ("漢", "字") with animated split position.
         main_top, main_h = 62.0, 34.0
@@ -1397,7 +1398,7 @@ class TimingHelpCanvas(QWidget):
             painter.drawText(
                 QRectF(ctx["left"], row2_y + rh + 6.0, ctx["width"], 16.0),
                 Qt.AlignmentFlag.AlignCenter,
-                "关闭：自动压缩避让，跨页不重叠",
+                translate("关闭：自动压缩避让，跨页不重叠"),
             )
         return ("行间重叠：开启" if overlap_on else "行间重叠：关闭（自动避让）"), overlap_on
 
@@ -1416,7 +1417,7 @@ class TimingHelpCanvas(QWidget):
         tl_right = tl_left + tl_w
         painter.setFont(_ui_font(7.2, bold=True))
         painter.setPen(QColor(p.text_secondary))
-        painter.drawText(QRectF(tl_left, 8.0, tl_w, 16.0), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, "残余冲突时刻")
+        painter.drawText(QRectF(tl_left, 8.0, tl_w, 16.0), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, translate("残余冲突时刻"))
 
         # Two overlapping track bars.
         bar1 = QRectF(tl_left + 4.0, 32.0, 126.0, 22.0)
@@ -1451,8 +1452,8 @@ class TimingHelpCanvas(QWidget):
         text_col = QColor("#E5E7EB" if dark else "#1F2937")
         painter.setFont(_ui_font(7.4, bold=True))
         painter.setPen(text_col)
-        painter.drawText(QRectF(bar1.left() + 6.0, bar1.top(), 62.0, bar1.height()), Qt.AlignmentFlag.AlignVCenter, "页1 走字")
-        painter.drawText(QRectF(bar2.left() + 6.0, bar2.top(), 90.0, bar2.height()), Qt.AlignmentFlag.AlignVCenter, "页2 提前上屏")
+        painter.drawText(QRectF(bar1.left() + 6.0, bar1.top(), 62.0, bar1.height()), Qt.AlignmentFlag.AlignVCenter, translate("页1 走字"))
+        painter.drawText(QRectF(bar2.left() + 6.0, bar2.top(), 90.0, bar2.height()), Qt.AlignmentFlag.AlignVCenter, translate("页2 提前上屏"))
 
         # Vertical playhead at conflict instant.
         playhead_x = conflict_x + 22.0
@@ -1465,7 +1466,7 @@ class TimingHelpCanvas(QWidget):
         scr = QRectF(scr_x, 22.0, scr_w, 72.0)
         painter.setFont(_ui_font(7.2, bold=True))
         painter.setPen(QColor(p.text_secondary))
-        painter.drawText(QRectF(scr_x, 8.0, scr_w, 14.0), Qt.AlignmentFlag.AlignCenter, "画面效果")
+        painter.drawText(QRectF(scr_x, 8.0, scr_w, 14.0), Qt.AlignmentFlag.AlignCenter, translate("画面效果"))
 
         painter.setPen(QPen(QColor(p.card_border), 1.0))
         painter.setBrush(QColor("#11141B"))
@@ -1539,12 +1540,12 @@ class TimingHelpCanvas(QWidget):
         painter.drawText(
             QRectF(left_scr.left(), 6.0, scr_w, 15.0),
             Qt.AlignmentFlag.AlignCenter,
-            "单行页（无冲突）",
+            translate("单行页（无冲突）"),
         )
         painter.drawText(
             QRectF(right_scr.left(), 6.0, scr_w, 15.0),
             Qt.AlignmentFlag.AlignCenter,
-            "上页底行未退场（冲突）",
+            translate("上页底行未退场（冲突）"),
         )
 
         row1_y = scr_y + scr_h - 54.0
@@ -1593,7 +1594,7 @@ class TimingHelpCanvas(QWidget):
         painter.drawRoundedRect(solo_rect, 3.0, 3.0)
         painter.setFont(_ui_font(7.0, bold=True))
         painter.setPen(QColor("#FFFFFF"))
-        painter.drawText(solo_rect, Qt.AlignmentFlag.AlignCenter, "单行孤句")
+        painter.drawText(solo_rect, Qt.AlignmentFlag.AlignCenter, translate("单行孤句"))
 
         if t > 0.12:
             ax = left_scr.right() - 7.5
@@ -1618,7 +1619,7 @@ class TimingHelpCanvas(QWidget):
         painter.drawRoundedRect(prev_rect, 3.0, 3.0)
         painter.setFont(_ui_font(6.8, bold=True))
         painter.setPen(QColor("#DBEAFE"))
-        painter.drawText(prev_rect, Qt.AlignmentFlag.AlignCenter, "上页 T2 占底")
+        painter.drawText(prev_rect, Qt.AlignmentFlag.AlignCenter, translate("上页 T2 占底"))
 
         # Gentle downward probe and bounce back to T1 during transition.
         probe_dip = 6.5 * (4.0 * t * (1.0 - t)) if 0.0 < t < 1.0 else 0.0
@@ -1694,12 +1695,12 @@ class TimingHelpCanvas(QWidget):
         painter.drawText(
             QRectF(left_stage.left(), 6.0, stage_w, 15.0),
             Qt.AlignmentFlag.AlignCenter,
-            "斜体字形（负边距）",
+            translate("斜体字形（负边距）"),
         )
         painter.drawText(
             QRectF(right_stage.left(), 6.0, stage_w, 15.0),
             Qt.AlignmentFlag.AlignCenter,
-            "标点符号（负边距）",
+            translate("标点符号（负边距）"),
         )
 
         outer_fill = QColor(59, 130, 246, 46)
@@ -1803,7 +1804,7 @@ class TimingHelpCanvas(QWidget):
         return ("文字咬合：开启" if is_on else "文字咬合：关闭"), is_on
 
 
-class TimingHelpPopover(QFrame):
+class TimingHelpPopover(PropertyPopover):
     """Floating theme-aware card displaying the live animation and caption."""
 
     def __init__(self, key: str, parent: Optional[QWidget] = None) -> None:
@@ -1828,7 +1829,7 @@ class TimingHelpPopover(QFrame):
         header = QHBoxLayout()
         header.setContentsMargins(0, 0, 0, 0)
         header.setSpacing(6)
-        self._title_label = QLabel(self._spec.title, self)
+        self._title_label = caption(QLabel(self._spec.title, self))
         self._title_label.setObjectName("TimingHelpTitle")
         header.addWidget(self._title_label)
         header.addStretch(1)
@@ -1846,7 +1847,7 @@ class TimingHelpPopover(QFrame):
         )
         layout.addWidget(self._canvas)
 
-        self._summary_label = QLabel(self._spec.summary, self)
+        self._summary_label = caption(QLabel(self._spec.summary, self))
         self._summary_label.setObjectName("TimingHelpSummary")
         self._summary_label.setWordWrap(True)
         self._summary_label.setFixedWidth(self._canvas.width())
@@ -1989,7 +1990,7 @@ class TimingHelpButton(QToolButton):
         self._hovered = False
 
         self.setObjectName(f"TimingHelpButton_{key}")
-        self.setAccessibleName(f"{self._spec.title}说明")
+        bind(self.setAccessibleName, f"{self._spec.title}说明")
         self.setFixedSize(16, 16)
         self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.setCursor(Qt.CursorShape.WhatsThisCursor)

@@ -16,6 +16,7 @@ from PyQt6.QtWidgets import QHBoxLayout, QStackedWidget, QVBoxLayout, QWidget
 from qfluentwidgets import FluentIcon as FIF
 
 from krok_helper.workspace_switcher import WorkspaceSwitcher
+from krok_helper.localization import tr
 
 TAB_ALIGNMENT = "alignment"
 TAB_SEPARATION = "separation"
@@ -46,24 +47,17 @@ class AudioProcessingPage(QWidget):
         switcher_row = QHBoxLayout()
         switcher_row.setContentsMargins(4, 2, 4, 10)
         self._pivot = WorkspaceSwitcher(self)
-        self._pivot.addItem(
-            routeKey=TAB_ALIGNMENT,
-            text="波形对齐",
-            onClick=lambda _checked=False: self.switch_tab(TAB_ALIGNMENT),
-            icon=FIF.ALIGNMENT,
-        )
-        self._pivot.addItem(
-            routeKey=TAB_SEPARATION,
-            text="音频分离",
-            onClick=lambda _checked=False: self.switch_tab(TAB_SEPARATION),
-            icon=FIF.MIX_VOLUMES,
-        )
+        tabs = [
+            (TAB_ALIGNMENT, "波形对齐", FIF.ALIGNMENT),
+            (TAB_SEPARATION, "音频分离", FIF.MIX_VOLUMES),
+        ]
         if merge_page is not None:
-            self._pivot.addItem(
-                routeKey=TAB_MERGE,
-                text="音频合成",
-                onClick=lambda _checked=False: self.switch_tab(TAB_MERGE),
-                icon=FIF.MUSIC,
+            tabs.append((TAB_MERGE, "音频合成", FIF.MUSIC))
+        self._tab_buttons = {}
+        for route, title, icon in tabs:
+            self._tab_buttons[title] = self._pivot.addItem(
+                routeKey=route, text=tr("MediaTabs", title), icon=icon,
+                onClick=lambda _checked=False, key=route: self.switch_tab(key),
             )
         switcher_row.addWidget(self._pivot, 0)
         switcher_row.addStretch(1)
@@ -85,6 +79,13 @@ class AudioProcessingPage(QWidget):
         if initial not in self._pages:
             initial = TAB_ALIGNMENT
         self.switch_tab(initial, persist=False)
+
+    def retranslate_ui(self) -> None:
+        for title, button in self._tab_buttons.items():
+            button.setText(tr("MediaTabs", title))
+            button.updateGeometry()
+        self._pivot.layout().activate()
+        self._pivot.setCurrentItem(self.current_tab())
 
     def _settings_ns(self) -> dict:
         namespace = getattr(self._settings, "pymss", None)

@@ -752,6 +752,8 @@ def _classify_lock_entries(entries):
     只有能查到真实镜像名、且镜像名属于本程序白名单的进程可结束。RM 友好名
     可本地化、也不能证明进程身份，查询不到镜像路径时必须保守地只展示。
     """
+    from krok_helper.updater_app.language import ui_text
+
     killable = []
     blocked = []
     own_pid = os.getpid()
@@ -761,7 +763,7 @@ def _classify_lock_entries(entries):
         image = lock_diag.process_image_name(pid)
         image = os.path.basename(image).lower() if image else ""
         if not image:
-            blocked.append((pid, name or "未知进程", ""))
+            blocked.append((pid, name or ui_text("未知进程"), ""))
             continue
         if image in _TERMINABLE_PROCESS_IMAGES:
             killable.append((pid, name or image, image))
@@ -814,26 +816,28 @@ def _offer_lock_recovery(win) -> bool:
     if info is None or not info.entries:
         return False
 
+    from krok_helper.updater_app.language import append_ui_log, ui_text
+
     killable, blocked = _classify_lock_entries(info.entries)
-    lines = "\n".join(f"{name}（PID {pid}）" for pid, name in info.entries)
+    lines = "\n".join(ui_text("{name}（PID {pid}）", name=name, pid=pid) for pid, name in info.entries)
     if info.diagnostic_path:
-        lines += f"\n诊断资料：{info.diagnostic_path}"
+        lines += "\n" + ui_text("诊断资料：{path}", path=info.diagnostic_path)
     blocked_note = ""
     if blocked:
-        shown = "、".join(name for _pid, name, _image in blocked)
-        blocked_note = f"\n以下进程不会被更新器结束：{shown}。"
+        shown = ui_text("、").join(name for _pid, name, _image in blocked)
+        blocked_note = "\n" + ui_text("以下进程不会被更新器结束：{names}。", names=shown)
 
     if killable:
-        retry_label = "结束占用进程并重试"
+        retry_label = ui_text("结束占用进程并重试")
         informative_text = None  # 弹窗默认文案
     else:
-        retry_label = "重试"
-        informative_text = "占用方不适合由更新器结束。\n请重启电脑后再次尝试更新。"
+        retry_label = ui_text("重试")
+        informative_text = ui_text("占用方不适合由更新器结束。\n请重启电脑后再次尝试更新。")
 
     from krok_helper.updater_app import lock_dialog
 
     dialog = lock_dialog.LockRecoveryDialog(
-        "目录重命名被系统拒绝；检测到以下程序可能正在使用相关文件：",
+        ui_text("目录重命名被系统拒绝；检测到以下程序可能正在使用相关文件："),
         lines + blocked_note,
         retry_label,
         parent=win,
@@ -844,10 +848,10 @@ def _offer_lock_recovery(win) -> bool:
     if not dialog.retry_requested:
         return False
     for pid, name, _image in killable:
-        win.append_log(f"正在结束占用进程：{name}（PID {pid}）")
+        append_ui_log(win, "正在结束占用进程：{name}（PID {pid}）", name=name, pid=pid)
         if not lock_diag.kill_pid(pid):
-            win.append_log(f"结束 {name}（PID {pid}）失败，将直接重试更新")
-    win.append_log("正在重试更新…")
+            append_ui_log(win, "结束 {name}（PID {pid}）失败，将直接重试更新", name=name, pid=pid)
+    append_ui_log(win, "正在重试更新…")
     return _restart_update_worker(win)
 
 
@@ -883,16 +887,17 @@ def _show_diagnostic_actions(win) -> None:
         return
     try:
         from qfluentwidgets import PushButton
+        from krok_helper.updater_app.language import append_ui_log, ui_text
 
         open_button = getattr(win, "_workbench_open_diagnostics", None)
         copy_button = getattr(win, "_workbench_copy_diagnostics", None)
         if open_button is None or copy_button is None:
             root_layout = win.layout()
             bottom_layout = root_layout.itemAt(root_layout.count() - 1).layout()
-            open_button = PushButton("打开诊断目录", win)
-            copy_button = PushButton("复制诊断路径", win)
-            open_button.setFixedWidth(120)
-            copy_button.setFixedWidth(120)
+            open_button = PushButton(ui_text("打开诊断目录"), win)
+            copy_button = PushButton(ui_text("复制诊断路径"), win)
+            open_button.setMinimumWidth(120)
+            copy_button.setMinimumWidth(120)
             open_button.clicked.connect(_open_latest_diagnostic_bundle)
             copy_button.clicked.connect(_copy_latest_diagnostic_path)
             bottom_layout.insertWidget(0, open_button)
@@ -903,7 +908,7 @@ def _show_diagnostic_actions(win) -> None:
         copy_button.setToolTip(str(path))
         open_button.show()
         copy_button.show()
-        win.append_log(f"诊断资料已保存：{path}")
+        append_ui_log(win, "诊断资料已保存：{path}", path=path)
     except Exception:
         pass
 
@@ -1577,13 +1582,16 @@ def _enable_gui() -> None:
     """Expose SUG's package-local GUI under its legacy top-level import name."""
 
     from PyQt6.QtCore import QTimer
+    from krok_helper.updater_app.language import load_translator
     from updater_app import gui as updater_gui
 
+    updater_gui._load_translator = load_translator
     window_class = updater_gui._UpdaterWindow
     if not getattr(window_class, "_workbench_foreground_patch", False):
         original_show_event = window_class.showEvent
 
         def _show_event(self, event):
+            self._btn.setFixedWidth(max(100, self._btn.sizeHint().width()))
             original_show_event(self, event)
 
             def _bring_to_front():

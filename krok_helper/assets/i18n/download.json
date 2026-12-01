@@ -1,0 +1,736 @@
+{
+  "Download": {
+    "视频下载": [
+      "Video downloads",
+      "動画のダウンロード"
+    ],
+    "视频链接 / BV 号输入": [
+      "Video links or BV IDs",
+      "動画リンク・BV 番号"
+    ],
+    "输入 YouTube / Bilibili 视频链接或 BV 号，每行一个": [
+      "Enter a YouTube or Bilibili link or BV ID, one per line",
+      "YouTube・Bilibili のリンクまたは BV 番号を 1 行に 1 件入力"
+    ],
+    "解析": [
+      "Parse",
+      "解析"
+    ],
+    "清空": [
+      "Clear",
+      "クリア"
+    ],
+    "准备解析视频链接。": [
+      "Ready to parse links.",
+      "動画リンクを解析できます。"
+    ],
+    "视频信息与下载设置": [
+      "Video details and options",
+      "動画情報と設定"
+    ],
+    "从列表删除当前视频": [
+      "Remove this video from the list",
+      "選択中の動画をリストから削除"
+    ],
+    "下载列表": [
+      "Downloads",
+      "ダウンロード一覧"
+    ],
+    "下载设置": [
+      "Download settings",
+      "ダウンロード設定"
+    ],
+    "状态": [
+      "Status",
+      "状態"
+    ],
+    "标题": [
+      "Title",
+      "タイトル"
+    ],
+    "作者": [
+      "Uploader",
+      "投稿者"
+    ],
+    "时长": [
+      "Duration",
+      "再生時間"
+    ],
+    "来源": [
+      "Source",
+      "配信元"
+    ],
+    "分辨率": [
+      "Resolution",
+      "解像度"
+    ],
+    "进度": [
+      "Progress",
+      "進捗"
+    ],
+    "大小": [
+      "Size",
+      "サイズ"
+    ],
+    "操作": [
+      "Actions",
+      "操作"
+    ],
+    "标题：": [
+      "Title:",
+      "タイトル："
+    ],
+    "作者：": [
+      "Uploader:",
+      "投稿者："
+    ],
+    "时长：": [
+      "Duration:",
+      "再生時間："
+    ],
+    "分辨率：": [
+      "Resolution:",
+      "解像度："
+    ],
+    "大小：": [
+      "Size:",
+      "サイズ："
+    ],
+    "暂无下载任务。": [
+      "No downloads yet.",
+      "ダウンロードはありません。"
+    ],
+    "全部开始": [
+      "Start all",
+      "すべて開始"
+    ],
+    "全部暂停": [
+      "Pause all",
+      "すべて一時停止"
+    ],
+    "全部取消": [
+      "Cancel all",
+      "すべて中止"
+    ],
+    "打开文件夹": [
+      "Open folder",
+      "フォルダー"
+    ],
+    "清空列表": [
+      "Clear list",
+      "一覧を消去"
+    ],
+    "预留接口，后续接入任务暂停。": [
+      "Pause is not available yet.",
+      "一時停止は今後対応予定です。"
+    ],
+    "折叠面板": [
+      "Collapse panel",
+      "パネルを折りたたむ"
+    ],
+    "展开面板": [
+      "Expand panel",
+      "パネルを開く"
+    ],
+    "至少保留一个面板展开": [
+      "Keep at least one panel open",
+      "最後のパネルは折りたためません"
+    ],
+    "输入链接或 BV 号并点击解析": [
+      "Enter a link or BV ID, then select Parse.",
+      "リンクまたは BV 番号を入力して「解析」を押してください。"
+    ],
+    "解析后将在这里显示视频信息与每个视频独立的下载设置": [
+      "Video details and download options for each video appear here.",
+      "解析すると、動画情報と動画ごとのダウンロード設定が表示されます。"
+    ],
+    "暂无视频信息": [
+      "No video information",
+      "動画情報なし"
+    ],
+    "暂无封面": [
+      "No thumbnail",
+      "サムネイルなし"
+    ],
+    "下载清晰度（可选择）": [
+      "Quality",
+      "画質"
+    ],
+    "解析后点击选择此视频实际提供的清晰度；默认选择最高画质。": [
+      "Choose one of the available qualities. The highest quality is selected by default.",
+      "解析後に利用可能な画質を選択できます。初期設定は最高画質です。"
+    ],
+    "文件命名": [
+      "Filename",
+      "ファイル名"
+    ],
+    "使用标题": [
+      "Title",
+      "タイトル"
+    ],
+    "标题 + 作者": [
+      "Title + uploader",
+      "タイトル＋投稿者"
+    ],
+    "自定义模板": [
+      "Custom template",
+      "テンプレート"
+    ],
+    "自动合并音视频（推荐）": [
+      "Merge audio/video",
+      "音声・映像を結合"
+    ],
+    "下载封面": [
+      "Save thumbnail",
+      "サムネイル"
+    ],
+    "选择": [
+      "Select",
+      "選択"
+    ],
+    "格式": [
+      "Format",
+      "形式"
+    ],
+    "视频编码": [
+      "Video codec",
+      "映像コーデック"
+    ],
+    "音频编码": [
+      "Audio codec",
+      "音声コーデック"
+    ],
+    "请先解析视频链接。": [
+      "Parse a video link first.",
+      "先に動画リンクを解析してください。"
+    ],
+    "账号": [
+      "Accounts",
+      "アカウント"
+    ],
+    "账号状态": [
+      "Account status",
+      "ログイン状態"
+    ],
+    "Bilibili 用户": [
+      "Bilibili user",
+      "Bilibili ユーザー"
+    ],
+    "当前已登录 Bilibili 账号": [
+      "Signed in to Bilibili",
+      "Bilibili にログイン中"
+    ],
+    "未登录": [
+      "Signed out",
+      "未ログイン"
+    ],
+    "已登录": [
+      "Signed in",
+      "ログイン中"
+    ],
+    "已验证": [
+      "Verified",
+      "確認済み"
+    ],
+    "已导入，待验证": [
+      "Imported, unverified",
+      "取り込み済み・未確認"
+    ],
+    "刷新状态": [
+      "Refresh",
+      "状態を更新"
+    ],
+    "退出登录": [
+      "Sign out",
+      "ログアウト"
+    ],
+    "登录 YouTube": [
+      "Sign in to YouTube",
+      "YouTube にログイン"
+    ],
+    "点击登录，在弹出的网页中完成账号验证。": [
+      "Sign in and complete verification in the new window.",
+      "ログインを押して、開いた画面で認証してください。"
+    ],
+    "也可导入任意浏览器导出的 cookies.txt 文件。": [
+      "You can also import a cookies.txt file from your browser.",
+      "ブラウザーから書き出した cookies.txt も取り込めます。"
+    ],
+    "默认登录模式": [
+      "Standard sign-in",
+      "標準ログイン"
+    ],
+    "Firefox 兼容模式": [
+      "Firefox compatibility",
+      "Firefox 互換"
+    ],
+    "默认模式无法登录时，可切换 Firefox 兼容模式；无需安装 Firefox。": [
+      "If standard sign-in fails, try Firefox compatibility mode. Firefox is not required.",
+      "標準モードでログインできない場合は Firefox 互換をお試しください。Firefox のインストールは不要です。"
+    ],
+    "导入 Cookie 文件": [
+      "Import cookies",
+      "Cookie を取り込む"
+    ],
+    "支持任何浏览器导出的 Netscape 格式 cookies.txt 文件。": [
+      "Choose a Netscape-format cookies.txt exported from any browser.",
+      "各種ブラウザーで書き出した Netscape 形式の cookies.txt を使用できます。"
+    ],
+    "关闭登录窗口并清除本地 YouTube 登录状态。": [
+      "Close the sign-in window and clear the local YouTube session.",
+      "ログイン画面を閉じ、保存された YouTube のログイン情報を消去します。"
+    ],
+    "二维码加载失败，点击二维码可在浏览器中打开登录页": [
+      "Could not load the QR code. Click to sign in in your browser.",
+      "QR コードを読み込めません。クリックしてブラウザーでログインできます。"
+    ],
+    "二维码已过期": [
+      "QR code expired",
+      "QR コード期限切れ"
+    ],
+    "二维码已过期，点击刷新状态重新生成": [
+      "QR code expired. Select Refresh for a new code.",
+      "期限切れです。「状態を更新」で再発行してください。"
+    ],
+    "二维码生成失败，点击在浏览器中打开": [
+      "Could not create the QR code. Click to open in browser.",
+      "QR コードを生成できません。クリックしてブラウザーで開いてください。"
+    ],
+    "请点击刷新状态重新生成二维码": [
+      "Select Refresh for a new QR code.",
+      "「状態を更新」で QR コードを再発行します。"
+    ],
+    "正在准备二维码…": [
+      "Preparing QR code…",
+      "QR コードを準備中…"
+    ],
+    "正在生成二维码…": [
+      "Creating QR code…",
+      "QR コードを生成中…"
+    ],
+    "正在检查登录状态…": [
+      "Checking sign-in…",
+      "ログイン状態を確認中…"
+    ],
+    "检查中…": [
+      "Checking…",
+      "確認中…"
+    ],
+    "已退出登录，正在生成新的二维码…": [
+      "Signed out. Creating a new QR code…",
+      "ログアウトしました。QR コードを再発行中…"
+    ],
+    "等待确认": [
+      "Awaiting approval",
+      "承認待ち"
+    ],
+    "已扫码，请在手机上确认登录": [
+      "Code scanned. Confirm sign-in on your phone.",
+      "読み取り完了。スマートフォンでログインを承認してください。"
+    ],
+    "待扫码": [
+      "Awaiting scan",
+      "読み取り待ち"
+    ],
+    "请使用哔哩哔哩 App 扫码": [
+      "Scan with the Bilibili app.",
+      "Bilibili アプリでスキャンしてください。"
+    ],
+    "当前已登录，如需重新扫码可点击刷新状态": [
+      "Signed in. Select Refresh to scan again.",
+      "ログイン済みです。再スキャンは「状態を更新」を押してください。"
+    ],
+    "登录成功，正在同步账号信息…": [
+      "Signed in. Loading account details…",
+      "ログインしました。情報を同期中…"
+    ],
+    "状态码 {code}": [
+      "Status code {code}",
+      "状態コード {code}"
+    ],
+    "Cookie 无效": [
+      "Invalid cookie",
+      "無効な Cookie"
+    ],
+    "已退出 Bilibili 登录，并清空本地 Cookie。": [
+      "Signed out of Bilibili and cleared local cookies.",
+      "Bilibili からログアウトし、端末の Cookie を消去しました。"
+    ],
+    "已退出 YouTube 登录，并清空本地 Cookie。": [
+      "Signed out of YouTube and cleared local cookies.",
+      "YouTube からログアウトし、端末の Cookie を消去しました。"
+    ],
+    "无法打开登录窗口，请检查设置或改用 Cookie 文件导入。": [
+      "Could not open sign-in. Check settings or import cookies from a file.",
+      "ログイン画面を開けません。設定を確認するか Cookie ファイルを取り込んでください。"
+    ],
+    "请在登录窗口中完成登录。": [
+      "Complete sign-in in the new window.",
+      "ログイン画面で操作を完了してください。"
+    ],
+    "登录窗口已关闭。": [
+      "The sign-in window was closed.",
+      "ログイン画面を閉じました。"
+    ],
+    "导入 YouTube Cookie": [
+      "Import YouTube cookies",
+      "YouTube の Cookie を取り込む"
+    ],
+    "Cookie 文件 (*.txt);;所有文件 (*)": [
+      "Cookie files (*.txt);;All files (*)",
+      "Cookie ファイル (*.txt);;すべてのファイル (*)"
+    ],
+    "导入失败：请选择含有效 YouTube 登录 Cookie 的 Netscape 文件，原有状态已保留。": [
+      "Import failed. Choose a Netscape file with valid YouTube sign-in cookies. Your previous session is intact.",
+      "取り込みに失敗しました。有効な YouTube の Cookie を含む Netscape ファイルを選択してください。現在のログイン情報は保持されます。"
+    ],
+    "YouTube Cookie {status}，请重新解析视频后下载。": [
+      "YouTube cookies: {status}. Parse the video again before downloading.",
+      "YouTube Cookie：{status}。動画を再解析してからダウンロードしてください。"
+    ],
+    "YouTube Cookie 导入失败：{message}": [
+      "Could not import YouTube cookies: {message}",
+      "YouTube Cookie を取り込めませんでした：{message}"
+    ],
+    "扫码登录成功，Cookie 已保存到 {path}。": [
+      "Signed in with QR code. Cookies saved to {path}.",
+      "QR コードでログインしました。Cookie の保存先：{path}"
+    ],
+    "Bilibili 扫码登录失败：{message}": [
+      "Bilibili QR sign-in failed: {message}",
+      "Bilibili の QR ログインに失敗しました：{message}"
+    ],
+    "选择保存路径": [
+      "Choose the download folder",
+      "保存先を選択"
+    ],
+    "未检测到：{error}": [
+      "Not found: {error}",
+      "検出できません：{error}"
+    ],
+    "已检测到 aria2c：{path}": [
+      "Found aria2c: {path}",
+      "aria2c を検出：{path}"
+    ],
+    "未检测到 aria2c，将自动退回 HTTP 分块下载（较慢但同样抗断流）。": [
+      "aria2c was not found. Chunked HTTP downloads will be used instead. They are slower but can recover from interruptions.",
+      "aria2c が見つかりません。HTTP 分割ダウンロードを使用します。速度は下がりますが中断から再開できます。"
+    ],
+    "yt-dlp 正在更新，请稍候。": [
+      "An update to yt-dlp is already in progress.",
+      "yt-dlp を更新中です。しばらくお待ちください。"
+    ],
+    "正在更新 yt-dlp…": [
+      "Updating yt-dlp…",
+      "yt-dlp を更新中…"
+    ],
+    "正在更新 yt-dlp，请稍候。": [
+      "Updating yt-dlp. Please wait.",
+      "yt-dlp を更新しています。しばらくお待ちください。"
+    ],
+    "yt-dlp 更新完成。": [
+      "yt-dlp was updated.",
+      "yt-dlp を更新しました。"
+    ],
+    "yt-dlp 更新失败：{message}": [
+      "yt-dlp update failed: {message}",
+      "yt-dlp の更新に失敗しました：{message}"
+    ],
+    "保存路径": [
+      "Download folder",
+      "保存先"
+    ],
+    "并发下载": [
+      "Concurrent downloads",
+      "同時ダウンロード数"
+    ],
+    "网络设置": [
+      "Network settings",
+      "ネットワーク設定"
+    ],
+    "超时时间（秒）": [
+      "Timeout (seconds)",
+      "タイムアウト（秒）"
+    ],
+    "重试次数": [
+      "Retry count",
+      "再試行回数"
+    ],
+    "B 站使用多线程下载（aria2c）": [
+      "Use aria2c for parallel Bilibili downloads",
+      "Bilibili で並列ダウンロードを使う（aria2c）"
+    ],
+    "更新 yt-dlp": [
+      "Update yt-dlp",
+      "yt-dlp を更新"
+    ],
+    "保存": [
+      "Save",
+      "保存"
+    ],
+    "取消": [
+      "Cancel",
+      "中止"
+    ],
+    "正在解析，请稍候。": [
+      "Parsing is already in progress.",
+      "解析中です。しばらくお待ちください。"
+    ],
+    "请输入至少一个视频链接或 BV 号。": [
+      "Enter at least one video link or BV ID.",
+      "動画リンクまたは BV 番号を 1 件以上入力してください。"
+    ],
+    "正在解析 {count} 个链接…": [
+      "Parsing links: {count}…",
+      "リンク {count} 件を解析中…"
+    ],
+    "成功解析 {count} 个链接": [
+      "Links parsed: {count}",
+      "解析済みリンク {count} 件"
+    ],
+    "{count} 个视频已存在，未重复添加": [
+      "Already in list: {count}",
+      "追加済みの動画 {count} 件"
+    ],
+    "{count} 个分 P 未添加": [
+      "Parts skipped: {count}",
+      "未追加のパート {count} 件"
+    ],
+    "{count} 个链接失败": [
+      "Failed links: {count}",
+      "失敗したリンク {count} 件"
+    ],
+    "，": [
+      ", ",
+      "、"
+    ],
+    "没有可用的解析结果。": [
+      "No usable results.",
+      "利用可能な解析結果はありません。"
+    ],
+    "选择 Bilibili 分 P": [
+      "Choose Bilibili parts",
+      "Bilibili のパートを選択"
+    ],
+    "选择要添加到下载列表的分 P": [
+      "Choose parts to download",
+      "ダウンロードするパートを選択"
+    ],
+    "检测到这是一个 Bilibili 多分 P 视频。勾选需要下载的分 P 后再添加到下载列表。": [
+      "This Bilibili video has multiple parts. Select the parts to add to the download list.",
+      "複数のパートがある Bilibili 動画です。ダウンロードするパートを選択してください。"
+    ],
+    "未命名视频": [
+      "Untitled video",
+      "無題の動画"
+    ],
+    "全选": [
+      "Select all",
+      "すべて選択"
+    ],
+    "全不选": [
+      "Select none",
+      "選択を解除"
+    ],
+    "添加选中分 P": [
+      "Add selected",
+      "選択分を追加"
+    ],
+    "第 {index} 个：": [
+      "#{index}: ",
+      "{index} 件目："
+    ],
+    "下载中，清晰度已锁定。": [
+      "Quality is locked while downloading.",
+      "ダウンロード中は画質を変更できません。"
+    ],
+    "已解析 {count} 种可选格式，点击上方下拉框切换清晰度。": [
+      "Formats available: {count}. Choose a quality above.",
+      "利用可能な形式は {count} 種類です。上の欄で画質を選択できます。"
+    ],
+    "推荐": [
+      "Recommended",
+      "推奨"
+    ],
+    "未知清晰度": [
+      "Unknown quality",
+      "不明な画質"
+    ],
+    "{resolution}（推荐）": [
+      "{resolution} (recommended)",
+      "{resolution}（推奨）"
+    ],
+    "最佳质量": [
+      "Best quality",
+      "最高画質"
+    ],
+    "视频": [
+      "Video",
+      "映像"
+    ],
+    "{format} + 音频": [
+      "{format} + audio",
+      "{format}＋音声"
+    ],
+    "默认格式": [
+      "Default format",
+      "既定の形式"
+    ],
+    "默认": [
+      "Default",
+      "既定"
+    ],
+    "约 {size}": [
+      "≈ {size}",
+      "約 {size}"
+    ],
+    "已基于 {title} 新建一个下载任务，可继续选择清晰度后开始下载。": [
+      "Created a new download for {title}. Choose a quality, then start the download.",
+      "「{title}」のダウンロードを追加しました。画質を選んで開始してください。"
+    ],
+    "共 {total} 个任务。全部完成": [
+      "All downloads complete: {total}",
+      "全 {total} 件のダウンロードが完了しました"
+    ],
+    "共 {total} 个任务。已结束 {finished}/{total}（{details}）": [
+      "Finished {finished}/{total} ({details})",
+      "全 {total} 件中 {finished} 件終了（{details}）"
+    ],
+    "成功 {count}": [
+      "Succeeded: {count}",
+      "成功 {count} 件"
+    ],
+    "失败 {count}": [
+      "Failed: {count}",
+      "失敗 {count} 件"
+    ],
+    "取消 {count}": [
+      "Cancelled: {count}",
+      "中止 {count} 件"
+    ],
+    "合并中": [
+      "Merging",
+      "結合中"
+    ],
+    "等待中": [
+      "Queued",
+      "待機中"
+    ],
+    "下载中": [
+      "Active",
+      "取得中"
+    ],
+    "已完成": [
+      "Done",
+      "完了"
+    ],
+    "失败": [
+      "Failed",
+      "失敗"
+    ],
+    "已取消": [
+      "Cancelled",
+      "中止"
+    ],
+    "未知": [
+      "Unknown",
+      "不明"
+    ],
+    "正在下载视频…": [
+      "Downloading video…",
+      "映像を取得中…"
+    ],
+    "正在下载音频…": [
+      "Downloading audio…",
+      "音声を取得中…"
+    ],
+    "正在合并…": [
+      "Merging…",
+      "結合中…"
+    ],
+    "正在自动重试并续传…": [
+      "Retrying and resuming…",
+      "再試行して再開中…"
+    ],
+    "重试": [
+      "Retry",
+      "再試行"
+    ],
+    "打开": [
+      "Open",
+      "開く"
+    ],
+    "从列表删除此视频": [
+      "Remove this video",
+      "動画を一覧から削除"
+    ],
+    "请先选择保存路径。": [
+      "Choose a download folder first.",
+      "先に保存先を選択してください。"
+    ],
+    "没有可用格式，请重新解析。": [
+      "No formats available. Parse the video again.",
+      "利用可能な形式がありません。再解析してください。"
+    ],
+    "下载完成：{title}": [
+      "Downloaded: {title}",
+      "ダウンロード完了：{title}"
+    ],
+    "下载失败：{title}，{message}": [
+      "Download failed: {title} — {message}",
+      "ダウンロード失敗：{title}（{message}）"
+    ],
+    "已取消：{title}": [
+      "Cancelled: {title}",
+      "中止：{title}"
+    ],
+    "已从下载列表删除：{title}": [
+      "Removed from downloads: {title}",
+      "一覧から削除しました：{title}"
+    ],
+    "已发送取消请求。": [
+      "Cancellation requested.",
+      "中止を要求しました。"
+    ],
+    "已清空下载列表。": [
+      "Download list cleared.",
+      "ダウンロード一覧を消去しました。"
+    ],
+    "该视频正在下载，删除会取消下载并清理临时文件。确定要删除吗？": [
+      "Removing this video cancels its download and deletes its temporary files. Remove it?",
+      "一覧から削除すると、ダウンロードを中止して一時ファイルを消去します。削除しますか？"
+    ],
+    "删除下载任务": [
+      "Remove download",
+      "ダウンロードを削除"
+    ],
+    "删除": [
+      "Remove",
+      "削除"
+    ],
+    "当前还有下载任务在进行中，请先取消。": [
+      "Cancel active downloads before clearing the list.",
+      "一覧を消去する前にダウンロードを中止してください。"
+    ],
+    "视频下载－Cookie 导入中": [
+      "Downloads — importing cookies",
+      "動画ダウンロード：Cookie を取り込み中"
+    ],
+    "视频下载－yt-dlp 更新中": [
+      "Downloads — updating yt-dlp",
+      "動画ダウンロード：yt-dlp を更新中"
+    ],
+    "视频下载－文件下载中": [
+      "Downloads — downloading files",
+      "動画ダウンロード：ファイルを取得中"
+    ],
+    "视频下载－视频解析中": [
+      "Downloads — parsing links",
+      "動画ダウンロード：リンクを解析中"
+    ],
+    "推荐 | {format}": [
+      "Recommended | {format}",
+      "推奨 | {format}"
+    ]
+  }
+}

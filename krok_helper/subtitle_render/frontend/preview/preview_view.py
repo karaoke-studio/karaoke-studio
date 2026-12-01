@@ -15,6 +15,9 @@ A4 / A7：
 
 from __future__ import annotations
 
+from krok_helper.subtitle_render.frontend.widgets.text import bind, caption, choice, t
+from krok_helper.localization import refresh_bound_text
+
 import os
 from pathlib import Path
 from typing import Callable, Optional
@@ -1017,8 +1020,8 @@ class TransportBar(QWidget):
         self._play_btn = QToolButton(self)
         self._play_btn.setIcon(_transport_icon(playing=False))
         self._play_btn.setIconSize(QSize(24, 24))
-        self._play_btn.setAccessibleName("播放")
-        self._play_btn.setToolTip("播放 / 暂停 (Space)")
+        bind(self._play_btn.setAccessibleName, "播放")
+        bind(self._play_btn.setToolTip, "播放 / 暂停 (Space)")
         self._play_btn.setFixedSize(32, 32)
         self._play_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         themed(
@@ -1073,7 +1076,7 @@ class TransportBar(QWidget):
         self._fps_label.setFixedWidth(58)
         self._fps_label.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
 
-        self._preview_quality_label = QLabel("预览质量", self)
+        self._preview_quality_label = caption(QLabel("预览质量", self))
         self._preview_quality_label.setFixedWidth(56)
         self._preview_quality_label.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
         self._preview_quality_label.setStyleSheet(
@@ -1081,18 +1084,18 @@ class TransportBar(QWidget):
         )
 
         self._preview_quality_combo = QComboBox(self)
-        self._preview_quality_combo.setAccessibleName("预览质量")
+        bind(self._preview_quality_combo.setAccessibleName, "预览质量")
         self._preview_quality_combo.setFixedWidth(108)
         self._preview_quality_combo.setMinimumHeight(28)
         for key, label, _scale in PREVIEW_QUALITY_OPTIONS:
-            self._preview_quality_combo.addItem(label, userData=key)
+            choice(self._preview_quality_combo, label, userData=key)
         self.set_preview_quality(DEFAULT_PREVIEW_QUALITY)
         self._preview_quality_combo.currentIndexChanged.connect(
             self._on_preview_quality_changed
         )
 
-        self._volume_label = QLabel("音量", self)
-        self._volume_label.setToolTip("预览音量")
+        self._volume_label = caption(QLabel("音量", self))
+        bind(self._volume_label.setToolTip, "预览音量")
         themed(
             self._volume_label,
             lambda: f"color: {palette().text_secondary}; font-size: 9pt;",
@@ -1104,11 +1107,11 @@ class TransportBar(QWidget):
         # 绘制一块白色的控件底板。
         self._volume_slider = PlayerProgressSlider(Qt.Orientation.Horizontal, self)
         self._volume_slider.setObjectName("PreviewVolumeSlider")
-        self._volume_slider.setAccessibleName("预览音量")
+        bind(self._volume_slider.setAccessibleName, "预览音量")
         self._volume_slider.setRange(0, 100)
         self._volume_slider.setValue(100)
         self._volume_slider.setFixedWidth(64)
-        self._volume_slider.setToolTip("预览音量：100%")
+        bind(self._volume_slider.setToolTip, "预览音量：100%")
         self._volume_slider.valueChanged.connect(self._on_volume_changed)
 
         # ── 布局 ───────────────────────────────────────────────────
@@ -1355,6 +1358,10 @@ class TransportBar(QWidget):
         """以当前时间为基准前后跳转，并自动限制在时间轴范围内。"""
         self.set_time(self.current_time_ms + int(delta_ms))
 
+    def retranslate_ui(self) -> None:
+        refresh_bound_text(self)
+        self._update_preview_quality_tooltip()
+
     def is_playing(self) -> bool:
         if self._tick_timer.isActive():
             return True
@@ -1474,7 +1481,7 @@ class TransportBar(QWidget):
 
     def _on_volume_changed(self, percent: int) -> None:
         volume = max(0, min(100, int(percent))) / 100.0
-        self._volume_slider.setToolTip(f"预览音量：{int(percent)}%")
+        bind(self._volume_slider.setToolTip, "预览音量：{percent}%", percent=int(percent))
         if self._controller is not None and hasattr(self._controller, "set_volume"):
             self._controller.set_volume(volume)
         if self._audio_out is not None:
@@ -1493,14 +1500,12 @@ class TransportBar(QWidget):
             1.0,
         )
         video_hint = {
-            "low": "视频预览使用最高 540p 代理",
-            "medium": "视频预览使用最高 1080p 代理",
-            "high": "视频预览保留源分辨率",
+            "low": t("视频预览使用最高 540p 代理"),
+            "medium": t("视频预览使用最高 1080p 代理"),
+            "high": t("视频预览保留源分辨率"),
         }[quality]
         tooltip = (
-            f"预览质量：字幕最多按工程分辨率的 {scale:g} 倍渲染；"
-            f"{video_hint}；"
-            "只影响交互预览，不影响视频导出。"
+            t("预览质量：字幕最多按工程分辨率的 {scale:g} 倍渲染；{video_hint}；只影响交互预览，不影响视频导出。", scale=scale, video_hint=video_hint)
         )
         self._preview_quality_label.setToolTip(tooltip)
         self._preview_quality_combo.setToolTip(tooltip)
@@ -1620,7 +1625,7 @@ class TransportBar(QWidget):
             self._playing_state = playing
             self.playbackStateChanged.emit(playing)
         self._play_btn.setIcon(_transport_icon(playing=playing))
-        self._play_btn.setAccessibleName("暂停" if playing else "播放")
+        bind(self._play_btn.setAccessibleName, "暂停" if playing else "播放")
 
     def _ensure_audio_player(self) -> QMediaPlayer:
         if self._player is not None:

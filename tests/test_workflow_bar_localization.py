@@ -1,0 +1,74 @@
+"""Workflow navigation keeps live state and stays within its width after translation."""
+
+from PyQt6.QtCore import Qt
+from PyQt6.QtTest import QTest
+
+from krok_helper import workflow_bar
+from krok_helper.workflow import WORKFLOW_LYRICS_TIMING
+from krok_helper.workflow_bar import WORKFLOW_STEPS, WorkflowStepper
+
+
+def test_retranslate_keeps_current_step_and_status(qapp, monkeypatch):
+    labels = {}
+    monkeypatch.setattr(workflow_bar, "tr", lambda ctx, source: labels.get(source, source))
+    bar = WorkflowStepper(WORKFLOW_STEPS)
+    bar.setCurrentModule(WORKFLOW_LYRICS_TIMING)
+    bar.setCompact(True)
+    bar.resize(1024, 32)
+    bar.show()
+    status = "Recording_" * 20 + ".sug · Unsaved"
+    bar.setStepStatus(WORKFLOW_LYRICS_TIMING, status, dirty=True)
+    item = bar._items[bar.currentIndex()]
+    labels.update({"歌词打轴": "Timing", "逐字 / 逐句打轴": "Time words and lines"})
+    changes = []
+    bar.currentChanged.connect(changes.append)
+
+    bar.retranslate_ui()
+    bar.retranslate_ui()
+    qapp.processEvents()
+    assert bar._items[bar.currentIndex()] is item
+    assert bar.isCompact()
+    assert not changes
+    assert item.accessibleName() == "Timing"
+    assert item.accessibleDescription() == status
+    assert status in item.toolTip()
+    assert item.title_label.text().startswith("* Timing")
+    assert status not in item.title_label.text()
+    # At ample width the literal state is restored without a second dirty mark.
+    bar.resize(3100, 32)
+    bar.setStepStatus(WORKFLOW_LYRICS_TIMING, "a.sug · Unsaved", dirty=True)
+    qapp.processEvents()
+    assert item.title_label.text() == "Timing · a.sug · Unsaved"
+
+    bar.setStepStatus(WORKFLOW_LYRICS_TIMING, None)
+    bar.setCompact(False)
+    qapp.processEvents()
+    assert item.title_label.text() == "Timing"
+    assert item.accessibleDescription() == "Time words and lines"
+
+
+def test_long_labels_fit_and_all_six_steps_remain_clickable(qapp, monkeypatch):
+    # Exercise expansion beyond any production language, including at the
+    # reduced stepper width available on small screens beside the two tools.
+    monkeypatch.setattr(workflow_bar, "tr", lambda ctx, source: source + " multilingual" * 6)
+    bar = WorkflowStepper(WORKFLOW_STEPS)
+    bar.resize(830, 60)
+    bar.show()
+    clicked = []
+    bar.stepClicked.connect(clicked.append)
+
+    for compact in (False, True, False):
+        bar.setCompact(compact)
+        qapp.processEvents()
+        assert bar.width() == 830
+        assert bar.minimumSizeHint().width() <= 830
+        assert bar.rect().contains(bar._items[-1].geometry())
+        for item in bar._items:
+            for label in (item.title_label, item.desc_label):
+                if label.isVisible():
+                    text_width = label.fontMetrics().horizontalAdvance(label.text())
+                    assert text_width <= label.contentsRect().width()
+            assert item.title_label.text().endswith("…")
+            assert item.accessibleName() in item.toolTip()
+            QTest.mouseClick(item, Qt.MouseButton.LeftButton)
+    assert clicked == list(range(6)) * 3

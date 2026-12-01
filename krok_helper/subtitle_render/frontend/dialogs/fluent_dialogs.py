@@ -35,11 +35,13 @@ from qfluentwidgets import (
     PushButton,
     SpinBox,
 )
+from krok_helper.localization import LocalizedText, bind_text
 from krok_helper.qfluent_compat import ModelessDialog, exec_modeless_dialog, show_modeless_dialog
 from krok_helper.subtitle_render.domain.background import (
     IMAGE_SEQUENCE_FPS_PRESETS,
     normalize_sequence_fps,
 )
+from krok_helper.subtitle_render.frontend.workflow.ui_text import WorkflowLanguageMixin, add_choice, bind, caption, t
 
 
 def _resolve_window(parent: Optional[QWidget]) -> Optional[QWidget]:
@@ -58,12 +60,42 @@ def _resolve_window(parent: Optional[QWidget]) -> Optional[QWidget]:
     return parent
 
 
-class FluentMessageDialog(Dialog):
+def _display_text(setter, value: str, *, button: bool = False) -> None:
+    """Only an explicitly localized prompt carries its source across this API."""
+    if isinstance(value, LocalizedText):
+        bind_text(setter, value.context, value)
+    elif button:
+        bind(setter, value)
+    else:
+        setter(value)
+
+
+def _label_value(widget, value: str, *, button: bool = False):
+    _display_text(widget.setText, value, button=button)
+    return widget
+
+
+class FluentMessageDialog(WorkflowLanguageMixin, Dialog):
     """Mask-free Fluent message dialog that also works in embedded mode."""
+
+    localeChanged = Signal()
+
+    def retranslate_ui(self):
+        super().retranslate_ui()
+        if isinstance(getattr(self, "_message_title", None), LocalizedText):
+            title = self._message_title.render()
+            self.titleLabel.setText(title)
+            self.windowTitleLabel.setText(title)
+        if isinstance(getattr(self, "_message_body", None), LocalizedText):
+            self.content = self._message_body.render()
+            self._adjustText()
+        self.localeChanged.emit()
 
     def __init__(self, title: str, content: str, parent: Optional[QWidget] = None):
         anchor = _resolve_window(parent)
         super().__init__(title, content, anchor)
+        self._message_title = title
+        self._message_body = content
         self.setTitleBarVisible(False)
         self.setModal(False)
         self.setWindowModality(Qt.WindowModality.NonModal)
@@ -95,7 +127,7 @@ def fluent_info(
     if offer_media_tools(parent, content):
         return
     dialog = FluentMessageDialog(title, content, parent)
-    dialog.yesButton.setText(ok_text)
+    _display_text(dialog.yesButton.setText, ok_text, button=True)
     dialog.hideCancelButton()
     if copyable:
         dialog.setContentCopyable(True)
@@ -118,8 +150,8 @@ def fluent_question(
     default_cancel: bool = False,
 ) -> bool:
     dialog = FluentMessageDialog(title, content, parent)
-    dialog.yesButton.setText(yes_text)
-    dialog.cancelButton.setText(no_text)
+    _display_text(dialog.yesButton.setText, yes_text, button=True)
+    _display_text(dialog.cancelButton.setText, no_text, button=True)
     if default_cancel:
         dialog.cancelButton.setFocus()
     return bool(dialog.exec())
@@ -142,9 +174,9 @@ def fluent_question_with_checkbox(
     style choices without persisting them.
     """
     dialog = FluentMessageDialog(title, content, parent)
-    dialog.yesButton.setText(yes_text)
-    dialog.cancelButton.setText(no_text)
-    checkbox = CheckBox(checkbox_text, dialog)
+    _display_text(dialog.yesButton.setText, yes_text, button=True)
+    _display_text(dialog.cancelButton.setText, no_text, button=True)
+    checkbox = _label_value(CheckBox(dialog), checkbox_text, button=True)
     dialog.textLayout.addWidget(checkbox, 0, Qt.AlignmentFlag.AlignLeft)
     # 加入控件后布局需要重新激活一次，Dialog 的 SetMinimumSize 约束才会把
     # 固定尺寸长到能容下勾选框（qfluentwidgets 不会自动 propagate）。
@@ -175,13 +207,13 @@ def fluent_role_delete_dialog(
 
     def message(target: Optional[str]) -> str:
         if target is None:
-            return (
-                f"确定删除角色「{name}」吗？\n"
-                "引用该角色的歌词、标题与导唱符会回到默认样式。"
+            return t(
+                "确定删除角色「{name}」吗？\n"
+                "引用该角色的歌词、标题与导唱符会回到默认样式。", name=name
             )
-        return (
-            f"确定删除角色「{name}」吗？\n"
-            f"引用该角色的歌词、标题与导唱符会迁移到「{target}」。"
+        return t(
+            "确定删除角色「{name}」吗？\n"
+            "引用该角色的歌词、标题与导唱符会迁移到「{target}」。", name=name, target=target
         )
 
     # 首项恒为「回归全局默认」（target=None）；其余为候选迁移目标，
@@ -195,18 +227,20 @@ def fluent_role_delete_dialog(
         seen.add(role)
         targets.append(role)
 
-    dialog = FluentMessageDialog("删除角色", message(None), parent)
-    dialog.yesButton.setText(yes_text)
-    dialog.cancelButton.setText(no_text)
+    dialog = FluentMessageDialog(t("删除角色"), message(None), parent)
+    bind(dialog.titleLabel.setText, "删除角色")
+    bind(dialog.windowTitleLabel.setText, "删除角色")
+    _display_text(dialog.yesButton.setText, yes_text, button=True)
+    _display_text(dialog.cancelButton.setText, no_text, button=True)
 
     row = QHBoxLayout()
-    row.addWidget(BodyLabel("迁移到：", dialog))
+    row.addWidget(caption(BodyLabel("迁移到：", dialog)))
     combo = ComboBox(dialog)
-    combo.addItem("回归全局默认")
+    add_choice(combo, "回归全局默认")
     for role in targets[1:]:
         combo.addItem(role)
     row.addWidget(combo, 1)
-    checkbox = CheckBox(checkbox_text, dialog)
+    checkbox = _label_value(CheckBox(dialog), checkbox_text, button=True)
     dialog.textLayout.addLayout(row)
     dialog.textLayout.addWidget(checkbox, 0, Qt.AlignmentFlag.AlignLeft)
 
@@ -218,6 +252,7 @@ def fluent_role_delete_dialog(
         dialog.content = message(current_target())
         dialog._adjustText()
 
+    dialog.localeChanged.connect(sync_message)
     combo.currentIndexChanged.connect(sync_message)
     # Dialog 构造时 setFixedSize(240, 192)，之后只会随布局最小尺寸长大、
     # 不会缩回；宽度由正文最长的一行决定。先按最长的一种文案撑开并锁定，
@@ -321,13 +356,14 @@ def fluent_choice(
         button.clicked.connect(lambda _checked=False, run=handler: run())
 
     ordered = [dialog.yesButton]
-    dialog.yesButton.setText(buttons[0])
+    _display_text(dialog.yesButton.setText, buttons[0], button=True)
     if 0 in handlers:
         make_sticky(dialog.yesButton, handlers[0])
     else:
         dialog.yesButton.clicked.connect(lambda: choose(0))
     for index in range(1, len(buttons) - 1):
-        button = PushButton(buttons[index], dialog.buttonGroup)
+        button = PushButton(dialog.buttonGroup)
+        _display_text(button.setText, buttons[index], button=True)
         button.setAttribute(Qt.WidgetAttribute.WA_LayoutUsesWidgetRect)
         handler = handlers.get(index)
         if handler is None:
@@ -344,7 +380,7 @@ def fluent_choice(
         )
         ordered.append(button)
     last = len(buttons) - 1
-    dialog.cancelButton.setText(buttons[last])
+    _display_text(dialog.cancelButton.setText, buttons[last], button=True)
     if last in handlers:
         make_sticky(dialog.cancelButton, handlers[last])
     else:
@@ -364,8 +400,8 @@ def fluent_button_row(
 ) -> tuple[QHBoxLayout, PrimaryPushButton, PushButton]:
     row = QHBoxLayout()
     row.addStretch(1)
-    ok_button = PrimaryPushButton(ok_text, dialog)
-    cancel_button = PushButton(cancel_text, dialog)
+    ok_button = _label_value(PrimaryPushButton(dialog), ok_text, button=True)
+    cancel_button = _label_value(PushButton(dialog), cancel_text, button=True)
     ok_button.clicked.connect(dialog.accept)
     cancel_button.clicked.connect(dialog.reject)
     row.addWidget(ok_button)
@@ -373,7 +409,7 @@ def fluent_button_row(
     return row, ok_button, cancel_button
 
 
-class FluentTextInputDialog(ModelessDialog):
+class FluentTextInputDialog(WorkflowLanguageMixin, ModelessDialog):
     """Small Fluent text or editable-choice input dialog."""
 
     def __init__(
@@ -387,22 +423,22 @@ class FluentTextInputDialog(ModelessDialog):
         parent: Optional[QWidget] = None,
     ) -> None:
         super().__init__(_resolve_window(parent))
-        self.setWindowTitle(title)
+        _display_text(self.setWindowTitle, title)
         self.setWindowModality(Qt.WindowModality.NonModal)
         self.setMinimumWidth(400)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(20, 18, 20, 18)
         layout.setSpacing(10)
-        layout.addWidget(BodyLabel(label, self))
+        layout.addWidget(_label_value(BodyLabel(self), label))
         if choices is None:
             control = LineEdit(self)
             control.setText(text)
-            control.setPlaceholderText(placeholder)
+            _display_text(control.setPlaceholderText, placeholder)
             control.selectAll()
         else:
             combo = EditableComboBox(self)
             combo.setClearButtonEnabled(True)
-            combo.setPlaceholderText(placeholder)
+            _display_text(combo.setPlaceholderText, placeholder)
             for choice in choices:
                 if choice:
                     combo.addItem(str(choice))
@@ -419,7 +455,7 @@ class FluentTextInputDialog(ModelessDialog):
         return self.control.text().strip()
 
 
-class FluentIntInputDialog(ModelessDialog):
+class FluentIntInputDialog(WorkflowLanguageMixin, ModelessDialog):
     """Small Fluent integer input dialog backed by a qfluentwidgets SpinBox."""
 
     def __init__(
@@ -434,13 +470,13 @@ class FluentIntInputDialog(ModelessDialog):
         parent: Optional[QWidget] = None,
     ) -> None:
         super().__init__(_resolve_window(parent))
-        self.setWindowTitle(title)
+        _display_text(self.setWindowTitle, title)
         self.setWindowModality(Qt.WindowModality.NonModal)
         self.setMinimumWidth(400)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(20, 18, 20, 18)
         layout.setSpacing(10)
-        layout.addWidget(BodyLabel(label, self))
+        layout.addWidget(_label_value(BodyLabel(self), label))
         self.control = SpinBox(self)
         self.control.setRange(int(minimum), int(maximum))
         self.control.setSingleStep(max(int(step), 1))
@@ -519,7 +555,7 @@ class FilterableFpsCombo(EditableComboBox):
         self._syncing = False
 
         self.setClearButtonEnabled(True)
-        self.setPlaceholderText("预设或直接输入，如 60 / 0.5 / 1/30")
+        bind(self.setPlaceholderText, "预设或直接输入，如 60 / 0.5 / 1/30")
         for preset in presets:
             fps = normalize_sequence_fps(preset)
             if self.findText(format_sequence_fps_text(fps)) < 0:
@@ -619,7 +655,7 @@ class FilterableFpsCombo(EditableComboBox):
         super().keyPressEvent(event)
 
 
-class FluentFpsInputDialog(ModelessDialog):
+class FluentFpsInputDialog(WorkflowLanguageMixin, ModelessDialog):
     """Small Fluent fps input dialog with a filterable preset combo."""
 
     def __init__(
@@ -632,13 +668,13 @@ class FluentFpsInputDialog(ModelessDialog):
         parent: Optional[QWidget] = None,
     ) -> None:
         super().__init__(_resolve_window(parent))
-        self.setWindowTitle(title)
+        _display_text(self.setWindowTitle, title)
         self.setWindowModality(Qt.WindowModality.NonModal)
         self.setMinimumWidth(400)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(20, 18, 20, 18)
         layout.setSpacing(10)
-        label_widget = BodyLabel(label, self)
+        label_widget = _label_value(BodyLabel(self), label)
         label_widget.setWordWrap(True)
         layout.addWidget(label_widget)
         self.control = FilterableFpsCombo(self, presets=presets, value=value)
@@ -687,7 +723,7 @@ class _RowToggleListWidget(FluentListWidget):
         )
 
 
-class FluentMultiChoiceDialog(ModelessDialog):
+class FluentMultiChoiceDialog(WorkflowLanguageMixin, ModelessDialog):
     """Fluent dialog returning the subset of offered choices the user ticked.
 
     The choice list defaults to all-checked, and the primary button always
@@ -713,20 +749,20 @@ class FluentMultiChoiceDialog(ModelessDialog):
         clear_text: str = "全部取消",
     ) -> None:
         super().__init__(_resolve_window(parent))
-        self.setWindowTitle(title)
+        _display_text(self.setWindowTitle, title)
         self.setWindowModality(Qt.WindowModality.NonModal)
         self.setMinimumWidth(420)
-        self._ok_text = str(ok_text)
+        self._ok_text = ok_text
         self._choices = [str(choice) for choice in choices]
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(20, 18, 20, 18)
         layout.setSpacing(10)
-        prompt = BodyLabel(label, self)
+        prompt = _label_value(BodyLabel(self), label)
         prompt.setWordWrap(True)
         layout.addWidget(prompt)
         if hint:
-            hint_label = CaptionLabel(hint, self)
+            hint_label = _label_value(CaptionLabel(self), hint)
             hint_label.setWordWrap(True)
             layout.addWidget(hint_label)
 
@@ -758,11 +794,11 @@ class FluentMultiChoiceDialog(ModelessDialog):
 
         selection_row = QHBoxLayout()
         selection_row.setContentsMargins(0, 0, 0, 0)
-        self._select_all_button = PushButton(select_all_text, self)
+        self._select_all_button = _label_value(PushButton(self), select_all_text, button=True)
         self._select_all_button.clicked.connect(
             lambda _checked=False: self._set_all_checked(True)
         )
-        self._clear_button = PushButton(clear_text, self)
+        self._clear_button = _label_value(PushButton(self), clear_text, button=True)
         self._clear_button.clicked.connect(
             lambda _checked=False: self._set_all_checked(False)
         )
@@ -792,8 +828,11 @@ class FluentMultiChoiceDialog(ModelessDialog):
     def _sync_footer(self, *_args) -> None:
         selected = len(self._checked_names())
         total = self._list.count()
-        self._selection_stats.setText(f"已选 {selected}/{total}")
-        self.ok_button.setText(f"{self._ok_text}（{selected}）")
+        bind(self._selection_stats.setText, "已选 {selected}/{total}", selected=selected, total=total)
+        action = self._ok_text
+        if not isinstance(action, LocalizedText):
+            action = LocalizedText("RenderWorkflow", action)
+        bind(self.ok_button.setText, "{action}（{selected}）", action=action, selected=selected)
         self.ok_button.setEnabled(selected > 0)
 
     def set_checked_names(self, names: Sequence[str]) -> None:

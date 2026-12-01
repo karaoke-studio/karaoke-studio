@@ -75,6 +75,16 @@ def test_webengine_runtime_invalidates_old_incremental_package():
 
 
 @pytest.mark.parametrize('script', ['build_windows.bat', 'build_macos.command', 'build_linux.sh'])
+def test_desktop_package_verifies_workbench_and_sug_translations(script):
+    text = (SCRIPT.parent / script).read_text(encoding="utf-8").replace("\\", "/")
+    checks = text.split(" package contents...", 1)[1].split("Validating packaged", 1)[0]
+    for code in ("en_US", "ja_JP"):
+        assert f"krok_helper/assets/i18n/workbench.{code}.qm" in checks
+        for suffix in ("qm", "ts"):
+            assert f"strange_uta_game/frontend/localization/translations/app.{code}.{suffix}" in checks
+
+
+@pytest.mark.parametrize('script', ['build_windows.bat', 'build_macos.command', 'build_linux.sh'])
 def test_native_preview_qml_is_included_in_all_desktop_packages(script):
     text = (SCRIPT.parent / script).read_text(encoding='utf8').replace('\\', '/')
     assert 'subtitle_render/frontend/preview/*.qml' in text

@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 import logging
+import re
 import sys
 import zipfile
+from string import Formatter
 from types import SimpleNamespace
 
 import pytest
@@ -13,6 +15,53 @@ from krok_helper.updater.progress_window import UpdateProgressWindow
 from krok_helper.updater_app import build_updater
 from krok_helper.updater_app import diagnostics
 from krok_helper.updater_app import main as workbench_updater
+
+
+def test_open_update_dialogs_keep_source_ids_notes_and_progress(qapp, monkeypatch):
+    import pickle
+    from PyQt6.QtCore import QEvent, QTranslator
+    from PyQt6.QtWidgets import QTextBrowser
+    from krok_helper import localization
+    from krok_helper.updater.dialogs import UpdateSourceOrderDialog, WorkbenchUpdateDialog
+    from krok_helper.updater.progress_text import UpdateStatus, error_detail, localized_update_text
+
+    notes = "发现新版本"
+    release = SimpleNamespace(version="6.7.8", published_at="2030-01-02", body=notes, html_url="", assets=[])
+    prompt = WorkbenchUpdateDialog(release, local_version="1.2.3", source_order=["cnb", "github", "gh-proxy"])
+    order = UpdateSourceOrderDialog(["github", "cnb", "gh-proxy"])
+    progress = UpdateProgressWindow()
+    try:
+        prompt.source_picker.setCurrentIndex(2)
+        prompt.remember_check.setChecked(True)
+        order.order_list.setCurrentRow(1)
+        order._move_selected(-1)
+        status = UpdateStatus("正在下载增量包：{percent}%", percent=37)
+        progress.set_status(pickle.loads(pickle.dumps(status)))
+        for code in ("en_US", "ja_JP"):
+            catalog = QTranslator()
+            assert catalog.load(str(localization._CATALOG_DIR / f"workbench.{code}.qm"))
+            monkeypatch.setattr(localization, "_catalog", catalog)
+            for window in (prompt, order, progress):
+                qapp.sendEvent(window, QEvent(QEvent.Type.LanguageChange))
+            assert prompt.findChild(QTextBrowser).toPlainText() == notes
+            assert prompt.remember_check.isChecked() and prompt.source_picker.currentData() == "gh-proxy"
+            assert order.order_list.currentRow() == 0
+            assert order.order_list.item(0).data(Qt.ItemDataRole.UserRole) == "cnb"
+            assert order.windowTitle() == localization.tr("Updater", "更新源优先级") != "更新源优先级"
+            assert progress._status.text() == localization.tr("Updater", status.template).format(percent=37)
+            assert progress._ring.value() == 37
+            error = UpdateStatus("macOS 更新失败：\n{error}", error=notes)
+            assert localized_update_text(error_detail(ValueError(error))) == localization.tr(
+                "Updater", error.template
+            ).format(error=notes) != str(error)
+        progress.set_status(notes)
+        qapp.sendEvent(progress, QEvent(QEvent.Type.LanguageChange))
+        assert progress._status.text() == notes
+        prompt._choose_update()
+        assert prompt.source_order == ["gh-proxy", "cnb", "github"]
+    finally:
+        for window in (prompt, order, progress):
+            window.close()
 
 
 @pytest.fixture(autouse=True)
@@ -49,6 +98,65 @@ def test_updater_is_built_as_windowed_gui() -> None:
     assert str(build_updater.SUG_ROOT / "src") in search_paths
     assert "--exclude-module=PyQt6" not in args
     assert "--exclude-module=qfluentwidgets" not in args
+    assert f"{build_updater.PROJECT_ROOT / 'i18n' / 'updater.*.qm'}:krok_helper/updater_app/i18n" in args
+
+
+def test_standalone_catalogs_preserve_message_fields_and_log_formats():
+    from PyQt6.QtCore import QTranslator
+    from scripts.build_workbench_translations import UPDATER_CATALOG_DIR, load_sources
+
+    def fields(value):
+        return sorted((name, spec, conversion) for _, name, spec, conversion in Formatter().parse(value) if name)
+
+    catalog = load_sources(UPDATER_CATALOG_DIR)
+    assert set(catalog) == {"UpdaterGUI", "UpdaterLog"}
+    for index, locale in enumerate(("en_US", "ja_JP")):
+        translator = QTranslator()
+        assert translator.load(str(UPDATER_CATALOG_DIR / f"updater.{locale}.qm"))
+        for context, entries in catalog.items():
+            for source, targets in entries.items():
+                translated = translator.translate(context.encode(), source.encode())
+                assert translated == targets[index], (locale, context, source)
+                assert fields(translated) == fields(source)
+                percent_field = r"%[-+ #0]*\d*(?:\.\d+)?[dsf%]"
+                assert re.findall(percent_field, translated) == re.findall(percent_field, source)
+
+
+@pytest.mark.parametrize(("locale", "cancel", "checking"), [
+    ("en_US", "Cancel", "Verifying…"),
+    ("ja_JP", "キャンセル", "検証しています…"),
+])
+def test_standalone_updater_uses_its_own_catalog_for_controls_and_logs(qapp, tmp_path, locale, cancel, checking):
+    from PyQt6.QtCore import QTranslator
+
+    workbench_updater._enable_gui()
+    from updater_app import gui
+
+    # A freshly copied updater may run before the old application has any catalogs.
+    translator = gui._load_translator(qapp, str(tmp_path), locale)
+    window = gui._UpdaterWindow("v5.0")
+    try:
+        window.show()
+        assert window._btn.text() == cancel
+        assert window._btn.sizeHint().width() <= window._btn.width()
+        bridge = gui._SignalBridge(window)
+        bridge.log_signal.connect(window.append_log)
+        handler = gui._SignalLogHandler(bridge)
+        record = logging.LogRecord("updater", logging.INFO, "", 0, "校验 SHA-256 中...", (), None)
+        handler.emit(record)
+        assert record.getMessage() == "校验 SHA-256 中..."
+        assert window._status.text() == checking
+        assert window._log.toPlainText() != record.getMessage()
+        diagnostic = "User filename: 校验 SHA-256 中... / 46%"
+        handler.emit(logging.LogRecord("updater", logging.INFO, "", 0, diagnostic, (), None))
+        assert diagnostic in window._log.toPlainText()
+        assert window._ring.value() == 46
+    finally:
+        window._running = False
+        window.close()
+        for child in translator.findChildren(QTranslator):
+            qapp.removeTranslator(child)
+        qapp.removeTranslator(translator)
 
 
 def test_workbench_registers_sug_gui_import_alias() -> None:

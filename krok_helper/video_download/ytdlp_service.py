@@ -299,9 +299,9 @@ class YtDlpService:
             if completed.returncode != 0:
                 message = completed.stderr.strip() or completed.stdout.strip() or "无法读取 yt-dlp 版本。"
                 raise VideoDownloadError(message)
-            version = completed.stdout.strip() or "未知版本"
-            return f"命令行版 {version}"
-        return f"Python 包 {yt_dlp.version.__version__}"
+            version = completed.stdout.strip() or "?"
+            return f"yt-dlp CLI {version}"
+        return f"yt-dlp (Python) {yt_dlp.version.__version__}"
 
     def get_latest_ytdlp_version(self) -> str:
         request = urllib.request.Request(

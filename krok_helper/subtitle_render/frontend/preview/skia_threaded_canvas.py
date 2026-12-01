@@ -1,4 +1,6 @@
 """Native Quick surface for the workbench's existing preview/transport owner."""
+
+from krok_helper.subtitle_render.frontend.widgets.text import t
 from pathlib import Path
 from PyQt6.QtCore import QMetaObject, QPoint, QUrl, Qt, QTimer, pyqtSignal, pyqtSlot
 from PyQt6.QtQuick import QQuickItem, QQuickView
@@ -118,12 +120,12 @@ class SkiaThreadedCanvas(QQuickView, SkiaQuickSurface):
         root = self.rootObject()
         if root is None:
             errors = '\n'.join(error.toString() for error in self.errors())
-            raise RuntimeError(f'无法加载预览窗口\n{errors}')
+            raise RuntimeError(t("无法加载预览窗口\n{errors}", errors=errors))
         loader = root.findChild(QQuickItem, 'sceneLoader')
         if loader is None or loader.property('item') is None:
-            details = '\n'.join(qml_errors) or f'请检查预览模块：{Path(qml_directory) / "Krok/SubtitleSkia"}'
+            details = '\n'.join(qml_errors) or t("请检查预览模块：{qml_directory}", qml_directory=Path(qml_directory) / 'Krok/SubtitleSkia')
             self.deleteLater()
-            raise RuntimeError(f'无法加载预览画布\n{details}')
+            raise RuntimeError(t("无法加载预览画布\n{details}", details=details))
         self._bind_surface(loader.property('item'))
         # Only native Quick content is visible in this container. There are no
         # QWidget overlays and no QQuickWidget to disable threaded rendering.

@@ -50,6 +50,7 @@ from krok_helper.subtitle_render.sources.guide_symbols import (
     import_svg_guide_symbol,
     is_vector_guide_symbol_file,
 )
+from krok_helper.subtitle_render.frontend.workflow.ui_text import WorkflowLanguageMixin, add_choice, bind, caption, t
 
 
 @dataclass(frozen=True)
@@ -245,7 +246,7 @@ def _format_time(ms: int) -> str:
     return f"{minutes:02d}:{seconds:02d}.{cs:02d}"
 
 
-class GuideRoleSchemeDialog(ModelessDialog):
+class GuideRoleSchemeDialog(WorkflowLanguageMixin, ModelessDialog):
     """Choose an existing project role scheme for selected guide candidates."""
 
     def __init__(
@@ -258,20 +259,20 @@ class GuideRoleSchemeDialog(ModelessDialog):
         parent: Optional[QWidget] = None,
     ) -> None:
         super().__init__(parent.window() if parent is not None else None)
-        self.setWindowTitle("批量应用角色方案")
+        bind(self.setWindowTitle, "批量应用角色方案")
         self.setWindowModality(Qt.WindowModality.NonModal)
         self.setMinimumWidth(460)
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(20, 18, 20, 18)
         layout.setSpacing(10)
-        layout.addWidget(StrongBodyLabel("批量应用角色方案", self))
-        message = BodyLabel(prompt, self)
+        layout.addWidget(caption(StrongBodyLabel("批量应用角色方案", self)))
+        message = caption(BodyLabel(prompt, self))
         message.setWordWrap(True)
         layout.addWidget(message)
 
         role_row = QHBoxLayout()
-        role_row.addWidget(BodyLabel("角色方案：", self))
+        role_row.addWidget(caption(BodyLabel("角色方案：", self)))
         self.role_combo = ComboBox(self)
         self.role_combo.setMinimumWidth(260)
         for name in role_names:
@@ -279,14 +280,14 @@ class GuideRoleSchemeDialog(ModelessDialog):
         role_row.addWidget(self.role_combo, 1)
         layout.addLayout(role_row)
         if not role_names:
-            empty_hint = CaptionLabel(
+            empty_hint = caption(CaptionLabel(
                 "当前项目没有可用的角色方案，请先在字体页新建角色方案。",
                 self,
-            )
+            ))
             empty_hint.setWordWrap(True)
             layout.addWidget(empty_hint)
 
-        self.do_not_prompt_check = CheckBox("本次项目不再提示", self)
+        self.do_not_prompt_check = caption(CheckBox("本次项目不再提示", self))
         self.do_not_prompt_check.setChecked(True)
         self.do_not_prompt_check.setVisible(show_do_not_prompt)
         layout.addWidget(self.do_not_prompt_check)
@@ -408,15 +409,13 @@ class GuideBitmapOptionsRow(QWidget):
         self.zoom_mode_combo = ComboBox(self)
         self.zoom_mode_combo.addItems([self.ZOOM_MODE, self.FIX_MODE])
         self.zoom_mode_combo.setMinimumWidth(80)
-        self.zoom_mode_combo.setToolTip(
-            "Zoom：按字幕行高缩放图片（默认 100%）；Fix：保持原图像素尺寸。"
-        )
+        bind(self.zoom_mode_combo.setToolTip, "Zoom：按字幕行高缩放图片（默认 100%）；Fix：保持原图像素尺寸。")
         row.addWidget(self.zoom_mode_combo)
 
         self.zoom_value_edit = LineEdit(self)
         self.zoom_value_edit.setMinimumWidth(52)
         self.zoom_value_edit.setPlaceholderText("100")
-        self.zoom_value_edit.setToolTip("Zoom 百分比。")
+        bind(self.zoom_value_edit.setToolTip, "Zoom 百分比。")
         row.addWidget(self.zoom_value_edit)
         row.addWidget(BodyLabel("%", self))
         self.zoom_mode_combo.currentTextChanged.connect(
@@ -424,13 +423,11 @@ class GuideBitmapOptionsRow(QWidget):
         )
 
         self.no_decor_check = CheckBox("NoDecor", self)
-        self.no_decor_check.setToolTip(
-            "不套用样式方案中的文字装饰（shadow / glow）；默认给图片加装饰。"
-        )
+        bind(self.no_decor_check.setToolTip, "不套用样式方案中的文字装饰（shadow / glow）；默认给图片加装饰。")
         row.addWidget(self.no_decor_check)
 
         row.addSpacing(8)
-        row.addWidget(BodyLabel("偏移", self))
+        row.addWidget(caption(BodyLabel("偏移", self)))
         self._syncing_offsets = False
         self._horizontal_margin_total = 0
         self.offset_x_edit = LineEdit(self)
@@ -441,18 +438,18 @@ class GuideBitmapOptionsRow(QWidget):
         ):
             row.addWidget(BodyLabel(label, self))
             edit.setMinimumWidth(60)
-            edit.setToolTip(tooltip)
+            bind(edit.setToolTip, tooltip)
             row.addWidget(edit)
-        self.advanced_button = PushButton("高级余白", self)
+        self.advanced_button = caption(PushButton("高级余白", self))
         self.advanced_button.setCheckable(True)
-        self.advanced_button.setToolTip("独立调整原始左右余白与占位宽度，兼容已有图片设置。")
+        bind(self.advanced_button.setToolTip, "独立调整原始左右余白与占位宽度，兼容已有图片设置。")
         row.addWidget(self.advanced_button)
         row.addStretch(1)
         self.advanced_margins = QWidget(self)
         advanced = QHBoxLayout(self.advanced_margins)
         advanced.setContentsMargins(0, 0, 0, 0)
         advanced.setSpacing(4)
-        advanced.addWidget(BodyLabel("原始余白", self))
+        advanced.addWidget(caption(BodyLabel("原始余白", self)))
         outer.addWidget(self.advanced_margins)
         self.advanced_margins.hide()
         self.advanced_button.toggled.connect(self.advanced_margins.setVisible)
@@ -478,7 +475,7 @@ class GuideBitmapOptionsRow(QWidget):
             edit = LineEdit(self)
             edit.setMinimumWidth(60)
             edit.setPlaceholderText("0")
-            edit.setToolTip(f"{tooltip}\n{offset_warning}")
+            bind(edit.setToolTip, f"{tooltip}\n{offset_warning}")
             setattr(self, f"{key}_edit", edit)
             advanced.addWidget(edit)
             edit.textChanged.connect(self._margins_changed)
@@ -546,7 +543,7 @@ class GuideBitmapOptionsRow(QWidget):
             return default
 
 
-class GuideBitmapSettingsDialog(ModelessDialog):
+class GuideBitmapSettingsDialog(WorkflowLanguageMixin, ModelessDialog):
     """图片导唱符设置：走字前/后图片自选槽位 + @Emoji 式选项行。
 
     与 SUG「分色标签设置助手」同构：两张图片各自带浏览按钮，选哪张放进
@@ -565,7 +562,7 @@ class GuideBitmapSettingsDialog(ModelessDialog):
         defaults: Optional[dict] = None,
     ) -> None:
         super().__init__(parent.window() if parent is not None else None)
-        self.setWindowTitle("图片导唱符设置")
+        bind(self.setWindowTitle, "图片导唱符设置")
         self.setWindowModality(Qt.WindowModality.NonModal)
         self.setMinimumWidth(560)
         self._start_dir = start_dir
@@ -576,18 +573,18 @@ class GuideBitmapSettingsDialog(ModelessDialog):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(20, 18, 20, 18)
         layout.setSpacing(10)
-        layout.addWidget(StrongBodyLabel("图片导唱符设置", self))
-        hint = CaptionLabel(
+        layout.addWidget(caption(StrongBodyLabel("图片导唱符设置", self)))
+        hint = caption(CaptionLabel(
             "走字前图片在走字到达前显示，走字后图片在走字经过后显示；"
             "留空的一侧保持透明，两侧都留空则无法应用。"
             "走字前选择 SVG 时按矢量导唱符替换，走字后图片与选项无效。",
             self,
-        )
+        ))
         hint.setWordWrap(True)
         layout.addWidget(hint)
 
         self.before_edit = LineEdit(self)
-        self.before_edit.setPlaceholderText("留空 = 走字前透明；可选 SVG（保持矢量替换）")
+        bind(self.before_edit.setPlaceholderText, "留空 = 走字前透明；可选 SVG（保持矢量替换）")
         before_row = self._path_row(
             "走字前图片（可选）：", self.before_edit, "before_browse_button",
             "before_clear_button",
@@ -595,7 +592,7 @@ class GuideBitmapSettingsDialog(ModelessDialog):
         layout.addLayout(before_row)
 
         self.after_edit = LineEdit(self)
-        self.after_edit.setPlaceholderText("留空 = 走字后透明")
+        bind(self.after_edit.setPlaceholderText, "留空 = 走字后透明")
         after_row = self._path_row(
             "走字后图片（可选）：", self.after_edit, "after_browse_button",
             "after_clear_button",
@@ -633,10 +630,10 @@ class GuideBitmapSettingsDialog(ModelessDialog):
         self, label: str, edit: LineEdit, browse_attr: str, clear_attr: str
     ) -> QHBoxLayout:
         row = QHBoxLayout()
-        row.addWidget(BodyLabel(label, self))
+        row.addWidget(caption(BodyLabel(label, self)))
         row.addWidget(edit, 1)
-        browse = PushButton("浏览…", self)
-        clear = PushButton("清空", self)
+        browse = caption(PushButton("浏览…", self))
+        clear = caption(PushButton("清空", self))
         setattr(self, browse_attr, browse)
         setattr(self, clear_attr, clear)
         row.addWidget(browse)
@@ -645,7 +642,7 @@ class GuideBitmapSettingsDialog(ModelessDialog):
 
     def _browse(self, edit: LineEdit) -> None:
         path, _selected_filter = QFileDialog.getOpenFileName(
-            self, "选择图片", self._start_dir, GUIDE_SYMBOL_FILE_FILTER
+            self, t("选择图片"), self._start_dir, t(GUIDE_SYMBOL_FILE_FILTER)
         )
         if path:
             edit.setText(path)
@@ -698,11 +695,11 @@ def guide_symbol_from_bitmap_dialog(
             **bitmap_options_kwargs(dialog.options()),
         )
     except GuideSymbolImportError as exc:
-        fluent_error(dialog, "无法导入导唱符", str(exc))
+        fluent_error(dialog, t("无法导入导唱符"), str(exc))
         return None
 
 
-class GuidePrefixReplaceDialog(ModelessDialog):
+class GuidePrefixReplaceDialog(WorkflowLanguageMixin, ModelessDialog):
     """Fluent batch-review dialog for guide replacement and marker role batching."""
 
     roleSchemeApplyRequested = Signal(object, str)
@@ -726,40 +723,40 @@ class GuidePrefixReplaceDialog(ModelessDialog):
         self._matches: list[GuidePrefixMatch] = []
         self._row_checks: list[QTableWidgetItem] = []
         self._applying = False
-        self.setWindowTitle("批量识别导唱标记")
+        bind(self.setWindowTitle, "批量识别导唱标记")
         self.setWindowModality(Qt.WindowModality.NonModal)
         self.setMinimumSize(820, 560)
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(20, 18, 20, 18)
         layout.setSpacing(10)
-        layout.addWidget(StrongBodyLabel("批量识别导唱标记", self))
-        hint = CaptionLabel(
+        layout.addWidget(caption(StrongBodyLabel("批量识别导唱标记", self)))
+        hint = caption(CaptionLabel(
             "默认识别歌词行开头的连续同名打轴单元；可选择搜索句中标记。原始字幕文件不会被修改，导唱符会保留每个标记的原始时间。\n"
             "走字前 / 走字后图片均可留空（留空一侧透明），至少选择一张；"
             "走字前选择 SVG 时按矢量导唱符替换，走字后图片与选项对其无效。",
             self,
-        )
+        ))
         hint.setWordWrap(True)
         layout.addWidget(hint)
 
         before_row = QHBoxLayout()
-        before_row.addWidget(BodyLabel("走字前图片（可选）：", self))
+        before_row.addWidget(caption(BodyLabel("走字前图片（可选）：", self)))
         self.before_edit = LineEdit(self)
-        self.before_edit.setPlaceholderText("留空 = 走字前透明；可选 SVG（保持矢量替换）")
-        self.before_browse_button = PushButton("浏览…", self)
-        self.before_clear_button = PushButton("清空", self)
+        bind(self.before_edit.setPlaceholderText, "留空 = 走字前透明；可选 SVG（保持矢量替换）")
+        self.before_browse_button = caption(PushButton("浏览…", self))
+        self.before_clear_button = caption(PushButton("清空", self))
         before_row.addWidget(self.before_edit, 1)
         before_row.addWidget(self.before_browse_button)
         before_row.addWidget(self.before_clear_button)
         layout.addLayout(before_row)
 
         after_row = QHBoxLayout()
-        after_row.addWidget(BodyLabel("走字后图片（可选）：", self))
+        after_row.addWidget(caption(BodyLabel("走字后图片（可选）：", self)))
         self.after_edit = LineEdit(self)
-        self.after_edit.setPlaceholderText("留空 = 走字后透明")
-        self.after_browse_button = PushButton("浏览…", self)
-        self.after_clear_button = PushButton("清空", self)
+        bind(self.after_edit.setPlaceholderText, "留空 = 走字后透明")
+        self.after_browse_button = caption(PushButton("浏览…", self))
+        self.after_clear_button = caption(PushButton("清空", self))
         after_row.addWidget(self.after_edit, 1)
         after_row.addWidget(self.after_browse_button)
         after_row.addWidget(self.after_clear_button)
@@ -771,16 +768,16 @@ class GuidePrefixReplaceDialog(ModelessDialog):
         layout.addWidget(self.options_row)
 
         detect_row = QHBoxLayout()
-        detect_row.addWidget(BodyLabel("自动检测：", self))
+        detect_row.addWidget(caption(BodyLabel("自动检测：", self)))
         self.candidate_combo = ComboBox(self)
         self.candidate_combo.setMinimumWidth(190)
         detect_row.addWidget(self.candidate_combo)
-        detect_row.addWidget(BodyLabel("标记字符：", self))
+        detect_row.addWidget(caption(BodyLabel("标记字符：", self)))
         self.marker_edit = LineEdit(self)
-        self.marker_edit.setPlaceholderText("例如 h")
+        bind(self.marker_edit.setPlaceholderText, "例如 h")
         self.marker_edit.setFixedWidth(105)
-        self.non_prefix_check = CheckBox("允许搜索非行首字符", self)
-        self.detect_button = PushButton("检测", self)
+        self.non_prefix_check = caption(CheckBox("允许搜索非行首字符", self))
+        self.detect_button = caption(PushButton("检测", self))
         detect_row.addWidget(self.marker_edit)
         detect_row.addWidget(self.non_prefix_check)
         detect_row.addWidget(self.detect_button)
@@ -791,9 +788,7 @@ class GuidePrefixReplaceDialog(ModelessDialog):
         layout.addWidget(self.summary_label)
         self.table = TableWidget(self)
         self.table.setColumnCount(7)
-        self.table.setHorizontalHeaderLabels(
-            ["替换", "时间", "检测标记", "原歌词", "替换后", "原间隔", "状态"]
-        )
+        self._refresh_headers()
         self.table.setSelectionMode(QAbstractItemView.SelectionMode.NoSelection)
         self.table.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
@@ -806,8 +801,8 @@ class GuidePrefixReplaceDialog(ModelessDialog):
         layout.addWidget(self.table, 1)
 
         selection_row = QHBoxLayout()
-        self.select_all_button = PushButton("全选可替换项", self)
-        self.select_none_button = PushButton("取消全选", self)
+        self.select_all_button = caption(PushButton("全选可替换项", self))
+        self.select_none_button = caption(PushButton("取消全选", self))
         selection_row.addWidget(self.select_all_button)
         selection_row.addWidget(self.select_none_button)
         selection_row.addStretch(1)
@@ -815,7 +810,7 @@ class GuidePrefixReplaceDialog(ModelessDialog):
         button_row, self.ok_button, _cancel_button = fluent_button_row(
             self, ok_text="应用替换", cancel_text="关闭"
         )
-        self.batch_role_button = PushButton("批量应用角色方案", self)
+        self.batch_role_button = caption(PushButton("批量应用角色方案", self))
         button_row.insertWidget(1, self.batch_role_button)
         layout.addLayout(button_row)
 
@@ -863,11 +858,25 @@ class GuidePrefixReplaceDialog(ModelessDialog):
         self._load_candidate_options()
         self._sync_ok_button()
 
+    def _refresh_headers(self) -> None:
+        self.table.setHorizontalHeaderLabels(
+            [t(source) for source in ("替换", "时间", "检测标记", "原歌词", "替换后", "原间隔", "状态")]
+        )
+
+    def retranslate_ui(self) -> None:
+        super().retranslate_ui()
+        if hasattr(self, "table"):
+            self._refresh_headers()
+            for row, match in enumerate(self._matches):
+                status = self.table.item(row, 6)
+                if status is not None:
+                    status.setText(t("已有导唱符，可重新替换" if match.has_guide_symbol else "可替换"))
+
     def _load_candidate_options(self) -> None:
         options = guide_marker_options(self._track)
         self.candidate_combo.clear()
         for marker, count in options:
-            self.candidate_combo.addItem(f"{marker}（{count} 行）", userData=marker)
+            add_choice(self.candidate_combo, "{marker}（{count} 行）", userData=marker, marker=marker, count=count)
         remembered_marker = str(self._remembered.get("marker") or "").strip()
         remembered_index = next(
             (
@@ -887,7 +896,7 @@ class GuidePrefixReplaceDialog(ModelessDialog):
             self.marker_edit.setText(options[0][0])
             self.refresh_matches()
         else:
-            self.summary_label.setText("没有自动发现明显标记；可以手动输入标记字符检测。")
+            bind(self.summary_label.setText, "没有自动发现明显标记；可以手动输入标记字符检测。")
 
     def _candidate_changed(self, index: int) -> None:
         marker = self.candidate_combo.itemData(index)
@@ -897,7 +906,7 @@ class GuidePrefixReplaceDialog(ModelessDialog):
 
     def _browse_edit(self, edit: LineEdit) -> None:
         path, _selected_filter = QFileDialog.getOpenFileName(
-            self, "选择图片导唱符", self._start_dir, GUIDE_SYMBOL_FILE_FILTER
+            self, t("选择图片导唱符"), self._start_dir, t(GUIDE_SYMBOL_FILE_FILTER)
         )
         if path:
             edit.setText(path)
@@ -989,17 +998,17 @@ class GuidePrefixReplaceDialog(ModelessDialog):
                 match.source_text,
                 match.replacement_text,
                 f"{interval_text} ms",
-                "已有导唱符，可重新替换" if match.has_guide_symbol else "可替换",
+                t("已有导唱符，可重新替换" if match.has_guide_symbol else "可替换"),
             )
             for column, value in enumerate(values, start=1):
                 self.table.setItem(table_row, column, QTableWidgetItem(value))
         marker = self.marker_edit.text().strip()
         matched_rows = len({match.row for match in self._matches})
-        self.summary_label.setText(
-            f"检测到导唱候选：{len(self._matches)} 处（{matched_rows} 行）；可替换 {len(self._matches)} 处"
-            if marker
-            else "请输入要检测的标记字符。"
-        )
+        if marker:
+            bind(self.summary_label.setText, "检测到导唱候选：{count} 处（{rows} 行）；可替换 {count} 处",
+                 count=len(self._matches), rows=matched_rows)
+        else:
+            bind(self.summary_label.setText, "请输入要检测的标记字符。")
         self._sync_ok_button()
 
     def _set_all_checked(self, checked: bool) -> None:

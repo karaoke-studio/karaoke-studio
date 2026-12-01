@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
 
-from PyQt6.QtCore import QObject, QRectF, QThread, Qt, QTimer, QUrl, pyqtSignal as Signal
+from PyQt6.QtCore import QObject, QRectF, QSignalBlocker, QThread, Qt, QTimer, QUrl, pyqtSignal as Signal
 from PyQt6.QtGui import QColor, QDesktopServices, QFont, QIcon, QPainter, QPen, QPixmap
 from PyQt6.QtWidgets import (
     QDialog,
@@ -43,6 +43,7 @@ from qfluentwidgets import (
     ToolTipPosition,
 )
 from krok_helper.background_throttle import UiActivityGuard, ui_active
+from krok_helper.localization import bind_text, bound_widget, refresh_bound_text, tr
 from krok_helper.qfluent_compat import (
     ask_fluent_confirm,
     exec_modeless_dialog,
@@ -87,6 +88,31 @@ from .video_logic import (
 from .ytdlp_service import DownloadCancelledError, VideoDownloadError, YtDlpService
 
 
+def _t(source: str, **values) -> str:
+    text = tr("Download", source)
+    return text.format(**values) if values else text
+
+
+def _caption(widget):
+    return bound_widget(widget, "Download")
+
+
+def _file_size(size: int | None, *, estimated: bool = False) -> str:
+    display = format_bytes(size)
+    return _t("约 {size}", size=display) if estimated and display != "-" else display
+
+
+def _format_label(option: FormatOption) -> str:
+    # FormatParser owns these labels. Provider IDs, quality descriptions and
+    # codec names remain the original metadata.
+    if option.format_label == "最佳质量":
+        return _t("最佳质量")
+    if option.format_label.endswith(" + 音频"):
+        container = option.format_label.removesuffix(" + 音频")
+        return _t("{format} + 音频", format=_t("视频") if container == "视频" else container)
+    return _t("默认") if option.format_label == "默认" else option.format_label
+
+
 DELETE_BUTTON_QSS = (
     "QPushButton { background: transparent; border: 1px solid #e5e7eb; border-radius: 8px; padding: 0; }"
     "QPushButton:hover { background: #fff1f2; border-color: #fda4af; }"
@@ -101,7 +127,7 @@ def _create_delete_button(tooltip: str) -> ToolButton:
     """
     button = ToolButton(FIF.DELETE)
     button.setFixedSize(30, 30)
-    button.setToolTip(tooltip)
+    bind_text(button.setToolTip, "Download", tooltip)
     install_fluent_tooltip(button, 300, ToolTipPosition.TOP)
     button.setStyleSheet(DELETE_BUTTON_QSS.replace("QPushButton", "QToolButton"))
     return button
@@ -364,8 +390,11 @@ class QrPlaceholder(QLabel):
             painter.drawRect(x, y, size, size)
 
         painter.setPen(QColor("#94a3b8"))
-        painter.setFont(QFont("Microsoft YaHei UI", 10))
-        painter.drawText(rect.adjusted(20, 148, -20, -20), Qt.AlignmentFlag.AlignCenter, self._message)
+        font = QFont(self.font())
+        font.setPointSize(10)
+        painter.setFont(font)
+        painter.drawText(rect.adjusted(12, 136, -12, -8),
+                         Qt.AlignmentFlag.AlignCenter | Qt.TextFlag.TextWordWrap, _t(self._message))
 
 
 class AvatarLabel(QLabel):
@@ -742,7 +771,11 @@ class VideoDownloadPage(QWidget):
         self._splitter_save_timer.setInterval(SPLITTER_SAVE_DELAY_MS)
         self._splitter_save_timer.timeout.connect(self._flush_splitter_settings)
 
+        self._parse_status_source = "准备解析视频链接。"
+        self._parse_status_values = {}
+        self._open_dialogs: dict[QWidget, str] = {}
         self._build_ui()
+        self._translate_controls()
         self.main_splitter.splitterMoved.connect(
             lambda _position, _index: self._remember_splitter_sizes("main")
         )
@@ -757,6 +790,64 @@ class VideoDownloadPage(QWidget):
         self._ensure_qr_login()
         self._refresh_preview()
         self._refresh_download_table()
+
+    def _set_parse_status(self, source: str, **values) -> None:
+        self._parse_status_source = source
+        self._parse_status_values = values
+        self._render_parse_status()
+
+    def _render_parse_status(self) -> None:
+        self.parse_status_label.setText(_t(
+            self._parse_status_source,
+            **{key: value() if callable(value) else value for key, value in self._parse_status_values.items()},
+        ))
+
+    def _translate_controls(self) -> None:
+        refresh_bound_text(self)
+        self.download_table.setHorizontalHeaderLabels(
+            [_t(source) for source in ("状态", "标题", "来源", "分辨率", "进度", "大小", "操作")]
+        )
+        self.format_table.setHorizontalHeaderLabels(
+            [_t(source) for source in ("选择", "格式", "分辨率", "视频编码", "音频编码", "大小")]
+        )
+        with QSignalBlocker(self.naming_rule_combo):
+            for index in range(self.naming_rule_combo.count()):
+                self.naming_rule_combo.setItemText(index, _t(self.naming_rule_combo.itemData(index)))
+        with QSignalBlocker(self.youtube_login_mode):
+            for index, source in enumerate(("默认登录模式", "Firefox 兼容模式")):
+                self.youtube_login_mode.setItemText(index, _t(source))
+        self._refresh_panel_collapse_buttons()
+        self._render_parse_status()
+
+    def retranslate_ui(self) -> None:
+        self._translate_controls()
+        self._refresh_account_status_rows()
+        self.cookie_status_text_label.setText(_t(self._cookie_status_source, **self._cookie_status_values))
+        youtube_status = self._youtube_profile.nickname if self._youtube_profile else "未登录"
+        self.youtube_status_text_label.setText(_t(youtube_status))
+        if not (self._bilibili_profile and self._bilibili_profile.nickname):
+            self.account_name_label.setText(_t("Bilibili 用户"))
+        self.qr_placeholder.update()
+        self._task_switcher_signature = ()
+        self._action_widget_state.clear()
+        task = self._current_task()
+        if task and task.info:
+            self.info_value_labels["filesize"].setText(self._task_filesize_text(task))
+            if not task.info.thumbnail_bytes:
+                self.thumbnail_label.setText(_t("暂无封面"))
+        self._refresh_format_table()
+        self._refresh_download_table()
+        for dialog, title in self._open_dialogs.items():
+            dialog.setWindowTitle(_t(title))
+            refresh_bound_text(dialog)
+
+    def _exec_dialog(self, dialog: QDialog, title: str) -> int:
+        self._open_dialogs[dialog] = title
+        dialog.setWindowTitle(_t(title))
+        try:
+            return exec_modeless_dialog(dialog)
+        finally:
+            del self._open_dialogs[dialog]
 
     def _build_ui(self) -> None:
         from krok_helper.theme_workbench import themed as _wb_th
@@ -823,7 +914,6 @@ class VideoDownloadPage(QWidget):
                 background: transparent;
                 border: 0;
                 color: {p.text_primary};
-                font-family: "Microsoft YaHei UI";
                 font-weight: 400;
             }}
             TableWidget {{
@@ -886,7 +976,7 @@ class VideoDownloadPage(QWidget):
         input_row.setContentsMargins(0, 0, 0, 0)
         input_row.setSpacing(12)
         self.link_input = PlainTextEdit()
-        self.link_input.setPlaceholderText("输入 YouTube / Bilibili 视频链接或 BV 号，每行一个")
+        bind_text(self.link_input.setPlaceholderText, "Download", "输入 YouTube / Bilibili 视频链接或 BV 号，每行一个")
         self.link_input.setMinimumHeight(76)
         self.link_input.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
         input_row.addWidget(self.link_input, 1)
@@ -894,8 +984,8 @@ class VideoDownloadPage(QWidget):
         input_buttons = QVBoxLayout()
         input_buttons.setContentsMargins(0, 0, 0, 0)
         input_buttons.setSpacing(10)
-        self.parse_button = PrimaryPushButton(FIF.LINK, "解析")
-        self.clear_input_button = PushButton(FIF.DELETE, "清空")
+        self.parse_button = _caption(PrimaryPushButton(FIF.LINK, "解析"))
+        self.clear_input_button = _caption(PushButton(FIF.DELETE, "清空"))
         self.parse_button.clicked.connect(self._start_parse)
         self.clear_input_button.clicked.connect(self.link_input.clear)
         input_buttons.addWidget(self.parse_button)
@@ -951,7 +1041,7 @@ class VideoDownloadPage(QWidget):
         download_title_row.addWidget(self._create_panel_title("下载列表"), 1)
         self.download_settings_button = ToolButton(FIF.SETTING)
         self.download_settings_button.setFixedSize(30, 30)
-        self.download_settings_button.setToolTip("下载设置")
+        bind_text(self.download_settings_button.setToolTip, "Download", "下载设置")
         self.download_settings_button.setStyleSheet(
             "QToolButton { background: transparent; border: 1px solid #e5e7eb; border-radius: 8px; }"
             "QToolButton:hover { background: #f8fafc; }"
@@ -996,13 +1086,13 @@ class VideoDownloadPage(QWidget):
         action_row = QHBoxLayout()
         action_row.setContentsMargins(0, 4, 0, 0)
         action_row.setSpacing(10)
-        self.start_all_button = PrimaryPushButton(FIF.DOWNLOAD, "全部开始")
-        self.pause_all_button = PushButton(FIF.PAUSE, "全部暂停")
-        self.cancel_all_button = PushButton(FIF.CANCEL, "全部取消")
-        self.open_folder_button = PushButton(FIF.FOLDER, "打开文件夹")
-        self.clear_list_button = PushButton(FIF.DELETE, "清空列表")
+        self.start_all_button = _caption(PrimaryPushButton(FIF.DOWNLOAD, "全部开始"))
+        self.pause_all_button = _caption(PushButton(FIF.PAUSE, "全部暂停"))
+        self.cancel_all_button = _caption(PushButton(FIF.CANCEL, "全部取消"))
+        self.open_folder_button = _caption(PushButton(FIF.FOLDER, "打开文件夹"))
+        self.clear_list_button = _caption(PushButton(FIF.DELETE, "清空列表"))
         self.pause_all_button.setEnabled(False)
-        self.pause_all_button.setToolTip("预留接口，后续接入任务暂停。")
+        bind_text(self.pause_all_button.setToolTip, "Download", "预留接口，后续接入任务暂停。")
         self.start_all_button.clicked.connect(self._start_all_downloads)
         self.cancel_all_button.clicked.connect(self._cancel_all_downloads)
         self.open_folder_button.clicked.connect(self._open_save_folder)
@@ -1209,11 +1299,11 @@ class VideoDownloadPage(QWidget):
 
                 button.setIcon(FIF.UP.icon(color=QColor(_wb_pal().text_disabled)))
             button.setEnabled(can_toggle)
-            button.setToolTip(
+            button.setToolTip(_t(
                 "展开面板"
                 if collapsed
                 else ("至少保留一个面板展开" if expanded_count == 1 else "折叠面板")
-            )
+            ))
 
     def _build_video_empty_state(self, parent: QWidget) -> QWidget:
         empty = QWidget(parent)
@@ -1229,10 +1319,10 @@ class VideoDownloadPage(QWidget):
         icon.setStyleSheet(
             "background: #f8fafc; border: 1px solid #e5e7eb; border-radius: 48px; color: #cbd5e1; font-size: 34pt;"
         )
-        title = BodyLabel("输入链接或 BV 号并点击解析")
+        title = _caption(BodyLabel("输入链接或 BV 号并点击解析"))
         title.setAlignment(Qt.AlignmentFlag.AlignCenter)
         title.setStyleSheet("color: #334155; font-size: 13pt; font-weight: 700;")
-        hint = CaptionLabel("解析后将在这里显示视频信息与每个视频独立的下载设置")
+        hint = _caption(CaptionLabel("解析后将在这里显示视频信息与每个视频独立的下载设置"))
         hint.setAlignment(Qt.AlignmentFlag.AlignCenter)
         hint.setStyleSheet("color: #64748b;")
         layout.addWidget(icon, 0, Qt.AlignmentFlag.AlignHCenter)
@@ -1311,7 +1401,7 @@ class VideoDownloadPage(QWidget):
                 ("filesize", "大小"),
             )
         ):
-            label = QLabel(f"{title}：")
+            label = _caption(QLabel(f"{title}："))
             from krok_helper.theme_workbench import palette as _wb_pal, themed as _wb_th
             _wb_th(label, lambda: f"color: {_wb_pal().text_secondary};")
             value = QLabel("-")
@@ -1335,21 +1425,22 @@ class VideoDownloadPage(QWidget):
         settings_grid.setColumnStretch(1, 1)
         settings_grid.setColumnStretch(2, 1)
 
-        settings_grid.addWidget(CaptionLabel("下载清晰度（可选择）"), 0, 0, Qt.AlignmentFlag.AlignVCenter)
+        settings_grid.addWidget(_caption(CaptionLabel("下载清晰度（可选择）")), 0, 0, Qt.AlignmentFlag.AlignVCenter)
         self.format_combo = ComboBox()
         self.format_combo.setMinimumHeight(34)
-        self.format_combo.setToolTip("解析后点击选择此视频实际提供的清晰度；默认选择最高画质。")
+        bind_text(self.format_combo.setToolTip, "Download", "解析后点击选择此视频实际提供的清晰度；默认选择最高画质。")
         self.format_combo.currentIndexChanged.connect(self._handle_format_combo_changed)
         self._install_single_click_combo_behavior(self.format_combo)
         settings_grid.addWidget(self.format_combo, 0, 1, 1, 4)
 
-        settings_grid.addWidget(CaptionLabel("文件命名"), 1, 0, Qt.AlignmentFlag.AlignVCenter)
+        settings_grid.addWidget(_caption(CaptionLabel("文件命名")), 1, 0, Qt.AlignmentFlag.AlignVCenter)
         self.naming_rule_combo = StyledComboBox()
         self.naming_rule_combo.setMinimumHeight(34)
         self.naming_rule_combo.setFixedWidth(220)
-        self.naming_rule_combo.addItems([NAMING_RULE_TITLE, NAMING_RULE_TITLE_UPLOADER, NAMING_RULE_CUSTOM])
+        for rule in (NAMING_RULE_TITLE, NAMING_RULE_TITLE_UPLOADER, NAMING_RULE_CUSTOM):
+            self.naming_rule_combo.addItem(_t(rule), userData=rule)
         self._install_single_click_combo_behavior(self.naming_rule_combo)
-        self.naming_rule_combo.currentTextChanged.connect(self._handle_per_video_settings_changed)
+        self.naming_rule_combo.currentIndexChanged.connect(self._handle_per_video_settings_changed)
         settings_grid.addWidget(self.naming_rule_combo, 1, 1)
 
         self.custom_template_container = QWidget(details)
@@ -1364,8 +1455,8 @@ class VideoDownloadPage(QWidget):
         custom_template_layout.addWidget(self.custom_template_edit)
         settings_grid.addWidget(self.custom_template_container, 1, 2)
 
-        self.per_video_merge_checkbox = CheckBox("自动合并音视频（推荐）")
-        self.per_video_thumbnail_checkbox = CheckBox("下载封面")
+        self.per_video_merge_checkbox = _caption(CheckBox("自动合并音视频（推荐）"))
+        self.per_video_thumbnail_checkbox = _caption(CheckBox("下载封面"))
         self.per_video_merge_checkbox.stateChanged.connect(self._handle_per_video_settings_changed)
         self.per_video_thumbnail_checkbox.stateChanged.connect(self._handle_per_video_settings_changed)
         settings_grid.addWidget(self.per_video_merge_checkbox, 1, 3)
@@ -1531,7 +1622,7 @@ class VideoDownloadPage(QWidget):
         self.account_name_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         from krok_helper.theme_workbench import palette as _wb_pal, themed as _wb_th
         _wb_th(self.account_name_label, lambda: f"color: {_wb_pal().text_primary}; font-size: 12pt; font-weight: 400;")
-        self.account_hint_label = CaptionLabel("当前已登录 Bilibili 账号")
+        self.account_hint_label = _caption(CaptionLabel("当前已登录 Bilibili 账号"))
         self.account_hint_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.account_hint_label.setStyleSheet("color: #64748b;")
         account_layout.addWidget(self.account_avatar_label, 0, Qt.AlignmentFlag.AlignHCenter)
@@ -1559,8 +1650,8 @@ class VideoDownloadPage(QWidget):
         cookie_button_row = QHBoxLayout()
         cookie_button_row.setContentsMargins(0, 0, 0, 0)
         cookie_button_row.setSpacing(8)
-        self.refresh_cookie_button = PushButton(FIF.SYNC, "刷新状态")
-        self.logout_cookie_button = PushButton("退出登录")
+        self.refresh_cookie_button = _caption(PushButton(FIF.SYNC, "刷新状态"))
+        self.logout_cookie_button = _caption(PushButton("退出登录"))
         self.refresh_cookie_button.clicked.connect(self._handle_refresh_cookie_clicked)
         self.logout_cookie_button.clicked.connect(self._handle_logout_cookie_clicked)
         cookie_button_row.addStretch(1)
@@ -1577,7 +1668,7 @@ class VideoDownloadPage(QWidget):
         layout.setContentsMargins(0, 8, 0, 0)
         layout.setSpacing(10)
 
-        title = BodyLabel("登录 YouTube")
+        title = _caption(BodyLabel("登录 YouTube"))
         from krok_helper.theme_workbench import palette as _wb_pal, themed as _wb_th
         _wb_th(title, lambda: f"color: {_wb_pal().text_primary}; font-weight: 700;")
         layout.addWidget(title, 0, Qt.AlignmentFlag.AlignLeft)
@@ -1588,7 +1679,8 @@ class VideoDownloadPage(QWidget):
         steps_layout.setContentsMargins(0, 0, 0, 0)
         steps_layout.setSpacing(5)
         for text in ("点击登录，在弹出的网页中完成账号验证。", "也可导入任意浏览器导出的 cookies.txt 文件。"):
-            step_label = CaptionLabel(text)
+            step_label = _caption(CaptionLabel(text))
+            step_label.setWordWrap(True)
             step_label.setStyleSheet("color: #64748b;")
             steps_layout.addWidget(step_label)
         layout.addWidget(steps)
@@ -1611,13 +1703,13 @@ class VideoDownloadPage(QWidget):
 
         self.youtube_login_mode = StyledComboBox()
         self.youtube_login_mode.addItems(["默认登录模式", "Firefox 兼容模式"])
-        self.youtube_login_mode.setToolTip("默认模式无法登录时，可切换 Firefox 兼容模式；无需安装 Firefox。")
+        bind_text(self.youtube_login_mode.setToolTip, "Download", "默认模式无法登录时，可切换 Firefox 兼容模式；无需安装 Firefox。")
         layout.addWidget(self.youtube_login_mode)
-        self.youtube_login_button = PrimaryPushButton("登录 YouTube")
+        self.youtube_login_button = _caption(PrimaryPushButton("登录 YouTube"))
         self.youtube_login_button.clicked.connect(self._handle_youtube_login_clicked)
         layout.addWidget(self.youtube_login_button)
-        self.import_youtube_cookie_button = PushButton(FIF.DOWNLOAD, "导入 Cookie 文件")
-        self.import_youtube_cookie_button.setToolTip("支持任何浏览器导出的 Netscape 格式 cookies.txt 文件。")
+        self.import_youtube_cookie_button = _caption(PushButton(FIF.DOWNLOAD, "导入 Cookie 文件"))
+        bind_text(self.import_youtube_cookie_button.setToolTip, "Download", "支持任何浏览器导出的 Netscape 格式 cookies.txt 文件。")
         self.import_youtube_cookie_button.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         self.import_youtube_cookie_button.clicked.connect(self._handle_import_youtube_cookie_clicked)
         layout.addWidget(self.import_youtube_cookie_button)
@@ -1625,8 +1717,9 @@ class VideoDownloadPage(QWidget):
         button_row = QHBoxLayout()
         button_row.setContentsMargins(0, 0, 0, 0)
         button_row.setSpacing(8)
-        self.refresh_youtube_cookie_button = PushButton(FIF.SYNC, "刷新状态")
-        self.logout_youtube_cookie_button = PushButton("退出登录")
+        self.refresh_youtube_cookie_button = _caption(PushButton(FIF.SYNC, "刷新状态"))
+        self.logout_youtube_cookie_button = _caption(PushButton("退出登录"))
+        bind_text(self.logout_youtube_cookie_button.setToolTip, "Download", "关闭登录窗口并清除本地 YouTube 登录状态。")
         self.refresh_youtube_cookie_button.clicked.connect(self._refresh_youtube_cookie_status)
         self.logout_youtube_cookie_button.clicked.connect(self._handle_logout_youtube_cookie_clicked)
         button_row.addStretch(1)
@@ -1717,12 +1810,12 @@ class VideoDownloadPage(QWidget):
             hide_popup()
 
     def _create_panel_title(self, text: str) -> QLabel:
-        label = QLabel(text)
+        label = _caption(QLabel(text))
         label.setProperty("panelTitle", True)
         return label
 
     def _create_section_title(self, text: str) -> QLabel:
-        label = QLabel(text)
+        label = _caption(QLabel(text))
         label.setProperty("sectionTitle", True)
         return label
 
@@ -1776,7 +1869,7 @@ class VideoDownloadPage(QWidget):
             self._set_platform_dot(self.bilibili_segment.status_dot, bili_color)  # type: ignore[attr-defined]
             self._set_platform_dot(self.bilibili_status_row.status_dot, bili_color)  # type: ignore[attr-defined]
             self.bilibili_status_row.status_label.setText(  # type: ignore[attr-defined]
-                "已登录" if self._bilibili_profile else "未登录"
+                _t("已登录" if self._bilibili_profile else "未登录")
             )
             self.bilibili_status_row.status_label.setStyleSheet(  # type: ignore[attr-defined]
                 f"color: {bili_color}; font-weight: 400;"
@@ -1793,14 +1886,15 @@ class VideoDownloadPage(QWidget):
             self._set_platform_dot(self.youtube_segment.status_dot, yt_color)  # type: ignore[attr-defined]
             self._set_platform_dot(self.youtube_status_row.status_dot, yt_color)  # type: ignore[attr-defined]
             self.youtube_status_row.status_label.setText(  # type: ignore[attr-defined]
-                self._youtube_profile.nickname if self._youtube_profile else "未登录"
+                _t(self._youtube_profile.nickname if self._youtube_profile else "未登录")
             )
             self.youtube_status_row.status_label.setStyleSheet(  # type: ignore[attr-defined]
                 f"color: {yt_color}; font-weight: 400;"
             )
 
-    def _set_cookie_status_display(self, text: str, color: str) -> None:
-        self.cookie_status_text_label.setText(text)
+    def _set_cookie_status_display(self, text: str, color: str, **values) -> None:
+        self._cookie_status_source, self._cookie_status_values = text, values
+        self.cookie_status_text_label.setText(_t(text, **values))
         self.cookie_status_text_label.setStyleSheet(f"color: {color}; font-weight: 400;")
         self.cookie_status_dot.setStyleSheet(f"background: {color}; border-radius: 5px;")
         self._refresh_account_status_rows()
@@ -1816,7 +1910,7 @@ class VideoDownloadPage(QWidget):
 
         self._bilibili_profile = profile
         self.account_avatar_label.set_avatar(profile.avatar_bytes, profile.nickname)
-        self.account_name_label.setText(profile.nickname or "Bilibili 用户")
+        self.account_name_label.setText(profile.nickname or _t("Bilibili 用户"))
         self.account_profile_widget.show()
         self.qr_wrapper.hide()
         self.logout_cookie_button.setEnabled(True)
@@ -1825,7 +1919,7 @@ class VideoDownloadPage(QWidget):
     def _clear_account_profile(self) -> None:
         self._bilibili_profile = None
         self.account_avatar_label.set_avatar(b"", "B")
-        self.account_name_label.setText("Bilibili 用户")
+        self.account_name_label.setText(_t("Bilibili 用户"))
         self.account_profile_widget.hide()
         self.qr_wrapper.show()
         self.logout_cookie_button.setEnabled(False)
@@ -1848,7 +1942,7 @@ class VideoDownloadPage(QWidget):
         self._clear_account_profile()
         self._set_cookie_status_display("未登录", PLATFORM_STATUS_LOGGED_OUT)
         self.qr_placeholder.set_message("已退出登录，正在生成新的二维码…")
-        self.parse_status_label.setText("已退出 Bilibili 登录，并清空本地 Cookie。")
+        self._set_parse_status("已退出 Bilibili 登录，并清空本地 Cookie。")
         self._start_qr_login_unless_logged_in(None, force_restart=True)
 
     def _check_bilibili_login(self, on_result: Callable[[BilibiliLoginCheck], None]) -> None:
@@ -1899,13 +1993,12 @@ class VideoDownloadPage(QWidget):
         color = (PLATFORM_STATUS_LOGGED_IN if self._youtube_profile.nickname == "已验证" else PLATFORM_STATUS_PENDING) if logged_in else PLATFORM_STATUS_LOGGED_OUT
         text = self._youtube_profile.nickname if self._youtube_profile else "未登录"
         if hasattr(self, "youtube_status_text_label"):
-            self.youtube_status_text_label.setText(text)
+            self.youtube_status_text_label.setText(_t(text))
             self.youtube_status_text_label.setStyleSheet(f"color: {color}; font-weight: 400;")
             self.youtube_status_dot.setStyleSheet(f"background: {color}; border-radius: 5px;")
             busy = self._youtube_login.is_running()
             self.logout_youtube_cookie_button.setEnabled(self.cookie_manager.has_cookie(SOURCE_YOUTUBE) or busy)
-            self.logout_youtube_cookie_button.setText("退出登录")
-            self.logout_youtube_cookie_button.setToolTip("关闭登录窗口并清除本地 YouTube 登录状态。")
+            self.logout_youtube_cookie_button.setText(_t("退出登录"))
         self._refresh_account_status_rows()
 
     def _handle_youtube_login_clicked(self) -> None:
@@ -1913,35 +2006,35 @@ class VideoDownloadPage(QWidget):
         try:
             self._youtube_login.start(mode)
         except (OSError, ValueError):
-            self.parse_status_label.setText("无法打开登录窗口，请检查设置或改用 Cookie 文件导入。")
+            self._set_parse_status("无法打开登录窗口，请检查设置或改用 Cookie 文件导入。")
 
     def _youtube_login_busy_changed(self, busy: bool) -> None:
         self.youtube_login_button.setEnabled(not busy)
         self.youtube_login_mode.setEnabled(not busy)
         self.import_youtube_cookie_button.setEnabled(not busy)
         self._refresh_youtube_cookie_status()
-        self.parse_status_label.setText("请在登录窗口中完成登录。" if busy else "登录窗口已关闭。")
+        self._set_parse_status("请在登录窗口中完成登录。" if busy else "登录窗口已关闭。")
 
     def _handle_import_youtube_cookie_clicked(self) -> None:
         if self._youtube_login.is_running():
             return
-        filename, _ = QFileDialog.getOpenFileName(self, "导入 YouTube Cookie", "", "Cookie 文件 (*.txt);;所有文件 (*)")
+        filename, _ = QFileDialog.getOpenFileName(self, _t("导入 YouTube Cookie"), "", _t("Cookie 文件 (*.txt);;所有文件 (*)"))
         if not filename:
             return
         try:
             path = self.cookie_manager.import_youtube_cookie_file(Path(filename))
         except (OSError, ValueError):
-            self.parse_status_label.setText("导入失败：请选择含有效 YouTube 登录 Cookie 的 Netscape 文件，原有状态已保留。")
+            self._set_parse_status("导入失败：请选择含有效 YouTube 登录 Cookie 的 Netscape 文件，原有状态已保留。")
             return
         self._handle_youtube_cookie_import_succeeded(str(path))
 
     def _handle_youtube_cookie_import_succeeded(self, cookie_path: str) -> None:
         status = self.cookie_manager.youtube_cookie_status()
-        self.parse_status_label.setText(f"YouTube Cookie {status}，请重新解析视频后下载。")
+        self._set_parse_status("YouTube Cookie {status}，请重新解析视频后下载。", status=lambda: _t(status))
         self._refresh_youtube_cookie_status()
 
     def _handle_youtube_cookie_import_failed(self, message: str) -> None:
-        self.parse_status_label.setText(f"YouTube Cookie 导入失败：{message}")
+        self._set_parse_status("YouTube Cookie 导入失败：{message}", message=message)
         self._refresh_youtube_cookie_status()
 
     def _handle_cookie_import_worker_finished(self) -> None:
@@ -1951,7 +2044,7 @@ class VideoDownloadPage(QWidget):
     def _handle_logout_youtube_cookie_clicked(self) -> None:
         self._youtube_login.cancel()
         self.cookie_manager.clear(SOURCE_YOUTUBE)
-        self.parse_status_label.setText("已退出 YouTube 登录，并清空本地 Cookie。")
+        self._set_parse_status("已退出 YouTube 登录，并清空本地 Cookie。")
         self._refresh_youtube_cookie_status()
 
     def shutdown_youtube_login(self) -> None:
@@ -2058,7 +2151,7 @@ class VideoDownloadPage(QWidget):
             self._set_cookie_status_display("待扫码", PLATFORM_STATUS_LOGGED_OUT)
             return
         if message:
-            self._set_cookie_status_display(f"状态码 {status_code}", PLATFORM_STATUS_PENDING)
+            self._set_cookie_status_display("状态码 {code}", PLATFORM_STATUS_PENDING, code=status_code)
             self.qr_placeholder.set_message(message)
             return
         self._set_cookie_status_display("未登录", PLATFORM_STATUS_LOGGED_OUT)
@@ -2067,13 +2160,13 @@ class VideoDownloadPage(QWidget):
         self._recent_bilibili_login_deadline = time.monotonic() + 10.0
         self._set_cookie_status_display("已登录", PLATFORM_STATUS_LOGGED_IN)
         self.qr_placeholder.set_message("登录成功，正在同步账号信息…")
-        self.parse_status_label.setText(f"扫码登录成功，Cookie 已保存到 {cookie_path or self.cookie_manager.resolved_cookie_path()}。")
+        self._set_parse_status("扫码登录成功，Cookie 已保存到 {path}。", path=cookie_path or self.cookie_manager.resolved_cookie_path())
         self._refresh_cookie_status_with_retry(remaining=6)
 
     def _handle_qr_login_failed(self, message: str) -> None:
         self._clear_account_profile()
         self.qr_placeholder.set_message("二维码加载失败，点击二维码可在浏览器中打开登录页")
-        self.parse_status_label.setText(f"Bilibili 扫码登录失败：{message}")
+        self._set_parse_status("Bilibili 扫码登录失败：{message}", message=message)
 
     def _handle_qr_worker_finished(self) -> None:
         if (
@@ -2114,25 +2207,28 @@ class VideoDownloadPage(QWidget):
         self._check_bilibili_login(apply)
 
     def _choose_save_dir_for(self, target: LineEdit) -> None:
-        directory = QFileDialog.getExistingDirectory(self, "选择保存路径", target.text().strip() or str(Path.home()))
+        directory = QFileDialog.getExistingDirectory(self, _t("选择保存路径"), target.text().strip() or str(Path.home()))
         if not directory:
             return
         target.setText(directory)
 
-    def _current_ytdlp_version_text(self) -> str:
+    def _set_current_ytdlp_version(self, label: QLabel) -> None:
         try:
-            return YtDlpService(app_settings=self.settings).get_ytdlp_version()
+            version = YtDlpService(app_settings=self.settings).get_ytdlp_version()
         except Exception as exc:  # noqa: BLE001
-            return f"未检测到：{exc}"
+            bind_text(label.setText, "Download", "未检测到：{error}", error=str(exc))
+        else:
+            bind_text(label.setText, "Download", "{version}", version=version)
 
-    def _aria2c_availability_text(self) -> str:
+    def _set_aria2c_hint(self, label: QLabel) -> None:
         try:
             path = YtDlpService(app_settings=self.settings).find_aria2c()
         except Exception:  # noqa: BLE001
             path = ""
         if path:
-            return f"已检测到 aria2c：{path}"
-        return "未检测到 aria2c，将自动退回 HTTP 分块下载（较慢但同样抗断流）。"
+            bind_text(label.setText, "Download", "已检测到 aria2c：{path}", path=path)
+        else:
+            bind_text(label.setText, "Download", "未检测到 aria2c，将自动退回 HTTP 分块下载（较慢但同样抗断流）。")
 
     def _safe_set_widget_enabled(self, widget: QWidget, enabled: bool) -> None:
         try:
@@ -2140,20 +2236,14 @@ class VideoDownloadPage(QWidget):
         except RuntimeError:
             pass
 
-    def _safe_set_label_text(self, label: QLabel, text: str) -> None:
-        try:
-            label.setText(text)
-        except RuntimeError:
-            pass
-
     def _start_ytdlp_update(self, version_label: QLabel, update_button: PushButton) -> None:
         if self._ytdlp_update_worker is not None and self._ytdlp_update_worker.isRunning():
-            self.parse_status_label.setText("yt-dlp 正在更新，请稍候。")
+            self._set_parse_status("yt-dlp 正在更新，请稍候。")
             return
 
         update_button.setEnabled(False)
-        version_label.setText("正在更新 yt-dlp…")
-        self.parse_status_label.setText("正在更新 yt-dlp，请稍候。")
+        bind_text(version_label.setText, "Download", "正在更新 yt-dlp…")
+        self._set_parse_status("正在更新 yt-dlp，请稍候。")
         worker = YtDlpUpdateWorker(self.settings, self)
         self._ytdlp_update_worker = worker
         worker.updateSucceeded.connect(
@@ -2165,24 +2255,29 @@ class VideoDownloadPage(QWidget):
         worker.start()
 
     def _handle_ytdlp_update_succeeded(self, version_label: QLabel, version_text: str, output: str) -> None:
-        self._safe_set_label_text(version_label, version_text)
-        self.parse_status_label.setText("yt-dlp 更新完成。")
+        try:
+            bind_text(version_label.setText, "Download", "{version}", version=version_text)
+        except RuntimeError:  # the settings dialog closed while the update ran
+            pass
+        self._set_parse_status("yt-dlp 更新完成。")
         if output:
             self.parse_status_label.setToolTip(output)
 
     def _handle_ytdlp_update_failed(self, version_label: QLabel, message: str) -> None:
-        self._safe_set_label_text(version_label, self._current_ytdlp_version_text())
-        self.parse_status_label.setText(f"yt-dlp 更新失败：{message}")
+        try:
+            self._set_current_ytdlp_version(version_label)
+        except RuntimeError:  # the settings dialog closed while the update ran
+            pass
+        self._set_parse_status("yt-dlp 更新失败：{message}", message=message)
 
     def _handle_ytdlp_update_worker_finished(self) -> None:
         self._ytdlp_update_worker = None
 
     def _sync_naming_rule_edit_visibility(self, naming_rule_combo: ComboBox, custom_template_edit: LineEdit) -> None:
-        custom_template_edit.setVisible(naming_rule_combo.currentText() == NAMING_RULE_CUSTOM)
+        custom_template_edit.setVisible(naming_rule_combo.currentData() == NAMING_RULE_CUSTOM)
 
     def _open_download_settings_dialog(self) -> None:
         dialog = QDialog(resolve_fluent_dialog_parent(self))
-        dialog.setWindowTitle("下载设置")
         dialog.setMinimumWidth(560)
         parent_window = resolve_fluent_dialog_parent(self)
         if parent_window is not None:
@@ -2191,8 +2286,8 @@ class VideoDownloadPage(QWidget):
         form_layout = QVBoxLayout(dialog)
         form_layout.setContentsMargins(24, 24, 24, 20)
         form_layout.setSpacing(12)
-        form_layout.addWidget(SubtitleLabel("下载设置"))
-        form_layout.addWidget(CaptionLabel("保存路径"))
+        form_layout.addWidget(_caption(SubtitleLabel("下载设置")))
+        form_layout.addWidget(_caption(CaptionLabel("保存路径")))
 
         save_path_row = QHBoxLayout()
         save_path_row.setContentsMargins(0, 0, 0, 0)
@@ -2219,7 +2314,7 @@ class VideoDownloadPage(QWidget):
         form_layout.addWidget(concurrent_combo)
 
         form_layout.addWidget(self._create_section_title("网络设置"))
-        form_layout.addWidget(CaptionLabel("超时时间（秒）"))
+        form_layout.addWidget(_caption(CaptionLabel("超时时间（秒）")))
         timeout_combo = StyledComboBox()
         timeout_combo.setMinimumHeight(40)
         timeout_combo.addItems(TIMEOUT_OPTIONS)
@@ -2227,7 +2322,7 @@ class VideoDownloadPage(QWidget):
         self._install_single_click_combo_behavior(timeout_combo)
         form_layout.addWidget(timeout_combo)
 
-        form_layout.addWidget(CaptionLabel("重试次数"))
+        form_layout.addWidget(_caption(CaptionLabel("重试次数")))
         retry_combo = StyledComboBox()
         retry_combo.setMinimumHeight(40)
         retry_combo.addItems(RETRY_COUNT_OPTIONS)
@@ -2235,9 +2330,11 @@ class VideoDownloadPage(QWidget):
         self._install_single_click_combo_behavior(retry_combo)
         form_layout.addWidget(retry_combo)
 
-        aria2c_checkbox = CheckBox("B 站使用多线程下载（aria2c）")
+        aria2c_checkbox = _caption(CheckBox("B 站使用多线程下载（aria2c）"))
         aria2c_checkbox.setChecked(bool(getattr(self.settings, "video_download_use_aria2c", True)))
-        aria2c_hint = CaptionLabel(self._aria2c_availability_text())
+        aria2c_hint = CaptionLabel()
+        aria2c_hint.setWordWrap(True)
+        self._set_aria2c_hint(aria2c_hint)
         aria2c_hint.setStyleSheet("color: #64748b;")
         form_layout.addWidget(aria2c_checkbox)
         form_layout.addWidget(aria2c_hint)
@@ -2246,9 +2343,11 @@ class VideoDownloadPage(QWidget):
         ytdlp_row = QHBoxLayout()
         ytdlp_row.setContentsMargins(0, 0, 0, 0)
         ytdlp_row.setSpacing(8)
-        ytdlp_version_label = CaptionLabel(self._current_ytdlp_version_text())
+        ytdlp_version_label = CaptionLabel()
+        ytdlp_version_label.setWordWrap(True)
+        self._set_current_ytdlp_version(ytdlp_version_label)
         ytdlp_version_label.setStyleSheet("color: #64748b;")
-        ytdlp_update_button = PushButton(FIF.UPDATE, "更新 yt-dlp")
+        ytdlp_update_button = _caption(PushButton(FIF.UPDATE, "更新 yt-dlp"))
         ytdlp_update_button.clicked.connect(lambda: self._start_ytdlp_update(ytdlp_version_label, ytdlp_update_button))
         ytdlp_row.addWidget(ytdlp_version_label, 1, Qt.AlignmentFlag.AlignVCenter)
         ytdlp_row.addWidget(ytdlp_update_button, 0)
@@ -2256,8 +2355,8 @@ class VideoDownloadPage(QWidget):
 
         button_row = QHBoxLayout()
         button_row.setSpacing(12)
-        save_button = PrimaryPushButton("保存", dialog)
-        cancel_button = PushButton("取消", dialog)
+        save_button = _caption(PrimaryPushButton("保存", dialog))
+        cancel_button = _caption(PushButton("取消", dialog))
         save_button.clicked.connect(dialog.accept)
         cancel_button.clicked.connect(dialog.reject)
         button_row.addWidget(save_button, 1)
@@ -2265,7 +2364,7 @@ class VideoDownloadPage(QWidget):
         form_layout.addSpacing(4)
         form_layout.addLayout(button_row)
 
-        if not exec_modeless_dialog(dialog):
+        if not self._exec_dialog(dialog, "下载设置"):
             return
         self.settings.video_download_save_dir = save_dir_edit.text().strip() or str(Path.home() / "Downloads")
         self.settings.video_download_concurrent_count = self._combo_int_value(concurrent_combo, 3)
@@ -2298,12 +2397,12 @@ class VideoDownloadPage(QWidget):
 
     def _start_parse(self) -> None:
         if self._parse_worker is not None and self._parse_worker.isRunning():
-            self.parse_status_label.setText("正在解析，请稍候。")
+            self._set_parse_status("正在解析，请稍候。")
             return
 
         urls = [line.strip() for line in self.link_input.toPlainText().splitlines() if line.strip()]
         if not urls:
-            self.parse_status_label.setText("请输入至少一个视频链接或 BV 号。")
+            self._set_parse_status("请输入至少一个视频链接或 BV 号。")
             return
 
         cookie_files_by_source = {
@@ -2313,7 +2412,7 @@ class VideoDownloadPage(QWidget):
             or str(self.cookie_manager.resolved_cookie_path(SOURCE_YOUTUBE)),
         }
         self.parse_button.setEnabled(False)
-        self.parse_status_label.setText(f"正在解析 {len(urls)} 个链接…")
+        self._set_parse_status("正在解析 {count} 个链接…", count=len(urls))
         self._parse_worker = ParseLinksWorker(urls, cookie_files_by_source, self.settings, self)
         self._parse_worker.batchFinished.connect(self._handle_parse_finished)
         self._parse_worker.finished.connect(self._handle_parse_worker_finished)
@@ -2364,17 +2463,18 @@ class VideoDownloadPage(QWidget):
             if first_source in (SOURCE_YOUTUBE, SOURCE_BILIBILI):
                 self._set_source(first_source)
 
-        parts: list[str] = []
-        if parsed_count:
-            parts.append(f"成功解析 {parsed_count} 个链接")
-        if existing_count:
-            parts.append(f"{existing_count} 个视频已存在，未重复添加")
-        skipped_count = len(batch.infos) - len(selected_infos)
-        if skipped_count:
-            parts.append(f"{skipped_count} 个分 P 未添加")
-        if batch.errors:
-            parts.append(f"{len(batch.errors)} 个链接失败")
-        self.parse_status_label.setText("，".join(parts) if parts else "没有可用的解析结果。")
+        counts = (
+            ("成功解析 {count} 个链接", parsed_count),
+            ("{count} 个视频已存在，未重复添加", existing_count),
+            ("{count} 个分 P 未添加", len(batch.infos) - len(selected_infos)),
+            ("{count} 个链接失败", len(batch.errors)),
+        )
+        if any(count for _, count in counts):
+            self._set_parse_status("{summary}", summary=lambda: _t("，").join(
+                _t(source, count=count) for source, count in counts if count
+            ))
+        else:
+            self._set_parse_status("没有可用的解析结果。")
         if batch.errors:
             self.parse_status_label.setToolTip("\n".join(batch.errors))
             from krok_helper.media_tools_ui import offer_media_tools
@@ -2398,7 +2498,6 @@ class VideoDownloadPage(QWidget):
 
     def _choose_bilibili_parts(self, infos: list[VideoInfo]) -> list[VideoInfo]:
         dialog = QDialog(resolve_fluent_dialog_parent(self))
-        dialog.setWindowTitle("选择 Bilibili 分 P")
         dialog.setMinimumWidth(700)
         parent_window = resolve_fluent_dialog_parent(self)
         if parent_window is not None:
@@ -2407,9 +2506,9 @@ class VideoDownloadPage(QWidget):
         shell = QVBoxLayout(dialog)
         shell.setContentsMargins(24, 24, 24, 20)
         shell.setSpacing(12)
-        shell.addWidget(SubtitleLabel("选择要添加到下载列表的分 P"))
+        shell.addWidget(_caption(SubtitleLabel("选择要添加到下载列表的分 P")))
 
-        hint = CaptionLabel("检测到这是一个 Bilibili 多分 P 视频。勾选需要下载的分 P 后再添加到下载列表。")
+        hint = _caption(CaptionLabel("检测到这是一个 Bilibili 多分 P 视频。勾选需要下载的分 P 后再添加到下载列表。"))
         hint.setWordWrap(True)
         hint.setStyleSheet("color: #64748b;")
         shell.addWidget(hint)
@@ -2425,7 +2524,7 @@ class VideoDownloadPage(QWidget):
 
         checkboxes: list[CheckBox] = []
         for index, info in enumerate(infos, start=1):
-            checkbox = CheckBox(f"P{index}. {info.title or '未命名视频'}")
+            checkbox = CheckBox(f"P{index}. {info.title or _t('未命名视频')}")
             checkbox.setChecked(index == 1)
             checkbox.setToolTip(info.webpage_url or info.url)
             content_layout.addWidget(checkbox)
@@ -2437,8 +2536,8 @@ class VideoDownloadPage(QWidget):
 
         tool_row = QHBoxLayout()
         tool_row.setContentsMargins(0, 0, 0, 0)
-        select_all_button = PushButton("全选")
-        clear_button = PushButton("全不选")
+        select_all_button = _caption(PushButton("全选"))
+        clear_button = _caption(PushButton("全不选"))
         select_all_button.clicked.connect(lambda: [checkbox.setChecked(True) for checkbox in checkboxes])
         clear_button.clicked.connect(lambda: [checkbox.setChecked(False) for checkbox in checkboxes])
         tool_row.addWidget(select_all_button)
@@ -2448,8 +2547,8 @@ class VideoDownloadPage(QWidget):
 
         button_row = QHBoxLayout()
         button_row.setSpacing(12)
-        add_button = PrimaryPushButton("添加选中分 P", dialog)
-        cancel_button = PushButton("取消", dialog)
+        add_button = _caption(PrimaryPushButton("添加选中分 P", dialog))
+        cancel_button = _caption(PushButton("取消", dialog))
         add_button.clicked.connect(dialog.accept)
         cancel_button.clicked.connect(dialog.reject)
         button_row.addWidget(add_button, 1)
@@ -2457,7 +2556,7 @@ class VideoDownloadPage(QWidget):
         shell.addSpacing(4)
         shell.addLayout(button_row)
 
-        if not exec_modeless_dialog(dialog):
+        if not self._exec_dialog(dialog, "选择 Bilibili 分 P"):
             return []
         return [info for info, checkbox in zip(infos, checkboxes, strict=False) if checkbox.isChecked()]
 
@@ -2494,7 +2593,7 @@ class VideoDownloadPage(QWidget):
         elif size is None and task.downloaded_bytes > 0:
             size = task.filesize
             estimated = True
-        return format_bytes(size, estimated=estimated)
+        return _file_size(size, estimated=estimated)
 
     def _create_download_task(self, info: VideoInfo, selected_option_id: str = "") -> DownloadTask:
         available_formats = list(info.formats)
@@ -2567,13 +2666,13 @@ class VideoDownloadPage(QWidget):
             return
         self._selection_syncing = True
         signature = tuple(
-            (task.task_id, task.title or "未命名视频", self._task_status_color(task)) for task in self._tasks
+            (task.task_id, task.title or _t("未命名视频"), self._task_status_color(task)) for task in self._tasks
         )
         if signature != self._task_switcher_signature:
             self._task_switcher_signature = signature
             self.task_switch_combo.clear()
             for row, task in enumerate(self._tasks):
-                title = task.title or "未命名视频"
+                title = task.title or _t("未命名视频")
                 display_text = self._task_switcher_text(row, title)
                 self.task_switch_combo.addItem(
                     display_text,
@@ -2588,7 +2687,7 @@ class VideoDownloadPage(QWidget):
         self._selection_syncing = False
 
     def _task_switcher_text(self, row: int, title: str) -> str:
-        prefix = f"第 {row + 1} 个："
+        prefix = _t("第 {index} 个：", index=row + 1)
         elided_title = self.task_switch_combo.fontMetrics().elidedText(
             title,
             Qt.TextElideMode.ElideRight,
@@ -2613,7 +2712,7 @@ class VideoDownloadPage(QWidget):
             return
         self._per_video_controls_updating = True
         if task is None:
-            self._set_combo_text_or_default(self.naming_rule_combo, NAMING_RULE_TITLE, NAMING_RULE_TITLE)
+            self.naming_rule_combo.setCurrentIndex(0)
             self.custom_template_edit.setText(DEFAULT_CUSTOM_TEMPLATE)
             self.per_video_merge_checkbox.setChecked(
                 bool(getattr(self.settings, "video_download_merge_video_audio", True))
@@ -2622,7 +2721,7 @@ class VideoDownloadPage(QWidget):
                 bool(getattr(self.settings, "video_download_download_thumbnail", False))
             )
         else:
-            self._set_combo_text_or_default(self.naming_rule_combo, task.naming_rule or NAMING_RULE_TITLE, NAMING_RULE_TITLE)
+            self.naming_rule_combo.setCurrentIndex(max(0, self.naming_rule_combo.findData(task.naming_rule)))
             self.custom_template_edit.setText(task.custom_template or DEFAULT_CUSTOM_TEMPLATE)
             self.per_video_merge_checkbox.setChecked(bool(task.merge_video_audio))
             self.per_video_thumbnail_checkbox.setChecked(bool(task.download_thumbnail))
@@ -2630,7 +2729,7 @@ class VideoDownloadPage(QWidget):
         self._per_video_controls_updating = False
 
     def _sync_custom_template_visibility(self) -> None:
-        is_custom = self.naming_rule_combo.currentText() == NAMING_RULE_CUSTOM
+        is_custom = self.naming_rule_combo.currentData() == NAMING_RULE_CUSTOM
         self.custom_template_edit.setVisible(is_custom)
 
     def _handle_per_video_settings_changed(self, *args) -> None:
@@ -2644,7 +2743,7 @@ class VideoDownloadPage(QWidget):
         task = self._current_task()
         if task is None:
             return
-        task.naming_rule = self.naming_rule_combo.currentText() or NAMING_RULE_TITLE
+        task.naming_rule = self.naming_rule_combo.currentData() or NAMING_RULE_TITLE
         task.custom_template = self.custom_template_edit.text().strip() or DEFAULT_CUSTOM_TEMPLATE
         task.merge_video_audio = self.per_video_merge_checkbox.isChecked()
         task.download_thumbnail = self.per_video_thumbnail_checkbox.isChecked()
@@ -2671,7 +2770,7 @@ class VideoDownloadPage(QWidget):
             self.video_details_stack.setCurrentIndex(0)
             self.task_switch_row.hide()
             self.delete_current_task_button.setEnabled(False)
-            self.thumbnail_label.setText("暂无视频信息")
+            self.thumbnail_label.setText(_t("暂无视频信息"))
             self.thumbnail_label.setPixmap(QPixmap())
             for label in self.info_value_labels.values():
                 label.setText("-")
@@ -2698,7 +2797,7 @@ class VideoDownloadPage(QWidget):
             self.thumbnail_label.setText("")
         else:
             self.thumbnail_label.setPixmap(QPixmap())
-            self.thumbnail_label.setText("暂无封面")
+            self.thumbnail_label.setText(_t("暂无封面"))
 
         selected_format = task.selected_format
         resolution = selected_format.resolution if selected_format else (f"{info.height}p" if info.height else "-")
@@ -2724,13 +2823,13 @@ class VideoDownloadPage(QWidget):
         self.format_table.setRowCount(0)
         task = self._current_task()
         if task is None or not self._format_options:
-            self.format_hint_label.setText("请先解析视频链接。")
+            self.format_hint_label.setText(_t("请先解析视频链接。"))
             self._format_table_updating = False
             return
 
         self.format_table.setRowCount(len(self._format_options))
         for row, option in enumerate(self._format_options):
-            choose_item = QTableWidgetItem("推荐" if option.is_recommended else "")
+            choose_item = QTableWidgetItem(_t("推荐") if option.is_recommended else "")
             choose_item.setFlags(
                 Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsSelectable | Qt.ItemFlag.ItemIsUserCheckable
             )
@@ -2740,11 +2839,11 @@ class VideoDownloadPage(QWidget):
                 else Qt.CheckState.Unchecked
             )
             self.format_table.setItem(row, 0, choose_item)
-            self.format_table.setItem(row, 1, QTableWidgetItem(option.format_label))
+            self.format_table.setItem(row, 1, QTableWidgetItem(_format_label(option)))
             self.format_table.setItem(row, 2, QTableWidgetItem(option.resolution))
             self.format_table.setItem(row, 3, QTableWidgetItem(option.video_codec))
             self.format_table.setItem(row, 4, QTableWidgetItem(option.audio_codec))
-            self.format_table.setItem(row, 5, QTableWidgetItem(format_bytes(option.filesize, estimated=option.filesize_is_estimate)))
+            self.format_table.setItem(row, 5, QTableWidgetItem(_file_size(option.filesize, estimated=option.filesize_is_estimate)))
         self.format_hint_label.setText("解析完成后可在这里切换当前任务的下载格式。")
         self._format_table_updating = False
 
@@ -2787,25 +2886,25 @@ class VideoDownloadPage(QWidget):
         task = self._current_task()
         if task is None or not self._format_options:
             self._set_format_summary(None)
-            self.format_hint_label.setText("请先解析视频链接。")
+            self.format_hint_label.setText(_t("请先解析视频链接。"))
             self._format_table_updating = False
             return
 
         self.format_table.setRowCount(len(self._format_options))
         selected_index = 0
         for row, option in enumerate(self._format_options):
-            choose_item = QTableWidgetItem("推荐" if option.is_recommended else "")
+            choose_item = QTableWidgetItem(_t("推荐") if option.is_recommended else "")
             choose_item.setFlags(
                 Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsSelectable | Qt.ItemFlag.ItemIsUserCheckable
             )
             is_selected = bool(task.selected_format and task.selected_format.option_id == option.option_id)
             choose_item.setCheckState(Qt.CheckState.Checked if is_selected else Qt.CheckState.Unchecked)
             self.format_table.setItem(row, 0, choose_item)
-            self.format_table.setItem(row, 1, QTableWidgetItem(option.format_label))
+            self.format_table.setItem(row, 1, QTableWidgetItem(_format_label(option)))
             self.format_table.setItem(row, 2, QTableWidgetItem(option.resolution))
             self.format_table.setItem(row, 3, QTableWidgetItem(option.video_codec))
             self.format_table.setItem(row, 4, QTableWidgetItem(option.audio_codec))
-            self.format_table.setItem(row, 5, QTableWidgetItem(format_bytes(option.filesize, estimated=option.filesize_is_estimate)))
+            self.format_table.setItem(row, 5, QTableWidgetItem(_file_size(option.filesize, estimated=option.filesize_is_estimate)))
             self.format_combo.addItem(self._format_option_text(option))
             if is_selected:
                 selected_index = row
@@ -2814,8 +2913,8 @@ class VideoDownloadPage(QWidget):
         self.format_combo.setEnabled(task.status != TASK_STATUS_DOWNLOADING)
         self._set_format_summary(self._format_options[selected_index])
         self.format_hint_label.setText(
-            "下载中，清晰度已锁定。" if task.status == TASK_STATUS_DOWNLOADING else
-            f"已解析 {len(self._format_options)} 种可选格式，点击上方下拉框切换清晰度。"
+            _t("下载中，清晰度已锁定。") if task.status == TASK_STATUS_DOWNLOADING else
+            _t("已解析 {count} 种可选格式，点击上方下拉框切换清晰度。", count=len(self._format_options))
         )
         self._format_table_updating = False
 
@@ -2843,7 +2942,7 @@ class VideoDownloadPage(QWidget):
         if task.status == TASK_STATUS_COMPLETED:
             duplicated = self._duplicate_completed_task_for_format(task, option)
             if duplicated is not None:
-                self.parse_status_label.setText(f"已基于 {task.title} 新建一个下载任务，可继续选择清晰度后开始下载。")
+                self._set_parse_status("已基于 {title} 新建一个下载任务，可继续选择清晰度后开始下载。", title=task.title)
                 self._refresh_preview()
                 self._refresh_download_table()
             return
@@ -2865,13 +2964,13 @@ class VideoDownloadPage(QWidget):
 
     def _format_option_text(self, option: FormatOption) -> str:
         codecs = " / ".join(part for part in (option.video_codec, option.audio_codec) if part and part != "-")
-        resolution = option.resolution or "未知清晰度"
+        resolution = option.resolution or _t("未知清晰度")
         if option.is_recommended:
-            resolution += "（推荐）"
-        parts = [resolution, option.format_label or "默认格式"]
+            resolution = _t("{resolution}（推荐）", resolution=resolution)
+        parts = [resolution, _format_label(option) or _t("默认格式")]
         if codecs:
             parts.append(codecs)
-        size_text = format_bytes(option.filesize, estimated=option.filesize_is_estimate)
+        size_text = _file_size(option.filesize, estimated=option.filesize_is_estimate)
         if size_text != "-":
             parts.append(size_text)
         text = " | ".join(parts)
@@ -2883,14 +2982,14 @@ class VideoDownloadPage(QWidget):
                 label.setText("-")
             return
 
-        format_text = option.format_label or "-"
+        format_text = _format_label(option) or "-"
         if option.is_recommended:
-            format_text = f"推荐 | {format_text}"
+            format_text = _t("推荐 | {format}", format=format_text)
         self.format_value_labels["format"].setText(format_text)
         self.format_value_labels["resolution"].setText(option.resolution or "-")
         self.format_value_labels["video_codec"].setText(option.video_codec or "-")
         self.format_value_labels["audio_codec"].setText(option.audio_codec or "-")
-        self.format_value_labels["filesize"].setText(format_bytes(option.filesize, estimated=option.filesize_is_estimate))
+        self.format_value_labels["filesize"].setText(_file_size(option.filesize, estimated=option.filesize_is_estimate))
 
     def _refresh_download_table(self) -> None:
         """Rebuild the whole table: row count, every cell, action widgets and selection.
@@ -2918,33 +3017,33 @@ class VideoDownloadPage(QWidget):
         """Return the task count and a breakdown of terminal task states."""
         total = len(self._tasks)
         if total == 0:
-            return "暂无下载任务。"
+            return _t("暂无下载任务。")
 
         completed = sum(task.status == TASK_STATUS_COMPLETED for task in self._tasks)
         failed = sum(task.status == TASK_STATUS_FAILED for task in self._tasks)
         cancelled = sum(task.status == TASK_STATUS_CANCELLED for task in self._tasks)
         finished = completed + failed + cancelled
         if completed == total:
-            return f"共 {total} 个任务。全部完成"
+            return _t("共 {total} 个任务。全部完成", total=total)
 
-        details = [f"成功 {completed}", f"失败 {failed}"]
+        details = [_t("成功 {count}", count=completed), _t("失败 {count}", count=failed)]
         if cancelled:
-            details.append(f"取消 {cancelled}")
-        return f"共 {total} 个任务。已结束 {finished}/{total}（{'，'.join(details)}）"
+            details.append(_t("取消 {count}", count=cancelled))
+        return _t("共 {total} 个任务。已结束 {finished}/{total}（{details}）", total=total, finished=finished, details=_t("，").join(details))
 
     def _write_task_row(self, row: int, task: DownloadTask) -> None:
         resolution = task.selected_format.resolution if task.selected_format else "-"
         if task.status == TASK_STATUS_COMPLETED:
             progress_text = "100%"
         elif task.progress_merge_active:
-            progress_text = "合并中"
+            progress_text = _t("合并中")
         else:
             progress_text = f"{task.progress:.0f}%"
         title_text = task.title or "-"
-        progress_tooltip = " / ".join(part for part in (task.progress_phase_name, task.speed_text) if part)
+        progress_tooltip = " / ".join(part for part in (_t(task.progress_phase_name), _t(task.speed_text)) if part)
 
         center = Qt.AlignmentFlag.AlignCenter
-        self._write_task_cell(row, 0, task.status, center, task.error_message)
+        self._write_task_cell(row, 0, _t(task.status), center, task.error_message)
         self._write_task_cell(
             row,
             1,
@@ -2952,7 +3051,7 @@ class VideoDownloadPage(QWidget):
             Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
             title_text,
         )
-        self._write_task_cell(row, 2, task.source, center)
+        self._write_task_cell(row, 2, _t(task.source), center)
         self._write_task_cell(row, 3, resolution, center, resolution)
         self._write_task_cell(row, 4, progress_text, center, progress_tooltip)
         self._write_task_cell(row, 5, self._task_filesize_text(task), center)
@@ -3059,11 +3158,11 @@ class VideoDownloadPage(QWidget):
         layout.setSpacing(6)
         layout.setAlignment(Qt.AlignmentFlag.AlignCenter)
 
-        button = PushButton("取消" if task.status in (TASK_STATUS_WAITING, TASK_STATUS_DOWNLOADING) else "重试")
+        button = PushButton(_t("取消" if task.status in (TASK_STATUS_WAITING, TASK_STATUS_DOWNLOADING) else "重试"))
         button.setProperty("compact", True)
         button.setFixedSize(64, 30)
         if task.status == TASK_STATUS_COMPLETED:
-            button.setText("打开")
+            button.setText(_t("打开"))
             button.clicked.connect(lambda: self._open_task_file(task.task_id))
         elif task.status in (TASK_STATUS_WAITING, TASK_STATUS_DOWNLOADING):
             button.clicked.connect(lambda: self._cancel_task(task.task_id))
@@ -3291,11 +3390,11 @@ class VideoDownloadPage(QWidget):
 
     def _start_all_downloads(self) -> None:
         if not self._tasks:
-            self.parse_status_label.setText("请先解析视频链接。")
+            self._set_parse_status("请先解析视频链接。")
             return
 
         if not (getattr(self.settings, "video_download_save_dir", "") or "").strip():
-            self.parse_status_label.setText("请先选择保存路径。")
+            self._set_parse_status("请先选择保存路径。")
             return
 
         for task in self._tasks:
@@ -3367,7 +3466,7 @@ class VideoDownloadPage(QWidget):
                 task.filesize = task.local_file.stat().st_size
             except OSError:
                 task.filesize = self._preferred_task_filesize(task)
-        self.parse_status_label.setText(f"下载完成：{task.title}")
+        self._set_parse_status("下载完成：{title}", title=task.title)
         self._refresh_preview()
         self._refresh_download_table()
         self._start_pending_downloads()
@@ -3380,7 +3479,7 @@ class VideoDownloadPage(QWidget):
         task.speed_text = ""
         task.speed_samples.clear()
         task.error_message = message
-        self.parse_status_label.setText(f"下载失败：{task.title}，{message}")
+        self._set_parse_status("下载失败：{title}，{message}", title=task.title, message=message)
         self._refresh_download_table()
         from krok_helper.media_tools_ui import offer_media_tools
 
@@ -3395,7 +3494,7 @@ class VideoDownloadPage(QWidget):
         task.speed_text = ""
         task.speed_samples.clear()
         task.progress = 0.0
-        self.parse_status_label.setText(f"已取消：{task.title}")
+        self._set_parse_status("已取消：{title}", title=task.title)
         self._refresh_download_table()
         self._start_pending_downloads()
 
@@ -3413,7 +3512,7 @@ class VideoDownloadPage(QWidget):
             task.status = TASK_STATUS_CANCELLED
             task.speed_text = ""
             task.speed_samples.clear()
-            self.parse_status_label.setText(f"已取消：{task.title}")
+            self._set_parse_status("已取消：{title}", title=task.title)
             self._refresh_download_table()
 
     def _delete_current_task(self) -> None:
@@ -3429,9 +3528,9 @@ class VideoDownloadPage(QWidget):
         if task.status == TASK_STATUS_DOWNLOADING:
             confirmed = ask_fluent_confirm(
                 self,
-                "该视频正在下载，删除会取消下载并清理临时文件。确定要删除吗？",
-                title="删除下载任务",
-                yes_text="删除",
+                _t("该视频正在下载，删除会取消下载并清理临时文件。确定要删除吗？"),
+                title=_t("删除下载任务"),
+                yes_text=_t("删除"),
             )
             if not confirmed:
                 return
@@ -3450,7 +3549,7 @@ class VideoDownloadPage(QWidget):
                 self._current_task_id = self._tasks[next_row].task_id
             else:
                 self._current_task_id = ""
-        self.parse_status_label.setText(f"已从下载列表删除：{task.title}")
+        self._set_parse_status("已从下载列表删除：{title}", title=task.title)
         self._refresh_preview()
         self._refresh_download_table()
 
@@ -3470,7 +3569,7 @@ class VideoDownloadPage(QWidget):
             if task.status == TASK_STATUS_WAITING:
                 task.status = TASK_STATUS_CANCELLED
         self._refresh_download_table()
-        self.parse_status_label.setText("已发送取消请求。")
+        self._set_parse_status("已发送取消请求。")
 
     def _open_save_folder(self) -> None:
         open_in_explorer(Path(getattr(self.settings, "video_download_save_dir", "") or str(Path.home() / "Downloads")))
@@ -3486,14 +3585,14 @@ class VideoDownloadPage(QWidget):
 
     def _clear_task_list(self) -> None:
         if self._running_workers:
-            show_fluent_info(self, "当前还有下载任务在进行中，请先取消。", title="视频下载")
+            show_fluent_info(self, _t("当前还有下载任务在进行中，请先取消。"), title=_t("视频下载"))
             return
         self._tasks.clear()
         self._task_index.clear()
         self._current_task_id = ""
         self._refresh_preview()
         self._refresh_download_table()
-        self.parse_status_label.setText("已清空下载列表。")
+        self._set_parse_status("已清空下载列表。")
 
     def _current_task(self) -> DownloadTask | None:
         return self._task_index.get(self._current_task_id)
@@ -3534,12 +3633,12 @@ class VideoDownloadPage(QWidget):
         for worker, label in candidates:
             try:
                 if worker is not None and worker.isRunning():
-                    labels.append(label)
+                    labels.append(_t(label))
             except RuntimeError:
                 continue
         try:
             if any(worker.isRunning() for worker in self._running_workers.values()):
-                labels.append("视频下载－文件下载中")
+                labels.append(_t("视频下载－文件下载中"))
         except RuntimeError:
             pass
         return labels

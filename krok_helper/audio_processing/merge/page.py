@@ -84,6 +84,7 @@ from krok_helper.audio_processing.separation.audio_io import (
     ACCEPTED_VIDEO_EXTENSIONS,
 )
 from krok_helper.audio_processing.separation.widgets import OutputSettingsCard
+from krok_helper.localization import bind_text, bound_widget, refresh_bound_text, tr
 from krok_helper.background import BackgroundTask
 from krok_helper.errors import ExportCancelled, ProcessingError
 from krok_helper.ffmpeg import terminate_process
@@ -158,8 +159,8 @@ class _SliderParamRow(QWidget):
         row = QHBoxLayout(self)
         row.setContentsMargins(0, 0, 0, 0)
         row.setSpacing(10)
-        label = CaptionLabel(label_text, self)
-        label.setFixedWidth(label_width)
+        label = bound_widget(CaptionLabel(label_text, self), "Merge")
+        label.setMinimumWidth(label_width)
         label.setStyleSheet(f"color: {color}; background: transparent;")
         row.addWidget(label, 0, Qt.AlignmentFlag.AlignVCenter)
 
@@ -279,10 +280,16 @@ def _section_header(text: str, color: str, parent: QWidget) -> QWidget:
         f"background: {color}; border-radius: 4px; border: none;"
     )
     row.addWidget(dot, 0, Qt.AlignmentFlag.AlignVCenter)
-    title = StrongBodyLabel(text, header)
+    title = bound_widget(StrongBodyLabel(text, header), "Merge")
     row.addWidget(title, 0, Qt.AlignmentFlag.AlignVCenter)
     row.addStretch(1)
     return header
+
+
+def _description(source: str, parent: QWidget) -> CaptionLabel:
+    label = bound_widget(CaptionLabel(source, parent), "Merge")
+    label.setWordWrap(True)
+    return label
 
 
 def _card_header(title: str, icon: FIF, color: str, parent: QWidget) -> QHBoxLayout:
@@ -295,7 +302,7 @@ def _card_header(title: str, icon: FIF, color: str, parent: QWidget) -> QHBoxLay
     icon_widget = IconWidget(icon.icon(color=QColor(color)), parent)
     icon_widget.setFixedSize(20, 20)
     header.addWidget(icon_widget, 0, Qt.AlignmentFlag.AlignVCenter)
-    header.addWidget(StrongBodyLabel(title, parent))
+    header.addWidget(bound_widget(StrongBodyLabel(title, parent), "Merge"))
     header.addStretch(1)
     return header
 
@@ -315,9 +322,9 @@ class _MergeOutputCard(OutputSettingsCard):
         name_row = QHBoxLayout()
         name_row.setContentsMargins(0, 0, 0, 0)
         name_row.setSpacing(10)
-        name_row.addWidget(CaptionLabel("输出文件名", self))
+        name_row.addWidget(bound_widget(CaptionLabel("输出文件名", self), "Merge"))
         self.name_edit = LineEdit(self)
-        self.name_edit.setPlaceholderText("留空则按 合成_日期时间 命名")
+        bind_text(self.name_edit.setPlaceholderText, "Merge", "留空则按 合成_日期时间 命名")
         name_row.addWidget(self.name_edit, 1)
         layout.addLayout(name_row)
 
@@ -325,7 +332,7 @@ class _MergeOutputCard(OutputSettingsCard):
         action_row.setContentsMargins(0, 0, 0, 0)
         action_row.setSpacing(10)
         action_row.addStretch(1)
-        self.merge_button = PrimaryPushButton("合成", self)
+        self.merge_button = bound_widget(PrimaryPushButton("合成", self), "Merge")
         self.merge_button.setMinimumWidth(170)
         action_row.addWidget(self.merge_button)
         layout.addLayout(action_row)
@@ -364,7 +371,7 @@ class _MergeDropZone(QFrame):
         self._label = BodyLabel(self._EMPTY_LABEL, self)
         self._label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         layout.addWidget(self._label)
-        self._hint = CaptionLabel(self._FORMAT_HINT, self)
+        self._hint = bound_widget(CaptionLabel(self._FORMAT_HINT, self), "Merge")
         self._hint.setAlignment(Qt.AlignmentFlag.AlignCenter)
         layout.addWidget(self._hint)
         # 图标与文字不吃鼠标事件，避免划过时拖放区悬停态闪烁。
@@ -402,15 +409,15 @@ class _MergeDropZone(QFrame):
         self._hint.setStyleSheet(plain)
         if dragging:
             self._icon.setIcon(FIF.DOWNLOAD.icon(color=QColor(accent)))
-            self._label.setText("松开即可载入")
+            self._label.setText(tr("Merge", "松开即可载入"))
             self._label.setStyleSheet(emphasis)
         elif self._filled:
             self._icon.setIcon(FIF.COMPLETED.icon(color=QColor(accent)))
-            self._label.setText("继续拖入可追加素材")
+            self._label.setText(tr("Merge", "继续拖入可追加素材"))
             self._label.setStyleSheet(emphasis)
         else:
             self._icon.setIcon(FIF.MUSIC.icon())
-            self._label.setText(self._EMPTY_LABEL)
+            self._label.setText(tr("Merge", self._EMPTY_LABEL))
             self._label.setStyleSheet(plain)
 
     def _apply_style(self) -> None:
@@ -516,19 +523,19 @@ class _ClipRow(QFrame):
         layout.addWidget(self._status_label, 0, Qt.AlignmentFlag.AlignVCenter)
 
         self._play_button = ToolButton(FIF.PLAY, self)
-        self._play_button.setToolTip("试听")
+        bind_text(self._play_button.setToolTip, "Merge", "试听")
         self._play_button.clicked.connect(self.playRequested.emit)
         layout.addWidget(self._play_button)
         self._up_button = ToolButton(FIF.CARE_UP_SOLID, self)
-        self._up_button.setToolTip("上移")
+        bind_text(self._up_button.setToolTip, "Merge", "上移")
         self._up_button.clicked.connect(self.moveUpRequested.emit)
         layout.addWidget(self._up_button)
         self._down_button = ToolButton(FIF.CARE_DOWN_SOLID, self)
-        self._down_button.setToolTip("下移")
+        bind_text(self._down_button.setToolTip, "Merge", "下移")
         self._down_button.clicked.connect(self.moveDownRequested.emit)
         layout.addWidget(self._down_button)
         self._remove_button = ToolButton(FIF.DELETE, self)
-        self._remove_button.setToolTip("移除")
+        bind_text(self._remove_button.setToolTip, "Merge", "移除")
         self._remove_button.clicked.connect(self.removeRequested.emit)
         layout.addWidget(self._remove_button)
 
@@ -558,7 +565,7 @@ class _ClipRow(QFrame):
 
     def refresh(self) -> None:
         status = self.clip.status_text()
-        self._status_label.setText(status)
+        self._status_label.setText(tr("Merge", status))
         color = self._STATUS_COLORS.get(status, "#94a3b8")
         self._status_label.setStyleSheet(f"color: {color};")
         if self.clip.error:
@@ -567,14 +574,13 @@ class _ClipRow(QFrame):
         elif self.clip.duration > 0:
             trim = ""
             if self.clip.trim_source != "full":
-                trim = (
-                    f"，裁剪 {self.clip.trim_start:.3f}s ~ "
-                    f"{self.clip.effective_end():.3f}s（保留 {self.clip.trimmed_duration():.3f}s）"
+                trim = tr("Merge", "，裁剪 {start:.3f}s ~ {end:.3f}s（保留 {kept:.3f}s）").format(
+                    start=self.clip.trim_start, end=self.clip.effective_end(), kept=self.clip.trimmed_duration(),
                 )
-            self._info_label.setText(f"时长 {self.clip.duration:.3f}s{trim}")
+            self._info_label.setText(tr("Merge", "时长 {duration:.3f}s{trim}").format(duration=self.clip.duration, trim=trim))
             self._info_label.setToolTip("")
         else:
-            self._info_label.setText("等待分析…")
+            self._info_label.setText(tr("Merge", "等待分析…"))
             self._info_label.setToolTip("")
         self._apply_style()
 
@@ -675,6 +681,16 @@ class MergePage(QWidget):
 
         schedule_theme_refresh(self, self._apply_theme_refresh)
 
+    def retranslate_ui(self) -> None:
+        refresh_bound_text(self)
+        self._output_card.retranslate_ui()
+        for index, source in enumerate(self._splice_modes):
+            self._splice_combo.setItemText(index, tr("Merge", source))
+        self._drop_zone._refresh_zone(dragging=self._drop_zone._dragging)
+        for row in self._clip_rows:
+            row.refresh()
+        self._timeline.update()
+
     def _apply_theme_refresh(self) -> None:
         """明暗主题切换后重刷自绘样式（行样式、徽章、拖放区边框）。"""
         try:
@@ -723,7 +739,7 @@ class MergePage(QWidget):
 
         header = _card_header("音频素材", FIF.MUSIC, COLOR_SPLICE, card)
         add_button = ToolButton(FIF.ADD, card)
-        add_button.setToolTip("添加文件")
+        bind_text(add_button.setToolTip, "Merge", "添加文件")
         add_button.clicked.connect(self._browse_files)
         header.addWidget(add_button)
         layout.addLayout(header)
@@ -736,7 +752,7 @@ class MergePage(QWidget):
         self._clip_rows_layout = QVBoxLayout()
         self._clip_rows_layout.setSpacing(6)
         layout.addLayout(self._clip_rows_layout)
-        self._empty_hint = CaptionLabel("拖入多条音频后自动分析静音并生成波形。", card)
+        self._empty_hint = bound_widget(CaptionLabel("拖入多条音频后自动分析静音并生成波形。", card), "Merge")
         self._clip_rows_layout.addWidget(self._empty_hint)
         return card
 
@@ -745,7 +761,7 @@ class MergePage(QWidget):
         layout = card.createVBoxLayout()
         layout.addLayout(_card_header("合成时间轴", FIF.VOLUME, "#F04452", card))
         layout.addWidget(
-            CaptionLabel(
+            _description(
                 "拖动条目整体换位、拖动条目边缘微调裁剪；点刻度尺移动播放头后按「播放」从该处试听。"
                 "播放中修改切割/拼接会自动重渲染并从当前位置续播。",
                 card,
@@ -769,23 +785,23 @@ class MergePage(QWidget):
         transport_row = QHBoxLayout()
         transport_row.setSpacing(10)
         zoom_out_button = ToolButton(FIF.ZOOM_OUT, card)
-        zoom_out_button.setToolTip("缩小时间轴（滚轮亦可）")
+        bind_text(zoom_out_button.setToolTip, "Merge", "缩小时间轴（滚轮亦可）")
         zoom_out_button.clicked.connect(self._timeline.zoom_out)
         transport_row.addWidget(zoom_out_button)
         zoom_in_button = ToolButton(FIF.ZOOM_IN, card)
-        zoom_in_button.setToolTip("放大时间轴（滚轮亦可）")
+        bind_text(zoom_in_button.setToolTip, "Merge", "放大时间轴（滚轮亦可）")
         zoom_in_button.clicked.connect(self._timeline.zoom_in)
         transport_row.addWidget(zoom_in_button)
-        fit_button = PushButton(FIF.PIN if hasattr(FIF, "PIN") else FIF.ZOOM, "适应宽度", card)
-        fit_button.setToolTip("缩放回适应窗口宽度")
+        fit_button = bound_widget(PushButton(FIF.PIN if hasattr(FIF, "PIN") else FIF.ZOOM, "适应宽度", card), "Merge")
+        bind_text(fit_button.setToolTip, "Merge", "缩放回适应窗口宽度")
         fit_button.clicked.connect(self._timeline.fit_width)
         transport_row.addWidget(fit_button)
-        self._play_button = PushButton(FIF.PLAY, "播放", card)
+        self._play_button = bound_widget(PushButton(FIF.PLAY, "播放", card), "Merge")
         self._play_button.setMinimumWidth(110)
         self._play_button.setEnabled(False)
         self._play_button.clicked.connect(self._on_play_clicked)
         transport_row.addWidget(self._play_button)
-        self._stop_playback_button = PushButton(FIF.PAUSE, "停止", card)
+        self._stop_playback_button = bound_widget(PushButton(FIF.PAUSE, "停止", card), "Merge")
         self._stop_playback_button.setMinimumWidth(96)
         self._stop_playback_button.setEnabled(False)
         self._stop_playback_button.clicked.connect(self._stop_playback)
@@ -797,29 +813,29 @@ class MergePage(QWidget):
 
         trim_row = QHBoxLayout()
         trim_row.setSpacing(10)
-        trim_row.addWidget(CaptionLabel("选中条目", card))
+        trim_row.addWidget(bound_widget(CaptionLabel("选中条目", card), "Merge"))
         self._selected_name_label = CaptionLabel("—", card)
         self._selected_name_label.setStyleSheet("font-weight: 600; background: transparent;")
         trim_row.addWidget(self._selected_name_label)
-        trim_row.addWidget(CaptionLabel("起点", card))
+        trim_row.addWidget(bound_widget(CaptionLabel("起点", card), "Merge"))
         self._trim_start_edit = _TimecodeEdit(card)
         self._trim_start_edit.setEnabled(False)
         self._trim_start_edit.secondsCommitted.connect(lambda _v: self._on_trim_edited())
         trim_row.addWidget(self._trim_start_edit)
-        trim_row.addWidget(CaptionLabel("终点", card))
+        trim_row.addWidget(bound_widget(CaptionLabel("终点", card), "Merge"))
         self._trim_end_edit = _TimecodeEdit(card)
         self._trim_end_edit.setEnabled(False)
         self._trim_end_edit.secondsCommitted.connect(lambda _v: self._on_trim_edited())
         trim_row.addWidget(self._trim_end_edit)
         trim_row.addStretch(1)
-        reset_button = PushButton(FIF.ROTATE, "重置为全长", card)
+        reset_button = bound_widget(PushButton(FIF.ROTATE, "重置为全长", card), "Merge")
         reset_button.clicked.connect(self._on_reset_trim)
         trim_row.addWidget(reset_button)
-        self._redetect_button = PushButton(FIF.SYNC, "重新检测本条", card)
+        self._redetect_button = bound_widget(PushButton(FIF.SYNC, "重新检测本条", card), "Merge")
         self._redetect_button.setEnabled(False)
         self._redetect_button.clicked.connect(self._on_redetect_selected)
         trim_row.addWidget(self._redetect_button)
-        self._redetect_all_button = PushButton(FIF.UPDATE, "重新检测全部", card)
+        self._redetect_all_button = bound_widget(PushButton(FIF.UPDATE, "重新检测全部", card), "Merge")
         self._redetect_all_button.clicked.connect(self._on_redetect_all_clicked)
         trim_row.addWidget(self._redetect_all_button)
         layout.addLayout(trim_row)
@@ -835,10 +851,11 @@ class MergePage(QWidget):
 
         mode_row = QHBoxLayout()
         mode_row.setSpacing(10)
-        mode_row.addWidget(CaptionLabel("拼接方式", card))
+        mode_row.addWidget(bound_widget(CaptionLabel("拼接方式", card), "Merge"))
         self._splice_combo = ComboBox(card)
-        self._splice_combo.addItem("直拼（截断后拼接）")
-        self._splice_combo.addItem("交叉淡化（重叠切歌）")
+        self._splice_modes = ("直拼（截断后拼接）", "交叉淡化（重叠切歌）")
+        for source in self._splice_modes:
+            self._splice_combo.addItem(tr("Merge", source))
         self._splice_combo.setMinimumWidth(190)
         self._splice_combo.currentIndexChanged.connect(
             lambda _i: self._on_splice_param_changed()
@@ -875,16 +892,16 @@ class MergePage(QWidget):
         check_row = QHBoxLayout()
         check_row.setContentsMargins(96, 0, 0, 0)
         check_row.setSpacing(18)
-        self._head_fade_check = CheckBox("首部整体淡入", card)
+        self._head_fade_check = bound_widget(CheckBox("首部整体淡入", card), "Merge")
         self._head_fade_check.stateChanged.connect(lambda _s: self._on_splice_param_changed())
-        self._tail_fade_check = CheckBox("尾部整体淡出", card)
+        self._tail_fade_check = bound_widget(CheckBox("尾部整体淡出", card), "Merge")
         self._tail_fade_check.stateChanged.connect(lambda _s: self._on_splice_param_changed())
         check_row.addWidget(self._head_fade_check)
         check_row.addWidget(self._tail_fade_check)
         check_row.addStretch(1)
         layout.addLayout(check_row)
         layout.addWidget(
-            CaptionLabel(
+            _description(
                 "直拼：接缝处前后短淡入/淡出防爆音，不改变总时长；"
                 "交叉淡化：相邻两条重叠接缝淡化时长（DJ 切歌式过渡，此时间隔不参与）。",
                 card,
@@ -930,7 +947,7 @@ class MergePage(QWidget):
         self._margin_row.valueChanged.connect(lambda _v: self._persist_settings())
         layout.addWidget(self._margin_row)
         layout.addWidget(
-            CaptionLabel(
+            _description(
                 "静音检测参数修改后，用「重新检测本条 / 全部」生效（会覆盖该条的裁剪）。",
                 card,
             )
@@ -945,16 +962,16 @@ class MergePage(QWidget):
 
         run_row = QHBoxLayout()
         run_row.setSpacing(10)
-        self._status_label = CaptionLabel("就绪", card)
+        self._status_label = bound_widget(CaptionLabel("就绪", card), "Merge")
         self._status_label.setWordWrap(True)
         run_row.addWidget(self._status_label, 1)
         self._open_output_button = ToolButton(FIF.FOLDER, card)
-        self._open_output_button.setToolTip("打开输出目录")
+        bind_text(self._open_output_button.setToolTip, "Merge", "打开输出目录")
         self._open_output_button.setEnabled(False)
         self._open_output_button.clicked.connect(self._on_open_output_clicked)
         run_row.addWidget(self._open_output_button)
         self._stop_button = ToolButton(FIF.CANCEL, card)
-        self._stop_button.setToolTip("停止当前任务")
+        bind_text(self._stop_button.setToolTip, "Merge", "停止当前任务")
         self._stop_button.setEnabled(False)
         self._stop_button.clicked.connect(self._on_stop_clicked)
         run_row.addWidget(self._stop_button)
@@ -967,7 +984,7 @@ class MergePage(QWidget):
         self._log_view = QPlainTextEdit(card)
         self._log_view.setObjectName("LogText")
         self._log_view.setReadOnly(True)
-        self._log_view.setPlaceholderText("运行日志")
+        bind_text(self._log_view.setPlaceholderText, "Merge", "运行日志")
         self._log_view.setFixedHeight(120)
         layout.addWidget(self._log_view)
         return card
@@ -1037,18 +1054,18 @@ class MergePage(QWidget):
         video_patterns = " ".join(f"*{ext}" for ext in sorted(ACCEPTED_VIDEO_EXTENSIONS))
         filters = ";;".join(
             (
-                f"音频或视频 ({audio_patterns} {video_patterns})",
-                f"音频文件 ({audio_patterns})",
-                f"视频文件 ({video_patterns})",
+                f"{tr('Merge', '音频或视频')} ({audio_patterns} {video_patterns})",
+                f"{tr('Merge', '音频文件')} ({audio_patterns})",
+                f"{tr('Merge', '视频文件')} ({video_patterns})",
             )
         )
-        files, _filter = QFileDialog.getOpenFileNames(self, "选择待拼接素材", "", filters)
+        files, _filter = QFileDialog.getOpenFileNames(self, tr("Merge", "选择待拼接素材"), "", filters)
         if files:
             self._on_files_dropped(files)
 
     def _on_files_dropped(self, files: list) -> None:
         if self.is_busy():
-            show_fluent_error(self, "当前有任务在运行，请等它结束或先停止。")
+            show_fluent_error(self, tr("Merge", "当前有任务在运行，请等它结束或先停止。"))
             return
         existing = {str(clip.path.resolve()).lower() for clip in self._clips}
         added = False
@@ -1115,7 +1132,7 @@ class MergePage(QWidget):
         self._clip_rows = []
         self._drop_zone.set_filled(bool(self._clips))
         if not self._clips:
-            self._empty_hint = CaptionLabel("拖入多条音频后自动分析静音并生成波形。", self)
+            self._empty_hint = bound_widget(CaptionLabel("拖入多条音频后自动分析静音并生成波形。", self), "Merge")
             self._clip_rows_layout.addWidget(self._empty_hint)
             return
         for index, clip in enumerate(self._clips):
@@ -1299,7 +1316,7 @@ class MergePage(QWidget):
             for position, clip in enumerate(targets, 1):
                 if self._cancel_requested:
                     raise ExportCancelled("已停止分析。")
-                logger(f"({position}/{len(targets)}) 正在分析: {clip.path.name}")
+                logger(tr("Merge", "({i}/{total}) 正在分析: {name}").format(i=position, total=len(targets), name=clip.path.name))
                 clip.error = ""
                 try:
                     analysis = analyze_clip(
@@ -1320,7 +1337,7 @@ class MergePage(QWidget):
                     report_missing_tool(exc)
                     clip.error = str(exc)
                     failures.append(clip.path.name)
-                    logger(f"分析失败: {clip.path.name}")
+                    logger(tr("Merge", "分析失败: {name}").format(name=clip.path.name))
                     continue
                 clip.waveform = analysis.waveform
                 clip.duration = analysis.waveform.duration
@@ -1343,12 +1360,12 @@ class MergePage(QWidget):
         self._refresh_selected_clip()
         failed = list(failures or [])
         if failed:
-            self._append_log(f"有 {len(failed)} 条素材分析失败，已保留原样，可移除后重试。")
-            show_fluent_error(self, "以下素材分析失败：\n" + "\n".join(failed))
+            self._append_log(tr("Merge", "有 {count} 条素材分析失败，已保留原样，可移除后重试。").format(count=len(failed)))
+            show_fluent_error(self, tr("Merge", "以下素材分析失败：\n{files}").format(files="\n".join(failed)))
         if self._merge_after_analysis:
             self._merge_after_analysis = False
             if failed:
-                self._status_label.setText("有素材分析失败，已取消自动合成")
+                bind_text(self._status_label.setText, "Merge", "有素材分析失败，已取消自动合成")
                 return
             self._start_export()
 
@@ -1358,11 +1375,11 @@ class MergePage(QWidget):
         self._rebuild_clip_rows()
         self._refresh_selected_clip()
         if "已停止" in message or "取消" in message:
-            self._status_label.setText("已停止")
-            self._append_log("分析已停止。")
+            bind_text(self._status_label.setText, "Merge", "已停止")
+            self._append_log(tr("Merge", "分析已停止。"))
         else:
-            self._append_log(f"分析任务失败: {message}")
-            show_fluent_error(self.window(), f"素材分析失败：\n{message}")
+            self._append_log(tr("Merge", "分析任务失败: {message}").format(message=message))
+            show_fluent_error(self.window(), tr("Merge", "素材分析失败：\n{message}").format(message=message))
 
     def _on_redetect_selected(self) -> None:
         clip = self._selected_clip()
@@ -1389,7 +1406,7 @@ class MergePage(QWidget):
             if clip.analyzed() and clip.trim_source == TRIM_SOURCE_FULL
         ]
         if untreated:
-            self._append_log(f"有 {len(untreated)} 条素材未做静音处理，先自动补做（不覆盖已调整的条目）。")
+            self._append_log(tr("Merge", "有 {count} 条素材未做静音处理，先自动补做（不覆盖已调整的条目）。").format(count=len(untreated)))
             self._merge_after_analysis = True
             self._start_analysis(untreated)
         else:
@@ -1402,11 +1419,11 @@ class MergePage(QWidget):
         manual_clips = [clip for clip in self._clips if clip.trim_source == TRIM_SOURCE_MANUAL]
         if manual_clips:
             names = "、".join(clip.path.name for clip in manual_clips[:3])
-            more = " 等" if len(manual_clips) > 3 else ""
+            more = tr("Merge", " 等") if len(manual_clips) > 3 else ""
             box = MessageBox(
-                "覆盖手动调整？",
-                f"{names}{more}曾被手动调整过裁剪点。重新检测全部会用新的检测结果覆盖"
-                f"这些手动值，之后仍可继续手动微调。是否继续？",
+                tr("Merge", "覆盖手动调整？"),
+                tr("Merge", "{names}{more}曾被手动调整过裁剪点。重新检测全部会用新的检测结果覆盖"
+                   "这些手动值，之后仍可继续手动微调。是否继续？").format(names=names, more=more),
                 self.window(),
             )
             if not box.exec():
@@ -1451,7 +1468,7 @@ class MergePage(QWidget):
             self._preview_path = output_path
             self._set_busy(True, "正在渲染整体预览…")
         else:
-            self._set_busy(True, f"正在合成: {output_path.name}")
+            self._set_busy(True, "正在合成: {name}", name=output_path.name)
         clips_snapshot = list(self._clips)
 
         def runner(logger) -> Path:
@@ -1484,19 +1501,19 @@ class MergePage(QWidget):
         if self._last_output is not None:
             show_fluent_info(
                 self.window(),
-                f"音频合成完成：\n{self._last_output}",
-                title="合成完成",
+                tr("Merge", "音频合成完成：\n{path}").format(path=self._last_output),
+                title=tr("Merge", "合成完成"),
             )
 
     def _on_export_failed(self, message: str) -> None:
         self._set_busy(False, "合成失败")
         self._cleanup_preview()
         if "已停止" in message or "取消" in message:
-            self._status_label.setText("已停止")
-            self._append_log("任务已停止。")
+            bind_text(self._status_label.setText, "Merge", "已停止")
+            self._append_log(tr("Merge", "任务已停止。"))
             return
-        self._append_log(f"任务失败: {message}")
-        show_fluent_error(self.window(), f"音频合成失败：\n{message}")
+        self._append_log(tr("Merge", "任务失败: {message}").format(message=message))
+        show_fluent_error(self.window(), tr("Merge", "音频合成失败：\n{message}").format(message=message))
 
     def _register_merge_process(self, process: subprocess.Popen | None) -> None:
         self._merge_process = process
@@ -1548,7 +1565,7 @@ class MergePage(QWidget):
         # FFmpeg 后端媒体加载是异步的：play 前的 setPosition 可能被加载过程
         # 冲掉，这里先立即试一次，LoadedMedia 后再补一次，保证严格从播放头起播。
         player.setPosition(seek_ms)
-        self._status_label.setText("正在播放整体效果，拖动刻度尺可跳转")
+        bind_text(self._status_label.setText, "Merge", "正在播放整体效果，拖动刻度尺可跳转")
         self._update_action_state()
 
     def _on_preview_succeeded(self, output: object) -> None:
@@ -1559,7 +1576,7 @@ class MergePage(QWidget):
         self._preview_dirty = False
         if self._resume_after_render:
             self._resume_after_render = False
-            self._status_label.setText("切割/拼接已更新，从当前位置继续播放")
+            bind_text(self._status_label.setText, "Merge", "切割/拼接已更新，从当前位置继续播放")
         self._start_playback_at_playhead()
 
     def _cleanup_preview(self) -> None:
@@ -1617,7 +1634,7 @@ class MergePage(QWidget):
         self._playback_mode = "clip"
         player.setSource(QUrl.fromLocalFile(str(path)))
         player.play()
-        self._status_label.setText(f"正在试听素材：{clip.path.name if clip else ''}")
+        bind_text(self._status_label.setText, "Merge", "正在试听素材：{name}", name=clip.path.name if clip else "")
         self._refresh_play_icons()
 
     def _stop_playback(self) -> None:
@@ -1636,8 +1653,8 @@ class MergePage(QWidget):
         if state == QMediaPlayer.PlaybackState.StoppedState:
             self._playing_clip = None
             self._refresh_play_icons()
-            if self._status_label.text().startswith("正在播放整体效果"):
-                self._status_label.setText("播放结束，可拖动刻度尺继续试听")
+            if self._playback_mode == "preview":
+                bind_text(self._status_label.setText, "Merge", "播放结束，可拖动刻度尺继续试听")
         self._update_action_state()
 
     def _refresh_play_icons(self) -> None:
@@ -1652,15 +1669,15 @@ class MergePage(QWidget):
         process = self._merge_process
         if process is not None and process.poll() is None:
             terminate_process(process)
-        self._status_label.setText("正在停止…")
+        bind_text(self._status_label.setText, "Merge", "正在停止…")
 
     def _on_open_output_clicked(self) -> None:
         if self._last_output is None:
             return
         open_in_explorer(self._last_output)
 
-    def _set_busy(self, busy: bool, status: str) -> None:
-        self._status_label.setText(status)
+    def _set_busy(self, busy: bool, status: str, **fields) -> None:
+        bind_text(self._status_label.setText, "Merge", status, **fields)
         self._progress.setVisible(busy)
         if busy:
             self._progress.start()
@@ -1679,7 +1696,7 @@ class MergePage(QWidget):
         self._stop_button.setEnabled(busy)
         self._drop_zone.setEnabled(not busy)
         if not self._clips and not busy:
-            self._status_label.setText("就绪")
+            bind_text(self._status_label.setText, "Merge", "就绪")
 
     def _register_task(self, slot: str, task: BackgroundTask) -> BackgroundTask:
         setattr(self, slot, task)
@@ -1700,9 +1717,9 @@ class MergePage(QWidget):
     def update_blocking_labels(self) -> list[str]:
         labels = []
         if self.merge_analysis_task is not None and self.merge_analysis_task.isRunning():
-            labels.append("音频合成－素材分析中")
+            labels.append(tr("Merge", "音频合成－素材分析中"))
         if self.merge_export_task is not None and self.merge_export_task.isRunning():
-            labels.append("音频合成－合成中")
+            labels.append(tr("Merge", "音频合成－合成中"))
         return labels
 
     def _append_log(self, message: str) -> None:

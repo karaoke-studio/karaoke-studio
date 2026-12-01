@@ -72,6 +72,8 @@ from krok_helper.audio_processing.separation.widgets import (
 )
 from krok_helper.audio_processing.separation.wizard import WelcomeView, WizardView
 from krok_helper.qfluent_compat import ask_fluent_confirm, show_fluent_info
+from krok_helper.localization import refresh_bound_text
+from .ui_text import bind, caption, t
 
 log = logging.getLogger(__name__)
 
@@ -117,6 +119,7 @@ class AudioSeparationPage(QWidget):
         self._workflow_context = workflow_context
         #: 本批任务已产出的结果，整批结束时用来问要不要转交 Hi-Res。
         self._batch_results: list = []
+        self._handoff_dialog = None
         self._batch_input_path: Path | None = None
         settings_ns = getattr(settings, "pymss", None)
         if not isinstance(settings_ns, dict):
@@ -255,7 +258,7 @@ class AudioSeparationPage(QWidget):
         self._run_hint = CaptionLabel("", content)
         self._run_hint.setWordWrap(True)
         run_row.addWidget(self._run_hint, 1)
-        self._run_button = PrimaryPushButton("开始分离", content)
+        self._run_button = caption(PrimaryPushButton("开始分离", content))
         self._run_button.setMinimumWidth(190)
         self._run_button.clicked.connect(self._start_selected_tasks)
         run_row.addWidget(self._run_button, 0)
@@ -282,6 +285,19 @@ class AudioSeparationPage(QWidget):
         if widget is self._wizard:
             return _VIEW_WIZARD
         return _VIEW_WORKSPACE
+
+    def retranslate_ui(self) -> None:
+        refresh_bound_text(self)
+        self._output_card.retranslate_ui()
+        self._input_card.retranslate_ui()
+        snapshot = self._backend.snapshot()
+        self._refresh_run_bar(snapshot)
+        self._sync_task_panel(snapshot)
+        self._wizard.retranslate_ui()
+        for dialog in self.findChildren(SeparationSettingsDialog):
+            dialog.retranslate_ui()
+        if self._handoff_dialog is not None:
+            self._handoff_dialog.retranslate_ui()
 
     def _show_view(self, name: str) -> None:
         widget = {
@@ -319,7 +335,7 @@ class AudioSeparationPage(QWidget):
                 if task_active and snapshot.pending_task is task:
                     queue_label = "进行中"
                 elif task in queued:
-                    queue_label = f"排队中 · 第 {queued.index(task) + 1} 位"
+                    queue_label = "排队中 · 第 {index} 位"
                 else:
                     queue_label = ""
                 card.set_dependency(
@@ -333,6 +349,7 @@ class AudioSeparationPage(QWidget):
                         else ""
                     ),
                     queue_label=queue_label,
+                    queue_index=queued.index(task) + 1 if task in queued else 0,
                 )
 
         # 整批结束时清空勾选：否则残留哪张卡取决于它在队列里的位置（最后一个会留下），
@@ -351,9 +368,14 @@ class AudioSeparationPage(QWidget):
 
     def _sync_task_panel(self, snapshot) -> None:
         if snapshot.state in _TASK_PANEL_STATES:
-            title = TASK_SPECS[snapshot.pending_task].title if snapshot.pending_task else ""
+            title = t(TASK_SPECS[snapshot.pending_task].title) if snapshot.pending_task else ""
             if snapshot.queue_total > 1:
-                title = f"{title}（第 {snapshot.queue_done + 1} / 共 {snapshot.queue_total} 个）"
+                title = t(
+                    "{title}（第 {index} / 共 {total} 个）",
+                    title=title,
+                    index=snapshot.queue_done + 1,
+                    total=snapshot.queue_total,
+                )
             if self._panel_mode != "task":
                 self._panel_mode = "task"
                 self._task_panel.set_stage_names(TASK_STAGES)
@@ -368,7 +390,9 @@ class AudioSeparationPage(QWidget):
             if self._panel_mode != "runtime":
                 self._panel_mode = "runtime"
                 self._task_panel.set_stage_names(_RUNTIME_STAGES)
-                self._task_panel.start("修复安装")
+                self._task_panel.start(t("修复安装"))
+            else:
+                self._task_panel.set_title(t("修复安装"))
             stage = 0 if snapshot.state == ServiceState.RUNTIME_DOWNLOADING else 1
             self._task_panel.update_progress(
                 TaskProgress(
@@ -399,25 +423,28 @@ class AudioSeparationPage(QWidget):
         if busy:
             done, total = snapshot.queue_done, max(1, snapshot.queue_total)
             self._run_button.setEnabled(False)
-            self._run_button.setText("正在分离…")
-            self._run_hint.setText(f"正在执行第 {min(done + 1, total)} / 共 {total} 个任务")
+            bind(self._run_button.setText, "正在分离…")
+            bind(
+                self._run_hint.setText,
+                "正在执行第 {index} / 共 {total} 个任务",
+                index=min(done + 1, total),
+                total=total,
+            )
             return
 
         selected = self._selected_tasks()
         self._run_button.setEnabled(bool(selected))
         self._run_button.setText(
-            f"开始分离（已选 {len(selected)} 项）" if selected else "开始分离"
+            t("开始分离（已选 {count} 项）", count=len(selected)) if selected else t("开始分离")
         )
         if not selected:
-            self._run_hint.setText(
-                "勾选要执行的任务；可以多选，将按人声 → 伴奏 → 和声伴奏的顺序依次完成。"
-            )
+            bind(self._run_hint.setText, "勾选要执行的任务；可以多选，将按人声 → 伴奏 → 和声伴奏的顺序依次完成。")
             return
         pending = sum(self._task_cards[task].download_bytes() for task in selected)
         self._run_hint.setText(
-            f"将依次执行 {len(selected)} 个任务；需要先下载 {format_size(pending)} 模型。"
+            t("将依次执行 {count} 个任务；需要先下载 {size} 模型。", count=len(selected), size=format_size(pending))
             if pending
-            else f"将依次执行 {len(selected)} 个任务。"
+            else t("将依次执行 {count} 个任务。", count=len(selected))
         )
 
     def _start_selected_tasks(self) -> None:
@@ -426,23 +453,22 @@ class AudioSeparationPage(QWidget):
             return
         snapshot = self._backend.snapshot()
         if snapshot.state in _TASK_PANEL_STATES:
-            show_fluent_info(self, "当前已有分离任务在进行，请等待完成或先停止。")
+            show_fluent_info(self, t("当前已有分离任务在进行，请等待完成或先停止。"))
             return
         if snapshot.state not in TASK_CAPABLE_STATES:
-            show_fluent_info(self, "请先启动 PyMSS 服务。")
+            show_fluent_info(self, t("请先启动 PyMSS 服务。"))
             return
 
         input_path = self._input_card.path()
         if not input_path:
-            show_fluent_info(self, "请先选择待处理的音频或视频素材。")
+            show_fluent_info(self, t("请先选择待处理的音频或视频素材。"))
             return
 
         pending = sum(self._task_cards[task].download_bytes() for task in selected)
         if pending and not ask_fluent_confirm(
             self,
-            f"所选任务需要先下载 {format_size(pending)} 的模型，"
-            "下载完成后会自动继续。是否继续？",
-            yes_text="下载并继续",
+            t("所选任务需要先下载 {size} 的模型，下载完成后会自动继续。是否继续？", size=format_size(pending)),
+            yes_text=t("下载并继续"),
         ):
             return
 
@@ -506,7 +532,12 @@ class AudioSeparationPage(QWidget):
         ):
             offer_source = None
         dialog = AccompanimentHandoffDialog(candidates, self.window(), source_audio=offer_source)
-        if dialog.exec() != QDialog.DialogCode.Accepted:
+        self._handoff_dialog = dialog
+        try:
+            accepted = dialog.exec() == QDialog.DialogCode.Accepted
+        finally:
+            self._handoff_dialog = None
+        if not accepted:
             return
         selected = dialog.selected_paths()
         if selected:
@@ -544,9 +575,9 @@ class AudioSeparationPage(QWidget):
         elif action == ACTION_REPAIR:
             if ask_fluent_confirm(
                 self,
-                "修复会根据当前设备重新获取缺失或损坏的 Runtime 文件（CPU 约数百 MB；"
-                "NVIDIA CUDA 最多约 3–4 GB），不会删除模型、MSST 映射或缓存。是否继续？",
-                yes_text="修复安装",
+                t("修复会根据当前设备重新获取缺失或损坏的 Runtime 文件（CPU 约数百 MB；"
+                "NVIDIA CUDA 最多约 3–4 GB），不会删除模型、MSST 映射或缓存。是否继续？"),
+                yes_text=t("修复安装"),
             ):
                 backend.repair_install()
         elif action == ACTION_RESELECT_ENV:
@@ -647,7 +678,7 @@ class AudioSeparationPage(QWidget):
         snapshot = self._backend.snapshot()
         if snapshot.state not in BUSY_STATES:
             return []
-        return [f"音频分离－{STATE_META[snapshot.state].label}"]
+        return [t("音频分离－{state}", state=t(STATE_META[snapshot.state].label))]
 
     def shutdown(self, timeout_ms: int = 5000) -> bool:
         """Stop the managed backend before the host exits or updates."""

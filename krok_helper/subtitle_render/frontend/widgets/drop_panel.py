@@ -32,6 +32,10 @@ from PyQt6.QtWidgets import (
 from krok_helper.subtitle_render.frontend.widgets.theme import palette, themed
 
 
+from krok_helper.localization import refresh_bound_text
+from .text import caption
+
+
 class DropPanel(QFrame):
     """单文件拖拽接收面板，含 empty / populated 双状态。"""
 
@@ -95,7 +99,7 @@ class DropPanel(QFrame):
         else:
             self._icon_label = None  # type: ignore[assignment]
 
-        self._title_label = QLabel(empty_title, self._empty_page)
+        self._title_label = caption(QLabel(empty_title, self._empty_page))
         self._title_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         title_font = QFont("Microsoft YaHei UI", 11)
         title_font.setBold(True)
@@ -107,7 +111,7 @@ class DropPanel(QFrame):
         )
         empty_layout.addWidget(self._title_label)
 
-        self._hint_label = QLabel(empty_hint, self._empty_page)
+        self._hint_label = caption(QLabel(empty_hint, self._empty_page))
         self._hint_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self._hint_label.setWordWrap(True)
         self._hint_label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
@@ -137,6 +141,9 @@ class DropPanel(QFrame):
 
     # ------------------------------------------------------------------ public
 
+    def retranslate_empty_state(self) -> None:
+        refresh_bound_text(self._empty_page)
+
     def set_content(self, widget: QWidget) -> None:
         """嵌入真实内容 widget。调用 :meth:`set_populated(True)` 才会切到这一页。"""
         # 清掉之前的
@@ -149,7 +156,7 @@ class DropPanel(QFrame):
 
     def add_empty_action(self, text: str, callback) -> QPushButton:
         """在空态提示下增加一个可直接发现的素材操作按钮。"""
-        button = QPushButton(text, self._empty_page)
+        button = caption(QPushButton(text, self._empty_page))
         button.setCursor(Qt.CursorShape.PointingHandCursor)
         button.clicked.connect(callback)
         themed(

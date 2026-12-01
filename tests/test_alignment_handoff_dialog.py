@@ -54,6 +54,22 @@ def test_selections_follow_the_checkboxes(dialog) -> None:
     assert dialog.selections() == (False, False)
 
 
+def test_open_handoff_updates_language_and_retains_choices(dialog, qapp) -> None:
+    from krok_helper.localization import apply_language
+
+    dialog.show()
+    dialog.hires_check.setChecked(False)
+    try:
+        for code, caption in (("ja_JP", "決定"), ("en_US", "Confirm"), ("zh_CN", "确认")):
+            apply_language(code)
+            qapp.processEvents()
+            assert dialog.yesButton.text() == caption
+            assert dialog.selections() == (True, False)
+    finally:
+        apply_language("zh_CN")
+        dialog.close()
+
+
 @pytest.mark.parametrize(
     ("is_video_target", "subtitle_text", "hires_text"),
     [

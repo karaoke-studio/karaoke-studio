@@ -67,10 +67,10 @@ def test_entering_subtitle_render_only_switches_page() -> None:
 
 
 def test_subtitle_project_state_is_mirrored_to_workflow_step(tmp_path: Path) -> None:
-    calls: list[tuple[str, str | None]] = []
+    calls = []
     app = SimpleNamespace(
         workflow_stepper=SimpleNamespace(
-            setStepStatus=lambda module, text: calls.append((module, text))
+            setStepStatus=lambda module, text, *, dirty: calls.append((module, text, dirty))
         )
     )
     state = SubtitleProjectState(
@@ -86,14 +86,14 @@ def test_subtitle_project_state_is_mirrored_to_workflow_step(tmp_path: Path) -> 
 
     KrokHelperQtApp._on_subtitle_project_state_changed(app, state)
 
-    assert calls == [(WORKFLOW_SUBTITLE_RENDER, "song.yurika · 未保存")]
+    assert calls == [(WORKFLOW_SUBTITLE_RENDER, "song.yurika · 未保存", True)]
 
 
 def test_missing_asset_state_is_mirrored_to_workflow_step(tmp_path: Path) -> None:
-    calls: list[tuple[str, str | None]] = []
+    calls = []
     app = SimpleNamespace(
         workflow_stepper=SimpleNamespace(
-            setStepStatus=lambda module, text: calls.append((module, text))
+            setStepStatus=lambda module, text, *, dirty: calls.append((module, text, dirty))
         )
     )
     state = SubtitleProjectState(
@@ -111,7 +111,7 @@ def test_missing_asset_state_is_mirrored_to_workflow_step(tmp_path: Path) -> Non
     KrokHelperQtApp._on_subtitle_project_state_changed(app, state)
 
     assert calls == [
-        (WORKFLOW_SUBTITLE_RENDER, "song.yurika · 素材缺失 1 项")
+        (WORKFLOW_SUBTITLE_RENDER, "song.yurika · 素材缺失 1 项", False)
     ]
 
 
@@ -270,6 +270,7 @@ def test_hires_success_plays_sound_and_uses_fluent_dialog(
         hires_start_button=ValueWidget(),
         hires_cancel_button=ValueWidget(),
         hires_status_label=ValueWidget(),
+        _set_hires_status=lambda source: calls.append(("text", source)),
         _set_hires_status_color=lambda color: calls.append(("color", color)),
         _reset_hires_cancel_state=lambda: calls.append(("reset",)),
     )
@@ -637,7 +638,7 @@ def test_alignment_export_success_opens_handoff_with_frozen_source_paths(
 ) -> None:
     calls: list[object] = []
 
-    class ValueWidget:
+    class ValueWidget(QObject):
         def setRange(self, minimum, maximum):
             calls.append(("range", minimum, maximum))
 
@@ -995,8 +996,8 @@ def test_lyrics_timing_export_without_project_uses_fluent_warning(
 ) -> None:
     dialogs: list[tuple[object, str, str]] = []
     monkeypatch.setattr(
-        "krok_helper.subtitle_render.frontend.dialogs.fluent_dialogs.fluent_warning",
-        lambda parent, title, content: dialogs.append((parent, title, content)),
+        "krok_helper.gui_qt.show_fluent_warning",
+        lambda parent, content, *, title: dialogs.append((parent, title, content)),
     )
     app = SimpleNamespace(
         lyrics_timing_page=SimpleNamespace(export_to_next_payload=lambda: None),
@@ -1013,8 +1014,8 @@ def test_lyrics_timing_export_without_project_uses_fluent_warning(
 def test_lyrics_timing_export_read_failure_uses_fluent_error(monkeypatch) -> None:
     dialogs: list[tuple[object, str, str]] = []
     monkeypatch.setattr(
-        "krok_helper.subtitle_render.frontend.dialogs.fluent_dialogs.fluent_error",
-        lambda parent, title, content: dialogs.append((parent, title, content)),
+        "krok_helper.gui_qt.show_fluent_error",
+        lambda parent, content, *, title: dialogs.append((parent, title, content)),
     )
 
     def fail():

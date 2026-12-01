@@ -28,6 +28,7 @@ from krok_helper.subtitle_render.engine.export.render_job_policy import (
 from krok_helper.subtitle_render.engine.timing.timeline import track_duration_ms
 from krok_helper.subtitle_render.domain.models import Style
 from krok_helper.subtitle_render.domain.timing import TimingTrack
+from krok_helper.subtitle_render.frontend.workflow.ui_text import t
 
 
 @dataclass(frozen=True)
@@ -97,13 +98,13 @@ class ExportJobController:
     @staticmethod
     def build(inputs: ExportJobInputs) -> ExportJobBuildResult:
         if inputs.track is None:
-            raise ProcessingError("请先加载字幕文件。")
+            raise ProcessingError(t("请先加载字幕文件。"))
         output_format = inputs.output_format
         if format_needs_background(output_format) and inputs.background_source is None:
-            raise ProcessingError("请先选择背景源。")
+            raise ProcessingError(t("请先选择背景源。"))
         directory = inputs.output_directory.strip()
         if not directory:
-            raise ProcessingError("请先选择输出文件夹。")
+            raise ProcessingError(t("请先选择输出文件夹。"))
 
         output_name = inputs.output_name or inputs.default_output_name
         used_default_name = not bool(inputs.output_name)

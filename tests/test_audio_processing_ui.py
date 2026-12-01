@@ -6,9 +6,10 @@
 
 from __future__ import annotations
 
-from PyQt6.QtCore import QTimer, Qt
+import pytest
+from PyQt6.QtCore import QTimer, QTranslator, Qt
 from PyQt6.QtTest import QTest
-from PyQt6.QtWidgets import QApplication, QVBoxLayout, QWidget
+from PyQt6.QtWidgets import QApplication, QLabel, QVBoxLayout, QWidget
 from qfluentwidgets import MessageBoxBase
 
 from krok_helper.audio_processing import AudioProcessingPage, AudioSeparationPage
@@ -43,6 +44,17 @@ def _make_separation_page(settings: AppSettings | None = None) -> AudioSeparatio
     return AudioSeparationPage(settings, lambda: None, backend=backend)
 
 
+def _switch_page_language(monkeypatch, page, code):
+    from krok_helper import localization
+
+    catalog = None
+    if code != "zh_CN":
+        catalog = QTranslator()
+        assert catalog.load(str(localization._CATALOG_DIR / f"workbench.{code}.qm"))
+    monkeypatch.setattr(localization, "_catalog", catalog)
+    page.retranslate_ui()
+
+
 class TestContainerPage:
     def test_default_tab_is_alignment(self) -> None:
         settings = AppSettings()
@@ -75,6 +87,43 @@ class TestContainerPage:
 
 
 class TestSeparationSettingsDialog:
+    def test_language_switch_retains_wizard_settings_and_model_paths(self, monkeypatch):
+        page = _make_separation_page()
+        page._start_flow(FLOW_FULL)
+        wizard = page._wizard
+        location = wizard._steps[0]
+        location._select(root=False)
+        path = "D:/出力/{安装位置}/ai_runtime"
+        location._path_edit.setText(path)
+        wizard._go_next()
+        step = wizard._stack.currentWidget()
+        assert wizard._index == 1
+
+        settings = {"download_source": "huggingface", "output_dir": "D:/素材/{音声}"}
+        saves = []
+        dialog = SeparationSettingsDialog(page._backend, settings, lambda: saves.append(True), page)
+        dialog._stack.setCurrentIndex(1)
+        dialog._log_view.setPlainText("model.log: 当前任务 {raw}")
+        monkeypatch.setattr(step, "on_enter", lambda: pytest.fail("setup restarted"))
+
+        for code, title, source, runtime, model_info in [
+            ("en_US", "Review installation", "ModelScope (recommended)", "Runtime", "Download on demand in a later step"),
+            ("ja_JP", "インストール内容を確認", "ModelScope（推奨）", "ランタイム", "この手順では取得せず、必要に応じてダウンロード"),
+            ("zh_CN", "确认安装信息", "ModelScope（推荐）", "安装与 Runtime", "按需下载，此步骤不下载"),
+        ]:
+            _switch_page_language(monkeypatch, page, code)
+            assert wizard._stack.currentWidget() is step and wizard._index == 1
+            assert wizard._step_title.text() == title
+            assert model_info in {label.text() for label in step.findChildren(QLabel)}
+            assert location.install_path() == path
+            assert dialog._stack.currentIndex() == 1
+            assert dialog._pivot.widget("runtime").text() == runtime
+            assert dialog._source_combo.itemText(0) == source
+            assert dialog._source_combo.currentText() == "Hugging Face"
+            assert dialog._output_label.text() == settings["output_dir"]
+            assert dialog._log_view.toPlainText() == "model.log: 当前任务 {raw}"
+            assert saves == []
+
     def test_external_address_is_reconfigured_through_capability_wizard(self) -> None:
         settings = {
             "external_server_url": "http://127.0.0.1:8765",
@@ -1077,6 +1126,53 @@ class TestTaskQueue:
         card.set_selected(True)
         assert card.is_selected()
         assert page._selected_tasks() == [TaskType.VOCAL]
+
+    def test_long_input_filename_keeps_workspace_buttons_in_view(self):
+        page, _ = self._ready_page()
+        path = "D:/素材/" + "long_file_name_" * 15 + ".flac"
+        page.resize(988, 665)
+        page.show()
+        page._input_card.set_path(path, emit=False)
+        QApplication.processEvents()
+        assert page._workspace.horizontalScrollBar().maximum() == 0
+        assert page._input_card._drop_zone.toolTip() == path
+        assert page._run_button.mapTo(page, page._run_button.rect().topRight()).x() < page.width()
+
+    def test_language_switch_retains_running_queue_and_output_format(self, monkeypatch):
+        page, backend = self._ready_page()
+        path = "D:/素材/{当前任务}.flac"
+        page._input_card.set_path(path, emit=False)
+        page._output_card.set_output_dir("D:/出力/{output}", emit=False)
+        page._output_card.set_output_format("flac")
+        changes = []
+        page._output_card.formatChanged.connect(changes.append)
+        snapshot = backend.snapshot()
+        snapshot.state = ServiceState.PROCESSING
+        snapshot.pending_task = TaskType.VOCAL
+        snapshot.queued_tasks = (TaskType.HARMONY,)
+        snapshot.queue_total = 2
+        monkeypatch.setattr(backend, "snapshot", lambda: snapshot)
+        page._apply_snapshot(snapshot)
+        start = page._task_panel._elapsed.msecsSinceReference()
+        original_results = page._batch_results
+        monkeypatch.setattr(page._task_panel, "start", lambda *_: pytest.fail("task restarted"))
+
+        for code, waiting, current, fmt in [
+            ("en_US", "Queued · #1", "Current task: Isolate vocals (1 of 2)", "FLAC (lossless)"),
+            ("ja_JP", "待機中・1 番目", "現在のタスク：ボーカルを抽出（1 / 2）", "FLAC（可逆）"),
+            ("zh_CN", "排队中 · 第 1 位", "当前任务：分离人声（第 1 / 共 2 个）", "FLAC（无损）"),
+        ]:
+            _switch_page_language(monkeypatch, page, code)
+            assert page._task_cards[TaskType.HARMONY]._pill.text() == waiting
+            assert page._task_panel._title.text() == current
+            assert page._input_card.path() == path
+            assert page._input_card._zone_label.text() == "{当前任务}.flac"
+            assert page._output_card.output_format() == "flac"
+            assert page._output_card._format_combo.currentText() == fmt
+            assert page._output_card.output_dir() == "D:/出力/{output}"
+            assert changes == []
+            assert page._task_panel._elapsed.msecsSinceReference() == start
+            assert page._batch_results is original_results
 
     def test_run_bar_reflects_selection(self) -> None:
         page, _backend = self._ready_page()

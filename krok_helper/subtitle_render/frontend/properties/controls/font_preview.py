@@ -7,6 +7,8 @@ import math
 from typing import Optional
 
 import numpy as np
+from ..text import bind, caption, t
+
 from PyQt6.QtCore import (
     QObject,
     QPoint,
@@ -330,7 +332,7 @@ class _FontSampleCanvas(QWidget):
         if self._rendering == bool(rendering):
             return
         self._rendering = bool(rendering)
-        self.setAccessibleName("字体预览（正在渲染）" if rendering else "字体预览")
+        bind(self.setAccessibleName, "字体预览（正在渲染）" if rendering else "字体预览")
         self.update()
 
     def apply_sample(self, image: QImage) -> None:
@@ -841,9 +843,11 @@ class _FontSampleRenderTask(QRunnable):
 
 def _scheme_display_name(scheme_key: str) -> str:
     """角色导航的方案键转显示名：全局键之外都带 ``custom:`` 前缀。"""
+    if scheme_key == "custom:标题":
+        return t("标题")
     if scheme_key.startswith("custom:"):
         return scheme_key.removeprefix("custom:")
-    return "全局默认"
+    return t("全局默认")
 
 
 class _FontPreviewWidget(QWidget):
@@ -877,7 +881,7 @@ class _FontPreviewWidget(QWidget):
             info_layout.setContentsMargins(0, 0, 0, 0)
             info_layout.setSpacing(2)
             info_layout.addStretch(1)
-            self.title_label = QLabel("样式预览", strip)
+            self.title_label = caption(QLabel("样式预览", strip))
             self.title_label.setObjectName("SubtitleFontPreviewTitle")
             themed(
                 self.title_label,
@@ -981,7 +985,7 @@ class _FontPreviewWidget(QWidget):
         self._refresh_sample()
 
     def _refresh_sample(self) -> None:
-        self.target_caption.setText(f"编辑对象：{_scheme_display_name(self._scheme_key)}")
+        bind(self.target_caption.setText, "编辑对象：{name}", name=_scheme_display_name(self._scheme_key))
         role_label = (
             self._scheme_key.removeprefix("custom:")
             if self._scheme_key.startswith("custom:")

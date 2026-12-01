@@ -15,7 +15,7 @@ import unicodedata
 import zlib
 from dataclasses import dataclass
 from difflib import SequenceMatcher
-from typing import Protocol
+from typing import Callable, Protocol
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode, urljoin
 from urllib.request import Request, urlopen
@@ -75,13 +75,30 @@ _KUGOU_KRC_KEY = b"@Gaw^2tGQ61-\xce\xd2ni"
 class LyricsSearchError(RuntimeError):
     """Raised when lyrics searching or lyrics loading fails."""
 
+    def __init__(self, source: str, *, translate: Callable[[str], str] = str, **fields) -> None:
+        self.source = source
+        self.fields = fields
+        super().__init__(self.render(translate))
+
+    def render(self, translate: Callable[[str], str]) -> str:
+        template = translate(self.source)
+        if not self.fields:
+            return template
+        values = self.fields.copy()
+        if values.get("provider") in _PROVIDER_DISPLAY_NAMES.values():
+            values["provider"] = translate(values["provider"])
+        for name, value in values.items():
+            if isinstance(value, LyricsSearchError):
+                values[name] = value.render(translate)
+        return template.format(**values)
+
 
 def _check_api_response(payload: object, provider: str, *, success: int = 0, key: str = "code") -> dict:
     if not isinstance(payload, dict):
-        raise LyricsSearchError(f"{provider} 返回了无效数据。")
+        raise LyricsSearchError("{provider} 返回了无效数据。", provider=provider)
     code = payload.get(key)
     if code is not None and str(code) != str(success):
-        raise LyricsSearchError(f"{provider} 接口返回错误（{key}={code}）。")
+        raise LyricsSearchError("{provider} 接口返回错误（{key}={code}）。", provider=provider, key=key, code=code)
     return payload
 
 
@@ -176,7 +193,7 @@ class LrclibFallbackProvider:
         try:
             payload = _load_json_from_request(request)
         except LyricsSearchError as exc:
-            raise LyricsSearchError(f"LRCLIB 请求失败: {exc}") from exc
+            raise LyricsSearchError("LRCLIB 请求失败: {error}", error=exc) from exc
 
         if not isinstance(payload, list):
             raise LyricsSearchError("LRCLIB 返回数据格式异常。")
@@ -254,7 +271,7 @@ class NeteaseLyricsProvider:
             try:
                 payload = _load_json_from_request(request)
             except LyricsSearchError as exc:
-                raise LyricsSearchError(f"{self.provider_name} 搜索失败: {exc}") from exc
+                raise LyricsSearchError("{provider} 搜索失败: {error}", provider=self.provider_name, error=exc) from exc
 
             _check_api_response(payload, self.provider_name, success=200)
             songs = payload.get("result", {}).get("songs", []) if isinstance(payload, dict) else []
@@ -293,7 +310,7 @@ class NeteaseLyricsProvider:
             return candidate
         track_id = candidate.track_id.strip()
         if not track_id:
-            raise LyricsSearchError(f"{self.provider_name} 缺少歌曲 ID，无法加载歌词。")
+            raise LyricsSearchError("{provider} 缺少歌曲 ID，无法加载歌词。", provider=self.provider_name)
 
         url = "https://music.163.com/api/song/lyric?" + urlencode(
             {
@@ -315,7 +332,7 @@ class NeteaseLyricsProvider:
         try:
             payload = _load_json_from_request(request)
         except LyricsSearchError as exc:
-            raise LyricsSearchError(f"{self.provider_name} 加载歌词失败: {exc}") from exc
+            raise LyricsSearchError("{provider} 加载歌词失败: {error}", provider=self.provider_name, error=exc) from exc
 
         line_lyrics = _extract_nested_lyric(payload, "lrc")
         verbatim_lyrics = ""
@@ -328,7 +345,7 @@ class NeteaseLyricsProvider:
         plain_lyrics = candidate.plain_lyrics or _strip_lrc_timestamps(line_lyrics)
         translation_lyrics = _extract_nested_lyric(payload, "tlyric")
         if not line_lyrics and not plain_lyrics:
-            raise LyricsSearchError(f"{self.provider_name} 没有返回可用歌词。")
+            raise LyricsSearchError("{provider} 没有返回可用歌词。", provider=self.provider_name)
 
         candidate.lyrics_payload = payload
         candidate.line_lyrics = line_lyrics
@@ -353,7 +370,7 @@ class UtatenLyricsProvider:
         page: int = 1,
         artist: str = "",
     ) -> list[LyricsSearchCandidate]:
-        errors: list[str] = []
+        errors: list[LyricsSearchError] = []
         popular: list[dict[str, str]] = []
         latest: list[dict[str, str]] = []
         responded = False
@@ -361,7 +378,7 @@ class UtatenLyricsProvider:
             popular = self._search_all_variants(keyword, artist=artist)
             responded = True
         except LyricsSearchError as exc:
-            errors.append(str(exc))
+            errors.append(exc)
         # 人气排序整条失败（不是“确实无结果”）时仍要走发行日期排序；只有
         # 歌名搜索且至少两条结果时才值得再查一次最新（用于把“其余歌曲中最新
         # 的一首”插到第二位）。纯歌手搜索没有“最新第二”的语义，只打一次。
@@ -371,11 +388,11 @@ class UtatenLyricsProvider:
                 latest = self._search_all_variants(keyword, artist=artist, sort="release_date_desc")
                 responded = True
             except LyricsSearchError as exc:
-                errors.append(str(exc))
+                errors.append(exc)
 
         if not popular and not latest:
             if not responded and errors:
-                raise LyricsSearchError(f"{self.provider_name} 搜索失败: {errors[-1]}")
+                raise LyricsSearchError("{provider} 搜索失败: {error}", provider=self.provider_name, error=errors[-1])
             return []
 
         all_items = list(popular or latest)
@@ -531,12 +548,12 @@ class UtatenLyricsProvider:
         # 空结果误报成弹窗错误；真正的网络/HTTP 异常才向上抛。
         if primary_error is not None and legacy_error is not None:
             raise LyricsSearchError(
-                f"新接口：{primary_error}；回退接口：{legacy_error}"
+                "新接口：{primary}；回退接口：{fallback}", primary=primary_error, fallback=legacy_error
             ) from legacy_error
         if primary_error is not None:
             raise primary_error
         if legacy_error is not None:
-            raise LyricsSearchError(f"回退接口：{legacy_error}") from legacy_error
+            raise LyricsSearchError("回退接口：{fallback}", fallback=legacy_error) from legacy_error
         log.warning("UtaTen 搜索返回空页面，按无结果处理 title=%r artist=%r", title, artist)
         return []
 
@@ -590,7 +607,7 @@ class UtatenLyricsProvider:
                 artist=candidate.artist,
             )
         except LyricsSearchError as exc:
-            raise LyricsSearchError(f"{self.provider_name} 加载歌词失败: {exc}") from exc
+            raise LyricsSearchError("{provider} 加载歌词失败: {error}", provider=self.provider_name, error=exc) from exc
 
         candidate.lyrics_payload = {"url": url}
         candidate.line_lyrics = ""
@@ -672,7 +689,7 @@ class QqMusicLyricsProvider:
         try:
             response = _load_json_from_request(request)
         except LyricsSearchError as exc:
-            raise LyricsSearchError(f"{self.provider_name} 搜索失败: {exc}") from exc
+            raise LyricsSearchError("{provider} 搜索失败: {error}", provider=self.provider_name, error=exc) from exc
 
         # 网关成功时搜索子请求仍可能失败，只有实际返回的空列表才表示没有匹配。
         response = _check_api_response(response, self.provider_name)
@@ -682,7 +699,7 @@ class QqMusicLyricsProvider:
         song_group = body.get("song") if isinstance(body, dict) else None
         songs = song_group.get("list") if isinstance(song_group, dict) else None
         if not isinstance(songs, list):
-            raise LyricsSearchError(f"{self.provider_name} 返回了无效的歌曲列表。")
+            raise LyricsSearchError("{provider} 返回了无效的歌曲列表。", provider=self.provider_name)
         return songs
 
     def fetch_lyrics(self, candidate: LyricsSearchCandidate) -> LyricsSearchCandidate:
@@ -692,7 +709,7 @@ class QqMusicLyricsProvider:
         song_mid = str(payload.get("mid") or "").strip()
         song_id = _coerce_int(payload.get("id") or candidate.track_id)
         if not song_mid:
-            raise LyricsSearchError(f"{self.provider_name} 缺少 songmid，无法加载歌词。")
+            raise LyricsSearchError("{provider} 缺少 songmid，无法加载歌词。", provider=self.provider_name)
 
         url = "https://c.y.qq.com/lyric/fcgi-bin/fcg_query_lyric_new.fcg?" + urlencode(
             {
@@ -733,8 +750,8 @@ class QqMusicLyricsProvider:
                 modern_payload = self._fetch_play_lyric_info(song_mid, song_id)
             except LyricsSearchError as exc:
                 if not line_lyrics:
-                    detail = f"主接口：{primary_error}；" if primary_error else ""
-                    raise LyricsSearchError(f"{self.provider_name} 加载歌词失败：{detail}备用接口：{exc}") from exc
+                    detail = LyricsSearchError("主接口：{error}；", error=primary_error) if primary_error else ""
+                    raise LyricsSearchError("{provider} 加载歌词失败：{detail}备用接口：{error}", provider=self.provider_name, detail=detail, error=exc) from exc
                 modern_payload = {}
             if modern_payload:
                 translation_lyrics = _strip_qq_translation_placeholders(
@@ -750,7 +767,7 @@ class QqMusicLyricsProvider:
                     line_lyrics = _coerce_qq_lyric(modern_payload.get("lyric"))
                     plain_lyrics = _strip_lrc_timestamps(line_lyrics)
         if not line_lyrics and not plain_lyrics:
-            raise LyricsSearchError(f"{self.provider_name} 没有返回可用歌词。")
+            raise LyricsSearchError("{provider} 没有返回可用歌词。", provider=self.provider_name)
 
         if modern_payload:
             response = dict(response)
@@ -833,7 +850,7 @@ class KugouLyricsProvider:
             try:
                 payload = _load_json_from_request(request)
             except LyricsSearchError as exc:
-                raise LyricsSearchError(f"{self.provider_name} 搜索失败: {exc}") from exc
+                raise LyricsSearchError("{provider} 搜索失败: {error}", provider=self.provider_name, error=exc) from exc
 
             _check_api_response(payload, self.provider_name, success=1, key="status")
             _check_api_response(payload, self.provider_name, key="error_code")
@@ -876,7 +893,7 @@ class KugouLyricsProvider:
         album_audio_id = str(payload.get("album_audio_id") or candidate.track_id or "").strip()
         duration_ms = int(payload.get("duration_ms") or round((candidate.duration_seconds or 0) * 1000))
         if not song_hash or not album_audio_id or duration_ms <= 0:
-            raise LyricsSearchError(f"{self.provider_name} 缺少必要参数，无法加载歌词。")
+            raise LyricsSearchError("{provider} 缺少必要参数，无法加载歌词。", provider=self.provider_name)
 
         search_params = {
             "album_audio_id": album_audio_id,
@@ -889,15 +906,15 @@ class KugouLyricsProvider:
         try:
             search_response = self._request_lyric_api("https://lyrics.kugou.com/v1/search", search_params)
         except LyricsSearchError as exc:
-            raise LyricsSearchError(f"{self.provider_name} 加载歌词失败: {exc}") from exc
+            raise LyricsSearchError("{provider} 加载歌词失败: {error}", provider=self.provider_name, error=exc) from exc
 
         lyric_candidates = search_response.get("candidates", []) if isinstance(search_response, dict) else []
         if not isinstance(lyric_candidates, list) or not lyric_candidates:
-            raise LyricsSearchError(f"{self.provider_name} 没有找到歌词。")
+            raise LyricsSearchError("{provider} 没有找到歌词。", provider=self.provider_name)
 
         lyric_info = lyric_candidates[0]
         if not isinstance(lyric_info, dict):
-            raise LyricsSearchError(f"{self.provider_name} 返回了无效歌词数据。")
+            raise LyricsSearchError("{provider} 返回了无效歌词数据。", provider=self.provider_name)
 
         download_params = {
             "accesskey": str(lyric_info.get("accesskey") or ""),
@@ -910,11 +927,11 @@ class KugouLyricsProvider:
         try:
             download_response = self._request_lyric_api("http://lyrics.kugou.com/download", download_params)
         except LyricsSearchError as exc:
-            raise LyricsSearchError(f"{self.provider_name} 下载歌词失败: {exc}") from exc
+            raise LyricsSearchError("{provider} 下载歌词失败: {error}", provider=self.provider_name, error=exc) from exc
 
         content = str(download_response.get("content") or "")
         if not content:
-            raise LyricsSearchError(f"{self.provider_name} 没有返回歌词内容。")
+            raise LyricsSearchError("{provider} 没有返回歌词内容。", provider=self.provider_name)
 
         content_type = int(download_response.get("contenttype") or 0)
         if content_type == 2:
@@ -926,7 +943,7 @@ class KugouLyricsProvider:
             try:
                 raw_krc = _decrypt_kugou_krc(base64.b64decode(content))
             except (ValueError, zlib.error, binascii.Error) as exc:
-                raise LyricsSearchError(f"{self.provider_name} 解密歌词失败: {exc}") from exc
+                raise LyricsSearchError("{provider} 解密歌词失败: {error}", provider=self.provider_name, error=exc) from exc
             line_lyrics, verbatim_lyrics, plain_lyrics, translation_lyrics = _convert_krc_text(raw_krc)
             candidate.line_lyrics = line_lyrics
             candidate.verbatim_lyrics = verbatim_lyrics
@@ -936,7 +953,7 @@ class KugouLyricsProvider:
         candidate.lyrics_payload = {"lyric_info": lyric_info, "download": download_response}
         candidate.lyrics_loaded = bool(candidate.line_lyrics or candidate.verbatim_lyrics or candidate.plain_lyrics)
         if not candidate.lyrics_loaded:
-            raise LyricsSearchError(f"{self.provider_name} 没有返回可显示的歌词。")
+            raise LyricsSearchError("{provider} 没有返回可显示的歌词。", provider=self.provider_name)
         return candidate
 
     def _request_lyric_api(self, url: str, params: dict[str, str]) -> dict:
@@ -963,14 +980,18 @@ class KugouLyricsProvider:
         payload = _load_json_from_request(request)
         error_code = payload.get("error_code", payload.get("errcode", 0)) if isinstance(payload, dict) else 0
         if error_code not in (0, 200):
-            raise LyricsSearchError(str(payload.get("error_msg") or payload.get("errmsg") or "接口返回错误"))
+            detail = payload.get("error_msg") or payload.get("errmsg")
+            if detail:
+                raise LyricsSearchError("{detail}", detail=detail)
+            raise LyricsSearchError("接口返回错误")
         return payload
 
 
 class LyricsSearchService:
-    def __init__(self, providers: list[LyricsProvider] | None = None) -> None:
+    def __init__(self, providers: list[LyricsProvider] | None = None, *, translate: Callable[[str], str] = str) -> None:
         self.providers = providers or build_default_providers()
         self.provider_map = {provider.provider_id: provider for provider in self.providers}
+        self._translate = translate
 
     def search(
         self,
@@ -998,11 +1019,11 @@ class LyricsSearchService:
         if not normalized_keyword and not normalized_artist:
             return LyricsSearchBatch(results=[], overflow_results=[], next_provider_pages={}, has_more=False)
         if normalized_artist and "utaten" not in provider_ids:
-            raise LyricsSearchError("歌手搜索仅支持 UtaTen。")
+            raise LyricsSearchError("歌手搜索仅支持 UtaTen。", translate=self._translate)
 
         allowed_providers = [provider for provider in self.providers if provider.provider_id in provider_ids]
         if not allowed_providers:
-            raise LyricsSearchError("没有可用的歌词来源。")
+            raise LyricsSearchError("没有可用的歌词来源。", translate=self._translate)
 
         log.info(
             "开始检索歌词 providers=%s page_state=%s limit=%s artist=%s",
@@ -1041,11 +1062,11 @@ class LyricsSearchService:
                     provider_id, page, results = future.result()
                 except LyricsSearchError as exc:
                     log.warning("歌词来源检索失败 provider=%s error=%s", provider.provider_id, exc)
-                    errors.append(str(exc))
+                    errors.append(exc.render(self._translate))
                     continue
                 except Exception as exc:  # noqa: BLE001
                     log.exception("歌词来源发生异常 provider=%s", provider.provider_id)
-                    errors.append(f"{provider.provider_name} 搜索失败: {exc}")
+                    errors.append(LyricsSearchError("{provider} 搜索失败: {error}", provider=provider.provider_name, error=exc).render(self._translate))
                     continue
 
                 if len(results) >= PROVIDER_PAGE_SIZE:
@@ -1084,9 +1105,12 @@ class LyricsSearchService:
     def fetch_lyrics(self, candidate: LyricsSearchCandidate) -> LyricsSearchCandidate:
         provider = self.provider_map.get(candidate.provider_id)
         if provider is None:
-            raise LyricsSearchError(f"未找到歌词来源适配器: {candidate.provider_name}")
+            raise LyricsSearchError("未找到歌词来源适配器: {provider}", provider=candidate.provider_name, translate=self._translate)
         log.info("开始获取歌词 provider=%s track_id=%s", candidate.provider_id, candidate.track_id)
-        result = provider.fetch_lyrics(candidate)
+        try:
+            result = provider.fetch_lyrics(candidate)
+        except LyricsSearchError as exc:
+            raise LyricsSearchError(exc.source, translate=self._translate, **exc.fields) from exc
         log.info("歌词获取完成 provider=%s track_id=%s", candidate.provider_id, candidate.track_id)
         return result
 
@@ -1844,9 +1868,9 @@ def _load_json_from_request(request: Request) -> dict | list:
             payload = response.read()
             content_encoding = response.headers.get("Content-Encoding", "")
     except HTTPError as exc:
-        raise LyricsSearchError(f"HTTP {exc.code}") from exc
+        raise LyricsSearchError("HTTP {code}", code=exc.code) from exc
     except URLError as exc:
-        raise LyricsSearchError(f"网络错误: {exc.reason}") from exc
+        raise LyricsSearchError("网络错误: {reason}", reason=exc.reason) from exc
     except TimeoutError as exc:
         raise LyricsSearchError("请求超时") from exc
 
@@ -1871,9 +1895,9 @@ def _load_text_from_request(request: Request) -> str:
             content_encoding = response.headers.get("Content-Encoding", "")
             content_type = response.headers.get("Content-Type", "")
     except HTTPError as exc:
-        raise LyricsSearchError(f"HTTP {exc.code}") from exc
+        raise LyricsSearchError("HTTP {code}", code=exc.code) from exc
     except URLError as exc:
-        raise LyricsSearchError(f"网络错误: {exc.reason}") from exc
+        raise LyricsSearchError("网络错误: {reason}", reason=exc.reason) from exc
     except TimeoutError as exc:
         raise LyricsSearchError("请求超时") from exc
 

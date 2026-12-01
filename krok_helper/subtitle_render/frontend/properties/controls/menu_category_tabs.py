@@ -10,13 +10,18 @@ from PyQt6.QtWidgets import QHBoxLayout, QListWidget, QSizePolicy, QToolButton, 
 from krok_helper.subtitle_render.frontend.widgets.theme import palette
 
 
+from ..text import bind
+
+
 class _CategoryTabButton(QToolButton):
     """随应用主题绘制分类按钮，保留出入场动画的圆角和选中态。"""
 
     def __init__(self, key: str, label: str, parent: Optional[QWidget] = None) -> None:
         super().__init__(parent)
         self._key = key
-        self.setText(label)
+        bind(self.setText, label)
+        bind(self.setToolTip, label)
+        bind(self.setAccessibleName, label)
         self.setCheckable(True)
         self.setAutoExclusive(True)
         self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
@@ -69,7 +74,8 @@ class _CategoryTabButton(QToolButton):
             font.setWeight(QFont.Weight.DemiBold)
         painter.setFont(font)
         painter.setPen(fg)
-        painter.drawText(rect, Qt.AlignmentFlag.AlignCenter, self.text())
+        text = painter.fontMetrics().elidedText(self.text(), Qt.TextElideMode.ElideRight, self.width() - 6)
+        painter.drawText(rect, Qt.AlignmentFlag.AlignCenter, text)
         painter.end()
 
 
@@ -92,8 +98,8 @@ class MenuCategoryTabs(QWidget):
 
         for key, label, title in (("all", "全部", "全部"), *tabs):
             btn = _CategoryTabButton(key, label, self)
-            btn.setAccessibleName(title)
-            btn.setToolTip(title)
+            bind(btn.setAccessibleName, title)
+            bind(btn.setToolTip, title)
             btn.clicked.connect(lambda _checked=False, k=key: self.categoryChanged.emit(k))
             layout.addWidget(btn, 1)
             self._buttons[key] = btn

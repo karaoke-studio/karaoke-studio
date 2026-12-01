@@ -69,6 +69,32 @@ def test_timecode_field_paste_and_frame_steps(qapp):
     edit.close()
 
 
+def test_open_clip_retranslates_without_changing_range_name_or_preview(qapp, tmp_path, monkeypatch):
+    from PyQt6.QtCore import QEvent, QTranslator
+    from krok_helper import localization
+
+    dialog = ExportClipDialog(_job(tmp_path), position_ms=500, gpu_preview=False)
+    try:
+        dialog._set_range(6, 14)
+        dialog._edit_name("导出片段")
+        dialog.name_edit.setText("导出片段")
+        dialog._audition()
+        for code in ("en_US", "ja_JP"):
+            catalog = QTranslator()
+            assert catalog.load(str(localization._CATALOG_DIR / f"workbench.{code}.qm"))
+            monkeypatch.setattr(localization, "_catalog", catalog)
+            qapp.sendEvent(dialog, QEvent(QEvent.Type.LanguageChange))
+            assert dialog.windowTitle() == localization.tr("RenderWorkflow", "导出片段") != "导出片段"
+            assert dialog.audition.text() == localization.tr("RenderWorkflow", "停止预览")
+            assert dialog._auditioning
+            assert dialog.range_ms == (600, 1400)
+            assert dialog.output_path() == tmp_path / "导出片段"
+            assert dialog.path_label.text() == localization.tr("RenderWorkflow", "输出位置：{path}").format(path=dialog.output_path())
+    finally:
+        dialog.shutdown()
+        dialog.close()
+
+
 def test_dialog_range_audition_names_and_cleanup(qapp, tmp_path, monkeypatch):
     dialog = ExportClipDialog(_job(tmp_path), position_ms=500, gpu_preview=False)
     try:

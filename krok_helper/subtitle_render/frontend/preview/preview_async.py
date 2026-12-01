@@ -13,6 +13,8 @@ Background (§9 A4 诊断)：预览预览的真实帧率天花板**不是单帧�
 
 from __future__ import annotations
 
+from krok_helper.subtitle_render.frontend.widgets.text import t
+
 import errno
 import logging
 import math
@@ -1436,7 +1438,7 @@ class GpuAsyncSubtitleRenderer(QObject):
                             self._close_renderer()
                         self._note("capability_fallbacks")
                         self._report_fallback(
-                            "当前工程包含 GPU 尚不支持的功能，字幕预览已回退 Painter："
+                            t("当前工程包含 GPU 尚不支持的功能，字幕预览已回退 Painter：")
                             + ", ".join(gpu_unsupported_feature_labels(unsupported))
                         )
                         self._emit_python_fallback(
@@ -2050,8 +2052,7 @@ class GpuAsyncSubtitleRenderer(QObject):
                             )
                             self._close_renderer()
                             self._report_fallback(
-                                "GPU 直画上屏连续失败，已回退到 "
-                                "shared-memory 路径（60 秒后自动重试）。"
+                                t("GPU 直画上屏连续失败，已回退到 shared-memory 路径（60 秒后自动重试）。")
                             )
                     self._renderer_failed = True
                     self._retry_after = time.monotonic() + 1.0
@@ -2078,7 +2079,7 @@ class GpuAsyncSubtitleRenderer(QObject):
                         self._close_renderer()
                     self._note_backend_mode("cpu")
                     self._report_fallback(
-                        f"GPU 字幕预览异常，当前帧已回退 Painter，稍后会自动重试：{exc}"
+                        t("GPU 字幕预览异常，当前帧已回退 Painter，稍后会自动重试：{exc}", exc=exc)
                     )
                     if breaker_open:
                         _preview_diagnostic(
@@ -2089,8 +2090,7 @@ class GpuAsyncSubtitleRenderer(QObject):
                         )
                         self._note("gpu_circuit_open")
                         self._report_fallback(
-                            "GPU 预览短时间内反复重启，已停止自动重试并固定回退 "
-                            "Painter；关闭再打开预览（或重启应用）后可再次尝试。"
+                            t("GPU 预览短时间内反复重启，已停止自动重试并固定回退 Painter；关闭再打开预览（或重启应用）后可再次尝试。")
                         )
                     if not speculative:
                         now = time.monotonic()
@@ -2317,7 +2317,7 @@ class GpuAsyncSubtitleRenderer(QObject):
                 self._replace_pending_locked(self._latest_t, self._request_serial, False)
             self._condition.notify_all()
         if switch_to_readback:
-            self._report_fallback(f"GPU 直画窗口连续创建失败，已切换到 G5 GPU 预览：{exc}")
+            self._report_fallback(t("GPU 直画窗口连续创建失败，已切换到 G5 GPU 预览：{exc}", exc=exc))
         return True
 
     def _project_playback_timestamp(
@@ -3525,7 +3525,7 @@ class NativeAsyncSubtitleRenderer(QObject):
                 if _env_enabled("KROK_SUBTITLE_NATIVE_DEBUG_FAILURES", "0"):
                     _preview_diagnostic(f"native preview failed: {exc}")
                 self._report_fallback(
-                    f"native 字幕预览异常，当前帧已回退 Painter：{exc}"
+                    t("native 字幕预览异常，当前帧已回退 Painter：{exc}", exc=exc)
                 )
                 self._renderer_failed = True
                 self._close_renderer()
@@ -3537,7 +3537,7 @@ class NativeAsyncSubtitleRenderer(QObject):
             except Exception as exc:  # noqa: BLE001 - worker 线程必须自愈，不得静默死亡
                 _log.exception("native 预览路径出现非预期异常（本帧回退 Painter）")
                 self._report_fallback(
-                    f"native 预览路径出现非预期异常，当前帧已回退 Painter：{exc}"
+                    t("native 预览路径出现非预期异常，当前帧已回退 Painter：{exc}", exc=exc)
                 )
                 self._renderer_failed = True
                 self._close_renderer()

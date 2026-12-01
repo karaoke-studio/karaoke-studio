@@ -22,7 +22,7 @@ from copy import deepcopy
 from dataclasses import replace
 from typing import Optional
 
-from PyQt6.QtCore import QEvent, QRect, QRectF, QSize, Qt, pyqtSignal as Signal
+from PyQt6.QtCore import QEvent, QSignalBlocker, QRect, QRectF, QSize, Qt, pyqtSignal as Signal
 from PyQt6.QtGui import QColor, QFontMetrics, QIcon, QMouseEvent, QPainter, QPixmap
 from PyQt6.QtWidgets import (
     QAbstractItemView,
@@ -48,7 +48,6 @@ from qfluentwidgets.components.widgets.check_box import CheckBoxIcon
 from qfluentwidgets.common.style_sheet import isDarkTheme
 from qfluentwidgets.components.widgets.list_view import ListItemDelegate
 
-from krok_helper.qfluent_compat import ModelessDialog
 from krok_helper.subtitle_render.domain.models import LyricsLayout
 from krok_helper.subtitle_render.frontend.dialogs.fluent_dialogs import (
     dont_ask_active,
@@ -65,6 +64,7 @@ from krok_helper.subtitle_render.settings.layout_presets import (
     make_layout_id,
     rescale_preset_layout,
 )
+from .text import PropertyDialog, add_choice, bind, caption, t
 
 _PRESET_ID_ROLE = Qt.ItemDataRole.UserRole
 _DEFAULT_LOAD_ROLE = Qt.ItemDataRole.UserRole + 1
@@ -110,7 +110,7 @@ def _normalized_presets(presets: list[LayoutPreset]) -> list[LayoutPreset]:
 
 
 def _optional_text(value: Optional[int], suffix: str = "") -> str:
-    return "跟随全局" if value is None else f"{int(value)}{suffix}"
+    return t("跟随全局") if value is None else f"{int(value)}{suffix}"
 
 
 def _detail_parts(preset: LayoutPreset) -> list[str]:
@@ -118,45 +118,45 @@ def _detail_parts(preset: LayoutPreset) -> list[str]:
 
     layout = preset.layout
     alignments = "/".join(
-        _ALIGN_LABELS.get(alignment, alignment)
+        t(_ALIGN_LABELS.get(alignment, alignment))
         for alignment in (layout.line_alignments or ["left"])
     )
     parts = [
-        f"{_rows_of(preset)} 行",
-        f"行间距 {int(layout.line_gap_px)}",
-        f"位置 {_POSITION_LABELS.get(layout.line_y_position, layout.line_y_position)}",
+        t("{count} 行", count=_rows_of(preset)),
+        t("行间距 {value}", value=int(layout.line_gap_px)),
+        t("位置 {position}", position=t(_POSITION_LABELS.get(layout.line_y_position, layout.line_y_position))),
         (
-            f"上余白 {int(layout.line_y_margin_px)}"
+            t("上余白 {value}", value=int(layout.line_y_margin_px))
             if layout.line_y_position == "top"
-            else f"下余白 {int(layout.line_y_margin_px)}"
+            else t("下余白 {value}", value=int(layout.line_y_margin_px))
             if layout.line_y_position == "bottom"
-            else f"余白 {int(layout.line_y_margin_px)}"
+            else t("余白 {value}", value=int(layout.line_y_margin_px))
         ),
-        f"左右余白 {int(layout.horizontal_margin_px)}",
-        _SMART_LABELS.get(layout.smart_horizontal, layout.smart_horizontal),
-        f"对齐 {alignments}",
+        t("左右余白 {value}", value=int(layout.horizontal_margin_px)),
+        t(_SMART_LABELS.get(layout.smart_horizontal, layout.smart_horizontal)),
+        t("对齐 {alignments}", alignments=alignments),
     ]
     if layout.line_offsets_x:
         parts.append(
-            "X 偏移 " + "/".join(str(int(value)) for value in layout.line_offsets_x)
+            t("X 偏移 {values}", values="/".join(str(int(value)) for value in layout.line_offsets_x))
         )
     parts.extend(
         [
-            f"字间距 {_optional_text(layout.letter_spacing_px)}",
-            f"空格宽 {_optional_text(layout.space_width_percent, '%')}",
+            t("字间距 {value}", value=_optional_text(layout.letter_spacing_px)),
+            t("空格宽 {value}", value=_optional_text(layout.space_width_percent, '%')),
             (
-                "咬合 跟随全局"
+                t("咬合 {state}", state=t("跟随全局"))
                 if layout.allow_biting is None
-                else f"咬合 {'开' if layout.allow_biting else '关'}"
+                else t("咬合 {state}", state=t('开' if layout.allow_biting else '关'))
             ),
-            f"注音间距 {_optional_text(layout.ruby_interval_px)}",
-            f"注音排布 {_RUBY_ALIGN_LABELS.get(layout.ruby_alignment or 'auto', '自动')}",
-            f"注音与正文 {_optional_text(layout.ruby_gap_px)}",
+            t("注音间距 {value}", value=_optional_text(layout.ruby_interval_px)),
+            t("注音排布 {mode}", mode=t(_RUBY_ALIGN_LABELS.get(layout.ruby_alignment or 'auto', '自动'))),
+            t("注音与正文 {value}", value=_optional_text(layout.ruby_gap_px)),
         ]
     )
     if layout.force_top_bottom_n3 is not None:
         parts.append(
-            f"强制顶底 {'开' if layout.force_top_bottom_n3 else '关'}"
+            t("强制顶底 {state}", state=t('开' if layout.force_top_bottom_n3 else '关'))
         )
     return parts
 
@@ -167,9 +167,9 @@ def _usage_text(usage: Optional[tuple[int, int]]) -> str:
     pages, lines = usage
     parts = []
     if pages:
-        parts.append(f"{pages} 个页面")
+        parts.append(t("{pages} 个页面", pages=pages))
     if lines:
-        parts.append(f"{lines} 行歌词")
+        parts.append(t("{lines} 行歌词", lines=lines))
     return "、".join(parts)
 
 
@@ -382,7 +382,7 @@ class _LayoutRowDelegate(ListItemDelegate):
         return super().editorEvent(event, model, option, index)
 
 
-class LayoutLibraryDialog(ModelessDialog):
+class LayoutLibraryDialog(PropertyDialog):
     """布局预设库：左勾选=本次选中，右勾选=默认加载（带表头）。"""
 
     layoutPresetsChanged = Signal(list)
@@ -398,7 +398,7 @@ class LayoutLibraryDialog(ModelessDialog):
         parent: Optional[QWidget] = None,
     ) -> None:
         super().__init__(parent)
-        self.setWindowTitle("布局预设库")
+        bind(self.setWindowTitle, "布局预设库")
         self.resize(780, 540)
         self._presets = _normalized_presets(deepcopy(list(presets)))
         self._project_names = set(project_layout_names or set())
@@ -413,7 +413,7 @@ class LayoutLibraryDialog(ModelessDialog):
         root.setContentsMargins(18, 18, 18, 18)
         root.setSpacing(10)
 
-        title = SubtitleLabel("布局预设库", self)
+        title = caption(SubtitleLabel("布局预设库", self))
         themed(
             title,
             lambda: (
@@ -424,28 +424,28 @@ class LayoutLibraryDialog(ModelessDialog):
         )
         root.addWidget(title)
         root.addWidget(
-            BodyLabel(
+            caption(BodyLabel(
                 "「选中」只用于本次批量载入；「默认加载」决定该布局是否带入"
                 "以后新建的工程（已保存工程与当前工程不受影响）。",
                 self,
-            )
+            ))
         )
 
         filter_row = QHBoxLayout()
         filter_row.setContentsMargins(0, 0, 0, 0)
         filter_row.setSpacing(8)
-        filter_row.addWidget(BodyLabel("过滤:", self))
+        filter_row.addWidget(caption(BodyLabel("过滤:", self)))
         self._filter_edit = FluentLineEdit(self)
-        self._filter_edit.setPlaceholderText("输入名称搜索...")
+        bind(self._filter_edit.setPlaceholderText, "输入名称搜索...")
         self._filter_edit.textChanged.connect(self._apply_filter)
         filter_row.addWidget(self._filter_edit, 1)
-        filter_row.addWidget(BodyLabel("行数:", self))
+        filter_row.addWidget(caption(BodyLabel("行数:", self)))
         self._rows_filter = FluentComboBox(self)
         self._rows_filter.setMinimumWidth(96)
         # Fluent ComboBox 的第二位置参数是 icon：数据必须走 userData。
-        self._rows_filter.addItem("全部", userData=None)
+        add_choice(self._rows_filter, "全部", userData=None)
         for rows in range(1, 9):
-            self._rows_filter.addItem(f"{rows} 行", userData=rows)
+            self._rows_filter.addItem(t("{rows} 行", rows=rows), userData=rows)
         self._rows_filter.currentIndexChanged.connect(self._apply_filter)
         filter_row.addWidget(self._rows_filter)
         root.addLayout(filter_row)
@@ -468,19 +468,19 @@ class LayoutLibraryDialog(ModelessDialog):
         self._list.itemChanged.connect(self._on_item_changed)
         root.addWidget(self._list, 1)
 
-        self._empty_label = BodyLabel(
+        self._empty_label = caption(BodyLabel(
             "布局库为空。可在布局页点「保存到布局库」，或恢复出厂预设。",
             self,
-        )
+        ))
         root.addWidget(self._empty_label)
 
         selection_row = QHBoxLayout()
         selection_row.setContentsMargins(0, 0, 0, 0)
-        self._select_all_btn = FluentPushButton("全选当前结果", self)
+        self._select_all_btn = caption(FluentPushButton("全选当前结果", self))
         self._select_all_btn.clicked.connect(
             lambda _checked=False: self._set_all_selected(True)
         )
-        self._clear_checks_btn = FluentPushButton("全部取消", self)
+        self._clear_checks_btn = caption(FluentPushButton("全部取消", self))
         self._clear_checks_btn.clicked.connect(
             lambda _checked=False: self._set_all_selected(False)
         )
@@ -496,13 +496,13 @@ class LayoutLibraryDialog(ModelessDialog):
         edit_row = QHBoxLayout()
         edit_row.setContentsMargins(0, 0, 0, 0)
         edit_row.setSpacing(8)
-        self._rename_btn = FluentPushButton("重命名", self)
-        self._rename_btn.setToolTip("勾选单个自定义布局后可重命名")
+        self._rename_btn = caption(FluentPushButton("重命名", self))
+        bind(self._rename_btn.setToolTip, "勾选单个自定义布局后可重命名")
         self._rename_btn.clicked.connect(self._on_rename)
-        self._delete_btn = FluentPushButton("删除", self)
-        self._delete_btn.setToolTip("勾选单个布局后可删除")
+        self._delete_btn = caption(FluentPushButton("删除", self))
+        bind(self._delete_btn.setToolTip, "勾选单个布局后可删除")
         self._delete_btn.clicked.connect(self._on_delete)
-        self._restore_btn = FluentPushButton("恢复出厂预设", self)
+        self._restore_btn = caption(FluentPushButton("恢复出厂预设", self))
         self._restore_btn.clicked.connect(self._on_restore_factory)
         for button in (self._rename_btn, self._delete_btn, self._restore_btn):
             edit_row.addWidget(button)
@@ -511,11 +511,11 @@ class LayoutLibraryDialog(ModelessDialog):
         button_row = QHBoxLayout()
         button_row.setContentsMargins(0, 4, 0, 0)
         button_row.addStretch(1)
-        self._import_btn = FluentPrimaryPushButton(
+        self._import_btn = caption(FluentPrimaryPushButton(
             "载入选中项到当前工程", self
-        )
+        ))
         self._import_btn.clicked.connect(self._on_import)
-        close_btn = FluentPushButton("关闭", self)
+        close_btn = caption(FluentPushButton("关闭", self))
         close_btn.clicked.connect(self.accept)
         button_row.addWidget(self._import_btn)
         button_row.addWidget(close_btn)
@@ -531,24 +531,22 @@ class LayoutLibraryDialog(ModelessDialog):
         column_row.setContentsMargins(0, 2, 0, 2)
         column_row.setSpacing(0)
 
-        select_label = CaptionLabel("选中", header)
+        select_label = caption(CaptionLabel("选中", header))
         select_label.setFixedWidth(_CHECK_LEFT + _CHECK_SIZE + 12)
         column_row.addWidget(select_label)
         column_row.addSpacing(_ICON_WIDTH + 8)
 
-        name_label = CaptionLabel(
+        name_label = caption(CaptionLabel(
             "名称 · 布局参数（行数 / 行间距 / 位置 / 余白 / 对齐 …）", header
-        )
+        ))
         column_row.addWidget(name_label, 1)
 
-        default_label = CaptionLabel("默认加载", header)
+        default_label = caption(CaptionLabel("默认加载", header))
         default_label.setFixedWidth(_CHECK_SIZE + 8)
         default_label.setAlignment(
             Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
         )
-        default_label.setToolTip(
-            "勾选后新建工程自动带入该布局；不改变已保存工程。"
-        )
+        bind(default_label.setToolTip, "勾选后新建工程自动带入该布局；不改变已保存工程。")
         column_row.addWidget(default_label)
         column_row.addSpacing(_PAD_RIGHT - 6)
         return header
@@ -597,38 +595,7 @@ class LayoutLibraryDialog(ModelessDialog):
                     if preset_id in self._selected_ids
                     else Qt.CheckState.Unchecked
                 )
-                in_project = preset.layout.name in self._project_names
-                name_text = preset.layout.name
-                if preset.is_builtin:
-                    name_text += " [出厂]"
-                if in_project:
-                    name_text += "（工程内已有同名）"
-                details = " · ".join(_detail_parts(preset))
-                item.setToolTip(
-                    "\n".join(
-                        [
-                            preset.layout.name,
-                            *_detail_parts(preset),
-                            "",
-                            "默认加载："
-                            + (
-                                "开（新建工程会带入）"
-                                if preset.default_load
-                                else "关"
-                            ),
-                            (
-                                "工程内已有同名布局：载入会按名覆盖工程内条目；"
-                                "删除只移除布局库条目，工程内保留。"
-                                if in_project
-                                else ""
-                            ),
-                        ]
-                    ).strip()
-                )
-                item.setSizeHint(QSize(0, _ROW_HEIGHT))
-                self._delegate.set_row_content(
-                    preset_id, _preset_icon(preset), name_text, details
-                )
+                self._set_row_caption(item, preset)
                 self._list.addItem(item)
                 self._items[preset_id] = item
         finally:
@@ -637,6 +604,50 @@ class LayoutLibraryDialog(ModelessDialog):
         self._list.setVisible(has_items)
         self._empty_label.setVisible(not has_items)
         self._apply_filter()
+
+    def changeEvent(self, event) -> None:  # noqa: N802
+        super().changeEvent(event)
+        if event.type() == QEvent.Type.LanguageChange and hasattr(self, "_items"):
+            with QSignalBlocker(self._list):
+                for preset in self._presets:
+                    item = self._items.get(str(preset.layout.layout_id or ""))
+                    if item is not None:
+                        self._set_row_caption(item, preset)
+            self._list.viewport().update()
+
+    def _set_row_caption(self, item, preset: LayoutPreset) -> None:
+        preset_id = str(preset.layout.layout_id or "")
+        in_project = preset.layout.name in self._project_names
+        name_text = preset.layout.name
+        if preset.is_builtin:
+            name_text += t(" [出厂]")
+        if in_project:
+            name_text += t("（工程内已有同名）")
+        details = " · ".join(_detail_parts(preset))
+        item.setToolTip(
+            "\n".join(
+                [
+                    preset.layout.name,
+                    *_detail_parts(preset),
+                    "",
+                    t("默认加载：")
+                    + (
+                        t("开（新建工程会带入）")
+                        if preset.default_load
+                        else t("关")
+                    ),
+                    (
+                        t("工程内已有同名布局：载入会按名覆盖工程内条目；删除只移除布局库条目，工程内保留。")
+                        if in_project
+                        else ""
+                    ),
+                ]
+            ).strip()
+        )
+        item.setSizeHint(QSize(0, _ROW_HEIGHT))
+        self._delegate.set_row_content(
+            preset_id, _preset_icon(preset), name_text, details
+        )
 
     def _apply_filter(self) -> None:
         keyword = self._filter_edit.text().strip().lower()
@@ -707,8 +718,8 @@ class LayoutLibraryDialog(ModelessDialog):
     def _sync_buttons(self) -> None:
         selected = self.selected_presets()
         self._import_btn.setEnabled(bool(selected))
-        self._import_btn.setText(
-            f"载入选中项到当前工程（{len(selected)}）"
+        bind(self._import_btn.setText,
+            t("载入选中项到当前工程（{count}）", count=len(selected))
             if selected
             else "载入选中项到当前工程"
         )
@@ -723,11 +734,11 @@ class LayoutLibraryDialog(ModelessDialog):
         default_count = sum(
             1 for preset in self._presets if preset.default_load
         )
-        self._default_stats.setText(
-            f"默认加载 {default_count} / {len(self._presets)}"
+        bind(self._default_stats.setText,
+            t("默认加载 {default_count} / {total}", default_count=default_count, total=len(self._presets))
         )
-        self._selection_stats.setText(
-            f"已选 {len(selected)} / {len(self._presets)}"
+        bind(self._selection_stats.setText,
+            t("已选 {count} / {total}", count=len(selected), total=len(self._presets))
         )
 
     def _commit(self, preset: LayoutPreset) -> None:
@@ -767,9 +778,9 @@ class LayoutLibraryDialog(ModelessDialog):
         if any(item.layout.name == new_name for item in self._presets):
             fluent_info(
                 self,
-                "重命名布局预设",
-                f"布局库中已存在同名布局“{new_name}”。",
-                ok_text="知道了",
+                t("重命名布局预设"),
+                t("布局库中已存在同名布局“{new_name}”。", new_name=new_name),
+                ok_text=t("知道了"),
             )
             return
         layout = deepcopy(preset.layout)
@@ -785,8 +796,7 @@ class LayoutLibraryDialog(ModelessDialog):
         kind = "出厂预设" if preset.is_builtin else "自定义布局"
         usage = _usage_text(self._usage.get(name))
         usage_line = (
-            f"· 当前工程正在使用同名布局（{usage}；工程内是独立副本，"
-            "删除库条目不受影响）；\n"
+            t("· 当前工程正在使用同名布局（{usage}；工程内是独立副本，删除库条目不受影响）；\n", usage=usage)
             if usage
             else "· 当前工程不受影响（工程内的同名布局作为独立副本保留）；\n"
         )
@@ -794,10 +804,7 @@ class LayoutLibraryDialog(ModelessDialog):
         if not dont_ask_active("layout_library_delete") and not fluent_question(
             self,
             "删除布局预设（1/2）",
-            f"确定要从布局库删除{kind}“{name}”吗？\n"
-            f"{usage_line}"
-            "· 之后新建工程不再带入该布局；\n"
-            "· 该布局接线的「N 行页默认」会回退出厂选择。",
+            t("确定要从布局库删除{kind}“{name}”吗？\n{usage_line}· 之后新建工程不再带入该布局；\n· 该布局接线的「N 行页默认」会回退出厂选择。", kind=kind, name=name, usage_line=usage_line),
             yes_text="下一步",
             no_text="取消",
             default_cancel=True,
@@ -807,8 +814,7 @@ class LayoutLibraryDialog(ModelessDialog):
         if not fluent_confirm_dont_ask(
             self,
             "删除布局预设（2/2）",
-            f"再次确认：从布局库删除“{name}”？\n"
-            "工程内的同名布局不受影响。",
+            t("再次确认：从布局库删除“{name}”？\n工程内的同名布局不受影响。", name=name),
             key="layout_library_delete",
             yes_text="删除",
             no_text="取消",
@@ -832,9 +838,9 @@ class LayoutLibraryDialog(ModelessDialog):
         for factory in factory_layout_definitions():
             factory_id = str(factory.layout_id)
             label = (
-                f"重置『{factory.name}』为出厂参数"
+                t("重置『{name}』为出厂参数", name=factory.name)
                 if factory_id in known_ids
-                else f"恢复『{factory.name}』"
+                else t("恢复『{name}』", name=factory.name)
             )
             menu.addAction(
                 Action(

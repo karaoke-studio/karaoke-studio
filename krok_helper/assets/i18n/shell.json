@@ -1,0 +1,340 @@
+{
+  "Shell": {
+    "FFmpeg 安装或检测中": [
+      "FFmpeg setup or check",
+      "FFmpeg の導入・確認中"
+    ],
+    "FFmpeg 安装或检测仍在运行，请等待完成后再退出。": [
+      "Wait for the FFmpeg setup or check to finish before quitting.",
+      "FFmpeg の導入または確認が完了してから終了してください。"
+    ],
+    "PyMSS 服务未能正常停止，请稍后重试或先在音频分离页面停止服务。": [
+      "PyMSS could not stop. Try again later or stop the service on the audio separation page.",
+      "PyMSS を停止できませんでした。時間をおいて再試行するか、音源分離画面で停止してください。"
+    ],
+    "{label}模块无法保存当前项目。": [
+      "{label} cannot save the current project.",
+      "{label}で現在のプロジェクトを保存できません。"
+    ],
+    "、": [
+      ", ",
+      "、"
+    ],
+    "下一步模块尚未准备好，请稍后重试。": [
+      "The next step is not ready yet. Try again shortly.",
+      "次のステップの準備中です。しばらくしてからもう一度お試しください。"
+    ],
+    "不支持的输出命名模式: {mode}": [
+      "Unsupported filename mode: {mode}",
+      "未対応のファイル名設定：{mode}"
+    ],
+    "伴奏": [
+      "Backing track",
+      "伴奏"
+    ],
+    "保存后新建项目": [
+      "Save and create",
+      "保存して新規作成"
+    ],
+    "保存并进入下一步": [
+      "Save and continue",
+      "保存して次へ"
+    ],
+    "保存打轴项目": [
+      "Save timing project",
+      "タイミングプロジェクトの保存"
+    ],
+    "保存项目失败": [
+      "Could not save project",
+      "プロジェクトを保存できません"
+    ],
+    "停止任务并退出": [
+      "Stop and quit",
+      "停止して終了"
+    ],
+    "全部保存": [
+      "Save all",
+      "すべて保存"
+    ],
+    "全部放弃": [
+      "Discard all",
+      "すべて破棄"
+    ],
+    "原唱": [
+      "Vocals",
+      "ボーカル"
+    ],
+    "发现新版本 v{version}": [
+      "Update available: v{version}",
+      "新しいバージョン v{version} があります"
+    ],
+    "取消": [
+      "Cancel",
+      "キャンセル"
+    ],
+    "字幕渲染模块尚未准备好，无法打开 .yurika 项目。": [
+      "The subtitle renderer is not ready to open a .yurika project.",
+      "字幕レンダラーの準備ができていないため、.yurika プロジェクトを開けません。"
+    ],
+    "字幕视频生成": [
+      "Subtitle video",
+      "字幕動画の作成"
+    ],
+    "已是最新版本。当前 v{version}，远端 v{remote}。": [
+      "Up to date. Installed: v{version}. Latest: v{remote}.",
+      "最新です。インストール済み：v{version}、配布版：v{remote}。"
+    ],
+    "当前后台任务仍在运行，请等待完成后再关闭窗口。": [
+      "Wait for the background task to finish before closing the window.",
+      "バックグラウンド処理が完了してからウィンドウを閉じてください。"
+    ],
+    "当前已经是最新版本：v{version}": [
+      "You have the latest version, v{version}.",
+      "現在の v{version} が最新です。"
+    ],
+    "当前没有可导出的打轴项目。": [
+      "There is no timing project to export.",
+      "引き渡せるタイミングプロジェクトがありません。"
+    ],
+    "当前版本 v{version}": [
+      "Current version v{version}",
+      "現在のバージョン v{version}"
+    ],
+    "当前项目": [
+      "Current project",
+      "現在のプロジェクト"
+    ],
+    "当前项目包含未保存的修改。保存到 .sug 文件后再进入下一步吗？": [
+      "This project has unsaved changes. Save it as a .sug file before continuing?",
+      "プロジェクトに未保存の変更があります。.sug ファイルに保存して次へ進みますか？"
+    ],
+    "所选 ffmpeg 目录无效，请重新选择。": [
+      "Choose a valid FFmpeg folder.",
+      "有効な ffmpeg フォルダーを選択してください。"
+    ],
+    "打轴模块不支持新建空项目，无法继续导入。": [
+      "The timing editor cannot create an empty project to import these lyrics.",
+      "タイミングエディターが空のプロジェクトを作成できないため、取り込みを続けられません。"
+    ],
+    "打轴模块尚未准备好，无法导入歌词。": [
+      "The timing editor is not ready to import lyrics.",
+      "タイミングエディターの準備ができていないため、歌詞を取り込めません。"
+    ],
+    "打轴模块尚未准备好，无法打开 .sug 项目。": [
+      "The timing editor is not ready to open a .sug project.",
+      "タイミングエディターの準備ができていないため、.sug プロジェクトを開けません。"
+    ],
+    "打轴模块已有数据": [
+      "Timing project already open",
+      "タイミングデータがあります"
+    ],
+    "打轴模块正在解析歌词，请稍后再试。": [
+      "The timing editor is parsing lyrics. Please try again shortly.",
+      "歌詞を解析中です。しばらくしてからお試しください。"
+    ],
+    "新建字幕轨道": [
+      "Add track",
+      "字幕トラックを追加"
+    ],
+    "新建视频渲染项目": [
+      "New project",
+      "新規プロジェクト"
+    ],
+    "无法保存字幕项目恢复数据，请检查磁盘空间和写入权限。": [
+      "Could not save subtitle project recovery data. Check the disk space and write permissions.",
+      "字幕プロジェクトの復元データを保存できません。空き容量と書き込み権限を確認してください。"
+    ],
+    "无法保存歌词打轴恢复数据：{error}": [
+      "Could not save timing project recovery data: {error}",
+      "タイミングプロジェクトの復元データを保存できません：{error}"
+    ],
+    "无法保存项目": [
+      "Cannot save project",
+      "プロジェクトを保存できません"
+    ],
+    "无法进入下一步": [
+      "Cannot continue",
+      "次へ進めません"
+    ],
+    "未保存的更改": [
+      "Unsaved changes",
+      "未保存の変更"
+    ],
+    "未知错误": [
+      "Unknown error",
+      "不明なエラー"
+    ],
+    "检查更新失败。": [
+      "Update check failed.",
+      "更新を確認できませんでした。"
+    ],
+    "检查更新失败：返回结果无效。": [
+      "Update check failed: invalid response.",
+      "更新を確認できませんでした。応答が無効です。"
+    ],
+    "歌词打轴": [
+      "Lyrics timing",
+      "歌詞タイミング"
+    ],
+    "歌词打轴模块不支持保存完成通知，无法在保存后新建项目。": [
+      "The timing editor cannot report when a save finishes. It cannot create a new project after saving.",
+      "タイミングエディターが保存完了を通知できないため、保存後に新規プロジェクトを作成できません。"
+    ],
+    "歌词打轴模块不支持保存完成通知，请重启应用后重试。": [
+      "The timing editor cannot report when a save finishes. Restart the app and try again.",
+      "タイミングエディターが保存完了を通知できません。アプリを再起動して再試行してください。"
+    ],
+    "歌词打轴模块不支持另存为当前项目，请重启应用后重试。": [
+      "The timing editor cannot save this project to another file. Restart the app and try again.",
+      "タイミングエディターで別名保存ができません。アプリを再起動して再試行してください。"
+    ],
+    "歌词打轴项目仍在保存，请稍后重试更新。": [
+      "The timing project is still saving. Try the update again after it finishes.",
+      "タイミングプロジェクトを保存中です。完了後に更新を再試行してください。"
+    ],
+    "歌词打轴－AI 打轴中": [
+      "Lyrics timing — AI timing",
+      "歌詞タイミング：AI 処理中"
+    ],
+    "歌词打轴－项目保存中": [
+      "Lyrics timing — saving project",
+      "歌詞タイミング：保存中"
+    ],
+    "正在保存当前打轴项目，请等待保存完成后再试。": [
+      "Wait for the current timing project to finish saving, then try again.",
+      "現在のタイミングプロジェクトを保存中です。完了後に再試行してください。"
+    ],
+    "正在检查更新…": [
+      "Checking for updates…",
+      "更新を確認中…"
+    ],
+    "直接导入": [
+      "Replace main track",
+      "主字幕を置換"
+    ],
+    "直接覆盖": [
+      "Overwrite",
+      "上書き"
+    ],
+    "第 5 步已有打开的项目": [
+      "Subtitle project already open",
+      "ステップ 5 にプロジェクトがあります"
+    ],
+    "等待{label}项目保存完成超时，工作台将保持打开。": [
+      "Timed out waiting for {label} to save. The workbench will stay open.",
+      "{label}の保存がタイムアウトしました。ワークベンチは開いたままです。"
+    ],
+    "缺少 Updater.exe。请到项目发布页手动下载最新版本。": [
+      "Updater.exe is missing. Download the latest version from the project's releases page.",
+      "Updater.exe が見つかりません。リリースページから最新版をダウンロードしてください。"
+    ],
+    "缺少更新下载信息，请到项目发布页手动下载。": [
+      "The update download information is missing. Download the update from the project's releases page.",
+      "ダウンロード情報が不足しています。リリースページから手動で更新してください。"
+    ],
+    "输出命名模式无效，请重新选择。": [
+      "Choose a valid output filename mode.",
+      "有効な出力ファイル名の設定を選択してください。"
+    ],
+    "进入下一步失败": [
+      "Could not continue",
+      "次へ進めませんでした"
+    ],
+    "音频分离任务仍在运行。现在退出会停止当前任务并关闭工作台启动的 PyMSS 服务，外部服务中的请求可能仍会继续。是否停止任务并退出？": [
+      "Audio separation is still running. Quitting stops the task and any PyMSS service started by the workbench. Requests on an external service may continue. Stop the task and quit?",
+      "音源分離を実行中です。終了すると、この処理とワークベンチが起動した PyMSS を停止します。外部サービスの処理は続く場合があります。停止して終了しますか？"
+    ],
+    "波形对齐－后台任务运行中": [
+      "Waveform alignment — processing",
+      "波形位置合わせ：処理中"
+    ],
+    "歌词检索－后台任务运行中": [
+      "Lyrics search — processing",
+      "歌詞検索：処理中"
+    ],
+    "Hi-Res 混流－后台任务运行中": [
+      "Hi-Res muxing — processing",
+      "ハイレゾ合成：処理中"
+    ],
+    "视频下载": [
+      "Video downloads",
+      "動画ダウンロード"
+    ],
+    "音频分离": [
+      "Audio separation",
+      "音源分離"
+    ],
+    "音频合成": [
+      "Audio merge",
+      "音源合成"
+    ],
+    "{label}项目保存失败：\n{error}": [
+      "Could not save the {label} project:\n{error}",
+      "{label}のプロジェクトを保存できませんでした：\n{error}"
+    ],
+    "不支持的项目文件:\n{path}": [
+      "Unsupported project file:\n{path}",
+      "対応していないプロジェクトファイルです：\n{path}"
+    ],
+    "不支持的项目文件：\n{path}\n\n支持 .sug 和 .yurika 项目。": [
+      "Unsupported project file:\n{path}\n\nChoose a .sug or .yurika project.",
+      "対応していないプロジェクトファイルです：\n{path}\n\n.sug または .yurika を選択してください。"
+    ],
+    "以下任务仍在运行，请等待完成或取消后再更新：\n{tasks}": [
+      "Wait for these tasks to finish or cancel them before updating:\n{tasks}",
+      "次の処理が完了するか中止してから更新してください：\n{tasks}"
+    ],
+    "以下项目有未保存的更改：\n\n{projects}\n\n是否在退出前全部保存？": [
+      "These projects have unsaved changes:\n\n{projects}\n\nSave all changes before quitting?",
+      "次のプロジェクトに未保存の変更があります：\n\n{projects}\n\n終了前にすべて保存しますか？"
+    ],
+    "发生未处理的错误，操作已中断：\n\n{kind}: {error}": [
+      "An unexpected error interrupted the operation:\n\n{kind}: {error}",
+      "予期しないエラーで操作が中断されました：\n\n{kind}: {error}"
+    ],
+    "导入到打轴失败：\n{error}": [
+      "Could not import lyrics into the timing editor:\n{error}",
+      "タイミングエディターに歌詞を取り込めませんでした：\n{error}"
+    ],
+    "新建打轴项目失败：\n{error}": [
+      "Could not create a timing project:\n{error}",
+      "タイミングプロジェクトを作成できませんでした：\n{error}"
+    ],
+    "无法加载更新器：\n{error}": [
+      "Could not load the updater:\n{error}",
+      "更新プログラムを読み込めませんでした：\n{error}"
+    ],
+    "无法启动 Updater：\n{reason}": [
+      "Could not start the updater:\n{reason}",
+      "更新プログラムを起動できませんでした：\n{reason}"
+    ],
+    "无法启动 macOS 更新器：\n{error}": [
+      "Could not start the macOS updater:\n{error}",
+      "macOS の更新プログラムを起動できませんでした：\n{error}"
+    ],
+    "无法读取当前打轴项目：\n{error}": [
+      "Could not read the current timing project:\n{error}",
+      "現在のタイミングプロジェクトを読み込めませんでした：\n{error}"
+    ],
+    "项目文件不存在:\n{path}": [
+      "Project file not found:\n{path}",
+      "プロジェクトファイルが見つかりません：\n{path}"
+    ],
+    "检测到上次的配置文件 settings.json 损坏，已使用默认值重建。\n\n原文件已备份到：\n{backup}\n\n打轴模块的设置 / 词典 / 演唱者 / 网络词典缓存如丢失，可在「全局设置 → 工具 → 打轴模块数据导入」从原 StrangeUtaGame 目录或备份中恢复。": [
+      "The previous settings.json was damaged. Default settings have been restored.\n\nThe original file was backed up to:\n{backup}\n\nIf timing settings, dictionaries, singers or the network dictionary cache are missing, open Settings → Tools → Import SUG data and select the original StrangeUtaGame folder or a backup.",
+      "設定ファイル settings.json が壊れていたため、既定値で作成し直しました。\n\n元のファイルを以下にバックアップしました：\n{backup}\n\nタイミング設定、辞書、歌手、ネット辞書のキャッシュが不足している場合は、「全体設定 → ツール → SUG データの取り込み」で元の StrangeUtaGame フォルダーかバックアップを選んでください。"
+    ],
+    "歌词打轴模块当前已有项目数据，继续导入将影响现有内容。\n请选择处理方式：\n\n· 保存后新建项目：先保存当前打轴项目，再新建空项目并导入新歌词\n· 直接覆盖：不保存当前项目，直接用新歌词覆盖当前歌词内容\n· 取消：中止本次导入，保留现有内容": [
+      "The timing editor already has project data. How would you like to import these lyrics?\n\n• Save and create saves your current project and imports the lyrics into a new one.\n• Overwrite replaces the current lyrics without saving them.\n• Cancel keeps your current project as it is.",
+      "タイミングエディターにデータがあります。取り込み方法を選んでください。\n\n・保存して新規作成：現在のプロジェクトを保存し、新しいプロジェクトに歌詞を取り込みます。\n・上書き：現在の歌詞を保存せず、新しい歌詞で置き換えます。\n・キャンセル：取り込みを中止し、現在の内容を保持します。"
+    ],
+    "第 5 步已打开项目「{project_name}」，其主字幕不是「{filename}」。\n要如何安置「{filename}」的打轴结果？\n\n· 新建视频渲染项目：先保存或放弃当前项目，再为这份打轴新建项目\n· 直接导入：替换当前项目的主字幕，样式与背景保留\n· 新建字幕轨道：作为副字幕源加入当前项目，与现有主字幕同时显示": [
+      "The open subtitle project “{project_name}” uses a different main track. How should “{filename}” be imported?\n\n• New project lets you save or discard the current project and create a project for these lyrics.\n• Replace main track keeps the current styling and background.\n• Add track displays these lyrics alongside the existing main track.",
+      "ステップ 5 で開いている「{project_name}」には別の主字幕があります。「{filename}」の取り込み方法を選んでください。\n\n・新規プロジェクト：現在のプロジェクトを保存または破棄して、新規作成します。\n・主字幕を置換：スタイルと背景を保持したまま、主字幕を置き換えます。\n・字幕トラックを追加：既存の主字幕と一緒に表示します。"
+    ],
+    "{label}（{status}）": [
+      "{label} ({status})",
+      "{label}（{status}）"
+    ]
+  }
+}

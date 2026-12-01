@@ -20,6 +20,43 @@ def choose(combo, key):
     combo.setCurrentIndex(index)
 
 
+def test_language_switch_preserves_lyrics_selection_and_typed_source_names(qapp):
+    from PyQt6.QtTest import QSignalSpy
+    from krok_helper import localization
+    from krok_helper.localization import apply_language
+    from krok_helper.subtitle_render.frontend.render_text import render_text
+
+    previous = localization._choice or "zh_CN"
+    apply_language("zh_CN")
+    panel = lyrics_list.LyricsPanel()
+    track = TimingTrack(lines=[TimingLine(chars=[TimingChar("字幕", 0)], end_ms=1000)])
+    try:
+        panel.set_track(track)
+        # A user may name their own part identically to a built-in caption.
+        panel.set_sources([render_text("主字幕"), "主字幕"], 1)
+        panel.select_row(0)
+        table = panel.table_widget
+        selected = table.currentRow()
+        items = [table.item(selected, column) for column in range(table.columnCount())]
+        selected_source = QSignalSpy(panel.sourceSelected)
+        for code, header in (("en_US", "Lyrics"), ("ja_JP", "内容")):
+            apply_language(code)
+            panel.retranslate_ui()
+            assert table.horizontalHeaderItem(lyrics_list.COL_CONTENT).text() == header
+            assert table.currentRow() == selected
+            assert [table.item(selected, col) for col in range(table.columnCount())] == items
+            assert table.item(selected, lyrics_list.COL_CONTENT).text() == "字幕"
+            assert panel._track is track
+            assert panel.current_source_index() == 1
+            assert panel._source_combo.itemText(0) == render_text("主字幕")
+            assert panel._source_combo.currentText() == "主字幕"
+        assert len(selected_source) == 0
+    finally:
+        apply_language(previous)
+        panel.close()
+        panel.deleteLater()
+
+
 def test_row_post_filter_restores_settings_and_uses_catalog(qapp):
     """选类型时套用推荐触发，重开时沿用保存的选项；行滤镜独立于入退场。"""
     saved = LinePostFilterOverride(kind="turbulence", turbulence_preset="heat_haze",

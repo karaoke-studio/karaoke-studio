@@ -12,6 +12,7 @@ from PyQt6.QtCore import QObject, QThread, pyqtSignal
 from krok_helper.config import APP_VERSION
 from krok_helper.network import requests_session_for_proxy
 from krok_helper.updater import http_client
+from krok_helper.updater.progress_text import UpdateStatus
 from krok_helper.updater.settings import UpdaterSettings
 from krok_helper.updater.sources import (
     REPO_NAME,
@@ -240,11 +241,11 @@ def _build_check_error(attempts: list[tuple[SourceId, str, str]]) -> str:
     额度 60 次/小时被打满），这与"网络不通"完全是两回事，需要单独提示。
     """
     if any("403" in err for sid, _url, err in attempts if sid in ("github", "gh-proxy")):
-        return (
+        return UpdateStatus(
             "GitHub 访问频率超限：代理出口 IP 的未认证 API 配额（60 次/小时）已用尽。"
             "这通常是机场共享节点导致，请稍后重试或更换代理节点后再试。"
         )
-    return "无法访问任何更新源（请检查网络/代理）"
+    return UpdateStatus("无法访问任何更新源（请检查网络/代理）")
 
 
 def fetch_latest_release(
@@ -365,7 +366,7 @@ class _CheckRunnable(QObject):
             result = self._do_check()
         except Exception as exc:  # noqa: BLE001
             log.exception("更新检查异常")
-            result = CheckResult(ok=False, error=f"检查异常: {exc}")
+            result = CheckResult(ok=False, error=UpdateStatus("检查异常: {error}", error=str(exc)))
         log.info(
             "应用更新检查结束 ok=%s has_update=%s skipped=%s error=%s",
             result.ok,
@@ -377,7 +378,7 @@ class _CheckRunnable(QObject):
 
     def _do_check(self) -> CheckResult:
         if not self._settings.enabled:
-            return CheckResult(ok=False, error="更新功能已禁用")
+            return CheckResult(ok=False, error=UpdateStatus("更新功能已禁用"))
         if not self._manual and not self._settings.check_on_startup:
             return CheckResult(ok=False, skipped_due_to_cooldown=True)
         if not self._manual and self._settings.is_within_check_cooldown():
@@ -464,7 +465,7 @@ class LaunchUpdaterWorker(QThread):
     """
 
     done = pyqtSignal(object)  # LaunchResult
-    progress = pyqtSignal(str)
+    progress = pyqtSignal(object)
 
     def __init__(self, plan, parent: QObject | None = None):
         super().__init__(parent)

@@ -38,6 +38,9 @@ class _Host(QWidget):
     def set_ffmpeg_dir(self, path) -> None:
         self.ffmpeg_dir_text = str(path) if path is not None else ""
 
+    def set_ui_language(self, code: str) -> None:
+        self.settings.ui_language = code
+
     def sync_ffmpeg_labels(self) -> None: ...
 
     def sync_lyrics_timing_host_paths(self) -> None: ...

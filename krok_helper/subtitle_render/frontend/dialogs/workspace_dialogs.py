@@ -37,6 +37,7 @@ from krok_helper.subtitle_render.frontend.dialogs.fluent_dialogs import (
     fluent_button_row,
 )
 from krok_helper.subtitle_render.frontend.widgets.theme import palette, themed
+from krok_helper.subtitle_render.frontend.workflow.ui_text import WorkflowLanguageMixin, add_choice, bind, caption, t
 
 def layout_issue_icon() -> QIcon:
     """Return the outlined warning-triangle icon used by the issue entry."""
@@ -76,7 +77,7 @@ class TimingIssue:
     source_name: str
     diagnostic: LayoutTimingDiagnostic
 
-class LayoutIssuesDialog(ModelessDialog):
+class LayoutIssuesDialog(WorkflowLanguageMixin, ModelessDialog):
     """Modeless, clickable list of the current lyrics layout issues."""
 
     issueActivated = Signal(int, int)
@@ -89,14 +90,14 @@ class LayoutIssuesDialog(ModelessDialog):
         anchor = parent.window() if parent is not None else None
         super().__init__(anchor)
         self.setObjectName("LayoutIssuesDialog")
-        self.setWindowTitle("当前字幕诊断")
+        bind(self.setWindowTitle, "当前字幕诊断")
         self.setMinimumSize(620, 360)
         self.resize(720, 440)
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(20, 18, 20, 18)
         layout.setSpacing(10)
-        layout.addWidget(StrongBodyLabel("当前字幕渲染计划诊断", self))
+        layout.addWidget(caption(StrongBodyLabel("当前字幕渲染计划诊断", self)))
         self._summary_label = CaptionLabel("", self)
         self._summary_label.setWordWrap(True)
         layout.addWidget(self._summary_label)
@@ -114,12 +115,12 @@ class LayoutIssuesDialog(ModelessDialog):
         self._detail.setObjectName("LayoutIssueDetail")
         self._detail.setReadOnly(True)
         self._detail.setMinimumHeight(150)
-        self._detail.setPlaceholderText("选择一项查看最终渲染计划的详细计算过程")
+        bind(self._detail.setPlaceholderText, "选择一项查看最终渲染计划的详细计算过程")
         layout.addWidget(self._detail)
 
         button_row = QHBoxLayout()
         button_row.addStretch(1)
-        close_button = FluentPushButton("关闭", self)
+        close_button = caption(FluentPushButton("关闭", self))
         close_button.clicked.connect(self.close)
         button_row.addWidget(close_button)
         layout.addLayout(button_row)
@@ -135,6 +136,7 @@ class LayoutIssuesDialog(ModelessDialog):
 
     def set_issues(self, issues: list[LayoutIssue | TimingIssue]) -> None:
         """Replace the list while the dialog is open."""
+        self._issues = issues
         self._list_widget.clear()
         overflow_count = sum(
             isinstance(issue, LayoutIssue) and issue.warning.level == "overflow"
@@ -156,15 +158,15 @@ class LayoutIssuesDialog(ModelessDialog):
         )
         parts = []
         if overflow_count:
-            parts.append(f"{overflow_count} 行超出画面")
+            parts.append(t("{count} 行超出画面", count=overflow_count))
         if margin_count:
-            parts.append(f"{margin_count} 行侵入左右余白")
+            parts.append(t("{count} 行侵入左右余白", count=margin_count))
         if timing_count:
-            parts.append(f"{timing_count} 行发生时间压缩")
+            parts.append(t("{count} 行发生时间压缩", count=timing_count))
         if shift_count:
-            parts.append(f"{shift_count} 组碰撞触发页面避让")
-        summary = "、".join(parts) if parts else "未发现字幕布局或时间问题"
-        self._summary_label.setText(f"{summary}。点击任一项可跳转歌词与预览。")
+            parts.append(t("{count} 组碰撞触发页面避让", count=shift_count))
+        summary = t("、").join(parts) if parts else t("未发现字幕布局或时间问题")
+        self._summary_label.setText(t("{summary}。点击任一项可跳转歌词与预览。", summary=summary))
         for issue in issues:
             if isinstance(issue, TimingIssue):
                 diagnostic = issue.diagnostic
@@ -177,13 +179,13 @@ class LayoutIssuesDialog(ModelessDialog):
             else:
                 warning = issue.warning
                 primary_line = warning.line_index
-                kind = (
+                kind = t(
                     "字幕溢出画面"
                     if warning.level == "overflow"
                     else "左右余白无法确保"
                 )
-                text = " ".join(warning.text.split()) or "（空歌词）"
-                label = warning.label()
+                text = " ".join(warning.text.split()) or t("（空歌词）")
+                label = warning.location or t("第 {number} 行", number=warning.line_index + 1)
                 display = (
                     f"{issue.source_name} · {label}　"
                     f"{kind}　{text}"
@@ -191,7 +193,7 @@ class LayoutIssuesDialog(ModelessDialog):
                 detail = (
                     f"{issue.source_name} · {label}\n"
                     f"{kind}\n{text}\n"
-                    f"测得范围：left={warning.left:.1f}, right={warning.right:.1f}"
+                    + t("测得范围：left={left:.1f}, right={right:.1f}", left=warning.left, right=warning.right)
                 )
             item = QListWidgetItem(display)
             item.setData(
@@ -210,6 +212,20 @@ class LayoutIssuesDialog(ModelessDialog):
         else:
             self._detail.clear()
 
+    def retranslate_ui(self) -> None:
+        super().retranslate_ui()
+        if not hasattr(self, "_issues"):
+            return
+        row = self._list_widget.currentRow()
+        scroll = self._list_widget.verticalScrollBar()
+        offset = scroll.value()
+        self.set_issues(self._issues)
+        if 0 <= row < self._list_widget.count():
+            self._list_widget.setCurrentRow(row)
+            item = self._list_widget.item(row)
+            self._detail.setPlainText(str(item.data(Qt.ItemDataRole.UserRole + 1) or ""))
+        scroll.setValue(offset)
+
     def _on_item_clicked(self, item: QListWidgetItem) -> None:
         self._detail.setPlainText(
             str(item.data(Qt.ItemDataRole.UserRole + 1) or "")
@@ -222,7 +238,7 @@ class LayoutIssuesDialog(ModelessDialog):
         ):
             self.issueActivated.emit(target[0], target[1])
 
-class GuideSymbolSettingsDialog(ModelessDialog):
+class GuideSymbolSettingsDialog(WorkflowLanguageMixin, ModelessDialog):
     """Configure how many inline guide glyphs precede a lyric line."""
 
     def __init__(
@@ -233,20 +249,20 @@ class GuideSymbolSettingsDialog(ModelessDialog):
         parent: Optional[QWidget] = None,
     ) -> None:
         super().__init__(parent.window() if parent is not None else None)
-        self.setWindowTitle("导唱符设置")
+        bind(self.setWindowTitle, "导唱符设置")
         self.setWindowModality(Qt.WindowModality.NonModal)
         self.setMinimumWidth(460)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(20, 18, 20, 18)
         layout.setSpacing(10)
 
-        layout.addWidget(BodyLabel("插入的导唱符数量：", self))
+        layout.addWidget(caption(BodyLabel("插入的导唱符数量：", self)))
         self.count_spin = FluentSpinBox(self)
         self.count_spin.setRange(1, 32)
         self.count_spin.setValue(max(1, min(int(count), 32)))
         layout.addWidget(self.count_spin)
 
-        layout.addWidget(BodyLabel("每个导唱符距离后一个字符多少毫秒：", self))
+        layout.addWidget(caption(BodyLabel("每个导唱符距离后一个字符多少毫秒：", self)))
         self.interval_spin = FluentSpinBox(self)
         self.interval_spin.setRange(0, 10_000)
         self.interval_spin.setSingleStep(50)
@@ -254,10 +270,10 @@ class GuideSymbolSettingsDialog(ModelessDialog):
         self.interval_spin.selectAll()
         layout.addWidget(self.interval_spin)
 
-        hint = CaptionLabel(
+        hint = caption(CaptionLabel(
             "例如数量为 3、间隔为 1000ms，会在歌词首字前 3000、2000、1000ms 依次走字。",
             self,
-        )
+        ))
         hint.setWordWrap(True)
         layout.addWidget(hint)
         button_row, self.ok_button, _cancel_button = fluent_button_row(self)
@@ -266,7 +282,7 @@ class GuideSymbolSettingsDialog(ModelessDialog):
     def settings(self) -> tuple[int, int]:
         return int(self.count_spin.value()), int(self.interval_spin.value())
 
-class SubtitleLoadingSettingsDialog(ModelessDialog):
+class SubtitleLoadingSettingsDialog(WorkflowLanguageMixin, ModelessDialog):
     """Source-loading settings card, positioned to the right of its gear button."""
 
     autoChorusRequested = Signal()
@@ -282,116 +298,96 @@ class SubtitleLoadingSettingsDialog(ModelessDialog):
         parent: QWidget,
     ) -> None:
         super().__init__(parent)
-        self.setWindowTitle("加载字幕设置")
+        bind(self.setWindowTitle, "加载字幕设置")
         self.setModal(False)
         self.setWindowModality(Qt.WindowModality.NonModal)
         self.setMinimumWidth(390)
         root = QVBoxLayout(self)
         root.setContentsMargins(20, 18, 20, 18)
         root.setSpacing(14)
-        title = StrongBodyLabel("加载字幕设置", self)
+        title = caption(StrongBodyLabel("加载字幕设置", self))
         root.addWidget(title)
-        hint = CaptionLabel(
+        hint = caption(CaptionLabel(
             "这些设置控制字幕如何分段、分页，以及读取 .sug 项目时是否应用"
             "打轴模块的软件导出补偿；与渲染样式隔离。括号和声识别的入口也在这里"
             "（「自动识别和声…」），并可在其弹窗里开启导入时自动应用。",
             self,
-        )
+        ))
         hint.setWordWrap(True)
         root.addWidget(hint)
 
         form = QFormLayout()
         form.setSpacing(10)
         self._mode_combo = FluentComboBox(self)
-        self._mode_combo.addItem("使用全局加载设置", userData="global")
-        self._mode_combo.addItem("为此字幕源单独设置", userData="custom")
-        self._mode_combo.setToolTip(
-            "“使用全局加载设置”会修改应用级默认值，并自动刷新所有跟随全局设置的"
+        add_choice(self._mode_combo, "使用全局加载设置", userData="global")
+        add_choice(self._mode_combo, "为此字幕源单独设置", userData="custom")
+        bind(self._mode_combo.setToolTip, "“使用全局加载设置”会修改应用级默认值，并自动刷新所有跟随全局设置的"
             "字幕源；“为此字幕源单独设置”只保存和刷新当前主字幕或副字幕源。"
-            "两种模式都只影响分段、分页，不改变字体、颜色和画面布局参数。"
-        )
+            "两种模式都只影响分段、分页，不改变字体、颜色和画面布局参数。")
         self._mode_combo.setCurrentIndex(0 if mode == "global" else 1)
-        form.addRow("设置范围", self._mode_combo)
+        form.addRow(caption(BodyLabel("设置范围")), self._mode_combo)
 
-        self._gap_enabled = CheckBox("按演唱空隙分段", self)
-        self._gap_enabled.setToolTip(
-            "比较相邻两句的真实演唱时间。当“下一句开始时间 − 上一句结束时间”"
+        self._gap_enabled = caption(CheckBox("按演唱空隙分段", self))
+        bind(self._gap_enabled.setToolTip, "比较相邻两句的真实演唱时间。当“下一句开始时间 − 上一句结束时间”"
             "大于设定值时，从下一句开始新段落。提前显示、结束延时和动画时长"
             "不参与计算。保存加载设置或点击刷新后会询问：重新计算并覆盖现有"
-            "手工分页，或保留手工分页只刷新歌词内容与时间。"
-        )
+            "手工分页，或保留手工分页只刷新歌词内容与时间。")
         form.addRow("", self._gap_enabled)
         self._gap_spin = FluentSpinBox(self)
         self._gap_spin.setRange(0, 120_000)
         self._gap_spin.setSingleStep(100)
         self._gap_spin.setSuffix(" ms")
-        self._gap_spin.setToolTip(
-            "自动分段使用的演唱空隙阈值，单位为毫秒。例如上一句在 10.000 秒结束、"
+        bind(self._gap_spin.setToolTip, "自动分段使用的演唱空隙阈值，单位为毫秒。例如上一句在 10.000 秒结束、"
             "下一句在 14.500 秒开始，空隙为 4500 毫秒；阈值为 4000 毫秒时会"
-            "开始新段落。仅在“按演唱空隙分段”启用时生效。"
-        )
-        form.addRow("分段间隔", self._gap_spin)
-        self._blank_enabled = CheckBox("空行识别为分段", self)
-        self._blank_enabled.setToolTip(
-            "启用后，字幕源中的一个或多个连续空行会在下一条有效歌词前开始新段落。"
+            "开始新段落。仅在“按演唱空隙分段”启用时生效。")
+        form.addRow(caption(BodyLabel("分段间隔")), self._gap_spin)
+        self._blank_enabled = caption(CheckBox("空行识别为分段", self))
+        bind(self._blank_enabled.setToolTip, "启用后，字幕源中的一个或多个连续空行会在下一条有效歌词前开始新段落。"
             "空行不占用字幕轨道，也不计入每页行数。关闭后，空行不影响段落和分页，"
-            "也不会在歌词表中单独占一行。"
-        )
+            "也不会在歌词表中单独占一行。")
         form.addRow("", self._blank_enabled)
-        self._blank_page_enabled = CheckBox("空行识别为分页", self)
-        self._blank_page_enabled.setToolTip(
-            "启用后，字幕源中的一个或多个连续空行会在下一条有效歌词前开始新页面，"
+        self._blank_page_enabled = caption(CheckBox("空行识别为分页", self))
+        bind(self._blank_page_enabled.setToolTip, "启用后，字幕源中的一个或多个连续空行会在下一条有效歌词前开始新页面，"
             "但不会开始新段落。此选项与“空行识别为分段”互斥，也可以都不启用。"
-            "空行不占用字幕轨道，也不计入每页行数。"
-        )
+            "空行不占用字幕轨道，也不计入每页行数。")
         form.addRow("", self._blank_page_enabled)
         self._rows_spin = FluentSpinBox(self)
         self._rows_spin.setRange(1, 4)
-        self._rows_spin.setToolTip(
-            "在每个段落内按照指定行数依次建立页面，范围为 1～4。源文件中的显式"
+        bind(self._rows_spin.setToolTip, "在每个段落内按照指定行数依次建立页面，范围为 1～4。源文件中的显式"
             "分页仍会提前结束当前页；段落最后一页或显式分页前的页面允许不足指定"
             "行数，但仍使用基础行数对应的项目默认布局。例如基础行数为 3 时，只有"
-            "1 行或 2 行的尾页也使用 3 行默认布局。"
-        )
-        form.addRow("每页基础行数", self._rows_spin)
-        self._actual_rows_layout = CheckBox("根据实际行数分配布局", self)
-        self._actual_rows_layout.setToolTip(
-            "默认关闭。启用后，每页会根据实际歌词行数使用对应的项目默认布局；例如基础行数为 3 时，"
-            "只有 1 行或 2 行的尾页会分别使用 1 行或 2 行默认布局。基础行数仍用于限制每页最多行数。"
-        )
+            "1 行或 2 行的尾页也使用 3 行默认布局。")
+        form.addRow(caption(BodyLabel("每页基础行数")), self._rows_spin)
+        self._actual_rows_layout = caption(CheckBox("根据实际行数分配布局", self))
+        bind(self._actual_rows_layout.setToolTip, "默认关闭。启用后，每页会根据实际歌词行数使用对应的项目默认布局；例如基础行数为 3 时，"
+            "只有 1 行或 2 行的尾页会分别使用 1 行或 2 行默认布局。基础行数仍用于限制每页最多行数。")
         form.addRow("", self._actual_rows_layout)
-        self._sug_offset_check = CheckBox("读取 .sug 时应用打轴模块的软件导出补偿", self)
-        self._sug_offset_check.setToolTip(
-            "「软件导出补偿」是打轴模块「设置 → 导出」里的项目，SUG 只在导出"
+        self._sug_offset_check = caption(CheckBox("读取 .sug 时应用打轴模块的软件导出补偿", self))
+        bind(self._sug_offset_check.setToolTip, "「软件导出补偿」是打轴模块「设置 → 导出」里的项目，SUG 只在导出"
             "（除 .sug 外的所有格式）时把它叠加到时间戳上，.sug 本体不含此补偿。"
             "启用后读取 .sug 会按打轴模块当前的补偿值平移时间轴，与 SUG 导出"
             " LRC 的结果一致（负值=提前，正值=延后，不早于 0 秒）。补偿叠加在"
             " .sug 记录的导出偏移之上，且不影响 LRC 的 @Offset 标签和渲染属性"
             "里时间轴的「偏移」字段。保存后会重新读取字幕文件并刷新段落和页面；"
-            "对 .lrc、.kra 字幕源无影响。"
-        )
+            "对 .lrc、.kra 字幕源无影响。")
         form.addRow("", self._sug_offset_check)
-        self._keep_singer_label_check = CheckBox("保留歌词中【xxx】演唱者名", self)
-        self._keep_singer_label_check.setToolTip(
-            "加载 .lrc 时【xxx】标签始终用于角色/配色切换；没有对应 @Emoji 头像的"
+        self._keep_singer_label_check = caption(CheckBox("保留歌词中【xxx】演唱者名", self))
+        bind(self._keep_singer_label_check.setToolTip, "加载 .lrc 时【xxx】标签始终用于角色/配色切换；没有对应 @Emoji 头像的"
             "标签默认就保留原文显示在歌词里。开启后，带 @Emoji 触发的【xxx】标签"
             "也保留原文，不再替换为头像（可见字符触发如 @Emoji=♪ 不受影响，仍替换）。"
-            "保存后会重新读取字幕文件并刷新段落和页面；对 .sug、.kra 无影响。"
-        )
+            "保存后会重新读取字幕文件并刷新段落和页面；对 .sug、.kra 无影响。")
         form.addRow("", self._keep_singer_label_check)
-        self._auto_chorus_button = FluentPushButton("自动识别和声…", self)
-        self._auto_chorus_button.setToolTip(
-            "按括号把和声部分整源分配到一个角色方案；可在弹窗里开启"
-            "「加载歌词源时自动应用」。"
-        )
+        self._auto_chorus_button = caption(FluentPushButton("自动识别和声…", self))
+        bind(self._auto_chorus_button.setToolTip, "按括号把和声部分整源分配到一个角色方案；可在弹窗里开启"
+            "「加载歌词源时自动应用」。")
         self._auto_chorus_button.clicked.connect(self.autoChorusRequested.emit)
         form.addRow("", self._auto_chorus_button)
         root.addLayout(form)
 
         buttons = QHBoxLayout()
         buttons.addStretch(1)
-        cancel = FluentPushButton("取消", self)
-        save = FluentPrimaryPushButton("保存并刷新", self)
+        cancel = caption(FluentPushButton("取消", self))
+        save = caption(FluentPrimaryPushButton("保存并刷新", self))
         cancel.clicked.connect(self.reject)
         save.clicked.connect(self.accept)
         buttons.addWidget(cancel)

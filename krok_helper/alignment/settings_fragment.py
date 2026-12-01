@@ -18,6 +18,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from PyQt6.QtCore import QEvent
 from PyQt6.QtWidgets import (
     QButtonGroup,
     QFileDialog,
@@ -30,6 +31,8 @@ from PyQt6.QtWidgets import (
 )
 from qfluentwidgets import LineEdit as QLineEdit, PushButton as QPushButton, RadioButton as QRadioButton
 
+from krok_helper.alignment.text import bind_text, text as _t
+from krok_helper.localization import refresh_bound_text
 from krok_helper.settings import (
     ALIGN_OUTPUT_DIR_CUSTOM,
     ALIGN_OUTPUT_DIR_SOURCE_VIDEO,
@@ -40,7 +43,7 @@ from krok_helper.theme_workbench import palette as wb_palette, themed as wb_them
 
 
 def _hint(text: str) -> QLabel:
-    label = QLabel(text)
+    label = bind_text(QLabel(), text)
     label.setWordWrap(True)
     wb_themed(
         label,
@@ -56,7 +59,7 @@ def _panel(title: str) -> tuple[QFrame, QGridLayout]:
     layout.setContentsMargins(14, 14, 14, 14)
     layout.setHorizontalSpacing(10)
     layout.setVerticalSpacing(10)
-    heading = QLabel(title)
+    heading = bind_text(QLabel(), title)
     heading.setObjectName("PanelTitle")
     layout.addWidget(heading, 0, 0)
     return panel, layout
@@ -81,9 +84,9 @@ class AlignmentSettingsFragment(QWidget):
         self._video_template_edit.setText(video_template)
         self._audio_template_edit = QLineEdit(self)
         self._audio_template_edit.setText(audio_template)
-        naming.addWidget(QLabel("对齐后视频模板"), 1, 0)
+        naming.addWidget(bind_text(QLabel(), "对齐后视频模板"), 1, 0)
         naming.addWidget(self._video_template_edit, 1, 1)
-        naming.addWidget(QLabel("对齐后音频模板"), 2, 0)
+        naming.addWidget(bind_text(QLabel(), "对齐后音频模板"), 2, 0)
         naming.addWidget(self._audio_template_edit, 2, 1)
         naming.addWidget(
             _hint("默认: 对齐后视频 {video_name}_aligned.mp4；对齐后音频 {audio_name}_aligned.wav。"), 3, 1
@@ -96,8 +99,8 @@ class AlignmentSettingsFragment(QWidget):
 
         output_panel, output = _panel("对齐导出位置")
         self._mode_group = QButtonGroup(self)
-        self._source_radio = QRadioButton("保存在字幕视频所在目录")
-        self._custom_radio = QRadioButton("保存在指定目录")
+        self._source_radio = bind_text(QRadioButton(), "保存在字幕视频所在目录")
+        self._custom_radio = bind_text(QRadioButton(), "保存在指定目录")
         self._mode_group.addButton(self._source_radio)
         self._mode_group.addButton(self._custom_radio)
         if dir_mode == ALIGN_OUTPUT_DIR_CUSTOM:
@@ -107,9 +110,9 @@ class AlignmentSettingsFragment(QWidget):
 
         self._dir_edit = QLineEdit(self)
         self._dir_edit.setReadOnly(True)
-        self._dir_edit.setPlaceholderText("点击选择保存文件夹")
+        bind_text(self._dir_edit, "点击选择保存文件夹", setter="setPlaceholderText")
         self._dir_edit.setText(custom_dir)
-        self._dir_button = QPushButton("选择文件夹")
+        self._dir_button = bind_text(QPushButton(), "选择文件夹")
 
         self._source_radio.toggled.connect(lambda _checked: self._sync_dir_enabled())
         self._custom_radio.toggled.connect(lambda _checked: self._sync_dir_enabled())
@@ -127,7 +130,7 @@ class AlignmentSettingsFragment(QWidget):
         dir_row.addWidget(self._dir_button)
         output.addWidget(self._source_radio, 1, 1)
         output.addWidget(self._custom_radio, 2, 1)
-        output.addWidget(QLabel("指定目录"), 3, 0)
+        output.addWidget(bind_text(QLabel(), "指定目录"), 3, 0)
         output.addLayout(dir_row, 3, 1)
         output.addWidget(_hint("导出时会以这里作为另存为窗口的默认目录。"), 4, 1)
         output.setColumnStretch(1, 1)
@@ -140,6 +143,11 @@ class AlignmentSettingsFragment(QWidget):
         self._dir_edit.setEnabled(enabled)
         self._dir_button.setEnabled(enabled)
 
+    def changeEvent(self, event) -> None:
+        super().changeEvent(event)
+        if event.type() == QEvent.Type.LanguageChange:
+            refresh_bound_text(self)
+
     def _choose_output_dir(self) -> None:
         init_dir = self._dir_edit.text().strip()
         if not init_dir:
@@ -150,7 +158,7 @@ class AlignmentSettingsFragment(QWidget):
                 init_dir = str(current.parent)
         if not init_dir:
             init_dir = str(Path.home())
-        path = QFileDialog.getExistingDirectory(self, "选择对齐导出保存目录", init_dir)
+        path = QFileDialog.getExistingDirectory(self, _t("选择对齐导出保存目录"), init_dir)
         if path:
             self._dir_edit.setText(path)
             self._custom_radio.setChecked(True)
@@ -162,13 +170,13 @@ class AlignmentSettingsFragment(QWidget):
         """校验并写回对齐页；不合法抛 ``ProcessingError``。"""
         video_template = self._page.validate_name_template(
             self._video_template_edit.text().strip() or DEFAULT_ALIGNED_VIDEO_NAME_TEMPLATE,
-            "对齐后视频",
+            _t("对齐后视频"),
             allowed_fields={"video_name"},
             extensions=(".mp4", ".mkv"),
         )
         audio_template = self._page.validate_name_template(
             self._audio_template_edit.text().strip() or DEFAULT_ALIGNED_AUDIO_NAME_TEMPLATE,
-            "对齐后音频",
+            _t("对齐后音频"),
             allowed_fields={"audio_name", "video_name"},
             extensions=(".wav",),
         )

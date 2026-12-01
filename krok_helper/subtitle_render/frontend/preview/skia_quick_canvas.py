@@ -1,6 +1,8 @@
 """Opaque Qt Quick canvas for direct Skia preview and external video output."""
 from __future__ import annotations
 
+from krok_helper.subtitle_render.frontend.widgets.text import t
+
 from pathlib import Path
 
 from PyQt6.QtCore import Qt, QUrl, pyqtSignal
@@ -24,5 +26,5 @@ class SkiaQuickCanvas(QQuickWidget, SkiaQuickSurface):
         self._root = self.rootObject()
         if self._root is None:
             errors = '\n'.join(error.toString() for error in self.errors())
-            raise RuntimeError(f'无法加载 Skia 直画预览\n{errors}')
+            raise RuntimeError(t("无法加载 Skia 直画预览\n{errors}", errors=errors))
         self._bind_surface(self._root)

@@ -14,6 +14,8 @@ for a watched source:
 
 from __future__ import annotations
 
+from krok_helper.subtitle_render.frontend.widgets.text import t
+
 from copy import deepcopy
 from dataclasses import dataclass, field
 from enum import Enum
@@ -145,7 +147,7 @@ def _read_payload(
         extra = load_extra(source_path) if load_extra is not None else None
         after = source_path.stat()
         if (before.st_mtime_ns, before.st_size) != (after.st_mtime_ns, after.st_size):
-            raise OSError("字幕文件仍在写入")
+            raise OSError(t("字幕文件仍在写入"))
     except BaseException as exc:  # noqa: BLE001 — retried by the caller
         return SourceReadout(path=source_path, error=exc)
     return SourceReadout(

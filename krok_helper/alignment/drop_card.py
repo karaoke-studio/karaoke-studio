@@ -32,6 +32,7 @@ from qfluentwidgets import (
     ToolButton,
 )
 
+from krok_helper.alignment.text import bind_text, text as _t
 from krok_helper.ui_kit import CardWidget, build_app_ui_font
 
 __all__ = ["AlignmentDropCard"]
@@ -44,14 +45,23 @@ class _DurationLabel(BodyLabel):
     ``QLabel.setText`` 直接写初值，避免构造期就触发一次刷新。
     """
 
-    def __init__(self, card: "AlignmentDropCard", text: str = "", parent: QWidget | None = None) -> None:
+    def __init__(self, card: "AlignmentDropCard", parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self._card = card
-        QLabel.setText(self, text)
+        self.duration = ""
+        self.refresh_text()
 
     def setText(self, text: str) -> None:  # noqa: N802
-        super().setText(text)
+        # The host's media-info service supplies "label: duration". Only a numeric
+        # timestamp belongs to the file; the surrounding caption follows the UI.
+        duration = text.partition(": ")[2]
+        self.duration = duration if duration[:1].isdigit() else ""
+        self.refresh_text()
         self._card.durationTextChanged.emit()
+
+    def refresh_text(self) -> None:
+        super().setText(_t("{media}: {duration}", media=_t(self._card._media_label),
+                           duration=self.duration or _t("时长未知")))
 
 
 class AlignmentDropCard(CardWidget):
@@ -86,7 +96,6 @@ class AlignmentDropCard(CardWidget):
         self._chip_suffix = ""
         self._icon = icon
         self._default_action_text = "点击选择文件，或直接拖拽进入区域"
-        self._empty_detail_text = f"{media_label}: 时长未知"
         self._theme_palette = self._build_theme_palette(theme)
 
         self.setObjectName("AlignmentDropCard")
@@ -121,7 +130,7 @@ class AlignmentDropCard(CardWidget):
         self.title_label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         self.title_label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
 
-        self.hint_label = BodyLabel(hint)
+        self.hint_label = bind_text(BodyLabel(), hint)
         self.hint_label.setMinimumWidth(0)
         self.hint_label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         self.hint_label.setWordWrap(True)
@@ -143,14 +152,14 @@ class AlignmentDropCard(CardWidget):
         file_info_row.setContentsMargins(0, 0, 0, 0)
         file_info_row.setSpacing(10)
 
-        self.file_name_label = BodyLabel("未选择文件")
+        self.file_name_label = BodyLabel(_t("未选择文件"))
         self.file_name_label.setMinimumWidth(0)
         self.file_name_label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         from krok_helper.theme_workbench import palette as _wb_pal, themed as _wb_th
         _wb_th(self.file_name_label, lambda: f"color: {_wb_pal().text_primary}; font-weight: 400;")
         self.file_name_label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
         file_info_row.addWidget(self.file_name_label, 1)
-        self.file_state_badge = QLabel("已选择")
+        self.file_state_badge = QLabel(_t("已选择"))
         self.file_state_badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.file_state_badge.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
         self.file_state_badge.hide()
@@ -164,7 +173,7 @@ class AlignmentDropCard(CardWidget):
         self.ready_duration_label.hide()
         file_info_row.addWidget(self.ready_duration_label, 0, Qt.AlignmentFlag.AlignRight)
 
-        self.detail_label = _DurationLabel(self, self._empty_detail_text, self)
+        self.detail_label = _DurationLabel(self, parent=self)
         self.detail_label.setMinimumWidth(0)
         from krok_helper.theme_workbench import palette as _wb_pal, themed as _wb_th
         _wb_th(self.detail_label, lambda: f"color: {_wb_pal().text_secondary};")
@@ -188,6 +197,8 @@ class AlignmentDropCard(CardWidget):
         self.action_icon.setStyleSheet("ToolButton { background: transparent; border: 0; padding: 0; }")
 
         self.action_label = BodyLabel(self._default_action_text)
+        self.action_label.setWordWrap(True)
+        self.action_label.setMinimumWidth(0)
         self.action_label.setCursor(Qt.CursorShape.PointingHandCursor)
         self.action_label.setMinimumHeight(42)
         self.action_label.setStyleSheet("font-weight: 400;")
@@ -199,17 +210,16 @@ class AlignmentDropCard(CardWidget):
         action_layout.addStretch(1)
         layout.addWidget(self.action_frame)
 
-        self.replace_button = QPushButton("更换")
+        self.replace_button = bind_text(QPushButton(), "更换")
         self.replace_button.clicked.connect(self.browseRequested.emit)
-        self.remove_button = QPushButton("移除")
+        self.remove_button = bind_text(QPushButton(), "移除")
         self.remove_button.clicked.connect(self.removeRequested.emit)
         for button in (self.replace_button, self.remove_button):
             button.setMinimumHeight(34)
             button.setMinimumWidth(76)
             button.hide()
             self.header_actions.addWidget(button)
-        self.file_name_label.setText("未选择文件")
-        self.detail_label.setText(self._empty_detail_text)
+        self.file_name_label.setText(_t("未选择文件"))
         # 下面这些 Fluent 子控件的 QSS 全部由 ``_refresh_style_modern``
         # 自绘。若继续留在 qfluentwidgets 的 styleSheetManager 里，本页
         # 隐藏期间被打上的 ``dirty-qss`` 会在首次 paint 时把自绘样式抹回
@@ -278,8 +288,8 @@ class AlignmentDropCard(CardWidget):
 
     def clear_path(self) -> None:
         self.path = None
-        self.file_name_label.setText("未选择文件")
-        self.detail_label.setText(self._empty_detail_text)
+        self.file_name_label.setText(_t("未选择文件"))
+        self.detail_label.setText("")
         self._drag_state = "idle"
         self._refresh_style()
 
@@ -378,7 +388,7 @@ class AlignmentDropCard(CardWidget):
         is_chip = self._display_mode == "chip" and is_selected
         is_ready = self._display_mode == "ready" and is_selected
         if not is_selected:
-            self.file_name_label.setText("未选择文件")
+            self.file_name_label.setText(_t("未选择文件"))
         from krok_helper.theme_workbench import palette as _wb_pal_state
         _p_state = _wb_pal_state()
         if self._drag_state == "accept":
@@ -455,18 +465,17 @@ class AlignmentDropCard(CardWidget):
         self.hint_label.setVisible(not is_selected)
         self.file_name_label.setVisible(not is_chip)
         self.detail_label.setVisible(False)
-        clean_duration = self.detail_label.text().split(": ", 1)[-1]
-        self.ready_duration_label.setText(clean_duration if is_ready and clean_duration != self._empty_detail_text else "")
+        self.ready_duration_label.setText(self.detail_label.duration if is_ready else "")
         self.ready_duration_label.setVisible(is_ready)
         self.file_state_badge.setVisible(is_ready)
-        self.file_state_badge.setText("✓ 已就绪")
+        self.file_state_badge.setText(_t("✓ 已就绪"))
         self.action_frame.setVisible(not is_chip)
         if is_ready:
             self.action_frame.hide()
         self.replace_button.setVisible(is_ready or is_chip)
         self.remove_button.setVisible(False)
         self.detail_label.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignTop)
-        self.action_label.setText(action_text)
+        self.action_label.setText(_t(action_text))
         self.action_icon.setIcon(
             (FIF.UPDATE if is_selected and self._drag_state == "idle" else FIF.UP).icon()
         )
@@ -474,11 +483,11 @@ class AlignmentDropCard(CardWidget):
             # 收起态是「文件名 · 时长」一行。文件名长起来会把时长顶出可视区
             # （QLabel 从右边截断，正好把时长切没），所以只截文件名、时长整段留着。
             self._chip_name = self.path.name
-            self._chip_suffix = f" · {self.detail_label.text().split(': ', 1)[-1]}"
+            self._chip_suffix = " · " + (self.detail_label.duration or _t("时长未知"))
         else:
             self._chip_name = ""
             self._chip_suffix = ""
-            self.title_label.setText(self._media_label)
+            self.title_label.setText(_t(self._media_label))
         self.title_label.setStyleSheet(
             f"color: {palette['accent']}; font-size: {'11.5pt' if is_chip else '16pt'}; background: transparent; border: 0;"
         )
@@ -562,7 +571,7 @@ class AlignmentDropCard(CardWidget):
                 """
             )
         if self._display_mode == "empty" and self._missing_text:
-            self.action_label.setText(f"{self._default_action_text}\n{self._missing_text}")
+            self.action_label.setText(f"{_t(self._default_action_text)}\n{self._missing_text}")
         self.setStyleSheet(
             f"""
             QFrame#AlignmentDropCard {{

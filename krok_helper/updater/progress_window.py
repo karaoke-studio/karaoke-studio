@@ -9,10 +9,13 @@ from __future__ import annotations
 
 import re
 
-from PyQt6.QtCore import QTimer, Qt, QRectF, pyqtSignal
+from PyQt6.QtCore import QEvent, QTimer, Qt, QRectF, pyqtSignal
 from PyQt6.QtGui import QColor, QCursor, QPainter, QPainterPath
 from PyQt6.QtWidgets import QApplication, QHBoxLayout, QLabel, QVBoxLayout, QWidget
 from qfluentwidgets import ProgressRing, PushButton, isDarkTheme, themeColor
+
+from krok_helper.localization import bind_text, bound_widget, refresh_bound_text
+from krok_helper.updater.progress_text import UpdateStatus, localized_update_text
 
 
 class UpdateProgressWindow(QWidget):
@@ -38,7 +41,7 @@ class UpdateProgressWindow(QWidget):
         root.setContentsMargins(28, 24, 28, 18)
         root.setSpacing(0)
 
-        self._title_label = QLabel("正在准备更新")
+        self._title_label = bound_widget(QLabel("正在准备更新"), "Updater")
         self._title_label.setAlignment(Qt.AlignmentFlag.AlignLeft)
         root.addWidget(self._title_label)
         root.addSpacing(18)
@@ -61,7 +64,8 @@ class UpdateProgressWindow(QWidget):
         self._ring.setValue(0)
         mid.addWidget(self._ring)
 
-        self._status = QLabel("正在获取最新更新器，请稍候…")
+        self._status = QLabel()
+        self.set_status(UpdateStatus("正在获取最新更新器，请稍候…"))
         self._status.setWordWrap(True)
         self._status.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
         mid.addWidget(self._status, 1)
@@ -71,8 +75,8 @@ class UpdateProgressWindow(QWidget):
 
         bottom = QHBoxLayout()
         bottom.addStretch()
-        self._btn_cancel = PushButton("取消更新", self)
-        self._btn_cancel.setFixedWidth(100)
+        self._btn_cancel = bound_widget(PushButton("取消更新", self), "Updater")
+        self._btn_cancel.setMinimumWidth(100)
         self._btn_cancel.clicked.connect(self._on_cancel)
         bottom.addWidget(self._btn_cancel)
         root.addLayout(bottom)
@@ -168,17 +172,24 @@ class UpdateProgressWindow(QWidget):
 
     def set_status(self, text: str) -> None:
         """Update without pumping events inside native updater callbacks."""
-        self._status.setText(text)
+        self._current_status = text
+        self._status.setText(localized_update_text(text))
         m = re.search(r"(\d+)%", text)
         if m:
             self._ring.setValue(min(100, int(m.group(1))))
+
+    def changeEvent(self, event) -> None:  # noqa: N802
+        super().changeEvent(event)
+        if event.type() == QEvent.Type.LanguageChange and hasattr(self, "_current_status"):
+            refresh_bound_text(self)
+            self.set_status(self._current_status)
 
     def set_cancellable(self, enabled: bool) -> None:
         self._btn_cancel.setEnabled(enabled)
 
     def _on_cancel(self) -> None:
         self._btn_cancel.setEnabled(False)
-        self._btn_cancel.setText("正在取消…")
+        bind_text(self._btn_cancel.setText, "Updater", "正在取消…")
         self.cancelled.emit()
 
     def paintEvent(self, event):  # noqa: N802 — Qt override

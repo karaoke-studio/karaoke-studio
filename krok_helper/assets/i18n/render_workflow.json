@@ -1,0 +1,1028 @@
+{
+  "RenderWorkflow": {
+    "取消": [
+      "Cancel",
+      "キャンセル"
+    ],
+    "确定": [
+      "OK",
+      "OK"
+    ],
+    "删除": [
+      "Remove",
+      "削除"
+    ],
+    "全选": [
+      "Select all",
+      "すべて選択"
+    ],
+    "全部取消": [
+      "Cancel all",
+      "すべて中止"
+    ],
+    "清空": [
+      "Clear",
+      "クリア"
+    ],
+    "状态": [
+      "Status",
+      "状態"
+    ],
+    "关闭": [
+      "Close",
+      "閉じる"
+    ],
+    "保存在字幕视频所在目录": [
+      "Save next to the subtitle video",
+      "字幕動画と同じフォルダーに保存"
+    ],
+    "保存在指定目录": [
+      "Use a custom folder",
+      "指定フォルダーに保存"
+    ],
+    "浏览": [
+      "Browse",
+      "参照"
+    ],
+    "输出格式": [
+      "Output format",
+      "出力形式"
+    ],
+    "分辨率": [
+      "Resolution",
+      "解像度"
+    ],
+    "视频编码": [
+      "Video codec",
+      "映像コーデック"
+    ],
+    "停止导出": [
+      "Stop export",
+      "書き出しを停止"
+    ],
+    "、": [
+      ", ",
+      "、"
+    ],
+    "自动识别和声": [
+      "Detect backing vocals",
+      "コーラスを自動認識"
+    ],
+    "扫描整个歌词源，把成对括号之间的文字（含括号本身）分配到指定角色方案。括号没有配对的行会整行跳过。": [
+      "Assign text inside matching brackets, including the brackets, to the selected role. Lines with unmatched brackets are skipped.",
+      "歌詞全体を調べ、対になった括弧の内側を括弧ごと指定の役に割り当てます。括弧が対応しない行はスキップします。"
+    ],
+    "角色方案：": [
+      "Role style",
+      "役のスタイル"
+    ],
+    "角色方案是一整套可复用的字体/颜色/描边样式；这里选中的方案会套到括号内的字符上（括号本身一起变色）。列表里没有想要的就选「新建「和声」角色」，之后可在属性面板「角色」页调整它的样式。": [
+      "A role style includes the font, colors and outline. It applies to the brackets and their contents. To create one, select New backing vocal role, then edit it in Properties > Roles.",
+      "役のスタイルにはフォント、色、縁取りが含まれます。選んだスタイルを括弧とその中身に適用します。新しく作る場合は「コーラス役を新規作成」を選び、プロパティの「役」タブで編集します。"
+    ],
+    "新建「和声」角色": [
+      "New backing vocal role",
+      "コーラス役を新規作成"
+    ],
+    "起始字符：": [
+      "Opening characters",
+      "開始文字"
+    ],
+    "结束字符：": [
+      "Closing characters",
+      "終了文字"
+    ],
+    "这两栏各填一组字符，任意一个都算数（默认同时认全角与半角括号）。": [
+      "Enter a set of opening and closing characters. Any character in the respective field matches. Both full-width and half-width parentheses are included by default.",
+      "開始と終了に使う文字をそれぞれ入力します。各欄のいずれかの文字が一致すれば対象になります。初期値には全角と半角の丸括弧が含まれます。"
+    ],
+    "覆盖已经分配过角色的字符": [
+      "Replace existing role assignments",
+      "割り当て済みの役も上書き"
+    ],
+    "勾选后括号里的字符全部改成和声角色（与 N3 自动分色一致）。\n默认不勾选：只填还没有角色的字符，保留在歌词打轴里逐字点出来的歌手分配。": [
+      "Select to assign every character inside brackets to the backing vocal role, as in N3. By default only unassigned characters change, preserving singers chosen in the timing editor.",
+      "オンにすると N3 の自動色分けと同様、括弧内をすべてコーラス役に変更します。オフの場合は未割り当ての文字だけを対象にし、タイミング編集で指定した歌手を保持します。"
+    ],
+    "加载歌词源时自动应用（使用本次设置，不弹窗）": [
+      "Apply automatically when loading lyrics",
+      "歌詞の読み込み時に自動適用"
+    ],
+    "默认勾选：导入或新载入歌词源时按这里的设置自动识别括号和声；打开 .yurika / .n3proj 工程不会自动执行。也可以在歌词列表「加载字幕设置」里打开本对话框。取消勾选则导入时不自动识别。": [
+      "Newly imported lyrics use these settings automatically by default. Opening a .yurika or .n3proj project skips detection. Reopen this dialog from the lyrics list’s loading settings to change this preference.",
+      "初期設定では歌詞の読み込み時にこの設定でコーラスを自動認識します。.yurika または .n3proj を開くときは実行しません。歌詞一覧の「字幕読み込み設定」からいつでも変更できます。"
+    ],
+    "开始识别": [
+      "Detect",
+      "認識する"
+    ],
+    "输入 时:分:秒.毫秒、分:秒 或秒数；上下箭头逐帧调整": [
+      "Enter hours:minutes:seconds.milliseconds, minutes:seconds, or seconds. Use the arrows to step by frame.",
+      "時:分:秒.ミリ秒、分:秒、または秒数を入力します。上下キーで1フレームずつ調整できます。"
+    ],
+    "片段导出范围": [
+      "Clip export range",
+      "書き出す区間"
+    ],
+    "拖动左右把手选择范围，点击横条定位预览；方向键逐帧调整把手": [
+      "Drag the handles to set the range. Click the bar to seek or use the arrow keys to move the active handle by one frame.",
+      "左右のつまみで範囲を設定します。バーをクリックして移動したり、矢印キーでつまみを1フレームずつ動かせます。"
+    ],
+    "导出片段": [
+      "Export clip",
+      "区間を書き出す"
+    ],
+    "片段范围": [
+      "Clip range",
+      "区間"
+    ],
+    "片段开始时间": [
+      "Clip start time",
+      "区間の開始時刻"
+    ],
+    "片段结束时间": [
+      "Clip end time",
+      "区間の終了時刻"
+    ],
+    "开始时间": [
+      "Start time",
+      "開始時刻"
+    ],
+    "结束时间": [
+      "End time",
+      "終了時刻"
+    ],
+    "使用当前画面位置": [
+      "Use current frame",
+      "現在のフレームを使用"
+    ],
+    "定位": [
+      "Seek",
+      "移動"
+    ],
+    "预览片段": [
+      "Preview clip",
+      "区間をプレビュー"
+    ],
+    "上一帧": [
+      "Previous frame",
+      "前のフレーム"
+    ],
+    "下一帧": [
+      "Next frame",
+      "次のフレーム"
+    ],
+    "输出名称": [
+      "Output name",
+      "出力名"
+    ],
+    "沿用导出页的格式、分辨率、帧率和编码设置；范围包含片头片尾，结束时间不包含在内。": [
+      "Uses the export format, resolution, frame rate and encoding settings. The range includes intro and outro segments and excludes the end time.",
+      "書き出し画面の形式、解像度、フレームレート、エンコード設定を使用します。範囲には前後の余白映像を含み、終了時刻のフレームは含みません。"
+    ],
+    "请输入有效的开始和结束时间。": [
+      "Enter valid start and end times.",
+      "有効な開始時刻と終了時刻を入力してください。"
+    ],
+    "开始时间须早于结束时间。": [
+      "Start time must precede end time.",
+      "開始時刻は終了時刻より前にしてください。"
+    ],
+    "停止预览": [
+      "Stop preview",
+      "プレビュー停止"
+    ],
+    "本次运行内不再提醒": [
+      "Don’t ask again this session",
+      "今回は以降表示しない"
+    ],
+    "删除角色": [
+      "Delete role",
+      "役を削除"
+    ],
+    "迁移到：": [
+      "Move assignments to",
+      "割り当ての移行先"
+    ],
+    "回归全局默认": [
+      "Use global defaults",
+      "全体の既定値に戻す"
+    ],
+    "本次运行不再提示": [
+      "Don’t ask again this session",
+      "今回は以降表示しない"
+    ],
+    "预设或直接输入，如 60 / 0.5 / 1/30": [
+      "Choose a preset or enter a value such as 60, 0.5 or 1/30",
+      "プリセットを選択、または 60、0.5、1/30 などの値を入力"
+    ],
+    "应用": [
+      "Apply",
+      "適用"
+    ],
+    "批量应用角色方案": [
+      "Apply role to selection",
+      "選択項目に役を一括適用"
+    ],
+    "当前项目没有可用的角色方案，请先在字体页新建角色方案。": [
+      "Create a role on the Fonts tab before applying it to these markers.",
+      "先にフォントタブで役のスタイルを作成してください。"
+    ],
+    "本次项目不再提示": [
+      "Don’t ask again for this project",
+      "このプロジェクトでは以降表示しない"
+    ],
+    "应用角色方案": [
+      "Apply role",
+      "役を適用"
+    ],
+    "Zoom：按字幕行高缩放图片（默认 100%）；Fix：保持原图像素尺寸。": [
+      "Zoom scales the image to the lyric line height (100% by default). Fix keeps the original pixel size.",
+      "Zoom は歌詞の行高に合わせて拡縮し、初期値は100%です。Fix は元のピクセルサイズを保ちます。"
+    ],
+    "Zoom 百分比。": [
+      "Zoom percentage.",
+      "拡大率（%）。"
+    ],
+    "不套用样式方案中的文字装饰（shadow / glow）；默认给图片加装饰。": [
+      "Skip text decorations such as shadows and glow. By default the image inherits the text decorations.",
+      "影や光彩などの文字装飾を画像に適用しません。初期設定では画像にも文字の装飾を適用します。"
+    ],
+    "偏移": [
+      "Offset",
+      "オフセット"
+    ],
+    "横向偏移（像素）：正值向右，负值向左；保持原有占位宽度。": [
+      "Horizontal offset in pixels. Positive moves right and negative moves left. The reserved width stays the same.",
+      "横方向の移動量（ピクセル）。正で右、負で左に移動します。確保済みの幅は変わりません。"
+    ],
+    "纵向偏移（像素）：正值向下，负值向上。": [
+      "Vertical offset in pixels. Positive moves down and negative moves up.",
+      "縦方向の移動量（ピクセル）。正で下、負で上に移動します。"
+    ],
+    "高级余白": [
+      "Advanced margins",
+      "余白の詳細"
+    ],
+    "独立调整原始左右余白与占位宽度，兼容已有图片设置。": [
+      "Adjust the original side margins and reserved width independently. Existing image settings remain supported.",
+      "左右の元の余白と確保する幅を個別に調整します。既存の画像設定にも対応します。"
+    ],
+    "原始余白": [
+      "Original margins",
+      "元の余白"
+    ],
+    "图片导唱符设置": [
+      "Image guide symbol",
+      "画像ガイド記号"
+    ],
+    "走字前图片在走字到达前显示，走字后图片在走字经过后显示；留空的一侧保持透明，两侧都留空则无法应用。走字前选择 SVG 时按矢量导唱符替换，走字后图片与选项无效。": [
+      "Set the images shown before and after the wipe. A blank side is transparent. Choose at least one image. A before-wipe SVG stays vector and overrides the after image and bitmap options.",
+      "ワイプ前後に表示する画像を指定します。空欄側は透明になります。少なくとも1枚選択してください。ワイプ前に SVG を選ぶとベクターを使用し、ワイプ後の画像とビットマップ設定は無効になります。"
+    ],
+    "留空 = 走字前透明；可选 SVG（保持矢量替换）": [
+      "Blank for transparency, or choose an SVG to keep it vector",
+      "空欄で透明。SVG はベクターのまま使用"
+    ],
+    "走字前图片（可选）：": [
+      "Before wipe (optional)",
+      "ワイプ前の画像（任意）"
+    ],
+    "留空 = 走字后透明": [
+      "Leave blank for transparency after the wipe",
+      "空欄でワイプ後を透明にする"
+    ],
+    "走字后图片（可选）：": [
+      "After wipe (optional)",
+      "ワイプ後の画像（任意）"
+    ],
+    "浏览…": [
+      "Browse…",
+      "参照…"
+    ],
+    "选择图片": [
+      "Select an image",
+      "画像を選択"
+    ],
+    "无法导入导唱符": [
+      "Couldn’t import guide symbol",
+      "ガイド記号を読み込めません"
+    ],
+    "批量识别导唱标记": [
+      "Detect guide markers",
+      "ガイドマーカーを一括検出"
+    ],
+    "默认识别歌词行开头的连续同名打轴单元；可选择搜索句中标记。原始字幕文件不会被修改，导唱符会保留每个标记的原始时间。\n走字前 / 走字后图片均可留空（留空一侧透明），至少选择一张；走字前选择 SVG 时按矢量导唱符替换，走字后图片与选项对其无效。": [
+      "Find repeated timing units with the same name at the start of a lyric line, or search within lines. Original lyrics and marker times are preserved. Choose at least one image. A blank side stays transparent. A before-wipe SVG overrides the other image and bitmap options.",
+      "行頭で同名のタイミング単位が連続する部分を検出します。行の途中も検索できます。元の歌詞とマーカーの時刻は保持されます。前後いずれかの画像を選んでください。空欄側は透明です。ワイプ前が SVG の場合、後の画像とビットマップ設定は使用しません。"
+    ],
+    "自动检测：": [
+      "Detected markers",
+      "検出候補"
+    ],
+    "标记字符：": [
+      "Marker character",
+      "マーカー文字"
+    ],
+    "例如 h": [
+      "e.g. h",
+      "例：h"
+    ],
+    "允许搜索非行首字符": [
+      "Search within lines",
+      "行の途中も検索"
+    ],
+    "检测": [
+      "Detect",
+      "検出"
+    ],
+    "替换": [
+      "Replace",
+      "置換"
+    ],
+    "时间": [
+      "Time",
+      "時刻"
+    ],
+    "检测标记": [
+      "Marker",
+      "マーカー"
+    ],
+    "原歌词": [
+      "Original lyrics",
+      "元の歌詞"
+    ],
+    "替换后": [
+      "Replacement",
+      "置換後"
+    ],
+    "原间隔": [
+      "Original interval",
+      "元の間隔"
+    ],
+    "全选可替换项": [
+      "Select replaceable items",
+      "置換可能な項目を選択"
+    ],
+    "取消全选": [
+      "Deselect all",
+      "選択解除"
+    ],
+    "应用替换": [
+      "Apply replacements",
+      "置換を適用"
+    ],
+    "没有自动发现明显标记；可以手动输入标记字符检测。": [
+      "No markers found automatically. Enter a marker to search for it.",
+      "候補が見つかりません。文字を入力してマーカーを検索できます。"
+    ],
+    "选择图片导唱符": [
+      "Select a guide image",
+      "ガイド画像を選択"
+    ],
+    "已有导唱符，可重新替换": [
+      "Existing guide can be replaced",
+      "既存のガイドを再置換可能"
+    ],
+    "可替换": [
+      "Can replace",
+      "置換可能"
+    ],
+    "请输入要检测的标记字符。": [
+      "Enter a marker character to search for.",
+      "検索するマーカー文字を入力してください。"
+    ],
+    "将当前勾选候选位置批量应用为以下角色方案。无论该位置是否已经替换为导唱符，都只修改对应标记字符。": [
+      "Apply this role to the selected markers. Only the marker characters change, including those already replaced with guide symbols.",
+      "選択中の候補に役を一括適用します。ガイド記号への置換済みかにかかわらず、該当するマーカー文字だけが変わります。"
+    ],
+    "前黑 / 后黑默认值": [
+      "Intro and outro defaults",
+      "前後の余白映像の既定値"
+    ],
+    "新建前黑 / 后黑的默认参数": [
+      "Defaults for new intro and outro segments",
+      "新しい前後の余白映像の既定値"
+    ],
+    "只影响之后新建的段；当前工程里已配置的前黑/后黑保持不变。": [
+      "These settings apply to newly created segments. Existing project segments keep their settings.",
+      "以降に追加する区間に適用します。既存の区間は設定を保持します。"
+    ],
+    "持续时长": [
+      "Duration",
+      "長さ"
+    ],
+    "背景填充风格": [
+      "Background fill",
+      "背景の配置"
+    ],
+    "与主视频过渡风格": [
+      "Transition to main video",
+      "本編との切り替え"
+    ],
+    "与主视频过渡时长": [
+      "Main transition duration",
+      "本編との切り替え時間"
+    ],
+    "自我过渡风格": [
+      "Segment transition",
+      "区間内の切り替え"
+    ],
+    "自我过渡时长": [
+      "Segment transition duration",
+      "区間内の切り替え時間"
+    ],
+    "自动偏移非标题时间戳（仅前黑）": [
+      "Shift non-title timestamps (intro only)",
+      "タイトル以外の時刻を自動調整（前のみ）"
+    ],
+    "保存默认值": [
+      "Save defaults",
+      "既定値を保存"
+    ],
+    "当前字幕诊断": [
+      "Subtitle diagnostics",
+      "字幕の診断"
+    ],
+    "当前字幕渲染计划诊断": [
+      "Current subtitle render diagnostics",
+      "現在の字幕レンダリング診断"
+    ],
+    "选择一项查看最终渲染计划的详细计算过程": [
+      "Select an item to see how its final layout was calculated.",
+      "項目を選ぶと最終的な配置の計算内容を確認できます。"
+    ],
+    "未发现字幕布局或时间问题": [
+      "No layout or timing issues found",
+      "配置やタイミングの問題はありません"
+    ],
+    "字幕溢出画面": [
+      "Lyrics extend outside the frame",
+      "歌詞が画面の外にはみ出しています"
+    ],
+    "左右余白无法确保": [
+      "Side margins cannot be maintained",
+      "左右の余白を確保できません"
+    ],
+    "（空歌词）": [
+      "(empty lyrics)",
+      "（空の歌詞）"
+    ],
+    "导唱符设置": [
+      "Guide symbol settings",
+      "ガイド記号の設定"
+    ],
+    "插入的导唱符数量：": [
+      "Number of guide symbols",
+      "挿入するガイド記号の数"
+    ],
+    "每个导唱符距离后一个字符多少毫秒：": [
+      "Interval before the next character (ms)",
+      "次の文字までの間隔（ミリ秒）"
+    ],
+    "例如数量为 3、间隔为 1000ms，会在歌词首字前 3000、2000、1000ms 依次走字。": [
+      "With 3 symbols at 1000 ms intervals, the symbols wipe 3000, 2000 and 1000 ms before the first lyric character.",
+      "3個、間隔1000ミリ秒なら、歌詞の先頭の3000、2000、1000ミリ秒前に順番にワイプします。"
+    ],
+    "加载字幕设置": [
+      "Subtitle loading settings",
+      "字幕の読み込み設定"
+    ],
+    "这些设置控制字幕如何分段、分页，以及读取 .sug 项目时是否应用打轴模块的软件导出补偿；与渲染样式隔离。括号和声识别的入口也在这里（「自动识别和声…」），并可在其弹窗里开启导入时自动应用。": [
+      "Control sections, page breaks and the timing editor’s export offset when reading .sug projects. Rendering styles are independent. Backing-vocal detection can also be configured here and applied on import.",
+      "段落・ページ分けと、.sug の読み込み時にタイミング編集の書き出し補正を使うかを設定します。表示スタイルには影響しません。「コーラスを自動認識」では読み込み時の自動適用も設定できます。"
+    ],
+    "使用全局加载设置": [
+      "Use global loading settings",
+      "全体の読み込み設定を使用"
+    ],
+    "为此字幕源单独设置": [
+      "Customize this subtitle source",
+      "この字幕ソースだけ設定"
+    ],
+    "“使用全局加载设置”会修改应用级默认值，并自动刷新所有跟随全局设置的字幕源；“为此字幕源单独设置”只保存和刷新当前主字幕或副字幕源。两种模式都只影响分段、分页，不改变字体、颜色和画面布局参数。": [
+      "Global changes refresh every source using the defaults. Custom settings affect only the current primary or secondary source. These settings change sections and pages without altering fonts, colors or layout parameters.",
+      "全体設定を変更すると、その設定を使う各ソースも更新します。個別設定では現在の主字幕または副字幕だけを更新します。変更するのは段落・ページ分けで、フォントや色、画面配置は保持します。"
+    ],
+    "设置范围": [
+      "Scope",
+      "適用範囲"
+    ],
+    "按演唱空隙分段": [
+      "Split sections at vocal gaps",
+      "歌唱の間隔で段落を分ける"
+    ],
+    "比较相邻两句的真实演唱时间。当“下一句开始时间 − 上一句结束时间”大于设定值时，从下一句开始新段落。提前显示、结束延时和动画时长不参与计算。保存加载设置或点击刷新后会询问：重新计算并覆盖现有手工分页，或保留手工分页只刷新歌词内容与时间。": [
+      "Start a new section when the gap between sung lines exceeds the threshold. Lead-in, display delays and animation time are excluded. When saving or refreshing, choose whether to recalculate manual page breaks or keep them and refresh only lyrics and timing.",
+      "前の歌唱終了から次の歌唱開始までがしきい値を超えると、新しい段落にします。先行表示、終了遅延、アニメーションは含みません。保存・更新時には手動の改ページを再計算するか、保持して歌詞と時刻だけを更新するか選べます。"
+    ],
+    "自动分段使用的演唱空隙阈值，单位为毫秒。例如上一句在 10.000 秒结束、下一句在 14.500 秒开始，空隙为 4500 毫秒；阈值为 4000 毫秒时会开始新段落。仅在“按演唱空隙分段”启用时生效。": [
+      "Gap threshold in milliseconds, used only when vocal-gap splitting is on. A line ending at 10.000 s and another starting at 14.500 s have a 4500 ms gap. A 4000 ms threshold starts a new section.",
+      "歌唱の間隔で段落を分ける場合のしきい値（ミリ秒）です。前の終了が10.000秒、次の開始が14.500秒なら間隔は4500ミリ秒です。しきい値が4000ミリ秒なら新しい段落になります。"
+    ],
+    "分段间隔": [
+      "Section gap",
+      "段落の間隔"
+    ],
+    "空行识别为分段": [
+      "Blank lines start a section",
+      "空行で段落を分ける"
+    ],
+    "启用后，字幕源中的一个或多个连续空行会在下一条有效歌词前开始新段落。空行不占用字幕轨道，也不计入每页行数。关闭后，空行不影响段落和分页，也不会在歌词表中单独占一行。": [
+      "One or more blank lines start a section at the next lyric. Blank lines use no track or page rows. If disabled, blank lines are ignored in sections, pages and the lyrics table.",
+      "連続する空行の次の歌詞から新しい段落にします。空行は字幕トラックやページの行数に含めません。オフの場合は段落やページに影響せず、歌詞一覧にも表示しません。"
+    ],
+    "空行识别为分页": [
+      "Blank lines start a page",
+      "空行で改ページする"
+    ],
+    "启用后，字幕源中的一个或多个连续空行会在下一条有效歌词前开始新页面，但不会开始新段落。此选项与“空行识别为分段”互斥，也可以都不启用。空行不占用字幕轨道，也不计入每页行数。": [
+      "One or more blank lines start a page at the next lyric without starting a section. Choose either blank-line rule or neither. Blank lines do not count toward tracks or page rows.",
+      "空行の次の歌詞を、段落を変えずに新しいページにします。空行の段落分けとは同時に使用できません。両方オフにもできます。空行は字幕トラックやページの行数に含めません。"
+    ],
+    "在每个段落内按照指定行数依次建立页面，范围为 1～4。源文件中的显式分页仍会提前结束当前页；段落最后一页或显式分页前的页面允许不足指定行数，但仍使用基础行数对应的项目默认布局。例如基础行数为 3 时，只有1 行或 2 行的尾页也使用 3 行默认布局。": [
+      "Create pages of 1–4 lines within each section. Explicit page breaks can end a page earlier. Short pages normally use the layout for the base count, so a one-line final page can still use the three-line layout.",
+      "段落内を指定した1～4行ごとに改ページします。明示的な改ページを優先します。末尾などで行数が少なくても通常は基本行数のレイアウトを使います。例えば基本行数が3なら、1行のページにも3行用の配置を使います。"
+    ],
+    "每页基础行数": [
+      "Base lines per page",
+      "1ページの基本行数"
+    ],
+    "根据实际行数分配布局": [
+      "Use actual line count for layout",
+      "実際の行数に合う配置を使用"
+    ],
+    "默认关闭。启用后，每页会根据实际歌词行数使用对应的项目默认布局；例如基础行数为 3 时，只有 1 行或 2 行的尾页会分别使用 1 行或 2 行默认布局。基础行数仍用于限制每页最多行数。": [
+      "Off by default. Select to use the project layout for each page’s actual line count. A short final page can use its one- or two-line layout. The base count still sets the maximum lines per page.",
+      "初期値はオフです。オンにすると、末尾が1行や2行の場合に対応するプロジェクトのレイアウトを使います。各ページの最大行数は引き続き基本行数で決まります。"
+    ],
+    "读取 .sug 时应用打轴模块的软件导出补偿": [
+      "Apply timing editor export offset to .sug",
+      ".sug にタイミング編集の書き出し補正を適用"
+    ],
+    "「软件导出补偿」是打轴模块「设置 → 导出」里的项目，SUG 只在导出（除 .sug 外的所有格式）时把它叠加到时间戳上，.sug 本体不含此补偿。启用后读取 .sug 会按打轴模块当前的补偿值平移时间轴，与 SUG 导出 LRC 的结果一致（负值=提前，正值=延后，不早于 0 秒）。补偿叠加在 .sug 记录的导出偏移之上，且不影响 LRC 的 @Offset 标签和渲染属性里时间轴的「偏移」字段。保存后会重新读取字幕文件并刷新段落和页面；对 .lrc、.kra 字幕源无影响。": [
+      "The timing editor’s software export offset is stored outside .sug files. Apply it on top of the project’s own export offset to match SUG’s LRC export. Negative values move lyrics earlier, never before zero. This leaves LRC @Offset and the render timeline offset independent. Saving reloads the source and refreshes sections and pages. Only .sug sources are affected.",
+      "タイミング編集の「設定 → 書き出し」のソフトウェア補正は .sug に含まれません。オンにするとプロジェクトの書き出し補正に加算して、SUG の LRC 書き出しと同じ時刻にします。負で早く、正で遅くなり、0秒より前にはなりません。LRC の @Offset と表示タイムラインのオフセットは独立です。保存すると .sug を再読込して段落とページを更新します。.lrc と .kra には影響しません。"
+    ],
+    "保留歌词中【xxx】演唱者名": [
+      "Keep 【singer】 labels in lyrics",
+      "歌詞の【歌手名】を表示"
+    ],
+    "加载 .lrc 时【xxx】标签始终用于角色/配色切换；没有对应 @Emoji 头像的标签默认就保留原文显示在歌词里。开启后，带 @Emoji 触发的【xxx】标签也保留原文，不再替换为头像（可见字符触发如 @Emoji=♪ 不受影响，仍替换）。保存后会重新读取字幕文件并刷新段落和页面；对 .sug、.kra 无影响。": [
+      "LRC 【singer】 labels always select roles and colors. Labels without an @Emoji avatar stay visible by default. Enable to keep labels with an avatar as text too. Visible-character triggers such as @Emoji=♪ still work. Saving reloads LRC lyrics and pages. SUG and KRA sources are unaffected.",
+      "LRC の【歌手名】は常に役と配色の切り替えに使用します。対応する @Emoji がないラベルは通常も表示します。オンにするとアバターのあるラベルも文字のまま残します。@Emoji=♪ などの可視文字トリガーは従来どおりです。保存すると LRC の歌詞とページを更新します。.sug と .kra には影響しません。"
+    ],
+    "自动识别和声…": [
+      "Detect backing vocals…",
+      "コーラスを自動認識…"
+    ],
+    "按括号把和声部分整源分配到一个角色方案；可在弹窗里开启「加载歌词源时自动应用」。": [
+      "Assign lyrics inside brackets to a role across this source. The dialog also offers automatic detection when loading lyrics.",
+      "このソース全体で括弧内のコーラスに役を割り当てます。歌詞の読み込み時に自動認識する設定もあります。"
+    ],
+    "保存并刷新": [
+      "Save and refresh",
+      "保存して更新"
+    ],
+    "导出已取消": [
+      "Export cancelled",
+      "書き出しをキャンセルしました"
+    ],
+    "导出未正常结束": [
+      "Export ended unexpectedly",
+      "書き出しが正常に終了しませんでした"
+    ],
+    "未知的素材类型。": [
+      "Unknown media type.",
+      "素材の種類を判別できません。"
+    ],
+    "读取素材信息…": [
+      "Reading media information…",
+      "素材情報を読み込み中…"
+    ],
+    "准备预览…": [
+      "Preparing preview…",
+      "プレビューを準備中…"
+    ],
+    "首帧文件名需要以连续编号结尾，例如 frame_0001.png。": [
+      "The first frame’s filename must end in a sequence number, such as frame_0001.png.",
+      "先頭フレームのファイル名の末尾には frame_0001.png のような連番が必要です。"
+    ],
+    "请先加载字幕文件。": [
+      "Load a subtitle file first.",
+      "先に字幕ファイルを読み込んでください。"
+    ],
+    "请先选择背景源。": [
+      "Choose a background source first.",
+      "先に背景素材を選択してください。"
+    ],
+    "请先选择输出文件夹。": [
+      "Choose an output folder first.",
+      "先に出力先フォルダーを選択してください。"
+    ],
+    "MP4 视频": [
+      "MP4 video",
+      "MP4 動画"
+    ],
+    "PNG 序列（透明字幕）": [
+      "PNG sequence (transparent)",
+      "PNG 連番（透明字幕）"
+    ],
+    "PNG 序列（含背景）": [
+      "PNG sequence (with background)",
+      "PNG 連番（背景付き）"
+    ],
+    "透明视频 ProRes 4444": [
+      "ProRes 4444 with alpha",
+      "ProRes 4444（透明）"
+    ],
+    "透明视频 QuickTime 动画": [
+      "QuickTime Animation with alpha",
+      "QuickTime Animation（透明）"
+    ],
+    "\\ PNG 序列文件夹": [
+      "\\ PNG sequence folder",
+      "\\ PNG 連番フォルダー"
+    ],
+    "CPU preset 仅在 CPU / libx264 编码时生效。": [
+      "CPU presets apply only to CPU / libx264 encoding.",
+      "CPU プリセットは CPU / libx264 エンコード時に使用します。"
+    ],
+    "导出视频位置与命名": [
+      "Export location and naming",
+      "書き出し先とファイル名"
+    ],
+    "导出视频位置": [
+      "Export location",
+      "書き出し先"
+    ],
+    "选择指定目录": [
+      "Choose a folder",
+      "フォルダーを選択"
+    ],
+    "没有视频素材时，将使用背景素材或字幕文件所在目录。": [
+      "Without a video source, the background or subtitle file’s folder is used.",
+      "動画素材がない場合は背景素材または字幕ファイルのフォルダーを使います。"
+    ],
+    "默认文件名": [
+      "Default filename",
+      "既定のファイル名"
+    ],
+    "选择字幕视频导出目录": [
+      "Choose a subtitle video output folder",
+      "字幕動画の書き出し先を選択"
+    ],
+    "导出文件名": [
+      "Export filename",
+      "書き出しファイル名"
+    ],
+    "准备开始导出": [
+      "Ready to export",
+      "書き出しの準備完了"
+    ],
+    "平均码率（Mbps）": [
+      "Bitrate (Mbps)",
+      "ビットレート（Mbps）"
+    ],
+    "质量值": [
+      "Quality",
+      "品質"
+    ],
+    "导出视频位置与默认文件名设置": [
+      "Export location and default filename",
+      "書き出し先と既定のファイル名"
+    ],
+    "输出文件": [
+      "Output file",
+      "出力ファイル"
+    ],
+    "选择输出文件夹": [
+      "Choose output folder",
+      "出力フォルダーを選択"
+    ],
+    "PNG 序列输出到以导出名命名的独立子文件夹（名称_000001.png 起）；透明视频两种编码均带 alpha 通道：ProRes 4444 体积大但剪辑软件兼容性最好（推荐），QuickTime 动画无损且体积小——注意多数播放器不合成透明视频的 alpha（显示为黑底），属正常现象，导入剪辑软件即为透明。": [
+      "PNG frames are saved in a subfolder named after the export, starting at name_000001.png. Both transparent video codecs include alpha. ProRes 4444 is larger and broadly supported by editors. QuickTime Animation is lossless and smaller. Many players display alpha over black. Import the clip into an editor to see its transparency.",
+      "PNG 連番は書き出し名のサブフォルダーに「名前_000001.png」から保存します。透明動画はどちらもアルファ付きです。ProRes 4444 は容量が大きく、多くの編集ソフトに対応します。QuickTime Animation は可逆圧縮で容量を抑えられます。再生ソフトでは透明部分が黒く表示されることがあります。編集ソフトに読み込むと透過します。"
+    ],
+    "文件名（默认：视频文件名_yurika出力）": [
+      "Filename (default: video name_yurika出力)",
+      "ファイル名（既定：動画名_yurika出力）"
+    ],
+    "画面与编码": [
+      "Picture and encoding",
+      "映像とエンコード"
+    ],
+    "宽度 / 高度 / 帧率与预览页的「画面」设置双向联动。": [
+      "Width, height and frame rate sync with the preview’s Picture settings.",
+      "幅、高さ、フレームレートはプレビューの映像設定と連動します。"
+    ],
+    "跟随原视频": [
+      "Match source",
+      "元動画に合わせる"
+    ],
+    "原视频 2×": [
+      "Source ×2",
+      "元動画の2倍"
+    ],
+    "自定义": [
+      "Custom",
+      "カスタム"
+    ],
+    "2× 按原视频帧率计算；背景复制帧，字幕按输出帧率渲染。": [
+      "2× uses twice the source frame rate. Background frames repeat while lyrics render at the output frame rate.",
+      "元動画の2倍のフレームレートを使用します。背景フレームを複製し、字幕は出力フレームレートで描画します。"
+    ],
+    "宽度": [
+      "Width",
+      "幅"
+    ],
+    "高度": [
+      "Height",
+      "高さ"
+    ],
+    "帧率": [
+      "Frame rate",
+      "フレームレート"
+    ],
+    "自定义 / 当前值": [
+      "Custom / current",
+      "指定値 / 現在値"
+    ],
+    "CPU 软编": [
+      "CPU software",
+      "CPU ソフトウェア"
+    ],
+    "自动硬编": [
+      "Auto hardware",
+      "ハードウェア自動"
+    ],
+    "骁龙TermuxVA": [
+      "Snapdragon TermuxVA",
+      "Snapdragon TermuxVA"
+    ],
+    "其他TermuxVA": [
+      "Other TermuxVA",
+      "その他の TermuxVA"
+    ],
+    "AMD 显卡的两个档位：QVBR 把质量值换算成质量等级，体积更可控；CQP 与 NicoKaraMaker3 相同，质量值直接作为固定量化参数，画质上限更高，但数值越小文件越大，0 接近无损、体积会非常大。TermuxVA两个档位仅限 安卓termux+任意容器linux+termux:X11前端。高通可用骁龙选项，天玑等mail gpu可尝试其他": [
+      "On AMD, QVBR maps quality to a level for more predictable file sizes. CQP uses the value as a fixed quantizer, like NicoKaraMaker3. Lower values produce larger files, and 0 approaches lossless. TermuxVA requires Android Termux, a Linux container and Termux:X11. Use Snapdragon for Qualcomm or try Other for GPUs such as Mali.",
+      "AMD の QVBR は品質をレベルに換算して容量を調整します。CQP は NicoKaraMaker3 と同じ固定量子化値を使い、値を下げるほど高画質・大容量になります。0 はほぼ可逆です。TermuxVA は Android の Termux、Linux コンテナ、Termux:X11 の環境向けです。Qualcomm は Snapdragon、Mali などは「その他」を選びます。"
+    ],
+    "H.265 同画质体积更小，但编码更慢、老设备兼容性略差。": [
+      "H.265 gives smaller files at similar quality, but takes longer to encode and has less support on older devices.",
+      "H.265 は同程度の画質で容量を抑えられますが、エンコードに時間がかかり、古い機器では再生できない場合があります。"
+    ],
+    "编码器": [
+      "Encoder",
+      "エンコーダー"
+    ],
+    "统一质量值：数值越小画质越高、文件越大；CPU 编码时，18 通常接近视觉无损。AMD AMF (QVBR) 会在后台换算为对应质量等级，AMD AMF (CQP) 则直接作为固定量化参数直通；实际画质和文件大小会因显卡型号、编码器与画面内容而异。Termux-va不支持质量控制，1-51映射为码率控制100M-1M": [
+      "Lower values increase quality and file size. On CPU, 18 is often visually lossless. AMD QVBR maps the value to a quality level. AMD CQP passes it directly as a quantizer. Hardware, encoder and content affect the result. TermuxVA maps values 1–51 to bitrates of 100–1 Mbps.",
+      "値が小さいほど高画質・大容量になります。CPU では18程度が目視上ほぼ無劣化です。AMD QVBR は品質レベルに換算し、CQP は固定量子化値として使います。結果は GPU、エンコーダー、映像によって変わります。TermuxVA は1～51を100～1 Mbps のビットレートに換算します。"
+    ],
+    "自动（最多 8 进程）": [
+      "Auto (up to 8)",
+      "自動（最大8）"
+    ],
+    "{workers} 进程": [
+      "{workers} processes",
+      "{workers} プロセス"
+    ],
+    "字幕帧渲染进程数。12/16 适合核心数较多且内存充足的电脑；进程越多不一定越快，且会明显增加内存占用。": [
+      "Number of subtitle rendering processes. Use 12 or 16 on systems with many cores and enough memory. More processes use extra memory and may not be faster.",
+      "字幕フレームの描画プロセス数です。コア数とメモリが多い環境では12または16を使用できます。増やすとメモリ消費が上がり、速くなるとは限りません。"
+    ],
+    "渲染进程": [
+      "Render processes",
+      "描画プロセス数"
+    ],
+    "实验：使用 native 字幕渲染器导出": [
+      "Experimental native renderer",
+      "実験用ネイティブ描画"
+    ],
+    "native 字幕渲染器暂时停用。": [
+      "The native subtitle renderer is temporarily disabled.",
+      "ネイティブ字幕描画は一時停止中です。"
+    ],
+    "使用 Skia 后端": [
+      "Use Skia",
+      "Skia を使用"
+    ],
+    "本次运行的字幕预览和导出使用 Skia（GPU 开关分别决定使用 GPU 或 Skia Raster）。\n取消勾选将切回旧版兼容渲染器（已停止功能更新，部分新增特效仅在 Skia 后端生效）。": [
+      "Use Skia for preview and export. Each GPU switch selects GPU or Skia Raster separately. Clear to use the legacy renderer, which no longer receives new features. Some effects require Skia.",
+      "プレビューと書き出しに Skia を使います。それぞれの GPU 設定で GPU または Skia Raster を選びます。オフにすると旧描画方式を使用します。旧方式には新機能が追加されず、一部の効果は Skia 専用です。"
+    ],
+    "使用 GPU 渲染字幕预览": [
+      "GPU subtitle preview",
+      "字幕プレビューに GPU を使用"
+    ],
+    "开启后使用 GPU 渲染字幕预览，关闭后使用 CPU。": [
+      "Preview subtitles on the GPU when enabled, or on the CPU when disabled.",
+      "オンで GPU、オフで CPU による字幕プレビューを使用します。"
+    ],
+    "GPU 直画上屏（建议开启）": [
+      "Direct GPU display (recommended)",
+      "GPU 直接表示（推奨）"
+    ],
+    "字幕层由 GPU 直接合成到预览窗口（零回读，最流畅）；失败时自动回退到上一项的 shared-memory 路径。": [
+      "Composite subtitles directly into the preview on the GPU without readback. If this fails, the preview uses the shared-memory path.",
+      "GPU 上で字幕を直接プレビューに合成し、読み戻しを省きます。失敗した場合は共有メモリ経由の表示に切り替えます。"
+    ],
+    "使用 GPU 渲染字幕导出": [
+      "GPU subtitle export",
+      "字幕書き出しに GPU を使用"
+    ],
+    "仅控制字幕渲染。视频仍由所选编码器输出。": [
+      "Only subtitle rendering is affected. Video uses the selected encoder.",
+      "字幕描画の設定です。動画は選択中のエンコーダーで出力します。"
+    ],
+    "导出预览": [
+      "Export preview",
+      "書き出しプレビュー"
+    ],
+    "输出格式: MP4 · H.264 (AVC)": [
+      "Output: MP4 · H.264 (AVC)",
+      "出力形式: MP4 · H.264 (AVC)"
+    ],
+    "开始导出": [
+      "Start export",
+      "書き出し開始"
+    ],
+    "导出片段…": [
+      "Export clip…",
+      "区間を書き出す…"
+    ],
+    "导入 NicoKaraMaker3 项目": [
+      "Import NicoKaraMaker3 project",
+      "NicoKaraMaker3 プロジェクトを読み込む"
+    ],
+    "{marker}（{count} 行）": [
+      "{marker} ({count} lines)",
+      "{marker}（{count} 行）"
+    ],
+    "检测到导唱候选：{count} 处（{rows} 行）；可替换 {count} 处": [
+      "Found {count} markers in {rows} lines. {count} can be replaced.",
+      "候補は {rows} 行に {count} 件あります。{count} 件を置換できます。"
+    ],
+    "已选 {selected}/{total}": [
+      "{selected}/{total} selected",
+      "{selected}/{total} 件選択中"
+    ],
+    "{action}（{selected}）": [
+      "{action} ({selected})",
+      "{action}（{selected}）"
+    ],
+    "确定删除角色「{name}」吗？\n引用该角色的歌词、标题与导唱符会回到默认样式。": [
+      "Delete role “{name}”?\nLyrics, titles and guide symbols using it will return to the default style.",
+      "役「{name}」を削除しますか？\nこの役の歌詞、タイトル、ガイド記号は既定のスタイルに戻ります。"
+    ],
+    "确定删除角色「{name}」吗？\n引用该角色的歌词、标题与导唱符会迁移到「{target}」。": [
+      "Delete role “{name}”?\nLyrics, titles and guide symbols using it will move to “{target}”.",
+      "役「{name}」を削除しますか？\nこの役の歌詞、タイトル、ガイド記号は「{target}」へ移行します。"
+    ],
+    "输出位置：{path}": [
+      "Output: {path}",
+      "出力先：{path}"
+    ],
+    "当前画面  {time}": [
+      "Current frame  {time}",
+      "現在のフレーム  {time}"
+    ],
+    "片段时长：{time} · {count} 帧": [
+      "Clip length: {time} · {count} frames",
+      "区間の長さ：{time}・{count} フレーム"
+    ],
+    "{count} 行超出画面": [
+      "{count} lines outside the frame",
+      "画面外に出る行：{count}"
+    ],
+    "{count} 行侵入左右余白": [
+      "{count} lines cross side margins",
+      "左右の余白にかかる行：{count}"
+    ],
+    "{count} 行发生时间压缩": [
+      "{count} lines have compressed timing",
+      "時間が圧縮された行：{count}"
+    ],
+    "{count} 组碰撞触发页面避让": [
+      "{count} collision groups shifted pages",
+      "ページをずらした衝突グループ：{count}"
+    ],
+    "{summary}。点击任一项可跳转歌词与预览。": [
+      "{summary}. Select an item to jump to its lyrics and preview.",
+      "{summary}。項目を選ぶと歌詞とプレビューの該当箇所に移動します。"
+    ],
+    "测得范围：left={left:.1f}, right={right:.1f}": [
+      "Measured bounds: left={left:.1f}, right={right:.1f}",
+      "計測範囲：左={left:.1f}、右={right:.1f}"
+    ],
+    "{hours} 小时 {minutes} 分": [
+      "{hours} h {minutes} min",
+      "{hours} 時間 {minutes} 分"
+    ],
+    "{minutes} 分 {seconds} 秒": [
+      "{minutes} min {seconds} s",
+      "{minutes} 分 {seconds} 秒"
+    ],
+    "{seconds} 秒": [
+      "{seconds} s",
+      "{seconds} 秒"
+    ],
+    "{hours} 小时 {minutes} 分 {seconds} 秒": [
+      "{hours} h {minutes} min {seconds} s",
+      "{hours} 時間 {minutes} 分 {seconds} 秒"
+    ],
+    "第 {number} 行": [
+      "Line {number}",
+      "{number} 行目"
+    ],
+    " 等 {count} 行": [
+      " ({count} lines total)",
+      " など計 {count} 行"
+    ],
+    "该文件不含视频流：\n{path}": [
+      "The file has no video stream:\n{path}",
+      "このファイルには映像ストリームがありません：\n{path}"
+    ],
+    "无法读取首帧： {path}": [
+      "Couldn’t read the first frame: {path}",
+      "先頭フレームを読み込めません：{path}"
+    ],
+    "无法读取图片： {path}": [
+      "Couldn’t read image: {path}",
+      "画像を読み込めません：{path}"
+    ],
+    "NicoKaraMaker3 项目 (*.n3proj);;所有文件 (*.*)": [
+      "NicoKaraMaker3 projects (*.n3proj);;All files (*.*)",
+      "NicoKaraMaker3 プロジェクト (*.n3proj);;すべてのファイル (*.*)"
+    ],
+    "可用占位符：{fields}。不用写 .mp4。\n留空则用默认：{default}。改动只影响之后新载入的素材，不会改掉你已经手填的文件名。": [
+      "Placeholders: {fields}. Omit .mp4.\nLeave blank to use {default}. Changes apply to newly loaded media and preserve filenames you have entered.",
+      "使用できるプレースホルダー：{fields}。.mp4 は不要です。\n空欄時は {default} を使います。変更は以降に読み込む素材に適用し、手入力済みの名前は保持します。"
+    ],
+    "；": [
+      "; ",
+      "；"
+    ],
+    "拉伸": [
+      "Stretch",
+      "引き伸ばす"
+    ],
+    "平铺": [
+      "Tile",
+      "並べる"
+    ],
+    "不改变": [
+      "Original size",
+      "元のサイズ"
+    ],
+    "自适应大小": [
+      "Fit",
+      "サイズを合わせる"
+    ],
+    "黑场过渡": [
+      "Fade through black",
+      "黒を経由"
+    ],
+    "白场过渡": [
+      "Fade through white",
+      "白を経由"
+    ],
+    "交叉溶解": [
+      "Crossfade",
+      "クロスフェード"
+    ],
+    "无": [
+      "None",
+      "なし"
+    ],
+    "素材名（视频 > 背景素材 > 字幕文件，与导出目录同源）": [
+      "Source name (video, background or subtitle, in that order)",
+      "素材名（動画、背景、字幕の優先順。出力先と同じ素材）"
+    ],
+    "视频文件名": [
+      "Video filename",
+      "動画ファイル名"
+    ],
+    "字幕文件名": [
+      "Subtitle filename",
+      "字幕ファイル名"
+    ],
+    "导唱符 (*.svg *.png *.jpg *.jpeg *.bmp *.webp *.gif *.ico *.tiff *.tif)": [
+      "Guide symbol (*.svg *.png *.jpg *.jpeg *.bmp *.webp *.gif *.ico *.tiff *.tif)",
+      "ガイド記号 (*.svg *.png *.jpg *.jpeg *.bmp *.webp *.gif *.ico *.tiff *.tif)"
+    ],
+    "MarginLeft：图片左侧留白（像素，允许负值）。\n偏移量过度超出第一个字符可能导致显示异常。": [
+      "MarginLeft: left image margin in pixels. Negative values are allowed.\nLarge offsets extending beyond the first character may cause display problems.",
+      "MarginLeft は画像の左余白（ピクセル）です。負の値も使用できます。\n最初の文字を超えて大きくずらすと、表示が乱れることがあります。"
+    ],
+    "MarginRight：图片右侧留白（像素，允许负值）。\n偏移量过度超出第一个字符可能导致显示异常。": [
+      "MarginRight: right image margin in pixels. Negative values are allowed.\nLarge offsets extending beyond the first character may cause display problems.",
+      "MarginRight は画像の右余白（ピクセル）です。負の値も使用できます。\n最初の文字を超えて大きくずらすと、表示が乱れることがあります。"
+    ],
+    "MarginBottom：图片下方留白（像素，允许负值）。\n偏移量过度超出第一个字符可能导致显示异常。": [
+      "MarginBottom: bottom image margin in pixels. Negative values are allowed.\nLarge offsets extending beyond the first character may cause display problems.",
+      "MarginBottom は画像の下余白（ピクセル）です。負の値も使用できます。\n最初の文字を超えて大きくずらすと、表示が乱れることがあります。"
+    ]
+  }
+}

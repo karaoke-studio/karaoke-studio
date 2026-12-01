@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import sys
 
-from PyQt6.QtCore import QTimer, QUrl, Qt
+from PyQt6.QtCore import QEvent, QTimer, QUrl, Qt
 from PyQt6.QtGui import QDesktopServices
 from PyQt6.QtWidgets import (
     QAbstractItemView,
@@ -30,6 +30,7 @@ from qfluentwidgets import (
 )
 
 from krok_helper.config import APP_TITLE
+from krok_helper.localization import add_choice, bind_text, bound_widget, refresh_bound_text, tr
 from krok_helper.qfluent_compat import ModelessDialog
 from krok_helper.theme_workbench import palette, themed
 from krok_helper.ui_kit import StyledComboBox
@@ -38,7 +39,17 @@ from krok_helper.updater.sources import SOURCE_IDS, SOURCE_LABELS, normalize_ord
 __all__ = ["UpdateSourceOrderDialog", "WorkbenchUpdateDialog"]
 
 
-class UpdateSourceOrderDialog(ModelessDialog):
+class _UpdateDialog(ModelessDialog):
+    def changeEvent(self, event) -> None:  # noqa: N802
+        super().changeEvent(event)
+        if event.type() == QEvent.Type.LanguageChange:
+            self.retranslate_ui()
+
+    def retranslate_ui(self) -> None:
+        refresh_bound_text(self)
+
+
+class UpdateSourceOrderDialog(_UpdateDialog):
     """更新源优先级编辑弹窗（拖拽重排 + 上移 / 下移 / 恢复默认）。
 
     确定后从 :attr:`order` 读出最终顺序（已 ``normalize_order``）。
@@ -47,7 +58,7 @@ class UpdateSourceOrderDialog(ModelessDialog):
     def __init__(self, current_order: list[str], parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.order: list[str] = normalize_order(current_order)
-        self.setWindowTitle("更新源优先级")
+        bind_text(self.setWindowTitle, "Updater", "更新源优先级")
         self.setMinimumWidth(540)
         if parent is not None:
             self.setWindowIcon(parent.windowIcon())
@@ -56,14 +67,14 @@ class UpdateSourceOrderDialog(ModelessDialog):
         root.setContentsMargins(24, 24, 24, 20)
         root.setSpacing(12)
 
-        title = TitleLabel("更新源优先级", self)
+        title = bound_widget(TitleLabel("更新源优先级", self), "Updater")
         root.addWidget(title)
 
-        hint = BodyLabel(
+        hint = bound_widget(BodyLabel(
             "按顺序尝试，前一项失败时自动降级到下一项。\n"
             "可以直接拖动条目，或选中后用右侧按钮微调。",
             self,
-        )
+        ), "Updater")
         hint.setWordWrap(True)
         root.addWidget(hint)
 
@@ -79,7 +90,7 @@ class UpdateSourceOrderDialog(ModelessDialog):
         self.order_list.setMinimumWidth(340)
         self.order_list.setMinimumHeight(170)
         for source in self.order:
-            item = QListWidgetItem(SOURCE_LABELS.get(source, source))
+            item = QListWidgetItem(tr("Updater", SOURCE_LABELS[source]))
             item.setData(Qt.ItemDataRole.UserRole, source)
             self.order_list.addItem(item)
         body_layout.addWidget(self.order_list, 1)
@@ -88,9 +99,9 @@ class UpdateSourceOrderDialog(ModelessDialog):
         column_layout = QVBoxLayout(button_column)
         column_layout.setContentsMargins(0, 0, 0, 0)
         column_layout.setSpacing(8)
-        self.move_up_button = QPushButton(FIF.UP, "上移", button_column)
-        self.move_down_button = QPushButton(FIF.DOWN, "下移", button_column)
-        self.reset_button = QPushButton("恢复默认", button_column)
+        self.move_up_button = bound_widget(QPushButton(FIF.UP, "上移", button_column), "Updater")
+        self.move_down_button = bound_widget(QPushButton(FIF.DOWN, "下移", button_column), "Updater")
+        self.reset_button = bound_widget(QPushButton("恢复默认", button_column), "Updater")
         self.move_up_button.clicked.connect(lambda: self._move_selected(-1))
         self.move_down_button.clicked.connect(lambda: self._move_selected(1))
         self.reset_button.clicked.connect(self._reset_order)
@@ -104,13 +115,20 @@ class UpdateSourceOrderDialog(ModelessDialog):
 
         button_row = QHBoxLayout()
         button_row.setSpacing(12)
-        self.yesButton = PrimaryPushButton("确定", self)
-        self.cancelButton = QPushButton("取消", self)
+        self.yesButton = bound_widget(PrimaryPushButton("确定", self), "Updater")
+        self.cancelButton = bound_widget(QPushButton("取消", self), "Updater")
         self.yesButton.clicked.connect(self.accept)
         self.cancelButton.clicked.connect(self.reject)
         button_row.addWidget(self.yesButton, 1)
         button_row.addWidget(self.cancelButton, 1)
         root.addLayout(button_row)
+
+    def retranslate_ui(self) -> None:
+        super().retranslate_ui()
+        if hasattr(self, "order_list"):
+            for row in range(self.order_list.count()):
+                item = self.order_list.item(row)
+                item.setText(tr("Updater", SOURCE_LABELS[item.data(Qt.ItemDataRole.UserRole)]))
 
     def _selected_row(self) -> int:
         items = self.order_list.selectedItems()
@@ -130,7 +148,7 @@ class UpdateSourceOrderDialog(ModelessDialog):
     def _reset_order(self) -> None:
         self.order_list.clear()
         for source in SOURCE_IDS:
-            item = QListWidgetItem(SOURCE_LABELS.get(source, source))
+            item = QListWidgetItem(tr("Updater", SOURCE_LABELS[source]))
             item.setData(Qt.ItemDataRole.UserRole, source)
             self.order_list.addItem(item)
         self.order_list.setCurrentRow(0)
@@ -145,7 +163,7 @@ class UpdateSourceOrderDialog(ModelessDialog):
         super().accept()
 
 
-class WorkbenchUpdateDialog(ModelessDialog):
+class WorkbenchUpdateDialog(_UpdateDialog):
     """展示更新说明，在开始下载前确认本次首选源及是否记住。"""
 
     def __init__(
@@ -194,7 +212,6 @@ class WorkbenchUpdateDialog(ModelessDialog):
             }}
             QLabel#UpdateTitle, QLabel#UpdateVersion, QLabel#UpdateMeta,
             QLabel#UpdateContentLabel {{
-                font-family: "Microsoft YaHei UI";
                 color: {p.text_primary};
             }}
             QLabel#UpdateTitle {{
@@ -221,7 +238,6 @@ class WorkbenchUpdateDialog(ModelessDialog):
                 border: 1px solid {p.input_border};
                 border-radius: 8px;
                 padding: 12px;
-                font-family: "Microsoft YaHei UI";
                 font-size: 10.5pt;
                 color: {p.text_primary};
                 selection-background-color: {p.preview_selection_bg};
@@ -251,7 +267,7 @@ class WorkbenchUpdateDialog(ModelessDialog):
         for item in releases:
             date = (getattr(item, "published_at", "") or "")[:10]
             heading = f"## v{item.version}" + (f"（{date}）" if date else "")
-            body = (getattr(item, "body", "") or "").strip() or "（该版本没有填写发布说明）"
+            body = (getattr(item, "body", "") or "").strip() or tr("Updater", "（该版本没有填写发布说明）")
             sections.append(f"{heading}\n\n{body}")
         return "\n\n---\n\n".join(sections), len(releases)
 
@@ -260,7 +276,7 @@ class WorkbenchUpdateDialog(ModelessDialog):
         layout.setContentsMargins(28, 26, 28, 22)
         layout.setSpacing(14)
 
-        title = QLabel("发现新版本")
+        title = bound_widget(QLabel("发现新版本"), "Updater")
         title.setObjectName("UpdateTitle")
         layout.addWidget(title)
 
@@ -268,18 +284,22 @@ class WorkbenchUpdateDialog(ModelessDialog):
         version.setObjectName("UpdateVersion")
         layout.addWidget(version)
 
-        published_at = release.published_at[:10] if getattr(release, "published_at", "") else "未知日期"
-        meta = QLabel(f"当前版本 v{local_version}  |  发布于 {published_at}")
+        published_at = (getattr(release, "published_at", "") or "")[:10]
+        meta = QLabel()
+        if published_at:
+            bind_text(meta.setText, "Updater", "当前版本 v{local}  |  发布于 {date}", local=local_version, date=published_at)
+        else:
+            bind_text(meta.setText, "Updater", "当前版本 v{local}  |  发布于 未知日期", local=local_version)
         meta.setObjectName("UpdateMeta")
         meta.setWordWrap(True)
         layout.addWidget(meta)
 
         body_text, release_count = self._compose_changelog(release, all_releases)
-        content_label = QLabel(
-            f"更新内容（当前版本之后共 {release_count} 个版本）："
-            if release_count > 1
-            else "更新内容："
-        )
+        content_label = QLabel()
+        if release_count > 1:
+            bind_text(content_label.setText, "Updater", "更新内容（当前版本之后共 {count} 个版本）：", count=release_count)
+        else:
+            bind_text(content_label.setText, "Updater", "更新内容：")
         content_label.setObjectName("UpdateContentLabel")
         layout.addWidget(content_label)
 
@@ -288,47 +308,51 @@ class WorkbenchUpdateDialog(ModelessDialog):
         body_view.setReadOnly(True)
         body_view.setOpenExternalLinks(True)
         body_view.setMinimumHeight(200)
+        self._changelog_with_missing_notes = []
+        if release_count > 1 and any(not (getattr(item, "body", "") or "").strip() for item in all_releases):
+            self._changelog_with_missing_notes = all_releases
+        self._body_view = body_view
         if body_text:
             try:
                 body_view.setMarkdown(body_text)
             except Exception:
                 body_view.setPlainText(body_text)
         else:
-            body_view.setPlainText("本次 Release 没有填写发布说明。")
+            bind_text(body_view.setPlainText, "Updater", "本次 Release 没有填写发布说明。")
         layout.addWidget(body_view, 1)
 
         html_url = (getattr(release, "html_url", "") or "").strip()
         if html_url:
-            open_release_button = QPushButton(FIF.LINK, "在浏览器中查看完整发布说明")
+            open_release_button = bound_widget(QPushButton(FIF.LINK, "在浏览器中查看完整发布说明"), "Updater")
             open_release_button.clicked.connect(lambda: QDesktopServices.openUrl(QUrl(html_url)))
             layout.addWidget(open_release_button, 0, Qt.AlignmentFlag.AlignHCenter)
 
         source_row = QHBoxLayout()
-        source_label = BodyLabel("本次首选更新源", self)
+        source_label = bound_widget(BodyLabel("本次首选更新源", self), "Updater")
         self.source_picker = StyledComboBox(self)
-        self.source_picker.setAccessibleName(source_label.text())
+        bind_text(self.source_picker.setAccessibleName, "Updater", "本次首选更新源")
         for source in self.source_order:
-            self.source_picker.addItem(SOURCE_LABELS[source])
+            add_choice(self.source_picker, "Updater", SOURCE_LABELS[source], userData=source)
         source_label.setBuddy(self.source_picker)
         source_row.addWidget(source_label)
         source_row.addWidget(self.source_picker)
-        recommendation = QLabel("国内用户推荐使用腾讯 CNB", self)
+        recommendation = bound_widget(QLabel("国内用户推荐使用腾讯 CNB", self), "Updater")
         recommendation.setObjectName("UpdateSourceRecommendation")
         source_row.addWidget(recommendation)
         source_row.addStretch(1)
         layout.addLayout(source_row)
-        self.remember_check = CheckBox("将此选择用于以后的更新检查和下载", self)
+        self.remember_check = bound_widget(CheckBox("将此选择用于以后的更新检查和下载", self), "Updater")
         layout.addWidget(self.remember_check)
         if not self._auto_update_available:
-            hint = BodyLabel("请使用浏览器下载此版本的安装包，然后手动安装。", self)
+            hint = bound_widget(BodyLabel("请使用浏览器下载此版本的安装包，然后手动安装。", self), "Updater")
             hint.setWordWrap(True)
             layout.addWidget(hint)
 
         button_row = QHBoxLayout()
         button_row.setSpacing(12)
-        skip_button = QPushButton("跳过此版本")
-        later_button = QPushButton("稍后再说")
-        update_button = PrimaryPushButton("立即更新" if self._auto_update_available else "前往下载")
+        skip_button = bound_widget(QPushButton("跳过此版本"), "Updater")
+        later_button = bound_widget(QPushButton("稍后再说"), "Updater")
+        update_button = bound_widget(PrimaryPushButton("立即更新" if self._auto_update_available else "前往下载"), "Updater")
         update_button.setEnabled(self._auto_update_available or bool(self._download_candidates or html_url))
         skip_button.clicked.connect(self._choose_skip)
         later_button.clicked.connect(self._choose_later)
@@ -339,9 +363,19 @@ class WorkbenchUpdateDialog(ModelessDialog):
         button_row.addWidget(update_button)
         layout.addLayout(button_row)
 
+    def retranslate_ui(self) -> None:
+        super().retranslate_ui()
+        if getattr(self, "_changelog_with_missing_notes", None):
+            view = self._body_view
+            scroll = view.verticalScrollBar()
+            offset = scroll.value()
+            markdown, _ = self._compose_changelog(self._release, self._changelog_with_missing_notes)
+            view.setMarkdown(markdown)
+            scroll.setValue(offset)
+
     def _choose_update(self) -> None:
         """只在确定更新时采纳选择，其他备用源保持原来的相对顺序。"""
-        first = self.source_order[self.source_picker.currentIndex()]
+        first = self.source_picker.currentData()
         self.source_order = normalize_order([first, *self.source_order])
         self.remember_source = self.remember_check.isChecked()
         if self._auto_update_available:

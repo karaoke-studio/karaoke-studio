@@ -50,6 +50,8 @@ from qfluentwidgets import (
     ToolButton,
 )
 
+from krok_helper.alignment.text import bind_text, text as _t
+from krok_helper.localization import refresh_bound_text
 from krok_helper.qfluent_compat import show_fluent_error, show_fluent_info
 from krok_helper.alignment import export_naming
 from krok_helper.alignment.drop_card import AlignmentDropCard
@@ -157,6 +159,16 @@ class AlignmentPage(QWidget):
     def load_settings(self) -> None:
         self._load_alignment_settings()
 
+    def retranslate_ui(self) -> None:
+        refresh_bound_text(self)
+        self.align_video_zone.detail_label.refresh_text()
+        self.align_audio_zone.detail_label.refresh_text()
+        self._refresh_alignment_material_inputs()
+        self._refresh_alignment_export_panels()
+        self._refresh_align_trim_status(self.waveform_view.trim_end_seconds)
+        self._refresh_toolbar_direction()
+        self.waveform_view.update()
+
     def collect_settings(self) -> None:
         """把本页的设置全部写进 settings 对象（不落盘）。
 
@@ -186,7 +198,7 @@ class AlignmentPage(QWidget):
             (self.align_auto_task, "波形对齐－自动对齐中"),
             (self.align_export_task, "波形对齐－导出处理中"),
         )
-        return [label for task, label in candidates if task is not None and task.isRunning()]
+        return [_t(label) for task, label in candidates if task is not None and task.isRunning()]
 
     def _register_task(self, slot: str, task: BackgroundTask) -> BackgroundTask:
         """把任务放进本页的槽位，并登记到外壳去统一收尾。
@@ -263,6 +275,8 @@ class AlignmentPage(QWidget):
         过滤器是本页装在自己的滚动区上的，接收端也必须在本页 —— 留在外壳的话
         滚轮缩放会静默失效（歌词页的浮动按钮就栽过这一次）。
         """
+        if watched is getattr(self, "align_scroll_viewport", None) and event.type() in (QEvent.Type.Resize, QEvent.Type.Show):
+            self._refresh_toolbar_direction()
         if event.type() in (QEvent.Type.Wheel, QEvent.Type.NativeGesture) and self._should_route_alignment_wheel(watched, event):
             if event.type() == QEvent.Type.Wheel:
                 self.waveform_view.wheelEvent(event)
@@ -272,6 +286,18 @@ class AlignmentPage(QWidget):
                 return True
             return False
         return super().eventFilter(watched, event)
+
+    def _refresh_toolbar_direction(self) -> None:
+        if not hasattr(self, "align_toolbar_layout"):
+            return
+        layout = self.align_toolbar_layout
+        margins = layout.contentsMargins()
+        needed = sum(layout.itemAt(i).minimumSize().width() for i in range(layout.count()))
+        needed += margins.left() + margins.right() + layout.spacing()
+        direction = (QHBoxLayout.Direction.TopToBottom if self.align_scroll_area.viewport().width() < needed
+                     else QHBoxLayout.Direction.LeftToRight)
+        if layout.direction() != direction:
+            layout.setDirection(direction)
 
     _ZOOM_SLIDER_MIN = 1
     _ZOOM_SLIDER_MAX = 800
@@ -440,9 +466,8 @@ class AlignmentPage(QWidget):
             self.align_drag_pan_radio.setChecked(True)
         if hasattr(self, "align_drag_mode_button"):
             is_pan = self.align_drag_pan_radio.isChecked()
-            self.align_drag_mode_button.setToolTip(
-                "当前：平移视图，Alt+V 切换为移动偏移" if is_pan else "当前：移动偏移，Alt+V 切换为平移视图"
-            )
+            bind_text(self.align_drag_mode_button, "当前：平移视图，Alt+V 切换为移动偏移" if is_pan
+                      else "当前：移动偏移，Alt+V 切换为平移视图", setter="setToolTip")
 
     def _should_route_alignment_wheel(self, watched, event) -> bool:
         if not hasattr(self, "waveform_view"):
@@ -545,8 +570,6 @@ class AlignmentPage(QWidget):
         self.align_video_zone.pathChanged.connect(self.set_align_video_path)
         self.align_video_zone.durationTextChanged.connect(self._on_align_duration_text_changed)
         self.align_video_info_label = self.align_video_zone.detail_label
-        self.align_video_zone.title_label.setText("字幕视频")
-        self.align_video_zone.hint_label.setText("支持 mkv / mp4 / mov / avi")
 
         self.align_audio_zone = AlignmentDropCard(
             media_label="原唱音源",
@@ -560,8 +583,6 @@ class AlignmentPage(QWidget):
         self.align_audio_zone.pathChanged.connect(self.set_align_audio_path)
         self.align_audio_zone.durationTextChanged.connect(self._on_align_duration_text_changed)
         self.align_audio_info_label = self.align_audio_zone.detail_label
-        self.align_audio_zone.title_label.setText("原唱音频")
-        self.align_audio_zone.hint_label.setText("支持 flac / wav / mp3 / m4a / aac / ape / alac / mkv / mp4")
 
         def clear_align_video_only() -> None:
             self.align_video_zone.clear_path()
@@ -574,7 +595,7 @@ class AlignmentPage(QWidget):
         self.align_video_zone.removeRequested.connect(clear_align_video_only)
         self.align_audio_zone.removeRequested.connect(clear_align_audio_only)
 
-        clear_button = QPushButton("清空")
+        clear_button = bind_text(QPushButton(), "清空")
         clear_button.clicked.connect(self._clear_alignment_inputs)
         clear_button.setMinimumHeight(36)
         clear_button.setMinimumWidth(84)
@@ -582,13 +603,13 @@ class AlignmentPage(QWidget):
         clear_button_policy.setRetainSizeWhenHidden(True)
         clear_button.setSizePolicy(clear_button_policy)
 
-        self.align_stop_export_button = QPushButton("停止导出")
+        self.align_stop_export_button = bind_text(QPushButton(), "停止导出")
         self.align_stop_export_button.setIcon(FIF.CLOSE.icon())
         self.align_stop_export_button.clicked.connect(self._stop_alignment_export)
         self.align_stop_export_button.setEnabled(False)
         self.align_stop_export_button.setMinimumHeight(36)
 
-        open_output_button = QPushButton("打开输出目录")
+        open_output_button = bind_text(QPushButton(), "打开输出目录")
         open_output_button.clicked.connect(self._open_align_output_dir)
         open_output_button.setMinimumHeight(36)
 
@@ -600,9 +621,9 @@ class AlignmentPage(QWidget):
         material_header = QHBoxLayout()
         material_header.setContentsMargins(0, 0, 0, 0)
         material_header.setSpacing(10)
-        material_title = QLabel("素材输入")
+        material_title = bind_text(QLabel(), "素材输入")
         material_title.setObjectName("PanelTitle")
-        self.align_material_status_label = QLabel("① 先导入素材")
+        self.align_material_status_label = QLabel(_t("① 先导入素材"))
         self.align_material_status_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         # 初始 idle 样式由 ``_refresh_alignment_material_inputs`` 在构造完成后
         # 第一次调用时自动应用；主题切换也走同一函数（见 __init__ 末尾的
@@ -610,7 +631,7 @@ class AlignmentPage(QWidget):
         self.align_material_status_label.setFont(build_app_ui_font(point_size=10.5, bold=True))
         self.align_material_settings_button = ToolButton(FIF.SETTING)
         self.align_material_settings_button.setObjectName("AlignMaterialSettingsButton")
-        self.align_material_settings_button.setToolTip("波形对齐设置")
+        bind_text(self.align_material_settings_button, "波形对齐设置", setter="setToolTip")
         self.align_material_settings_button.setFixedSize(30, 30)
         self.align_material_settings_button.setIconSize(QSize(16, 16))
         self.align_material_settings_button.clicked.connect(lambda: self._host.open_settings_window("align"))
@@ -653,7 +674,7 @@ class AlignmentPage(QWidget):
         waveform_grid.setRowStretch(0, 0)
         waveform_grid.setRowStretch(1, 1)
         waveform_grid.setRowStretch(2, 0)
-        waveform_header = QLabel("波形工作区")
+        waveform_header = bind_text(QLabel(), "波形工作区")
         waveform_header.setObjectName("PanelTitle")
         waveform_grid.addWidget(waveform_header, 0, 0, alignment=Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop)
         waveform_stage = QFrame(self.align_waveform_card)
@@ -671,7 +692,7 @@ class AlignmentPage(QWidget):
         stage_grid.setSpacing(0)
         stage_grid.addWidget(self.waveform_view, 0, 0)
         self.align_waveform_placeholder = QLabel(
-            "导入字幕视频与原唱音源后，点击「生成波形」即可在此查看对齐视图"
+            _t("导入字幕视频与原唱音源后，点击「生成波形」即可在此查看对齐视图")
         )
         self.align_waveform_placeholder.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.align_waveform_placeholder.setWordWrap(True)
@@ -681,7 +702,7 @@ class AlignmentPage(QWidget):
         stage_grid.addWidget(self.align_waveform_placeholder, 0, 0, alignment=Qt.AlignmentFlag.AlignCenter)
         self.align_drag_mode_button = ToolButton(waveform_stage)
         self.align_drag_mode_button.setIcon(FIF.MOVE.icon())
-        self.align_drag_mode_button.setToolTip("切换拖动模式 (Alt+V)")
+        bind_text(self.align_drag_mode_button, "切换拖动模式 (Alt+V)", setter="setToolTip")
         self.align_drag_mode_button.clicked.connect(self._handle_align_drag_mode_shortcut)
         self.align_drag_mode_button.setFixedSize(34, 34)
         stage_grid.addWidget(
@@ -696,7 +717,7 @@ class AlignmentPage(QWidget):
         nudge_layout.setContentsMargins(8, 8, 8, 8)
         nudge_layout.setSpacing(8)
         for text, delta in (("-0.1", -0.1), ("-0.01", -0.01), ("归零", None), ("+0.01", 0.01), ("+0.1", 0.1)):
-            button = QPushButton(text)
+            button = bind_text(QPushButton(), text) if delta is None else QPushButton(text)
             button.setMinimumHeight(30)
             if delta is None:
                 button.clicked.connect(lambda _checked=False: self.waveform_view.set_offset(0.0))
@@ -719,14 +740,14 @@ class AlignmentPage(QWidget):
         log_header = QHBoxLayout()
         log_header.setContentsMargins(0, 0, 0, 0)
         log_header.setSpacing(10)
-        self.align_log_toggle_button = QPushButton("▸  对齐日志")
+        self.align_log_toggle_button = bind_text(QPushButton(), "▸  对齐日志")
         self.align_log_toggle_button.setFlat(True)
         from krok_helper.theme_workbench import palette as _wb_pal2, themed as _wb_th2
         _wb_th2(self.align_log_toggle_button, lambda: (
             f"text-align: left; font-weight: 700; color: {_wb_pal2().panel_title};"
             " border: 0; background: transparent;"
         ))
-        clear_log_button = QPushButton("清空日志")
+        clear_log_button = bind_text(QPushButton(), "清空日志")
         clear_log_button.setIcon(FIF.DELETE.icon())
         clear_log_button.hide()
         self.align_clear_log_button = clear_log_button
@@ -752,7 +773,7 @@ class AlignmentPage(QWidget):
             expanded = not self.align_log_container.isVisible()
             self.align_log_container.setVisible(expanded)
             self.align_clear_log_button.setVisible(expanded)
-            self.align_log_toggle_button.setText(("▾" if expanded else "▸") + "  对齐日志")
+            bind_text(self.align_log_toggle_button, "▾  对齐日志" if expanded else "▸  对齐日志")
 
         self.align_log_toggle_button.clicked.connect(toggle_log)
         shell.addWidget(self.align_log_panel)
@@ -774,22 +795,24 @@ class AlignmentPage(QWidget):
         toolbar_card = CardWidget(radius=10, padding=(14, 12, 14, 12), spacing=10)
         toolbar_card.setMinimumWidth(0)
         toolbar_card.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
-        layout = toolbar_card.createHBoxLayout()
+        self.align_toolbar_layout = toolbar_card.createHBoxLayout()
+        layout = QHBoxLayout()
         layout.setSpacing(6)
+        self.align_toolbar_layout.addLayout(layout)
 
-        self.align_analyze_button = QPushButton("生成波形")
+        self.align_analyze_button = bind_text(QPushButton(), "生成波形")
         self.align_analyze_button.setIcon(FIF.MUSIC.icon())
         self.align_analyze_button.clicked.connect(self._start_alignment_analysis)
-        self.align_analyze_button.setToolTip("生成波形 (空格)")
-        self.align_auto_button = PrimaryPushButton("自动对齐")
+        bind_text(self.align_analyze_button, "生成波形 (空格)", setter="setToolTip")
+        self.align_auto_button = bind_text(PrimaryPushButton(), "自动对齐")
         self.align_auto_button.setIcon(FIF.SYNC.icon())
         self.align_auto_button.clicked.connect(self._auto_align_waveforms)
-        self.align_auto_button.setToolTip("自动对齐 (Ctrl+D)")
+        bind_text(self.align_auto_button, "自动对齐 (Ctrl+D)", setter="setToolTip")
         self.btn_auto_align = self.align_auto_button
-        self.align_preview_button = QPushButton("播放")
+        self.align_preview_button = bind_text(QPushButton(), "播放")
         self.align_preview_button.setIcon(FIF.PLAY.icon())
         self.align_preview_button.clicked.connect(self._toggle_alignment_preview)
-        self.align_preview_button.setToolTip("播放 (空格)")
+        bind_text(self.align_preview_button, "播放 (空格)", setter="setToolTip")
 
         toolbar_button_specs = (
             (self.align_analyze_button, 108),
@@ -800,12 +823,12 @@ class AlignmentPage(QWidget):
             button.setMinimumHeight(36)
             button.setMaximumHeight(36)
             button.setMinimumWidth(minimum_width)
-            button.setSizePolicy(QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Fixed)
+            button.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
             button.setIconSize(QSize(16, 16))
             layout.addWidget(button)
 
-        self.align_drag_offset_radio = QRadioButton("移动字幕视频")
-        self.align_drag_pan_radio = QRadioButton("平移视图")
+        self.align_drag_offset_radio = bind_text(QRadioButton(), "移动字幕视频")
+        self.align_drag_pan_radio = bind_text(QRadioButton(), "平移视图")
         self.align_drag_offset_radio.setChecked(True)
         self.align_drag_group = QButtonGroup(self)
         self.align_drag_group.setExclusive(True)
@@ -834,8 +857,12 @@ class AlignmentPage(QWidget):
         self.align_volume_slider.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         self.align_volume_slider.valueChanged.connect(self._queue_alignment_preview_volume_refresh)
         layout.addWidget(self.align_volume_slider)
+        layout.addStretch(1)
 
-        self.align_reset_view_button = QPushButton("回到开头")
+        layout = QHBoxLayout()
+        layout.setSpacing(6)
+        self.align_toolbar_layout.addLayout(layout, 1)
+        self.align_reset_view_button = bind_text(QPushButton(), "回到开头")
         self.align_reset_view_button.setIcon(FIF.SKIP_BACK.icon())
         self.align_reset_view_button.setMinimumHeight(36)
         self.align_reset_view_button.setMaximumHeight(36)
@@ -845,7 +872,7 @@ class AlignmentPage(QWidget):
         self.align_reset_view_button.clicked.connect(self._reset_alignment_waveform_view)
         layout.addWidget(self.align_reset_view_button)
 
-        self.align_jump_to_end_button = QPushButton("跳到末尾")
+        self.align_jump_to_end_button = bind_text(QPushButton(), "跳到末尾")
         self.align_jump_to_end_button.setIcon(FIF.SKIP_FORWARD.icon())
         self.align_jump_to_end_button.setMinimumHeight(36)
         self.align_jump_to_end_button.setMaximumHeight(36)
@@ -887,7 +914,8 @@ class AlignmentPage(QWidget):
         self.align_progress.setTextVisible(False)
         layout.addWidget(self.align_progress)
 
-        self.align_status_label = BodyLabel("准备生成波形")
+        self.align_status_label = bind_text(BodyLabel(), "准备生成波形")
+        self.align_status_label.setWordWrap(True)
         self.align_status_label.setMinimumWidth(210)
         self.align_status_label.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
         from krok_helper.theme_workbench import palette as _wb_pal, themed as _wb_th
@@ -919,7 +947,7 @@ class AlignmentPage(QWidget):
         self.OriginalAdjust = self.align_control_card
         control_layout = self.align_control_card.createVBoxLayout()
         control_layout.setSpacing(12)
-        control_layout.addWidget(StrongBodyLabel("对齐控制"))
+        control_layout.addWidget(bind_text(StrongBodyLabel(), "对齐控制"))
 
         segment = QWidget()
         segment.setObjectName("AlignTargetSegment")
@@ -934,8 +962,8 @@ class AlignmentPage(QWidget):
         segment_layout = QHBoxLayout(segment)
         segment_layout.setContentsMargins(0, 0, 0, 0)
         segment_layout.setSpacing(0)
-        self.align_target_video_radio = QRadioButton("对齐字幕视频")
-        self.align_target_audio_radio = QRadioButton("对齐原唱音频")
+        self.align_target_video_radio = bind_text(QRadioButton(), "对齐字幕视频")
+        self.align_target_audio_radio = bind_text(QRadioButton(), "对齐原唱音频")
         self.align_target_video_radio.setChecked(True)
         self.align_target_group = QButtonGroup(self)
         self.align_target_group.setExclusive(True)
@@ -947,8 +975,8 @@ class AlignmentPage(QWidget):
         self.rb_adjust_original = self.align_target_audio_radio
         self.align_target_video_radio.hide()
         self.align_target_audio_radio.hide()
-        self.align_target_video_button = QPushButton("对齐字幕视频")
-        self.align_target_audio_button = QPushButton("对齐原唱音频")
+        self.align_target_video_button = bind_text(QPushButton(), "对齐字幕视频")
+        self.align_target_audio_button = bind_text(QPushButton(), "对齐原唱音频")
         self.align_target_video_button.setCheckable(True)
         self.align_target_audio_button.setCheckable(True)
         self.align_target_video_button.clicked.connect(lambda _checked=False: self.align_target_video_radio.setChecked(True))
@@ -970,7 +998,8 @@ class AlignmentPage(QWidget):
         placeholder_icon.setIcon(FIF.SETTING.icon())
         placeholder_icon.setEnabled(False)
         placeholder_layout.addWidget(placeholder_icon, 0, Qt.AlignmentFlag.AlignVCenter)
-        placeholder_label = BodyLabel("请先导入素材并生成波形")
+        placeholder_label = bind_text(BodyLabel(), "请先导入素材并生成波形")
+        placeholder_label.setWordWrap(True)
         from krok_helper.theme_workbench import palette as _wb_pal, themed as _wb_th
         _wb_th(placeholder_label, lambda: f"color: {_wb_pal().text_disabled};")
         placeholder_layout.addWidget(placeholder_label, 1, Qt.AlignmentFlag.AlignVCenter)
@@ -982,10 +1011,10 @@ class AlignmentPage(QWidget):
         video_layout.setContentsMargins(0, 0, 0, 0)
         video_layout.setSpacing(12)
 
-        self.align_lead_trim_radio = QRadioButton("裁剪")
-        self.align_lead_fill_black_radio = QRadioButton("补黑")
-        self.align_lead_fill_white_radio = QRadioButton("补白")
-        self.align_lead_fill_freeze_radio = QRadioButton("首帧定格")
+        self.align_lead_trim_radio = bind_text(QRadioButton(), "裁剪")
+        self.align_lead_fill_black_radio = bind_text(QRadioButton(), "补黑")
+        self.align_lead_fill_white_radio = bind_text(QRadioButton(), "补白")
+        self.align_lead_fill_freeze_radio = bind_text(QRadioButton(), "首帧定格")
         self.align_lead_fill_black_radio.setChecked(True)
         self.align_lead_fill_group = QButtonGroup(self)
         self.align_lead_fill_group.setExclusive(True)
@@ -1002,11 +1031,11 @@ class AlignmentPage(QWidget):
         lead_row = QHBoxLayout(self.align_lead_row_widget)
         lead_row.setContentsMargins(0, 0, 0, 0)
         lead_row.setSpacing(10)
-        lead_row.addWidget(BodyLabel("片头："))
-        self.align_head_btn_crop = QPushButton("裁剪")
-        self.align_head_btn_black = QPushButton("补黑")
-        self.align_head_btn_white = QPushButton("补白")
-        self.align_head_btn_freeze = QPushButton("首帧定格")
+        lead_row.addWidget(bind_text(BodyLabel(), "片头："))
+        self.align_head_btn_crop = bind_text(QPushButton(), "裁剪")
+        self.align_head_btn_black = bind_text(QPushButton(), "补黑")
+        self.align_head_btn_white = bind_text(QPushButton(), "补白")
+        self.align_head_btn_freeze = bind_text(QPushButton(), "首帧定格")
 
         def select_head_mode(key: str, radio: QRadioButton) -> None:
             if key == "black":
@@ -1038,8 +1067,8 @@ class AlignmentPage(QWidget):
         self.spin_head_trim = self.align_lead_trim_seconds_spin
         self.align_head_trim_row_widget.hide()
 
-        self.align_trim_none_radio = QRadioButton("不处理")
-        self.align_trim_to_audio_radio = QRadioButton("裁到音频末尾")
+        self.align_trim_none_radio = bind_text(QRadioButton(), "不处理")
+        self.align_trim_to_audio_radio = bind_text(QRadioButton(), "裁到音频末尾")
         self.align_trim_none_radio.setChecked(True)
         self.rb_tail_none = self.align_trim_none_radio
         self.rb_tail_trim = self.align_trim_to_audio_radio
@@ -1050,16 +1079,16 @@ class AlignmentPage(QWidget):
         tail_row = QHBoxLayout()
         tail_row.setContentsMargins(0, 0, 0, 0)
         tail_row.setSpacing(14)
-        tail_row.addWidget(BodyLabel("片尾："))
+        tail_row.addWidget(bind_text(BodyLabel(), "片尾："))
         tail_row.addWidget(self.align_trim_none_radio)
         tail_row.addWidget(self.align_trim_to_audio_radio)
         tail_row.addStretch(1)
         video_layout.addLayout(tail_row)
-        self.align_trim_label = BodyLabel("未设置")
+        self.align_trim_label = BodyLabel(_t("未设置"))
         from krok_helper.theme_workbench import palette as _wb_pal, themed as _wb_th
         _wb_th(self.align_trim_label, lambda: f"color: {_wb_pal().text_secondary};")
-        self.align_trim_mark_button = QPushButton("设置尾裁点")
-        self.align_trim_clear_button = QPushButton("清除尾裁点")
+        self.align_trim_mark_button = bind_text(QPushButton(), "设置尾裁点")
+        self.align_trim_clear_button = bind_text(QPushButton(), "清除尾裁点")
         self.align_trim_mark_button.setMinimumHeight(32)
         self.align_trim_clear_button.setMinimumHeight(32)
         self.align_trim_mark_button.clicked.connect(
@@ -1086,9 +1115,9 @@ class AlignmentPage(QWidget):
         encode_row = QHBoxLayout()
         encode_row.setContentsMargins(0, 0, 0, 0)
         encode_row.setSpacing(14)
-        encode_row.addWidget(BodyLabel("编码："))
-        self.align_encode_software_radio = QRadioButton("软编(CPU)")
-        self.align_encode_hardware_radio = QRadioButton("硬编(GPU)")
+        encode_row.addWidget(bind_text(BodyLabel(), "编码："))
+        self.align_encode_software_radio = bind_text(QRadioButton(), "软编(CPU)")
+        self.align_encode_hardware_radio = bind_text(QRadioButton(), "硬编(GPU)")
         self.align_encode_software_radio.setChecked(True)
         self.rb_codec_cpu = self.align_encode_software_radio
         self.rb_codec_gpu = self.align_encode_hardware_radio
@@ -1116,8 +1145,8 @@ class AlignmentPage(QWidget):
         option_row = QHBoxLayout()
         option_row.setContentsMargins(0, 0, 0, 0)
         option_row.setSpacing(14)
-        self.align_force_1080p60_check = QCheckBox("重编码1080p60")
-        self.align_use_video_audio_check = QCheckBox("保留源音轨")
+        self.align_force_1080p60_check = bind_text(QCheckBox(), "重编码1080p60")
+        self.align_use_video_audio_check = bind_text(QCheckBox(), "保留源音轨")
         self.chk_reencode = self.align_force_1080p60_check
         self.chk_keep_audio = self.align_use_video_audio_check
         self.align_force_1080p60_card = self.align_force_1080p60_check
@@ -1142,7 +1171,7 @@ class AlignmentPage(QWidget):
         audio_offset_layout = QVBoxLayout(self.align_audio_offset_widget)
         audio_offset_layout.setContentsMargins(20, 26, 20, 26)
         audio_offset_layout.setSpacing(12)
-        audio_offset_title = BodyLabel("原唱音源偏移")
+        audio_offset_title = bind_text(BodyLabel(), "原唱音源偏移")
         audio_offset_title.setAlignment(Qt.AlignmentFlag.AlignCenter)
         from krok_helper.theme_workbench import palette as _wb_pal, themed as _wb_th
         _wb_th(audio_offset_title, lambda: f"color: {_wb_pal().text_primary}; font-size: 13pt; background: transparent; border: 0;")
@@ -1189,20 +1218,20 @@ class AlignmentPage(QWidget):
         ).format(bg=_wb_pal3().card_bg, border=_wb_pal3().card_border))
         export_layout = self.align_export_card.createVBoxLayout()
         export_layout.setSpacing(12)
-        export_layout.addWidget(StrongBodyLabel("导出"))
-        self.align_export_duration_label = QLabel("预计时长 —:—（时长未知）")
+        export_layout.addWidget(bind_text(StrongBodyLabel(), "导出"))
+        self.align_export_duration_label = QLabel(_t("预计时长 —:—（时长未知）"))
         self.align_export_duration_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         _wb_th3(self.align_export_duration_label, lambda: (
             'color: {color}; font-family: "Microsoft YaHei UI"; font-size: 18pt;'
             ' font-weight: 500; background: transparent; border: 0;'
         ).format(color=_wb_pal3().text_primary))
-        self.align_export_origin_label = BodyLabel("(原始 时长未知)")
+        self.align_export_origin_label = BodyLabel(_t("(原始 时长未知)"))
         self.align_export_origin_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         from krok_helper.theme_workbench import palette as _wb_pal, themed as _wb_th
         _wb_th(self.align_export_origin_label, lambda: f"color: {_wb_pal().text_secondary}; background: transparent; border: 0;")
         export_layout.addWidget(self.align_export_duration_label)
         export_layout.addWidget(self.align_export_origin_label)
-        self.align_mode_export_button = PrimaryPushButton("导出对齐视频  Ctrl+S")
+        self.align_mode_export_button = PrimaryPushButton(_t("导出对齐视频  Ctrl+S"))
         self.align_mode_export_button.setFont(build_app_ui_font(point_size=11, bold=True))
         self.align_mode_export_button.setMinimumHeight(46)
         self.align_mode_export_button.clicked.connect(
@@ -1221,10 +1250,10 @@ class AlignmentPage(QWidget):
         export_actions.addWidget(self.align_stop_export_button)
         export_actions.addWidget(self.align_open_output_button)
         export_layout.addLayout(export_actions)
-        self.align_video_export_duration_label = QLabel("时长未知")
-        self.align_video_export_origin_label = BodyLabel("(原始时长: 时长未知)")
-        self.align_audio_export_duration_label = QLabel("时长未知")
-        self.align_audio_export_origin_label = BodyLabel("(原始时长: 时长未知)")
+        self.align_video_export_duration_label = QLabel(_t("时长未知"))
+        self.align_video_export_origin_label = BodyLabel(_t("(原始时长: 时长未知)"))
+        self.align_audio_export_duration_label = QLabel(_t("时长未知"))
+        self.align_audio_export_origin_label = BodyLabel(_t("(原始时长: 时长未知)"))
         self.label_export_video_duration = self.align_video_export_duration_label
         self.label_export_video_src_duration = self.align_video_export_origin_label
         self.label_export_wav_duration = self.align_audio_export_duration_label
@@ -1315,7 +1344,7 @@ class AlignmentPage(QWidget):
         if hasattr(self, "align_mode_export_button"):
             self.align_mode_export_button.setEnabled(base_enabled)
             self.align_mode_export_button.setText(
-                "导出对齐视频  Ctrl+S" if is_video_target else "导出对齐 WAV  Ctrl+S"
+                _t("导出对齐视频  Ctrl+S") if is_video_target else _t("导出对齐 WAV  Ctrl+S")
             )
         video_enabled = base_enabled and is_video_target
         wav_enabled = base_enabled and not is_video_target
@@ -1469,9 +1498,10 @@ class AlignmentPage(QWidget):
         video_waveform = self.waveform_view.video_waveform
         audio_waveform = self.waveform_view.audio_waveform
 
+        video_duration_seconds = None
         if video_waveform is None:
-            video_duration_text = "时长未知"
-            video_origin_text = "时长未知"
+            video_duration_text = _t("时长未知")
+            video_origin_text = _t("时长未知")
         else:
             video_origin_text = format_media_duration(video_waveform.duration)
             video_duration_seconds = max(0.0, video_waveform.duration + self.waveform_view.offset_seconds)
@@ -1480,38 +1510,40 @@ class AlignmentPage(QWidget):
                 video_duration_seconds = trim_duration
             video_duration_text = format_media_duration(video_duration_seconds)
 
+        audio_duration_seconds = None
         if audio_waveform is None:
-            audio_duration_text = "时长未知"
-            audio_origin_text = "时长未知"
+            audio_duration_text = _t("时长未知")
+            audio_origin_text = _t("时长未知")
         else:
             audio_origin_text = format_media_duration(audio_waveform.duration)
             audio_duration_seconds = max(0.0, audio_waveform.duration + self.waveform_view.offset_seconds)
             audio_duration_text = format_media_duration(audio_duration_seconds)
 
         self.align_video_export_duration_label.setText(video_duration_text)
-        self.align_video_export_origin_label.setText(f"(原始时长: {video_origin_text})")
+        self.align_video_export_origin_label.setText(_t("(原始时长: {original})", original=video_origin_text))
         self.align_audio_export_duration_label.setText(audio_duration_text)
-        self.align_audio_export_origin_label.setText(f"(原始时长: {audio_origin_text})")
+        self.align_audio_export_origin_label.setText(_t("(原始时长: {original})", original=audio_origin_text))
         if hasattr(self, "align_export_duration_label"):
             is_video_target = self._is_align_video_target()
             duration_text = video_duration_text if is_video_target else audio_duration_text
             origin_text = video_origin_text if is_video_target else audio_origin_text
             from krok_helper.theme_workbench import palette as _wb_pal
             p = _wb_pal()
-            if duration_text == "时长未知":
-                self.align_export_duration_label.setText("预计时长 —:—（时长未知）")
+            export_seconds = video_duration_seconds if is_video_target else audio_duration_seconds
+            if export_seconds is None or export_seconds <= 0:
+                self.align_export_duration_label.setText(_t("预计时长 —:—（时长未知）"))
                 self.align_export_duration_label.setStyleSheet(
                     f'color: {p.text_secondary}; font-family: "Microsoft YaHei UI"; font-size: 16pt;'
                     ' font-weight: 500; background: transparent; border: 0;'
                 )
                 self.align_export_origin_label.setText("")
             else:
-                self.align_export_duration_label.setText(f"预计时长 {duration_text}")
+                self.align_export_duration_label.setText(_t("预计时长 {duration}", duration=duration_text))
                 self.align_export_duration_label.setStyleSheet(
                     f'color: {p.text_primary}; font-family: "Microsoft YaHei UI"; font-size: 18pt;'
                     ' font-weight: 500; background: transparent; border: 0;'
                 )
-                self.align_export_origin_label.setText(f"(原始 {origin_text})")
+                self.align_export_origin_label.setText(_t("(原始 {original})", original=origin_text))
             self._sync_alignment_export_buttons()
             self._apply_alignment_mode_styles()
 
@@ -1619,23 +1651,23 @@ class AlignmentPage(QWidget):
         跟着设置片段一起收回本页 —— 判断自己的取值是否合法本来就该自己说了算。
         """
         if mode not in {ALIGN_OUTPUT_DIR_SOURCE_VIDEO, ALIGN_OUTPUT_DIR_CUSTOM}:
-            raise ProcessingError("对齐输出位置无效，请重新选择。")
+            raise ProcessingError(_t("对齐输出位置无效，请重新选择。"))
         custom_dir = custom_dir.strip()
         if mode == ALIGN_OUTPUT_DIR_CUSTOM:
             if not custom_dir:
-                raise ProcessingError("请选择对齐导出的保存目录。")
+                raise ProcessingError(_t("请选择对齐导出的保存目录。"))
             if not Path(custom_dir).expanduser().is_dir():
-                raise ProcessingError("所选对齐导出目录无效，请重新选择。")
+                raise ProcessingError(_t("所选对齐导出目录无效，请重新选择。"))
         self.align_output_dir_mode_value = mode
         self.align_output_custom_dir_text = custom_dir
 
     def _choose_align_video(self) -> None:
-        path, _ = QFileDialog.getOpenFileName(self, "选择用于对齐的字幕视频", "", "视频文件 (*.mkv *.mp4 *.mov *.avi);;所有文件 (*.*)")
+        path, _ = QFileDialog.getOpenFileName(self, _t("选择用于对齐的字幕视频"), "", _t("视频文件 (*.mkv *.mp4 *.mov *.avi);;所有文件 (*.*)"))
         if path:
             self.set_align_video_path(Path(path))
 
     def _choose_align_audio(self) -> None:
-        path, _ = QFileDialog.getOpenFileName(self, "选择需要对齐的原唱音源", "", "音频或 MP4 文件 (*.flac *.wav *.mp3 *.m4a *.aac *.ape *.alac *.mkv *.mp4);;所有文件 (*.*)")
+        path, _ = QFileDialog.getOpenFileName(self, _t("选择需要对齐的原唱音源"), "", _t("音频或 MP4 文件 (*.flac *.wav *.mp3 *.m4a *.aac *.ape *.alac *.mkv *.mp4);;所有文件 (*.*)"))
         if path:
             self.set_align_audio_path(Path(path))
 
@@ -1656,7 +1688,7 @@ class AlignmentPage(QWidget):
         self.align_video_zone.set_balanced_height(None)
         self.align_audio_zone.set_balanced_height(None)
         if count == 0:
-            status_text = "① 先导入素材"
+            status_text = _t("① 先导入素材")
             # 警示徽章按主题切色板
             if p.is_dark:
                 status_style = "background: #4A1A22; color: #FF9CAB; border: 1px solid #6A2530;"
@@ -1669,13 +1701,13 @@ class AlignmentPage(QWidget):
                 self.align_audio_zone.sizeHint().height(),
             )
         elif count == 1:
-            missing = "原唱音频" if has_video else "字幕视频"
-            status_text = f"● 已导入 1/2 · 还差{missing}"
+            missing = _t("原唱音频") if has_video else _t("字幕视频")
+            status_text = _t("● 已导入 1/2 · 还差{missing}", missing=missing)
             status_style = f"background: transparent; color: {p.text_primary}; border: 0;"
-            self.align_video_zone.set_display_mode("ready" if has_video else "empty", missing_text="还需导入字幕视频")
-            self.align_audio_zone.set_display_mode("ready" if has_audio else "empty", missing_text="还需导入原唱音频")
+            self.align_video_zone.set_display_mode("ready" if has_video else "empty", missing_text=_t("还需导入字幕视频"))
+            self.align_audio_zone.set_display_mode("ready" if has_audio else "empty", missing_text=_t("还需导入原唱音频"))
         else:
-            status_text = "已导入 2/2"
+            status_text = _t("已导入 2/2")
             status_style = f"background: transparent; color: {p.text_secondary}; border: 0;"
             self.align_video_zone.set_display_mode("chip")
             self.align_audio_zone.set_display_mode("chip")
@@ -1697,11 +1729,11 @@ class AlignmentPage(QWidget):
         if hasattr(self, "align_waveform_placeholder"):
             if count == 1:
                 self.align_waveform_placeholder.setText(
-                    f"再导入{'原唱音频' if has_video else '字幕视频'}后，点击「生成波形」即可在此查看对齐视图"
+                    _t("再导入{missing}后，点击「生成波形」即可在此查看对齐视图", missing=_t('原唱音频') if has_video else _t('字幕视频'))
                 )
             else:
                 self.align_waveform_placeholder.setText(
-                    "导入字幕视频与原唱音源后，点击「生成波形」即可在此查看对齐视图"
+                    _t("导入字幕视频与原唱音源后，点击「生成波形」即可在此查看对齐视图")
                 )
 
     def _resolve_alignment_name_templates(self, *, require_valid: bool) -> tuple[str, str]:
@@ -1710,13 +1742,13 @@ class AlignmentPage(QWidget):
         if require_valid:
             video_template = self._validate_alignment_name_template(
                 video_template,
-                "对齐后视频",
+                _t("对齐后视频"),
                 allowed_fields={"video_name"},
                 extensions=(".mp4", ".mkv"),
             )
             audio_template = self._validate_alignment_name_template(
                 audio_template,
-                "对齐后音频",
+                _t("对齐后音频"),
                 allowed_fields={"audio_name", "video_name"},
                 extensions=(".wav",),
             )
@@ -1746,9 +1778,9 @@ class AlignmentPage(QWidget):
         audio_path = self.align_audio_zone.path
         ffmpeg_dir = self._host.resolve_ffmpeg_dir()
         if video_path is None or not video_path.is_file():
-            raise ProcessingError("请先选择有效的字幕视频。")
+            raise ProcessingError(_t("请先选择有效的字幕视频。"))
         if audio_path is None or not audio_path.is_file():
-            raise ProcessingError("请先选择有效的原唱音源。")
+            raise ProcessingError(_t("请先选择有效的原唱音源。"))
         return video_path, audio_path, ffmpeg_dir
 
     def _has_complete_alignment_inputs(self) -> bool:
@@ -1764,7 +1796,7 @@ class AlignmentPage(QWidget):
     def _invalidate_alignment_waveforms(self) -> None:
         self._stop_alignment_preview(log_message=False)
         self.waveform_view.clear()
-        self.align_status_label.setText("准备生成波形")
+        bind_text(self.align_status_label, "准备生成波形")
         if hasattr(self, "align_waveform_placeholder"):
             self.align_waveform_placeholder.show()
         if hasattr(self, "align_nudge_panel"):
@@ -1775,7 +1807,7 @@ class AlignmentPage(QWidget):
 
     def _start_alignment_analysis(self) -> None:
         if self.align_analysis_task is not None and self.align_analysis_task.isRunning():
-            show_fluent_info(self, "当前波形任务还在处理中，请稍等。")
+            show_fluent_info(self, _t("当前波形任务还在处理中，请稍等。"))
             return
         try:
             video_path, audio_path, ffmpeg_dir = self._validate_alignment_inputs()
@@ -1789,11 +1821,11 @@ class AlignmentPage(QWidget):
         self.align_auto_button.setEnabled(False)
         self.align_preview_button.setEnabled(False)
         self.align_progress.setRange(0, 0)
-        self.align_status_label.setText("生成波形中…")
+        bind_text(self.align_status_label, "生成波形中…")
 
         def runner(logger: Callable[[str], None]) -> tuple[WaveformData, WaveformData]:
-            video_waveform = extract_waveform(video_path, ffmpeg_dir, logger, label="字幕视频音轨")
-            audio_waveform = extract_waveform(audio_path, ffmpeg_dir, logger, label="原唱音源")
+            video_waveform = extract_waveform(video_path, ffmpeg_dir, logger, label=_t("字幕视频音轨"))
+            audio_waveform = extract_waveform(audio_path, ffmpeg_dir, logger, label=_t("原唱音源"))
             return video_waveform, audio_waveform
 
         task = self._register_task("align_analysis_task", BackgroundTask(runner))
@@ -1807,13 +1839,13 @@ class AlignmentPage(QWidget):
         self.align_progress.setValue(1)
         self.align_analyze_button.setEnabled(True)
         if not isinstance(payload, tuple) or len(payload) != 2:
-            self._finish_alignment_analysis_failure("波形结果无效。")
+            self._finish_alignment_analysis_failure(_t("波形结果无效。"))
             return
         video_waveform, audio_waveform = payload
         self.waveform_view.set_waveforms(video_waveform=video_waveform, audio_waveform=audio_waveform)
-        self.align_video_info_label.setText(f"字幕视频: {format_media_duration(video_waveform.duration)}")
-        self.align_audio_info_label.setText(f"原唱音源: {format_media_duration(audio_waveform.duration)}")
-        self.align_status_label.setText("波形已生成")
+        self.align_video_info_label.setText(_t("字幕视频: {duration}", duration=format_media_duration(video_waveform.duration)))
+        self.align_audio_info_label.setText(_t("原唱音源: {duration}", duration=format_media_duration(audio_waveform.duration)))
+        bind_text(self.align_status_label, "波形已生成")
         self._sync_alignment_zoom_slider()
         self._refresh_alignment_material_inputs()
         self._refresh_align_target_ui()
@@ -1823,17 +1855,17 @@ class AlignmentPage(QWidget):
         self.align_progress.setRange(0, 1)
         self.align_progress.setValue(0)
         self.align_analyze_button.setEnabled(True)
-        self.align_status_label.setText("波形生成失败")
-        self._append_align_log(f"波形生成失败: {message}")
+        bind_text(self.align_status_label, "波形生成失败")
+        self._append_align_log(_t("波形生成失败: {message}", message=message))
         self._refresh_alignment_preview_controls()
         show_fluent_error(self, message)
 
     def _auto_align_waveforms(self) -> None:
         if self.align_auto_task is not None and self.align_auto_task.isRunning():
-            show_fluent_info(self, "当前自动对齐任务还在处理中，请稍等。")
+            show_fluent_info(self, _t("当前自动对齐任务还在处理中，请稍等。"))
             return
         if self.waveform_view.video_waveform is None or self.waveform_view.audio_waveform is None:
-            show_fluent_error(self, "请先生成波形。")
+            show_fluent_error(self, _t("请先生成波形。"))
             return
 
         video_start_seconds, audio_start_seconds = self.waveform_view.source_starts()
@@ -1844,9 +1876,9 @@ class AlignmentPage(QWidget):
         self.align_export_button.setEnabled(False)
         self.align_preview_button.setEnabled(False)
         self.align_progress.setRange(0, 0)
-        self.align_status_label.setText("自动对齐中…")
+        bind_text(self.align_status_label, "自动对齐中…")
         self._append_align_log(
-            f"自动对齐分析从当前视图左边界开始: 视频 {video_start_seconds:.3f}s，音频 {audio_start_seconds:.3f}s"
+            _t("自动对齐分析从当前视图左边界开始: 视频 {video_start_seconds:.3f}s，音频 {audio_start_seconds:.3f}s", video_start_seconds=video_start_seconds, audio_start_seconds=audio_start_seconds)
         )
 
         def runner(_logger: Callable[[str], None]) -> AutoAlignResult:
@@ -1868,30 +1900,40 @@ class AlignmentPage(QWidget):
         self.align_progress.setValue(1)
         self.align_analyze_button.setEnabled(True)
         if not isinstance(payload, AutoAlignResult):
-            self._finish_auto_align_failure("自动对齐结果无效。")
+            self._finish_auto_align_failure(_t("自动对齐结果无效。"))
             return
         self.waveform_view.set_offset(payload.target_offset_seconds)
         self.waveform_view.set_playhead(max(0.0, payload.media_offset_seconds), keep_visible=True)
         confidence_percent = int(round(payload.confidence * 100))
-        self.align_status_label.setText(f"自动对齐完成，置信度 {confidence_percent}%")
-        target_label = "字幕视频" if self._is_align_video_target() else "原唱音源"
+        bind_text(self.align_status_label, "自动对齐完成，置信度 {confidence_percent}%", confidence_percent=confidence_percent)
+        target_label = _t("字幕视频") if self._is_align_video_target() else _t("原唱音源")
         self._append_align_log(
-            f"自动对齐完成: 移动{target_label} {format_offset(payload.target_offset_seconds)}，"
-            f"媒体相对偏移 {format_offset(payload.media_offset_seconds)}，置信度 {confidence_percent}%"
+            _t(
+                "自动对齐完成: 移动{target_label} {target_offset}，媒体相对偏移 {media_offset}，置信度 {confidence_percent}%",
+                target_label=target_label,
+                target_offset=format_offset(payload.target_offset_seconds),
+                media_offset=format_offset(payload.media_offset_seconds),
+                confidence_percent=confidence_percent,
+            )
         )
         self._append_align_log(
-            f"自动对齐评分: score={payload.score:.3f}, second={payload.second_score:.3f}, "
-            f"overlap={payload.overlap_seconds:.2f}s, search=±{payload.search_seconds:.0f}s"
+            _t(
+                "自动对齐评分: score={score:.3f}, second={second_score:.3f}, overlap={overlap_seconds:.2f}s, search=±{search_seconds:.0f}s",
+                score=payload.score,
+                second_score=payload.second_score,
+                overlap_seconds=payload.overlap_seconds,
+                search_seconds=payload.search_seconds,
+            )
         )
         if payload.confidence < 0.55:
-            self._append_align_log("自动对齐置信度偏低，建议先试听预览再确认。")
+            self._append_align_log(_t("自动对齐置信度偏低，建议先试听预览再确认。"))
         self._refresh_alignment_preview_controls()
 
     def _finish_auto_align_failure(self, message: str) -> None:
         self.align_progress.setRange(0, 1)
         self.align_progress.setValue(0)
         self.align_analyze_button.setEnabled(True)
-        self.align_status_label.setText("自动对齐失败")
+        bind_text(self.align_status_label, "自动对齐失败")
         self._refresh_alignment_preview_controls()
         show_fluent_error(self, message)
 
@@ -1905,8 +1947,8 @@ class AlignmentPage(QWidget):
         is_video_target = self._is_align_video_target()
         has_waveforms = self.waveform_view.video_waveform is not None and self.waveform_view.audio_waveform is not None
         self._handle_waveform_offset_changed(self.waveform_view.offset_seconds)
-        self.align_drag_offset_radio.setText("移动字幕视频" if is_video_target else "移动原唱音源")
-        self.align_export_button.setText("导出对齐视频" if is_video_target else "导出对齐音频")
+        bind_text(self.align_drag_offset_radio, "移动字幕视频" if is_video_target else "移动原唱音源")
+        bind_text(self.align_export_button, "导出对齐视频" if is_video_target else "导出对齐音频")
         self.align_force_1080p60_check.setEnabled(has_waveforms and is_video_target)
         self.align_force_1080p60_card.setEnabled(has_waveforms and is_video_target)
         self.align_use_video_audio_check.setEnabled(has_waveforms and is_video_target)
@@ -1971,8 +2013,6 @@ class AlignmentPage(QWidget):
             self.align_nudge_panel.setVisible(has_waveforms)
         if hasattr(self, "align_drag_mode_button"):
             self.align_drag_mode_button.setEnabled(has_waveforms)
-        if has_waveforms:
-            self.align_status_label.setText(self.align_status_label.text())
         self._refresh_align_trim_status(self.waveform_view.trim_end_seconds)
         self._apply_alignment_mode_styles()
 
@@ -2001,20 +2041,20 @@ class AlignmentPage(QWidget):
 
     def _refresh_align_trim_status(self, trim_seconds: object) -> None:
         if not self._is_align_video_target():
-            self.align_trim_label.setText("仅在导出字幕视频时生效")
+            self.align_trim_label.setText(_t("仅在导出字幕视频时生效"))
             return
 
         manual_trim = trim_seconds if isinstance(trim_seconds, float) else self.waveform_view.trim_end_seconds
         parts: list[str] = []
         if manual_trim is not None:
-            parts.append(f"手动尾裁到 {manual_trim:.3f}s")
+            parts.append(_t("手动尾裁到 {manual_trim:.3f}s", manual_trim=manual_trim))
         if self.align_trim_to_audio_radio.isChecked():
             auto_trim = self._compute_video_trim_duration()
             if auto_trim is not None and self.waveform_view.audio_waveform is not None:
-                parts.append(f"自动最多保留到音频末尾 {self.waveform_view.audio_waveform.duration:.3f}s")
+                parts.append(_t("自动最多保留到音频末尾 {duration:.3f}s", duration=self.waveform_view.audio_waveform.duration))
             else:
-                parts.append("自动尾裁已开启")
-        self.align_trim_label.setText("；".join(parts) if parts else "未设置")
+                parts.append(_t("自动尾裁已开启"))
+        self.align_trim_label.setText("；".join(parts) if parts else _t("未设置"))
         self._sync_align_tail_trim_controls()
 
     def _sync_align_tail_trim_controls(self) -> None:
@@ -2063,13 +2103,13 @@ class AlignmentPage(QWidget):
         self.align_auto_button.setEnabled(has_waveforms and not is_playing and not is_busy)
         self.align_preview_button.setEnabled(is_playing or (has_waveforms and not is_busy))
         if is_playing:
-            self.align_preview_button.setText("停止")
+            bind_text(self.align_preview_button, "停止")
             self.align_preview_button.setIcon(FIF.PAUSE.icon())
-            self.align_preview_button.setToolTip("停止 (空格)")
+            bind_text(self.align_preview_button, "停止 (空格)", setter="setToolTip")
         else:
-            self.align_preview_button.setText("播放")
+            bind_text(self.align_preview_button, "播放")
             self.align_preview_button.setIcon(FIF.PLAY.icon())
-            self.align_preview_button.setToolTip("播放 (空格)")
+            bind_text(self.align_preview_button, "播放 (空格)", setter="setToolTip")
         self.align_export_button.setEnabled(has_waveforms and not is_playing and not is_busy)
         self.align_stop_export_button.setEnabled(is_exporting)
         if self.align_open_output_button is not None:
@@ -2085,11 +2125,11 @@ class AlignmentPage(QWidget):
             self.align_volume_slider.setEnabled(has_waveforms)
         if not has_inputs and not is_busy and not is_playing:
             if self.align_video_zone.path is None and self.align_audio_zone.path is not None:
-                self.align_status_label.setText("还需导入字幕视频后即可生成波形")
+                bind_text(self.align_status_label, "还需导入字幕视频后即可生成波形")
             elif self.align_video_zone.path is not None and self.align_audio_zone.path is None:
-                self.align_status_label.setText("还需导入原唱音频后即可生成波形")
+                bind_text(self.align_status_label, "还需导入原唱音频后即可生成波形")
             elif self.waveform_view.video_waveform is None and self.waveform_view.audio_waveform is None:
-                self.align_status_label.setText("准备生成波形")
+                bind_text(self.align_status_label, "准备生成波形")
         self._sync_alignment_export_buttons()
 
     def _queue_alignment_preview_volume_refresh(self, _value: int) -> None:
@@ -2113,9 +2153,9 @@ class AlignmentPage(QWidget):
                 continue
             try:
                 path.unlink()
-                self._append_align_log(f"已清理未完成的输出文件: {path}")
+                self._append_align_log(_t("已清理未完成的输出文件: {path}", path=path))
             except OSError as exc:
-                self._append_align_log(f"清理未完成的输出文件失败: {path} ({exc})")
+                self._append_align_log(_t("清理未完成的输出文件失败: {path} ({exc})", path=path, exc=exc))
 
     def _reset_align_export_state(self) -> None:
         self._align_export_cancel_requested = False
@@ -2129,8 +2169,8 @@ class AlignmentPage(QWidget):
             return
         if not self._align_export_cancel_requested:
             self._align_export_cancel_requested = True
-            self.align_status_label.setText("正在停止导出…")
-            self._append_align_log("正在停止导出…")
+            bind_text(self.align_status_label, "正在停止导出…")
+            self._append_align_log(_t("正在停止导出…"))
         process = self._align_export_process
         if process is not None:
             terminate_process(process)
@@ -2140,7 +2180,7 @@ class AlignmentPage(QWidget):
 
     def _start_alignment_preview(self) -> None:
         if self.waveform_view.video_waveform is None or self.waveform_view.audio_waveform is None:
-            show_fluent_error(self, "请先生成波形并完成对齐。")
+            show_fluent_error(self, _t("请先生成波形并完成对齐。"))
             return
         try:
             video_path, audio_path, ffmpeg_dir = self._validate_alignment_inputs()
@@ -2195,21 +2235,21 @@ class AlignmentPage(QWidget):
                 raise
             finally:
                 ffmpeg_process.stdout.close()
-            self._append_align_log(f"预览音量: {int(volume_percent)}%")
+            self._append_align_log(_t("预览音量: {volume}%", volume=int(volume_percent)))
             self.align_preview_process = AlignmentPreviewProcess(
                 ffmpeg_process=ffmpeg_process,
                 ffplay_process=ffplay_process,
             )
         except Exception as exc:  # noqa: BLE001
             self.align_preview_process = None
-            self._append_align_log(f"播放预览失败: {exc}")
-            show_fluent_error(self, f"播放预览失败:\n{exc}")
+            self._append_align_log(_t("播放预览失败: {exc}", exc=exc))
+            show_fluent_error(self, _t("播放预览失败:\n{exc}", exc=exc))
             self._refresh_alignment_preview_controls()
             return
 
         self.align_preview_started_at = time.monotonic()
         self.align_preview_start_seconds = preview_start_seconds
-        self.align_status_label.setText("正在播放预览")
+        bind_text(self.align_status_label, "正在播放预览")
         self.preview_timer.start()
         self._refresh_alignment_preview_controls()
 
@@ -2219,7 +2259,7 @@ class AlignmentPage(QWidget):
             process.stop()
             self.align_preview_process = None
             if log_message:
-                self._append_align_log("播放预览已停止")
+                self._append_align_log(_t("播放预览已停止"))
         self.preview_timer.stop()
         self.align_preview_started_at = 0.0
         self.align_preview_start_seconds = 0.0
@@ -2243,8 +2283,8 @@ class AlignmentPage(QWidget):
         self.align_preview_process = None
         self.align_preview_started_at = 0.0
         self.align_preview_start_seconds = 0.0
-        self.align_status_label.setText("预览播放结束")
-        self._append_align_log("播放预览结束")
+        bind_text(self.align_status_label, "预览播放结束")
+        self._append_align_log(_t("播放预览结束"))
         self._refresh_alignment_preview_controls()
 
     def _resolve_alignment_output_dir(self, video_path: Path) -> Path:
@@ -2268,16 +2308,16 @@ class AlignmentPage(QWidget):
             video_path=video_path,
             audio_path=audio_path,
             extension=".mp4" if is_video_target else ".wav",
-            label="对齐后视频" if is_video_target else "对齐后音频",
+            label=_t("对齐后视频") if is_video_target else _t("对齐后音频"),
             output_dir=self._resolve_alignment_output_dir(video_path),
         )
 
     def _start_aligned_export(self) -> None:
         if self.align_export_task is not None and self.align_export_task.isRunning():
-            show_fluent_info(self, "当前导出任务还在处理中，请稍等。")
+            show_fluent_info(self, _t("当前导出任务还在处理中，请稍等。"))
             return
         if self.waveform_view.video_waveform is None or self.waveform_view.audio_waveform is None:
-            show_fluent_error(self, "请先生成波形并完成对齐。")
+            show_fluent_error(self, _t("请先生成波形并完成对齐。"))
             return
         try:
             video_path, audio_path, ffmpeg_dir = self._validate_alignment_inputs()
@@ -2287,20 +2327,20 @@ class AlignmentPage(QWidget):
                 audio_path=audio_path,
                 is_video_target=is_video_target,
             )
-            output_kind = "对齐视频" if is_video_target else "对齐音频"
+            output_kind = _t("对齐视频") if is_video_target else _t("对齐音频")
             if is_video_target:
                 output_path_text, _ = QFileDialog.getSaveFileName(
                     self,
-                    "导出对齐视频",
+                    _t("导出对齐视频"),
                     str(initial_path),
-                    "MP4 视频 (*.mp4);;Matroska 视频 (*.mkv);;所有文件 (*.*)",
+                    _t("MP4 视频 (*.mp4);;Matroska 视频 (*.mkv);;所有文件 (*.*)"),
                 )
             else:
                 output_path_text, _ = QFileDialog.getSaveFileName(
                     self,
-                    "导出对齐音频",
+                    _t("导出对齐音频"),
                     str(initial_path),
-                    "WAV 音频 (*.wav);;所有文件 (*.*)",
+                    _t("WAV 音频 (*.wav);;所有文件 (*.*)"),
                 )
         except ProcessingError as exc:
             show_fluent_error(self, str(exc))
@@ -2337,7 +2377,7 @@ class AlignmentPage(QWidget):
         self.align_export_button.setEnabled(False)
         self.align_preview_button.setEnabled(False)
         self.align_progress.setRange(0, 0)
-        self.align_status_label.setText("导出中…")
+        bind_text(self.align_status_label, "导出中…")
 
         def runner(logger: Callable[[str], None]) -> list[Path]:
             outputs: list[Path] = []
@@ -2389,7 +2429,7 @@ class AlignmentPage(QWidget):
     def _finish_aligned_export_success(self, output_paths: object) -> None:
         context = self._align_export_handoff_context
         if context is None:
-            self._finish_aligned_export(True, "", output_paths, "对齐文件")
+            self._finish_aligned_export(True, "", output_paths, _t("对齐文件"))
             return
         is_video_target, video_path, audio_path, output_kind = context
         self._finish_aligned_export(
@@ -2405,7 +2445,7 @@ class AlignmentPage(QWidget):
     @Slot(str)
     def _finish_aligned_export_failure(self, message: str) -> None:
         context = self._align_export_handoff_context
-        output_kind = context[3] if context is not None else "对齐文件"
+        output_kind = context[3] if context is not None else _t("对齐文件")
         self._finish_aligned_export(False, message, None, output_kind)
 
     def _finish_aligned_export(
@@ -2426,12 +2466,12 @@ class AlignmentPage(QWidget):
         self.align_analyze_button.setEnabled(True)
         if was_cancelled:
             self._cleanup_incomplete_align_exports()
-            self.align_status_label.setText("导出已停止")
+            bind_text(self.align_status_label, "导出已停止")
             self._refresh_alignment_preview_controls()
             self._reset_align_export_state()
-            self._append_align_log("导出任务已终止，未完成的输出文件已清理。")
+            self._append_align_log(_t("导出任务已终止，未完成的输出文件已清理。"))
             return
-        self.align_status_label.setText("导出完成" if success else "导出失败")
+        bind_text(self.align_status_label, "导出完成" if success else "导出失败")
         self._refresh_alignment_preview_controls()
         self._reset_align_export_state()
         if success and isinstance(output_paths, list):
@@ -2458,7 +2498,7 @@ class AlignmentPage(QWidget):
                 ),
             )
             return
-        self._append_align_log(f"导出失败: {message}")
+        self._append_align_log(_t("导出失败: {message}", message=message))
         show_fluent_error(self, message)
 
     def _offer_alignment_handoff(
@@ -2505,8 +2545,8 @@ class AlignmentPage(QWidget):
                 Path(background_path)
             ):
                 self._host.notify_handoff(
-                    "背景素材已交给字幕渲染",
-                    f"「{Path(background_path).name}」已放入第 5 步字幕视频生成。",
+                    _t("背景素材已交给字幕渲染"),
+                    _t("「{name}」已放入第 5 步字幕视频生成。", name=Path(background_path).name),
                 )
 
         if send_to_hires:
@@ -2514,8 +2554,8 @@ class AlignmentPage(QWidget):
             if vocal_path is not None:
                 self._host.set_on_vocal_path(Path(vocal_path))
                 self._host.notify_handoff(
-                    "原唱音源已交给 Hi-Res",
-                    f"「{Path(vocal_path).name}」已放入第 6 步 Hi-Res 混流的原唱卡。",
+                    _t("原唱音源已交给 Hi-Res"),
+                    _t("「{name}」已放入第 6 步 Hi-Res 混流的原唱卡。", name=Path(vocal_path).name),
                 )
 
     @Slot(int)
@@ -2529,7 +2569,7 @@ class AlignmentPage(QWidget):
             or (self.align_auto_task is not None and self.align_auto_task.isRunning())
             or (self.align_export_task is not None and self.align_export_task.isRunning())
         ):
-            show_fluent_info(self, "当前对齐任务还在处理中，请稍等。")
+            show_fluent_info(self, _t("当前对齐任务还在处理中，请稍等。"))
             return
         self._stop_alignment_preview(log_message=False)
         self.align_video_zone.clear_path()
@@ -2539,13 +2579,13 @@ class AlignmentPage(QWidget):
         self._refresh_media_info_labels()
         self._refresh_align_target_ui()
         self._refresh_alignment_preview_controls()
-        self.align_status_label.setText("准备生成波形")
+        bind_text(self.align_status_label, "准备生成波形")
 
     def _open_align_output_dir(self) -> None:
         video_path = self.align_video_zone.path
         source_path = video_path or self.align_audio_zone.path
         if source_path is None:
-            show_fluent_info(self, "请先选择文件。")
+            show_fluent_info(self, _t("请先选择文件。"))
             return
         try:
             output_dir = self._resolve_alignment_output_dir(video_path) if video_path is not None else source_path.parent

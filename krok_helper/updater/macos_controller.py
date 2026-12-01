@@ -18,13 +18,14 @@ from krok_helper.updater.macos_sparkle import SparkleCallbacks, SparkleSession, 
 from krok_helper.updater.macos_feed import ASSET_NAME, MacDelta, MacFeed
 from krok_helper.updater import macos_transport
 from krok_helper.updater.macos_transport import LocalUpdateServer, PreparedMacUpdate, prepare_in_process
+from krok_helper.updater.progress_text import UpdateStatus, error_detail, localized_update_text
 from krok_helper.updater.progress_window import UpdateProgressWindow
 from krok_helper.updater.settings import UpdaterSettings
 from krok_helper.updater.worker import CheckResult
 
 
 class _PrepareWorker(QThread):
-    progress = pyqtSignal(str)
+    progress = pyqtSignal(object)
 
     def __init__(self, result: CheckResult, settings: UpdaterSettings, parent: QObject, *, feed: MacFeed | None = None, current_build: str = ""):
         super().__init__(parent)
@@ -46,7 +47,7 @@ class _PrepareWorker(QThread):
             receiver, sender = context.Pipe(duplex=False)
             release = self.result.release
             if release is None:
-                raise ValueError("缺少更新版本信息。")
+                raise ValueError(UpdateStatus("缺少更新版本信息。"))
             spec = {
                 "tag": release.tag, "version": release.version,
                 "asset": self.result.primary_asset_name,
@@ -99,12 +100,12 @@ class _PrepareWorker(QThread):
                     self.progress.emit(latest_status)
                     latest_status, last_emit = "", time.monotonic()
                 if not done and not self.process.is_alive() and not receiver.poll():
-                    raise RuntimeError("下载进程提前结束，请重试。")
+                    raise RuntimeError(UpdateStatus("下载进程提前结束，请重试。"))
         except EOFError:
             if not self.cancel_event.is_set():
-                self.error = "下载进程提前结束，请重试。"
+                self.error = UpdateStatus("下载进程提前结束，请重试。")
         except Exception as exc:
-            self.error = str(exc)
+            self.error = error_detail(exc)
         finally:
             if self.process is not None:
                 if self.process.pid is not None:
@@ -153,7 +154,7 @@ class MacUpdateController(QObject):
 
     def start(self, result: CheckResult, settings: UpdaterSettings) -> None:
         self.result, self.settings = result, settings
-        self.progress.set_status("正在获取 macOS 更新签名…")
+        self.progress.set_status(UpdateStatus("正在获取 macOS 更新签名…"))
         self.progress.show()
         plist = self.bundle / "Contents/Info.plist"
         current_build = plistlib.loads(plist.read_bytes()).get("CFBundleVersion", "") if plist.exists() else ""
@@ -166,7 +167,7 @@ class MacUpdateController(QObject):
         if self.completed or self.installing:
             return
         self.cancelled = True
-        self.progress.set_status("正在取消更新…")
+        self.progress.set_status(UpdateStatus("正在取消更新…"))
         self.progress.set_cancellable(False)
         if self.worker:
             self.worker.cancel_event.set()
@@ -210,7 +211,7 @@ class MacUpdateController(QObject):
             )
             self.native.start()
         except Exception as exc:
-            self.finish(str(exc))
+            self.finish(error_detail(exc))
 
     def _request_full(self) -> None:
         if self.completed or self.cancelled or self.full_attempted:
@@ -224,7 +225,7 @@ class MacUpdateController(QObject):
         self.prepared.close()
         self.prepared = None
         self.progress.set_cancellable(True)
-        self.progress.set_status("增量更新不可用，正在下载完整包…")
+        self.progress.set_status(UpdateStatus("增量更新不可用，正在下载完整包…"))
         self.worker = _PrepareWorker(self.result, self.settings, self, feed=feed)
         self.worker.progress.connect(self._update_status, Qt.ConnectionType.QueuedConnection)
         self.worker.finished.connect(self.download_finished)
@@ -279,4 +280,4 @@ class MacUpdateController(QObject):
             self.prepared = None
         QApplication.instance().aboutToQuit.disconnect(self.on_quit)
         self.progress.finish()
-        self.finished.emit("" if self.cancelled else error)
+        self.finished.emit("" if self.cancelled else localized_update_text(error))

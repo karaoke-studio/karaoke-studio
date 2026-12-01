@@ -41,7 +41,6 @@ from qfluentwidgets import (
     TransparentToolButton as FluentTransparentToolButton,
 )
 
-from krok_helper.qfluent_compat import ModelessDialog
 from krok_helper.subtitle_render.domain.paint import MATERIAL_KIND_LABELS, PaintFill
 from krok_helper.subtitle_render.domain.color import linear_rgba, rgba_float, linear_color
 from krok_helper.subtitle_render.frontend.dialogs.fluent_dialogs import (
@@ -64,6 +63,7 @@ from krok_helper.subtitle_render.frontend.properties.controls.layout import (
     property_field,
 )
 from krok_helper.subtitle_render.frontend.widgets.theme import palette, themed
+from ..text import PropertyDialog, add_choice, bind, caption, t
 
 
 class GradientStopsEditor(QWidget):
@@ -606,7 +606,7 @@ class GradientStopsEditor(QWidget):
         self.stopsChanged.emit(list(self._stops))
 
 
-class _GradientStopsPasteDialog(ModelessDialog):
+class _GradientStopsPasteDialog(PropertyDialog):
     """Import portable gradient-stop JSON into the current gradient bar."""
 
     def __init__(
@@ -640,7 +640,7 @@ class _GradientStopsPasteDialog(ModelessDialog):
         layout.addWidget(self.error_label)
 
         button_row, self.apply_button, _cancel_button = fluent_button_row(
-            self, ok_text="应用", cancel_text="取消"
+            self, ok_text=t("应用"), cancel_text=t("取消")
         )
         layout.addLayout(button_row)
         self.text_edit.textChanged.connect(self._validate)
@@ -808,9 +808,7 @@ class RadialGradientPad(QWidget):
         self.setMinimumWidth(140)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         self.setMouseTracking(True)
-        self.setToolTip(
-            "拖动蓝色中心点调整位置（可移出文字框外），拖动边缘手柄调整横/纵半径；松开自动适配视野，双击恢复居中"
-        )
+        bind(self.setToolTip, "拖动蓝色中心点调整位置（可移出文字框外），拖动边缘手柄调整横/纵半径；松开自动适配视野，双击恢复居中")
 
     @property
     def lock_aspect(self) -> bool:
@@ -1169,11 +1167,11 @@ class RoleFillPagesBuilder:
         combo = self._combo_factory(parent)
         compact_property_control(combo)
         for label, value in self._SPACE_ITEMS:
-            combo.addItem(label, value)
+            add_choice(combo, label, value)
         combo.setCurrentIndex(combo.findData("glyph"))
         combo.setObjectName("SubtitleGradientSpaceCombo")
-        combo.setAccessibleName("渐变范围")
-        combo.setToolTip("单字：每个字与每个注音独立显示完整渐变（默认）；整行：按同角色整行（含注音）包围盒映射")
+        bind(combo.setAccessibleName, "渐变范围")
+        bind(combo.setToolTip, "单字：每个字与每个注音独立显示完整渐变（默认）；整行：按同角色整行（含注音）包围盒映射")
 
         def scope_style() -> str:
             """用主题强调色标出范围选项，并给键盘焦点保留独立轮廓。"""
@@ -1215,7 +1213,7 @@ class RoleFillPagesBuilder:
         layout = QVBoxLayout(field)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(4)
-        title = QLabel(label, field)
+        title = caption(QLabel(label, field))
         themed(
             title,
             lambda: f"color: {palette().accent_primary}; font-size: 9pt; font-weight: 600;",
@@ -1227,8 +1225,8 @@ class RoleFillPagesBuilder:
     @staticmethod
     def _make_quick_angle_button(label: str, tooltip: str, parent: QWidget) -> QToolButton:
         btn = QToolButton(parent)
-        btn.setText(label)
-        btn.setToolTip(tooltip)
+        bind(btn.setText, label)
+        bind(btn.setToolTip, tooltip)
         btn.setFixedSize(32, 30)
         btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         btn.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -1302,9 +1300,9 @@ class RoleFillPagesBuilder:
         gradient_actions_layout = QHBoxLayout(host._gradient_actions_row)
         gradient_actions_layout.setContentsMargins(0, 0, 0, 0)
         gradient_actions_layout.setSpacing(4)
-        host._gradient_path_btn = FluentPushButton("勾勒渐变", host._gradient_actions_row)
-        host._gradient_path_btn.setAccessibleName("勾勒渐变")
-        host._gradient_path_btn.setToolTip("在色盘上绘制颜色路线，自动生成渐变关键点")
+        host._gradient_path_btn = caption(FluentPushButton("勾勒渐变", host._gradient_actions_row))
+        bind(host._gradient_path_btn.setAccessibleName, "勾勒渐变")
+        bind(host._gradient_path_btn.setToolTip, "在色盘上绘制颜色路线，自动生成渐变关键点")
         host._gradient_path_btn.clicked.connect(host._edit_gradient_path)
         gradient_actions_layout.addWidget(host._gradient_path_btn)
         for name, icon, label, callback in (
@@ -1312,8 +1310,8 @@ class RoleFillPagesBuilder:
             ("_gradient_paste_btn", FIF.PASTE, "粘贴渐变信息", host._gradient_editor.paste_clipboard_info),
         ):
             button = FluentTransparentToolButton(icon, host._gradient_actions_row)
-            button.setToolTip(label)
-            button.setAccessibleName(label)
+            bind(button.setToolTip, label)
+            bind(button.setAccessibleName, label)
             button.setFixedSize(26, 26)
             button.setCursor(Qt.CursorShape.PointingHandCursor)
             button.clicked.connect(callback)
@@ -1340,8 +1338,8 @@ class RoleFillPagesBuilder:
             host._set_gradient_stop_position
         )
         host._gradient_stop_delete_btn = FluentTransparentToolButton(FIF.DELETE, page)
-        host._gradient_stop_delete_btn.setToolTip("删除关键点")
-        host._gradient_stop_delete_btn.setAccessibleName("删除关键点")
+        bind(host._gradient_stop_delete_btn.setToolTip, "删除关键点")
+        bind(host._gradient_stop_delete_btn.setAccessibleName, "删除关键点")
         host._gradient_stop_delete_btn.setFixedSize(30, 30)
         host._gradient_stop_delete_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         host._gradient_stop_delete_btn.clicked.connect(
@@ -1450,11 +1448,9 @@ class RoleFillPagesBuilder:
             )
         )
         host._radial_space_field = self._make_space_field(host._radial_space_combo)
-        host._radial_lock_aspect_check = CheckBox("等比", radial_bottom_row)
+        host._radial_lock_aspect_check = caption(CheckBox("等比", radial_bottom_row))
         host._radial_lock_aspect_check.setChecked(True)
-        host._radial_lock_aspect_check.setToolTip(
-            "勾选时拖动手柄保持横纵半径比例一致；取消可自由拉伸椭圆"
-        )
+        bind(host._radial_lock_aspect_check.setToolTip, "勾选时拖动手柄保持横纵半径比例一致；取消可自由拉伸椭圆")
         host._radial_lock_aspect_check.toggled.connect(
             host._radial_pad.set_lock_aspect
         )
@@ -1474,14 +1470,12 @@ class RoleFillPagesBuilder:
         host._gradient_radial_options_grid.hide()
         footer_layout.addWidget(host._gradient_radial_options_grid)
 
-        host._ruby_horizontal_gradient_with_main_check = CheckBox(
+        host._ruby_horizontal_gradient_with_main_check = caption(CheckBox(
             "注音与主文字共享横向渐变",
             host._gradient_footer,
-        )
+        ))
         host._ruby_horizontal_gradient_with_main_check.setChecked(True)
-        host._ruby_horizontal_gradient_with_main_check.setToolTip(
-            "开启后，注音与下方主文字使用同一个整行横向渐变范围，颜色进度保持一致。"
-        )
+        bind(host._ruby_horizontal_gradient_with_main_check.setToolTip, "开启后，注音与下方主文字使用同一个整行横向渐变范围，颜色进度保持一致。")
         host._ruby_horizontal_gradient_with_main_check.toggled.connect(
             lambda checked: host._update_style(
                 ruby_horizontal_gradient_with_main=checked
@@ -1541,8 +1535,8 @@ class RoleFillPagesBuilder:
             ("_split_paste_btn", FIF.PASTE, "粘贴拼色信息", host._split_editor.paste_clipboard_info),
         ):
             button = FluentTransparentToolButton(icon, host._split_actions_row)
-            button.setToolTip(label)
-            button.setAccessibleName(label)
+            bind(button.setToolTip, label)
+            bind(button.setAccessibleName, label)
             button.setFixedSize(26, 26)
             button.setCursor(Qt.CursorShape.PointingHandCursor)
             button.clicked.connect(callback)
@@ -1569,8 +1563,8 @@ class RoleFillPagesBuilder:
             host._set_split_stop_position
         )
         host._split_stop_delete_btn = FluentTransparentToolButton(FIF.DELETE, page)
-        host._split_stop_delete_btn.setToolTip("删除分段点")
-        host._split_stop_delete_btn.setAccessibleName("删除分段点")
+        bind(host._split_stop_delete_btn.setToolTip, "删除分段点")
+        bind(host._split_stop_delete_btn.setAccessibleName, "删除分段点")
         host._split_stop_delete_btn.setFixedSize(30, 30)
         host._split_stop_delete_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         host._split_stop_delete_btn.clicked.connect(
@@ -1670,7 +1664,7 @@ class RoleFillPagesBuilder:
                 image_path=host._paint_image_path_edit.text()
             )
         )
-        host._paint_image_browse_btn = FluentPushButton("浏览...", page)
+        host._paint_image_browse_btn = caption(FluentPushButton("浏览...", page))
         host._paint_image_browse_btn.setMinimumHeight(32)
         host._paint_image_browse_btn.clicked.connect(host._choose_paint_image)
         host._paint_image_scale_spin = self._spin_factory(1, 1000, suffix=" %")
@@ -1707,10 +1701,8 @@ class RoleFillPagesBuilder:
         )
         compact_property_control(host._paint_material_kind_combo)
         for value, label in MATERIAL_KIND_LABELS.items():
-            host._paint_material_kind_combo.addItem(label, value)
-        host._paint_material_kind_combo.setToolTip(
-            "内置表面材质（仅 Skia 渲染生效，其余后端按主色调纯色回退，透明导出安全）"
-        )
+            add_choice(host._paint_material_kind_combo, label, value)
+        bind(host._paint_material_kind_combo.setToolTip, "内置表面材质（仅 Skia 渲染生效，其余后端按主色调纯色回退，透明导出安全）")
         host._paint_material_kind_combo.currentIndexChanged.connect(
             lambda _index: host._update_current_fill(
                 material_kind=str(host._paint_material_kind_combo.currentData() or "chrome")
@@ -1718,11 +1710,11 @@ class RoleFillPagesBuilder:
         )
 
         host._paint_material_color_btn = host._paint_color_button("color", "#FFFFFF")
-        host._paint_material_color_btn.setToolTip("材质基础色调")
+        bind(host._paint_material_color_btn.setToolTip, "材质基础色调")
         host._paint_material_spot_color_btn = host._paint_color_button("material_spot_color", "#000000")
-        host._paint_material_spot_color_btn.setToolTip("斑点与划痕颜色；直接选色即可改为自定义颜色")
-        host._paint_material_spot_auto = CheckBox("自动")
-        host._paint_material_spot_auto.setToolTip("自动使用主色调的反色；取消后可独立设置斑点颜色")
+        bind(host._paint_material_spot_color_btn.setToolTip, "斑点与划痕颜色；直接选色即可改为自定义颜色")
+        host._paint_material_spot_auto = caption(CheckBox("自动"))
+        bind(host._paint_material_spot_auto.setToolTip, "自动使用主色调的反色；取消后可独立设置斑点颜色")
         host._paint_material_spot_auto.setChecked(True)
         host._paint_material_spot_auto.toggled.connect(
             lambda automatic: host._update_current_fill(
@@ -1732,11 +1724,9 @@ class RoleFillPagesBuilder:
 
         host._paint_material_space_combo = WheelFocusedComboBox(page)
         compact_property_control(host._paint_material_space_combo)
-        host._paint_material_space_combo.addItem("整行", "line")
-        host._paint_material_space_combo.addItem("单字", "glyph")
-        host._paint_material_space_combo.setToolTip(
-            "整行=光泽/纹理跨越整句连贯流动；单字=每个字独立映射材质"
-        )
+        add_choice(host._paint_material_space_combo, "整行", "line")
+        add_choice(host._paint_material_space_combo, "单字", "glyph")
+        bind(host._paint_material_space_combo.setToolTip, "整行=光泽/纹理跨越整句连贯流动；单字=每个字独立映射材质")
         host._paint_material_space_combo.currentIndexChanged.connect(
             lambda _index: host._update_current_fill(
                 gradient_space=str(host._paint_material_space_combo.currentData() or "line")
@@ -1752,7 +1742,7 @@ class RoleFillPagesBuilder:
             host._paint_material_speed_control.setValue(40)
         finally:
             host._paint_material_speed_control.blockSignals(False)
-        host._paint_material_speed_control.setToolTip("反光流动或明暗闪烁速度；熔岩余烬只改变热光明暗，裂纹保持固定")
+        bind(host._paint_material_speed_control.setToolTip, "反光流动或明暗闪烁速度；熔岩余烬只改变热光明暗，裂纹保持固定")
         host._paint_material_speed_control.valueChanged.connect(
             lambda value: host._update_current_fill(material_speed_pct=value)
         )
@@ -1761,7 +1751,7 @@ class RoleFillPagesBuilder:
         )
         host._paint_material_size_control.set_slider_range(25, 300)
         host._paint_material_size_control.setValue(100)
-        host._paint_material_size_control.setToolTip("只调整斑点与划痕的大小，不改变其数量或中心位置")
+        bind(host._paint_material_size_control.setToolTip, "只调整斑点与划痕的大小，不改变其数量或中心位置")
         host._paint_material_size_control.valueChanged.connect(
             lambda value: host._update_current_fill(material_size_pct=value)
         )
@@ -1775,7 +1765,7 @@ class RoleFillPagesBuilder:
             host._paint_material_scale_control.setValue(100)
         finally:
             host._paint_material_scale_control.blockSignals(False)
-        host._paint_material_scale_control.setToolTip("材质纹理频率、网点颗粒或星尘密度")
+        bind(host._paint_material_scale_control.setToolTip, "材质纹理频率、网点颗粒或星尘密度")
         host._paint_material_scale_control.valueChanged.connect(
             lambda value: host._update_current_fill(material_scale_pct=value)
         )

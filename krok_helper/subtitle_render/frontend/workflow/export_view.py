@@ -36,6 +36,7 @@ from qfluentwidgets import (
     ToolButton as FluentToolButton,
 )
 
+from krok_helper.localization import LocalizedText
 from krok_helper.qfluent_compat import ModelessDialog
 from krok_helper.subtitle_render.engine.export.encoder_select import (
     CODEC_H264,
@@ -72,6 +73,7 @@ from krok_helper.subtitle_render.frontend.preview.player_window import AspectRat
 from krok_helper.subtitle_render.frontend.widgets.canvas_preset import (
     CanvasSizePresetController,
 )
+from krok_helper.subtitle_render.frontend.workflow.ui_text import WorkflowLanguageMixin, add_choice, bind, caption, t
 
 EXPORT_DIR_SOURCE_VIDEO = "source_video"
 EXPORT_DIR_CUSTOM = "custom"
@@ -132,7 +134,7 @@ def make_export_card(
     layout = QVBoxLayout(card)
     layout.setContentsMargins(20, 14, 20, 16)
     layout.setSpacing(10)
-    header = StrongBodyLabel(title_text)
+    header = caption(StrongBodyLabel(title_text))
     theme_labels.append(header)
     header_row = QHBoxLayout()
     header_row.setContentsMargins(0, 0, 0, 0)
@@ -231,7 +233,7 @@ def make_labeled_export_control(
     layout = QVBoxLayout(box)
     layout.setContentsMargins(0, 0, 0, 0)
     layout.setSpacing(4)
-    label = CaptionLabel(label_text)
+    label = caption(CaptionLabel(label_text))
     theme_labels.append(label)
     layout.addWidget(label)
     layout.addWidget(control)
@@ -243,7 +245,7 @@ def sync_export_preset_enabled(encoder_combo, preset_combo) -> None:
     mode = str(encoder_combo.currentData() or ENCODER_CPU)
     cpu_possible = mode in (ENCODER_CPU, ENCODER_AUTO)
     preset_combo.setEnabled(cpu_possible)
-    preset_combo.setToolTip(
+    bind(preset_combo.setToolTip,
         "" if cpu_possible else "CPU preset 仅在 CPU / libx264 编码时生效。"
     )
 
@@ -285,7 +287,7 @@ def nearest_existing_directory(raw: str | Path) -> str:
     return str(Path.home())
 
 
-class ExportLocationDialog(ModelessDialog):
+class ExportLocationDialog(WorkflowLanguageMixin, ModelessDialog):
     """字幕视频导出目录与文件名偏好。"""
 
     def __init__(
@@ -297,17 +299,17 @@ class ExportLocationDialog(ModelessDialog):
         name_template: str = DEFAULT_EXPORT_NAME_TEMPLATE,
     ) -> None:
         super().__init__(parent)
-        self.setWindowTitle("导出视频位置与命名")
+        bind(self.setWindowTitle, "导出视频位置与命名")
         self.setWindowModality(Qt.WindowModality.NonModal)
         self.setMinimumWidth(520)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(20, 18, 20, 18)
         layout.setSpacing(12)
 
-        title = StrongBodyLabel("导出视频位置", self)
+        title = caption(StrongBodyLabel("导出视频位置", self))
         layout.addWidget(title)
-        self.source_radio = FluentRadioButton("保存在字幕视频所在目录", self)
-        self.custom_radio = FluentRadioButton("保存在指定目录", self)
+        self.source_radio = caption(FluentRadioButton("保存在字幕视频所在目录", self))
+        self.custom_radio = caption(FluentRadioButton("保存在指定目录", self))
         group = QButtonGroup(self)
         group.addButton(self.source_radio)
         group.addButton(self.custom_radio)
@@ -319,37 +321,31 @@ class ExportLocationDialog(ModelessDialog):
         directory_row.setSpacing(8)
         self.directory_edit = FluentLineEdit(self)
         self.directory_edit.setReadOnly(True)
-        self.directory_edit.setPlaceholderText("选择指定目录")
+        bind(self.directory_edit.setPlaceholderText, "选择指定目录")
         self.directory_edit.setText(custom_dir)
-        self.browse_button = FluentPushButton(FIF.FOLDER, "浏览", self)
+        self.browse_button = caption(FluentPushButton(FIF.FOLDER, "浏览", self))
         directory_row.addWidget(self.directory_edit, 1)
         directory_row.addWidget(self.browse_button)
         layout.addLayout(directory_row)
 
-        hint = CaptionLabel(
+        hint = caption(CaptionLabel(
             "没有视频素材时，将使用背景素材或字幕文件所在目录。",
             self,
-        )
+        ))
+        hint.setWordWrap(True)
         layout.addWidget(hint)
 
         layout.addSpacing(6)
-        layout.addWidget(StrongBodyLabel("默认文件名", self))
+        layout.addWidget(caption(StrongBodyLabel("默认文件名", self)))
         self.name_template_edit = FluentLineEdit(self)
         self.name_template_edit.setPlaceholderText(DEFAULT_EXPORT_NAME_TEMPLATE)
         self.name_template_edit.setText(name_template)
         layout.addWidget(self.name_template_edit)
 
-        placeholder_lines = "；".join(
-            f"{{{name}}} {desc}" for name, desc in EXPORT_NAME_TEMPLATE_FIELDS.items()
-        )
-        name_hint = CaptionLabel(
-            f"可用占位符：{placeholder_lines}。不用写 .mp4。\n"
-            f"留空则用默认：{DEFAULT_EXPORT_NAME_TEMPLATE}。"
-            "改动只影响之后新载入的素材，不会改掉你已经手填的文件名。",
-            self,
-        )
-        name_hint.setWordWrap(True)
-        layout.addWidget(name_hint)
+        self.name_hint = CaptionLabel(self)
+        self.name_hint.setWordWrap(True)
+        self._refresh_name_hint()
+        layout.addWidget(self.name_hint)
         self.name_error_label = CaptionLabel("", self)
         self.name_error_label.setWordWrap(True)
         self.name_error_label.setVisible(False)
@@ -358,8 +354,8 @@ class ExportLocationDialog(ModelessDialog):
 
         button_row = QHBoxLayout()
         button_row.addStretch(1)
-        cancel_button = FluentPushButton("取消", self)
-        self.ok_button = FluentPrimaryPushButton("确定", self)
+        cancel_button = caption(FluentPushButton("取消", self))
+        self.ok_button = caption(FluentPrimaryPushButton("确定", self))
         cancel_button.clicked.connect(self.reject)
         self.ok_button.clicked.connect(self.accept)
         button_row.addWidget(cancel_button)
@@ -374,12 +370,26 @@ class ExportLocationDialog(ModelessDialog):
         self.browse_button.clicked.connect(self._browse)
         self._sync_controls()
 
+    def _refresh_name_hint(self) -> None:
+        fields = t("；").join(
+            f"{{{name}}} {t(description)}" for name, description in EXPORT_NAME_TEMPLATE_FIELDS.items()
+        )
+        self.name_hint.setText(t(
+            "可用占位符：{fields}。不用写 .mp4。\n留空则用默认：{default}。改动只影响之后新载入的素材，不会改掉你已经手填的文件名。",
+            fields=fields, default=DEFAULT_EXPORT_NAME_TEMPLATE,
+        ))
+
+    def retranslate_ui(self) -> None:
+        super().retranslate_ui()
+        if hasattr(self, "name_hint"):
+            self._refresh_name_hint()
+
     def _browse(self) -> None:
         start = nearest_existing_directory(
             self.directory_edit.text().strip() or str(self._initial_dir)
         )
         selected = QFileDialog.getExistingDirectory(
-            self, "选择字幕视频导出目录", start
+            self, t("选择字幕视频导出目录"), start
         )
         if selected:
             self.directory_edit.setText(selected)
@@ -481,7 +491,7 @@ def scaled_preview_pixmap(
     return pixmap
 
 
-class ExportMonitorView(QLabel):
+class ExportMonitorView(WorkflowLanguageMixin, QLabel):
     """导出预览画面（仿 N3 出力预览）：保持纵横比缩放显示最近合成帧。
 
     无帧时显示占位文案；有帧后 resize 会用原图重新缩放，避免累积模糊。
@@ -510,7 +520,11 @@ class ExportMonitorView(QLabel):
     def clear_frame(self) -> None:
         self._frame = None
         self.setPixmap(QPixmap())
-        self.setText("准备开始导出")
+        self.setText(t("准备开始导出"))
+
+    def retranslate_ui(self) -> None:
+        if getattr(self, "_frame", None) is None:
+            self.setText(t("准备开始导出"))
 
     def _rescale(self) -> None:
         if self._frame is None or self._frame.isNull():
@@ -590,12 +604,12 @@ class ExportWorkspaceControls:
 def sync_export_quality_controls(controls: ExportWorkspaceControls, encoder_mode: str) -> None:
     """Show the encoder's input while retaining both independent values."""
     uses_bitrate = encoder_mode == ENCODER_VIDEOTOOLBOX
-    controls.quality_label.setText("平均码率（Mbps）" if uses_bitrate else "质量值")
+    bind(controls.quality_label.setText, "平均码率（Mbps）" if uses_bitrate else "质量值")
     controls.crf_spin.setVisible(not uses_bitrate)
     controls.bitrate_spin.setVisible(uses_bitrate)
 
 
-class ExportWorkspaceView(QWidget):
+class ExportWorkspaceView(WorkflowLanguageMixin, QWidget):
     """Own the export workspace widgets and report user intent via signals."""
 
     locationSettingsRequested = Signal()
@@ -684,7 +698,7 @@ class ExportWorkspaceView(QWidget):
         settings_layout.setSpacing(12)
 
         location_settings_button = FluentToolButton(FIF.SETTING)
-        location_settings_button.setToolTip("导出视频位置与默认文件名设置")
+        bind(location_settings_button.setToolTip, "导出视频位置与默认文件名设置")
         location_settings_button.setFixedSize(30, 30)
         location_settings_button.setIconSize(QSize(16, 16))
         location_settings_button.clicked.connect(
@@ -700,9 +714,9 @@ class ExportWorkspaceView(QWidget):
         dir_row.setContentsMargins(0, 0, 0, 0)
         dir_row.setSpacing(8)
         directory_edit = FluentLineEdit()
-        directory_edit.setPlaceholderText("选择输出文件夹")
+        bind(directory_edit.setPlaceholderText, "选择输出文件夹")
         directory_edit.editingFinished.connect(self.directoryEditingFinished.emit)
-        browse_button = FluentPushButton(FIF.FOLDER, "浏览")
+        browse_button = caption(FluentPushButton(FIF.FOLDER, "浏览"))
         browse_button.clicked.connect(
             lambda _checked=False: self.browseRequested.emit()
         )
@@ -717,14 +731,12 @@ class ExportWorkspaceView(QWidget):
         format_combo = FluentComboBox()
         format_combo.setMinimumHeight(32)
         for format_value, format_text in EXPORT_FORMAT_CHOICES:
-            format_combo.addItem(format_text, userData=format_value)
-        format_combo.setToolTip(
-            "PNG 序列输出到以导出名命名的独立子文件夹（名称_000001.png 起）；"
+            add_choice(format_combo, format_text, userData=format_value)
+        bind(format_combo.setToolTip, "PNG 序列输出到以导出名命名的独立子文件夹（名称_000001.png 起）；"
             "透明视频两种编码均带 alpha 通道：ProRes 4444 体积大但剪辑软件"
             "兼容性最好（推荐），QuickTime 动画无损且体积小——注意多数播放器"
             "不合成透明视频的 alpha（显示为黑底），属正常现象，导入剪辑软件"
-            "即为透明。"
-        )
+            "即为透明。")
         format_combo.currentIndexChanged.connect(
             lambda _index: self.formatChanged.emit()
         )
@@ -737,7 +749,7 @@ class ExportWorkspaceView(QWidget):
         name_row.setContentsMargins(0, 0, 0, 0)
         name_row.setSpacing(8)
         name_edit = FluentLineEdit()
-        name_edit.setPlaceholderText("文件名（默认：视频文件名_yurika出力）")
+        bind(name_edit.setPlaceholderText, "文件名（默认：视频文件名_yurika出力）")
         name_suffix = QLabel(".mp4")
         name_suffix.setObjectName("SrExportExtBadge")
         themed(
@@ -765,7 +777,7 @@ class ExportWorkspaceView(QWidget):
             theme_labels,
             icon=FIF.VIDEO,
         )
-        sync_hint = QLabel("宽度 / 高度 / 帧率与预览页的「画面」设置双向联动。")
+        sync_hint = caption(QLabel("宽度 / 高度 / 帧率与预览页的「画面」设置双向联动。"))
         sync_hint.setObjectName("SrExportSyncHint")
         sync_hint.setWordWrap(True)
         themed(
@@ -792,11 +804,11 @@ class ExportWorkspaceView(QWidget):
         )
         fps_combo = FluentComboBox()
         fps_combo.setMinimumHeight(32)
-        fps_combo.addItem("跟随原视频", userData="source")
-        fps_combo.addItem("原视频 2×", userData="source_2x")
+        add_choice(fps_combo, "跟随原视频", userData="source")
+        add_choice(fps_combo, "原视频 2×", userData="source_2x")
         for fps in fps_options:
             fps_combo.addItem(f"{fps} fps", userData=fps)
-        fps_combo.addItem("自定义", userData="custom")
+        add_choice(fps_combo, "自定义", userData="custom")
         fps_combo.setCurrentIndex(fps_combo.findData(60))
         fps_spin = FluentDoubleSpinBox()
         fps_spin.setRange(0.01, 1000)
@@ -805,7 +817,7 @@ class ExportWorkspaceView(QWidget):
         fps_spin.setSuffix(" fps")
         fps_spin.setKeyboardTracking(False)
         fps_spin.setMinimumHeight(32)
-        fps_combo.setToolTip("2× 按原视频帧率计算；背景复制帧，字幕按输出帧率渲染。")
+        bind(fps_combo.setToolTip, "2× 按原视频帧率计算；背景复制帧，字幕按输出帧率渲染。")
         # 常用格式与宽高同行；输入框保持窄宽度，由下拉项短文案控制整体宽度。
         params_row.addWidget(
             make_labeled_export_control("分辨率", size_preset_combo, theme_labels)
@@ -828,22 +840,20 @@ class ExportWorkspaceView(QWidget):
         encode_row.setSpacing(10)
         encoder_combo = FluentComboBox()
         encoder_combo.setMinimumHeight(32)
-        encoder_combo.addItem("CPU 软编", userData=ENCODER_CPU)
-        encoder_combo.addItem("自动硬编", userData=ENCODER_AUTO)
+        add_choice(encoder_combo, "CPU 软编", userData=ENCODER_CPU)
+        add_choice(encoder_combo, "自动硬编", userData=ENCODER_AUTO)
         encoder_combo.addItem("Apple VideoToolbox", userData=ENCODER_VIDEOTOOLBOX)
         encoder_combo.addItem("NVIDIA NVENC", userData=ENCODER_NVENC)
         encoder_combo.addItem("Intel QSV", userData=ENCODER_QSV)
         encoder_combo.addItem("AMD AMF (QVBR)", userData=ENCODER_AMF_QVBR)
         encoder_combo.addItem("AMD AMF (CQP)", userData=ENCODER_AMF_CQP)
-        encoder_combo.addItem("骁龙TermuxVA", userData=ENCODER_ADRENO_TERMUXVA)
-        encoder_combo.addItem("其他TermuxVA", userData=ENCODER_MAIL_TERMUXVA)
-        encoder_combo.setToolTip(
-            "AMD 显卡的两个档位：QVBR 把质量值换算成质量等级，体积更可控；"
+        add_choice(encoder_combo, "骁龙TermuxVA", userData=ENCODER_ADRENO_TERMUXVA)
+        add_choice(encoder_combo, "其他TermuxVA", userData=ENCODER_MAIL_TERMUXVA)
+        bind(encoder_combo.setToolTip, "AMD 显卡的两个档位：QVBR 把质量值换算成质量等级，体积更可控；"
             "CQP 与 NicoKaraMaker3 相同，质量值直接作为固定量化参数，"
             "画质上限更高，但数值越小文件越大，0 接近无损、体积会非常大。"
             "TermuxVA两个档位仅限 安卓termux+任意容器linux+termux:X11前端。"
-            "高通可用骁龙选项，天玑等mail gpu可尝试其他"
-        )
+            "高通可用骁龙选项，天玑等mail gpu可尝试其他")
         encoder_combo.currentIndexChanged.connect(
             lambda _index: self.encoderChanged.emit()
         )
@@ -851,9 +861,7 @@ class ExportWorkspaceView(QWidget):
         codec_combo.setMinimumHeight(32)
         codec_combo.addItem("H.264 (AVC)", userData=CODEC_H264)
         codec_combo.addItem("H.265 (HEVC)", userData=CODEC_HEVC)
-        codec_combo.setToolTip(
-            "H.265 同画质体积更小，但编码更慢、老设备兼容性略差。"
-        )
+        bind(codec_combo.setToolTip, "H.265 同画质体积更小，但编码更慢、老设备兼容性略差。")
         codec_combo.currentIndexChanged.connect(
             lambda _index: self.codecChanged.emit()
         )
@@ -874,13 +882,11 @@ class ExportWorkspaceView(QWidget):
             preset_combo.addItem(preset, userData=preset)
         preset_combo.setCurrentText("medium")
         crf_spin = make_export_spin(0, 51, 18, "")
-        crf_spin.setToolTip(
-            "统一质量值：数值越小画质越高、文件越大；CPU 编码时，18 通常接近视觉无损。"
+        bind(crf_spin.setToolTip, "统一质量值：数值越小画质越高、文件越大；CPU 编码时，18 通常接近视觉无损。"
             "AMD AMF (QVBR) 会在后台换算为对应质量等级，AMD AMF (CQP) 则直接"
             "作为固定量化参数直通；"
             "实际画质和文件大小会因显卡型号、编码器与画面内容而异。"
-            "Termux-va不支持质量控制，1-51映射为码率控制100M-1M"
-        )
+            "Termux-va不支持质量控制，1-51映射为码率控制100M-1M")
         bitrate_spin = make_export_spin(1, 2000, DEFAULT_VIDEO_BITRATE_MBPS, "")
         bitrate_spin.hide()
         quality_row.addWidget(
@@ -894,13 +900,11 @@ class ExportWorkspaceView(QWidget):
 
         render_workers_combo = FluentComboBox()
         render_workers_combo.setMinimumHeight(32)
-        render_workers_combo.addItem("自动（最多 8 进程）", userData=0)
+        add_choice(render_workers_combo, "自动（最多 8 进程）", userData=0)
         for workers in render_worker_options[1:]:
-            render_workers_combo.addItem(f"{workers} 进程", userData=workers)
-        render_workers_combo.setToolTip(
-            "字幕帧渲染进程数。12/16 适合核心数较多且内存充足的电脑；"
-            "进程越多不一定越快，且会明显增加内存占用。"
-        )
+            add_choice(render_workers_combo, "{workers} 进程", userData=workers, workers=workers)
+        bind(render_workers_combo.setToolTip, "字幕帧渲染进程数。12/16 适合核心数较多且内存充足的电脑；"
+            "进程越多不一定越快，且会明显增加内存占用。")
         params_layout.addWidget(
             make_labeled_export_control(
                 "渲染进程",
@@ -911,33 +915,29 @@ class ExportWorkspaceView(QWidget):
         settings_layout.addWidget(params_card)
 
         # 显式 parent 防止可见 CheckBox 在加入布局前短暂成为顶层窗口。
-        native_check = CheckBox("实验：使用 native 字幕渲染器导出", settings_col)
+        native_check = caption(CheckBox("实验：使用 native 字幕渲染器导出", settings_col))
         native_check.setChecked(False)
         native_check.setEnabled(False)
         native_check.setVisible(False)
-        native_check.setToolTip("native 字幕渲染器暂时停用。")
-        skia_backend_check = CheckBox("使用 Skia 后端", settings_col)
+        bind(native_check.setToolTip, "native 字幕渲染器暂时停用。")
+        skia_backend_check = caption(CheckBox("使用 Skia 后端", settings_col))
         skia_backend_check.setChecked(skia_backend_checked)
         skia_backend_check.setVisible(skia_backend_visible)
-        skia_backend_check.setToolTip(
-            "本次运行的字幕预览和导出使用 Skia（GPU 开关分别决定使用 GPU 或 Skia Raster）。\n"
-            "取消勾选将切回旧版兼容渲染器（已停止功能更新，部分新增特效仅在 Skia 后端生效）。"
-        )
-        gpu_preview_check = CheckBox("使用 GPU 渲染字幕预览", settings_col)
+        bind(skia_backend_check.setToolTip, "本次运行的字幕预览和导出使用 Skia（GPU 开关分别决定使用 GPU 或 Skia Raster）。\n"
+            "取消勾选将切回旧版兼容渲染器（已停止功能更新，部分新增特效仅在 Skia 后端生效）。")
+        gpu_preview_check = caption(CheckBox("使用 GPU 渲染字幕预览", settings_col))
         gpu_preview_check.setChecked(gpu_preview_checked)
         gpu_preview_check.setVisible(gpu_controls_visible)
-        gpu_preview_check.setToolTip("开启后使用 GPU 渲染字幕预览，关闭后使用 CPU。")
-        gpu_direct_present_check = CheckBox("GPU 直画上屏（建议开启）", settings_col)
+        bind(gpu_preview_check.setToolTip, "开启后使用 GPU 渲染字幕预览，关闭后使用 CPU。")
+        gpu_direct_present_check = caption(CheckBox("GPU 直画上屏（建议开启）", settings_col))
         gpu_direct_present_check.setChecked(gpu_direct_present_checked)
         gpu_direct_present_check.setVisible(gpu_controls_visible)
-        gpu_direct_present_check.setToolTip(
-            "字幕层由 GPU 直接合成到预览窗口（零回读，最流畅）；"
-            "失败时自动回退到上一项的 shared-memory 路径。"
-        )
-        gpu_export_check = CheckBox("使用 GPU 渲染字幕导出", settings_col)
+        bind(gpu_direct_present_check.setToolTip, "字幕层由 GPU 直接合成到预览窗口（零回读，最流畅）；"
+            "失败时自动回退到上一项的 shared-memory 路径。")
+        gpu_export_check = caption(CheckBox("使用 GPU 渲染字幕导出", settings_col))
         gpu_export_check.setChecked(gpu_controls_visible)
         gpu_export_check.setVisible(gpu_controls_visible)
-        gpu_export_check.setToolTip("仅控制字幕渲染。视频仍由所选编码器输出。")
+        bind(gpu_export_check.setToolTip, "仅控制字幕渲染。视频仍由所选编码器输出。")
         settings_layout.addWidget(skia_backend_check)
         settings_layout.addWidget(gpu_preview_check)
         settings_layout.addWidget(gpu_direct_present_check)
@@ -951,7 +951,7 @@ class ExportWorkspaceView(QWidget):
         monitor_layout.setSpacing(10)
         monitor_header = QHBoxLayout()
         monitor_header.setContentsMargins(0, 0, 0, 0)
-        monitor_title = StrongBodyLabel("导出预览")
+        monitor_title = caption(StrongBodyLabel("导出预览"))
         theme_labels.append(monitor_title)
         eta_label = CaptionLabel("")
         monitor_header.setSpacing(8)
@@ -971,7 +971,7 @@ class ExportWorkspaceView(QWidget):
         )
         monitor_frame.setMinimumSize(240, 135)
         monitor_layout.addWidget(monitor_frame, 1)
-        format_label = CaptionLabel("输出格式: MP4 · H.264 (AVC)")
+        format_label = CaptionLabel(t("输出格式: MP4 · H.264 (AVC)"))
         monitor_layout.addWidget(format_label)
 
         body_row.addWidget(settings_scroll, 0, Qt.AlignmentFlag.AlignTop)
@@ -1000,19 +1000,19 @@ class ExportWorkspaceView(QWidget):
         action_row = QHBoxLayout()
         action_row.setContentsMargins(0, 0, 0, 0)
         action_row.setSpacing(8)
-        start_button = FluentPrimaryPushButton(FIF.PLAY, "开始导出")
+        start_button = caption(FluentPrimaryPushButton(FIF.PLAY, "开始导出"))
         start_button.setMinimumHeight(38)
         start_button.clicked.connect(
             lambda _checked=False: self.startRequested.emit()
         )
-        stop_button = FluentPushButton(FIF.CLOSE, "停止导出")
+        stop_button = caption(FluentPushButton(FIF.CLOSE, "停止导出"))
         stop_button.setMinimumHeight(38)
         stop_button.setEnabled(False)
         stop_button.clicked.connect(
             lambda _checked=False: self.stopRequested.emit()
         )
         action_row.addWidget(start_button, 1)
-        clip_button = FluentPushButton(FIF.CUT, "导出片段…")
+        clip_button = caption(FluentPushButton(FIF.CUT, "导出片段…"))
         clip_button.setMinimumHeight(38)
         clip_button.clicked.connect(lambda _checked=False: self.clipRequested.emit())
         action_row.addWidget(clip_button)
@@ -1061,24 +1061,26 @@ class ExportWorkspaceView(QWidget):
         )
 
 
-def format_eta_seconds(seconds: float) -> str:
+def format_eta_seconds(seconds: float) -> LocalizedText:
     """导出剩余时间的短文案：1 小时 5 分 / 3 分 20 秒 / 45 秒。"""
     total = max(int(round(seconds)), 0)
     if total >= 3600:
-        return f"{total // 3600} 小时 {total % 3600 // 60} 分"
+        return LocalizedText("RenderWorkflow", "{hours} 小时 {minutes} 分", hours=total // 3600, minutes=total % 3600 // 60)
     if total >= 60:
-        return f"{total // 60} 分 {total % 60} 秒"
-    return f"{total} 秒"
+        return LocalizedText("RenderWorkflow", "{minutes} 分 {seconds} 秒", minutes=total // 60, seconds=total % 60)
+    return LocalizedText("RenderWorkflow", "{seconds} 秒", seconds=total)
 
 
-def format_elapsed_seconds(seconds: float) -> str:
+def format_elapsed_seconds(seconds: float) -> LocalizedText:
     """Format a completed export duration with minutes and seconds."""
     total = max(int(round(seconds)), 0)
     hours, remainder = divmod(total, 3600)
     minutes, seconds = divmod(remainder, 60)
     if hours:
-        return f"{hours} 小时 {minutes} 分 {seconds} 秒"
-    return f"{minutes} 分 {seconds} 秒"
+        return LocalizedText(
+            "RenderWorkflow", "{hours} 小时 {minutes} 分 {seconds} 秒", hours=hours, minutes=minutes, seconds=seconds
+        )
+    return LocalizedText("RenderWorkflow", "{minutes} 分 {seconds} 秒", minutes=minutes, seconds=seconds)
 
 
 def format_warning_lines(warnings: list) -> str:
@@ -1088,12 +1090,12 @@ def format_warning_lines(warnings: list) -> str:
     无法在分页排版里找到那一句。
     """
     labels = [
-        warning.label() if hasattr(warning, "label") else f"第 {warning.line_index + 1} 行"
+        warning.label() if hasattr(warning, "label") else t("第 {number} 行", number=warning.line_index + 1)
         for warning in warnings[:4]
     ]
-    text = "、".join(labels)
+    text = t("、").join(labels)
     if len(warnings) > 4:
-        text += f" 等 {len(warnings)} 行"
+        text += t(" 等 {count} 行", count=len(warnings))
     return text
 
 

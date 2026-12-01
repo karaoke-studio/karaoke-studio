@@ -265,16 +265,17 @@ def roll_segment_has_audio(config: RollSegmentConfig) -> bool:
     )
 
 
-def format_roll_source_duration(duration_ms: int) -> str:
+def format_roll_source_duration(duration_ms: int, *, format_message=str.format) -> str:
     """属性页素材时长提示：``【素材时长： hh:mm:ss.ms（xxx.xxx秒）】``。"""
 
     total_ms = max(int(duration_ms or 0), 0)
     hours, remainder = divmod(total_ms, 3_600_000)
     minutes, remainder = divmod(remainder, 60_000)
     seconds, millis = divmod(remainder, 1_000)
-    return (
-        f"【素材时长： {hours:02d}:{minutes:02d}:{seconds:02d}.{millis:03d}"
-        f"（{total_ms / 1000.0:.3f}秒）】"
+    return format_message(
+        "【素材时长： {timecode}（{seconds:.3f}秒）】",
+        timecode=f"{hours:02d}:{minutes:02d}:{seconds:02d}.{millis:03d}",
+        seconds=total_ms / 1000.0,
     )
 
 

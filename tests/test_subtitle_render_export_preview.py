@@ -453,6 +453,94 @@ def test_export_workspace_reports_user_actions_through_its_contract(qapp):
         qapp.processEvents()
 
 
+def test_export_language_switch_preserves_format_draft_and_monitor(qapp, monkeypatch):
+    from PyQt6.QtCore import QEvent, QTranslator
+    from krok_helper import localization
+
+    view = ExportWorkspaceView(
+        fps_options=(60,), render_worker_options=(0, 4),
+        gpu_preview_checked=True, gpu_controls_visible=True,
+    )
+    controls = view.controls
+    try:
+        view.resize(980, 648)
+        view.show()
+        controls.name_edit.setText("MP4 视频")
+        controls.format_combo.setCurrentIndex(1)
+        format_id = controls.format_combo.currentData()
+        signals = QSignalSpy(view.formatChanged)
+        frame = QImage(96, 54, QImage.Format.Format_RGB32)
+        frame.fill(0x035B70)
+        controls.monitor_view.set_frame(frame)
+        controls.progress.setValue(1)
+        for code in ("en_US", "ja_JP"):
+            catalog = QTranslator()
+            assert catalog.load(str(localization._CATALOG_DIR / f"workbench.{code}.qm"))
+            monkeypatch.setattr(localization, "_catalog", catalog)
+            qapp.sendEvent(view, QEvent(QEvent.Type.LanguageChange))
+            qapp.processEvents()
+            assert controls.start_button.text() == localization.tr("RenderWorkflow", "开始导出") != "开始导出"
+            assert controls.format_combo.currentText() == localization.tr("RenderWorkflow", "PNG 序列（透明字幕）")
+            assert controls.format_combo.currentData() == format_id
+            assert not len(signals)
+            assert controls.name_edit.text() == "MP4 视频"
+            assert controls.progress.value() == 1
+            assert not controls.monitor_view.pixmap().isNull()
+            for button in (controls.start_button, controls.stop_button, controls.clip_button):
+                assert button.isVisible() and button.width() >= button.sizeHint().width()
+    finally:
+        view.close()
+        view.deleteLater()
+        qapp.processEvents()
+
+
+def test_elapsed_time_units_retranslate_in_active_export_and_open_completion_dialog(qapp, monkeypatch, tmp_path):
+    from PyQt6.QtCore import QEvent, QTranslator
+    from krok_helper import localization
+    from krok_helper.subtitle_render.frontend import main_window
+    from krok_helper.subtitle_render.frontend.dialogs.fluent_dialogs import FluentMessageDialog
+
+    catalogs = [QTranslator(), QTranslator()]
+    for catalog, code in zip(catalogs, ("en_US", "ja_JP")):
+        assert catalog.load(str(localization._CATALOG_DIR / f"workbench.{code}.qm"))
+    monkeypatch.setattr(main_window, "play_completion_sound", lambda: None)
+    monkeypatch.setattr(localization, "_catalog", None)
+    window = SubtitleRenderWindow(embedded=True, settings_provider=_SettingsProvider())
+    monkeypatch.setattr(main_window, "time", SimpleNamespace(monotonic=lambda: 3725.0))
+    output = tmp_path / "日语字幕.mp4"
+    opened = []
+
+    def check_completion(dialog):
+        opened.append(dialog)
+        for catalog in catalogs:
+            monkeypatch.setattr(localization, "_catalog", catalog)
+            qapp.sendEvent(dialog, QEvent(QEvent.Type.LanguageChange))
+            assert str(output) in dialog.content
+            expected = localization.tr("RenderWorkflow", "{hours} 小时 {minutes} 分 {seconds} 秒")
+            assert expected.format(hours=1, minutes=1, seconds=5) in dialog.content
+            assert "小时" not in dialog.content
+        dialog.reject()
+
+    monkeypatch.setattr(FluentMessageDialog, "exec", check_completion)
+    try:
+        window._export_started_monotonic = 60.0
+        window._apply_render_progress(3665, 7330)
+        for catalog in catalogs:
+            monkeypatch.setattr(localization, "_catalog", catalog)
+            window.retranslate_ui()
+            expected = localization.tr("RenderWorkflow", "{hours} 小时 {minutes} 分")
+            assert expected.format(hours=1, minutes=1) in window._export_eta_label.text()
+            assert "小时" not in window._export_eta_label.text()
+            assert window._export_progress.value() == 3665
+        monkeypatch.setattr(localization, "_catalog", None)
+        window._finish_render_success(output)
+        assert len(opened) == 1
+    finally:
+        window.close()
+        window.deleteLater()
+        qapp.processEvents()
+
+
 def test_export_workspace_actions_reach_window_coordinator(qapp, monkeypatch):
     calls = []
     handlers = {

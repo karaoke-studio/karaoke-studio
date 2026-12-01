@@ -1,4 +1,6 @@
 """Own the Quick layer inside the existing detached preview."""
+
+from krok_helper.subtitle_render.frontend.widgets.text import t
 from PyQt6.QtCore import QObject, pyqtSignal
 from PyQt6.QtQuick import QQuickWindow
 
@@ -16,7 +18,7 @@ class SkiaQuickPreview(QObject):
     def __init__(self, viewport, *, canvas_factory=None):
         super().__init__(viewport)
         if QQuickWindow.graphicsApi() != required_quick_graphics_api():
-            raise RuntimeError('Skia 直画需要在窗口创建前配置 Qt Quick 图形接口')
+            raise RuntimeError(t("Skia 直画需要在窗口创建前配置 Qt Quick 图形接口"))
         self._binary = resolve_skia_renderer_path()
         if canvas_factory is None:
             from .skia_quick_canvas import SkiaQuickCanvas
@@ -95,7 +97,7 @@ class SkiaQuickPreview(QObject):
 
     def _check_graphics(self, backend: str, accepted: bool, hardware: bool) -> None:
         if self.active and (not accepted or (self._require_hardware and not hardware)):
-            self.failed.emit(f'Skia 直画设备不可用（{backend}）')
+            self.failed.emit(t("Skia 直画设备不可用（{backend}）", backend=backend))
 
     def _frame_submitted(self, _revision, _generation, time_ms: int) -> None:
         if self.active:

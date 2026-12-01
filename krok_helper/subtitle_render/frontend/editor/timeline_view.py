@@ -15,6 +15,8 @@ Mac 触控板支持双指水平平移与捏合缩放，手势操作后暂停跟�
 
 from __future__ import annotations
 
+from krok_helper.subtitle_render.frontend.widgets.text import bind, caption, property_text, t
+
 from dataclasses import dataclass, replace
 import math
 import sys
@@ -334,7 +336,7 @@ class TrackTimelineView(QWidget):
         self._pixmap_key: Optional[tuple] = None
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         if sys.platform == "darwin":
-            self.setToolTip("双指左右移动时间轴，捏合缩放；手动操作后暂停跟随播放头 6 秒。")
+            bind(self.setToolTip, "双指左右移动时间轴，捏合缩放；手动操作后暂停跟随播放头 6 秒。")
         # 裸 QWidget 不设此属性时 QSS 背景/边框不会绘制
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         # themed 回调在主题切换时重设 QSS → 顺带触发重绘；缓存 key 含主题色所以会失效重画
@@ -847,11 +849,7 @@ class TrackTimelineView(QWidget):
             input_row.setSpacing(6)
             label = BodyLabel("ms", frame)
             label.setObjectName("TimelineMarginEditorLabel")
-            label.setToolTip(
-                "输入格式自动识别：整数按余量毫秒（200 = 提前 200ms 上屏）；"
-                "时间写法按期望的绝对时刻（1.5 或 0:01.5 = 00:01.500 上屏 / "
-                "消失，1:30.5 = 01:30.500），自动换算所需余量。"
-            )
+            bind(label.setToolTip, "输入格式自动识别：整数按余量毫秒（200 = 提前 200ms 上屏）；时间写法按期望的绝对时刻（1.5 或 0:01.5 = 00:01.500 上屏 / 消失，1:30.5 = 01:30.500），自动换算所需余量。")
             edit = LineEdit(frame)
             edit.setValidator(
                 QRegularExpressionValidator(
@@ -861,7 +859,7 @@ class TrackTimelineView(QWidget):
             edit.setClearButtonEnabled(False)
             edit.setPlaceholderText("1:30.5")
             edit.setFixedWidth(96)
-            ok = PrimaryPushButton("确定", frame)
+            ok = caption(PrimaryPushButton("确定", frame))
             ok.setDefault(True)
             ok.setAutoDefault(True)
             input_row.addWidget(edit, 1)
@@ -869,10 +867,8 @@ class TrackTimelineView(QWidget):
             input_row.addWidget(ok)
             action_row = QHBoxLayout()
             action_row.setSpacing(6)
-            reset = PushButton("恢复自动", frame)
-            reset.setToolTip(
-                "清除本侧的手动覆盖，恢复按全局提前入场 / 延迟退场自动计算"
-            )
+            reset = caption(PushButton("恢复自动", frame))
+            bind(reset.setToolTip, "清除本侧的手动覆盖，恢复按全局提前入场 / 延迟退场自动计算")
             action_row.addWidget(reset)
             action_row.addStretch(1)
             layout.addLayout(input_row)
@@ -1022,7 +1018,7 @@ class TrackTimelineView(QWidget):
         painter.drawText(
             self.rect(),
             Qt.AlignmentFlag.AlignCenter,
-            "字幕轨道\n加载字幕后按 T1 / T2 / T3 轨道显示字符级时间色块",
+            t("字幕轨道\n加载字幕后按 T1 / T2 / T3 轨道显示字符级时间色块"),
         )
 
     def _render_static_pixmap(self) -> QPixmap:
@@ -1227,7 +1223,7 @@ class TrackTimelineView(QWidget):
     def _row_badge_text(block: LineBlock) -> str:
         label = block.display_row.label if block.display_row is not None else ""
         if block.wipe_warning is not None:
-            return f"! {label} 走字受挤压".strip()
+            return t("! {label} 走字受挤压", label=label).strip()
         return label
 
     @staticmethod
@@ -1465,8 +1461,8 @@ class TrackTimelineView(QWidget):
         event.accept()
 
     def _add_color_menu(self, menu: RoundMenu) -> None:
-        submenu = RoundMenu("着色方式", menu)
-        for mode, label in (("row", "按显示行"), ("singer", "按演唱者")):
+        submenu = RoundMenu(t("着色方式"), menu)
+        for mode, label in (("row", t("按显示行")), ("singer", t("按演唱者"))):
             action = Action(label, submenu)
             action.setCheckable(True)
             action.setChecked(self._color_mode == mode)
@@ -1481,10 +1477,10 @@ class TrackTimelineView(QWidget):
     ) -> None:
         line = self._track_refs[lane_index].lines[block.line_index]
         menu = RoundMenu(parent=self)
-        action = Action("反向走字", menu)
+        action = Action(t("反向走字"), menu)
         action.setCheckable(True)
         action.setChecked(bool(line.wipe_reverse))
-        action.setToolTip("反向消费本行时间戳（横排从右往左、竖排从下往上走字）")
+        action.setToolTip(t("反向消费本行时间戳（横排从右往左、竖排从下往上走字）"))
         action.triggered.connect(
             lambda _checked=False, li=lane_index, ri=block.line_index: (
                 self._toggle_wipe_reverse(li, ri)
@@ -1494,15 +1490,15 @@ class TrackTimelineView(QWidget):
         menu.addSeparator()
         # 挂载行开关（三态子菜单）：与歌词列表右键同一套选项。
         for fx_title, fx_field, fx_signal in (
-            ("音量柱特效", "volume_head_override", self.volumeHostEdited),
-            ("指示灯特效", "lit_head_override", self.litHostEdited),
+            (t("音量柱特效"), "volume_head_override", self.volumeHostEdited),
+            (t("指示灯特效"), "lit_head_override", self.litHostEdited),
         ):
             fx_menu = RoundMenu(fx_title, menu)
             current = getattr(line, fx_field, None)
             for fx_label, fx_value, fx_tip in (
-                ("跟随默认（段首）", None, "默认模式：只挂每段第一行"),
-                ("强制开启", True, "本行强制挂载（非段首行也生效）"),
-                ("强制关闭", False, "本行强制不挂（段首行也不挂）"),
+                (t("跟随默认（段首）"), None, t("默认模式：只挂每段第一行")),
+                (t("强制开启"), True, t("本行强制挂载（非段首行也生效）")),
+                (t("强制关闭"), False, t("本行强制不挂（段首行也不挂）")),
             ):
                 fx_action = Action(fx_label, fx_menu)
                 fx_action.setCheckable(True)
@@ -1688,22 +1684,21 @@ class TrackTimelineView(QWidget):
         show_ms, hide_ms = self._selected_window(lane_index, block)
         if entry:
             animation = effective.entry_anim
-            label = effect_label("entry", animation)
+            label = property_text(effect_label("entry", animation))
             # 余量 = 把手框本身的宽度（上屏 → 开始走字），与特效时长各算各的
             margin_ms = max(block.start_ms - show_ms, 0)
             duration_ms = min(max(int(effective.entry_lead_ms), 0), margin_ms)
-            phase = "入场"
+            phase = t("入场")
             range_start, range_end = show_ms, block.start_ms
         else:
             animation = effective.exit_anim
-            label = effect_label("exit", animation)
+            label = property_text(effect_label("exit", animation))
             margin_ms = max(hide_ms - block.end_ms, 0)
             duration_ms = min(max(int(effective.exit_fade_ms), 0), margin_ms)
-            phase = "退场"
+            phase = t("退场")
             range_start, range_end = block.end_ms, hide_ms
         head = (
-            f"{phase}覆盖：{_format_precise_ms(range_start)} → "
-            f"{_format_precise_ms(range_end)}（{margin_ms} ms）"
+            t("{phase}覆盖：{range_start} → {range_end}（{margin_ms} ms）", phase=phase, range_start=_format_precise_ms(range_start), range_end=_format_precise_ms(range_end), margin_ms=margin_ms)
         )
         if animation == "none":
             text = f"{head}：{label}"
@@ -1924,27 +1919,30 @@ def _parse_margin_text_ms(text: str) -> int:
 
 def _line_block_tooltip(block: LineBlock) -> str:
     singer = f"{block.singer_label}：" if block.singer_label else ""
-    reverse = "\n反向走字（右键可取消）" if block.wipe_reverse else ""
+    reverse = t("\n反向走字（右键可取消）") if block.wipe_reverse else ""
     volume = (
-        "\n音量柱特效：强制开" if block.volume_head is True
-        else "\n音量柱特效：强制关" if block.volume_head is False
+        t("\n音量柱特效：强制开") if block.volume_head is True
+        else t("\n音量柱特效：强制关") if block.volume_head is False
         else ""
     )
     lit = (
-        "\n指示灯特效：强制开" if block.lit_head is True
-        else "\n指示灯特效：强制关" if block.lit_head is False
+        t("\n指示灯特效：强制开") if block.lit_head is True
+        else t("\n指示灯特效：强制关") if block.lit_head is False
         else ""
     )
     row = block.display_row
+    layout_name = row.layout_name if row else ""
+    if row is not None and row.layout_id == "default":
+        if layout_name == f"{row.count} 行布局（默认）":
+            layout_name = t("{lines} 行布局（默认）", lines=row.count)
+        elif layout_name == "单行布局":
+            layout_name = t(layout_name)
     position = (
-        f"\n{row.layout_name} · 第 {row.row + 1}/{row.count} 行"
+        t("\n{layout_name} · 第 {row}/{count} 行", layout_name=layout_name, row=row.row + 1, count=row.count)
         if row is not None else ""
     )
     return (
-        f"开始：{_format_precise_ms(block.start_ms)}\n"
-        f"结束：{_format_precise_ms(block.end_ms)}\n"
-        f"{singer}{block.text}{position}{reverse}{volume}{lit}"
-        f"{_wipe_warning_tooltip(block)}"
+        t("开始：{start_ms}\n结束：{end_ms}\n{singer}{value}{position}{reverse}{volume}{lit}{block}", start_ms=_format_precise_ms(block.start_ms), end_ms=_format_precise_ms(block.end_ms), singer=singer, value=block.text, position=position, reverse=reverse, volume=volume, lit=lit, block=_wipe_warning_tooltip(block))
     )
 
 
@@ -1953,10 +1951,5 @@ def _wipe_warning_tooltip(block: LineBlock) -> str:
     if warning is None:
         return ""
     return (
-        "\n\n⚠ 走字受挤压：为给下一句让位，本句在走字完成前退场。"
-        f"\n退场开始：{_format_precise_ms(warning.exit_start_ms)}"
-        f"\n完全消失：{_format_precise_ms(warning.hide_ms)}"
-        f"\n原走字结束：{_format_precise_ms(warning.end_ms)}"
-        f"\n受影响走字：{warning.end_ms - warning.start_ms} ms（斜纹区域）"
-        "\n可缩短入退场动画或调整分页、布局，为本句留出更多时间。"
+        t("\n\n⚠ 走字受挤压：为给下一句让位，本句在走字完成前退场。\n退场开始：{exit_start_ms}\n完全消失：{hide_ms}\n原走字结束：{end_ms}\n受影响走字：{end_ms2} ms（斜纹区域）\n可缩短入退场动画或调整分页、布局，为本句留出更多时间。", exit_start_ms=_format_precise_ms(warning.exit_start_ms), hide_ms=_format_precise_ms(warning.hide_ms), end_ms=_format_precise_ms(warning.end_ms), end_ms2=warning.end_ms - warning.start_ms)
     )

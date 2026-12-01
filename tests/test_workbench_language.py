@@ -1,0 +1,225 @@
+import os
+from pathlib import Path
+import subprocess
+import sys
+from string import Formatter
+
+from pytest import MonkeyPatch
+from PyQt6.QtCore import QThread, QTimer, QTranslator
+from PyQt6.QtWidgets import QApplication, QDialogButtonBox, QMenu
+
+from krok_helper import localization
+from krok_helper.settings import load_app_settings, save_app_settings
+from scripts.build_workbench_translations import CATALOG_DIR, load_sources
+
+
+def test_shipped_workbench_translations_match_sources():
+    catalog = load_sources()
+    for index, code in enumerate(("en_US", "ja_JP")):
+        qm = QTranslator()
+        assert qm.load(str(CATALOG_DIR / f"workbench.{code}.qm"))
+        for context, entries in catalog.items():
+            for source, targets in entries.items():
+                translated = qm.translate(context.encode(), source.encode())
+                assert translated == targets[index], (context, source, code)
+                assert _fields(translated) == _fields(source), (context, source, code)
+
+
+def _fields(template):
+    return {(key, spec, conversion) for _, key, spec, conversion in Formatter().parse(template)
+            if key is not None}
+
+
+def test_language_preference_is_independent_of_lyrics_and_legacy_sug(tmp_path, monkeypatch):
+    monkeypatch.setenv("KARAOKE_STUDIO_SETTINGS_DIR", str(tmp_path))
+    (tmp_path / "settings.json").write_text(
+        '{"lyrics_language":"translation","lyrics_timing":{"ui":{"language":"ja_JP"}}}',
+        encoding="utf-8",
+    )
+    settings = load_app_settings()
+    assert settings.ui_language == "zh_CN"
+    settings.ui_language = "auto"
+    save_app_settings(settings)
+    assert load_app_settings().ui_language == "auto"
+    assert load_app_settings().lyrics_language == "translation"
+
+
+def test_n3_progress_keeps_fields_across_the_worker_thread(qapp, tmp_path, monkeypatch):
+    from krok_helper.messages import SourceMessage
+    from krok_helper.subtitle_render.frontend.render_text import progress_text
+    from krok_helper.subtitle_render.frontend.workflow.background_tasks import _N3ImportWorker
+
+    monkeypatch.setattr(localization, "_catalog", None)
+    name = "保存 {stage}"
+    received = []
+
+    def load(_path, report):
+        source = SourceMessage("字幕源「{name}」", name=name)
+        report(40, SourceMessage("正在按 N3 数据重建{label}…", label=source))
+
+    def receive(percent, message):
+        received.append((QThread.currentThread(), progress_text(message, percent)))
+
+    thread = QThread()
+    worker = _N3ImportWorker(tmp_path / "example.n3proj", load)
+    worker.moveToThread(thread)
+    worker.progressChanged.connect(receive)
+    thread.started.connect(worker.run)
+    thread.finished.connect(worker.deleteLater)
+    thread.start()
+    assert thread.wait(5000)
+    qapp.processEvents()
+    (delivery_thread, message), = received
+    assert delivery_thread == qapp.thread()
+    assert message == f"正在按 N3 数据重建字幕源「{name}」… 40%"
+    translated = {"正在按 N3 数据重建{label}…": "Rebuilding {label}…", "字幕源「{name}」": "track {name}"}
+    monkeypatch.setattr(localization, "tr", lambda _context, source: translated.get(source, source))
+    assert message.render() == f"Rebuilding track {name}… 40%"
+
+
+def test_language_menu_and_embedded_editor_preserve_live_state(tmp_path):
+    # Exercise a real application lifecycle in a fresh process. Other Qt tests
+    # may leave deferred widget deletions or active translators in the worker.
+    root = Path(__file__).resolve().parents[1]
+    env = {**os.environ, "PYTHONPATH": str(root), "KARAOKE_STUDIO_SETTINGS_DIR": str(tmp_path),
+           "SUG_BACKUP_DIR": str(tmp_path / "backup"), "PYTHONIOENCODING": "utf-8"}
+    if sys.platform == "win32":
+        env["QT_QPA_PLATFORM"] = "windows"
+    result = subprocess.run([sys.executable, __file__, str(tmp_path)], cwd=root, env=env,
+                            capture_output=True, encoding="utf-8", errors="replace", timeout=120)
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
+def _exercise_editor(tmp_path, monkeypatch):
+    from krok_helper.gui_qt import KrokHelperQtApp
+    from krok_helper.subtitle_render.frontend import main_window as render_window
+    from krok_helper.subtitle_render.frontend.render_text import show_status
+    from krok_helper.workflow import WORKFLOW_LYRICS_TIMING
+    from strange_uta_game.backend.domain import Character, Sentence
+    from strange_uta_game.backend.domain.project import Project
+    from strange_uta_game.frontend.editor.line_interface import LineDetailDialog
+
+    settings = load_app_settings()
+    settings.lyrics_timing_migrated_v1 = True
+    settings.ui_language = "ja_JP"
+    save_app_settings(settings)
+    monkeypatch.setattr(KrokHelperQtApp, "_check_for_workbench_update_on_startup", lambda self: None)
+    # This project is deliberately made dirty while startup timers are still
+    # pending. Its newly created autosave is not a previous-session recovery.
+    monkeypatch.setattr(KrokHelperQtApp, "_check_lyrics_timing_crash_recovery", lambda self: None)
+    app = QApplication.instance() or QApplication([])
+    window = KrokHelperQtApp()
+    sug = window.lyrics_timing_page
+    render = window.subtitle_render_page
+    project = Project()
+    name = "song[未保存].sug"
+    transport = sug.editorInterface.transport
+    try:
+        window.show()
+        assert sug.exportInterface.btn_export_to_next.text() == "次のステップへ進む"
+        sug._store.load_project(project, save_path=str(tmp_path / name))
+        sug._store.mark_dirty()
+        transport.set_speed_range(0.5, 1.5)
+        transport.set_speed_value(75, emit_signal=False)
+        transport.slider_volume.setValue(35)
+        slider = transport.slider_speed
+        sug.exportInterface.line_filename.setText("lyrics-日本語")
+        step = window.workflow_stepper._items[3]
+        render._export_name_edit.setText("保存-{title}")
+        render._switch_tab("export")
+        style = render._style
+        dirty = render.project_state().dirty
+        render._set_layout_issues([])
+        progress = render._start_project_load_progress()
+        render._on_project_load_progress(progress, 37, "正在读取工程文件…")
+        # An active export owns its format label until completion. Preserve its
+        # disk-space snapshot and format even when the draft selects another codec.
+        monkeypatch.setattr(render_window, "_local_disk_free_gb", lambda _path: 17)
+        format_message = render._export_format_values_text(
+            codec="h264", width=1280, height=720, fps=30,
+            output_directory=tmp_path, output_format="png_transparent",
+        )
+        render._export_start_button.setEnabled(False)
+        show_status(render._export_format_label, format_message)
+        for code, expected_button, dirty_text in (
+            ("en_US", "Go to Next Step", "Unsaved"),
+            ("ja_JP", "次のステップへ進む", "未保存"),
+            ("zh_CN", "进入下一步", "未保存"),
+        ):
+            window.language_button.click()
+            menu = app.activePopupWidget()
+            assert isinstance(menu, QMenu)
+            action = next(action for action in menu.actions() if action.data() == code)
+            action.trigger()
+            menu.close()
+            for _ in range(4):
+                app.processEvents()
+            assert load_app_settings().ui_language == code
+            assert render._file_menu_btn.text() == localization.tr("RenderWindow", "文件管理")
+            assert render._save_project_action.text() == localization.tr("RenderWindow", "保存")
+            assert render._nav_btns["preview"].text() == localization.tr("RenderWindow", "预览")
+            assert render._recent_projects_menu.title() == localization.tr("RenderWindow", "最近打开的项目")
+            assert render._export_name_edit.text() == "保存-{title}"
+            expected_format = localization.tr("RenderWorkflow", "PNG 序列（透明字幕）")
+            assert expected_format in render._export_format_label.text()
+            assert "17" in render._export_format_label.text()
+            stage = localization.tr("RenderWindow", "正在读取工程文件…")
+            assert render._project_load_tooltip.contentLabel.accessibleName() == f"{stage} 37%"
+            assert render._video_settings_panel._title_label.text() == localization.tr("RenderEditor", "拖入背景素材")
+            assert render._layout_issues_button.toolTip() == localization.tr("RenderWindow", "当前字幕没有诊断信息")
+            assert render._stack.currentWidget() is render._export_tab
+            assert render._style is style and render.project_state().dirty == dirty
+            assert sug.exportInterface.btn_export_to_next.text() == expected_button
+            assert step.accessibleName() == localization.tr("Workflow", "歌词打轴")
+            assert step._status_text == f"{name} · {dirty_text}"
+            assert sug._store.project is project and sug.has_unsaved_changes()
+            assert sug.exportInterface.line_filename.text() == "lyrics-日本語"
+            assert transport.slider_speed is slider
+            assert (slider.value(), slider.maximum(), transport.slider_volume.value()) == (75, 150, 35)
+            assert localization.tr("Unrelated", "保存修改") == "保存修改"
+        render._clear_project_load_progress(progress)
+        render._export_start_button.setEnabled(True)
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Cancel, window)
+        assert buttons.button(QDialogButtonBox.StandardButton.Cancel).text() == "取消"
+
+        window._show_module(WORKFLOW_LYRICS_TIMING)
+        window.set_ui_language("ja_JP")
+        for _ in range(4):
+            app.processEvents()
+        sentence = Sentence(singer_id="solo", characters=[Character(char="歌", is_sentence_end=True)])
+        detail = LineDetailDialog(sentence, project=project, parent=sug)
+        observed = []
+
+        def request_switch():
+            window.set_ui_language("en_US")
+            QTimer.singleShot(50, save_detail)
+
+        def save_detail():
+            observed.append((window.settings.ui_language, detail.table.item(0, 3).text()))
+            detail.btn_save.click()
+            detail.accept()
+
+        QTimer.singleShot(0, request_switch)
+        detail.exec()
+        assert observed == [("ja_JP", "はい")]
+        assert sentence.characters[0].is_sentence_end
+        for _ in range(4):
+            app.processEvents()
+        assert load_app_settings().ui_language == "en_US"
+    finally:
+        sug._store.close_project()
+        window.close()
+        window.deleteLater()
+        app.processEvents()
+
+
+if __name__ == "__main__":
+    with MonkeyPatch.context() as patches:
+        # The embedded editor installs a GUI exception hook; preserve assertion
+        # diagnostics for the parent test process.
+        try:
+            _exercise_editor(Path(sys.argv[1]), patches)
+        except Exception:
+            import traceback
+            traceback.print_exc(file=sys.__stderr__)
+            sys.exit(1)

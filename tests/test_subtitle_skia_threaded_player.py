@@ -38,6 +38,46 @@ def test_preview_filter_choices_match_saved_style_and_catalog(qapp):
         assert window.style.post_filter_enabled and window.style.post_filter_kind == kind
 
 
+def test_quick_preview_switches_labels_without_changing_quality(qapp):
+    from PyQt6.QtCore import QUrl
+    from PyQt6.QtQuick import QQuickItem, QQuickView
+    from krok_helper import localization
+    from krok_helper.localization import apply_language
+    from krok_helper.subtitle_render.domain.models import Style
+    from krok_helper.subtitle_render.frontend.preview import skia_threaded_player
+    from krok_helper.subtitle_render.frontend.preview.preview_view import TransportBar
+
+    previous = localization._choice or "zh_CN"
+    apply_language("zh_CN")
+    view = QQuickView()
+    view.transport = TransportBar()
+    view.style = Style()
+    view.transport.set_preview_quality("high")
+    controls = skia_threaded_player.ThreadedPlayerControls(view)
+    view.rootContext().setContextProperty("playerControls", controls)
+    qml_path = Path(skia_threaded_player.__file__).with_name("skia_threaded_player.qml")
+    view.setSource(QUrl.fromLocalFile(str(qml_path)))
+    try:
+        assert view.status() == QQuickView.Status.Ready
+        play = view.rootObject().findChild(QQuickItem, "playButton")
+        quality = view.rootObject().findChild(QQuickItem, "qualityControl")
+        for language, text, label in (("en_US", "Play", "Full (1:1)"),
+                                      ("ja_JP", "再生", "高画質（1:1）")):
+            apply_language(language)
+            controls.retranslate_ui()
+            qapp.processEvents()
+            assert play.property("text") == text
+            assert quality.property("displayText") == label
+            assert quality.property("currentIndex") == 2
+            assert view.transport.preview_quality() == "high"
+    finally:
+        view.setSource(QUrl())
+        view.transport.close()
+        view.transport.deleteLater()
+        view.deleteLater()
+        apply_language(previous)
+
+
 _RUN = r'''
 import ctypes, json, sys, time, faulthandler
 faulthandler.dump_traceback_later(25,repeat=True)

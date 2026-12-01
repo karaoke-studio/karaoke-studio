@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from krok_helper.subtitle_render.frontend.widgets.text import bind, caption
+
 from dataclasses import dataclass
 from typing import Mapping, Optional
 
@@ -96,17 +98,17 @@ class PreviewWorkspaceView(QWidget):
         )
         layout_issues_button.setFixedWidth(34)
         layout_issues_button.setIconSize(QSize(20, 20))
-        layout_issues_button.setToolTip("当前字幕诊断")
-        layout_issues_button.setAccessibleName("当前字幕诊断")
+        bind(layout_issues_button.setToolTip, "当前字幕诊断")
+        bind(layout_issues_button.setAccessibleName, "当前字幕诊断")
         layout_issues_button.setCursor(Qt.CursorShape.PointingHandCursor)
         layout_issues_button.clicked.connect(
             lambda _checked=False: self.layoutIssuesRequested.emit()
         )
         layout_issues_button.hide()
 
-        show_preview_button = FluentPushButton("预览窗口", property_panel)
+        show_preview_button = caption(FluentPushButton("预览窗口", property_panel))
         show_preview_button.setFixedHeight(30)
-        show_preview_button.setToolTip("打开 / 唤起字幕预览窗口")
+        bind(show_preview_button.setToolTip, "打开 / 唤起字幕预览窗口")
         show_preview_button.clicked.connect(
             lambda _checked=False: self.previewWindowRequested.emit()
         )

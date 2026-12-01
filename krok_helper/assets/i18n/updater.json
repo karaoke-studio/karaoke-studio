@@ -1,0 +1,304 @@
+{
+  "Updater": {
+    "更新源优先级": [
+      "Update source priority",
+      "更新元の優先順位"
+    ],
+    "按顺序尝试，前一项失败时自动降级到下一项。\n可以直接拖动条目，或选中后用右侧按钮微调。": [
+      "Sources are tried in order. If one fails, the next is tried automatically.\nDrag a source or use the buttons to move it.",
+      "上から順に試し、失敗した場合は次の更新元を使用します。\n項目をドラッグするか、右のボタンで並べ替えます。"
+    ],
+    "上移": [
+      "Move up",
+      "上へ"
+    ],
+    "下移": [
+      "Move down",
+      "下へ"
+    ],
+    "恢复默认": [
+      "Reset",
+      "既定に戻す"
+    ],
+    "确定": [
+      "OK",
+      "OK"
+    ],
+    "取消": [
+      "Cancel",
+      "キャンセル"
+    ],
+    "发现新版本": [
+      "Update available",
+      "新しいバージョンがあります"
+    ],
+    "当前版本 v{local}  |  发布于 {date}": [
+      "Current version v{local}  |  Released {date}",
+      "現在のバージョン v{local}  |  公開日 {date}"
+    ],
+    "当前版本 v{local}  |  发布于 未知日期": [
+      "Current version v{local}  |  Release date unknown",
+      "現在のバージョン v{local}  |  公開日不明"
+    ],
+    "更新内容（当前版本之后共 {count} 个版本）：": [
+      "Release notes for {count} newer versions",
+      "現在のバージョン以降の更新内容（{count} 版）"
+    ],
+    "更新内容：": [
+      "Release notes",
+      "更新内容"
+    ],
+    "（该版本没有填写发布说明）": [
+      "(No release notes for this version.)",
+      "（このバージョンの更新内容は掲載されていません）"
+    ],
+    "本次 Release 没有填写发布说明。": [
+      "No release notes were provided.",
+      "このリリースの更新内容は掲載されていません。"
+    ],
+    "在浏览器中查看完整发布说明": [
+      "View full release notes",
+      "更新内容をブラウザーで開く"
+    ],
+    "本次首选更新源": [
+      "Preferred source",
+      "今回の更新元"
+    ],
+    "国内用户推荐使用腾讯 CNB": [
+      "Tencent CNB is recommended in mainland China.",
+      "中国本土では Tencent CNB を推奨します。"
+    ],
+    "将此选择用于以后的更新检查和下载": [
+      "Remember this source for future checks and downloads",
+      "次回以降の確認・ダウンロードにも使用"
+    ],
+    "请使用浏览器下载此版本的安装包，然后手动安装。": [
+      "Download the installer in your browser, then install this version manually.",
+      "ブラウザーでインストーラーをダウンロードし、手動でインストールしてください。"
+    ],
+    "跳过此版本": [
+      "Skip version",
+      "この版をスキップ"
+    ],
+    "稍后再说": [
+      "Later",
+      "後で"
+    ],
+    "立即更新": [
+      "Update now",
+      "今すぐ更新"
+    ],
+    "前往下载": [
+      "Download",
+      "ダウンロード"
+    ],
+    "GitHub Release（官方）": [
+      "GitHub Releases (official)",
+      "GitHub Releases（公式）"
+    ],
+    "腾讯 CNB（国内推荐）": [
+      "Tencent CNB (mainland China)",
+      "Tencent CNB（中国本土向け）"
+    ],
+    "GitHub Proxy（gh-proxy 多节点）": [
+      "GitHub Proxy (gh-proxy mirrors)",
+      "GitHub Proxy（gh-proxy ミラー）"
+    ],
+    "正在准备更新": [
+      "Preparing update",
+      "更新を準備中"
+    ],
+    "正在获取最新更新器，请稍候…": [
+      "Fetching the latest updater…",
+      "最新の更新ツールを取得中…"
+    ],
+    "取消更新": [
+      "Cancel update",
+      "更新を中止"
+    ],
+    "正在取消…": [
+      "Cancelling…",
+      "中止中…"
+    ],
+    "正在检查更新器版本…": [
+      "Checking updater version…",
+      "更新ツールのバージョンを確認中…"
+    ],
+    "更新器已是最新，无需更新": [
+      "The updater is up to date.",
+      "更新ツールは最新です。"
+    ],
+    "正在下载更新器… (约 {size:.1f} MB)": [
+      "Downloading updater (about {size:.1f} MB)…",
+      "更新ツールをダウンロード中（約 {size:.1f} MB）…"
+    ],
+    "正在下载更新器…": [
+      "Downloading updater…",
+      "更新ツールをダウンロード中…"
+    ],
+    "正在下载更新器… {percent}%  ({done:.1f} / {total:.1f} MB)": [
+      "Downloading updater… {percent}%  ({done:.1f} / {total:.1f} MB)",
+      "更新ツールをダウンロード中… {percent}%（{done:.1f} / {total:.1f} MB）"
+    ],
+    "正在校验文件完整性…": [
+      "Verifying files…",
+      "ファイルを検証中…"
+    ],
+    "正在提取更新器…": [
+      "Extracting updater…",
+      "更新ツールを展開中…"
+    ],
+    "更新器更新完毕": [
+      "Updater ready",
+      "更新ツールの準備ができました"
+    ],
+    "正在启动更新器…": [
+      "Launching updater…",
+      "更新ツールを起動中…"
+    ],
+    "正在获取 macOS 更新签名…": [
+      "Fetching macOS update signature…",
+      "macOS 更新署名を取得中…"
+    ],
+    "正在取消更新…": [
+      "Cancelling update…",
+      "更新を中止中…"
+    ],
+    "增量更新不可用，正在下载完整包…": [
+      "Delta update unavailable. Downloading full package…",
+      "差分更新を利用できないため、完全版をダウンロード中…"
+    ],
+    "正在获取 macOS 更新签名（{source}）…": [
+      "Fetching macOS update signature ({source})…",
+      "macOS 更新署名を取得中（{source}）…"
+    ],
+    "正在连接增量更新源（{source}）…": [
+      "Connecting to delta update source ({source})…",
+      "差分更新元に接続中（{source}）…"
+    ],
+    "正在下载增量包：{percent}%": [
+      "Downloading delta package: {percent}%",
+      "差分パッケージをダウンロード中：{percent}%"
+    ],
+    "增量包下载不可用，正在改用完整包…": [
+      "Delta download unavailable. Switching to full package…",
+      "差分を取得できないため、完全版に切り替え中…"
+    ],
+    "正在下载更新包：{percent}%": [
+      "Downloading update: {percent}%",
+      "更新パッケージをダウンロード中：{percent}%"
+    ],
+    "正在连接更新源（{source}）…": [
+      "Connecting to update source ({source})…",
+      "更新元に接続中（{source}）…"
+    ],
+    "正在将更新包交给 macOS 更新器…": [
+      "Sending the package to the macOS updater…",
+      "macOS 更新ツールにパッケージを渡しています…"
+    ],
+    "签名校验通过，正在应用增量更新…": [
+      "Signature verified. Applying the delta update…",
+      "署名を検証しました。差分更新を適用中…"
+    ],
+    "签名校验通过，正在解压更新包…": [
+      "Signature verified. Extracting the update…",
+      "署名を検証しました。更新パッケージを展開中…"
+    ],
+    "正在应用增量更新：{percent}%": [
+      "Applying delta update: {percent}%",
+      "差分更新を適用中：{percent}%"
+    ],
+    "正在解压更新包：{percent}%": [
+      "Extracting update: {percent}%",
+      "更新パッケージを展開中：{percent}%"
+    ],
+    "正在准备安装并重新启动…": [
+      "Preparing to install and restart…",
+      "インストールと再起動を準備中…"
+    ],
+    "正在安装更新，完成后会自动重新启动…": [
+      "Installing update. The app will restart automatically…",
+      "更新をインストール中。完了すると自動的に再起動します…"
+    ],
+    "macOS 自动更新需要从已安装的 .app 中运行。": [
+      "To use automatic updates, open the installed macOS app.",
+      "自動更新を使用するには、インストール済みの macOS アプリを起動してください。"
+    ],
+    "应用包缺少 Sparkle 更新框架。": [
+      "The app bundle is missing the Sparkle update framework.",
+      "アプリに Sparkle 更新フレームワークがありません。"
+    ],
+    "本次更新不可用：\n{error}": [
+      "This update is unavailable:\n{error}",
+      "この更新を利用できません：\n{error}"
+    ],
+    "当前有任务正在运行，本次更新已取消。": [
+      "The update was cancelled because tasks are running.",
+      "実行中のタスクがあるため、更新を中止しました。"
+    ],
+    "本次更新没有已准备的增量包。": [
+      "No delta package was prepared for this update.",
+      "この更新用の差分パッケージがありません。"
+    ],
+    "Sparkle 无法启动": [
+      "Sparkle could not start.",
+      "Sparkle を起動できませんでした。"
+    ],
+    "macOS 更新失败：\n{error}": [
+      "macOS update failed:\n{error}",
+      "macOS の更新に失敗しました：\n{error}"
+    ],
+    "更新已取消，工作台保持打开：\n{error}": [
+      "Update cancelled. The workbench will stay open:\n{error}",
+      "更新を中止しました。ワークベンチは開いたままです：\n{error}"
+    ],
+    "缺少更新版本信息。": [
+      "Update version information is missing.",
+      "更新バージョンの情報がありません。"
+    ],
+    "下载进程提前结束，请重试。": [
+      "The download stopped early. Please try again.",
+      "ダウンロード処理が途中で終了しました。もう一度お試しください。"
+    ],
+    "未找到 Updater.exe。请重新下载完整安装包，或确保 Updater.exe 与主程序位于同一目录。": [
+      "Updater.exe was not found. Download the full installer again or place Updater.exe in the application folder.",
+      "Updater.exe が見つかりません。完全版を再ダウンロードするか、Updater.exe を本体と同じフォルダーに置いてください。"
+    ],
+    "无法复制 Updater.exe：{error}": [
+      "Failed to copy Updater.exe: {error}",
+      "Updater.exe をコピーできませんでした：{error}"
+    ],
+    "GitHub 访问频率超限：代理出口 IP 的未认证 API 配额（60 次/小时）已用尽。这通常是机场共享节点导致，请稍后重试或更换代理节点后再试。": [
+      "GitHub’s API limit of 60 unauthenticated requests per hour has been reached for your proxy IP. This can happen on shared proxies. Try again later or switch proxies.",
+      "プロキシの IP が GitHub API の未認証リクエスト上限（毎時 60 回）に達しました。共有プロキシで発生することがあります。しばらく待つか、プロキシを変更して再試行してください。"
+    ],
+    "无法访问任何更新源（请检查网络/代理）": [
+      "No update source could be reached. Check your connection or proxy settings.",
+      "更新元に接続できませんでした。ネットワークとプロキシ設定を確認してください。"
+    ],
+    "检查异常: {error}": [
+      "Update check failed: {error}",
+      "更新を確認できませんでした：{error}"
+    ],
+    "更新功能已禁用": [
+      "Updates are disabled.",
+      "更新機能が無効になっています。"
+    ],
+    "本次发布没有可用于 macOS 自动更新的完整包。": [
+      "This release has no full package for automatic updates on macOS.",
+      "このリリースには macOS の自動更新用の完全版パッケージがありません。"
+    ],
+    "无法获取 macOS 更新签名，请稍后重试。\n{details}": [
+      "Could not fetch the macOS update signature. Try again later.\n{details}",
+      "macOS 更新署名を取得できませんでした。しばらくしてから再試行してください。\n{details}"
+    ],
+    "所有更新源均下载失败。\n{details}": [
+      "The download failed on every update source.\n{details}",
+      "すべての更新元からのダウンロードに失敗しました。\n{details}"
+    ],
+    "正在校验更新包…": [
+      "Verifying update package…",
+      "更新パッケージを検証中…"
+    ]
+  }
+}

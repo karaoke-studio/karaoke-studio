@@ -24,6 +24,9 @@ class _SettingsHost(QWidget):
     def install_single_click_combo_behavior(self, _combo: QWidget) -> None:
         pass
 
+    def set_ui_language(self, code: str) -> None:
+        self.settings.ui_language = code
+
     def set_ffmpeg_dir(self, path) -> None:
         # 与外壳的实现同义：None 表示"走系统 PATH"，记成空串。
         self.ffmpeg_dir_text = str(path) if path is not None else ""
@@ -169,6 +172,65 @@ def test_application_update_controls_use_setting_cards(monkeypatch) -> None:
     assert interval_edits
 
     dialog.close()
+    host.close()
+
+
+def test_language_switch_preserves_open_settings_drafts_and_scroll(qapp, monkeypatch) -> None:
+    from PyQt6.QtCore import QTranslator
+    from krok_helper import localization
+
+    host = _SettingsHost()
+    dialogs = settings_page.SettingsDialogs(host=host, parent=host)
+    catalogs = {"zh_CN": None}
+    for code in ("en_US", "ja_JP"):
+        catalog = QTranslator()
+        assert catalog.load(str(localization._CATALOG_DIR / f"workbench.{code}.qm"))
+        catalogs[code] = catalog
+    monkeypatch.setattr(localization, "_catalog", None)
+    calls = []
+
+    def choose(code):
+        calls.append(code)
+        host.settings.ui_language = code
+        monkeypatch.setattr(localization, "_catalog", catalogs[code])
+        dialogs.retranslate_ui()
+
+    monkeypatch.setattr(host, "set_ui_language", choose)
+    monkeypatch.setattr(settings_page, "ensure_updater_settings", lambda _: UpdaterSettings())
+
+    def exercise(dialog):
+        dialog.resize(820, 560)
+        dialog.show()
+        stack = dialog.findChild(settings_page.QStackedWidget)
+        stack.setCurrentIndex(2)
+        qapp.processEvents()
+        scroll = stack.currentWidget().verticalScrollBar()
+        scroll.setValue(40)
+        assert scroll.value() == 40
+        proxy = next(edit for edit in dialog.findChildren(settings_page.QLineEdit)
+                     if edit.placeholderText().startswith("http://"))
+        proxy.setText("http://手動.example:5432")
+        combo = dialog.findChild(settings_page.StyledComboBox, "WorkbenchLanguageCombo")
+        update_status = next(label for label in dialog.findChildren(settings_page.QLabel)
+                             if label.text().startswith("当前版本 v"))
+        settings_page.set_update_status(update_status, "发现新版本 v{version}", version="10.0")
+        for code in ("en_US", "ja_JP", "zh_CN"):
+            combo.setCurrentIndex(combo.findData(code))
+            qapp.processEvents()
+            assert combo.currentData() == code
+            assert stack.currentIndex() == 2
+            assert scroll.value() == 40
+            assert proxy.text() == "http://手動.example:5432"
+            assert dialog.windowTitle().endswith(localization.tr("Settings", "全局设置"))
+            assert update_status.text() == localization.tr("Shell", "发现新版本 v{version}").format(version="10.0")
+            for card in stack.currentWidget().findChildren(settings_page.SettingCard):
+                assert card.titleLabel.height() >= card.titleLabel.heightForWidth(card.titleLabel.width())
+        assert calls == ["en_US", "ja_JP", "zh_CN"]
+        dialog.close()
+        return 0
+
+    monkeypatch.setattr(settings_page.ModelessDialog, "exec", exercise)
+    dialogs.open_global_settings()
     host.close()
 
 

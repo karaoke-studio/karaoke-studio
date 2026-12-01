@@ -13,7 +13,6 @@ from PyQt6.QtGui import QColor, QLinearGradient, QPainter, QPainterPath, QPen
 from PyQt6.QtWidgets import QHBoxLayout, QSizePolicy, QVBoxLayout, QWidget
 from qfluentwidgets import CaptionLabel, ComboBox, FluentIcon as FIF, LineEdit, PushButton, ToolButton
 
-from krok_helper.qfluent_compat import ModelessDialog
 from krok_helper.subtitle_render.domain.gradient_path import (
     MAX_ANCHORS, MAX_PATH_POINTS, anchor_route, clamp_point, disk_point, path_segment_indices, replace_path_stops,
     simplify_points, smooth_points,
@@ -26,6 +25,7 @@ from krok_helper.subtitle_render.frontend.properties.color_controls import (
 )
 from krok_helper.subtitle_render.frontend.widgets.theme import palette, themed
 from krok_helper.workspace_switcher import WorkspaceSwitcher
+from .text import PropertyDialog, add_choice, bind, caption, t
 
 
 class GradientPathWheel(HueSaturationWheel):
@@ -53,8 +53,8 @@ class GradientPathWheel(HueSaturationWheel):
         self.setMinimumSize(100, 100)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Ignored)
         self._last_position = QPointF()
-        self.setAccessibleName("渐变路径色盘")
-        self.setToolTip("绘制模式下自由画线；调整模式下拖动端点改色或修整中间路径。")
+        bind(self.setAccessibleName, "渐变路径色盘")
+        bind(self.setToolTip, "绘制模式下自由画线；调整模式下拖动端点改色或修整中间路径。")
 
     def surface_rect(self) -> QRectF:
         side = max(min(self.width(), self.height()) - 30, 1)
@@ -253,27 +253,27 @@ class _PointColorEditor(QWidget):
         layout.setSpacing(6)
         self.point_combo = ComboBox(self)
         self.point_combo.setMinimumWidth(104)
-        self.point_combo.setAccessibleName("选中颜色点")
+        bind(self.point_combo.setAccessibleName, "选中颜色点")
         layout.addWidget(self.point_combo)
         self.hex_edit = LineEdit(self)
         self.hex_edit.setMinimumWidth(90)
         self.hex_edit.setMaxLength(160)
-        self.hex_edit.setAccessibleName(f"{label}十六进制色号")
+        bind(self.hex_edit.setAccessibleName, t("{label}十六进制色号", label=label))
         self.hex_edit.setPlaceholderText("#RRGGBB")
-        self.hex_edit.setToolTip("支持 RGB 色号；#AARRGGBB 可同时设置透明度")
+        bind(self.hex_edit.setToolTip, "支持 RGB 色号；#AARRGGBB 可同时设置透明度")
         self.hex_edit.textEdited.connect(self._edit_color)
         self.hex_edit.editingFinished.connect(self._finish_edit)
         layout.addWidget(self.hex_edit, 1)
         self.screen_picker_button = ToolButton(_eyedropper_icon(), self)
         self.screen_picker_button.setFixedSize(30, 30)
-        self.screen_picker_button.setToolTip(f"从屏幕拾取{label}颜色")
-        self.screen_picker_button.setAccessibleName(f"从屏幕拾取{label}颜色")
+        bind(self.screen_picker_button.setToolTip, t("从屏幕拾取{label}颜色", label=label))
+        bind(self.screen_picker_button.setAccessibleName, t("从屏幕拾取{label}颜色", label=label))
         self.screen_picker_button.clicked.connect(self.screenPickRequested.emit)
         layout.addWidget(self.screen_picker_button)
         self.delete_button = ToolButton(FIF.DELETE, self)
         self.delete_button.setFixedSize(30, 30)
-        self.delete_button.setToolTip("删除所选途经点")
-        self.delete_button.setAccessibleName("删除所选途经点")
+        bind(self.delete_button.setToolTip, "删除所选途经点")
+        bind(self.delete_button.setAccessibleName, "删除所选途经点")
         layout.addWidget(self.delete_button)
 
     def set_color(self, color: str):
@@ -313,7 +313,7 @@ class _GradientPreview(QWidget):
         super().__init__(parent)
         self.stops = []
         self.setFixedHeight(40)
-        self.setAccessibleName("勾勒渐变预览")
+        bind(self.setAccessibleName, "勾勒渐变预览")
 
     def paintEvent(self, event):  # noqa: N802
         painter = QPainter(self)
@@ -328,7 +328,7 @@ class _GradientPreview(QWidget):
         painter.end()
 
 
-class GradientPathDialog(ModelessDialog):
+class GradientPathDialog(PropertyDialog):
     """Keep editing after publishing a fill; undo also updates its live host."""
 
     applyRequested = Signal(object)
@@ -337,7 +337,7 @@ class GradientPathDialog(ModelessDialog):
         super().__init__(parent.window() if parent is not None else None)
         self.setObjectName("GradientPathDialog")
         themed(self, lambda: f"QDialog#GradientPathDialog {{ background: {palette().panel_bg}; }}")
-        self.setWindowTitle("勾勒渐变")
+        bind(self.setWindowTitle, "勾勒渐变")
         available_height = self.screen().availableGeometry().height() if self.screen() else 800
         self.resize(480, min(660, max(360, available_height - 60)))
         self._original_fill = deepcopy(fill)
@@ -369,7 +369,7 @@ class GradientPathDialog(ModelessDialog):
         root.setContentsMargins(16, 12, 16, 14)
         root.setSpacing(8)
         self.mode_switch = WorkspaceSwitcher(self)
-        self.mode_switch.setAccessibleName("渐变编辑模式")
+        bind(self.mode_switch.setAccessibleName, "渐变编辑模式")
         for mode, label in (("adjust", "调整模式"), ("draw", "绘制模式")):
             self.mode_switch.addItem(mode, label).setAccessibleName(label)
         root.addWidget(self.mode_switch, 0, Qt.AlignmentFlag.AlignHCenter)
@@ -385,23 +385,23 @@ class GradientPathDialog(ModelessDialog):
         self.point_editor.point_combo.currentIndexChanged.connect(self._select_anchor)
         self.point_editor.delete_button.clicked.connect(self._delete_anchor)
         layout.addWidget(self.point_editor)
-        self.hint_label = CaptionLabel("按住鼠标自由画线，新线会完整替换当前路径。", self)
+        self.hint_label = caption(CaptionLabel("按住鼠标自由画线，新线会完整替换当前路径。", self))
         self.hint_label.setWordWrap(True)
         layout.addWidget(self.hint_label)
         self.wheel = GradientPathWheel(self)
         layout.addWidget(self.wheel, 1)
         tools = QHBoxLayout()
-        self.short_button = PushButton("短路线", self)
-        self.long_button = PushButton("长路线", self)
+        self.short_button = caption(PushButton("短路线", self))
+        self.long_button = caption(PushButton("长路线", self))
         self.short_button.clicked.connect(lambda: self._generate(False))
         self.long_button.clicked.connect(lambda: self._generate(True))
         tools.addWidget(self.short_button)
         tools.addWidget(self.long_button)
         layout.addLayout(tools)
         actions = QHBoxLayout()
-        self.undo_button = PushButton("撤销", self)
+        self.undo_button = caption(PushButton("撤销", self))
         self.undo_button.clicked.connect(self._undo)
-        self.reverse_button = PushButton("反转渐变", self)
+        self.reverse_button = caption(PushButton("反转渐变", self))
         self.reverse_button.clicked.connect(self._reverse)
         actions.addWidget(self.undo_button)
         actions.addWidget(self.reverse_button)
@@ -417,7 +417,7 @@ class GradientPathDialog(ModelessDialog):
         self.status_label.setWordWrap(True)
         footer_layout.addWidget(self.status_label)
         row, self.apply_button, self.close_button = fluent_button_row(
-            self, ok_text="应用渐变", cancel_text="关闭"
+            self, ok_text=t("应用渐变"), cancel_text=t("关闭")
         )
         footer_layout.addLayout(row)
         self.wheel.editStarted.connect(self._remember)
@@ -581,19 +581,20 @@ class GradientPathDialog(ModelessDialog):
         self.wheel.selected_anchor = self._selected
         self.wheel.anchor_labels = ["起"] + [str(i) for i in self._waypoint_ids] + ["终"]
         combo = self.point_editor.point_combo
-        labels = ["起点"] + [f"途经点 {i}" for i in self._waypoint_ids] + ["终点"]
+        labels = [t("起点")] + [t("途经点 {number}", number=i) for i in self._waypoint_ids] + [t("终点")]
         blocker = QSignalBlocker(combo)
         if [combo.itemText(i) for i in range(combo.count())] != labels:
             combo.clear()
-            combo.addItems(labels)
+            for source in labels:
+                add_choice(combo, source)
         combo.setCurrentIndex(self._selected)
         del blocker
         deletable = 0 < self._selected < len(self._anchors) - 1
         self.point_editor.delete_button.setVisible(deletable)
         label = labels[self._selected]
-        self.point_editor.hex_edit.setAccessibleName(f"{label}十六进制色号")
-        self.point_editor.screen_picker_button.setAccessibleName(f"从屏幕拾取{label}颜色")
-        self.point_editor.screen_picker_button.setToolTip(f"从屏幕拾取{label}颜色")
+        bind(self.point_editor.hex_edit.setAccessibleName, t("{label}十六进制色号", label=label))
+        bind(self.point_editor.screen_picker_button.setAccessibleName, t("从屏幕拾取{label}颜色", label=label))
+        bind(self.point_editor.screen_picker_button.setToolTip, t("从屏幕拾取{label}颜色", label=label))
         self.wheel.update()
 
     def _select_anchor(self, index: int):
@@ -616,18 +617,18 @@ class GradientPathDialog(ModelessDialog):
         self.wheel.set_points(generated.points)
         self._sync_anchor_handles()
 
-    def _insert_anchor(self, segment: int, t: float):
+    def _insert_anchor(self, segment: int, fraction: float):
         if len(self._anchors) >= MAX_ANCHORS:
-            self.status_label.setText(f"最多支持 {MAX_ANCHORS - 2} 个途经点。")
+            bind(self.status_label.setText, "最多支持 {count} 个途经点。", count=MAX_ANCHORS - 2)
             self.status_label.show()
             return
         self._refresh()
         a, b = self.wheel.points[segment:segment + 2]
-        point = (a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t)
+        point = (a[0] + (b[0] - a[0]) * fraction, a[1] + (b[1] - a[1]) * fraction)
         lengths = [0.0]
         for p, q in zip(self.wheel.points, self.wheel.points[1:]):
             lengths.append(lengths[-1] + math.dist(p, q))
-        distance = lengths[segment] + math.dist(a, b) * t
+        distance = lengths[segment] + math.dist(a, b) * fraction
         progress = distance / lengths[-1] if lengths[-1] > 1e-9 else .5
         # Read value/opacity from the current ramp while HS comes from the
         # clicked disk coordinate. Thus adding a point starts at its own color.
@@ -738,7 +739,7 @@ class GradientPathDialog(ModelessDialog):
         if self._apply_error:
             self.status_label.setText(self._apply_error)
         elif not valid:
-            self.status_label.setText("请输入有效的十六进制色号，如 #FF8800。")
+            bind(self.status_label.setText, "请输入有效的十六进制色号，如 #FF8800。")
         self.status_label.setVisible(bool(self.status_label.text()))
         return valid
 
@@ -755,7 +756,7 @@ class GradientPathDialog(ModelessDialog):
         self.apply_button.setEnabled(self._dirty)
         self.undo_button.setEnabled(bool(self._history))
         self.status_label.setText("已应用到字幕，可继续调整或撤销。" if self._applied_once and self._draft_fill() == self._applied_fill
-                                  else f"已自动生成 {len(self._stops)} 个色标，可继续调整路径。" if self._dirty
+                                  else t("已自动生成 {count} 个色标，可继续调整路径。", count=len(self._stops)) if self._dirty
                                   else "")
         self._validate_color_entries()
 

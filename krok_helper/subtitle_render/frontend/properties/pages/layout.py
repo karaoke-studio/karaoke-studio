@@ -28,6 +28,7 @@ from krok_helper.subtitle_render.frontend.properties.controls.timing_help import
 )
 from krok_helper.subtitle_render.frontend.properties.pages.timing import timing_spin
 from krok_helper.subtitle_render.frontend.widgets.theme import palette, themed
+from ..text import add_choice, bind, caption
 
 
 VIEWPORT_ALIGNMENT_OPTIONS = (
@@ -76,11 +77,9 @@ class LayoutPropertyPageBuilder:
         host._viewport_align_combo = WheelFocusedComboBox(section)
         compact_property_control(host._viewport_align_combo)
         for label, value in VIEWPORT_ALIGNMENT_OPTIONS:
-            host._viewport_align_combo.addItem(label, value)
-        host._viewport_align_combo.setToolTip(
-            "整幅字幕层在画面中的锚点位置；「位置 X/Y」「缩放」「旋转」"
-            "都相对这个锚点生效。"
-        )
+            add_choice(host._viewport_align_combo, label, value)
+        bind(host._viewport_align_combo.setToolTip, "整幅字幕层在画面中的锚点位置；「位置 X/Y」「缩放」「旋转」"
+            "都相对这个锚点生效。")
         host._viewport_align_combo.currentIndexChanged.connect(
             lambda _index: host._update_style(
                 viewport_align=host._viewport_align_combo.currentData()
@@ -109,10 +108,8 @@ class LayoutPropertyPageBuilder:
             QSizePolicy.Policy.Fixed,
             QSizePolicy.Policy.Fixed,
         )
-        host._line_gap_spin.setToolTip(
-            "相邻两行主文字行盒之间的间距（N3 行間），可为负让行盒重叠；"
-            "不包含注音高度。"
-        )
+        bind(host._line_gap_spin.setToolTip, "相邻两行主文字行盒之间的间距（N3 行間），可为负让行盒重叠；"
+            "不包含注音高度。")
         host._line_gap_spin.valueChanged.connect(
             lambda value: host._update_layout_field(line_gap_px=value)
         )
@@ -123,10 +120,8 @@ class LayoutPropertyPageBuilder:
         compact_layout.setSpacing(12)
         compact_layout.addWidget(property_field("行间距", host._line_gap_spin), 0)
 
-        host._vertical_check = CheckBox("竖排", compact_row)
-        host._vertical_check.setToolTip(
-            "文字改为纵向排列（日文歌词用）；行方向与对齐语义随之切换到竖排口径。"
-        )
+        host._vertical_check = caption(CheckBox("竖排", compact_row))
+        bind(host._vertical_check.setToolTip, "文字改为纵向排列（日文歌词用）；行方向与对齐语义随之切换到竖排口径。")
         host._vertical_check.toggled.connect(
             lambda checked: host._update_style(vertical=checked)
         )
@@ -135,10 +130,8 @@ class LayoutPropertyPageBuilder:
             0,
             Qt.AlignmentFlag.AlignBottom,
         )
-        host._rtl_check = CheckBox("从右到左", compact_row)
-        host._rtl_check.setToolTip(
-            "整行文字从右向左书写；与「竖排」叠加时为日式竖排（列从右向左推进）。"
-        )
+        host._rtl_check = caption(CheckBox("从右到左", compact_row))
+        bind(host._rtl_check.setToolTip, "整行文字从右向左书写；与「竖排」叠加时为日式竖排（列从右向左推进）。")
         host._rtl_check.toggled.connect(
             lambda checked: host._update_style(right_to_left=checked)
         )
@@ -171,9 +164,7 @@ class LayoutPropertyPageBuilder:
             LAYOUT_SIZE_MAX_PX,
             suffix=" px",
         )
-        host._ruby_gap_spin.setToolTip(
-            "注音行与对应正文之间的垂直距离（N3 ルビ余白），可为负让注音压进正文。"
-        )
+        bind(host._ruby_gap_spin.setToolTip, "注音行与对应正文之间的垂直距离（N3 ルビ余白），可为负让注音压进正文。")
         host._ruby_gap_spin.valueChanged.connect(
             lambda value: host._update_layout_field(ruby_gap_px=value)
         )
@@ -184,13 +175,11 @@ class LayoutPropertyPageBuilder:
             LAYOUT_SIZE_MAX_PX,
             suffix=" px",
         )
-        host._ruby_interval_spin.setToolTip(
-            "注音字符之间的最小间距（N3 ルビ間隔），可为负让注音字符收紧。\n"
+        bind(host._ruby_interval_spin.setToolTip, "注音字符之间的最小间距（N3 ルビ間隔），可为负让注音字符收紧。\n"
             "注意这是「下限」：注音比正文窄、均等分布摊出的间距大于此值时，"
             "调整它看不到变化；对超出正文宽度的长注音效果最明显。\n"
             "非负时会自动保证相邻注音的描边（含二重描边）不互相叠压；\n"
-            "设为负值表示主动压紧，不再自动避让（可能出现叠压）。"
-        )
+            "设为负值表示主动压紧，不再自动避让（可能出现叠压）。")
         host._ruby_interval_spin.valueChanged.connect(
             lambda value: host._update_layout_field(ruby_interval_px=value)
         )
@@ -203,11 +192,9 @@ class LayoutPropertyPageBuilder:
             ("居中", "center"),
             ("均等分布", "equal_space"),
         ):
-            host._ruby_alignment_combo.addItem(label, value)
-        host._ruby_alignment_combo.setToolTip(
-            "注音相对正文范围的排布（N3 ルビ配置）：自动 = 正文或注音全为英数时居中、"
-            "否则均等分布。"
-        )
+            add_choice(host._ruby_alignment_combo, label, value)
+        bind(host._ruby_alignment_combo.setToolTip, "注音相对正文范围的排布（N3 ルビ配置）：自动 = 正文或注音全为英数时居中、"
+            "否则均等分布。")
         host._ruby_alignment_combo.currentIndexChanged.connect(
             lambda _index: host._update_layout_field(
                 ruby_alignment=host._ruby_alignment_combo.currentData()
@@ -215,16 +202,14 @@ class LayoutPropertyPageBuilder:
         )
         grid.add_field("排布", host._ruby_alignment_combo)
         layout.addWidget(grid)
-        host._lower_ruby_enabled_check = CheckBox("生成下层罗马音注音", section)
-        host._lower_ruby_enabled_check.setToolTip(
-            "横排字幕：根据已有注音及正文假名生成下层罗马音，沿用原有分组与走字时间。"
+        host._lower_ruby_enabled_check = caption(CheckBox("生成下层罗马音注音", section))
+        bind(host._lower_ruby_enabled_check.setToolTip, "横排字幕：根据已有注音及正文假名生成下层罗马音，沿用原有分组与走字时间。"
             "转换选项沿用打轴模块的自动注音设置。"
-            "竖排暂不生成下层注音。"
-        )
+            "竖排暂不生成下层注音。")
         host._lower_ruby_enabled_check.toggled.connect(
             lambda checked: host._update_style(_force_global=True, lower_ruby_enabled=checked)
         )
-        host._lower_ruby_follow_check = CheckBox("下层样式跟随上层注音", section)
+        host._lower_ruby_follow_check = caption(CheckBox("下层样式跟随上层注音", section))
         host._lower_ruby_follow_check.toggled.connect(
             lambda checked: host._update_style(_force_global=True, lower_ruby_follow_upper=checked)
         )
@@ -235,15 +220,13 @@ class LayoutPropertyPageBuilder:
         host._lower_ruby_interval_spin = self._spin_factory(
             -LAYOUT_SIZE_MAX_PX, LAYOUT_SIZE_MAX_PX, suffix=" px",
         )
-        host._lower_ruby_interval_spin.setToolTip(
-            "下层罗马音字母之间的最小间距，独立于上层注音，可为负值。\n"
+        bind(host._lower_ruby_interval_spin.setToolTip, "下层罗马音字母之间的最小间距，独立于上层注音，可为负值。\n"
             "相邻罗马音组保留正文排版的实际字形间隔，包含字体留白与描边预留。\n"
-            "非负时仍会补足描边净空；负值允许字母叠压。"
-        )
+            "非负时仍会补足描边净空；负值允许字母叠压。")
         host._lower_ruby_interval_spin.valueChanged.connect(
             lambda value: host._update_style(_force_global=True, lower_ruby_interval_px=value)
         )
-        host._lower_ruby_style_button = PushButton("编辑下层注音样式", section)
+        host._lower_ruby_style_button = caption(PushButton("编辑下层注音样式", section))
         host._lower_ruby_style_button.clicked.connect(lambda: host._edit_lower_ruby_style())
         layout.addWidget(host._lower_ruby_enabled_check)
         layout.addWidget(host._lower_ruby_follow_check)
@@ -278,10 +261,8 @@ class LayoutPropertyPageBuilder:
         )
         host._line_position_seg.setValue("bottom")
         host._line_position_seg.valueChanged.connect(host._on_line_position_changed)
-        host._line_position_seg.setToolTip(
-            "字幕行整体锚定在画面的顶部 / 居中 / 底部；决定「上/下余白」相对哪条边"
-            "测量（N3 行位置）。"
-        )
+        bind(host._line_position_seg.setToolTip, "字幕行整体锚定在画面的顶部 / 居中 / 底部；决定「上/下余白」相对哪条边"
+            "测量（N3 行位置）。")
         host._line_position_field = property_field(
             "上下配置",
             host._line_position_seg,
@@ -297,10 +278,8 @@ class LayoutPropertyPageBuilder:
             QSizePolicy.Policy.Fixed,
             QSizePolicy.Policy.Fixed,
         )
-        host._horizontal_margin_spin.setToolTip(
-            "左右余白（N3 左右余白）：左对齐行的左缘贴此值，右对齐行的右缘贴"
-            "「画面宽 − 此值」。"
-        )
+        bind(host._horizontal_margin_spin.setToolTip, "左右余白（N3 左右余白）：左对齐行的左缘贴此值，右对齐行的右缘贴"
+            "「画面宽 − 此值」。")
         host._horizontal_margin_spin.valueChanged.connect(
             host._on_horizontal_margin_changed
         )
@@ -330,19 +309,15 @@ class LayoutPropertyPageBuilder:
         )
         host._character_layout_group = host._make_character_layout_group(section)
 
-        host._force_top_bottom_check = CheckBox("强制顶底(N3)", section)
-        host._force_top_bottom_check.setToolTip(
-            "单行底部页的 N3 行位机制：先把孤行强制到最下行，与上一页同位行"
-            "冲突时再上移一行。关闭时孤行直接显示在天然行位（T1）。"
-        )
+        host._force_top_bottom_check = caption(CheckBox("强制顶底(N3)", section))
+        bind(host._force_top_bottom_check.setToolTip, "单行底部页的 N3 行位机制：先把孤行强制到最下行，与上一页同位行"
+            "冲突时再上移一行。关闭时孤行直接显示在天然行位（T1）。")
         host._force_top_bottom_check.toggled.connect(
             lambda checked: host._update_layout_field(force_top_bottom_n3=checked)
         )
 
-        host._allow_biting_check = CheckBox("启用文字咬合", section)
-        host._allow_biting_check.setToolTip(
-            "允许斜体和部分标点使用负字形边距，效果更接近 NicokaraMaker3。"
-        )
+        host._allow_biting_check = caption(CheckBox("启用文字咬合", section))
+        bind(host._allow_biting_check.setToolTip, "允许斜体和部分标点使用负字形边距，效果更接近 NicokaraMaker3。")
         host._allow_biting_check.toggled.connect(
             lambda checked: host._update_layout_field(allow_biting=checked)
         )
@@ -377,10 +352,8 @@ class LayoutPropertyPageBuilder:
             QSizePolicy.Policy.Fixed,
             QSizePolicy.Policy.Fixed,
         )
-        host._line_margin_spin.setToolTip(
-            "顶部锚定 = 画面上端到最上行的余白；底部锚定 = 画面下端到最下行的"
-            "余白；居中时忽略（N3 上/下余白）。"
-        )
+        bind(host._line_margin_spin.setToolTip, "顶部锚定 = 画面上端到最上行的余白；底部锚定 = 画面下端到最下行的"
+            "余白；居中时忽略（N3 上/下余白）。")
         host._line_margin_spin.valueChanged.connect(
             lambda value: host._update_layout_field(line_y_margin_px=value)
         )
@@ -392,10 +365,10 @@ class LayoutPropertyPageBuilder:
         vertical_margin_layout = QHBoxLayout(host._vertical_margin_field)
         vertical_margin_layout.setContentsMargins(0, 0, 0, 0)
         vertical_margin_layout.setSpacing(8)
-        host._vertical_margin_label = QLabel(
+        host._vertical_margin_label = caption(QLabel(
             "下余白",
             host._vertical_margin_field,
-        )
+        ))
         themed(
             host._vertical_margin_label,
             lambda: f"color: {palette().text_secondary}; font-size: 9pt;",
@@ -435,7 +408,7 @@ class LayoutPropertyPageBuilder:
         spin = self._spin_factory(minimum, maximum, suffix=suffix)
         setattr(host, attribute, spin)
         if tooltip:
-            spin.setToolTip(tooltip)
+            bind(spin.setToolTip, tooltip)
         spin.valueChanged.connect(
             lambda value, field=model_field: host._update_style(**{field: value})
         )

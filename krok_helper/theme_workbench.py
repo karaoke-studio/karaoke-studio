@@ -585,17 +585,14 @@ def build_app_qss() -> str:
         QMainWindow, QWidget#AppRoot {{
             background: {p.shell_bg};
             color: {p.text_primary};
-            font-family: "Microsoft YaHei UI";
             font-size: 10.5pt;
         }}
         QLabel, BodyLabel, CaptionLabel {{
             background: transparent;
-            font-family: "Microsoft YaHei UI";
             font-weight: 400;
         }}
         StrongBodyLabel {{
             background: transparent;
-            font-family: "Microsoft YaHei UI";
             font-weight: 700;
         }}
         QWidget#AppRoot {{

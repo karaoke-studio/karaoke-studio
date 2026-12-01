@@ -14,6 +14,7 @@ from PyQt6.QtCore import QEvent, Qt, pyqtSignal as Signal
 from PyQt6.QtGui import QColor, QFont, QFontMetrics, QInputDevice, QPainter, QPen
 from PyQt6.QtWidgets import QSizePolicy, QWidget
 
+from krok_helper.alignment.text import bind_text, text as _t
 from krok_helper.audio_alignment import WaveformData, format_offset
 from krok_helper.settings import ALIGN_TARGET_AUDIO, ALIGN_TARGET_VIDEO
 
@@ -54,7 +55,7 @@ class WaveformView(QWidget):
         self.setFocusPolicy(Qt.FocusPolicy.WheelFocus)
         self.setMouseTracking(True)
         if sys.platform == "darwin":
-            self.setToolTip("双指左右移动视图，捏合缩放；手动操作后暂停跟随播放头 6 秒。")
+            bind_text(self, "双指左右移动视图，捏合缩放；手动操作后暂停跟随播放头 6 秒。", setter="setToolTip")
 
     def _reset_navigation(self) -> None:
         self._manual_view_until = 0.0
@@ -144,13 +145,14 @@ class WaveformView(QWidget):
         self._manual_view_changed()
         self._zoom_to(pixels_per_second, self._playhead_anchor_x())
 
-    def fit_to_waveforms(self) -> None:
+    def fit_to_waveforms(self, *, reset_start: bool = True) -> None:
         if not self.video_waveform or not self.audio_waveform:
             return
         _plot_left, plot_width = self._plot_bounds()
         usable_width = max(1.0, plot_width - 8.0)
         self.pixels_per_second = max(0.5, min(1200.0, usable_width / 15.0))
-        self.view_start_seconds = 0.0
+        if reset_start:
+            self.view_start_seconds = 0.0
         self._auto_fit_view = True
         self.zoomChanged.emit(self.pixels_per_second)
         self.update()
@@ -162,7 +164,7 @@ class WaveformView(QWidget):
     def resizeEvent(self, event) -> None:  # noqa: N802
         super().resizeEvent(event)
         if self._auto_fit_view and self.video_waveform and self.audio_waveform:
-            self.fit_to_waveforms()
+            self.fit_to_waveforms(reset_start=False)
 
     def jump_to_end(self) -> None:
         if not self.video_waveform or not self.audio_waveform:
@@ -326,7 +328,6 @@ class WaveformView(QWidget):
             fitted = max(0.5, min(1200.0, max(1.0, plot_width - 8.0) / 15.0))
             if abs(fitted - self.pixels_per_second) > 0.01:
                 self.pixels_per_second = fitted
-                self.view_start_seconds = 0.0
                 self.zoomChanged.emit(self.pixels_per_second)
 
         if not self.video_waveform or not self.audio_waveform:
@@ -357,14 +358,14 @@ class WaveformView(QWidget):
         self._draw_label_block(
             painter,
             video_label_rect,
-            "字幕视频音轨",
+            _t("字幕视频音轨"),
             format_offset(video_offset) if self.target_track == ALIGN_TARGET_VIDEO else "",
             QColor("#F04452"),
         )
         self._draw_label_block(
             painter,
             audio_label_rect,
-            "原唱音源",
+            _t("原唱音源"),
             format_offset(audio_offset) if self.target_track == ALIGN_TARGET_AUDIO else "",
             QColor("#2F6BFF"),
         )
@@ -442,7 +443,7 @@ class WaveformView(QWidget):
             painter.drawLine(end_x_int, rect.top() + 1, end_x_int, rect.bottom() - 1)
             painter.setPen(QColor(p.text_hint))
             painter.setFont(QFont("Microsoft YaHei UI", 8))
-            painter.drawText(end_x_int + 4, rect.top() + 12, "结束")
+            painter.drawText(end_x_int + 4, rect.top() + 12, _t("结束"))
 
     def _draw_label_block(self, painter: QPainter, rect, title: str, offset_text: str, title_color: QColor) -> None:
         from krok_helper.theme_workbench import palette
