@@ -28,7 +28,7 @@ public:
     void draw(SkCanvas&, int timeMs, const SingingScale&, float originX, float opacity, float viewportHeight,
               const SkMatrix& pose = SkMatrix::I(), std::optional<SkPoint> ownerPivot = {},
               std::optional<float> entryScale = {}) const;
-    void drawShadow(SkCanvas&, int timeMs, const SingingScale&, float originX, float& previousReadingOffset,
+    void drawShadow(SkCanvas&, int timeMs, const SingingScale&, float originX,
                     const ReadingMotion& motion = {}) const;
     void drawUtopiaExit(SkCanvas&, int timeMs, int followingDone, const UtopiaTransition&,
                         float originX, float viewportHeight) const;

@@ -283,7 +283,7 @@ SkMatrix PreparedWipeGroup::unitPose(const ResolvedCell& cell, const SkMatrix& p
 }
 
 void PreparedWipeGroup::drawShadow(SkCanvas& canvas, int timeMs, const SingingScale& scale,
-                                   float originX, float& previousReadingOffset, const ReadingMotion& motion) const {
+                                   float originX, const ReadingMotion& motion) const {
     if ((!shadow_.before.enabled && !shadow_.after.enabled) || bounds_.isEmpty() || motion.opacity <= 0.f) return;
     const float edge = frontAt(timeMs, wipeStart());
     const bool complete = lineWipeComplete(cells_, timeMs);
@@ -291,8 +291,7 @@ void PreparedWipeGroup::drawShadow(SkCanvas& canvas, int timeMs, const SingingSc
     const bool posed = !motion.pose.isIdentity();
     const bool singing = (scale.active || motion.entryScale || motion.exit) && !vertical_;
     if (!singing && !posed && motion.opacity >= 1.f && !(scale.active && vertical_)) {
-        shadow_.drawAt(canvas, cells_, bounds_, edge, complete, pad, vertical_, rightToLeft_,
-                       1.f, vertical_ || rightToLeft_ || noWipe_ ? nullptr : &previousReadingOffset);
+        shadow_.drawAt(canvas, cells_, bounds_, timeMs, edge, complete, pad, vertical_, rightToLeft_, noWipe_);
         return;
     }
     // The shadow takes the pose and opacity its reading is drawn with.
@@ -302,10 +301,12 @@ void PreparedWipeGroup::drawShadow(SkCanvas& canvas, int timeMs, const SingingSc
             : singing ? readingMotion(cell, timeMs, scale, motion.exit, motion.followingDone, motion.entryScale)
             : scale.at(timeMs, cell.startMs, cell.endMs, cell.pivot);
         transform.opacity *= motion.opacity;
-        const bool before = timeMs <= cell.startMs;
+        const auto phase = motion.exit ? ShadowPhase::After : horizontalShadowPhase(cell, timeMs, noWipe_);
+        const bool before = vertical_ ? timeMs <= cell.startMs : phase == ShadowPhase::Before;
+        const bool wiping = vertical_ ? (!before && timeMs < cell.endMs) : phase == ShadowPhase::Wiping;
         std::optional<float> clip;
         // A leaving reading is fully sung, so its shadow is unclipped.
-        if (!motion.exit && !before && timeMs < cell.endMs) {
+        if (!motion.exit && wiping) {
             clip = vertical_ ? wipeCoordinate(cell, timeMs, rightToLeft_, true)
                 : singing ? singingFront(cell, timeMs, originX, transform.matrix.mapRect(cell.path.computeTightBounds()),
                                          rightToLeft_)

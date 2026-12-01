@@ -7587,12 +7587,26 @@ ProbeResult Direct2DGpuBackend::renderFrameInternal(
             }
             context->FillGeometry(geometry, brush);
         };
+        // 横排阴影跟随每个正文或读音单元的实际结束点，独立于下一字的绘制顺序。
+        const auto horizontalShadowPhase = [&](const Impl::CachedChar &unit, bool leaving) {
+            if (leaving) return N3WipePhase::After;
+            if (tMs >= wipeEndMs(unit)) return N3WipePhase::After;
+            if (tMs <= wipeStartMs(unit)) return N3WipePhase::Before;
+            return noWipe ? N3WipePhase::Before : N3WipePhase::Wiping;
+        };
+        const auto pushHorizontalShadowClip = [&](float edge, bool after) {
+            // 此时已应用该阶段的投影偏移，前后分别绘制字形在扫色线两侧的部分。
+            const auto half = after != rtl
+                ? D2D1::RectF(-1e6f, -1e6f, edge, 1e6f)
+                : D2D1::RectF(edge, -1e6f, 1e6f, 1e6f);
+            pushAxisAlignedClip(half, D2D1_ANTIALIAS_MODE_ALIASED);
+        };
         auto drawLineShadowPhase = [&](bool after) {
             const bool beforeOnlyShadow =
                 style.decorationKindForState(false) == "shadow"
                 && style.decorationKindForState(true) != "shadow";
             bool pushedBeforeShadowClip = false;
-            if (!after && beforeOnlyShadow) {
+            if (style.vertical && !after && beforeOnlyShadow) {
                 // 走字前阴影/走字后非阴影：未唱侧才允许出现前态剪影，
                 // 否则它会垫在已唱文字后面污染走字后画面。
                 if (mainWipeComplete) {
@@ -7606,7 +7620,8 @@ ProbeResult Direct2DGpuBackend::renderFrameInternal(
                 );
                 pushedBeforeShadowClip = true;
             }
-            if (line->hasInlineStyles || hasCharacterTransition) {
+            if (line->hasInlineStyles || hasCharacterTransition
+                || (!style.vertical && style.decorationKindForState(after) == "shadow")) {
                 for (std::size_t charIndex = 0; charIndex < line->chars.size(); ++charIndex) {
                     const Impl::CachedChar &ch = line->chars[charIndex];
                     ID2D1Geometry *geometry = charGeometryAt(charIndex);
@@ -7631,9 +7646,15 @@ ProbeResult Direct2DGpuBackend::renderFrameInternal(
                     }
                     // Match the body/ruby unit phase gate: the expanded outline
                     // extends past an unstarted character's resting wipe edge.
-                    if (after && useUtopiaTransition
+                    if (style.vertical && after && useUtopiaTransition
                         && wipePhaseAt(line->chars, charIndex) == N3WipePhase::Before) {
                         continue;
+                    }
+                    const CharacterAnimationState animationState = characterAnimationAt(charIndex);
+                    N3WipePhase shadowPhase = N3WipePhase::Wiping;
+                    if (!style.vertical) {
+                        shadowPhase = horizontalShadowPhase(ch, animationState.utopiaExit);
+                        if (shadowPhase == (after ? N3WipePhase::Before : N3WipePhase::After)) continue;
                     }
                     Microsoft::WRL::ComPtr<ID2D1Brush> brush = paintBrushAt(
                         after ? charStyle.afterDecorPaint : charStyle.beforeDecorPaint,
@@ -7647,8 +7668,6 @@ ProbeResult Direct2DGpuBackend::renderFrameInternal(
                         charShadowOffsetY
                     );
                     brush->SetOpacity(globalOpacity * characterOpacityAt(charIndex));
-                    const CharacterAnimationState animationState =
-                        characterAnimationAt(charIndex);
                     const D2D1_MATRIX_3X2_F charMatrix = animationState.matrix;
                     const float shadowX = animationState.transformed
                         ? charShadowOffsetX * charMatrix._11
@@ -7664,11 +7683,15 @@ ProbeResult Direct2DGpuBackend::renderFrameInternal(
                             dy + shadowY
                         )
                     ));
-                    bool pushedAfterClip = false;
-                    const bool wipeComplete = useUtopiaTransition
-                        ? charWipeComplete(charIndex)
-                        : mainWipeComplete;
-                    if (after && !wipeComplete) {
+                    bool pushedPhaseClip = false;
+                    if (!style.vertical && shadowPhase == N3WipePhase::Wiping) {
+                        // 几何变换后的字形用同一变换下的墨迹计算锋面，避免移位和翻转时阴影错位。
+                        const float edge = useUtopiaTransition || animationState.transformed || animationState.opacity < 1.0f
+                            ? utopiaCharWipe(charIndex).second : wipeCoordinateAt(ch);
+                        pushHorizontalShadowClip(edge, after);
+                        pushedPhaseClip = true;
+                    } else if (style.vertical && after
+                               && !(useUtopiaTransition ? charWipeComplete(charIndex) : mainWipeComplete)) {
                         if (useUtopiaTransition) {
                             const auto [animatedBounds, animatedEdge]
                                 = utopiaCharWipe(charIndex);
@@ -7689,7 +7712,7 @@ ProbeResult Direct2DGpuBackend::renderFrameInternal(
                                 ),
                                 D2D1_ANTIALIAS_MODE_PER_PRIMITIVE
                             );
-                            pushedAfterClip = true;
+                            pushedPhaseClip = true;
                         } else {
                             pushAxisAlignedClip(
                                 style.vertical
@@ -7707,7 +7730,7 @@ ProbeResult Direct2DGpuBackend::renderFrameInternal(
                                     ),
                                 D2D1_ANTIALIAS_MODE_PER_PRIMITIVE
                             );
-                            pushedAfterClip = true;
+                            pushedPhaseClip = true;
                         }
                     }
                     ID2D1Geometry *animatedOuter = charStyle.stroke2Width > 0.0f
@@ -7718,7 +7741,7 @@ ProbeResult Direct2DGpuBackend::renderFrameInternal(
                         charStyle.strokeWidth, charStyle.stroke2Width,
                         charTransformedAt(charIndex)
                     );
-                    if (pushedAfterClip) {
+                    if (pushedPhaseClip) {
                         context->PopAxisAlignedClip();
                     }
                 }
@@ -7780,7 +7803,7 @@ ProbeResult Direct2DGpuBackend::renderFrameInternal(
             context->SetTransform(withViewport(D2D1::Matrix3x2F::Translation(dx, dy)));
         };
         drawLineShadowPhase(false);
-        if (hasAfterWipe) {
+        if (!style.vertical || hasAfterWipe) {
             drawLineShadowPhase(true);
         }
 
@@ -7808,7 +7831,7 @@ ProbeResult Direct2DGpuBackend::renderFrameInternal(
                     rubyStyle.rubyDecorationKindForState(false) == "shadow"
                     && rubyStyle.rubyDecorationKindForState(true) != "shadow";
                 bool pushedBeforeShadowClip = false;
-                if (!after && beforeOnlyShadow) {
+                if (style.vertical && !after && beforeOnlyShadow) {
                     // 注音走字前阴影只在未唱侧可见，避免垫到已唱侧。
                     if (complete) {
                         return;
@@ -7841,7 +7864,7 @@ ProbeResult Direct2DGpuBackend::renderFrameInternal(
                     shadowOffsetX,
                     shadowOffsetY
                 );
-                const bool pushedStaticClip = after
+                const bool pushedStaticClip = style.vertical && after
                     && !useUtopiaTransition
                     && !complete;
                 if (pushedStaticClip) {
@@ -7885,6 +7908,12 @@ ProbeResult Direct2DGpuBackend::renderFrameInternal(
                     }
                     const CharacterAnimationState animationState =
                         rubyUnitAnimationAt(ruby, geometryIndex);
+                    N3WipePhase shadowPhase = N3WipePhase::Wiping;
+                    if (!style.vertical) {
+                        if (geometryIndex >= ruby.chars.size()) continue;
+                        shadowPhase = horizontalShadowPhase(ruby.chars[geometryIndex], animationState.utopiaExit);
+                        if (shadowPhase == (after ? N3WipePhase::Before : N3WipePhase::After)) continue;
+                    }
                     brush->SetOpacity(globalOpacity * animationState.opacity);
                     const float shadowX = animationState.transformed
                         ? shadowOffsetX * animationState.matrix._11
@@ -7899,8 +7928,14 @@ ProbeResult Direct2DGpuBackend::renderFrameInternal(
                             dx + shadowX, dy + shadowY
                         )
                     ));
-                    bool pushedUtopiaClip = false;
-                    if (after && useUtopiaTransition) {
+                    bool pushedUnitClip = false;
+                    if (!style.vertical && shadowPhase == N3WipePhase::Wiping) {
+                        const float unitEdge = useUtopiaTransition
+                            ? utopiaRubyUnitWipe(ruby, rubyIndex, geometryIndex, rubyStyle).second
+                            : wipeCoordinateAt(ruby.chars[geometryIndex]);
+                        pushHorizontalShadowClip(unitEdge, after);
+                        pushedUnitClip = true;
+                    } else if (style.vertical && after && useUtopiaTransition) {
                         // Same unit-phase gate as the ruby body: a
                         // not-yet-started unit skips its after shadow, a
                         // wiping unit clips at the shifted front.
@@ -7933,7 +7968,7 @@ ProbeResult Direct2DGpuBackend::renderFrameInternal(
                                 ),
                                 D2D1_ANTIALIAS_MODE_PER_PRIMITIVE
                             );
-                            pushedUtopiaClip = true;
+                            pushedUnitClip = true;
                         }
                     }
                     ID2D1Geometry *animatedOuter = rubyStyle.rubyStroke2Width > 0.0f
@@ -7945,7 +7980,7 @@ ProbeResult Direct2DGpuBackend::renderFrameInternal(
                         rubyStyle.rubyStroke2Width,
                         rubyUnitTransformed(ruby, geometryIndex)
                     );
-                    if (pushedUtopiaClip) {
+                    if (pushedUnitClip) {
                         context->PopAxisAlignedClip();
                     }
                 }
@@ -7957,7 +7992,7 @@ ProbeResult Direct2DGpuBackend::renderFrameInternal(
                 }
             };
             drawRubyShadowPhase(false);
-            if (rubyPhaseVisible(ruby, edge, true)) {
+            if (!style.vertical || rubyPhaseVisible(ruby, edge, true)) {
                 drawRubyShadowPhase(true);
             }
         }

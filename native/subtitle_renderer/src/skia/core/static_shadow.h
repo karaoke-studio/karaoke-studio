@@ -83,6 +83,20 @@ inline void drawShadowState(SkCanvas& canvas, const ShadowState& state, float op
     canvas.restore();
 }
 
+// 横排阴影采用当前字或音节的时钟，关闭扫色时只在结束点整字切换。
+enum class ShadowPhase { Before, Wiping, After };
+
+template <class Cell> ShadowPhase horizontalShadowPhase(const Cell& cell, int time, bool noWipe) {
+    if (time >= wipeEnd(cell)) return ShadowPhase::After;
+    if (time <= wipeStart(cell)) return ShadowPhase::Before;
+    return noWipe ? ShadowPhase::Before : ShadowPhase::Wiping;
+}
+
+inline SkRect horizontalShadowClip(float edge, bool sung, bool reverse) {
+    return sung != reverse ? SkRect::MakeLTRB(-1e6f, -1e6f, edge, 1e6f)
+                           : SkRect::MakeLTRB(edge, -1e6f, 1e6f, 1e6f);
+}
+
 struct StaticShadow {
     ShadowState before, after;
     float outlineWidth = 0, secondaryWidth = 0;
@@ -108,17 +122,24 @@ struct StaticShadow {
             && !cells.empty() && time < wipeStart(cells.front());
         const float edge = initialReverseShadow ? wipeCoordinate(cells.front(), time, reverse, vertical, noWipe)
             : lineWipeFront(cells, time, reverse ? high : low, secondaryWidth / 2 + .5f, reverse, vertical, noWipe);
-        drawAt(canvas, cells, ink, edge, complete,
+        drawAt(canvas, cells, ink, time, edge, complete,
                outlineWidth + secondaryWidth + 4.f + maxExtent(false, cellShadows),
-               vertical, reverse, opacity, nullptr, cellShadows);
+               vertical, reverse, noWipe, opacity, cellShadows);
     }
 
     template <class Cell>
     void drawAt(SkCanvas& canvas, const std::vector<Cell>& cells, const SkRect& ink,
-                float edge, bool complete, float beforePad, bool vertical = false, bool reverse = false,
-                float opacity = 1.f, float* previousReadingOffset = nullptr,
+                int time, float edge, bool complete, float beforePad, bool vertical, bool reverse,
+                bool noWipe, float opacity = 1.f,
                 std::span<const StaticShadow> cellShadows = {}) const {
-        const auto silhouette = [&](const Cell& cell, const SkPaint& brush) {
+        const auto inPhase = [&](const Cell& cell, bool sung) {
+            return horizontalShadowPhase(cell, time, noWipe) != (sung ? ShadowPhase::Before : ShadowPhase::After);
+        };
+        const auto silhouette = [&](const Cell& cell, const SkPaint& brush, bool sung) {
+            // 先按走字进度裁出阴影的字形，再做扩张与模糊；偏移不同的两态各自跟随所属字。
+            const bool wiping = !vertical && horizontalShadowPhase(cell, time, noWipe) == ShadowPhase::Wiping;
+            SkAutoCanvasRestore side(&canvas, wiping);
+            if (wiping) canvas.clipRect(horizontalShadowClip(wipeCoordinate(cell, time, reverse), sung, reverse));
             if (cell.outerOutline) canvas.drawPath(cell.outerOutline->path, brush);
             else if (cell.outline) canvas.drawPath(cell.outline->path, brush);
             canvas.drawPath(cell.path, brush);
@@ -130,33 +151,35 @@ struct StaticShadow {
                 for (std::size_t index = 0; index < cells.size(); ++index) {
                     const auto& shadow = cellShadows[index];
                     const auto& state = sung ? shadow.after : shadow.before;
-                    if (!state.visible() || cells[index].path.isEmpty()) continue;
+                    if (!state.visible() || cells[index].path.isEmpty() || (!vertical && !inPhase(cells[index], sung))) continue;
                     SkAutoCanvasRestore positioned(&canvas, true);
                     canvas.translate(state.x, state.y);
                     drawShadowState(canvas, state, opacity, [&](const SkPaint& brush) {
-                        silhouette(cells[index], brush);
+                        silhouette(cells[index], brush, sung);
                     });
                 }
                 return;
             }
             const auto& state = sung ? after : before;
-            float clipOffset = 0;
-            if (previousReadingOffset && state.enabled && (state.x != 0 || state.y != 0)) {
-                // Horizontal reading clips are pushed under the preceding
-                // shadow transform before applying this phase's offset.
-                clipOffset = *previousReadingOffset - (sung ? state.x : 0.f);
-                *previousReadingOffset = state.x;
-            }
             if (!state.visible()) return;
             SkAutoCanvasRestore restore(&canvas, true);
             // The front clips the silhouette in the line's coordinates
             // before the shadow's own translation is applied.
-            if (clip) canvas.clipRect(clip->makeOffset(clipOffset, 0.f), SkClipOp::kIntersect, true);
+            if (clip) canvas.clipRect(*clip, SkClipOp::kIntersect, true);
             canvas.translate(state.x, state.y);
             drawShadowState(canvas, state, opacity, [&](const SkPaint& brush) {
-                for (const auto& cell : cells) silhouette(cell, brush);
+                for (const auto& cell : cells)
+                    if (vertical || inPhase(cell, sung)) silhouette(cell, brush, sung);
             });
         };
+        if (!vertical) {
+            // 同一画笔仍共用整层遮罩，避免相邻字的柔和阴影在交叠处重复叠色。
+            for (bool sung : {false, true}) {
+                if (std::ranges::any_of(cells, [&](const Cell& cell) { return inPhase(cell, sung); }))
+                    paint(sung, nullptr);
+            }
+            return;
+        }
         const auto band = [vertical](float low, float high) {
             return vertical ? SkRect::MakeLTRB(-1e6f, low, 1e6f, high)
                             : SkRect::MakeLTRB(low, -1e6f, high, 1e6f);
@@ -198,8 +221,8 @@ struct StaticShadow {
         };
         const float effectiveBeforePad = beforePad + maxExtent(false, cellShadows);
         for (bool sung : {false, true}) {
-            if (sung && (reverse ? edge >= high : edge <= low)) continue;
-            const bool beforeOnly = !sung && before.enabled && !after.enabled;
+            if (vertical && sung && (reverse ? edge >= high : edge <= low)) continue;
+            const bool beforeOnly = vertical && !sung && before.enabled && !after.enabled;
             if (beforeOnly && complete) continue;
             SkAutoCanvasRestore side(&canvas, beforeOnly);
             if (beforeOnly) {
@@ -218,10 +241,12 @@ struct StaticShadow {
                 const float pad = std::max(width, 2.f) + 4.f + state.extent();
                 const auto pose = poseAt(index);
                 if (pose.transform.opacity <= 0.f || (sung && pose.before)) continue;
+                // 已唱完的横排字只画后态，避免前态颜色透过半透明阴影边缘。
+                if (!vertical && !sung && !pose.before && !pose.edge) continue;
                 const auto path = pose.transform.transformed ? cell.path.makeTransform(pose.transform.matrix) : cell.path;
                 const auto offset = pose.transform.matrix.mapVector({state.x, state.y});
                 SkAutoCanvasRestore restore(&canvas, true);
-                if (sung && pose.edge) {
+                if (vertical && sung && pose.edge) {
                     const auto box = path.computeTightBounds();
                     const auto clip = reverse ? band(*pose.edge, (vertical ? box.bottom() : box.right()) + pad)
                                               : band((vertical ? box.top() : box.left()) - pad, *pose.edge);
@@ -229,6 +254,8 @@ struct StaticShadow {
                 }
                 canvas.translate(offset.x(), offset.y());
                 drawShadowState(canvas, state, pose.transform.opacity, [&](const SkPaint& paint) {
+                    SkAutoCanvasRestore side(&canvas, !vertical && pose.edge.has_value());
+                    if (!vertical && pose.edge) canvas.clipRect(horizontalShadowClip(*pose.edge, sung, reverse));
                     if (width > 0) {
                         if (pose.transform.transformed) drawFixedOutline(canvas, path, paint, width);
                         else if (cell.outerOutline) canvas.drawPath(cell.outerOutline->path, paint);

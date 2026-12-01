@@ -670,15 +670,19 @@ void PreparedScene::drawLine(SkCanvas& canvas, const Line& line, int tMs, bool t
         line.shadow.drawAnimated(canvas, line.cells, line.decorationInk, edge, lineWipeComplete(line.cells, tMs),
             line.shadow.outlineWidth + line.shadow.secondaryWidth + 4.f, [&](std::size_t index) {
                 const auto& state = states[index];
+                if (!line.vertical) {
+                    const auto phase = horizontalShadowPhase(line.cells[index], tMs, line.noWipe);
+                    return StaticShadow::WipePose{state.transform, phase == ShadowPhase::Before,
+                        phase == ShadowPhase::Wiping ? std::optional<float>(transformedEdge(index)) : std::nullopt};
+                }
                 return StaticShadow::WipePose{state.transform, state.phase == Phase::Before,
                     state.phase == Phase::Wiping
-                        ? std::optional<float>(line.vertical ? state.edge : transformedEdge(index)) : std::nullopt};
+                        ? std::optional<float>(state.edge) : std::nullopt};
             }, line.vertical, reverse, line.cellShadows);
     } else {
         line.shadow.draw(canvas, line.cells, tMs, line.decorationInk, line.vertical, line.wipeRightToLeft,
                          titleOpacity, line.noWipe, line.cellShadows);
     }
-    float previousReadingShadowOffset = 0.f;
     for (const auto& group : line.rubyGroups) {
         ReadingMotion motion;
         if (const auto owner = group.utopiaExitOwner(); owner && tMs > line.followingDone[*owner]) {
@@ -693,7 +697,7 @@ void PreparedScene::drawLine(SkCanvas& canvas, const Line& line, int tMs, bool t
                 motion.ownerPivot = {(pivot.layoutLeft + pivot.layoutRight) * .5f, pivot.centerY};
             }
         }
-        group.drawShadow(canvas, tMs, line.singingScale, line.rubySingingOrigin, previousReadingShadowOffset, motion);
+        group.drawShadow(canvas, tMs, line.singingScale, line.rubySingingOrigin, motion);
     }
     // Tracking and wave restore static glow as each unit settles. Spin keeps
     // a separate blurred source for moving glyphs.
