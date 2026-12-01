@@ -469,7 +469,7 @@ class TimingHelpCanvas(QWidget):
         if label_text and rect.width() >= 28.0:
             painter.setFont(_ui_font(7.8))
             painter.setPen(text_color)
-            painter.drawText(rect, Qt.AlignmentFlag.AlignCenter, label_text)
+            painter.drawText(rect, Qt.AlignmentFlag.AlignCenter, translate(label_text))
 
         if selected:
             accent = QColor(p.accent_primary)
@@ -479,6 +479,7 @@ class TimingHelpCanvas(QWidget):
 
         # Row / page badge above the block (same tab style as TimelineView).
         if badge:
+            badge = translate(badge)
             badge_font = _ui_font(7.0, bold=True)
             painter.setFont(badge_font)
             fm = QFontMetrics(badge_font)
@@ -587,6 +588,7 @@ class TimingHelpCanvas(QWidget):
             painter.drawLine(QPointF(left, y), QPointF(right, y))
 
         if label:
+            label = translate(label)
             font = _ui_font(7.2, bold=True)
             painter.setFont(font)
             fm = QFontMetrics(font)
@@ -651,7 +653,7 @@ class TimingHelpCanvas(QWidget):
             accent,
         )
         ms = int(round(_lerp(400, 1800, t) / 50.0) * 50)
-        return f"提前入场 {ms} ms", t > 0.15
+        return translate("提前入场 {ms} ms", ms=ms), t > 0.15
 
     def _paint_tail(self, painter: QPainter, ctx: dict[str, Any]) -> tuple[str, bool]:
         p = ctx["palette"]
@@ -681,7 +683,7 @@ class TimingHelpCanvas(QWidget):
             accent,
         )
         ms = int(round(_lerp(300, 1500, t) / 50.0) * 50)
-        return f"延迟退场 {ms} ms", t > 0.15
+        return translate("延迟退场 {ms} ms", ms=ms), t > 0.15
 
     def _paint_offset(self, painter: QPainter, ctx: dict[str, Any]) -> tuple[str, bool]:
         p = ctx["palette"]
@@ -737,7 +739,7 @@ class TimingHelpCanvas(QWidget):
 
         ms = int(round(wave * 500.0 / 50.0) * 50)
         sign = "+" if ms > 0 else ""
-        return f"偏移 {sign}{ms} ms", abs(ms) > 0
+        return translate("偏移 {offset} ms", offset=f"{sign}{ms}"), abs(ms) > 0
 
     def _paint_section_ending(self, painter: QPainter, ctx: dict[str, Any]) -> tuple[str, bool]:
         p = ctx["palette"]
@@ -808,7 +810,7 @@ class TimingHelpCanvas(QWidget):
             label,
             arrow_color,
         )
-        return ("段落结束：段末清屏" if is_clear else "段落结束：保持"), is_clear
+        return translate("段落结束：段末清屏" if is_clear else "段落结束：保持"), is_clear
 
     def _paint_lane_gap(self, painter: QPainter, ctx: dict[str, Any]) -> tuple[str, bool]:
         p = ctx["palette"]
@@ -854,7 +856,7 @@ class TimingHelpCanvas(QWidget):
             gap_color,
         )
         ms = int(round(_lerp(100, 600, t) / 50.0) * 50)
-        return f"同轨间隔 {ms} ms", t > 0.15
+        return translate("同轨间隔 {ms} ms", ms=ms), t > 0.15
 
     def _paint_protect(self, painter: QPainter, ctx: dict[str, Any]) -> tuple[str, bool]:
         p = ctx["palette"]
@@ -938,9 +940,9 @@ class TimingHelpCanvas(QWidget):
         painter.drawText(
             QRectF(ctx["left"], ctx["handle_top"] + ctx["handle_h"] + 13.0, ctx["width"], 16.0),
             Qt.AlignmentFlag.AlignCenter,
-            msg,
+            translate(msg),
         )
-        return ("保护底线生效" if clamped else "避让压缩中"), clamped
+        return translate("保护底线生效" if clamped else "避让压缩中"), clamped
 
     def _paint_entry_anim_protect(self, painter: QPainter, ctx: dict[str, Any]) -> tuple[str, bool]:
         p = ctx["palette"]
@@ -996,7 +998,7 @@ class TimingHelpCanvas(QWidget):
             label,
             floor_color if clamped else anim_color,
         )
-        return ("入场动画保护生效" if clamped else "压缩入场区间"), clamped
+        return translate("入场动画保护生效" if clamped else "压缩入场区间"), clamped
 
     def _paint_exit_anim_protect(self, painter: QPainter, ctx: dict[str, Any]) -> tuple[str, bool]:
         p = ctx["palette"]
@@ -1051,7 +1053,7 @@ class TimingHelpCanvas(QWidget):
             label,
             floor_color if clamped else anim_color,
         )
-        return ("退场动画保护生效" if clamped else "压缩退场区间"), clamped
+        return translate("退场动画保护生效" if clamped else "压缩退场区间"), clamped
 
     # -------------------------------------------------------- checkbox scenes
 
@@ -1088,7 +1090,7 @@ class TimingHelpCanvas(QWidget):
             "2/2 对齐到 1/2 同步上屏" if aligned else "2/2 提前入场向左拉齐",
             accent if aligned else QColor(p.text_secondary),
         )
-        return ("同步入场：开启" if t >= 0.5 else "同步入场：关闭"), t >= 0.5
+        return translate("同步入场：开启" if t >= 0.5 else "同步入场：关闭"), t >= 0.5
 
     def _paint_sync_ending(self, painter: QPainter, ctx: dict[str, Any]) -> tuple[str, bool]:
         p = ctx["palette"]
@@ -1121,7 +1123,7 @@ class TimingHelpCanvas(QWidget):
             "1/2 延长到 2/2 同步退场" if aligned else "1/2 退场向右拉齐",
             accent if aligned else QColor(p.text_secondary),
         )
-        return ("同步退场：开启" if t >= 0.5 else "同步退场：关闭"), t >= 0.5
+        return translate("同步退场：开启" if t >= 0.5 else "同步退场：关闭"), t >= 0.5
 
     def _paint_sync_each_page(self, painter: QPainter, ctx: dict[str, Any]) -> tuple[str, bool]:
         p = ctx["palette"]
@@ -1177,9 +1179,9 @@ class TimingHelpCanvas(QWidget):
         painter.drawText(
             QRectF(ctx["left"], row2_y + rh + 7.0, ctx["width"], 18.0),
             Qt.AlignmentFlag.AlignCenter,
-            caption,
+            translate(caption),
         )
-        return ("每句同步：开启" if each_on else "每句同步：关闭"), each_on
+        return translate("每句同步：开启" if each_on else "每句同步：关闭"), each_on
 
     def _paint_ruby_split_mode(self, painter: QPainter, ctx: dict[str, Any]) -> tuple[str, bool]:
         """Visual contrast: split main text by ruby time segments vs. by ruby visible characters."""
@@ -1268,9 +1270,9 @@ class TimingHelpCanvas(QWidget):
         painter.drawText(
             QRectF(ctx["left"], 108.0, ctx["width"], 22.0),
             Qt.AlignmentFlag.AlignCenter,
-            caption,
+            translate(caption),
         )
-        return ("N3 按字符切分" if n3_mode else "按时间段切分"), n3_mode
+        return translate("N3 按字符切分" if n3_mode else "按时间段切分"), n3_mode
 
     def _paint_anim_overlap(self, painter: QPainter, ctx: dict[str, Any]) -> tuple[str, bool]:
         p = ctx["palette"]
@@ -1325,7 +1327,7 @@ class TimingHelpCanvas(QWidget):
                 "关闭：动画区间也必须保留间隔",
                 QColor(p.text_secondary),
             )
-        return ("允许动画重叠：开启" if allow else "允许动画重叠：关闭"), allow
+        return translate("允许动画重叠：开启" if allow else "允许动画重叠：关闭"), allow
 
     def _paint_auto_fill(self, painter: QPainter, ctx: dict[str, Any]) -> tuple[str, bool]:
         p = ctx["palette"]
@@ -1354,7 +1356,7 @@ class TimingHelpCanvas(QWidget):
             "自动延长挂到下一页入场前" if fill_on else "关闭：仅保留自身退场窗口",
             accent if fill_on else QColor(p.text_secondary),
         )
-        return ("自动填充：开启" if fill_on else "自动填充：关闭"), fill_on
+        return translate("自动填充：开启" if fill_on else "自动填充：关闭"), fill_on
 
     def _paint_inter_page_overlap(self, painter: QPainter, ctx: dict[str, Any]) -> tuple[str, bool]:
         p = ctx["palette"]
@@ -1400,7 +1402,7 @@ class TimingHelpCanvas(QWidget):
                 Qt.AlignmentFlag.AlignCenter,
                 translate("关闭：自动压缩避让，跨页不重叠"),
             )
-        return ("行间重叠：开启" if overlap_on else "行间重叠：关闭（自动避让）"), overlap_on
+        return translate("行间重叠：开启" if overlap_on else "行间重叠：关闭（自动避让）"), overlap_on
 
     def _paint_overlap_fallback(self, painter: QPainter, ctx: dict[str, Any]) -> tuple[str, bool]:
         """Split view: mini timeline on left + mini screen preview on right comparing displace vs. lift."""
@@ -1511,9 +1513,9 @@ class TimingHelpCanvas(QWidget):
         painter.drawText(
             QRectF(ctx["left"], 108.0, ctx["width"], 22.0),
             Qt.AlignmentFlag.AlignCenter,
-            caption,
+            translate(caption),
         )
-        return ("抬升避让" if is_lift else "吃掉走字时长"), is_lift
+        return translate("抬升避让" if is_lift else "吃掉走字时长"), is_lift
 
     def _paint_force_top_bottom_n3(
         self,
@@ -1655,7 +1657,7 @@ class TimingHelpCanvas(QWidget):
         painter.drawText(
             r_solo_rect,
             Qt.AlignmentFlag.AlignCenter,
-            "遇冲突上移 T1" if is_on else "单行孤句（T1）",
+            translate("遇冲突上移 T1" if is_on else "单行孤句（T1）"),
         )
 
         painter.setFont(_ui_font(7.2, bold=True))
@@ -1668,9 +1670,9 @@ class TimingHelpCanvas(QWidget):
         painter.drawText(
             QRectF(ctx["left"], 110.0, ctx["width"], 24.0),
             Qt.AlignmentFlag.AlignCenter,
-            caption,
+            translate(caption),
         )
-        return ("强制顶底：开启" if is_on else "强制顶底：关闭"), is_on
+        return translate("强制顶底：开启" if is_on else "强制顶底：关闭"), is_on
 
     def _paint_allow_biting(
         self,
@@ -1768,7 +1770,7 @@ class TimingHelpCanvas(QWidget):
             note_rect = QRectF(stage.left() + 6.0, stage.bottom() - 21.0, stage.width() - 12.0, 16.0)
             painter.setFont(_ui_font(6.9, bold=True))
             painter.setPen(accent if is_on else QColor("#9CA3AF"))
-            painter.drawText(note_rect, Qt.AlignmentFlag.AlignCenter, on_note if is_on else off_note)
+            painter.drawText(note_rect, Qt.AlignmentFlag.AlignCenter, translate(on_note if is_on else off_note))
 
         _draw_biting_specimen(
             left_stage,
@@ -1799,9 +1801,9 @@ class TimingHelpCanvas(QWidget):
         painter.drawText(
             QRectF(ctx["left"], 110.0, ctx["width"], 24.0),
             Qt.AlignmentFlag.AlignCenter,
-            caption,
+            translate(caption),
         )
-        return ("文字咬合：开启" if is_on else "文字咬合：关闭"), is_on
+        return translate("文字咬合：开启" if is_on else "文字咬合：关闭"), is_on
 
 
 class TimingHelpPopover(PropertyPopover):
@@ -1990,7 +1992,7 @@ class TimingHelpButton(QToolButton):
         self._hovered = False
 
         self.setObjectName(f"TimingHelpButton_{key}")
-        bind(self.setAccessibleName, f"{self._spec.title}说明")
+        bind(self.setAccessibleName, "{title}说明", title=translate(self._spec.title))
         self.setFixedSize(16, 16)
         self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.setCursor(Qt.CursorShape.WhatsThisCursor)

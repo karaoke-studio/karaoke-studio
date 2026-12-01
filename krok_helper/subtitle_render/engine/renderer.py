@@ -26,6 +26,7 @@ from typing import Callable
 import numpy as np
 from PyQt6.QtGui import QColor, QImage, QPainter
 
+from krok_helper.messages import SourceMessage
 from krok_helper.errors import ExportCancelled, ProcessingError
 from krok_helper.subtitle_render.domain.frame_rate import frame_count, frame_timestamp, frame_rate
 from krok_helper.subtitle_render.engine.export.export_range import resolve_export_range
@@ -325,12 +326,12 @@ def render_subtitle_video(
                     break
                 path = folder / f"{len(paths)}.png"
                 if not frame.save(str(path)):
-                    raise ProcessingError("无法准备前黑/后黑动图帧。")
+                    raise ProcessingError(SourceMessage("无法准备前黑/后黑动图帧。"))
                 paths.append(path.name)
                 elapsed += max(reader.nextImageDelay(), 1)
                 ends.append(elapsed)
             if not paths:
-                raise ProcessingError("无法读取前黑/后黑动图。")
+                raise ProcessingError(SourceMessage("无法读取前黑/后黑动图。"))
             manifest = folder / "frames.ffconcat"
             with manifest.open("w", encoding="utf-8") as stream:
                 stream.write("ffconcat version 1.0\n")
@@ -395,7 +396,7 @@ def _render_subtitle_video_prepared(
     native_renderer_path = (resolve_skia_renderer_path() if skia_active else resolve_native_renderer_path()) if native_export_requested else None
     native_export_active = native_renderer_path is not None
     if native_export_requested and native_renderer_path is None:
-        logger("native 导出 sidecar 未找到，已回退到 Python 渲染器")
+        logger(SourceMessage("native 导出 sidecar 未找到，已回退到 Python 渲染器"))
     gpu_export_requested = not skia_active and _gpu_export_requested(job)
     gpu_renderer_path = resolve_native_renderer_path() if gpu_export_requested else None
     gpu_fallback_reasons = (
@@ -410,12 +411,13 @@ def _render_subtitle_video_prepared(
     )
     gpu_packed_active = gpu_export_active and gpu_export_packed_enabled()
     if gpu_export_requested and gpu_renderer_path is None:
-        logger("GPU 字幕渲染器未找到，已回退到 Painter 导出")
+        logger(SourceMessage("GPU 字幕渲染器未找到，已回退到 Painter 导出"))
     elif gpu_fallback_reasons:
-        logger(
-            "当前工程包含 GPU 尚不识别的功能，已回退到 Painter 导出："
-            + ", ".join(gpu_unsupported_feature_labels(gpu_fallback_reasons))
-        )
+        features = gpu_unsupported_feature_labels(gpu_fallback_reasons)
+        logger(SourceMessage(
+            "当前工程包含 GPU 尚不识别的功能，已回退到 Painter 导出：{features}",
+            features=SourceMessage.join_parts("{left}, {right}", map(SourceMessage, features)),
+        ))
 
     monitor = active_export_monitor()
     if monitor is not None:
@@ -429,9 +431,9 @@ def _render_subtitle_video_prepared(
             io_is_remote=io_is_remote,
         )
         if gpu_export_active:
-            monitor.set_stage("GPU 准备", "启动 Direct2D sidecar")
+            monitor.set_stage(SourceMessage("GPU 准备"), SourceMessage("启动 Direct2D sidecar"))
         else:
-            monitor.set_stage("准备")
+            monitor.set_stage(SourceMessage("准备"))
 
     # A2：预扫字幕纵向范围只渲染窄条（取消 / 关闭 / 无收益时退回整帧）。
     # 优先方案 B（多条分离带），不适用时退回方案 A（单条并集）。
@@ -446,8 +448,8 @@ def _render_subtitle_video_prepared(
     ):
         # 条带/多带预扫与歌曲时长成正比、可能耗时数十秒，让用户知道在等什么。
         if monitor is not None:
-            monitor.set_stage("预扫字幕范围")
-        logger("准备：预扫字幕渲染范围（条带渲染优化用）…")
+            monitor.set_stage(SourceMessage("预扫字幕范围"))
+        logger(SourceMessage("准备：预扫字幕渲染范围（条带渲染优化用）…"))
         if _bands_enabled():
             bands = _compute_content_bands(
                 job, duration_ms, should_cancel=should_cancel, logger=logger
@@ -459,7 +461,10 @@ def _render_subtitle_video_prepared(
 
     if bands is not None:
         packed_h = sum(height for _top, height in bands)
-        logger(f"多带渲染: {len(bands)} 条 打包高={packed_h}（全高 {job.height}）{bands}")
+        logger(SourceMessage(
+            "多带渲染: {count} 条 打包高={packed_h}（全高 {height}）{bands}",
+            count=len(bands), packed_h=packed_h, height=job.height, bands=bands
+        ))
         command = build_render_command(
             ffmpeg_path, job, duration_ms=duration_ms, bands=bands,
             preview_image_path=preview_image_path,
@@ -468,7 +473,10 @@ def _render_subtitle_video_prepared(
     else:
         strip_top, render_h = strip if strip is not None else (0, job.height)
         if strip is not None:
-            logger(f"条带渲染: y={strip_top} 高={render_h}（全高 {job.height}）")
+            logger(SourceMessage(
+                "条带渲染: y={strip_top} 高={render_h}（全高 {height}）",
+                strip_top=strip_top, render_h=render_h, height=job.height
+            ))
         command = build_render_command(
             ffmpeg_path, job, duration_ms=duration_ms, strip=strip,
             preview_image_path=preview_image_path,
@@ -481,21 +489,25 @@ def _render_subtitle_video_prepared(
     else:
         job.output_path.parent.mkdir(parents=True, exist_ok=True)
     action_label = (
-        "导出字幕 PNG 序列" if is_png_sequence(job.output_format) else "导出字幕视频"
+        SourceMessage("导出字幕 PNG 序列") if is_png_sequence(job.output_format) else SourceMessage("导出字幕视频")
     )
-    logger(f"{action_label}: {job.output_path.name}")
+    logger(SourceMessage("{action_label}: {name}", action_label=action_label, name=job.output_path.name))
     if job.output_format == OUTPUT_FORMAT_MP4:
         mode = resolve_encoder_mode(ffmpeg_path, job.encoder_mode, job.codec)
         quality_label = (
-            f"平均码率 {job.bitrate_mbps} Mbps"
-            if mode == ENCODER_VIDEOTOOLBOX else f"质量值 {job.crf}"
+            SourceMessage("平均码率 {bitrate_mbps} Mbps", bitrate_mbps=job.bitrate_mbps)
+            if mode == ENCODER_VIDEOTOOLBOX else SourceMessage("质量值 {crf}", crf=job.crf)
         )
-        params_tail = f"{resolved_encoder_label(ffmpeg_path, mode, job.codec)} / {quality_label}"
+        params_tail = SourceMessage("{encoder} / {quality}", encoder=resolved_encoder_label(ffmpeg_path, mode, job.codec),
+                                    quality=quality_label)
     else:
-        params_tail = _output_format_label(job.output_format)
+        params_tail = SourceMessage(_output_format_label(job.output_format))
     logger(
-        f"输出参数: {job.width}x{job.height} / {job.fps}fps / "
-        f"{duration_ms / 1000:.3f}s / {params_tail}"
+        SourceMessage(
+            "输出参数: {width}x{height} / {fps}fps / {seconds:.3f}s / {params_tail}",
+            width=job.width, height=job.height, fps=job.fps, seconds=duration_ms / 1000,
+            params_tail=params_tail
+        )
     )
     if (
         format_needs_background(job.output_format)
@@ -503,14 +515,17 @@ def _render_subtitle_video_prepared(
         and job.main_background_interlaced
     ):
         logger(
-            "反交错处理: 检测到隔行背景视频，自动启用 "
-            f"{_deinterlace_video_filter(source_fps=job.main_background_source_fps, target_fps=job.fps)}"
+            SourceMessage(
+                "反交错处理: 检测到隔行背景视频，自动启用 {filter_name}",
+                filter_name=_deinterlace_video_filter(source_fps=job.main_background_source_fps,
+                target_fps=job.fps)
+            )
         )
     logger("执行命令:")
     logger(" ".join(f'"{part}"' if " " in part else part for part in command))
 
     if monitor is not None:
-        monitor.set_stage("启动 ffmpeg")
+        monitor.set_stage(SourceMessage("启动 ffmpeg"))
     process = subprocess.Popen(
         command,
         stdin=subprocess.PIPE,
@@ -553,9 +568,12 @@ def _render_subtitle_video_prepared(
         # 否则走单进程。两条路径逐帧逻辑一致（A4 缓冲复用 + 空帧短路 + A2 条带/多带）。
         worker_count = _resolve_worker_count(total_frames, job.render_workers)
         if gpu_export_active:
-            logger(f"GPU 字幕导出: {gpu_renderer_path}（Direct2D 条带回读）")
+            logger(SourceMessage(
+                "GPU 字幕导出: {gpu_renderer_path}（Direct2D 条带回读）",
+                gpu_renderer_path=gpu_renderer_path
+            ))
             if monitor is not None:
-                monitor.set_stage("GPU 渲染")
+                monitor.set_stage(SourceMessage("GPU 渲染"))
             _write_frames_gpu(
                 process,
                 job,
@@ -568,17 +586,20 @@ def _render_subtitle_video_prepared(
                 bands if gpu_packed_active else None,
             )
         elif native_export_active:
-            logger(f"native 导出: {native_renderer_path}")
+            logger(SourceMessage("native 导出: {native_renderer_path}", native_renderer_path=native_renderer_path))
             if monitor is not None:
-                monitor.set_stage("native 渲染")
+                monitor.set_stage(SourceMessage("native 渲染"))
             _write_frames_native(
                 process, job, total_frames, native_renderer_path,
                 should_cancel, on_progress, logger,
             )
         elif worker_count > 1:
-            logger(f"多进程导出: {worker_count} 个 worker")
+            logger(SourceMessage("多进程导出: {worker_count} 个 worker", worker_count=worker_count))
             if monitor is not None:
-                monitor.set_stage("多进程渲染", f"{worker_count} 个 worker")
+                monitor.set_stage(SourceMessage("多进程渲染"), SourceMessage(
+                    "{worker_count} 个 worker",
+                    worker_count=worker_count
+                ))
             if bands is not None:
                 _write_frames_multiprocess_bands(
                     process, job, bands, packed_h, total_frames,
@@ -590,27 +611,30 @@ def _render_subtitle_video_prepared(
                     worker_count, should_cancel, on_progress, logger=logger,
                 )
         elif bands is not None:
-            logger(f"单进程多带渲染: {len(bands)} 条带 / 共 {total_frames} 帧")
+            logger(SourceMessage(
+                "单进程多带渲染: {count} 条带 / 共 {total_frames} 帧",
+                count=len(bands), total_frames=total_frames
+            ))
             if monitor is not None:
-                monitor.set_stage("帧渲染")
+                monitor.set_stage(SourceMessage("帧渲染"))
             _write_frames_single_bands(
                 process, job, bands, packed_h, total_frames,
                 should_cancel, on_progress,
             )
         else:
-            logger(f"单进程渲染: 共 {total_frames} 帧")
+            logger(SourceMessage("单进程渲染: 共 {total_frames} 帧", total_frames=total_frames))
             if monitor is not None:
-                monitor.set_stage("帧渲染")
+                monitor.set_stage(SourceMessage("帧渲染"))
             _write_frames_single(
                 process, job, strip_top, render_h, total_frames,
                 should_cancel, on_progress,
             )
         process.stdin.close()
         if monitor is not None:
-            monitor.set_stage("编码收尾")
+            monitor.set_stage(SourceMessage("编码收尾"))
         # 帧全部写完后 ffmpeg 还要编码落盘（慢编码器如 ProRes 的收尾可达
         # 数十秒且进度条已满格），明确告知用户在等什么。
-        logger("帧已全部提交，等待编码器完成编码与写盘…")
+        logger(SourceMessage("帧已全部提交，等待编码器完成编码与写盘…"))
         return_code = process.wait()
         output_drain_thread.join()
     except ExportCancelled:
@@ -635,13 +659,14 @@ def _render_subtitle_video_prepared(
             if len(reason) > 300:
                 reason = reason[:297] + "..."
             logger(
-                "GPU 字幕导出失败，已自动回退到 CPU Painter 从头渲染"
-                "（进度会重新从 0 开始计数，导出仍会正常完成），原因："
-                f"{reason}"
+                SourceMessage(
+                    "GPU 字幕导出失败，已自动回退到 CPU Painter 从头渲染（进度会重新从 0 开始计数，导出仍会正常完成），原因：{reason}",
+                    reason=reason
+                )
             )
             if monitor is not None:
                 monitor.clear_stall_action()
-                monitor.note_retry("GPU 回退 CPU")
+                monitor.note_retry(SourceMessage("GPU 回退 CPU"))
             return render_subtitle_video(
                 replace(job, gpu_export_enabled=False),
                 ffmpeg_dir=ffmpeg_dir,
@@ -672,12 +697,11 @@ def _render_subtitle_video_prepared(
             if len(reason) > 300:
                 reason = reason[:297] + "..."
             logger(
-                "Skia 字幕导出失败，已自动回退到旧渲染器从头渲染"
-                f"（进度会重新从 0 开始计数，导出仍会正常完成），原因：{reason}"
+                SourceMessage("Skia 字幕导出失败，已自动回退到旧渲染器从头渲染（进度会重新从 0 开始计数，导出仍会正常完成），原因：{reason}", reason=reason)
             )
             if monitor is not None:
                 monitor.clear_stall_action()
-                monitor.note_retry("Skia 回退旧渲染器")
+                monitor.note_retry(SourceMessage("Skia 回退旧渲染器"))
             return render_subtitle_video(
                 replace(job, use_skia_backend=False),
                 ffmpeg_dir=ffmpeg_dir,
@@ -689,7 +713,7 @@ def _render_subtitle_video_prepared(
                 preview_width=preview_width,
             )
         else:
-            raise ProcessingError(f"native 字幕渲染器导出失败: {exc}") from exc
+            raise ProcessingError(SourceMessage("native 字幕渲染器导出失败: {exc}", exc=exc)) from exc
     except (BrokenPipeError, OSError) as exc:
         terminate_process(process)
         _remove_incomplete_output(job, logger)
@@ -711,8 +735,7 @@ def _render_subtitle_video_prepared(
             hw_encoder_pipe_failure = True
         else:
             raise ProcessingError(
-                f"ffmpeg 管道写入失败: {exc}"
-                f"{_ffmpeg_failure_hint(ffmpeg_output_tail)}"
+                SourceMessage("ffmpeg 管道写入失败: {exc}{hint}", exc=exc, hint=_ffmpeg_failure_hint(ffmpeg_output_tail))
             ) from exc
     except Exception:
         # 其余帧生产异常（如进度回调抛 RuntimeError / Qt 对象竞态）同样不得
@@ -731,10 +754,13 @@ def _render_subtitle_video_prepared(
         _remove_incomplete_output(job, logger)
         raise ExportCancelled("已停止导出。")
     if retry_skia_raster_reason is not None:
-        logger(f"Skia GPU 导出设备故障，使用 Skia Raster 从头重新导出。原因：{retry_skia_raster_reason}")
+        logger(SourceMessage(
+            "Skia GPU 导出设备故障，使用 Skia Raster 从头重新导出。原因：{retry_skia_raster_reason}",
+            retry_skia_raster_reason=retry_skia_raster_reason
+        ))
         if monitor is not None:
             monitor.clear_stall_action()
-            monitor.note_retry("Skia GPU 回退 Raster")
+            monitor.note_retry(SourceMessage("Skia GPU 回退 Raster"))
         return _render_subtitle_video_prepared(
             replace(source_job, gpu_export_enabled=False), ffmpeg_dir=ffmpeg_dir, logger=logger,
             should_cancel=should_cancel, on_process_started=on_process_started, on_progress=on_progress,
@@ -754,17 +780,15 @@ def _render_subtitle_video_prepared(
         _remove_incomplete_output(job, logger)
         if monitor is not None and monitor.stall_action == "restart_cpu":
             logger(
-                "硬件编码器长时间没有消费新帧（看门狗判定停滞），"
-                "已自动切换 CPU 编码，从头重试（进度会重新从 0 开始计数）"
+                SourceMessage("硬件编码器长时间没有消费新帧（看门狗判定停滞），已自动切换 CPU 编码，从头重试（进度会重新从 0 开始计数）")
             )
-            monitor.note_retry("硬件编码器停滞 → CPU")
+            monitor.note_retry(SourceMessage("硬件编码器停滞 → CPU"))
         else:
             logger(
-                "硬件编码器初始化失败或资源不足，已自动切换 CPU 编码"
-                "，从头重试（进度会重新从 0 开始计数）"
+                SourceMessage("硬件编码器初始化失败或资源不足，已自动切换 CPU 编码，从头重试（进度会重新从 0 开始计数）")
             )
             if monitor is not None:
-                monitor.note_retry("硬件编码器初始化失败 → CPU")
+                monitor.note_retry(SourceMessage("硬件编码器初始化失败 → CPU"))
         if monitor is not None:
             monitor.clear_stall_action()
         return render_subtitle_video(
@@ -778,12 +802,14 @@ def _render_subtitle_video_prepared(
             preview_width=preview_width,
         )
     if return_code is None:
-        raise ProcessingError("ffmpeg 管道异常关闭，未取得退出码")
+        raise ProcessingError(SourceMessage("ffmpeg 管道异常关闭，未取得退出码"))
     if return_code != 0:
         _remove_incomplete_output(job, logger)
         raise ProcessingError(
-            f"ffmpeg 执行失败，退出码: {return_code}"
-            f"{_ffmpeg_failure_hint(ffmpeg_output_tail)}"
+            SourceMessage(
+                "ffmpeg 执行失败，退出码: {return_code}{hint}",
+                return_code=return_code, hint=_ffmpeg_failure_hint(ffmpeg_output_tail)
+            )
         )
     if is_png_sequence(job.output_format):
         frame_count = _sequence_frame_count(job)
@@ -791,14 +817,17 @@ def _render_subtitle_video_prepared(
             # ffmpeg 退出码为 0 却一帧没落（如 pattern 目录被外部清空）：
             # 与其他失败路径一致地清掉空目录再报错。
             _remove_incomplete_output(job, logger)
-            raise ProcessingError(f"导出失败，未生成 PNG 序列帧: {job.output_path}")
-        logger(f"字幕 PNG 序列导出完成: {job.output_path}（{frame_count} 帧）")
+            raise ProcessingError(SourceMessage("导出失败，未生成 PNG 序列帧: {output_path}", output_path=job.output_path))
+        logger(SourceMessage(
+            "字幕 PNG 序列导出完成: {output_path}（{frame_count} 帧）",
+            output_path=job.output_path, frame_count=frame_count
+        ))
     else:
         if not job.output_path.is_file() or os.path.getsize(job.output_path) == 0:
-            raise ProcessingError(f"导出失败，未生成有效文件: {job.output_path}")
-        logger(f"字幕视频导出完成: {job.output_path}")
+            raise ProcessingError(SourceMessage("导出失败，未生成有效文件: {output_path}", output_path=job.output_path))
+        logger(SourceMessage("字幕视频导出完成: {output_path}", output_path=job.output_path))
     if monitor is not None:
-        monitor.set_stage("完成")
+        monitor.set_stage(SourceMessage("完成"))
         monitor.mark_finished()
     return job.output_path
 
@@ -1017,8 +1046,7 @@ def _compute_subtitle_strip(
     if margin is None:
         if logger is not None:
             logger(
-                "检测到 char_drip / spin_flip 逐字剪切动画，纵向包络无可靠上界，"
-                "条带渲染已禁用（改用整帧，剪切轨迹不会被裁）"
+                SourceMessage("检测到 char_drip / spin_flip 逐字剪切动画，纵向包络无可靠上界，条带渲染已禁用（改用整帧，剪切轨迹不会被裁）")
             )
         return None
     width, height = job.width, job.height
@@ -1030,7 +1058,7 @@ def _compute_subtitle_strip(
     last_bucket = -1
     monitor = active_export_monitor()
     if monitor is not None:
-        monitor.set_stage("预扫字幕范围")
+        monitor.set_stage(SourceMessage("预扫字幕范围"))
 
     extras = list(job.extra_tracks)
     scratch: QImage | None = None
@@ -1047,7 +1075,10 @@ def _compute_subtitle_strip(
             bucket = percent // 10
             if bucket != last_bucket:
                 last_bucket = bucket
-                logger(f"预扫字幕渲染范围（单条带）… {index}/{total_samples}（{percent}%）")
+                logger(SourceMessage(
+                    "预扫字幕渲染范围（单条带）… {index}/{total_samples}（{percent}%）",
+                    index=index, total_samples=total_samples, percent=percent
+                ))
         if not frame_has_content(
             job.track,
             t_ms,
@@ -1136,8 +1167,7 @@ def _compute_content_bands(
     if margin is None:
         if logger is not None:
             logger(
-                "检测到 char_drip / spin_flip 逐字剪切动画，纵向包络无可靠上界，"
-                "多带渲染已禁用（改用整帧，剪切轨迹不会被裁）"
+                SourceMessage("检测到 char_drip / spin_flip 逐字剪切动画，纵向包络无可靠上界，多带渲染已禁用（改用整帧，剪切轨迹不会被裁）")
             )
         return None
     width, height = job.width, job.height
@@ -1149,7 +1179,7 @@ def _compute_content_bands(
     last_bucket = -1
     monitor = active_export_monitor()
     if monitor is not None:
-        monitor.set_stage("预扫字幕范围")
+        monitor.set_stage(SourceMessage("预扫字幕范围"))
 
     extras = list(job.extra_tracks)
     collected: list[tuple[int, int]] = []
@@ -1163,7 +1193,10 @@ def _compute_content_bands(
             bucket = percent // 10
             if bucket != last_bucket:
                 last_bucket = bucket
-                logger(f"预扫字幕渲染范围（多带）… {index}/{total_samples}（{percent}%）")
+                logger(SourceMessage(
+                    "预扫字幕渲染范围（多带）… {index}/{total_samples}（{percent}%）",
+                    index=index, total_samples=total_samples, percent=percent
+                ))
         if not frame_has_content(
             job.track,
             t_ms,
@@ -1437,10 +1470,10 @@ def _write_frames_gpu(
     force_warp = _gpu_force_warp()
     packed_rgba = gpu_export_packed_enabled()
     worker_count = _gpu_export_worker_count(force_warp=force_warp)
-    logger(
-        f"GPU 字幕导出流水线: {worker_count} 个 worker"
-        + ("（packed RGBA）" if packed_rgba else "")
-    )
+    logger(SourceMessage(
+        "GPU 字幕导出流水线: {workers} 个 worker{packing}", workers=worker_count,
+        packing=SourceMessage("（packed RGBA）") if packed_rgba else "",
+    ))
     diagnostics_enabled = _gpu_export_diagnostics_enabled()
     export_run_id = uuid.uuid4().hex
     export_started = time.perf_counter()
@@ -1455,7 +1488,7 @@ def _write_frames_gpu(
         if bucket == last_prepare_bucket:
             return
         last_prepare_bucket = bucket
-        logger(f"正在准备 GPU 字幕资源… {done}/{total}（{percent}%）")
+        logger(SourceMessage("正在准备 GPU 字幕资源… {done}/{total}（{percent}%）", done=done, total=total, percent=percent))
 
     def on_diagnostics(values: dict[str, object]) -> None:
         gpu_diagnostics.update(values)
@@ -1569,16 +1602,16 @@ def _write_frames_gpu(
                 same_frame_stalls = 1
             if same_frame_stalls >= 3:
                 message = (
-                    f"GPU 渲染进程在同一帧（第 {written} 帧）连续 "
-                    f"{same_frame_stalls} 次停滞，判定为确定性失败，"
-                    "回退 CPU Painter 从头渲染"
+                    SourceMessage(
+                        "GPU 渲染进程在同一帧（第 {written} 帧）连续 {same_frame_stalls} 次停滞，判定为确定性失败，回退 CPU Painter 从头渲染",
+                        written=written, same_frame_stalls=same_frame_stalls
+                    )
                 )
                 notify_repair(message)
                 raise
             if budget.max_retries <= 0:
                 message = (
-                    "GPU 重启额度为 0（已禁用），"
-                    "GPU 渲染进程失效后直接回退 CPU Painter 从头渲染"
+                    SourceMessage("GPU 重启额度为 0（已禁用），GPU 渲染进程失效后直接回退 CPU Painter 从头渲染")
                 )
                 notify_repair(message)
                 raise
@@ -1586,16 +1619,19 @@ def _write_frames_gpu(
                 # 30 帧一次的额度恢复不能让单次导出无限续命：周期性失效的
                 # sidecar 会在“30 帧→崩溃→再 30 帧”里一直重启下去。
                 message = (
-                    f"本单 GPU 渲染进程重启已达 "
-                    f"{max_restarts_per_export} 次上限，"
-                    "回退 CPU Painter 从头渲染"
+                    SourceMessage(
+                        "本单 GPU 渲染进程重启已达 {max_restarts_per_export} 次上限，回退 CPU Painter 从头渲染",
+                        max_restarts_per_export=max_restarts_per_export
+                    )
                 )
                 notify_repair(message)
                 raise NativeRendererError(message) from exc
             if not budget.consume():
                 message = (
-                    f"GPU 渲染进程连续失效，{budget.max_retries} 次重启额度已用完，"
-                    "回退 CPU Painter 从头渲染"
+                    SourceMessage(
+                        "GPU 渲染进程连续失效，{max_retries} 次重启额度已用完，回退 CPU Painter 从头渲染",
+                        max_retries=budget.max_retries
+                    )
                 )
                 notify_repair(message)
                 raise
@@ -1608,10 +1644,12 @@ def _write_frames_gpu(
             if len(reason) > 200:
                 reason = reason[:197] + "..."
             logger(
-                f"GPU 渲染进程停滞/失效（{reason}），正在重启 GPU 进程并继续："
-                f"第 {restart_attempts} 次重试，已写 {written}/{total_frames} 帧，"
-                f"从第 {written} 帧继续"
-                f"（剩余重启额度 {budget.remaining}/{budget.max_retries}）"
+                SourceMessage(
+                    "GPU 渲染进程停滞/失效（{reason}），正在重启 GPU 进程并继续：第 {restart_attempts} 次重试，已写 {written}/{total_frames} 帧，从第 {written} 帧继续（剩余重启额度 {remaining}/{max_retries}）",
+                    reason=reason, restart_attempts=restart_attempts, written=written,
+                    total_frames=total_frames, remaining=budget.remaining,
+                    max_retries=budget.max_retries
+                )
             )
             if monitor is not None:
                 monitor.note_sidecar_restart(
@@ -1619,7 +1657,7 @@ def _write_frames_gpu(
                 )
 
     if restart_attempts:
-        logger(f"GPU 渲染进程重启后已恢复并完成（本单共重试 {restart_attempts} 次）")
+        logger(SourceMessage("GPU 渲染进程重启后已恢复并完成（本单共重试 {restart_attempts} 次）", restart_attempts=restart_attempts))
     if diagnostics_enabled:
         local_usage_mb = int(
             gpu_diagnostics.get("local_video_memory_usage_bytes", 0) or 0
@@ -1628,9 +1666,11 @@ def _write_frames_gpu(
             gpu_diagnostics.get("local_video_memory_budget_bytes", 0) or 0
         ) / (1024 * 1024)
         logger(
-            "GPU 导出诊断: "
-            f"ffmpeg 管道等待 {ffmpeg_wait_seconds:.3f}s；"
-            f"本地显存 {local_usage_mb:.1f}/{local_budget_mb:.1f} MiB"
+            SourceMessage(
+                "GPU 导出诊断: ffmpeg 管道等待 {ffmpeg_wait_seconds:.3f}s；本地显存 {local_usage_mb:.1f}/{local_budget_mb:.1f} MiB",
+                ffmpeg_wait_seconds=ffmpeg_wait_seconds, local_usage_mb=local_usage_mb,
+                local_budget_mb=local_budget_mb
+            )
         )
         try:
             _persist_gpu_export_diagnostics(
@@ -1650,7 +1690,7 @@ def _write_frames_gpu(
             )
         except (OSError, TypeError, ValueError) as exc:
             # 诊断落盘失败不能把已经渲完的导出判失败。
-            logger(f"GPU 导出诊断写入失败，已忽略: {exc}")
+            logger(SourceMessage("GPU 导出诊断写入失败，已忽略: {exc}", exc=exc))
 
 
 def _persist_gpu_export_diagnostics(
@@ -1733,7 +1773,7 @@ def _persist_gpu_export_diagnostics(
         json.dumps(summary, ensure_ascii=False, indent=2, default=str),
         encoding="utf-8",
     )
-    logger(f"GPU 导出诊断已写入: {json_path}")
+    logger(SourceMessage("GPU 导出诊断已写入: {json_path}", json_path=json_path))
 
 
 def _git_commit_for_diagnostics() -> str:
@@ -1862,8 +1902,10 @@ def _drain_pending_head(
             # 绕过外层 ffmpeg 清理分支（不是 ProcessingError/OSError），统一
             # 包装后再抛。
             raise ProcessingError(
-                f"渲染 worker 异常（{type(exc).__name__}: {exc}），导出中止；"
-                "可尝试调低导出分辨率或在环境变量 KROK_SUBTITLE_RENDER_WORKERS 中减少进程数"
+                SourceMessage(
+                    "渲染 worker 异常（{error_type}: {exc}），导出中止；可尝试调低导出分辨率或在环境变量 KROK_SUBTITLE_RENDER_WORKERS 中减少进程数",
+                    error_type=type(exc).__name__, exc=exc
+                )
             ) from exc
         if should_cancel is not None and should_cancel():
             raise ExportCancelled("已停止导出。")
@@ -1871,9 +1913,10 @@ def _drain_pending_head(
         if progress_counter is None:
             if now >= deadline:
                 raise ProcessingError(
-                    f"渲染 worker 超过 {stall_timeout_s:.0f}s 无响应"
-                    "（可能被系统因内存不足终止），导出中止；"
-                    "可尝试调低导出分辨率或在环境变量 KROK_SUBTITLE_RENDER_WORKERS 中减少进程数"
+                    SourceMessage(
+                        "渲染 worker 超过 {stall_timeout_s:.0f}s 无响应（可能被系统因内存不足终止），导出中止；可尝试调低导出分辨率或在环境变量 KROK_SUBTITLE_RENDER_WORKERS 中减少进程数",
+                        stall_timeout_s=stall_timeout_s
+                    )
                 )
             continue
         # worker 每渲一帧就推进共享计数——这是真正的存活心跳，不是总时长。
@@ -1884,15 +1927,15 @@ def _drain_pending_head(
         if monitor is not None:
             monitor.set_rendered_frames(count)
             monitor.set_stage(
-                "等待渲染 worker",
-                f"已渲染 {count} 帧，最近推进 {now - last_progress:.0f}s 前",
+                SourceMessage("等待渲染 worker"),
+                SourceMessage("已渲染 {count} 帧，最近推进 {seconds:.0f}s 前", count=count, seconds=now - last_progress),
             )
         if now - last_progress >= grace_s:
             raise ProcessingError(
-                f"渲染 worker 已 {now - last_progress:.0f}s 没有渲出新帧"
-                f"（最近进度：{count} 帧；可能被系统因内存不足终止或卡在某个特效），"
-                "导出中止；可尝试调低导出分辨率或在环境变量 "
-                "KROK_SUBTITLE_RENDER_WORKERS 中减少进程数"
+                SourceMessage(
+                    "渲染 worker 已 {seconds:.0f}s 没有渲出新帧（最近进度：{count} 帧；可能被系统因内存不足终止或卡在某个特效），导出中止；可尝试调低导出分辨率或在环境变量 KROK_SUBTITLE_RENDER_WORKERS 中减少进程数",
+                    seconds=now - last_progress, count=count
+                )
             )
 
 
@@ -2015,8 +2058,11 @@ def _write_frames_multiprocess(
     )
     if effective_workers < worker_count and logger is not None:
         logger(
-            f"内存预算限制：渲染进程数从 {worker_count} 降至 "
-            f"{effective_workers}（在飞结果预算 {pending_budget / 1048576:.0f} MiB）"
+            SourceMessage(
+                "内存预算限制：渲染进程数从 {worker_count} 降至 {effective_workers}（在飞结果预算 {budget_mb:.0f} MiB）",
+                worker_count=worker_count, effective_workers=effective_workers,
+                budget_mb=pending_budget / 1048576
+            )
         )
     window = _resolve_pending_window(
         effective_workers,
@@ -2055,7 +2101,7 @@ def _write_frames_multiprocess(
                     terminate_process(process)
                     raise ExportCancelled("已停止导出。")
                 if monitor is not None:
-                    monitor.set_stage("多进程渲染")
+                    monitor.set_stage(SourceMessage("多进程渲染"))
                     monitor.begin_write(written)
                 try:
                     process.stdin.write(blob)
@@ -2185,8 +2231,11 @@ def _write_frames_multiprocess_bands(
     )
     if effective_workers < worker_count and logger is not None:
         logger(
-            f"内存预算限制：渲染进程数从 {worker_count} 降至 "
-            f"{effective_workers}（在飞结果预算 {pending_budget / 1048576:.0f} MiB）"
+            SourceMessage(
+                "内存预算限制：渲染进程数从 {worker_count} 降至 {effective_workers}（在飞结果预算 {budget_mb:.0f} MiB）",
+                worker_count=worker_count, effective_workers=effective_workers,
+                budget_mb=pending_budget / 1048576
+            )
         )
     window = _resolve_pending_window(
         effective_workers,
@@ -2224,7 +2273,7 @@ def _write_frames_multiprocess_bands(
                     terminate_process(process)
                     raise ExportCancelled("已停止导出。")
                 if monitor is not None:
-                    monitor.set_stage("多进程多带渲染")
+                    monitor.set_stage(SourceMessage("多进程多带渲染"))
                     monitor.begin_write(written)
                 try:
                     process.stdin.write(blob)
@@ -2451,11 +2500,11 @@ def _remove_incomplete_sequence(job: RenderJob, logger: Logger) -> None:
             if _unlink_with_retry(entry):
                 removed += 1
             else:
-                logger(f"清理未完成的 PNG 序列帧失败（文件被占用）: {entry}")
+                logger(SourceMessage("清理未完成的 PNG 序列帧失败（文件被占用）: {entry}", entry=entry))
     except OSError as exc:
-        logger(f"清理未完成的 PNG 序列帧失败: {directory} ({exc})")
+        logger(SourceMessage("清理未完成的 PNG 序列帧失败: {directory} ({exc})", directory=directory, exc=exc))
         return
-    logger(f"已清理未完成的 PNG 序列输出: {directory}（{removed} 帧）")
+    logger(SourceMessage("已清理未完成的 PNG 序列输出: {directory}（{removed} 帧）", directory=directory, removed=removed))
     try:
         directory.rmdir()
     except OSError:
@@ -2479,12 +2528,12 @@ def _remove_incomplete_output(job: RenderJob, logger: Logger) -> None:
         return
     for source in _job_input_paths(job):
         if _is_same_path(output_path, source):
-            logger(f"输出路径就是素材本身，已跳过清理以免删除源文件: {output_path}")
+            logger(SourceMessage("输出路径就是素材本身，已跳过清理以免删除源文件: {output_path}", output_path=output_path))
             return
     try:
         if _unlink_with_retry(output_path):
-            logger(f"已清理未完成的输出文件: {output_path}")
+            logger(SourceMessage("已清理未完成的输出文件: {output_path}", output_path=output_path))
         else:
-            logger(f"清理未完成的输出文件失败（文件被占用，稍后可手动删除）: {output_path}")
+            logger(SourceMessage("清理未完成的输出文件失败（文件被占用，稍后可手动删除）: {output_path}", output_path=output_path))
     except OSError as exc:
-        logger(f"清理未完成的输出文件失败: {output_path} ({exc})")
+        logger(SourceMessage("清理未完成的输出文件失败: {output_path} ({exc})", output_path=output_path, exc=exc))

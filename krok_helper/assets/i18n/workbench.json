@@ -10,6 +10,7 @@
     "停止任务并退出": ["Stop and quit", "タスクを停止して終了"]
   },
   "Workflow": {
+    "工作区切换": ["Switch workspace", "ワークスペースの切り替え"],
     "视频下载": ["Download", "動画取得"],
     "下载在线视频": ["Get online videos", "動画をダウンロード"],
     "音视频处理": ["Media", "音声・映像"],

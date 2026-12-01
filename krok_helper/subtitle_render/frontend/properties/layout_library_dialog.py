@@ -768,7 +768,7 @@ class LayoutLibraryDialog(PropertyDialog):
         if preset.is_builtin:
             return
         new_name, ok = fluent_get_text(
-            self, "重命名布局预设", "布局名称", text=preset.layout.name
+            self, t("重命名布局预设"), t("布局名称"), text=preset.layout.name
         )
         if not ok:
             return
@@ -793,31 +793,31 @@ class LayoutLibraryDialog(PropertyDialog):
             return
         preset = selected[0]
         name = preset.layout.name
-        kind = "出厂预设" if preset.is_builtin else "自定义布局"
+        kind = t("出厂预设" if preset.is_builtin else "自定义布局")
         usage = _usage_text(self._usage.get(name))
         usage_line = (
             t("· 当前工程正在使用同名布局（{usage}；工程内是独立副本，删除库条目不受影响）；\n", usage=usage)
             if usage
-            else "· 当前工程不受影响（工程内的同名布局作为独立副本保留）；\n"
+            else t("· 当前工程不受影响（工程内的同名布局作为独立副本保留）；\n")
         )
         # 第一步：列影响清单（每次都给，避免误删）。
         if not dont_ask_active("layout_library_delete") and not fluent_question(
             self,
-            "删除布局预设（1/2）",
+            t("删除布局预设（1/2）"),
             t("确定要从布局库删除{kind}“{name}”吗？\n{usage_line}· 之后新建工程不再带入该布局；\n· 该布局接线的「N 行页默认」会回退出厂选择。", kind=kind, name=name, usage_line=usage_line),
-            yes_text="下一步",
-            no_text="取消",
+            yes_text=t("下一步"),
+            no_text=t("取消"),
             default_cancel=True,
         ):
             return
         # 第二步：最终确认，勾选「本次运行不再提示」后本会话不再询问。
         if not fluent_confirm_dont_ask(
             self,
-            "删除布局预设（2/2）",
+            t("删除布局预设（2/2）"),
             t("再次确认：从布局库删除“{name}”？\n工程内的同名布局不受影响。", name=name),
             key="layout_library_delete",
-            yes_text="删除",
-            no_text="取消",
+            yes_text=t("删除"),
+            no_text=t("取消"),
         ):
             return
         preset_id = str(preset.layout.layout_id or "")

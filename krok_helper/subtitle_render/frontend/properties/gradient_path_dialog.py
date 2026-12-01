@@ -232,7 +232,7 @@ class GradientPathWheel(HueSaturationWheel):
                 painter.setPen(QPen(QColor("#FFFFFF"), 2))
                 painter.drawEllipse(position, 11, 11)
                 painter.drawText(QRectF(position.x() - 10, position.y() - 10, 20, 20),
-                                 Qt.AlignmentFlag.AlignCenter, label)
+                                 Qt.AlignmentFlag.AlignCenter, t(label))
         painter.end()
 
 
@@ -371,14 +371,16 @@ class GradientPathDialog(PropertyDialog):
         self.mode_switch = WorkspaceSwitcher(self)
         bind(self.mode_switch.setAccessibleName, "渐变编辑模式")
         for mode, label in (("adjust", "调整模式"), ("draw", "绘制模式")):
-            self.mode_switch.addItem(mode, label).setAccessibleName(label)
+            button = self.mode_switch.addItem(mode, label)
+            bind(button.setText, label)
+            bind(button.setAccessibleName, label)
         root.addWidget(self.mode_switch, 0, Qt.AlignmentFlag.AlignHCenter)
         body = QWidget(self)
         root.addWidget(body, 1)
         layout = QVBoxLayout(body)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(8)
-        self.point_editor = _PointColorEditor("选中点", self)
+        self.point_editor = _PointColorEditor(t("选中点"), self)
         self.point_editor.colorChanged.connect(lambda color: self._set_anchor_color(self._selected, color))
         self.point_editor.entryChanged.connect(self._validate_color_entries)
         self.point_editor.screenPickRequested.connect(lambda: self._begin_screen_color_pick(self._selected))
@@ -534,7 +536,7 @@ class GradientPathDialog(PropertyDialog):
 
     def _change_edit_mode(self, mode):
         self.wheel.set_adjusting(mode == "adjust")
-        self.hint_label.setText("双击路径添加途经点；选中点后可拖动、输入色号或取色。" if mode == "adjust"
+        bind(self.hint_label.setText, "双击路径添加途经点；选中点后可拖动、输入色号或取色。" if mode == "adjust"
                                 else "按住鼠标自由画线，新线会完整替换当前路径。")
 
     def _pick_anchor(self, index, x, y):
@@ -737,7 +739,7 @@ class GradientPathDialog(PropertyDialog):
         self.apply_button.setEnabled(self._dirty and valid and not self._apply_error
                                      and self._draft_fill() != self._applied_fill)
         if self._apply_error:
-            self.status_label.setText(self._apply_error)
+            bind(self.status_label.setText, "{message}", message=self._apply_error)
         elif not valid:
             bind(self.status_label.setText, "请输入有效的十六进制色号，如 #FF8800。")
         self.status_label.setVisible(bool(self.status_label.text()))
@@ -755,7 +757,7 @@ class GradientPathDialog(PropertyDialog):
         self._refresh_point_editor()
         self.apply_button.setEnabled(self._dirty)
         self.undo_button.setEnabled(bool(self._history))
-        self.status_label.setText("已应用到字幕，可继续调整或撤销。" if self._applied_once and self._draft_fill() == self._applied_fill
+        bind(self.status_label.setText, "已应用到字幕，可继续调整或撤销。" if self._applied_once and self._draft_fill() == self._applied_fill
                                   else t("已自动生成 {count} 个色标，可继续调整路径。", count=len(self._stops)) if self._dirty
                                   else "")
         self._validate_color_entries()

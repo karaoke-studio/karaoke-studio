@@ -1,7 +1,7 @@
 {
   "Merge": {
     "输出文件名": ["Output name", "出力ファイル名"],
-    "留空则按 合成_日期时间 命名": ["Leave blank to use 合成_date-time", "空欄の場合は「合成_日時」"],
+    "留空则按 合成_日期时间 命名": ["Leave blank for a timestamped filename", "空欄の場合は「合成_日時」"],
     "合成": ["Merge", "結合"],
     "点击选择文件，或拖拽多条音频到此处": ["Choose or drop audio files", "音声ファイルを選択、またはドロップ"],
     "支持 wav / flac / mp3 / m4a / aac / ape / alac，按顺序拼接": ["WAV / FLAC / MP3 / M4A / AAC / APE / ALAC · merged in order", "WAV / FLAC / MP3 / M4A / AAC / APE / ALAC を順番に結合"],

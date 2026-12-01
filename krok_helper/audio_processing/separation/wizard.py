@@ -70,7 +70,7 @@ from krok_helper.audio_processing.separation.widgets import (
     StateLevel,
     WizardStepper,
 )
-from .ui_text import Message, bind, caption, t
+from .ui_text import Message, bind, caption, service_error, t
 
 #: 向导内容列最大宽度：阅读型页面限宽居中，避免宽屏下每行过长。
 WIZARD_COLUMN_MAX_WIDTH = 780
@@ -479,7 +479,10 @@ class ProgressStep(WizardStep):
             bind(self._status.setText, "下载已取消。")
         elif snapshot.state == ServiceState.ERROR:
             self._bar.setValue(0)
-            bind(self._status.setText, "安装失败：{error}", error=snapshot.error or t('请检查日志后重试。'))
+            if snapshot.error:
+                bind(self._status.setText, "安装失败：{error}", error=service_error(snapshot.error))
+            else:
+                bind(self._status.setText, "安装失败：请检查日志后重试。")
 
 
 class MsstMappingStep(WizardStep):

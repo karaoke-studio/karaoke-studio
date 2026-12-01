@@ -84,7 +84,8 @@ from qfluentwidgets import (
 
 from krok_helper.background_throttle import UiActivityGuard, ui_active
 from krok_helper.errors import ProcessingError
-from krok_helper.localization import LocalizedText, bind_text, refresh_bound_text
+from krok_helper.messages import exception_message
+from krok_helper.localization import LocalizedText, bind_text, localized_processing_message, refresh_bound_text
 from .render_text import RenderProgressTip, file_filter, progress_text, project_status_text, render_text, show_status
 from .properties.text import retranslate_properties
 from krok_helper.ffmpeg import find_tool, probe_media
@@ -12672,7 +12673,7 @@ class SubtitleRenderWindow(QWidget):
             try:
                 resolved = resolve_source_screen(self._screen_settings, self._video_info)
             except ValueError as exc:
-                raise ProcessingError(str(exc)) from exc
+                raise ProcessingError(exception_message(exc)) from exc
             if resolved != self._screen_settings:
                 self._on_export_screen_changed()
         directory = self._export_dir_edit.text().strip()
@@ -12795,7 +12796,7 @@ class SubtitleRenderWindow(QWidget):
             job = self._build_render_job()
             validate_render_job(job)
         except ProcessingError as exc:
-            fluent_error(self, render_text("无法导出片段"), str(exc))
+            fluent_error(self, render_text("无法导出片段"), localized_processing_message(exc))
             return
         self._transport_bar.pause()
         generation = self._project_generation
@@ -12864,7 +12865,7 @@ class SubtitleRenderWindow(QWidget):
                     from ..engine.export.render_job_policy import validate_render_job
                     validate_render_job(job)
             except ProcessingError as exc:
-                fluent_error(self, render_text("无法导出"), str(exc))
+                fluent_error(self, render_text("无法导出"), localized_processing_message(exc))
                 return
             self._export_active_output_format = job.output_format
             self._export_active_clip = clip_job is not None
@@ -13266,7 +13267,7 @@ class SubtitleRenderWindow(QWidget):
         if hasattr(self, "_export_clip_button"):
             self._export_clip_button.setEnabled(True)
         self._export_stop_button.setEnabled(False)
-        fluent_error(self, render_text("导出失败"), message)
+        fluent_error(self, render_text("导出失败"), localized_processing_message(message))
 
     def _clear_render_thread(self) -> None:
         self._render_runtime = None

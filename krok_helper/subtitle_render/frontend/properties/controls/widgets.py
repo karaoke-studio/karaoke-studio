@@ -25,7 +25,7 @@ from krok_helper.subtitle_render.engine.render.elements.band import (
     band_spec,
 )
 from krok_helper.subtitle_render.frontend.widgets.theme import palette, themed
-from ..text import bind, caption
+from ..text import bind, caption, t
 
 
 _COMPACT_CONTROL_HEIGHT = 32
@@ -563,7 +563,7 @@ class LineBandCapPreview(QWidget):
             if self._artwork is None:
                 painter.setPen(QColor("#8A8F98"))
                 painter.drawText(
-                    self.rect(), Qt.AlignmentFlag.AlignCenter, "未选择图片"
+                    self.rect(), Qt.AlignmentFlag.AlignCenter, t("未选择图片")
                 )
                 return
             painter.drawImage(rect, self._artwork)
@@ -602,13 +602,13 @@ class LineBandCapPreview(QWidget):
             painter.drawText(
                 QRectF(4, 2, 110, 14),
                 Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop,
-                f"左 {self._cap_left}",
+                t("左 {size}", size=self._cap_left),
             )
             painter.setPen(right_color)
             painter.drawText(
                 QRectF(self.width() - 114, 2, 110, 14),
                 Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignTop,
-                f"右 {self._cap_right}",
+                t("右 {size}", size=self._cap_right),
             )
         finally:
             painter.end()

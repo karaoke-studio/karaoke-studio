@@ -56,7 +56,7 @@ from krok_helper.config import (
 )
 from krok_helper.errors import ProcessingError
 from krok_helper.logging_config import get_active_log_dir
-from krok_helper.localization import language_options, tr
+from krok_helper.localization import localized_processing_message, language_options, tr
 from krok_helper.media_tools_ui import MediaToolsController
 from krok_helper.pipeline import (
     DEFAULT_OFF_NAME_TEMPLATE,
@@ -456,7 +456,7 @@ class SettingsDialogs(QObject):
                     ffmpeg_dir_text=self._host.ffmpeg_dir_text,
                 )
             except ProcessingError as exc:
-                show_fluent_error(dialog, str(exc))
+                show_fluent_error(dialog, localized_processing_message(exc))
                 return
 
             status.set("设置已保存到本地。")
@@ -1017,7 +1017,7 @@ class SettingsDialogs(QObject):
                 show_fluent_info(dialog, _t("启动检查间隔必须是 0 或正整数。"))
                 return
             except ProcessingError as exc:
-                show_fluent_info(dialog, str(exc))
+                show_fluent_info(dialog, localized_processing_message(exc))
                 return
 
             self._host.set_ffmpeg_dir(ffmpeg_dir)

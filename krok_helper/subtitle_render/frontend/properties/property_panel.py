@@ -597,7 +597,7 @@ def line_band_preview_pixmap(
         if spec is None or artwork is None:
             painter.setPen(QColor("#8A8F98"))
             painter.drawText(
-                image.rect(), Qt.AlignmentFlag.AlignCenter, "未选择图片"
+                image.rect(), Qt.AlignmentFlag.AlignCenter, t("未选择图片")
             )
             return image
         art_w = max(float(artwork.width()), 1.0)
@@ -624,13 +624,13 @@ def line_band_preview_pixmap(
         painter.setFont(label_font)
         painter.setPen(QColor(255, 196, 64, 240))
         segments = (
-            (0, int(cap_left), f"左 {int(spec.cap_left)}"),
+            (0, int(cap_left), t("左 {size}", size=int(spec.cap_left))),
             (
                 int(cap_left),
                 int(draw_w - cap_right),
-                f"中 {int(max(art_w - spec.cap_left - spec.cap_right, 0))}",
+                t("中 {size}", size=int(max(art_w - spec.cap_left - spec.cap_right, 0))),
             ),
-            (int(draw_w - cap_right), int(draw_w), f"右 {int(spec.cap_right)}"),
+            (int(draw_w - cap_right), int(draw_w), t("右 {size}", size=int(spec.cap_right))),
         )
         for left, right, text in segments:
             if right - left <= 2:
@@ -861,11 +861,10 @@ class _TitleTagDialog(QDialog):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(16, 16, 16, 16)
         layout.setSpacing(10)
-        hint = caption(QLabel(
-            "以下标签读自当前字幕源文件（已排除 @Emoji 图片标签）。"
-            "双击或选中后点「插入」，把 {占位符} 加到标题文字光标处；"
-            "插入后窗口不关闭，可调整光标继续插入。"
-        ))
+        hint = QLabel(self)
+        bind(hint.setText, "以下标签读自当前字幕源文件（已排除 @Emoji 图片标签）。"
+            "双击或选中后点「插入」，把 {{{label}}} 加到标题文字光标处；"
+            "插入后窗口不关闭，可调整光标继续插入。", label=t("占位符"))
         hint.setWordWrap(True)
         themed(hint, lambda: f"color: {palette().text_secondary}; font-size: 9pt;")
         layout.addWidget(hint)
@@ -2230,7 +2229,7 @@ class PropertyPanel(QWidget):
             self._scanline_image_path_edit.setText(path)
             missing = bool(path) and not scanline_image_available(path)
             self._scanline_image_missing_label.setVisible(missing)
-            self._scanline_image_missing_label.setText(
+            bind(self._scanline_image_missing_label.setText,
                 "未找到图片文件：已回退普通高亮扫字线。请把素材放回原路径，"
                 "或放到当前工程（.yurika）所在目录后重试。"
                 if missing
@@ -3159,23 +3158,23 @@ class PropertyPanel(QWidget):
 
     def _show_gradient_copy_success(self) -> None:
         InfoBar.success(
-            title="复制成功",
-            content="渐变信息已复制到剪贴板。",
+            title=t("复制成功"),
+            content=t("渐变信息已复制到剪贴板。"),
             parent=self,
             duration=2500,
         )
 
     def _show_split_copy_success(self) -> None:
         InfoBar.success(
-            title="复制成功",
-            content="拼色信息已复制到剪贴板。",
+            title=t("复制成功"),
+            content=t("拼色信息已复制到剪贴板。"),
             parent=self,
             duration=2500,
         )
 
     def _show_color_info_paste_success(self, kind: str) -> None:
         InfoBar.success(
-            title="粘贴成功",
+            title=t("粘贴成功"),
             content=t("{kind}信息已应用到当前图层。", kind=t(kind)),
             parent=self,
             duration=2500,
@@ -4510,7 +4509,7 @@ class PropertyPanel(QWidget):
         name = self._style.layouts[index - 1].name
         fallback_name = layout_display_name(self._style, "default")
         layout_id = str(self._style.layouts[index - 1].layout_id or "")
-        preset_hint = (
+        preset_hint = t(
             "\n这是软件预设布局：仅从当前工程移除，布局库中保留"
             "（可在布局库中重新载入）。"
             if layout_id in _BUILTIN_LAYOUT_PRESET_IDS
@@ -4524,8 +4523,8 @@ class PropertyPanel(QWidget):
             self,
             t("删除布局（1/2）"),
             t("确定要删除布局“{name}”吗？\n{usage_hint}使用它的页面（和标题）会回到“{fallback_name}”。{preset_hint}", name=name, usage_hint=usage_hint, fallback_name=fallback_name, preset_hint=preset_hint),
-            yes_text="下一步",
-            no_text="取消",
+            yes_text=t("下一步"),
+            no_text=t("取消"),
             default_cancel=True,
         ):
             return
@@ -4534,8 +4533,8 @@ class PropertyPanel(QWidget):
             t("删除布局（2/2）"),
             t("再次确认：从当前工程移除布局“{name}”？\n工程内的页面会改用默认布局；布局库中的同名条目不受影响。", name=name),
             key="layout_project_delete",
-            yes_text="删除",
-            no_text="取消",
+            yes_text=t("删除"),
+            no_text=t("取消"),
         ):
             return
         self._update_style(
@@ -4557,8 +4556,8 @@ class PropertyPanel(QWidget):
                 self,
                 t("保存为软件默认布局"),
                 t("是否把布局“{name}”的当前参数保存为新建工程的默认布局？\n以后新建项目中相同行数的页面将默认使用该布局；不会应用到当前页面，也不会在布局库中新增条目。", name=name),
-                yes_text="保存",
-                no_text="取消",
+                yes_text=t("保存"),
+                no_text=t("取消"),
                 default_cancel=True,
             ):
                 return
@@ -4569,8 +4568,8 @@ class PropertyPanel(QWidget):
             self,
             t("保存到布局库"),
             t("是否将布局“{name}”保存到布局库并设为默认加载？\n以后新建的项目中，相同行数的页面将默认使用该布局；不会应用到当前页面。默认加载可随时在布局库中调整。", name=name),
-            yes_text="保存",
-            no_text="取消",
+            yes_text=t("保存"),
+            no_text=t("取消"),
             default_cancel=True,
         ):
             return
@@ -5674,7 +5673,7 @@ class PropertyPanel(QWidget):
                 self._paint_material_speed_field.setVisible(mat_kind not in STATIC_MATERIAL_KINDS)
                 self._paint_material_size_field.setVisible(inverse_grunge)
                 self._paint_material_size_control.setValue(max(25, min(fill.material_size_pct, 300)))
-                self._paint_material_scale_control.setToolTip(
+                bind(self._paint_material_scale_control.setToolTip,
                     "只调整斑点与划痕的数量，已显示的斑点大小保持不变"
                     if inverse_grunge else "调整材质纹理疏密：褶皱、织纹、冰晶、熔岩裂纹、网点或星尘；数值越大越细密"
                 )
@@ -6293,7 +6292,7 @@ class PropertyPanel(QWidget):
         self._preset_schemes = presets
         self.presetSchemesChanged.emit(self.preset_schemes)
         InfoBar.success(
-            title="已保存到预设库",
+            title=t("已保存到预设库"),
             content=(
                 t("已更新“{group} / {name}”。", group=group, name=name)
                 if matching_ids and group
@@ -6390,8 +6389,8 @@ class PropertyPanel(QWidget):
         candidates = [name for name in self._role_controller.names if name != source]
         if not candidates:
             InfoBar.warning(
-                title="没有可应用的角色",
-                content="当前项目中没有其他角色。",
+                title=t("没有可应用的角色"),
+                content=t("当前项目中没有其他角色。"),
                 parent=self,
                 duration=2500,
             )
@@ -6409,7 +6408,7 @@ class PropertyPanel(QWidget):
             ),
             candidates,
             icons=icons,
-            hint="应用字体、字号、字重、斜体与描边；配色等设置保持不变。",
+            hint=t("应用字体、字号、字重、斜体与描边；配色等设置保持不变。"),
         )
         if not ok or not selected:
             return
@@ -6423,7 +6422,7 @@ class PropertyPanel(QWidget):
         # 弹窗期间工作台仍可交互（modeless），源方案可能已被删除。
         if source is not None and source not in schemes:
             InfoBar.warning(
-                title="无法应用",
+                title=t("无法应用"),
                 content=t("方案“{source}”已不存在。", source=source),
                 parent=self,
                 duration=2500,
@@ -6457,7 +6456,7 @@ class PropertyPanel(QWidget):
             return
         self._update_style(custom_style_schemes=schemes)
         InfoBar.success(
-            title="已应用字体设置",
+            title=t("已应用字体设置"),
             content=t("已应用到 {count} 个角色。", count=len(applied)),
             parent=self,
             duration=2500,
@@ -6534,7 +6533,7 @@ class PropertyPanel(QWidget):
         ``_syncing`` 或 ``_scheme_announce_suppressed`` 守卫，不会到这里。
         """
         InfoBar.success(
-            title="编辑目标已切换",
+            title=t("编辑目标已切换"),
             content=t("正在编辑「{target}」的样式", target=self._current_target_label()),
             parent=self,
             duration=2500,
@@ -6580,7 +6579,7 @@ class PropertyPanel(QWidget):
             or new in self._style.custom_style_schemes
         ):
             InfoBar.warning(
-                title="名称已存在",
+                title=t("名称已存在"),
                 content=t("项目中已经存在角色“{new}”。", new=new),
                 parent=self,
                 duration=2000,
@@ -6676,7 +6675,7 @@ class PropertyPanel(QWidget):
             return None
         if self._project_generation != generation:
             InfoBar.warning(
-                title="删除已取消",
+                title=t("删除已取消"),
                 content=t("确认期间切换了工程，未删除「{name}」。", name=name),
                 parent=self,
                 duration=4000,
@@ -6688,7 +6687,7 @@ class PropertyPanel(QWidget):
             or name not in self._style.custom_style_schemes
         ):
             InfoBar.warning(
-                title="删除已取消",
+                title=t("删除已取消"),
                 content=t("确认期间删除目标已变化，未删除「{name}」。", name=name),
                 parent=self,
                 duration=4000,
@@ -6701,7 +6700,7 @@ class PropertyPanel(QWidget):
             or target not in self._style.custom_style_schemes
         ):
             InfoBar.warning(
-                title="删除已取消",
+                title=t("删除已取消"),
                 content=t("迁移目标「{target}」已不可用，未删除「{name}」。", target=target, name=name),
                 parent=self,
                 duration=4000,

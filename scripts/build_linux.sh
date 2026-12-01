@@ -266,6 +266,7 @@ REQUIRED_INTERNAL=(
   "krok_helper/assets/logo/logo.jpg"
   "krok_helper/assets/platforms/youtube.svg"
   "krok_helper/assets/i18n/workbench.en_US.qm"
+  "krok_helper/assets/i18n/embedded_sug.en_US.qm"
   "krok_helper/assets/i18n/workbench.ja_JP.qm"
   "strange_uta_game/frontend/localization/translations/app.en_US.qm"
   "strange_uta_game/frontend/localization/translations/app.ja_JP.qm"

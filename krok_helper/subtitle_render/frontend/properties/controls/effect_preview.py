@@ -111,6 +111,7 @@ from krok_helper.subtitle_render.frontend.properties.controls.material_preview i
     material_params,
     render_material_image,
 )
+from ..text import t
 from krok_helper.subtitle_render.frontend.widgets.theme import palette
 
 
@@ -219,7 +220,7 @@ POST_FILTER_META: dict[str, AnimationPreviewMeta] = {
 
 def directional_blur_angle_label(percent: int) -> str:
     """百分比供工程存储，面板与悬浮样片用同一换算显示实际拖尾方向。"""
-    return f"拖尾角度 {percent * 1.8:g}°"
+    return t("拖尾角度 {angle:g}°", angle=percent * 1.8)
 
 
 MATERIAL_META: dict[str, AnimationPreviewMeta] = {
@@ -703,7 +704,7 @@ class SingingEffectPreviewCanvas(QWidget):
             painter.drawText(
                 QRectF(12.0, 6.0, self.width() - 24.0, 14.0),
                 Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter,
-                "← 反向走字方向",
+                t("← 反向走字方向"),
             )
 
         start_x = (self.width() - self._line_width) / 2.0
@@ -984,7 +985,7 @@ class SingingEffectPreviewCanvas(QWidget):
             return ("走字演示", any_singing)
         if self._category == "karaoke_anim":
             if karaoke_mode in {"utopia", "zoom_pulse"} and max_scale > 1.02:
-                return (f"当前 {max_scale:.2f}×", True)
+                return (t("当前 {scale:.2f}×", scale=max_scale), True)
             if karaoke_mode == "no_wipe":
                 return ("整字瞬切" if any_singing else "准备唱字", any_singing)
             return ("平滑走字中" if any_singing else "准备唱字", any_singing)
@@ -994,9 +995,9 @@ class SingingEffectPreviewCanvas(QWidget):
                     karaoke_mode, AnimationPreviewMeta("Wipe", "")
                 ).title
                 short = follow_label.split("（")[0]
-                return (f"跟随：{short}", any_singing)
+                return (t("跟随：{mode}", mode=t(short)), any_singing)
             if karaoke_mode in {"utopia", "zoom_pulse"} and max_scale > 1.02:
-                return (f"反向 {max_scale:.2f}×", True)
+                return (t("反向 {scale:.2f}×", scale=max_scale), True)
             return ("反向走字中" if any_singing else "准备唱字", any_singing)
         if self._category == "scanline_blend_mode":
             labels = {
@@ -1162,8 +1163,8 @@ class SingingEffectPreviewCanvas(QWidget):
         label_color = QColor(255, 255, 255, 165)
         op_color = QColor(255, 255, 255, 130)
 
-        w_base_lbl = fm.horizontalAdvance("底色")
-        w_band_lbl = fm.horizontalAdvance("光带")
+        w_base_lbl = fm.horizontalAdvance(t("底色"))
+        w_band_lbl = fm.horizontalAdvance(t("光带"))
         w_plus = fm.horizontalAdvance("+")
         w_eq = fm.horizontalAdvance("=")
         w_base_pill = 50.0
@@ -1192,7 +1193,7 @@ class SingingEffectPreviewCanvas(QWidget):
         painter.drawText(
             QRectF(x, bar_y, w_base_lbl, pill_h),
             Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
-            "底色",
+            t("底色"),
         )
         x += w_base_lbl + gap
 
@@ -1214,7 +1215,7 @@ class SingingEffectPreviewCanvas(QWidget):
         painter.drawText(
             QRectF(x, bar_y, w_band_lbl, pill_h),
             Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
-            "光带",
+            t("光带"),
         )
         x += w_band_lbl + gap
 
@@ -2748,7 +2749,7 @@ class LitIndicatorPreviewCanvas(QWidget):
         painter.drawRoundedRect(QRectF(bar_x, bar_y, max(3.0, bar_w * ph), 3.0), 1.5, 1.5)
 
         if in_countdown:
-            status = (f"倒计时 {active_index + 1}", True)
+            status = (t("倒计时 {number}", number=active_index + 1), True)
         elif sing_progress > 0.0:
             status = ("开唱！", True)
         else:
@@ -2800,7 +2801,7 @@ def make_effect_preview_combo(
                 style = None
         meta = effect_preview_meta(category, key, fallback_title=display_label)
         prefix = _CATEGORY_PREFIX.get(category, "")
-        title = f"{prefix}{display_label or meta.title}"
+        title = t("{prefix}{name}", prefix=t(prefix), name=t(display_label or meta.title))
         summary = meta.summary
 
         if is_lit:
@@ -3033,7 +3034,7 @@ def install_scanline_blend_hover(
             popover.canvas.set_phase(prev_phase)
         meta = effect_preview_meta("scanline_blend_mode", key, fallback_title=key)
         prefix = _CATEGORY_PREFIX.get("scanline_blend_mode", "")
-        popover.set_header_and_summary(f"{prefix}{meta.title}", meta.summary)
+        popover.set_header_and_summary(t("{prefix}{name}", prefix=t(prefix), name=t(meta.title)), meta.summary)
 
     hover_filter = SegmentedPreviewHoverFilter(
         pill,

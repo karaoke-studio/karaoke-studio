@@ -11,6 +11,41 @@ from krok_helper.subtitle_render.frontend.workflow.export_runtime import (
 )
 
 
+def test_export_heartbeat_keeps_language_fields_through_qt_signal(qapp, monkeypatch):
+    from PyQt6.QtCore import QTranslator, Qt
+    from PyQt6.QtWidgets import QLabel
+
+    from krok_helper import localization
+    from krok_helper.subtitle_render.engine.export.progress_watchdog import ExportProgressMonitor
+    from krok_helper.subtitle_render.frontend.render_text import show_status
+    from krok_helper.subtitle_render.frontend.workflow.background_tasks import _RenderWorker
+
+    monkeypatch.setattr(localization, "_catalog", None)
+    label = QLabel()
+    worker = _RenderWorker(None, None)
+    worker.logMessage.connect(lambda message: show_status(label, message), Qt.ConnectionType.QueuedConnection)
+    monitor = ExportProgressMonitor(logger=worker.logMessage.emit, clock=lambda: 0.0, interval_s=1.0)
+    name = "准备_{user}.mp4"
+    monitor.configure(output_path=Path(name), total_frames=12)
+    monitor.frame_written(4, 12)
+    monitor.poll_once(2.0)
+    qapp.processEvents()
+    assert "导出心跳：准备" in label.text() and name in label.text()
+    for language, stage, progress in (
+        ("en_US", "Export status: Preparing", "Written 4/12 (33%)"),
+        ("ja_JP", "書き出し状況：準備中", "書き込み済み 4/12（33%）"),
+    ):
+        qm = QTranslator()
+        assert qm.load(str(localization._CATALOG_DIR / f"workbench.{language}.qm"))
+        monkeypatch.setattr(localization, "_catalog", qm)
+        show_status(label, label._render_status_message)
+        assert stage in label.text() and progress in label.text()
+        assert name in label.text()
+    worker.logMessage.emit("FFmpeg: 准备 {user}")
+    qapp.processEvents()
+    assert label.text() == "FFmpeg: 准备 {user}"
+
+
 class _Signal:
     def __init__(self) -> None:
         self.callbacks: list[object] = []

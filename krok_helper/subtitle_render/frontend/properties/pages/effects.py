@@ -849,7 +849,7 @@ class EffectsPropertyPageBuilder:
         bind(host._stroke_flash_check.setToolTip, "每个字唱到的瞬间，描边沿字形轮廓闪白脉冲约 240ms 后回落；"
             "正文与注音按各自的唱字时间闪光，强度 100% 为原正文亮度")
         host._stroke_flash_strength = CanvasSliderSpinBox(self._spin_factory(0, 100, suffix=" %"))
-        host._stroke_flash_strength.setAccessibleName("闪光强度")
+        bind(host._stroke_flash_strength.setAccessibleName, "闪光强度")
         host._stroke_flash_strength.set_slider_range(0, 100)
         bind(host._stroke_flash_strength.setToolTip, "闪光强度：0% 为透明，100% 为原正文亮度")
         host._stroke_flash_strength.valueChanged.connect(

@@ -13,12 +13,14 @@ def main(argv=None) -> int:
     parser.add_argument("--request", type=Path, help=argparse.SUPPRESS)
     args = parser.parse_args(argv)
 
-    from PyQt6.QtCore import Qt, QUrl, QThread, QTimer, pyqtSignal
+    from PyQt6.QtCore import QFileSystemWatcher, Qt, QUrl, QThread, QTimer, pyqtSignal
     from PyQt6.QtWidgets import QApplication, QDialog, QVBoxLayout, QHBoxLayout, QLabel, QPushButton
     # WebEngine and its proxy/OpenGL setup stay entirely in this child process.
     from PyQt6.QtWebEngineCore import QWebEngineProfile, QWebEnginePage
     from PyQt6.QtWebEngineWidgets import QWebEngineView
     from PyQt6.QtNetwork import QNetworkProxy, QNetworkCookie
+    from krok_helper.localization import apply_language, bind_text, refresh_bound_text, tr
+    from krok_helper.settings import get_settings_path
     from krok_helper.network import load_current_app_settings, proxy_url_for_app_settings
     from krok_helper.video_download.cookie_manager import CookieManager
     from krok_helper.video_download.youtube_web_login import WebViewCookieSnapshot, verify_and_import
@@ -26,6 +28,7 @@ def main(argv=None) -> int:
     QApplication.setAttribute(Qt.ApplicationAttribute.AA_ShareOpenGLContexts)
     app = QApplication(sys.argv[:1])
     settings = load_current_app_settings()
+    language = apply_language(settings.ui_language)
     manager = CookieManager(app_settings=settings)
     proxy_url = proxy_url_for_app_settings(settings)
     managed = args.request is not None
@@ -38,7 +41,7 @@ def main(argv=None) -> int:
     if proxy_url:
         url = QUrl(proxy_url)
         if url.scheme() not in {"http", "socks5", "socks5h"}:
-            print("当前代理协议不适用于登录窗口，请在客户端设置 HTTP 或 SOCKS5 代理。")
+            print(tr("Download", "当前代理协议不适用于登录窗口，请在客户端设置 HTTP 或 SOCKS5 代理。"))
             return 2
         proxy_type = QNetworkProxy.ProxyType.HttpProxy if url.scheme() == "http" else QNetworkProxy.ProxyType.Socks5Proxy
         QNetworkProxy.setApplicationProxy(QNetworkProxy(
@@ -71,13 +74,15 @@ def main(argv=None) -> int:
     class LoginDialog(QDialog):
         def __init__(self):
             super().__init__()
-            self.setWindowTitle(f"YouTube 登录 · {'Firefox 兼容' if args.mode == 'firefox' else '默认'}模式")
+            title = "YouTube 登录 · Firefox 兼容模式" if args.mode == "firefox" else "YouTube 登录 · 默认模式"
+            bind_text(self.setWindowTitle, "Download", title)
             self.resize(1050, 800)
             self.cookies = WebViewCookieSnapshot()
             self.worker = None
             self.verified = False
             layout = QVBoxLayout(self)
-            hint = QLabel("请在网页中手动登录并完成验证，再点击「完成登录」。每次启动使用全新会话。")
+            hint = QLabel()
+            bind_text(hint.setText, "Download", "请在网页中手动登录并完成验证，再点击「完成登录」。每次启动使用全新会话。")
             hint.setWordWrap(True)
             layout.addWidget(hint)
             self.address = QLabel()
@@ -92,13 +97,16 @@ def main(argv=None) -> int:
             self.view = QWebEngineView(self)
             self.page = QuietPage(self.profile, self.view)
             self.view.setPage(self.page)
-            self.view.urlChanged.connect(lambda u: self.address.setText(f"当前站点：{u.scheme()}://{u.host()}"))
+            self.view.urlChanged.connect(lambda u: bind_text(
+                self.address.setText, "Download", "当前站点：{site}", site=f"{u.scheme()}://{u.host()}",
+            ))
             self.view.loadFinished.connect(self.loaded)
             store = self.profile.cookieStore()
             store.cookieAdded.connect(self.cookie_added)
             store.cookieRemoved.connect(self.cookies.removed)
             layout.addWidget(self.view, 1)
-            self.status = QLabel("等待网页登录。")
+            self.status = QLabel()
+            bind_text(self.status.setText, "Download", "等待网页登录。")
             self.status.setWordWrap(True)
             self.status.setTextFormat(Qt.TextFormat.PlainText)
             layout.addWidget(self.status)
@@ -112,6 +120,7 @@ def main(argv=None) -> int:
             close = QPushButton("关闭")
             close.clicked.connect(self.close)
             for button in (back, reload_button, self.verify_button, close):
+                bind_text(button.setText, "Download", button.text())
                 row.addWidget(button)
             layout.addLayout(row)
             if args.smoke:
@@ -158,14 +167,14 @@ def main(argv=None) -> int:
 
         def loaded(self, ok):
             if not ok:
-                self.status.setText("网页加载失败，请检查客户端代理设置后重新打开登录窗口。")
+                bind_text(self.status.setText, "Download", "网页加载失败，请检查客户端代理设置后重新打开登录窗口。")
 
         def verify(self):
             if self.worker is not None and self.worker.isRunning():
                 return
             jar = self.cookies.to_jar()
             self.verify_button.setEnabled(False)
-            self.status.setText("正在验证账号，仅请求稍后观看列表信息，不下载视频…")
+            bind_text(self.status.setText, "Download", "正在验证账号，仅请求稍后观看列表信息，不下载视频…")
             self.worker = VerifyWorker(jar, self)
             self.worker.result.connect(self.verification_result)
             self.worker.finished.connect(self.verification_finished)
@@ -173,7 +182,7 @@ def main(argv=None) -> int:
 
         def verification_result(self, ok, message):
             self.verified = ok
-            self.status.setText(message)
+            bind_text(self.status.setText, "Download", message)
 
         def verification_finished(self):
             self.verify_button.setEnabled(True)
@@ -182,12 +191,24 @@ def main(argv=None) -> int:
 
         def closeEvent(self, event):
             if self.worker is not None and self.worker.isRunning():
-                self.status.setText("正在验证，请等待结果后关闭。")
+                bind_text(self.status.setText, "Download", "正在验证，请等待结果后关闭。")
                 event.ignore()
                 return
             super().closeEvent(event)
 
     dialog = LoginDialog()
+    # settings.json is replaced atomically by the host. Watching its directory
+    # lets the same Chromium session follow the language throughout sign-in.
+    def sync_language():
+        nonlocal language
+        choice = load_current_app_settings().ui_language
+        if choice != language:
+            language = apply_language(choice)
+            refresh_bound_text(dialog)
+
+    watcher = QFileSystemWatcher([str(get_settings_path().parent)], dialog)
+    watcher.directoryChanged.connect(sync_language)
+    sync_language()
     dialog.show()
     result = app.exec()
     # Chromium pages must be destroyed before their profile.

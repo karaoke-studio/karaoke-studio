@@ -53,7 +53,7 @@ from krok_helper.background import BackgroundTask
 from krok_helper.config import FFMPEG_DIR_PLACEHOLDER
 from krok_helper.errors import ProcessingError
 from krok_helper.ffmpeg import terminate_process
-from krok_helper.localization import tr
+from krok_helper.localization import localized_processing_message, tr
 from krok_helper.media_formats import HIRES_AUDIO_EXTENSIONS, VIDEO_EXTENSIONS
 from krok_helper.notifications import play_completion_sound
 from krok_helper.pipeline import (
@@ -1373,7 +1373,7 @@ class HiResPage(QWidget):
         try:
             args = self._validate_hires_inputs()
         except ProcessingError as exc:
-            show_fluent_error(self, str(exc))
+            show_fluent_error(self, localized_processing_message(exc))
             return
 
         self.hires_log.clear()
@@ -1409,7 +1409,7 @@ class HiResPage(QWidget):
                 video_path, output_dir, output_name_mode, off_template, off_vocal_paths
             )
         except ProcessingError as exc:
-            show_fluent_error(self, str(exc))
+            show_fluent_error(self, localized_processing_message(exc))
             return
         self._hires_cancel_requested = False
         self._hires_process = None

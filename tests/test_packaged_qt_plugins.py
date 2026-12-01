@@ -82,6 +82,7 @@ def test_desktop_package_verifies_workbench_and_sug_translations(script):
         assert f"krok_helper/assets/i18n/workbench.{code}.qm" in checks
         for suffix in ("qm", "ts"):
             assert f"strange_uta_game/frontend/localization/translations/app.{code}.{suffix}" in checks
+    assert "krok_helper/assets/i18n/embedded_sug.en_US.qm" in checks
 
 
 @pytest.mark.parametrize('script', ['build_windows.bat', 'build_macos.command', 'build_linux.sh'])

@@ -11,6 +11,7 @@ from typing import TypeVar
 from PyQt6.QtCore import QCoreApplication, QLibraryInfo, QObject, QSignalBlocker, Qt, QTranslator
 from PyQt6.QtWidgets import QComboBox
 from krok_helper.config import DEFAULT_UI_LANGUAGE, WORKBENCH_LANGUAGE_CODES, normalize_language
+from krok_helper.messages import SourceMessage, exception_message
 from strange_uta_game.frontend.localization import (
     AVAILABLE_LANGUAGES,
     localization as sug_languages,
@@ -20,7 +21,7 @@ from strange_uta_game.frontend.localization import (
 
 _CATALOG_DIR = Path(__file__).parent / "assets" / "i18n"
 _catalog: QTranslator | None = None
-_qt_chinese: QTranslator | None = None
+_supplement: QTranslator | None = None
 _choice: str | None = None
 _effective = DEFAULT_UI_LANGUAGE
 _TEXT_BINDINGS = "_workbenchUiText"
@@ -79,6 +80,14 @@ class _Caption:
     message: LocalizedText
 
 
+def localized_processing_message(message: BaseException | str) -> str:
+    if isinstance(message, BaseException):
+        message = exception_message(message)
+    if isinstance(message, SourceMessage):
+        return message.format_with(lambda source, /, **fields: LocalizedText("MediaProcessing", source, **fields))
+    return message
+
+
 def bind_text(setter: Callable[[str], None], context: str, source: str, **fields) -> None:
     """Bind a UI-owned string to a widget setter. User fields remain verbatim."""
     widget = setter.__self__
@@ -132,7 +141,7 @@ def refresh_bound_text(root: QObject) -> None:
 
 def apply_language(choice: str) -> str:
     """Prepare the host catalog before SUG dispatches Qt's LanguageChange events."""
-    global _catalog, _choice, _effective, _qt_chinese
+    global _catalog, _choice, _effective, _supplement
     app = QCoreApplication.instance()
     if app is None:
         raise RuntimeError("A Qt application is required to apply the interface language")
@@ -149,15 +158,22 @@ def apply_language(choice: str) -> str:
             return apply_language(DEFAULT_UI_LANGUAGE)
 
     _catalog = catalog
-    if _qt_chinese is not None:
-        app.removeTranslator(_qt_chinese)
-        _qt_chinese = None
+    if _supplement is not None:
+        app.removeTranslator(_supplement)
+        _supplement = None
     sug_languages.apply_language(choice)
+    supplement_path = None
     if effective == "zh_CN":
-        qt_catalog = QTranslator()
-        qt_dir = QLibraryInfo.path(QLibraryInfo.LibraryPath.TranslationsPath)
-        if qt_catalog.load("qtbase_zh_CN", qt_dir):
-            app.installTranslator(qt_catalog)
-            _qt_chinese = qt_catalog
+        qt_dir = Path(QLibraryInfo.path(QLibraryInfo.LibraryPath.TranslationsPath))
+        supplement_path = qt_dir / "qtbase_zh_CN.qm"
+    elif effective == "en_US":
+        # SUG's last-resort translator returns the Chinese source for a miss.
+        # Install exact-context additions above it, after SUG updates its stack.
+        supplement_path = _CATALOG_DIR / "embedded_sug.en_US.qm"
+    if supplement_path is not None:
+        extra = QTranslator()
+        if extra.load(str(supplement_path)):
+            app.installTranslator(extra)
+            _supplement = extra
     _choice, _effective = choice, effective
     return choice

@@ -6,6 +6,7 @@ import os
 from math import isfinite
 from pathlib import Path
 
+from krok_helper.messages import SourceMessage
 from krok_helper.errors import ProcessingError
 from krok_helper.subtitle_render.domain.background import BackgroundSource
 from krok_helper.subtitle_render.engine.export.encoder_select import (
@@ -76,12 +77,15 @@ def _validate_roll_segment(config: RollSegmentConfig, label: str) -> None:
     source = normalized.source
     if source.kind == "image_sequence":
         if not (Path(source.path).exists() or Path(source.path).parent.exists()):
-            raise ProcessingError(f"{label}图片序列不存在: {source.path}")
+            raise ProcessingError(SourceMessage("{label}图片序列不存在: {path}", label=label, path=source.path))
     elif source.kind != "solid":
         if not source.path or not Path(source.path).is_file():
-            raise ProcessingError(f"{label}素材不存在: {source.path}")
+            raise ProcessingError(SourceMessage("{label}素材不存在: {path}", label=label, path=source.path))
     if normalized.audio_path and not Path(normalized.audio_path).is_file():
-        raise ProcessingError(f"{label}独立音频不存在: {normalized.audio_path}")
+        raise ProcessingError(SourceMessage(
+            "{label}独立音频不存在: {audio_path}",
+            label=label, audio_path=normalized.audio_path
+        ))
 
 
 def resolve_roll_timeline(job: RenderJob) -> RollTimelinePlan:
@@ -135,8 +139,7 @@ def ensure_output_is_not_input(job: RenderJob) -> None:
     for source in job_input_paths(job):
         if is_same_path(output, source):
             raise ProcessingError(
-                f"导出文件不能覆盖素材本身（{source}），"
-                "请换一个导出文件名，或者换个输出文件夹。"
+                SourceMessage("导出文件不能覆盖素材本身（{source}），请换一个导出文件名，或者换个输出文件夹。", source=source)
             )
 
 
@@ -163,14 +166,16 @@ def _validate_windows_output_name(name: str, sample_path: Path) -> None:
     )
     if illegal:
         raise ProcessingError(
-            f"导出文件名包含 Windows 不允许的字符：{' '.join(illegal)}，请换一个文件名。"
+            SourceMessage("导出文件名包含 Windows 不允许的字符：{characters}，请换一个文件名。", characters=' '.join(illegal))
         )
     if name.split(".", 1)[0].strip().upper() in _WINDOWS_RESERVED_NAMES:
-        raise ProcessingError(f"「{name}」是 Windows 保留设备名，请换一个导出文件名。")
+        raise ProcessingError(SourceMessage("「{name}」是 Windows 保留设备名，请换一个导出文件名。", name=name))
     if len(str(sample_path)) >= _WINDOWS_MAX_PATH:
         raise ProcessingError(
-            f"输出路径过长（{len(str(sample_path))} 字符，Windows 上限约 "
-            f"{_WINDOWS_MAX_PATH}），请缩短输出文件夹层级或文件名。"
+            SourceMessage(
+                "输出路径过长（{length} 字符，Windows 上限约 {limit}），请缩短输出文件夹层级或文件名。",
+                length=len(str(sample_path)), limit=_WINDOWS_MAX_PATH
+            )
         )
 
 
@@ -185,10 +190,10 @@ def validate_output_target(output_path: Path, *, output_name: str | None = None)
 
     name = (output_name if output_name is not None else output_path.stem).strip()
     if not name:
-        raise ProcessingError("请填写导出文件名。")
+        raise ProcessingError(SourceMessage("请填写导出文件名。"))
     if output_path.is_dir():
         raise ProcessingError(
-            f"输出位置已存在同名文件夹，请换一个导出文件名：{output_path}"
+            SourceMessage("输出位置已存在同名文件夹，请换一个导出文件名：{output_path}", output_path=output_path)
         )
     _validate_windows_output_name(name, output_path)
 
@@ -205,15 +210,14 @@ def validate_sequence_output_target(
 
     name = (output_name if output_name is not None else sequence_dir.name).strip()
     if not name:
-        raise ProcessingError("请填写导出文件名。")
+        raise ProcessingError(SourceMessage("请填写导出文件名。"))
     if sequence_dir.exists() and not sequence_dir.is_dir():
         raise ProcessingError(
-            f"输出位置已存在同名文件，请换一个导出名称：{sequence_dir}"
+            SourceMessage("输出位置已存在同名文件，请换一个导出名称：{sequence_dir}", sequence_dir=sequence_dir)
         )
     if sequence_dir.is_dir() and any(sequence_dir.iterdir()):
         raise ProcessingError(
-            f"PNG 序列文件夹已存在且不是空的，为避免新旧帧混杂请换一个导出名称："
-            f"{sequence_dir}"
+            SourceMessage("PNG 序列文件夹已存在且不是空的，为避免新旧帧混杂请换一个导出名称：{sequence_dir}", sequence_dir=sequence_dir)
         )
     _validate_windows_output_name(name, sequence_dir / f"{name}_000001.png")
 
@@ -222,26 +226,26 @@ def validate_render_job(job: RenderJob) -> None:
     """Reject invalid jobs before ffmpeg or a frame renderer is started."""
 
     if job.output_format not in OUTPUT_FORMATS:
-        raise ProcessingError(f"不支持的输出格式: {job.output_format}")
+        raise ProcessingError(SourceMessage("不支持的输出格式: {output_format}", output_format=job.output_format))
     if all(track.char_count <= 0 for track in job_tracks(job)):
-        raise ProcessingError("请先加载有效的字幕文件。")
+        raise ProcessingError(SourceMessage("请先加载有效的字幕文件。"))
     background = resolved_background(job)
     if format_needs_background(job.output_format):
         # 透明格式（PNG 序列/QuickTime 动画）不带背景，背景相关校验一并跳过。
         if background.kind == "video" and job.audio_path is not None:
-            raise ProcessingError("视频背景不支持独立音频，请使用视频内嵌音轨。")
+            raise ProcessingError(SourceMessage("视频背景不支持独立音频，请使用视频内嵌音轨。"))
         if background.kind in {"video", "image", "image_sequence"}:
             if not background.path:
-                raise ProcessingError("请先选择背景素材。")
+                raise ProcessingError(SourceMessage("请先选择背景素材。"))
             path = Path(background.path)
             if background.kind != "image_sequence" and not path.is_file():
-                raise ProcessingError(f"背景素材不存在: {path}")
+                raise ProcessingError(SourceMessage("背景素材不存在: {path}", path=path))
             if background.kind == "image_sequence" and not (
                 path.exists() or path.parent.exists()
             ):
-                raise ProcessingError(f"背景图片序列不存在: {path}")
+                raise ProcessingError(SourceMessage("背景图片序列不存在: {path}", path=path))
     if job.audio_path is not None and not job.audio_path.is_file():
-        raise ProcessingError(f"独立音频不存在: {job.audio_path}")
+        raise ProcessingError(SourceMessage("独立音频不存在: {audio_path}", audio_path=job.audio_path))
     if (
         not format_needs_background(job.output_format)
         and job.include_audio
@@ -250,41 +254,43 @@ def validate_render_job(job: RenderJob) -> None:
     ):
         # 透明 MOV 会把背景视频当「仅音频」输入用，文件必须存在。
         if not background.path or not Path(background.path).is_file():
-            raise ProcessingError(f"背景素材不存在: {background.path}")
+            raise ProcessingError(SourceMessage("背景素材不存在: {path}", path=background.path))
     if job.width <= 0 or job.height <= 0:
-        raise ProcessingError("输出分辨率无效。")
+        raise ProcessingError(SourceMessage("输出分辨率无效。"))
     if job.width % 2 != 0 or job.height % 2 != 0:
         raise ProcessingError(
-            f"输出宽度和高度必须是偶数（当前 {job.width}×{job.height}）："
-            "H.264/H.265 编码的 yuv420p 像素格式不支持奇数尺寸。"
+            SourceMessage(
+                "输出宽度和高度必须是偶数（当前 {width}×{height}）：H.264/H.265 编码的 yuv420p 像素格式不支持奇数尺寸。",
+                width=job.width, height=job.height
+            )
         )
     if not isfinite(job.fps) or job.fps <= 0:
-        raise ProcessingError("输出 fps 无效。")
+        raise ProcessingError(SourceMessage("输出 fps 无效。"))
     if job.output_format == OUTPUT_FORMAT_MP4:
         # 编码器相关字段只在 MP4 输出时参与导出；其余格式由 ffmpeg 内置的
         # png / qtrle 编码器固定，字段值只是 UI 残留状态。
         # 旧工程/旧偏好可能仍保存 legacy "amf"，导出时按 CQP 归一处理。
         if job.encoder_mode not in ENCODER_MODES and job.encoder_mode != ENCODER_AMF:
-            raise ProcessingError(f"不支持的编码器: {job.encoder_mode}")
+            raise ProcessingError(SourceMessage("不支持的编码器: {encoder_mode}", encoder_mode=job.encoder_mode))
         if job.codec not in VIDEO_CODECS:
-            raise ProcessingError(f"不支持的视频编码: {job.codec}")
+            raise ProcessingError(SourceMessage("不支持的视频编码: {codec}", codec=job.codec))
         if not 0 <= job.crf <= 51:
-            raise ProcessingError("CRF 必须在 0 到 51 之间。")
+            raise ProcessingError(SourceMessage("CRF 必须在 0 到 51 之间。"))
         if not 1 <= job.bitrate_mbps <= 2000:
-            raise ProcessingError("平均码率必须在 1 到 2000 Mbps 之间。")
+            raise ProcessingError(SourceMessage("平均码率必须在 1 到 2000 Mbps 之间。"))
         if job.preset not in CPU_PRESETS:
-            raise ProcessingError(f"不支持的 CPU preset: {job.preset}")
+            raise ProcessingError(SourceMessage("不支持的 CPU preset: {preset}", preset=job.preset))
     if not str(job.output_path).strip():
-        raise ProcessingError("请先选择输出路径。")
+        raise ProcessingError(SourceMessage("请先选择输出路径。"))
     if is_png_sequence(job.output_format):
         validate_sequence_output_target(job.output_path)
     else:
         validate_output_target(job.output_path)
     ensure_output_is_not_input(job)
     if job.pre_roll is not None:
-        _validate_roll_segment(job.pre_roll, "前黑")
+        _validate_roll_segment(job.pre_roll, SourceMessage("前黑"))
     if job.post_roll is not None:
-        _validate_roll_segment(job.post_roll, "后黑")
+        _validate_roll_segment(job.post_roll, SourceMessage("后黑"))
     if job.export_start_ms or job.export_end_ms is not None:
         from .export_range import resolve_export_range
         resolve_export_range(resolve_duration_ms(job), job.fps, job.export_start_ms, job.export_end_ms)
@@ -299,11 +305,11 @@ def resolve_duration_ms(job: RenderJob) -> int:
     roll_plan = resolve_roll_timeline(job)
     if roll_plan.active:
         if roll_plan.total_ms <= 0:
-            raise ProcessingError("字幕时长无效，无法导出。")
+            raise ProcessingError(SourceMessage("字幕时长无效，无法导出。"))
         return roll_plan.total_ms
     if job.duration_ms is not None and job.duration_ms > 0:
         return job.duration_ms
     duration = max(track_duration_ms(track) for track in job_tracks(job))
     if duration <= 0:
-        raise ProcessingError("字幕时长无效，无法导出。")
+        raise ProcessingError(SourceMessage("字幕时长无效，无法导出。"))
     return duration

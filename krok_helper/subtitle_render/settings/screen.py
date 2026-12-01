@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from math import isfinite
 from typing import Any
 
+from krok_helper.messages import SourceMessage
 from krok_helper.subtitle_render.domain.frame_rate import frame_rate
 
 
@@ -164,18 +165,18 @@ def resolve_source_screen(settings: ScreenSettings, video_info: Any) -> ScreenSe
         width = int(getattr(video_info, "video_width", 0) or 0)
         height = int(getattr(video_info, "video_height", 0) or 0)
         if width <= 0 or height <= 0:
-            raise ValueError("无法读取原视频分辨率，请选择自定义分辨率。")
+            raise ValueError(SourceMessage("无法读取原视频分辨率，请选择自定义分辨率。"))
         multiplier = 2 if settings.resolution_mode == "source_2x" else 1
         # Keep the existing even-dimension policy for yuv420p encoders.
         width, height = width * multiplier, height * multiplier
         width, height = width - width % 2, height - height % 2
         if not 160 <= width <= 7680 or not 90 <= height <= 4320:
-            raise ValueError(f"输出分辨率 {width}×{height} 超出支持范围。")
+            raise ValueError(SourceMessage("输出分辨率 {width}×{height} 超出支持范围。", width=width, height=height))
         values.update(width=width, height=height)
     if settings.fps_mode in SOURCE_SCREEN_MODES:
         fps = getattr(video_info, "video_fps", None)
         if fps is None or not isfinite(fps) or fps <= 0:
-            raise ValueError("无法读取原视频帧率，请选择固定或自定义帧率。")
+            raise ValueError(SourceMessage("无法读取原视频帧率，请选择固定或自定义帧率。"))
         rate = frame_rate(fps) * (2 if settings.fps_mode == "source_2x" else 1)
         values["fps"] = rate.numerator if rate.denominator == 1 else float(rate)
     return replace(settings, **values)

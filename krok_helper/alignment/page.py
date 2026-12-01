@@ -51,7 +51,7 @@ from qfluentwidgets import (
 )
 
 from krok_helper.alignment.text import bind_text, text as _t
-from krok_helper.localization import refresh_bound_text
+from krok_helper.localization import localized_processing_message, refresh_bound_text
 from krok_helper.qfluent_compat import show_fluent_error, show_fluent_info
 from krok_helper.alignment import export_naming
 from krok_helper.alignment.drop_card import AlignmentDropCard
@@ -1812,7 +1812,7 @@ class AlignmentPage(QWidget):
         try:
             video_path, audio_path, ffmpeg_dir = self._validate_alignment_inputs()
         except ProcessingError as exc:
-            show_fluent_error(self, str(exc))
+            show_fluent_error(self, localized_processing_message(exc))
             return
 
         self.align_log.clear()
@@ -2185,7 +2185,7 @@ class AlignmentPage(QWidget):
         try:
             video_path, audio_path, ffmpeg_dir = self._validate_alignment_inputs()
         except ProcessingError as exc:
-            show_fluent_error(self, str(exc))
+            show_fluent_error(self, localized_processing_message(exc))
             return
 
         self._stop_alignment_preview(log_message=False)
@@ -2343,7 +2343,7 @@ class AlignmentPage(QWidget):
                     _t("WAV 音频 (*.wav);;所有文件 (*.*)"),
                 )
         except ProcessingError as exc:
-            show_fluent_error(self, str(exc))
+            show_fluent_error(self, localized_processing_message(exc))
             return
 
         if not output_path_text:
@@ -2590,7 +2590,7 @@ class AlignmentPage(QWidget):
         try:
             output_dir = self._resolve_alignment_output_dir(video_path) if video_path is not None else source_path.parent
         except ProcessingError as exc:
-            show_fluent_error(self, str(exc))
+            show_fluent_error(self, localized_processing_message(exc))
             return
         output_dir.mkdir(parents=True, exist_ok=True)
         open_in_explorer(output_dir)

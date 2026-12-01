@@ -57,7 +57,7 @@ from krok_helper.audio_processing.separation.audio_io import (
     is_video_input,
 )
 from krok_helper.localization import refresh_bound_text
-from .ui_text import Message, bind, caption, t
+from .ui_text import Message, bind, caption, service_error, t
 
 _LEVEL_COLORS = {
     StateLevel.INFO: "#3a7bd5",
@@ -489,7 +489,7 @@ class StatusActionBar(CardWidget):
         bind(self._state_label.setText, meta.label)
         detail = snapshot.error or meta.detail
         if snapshot.error:
-            bind(self._detail_label.setText, "{error}", error=snapshot.error)
+            bind(self._detail_label.setText, service_error(snapshot.error))
         else:
             bind(self._detail_label.setText, meta.detail)
         self._detail_label.setVisible(bool(detail))
@@ -506,7 +506,11 @@ class StatusActionBar(CardWidget):
 
         self._detail_fields["安装位置"].setText(snapshot.install_dir or "—")
         self._detail_fields["PyMSS 版本"].setText(snapshot.pymss_version or "—")
-        self._detail_fields["当前设备"].setText(snapshot.device or "—")
+        device = snapshot.device or "—"
+        if device in ("自动选择", "待模型加载后确认"):
+            bind(self._detail_fields["当前设备"].setText, device)
+        else:
+            bind(self._detail_fields["当前设备"].setText, "{value}", value=device)
         self._detail_fields["当前模型"].setText(snapshot.current_model or "—")
 
 
@@ -1312,7 +1316,8 @@ class ResultsPanel(CardWidget):
 
         if failed:
             # 队列里失败的任务也记一条，否则用户只看到「少了一个结果」。
-            reason = CaptionLabel(str(result.error), group)
+            reason = CaptionLabel(group)
+            bind(reason.setText, service_error(str(result.error)))
             reason.setWordWrap(True)
             reason.setStyleSheet(f"color: {_level_color(StateLevel.ERROR)};")
             group_layout.addWidget(reason)

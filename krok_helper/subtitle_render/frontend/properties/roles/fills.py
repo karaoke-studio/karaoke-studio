@@ -284,10 +284,10 @@ class GradientStopsEditor(QWidget):
     def contextMenuEvent(self, event) -> None:  # noqa: N802
         label = "拼色" if self._hard_edges else "渐变"
         menu = RoundMenu(parent=self)
-        copy_action = Action(f"复制{label}信息", menu)
+        copy_action = Action(t("复制{label}信息", label=t(label)), menu)
         copy_action.triggered.connect(self.copy_gradient_info)
         menu.addAction(copy_action)
-        paste_action = Action(f"粘贴{label}信息…", menu)
+        paste_action = Action(t("粘贴{label}信息…", label=t(label)), menu)
         paste_action.triggered.connect(self.paste_gradient_info)
         menu.addAction(paste_action)
         menu.exec(event.globalPos())
@@ -613,7 +613,7 @@ class _GradientStopsPasteDialog(PropertyDialog):
         self, text: str, parent: Optional[QWidget] = None, *, label: str = "渐变"
     ) -> None:
         super().__init__(parent.window() if parent is not None else None)
-        self.setWindowTitle(f"粘贴{label}信息")
+        bind(self.setWindowTitle, "粘贴{label}信息", label=t(label))
         self.setWindowModality(Qt.WindowModality.NonModal)
         self.setMinimumSize(520, 360)
         self._stops: list[tuple[float, str]] = []
@@ -622,15 +622,13 @@ class _GradientStopsPasteDialog(PropertyDialog):
         layout.setContentsMargins(20, 18, 20, 18)
         layout.setSpacing(10)
 
-        hint = CaptionLabel(
-            f"粘贴 Lin-K Lyrics {label}关键点 JSON。应用后仅替换当前{label}条的颜色和位置。",
-            self,
-        )
+        hint = CaptionLabel("", self)
+        bind(hint.setText, "粘贴 Lin-K Lyrics {label}关键点 JSON。应用后仅替换当前{label}条的颜色和位置。", label=t(label))
         hint.setWordWrap(True)
         layout.addWidget(hint)
 
         self.text_edit = FluentPlainTextEdit(self)
-        self.text_edit.setPlaceholderText(f"在此粘贴{label}信息…")
+        bind(self.text_edit.setPlaceholderText, "在此粘贴{label}信息…", label=t(label))
         self.text_edit.setPlainText(text)
         layout.addWidget(self.text_edit, 1)
 
@@ -654,11 +652,11 @@ class _GradientStopsPasteDialog(PropertyDialog):
             self._stops = _gradient_stops_from_json(self.text_edit.toPlainText())
         except ValueError as exc:
             self._stops = []
-            self.error_label.setText(str(exc))
+            bind(self.error_label.setText, exc.args[0])
             self.error_label.show()
             self.apply_button.setEnabled(False)
             return False
-        self.error_label.clear()
+        bind(self.error_label.setText, "")
         self.error_label.hide()
         self.apply_button.setEnabled(True)
         return True
@@ -695,40 +693,40 @@ def _gradient_stops_to_json(stops: list[tuple[float, str]]) -> str:
 
 def _gradient_stops_from_json(text: str) -> list[tuple[float, str]]:
     if not text.strip():
-        raise ValueError("请输入渐变信息。")
+        raise ValueError(t("请输入渐变信息。"))
     try:
         payload = json.loads(text)
     except json.JSONDecodeError as exc:
         raise ValueError(
-            f"JSON 格式错误：第 {exc.lineno} 行，第 {exc.colno} 列。"
+            t("JSON 格式错误：第 {line} 行，第 {column} 列。", line=exc.lineno, column=exc.colno)
         ) from exc
     if not isinstance(payload, dict):
-        raise ValueError("渐变信息必须是 JSON 对象。")
+        raise ValueError(t("渐变信息必须是 JSON 对象。"))
     if payload.get("format") != _GRADIENT_STOPS_FORMAT:
-        raise ValueError("无法识别该渐变信息格式。")
+        raise ValueError(t("无法识别该渐变信息格式。"))
     version = payload.get("version")
     if type(version) is not int or version != _GRADIENT_STOPS_VERSION:
-        raise ValueError(f"不支持的渐变信息版本：{version!r}。")
+        raise ValueError(t("不支持的渐变信息版本：{version!r}。", version=version))
     raw_stops = payload.get("stops")
     if not isinstance(raw_stops, list) or len(raw_stops) < 2:
-        raise ValueError("渐变信息至少需要两个关键点。")
+        raise ValueError(t("渐变信息至少需要两个关键点。"))
 
     stops: list[tuple[float, str]] = []
     for index, item in enumerate(raw_stops, start=1):
         if not isinstance(item, dict):
-            raise ValueError(f"第 {index} 个关键点必须是 JSON 对象。")
+            raise ValueError(t("第 {index} 个关键点必须是 JSON 对象。", index=index))
         raw_position = item.get("position")
         if isinstance(raw_position, bool) or not isinstance(
             raw_position, (int, float)
         ):
-            raise ValueError(f"第 {index} 个关键点的位置必须是数字。")
+            raise ValueError(t("第 {index} 个关键点的位置必须是数字。", index=index))
         position = float(raw_position)
         if not math.isfinite(position) or not 0 <= position <= 100:
-            raise ValueError(f"第 {index} 个关键点的位置必须在 0 到 100 之间。")
+            raise ValueError(t("第 {index} 个关键点的位置必须在 0 到 100 之间。", index=index))
         raw_color = item.get("color")
         color = _parse_hex_color(raw_color) if isinstance(raw_color, str) else None
         if color is None:
-            raise ValueError(f"第 {index} 个关键点的色号无效。")
+            raise ValueError(t("第 {index} 个关键点的色号无效。", index=index))
         stops.append((_normalized_stop_position(position), color))
     return _normalize_gradient_stops(stops)
 

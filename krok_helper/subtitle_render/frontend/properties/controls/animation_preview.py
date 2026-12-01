@@ -1516,7 +1516,7 @@ class AnimationPreviewPopover(PropertyPopover):
         )
 
     def _update_status_badge(self, text: str, highlighted: bool) -> None:
-        self._status_label.setText(text)
+        bind(self._status_label.setText, text)
         if highlighted != self._status_highlighted:
             self._status_highlighted = highlighted
             self.setStyleSheet(self._build_qss())
@@ -1543,7 +1543,7 @@ class AnimationPreviewPopover(PropertyPopover):
     ) -> None:
         meta = animation_preview_meta(direction, anim_key, fallback_title=display_label)
         prefix = "退场 · " if direction == "exit" else "入场 · "
-        self._title_label.setText(f"{t(prefix)}{display_label or t(meta.title)}")
+        bind(self._title_label.setText, "{prefix}{name}", prefix=t(prefix), name=t(display_label or meta.title))
         bind(self._summary_label.setText, meta.summary)
         self._canvas.set_animation(direction, anim_key)
         self.adjustSize()
@@ -2334,8 +2334,8 @@ class ZoomPulseCurvePreviewCanvas(QWidget):
         painter.setPen(QColor("#9CA3AF"))
         painter.drawText(QRectF(4.0, plot_top - 6.0, 36.0, 14.0), Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter, f"{peak_ratio:.2f}×")
         painter.drawText(QRectF(4.0, plot_bottom - 8.0, 36.0, 14.0), Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter, "1.00×")
-        painter.drawText(QRectF(plot_left, plot_bottom + 2.0, peak_x - plot_left, 14.0), Qt.AlignmentFlag.AlignCenter, "唱字放大")
-        painter.drawText(QRectF(peak_x, plot_bottom + 2.0, plot_right - peak_x, 14.0), Qt.AlignmentFlag.AlignCenter, "300ms 缩回")
+        painter.drawText(QRectF(plot_left, plot_bottom + 2.0, peak_x - plot_left, 14.0), Qt.AlignmentFlag.AlignCenter, t("唱字放大"))
+        painter.drawText(QRectF(peak_x, plot_bottom + 2.0, plot_right - peak_x, 14.0), Qt.AlignmentFlag.AlignCenter, t("300ms 缩回"))
 
         # Dashed linear baseline reference when level >= 2.
         if level >= 2:
@@ -2386,11 +2386,11 @@ class ZoomPulseCurvePreviewCanvas(QWidget):
 
         # Status badge update.
         if active_dot_u is not None and active_scale > 1.01:
-            status = (f"当前 {active_scale:.2f}×", True)
+            status = (t("当前 {scale:.2f}×", scale=active_scale), True)
         elif self._raw_peak_pct <= 100:
-            status = (f"演示 {peak_ratio:.2f}×", False)
+            status = (t("演示 {scale:.2f}×", scale=peak_ratio), False)
         else:
-            status = (f"峰值 {peak_ratio:.2f}×", False)
+            status = (t("峰值 {scale:.2f}×", scale=peak_ratio), False)
         if status != self._last_status:
             self._last_status = status
             if self._on_status_change is not None:
@@ -2499,7 +2499,7 @@ class ZoomPulseCurvePopover(PropertyPopover):
         )
 
     def _update_status_badge(self, text: str, highlighted: bool) -> None:
-        self._status_label.setText(text)
+        bind(self._status_label.setText, text)
         if highlighted != self._status_highlighted:
             self._status_highlighted = highlighted
             self.setStyleSheet(self._build_qss())
@@ -2526,7 +2526,7 @@ class ZoomPulseCurvePopover(PropertyPopover):
         style: Any = None,
     ) -> None:
         meta = zoom_pulse_curve_meta(curve_level)
-        self._title_label.setText(f"{t('整字放大')} · {display_label or t(meta.title)}")
+        bind(self._title_label.setText, "整字放大 · {name}", name=t(display_label or meta.title))
         bind(self._summary_label.setText, meta.summary)
         self._canvas.set_curve(curve_level, peak_pct=peak_pct, style=style)
         self.adjustSize()
@@ -2968,7 +2968,7 @@ class PreviewPopoverFrame(PropertyPopover):
         return self._canvas
 
     def set_header_and_summary(self, title: str, summary: str) -> None:
-        self._title_label.setText(title)
+        bind(self._title_label.setText, title)
         bind(self._summary_label.setText, summary)
         self.adjustSize()
 
@@ -3016,7 +3016,7 @@ class PreviewPopoverFrame(PropertyPopover):
         )
 
     def _update_status_badge(self, text: str, highlighted: bool) -> None:
-        self._status_label.setText(text)
+        bind(self._status_label.setText, text)
         if highlighted != self._status_highlighted:
             self._status_highlighted = highlighted
             self.setStyleSheet(self._build_qss())
@@ -3108,8 +3108,8 @@ class MenuGroupHeader(QWidget):
 
     def __init__(self, title: str, count: int, parent: Optional[QWidget] = None) -> None:
         super().__init__(parent)
-        self._title = f"{title} ({count})"
-        self.setAccessibleName(title)
+        self._title = t("{name} ({count})", name=t(title), count=count)
+        bind(self.setAccessibleName, title)
         self.setFixedHeight(24)
         self.resize(240, self.height())
 
@@ -3136,9 +3136,9 @@ class MenuGroupHeader(QWidget):
         painter.drawText(
             QRectF(text_x, 0.0, self.width() - text_x - 10.0, float(self.height())),
             Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
-            self._title,
+            self._title.render(),
         )
-        line_x = text_x + painter.fontMetrics().horizontalAdvance(self._title) + 8.0
+        line_x = text_x + painter.fontMetrics().horizontalAdvance(self._title.render()) + 8.0
         if line_x < self.width() - 10.0:
             painter.setPen(QPen(QColor(p.card_border), 1.0))
             painter.drawLine(QPointF(line_x, cy), QPointF(self.width() - 10.0, cy))

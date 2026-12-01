@@ -961,7 +961,7 @@ class WheelFocusedFontComboBox(WheelFocusedComboBox):
                     self.setCurrentIndex(index)
                 else:
                     self.setCurrentIndex(-1)
-                    self.setPlaceholderText(f"{unresolved}（未安装）")
+                    self.setPlaceholderText(t("{family}（未安装）", family=unresolved))
             elif not inherited:
                 index = self.findText(selected)
                 if index < 0 and selected:
@@ -981,6 +981,8 @@ class WheelFocusedFontComboBox(WheelFocusedComboBox):
         self.insertItem(0, t(self._inheritance_label), 0)
 
     def refresh_inheritance_caption(self) -> None:
+        if self._unresolved_family and self.currentIndex() < 0:
+            self.setPlaceholderText(t("{family}（未安装）", family=self._unresolved_family))
         if self._inheritance_label is not None and self.count():
             label = t(self._inheritance_label)
             if self.itemText(0) != label:
@@ -1017,7 +1019,7 @@ class WheelFocusedFontComboBox(WheelFocusedComboBox):
             # （否则界面看起来像已选好本机字体，底层数据却仍是缺失字体，且直接点该字体无法触发切换）。
             self._unresolved_family = raw_family or None
             self.setCurrentIndex(-1)
-            self.setPlaceholderText(f"{raw_family}（未安装）" if raw_family else "")
+            self.setPlaceholderText(t("{family}（未安装）", family=raw_family) if raw_family else "")
             return
         self._unresolved_family = None
         self._placeholderText = ""

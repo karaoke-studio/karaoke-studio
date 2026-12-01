@@ -10,7 +10,7 @@ from ...domain.color import hsv_linear, linear_hsv, linear_to_srgb
 from PyQt6.QtWidgets import QAbstractButton, QWidget
 
 from krok_helper.subtitle_render.frontend.widgets.theme import palette
-from .text import bind
+from .text import bind, t
 
 
 def paint_checkerboard(painter: QPainter, rect: QRectF, tile: int = 8) -> None:
@@ -307,9 +307,10 @@ class ColorChannelSlider(QWidget):
         self.setMinimumWidth(150)
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.setAccessibleName({"red": "红色通道", "green": "绿色通道", "blue": "蓝色通道",
+        self.channel_label = {"red": "红色通道", "green": "绿色通道", "blue": "蓝色通道",
                                "hue": "色相", "saturation": "饱和度", "pro_alpha": "不透明度"}.get(channel,
-                               "不透明度" if channel == "alpha" else "明度"))
+                               "不透明度" if channel == "alpha" else "明度")
+        bind(self.setAccessibleName, self.channel_label)
 
     @property
     def alpha(self) -> int:
@@ -325,7 +326,7 @@ class ColorChannelSlider(QWidget):
         value_text = (f"{self._value / 10:.1f}°" if self.channel == "hue"
                       else str(self._value) if self.channel in {"red", "green", "blue"}
                       else f"{round(self._value / self._maximum * 100)}%")
-        self.setToolTip(f"{self.accessibleName()}：{value_text}")
+        bind(self.setToolTip, "{channel}：{value}", channel=t(self.channel_label), value=value_text)
         self.update()
 
     def surface_rect(self) -> QRectF:
@@ -444,8 +445,8 @@ class ColorTile(QAbstractButton):
     def set_color(self, color: QColor) -> None:
         self.color = QColor(color)
         label = color.name(QColor.NameFormat.HexArgb).upper() if color.isValid() else "暂无颜色"
-        self.setAccessibleName(label)
-        self.setToolTip(label)
+        bind(self.setAccessibleName, label)
+        bind(self.setToolTip, label)
         self.setEnabled(color.isValid())
         self.update()
 

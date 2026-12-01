@@ -29,6 +29,7 @@ import time
 from pathlib import Path
 from typing import Any, Callable
 
+from krok_helper.messages import SourceMessage
 from krok_helper.ffmpeg import terminate_process
 from krok_helper.subtitle_render.engine.export.io_paths import is_remote_path
 from krok_helper.types import Logger
@@ -237,7 +238,7 @@ class ExportProgressMonitor:
         self._closed = False
         self._io_is_remote = False
 
-        self._stage = "准备"
+        self._stage = SourceMessage("准备")
         self._stage_detail = ""
         self._stage_started_at = self._started_at
         self._total_frames = 0
@@ -366,7 +367,7 @@ class ExportProgressMonitor:
         with self._lock:
             self._prescan_done = max(int(done), 0)
             self._prescan_total = max(int(total), 0)
-            self._set_stage_locked("预扫字幕范围")
+            self._set_stage_locked(SourceMessage("预扫字幕范围"))
 
     def set_rendered_frames(self, count: int) -> None:
         with self._lock:
@@ -477,7 +478,7 @@ class ExportProgressMonitor:
             self._send_stall_reported = False
             self._no_progress_reported = False
             self._first_frame_wait_reported = False
-            self._set_stage_locked("重试", reason)
+            self._set_stage_locked(SourceMessage("重试"), reason)
 
     @property
     def stall_action(self) -> str | None:
@@ -507,8 +508,11 @@ class ExportProgressMonitor:
             self._send_stall_reported = False
             suffix = f"（{detail}）" if detail else ""
             self._set_stage_locked(
-                "GPU 重启",
-                f"第 {attempt} 次，从第 {written}/{total} 帧继续{suffix}",
+                SourceMessage("GPU 重启"),
+                SourceMessage(
+                    "第 {attempt} 次，从第 {written}/{total} 帧继续{suffix}",
+                    attempt=attempt, written=written, total=total, suffix=suffix
+                ),
             )
 
     def clear_stall_action(self) -> None:
@@ -571,21 +575,23 @@ class ExportProgressMonitor:
                         self._write_stall_reported = True
                         if self._io_is_remote or output_moving:
                             reason = (
-                                "输入/输出路径是网络盘"
+                                SourceMessage("输入/输出路径是网络盘")
                                 if self._io_is_remote
-                                else "输出文件仍在增长"
+                                else SourceMessage("输出文件仍在增长")
                             )
                             messages.append(
-                                f"ffmpeg 已 {stalled_for:.0f}s 未从管道读取新帧，"
-                                f"{reason}，可能是 IO 阻塞；"
-                                "不自动切 CPU（如确认停止可点「停止导出」）"
+                                SourceMessage(
+                                    "ffmpeg 已 {stalled_for:.0f}s 未从管道读取新帧，{reason}，可能是 IO 阻塞；不自动切 CPU（如确认停止可点「停止导出」）",
+                                    stalled_for=stalled_for, reason=reason
+                                )
                             )
                         else:
                             self._stall_action = "restart_cpu"
                             messages.append(
-                                "检测到硬件编码器长时间未从管道读取任何新帧"
-                                f"（{stalled_for:.0f}s），"
-                                "自动切换 CPU 编码从头重试"
+                                SourceMessage(
+                                    "检测到硬件编码器长时间未从管道读取任何新帧（{stalled_for:.0f}s），自动切换 CPU 编码从头重试",
+                                    stalled_for=stalled_for
+                                )
                             )
                             actions.append(
                                 lambda proc=process: terminate_process(proc)
@@ -593,8 +599,10 @@ class ExportProgressMonitor:
                 elif not self._write_stall_reported:
                     self._write_stall_reported = True
                     messages.append(
-                        f"ffmpeg 已 {stalled_for:.0f}s 未从管道读取新帧，"
-                        "导出仍在等待（磁盘/编码器可能很慢）；如确认停止可点「停止导出」"
+                        SourceMessage(
+                            "ffmpeg 已 {stalled_for:.0f}s 未从管道读取新帧，导出仍在等待（磁盘/编码器可能很慢）；如确认停止可点「停止导出」",
+                            stalled_for=stalled_for
+                        )
                     )
             elif (
                 write_stall_active
@@ -603,8 +611,10 @@ class ExportProgressMonitor:
             ):
                 self._write_stall_reported = True
                 messages.append(
-                    f"ffmpeg 已 {stalled_for:.0f}s 未从管道读取新帧，"
-                    "导出仍在等待（磁盘/编码器可能很慢）；如确认停止可点「停止导出」"
+                    SourceMessage(
+                        "ffmpeg 已 {stalled_for:.0f}s 未从管道读取新帧，导出仍在等待（磁盘/编码器可能很慢）；如确认停止可点「停止导出」",
+                        stalled_for=stalled_for
+                    )
                 )
 
             # 1b) 启动/首帧阶段没有可用的 -progress 计数：只反馈，不做任何
@@ -618,9 +628,10 @@ class ExportProgressMonitor:
             ):
                 self._no_progress_reported = True
                 messages.append(
-                    f"ffmpeg 启动后 {now - self._ffmpeg_started_at:.0f}s 仍没有"
-                    "任何编码进度（可能在打开背景素材或初始化编码器）；"
-                    "如长时间无变化可点「停止导出」"
+                    SourceMessage(
+                        "ffmpeg 启动后 {seconds:.0f}s 仍没有任何编码进度（可能在打开背景素材或初始化编码器）；如长时间无变化可点「停止导出」",
+                        seconds=now - self._ffmpeg_started_at
+                    )
                 )
             elif (
                 self._written == 0
@@ -635,20 +646,23 @@ class ExportProgressMonitor:
                         self._first_frame_wait_reported = True
                         if self._io_is_remote or output_moving:
                             reason = (
-                                "输入/输出路径是网络盘"
+                                SourceMessage("输入/输出路径是网络盘")
                                 if self._io_is_remote
-                                else "输出文件仍在增长"
+                                else SourceMessage("输出文件仍在增长")
                             )
                             messages.append(
-                                f"首帧写入已等待 {stalled_for:.0f}s，{reason}，"
-                                "可能是 IO 阻塞；"
-                                "不自动切 CPU（如确认停止可点「停止导出」）"
+                                SourceMessage(
+                                    "首帧写入已等待 {stalled_for:.0f}s，{reason}，可能是 IO 阻塞；不自动切 CPU（如确认停止可点「停止导出」）",
+                                    stalled_for=stalled_for, reason=reason
+                                )
                             )
                         else:
                             self._stall_action = "restart_cpu"
                             messages.append(
-                                f"首帧写入已等待 {stalled_for:.0f}s 且编码器未消费新帧，"
-                                "自动切换 CPU 编码从头重试"
+                                SourceMessage(
+                                    "首帧写入已等待 {stalled_for:.0f}s 且编码器未消费新帧，自动切换 CPU 编码从头重试",
+                                    stalled_for=stalled_for
+                                )
                             )
                             actions.append(
                                 lambda proc=process: terminate_process(proc)
@@ -656,8 +670,7 @@ class ExportProgressMonitor:
                 elif not self._first_frame_wait_reported:
                     self._first_frame_wait_reported = True
                     messages.append(
-                        f"首帧写入已等待 {stalled_for:.0f}s，"
-                        "编码器尚未消费新帧；导出仍在等待"
+                        SourceMessage("首帧写入已等待 {stalled_for:.0f}s，编码器尚未消费新帧；导出仍在等待", stalled_for=stalled_for)
                     )
 
             # 2) sidecar 的 JSON 请求写不出去：正常是微秒级，长时间不动就是主
@@ -671,8 +684,10 @@ class ExportProgressMonitor:
                 if send_age >= sidecar_send_stall_grace_s():
                     self._send_stall_reported = True
                     messages.append(
-                        f"GPU 字幕渲染器 {send_age:.0f}s 未接收新请求（可能已楔死），"
-                        "正在终止它（上层会按额度重启 GPU 进程）"
+                        SourceMessage(
+                            "GPU 字幕渲染器 {send_age:.0f}s 未接收新请求（可能已楔死），正在终止它（上层会按额度重启 GPU 进程）",
+                            send_age=send_age
+                        )
                     )
                     abort = getattr(self._sidecar, "abort", None)
                     if callable(abort):
@@ -699,51 +714,71 @@ class ExportProgressMonitor:
             self._emit(heartbeat)
 
     def _format_heartbeat_locked(self, now: float) -> str:
-        parts: list[str] = [f"导出心跳：{self._stage}"]
+        parts: list[str] = [SourceMessage("导出心跳：{stage}", stage=self._stage)]
         span_s = max(now - self._last_log_at, 0.1)
         if self._stage_detail:
             parts.append(self._stage_detail)
         if self._prescan_total > 0:
             percent = min(100, self._prescan_done * 100 // self._prescan_total)
-            parts.append(f"预扫 {self._prescan_done}/{self._prescan_total}（{percent}%）")
+            parts.append(SourceMessage(
+                "预扫 {prescan_done}/{prescan_total}（{percent}%）",
+                prescan_done=self._prescan_done, prescan_total=self._prescan_total, percent=percent
+            ))
         if self._total_frames > 0:
             percent = min(100, self._written * 100 // self._total_frames)
-            parts.append(f"已写 {self._written}/{self._total_frames}（{percent}%）")
+            parts.append(SourceMessage(
+                "已写 {written}/{total_frames}（{percent}%）",
+                written=self._written, total_frames=self._total_frames, percent=percent
+            ))
             delta = self._written - self._last_log_written
             if delta > 0:
-                parts.append(f"近 {span_s:.0f}s 写 {delta} 帧")
+                parts.append(SourceMessage("近 {span_s:.0f}s 写 {delta} 帧", span_s=span_s, delta=delta))
         if self._rendered > self._written:
-            parts.append(f"worker 已渲染 {self._rendered} 帧")
+            parts.append(SourceMessage("worker 已渲染 {rendered} 帧", rendered=self._rendered))
         if self._frame_started_at is not None:
-            parts.append(f"本帧渲染 {now - self._frame_started_at:.1f}s")
+            parts.append(SourceMessage("本帧渲染 {seconds:.1f}s", seconds=now - self._frame_started_at))
         elif self._last_frame_render_s:
-            parts.append(f"上帧渲染 {self._last_frame_render_s:.1f}s")
+            parts.append(SourceMessage(
+                "上帧渲染 {last_frame_render_s:.1f}s",
+                last_frame_render_s=self._last_frame_render_s
+            ))
         if self._gpu_frame_started_at is not None:
             parts.append(
-                f"等待 GPU 第 {self._gpu_frame_index} 帧"
-                f" {now - self._gpu_frame_started_at:.1f}s"
+                SourceMessage(
+                    "等待 GPU 第 {gpu_frame_index} 帧 {seconds:.1f}s",
+                    gpu_frame_index=self._gpu_frame_index, seconds=now - self._gpu_frame_started_at
+                )
             )
         elif self._last_gpu_frame_wait_s:
-            parts.append(f"上帧 GPU 等待 {self._last_gpu_frame_wait_s:.1f}s")
+            parts.append(SourceMessage(
+                "上帧 GPU 等待 {last_gpu_frame_wait_s:.1f}s",
+                last_gpu_frame_wait_s=self._last_gpu_frame_wait_s
+            ))
         if self._write_in_progress and self._write_started_at is not None:
-            parts.append(f"管道写入中 {now - self._write_started_at:.1f}s")
+            parts.append(SourceMessage("管道写入中 {seconds:.1f}s", seconds=now - self._write_started_at))
         elif self._last_write_block_s:
-            parts.append(f"上帧管道等待 {self._last_write_block_s:.2f}s")
+            parts.append(SourceMessage(
+                "上帧管道等待 {last_write_block_s:.2f}s",
+                last_write_block_s=self._last_write_block_s
+            ))
         if self._total_write_block_s >= 1.0:
-            parts.append(f"累计管道等待 {self._total_write_block_s:.1f}s")
+            parts.append(SourceMessage(
+                "累计管道等待 {total_write_block_s:.1f}s",
+                total_write_block_s=self._total_write_block_s
+            ))
         if self._ffmpeg_frame is not None:
-            ffmpeg_part = f"ffmpeg 已输出 {self._ffmpeg_frame} 帧"
+            metrics = ""
             if self._ffmpeg_total_size is not None:
-                ffmpeg_part += f"/{format_megabytes(self._ffmpeg_total_size)}"
+                metrics += f"/{format_megabytes(self._ffmpeg_total_size)}"
             if self._ffmpeg_fps is not None:
-                ffmpeg_part += f"/{self._ffmpeg_fps:.1f}fps"
+                metrics += f"/{self._ffmpeg_fps:.1f}fps"
             if self._ffmpeg_speed is not None:
-                ffmpeg_part += f"/{self._ffmpeg_speed:.2f}x"
-            parts.append(ffmpeg_part)
+                metrics += f"/{self._ffmpeg_speed:.2f}x"
+            parts.append(SourceMessage("ffmpeg 已输出 {frames} 帧{metrics}", frames=self._ffmpeg_frame, metrics=metrics))
         if self._ffmpeg_progress_end:
-            parts.append("ffmpeg 已报 progress=end，正在收尾/重写文件")
+            parts.append(SourceMessage("ffmpeg 已报 progress=end，正在收尾/重写文件"))
         elif self._stage == "编码收尾":
-            parts.append(f"编码收尾已 {now - self._stage_started_at:.0f}s")
+            parts.append(SourceMessage("编码收尾已 {seconds:.0f}s", seconds=now - self._stage_started_at))
         if self._sidecar is not None:
             snapshot = None
             getter = getattr(self._sidecar, "progress_snapshot", None)
@@ -761,16 +796,16 @@ class ExportProgressMonitor:
                         sidecar_part += f" {done}/{total}"
                     parts.append(sidecar_part)
         if self._stall_action == "restart_cpu":
-            parts.append("已触发硬件编码器→CPU 自动重试")
-        parts.append(f"累计 {format_duration(now - self._started_at)}")
-        return "，".join(parts)
+            parts.append(SourceMessage("已触发硬件编码器→CPU 自动重试"))
+        parts.append(SourceMessage("累计 {duration}", duration=format_duration(now - self._started_at)))
+        return SourceMessage.join_parts("{left}，{right}", parts)
 
     def _emit(self, message: str) -> None:
         with self._lock:
             if self._closed:
                 return
         try:
-            self._logger(f"[导出] {message}")
+            self._logger(SourceMessage("[导出] {message}", message=message))
         except Exception:  # noqa: BLE001 - broken UI signal must not stop telemetry
             pass
 

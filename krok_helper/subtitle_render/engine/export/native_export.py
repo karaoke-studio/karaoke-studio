@@ -15,6 +15,7 @@ import uuid
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 
+from krok_helper.messages import SourceMessage
 from krok_helper.errors import ExportCancelled
 from krok_helper.subtitle_render.domain.timing import TimingTrack
 from krok_helper.subtitle_render.domain.frame_rate import frame_timestamp
@@ -398,7 +399,10 @@ def _configure_gpu_export_with_preflight(
         configure_invoked = False
         if monitor is not None:
             monitor.set_sidecar(renderer)
-            monitor.set_stage("GPU 准备", f"{attempt_workers} 个 worker")
+            monitor.set_stage(SourceMessage("GPU 准备"), SourceMessage(
+                "{attempt_workers} 个 worker",
+                attempt_workers=attempt_workers
+            ))
         try:
             renderer.start()
             # Query immutable adapter capacity before allocating a worker pool.
@@ -421,8 +425,10 @@ def _configure_gpu_export_with_preflight(
                 ):
                     if logger is not None:
                         logger(
-                            "GPU 自适应并发：按适配器显存将本次导出限制为 "
-                            f"{fallback_worker_limit} 个 worker"
+                            SourceMessage(
+                                "GPU 自适应并发：按适配器显存将本次导出限制为 {fallback_worker_limit} 个 worker",
+                                fallback_worker_limit=fallback_worker_limit
+                            )
                         )
                     renderer.close()
                     _detach_sidecar()
@@ -502,8 +508,10 @@ def _configure_gpu_export_with_preflight(
             ):
                 if logger is not None:
                     logger(
-                        f"GPU {attempt_workers} worker 配置失败（{exc}），"
-                        "降低并发重试"
+                        SourceMessage(
+                            "GPU {attempt_workers} worker 配置失败（{exc}），降低并发重试",
+                            attempt_workers=attempt_workers, exc=exc
+                        )
                     )
                 continue
             raise
@@ -520,9 +528,10 @@ def _configure_gpu_export_with_preflight(
         if headroom is None and attempt_workers > (fallback_worker_limit or 4):
             if logger is not None:
                 logger(
-                    "GPU 显存预检：DXGI 未提供可用的本地/共享显存预算，"
-                    f"按适配器物理显存将 4K 导出降至 "
-                    f"{fallback_worker_limit} 个 worker 重新配置"
+                    SourceMessage(
+                        "GPU 显存预检：DXGI 未提供可用的本地/共享显存预算，按适配器物理显存将 4K 导出降至 {fallback_worker_limit} 个 worker 重新配置",
+                        fallback_worker_limit=fallback_worker_limit
+                    )
                 )
             renderer.close()
             _detach_sidecar()
@@ -533,10 +542,11 @@ def _configure_gpu_export_with_preflight(
                 if attempt_index + 1 < len(candidates):
                     if logger is not None:
                         logger(
-                            f"GPU 显存预检：configure 后已用 {usage / 1048576:.0f} MiB"
-                            f" / 预算 {budget / 1048576:.0f} MiB，"
-                            f"预估帧阶段峰值超预算，降至 "
-                            f"{candidates[attempt_index + 1]} 个 worker 重新配置"
+                            SourceMessage(
+                                "GPU 显存预检：configure 后已用 {used_mb:.0f} MiB / 预算 {budget_mb:.0f} MiB，预估帧阶段峰值超预算，降至 {workers} 个 worker 重新配置",
+                                used_mb=usage / 1048576, budget_mb=budget / 1048576,
+                                workers=candidates[attempt_index + 1]
+                            )
                         )
                     renderer.close()
                     _detach_sidecar()
@@ -551,9 +561,10 @@ def _configure_gpu_export_with_preflight(
                     )
                 if logger is not None:
                     logger(
-                        f"GPU 显存预检：单 worker 已用 {usage / 1048576:.0f} MiB"
-                        f" / 预算 {budget / 1048576:.0f} MiB，余量偏紧，"
-                        "仍将尝试 GPU 导出（失败会自动回退 CPU Painter 完成导出）"
+                        SourceMessage(
+                            "GPU 显存预检：单 worker 已用 {used_mb:.0f} MiB / 预算 {budget_mb:.0f} MiB，余量偏紧，仍将尝试 GPU 导出（失败会自动回退 CPU Painter 完成导出）",
+                            used_mb=usage / 1048576, budget_mb=budget / 1048576
+                        )
                     )
         return renderer, configured, shm_key
 
@@ -971,8 +982,10 @@ def _await_gpu_frame(
                 last_heartbeat_at = now - heartbeat_age
                 if now - max(started, last_heartbeat_at) >= lease_s:
                     message = (
-                        f"GPU 字幕渲染器心跳已停止 {heartbeat_age:.0f}s"
-                        "（主循环楔死），正在终止它"
+                        SourceMessage(
+                            "GPU 字幕渲染器心跳已停止 {heartbeat_age:.0f}s（主循环楔死），正在终止它",
+                            heartbeat_age=heartbeat_age
+                        )
                     )
                     _detach_reader()
                     _abort_gpu_renderer(renderer, "heartbeat stall", stalled=True)
@@ -998,8 +1011,10 @@ def _await_gpu_frame(
         elapsed = time.monotonic() - started
         if elapsed >= grace_s:
             message = (
-                f"GPU 字幕渲染器已 {elapsed:.0f}s 没有返回第 {frame_index} 帧"
-                "（sidecar 无任何帧/心跳，判定楔死），正在终止它"
+                SourceMessage(
+                    "GPU 字幕渲染器已 {elapsed:.0f}s 没有返回第 {frame_index} 帧（sidecar 无任何帧/心跳，判定楔死），正在终止它",
+                    elapsed=elapsed, frame_index=frame_index
+                )
             )
             _detach_reader()
             _abort_gpu_renderer(renderer, "frame wait stall", stalled=True)
@@ -1144,7 +1159,7 @@ def iter_gpu_rgba_frames(
                 on_diagnostics(configured)
             monitor = active_export_monitor()
             if monitor is not None:
-                monitor.set_stage("GPU 渲染")
+                monitor.set_stage(SourceMessage("GPU 渲染"))
             active_workers = max(
                 1, min(int(configured.get("worker_count", 1) or 1), 4)
             )

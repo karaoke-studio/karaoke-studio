@@ -15,7 +15,7 @@ from qfluentwidgets import CaptionLabel, CheckBox, PushButton
 from krok_helper.ffmpeg import _build_subprocess_kwargs
 from krok_helper.subtitle_render.domain.models import Style
 from .inputs import WheelFocusedComboBox, WheelFocusedDoubleSpinBox
-from ..text import add_choice, bind, caption
+from ..text import add_choice, bind, caption, t
 
 
 class MediaBpmWorker(QObject):
@@ -183,7 +183,7 @@ class LitBpmControls(QWidget):
         self._source = self._current_source()
         self._clear_candidates()
         if self._source is None:
-            self.status.setText(
+            bind(self.status.setText,
                 "无法读取检测音源，请检查 FFmpeg 配置，也可手动输入 BPM"
                 if self._source_error
                 else "请先加载背景视频或独立音频，也可手动输入 BPM"
@@ -232,7 +232,8 @@ class LitBpmControls(QWidget):
             if 10 <= value <= 600:
                 if value == bpm:
                     detected_index = self.candidates.count()
-                self.candidates.addItem(f"{value:g} BPM（{label}）", userData=value)
+                add_choice(self.candidates, "{value:g} BPM（{label}）", userData=value,
+                           fields={"value": value, "label": t(label)})
         self.candidates.setCurrentIndex(detected_index)
         bind(self.status.setText, "已填入检测值，可选择半速 / 原值 / 倍速或手动修改")
 

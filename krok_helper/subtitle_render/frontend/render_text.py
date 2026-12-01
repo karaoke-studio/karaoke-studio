@@ -13,6 +13,8 @@ def render_text(source: str, /, **fields) -> LocalizedText:
 
 def show_status(label, message: str) -> None:
     """Keep UI-owned messages refreshable and external tool output verbatim."""
+    if isinstance(message, SourceMessage):
+        message = message.format_with(render_text)
     label._render_status_message = message
     label.setText(message.render() if isinstance(message, LocalizedText) else message)
 

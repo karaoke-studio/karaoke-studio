@@ -36,7 +36,7 @@ from qfluentwidgets import (
     ToolButton as FluentToolButton,
 )
 
-from krok_helper.localization import LocalizedText
+from krok_helper.localization import LocalizedText, localized_processing_message
 from krok_helper.qfluent_compat import ModelessDialog
 from krok_helper.subtitle_render.engine.export.encoder_select import (
     CODEC_H264,
@@ -406,10 +406,10 @@ class ExportLocationDialog(WorkflowLanguageMixin, ModelessDialog):
             return ""
         try:
             validate_output_name_template(
-                template, "导出文件名", set(EXPORT_NAME_TEMPLATE_FIELDS)
+                template, t("导出文件名"), set(EXPORT_NAME_TEMPLATE_FIELDS)
             )
         except ProcessingError as exc:
-            return str(exc)
+            return localized_processing_message(exc)
         return ""
 
     def _sync_controls(self) -> None:

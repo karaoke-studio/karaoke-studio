@@ -197,6 +197,29 @@ def test_timing_help_canvases_render_and_animate_across_phases(qapp) -> None:
         assert img_a != img_b, f"Animation for {key} should visibly change across phases"
 
 
+def test_open_timing_diagrams_render_localized_badges(qapp, monkeypatch):
+    from PyQt6.QtCore import QTranslator
+    from krok_helper import localization
+
+    diagrams = [TimingHelpCanvas(key) for key in TIMING_HELP_SPECS]
+    for code in ("en_US", "ja_JP", "zh_CN"):
+        qm = None
+        if code != "zh_CN":
+            qm = QTranslator()
+            assert qm.load(str(localization._CATALOG_DIR / f"workbench.{code}.qm"))
+        monkeypatch.setattr(localization, "_catalog", qm)
+        for canvas in diagrams:
+            for phase in (0.05, 0.6):
+                canvas.set_phase(phase)
+                assert not canvas.grab().isNull()
+                status, _ = canvas._last_status
+                assert status
+                if code == "en_US":
+                    assert not any("\u3400" <= ch <= "\u9fff" for ch in status), status
+                if canvas.help_key == "timing_offset_ms":
+                    assert {"en_US": "Offset", "ja_JP": "オフセット", "zh_CN": "偏移"}[code] in status
+
+
 def test_timing_help_button_popover_starts_and_stops_animation(qapp) -> None:
     host = _Host()
     builder = TimingPropertyPageBuilder(

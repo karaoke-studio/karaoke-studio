@@ -60,6 +60,41 @@ def test_default_card_disclosures_preserve_project_style(panel):
     assert len(writes) == 0
 
 
+def test_open_card_summaries_follow_language_at_narrow_width(panel, monkeypatch, qtbot):
+    from PyQt6.QtCore import QTranslator
+    from krok_helper import localization
+    from krok_helper.subtitle_render.frontend.properties.text import retranslate_properties, t
+
+    panel.resize(320, 760)
+    panel.set_style(Style(section_edge_anim_enabled=True, karaoke_stroke_flash=True,
+                          stroke_flash_strength_pct=70, wipe_feather_px=8))
+    card = panel._animation_card
+    click_disclosure(panel, card.sing_details)
+    snapshot = style_to_dict(panel.subtitle_style)
+    writes = QSignalSpy(panel.styleChanged)
+    for code, flash, feather in (("en_US", "Flash 70%", "Feather 8 px"),
+                                 ("ja_JP", "閃光 70%", "ぼかし 8 px"),
+                                 ("zh_CN", "闪光 70%", "羽化 8 px")):
+        translator = None
+        if code != "zh_CN":
+            translator = QTranslator()
+            assert translator.load(str(localization._CATALOG_DIR / f"workbench.{code}.qm"))
+        monkeypatch.setattr(localization, "_catalog", translator)
+        retranslate_properties(panel)
+        qtbot.waitUntil(card.sing_details.body.isVisible)
+        assert not card.section_edges.body.isVisible()
+        summary = card.sing_details.summary.text()
+        assert flash in summary and feather in summary
+        assert card.sing_details.button.toolTip() == card.sing_details.button.accessibleDescription() == summary
+        assert card.sing_details.button.accessibleName() == t("唱字细节")
+        assert panel._section_tail_anim_combo.currentText() in card.section_edges.summary.text()
+        viewport = panel.widget(3).viewport()
+        button = card.sing_details.button
+        assert button.mapTo(viewport, QPoint(button.width() - 1, 0)).x() < viewport.width()
+    assert style_to_dict(panel.subtitle_style) == snapshot
+    assert len(writes) == 0
+
+
 def test_existing_project_summaries_and_reverse_only_zoom(panel):
     card = panel._animation_card
     # 模拟原工程文件。全局退场淡出，只有段尾用风化；也只有反向唱字使用放大。

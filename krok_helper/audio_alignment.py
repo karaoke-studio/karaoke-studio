@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Callable
 
 from krok_helper.errors import ExportCancelled, ProcessingError
+from krok_helper.messages import SourceMessage, exception_message
 from krok_helper.ffmpeg import _build_subprocess_kwargs, find_tool, probe_media, run_command
 from krok_helper.types import Logger
 
@@ -197,7 +198,10 @@ def _probe_payload(ffprobe_path: str, media_path: Path) -> dict:
         **_build_subprocess_kwargs(),
     )
     if result.returncode != 0:
-        raise ProcessingError(f"无法读取媒体参数: {media_path.name}\n{result.stderr.strip()}")
+        raise ProcessingError(SourceMessage(
+            "无法读取媒体参数: {name}\n{stderr}",
+            name=media_path.name, stderr=result.stderr.strip(),
+        ))
     return json.loads(result.stdout or "{}")
 
 
@@ -205,7 +209,7 @@ def _first_video_stream(payload: dict) -> dict:
     for stream in payload.get("streams", []):
         if stream.get("codec_type") == "video":
             return stream
-    raise ProcessingError("源视频里没有检测到视频流。")
+    raise ProcessingError(SourceMessage("源视频里没有检测到视频流。"))
 
 
 def _audio_streams(payload: dict) -> list[dict]:
@@ -427,20 +431,20 @@ def estimate_waveform_alignment(
     audio_start_seconds: float = 0.0,
 ) -> AutoAlignResult:
     if not video_waveform.peaks or not audio_waveform.peaks:
-        raise ProcessingError("没有可用于自动对齐的波形数据。")
+        raise ProcessingError(SourceMessage("没有可用于自动对齐的波形数据。"))
 
     peaks_per_second = min(video_waveform.peaks_per_second, audio_waveform.peaks_per_second)
     if peaks_per_second <= 0:
-        raise ProcessingError("波形分辨率无效，无法自动对齐。")
+        raise ProcessingError(SourceMessage("波形分辨率无效，无法自动对齐。"))
     if video_waveform.peaks_per_second != audio_waveform.peaks_per_second:
-        raise ProcessingError("两条波形的分辨率不一致，无法自动对齐。")
+        raise ProcessingError(SourceMessage("两条波形的分辨率不一致，无法自动对齐。"))
 
     sliced_video_peaks, sliced_video_duration = _slice_waveform_peaks(video_waveform, video_start_seconds)
     sliced_audio_peaks, sliced_audio_duration = _slice_waveform_peaks(audio_waveform, audio_start_seconds)
     reference = _normalize_envelope(sliced_audio_peaks)
     target = _normalize_envelope(sliced_video_peaks)
     if not reference or not target:
-        raise ProcessingError("波形能量变化太少，无法自动对齐。")
+        raise ProcessingError(SourceMessage("波形能量变化太少，无法自动对齐。"))
 
     max_offset_steps = max(1, int(round(search_seconds * peaks_per_second)))
     min_overlap_steps = max(
@@ -467,7 +471,7 @@ def estimate_waveform_alignment(
             second_score = score
 
     if best_score <= -1.0 or best_overlap <= 0:
-        raise ProcessingError("未能在搜索范围内找到可靠的自动对齐位置。")
+        raise ProcessingError(SourceMessage("未能在搜索范围内找到可靠的自动对齐位置。"))
 
     delta_media_offset_seconds = best_offset_steps / peaks_per_second
     current_media_offset_seconds = audio_start_seconds - video_start_seconds
@@ -498,9 +502,9 @@ def extract_waveform(
     ffprobe_path = find_tool("ffprobe.exe", ffmpeg_dir)
     info = probe_media(ffprobe_path, media_path)
     if info.audio_streams == 0:
-        raise ProcessingError(f"{label} 里没有检测到音频流。")
+        raise ProcessingError(SourceMessage("{label} 里没有检测到音频流。", label=label))
 
-    logger(f"正在生成 {label} 波形: {media_path.name}")
+    logger(SourceMessage("正在生成 {label} 波形: {name}", label=label, name=media_path.name))
     result = subprocess.run(
         _build_waveform_command(ffmpeg_path, media_path),
         stdout=subprocess.PIPE,
@@ -510,16 +514,22 @@ def extract_waveform(
     )
     if result.returncode != 0:
         stderr = result.stderr.decode("utf-8", errors="replace").strip()
-        raise ProcessingError(f"{label} 波形生成失败: {media_path.name}\n{stderr}")
+        raise ProcessingError(SourceMessage(
+            "{label} 波形生成失败: {name}\n{stderr}",
+            label=label, name=media_path.name, stderr=stderr,
+        ))
 
     samples = _samples_from_pcm(result.stdout)
     if not samples:
-        raise ProcessingError(f"{label} 没有可用于绘制波形的音频采样。")
+        raise ProcessingError(SourceMessage("{label} 没有可用于绘制波形的音频采样。", label=label))
 
     window_size = max(1, WAVEFORM_SAMPLE_RATE // WAVEFORM_PEAKS_PER_SECOND)
     peaks = _build_peaks(samples, window_size)
     duration = info.duration or (len(samples) / WAVEFORM_SAMPLE_RATE)
-    logger(f"{label} 波形完成: {len(peaks)} 个峰值点，时长 {duration:.3f}s")
+    logger(SourceMessage(
+        "{label} 波形完成: {count} 个峰值点，时长 {duration:.3f}s",
+        label=label, count=len(peaks), duration=duration,
+    ))
     return WaveformData(
         path=media_path,
         duration=duration,
@@ -538,9 +548,12 @@ def _remove_incomplete_output(output_path: Path, logger: Logger) -> None:
         return
     try:
         output_path.unlink()
-        logger(f"已清理未完成的输出文件: {output_path}")
+        logger(SourceMessage("已清理未完成的输出文件: {output_path}", output_path=output_path))
     except OSError as exc:
-        logger(f"清理未完成的输出文件失败: {output_path} ({exc})")
+        logger(SourceMessage(
+            "清理未完成的输出文件失败: {output_path} ({exc})",
+            output_path=output_path, exc=exception_message(exc),
+        ))
 
 
 def export_aligned_audio(
@@ -559,21 +572,21 @@ def export_aligned_audio(
     media_info = probe_media(ffprobe_path, audio_path)
     source_payload = _probe_payload(ffprobe_path, audio_path)
     if media_info.audio_streams == 0:
-        raise ProcessingError(f"原唱音源里没有检测到音频流: {audio_path.name}")
+        raise ProcessingError(SourceMessage("原唱音源里没有检测到音频流: {name}", name=audio_path.name))
 
     if output_path.suffix.lower() != ".wav":
         output_path = output_path.with_suffix(".wav")
 
     output_path.parent.mkdir(parents=True, exist_ok=True)
-    logger(f"导出对齐音频: {output_path.name}")
-    logger(f"原唱音源偏移: {format_offset(offset_seconds)}")
+    logger(SourceMessage("导出对齐音频: {name}", name=output_path.name))
+    logger(SourceMessage("原唱音源偏移: {offset}", offset=format_offset(offset_seconds)))
     if offset_seconds < 0:
-        logger(f"处理方式: 裁掉原唱音源开头 {abs(offset_seconds):.3f}s")
+        logger(SourceMessage("处理方式: 裁掉原唱音源开头 {seconds:.3f}s", seconds=abs(offset_seconds)))
     elif offset_seconds > 0:
-        logger(f"处理方式: 给原唱音源前面补 {offset_seconds:.3f}s 静音")
+        logger(SourceMessage("处理方式: 给原唱音源前面补 {offset_seconds:.3f}s 静音", offset_seconds=offset_seconds))
     else:
-        logger("处理方式: 不改变时间轴，仅按目标格式重新封装")
-    logger("音频格式: 导出 WAV PCM，保留未压缩音频形态")
+        logger(SourceMessage("处理方式: 不改变时间轴，仅按目标格式重新封装"))
+    logger(SourceMessage("音频格式: 导出 WAV PCM，保留未压缩音频形态"))
 
     try:
         run_command(
@@ -592,12 +605,15 @@ def export_aligned_audio(
         _remove_incomplete_output(output_path, logger)
         raise
     except ProcessingError as exc:
-        raise ProcessingError(f"导出对齐音频失败: {output_path.name}\n{exc}") from exc
+        raise ProcessingError(SourceMessage(
+            "导出对齐音频失败: {name}\n{exc}",
+            name=output_path.name, exc=exception_message(exc),
+        )) from exc
 
     if not output_path.is_file() or os.path.getsize(output_path) == 0:
-        raise ProcessingError(f"导出失败，未生成有效文件: {output_path}")
+        raise ProcessingError(SourceMessage("导出失败，未生成有效文件: {output_path}", output_path=output_path))
 
-    logger(f"对齐音频导出完成: {output_path}")
+    logger(SourceMessage("对齐音频导出完成: {output_path}", output_path=output_path))
     return output_path
 
 
@@ -693,33 +709,48 @@ def export_aligned_video_v2(
     audio_info = probe_media(ffprobe_path, audio_path)
     audio_payload = _probe_payload(ffprobe_path, audio_path)
     if video_info.video_streams == 0:
-        raise ProcessingError(f"Subtitle video has no video stream: {video_path.name}")
+        raise ProcessingError(SourceMessage(
+            "Subtitle video has no video stream: {name}",
+            name=video_path.name,
+        ))
     if audio_info.audio_streams == 0:
-        raise ProcessingError(f"Source audio has no audio stream: {audio_path.name}")
+        raise ProcessingError(SourceMessage("Source audio has no audio stream: {name}", name=audio_path.name))
     if use_source_video_audio and video_info.audio_streams == 0:
-        raise ProcessingError(f"Source video has no audio stream to keep: {video_path.name}")
+        raise ProcessingError(SourceMessage(
+            "Source video has no audio stream to keep: {name}",
+            name=video_path.name,
+        ))
 
     output_path.parent.mkdir(parents=True, exist_ok=True)
     _raise_if_export_cancelled(should_cancel)
 
-    logger(f"Export aligned video: {output_path.name}")
-    logger(f"Subtitle video offset: {format_offset(offset_seconds)}")
+    logger(SourceMessage("Export aligned video: {name}", name=output_path.name))
+    logger(SourceMessage("Subtitle video offset: {offset}", offset=format_offset(offset_seconds)))
     if use_source_video_audio:
-        logger("Keep audio track from trimmed subtitle video")
+        logger(SourceMessage("Keep audio track from trimmed subtitle video"))
     else:
-        logger(f"Replace audio track with: {audio_path.name}")
+        logger(SourceMessage("Replace audio track with: {name}", name=audio_path.name))
     if offset_seconds > 0:
-        logger(f"Lead-in fill mode: {_lead_fill_label(lead_fill_color)}")
+        logger(SourceMessage(
+            "Lead-in fill mode: {mode}",
+            mode=SourceMessage(_lead_fill_label(lead_fill_color)),
+        ))
     if force_1080p60:
-        logger("视频输出: 强制重编码为 1920x1080 / 60fps")
+        logger(SourceMessage("视频输出: 强制重编码为 1920x1080 / 60fps"))
     if output_duration_seconds is not None:
-        logger(f"视频尾部裁剪: 输出时长限制为 {output_duration_seconds:.3f}s")
+        logger(SourceMessage(
+            "视频尾部裁剪: 输出时长限制为 {output_duration_seconds:.3f}s",
+            output_duration_seconds=output_duration_seconds,
+        ))
     if offset_seconds < 0:
-        logger(f"处理方式: 裁掉字幕视频开头 {abs(offset_seconds):.3f}s，并重编码导出")
+        logger(SourceMessage("处理方式: 裁掉字幕视频开头 {seconds:.3f}s，并重编码导出", seconds=abs(offset_seconds)))
     elif offset_seconds > 0:
-        logger(f"处理方式: 给字幕视频前面补 {offset_seconds:.3f}s {lead_fill_color} 前导画面，并重编码导出")
+        logger(SourceMessage(
+            "处理方式: 给字幕视频前面补 {offset_seconds:.3f}s {lead_fill_color} 前导画面，并重编码导出",
+            offset_seconds=offset_seconds, lead_fill_color=lead_fill_color,
+        ))
     else:
-        logger("处理方式: 不改时间轴，直接重编码导出视频")
+        logger(SourceMessage("处理方式: 不改时间轴，直接重编码导出视频"))
 
     video_stream = _first_video_stream(source_payload)
     video_codec = str(video_stream.get("codec_name") or "h264")
@@ -729,10 +760,11 @@ def export_aligned_video_v2(
     output_audio_streams = source_video_audio_streams if use_source_video_audio else audio_streams
     audio_codec = str(output_audio_streams[0].get("codec_name") or "aac") if output_audio_streams else "none"
     encode_label = "硬编快速" if encode_mode == ENCODE_MODE_HARDWARE else "软编省空间"
-    logger(
-        "重编码策略: 使用滤镜处理时间轴，"
-        f"编码模式={encode_label}，video={video_codec}, fps={frame_rate}, audio={audio_codec}"
-    )
+    logger(SourceMessage(
+        "重编码策略: 使用滤镜处理时间轴，编码模式={encode_label}，video={video_codec}, fps={frame_rate}, audio={audio_codec}",
+        encode_label=SourceMessage(encode_label), video_codec=video_codec, frame_rate=frame_rate,
+        audio_codec=audio_codec,
+    ))
 
     command = build_aligned_video_command(
         ffmpeg_path=ffmpeg_path,
@@ -757,7 +789,7 @@ def export_aligned_video_v2(
         )
     except ProcessingError as exc:
         if encode_mode == ENCODE_MODE_HARDWARE:
-            logger(f"硬编失败，自动改用软编重试: {exc}")
+            logger(SourceMessage("硬编失败，自动改用软编重试: {exc}", exc=exception_message(exc)))
             fallback_command = build_aligned_video_command(
                 ffmpeg_path=ffmpeg_path,
                 video_path=video_path,
@@ -781,15 +813,18 @@ def export_aligned_video_v2(
                 )
             except ProcessingError as fallback_exc:
                 raise ProcessingError(
-                    f"导出对齐视频失败: {output_path.name}\n{fallback_exc}"
+                    SourceMessage("导出对齐视频失败: {name}\n{exc}", name=output_path.name, exc=exception_message(fallback_exc))
                 ) from fallback_exc
         else:
-            raise ProcessingError(f"导出对齐视频失败: {output_path.name}\n{exc}") from exc
+            raise ProcessingError(SourceMessage(
+                "导出对齐视频失败: {name}\n{exc}",
+                name=output_path.name, exc=exception_message(exc),
+            )) from exc
 
     if not output_path.is_file() or os.path.getsize(output_path) == 0:
-        raise ProcessingError(f"导出失败，未生成有效文件: {output_path}")
+        raise ProcessingError(SourceMessage("导出失败，未生成有效文件: {output_path}", output_path=output_path))
 
-    logger(f"对齐视频导出完成: {output_path}")
+    logger(SourceMessage("对齐视频导出完成: {output_path}", output_path=output_path))
     return output_path
 
 
@@ -848,11 +883,12 @@ def start_alignment_preview(
     ffmpeg_path = find_tool("ffmpeg.exe", ffmpeg_dir)
     ffplay_path = find_tool("ffplay.exe", ffmpeg_dir)
     moving_label = "字幕视频音轨" if target_track == "video" else "原唱音源"
-    logger(
-        f"播放预览: 从 {preview_start_seconds:.3f}s 开始，"
-        f"{moving_label}偏移 {format_offset(offset_seconds)}"
-    )
-    logger("预览混音: 字幕视频音轨 + 原唱音源")
+    logger(SourceMessage(
+        "播放预览: 从 {preview_start_seconds:.3f}s 开始，{moving_label}偏移 {offset}",
+        preview_start_seconds=preview_start_seconds, moving_label=SourceMessage(moving_label),
+        offset=format_offset(offset_seconds),
+    ))
+    logger(SourceMessage("预览混音: 字幕视频音轨 + 原唱音源"))
 
     ffmpeg_command = build_alignment_preview_command(
         ffmpeg_path=ffmpeg_path,

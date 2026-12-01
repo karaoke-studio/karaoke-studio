@@ -705,7 +705,7 @@
       "PNG 連番は書き出し名のサブフォルダーに「名前_000001.png」から保存します。透明動画はどちらもアルファ付きです。ProRes 4444 は容量が大きく、多くの編集ソフトに対応します。QuickTime Animation は可逆圧縮で容量を抑えられます。再生ソフトでは透明部分が黒く表示されることがあります。編集ソフトに読み込むと透過します。"
     ],
     "文件名（默认：视频文件名_yurika出力）": [
-      "Filename (default: video name_yurika出力)",
+      "Filename (leave blank to use the video name and default suffix)",
       "ファイル名（既定：動画名_yurika出力）"
     ],
     "画面与编码": [

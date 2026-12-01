@@ -276,12 +276,12 @@ def _confirm_preset_overwrite(
     parent: QWidget, existing: StylePreset, target_label: str
 ) -> str:
     """Ask how to handle a save that collides with an existing preset."""
-    group_text = existing.group or "未分组"
+    group_text = existing.group or t("未分组")
     choice = fluent_choice(
         parent,
         t("同名样式预设"),
         t("样式预设“{name}”已存在，位于“{group_text}”。\n是否用当前目标“{target_label}”的样式覆盖它？", name=existing.name, group_text=group_text, target_label=target_label),
-        ("覆盖现有预设", "返回修改名称", "取消"),
+        (t("覆盖现有预设"), t("返回修改名称"), t("取消")),
         default=2,
     )
     if choice == 0:
@@ -380,10 +380,10 @@ class _RolePresetGroupDialog(PropertyDialog):
             combo.setMinimumWidth(260)
             add_choice(combo, "请选择分组", userData=None)
             for preset in presets:
-                combo.addItem(
-                    preset.group or "（未分组）",
-                    userData=preset.preset_id,
-                )
+                if preset.group:
+                    combo.addItem(preset.group, userData=preset.preset_id)
+                else:
+                    add_choice(combo, "（未分组）", userData=preset.preset_id)
             combo.currentIndexChanged.connect(self._sync_apply_enabled)
             grid.addWidget(combo, row, 1)
             self._combos[role_name] = combo
@@ -910,7 +910,7 @@ class StylePresetManagerDialog(PropertyDialog):
             name, group = details
             if not name:
                 InfoBar.warning(
-                    title="未保存", content="请输入预设名称。", parent=self, duration=2000
+                    title=t("未保存"), content=t("请输入预设名称。"), parent=self, duration=2000
                 )
                 suggested_group = group
                 continue
@@ -934,7 +934,7 @@ class StylePresetManagerDialog(PropertyDialog):
                 self,
                 t("从 N3 导入字体模板"),
                 t("已自动发现 {count} 个有效扩展名的 N3 字体模板。请选择导入来源。", count=len(discovered)),
-                ("导入已发现模板", "选择模板文件", "选择模板目录", "取消"),
+                (t("导入已发现模板"), t("选择模板文件"), t("选择模板目录"), t("取消")),
                 default=0,
             )
             if choice == 0:
@@ -950,7 +950,7 @@ class StylePresetManagerDialog(PropertyDialog):
                 self,
                 t("从 N3 导入字体模板"),
                 t("没有自动发现 N3 的 TemplateFont 目录，请手动选择模板文件或目录。"),
-                ("选择模板文件", "选择模板目录", "取消"),
+                (t("选择模板文件"), t("选择模板目录"), t("取消")),
                 default=0,
             )
             if choice == 0:
@@ -969,8 +969,8 @@ class StylePresetManagerDialog(PropertyDialog):
         )
         if not batch.templates and not batch.failed:
             InfoBar.warning(
-                title="没有可导入模板",
-                content="所选位置没有同步状态的 N3 字体模板。",
+                title=t("没有可导入模板"),
+                content=t("所选位置没有同步状态的 N3 字体模板。"),
                 parent=self,
                 duration=3500,
             )
@@ -997,7 +997,7 @@ class StylePresetManagerDialog(PropertyDialog):
                 self,
                 t("同名 N3 字体模板"),
                 t("以下模板与预设库重名：{shown}\n请选择本批次统一处理方式。", shown=shown),
-                ("覆盖", "自动改名", "跳过", "取消导入"),
+                (t("覆盖"), t("自动改名"), t("跳过"), t("取消导入")),
                 default=2,
             )
             if decision == 0:
@@ -1034,14 +1034,14 @@ class StylePresetManagerDialog(PropertyDialog):
             )
         elif warning_count:
             InfoBar.warning(
-                title="N3 模板已导入",
+                title=t("N3 模板已导入"),
                 content=t("{summary}；另有 {warning_count} 条素材或字段提示。", summary=summary, warning_count=warning_count),
                 parent=self,
                 duration=5000,
             )
         else:
             InfoBar.success(
-                title="N3 模板已导入", content=summary, parent=self, duration=3500
+                title=t("N3 模板已导入"), content=summary, parent=self, duration=3500
             )
 
     def _n3_dialog_start_directory(self) -> str:
@@ -1089,7 +1089,7 @@ class StylePresetManagerDialog(PropertyDialog):
     def _on_apply(self) -> None:
         preset_id = self._selected_name()
         if preset_id is None:
-            InfoBar.warning(title="未选择", content="请先选择一个预设。", parent=self, duration=2000)
+            InfoBar.warning(title=t("未选择"), content=t("请先选择一个预设。"), parent=self, duration=2000)
             return
         self._applied_scheme = resolve_preset_for_target(
             self._presets[preset_id],
@@ -1101,7 +1101,7 @@ class StylePresetManagerDialog(PropertyDialog):
     def _on_import_selected(self) -> None:
         preset_ids = self._checked_names()
         if not preset_ids:
-            InfoBar.warning(title="未选择", content="请先选择一个预设。", parent=self, duration=2000)
+            InfoBar.warning(title=t("未选择"), content=t("请先选择一个预设。"), parent=self, duration=2000)
             return
         selected_names = [
             self._presets[preset_id].name
@@ -1113,10 +1113,9 @@ class StylePresetManagerDialog(PropertyDialog):
         )
         if duplicate_names:
             InfoBar.warning(
-                title="存在同名预设",
+                title=t("存在同名预设"),
                 content=(
-                    "同名预设不能同时导入为项目角色，请只选择其中一个："
-                    + "、".join(duplicate_names)
+                    t("同名预设不能同时导入为项目角色，请只选择其中一个：{names}", names="、".join(duplicate_names))
                 ),
                 parent=self,
                 duration=3000,
@@ -1141,10 +1140,10 @@ class StylePresetManagerDialog(PropertyDialog):
         old = preset.name
         new, ok = fluent_get_text(
             self,
-            "重命名样式预设",
-            "预设名称",
+            t("重命名样式预设"),
+            t("预设名称"),
             text=old,
-            placeholder="输入唯一的预设名称",
+            placeholder=t("输入唯一的预设名称"),
         )
         if not ok:
             return
@@ -1153,7 +1152,7 @@ class StylePresetManagerDialog(PropertyDialog):
             return
         if _preset_ids_for_pair(self._presets, new, preset.group):
             InfoBar.warning(
-                title="名称已存在",
+                title=t("名称已存在"),
                 content=(
                     t("分组“{group}”中已经存在样式预设“{new}”。", group=preset.group or t("未分组"), new=new)
                 ),
@@ -1185,11 +1184,11 @@ class StylePresetManagerDialog(PropertyDialog):
         )
         group, ok = fluent_get_editable_choice(
             self,
-            "设置分组",
-            "分组（留空则移到未分组）",
+            t("设置分组"),
+            t("分组（留空则移到未分组）"),
             groups,
             text=current_group,
-            placeholder="留空则移到未分组",
+            placeholder=t("留空则移到未分组"),
         )
         if not ok:
             return
@@ -1209,7 +1208,7 @@ class StylePresetManagerDialog(PropertyDialog):
                 conflicts.add(preset.name)
         if conflicts:
             InfoBar.warning(
-                title="分组中存在同名预设",
+                title=t("分组中存在同名预设"),
                 content="、".join(sorted(conflicts)),
                 parent=self,
                 duration=2500,
@@ -1232,10 +1231,10 @@ class StylePresetManagerDialog(PropertyDialog):
             name_text += t(" 等 {count} 个", count=len(names))
         confirmed = fluent_question(
             self,
-            "删除预设",
+            t("删除预设"),
             t("确定要从样式预设库删除“{name_text}”吗？\n当前工程中的同名角色和样式不会受到影响。", name_text=name_text),
-            yes_text="删除",
-            no_text="取消",
+            yes_text=t("删除"),
+            no_text=t("取消"),
             default_cancel=True,
         )
         if not confirmed:

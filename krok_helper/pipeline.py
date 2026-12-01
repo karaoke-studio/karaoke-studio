@@ -8,6 +8,7 @@ from typing import Callable, Sequence
 
 from krok_helper.config import DURATION_WARNING_SECONDS, MIN_HIRES_SAMPLE_RATE
 from krok_helper.errors import ExportCancelled, ProcessingError
+from krok_helper.messages import SourceMessage, exception_message
 from krok_helper.ffmpeg import describe_tool_source, find_tool, probe_media, run_command
 from krok_helper.models import MediaInfo
 from krok_helper.types import Logger
@@ -39,17 +40,17 @@ def format_duration(seconds: float) -> str:
 
 def log_media_summary(logger: Logger, label: str, info: MediaInfo) -> None:
     parts = [
-        f"{label}: {info.path.name}",
-        f"时长 {format_duration(info.duration)}",
-        f"视频流 {info.video_streams}",
-        f"音频流 {info.audio_streams}",
-        f"字幕流 {info.subtitle_streams}",
+        SourceMessage("{label}: {name}", label=label, name=info.path.name),
+        SourceMessage("时长 {duration}", duration=format_duration(info.duration)),
+        SourceMessage("视频流 {count}", count=info.video_streams),
+        SourceMessage("音频流 {count}", count=info.audio_streams),
+        SourceMessage("字幕流 {count}", count=info.subtitle_streams),
     ]
     if info.sample_rate:
-        parts.append(f"采样率 {info.sample_rate}Hz")
+        parts.append(SourceMessage("采样率 {rate}Hz", rate=info.sample_rate))
     if info.channels:
-        parts.append(f"声道 {info.channels}")
-    logger(" | ".join(parts))
+        parts.append(SourceMessage("声道 {count}", count=info.channels))
+    logger(SourceMessage.join_parts("{left} | {right}", parts))
 
 
 def warn_duration_mismatch(
@@ -60,10 +61,10 @@ def warn_duration_mismatch(
 ) -> None:
     delta = abs(video_info.duration - audio_info.duration)
     if delta > DURATION_WARNING_SECONDS:
-        logger(
-            f"警告: {label} 与字幕视频的时长相差 {delta:.2f} 秒，"
-            "程序会继续处理，但建议你确认素材是否对齐。"
-        )
+        logger(SourceMessage(
+            "警告: {label} 与字幕视频的时长相差 {delta:.2f} 秒，程序会继续处理，但建议你确认素材是否对齐。",
+            label=label, delta=delta,
+        ))
 
 
 def log_audio_format_mismatch(
@@ -77,7 +78,7 @@ def log_audio_format_mismatch(
     if on_vocal_info.path.suffix.lower() == off_vocal_info.path.suffix.lower():
         return
 
-    logger("检测到原唱和伴奏的文件格式不一致，将先分别标准化为临时 FLAC，再进行封装。")
+    logger(SourceMessage("检测到原唱和伴奏的文件格式不一致，将先分别标准化为临时 FLAC，再进行封装。"))
 
 
 def validate_output_name_template(
@@ -96,14 +97,14 @@ def validate_output_name_template(
         normalized = normalized[:-4].rstrip()
 
     if not normalized:
-        raise ProcessingError(f"{label} 输出模板不能为空。")
+        raise ProcessingError(SourceMessage("{label} 输出模板不能为空。", label=label))
 
     # 模板里的字面字符最终会进入文件名，必须覆盖 Windows 不允许的全部字符
     # （\ / : * ? " < > |），而不仅仅是路径分隔符。占位符用的 {}/ 不在此列。
     invalid_chars = sorted({char for char in normalized if char in WINDOWS_INVALID_FILENAME_CHARS})
     if invalid_chars:
         joined = " ".join(invalid_chars)
-        raise ProcessingError(f"{label} 输出模板包含非法字符: {joined}")
+        raise ProcessingError(SourceMessage("{label} 输出模板包含非法字符: {joined}", label=label, joined=joined))
 
     # FORMATTER.parse 在遇到不配对的大括号（如 ``on{vocal``、``a}b``）时会抛
     # ValueError。这类异常必须转成 ProcessingError，否则会从只捕获
@@ -113,14 +114,14 @@ def validate_output_name_template(
         fields = list(FORMATTER.parse(normalized))
     except ValueError as exc:
         raise ProcessingError(
-            f"{label} 输出模板的大括号不配对，请检查 {{video_name}} 是否写完整。"
+            SourceMessage("{label} 输出模板的大括号不配对，请检查 {{video_name}} 是否写完整。", label=label)
         ) from exc
 
     for _, field_name, _, _ in fields:
         if field_name and field_name not in allowed:
             supported = "、".join(f"{{{name}}}" for name in sorted(allowed))
             raise ProcessingError(
-                f"{label} 输出模板包含不支持的占位符: {field_name}。当前支持 {supported}。"
+                SourceMessage("{label} 输出模板包含不支持的占位符: {field_name}。当前支持 {supported}。", label=label, field_name=field_name, supported=supported)
             )
 
     return normalized
@@ -141,7 +142,10 @@ def render_name_template(template: str, label: str, values: dict[str, str]) -> s
     try:
         rendered = normalized.format(**values).strip()
     except Exception as exc:  # noqa: BLE001
-        raise ProcessingError(f"{label} 输出模板无法生成文件名: {exc}") from exc
+        raise ProcessingError(SourceMessage(
+            "{label} 输出模板无法生成文件名: {exc}",
+            label=label, exc=exception_message(exc),
+        )) from exc
     return sanitize_output_stem(rendered, label)
 
 
@@ -158,16 +162,19 @@ def render_output_stem(
             audio_name=audio_path.stem if audio_path is not None else "",
         ).strip()
     except Exception as exc:  # noqa: BLE001
-        raise ProcessingError(f"{label} 输出模板无法生成文件名: {exc}") from exc
+        raise ProcessingError(SourceMessage(
+            "{label} 输出模板无法生成文件名: {exc}",
+            label=label, exc=exception_message(exc),
+        )) from exc
 
     rendered = rendered.rstrip(". ")
     if not rendered:
-        raise ProcessingError(f"{label} 输出模板生成的文件名为空。")
+        raise ProcessingError(SourceMessage("{label} 输出模板生成的文件名为空。", label=label))
 
     invalid_chars = sorted({char for char in rendered if char in WINDOWS_INVALID_FILENAME_CHARS})
     if invalid_chars:
         joined = " ".join(invalid_chars)
-        raise ProcessingError(f"{label} 输出文件名包含非法字符: {joined}")
+        raise ProcessingError(SourceMessage("{label} 输出文件名包含非法字符: {joined}", label=label, joined=joined))
 
     return rendered
 
@@ -439,10 +446,10 @@ def align_audio_for_video(
         pre_audio_path=pre_audio_path,
         post_audio_path=post_audio_path,
     )
-    logger(
-        f"对齐 {label} 到成片时间轴: 前黑 {max(int(pre_roll_ms), 0)}ms / "
-        f"后黑 {max(int(post_roll_ms), 0)}ms"
-    )
+    logger(SourceMessage(
+        "对齐 {label} 到成片时间轴: 前黑 {intro_ms}ms / 后黑 {outro_ms}ms",
+        label=label, intro_ms=max(int(pre_roll_ms), 0), outro_ms=max(int(post_roll_ms), 0),
+    ))
     try:
         run_command(
             command,
@@ -453,7 +460,10 @@ def align_audio_for_video(
     except ExportCancelled:
         raise
     except Exception as exc:  # noqa: BLE001 - 保留原有错误提示口径
-        raise ProcessingError(f"{label}时间轴对齐失败: {exc}") from exc
+        raise ProcessingError(SourceMessage(
+            "{label}时间轴对齐失败: {exc}",
+            label=label, exc=exception_message(exc),
+        )) from exc
     return output_path
 
 
@@ -475,7 +485,10 @@ def normalize_audio(
         MIN_HIRES_SAMPLE_RATE,
         int(sample_rate_floor or 0),
     )
-    logger(f"开始预处理 {label}: 统一为 Hi-Res FLAC 32bit / {target_sample_rate}Hz / 2ch")
+    logger(SourceMessage(
+        "开始预处理 {label}: 统一为 Hi-Res FLAC 32bit / {target_sample_rate}Hz / 2ch",
+        label=label, target_sample_rate=target_sample_rate,
+    ))
 
     command = build_audio_normalization_command(
         ffmpeg_path=ffmpeg_path,
@@ -488,11 +501,14 @@ def normalize_audio(
     except ExportCancelled:
         raise
     except ProcessingError as exc:
-        raise ProcessingError(f"{label} 预处理失败: {audio_info.path.name}\n{exc}") from exc
+        raise ProcessingError(SourceMessage(
+            "{label} 预处理失败: {name}\n{exc}",
+            label=label, name=audio_info.path.name, exc=exception_message(exc),
+        )) from exc
 
     if should_cancel is not None and should_cancel():
         raise ExportCancelled("生成已取消。")
-    logger(f"{label} 预处理完成: {output_path.name}")
+    logger(SourceMessage("{label} 预处理完成: {name}", label=label, name=output_path.name))
     return target_sample_rate
 
 
@@ -510,7 +526,7 @@ def mux_output(
 ) -> Path:
     if should_cancel is not None and should_cancel():
         raise ExportCancelled("生成已取消。")
-    logger(f"开始封装 {label}: 写入标准化音频流")
+    logger(SourceMessage("开始封装 {label}: 写入标准化音频流", label=label))
 
     command = build_mux_command(
         ffmpeg_path=ffmpeg_path,
@@ -524,11 +540,14 @@ def mux_output(
     except ExportCancelled:
         raise
     except ProcessingError as exc:
-        raise ProcessingError(f"{label} 封装失败: {output_path.name}\n{exc}") from exc
+        raise ProcessingError(SourceMessage(
+            "{label} 封装失败: {name}\n{exc}",
+            label=label, name=output_path.name, exc=exception_message(exc),
+        )) from exc
 
     if should_cancel is not None and should_cancel():
         raise ExportCancelled("生成已取消。")
-    logger(f"生成完成: {output_path.name}")
+    logger(SourceMessage("生成完成: {name}", name=output_path.name))
     return output_path
 
 
@@ -608,7 +627,7 @@ def resolve_output_paths(
     off_audio_path: Path | None = None,
 ) -> tuple[Path | None, Path | None]:
     if not include_on and not include_off:
-        raise ProcessingError("至少需要生成原唱或伴奏中的一个输出文件。")
+        raise ProcessingError(SourceMessage("至少需要生成原唱或伴奏中的一个输出文件。"))
     if output_name_mode == OUTPUT_NAME_MODE_FIXED:
         return (
             output_dir / "on_vocal.mkv" if include_on else None,
@@ -626,17 +645,17 @@ def resolve_output_paths(
 
         if include_on:
             on_template = on_name_template or DEFAULT_ON_NAME_TEMPLATE
-            on_stem = render_output_stem(on_template, video_path, "原唱", on_audio_path)
+            on_stem = render_output_stem(on_template, video_path, SourceMessage("原唱"), on_audio_path)
             on_output = output_dir / f"{on_stem}.mkv"
 
         if include_off:
             off_template = off_name_template or DEFAULT_OFF_NAME_TEMPLATE
-            off_stem = render_output_stem(off_template, video_path, "伴奏", off_audio_path)
+            off_stem = render_output_stem(off_template, video_path, SourceMessage("伴奏"), off_audio_path)
             off_output = output_dir / f"{off_stem}.mkv"
 
         return on_output, off_output
 
-    raise ProcessingError(f"不支持的输出命名模式: {output_name_mode}")
+    raise ProcessingError(SourceMessage("不支持的输出命名模式: {output_name_mode}", output_name_mode=output_name_mode))
 
 
 def resolve_off_output_paths(
@@ -684,12 +703,12 @@ def resolve_off_output_paths(
     for audio_path in off_vocal_paths:
         if template is None:
             # 固定名模式：off_vocal 区分不了多条，只能退回视频名 + 音频名。
-            stem = sanitize_output_stem(f"{video_path.stem}_{audio_path.stem}", "伴奏")
+            stem = sanitize_output_stem(f"{video_path.stem}_{audio_path.stem}", SourceMessage("伴奏"))
         else:
-            stem = render_output_stem(template, video_path, "伴奏", audio_path)
+            stem = render_output_stem(template, video_path, SourceMessage("伴奏"), audio_path)
             if not uses_audio:
                 # 模板里没写 {audio_name}，多条会重名，末尾补上音频名。
-                stem = sanitize_output_stem(f"{stem}_{audio_path.stem}", "伴奏")
+                stem = sanitize_output_stem(f"{stem}_{audio_path.stem}", SourceMessage("伴奏"))
         # 不同目录下的同名伴奏仍会撞车，补一个序号而不是互相覆盖。
         candidate, index = stem, 2
         while candidate.lower() in taken:
@@ -704,11 +723,11 @@ def sanitize_output_stem(stem: str, label: str) -> str:
     """按输出文件名的规则校验一个已经拼好的名字（不经过模板）。"""
     cleaned = stem.strip().rstrip(". ")
     if not cleaned:
-        raise ProcessingError(f"{label} 输出文件名为空。")
+        raise ProcessingError(SourceMessage("{label} 输出文件名为空。", label=label))
     invalid_chars = sorted({char for char in cleaned if char in WINDOWS_INVALID_FILENAME_CHARS})
     if invalid_chars:
         joined = " ".join(invalid_chars)
-        raise ProcessingError(f"{label} 输出文件名包含非法字符: {joined}")
+        raise ProcessingError(SourceMessage("{label} 输出文件名包含非法字符: {joined}", label=label, joined=joined))
     return cleaned
 
 
@@ -737,7 +756,7 @@ def run_pipeline(
     单条写法，两者只能给一个。原唱始终最多一条。
     """
     if off_vocal_paths is not None and off_vocal_path is not None:
-        raise ProcessingError("off_vocal_path 与 off_vocal_paths 只能提供一个。")
+        raise ProcessingError(SourceMessage("off_vocal_path 与 off_vocal_paths 只能提供一个。"))
     off_paths: list[Path] = (
         list(off_vocal_paths)
         if off_vocal_paths is not None
@@ -749,24 +768,24 @@ def run_pipeline(
     logger(f"FFmpeg: {ffmpeg_path}")
     logger(f"FFprobe: {ffprobe_path}")
     logger(describe_tool_source(ffmpeg_path, ffmpeg_dir))
-    logger("正在分析输入文件...")
+    logger(SourceMessage("正在分析输入文件..."))
     if should_cancel is not None and should_cancel():
         raise ExportCancelled("生成已取消。")
 
     if on_vocal_path is None and not off_paths:
-        raise ProcessingError("至少需要提供原唱音频或伴奏音频中的一个。")
+        raise ProcessingError(SourceMessage("至少需要提供原唱音频或伴奏音频中的一个。"))
 
     video_info = probe_media(ffprobe_path, video_path)
     on_vocal_info = probe_media(ffprobe_path, on_vocal_path) if on_vocal_path is not None else None
     off_vocal_infos = [probe_media(ffprobe_path, path) for path in off_paths]
 
     if video_info.video_streams == 0:
-        raise ProcessingError("字幕视频里没有检测到视频流。")
+        raise ProcessingError(SourceMessage("字幕视频里没有检测到视频流。"))
     if on_vocal_info is not None and on_vocal_info.audio_streams == 0:
-        raise ProcessingError("原唱无损文件里没有检测到音频流。")
+        raise ProcessingError(SourceMessage("原唱无损文件里没有检测到音频流。"))
     for info in off_vocal_infos:
         if info.audio_streams == 0:
-            raise ProcessingError(f"伴奏无损文件里没有检测到音频流：{info.path.name}")
+            raise ProcessingError(SourceMessage("伴奏无损文件里没有检测到音频流：{name}", name=info.path.name))
 
     roll_sample_rate_floor = 0
 
@@ -775,43 +794,49 @@ def run_pipeline(
         if path is None:
             return None
         if not Path(path).is_file():
-            raise ProcessingError(f"{label}原始音频文件不存在：{path}")
+            raise ProcessingError(SourceMessage("{label}原始音频文件不存在：{path}", label=label, path=path))
         try:
             info = probe_media(ffprobe_path, path)
         except Exception as exc:  # noqa: BLE001 - 显式路径必须可用
-            raise ProcessingError(f"{label}原始音频读取失败：{path}\n{exc}") from exc
+            raise ProcessingError(SourceMessage(
+                "{label}原始音频读取失败：{path}\n{exc}",
+                label=label, path=path, exc=exception_message(exc),
+            )) from exc
         if info.audio_streams == 0:
-            raise ProcessingError(f"{label}原始音频没有音频流：{path}")
+            raise ProcessingError(SourceMessage("{label}原始音频没有音频流：{path}", label=label, path=path))
         roll_sample_rate_floor = max(
             roll_sample_rate_floor, int(info.sample_rate or 0)
         )
-        logger(f"{label}原始音频: {path.name} / {info.sample_rate or '未知'}Hz")
+        logger(SourceMessage(
+            "{label}原始音频: {name} / {rate}Hz",
+            label=label, name=path.name, rate=info.sample_rate or SourceMessage("未知"),
+        ))
         return path
 
     pre_audio_path = (
-        _validate_roll_audio(pre_audio_path, "前黑") if pre_roll_ms > 0 else None
+        _validate_roll_audio(pre_audio_path, SourceMessage("前黑")) if pre_roll_ms > 0 else None
     )
     post_audio_path = (
-        _validate_roll_audio(post_audio_path, "后黑") if post_roll_ms > 0 else None
+        _validate_roll_audio(post_audio_path, SourceMessage("后黑")) if post_roll_ms > 0 else None
     )
 
-    log_media_summary(logger, "字幕视频", video_info)
+    log_media_summary(logger, SourceMessage("字幕视频"), video_info)
     if pre_roll_ms > 0 or post_roll_ms > 0:
-        logger(
-            f"前黑/后黑时间轴: 前 {max(int(pre_roll_ms), 0)}ms / "
-            f"后 {max(int(post_roll_ms), 0)}ms；Hi-Res 将保留片头片尾音频"
-        )
+        logger(SourceMessage(
+            "前黑/后黑时间轴: 前 {intro_ms}ms / 后 {outro_ms}ms；Hi-Res 将保留片头片尾音频",
+            intro_ms=max(int(pre_roll_ms), 0), outro_ms=max(int(post_roll_ms), 0),
+        ))
     if on_vocal_info is not None:
-        log_media_summary(logger, "原唱无损", on_vocal_info)
+        log_media_summary(logger, SourceMessage("原唱无损"), on_vocal_info)
     for info in off_vocal_infos:
-        log_media_summary(logger, "伴奏无损", info)
+        log_media_summary(logger, SourceMessage("伴奏无损"), info)
     for info in off_vocal_infos:
         log_audio_format_mismatch(logger, on_vocal_info, info)
 
     if on_vocal_info is not None:
-        warn_duration_mismatch(logger, video_info, on_vocal_info, "原唱无损")
+        warn_duration_mismatch(logger, video_info, on_vocal_info, SourceMessage("原唱无损"))
     for info in off_vocal_infos:
-        warn_duration_mismatch(logger, video_info, info, "伴奏无损")
+        warn_duration_mismatch(logger, video_info, info, SourceMessage("伴奏无损"))
     if should_cancel is not None and should_cancel():
         raise ExportCancelled("生成已取消。")
 
@@ -831,9 +856,9 @@ def run_pipeline(
     off_outputs = resolve_off_output_paths(
         video_path, output_dir, output_name_mode, off_name_template, off_paths
     )
-    logger(f"输出命名模式: {output_name_mode}")
+    logger(SourceMessage("输出命名模式: {output_name_mode}", output_name_mode=output_name_mode))
     target_names = [path.name for path in ([on_output] if on_output else []) + off_outputs]
-    logger(f"目标文件名: {' / '.join(target_names)}")
+    logger(SourceMessage("目标文件名: {names}", names=' / '.join(target_names)))
 
     with TemporaryDirectory(prefix="krok-helper-") as temp_dir_raw:
         temp_dir = Path(temp_dir_raw)
@@ -861,7 +886,10 @@ def run_pipeline(
 
         for index, (info, off_output) in enumerate(zip(off_vocal_infos, off_outputs)):
             if len(off_outputs) > 1:
-                logger(f"伴奏 {index + 1}/{len(off_outputs)}: {info.path.name}")
+                logger(SourceMessage(
+                    "伴奏 {index}/{total}: {name}",
+                    index=index + 1, total=len(off_outputs), name=info.path.name,
+                ))
             outputs.append(
                 process_output(
                     ffmpeg_path,
@@ -883,6 +911,6 @@ def run_pipeline(
 
     if should_cancel is not None and should_cancel():
         raise ExportCancelled("生成已取消。")
-    logger(f"输出目录: {output_dir}")
-    logger("全部处理完成。")
+    logger(SourceMessage("输出目录: {output_dir}", output_dir=output_dir))
+    logger(SourceMessage("全部处理完成。"))
     return outputs

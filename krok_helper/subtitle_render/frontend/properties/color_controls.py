@@ -55,7 +55,7 @@ from krok_helper.workspace_switcher import WorkspaceSwitcher
 from krok_helper.subtitle_render.settings.recent_colors import RECENT_COLOR_LIMIT, RecentColorStore
 from krok_helper.subtitle_render.settings.store import SubtitleRenderSettingsStore
 from .color_picker_widgets import ColorChannelSlider, ColorTile, HueSaturationPlane, HueSaturationWheel
-from .text import bind, caption
+from .text import bind, caption, t
 from krok_helper.localization import refresh_bound_text
 
 
@@ -185,7 +185,7 @@ class _ColorSwatchButton(QPushButton):
     def _apply(self) -> None:
         color = display_color(self._color)
         text_color = "#111827" if color.lightness() > 150 else "#FFFFFF"
-        self.setText("线性 RGB" if self._color.startswith('linear(') else self._color)
+        bind(self.setText, "线性 RGB" if self._color.startswith('linear(') else self._color)
         self.setToolTip(self._color)
         background = f"rgba({color.red()}, {color.green()}, {color.blue()}, {color.alpha()})"
         stylesheet = (
@@ -326,11 +326,11 @@ class ColorButton(QWidget):
 
     def _show_color_context_menu(self, global_pos: QPoint) -> None:
         menu = RoundMenu(parent=self)
-        copy_action = Action("复制色号", menu)
+        copy_action = Action(t("复制色号"), menu)
         copy_action.triggered.connect(self._copy_color_to_clipboard)
         menu.addAction(copy_action)
 
-        paste_action = Action("粘贴色号", menu)
+        paste_action = Action(t("粘贴色号"), menu)
         paste_action.setEnabled(
             _parse_hex_color(QApplication.clipboard().text()) is not None
         )
@@ -926,7 +926,7 @@ class _ProColorChannels(QWidget):
             spin.setSingleStep(1)
             spin.setSuffix("°" if channel == "hue" else " %" if maximum == 100 else "")
             spin.setFixedWidth(88)
-            spin.setAccessibleName(slider.accessibleName())
+            bind(spin.setAccessibleName, slider.channel_label)
             scale = 10 if decimals else 1
             slider.valueChanged.connect(lambda value, c=channel, scale=scale: self._slider_channel(c, value / scale))
             spin.valueChanged.connect(lambda value, c=channel: self._edit_channel(c, value))
@@ -1001,7 +1001,7 @@ class _ProColorChannels(QWidget):
             slider.set_color(full_value if channel == "pro_value" else color,
                              round(slider_actual * (1 if channel in ("red", "green", "blue") else 10)))
             if self._numeric_mode == "normalized":
-                slider.setToolTip(f"{slider.accessibleName()}：{displayed:.3f}")
+                bind(slider.setToolTip, "{channel}：{value:.3f}", channel=t(slider.channel_label), value=displayed)
 
 
 class _ColorDialog(FramelessDialog):

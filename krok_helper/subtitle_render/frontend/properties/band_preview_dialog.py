@@ -7,6 +7,8 @@
 
 from __future__ import annotations
 
+from .text import t
+
 from PyQt6.QtCore import QRectF, Qt
 from PyQt6.QtGui import QColor, QPainter, QPixmap
 from PyQt6.QtWidgets import QWidget
@@ -50,7 +52,7 @@ def real_band_pixmap(
             painter.drawText(
                 QRectF(0, 0, width, height),
                 Qt.AlignmentFlag.AlignCenter,
-                "未选择图片",
+                t("未选择图片"),
             )
         else:
             paint_band(painter, QRectF(0, 0, width, height), spec)

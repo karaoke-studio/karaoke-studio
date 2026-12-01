@@ -397,6 +397,36 @@
     "无法确定该模型上要保存哪条输出轨，请另选模型。": ["Select a model with an identifiable output stem.", "保存する出力トラックが決まらないため、別のモデルを選んでください。"],
     "MSST 模型": ["MSST model", "MSST モデル"],
     "已就绪": ["Ready", "準備完了"],
-    "需要先启动 MSST 环境": ["Start the MSST environment first.", "先に MSST 環境を起動してください。"]
+    "需要先启动 MSST 环境": ["Start the MSST environment first.", "先に MSST 環境を起動してください。"],
+    "自动选择": ["Automatic", "自動選択"],
+    "待模型加载后确认": ["Determined after model loading", "モデル読み込み後に確定"],
+    "安装失败：请检查日志后重试。": ["Installation failed. Check the log and try again.", "インストールに失敗しました。ログを確認して再試行してください。"]
+  },
+  "SeparationError": {
+    "尚未选择 PyMSS 安装目录。": ["Select the PyMSS installation folder.", "PyMSS のインストール先を選択してください。"],
+    "请选择 PyMSS 安装目录。": ["Choose a PyMSS installation folder.", "PyMSS のインストール先を選択してください。"],
+    "尚未配置可启动的 PyMSS 环境。": ["No runnable PyMSS environment is configured.", "起動可能な PyMSS 環境が設定されていません。"],
+    "无法停止正在运行的 PyMSS 服务，请手动重启后重试。": ["Could not stop PyMSS. Restart the service manually and try again.", "PyMSS を停止できませんでした。手動で再起動してから再試行してください。"],
+    "所选音频素材不存在。": ["The selected audio file does not exist.", "選択した音源が見つかりません。"],
+    "当前只支持 WAV 或 FLAC 输出。": ["Only WAV and FLAC output are supported.", "出力形式は WAV または FLAC を選択してください。"],
+    "PyMSS 服务尚未启动。": ["The PyMSS service is not running.", "PyMSS サービスが起動していません。"],
+    "任务依赖不可用。": ["The task dependencies are unavailable.", "タスクに必要な依存関係が利用できません。"],
+    "PyMSS 服务连接已断开。": ["The connection to the PyMSS service was lost.", "PyMSS サービスとの接続が切れました。"],
+    "PyMSS 服务进程已退出。": ["The PyMSS service has exited.", "PyMSS サービスが終了しました。"],
+    "PyMSS 服务进程已退出，任务中断。": ["The task was interrupted because PyMSS exited.", "PyMSS が終了したため、タスクが中断されました。"],
+    "输出目录空间不足，无法安全保存分离结果。": ["Not enough disk space to save the separated audio.", "空き容量が足りないため分離結果を保存できません。"],
+    "输出目录中存在过多同名音频文件。": ["Too many audio files with the same name in the output folder.", "出力先に同名の音声ファイルが多すぎます。"],
+    "已取消音频分离": ["Audio separation was cancelled.", "音声分離をキャンセルしました。"],
+    "音频分离已取消。": ["Audio separation was cancelled.", "音声分離をキャンセルしました。"],
+    "PyMSS 安装目录不存在。": ["The PyMSS installation folder does not exist.", "PyMSS のインストール先が見つかりません。"],
+    "缺少 PyMSS Runtime 清单。": ["The PyMSS runtime manifest is missing.", "PyMSS Runtime のマニフェストが見つかりません。"],
+    "PyMSS Runtime 文件缺失或损坏。": ["PyMSS runtime files are missing or damaged.", "PyMSS Runtime のファイルが不足しているか破損しています。"],
+    "PyMSS Runtime 安装尚未完成。": ["PyMSS runtime installation is incomplete.", "PyMSS Runtime のインストールが完了していません。"],
+    "操作已取消。": ["Operation cancelled.", "操作をキャンセルしました。"],
+    "所选模型目录不存在。": ["The selected model folder does not exist.", "選択したモデルフォルダーが見つかりません。"],
+    "请选择 PyMSS 环境或填写服务地址。": ["Select a PyMSS environment or enter a service address.", "PyMSS 環境を選択するか、サービスのアドレスを入力してください。"],
+    "PyMSS Runtime 下载校验失败（SHA-256 不匹配）。": ["The PyMSS runtime download failed SHA-256 verification.", "ダウンロードした PyMSS Runtime の SHA-256 が一致しません。"],
+    "torch wheel 校验失败（SHA-256 不匹配）。": ["The torch wheel failed SHA-256 verification.", "torch wheel の SHA-256 が一致しません。"],
+    "网络超时，请稍后重试。": ["The connection timed out. Try again later.", "接続がタイムアウトしました。後で再試行してください。"]
   }
 }

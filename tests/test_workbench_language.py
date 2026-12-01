@@ -3,6 +3,7 @@ from pathlib import Path
 import subprocess
 import sys
 from string import Formatter
+import xml.etree.ElementTree as ET
 
 from pytest import MonkeyPatch
 from PyQt6.QtCore import QThread, QTimer, QTranslator
@@ -10,7 +11,7 @@ from PyQt6.QtWidgets import QApplication, QDialogButtonBox, QMenu
 
 from krok_helper import localization
 from krok_helper.settings import load_app_settings, save_app_settings
-from scripts.build_workbench_translations import CATALOG_DIR, load_sources
+from scripts.build_workbench_translations import CATALOG_DIR, embedded_english_supplement, load_sources
 
 
 def test_shipped_workbench_translations_match_sources():
@@ -28,6 +29,71 @@ def test_shipped_workbench_translations_match_sources():
 def _fields(template):
     return {(key, spec, conversion) for _, key, spec, conversion in Formatter().parse(template)
             if key is not None}
+
+
+def test_embedded_english_messages_match_the_shipped_catalog():
+    catalog = QTranslator()
+    assert catalog.load(str(CATALOG_DIR / "embedded_sug.en_US.qm"))
+    missing = {(context.findtext("name"), message.findtext("source"))
+               for context in embedded_english_supplement().findall("context")
+               for message in context.findall("message")}
+    for context in ET.parse(CATALOG_DIR / "embedded_sug.en_US.ts").findall("context"):
+        for message in context.findall("message"):
+            source = message.findtext("source")
+            target = message.findtext("translation")
+            name = context.findtext("name")
+            assert catalog.translate(name.encode(), source.encode()) == (target if (name, source) in missing else "")
+            assert _fields(source) == _fields(target)
+
+
+def test_processing_errors_localize_at_the_ui_boundary_without_changing_input(tmp_path, monkeypatch):
+    import pytest
+    from krok_helper.errors import ProcessingError
+    from krok_helper.messages import SourceMessage, exception_message
+    from krok_helper.pipeline import validate_output_name_template
+    from krok_helper.subtitle_render.engine.export.render_job_policy import validate_output_target
+
+    catalog = QTranslator()
+    assert catalog.load(str(CATALOG_DIR / "workbench.en_US.qm"))
+    monkeypatch.setattr(localization, "_catalog", catalog)
+    with pytest.raises(ProcessingError) as template_error:
+        validate_output_name_template("invalid{", "Track_字幕")
+    text = localization.localized_processing_message(template_error.value)
+    assert "Track_字幕" in text and "{video_name}" in text and "unmatched braces" in text
+    output = tmp_path / "用户{song}.mp4"
+    output.mkdir()
+    with pytest.raises(ProcessingError) as output_error:
+        validate_output_target(output)
+    message = exception_message(output_error.value)
+    assert isinstance(message, SourceMessage)
+    assert localization.localized_processing_message(message) == f"A folder already uses this name. Choose another filename: {output}"
+    overwrite = SourceMessage("导出文件不能覆盖素材本身（{source}），请换一个导出文件名，或者换个输出文件夹。", source=output)
+    assert localization.localized_processing_message(overwrite) == (
+        f"Export would overwrite source media ({output}). Choose another filename or folder."
+    )
+    external = OSError("原始日志 {name}")
+    assert localization.localized_processing_message(external) == str(external)
+
+
+def test_media_task_logs_translate_owned_messages_only(qtbot, monkeypatch):
+    from PyQt6.QtTest import QSignalSpy
+    from krok_helper.background import BackgroundTask
+    from krok_helper.messages import SourceMessage
+
+    qm = QTranslator()
+    assert qm.load(str(CATALOG_DIR / "workbench.ja_JP.qm"))
+    monkeypatch.setattr(localization, "_catalog", qm)
+    def run(log):
+        log(SourceMessage("{label} 预处理完成: {name}", label=SourceMessage("原唱"), name="原唱{title}.wav"))
+        log("ffmpeg stderr: 原唱{title}.wav")
+
+    task = BackgroundTask(run)
+    received = QSignalSpy(task.log_message)
+    with qtbot.waitSignal(task.finished):
+        task.start()
+    assert [row[0] for row in received] == [
+        "ボーカルの前処理が完了：原唱{title}.wav", "ffmpeg stderr: 原唱{title}.wav",
+    ]
 
 
 def test_language_preference_is_independent_of_lyrics_and_legacy_sug(tmp_path, monkeypatch):
@@ -98,6 +164,7 @@ def _exercise_editor(tmp_path, monkeypatch):
     from strange_uta_game.backend.domain import Character, Sentence
     from strange_uta_game.backend.domain.project import Project
     from strange_uta_game.frontend.editor.line_interface import LineDetailDialog
+    from strange_uta_game.frontend.editor.timing.guide_bpm import GuideBpmControl
 
     settings = load_app_settings()
     settings.lyrics_timing_migrated_v1 = True
@@ -155,6 +222,17 @@ def _exercise_editor(tmp_path, monkeypatch):
             for _ in range(4):
                 app.processEvents()
             assert load_app_settings().ui_language == code
+            bpm = GuideBpmControl(parent=sug)
+            bpm.activate()
+            expected = {
+                "en_US": ("Detect again", "Load audio or enter the BPM manually", "Section:"),
+                "ja_JP": ("再検出", "音声を読み込むか、BPM を手入力してください", "セクション："),
+                "zh_CN": ("重新检测", "请先加载音频，或手动输入 BPM", "段落："),
+            }[code]
+            assert (bpm.detect.text(), bpm.status.text()) == expected[:2]
+            assert app.translate("LineDetailDialog", "段落：") == expected[2]
+            assert app.translate("Unrelated", "段落：") != "Section:"
+            bpm.deleteLater()
             assert render._file_menu_btn.text() == localization.tr("RenderWindow", "文件管理")
             assert render._save_project_action.text() == localization.tr("RenderWindow", "保存")
             assert render._nav_btns["preview"].text() == localization.tr("RenderWindow", "预览")

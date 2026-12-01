@@ -11,6 +11,7 @@ from PyQt6.QtCore import QObject, QThread, pyqtSignal as Signal
 from PyQt6.QtGui import QImage, QImageReader
 
 from krok_helper.errors import ExportCancelled
+from krok_helper.messages import exception_message
 from krok_helper.ffmpeg import probe_media, terminate_process
 from krok_helper.models import MediaInfo
 from krok_helper.subtitle_render.domain.background import (
@@ -143,10 +144,10 @@ class _RenderWorker(QObject):
     """Run one subtitle export while exposing Qt-safe progress signals."""
 
     progressChanged = Signal(int, int)
-    logMessage = Signal(str)
+    logMessage = Signal(object)  # Keep SourceMessage fields across the queued Qt connection.
     finished = Signal(Path)
     cancelled = Signal(str)
-    failed = Signal(str)
+    failed = Signal(object)
 
     def __init__(
         self,
@@ -204,7 +205,7 @@ class _RenderWorker(QObject):
             outcome = ("cancelled", str(exc))
         except Exception as exc:  # noqa: BLE001
             worker_log.exception("字幕视频导出失败")
-            outcome = ("failed", str(exc))
+            outcome = ("failed", exception_message(exc))
         finally:
             monitor.stop()
             clear_active_export_monitor(monitor)
@@ -219,7 +220,7 @@ class _RenderWorker(QObject):
         if kind == "cancelled":
             self.cancelled.emit(str(payload))
             return
-        self.failed.emit(str(payload))
+        self.failed.emit(payload)
 
     def cancel(self) -> None:
         self._cancel_requested = True

@@ -53,6 +53,9 @@ def retranslate_properties(panel: QWidget) -> None:
     from .controls.inputs import WheelFocusedFontComboBox
 
     refresh_bound_text(panel)
+    # Summaries include the newly translated choices. Preserve open disclosures and style values.
+    if getattr(panel, "_animation_card", None) is not None:
+        panel._animation_card.refresh()
     for combo in panel.findChildren(WheelFocusedFontComboBox):
         combo.refresh_inheritance_caption()
     if hasattr(panel, "_singer_combo"):

@@ -88,10 +88,10 @@ class _TitleWindowRow(QWidget):
         for label, kind, maximum, field_name in _WINDOW_FIELD_SPECS:
             if kind == "ms":
                 editor: QWidget = _make_ms_spin()
-                tooltip = f"{label}动画的持续时长（毫秒），不是起止时间。"
+                tooltip = t("{label}动画的持续时长（毫秒），不是起止时间。", label=t(label))
             else:
                 editor = timecode_factory(0, maximum)
-                tooltip = f"时间段{label}时间（分:秒.毫秒）。"
+                tooltip = t("时间段{label}时间（分:秒.毫秒）。", label=t(label))
             bind(editor.setToolTip, tooltip)
             editor.setValue(int(getattr(window, field_name)))  # type: ignore[attr-defined]
             editor.valueChanged.connect(  # type: ignore[attr-defined]
@@ -275,7 +275,7 @@ class TitleCard:
             compact_property_control(combo)
             add_choice(combo, fade_label, "fade")
             add_choice(combo, "冰晶破碎", "crystal_shatter")
-            combo.setToolTip(f"使用所选时段的{fade_label}时长，0 毫秒时立即切换。")
+            bind(combo.setToolTip, "使用所选时段的{fade_label}时长，0 毫秒时立即切换。", fade_label=t(fade_label))
             combo.currentIndexChanged.connect(
                 lambda _: host._update_title(index, **{field: combo.currentData()})
             )
@@ -480,7 +480,7 @@ class TitleCard:
         mode = overlay.show_mode
         self.head_row.setVisible(mode in {"whole", "head", "head_tail"})
         self.tail_row.setVisible(mode in {"tail", "head_tail"})
-        self.head_row_label.setText("全程" if mode == "whole" else "开头")
+        bind(self.head_row_label.setText, "全程" if mode == "whole" else "开头")
         custom = mode == "custom"
         empty_window = custom and not any(w.end_ms > w.begin_ms for w in overlay.custom_windows)
         self.empty_entry_field.setVisible(empty_window and overlay.entry_effect == "crystal_shatter")

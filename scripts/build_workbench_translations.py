@@ -47,6 +47,31 @@ def compile_catalogs(directory: Path, basename: str, lrelease: str) -> None:
                             str(directory / f"{basename}.{code}.qm")], check=True)
 
 
+def embedded_english_supplement() -> ET.ElementTree:
+    """Let the pinned SUG catalog take over entries it now translates."""
+    upstream = (CATALOG_DIR.parents[1] / "lyrics_timing/src/strange_uta_game/frontend"
+                / "localization/translations/app.en_US.ts")
+    exact = set()
+    by_source = {}
+    for context in ET.parse(upstream).findall("context"):
+        for message in context.findall("message"):
+            target = message.find("translation")
+            if target is None or not target.text or target.get("type") == "unfinished":
+                continue
+            source = message.findtext("source")
+            exact.add((context.findtext("name"), source))
+            by_source.setdefault(source, set()).add(target.text)
+
+    supplement = ET.parse(CATALOG_DIR / "embedded_sug.en_US.ts")
+    for context in supplement.findall("context"):
+        for message in context.findall("message"):
+            source = message.findtext("source")
+            # SUG also finds a translation from another context if it is unique.
+            if (context.findtext("name"), source) in exact or len(by_source.get(source, ())) == 1:
+                context.remove(message)
+    return supplement
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--lrelease", default=shutil.which("lrelease") or shutil.which("pyside6-lrelease"))
@@ -55,6 +80,11 @@ def main() -> None:
         parser.error("Pass the path to the Qt Linguist lrelease executable with --lrelease")
     compile_catalogs(CATALOG_DIR, "workbench", args.lrelease)
     compile_catalogs(UPDATER_CATALOG_DIR, "updater", args.lrelease)
+    with tempfile.TemporaryDirectory() as directory:
+        source_path = Path(directory) / "embedded_sug.en_US.ts"
+        embedded_english_supplement().write(source_path, encoding="utf-8", xml_declaration=True)
+        subprocess.run([args.lrelease, str(source_path), "-qm", str(CATALOG_DIR / "embedded_sug.en_US.qm")],
+                       check=True)
 
 
 if __name__ == "__main__":

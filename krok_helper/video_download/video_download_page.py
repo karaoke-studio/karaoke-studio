@@ -43,7 +43,7 @@ from qfluentwidgets import (
     ToolTipPosition,
 )
 from krok_helper.background_throttle import UiActivityGuard, ui_active
-from krok_helper.localization import bind_text, bound_widget, refresh_bound_text, tr
+from krok_helper.localization import LocalizedText, bind_text, bound_widget, refresh_bound_text, tr
 from krok_helper.qfluent_compat import (
     ask_fluent_confirm,
     exec_modeless_dialog,
@@ -541,7 +541,8 @@ class ParseLinksWorker(QThread):
                 parsed_infos = self._service.extract_infos(url, cookie_file)
             except Exception as exc:  # noqa: BLE001
                 log.exception("视频链接解析失败 source=%s", source)
-                errors.append(f"{url}：{exc}")
+                errors.append(LocalizedText("Download", "{url}：{error}", url=url,
+                                            error=LocalizedText("DownloadError", str(exc))))
                 continue
             infos.extend(parsed_infos)
             groups.append(ParsedVideoGroup(source_url=url, infos=parsed_infos))
@@ -773,6 +774,7 @@ class VideoDownloadPage(QWidget):
 
         self._parse_status_source = "准备解析视频链接。"
         self._parse_status_values = {}
+        self._parse_tooltip_errors: list[str] = []
         self._open_dialogs: dict[QWidget, str] = {}
         self._build_ui()
         self._translate_controls()
@@ -819,8 +821,16 @@ class VideoDownloadPage(QWidget):
         self._refresh_panel_collapse_buttons()
         self._render_parse_status()
 
+    def _refresh_parse_error_tooltip(self) -> None:
+        self.parse_status_label.setToolTip("\n".join(
+            message.render() if isinstance(message, LocalizedText) else message
+            for message in self._parse_tooltip_errors
+        ))
+
     def retranslate_ui(self) -> None:
         self._translate_controls()
+        if self._parse_tooltip_errors:
+            self._refresh_parse_error_tooltip()
         self._refresh_account_status_rows()
         self.cookie_status_text_label.setText(_t(self._cookie_status_source, **self._cookie_status_values))
         youtube_status = self._youtube_profile.nickname if self._youtube_profile else "未登录"
@@ -2034,7 +2044,7 @@ class VideoDownloadPage(QWidget):
         self._refresh_youtube_cookie_status()
 
     def _handle_youtube_cookie_import_failed(self, message: str) -> None:
-        self._set_parse_status("YouTube Cookie 导入失败：{message}", message=message)
+        self._set_parse_status("YouTube Cookie 导入失败：{message}", message=lambda: tr("DownloadError", message))
         self._refresh_youtube_cookie_status()
 
     def _handle_cookie_import_worker_finished(self) -> None:
@@ -2166,7 +2176,7 @@ class VideoDownloadPage(QWidget):
     def _handle_qr_login_failed(self, message: str) -> None:
         self._clear_account_profile()
         self.qr_placeholder.set_message("二维码加载失败，点击二维码可在浏览器中打开登录页")
-        self._set_parse_status("Bilibili 扫码登录失败：{message}", message=message)
+        self._set_parse_status("Bilibili 扫码登录失败：{message}", message=lambda: tr("DownloadError", message))
 
     def _handle_qr_worker_finished(self) -> None:
         if (
@@ -2261,6 +2271,7 @@ class VideoDownloadPage(QWidget):
             pass
         self._set_parse_status("yt-dlp 更新完成。")
         if output:
+            self._parse_tooltip_errors = []
             self.parse_status_label.setToolTip(output)
 
     def _handle_ytdlp_update_failed(self, version_label: QLabel, message: str) -> None:
@@ -2268,7 +2279,7 @@ class VideoDownloadPage(QWidget):
             self._set_current_ytdlp_version(version_label)
         except RuntimeError:  # the settings dialog closed while the update ran
             pass
-        self._set_parse_status("yt-dlp 更新失败：{message}", message=message)
+        self._set_parse_status("yt-dlp 更新失败：{message}", message=lambda: tr("DownloadError", message))
 
     def _handle_ytdlp_update_worker_finished(self) -> None:
         self._ytdlp_update_worker = None
@@ -2475,13 +2486,12 @@ class VideoDownloadPage(QWidget):
             ))
         else:
             self._set_parse_status("没有可用的解析结果。")
+        self._parse_tooltip_errors = batch.errors
+        self._refresh_parse_error_tooltip()
         if batch.errors:
-            self.parse_status_label.setToolTip("\n".join(batch.errors))
             from krok_helper.media_tools_ui import offer_media_tools
 
             offer_media_tools(self, "\n".join(batch.errors))
-        else:
-            self.parse_status_label.setToolTip("")
         self._refresh_preview()
         self._refresh_download_table()
 
@@ -2844,7 +2854,7 @@ class VideoDownloadPage(QWidget):
             self.format_table.setItem(row, 3, QTableWidgetItem(option.video_codec))
             self.format_table.setItem(row, 4, QTableWidgetItem(option.audio_codec))
             self.format_table.setItem(row, 5, QTableWidgetItem(_file_size(option.filesize, estimated=option.filesize_is_estimate)))
-        self.format_hint_label.setText("解析完成后可在这里切换当前任务的下载格式。")
+        self.format_hint_label.setText(_t("解析完成后可在这里切换当前任务的下载格式。"))
         self._format_table_updating = False
 
     def _handle_format_cell_clicked(self, row: int, column: int) -> None:
@@ -3043,7 +3053,7 @@ class VideoDownloadPage(QWidget):
         progress_tooltip = " / ".join(part for part in (_t(task.progress_phase_name), _t(task.speed_text)) if part)
 
         center = Qt.AlignmentFlag.AlignCenter
-        self._write_task_cell(row, 0, _t(task.status), center, task.error_message)
+        self._write_task_cell(row, 0, _t(task.status), center, tr("DownloadError", task.error_message))
         self._write_task_cell(
             row,
             1,
@@ -3479,7 +3489,8 @@ class VideoDownloadPage(QWidget):
         task.speed_text = ""
         task.speed_samples.clear()
         task.error_message = message
-        self._set_parse_status("下载失败：{title}，{message}", title=task.title, message=message)
+        self._set_parse_status("下载失败：{title}，{message}", title=task.title,
+                               message=lambda: tr("DownloadError", message))
         self._refresh_download_table()
         from krok_helper.media_tools_ui import offer_media_tools
 

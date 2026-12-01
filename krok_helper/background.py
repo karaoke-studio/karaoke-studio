@@ -25,12 +25,14 @@ class BackgroundTask(QThread):
         self._task_name = getattr(runner, "__qualname__", getattr(runner, "__name__", "unknown"))
 
     def run(self) -> None:  # noqa: D401
+        from krok_helper.localization import localized_processing_message
+
         task_log = logging.getLogger("krok_helper.background_task")
         task_log.info("后台任务开始: %s", self._task_name)
 
         def emit_log(message: str) -> None:
             task_log.info("%s: %s", self._task_name, message)
-            self.log_message.emit(message)
+            self.log_message.emit(localized_processing_message(message))
 
         try:
             result = self._runner(emit_log)
@@ -39,7 +41,7 @@ class BackgroundTask(QThread):
             from krok_helper.media_tools import report_missing_tool
 
             report_missing_tool(exc)
-            self.task_failed.emit(str(exc))
+            self.task_failed.emit(localized_processing_message(exc))
             return
         task_log.info("后台任务完成: %s", self._task_name)
         self.task_succeeded.emit(result)

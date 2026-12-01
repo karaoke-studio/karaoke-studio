@@ -14,6 +14,7 @@ from krok_helper.linux_environment import (
 )
 from krok_helper.macos_environment import macos_shell_path
 from krok_helper.models import MediaInfo
+from krok_helper.messages import SourceMessage
 from krok_helper.types import Logger
 
 
@@ -76,11 +77,11 @@ def describe_tool_source(tool_path: str, ffmpeg_dir: Path | None = None) -> str:
         try:
             ffmpeg_dir_resolved = ffmpeg_dir.resolve()
             if resolved.is_relative_to(ffmpeg_dir_resolved):
-                return f"FFmpeg 来源: 所选目录 {ffmpeg_dir_resolved}"
+                return SourceMessage("FFmpeg 来源: 所选目录 {folder}", folder=ffmpeg_dir_resolved)
         except Exception:
             pass
 
-    return "FFmpeg 来源: 系统环境变量 PATH"
+    return SourceMessage("FFmpeg 来源: 系统环境变量 PATH")
 
 
 def probe_media(ffprobe_path: str, media_path: Path) -> MediaInfo:

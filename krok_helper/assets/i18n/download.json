@@ -731,6 +731,46 @@
     "推荐 | {format}": [
       "Recommended | {format}",
       "推奨 | {format}"
-    ]
+    ],
+    "解析完成后可在这里切换当前任务的下载格式。": ["Choose the download format for the current task here.", "ここで現在のタスクのダウンロード形式を選択できます。"],
+    "YouTube 登录 · Firefox 兼容模式": ["YouTube sign-in · Firefox compatibility mode", "YouTube ログイン · Firefox 互換モード"],
+    "YouTube 登录 · 默认模式": ["YouTube sign-in · Default mode", "YouTube ログイン · 標準モード"],
+    "请在网页中手动登录并完成验证，再点击「完成登录」。每次启动使用全新会话。": ["Sign in and complete verification on the website, then click Finish sign-in. Each window starts a new session.", "ウェブサイトでログインと認証を済ませてから「ログイン完了」を押してください。開くたびに新しいセッションが始まります。"],
+    "返回": ["Back", "戻る"],
+    "关闭": ["Close", "閉じる"],
+    "重新加载": ["Reload", "再読み込み"],
+    "完成登录": ["Finish sign-in", "ログイン完了"],
+    "当前站点：{site}": ["Current site: {site}", "現在のサイト：{site}"],
+    "等待网页登录。": ["Waiting for sign-in.", "ウェブでのログインを待っています。"],
+    "网页加载失败，请检查客户端代理设置后重新打开登录窗口。": ["The page could not be loaded. Check the app’s proxy settings and reopen this window.", "ページを読み込めませんでした。アプリのプロキシ設定を確認して、このウィンドウを開き直してください。"],
+    "正在验证账号，仅请求稍后观看列表信息，不下载视频…": ["Verifying the account using Watch Later list information. No videos are downloaded…", "「後で見る」のリスト情報を使ってアカウントを確認しています。動画はダウンロードしません…"],
+    "正在验证，请等待结果后关闭。": ["Please wait for verification to finish before closing.", "認証が完了してから閉じてください。"],
+    "验证失败，原有 Cookie 未替换。请确认网页已登录、代理可用；也可关闭窗口后尝试另一模式。": ["Verification failed. Your existing cookies were kept. Check that you are signed in and the proxy works, or reopen the window in another mode.", "認証に失敗しました。既存の Cookie は保持されています。ログイン状態とプロキシ設定を確認するか、別のモードで開き直してください。"],
+    "账号验证通过，正在返回客户端。": ["Account verified. Returning to the app.", "アカウントを確認しました。アプリに戻ります。"],
+    "当前代理协议不适用于登录窗口，请在客户端设置 HTTP 或 SOCKS5 代理。": ["This proxy protocol is unsupported in the sign-in window. Set an HTTP or SOCKS5 proxy in the app.", "ログイン画面ではこのプロキシ方式を使用できません。アプリで HTTP または SOCKS5 プロキシを設定してください。"],
+    "{url}：{error}": ["{url}: {error}", "{url}：{error}"]
+  },
+  "DownloadError": {
+    "没有可用格式，请重新解析。": ["No format is available. Parse the link again.", "利用できる形式がありません。リンクを解析し直してください。"],
+    "登录窗口未能正常完成。请确认已安装完整客户端，或使用 Cookie 文件导入。": ["Sign-in could not finish. Check that the full app is installed, or import a cookie file.", "ログインを完了できませんでした。アプリのインストールを確認するか、Cookie ファイルを取り込んでください。"],
+    "未能导入登录状态，原有 Cookie 已保留，请重新登录或导入 Cookie 文件。": ["Could not import the session. Your existing cookies were kept. Sign in again or import a cookie file.", "ログイン情報を取り込めませんでした。既存の Cookie は保持されています。再度ログインするか、Cookie ファイルを取り込んでください。"],
+    "Bilibili 未返回有效的二维码登录信息。": ["Bilibili did not return a valid sign-in QR code.", "Bilibili から有効なログイン用 QR コードを取得できませんでした。"],
+    "当前清晰度不可用，请重新解析后选择其他格式。": ["This quality is unavailable. Parse the link again and select another format.", "この画質は利用できません。リンクを解析し直し、別の形式を選択してください。"],
+    "网络超时，请稍后重试。": ["The network connection timed out. Try again later.", "通信がタイムアウトしました。しばらくしてから再試行してください。"],
+    "YouTube 播放客户端返回临时错误，已保留登录状态并切换客户端重试，请稍后再试。": ["YouTube returned a temporary error. Your session was kept and an alternative client was tried. Please try again later.", "YouTube で一時的なエラーが発生しました。ログイン情報を保持して別のクライアントでも試行しました。しばらくしてから再試行してください。"],
+    "该视频需要登录后访问，请检查 Bilibili 登录状态是否有效。": ["This video requires sign-in. Check your Bilibili session.", "この動画にはログインが必要です。Bilibili のログイン状態を確認してください。"],
+    "YouTube 视频流访问被拒绝，已尝试 VisionOS 兼容模式；请更新 yt-dlp 或稍后重试。": ["YouTube denied stream access, including in visionOS compatibility mode. Update yt-dlp or try again later.", "visionOS 互換モードでも YouTube にアクセスを拒否されました。yt-dlp を更新するか、しばらくしてから再試行してください。"],
+    "本机没有安装 yt_dlp Python 包，也没有可用的 yt-dlp 命令。": ["Neither the yt_dlp Python package nor the yt-dlp command is installed.", "yt_dlp Python パッケージも yt-dlp コマンドもインストールされていません。"],
+    "未找到 yt-dlp。请安装 `yt-dlp` 命令或 Python 包。": ["yt-dlp was not found. Install the yt-dlp command or Python package.", "yt-dlp が見つかりません。yt-dlp コマンドまたは Python パッケージをインストールしてください。"],
+    "PyPI 未返回 yt-dlp 最新版本。": ["PyPI did not provide the latest yt-dlp version.", "PyPI から yt-dlp の最新バージョンを取得できませんでした。"],
+    "yt-dlp 返回了无法解析的 JSON 结果。": ["yt-dlp returned invalid JSON.", "yt-dlp が返した JSON を解析できませんでした。"],
+    "无法读取 yt-dlp 版本。": ["Could not read the yt-dlp version.", "yt-dlp のバージョンを取得できませんでした。"],
+    "yt-dlp 更新失败。": ["Could not update yt-dlp.", "yt-dlp の更新に失敗しました。"],
+    "YouTube 返回了空文件，通常是当前清晰度/播放客户端不可用、Cookie 失效或 yt-dlp 版本偏旧。已尝试兼容模式；如果仍失败，请重新登录 YouTube、更新 yt-dlp，或换一个清晰度重试。": ["YouTube returned an empty file. Compatibility mode was tried. Sign in again, update yt-dlp, or choose a different quality.", "YouTube から空のファイルが返されました。互換モードも試行済みです。YouTube に再度ログインするか、yt-dlp を更新するか、画質を変更してください。"],
+    "YouTube 触发了机器人校验，已尝试兼容模式。请点击「登录 YouTube」完成网页验证，或导入新的 Cookie 文件，再重新解析下载；若仍失败，请稍后重试。": ["YouTube requested bot verification, including in compatibility mode. Choose Sign in to YouTube or import fresh cookies, then parse the link again. If the issue persists, try later.", "互換モードでも YouTube から認証を求められました。「YouTube にログイン」で認証するか新しい Cookie を取り込み、リンクを解析し直してください。解消しなければ後で再試行してください。"],
+    "多线程下载器 aria2c 下载失败，将先保留断点重试，仍失败时改用内置分块下载；如果仍然失败，可以在下载设置里关掉「B 站使用多线程下载（aria2c）」。": ["aria2c failed. The download will resume, then fall back to the built-in downloader if needed. If it still fails, disable aria2c for Bilibili in download settings.", "aria2c での取得に失敗しました。続きから再試行し、必要に応じて内蔵ダウンローダーに切り替えます。解消しない場合はダウンロード設定で Bilibili の aria2c を無効にしてください。"],
+    "未找到 ffmpeg，请前往「全局设置 → 工具 → FFmpeg」安装或配置工具包。": ["ffmpeg was not found. Install or configure FFmpeg under Global settings → Tools → FFmpeg.", "ffmpeg が見つかりません。「全体設定 → ツール → FFmpeg」でインストールまたは設定してください。"],
+    "未找到 ffprobe，请前往「全局设置 → 工具 → FFmpeg」安装或配置工具包。": ["ffprobe was not found. Install or configure FFmpeg under Global settings → Tools → FFmpeg.", "ffprobe が見つかりません。「全体設定 → ツール → FFmpeg」でインストールまたは設定してください。"],
+    "未找到 ffplay，请前往「全局设置 → 工具 → FFmpeg」安装或配置工具包。": ["ffplay was not found. Install or configure FFmpeg under Global settings → Tools → FFmpeg.", "ffplay が見つかりません。「全体設定 → ツール → FFmpeg」でインストールまたは設定してください。"]
   }
 }

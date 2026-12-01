@@ -26,6 +26,7 @@ from typing import Callable, Optional
 from PyQt6.QtCore import (
     QAbstractAnimation,
     QEasingCurve,
+    QEvent,
     QRectF,
     QSize,
     Qt,
@@ -36,6 +37,7 @@ from PyQt6.QtGui import QColor, QFont, QIcon, QPainter
 from PyQt6.QtWidgets import QAbstractButton, QButtonGroup, QHBoxLayout, QWidget
 
 from qfluentwidgets import FluentIconBase
+from krok_helper.localization import tr
 
 _WIDGET_HEIGHT = 32
 _TRACK_MARGIN = 3
@@ -160,7 +162,7 @@ class WorkspaceSwitcher(QWidget):
     def __init__(self, parent: Optional[QWidget] = None) -> None:
         super().__init__(parent)
         self.setFixedHeight(_WIDGET_HEIGHT)
-        self.setAccessibleName("工作区切换")
+        self.setAccessibleName(tr("Workflow", "工作区切换"))
 
         self._items: dict[str, _WorkspaceSwitchItem] = {}
         self._current_key: Optional[str] = None
@@ -186,6 +188,11 @@ class WorkspaceSwitcher(QWidget):
     # ------------------------------------------------------------------
     # SegmentedWidget 兼容 API
     # ------------------------------------------------------------------
+    def changeEvent(self, event) -> None:
+        super().changeEvent(event)
+        if event.type() == QEvent.Type.LanguageChange:
+            self.setAccessibleName(tr("Workflow", "工作区切换"))
+
     def addItem(
         self,
         routeKey: str,

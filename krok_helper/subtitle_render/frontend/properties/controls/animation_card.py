@@ -11,6 +11,7 @@ from PyQt6.QtWidgets import (
 )
 
 from krok_helper.subtitle_render.frontend.widgets.theme import palette, themed
+from ..text import bind, caption, t
 from .effect_variants import EffectVariantField
 from .layout import ResponsiveFieldGrid, property_field
 from .widgets import subgroup_label
@@ -92,7 +93,7 @@ class _Disclosure(QWidget):
         layout.setSpacing(6)
         self.button = _DisclosureButton(self)
         self.button.setObjectName("AnimationDetailButton")
-        self.button.setAccessibleName(title)
+        bind(self.button.setAccessibleName, title)
         self.button.setCheckable(True)
         self.button.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.button.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -106,7 +107,7 @@ class _Disclosure(QWidget):
         heading = QHBoxLayout(self.button)
         heading.setContentsMargins(21, 0, 6, 0)
         heading.setSpacing(12)
-        name = QLabel(title, self.button)
+        name = caption(QLabel(title, self.button))
         themed(name, lambda: f"color: {palette().text_primary};")
         heading.addWidget(name)
         self.summary = _SummaryLabel(self.button)
@@ -240,11 +241,12 @@ class AnimationCardBody(QWidget):
         separate = h._section_edge_check.isChecked()
         self._edges_grid.setVisible(separate)
         h._section_edge_both_check.setVisible(separate)
-        section_summary = "跟随全局"
+        section_summary = t("跟随全局")
         if separate:
-            section_summary = f"段首 {h._section_head_anim_combo.currentText()} · 段尾 {h._section_tail_anim_combo.currentText()}"
+            section_summary = t("段首 {head} · 段尾 {tail}", head=h._section_head_anim_combo.currentText(),
+                                tail=h._section_tail_anim_combo.currentText())
             if h._section_edge_both_check.isChecked():
-                section_summary += " · 同时设置出入场"
+                section_summary += " · " + t("同时设置出入场")
         self.section_edges.set_summary(section_summary)
 
         # 一份风向同时用于普通退场和段尾；全局没有风化时，参数随段尾出现。
@@ -272,14 +274,14 @@ class AnimationCardBody(QWidget):
         h._stroke_flash_strength.setVisible(h._stroke_flash_check.isChecked())
         self._particles.fit_choices()
 
-        details = ["反向跟随" if h._reverse_karaoke_anim_combo.currentData() == "inherit"
-                   else f"反向 {h._reverse_karaoke_anim_combo.currentText()}"]
+        details = [t("反向跟随") if h._reverse_karaoke_anim_combo.currentData() == "inherit"
+                   else t("反向 {effect}", effect=h._reverse_karaoke_anim_combo.currentText())]
         if h._stroke_flash_check.isChecked():
-            details.append(f"闪光 {h._stroke_flash_strength.value()}%")
+            details.append(t("闪光 {strength}%", strength=h._stroke_flash_strength.value()))
         if h._fx_sing_combo.currentData() not in (None, "none"):
             details.append(h._fx_sing_combo.currentText())
         if h._wipe_feather_control.value():
-            details.append(f"羽化 {h._wipe_feather_control.value()} px")
+            details.append(t("羽化 {radius} px", radius=h._wipe_feather_control.value()))
         if len(details) == 1:
-            details.append("无附加效果")
+            details.append(t("无附加效果"))
         self.sing_details.set_summary(" · ".join(details))
