@@ -47,6 +47,7 @@ def test_cute_effects_keep_selections_across_languages(qapp, monkeypatch):
             _use_catalog(monkeypatch, locale)
             retranslate_properties(panel)
             qapp.sendEvent(dialog, QEvent(QEvent.Type.LanguageChange))
+            assert dialog.apply_button.text() == {"en_US": "Apply", "ja_JP": "適用", "zh_CN": "应用"}[locale]
             for combo, key, source in picks:
                 label = str(t(source))
                 assert locale == "zh_CN" or label != source

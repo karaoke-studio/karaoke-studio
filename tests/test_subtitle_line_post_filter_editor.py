@@ -1,8 +1,6 @@
 """经逐行特效的实际编辑入口验证后期设置、批选和撤销。"""
 from types import MethodType, SimpleNamespace
 
-from PyQt6.QtWidgets import QDialog
-
 from krok_helper.subtitle_render.domain.models import POST_FILTER_LABELS, Style
 from krok_helper.subtitle_render.domain.timing import (
     LineAnimationOverride, LinePostFilterOverride, TimingChar, TimingLine, TimingTrack,
@@ -133,6 +131,7 @@ def test_bulk_post_filter_preserves_other_effects_and_can_undo(qapp, monkeypatch
         signal.connect(lambda *args: other_edits.append(args))
 
     def select_filter(dialog):
+        dialog.show()
         dialog._navigation.setCurrentItem("post_filter")
         editor = dialog._post_filter
         assert editor.mode.currentData() == "keep"
@@ -142,18 +141,50 @@ def test_bulk_post_filter_preserves_other_effects_and_can_undo(qapp, monkeypatch
         editor.strength.setValue(50)
         editor.param.setValue(50)
         choose(editor.trigger, "always")
-        return QDialog.DialogCode.Accepted
+        dialog.apply_button.click()
+        assert dialog.isVisible() and dialog._pages.currentWidget() is editor
+        assert [line.post_filter_override for line in track.lines] == [chosen, chosen]
+        editor.strength.setValue(32)
+        dialog.apply_button.click()
+        assert dialog.isVisible()
+        assert all(line.post_filter_override.strength_pct == 32 for line in track.lines)
+        dialog.apply_button.click()
+        assert len(host._undo_stack) == 2
+        editor.strength.setValue(85)
+        dialog.reject()
 
     try:
         monkeypatch.setattr(lyrics_list._LineAnimationDialog, "exec", select_filter)
         panel._edit_animation_rows([0, 1])
         assert not other_edits
-        assert [line.post_filter_override for line in track.lines] == [chosen, chosen]
+        assert all(line.post_filter_override.strength_pct == 32 for line in track.lines)
         assert "热浪扰动" in panel.table_widget.item(0, lyrics_list.COL_EFFECT).text()
-        assert len(host._undo_stack) == 1
+        undo_edit(host._undo_stack, host._redo_stack, host)
+        assert [line.post_filter_override for line in track.lines] == [chosen, chosen]
         undo_edit(host._undo_stack, host._redo_stack, host)
         assert [line.post_filter_override for line in track.lines] == [old, None]
         redo_edit(host._undo_stack, host._redo_stack, host)
         assert [line.post_filter_override for line in track.lines] == [chosen, chosen]
+    finally:
+        panel.deleteLater()
+
+
+def test_apply_after_source_switch_keeps_new_track_untouched(qapp, monkeypatch):
+    panel = lyrics_list.LyricsPanel()
+    panel.set_track(TimingTrack(lines=[TimingLine(chars=[TimingChar("甲", 0)], end_ms=500)]))
+    other = TimingTrack(lines=[TimingLine(chars=[TimingChar("乙", 0)], end_ms=500)])
+    requests = []
+    panel.animationOverrideRequested.connect(lambda *args: requests.append(args))
+
+    def switch_then_apply(dialog):
+        dialog.show()
+        panel.set_track(other)
+        dialog.apply_button.click()
+        assert not dialog.isVisible()
+
+    try:
+        monkeypatch.setattr(lyrics_list._LineAnimationDialog, "exec", switch_then_apply)
+        panel._edit_animation_rows([0])
+        assert not requests
     finally:
         panel.deleteLater()

@@ -4343,13 +4343,15 @@ def test_line_edit_dialogs_are_released_after_each_use(qapp, monkeypatch):
     panel = lyrics_list.LyricsPanel()
     panel.set_track(_mixed_track())
     panel.set_role_options(["A", "B"])
-    results = iter([True, False] * 3)
+    results = iter([True, False] * 2)
+    def finish(dialog):
+        if not next(results):
+            return QDialog.DialogCode.Rejected
+        if isinstance(dialog, lyrics_list._LineAnimationDialog):
+            dialog.apply_button.click()
+        return QDialog.DialogCode.Accepted
     for dialog_type in (lyrics_list._CharRoleDialog, lyrics_list._LineAnimationDialog):
-        monkeypatch.setattr(
-            dialog_type, "exec",
-            lambda self: (QDialog.DialogCode.Accepted if next(results)
-                          else QDialog.DialogCode.Rejected),
-        )
+        monkeypatch.setattr(dialog_type, "exec", finish)
     emitted = []
     panel.charRolesChanged.connect(lambda *args: emitted.append(args))
     panel.animationOverrideRequested.connect(lambda *args: emitted.append(args))
@@ -4630,8 +4632,6 @@ def test_selected_rows_context_menu_sets_head_overrides(qapp, monkeypatch):
 def test_edit_animation_rows_emits_switch_signals(qapp, monkeypatch):
     # 双击特效列弹「逐行特效」：三组行级开关恒按选中值发信号（无「不修改」
     # 档，等值由宿主幂等吸收）；多行混合回退中性档（跟随默认/正向）。
-    from PyQt6.QtWidgets import QDialog
-
     panel = lyrics_list.LyricsPanel()
     track = TimingTrack(
         lines=[
@@ -4647,7 +4647,7 @@ def test_edit_animation_rows_emits_switch_signals(qapp, monkeypatch):
     monkeypatch.setattr(
         lyrics_list._LineAnimationDialog,
         "exec",
-        lambda self: QDialog.DialogCode.Accepted,
+        lambda self: self.apply_button.click(),
     )
     captured: dict[str, object] = {
         "override": None, "volume": None, "lit": None, "wipe": None,

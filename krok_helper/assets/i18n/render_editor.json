@@ -123,6 +123,7 @@
     "布局": ["Layout", "レイアウト"],
     "布局：{layout_name}": ["Layout: {layout_name}", "レイアウト：{layout_name}"],
     "常用画布格式：选择后自动填充宽高；手动改宽高则变为「自定义」。\n{sizes}": ["Choose a canvas preset to set width and height. Editing either dimension selects Custom.\n{sizes}", "プリセットを選ぶと幅・高さが設定されます。手動変更すると「カスタム」に切り替わります。\n{sizes}"],
+    "应用": ["Apply", "適用"],
     "应用到 {value} 页，共 {affected_lines} 行。": ["Apply to {value} pages ({affected_lines} lines).", "{value} ページ、計 {affected_lines} 行に適用します。"],
     "应用到所选 {rows} 行": ["Apply to {rows} selected lines", "選択した {rows} 行に適用"],
     "应用布局": ["Apply layout", "レイアウトを適用"],

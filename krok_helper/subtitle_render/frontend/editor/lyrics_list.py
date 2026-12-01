@@ -329,7 +329,7 @@ class _LineAnimationDialog(EditorDialogLanguage, ModelessDialog):
         root.addWidget(self._navigation)
         self._pages = QStackedWidget(self)
         root.addWidget(self._pages)
-        # 三组样式均展开时允许滚动动画内容，底部的确认按钮始终可见。
+        # 三组样式均展开时允许滚动动画内容，底部的应用按钮始终可见。
         animation_scroll = QScrollArea(self._pages)
         animation_scroll.setWidgetResizable(True)
         animation_scroll.setFrameShape(QFrame.Shape.NoFrame)
@@ -482,11 +482,10 @@ class _LineAnimationDialog(EditorDialogLanguage, ModelessDialog):
         buttons = QHBoxLayout()
         buttons.addStretch(1)
         cancel = caption(FluentPushButton("取消", self))
-        confirm = caption(FluentPrimaryPushButton("确定", self))
+        self.apply_button = caption(FluentPrimaryPushButton("应用", self))
         cancel.clicked.connect(self.reject)
-        confirm.clicked.connect(self.accept)
         buttons.addWidget(cancel)
-        buttons.addWidget(confirm)
+        buttons.addWidget(self.apply_button)
         root.addLayout(buttons)
 
         self._inherit_check.toggled.connect(self._sync_enabled)
@@ -3765,35 +3764,45 @@ class LyricsPanel(DropPanel):
                 None,
             ),
         )
-        try:
-            before = (dialog.animation_override(), dialog.volume_host_value(),
-                      dialog.lit_host_value(), dialog.wipe_reverse_value())
-            filters = dialog._post_filter
-            filter_before = (filters.mode.currentData(), filters.value())
-            if dialog.exec() != QDialog.DialogCode.Accepted:
+        track = self._track
+        source = self.current_source_index()
+        filters = dialog._post_filter
+
+        def animation_values():
+            return (dialog.animation_override(), dialog.volume_host_value(),
+                    dialog.lit_host_value(), dialog.wipe_reverse_value())
+
+        before = animation_values()
+        filter_before = (filters.mode.currentData(), filters.value())
+
+        def apply_changes():
+            nonlocal before, filter_before
+            # 弹窗允许操作主窗口。换源或重排行后不能把旧行号应用到新内容。
+            if (self._track is not track or self.current_source_index() != source or self._title_mode
+                    or any(row >= len(track.lines) or track.lines[row] is not line
+                           for row, line in zip(valid_rows, lines))):
+                dialog.reject()
                 return
-            target_rows = list(valid_rows)
-            override = dialog.animation_override()
-            volume_host = dialog.volume_host_value()
-            lit_host = dialog.lit_host_value()
-            wipe_reverse = bool(dialog.wipe_reverse_value())
+            values = animation_values()
             filter_mode, post_filter = filters.mode.currentData(), filters.value()
             filter_changed = filter_mode != "keep" and (filter_mode, post_filter) != filter_before
-            # 批选时只碰后期，不能把第一行的动画和默认挂载状态写到其余行。
             editing_filter = filter_changed or dialog._pages.currentWidget() is filters
+            if filter_changed:
+                self.postFilterOverrideRequested.emit(valid_rows, post_filter)
+            # 只调后期时保留每行原有的动画与开关；动画页仍支持统一选中行。
+            signals = (self.animationOverrideRequested, self.volumeHostRequested,
+                       self.litHostRequested, self.wipeReverseRequested)
+            for signal, value, previous in zip(signals, values, before):
+                if not editing_filter or value != previous:
+                    signal.emit(valid_rows, value)
+            before = values
+            filter_before = (filter_mode, post_filter)
+
+        dialog.apply_button.clicked.connect(apply_changes)
+        try:
+            dialog.exec()
         finally:
             _release_dialog(dialog)
-        if filter_changed:
-            self.postFilterOverrideRequested.emit(target_rows, post_filter)
-        # 原有动画编辑保留批量统一的行为；同时修改两页时逐项派发实际改过的字段。
-        if not editing_filter or override != before[0]:
-            self.animationOverrideRequested.emit(target_rows, override)
-        if not editing_filter or volume_host != before[1]:
-            self.volumeHostRequested.emit(target_rows, volume_host)
-        if not editing_filter or lit_host != before[2]:
-            self.litHostRequested.emit(target_rows, lit_host)
-        if not editing_filter or wipe_reverse != before[3]:
-            self.wipeReverseRequested.emit(target_rows, wipe_reverse)
 
     def _edit_char_roles(self, row: int) -> None:
         """打开行内逐字符角色编辑器，确定后按整行标签列表发给宿主。"""
