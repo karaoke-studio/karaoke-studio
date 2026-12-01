@@ -61,17 +61,28 @@ struct SweepAxis {
     }
 };
 
-SweepAxis sweepAxis(const SkCanvas& canvas, bool entering, bool vertical, bool reverse) {
-    if (entering) {
-        // 入场的消散比例由 1 降至 0；沿屏幕向左的消散轨迹倒放，碎屑与显字锋面便都向右。
-        const auto matrix = canvas.getTotalMatrix();
-        const float x = matrix.getScaleX(), y = matrix.getSkewX();
-        const float scale = std::hypot(x, y);
-        if (scale > 0.f) return {{x / scale, y / scale}, {-y / scale, x / scale}, true};
-        return {{1.f, 0.f}, {0.f, 1.f}, true};
+SweepAxis sweepAxis(const SkCanvas& canvas, const VisualExit& effect, bool lineVertical, bool lineReverse) {
+    const auto dir = effect.direction;
+    const bool writing = dir == VisualSweepDirection::Writing;
+    const bool vertical = writing ? lineVertical : dir == VisualSweepDirection::Up || dir == VisualSweepDirection::Down;
+    // 燃烧退场沿书写方向时遵从原有反向行；入场倒放消散比例，需要翻转内部扫描轴。
+    const bool negative = writing ? (!effect.entering && effect.kind == VisualExitKind::Burn && lineReverse)
+                                  : dir == VisualSweepDirection::Left || dir == VisualSweepDirection::Up;
+    const bool reverse = negative != effect.entering;
+    SweepAxis axis = vertical ? SweepAxis{{0.f, 1.f}, {1.f, 0.f}, reverse}
+                              : SweepAxis{{1.f, 0.f}, {0.f, 1.f}, reverse};
+    // 风化退场的四个旧档位在行局部坐标中生效，保留已有工程旋转视口后的运动。
+    if (writing || (!effect.entering && effect.kind == VisualExitKind::Wind)) return axis;
+    // 明确指定的入场方向和燃烧退场方向使用画面坐标，将扫描轴投回歌词图层。
+    const auto matrix = canvas.getTotalMatrix();
+    const float x = vertical ? matrix.getSkewY() : matrix.getScaleX();
+    const float y = vertical ? matrix.getScaleY() : matrix.getSkewX();
+    const float scale = std::hypot(x, y);
+    if (scale > 0.f) {
+        axis.along = {x / scale, y / scale};
+        axis.across = vertical ? SkVector{y / scale, -x / scale} : SkVector{-y / scale, x / scale};
     }
-    return vertical ? SweepAxis{{0.f, 1.f}, {1.f, 0.f}, reverse}
-                    : SweepAxis{{1.f, 0.f}, {0.f, 1.f}, reverse};
+    return axis;
 }
 
 void drawBlocks(SkCanvas& canvas, const SkImage& source, const SkRect& ink, float p, float em,
@@ -242,10 +253,10 @@ void VisualExit::composite(SkCanvas& canvas, const SkImage& source, const SkRect
     case VisualExitKind::Wind:
     case VisualExitKind::Digital:
         drawBlocks(canvas, source, ink, progress, em, kind == VisualExitKind::Wind,
-                   sweepAxis(canvas, entering, windVertical, windReverse), gridBudgetArea);
+                   sweepAxis(canvas, *this, vertical, reverse), gridBudgetArea);
         break;
     case VisualExitKind::Crystal: drawCrystal(canvas, source, ink, progress, em, gridBudgetArea); break;
-    case VisualExitKind::Burn: drawBurn(canvas, source, ink, progress, em, sweepAxis(canvas, entering, vertical, reverse)); break;
+    case VisualExitKind::Burn: drawBurn(canvas, source, ink, progress, em, sweepAxis(canvas, *this, vertical, reverse)); break;
     case VisualExitKind::None: break;
     }
 }

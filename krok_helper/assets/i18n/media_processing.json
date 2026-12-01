@@ -716,6 +716,7 @@
     "Skia 页面位移窗口无效或重叠": ["Skia: Page offset windows are invalid or overlap", "Skia：ページの移動区間が無効か、互いに重なっています"],
     "Skia 预览场景必须为 JSON 对象": ["Skia: The preview scene must be a JSON object", "Skia：プレビューシーンは JSON オブジェクトで指定してください"],
     "Skia 风化动画方向无效": ["Skia: Invalid weathering animation direction", "Skia：風化アニメーションの方向が無効です"],
+    "Skia 风化或燃烧动画方向无效": ["Skia: Invalid direction for wind or burn animation.", "Skia：風化または焼失アニメーションの方向が無効です。"],
     "Skia: 场景配置缺少规范布局或包含嵌套来源": ["Skia: The scene lacks a canonical layout or contains nested sources", "Skia：シーンに規定のレイアウトがないか、ソースが入れ子になっています"],
     "不能从 owner 回调同步关闭所属 session": ["Cannot close the session synchronously from its owner callback", "所有者のコールバックからセッションを同期的に閉じることはできません"],
     "冰透流光纹理初始化失败": ["Could not initialize the ice shimmer texture", "氷の光沢テクスチャを初期化できません"],

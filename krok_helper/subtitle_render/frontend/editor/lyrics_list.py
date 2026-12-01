@@ -118,7 +118,7 @@ from krok_helper.subtitle_render.frontend.dialogs.fluent_dialogs import (
 from krok_helper.subtitle_render.domain.effect_catalog import effect_label, effect_options
 from krok_helper.subtitle_render.domain.timing import (
     WIND_DIRECTION_LABELS,
-    resolved_wind_direction,
+    visual_direction_field,
     GuideSymbol,
     LineAnimationOverride,
     LinePostFilterOverride,
@@ -146,6 +146,8 @@ from krok_helper.subtitle_render.domain.models import (
 from krok_helper.subtitle_render.frontend.properties.controls.effect_preview import make_effect_preview_combo
 from krok_helper.subtitle_render.frontend.properties.controls.effect_variants import make_variant_field
 from krok_helper.subtitle_render.frontend.properties.controls.grouped_animation_combo import (
+    ANIMATION_DIRECTION_TITLES,
+    DIRECTION_PREVIEW_PROPERTIES,
     ENTRY_ANIMATION_GROUPS,
     EXIT_ANIMATION_GROUPS,
     GroupedAnimationComboBox,
@@ -153,6 +155,7 @@ from krok_helper.subtitle_render.frontend.properties.controls.grouped_animation_
 from krok_helper.subtitle_render.frontend.widgets.theme import palette, themed
 from krok_helper.subtitle_render.frontend.editor.line_post_filter import LinePostFilterEditor
 from krok_helper.subtitle_render.frontend.properties.controls.page_navigation import PropertyPageNavigation
+from krok_helper.subtitle_render.frontend.properties.text import bind as bind_property_text, caption as property_caption
 
 COL_LANE = 0
 COL_ROLE = 1
@@ -354,11 +357,7 @@ class _LineAnimationDialog(EditorDialogLanguage, ModelessDialog):
             choice(self._preset_combo, label, userData=value)
         self._entry_combo = GroupedAnimationComboBox(ENTRY_ANIMATION_GROUPS, self)
         self._exit_combo = GroupedAnimationComboBox(EXIT_ANIMATION_GROUPS, self)
-        self._wind_combo = _StableFluentComboBox(self)
-        bind(self._wind_combo.setToolTip, "选择退场碎屑飘向哪一侧；入场时碎屑从同一侧回到笔画。")
-        choice(self._wind_combo, "跟随全局", userData="inherit")
-        for key, label in WIND_DIRECTION_LABELS.items():
-            choice(self._wind_combo, label, context="RenderProperties", userData=key)
+        self._animation_direction_combos = {}
         for label, value in effect_options("entry"):
             choice(self._entry_combo, label, context="RenderProperties", userData=value)
         for label, value in effect_options("exit"):
@@ -426,23 +425,44 @@ class _LineAnimationDialog(EditorDialogLanguage, ModelessDialog):
             choices.addWidget(make_variant_field(combo, scope))
             form.addRow(caption(QLabel(label)), choices)
 
+        def add_direction_rows(is_entry: bool) -> None:
+            """本行可以分别覆盖每个效果的入退场方向，未设置时随当前全局值。"""
+            for kind in DIRECTION_PREVIEW_PROPERTIES:
+                name = visual_direction_field(kind, is_entry)
+                picker = _StableFluentComboBox(self)
+                choice(picker, "跟随全局", userData="inherit")
+                for key, label in WIND_DIRECTION_LABELS.items():
+                    choice(picker, label, context="RenderProperties", userData=key)
+                self._set_combo_value(picker, getattr(override, name, None) or "inherit")
+                form.addRow(property_caption(QLabel(ANIMATION_DIRECTION_TITLES[name])), picker)
+                self._animation_direction_combos[name] = picker
+
         form.addRow(caption(QLabel("快捷组合")), self._preset_combo)
         add_animation_row("入场", self._entry_combo, "entry")
+        add_direction_rows(True)
         form.addRow(caption(QLabel("入场时长")), self._entry_duration)
         add_animation_row("退场", self._exit_combo, "exit")
-        form.addRow(caption(QLabel("风化退场方向")), self._wind_combo)
-        self._set_combo_value(self._wind_combo, override.wind_exit_direction if override and override.wind_exit_direction else "inherit")
+        add_direction_rows(False)
+        self._wind_combo = self._animation_direction_combos["wind_exit_direction"]
+        bind_property_text(self._wind_combo.setToolTip, "选择退场时笔画碎屑飘向的方向。")
 
-        def sync_wind(*_):
-            """按本行退场选择显示风向，同步退场菜单中的碎屑样片。"""
-            form.setRowVisible(self._wind_combo, self._exit_combo.currentData() == "wind_dissolve")
-            chosen = self._wind_combo.currentData()
-            direction = style.wind_exit_direction if chosen == "inherit" else chosen
-            self._exit_combo.setProperty("windDirection", resolved_wind_direction(direction, style.vertical))
+        def sync_directions(*_):
+            """只显示选中动画的方向，悬停其他效果时也读它自己的逐行或全局设置。"""
+            visible_fields = {
+                visual_direction_field(self._entry_combo.currentData(), True),
+                visual_direction_field(self._exit_combo.currentData(), False),
+            }
+            directions = {}
+            for name, picker in self._animation_direction_combos.items():
+                form.setRowVisible(picker, name in visible_fields)
+                value = picker.currentData()
+                directions[name] = getattr(style, name) if value == "inherit" else value
+            for combo in (self._entry_combo, self._exit_combo):
+                combo.set_preview_directions(directions, style.vertical)
 
-        self._exit_combo.currentIndexChanged.connect(sync_wind)
-        self._wind_combo.currentIndexChanged.connect(sync_wind)
-        sync_wind()
+        for combo in (self._entry_combo, self._exit_combo, *self._animation_direction_combos.values()):
+            combo.currentIndexChanged.connect(sync_directions)
+        sync_directions()
         form.addRow(caption(QLabel("退场时长")), self._exit_duration)
         form.addRow(caption(QLabel("唱字特效")), self._karaoke_combo)
         add_animation_row("唱字装饰粒子", self._sing_combo, "sing_fx")
@@ -515,7 +535,7 @@ class _LineAnimationDialog(EditorDialogLanguage, ModelessDialog):
             self._preset_combo,
             self._entry_duration,
             self._exit_combo,
-            self._wind_combo,
+            *self._animation_direction_combos.values(),
             self._exit_duration,
             self._karaoke_combo,
             self._sing_combo,
@@ -552,10 +572,11 @@ class _LineAnimationDialog(EditorDialogLanguage, ModelessDialog):
             entry_duration_ms=self._entry_duration.value(),
             exit_anim=str(self._exit_combo.currentData() or "none"),
             exit_duration_ms=self._exit_duration.value(),
-            wind_exit_direction=(None if self._wind_combo.currentData() == "inherit" else self._wind_combo.currentData()),
             karaoke_anim=str(self._karaoke_combo.currentData() or "inherit"),
             sing_fx=str(self._sing_combo.currentData() or "inherit"),
             scanline_enabled=self.scanline_value(),
+            **{name: picker.currentData() for name, picker in self._animation_direction_combos.items()
+               if picker.currentData() != "inherit"},
         )
 
 

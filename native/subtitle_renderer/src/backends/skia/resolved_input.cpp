@@ -26,9 +26,9 @@
 #include <map>
 namespace krok::subtitle::native {
 namespace {
-// 入场与退场使用相同的效果和风向；开唱/唱完两个时间边界分别取自规范歌词时间轴。
+// 旧场景只记录风化退场的方向；缺少方向的入场沿画面向右，退场沿原书写轴。
 ::subtitle::skia::VisualExit resolveVisualTransition(const QJsonValue& value, float fontPx,
-                                                     bool vertical, int singingBoundaryMs) {
+                                                     bool entering, int singingBoundaryMs) {
     ::subtitle::skia::VisualExit effect;
     effect.fontPx = fontPx;
     if (value.isUndefined()) return effect;
@@ -40,13 +40,15 @@ namespace {
         throw BackendError("Skia 字幕视觉动画类型或时长无效");
     effect.durationMs = int(duration);
     effect.singingBoundaryMs = singingBoundaryMs;
-    if (effect.kind == ::subtitle::skia::VisualExitKind::Wind) {
-        const auto direction = spec.value("direction").toString(QStringLiteral("writing"));
-        if (direction != "writing" && direction != "left" && direction != "right"
-            && direction != "up" && direction != "down")
-            throw BackendError("Skia 风化动画方向无效");
-        effect.windVertical = direction == "writing" ? vertical : direction == "up" || direction == "down";
-        effect.windReverse = direction == "left" || direction == "up";
+    using ::subtitle::skia::VisualExitKind;
+    using ::subtitle::skia::VisualSweepDirection;
+    if (effect.kind == VisualExitKind::Wind || effect.kind == VisualExitKind::Burn) {
+        const auto direction = spec.value("direction").toString(entering ? QStringLiteral("right") : QStringLiteral("writing"));
+        if (direction == "left") effect.direction = VisualSweepDirection::Left;
+        else if (direction == "right") effect.direction = VisualSweepDirection::Right;
+        else if (direction == "up") effect.direction = VisualSweepDirection::Up;
+        else if (direction == "down") effect.direction = VisualSweepDirection::Down;
+        else if (direction != "writing") throw BackendError("Skia 风化或燃烧动画方向无效");
     }
     return effect;
 }
@@ -245,8 +247,8 @@ void solidUndecodableDecorationImages(RenderScene& scene) {
         if (cells.size() != int(line.chars.size()) || intervals.size() != cells.size() || (totalCells += cells.size()) > 65536)
             throw BackendError("Skia 最终布局与解析计时单元不一致或超限");
         ::subtitle::skia::ResolvedLine prepared{{}, line.displayWindows[0].startMs, line.displayWindows[0].endMs};
-        prepared.visualEntry = resolveVisualTransition(source.value("visual_entry"), style.fontSize, style.vertical, line.startMs);
-        prepared.visualExit = resolveVisualTransition(source.value("visual_exit"), style.fontSize, style.vertical, line.endMs);
+        prepared.visualEntry = resolveVisualTransition(source.value("visual_entry"), style.fontSize, true, line.startMs);
+        prepared.visualExit = resolveVisualTransition(source.value("visual_exit"), style.fontSize, false, line.endMs);
         if (projected.lineBand.enabled) {
             const auto rect = source.value("line_band_rect").toArray();
             if (rect.size() != 4 || std::ranges::any_of(rect, [](const auto& value) {

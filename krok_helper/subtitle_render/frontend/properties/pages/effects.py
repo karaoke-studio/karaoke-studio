@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any, Callable
 
-from PyQt6.QtCore import Qt
+from PyQt6.QtCore import QSignalBlocker, Qt
 from PyQt6.QtWidgets import QFrame, QHBoxLayout, QLabel, QVBoxLayout, QWidget
 from qfluentwidgets import (
     CheckBox,
@@ -16,7 +16,7 @@ from qfluentwidgets import (
 
 from krok_helper.subtitle_render.domain.band_presets import BAND_PRESETS
 from krok_helper.subtitle_render.domain.effect_catalog import effect_options
-from krok_helper.subtitle_render.domain.timing import WIND_DIRECTION_LABELS, resolved_wind_direction
+from krok_helper.subtitle_render.domain.timing import VISUAL_DIRECTION_DEFAULTS, WIND_DIRECTION_LABELS
 from krok_helper.subtitle_render.domain.models import (
     POST_FILTER_CATEGORY_TABS,
     POST_FILTER_GROUPS,
@@ -40,6 +40,7 @@ from krok_helper.subtitle_render.frontend.properties.controls.effect_preview imp
 )
 from krok_helper.subtitle_render.frontend.properties.controls.effect_variants import make_variant_field
 from krok_helper.subtitle_render.frontend.properties.controls.grouped_animation_combo import (
+    ANIMATION_DIRECTION_TITLES,
     AnimationGroupSpec,
     ENTRY_ANIMATION_GROUPS,
     EXIT_ANIMATION_GROUPS,
@@ -592,12 +593,22 @@ class EffectsPropertyPageBuilder:
             "退场动画 / 时长", host._exit_animation_row,
             make_variant_field(host._exit_anim_combo, "exit"),
         )
-        host._wind_direction_combo = self._animation_combo(
-            section, tuple((label, key) for key, label in WIND_DIRECTION_LABELS.items()), "wind_exit_direction"
-        )
-        host._wind_direction_field = property_field("风化退场方向", host._wind_direction_combo)
+        # 每个效果、每个阶段保留自己的方向，隐藏输入框不会清空另一项已选的值。
+        direction_options = tuple((label, key) for key, label in WIND_DIRECTION_LABELS.items())
+        host._animation_direction_combos = {}
+        host._animation_direction_fields = {}
+        for name, title in ANIMATION_DIRECTION_TITLES.items():
+            combo = self._animation_combo(section, direction_options, name)
+            with QSignalBlocker(combo):
+                combo.setCurrentIndex(combo.findData(VISUAL_DIRECTION_DEFAULTS[name]))
+            field = property_field(title, combo)
+            field.hide()
+            host._animation_direction_combos[name] = combo
+            host._animation_direction_fields[name] = field
+        # 原风化退场控件仍可由旧的属性面板调用方定位。
+        host._wind_direction_combo = host._animation_direction_combos["wind_exit_direction"]
+        host._wind_direction_field = host._animation_direction_fields["wind_exit_direction"]
         bind(host._wind_direction_combo.setToolTip, "选择退场时笔画碎屑飘向的方向。")
-        host._wind_direction_field.hide()
 
         host._karaoke_anim_combo = make_effect_preview_combo(
             "karaoke_anim",
@@ -1009,18 +1020,18 @@ class EffectsPropertyPageBuilder:
         )
         for control in (host._section_head_anim_combo, host._section_tail_anim_combo, host._section_edge_both_check):
             control.setEnabled(False)
-        exit_combos = (host._exit_anim_combo, host._section_tail_anim_combo)
-
-        def sync_wind_controls(*_):
-            """菜单悬停样片沿用工程的风化方向与横竖排设置。"""
+        def sync_animation_directions(*_):
+            """全局和段首段尾的菜单样片读取本阶段方向，并立即响应横竖排切换。"""
             vertical = getattr(getattr(host, "_style", None), "vertical", False)
-            direction = resolved_wind_direction(host._wind_direction_combo.currentData(), vertical)
-            for combo in exit_combos:
-                combo.setProperty("windDirection", direction)
+            directions = {name: combo.currentData() for name, combo in host._animation_direction_combos.items()}
+            for combo in (host._entry_anim_combo, host._exit_anim_combo,
+                          host._section_head_anim_combo, host._section_tail_anim_combo):
+                combo.set_preview_directions(directions, vertical)
 
-        host._wind_direction_combo.currentIndexChanged.connect(sync_wind_controls)
-        host._sync_wind_controls = sync_wind_controls
-        sync_wind_controls()
+        for combo in host._animation_direction_combos.values():
+            combo.currentIndexChanged.connect(sync_animation_directions)
+        host._sync_animation_directions = sync_animation_directions
+        sync_animation_directions()
         # 扫字线单独成栏：参数行、形态、特效都归入上面的「扫字线」卡片，
         # 不再挤在入退场/唱字动画网格里。
         host._scanline_scope_row = QWidget(host._scanline_section)

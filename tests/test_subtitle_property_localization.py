@@ -1,6 +1,7 @@
 from PyQt6.QtCore import QEvent, QPoint, QTranslator, Qt
 from PyQt6.QtGui import QColor
 from PyQt6.QtTest import QTest
+from PyQt6.QtWidgets import QFormLayout, QLabel
 
 from krok_helper import localization
 from krok_helper.subtitle_render.domain.models import Style, TitleOverlay
@@ -17,6 +18,58 @@ def _use_catalog(monkeypatch, language):
         translator = QTranslator()
         assert translator.load(str(localization._CATALOG_DIR / f"workbench.{language}.qm"))
     monkeypatch.setattr(localization, "_catalog", translator)
+
+
+def test_wind_and_burn_directions_survive_language_change(qapp, monkeypatch):
+    """在已打开的全局、段首尾和逐行设置中切换语言，检查标题、方向值与工程写回。"""
+    from krok_helper.subtitle_render.domain.timing import LineAnimationOverride
+    from krok_helper.subtitle_render.frontend.editor.lyrics_list import _LineAnimationDialog
+
+    _use_catalog(monkeypatch, "zh_CN")
+    style = Style(entry_anim="wind_dissolve", exit_anim="burn_erosion",
+                  section_edge_anim_enabled=True, section_head_anim="burn_erosion", section_tail_anim="wind_dissolve",
+                  wind_entry_direction="left", burn_exit_direction="up",
+                  burn_entry_direction="right", wind_exit_direction="down")
+    panel = PropertyPanel()
+    panel.set_style(style)
+    dialog = _LineAnimationDialog(style, LineAnimationOverride(
+        entry_anim="burn_erosion", exit_anim="wind_dissolve", burn_entry_direction="up"))
+    names = {"wind_entry_direction": "风化入场方向", "burn_entry_direction": "燃烧入场方向",
+             "wind_exit_direction": "风化退场方向", "burn_exit_direction": "燃烧退场方向"}
+    writes = []
+    panel.styleChanged.connect(writes.append)
+    try:
+        for language in ("en_US", "ja_JP", "zh_CN"):
+            _use_catalog(monkeypatch, language)
+            # 工作台切换语言时由字幕主窗口主动重译属性面板，独立逐行弹窗接收 Qt 事件。
+            retranslate_properties(panel)
+            qapp.sendEvent(dialog, QEvent(QEvent.Type.LanguageChange))
+            for name, title in names.items():
+                picker = panel._animation_direction_combos[name]
+                field = panel._animation_direction_fields[name]
+                assert not field.isHidden()
+                translated = str(t(title))
+                if language != "zh_CN":
+                    assert translated != title
+                assert field.findChild(QLabel).text() == translated
+                assert picker.currentData() == getattr(style, name)
+                line_picker = dialog._animation_direction_combos[name]
+                form = next(form for form in dialog.findChildren(QFormLayout) if form.labelForField(line_picker))
+                assert form.labelForField(line_picker).text() == translated
+                assert line_picker.itemText(line_picker.findData("left")) == picker.itemText(picker.findData("left"))
+                assert line_picker.itemText(line_picker.findData("left")) == str(t("向左"))
+            assert dialog.animation_override().burn_entry_direction == "up"
+            assert dialog.animation_override().wind_exit_direction is None
+        assert not writes
+        # 手动改动入场只更新所选效果的入场值。
+        picker = panel._animation_direction_combos["wind_entry_direction"]
+        picker.setCurrentIndex(picker.findData("down"))
+        assert panel.subtitle_style.wind_entry_direction == "down" and panel.subtitle_style.burn_exit_direction == "up"
+    finally:
+        dialog.close()
+        panel.close()
+        dialog.deleteLater()
+        panel.deleteLater()
 
 
 def test_role_sample_window_keeps_geometry_custom_name_and_render_on_language_change(qapp, monkeypatch):

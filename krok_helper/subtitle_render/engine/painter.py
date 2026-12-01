@@ -38,7 +38,7 @@ from typing import Hashable, Optional
 
 import numpy as np
 from krok_helper.subtitle_render.engine.render.effects.energy_pulse import paint_energy_pulse
-from krok_helper.subtitle_render.domain.timing import VISUAL_EXIT_LABELS
+from krok_helper.subtitle_render.domain.timing import VISUAL_EXIT_LABELS, visual_direction_field
 from krok_helper.subtitle_render.engine.render.effects.visual_exit import (
     entry_reverse_phase, exit_progress, paint_visual_exit_layer,
 )
@@ -3581,9 +3581,11 @@ def _paint_line(
             end = display_end_ms if display_end_ms is not None else _line_end_ms(line)
             progress = exit_progress(t_ms, _line_end_ms(line), end, style.exit_fade_ms)
         if progress > 0:
+            field = visual_direction_field(kind, is_entry)
+            direction = getattr(style, field) if field else None
             paint_visual_exit_layer(
                 target, draw_content, kind, progress, style.font_size_px,
-                style.vertical, style.wind_exit_direction, is_entry=is_entry,
+                style.vertical, direction, is_entry=is_entry,
             )
             return
         paint_noise_layer(target, draw_content, level, style.font_size_px, img_h)

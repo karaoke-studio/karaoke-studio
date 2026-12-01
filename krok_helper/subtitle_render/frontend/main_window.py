@@ -345,6 +345,7 @@ from krok_helper.subtitle_render.settings.screen import (
 )
 from krok_helper.subtitle_render.frontend.widgets.workspace_switcher import WorkspaceSwitcher
 from krok_helper.subtitle_render.domain.timing import (
+    VISUAL_DIRECTION_DEFAULTS,
     assign_role_to_track_rows,
     remap_track_role_labels,
     GuideSymbol,
@@ -929,7 +930,7 @@ _RENDER_ONLY_ANIM_STYLE_FIELDS: frozenset[str] = frozenset({
     "wipe_feather_px",
     "post_filter_enabled",
     "post_filter_kind",
-    "wind_exit_direction",
+    *VISUAL_DIRECTION_DEFAULTS,
     "post_filter_trigger",
     "post_filter_strength_pct",
     "post_filter_param_pct",

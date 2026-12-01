@@ -9,7 +9,7 @@ from hashlib import sha256
 from krok_helper.messages import SourceMessage
 from krok_helper.subtitle_render.domain.gradient_path import rgba
 from krok_helper.subtitle_render.domain.models import style_for_track
-from krok_helper.subtitle_render.domain.timing import VISUAL_EXIT_LABELS
+from krok_helper.subtitle_render.domain.timing import VISUAL_DIRECTION_DEFAULTS, VISUAL_EXIT_LABELS, visual_direction_field
 from krok_helper.subtitle_render.engine.layout.layout_context import layout_pass
 from krok_helper.subtitle_render.engine.layout.display.section_edges import section_edge_context
 from krok_helper.subtitle_render.engine.layout.line.style import style_for_line
@@ -318,8 +318,12 @@ def _build_source_ir(track, style, *, measure, resolve_font, title_geometry=None
             kind = source[anim_key]
             if kind in VISUAL_EXIT_LABELS:
                 effect = {'kind': kind, 'duration_ms': source[duration_key]}
-                if kind == 'wind_dissolve' and phase == 'exit':
-                    effect['direction'] = item.animation_style.wind_exit_direction
+                field = visual_direction_field(kind, phase == 'entry')
+                if field:
+                    direction = getattr(item.animation_style, field)
+                    # 旧场景省略入场方向和燃烧退场方向。与原默认相同时沿用该格式。
+                    if field == 'wind_exit_direction' or direction != VISUAL_DIRECTION_DEFAULTS[field]:
+                        effect['direction'] = direction
                 visual_transitions[index, f'visual_{phase}'] = effect
                 source[anim_key], source[duration_key] = 'none', 0
     project_vector_guide_roles(ir, prepared[0].plan.lines)

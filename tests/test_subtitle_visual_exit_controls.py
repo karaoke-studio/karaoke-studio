@@ -114,6 +114,35 @@ def test_line_override_preserves_wind_without_changing_other_lines(qapp):
         dialog.deleteLater()
 
 
+@pytest.mark.parametrize(("effect", "prefix", "property_name"), [
+    ("wind_dissolve", "wind", "windDirection"),
+    ("burn_erosion", "burn", "burnDirection"),
+])
+def test_line_edits_and_restores_each_animation_phase(qapp, effect, prefix, property_name):
+    """单行可反向进出，暂时换动画后保留方向，恢复继承时只清除所选阶段。"""
+    dialog = _LineAnimationDialog(Style(), LineAnimationOverride(entry_anim=effect, exit_anim=effect))
+    try:
+        entry_field, exit_field = f"{prefix}_entry_direction", f"{prefix}_exit_direction"
+        entry = dialog._animation_direction_combos[entry_field]
+        leave = dialog._animation_direction_combos[exit_field]
+        assert not entry.isHidden() and not leave.isHidden()
+        entry.setCurrentIndex(entry.findData("left"))
+        leave.setCurrentIndex(leave.findData("up"))
+        assert dialog._entry_combo.property(property_name) == "left"
+        assert dialog._exit_combo.property(property_name) == "up"
+        dialog._entry_combo.setCurrentIndex(dialog._entry_combo.findData("fade"))
+        assert entry.isHidden() and not leave.isHidden()
+        dialog._entry_combo.setCurrentIndex(dialog._entry_combo.findData(effect))
+        restored = line_animation_override_from_dict(line_animation_override_to_dict(dialog.animation_override()))
+        assert getattr(restored, entry_field) == "left" and getattr(restored, exit_field) == "up"
+        leave.setCurrentIndex(leave.findData("inherit"))
+        saved = line_animation_override_to_dict(dialog.animation_override())
+        assert saved[entry_field] == "left" and exit_field not in saved
+    finally:
+        dialog.close()
+        dialog.deleteLater()
+
+
 def _frame(kind, phase, direction="right"):
     """绘制两条不同高度的带色墨迹，涵盖正文/注音的实际透明空隙。"""
     image = QImage(200, 130, QImage.Format.Format_RGBA8888_Premultiplied)
@@ -194,8 +223,8 @@ def test_visual_entry_hover_matches_reverse_exit_ink(qapp, key):
 
 
 @pytest.mark.parametrize("key", ("wind_dissolve", "burn_erosion"))
-def test_directional_hover_reveals_left_side_first(qapp, key):
-    """带底色和注音的菜单样片也按屏幕横轴显字，退场风向不能改动它。"""
+def test_directional_hover_follows_selected_entry_direction(qapp, key):
+    """在相同相位调换入场方向，菜单样片应从屏幕另一侧开始显字。"""
     canvas = AnimationPreviewCanvas("entry", key)
     stage = QRect(0, 0, canvas.width(), canvas.height() - 12)
 
@@ -208,18 +237,17 @@ def test_directional_hover_reveals_left_side_first(qapp, key):
     try:
         blank, full = rgb(0), rgb(.7)
         mid_phase = .07 + .55 * .5
-        canvas.wind_direction = "up"
-        mid = rgb(mid_phase)
-        canvas.wind_direction = "right"
-        assert np.array_equal(mid, rgb(mid_phase))
+        attr = "wind_direction" if key == "wind_dissolve" else "burn_direction"
         # 以空场为基准消除背景、基准线和边框，只比较最终字形左右两半的笔画像素。
         ink = np.abs(full - blank).max(axis=2) > 50
-        mid_ink = np.abs(mid - blank).max(axis=2) > 50
         half = ink.shape[1] // 2
-        left = mid_ink[:, :half][ink[:, :half]]
-        right = mid_ink[:, half:][ink[:, half:]]
-        assert left.size and right.size
-        assert left.mean() > right.mean() + .25, (left.mean(), right.mean())
+        for direction, sign in (("right", 1), ("left", -1)):
+            setattr(canvas, attr, direction)
+            mid_ink = np.abs(rgb(mid_phase) - blank).max(axis=2) > 50
+            left = mid_ink[:, :half][ink[:, :half]]
+            right = mid_ink[:, half:][ink[:, half:]]
+            assert left.size and right.size
+            assert sign * (left.mean() - right.mean()) > .25
     finally:
         canvas.close()
         canvas.deleteLater()

@@ -10,6 +10,7 @@ from PyQt6.QtWidgets import (
     QBoxLayout, QHBoxLayout, QLabel, QScrollArea, QSizePolicy, QStyle, QStyleOption, QToolButton, QVBoxLayout, QWidget,
 )
 
+from krok_helper.subtitle_render.domain.timing import visual_direction_field
 from krok_helper.subtitle_render.frontend.widgets.theme import palette, themed
 from ..text import bind, caption, t
 from .effect_variants import EffectVariantField
@@ -149,8 +150,10 @@ class AnimationCardBody(QWidget):
         host._animation_grid.add_widget(entry_field)
         host._animation_grid.add_widget(exit_field)
         root.addWidget(host._animation_grid)
-        self._exit_field = exit_field
-        self._tail_field = tail_field
+        self._direction_slots = (
+            (True, host._entry_anim_combo, entry_field, host._section_head_anim_combo, head_field),
+            (False, host._exit_anim_combo, exit_field, host._section_tail_anim_combo, tail_field),
+        )
 
         self.section_edges = _Disclosure("段首段尾", self)
         root.addWidget(self.section_edges)
@@ -199,8 +202,8 @@ class AnimationCardBody(QWidget):
 
         # 用户操作走原模型写入链；这里只读控件状态，同步折叠摘要与参数位置。
         for combo in (
-            host._karaoke_anim_combo, host._reverse_karaoke_anim_combo, host._exit_anim_combo,
-            host._section_head_anim_combo, host._section_tail_anim_combo, host._wind_direction_combo,
+            host._karaoke_anim_combo, host._reverse_karaoke_anim_combo, host._entry_anim_combo, host._exit_anim_combo,
+            host._section_head_anim_combo, host._section_tail_anim_combo,
             host._fx_sing_combo, host._zoom_pulse_curve_combo,
         ):
             combo.currentIndexChanged.connect(self.refresh)
@@ -249,13 +252,17 @@ class AnimationCardBody(QWidget):
                 section_summary += " · " + t("同时设置出入场")
         self.section_edges.set_summary(section_summary)
 
-        # 一份风向同时用于普通退场和段尾；全局没有风化时，参数随段尾出现。
-        global_wind = h._exit_anim_combo.currentData() == "wind_dissolve"
-        tail_wind = separate and h._section_tail_anim_combo.currentData() == "wind_dissolve"
-        wind_field = self._exit_field if global_wind or not tail_wind else self._tail_field
-        if h._wind_direction_field.parentWidget() is not wind_field:
-            wind_field.layout().addWidget(h._wind_direction_field)
-        h._wind_direction_field.setVisible(global_wind or tail_wind)
+        # 全局和段首尾共用同一组工程方向。只在段首尾选择的效果，就在对应段落下显示。
+        for is_entry, global_combo, global_slot, section_combo, section_slot in self._direction_slots:
+            global_field = visual_direction_field(global_combo.currentData(), is_entry)
+            section_field = visual_direction_field(section_combo.currentData(), is_entry) if separate else None
+            for kind in ("wind_dissolve", "burn_erosion"):
+                name = visual_direction_field(kind, is_entry)
+                control = h._animation_direction_fields[name]
+                slot = section_slot if name == section_field and name != global_field else global_slot
+                if control.parentWidget() is not slot:
+                    slot.layout().addWidget(control)
+                control.setVisible(name in (global_field, section_field))
 
         # 共用参数只建一份。正向启用时就近显示，反向独立启用时紧跟反向菜单；
         # 仅逐行采用放大的工程也能从细节入口访问，不必临时切换全局唱字动画。

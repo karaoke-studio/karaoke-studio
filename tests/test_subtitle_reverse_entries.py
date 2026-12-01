@@ -52,8 +52,13 @@ def mirror_source():
                           karaoke_colors=replace(style.karaoke_colors, after=style.karaoke_colors.before))
 
 
-def assert_left_reveals_first(mid, full):
-    """只在完整字形的实心区计数，按屏幕左右两侧各自的笔画面积归一化。"""
+def assert_sweep(mid, full, direction="right", *, entering=True):
+    """取锋面两侧的首尾三分之一，比较完整笔画中该帧仍可见的比例。"""
+    # 将屏幕纵轴暂作横轴。入场经过起点时显字，退场经过起点时消字。
+    if direction in ("up", "down"):
+        mid, full = mid.swapaxes(0, 1), full.swapaxes(0, 1)
+    if (direction in ("left", "up")) == entering:
+        mid, full = mid[:, ::-1], full[:, ::-1]
     ink = full[..., 3] > 128
     _, xs = np.nonzero(ink)
     assert xs.size
@@ -69,12 +74,12 @@ def assert_left_reveals_first(mid, full):
 
 
 def assert_transition_frames(frames, kind):
-    """风化、燃烧固定从左显字，另外两种动画仍逐帧核对入退场镜像。"""
+    """旧工程的风化、燃烧默认从左显字，另外两种动画仍逐帧核对入退场镜像。"""
     assert not frames[0].any() and not frames[9].any()
     assert frames[2][..., 3].any() and np.any(frames[2] != frames[4])
     assert np.array_equal(frames[2], frames[-1])
     if kind in ("wind_dissolve", "burn_erosion"):
-        assert_left_reveals_first(frames[2], frames[4])
+        assert_sweep(frames[2], frames[4])
     else:
         for index in range(1, 5):
             assert np.array_equal(frames[index], frames[9 - index]), index
@@ -93,6 +98,41 @@ def test_painter_entry_directions_and_mirrored_shapes(qapp, kind):
         data = canvas.constBits().asstring(canvas.sizeInBytes())
         frames.append(np.frombuffer(data, dtype=np.uint8).reshape(360, 640, 4))
     assert_transition_frames(frames, kind)
+
+
+def directional_scenes():
+    """同一句带注音的歌词用两个不同轴出入场，覆盖四个方向及两个独立配置字段。"""
+    track, base = mirror_source()
+    for kind, prefix in (("wind_dissolve", "wind"), ("burn_erosion", "burn")):
+        for entry, exit_ in (("left", "down"), ("right", "up"), ("down", "left"), ("up", "right")):
+            directions = {f"{prefix}_entry_direction": entry, f"{prefix}_exit_direction": exit_}
+            yield track, replace(base, entry_anim=kind, exit_anim=kind, **directions), entry, exit_
+
+
+def test_painter_four_sweep_directions(qapp):
+    """从整行 QPainter 取实际候唱与唱完帧，确认设置到的是显字或消字方向。"""
+    for track, style, entry, exit_ in directional_scenes():
+        frames = []
+        for time in (100, 200, 4300, 4400):
+            image = QImage(640, 360, QImage.Format.Format_RGBA8888_Premultiplied)
+            image.fill(0)
+            paint_frame(image, track, time, style, duration_ms=5000)
+            pixels = image.constBits().asstring(image.sizeInBytes())
+            frames.append(np.frombuffer(pixels, dtype=np.uint8).reshape(360, 640, 4))
+        assert_sweep(frames[0], frames[1], entry)
+        assert_sweep(frames[3], frames[2], exit_, entering=False)
+
+
+@pytest.mark.parametrize("target", ("raster", "gpu"))
+def test_skia_four_sweep_directions(binary, target):
+    """真实 sidecar 的 GPU 和 CPU 合成应处理相同的方向，并保证回拖得到相同画面。"""
+    with SkiaRendererProcess(binary, selection=selection(target)) as process:
+        for gen, (track, style, entry, exit_) in enumerate(directional_scenes(), 1):
+            configure(process, upper_ir(binary, (track, style), 1))
+            mid_in, full_in, full_out, mid_out, replay = collect(process, (100, 200, 4300, 4400, 100), generation=gen)[0]
+            assert_sweep(mid_in, full_in, entry)
+            assert_sweep(mid_out, full_out, exit_, entering=False)
+            assert np.array_equal(mid_in, replay)
 
 
 @pytest.mark.parametrize("target", ("raster", "gpu"))
@@ -127,7 +167,7 @@ def test_screen_direction_is_independent_of_writing_axis(binary, layout, rotatio
         for gen, kind in enumerate(("wind_dissolve", "burn_erosion"), 1):
             configure(process, upper_ir(binary, (track, replace(base, entry_anim=kind)), 1))
             mid, full, replay = collect(process, (100, 200, 100), generation=gen)[0]
-            assert_left_reveals_first(mid, full)
+            assert_sweep(mid, full)
             assert np.array_equal(mid, replay)
 
 

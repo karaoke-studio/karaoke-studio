@@ -7,13 +7,14 @@ class SkImage;
 
 namespace subtitle::skia {
 enum class VisualExitKind { None, Wind, Burn, Digital, Crystal };
+enum class VisualSweepDirection { Writing, Left, Right, Up, Down };
 
 struct VisualExit {
     VisualExitKind kind = VisualExitKind::None;
     int durationMs = 0;
     int singingBoundaryMs = 0;
     float fontPx = 40.f;
-    bool windVertical = false, windReverse = false;
+    VisualSweepDirection direction = VisualSweepDirection::Writing;
     bool entering = false;
 
     static VisualExitKind fromId(std::string_view id);

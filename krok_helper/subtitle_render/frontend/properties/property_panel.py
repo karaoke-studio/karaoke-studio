@@ -1733,10 +1733,9 @@ class PropertyPanel(QWidget):
                 )
             )
             self._sync_section_edge_controls()
-            self._wind_direction_combo.setCurrentIndex(
-                max(0, self._wind_direction_combo.findData(self._style.wind_exit_direction))
-            )
-            self._sync_wind_controls()
+            for field, combo in self._animation_direction_combos.items():
+                combo.setCurrentIndex(max(0, combo.findData(getattr(self._style, field))))
+            self._sync_animation_directions()
             self._sync_lit_controls()
             self._sync_line_band_controls()
             self._sync_subtitle_scheme_controls()
@@ -7500,7 +7499,7 @@ class PropertyPanel(QWidget):
         changes = result.changed_fields
         if "vertical" in changes:
             # “沿书写方向”的入退场样片需要随横竖排即时切换。
-            self._sync_wind_controls()
+            self._sync_animation_directions()
         if "vertical" in changes or any(field.startswith("lower_ruby_") for field in changes):
             self._sync_lower_ruby_controls()
         scheme_names_changed = previous_scheme_names != set(

@@ -56,6 +56,7 @@ from krok_helper.subtitle_render.domain.timing import (
     POST_FILTER_GROUPS,
     POST_FILTER_LABELS,
     POST_FILTER_TURBULENCE_PRESETS,
+    VISUAL_DIRECTION_DEFAULTS,
     VISUAL_EXIT_LABELS,
     normalized_wind_direction,
     ENTRY_FX_KINDS,
@@ -863,8 +864,11 @@ class StyleTimingConfig:
     section_edge_both_animations: bool
     section_head_anim: EntryAnimation
     section_tail_anim: ExitAnimation
-    # 保留旧时间配置构造器的默认值，供行级风向和全局动画统一合并。
-    wind_exit_direction: str = "writing"
+    # 时间配置和行覆盖使用同一组方向，旧工程缺失的字段读取各自历史默认值。
+    wind_exit_direction: str = VISUAL_DIRECTION_DEFAULTS["wind_exit_direction"]
+    wind_entry_direction: str = VISUAL_DIRECTION_DEFAULTS["wind_entry_direction"]
+    burn_entry_direction: str = VISUAL_DIRECTION_DEFAULTS["burn_entry_direction"]
+    burn_exit_direction: str = VISUAL_DIRECTION_DEFAULTS["burn_exit_direction"]
 
 
 _STYLE_TIMING_FIELDS = tuple(field.name for field in fields(StyleTimingConfig))
@@ -1266,8 +1270,13 @@ class Style:
     exit_fade_ms: int = 300
     """退场动画时长；在显示窗口结束前开始。"""
 
-    wind_exit_direction: str = "writing"
-    """退场碎屑的飘散方向；入场时沿相同轨迹回聚。保留旧工程的字段名。"""
+    wind_exit_direction: str = VISUAL_DIRECTION_DEFAULTS["wind_exit_direction"]
+    """风化退场的碎屑飘散方向；保留原有工程键和构造参数位置。"""
+
+    # 新参数仅按名称设置；旧代码按位置传入其后的唱字选项仍落在原字段上。
+    wind_entry_direction: str = field(default=VISUAL_DIRECTION_DEFAULTS["wind_entry_direction"], kw_only=True)
+    burn_entry_direction: str = field(default=VISUAL_DIRECTION_DEFAULTS["burn_entry_direction"], kw_only=True)
+    burn_exit_direction: str = field(default=VISUAL_DIRECTION_DEFAULTS["burn_exit_direction"], kw_only=True)
 
     karaoke_anim: KaraokeAnimation = "utopia"
     """唱字动画：inherit（兼容旧 Utopia）/ none / utopia / zoom_pulse。
@@ -1891,8 +1900,10 @@ def style_with_line_animation(style: Style, line: TimingLine) -> Style:
             "exit_anim": override.exit_anim,
             "exit_fade_ms": max(int(override.exit_duration_ms), 0),
         })
-        if override.wind_exit_direction is not None:
-            changes["wind_exit_direction"] = normalized_wind_direction(override.wind_exit_direction)
+        for name, default in VISUAL_DIRECTION_DEFAULTS.items():
+            direction = getattr(override, name)
+            if direction is not None:
+                changes[name] = normalized_wind_direction(direction, default)
     scanline_line_override: Optional[bool] = (
         override.scanline_enabled if override is not None else None
     )
@@ -3278,8 +3289,8 @@ def style_from_dict(payload: object, *, legacy_project: bool = False) -> Style:
                 }
                 else defaults.section_head_anim
             )
-        elif key == "wind_exit_direction":
-            changes[key] = normalized_wind_direction(value)
+        elif key in VISUAL_DIRECTION_DEFAULTS:
+            changes[key] = normalized_wind_direction(value, VISUAL_DIRECTION_DEFAULTS[key])
         elif key == "section_tail_anim":
             changes[key] = (
                 value

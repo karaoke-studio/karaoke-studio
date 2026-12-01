@@ -35,6 +35,15 @@ from .menu_category_tabs import MenuCategoryTabs
 from krok_helper.subtitle_render.domain.effect_catalog import (
     AnimationGroupSpec, ENTRY_ANIMATION_GROUPS, EXIT_ANIMATION_GROUPS,
 )
+from krok_helper.subtitle_render.domain.timing import resolved_wind_direction, visual_direction_field
+
+
+# 属性面板与逐行对话框共用标题和字段，菜单样片分别读取当前阶段的风向或火线方向。
+ANIMATION_DIRECTION_TITLES = {
+    "wind_entry_direction": "风化入场方向", "burn_entry_direction": "燃烧入场方向",
+    "wind_exit_direction": "风化退场方向", "burn_exit_direction": "燃烧退场方向",
+}
+DIRECTION_PREVIEW_PROPERTIES = {"wind_dissolve": "windDirection", "burn_erosion": "burnDirection"}
 
 
 def _infer_animation_direction(groups: Sequence[AnimationGroupSpec]) -> str:
@@ -220,7 +229,12 @@ class GroupedComboBoxMenu(ComboBoxMenu):
             """播放当前样式的完整周期，只更新预览窗，保留菜单选择和工程参数。"""
             if key == "wind_dissolve":
                 pop.canvas.wind_direction = self.property("windDirection") or "writing"
-            pop.set_animation(self._direction, key, display_label=title or label)
+            elif key == "burn_erosion":
+                pop.canvas.burn_direction = self.property("burnDirection") or "writing"
+            # 方向效果的元数据保留可翻译源文，可在样片打开时切换语言；
+            # 菜单行的 label 可能已经是打开菜单时的语言。
+            display_label = "" if key in DIRECTION_PREVIEW_PROPERTIES else title or label
+            pop.set_animation(self._direction, key, display_label=display_label)
             pop.show_beside(self._menu_global_rect(), self._row_global_rect(row))
             return animation_preview_meta(self._direction, key).cycle_ms
 
@@ -438,6 +452,12 @@ class GroupedAnimationComboBox(EffectChoiceComboBox):
 
         return HoverPreviewComboBox(lambda: AnimationPreviewPopover(None), configure, parent)
 
+    def set_preview_directions(self, directions: dict[str, str], vertical: bool) -> None:
+        """下拉可悬停未选中的效果，因此同时准备本阶段风化和燃烧的样片方向。"""
+        for kind, prop in DIRECTION_PREVIEW_PROPERTIES.items():
+            field = visual_direction_field(kind, self._direction == "entry")
+            self.setProperty(prop, resolved_wind_direction(directions[field], vertical))
+
     def build_grouped_menu(self) -> GroupedComboBoxMenu:
         """Build the categorized popup menu (exposed for testing and reuse)."""
         menu = GroupedComboBoxMenu(
@@ -446,7 +466,8 @@ class GroupedAnimationComboBox(EffectChoiceComboBox):
             direction=self._direction,
             family_scope=self.variant_field.scope if self.variant_field is not None else "",
         )
-        menu.setProperty("windDirection", self.property("windDirection"))
+        for prop in DIRECTION_PREVIEW_PROPERTIES.values():
+            menu.setProperty(prop, self.property(prop))
         index_by_data: dict[str, int] = {}
         for i, item in enumerate(self.items):
             if item.userData is not None:
@@ -562,6 +583,8 @@ class GroupedAnimationComboBox(EffectChoiceComboBox):
 
 
 __all__ = [
+    "ANIMATION_DIRECTION_TITLES",
+    "DIRECTION_PREVIEW_PROPERTIES",
     "AnimationGroupSpec",
     "ENTRY_ANIMATION_GROUPS",
     "EXIT_ANIMATION_GROUPS",

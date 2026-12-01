@@ -159,8 +159,9 @@ def style_for_line(style: Style, line: TimingLine) -> Style:
             override.karaoke_anim,
             override.sing_fx,
             override.scanline_enabled,
-            # 风向可逐行覆盖，同一动画用相反方向时不能共享解析结果。
-            override.wind_exit_direction,
+            # 同一动画可在不同歌词行指定独立的入场和退场方向。
+            override.wind_entry_direction, override.wind_exit_direction,
+            override.burn_entry_direction, override.burn_exit_direction,
         ),
         # 反向走字可独立覆盖唱字特效；其余条件相同的正向/反向行不能共用样式缓存。
         bool(line.wipe_reverse),

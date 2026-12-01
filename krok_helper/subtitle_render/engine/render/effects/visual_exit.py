@@ -7,6 +7,8 @@ import numpy as np
 from PyQt6.QtCore import QPointF, QRectF, Qt
 from PyQt6.QtGui import QImage, QPainter, QPainterPath, QPixmap
 
+from krok_helper.subtitle_render.domain.timing import resolved_wind_direction
+
 
 def entry_reverse_phase(t_ms: int, display_start: int, song_start: int, duration: int) -> float:
     """返回共用退场算法的反向相位。首音开始或无预留时间时显示完整字形。"""
@@ -94,15 +96,13 @@ def _draw_wind(painter, rgba, phase, em, direction):
     _draw_pixels(painter, result, -pad, -pad)
 
 
-def _draw_burn(painter, rgba, phase, em, vertical, is_entry):
+def _draw_burn(painter, rgba, phase, em, direction):
     """炭色和窄亮边沿不规则前沿行进，已烧过的字形变为透明。"""
     h, w = rgba.shape[:2]
     y, x = np.ogrid[:h, :w]
-    if is_entry:
-        # 入场相位从 1 降到 0。从墨迹右边缘量距离，亮边便会从屏幕左侧向右显字。
-        axis, length = w - 1 - x, w
-    else:
-        axis, length = (y, h) if vertical else (x, w)
+    axis, length = (y, h) if direction in ('up', 'down') else (x, w)
+    if direction in ('up', 'left'):
+        axis = length - 1 - axis
     front = phase * (length + em) - .5 * em
     irregular = .28 * (_noise(x, y, .40 * em) - .5) + .075 * (_noise(x, y, .105 * em) - .5)
     distance = axis + .5 - front + irregular * em
@@ -172,7 +172,7 @@ def _draw_crystal(painter, image, rgba, phase, em):
     painter.setOpacity(original_opacity)
 
 
-def paint_visual_exit_layer(painter, draw, kind, phase, font_px, vertical=False, direction='writing', *, is_entry=False):
+def paint_visual_exit_layer(painter, draw, kind, phase, font_px, vertical=False, direction=None, *, is_entry=False):
     """先画透明字幕层再处理实际墨迹；透明区域、描边、注音与原有扫色统一合成。"""
     if phase <= 0:
         draw(painter)
@@ -214,15 +214,16 @@ def paint_visual_exit_layer(painter, draw, kind, phase, font_px, vertical=False,
             block = max(2, round(em * .10))
             visible = _rank(x // block, y // block, 37) > phase
             _draw_pixels(painter, rgba * visible[..., None])
-        elif kind == 'burn_erosion':
-            _draw_burn(painter, rgba, phase, em, vertical, is_entry)
-        elif kind == 'wind_dissolve':
+        elif kind in ('burn_erosion', 'wind_dissolve'):
+            # 参数描述锋面的实际行进方向。入场倒放的是消散相位，其内部扫描轴要反向。
+            default = 'right' if is_entry else 'writing'
+            sweep = resolved_wind_direction(direction if direction is not None else default, vertical)
             if is_entry:
-                # 碎屑的起点位于落点左侧，随倒放相位向右归位。
-                direction = 'left'
-            elif direction == 'writing':
-                direction = 'down' if vertical else 'right'
-            _draw_wind(painter, rgba, phase, em, direction)
+                sweep = {'left': 'right', 'right': 'left', 'up': 'down', 'down': 'up'}[sweep]
+            if kind == 'burn_erosion':
+                _draw_burn(painter, rgba, phase, em, sweep)
+            else:
+                _draw_wind(painter, rgba, phase, em, sweep)
         elif kind == 'crystal_shatter':
             cropped = layer.copy(left, top, right - left, bottom - top)
             cropped.setDevicePixelRatio(1.)

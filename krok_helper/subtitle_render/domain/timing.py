@@ -36,9 +36,27 @@ WIND_DIRECTION_LABELS = {
 }
 
 
-def normalized_wind_direction(value: object) -> str:
-    """方向缺失或无法识别时，沿当前横排或竖排的书写轴吹散。"""
-    return value if isinstance(value, str) and value in WIND_DIRECTION_LABELS else "writing"
+# 工程按实际屏幕运动方向存储入场和退场，缺键时复现旧版：入场向右，退场随书写方向。
+VISUAL_DIRECTION_DEFAULTS = {
+    "wind_entry_direction": "right",
+    "wind_exit_direction": "writing",
+    "burn_entry_direction": "right",
+    "burn_exit_direction": "writing",
+}
+
+
+def visual_direction_field(kind: str, is_entry: bool) -> str | None:
+    """返回此效果在工程中的方向字段名；无方向选项的效果返回空值。"""
+    if kind == "wind_dissolve":
+        return "wind_entry_direction" if is_entry else "wind_exit_direction"
+    if kind == "burn_erosion":
+        return "burn_entry_direction" if is_entry else "burn_exit_direction"
+    return None
+
+
+def normalized_wind_direction(value: object, default: str = "writing") -> str:
+    """坏值回退到该阶段的兼容方向，旧调用继续沿书写轴。"""
+    return value if isinstance(value, str) and value in WIND_DIRECTION_LABELS else default
 
 
 def resolved_wind_direction(value: object, vertical: bool) -> str:
@@ -251,8 +269,11 @@ class LineAnimationOverride:
 
     scanline_legacy: bool = field(default=False, repr=False, compare=False)
     """解析期迁移标记：项目加载结合行方向与全局设置消解后清除，不参与渲染。"""
+    # 逐行只保存手动指定的方向；单项留空就沿用该效果对应阶段的全局值。
     wind_exit_direction: Optional[str] = None
-    """本行可覆盖风向，空值继承全局设置。"""
+    wind_entry_direction: Optional[str] = None
+    burn_entry_direction: Optional[str] = None
+    burn_exit_direction: Optional[str] = None
 
 
 # 与逐行滤镜一起定义目录，让工程读取器和界面使用同一套稳定 ID。

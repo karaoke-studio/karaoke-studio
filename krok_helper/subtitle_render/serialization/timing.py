@@ -8,6 +8,7 @@ from typing import Optional
 from krok_helper.subtitle_render.domain.timing import (
     POST_FILTER_LABELS,
     POST_FILTER_TURBULENCE_PRESETS,
+    VISUAL_DIRECTION_DEFAULTS,
     VISUAL_EXIT_LABELS,
     normalized_wind_direction,
     GuideSymbol,
@@ -197,8 +198,10 @@ def line_animation_override_to_dict(
                 "zoom_pulse_scanline": "zoom_pulse",
             }[karaoke]
         data["karaoke_anim"] = karaoke
-    if override.wind_exit_direction is not None:
-        data["wind_exit_direction"] = normalized_wind_direction(override.wind_exit_direction)
+    for name, default in VISUAL_DIRECTION_DEFAULTS.items():
+        direction = getattr(override, name)
+        if direction is not None:
+            data[name] = normalized_wind_direction(direction, default)
     if override.sing_fx != "inherit":
         data["sing_fx"] = override.sing_fx
     # 新格式在改了唱字动画时显式落盘（含 None），以区分「显式继承」与
@@ -282,8 +285,12 @@ def line_animation_override_from_dict(value: object) -> Optional[LineAnimationOv
         entry_duration_ms=duration("entry_duration_ms", 300),
         exit_anim=exit_,
         exit_duration_ms=duration("exit_duration_ms", 300),
-        wind_exit_direction=(normalized_wind_direction(value["wind_exit_direction"])
-                             if value.get("wind_exit_direction") is not None else None),
+        # 没有记录方向的旧歌词行，继续跟随各自的全局方向。
+        **{
+            name: normalized_wind_direction(value[name], default)
+            for name, default in VISUAL_DIRECTION_DEFAULTS.items()
+            if value.get(name) is not None
+        },
         karaoke_anim=karaoke,
         sing_fx=sing_fx,
         scanline_enabled=scanline_override,

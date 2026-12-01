@@ -280,8 +280,8 @@ class AnimationPreviewMeta:
 
 
 ENTRY_ANIMATION_META: dict[str, AnimationPreviewMeta] = {
-    "wind_dissolve": AnimationPreviewMeta("风化消散", "细屑从左向右飘回，依次聚成完整的笔画。", 2500),
-    "burn_erosion": AnimationPreviewMeta("燃烧侵蚀", "炽热的亮边从左向右扫过，沿途显出完整笔画。", 2500),
+    "wind_dissolve": AnimationPreviewMeta("风化消散", "细屑沿所选方向聚拢，依次形成完整笔画。", 2500),
+    "burn_erosion": AnimationPreviewMeta("燃烧侵蚀", "炽热的亮边沿所选方向扫过，沿途显出完整笔画。", 2500),
     "digital_dissolve": AnimationPreviewMeta("数字解体", "方块按退场的相反顺序在原位亮起，拼出整行歌词。", 2300),
     "crystal_shatter": AnimationPreviewMeta("冰晶破碎", "晶片旋转归位，笔画间的裂纹逐渐合拢。", 2500),
     "none": AnimationPreviewMeta("无", "直接上屏显示，不播放入场过渡动画。", 1800),
@@ -499,6 +499,7 @@ class AnimationPreviewCanvas(QWidget):
         self._direction = "exit" if direction == "exit" else "entry"
         self._anim_key = anim_key
         self.wind_direction = "writing"
+        self.burn_direction = "writing"
         self._meta = animation_preview_meta(self._direction, self._anim_key)
         self._phase = 0.0
         self._on_status_change = on_status_change
@@ -931,8 +932,9 @@ class AnimationPreviewCanvas(QWidget):
             if key in VISUAL_EXIT_LABELS:
                 # 和正式渲染共用相位与方向计算，正文与注音同步显现。
                 progress = anim_progress if is_exit else 1.0 - anim_progress
+                direction = self.burn_direction if key == "burn_erosion" else self.wind_direction
                 paint_visual_exit_layer(painter, _draw_full_line, key, progress, font_px,
-                                        direction=self.wind_direction, is_entry=not is_exit)
+                                        direction=direction, is_entry=not is_exit)
                 return
             if level >= NOISE_STEPS:
                 painter.save()

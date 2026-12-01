@@ -43,7 +43,7 @@ _DRAW_FIELDS = frozenset('''
     scanline_shape scanline_image_path scanline_image_band_enabled
     scanline_image_offset_x_px scanline_image_offset_y_px scanline_image_color_layers
     post_filter_enabled post_filter_kind post_filter_trigger
-    wind_exit_direction
+    wind_entry_direction wind_exit_direction burn_entry_direction burn_exit_direction
     post_filter_turbulence_preset
     post_filter_strength_pct post_filter_param_pct zoom_pulse_curve_level zoom_pulse_peak_pct
     entry_fx exit_fx sing_fx fx_particle_size_em fx_particle_count fx_particle_speed_pct
@@ -123,7 +123,8 @@ class SkiaLayoutCache:
             if override is not None:
                 override = replace(override, entry_anim='none' if override.entry_anim == 'none' else 'anim',
                                    exit_anim='none' if override.exit_anim == 'none' else 'anim',
-                                   wind_exit_direction=None,
+                                   wind_entry_direction=None, wind_exit_direction=None,
+                                   burn_entry_direction=None, burn_exit_direction=None,
                                    karaoke_anim='inherit', sing_fx='inherit', scanline_enabled=None)
             # 后期只在绘制时生效；缓存命中后由 get() 用当前 track 和行样式重新绑定。
             if override is not None or line.post_filter_override is not None:
