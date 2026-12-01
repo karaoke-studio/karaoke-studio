@@ -46,7 +46,7 @@ def _smoothstep(start: float, end: float, value: np.ndarray) -> np.ndarray:
     return t * t * (3 - 2 * t)
 
 
-def _starburst(src: np.ndarray, strength: float, detail: float, scale: float) -> np.ndarray:
+def _starburst(src: np.ndarray, strength: float, detail: float, scale: float, twinkle_ms: int | None) -> np.ndarray:
     """找到局部亮点，再沿两个轴独立扩散光束，只向原像素的透明部分补光。"""
     luma = src[..., :3] @ np.array([.2126, .7152, .0722], dtype=np.float32)
     height, width = luma.shape
@@ -73,6 +73,11 @@ def _starburst(src: np.ndarray, strength: float, detail: float, scale: float) ->
     site = 1 - _smoothstep(1.8, 4.2, distance)
     seed = _smoothstep(.68, .92, luma) * np.maximum(_smoothstep(.32, .64, luma - around), site)
 
+    if twinkle_ms is not None:
+        phase = (twinkle_ms % 1600 / 1600 + .0063 * x + .0091 * y) % 1
+        pulse = 1 - np.abs(2 * phase - 1)
+        seed *= .16 + .84 * _smoothstep(0, 1, pulse)
+
     # 单轴高斯扩散保留细长的四芒；补透明边以免贴边亮点被 Pillow 重复采样。
     extent = 8 + 26 * detail
     sigma = extent * scale
@@ -89,7 +94,8 @@ def _starburst(src: np.ndarray, strength: float, detail: float, scale: float) ->
     return src + rays * (1 - src[..., 3:])
 
 
-def render_optical_preview(image: QImage, kind: str, strength: float, detail: float, scale: float) -> QImage:
+def render_optical_preview(image: QImage, kind: str, strength: float, detail: float, scale: float,
+                           *, twinkle_ms: int | None = None) -> QImage:
     """按原生参数绘制悬浮示例，零强度保留原图与设备像素比。"""
     if kind not in OPTICAL_FILTER_KINDS or strength <= 0 or image.isNull():
         return image
@@ -98,8 +104,11 @@ def render_optical_preview(image: QImage, kind: str, strength: float, detail: fl
     rows = np.frombuffer(src.constBits().asstring(src.sizeInBytes()), dtype=np.uint8)
     pixels = rows.reshape(src.height(), src.bytesPerLine())[:, :src.width() * 4]
     rgba = pixels.reshape(src.height(), src.width(), 4).astype(np.float32) / 255
-    render = _directional_blur if kind == "directional_blur" else _starburst
-    result = render(rgba, min(strength, 1), max(0, min(detail, 1)), max(scale, .25))
+    strength, detail, scale = min(strength, 1), max(0, min(detail, 1)), max(scale, .25)
+    if kind == "starburst":
+        result = _starburst(rgba, strength, detail, scale, twinkle_ms)
+    else:
+        result = _directional_blur(rgba, strength, detail, scale)
     data = np.ascontiguousarray(np.rint(np.clip(result, 0, 1) * 255), dtype=np.uint8)
     output = QImage(data.data, src.width(), src.height(), data.strides[0], fmt).copy()
     output.setDevicePixelRatio(image.devicePixelRatio())

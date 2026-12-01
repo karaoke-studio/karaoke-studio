@@ -305,6 +305,7 @@ struct TextStyle {
     bool postFilterEnabled = false;
     std::string postFilterKind = "chromatic";
     bool postFilterHeatHaze = false;
+    bool postFilterStarburstTwinkle = false;
     std::string postFilterTrigger = "always";
     float postFilterStrength = 0.5f;
     float postFilterParam = 0.5f;

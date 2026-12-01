@@ -150,6 +150,16 @@ def test_post_filter_catalog_preserves_existing_project_ids(tmp_path):
             assert {key: saved[key] for key in fields} == fields
 
 
+def test_starburst_mode_survives_project_reopen(tmp_path):
+    key = "post_filter_starburst_mode"
+    assert style_from_dict({"post_filter_kind": "starburst"}).post_filter_starburst_mode == "static"
+    assert style_from_dict({key: {}}).post_filter_starburst_mode == "static"
+    path = tmp_path / "stars.yurika"
+    style = style_from_dict({"post_filter_kind": "starburst", key: "twinkle"})
+    save_render_project(path, {"style": style_to_dict(style)})
+    assert style_from_dict(load_render_project(path)["style"]).post_filter_starburst_mode == "twinkle"
+
+
 def test_turbulence_presets_survive_project_reopen(tmp_path):
     """旧工程和无效预设回到标准湍流，两种有效预设都能独立存盘。"""
     key = "post_filter_turbulence_preset"

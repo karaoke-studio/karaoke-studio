@@ -62,6 +62,41 @@ def test_cute_effects_keep_selections_across_languages(qapp, monkeypatch):
         panel.deleteLater()
 
 
+def test_starburst_mode_switch_and_live_translation(qapp, monkeypatch):
+    from krok_helper.subtitle_render.domain.timing import LinePostFilterOverride
+    from krok_helper.subtitle_render.frontend.editor.lyrics_list import _LineAnimationDialog
+
+    panel = PropertyPanel()
+    style = Style(post_filter_enabled=True, post_filter_kind="starburst")
+    panel.set_style(style)
+    mode = panel._post_filter_starburst_mode_combo
+    mode.setCurrentIndex(mode.findData("twinkle"))
+    assert panel.subtitle_style.post_filter_starburst_mode == "twinkle"
+    saved = LinePostFilterOverride(kind="starburst", starburst_mode="twinkle")
+    dialog = _LineAnimationDialog(style, None, post_filter=saved)
+    editor = dialog._post_filter
+    writes = []
+    panel.styleChanged.connect(writes.append)
+    try:
+        for locale, label in (("en_US", "Twinkle"), ("ja_JP", "またたき"), ("zh_CN", "闪烁")):
+            _use_catalog(monkeypatch, locale)
+            retranslate_properties(panel)
+            qapp.sendEvent(dialog, QEvent(QEvent.Type.LanguageChange))
+            assert not panel._post_filter_starburst_mode_field.isHidden()
+            assert editor._form.isRowVisible(editor.starburst_mode)
+            assert mode.currentText() == editor.starburst_mode.currentText() == label
+            assert mode.currentData() == editor._preview_style().post_filter_starburst_mode == "twinkle"
+            assert editor.value() == saved
+        assert not writes
+        panel.set_style(Style(post_filter_kind="wave"))
+        assert panel._post_filter_starburst_mode_field.isHidden()
+    finally:
+        dialog.close()
+        panel.close()
+        dialog.deleteLater()
+        panel.deleteLater()
+
+
 def test_wind_and_burn_directions_survive_language_change(qapp, monkeypatch):
     """在已打开的全局、段首尾和逐行设置中切换语言，检查标题、方向值与工程写回。"""
     from krok_helper.subtitle_render.domain.timing import LineAnimationOverride

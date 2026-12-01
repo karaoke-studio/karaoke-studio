@@ -1902,6 +1902,10 @@ void applyStyleSection(RenderConfig &cfg, const QJsonObject &style) {
             ? kind
             : QStringLiteral("chromatic");
     }
+    if (style.contains(QStringLiteral("post_filter_starburst_mode"))) {
+        base.postFilterStarburstTwinkle =
+            style.value(QStringLiteral("post_filter_starburst_mode")).toString() == QStringLiteral("twinkle");
+    }
     // 未指定时继承已有样式；未知预设退回标准湍流。
     const QString turbulencePreset = stringValue(
         style, QStringLiteral("post_filter_turbulence_preset"), base.postFilterTurbulencePreset

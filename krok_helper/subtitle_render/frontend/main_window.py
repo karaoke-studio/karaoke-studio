@@ -934,6 +934,7 @@ _RENDER_ONLY_ANIM_STYLE_FIELDS: frozenset[str] = frozenset({
     "post_filter_trigger",
     "post_filter_strength_pct",
     "post_filter_param_pct",
+    "post_filter_starburst_mode",
     "post_filter_turbulence_preset",
     "scanline_effect",
     "scanline_effect_size_pct",

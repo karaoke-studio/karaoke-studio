@@ -1587,7 +1587,8 @@ class SingingEffectPreviewCanvas(QWidget):
         if kind in OPTICAL_FILTER_KINDS:
             if isinstance(self._style, Style):
                 strength = max(0.0, min(1.0, self._style.post_filter_strength_pct / 100.0))
-            frame = render_optical_preview(src_img, kind, strength, param, .42 * dpr)
+            twinkle = getattr(self._style, "post_filter_starburst_mode", "static") == "twinkle"
+            frame = render_optical_preview(src_img, kind, strength, param, .42 * dpr, twinkle_ms=t_ms if twinkle else None)
             painter.drawImage(QPointF(0.0, 0.0), frame)
             return
         from .analog_filter_preview import ANALOG_FILTER_KINDS, render_analog_preview

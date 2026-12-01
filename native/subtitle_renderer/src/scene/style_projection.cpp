@@ -160,6 +160,7 @@ void applyResolvedStyle(
     } else {
         target.postFilterKind = "chromatic";
     }
+    target.postFilterStarburstTwinkle = source.postFilterStarburstTwinkle;
     target.postFilterHeatHaze = source.postFilterTurbulencePreset == QStringLiteral("heat_haze");
     if (source.postFilterTrigger == QStringLiteral("singing")
         || source.postFilterTrigger == QStringLiteral("transition")) {

@@ -24,6 +24,7 @@ def test_filter_edits_reuse_geometry_with_current_settings(binary, monkeypatch):
     try:
         prepare(binary, track, style, cache=cache, metrics=metrics)
         for choice in (turbulence, replace(turbulence, turbulence_preset="heat_haze"),
+                       LinePostFilterOverride(kind="starburst", starburst_mode="twinkle"),
                        LinePostFilterOverride(kind="none"), None):
             edited = replace(track, lines=[replace(track.lines[0], post_filter_override=choice), track.lines[1]])
             fresh = prepare(binary, edited, style)

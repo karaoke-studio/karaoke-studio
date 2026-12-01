@@ -21,6 +21,7 @@ void applyLinePostFilter(TextStyle& style, const QJsonObject& filter) {
     style.postFilterTrigger = filter.value("trigger").toString(QStringLiteral("always")).toStdString();
     style.postFilterStrength = std::clamp(filter.value("strength_pct").toInt(50), 0, 100) / 100.f;
     style.postFilterParam = std::clamp(filter.value("param_pct").toInt(50), 0, 100) / 100.f;
+    style.postFilterStarburstTwinkle = filter.value("starburst_mode").toString() == QStringLiteral("twinkle");
     style.postFilterHeatHaze = filter.value("turbulence_preset").toString() == QStringLiteral("heat_haze");
 }
 

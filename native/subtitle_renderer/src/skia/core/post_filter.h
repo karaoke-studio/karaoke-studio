@@ -25,6 +25,8 @@ struct PostFilter {
     int exitMs = 0;
     bool heatHaze = false;   // 同一个湍流滤镜的热浪预设，只有此滤镜读取它。
 
+    bool starburstTwinkle = false;
+
     bool active() const { return kind != PostFilterKind::None && strength > 0.f; }
     float envelopeAt(int tMs, int lineStartMs, int lineEndMs) const;
     sk_sp<SkImageFilter> imageFilter(int tMs, int lineStartMs, int lineEndMs) const;

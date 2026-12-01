@@ -1098,6 +1098,7 @@ def _build_source_ir(track, style, *, measure, resolve_font, title=None, layout_
                 'trigger': look.post_filter_trigger,
                 'strength_pct': look.post_filter_strength_pct,
                 'param_pct': look.post_filter_param_pct,
+                'starburst_mode': look.post_filter_starburst_mode,
                 'turbulence_preset': look.post_filter_turbulence_preset,
             }
     if animated_bitmap_guides:

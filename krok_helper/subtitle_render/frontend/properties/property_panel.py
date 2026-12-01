@@ -4156,12 +4156,16 @@ class PropertyPanel(QWidget):
         self._post_filter_kind_combo.blockSignals(False)
 
         # 读档或切换行样式时回填独立预设，避免触发一次额外的工程编辑。
-        preset_combo = self._post_filter_turbulence_preset_combo
-        preset = getattr(self._style, "post_filter_turbulence_preset", "standard")
-        preset_combo.blockSignals(True)
-        preset_combo.setCurrentIndex(max(0, preset_combo.findData(preset)))
-        preset_combo.blockSignals(False)
-        self._post_filter_turbulence_preset_field.setVisible(kind == "turbulence")
+        for combo, field, choice, filter_kind in (
+            (self._post_filter_turbulence_preset_combo, self._post_filter_turbulence_preset_field,
+             self._style.post_filter_turbulence_preset, "turbulence"),
+            (self._post_filter_starburst_mode_combo, self._post_filter_starburst_mode_field,
+             self._style.post_filter_starburst_mode, "starburst"),
+        ):
+            combo.blockSignals(True)
+            combo.setCurrentIndex(max(0, combo.findData(choice)))
+            combo.blockSignals(False)
+            field.setVisible(kind == filter_kind)
 
         self._post_filter_trigger_pill.blockSignals(True)
         self._post_filter_trigger_pill.setCurrentItem(trigger)
@@ -4181,6 +4185,7 @@ class PropertyPanel(QWidget):
         for control in (
             self._post_filter_kind_combo,
             self._post_filter_turbulence_preset_combo,
+            self._post_filter_starburst_mode_combo,
             self._post_filter_trigger_pill,
             self._post_filter_strength_control,
             self._post_filter_param_control,
@@ -7591,6 +7596,7 @@ class PropertyPanel(QWidget):
             if {
                 "post_filter_enabled",
                 "post_filter_kind",
+                "post_filter_starburst_mode",
                 "post_filter_turbulence_preset",
                 "post_filter_trigger",
                 "post_filter_strength_pct",

@@ -159,6 +159,7 @@
     "打开 / 唤起字幕预览窗口": ["Show the subtitle preview window", "字幕プレビューを表示"],
     "打开字幕渲染项目": ["Open subtitle project", "字幕プロジェクトを開く"],
     "扫字线": ["Scanline", "スキャンライン"],
+    "星芒模式": ["Starburst mode", "光条モード"],
     "扰动预设": ["Distortion preset", "歪みプリセット"],
     "批量识别导唱标记…": ["Detect guide markers…", "ガイドマーカーを一括検出…"],
     "拖入 SUG、LRC 等字幕文件\nYurika 工程（.yurika）或 N3 项目（.n3proj）": ["Drop SUG or LRC lyrics, a Yurika project (.yurika),\nor a NicokaraMaker project (.n3proj).", "SUG・LRCなどの字幕、Yurika工程（.yurika）、\nN3プロジェクト（.n3proj）をドロップ"],

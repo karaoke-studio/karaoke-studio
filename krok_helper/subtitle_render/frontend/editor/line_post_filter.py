@@ -5,11 +5,13 @@ from dataclasses import replace
 
 from PyQt6.QtWidgets import QFormLayout, QLabel, QVBoxLayout, QWidget
 
-from krok_helper.subtitle_render.domain.models import POST_FILTER_TURBULENCE_PRESETS, Style, post_filter_selection
+from krok_helper.subtitle_render.domain.models import (
+    POST_FILTER_STARBURST_MODES, POST_FILTER_TURBULENCE_PRESETS, Style, post_filter_selection,
+)
 from krok_helper.subtitle_render.domain.timing import LinePostFilterOverride
 from krok_helper.subtitle_render.frontend.properties.controls.inputs import WheelFocusedComboBox
 from krok_helper.subtitle_render.frontend.properties.pages.effects import (
-    POST_FILTER_TRIGGER_OPTIONS, make_post_filter_combo, make_post_filter_sliders, post_filter_param_label,
+    POST_FILTER_TRIGGER_OPTIONS, make_post_filter_combo, make_post_filter_preset_combo, make_post_filter_sliders, post_filter_param_label,
 )
 
 
@@ -41,13 +43,13 @@ class LinePostFilterEditor(QWidget):
         self.trigger = WheelFocusedComboBox(self.details)
         for label, key in POST_FILTER_TRIGGER_OPTIONS:
             choice(self.trigger, label, context="RenderProperties", userData=key)
-        self.preset = WheelFocusedComboBox(self.details)
-        for key, label in POST_FILTER_TURBULENCE_PRESETS.items():
-            choice(self.preset, label, context="RenderProperties", userData=key)
+        self.preset = make_post_filter_preset_combo(self.details, POST_FILTER_TURBULENCE_PRESETS)
+        self.starburst_mode = make_post_filter_preset_combo(self.details, POST_FILTER_STARBURST_MODES)
         self.strength, self.param = make_post_filter_sliders()
         self.param_label = QLabel(self.details)
         detail.addRow(caption(QLabel("后期效果")), self.kind)
         detail.addRow(caption(QLabel("扰动预设")), self.preset)
+        detail.addRow(caption(QLabel("星芒模式")), self.starburst_mode)
         detail.addRow(caption(QLabel("触发时机")), self.trigger)
         detail.addRow(caption(QLabel("效果强度")), self.strength)
         detail.addRow(self.param_label, self.param)
@@ -62,6 +64,8 @@ class LinePostFilterEditor(QWidget):
         self._previous_kind = self.kind.currentData()
         self.trigger.setCurrentIndex(self.trigger.findData(value.trigger if custom else style.post_filter_trigger))
         self.preset.setCurrentIndex(self.preset.findData(value.turbulence_preset if custom else style.post_filter_turbulence_preset))
+        mode = value.starburst_mode if custom else style.post_filter_starburst_mode
+        self.starburst_mode.setCurrentIndex(self.starburst_mode.findData(mode))
         self.strength.setValue(value.strength_pct if custom else style.post_filter_strength_pct)
         self.param.setValue(value.param_pct if custom else style.post_filter_param_pct)
         self.mode.currentIndexChanged.connect(self._sync_fields)
@@ -82,6 +86,7 @@ class LinePostFilterEditor(QWidget):
         """只有自定义滤镜才展示参数，扰动预设仅用于湍流。"""
         self.details.setVisible(self.mode.currentData() == "custom")
         kind = self.kind.currentData()
+        self._form.setRowVisible(self.starburst_mode, kind == "starburst")
         self._form.setRowVisible(self.preset, kind == "turbulence")
         self.param_label.setText(post_filter_param_label(kind, self.param.value()))
 
@@ -89,6 +94,7 @@ class LinePostFilterEditor(QWidget):
         """样片实时取弹窗中的参数，确认编辑之前不改工程样式。"""
         return replace(self._style, post_filter_enabled=True, post_filter_kind=self.kind.currentData(),
                        post_filter_strength_pct=self.strength.value(), post_filter_param_pct=self.param.value(),
+                       post_filter_starburst_mode=self.starburst_mode.currentData(),
                        post_filter_trigger=self.trigger.currentData(), post_filter_turbulence_preset=self.preset.currentData())
 
     def value(self) -> LinePostFilterOverride | None:
@@ -100,4 +106,5 @@ class LinePostFilterEditor(QWidget):
             return LinePostFilterOverride(kind="none")
         return LinePostFilterOverride(kind=self.kind.currentData(), trigger=self.trigger.currentData(),
                                       strength_pct=self.strength.value(), param_pct=self.param.value(),
+                                      starburst_mode=self.starburst_mode.currentData(),
                                       turbulence_preset=self.preset.currentData())

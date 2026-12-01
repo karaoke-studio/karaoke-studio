@@ -305,7 +305,8 @@ POST_FILTER_CATEGORY_TABS = tuple((title, short) for title, short, _ in _POST_FI
 POST_FILTER_LABELS = {
     kind: label for _, members in POST_FILTER_GROUPS for kind, label in members.items()
 }
-# 热浪与标准湍流共用同一滤镜 ID；单独保存预设，切换滤镜时可保留此前的选择。
+# 预设与滤镜种类分别保存，切换滤镜时可保留此前的选择。
+POST_FILTER_STARBURST_MODES = {"static": "静态", "twinkle": "闪烁"}
 POST_FILTER_TURBULENCE_PRESETS = {"standard": "标准湍流", "heat_haze": "热浪扰动"}
 
 
@@ -318,6 +319,7 @@ class LinePostFilterOverride:
     strength_pct: int = 50
     param_pct: int = 50
     turbulence_preset: str = "standard"
+    starburst_mode: str = "static"
 
 
 @dataclass

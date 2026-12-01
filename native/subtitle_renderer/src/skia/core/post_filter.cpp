@@ -227,6 +227,7 @@ const sk_sp<SkRuntimeEffect>& starburstSeedEffect() {
     static const auto effect = compilePostFilterShader(R"(
         uniform shader u_content;
         uniform float u_scale;
+        uniform float u_cycle;
         float luminance(half4 color) {
             return dot(float3(color.rgb), float3(0.2126, 0.7152, 0.0722));
         }
@@ -249,7 +250,14 @@ const sk_sp<SkRuntimeEffect>& starburstSeedEffect() {
                                    22.0 + mod(23.0 * cell.x + 13.0 * cell.y, 46.0));
             float distanceToSite = length(logical - cell * span - center);
             float site = 1.0 - smoothstep(1.8, 4.2, distanceToSite);
-            return src * half(smoothstep(0.68, 0.92, y) * max(peak, site));
+            float seed = smoothstep(0.68, 0.92, y) * max(peak, site);
+            if (u_cycle >= 0.0) {
+                // Nearby pixels of the same highlight pulse together, before either ray is blurred.
+                float phase = fract(u_cycle + dot(logical, float2(0.0063, 0.0091)));
+                float pulse = 1.0 - abs(2.0 * phase - 1.0);
+                seed *= mix(0.16, 1.0, smoothstep(0.0, 1.0, pulse));
+            }
+            return src * half(seed);
         }
     )");
     return effect;
@@ -509,6 +517,7 @@ sk_sp<SkImageFilter> PostFilter::imageFilter(int tMs, int lineStartMs, int lineE
         // 从当前字幕层提取光源，再沿两条轴分别扩散；子滤镜声明范围以保留字外光束。
         SkRuntimeShaderBuilder seedBuilder(starburstSeedEffect());
         seedBuilder.uniform("u_scale") = scale;
+        seedBuilder.uniform("u_cycle") = starburstTwinkle ? float((tMs % 1600 + 1600) % 1600) / 1600.f : -1.f;
         auto seeds = SkImageFilters::RuntimeShader(seedBuilder, std::ceil(3.5f * scale) + 1.f,
                                                   "u_content", nullptr);
         const float width = 8.f + 26.f * param;

@@ -7,6 +7,7 @@ from typing import Optional
 
 from krok_helper.subtitle_render.domain.timing import (
     POST_FILTER_LABELS,
+    POST_FILTER_STARBURST_MODES,
     POST_FILTER_TURBULENCE_PRESETS,
     VISUAL_DIRECTION_DEFAULTS,
     VISUAL_EXIT_LABELS,
@@ -143,6 +144,7 @@ def line_post_filter_override_to_dict(override: Optional[LinePostFilterOverride]
         "trigger": override.trigger,
         "strength_pct": override.strength_pct,
         "param_pct": override.param_pct,
+        "starburst_mode": override.starburst_mode,
         "turbulence_preset": override.turbulence_preset,
     }
 
@@ -164,12 +166,14 @@ def line_post_filter_override_from_dict(value: object) -> Optional[LinePostFilte
             return 50
 
     trigger = value.get("trigger")
+    mode = value.get("starburst_mode")
     preset = value.get("turbulence_preset")
     return LinePostFilterOverride(
         kind=kind,
         trigger=trigger if trigger in ("always", "singing", "transition") else "always",
         strength_pct=percent("strength_pct"),
         param_pct=percent("param_pct"),
+        starburst_mode=mode if isinstance(mode, str) and mode in POST_FILTER_STARBURST_MODES else "static",
         turbulence_preset=preset if isinstance(preset, str) and preset in POST_FILTER_TURBULENCE_PRESETS else "standard",
     )
 

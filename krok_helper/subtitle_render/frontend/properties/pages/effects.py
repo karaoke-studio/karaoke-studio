@@ -20,6 +20,7 @@ from krok_helper.subtitle_render.domain.timing import VISUAL_DIRECTION_DEFAULTS,
 from krok_helper.subtitle_render.domain.models import (
     POST_FILTER_CATEGORY_TABS,
     POST_FILTER_GROUPS,
+    POST_FILTER_STARBURST_MODES,
     POST_FILTER_TURBULENCE_PRESETS,
     post_filter_selection,
     PARTICLE_SPEED_PCT_MAX,
@@ -184,6 +185,14 @@ def make_post_filter_combo(parent: QWidget, style_provider: Callable):
     tab_labels = dict(POST_FILTER_CATEGORY_TABS)
     for title, members in POST_FILTER_GROUPS:
         combo.add_group(title, members, tab_label=tab_labels[title])
+    return combo
+
+
+def make_post_filter_preset_combo(parent: QWidget, options: dict[str, str]) -> WheelFocusedComboBox:
+    combo = WheelFocusedComboBox(parent)
+    compact_property_control(combo)
+    for key, label in options.items():
+        add_choice(combo, label, key)
     return combo
 
 
@@ -1174,10 +1183,7 @@ class EffectsPropertyPageBuilder:
         layout.addWidget(top_pair)
 
         # 两个预设共用一个滤镜 ID，切换时保留已有的强度、范围和触发时机。
-        preset_combo = WheelFocusedComboBox(section)
-        compact_property_control(preset_combo)
-        for key, label in POST_FILTER_TURBULENCE_PRESETS.items():
-            add_choice(preset_combo, label, key)
+        preset_combo = make_post_filter_preset_combo(section, POST_FILTER_TURBULENCE_PRESETS)
         preset_combo.currentIndexChanged.connect(
             lambda _index: host._update_style(post_filter_turbulence_preset=preset_combo.currentData())
         )
@@ -1189,6 +1195,16 @@ class EffectsPropertyPageBuilder:
             lambda _index: host._post_filter_turbulence_preset_field.setVisible(
                 combo.currentData() == "turbulence"
             )
+        )
+
+        mode = make_post_filter_preset_combo(section, POST_FILTER_STARBURST_MODES)
+        mode.currentIndexChanged.connect(lambda _: host._update_style(post_filter_starburst_mode=mode.currentData()))
+        host._post_filter_starburst_mode_combo = mode
+        host._post_filter_starburst_mode_field = property_field("星芒模式", mode)
+        host._post_filter_starburst_mode_field.hide()
+        layout.addWidget(host._post_filter_starburst_mode_field)
+        combo.currentIndexChanged.connect(
+            lambda _: host._post_filter_starburst_mode_field.setVisible(combo.currentData() == "starburst")
         )
 
         host._post_filter_strength_control, host._post_filter_param_control = make_post_filter_sliders(

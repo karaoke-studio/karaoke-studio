@@ -35,6 +35,7 @@ def test_project_roundtrip_primary_secondary_and_clear(tmp_path):
     main.lines[1].post_filter_override = LinePostFilterOverride()
     main.lines[2].post_filter_override = heat
     extra.lines[0].post_filter_override = LinePostFilterOverride("directional_blur", "transition", 45, 88)
+    extra.lines[1].post_filter_override = LinePostFilterOverride("starburst", starburst_mode="twinkle")
     extra.lines[0].animation_override = animation
     doc = SubtitleProjectDocument(
         timing_track=main, extra_sources=[ExtraSubtitleSource("副歌", tmp_path / "secondary.sug", extra)]

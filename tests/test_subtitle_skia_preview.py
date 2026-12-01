@@ -811,6 +811,7 @@ effect_styles = {
                               scanline_width_px=48, scanline_glow_px=5, decoration_kind='glow',
                               glow_before_radius_px=6, glow_after_radius_px=7),
 }
+effect_styles['starburst-twinkle'] = dict(effect_styles['starburst'], post_filter_starburst_mode='twinkle')
 effect_styles['vertical-palette'] = dict(effect_styles['vertical-scanline'],
                                         scanline_mode='brighten', scanline_brightness_pct=100)
 effect_styles['vertical-zoom'] = dict(effect_styles['vertical-scanline'], karaoke_anim='zoom_pulse_scanline',
@@ -1011,7 +1012,7 @@ if '--compare-export' in sys.argv:
         if vertical_effect or effect in {'band-motion', 'particle-image-band', 'petal-sparkle', 'petal-ripple',
                                         'faded-scanline-particles', 'drip-glow', 'linear-color', 'inverse-grunge',
                                         'inverse-grunge-custom', 'crumpled_foil', 'satin', 'flowing_ice', 'lava_embers',
-                                        'water_surface', 'directional_blur', 'starburst', 'cute-slow', 'cute-fast'}:
+                                        'water_surface', 'directional_blur', 'starburst', 'starburst-twinkle', 'cute-slow', 'cute-fast'}:
             # Compare device-pixel strokes and feathering at the preview's actual
             # rendering scale and keep the export reference at 1x.
             preview_reference = stack.enter_context(SkiaRendererProcess(binary, selection=selection))
@@ -1155,7 +1156,7 @@ def test_cute_lyrics_match_preview_and_export(qml_dir, tmp_path, speed):
                                      'particle-image-band', 'petal-sparkle', 'petal-ripple', 'faded-scanline-particles',
                                      'drip-glow', 'inverse-grunge', 'inverse-grunge-custom',
                                      'crumpled_foil', 'satin', 'flowing_ice', 'lava_embers', 'water_surface',
-                                     'directional_blur', 'starburst'],
+                                     'directional_blur', 'starburst', 'starburst-twinkle'],
                          ids=['plain', 'particle-scanline', 'shadow-motion', 'particle-pair',
                               'band-motion', 'vertical-scanline', 'vertical-palette', 'vertical-zoom',
                               'vertical-zoom-motion', 'vertical-zoom-band-motion', 'vertical-shadow-viewport',
@@ -1167,7 +1168,7 @@ def test_cute_lyrics_match_preview_and_export(qml_dir, tmp_path, speed):
                               'particle-image-band', 'petal-sparkle', 'petal-ripple', 'faded-scanline-particles',
                               'drip-glow', 'inverse-grunge', 'inverse-grunge-custom',
                               'crumpled_foil', 'satin', 'flowing_ice', 'lava_embers', 'water_surface',
-                              'directional_blur', 'starburst'])
+                              'directional_blur', 'starburst', 'starburst-twinkle'])
 def test_floating_preview_matches_offscreen_and_export_pipe(qml_dir, tmp_path, effects):
     if effects and effects.startswith('vertical-'):
         from skia_text_fixture import make_font

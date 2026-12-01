@@ -56,6 +56,23 @@ def test_directional_default_on_selection_preserves_loaded_trigger(application):
         panel.deleteLater()
 
 
+def test_starburst_twinkle_thumbnail_has_separate_highlight_phases():
+    from PyQt6.QtGui import QColor, QImage
+    from krok_helper.subtitle_render.frontend.properties.controls.optical_filter_preview import render_optical_preview
+
+    image = QImage(192, 64, QImage.Format.Format_RGBA8888_Premultiplied)
+    image.fill(0)
+    for x in (40, 120):
+        image.setPixelColor(x, 32, QColor("white"))
+    def rays(t_ms):
+        frame = render_optical_preview(image, 'starburst', 1., .3, 1., twinkle_ms=t_ms)
+        return [frame.pixelColor(x, 38).alpha() for x in (40, 120)]
+
+    first, later = rays(0), rays(800)
+    assert first[0] > later[0] and first[1] < later[1]
+    assert rays(1600) == first
+
+
 def test_starburst_thumbnail_uses_bright_point_and_four_axis_aligned_rays():
     """独立亮点的十字四臂远于对角，纯暗点及空白处保持原样。"""
     from PyQt6.QtGui import QColor, QImage
@@ -130,6 +147,23 @@ def test_directional_blur_spreads_monochrome_ink_along_selected_axis(binary, tar
         # 单色输入不应被误画成 RGB 色散。
         core = result[..., 3] > 64
         assert np.ptp(result[..., :3][core], axis=1).max() <= 1
+
+
+@pytest.mark.parametrize('target', ['gpu', 'raster'])
+def test_starburst_twinkles_on_still_text_and_replays(binary, target):
+    track, style = optical_line('starburst', detail=100)
+    times = (1500, 1900, 2300, 1500)
+    still = frames(binary, (track, style), target, times)
+    assert all(np.array_equal(frame, still[0]) for frame in still[1:])
+    plain, = frames(binary, (track, replace(style, post_filter_enabled=False)), target)
+    moving = frames(binary, (track, replace(style, post_filter_starburst_mode='twinkle')), target, times)
+    assert np.array_equal(moving[0], moving[-1])
+    opaque = plain[..., 3] == 255
+    assert opaque.any() and all(np.array_equal(frame[opaque], still[0][opaque]) for frame in moving)
+    # Half a cycle later some rays brighten while others fade, even after the wipe ends.
+    delta = moving[2][..., 3].astype(int) - moving[0][..., 3].astype(int)
+    outside = plain[..., 3] == 0
+    assert delta[outside].max() > 8 and delta[outside].min() < -8
 
 
 @pytest.mark.parametrize('target', ['gpu', 'raster'])

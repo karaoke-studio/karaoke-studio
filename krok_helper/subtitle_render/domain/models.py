@@ -55,6 +55,7 @@ from krok_helper.subtitle_render.domain.timing import (
     POST_FILTER_CATEGORY_TABS,
     POST_FILTER_GROUPS,
     POST_FILTER_LABELS,
+    POST_FILTER_STARBURST_MODES,
     POST_FILTER_TURBULENCE_PRESETS,
     VISUAL_DIRECTION_DEFAULTS,
     VISUAL_EXIT_LABELS,
@@ -1367,6 +1368,8 @@ class Style:
     post_filter_param_pct: int = 50
     """画面后期次级参数（0~100%），例如方向性模糊的角度或星芒的长度。"""
 
+    post_filter_starburst_mode: str = "static"
+
     post_filter_turbulence_preset: str = "standard"
     """湍流的位移形态。旧工程缺少此字段时使用标准湍流。"""
 
@@ -1960,6 +1963,7 @@ def style_with_line_animation(style: Style, line: TimingLine) -> Style:
             post_filter_trigger=effect.trigger,
             post_filter_strength_pct=effect.strength_pct,
             post_filter_param_pct=effect.param_pct,
+            post_filter_starburst_mode=effect.starburst_mode,
             post_filter_turbulence_preset=effect.turbulence_preset,
         )
     merged = replace(merged, **paint)
@@ -3230,6 +3234,11 @@ def style_from_dict(payload: object, *, legacy_project: bool = False) -> Style:
                 value
                 if isinstance(value, str) and (value in POST_FILTER_LABELS or value == "none")
                 else defaults.post_filter_kind
+            )
+        elif key == "post_filter_starburst_mode":
+            changes[key] = (
+                value if isinstance(value, str) and value in POST_FILTER_STARBURST_MODES
+                else defaults.post_filter_starburst_mode
             )
         elif key == "post_filter_turbulence_preset":
             changes[key] = (

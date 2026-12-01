@@ -501,7 +501,7 @@ void solidUndecodableDecorationImages(RenderScene& scene) {
             const float layoutScale = std::max(float(projected.height) / 1080.f, 0.25f);
             prepared.postFilter = {pfKind, pfTrigger, style.postFilterStrength, style.postFilterParam,
                                    layoutScale, singMin, singMax, line.entryDurationMs, line.exitDurationMs,
-                                   style.postFilterHeatHaze};
+                                   style.postFilterHeatHaze, style.postFilterStarburstTwinkle};
         }
         const bool pivots = transforms || utopia || (!style.vertical && !line.bursts.empty());
         if (line.scanlineEnabled) {
