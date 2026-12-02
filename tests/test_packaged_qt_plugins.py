@@ -69,11 +69,6 @@ def test_webengine_runtime_is_bundled_without_trimming_dependencies(script):
         assert "Qt6Qml.dll" not in removed
 
 
-def test_webengine_runtime_invalidates_old_incremental_package():
-    from scripts.build_parts import RUNTIME_PROFILE
-    assert RUNTIME_PROFILE != "animated-band-imageformats-v6"
-
-
 @pytest.mark.parametrize('script', ['build_windows.bat', 'build_macos.command', 'build_linux.sh'])
 def test_desktop_package_verifies_workbench_and_sug_translations(script):
     text = (SCRIPT.parent / script).read_text(encoding="utf-8").replace("\\", "/")

@@ -28,7 +28,6 @@ import os
 import re
 import shutil
 import stat
-import subprocess
 import sys
 import time
 import zipfile
@@ -104,8 +103,6 @@ RELEASE_FILES_INDEX = "release-tree-files.json"
 # v5: Bundle Deno and yt-dlp EJS scripts for YouTube JavaScript challenges.
 # v6: Retain Qt GIF support and Pillow for animated line-band alpha effects.
 # v7: Bundle Qt WebEngine and its dependencies for YouTube login.
-RUNTIME_PROFILE = "youtube-webengine-v7"
-
 # _internal 下不属于 runtime 的顶层条目（属于 app part 或本地状态）。
 INTERNAL_NON_RUNTIME_NAMES = {
     "krok_helper",
@@ -154,23 +151,6 @@ APP_TARGETS = [
     "_internal/strange_uta_game",
 ]
 
-# pip freeze 指纹的排除清单：仅排除确定不进包的构建工具。
-# 宁可少排（多触发一次 runtime 重打）也不多排（漏掉真实依赖变化）。
-FREEZE_EXCLUDES = {
-    "pip",
-    "setuptools",
-    "wheel",
-    "pyinstaller",
-    "pyinstaller-hooks-contrib",
-    "altgraph",
-    "pefile",
-    # Updater v2 build-only dependency: installed on the build machine so the
-    # standalone Updater can bundle it, never present in the app runtime.
-    "hdiffpatch",
-    "attrs",
-}
-
-
 # ───────────────────────── 哈希 ─────────────────────────
 
 
@@ -204,68 +184,6 @@ def write_sha256_sidecar(target: Path) -> Path:
     return sidecar
 
 
-# ───────────────────────── 构建指纹 ─────────────────────────
-
-
-def scan_dist_packages(app_dir: Path) -> Dict[str, str]:
-    """扫描 ``_internal/*.dist-info``，返回 ``{规范名: 版本}``。"""
-    internal = app_dir / "_internal"
-    result: Dict[str, str] = {}
-    if not internal.is_dir():
-        return result
-    for dist_info in sorted(internal.glob("*.dist-info")):
-        metadata = dist_info / "METADATA"
-        if not metadata.exists():
-            metadata = dist_info / "PKG-INFO"
-        if not metadata.exists():
-            continue
-        name = version = ""
-        try:
-            for line in metadata.read_text(encoding="utf-8", errors="replace").splitlines():
-                if line.startswith("Name:"):
-                    name = line.split(":", 1)[1].strip().lower().replace("_", "-")
-                elif line.startswith("Version:"):
-                    version = line.split(":", 1)[1].strip()
-                if name and version:
-                    break
-        except OSError:
-            continue
-        if name and version:
-            result[name] = version
-    return result
-
-
-def freeze_fingerprint() -> Tuple[str, List[str]]:
-    """构建环境 ``pip freeze`` 过滤后的行 + 哈希。
-
-    KS 的构建依赖不锁版本（bat 里 ensure_pkg 装 pip 当时解析的版本），dist-info
-    扫描只覆盖随包携带元数据的包；freeze 指纹补上其余依赖的版本漂移检测。
-    """
-    try:
-        output = subprocess.run(
-            [sys.executable, "-m", "pip", "freeze"],
-            capture_output=True,
-            text=True,
-            timeout=120,
-            check=True,
-        ).stdout
-    except Exception as exc:  # noqa: BLE001
-        print(f"  ! pip freeze 失败（freeze 指纹置空，将总是重打 runtime）: {exc}")
-        return "", []
-    lines: List[str] = []
-    for raw in output.splitlines():
-        line = raw.strip()
-        if not line or line.startswith("#") or line.startswith("-e "):
-            continue
-        pkg = line.split("==")[0].split(" @ ")[0].strip().lower().replace("_", "-")
-        if pkg in FREEZE_EXCLUDES:
-            continue
-        lines.append(line)
-    lines.sort()
-    digest = hashlib.sha256("\n".join(lines).encode("utf-8")).hexdigest().lower()
-    return digest, lines
-
-
 # ───────────────────────── 打包 ─────────────────────────
 
 
@@ -279,27 +197,6 @@ def compute_runtime_targets(app_dir: Path) -> List[str]:
             continue
         out.append(f"_internal/{child.name}")
     return out
-
-
-def pack_part_zip(zip_path: Path, app_dir: Path, targets: List[str]) -> None:
-    """把 app 根目录下 targets 列出的内容打成一个 zip（arcname = 相对 app 根路径）。"""
-    missing = [target for target in targets if not (app_dir / target).exists()]
-    if missing:
-        raise SystemExit(
-            "app part 缺少必需 target：" + "、".join(missing)
-        )
-    if zip_path.exists():
-        zip_path.unlink()
-    with zipfile.ZipFile(str(zip_path), "w", zipfile.ZIP_DEFLATED, compresslevel=6) as zf:
-        for target in targets:
-            src = app_dir / target
-            if src.is_file():
-                zf.write(src, arcname=target)
-            else:
-                for f in sorted(src.rglob("*")):
-                    if f.is_file():
-                        rel = f.relative_to(app_dir)
-                        zf.write(f, arcname=str(rel).replace("\\", "/"))
 
 
 def pack_full_zip(zip_path: Path, app_dir: Path) -> None:
@@ -391,7 +288,6 @@ def materialize_release_tree(
     *,
     app_targets: List[str],
     runtime_targets: List[str],
-    runtime_source_zip: Optional[Path],
 ) -> Path:
     """Create the one canonical tree used by every release artifact."""
     tree = release_parent / APP_DIR_NAME
@@ -400,34 +296,7 @@ def materialize_release_tree(
     tree.mkdir(parents=True)
 
     _copy_targets(app_dir, tree, app_targets)
-    if runtime_source_zip is not None:
-        # Reused runtime zip is the canonical runtime.  New runtime files from
-        # this build would mean the reuse fingerprint is stale; fail loudly
-        # instead of producing a full zip that differs from the part.
-        app_runtime = set(_files_under_targets(app_dir, runtime_targets))
-        source_files: set[str] = set()
-        with zipfile.ZipFile(str(runtime_source_zip)) as archive:
-            for info in archive.infolist():
-                if info.is_dir():
-                    continue
-                rel = _safe_zip_member(info.filename)
-                source_files.add(rel)
-                destination = tree / rel
-                destination.parent.mkdir(parents=True, exist_ok=True)
-                with archive.open(info) as source, open(destination, "wb") as output:
-                    shutil.copyfileobj(source, output)
-                mode = info.external_attr >> 16
-                if mode and os.name != "nt":
-                    os.chmod(destination, stat.S_IMODE(mode))
-        extra = sorted(app_runtime - source_files)
-        if extra:
-            raise SystemExit(
-                "复用 runtime zip 与本次构建的 runtime 文件集合不一致：\n  "
-                + "\n  ".join(extra[:20])
-                + "\n请 bump RUNTIME_PROFILE 或修正复用指纹后重新打包 runtime。"
-            )
-    else:
-        _copy_targets(app_dir, tree, runtime_targets)
+    _copy_targets(app_dir, tree, runtime_targets)
     return tree
 
 
@@ -517,108 +386,6 @@ def verify_release_artifacts(
 # ───────────────────────── runtime 复用 ─────────────────────────
 
 
-def load_prev_manifest(prev_dir: Path) -> Optional[dict]:
-    p = prev_dir / f"{ASSET_BASE}.json"
-    if not p.exists():
-        return None
-    try:
-        data = json.loads(p.read_text(encoding="utf-8"))
-    except (OSError, ValueError) as exc:
-        print(f"  ! 上一版 manifest 解析失败（忽略复用）: {exc}")
-        return None
-    return data if isinstance(data, dict) else None
-
-
-def try_reuse_runtime(
-    prev_dir: Path,
-    runtime_zip: Path,
-    dist_packages: Dict[str, str],
-    freeze_hash: str,
-    require_reuse: bool,
-) -> Optional[str]:
-    """依赖指纹一致时复用上一版 runtime zip。
-
-    成功返回其内容哈希（直接取上一版 manifest 记录，避免重算 150 MB zip），
-    不能复用返回 ``None``。
-    """
-    prev_manifest = load_prev_manifest(prev_dir)
-    if prev_manifest is None:
-        print("  未找到上一版 manifest（首次分包发布），重新打包 runtime")
-        return None
-
-    prev_build = prev_manifest.get("build") or {}
-    prev_pkgs = prev_build.get("dist_packages") or {}
-    prev_freeze = prev_build.get("freeze_hash") or ""
-    prev_profile = prev_build.get("runtime_profile") or ""
-    prev_runtime = (prev_manifest.get("parts") or {}).get("runtime") or {}
-    prev_sha = prev_runtime.get("sha256") or ""
-
-    if not prev_pkgs or not prev_sha:
-        print("  上一版 manifest 缺少构建指纹或 runtime sha256，重新打包 runtime")
-        return None
-    if prev_profile != RUNTIME_PROFILE:
-        print(
-            "  runtime 收集策略已变化"
-            f"（{prev_profile or '旧版未记录'} -> {RUNTIME_PROFILE}），重新打包 runtime"
-        )
-        return None
-    if prev_pkgs != dist_packages:
-        added = sorted(set(dist_packages) - set(prev_pkgs))
-        removed = sorted(set(prev_pkgs) - set(dist_packages))
-        changed = sorted(
-            k for k in set(prev_pkgs) & set(dist_packages) if prev_pkgs[k] != dist_packages[k]
-        )
-        print("  dist-info 包版本已变化，重新打包 runtime")
-        for label, names in (("新增", added), ("移除", removed), ("变更", changed)):
-            if names:
-                print(f"    {label}: {', '.join(names)}")
-        return None
-    if not freeze_hash or not prev_freeze or prev_freeze != freeze_hash:
-        print("  构建环境 pip freeze 指纹不一致（或缺失），重新打包 runtime")
-        return None
-
-    prev_zip = prev_dir / f"{ASSET_BASE}-runtime.zip"
-    if not prev_zip.exists():
-        message = (
-            "依赖指纹与上一版完全一致，本应复用上一版 runtime zip，"
-            f"但 {prev_zip} 不存在。CI 应在构建前把上一版 runtime zip 下载到该位置；"
-            "重打 runtime 会改变内容哈希，令所有老用户被迫重下 runtime。"
-        )
-        if require_reuse:
-            raise SystemExit(f"x --require-runtime-reuse: {message}")
-        print(f"  ! {message}")
-        return None
-
-    print("  校验上一版 runtime zip 内容哈希...")
-    actual = content_hash_of_zip(prev_zip)
-    if actual != prev_sha.lower():
-        message = f"上一版 runtime zip 内容哈希不匹配（期望 {prev_sha[:12]}…，实际 {actual[:12]}…）"
-        if require_reuse:
-            raise SystemExit(f"x --require-runtime-reuse: {message}")
-        print(f"  ! {message}，重新打包 runtime")
-        return None
-
-    if runtime_zip.exists():
-        runtime_zip.unlink()
-    import shutil
-
-    shutil.copy2(str(prev_zip), str(runtime_zip))
-    print(f"  = 复用上一版 runtime zip → {runtime_zip.name}（用户不会重新下载）")
-    return actual
-
-
-# ───────────────────────── 清单 ─────────────────────────
-
-
-def part_payload(zip_path: Path, targets: List[str], content_hash: str) -> dict:
-    return {
-        "asset": zip_path.name,
-        "sha256": content_hash,
-        "size": zip_path.stat().st_size,
-        "targets": list(targets),
-    }
-
-
 def write_installed_manifest(app_dir: Path, version: str, parts: dict) -> Path:
     payload = {
         "version": version,
@@ -637,39 +404,6 @@ def write_installed_manifest(app_dir: Path, version: str, parts: dict) -> Path:
     p.write_text(json.dumps(payload, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     print(f"  + 出厂本地清单: {p.relative_to(app_dir.parent)}")
     return p
-
-
-def write_release_manifest(
-    out_dir: Path,
-    version: str,
-    parts: dict,
-    full_zip: Path,
-    dist_packages: Dict[str, str],
-    freeze_hash: str,
-) -> Path:
-    manifest = {
-        "version": version,
-        "schema": MANIFEST_SCHEMA,
-        "parts": parts,
-        "full": {
-            "asset": full_zip.name,
-            "sha256": content_hash_of_zip(full_zip),
-            "size": full_zip.stat().st_size,
-        },
-        # Updater 只读 schema/parts/full；build 是发布端自用的复用指纹。
-        "build": {
-            "dist_packages": dist_packages,
-            "freeze_hash": freeze_hash,
-            "runtime_profile": RUNTIME_PROFILE,
-        },
-    }
-    p = out_dir / f"{ASSET_BASE}.json"
-    p.write_text(json.dumps(manifest, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-    print(f"  + {p.name}")
-    return p
-
-
-# ───────────────────────── 主流程 ─────────────────────────
 
 
 def main(argv: Optional[List[str]] = None) -> int:
@@ -717,7 +451,6 @@ def main(argv: Optional[List[str]] = None) -> int:
         dist_root / RELEASE_TREE_DIRNAME,
         app_targets=APP_TARGETS,
         runtime_targets=runtime_targets,
-        runtime_source_zip=None,
     )
     print(f"  + canonical tree: {release_tree}")
 
