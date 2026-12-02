@@ -5,6 +5,8 @@ from __future__ import annotations
 import json
 import zipfile
 
+import pytest
+
 from krok_helper.updater_v2 import manifest as M
 from tests.updater_v2_fixtures import (
     build_release,
@@ -171,3 +173,58 @@ def test_first_v2_release_without_previous_v2_forces_full(tmp_path, monkeypatch)
     assert parsed.delta is None
     assert parsed.min_supported == "4.5.2"
     assert not list(dist.glob("KaraokeStudio-windows-delta-*.zip"))
+
+
+def _release_with_previous_v2(tmp_path, monkeypatch):
+    dist = tmp_path / "dist"
+    dist.mkdir()
+    prev = dist / "prev"
+    prev.mkdir()
+    app1 = make_app(tmp_path / "app1", "one")
+    make_full_zip(app1, prev / "KaraokeStudio-windows.zip")
+    write_legacy_manifest(prev, "4.5.1")
+    app2 = make_app(tmp_path / "app2", "two")
+    make_full_zip(app2, dist / "KaraokeStudio-windows.zip")
+    assert build_release(dist=dist, prev_dir=prev, app=app2, version="4.5.2",
+                         prev_tag="v4.5.1", monkeypatch=monkeypatch) == 0
+    copy_previous(dist, prev)
+    write_legacy_manifest(prev, "4.5.2")
+    app3 = make_app(tmp_path / "app3", "three")
+    make_full_zip(app3, dist / "KaraokeStudio-windows.zip")
+    return dist, prev, app3
+
+
+def _break_previous_signature(prev, mode):
+    sig = prev / "KaraokeStudio-windows-v2.json.sig"
+    if mode == "missing":
+        sig.unlink()
+    else:
+        other_seed = bytes(range(1, 33))
+        from krok_helper.updater_v2 import signing
+
+        raw = (prev / "KaraokeStudio-windows-v2.json").read_bytes()
+        sig.write_text(signing.sign_manifest(raw, other_seed), encoding="ascii")
+
+
+@pytest.mark.parametrize("mode", ["missing", "wrong_key"])
+def test_required_signature_rejects_unverified_previous_chain(tmp_path, monkeypatch, mode):
+    key_env(keypair()[0], monkeypatch)
+    dist, prev, app3 = _release_with_previous_v2(tmp_path, monkeypatch)
+    _break_previous_signature(prev, mode)
+    with pytest.raises(SystemExit, match="上一版 v2 清单签名校验失败"):
+        build_release(dist=dist, prev_dir=prev, app=app3, version="4.5.3",
+                      prev_tag="v4.5.2", monkeypatch=monkeypatch)
+
+
+@pytest.mark.parametrize("mode", ["missing", "wrong_key"])
+def test_unverified_previous_chain_is_dropped_without_required_signature(tmp_path, monkeypatch, mode):
+    seed, public = keypair()
+    key_env(seed, monkeypatch)
+    dist, prev, app3 = _release_with_previous_v2(tmp_path, monkeypatch)
+    _break_previous_signature(prev, mode)
+    assert build_release(dist=dist, prev_dir=prev, app=app3, version="4.5.3", prev_tag="v4.5.2",
+                         monkeypatch=monkeypatch, require_signature=False) == 0
+    raw = (dist / "KaraokeStudio-windows-v2.json").read_bytes()
+    sig = (dist / "KaraokeStudio-windows-v2.json.sig").read_text()
+    parsed = M.parse_manifest(raw, signature=sig, public_key=public)
+    assert "4.5.1" not in parsed.chain_versions()

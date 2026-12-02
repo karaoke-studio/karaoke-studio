@@ -18,7 +18,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from .manifest import V2Manifest
+from .manifest import ManifestError, V2Manifest, safe_relative_path
 
 LOCAL_V2_MANIFEST_FILENAME = ".installed_manifest_v2.json"
 LEGACY_LOCAL_MANIFEST_FILENAME = ".installed_manifest.json"
@@ -123,6 +123,11 @@ def install_staged(
     log,
 ) -> None:
     """Replace staged files in ``app_dir`` and remove obsolete paths."""
+    for rel in (*changed, *removed):
+        try:
+            safe_relative_path(rel)
+        except ManifestError as exc:
+            raise InstallError(f"拒绝安装目录外的路径：{rel!r}（{exc}）") from exc
     preflight_targets(app_dir, manifest, set(changed))
     backups: list[_Backup] = []
     try:

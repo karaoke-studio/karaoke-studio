@@ -21,7 +21,7 @@ from .install import (
     read_local_v2_manifest,
     write_local_manifests,
 )
-from .manifest import ChainError, ManifestError, Hop, plan_chain
+from .manifest import ChainError, ManifestError, Hop, plan_chain, safe_relative_path
 from .net import candidates_for_asset, download_verified
 from .patch import (
     DeltaError,
@@ -119,7 +119,7 @@ def _apply_hop(
     args,
     discovery: Discovery,
     log: logging.Logger,
-) -> tuple[list[str], list[str], int]:
+) -> tuple[list[str], list[str]]:
     _verify_hop_manifest(hop, args=args, discovery=discovery, deltas_dir=deltas_dir, log=log)
     delta = hop.delta
     dest = deltas_dir / delta.asset
@@ -155,7 +155,7 @@ def _apply_hop(
         )
     finally:
         archive.close()
-    return result.changed, result.removed, result.new_sizes
+    return result.changed, result.removed
 
 
 def run_v2_update(args, stub: dict, work_dir: Path, log: logging.Logger) -> int:
@@ -191,11 +191,10 @@ def run_v2_update(args, stub: dict, work_dir: Path, log: logging.Logger) -> int:
     stage_dir, deltas_dir = _prepare_stage(work_dir)
     changed: list[str] = []
     removed: list[str] = []
-    staged_sizes = 0
     try:
         for hop in hops:
             log.info("[v2] 应用相邻补丁 %s → %s", hop.from_version, hop.to_version)
-            hop_changed, hop_removed, hop_sizes = _apply_hop(
+            hop_changed, hop_removed = _apply_hop(
                 hop,
                 app_dir=app_dir,
                 stage_dir=stage_dir,
@@ -206,7 +205,6 @@ def run_v2_update(args, stub: dict, work_dir: Path, log: logging.Logger) -> int:
             )
             changed.extend(hop_changed)
             removed.extend(hop_removed)
-            staged_sizes += hop_sizes
     except V2Abort as exc:
         log.error("[v2] %s", exc)
         return exc.code
@@ -220,8 +218,16 @@ def run_v2_update(args, stub: dict, work_dir: Path, log: logging.Logger) -> int:
     # Files recorded by the previous v2 install but absent from the target are
     # managed orphans; delete them too.  We never infer paths outside the local
     # v2 manifest.
+    # The local manifest is unsigned data on disk: only accept keys that pass
+    # the same relative-path rules as the signed manifest.
     if local and isinstance(local.get("files"), dict):
-        removed_set.update(set(local["files"]) - set(manifest.files) - set(staged))
+        local_paths: set[str] = set()
+        for value in local["files"]:
+            try:
+                local_paths.add(safe_relative_path(value))
+            except ManifestError:
+                log.warning("[v2] 忽略本地清单中的非法路径：%r", value)
+        removed_set.update(local_paths - set(manifest.files) - set(staged))
     log.info("[v2] staging 完成：%d 个改动文件，%d 个删除", len(final_changed), len(removed_set))
 
     expected = {path: info.sha256 for path, info in manifest.files.items()}
@@ -230,6 +236,15 @@ def run_v2_update(args, stub: dict, work_dir: Path, log: logging.Logger) -> int:
     except DeltaError as exc:
         log.error("[v2] 目标文件校验失败：%s", exc)
         return RC_V2_VERIFY
+    # Old files are renamed to backups and the new ones copied in, so the
+    # install volume must hold every staged file at once plus headroom.
+    staged_bytes = sum((stage_dir / rel).lstat().st_size for rel in final_changed)
+    if _free_bytes(app_dir) < staged_bytes + _DISK_HEADROOM:
+        log.warning(
+            "[v2] 安装目录磁盘空间不足（需要 %.1f MB）",
+            (staged_bytes + _DISK_HEADROOM) / 1024 / 1024,
+        )
+        return RC_V2_REFUSED
     try:
         preflight_targets(app_dir, manifest, set(final_changed))
     except (InstallError, OSError) as exc:

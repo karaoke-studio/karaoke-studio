@@ -337,22 +337,35 @@ def _version_from_legacy(path: Path) -> str | None:
 
 
 def _load_prev_manifest(
-    prev_dir: Path, asset_base: str, platform: str, public_key: bytes | None
+    prev_dir: Path,
+    asset_base: str,
+    platform: str,
+    public_key: bytes,
+    *,
+    require_signature: bool = False,
 ) -> tuple[dict | None, bytes | None]:
+    """Load the previous v2 manifest only if its signature verifies.
+
+    Its chain is copied into the new manifest and re-signed, so an unverified
+    previous manifest must never be trusted.  With ``require_signature`` a
+    missing or invalid signature fails the build; otherwise the chain is
+    dropped and this release forces a full migration.
+    """
     path = prev_dir / f"{asset_base}-v2.json"
     if not path.is_file():
         return None, None
     raw = path.read_bytes()
     sig_path = path.with_name(path.name + ".sig")
-    signature = sig_path.read_text(encoding="ascii") if sig_path.is_file() else None
     try:
-        if signature and public_key:
-            parsed = v2_manifest.parse_manifest(raw, signature=signature, public_key=public_key,
-                                               expected_platform=platform)
-        else:
-            parsed = v2_manifest.parse_manifest(raw, verify=False, expected_platform=platform)
+        if not sig_path.is_file():
+            raise v2_manifest.ManifestError(f"缺少签名文件 {sig_path.name}")
+        signature = sig_path.read_text(encoding="ascii")
+        parsed = v2_manifest.parse_manifest(raw, signature=signature, public_key=public_key,
+                                           expected_platform=platform)
     except Exception as exc:  # noqa: BLE001
-        print(f"  ! 上一版 v2 清单不可用（忽略链）：{exc}")
+        if require_signature:
+            raise BuildError(f"上一版 v2 清单签名校验失败，拒绝沿用其版本链：{exc}") from exc
+        print(f"  ! 上一版 v2 清单未通过签名校验（忽略链）：{exc}")
         return None, raw
     return parsed, raw
 
@@ -465,7 +478,9 @@ def run(args) -> int:
     print(f"== Updater v2 清单 v{version}（{platform}）==")
     new_entries = tree_from_index(files_index) if files_index else current_tree(tree_dir)
     new_version = version
-    previous, previous_raw = _load_prev_manifest(prev_dir, asset_base, platform, public_key)
+    previous, previous_raw = _load_prev_manifest(
+        prev_dir, asset_base, platform, public_key, require_signature=args.require_signature
+    )
     prev_version = previous.version if previous is not None else _version_from_legacy(prev_dir / f"{asset_base}.json")
     if not prev_version and args.prev_tag:
         # Linux has no legacy manifest; CI supplies the previous tag explicitly.

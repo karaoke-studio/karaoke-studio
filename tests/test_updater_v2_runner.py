@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import functools
 import http.server
+import json
 import logging
 import shutil
 import threading
@@ -124,6 +125,54 @@ def test_missing_delta_asset_falls_back_without_touching_install(release, tmp_pa
     rc = runner.run_v2_update(_args(install_dir, base), _stub(parsed, base), tmp_path / "work", logging.getLogger("t"))
     assert rc == runner.RC_V2_DOWNLOAD
     assert (install_dir / "Lin-K Lyrics.exe").read_bytes() == before
+
+
+def test_unsafe_local_manifest_paths_never_delete_outside_install(release, tmp_path, monkeypatch):
+    old_app, new_app, _dist, base, _raw, _sig, parsed = release
+    install_dir = tmp_path / "install"
+    shutil.copytree(old_app, install_dir)
+    outside = tmp_path / "outside.txt"
+    outside.write_text("keep")
+    absolute = tmp_path / "absolute.txt"
+    absolute.write_text("keep")
+    local_path = install.local_v2_manifest_path(install_dir)
+    local_path.parent.mkdir(parents=True, exist_ok=True)
+    local_path.write_text(json.dumps({
+        "schema": 2,
+        "version": "4.5.1",
+        "files": {"../outside.txt": {}, absolute.as_posix(): {}},
+    }), encoding="utf-8")
+    monkeypatch.setenv("KROK_UPDATE_SOURCE_VERSION", "4.5.1")
+    rc = runner.run_v2_update(_args(install_dir, base), _stub(parsed, base), tmp_path / "work", logging.getLogger("t"))
+    assert rc == 0
+    assert outside.read_text() == "keep"
+    assert absolute.read_text() == "keep"
+    assert (install_dir / "Lin-K Lyrics.exe").read_bytes() == (new_app / "Lin-K Lyrics.exe").read_bytes()
+
+
+@pytest.mark.parametrize("bad", ["../outside.txt", "C:/Windows/x.dll", "/etc/passwd"])
+def test_install_staged_rejects_paths_outside_install(release, tmp_path, bad):
+    old_app, _new_app, _dist, _base, _raw, _sig, parsed = release
+    install_dir = tmp_path / "install"
+    shutil.copytree(old_app, install_dir)
+    stage = tmp_path / "stage"
+    stage.mkdir()
+    with pytest.raises(install.InstallError, match="拒绝安装目录外的路径"):
+        install.install_staged(install_dir, stage, parsed, changed=[], removed=[bad], log=logging.getLogger("t"))
+
+
+def test_install_volume_must_hold_staged_files(release, tmp_path, monkeypatch):
+    old_app, _new_app, _dist, base, _raw, _sig, parsed = release
+    install_dir = tmp_path / "install"
+    shutil.copytree(old_app, install_dir)
+    monkeypatch.setenv("KROK_UPDATE_SOURCE_VERSION", "4.5.1")
+    # Enough for the bare headroom checks, but not for the staged files on top.
+    monkeypatch.setattr(runner, "_free_bytes", lambda _path: runner._DISK_HEADROOM + 1)
+    before = (install_dir / "Lin-K Lyrics.exe").read_bytes()
+    rc = runner.run_v2_update(_args(install_dir, base), _stub(parsed, base), tmp_path / "work", logging.getLogger("t"))
+    assert rc == runner.RC_V2_REFUSED
+    assert (install_dir / "Lin-K Lyrics.exe").read_bytes() == before
+    assert not (install_dir / "_internal/krok_helper/new.py").exists()
 
 
 def test_local_version_not_in_chain_is_refused(release, tmp_path, monkeypatch):
