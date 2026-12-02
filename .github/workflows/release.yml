@@ -164,7 +164,7 @@ jobs:
         run: |
           $deltaArgs = @('--platform', 'windows-x64', '--dist-root', 'dist/windows', '--prev-dir', 'dist/windows/prev', '--tree-dir', 'dist/windows/release-tree/Lin-K Lyrics', '--files-index', 'dist/windows/release-tree-files.json')
           if ($env:KROK_PREV_TAG) { $deltaArgs += @('--prev-tag', $env:KROK_PREV_TAG) }
-          python scripts/build_delta.py @deltaArgs
+          python scripts/build_delta.py @deltaArgs --require-signature
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Upload Windows artifact
@@ -365,7 +365,7 @@ jobs:
           extra=()
           if [ -n "${KROK_PREV_TAG:-}" ]; then extra+=(--prev-tag "$KROK_PREV_TAG"); fi
           python3 scripts/build_delta.py --platform linux-x64 --dist-root dist \
-            --prev-dir dist/prev --app-dir "dist/linux/Lin-K Lyrics" "${extra[@]}"
+            --prev-dir dist/prev --app-dir "dist/linux/Lin-K Lyrics" "${extra[@]}" --require-signature
 
       - name: Upload Linux artifact
         uses: actions/upload-artifact@v4

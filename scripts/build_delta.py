@@ -521,16 +521,6 @@ def run(args) -> int:
             delta_ref=delta_ref,
         )
 
-    legacy_parts = None
-    legacy_manifest = dist_root / f"{asset_base}.json"
-    if legacy_manifest.is_file():
-        try:
-            legacy_data = json.loads(legacy_manifest.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            legacy_data = None
-        if isinstance(legacy_data, dict) and isinstance(legacy_data.get("parts"), dict):
-            legacy_parts = legacy_data["parts"]
-
     payload = {
         "schema": v2_manifest.SCHEMA,
         "platform": platform,
@@ -549,11 +539,6 @@ def run(args) -> int:
         "delta": delta_ref,
         "chain": chain,
     }
-    if legacy_parts is not None:
-        # Not part of the v2 delta contract; carried so a successful v2 install
-        # can keep the legacy local manifest in sync and skip the Updater
-        # self-update app-part download on the next handoff.
-        payload["legacy_parts"] = legacy_parts
     # Validate our own output before signing it.
     raw = (json.dumps(payload, ensure_ascii=False, sort_keys=True, indent=2) + "\n").encode("utf-8")
     v2_manifest.parse_manifest(raw, verify=False, expected_platform=platform)

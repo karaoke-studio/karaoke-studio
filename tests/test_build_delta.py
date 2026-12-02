@@ -41,8 +41,6 @@ def test_first_v2_release_builds_delta_from_legacy_full_zip(tmp_path, monkeypatc
     sig = (dist / "KaraokeStudio-windows-v2.json.sig").read_text()
     parsed = M.parse_manifest(raw, signature=sig, public_key=public)
     assert parsed.chain_versions() == ("4.5.1", "4.5.2")
-    assert parsed.legacy_parts is not None
-    assert parsed.legacy_parts["app"]["sha256"] == "a" * 64
     assert parsed.delta is not None
     delta_path = dist / parsed.delta.asset
     assert delta_path.is_file()

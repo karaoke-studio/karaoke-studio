@@ -214,6 +214,8 @@ git push origin vX.Y.Z[.N]
   不再发布 `KaraokeStudio-windows.json`、`-app.zip`、`-runtime.zip`。旧客户端
   拉不到 schema-1 manifest 时直接下载完整 zip，首个 v2 版本即强制全量迁移；
   第二个 v2 版本起发布统一文件 delta。Linux job 同样只发布完整包 + v2 资产。
+  CI 以 `--require-signature` 调用 `build_delta.py`：缺少 Sparkle 密钥会直接失败，
+  不会发布没有 v2 签名清单的半成品 release。
 
 - **Build macOS**：跑 `scripts/build_macos.command` 后用 `ditto` 打包成 `KaraokeStudio-macos.zip`。Sparkle 公私钥均已配置时，再签署 ZIP、生成 `KaraokeStudio-macos-appcast.xml`，并调用 `scripts/build_macos_deltas.py` 为同次版本的最近 20 个旧版生成直达补丁；通过应用比对和独立签名验证的补丁合并为 `KaraokeStudio-macos-deltas.zip`，范围索引写入 appcast。无可用补丁时仅发布完整包和 appcast；缺任一密钥时发布不含 Sparkle 的普通包，仅支持手动安装。原有 ZIP 名保持不变。
 - **Publish Release**：推送版本标签或手动恢复指定标签的发布时，把三平台构建产物上传到 GitHub Release。

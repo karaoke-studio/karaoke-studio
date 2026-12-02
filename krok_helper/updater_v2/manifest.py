@@ -189,10 +189,6 @@ class V2Manifest:
     full: FullPackage
     delta: DeltaRef | None
     chain: tuple[ChainEntry, ...]
-    # Legacy app/runtime part hashes copied from the release's schema-1
-    # manifest.  They let the next handoff skip the Updater self-update app-part
-    # download and keep the old updater's local state coherent.
-    legacy_parts: dict[str, Any] | None = None
 
     def file(self, path: str) -> FileInfo:
         try:
@@ -368,20 +364,10 @@ def parse_manifest(
         delta = _parse_delta(delta_raw, from_version=previous, to_version=version)
 
     legacy_parts_raw = data.get("legacy_parts")
-    legacy_parts: dict[str, Any] | None = None
     if legacy_parts_raw is not None:
-        legacy_parts = _object(legacy_parts_raw, "legacy_parts")
-        _expect(legacy_parts, "legacy_parts 不能为空")
-        for part_id, part in legacy_parts.items():
-            _expect(isinstance(part_id, str) and part_id, "legacy_parts 的 part id 无效")
-            payload_part = _object(part, f"legacy_parts.{part_id}")
-            if payload_part.get("sha256") is not None:
-                _sha256(payload_part["sha256"], f"legacy_parts.{part_id}.sha256")
-            targets = payload_part.get("targets")
-            if targets is not None:
-                _expect(isinstance(targets, list) and all(isinstance(item, str) for item in targets),
-                        f"legacy_parts.{part_id}.targets 无效")
-            legacy_parts[part_id] = payload_part
+        # Accepted for forward/backward compatibility with manifests produced
+        # during the transition, but no longer used by the client.
+        _object(legacy_parts_raw, "legacy_parts")
 
     return V2Manifest(
         raw=raw_bytes,
@@ -397,7 +383,6 @@ def parse_manifest(
         full=full,
         delta=delta,
         chain=chain,
-        legacy_parts=legacy_parts,
     )
 
 

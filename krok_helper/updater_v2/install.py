@@ -202,30 +202,17 @@ def write_local_manifests(
     temporary.write_text(json.dumps(payload, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     os.replace(temporary, local_path)
 
-    # Keep the legacy updater's state recognisable.  When the release still
-    # publishes the schema-1 manifest, copy its real app/runtime hashes so the
-    # next handoff can skip the Updater self-update app-part download.  The
-    # fallback fake "v2" part prevents the old part diff from re-downloading
-    # parts after a successful v2 update on platforms without a legacy manifest.
-    if manifest.legacy_parts:
-        legacy_parts = {
-            part_id: {
-                "sha256": str(info.get("sha256") or ""),
-                "asset": str(info.get("asset") or ""),
-                "targets": list(info.get("targets") or []),
-            }
-            for part_id, info in manifest.legacy_parts.items()
-            if isinstance(info, dict)
+    # Keep the legacy updater's local state recognisable: the fake "v2" part
+    # prevents the old part diff from re-downloading parts after a successful
+    # v2 update.  All-in-one releases no longer publish a schema-1 manifest.
+    legacy_parts = {
+        "v2": {
+            "sha256": _manifest_file_sha(manifest.raw),
+            "asset": manifest.full.asset.replace(".zip", "-v2.json")
+            if manifest.full.asset.endswith(".zip") else "v2.json",
+            "targets": [],
         }
-    else:
-        legacy_parts = {
-            "v2": {
-                "sha256": _manifest_file_sha(manifest.raw),
-                "asset": manifest.full.asset.replace(".zip", "-v2.json")
-                if manifest.full.asset.endswith(".zip") else "v2.json",
-                "targets": [],
-            }
-        }
+    }
     legacy = {
         "version": manifest.version,
         "schema": 1,
