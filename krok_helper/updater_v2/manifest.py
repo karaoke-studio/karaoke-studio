@@ -3,9 +3,9 @@
 A v2 manifest is signed over its exact JSON bytes.  It contains:
 
 * the complete file table of the target installation (path, sha256, size and
-  optional Unix mode/symlink target);
-* ``runtime_files``, the subset owned by the reusable runtime part.  The
-  runtime is never diffed, so any local mismatch aborts the delta path;
+  optional Unix mode/symlink target).  app/runtime are not separated: all files
+  participate in the same delta chain;
+* ``runtime_files`` retained as metadata for the local install manifest;
 * the adjacent-hop delta for the version immediately before this one;
 * ``chain``, up to :data:`MAX_CHAIN_VERSIONS` versions ending at this version,
   each carrying the delta that reaches the next entry.

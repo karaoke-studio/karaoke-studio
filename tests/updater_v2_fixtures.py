@@ -81,6 +81,7 @@ def build_release(
     monkeypatch=None,
     seed: bytes = bytes(range(32)),
     require_signature: bool = True,
+    allow_legacy_base: bool = True,
 ) -> int:
     build_delta = load_build_delta()
     build_delta.read_app_version = lambda: version
@@ -100,6 +101,7 @@ def build_release(
                 "tag": f"v{version}",
                 "prev_tag": prev_tag,
                 "require_signature": require_signature,
+                "allow_legacy_base": allow_legacy_base,
             },
         )()
     )

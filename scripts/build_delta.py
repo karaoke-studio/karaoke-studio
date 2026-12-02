@@ -475,11 +475,11 @@ def run(args) -> int:
     delta_ref: dict | None = None
     delta_name = f"{asset_base}-delta-v{prev_version}-to-v{new_version}.zip" if prev_version else ""
 
-    if prev_version and prev_version != new_version and prev_full.is_file():
+    allow_legacy_base = bool(getattr(args, "allow_legacy_base", False))
+    if (previous is not None or allow_legacy_base) and prev_version and prev_version != new_version and prev_full.is_file():
         if v2_manifest.version_key(prev_version) >= v2_manifest.version_key(new_version):
             raise BuildError(f"上一版版本号 {prev_version} 不低于当前 {new_version}")
         print(f"  生成相邻差分包 v{prev_version} → v{new_version} ...")
-        runtime_set = set(runtime_files(new_entries.keys()))
         with TreeSource(zip_path=prev_full) as old:
             index = build_delta_pack(
                 old=old,
@@ -488,13 +488,15 @@ def run(args) -> int:
                 output=dist_root / delta_name,
                 from_version=prev_version,
                 to_version=new_version,
-                skip_paths=runtime_set,
             )
         delta_ref = _delta_ref(delta_name, dist_root / delta_name, prev_version)
         print(f"  + {delta_name}（{delta_ref['size'] / 1024 / 1024:.1f} MB，"
               f"{len(index['files'])} 个改动 / {len(index['removed'])} 个删除）")
     else:
-        print("  没有可用的上一版全量包，本次不生成差分包。")
+        if previous is None:
+            print("  上一版没有 v2 清单：本版本强制全量迁移，不生成差分包。")
+        else:
+            print("  没有可用的上一版全量包，本次不生成差分包。")
 
     if not prev_version or prev_version == new_version or delta_ref is None:
         # No usable previous release/delta: the chain contains only this version
@@ -597,6 +599,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--updater-name", default=None)
     parser.add_argument("--tag", default=None)
     parser.add_argument("--prev-tag", default=None)
+    parser.add_argument("--allow-legacy-base", action="store_true",
+                        help="test/bootstrap only: build a delta from a legacy full zip with no previous v2 manifest")
     parser.add_argument("--require-signature", action="store_true")
     args = parser.parse_args(argv)
     try:

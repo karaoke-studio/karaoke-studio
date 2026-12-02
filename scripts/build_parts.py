@@ -1,43 +1,22 @@
-"""增量更新分包：app / runtime part zip + manifest + 全量 zip（Windows）。
+"""All-in-one 发布包：canonical release tree + 唯一完整 zip + 文件哈希索引。
 
-在 ``scripts/build_windows.bat`` 完成主程序构建与内容校验后调用。产物全部落在
+在 ``scripts/build_windows.bat`` 完成主程序构建与内容校验后调用。产物落在
 ``dist/windows/``：
 
-* ``KaraokeStudio-windows-app.zip``（+ ``.sha256``）——
-  EXE + Updater.exe + GPU sidecar + ``_internal/krok_helper`` +
-  ``_internal/strange_uta_game``，
-  每次发版都变化，日常 bugfix 用户只需下载这个（约 65 MB）。
-* ``KaraokeStudio-windows-runtime.zip``（+ ``.sha256``）——
-  ``_internal/`` 其余全部内容（约 150 MB），依赖不变时跨版本复用同一份 zip，
-  保证内容哈希稳定、老用户不重复下载。
-* ``KaraokeStudio-windows.json`` —— 对外发布的增量清单（schema=1）。
-  文件名必须是这个：存量客户端的 Updater 用
-  ``asset_name.replace("StrangeUtaGame","manifest",1).replace(".zip",".json")``
-  派生 manifest 名，对 ``KaraokeStudio-windows.zip`` 的派生结果就是它。
-* ``KaraokeStudio-windows.zip``（+ ``.sha256``）—— 全量包（含出厂
-  ``_internal/.installed_manifest.json``），旧客户端全量兜底路径继续使用。
+* ``KaraokeStudio-windows.zip``（+ ``.sha256``）—— 唯一发布包。旧客户端没有
+  schema-1 manifest 时直接走全量；新客户端由 v2 清单/delta 更新。
+* ``release-tree/Lin-K Lyrics/`` —— 内部 canonical 树，不上传。app 文件来自
+  PyInstaller 产物，runtime 文件也只在这一处物化一次。
+* ``release-tree-files.json`` —— 内部 canonical 文件哈希索引，供
+  ``build_delta.py`` 直接复用，不再二次扫描/哈希。
 
-runtime 复用（跨 CI 构建的确定性）：
-    PyInstaller 重打包会引入字节级差异（pyc 时间戳等），干净环境重打 runtime
-    必然算出新哈希，令所有老用户被迫重下 150 MB。因此依赖未变时必须复用上一版
-    release 的 runtime zip 原文件。状态不走 git 缓存，而是随 release 资产走：
-    manifest 里额外记录 ``build.dist_packages``（_internal 里的 .dist-info 扫描）
-    与 ``build.freeze_hash``（构建环境 pip freeze 过滤后哈希），CI 在构建前把
-    上一版的 manifest 与 runtime zip 下载到 ``dist/windows/prev/``，本脚本比对
-    两个指纹，全部一致才复用。（Updater 只读 schema/parts/full，额外字段无害。）
+不再发布 ``KaraokeStudio-windows-app.zip`` / ``-runtime.zip`` /
+``KaraokeStudio-windows.json``。旧客户端的 part 增量由此退役；首个 v2 版本
+强制全量迁移，后续版本由统一文件树的 v2 delta 更新（runtime 与 app 文件不再
+区分）。
 
-canonical release tree（同一文件只生成一次）：
-    本脚本先把最终内容物化到 ``dist/windows/release-tree/Lin-K Lyrics``。app 文件
-    来自本次 PyInstaller 目录；runtime 文件来自复用的 runtime zip 或本次构建
-    （二选一）。app part、runtime part、完整 zip、v2 清单的哈希都从这棵树/索引
-    读取，完整 zip 与 runtime part 不再各自重打包一份 runtime 字节。索引
-    ``release-tree-files.json`` 供 ``build_delta.py`` 直接复用，避免二次哈希。
-
-与 ``updater_app/main.py``（SUG，随包分发给所有存量客户端）的契约：
-    manifest schema=1；``parts.<id> = {asset, sha256, size, targets}``；
-    part 的 ``sha256`` 是 **zip 内容哈希**（路径+内容，见 _content_hash_of_zip），
-    不是 zip 文件本身的 sha256；``targets`` 是相对 app 根目录的路径列表；
-    ``.sha256`` 旁车文件才是 zip 原文件哈希（coreutils 格式）。
+runtime 复用/part 指纹的旧函数保留供历史构建与测试参考，但本入口不再生成或
+发布 part 资产。
 """
 
 from __future__ import annotations
@@ -498,8 +477,8 @@ def verify_release_artifacts(
     *,
     app_targets: List[str],
     runtime_targets: List[str],
-    app_zip: Path,
-    runtime_zip: Path,
+    app_zip: Optional[Path],
+    runtime_zip: Optional[Path],
     full_zip: Path,
 ) -> None:
     """Check every delivered artifact is a subset of the canonical tree."""
@@ -519,9 +498,9 @@ def verify_release_artifacts(
             "app/runtime targets 未覆盖 canonical tree："
             + "、".join(sorted(tree_files - app_set - runtime_set)[:10])
         )
-    if _zip_content_hash(app_zip) != _tree_subset_hash(tree, app_files):
+    if app_zip is not None and _zip_content_hash(app_zip) != _tree_subset_hash(tree, app_files):
         raise SystemExit("app part zip 与 canonical tree 内容不一致")
-    if _zip_content_hash(runtime_zip) != _tree_subset_hash(tree, runtime_files):
+    if runtime_zip is not None and _zip_content_hash(runtime_zip) != _tree_subset_hash(tree, runtime_files):
         raise SystemExit("runtime part zip 与 canonical tree 内容不一致")
     with zipfile.ZipFile(str(full_zip)) as archive:
         names = {info.filename for info in archive.infolist() if not info.is_dir()}
@@ -531,7 +510,8 @@ def verify_release_artifacts(
     }
     if names != expected:
         raise SystemExit("完整 zip 与 canonical tree 文件集合不一致")
-    print(f"  ✓ canonical tree 校验：app {len(app_files)} / runtime {len(runtime_files)} / 全量 {len(expected)}")
+    parts = f"app {len(app_files)} / runtime {len(runtime_files)} / " if app_zip else ""
+    print(f"  ✓ canonical tree 校验：{parts}全量 {len(expected)}")
 
 
 # ───────────────────────── runtime 复用 ─────────────────────────
@@ -700,21 +680,9 @@ def main(argv: Optional[List[str]] = None) -> int:
         default=DIST_ROOT,
         help="构建产物根目录（默认 dist/windows）",
     )
-    parser.add_argument(
-        "--prev-dir",
-        type=Path,
-        default=None,
-        help="上一版 release 资产目录（manifest + runtime zip，默认 <dist-root>/prev）",
-    )
-    parser.add_argument(
-        "--require-runtime-reuse",
-        action="store_true",
-        help="依赖未变却无法复用上一版 runtime zip 时报错退出（CI 安全闸）",
-    )
     args = parser.parse_args(argv)
 
     dist_root: Path = args.dist_root
-    prev_dir: Path = args.prev_dir or (dist_root / "prev")
     app_dir = dist_root / APP_DIR_NAME
     if not (app_dir / APP_EXE_NAME).exists():
         raise SystemExit(f"找不到 {app_dir / APP_EXE_NAME}，请先运行 build_windows.bat")
@@ -743,75 +711,39 @@ def main(argv: Optional[List[str]] = None) -> int:
         stale.unlink()
 
     runtime_targets = compute_runtime_targets(app_dir)
-    print("[1/6] 准备 runtime 与 canonical release tree...")
-    dist_packages = scan_dist_packages(app_dir)
-    freeze_hash, _freeze_lines = freeze_fingerprint()
-    print(f"  dist-info: {len(dist_packages)} 个包; freeze 指纹: {freeze_hash[:12] or '（空）'}…")
-    runtime_zip = dist_root / f"{ASSET_BASE}-runtime.zip"
-    runtime_hash = try_reuse_runtime(
-        prev_dir, runtime_zip, dist_packages, freeze_hash, args.require_runtime_reuse
-    )
-    reused_runtime = runtime_hash is not None
+    print("[1/4] 物化 canonical release tree...")
     release_tree = materialize_release_tree(
         app_dir,
         dist_root / RELEASE_TREE_DIRNAME,
         app_targets=APP_TARGETS,
         runtime_targets=runtime_targets,
-        runtime_source_zip=runtime_zip if reused_runtime else None,
+        runtime_source_zip=None,
     )
     print(f"  + canonical tree: {release_tree}")
 
-    print(f"[2/6] 打包 app part（{len(APP_TARGETS)} targets）...")
-    app_zip = dist_root / f"{ASSET_BASE}-app.zip"
-    pack_part_zip(app_zip, release_tree, APP_TARGETS)
-    app_hash = content_hash_of_zip(app_zip)
-    print(f"  + {app_zip.name}  ({app_zip.stat().st_size / 1024 / 1024:.1f} MB)")
-    write_sha256_sidecar(app_zip)
+    print("[2/4] 写出厂本地清单...")
+    write_installed_manifest(release_tree, version, {})
 
-    print(f"[3/6] 打包 runtime part（{len(runtime_targets)} targets）...")
-    if not reused_runtime:
-        pack_part_zip(runtime_zip, release_tree, runtime_targets)
-        runtime_hash = content_hash_of_zip(runtime_zip)
-    print(f"  + {runtime_zip.name}  ({runtime_zip.stat().st_size / 1024 / 1024:.1f} MB)")
-    write_sha256_sidecar(runtime_zip)
-
-    parts = {
-        "app": part_payload(app_zip, APP_TARGETS, app_hash),
-        "runtime": part_payload(runtime_zip, runtime_targets, runtime_hash),
-    }
-
-    print("[4/6] 写出厂本地清单到 canonical tree...")
-    write_installed_manifest(release_tree, version, parts)
-
-    print("[5/6] 打包全量 zip（含出厂清单，内容来自同一棵 canonical tree）...")
+    print("[3/4] 打包全量 zip（唯一发布包，内容来自 canonical tree）...")
     full_zip = dist_root / f"{ASSET_BASE}.zip"
     pack_full_zip(full_zip, release_tree)
     print(f"  + {full_zip.name}  ({full_zip.stat().st_size / 1024 / 1024:.1f} MB)")
     write_sha256_sidecar(full_zip)
 
-    print("[6/6] 校验产物并写 canonical 文件索引 / 发布 manifest...")
+    print("[4/4] 校验产物并写 canonical 文件索引...")
     verify_release_artifacts(
         release_tree,
         app_targets=APP_TARGETS,
         runtime_targets=runtime_targets,
-        app_zip=app_zip,
-        runtime_zip=runtime_zip,
+        app_zip=None,
+        runtime_zip=None,
         full_zip=full_zip,
     )
     write_release_files_index(release_tree, dist_root / RELEASE_FILES_INDEX)
-    write_release_manifest(dist_root, version, parts, full_zip, dist_packages, freeze_hash)
 
     print()
-    print("发布资产（全部上传到 GitHub Release）：")
-    for name in (
-        f"{ASSET_BASE}.zip",
-        f"{ASSET_BASE}.zip.sha256",
-        f"{ASSET_BASE}.json",
-        f"{ASSET_BASE}-app.zip",
-        f"{ASSET_BASE}-app.zip.sha256",
-        f"{ASSET_BASE}-runtime.zip",
-        f"{ASSET_BASE}-runtime.zip.sha256",
-    ):
+    print("发布资产（全部上传到 GitHub Release；v2 清单/delta 由 build_delta 生成）：")
+    for name in (f"{ASSET_BASE}.zip", f"{ASSET_BASE}.zip.sha256"):
         print(f"  - dist/windows/{name}")
     print(f"  - dist/windows/{RELEASE_TREE_DIRNAME}/（内部 canonical 树，不上传）")
     print(f"  - dist/windows/{RELEASE_FILES_INDEX}（供 build_delta 复用哈希，不上传）")

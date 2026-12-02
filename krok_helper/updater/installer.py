@@ -418,13 +418,11 @@ def launch_updater(
         if cancel_check is not None and cancel_check():
             raise UpdateCancelledError()
         bootstrap_result = "full_package_only"
-    elif (
-        has_v2_manifest
-        and (plan.app_dir / plan.internal_dir_name / ".installed_manifest_v2.json").is_file()
-    ):
-        # A v2 install already carries a v2-capable Updater.  The v2 chain will
-        # replace Updater.exe in place; downloading the whole app part just to
-        # refresh it would erase the delta-update saving on every release.
+    elif has_v2_manifest:
+        # v2 releases are all-in-one: there is no legacy app part to pre-fetch.
+        # A v2-capable Updater updates itself from the signed delta; an older
+        # Updater does not understand v2 and falls back to the full zip, which
+        # also replaces Updater.exe.
         bootstrap_result = "v2_handoff_skipped"
     else:
         try:

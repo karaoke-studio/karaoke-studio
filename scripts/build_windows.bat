@@ -537,12 +537,8 @@ if errorlevel 1 (
     exit /b 1
 )
 
-echo Creating update archives (full zip + incremental parts + manifest)...
-if defined IS_CI (
-    %PYTHON_BIN% scripts\build_parts.py --require-runtime-reuse
-) else (
-    %PYTHON_BIN% scripts\build_parts.py
-)
+echo Creating canonical all-in-one package (full zip only)...
+%PYTHON_BIN% scripts\build_parts.py
 if errorlevel 1 (
     echo.
     echo Failed to create update archives.

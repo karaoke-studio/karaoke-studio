@@ -18,7 +18,6 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from .hashing import sha256_path
 from .manifest import V2Manifest
 
 LOCAL_V2_MANIFEST_FILENAME = ".installed_manifest_v2.json"
@@ -180,12 +179,6 @@ def read_local_v2_manifest(app_dir: Path, internal_name: str = "_internal") -> d
     return data if isinstance(data, dict) else None
 
 
-def local_runtime_set(local: dict[str, Any] | None) -> set[str] | None:
-    if not local or not isinstance(local.get("runtime_files"), list):
-        return None
-    return {str(item) for item in local["runtime_files"]}
-
-
 def write_local_manifests(
     app_dir: Path,
     manifest: V2Manifest,
@@ -253,55 +246,6 @@ def _manifest_file_sha(raw: bytes) -> str:
     return hashlib.sha256(raw).hexdigest().lower()
 
 
-def read_legacy_local_manifest(app_dir: Path, internal_name: str = "_internal") -> dict[str, Any] | None:
-    path = app_dir / internal_name / LEGACY_LOCAL_MANIFEST_FILENAME
-    try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return None
-    return data if isinstance(data, dict) else None
-
-
-def runtime_matches(manifest: V2Manifest, local: dict[str, Any] | None, app_dir: Path) -> tuple[bool, str]:
-    """Return whether the local runtime part may be reused for a delta update."""
-    target_runtime = manifest.runtime_set()
-    if not target_runtime:
-        return True, ""
-    # The v2 manifest's file table is built from the released full ZIP, while
-    # the runtime part may be reused from an older build.  The authoritative
-    # reuse decision is the legacy runtime part hash that the client actually
-    # installed; comparing full-ZIP runtime files here would reject the normal
-    # "reuse runtime zip" release cadence.
-    target_part = (manifest.legacy_parts or {}).get("runtime") or {}
-    target_part_sha = str(target_part.get("sha256") or "").lower() if isinstance(target_part, dict) else ""
-    legacy = read_legacy_local_manifest(app_dir)
-    local_part = ((legacy or {}).get("parts") or {}).get("runtime") or {}
-    local_part_sha = str(local_part.get("sha256") or "").lower() if isinstance(local_part, dict) else ""
-    if target_part_sha:
-        if not local_part_sha:
-            return False, "本地缺少 runtime part 指纹，无法确认 runtime 未变化"
-        if local_part_sha != target_part_sha:
-            return False, "本地 runtime part 与目标发布不同"
-        return True, ""
-    # Platforms/releases without a legacy part manifest fall back to per-file
-    # hashes from the released full ZIP.
-    local_set = local_runtime_set(local)
-    if local_set is not None and local_set != target_runtime:
-        return False, "本地 runtime 文件集合与目标清单不同"
-    files = manifest.files
-    for rel in target_runtime:
-        target = app_dir / rel
-        if not (target.exists() or target.is_symlink()):
-            return False, f"本地缺少 runtime 文件：{rel}"
-        actual, _size, symlink = sha256_path(target)
-        expected = files[rel]
-        if symlink != expected.symlink:
-            return False, f"runtime 文件类型变化：{rel}"
-        if actual != expected.sha256:
-            return False, f"runtime 文件已变化：{rel}"
-    return True, ""
-
-
 __all__ = [
     "LOCAL_V2_MANIFEST_FILENAME",
     "InstallError",
@@ -309,8 +253,5 @@ __all__ = [
     "install_staged",
     "local_v2_manifest_path",
     "read_local_v2_manifest",
-    "read_legacy_local_manifest",
-    "local_runtime_set",
     "write_local_manifests",
-    "runtime_matches",
 ]

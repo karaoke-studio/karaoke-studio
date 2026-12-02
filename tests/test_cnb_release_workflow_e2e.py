@@ -320,16 +320,16 @@ class TestReleaseWorkflow(TestCase):
                 sync.DIRECT.open.assert_not_called()
 
     def test_historical_platform_assets_follow_release_history(self):
-        """历史版本只要求当时提供的平台和包格式。"""
+        """历史版本只要求当时提供的平台和包格式；v2/all-in-one 资产另行要求。"""
         windows = {PACKAGE, PACKAGE + ".sha256"}
         macos = {"KaraokeStudio-macos.zip"}
-        parts = set(self.source_files) - {n for n in self.source_files if "-linux." in n}
         linux_zip = {"KaraokeStudio-linux.zip", "KaraokeStudio-linux.zip.sha256"}
+        linux_tar = {"KaraokeStudio-linux.tar.xz", "KaraokeStudio-linux.tar.xz.sha256"}
         self.assertEqual(sync.required_assets("v3.0.2"), windows)
         self.assertEqual(sync.required_assets("v3.0.2.1"), windows | macos)
-        self.assertEqual(sync.required_assets("v4.0.0"), parts)
-        self.assertEqual(sync.required_assets("v4.5.0"), parts | linux_zip)
-        self.assertEqual(sync.required_assets("v4.5.1"), set(self.source_files))
+        self.assertEqual(sync.required_assets("v4.0.0"), windows | macos)
+        self.assertEqual(sync.required_assets("v4.5.0"), windows | macos | linux_zip)
+        self.assertEqual(sync.required_assets("v4.5.1"), windows | macos | linux_zip | linux_tar)
 
     def test_verify_only_missing_release_sends_only_get(self):
         """只读模式首次查询返回 404 时，在发出创建草稿的请求前退出。"""

@@ -58,23 +58,25 @@ def sha256(stream):
 
 
 def required_assets(tag):
-    """按各平台实际开始发布的标签确定必需资产，历史标签仍可手动补同步。"""
+    """按各平台实际开始发布的标签确定必需资产，历史标签仍可手动补同步。
+
+    All-in-one 发布只要求完整包；若历史 release 仍带 schema-1 manifest，
+    ``verify_update_files`` 会继续校验 app/runtime part，缺失时不会强行要求。
+    """
     version = tuple(map(int, tag[1:].split(".")))
-    archives = []
     required = set()
     if version >= (3, 0, 1):
-        archives.append(f"{ASSET_BASE}.zip")
+        required.add(f"{ASSET_BASE}.zip")
+        required.add(f"{ASSET_BASE}.zip.sha256")
     if version >= (3, 0, 2, 1):
         required.add("KaraokeStudio-macos.zip")
-    if version >= (4, 0, 0):
-        required.add(f"{ASSET_BASE}.json")
-        archives.extend((f"{ASSET_BASE}-app.zip", f"{ASSET_BASE}-runtime.zip"))
     if version >= (4, 5, 0):
-        archives.append("KaraokeStudio-linux.zip")
+        required.add("KaraokeStudio-linux.zip")
     if version >= (4, 5, 1):
-        archives.append("KaraokeStudio-linux.tar.xz")
-    for name in archives:
-        required.update((name, f"{name}.sha256"))
+        required.add("KaraokeStudio-linux.tar.xz")
+    for name in ("KaraokeStudio-linux.zip", "KaraokeStudio-linux.tar.xz"):
+        if name in required:
+            required.add(f"{name}.sha256")
     return required
 
 
@@ -216,6 +218,22 @@ def prepare(repo, tag, directory):
     missing = required_assets(tag) - expected.keys()
     if missing:
         raise ValueError(f"{tag} 的 GitHub Release 缺少必需附件：" + "、".join(sorted(missing)))
+    # Historical releases without v2 assets keep the old schema-1 part contract.
+    # An all-in-one release is identified by the signed v2 manifest.
+    v2_name = f"{ASSET_BASE}-v2.json"
+    if v2_name not in expected:
+        legacy_required = {
+            f"{ASSET_BASE}.json",
+            f"{ASSET_BASE}-app.zip", f"{ASSET_BASE}-app.zip.sha256",
+            f"{ASSET_BASE}-runtime.zip", f"{ASSET_BASE}-runtime.zip.sha256",
+        }
+        missing_legacy = legacy_required - expected.keys()
+        if missing_legacy:
+            raise ValueError(f"{tag} 的 GitHub Release 缺少必需附件：" + "、".join(sorted(missing_legacy)))
+    else:
+        for name in (v2_name + ".sig",):
+            if name not in expected:
+                raise ValueError(f"{tag} 的 GitHub Release 缺少必需附件：{name}")
     subprocess.run(["gh", "release", "download", tag, "--repo", repo, "--dir", str(directory)], check=True)
     if {p.name for p in directory.iterdir()} != set(expected):
         raise ValueError("下载结果与 GitHub Release 附件列表不同")

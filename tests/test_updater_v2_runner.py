@@ -39,6 +39,7 @@ def release(tmp_path, monkeypatch):
     make_full_zip(old_app, prev / "KaraokeStudio-windows.zip")
     write_legacy_manifest(prev, "4.5.1")
     new_app = make_app(tmp_path / "new", "new", extra={"_internal/krok_helper/new.py": b"new\n"})
+    (new_app / "_internal/PyQt6/Qt6Core.dll").write_bytes(b"new runtime\n")
     make_full_zip(new_app, dist / "KaraokeStudio-windows.zip")
     assert build_release(dist=dist, prev_dir=prev, app=new_app, version="4.5.2",
                          prev_tag="v4.5.1", monkeypatch=monkeypatch) == 0
@@ -94,11 +95,12 @@ def test_runner_installs_delta_and_writes_local_manifest(release, tmp_path, monk
     assert rc == 0
     assert (install_dir / "Lin-K Lyrics.exe").read_bytes() == (new_app / "Lin-K Lyrics.exe").read_bytes()
     assert (install_dir / "_internal/krok_helper/new.py").read_bytes() == b"new\n"
+    assert (install_dir / "_internal/PyQt6/Qt6Core.dll").read_bytes() == b"new runtime\n"
     local = install.read_local_v2_manifest(install_dir)
     assert local is not None and local["version"] == "4.5.2"
 
 
-def test_runtime_change_forces_full_fallback(release, tmp_path, monkeypatch):
+def test_corrupted_local_runtime_falls_back_before_touching_install(release, tmp_path, monkeypatch):
     old_app, _new_app, _dist, base, _raw, _sig, parsed = release
     install_dir = tmp_path / "install"
     shutil.copytree(old_app, install_dir)
@@ -106,7 +108,7 @@ def test_runtime_change_forces_full_fallback(release, tmp_path, monkeypatch):
     monkeypatch.setenv("KROK_UPDATE_SOURCE_VERSION", "4.5.1")
     before = (install_dir / "Lin-K Lyrics.exe").read_bytes()
     rc = runner.run_v2_update(_args(install_dir, base), _stub(parsed, base), tmp_path / "work", logging.getLogger("t"))
-    assert rc == runner.RC_V2_REFUSED
+    assert rc == runner.RC_V2_PATCH
     assert (install_dir / "Lin-K Lyrics.exe").read_bytes() == before
     assert not (install_dir / "_internal/krok_helper/new.py").exists()
 

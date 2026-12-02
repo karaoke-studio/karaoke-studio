@@ -149,3 +149,27 @@ def test_chain_truncation_clears_new_base_delta(tmp_path):
     assert chain[0]["delta"] is None
     assert chain[1]["delta"]["from_version"] == "1.0.2"
     assert chain[-1]["version"] == "1.0.11"
+
+
+def test_first_v2_release_without_previous_v2_forces_full(tmp_path, monkeypatch):
+    seed, public = keypair()
+    key_env(seed, monkeypatch)
+    dist = tmp_path / "dist"
+    dist.mkdir()
+    prev = dist / "prev"
+    prev.mkdir()
+    app1 = make_app(tmp_path / "app1", "one")
+    make_full_zip(app1, prev / "KaraokeStudio-windows.zip")
+    write_legacy_manifest(prev, "4.5.1")
+    app2 = make_app(tmp_path / "app2", "two")
+    make_full_zip(app2, dist / "KaraokeStudio-windows.zip")
+    assert build_release(dist=dist, prev_dir=prev, app=app2, version="4.5.2",
+                         prev_tag="v4.5.1", monkeypatch=monkeypatch,
+                         allow_legacy_base=False) == 0
+    raw = (dist / "KaraokeStudio-windows-v2.json").read_bytes()
+    sig = (dist / "KaraokeStudio-windows-v2.json.sig").read_text()
+    parsed = M.parse_manifest(raw, signature=sig, public_key=public)
+    assert parsed.chain_versions() == ("4.5.2",)
+    assert parsed.delta is None
+    assert parsed.min_supported == "4.5.2"
+    assert not list(dist.glob("KaraokeStudio-windows-delta-*.zip"))

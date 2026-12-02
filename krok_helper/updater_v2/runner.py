@@ -19,7 +19,6 @@ from .install import (
     install_staged,
     preflight_targets,
     read_local_v2_manifest,
-    runtime_matches,
     write_local_manifests,
 )
 from .manifest import ChainError, ManifestError, Hop, plan_chain
@@ -180,11 +179,6 @@ def run_v2_update(args, stub: dict, work_dir: Path, log: logging.Logger) -> int:
         return RC_V2_REFUSED
 
     local = read_local_v2_manifest(app_dir, internal_name)
-    runtime_ok, runtime_reason = runtime_matches(manifest, local, app_dir)
-    if not runtime_ok:
-        log.warning("[v2] runtime 不可复用，回退完整包：%s", runtime_reason)
-        return RC_V2_REFUSED
-
     delta_total = sum(hop.delta.size for hop in hops)
     work_dir.mkdir(parents=True, exist_ok=True)
     if _free_bytes(work_dir) < delta_total + 32 * 1024 * 1024:
@@ -232,15 +226,7 @@ def run_v2_update(args, stub: dict, work_dir: Path, log: logging.Logger) -> int:
 
     expected = {path: info.sha256 for path, info in manifest.files.items()}
     try:
-        # Runtime files are never patched.  Their identity is checked by
-        # runtime_matches() against the legacy runtime-part hash; verifying
-        # full-ZIP runtime bytes here would fail whenever CI reused the
-        # previous runtime zip (the normal release cadence).
-        verify_staged_and_local(
-            stage_dir, app_dir, expected,
-            skip=frozenset(manifest.runtime_files),
-            log=log,
-        )
+        verify_staged_and_local(stage_dir, app_dir, expected, log=log)
     except DeltaError as exc:
         log.error("[v2] 目标文件校验失败：%s", exc)
         return RC_V2_VERIFY

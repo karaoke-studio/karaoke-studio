@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import shutil
 import sys
 import zipfile
 from pathlib import Path
@@ -322,3 +323,23 @@ def test_derived_manifest_name_matches_shipped_updater_rule() -> None:
     asset = "KaraokeStudio-windows.zip"
     derived = asset.replace("StrangeUtaGame", "manifest", 1).replace(".zip", ".json")
     assert derived == f"{build_parts.ASSET_BASE}.json"
+
+
+def test_main_emits_single_all_in_one_package(tmp_path, monkeypatch) -> None:
+    app = _make_app_dir(tmp_path)
+    (app / build_parts.LEGACY_APP_EXE_NAME).unlink()
+    dist = tmp_path / "dist"
+    dist.mkdir()
+    shutil.copytree(app, dist / build_parts.APP_DIR_NAME)
+    monkeypatch.setattr(build_parts, "read_app_version", lambda: "9.9.9")
+
+    assert build_parts.main(["--dist-root", str(dist)]) == 0
+    names = {path.name for path in dist.iterdir()}
+    assert "KaraokeStudio-windows.zip" in names
+    assert "KaraokeStudio-windows.zip.sha256" in names
+    assert build_parts.RELEASE_FILES_INDEX in names
+    assert "KaraokeStudio-windows.json" not in names
+    assert "KaraokeStudio-windows-app.zip" not in names
+    assert "KaraokeStudio-windows-runtime.zip" not in names
+    payload = json.loads((dist / build_parts.RELEASE_FILES_INDEX).read_text(encoding="utf-8"))
+    assert build_parts.APP_EXE_NAME in payload

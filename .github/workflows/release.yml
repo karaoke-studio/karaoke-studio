@@ -74,12 +74,9 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install pyinstaller PySide6
 
-      # 增量更新的 runtime 复用基准：依赖未变时必须复用上一版 release 的
-      # runtime zip 原文件（CI 重打会改变内容哈希，令全部老用户重下 runtime）。
-      # 上一版没有 manifest 资产（首次分包发布）时静默跳过；有 manifest 但
-      # runtime zip 下载失败则让任务失败，避免静默重打。
-      # 同一处顺带准备 Updater v2 的相邻版本差分包输入：上一版完整 zip 与
-      # v2 清单（存在时），以及上一版 tag。
+      # all-in-one 发布只保留完整 zip + v2 清单/delta。构建 delta 需要上一版
+      # 完整 zip 与（存在时的）v2 清单/签名；首个 v2 版本没有上一版 v2 清单，
+      # build_delta 会生成单版本清单并强制完整包迁移。
       - name: Fetch previous release assets for v2 delta
         if: inputs.reuse_windows_run_id == ''
         shell: powershell
@@ -88,18 +85,10 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force dist\windows\prev | Out-Null
           $releaseJson = gh release view --repo $env:GITHUB_REPOSITORY --json tagName,assets
-          if ($LASTEXITCODE -ne 0) { Write-Host 'No previous release found; building runtime fresh.'; exit 0 }
+          if ($LASTEXITCODE -ne 0) { Write-Host 'No previous release found; first-v2 full release.'; exit 0 }
           $release = $releaseJson | ConvertFrom-Json
           $assets = @($release.assets | ForEach-Object name)
           "KROK_PREV_TAG=$($release.tagName)" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
-          if ($assets -contains 'KaraokeStudio-windows.json') {
-            gh release download --repo $env:GITHUB_REPOSITORY --pattern 'KaraokeStudio-windows.json' --dir dist\windows\prev
-            if ($LASTEXITCODE -ne 0) { Write-Error 'Failed to download previous manifest.'; exit 1 }
-          }
-          if ($assets -contains 'KaraokeStudio-windows-runtime.zip') {
-            gh release download --repo $env:GITHUB_REPOSITORY --pattern 'KaraokeStudio-windows-runtime.zip' --dir dist\windows\prev
-            if ($LASTEXITCODE -ne 0) { Write-Error 'Failed to download previous runtime zip.'; exit 1 }
-          }
           if ($assets -contains 'KaraokeStudio-windows.zip') {
             gh release download --repo $env:GITHUB_REPOSITORY --pattern 'KaraokeStudio-windows.zip' --dir dist\windows\prev
             if ($LASTEXITCODE -ne 0) { Write-Error 'Failed to download previous full package.'; exit 1 }
@@ -108,7 +97,7 @@ jobs:
             gh release download --repo $env:GITHUB_REPOSITORY --pattern 'KaraokeStudio-windows-v2.json*' --dir dist\windows\prev
             if ($LASTEXITCODE -ne 0) { Write-Error 'Failed to download previous v2 manifest.'; exit 1 }
           }
-          Write-Host 'Previous release assets ready for v2 delta.'
+          Write-Host 'Previous release full package + v2 manifest ready for delta.'
 
       # Skia sidecar（4.5.0 起随包）：依赖与 LLVM 按锁文件缓存。
       - name: Cache Skia dependencies
@@ -185,11 +174,6 @@ jobs:
           path: |
             dist/windows/KaraokeStudio-windows.zip
             dist/windows/KaraokeStudio-windows.zip.sha256
-            dist/windows/KaraokeStudio-windows.json
-            dist/windows/KaraokeStudio-windows-app.zip
-            dist/windows/KaraokeStudio-windows-app.zip.sha256
-            dist/windows/KaraokeStudio-windows-runtime.zip
-            dist/windows/KaraokeStudio-windows-runtime.zip.sha256
             dist/windows/KaraokeStudio-windows-v2.json
             dist/windows/KaraokeStudio-windows-v2.json.sig
             dist/windows/KaraokeStudio-windows-delta-*.zip
@@ -460,11 +444,6 @@ jobs:
           files: |
             release-assets/windows/KaraokeStudio-windows.zip
             release-assets/windows/KaraokeStudio-windows.zip.sha256
-            release-assets/windows/KaraokeStudio-windows.json
-            release-assets/windows/KaraokeStudio-windows-app.zip
-            release-assets/windows/KaraokeStudio-windows-app.zip.sha256
-            release-assets/windows/KaraokeStudio-windows-runtime.zip
-            release-assets/windows/KaraokeStudio-windows-runtime.zip.sha256
             release-assets/windows/KaraokeStudio-windows-v2.json
             release-assets/windows/KaraokeStudio-windows-v2.json.sig
             release-assets/windows/KaraokeStudio-windows-delta-*.zip
