@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import hashlib
 import importlib.util
 import json
 import shutil
@@ -13,6 +14,10 @@ from pathlib import Path
 from krok_helper.updater_v2 import ed25519
 
 ROOT = Path(__file__).resolve().parents[1]
+
+#: An unchanged, incompressible payload so the full package outweighs the
+#: deltas as in real releases (the runner falls back when deltas >= full).
+_BULK = b"".join(hashlib.sha256(i.to_bytes(4, "little")).digest() for i in range(8192))
 
 
 def load_build_delta():
@@ -48,6 +53,7 @@ def make_app(root: Path, marker: str, *, extra: dict[str, bytes] | None = None) 
     (root / "_internal" / "strange_uta_game" / "s.txt").write_bytes(b"sug fixed\n")
     (root / "_internal" / "PyQt6" / "Qt6Core.dll").write_bytes(b"qt fixed\n")
     (root / "_internal" / "base_library.zip").write_bytes(b"base fixed\n")
+    (root / "_internal" / "PyQt6" / "bulk.bin").write_bytes(_BULK)
     for rel, data in (extra or {}).items():
         path = root / rel
         path.parent.mkdir(parents=True, exist_ok=True)

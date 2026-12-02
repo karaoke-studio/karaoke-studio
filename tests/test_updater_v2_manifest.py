@@ -80,7 +80,7 @@ def test_chain_rejects_missing_local_and_excess_length(release_env):
         M.plan_chain(parsed, "4.4.9")
     payload = json.loads(raw)
     chain = []
-    for index in range(11):
+    for index in range(M.MAX_CHAIN_VERSIONS + 1):
         chain.append({
             "version": f"4.5.{index + 1}",
             "tag": f"v4.5.{index + 1}",
@@ -93,15 +93,15 @@ def test_chain_rejects_missing_local_and_excess_length(release_env):
             },
         })
     payload["chain"] = chain
-    with pytest.raises(M.ManifestError, match="10"):
+    with pytest.raises(M.ManifestError, match=str(M.MAX_CHAIN_VERSIONS)):
         M.parse_manifest(json.dumps(payload).encode(), verify=False)
 
 
-def test_chain_ten_versions_and_six_hops(release_env):
+def test_chain_at_max_length_plans_every_hop(release_env):
     _dist, _prev, _app1, _app2, raw, _sig, _public = release_env
     payload = json.loads(raw)
     chain = []
-    for index in range(10):
+    for index in range(M.MAX_CHAIN_VERSIONS):
         version = f"4.6.{index}"
         previous = f"4.6.{index - 1}" if index else None
         chain.append({
@@ -121,7 +121,8 @@ def test_chain_ten_versions_and_six_hops(release_env):
     payload["delta"] = chain[-1]["delta"]
     payload["chain"] = chain
     parsed = M.parse_manifest(json.dumps(payload).encode(), verify=False)
-    assert len(M.plan_chain(parsed, "4.6.3")) == 6
+    assert len(M.plan_chain(parsed, "4.6.3")) == M.MAX_CHAIN_VERSIONS - 4
+    assert len(M.plan_chain(parsed, "4.6.0")) == M.MAX_CHAIN_VERSIONS - 1
     with pytest.raises(M.ChainError):
         M.plan_chain(parsed, "4.5.0")
 

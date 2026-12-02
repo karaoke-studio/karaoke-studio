@@ -32,7 +32,7 @@
 | `krok_helper/updater/installer.py` | 生成交接参数、Updater 自更新、临时副本与进程启动 |
 | `krok_helper/updater/progress_window.py` | 主程序退出前的下载/准备进度和取消入口 |
 | `krok_helper/updater_app/` | 独立 Updater 包装层；核心实现复用 SUG updater_app |
-| `krok_helper/updater_v2/` | v2 签名清单、10 版链规划、HDiffPatch 应用、staging 与原地替换（Windows/Linux） |
+| `krok_helper/updater_v2/` | v2 签名清单、30 版链规划、HDiffPatch 应用、staging 与原地替换（Windows/Linux） |
 | `scripts/build_parts.py` | 物化 canonical release tree、打包唯一完整 zip、写出文件哈希索引 |
 | `scripts/build_delta.py` | 生成 v2 清单、Ed25519 签名与相邻版本 HDiffPatch 差分包 |
 | `krok_helper/updater/macos_metadata.py` | 公钥校验与包内原生框架加载检查 |
@@ -159,7 +159,7 @@ CNB 的版本号、更新说明及附件摘要来自公开的 [Latest 更新索�
 |---|---|
 | `KaraokeStudio-windows.zip` | 唯一完整 onedir 包，旧客户端全量升级 + v2 全量兜底 |
 | `KaraokeStudio-windows.zip.sha256` | 完整 zip 校验 |
-| `KaraokeStudio-windows-v2.json` / `.sig` | 签名 v2 清单（全部文件哈希、相邻 delta、最近 ≤10 版链） |
+| `KaraokeStudio-windows-v2.json` / `.sig` | 签名 v2 清单（全部文件哈希、相邻 delta、最近 ≤30 版链） |
 | `KaraokeStudio-windows-delta-v{prev}-to-v{new}.zip` | 相邻版本统一文件差分（从第二个 v2 版本开始发布） |
 
 不再发布 `KaraokeStudio-windows.json`、`-app.zip`、`-runtime.zip`。旧客户端
@@ -184,17 +184,18 @@ v2 是唯一自动增量路径；任何一步不满足条件就回退到完整 z
 | 资产 | 内容与用途 |
 |---|---|
 | `KaraokeStudio-windows.zip` / `.sha256` | 唯一完整包 |
-| `KaraokeStudio-windows-v2.json` | schema 2 清单：全量文件哈希、相邻 delta、最近 ≤10 个版本的链 |
+| `KaraokeStudio-windows-v2.json` | schema 2 清单：全量文件哈希、相邻 delta、最近 ≤30 个版本的链 |
 | `KaraokeStudio-windows-v2.json.sig` | 对清单**原始字节**的 Ed25519 签名（Base64），复用 Sparkle EdDSA 密钥 |
 | `KaraokeStudio-windows-delta-v{prev}-to-v{new}.zip` | 只含相邻两版之间变化文件的 HDiffPatch 补丁 + `index.json` |
 
 Linux 同理使用 `KaraokeStudio-linux-*`。差分包只做**相邻版本**，客户端逐跳应用；
-链最多保留 10 个版本（`MAX_CHAIN_VERSIONS`），从链上最早版本升级到当前版本最多
-9 跳。链中任何一跳缺 delta、下载/校验失败、本地旧文件哈希不符、磁盘空间不足或
+链最多保留 30 个版本（`MAX_CHAIN_VERSIONS`），从链上最早版本升级到当前版本最多
+29 跳；各跳 delta 合计不小于完整包时直接下完整包。该上限同时是客户端的清单校验上限，
+已发布的 v2 客户端会拒绝更长的链，调大须先发一版放宽校验的客户端。链中任何一跳缺 delta、下载/校验失败、本地旧文件哈希不符、磁盘空间不足或
 本地版本不在链上，都会放弃 v2 并下载最新完整 zip。
 
 `chain` 每项记录版本、tag、该版本 manifest 资产与哈希、以及**到达该版本的相邻
-delta**；第一项没有 delta。新清单由上一版 v2 清单的链续接，超过 10 项时丢弃最旧
+delta**；第一项没有 delta。新清单由上一版 v2 清单的链续接，超过 30 项时丢弃最旧
 版本。首个 v2 版本没有上一版 v2 清单，因此只发单版本清单、不生成 delta；它通过
 完整 zip 把旧客户端迁到 canonical 文件树。第二个 v2 版本起才发布相邻 delta。
 
@@ -261,7 +262,7 @@ part 资产退役后，主程序不再有“下载 app part 以预热新版 Upda
 | 用户在准备窗取消 | 留在当前版本 | 不退出主程序，不替换文件 |
 | 没有 v2 清单（旧 release / 未启用签名） | 下载完整 zip | 旧客户端迁移或全量兜底 |
 | v2 清单签名/schema/平台校验失败 | 本 tag 直接走全量 | 不信任同 tag 的其他清单，避免降级/篡改 |
-| 本地版本不在 v2 链上、低于 `min_supported` 或链超过 10 版 | 走全量 | 首个 v2 版本强制全量迁移 |
+| 本地版本不在 v2 链上、低于 `min_supported` 或链超过 30 版 | 走全量 | 首个 v2 版本强制全量迁移 |
 | 某一跳 delta 下载/哈希/补丁/目标文件哈希失败 | v2 中止，改下完整 zip | staging 删除，安装目录尚未修改 |
 | v2 预检通过但原地替换失败 | 提示更新失败 | 按 `.bak` 回滚；不做多文件事务保证 |
 | 全量下载失败 | GUI 更新器显示失败和日志 | 安装目录不变，用户关闭更新器 |

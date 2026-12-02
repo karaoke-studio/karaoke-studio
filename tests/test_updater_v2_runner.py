@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import functools
 import http.server
 import json
@@ -173,6 +174,19 @@ def test_install_volume_must_hold_staged_files(release, tmp_path, monkeypatch):
     assert rc == runner.RC_V2_REFUSED
     assert (install_dir / "Lin-K Lyrics.exe").read_bytes() == before
     assert not (install_dir / "_internal/krok_helper/new.py").exists()
+
+
+def test_deltas_larger_than_full_package_fall_back(release, tmp_path, monkeypatch):
+    old_app, _new_app, _dist, base, _raw, _sig, parsed = release
+    install_dir = tmp_path / "install"
+    shutil.copytree(old_app, install_dir)
+    monkeypatch.setenv("KROK_UPDATE_SOURCE_VERSION", "4.5.1")
+    oversized = dataclasses.replace(parsed, full=dataclasses.replace(parsed.full, size=parsed.delta.size))
+    before = (install_dir / "Lin-K Lyrics.exe").read_bytes()
+    rc = runner.run_v2_update(_args(install_dir, base), _stub(oversized, base), tmp_path / "work", logging.getLogger("t"))
+    assert rc == runner.RC_V2_REFUSED
+    assert (install_dir / "Lin-K Lyrics.exe").read_bytes() == before
+    assert not (tmp_path / "work" / "v2").exists()
 
 
 def test_local_version_not_in_chain_is_refused(release, tmp_path, monkeypatch):

@@ -208,7 +208,7 @@ git push origin vX.Y.Z[.N]
   | 资产 | 作用 |
   |---|---|
   | `KaraokeStudio-windows.zip` (+`.sha256`) | 唯一完整包：旧客户端全量升级 + v2 兜底 |
-  | `KaraokeStudio-windows-v2.json` / `.sig` | 签名 v2 清单（全部文件哈希、相邻 delta、≤10 版链） |
+  | `KaraokeStudio-windows-v2.json` / `.sig` | 签名 v2 清单（全部文件哈希、相邻 delta、≤30 版链） |
   | `KaraokeStudio-windows-delta-v{prev}-to-v{new}.zip` | 相邻版本统一文件差分；首个 v2 版本无 delta |
 
   不再发布 `KaraokeStudio-windows.json`、`-app.zip`、`-runtime.zip`。旧客户端

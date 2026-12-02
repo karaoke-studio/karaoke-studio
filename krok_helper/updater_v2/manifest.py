@@ -24,7 +24,7 @@ from typing import Any, Iterable
 from . import signing
 
 SCHEMA = 2
-MAX_CHAIN_VERSIONS = 10
+MAX_CHAIN_VERSIONS = 30
 #: A file path is always POSIX-relative.  Windows also rejects backslashes,
 #: drive letters and the reserved device names because the updater joins these
 #: values onto the installation directory.

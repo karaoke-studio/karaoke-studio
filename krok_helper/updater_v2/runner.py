@@ -180,6 +180,12 @@ def run_v2_update(args, stub: dict, work_dir: Path, log: logging.Logger) -> int:
 
     local = read_local_v2_manifest(app_dir, internal_name)
     delta_total = sum(hop.delta.size for hop in hops)
+    if delta_total >= manifest.full.size:
+        log.info(
+            "[v2] %d 跳差分共 %.1f MB，不小于完整包 %.1f MB，改走完整包",
+            len(hops), delta_total / 1024 / 1024, manifest.full.size / 1024 / 1024,
+        )
+        return RC_V2_REFUSED
     work_dir.mkdir(parents=True, exist_ok=True)
     if _free_bytes(work_dir) < delta_total + 32 * 1024 * 1024:
         log.warning("[v2] 临时目录磁盘空间不足（需要 %.1f MB）", delta_total / 1024 / 1024)

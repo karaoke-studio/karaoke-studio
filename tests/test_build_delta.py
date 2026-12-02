@@ -133,22 +133,23 @@ def test_chain_truncation_clears_new_base_delta(tmp_path):
                 },
             }
 
-    previous = SimpleNamespace(version="1.0.10", chain=[Entry(f"1.0.{i}") for i in range(1, 11)])
+    limit = M.MAX_CHAIN_VERSIONS
+    previous = SimpleNamespace(version=f"1.0.{limit}", chain=[Entry(f"1.0.{i}") for i in range(1, limit + 1)])
     chain = build_delta._chain_from_previous(
         previous=previous,
         previous_raw=b"prev",
-        prev_version="1.0.10",
-        prev_tag="v1.0.10",
-        new_version="1.0.11",
-        new_tag="v1.0.11",
+        prev_version=f"1.0.{limit}",
+        prev_tag=f"v1.0.{limit}",
+        new_version=f"1.0.{limit + 1}",
+        new_tag=f"v1.0.{limit + 1}",
         manifest_asset="KaraokeStudio-windows-v2.json",
-        delta_ref={"asset": "new.zip", "sha256": "0" * 64, "size": 1, "from_version": "1.0.10"},
+        delta_ref={"asset": "new.zip", "sha256": "0" * 64, "size": 1, "from_version": f"1.0.{limit}"},
     )
-    assert len(chain) == 10
+    assert len(chain) == limit
     assert chain[0]["version"] == "1.0.2"
     assert chain[0]["delta"] is None
     assert chain[1]["delta"]["from_version"] == "1.0.2"
-    assert chain[-1]["version"] == "1.0.11"
+    assert chain[-1]["version"] == f"1.0.{limit + 1}"
 
 
 def test_first_v2_release_without_previous_v2_forces_full(tmp_path, monkeypatch):
