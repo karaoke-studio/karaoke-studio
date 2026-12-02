@@ -50,6 +50,30 @@ def test_extra_track_line_flash_override_does_not_follow_main(
 
 
 @pytest.mark.parametrize('target', ['gpu', 'raster'])
+def test_secondary_flash_override_changes_rendered_pixels(binary, project, target):
+    track, style = flash_source(project)
+    primary = replace(track, lines=[replace(track.lines[0],
+        chars=[replace(char, start_ms=char.start_ms + 5000) for char in track.lines[0].chars],
+        end_ms=track.lines[0].end_ms + 5000)])
+    secondary = replace(track, lines=[replace(track.lines[0],
+        animation_override=LineAnimationOverride(karaoke_stroke_flash=False))])
+    off = ir_for(binary, (primary, style), extra_tracks=[secondary])
+    secondary.lines[0].animation_override = LineAnimationOverride()
+    inherited = ir_for(binary, (primary, style), extra_tracks=[secondary])
+    globally_off = ir_for(binary, (primary, replace(style, karaoke_stroke_flash=False)),
+                          extra_tracks=[secondary])
+    with SkiaRendererProcess(binary, selection=selection(target)) as process:
+        configure(process, off)
+        off_frame, _ = collect(process, [240])
+        configure(process, inherited)
+        inherited_frame, _ = collect(process, [240], generation=2)
+        configure(process, globally_off)
+        global_frame, _ = collect(process, [240], generation=3)
+    assert np.array_equal(off_frame[0], global_frame[0])
+    assert not np.array_equal(inherited_frame[0], off_frame[0])
+
+
+@pytest.mark.parametrize('target', ['gpu', 'raster'])
 def test_flash_follows_each_cell_clock_and_replays(binary, project, target, tmp_path):
     track, style = flash_source(project)
     ir = ir_for(binary, (track, style), dpr=1.5)
