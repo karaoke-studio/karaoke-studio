@@ -17,6 +17,7 @@ from krok_helper.subtitle_render.engine.render.skia_ruby_ir import prepared_ruby
 from krok_helper.subtitle_render.native.protocol import apply_resolved_font_faces
 from krok_helper.subtitle_render.native.backend import NativeRendererProcess, NativeRendererError
 from krok_helper.subtitle_render.native.skia_backend import SkiaRendererProcess
+from krok_helper.subtitle_render.sources.sug import timing_track_from_sug_project
 
 
 def colors(before, after):
@@ -55,6 +56,58 @@ def ir_for(binary, source, *, roll_shift_ms=0, dpr=1):
 def configure(process, ir):
     process._send({'cmd': 'configure', 'ir': ir})
     return process._expect_ok(process._read_until_event('configured'))
+
+
+@pytest.mark.parametrize('target', ['gpu', 'raster'])
+def test_sug_untimed_cross_line_ruby_reaches_skia_layout(binary, pages, target):
+    from strange_uta_game.backend.domain import Character, Project, Ruby, RubyPart, Sentence, Singer
+
+    singer = Singer(id='main', name='Main', is_default=True)
+    project = Project(singers=[singer], sentences=[
+        Sentence(singer_id=singer.id, characters=[Character(char='字', timestamps=[1000])]),
+        Sentence(singer_id=singer.id, characters=[
+            Character(char='字', ruby=Ruby(parts=[RubyPart('A')]), check_count=1),
+            Character(char='字'),
+            Character(char='A', timestamps=[2000], is_sentence_end=True, sentence_end_ts=2300),
+        ]),
+    ])
+    track = timing_track_from_sug_project(project)
+    prepared = prepare(binary, track, pages[1])
+    layout = prepared_ruby_layout(prepared, width=641, height=720)
+
+    assert len(layout['lines'][1]['ruby_groups']) == 1
+    ir = ir_for(binary, (track, pages[1]))
+    without_ruby = copy.deepcopy(ir)
+    without_ruby['skia_layout']['lines'][1]['ruby_groups'] = []
+    with SkiaRendererProcess(binary, selection=selection(target)) as process:
+        configure(process, without_ruby)
+        plain, _ = collect(process, [1500])
+        configure(process, ir)
+        annotated, _ = collect(process, [1500])
+    assert not np.array_equal(plain[0], annotated[0])
+
+
+@pytest.mark.parametrize('target', ['gpu', 'raster'])
+def test_sug_untimed_head_ruby_without_previous_anchor_draws(binary, pages, target):
+    from strange_uta_game.backend.domain import Character, Project, Ruby, RubyPart, Sentence, Singer
+
+    singer = Singer(id='main', name='Main', is_default=True)
+    track = timing_track_from_sug_project(Project(singers=[singer], sentences=[
+        Sentence(singer_id=singer.id, characters=[
+            Character(char='字', ruby=Ruby(parts=[RubyPart('A')]), check_count=1),
+            Character(char='A', timestamps=[2000], is_sentence_end=True, sentence_end_ts=2300),
+        ]),
+    ]))
+    ir = ir_for(binary, (track, pages[1]))
+    assert len(ir['skia_layout']['lines'][0]['ruby_groups']) == 1
+    without_ruby = copy.deepcopy(ir)
+    without_ruby['skia_layout']['lines'][0]['ruby_groups'] = []
+    with SkiaRendererProcess(binary, selection=selection(target)) as process:
+        configure(process, without_ruby)
+        plain, _ = collect(process, [2000])
+        configure(process, ir)
+        annotated, _ = collect(process, [2000])
+    assert not np.array_equal(plain[0], annotated[0])
 
 
 @pytest.mark.parametrize('target', ['gpu', 'raster'])

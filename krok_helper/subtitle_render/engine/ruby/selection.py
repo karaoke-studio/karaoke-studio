@@ -319,6 +319,11 @@ def _active_rubies_for_line_uncached(
         and (
             ruby_has_global_position(ruby)
             or (
+                ruby.pos_start_ms == ruby.pos_end_ms
+                and line_start <= ruby.pos_start_ms <= line_end
+                and ruby_explicit_target_indices(ruby, line) is not None
+            )
+            or (
                 ruby.pos_end_ms > line_start
                 and ruby.pos_start_ms < line_end
                 and timed_ruby_matches_line(ruby, line, intervals)

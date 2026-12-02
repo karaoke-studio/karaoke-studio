@@ -73,6 +73,33 @@ def _timed_char(
     return character
 
 
+def test_cross_line_prefix_keeps_clock_when_axis_filters_a_bracket() -> None:
+    main = _singer("main", "主唱", default=True)
+    chorus = _singer("chorus", "和声")
+    project = Project(singers=[main, chorus], sentences=[
+        Sentence(singer_id=main.id, characters=[
+            Character(char="前", timestamps=[1000], singer_id=main.id),
+        ]),
+        Sentence(singer_id=main.id, characters=[
+            Character(char="（", ruby=Ruby(parts=[RubyPart("カッコ")]),
+                      check_count=1, singer_id=main.id),
+            Character(char="）", singer_id=chorus.id),
+            Character(char="付", timestamps=[2000], singer_id=main.id,
+                      is_sentence_end=True, sentence_end_ts=2300),
+        ]),
+    ])
+    whole = timing_track_from_sug_project(project)
+    primary = timing_track_from_sug_project(project, singer_filter={main.id})
+
+    assert [(c.text, c.start_ms, c.pause_release_ms) for c in primary.lines[1].chars] == [
+        ("（", 1333, 1666), ("付", 2000, 2300),
+    ]
+    assert primary.lines[0].end_ms == whole.lines[0].end_ms == 1333
+    assert [(r.kanji, r.pos_start_ms, r.pos_end_ms) for r in primary.rubies] == [
+        ("（", 1333, 1666),
+    ]
+
+
 def _split_project() -> Project:
     """两句主唱、一句和声、一句未入组歌手，穿插空行与混合行。
 

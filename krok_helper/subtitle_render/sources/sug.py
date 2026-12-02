@@ -279,6 +279,8 @@ def timing_track_from_sug_project(
     lines: list[TimingLine] = []
     rubies: list[RubyAnnotation] = []
     sentences = list(getattr(project, "sentences", []) or [])
+    previous_source_chars: list[Any] | None = None
+    previous_sentence_singer_id: str | None = None
     for sentence_index, sentence in enumerate(sentences):
         chars = list(getattr(sentence, "characters", []) or [])
         # Mirror SUG nicokara exporter's line-tail rule (87dd5190): trailing
@@ -304,6 +306,7 @@ def timing_track_from_sug_project(
                     track_line_index=len(lines),
                 )
             )
+            previous_source_chars = None
             continue
 
         if axis_singer_ids is not None and not _sentence_in_axis(
@@ -313,6 +316,7 @@ def timing_track_from_sug_project(
             default_singer_id,
             singer_by_id,
         ):
+            previous_source_chars = None
             continue
 
         line_singer_id = _effective_singer_id(
@@ -346,6 +350,27 @@ def timing_track_from_sug_project(
             singer_by_id,
             axis_singer_ids,
         )
+        if (
+            previous_source_chars is not None
+            and lines
+            and previous_sentence_singer_id == line_singer_id
+        ):
+            _spread_cross_sentence_prefix(
+                previous_source_chars,
+                lines[-1],
+                chars,
+                line_chars,
+                offset_ms,
+                previous_positions=kept_axis_char_positions(
+                    previous_source_chars,
+                    getattr(sentences[sentence_index - 1], "singer_id", ""),
+                    default_singer_id,
+                    singer_by_id,
+                    axis_singer_ids,
+                ),
+                current_positions=kept_positions,
+                rubies=rubies,
+            )
         if line_end_ms is None and kept_positions:
             # 分轴剔除行尾字符后，被剔除的字符仍须像未拆分轨道里那样终止
             # 本行：全项目探不到行末锚点（行尾无停顿点且后续无时间戳）时，
@@ -368,6 +393,8 @@ def timing_track_from_sug_project(
                 # append a placeholder line too, so this stays in step.
                 line_index=len(lines),
                 kept_char_positions=kept_positions,
+                line_chars=line_chars,
+                line_end_ms=line_end_ms,
             )
         )
         lines.append(
@@ -380,6 +407,8 @@ def timing_track_from_sug_project(
                 track_line_index=len(lines),
             )
         )
+        previous_source_chars = chars
+        previous_sentence_singer_id = line_singer_id
 
     metadata = getattr(project, "metadata", None)
     tags = nicokara_tags if isinstance(nicokara_tags, Mapping) else {}
@@ -785,6 +814,106 @@ def _timing_chars_for_span(
     return result
 
 
+def _spread_cross_sentence_prefix(
+    previous_source: list[Any],
+    previous_line: TimingLine,
+    current_source: list[Any],
+    current_line_chars: list[TimingChar],
+    offset_ms: int,
+    *,
+    previous_positions: dict[int, int] | None,
+    current_positions: dict[int, int] | None,
+    rubies: list[RubyAnnotation],
+) -> None:
+    """Share the final checkpoint's tail with the next line's untimed prefix.
+
+    Source positions, including axis-filtered characters, determine the cuts so
+    every axis keeps the same clock as the unsplit project.
+    """
+    if not previous_source or not previous_line.chars or not current_line_chars:
+        return
+    previous_anchors = [
+        index for index, ch in enumerate(previous_source)
+        if getattr(ch, "timestamps", None)
+    ]
+    current_anchors = [
+        index for index, ch in enumerate(current_source)
+        if getattr(ch, "timestamps", None)
+    ]
+    if not previous_anchors or not current_anchors or current_anchors[0] == 0:
+        return
+    previous_anchor = previous_anchors[-1]
+    next_anchor = current_anchors[0]
+    if any(getattr(ch, "sentence_end_ts", None) is not None
+           for ch in previous_source[previous_anchor:]):
+        return
+    if any(getattr(ch, "sentence_end_ts", None) is not None for ch in current_source[:next_anchor]):
+        return
+    start_ms = _offset_timestamps(previous_source[previous_anchor].timestamps, offset_ms)[-1]
+    end_ms = _first_timestamp(current_source[next_anchor], offset_ms)
+    if end_ms is None or end_ms <= start_ms:
+        return
+    members = [
+        (False, index)
+        for index in range(previous_anchor, len(previous_source))
+        if str(getattr(previous_source[index], "char", ""))
+    ] + [
+        (True, index)
+        for index in range(next_anchor)
+        if str(getattr(current_source[index], "char", ""))
+    ]
+    if len(members) < 2:
+        return
+    starts = _spread_text_starts(start_ms, end_ms, len(members))
+    boundaries = [*starts, end_ms]
+
+    def positions(source: list[Any], kept: dict[int, int] | None) -> dict[int, int]:
+        if kept is not None:
+            return kept
+        return {
+            index: position
+            for position, index in enumerate(
+                index for index, ch in enumerate(source)
+                if str(getattr(ch, "char", ""))
+            )
+        }
+
+    source_positions = (
+        positions(previous_source, previous_positions),
+        positions(current_source, current_positions),
+    )
+    previous_end = None
+    for offset, (is_current, source_index) in enumerate(members):
+        line_chars = current_line_chars if is_current else previous_line.chars
+        mapped = source_positions[is_current].get(source_index)
+        if mapped is None or mapped >= len(line_chars):
+            continue
+        char = line_chars[mapped]
+        if is_current or source_index != previous_anchor:
+            char.start_ms = boundaries[offset]
+        if is_current:
+            # Preserve the source cell's end even when the next source cell is
+            # removed by an axis filter.
+            char.pause_release_ms = boundaries[offset + 1]
+        # A cross-line span is already divided here; the line-local width pass
+        # must not distribute its old full P..T span a second time.
+        char.source_span_start_ms = None
+        char.source_span_end_ms = None
+        char.source_span_count = 1
+        char.source_span_index = 0
+        if not is_current:
+            previous_end = boundaries[offset + 1]
+    if previous_end is not None:
+        previous_line.end_ms = previous_end
+        for ruby in rubies:
+            if (
+                ruby.target_line_index == previous_line.track_line_index
+                and ruby.target_char_end == len(previous_line.chars)
+                and ruby.pos_end_ms == end_ms
+            ):
+                ruby.pos_end_ms = previous_end
+
+
 def _ruby_annotations_for_sentence(
     chars: list[Any],
     offset_ms: int,
@@ -794,6 +923,8 @@ def _ruby_annotations_for_sentence(
     *,
     line_index: int,
     kept_char_positions: dict[int, int] | None = None,
+    line_chars: list[TimingChar] | None = None,
+    line_end_ms: int | None = None,
 ) -> list[RubyAnnotation]:
     result: list[RubyAnnotation] = []
     index = 0
@@ -828,6 +959,8 @@ def _ruby_annotations_for_sentence(
             ruby_pause_texts,
             line_index=line_index,
             target_char_range=target_range,
+            line_chars=line_chars,
+            line_end_ms=line_end_ms,
         )
         if ruby is not None:
             result.append(ruby)
@@ -890,17 +1023,37 @@ def _ruby_annotation_for_group(
     *,
     line_index: int,
     target_char_range: tuple[int, int] | None = None,
+    line_chars: list[TimingChar] | None = None,
+    line_end_ms: int | None = None,
 ) -> RubyAnnotation | None:
     group_chars = chars[start:end]
     start_ms = _first_timestamp(group_chars[0], offset_ms)
     if start_ms is None:
         start_ms = _nearest_previous_timestamp(chars, start, offset_ms)
+    if start_ms is None and line_chars and target_char_range is not None:
+        target_start, target_end = target_char_range
+        if 0 <= target_start < target_end <= len(line_chars):
+            start_ms = line_chars[target_start].start_ms
     if start_ms is None:
         return None
 
     end_ms = _group_end_ms(chars, end, offset_ms, project, sentence_index)
     if end_ms is None:
         end_ms = start_ms
+    if (
+        line_chars
+        and target_char_range is not None
+        and _first_timestamp(group_chars[0], offset_ms) is None
+        and _nearest_previous_timestamp(chars, start, offset_ms) is None
+    ):
+        target_end = target_char_range[1]
+        target_last = line_chars[target_end - 1]
+        if target_last.pause_release_ms is not None:
+            end_ms = target_last.pause_release_ms
+        elif target_end < len(line_chars):
+            end_ms = line_chars[target_end].start_ms
+        elif line_end_ms is not None:
+            end_ms = line_end_ms
 
     reading_parts, part_offsets = _ruby_reading_parts_for_group(
         group_chars,

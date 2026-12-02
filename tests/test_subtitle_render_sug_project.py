@@ -835,6 +835,118 @@ def test_sug_ruby_without_sentence_end_borrows_next_line_start() -> None:
     assert track.rubies[0].pos_end_ms == 2400
 
 
+def test_sug_cross_line_untimed_prefix_shares_previous_tail_and_keeps_ruby() -> None:
+    from krok_helper.subtitle_render.engine.ruby.skia_geometry import upper_ruby_targets
+
+    singer = Singer(id="main", name="主唱", is_default=True)
+    project = Project(
+        singers=[singer],
+        sentences=[
+            Sentence(singer_id=singer.id, characters=[
+                Character(char="前", ruby=Ruby(parts=[RubyPart("まえ")]),
+                          check_count=1, timestamps=[1000]),
+            ]),
+            Sentence(singer_id=singer.id, characters=[
+                Character(char="（", ruby=Ruby(parts=[RubyPart("カッコ")]), check_count=1),
+                Character(char="）"),
+                Character(char="付", timestamps=[2000], is_sentence_end=True,
+                          sentence_end_ts=2300),
+            ]),
+        ],
+    )
+    track = timing_track_from_sug_project(project)
+
+    assert compute_char_intervals(track.lines[0]) == [(1000, 1333)]
+    assert compute_char_intervals(track.lines[1]) == [
+        (1333, 1666), (1666, 2000), (2000, 2300),
+    ]
+    assert [(r.kanji, r.reading, r.pos_start_ms, r.pos_end_ms) for r in track.rubies] == [
+        ("前", "まえ", 1000, 1333),
+        ("（", "カッコ", 1333, 1666),
+    ]
+    line = track.lines[1]
+    targets = upper_ruby_targets(
+        track, 1, line, Style(), compute_char_intervals(line),
+        {id(ruby): index for index, ruby in enumerate(track.rubies)},
+    )
+    assert [(target.indices, target.effective.reading) for target in targets] == [
+        ((0,), "カッコ"),
+    ]
+
+
+def test_sug_cross_line_prefix_starts_after_explicit_previous_end() -> None:
+    singer = Singer(id="main", name="主唱", is_default=True)
+    project = Project(singers=[singer], sentences=[
+        Sentence(singer_id=singer.id, characters=[
+            Character(char="前", timestamps=[1000], is_sentence_end=True,
+                      sentence_end_ts=1200),
+        ]),
+        Sentence(singer_id=singer.id, characters=[
+            Character(char="（", ruby=Ruby(parts=[RubyPart("カッコ")]), check_count=1),
+            Character(char="）"),
+            Character(char="付", timestamps=[2000], is_sentence_end=True,
+                      sentence_end_ts=2300),
+        ]),
+    ])
+    track = timing_track_from_sug_project(project)
+
+    assert compute_char_intervals(track.lines[0]) == [(1000, 1200)]
+    assert compute_char_intervals(track.lines[1]) == [
+        (1200, 1600), (1600, 2000), (2000, 2300),
+    ]
+    assert [(r.kanji, r.pos_start_ms, r.pos_end_ms) for r in track.rubies] == [
+        ("（", 1200, 1600),
+    ]
+
+
+def test_sug_cross_line_split_preserves_previous_last_ruby_checkpoint() -> None:
+    singer = Singer(id="main", name="主唱", is_default=True)
+    project = Project(singers=[singer], sentences=[
+        Sentence(singer_id=singer.id, characters=[
+            Character(char="前", ruby=Ruby(parts=[RubyPart("ま"), RubyPart("え")]),
+                      check_count=2, timestamps=[900, 1000]),
+        ]),
+        Sentence(singer_id=singer.id, characters=[
+            Character(char="（", ruby=Ruby(parts=[RubyPart("カッコ")]), check_count=1),
+            Character(char="付", timestamps=[2000], is_sentence_end=True,
+                      sentence_end_ts=2300),
+        ]),
+    ])
+    track = timing_track_from_sug_project(project)
+
+    assert compute_char_intervals(track.lines[0]) == [(900, 1500)]
+    assert compute_char_intervals(track.lines[1]) == [(1500, 2000), (2000, 2300)]
+    assert track.rubies[0].reading_part_ms == [100]
+    assert (track.rubies[0].pos_start_ms, track.rubies[0].pos_end_ms) == (900, 1500)
+
+
+def test_sug_untimed_line_head_ruby_without_previous_anchor_is_retained() -> None:
+    from krok_helper.subtitle_render.engine.ruby.selection import active_rubies_for_line
+    from krok_helper.subtitle_render.engine.ruby.skia_geometry import upper_ruby_targets
+
+    singer = Singer(id="main", name="主唱", is_default=True)
+    project = Project(singers=[singer], sentences=[
+        Sentence(singer_id=singer.id, characters=[
+            Character(char="（", ruby=Ruby(parts=[RubyPart("カッコ")]), check_count=1),
+            Character(char="付", timestamps=[2000], is_sentence_end=True,
+                      sentence_end_ts=2300),
+        ]),
+    ])
+    track = timing_track_from_sug_project(project)
+
+    assert [(r.kanji, r.reading, r.pos_start_ms, r.pos_end_ms) for r in track.rubies] == [
+        ("（", "カッコ", 2000, 2000),
+    ]
+    assert active_rubies_for_line(track.rubies, track.lines[0]) == track.rubies
+    line = track.lines[0]
+    targets = upper_ruby_targets(
+        track, 0, line, Style(), compute_char_intervals(line), {id(track.rubies[0]): 0},
+    )
+    assert [(target.indices, target.effective.reading) for target in targets] == [
+        ((0,), "カッコ"),
+    ]
+
+
 def test_sug_nicokara_inline_ruby_keeps_prefix_and_trailing_release_bounds() -> None:
     """Keep SUG's checkpoint boundaries around an untimed harmony wrapper."""
 
