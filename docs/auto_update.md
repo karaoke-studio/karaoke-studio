@@ -175,6 +175,13 @@ manifest 中 part 的 `sha256` 是解压内容哈希，用于判断是否需要�
 `--require-runtime-reuse` 会在「应复用但找不到旧 zip」时中止构建，避免无意义地改变
 runtime 内容哈希、迫使所有用户重下运行库。
 
+发布端会先把最终内容物化成一棵 **canonical release tree**
+（`dist/windows/release-tree/Lin-K Lyrics`）：app 文件来自本次构建，runtime 文件
+来自复用的 runtime zip 或本次构建，二选一。app part、runtime part、完整 zip 和
+v2 清单都从这棵树生成；完整 zip 不再单独打一份“当天新 runtime”，因此它与
+runtime part 的字节一致。`release-tree-files.json` 记录这棵树每个文件的哈希，
+`scripts/build_delta.py` 直接消费该索引，不再二次扫描/哈希。
+
 没有本地清单的旧客户端第一次看到 manifest 时，会下载 app 和 runtime 两个 part，
 写入 `.installed_manifest.json`；之后才会获得只下载变化 part 的收益。parts 是完整内容
 快照而非补丁链，因此旧版本可直接升级到最新版。

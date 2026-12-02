@@ -137,6 +137,63 @@ def test_pack_full_zip_keeps_single_top_dir(tmp_path) -> None:
     assert names and all(n.startswith(f"{build_parts.APP_DIR_NAME}/") for n in names)
 
 
+# ── canonical release tree：同一次构建只产生一份 runtime 字节 ─────────
+
+
+def test_materialize_release_tree_prefers_reused_runtime_bytes(tmp_path) -> None:
+    app = _make_app_dir(tmp_path)
+    runtime_targets = build_parts.compute_runtime_targets(app)
+    runtime_zip = tmp_path / "prev-runtime.zip"
+    build_parts.pack_part_zip(runtime_zip, app, runtime_targets)
+    # Simulate the fresh build having a different runtime file while the
+    # published part is reused from the previous release.
+    (app / "_internal" / "PyQt6" / "Qt6Core.dll").write_bytes(b"FRESH-RUNTIME")
+
+    tree = build_parts.materialize_release_tree(
+        app,
+        tmp_path / "release",
+        app_targets=build_parts.APP_TARGETS,
+        runtime_targets=runtime_targets,
+        runtime_source_zip=runtime_zip,
+    )
+    assert (tree / "_internal" / "PyQt6" / "Qt6Core.dll").read_bytes() == b"QT"
+    assert (tree / build_parts.APP_EXE_NAME).read_bytes() == b"EXE"
+
+
+def test_reused_runtime_with_new_file_fails_loudly(tmp_path) -> None:
+    app = _make_app_dir(tmp_path)
+    runtime_targets = build_parts.compute_runtime_targets(app)
+    runtime_zip = tmp_path / "prev-runtime.zip"
+    build_parts.pack_part_zip(runtime_zip, app, runtime_targets)
+    (app / "_internal" / "PyQt6" / "new-component.dll").write_bytes(b"NEW")
+
+    with pytest.raises(SystemExit, match="runtime"):
+        build_parts.materialize_release_tree(
+            app,
+            tmp_path / "release",
+            app_targets=build_parts.APP_TARGETS,
+            runtime_targets=runtime_targets,
+            runtime_source_zip=runtime_zip,
+        )
+
+
+def test_release_files_index_is_written_from_canonical_tree(tmp_path) -> None:
+    app = _make_app_dir(tmp_path)
+    runtime_targets = build_parts.compute_runtime_targets(app)
+    tree = build_parts.materialize_release_tree(
+        app,
+        tmp_path / "release",
+        app_targets=build_parts.APP_TARGETS,
+        runtime_targets=runtime_targets,
+        runtime_source_zip=None,
+    )
+    index = build_parts.write_release_files_index(tree, tmp_path / "files.json")
+    payload = json.loads(index.read_text(encoding="utf-8"))
+    assert build_parts.APP_EXE_NAME in payload
+    assert "_internal/PyQt6/Qt6Core.dll" in payload
+    assert "_internal/.installed_manifest.json" not in payload
+
+
 # ── runtime 复用决策 ────────────────────────────────────────────────
 
 

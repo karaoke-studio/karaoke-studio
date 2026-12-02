@@ -173,7 +173,7 @@ jobs:
           KROK_SPARKLE_PUBLIC_ED_KEY: ${{ secrets.SPARKLE_PUBLIC_ED_KEY }}
           KROK_SPARKLE_PRIVATE_ED_KEY: ${{ secrets.SPARKLE_PRIVATE_ED_KEY }}
         run: |
-          $deltaArgs = @('--platform', 'windows-x64', '--dist-root', 'dist/windows', '--prev-dir', 'dist/windows/prev')
+          $deltaArgs = @('--platform', 'windows-x64', '--dist-root', 'dist/windows', '--prev-dir', 'dist/windows/prev', '--tree-dir', 'dist/windows/release-tree/Lin-K Lyrics', '--files-index', 'dist/windows/release-tree-files.json')
           if ($env:KROK_PREV_TAG) { $deltaArgs += @('--prev-tag', $env:KROK_PREV_TAG) }
           python scripts/build_delta.py @deltaArgs
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

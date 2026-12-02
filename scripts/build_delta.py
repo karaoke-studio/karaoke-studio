@@ -5,6 +5,11 @@ and the unpacked application directory.  It is platform-neutral: pass
 ``--platform windows-x64`` with ``dist/windows`` or ``--platform linux-x64``
 with ``dist/linux``.
 
+Windows CI passes ``--tree-dir dist/windows/release-tree/Lin-K Lyrics`` and
+``--files-index dist/windows/release-tree-files.json`` so the v2 manifest and
+delta use the same canonical bytes/hashes as the app part, runtime part and
+full zip.  Other callers may omit both and point ``--app-dir`` at their tree.
+
 Outputs next to the full package:
 
 * ``<ASSET_BASE>-v2.json`` -- signed schema-2 manifest;
@@ -183,6 +188,29 @@ def current_tree(root: Path) -> dict[str, TreeEntry]:
             continue
         digest, size, symlink = sha256_path(path)
         entries[rel] = TreeEntry(digest, size, file_mode(path), symlink)
+    return entries
+
+
+def tree_from_index(index_path: Path) -> dict[str, TreeEntry]:
+    """Load the canonical hash index written by build_parts (single hash pass)."""
+    try:
+        payload = json.loads(index_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise BuildError(f"无法读取 canonical 文件索引 {index_path}: {exc}") from exc
+    if not isinstance(payload, dict) or not payload:
+        raise BuildError(f"canonical 文件索引为空：{index_path}")
+    entries: dict[str, TreeEntry] = {}
+    for rel, info in payload.items():
+        if rel in LOCAL_MANIFEST_NAMES:
+            continue
+        if not isinstance(info, dict):
+            raise BuildError(f"canonical 索引条目无效：{rel}")
+        entries[str(rel)] = TreeEntry(
+            sha256=str(info.get("sha256") or "").lower(),
+            size=int(info.get("size") or 0),
+            mode=int(info["mode"]) if info.get("mode") is not None else 0o644,
+            symlink=info.get("symlink"),
+        )
     return entries
 
 
@@ -391,14 +419,16 @@ def run(args) -> int:
     dist_root: Path = args.dist_root
     prev_dir: Path = args.prev_dir or (dist_root / "prev")
     app_dir: Path = args.app_dir or (dist_root / APP_DIR_NAMES[platform])
+    tree_dir: Path = getattr(args, "tree_dir", None) or app_dir
+    files_index: Path | None = getattr(args, "files_index", None)
     full_zip = dist_root / f"{asset_base}.zip"
     updater_name = args.updater_name or UPDATER_NAMES[platform]
-    if not app_dir.is_dir():
-        raise BuildError(f"找不到应用目录：{app_dir}")
+    if not tree_dir.is_dir():
+        raise BuildError(f"找不到应用目录：{tree_dir}")
     if not full_zip.is_file():
         raise BuildError(f"找不到全量包：{full_zip}")
-    if not (app_dir / updater_name).is_file():
-        raise BuildError(f"找不到更新器：{app_dir / updater_name}")
+    if not (tree_dir / updater_name).is_file():
+        raise BuildError(f"找不到更新器：{tree_dir / updater_name}")
 
     public_text = (
         os.environ.get("KROK_UPDATE_PUBLIC_KEY", "").strip()
@@ -433,7 +463,7 @@ def run(args) -> int:
         raise BuildError(f"--tag {new_tag} 与 APP_VERSION {version} 不一致")
 
     print(f"== Updater v2 清单 v{version}（{platform}）==")
-    new_entries = current_tree(app_dir)
+    new_entries = tree_from_index(files_index) if files_index else current_tree(tree_dir)
     new_version = version
     previous, previous_raw = _load_prev_manifest(prev_dir, asset_base, platform, public_key)
     prev_version = previous.version if previous is not None else _version_from_legacy(prev_dir / f"{asset_base}.json")
@@ -453,7 +483,7 @@ def run(args) -> int:
         with TreeSource(zip_path=prev_full) as old:
             index = build_delta_pack(
                 old=old,
-                new_root=app_dir,
+                new_root=tree_dir,
                 new_entries=new_entries,
                 output=dist_root / delta_name,
                 from_version=prev_version,
@@ -559,6 +589,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--dist-root", type=Path, required=True)
     parser.add_argument("--prev-dir", type=Path, default=None)
     parser.add_argument("--app-dir", type=Path, default=None)
+    parser.add_argument("--tree-dir", type=Path, default=None,
+                        help="canonical release tree (defaults to --app-dir)")
+    parser.add_argument("--files-index", type=Path, default=None,
+                        help="build_parts canonical hash index; avoids re-hashing the tree")
     parser.add_argument("--asset-base", default=None)
     parser.add_argument("--updater-name", default=None)
     parser.add_argument("--tag", default=None)

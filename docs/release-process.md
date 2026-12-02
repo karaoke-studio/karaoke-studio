@@ -203,7 +203,7 @@ git push origin vX.Y.Z[.N]
 
 触发 [`release.yml`](../.github/workflows/release.yml)：
 
-- **Build Windows**：先从上一版 release 下载 `KaraokeStudio-windows.json` + `-runtime.zip` + 完整 zip（以及存在时的 v2 清单/签名）到 `dist\windows\prev\`（首次分包发布时自动跳过），再跑 `scripts\build_windows.bat`（末尾调用 [`scripts/build_parts.py`](../scripts/build_parts.py)），最后用 [`scripts/build_delta.py`](../scripts/build_delta.py) 产出相邻版本 HDiffPatch 差分包与签名 v2 清单。
+- **Build Windows**：先从上一版 release 下载 `KaraokeStudio-windows.json` + `-runtime.zip` + 完整 zip（以及存在时的 v2 清单/签名）到 `dist\windows\prev\`（首次分包发布时自动跳过），再跑 `scripts\build_windows.bat`（末尾调用 [`scripts/build_parts.py`](../scripts/build_parts.py)）。`build_parts` 会先物化 `dist\windows\release-tree\Lin-K Lyrics`：app 文件来自本次 PyInstaller 产物，runtime 文件来自复用 zip 或本次构建，app part / runtime part / 完整 zip / v2 清单全部从这棵 canonical tree 生成，并写出 `release-tree-files.json`。最后用 [`scripts/build_delta.py`](../scripts/build_delta.py) 的 `--tree-dir` + `--files-index` 生成相邻版本 HDiffPatch 差分包与签名 v2 清单。
 
   | 资产 | 作用 |
   |---|---|
@@ -317,7 +317,9 @@ scripts\build_windows.bat
 # 生成 v2 清单与相邻版本 delta（需要 pip install hdiffpatch==2.6.0，
 # 以及 KROK_SPARKLE_PUBLIC_ED_KEY / KROK_SPARKLE_PRIVATE_ED_KEY 环境变量）：
 python scripts\build_delta.py --platform windows-x64 --dist-root dist\windows `
-  --prev-dir dist\windows\prev --prev-tag v<上一版 tag>
+  --prev-dir dist\windows\prev --prev-tag v<上一版 tag> `
+  --tree-dir "dist\windows\release-tree\Lin-K Lyrics" `
+  --files-index dist\windows\release-tree-files.json
 ```
 
 macOS：

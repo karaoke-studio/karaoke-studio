@@ -26,6 +26,13 @@ runtime 复用（跨 CI 构建的确定性）：
     上一版的 manifest 与 runtime zip 下载到 ``dist/windows/prev/``，本脚本比对
     两个指纹，全部一致才复用。（Updater 只读 schema/parts/full，额外字段无害。）
 
+canonical release tree（同一文件只生成一次）：
+    本脚本先把最终内容物化到 ``dist/windows/release-tree/Lin-K Lyrics``。app 文件
+    来自本次 PyInstaller 目录；runtime 文件来自复用的 runtime zip 或本次构建
+    （二选一）。app part、runtime part、完整 zip、v2 清单的哈希都从这棵树/索引
+    读取，完整 zip 与 runtime part 不再各自重打包一份 runtime 字节。索引
+    ``release-tree-files.json`` 供 ``build_delta.py`` 直接复用，避免二次哈希。
+
 与 ``updater_app/main.py``（SUG，随包分发给所有存量客户端）的契约：
     manifest schema=1；``parts.<id> = {asset, sha256, size, targets}``；
     part 的 ``sha256`` 是 **zip 内容哈希**（路径+内容，见 _content_hash_of_zip），
@@ -38,7 +45,10 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import re
+import shutil
+import stat
 import subprocess
 import sys
 import time
@@ -96,6 +106,12 @@ ROOT_VC_RUNTIME_NAMES = (
 ASSET_BASE = "KaraokeStudio-windows"
 MANIFEST_SCHEMA = 1
 LOCAL_MANIFEST_FILENAME = ".installed_manifest.json"
+LOCAL_MANIFEST_V2_FILENAME = ".installed_manifest_v2.json"
+#: Canonical release tree and its hash index.  Every delivered artifact (app
+#: part, runtime part, full zip, v2 manifest/delta) is derived from this one
+#: tree so a file is materialised/generated exactly once per release.
+RELEASE_TREE_DIRNAME = "release-tree"
+RELEASE_FILES_INDEX = "release-tree-files.json"
 # 发布端 runtime 收集策略版本。改变 PyInstaller 的模块/插件收集规则不一定会
 # 改变包版本或 pip freeze；显式 profile 用来阻止错误复用缺少新组件的旧 runtime。
 # Updater 不读取 build 字段，因此该值不影响存量客户端协议。
@@ -318,6 +334,206 @@ def pack_full_zip(zip_path: Path, app_dir: Path) -> None:
                 zf.write(f, arcname=str(rel).replace("\\", "/"))
 
 
+# ───────────────────── 唯一发布树（canonical release tree） ─────────────────────
+#
+# 主程序构建目录（dist/windows/Lin-K Lyrics）是 PyInstaller 的原始产物；runtime
+# 复用却来自上一版 runtime zip。过去 app part 从原目录打包、runtime part 复用旧
+# zip、完整 zip 又从原目录重新打包，导致同一“逻辑文件”出现两份字节（完整 zip
+# 的 runtime 与实际下发的 runtime part 不一致）。
+#
+# 现在先把最终要发布的内容物化成一棵 release-tree：app 文件来自本次构建，runtime
+# 文件来自本次构建或复用的 runtime zip（二选一）。所有 part、完整 zip、v2 清单
+# 与 delta 都从这棵树读取，保证每个文件只有一份 canonical 字节。
+
+
+def _iter_tree_files(root: Path):
+    """Yield every file/symlink below root without following symlinks."""
+    stack = [root]
+    while stack:
+        current = stack.pop()
+        with os.scandir(current) as entries:
+            for entry in entries:
+                path = Path(entry.path)
+                if entry.is_symlink():
+                    yield path
+                elif entry.is_dir(follow_symlinks=False):
+                    stack.append(path)
+                elif entry.is_file(follow_symlinks=False):
+                    yield path
+
+
+def _files_under_targets(root: Path, targets: List[str]) -> List[str]:
+    seen: set[str] = set()
+    result: List[str] = []
+    for target in targets:
+        source = root / target
+        if source.is_file() or source.is_symlink():
+            candidates = [source]
+        elif source.is_dir():
+            candidates = list(_iter_tree_files(source))
+        else:
+            raise SystemExit(f"缺少必需 target：{source}")
+        for path in candidates:
+            rel = path.relative_to(root).as_posix()
+            if rel not in seen:
+                seen.add(rel)
+                result.append(rel)
+    return sorted(result)
+
+
+def _copy_targets(source_root: Path, destination_root: Path, targets: List[str]) -> None:
+    for target in targets:
+        source = source_root / target
+        if not source.exists() and not source.is_symlink():
+            raise SystemExit(f"缺少必需 target：{source}")
+        destination = destination_root / target
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        if source.is_symlink():
+            if destination.exists() or destination.is_symlink():
+                destination.unlink()
+            destination.symlink_to(os.readlink(source))
+        elif source.is_dir():
+            shutil.copytree(source, destination, dirs_exist_ok=True, symlinks=True)
+        else:
+            shutil.copy2(source, destination)
+
+
+def _safe_zip_member(name: str) -> str:
+    value = name.replace("\\", "/").lstrip("/")
+    parts = [part for part in value.split("/") if part]
+    if not parts or any(part in (".", "..") for part in parts):
+        raise SystemExit(f"runtime zip 包含非法路径：{name!r}")
+    return "/".join(parts)
+
+
+def materialize_release_tree(
+    app_dir: Path,
+    release_parent: Path,
+    *,
+    app_targets: List[str],
+    runtime_targets: List[str],
+    runtime_source_zip: Optional[Path],
+) -> Path:
+    """Create the one canonical tree used by every release artifact."""
+    tree = release_parent / APP_DIR_NAME
+    if tree.exists():
+        shutil.rmtree(tree)
+    tree.mkdir(parents=True)
+
+    _copy_targets(app_dir, tree, app_targets)
+    if runtime_source_zip is not None:
+        # Reused runtime zip is the canonical runtime.  New runtime files from
+        # this build would mean the reuse fingerprint is stale; fail loudly
+        # instead of producing a full zip that differs from the part.
+        app_runtime = set(_files_under_targets(app_dir, runtime_targets))
+        source_files: set[str] = set()
+        with zipfile.ZipFile(str(runtime_source_zip)) as archive:
+            for info in archive.infolist():
+                if info.is_dir():
+                    continue
+                rel = _safe_zip_member(info.filename)
+                source_files.add(rel)
+                destination = tree / rel
+                destination.parent.mkdir(parents=True, exist_ok=True)
+                with archive.open(info) as source, open(destination, "wb") as output:
+                    shutil.copyfileobj(source, output)
+                mode = info.external_attr >> 16
+                if mode and os.name != "nt":
+                    os.chmod(destination, stat.S_IMODE(mode))
+        extra = sorted(app_runtime - source_files)
+        if extra:
+            raise SystemExit(
+                "复用 runtime zip 与本次构建的 runtime 文件集合不一致：\n  "
+                + "\n  ".join(extra[:20])
+                + "\n请 bump RUNTIME_PROFILE 或修正复用指纹后重新打包 runtime。"
+            )
+    else:
+        _copy_targets(app_dir, tree, runtime_targets)
+    return tree
+
+
+def write_release_files_index(tree: Path, index_path: Path) -> Path:
+    """Hash the canonical tree once and persist the result for build_delta."""
+    entries: Dict[str, dict] = {}
+    for path in _iter_tree_files(tree):
+        rel = path.relative_to(tree).as_posix()
+        if rel in (f"_internal/{LOCAL_MANIFEST_FILENAME}", f"_internal/{LOCAL_MANIFEST_V2_FILENAME}"):
+            continue
+        if path.is_symlink():
+            target = os.readlink(path)
+            digest = hashlib.sha256(target.encode("utf-8")).hexdigest()
+            entries[rel] = {"sha256": digest, "size": len(target.encode("utf-8")), "symlink": target}
+        else:
+            digest = sha256_of_file(path)
+            payload = {"sha256": digest, "size": path.stat().st_size}
+            if os.name != "nt":
+                payload["mode"] = stat.S_IMODE(path.stat().st_mode)
+            entries[rel] = payload
+    index_path.write_text(json.dumps(entries, indent=2, ensure_ascii=False, sort_keys=True) + "\n", encoding="utf-8")
+    print(f"  + {index_path.name}（{len(entries)} 个文件，canonical 哈希）")
+    return index_path
+
+
+def _zip_content_hash(zip_path: Path) -> str:
+    entries: List[Tuple[str, str]] = []
+    with zipfile.ZipFile(str(zip_path)) as zf:
+        for info in zf.infolist():
+            if info.is_dir():
+                continue
+            entries.append((info.filename, hashlib.sha256(zf.read(info.filename)).hexdigest()))
+    entries.sort(key=lambda item: item[0])
+    combined = "\n".join(f"{name}:{digest}" for name, digest in entries)
+    return hashlib.sha256(combined.encode("ascii")).hexdigest().lower()
+
+
+def _tree_subset_hash(tree: Path, rel_paths: List[str]) -> str:
+    entries = [(rel, sha256_of_file(tree / rel)) for rel in rel_paths]
+    entries.sort(key=lambda item: item[0])
+    combined = "\n".join(f"{name}:{digest}" for name, digest in entries)
+    return hashlib.sha256(combined.encode("ascii")).hexdigest().lower()
+
+
+def verify_release_artifacts(
+    tree: Path,
+    *,
+    app_targets: List[str],
+    runtime_targets: List[str],
+    app_zip: Path,
+    runtime_zip: Path,
+    full_zip: Path,
+) -> None:
+    """Check every delivered artifact is a subset of the canonical tree."""
+    app_files = _files_under_targets(tree, app_targets)
+    runtime_files = _files_under_targets(tree, runtime_targets)
+    app_set, runtime_set = set(app_files), set(runtime_files)
+    if app_set & runtime_set:
+        raise SystemExit(f"app/runtime part 文件重叠：{sorted(app_set & runtime_set)[:10]}")
+    tree_files = {
+        path.relative_to(tree).as_posix()
+        for path in _iter_tree_files(tree)
+        if path.relative_to(tree).as_posix()
+        not in (f"_internal/{LOCAL_MANIFEST_FILENAME}", f"_internal/{LOCAL_MANIFEST_V2_FILENAME}")
+    }
+    if app_set | runtime_set != tree_files:
+        raise SystemExit(
+            "app/runtime targets 未覆盖 canonical tree："
+            + "、".join(sorted(tree_files - app_set - runtime_set)[:10])
+        )
+    if _zip_content_hash(app_zip) != _tree_subset_hash(tree, app_files):
+        raise SystemExit("app part zip 与 canonical tree 内容不一致")
+    if _zip_content_hash(runtime_zip) != _tree_subset_hash(tree, runtime_files):
+        raise SystemExit("runtime part zip 与 canonical tree 内容不一致")
+    with zipfile.ZipFile(str(full_zip)) as archive:
+        names = {info.filename for info in archive.infolist() if not info.is_dir()}
+    expected = {
+        f"{APP_DIR_NAME}/{path.relative_to(tree).as_posix()}"
+        for path in _iter_tree_files(tree)
+    }
+    if names != expected:
+        raise SystemExit("完整 zip 与 canonical tree 文件集合不一致")
+    print(f"  ✓ canonical tree 校验：app {len(app_files)} / runtime {len(runtime_files)} / 全量 {len(expected)}")
+
+
 # ───────────────────────── runtime 复用 ─────────────────────────
 
 
@@ -527,14 +743,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         stale.unlink()
 
     runtime_targets = compute_runtime_targets(app_dir)
-    print(f"[1/5] 打包 app part（{len(APP_TARGETS)} targets）...")
-    app_zip = dist_root / f"{ASSET_BASE}-app.zip"
-    pack_part_zip(app_zip, app_dir, APP_TARGETS)
-    app_hash = content_hash_of_zip(app_zip)
-    print(f"  + {app_zip.name}  ({app_zip.stat().st_size / 1024 / 1024:.1f} MB)")
-    write_sha256_sidecar(app_zip)
-
-    print(f"[2/5] 打包 runtime part（{len(runtime_targets)} targets）...")
+    print("[1/6] 准备 runtime 与 canonical release tree...")
     dist_packages = scan_dist_packages(app_dir)
     freeze_hash, _freeze_lines = freeze_fingerprint()
     print(f"  dist-info: {len(dist_packages)} 个包; freeze 指纹: {freeze_hash[:12] or '（空）'}…")
@@ -542,8 +751,26 @@ def main(argv: Optional[List[str]] = None) -> int:
     runtime_hash = try_reuse_runtime(
         prev_dir, runtime_zip, dist_packages, freeze_hash, args.require_runtime_reuse
     )
-    if runtime_hash is None:
-        pack_part_zip(runtime_zip, app_dir, runtime_targets)
+    reused_runtime = runtime_hash is not None
+    release_tree = materialize_release_tree(
+        app_dir,
+        dist_root / RELEASE_TREE_DIRNAME,
+        app_targets=APP_TARGETS,
+        runtime_targets=runtime_targets,
+        runtime_source_zip=runtime_zip if reused_runtime else None,
+    )
+    print(f"  + canonical tree: {release_tree}")
+
+    print(f"[2/6] 打包 app part（{len(APP_TARGETS)} targets）...")
+    app_zip = dist_root / f"{ASSET_BASE}-app.zip"
+    pack_part_zip(app_zip, release_tree, APP_TARGETS)
+    app_hash = content_hash_of_zip(app_zip)
+    print(f"  + {app_zip.name}  ({app_zip.stat().st_size / 1024 / 1024:.1f} MB)")
+    write_sha256_sidecar(app_zip)
+
+    print(f"[3/6] 打包 runtime part（{len(runtime_targets)} targets）...")
+    if not reused_runtime:
+        pack_part_zip(runtime_zip, release_tree, runtime_targets)
         runtime_hash = content_hash_of_zip(runtime_zip)
     print(f"  + {runtime_zip.name}  ({runtime_zip.stat().st_size / 1024 / 1024:.1f} MB)")
     write_sha256_sidecar(runtime_zip)
@@ -553,16 +780,25 @@ def main(argv: Optional[List[str]] = None) -> int:
         "runtime": part_payload(runtime_zip, runtime_targets, runtime_hash),
     }
 
-    print("[3/5] 写出厂本地清单...")
-    write_installed_manifest(app_dir, version, parts)
+    print("[4/6] 写出厂本地清单到 canonical tree...")
+    write_installed_manifest(release_tree, version, parts)
 
-    print("[4/5] 打包全量 zip（含出厂清单）...")
+    print("[5/6] 打包全量 zip（含出厂清单，内容来自同一棵 canonical tree）...")
     full_zip = dist_root / f"{ASSET_BASE}.zip"
-    pack_full_zip(full_zip, app_dir)
+    pack_full_zip(full_zip, release_tree)
     print(f"  + {full_zip.name}  ({full_zip.stat().st_size / 1024 / 1024:.1f} MB)")
     write_sha256_sidecar(full_zip)
 
-    print("[5/5] 写发布 manifest...")
+    print("[6/6] 校验产物并写 canonical 文件索引 / 发布 manifest...")
+    verify_release_artifacts(
+        release_tree,
+        app_targets=APP_TARGETS,
+        runtime_targets=runtime_targets,
+        app_zip=app_zip,
+        runtime_zip=runtime_zip,
+        full_zip=full_zip,
+    )
+    write_release_files_index(release_tree, dist_root / RELEASE_FILES_INDEX)
     write_release_manifest(dist_root, version, parts, full_zip, dist_packages, freeze_hash)
 
     print()
@@ -577,6 +813,8 @@ def main(argv: Optional[List[str]] = None) -> int:
         f"{ASSET_BASE}-runtime.zip.sha256",
     ):
         print(f"  - dist/windows/{name}")
+    print(f"  - dist/windows/{RELEASE_TREE_DIRNAME}/（内部 canonical 树，不上传）")
+    print(f"  - dist/windows/{RELEASE_FILES_INDEX}（供 build_delta 复用哈希，不上传）")
     return 0
 
 
