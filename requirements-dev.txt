@@ -9,6 +9,8 @@ yt-dlp[default]
 fonttools
 pillow
 hdiffpatch==2.6.0
+# Reference Ed25519 for the Sparkle/v2 signing tests (also needed by macOS build scripts).
+cryptography
 
 # Match the production Qt and WebEngine runtime.
 PyQt6==6.11.0

@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import base64
 import binascii
+import hashlib
 
 import pytest
 
@@ -39,6 +41,48 @@ def test_ed25519_rfc8032_vectors(seed_hex, public_hex, message_hex, signature_he
     assert ed25519.sign(message, seed) == signature
     assert ed25519.verify(public, signature, message)
     assert not ed25519.verify(public, signature, message + b"x")
+
+
+def _sparkle_legacy_export(seed: bytes) -> bytes:
+    """Sparkle's legacy 96-byte private key: clamped SHA-512(seed) + public key."""
+    expanded = bytearray(hashlib.sha512(seed).digest())
+    expanded[0] &= 248
+    expanded[31] &= 63
+    expanded[31] |= 64
+    return bytes(expanded) + ed25519.public_key_from_seed(seed)
+
+
+@pytest.mark.parametrize("seed_hex,public_hex,message_hex,signature_hex", VECTORS)
+def test_sparkle_96_byte_key_signs_like_its_seed(seed_hex, public_hex, message_hex, signature_hex) -> None:
+    legacy = _sparkle_legacy_export(_hex(seed_hex))
+    public = _hex(public_hex)
+    message = _hex(message_hex)
+    assert len(legacy) == 96
+    assert ed25519.sign(message, legacy) == _hex(signature_hex)
+
+    # The same key as CI passes it: base64 text through the signing helpers.
+    private = signing.private_key_bytes(base64.b64encode(legacy).decode("ascii"))
+    assert signing.public_key_for_private(private) == public
+    signature = signing.sign_manifest(message, private)
+    signing.verify_manifest(message, signature, public)
+
+
+def test_cryptography_reference_verifies_both_key_formats() -> None:
+    serialization = pytest.importorskip("cryptography.hazmat.primitives.serialization")
+    ed = pytest.importorskip("cryptography.hazmat.primitives.asymmetric.ed25519")
+    for index in range(16):
+        key = ed.Ed25519PrivateKey.generate()
+        seed = key.private_bytes(
+            serialization.Encoding.Raw, serialization.PrivateFormat.Raw, serialization.NoEncryption()
+        )
+        public = key.public_key().public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw)
+        message = bytes(range(256)) * (index + 1)
+        for private in (seed, _sparkle_legacy_export(seed)):
+            assert signing.public_key_for_private(private) == public
+            signature = ed25519.sign(message, private)
+            assert signature == key.sign(message)
+            key.public_key().verify(signature, message)
+            assert ed25519.verify(public, key.sign(message), message)
 
 
 def test_signature_helpers_round_trip_and_reject_tamper() -> None:
