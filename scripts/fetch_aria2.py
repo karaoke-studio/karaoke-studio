@@ -26,11 +26,11 @@
 
     1. ``ARIA2_VERSION`` —— 换成新的 release tag
     2. ``ARIA2C_SHA256`` —— 换成新版**解压后 aria2c.exe** 的 SHA-256
-    3. ``scripts/build_parts.py`` 里的 ``RUNTIME_PROFILE`` —— 撞一位
+    3. 重新构建 canonical release tree —— 新二进制会进入完整 zip 和 v2 文件表
 
-    第 3 步最容易漏：换 aria2 既不改 pip freeze 也不改 dist-info，runtime 复用
-    的指纹会照旧匹配，CI 会原样复用上一版 runtime zip，新版 aria2c 直接被静默
-    丢掉——构建不报错，但发出去的包里还是旧的。
+    第 3 步由构建流程自动完成：``build_parts`` 从当前 app 目录物化 tree，完整
+    zip、``release-tree-files.json`` 和后续 v2 清单都会得到新的 aria2c 哈希。
+    不要再依赖旧的 runtime-part 复用指纹。
 """
 
 from __future__ import annotations

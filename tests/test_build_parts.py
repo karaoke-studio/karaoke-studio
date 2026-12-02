@@ -1,4 +1,4 @@
-"""scripts/build_parts.py 的单元测试（Phase 2 增量分包）。"""
+"""scripts/build_parts.py 的单元测试（canonical tree + all-in-one package）。"""
 
 from __future__ import annotations
 
