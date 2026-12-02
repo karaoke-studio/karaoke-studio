@@ -149,6 +149,53 @@ def verify_update_files(directory, tag, expected):
             raise ValueError(f"清单 {part} 与安装包 {name} 的内容 SHA-256 不符")
 
 
+def verify_v2_assets(directory, tag, expected):
+    """可选校验 v2 清单与差分包；旧版本没有 v2 资产时跳过。"""
+    for asset_base, platform in (("KaraokeStudio-windows", "windows-x64"),
+                                 ("KaraokeStudio-linux", "linux-x64")):
+        manifest_name = f"{asset_base}-v2.json"
+        if manifest_name not in expected:
+            continue
+        sig_name = manifest_name + ".sig"
+        if sig_name not in expected:
+            raise ValueError(f"{manifest_name} 缺少签名附件")
+        try:
+            payload = json.loads((directory / manifest_name).read_text(encoding="utf-8"))
+        except ValueError as exc:
+            raise ValueError(f"{manifest_name} 不是合法 JSON") from exc
+        if (not isinstance(payload, dict) or payload.get("schema") != 2
+                or payload.get("platform") != platform or payload.get("version") != tag[1:]
+                or payload.get("tag") != tag):
+            raise ValueError(f"{manifest_name} 的 schema、平台或版本与版本 {tag} 不符")
+        files = payload.get("files")
+        if not isinstance(files, dict) or not files:
+            raise ValueError(f"{manifest_name} 的 files 为空")
+        full = payload.get("full")
+        if not isinstance(full, dict):
+            raise ValueError(f"{manifest_name} 缺少 full")
+        full_name = full.get("asset")
+        if full_name not in expected:
+            raise ValueError(f"{manifest_name} 指向的全量包不在附件中：{full_name!r}")
+        if (type(full.get("size")) is not int or full["size"] != expected[full_name][0]
+                or full.get("sha256") != expected[full_name][1]):
+            raise ValueError(f"{manifest_name} 的 full 与全量包 {full_name} 不符")
+        chain = payload.get("chain")
+        if not isinstance(chain, list) or not 1 <= len(chain) <= 10:
+            raise ValueError(f"{manifest_name} 的 chain 无效")
+        if chain[-1].get("version") != payload.get("version"):
+            raise ValueError(f"{manifest_name} 的 chain 末尾版本不符")
+        deltas = [entry.get("delta") for entry in chain if entry.get("delta") is not None]
+        if payload.get("delta") is not None:
+            deltas.append(payload["delta"])
+        for delta in deltas:
+            name = delta.get("asset") if isinstance(delta, dict) else None
+            if name not in expected:
+                raise ValueError(f"{manifest_name} 指向的差分包不在附件中：{name!r}")
+            if (type(delta.get("size")) is not int or delta["size"] != expected[name][0]
+                    or delta.get("sha256") != expected[name][1]):
+                raise ValueError(f"{manifest_name} 的差分包 {name} 大小或 SHA-256 不符")
+
+
 def prepare(repo, tag, directory):
     """先下载并验证全部源文件，再允许创建或修改 CNB 草稿。"""
     raw = subprocess.check_output(["gh", "api", f"repos/{repo}/releases/tags/{tag}"])
@@ -178,6 +225,7 @@ def prepare(repo, tag, directory):
             if path.stat().st_size != size or sha256(stream) != digest:
                 raise ValueError(f"{name} 未通过 GitHub 完整性校验")
     verify_update_files(directory, tag, expected)
+    verify_v2_assets(directory, tag, expected)
     return release, expected
 
 

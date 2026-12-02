@@ -401,12 +401,31 @@ def launch_updater(
         )
 
     # 先尝试自更新 Updater.exe（失败仅降级，不阻断更新流程）
-    full_only = bool(plan.release_asset_names) and _manifest_asset_name(plan.asset_name) not in plan.release_asset_names
+    manifest_name = _manifest_asset_name(plan.asset_name)
+    # 4.5.0+ 的 Linux 包目前只发布完整 ZIP 和 v2 清单，没有旧格式 manifest。
+    # 只要发布里存在任一增量入口，就不能把本次更新钉死在全量路径。
+    has_v2_manifest = any(
+        name.startswith(plan.asset_name.rsplit(".", 1)[0]) and name.endswith("-v2.json")
+        for name in plan.release_asset_names
+    )
+    full_only = (
+        bool(plan.release_asset_names)
+        and manifest_name not in plan.release_asset_names
+        and not has_v2_manifest
+    )
     if full_only:
         # 例如只发布完整 ZIP 的 Linux 版本，预热和独立更新器都可跳过清单请求。
         if cancel_check is not None and cancel_check():
             raise UpdateCancelledError()
         bootstrap_result = "full_package_only"
+    elif (
+        has_v2_manifest
+        and (plan.app_dir / plan.internal_dir_name / ".installed_manifest_v2.json").is_file()
+    ):
+        # A v2 install already carries a v2-capable Updater.  The v2 chain will
+        # replace Updater.exe in place; downloading the whole app part just to
+        # refresh it would erase the delta-update saving on every release.
+        bootstrap_result = "v2_handoff_skipped"
     else:
         try:
             bootstrap_result = (

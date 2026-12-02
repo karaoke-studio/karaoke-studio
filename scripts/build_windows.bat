@@ -33,6 +33,9 @@ if errorlevel 1 (
 )
 
 call :ensure_pkg PyInstaller pyinstaller || exit /b 1
+
+rem Updater v2 的 HDiffPatch Python 扩展（构建期装进 Updater.exe，不进主程序）。
+call :ensure_pkg hdiffpatch hdiffpatch==2.6.0 || exit /b 1
 call :ensure_pyqt6 || exit /b 1
 call :ensure_pkg fontTools fonttools || exit /b 1
 call :ensure_pkg qfluentwidgets "PyQt6-Fluent-Widgets" || exit /b 1

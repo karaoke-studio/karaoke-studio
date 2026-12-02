@@ -33,7 +33,9 @@
 | `krok_helper/updater/installer.py` | 生成交接参数、Updater 自更新、临时副本与进程启动 |
 | `krok_helper/updater/progress_window.py` | 主程序退出前的下载/准备进度和取消入口 |
 | `krok_helper/updater_app/` | 独立 Updater 包装层；核心实现复用 SUG updater_app |
+| `krok_helper/updater_v2/` | v2 签名清单、10 版链规划、HDiffPatch 应用、staging 与原地替换（Windows/Linux） |
 | `scripts/build_parts.py` | 构建 app/runtime parts、manifest 和出厂清单 |
+| `scripts/build_delta.py` | 生成 v2 清单、Ed25519 签名与相邻版本 HDiffPatch 差分包 |
 | `krok_helper/updater/macos_metadata.py` | 公钥校验与包内原生框架加载检查 |
 | `krok_helper/updater/macos_feed.py` | macOS 版本映射与签名清单校验 |
 | `krok_helper/updater/macos_transport.py` | 缓存下载与本机 HTTP 资源服务 |
@@ -177,6 +179,67 @@ runtime 内容哈希、迫使所有用户重下运行库。
 写入 `.installed_manifest.json`；之后才会获得只下载变化 part 的收益。parts 是完整内容
 快照而非补丁链，因此旧版本可直接升级到最新版。
 
+## 5.1 Updater v2：HDiffPatch 链式差分（Windows/Linux）
+
+v2 与上面的 part 增量并存：旧客户端继续读 schema 1 part manifest；能读 v2 的
+Updater 优先走 v2，任何一步不满足条件就回退到全量 zip。macOS 不进入 v2，仍由
+Sparkle 安装整包。
+
+### 5.1.1 发布资产
+
+每个 Windows/Linux release 在原有资产之外增加：
+
+| 资产 | 内容与用途 |
+|---|---|
+| `KaraokeStudio-windows-v2.json` | schema 2 清单：全量文件哈希、runtime 文件集合、相邻 delta、最近 ≤10 个版本的链 |
+| `KaraokeStudio-windows-v2.json.sig` | 对清单**原始字节**的 Ed25519 签名（Base64），复用 Sparkle EdDSA 密钥 |
+| `KaraokeStudio-windows-delta-v{prev}-to-v{new}.zip` | 只含相邻两版之间变化文件的 HDiffPatch 补丁 + `index.json` |
+
+Linux 同理使用 `KaraokeStudio-linux-*`。差分包只做**相邻版本**，客户端逐跳应用；
+链最多保留 10 个版本（`MAX_CHAIN_VERSIONS`），从链上最早版本升级到当前版本最多
+9 跳。链中任何一跳缺 delta、下载/校验失败、本地旧文件哈希不符、runtime 变化、
+磁盘空间不足或本地版本不在链上，都会放弃 v2 并下载最新全量 zip。
+
+`chain` 每项记录版本、tag、该版本 manifest 资产与哈希、以及**到达该版本的相邻
+delta**；第一项没有 delta。新清单由上一版 v2 清单的链续接，超过 10 项时丢弃最旧
+版本；上一版还没有 v2 清单时，以旧 manifest 的版本作为链首（`manifest` 可为
+`null`），因此 v2 切换后的第一版也能为旧客户端生成一跳 delta。
+
+### 5.1.2 客户端流程
+
+1. 主程序照旧检查 Release 并启动独立 Updater；Updater 先尝试拉取
+   `*-v2.json` 与 `.sig`。没有 v2 资产时继续旧 part 增量；v2 资产存在但签名、
+   schema 或平台校验失败时，本 tag 直接钉死为全量路径，绝不信任同 tag 的旧清单。
+2. 规划链：本地版本（交接环境变量 `KROK_UPDATE_SOURCE_VERSION`）必须在链上、
+   ≥ `min_supported` 且目标版本更高。
+3. 预检（未触碰安装目录）：检查 runtime 文件集合/哈希是否与目标清单一致
+   （**runtime 永不差分**，不一致直接全量）；按跳下载 delta pack，校验 zip 的
+   sha256 与 `index.json`；在 `%TEMP%/KaraokeStudioUpdater/v2/stage` 按链顺序应用
+   补丁——同一文件跨多跳时从 staging 读取上一跳结果，否则读本地安装。每一跳都
+   校验 `old_sha256`/`new_sha256`/大小，最后再核对目标清单全部文件哈希。
+4. 全部通过后才原地替换：每个目标先 rename 为 `.bak`（`Updater.exe` 为 `.old`），
+   再复制 staging 内容；失败按备份回滚。按用户 2026-12 决策，不做 patch 中途事务，
+   重点放在预检与失败回退。
+5. 写本地 `.installed_manifest_v2.json`（版本、文件哈希、runtime 集合、链）与
+   旧格式本地清单；启动主程序并清理 staging。写本地清单失败不影响本次启动，
+   只让下次更新回退全量。
+
+任何 v2 失败都返回非 0，由 SUG 的既有全量兜底路径下载 `KaraokeStudio-windows.zip`；
+失败前安装目录保持不变。
+
+### 5.1.3 签名与发布
+
+- v2 复用 `KROK_SPARKLE_PRIVATE_ED_KEY` / `KROK_SPARKLE_PUBLIC_ED_KEY`（Sparkle
+  的 Ed25519 签名就是原始文件字节，无需格式转换）。Updater 构建时把公钥作为
+  `krok_helper/updater_v2/public_key.txt` 打包；未配置公钥的构建无法验证 v2，
+  会自动回退全量，不会放行未签名清单。
+- `build_delta.py` 在 CI 中读取上一版 release 的完整 zip（以及上一版 v2 清单，
+  存在时）生成差分包。上一版 zip 缺失时仍写出单版本 v2 清单，但不发布 delta。
+- GitHub immutable release 要求 delta/manifest/sig 在 publish 前生成完毕；CI 在
+  构建后、上传 artifact 前调用 `build_delta.py`，Publish Release 直接使用这些文件。
+- `sync_cnb_draft.py` 对可选的 v2 资产做一致性校验：清单指向的 full/delta 必须
+  都在附件中且大小、原始 sha256 与 GitHub 一致；旧 tag 没有 v2 资产时跳过。
+
 ## 6. Updater 自更新与全量兜底
 
 主程序启动 Updater 前会先读取 `parts.app.asset`，比较远端与本地 app 内容哈希：
@@ -205,6 +268,12 @@ runtime 内容哈希、迫使所有用户重下运行库。
 | 用户在准备窗取消 | 留在当前版本 | 不退出主程序，不替换文件 |
 | Updater manifest 不可用或 schema 过新 | 更新仍继续 | 回退全量 zip |
 | 独立更新器下载分包或校验内容哈希失败 | 按选源顺序继续尝试同一分包 | 所有候选源都失败后才下载全量 zip |
+| v2 清单不存在（旧 release / 未启用签名） | 继续旧 part 增量 | 兼容路径，无行为变化 |
+| v2 清单签名/schema/平台校验失败 | 本 tag 直接走全量 | 不信任同 tag 的旧 manifest，避免降级/篡改 |
+| 本地版本不在 v2 链上、低于 `min_supported` 或链超过 10 版 | 走全量 | v1 老安装首次进入 v2 的正常路径 |
+| v2 runtime 文件集合或哈希与本地不同 | 走全量 | runtime 永不差分 |
+| 某一跳 delta 下载/哈希/补丁/目标哈希失败 | v2 中止，改下全量 | staging 删除，安装目录尚未修改 |
+| v2 预检通过但原地替换失败 | 提示更新失败 | 按 `.bak` 回滚；不做多文件事务保证 |
 | 全量下载失败 | GUI 更新器显示失败和日志 | 安装目录不变，用户关闭更新器 |
 | 全量 SHA-256 不匹配 | 提示校验失败 | 退出码 4，不替换文件 |
 | 替换 EXE / `_internal` 失败 | 提示更新失败 | 自动恢复备份 |
@@ -338,8 +407,9 @@ runtime 内容哈希、迫使所有用户重下运行库。
 6. 运行 `python scripts/release.py notes X.Y.Z[.N]`，检查
    `dist/release-notes-vX.Y.Z[.N].md` 为完整中文内容。
 7. 完成 release commit，推送 `main`，再创建并推送 `vX.Y.Z[.N]` tag。
-8. 监控 release workflow 三个 job 全绿，并核对 Windows 7 个资产、macOS 全量
-   ZIP 及签名清单 `KaraokeStudio-macos-appcast.xml`。
+8. 监控 release workflow 三个 job 全绿，并核对 Windows 全量/part/v2 资产与
+   `KaraokeStudio-windows-v2.json.sig`、Linux 全量/v2 资产、macOS 全量 ZIP 及
+   签名清单 `KaraokeStudio-macos-appcast.xml`。
 9. CI 的 Publish Release job 会从当前 tag 的 `CHANGELOG.md` 自动提取中文正文，
    并在创建 Release 时通过 `body_path` 直接写入；再用
    `gh release view ... --json body --jq .body` 验证中文 body。
@@ -355,6 +425,7 @@ C:\Python314\python.exe -m pytest tests\
 ```
 
 更新器测试按职责拆分为 sources、settings、proxy、version、manifest、installer、
-HTTP/check、self-update、Updater apply 和 parts build 等文件。涉及发布资产或安装替换的
+HTTP/check、self-update、Updater apply、parts build，以及 v2 的 manifest/chain、
+Ed25519、delta pack、runner 和 `build_delta` 发布脚本测试。涉及发布资产或安装替换的
 改动，除单元测试外还需按 [`release-process.md`](./release-process.md) 的自动更新验收
 执行真实旧客户端测试。

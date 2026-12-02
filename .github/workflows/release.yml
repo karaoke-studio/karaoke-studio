@@ -78,21 +78,37 @@ jobs:
       # runtime zip 原文件（CI 重打会改变内容哈希，令全部老用户重下 runtime）。
       # 上一版没有 manifest 资产（首次分包发布）时静默跳过；有 manifest 但
       # runtime zip 下载失败则让任务失败，避免静默重打。
-      - name: Fetch previous release runtime for reuse
+      # 同一处顺带准备 Updater v2 的相邻版本差分包输入：上一版完整 zip 与
+      # v2 清单（存在时），以及上一版 tag。
+      - name: Fetch previous release assets for v2 delta
         if: inputs.reuse_windows_run_id == ''
         shell: powershell
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           New-Item -ItemType Directory -Force dist\windows\prev | Out-Null
-          $assets = gh release view --repo $env:GITHUB_REPOSITORY --json assets --jq '.assets[].name'
+          $releaseJson = gh release view --repo $env:GITHUB_REPOSITORY --json tagName,assets
           if ($LASTEXITCODE -ne 0) { Write-Host 'No previous release found; building runtime fresh.'; exit 0 }
-          if (-not ($assets -contains 'KaraokeStudio-windows.json')) { Write-Host 'Previous release has no manifest; building runtime fresh.'; exit 0 }
-          gh release download --repo $env:GITHUB_REPOSITORY --pattern 'KaraokeStudio-windows.json' --dir dist\windows\prev
-          if ($LASTEXITCODE -ne 0) { Write-Error 'Failed to download previous manifest.'; exit 1 }
-          gh release download --repo $env:GITHUB_REPOSITORY --pattern 'KaraokeStudio-windows-runtime.zip' --dir dist\windows\prev
-          if ($LASTEXITCODE -ne 0) { Write-Error 'Failed to download previous runtime zip.'; exit 1 }
-          Write-Host 'Previous manifest + runtime zip ready for reuse check.'
+          $release = $releaseJson | ConvertFrom-Json
+          $assets = @($release.assets | ForEach-Object name)
+          "KROK_PREV_TAG=$($release.tagName)" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
+          if ($assets -contains 'KaraokeStudio-windows.json') {
+            gh release download --repo $env:GITHUB_REPOSITORY --pattern 'KaraokeStudio-windows.json' --dir dist\windows\prev
+            if ($LASTEXITCODE -ne 0) { Write-Error 'Failed to download previous manifest.'; exit 1 }
+          }
+          if ($assets -contains 'KaraokeStudio-windows-runtime.zip') {
+            gh release download --repo $env:GITHUB_REPOSITORY --pattern 'KaraokeStudio-windows-runtime.zip' --dir dist\windows\prev
+            if ($LASTEXITCODE -ne 0) { Write-Error 'Failed to download previous runtime zip.'; exit 1 }
+          }
+          if ($assets -contains 'KaraokeStudio-windows.zip') {
+            gh release download --repo $env:GITHUB_REPOSITORY --pattern 'KaraokeStudio-windows.zip' --dir dist\windows\prev
+            if ($LASTEXITCODE -ne 0) { Write-Error 'Failed to download previous full package.'; exit 1 }
+          }
+          if ($assets -contains 'KaraokeStudio-windows-v2.json') {
+            gh release download --repo $env:GITHUB_REPOSITORY --pattern 'KaraokeStudio-windows-v2.json*' --dir dist\windows\prev
+            if ($LASTEXITCODE -ne 0) { Write-Error 'Failed to download previous v2 manifest.'; exit 1 }
+          }
+          Write-Host 'Previous release assets ready for v2 delta.'
 
       # Skia sidecar（4.5.0 起随包）：依赖与 LLVM 按锁文件缓存。
       - name: Cache Skia dependencies
@@ -147,7 +163,20 @@ jobs:
         shell: cmd
         env:
           CI: "1"
+          KROK_SPARKLE_PUBLIC_ED_KEY: ${{ secrets.SPARKLE_PUBLIC_ED_KEY }}
         run: scripts\build_windows.bat
+
+      - name: Build Updater v2 manifest and adjacent delta
+        if: inputs.reuse_windows_run_id == ''
+        shell: powershell
+        env:
+          KROK_SPARKLE_PUBLIC_ED_KEY: ${{ secrets.SPARKLE_PUBLIC_ED_KEY }}
+          KROK_SPARKLE_PRIVATE_ED_KEY: ${{ secrets.SPARKLE_PRIVATE_ED_KEY }}
+        run: |
+          $deltaArgs = @('--platform', 'windows-x64', '--dist-root', 'dist/windows', '--prev-dir', 'dist/windows/prev')
+          if ($env:KROK_PREV_TAG) { $deltaArgs += @('--prev-tag', $env:KROK_PREV_TAG) }
+          python scripts/build_delta.py @deltaArgs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Upload Windows artifact
         uses: actions/upload-artifact@v4
@@ -161,6 +190,9 @@ jobs:
             dist/windows/KaraokeStudio-windows-app.zip.sha256
             dist/windows/KaraokeStudio-windows-runtime.zip
             dist/windows/KaraokeStudio-windows-runtime.zip.sha256
+            dist/windows/KaraokeStudio-windows-v2.json
+            dist/windows/KaraokeStudio-windows-v2.json.sig
+            dist/windows/KaraokeStudio-windows-delta-*.zip
 
   build-macos:
     name: Build macOS
@@ -318,10 +350,38 @@ jobs:
           path: ~/.cache/krok-helper/skia-deps
           key: skia-m150-linux-x64-${{ hashFiles('native/subtitle_renderer/skia.lock.json', 'scripts/skia_build/configuration.py') }}
 
+      - name: Fetch previous Linux package for v2 delta
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p dist/prev
+          release_json="$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName,assets 2>/dev/null)" || { echo 'No previous release.'; exit 0; }
+          tag="$(python3 -c 'import json,sys; print(json.load(sys.stdin)["tagName"])' <<<"$release_json")"
+          echo "KROK_PREV_TAG=$tag" >> "$GITHUB_ENV"
+          if python3 -c 'import json,sys; print(any(a["name"]=="KaraokeStudio-linux.zip" for a in json.load(sys.stdin)["assets"]))' <<<"$release_json" | grep -q True; then
+            gh release download --repo "$GITHUB_REPOSITORY" --pattern 'KaraokeStudio-linux.zip' --dir dist/prev
+          fi
+          if python3 -c 'import json,sys; print(any(a["name"]=="KaraokeStudio-linux-v2.json" for a in json.load(sys.stdin)["assets"]))' <<<"$release_json" | grep -q True; then
+            gh release download --repo "$GITHUB_REPOSITORY" --pattern 'KaraokeStudio-linux-v2.json*' --dir dist/prev
+          fi
+
       - name: Build Linux package
         env:
           CI: "1"
+          KROK_SPARKLE_PUBLIC_ED_KEY: ${{ secrets.SPARKLE_PUBLIC_ED_KEY }}
         run: bash ./scripts/build_linux.sh
+
+      - name: Build Updater v2 manifest and adjacent delta
+        shell: bash
+        env:
+          KROK_SPARKLE_PUBLIC_ED_KEY: ${{ secrets.SPARKLE_PUBLIC_ED_KEY }}
+          KROK_SPARKLE_PRIVATE_ED_KEY: ${{ secrets.SPARKLE_PRIVATE_ED_KEY }}
+        run: |
+          extra=()
+          if [ -n "${KROK_PREV_TAG:-}" ]; then extra+=(--prev-tag "$KROK_PREV_TAG"); fi
+          python3 scripts/build_delta.py --platform linux-x64 --dist-root dist \
+            --prev-dir dist/prev --app-dir "dist/linux/Lin-K Lyrics" "${extra[@]}"
 
       - name: Upload Linux artifact
         uses: actions/upload-artifact@v4
@@ -332,6 +392,9 @@ jobs:
             dist/KaraokeStudio-linux.tar.xz.sha256
             dist/KaraokeStudio-linux.zip
             dist/KaraokeStudio-linux.zip.sha256
+            dist/KaraokeStudio-linux-v2.json
+            dist/KaraokeStudio-linux-v2.json.sig
+            dist/KaraokeStudio-linux-delta-*.zip
 
   release:
     name: Publish Release
@@ -402,6 +465,9 @@ jobs:
             release-assets/windows/KaraokeStudio-windows-app.zip.sha256
             release-assets/windows/KaraokeStudio-windows-runtime.zip
             release-assets/windows/KaraokeStudio-windows-runtime.zip.sha256
+            release-assets/windows/KaraokeStudio-windows-v2.json
+            release-assets/windows/KaraokeStudio-windows-v2.json.sig
+            release-assets/windows/KaraokeStudio-windows-delta-*.zip
             release-assets/macos/KaraokeStudio-macos.zip
             release-assets/macos/KaraokeStudio-macos-appcast.xml
             release-assets/macos/KaraokeStudio-macos-deltas.zip
@@ -409,6 +475,9 @@ jobs:
             release-assets/linux/KaraokeStudio-linux.tar.xz.sha256
             release-assets/linux/KaraokeStudio-linux.zip
             release-assets/linux/KaraokeStudio-linux.zip.sha256
+            release-assets/linux/KaraokeStudio-linux-v2.json
+            release-assets/linux/KaraokeStudio-linux-v2.json.sig
+            release-assets/linux/KaraokeStudio-linux-delta-*.zip
 
   sync-cnb:
     name: 同步 GitHub 正式版到 CNB

@@ -123,3 +123,48 @@ class TestCNBIndex(TestCase):
             with self.assertRaisesRegex(ValueError, "v3.0"):
                 sync.publish_verified_release("base", "token", "owner/repo", release)
         api.assert_any_call("PATCH", "base/42", "token", {"make_latest": "true"}, expect_json=False)
+
+
+class TestCNBV2Assets(TestCase):
+    def test_optional_v2_manifest_and_delta_must_match_assets(self):
+        tag = "v4.5.5"
+        base = "KaraokeStudio-windows"
+        full_name = f"{base}.zip"
+        delta_name = f"{base}-delta-v4.5.4-to-v4.5.5.zip"
+        manifest_name = f"{base}-v2.json"
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / full_name).write_bytes(b"full")
+            (root / delta_name).write_bytes(b"delta")
+            manifest = {
+                "schema": 2, "platform": "windows-x64", "version": "4.5.5", "tag": tag,
+                "files": {"Lin-K Lyrics.exe": {"sha256": "1" * 64, "size": 1}},
+                "full": {"asset": full_name, "sha256": hashlib.sha256(b"full").hexdigest(),
+                         "size": 4},
+                "chain": [
+                    {"version": "4.5.4", "tag": "v4.5.4", "delta": None},
+                    {"version": "4.5.5", "tag": tag, "delta": {
+                        "asset": delta_name, "sha256": hashlib.sha256(b"delta").hexdigest(),
+                        "size": 5, "from_version": "4.5.4"}},
+                ],
+                "delta": {"asset": delta_name, "sha256": hashlib.sha256(b"delta").hexdigest(),
+                          "size": 5, "from_version": "4.5.4"},
+            }
+            (root / manifest_name).write_text(json.dumps(manifest), encoding="utf-8")
+            (root / (manifest_name + ".sig")).write_text("sig", encoding="ascii")
+            expected = {
+                full_name: (4, hashlib.sha256(b"full").hexdigest()),
+                delta_name: (5, hashlib.sha256(b"delta").hexdigest()),
+                manifest_name: ((root / manifest_name).stat().st_size,
+                                hashlib.sha256((root / manifest_name).read_bytes()).hexdigest()),
+                manifest_name + ".sig": (3, hashlib.sha256(b"sig").hexdigest()),
+            }
+            sync.verify_v2_assets(root, tag, expected)
+            manifest["delta"]["size"] = 6
+            (root / manifest_name).write_text(json.dumps(manifest), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "差分包"):
+                sync.verify_v2_assets(root, tag, expected)
+
+    def test_old_release_without_v2_assets_is_skipped(self):
+        with TemporaryDirectory() as tmp:
+            sync.verify_v2_assets(Path(tmp), "v4.4.0", {"KaraokeStudio-windows.zip": (1, "0" * 64)})

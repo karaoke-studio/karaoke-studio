@@ -626,17 +626,60 @@ def _remove_stale_backup(path, log, label: str) -> tuple[bool, str]:
 
 
 def _try_fetch_manifest_workbench(args, log):
-    """宿主确认该 tag 未发布当前平台的增量清单时，直接进入完整包流程。"""
+    """Prefer the signed v2 manifest; fall back to the legacy part manifest.
+
+    A missing v2 asset set is normal for older/transition releases and keeps the
+    legacy incremental path.  A v2 manifest that exists but fails signature,
+    schema or chain validation is *not* a reason to trust the legacy manifest:
+    the updater pins that tag to full-package mode so a corrupted or downgraded
+    manifest can never be patched in.
+    """
     if args.target_tag and os.environ.get("KROK_UPDATE_FULL_ONLY_TAG") == args.target_tag:
         return None
-    return _original_try_fetch_manifest(args, log)
+    from krok_helper.updater_v2 import discovery as v2_discovery
+
+    logger = log or logging.getLogger("sug.updater")
+    try:
+        found = v2_discovery.discover(args, logger)
+    except v2_discovery.DiscoveryError as exc:
+        message = str(exc)
+        if message.startswith("not_found"):
+            logger.info("[v2] 未发现可用 v2 清单，继续旧版增量流程：%s", message)
+            return _original_try_fetch_manifest(args, logger)
+        else:
+            logger.warning("[v2] v2 清单不可信，本版本直接回退完整包：%s", message)
+            os.environ[v2_discovery.FULL_ONLY_TAG_ENV] = args.target_tag
+        return None
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("[v2] v2 清单探测异常，本版本直接回退完整包：%s", exc)
+        os.environ[v2_discovery.FULL_ONLY_TAG_ENV] = args.target_tag
+        return None
+    return v2_discovery.legacy_stub(found)
 
 
 def _run_incremental_workbench(args, manifest, work_dir, log):
     """Keep full fallback enabled and discard stale incremental lock state."""
+    global _blocked_lock
+    v2 = manifest.get("_v2") if isinstance(manifest, dict) else None
+    if v2 is not None:
+        from krok_helper.updater_v2 import runner as v2_runner
+
+        rc = v2_runner.run_v2_update(args, manifest, work_dir, log)
+        if rc == 0:
+            return 0
+        # Do not let SUG's full fallback write the adapted v2 stub as the local
+        # part manifest: an empty part table makes the next run re-evaluate.
+        manifest["parts"] = {}
+        _blocked_lock = None
+        _flush_logger(log)
+        _persist_diagnostic_failure(
+            "incremental_v2_update_failed",
+            extra_paths=[getattr(args, "app_dir", "")],
+            details={"exit_code": rc},
+        )
+        return rc
     rc = _original_run_incremental(args, manifest, work_dir, log)
     if rc != 0:
-        global _blocked_lock
         _blocked_lock = None
         _flush_logger(log)
         _persist_diagnostic_failure(
@@ -1480,6 +1523,12 @@ def _apply_workbench_update(app_dir, app_exe, internal_name, new_root, log):
         ok, error = _replace_root_payload_file(entry, app_dir, log)
         if not ok:
             return False, error
+    # A full package replaced the whole tree; any v2 local state from an older
+    # partial install is stale and must not drive the next chain preflight.
+    try:
+        (app_dir / internal_name / ".installed_manifest_v2.json").unlink()
+    except OSError:
+        pass
     return True, ""
 
 

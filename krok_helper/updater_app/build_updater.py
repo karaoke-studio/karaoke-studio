@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 from pathlib import Path
 
@@ -8,6 +9,8 @@ from pathlib import Path
 PROJECT_ROOT = Path(__file__).resolve().parent
 REPO_ROOT = PROJECT_ROOT.parents[1]
 SUG_ROOT = REPO_ROOT / "krok_helper" / "lyrics_timing"
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
 
 
 def pyinstaller_args(*, clean: bool = False) -> list[str]:
@@ -37,6 +40,17 @@ def pyinstaller_args(*, clean: bool = False) -> list[str]:
         "--collect-submodules=requests",
         "--hidden-import=updater_app.main",
         "--hidden-import=updater_app.gui",
+        # Updater v2: HDiffPatch is a small native extension wheel.  Import it
+        # through hidden imports so PyInstaller follows the extension module;
+        # --collect-all is intentionally avoided (it is easy to mis-scope and
+        # once pulled the whole development environment into a 2 GB package).
+        "--hidden-import=hdiffpatch",
+        "--hidden-import=hdiffpatch._c_extension",
+        "--hidden-import=krok_helper.updater_v2",
+        "--hidden-import=krok_helper.updater_v2.discovery",
+        "--hidden-import=krok_helper.updater_v2.runner",
+        "--hidden-import=krok_helper.updater_v2.patch",
+        "--hidden-import=krok_helper.updater_v2.install",
         "--hidden-import=PyQt6.QtCore",
         "--hidden-import=PyQt6.QtGui",
         "--hidden-import=PyQt6.QtWidgets",
@@ -74,6 +88,18 @@ def pyinstaller_args(*, clean: bool = False) -> list[str]:
         "--exclude-module=jaconv",
         "--exclude-module=matplotlib",
         "--exclude-module=scipy",
+        # The updater never runs inference, downloads media or manages PyMSS.
+        # Build machines may have the full app environment installed; without
+        # these excludes a stray import chain can pull multi-GB torch wheels
+        # into Updater.exe.
+        "--exclude-module=torch",
+        "--exclude-module=torchaudio",
+        "--exclude-module=torchvision",
+        "--exclude-module=transformers",
+        "--exclude-module=audio_separator",
+        "--exclude-module=yt_dlp",
+        "--exclude-module=pymss",
+        "--exclude-module=pymss_core",
         "--exclude-module=tkinter",
         "--exclude-module=krok_helper.updater.macos_controller",
         "--exclude-module=krok_helper.updater.macos_transport",
@@ -96,6 +122,15 @@ def pyinstaller_args(*, clean: bool = False) -> list[str]:
     return args
 
 
+def _public_key_data_arg(public_key: str) -> str:
+    """Persist the Ed25519 trust anchor as data collected into the onefile exe."""
+    directory = PROJECT_ROOT / "build" / "updater-v2-public-key"
+    directory.mkdir(parents=True, exist_ok=True)
+    path = directory / "public_key.txt"
+    path.write_text(public_key.strip() + "\n", encoding="ascii")
+    return f"{path}:krok_helper/updater_v2"
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Build Lin-K Lyrics GUI Updater.exe")
     parser.add_argument("--clean", action="store_true", default=False)
@@ -107,7 +142,30 @@ def main() -> int:
         print("Missing pyinstaller. Please install it before building Updater.exe.", file=sys.stderr)
         return 1
 
-    pyinstaller.run(pyinstaller_args(clean=args.clean))
+    public_key = (
+        os.environ.get("KROK_UPDATE_PUBLIC_KEY", "").strip()
+        or os.environ.get("KROK_SPARKLE_PUBLIC_ED_KEY", "").strip()
+    )
+    if public_key:
+        # Validate before baking a malformed key into the distributed updater.
+        from krok_helper.updater_v2 import signing
+
+        try:
+            decoded = signing._decode_b64(public_key, "更新公钥")
+        except signing.SignatureError as exc:
+            print(f"Invalid v2 update public key: {exc}", file=sys.stderr)
+            return 1
+        if len(decoded) != 32:
+            print("Invalid v2 update public key: expected 32 raw bytes.", file=sys.stderr)
+            return 1
+        print("Bundling v2 update public key (Ed25519, Sparkle-compatible).")
+    else:
+        print("No v2 update public key configured; this Updater will fall back to full packages for v2 assets.")
+
+    command_args = pyinstaller_args(clean=args.clean)
+    if public_key:
+        command_args.extend(["--add-data", _public_key_data_arg(public_key)])
+    pyinstaller.run(command_args)
     exe = PROJECT_ROOT / "dist" / ("Updater.exe" if sys.platform == "win32" else "Updater")
     if not exe.exists():
         print(f"Build finished, but {exe} was not found.", file=sys.stderr)
@@ -125,6 +183,16 @@ def main() -> int:
         if catalog not in files:
             print(f"Updater is missing {catalog}.", file=sys.stderr)
             return 1
+    if not any(
+        ("hdiffpatch/_c_extension" in name or "hdiffpatch\\_c_extension" in name)
+        and name.endswith((".pyd", ".so", ".dylib"))
+        for name in files
+    ):
+        print("Updater is missing the hdiffpatch native extension.", file=sys.stderr)
+        return 1
+    if public_key and "krok_helper/updater_v2/public_key.txt" not in files:
+        print("Updater is missing the bundled v2 public key.", file=sys.stderr)
+        return 1
     print(f"Built {exe} ({exe.stat().st_size / 1024 / 1024:.1f} MB)")
     return 0
 

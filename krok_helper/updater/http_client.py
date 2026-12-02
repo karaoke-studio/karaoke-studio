@@ -78,6 +78,30 @@ def get_json(
     return HttpResult(ok=True, status=resp.status_code, body=data)
 
 
+def get_bytes(
+    url: str,
+    *,
+    session: Optional[requests.Session] = None,
+    proxies: Optional[Dict[str, str]] = None,
+    timeout: Tuple[float, float] = DEFAULT_TIMEOUT,
+) -> HttpResult:
+    """GET raw bytes (used for signed v2 manifests and signatures)."""
+    http = session or requests
+    try:
+        resp = http.get(
+            url,
+            headers=_headers(),
+            proxies=proxies,
+            timeout=timeout,
+            allow_redirects=True,
+        )
+    except requests.RequestException as e:
+        return HttpResult(ok=False, error=UpdateStatus("网络错误: {error}", error=str(e)))
+    if resp.status_code != 200:
+        return HttpResult(ok=False, status=resp.status_code, error=f"HTTP {resp.status_code}")
+    return HttpResult(ok=True, status=resp.status_code, body=resp.content)
+
+
 def get_text(
     url: str,
     *,

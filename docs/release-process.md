@@ -203,7 +203,7 @@ git push origin vX.Y.Z[.N]
 
 触发 [`release.yml`](../.github/workflows/release.yml)：
 
-- **Build Windows**：先从上一版 release 下载 `KaraokeStudio-windows.json` + `-runtime.zip` 到 `dist\windows\prev\`（首次分包发布时自动跳过），再跑 `scripts\build_windows.bat`（末尾调用 [`scripts/build_parts.py`](../scripts/build_parts.py)），产出 **7 个 Windows 资产**：
+- **Build Windows**：先从上一版 release 下载 `KaraokeStudio-windows.json` + `-runtime.zip` + 完整 zip（以及存在时的 v2 清单/签名）到 `dist\windows\prev\`（首次分包发布时自动跳过），再跑 `scripts\build_windows.bat`（末尾调用 [`scripts/build_parts.py`](../scripts/build_parts.py)），最后用 [`scripts/build_delta.py`](../scripts/build_delta.py) 产出相邻版本 HDiffPatch 差分包与签名 v2 清单。
 
   | 资产 | 作用 |
   |---|---|
@@ -211,6 +211,11 @@ git push origin vX.Y.Z[.N]
   | `KaraokeStudio-windows.json` | 增量清单（schema=1）。**文件名不可改**：存量客户端按 `zip 名 → .json` 派生 |
   | `KaraokeStudio-windows-app.zip` (+`.sha256`) | EXE + Updater + GPU sidecar + `_internal/{krok_helper,strange_uta_game}`，每版必变（约 65 MB） |
   | `KaraokeStudio-windows-runtime.zip` (+`.sha256`) | 其余 `_internal/`，依赖未变时跨版本复用同一文件（约 60 MB） |
+
+  另外发布 v2 增量资产（旧客户端忽略；详见 [`auto_update.md §5.1`](auto_update.md)）：
+  `KaraokeStudio-windows-v2.json`、`.sig`、`KaraokeStudio-windows-delta-v{prev}-to-v{new}.zip`。
+  Linux job 同样在 `KaraokeStudio-linux.zip` 之后生成对应 v2 清单、签名和差分包。
+  缺少 Sparkle 密钥时跳过 v2 资产，更新器回退全量。
 
 - **Build macOS**：跑 `scripts/build_macos.command` 后用 `ditto` 打包成 `KaraokeStudio-macos.zip`。Sparkle 公私钥均已配置时，再签署 ZIP、生成 `KaraokeStudio-macos-appcast.xml`，并调用 `scripts/build_macos_deltas.py` 为同次版本的最近 20 个旧版生成直达补丁；通过应用比对和独立签名验证的补丁合并为 `KaraokeStudio-macos-deltas.zip`，范围索引写入 appcast。无可用补丁时仅发布完整包和 appcast；缺任一密钥时发布不含 Sparkle 的普通包，仅支持手动安装。原有 ZIP 名保持不变。
 - **Publish Release**：推送版本标签或手动恢复指定标签的发布时，把三平台构建产物上传到 GitHub Release。
@@ -260,15 +265,17 @@ gh release view vX.Y.Z[.N] --json body --jq .body
 1. 打开全局设置 → 「应用更新」，关于页应显示旧版本号。
 2. 点「检查更新」，弹窗应显示 §8 覆盖好的中文 release notes（跨版本升级时聚合展示中间所有版本）。
 3. 点「立即更新」，`Updater.exe` 接管：
+   - 本地有 v2 清单且版本在 ≤10 版链上 → 逐跳下载签名 delta，staging 预检通过后原地替换；
    - 本地有 `.installed_manifest.json` 且仅 app part 变化 → 只下载 `-app.zip`（约 65 MB）；
    - 本地无清单（首次增量）→ 下载 app + runtime 两个 part 并写入清单；
-   - manifest 拉取失败 → 自动回退全量 zip。
+   - v2 任一跳失败、签名错误、runtime 变化或链不可用 → 自动回退全量 zip。
 4. 重启后关于页应显示新版本号。
 
 **增量 + Updater 自更新首发的强制验收**：必须使用本地没有
 `_internal/.installed_manifest.json` 的旧版客户端，确认首次增量下载 app + runtime
 两个 part、写入本地清单并成功重启；再从这份已带清单的安装目录验证下一版只下载
-变化的 app part。不得只用新打出的全量包测试。
+变化的 app part。不得只用新打出的全量包测试。首次带 v2 资产的版本还要验证：
+从上一版安装目录走 v2 相邻 delta、跳多版链、runtime 变化与签名错误各自回退全量。
 
 日志：`$env:TEMP\KaraokeStudioUpdater\updater.log`（开头会标明走了「增量路径」还是「全量路径」）。
 
@@ -299,12 +306,18 @@ CI 不可用或要离线验证时：
 
 ```powershell
 # 若要保持 runtime 复用（强烈建议），先把上一版 release 的
-# KaraokeStudio-windows.json 与 -runtime.zip 下载到 dist\windows\prev\：
+# KaraokeStudio-windows.json、-runtime.zip 与完整 zip 下载到 dist\windows\prev\：
 gh release download --pattern "KaraokeStudio-windows.json" --dir dist\windows\prev
 gh release download --pattern "KaraokeStudio-windows-runtime.zip" --dir dist\windows\prev
+gh release download --pattern "KaraokeStudio-windows.zip" --dir dist\windows\prev
 
 scripts\build_windows.bat
-# 产出 dist\windows\ 下全部 7 个资产（见 §7 表格）
+# 产出 dist\windows\ 下原有全部资产（见 §7 表格）
+
+# 生成 v2 清单与相邻版本 delta（需要 pip install hdiffpatch==2.6.0，
+# 以及 KROK_SPARKLE_PUBLIC_ED_KEY / KROK_SPARKLE_PRIVATE_ED_KEY 环境变量）：
+python scripts\build_delta.py --platform windows-x64 --dist-root dist\windows `
+  --prev-dir dist\windows\prev --prev-tag v<上一版 tag>
 ```
 
 macOS：

@@ -235,3 +235,33 @@ def test_self_update_byte_identical_skips_write(tmp_path, monkeypatch) -> None:
     monkeypatch.setattr(http_client, "download", fake_download)
     assert _update_updater_from_remote(plan) is True
     assert (plan.app_dir / "Updater.exe").read_bytes() == b"SAME"
+
+
+def test_v2_install_skips_app_part_updater_bootstrap(tmp_path, monkeypatch) -> None:
+    """v2 更新链会原地替换 Updater，交接时不再下载整个 app part。"""
+    plan = _make_plan(tmp_path)
+    plan.release_asset_names = (
+        "KaraokeStudio-windows.json",
+        "KaraokeStudio-windows-app.zip",
+        "KaraokeStudio-windows-v2.json",
+    )
+    updater = plan.app_dir / "Updater.exe"
+    updater.write_bytes(b"OLD")
+    (plan.app_dir / "_internal" / ".installed_manifest_v2.json").write_text("{}", encoding="utf-8")
+    monkeypatch.setattr(
+        installer,
+        "_update_updater_from_remote",
+        lambda *a, **k: pytest.fail("v2 handoff must not download the app part"),
+    )
+    captured = {}
+
+    def launch(_args, **kwargs):
+        captured.update(kwargs["env"])
+        return SimpleNamespace(pid=123)
+
+    monkeypatch.setattr(installer, "_copy_updater_to_temp", lambda path: updater)
+    monkeypatch.setattr(installer, "_snapshot_update_descendants", lambda: "[]")
+    monkeypatch.setattr(installer.subprocess, "Popen", launch)
+    assert installer.launch_updater(plan).launched
+    assert captured[installer.UPDATE_BOOTSTRAP_RESULT_ENV] == "v2_handoff_skipped"
+    assert captured[installer.UPDATE_FULL_ONLY_TAG_ENV] == ""

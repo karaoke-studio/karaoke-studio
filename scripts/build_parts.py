@@ -169,6 +169,10 @@ FREEZE_EXCLUDES = {
     "pyinstaller-hooks-contrib",
     "altgraph",
     "pefile",
+    # Updater v2 build-only dependency: installed on the build machine so the
+    # standalone Updater can bundle it, never present in the app runtime.
+    "hdiffpatch",
+    "attrs",
 }
 
 
