@@ -450,6 +450,74 @@ def test_line_band_character_transition_uses_its_own_smoothstep(binary, project,
     assert np.array_equal(replay[0], frames[1])
 
 
+@pytest.mark.parametrize('target', ['gpu', 'raster'])
+@pytest.mark.parametrize('fit', ['stretch', 'slice_repeat'])
+def test_line_band_follows_pudding_bounce_geometry(binary, project, tmp_path, target, fit):
+    track, style = motion_project(project, entry='pudding_bounce', exit='pudding_bounce')
+    style = replace(style, entry_lead_ms=600, exit_fade_ms=600, line_band_enabled=True,
+                    line_band_image=str(static_band_image(tmp_path)), line_band_pad_top_px=35,
+                    line_band_pad_bottom_px=30, **line_band_fit_settings(fit))
+    ir = ir_for(binary, (track, style))
+    assert 'p08_line_band_transition' not in ir['required_features']
+    line, = ir['skia_layout']['lines']
+    assert line['pudding_entry_ms'] > 0 and line['pudding_exit_ms'] > 0
+    source, = ir['track']['lines']
+    start, end = source['display_start_ms'], source['display_end_ms']
+    times = (start + round(line['pudding_entry_ms'] * .34),
+             end - round(line['pudding_exit_ms'] * .48))
+    baseline = ir_for(binary, (track, replace(style, entry_anim='none', exit_anim='none')))
+    with SkiaRendererProcess(binary, selection=selection(target)) as process:
+        configure(process, ir)
+        animated, _ = collect(process, times)
+        configure(process, baseline)
+        still, _ = collect(process, times, generation=2)
+    # Compare the exposed band edge, away from the caption ink. Its height
+    # changes with the same squash phase as the caption.
+    left, top, right, bottom = map(round, line['line_band_rect'])
+    x = (left + right) // 2
+    roi = np.s_[max(0, top-20):min(animated[0].shape[0], bottom+20), x-2:x+3, 3]
+    for moving, static in zip(animated, still, strict=True):
+        moving_rows = np.flatnonzero(np.any(moving[roi] > 16, axis=1))
+        static_rows = np.flatnonzero(np.any(static[roi] > 16, axis=1))
+        assert moving_rows.size and static_rows.size
+        assert moving_rows[-1] - moving_rows[0] != static_rows[-1] - static_rows[0]
+
+
+@pytest.mark.parametrize('target', ['gpu', 'raster'])
+@pytest.mark.parametrize('kind', ['wind_dissolve', 'burn_erosion', 'digital_dissolve', 'crystal_shatter'])
+@pytest.mark.parametrize('phase', ['entry', 'exit'])
+def test_line_band_uses_caption_visual_transition(binary, project, tmp_path, target, kind, phase):
+    track, style = motion_project(project, entry=kind if phase == 'entry' else 'none',
+                                  exit=kind if phase == 'exit' else 'none')
+    style = replace(style, entry_lead_ms=600, line_band_enabled=True,
+                    line_band_image=str(static_band_image(tmp_path)), line_band_fill_mode='stretch',
+                    line_band_pad_top_px=35)
+    ir = ir_for(binary, (track, style))
+    line, = ir['skia_layout']['lines']
+    assert line[f'visual_{phase}']['kind'] == kind
+    source, = ir['track']['lines']
+    start = source['display_start_ms'] if phase == 'entry' else source['display_end_ms']
+    duration = line[f'visual_{phase}']['duration_ms']
+    times = ([start, start + duration//2, start + duration] if phase == 'entry'
+             else [start - duration, start - duration//2, start])
+    with SkiaRendererProcess(binary, selection=selection(target)) as process:
+        configure(process, ir)
+        frames, _ = collect(process, times)
+    left, top, right, _ = map(round, line['line_band_rect'])
+    band_only = np.s_[max(0, top):top+20, max(0, left):right]
+    counts = [int(np.count_nonzero(frame[band_only][..., 3] > 16)) for frame in frames]
+    expected = (counts[0] == 0 and 0 < counts[1] < counts[2]) if phase == 'entry' else (
+        counts[0] > counts[1] > counts[2] == 0)
+    assert expected, (
+        counts, [int(frame[..., 3].max()) for frame in frames],
+        [int(frame[band_only][..., 3].max()) for frame in frames],
+        line['line_band_rect'], start, duration)
+    if kind == 'digital_dissolve':
+        middle = frames[1][band_only][..., 3]
+        assert np.count_nonzero(middle < 8) > 50
+        assert np.count_nonzero(middle > 40) > 50
+
+
 @pytest.mark.skipif(sys.platform != 'win32', reason='Actual Direct2D GPU reference')
 @pytest.mark.parametrize('effect', ['entry_char_fade', 'entry_flame', 'exit_lightning'])
 def test_line_band_character_transition_matches_actual_gpu(binary, application, tmp_path, effect):

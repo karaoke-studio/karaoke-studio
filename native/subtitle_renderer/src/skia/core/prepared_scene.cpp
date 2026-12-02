@@ -402,19 +402,71 @@ void PreparedScene::drawLineBands(SkCanvas& canvas, int timeMs) const {
     for (const auto& line : lines_) {
         if (timeMs < line.startMs || timeMs >= line.endMs || line.lineBand.isEmpty()) continue;
         const auto animation = line.animation.at(timeMs, line.startMs, line.endMs);
+        const float entryPhase = line.visualEntry.entryProgress(timeMs, line.startMs);
+        const float exitPhase = line.visualExit.exitProgress(timeMs, line.endMs);
+        const auto* visual = entryPhase > 0.f ? &line.visualEntry
+                           : exitPhase > 0.f ? &line.visualExit : nullptr;
+        const float visualPhase = std::max(entryPhase, exitPhase);
+        if (visualPhase >= 1.f) continue;
         const float alpha = lineBand_.opacity * animation.opacity
             * line.lineBandTransition.opacityAt(timeMs, line.startMs, line.endMs);
         if (alpha <= 0) continue;
         const auto origin = line.translationAt(timeMs);
-        const auto bounds = line.lineBand.makeOffset(origin.x() + animation.dx, origin.y() + animation.dy);
+        const auto layerBounds = line.lineBand.makeOffset(origin.x() + animation.dx, origin.y() + animation.dy);
+        auto bounds = layerBounds;
+        float sx = 1.f, sy = 1.f, centerX = 0.f, bottom = 0.f;
+        if (animation.squash != 0.f && !line.puddingInk.isEmpty()) {
+            const auto& ink = line.puddingInk;
+            const float limit = .45f * line.animation.puddingEm;
+            sx = 1.f + animation.squash * std::min(.075f, limit / std::max(ink.width(), 1.f));
+            sy = 1.f - animation.squash * std::min(.18f, limit / std::max(ink.height(), 1.f));
+            centerX = ink.centerX() + origin.x() + animation.dx;
+            bottom = ink.bottom() + origin.y() + animation.dy;
+            bounds = SkRect::MakeLTRB(centerX + (bounds.left() - centerX) * sx,
+                                      bottom + (bounds.top() - bottom) * sy,
+                                      centerX + (bounds.right() - centerX) * sx,
+                                      bottom + (bounds.bottom() - bottom) * sy);
+        }
+        const auto drawBand = [&](SkCanvas& target) {
+            SkAutoCanvasRestore restore(&target, true);
+            if (sx != 1.f || sy != 1.f) {
+                target.translate(centerX, bottom);
+                target.scale(sx, sy);
+                target.translate(-centerX, -bottom);
+            }
+            lineBand_.draw(target, layerBounds, alpha, timeMs);
+        };
+        const float visibleAlpha = alpha * (1.f - visualPhase);
         if (std::ranges::any_of(painted, [&](const auto& other) {
                 SkRect overlap;
-                if (alpha > other.alpha + 0.02f || !overlap.intersect(bounds, other.bounds)) return false;
+                if (visibleAlpha > other.alpha + 0.02f || !overlap.intersect(bounds, other.bounds)) return false;
                 const float smaller = std::min(bounds.width() * bounds.height(), other.bounds.width() * other.bounds.height());
                 return overlap.width() * overlap.height() > 0.55f * smaller;
             })) continue;
-        painted.push_back({bounds, alpha});
-        lineBand_.draw(canvas, bounds, alpha, timeMs);
+        painted.push_back({bounds, visibleAlpha});
+        if (!visual) {
+            drawBand(canvas);
+            continue;
+        }
+        // The band is a separate background layer, but uses the same whole-line
+        // transition phase and compositor as the caption above it.
+        const float pad = std::max(128.f, 2.f * visual->fontPx);
+        auto region = bounds.makeOutset(pad, pad);
+        if (!region.intersect(canvas.getLocalClipBounds().makeOutset(pad, pad))) continue;
+        const auto capture = region.roundOut();
+        auto scratch = canvas.makeSurface(SkImageInfo::MakeN32Premul(capture.width(), capture.height()));
+        if (!scratch) throw std::runtime_error("Skia 行背景转场图层分配失败");
+        auto& target = *scratch->getCanvas();
+        target.clear(SK_ColorTRANSPARENT);
+        target.translate(float(-capture.left()), float(-capture.top()));
+        drawBand(target);
+        auto image = scratch->makeImageSnapshot();
+        if (!image) throw std::runtime_error("Skia 行背景转场快照生成失败");
+        SkAutoCanvasRestore restore(&canvas, true);
+        canvas.translate(float(capture.left()), float(capture.top()));
+        const auto ink = bounds.makeOffset(float(-capture.left()), float(-capture.top()));
+        visual->composite(canvas, *image, ink, visualPhase, false, line.wipeRightToLeft,
+                          bounds.width() * bounds.height());
     }
 }
 
