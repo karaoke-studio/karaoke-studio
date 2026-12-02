@@ -1454,3 +1454,82 @@ def test_launch_hook_sweeps_part_backup_residue(
     )
     assert not (app_dir / "Lin-K Lyrics.exe.bak").exists()
     assert not (app_dir / "_internal" / "python314.dll.bak").exists()
+
+
+def _full_package_with_qml(new_root: Path, dll: bytes) -> None:
+    (new_root / "_internal").mkdir(parents=True)
+    for name in workbench_updater.REQUIRED_ROOT_PAYLOAD:
+        (new_root / name).write_bytes(b"new")
+    module = new_root / "qml" / "Krok" / "SubtitleSkia"
+    module.mkdir(parents=True)
+    (module / "subtitle_skia_preview.dll").write_bytes(dll)
+    (module / "qmldir").write_bytes(b"module Krok.SubtitleSkia\n")
+
+
+def _copy_app_exe(app_dir, app_exe, _internal_name, new_root, _log):
+    workbench_updater.shutil.copy2(str(new_root / app_exe), str(app_dir / app_exe))
+    return True, ""
+
+
+@pytest.mark.skipif(not workbench_updater._IS_WINDOWS, reason="Linux 走 linux_install 的 QML 逐文件替换")
+def test_full_update_replaces_root_qml_module(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """全量路径必须回写 qml/：否则旧模块残留，之后每次 v2 预检都失败、永远回退全量。"""
+    app_dir = tmp_path / "app"
+    new_root = tmp_path / "new"
+    stale = app_dir / "qml" / "Krok" / "SubtitleSkia"
+    stale.mkdir(parents=True)
+    (stale / "subtitle_skia_preview.dll").write_bytes(b"old-dll")
+    (stale / "removed_in_new.txt").write_bytes(b"stale")
+    (app_dir / "_internal").mkdir()
+    (app_dir / "Lin-K Lyrics.exe").write_bytes(b"old")
+    (app_dir / "user-data").mkdir()
+    (app_dir / "user-data" / "keep.txt").write_bytes(b"mine")
+    _full_package_with_qml(new_root, b"new-dll")
+    (new_root / "user-data").mkdir()
+    (new_root / "user-data" / "keep.txt").write_bytes(b"package")
+    monkeypatch.setattr(workbench_updater, "_original_apply_update", _copy_app_exe)
+
+    ok, err = workbench_updater._apply_workbench_update(
+        app_dir, "Lin-K Lyrics.exe", "_internal", new_root, logging.getLogger("sug.updater")
+    )
+
+    assert ok is True and err == ""
+    module = app_dir / "qml" / "Krok" / "SubtitleSkia"
+    assert (module / "subtitle_skia_preview.dll").read_bytes() == b"new-dll"
+    assert (module / "qmldir").is_file()
+    assert not (module / "removed_in_new.txt").exists()
+    # 旧目录留作 qml.old，由下次启动的 _cleanup_old_files 回收。
+    assert (app_dir / "qml.old" / "Krok" / "SubtitleSkia" / "subtitle_skia_preview.dll").read_bytes() == b"old-dll"
+    # 不认识的根目录不写，避免覆盖用户数据。
+    assert (app_dir / "user-data" / "keep.txt").read_bytes() == b"mine"
+
+
+@pytest.mark.skipif(not workbench_updater._IS_WINDOWS, reason="Linux 走 linux_install 的 QML 逐文件替换")
+def test_full_update_restores_qml_when_copy_fails(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    app_dir = tmp_path / "app"
+    new_root = tmp_path / "new"
+    stale = app_dir / "qml" / "Krok" / "SubtitleSkia"
+    stale.mkdir(parents=True)
+    (stale / "subtitle_skia_preview.dll").write_bytes(b"old-dll")
+    (app_dir / "_internal").mkdir()
+    (app_dir / "Lin-K Lyrics.exe").write_bytes(b"old")
+    _full_package_with_qml(new_root, b"new-dll")
+    monkeypatch.setattr(workbench_updater, "_original_apply_update", _copy_app_exe)
+    monkeypatch.setattr(workbench_updater.time, "sleep", lambda _seconds: None)
+
+    def partial_copytree(src, dst, *args, **kwargs):
+        Path(dst).mkdir(parents=True)
+        (Path(dst) / "half-written").write_bytes(b"x")
+        raise PermissionError(5, "拒绝访问")
+
+    monkeypatch.setattr(workbench_updater.shutil, "copytree", partial_copytree)
+
+    ok, err = workbench_updater._apply_workbench_update(
+        app_dir, "Lin-K Lyrics.exe", "_internal", new_root, logging.getLogger("sug.updater")
+    )
+
+    assert ok is False
+    assert "qml" in str(err)
+    assert (app_dir / "qml" / "Krok" / "SubtitleSkia" / "subtitle_skia_preview.dll").read_bytes() == b"old-dll"
+    assert not (app_dir / "qml" / "half-written").exists()
+    assert not (app_dir / "qml.old").exists()

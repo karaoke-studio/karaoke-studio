@@ -1008,6 +1008,9 @@ REQUIRED_ROOT_PAYLOAD = (
 ROOT_DATA_FILES = frozenset(
     {SKIA_ICU_DATA_NAME, *ROOT_VC_RUNTIME_NAMES} if _IS_WINDOWS else {SKIA_RENDERER_EXE_NAME}
 )
+#: 根目录里除 _internal 外属于产品、需要整目录替换的子目录（Skia QML 预览模块）。
+#: Linux 走 linux_install 的逐文件替换，不经过这里。
+ROOT_PAYLOAD_DIRS = frozenset({"qml"} if _IS_WINDOWS else ())
 
 
 def _close_logger_handlers(logger: logging.Logger) -> None:
@@ -1208,6 +1211,61 @@ def _replace_root_payload_file(source: Path, app_dir: Path, log) -> tuple[bool, 
     except OSError as exc:
         log.warning("清理备份 %s 失败（不影响更新结果）: %s", backup.name, exc)
     log.info("已写入 %s", source.name)
+    return True, ""
+
+
+def _replace_root_payload_dir(source: Path, app_dir: Path, log) -> tuple[bool, str]:
+    """整目录替换一个根目录产品子目录（如 ``qml``）。
+
+    与 ``_internal`` 同口径：旧目录先 rename 成 ``<name>.old``（Windows 允许
+    rename 被占用文件所在的目录），再复制新目录；复制失败时删掉半成品并恢复
+    备份。成功后的 ``.old`` 由下次启动的 ``_cleanup_old_files`` 回收。
+    """
+
+    dest = app_dir / source.name
+    backup = app_dir / (source.name + ".old")
+    ok, error = _remove_stale_backup(backup, log, source.name + ".old")
+    if not ok:
+        return False, error
+    if _path_lexists(dest):
+        try:
+            _retry_workbench(
+                SourceMessage("备份 {rel}", rel=source.name),
+                lambda d=dest, b=backup: os.rename(str(d), str(b)),
+                log,
+            )
+        except OSError as exc:
+            _flush_logger(log)
+            _persist_diagnostic_failure(
+                f"full_update_backup_{source.name}_failed",
+                exc=exc,
+                extra_paths=[dest, backup],
+            )
+            return False, SourceMessage("备份 {rel} 失败: {error}", rel=source.name, error=exception_message(exc))
+    try:
+        _retry_workbench(
+            SourceMessage("写入 {rel}", rel=source.name),
+            lambda s=source, d=dest: shutil.copytree(str(s), str(d)),
+            log,
+        )
+    except OSError as exc:
+        _flush_logger(log)
+        _persist_diagnostic_failure(
+            f"full_update_write_{source.name}_failed",
+            exc=exc,
+            extra_paths=[source, dest],
+        )
+        if _path_lexists(backup):
+            try:
+                if _path_lexists(dest):
+                    shutil.rmtree(str(dest))
+                os.rename(str(backup), str(dest))
+            except OSError as rollback_exc:
+                log.error(
+                    "回滚 %s 失败: %s（备份保留在 %s）", source.name, rollback_exc, backup
+                )
+        return False, SourceMessage("写入 {rel} 失败: {error}", rel=source.name, error=exception_message(exc))
+    log.info("已写入 %s/", source.name)
     return True, ""
 
 
@@ -1513,7 +1571,18 @@ def _apply_workbench_update(app_dir, app_exe, internal_name, new_root, log):
     if app_exe == PRIMARY_APP_EXE_NAME:
         handled.add(LEGACY_APP_EXE_NAME)
     for entry in sorted(new_root.iterdir(), key=lambda item: item.name):
-        if entry.is_dir() or entry.name in handled:
+        if entry.name in handled:
+            continue
+        if entry.is_dir():
+            if entry.name not in ROOT_PAYLOAD_DIRS:
+                log.warning("全量包根目录存在未识别目录，跳过: %s", entry.name)
+                continue
+            # The Skia QML module lives outside _internal; skipping it left a
+            # stale module after every full install, which then failed every v2
+            # delta preflight and forced the next update back to full.
+            ok, error = _replace_root_payload_dir(entry, app_dir, log)
+            if not ok:
+                return False, error
             continue
         if not entry.name.lower().endswith(".exe") and entry.name not in ROOT_DATA_FILES:
             # 根目录按约定只有产品 EXE（build_windows.bat 校验）；其余文件不
