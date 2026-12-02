@@ -218,16 +218,25 @@ def build_delta_pack(
     output: Path,
     from_version: str,
     to_version: str,
+    skip_paths: set[str] | frozenset[str] = frozenset(),
 ) -> dict:
-    """Create one adjacent delta pack and return its index payload."""
+    """Create one adjacent delta pack and return its index payload.
+
+    ``skip_paths`` is the runtime file set.  Runtime is never diffed: those
+    files are delivered by the reusable runtime part and must not appear in a
+    delta pack (the full ZIP may legitimately contain a newer fresh runtime
+    than the reused part).
+    """
     output.parent.mkdir(parents=True, exist_ok=True)
     if output.exists():
         output.unlink()
     changed: list[dict] = []
     patch_index = 0
-    removed = sorted(set(old.entries) - set(new_entries))
+    removed = sorted(set(old.entries) - set(new_entries) - set(skip_paths))
     with zipfile.ZipFile(str(output), "w") as archive:
         for rel in sorted(new_entries):
+            if rel in skip_paths:
+                continue
             entry = new_entries[rel]
             previous = old.entries.get(rel)
             if previous is not None and previous.sha256 == entry.sha256 and previous.symlink == entry.symlink:
@@ -440,6 +449,7 @@ def run(args) -> int:
         if v2_manifest.version_key(prev_version) >= v2_manifest.version_key(new_version):
             raise BuildError(f"上一版版本号 {prev_version} 不低于当前 {new_version}")
         print(f"  生成相邻差分包 v{prev_version} → v{new_version} ...")
+        runtime_set = set(runtime_files(new_entries.keys()))
         with TreeSource(zip_path=prev_full) as old:
             index = build_delta_pack(
                 old=old,
@@ -448,6 +458,7 @@ def run(args) -> int:
                 output=dist_root / delta_name,
                 from_version=prev_version,
                 to_version=new_version,
+                skip_paths=runtime_set,
             )
         delta_ref = _delta_ref(delta_name, dist_root / delta_name, prev_version)
         print(f"  + {delta_name}（{delta_ref['size'] / 1024 / 1024:.1f} MB，"

@@ -298,10 +298,13 @@ def verify_staged_and_local(
     old_root: Path,
     expected: dict[str, str],
     *,
+    skip: set[str] | frozenset[str] = frozenset(),
     log=None,
 ) -> None:
     """Verify every target file using staged content when present."""
     for rel, digest in expected.items():
+        if rel in skip:
+            continue
         candidate = _stage_path(stage_dir, rel)
         path = candidate if candidate is not None else (old_root / rel)
         if not (path.exists() or path.is_symlink()):
@@ -310,7 +313,7 @@ def verify_staged_and_local(
         if actual != digest:
             raise DeltaError(f"目标文件哈希不匹配：{rel}")
     if log is not None:
-        log.info("[v2] 已校验 %d 个目标文件哈希", len(expected))
+        log.info("[v2] 已校验 %d 个目标文件哈希", len(expected) - len(skip))
 
 
 __all__ = [

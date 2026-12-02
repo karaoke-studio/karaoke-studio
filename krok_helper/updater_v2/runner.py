@@ -232,7 +232,15 @@ def run_v2_update(args, stub: dict, work_dir: Path, log: logging.Logger) -> int:
 
     expected = {path: info.sha256 for path, info in manifest.files.items()}
     try:
-        verify_staged_and_local(stage_dir, app_dir, expected, log=log)
+        # Runtime files are never patched.  Their identity is checked by
+        # runtime_matches() against the legacy runtime-part hash; verifying
+        # full-ZIP runtime bytes here would fail whenever CI reused the
+        # previous runtime zip (the normal release cadence).
+        verify_staged_and_local(
+            stage_dir, app_dir, expected,
+            skip=frozenset(manifest.runtime_files),
+            log=log,
+        )
     except DeltaError as exc:
         log.error("[v2] 目标文件校验失败：%s", exc)
         return RC_V2_VERIFY

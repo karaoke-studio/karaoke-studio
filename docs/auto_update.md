@@ -212,11 +212,15 @@ delta**；第一项没有 delta。新清单由上一版 v2 清单的链续接，
    schema 或平台校验失败时，本 tag 直接钉死为全量路径，绝不信任同 tag 的旧清单。
 2. 规划链：本地版本（交接环境变量 `KROK_UPDATE_SOURCE_VERSION`）必须在链上、
    ≥ `min_supported` 且目标版本更高。
-3. 预检（未触碰安装目录）：检查 runtime 文件集合/哈希是否与目标清单一致
-   （**runtime 永不差分**，不一致直接全量）；按跳下载 delta pack，校验 zip 的
-   sha256 与 `index.json`；在 `%TEMP%/KaraokeStudioUpdater/v2/stage` 按链顺序应用
-   补丁——同一文件跨多跳时从 staging 读取上一跳结果，否则读本地安装。每一跳都
-   校验 `old_sha256`/`new_sha256`/大小，最后再核对目标清单全部文件哈希。
+3. 预检（未触碰安装目录）：检查 runtime 是否可复用——以本地旧格式
+   `.installed_manifest.json` 的 runtime part sha256 与目标清单
+   `legacy_parts.runtime.sha256` 比较；不一致直接全量（**runtime 永不差分**）。
+   差分包本身不包含任何 runtime 文件：完整 zip 可能装着当天重打的 runtime，而
+   runtime part 复用的是上一版原文件，两者按设计允许不同。随后按跳下载 delta
+   pack，校验 zip 的 sha256 与 `index.json`；在
+   `%TEMP%/KaraokeStudioUpdater/v2/stage` 按链顺序应用补丁——同一文件跨多跳时从
+   staging 读取上一跳结果，否则读本地安装。每一跳都校验
+   `old_sha256`/`new_sha256`/大小，最后再核对目标清单全部**非 runtime** 文件哈希。
 4. 全部通过后才原地替换：每个目标先 rename 为 `.bak`（`Updater.exe` 为 `.old`），
    再复制 staging 内容；失败按备份回滚。按用户 2026-12 决策，不做 patch 中途事务，
    重点放在预检与失败回退。
@@ -271,7 +275,7 @@ delta**；第一项没有 delta。新清单由上一版 v2 清单的链续接，
 | v2 清单不存在（旧 release / 未启用签名） | 继续旧 part 增量 | 兼容路径，无行为变化 |
 | v2 清单签名/schema/平台校验失败 | 本 tag 直接走全量 | 不信任同 tag 的旧 manifest，避免降级/篡改 |
 | 本地版本不在 v2 链上、低于 `min_supported` 或链超过 10 版 | 走全量 | v1 老安装首次进入 v2 的正常路径 |
-| v2 runtime 文件集合或哈希与本地不同 | 走全量 | runtime 永不差分 |
+| v2 runtime part 指纹与本地不同（或本地旧清单缺失） | 走全量 | runtime 永不差分；完整 zip 中重打的 runtime 不影响判断 |
 | 某一跳 delta 下载/哈希/补丁/目标哈希失败 | v2 中止，改下全量 | staging 删除，安装目录尚未修改 |
 | v2 预检通过但原地替换失败 | 提示更新失败 | 按 `.bak` 回滚；不做多文件事务保证 |
 | 全量下载失败 | GUI 更新器显示失败和日志 | 安装目录不变，用户关闭更新器 |
