@@ -17,6 +17,7 @@ from test_subtitle_skia_secondary_outline import two_outlines
 from test_subtitle_skia_outline_ruby import annotated, mixed, pages, reading, upper_ir
 from krok_helper.subtitle_render.native.backend import NativeRendererError, NativeRendererProcess
 from krok_helper.subtitle_render.native.skia_backend import SkiaRendererProcess
+from krok_helper.subtitle_render.domain.timing import LineAnimationOverride
 from scripts.subtitle_gpu_baseline.policy import COMPARISON_BUDGETS
 
 
@@ -30,6 +31,22 @@ def flash_source(project, outlines=False):
 
 def white_coverage(frame):
     return premultiplied(frame)[..., :3].min(axis=-1)
+
+
+@pytest.mark.parametrize('global_flash,line_flash,expected', [
+    (True, False, False), (False, True, True), (True, None, True),
+])
+def test_extra_track_line_flash_override_does_not_follow_main(
+    binary, project, global_flash, line_flash, expected
+):
+    track, style = flash_source(project)
+    style = replace(style, karaoke_stroke_flash=global_flash)
+    secondary = replace(track, lines=[replace(track.lines[0],
+        animation_override=LineAnimationOverride(karaoke_anim='none', sing_fx='none',
+                                                  karaoke_stroke_flash=line_flash))])
+    ir = ir_for(binary, (track, style), extra_tracks=[secondary])
+    assert ir['track']['lines'][0]['stroke_flash'] is global_flash
+    assert ir['skia_extra_sources'][0]['track']['lines'][0]['stroke_flash'] is expected
 
 
 @pytest.mark.parametrize('target', ['gpu', 'raster'])

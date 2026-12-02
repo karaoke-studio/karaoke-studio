@@ -282,6 +282,7 @@ def track_signature_for_windows(track) -> Hashable:
             burn_entry_direction=None, burn_exit_direction=None,
             karaoke_anim="inherit",
             sing_fx="inherit",
+            karaoke_stroke_flash=None,
         )
 
     cache = getattr(_LAYOUT_PASS, "signatures", None)

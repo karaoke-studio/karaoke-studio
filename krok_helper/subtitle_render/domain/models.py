@@ -1956,6 +1956,8 @@ def style_with_line_animation(style: Style, line: TimingLine) -> Style:
     # 滤镜有自己的继承开关。只改滤镜的行仍会使用全局出入场、唱字和段首尾规则。
     effect = line.post_filter_override
     paint: dict[str, object] = {"scanline_enabled": scanline_active}
+    if override is not None and override.karaoke_stroke_flash is not None:
+        paint["karaoke_stroke_flash"] = override.karaoke_stroke_flash
     if effect is not None:
         paint.update(
             post_filter_enabled=effect.kind != "none",

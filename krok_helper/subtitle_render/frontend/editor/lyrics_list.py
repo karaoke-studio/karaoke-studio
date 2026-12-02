@@ -260,6 +260,10 @@ def _animation_summary(
         summary += t(" · 扫字线强制关")
     if override is not None and override.sing_fx != "inherit":
         summary += t(" · 装饰粒子{value}", value=property_text(effect_label('sing_fx', override.sing_fx)))
+    if override is not None and override.karaoke_stroke_flash is True:
+        summary += t(" · 唱字闪光强制开")
+    elif override is not None and override.karaoke_stroke_flash is False:
+        summary += t(" · 唱字闪光强制关")
     if wipe_reverse:
         summary += t(" · 反向走字")
     # 挂载行开关只在覆盖时标出（None = 默认段首模式，不占版面）。
@@ -375,6 +379,7 @@ class _LineAnimationDialog(EditorDialogLanguage, ModelessDialog):
         self._volume_host_combo = _StableFluentComboBox(self)
         self._lit_host_combo = _StableFluentComboBox(self)
         self._scanline_host_combo = _StableFluentComboBox(self)
+        self._stroke_flash_combo = _StableFluentComboBox(self)
         for combo in (self._volume_host_combo, self._lit_host_combo):
             for value, label in _HOST_SWITCH_ITEMS:
                 choice(combo, label, userData=value)
@@ -385,7 +390,9 @@ class _LineAnimationDialog(EditorDialogLanguage, ModelessDialog):
             (False, "强制关闭"),
         ):
             choice(self._scanline_host_combo, label, userData=value)
+            choice(self._stroke_flash_combo, label, userData=value)
         bind(self._scanline_host_combo.setToolTip, "本行扫字线覆盖：跟随全局按总开关与应用范围；强制开启/关闭则只改本行")
+        bind(self._stroke_flash_combo.setToolTip, "本行唱字闪光覆盖：跟随全局，或仅对本行强制开启或关闭")
         self._select_by_data(self._volume_host_combo, volume_host)
         self._select_by_data(self._lit_host_combo, lit_host)
         self._select_by_data(
@@ -393,6 +400,10 @@ class _LineAnimationDialog(EditorDialogLanguage, ModelessDialog):
             scanline_host if scanline_host is not None else (
                 None if override is None else override.scanline_enabled
             ),
+        )
+        self._select_by_data(
+            self._stroke_flash_combo,
+            None if override is None else override.karaoke_stroke_flash,
         )
         self._wipe_check = caption(CheckBox("反向走字", self))
         self._wipe_check.setChecked(bool(wipe_reverse))
@@ -466,6 +477,7 @@ class _LineAnimationDialog(EditorDialogLanguage, ModelessDialog):
         form.addRow(caption(QLabel("退场时长")), self._exit_duration)
         form.addRow(caption(QLabel("唱字特效")), self._karaoke_combo)
         add_animation_row("唱字装饰粒子", self._sing_combo, "sing_fx")
+        form.addRow(caption(QLabel("唱字闪光")), self._stroke_flash_combo)
         animation_layout.addLayout(form)
 
         animation_layout.addSpacing(2)
@@ -538,6 +550,7 @@ class _LineAnimationDialog(EditorDialogLanguage, ModelessDialog):
             self._exit_duration,
             self._karaoke_combo,
             self._sing_combo,
+            self._stroke_flash_combo,
             self._scanline_host_combo,
         ):
             widget.setEnabled(not inherit)
@@ -573,6 +586,7 @@ class _LineAnimationDialog(EditorDialogLanguage, ModelessDialog):
             exit_duration_ms=self._exit_duration.value(),
             karaoke_anim=str(self._karaoke_combo.currentData() or "inherit"),
             sing_fx=str(self._sing_combo.currentData() or "inherit"),
+            karaoke_stroke_flash=self._stroke_flash_combo.currentData(),
             scanline_enabled=self.scanline_value(),
             **{name: picker.currentData() for name, picker in self._animation_direction_combos.items()
                if picker.currentData() != "inherit"},

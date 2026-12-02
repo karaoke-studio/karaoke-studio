@@ -62,6 +62,30 @@ def test_cute_effects_keep_selections_across_languages(qapp, monkeypatch):
         panel.deleteLater()
 
 
+def test_line_singing_flash_override_survives_language_switch(qapp, monkeypatch):
+    from krok_helper.subtitle_render.domain.timing import LineAnimationOverride
+    from krok_helper.subtitle_render.frontend.editor.lyrics_list import _LineAnimationDialog, t as editor_t
+
+    _use_catalog(monkeypatch, "zh_CN")
+    dialog = _LineAnimationDialog(
+        Style(karaoke_stroke_flash=True),
+        LineAnimationOverride(karaoke_stroke_flash=False),
+    )
+    try:
+        for language in ("en_US", "ja_JP", "zh_CN"):
+            _use_catalog(monkeypatch, language)
+            qapp.sendEvent(dialog, QEvent(QEvent.Type.LanguageChange))
+            combo = dialog._stroke_flash_combo
+            assert combo.currentData() is False
+            assert combo.itemText(combo.findData(False)) == str(editor_t("强制关闭"))
+            form = next(form for form in dialog.findChildren(QFormLayout) if form.labelForField(combo))
+            assert form.labelForField(combo).text() == str(editor_t("唱字闪光"))
+            assert dialog.animation_override().karaoke_stroke_flash is False
+    finally:
+        dialog.close()
+        dialog.deleteLater()
+
+
 def test_starburst_mode_switch_and_live_translation(qapp, monkeypatch):
     from krok_helper.subtitle_render.domain.timing import LinePostFilterOverride
     from krok_helper.subtitle_render.frontend.editor.lyrics_list import _LineAnimationDialog

@@ -209,6 +209,8 @@ def line_animation_override_to_dict(
             data[name] = normalized_wind_direction(direction, default)
     if override.sing_fx != "inherit":
         data["sing_fx"] = override.sing_fx
+    if override.karaoke_stroke_flash is not None:
+        data["karaoke_stroke_flash"] = override.karaoke_stroke_flash
     # 新格式在改了唱字动画时显式落盘（含 None），以区分「显式继承」与
     # 旧格式缺键；纯入退场覆盖不写空键，避免旧测试/旧文件多出噪声。
     scanline_value = (
@@ -282,6 +284,9 @@ def line_animation_override_from_dict(value: object) -> Optional[LineAnimationOv
     sing_fx = value.get("sing_fx")
     if not isinstance(sing_fx, str) or (sing_fx != "inherit" and sing_fx not in SING_FX_KINDS):
         sing_fx = "inherit"
+    stroke_flash = value.get("karaoke_stroke_flash")
+    if not isinstance(stroke_flash, bool):
+        stroke_flash = None
     return LineAnimationOverride(
         entry_anim=entry,
         entry_duration_ms=duration("entry_duration_ms", 300),
@@ -295,6 +300,7 @@ def line_animation_override_from_dict(value: object) -> Optional[LineAnimationOv
         },
         karaoke_anim=karaoke,
         sing_fx=sing_fx,
+        karaoke_stroke_flash=stroke_flash,
         scanline_enabled=scanline_override,
         scanline_legacy=bool(not has_scanline_field and karaoke != "inherit"),
     )

@@ -105,6 +105,21 @@ def test_animation_bindings_match_fresh_ir_without_rebuilding_layout(binary, sce
         session.close()
 
 
+def test_line_flash_switch_rebinds_cached_skia_layout(binary, scene):
+    from krok_helper.subtitle_render.domain.timing import LineAnimationOverride
+
+    track, style = scene
+    style = replace(style, karaoke_stroke_flash=True)
+    cache = SkiaLayoutCache()
+    inherited = prepare(binary, track, style, cache=cache)
+    track.lines[0].animation_override = LineAnimationOverride(karaoke_stroke_flash=False)
+    expected = prepare(binary, track, style)
+    actual = prepare(binary, track, style, cache=cache)
+    assert inherited['track']['lines'][0]['stroke_flash'] is True
+    assert expected['track']['lines'][0]['stroke_flash'] is False
+    assert actual == expected
+
+
 def effect_style(style, kind, variant=0):
     from krok_helper.subtitle_render.engine.style.style_semantics import effective_karaoke_colors
     palette = effective_karaoke_colors(style)

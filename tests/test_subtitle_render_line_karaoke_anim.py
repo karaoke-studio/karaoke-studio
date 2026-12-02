@@ -56,6 +56,19 @@ class TestPerLineOverride:
             style_with_line_animation(style, TimingLine())
         ) == "none"
 
+    @pytest.mark.parametrize("global_flash,override_flash,expected", [
+        (True, None, True), (True, False, False), (False, True, True), (False, None, False),
+    ])
+    def test_singing_flash_has_an_independent_line_switch(
+        self, global_flash, override_flash, expected
+    ) -> None:
+        style = Style(karaoke_stroke_flash=global_flash)
+        line = TimingLine(animation_override=LineAnimationOverride(
+            karaoke_anim="none", sing_fx="none", karaoke_stroke_flash=override_flash,
+        ))
+        assert style_with_line_animation(style, line).karaoke_stroke_flash is expected
+        assert style.karaoke_stroke_flash is global_flash
+
     def test_reverse_effect_does_not_leak_through_the_line_style_cache(self) -> None:
         from krok_helper.subtitle_render.engine.layout.layout_context import layout_pass
         from krok_helper.subtitle_render.engine.layout.line.style import style_for_line
@@ -122,6 +135,21 @@ class TestPersistence:
             "exit_duration_ms": 300,
         }
         assert line_animation_override_from_dict(legacy).karaoke_anim == "inherit"
+        assert line_animation_override_from_dict(legacy).karaoke_stroke_flash is None
+
+    @pytest.mark.parametrize("choice", [True, False, None])
+    def test_singing_flash_round_trips_without_changing_legacy_rows(self, choice) -> None:
+        row = LineAnimationOverride(karaoke_stroke_flash=choice)
+        saved = line_animation_override_to_dict(row)
+        assert saved.get("karaoke_stroke_flash") is choice
+        assert ("karaoke_stroke_flash" in saved) is (choice is not None)
+        assert line_animation_override_from_dict(saved).karaoke_stroke_flash is choice
+
+    @pytest.mark.parametrize("bad", [0, 1, "false", "true", ""])
+    def test_invalid_singing_flash_value_inherits_global(self, bad) -> None:
+        saved = line_animation_override_to_dict(LineAnimationOverride())
+        saved["karaoke_stroke_flash"] = bad
+        assert line_animation_override_from_dict(saved).karaoke_stroke_flash is None
 
     @pytest.mark.parametrize("value", ["乱写", None, 3, ""])
     def test_a_bad_value_falls_back_to_inherit(self, value) -> None:
@@ -144,6 +172,18 @@ class TestRenderCacheKey:
 
         source = inspect.getsource(painter._style_for_line)
         assert "override.karaoke_anim" in source
+
+    def test_line_style_cache_distinguishes_flash_overrides(self) -> None:
+        from krok_helper.subtitle_render.engine.layout.layout_context import layout_pass
+        from krok_helper.subtitle_render.engine.layout.line.style import style_for_line
+
+        style = Style(karaoke_stroke_flash=True)
+        off = TimingLine(animation_override=LineAnimationOverride(karaoke_stroke_flash=False))
+        follow = TimingLine(animation_override=LineAnimationOverride())
+        with layout_pass():
+            assert style_for_line(style, off).karaoke_stroke_flash is False
+            assert style_for_line(style, follow).karaoke_stroke_flash is True
+            assert style_for_line(style, off).karaoke_stroke_flash is False
 
 
 class TestDialog:
@@ -173,6 +213,24 @@ class TestDialog:
             for i in range(dialog._scanline_host_combo.count())
         }
         assert scanline_values == {None, True, False}
+        flash_values = {
+            dialog._stroke_flash_combo.itemData(i)
+            for i in range(dialog._stroke_flash_combo.count())
+        }
+        assert flash_values == {None, True, False}
+
+    def test_singing_flash_choice_is_saved_and_summarized(self) -> None:
+        from krok_helper.subtitle_render.frontend.editor.lyrics_list import _animation_summary
+
+        dialog = self._dialog(LineAnimationOverride(karaoke_stroke_flash=False))
+        try:
+            assert dialog._stroke_flash_combo.currentData() is False
+            assert dialog.animation_override().karaoke_stroke_flash is False
+            dialog._stroke_flash_combo.setCurrentIndex(dialog._stroke_flash_combo.findData(True))
+            assert dialog.animation_override().karaoke_stroke_flash is True
+            assert "唱字闪光强制开" in _animation_summary(Style(), dialog.animation_override())
+        finally:
+            dialog.close()
 
     def test_it_round_trips_the_choice(self) -> None:
         override = LineAnimationOverride(
@@ -455,6 +513,18 @@ class TestGpuParity:
             line("CCC", 4000, LineAnimationOverride(entry_anim="fade", exit_anim="fade")),
         ]
         return track
+
+    def test_native_ir_keeps_flash_off_on_only_the_overridden_line(self, qapp) -> None:
+        from krok_helper.subtitle_render.engine.painter import build_track_layout_plan
+        from krok_helper.subtitle_render.native.protocol import track_to_ir
+
+        track = self._track()
+        track.lines[1].animation_override = LineAnimationOverride(
+            karaoke_anim="none", karaoke_stroke_flash=False,
+        )
+        style = Style(karaoke_stroke_flash=True)
+        ir = track_to_ir(track, style, layout_plan=build_track_layout_plan(track, style))
+        assert [line["stroke_flash"] for line in ir["lines"]] == [True, False, True]
 
     def test_the_ir_carries_the_per_line_sung_effect(self, qapp) -> None:
         from krok_helper.subtitle_render.engine.painter import build_track_layout_plan

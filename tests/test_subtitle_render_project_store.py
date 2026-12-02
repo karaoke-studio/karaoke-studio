@@ -3652,6 +3652,7 @@ def test_line_animation_overrides_round_trip(qapp, monkeypatch, tmp_path):
         entry_duration_ms=450,
         exit_anim="char_fade",
         exit_duration_ms=350,
+        karaoke_stroke_flash=False,
     )
     win._timing_track.lines[1].animation_override = override
 
@@ -3663,6 +3664,7 @@ def test_line_animation_overrides_round_trip(qapp, monkeypatch, tmp_path):
             "entry_duration_ms": 450,
             "exit_anim": "char_fade",
             "exit_duration_ms": 350,
+            "karaoke_stroke_flash": False,
         },
     ]
 

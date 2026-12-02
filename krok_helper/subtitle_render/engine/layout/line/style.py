@@ -158,6 +158,7 @@ def style_for_line(style: Style, line: TimingLine) -> Style:
             int(override.exit_duration_ms),
             override.karaoke_anim,
             override.sing_fx,
+            override.karaoke_stroke_flash,
             override.scanline_enabled,
             # 同一动画可在不同歌词行指定独立的入场和退场方向。
             override.wind_entry_direction, override.wind_exit_direction,
