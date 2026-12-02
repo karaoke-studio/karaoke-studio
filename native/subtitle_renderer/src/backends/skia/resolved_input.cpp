@@ -468,8 +468,10 @@ void solidUndecodableDecorationImages(RenderScene& scene) {
                                       geoEntry ? line.entryDurationMs : 0, geoExit ? line.exitDurationMs : 0,
                                       line.endMs, style.fontSize};
         const bool geometry = prepared.characterGeometry.active();
+        const bool customParticleTail = std::any_of(line.bursts.begin(), line.bursts.end(),
+            [](const auto& burst) { return burst.lifeMinMs > 0; });
         prepared.particleVisibility = {particleEntry ? effects::fallEntryLeadMs(line.entryAnimation) : 0,
-                                       particleExit && exitParticleKind != "dissolve"};
+                                       (particleExit && exitParticleKind != "dissolve") || customParticleTail};
         prepared.rubyGeometryComposition = geometryComposition || (annotated && (geoEntry || geoExit));
         // Inside its window a geometry transition owns the cell pose, whatever else the line sings.
         prepared.geometryOwnsPose = geoEntry || geoExit;

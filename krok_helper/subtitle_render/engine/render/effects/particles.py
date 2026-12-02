@@ -2110,7 +2110,7 @@ def _apply_particle_speed(
 
     speeds: dict[str, int] = {}
     for burst in bursts:
-        scope = str(burst.pop("scope", "sing"))
+        scope = str(burst.get("scope", "sing"))
         speed_pct = speeds.get(scope)
         if speed_pct is None:
             field = PARTICLE_SPEED_STYLE_FIELDS.get(
@@ -2139,6 +2139,48 @@ def _apply_particle_speed(
         if scope != "scanline":
             # 扫字线的 emit_ms / 出生时刻必须保持真实锋面时间，不能压缩。
             burst["time_scale"] = 1.0 / particle_speed_factor(speed_pct)
+
+
+_CUSTOM_LIFE_SING_KINDS = frozenset({
+    "twinkle", "twinkle_classic", "note", "heart",
+    "petal", "feather", "snow", "snow_solid",
+})
+
+
+def _apply_particle_lifetime(
+    bursts: list[dict[str, object]], style: Style,
+) -> None:
+    """Attach per-particle lifetimes without changing emission clocks or old projects."""
+    for burst in bursts:
+        scope = str(burst.pop("scope", "sing"))
+        if scope not in {"sing", "scanline"}:
+            continue
+        kind = str(burst.get("kind", ""))
+        scanline = scope == "scanline" and kind == "scanline"
+        if scope == "scanline" and not scanline:
+            continue
+        if not scanline and kind not in _CUSTOM_LIFE_SING_KINDS:
+            continue
+        prefix = "scanline_effect" if scanline else "fx_particle"
+        mode = str(getattr(style, f"{prefix}_life_mode", "auto"))
+        if mode not in {"fixed", "range"}:
+            continue
+        lower = max(50, min(10000, int(getattr(style, f"{prefix}_life_min_ms", 600))))
+        upper = lower if mode == "fixed" else max(50, min(10000, int(
+            getattr(style, f"{prefix}_life_max_ms", 1200)
+        )))
+        lower, upper = sorted((lower, upper))
+        start = int(burst["start_ms"])
+        nominal = int(burst["end_ms"]) - start
+        burst["nominal_life_ms"] = nominal
+        burst["life_min_ms"] = lower
+        burst["life_max_ms"] = upper
+        if scanline:
+            burst["end_ms"] = start + int(burst["emit_ms"]) + upper
+        else:
+            # Internal births occur within the nominal window. The wider
+            # envelope only controls visibility; the emitter keeps its clock.
+            burst["end_ms"] = start + nominal + upper
 
 
 def plan_line_bursts(
@@ -3701,6 +3743,7 @@ def plan_line_bursts(
     # 三类目标的「粒子速度调整」在规划末端统一生效：三类 burst 都已按
     # scope 标记归属，缩放后时间窗随 IR 一起下发，CPU/GPU 同口径。
     _apply_particle_speed(bursts, style)
+    _apply_particle_lifetime(bursts, style)
     return bursts
 
 
@@ -3775,9 +3818,21 @@ def burst_particles_at(
     time_scale = float(burst.get("time_scale", 1.0) or 1.0)
     if time_scale <= 0.0:
         time_scale = 1.0
-    life = max((end_ms - start_ms) / time_scale, 1.0)
+    life = max(float(burst.get("nominal_life_ms", 0) or (end_ms - start_ms)) / time_scale, 1.0)
     tau = float(t_ms - start_ms) / time_scale
     out: list[ParticleDraw] = []
+
+    def particle_life(index: int, fallback: float) -> float:
+        minimum = int(burst.get("life_min_ms", 0) or 0)
+        if minimum <= 0:
+            return fallback
+        maximum = int(burst.get("life_max_ms", minimum) or minimum)
+        return (minimum + (maximum - minimum) * fx_unit_hash(index, 8)) / time_scale
+
+    def motion_progress(age: float, legacy: float) -> float:
+        if not burst.get("life_min_ms"):
+            return legacy
+        return min(max(age / time_scale, 0.0), 1.0)
 
     if kind == "paw_stamp":
         # 先压印、定住、最后只减透明度，整个足迹不会在落点上漂移。
@@ -3825,9 +3880,11 @@ def burst_particles_at(
             u4 = fx_unit_hash(seed + i, 4)
             u5 = fx_unit_hash(seed + i, 5)
             birth = (i + 0.15 + 0.70 * u4) / count_i * emit_f
-            p = (tau - birth) / tail
-            if p <= 0.0 or p >= 1.0:
+            p = min(max((tau - birth) / tail, 0.0), 1.0)
+            age = (tau - birth) / particle_life(seed + i, tail)
+            if age <= 0.0 or age >= 1.0:
                 continue
+            p = motion_progress(age, p)
             frac = birth / emit_f
             if reverse:
                 frac = 1.0 - frac
@@ -3838,7 +3895,7 @@ def burst_particles_at(
                 (i + (seed >> 5)) % len(SCANLINE_FX_DEPTH_TIERS)
             ]
             base_size = size * depth * (0.90 + 0.20 * u2)
-            fade_in = min(p / 0.10, 1.0)
+            fade_in = min(age / 0.10, 1.0)
             if sprite == "petal":
                 # 樱花：与星光同向的左上飞行（用户口径：要有走字速度感），
                 # 保留花瓣自旋与小扑动；不再向下飘落。
@@ -3854,7 +3911,7 @@ def burst_particles_at(
                     * (1.0 if u4 >= 0.5 else -1.0)
                     + FALL_LEAN_DEG,
                     base_size * (0.85 + 0.15 * math.sin(math.pi * p)),
-                    fade_in * _scanline_fade_out(p, 0.78),
+                    fade_in * _scanline_fade_out(age, 0.78),
                 ))
             elif sprite == "feather":
                 drift = behind * travel * (0.55 + 0.35 * u3) * eased
@@ -3869,7 +3926,7 @@ def burst_particles_at(
                     * (1.0 if u4 >= 0.5 else -1.0)
                     + FEATHER_LEAN_DEG,
                     base_size * (0.88 + 0.12 * math.sin(math.pi * p)),
-                    fade_in * _scanline_fade_out(p, 0.82),
+                    fade_in * _scanline_fade_out(age, 0.82),
                 ))
             elif sprite in {"snow", "snow_solid"}:
                 # 雪花：同样朝左上飞；比羽毛轻，摆幅稍小、翻转更慢。
@@ -3885,7 +3942,7 @@ def burst_particles_at(
                     * (1.0 if u4 >= 0.5 else -1.0)
                     + SNOW_LEAN_DEG,
                     base_size * (0.90 + 0.10 * math.sin(math.pi * p)),
-                    fade_in * _scanline_fade_out(p, 0.80),
+                    fade_in * _scanline_fade_out(age, 0.80),
                 ))
             elif sprite == "note":
                 drift = behind * travel * (0.35 + 0.30 * u3) * eased
@@ -3899,7 +3956,7 @@ def burst_particles_at(
                     (u4 - 0.5) * 40.0
                     + math.sin((u5 + p * 0.8) * 2.0 * math.pi) * 8.0,
                     base_size * (0.85 + 0.15 * math.sin(math.pi * p)),
-                    fade_in * (1.0 - p) ** 1.1,
+                    fade_in * (1.0 - age) ** 1.1,
                 ))
             else:
                 # 星光：锋面后向左上飞散 + 闪烁。
@@ -3914,7 +3971,7 @@ def burst_particles_at(
                     spawn_y - rise,
                     u3 * 90.0 + p * 80.0,
                     base_size * (0.45 + 0.65 * pulse),
-                    fade_in * (1.0 - p) ** 0.9
+                    fade_in * (1.0 - age) ** 0.9
                     * (0.60 + 0.40 * math.sin(
                         (p * 3.0 + u5) * 2.0 * math.pi
                     )),
@@ -3962,8 +4019,10 @@ def burst_particles_at(
                 )
             denom = max(life - delay, 1.0)
             p = min(max((tau - delay) / denom, 0.0), 1.0)
-            if p <= 0.0:
+            age = (tau - delay) / particle_life(seed + i, denom)
+            if age <= 0.0 or age >= 1.0:
                 continue
+            p = motion_progress(age, p)
             size_i = size * (0.65 + 0.70 * u3)
             size_f = size_i * (0.15 + 0.30 * u4)
             scale = size_i + (size_f - size_i) * p
@@ -3974,7 +4033,7 @@ def burst_particles_at(
                 origin_y + y_off + drift_y,
                 u3 * 90.0 + 60.0 * p,
                 scale,
-                1.0 - p,
+                1.0 - age,
             ))
         elif kind == "twinkle_classic":
             # 旧版唱字星光（2026-10 运动学改造前的形态，逐字复刻自被
@@ -3988,7 +4047,7 @@ def burst_particles_at(
             life_i = 300.0 + 150.0 * u4
             spread = max(life - life_i, 0.0)
             delay = u3 * spread * 0.8
-            p = min(max((tau - delay) / life_i, 0.0), 1.0)
+            p = min(max((tau - delay) / particle_life(seed + i, life_i), 0.0), 1.0)
             if p <= 0.0 or p >= 1.0:
                 continue
             envelope = math.sin(math.pi * p)
@@ -4070,8 +4129,10 @@ def burst_particles_at(
             p = min(
                 max((tau - delay) / max(life - delay, 1.0), 0.0), 1.0
             )
-            if p <= 0.0:
+            age = (tau - delay) / particle_life(seed + i, max(life - delay, 1.0))
+            if age <= 0.0 or age >= 1.0:
                 continue
+            p = motion_progress(age, p)
             rise = travel * (0.72 + 0.55 * u4) * (
                 1.0 - (1.0 - p) * (1.0 - p)
             )
@@ -4093,7 +4154,7 @@ def burst_particles_at(
                 (u2 - 0.5) * 44.0
                 + math.sin((u5 + p * 0.9) * 2.0 * math.pi) * 9.0,
                 size * depth * (0.88 + 0.12 * math.sin(math.pi * p)),
-                1.0 - p * math.sqrt(p),
+                1.0 - age * math.sqrt(age),
             ))
         elif kind in ("flame", "flame_alt"):
             # 火焰 v3（2026-10-18 用户口径：v2 仍不像「酷炫燃系」）：
@@ -4458,6 +4519,11 @@ def burst_particles_at(
             p = base
             if p <= 0.0:
                 continue
+            age = (tau - delay) / particle_life(seed + i, max(life - delay, 1.0))
+            if sweep == 0 and age >= 1.0:
+                continue
+            if sweep == 0:
+                p = motion_progress(age, p)
             # AE 漂浮表达式的正弦摆：sp=2 rad/s → 一个 1.5s 行程约
             # 0.5 个周期。这里锁在 0.4~0.65 周期/寿命，只留慢摆，去掉
             # 之前 2~3 个周期的高频扑动。
@@ -4523,7 +4589,8 @@ def burst_particles_at(
                     origin_y + rel_y,
                     spin,
                     size_i * (0.85 + 0.15 * math.sin(math.pi * p)),
-                    min(p * 5.0, 1.0) * math.sin(math.pi * p) * speed_fade,
+                    min(age * 5.0, 1.0) * math.sin(math.pi * age)
+                    * (1.0 if burst.get("life_min_ms") else speed_fade),
                 ))
         elif kind == "feather":
             # 羽毛（2026-10，AE 漂浮表达式口径）：2026-10-21 用户口径改为
@@ -4562,6 +4629,11 @@ def burst_particles_at(
             p = base
             if p <= 0.0:
                 continue
+            age = (tau - delay) / particle_life(seed + i, max(life - delay, 1.0))
+            if sweep == 0 and age >= 1.0:
+                continue
+            if sweep == 0:
+                p = motion_progress(age, p)
             wobble = (
                 math.sin((u2 + p * (0.32 + 0.28 * u5)) * 2.0 * math.pi)
                 * size * (0.26 + 0.12 * u4)
@@ -4631,7 +4703,8 @@ def burst_particles_at(
                     origin_y + rel_y,
                     spin,
                     size_i * (0.88 + 0.12 * math.sin(math.pi * p)),
-                    min(p * 5.0, 1.0) * math.sin(math.pi * p) * speed_fade,
+                    min(age * 5.0, 1.0) * math.sin(math.pi * age)
+                    * (1.0 if burst.get("life_min_ms") else speed_fade),
                     flutter,
                     1.0,
                 ))
@@ -4669,6 +4742,11 @@ def burst_particles_at(
             p = base
             if p <= 0.0:
                 continue
+            age = (tau - delay) / particle_life(seed + i, max(life - delay, 1.0))
+            if sweep == 0 and age >= 1.0:
+                continue
+            if sweep == 0:
+                p = motion_progress(age, p)
             wobble = (
                 math.sin((u2 + p * (0.28 + 0.22 * u5)) * 2.0 * math.pi)
                 * size * (0.26 + 0.12 * u4)
@@ -4727,6 +4805,7 @@ def burst_particles_at(
                     origin_y + rel_y,
                     spin,
                     size_i,
-                    min(p * 4.0, 1.0) * math.sin(math.pi * p) * speed_fade,
+                    min(age * 4.0, 1.0) * math.sin(math.pi * age)
+                    * (1.0 if burst.get("life_min_ms") else speed_fade),
                 ))
     return out

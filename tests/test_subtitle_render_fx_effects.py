@@ -14,7 +14,7 @@ from dataclasses import replace
 
 import pytest
 
-from krok_helper.subtitle_render.domain.models import Style, TimingLine
+from krok_helper.subtitle_render.domain.models import Style, TimingLine, style_from_dict, style_to_dict
 from krok_helper.subtitle_render.domain.timing import LineAnimationOverride
 from krok_helper.subtitle_render.engine.render.elements.horizontal.transitions import (
     _geo_char_state,
@@ -63,6 +63,77 @@ def test_fx_unit_hash_is_deterministic_and_bounded():
             assert 0.0 <= value < 1.0
             assert value == fx_unit_hash(index, salt)
     assert fx_unit_hash(0, 1) != fx_unit_hash(1, 1)
+
+
+@pytest.mark.parametrize("kind", [
+    "twinkle", "twinkle_classic", "note", "heart",
+    "petal", "feather", "snow", "snow_solid",
+])
+def test_custom_singing_lifetime_covers_simple_particle_effects(kind):
+    style = Style(sing_fx=kind, fx_particle_life_mode="fixed", fx_particle_life_min_ms=900)
+    bursts = plan_line_bursts(style, 0, 1000, 4000, 3000, [(1200, 1600)])
+    assert bursts
+    assert all(burst["life_min_ms"] == burst["life_max_ms"] == 900 for burst in bursts)
+    assert all(burst["nominal_life_ms"] > 0 for burst in bursts)
+
+
+@pytest.mark.parametrize("kind", ["sakura", "feather", "snow", "snow_solid", "star", "note"])
+def test_custom_scanline_lifetime_preserves_emission_window(kind):
+    style = Style(scanline_enabled=True, scanline_effect=kind,
+                  scanline_effect_life_mode="range",
+                  scanline_effect_life_min_ms=300, scanline_effect_life_max_ms=900)
+    bursts = plan_line_bursts(style, 0, 1000, 4000, 3000, [(1200, 1600)])
+    scanline = [burst for burst in bursts if burst["kind"] == "scanline"]
+    assert scanline
+    assert all(burst["emit_ms"] == 400 for burst in scanline)
+    assert all(burst["end_ms"] == 1200 + 400 + 900 for burst in scanline)
+
+
+def test_custom_lifetime_is_repeatable_and_does_not_change_transition_particles():
+    style = Style(sing_fx="twinkle", entry_anim="petal", entry_lead_ms=600,
+                  fx_particle_life_mode="range", fx_particle_life_min_ms=300,
+                  fx_particle_life_max_ms=900)
+    bursts = plan_line_bursts(style, 0, 1000, 4000, 3000, [(1200, 1600)])
+    singing = next(burst for burst in bursts if burst["kind"] == "twinkle")
+    entry = [burst for burst in bursts if burst["kind"] == "petal"]
+    assert entry and all("life_min_ms" not in burst for burst in entry)
+    sample = burst_particles_at(singing, 1650, 500, 300, 120, 100)
+    assert sample == burst_particles_at(singing, 1650, 500, 300, 120, 100)
+    assert style_from_dict(style_to_dict(style)).fx_particle_life_mode == "range"
+
+
+def test_range_lifetime_is_chosen_per_particle_and_fixed_mode_is_uniform():
+    burst = {
+        "kind": "scanline", "sprite": "star4", "seed": 2, "count": 2,
+        "start_ms": 0, "end_ms": 1001, "nominal_life_ms": 401,
+        "life_min_ms": 500, "life_max_ms": 1000, "emit_ms": 1,
+        "size_px": 10, "travel_px": 40,
+    }
+    at = lambda source: burst_particles_at(source, 700, 0, 0, 100, 100)
+    assert fx_unit_hash(2, 8) > 0.9 and fx_unit_hash(3, 8) < 0.2
+    assert len(at(burst)) == 1
+    assert at(burst) == at(burst)
+    assert len(at({**burst, "life_min_ms": 900, "life_max_ms": 900})) == 2
+
+
+def test_extended_lifetime_keeps_particle_moving_after_original_motion_window():
+    burst = {
+        "kind": "twinkle", "seed": 2, "count": 1, "start_ms": 0,
+        "end_ms": 3200, "nominal_life_ms": 700,
+        "life_min_ms": 2500, "life_max_ms": 2500,
+        "size_px": 10, "travel_px": 40,
+    }
+    early, = burst_particles_at(burst, 1000, 0, 0, 100, 100)
+    late, = burst_particles_at(burst, 1300, 0, 0, 100, 100)
+    assert (early.x, early.y) != (late.x, late.y)
+    assert early.alpha > late.alpha > 0
+
+
+@pytest.mark.parametrize("kind", ["flame", "lightning", "ripple", "paw_stamp"])
+def test_custom_lifetime_skips_composite_and_stamp_effects(kind):
+    style = Style(sing_fx=kind, fx_particle_life_mode="fixed", fx_particle_life_min_ms=900)
+    bursts = plan_line_bursts(style, 0, 1000, 4000, 3000, [(1200, 1600)])
+    assert bursts and all("life_min_ms" not in burst for burst in bursts)
 
 
 def test_tracking_in_converges_from_outward_offsets():

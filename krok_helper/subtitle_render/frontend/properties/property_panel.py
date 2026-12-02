@@ -2455,6 +2455,27 @@ class PropertyPanel(QWidget):
                 finally:
                     speed_control.blockSignals(False)
 
+            life_mode_field = fields.get("life_mode")
+            life_mode = str(getattr(self._style, life_mode_field, "auto")) if life_mode_field else "auto"
+            life_combo = self._fx_life_mode_combo
+            life_combo.blockSignals(True)
+            try:
+                life_combo.setCurrentIndex(max(0, life_combo.findData(life_mode)))
+            finally:
+                life_combo.blockSignals(False)
+            for slot, spin in (("life_min", self._fx_life_min_spin), ("life_max", self._fx_life_max_spin)):
+                field = fields.get(slot)
+                spin.blockSignals(True)
+                try:
+                    spin.setValue(int(getattr(self._style, field, 600 if slot == "life_min" else 1200)) if field else 600)
+                finally:
+                    spin.blockSignals(False)
+            show_life = target != "anim"
+            self._fx_life_mode_field.setVisible(show_life)
+            self._fx_life_min_field.setVisible(show_life and life_mode != "auto")
+            self._fx_life_max_field.setVisible(show_life and life_mode == "range")
+            self._fx_grid.refresh_layout()
+
             color1 = str(
                 getattr(self._style, fields["color"], "#FFFFFF") or "#FFFFFF"
             )
@@ -2549,6 +2570,23 @@ class PropertyPanel(QWidget):
         self._update_style(
             **{str(field): clamp_particle_speed_pct(value)}
         )
+
+    def _on_fx_life_mode_changed(self, mode: object) -> None:
+        if self._syncing or mode not in {"auto", "fixed", "range"} or self._fx_target == "anim":
+            return
+        self._update_style(**{self._fx_field("life_mode"): str(mode)})
+
+    def _on_fx_life_value_changed(self, slot: str, value: int) -> None:
+        if self._syncing or self._fx_target == "anim":
+            return
+        value = max(50, min(10000, int(value)))
+        changes = {self._fx_field(f"life_{slot}"): value}
+        other_slot = "max" if slot == "min" else "min"
+        other_field = self._fx_field(f"life_{other_slot}")
+        other = int(getattr(self._style, other_field))
+        if (slot == "min" and value > other) or (slot == "max" and value < other):
+            changes[other_field] = value
+        self._update_style(**changes)
 
     def _refresh_fx_particle_role_combo(self) -> None:
         """粒子颜色「复用配色方案」的来源下拉（当前目标独立引用）。"""
@@ -7575,6 +7613,9 @@ class PropertyPanel(QWidget):
                 "fx_particle_size_em",
                 "fx_particle_count",
                 "fx_particle_speed_pct",
+                "fx_particle_life_mode",
+                "fx_particle_life_min_ms",
+                "fx_particle_life_max_ms",
                 "anim_fx_color_mode",
                 "anim_fx_color",
                 "anim_fx_color2",
@@ -7590,6 +7631,9 @@ class PropertyPanel(QWidget):
                 "scanline_effect_size_pct",
                 "scanline_effect_count",
                 "scanline_effect_speed_pct",
+                "scanline_effect_life_mode",
+                "scanline_effect_life_min_ms",
+                "scanline_effect_life_max_ms",
                 "fx_apply_to_entry_exit",
             }.intersection(changes):
                 self._sync_fx_particle_controls()

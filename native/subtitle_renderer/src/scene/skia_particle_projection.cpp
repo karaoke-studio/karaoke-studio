@@ -220,6 +220,9 @@ void projectSkiaParticles(const protocol::RenderConfig& cfg, const protocol::Tim
                                              : fx.emitMs == 0;
         const bool validBand = !scanline || source.scanlineEnabled
             || (!cfg.vertical && source.karaokeAnimation == "no_wipe");
+        const bool validLifetime = (fx.nominalLifeMs == 0 && fx.lifeMinMs == 0 && fx.lifeMaxMs == 0)
+            || (fx.nominalLifeMs > 0 && fx.nominalLifeMs <= 172800000
+                && fx.lifeMinMs >= 50 && fx.lifeMinMs <= fx.lifeMaxMs && fx.lifeMaxMs <= 10000);
         if (!(star || symbol || ripple || falling || lightning || flame || scanline || assemblySprite || impact) || fx.anchor != "char"
             || (verticalParticles && !(verticalStars && star && fx.sweep == (fx.kind == "twinkle" ? 1 : 0))
                 && !(verticalShapes && (symbol || ripple) && fx.sweep == 0)
@@ -228,7 +231,7 @@ void projectSkiaParticles(const protocol::RenderConfig& cfg, const protocol::Tim
                 && !(verticalFlame && flame && fx.sweep == singingFlameSweep)
                 && !(verticalScanline && verticalBand && scanline && fx.sweep == 0))
             || fx.charIndex < 0 || fx.charIndex >= int(source.chars.size())
-            || !validBand || !validSweep
+            || !validBand || !validSweep || !validLifetime
             || ((fx.hasPaint || fx.hasDecor) && !painted) || !fx.charColors.empty() || !allowedSprite
             || (version == 1 && (fx.timeScale != 1.0 || !oldWindow))
             || !std::isfinite(fx.timeScale) || fx.timeScale < .1 || fx.timeScale > 10
@@ -259,6 +262,9 @@ void projectSkiaParticles(const protocol::RenderConfig& cfg, const protocol::Tim
         burst.startMs = int(start);
         burst.endMs = int(end);
         burst.timeScale = float(fx.timeScale);
+        burst.nominalLifeMs = fx.nominalLifeMs;
+        burst.lifeMinMs = fx.lifeMinMs;
+        burst.lifeMaxMs = fx.lifeMaxMs;
         burst.count = fx.count;
         burst.seed = fx.seed;
         burst.sizePx = float(fx.sizePx * cfg.dpr);

@@ -1,11 +1,23 @@
 #pragma once
 #include "../particles.h"
+#include "../unit_hash.h"
 #include <algorithm>
 #include <cmath>
 namespace krok::subtitle::native::effects::particles {
 struct Frame {
  const ParticleBurst& burst;
  float tau, life, size, travel, emitX, originX, originY, boxW, boxH;
+ float particleLife(std::uint32_t index, float fallback) const {
+  if (burst.lifeMinMs <= 0) return fallback;
+  const float chosen = static_cast<float>(burst.lifeMinMs)
+   + static_cast<float>(burst.lifeMaxMs - burst.lifeMinMs) * fxUnitHash(index, 8u);
+  return chosen / std::max(burst.timeScale, 0.01f);
+ }
+ float motionProgress(float age, float legacy) const {
+  return burst.lifeMinMs > 0
+   ? std::clamp(age / std::max(burst.timeScale, 0.01f), 0.0f, 1.0f)
+   : legacy;
+ }
 };
 // 羽毛/闪电（镜像 particles.py FEATHER_FADE_START /
 // LIGHTNING_GLOW_ALPHA）。

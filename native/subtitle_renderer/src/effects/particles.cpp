@@ -35,7 +35,7 @@ std::vector<FxParticle> burstParticlesAt(
     // scanline 的 emitMs 是真实锋面时间，Python 规划器不对它写 timeScale。
     const float timeScale = burst.timeScale > 0.0f ? burst.timeScale : 1.0f;
     const float life = std::max(
-        static_cast<float>(burst.endMs - burst.startMs) / timeScale,
+        static_cast<float>(burst.nominalLifeMs > 0 ? burst.nominalLifeMs : burst.endMs - burst.startMs) / timeScale,
         1.0f
     );
     const float tau = static_cast<float>(tMs - burst.startMs) / timeScale;

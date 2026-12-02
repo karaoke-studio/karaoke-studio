@@ -45,10 +45,12 @@ std::vector<FxParticle> decoration(const Frame& frame) {
             const float denom = std::max(
                 static_cast<float>(life) - delay, 1.0f
             );
-            const float p = std::clamp((tau - delay) / denom, 0.0f, 1.0f);
-            if (p <= 0.0f) {
+            float p = std::clamp((tau - delay) / denom, 0.0f, 1.0f);
+            const float age = (tau - delay) / frame.particleLife(index, denom);
+            if (age <= 0.0f || age >= 1.0f) {
                 continue;
             }
+            p = frame.motionProgress(age, p);
             const float sizeI = size * (0.65f + 0.70f * u3);
             const float sizeF = sizeI * (0.15f + 0.30f * u4);
             const float scale = sizeI + (sizeF - sizeI) * p;
@@ -59,7 +61,7 @@ std::vector<FxParticle> decoration(const Frame& frame) {
                 originY + yOff + driftY,
                 u3 * 90.0f + 60.0f * p,
                 scale,
-                1.0f - p,
+                1.0f - age,
             });
         } else if (burst.kind == "twinkle_classic") {
             // 旧版唱字星光（2026-10 运动学改造前的形态，逐字复刻自被
@@ -75,7 +77,7 @@ std::vector<FxParticle> decoration(const Frame& frame) {
                 static_cast<float>(life) - lifeI, 0.0f
             );
             const float delay = u3 * spread * 0.8f;
-            const float p = std::clamp((tau - delay) / lifeI, 0.0f, 1.0f);
+            const float p = std::clamp((tau - delay) / frame.particleLife(index, lifeI), 0.0f, 1.0f);
             if (p <= 0.0f || p >= 1.0f) {
                 continue;
             }
@@ -153,15 +155,17 @@ std::vector<FxParticle> decoration(const Frame& frame) {
             constexpr float pi = 3.14159265358979323846f;
             const float spawn = i == 0 ? 0.0f : u3;
             const float delay = spawn * static_cast<float>(life) * 0.42f;
-            const float p = std::clamp(
+            float p = std::clamp(
                 (tau - delay)
                     / std::max(static_cast<float>(life) - delay, 1.0f),
                 0.0f,
                 1.0f
             );
-            if (p <= 0.0f) {
+            const float age = (tau - delay) / frame.particleLife(index, std::max(life - delay, 1.0f));
+            if (age <= 0.0f || age >= 1.0f) {
                 continue;
             }
+            p = frame.motionProgress(age, p);
             const float rise = travel * (0.72f + 0.55f * u4)
                 * (1.0f - (1.0f - p) * (1.0f - p));
             const float swayAmp = size * (0.22f + 0.30f * u5);
@@ -184,7 +188,7 @@ std::vector<FxParticle> decoration(const Frame& frame) {
                 (u2 - 0.5f) * 44.0f
                     + std::sin((u5 + p * 0.9f) * 2.0f * pi) * 9.0f,
                 size * depth * (0.88f + 0.12f * std::sin(pi * p)),
-                1.0f - p * std::sqrt(p),
+                1.0f - age * std::sqrt(age),
             });
         }
 

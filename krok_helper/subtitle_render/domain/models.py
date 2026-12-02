@@ -1395,6 +1395,10 @@ class Style:
     仍然沿真实走字锋面发射，只是飞散/淡出的快慢不同。
     """
 
+    scanline_effect_life_mode: str = "auto"
+    scanline_effect_life_min_ms: int = 600
+    scanline_effect_life_max_ms: int = 1200
+
     scanline_effect_color_mode: str = "theme"
     """扫字线粒子特效颜色模式：``theme`` 按特效档位主题色（樱花粉/羽毛白/
     雪花蓝白/星光金/音符白粉）；其余与唱字装饰粒子同语义（color /
@@ -1498,6 +1502,10 @@ class Style:
     0.1×/10×）。渲染端在 burst 规划期把每个粒子的时间窗按倍率缩放
     （``particles.plan_line_bursts`` 末端的统一变速），GPU 与 CPU 消费同一
     份 burst 时间窗，预览与导出同口径。"""
+
+    fx_particle_life_mode: str = "auto"
+    fx_particle_life_min_ms: int = 600
+    fx_particle_life_max_ms: int = 1200
 
     fx_particle_color: str = "#FFFFFF"
     """粒子颜色一（#RRGGBB）；``fx_particle_color_mode == "color"`` 时与
@@ -3193,6 +3201,13 @@ def style_from_dict(payload: object, *, legacy_project: bool = False) -> Style:
         }:
             # 三类粒子速度调整：百分比统一钳到 [-1000, 1000]，0 = 原速。
             changes[key] = clamp_particle_speed_pct(value)
+        elif key in {"fx_particle_life_mode", "scanline_effect_life_mode"}:
+            changes[key] = value if value in {"auto", "fixed", "range"} else "auto"
+        elif key in {
+            "fx_particle_life_min_ms", "fx_particle_life_max_ms",
+            "scanline_effect_life_min_ms", "scanline_effect_life_max_ms",
+        }:
+            changes[key] = max(50, min(10000, _int_value(value, 600)))
         elif key == "zoom_pulse_peak_pct":
             # 整字放大峰值倍数：与粒子速度同口径，装载即钳到 [100, 200]，
             # 手改 settings.json / 工程文件的越界值不会原样留在存储里。

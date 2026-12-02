@@ -359,6 +359,9 @@ krok::subtitle::native::RenderScene gpuSceneFromConfig(const RenderConfig &confi
                 burst.emitX = static_cast<float>(source.emitX);
                 burst.emitMs = source.emitMs;
                 burst.timeScale = static_cast<float>(source.timeScale);
+                burst.nominalLifeMs = source.nominalLifeMs;
+                burst.lifeMinMs = source.lifeMinMs;
+                burst.lifeMaxMs = source.lifeMaxMs;
                 burst.front = source.front;
                 burst.reverse = source.reverse;
                 burst.sweep = source.sweep;

@@ -123,6 +123,9 @@ PARTICLE_TARGET_FIELDS: dict[str, dict[str, str | None]] = {
         "size": "anim_fx_size_em",
         "count": None,
         "speed": "anim_fx_speed_pct",
+        "life_mode": None,
+        "life_min": None,
+        "life_max": None,
     },
     "sing": {
         "mode": "fx_particle_color_mode",
@@ -133,6 +136,9 @@ PARTICLE_TARGET_FIELDS: dict[str, dict[str, str | None]] = {
         "size": "fx_particle_size_em",
         "count": "fx_particle_count",
         "speed": "fx_particle_speed_pct",
+        "life_mode": "fx_particle_life_mode",
+        "life_min": "fx_particle_life_min_ms",
+        "life_max": "fx_particle_life_max_ms",
     },
     "scanline": {
         "mode": "scanline_effect_color_mode",
@@ -143,6 +149,9 @@ PARTICLE_TARGET_FIELDS: dict[str, dict[str, str | None]] = {
         "size": "scanline_effect_size_pct",
         "count": "scanline_effect_count",
         "speed": "scanline_effect_speed_pct",
+        "life_mode": "scanline_effect_life_mode",
+        "life_min": "scanline_effect_life_min_ms",
+        "life_max": "scanline_effect_life_max_ms",
     },
 }
 
@@ -975,12 +984,27 @@ class EffectsPropertyPageBuilder:
             "百分比走对数轴（速度倍率 = 10^(百分比/1000)）："
             "±250% ≈ 1.78×/0.56×，±500% ≈ 3.16×/0.32×，"
             "±1000% = 10×/0.1×，0% 恰在滑条正中。"
-            "粒子自身的运动、淡出以及 burst 内部的发射间隔（如涟漪三圈环的"
+            "粒子自身的运动以及 burst 内部的发射间隔（如涟漪三圈环的"
             "错峰）都会同步缩放，密度观感不随速度突变；"
             "逐字错峰与入场提前量仍跟文字时间轴，不随速度变化。"
+            "使用原有效果时淡出也随速度缩放；自定义寿命时由寿命设置控制淡出。"
             "入退场动画 / 唱字装饰粒子 / 扫字线特效各自独立保存，"
             "GPU 预览与 CPU/GPU 导出同口径")
         host._fx_speed_control.valueChanged.connect(host._on_fx_speed_changed)
+        host._fx_life_mode_combo = WheelFocusedComboBox(section)
+        compact_property_control(host._fx_life_mode_combo)
+        for label, value in (("使用原有效果", "auto"), ("固定值", "fixed"), ("区间值", "range")):
+            add_choice(host._fx_life_mode_combo, label, value)
+        bind(host._fx_life_mode_combo.setToolTip, "设置唱字装饰或扫字线粒子出生后的寿命，运动与淡出随寿命延展。入退场、火焰、闪电、涟漪和爪印不适用；使用原有效果保持旧工程画面。")
+        host._fx_life_mode_combo.currentIndexChanged.connect(
+            lambda _index: host._on_fx_life_mode_changed(host._fx_life_mode_combo.currentData())
+        )
+        host._fx_life_min_spin = self._spin_factory(50, 10000, suffix=" ms")
+        host._fx_life_max_spin = self._spin_factory(50, 10000, suffix=" ms")
+        bind(host._fx_life_min_spin.setToolTip, "固定值模式为每颗粒子的寿命；区间值模式为最短寿命。")
+        bind(host._fx_life_max_spin.setToolTip, "区间值模式下每颗粒子在最短和最长寿命之间稳定随机取值。")
+        host._fx_life_min_spin.valueChanged.connect(lambda value: host._on_fx_life_value_changed("min", value))
+        host._fx_life_max_spin.valueChanged.connect(lambda value: host._on_fx_life_value_changed("max", value))
         host._fx_color_btn = host._fx_color_button(
             "color", getattr(host._style, "fx_particle_color", "#FFFFFF")
         )
@@ -1117,6 +1141,12 @@ class EffectsPropertyPageBuilder:
         host._fx_grid.add_field("取色层级", host._fx_particle_layers_combo)
         host._fx_grid.add_field("粒子尺寸", host._fx_size_spin)
         host._fx_grid.add_field("粒子数量", host._fx_count_spin)
+        host._fx_life_mode_field = property_field("粒子寿命", host._fx_life_mode_combo)
+        host._fx_life_min_field = property_field("固定值 / 最短寿命", host._fx_life_min_spin)
+        host._fx_life_max_field = property_field("最长寿命", host._fx_life_max_spin)
+        host._fx_grid.add_widget(host._fx_life_mode_field)
+        host._fx_grid.add_widget(host._fx_life_min_field)
+        host._fx_grid.add_widget(host._fx_life_max_field)
         host._fx_color_field = property_field(
             "粒子颜色 / 来源",
             host._fx_color_row,

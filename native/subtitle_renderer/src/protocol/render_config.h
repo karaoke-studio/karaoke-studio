@@ -163,6 +163,9 @@ struct TimingLine {
         // 间隔（涟漪环 150ms 等）与寿命同比缩放。旧 IR / 原速缺省 1。
         // 扫字线的 emit_ms 是真实锋面时间，Python 规划器不对它写本字段。
         double timeScale = 1.0;
+        int nominalLifeMs = 0;
+        int lifeMinMs = 0;
+        int lifeMaxMs = 0;
         bool front = true;
         bool reverse = false;
         int sweep = 0;

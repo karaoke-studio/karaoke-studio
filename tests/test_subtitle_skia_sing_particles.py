@@ -32,6 +32,89 @@ def twinkle_source(project, kind='plain'):
     return track, replace(style, sing_fx='twinkle', fx_particle_color='#0000FF', fx_particle_color2=color2)
 
 
+@pytest.mark.parametrize('target_kind', ['sing', 'scanline'])
+def test_custom_particle_lifetime_survives_text_window_and_seek(binary, project, target_kind):
+    track, style = twinkle_source(project)
+    if target_kind == 'sing':
+        style = replace(style, fx_particle_life_mode='fixed', fx_particle_life_min_ms=2500)
+    else:
+        style = replace(style, sing_fx='none', scanline_enabled=True, scanline_effect='star',
+                        scanline_effect_life_mode='fixed', scanline_effect_life_min_ms=2500)
+    ir = ir_for(binary, (track, style))
+    bursts = ir['track']['lines'][0]['fx_bursts']
+    assert bursts and all(burst['life_min_ms'] == burst['life_max_ms'] == 2500 for burst in bursts)
+    assert ir['track']['lines'][0]['display_end_ms'] == 3000
+    times = [1700, 3300, 1700]
+    frames = []
+    for target in ('gpu', 'raster'):
+        with SkiaRendererProcess(binary, selection=selection(target)) as process:
+            configure(process, ir)
+            result, _ = collect(process, times)
+            frames.append(result)
+        assert np.array_equal(result[0], result[2])
+        assert np.count_nonzero(result[1][..., 3]) > 0
+    assert_particle_region(frames[0][1], frames[1][1], (target_kind, 'custom_lifetime_tail'))
+    if sys.platform == 'win32':
+        from test_subtitle_render_gpu_backend import _render_g1_frames
+
+        with NativeRendererProcess() as process:
+            _, raw = _render_g1_frames(process, style, (3300,), force_warp=False,
+                                       track=track, width=640, height=360,
+                                       realization_enabled=False)
+        d2d = np.frombuffer(raw[0], np.uint8).reshape(360, 640, 4)
+        reference = blue_coverage(d2d)
+        candidate = blue_coverage(frames[0][1])
+        assert reference.any() and candidate.any()
+        assert abs(reference.sum() - candidate.sum()) / max(reference.sum(), candidate.sum()) < .08
+        assert within_one_pixel(reference > 40, candidate > 40)
+
+
+@pytest.mark.parametrize('target_kind,kind', [
+    ('sing', kind) for kind in (
+        'twinkle', 'twinkle_classic', 'note', 'heart',
+        'petal', 'feather', 'snow', 'snow_solid',
+    )
+] + [
+    ('scanline', kind) for kind in ('sakura', 'feather', 'snow', 'snow_solid', 'star', 'note')
+])
+def test_custom_lifetime_tail_renders_for_each_supported_effect(binary, project, target_kind, kind):
+    track, style = twinkle_source(project)
+    if target_kind == 'sing':
+        style = replace(style, sing_fx=kind, fx_particle_life_mode='fixed',
+                        fx_particle_life_min_ms=2500)
+    else:
+        style = replace(style, sing_fx='none', scanline_enabled=True, scanline_effect=kind,
+                        scanline_effect_life_mode='fixed', scanline_effect_life_min_ms=2500)
+    ir = ir_for(binary, (track, style))
+    bursts = ir['track']['lines'][0]['fx_bursts']
+    assert bursts and all(burst['life_min_ms'] == burst['life_max_ms'] == 2500 for burst in bursts)
+    gpu, raster = render_skia(binary, ir, [3300])
+    assert np.count_nonzero(gpu[0][..., 3]) > 0
+    assert_particle_region(gpu[0], raster[0], (target_kind, kind, 'lifetime_tail'))
+
+
+def test_range_lifetime_varies_particles_and_replays_after_seek(binary, project):
+    track, style = twinkle_source(project)
+    fixed = replace(style, fx_particle_life_mode='fixed', fx_particle_life_min_ms=2500)
+    variable = replace(style, fx_particle_life_mode='range', fx_particle_life_min_ms=500,
+                       fx_particle_life_max_ms=2500)
+    fixed_ir = ir_for(binary, (track, fixed))
+    variable_ir = ir_for(binary, (track, variable))
+    burst = variable_ir['track']['lines'][0]['fx_bursts'][0]
+    assert (burst['life_min_ms'], burst['life_max_ms']) == (500, 2500)
+    fixed_gpu, _ = render_skia(binary, fixed_ir, [3300])
+    frames = []
+    for target in ('gpu', 'raster'):
+        with SkiaRendererProcess(binary, selection=selection(target)) as process:
+            configure(process, variable_ir)
+            result, _ = collect(process, [3300, 1700, 3300])
+        assert np.array_equal(result[0], result[2])
+        frames.append(result[0])
+    assert np.count_nonzero(blue_coverage(frames[0]) > 40) < np.count_nonzero(
+        blue_coverage(fixed_gpu[0]) > 40)
+    assert_particle_region(frames[0], frames[1], ('range_lifetime', 'seek'))
+
+
 def test_reverse_utopia_particles_keep_their_clock_after_seek(binary, project):
     track, style = twinkle_source(project, 'two_colors')
     track = replace(track, lines=[replace(line, wipe_reverse=True) for line in track.lines])

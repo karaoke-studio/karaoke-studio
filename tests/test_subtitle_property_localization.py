@@ -20,6 +20,29 @@ def _use_catalog(monkeypatch, language):
     monkeypatch.setattr(localization, "_catalog", translator)
 
 
+def test_particle_lifetime_mode_keeps_value_across_languages(qapp, monkeypatch):
+    _use_catalog(monkeypatch, "zh_CN")
+    panel = PropertyPanel()
+    panel.set_style(Style(sing_fx="note", fx_particle_life_mode="range",
+                          fx_particle_life_min_ms=350, fx_particle_life_max_ms=950))
+    writes = []
+    panel.styleChanged.connect(writes.append)
+    try:
+        for locale in ("en_US", "ja_JP", "zh_CN"):
+            _use_catalog(monkeypatch, locale)
+            retranslate_properties(panel)
+            combo = panel._fx_life_mode_combo
+            assert combo.currentData() == "range"
+            assert combo.itemText(combo.findData("range")) == str(t("区间值"))
+            assert not panel._fx_life_min_field.isHidden()
+            assert not panel._fx_life_max_field.isHidden()
+            assert (panel._fx_life_min_spin.value(), panel._fx_life_max_spin.value()) == (350, 950)
+        assert not writes
+    finally:
+        panel.close()
+        panel.deleteLater()
+
+
 def test_cute_effects_keep_selections_across_languages(qapp, monkeypatch):
     """切换全局与逐行菜单的显示语言，已选的入退场、装饰、滤镜及其节奏保持独立。"""
     from krok_helper.subtitle_render.domain.timing import LineAnimationOverride, LinePostFilterOverride

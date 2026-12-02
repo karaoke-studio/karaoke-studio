@@ -42,10 +42,12 @@ std::vector<FxParticle> scanline(const Frame& frame) {
             const float birth = (
                 static_cast<float>(i) + 0.15f + 0.70f * u4
             ) / static_cast<float>(total) * emitF;
-            const float p = (tau - birth) / tail;
-            if (p <= 0.0f || p >= 1.0f) {
+            float p = std::clamp((tau - birth) / tail, 0.0f, 1.0f);
+            const float age = (tau - birth) / frame.particleLife(index, tail);
+            if (age <= 0.0f || age >= 1.0f) {
                 continue;
             }
+            p = frame.motionProgress(age, p);
             float frac = birth / emitF;
             if (burst.reverse) {
                 frac = 1.0f - frac;
@@ -58,7 +60,7 @@ std::vector<FxParticle> scanline(const Frame& frame) {
             ) % depthCount;
             const float baseSize = size * kScanlineDepthTiers[depthIndex]
                 * (0.90f + 0.20f * u2);
-            const float fadeIn = std::min(p / 0.10f, 1.0f);
+            const float fadeIn = std::min(age / 0.10f, 1.0f);
             if (sprite == "petal") {
                 // 樱花：与星光同向的左上飞行（2026-10 用户口径：要有走字
                 // 速度感），保留花瓣自旋与小扑动；不再向下飘落。
@@ -75,7 +77,7 @@ std::vector<FxParticle> scanline(const Frame& frame) {
                         * (u4 >= 0.5f ? 1.0f : -1.0f)
                         + kFallLeanDeg,
                     baseSize * (0.85f + 0.15f * std::sin(pi * p)),
-                    fadeIn * fadeOut(p, 0.78f),
+                    fadeIn * fadeOut(age, 0.78f),
                 });
             } else if (sprite == "feather") {
                 const float drift = behind * travel
@@ -91,7 +93,7 @@ std::vector<FxParticle> scanline(const Frame& frame) {
                         * (u4 >= 0.5f ? 1.0f : -1.0f)
                         + kFeatherLeanDeg,
                     baseSize * (0.88f + 0.12f * std::sin(pi * p)),
-                    fadeIn * fadeOut(p, 0.82f),
+                    fadeIn * fadeOut(age, 0.82f),
                 });
             } else if (sprite == "snow" || sprite == "snow_solid") {
                 // 雪花：同样朝左上飞；比羽毛轻，摆幅稍小、翻转更慢。
@@ -108,7 +110,7 @@ std::vector<FxParticle> scanline(const Frame& frame) {
                         * (u4 >= 0.5f ? 1.0f : -1.0f)
                         + kSnowLeanDeg,
                     baseSize * (0.90f + 0.10f * std::sin(pi * p)),
-                    fadeIn * fadeOut(p, 0.80f),
+                    fadeIn * fadeOut(age, 0.80f),
                 });
             } else if (sprite == "note") {
                 const float drift = behind * travel
@@ -123,7 +125,7 @@ std::vector<FxParticle> scanline(const Frame& frame) {
                     (u4 - 0.5f) * 40.0f
                         + std::sin((u5 + p * 0.8f) * 2.0f * pi) * 8.0f,
                     baseSize * (0.85f + 0.15f * std::sin(pi * p)),
-                    fadeIn * std::pow(1.0f - p, 1.1f),
+                    fadeIn * std::pow(1.0f - age, 1.1f),
                 });
             } else {
                 // 星光：锋面后向左上飞散 + 闪烁。
@@ -141,7 +143,7 @@ std::vector<FxParticle> scanline(const Frame& frame) {
                     spawnY - rise,
                     u3 * 90.0f + p * 80.0f,
                     baseSize * (0.45f + 0.65f * pulse),
-                    fadeIn * std::pow(1.0f - p, 0.9f)
+                    fadeIn * std::pow(1.0f - age, 0.9f)
                         * (0.60f + 0.40f * std::sin(
                             (p * 3.0f + u5) * 2.0f * pi
                         )),

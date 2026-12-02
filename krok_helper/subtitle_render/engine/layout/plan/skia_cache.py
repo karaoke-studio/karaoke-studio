@@ -47,6 +47,8 @@ _DRAW_FIELDS = frozenset('''
     post_filter_turbulence_preset post_filter_starburst_mode
     post_filter_strength_pct post_filter_param_pct zoom_pulse_curve_level zoom_pulse_peak_pct
     entry_fx exit_fx sing_fx fx_particle_size_em fx_particle_count fx_particle_speed_pct
+    fx_particle_life_mode fx_particle_life_min_ms fx_particle_life_max_ms
+    scanline_effect_life_mode scanline_effect_life_min_ms scanline_effect_life_max_ms
     fx_particle_color fx_particle_color2 fx_particle_color_layers fx_particle_color_mode
     fx_particle_role_name fx_apply_to_entry_exit anim_fx_size_em anim_fx_speed_pct
     anim_fx_color anim_fx_color2 anim_fx_color_mode anim_fx_color_layers anim_fx_role_name

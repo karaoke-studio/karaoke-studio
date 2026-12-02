@@ -2272,6 +2272,9 @@ static void applyLineStyleSection(
                     ).toDouble(1.0),
                     0.01
                 );
+                burst.nominalLifeMs = intValue(burstObject, QStringLiteral("nominal_life_ms"), 0);
+                burst.lifeMinMs = intValue(burstObject, QStringLiteral("life_min_ms"), 0);
+                burst.lifeMaxMs = intValue(burstObject, QStringLiteral("life_max_ms"), 0);
                 burst.front = burstObject.value(
                     QStringLiteral("front")
                 ).toBool(true);

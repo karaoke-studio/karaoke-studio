@@ -27,6 +27,10 @@ struct ParticleBurst {
     // 绝对发射间隔（涟漪环 150ms / 拼接 90ms 等）与寿命同比缩放。旧 IR /
     // 原速 = 1，逐位等价于改造前。
     float timeScale = 1.0f;
+    // Zero means the original effect timing. Custom values are wall-clock ms.
+    int nominalLifeMs = 0;
+    int lifeMinMs = 0;
+    int lifeMaxMs = 0;
     bool front = true;
     bool reverse = false;
     // sparkle 整句扫过方向：+1 入场（左→右）、-1 退场（右→左）、0 不扫。

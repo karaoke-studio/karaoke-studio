@@ -43,10 +43,13 @@ std::vector<FxParticle> falling(const Frame& frame) {
                 0.0f,
                 1.0f
             );
-            const float p = base;
+            float p = base;
             if (p <= 0.0f) {
                 continue;
             }
+            const float age = (tau - delay) / frame.particleLife(index, std::max(life - delay, 1.0f));
+            if (burst.sweep == 0 && age >= 1.0f) continue;
+            if (burst.sweep == 0) p = frame.motionProgress(age, p);
             constexpr float pi = 3.14159265358979323846f;
             const float flutter = std::sin(
                 (u2 + p * (0.40f + 0.25f * u5)) * 2.0f * pi
@@ -113,14 +116,14 @@ std::vector<FxParticle> falling(const Frame& frame) {
                 const float startY = -(kFallStartMin + kFallStartSpan * u2) * boxH;
                 const float landY = (0.42f + 0.16f * u4) * boxH;
                 const float relY = startY + (landY - startY) * fall;
-                const float speedFade = fallSpeedFade(p);
+                const float speedFade = burst.lifeMinMs > 0 ? 1.0f : fallSpeedFade(p);
                 out.push_back(FxParticle{
                     originX + (u1 - 0.5f) * boxW * 0.7f
                         + wind * 0.8f + flutter,
                     originY + relY,
                     spin,
                     sizeI * (0.85f + 0.15f * std::sin(pi * p)),
-                    std::min(p * 5.0f, 1.0f) * std::sin(pi * p) * speedFade,
+                    std::min(age * 5.0f, 1.0f) * std::sin(pi * age) * speedFade,
                 });
             }
         } else if (burst.kind == "feather") {
@@ -156,10 +159,13 @@ std::vector<FxParticle> falling(const Frame& frame) {
                 0.0f,
                 1.0f
             );
-            const float p = base;
+            float p = base;
             if (p <= 0.0f) {
                 continue;
             }
+            const float age = (tau - delay) / frame.particleLife(index, std::max(life - delay, 1.0f));
+            if (burst.sweep == 0 && age >= 1.0f) continue;
+            if (burst.sweep == 0) p = frame.motionProgress(age, p);
             const float wobble = std::sin(
                 (u2 + p * (0.32f + 0.28f * u5)) * 2.0f * pi
             ) * size * (0.26f + 0.12f * u4);
@@ -233,14 +239,14 @@ std::vector<FxParticle> falling(const Frame& frame) {
                 const float startY = -(0.55f + 0.70f * u2) * boxH;
                 const float landY = (0.40f + 0.26f * u4) * boxH;
                 const float relY = startY + (landY - startY) * fall;
-                const float speedFade = fallSpeedFade(p);
+                const float speedFade = burst.lifeMinMs > 0 ? 1.0f : fallSpeedFade(p);
                 out.push_back(FxParticle{
                     originX + (u1 - 0.5f) * boxW * 0.95f
                         + wind * 0.8f + wobble,
                     originY + relY,
                     spin,
                     sizeI * (0.88f + 0.12f * std::sin(pi * p)),
-                    std::min(p * 5.0f, 1.0f) * std::sin(pi * p) * speedFade,
+                    std::min(age * 5.0f, 1.0f) * std::sin(pi * age) * speedFade,
                     flutter,
                     1.0f,
                 });
@@ -277,10 +283,13 @@ std::vector<FxParticle> falling(const Frame& frame) {
                 0.0f,
                 1.0f
             );
-            const float p = base;
+            float p = base;
             if (p <= 0.0f) {
                 continue;
             }
+            const float age = (tau - delay) / frame.particleLife(index, std::max(life - delay, 1.0f));
+            if (burst.sweep == 0 && age >= 1.0f) continue;
+            if (burst.sweep == 0) p = frame.motionProgress(age, p);
             constexpr float pi = 3.14159265358979323846f;
             const float wobble = std::sin(
                 (u2 + p * (0.28f + 0.22f * u5)) * 2.0f * pi
@@ -343,7 +352,8 @@ std::vector<FxParticle> falling(const Frame& frame) {
                     originY + relY,
                     spin,
                     sizeI,
-                    std::min(p * 4.0f, 1.0f) * std::sin(pi * p) * speedFade,
+                    std::min(age * 4.0f, 1.0f) * std::sin(pi * age)
+                        * (burst.lifeMinMs > 0 ? 1.0f : speedFade),
                 });
             }
         }

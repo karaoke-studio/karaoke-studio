@@ -572,6 +572,8 @@ ProbeResult Direct2DGpuBackend::renderFrameInternal(
                 || exitAnim == "flame" || exitAnim == "petal"
                 || exitAnim == "snow" || exitAnim == "snow_solid"
                 || exitAnim == "feather" || exitAnim == "lightning"
+                || std::any_of(candidate.bursts.begin(), candidate.bursts.end(),
+                    [](const ParticleBurst &burst) { return burst.lifeMinMs > 0; })
             ) {
                 for (const ParticleBurst &burst : candidate.bursts) {
                     if (tMs >= burst.startMs && tMs < burst.endMs) {
@@ -1610,7 +1612,9 @@ ProbeResult Direct2DGpuBackend::renderFrameInternal(
                         || exitAnim == "note" || exitAnim == "heart"
                         || exitAnim == "flame" || exitAnim == "petal"
                         || exitAnim == "snow" || exitAnim == "snow_solid"
-                        || exitAnim == "feather" || exitAnim == "lightning") {
+                        || exitAnim == "feather" || exitAnim == "lightning"
+                        || std::any_of(line->bursts.begin(), line->bursts.end(),
+                            [](const ParticleBurst &burst) { return burst.lifeMinMs > 0; })) {
                         for (const ParticleBurst &burst : line->bursts) {
                             if (tMs >= burst.startMs && tMs < burst.endMs) {
                                 particleExitTail = true;

@@ -13977,6 +13977,34 @@ def test_fx_particle_target_pill_keeps_settings_separate(qapp):
     assert panel._fx_speed_control.value() == 1000
 
 
+def test_particle_lifetime_modes_are_separate_and_hidden_for_transitions(qapp):
+    panel = PropertyPanel()
+    panel.set_style(Style())
+    panel._fx_target_pill.setCurrentItem("sing")
+    panel._fx_life_mode_combo.setCurrentIndex(panel._fx_life_mode_combo.findData("fixed"))
+    panel._fx_life_min_spin.setValue(950)
+    assert panel._style.fx_particle_life_mode == "fixed"
+    assert panel._style.fx_particle_life_min_ms == 950
+    assert panel._fx_life_max_field.isHidden()
+
+    panel._fx_target_pill.setCurrentItem("scanline")
+    assert panel._fx_life_mode_combo.currentData() == "auto"
+    panel._fx_life_mode_combo.setCurrentIndex(panel._fx_life_mode_combo.findData("range"))
+    panel._fx_life_min_spin.setValue(250)
+    panel._fx_life_max_spin.setValue(1100)
+    assert panel._style.scanline_effect_life_mode == "range"
+    assert panel._style.scanline_effect_life_min_ms == 250
+    assert panel._style.scanline_effect_life_max_ms == 1100
+    assert not panel._fx_life_max_field.isHidden()
+
+    panel._fx_target_pill.setCurrentItem("anim")
+    assert panel._fx_life_mode_field.isHidden()
+    assert panel._fx_life_min_field.isHidden()
+    assert panel._fx_life_max_field.isHidden()
+    panel._fx_target_pill.setCurrentItem("sing")
+    assert panel._fx_life_mode_combo.currentData() == "fixed"
+    assert panel._fx_life_min_spin.value() == 950
+
 def test_zoom_pulse_peak_control_writes_and_reflects_style(qapp):
     """整字放大倍数滑条（2026-11）：写 style 字段，set_style 回显并钳制。"""
 
