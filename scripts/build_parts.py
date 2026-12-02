@@ -14,9 +14,6 @@
 ``KaraokeStudio-windows.json``。旧客户端的 part 增量由此退役；首个 v2 版本
 强制全量迁移，后续版本由统一文件树的 v2 delta 更新（runtime 与 app 文件不再
 区分）。
-
-runtime 复用/part 指纹的旧函数保留供历史构建与测试参考，但本入口不再生成或
-发布 part 资产。
 """
 
 from __future__ import annotations
@@ -238,25 +235,6 @@ def _iter_tree_files(root: Path):
                     yield path
 
 
-def _files_under_targets(root: Path, targets: List[str]) -> List[str]:
-    seen: set[str] = set()
-    result: List[str] = []
-    for target in targets:
-        source = root / target
-        if source.is_file() or source.is_symlink():
-            candidates = [source]
-        elif source.is_dir():
-            candidates = list(_iter_tree_files(source))
-        else:
-            raise SystemExit(f"缺少必需 target：{source}")
-        for path in candidates:
-            rel = path.relative_to(root).as_posix()
-            if rel not in seen:
-                seen.add(rel)
-                result.append(rel)
-    return sorted(result)
-
-
 def _copy_targets(source_root: Path, destination_root: Path, targets: List[str]) -> None:
     for target in targets:
         source = source_root / target
@@ -272,14 +250,6 @@ def _copy_targets(source_root: Path, destination_root: Path, targets: List[str])
             shutil.copytree(source, destination, dirs_exist_ok=True, symlinks=True)
         else:
             shutil.copy2(source, destination)
-
-
-def _safe_zip_member(name: str) -> str:
-    value = name.replace("\\", "/").lstrip("/")
-    parts = [part for part in value.split("/") if part]
-    if not parts or any(part in (".", "..") for part in parts):
-        raise SystemExit(f"runtime zip 包含非法路径：{name!r}")
-    return "/".join(parts)
 
 
 def materialize_release_tree(
@@ -322,55 +292,8 @@ def write_release_files_index(tree: Path, index_path: Path) -> Path:
     return index_path
 
 
-def _zip_content_hash(zip_path: Path) -> str:
-    entries: List[Tuple[str, str]] = []
-    with zipfile.ZipFile(str(zip_path)) as zf:
-        for info in zf.infolist():
-            if info.is_dir():
-                continue
-            entries.append((info.filename, hashlib.sha256(zf.read(info.filename)).hexdigest()))
-    entries.sort(key=lambda item: item[0])
-    combined = "\n".join(f"{name}:{digest}" for name, digest in entries)
-    return hashlib.sha256(combined.encode("ascii")).hexdigest().lower()
-
-
-def _tree_subset_hash(tree: Path, rel_paths: List[str]) -> str:
-    entries = [(rel, sha256_of_file(tree / rel)) for rel in rel_paths]
-    entries.sort(key=lambda item: item[0])
-    combined = "\n".join(f"{name}:{digest}" for name, digest in entries)
-    return hashlib.sha256(combined.encode("ascii")).hexdigest().lower()
-
-
-def verify_release_artifacts(
-    tree: Path,
-    *,
-    app_targets: List[str],
-    runtime_targets: List[str],
-    app_zip: Optional[Path],
-    runtime_zip: Optional[Path],
-    full_zip: Path,
-) -> None:
-    """Check every delivered artifact is a subset of the canonical tree."""
-    app_files = _files_under_targets(tree, app_targets)
-    runtime_files = _files_under_targets(tree, runtime_targets)
-    app_set, runtime_set = set(app_files), set(runtime_files)
-    if app_set & runtime_set:
-        raise SystemExit(f"app/runtime part 文件重叠：{sorted(app_set & runtime_set)[:10]}")
-    tree_files = {
-        path.relative_to(tree).as_posix()
-        for path in _iter_tree_files(tree)
-        if path.relative_to(tree).as_posix()
-        not in (f"_internal/{LOCAL_MANIFEST_FILENAME}", f"_internal/{LOCAL_MANIFEST_V2_FILENAME}")
-    }
-    if app_set | runtime_set != tree_files:
-        raise SystemExit(
-            "app/runtime targets 未覆盖 canonical tree："
-            + "、".join(sorted(tree_files - app_set - runtime_set)[:10])
-        )
-    if app_zip is not None and _zip_content_hash(app_zip) != _tree_subset_hash(tree, app_files):
-        raise SystemExit("app part zip 与 canonical tree 内容不一致")
-    if runtime_zip is not None and _zip_content_hash(runtime_zip) != _tree_subset_hash(tree, runtime_files):
-        raise SystemExit("runtime part zip 与 canonical tree 内容不一致")
+def verify_release_artifacts(tree: Path, full_zip: Path) -> None:
+    """Check the single full zip contains exactly the canonical tree."""
     with zipfile.ZipFile(str(full_zip)) as archive:
         names = {info.filename for info in archive.infolist() if not info.is_dir()}
     expected = {
@@ -379,11 +302,7 @@ def verify_release_artifacts(
     }
     if names != expected:
         raise SystemExit("完整 zip 与 canonical tree 文件集合不一致")
-    parts = f"app {len(app_files)} / runtime {len(runtime_files)} / " if app_zip else ""
-    print(f"  ✓ canonical tree 校验：{parts}全量 {len(expected)}")
-
-
-# ───────────────────────── runtime 复用 ─────────────────────────
+    print(f"  ✓ canonical tree 校验：全量 {len(expected)}")
 
 
 def write_installed_manifest(app_dir: Path, version: str, parts: dict) -> Path:
@@ -464,14 +383,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     write_sha256_sidecar(full_zip)
 
     print("[4/4] 校验产物并写 canonical 文件索引...")
-    verify_release_artifacts(
-        release_tree,
-        app_targets=APP_TARGETS,
-        runtime_targets=runtime_targets,
-        app_zip=None,
-        runtime_zip=None,
-        full_zip=full_zip,
-    )
+    verify_release_artifacts(release_tree, full_zip)
     write_release_files_index(release_tree, dist_root / RELEASE_FILES_INDEX)
 
     print()
