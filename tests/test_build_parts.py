@@ -1,14 +1,14 @@
-"""scripts/build_parts.py 的单元测试（Phase 2 增量分包）。"""
+"""scripts/build_parts.py 的单元测试（canonical tree + all-in-one package）。"""
 
 from __future__ import annotations
 
 import importlib.util
 import json
+import shutil
 import sys
 import zipfile
 from pathlib import Path
 
-import pytest
 
 _SPEC = importlib.util.spec_from_file_location(
     "build_parts", Path(__file__).resolve().parents[1] / "scripts" / "build_parts.py"
@@ -88,46 +88,6 @@ def test_runtime_targets_exclude_app_owned_entries(tmp_path) -> None:
     assert "_internal/.installed_manifest.json" not in targets
 
 
-def test_pack_part_zip_uses_app_relative_arcnames(tmp_path) -> None:
-    app = _make_app_dir(tmp_path)
-    zip_path = tmp_path / "app-part.zip"
-    build_parts.pack_part_zip(zip_path, app, build_parts.APP_TARGETS)
-    with zipfile.ZipFile(str(zip_path)) as zf:
-        names = set(zf.namelist())
-    assert build_parts.APP_EXE_NAME in names
-    # 兼容副本只在迁移期（< 4.4.0，build_parts 版本闸）进 app part：迁移期漏了它，
-    # 增量更新的 orphan cleanup 会把存量用户安装目录里的旧名 EXE 删掉，旧 Updater
-    # 更新完就重启不起来；停发后则必须不在（targets 有而本地缺文件会让 part 构建失败）。
-    assert (build_parts.LEGACY_APP_EXE_NAME in names) is build_parts.SHIP_LEGACY_APP_EXE
-    assert "Updater.exe" in names
-    assert "krok_subtitle_renderer.exe" in names
-    assert "qml/Krok/SubtitleSkia/subtitle_skia_preview.dll" in names
-    assert "qml/Krok/SubtitleSkia/icudtl.dat" in names
-    assert "_internal/krok_helper/assets/logo.ico" in names
-    assert not any(n.startswith(f"{build_parts.APP_DIR_NAME}/") for n in names)
-
-
-def test_pack_app_part_rejects_missing_native_renderer(tmp_path) -> None:
-    app = _make_app_dir(tmp_path)
-    (app / "krok_subtitle_renderer.exe").unlink()
-
-    with pytest.raises(SystemExit, match="krok_subtitle_renderer.exe"):
-        build_parts.pack_part_zip(
-            tmp_path / "app-part.zip",
-            app,
-            build_parts.APP_TARGETS,
-        )
-
-
-def test_pack_app_part_rejects_missing_native_preview_module(tmp_path) -> None:
-    app = _make_app_dir(tmp_path)
-    for file in (app / build_parts.SKIA_PREVIEW_TARGET).iterdir():
-        file.unlink()
-    (app / build_parts.SKIA_PREVIEW_TARGET).rmdir()
-    with pytest.raises(SystemExit, match='qml/Krok/SubtitleSkia'):
-        build_parts.pack_part_zip(tmp_path / 'app.zip', app, build_parts.APP_TARGETS)
-
-
 def test_pack_full_zip_keeps_single_top_dir(tmp_path) -> None:
     app = _make_app_dir(tmp_path)
     zip_path = tmp_path / "full.zip"
@@ -137,127 +97,26 @@ def test_pack_full_zip_keeps_single_top_dir(tmp_path) -> None:
     assert names and all(n.startswith(f"{build_parts.APP_DIR_NAME}/") for n in names)
 
 
-# ── runtime 复用决策 ────────────────────────────────────────────────
+# ── canonical release tree：同一次构建只产生一份 runtime 字节 ─────────
 
 
-def _write_prev(prev_dir: Path, runtime_zip_entries: dict[str, bytes], pkgs: dict, freeze: str) -> None:
-    prev_dir.mkdir(parents=True, exist_ok=True)
-    rt = _make_zip(prev_dir / "KaraokeStudio-windows-runtime.zip", runtime_zip_entries)
-    manifest = {
-        "version": "3.1.7.4",
-        "schema": 1,
-        "parts": {
-            "app": {"asset": "a", "sha256": "x", "size": 1, "targets": []},
-            "runtime": {
-                "asset": rt.name,
-                "sha256": build_parts.content_hash_of_zip(rt),
-                "size": rt.stat().st_size,
-                "targets": ["_internal/PyQt6"],
-            },
-        },
-        "build": {
-            "dist_packages": pkgs,
-            "freeze_hash": freeze,
-            "runtime_profile": build_parts.RUNTIME_PROFILE,
-        },
-    }
-    (prev_dir / "KaraokeStudio-windows.json").write_text(
-        json.dumps(manifest), encoding="utf-8"
+def test_release_files_index_is_written_from_canonical_tree(tmp_path) -> None:
+    app = _make_app_dir(tmp_path)
+    runtime_targets = build_parts.compute_runtime_targets(app)
+    tree = build_parts.materialize_release_tree(
+        app,
+        tmp_path / "release",
+        app_targets=build_parts.APP_TARGETS,
+        runtime_targets=runtime_targets,
     )
-
-
-def test_reuse_runtime_when_fingerprints_match(tmp_path) -> None:
-    prev = tmp_path / "prev"
-    entries = {"_internal/PyQt6/Qt6Core.dll": b"QT"}
-    pkgs = {"numpy": "2.4.6"}
-    _write_prev(prev, entries, pkgs, "abc")
-    out = tmp_path / "KaraokeStudio-windows-runtime.zip"
-    got = build_parts.try_reuse_runtime(prev, out, pkgs, "abc", require_reuse=True)
-    assert got is not None
-    assert out.exists()
-    assert build_parts.content_hash_of_zip(out) == got
-
-
-@pytest.mark.parametrize(
-    ("pkgs_now", "freeze_now"),
-    [
-        ({"numpy": "2.4.7"}, "abc"),  # dist-info 版本变化
-        ({"numpy": "2.4.6"}, "zzz"),  # freeze 指纹变化
-        ({"numpy": "2.4.6"}, ""),  # freeze 缺失（保守重打）
-    ],
-)
-def test_rebuild_runtime_when_fingerprint_differs(tmp_path, pkgs_now, freeze_now) -> None:
-    prev = tmp_path / "prev"
-    _write_prev(prev, {"a": b"1"}, {"numpy": "2.4.6"}, "abc")
-    out = tmp_path / "rt.zip"
-    assert build_parts.try_reuse_runtime(prev, out, pkgs_now, freeze_now, require_reuse=False) is None
-
-
-def test_reuse_without_prev_manifest_is_fresh_build(tmp_path) -> None:
-    out = tmp_path / "rt.zip"
-    assert build_parts.try_reuse_runtime(tmp_path / "prev", out, {"n": "1"}, "abc", require_reuse=True) is None
-
-
-@pytest.mark.parametrize("previous_profile", [None, "youtube-ejs-deno-v5"])
-def test_rebuild_runtime_when_profile_is_missing_or_outdated(tmp_path, previous_profile) -> None:
-    prev = tmp_path / "prev"
-    _write_prev(prev, {"a": b"1"}, {"numpy": "2.4.6"}, "abc")
-    manifest_path = prev / "KaraokeStudio-windows.json"
-    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-    if previous_profile is None:
-        del manifest["build"]["runtime_profile"]
-    else:
-        manifest["build"]["runtime_profile"] = previous_profile
-    manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
-    assert build_parts.try_reuse_runtime(
-        prev, tmp_path / "rt.zip", {"numpy": "2.4.6"}, "abc", require_reuse=True
-    ) is None
-
-
-def test_require_reuse_fails_when_zip_missing(tmp_path) -> None:
-    prev = tmp_path / "prev"
-    _write_prev(prev, {"a": b"1"}, {"numpy": "2.4.6"}, "abc")
-    (prev / "KaraokeStudio-windows-runtime.zip").unlink()
-    with pytest.raises(SystemExit):
-        build_parts.try_reuse_runtime(prev, tmp_path / "rt.zip", {"numpy": "2.4.6"}, "abc", require_reuse=True)
-
-
-def test_require_reuse_fails_on_corrupted_prev_zip(tmp_path) -> None:
-    prev = tmp_path / "prev"
-    _write_prev(prev, {"a": b"1"}, {"numpy": "2.4.6"}, "abc")
-    _make_zip(prev / "KaraokeStudio-windows-runtime.zip", {"a": b"tampered"})
-    with pytest.raises(SystemExit):
-        build_parts.try_reuse_runtime(prev, tmp_path / "rt.zip", {"numpy": "2.4.6"}, "abc", require_reuse=True)
+    index = build_parts.write_release_files_index(tree, tmp_path / "files.json")
+    payload = json.loads(index.read_text(encoding="utf-8"))
+    assert build_parts.APP_EXE_NAME in payload
+    assert "_internal/PyQt6/Qt6Core.dll" in payload
+    assert "_internal/.installed_manifest.json" not in payload
 
 
 # ── 清单结构 ────────────────────────────────────────────────────────
-
-
-def test_manifest_and_installed_manifest_contract(tmp_path) -> None:
-    app = _make_app_dir(tmp_path)
-    app_zip = _make_zip(tmp_path / "KaraokeStudio-windows-app.zip", {"Karaoke Studio.exe": b"E"})
-    parts = {
-        "app": build_parts.part_payload(app_zip, build_parts.APP_TARGETS, "h1"),
-        "runtime": build_parts.part_payload(app_zip, ["_internal/PyQt6"], "h2"),
-    }
-    local = build_parts.write_installed_manifest(app, "9.9.9", parts)
-    payload = json.loads(local.read_text(encoding="utf-8"))
-    assert payload["schema"] == 1
-    assert payload["parts"]["app"]["sha256"] == "h1"
-    assert payload["parts"]["app"]["targets"] == build_parts.APP_TARGETS
-    assert "installed_at" in payload
-
-    full = _make_zip(tmp_path / "KaraokeStudio-windows.zip", {"Karaoke Studio/x": b"1"})
-    manifest_path = build_parts.write_release_manifest(
-        tmp_path, "9.9.9", parts, full, {"numpy": "2.4.6"}, "abc"
-    )
-    assert manifest_path.name == "KaraokeStudio-windows.json"
-    data = json.loads(manifest_path.read_text(encoding="utf-8"))
-    assert data["schema"] == 1
-    assert data["full"]["asset"] == "KaraokeStudio-windows.zip"
-    assert data["parts"]["runtime"]["sha256"] == "h2"
-    assert data["build"]["dist_packages"] == {"numpy": "2.4.6"}
-    assert data["build"]["runtime_profile"] == build_parts.RUNTIME_PROFILE
 
 
 def test_derived_manifest_name_matches_shipped_updater_rule() -> None:
@@ -265,3 +124,23 @@ def test_derived_manifest_name_matches_shipped_updater_rule() -> None:
     asset = "KaraokeStudio-windows.zip"
     derived = asset.replace("StrangeUtaGame", "manifest", 1).replace(".zip", ".json")
     assert derived == f"{build_parts.ASSET_BASE}.json"
+
+
+def test_main_emits_single_all_in_one_package(tmp_path, monkeypatch) -> None:
+    app = _make_app_dir(tmp_path)
+    (app / build_parts.LEGACY_APP_EXE_NAME).unlink()
+    dist = tmp_path / "dist"
+    dist.mkdir()
+    shutil.copytree(app, dist / build_parts.APP_DIR_NAME)
+    monkeypatch.setattr(build_parts, "read_app_version", lambda: "9.9.9")
+
+    assert build_parts.main(["--dist-root", str(dist)]) == 0
+    names = {path.name for path in dist.iterdir()}
+    assert "KaraokeStudio-windows.zip" in names
+    assert "KaraokeStudio-windows.zip.sha256" in names
+    assert build_parts.RELEASE_FILES_INDEX in names
+    assert "KaraokeStudio-windows.json" not in names
+    assert "KaraokeStudio-windows-app.zip" not in names
+    assert "KaraokeStudio-windows-runtime.zip" not in names
+    payload = json.loads((dist / build_parts.RELEASE_FILES_INDEX).read_text(encoding="utf-8"))
+    assert build_parts.APP_EXE_NAME in payload

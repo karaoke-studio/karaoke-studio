@@ -127,9 +127,9 @@ git submodule status
 
 - [`krok_helper/updater/worker.py`](krok_helper/updater/worker.py)：在主程序里跑，查询 GitHub Releases API（全 403 时用 github.com 网页 302 跳转兜底），对比 `APP_VERSION`，跨版本聚合 changelog。
 - [`krok_helper/updater_app/`](krok_helper/updater_app/)：独立 GUI `Updater.exe`（复用 SUG `updater_app` 的 PyQt6 界面与增量更新逻辑），主程序退出后由它显示进度、替换文件并重启，不弹控制台。由 [`build_updater.py`](krok_helper/updater_app/build_updater.py) 单独打包。
-- **增量更新**：[`scripts/build_parts.py`](scripts/build_parts.py) 产出 `KaraokeStudio-windows.json`（manifest）+ `-app.zip` + `-runtime.zip`；Updater 按 manifest diff 只下变化的 part，失败自动回退全量 zip。依赖未变时 CI 复用上一版 runtime zip 原文件（`--require-runtime-reuse` 安全闸）。完整机制、配置与失败矩阵见 [`docs/auto_update.md`](docs/auto_update.md)；设计取舍见 [`docs/工作台更新器完善计划.md`](docs/工作台更新器完善计划.md)。
-- 资产命名是硬编码的：`KaraokeStudio-windows.zip` / `KaraokeStudio-macos.zip`（见 `worker.current_asset_name()`）。**manifest 名 `KaraokeStudio-windows.json` 由存量客户端从 zip 名派生，全都不可改** —— 应用 2026-08 已更名为 Lin-K Lyrics，但这套 `KaraokeStudio-*` 资产名刻意保持原样。
-- **Linux 包（4.5.0 起）**：`KaraokeStudio-linux.tar.xz`（4.5.1 起随发，供手动下载，桌面归档管理器如 KDE Dolphin/Ark 可直接保留符号链接与权限）+ `KaraokeStudio-linux.zip`（保留供应用内自动更新；x86_64，ubuntu-22.04 构建，`scripts/build_linux.sh`）。可执行文件无 `.exe` 后缀；zip 用 `krok_helper/updater/posix_zip.py` 记录 Unix 权限与包内相对符号链接，Updater 在 Linux 上以同一模块解压（`ZipFile.extractall` 会丢失两者）。首版只有全量包、无增量 manifest；旧版本没有 Linux 资产时更新检查不回落到其他平台的 zip。PortAudio 随包（`libportaudio.so.2`），系统已装 `libportaudio2` 时优先用系统库（`scripts/linux_portaudio_rthook.py`）。
+- **自动更新（v2 all-in-one）**：[`scripts/build_parts.py`](scripts/build_parts.py) 只物化一棵 canonical release tree 并打唯一完整 zip；[`scripts/build_delta.py`](scripts/build_delta.py) 生成签名 `-v2.json` 与相邻版本 HDiffPatch 差分包。不再发布 app/runtime part 或 schema-1 manifest；旧客户端拉不到旧 manifest 时走完整 zip，首个 v2 版本强制全量迁移，之后 app/runtime 统一按文件差分。失败自动回退完整 zip。完整机制、配置与失败矩阵见 [`docs/auto_update.md`](docs/auto_update.md)。
+- 资产命名是硬编码的：`KaraokeStudio-windows.zip` / `KaraokeStudio-macos.zip`（见 `worker.current_asset_name()`）。**旧 manifest 名 `KaraokeStudio-windows.json` 由存量客户端从 zip 名派生，历史 release 不可改**；all-in-one 起不再发布 schema-1 manifest。应用 2026-08 已更名为 Lin-K Lyrics，但这套 `KaraokeStudio-*` 资产名刻意保持原样。
+- **Linux 包（4.5.0 起）**：`KaraokeStudio-linux.tar.xz`（4.5.1 起随发，供手动下载，桌面归档管理器如 KDE Dolphin/Ark 可直接保留符号链接与权限）+ `KaraokeStudio-linux.zip`（应用内自动更新与 v2 all-in-one；x86_64，ubuntu-22.04 构建，`scripts/build_linux.sh`）。可执行文件无 `.exe` 后缀；zip 用 `krok_helper/updater/posix_zip.py` 记录 Unix 权限与包内相对符号链接，Updater 在 Linux 上以同一模块解压（`ZipFile.extractall` 会丢失两者）。首个 v2 版本强制完整包，之后与 Windows 一样走签名 v2 文件差分；旧版本没有 Linux 资产时更新检查不回落到其他平台的 zip。PortAudio 随包（`libportaudio.so.2`），系统已装 `libportaudio2` 时优先用系统库（`scripts/linux_portaudio_rthook.py`）。
 - **macOS 走 Sparkle**：CI 额外产出 `KaraokeStudio-macos-appcast.xml` 与 `KaraokeStudio-macos-deltas.zip`，机制见 [`docs/auto_update.md`](docs/auto_update.md) §2.1。
 - **旧名 EXE 已停发（自 4.4.0）**：包里主程序是 `Lin-K Lyrics.exe`；同内容的旧名副本 `Karaoke Studio.exe` 只随 4.3.x 及更早版本分发，自 4.4.0 起由版本闸 `build_parts.FIRST_LEGACY_FREE_VERSION = (4,4,0)` 自动停发（`SHIP_LEGACY_APP_EXE` 同时驱动 `APP_TARGETS`、`main()` 护栏与 `build_windows.bat` 的复制步骤）。以下配套**长期保留，不要当过期代码清理**：Updater 的 `_cleanup_legacy_main_exe`（新版本成功拉起后迁移旧名快捷方式、回收旧名副本）、`installer.find_app_exe_name()` 固定返回新名、`release.py` 自 4.4.0 起在 release body 头部自动加的老版本手动更新提示（`MANUAL_UPDATE_NOTICE`）、护栏 `tests/test_rename_release_invariants.py`。原理与失败矩阵见 [docs/auto_update.md §8.1](docs/auto_update.md)。
 
@@ -190,8 +190,7 @@ git submodule status
    「Refreshing bundled MSVC runtime DLLs」步骤不能删：某些 PyQt6-Qt6 wheel 在 `Qt6\bin` 捆绑
    VS2019 时代的旧 `MSVCP140*.dll`/`VCRUNTIME140*.dll`，被同目录优先加载后，VS2022 编译的扩展
    （如 pedalboard_native）会在其中 0xc0000005 无声闪退（v4.1.0 事故）；该步骤用构建机
-   System32 的运行时覆盖低于 14.38 的副本。改收集规则时同步 bump `scripts/build_parts.py` 的
-   `RUNTIME_PROFILE`，否则 CI 会复用含旧运行时的 runtime zip。排查此类闪退：
+   System32 的运行时覆盖低于 14.38 的副本。排查此类闪退：
    `Get-WinEvent -FilterHashtable @{LogName='Application'; ProviderName='Application Error'}` 看故障模块。
 
 9. **受限/沙箱环境下的配置目录写探测卡死：根因已消除，别改回去**——旧版 SUG 的

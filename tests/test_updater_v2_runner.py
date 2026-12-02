@@ -1,0 +1,196 @@
+"""End-to-end v2 runner tests: staging, in-place install and fallbacks."""
+
+from __future__ import annotations
+
+import functools
+import http.server
+import logging
+import shutil
+import threading
+from pathlib import Path
+
+import pytest
+
+from krok_helper.updater_v2 import discovery as D, install, manifest as M, runner
+from tests.updater_v2_fixtures import (
+    build_release,
+    key_env,
+    keypair,
+    make_app,
+    make_full_zip,
+    write_legacy_manifest,
+)
+
+
+class _Handler(http.server.SimpleHTTPRequestHandler):
+    def log_message(self, *args):
+        return
+
+
+@pytest.fixture()
+def release(tmp_path, monkeypatch):
+    seed, public = keypair()
+    key_env(seed, monkeypatch)
+    dist = tmp_path / "dist"
+    dist.mkdir()
+    prev = dist / "prev"
+    prev.mkdir()
+    old_app = make_app(tmp_path / "old", "old")
+    make_full_zip(old_app, prev / "KaraokeStudio-windows.zip")
+    write_legacy_manifest(prev, "4.5.1")
+    new_app = make_app(tmp_path / "new", "new", extra={"_internal/krok_helper/new.py": b"new\n"})
+    (new_app / "_internal/PyQt6/Qt6Core.dll").write_bytes(b"new runtime\n")
+    make_full_zip(new_app, dist / "KaraokeStudio-windows.zip")
+    assert build_release(dist=dist, prev_dir=prev, app=new_app, version="4.5.2",
+                         prev_tag="v4.5.1", monkeypatch=monkeypatch) == 0
+    raw = (dist / "KaraokeStudio-windows-v2.json").read_bytes()
+    sig = (dist / "KaraokeStudio-windows-v2.json.sig").read_text()
+    parsed = M.parse_manifest(raw, signature=sig, public_key=public)
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(_Handler, directory=str(dist)))
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    base = f"http://127.0.0.1:{server.server_port}"
+    try:
+        yield old_app, new_app, dist, base, raw, sig, parsed
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def _args(app_dir: Path, base: str):
+    class Args:
+        pass
+
+    args = Args()
+    args.app_dir = app_dir
+    args.app_exe = "Lin-K Lyrics.exe"
+    args.internal_name = "_internal"
+    args.target_version = "4.5.2"
+    args.target_tag = "v4.5.2"
+    args.asset_name = "KaraokeStudio-windows.zip"
+    args.urls = [("local", base + "/KaraokeStudio-windows.zip")]
+    args.proxy_url = ""
+    return args
+
+
+def _stub(parsed, base: str):
+    discovery = D.Discovery(
+        manifest=parsed,
+        raw=parsed.raw,
+        signature="",
+        source_id="local",
+        prefix=base + "/",
+        manifest_asset="KaraokeStudio-windows-v2.json",
+        signature_asset="KaraokeStudio-windows-v2.json.sig",
+    )
+    return D.legacy_stub(discovery)
+
+
+def test_runner_installs_delta_and_writes_local_manifest(release, tmp_path, monkeypatch):
+    old_app, new_app, dist, base, raw, sig, parsed = release
+    install_dir = tmp_path / "install"
+    shutil.copytree(old_app, install_dir)
+    monkeypatch.setenv("KROK_UPDATE_SOURCE_VERSION", "4.5.1")
+    rc = runner.run_v2_update(_args(install_dir, base), _stub(parsed, base), tmp_path / "work", logging.getLogger("t"))
+    assert rc == 0
+    assert (install_dir / "Lin-K Lyrics.exe").read_bytes() == (new_app / "Lin-K Lyrics.exe").read_bytes()
+    assert (install_dir / "_internal/krok_helper/new.py").read_bytes() == b"new\n"
+    assert (install_dir / "_internal/PyQt6/Qt6Core.dll").read_bytes() == b"new runtime\n"
+    local = install.read_local_v2_manifest(install_dir)
+    assert local is not None and local["version"] == "4.5.2"
+
+
+def test_corrupted_local_runtime_falls_back_before_touching_install(release, tmp_path, monkeypatch):
+    old_app, _new_app, _dist, base, _raw, _sig, parsed = release
+    install_dir = tmp_path / "install"
+    shutil.copytree(old_app, install_dir)
+    (install_dir / "_internal/PyQt6/Qt6Core.dll").write_bytes(b"locally patched")
+    monkeypatch.setenv("KROK_UPDATE_SOURCE_VERSION", "4.5.1")
+    before = (install_dir / "Lin-K Lyrics.exe").read_bytes()
+    rc = runner.run_v2_update(_args(install_dir, base), _stub(parsed, base), tmp_path / "work", logging.getLogger("t"))
+    assert rc == runner.RC_V2_PATCH
+    assert (install_dir / "Lin-K Lyrics.exe").read_bytes() == before
+    assert not (install_dir / "_internal/krok_helper/new.py").exists()
+
+
+def test_missing_delta_asset_falls_back_without_touching_install(release, tmp_path, monkeypatch):
+    old_app, _new_app, dist, base, _raw, _sig, parsed = release
+    for path in dist.glob("KaraokeStudio-windows-delta-*.zip"):
+        path.unlink()
+    install_dir = tmp_path / "install"
+    shutil.copytree(old_app, install_dir)
+    monkeypatch.setenv("KROK_UPDATE_SOURCE_VERSION", "4.5.1")
+    before = (install_dir / "Lin-K Lyrics.exe").read_bytes()
+    rc = runner.run_v2_update(_args(install_dir, base), _stub(parsed, base), tmp_path / "work", logging.getLogger("t"))
+    assert rc == runner.RC_V2_DOWNLOAD
+    assert (install_dir / "Lin-K Lyrics.exe").read_bytes() == before
+
+
+def test_local_version_not_in_chain_is_refused(release, tmp_path, monkeypatch):
+    old_app, _new_app, _dist, base, _raw, _sig, parsed = release
+    install_dir = tmp_path / "install"
+    shutil.copytree(old_app, install_dir)
+    monkeypatch.setenv("KROK_UPDATE_SOURCE_VERSION", "4.4.0")
+    rc = runner.run_v2_update(_args(install_dir, base), _stub(parsed, base), tmp_path / "work", logging.getLogger("t"))
+    assert rc == runner.RC_V2_REFUSED
+
+
+def test_multi_hop_chain_verifies_pinned_intermediate_manifest(tmp_path, monkeypatch):
+    from tests.updater_v2_fixtures import build_release, copy_previous, key_env, keypair, make_app, make_full_zip, write_legacy_manifest
+
+    seed, public = keypair()
+    key_env(seed, monkeypatch)
+    dist = tmp_path / "dist"
+    dist.mkdir()
+    prev = dist / "prev"
+    prev.mkdir()
+    app1 = make_app(tmp_path / "v1", "one")
+    make_full_zip(app1, prev / "KaraokeStudio-windows.zip")
+    write_legacy_manifest(prev, "4.5.1")
+    app2 = make_app(tmp_path / "v2", "two")
+    make_full_zip(app2, dist / "KaraokeStudio-windows.zip")
+    assert build_release(dist=dist, prev_dir=prev, app=app2, version="4.5.2",
+                         prev_tag="v4.5.1", monkeypatch=monkeypatch) == 0
+    v2_manifest = (dist / "KaraokeStudio-windows-v2.json").read_bytes()
+    v2_delta = (dist / "KaraokeStudio-windows-delta-v4.5.1-to-v4.5.2.zip").read_bytes()
+    copy_previous(dist, prev)
+    write_legacy_manifest(prev, "4.5.2")
+    app3 = make_app(tmp_path / "v3", "three")
+    make_full_zip(app3, dist / "KaraokeStudio-windows.zip")
+    assert build_release(dist=dist, prev_dir=prev, app=app3, version="4.5.3",
+                         prev_tag="v4.5.2", monkeypatch=monkeypatch) == 0
+    raw = (dist / "KaraokeStudio-windows-v2.json").read_bytes()
+    sig = (dist / "KaraokeStudio-windows-v2.json.sig").read_text()
+    parsed = M.parse_manifest(raw, signature=sig, public_key=public)
+
+    # Lay the release assets out like GitHub's tag-scoped download URLs.
+    (dist / "download" / "v4.5.2").mkdir(parents=True)
+    (dist / "download" / "v4.5.2" / "KaraokeStudio-windows-delta-v4.5.1-to-v4.5.2.zip").write_bytes(v2_delta)
+    for tag, assets in (
+        ("v4.5.2", []),
+        ("v4.5.3", ["KaraokeStudio-windows-delta-v4.5.2-to-v4.5.3.zip",
+                    "KaraokeStudio-windows-v2.json", "KaraokeStudio-windows-v2.json.sig"]),
+    ):
+        folder = dist / "download" / tag
+        folder.mkdir(parents=True, exist_ok=True)
+        for name in assets:
+            (folder / name).write_bytes((dist / name).read_bytes())
+    (dist / "download" / "v4.5.2" / "KaraokeStudio-windows-v2.json").write_bytes(v2_manifest)
+
+    install_dir = tmp_path / "install"
+    shutil.copytree(app1, install_dir)
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(_Handler, directory=str(dist)))
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    base = f"http://127.0.0.1:{server.server_port}/download/v4.5.3"
+    try:
+        monkeypatch.setenv("KROK_UPDATE_SOURCE_VERSION", "4.5.1")
+        stub = _stub(parsed, base)
+        args = _args(install_dir, base)
+        args.target_version = "4.5.3"
+        args.target_tag = "v4.5.3"
+        rc = runner.run_v2_update(args, stub, tmp_path / "work", logging.getLogger("t"))
+    finally:
+        server.shutdown()
+        server.server_close()
+    assert rc == 0
+    assert (install_dir / "Lin-K Lyrics.exe").read_bytes() == b"exe:three"

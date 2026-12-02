@@ -106,6 +106,8 @@ if ! command -v "$PYTHON_BIN" >/dev/null 2>&1; then
 fi
 
 ensure_pkg PyInstaller pyinstaller
+# Updater v2 的 HDiffPatch Python 扩展（构建期装进 Updater，不进主程序）。
+ensure_pkg hdiffpatch hdiffpatch==2.6.0
 ensure_pkg PIL pillow
 "$PYTHON_BIN" -m pip install "PyQt6==$PYQT6_BINDING_VERSION" "PyQt6-Qt6==$PYQT6_QT_VERSION" \
   "PyQt6-WebEngine==6.11.0" "PyQt6-WebEngine-Qt6==6.11.0"

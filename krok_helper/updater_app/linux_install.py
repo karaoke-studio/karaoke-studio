@@ -109,6 +109,12 @@ def apply_update(
             except BlockingIOError as error:
                 raise OSError(SourceMessage("另一个更新器正在替换此安装目录的文件")) from error
             _install(app_dir, app_exe, internal_name, new_root, log)
+            # Full replacement invalidates any v2 chain state from a prior
+            # partial install.  Best-effort: the files are already in place.
+            try:
+                (app_dir / internal_name / ".installed_manifest_v2.json").unlink(missing_ok=True)
+            except OSError:
+                pass
         finally:
             os.close(directory)
     except OSError as error:

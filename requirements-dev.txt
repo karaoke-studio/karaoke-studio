@@ -8,6 +8,7 @@ pypinyin==0.55.0
 yt-dlp[default]
 fonttools
 pillow
+hdiffpatch==2.6.0
 
 # Match the production Qt and WebEngine runtime.
 PyQt6==6.11.0

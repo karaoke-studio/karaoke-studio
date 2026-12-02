@@ -33,6 +33,9 @@ if errorlevel 1 (
 )
 
 call :ensure_pkg PyInstaller pyinstaller || exit /b 1
+
+rem Updater v2 的 HDiffPatch Python 扩展（构建期装进 Updater.exe，不进主程序）。
+call :ensure_pkg hdiffpatch hdiffpatch==2.6.0 || exit /b 1
 call :ensure_pyqt6 || exit /b 1
 call :ensure_pkg fontTools fonttools || exit /b 1
 call :ensure_pkg qfluentwidgets "PyQt6-Fluent-Widgets" || exit /b 1
@@ -534,12 +537,8 @@ if errorlevel 1 (
     exit /b 1
 )
 
-echo Creating update archives (full zip + incremental parts + manifest)...
-if defined IS_CI (
-    %PYTHON_BIN% scripts\build_parts.py --require-runtime-reuse
-) else (
-    %PYTHON_BIN% scripts\build_parts.py
-)
+echo Creating canonical all-in-one package (full zip only)...
+%PYTHON_BIN% scripts\build_parts.py
 if errorlevel 1 (
     echo.
     echo Failed to create update archives.

@@ -58,23 +58,25 @@ def sha256(stream):
 
 
 def required_assets(tag):
-    """按各平台实际开始发布的标签确定必需资产，历史标签仍可手动补同步。"""
+    """按各平台实际开始发布的标签确定必需资产，历史标签仍可手动补同步。
+
+    All-in-one 发布只要求完整包；若历史 release 仍带 schema-1 manifest，
+    ``verify_update_files`` 会继续校验 app/runtime part，缺失时不会强行要求。
+    """
     version = tuple(map(int, tag[1:].split(".")))
-    archives = []
     required = set()
     if version >= (3, 0, 1):
-        archives.append(f"{ASSET_BASE}.zip")
+        required.add(f"{ASSET_BASE}.zip")
+        required.add(f"{ASSET_BASE}.zip.sha256")
     if version >= (3, 0, 2, 1):
         required.add("KaraokeStudio-macos.zip")
-    if version >= (4, 0, 0):
-        required.add(f"{ASSET_BASE}.json")
-        archives.extend((f"{ASSET_BASE}-app.zip", f"{ASSET_BASE}-runtime.zip"))
     if version >= (4, 5, 0):
-        archives.append("KaraokeStudio-linux.zip")
+        required.add("KaraokeStudio-linux.zip")
     if version >= (4, 5, 1):
-        archives.append("KaraokeStudio-linux.tar.xz")
-    for name in archives:
-        required.update((name, f"{name}.sha256"))
+        required.add("KaraokeStudio-linux.tar.xz")
+    for name in ("KaraokeStudio-linux.zip", "KaraokeStudio-linux.tar.xz"):
+        if name in required:
+            required.add(f"{name}.sha256")
     return required
 
 
@@ -149,6 +151,53 @@ def verify_update_files(directory, tag, expected):
             raise ValueError(f"清单 {part} 与安装包 {name} 的内容 SHA-256 不符")
 
 
+def verify_v2_assets(directory, tag, expected):
+    """可选校验 v2 清单与差分包；旧版本没有 v2 资产时跳过。"""
+    for asset_base, platform in (("KaraokeStudio-windows", "windows-x64"),
+                                 ("KaraokeStudio-linux", "linux-x64")):
+        manifest_name = f"{asset_base}-v2.json"
+        if manifest_name not in expected:
+            continue
+        sig_name = manifest_name + ".sig"
+        if sig_name not in expected:
+            raise ValueError(f"{manifest_name} 缺少签名附件")
+        try:
+            payload = json.loads((directory / manifest_name).read_text(encoding="utf-8"))
+        except ValueError as exc:
+            raise ValueError(f"{manifest_name} 不是合法 JSON") from exc
+        if (not isinstance(payload, dict) or payload.get("schema") != 2
+                or payload.get("platform") != platform or payload.get("version") != tag[1:]
+                or payload.get("tag") != tag):
+            raise ValueError(f"{manifest_name} 的 schema、平台或版本与版本 {tag} 不符")
+        files = payload.get("files")
+        if not isinstance(files, dict) or not files:
+            raise ValueError(f"{manifest_name} 的 files 为空")
+        full = payload.get("full")
+        if not isinstance(full, dict):
+            raise ValueError(f"{manifest_name} 缺少 full")
+        full_name = full.get("asset")
+        if full_name not in expected:
+            raise ValueError(f"{manifest_name} 指向的全量包不在附件中：{full_name!r}")
+        if (type(full.get("size")) is not int or full["size"] != expected[full_name][0]
+                or full.get("sha256") != expected[full_name][1]):
+            raise ValueError(f"{manifest_name} 的 full 与全量包 {full_name} 不符")
+        chain = payload.get("chain")
+        if not isinstance(chain, list) or not 1 <= len(chain) <= 10:
+            raise ValueError(f"{manifest_name} 的 chain 无效")
+        if chain[-1].get("version") != payload.get("version"):
+            raise ValueError(f"{manifest_name} 的 chain 末尾版本不符")
+        deltas = [entry.get("delta") for entry in chain if entry.get("delta") is not None]
+        if payload.get("delta") is not None:
+            deltas.append(payload["delta"])
+        for delta in deltas:
+            name = delta.get("asset") if isinstance(delta, dict) else None
+            if name not in expected:
+                raise ValueError(f"{manifest_name} 指向的差分包不在附件中：{name!r}")
+            if (type(delta.get("size")) is not int or delta["size"] != expected[name][0]
+                    or delta.get("sha256") != expected[name][1]):
+                raise ValueError(f"{manifest_name} 的差分包 {name} 大小或 SHA-256 不符")
+
+
 def prepare(repo, tag, directory):
     """先下载并验证全部源文件，再允许创建或修改 CNB 草稿。"""
     raw = subprocess.check_output(["gh", "api", f"repos/{repo}/releases/tags/{tag}"])
@@ -169,6 +218,22 @@ def prepare(repo, tag, directory):
     missing = required_assets(tag) - expected.keys()
     if missing:
         raise ValueError(f"{tag} 的 GitHub Release 缺少必需附件：" + "、".join(sorted(missing)))
+    # Historical releases without v2 assets keep the old schema-1 part contract.
+    # An all-in-one release is identified by the signed v2 manifest.
+    v2_name = f"{ASSET_BASE}-v2.json"
+    if v2_name not in expected:
+        legacy_required = {
+            f"{ASSET_BASE}.json",
+            f"{ASSET_BASE}-app.zip", f"{ASSET_BASE}-app.zip.sha256",
+            f"{ASSET_BASE}-runtime.zip", f"{ASSET_BASE}-runtime.zip.sha256",
+        }
+        missing_legacy = legacy_required - expected.keys()
+        if missing_legacy:
+            raise ValueError(f"{tag} 的 GitHub Release 缺少必需附件：" + "、".join(sorted(missing_legacy)))
+    else:
+        for name in (v2_name + ".sig",):
+            if name not in expected:
+                raise ValueError(f"{tag} 的 GitHub Release 缺少必需附件：{name}")
     subprocess.run(["gh", "release", "download", tag, "--repo", repo, "--dir", str(directory)], check=True)
     if {p.name for p in directory.iterdir()} != set(expected):
         raise ValueError("下载结果与 GitHub Release 附件列表不同")
@@ -178,6 +243,7 @@ def prepare(repo, tag, directory):
             if path.stat().st_size != size or sha256(stream) != digest:
                 raise ValueError(f"{name} 未通过 GitHub 完整性校验")
     verify_update_files(directory, tag, expected)
+    verify_v2_assets(directory, tag, expected)
     return release, expected
 
 
