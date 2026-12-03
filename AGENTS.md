@@ -21,6 +21,12 @@
 
 7. **Skia 实施连续推进**（2026-11-18 用户要求）：验收、提交和推送后直接接下一批，直到当前任务完成、额度耗尽或出现需要用户决定的阻塞。普通小改动跑本地相关用例，完整双架构 Mac CI 集中在阶段收口；涉及 Metal、Qt 预览或打包的改动及时验证相应路径。可以在 CI 后台运行时推进独立任务。
 
+8. **Skia 是字幕画面的唯一标准**（2026-12-03 用户明令，优先于 §9 中所有按 D2D/Painter 对齐或对照的描述）：
+   字幕渲染只维护 Skia 后端，出问题只在 Skia 修，不再修 D2D 与 CPU QPainter，也不再以“与 D2D 一致”作为验收条件。
+   不固化 D2D 参考图，也不做 Skia 自身的画面快照基准：画面改了就改了，由现有功能测试保证功能正常；
+   画面对照只保留 Skia CPU（Raster）与 Skia GPU 互对。旧渲染器在退役前仍按第 5 条作为回退随包分发，
+   但何时关闭回退、退役 D2D/Painter 仍须用户另行明确下令。
+
 ---
 
 ## 1. 这是什么
@@ -276,8 +282,9 @@ git submodule status
    公共核心与平台适配边界、Vulkan/Metal、完整功能迁移、P00-P12 任务与验收。
    该文档是待实施计划，不代表已切换生产后端；当前 GPU 默认与 G6 状态仍以下方关键约束为准。
    Skia 迁移最终目标（2026-11-14 用户明确）：Windows/Linux Vulkan、macOS Metal，
-   CPU fallback 也使用同核心的 Skia Raster；不以 QPainter 做迁移画面对照，
-   只做 D2D GPU–Skia GPU 与 Skia CPU–Skia GPU 对照。旧路径退役须等待用户明确授权。
+   CPU fallback 也使用同核心的 Skia Raster；不以 QPainter 做迁移画面对照。
+   2026-12-03 起也不再以 D2D GPU 作画面对照，只做 Skia CPU–Skia GPU 互对（§0 第 8 条）；
+   下文按 D2D 对齐的记录均为历史。旧路径退役须等待用户明确授权。
 
    当前源码已接通 P09 正式浮窗直画与 P10 五种导出格式。功能组合以实施计划 §8 的清单和
    §14 的最新验证为准。下面 P04–P05 段落中的子集限制记录各批次引入时的边界。
@@ -291,7 +298,7 @@ git submodule status
    `validateSkiaIrEnvelope` 只校验数据本身（版本、必需对象、数值范围、引用存在）。
    真正未实现的输入（如彩色 emoji、未验证的复杂文字码位）才在单处明确拒绝。
    新增功能时不要再加“声明 X 必须同时声明 Y”的交叉校验，也不要用
-   `(void)0 /* composition gate lifted */` 这类空判断；画面正确性由 D2D 实拍对照验证。
+   `(void)0 /* composition gate lifted */` 这类空判断；画面以 Skia 自身为准（§0 第 8 条）。
 
    P01 的独立构建入口已实现：`scripts/build_skia_renderer.py`，锁文件为
    `native/subtitle_renderer/skia.lock.json`。它构建 C++ Skia 基础层和 GPU/Raster
@@ -545,14 +552,13 @@ git submodule status
 ### 关键约束
 
 - **引擎选型已定**：离屏栅格化 + ffmpeg rawvideo pipe，不改成 ASS/libass 主路径。
-- **GPU（Direct2D）是主渲染口径**：Windows 交互会话默认开启 GPU 直画上屏（G6 DirectComposition），
-  不可用时回退 G5 shared-memory 预览，并默认
-  启用 GPU 字幕导出，改动以 GPU 表现为准。CPU QPainter 保留为 fallback（无 GPU / 非 Windows /
-  GPU 初始化失败）与离线校验路径，**不再是判定正确性的 oracle**。2026-11-13 用户明确要求
-  G6 开关默认开启；保留用户手动关闭的偏好和环境变量覆盖。
-- **两条后端必须给出同一布局结果**，出现分歧时按 `layout_semantics` 对应的语义判对错
-  （`n3_1074` 以 N3 10.74 逆向结论为准，`legacy` 以旧工程既有画面为准），不要因为"GPU 是主口径"
-  就直接把 GPU 的现状当成正确答案——行网格属于页级量，任何依赖行内容的实现都要先存疑。
+- **Skia 是唯一渲染口径**（2026-12-03 用户明令，§0 第 8 条）：改动以 Skia 表现为准，只维护 Skia。
+  D2D（Windows G6 直画默认开启、G5 shared-memory 预览兜底，保留用户关闭偏好与环境变量覆盖）和
+  CPU QPainter 只作为 §0 第 5 条的回退随包，不再修复，也不是判定正确性的 oracle。
+- **布局按 `layout_semantics` 判对错，不以旧渲染器为准**：`n3_1074` 以 N3 10.74 逆向结论为准，
+  `legacy` 以 Skia 现行画面为准；旧工程在 Skia 下与旧渲染器的换行、分页差异不算缺陷，也不要求
+  旧渲染器与 Skia 布局一致。不要把 Skia 的现状直接当成 N3 语义的正确答案——行网格属于页级量，
+  任何依赖行内容的实现都要先存疑。
 - **背景缩放以预览为主口径、预览与导出必须严格一致**（2026-08-23 用户拍板）：视频背景固定
   contain（等比缩放完整放入 + 纯黑边，预览 `KeepAspectRatio` + 黑底矩形 = 导出
   `scale=decrease + pad=black`）；静态图/图片序列按 `BackgroundSource.image_fit` 选
