@@ -54,7 +54,7 @@ from krok_helper.subtitle_render.engine.render.effects.visual_exit import paint_
 
 from krok_helper.subtitle_render.domain.models import Style
 from krok_helper.subtitle_render.domain.paint import KaraokeColors, KaraokeColorState
-from krok_helper.subtitle_render.engine.render.effects.fills import (
+from krok_helper.subtitle_render.engine.render.fill_brushes import (
     brush_for_fill,
     fill_brush_rect,
 )

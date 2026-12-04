@@ -6,7 +6,7 @@ from PyQt6.QtCore import QRectF
 from PyQt6.QtGui import QFont, QImage, QPainterPath
 
 from krok_helper.subtitle_render.domain.paint import MATERIAL_KINDS, STATIC_MATERIAL_KINDS, PaintFill
-from krok_helper.subtitle_render.engine.render.effects.fills import (
+from krok_helper.subtitle_render.engine.render.fill_brushes import (
     brush_for_fill,
     fill_is_alpha,
     material_brush_override,
@@ -272,7 +272,7 @@ def test_inverse_grunge_size_and_density_change_different_properties() -> None:
 
 def test_inverse_grunge_custom_spot_color_and_alpha_share_the_fixed_mask() -> None:
     from dataclasses import replace
-    from krok_helper.subtitle_render.engine.render.effects.fills import fill_signature
+    from krok_helper.subtitle_render.engine.render.fill_brushes import fill_signature
     from krok_helper.subtitle_render.engine.render.skia_lower_ir import _material_payload
 
     automatic = PaintFill(mode="material", color="#FF7C12", material_kind="inverse_grunge")

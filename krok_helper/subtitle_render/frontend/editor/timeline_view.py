@@ -63,14 +63,17 @@ from qfluentwidgets import (
 
 from krok_helper.qfluent_compat import hide_fluent_tooltip, show_fluent_tooltip
 from krok_helper.qt_ui_font import windows_ui_font
-from krok_helper.subtitle_render.engine.render.adapters.timeline_projection import (
+from krok_helper.subtitle_render.engine.layout.display.skia_diagnostics import utopia_timing_key
+from krok_helper.subtitle_render.engine.layout.display.timeline_display import (
     TimelineDisplay,
     TimelineRow,
     TimelineWipeWarning,
-    resolve_utopia_visual_intervals,
-    source_char_intervals,
 )
-from krok_helper.subtitle_render.engine.layout.display.skia_diagnostics import utopia_timing_key
+# Legacy fallback while Skia has not measured the track; goes with the old renderers.
+from krok_helper.subtitle_render.engine.render.adapters.timeline_projection import (
+    resolve_utopia_visual_intervals,
+)
+from krok_helper.subtitle_render.engine.timing.timeline import source_char_intervals
 from krok_helper.subtitle_render.frontend.widgets.theme import palette, themed
 from krok_helper.subtitle_render.domain.effect_catalog import effect_label
 from krok_helper.subtitle_render.domain.timing import (

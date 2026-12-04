@@ -48,7 +48,7 @@ from krok_helper.subtitle_render.domain.paint import (
     KaraokeColorState,
     PaintFill,
 )
-from krok_helper.subtitle_render.engine.render.effects.fills import brush_for_fill
+from krok_helper.subtitle_render.engine.render.fill_brushes import brush_for_fill
 from krok_helper.subtitle_render.engine.fx.particles import (
     FALL_CHAR_SEED_SALT,
     PAW_STAMP_LIFE_MS,

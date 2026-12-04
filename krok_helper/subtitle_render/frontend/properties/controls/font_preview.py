@@ -77,7 +77,7 @@ from krok_helper.subtitle_render.engine.style.style_preview import (
     ruby_stroke_width as _ruby_stroke_width,
 )
 from krok_helper.subtitle_render.frontend.widgets.theme import palette, themed
-from krok_helper.subtitle_render.engine.render.effects.fills import (
+from krok_helper.subtitle_render.engine.render.fill_brushes import (
     brush_for_fill as _brush_for_fill,
     fill_brush_rect as _fill_brush_rect,
     material_brush_override as _material_brush_override,
@@ -500,7 +500,7 @@ class _FontSampleCanvas(QWidget):
             "gradient_radial",
             "split_vertical",
         }:
-            from krok_helper.subtitle_render.engine.render.effects.fills import (
+            from krok_helper.subtitle_render.engine.render.fill_brushes import (
                 brush_for_fill,
             )
 

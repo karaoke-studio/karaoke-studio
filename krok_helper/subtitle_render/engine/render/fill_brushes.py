@@ -1,4 +1,8 @@
-"""Paint-fill brushes, signatures, and their bounded resource caches."""
+"""Qt brushes for paint fills, their signatures and bounded caches.
+
+Shared by the editor's colour swatches and the CPU painter; it is not part
+of the Painter-only ``effects`` package.
+"""
 
 from __future__ import annotations
 

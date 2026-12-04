@@ -142,7 +142,7 @@ from krok_helper.subtitle_render.engine.render.adapters.layout_diagnostics impor
     timeline_display_for_style,
     layout_timing_diagnostics_for_style,
 )
-from krok_helper.subtitle_render.engine.render.adapters.timeline_projection import (
+from krok_helper.subtitle_render.engine.layout.display.timeline_display import (
     timeline_display_for_style as project_timeline_display,
 )
 from krok_helper.subtitle_render.engine.render_progress import (

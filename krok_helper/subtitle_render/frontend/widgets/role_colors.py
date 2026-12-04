@@ -10,7 +10,7 @@ from PyQt6.QtGui import QColor, QIcon, QIconEngine, QPainter, QPainterPath, QPen
 
 from krok_helper.subtitle_render.domain.models import Style, SubtitleStyleScheme
 from krok_helper.subtitle_render.domain.paint import MATERIAL_KIND_LABELS, KaraokeColorState, PaintFill
-from krok_helper.subtitle_render.engine.render.effects.fills import (
+from krok_helper.subtitle_render.engine.render.fill_brushes import (
     brush_for_fill,
     cached_fill_image,
     fill_signature,

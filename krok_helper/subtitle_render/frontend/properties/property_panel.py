@@ -91,16 +91,11 @@ from krok_helper.subtitle_render.domain.band_presets import (
     preset_id_for_image,
     resolve_band_render_image,
 )
-from krok_helper.subtitle_render.frontend.properties.band_preview_dialog import (
-    real_band_pixmap,
-)
-from krok_helper.subtitle_render.engine.render.elements.band import (
+from krok_helper.subtitle_render.engine.render.band_assets import (
     band_artwork,
-    band_source,
     band_spec,
-    paint_band,
 )
-from krok_helper.subtitle_render.engine.render.elements.scanline_image import (
+from krok_helper.subtitle_render.engine.fx.scanline_image_asset import (
     scanline_image_available,
 )
 from krok_helper.subtitle_render.domain.paint import (
@@ -7177,16 +7172,9 @@ class PropertyPanel(QWidget):
             )
             if index >= 0:
                 stroke_pos_combo.setCurrentIndex(index)
-        real_preview = getattr(self, "_line_band_real_preview", None)
+        real_preview = getattr(self, "_line_band_real_preview_driver", None)
         if real_preview is not None:
-            real_preview.setPixmap(
-                real_band_pixmap(
-                    style,
-                    int(getattr(self, "_output_height", 1080)),
-                    420,
-                    max_height=120,
-                )
-            )
+            real_preview.set_style(style, int(getattr(self, "_output_height", 1080)))
         preview = getattr(self, "_line_band_preview", None)
         if preview is not None:
             panel_preview = getattr(preview, "set_style", None)

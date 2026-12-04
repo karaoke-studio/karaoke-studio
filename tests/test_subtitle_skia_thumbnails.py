@@ -369,3 +369,48 @@ def test_font_sample_falls_back_to_the_legacy_worker(application, fonts):
     finally:
         service.shutdown()
         canvas.deleteLater()
+
+
+def _band_style(**overrides):
+    return Style(font_size_px=60, line_band_enabled=True, line_band_image="preset:plain_round",
+                 line_band_tint="#2E7DFF", line_band_tint_strength_pct=100, **overrides)
+
+
+def test_line_band_clip_draws_the_band_around_the_sample_lyric(binary, application):
+    from krok_helper.subtitle_render.frontend.properties.controls.skia_thumbnail_clips import (
+        LINE_BAND_TIME_MS, line_band_clip,
+    )
+
+    plain = _render(line_band_clip(replace(_band_style(), line_band_enabled=False)))
+    banded = _render(line_band_clip(_band_style()))
+    image = banded.frame_at(LINE_BAND_TIME_MS)
+    # Cropped to the band, which is wider and taller than the bare lyric.
+    lyric = plain.frame_at(LINE_BAND_TIME_MS)
+    assert image.width() > lyric.width() and image.height() > lyric.height()
+    # The tinted band is blue above the readings, where no glyph covers it.
+    top = image.pixelColor(image.width() // 2, 8)
+    assert top.alpha() > 100 and top.blue() > top.red() + 40
+
+
+def test_line_band_preview_shows_skia_and_falls_back_to_the_legacy_drawing(skia_service, application):
+    from PyQt6.QtWidgets import QLabel
+
+    from krok_helper.subtitle_render.frontend.properties import band_preview_dialog
+
+    label = QLabel()
+    driver = band_preview_dialog.LineBandRealPreview(label)
+    legacy = []
+    original = band_preview_dialog.real_band_pixmap
+    band_preview_dialog.real_band_pixmap = lambda *a, **k: legacy.append(a) or original(*a, **k)
+    try:
+        driver.set_style(_band_style())
+        assert legacy  # shown while the Skia frame is pending
+        _wait(application, lambda: driver._skia.ready)
+        pixmap = label.pixmap()
+        assert pixmap.width() <= 420 * pixmap.devicePixelRatio() and pixmap.height() > 40
+        count = len(legacy)
+        driver.set_style(replace(_band_style(), line_band_enabled=False))
+        assert len(legacy) == count + 1 and not driver._skia.active
+    finally:
+        band_preview_dialog.real_band_pixmap = original
+        label.deleteLater()

@@ -21,7 +21,7 @@ from PyQt6.QtWidgets import (
 
 from krok_helper.qt_ui_font import windows_ui_font
 from krok_helper.subtitle_render.domain.models import Style
-from krok_helper.subtitle_render.engine.render.elements.band import (
+from krok_helper.subtitle_render.engine.render.band_assets import (
     band_artwork,
     band_spec,
 )

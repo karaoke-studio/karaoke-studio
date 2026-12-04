@@ -16,7 +16,7 @@ from krok_helper.subtitle_render.engine.style.style_semantics import effective_k
 from krok_helper.subtitle_render.native.skia_thumbnails import (
     ThumbnailClip, thumbnail_logical_size, thumbnail_style,
 )
-from .preview_samples import ANIMATION_PREVIEW_SING_DURATION_MS, sample_lyric_track
+from .preview_samples import ANIMATION_PREVIEW_LYRIC, ANIMATION_PREVIEW_SING_DURATION_MS, sample_lyric_track
 
 # Main font size the mock previews draw at; thumbnails keep that scale.
 THUMBNAIL_FONT_PX = 23.0
@@ -251,7 +251,41 @@ def font_sample_clip(style, script: str, dpr: float) -> ThumbnailClip:
                          times_ms=(FONT_SAMPLE_TIME_MS,), duration_ms=end + 2000)
 
 
+LINE_BAND_TIME_MS = 1000
+_LINE_BAND_ORIGIN_MS = 2000
+LINE_BAND_PREVIEW_MAX = (840, 240)
+
+
+def line_band_clip(style) -> ThumbnailClip:
+    """The sample lyric on its line band, before it starts singing.
+
+    The band is drawn around the lyric exactly as in the final video (paddings,
+    caps, tint, stroke, shadow and glow); motion effects stay off. The canvas
+    only has to hold the band: the result is cropped to the drawn pixels.
+    """
+    track = sample_lyric_track(_LINE_BAND_ORIGIN_MS, display_start_ms=0,
+                               display_end_ms=_LINE_BAND_ORIGIN_MS + SING_TOTAL_MS)
+    clip_style = thumbnail_style(style, entry_anim="none", exit_anim="none", karaoke_anim="none",
+                                 karaoke_stroke_flash=False, scanline_enabled=False, sing_fx="none",
+                                 post_filter_enabled=False)
+    size = max(float(getattr(style, "font_size_px", 0) or 0), 1.0)
+    effect = max((int(getattr(style, f"line_band_{kind}_size_px", 0) or 0)
+                  for kind in ("shadow", "stroke", "glow")), default=0)
+    effect += abs(int(getattr(style, "line_band_shadow_distance_px", 0) or 0))
+    pad_x = int(style.line_band_pad_left_px) + int(style.line_band_pad_right_px)
+    pad_y = (int(style.line_band_pad_top_px) + int(style.line_band_pad_bottom_px)
+             + 2 * abs(int(style.line_band_offset_y_px)))
+    width = size * (len(ANIMATION_PREVIEW_LYRIC) + 2) + max(pad_x, 0) + 4 * effect
+    height = size * 4 + max(pad_y, 0) + 4 * effect
+    band_height = max(size * 1.5 + max(pad_y, 0), 1.0)
+    dpr = min(LINE_BAND_PREVIEW_MAX[0] / width, LINE_BAND_PREVIEW_MAX[1] / band_height, 2.0)
+    return ThumbnailClip(track=track, style=clip_style, logical_size=(max(round(width), 1), max(round(height), 1)),
+                         dpr=max(dpr, 0.02), times_ms=(LINE_BAND_TIME_MS,),
+                         duration_ms=_LINE_BAND_ORIGIN_MS + SING_TOTAL_MS)
+
+
 __all__ = [
+    "LINE_BAND_TIME_MS", "line_band_clip",
     "AnimationLoop", "FRAME_STEP_MS", "SINGING_CATEGORIES", "SING_TOTAL_MS", "THUMBNAIL_FONT_PX",
     "FONT_SAMPLE_TIME_MS", "animation_clip", "animation_loop", "font_sample_clip", "lit_clip", "lit_time_at", "sing_time_at", "singing_clip",
     "singing_overrides", "sung_lyric_clip", "sung_time_at", "zoom_pulse_clip",

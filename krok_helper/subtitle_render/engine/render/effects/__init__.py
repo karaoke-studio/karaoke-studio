@@ -1,6 +1,6 @@
 """Shared visual-effect geometry and painting primitives."""
 
-from krok_helper.subtitle_render.engine.render.effects.fills import (
+from krok_helper.subtitle_render.engine.render.fill_brushes import (
     HARD_BAND_BRUSH_CACHE,
     IMAGE_BRUSH_CACHE,
     IMAGE_FILL_CACHE,

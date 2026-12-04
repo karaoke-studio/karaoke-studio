@@ -62,6 +62,7 @@ from krok_helper.subtitle_render.frontend.properties.controls.layout import (
 )
 from krok_helper.subtitle_render.frontend.properties.pages.timing import timing_spin
 from krok_helper.subtitle_render.frontend.properties.controls.lit_bpm import LitBpmControls
+from krok_helper.subtitle_render.frontend.properties.band_preview_dialog import LineBandRealPreview
 from krok_helper.subtitle_render.frontend.properties.controls.widgets import (
     LineBandCapPreview,
     SubGroup,
@@ -1457,6 +1458,7 @@ class EffectsPropertyPageBuilder:
         bind(host._line_band_real_preview.setToolTip, "真实效果（与成片同一比例尺：端点缩放、中段铺法、上色、整图投影"
             "发光），随参数实时刷新。")
         layout.addWidget(host._line_band_real_preview)
+        host._line_band_real_preview_driver = LineBandRealPreview(host._line_band_real_preview)
 
         # 端点不再单独给数字输入框：直接在预览图上拖把手（用户口径
         # 2026-10-24）。保留属性名占位，同步代码按存在性判断，缺控件也不会崩。

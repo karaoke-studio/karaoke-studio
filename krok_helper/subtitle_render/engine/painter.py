@@ -4167,7 +4167,7 @@ def _fx_particle_brush(fill) -> QBrush:
     """精灵烘焙用的层笔刷：线性渐变按签名缓存；solid/split/image 直通
     （split 在 fills 侧已缓存、image 自管失效、solid 构造极廉价）。"""
 
-    from krok_helper.subtitle_render.engine.render.effects.fills import (
+    from krok_helper.subtitle_render.engine.render.fill_brushes import (
         linear_gradient_brush,
     )
 

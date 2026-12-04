@@ -3140,8 +3140,8 @@ def test_render_effect_metrics_have_one_painter_free_owner() -> None:
 
 def test_render_fill_effects_own_brushes_and_resource_caches() -> None:
     owner = f"{PACKAGE}.engine.render.effects"
-    fills_owner = f"{owner}.fills"
-    fills_path = ROOT / "engine/render/effects/fills.py"
+    fills_owner = f"{PACKAGE}.engine.render.fill_brushes"
+    fills_path = ROOT / "engine/render/fill_brushes.py"
     painter_path = ROOT / "engine/painter.py"
     painter_tree = ast.parse(painter_path.read_text(encoding="utf-8-sig"))
     function_names = {
@@ -5531,6 +5531,67 @@ def test_skia_modules_load_without_legacy_renderer_modules() -> None:
     loaded = json.loads(completed.stdout.strip().splitlines()[-1])
 
     assert [name for name in loaded if _is_legacy_renderer_module(name)] == []
+
+
+# Editor modules that still import a legacy renderer module, and what each
+# imports. Thumbnail mocks and the band drawing are fallbacks while Skia is
+# off or cannot draw (removed when the fallback closes); the timeline's Qt
+# Utopia estimate is the same kind of fallback; main window, preview panel and
+# player go with the preview-window split.
+_EDITOR_LEGACY_IMPORTS = {
+    "frontend.dialogs.export_clip": {"frontend.preview.preview_view"},
+    "frontend.editor.timeline_view": {"engine.render.adapters.timeline_projection"},
+    "frontend.main_window": {
+        "engine.render.adapters.layout_diagnostics",
+        "frontend.preview.preview_async",
+        "frontend.preview.preview_view",
+        "native.backend",
+    },
+    "frontend.preview.player_window": {"frontend.preview.preview_view"},
+    "frontend.preview.workspace": {"frontend.preview.preview_view"},
+    "frontend.properties.band_preview_dialog": {"engine.render.elements.band"},
+    "frontend.properties.controls.animation_preview": {
+        "engine.render.core.animator",
+        "engine.render.effects.metrics",
+        "engine.render.effects.noise",
+        "engine.render.effects.visual_exit",
+        "engine.render.elements.horizontal.transitions",
+    },
+    "frontend.properties.controls.effect_preview": {
+        "engine.render.effects.energy_pulse",
+        "engine.render.elements.horizontal.scanline",
+        "engine.render.elements.horizontal.transitions",
+        "engine.render.elements.signal",
+    },
+    "frontend.properties.controls.font_preview": {"engine.render.effects.metrics"},
+}
+
+
+def test_editor_imports_legacy_renderer_modules_only_where_listed() -> None:
+    modules = set(_module_files())
+
+    def owner(target: str) -> str:
+        parts = target.split(".")
+        for end in range(len(parts), 0, -1):
+            candidate = ".".join(parts[:end])
+            if candidate in modules:
+                return candidate
+        return target
+
+    found: dict[str, set[str]] = {}
+    for path in (ROOT / "frontend").rglob("*.py"):
+        module = _module_name(path)
+        if _is_legacy_renderer_module(module):
+            continue
+        legacy = {
+            owner(target).removeprefix(f"{PACKAGE}.")
+            for target in _import_targets(module, path)
+            if _is_legacy_renderer_module(target)
+        }
+        if legacy:
+            found[module.removeprefix(f"{PACKAGE}.")] = legacy
+
+    assert found == _EDITOR_LEGACY_IMPORTS
 
 
 def test_fx_semantics_never_import_legacy_renderer_modules() -> None:
