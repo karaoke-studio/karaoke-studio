@@ -40,8 +40,7 @@ void PreparedScene::drawLine(SkCanvas& canvas, const Line& line, int tMs, bool t
     const auto placement = line.translationAt(tMs);
     const auto paintShift = SkPoint::Make(animation.dx + placement.x(), animation.dy + placement.y());
     const SignalTransition signalTransition{line.characterFade, line.characterGeometry, line.singingScale,
-                                            line.utopiaTransition, line.characterMotionCenter, line.startMs, line.endMs,
-                                            line.volumeSignal ? line.volumeSignal->singingStartMs : 0};
+                                            line.utopiaTransition, line.characterMotionCenter, line.startMs, line.endMs};
     const bool decoratedLamp = line.shapeSignal && line.shapeSignal->decoration;
     const auto drawDecoratedLamp = [&] {
         const auto entry = line.animation.entryAt(tMs, line.startMs);

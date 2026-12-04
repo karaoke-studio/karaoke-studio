@@ -11,7 +11,28 @@ struct SignalTransition {
     const UtopiaTransition& utopia;
     std::optional<float> lineCenter;
     int startMs, endMs;
-    int volumeSingingStartMs;
+
+    CharacterTransformState volumeAt(int time, int index, int count, float x, float y,
+                                     const CharacterPivot& groupPivot, std::int64_t doneMs) const {
+        // Filling and entry stay per bar; every exit uses the whole group as one character.
+        auto group = fade;
+        const int fadeSide = group.side(time, startMs, endMs);
+        if (fadeSide > 0) {
+            group.delay = 0;
+            return characterTransformAt(group, time, startMs, endMs, 0, 1, groupPivot);
+        }
+        if (fadeSide < 0) return at(time, index, count, x, y);
+        if (geometry.exitMs > 0 && time >= geometry.exitStart(endMs))
+            return geometry.at(time, startMs, endMs, 0, 1, groupPivot, lineCenter);
+        if (geometry.inEntryWindow(time, startMs)) return at(time, index, count, x, y);
+        if (utopia.inEntryWindow(time, startMs)) return at(time, index, count, x, y);
+        if (utopia.leave && time > doneMs) {
+            // The signal's flash/fill clock, not the lyric's last character, ends its singing.
+            const auto elapsed = int(std::min<std::int64_t>(std::int64_t(time) - doneMs, 750));
+            return utopia.exitAt(elapsed, groupPivot, 1.f, UtopiaTransition::ExitMatrix::Signal);
+        }
+        return {};
+    }
 
     CharacterTransformState at(int time, int index, int count, float x, float y, bool entryOnly = false) const {
         auto group = fade;
@@ -27,12 +48,6 @@ struct SignalTransition {
                                entryOnly ? std::nullopt : lineCenter, entryOnly);
         if (utopia.inEntryWindow(time, startMs))
             return UtopiaTransition::entryAt(time, startMs, index, count, x, y);
-        if (!entryOnly && utopia.leave) {
-            const auto span = std::max(fade.singingEnd - volumeSingingStartMs, 0);
-            const int done = volumeSingingStartMs + int(float(std::int64_t(span) * index) / std::max(count - 1, 1));
-            if (time > done)
-                return utopia.exitAt(time - done, pivot, 1.f, UtopiaTransition::ExitMatrix::Signal);
-        }
         return {};
     }
 

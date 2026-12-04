@@ -137,7 +137,6 @@ std::optional<::subtitle::skia::VolumeSignal> resolveVolumeSignal(
         throw BackendError("Skia 音量柱参数超限");
     using namespace ::subtitle::skia;
     VolumeSignal signal{clock};
-    signal.singingStartMs = line.startMs;
     signal.opacity = style.volumeEnabled ? style.volumeOpacity : style.litOpacity;
     signal.strokeWidth = geometry.strokeExtent;
     signal.palette = {{{argb(style.volumeFill), argb(style.volumeStroke)},

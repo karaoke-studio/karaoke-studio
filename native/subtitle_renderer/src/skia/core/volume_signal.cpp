@@ -5,13 +5,23 @@
 #include "include/core/SkPaint.h"
 
 namespace subtitle::skia {
+namespace {
+CharacterPivot volumePivot(const VolumeSignal& signal) {
+    SkRect bounds = signal.bars.front().rect.rect();
+    for (const auto& bar : signal.bars) bounds.join(bar.rect.rect());
+    return {bounds.centerX(), bounds.centerX(), bounds.centerY()};
+}
+}
+
 void VolumeSignal::drawTransitionHalo(SkCanvas& canvas, int time, const SignalTransition& transition) const {
     const auto state = krok::subtitle::native::volumeSignalState(clock, time);
     if (!state.visible || state.opacity <= 0) return;
+    const auto group = volumePivot(*this);
     for (int index = 0; index < clock.count; ++index) {
         const auto& rect = bars[index].rect;
         const auto& box = rect.rect();
-        const auto pose = transition.at(time, index, clock.count, box.centerX(), box.centerY());
+        const auto pose = transition.volumeAt(time, index, clock.count, box.centerX(), box.centerY(),
+                                              group, clock.endMs);
         if (pose.glowAlpha <= 0) continue;
         const auto contour = SkPath::RRect(rect);
         drawCharacterHalo(canvas, pose.transformed ? contour.makeTransform(pose.matrix) : contour, pose,
@@ -22,6 +32,7 @@ void VolumeSignal::drawTransitionHalo(SkCanvas& canvas, int time, const SignalTr
 void VolumeSignal::draw(SkCanvas& canvas, int time, const SignalTransition& transition, SkPoint paintShift) const {
     const auto state = krok::subtitle::native::volumeSignalState(clock, time);
     if (!state.visible || state.opacity <= 0 || opacity <= 0) return;
+    const auto group = volumePivot(*this);
     SkAutoCanvasRestore flashLayer(&canvas, false);
     if (state.opacity < 1) canvas.saveLayerAlphaf(nullptr, state.opacity);
     const auto brushOrigin = SkMatrix::Translate(paintShift.x(), paintShift.y());
@@ -31,7 +42,8 @@ void VolumeSignal::draw(SkCanvas& canvas, int time, const SignalTransition& tran
     const std::array glowBrushes{shaderAt(palette[0].glowImage), shaderAt(palette[1].glowImage)};
     const auto poseAt = [&](int index) {
         const auto& box = bars[index].rect.rect();
-        auto pose = transition.at(time, index, clock.count, box.centerX(), box.centerY());
+        auto pose = transition.volumeAt(time, index, clock.count, box.centerX(), box.centerY(),
+                                        group, clock.endMs);
         if (decorated && transition.singingScale.zoomPulse) {
             const auto start = std::int64_t(state.fillDurationMs * index / clock.count);
             const auto end = std::int64_t(state.fillDurationMs * (index + 1) / clock.count);
