@@ -5,6 +5,9 @@ margin warnings, timing diagnostics and timeline windows describe what Skia
 actually draws. Callers must pass the exact track and style the geometry was
 prepared for; line identity maps display lines back to measured lines.
 """
+from krok_helper.subtitle_render.domain.models import effective_karaoke_animation
+from krok_helper.subtitle_render.engine.guide.semantics import render_line_with_guide_symbols
+from krok_helper.subtitle_render.engine.ruby.skia_timing import prepare_ruby_target_timing
 from .diagnostic_pipeline import DiagnosticGeometryPorts
 from .diagnostics import LayoutMarginBox, LayoutMarginPorts
 from .resolver import (
@@ -66,6 +69,49 @@ def skia_margin_ports(geometry, logical_h):
     return LayoutMarginPorts(resolve_display_lines=resolve, measure_line=measure_line)
 
 
+def utopia_timing_key(line):
+    """Authored timing a measured Utopia window was derived from."""
+    return (tuple((c.text, c.start_ms, c.pause_release_ms) for c in line.chars), line.end_ms)
+
+
+def skia_utopia_windows(prepared):
+    """Utopia main-text windows Skia draws under readings, in authored cells.
+
+    Returns ``{line_index: (utopia_timing_key(line), windows)}`` for Utopia
+    lines with at least one reading-driven cell. Each window is the start and
+    end of that cell's final wipe curve, or ``None`` where the cell keeps its
+    authored interval. ``prepared`` is a ``PreparedSkiaLayout``.
+    """
+    geometry = prepared.geometry
+    track, styles = geometry.track, geometry.styles
+    if prepared.vertical_readings is not None:
+        mains = [main for main, _groups in prepared.vertical_readings.entries]
+    elif geometry.ruby is not None:
+        # Ruby targets index the guide-expanded render cells.
+        mains = [
+            prepare_ruby_target_timing(
+                render_line_with_guide_symbols(line), (g.target for g in local.rubies),
+                look.ruby_main_progress_mode,
+            ).main
+            for line, local, look in zip(track.lines, geometry.ruby.lines, styles, strict=True)
+        ]
+    else:
+        return {}
+    result = {}
+    for index, (line, look, main) in enumerate(zip(track.lines, styles, mains, strict=True)):
+        if not line.chars or effective_karaoke_animation(look) != "utopia":
+            continue
+        authored = main[len(main) - len(line.chars):]
+        windows = tuple(
+            None if curve is None else (curve[0][0], max(curve[0][0], curve[-1][0]))
+            for curve in authored
+        )
+        if any(window is not None for window in windows):
+            result[index] = (utopia_timing_key(line), windows)
+    return result
+
+
 __all__ = [
+    "skia_utopia_windows", "utopia_timing_key",
     "skia_diagnostic_geometry", "skia_display_lines", "skia_margin_ports", "skia_page_offset_windows",
 ]

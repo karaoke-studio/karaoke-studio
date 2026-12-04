@@ -1062,3 +1062,24 @@ def _line_end_ms(line: TimingLine) -> int:
 
 def _line_start_ms(line: TimingLine) -> int:
     return timing_line_start_ms(line)
+
+
+def source_char_intervals(
+    line: TimingLine,
+    end_ms: int,
+) -> tuple[tuple[int, int], ...]:
+    """Project authored character timing into passive timeline cells."""
+
+    # 整行逆序的行在源加载入口已被镜像理顺为顺序（见
+    # normalize_reversed_wipe_lines），这里按普通行投影即可。
+    intervals: list[tuple[int, int]] = []
+    for index, char in enumerate(line.chars):
+        next_ms = (
+            line.chars[index + 1].start_ms
+            if index + 1 < len(line.chars)
+            else end_ms
+        )
+        if char.pause_release_ms is not None:
+            next_ms = min(next_ms, char.pause_release_ms)
+        intervals.append((char.start_ms, max(next_ms, char.start_ms)))
+    return tuple(intervals)

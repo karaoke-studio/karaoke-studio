@@ -11,12 +11,13 @@ the caller then reports with the legacy renderer, as preview and export do.
 from dataclasses import replace
 import threading
 
-from krok_helper.subtitle_render.domain.models import style_for_track
+from krok_helper.subtitle_render.domain.models import effective_karaoke_animation, style_for_track
 from krok_helper.subtitle_render.engine.layout.display.diagnostic_pipeline import layout_timing_diagnostics
 from krok_helper.subtitle_render.engine.layout.display.diagnostics import resolve_layout_margin_warnings
 from krok_helper.subtitle_render.engine.layout.display.skia_diagnostics import (
-    skia_diagnostic_geometry, skia_display_lines, skia_margin_ports,
+    skia_diagnostic_geometry, skia_display_lines, skia_margin_ports, skia_utopia_windows,
 )
+from krok_helper.subtitle_render.engine.layout.line.style import style_for_line
 from krok_helper.subtitle_render.engine.layout.line.skia_vertical import use_vertical_line_styles
 from krok_helper.subtitle_render.engine.layout.plan.skia_cache import SkiaLayoutCache
 from krok_helper.subtitle_render.engine.layout.plan.skia_plan import prepare_skia_layout
@@ -100,6 +101,9 @@ class SkiaEditorLayout:
         self._lock = threading.RLock()
 
     def _geometry(self, track, style, logical_w, logical_h):
+        return self._prepared(track, style, logical_w, logical_h).geometry
+
+    def _prepared(self, track, style, logical_w, logical_h):
         from .skia_scene import _is_recoverable_skia_font_error
 
         attempts = (SkiaFontResolver(), SkiaFontResolver(allow_notdef_fallback=True),
@@ -112,7 +116,7 @@ class SkiaEditorLayout:
                 with session.borrow() as metrics, resolver.snapshot():
                     return prepare_skia_layout(
                         track, style, measure=metrics.measure, resolve_font=resolver,
-                        cache=self._cache, logical_w=logical_w, logical_h=logical_h).geometry
+                        cache=self._cache, logical_w=logical_w, logical_h=logical_h)
             except (NativeRendererError, ValueError, OSError) as exc:
                 if index + 1 < len(attempts) and _is_recoverable_skia_font_error(exc):
                     continue
@@ -122,7 +126,8 @@ class SkiaEditorLayout:
         """Return ``project(track, style, display_lines=...)`` measured with Skia.
 
         ``project`` is the shared timeline projection; geometry is only prepared
-        when it actually asks for display lines (multi-row layouts).
+        when it asks for display lines (multi-row layouts) or when Utopia lines
+        have readings, whose cell windows then come from Skia's wipe clocks.
         """
         source_track, source_style = skia_editor_source(track, style)
         with self._lock:
@@ -130,8 +135,15 @@ class SkiaEditorLayout:
                 geometry = self._geometry(source_track, source_style, logical_w, logical_h)
                 return skia_display_lines(geometry)(line_track, line_style, logical_w=logical_w, logical_h=logical_h)
 
-            return project(source_track, source_style, display_lines=display_lines,
-                           logical_w=logical_w, logical_h=logical_h)
+            display = project(source_track, source_style, display_lines=display_lines,
+                              logical_w=logical_w, logical_h=logical_h)
+            windows = {}
+            if source_track.rubies and any(
+                    effective_karaoke_animation(style_for_line(source_style, line)) == "utopia"
+                    for line in source_track.lines):
+                windows = skia_utopia_windows(
+                    self._prepared(source_track, source_style, logical_w, logical_h))
+            return replace(display, utopia_windows=windows)
 
     def margin_warnings(self, track, style, logical_w, logical_h):
         source_track, source_style = skia_editor_source(track, style)

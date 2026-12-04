@@ -70,6 +70,7 @@ from krok_helper.subtitle_render.engine.render.adapters.timeline_projection impo
     resolve_utopia_visual_intervals,
     source_char_intervals,
 )
+from krok_helper.subtitle_render.engine.layout.display.skia_diagnostics import utopia_timing_key
 from krok_helper.subtitle_render.frontend.widgets.theme import palette, themed
 from krok_helper.subtitle_render.domain.effect_catalog import effect_label
 from krok_helper.subtitle_render.domain.timing import (
@@ -196,13 +197,40 @@ def _visual_utopia_char_cells(
     ]
 
 
+def _measured_utopia_char_cells(
+    line: TimingLine,
+    end_ms: int,
+    entry: tuple | None,
+    time_offset_ms: int = 0,
+) -> list[CharCell] | None:
+    """Cells from the renderer's measured Utopia windows, if still current."""
+    if entry is None:
+        return None
+    key, windows = entry
+    if key != utopia_timing_key(line) or len(windows) != len(line.chars):
+        return None
+    return [
+        CharCell(char.text, start_ms + time_offset_ms, cell_end_ms + time_offset_ms)
+        for char, (start_ms, cell_end_ms) in zip(
+            line.chars,
+            (
+                window or raw
+                for window, raw in zip(windows, source_char_intervals(line, end_ms))
+            ),
+        )
+    ]
+
+
 def _line_block(
     line: TimingLine,
     line_index: int,
     style: Style | None = None,
     rubies: Sequence[RubyAnnotation] = (),
     time_offset_ms: int = 0,
+    utopia_windows: dict[int, tuple] | None = None,
 ) -> Optional[LineBlock]:
+    """``utopia_windows`` holds the active renderer's measurements; ``None``
+    resolves Utopia cells here instead."""
     if line.is_blank or not line.chars:
         return None
     end_ms = (
@@ -210,11 +238,15 @@ def _line_block(
         if line.end_ms is not None
         else line.chars[-1].start_ms + _FALLBACK_CHAR_MS
     )
-    cells = (
-        _visual_utopia_char_cells(line, end_ms, style, rubies, time_offset_ms)
-        if style is not None
-        else None
-    ) or _raw_char_cells(line, end_ms, time_offset_ms)
+    if utopia_windows is not None:
+        cells = _measured_utopia_char_cells(
+            line, end_ms, utopia_windows.get(line_index), time_offset_ms
+        )
+    elif style is not None:
+        cells = _visual_utopia_char_cells(line, end_ms, style, rubies, time_offset_ms)
+    else:
+        cells = None
+    cells = cells or _raw_char_cells(line, end_ms, time_offset_ms)
     return LineBlock(
         line_index=line_index,
         start_ms=cells[0].start_ms,
@@ -235,17 +267,25 @@ def build_lanes(
     tracks: Sequence[tuple[str, TimingTrack]],
     style: Style | None = None,
     time_offset_ms: int = 0,
+    utopia_windows: Sequence[dict[int, tuple] | None] = (),
 ) -> tuple[Lane, ...]:
     """把（源名，track）列表转成轨道块结构。
 
     ``time_offset_ms``：块/字符时刻整体平移（前黑展示层偏移），用于按
     成片 display 坐标显示；写回轨道数据时由视图侧减回。
+    ``utopia_windows``：逐轨的渲染器实测 Utopia 字窗（见
+    ``TimelineDisplay.utopia_windows``），缺省时本地推算。
     """
     lanes: list[Lane] = []
-    for name, track in tracks:
+    for track_index, (name, track) in enumerate(tracks):
+        measured = (
+            utopia_windows[track_index] if track_index < len(utopia_windows) else None
+        )
         blocks = []
         for index, line in enumerate(track.lines):
-            block = _line_block(line, index, style, track.rubies, time_offset_ms)
+            block = _line_block(
+                line, index, style, track.rubies, time_offset_ms, measured
+            )
             if block is not None:
                 blocks.append(block)
         lanes.append(Lane(name=name, blocks=tuple(blocks)))
@@ -305,6 +345,8 @@ class TrackTimelineView(QWidget):
         self._track_names: list[str] = []
         self._track_refs: list[TimingTrack] = []
         """与 ``_lanes`` 对齐的 TimingTrack 引用，把手拖动直接写覆盖字段。"""
+        # 逐轨的渲染器实测 Utopia 字窗；None 表示由视图本地推算。
+        self._utopia_windows: list[dict[int, tuple] | None] = []
         self._windows: list[dict[int, tuple[int, int]]] = []
         """宿主推送的显示窗口：每轨 ``行索引 → (上屏, 消失)``（含全局提前/延迟）。"""
         self._display_rows: list[dict[int, TimelineRow]] = []
@@ -357,6 +399,7 @@ class TrackTimelineView(QWidget):
 
         重置视口到开头、比例尺回默认 15 秒，并清除句子选中态。
         """
+        self._utopia_windows = []
         self._lanes = build_lanes(
             tracks, self._style, time_offset_ms=self._timing_display_offset_ms
         )
@@ -378,6 +421,22 @@ class TrackTimelineView(QWidget):
         self, windows: Sequence[dict[int, tuple[int, int]] | TimelineDisplay]
     ) -> None:
         """安装源坐标窗口及可选行位；兼容只推送显示窗口的调用者。"""
+        utopia_windows = [
+            item.utopia_windows if isinstance(item, TimelineDisplay) else None
+            for item in windows
+        ]
+        if utopia_windows != self._utopia_windows:
+            # Cells follow what the renderer measured; rebuild blocks first so
+            # the rows below land on the new lanes.
+            self._utopia_windows = utopia_windows
+            if self._track_refs:
+                self._lanes = build_lanes(
+                    list(zip(self._track_names, self._track_refs)),
+                    self._style,
+                    self._timing_display_offset_ms,
+                    self._utopia_windows,
+                )
+                self._lanes_pixmap = None
         self._display_rows = [
             item.rows if isinstance(item, TimelineDisplay) else {} for item in windows
         ]
@@ -505,6 +564,7 @@ class TrackTimelineView(QWidget):
             list(zip(self._track_names, self._track_refs)),
             self._style,
             self._timing_display_offset_ms,
+            self._utopia_windows,
         )
         self._apply_display_rows()
         self._lanes_pixmap = None

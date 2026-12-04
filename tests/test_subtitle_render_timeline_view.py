@@ -434,6 +434,64 @@ def test_build_lanes_utopia_shared_ruby_uses_visual_cell_window(qapp) -> None:
     assert visual_cells[1].start_ms > raw_cells[1].start_ms
 
 
+def _measured_utopia_track() -> tuple[TimingTrack, dict]:
+    from krok_helper.subtitle_render.engine.layout.display.skia_diagnostics import (
+        utopia_timing_key,
+    )
+
+    line = TimingLine(
+        chars=[TimingChar("二", 1000), TimingChar("人", 2000), TimingChar("で", 2500)],
+        end_ms=3000,
+    )
+    ruby = RubyAnnotation(kanji="二人", reading="ふたり",
+                          pos_start_ms=1000, pos_end_ms=2500, reading_part_ms=[300, 900])
+    track = TimingTrack(lines=[line], rubies=[ruby])
+    return track, {0: (utopia_timing_key(line), ((1000, 1600), (1600, 2500), None))}
+
+
+def test_build_lanes_uses_the_renderer_measured_utopia_windows(qapp, monkeypatch) -> None:
+    from krok_helper.subtitle_render.frontend.editor import timeline_view
+
+    monkeypatch.setattr(
+        timeline_view, "resolve_utopia_visual_intervals",
+        lambda *_a, **_k: pytest.fail("measured windows must not be re-resolved"),
+    )
+    track, measured = _measured_utopia_track()
+    style = Style(font_size_px=48, karaoke_anim="utopia")
+
+    cells = build_lanes([("主字幕", track)], style, 500, [measured])[0].blocks[0].cells
+    assert [(c.start_ms, c.end_ms) for c in cells] == [(1500, 2100), (2100, 3000), (3000, 3500)]
+
+    # An edited line no longer matches the measurement: authored cells until
+    # the renderer measures it again.
+    track.lines[0].chars[1].start_ms = 1900
+    cells = build_lanes([("主字幕", track)], style, 0, [measured])[0].blocks[0].cells
+    assert [(c.start_ms, c.end_ms) for c in cells] == [(1000, 1900), (1900, 2500), (2500, 3000)]
+
+
+def test_timeline_view_rebuilds_cells_when_measured_windows_arrive(qapp) -> None:
+    from krok_helper.subtitle_render.engine.render.adapters.timeline_projection import (
+        TimelineDisplay,
+    )
+
+    track, measured = _measured_utopia_track()
+    widget = TrackTimelineView()
+    try:
+        widget.set_style(Style(font_size_px=48, karaoke_anim="utopia"))
+        widget.set_tracks([("主字幕", track)])
+        widget.set_display_windows([TimelineDisplay({0: (500, 3500)}, {}, utopia_windows=measured)])
+        cells = widget._lanes[0].blocks[0].cells
+        assert [(c.start_ms, c.end_ms) for c in cells[:2]] == [(1000, 1600), (1600, 2500)]
+        widget.refresh_tracks()
+        assert widget._lanes[0].blocks[0].cells == cells
+
+        widget.set_display_windows([TimelineDisplay({0: (500, 3500)}, {}, utopia_windows={})])
+        cells = widget._lanes[0].blocks[0].cells
+        assert [(c.start_ms, c.end_ms) for c in cells[:2]] == [(1000, 2000), (2000, 2500)]
+    finally:
+        widget.deleteLater()
+
+
 def _mouse_event(widget, kind, x: float, y: float) -> QMouseEvent:
     return QMouseEvent(
         kind,

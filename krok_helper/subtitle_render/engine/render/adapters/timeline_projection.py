@@ -12,7 +12,11 @@ from dataclasses import dataclass, field
 
 from PyQt6.QtGui import QFontMetrics
 
-from krok_helper.subtitle_render.engine.timing.timeline import DisplayLine, compute_char_intervals
+from krok_helper.subtitle_render.engine.timing.timeline import (
+    DisplayLine,
+    compute_char_intervals,
+    source_char_intervals,
+)
 from krok_helper.subtitle_render.engine.text import (
     build_font,
     build_latin_font,
@@ -80,6 +84,10 @@ class TimelineDisplay:
     windows: dict[int, tuple[int, int]]
     rows: dict[int, TimelineRow]
     wipe_warnings: dict[int, TimelineWipeWarning] = field(default_factory=dict)
+    # Utopia cell windows measured by the active renderer, keyed by line index:
+    # ``(timing key, windows)``. ``None`` means not measured here, so the
+    # timeline resolves them itself (see ``resolve_utopia_visual_intervals``).
+    utopia_windows: dict[int, tuple] | None = None
 
 
 def timeline_display_for_style(
@@ -140,27 +148,6 @@ def timeline_display_for_style(
             if start < end:
                 warnings[index] = TimelineWipeWarning(start, end, exit_start, hide)
     return TimelineDisplay(display_windows_from_items(track, items), rows, warnings)
-
-
-def source_char_intervals(
-    line: TimingLine,
-    end_ms: int,
-) -> tuple[tuple[int, int], ...]:
-    """Project authored character timing into passive timeline cells."""
-
-    # 整行逆序的行在源加载入口已被镜像理顺为顺序（见
-    # normalize_reversed_wipe_lines），这里按普通行投影即可。
-    intervals: list[tuple[int, int]] = []
-    for index, char in enumerate(line.chars):
-        next_ms = (
-            line.chars[index + 1].start_ms
-            if index + 1 < len(line.chars)
-            else end_ms
-        )
-        if char.pause_release_ms is not None:
-            next_ms = min(next_ms, char.pause_release_ms)
-        intervals.append((char.start_ms, max(next_ms, char.start_ms)))
-    return tuple(intervals)
 
 
 def resolve_utopia_visual_intervals(
