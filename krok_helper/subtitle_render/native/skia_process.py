@@ -8,7 +8,7 @@ import sys
 from PyQt6.QtCore import QLibraryInfo
 from krok_helper.messages import SourceMessage
 from krok_helper.linux_environment import restore_linux_library_path
-from .backend import NativeRendererError, NativeRendererProcess, repository_root
+from .sidecar import NativeRendererError, SidecarProcess, repository_root
 
 _log = logging.getLogger(__name__)
 
@@ -65,7 +65,7 @@ def skia_qml_import_dir(binary: Path) -> Path:
 SKIA_PROTOCOL = 29
 
 
-class SkiaSidecarProcess(NativeRendererProcess):
+class SkiaSidecarProcess(SidecarProcess):
     def __init__(self, executable_path=None, **kwargs):
         kwargs.setdefault("startup_timeout_s", SKIA_STARTUP_TIMEOUT_S)
         kwargs.setdefault("configure_timeout_s", SKIA_CONFIGURE_TIMEOUT_S)

@@ -7,7 +7,7 @@ from krok_helper.messages import SourceMessage
 from krok_helper.subtitle_render.engine.text.font_resource import FontResourceError
 from krok_helper.subtitle_render.engine.text.font_slots import body_symbol_family
 from krok_helper.subtitle_render.engine.text.font_weight import resolve_font_instance, prepared_font_instance
-from .backend import NativeRendererError
+from .sidecar import NativeRendererError
 from .skia_font_aliases import (
     gui_font_instance,
     missing_family,

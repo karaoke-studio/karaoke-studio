@@ -11,7 +11,8 @@ import time
 import subprocess
 from typing import Any
 from krok_helper.messages import SourceMessage
-from .backend import (
+from .backend_selection import skia_requested
+from .sidecar import (
     NativeRendererError,
     NativeRendererExitError,
     NativeRendererLaunchError,
@@ -19,7 +20,6 @@ from .backend import (
     NativeRendererTimeoutError,
     heartbeat_lease_s,
     sidecar_diagnostic,
-    skia_requested,
 )
 from .skia_process import SkiaSidecarProcess, resolve_skia_renderer_path
 from .skia_ipc import OwnedPosixRings

@@ -3,7 +3,7 @@ import logging
 import time
 
 from krok_helper.messages import SourceMessage
-from .backend import NativeRendererError
+from .sidecar import NativeRendererError
 from .protocol import apply_resolved_font_faces
 from .skia_fonts import SkiaFontResolver
 from .skia_text import SkiaTextMetricsProcess

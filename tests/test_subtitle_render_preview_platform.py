@@ -259,7 +259,9 @@ def test_sidecar_start_retries_transient_winerror5_and_wraps_final_failure(tmp_p
     exe = tmp_path / "krok_skia_subtitle_renderer.exe"
     exe.write_bytes(b"MZ")
     monkeypatch.setattr(nb.os, "name", "nt")
-    monkeypatch.setattr(nb, "_LAUNCH_RETRY_DELAYS_S", (0.0, 0.0))
+    from krok_helper.subtitle_render.native import sidecar
+
+    monkeypatch.setattr(sidecar, "_LAUNCH_RETRY_DELAYS_S", (0.0, 0.0))
 
     attempts = {"count": 0}
 

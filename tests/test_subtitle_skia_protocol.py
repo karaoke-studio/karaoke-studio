@@ -23,6 +23,7 @@ from krok_helper.subtitle_render.domain.models import (
 )
 from krok_helper.subtitle_render.domain.paint import KaraokeColorState, KaraokeColors, PaintFill
 from krok_helper.subtitle_render.native.backend import NativeRendererError, NativeRendererProcess, SharedFrameRingReader
+from krok_helper.subtitle_render.native.sidecar import SidecarProcess
 from krok_helper.subtitle_render.native.skia_backend import SkiaRendererProcess, SkiaSelection
 
 _APPLICATION = None
@@ -917,16 +918,16 @@ def test_sidecar_with_another_protocol_is_rejected_before_selection_or_measureme
 
     process = SkiaRendererProcess(binary, selection=selection("raster"))
     try:
-        actual = NativeRendererProcess.start(process)
+        actual = SidecarProcess.start(process)
     finally:
         process.abort(reason="protocol handshake fixture")
     assert actual["skia_protocol"] == SKIA_PROTOCOL and actual["backend"] == "skia"
     assert "profiles" not in actual
     forged = {**actual, **ready} if ready else {k: v for k, v in actual.items() if k != "skia_protocol"}
     sent = []
-    monkeypatch.setattr(NativeRendererProcess, "start", lambda self: forged)
-    monkeypatch.setattr(NativeRendererProcess, "abort", lambda *a, **k: None)
-    monkeypatch.setattr(NativeRendererProcess, "_send", lambda self, payload: sent.append(payload))
+    monkeypatch.setattr(SidecarProcess, "start", lambda self: forged)
+    monkeypatch.setattr(SidecarProcess, "abort", lambda *a, **k: None)
+    monkeypatch.setattr(SidecarProcess, "_send", lambda self, payload: sent.append(payload))
     for cls in (SkiaTextMetricsProcess, SkiaRendererProcess):
         with pytest.raises(NativeRendererError, match="协议版本"):
             cls(binary).start()
@@ -1377,7 +1378,7 @@ def test_product_export_retry_only_for_gpu_device_failure(binary, monkeypatch, t
     ffmpeg = export_ffmpeg(tmp_path)
     job = transparent_sequence_job(tmp_path, supported_project, gpu=True)
     progress, processes, logs = [], [], []
-    live_event = NativeRendererProcess.read_event
+    live_event = SidecarProcess.read_event
     injected = False
 
     def next_event(process):
@@ -1390,7 +1391,7 @@ def test_product_export_retry_only_for_gpu_device_failure(binary, monkeypatch, t
                     'error_code': failure, 'error': 'synthetic failure after 12 GPU frames'}
         return event
 
-    monkeypatch.setattr(NativeRendererProcess, 'read_event', next_event)
+    monkeypatch.setattr(SidecarProcess, 'read_event', next_event)
     def render(job):
         return render_subtitle_video(job, ffmpeg_dir=ffmpeg.parent, logger=logs.append,
             on_progress=lambda done, total: progress.append(done), on_process_started=processes.append)

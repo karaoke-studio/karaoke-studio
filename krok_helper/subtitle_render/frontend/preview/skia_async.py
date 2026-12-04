@@ -12,7 +12,7 @@ import uuid
 from PyQt6.QtCore import QObject, QTimer, Qt, pyqtSignal
 from PyQt6.QtGui import QGuiApplication, QImage
 
-from krok_helper.subtitle_render.native.backend import (
+from krok_helper.subtitle_render.native.sidecar import (
     NativeRendererError,
     NativeRendererExitError,
     NativeRendererLaunchError,

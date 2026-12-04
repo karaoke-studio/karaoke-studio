@@ -10,7 +10,7 @@ import threading
 import time
 
 from krok_helper.messages import SourceMessage
-from .backend import NativeRendererError, heartbeat_lease_s
+from .sidecar import NativeRendererError, heartbeat_lease_s
 from .skia_process import SKIA_METRICS_TIMEOUT_S, SKIA_PROTOCOL, SkiaSidecarProcess
 
 _log = logging.getLogger(__name__)
