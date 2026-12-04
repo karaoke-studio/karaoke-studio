@@ -322,3 +322,50 @@ def test_zoom_pulse_canvas_draws_the_lyric_stage_with_skia(skia_service, applica
     canvas.set_phase(0.4)
     canvas.grab()
     canvas.deleteLater()
+
+
+@pytest.mark.parametrize("script", ["japanese", "latin"])
+def test_font_sample_clip_is_one_half_sung_cell_with_its_reading(script):
+    from krok_helper.subtitle_render.frontend.properties.controls.skia_thumbnail_clips import (
+        FONT_SAMPLE_TEXT, FONT_SAMPLE_TIME_MS, font_sample_clip,
+    )
+
+    clip = font_sample_clip(Style(font_size_px=80, karaoke_anim="utopia", sing_fx="heart"), script, 3.0)
+    text, reading = FONT_SAMPLE_TEXT[script]
+    line = clip.track.lines[0]
+    assert [c.text for c in line.chars] == [text]
+    assert line.chars[0].start_ms < FONT_SAMPLE_TIME_MS < line.end_ms
+    assert FONT_SAMPLE_TIME_MS * 2 == line.chars[0].start_ms + line.end_ms
+    assert [(r.kanji, r.reading_parts) for r in clip.track.rubies] == [(text, [reading])]
+    assert (clip.style.karaoke_anim, clip.style.sing_fx, clip.times_ms) == ("none", "none", (FONT_SAMPLE_TIME_MS,))
+
+
+def test_font_sample_canvas_shows_the_skia_sample(skia_service, application):
+    from krok_helper.subtitle_render.frontend.properties.controls.font_preview import _FontSampleCanvas
+
+    canvas = _FontSampleCanvas()
+    canvas.request_sample(Style(), "japanese")
+    assert canvas._skia.active and canvas._pending_render is None
+    _wait(application, lambda: canvas._skia.ready)
+    assert not canvas._rendering
+    image = canvas._skia.frame(0)
+    # Cropped to the ink of 人 plus ひと at three pixels per project pixel.
+    assert image.height() > image.width() > 3 * 40
+    canvas.grab()
+    canvas.deleteLater()
+
+
+def test_font_sample_falls_back_to_the_legacy_worker(application, fonts):
+    from krok_helper.subtitle_render.frontend.properties.controls.font_preview import _FontSampleCanvas
+    from krok_helper.subtitle_render.native.skia_backend import SkiaSceneUnsupportedError
+
+    service = SkiaThumbnailService(renderer_factory=lambda: _FakeRenderer(fail=SkiaSceneUnsupportedError("x")))
+    canvas = _FontSampleCanvas()
+    canvas._skia._service = service
+    try:
+        canvas.request_sample(Style(), "japanese")
+        assert canvas._pending_render is None
+        _wait(application, lambda: canvas._pending_render is not None or canvas._active_render_task is not None)
+    finally:
+        service.shutdown()
+        canvas.deleteLater()

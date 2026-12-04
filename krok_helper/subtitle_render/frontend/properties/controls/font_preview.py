@@ -8,6 +8,8 @@ from typing import Optional
 
 import numpy as np
 from ..text import bind, caption, icon_tip, t
+from .skia_thumbnail_clips import FONT_SAMPLE_TIME_MS, font_sample_clip
+from .skia_thumbnail_service import SkiaThumbnailSlot
 
 from PyQt6.QtCore import (
     QEvent,
@@ -17,6 +19,7 @@ from PyQt6.QtCore import (
     QRunnable,
     QRectF,
     QSize,
+    QSizeF,
     QThreadPool,
     QTimer,
     Qt,
@@ -342,9 +345,53 @@ class _FontSampleCanvas(QWidget):
         self._render_debounce.setSingleShot(True)
         self._render_debounce.setInterval(80)
         self._render_debounce.timeout.connect(self._dispatch_render)
+        # Skia Raster draws the sample when it is the active backend; the
+        # legacy worker renders only when Skia is off or cannot draw it.
+        self._skia = SkiaThumbnailSlot(self, on_change=self._on_skia_sample)
+        self._skia_scale = 1.0
+        self._skia_request: Optional[tuple[Style, str]] = None
+
+    def _skia_sample_scale(self, style: Style) -> float:
+        """Pixels per project pixel: crisp at the size this canvas shows the ink."""
+        size = max(float(style.font_size_px or 0), 1.0)
+        device = max(self.devicePixelRatioF(), 1.0)
+        if self._fit_to_window:
+            area = self.size() - QSize(self._padding * 2, self._padding * 2)
+            # Main text plus reading is about 1.7 em tall.
+            scale = max(area.height(), 1) / (size * 1.7) * device
+        else:
+            scale = self._SUPERSAMPLE
+        return min(max(scale, 0.05), 2048 / (size * 4))
 
     def request_sample(self, style: Style, script: str) -> None:
         """只保留最新的样式和尺寸请求，过期任务返回时不覆盖当前样字。"""
+        from krok_helper.subtitle_render.engine.value_signature import value_signature
+
+        scale = self._skia_sample_scale(style)
+        key = ("font_sample", script, round(scale, 3), value_signature(style))
+        self._skia.show(key, lambda: font_sample_clip(style, script, scale))
+        if self._skia.active:
+            self._skia_scale = scale
+            self._skia_request = (style, script)
+            self._render_generation += 1
+            self._pending_render = None
+            self._render_debounce.stop()
+            self.set_rendering(not self._skia.ready)
+            self.update()
+            return
+        self._skia_request = None
+        self._request_legacy_sample(style, script)
+
+    def _on_skia_sample(self) -> None:
+        if self._skia.ready:
+            self.set_rendering(False)
+        elif not self._skia.active and self._skia_request is not None:
+            # Skia could not draw this style: fall back to the legacy sample.
+            style, script = self._skia_request
+            self._skia_request = None
+            self._request_legacy_sample(style, script)
+
+    def _request_legacy_sample(self, style: Style, script: str) -> None:
         self._render_generation += 1
         self._pending_render = (self._render_generation, style, script)
         self.set_rendering(True)
@@ -356,6 +403,8 @@ class _FontSampleCanvas(QWidget):
         self._pending_render = None
         self._render_debounce.stop()
         self._sample = QPixmap()
+        self._skia.clear()
+        self._skia_request = None
         self.set_rendering(False)
 
     def _dispatch_render(self) -> None:
@@ -850,6 +899,29 @@ class _FontSampleCanvas(QWidget):
         """Synchronous compatibility helper used only by focused renderer tests."""
         return QPixmap.fromImage(cls._render_sample_image(style, script))
 
+    def _paint_skia_sample(self, painter: QPainter) -> None:
+        """Fit the cropped Skia sample like the legacy sample image."""
+        image = self._skia.frame(FONT_SAMPLE_TIME_MS)
+        if image is None or image.isNull():
+            return
+        logical = QSize(max(round(image.width() / self._skia_scale), 1),
+                        max(round(image.height() / self._skia_scale), 1))
+        if self._fit_to_window:
+            area = QRectF(self.rect()).adjusted(self._padding, self._padding, -self._padding, -self._padding)
+            size = QSizeF(logical).scaled(area.size(), Qt.AspectRatioMode.KeepAspectRatio)
+        else:
+            limit = self._max_ink_size
+            size = QSizeF(logical)
+            if logical.width() > limit.width() or logical.height() > limit.height():
+                size = size.scaled(QSizeF(limit), Qt.AspectRatioMode.KeepAspectRatio)
+            area = QRectF(self.rect())
+        target = QRectF(QPointF(), size)
+        target.moveCenter(area.center())
+        painter.save()
+        painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+        painter.drawImage(target, image)
+        painter.restore()
+
     def paintEvent(self, event):  # noqa: N802
         painter = QPainter(self)
         try:
@@ -869,7 +941,9 @@ class _FontSampleCanvas(QWidget):
             painter.drawRoundedRect(
                 QRectF(self.rect()).adjusted(1, 1, -1, -1), 10, 10
             )
-            if not self._sample.isNull():
+            if self._skia.ready:
+                self._paint_skia_sample(painter)
+            elif not self._sample.isNull():
                 logical = self._sample.deviceIndependentSize()
                 if self._fit_to_window:
                     # 拖动边框时先等比显示上一帧，新的清晰样字在后台完成后替换。
