@@ -114,6 +114,8 @@ from krok_helper.subtitle_render.frontend.properties.controls.material_preview i
     render_material_image,
 )
 from ..text import t
+from .skia_thumbnail_clips import SINGING_CATEGORIES, lit_clip, lit_time_at, sing_time_at, singing_clip
+from .skia_thumbnail_service import SkiaThumbnailSlot
 from krok_helper.subtitle_render.frontend.widgets.theme import palette
 
 
@@ -551,6 +553,7 @@ class SingingEffectPreviewCanvas(QWidget):
         self._sung_specs = [self._sing_chars[i] for i in self._sung_indices]
         self._total_ms = self._LEAD_MS + ANIMATION_PREVIEW_SING_DURATION_MS + self._TAIL_MS
         self._ruby_layouts = build_preview_ruby_layouts(23.0, self._ascent, self._char_widths)
+        self._skia = SkiaThumbnailSlot(self)
 
     @property
     def category(self) -> str:
@@ -594,7 +597,22 @@ class SingingEffectPreviewCanvas(QWidget):
             )
         self._phase = 0.0
         self._last_status = ("", False)
+        self._sync_skia()
         self.update()
+
+    def _sync_skia(self) -> None:
+        """Render this singing effect with Skia when it is the active backend."""
+        from krok_helper.subtitle_render.engine.value_signature import value_signature
+
+        category, key = self._category, self._effect_key
+        if category not in SINGING_CATEGORIES:
+            self._skia.clear()
+            return
+        style = self._style if isinstance(self._style, Style) else self._skia.service.project_style()
+        dpr = max(self.devicePixelRatioF(), 1.0)
+        pixel_size = (round(self._CANVAS_W * dpr), round(self._CANVAS_H * dpr))
+        clip_key = ("singing", category, key, pixel_size, value_signature(style))
+        self._skia.show(clip_key, lambda: singing_clip(style, category, key, pixel_size))
 
     def set_phase(self, phase: float) -> None:
         self._phase = float(phase) % 1.0
@@ -701,9 +719,10 @@ class SingingEffectPreviewCanvas(QWidget):
         baseline_y = self.height() * 0.63 + self._ascent * 0.28
         center_y = baseline_y - self._ascent * 0.42
 
-        # Subtle stage baseline guide.
-        painter.setPen(QPen(QColor(255, 255, 255, 18), 1.0, Qt.PenStyle.DotLine))
-        painter.drawLine(QPointF(16.0, baseline_y + 5.0), QPointF(self.width() - 16.0, baseline_y + 5.0))
+        if not self._skia.ready:
+            # Subtle stage baseline guide for the mock; Skia centers the real line.
+            painter.setPen(QPen(QColor(255, 255, 255, 18), 1.0, Qt.PenStyle.DotLine))
+            painter.drawLine(QPointF(16.0, baseline_y + 5.0), QPointF(self.width() - 16.0, baseline_y + 5.0))
 
         # Subtle direction cue for reverse karaoke.
         if reverse:
@@ -773,6 +792,62 @@ class SingingEffectPreviewCanvas(QWidget):
 
             entries.append((idx, cx_left, w, scale, wipe, flash, (c_start, c_end)))
 
+        if self._skia.ready:
+            # Skia draws the sung line, scanline and particles as the video will.
+            self._skia.paint(painter, QRectF(0.0, 0.0, self.width(), self.height()), sing_time_at(self._phase))
+        else:
+            self._paint_legacy_stage(
+                painter, entries, char_xs, start_x, baseline_y, center_y, active_front_x, t_ms, reverse, karaoke_mode, accent,
+            )
+
+        # Bottom timeline progress rail.
+        bar_x = 12.0
+        bar_w = self.width() - 24.0
+        bar_y = self.height() - 8.0
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(QColor(255, 255, 255, 26))
+        painter.drawRoundedRect(QRectF(bar_x, bar_y, bar_w, 3.0), 1.5, 1.5)
+
+        win_start = self._LEAD_MS / float(self._total_ms)
+        win_end = (self._LEAD_MS + ANIMATION_PREVIEW_SING_DURATION_MS) / float(self._total_ms)
+        painter.setBrush(QColor(accent.red(), accent.green(), accent.blue(), 80))
+        painter.drawRoundedRect(
+            QRectF(bar_x + bar_w * win_start, bar_y, bar_w * (win_end - win_start), 3.0),
+            1.5,
+            1.5,
+        )
+        painter.setBrush(accent if any_singing else QColor(255, 255, 255, 130))
+        painter.drawRoundedRect(
+            QRectF(bar_x, bar_y, max(3.0, bar_w * self._phase), 3.0),
+            1.5,
+            1.5,
+        )
+
+        # Status badge text.
+        status = self._compute_status(any_singing, max_flash, max_scale, karaoke_mode)
+        if status != self._last_status:
+            self._last_status = status
+            if self._on_status_change is not None:
+                self._on_status_change(status[0], status[1])
+
+        painter.restore()
+        painter.end()
+
+    def _paint_legacy_stage(
+        self,
+        painter: QPainter,
+        entries: list,
+        char_xs: list[float],
+        start_x: float,
+        baseline_y: float,
+        center_y: float,
+        active_front_x: Optional[float],
+        t_ms: float,
+        reverse: bool,
+        karaoke_mode: str,
+        accent: QColor,
+    ) -> None:
+        """The legacy QPainter mock of the sung line and its effects."""
         # Back-layer effects (sing_fx ripple / flame smoke).
         if self._category == "sing_fx" and self._effect_key in {"ripple", "flame"}:
             self._paint_sing_particles(
@@ -946,39 +1021,6 @@ class SingingEffectPreviewCanvas(QWidget):
                 self._paint_sing_particles(
                     painter, char_xs, center_y, baseline_y, t_ms, layer="front", accent=accent
                 )
-
-        # Bottom timeline progress rail.
-        bar_x = 12.0
-        bar_w = self.width() - 24.0
-        bar_y = self.height() - 8.0
-        painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(QColor(255, 255, 255, 26))
-        painter.drawRoundedRect(QRectF(bar_x, bar_y, bar_w, 3.0), 1.5, 1.5)
-
-        win_start = self._LEAD_MS / float(self._total_ms)
-        win_end = (self._LEAD_MS + ANIMATION_PREVIEW_SING_DURATION_MS) / float(self._total_ms)
-        painter.setBrush(QColor(accent.red(), accent.green(), accent.blue(), 80))
-        painter.drawRoundedRect(
-            QRectF(bar_x + bar_w * win_start, bar_y, bar_w * (win_end - win_start), 3.0),
-            1.5,
-            1.5,
-        )
-        painter.setBrush(accent if any_singing else QColor(255, 255, 255, 130))
-        painter.drawRoundedRect(
-            QRectF(bar_x, bar_y, max(3.0, bar_w * self._phase), 3.0),
-            1.5,
-            1.5,
-        )
-
-        # Status badge text.
-        status = self._compute_status(any_singing, max_flash, max_scale, karaoke_mode)
-        if status != self._last_status:
-            self._last_status = status
-            if self._on_status_change is not None:
-                self._on_status_change(status[0], status[1])
-
-        painter.restore()
-        painter.end()
 
     def _compute_status(
         self,
@@ -2449,6 +2491,7 @@ class LitIndicatorPreviewCanvas(QWidget):
                 gp.addText(0.0, 0.0, self._font, ch)
             self._glyph_paths.append(gp)
         self._ruby_layouts = build_preview_ruby_layouts(20.0, self._ascent, self._char_widths)
+        self._skia = SkiaThumbnailSlot(self)
 
     @property
     def category(self) -> str:
@@ -2485,7 +2528,22 @@ class LitIndicatorPreviewCanvas(QWidget):
             )
         self._phase = 0.0
         self._last_status = ("", False)
+        self._sync_skia()
         self.update()
+
+    def _sync_skia(self) -> None:
+        """Render the countdown with Skia when it is the active backend."""
+        from krok_helper.subtitle_render.engine.value_signature import value_signature
+
+        category, key = self._category, self._effect_key
+        if category not in {"lit_style", "lit_transition_mode"}:
+            self._skia.clear()
+            return
+        style = self._style if isinstance(self._style, Style) else self._skia.service.project_style()
+        dpr = max(self.devicePixelRatioF(), 1.0)
+        pixel_size = (round(self._CANVAS_W * dpr), round(self._CANVAS_H * dpr))
+        clip_key = ("lit", category, key, pixel_size, value_signature(style))
+        self._skia.show(clip_key, lambda: lit_clip(style, category, key, pixel_size))
 
     def set_phase(self, phase: float) -> None:
         self._phase = float(phase) % 1.0
@@ -2609,56 +2667,26 @@ class LitIndicatorPreviewCanvas(QWidget):
         painter.drawEllipse(QPointF(hx, hy), max(1.2, hr), max(1.2, hr))
         painter.restore()
 
-    def paintEvent(self, event: Any) -> None:  # noqa: N802
-        p = palette()
-        accent = QColor(p.accent_primary)
-        painter = QPainter(self)
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        painter.setRenderHint(QPainter.RenderHint.TextAntialiasing)
-
-        canvas = QRectF(0.5, 0.5, self.width() - 1.0, self.height() - 1.0)
-        painter.setPen(QPen(QColor(p.preview_border), 1.0))
-        painter.setBrush(QColor("#11141B"))
-        painter.drawRoundedRect(canvas, 7.0, 7.0)
-
-        painter.save()
-        clip_path = QPainterPath()
-        clip_path.addRoundedRect(canvas.adjusted(0.5, 0.5, -0.5, -0.5), 6.5, 6.5)
-        painter.setClipPath(clip_path)
-
-        shape = self._effective_shape()
-        trans_mode = self._effective_transition()
-        fill_col, stroke_col = self._lit_colors()
-
-        # Timeline:
-        # [0.00, 0.08): all 4 lamps lit (hold)
-        # [0.08, 0.72): 4-beat countdown extinguishing right -> left
-        # [0.72, 0.92): countdown finished, lyric begins singing!
-        # [0.92, 1.00): smooth reset
-        ph = self._phase
-        start_x = (self.width() - self._line_width) / 2.0
-        lamp_size = 23.0
-        lamp_gap = 12.0
-        lamp_top = 13.0
-        lamp_x0 = start_x + 2.0
-
-        count = self._LAMP_COUNT
-        if ph < 0.08:
-            active_index = count - 1
-            lamp_phase = 1.0
-            in_countdown = False
-            sing_progress = 0.0
-        elif ph < 0.72:
-            elapsed = int(round(((ph - 0.08) / 0.64) * 2000.0))
-            active_index, lamp_phase = shape_active_index_and_phase(elapsed, 2000, count)
-            in_countdown = True
-            sing_progress = 0.0
-        else:
-            active_index = -1
-            lamp_phase = 0.0
-            in_countdown = False
-            sing_progress = _clamp01((ph - 0.72) / 0.20)
-
+    def _paint_legacy_stage(
+        self,
+        painter: QPainter,
+        shape: str,
+        trans_mode: str,
+        fill_col: QColor,
+        stroke_col: QColor,
+        active_index: int,
+        lamp_phase: float,
+        in_countdown: bool,
+        sing_progress: float,
+        start_x: float,
+        lamp_size: float,
+        lamp_gap: float,
+        lamp_top: float,
+        lamp_x0: float,
+        count: int,
+        accent: QColor,
+    ) -> None:
+        """The legacy QPainter mock of the lamps and the waiting line."""
         # Extinguish transition parameters for the currently active lamp.
         ratio = 0.55 if self._category == "lit_transition_mode" else 0.35
         angle_deg = float(getattr(self._style, "lit_transition_angle_deg", 90) or 90)
@@ -2774,6 +2802,65 @@ class LitIndicatorPreviewCanvas(QWidget):
                     )
                 painter.restore()
             cursor_x += w + self._char_spacing
+
+    def paintEvent(self, event: Any) -> None:  # noqa: N802
+        p = palette()
+        accent = QColor(p.accent_primary)
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.setRenderHint(QPainter.RenderHint.TextAntialiasing)
+
+        canvas = QRectF(0.5, 0.5, self.width() - 1.0, self.height() - 1.0)
+        painter.setPen(QPen(QColor(p.preview_border), 1.0))
+        painter.setBrush(QColor("#11141B"))
+        painter.drawRoundedRect(canvas, 7.0, 7.0)
+
+        painter.save()
+        clip_path = QPainterPath()
+        clip_path.addRoundedRect(canvas.adjusted(0.5, 0.5, -0.5, -0.5), 6.5, 6.5)
+        painter.setClipPath(clip_path)
+
+        shape = self._effective_shape()
+        trans_mode = self._effective_transition()
+        fill_col, stroke_col = self._lit_colors()
+
+        # Timeline:
+        # [0.00, 0.08): all 4 lamps lit (hold)
+        # [0.08, 0.72): 4-beat countdown extinguishing right -> left
+        # [0.72, 0.92): countdown finished, lyric begins singing!
+        # [0.92, 1.00): smooth reset
+        ph = self._phase
+        start_x = (self.width() - self._line_width) / 2.0
+        lamp_size = 23.0
+        lamp_gap = 12.0
+        lamp_top = 13.0
+        lamp_x0 = start_x + 2.0
+
+        count = self._LAMP_COUNT
+        if ph < 0.08:
+            active_index = count - 1
+            lamp_phase = 1.0
+            in_countdown = False
+            sing_progress = 0.0
+        elif ph < 0.72:
+            elapsed = int(round(((ph - 0.08) / 0.64) * 2000.0))
+            active_index, lamp_phase = shape_active_index_and_phase(elapsed, 2000, count)
+            in_countdown = True
+            sing_progress = 0.0
+        else:
+            active_index = -1
+            lamp_phase = 0.0
+            in_countdown = False
+            sing_progress = _clamp01((ph - 0.72) / 0.20)
+
+        if self._skia.ready:
+            # Skia draws the lamps and the line as the video will.
+            self._skia.paint(painter, QRectF(0.0, 0.0, self.width(), self.height()), lit_time_at(ph))
+        else:
+            self._paint_legacy_stage(
+                painter, shape, trans_mode, fill_col, stroke_col, active_index, lamp_phase, in_countdown,
+                sing_progress, start_x, lamp_size, lamp_gap, lamp_top, lamp_x0, count, accent,
+            )
 
         # Bottom progress rail.
         bar_x = 12.0

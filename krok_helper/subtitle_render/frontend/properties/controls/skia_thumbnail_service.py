@@ -13,7 +13,6 @@ queued, the same contract the Skia preview follows.
 """
 from __future__ import annotations
 
-from bisect import bisect_right
 from collections import OrderedDict
 from collections.abc import Callable, Hashable
 import logging
@@ -21,8 +20,8 @@ import threading
 import time
 from typing import Optional
 
-from PyQt6.QtCore import QCoreApplication, QObject, QTimer, pyqtSignal
-from PyQt6.QtGui import QImage
+from PyQt6.QtCore import QCoreApplication, QObject, QRectF, QTimer, pyqtSignal
+from PyQt6.QtGui import QImage, QPainter
 
 from krok_helper.subtitle_render.native.backend_selection import skia_requested, skia_sidecar_available
 
@@ -32,10 +31,6 @@ _FRAME_BUDGET_BYTES = 96 * 1024 * 1024
 _MAX_PENDING = 4
 _FONT_STEP_BUDGET_S = 0.008
 _IDLE_CLOSE_S = 30.0
-
-
-def _clip_bytes(frames: dict[int, QImage]) -> int:
-    return sum(image.sizeInBytes() for image in frames.values())
 
 
 class SkiaThumbnailService(QObject):
@@ -50,7 +45,7 @@ class SkiaThumbnailService(QObject):
         self._renderer_factory = renderer_factory
         self._condition = threading.Condition()
         self._pending: OrderedDict[Hashable, object] = OrderedDict()
-        self._frames: OrderedDict[Hashable, tuple[tuple[int, ...], dict[int, QImage]]] = OrderedDict()
+        self._frames: OrderedDict[Hashable, object] = OrderedDict()
         self._frame_bytes = 0
         self._failed: dict[Hashable, str] = {}
         self._retried: set[Hashable] = set()
@@ -85,7 +80,8 @@ class SkiaThumbnailService(QObject):
 
     # ------------------------------------------------------------------ cache
 
-    def frames(self, key: Hashable) -> Optional[tuple[tuple[int, ...], dict[int, QImage]]]:
+    def frames(self, key: Hashable):
+        """The cached ``ThumbnailLoop`` for ``key``, if rendered."""
         with self._condition:
             entry = self._frames.get(key)
             if entry is not None:
@@ -214,7 +210,7 @@ class SkiaThumbnailService(QObject):
         from krok_helper.subtitle_render.native.skia_fonts import SkiaFontNotPreparedError
 
         try:
-            frames = renderer.render(clip)
+            loop = renderer.render(clip)
         except SkiaFontNotPreparedError as exc:
             with self._condition:
                 retry = key not in self._retried and not self._stopped
@@ -233,16 +229,14 @@ class SkiaThumbnailService(QObject):
                 self._failed[key] = str(exc) or type(exc).__name__
             self.clipFailed.emit(key)
             return
-        times = tuple(sorted(frames))
-        size = _clip_bytes(frames)
         with self._condition:
             if self._stopped:
                 return
-            self._frames[key] = (times, frames)
-            self._frame_bytes += size
+            self._frames[key] = loop
+            self._frame_bytes += loop.nbytes
             while self._frame_bytes > _FRAME_BUDGET_BYTES and len(self._frames) > 1:
-                _old_key, (_times, old) = self._frames.popitem(last=False)
-                self._frame_bytes -= _clip_bytes(old)
+                _old_key, old = self._frames.popitem(last=False)
+                self._frame_bytes -= old.nbytes
         self.clipReady.emit(key)
 
     def shutdown(self) -> None:
@@ -275,10 +269,12 @@ def skia_thumbnail_service() -> SkiaThumbnailService:
 class SkiaThumbnailSlot(QObject):
     """The Skia clip one canvas currently shows."""
 
-    def __init__(self, widget, service: Optional[SkiaThumbnailService] = None) -> None:
+    def __init__(self, widget, service: Optional[SkiaThumbnailService] = None, *,
+                 on_change: Optional[Callable[[], None]] = None) -> None:
         super().__init__(widget)
         self._widget = widget
         self._service = service
+        self._on_change = on_change
         self._key: Optional[Hashable] = None
         self._entry = None
         self._connected = False
@@ -322,17 +318,31 @@ class SkiaThumbnailSlot(QObject):
         return self._entry is not None
 
     def frame(self, t_ms: float) -> Optional[QImage]:
-        """The rendered frame at or just before ``t_ms`` (the first one before it)."""
-        if self._entry is None:
-            return None
-        times, frames = self._entry
-        index = max(bisect_right(times, t_ms) - 1, 0)
-        return frames[times[index]]
+        """The cropped frame at or just before ``t_ms`` (the first one before it)."""
+        return None if self._entry is None else self._entry.frame_at(t_ms)
+
+    def paint(self, painter: QPainter, target: QRectF, t_ms: float, opacity: float = 1.0) -> bool:
+        """Draw the frame for ``t_ms`` into the canvas rectangle it was rendered for."""
+        loop = self._entry
+        if loop is None:
+            return False
+        image = loop.frame_at(t_ms)
+        sx = target.width() / max(loop.pixel_size[0], 1)
+        sy = target.height() / max(loop.pixel_size[1], 1)
+        painter.save()
+        painter.setOpacity(painter.opacity() * opacity)
+        painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+        painter.drawImage(QRectF(target.x() + loop.origin[0] * sx, target.y() + loop.origin[1] * sy,
+                                 image.width() * sx, image.height() * sy), image)
+        painter.restore()
+        return True
 
     def _on_clip_event(self, key) -> None:
         if key != self._key:
             return
         self._entry = self.service.frames(key)
+        if self._on_change is not None:
+            self._on_change()
         self._widget.update()
 
 

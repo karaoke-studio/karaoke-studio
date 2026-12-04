@@ -17,7 +17,7 @@ from krok_helper.subtitle_render.frontend.properties.controls.skia_thumbnail_cli
 from krok_helper.subtitle_render.frontend.properties.controls.skia_thumbnail_service import (
     SkiaThumbnailService, SkiaThumbnailSlot,
 )
-from krok_helper.subtitle_render.native.skia_thumbnails import SkiaThumbnailRenderer, thumbnail_style
+from krok_helper.subtitle_render.native.skia_thumbnails import SkiaThumbnailRenderer, crop_loop, thumbnail_style
 
 SIZE = (368, 122)
 
@@ -76,6 +76,7 @@ def test_thumbnail_style_keeps_the_look_and_centers_one_line():
     neutral = thumbnail_style(style, entry_anim="fade")
     assert (neutral.vertical, neutral.dual_line_layout, neutral.line_offsets_x) == (False, False, [])
     assert (neutral.viewport_rotation_deg, neutral.lit_enabled, neutral.entry_anim) == (0, False, "fade")
+    assert (neutral.title_overlays, neutral.layouts) == ([], [])
     assert neutral.stroke_width_px == 7 and neutral.font_family == style.font_family
 
 
@@ -89,7 +90,7 @@ class _FakeRenderer:
             raise self.fail
         image = QImage(4, 2, QImage.Format.Format_RGBA8888)
         image.fill(0)
-        return {t: QImage(image) for t in clip.times_ms}
+        return crop_loop({t: QImage(image) for t in clip.times_ms}, (4, 2))
 
     def close(self):
         self.closed = True
@@ -123,7 +124,7 @@ def test_service_prepares_fonts_once_then_renders_off_the_gui_thread(application
         service.request("b", _Clip((5,)))
         _wait(application, lambda: service.frames("b") is not None)
         assert fonts == [Style().font_family]
-        assert service.frames("a")[0] == (0, 10, 20)
+        assert service.frames("a").times == (0, 10, 20)
         # Cached clips are not rendered again.
         service.request("a", _Clip())
         application.processEvents()
@@ -152,8 +153,8 @@ def test_slot_repaints_on_ready_and_falls_back_when_skia_cannot_draw(application
         ready = SkiaThumbnailSlot(widget, good)
         ready.show("k", _Clip)
         _wait(application, lambda: ready.ready)
-        assert ready.active and ready.frame(15) is good.frames("k")[1][10]
-        assert ready.frame(-5) is good.frames("k")[1][0]
+        assert ready.active and ready.frame(15) is good.frames("k").images[1]
+        assert ready.frame(-5) is good.frames("k").images[0]
         good.shutdown()
     finally:
         service.shutdown()
@@ -201,11 +202,10 @@ def test_animation_clip_draws_the_line_appearing_and_leaving(binary, application
     loop = animation_loop(direction, 1800)
     clip = animation_clip(Style(), loop, "fade", SIZE)
     frames = _render(clip)
+    assert frames.pixel_size == SIZE
 
     def ink(phase):
-        image = frames[min(frames, key=lambda t: abs(t - loop.time_at(phase)))]
-        assert (image.width(), image.height()) == SIZE
-        return _ink(image)
+        return _ink(frames.frame_at(loop.time_at(phase)))
 
     if direction == "entry":
         assert ink(0.07) < ink(0.4) < ink(0.62)
@@ -230,4 +230,95 @@ def test_animation_canvas_shows_skia_frames_with_the_project_style(skia_service,
     entry = skia_service.frames(canvas._skia.key)
     canvas.set_animation("entry", "char_fade")
     assert canvas._skia.ready and skia_service.frames(canvas._skia.key) is entry
+    canvas.deleteLater()
+
+
+def test_singing_overrides_turn_on_the_demonstrated_effect():
+    from krok_helper.subtitle_render.domain.paint import PaintFill
+    from krok_helper.subtitle_render.engine.style.style_semantics import effective_karaoke_colors
+    from krok_helper.subtitle_render.frontend.properties.controls.skia_thumbnail_clips import (
+        SINGING_CATEGORIES, singing_overrides,
+    )
+
+    style = Style()
+    assert singing_overrides(style, "reverse_karaoke_anim", "utopia") == ({"reverse_karaoke_anim": "utopia"}, True)
+    assert singing_overrides(style, "scanline_shape", "flame")[0] == {"scanline_enabled": True, "scanline_shape": "flame"}
+    assert singing_overrides(style, "post_filter", "bloom")[0] == {"post_filter_enabled": True, "post_filter_kind": "bloom"}
+    # Without a material fill the sung text shows the material.
+    colors = singing_overrides(style, "material", "satin")[0]["karaoke_colors"]
+    assert (colors.after.text.mode, colors.after.text.material_kind) == ("material", "satin")
+    assert colors.before.text.mode != "material"
+    # An edited material fill keeps its layer and only changes kind.
+    base = effective_karaoke_colors(style)
+    edited = replace(base, before=replace(base.before, stroke=PaintFill(mode="material", material_kind="chrome")))
+    colors = singing_overrides(replace(style, karaoke_colors=edited), "material", "satin")[0]["karaoke_colors"]
+    assert colors.before.stroke.material_kind == "satin" and colors.after.text.mode != "material"
+    for category in SINGING_CATEGORIES:
+        singing_overrides(style, category, "none")
+
+
+@pytest.mark.parametrize("category, key", [("karaoke_anim", "none"), ("reverse_karaoke_anim", "none")])
+def test_singing_clip_wipes_the_sample_lyric(binary, application, category, key):
+    from krok_helper.subtitle_render.frontend.properties.controls.skia_thumbnail_clips import (
+        sing_time_at, singing_clip,
+    )
+
+    colors = replace(Style(), karaoke_colors=None)
+    loop = _render(singing_clip(colors, category, key, SIZE))
+
+    def sung(phase):
+        """Pixels already in the after color (the default after text is reddish)."""
+        image = loop.frame_at(sing_time_at(phase)).convertToFormat(QImage.Format.Format_RGBA8888)
+        data = image.constBits().asstring(image.sizeInBytes())
+        return sum(1 for i in range(0, len(data), 4) if data[i + 3] > 200 and data[i] > 180 and data[i + 1] < 140)
+
+    assert sung(0.02) == 0 < sung(0.3) < sung(0.6) < sung(0.99)
+
+
+def test_singing_canvas_shows_skia_frames_and_reports_status(skia_service, application):
+    from krok_helper.subtitle_render.frontend.properties.controls.effect_preview import SingingEffectPreviewCanvas
+
+    statuses = []
+    canvas = SingingEffectPreviewCanvas("karaoke_anim", "none", on_status_change=lambda *s: statuses.append(s))
+    assert canvas._skia.key is None
+    canvas.set_effect("sing_fx", "heart", style=Style())
+    _wait(application, lambda: canvas._skia.ready)
+    canvas.set_phase(0.5)
+    canvas.grab()
+    assert statuses and canvas._skia.frame(0) is not None
+    # Categories the singing clip does not demonstrate keep the mock.
+    canvas.set_effect("lit_style", "circle", style=Style())
+    assert canvas._skia.key is None
+    canvas.deleteLater()
+
+
+def test_lit_canvas_counts_down_with_skia_lamps(skia_service, application):
+    from krok_helper.subtitle_render.frontend.properties.controls.effect_preview import LitIndicatorPreviewCanvas
+    from krok_helper.subtitle_render.frontend.properties.controls.skia_thumbnail_clips import lit_time_at
+
+    canvas = LitIndicatorPreviewCanvas("lit_style", "circle")
+    canvas.set_effect("lit_style", "square", style=Style())
+    assert canvas._skia.active and not canvas._skia.ready
+    _wait(application, lambda: canvas._skia.ready)
+    # Lamps go out one by one, so coverage falls through the countdown.
+    ink = [_ink(canvas._skia.frame(lit_time_at(phase))) for phase in (0.05, 0.3, 0.5, 0.7)]
+    assert ink[0] > ink[1] > ink[2] > ink[3]
+    canvas.grab()
+    canvas.deleteLater()
+
+
+def test_zoom_pulse_canvas_draws_the_lyric_stage_with_skia(skia_service, application):
+    from krok_helper.subtitle_render.frontend.properties.controls.animation_preview import (
+        ZoomPulseCurvePreviewCanvas,
+    )
+
+    canvas = ZoomPulseCurvePreviewCanvas(3, 150)
+    canvas.set_curve(3, peak_pct=150, style=Style())
+    _wait(application, lambda: canvas._skia.ready)
+    loop = skia_service.frames(canvas._skia.key)
+    assert canvas._skia.key[:3] == ("zoom_pulse", 3, 150)
+    # The stage above the curve chart is the only area Skia renders.
+    assert loop.pixel_size[1] < canvas.height() * max(canvas.devicePixelRatioF(), 1.0)
+    canvas.set_phase(0.4)
+    canvas.grab()
     canvas.deleteLater()

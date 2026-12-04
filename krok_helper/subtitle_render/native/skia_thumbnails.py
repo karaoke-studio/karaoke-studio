@@ -10,11 +10,13 @@ font decisions the GUI thread prepared (``iter_prepare_skia_fallbacks``).
 """
 from __future__ import annotations
 
+from bisect import bisect_right
 from dataclasses import dataclass, replace
 import os
 from typing import Any
 import uuid
 
+from PyQt6.QtCore import QRect
 from PyQt6.QtGui import QImage
 
 from krok_helper.messages import SourceMessage
@@ -41,6 +43,45 @@ class ThumbnailClip:
         return (max(round(self.logical_size[0] * self.dpr), 1), max(round(self.logical_size[1] * self.dpr), 1))
 
 
+@dataclass(frozen=True)
+class ThumbnailLoop:
+    """Rendered frames, cropped to the area any frame draws into."""
+
+    times: tuple[int, ...]
+    images: tuple[QImage, ...]
+    origin: tuple[int, int]
+    pixel_size: tuple[int, int]
+
+    @property
+    def nbytes(self) -> int:
+        return sum(image.sizeInBytes() for image in self.images)
+
+    def frame_at(self, t_ms: float) -> QImage:
+        """The frame at or just before ``t_ms`` (the first frame before the loop)."""
+        return self.images[max(bisect_right(self.times, t_ms) - 1, 0)]
+
+
+def crop_loop(frames: dict[int, QImage], pixel_size: tuple[int, int]) -> ThumbnailLoop:
+    """Crop every frame to the union of drawn pixels and premultiply for painting."""
+    import numpy as np
+
+    times = tuple(sorted(frames))
+    covered = None
+    for t in times:
+        image = frames[t].convertToFormat(QImage.Format.Format_RGBA8888)
+        rows = np.frombuffer(image.constBits().asstring(image.sizeInBytes()), np.uint8)
+        alpha = rows.reshape(image.height(), image.bytesPerLine())[:, 3:image.width() * 4:4] > 0
+        covered = alpha if covered is None else covered | alpha
+    ys = np.flatnonzero(covered.any(axis=1)) if covered is not None else ()
+    xs = np.flatnonzero(covered.any(axis=0)) if covered is not None else ()
+    if len(ys) == 0:
+        rect = QRect(0, 0, 1, 1)
+    else:
+        rect = QRect(int(xs[0]), int(ys[0]), int(xs[-1] - xs[0] + 1), int(ys[-1] - ys[0] + 1))
+    images = tuple(frames[t].copy(rect).convertToFormat(QImage.Format.Format_ARGB32_Premultiplied) for t in times)
+    return ThumbnailLoop(times=times, images=images, origin=(rect.x(), rect.y()), pixel_size=pixel_size)
+
+
 def thumbnail_style(style, **overrides):
     """Center one horizontal line on an untransformed canvas.
 
@@ -59,6 +100,8 @@ def thumbnail_style(style, **overrides):
         line_offsets_x=[],
         horizontal_margin_px=0,
         smart_horizontal="none",
+        layouts=[],
+        title_overlays=[],
         viewport_align="center",
         viewport_offset_x=0,
         viewport_offset_y=0,
@@ -101,8 +144,8 @@ class SkiaThumbnailRenderer:
             self._process = process
         return self._process
 
-    def render(self, clip: ThumbnailClip) -> dict[int, QImage]:
-        """Return one image per distinct timestamp; raises on any renderer failure."""
+    def render(self, clip: ThumbnailClip) -> ThumbnailLoop:
+        """Render one frame per distinct timestamp; raises on any renderer failure."""
         process = self._ensure()
         try:
             width, height = clip.logical_size
@@ -112,7 +155,7 @@ class SkiaThumbnailRenderer:
             frames: dict[int, QImage] = {}
             for start in range(0, len(times), _CHUNK_FRAMES):
                 frames.update(self._render_range(process, times[start:start + _CHUNK_FRAMES]))
-            return frames
+            return crop_loop(frames, clip.pixel_size)
         except BaseException:
             # A failed configure or range leaves the sidecar in an unknown
             # protocol state; the next clip starts a fresh process.
@@ -158,5 +201,6 @@ class SkiaThumbnailRenderer:
 
 
 __all__ = [
-    "SkiaThumbnailRenderer", "THUMBNAIL_FPS", "ThumbnailClip", "thumbnail_logical_size", "thumbnail_style",
+    "SkiaThumbnailRenderer", "THUMBNAIL_FPS", "ThumbnailClip", "ThumbnailLoop", "crop_loop",
+    "thumbnail_logical_size", "thumbnail_style",
 ]

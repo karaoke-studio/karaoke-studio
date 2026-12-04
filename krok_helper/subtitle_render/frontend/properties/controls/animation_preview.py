@@ -82,7 +82,7 @@ from krok_helper.subtitle_render.frontend.properties.controls.inputs import (
     WheelFocusedComboBox,
 )
 from .effect_variants import EffectChoiceComboBox, EffectFamilyPreview
-from .skia_thumbnail_clips import animation_clip, animation_loop
+from .skia_thumbnail_clips import animation_clip, animation_loop, sung_time_at, zoom_pulse_clip
 from .skia_thumbnail_service import SkiaThumbnailSlot
 from krok_helper.subtitle_render.frontend.widgets.theme import palette, themed
 from krok_helper.qt_ui_font import windows_ui_font
@@ -620,7 +620,7 @@ class AnimationPreviewCanvas(QWidget):
         # Subtle stage baseline & frame guides (leave headroom for furigana ruby above kanji).
         baseline_y = self.height() * 0.62 + self._ascent * 0.28
         center_y = baseline_y - self._ascent * 0.42
-        if not self._skia.active:
+        if not self._skia.ready:
             # The mock's baseline guide; Skia centers the real line instead.
             painter.setPen(QPen(QColor(255, 255, 255, 18), 1.0, Qt.PenStyle.DotLine))
             painter.drawLine(QPointF(16.0, baseline_y + 4.0), QPointF(self.width() - 16.0, baseline_y + 4.0))
@@ -637,14 +637,11 @@ class AnimationPreviewCanvas(QWidget):
             char_xs.append(cursor)
             cursor += w + self._char_spacing
 
-        if self._skia.active:
+        if self._skia.ready:
             # Skia draws lyric and particles exactly as the video will.
-            frame = self._skia.frame(self._skia_loop.time_at(self._phase))
-            if frame is not None and stage_mode != "empty":
-                painter.save()
-                painter.setOpacity(env_alpha)
-                painter.drawImage(QRectF(0.0, 0.0, self.width(), self.height()), frame)
-                painter.restore()
+            if stage_mode != "empty":
+                self._skia.paint(painter, QRectF(0.0, 0.0, self.width(), self.height()),
+                                 self._skia_loop.time_at(self._phase), env_alpha)
         # Paint back-layer particles (flame glow / smoke / ripple / sparkle back).
         elif stage_mode == "active" or (stage_mode == "hold" and not is_exit and self._anim_key in {"petal", "snow", "snow_solid", "feather", "flame"}):
             particle_p = anim_progress if stage_mode == "active" else (1.0 + (self._phase - 0.62) * 0.7)
@@ -660,7 +657,7 @@ class AnimationPreviewCanvas(QWidget):
             )
 
         # Paint lyric characters.
-        if stage_mode != "empty" and not self._skia.active:
+        if stage_mode != "empty" and not self._skia.ready:
             self._paint_lyric(
                 painter,
                 char_xs,
@@ -675,7 +672,7 @@ class AnimationPreviewCanvas(QWidget):
             )
 
         # Paint front-layer particles.
-        if self._skia.active:
+        if self._skia.ready:
             pass
         elif stage_mode == "active" or (stage_mode == "hold" and not is_exit and self._anim_key in {"petal", "snow", "snow_solid", "feather", "flame"}):
             particle_p = anim_progress if stage_mode == "active" else (1.0 + (self._phase - 0.62) * 0.7)
@@ -2056,6 +2053,7 @@ class ZoomPulseCurvePreviewCanvas(QWidget):
     _LEAD_MS = 180
     _HOLD_TAIL_MS = 260
     _CURVE_SPLIT = 0.50
+    _LYRIC_STAGE_H = 84
 
     def __init__(
         self,
@@ -2115,6 +2113,7 @@ class ZoomPulseCurvePreviewCanvas(QWidget):
             + self._HOLD_TAIL_MS
         )
         self._ruby_layouts = build_preview_ruby_layouts(22.0, self._ascent, self._char_widths)
+        self._skia = SkiaThumbnailSlot(self)
 
     @property
     def curve_level(self) -> int:
@@ -2152,7 +2151,21 @@ class ZoomPulseCurvePreviewCanvas(QWidget):
         self._meta = zoom_pulse_curve_meta(self._curve_level)
         self._phase = 0.0
         self._last_status = ("", False)
+        self._sync_skia()
         self.update()
+
+    def _sync_skia(self) -> None:
+        """Render the zooming lyric with Skia when it is the active backend."""
+        from krok_helper.subtitle_render.engine.value_signature import value_signature
+
+        style = self._style if isinstance(self._style, Style) else self._skia.service.project_style()
+        dpr = max(self.devicePixelRatioF(), 1.0)
+        pixel_size = (round(self._CANVAS_W * dpr), round(self._LYRIC_STAGE_H * dpr))
+        level, peak = self._curve_level, round(self.peak_ratio * 100)
+        lead, tail = self._LEAD_MS, ZOOM_PULSE_SHRINK_MS + self._HOLD_TAIL_MS
+        key = ("zoom_pulse", level, peak, pixel_size, value_signature(style))
+        self._skia.show(key, lambda: zoom_pulse_clip(style, level, peak, pixel_size, lead_ms=lead, tail_ms=tail,
+                                                     font_px=22.0))
 
     def _paint_state_glyph(
         self,
@@ -2234,8 +2247,13 @@ class ZoomPulseCurvePreviewCanvas(QWidget):
         # ---- Upper stage: live karaoke lyric with zoom-pulse scaling ----
         baseline_y = 60.0
         center_y = baseline_y - self._ascent * 0.42
-        painter.setPen(QPen(QColor(255, 255, 255, 18), 1.0, Qt.PenStyle.DotLine))
-        painter.drawLine(QPointF(16.0, baseline_y + 5.0), QPointF(self.width() - 16.0, baseline_y + 5.0))
+        skia_ready = self._skia.ready
+        if skia_ready:
+            self._skia.paint(painter, QRectF(0.0, 0.0, self.width(), self._LYRIC_STAGE_H),
+                             sung_time_at(self._phase, self._total_ms))
+        else:
+            painter.setPen(QPen(QColor(255, 255, 255, 18), 1.0, Qt.PenStyle.DotLine))
+            painter.drawLine(QPointF(16.0, baseline_y + 5.0), QPointF(self.width() - 16.0, baseline_y + 5.0))
 
         start_x = (self.width() - self._line_width) / 2.0
         cursor_x = start_x
@@ -2276,7 +2294,8 @@ class ZoomPulseCurvePreviewCanvas(QWidget):
             cursor_x += w + self._char_spacing
 
         char_entries.sort(key=lambda item: item[3])
-        for idx, cx_left, w, scale, wipe in char_entries:
+        # The entries still drive the curve dot; Skia already drew the glyphs.
+        for idx, cx_left, w, scale, wipe in [] if skia_ready else char_entries:
             path = self._glyph_paths[idx]
             char_cx = cx_left + w * 0.5
             # Glyph-local boxes for vertical/horizontal/split/image brush alignment.
