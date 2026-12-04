@@ -45,7 +45,7 @@ def test_quick_preview_switches_labels_without_changing_quality(qapp):
     from krok_helper.localization import apply_language
     from krok_helper.subtitle_render.domain.models import Style
     from krok_helper.subtitle_render.frontend.preview import skia_threaded_player
-    from krok_helper.subtitle_render.frontend.preview.preview_view import TransportBar
+    from krok_helper.subtitle_render.frontend.preview.transport_bar import TransportBar
 
     previous = localization._choice or "zh_CN"
     apply_language("zh_CN")

@@ -27,10 +27,9 @@ from PyQt6.QtMultimedia import QMediaPlayer  # noqa: E402
 from PyQt6.QtWidgets import QApplication  # noqa: E402
 
 from krok_helper.subtitle_render.frontend.preview import preview_view as pv  # noqa: E402
-from krok_helper.subtitle_render.frontend.preview.preview_view import (  # noqa: E402
-    PreviewCanvas,
-    TransportBar,
-)
+from krok_helper.subtitle_render.frontend.preview import transport_bar as tb  # noqa: E402
+from krok_helper.subtitle_render.frontend.preview.preview_view import PreviewCanvas  # noqa: E402
+from krok_helper.subtitle_render.frontend.preview.transport_bar import TransportBar  # noqa: E402
 
 
 def _release_media_objects(app: QApplication) -> None:
@@ -5082,7 +5081,7 @@ def test_playback_timers_use_precise_timer(qapp):
     bar = _bar(qapp)
     assert bar._tick_timer.timerType() == Qt.TimerType.PreciseTimer
     assert bar._position_poll_timer.timerType() == Qt.TimerType.PreciseTimer
-    # 60Hz 对齐 vsync——见 preview_view._TICK_INTERVAL_MS 注释
+    # 60Hz 对齐 vsync——见 transport_bar._TICK_INTERVAL_MS 注释
     assert bar._tick_timer.interval() == 16
     assert bar._position_poll_timer.interval() == 16
 
@@ -5139,8 +5138,8 @@ def test_play_button_icon_reflects_state(qapp):
 
 def test_play_button_uses_app_owned_svg_icons(qapp):
     bar = _bar(qapp)
-    assert (pv._TRANSPORT_ICON_DIR / "play.svg").is_file()
-    assert (pv._TRANSPORT_ICON_DIR / "pause.svg").is_file()
+    assert (tb._TRANSPORT_ICON_DIR / "play.svg").is_file()
+    assert (tb._TRANSPORT_ICON_DIR / "pause.svg").is_file()
     assert not bar._play_btn.icon().isNull()
 
 
@@ -5186,7 +5185,7 @@ def test_play_button_hover_feedback_is_circular(qapp):
 
 def test_volume_slider_controls_legacy_audio_output(qapp):
     bar = _bar(qapp)
-    assert isinstance(bar._volume_slider, pv.PlayerProgressSlider)
+    assert isinstance(bar._volume_slider, tb.PlayerProgressSlider)
     bar._ensure_audio_player()
 
     bar.set_volume(35)
@@ -5334,7 +5333,7 @@ def test_set_audio_source_uses_qt_playback_proxy(qapp, monkeypatch, tmp_path):
     proxy = tmp_path / "proxy.mp4"
     source.write_bytes(b"placeholder")
     proxy.write_bytes(b"proxy")
-    monkeypatch.setattr(pv, "qt_playback_source", lambda path: proxy)
+    monkeypatch.setattr(tb, "qt_playback_source", lambda path: proxy)
     seen = {}
 
     class FakePlayer:
@@ -5584,14 +5583,14 @@ def test_audio_clock_uses_controller_position(qapp, monkeypatch):
 def test_audio_clock_anchor_correction_deadband_resync_and_gain():
     """音频锚定时钟的纯纠偏逻辑（无 Qt 对象）。"""
     # 正常抖动（≤ deadband）→ 不纠
-    assert pv._audio_clock_anchor_correction(1_000, 1_000 + pv._AUDIO_CLOCK_DEADBAND_MS) == 0
-    assert pv._audio_clock_anchor_correction(1_000, 1_000 - pv._AUDIO_CLOCK_DEADBAND_MS) == 0
+    assert tb._audio_clock_anchor_correction(1_000, 1_000 + tb._AUDIO_CLOCK_DEADBAND_MS) == 0
+    assert tb._audio_clock_anchor_correction(1_000, 1_000 - tb._AUDIO_CLOCK_DEADBAND_MS) == 0
     # 大偏差（> resync，如卡顿/seek 后）→ 整段吸附到音频位置
-    assert pv._audio_clock_anchor_correction(5_000, 5_000 + pv._AUDIO_CLOCK_RESYNC_MS + 100) == \
-        pv._AUDIO_CLOCK_RESYNC_MS + 100
+    assert tb._audio_clock_anchor_correction(5_000, 5_000 + tb._AUDIO_CLOCK_RESYNC_MS + 100) == \
+        tb._AUDIO_CLOCK_RESYNC_MS + 100
     # 「字幕跑在音频前」= target 比音频快 → drift<0 → 轻微回拉（按 gain 比例的负值）
-    corr = pv._audio_clock_anchor_correction(2_000, 1_900)  # drift = -100, 在 deadband 与 resync 之间
-    assert corr == int(-100 * pv._AUDIO_CLOCK_GAIN)
+    corr = tb._audio_clock_anchor_correction(2_000, 1_900)  # drift = -100, 在 deadband 与 resync 之间
+    assert corr == int(-100 * tb._AUDIO_CLOCK_GAIN)
     assert corr < 0  # 向音频回拉，消除「字幕更快」
     # 收敛是单调缩小偏差：施加校正后，新 target 更接近音频
     assert abs((2_000 + corr) - 1_900) < abs(2_000 - 1_900)

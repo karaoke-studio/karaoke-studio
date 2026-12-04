@@ -17,7 +17,7 @@ from .skia_quick_surface import SkiaQuickSurface
 from .skia_quick_scene import SkiaQuickScene
 from .skia_quick_clock import SkiaQuickClock
 from .playback import PlaybackController
-from .preview_view import TransportBar
+from .transport_bar import TransportBar
 from .preview_quality import PREVIEW_QUALITY_OPTIONS, preview_quality_render_scale
 from .. import SUBTITLE_RENDER_ASSET_DIR
 from ...native.skia_process import resolve_skia_renderer_path, skia_qml_import_dir

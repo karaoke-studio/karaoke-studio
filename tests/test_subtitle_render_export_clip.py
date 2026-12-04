@@ -150,7 +150,7 @@ def test_range_handle_drag_keeps_keyboard_focus_and_never_crosses(qapp):
 
 def test_clip_preview_has_no_transport_and_stays_silent_with_video_and_rolls(qapp, tmp_path):
     from PyQt6.QtMultimedia import QAudioOutput, QMediaPlayer
-    from krok_helper.subtitle_render.frontend.preview.preview_view import TransportBar
+    from krok_helper.subtitle_render.frontend.preview.transport_bar import TransportBar
 
     audio = tmp_path / "audio.wav"
     with wave.open(str(audio), "wb") as stream:

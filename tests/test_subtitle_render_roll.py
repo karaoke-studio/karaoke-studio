@@ -611,7 +611,7 @@ def qapp():
 
 def test_transport_bar_maps_display_time_to_media_with_pre_roll(qapp):
     """需求10：前黑开启时 seek/播放头映射 display = 媒体位置 + 前黑。"""
-    from krok_helper.subtitle_render.frontend.preview.preview_view import TransportBar
+    from krok_helper.subtitle_render.frontend.preview.transport_bar import TransportBar
 
     class _FakeController:
         def __init__(self):
@@ -1408,7 +1408,7 @@ def test_review_animation_export_prepares_clocked_frames(qapp, tmp_path, monkeyp
 
 def test_transport_legacy_player_position_does_not_jump_out_of_pre_roll(qapp):
     """回退播放器路径：前黑区主媒体停在 0，positionChanged 不得把播放头弹出头区。"""
-    from krok_helper.subtitle_render.frontend.preview.preview_view import TransportBar
+    from krok_helper.subtitle_render.frontend.preview.transport_bar import TransportBar
 
     bar = TransportBar()
     try:

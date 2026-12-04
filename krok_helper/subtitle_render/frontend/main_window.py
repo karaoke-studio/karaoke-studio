@@ -272,9 +272,9 @@ from krok_helper.subtitle_render.frontend.preview.workspace import (
 )
 from krok_helper.subtitle_render.frontend.preview.preview_view import (
     PreviewPanel,
-    TransportBar,
     decode_background_image,
 )
+from krok_helper.subtitle_render.frontend.preview.transport_bar import TransportBar
 from krok_helper.subtitle_render.frontend.preview.roll_preview import (
     remember_roll_preview_frame,
 )

@@ -5,7 +5,11 @@ from __future__ import annotations
 import ast
 from collections import defaultdict
 import importlib
+import json
+import os
 from pathlib import Path
+import subprocess
+import sys
 
 
 ROOT = Path("krok_helper/subtitle_render")
@@ -5443,3 +5447,76 @@ def test_subtitle_render_window_delegates_recovery_snapshot_loading() -> None:
     }
 
     assert controller_calls == {"open_recovery"}
+
+
+# Modules that only serve the legacy D2D / QPainter renderers. Skia must stay
+# loadable without them so they can be retired as a block.
+_LEGACY_RENDERER_MODULES = (
+    f"{PACKAGE}.engine.painter",
+    f"{PACKAGE}.engine.render.adapters",
+    f"{PACKAGE}.engine.render.core",
+    f"{PACKAGE}.engine.render.effects",
+    f"{PACKAGE}.engine.render.elements",
+    f"{PACKAGE}.native.backend",
+    f"{PACKAGE}.frontend.preview.preview_async",
+    f"{PACKAGE}.frontend.preview.preview_graphics",
+    f"{PACKAGE}.frontend.preview.preview_view",
+)
+
+
+def _is_legacy_renderer_module(name: str) -> bool:
+    return any(
+        name == legacy or name.startswith(f"{legacy}.")
+        for legacy in _LEGACY_RENDERER_MODULES
+    )
+
+
+def _skia_path_modules() -> list[str]:
+    modules = sorted(
+        module
+        for module, path in _module_files().items()
+        if path.name.startswith("skia_") or path.parent == ROOT / "engine" / "fx"
+    )
+    return [
+        *modules,
+        f"{PACKAGE}.native.sidecar",
+        f"{PACKAGE}.frontend.preview.preview_quality",
+        f"{PACKAGE}.frontend.preview.transport_bar",
+    ]
+
+
+def test_skia_modules_load_without_legacy_renderer_modules() -> None:
+    script = (
+        "import importlib, json, sys\n"
+        "for name in json.loads(sys.argv[1]):\n"
+        "    importlib.import_module(name)\n"
+        "print(json.dumps(sorted(sys.modules)))\n"
+    )
+    completed = subprocess.run(
+        [sys.executable, "-c", script, json.dumps(_skia_path_modules())],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        env={**os.environ, "QT_QPA_PLATFORM": "offscreen"},
+        timeout=300,
+        check=False,
+    )
+    assert completed.returncode == 0, completed.stderr[-4000:]
+    loaded = json.loads(completed.stdout.strip().splitlines()[-1])
+
+    assert [name for name in loaded if _is_legacy_renderer_module(name)] == []
+
+
+def test_fx_semantics_never_import_legacy_renderer_modules() -> None:
+    offenders: dict[str, list[str]] = {}
+    for path in (ROOT / "engine" / "fx").rglob("*.py"):
+        module = _module_name(path)
+        legacy = sorted(
+            target
+            for target in _import_targets(module, path)
+            if _is_legacy_renderer_module(target)
+        )
+        if legacy:
+            offenders[module] = legacy
+
+    assert offenders == {}

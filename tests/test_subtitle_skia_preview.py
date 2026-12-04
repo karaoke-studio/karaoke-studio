@@ -510,7 +510,7 @@ from krok_helper.subtitle_render.domain.background import BackgroundSource
 from krok_helper.subtitle_render.domain.models import Style, TimingChar, TimingLine, TimingTrack
 from krok_helper.subtitle_render.domain.paint import KaraokeColors, KaraokeColorState, PaintFill
 from krok_helper.subtitle_render.frontend.preview.playback import PlaybackController
-from krok_helper.subtitle_render.frontend.preview.preview_view import TransportBar
+from krok_helper.subtitle_render.frontend.preview.transport_bar import TransportBar
 from krok_helper.subtitle_render.frontend.preview.quick_graphics_api import select_quick_graphics_api
 from krok_helper.subtitle_render.frontend.preview.skia_quick_canvas import SkiaQuickCanvas
 from krok_helper.subtitle_render.frontend.preview.skia_quick_clock import SkiaQuickClock

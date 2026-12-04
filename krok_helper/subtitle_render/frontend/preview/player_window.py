@@ -29,10 +29,8 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
-from krok_helper.subtitle_render.frontend.preview.preview_view import (
-    PreviewPanel,
-    TransportBar,
-)
+from krok_helper.subtitle_render.frontend.preview.preview_view import PreviewPanel
+from krok_helper.subtitle_render.frontend.preview.transport_bar import TransportBar
 from krok_helper.subtitle_render.frontend.widgets.theme import themed
 from krok_helper.subtitle_render.frontend.dialogs.fluent_dialogs import FluentMessageDialog
 from krok_helper.subtitle_render.native.backend_selection import skia_sidecar_available
