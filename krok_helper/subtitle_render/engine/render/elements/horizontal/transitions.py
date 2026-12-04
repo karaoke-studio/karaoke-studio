@@ -36,6 +36,9 @@ from krok_helper.subtitle_render.engine.render.elements.horizontal.contracts imp
 )
 from krok_helper.subtitle_render.engine.text import GlyphLayout
 from krok_helper.subtitle_render.engine.timing.timeline import compute_char_intervals
+from krok_helper.subtitle_render.engine.fx.hash import (  # noqa: F401 - moved to a backend-neutral module
+    fx_unit_hash,
+)
 
 
 UTOPIA_INTRO_TIME_MS = 700
@@ -89,19 +92,6 @@ GLOW_HALO_STROKES: tuple[tuple[float, float], ...] = (
 GLOW_ECHO_PITCH_EM = 0.12
 GLOW_ECHO_COPIES = 14
 GLOW_ECHO_DECAY = 0.82
-
-
-def fx_unit_hash(index: int, salt: int) -> float:
-    """Deterministic per-index hash in [0, 1)；Python/C++ 共用的整数哈希。
-
-    纯整数运算（uint32 溢出截断）保证两侧逐位一致，末尾一次除法得到
-    24bit 定点小数。碎散/粒子的随机量全部由此派生，禁用语言级随机库。
-    """
-    h = (index * 0x85EBCA77 + salt * 0xC2B2AE3D) & 0xFFFFFFFF
-    h ^= h >> 15
-    h = (h * 0x2545F491) & 0xFFFFFFFF
-    h ^= h >> 13
-    return (h & 0xFFFFFF) / 0x1000000
 
 
 def _center_norm(index: int, count: int) -> float:

@@ -68,7 +68,7 @@ from krok_helper.subtitle_render.engine.render.effects.noise import (
     noise_buffers,
     paint_noise,
 )
-from krok_helper.subtitle_render.engine.render.effects.particles import FX_SPRITES
+from krok_helper.subtitle_render.engine.fx.particles import FX_SPRITES
 from krok_helper.subtitle_render.engine.render.elements.horizontal.transitions import (
     ZOOM_PULSE_SHRINK_MS,
     fx_unit_hash,

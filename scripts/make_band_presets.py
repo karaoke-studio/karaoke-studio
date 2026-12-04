@@ -516,7 +516,7 @@ def build_staff_scroll():
         # 音符轮廓缺失时静态层/动图会只剩谱线，绝不能静默覆盖素材。
         raise RuntimeError(
             "staff_scroll: 找不到项目音符轮廓 "
-            "(krok_helper/subtitle_render/engine/render/effects/particles.py::"
+            "(krok_helper/subtitle_render/engine/fx/particles.py::"
             "_note_commands())；拒绝生成空音符素材"
         )
 

@@ -6,8 +6,8 @@ from krok_helper.subtitle_render.domain.models import materialize_ruby_decoratio
 from krok_helper.subtitle_render.engine.ruby.style_semantics import ruby_stroke_width, ruby_stroke2_width
 from krok_helper.subtitle_render.engine.style.style_semantics import effective_ruby_karaoke_colors
 from krok_helper.subtitle_render.native.protocol import ruby_to_ir
-from .effects.metrics import ruby_glow_concentration_level, ruby_glow_radius
-from .effects.fills import gradient_stops
+from krok_helper.subtitle_render.engine.fx.fills import gradient_stops
+from krok_helper.subtitle_render.engine.fx.metrics import ruby_glow_concentration_level, ruby_glow_radius
 from .skia_ruby_paint_ir import ruby_decoration_kinds
 
 

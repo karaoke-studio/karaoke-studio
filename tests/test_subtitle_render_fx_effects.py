@@ -25,7 +25,7 @@ from krok_helper.subtitle_render.engine.render.elements.horizontal.transitions i
 from krok_helper.subtitle_render.engine.render.elements.horizontal.contracts import (
     LineCharTransition,
 )
-from krok_helper.subtitle_render.engine.render.effects.particles import (
+from krok_helper.subtitle_render.engine.fx.particles import (
     CHAR_TIME_OFFSETS_MS,
     FALL_LINE_PHASES,
     FX_SPRITES,
@@ -1236,7 +1236,7 @@ def test_falling_entry_text_window_unchanged():
         ) is None, anim
 
     # 规划器：入场 burst 起点 = 显示起点 - 20% 寿命（首字相位 0）。
-    from krok_helper.subtitle_render.engine.render.effects.particles import (
+    from krok_helper.subtitle_render.engine.fx.particles import (
         CHAR_TIME_OFFSETS_MS,
     )
 
@@ -1285,7 +1285,7 @@ def test_entry_particle_prelude_window_matches_lead():
         animation_style=Style(entry_anim="petal", entry_lead_ms=600),
     )
     plan = SimpleNamespace(lines=[item])
-    from krok_helper.subtitle_render.engine.render.effects.particles import (
+    from krok_helper.subtitle_render.engine.fx.particles import (
         CHAR_TIME_OFFSETS_MS,
     )
 
@@ -1348,7 +1348,7 @@ def _karaoke_matrix(before: str, after: str):
 
 def test_particle_color_modes_follow_font_states():
     """跟随字体·走字前/后：取所在行有效配色的主文字填充折算实色。"""
-    from krok_helper.subtitle_render.engine.render.effects.particles import (
+    from krok_helper.subtitle_render.engine.fx.particles import (
         particle_solid_color,
     )
 
@@ -1396,7 +1396,7 @@ def test_particle_color_mode_gradient_averages_stops():
         KaraokeColors,
         PaintFill,
     )
-    from krok_helper.subtitle_render.engine.render.effects.particles import (
+    from krok_helper.subtitle_render.engine.fx.particles import (
         fill_to_solid_color,
         particle_solid_color,
     )
@@ -1434,7 +1434,7 @@ def test_particle_color_mode_role_source_and_dangling_fallback():
         SCANLINE_GLOBAL_ROLE_KEY,
         SubtitleStyleScheme,
     )
-    from krok_helper.subtitle_render.engine.render.effects.particles import (
+    from krok_helper.subtitle_render.engine.fx.particles import (
         particle_solid_color,
     )
 
@@ -2234,7 +2234,7 @@ def test_fx_radial_ring_samples_gradient_by_expansion():
 def test_ripple_bursts_carry_no_stroke_and_spec_cache_reuses():
     """涟漪光环不带描边（环体发丝线，叠描边显著变粗——2026-10 用户口径）；
     同一「样式 × 角色 × 尺寸」组合的装饰规格全帧复用同一对象（缓存命中）。"""
-    from krok_helper.subtitle_render.engine.render.effects.particles import (
+    from krok_helper.subtitle_render.engine.fx.particles import (
         clear_particle_paint_cache,
     )
 
@@ -2312,7 +2312,7 @@ def test_painter_follow_mode_uses_each_chars_role(qapp):
     )
     from krok_helper.subtitle_render.domain.timing import TimingChar, TimingTrack
     from krok_helper.subtitle_render.engine.painter import paint_frame
-    from krok_helper.subtitle_render.engine.render.effects.particles import (
+    from krok_helper.subtitle_render.engine.fx.particles import (
         clear_particle_paint_cache,
     )
 
@@ -2378,7 +2378,7 @@ def test_painter_horizontal_gradient_maps_to_line_span(qapp):
     )
     from krok_helper.subtitle_render.domain.timing import TimingChar, TimingTrack
     from krok_helper.subtitle_render.engine.painter import paint_frame
-    from krok_helper.subtitle_render.engine.render.effects.particles import (
+    from krok_helper.subtitle_render.engine.fx.particles import (
         clear_particle_paint_cache,
     )
 
@@ -2457,7 +2457,7 @@ def test_entry_exit_sparkle_follows_first_char_role():
         KaraokeColors,
         PaintFill,
     )
-    from krok_helper.subtitle_render.engine.render.effects.particles import (
+    from krok_helper.subtitle_render.engine.fx.particles import (
         clear_particle_paint_cache,
     )
     from krok_helper.subtitle_render.engine.style.style_semantics import style_for_role
@@ -2523,7 +2523,7 @@ def test_star_particles_bias_up_and_avoid_repeat_quadrant():
     from krok_helper.subtitle_render.engine.render.elements.horizontal.transitions import (
         fx_unit_hash,
     )
-    from krok_helper.subtitle_render.engine.render.effects.particles import (
+    from krok_helper.subtitle_render.engine.fx.particles import (
         STAR_Y_SPLIT_U,
         _star_quadrant,
         star_y_fraction,
@@ -3374,7 +3374,7 @@ def _sprite_loop_intersections(loops):
 
 def test_union_outline_overlapping_squares():
     """并集例程：重叠方块 → 单环，L 形顶点、面积精确、无自交叠。"""
-    from krok_helper.subtitle_render.engine.render.effects.particles import (
+    from krok_helper.subtitle_render.engine.fx.particles import (
         _union_outline,
     )
 
@@ -3393,7 +3393,7 @@ def test_union_outline_overlapping_squares():
 def test_union_outline_frame_gives_opposite_wound_hole():
     """并集例程：四边条围成回字形 → 外环 CCW + 洞环 CW（even-odd 与 winding
     都呈回字形，与 ring sprite 同款约定）。"""
-    from krok_helper.subtitle_render.engine.render.effects.particles import (
+    from krok_helper.subtitle_render.engine.fx.particles import (
         _union_outline,
     )
 
@@ -4213,7 +4213,7 @@ def test_flame_shape_presets_contract():
 def test_flame_plans_shape_presets_and_impact():
     """火焰规划：同簇四层用四种不同火形、下一簇轮换；点燃/熄灭叠火球、
     白闪、冲击环与飞散火星。"""
-    from krok_helper.subtitle_render.engine.render.effects.particles import (
+    from krok_helper.subtitle_render.engine.fx.particles import (
         FLAME_BODY_SHAPES,
         FLAME_CORE_SHAPES,
     )
@@ -4321,7 +4321,7 @@ def test_flame_plans_duration_driven_entry_exit_and_sing():
     """火焰 v3 规划（2026-10-18 用户口径更新）：火粒总长跟随出入场
     时长；文字全部出现/消失后只留 FLAME_TAIL_MS 短尾；四层色阶、
     背光/余烬/灰烬仍在；唱字按字长持续喷发。"""
-    from krok_helper.subtitle_render.engine.render.effects.particles import (
+    from krok_helper.subtitle_render.engine.fx.particles import (
         CHAR_TIME_OFFSETS_MS,
         FLAME_TAIL_MS,
     )
@@ -4345,7 +4345,7 @@ def test_flame_plans_duration_driven_entry_exit_and_sing():
 
     # 入场：时长 600 → 3 簇/字、每字 32 颗；火在文字全部出现后 260ms
     # 熄灭。
-    from krok_helper.subtitle_render.engine.render.effects.particles import (
+    from krok_helper.subtitle_render.engine.fx.particles import (
         FLAME_PUFF_OFFSETS,
         FLAME_PUFF_SCALES,
         flame_puff_start_ms,
@@ -5128,7 +5128,7 @@ def test_falling_entry_particles_start_at_spawn_height():
 def test_falling_velocity_converges_to_zero_at_landing():
     """汇聚式下落曲线：初速 0.2、先加速，接近落点减速到 0；落点速度
     为 0，便于按速度渐隐。"""
-    from krok_helper.subtitle_render.engine.render.effects.particles import (
+    from krok_helper.subtitle_render.engine.fx.particles import (
         _fall_progress,
     )
 
@@ -5149,7 +5149,7 @@ def test_falling_velocity_converges_to_zero_at_landing():
 
 def test_falling_speed_fade_follows_velocity():
     """末段透明度随速度衰减：速度越低越透明，落点速度 0 → α=0。"""
-    from krok_helper.subtitle_render.engine.render.effects.particles import (
+    from krok_helper.subtitle_render.engine.fx.particles import (
         _fall_speed_fade,
     )
 
@@ -5200,7 +5200,7 @@ def test_falling_sing_speed_is_independent_of_wipe_speed():
     下落速度。唱字档寿命同步放慢到入场级（花瓣 1500 / 雪花 1600 /
     羽毛 1700）。
     """
-    from krok_helper.subtitle_render.engine.render.effects.particles import (
+    from krok_helper.subtitle_render.engine.fx.particles import (
         FEATHER_LIFE_MS,
         PETAL_LIFE_MS,
         SNOW_LIFE_MS,
@@ -5389,7 +5389,7 @@ def _flatten_sprite_points(commands, samples=14):
 def test_note_heart_shape_preset_sprites_contract():
     """音符/爱心造型预设都是单闭环、无自交叠、落在 ±500 em 空间内，
     且轮廓签名两两不同（不是同一张图的缩放副本）。"""
-    from krok_helper.subtitle_render.engine.render.effects.particles import (
+    from krok_helper.subtitle_render.engine.fx.particles import (
         HEART_SHAPE_PRESETS,
         NOTE_SHAPE_PRESETS,
     )
@@ -5426,7 +5426,7 @@ def test_note_heart_shape_preset_sprites_contract():
 
 def test_note_shape_weights_one_to_two_and_single_heart():
     """用户口径：音符只留八分/附点、按 1:2 出现；爱心只保留原始心形。"""
-    from krok_helper.subtitle_render.engine.render.effects.particles import (
+    from krok_helper.subtitle_render.engine.fx.particles import (
         HEART_SHAPE_PRESETS,
         NOTE_SHAPE_PRESETS,
         NOTE_SHAPE_WEIGHTS,
@@ -5489,7 +5489,7 @@ def test_flame_sing_adds_smoke_sparks_and_wipes_across_char():
     """走字火焰按 AE 多系统方案加厚：烟层 + 飞散火星 + 逐簇横向扫描；
     出入场火焰保持原样（无烟/无火星、无 emit_x、sweep 仍为 0）。
     走字火焰整体比原长火焰小 40%（用户口径：不能遮住走字）。"""
-    from krok_helper.subtitle_render.engine.render.effects.particles import (
+    from krok_helper.subtitle_render.engine.fx.particles import (
         FLAME_SING_SIZE_SCALE,
     )
 
@@ -5618,7 +5618,7 @@ def test_lightning_restrikes_cluster_like_real_lightning():
 
 def test_flame_puff_starts_are_jittered_deterministically():
     """火簇起点按固定表抖动：不再是 280ms 节拍器，且可复现。"""
-    from krok_helper.subtitle_render.engine.render.effects.particles import (
+    from krok_helper.subtitle_render.engine.fx.particles import (
         flame_puff_start_ms,
     )
 
@@ -6051,7 +6051,7 @@ def test_particle_tail_plan_is_cached_after_paint_only_style_edit(qapp):
         clear_track_layout_plan_cache,
     )
     from krok_helper.subtitle_render.engine.painter import paint_frame
-    from krok_helper.subtitle_render.engine.render.effects import particles
+    from krok_helper.subtitle_render.engine.fx import particles
 
     track = TimingTrack(
         lines=[

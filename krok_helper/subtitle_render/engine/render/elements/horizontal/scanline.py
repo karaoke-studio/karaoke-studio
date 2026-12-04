@@ -36,7 +36,7 @@ from krok_helper.subtitle_render.engine.render.elements.horizontal.wipe import (
 from krok_helper.subtitle_render.engine.render.elements.horizontal.transitions import (
     fx_unit_hash,
 )
-from krok_helper.subtitle_render.engine.render.elements.scanline_image_asset import (
+from krok_helper.subtitle_render.engine.fx.scanline_image_asset import (
     scanline_image_available,
 )
 from krok_helper.subtitle_render.engine.render.effects import (
@@ -45,6 +45,9 @@ from krok_helper.subtitle_render.engine.render.effects import (
     paint_stroke_path,
     stroke2_pen_width,
     stroke_pen_width,
+)
+from krok_helper.subtitle_render.engine.fx.scanline import (  # noqa: F401 - moved to a backend-neutral module
+    scanline_role_fill,
 )
 
 
@@ -147,31 +150,6 @@ class ScanlineParams:
         """Hard core left after the requested inner feather is removed."""
 
         return max(self.half_width - float(self.glow_px), 0.0)
-
-
-def scanline_role_fill(style: Style) -> PaintFill | None:
-    """Resolve the ``role``-mode fill: the named source's after-state text fill.
-
-    Only the text fill is taken from the source; the whole glyph stack (stroke
-    and second stroke included) is repainted with this one fill, matching the
-    solid-colour mode's uniform-state structure. ``__global__`` resolves to
-    the main style's own after-state text fill; other names must match a
-    ``custom_style_schemes`` entry. Returns ``None`` unless the mode is active
-    and the name resolves; callers fall back to the solid ``color``-mode
-    paint in that case.
-    """
-
-    if style.scanline_mode != "role":
-        return None
-    name = str(style.scanline_role_name or "").strip()
-    if not name:
-        return None
-    if name == SCANLINE_GLOBAL_ROLE_KEY:
-        return effective_karaoke_colors(style).after.text
-    scheme = style.custom_style_schemes.get(name)
-    if scheme is None:
-        return None
-    return effective_karaoke_colors(scheme).after.text
 
 
 def scanline_shape_fill(style: Style) -> PaintFill | None:

@@ -47,7 +47,7 @@ def _sync_scanline_image_search_roots(project_path: Optional[Path]) -> None:
     （2026-10 用户口径）；无工程身份时清空搜索根。
     """
 
-    from krok_helper.subtitle_render.engine.render.elements.scanline_image import (
+    from krok_helper.subtitle_render.engine.fx.scanline_image_asset import (
         set_scanline_image_search_roots,
     )
 

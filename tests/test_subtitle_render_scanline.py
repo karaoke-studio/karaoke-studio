@@ -214,7 +214,7 @@ def test_scanline_effect_fields_round_trip_and_normalize() -> None:
 
 
 def test_scanline_effect_plans_front_tracking_bursts() -> None:
-    from krok_helper.subtitle_render.engine.render.effects.particles import (
+    from krok_helper.subtitle_render.engine.fx.particles import (
         burst_particles_at,
         plan_line_bursts,
         scanline_particles_per_char,
@@ -297,7 +297,7 @@ def test_scanline_effect_plans_front_tracking_bursts() -> None:
 def test_scanline_falling_effects_fly_upper_left(sprite) -> None:
     """樱花/羽毛/雪花与星光同向：随走字速度朝左上飞（y 递减）。"""
 
-    from krok_helper.subtitle_render.engine.render.effects.particles import (
+    from krok_helper.subtitle_render.engine.fx.particles import (
         burst_particles_at,
         fx_unit_hash,
     )
@@ -318,7 +318,7 @@ def test_scanline_falling_effects_fly_upper_left(sprite) -> None:
 
 
 def test_scanline_particles_per_char_scales_with_duration() -> None:
-    from krok_helper.subtitle_render.engine.render.effects.particles import (
+    from krok_helper.subtitle_render.engine.fx.particles import (
         scanline_particles_per_char,
     )
 
@@ -1099,7 +1099,7 @@ def test_scanline_rod_image_and_scheme_colors() -> None:
 def test_scanline_particle_colors_are_independent_from_other_particles() -> None:
     """扫字线粒子颜色独立于唱字装饰 / 入退场粒子设置。"""
 
-    from krok_helper.subtitle_render.engine.render.effects.particles import (
+    from krok_helper.subtitle_render.engine.fx.particles import (
         plan_line_bursts,
     )
 
@@ -1177,7 +1177,7 @@ def test_scanline_shape_animation_evolves_over_time(qapp) -> None:
 def test_scanline_shape_allows_separate_effect_particles() -> None:
     """烈焰棒/水泡本体不发射粒子，但「扫字线特效」仍可独立叠加。"""
 
-    from krok_helper.subtitle_render.engine.render.effects.particles import (
+    from krok_helper.subtitle_render.engine.fx.particles import (
         plan_line_bursts,
     )
 

@@ -186,7 +186,7 @@ def test_comparison_budgets_never_relax_timing_or_same_gpu_determinism(cases):
 
 def test_scanline_particle_cases_reach_actual_burst_planning(cases):
     from scripts.subtitle_gpu_baseline.inventory import VARIANTS
-    from krok_helper.subtitle_render.engine.render.effects.particles import plan_line_bursts
+    from krok_helper.subtitle_render.engine.fx.particles import plan_line_bursts
     selected = {case.case_id: case for case in cases}
     for effect in VARIANTS["ScanlineEffect"]:
         if effect == "none":

@@ -5,7 +5,7 @@ from dataclasses import replace
 from ..guide.semantics import guide_symbol_is_bitmap, render_line_with_guide_symbols
 from ..layout.line.style import style_for_line
 from ..style.style_semantics import uses_authored_decoration
-from .elements.horizontal.scanline import scanline_role_fill
+from krok_helper.subtitle_render.engine.fx.scanline import scanline_role_fill
 from .skia_line_animation_ir import ordinary_line_animation
 from .skia_particle_ir import faded_band_singing_particles, vertical_singing_particle_modes
 

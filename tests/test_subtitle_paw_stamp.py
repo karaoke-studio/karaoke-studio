@@ -6,7 +6,7 @@ import pytest
 
 from krok_helper.subtitle_render.domain.effect_catalog import effect_family, effect_options
 from krok_helper.subtitle_render.domain.models import Style, style_from_dict, style_to_dict
-from krok_helper.subtitle_render.engine.render.effects.particles import burst_particles_at, plan_line_bursts
+from krok_helper.subtitle_render.engine.fx.particles import burst_particles_at, plan_line_bursts
 from krok_helper.subtitle_render.serialization.timing import line_animation_override_from_dict, line_animation_override_to_dict
 from test_subtitle_skia_print_filters import application, binary, frames
 from test_subtitle_skia_turbulence import annotated_lyric

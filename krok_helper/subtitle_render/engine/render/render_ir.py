@@ -6,9 +6,6 @@ from typing import Any
 
 from krok_helper.subtitle_render.engine.layout.layout_context import roll_shift_scope
 from krok_helper.subtitle_render.engine.layout.plan.semantic import layout_pass
-from krok_helper.subtitle_render.engine.render.adapters.layout_plan import (
-    build_track_layout_plan,
-)
 from krok_helper.subtitle_render.engine.style.title_semantics import (
     resolve_title_overlay,
     resolve_title_role_overlay,
@@ -32,12 +29,10 @@ from krok_helper.subtitle_render.domain.timing import (
     guide_symbol_has_visual,
     guide_symbol_role_labels,
 )
-from krok_helper.subtitle_render.engine.render.effects.particles import FX_SPRITES
-from krok_helper.subtitle_render.engine.render.elements.scanline_image import (
-    resolve_scanline_image_path,
-    scanline_image_role_geometry,
-)
-from krok_helper.subtitle_render.engine.render.elements.signal import (
+from krok_helper.subtitle_render.engine.fx.particles import FX_SPRITES
+from krok_helper.subtitle_render.engine.fx.scanline import scanline_image_role_geometry
+from krok_helper.subtitle_render.engine.fx.scanline_image_asset import resolve_scanline_image_path
+from krok_helper.subtitle_render.engine.fx.signal import (
     set_signal_auto_basis,
     signal_auto_basis,
 )
@@ -334,7 +329,12 @@ def build_render_ir(
         # timing_offset_ms + meta.offset_ms，见 gpu_scene_projection.cpp:483），
         # 使 GPU 的每轴有效偏移与 CPU painter 的 meta + 轴偏移一致。
         primary_style = style_for_track(style, track)
-        plan_builder = layout_plan_builder or build_track_layout_plan
+        plan_builder = layout_plan_builder
+        if plan_builder is None:
+            # Painter geometry is only the legacy default; Skia injects its own plan.
+            from krok_helper.subtitle_render.engine.render.adapters.layout_plan import (
+                build_track_layout_plan as plan_builder,
+            )
         primary_plan = plan_builder(
             track,
             primary_style,
@@ -494,6 +494,9 @@ def build_style_patch_ir(
     正确性闸门在调用方（GpuAsyncSubtitleRenderer）：布局签名/轨道签名/画面
     尺寸任一变化都不得走差分。布局计划按缓存复用（签名命中即几何不变）。
     """
+    from krok_helper.subtitle_render.engine.render.adapters.layout_plan import (
+        build_track_layout_plan,
+    )
     from krok_helper.subtitle_render.engine.ruby.lower import snapshot_lower_romaji_options
     style = snapshot_lower_romaji_options(style)
     style = style_with_output_signal_offsets(

@@ -4075,7 +4075,7 @@ def _fx_sprite_path(name: str) -> QPainterPath:
     cached = _FX_SPRITE_PATH_CACHE.get(name)
     if cached is not None:
         return cached
-    from krok_helper.subtitle_render.engine.render.effects.particles import FX_SPRITES
+    from krok_helper.subtitle_render.engine.fx.particles import FX_SPRITES
 
     commands = FX_SPRITES[name]["path_commands"]
     path = QPainterPath()
@@ -4276,7 +4276,7 @@ def _line_particle_tail_end_ms(item, style: Style) -> int | None:
     可见槽位分配，掩码不同会让淘汰界小于真实绘制终点，CPU 提前裁掉粒子。
     """
 
-    from krok_helper.subtitle_render.engine.render.effects.particles import (
+    from krok_helper.subtitle_render.engine.fx.particles import (
         line_particle_tail_end_ms,
     )
 
@@ -4358,7 +4358,7 @@ def _entry_particle_prelude_items(
     前移 20% 寿命发射——这段提前量由本通道在显示窗前播放粒子。与退场
     尾奏对称；竖排无粒子，直接跳过。
     """
-    from krok_helper.subtitle_render.engine.render.effects.particles import (
+    from krok_helper.subtitle_render.engine.fx.particles import (
         CHAR_TIME_OFFSETS_MS,
         fall_entry_lead_ms,
     )
@@ -4489,7 +4489,7 @@ def _paint_line_fx_particles(
     # 早退护栏与退场尾奏淘汰界共用 particles.line_has_fx_particles：sparkle/
     # ripple/note 既是入退场动画也携带粒子，assemble/dissolve 同理，扫字线
     # 特效也走粒子通道。名单只在 particles.py 维护一份。
-    from krok_helper.subtitle_render.engine.render.effects.particles import (
+    from krok_helper.subtitle_render.engine.fx.particles import (
         burst_particles_at,
         line_has_fx_particles,
         plan_line_bursts,

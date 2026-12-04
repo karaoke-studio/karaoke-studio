@@ -24,6 +24,10 @@ from krok_helper.subtitle_render.engine.render.image_resource import (
     image_file_signature,
     warn_image_resource_skipped,
 )
+from krok_helper.subtitle_render.engine.fx.fills import (  # noqa: F401 - moved to a backend-neutral module
+    gradient_stop_position,
+    gradient_stops,
+)
 
 
 IMAGE_FILL_CACHE_MAX = 16
@@ -349,31 +353,6 @@ def karaoke_state_signature(state: KaraokeColorState) -> tuple:
         fill_signature(state.stroke2),
         fill_signature(state.shadow),
     )
-
-
-def gradient_stop_position(value: object) -> float:
-    try:
-        position = float(value)  # type: ignore[arg-type]
-    except (TypeError, ValueError):
-        position = 0.0
-    if not math.isfinite(position):
-        position = 0.0
-    return max(0.0, min(100.0, position))
-
-
-def gradient_stops(fill: PaintFill) -> list[tuple[float, str]]:
-    raw = fill.gradient_stops or [(0, fill.start_color), (100, fill.end_color)]
-    normalized = [
-        (gradient_stop_position(position), color)
-        for position, color in raw
-    ]
-    normalized.sort(key=lambda item: item[0])
-    positions = {position for position, _color in normalized}
-    if 0 not in positions:
-        normalized.insert(0, (0, fill.start_color))
-    if 100 not in positions:
-        normalized.append((100, fill.end_color))
-    return normalized
 
 
 def valid_color(value: str, fallback: str) -> QColor:

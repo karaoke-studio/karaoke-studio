@@ -8598,7 +8598,7 @@ def test_title_padding_and_effect_decor_follow_both_and_glow_paint():
     from krok_helper.subtitle_render.domain.models import TitleOverlay
     from krok_helper.subtitle_render.domain.paint import PaintFill
     from krok_helper.subtitle_render.engine.render.effects.metrics import title_visual_padding
-    from krok_helper.subtitle_render.engine.render.effects.particles import _state_paint_spec
+    from krok_helper.subtitle_render.engine.fx.particles import _state_paint_spec
     from krok_helper.subtitle_render.engine.render.elements.scanline_image import (
         ScanlineImagePaintSource,
         _decor_plan,

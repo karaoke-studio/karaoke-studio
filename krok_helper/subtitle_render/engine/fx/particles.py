@@ -42,7 +42,7 @@ from krok_helper.subtitle_render.domain.timing import (
     EXIT_PARTICLE_ANIMS,
 )
 from krok_helper.subtitle_render.domain.paint import KaraokeColorState, PaintFill
-from krok_helper.subtitle_render.engine.render.effects.metrics import (
+from krok_helper.subtitle_render.engine.fx.metrics import (
     decoration_kind_for_state,
     glow_concentration_level,
     shadow_offset_x,
@@ -53,7 +53,7 @@ from krok_helper.subtitle_render.engine.style.style_semantics import (
     effective_karaoke_colors,
 )
 from krok_helper.subtitle_render.serialization.paint import paint_fill_to_dict
-from krok_helper.subtitle_render.engine.render.elements.horizontal.transitions import (
+from krok_helper.subtitle_render.engine.fx.hash import (
     fx_unit_hash,
 )
 
