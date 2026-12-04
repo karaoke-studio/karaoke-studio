@@ -1,0 +1,162 @@
+"""Short Skia Raster frame loops for property-panel thumbnails.
+
+Thumbnails go through the same scene compiler and raster core as preview and
+export, so what a hover preview shows is what the video will draw. A clip is a
+neutral one-line project (``thumbnail_style``) rendered at a handful of
+timestamps; the caller decides which timestamps tell the effect's story.
+
+``SkiaThumbnailRenderer`` is confined to one worker thread. Workers only read
+font decisions the GUI thread prepared (``iter_prepare_skia_fallbacks``).
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass, replace
+import os
+from typing import Any
+import uuid
+
+from PyQt6.QtGui import QImage
+
+from krok_helper.messages import SourceMessage
+from .sidecar import NativeRendererError, SharedFrameRingReader
+from .skia_backend import SkiaRendererProcess, SkiaSelection
+
+THUMBNAIL_FPS = 60
+_CHUNK_FRAMES = 32
+
+
+@dataclass(frozen=True)
+class ThumbnailClip:
+    """One thumbnail loop: a project, its canvas and the timestamps to draw."""
+
+    track: Any
+    style: Any
+    logical_size: tuple[int, int]
+    dpr: float
+    times_ms: tuple[int, ...]
+    duration_ms: int
+
+    @property
+    def pixel_size(self) -> tuple[int, int]:
+        return (max(round(self.logical_size[0] * self.dpr), 1), max(round(self.logical_size[1] * self.dpr), 1))
+
+
+def thumbnail_style(style, **overrides):
+    """Center one horizontal line on an untransformed canvas.
+
+    Every look-related field (fonts, colors, strokes, effects, animations) is
+    kept; only placement, page layouts and signal indicators are neutralized,
+    so the thumbnail shows the user's styling without their screen layout.
+    """
+    neutral = dict(
+        vertical=False,
+        right_to_left=False,
+        dual_line_layout=False,
+        line_y_position="center",
+        line_y_margin_px=0,
+        line_horizontal_layout="center",
+        line_alignments=["center"],
+        line_offsets_x=[],
+        horizontal_margin_px=0,
+        smart_horizontal="none",
+        viewport_align="center",
+        viewport_offset_x=0,
+        viewport_offset_y=0,
+        viewport_scale_pct=100,
+        viewport_rotation_deg=0,
+        lower_ruby_enabled=False,
+        lit_enabled=False,
+        volume_enabled=False,
+    )
+    neutral.update(overrides)
+    return replace(style, **neutral)
+
+
+def thumbnail_logical_size(style, pixel_size: tuple[int, int], *, font_px: float) -> tuple[tuple[int, int], float]:
+    """Project canvas and DPR that draw the style's main font at ``font_px``.
+
+    Scaling the whole canvas keeps every stroke, glow and offset in proportion
+    to the font instead of re-deriving thumbnail-sized parameters.
+    """
+    width, height = pixel_size
+    scale = max(float(getattr(style, "font_size_px", 0) or 0), 1.0) / max(font_px, 1.0)
+    logical = (max(round(width * scale), 1), max(round(height * scale), 1))
+    return logical, width / logical[0]
+
+
+class SkiaThumbnailRenderer:
+    """A raster Skia sidecar owned by one worker thread."""
+
+    def __init__(self, executable=None) -> None:
+        self._executable = executable
+        self._process: SkiaRendererProcess | None = None
+        self._generation = 0
+
+    def _ensure(self) -> SkiaRendererProcess:
+        if self._process is None or not self._process.is_running:
+            self.close()
+            process = SkiaRendererProcess(self._executable, selection=SkiaSelection("raster", "none", False),
+                                          response_timeout_s=10.0)
+            process.start()
+            self._process = process
+        return self._process
+
+    def render(self, clip: ThumbnailClip) -> dict[int, QImage]:
+        """Return one image per distinct timestamp; raises on any renderer failure."""
+        process = self._ensure()
+        try:
+            width, height = clip.logical_size
+            process.configure(clip.track, clip.style, width=width, height=height, dpr=clip.dpr,
+                              fps=THUMBNAIL_FPS, duration_ms=max(int(clip.duration_ms), 1))
+            times = sorted({int(t) for t in clip.times_ms})
+            frames: dict[int, QImage] = {}
+            for start in range(0, len(times), _CHUNK_FRAMES):
+                frames.update(self._render_range(process, times[start:start + _CHUNK_FRAMES]))
+            return frames
+        except BaseException:
+            # A failed configure or range leaves the sidecar in an unknown
+            # protocol state; the next clip starts a fresh process.
+            self.close()
+            raise
+
+    def _render_range(self, process, times) -> dict[int, QImage]:
+        self._generation += 1
+        generation = self._generation
+        process.start_render_range(times, generation=generation, threads=2,
+                                   shm_key=f"krok-thumb-{os.getpid()}-{uuid.uuid4().hex}", ring_slots=len(times))
+        frames: dict[int, QImage] = {}
+        while True:
+            event = process.read_event()
+            if not event.get("ok", False):
+                raise NativeRendererError(str(event.get("error") or event))
+            if event.get("generation") != generation:
+                continue
+            if event.get("event") == "frame_ready":
+                with SharedFrameRingReader.from_event(event) as reader:
+                    with reader.borrow_packed_rgba_view(event) as payload:
+                        image = QImage(payload, event["width"], event["height"], event["stride"],
+                                       QImage.Format.Format_RGBA8888).copy()
+                frames[int(event["t_ms"])] = image
+            elif event.get("event") == "range_done":
+                break
+        if len(frames) != len(times):
+            raise NativeRendererError(SourceMessage("Skia 缩略图帧缺失"))
+        return frames
+
+    def close(self) -> None:
+        process, self._process = self._process, None
+        if process is not None:
+            try:
+                process.close()
+            except Exception:  # noqa: BLE001 - shutting down a broken sidecar
+                process.abort(reason="thumbnail renderer closed")
+
+    def abort(self) -> None:
+        process = self._process
+        if process is not None:
+            process.abort(reason="thumbnail renderer aborted")
+
+
+__all__ = [
+    "SkiaThumbnailRenderer", "THUMBNAIL_FPS", "ThumbnailClip", "thumbnail_logical_size", "thumbnail_style",
+]

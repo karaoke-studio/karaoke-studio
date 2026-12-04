@@ -1,0 +1,233 @@
+"""Property-panel thumbnails rendered with Skia Raster."""
+from dataclasses import replace
+import time
+
+import pytest
+from PyQt6.QtGui import QImage
+
+from test_subtitle_skia_protocol import application, binary  # noqa: F401 - fixtures
+from krok_helper.subtitle_render.domain.models import Style
+from krok_helper.subtitle_render.frontend.properties.controls import skia_thumbnail_service as service_module
+from krok_helper.subtitle_render.frontend.properties.controls.preview_samples import (
+    ANIMATION_PREVIEW_SING_CHARS, sample_lyric_track,
+)
+from krok_helper.subtitle_render.frontend.properties.controls.skia_thumbnail_clips import (
+    animation_clip, animation_loop,
+)
+from krok_helper.subtitle_render.frontend.properties.controls.skia_thumbnail_service import (
+    SkiaThumbnailService, SkiaThumbnailSlot,
+)
+from krok_helper.subtitle_render.native.skia_thumbnails import SkiaThumbnailRenderer, thumbnail_style
+
+SIZE = (368, 122)
+
+
+def _wait(application, condition, timeout=20.0):
+    deadline = time.monotonic() + timeout
+    while not condition() and time.monotonic() < deadline:
+        application.processEvents()
+        time.sleep(0.005)
+    application.processEvents()
+    assert condition()
+
+
+def _ink(image: QImage) -> int:
+    """Total coverage: the sum of alpha over the frame."""
+    image = image.convertToFormat(QImage.Format.Format_RGBA8888)
+    return sum(image.constBits().asstring(image.sizeInBytes())[3::4])
+
+
+def test_sample_track_keeps_the_preview_rhythm_and_readings():
+    track = sample_lyric_track(1000, display_start_ms=400, display_end_ms=9000)
+    line = track.lines[0]
+    assert [c.text for c in line.chars] == [spec.char for spec in ANIMATION_PREVIEW_SING_CHARS]
+    assert line.chars[0].start_ms == 1000 and line.chars[4].start_ms == 1000 + 2607
+    assert (line.display_start_override_ms, line.display_end_override_ms) == (400, 9000)
+    kokoro = next(ruby for ruby in track.rubies if ruby.kanji == "心")
+    assert kokoro.reading_parts == ["こ", "こ", "ろ"]
+    assert kokoro.reading_part_ms == [232, 460]
+    assert (kokoro.target_char_start, kokoro.target_char_end) == (4, 5)
+
+
+@pytest.mark.parametrize("direction", ["entry", "exit"])
+def test_animation_clip_puts_the_effect_in_the_preview_window(direction):
+    loop = animation_loop(direction, 2200)
+    clip = animation_clip(Style(font_size_px=92), loop, "fade", SIZE)
+    line = clip.track.lines[0]
+    start, end = (loop.time_at(phase) for phase in loop.active_phases)
+    if direction == "entry":
+        assert line.display_start_override_ms == start
+        assert (clip.style.entry_anim, clip.style.entry_lead_ms, clip.style.exit_anim) == ("fade", end - start, "none")
+        # The line sings only after the loop, so the hold stays steady.
+        assert line.chars[0].start_ms > max(clip.times_ms)
+    else:
+        assert line.display_end_override_ms == end
+        assert (clip.style.exit_anim, clip.style.exit_fade_ms, clip.style.entry_anim) == ("fade", end - start, "none")
+        assert line.end_ms < min(clip.times_ms)
+    # The canvas scales so the user's font draws at the mock's size.
+    assert clip.logical_size == (1472, 488) and clip.pixel_size == SIZE
+    first, last = (loop.base_ms + round(phase * loop.cycle_ms) for phase in loop.visible_phases)
+    assert (min(clip.times_ms), max(clip.times_ms)) == (first, last)
+
+
+def test_thumbnail_style_keeps_the_look_and_centers_one_line():
+    style = Style(vertical=True, dual_line_layout=True, line_offsets_x=[30, -30], stroke_width_px=7,
+                  viewport_rotation_deg=12, lit_enabled=True)
+    neutral = thumbnail_style(style, entry_anim="fade")
+    assert (neutral.vertical, neutral.dual_line_layout, neutral.line_offsets_x) == (False, False, [])
+    assert (neutral.viewport_rotation_deg, neutral.lit_enabled, neutral.entry_anim) == (0, False, "fade")
+    assert neutral.stroke_width_px == 7 and neutral.font_family == style.font_family
+
+
+class _FakeRenderer:
+    def __init__(self, fail=None):
+        self.rendered, self.fail, self.closed = [], fail, False
+
+    def render(self, clip):
+        self.rendered.append(clip)
+        if self.fail is not None:
+            raise self.fail
+        image = QImage(4, 2, QImage.Format.Format_RGBA8888)
+        image.fill(0)
+        return {t: QImage(image) for t in clip.times_ms}
+
+    def close(self):
+        self.closed = True
+
+
+class _Clip:
+    def __init__(self, times=(0, 10, 20)):
+        track = sample_lyric_track(0)
+        self.track, self.style, self.times_ms = track, Style(), times
+
+
+@pytest.fixture
+def fonts(monkeypatch):
+    prepared = []
+
+    def steps(track, style, extras):
+        prepared.append(style.font_family)
+        yield
+
+    monkeypatch.setattr("krok_helper.subtitle_render.native.skia_font_preparation.iter_prepare_skia_fallbacks", steps)
+    monkeypatch.setattr(SkiaThumbnailService, "enabled", staticmethod(lambda: True))
+    return prepared
+
+
+def test_service_prepares_fonts_once_then_renders_off_the_gui_thread(application, fonts):
+    renderer = _FakeRenderer()
+    service = SkiaThumbnailService(renderer_factory=lambda: renderer)
+    try:
+        service.request("a", _Clip())
+        _wait(application, lambda: service.frames("a") is not None)
+        service.request("b", _Clip((5,)))
+        _wait(application, lambda: service.frames("b") is not None)
+        assert fonts == [Style().font_family]
+        assert service.frames("a")[0] == (0, 10, 20)
+        # Cached clips are not rendered again.
+        service.request("a", _Clip())
+        application.processEvents()
+        assert len(renderer.rendered) == 2
+    finally:
+        service.shutdown()
+    assert renderer.closed
+
+
+def test_slot_repaints_on_ready_and_falls_back_when_skia_cannot_draw(application, fonts):
+    from PyQt6.QtWidgets import QWidget
+
+    from krok_helper.subtitle_render.native.skia_backend import SkiaSceneUnsupportedError
+
+    service = SkiaThumbnailService(renderer_factory=lambda: _FakeRenderer(fail=SkiaSceneUnsupportedError("x")))
+    widget = QWidget()
+    slot = SkiaThumbnailSlot(widget, service)
+    try:
+        slot.show("k", _Clip)
+        assert slot.active and not slot.ready
+        _wait(application, lambda: service.failure("k") is not None)
+        # The canvas draws its legacy mock from now on.
+        assert not slot.active and slot.frame(0) is None
+
+        good = SkiaThumbnailService(renderer_factory=_FakeRenderer)
+        ready = SkiaThumbnailSlot(widget, good)
+        ready.show("k", _Clip)
+        _wait(application, lambda: ready.ready)
+        assert ready.active and ready.frame(15) is good.frames("k")[1][10]
+        assert ready.frame(-5) is good.frames("k")[1][0]
+        good.shutdown()
+    finally:
+        service.shutdown()
+        widget.deleteLater()
+
+
+def test_slot_stays_legacy_when_skia_is_not_the_active_backend(application, monkeypatch):
+    from PyQt6.QtWidgets import QWidget
+
+    monkeypatch.setattr(SkiaThumbnailService, "enabled", staticmethod(lambda: False))
+    service = SkiaThumbnailService(renderer_factory=_FakeRenderer)
+    widget = QWidget()
+    slot = SkiaThumbnailSlot(widget, service)
+    slot.show("k", lambda: pytest.fail("clip built without Skia"))
+    assert not slot.active
+    service.shutdown()
+    widget.deleteLater()
+
+
+@pytest.fixture
+def skia_service(binary, application, monkeypatch):
+    monkeypatch.setenv("KROK_SUBTITLE_RENDER_BACKEND", "skia")
+    service = SkiaThumbnailService()
+    monkeypatch.setattr(service_module, "_SERVICE", service)
+    try:
+        yield service
+    finally:
+        service.shutdown()
+
+
+def _render(clip):
+    from krok_helper.subtitle_render.native.skia_font_preparation import iter_prepare_skia_fallbacks
+
+    for _step in iter_prepare_skia_fallbacks(clip.track, clip.style, ()):
+        pass
+    renderer = SkiaThumbnailRenderer()
+    try:
+        return renderer.render(clip)
+    finally:
+        renderer.close()
+
+
+@pytest.mark.parametrize("direction", ["entry", "exit"])
+def test_animation_clip_draws_the_line_appearing_and_leaving(binary, application, direction):
+    loop = animation_loop(direction, 1800)
+    clip = animation_clip(Style(), loop, "fade", SIZE)
+    frames = _render(clip)
+
+    def ink(phase):
+        image = frames[min(frames, key=lambda t: abs(t - loop.time_at(phase)))]
+        assert (image.width(), image.height()) == SIZE
+        return _ink(image)
+
+    if direction == "entry":
+        assert ink(0.07) < ink(0.4) < ink(0.62)
+        assert ink(0.62) == ink(0.85)
+    else:
+        assert ink(0.1) == ink(0.24) > ink(0.6) > ink(0.78)
+
+
+def test_animation_canvas_shows_skia_frames_with_the_project_style(skia_service, application):
+    from krok_helper.subtitle_render.frontend.properties.controls.animation_preview import AnimationPreviewCanvas
+
+    red = replace(Style(), font_size_px=80)
+    skia_service.set_style_provider(lambda: red)
+    canvas = AnimationPreviewCanvas("entry", "fade")
+    canvas.set_animation("entry", "char_fade")
+    assert canvas._skia.active
+    _wait(application, lambda: canvas._skia.ready)
+    canvas.set_phase(0.7)
+    frame = canvas._skia.frame(canvas._skia_loop.time_at(0.7))
+    assert _ink(frame) > 200 * 255
+    # The same hover again reuses the rendered loop.
+    entry = skia_service.frames(canvas._skia.key)
+    canvas.set_animation("entry", "char_fade")
+    assert canvas._skia.ready and skia_service.frames(canvas._skia.key) is entry
+    canvas.deleteLater()

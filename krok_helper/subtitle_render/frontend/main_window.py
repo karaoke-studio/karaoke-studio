@@ -1597,6 +1597,12 @@ class SubtitleRenderWindow(QWidget):
         self._skia_font_timer = QTimer(self)
         self._skia_font_timer.setInterval(0)
         self._skia_font_timer.timeout.connect(self._advance_skia_editor_fonts)
+        # 属性面板缩略图按工程当前样式由 Skia Raster 出帧。
+        from krok_helper.subtitle_render.frontend.properties.controls.skia_thumbnail_service import (
+            skia_thumbnail_service,
+        )
+
+        skia_thumbnail_service().set_style_provider(lambda: getattr(self, "_style", None))
         # 区分「从未跑过诊断」与「跑过且无问题」：对话框路径据此决定
         # 是先补一次后台检查还是直接展示空结果。
         self._layout_issues_ready = False

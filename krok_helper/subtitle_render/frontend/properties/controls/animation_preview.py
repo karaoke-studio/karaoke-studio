@@ -82,54 +82,20 @@ from krok_helper.subtitle_render.frontend.properties.controls.inputs import (
     WheelFocusedComboBox,
 )
 from .effect_variants import EffectChoiceComboBox, EffectFamilyPreview
+from .skia_thumbnail_clips import animation_clip, animation_loop
+from .skia_thumbnail_service import SkiaThumbnailSlot
 from krok_helper.subtitle_render.frontend.widgets.theme import palette, themed
 from krok_helper.qt_ui_font import windows_ui_font
 from krok_helper.ui_kit import workbench_ui_fonts
 from ..text import PropertyPopover, add_choice, bind, t
 
 
-ANIMATION_PREVIEW_LYRIC = "渇いた 心で駆け抜ける"
-
-
-@dataclass(frozen=True)
-class SampleSingChar:
-    """One timed character in the shared singing preview lyric (from God knows... line 1).
-
-    All timestamps are normalized relative to the first character's start (0 ms)
-    so every singing-effect hover preview (zoom pulse, karaoke wipe, scanline,
-    sing particles, stroke flash, etc.) shares the exact same musical rhythm.
-    """
-
-    char: str
-    checkpoints_ms: tuple[int, ...] = ()
-    end_ms: Optional[int] = None
-    ruby: str = ""
-
-    @property
-    def start_ms(self) -> Optional[int]:
-        return self.checkpoints_ms[0] if self.checkpoints_ms else None
-
-    @property
-    def is_sung(self) -> bool:
-        return bool(self.checkpoints_ms) and self.end_ms is not None and self.end_ms > self.checkpoints_ms[0]
-
-
-# Derived directly from the user's timed SUG lyric (offset by -24074 ms):
-# 「渇(かわ)いた 心(こころ)で駆(か)け抜(ぬ)ける」— total singing span 0..5561 ms.
-ANIMATION_PREVIEW_SING_CHARS: tuple[SampleSingChar, ...] = (
-    SampleSingChar("渇", (0, 468), 710, "かわ"),
-    SampleSingChar("い", (710,), 917),
-    SampleSingChar("た", (917,), 1677),
-    SampleSingChar(" ", (), None),
-    SampleSingChar("心", (2607, 2839, 3067), 3273, "こころ"),
-    SampleSingChar("で", (3273,), 3507),
-    SampleSingChar("駆", (3507,), 3730, "か"),
-    SampleSingChar("け", (3730,), 4239),
-    SampleSingChar("抜", (4239,), 4484, "ぬ"),
-    SampleSingChar("け", (4484,), 4727),
-    SampleSingChar("る", (4727,), 5561),
+from .preview_samples import (  # noqa: F401 - re-exported
+    ANIMATION_PREVIEW_LYRIC,
+    ANIMATION_PREVIEW_SING_CHARS,
+    ANIMATION_PREVIEW_SING_DURATION_MS,
+    SampleSingChar,
 )
-ANIMATION_PREVIEW_SING_DURATION_MS = 5561
 
 
 def sample_sing_wipe_progress(
@@ -535,6 +501,8 @@ class AnimationPreviewCanvas(QWidget):
                 gp.addText(0.0, 0.0, self._font, ch)
             self._glyph_paths.append(gp)
         self._ruby_layouts = build_preview_ruby_layouts(24.0, self._ascent, self._char_widths)
+        self._skia = SkiaThumbnailSlot(self)
+        self._skia_loop = animation_loop(self._direction, self._meta.cycle_ms)
 
     @property
     def direction(self) -> str:
@@ -554,7 +522,25 @@ class AnimationPreviewCanvas(QWidget):
         self._meta = animation_preview_meta(self._direction, self._anim_key)
         self._phase = 0.0
         self._last_status = ("", False)
+        self._sync_skia()
         self.update()
+
+    def _sync_skia(self) -> None:
+        """Render the hovered animation with Skia when it is the active backend."""
+        if self._anim_key == "none":
+            self._skia.clear()
+            return
+        from krok_helper.subtitle_render.engine.value_signature import value_signature
+
+        loop = self._skia_loop = animation_loop(self._direction, self._meta.cycle_ms)
+        style = self._skia.service.project_style()
+        dpr = max(self.devicePixelRatioF(), 1.0)
+        pixel_size = (round(self._CANVAS_W * dpr), round(self._CANVAS_H * dpr))
+        wind, burn = self.wind_direction, self.burn_direction
+        key = ("animation", self._direction, self._anim_key, loop.cycle_ms, wind, burn, pixel_size,
+               value_signature(style))
+        self._skia.show(key, lambda: animation_clip(style, loop, self._anim_key, pixel_size,
+                                                    wind_direction=wind, burn_direction=burn))
 
     def set_phase(self, phase: float) -> None:
         """Set animation phase in ``[0, 1)`` deterministically (useful for tests)."""
@@ -634,8 +620,10 @@ class AnimationPreviewCanvas(QWidget):
         # Subtle stage baseline & frame guides (leave headroom for furigana ruby above kanji).
         baseline_y = self.height() * 0.62 + self._ascent * 0.28
         center_y = baseline_y - self._ascent * 0.42
-        painter.setPen(QPen(QColor(255, 255, 255, 18), 1.0, Qt.PenStyle.DotLine))
-        painter.drawLine(QPointF(16.0, baseline_y + 4.0), QPointF(self.width() - 16.0, baseline_y + 4.0))
+        if not self._skia.active:
+            # The mock's baseline guide; Skia centers the real line instead.
+            painter.setPen(QPen(QColor(255, 255, 255, 18), 1.0, Qt.PenStyle.DotLine))
+            painter.drawLine(QPointF(16.0, baseline_y + 4.0), QPointF(self.width() - 16.0, baseline_y + 4.0))
 
         stage_mode, anim_progress, env_alpha = self._resolve_stage()
         is_exit = self._direction == "exit"
@@ -649,8 +637,16 @@ class AnimationPreviewCanvas(QWidget):
             char_xs.append(cursor)
             cursor += w + self._char_spacing
 
+        if self._skia.active:
+            # Skia draws lyric and particles exactly as the video will.
+            frame = self._skia.frame(self._skia_loop.time_at(self._phase))
+            if frame is not None and stage_mode != "empty":
+                painter.save()
+                painter.setOpacity(env_alpha)
+                painter.drawImage(QRectF(0.0, 0.0, self.width(), self.height()), frame)
+                painter.restore()
         # Paint back-layer particles (flame glow / smoke / ripple / sparkle back).
-        if stage_mode == "active" or (stage_mode == "hold" and not is_exit and self._anim_key in {"petal", "snow", "snow_solid", "feather", "flame"}):
+        elif stage_mode == "active" or (stage_mode == "hold" and not is_exit and self._anim_key in {"petal", "snow", "snow_solid", "feather", "flame"}):
             particle_p = anim_progress if stage_mode == "active" else (1.0 + (self._phase - 0.62) * 0.7)
             self._paint_particles(
                 painter,
@@ -664,7 +660,7 @@ class AnimationPreviewCanvas(QWidget):
             )
 
         # Paint lyric characters.
-        if stage_mode != "empty":
+        if stage_mode != "empty" and not self._skia.active:
             self._paint_lyric(
                 painter,
                 char_xs,
@@ -679,7 +675,9 @@ class AnimationPreviewCanvas(QWidget):
             )
 
         # Paint front-layer particles.
-        if stage_mode == "active" or (stage_mode == "hold" and not is_exit and self._anim_key in {"petal", "snow", "snow_solid", "feather", "flame"}):
+        if self._skia.active:
+            pass
+        elif stage_mode == "active" or (stage_mode == "hold" and not is_exit and self._anim_key in {"petal", "snow", "snow_solid", "feather", "flame"}):
             particle_p = anim_progress if stage_mode == "active" else (1.0 + (self._phase - 0.62) * 0.7)
             self._paint_particles(
                 painter,
