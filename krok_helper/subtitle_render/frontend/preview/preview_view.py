@@ -56,7 +56,7 @@ from krok_helper.ui_kit import workbench_ui_fonts
 from krok_helper.subtitle_render.engine.painter import paint_frame_to_painter
 from krok_helper.subtitle_render.frontend import SUBTITLE_RENDER_ASSET_DIR
 from krok_helper.subtitle_render.frontend.widgets.drop_panel import DropPanel
-from krok_helper.subtitle_render.frontend.preview.preview_async import (
+from krok_helper.subtitle_render.frontend.preview.preview_quality import (
     DEFAULT_PREVIEW_QUALITY,
     PREVIEW_QUALITY_OPTIONS,
     normalize_preview_quality,

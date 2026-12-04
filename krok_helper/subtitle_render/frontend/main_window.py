@@ -279,8 +279,10 @@ from krok_helper.subtitle_render.frontend.preview.roll_preview import (
     remember_roll_preview_frame,
 )
 from krok_helper.subtitle_render.frontend.preview.preview_async import (
-    DEFAULT_PREVIEW_QUALITY,
     gpu_preview_enabled,
+)
+from krok_helper.subtitle_render.frontend.preview.preview_quality import (
+    DEFAULT_PREVIEW_QUALITY,
     normalize_preview_quality,
 )
 from krok_helper.subtitle_render.frontend.preview.preview_controller import (

@@ -50,12 +50,14 @@ from krok_helper.qt_audio import follow_default_audio_output
 from krok_helper.subtitle_render.engine.painter import frame_vertical_bounds, paint_frame_to_painter
 from krok_helper.subtitle_render.frontend.preview.preview_async import (
     AsyncSubtitleRenderer,
-    DEFAULT_PREVIEW_QUALITY,
     GpuAsyncSubtitleRenderer,
     NativeAsyncSubtitleRenderer,
     async_preview_enabled,
     gpu_preview_enabled,
     native_preview_enabled,
+)
+from krok_helper.subtitle_render.frontend.preview.preview_quality import (
+    DEFAULT_PREVIEW_QUALITY,
     normalize_preview_quality,
     preview_quality_render_scale,
     preview_render_target_size,

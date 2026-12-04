@@ -333,7 +333,7 @@ def test_preview_graphics_propagates_quality_to_shared_player(qapp):
 
 
 def test_async_preview_target_size_uses_device_pixel_ratio():
-    from krok_helper.subtitle_render.frontend.preview.preview_async import preview_render_target_size
+    from krok_helper.subtitle_render.frontend.preview.preview_quality import preview_render_target_size
 
     assert preview_render_target_size(1920, 1080, 1.25) == (2400, 1350, 1.25)
     assert preview_render_target_size(0, 0, 0) == (1, 1, 1.0)
@@ -341,7 +341,7 @@ def test_async_preview_target_size_uses_device_pixel_ratio():
 
 
 def test_preview_quality_caps_lower_tiers_and_preserves_full_quality():
-    from krok_helper.subtitle_render.frontend.preview.preview_async import (
+    from krok_helper.subtitle_render.frontend.preview.preview_quality import (
         normalize_preview_quality,
         preview_quality_render_scale,
     )
@@ -607,7 +607,7 @@ def test_preview_render_target_size_clamps_to_engine_limit():
     4K 工程 × 高 DPR 大窗口曾越限报错，触发「杀进程重启 + 全量 configure
     2.5s/次 × 5 连败 ≈ 12 秒卡顿 + 降级弹窗」（2026-10 实测）。
     """
-    from krok_helper.subtitle_render.frontend.preview.preview_async import (
+    from krok_helper.subtitle_render.frontend.preview.preview_quality import (
         preview_render_target_size,
     )
 
