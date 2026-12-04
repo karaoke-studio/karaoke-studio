@@ -1026,24 +1026,49 @@ def test_layout_diagnostics_adapter_binds_layout_margin_policy() -> None:
 
 
 def test_layout_diagnostics_adapter_binds_timing_diagnostic_policy() -> None:
-    adapter_path = ROOT / "engine/render/adapters/layout_diagnostics.py"
-    tree = ast.parse(adapter_path.read_text(encoding="utf-8-sig"))
-    method = next(
+    pipeline_path = ROOT / "engine/layout/display/diagnostic_pipeline.py"
+    pipeline_tree = ast.parse(pipeline_path.read_text(encoding="utf-8-sig"))
+    pipeline = next(
         node
-        for node in tree.body
+        for node in pipeline_tree.body
         if isinstance(node, ast.FunctionDef)
-        and node.name == "layout_timing_diagnostics_for_style"
+        and node.name == "layout_timing_diagnostics"
     )
-    calls = {
+    pipeline_calls = {
         node.func.id
-        for node in ast.walk(method)
+        for node in ast.walk(pipeline)
         if isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
     }
     assert {
         "build_force_bottom_diagnostics",
         "build_page_shift_diagnostics",
         "build_timing_window_diagnostics",
-    } <= calls
+    } <= pipeline_calls
+    # Skia and Painter run the same policy; each only binds geometry ports.
+    for path, binder in (
+        ("engine/render/adapters/layout_diagnostics.py", "layout_timing_diagnostics_for_style"),
+        ("native/skia_layout_diagnostics.py", "timing_diagnostics"),
+    ):
+        tree = ast.parse((ROOT / path).read_text(encoding="utf-8-sig"))
+        method = next(
+            node
+            for node in ast.walk(tree)
+            if isinstance(node, ast.FunctionDef) and node.name == binder
+        )
+        calls = {
+            node.func.id
+            for node in ast.walk(method)
+            if isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
+        }
+        assert "layout_timing_diagnostics" in calls, path
+        assert not {
+            "build_force_bottom_diagnostics",
+            "build_page_shift_diagnostics",
+            "build_timing_window_diagnostics",
+        } & calls, path
+
+    adapter_path = ROOT / "engine/render/adapters/layout_diagnostics.py"
+    tree = ast.parse(adapter_path.read_text(encoding="utf-8-sig"))
     private_painter_calls = {
         node.func.attr
         for node in ast.walk(tree)
@@ -5479,6 +5504,7 @@ def _skia_path_modules() -> list[str]:
     )
     return [
         *modules,
+        f"{PACKAGE}.engine.layout.display.diagnostic_pipeline",
         f"{PACKAGE}.native.sidecar",
         f"{PACKAGE}.frontend.preview.preview_quality",
         f"{PACKAGE}.frontend.preview.transport_bar",

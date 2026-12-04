@@ -78,7 +78,7 @@ class LayoutMarginBox:
 
 @dataclass(frozen=True)
 class LayoutMarginPorts:
-    """Painter measurements required by the layout-owned margin policy."""
+    """Renderer measurements required by the layout-owned margin policy."""
 
     resolve_display_lines: Callable[[TimingTrack, Style, int], list[DisplayLine]]
     measure_line: Callable[[TimingTrack, Style, DisplayLine, int], LayoutMarginBox]

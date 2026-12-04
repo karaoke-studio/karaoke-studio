@@ -98,13 +98,24 @@ class SkiaCollisionGeometry:
                                                                height, inline_width=self.volume_widths[i]))
         return replace(position, offset_x=position.offset_x + self.smart.shift(item, width))
 
+    def _placement(self, item):
+        style = self.styles[self.indices[id(item.line)]]
+        return SimpleNamespace(line=item.line, layout_style=style, lane=item.lane, page_line_count=item.page_line_count,
+            center_override=line_center_override(self.track, item.line, style, respect_page_plan=True))
+
+    def horizontal_extent(self, item, width, height):
+        """Canvas x-range of the box placement aligns: legacy ink, N3 cell grid, ruby or inline signal anchors."""
+        i = self.indices[id(item.line)]
+        position = self.position(self._placement(item), width, height)
+        left, right = self._horizontal_anchor(i)
+        return position.offset_x + left, position.offset_x + right
+
     def geometry(self, item, width, height):
         i = self.indices[id(item.line)]
         key = (width, height, i, item.lane, item.page_line_count)
         if key not in self.cache:
             style = self.styles[i]
-            placement = SimpleNamespace(line=item.line, layout_style=style, lane=item.lane, page_line_count=item.page_line_count,
-                center_override=line_center_override(self.track, item.line, style, respect_page_plan=True))
+            placement = self._placement(item)
             local = self.locals[i]
             if style.vertical and style.dual_line_layout:
                 # Page collisions operate along x for vertical columns, using

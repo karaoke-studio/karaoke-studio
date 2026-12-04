@@ -3237,6 +3237,121 @@ def test_collect_layout_issues_caches_by_layout_signature(qapp, monkeypatch):
     win.close()
 
 
+def test_collect_layout_issues_measures_with_skia_and_falls_back(qapp, monkeypatch):
+    """Skia 渲染时诊断按 Skia 几何测量；Skia 测不了的工程回退旧口径，两种口径不共用缓存。"""
+    win = _make_window(qapp, monkeypatch)
+    track = TimingTrack(
+        lines=[TimingLine(chars=[TimingChar(text="あ", start_ms=1_000)], end_ms=2_000)]
+    )
+    win._apply_timing_track(track, None)
+    painter_calls: list[str] = []
+    monkeypatch.setattr(
+        mw,
+        "check_layout_margins",
+        lambda *_args: painter_calls.append("margin") or [],
+    )
+    monkeypatch.setattr(
+        mw, "layout_timing_diagnostics_for_style", lambda *_args: []
+    )
+    skia_warning = mw.LayoutMarginWarning(
+        line_index=0, text="あ", level="overflow", left=-5, right=1925
+    )
+
+    class Skia:
+        def margin_warnings(self, source_track, source_style, width, height):
+            assert (width, height) == (1920, 1080)
+            return [skia_warning]
+
+        def timing_diagnostics(self, *_args):
+            return []
+
+    class UnsupportedSkia:
+        def margin_warnings(self, *_args):
+            raise ValueError("Skia 暂不支持当前工程")
+
+        def timing_diagnostics(self, *_args):
+            raise AssertionError("margin failure already fell back")
+
+    style = Style()
+    legacy = win._collect_layout_issues(
+        tracks=[track], style=style, logical_w=1920, logical_h=1080
+    )
+    assert legacy == [] and painter_calls == ["margin"]
+
+    measured = win._collect_layout_issues(
+        tracks=[track], style=style, logical_w=1920, logical_h=1080, skia=Skia()
+    )
+    assert [issue.warning for issue in measured] == [skia_warning]
+    assert painter_calls == ["margin"]
+
+    win._layout_issue_cache.clear()
+    fallback = win._collect_layout_issues(
+        tracks=[track],
+        style=style,
+        logical_w=1920,
+        logical_h=1080,
+        skia=UnsupportedSkia(),
+    )
+    assert fallback == [] and painter_calls == ["margin", "margin"]
+    win.close()
+
+
+def test_skia_editor_measurements_follow_the_active_backend(qapp, monkeypatch):
+    win = _make_window(qapp, monkeypatch)
+    monkeypatch.setenv("KROK_SUBTITLE_RENDER_BACKEND", "native")
+    assert win._skia_editor_measurements("windows") is None
+    monkeypatch.setenv("KROK_SUBTITLE_RENDER_BACKEND", "skia")
+    windows = win._skia_editor_measurements("windows")
+    diagnostics = win._skia_editor_measurements("diagnostics")
+    assert windows is not None and diagnostics is not None
+    # Separate geometry caches, one metrics session; nothing launched yet.
+    assert windows is not diagnostics
+    assert windows._metrics is diagnostics._metrics is win._skia_editor_metrics
+    assert win._skia_editor_metrics._session is None
+    assert win._skia_editor_measurements("windows") is windows
+    win.close()
+
+
+def test_skia_editor_fonts_prepare_on_gui_thread_before_resuming(qapp, monkeypatch):
+    win = _make_window(qapp, monkeypatch)
+    track = TimingTrack(
+        lines=[TimingLine(chars=[TimingChar(text="あ", start_ms=1_000)], end_ms=2_000)]
+    )
+
+    class Metrics:
+        ready = False
+        steps = 0
+
+        def fonts_ready(self, tracks, style):
+            return self.ready
+
+        def font_preparation_steps(self, tracks, style):
+            for _ in range(3):
+                self.steps += 1
+                yield
+            self.ready = True
+
+        def shutdown(self):
+            pass
+
+    metrics = Metrics()
+    win._skia_editor_metrics = metrics
+    resumed: list[int] = []
+
+    def resume() -> None:
+        resumed.append(metrics.steps)
+
+    assert win._skia_editor_fonts_pending([track], Style(), resume)
+    assert win._skia_editor_fonts_pending([track], Style(), resume)
+    assert resumed == [] and metrics.steps == 0
+    deadline = time.monotonic() + 5
+    while not resumed and time.monotonic() < deadline:
+        qapp.processEvents()
+    assert resumed == [3]
+    assert not win._skia_editor_fonts_pending([track], Style(), resume)
+    win.close()
+
+
 def test_show_layout_issues_uses_background_results(qapp, monkeypatch):
     """诊断对话框路径不再在 GUI 线程同步重算，直接展示后台维护的结果。"""
     win = _make_window(qapp, monkeypatch)

@@ -139,9 +139,11 @@ from krok_helper.subtitle_render.engine.layout.display.diagnostics import (
 from krok_helper.subtitle_render.engine.layout.line_locator import line_locators
 from krok_helper.subtitle_render.engine.render.adapters.layout_diagnostics import (
     check_layout_margins,
-    display_windows_for_style,
     timeline_display_for_style,
     layout_timing_diagnostics_for_style,
+)
+from krok_helper.subtitle_render.engine.render.adapters.timeline_projection import (
+    timeline_display_for_style as project_timeline_display,
 )
 from krok_helper.subtitle_render.engine.render_progress import (
     render_progress_scope,
@@ -1585,6 +1587,16 @@ class SubtitleRenderWindow(QWidget):
         # 逐轨诊断缓存：key 为 (track 内容签名, 样式布局签名, 画面宽高)，
         # 纯绘制字段调整时直接复用上次结果，跳过整条测量链路。
         self._layout_issue_cache: dict[int, tuple[tuple, object]] = {}
+        # Skia 渲染时，轨道显示窗口与诊断按 Skia 规范几何测量；字体决策须先在
+        # GUI 线程逐步准备，后台线程只读结果。
+        self._skia_editor_metrics = None
+        self._skia_editor_layouts: dict[str, object] = {}
+        self._skia_editor_fallback_reasons: set[str] = set()
+        self._skia_font_steps = None
+        self._skia_font_resumes: list[Callable[[], None]] = []
+        self._skia_font_timer = QTimer(self)
+        self._skia_font_timer.setInterval(0)
+        self._skia_font_timer.timeout.connect(self._advance_skia_editor_fonts)
         # 区分「从未跑过诊断」与「跑过且无问题」：对话框路径据此决定
         # 是先补一次后台检查还是直接展示空结果。
         self._layout_issues_ready = False
@@ -1737,6 +1749,7 @@ class SubtitleRenderWindow(QWidget):
         self._margin_check_timer.stop()
         self._layout_check_tooltip_timer.stop()
         self._dismiss_layout_check_tooltip()
+        self._shutdown_skia_editor_measurements()
         self._dismiss_error_info_bars()
         if hasattr(self, "_source_watch_runtime"):
             # 先把 QFileSystemWatcher 摘掉，避免关窗后排队事件回调到已销毁对象。
@@ -7963,6 +7976,131 @@ class SubtitleRenderWindow(QWidget):
         else:
             self._refresh_tracks_view_windows()
 
+    def _skia_editor_measurements(self, consumer: str):
+        """Skia measurements for ``consumer`` while Skia renders, else ``None``.
+
+        ``consumer`` is ``"windows"`` or ``"diagnostics"``: each keeps its own
+        layout cache and lock so the two background passes never share mutable
+        geometry; both reuse one metrics session.
+        """
+        from krok_helper.subtitle_render.native.backend_selection import skia_requested
+
+        if getattr(self, "_closing_window", False) or not skia_requested():
+            return None
+        if self._skia_editor_metrics is None:
+            from krok_helper.subtitle_render.native.skia_layout_diagnostics import (
+                SkiaEditorLayout,
+                SkiaEditorMetrics,
+            )
+
+            self._skia_editor_metrics = SkiaEditorMetrics()
+            self._skia_editor_layouts = {
+                name: SkiaEditorLayout(self._skia_editor_metrics)
+                for name in ("windows", "diagnostics")
+            }
+        return self._skia_editor_layouts[consumer]
+
+    def _skia_editor_fonts_pending(
+        self, tracks: list, style: Style, resume: Callable[[], None]
+    ) -> bool:
+        """Prepare Skia font decisions on the GUI thread before workers read them.
+
+        Returns ``True`` while preparation runs; ``resume`` reruns the caller
+        once it ends. Warm caches finish in the first timer tick.
+        """
+        metrics = self._skia_editor_metrics
+        if metrics is None:
+            return False
+        try:
+            if metrics.fonts_ready(tracks, style):
+                return False
+        except Exception:  # noqa: BLE001 — 准备失败由后台测量回退旧口径
+            logging.getLogger(__name__).exception("检查 Skia 编辑器字体准备状态失败")
+            return False
+        if resume not in self._skia_font_resumes:
+            self._skia_font_resumes.append(resume)
+        if self._skia_font_steps is None:
+            self._skia_font_steps = metrics.font_preparation_steps(tracks, style)
+            self._skia_font_timer.start()
+        return True
+
+    def _advance_skia_editor_fonts(self) -> None:
+        steps = self._skia_font_steps
+        if steps is None:
+            self._skia_font_timer.stop()
+            return
+        # Cold discovery yields after a small budget so the GUI stays responsive.
+        deadline = time.monotonic() + 0.008
+        try:
+            while time.monotonic() < deadline:
+                next(steps)
+            return
+        except StopIteration:
+            pass
+        except Exception:  # noqa: BLE001 — 准备失败由后台测量回退旧口径
+            logging.getLogger(__name__).exception("Skia 编辑器字体准备失败")
+        self._skia_font_timer.stop()
+        self._skia_font_steps = None
+        resumes, self._skia_font_resumes = self._skia_font_resumes, []
+        if getattr(self, "_closing_window", False):
+            return
+        for resume in resumes:
+            resume()
+
+    def _shutdown_skia_editor_measurements(self) -> None:
+        self._skia_font_timer.stop()
+        steps, self._skia_font_steps = self._skia_font_steps, None
+        if steps is not None:
+            steps.close()
+        self._skia_font_resumes.clear()
+        if self._skia_editor_metrics is not None:
+            self._skia_editor_metrics.shutdown()
+
+    def _note_skia_editor_fallback(self, error: Exception) -> None:
+        """Log once per reason that editor measurements used the legacy renderer."""
+        reason = f"{type(error).__name__}: {error}"
+        if reason in self._skia_editor_fallback_reasons:
+            return
+        self._skia_editor_fallback_reasons.add(reason)
+        from krok_helper.subtitle_render.native.sidecar import NativeRendererError
+
+        logging.getLogger(__name__).warning(
+            "Skia 无法测量当前字幕，轨道窗口与诊断暂用旧渲染器口径：%s",
+            error,
+            exc_info=not isinstance(error, (NativeRendererError, ValueError)),
+        )
+
+    def _timeline_display(
+        self,
+        skia: object | None,
+        track: TimingTrack,
+        style: Style,
+        logical_w: int,
+        logical_h: int,
+    ):
+        """Display windows and row badges, measured like the active renderer."""
+        if skia is not None:
+            try:
+                return skia.timeline_display(
+                    track,
+                    style,
+                    logical_w=logical_w,
+                    logical_h=logical_h,
+                    project=project_timeline_display,
+                )
+            except Exception as exc:  # noqa: BLE001 — 与预览/导出一致回退旧口径
+                self._note_skia_editor_fallback(exc)
+        return timeline_display_for_style(
+            track, style, logical_w=logical_w, logical_h=logical_h
+        )
+
+    def _on_editor_measurement_backend_changed(self) -> None:
+        """Remeasure track windows and diagnostics with the newly active renderer."""
+        if self._timing_track is None:
+            return
+        self._schedule_tracks_view_window_refresh()
+        self._margin_check_timer.start()
+
     def _refresh_tracks_view_windows(self) -> None:
         """按当前样式重算各轨行显示窗口，推给字幕轨道（把手条数据源）。
 
@@ -7973,13 +8111,16 @@ class SubtitleRenderWindow(QWidget):
         if self._timing_track is None or self._loading_project:
             return
         self._tracks_view.set_style(self._style)
+        # GUI 线程可直接做字体发现，不需要预先准备。
+        skia = self._skia_editor_measurements("windows")
         with layout_pass():
             windows = [
-                timeline_display_for_style(
+                self._timeline_display(
+                    skia,
                     track,
                     self._style,
-                    logical_w=self._screen_settings.width,
-                    logical_h=self._screen_settings.height,
+                    self._screen_settings.width,
+                    self._screen_settings.height,
                 )
                 for track in self._all_tracks()
             ]
@@ -8009,12 +8150,17 @@ class SubtitleRenderWindow(QWidget):
         if self._tracks_window_worker_busy:
             self._tracks_window_rerun_pending = True
             return
+        tracks = list(self._all_tracks())
+        style = style_snapshot
+        skia = self._skia_editor_measurements("windows")
+        if skia is not None and self._skia_editor_fonts_pending(
+            tracks, style, self._refresh_tracks_view_windows_async
+        ):
+            return
         # 新的一次计算会覆盖此前的待跑请求。
         self._tracks_window_rerun_pending = False
         self._tracks_window_generation += 1
         generation = self._tracks_window_generation
-        tracks = list(self._all_tracks())
-        style = style_snapshot
         logical_w = self._screen_settings.width
         logical_h = self._screen_settings.height
 
@@ -8025,11 +8171,8 @@ class SubtitleRenderWindow(QWidget):
                     for track in tracks:
                         yield_to_gui()
                         windows.append(
-                            timeline_display_for_style(
-                                track,
-                                style,
-                                logical_w=logical_w,
-                                logical_h=logical_h,
+                            self._timeline_display(
+                                skia, track, style, logical_w, logical_h
                             )
                         )
             except Exception:
@@ -8105,12 +8248,13 @@ class SubtitleRenderWindow(QWidget):
         for row in valid_rows:
             self._lyrics_panel.refresh_row_effect(row)
         if hasattr(self, "_style") and hasattr(self, "_transport_bar"):
-            first_window = display_windows_for_style(
+            first_window = self._timeline_display(
+                self._skia_editor_measurements("windows"),
                 track,
                 self._style,
-                logical_w=self._screen_settings.width,
-                logical_h=self._screen_settings.height,
-            ).get(valid_rows[0])
+                self._screen_settings.width,
+                self._screen_settings.height,
+            ).windows.get(valid_rows[0])
             if first_window is not None:
                 self._transport_bar.set_time(max(first_window[0], 0))
 
@@ -9426,8 +9570,12 @@ class SubtitleRenderWindow(QWidget):
         style: object | None = None,
         logical_w: int | None = None,
         logical_h: int | None = None,
+        skia: object | None = None,
     ) -> list[_LayoutIssue | _TimingIssue]:
         """Collect margin, timing and page-placement diagnostics.
+
+        ``skia`` measures with Skia's canonical geometry (what Skia draws);
+        ``None`` or a Skia failure keeps the legacy renderer's measurements.
 
         参数可显式传入供后台线程使用（线程里不能读实时 self 状态，快照在
         调度时捕获）；缺省按 GUI 线程当前状态取（诊断对话框路径）。
@@ -9457,16 +9605,30 @@ class SubtitleRenderWindow(QWidget):
                 lyric_layout_style_signature(style),
                 logical_w,
                 logical_h,
+                skia is not None,
             )
             cached = self._layout_issue_cache.get(track_index)
             if cached is None or cached[0] != cache_key:
-                warnings = check_layout_margins(track, style, logical_w)
-                diagnostics = layout_timing_diagnostics_for_style(
-                    logical_w,
-                    logical_h,
-                    track,
-                    style,
-                )
+                measured = None
+                if skia is not None:
+                    try:
+                        measured = (
+                            skia.margin_warnings(track, style, logical_w, logical_h),
+                            skia.timing_diagnostics(logical_w, logical_h, track, style),
+                        )
+                    except Exception as exc:  # noqa: BLE001 — 与预览/导出一致回退旧口径
+                        self._note_skia_editor_fallback(exc)
+                if measured is None:
+                    measured = (
+                        check_layout_margins(track, style, logical_w),
+                        layout_timing_diagnostics_for_style(
+                            logical_w,
+                            logical_h,
+                            track,
+                            style,
+                        ),
+                    )
+                warnings, diagnostics = measured
                 self._layout_issue_cache[track_index] = (
                     cache_key,
                     (warnings, diagnostics),
@@ -9616,10 +9778,15 @@ class SubtitleRenderWindow(QWidget):
             # 启动本检查，把并发排版降为串行 + GPU 一路。
             self._margin_check_waiting_for_tracks = True
             return
-        self._margin_check_generation += 1
-        generation = self._margin_check_generation
         tracks = list(self._all_tracks())
         style = self._style
+        skia = self._skia_editor_measurements("diagnostics")
+        if skia is not None and self._skia_editor_fonts_pending(
+            tracks, style, self._check_layout_margins
+        ):
+            return
+        self._margin_check_generation += 1
+        generation = self._margin_check_generation
         logical_w = self._screen_settings.width
         logical_h = self._screen_settings.height
 
@@ -9636,6 +9803,7 @@ class SubtitleRenderWindow(QWidget):
                         style=style,
                         logical_w=logical_w,
                         logical_h=logical_h,
+                        skia=skia,
                     )
             except Exception:  # noqa: BLE001 — 检查失败不影响正常编辑
                 logging.getLogger(__name__).exception("字幕余白检查后台计算失败")
@@ -10012,6 +10180,7 @@ class SubtitleRenderWindow(QWidget):
             self._gpu_preview_check.setVisible(gpu_controls_visible)
             self._gpu_export_check.setVisible(gpu_controls_visible)
             self._gpu_direct_check.setVisible(gpu_controls_visible)
+        self._on_editor_measurement_backend_changed()
 
     def _on_skia_backend_changed(self, enabled: bool) -> None:
         from krok_helper.subtitle_render.native.backend_selection import set_session_skia_backend
@@ -10053,6 +10222,7 @@ class SubtitleRenderWindow(QWidget):
         ) and enabled:
             self._show_gpu_preview_fallback(render_text("当前预览模式不支持 Skia，导出仍可使用 Skia。"))
         self._save_persisted_state()
+        self._on_editor_measurement_backend_changed()
 
     def _on_gpu_preview_changed(self, enabled: bool) -> None:
         """Apply and persist the experimental subtitle-preview backend."""
