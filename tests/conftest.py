@@ -159,10 +159,11 @@ def _null_skia_renderer_class():
 def _null_skia_preview(request, monkeypatch):
     """默认不起 Skia sidecar：预览换成空渲染器，属性缩略图不渲染。
 
-    需要真实 Skia 的用例标 ``@pytest.mark.real_skia``；不读本机是否编过 sidecar，
+    需要真实 Skia 的用例标 ``@pytest.mark.real_skia``，或请求真 sidecar 的 ``binary``
+    fixture（它在未提供 sidecar 时自行跳过）；不读本机是否编过 sidecar，
     用例自行判断 ``skia_sidecar_available()`` 并跳过。
     """
-    if request.node.get_closest_marker("real_skia") is not None:
+    if request.node.get_closest_marker("real_skia") is not None or "binary" in request.fixturenames:
         yield
         return
     from krok_helper.subtitle_render.frontend.preview import preview_graphics

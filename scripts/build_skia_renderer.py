@@ -136,7 +136,7 @@ def main(argv=None) -> int:
         clean_native = True
     cmake_args |= {
         "Python3_EXECUTABLE": Path(sys.executable).as_posix(),
-        "KROK_BUILD_LEGACY_SIDECAR": "OFF", "KROK_BUILD_SKIA": "ON",
+        "KROK_BUILD_SKIA": "ON",
         "KROK_SKIA_GPU_API": options.gpu_api or "none", "KROK_SKIA_SOURCE": source.as_posix(),
         "KROK_SKIA_LIB_DIR": output.as_posix(), "KROK_SKIA_FINGERPRINT": native_fingerprint,
         "CMAKE_BUILD_TYPE": options.config, "CMAKE_MAKE_PROGRAM": binaries["ninja"].as_posix(),

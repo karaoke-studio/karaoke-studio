@@ -12,6 +12,8 @@ from test_subtitle_skia_print_filters import (
     frames,
     source,
 )
+from test_subtitle_skia_print_filters import application  # noqa: F401 - pytest fixtures
+from test_subtitle_skia_print_filters import print_font  # noqa: F401 - pytest fixtures
 
 
 def optical_line(kind, *, bright=True, detail=75):

@@ -70,8 +70,7 @@ def probe_ir(source, value, *, dpr=1):
     # test adapter. Native consumes terminal geometry, not an unfinished lower
     # source profile. Paints are deliberately identical on both reading layers.
     ir = build_render_ir(replace(track, rubies=[]), replace(style, lower_ruby_enabled=False),
-        width=900, height=600, fps=60, dpr=dpr, layout_plan_builder=lambda *a, **k: value.plan,
-        serialize_source_baselines=False)
+        width=900, height=600, fps=60, dpr=dpr, layout_plan_builder=lambda *a, **k: value.plan)
     geometry, main, ruby = value.geometry, value.measured, value.geometry.ruby
     fonts = {**main.fonts, **ruby.measured.fonts}
     lines = []

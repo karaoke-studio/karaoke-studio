@@ -16,7 +16,7 @@
 
 - **字幕预览和导出统一使用 Skia 渲染**。导出页的「使用 Skia 后端」和「GPU 直画上屏」开关已移除；之前关闭过 Skia 的用户也会改用 Skia，首次导出时日志会提示一行。Skia 暂不支持的特效会被省略并提示，歌词和其余画面照常显示。关闭「使用 GPU 渲染字幕预览/导出」时改用 Skia CPU 渲染，三个平台都显示这两个开关。[@Xuan-cc](https://github.com/Xuan-cc)
 - **彩色 emoji 改为单色轮廓显示**，照常描边和走字。[@Xuan-cc](https://github.com/Xuan-cc)
-- **移除旧版 Direct2D/CPU 字幕渲染代码**：预览和导出只走 Skia，预览窗口的渲染后端标签只显示 Skia GPU 或 Skia CPU；源码运行不再识别 `KROK_SUBTITLE_RENDER_BACKEND`。Direct2D 渲染程序暂时仍随安装包分发。[@Xuan-cc](https://github.com/Xuan-cc)
+- **移除旧版 Direct2D/CPU 字幕渲染代码**：预览和导出只走 Skia，预览窗口的渲染后端标签只显示 Skia GPU 或 Skia CPU；源码运行不再识别 `KROK_SUBTITLE_RENDER_BACKEND`。Direct2D 渲染程序也已删除，Windows 安装包里同名的 `krok_subtitle_renderer.exe` 只是约 100 KB 的占位文件，让旧版更新器能完成整包更新。[@Xuan-cc](https://github.com/Xuan-cc)
 
 ---
 

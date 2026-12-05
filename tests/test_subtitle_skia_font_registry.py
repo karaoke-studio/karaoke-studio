@@ -626,18 +626,15 @@ def test_product_export_with_missing_font_falls_back_within_skia(binary, monkeyp
     from test_subtitle_skia_protocol import export_ffmpeg
 
     ffmpeg = export_ffmpeg(tmp_path)
-    monkeypatch.setattr(renderer, 'paint_frame', lambda *a, **k: pytest.fail('subtitle QPainter export was called'))
-    monkeypatch.setattr(renderer, 'paint_frame_to_painter', lambda *a, **k: pytest.fail('subtitle QPainter export was called'))
 
     missing = 'LinK Nonexistent Missing Export Font 42'
     track, style = sample()
     style = replace(style, font_family=missing, font_family_latin=missing)
-    prepare_fonts(track, style, [], use_skia_backend=True)
+    prepare_fonts(track, style, [])
     job = RenderJob(
         track, style, tmp_path / 'unused', tmp_path / 'missing-font.mp4',
         width=640, height=360, background_source=BackgroundSource(kind='solid', color='#183048'),
         fps=30, duration_ms=1000, include_audio=False, gpu_export_enabled=False, preset='ultrafast',
-        use_skia_backend=True,
     )
     logs = []
     output = renderer.render_subtitle_video(job, ffmpeg_dir=ffmpeg.parent, logger=logs.append)
@@ -666,7 +663,7 @@ def test_skia_preview_recovers_when_font_snapshot_deleted_mid_session(binary, re
                       ('role', registry.font('role', ROLE, 760))):
         registry.add(key, path)
     track, style = source()
-    prepare_fonts(track, style, [], use_skia_backend=True)
+    prepare_fonts(track, style, [])
 
     renderer = SkiaAsyncSubtitleRenderer(640, 360, gpu_enabled=False)
     images, errors = [], []
@@ -715,7 +712,7 @@ def test_skia_preview_limits_missing_snapshot_reprepare_attempts(binary, registr
                       ('role', registry.font('role', ROLE, 760))):
         registry.add(key, path)
     track, style = source()
-    prepare_fonts(track, style, [], use_skia_backend=True)
+    prepare_fonts(track, style, [])
 
     calls = []
 
@@ -757,14 +754,12 @@ def test_product_export_recovers_when_font_snapshot_deleted_before_export(binary
     font_resource.clear_resource_cache()
 
     ffmpeg = export_ffmpeg(tmp_path)
-    monkeypatch.setattr(renderer, 'paint_frame', lambda *a, **k: pytest.fail('subtitle QPainter export was called'))
-    monkeypatch.setattr(renderer, 'paint_frame_to_painter', lambda *a, **k: pytest.fail('subtitle QPainter export was called'))
 
     for key, path in (('main', registry.font('main', MAIN, 600)), ('ruby', registry.font('ruby', RUBY, 500)),
                       ('role', registry.font('role', ROLE, 760))):
         registry.add(key, path)
     track, style = source()
-    prepare_fonts(track, style, [], use_skia_backend=True)
+    prepare_fonts(track, style, [])
 
     snapshot_dir = cache_root / 'font-resources'
     deleted = list(snapshot_dir.glob('*.otf'))
@@ -774,14 +769,13 @@ def test_product_export_recovers_when_font_snapshot_deleted_before_export(binary
     assert not list(snapshot_dir.glob('*.otf'))
 
     # Export prewarm runs again without registry changes and must rematerialize deleted snapshots.
-    prepare_fonts(track, style, [], use_skia_backend=True)
+    prepare_fonts(track, style, [])
     assert list(snapshot_dir.glob('*.otf'))
 
     job = RenderJob(
         track, style, tmp_path / 'unused', tmp_path / 'recovered-snapshot.mp4',
         width=640, height=360, background_source=BackgroundSource(kind='solid', color='#183048'),
         fps=30, duration_ms=1000, include_audio=False, gpu_export_enabled=False, preset='ultrafast',
-        use_skia_backend=True,
     )
     logs = []
     output = renderer.render_subtitle_video(job, ffmpeg_dir=ffmpeg.parent, logger=logs.append)

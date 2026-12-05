@@ -26,6 +26,7 @@ from krok_helper.subtitle_render.engine.render.skia_direction_ir import project_
 from krok_helper.subtitle_render.native.sidecar import NativeRendererError
 from skia_reference import SkiaRasterReference
 from krok_helper.subtitle_render.native.skia_backend import SkiaRendererProcess
+from test_subtitle_skia_roles import mixed  # noqa: F401 - pytest fixtures
 
 
 TIMES = [199, 200, 201, 300, 599, 600, 601, 750, 899, 900, 901, 1200,
@@ -390,6 +391,7 @@ def test_unverified_reverse_sources_fail_before_font_discovery(project, flag):
         build_skia_render_ir(track, style, measure=fail, resolve_font=fail, width=640, height=360, fps=60)
 
 
+@pytest.mark.real_skia
 @pytest.mark.parametrize('gpu,missing_loader', [(True, False), (False, False), (True, True)])
 def test_real_reverse_preview(binary, project, monkeypatch, tmp_path, gpu, missing_loader):
     run_preview(binary, monkeypatch, tmp_path, source(project), gpu, missing_loader)

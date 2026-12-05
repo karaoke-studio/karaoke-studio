@@ -1615,64 +1615,6 @@ def test_petal_role_mode_pair_but_other_kinds_stay_single():
     assert {b["sprite"] for b in notes} == {"note", "note_dot"}
 
 
-def test_d2d_geo_transition_gates_cover_particle_anims():
-    """C++ 逐字过渡总闸名单必须覆盖 Python 侧全部粒子档（2026-10 花瓣踩坑）。
-
-    GPU 的逐字渐显/渐隐链路：isGeoEntry/isGeoExit → hasCharacterTransition
-    / activeCharacterTransition → characterAnimationAt → geoCharState。档位
-    漏进总闸名单时整条链路不触发（求值器加了也没用），出入场整行弹出。
-    本测试按源码文本对齐 timing.py 的集合与两个 native 名单（竖排禁用名单
-    同口径），改 Python 档位时若忘同步 C++ 名单即在此失败。
-    """
-    import re
-    from pathlib import Path
-
-    from krok_helper.subtitle_render.domain.timing import (
-        ENTRY_PARTICLE_ANIMS,
-        EXIT_PARTICLE_ANIMS,
-    )
-
-    root = Path(__file__).resolve().parents[1]
-    render_source = (
-        root
-        / "native/subtitle_renderer/src/backends/direct2d/d2d_backend_render.cpp"
-    ).read_text(encoding="utf-8")
-    projection_source = (
-        root
-        / "native/subtitle_renderer/src/backends/qt/gpu_scene_projection.cpp"
-    ).read_text(encoding="utf-8")
-
-    def _animation_names(source: str, anchor: str) -> set[str]:
-        start = source.index(anchor)
-        end = source.index("};", start)
-        return set(
-            re.findall(r'animation == "([a-z_]+)"', source[start:end])
-        )
-
-    entry_names = _animation_names(render_source, "const auto isGeoEntry = []")
-    exit_names = _animation_names(render_source, "const auto isGeoExit = []")
-    assert ENTRY_PARTICLE_ANIMS <= entry_names, sorted(
-        ENTRY_PARTICLE_ANIMS - entry_names
-    )
-    assert EXIT_PARTICLE_ANIMS <= exit_names, sorted(
-        EXIT_PARTICLE_ANIMS - exit_names
-    )
-
-    vertical_start = projection_source.index(
-        "const auto verticalCharacterAnimation = [&]"
-    )
-    vertical_end = projection_source.index("};", vertical_start)
-    vertical_names = set(
-        re.findall(
-            r'animation == QStringLiteral\("([a-z_]+)"\)',
-            projection_source[vertical_start:vertical_end],
-        )
-    )
-    assert (ENTRY_PARTICLE_ANIMS | EXIT_PARTICLE_ANIMS) <= vertical_names, (
-        sorted((ENTRY_PARTICLE_ANIMS | EXIT_PARTICLE_ANIMS) - vertical_names)
-    )
-
-
 # ---------------------------------------------------------------------------
 # 2026-10 三期：取色层级（仅实色 / +描边 / +装饰 / 全有，偏好记忆）
 # ---------------------------------------------------------------------------

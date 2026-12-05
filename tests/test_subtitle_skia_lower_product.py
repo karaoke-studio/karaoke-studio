@@ -23,6 +23,8 @@ from skia_reference import SkiaRasterReference
 from krok_helper.subtitle_render.native.protocol import apply_resolved_font_faces
 from krok_helper.subtitle_render.native.skia_backend import SkiaRendererProcess
 from krok_helper.subtitle_render.native.skia_text import SkiaTextMetricsProcess
+from test_subtitle_skia_lower_geometry import application  # noqa: F401 - pytest fixtures
+from test_subtitle_skia_lower_geometry import prepared_source  # noqa: F401 - pytest fixtures
 
 
 def ir_for(binary, source, **kwargs):

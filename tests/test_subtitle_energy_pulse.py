@@ -11,6 +11,8 @@ from test_subtitle_skia_print_filters import (
     frames,
 )
 from test_subtitle_skia_turbulence import annotated_lyric, ruby_split
+from test_subtitle_skia_print_filters import print_font  # noqa: F401 - pytest fixtures
+from test_subtitle_skia_print_filters import application  # noqa: F401 - pytest fixtures
 
 
 def test_energy_pulse_style_round_trip():

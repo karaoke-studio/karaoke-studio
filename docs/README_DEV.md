@@ -177,12 +177,8 @@ Cookie 与 `%LOCALAPPDATA%` 下的外部 PyMSS 环境各自也有回退路径。
 | `KARAOKE_STUDIO_SETTINGS_APP_NAME` | `Lin-K Lyrics` | 覆盖 `%APPDATA%` 下的应用目录名 |
 | `KARAOKE_STUDIO_LOG_DIR` | — | 覆盖日志目录 |
 | `SUG_CACHE_DIR` | `<设置目录>/lyrics_timing_cache` | 由宿主写入，供内嵌 SUG 使用 |
-| `KROK_SUBTITLE_ASYNC_PREVIEW` | `1`（开） | 字幕异步预览调度 |
-| `KROK_SUBTITLE_GPU_PREVIEW` | Windows 交互会话下 `1`，`QT_QPA_PLATFORM` 为 `offscreen`/`minimal` 时 `0` | Direct2D 共享内存预览 |
-| `KROK_SUBTITLE_GPU_EXPORT` | Windows 下开 | Direct2D 导出后端 |
-| `KROK_SUBTITLE_NATIVE_RENDER` | `0`（关） | native 预览实验开关，产品 UI 不暴露 |
-| `KROK_SUBTITLE_GPU_FORCE_WARP` | `0` | 强制走 WARP 软件适配器，排查显卡问题用 |
-| `KROK_SUBTITLE_RENDER_WORKERS` | — | 覆盖渲染进程数 |
+| `KROK_SUBTITLE_GPU_PREVIEW` | `1`（开） | 设为 `0` 时 Skia 预览改用 Raster（CPU） |
+| `KROK_SUBTITLE_GPU_EXPORT` | `1`（开） | 未在导出任务里指定时，设为 `0` 让 Skia 导出改用 Raster |
 | `KROK_PYMSS_RUNTIME_VARIANT` / `KROK_PYMSS_RUNTIME_MANIFEST_URL` | — | 覆盖人声分离运行时的变体与清单地址 |
 
 `krok_helper/subtitle_render/engine/` 下还有一批 `KROK_SUBTITLE_*` 的缓存与分层开关
@@ -199,8 +195,8 @@ Cookie 与 `%LOCALAPPDATA%` 下的外部 PyMSS 环境各自也有回退路径。
 scripts\build_windows.bat
 ```
 
-脚本流程：校验依赖版本 → 校验内嵌 SUG 源码路径 → 准备原生渲染器共用的 aqt Qt SDK（`ensure_qt_sdk.ps1`）
-→ 构建 Direct2D 渲染侧车并确认产物存在（`run_native_renderer_smoke.ps1`，待退役阶段 5 移除）→ 构建 Skia 渲染侧车 → 构建 `Updater.exe` → 拉取 aria2c（`fetch_aria2.py`，SHA-256 固定）
+脚本流程：校验依赖版本 → 校验内嵌 SUG 源码路径 → 准备 Skia 渲染器使用的 aqt Qt SDK（`ensure_qt_sdk.ps1`）
+→ 构建 Skia 渲染侧车（同时产出已退役 Direct2D 侧车的占位 `krok_subtitle_renderer.exe`，见 `docs/auto_update.md` §8.2）→ 构建 `Updater.exe` → 拉取 aria2c（`fetch_aria2.py`，SHA-256 固定）
 → 把 SUG 的 `VARIANT` 打成 `noWinIME` → PyInstaller `--onedir --windowed` → 裁剪产物 → 刷新 MSVC 运行时
 DLL → 改名为 `Lin-K Lyrics` → **复制一份旧名 `Karaoke Studio.exe` 兼容副本** →
 复制更新器与 SUG 源码树（AI 打轴 worker 需要）→ 校验包内容 →

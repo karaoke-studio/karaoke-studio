@@ -1071,11 +1071,6 @@ def test_vertical_scanline_particles_emit_along_the_cell_y_axis(binary, project,
     assert {feature, 'p07_vertical_scanline_band'} <= set(ir['required_features'])
     reverse_feature = 'p07_vertical_reverse_scanline_particles'
     assert (reverse_feature in ir['required_features']) == reverse
-    if not with_reading:
-        from krok_helper.subtitle_render.engine.render.render_ir import build_render_ir
-
-        legacy = build_render_ir(track, style, width=640, height=360, fps=60, dpr=1.5)
-        assert not legacy['track']['lines'][0].get('fx_bursts')
     layer, = ir['track']['lines']
     bursts = layer['fx_bursts']
     assert {burst['char_index'] for burst in bursts} == {0, 1}

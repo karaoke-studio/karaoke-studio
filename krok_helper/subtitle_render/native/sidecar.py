@@ -795,7 +795,7 @@ def _sidecar_qt_bin_dir(executable_path: Path) -> Path | None:
     """Return the aqt-installed Qt bin dir the sidecar needs on PATH, if any.
 
     构建树里的 sidecar exe 旁没有 Qt DLL；它链接的是与 PyQt6 同版本、由
-    ``run_native_renderer_smoke.ps1`` 安装到 %LOCALAPPDATA% 的 Qt。打包（frozen）
+    ``scripts/ensure_qt_sdk.ps1`` 安装到 %LOCALAPPDATA% 的 Qt。打包（frozen）
     形态下 DLL 应随包分发在 exe 旁，此时不注入，避免遮蔽打包 DLL。
     """
     if os.name != "nt":

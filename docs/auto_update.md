@@ -399,10 +399,15 @@ part 资产退役后，主程序不再有“下载 app part 以预热新版 Upda
   （删除失败改名为 `.old`，不影响更新结果），不会留下旧 schema sidecar 组成混合安装。
   只处理列表里的名字，不碰根目录其他文件。
 - **增量路径无需改动**：签名差分索引的 `removed` 会删掉不再发布的文件。
-- **旧 Updater 怎么过**：退役版本的包里继续放一个同名占位 exe（几 KB，启动即退出），
+- **旧 Updater 怎么过**：退役版本的包里继续放一个同名占位 exe（约 100 KB，启动即退出），
   让放宽之前的旧 Updater 全量校验照常通过；新 Updater 会把占位写进安装，也不再依赖它。
-  占位代价极小，建议长期保留，并参照 `FIRST_LEGACY_FREE_VERSION` 在 `build_parts.py`
-  加版本闸与护栏测试。只有将来确定停发占位时，`RETIRED_ROOT_FILES` 的删除才会生效。
+  只有将来确定停发占位时，`RETIRED_ROOT_FILES` 的删除才会生效。
+- **占位现状（退役阶段 5，2026-12-05）**：Direct2D 后端源码已删除。Windows 上
+  `native/subtitle_renderer` 在构建 Skia sidecar 时同时产出占位 `krok_subtitle_renderer.exe`
+  （`src/retired/direct2d_placeholder.cpp`，静态 CRT，向 stderr 打一行说明后以退出码 1 退出）。
+  `build_windows.bat` 从 Skia 构建目录复制它，并拒绝大于 1 MB 的文件，防止误带旧 sidecar。
+  停发版本尚未确定（用户决策）：定下后参照 `FIRST_LEGACY_FREE_VERSION` 在 `build_parts.py`
+  加版本闸。护栏测试见 `tests/test_rename_release_invariants.py`。
 - **若不放占位**：一直停在放宽之前版本的用户需要全量回退时会被旧 Updater 拒绝、
   停在旧版（可重试，不损坏安装），只能手动重下完整包。
 - **退役时同步修改**：`build_parts.APP_TARGETS`、`scripts/build_windows.bat` 的复制与

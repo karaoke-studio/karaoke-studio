@@ -18,6 +18,7 @@ from PyQt6.QtCore import QCoreApplication, QEvent
 from PyQt6.QtWidgets import QApplication
 from PyQt6.QtGui import QImage
 
+from krok_helper.errors import ProcessingError
 from krok_helper.subtitle_render.domain.models import (
     GuideSymbol, LyricsLayout, Style, SubtitleStyleScheme, TimingChar, TimingLine, TimingTrack, TitleOverlay, TitleTimeWindow,
 )
@@ -996,12 +997,10 @@ def test_pipelined_range_matches_synchronous_frames(binary, target, decorated, t
 
 @pytest.mark.parametrize("target", ["gpu", "raster"])
 def test_bgra_premultiplied_and_rgba_straight_agree(binary, target):
-    from krok_helper.subtitle_render.engine.render.render_ir import build_render_ir
-    from krok_helper.subtitle_render.native.protocol import apply_resolved_font_faces
+    from krok_helper.subtitle_render.native.skia_scene import prepare_skia_scene_ir
     with SkiaRendererProcess(binary, selection=selection(target)) as process:
         process.configure(*sample(), width=641, height=360, fps=60, duration_ms=1600)
-        ir = build_render_ir(*sample(), width=641, height=360, fps=60, duration_ms=1600)
-        apply_resolved_font_faces(ir)
+        ir = prepare_skia_scene_ir(*sample(), width=641, height=360, fps=60, duration_ms=1600, executable=binary)
         ir["style"]["base_color"] = "#80FF8040"
         ir["style"]["fill_color"] = "#400080FF"
         process._send({"cmd": "configure", "ir": ir})
@@ -1062,16 +1061,18 @@ def test_full_hd_shared_frame_does_not_depend_on_legacy_sysv_size_limit(binary, 
 
 
 def test_unicode_font_resource_path(binary, tmp_path):
-    from krok_helper.subtitle_render.engine.render.render_ir import build_render_ir
-    from krok_helper.subtitle_render.native.protocol import apply_resolved_font_faces
+    from krok_helper.subtitle_render.native.skia_scene import prepare_skia_scene_ir
     with SkiaRendererProcess(binary, selection=selection("raster")) as process:
         process.configure(*sample(), width=640, height=360, fps=60, duration_ms=1600)
-        ir = build_render_ir(*sample(), width=640, height=360, fps=60, duration_ms=1600)
-        apply_resolved_font_faces(ir)
+        ir = prepare_skia_scene_ir(*sample(), width=640, height=360, fps=60, duration_ms=1600, executable=binary)
         font = tmp_path / "字幕-font-🎵.otf"
         shutil.copy2(ir["style"]["font_resolved"]["resource_path"], font)
         for slot in ("font_resolved", "latin_font_resolved"):
             ir["style"][slot]["resource_path"] = str(font)
+        layout_fonts = ir["skia_layout"]["fonts"].values()
+        assert {Path(entry["path"]).read_bytes() for entry in layout_fonts} == {font.read_bytes()}
+        for entry in layout_fonts:
+            entry["path"] = str(font)
         process._send({"cmd": "configure", "ir": ir})
         process._expect_ok(process._read_until_event("configured"))
         frames, _ = collect(process, [550])
@@ -1080,20 +1081,20 @@ def test_unicode_font_resource_path(binary, tmp_path):
 
 @pytest.mark.parametrize("mutation", ["schema", "dimensions", "effect", "text", "font", "missing_guide", "bitmap_guide"])
 def test_unsupported_ir_fails_without_replacing_live_scene(binary, mutation):
-    from krok_helper.subtitle_render.engine.render.render_ir import build_render_ir
-    from krok_helper.subtitle_render.native.protocol import apply_resolved_font_faces
+    from krok_helper.subtitle_render.native.skia_scene import prepare_skia_scene_ir
     track, style = sample()
     with SkiaRendererProcess(binary, selection=selection("raster")) as process:
         process.configure(track, style, width=640, height=360, fps=60, duration_ms=1600)
         before, _ = collect(process, [550])
-        ir = build_render_ir(track, style, width=640, height=360, fps=60, duration_ms=1600)
-        apply_resolved_font_faces(ir)
+        ir = prepare_skia_scene_ir(track, style, width=640, height=360, fps=60, duration_ms=1600, executable=binary)
         ir = copy.deepcopy(ir)
         if mutation == "schema": ir["schema"] = 999
         elif mutation == "dimensions": ir["screen"]["width"] = "640"
         elif mutation == "effect": ir["style"]["stroke_width_px"] = 7
         elif mutation == "text": ir["track"]["lines"][0]["chars"][0]["text"] = "字"
-        elif mutation == "font": ir["style"]["font_resolved"]["resource_path"] = "missing.ttf"
+        elif mutation == "font":
+            for font in ir["skia_layout"]["fonts"].values():
+                font["path"] = "missing.ttf"
         elif mutation == "missing_guide": ir["track"]["lines"][0]["chars"][0]["vector_glyph_id"] = "unretained-glyph"
         elif mutation == "bitmap_guide":
             ir["track"]["lines"][0]["chars"][0]["bitmap_guide"] = {
@@ -1161,7 +1162,6 @@ def test_actual_g5_preview_uses_skia_even_when_gpu_off(binary, monkeypatch, tmp_
     if missing_loader:
         if sys.platform == "darwin": pytest.skip("Vulkan loader failure injection")
         monkeypatch.setenv("KROK_SKIA_VULKAN_LIBRARY", str(tmp_path / "missing"))
-    monkeypatch.setattr(pg, "paint_frame_to_painter", lambda *a, **k: pytest.fail("subtitle QPainter was called"))
     canvas = pg.PreviewGraphicsView()
     frames, errors = [], []
     try:
@@ -1260,8 +1260,6 @@ def test_product_export_short_mp4_uses_skia(binary, monkeypatch, tmp_path, suppo
     if missing_loader:
         if sys.platform == "darwin": pytest.skip("Vulkan loader failure injection")
         monkeypatch.setenv("KROK_SKIA_VULKAN_LIBRARY", str(tmp_path / "missing"))
-    monkeypatch.setattr(renderer, "paint_frame", lambda *a, **k: pytest.fail("subtitle QPainter export was called"))
-    monkeypatch.setattr(renderer, "paint_frame_to_painter", lambda *a, **k: pytest.fail("subtitle QPainter export was called"))
     track, style = supported_project
     job = RenderJob(track, style, tmp_path / "unused", tmp_path / "p04.mp4", width=640, height=360,
                     background_source=BackgroundSource(kind="solid", color="#183048"), fps=60,
@@ -1282,6 +1280,7 @@ def test_product_export_short_mp4_uses_skia(binary, monkeypatch, tmp_path, suppo
         assert bright[:180].sum() > 150 and bright[180:].sum() > 150
 
 
+@pytest.mark.real_skia
 @pytest.mark.parametrize('gpu', [True, False], ids=['gpu', 'raster'])
 @pytest.mark.parametrize('surface', ['preview', 'mp4'])
 def test_multitrack_product_preview_and_export(binary, monkeypatch, tmp_path, supported_project, gpu, surface):
@@ -1347,14 +1346,14 @@ def test_product_export_retry_only_for_gpu_device_failure(binary, monkeypatch, t
         assert len(actual) == len(expected) == 72
         assert [path.read_bytes() for path in actual] == [path.read_bytes() for path in expected]
     else:
-        # 4.5.0: any other Skia failure restarts the whole export on the old
-        # renderer (D2D GPU here) after removing the partial Skia output.
-        output = render(job)
-        assert progress[:12] == list(range(1, 13)) and progress[12:] == list(range(1, 73))
-        # The restart happens inside the failed call: Skia's ffmpeg is gone first.
-        assert processes[0].poll() is not None and processes[-1] is None
-        assert any('Skia 字幕导出失败，已自动回退到旧渲染器' in line and 'synthetic failure' in line for line in logs)
-        assert len(sorted(output.glob('*.png'))) == 72
+        # Retirement stage 3: there is no old renderer to fall back to. Any other
+        # Skia failure is reported and the partial output is removed.
+        with pytest.raises(ProcessingError, match='synthetic failure'):
+            render(job)
+        assert progress == list(range(1, 13))
+        assert processes[0].poll() is not None
+        assert not job.output_path.exists()
+        assert not any('回退到旧渲染器' in line for line in logs)
     assert injected
 
 
@@ -1410,20 +1409,19 @@ def test_product_export_cleans_earlier_frames_after_sidecar_interruption(
     job = transparent_sequence_job(tmp_path, supported_project, gpu=True)
     progress, processes, logs = [], [], []
     try:
-        # 4.5.0: the interrupted Skia export is cleaned up and redone from frame
-        # 0 on the old renderer instead of failing.
-        output = render_subtitle_video(job, ffmpeg_dir=ffmpeg.parent, logger=logs.append,
-                                       on_progress=lambda done, total: progress.append(done),
-                                       on_process_started=processes.append)
-        fallback = [line for line in logs if 'Skia 字幕导出失败，已自动回退到旧渲染器' in line]
-        assert len(fallback) == 1
+        # Retirement stage 3: an interrupted sidecar is not a GPU device failure,
+        # so the export is reported and the earlier frames are removed.
+        with pytest.raises(ProcessingError) as failure:
+            render_subtitle_video(job, ffmpeg_dir=ffmpeg.parent, logger=logs.append,
+                                  on_progress=lambda done, total: progress.append(done),
+                                  on_process_started=processes.append)
+        assert 'Skia 字幕导出失败' in str(failure.value)
         if fault == 'timeout':
-            assert 'timed out' in fallback[0]
+            assert 'timed out' in str(failure.value)
         assert len(interrupted) == 1 and interrupted[0].poll() not in (None, 0)
-        assert progress[:12] == list(range(1, 13)) and progress[12:] == list(range(1, 73))
-        # The restart happens inside the failed call: Skia's ffmpeg is gone first.
-        assert processes[0].poll() is not None and processes[-1] is None
-        assert len(sorted(output.glob('*.png'))) == 72
+        assert progress == list(range(1, 13))
+        assert processes[0].poll() is not None
+        assert not job.output_path.exists()
     finally:
         for child in interrupted:
             if child.poll() is None:
@@ -1432,7 +1430,7 @@ def test_product_export_cleans_earlier_frames_after_sidecar_interruption(
 
 
 @pytest.mark.real_skia
-def test_unsupported_product_export_falls_back_to_the_old_renderer(binary, monkeypatch, tmp_path, supported_project):
+def test_unsupported_product_export_reports_the_error(binary, monkeypatch, tmp_path, supported_project):
     from krok_helper.subtitle_render.engine import renderer
     from krok_helper.subtitle_render.engine.export.render_job import RenderJob
     from krok_helper.subtitle_render.domain.background import BackgroundSource
@@ -1448,7 +1446,8 @@ def test_unsupported_product_export_falls_back_to_the_old_renderer(binary, monke
                     background_source=BackgroundSource(kind="solid"), width=640, height=360, fps=60,
                     duration_ms=1500, include_audio=False, gpu_export_enabled=False)
     logs = []
-    # Skia rejects the scene; with GPU export off the old renderer is the CPU Painter.
-    output = renderer.render_subtitle_video(job, ffmpeg_dir=Path(ffmpeg).parent, logger=logs.append)
-    assert output.is_file() and output.stat().st_size > 0
-    assert any('Skia 字幕导出失败，已自动回退到旧渲染器' in line for line in logs)
+    # Skia rejects the scene (omission is off under pytest) and nothing falls back.
+    with pytest.raises(ProcessingError, match='Skia 字幕导出失败'):
+        renderer.render_subtitle_video(job, ffmpeg_dir=Path(ffmpeg).parent, logger=logs.append)
+    assert not job.output_path.exists()
+    assert not any('回退到旧渲染器' in line for line in logs)

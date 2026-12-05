@@ -13,6 +13,8 @@ from test_subtitle_skia_print_filters import (
     frames,
 )
 from test_subtitle_skia_turbulence import annotated_lyric, assert_wipe_visible, ruby_split
+from test_subtitle_skia_print_filters import print_font  # noqa: F401 - pytest fixtures
+from test_subtitle_skia_print_filters import application  # noqa: F401 - pytest fixtures
 
 
 def test_per_line_boil_round_trips():

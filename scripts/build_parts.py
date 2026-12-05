@@ -61,6 +61,10 @@ LEGACY_APP_EXE_NAME = "Karaoke Studio.exe"
 # 这一处，``build_windows.bat`` 的复制步骤也通过 ``SHIP_LEGACY_APP_EXE`` 查询它。
 FIRST_LEGACY_FREE_VERSION = (4, 4, 0)
 UPDATER_EXE_NAME = "Updater.exe"
+# 已退役 Direct2D sidecar 的同名占位程序（Skia 构建产出，约 100 KB，启动即退出）。
+# 退役前安装的 Updater 把它列为完整包必备文件，缺了会拒绝整包更新，所以继续随包
+# 分发，直到某个最低支持版本再停发（版本届时再定，届时参照 FIRST_LEGACY_FREE_VERSION
+# 加版本闸）。见 docs/auto_update.md §8.2。
 NATIVE_RENDERER_EXE_NAME = "krok_subtitle_renderer.exe"
 # Skia sidecar（4.5.0 起随包、默认启用）与它运行时读取的 ICU 数据；两者都随源码
 # 每版重编，属于 app part。

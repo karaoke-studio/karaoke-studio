@@ -21,6 +21,7 @@ from skia_reference import SkiaRasterReference
 from krok_helper.subtitle_render.native.skia_backend import SkiaRendererProcess
 from krok_helper.subtitle_render.native.skia_fonts import resolve_skia_font
 from krok_helper.subtitle_render.native.skia_text import SkiaTextMetricsProcess
+from test_subtitle_skia_font_slots import application  # noqa: F401 - pytest fixtures
 
 
 def item(style, **kwargs):

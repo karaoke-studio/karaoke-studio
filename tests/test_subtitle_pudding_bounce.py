@@ -10,6 +10,7 @@ from test_subtitle_skia_print_filters import binary
 from test_subtitle_skia_protocol import collect, sample, selection
 from test_subtitle_skia_ruby_groups import configure
 from test_subtitle_skia_turbulence import annotated_lyric
+from test_subtitle_skia_print_filters import application  # noqa: F401 - pytest fixtures
 
 
 EFFECT = "pudding_bounce"

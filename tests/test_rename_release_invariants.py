@@ -143,6 +143,43 @@ def test_full_update_payload_names_match_installer() -> None:
     assert build_parts.NATIVE_RENDERER_EXE_NAME in build_parts.APP_TARGETS
 
 
+def test_retired_direct2d_sidecar_ships_as_a_placeholder() -> None:
+    """Direct2D sidecar 退役后，Windows 包继续带同名占位程序（退役阶段 5）。
+
+    放宽之前的 Updater 把 ``krok_subtitle_renderer.exe`` 列为全量包必备项，
+    缺了就拒绝整包更新。停发版本由用户另定；在那之前，占位必须由 Skia 构建产出、
+    由打包脚本复制并校验。详见 docs/auto_update.md §8.2。
+    """
+
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1]
+    assert build_parts.NATIVE_RENDERER_EXE_NAME == "krok_subtitle_renderer.exe"
+    assert build_parts.NATIVE_RENDERER_EXE_NAME in build_parts.APP_TARGETS
+
+    cmake = (root / "native" / "subtitle_renderer" / "CMakeLists.txt").read_text(
+        encoding="utf-8"
+    )
+    assert "if(WIN32 AND KROK_BUILD_SKIA_SIDECAR)" in cmake
+    assert (
+        "add_executable(krok_subtitle_renderer src/retired/direct2d_placeholder.cpp)"
+        in cmake
+    )
+    assert "KROK_BUILD_LEGACY_SIDECAR" not in cmake
+    placeholder = (
+        root / "native" / "subtitle_renderer" / "src" / "retired"
+        / "direct2d_placeholder.cpp"
+    ).read_text(encoding="utf-8")
+    assert "return 1;" in placeholder
+
+    script = (root / "scripts" / "build_windows.bat").read_text(encoding="utf-8")
+    assert "native-renderer" not in script
+    assert "$renderer = Join-Path $skiaDir 'krok_subtitle_renderer.exe';" in script
+    assert "(Get-Item -LiteralPath $renderer).Length -gt 1MB" in script
+    assert "  'krok_subtitle_renderer.exe'," in script
+    assert "$rootLevel = @('Updater.exe','krok_subtitle_renderer.exe'," in script
+
+
 def test_updater_sessions_always_use_the_canonical_exe_name(
     tmp_path, monkeypatch
 ) -> None:

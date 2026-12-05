@@ -33,6 +33,8 @@ from krok_helper.subtitle_render.domain.timing import LineAnimationOverride
 from krok_helper.subtitle_render.native.sidecar import NativeRendererError
 from skia_reference import SkiaRasterReference
 from krok_helper.subtitle_render.native.skia_backend import SkiaRendererProcess
+from test_subtitle_skia_line_fade import application  # noqa: F401 - pytest fixtures
+from test_subtitle_skia_outline_ruby import annotated, mixed, pages  # noqa: F401 - pytest fixtures
 
 
 # A@200-600 字@600-900 한@900-1400 W@1400-1800; 'pause' releases A at 400 (gap to 600).

@@ -62,8 +62,7 @@ REM （与 SUG main 变体的 WinRT IME 互为平替，见 ruby_analyzer 回退�
 echo Checking bundled SUG source path...
 %PYTHON_BIN% -c "import sys; from pathlib import Path; src=Path(r'%SUG_SRC%').resolve(); sys.path.insert(0, str(src)); import strange_uta_game; actual=Path(strange_uta_game.__file__).resolve(); expected=src/'strange_uta_game'/'__init__.py'; print('  strange_uta_game:', actual); raise SystemExit(0 if actual == expected else f'Expected {expected}, got {actual}')" || exit /b 1
 
-REM 两个原生渲染器共用的 aqt Qt SDK（与 PyQt6 同版本，含 qtdeclarative）。
-REM 独立于 Direct2D 冒烟，Direct2D 退役后 Skia 构建仍由这一步提供 SDK。
+REM Skia 渲染器使用的 aqt Qt SDK（与 PyQt6 同版本，含 qtdeclarative）。
 echo Preparing Qt SDK for native subtitle renderers...
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts\ensure_qt_sdk.ps1 -InstallQtIfMissing
 if errorlevel 1 (
@@ -73,17 +72,10 @@ if errorlevel 1 (
     exit /b 1
 )
 
-echo Building Direct2D subtitle renderer...
-powershell -NoProfile -ExecutionPolicy Bypass -File scripts\run_native_renderer_smoke.ps1
-if errorlevel 1 (
-    echo.
-    echo Direct2D subtitle renderer build failed.
-    if not defined IS_CI pause
-    exit /b 1
-)
-
 REM Skia sidecar（4.5.0 起随包且默认启用）。链接与 PyQt6 同版本的 aqt Qt SDK，
 REM 该 SDK 由前面的 ensure_qt_sdk.ps1 安装（含 qtdeclarative）。
+REM 同一构建还产出已退役 Direct2D sidecar 的占位 krok_subtitle_renderer.exe：
+REM 退役前安装的 Updater 要求完整包含有该文件（docs/auto_update.md §8.2）。
 echo Building Skia subtitle renderer...
 set "SKIA_QT_ROOT=%LOCALAPPDATA%\krok-helper\qt\%PYQT6_QT_VERSION%\msvc2022_64"
 set "SKIA_NATIVE_DIR=%USERPROFILE%\.cache\krok-helper\skia-deps\native\windows-x64-vulkan"
@@ -369,8 +361,9 @@ echo Copying Updater.exe...
 powershell -NoProfile -ExecutionPolicy Bypass -Command ^
     "$targetDir = Resolve-Path '%APP_DIST%';" ^
     "$updater = Resolve-Path 'krok_helper\updater_app\dist\Updater.exe';" ^
-    "$renderer = Resolve-Path 'build\native-renderer\krok_subtitle_renderer.exe';" ^
     "$skiaDir = Resolve-Path '%SKIA_NATIVE_DIR%';" ^
+    "$renderer = Join-Path $skiaDir 'krok_subtitle_renderer.exe';" ^
+    "if ((Get-Item -LiteralPath $renderer).Length -gt 1MB) { throw 'krok_subtitle_renderer.exe must be the retired-renderer placeholder' };" ^
     "Copy-Item -LiteralPath $updater -Destination (Join-Path $targetDir 'Updater.exe') -Force;" ^
     "Copy-Item -LiteralPath $renderer -Destination (Join-Path $targetDir 'krok_subtitle_renderer.exe') -Force;" ^
     "Copy-Item -LiteralPath (Join-Path $skiaDir 'krok_skia_subtitle_renderer.exe') -Destination (Join-Path $targetDir 'krok_skia_subtitle_renderer.exe') -Force;" ^

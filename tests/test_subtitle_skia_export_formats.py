@@ -109,7 +109,7 @@ def test_textured_material_png_export_matches_native(binary, textured_export_pro
     output = tmp_path / kind
     job = RenderJob(track, style, tmp_path / 'unused', output, width=WIDTH, height=HEIGHT,
                     fps=60, duration_ms=1000, output_format=OUTPUT_FORMAT_PNG_TRANSPARENT, include_audio=False,
-                    use_skia_backend=True, gpu_export_enabled=export_target == 'gpu')
+                    gpu_export_enabled=export_target == 'gpu')
     result, count = export(job, export_ffmpeg(tmp_path), export_target)
     assert count == 60
     paths = sorted(result.glob('*.png'))
@@ -126,13 +126,13 @@ def test_textured_material_png_export_matches_native(binary, textured_export_pro
 def test_clip_matches_complete_skia_frame_interval(binary, supported_project, export_target, tmp_path):
     track, style = supported_project
     from krok_helper.subtitle_render.engine.text.font_preparation import prepare_fonts
-    prepare_fonts(track, style, [], use_skia_backend=True)
+    prepare_fonts(track, style, [])
     job = RenderJob(
         track, style, tmp_path / 'unused', tmp_path / 'full',
         background_source=BackgroundSource(kind='solid', color='#183048'),
         width=WIDTH, height=HEIGHT, fps=60, duration_ms=1000,
         output_format=OUTPUT_FORMAT_PNG_COMPOSITED, include_audio=False,
-        use_skia_backend=True, gpu_export_enabled=export_target == 'gpu',
+        gpu_export_enabled=export_target == 'gpu',
     )
     ffmpeg = export_ffmpeg(tmp_path)
     full, full_count = export(job, ffmpeg, export_target)
@@ -153,7 +153,7 @@ def test_clip_dialog_uses_selected_skia_preview_and_releases_workers(binary, sup
     track, style = supported_project
     job = RenderJob(track, style, tmp_path / 'unused', tmp_path / 'clip.mp4',
                     width=WIDTH, height=HEIGHT, fps=60, duration_ms=1000,
-                    background_source=BackgroundSource(kind='solid'), use_skia_backend=True)
+                    background_source=BackgroundSource(kind='solid'))
     dialog = ExportClipDialog(job, position_ms=500, gpu_preview=export_target == 'gpu')
     try:
         dialog.show()
@@ -191,7 +191,7 @@ def test_export_page_always_uses_skia_and_gpu_switches_pick_the_target(binary, s
     window = SubtitleRenderWindow(embedded=True, settings_provider=Settings())
     try:
         controls = window._export_controls
-        assert controls.skia_backend_check.isHidden()
+        assert not hasattr(controls, 'skia_backend_check')
         track, style = supported_project
         window._timing_track = track
         window._style = style
@@ -215,12 +215,12 @@ def test_export_page_always_uses_skia_and_gpu_switches_pick_the_target(binary, s
         controls.directory_edit.setText(str(tmp_path))
         controls.name_edit.setText('ui-skia')
         job = window._build_render_job()
-        assert job.use_skia_backend and job.gpu_export_enabled
+        assert not hasattr(job, 'use_skia_backend') and job.gpu_export_enabled
         controls.gpu_preview_check.setChecked(False)
         assert panel.canvas._async_renderer.selection.target == 'raster'
         controls.gpu_export_check.setChecked(False)
         raster_job = window._build_render_job()
-        assert raster_job.use_skia_backend and not raster_job.gpu_export_enabled
+        assert not raster_job.gpu_export_enabled
         window._save_persisted_state()
         assert saved_choices == []
         job = replace(job, width=WIDTH, height=HEIGHT, fps=30, duration_ms=1000)

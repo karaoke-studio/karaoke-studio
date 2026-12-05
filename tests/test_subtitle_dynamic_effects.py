@@ -14,6 +14,8 @@ from test_subtitle_skia_print_filters import binary
 from test_subtitle_skia_protocol import collect, sample, selection, solid_title
 from test_subtitle_skia_ruby_groups import configure
 from test_subtitle_skia_turbulence import annotated_lyric, assert_wipe_visible, ruby_split
+from test_subtitle_skia_print_filters import print_font  # noqa: F401 - pytest fixtures
+from test_subtitle_skia_print_filters import application  # noqa: F401 - pytest fixtures
 
 
 EXITS = ("wind_dissolve", "burn_erosion", "digital_dissolve", "crystal_shatter")

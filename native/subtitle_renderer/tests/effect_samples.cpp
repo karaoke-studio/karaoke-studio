@@ -1,21 +1,14 @@
-// Dump canonical scalar/pixel samples for comparison with the pre-extraction D2D evaluator
-// and across platforms. scripts/compare_effect_samples.py parses this exact layout.
-#ifdef KROK_LEGACY_FX_REFERENCE
-#include "d2d_fx.h"
-namespace fx = krok::subtitle::native::direct2d;
-#else
+// Dump canonical scalar/pixel samples for comparison across platforms.
+// scripts/compare_effect_samples.py parses this exact layout.
 #include "effects/geometry.h"
 #include "effects/noise.h"
 #include "effects/particles.h"
 #include "effects/scanline_column.h"
 #include "effects/scanline_image.h"
-#endif
 #include "effects/unit_hash.h"
 #include <fstream>
 #include <stdexcept>
-#ifndef KROK_LEGACY_FX_REFERENCE
 namespace fx = krok::subtitle::native::effects;
-#endif
 using namespace krok::subtitle::native;
 
 int main(int argc, char** argv) {

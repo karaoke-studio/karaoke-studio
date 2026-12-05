@@ -16,6 +16,7 @@ from test_subtitle_skia_print_filters import (
 )
 from krok_helper.subtitle_render.domain.paint import PaintFill
 from test_subtitle_skia_preview import qml_dir
+from test_subtitle_skia_print_filters import print_font  # noqa: F401 - pytest fixtures
 
 KINDS = ('film_grain', 'tape_distortion')
 

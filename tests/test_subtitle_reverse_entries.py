@@ -11,6 +11,7 @@ from test_subtitle_skia_print_filters import binary
 from test_subtitle_skia_protocol import collect, sample, selection
 from test_subtitle_skia_ruby_groups import configure
 from test_subtitle_skia_turbulence import annotated_lyric
+from test_subtitle_skia_print_filters import application  # noqa: F401 - pytest fixtures
 
 
 # 成对时刻取相同的离散相位；最后一帧再次回拖到 100ms。

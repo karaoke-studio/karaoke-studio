@@ -23,8 +23,11 @@
    关闭即 Skia Raster。pytest 经 `tests/conftest.py` 关闭省略以保留严格拒绝断言。
    **退役阶段 4 已完成（2026-12-05 用户下令）**：Python 侧 D2D/Painter 渲染、旧预览画布、同步 Painter 预览、
    G6 子窗口、`native/backend.py` 与 `KROK_SUBTITLE_RENDER_BACKEND` 均已删除；pytest 由 `tests/conftest.py`
-   的空 Skia 渲染器隔离（`@pytest.mark.real_skia` 用真 sidecar），架构测试禁止重新引入。D2D sidecar
-   仍随包构建（打包只校验产物存在，不再做 Python 冒烟）；删 C++ 后端与改占位文件属阶段 5，仍须用户下令。
+   的空 Skia 渲染器隔离（`@pytest.mark.real_skia` 用真 sidecar），架构测试禁止重新引入。
+   **退役阶段 5 已完成（2026-12-05 用户下令）**：C++ 的 `backends/direct2d`、`backends/qt`、旧命令/运行时/诊断、
+   `src/main.cpp`、`KROK_BUILD_LEGACY_SIDECAR` 与 `run_native_renderer_smoke.ps1` 均已删除。Windows 包里的
+   `krok_subtitle_renderer.exe` 现为占位程序（`src/retired/direct2d_placeholder.cpp`，随 Skia 构建产出，
+   启动即以退出码 1 退出），供退役前的 Updater 通过全量包校验；停发版本待用户另定（`docs/auto_update.md` §8.2）。
 
 6. **仅在用户明确指定时使用 Claude**（2026-11-20 用户要求）：默认由当前 agent 实施和验收。用户明确指定 Claude 时，沿用已有上下文并简述目标、边界和验收条件。等待 CLI 退出或结构化完成事件后检查最终 diff 和结果，避免反复读取日志和 CI 状态。
 
@@ -73,7 +76,7 @@ karaoke-studio/
 │   ├── updater/                    # 自动更新客户端（worker / installer / sources / settings，macOS 走 Sparkle）
 │   ├── updater_app/                # 独立 Updater.exe（PyInstaller 单独打包）
 │   └── assets/                     # 图标、logo、平台 SVG
-├── native/subtitle_renderer/       # 步骤 5 的 C++ Direct2D 渲染 sidecar（CMake + Ninja）
+├── native/subtitle_renderer/       # 步骤 5 的 C++ Skia 渲染 sidecar 与 Qt Quick 预览模块（CMake + Ninja）
 ├── scripts/                        # build_windows.bat / build_macos.command / build_parts.py / release.py，另有基准与探针脚本
 ├── tests/                          # pytest，对应主程序各模块
 ├── docs/                           # release-process.md、auto_update.md、README_DEV.md（CLI / 路径 / 环境变量 / 打包参考）及各专题设计文档
@@ -226,8 +229,9 @@ git submodule status
     正常，仅 pytest 的导入环境触发。有它在，`python -m pytest` 与 xdist worker 都可直接用，
     不需要临时启动脚本。
 
-11. **改 sidecar 共享头文件后增量构建不可信，必须 `--clean-first`**——本机
-    中文 VS 工具链下 MSVC 的 `/showIncludes` 输出是本地化的「注意: 包含文件:」，
+11. **改 sidecar 共享头文件后增量构建不可信，必须 `--clean-first`**——
+    （历史：Direct2D sidecar 与 `build/native-renderer` 构建树已随退役阶段 5 删除，本条仅作记录；Skia 用 clang-cl 构建，见 §9。）
+    本机中文 VS 工具链下 MSVC 的 `/showIncludes` 输出是本地化的「注意: 包含文件:」，
     ninja 的头文件依赖解析失效；改了 `model/render_scene.h` 这类被大量 TU 包含的
     头（例如给结构体加字段）后，增量构建只会重编少数几个 .cpp，新旧
     sizeof 不同的对象文件混链，运行期随机 0xC0000409 / 0xC0000005 崩溃
@@ -246,7 +250,9 @@ git submodule status
     可信）。若未来在真实平台复现，再按 §9 的销毁顺序思路深挖。
 
 13. **sidecar 的 d2d_fx / d2d_backend_internal / d2d_backend_render 禁止新增
-    Qt 头文件**——Qt 头（未定义 `QT_NO_KEYWORDS` 时）会把 `emit` / `slots` /
+    Qt 头文件**——
+    （历史：Direct2D sidecar 与 `build/native-renderer` 构建树已随退役阶段 5 删除，本条仅作记录；Skia 用 clang-cl 构建，见 §9。）
+    Qt 头（未定义 `QT_NO_KEYWORDS` 时）会把 `emit` / `slots` /
     `signals` **关键字宏**带进编译单元，而这些文件里有既有的同名局部变量
     （纯特效现已提取到 `src/effects`，如 `effects/particles/scanline.cpp` 的
     `const int emit = ...`），宏展开为空后声明变成
@@ -256,6 +262,7 @@ git submodule status
     放在 d2d_backend_configure.cpp（它本来就含 `<QImage>`）。
 
 14. **sidecar 构建环境用错一次后，增量构建会复用坏 .obj 造成运行期崩溃**——
+    （历史：Direct2D sidecar 与 `build/native-renderer` 构建树已随退役阶段 5 删除，本条仅作记录；Skia 用 clang-cl 构建，见 §9。）
     事故时本机构建树（`build/native-renderer`）配置的是 **Community 版 MSVC 14.51**
     （cl 绝对路径烙在 ninja 规则里），用 BuildTools 版 vcvars 起环境会导致
     STL 头找不到而部分 TU 编译失败；换回正确环境后**增量构建只重编失败的
@@ -561,8 +568,8 @@ git submodule status
 
 - **引擎选型已定**：离屏栅格化 + ffmpeg rawvideo pipe，不改成 ASS/libass 主路径。
 - **Skia 是唯一渲染口径**（2026-12-03 用户明令，§0 第 8 条）：改动以 Skia 表现为准，只维护 Skia。
-  D2D 与 CPU QPainter 自 2026-12-05 起不再作为产品回退（§0 第 5 条），Python 侧代码已于阶段 4 删除，
-  C++ 后端与 sidecar 待阶段 5，不再修复，也不是判定正确性的 oracle。
+  D2D 与 CPU QPainter 自 2026-12-05 起不再作为产品回退（§0 第 5 条），Python 侧代码与 C++ 后端已于
+  阶段 4、5 删除（Windows 包只保留同名占位 exe），不再是判定正确性的 oracle。
 - **布局按 `layout_semantics` 判对错，不以旧渲染器为准**：`n3_1074` 以 N3 10.74 逆向结论为准，
   `legacy` 以 Skia 现行画面为准；旧工程在 Skia 下与旧渲染器的换行、分页差异不算缺陷，也不要求
   旧渲染器与 Skia 布局一致。不要把 Skia 的现状直接当成 N3 语义的正确答案——行网格属于页级量，

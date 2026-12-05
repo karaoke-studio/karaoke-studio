@@ -36,7 +36,7 @@ jobs:
         shell: bash
         run: >
           cmake -S native/subtitle_renderer -B build/scene -DCMAKE_BUILD_TYPE=Release
-          -DKROK_BUILD_LEGACY_SIDECAR=OFF -DKROK_BUILD_SCENE_ADAPTER=OFF
+          -DKROK_BUILD_SCENE_ADAPTER=OFF
           ${{ matrix.runner == 'ubuntu-24.04' && '-DCMAKE_CXX_COMPILER=clang++' || '' }}
       - name: Build
         run: cmake --build build/scene --config Release --parallel
