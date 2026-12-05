@@ -223,8 +223,8 @@
   <td align="center">⚡</td>
   <td>
     <b>GPU 字幕渲染 / GPU subtitle rendering</b><br/>
-    <sub>随包附带一个 <b>Direct3D 11 + Direct2D + DirectWrite</b> 的 C++ 渲染侧车。Windows 下<b>预览与导出默认走 GPU</b>；显卡不可用、初始化失败或非 Windows 平台时自动回落到 Qt QPainter 软件渲染，画面口径一致。<br/>
-    A bundled C++ renderer built on <b>Direct3D 11 + Direct2D + DirectWrite</b> powers both preview and export on Windows by default. If the GPU is unavailable, initialization fails, or the app is running outside Windows, it automatically falls back to Qt QPainter software rendering with matching visual semantics.</sub>
+    <sub>随包附带基于 <b>Skia</b> 的 C++ 渲染侧车，预览与导出用同一套渲染：Windows / Linux 走 Vulkan，macOS 走 Metal。显卡不可用时自动改用 Skia CPU 渲染，画面口径一致。<br/>
+    A bundled C++ renderer built on <b>Skia</b> draws both preview and export: Vulkan on Windows and Linux, Metal on macOS. If the GPU is unavailable it switches to Skia's CPU renderer with the same visual output.</sub>
   </td>
 </tr>
 <tr>
@@ -334,32 +334,21 @@ python -m krok_helper
 > **依赖文件说明 / Dependency files.** 源码运行需要同时安装子模块的 `requirements.txt` 和根目录的 `requirements-dev.txt`。后者沿用既有文件名，除了测试工具，也包含工作台需要的 `psutil`、`yt-dlp`、`fonttools`、`pillow` 等依赖，不能跳过。子模块的 `requirements*.txt` 被发布流程做内容哈希用于增量更新，**改动需谨慎**。
 > Source runs require both the submodule's `requirements.txt` and the root `requirements-dev.txt`. Despite its historical name, the latter includes workbench dependencies as well as test tools. The submodule's requirement files are content-hashed by the release pipeline—change them with care.
 
-#### Windows 源码运行：构建 GPU 渲染 sidecar
+#### 源码运行：构建 Skia 渲染 sidecar
 
-Windows 的 GPU 字幕预览和导出使用独立的 C++ 程序 `krok_subtitle_renderer.exe`，仅安装 Python 依赖不会生成它。需要 GPU 渲染时，请在首次运行前完成以下构建；不可用时程序会回退到 Python QPainter。
+字幕预览和导出使用独立的 C++ 程序 `krok_skia_subtitle_renderer`，仅安装 Python 依赖不会生成它，首次运行前需要构建一次。构建脚本会下载并校验锁定版本的 Skia 及其依赖（首次较慢），并在本机定位编译工具链，无需先打开开发者命令行。
 
-1. 安装 Visual Studio 或 Build Tools，勾选「使用 C++ 的桌面开发」，包含 MSVC x64 工具和 Windows SDK；确保 Git 已安装。
-2. 打开对应 Visual Studio 的 **x64 Native Tools Command Prompt**（以下命令使用 cmd 语法），进入仓库根目录并激活前面创建的虚拟环境。
-3. 安装构建工具及与 PyQt6 一致的 Qt SDK，然后编译。当前依赖固定为 Qt **6.11.0**，不要混用 6.11.1。`aqtinstall` 使用项目已验证的提交：
+1. Windows：安装 Visual Studio 或 Build Tools，勾选「使用 C++ 的桌面开发」（含 MSVC x64 工具和 Windows SDK），并确保 Git 已安装。
+2. 在仓库根目录激活前面创建的虚拟环境，安装与 PyQt6 一致的 Qt SDK（当前固定 **6.11.0**，不要混用 6.11.1），然后构建：
 
-```bat
+```powershell
 venv\Scripts\activate
-python -m pip install cmake ninja "aqtinstall @ git+https://github.com/miurahr/aqtinstall.git@bbfb1f7c0590b9eb3fa91356e75bb64fb15d3643"
-python -m aqt install-qt windows desktop 6.11.0 win64_msvc2022_64 --archives qtbase --outputdir "%LOCALAPPDATA%\krok-helper\qt"
-cmake -S native\subtitle_renderer -B build\native-renderer -G Ninja -DCMAKE_PREFIX_PATH="%LOCALAPPDATA%\krok-helper\qt\6.11.0\msvc2022_64" -DCMAKE_BUILD_TYPE=Release -DKROK_EXPECTED_QT_VERSION=6.11.0
-cmake --build build\native-renderer --config Release --clean-first
-```
-
-产物为 `build\native-renderer\krok_subtitle_renderer.exe`，源码运行会自动查找它，无需复制到 Python 包目录。上述 Qt SDK 默认位置也会被自动用于查找所需 DLL。
-
-可继续在同一个命令提示符中运行现有冒烟脚本，验证 sidecar 配置、渲染和共享内存读回；成功后再启动应用：
-
-```bat
-powershell -NoProfile -ExecutionPolicy Bypass -File scripts\run_native_renderer_smoke.ps1 -QtRoot "%LOCALAPPDATA%\krok-helper\qt\6.11.0\msvc2022_64"
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\ensure_qt_sdk.ps1 -InstallQtIfMissing
+python scripts\build_skia_renderer.py --platform windows --arch x64 --gpu-api vulkan --qt-root "$env:LOCALAPPDATA\krok-helper\qt\6.11.0\msvc2022_64"
 python -m krok_helper
 ```
 
-修改 C++ 共享头文件后也应使用 `--clean-first` 全量重建。始终使用同一套 MSVC 工具链；如果更换 Visual Studio 安装或工具链，请先移走旧的 `build\native-renderer` 构建目录，再重新配置和编译，避免复用旧缓存与对象文件。
+产物在 `%USERPROFILE%\.cache\krok-helper\skia-deps\native\windows-x64-vulkan\`，源码运行会自动查找它。macOS 用 `--platform macos --gpu-api metal`，Linux 用 `--platform linux --gpu-api vulkan`，并把 `--qt-root` 指向同版本的 Qt SDK。细节见 [`native/subtitle_renderer/README.md`](native/subtitle_renderer/README.md)。
 
 ---
 
@@ -369,8 +358,8 @@ python -m krok_helper
 scripts\build_windows.bat
 ```
 
-脚本会依次校验依赖、构建并冒烟测试 Direct2D 渲染侧车、打包独立更新器、拉取 aria2c、跑 PyInstaller、裁剪产物并做打包后自检。成品在 `dist\windows\Lin-K Lyrics\`。
-The script verifies deps, builds and smoke-tests the Direct2D renderer sidecar, builds the standalone updater, fetches aria2c, runs PyInstaller, trims the payload and self-checks the result. Output lands in `dist\windows\Lin-K Lyrics\`.
+脚本会依次校验依赖、构建 Skia 渲染侧车、打包独立更新器、拉取 aria2c、跑 PyInstaller、裁剪产物并做打包后自检。成品在 `dist\windows\Lin-K Lyrics\`。
+The script verifies deps, builds the Skia renderer sidecar, builds the standalone updater, fetches aria2c, runs PyInstaller, trims the payload and self-checks the result. Output lands in `dist\windows\Lin-K Lyrics\`.
 
 <sub>📖 打包细节、增量分包与发布流程见 <a href="docs/README_DEV.md"><code>docs/README_DEV.md</code></a> 与 <a href="docs/release-process.md"><code>docs/release-process.md</code></a>。</sub>
 
@@ -399,7 +388,7 @@ The script verifies deps, builds and smoke-tests the Direct2D renderer sidecar, 
 <img src="https://img.shields.io/badge/FFmpeg-Media_Pipeline-007808?style=flat-square&logo=ffmpeg&logoColor=white" />
 <img src="https://img.shields.io/badge/yt--dlp-Downloader-FF0000?style=flat-square&logo=youtube&logoColor=white" />
 <img src="https://img.shields.io/badge/aria2-Multi--connection-4A90D9?style=flat-square" />
-<img src="https://img.shields.io/badge/Direct2D-GPU_Renderer-0078D4?style=flat-square&logo=windows&logoColor=white" />
+<img src="https://img.shields.io/badge/Skia-GPU_Renderer-4285F4?style=flat-square&logo=google&logoColor=white" />
 <img src="https://img.shields.io/badge/PyTorch-Separation_Runtime-EE4C2C?style=flat-square&logo=pytorch&logoColor=white" />
 <img src="https://img.shields.io/badge/BASS-Audio_Engine-FF6B6B?style=flat-square" />
 <img src="https://img.shields.io/badge/PyInstaller-Build-3670A0?style=flat-square" />
@@ -456,7 +445,7 @@ karaoke-studio/
 │   ├── updater/ · updater_app/   #   应用内更新客户端 · 独立更新器 / Updater
 │   └── assets/                   #   图标与内置素材 / Icons & bundled art
 │
-├── native/subtitle_renderer/     # C++ Direct2D 渲染侧车 / D2D renderer sidecar
+├── native/subtitle_renderer/     # C++ Skia 渲染侧车与预览模块 / Skia renderer sidecar & preview
 ├── scripts/                      # 打包、发布与性能基线脚本 / Build, release & bench
 └── tests/                        # pytest 测试 / Test suite
 ```
@@ -608,8 +597,8 @@ Yes—choose either "Reuse existing MSST models" or "Use existing MSST directly"
 
 <br/>
 
-Windows 下预览和导出默认走 GPU（Direct2D）。遇到花屏、黑屏或崩溃，先到 **步骤 5 → 导出** 里关掉「使用 GPU 渲染字幕预览 / 导出」，回落到 CPU 软件渲染验证一下 —— 两条路径的画面口径是一致的，只是速度差别大。如果关掉就好了，请带上显卡型号和驱动版本开 issue。
-Preview and export use the Direct2D GPU path by default on Windows. If you hit glitches, turn off the GPU checkboxes under **Step 5 → Export** to fall back to CPU rendering (same visual output, slower), and file an issue with your GPU model and driver version.
+预览和导出默认用 Skia GPU 渲染（Windows / Linux 为 Vulkan，macOS 为 Metal）。遇到花屏、黑屏或崩溃，先到 **步骤 5 → 导出** 里关掉「使用 GPU 渲染字幕预览 / 导出」，改用 Skia CPU 渲染验证一下 —— 两条路径的画面口径是一致的，只是速度差别大。如果关掉就好了，请带上显卡型号和驱动版本开 issue。
+Preview and export use Skia on the GPU by default (Vulkan on Windows and Linux, Metal on macOS). If you hit glitches, turn off the GPU checkboxes under **Step 5 → Export** to switch to Skia's CPU renderer (same visual output, slower), and file an issue with your GPU model and driver version.
 
 </details>
 

@@ -99,16 +99,16 @@ CLI 选项见 [`krok_helper/cli.py`](krok_helper/cli.py)（`--video` / `--on-aud
 测试优先并行跑（`pytest-xdist`，已列入 `requirements-dev.txt`）：
 
 ```powershell
-# 日常快循环：跳过最慢的 GPU 对照文件，约 9 分钟
-C:\Python314\python.exe -m pytest tests -q -n 8 --ignore=tests/test_subtitle_render_gpu_backend.py
-# 只验证 GPU/Painter 对照：约 4.5 分钟（串行约 28 分钟）
-C:\Python314\python.exe -m pytest tests\test_subtitle_render_gpu_backend.py -q -n 6
-# 全量：约 12 分钟（串行 40~60 分钟）
+# 全量（真 sidecar 用例默认跳过）
 C:\Python314\python.exe -m pytest tests -q -n 8
+# 让 Skia 用例使用本机构建的真 sidecar（Windows 需真实平台字体，不要用 offscreen）
+$env:KROK_TEST_SKIA_SIDECAR="$env:USERPROFILE\.cache\krok-helper\skia-deps\native\windows-x64-vulkan\krok_skia_subtitle_renderer.exe"
+$env:QT_QPA_PLATFORM='windows'
+C:\Python314\python.exe -m pytest tests\test_subtitle_skia_protocol.py -q -n 8
 ```
 
-- **开发时不要每次都跑全量**：整套约 6000 个测试，`tests\test_subtitle_render_gpu_backend.py` 最慢（每个用例都新起 sidecar + configure），`tests\test_subtitle_render_property_panel.py` 次之。日常开发只跑与改动相关的测试文件/用例（如 `pytest tests\test_subtitle_render_property_panel.py` 或单个 `::test_name`），全量回归留给发版前或跨模块大改动合并前。
-- **并行的代价**：少数 GPU 用例（`test_gpu_inline_volume_uses_registered_geometry_transition` 的个别参数、`test_gpu_band_presets_advance_frames`）在并行负载下会偶发失败，排查这类用例时串行单跑确认。
+- **开发时不要每次都跑全量**：整套约 10,600 个用例（2026-12-05 收集，含参数化），`tests\test_subtitle_render_property_panel.py` 较慢。日常开发只跑与改动相关的测试文件/用例（如 `pytest tests\test_subtitle_render_property_panel.py` 或单个 `::test_name`），全量回归留给发版前或跨模块大改动合并前。
+- **真 sidecar 用例**：请求 `binary` fixture 或标 `@pytest.mark.real_skia` 的用例使用真 Skia sidecar；未设 `KROK_TEST_SKIA_SIDECAR` 时 `binary` 用例自行跳过，其余用例由根 conftest 换成空 Skia 渲染器。改动 Skia 渲染、IR 或导出链路时要带真 sidecar 跑相关文件，否则这些用例只是被跳过（退役阶段 4 的回归就是这样漏掉的）。
 - GUI 测试结束后的顶层窗口由根 conftest 的 `_reap_stray_toplevel_widgets` 按测试回收，不要再引入跨测试存活的无父窗口。
 
 Qt 嵌入冒烟（无显示器环境；进程退出码不作回归信号，见 §8.12）：
@@ -290,17 +290,23 @@ git submodule status
 2. [`docs/N3项目导入兼容性与实施计划.md`](docs/N3项目导入兼容性与实施计划.md)：N3 字段矩阵、明确不做项、下一步 TDD 顺序。
 3. [`docs/字幕布局-N3对齐改造计划.md`](docs/字幕布局-N3对齐改造计划.md)：布局 P1-P4 历史、字符排版参数现状与兼容边界。
 4. [`docs/SUG与字幕渲染模块-Python走字差异.md`](docs/SUG与字幕渲染模块-Python走字差异.md)：SUG/LRC 数据保真边界。
-5. 若任务涉及 GIL、GPU、Direct2D 或 native 预览，读
-   [`docs/字幕渲染-GPU后端逆向与实施计划.md`](docs/字幕渲染-GPU后端逆向与实施计划.md)：
-   N3 10.74.80.0 逆向证据、Windows C++ Direct2D 决策、G0-G6 实施与验收门槛。
+5. （历史）[`docs/字幕渲染-GPU后端逆向与实施计划.md`](docs/字幕渲染-GPU后端逆向与实施计划.md)：
+   N3 10.74.80.0 逆向证据与已退役的 Direct2D G0-G6 实施记录。Direct2D 后端已于退役阶段 4、5
+   （2026-12-05）删除；只在需要 N3 行为逆向证据时查阅。
 6. 若任务涉及 Skia 或跨平台 GPU 后端，读
    [`docs/字幕渲染-Skia跨平台后端架构与迁移实施计划.md`](docs/字幕渲染-Skia跨平台后端架构与迁移实施计划.md)：
    公共核心与平台适配边界、Vulkan/Metal、完整功能迁移、P00-P12 任务与验收。
-   该文档是待实施计划，不代表已切换生产后端；当前 GPU 默认与 G6 状态仍以下方关键约束为准。
+   Skia 自退役阶段 3（2026-12-05）起是唯一的字幕渲染器，阶段 4、5 删除了 D2D/Painter 的
+   Python 与 C++ 代码（§0 第 5 条）。
    Skia 迁移最终目标（2026-11-14 用户明确）：Windows/Linux Vulkan、macOS Metal，
    CPU fallback 也使用同核心的 Skia Raster；不以 QPainter 做迁移画面对照。
    2026-12-03 起也不再以 D2D GPU 作画面对照，只做 Skia CPU–Skia GPU 互对（§0 第 8 条）；
-   下文按 D2D 对齐的记录均为历史。旧路径退役须等待用户明确授权。
+   下文按 D2D 对齐的记录均为历史。
+
+   **读下面 P01–P05.6 段落的前提**：这些是迁移期的逐批记录。凡提到 D2D/Painter/G6 的对齐、
+   “不是已经替换 D2D”“源码 opt-in”“生产行为不变/默认 D2D 路径不变”“整工程回退旧渲染器”
+   “旧 sidecar 明确拒绝”等，都是 Skia 成为唯一渲染器之前的状态，对应代码已删除；
+   其中对 Skia 自身的规则（时钟、几何、字体身份、IPC、协议）仍然有效。
 
    当前源码已接通 P09 正式浮窗直画与 P10 五种导出格式。功能组合以实施计划 §8 的清单和
    §14 的最新验证为准。下面 P04–P05 段落中的子集限制记录各批次引入时的边界。
@@ -318,7 +324,7 @@ git submodule status
 
    P01 的独立构建入口已实现：`scripts/build_skia_renderer.py`，锁文件为
    `native/subtitle_renderer/skia.lock.json`。它构建 C++ Skia 基础层和 GPU/Raster
-   冒烟目标，尚未替换生产 sidecar。三平台默认缓存均为 `~/.cache/krok-helper/skia-deps`
+   冒烟目标，现在也构建生产 sidecar 与预览模块。三平台默认缓存均为 `~/.cache/krok-helper/skia-deps`
    （Windows 即 `%USERPROFILE%\.cache\...`，路径必须为 ASCII；可做成指向其他磁盘的 junction）。
    **不要放回 `%LOCALAPPDATA%`**：MSIX 打包的工具（如 Claude 桌面版）经重定向层访问
    `AppData\Local`，解析不了其中指向其他磁盘的 junction（ERROR 649）。缓存根目录变化会改变
@@ -337,14 +343,14 @@ git submodule status
    字体文件读取、GPU session 和共享内存分别在边界模块（现为唯一字幕渲染器）。`KROK_SUBTITLE_SKIA_TARGET=gpu|raster`、
    `KROK_SUBTITLE_SKIA_FALLBACK=none|raster`、`KROK_SUBTITLE_SKIA_REQUIRE_HARDWARE=1|0`
    控制目标和回退，`KROK_SUBTITLE_SKIA_RENDERER` 可指定新 sidecar。关闭 GPU 仍走
-   Skia Raster；不支持的功能在 Skia 内显式失败、不得在 Skia 内部近似（4.5.0 起产品层整工程回退旧渲染器，见 §0 第 5 条）。当前产品配置使用 P05
+   Skia Raster；不支持的功能在 Skia 内显式失败、不得在 Skia 内部近似（4.5.0 起曾由产品层整工程回退旧渲染器；退役阶段 3 起改为按 `skia_omission` 省略不支持的元素，见 §0 第 5 条）。当前产品配置使用 P05
    `p05_resolved_horizontal`：legacy / n3_1074 横排，左/中/右与顶/中/底定位、
    主字/英数及行内角色字体实例、逐字实色配色和基础走字，已支持显式字体的 Unicode 塑形单元；
    多行网格已接入共享分页、碰撞时间压缩、整页平移、段内填充及两种智能水平布局。
    已接入 §14.24 的基础实色上注音产品子集；§14.25–27 的下方罗马音准备已按 §14.28 接通基础实色产品子集。源布局行框已按 §14.26 使用规范字体度量，Skia 不查询旧 Qt 行框。
    彩色/位图字形、复杂上下注音组合、描边/装饰与
    特效等组合仍拒绝，完整 N3 几何兼容尚未验收。
-   旧 P04 ASCII profile 仅保留协议兼容测试。不是已经替换 D2D。
+   旧 P04 ASCII profile 仅保留协议兼容测试。
    带 `--qt-root` 的 GPU/CPU-only 构建均产出
    新 sidecar；不传 Qt SDK 仍可构建纯 Skia 基础目标。Unix 的 Skia ring 使用序列化
    POSIX native IPC key，D2D 普通键维持原行为；不能退回 Mac 默认 System V 的大小限制。
@@ -555,14 +561,14 @@ git submodule status
    Widgets/Quick 窗口创建前调用；Linux 同时请求 swap interval 0，避免已复现的
    Wayland FIFO 呈现等待。隐藏保留 Qt device，完整设备恢复重建整个宿主；不要
    将原窗口强制 QRhi purge 当作已验收恢复模式。生命周期、故障影响与硬件门槛
-   见实施计划 §14.8；P04 产品 G5 闭环见 §14.9。P09 在显式选用 Skia 时以
-   `KROK_SUBTITLE_SKIA_DIRECT_PREVIEW=1` 启用正式浮窗直画。浮窗、离屏 GPU 和编码前
+   见实施计划 §14.8；P04 产品 G5 闭环见 §14.9。P09 正式浮窗直画默认开启
+   （`KROK_SUBTITLE_SKIA_DIRECT_PREVIEW=0` 可关闭）。浮窗、离屏 GPU 和编码前
    抽样对照见 §14.237；Mac 托管复验见 §14.238 与 §14.244。Linux 真硬件及 Mac 真机仍需
    阶段验收。P10 按精确帧时间交付，设 `fallback=raster` 时，结构化 GPU 设备错误可清理
    半成品并从第 0 帧整轮重导。Windows Skia 导出范围复用见 §14.246。复杂工程兼容面及
    P11 长播结论以实施计划为准。
 
-文档 1 的「当前进度」是 2026-07-13 的快照（渲染后端口径已于 2026-11-10 复核更新）；其余条目与现状冲突时，以下面的「关键约束」和代码为准。
+文档 1 的「当前进度」是 2026-07-13 的快照（渲染后端口径已于 2026-12-05 按退役结果更新）；其余条目与现状冲突时，以下面的「关键约束」和代码为准。
 
 ### 关键约束
 

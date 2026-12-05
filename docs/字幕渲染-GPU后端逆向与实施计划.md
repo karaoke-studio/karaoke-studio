@@ -1,5 +1,11 @@
 # 字幕渲染 GPU 后端：NicoKaraMaker3 逆向结论与实施计划
 
+> **历史文档（2026-12-05）**：本文描述的 C++ Direct2D 后端（G0–G6）与 Python QPainter 渲染已在
+> 字幕渲染退役阶段 3–5 停用并删除，字幕预览与导出只用 Skia（见 [`AGENTS.md`](../AGENTS.md) §0 第 5、8 条与
+> [`字幕渲染-Skia跨平台后端架构与迁移实施计划.md`](字幕渲染-Skia跨平台后端架构与迁移实施计划.md)）。
+> 下面的状态行、产品基线与实施步骤都是当时的记录，不再代表现状；仍有参考价值的是 N3 10.74.80.0
+> 的逆向证据。文中提到的 `krok_subtitle_renderer.exe` 在 Windows 包里现为占位程序（`docs/auto_update.md` §8.2）。
+
 > 状态：G0～G5 已完成，Windows 交互会话默认使用 G5；G6 DirectComposition 已停止且产品入口硬关闭；G7 render-core 性能专项
 > 第 1～4 项（发光行级化、scratch 常驻化、导出流水线化、预览质量档位）均已完成
 > 最后更新：2026-07-22
