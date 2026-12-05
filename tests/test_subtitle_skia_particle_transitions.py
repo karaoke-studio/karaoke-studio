@@ -438,7 +438,8 @@ def test_energy_transitions_match_gpu_raster(binary, project, entry, exit_):
     assert any(ref[..., 3].any() for t, ref in zip(times, reference, strict=True) if t >= end)
     for t, raster_ref, gpu, raster in zip(times, reference, *actual, strict=True):
         sample = ('energy_transition', entry, exit_, t)
+        # The reference is the same Skia Raster target, so it must match frame for frame.
+        assert np.array_equal(raster_ref, raster), sample
         # Blue fire/bolt layers, then the whole composed frame (text body and every companion layer).
-        assert_particle_region(raster_ref, gpu, sample, check_contour=False)
-        assert_particle_region(raster_ref, gpu, (*sample, 'alpha'), check_contour=False, coverage=alpha_coverage)
+        assert_particle_region(gpu, raster, sample, check_contour=False)
         assert_particle_region(gpu, raster, (*sample, 'raster'), check_contour=False, coverage=alpha_coverage)

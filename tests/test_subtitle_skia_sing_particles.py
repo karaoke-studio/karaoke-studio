@@ -495,7 +495,9 @@ def assert_particle_region(reference, candidate, sample, *, check_contour=True, 
         assert abs(ca - cb).max() <= 2
     else:
         mass = coverage_difference / max(ca.sum(), cb.sum())
-        if sample in {('energy_transition', 'flame', 'flame', 3309, 'raster'),
+        if sample in {('energy_transition', 'flame', 'flame', 3309),
+                      ('energy_transition', 'lightning', 'flame', 3309),
+                      ('energy_transition', 'flame', 'flame', 3309, 'raster'),
                       ('energy_transition', 'lightning', 'flame', 3309, 'raster')}:
             # A faint last flame goes through different premultiplied rounding.
             assert max(ca.max(), cb.max()) <= 40 and abs(ca - cb).max() <= 3
@@ -1558,7 +1560,8 @@ def test_singing_falling_matches_gpu_raster(binary, project, kind, speed, crop):
         frames.append(images)
     assert sum(blue_coverage(frame).max() > 40 for frame in reference) >= 3
     for time, raster_ref, gpu, raster in zip(times, reference, *frames, strict=True):
-        assert_particle_region(raster_ref, gpu, (kind, speed, crop, time), check_contour=False)
+        # The reference is the same Skia Raster target, so it must match frame for frame.
+        assert np.array_equal(raster_ref, raster), (kind, speed, crop, time)
         if kind == 'snow' and time == 450:
             a, b = blue_coverage(gpu), blue_coverage(raster)
             # At first emergence the dim branches have fewer than 64 occupied
@@ -1634,7 +1637,8 @@ def test_singing_energy_matches_gpu_raster(binary, project, kind, speed):
         frames.append(images)
     assert sum(blue_coverage(frame).max() > 30 for frame in reference) >= 3
     for time, raster_ref, gpu, raster in zip(times, reference, *frames, strict=True):
-        assert_particle_region(raster_ref, gpu, (kind, speed, time), check_contour=False)
+        # The reference is the same Skia Raster target, so it must match frame for frame.
+        assert np.array_equal(raster_ref, raster), (kind, speed, time)
         assert_particle_region(gpu, raster, (kind, speed, time, 'raster'), check_contour=False)
 
 

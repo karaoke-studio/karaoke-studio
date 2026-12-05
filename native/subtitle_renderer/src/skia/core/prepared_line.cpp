@@ -494,11 +494,15 @@ void PreparedScene::drawLine(SkCanvas& canvas, const Line& line, int tMs, bool t
             if (animatedInk) {
                 if (posedStroke) canvas.drawPath(*posedStroke, paint);
                 else if (drawOutline) drawFixedOutline(canvas, *animatedInk, paint, stroke->width);
-                else canvas.drawPath(*animatedInk, paint);
+                else drawPosedGlyphPath(canvas, *animatedInk, paint);
                 return;
             }
-            if (transform.transformed) canvas.concat(transform.matrix); // Clips stay in line space.
-            canvas.drawPath(path, paint);
+            if (!transform.transformed) {
+                canvas.drawPath(path, paint);
+                return;
+            }
+            canvas.concat(transform.matrix); // Clips stay in line space.
+            drawPosedGlyphPath(canvas, path, paint);
         };
         if (featherHalf > 0.25f && index >= featherSegFirst && index <= featherSegLast) {
             SkRect cellBox = posedStroke ? posedStroke->computeTightBounds()
@@ -915,12 +919,14 @@ void PreparedScene::drawLine(SkCanvas& canvas, const Line& line, int tMs, bool t
                 // The same posed outline as the body pass: fixed width around the posed glyph.
                 if (state.animatedInk) {
                     if (layer < 2) drawFixedOutline(canvas, *state.animatedInk, paint, stroke->width);
-                    else canvas.drawPath(*state.animatedInk, paint);
+                    else drawPosedGlyphPath(canvas, *state.animatedInk, paint);
                     paint.setBlender(nullptr);
                     return;
                 }
-                if (state.transform.transformed) canvas.concat(state.transform.matrix);
-                canvas.drawPath(layer < 2 ? stroke->path : cell.path, paint);
+                if (state.transform.transformed) {
+                    canvas.concat(state.transform.matrix);
+                    drawPosedGlyphPath(canvas, layer < 2 ? stroke->path : cell.path, paint);
+                } else canvas.drawPath(layer < 2 ? stroke->path : cell.path, paint);
                 paint.setBlender(nullptr);
             });
     } else line.scanline.draw(canvas, line.cells, tMs, line.inkStart, line.inkTop, [&](std::size_t index, bool sung) {
@@ -960,7 +966,8 @@ void PreparedScene::drawLine(SkCanvas& canvas, const Line& line, int tMs, bool t
             else drawFixedOutline(canvas, body, paint, stroke->width);
         }
         setPaint(2, cell.before, cell.after);
-        canvas.drawPath(body, paint);
+        if (state.transform.transformed) drawPosedGlyphPath(canvas, body, paint);
+        else canvas.drawPath(body, paint);
         paint.setShader(nullptr);
     });
     if (line.hasStrokeFlash)

@@ -1,4 +1,5 @@
 #include "solid_outline.h"
+#include "include/core/SkBitmap.h"
 #include "include/core/SkCanvas.h"
 #include "include/core/SkImage.h"
 #include "include/core/SkPaint.h"
@@ -26,6 +27,46 @@ void drawFixedOutline(SkCanvas& canvas, const SkPath& path, const SkPaint& paint
     stroke.setStrokeWidth(width);
     stroke.setStrokeJoin(SkPaint::kRound_Join);
     canvas.drawPath(path, stroke);
+}
+
+void drawPosedGlyphPath(SkCanvas& canvas, const SkPath& path, const SkPaint& paint) {
+    if (!canvas.recordingContext()) {
+        canvas.drawPath(path, paint);
+        return;
+    }
+    // Ganesh's TriangulatingPathRenderer accepts coverage-AA fills up to this many verbs.
+    constexpr int analyticVerbLimit = 10;
+    const SkMatrix ctm = canvas.getTotalMatrix();
+    if (!paint.isAntiAlias() || paint.getStyle() != SkPaint::kFill_Style || paint.getMaskFilter()
+        || paint.getPathEffect() || paint.getImageFilter() || ctm.hasPerspective() || path.isInverseFillType()
+        || !(path.isConvex() || path.countVerbs() <= analyticVerbLimit)) {
+        canvas.drawPath(path, paint);
+        return;
+    }
+    const auto devicePath = path.makeTransform(ctm);
+    auto bounds = devicePath.getBounds().makeOutset(1.f, 1.f).roundOut();
+    if (!bounds.intersect(canvas.getDeviceClipBounds())) return;
+    SkBitmap coverage;
+    if (!coverage.tryAllocPixels(SkImageInfo::MakeA8(bounds.width(), bounds.height())))
+        throw std::runtime_error("Skia 字形覆盖遮罩分配失败");
+    coverage.eraseColor(SK_ColorTRANSPARENT);
+    {
+        SkCanvas mask(coverage);
+        mask.translate(float(-bounds.left()), float(-bounds.top()));
+        SkPaint cover;
+        cover.setAntiAlias(true);
+        mask.drawPath(devicePath, cover);
+    }
+    coverage.setImmutable();
+    const auto image = coverage.asImage();
+    if (!image) throw std::runtime_error("Skia 字形覆盖遮罩读取失败");
+    SkAutoCanvasRestore restore(&canvas, true);
+    canvas.resetMatrix();
+    canvas.clipRect(SkRect::Make(bounds));
+    canvas.clipShader(image->makeShader(SkTileMode::kDecal, SkTileMode::kDecal, SkSamplingOptions{},
+                                        SkMatrix::Translate(float(bounds.left()), float(bounds.top()))));
+    canvas.setMatrix(ctm);
+    canvas.drawPaint(paint);
 }
 
 void drawSupersampledSolidPath(SkCanvas& canvas, const SkPath& path, const SkPaint& fill, const SkPaint& composite) {

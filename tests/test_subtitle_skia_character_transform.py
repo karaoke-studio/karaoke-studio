@@ -137,16 +137,9 @@ def test_gpu_and_raster_agree_under_independent_seeks(binary, project, entry, ex
         assert delta.mean() < .15 and np.mean(delta.max(axis=-1) > 16) < .003, (t, delta.mean())
 
 
-# These budgets were set against Direct2D. Against Skia Raster, the early drip phase
-# differs by 3px and faint spins by a few alpha levels: open Skia GPU/Raster gaps.
-RASTER_GAP = pytest.mark.xfail(strict=True, reason='Skia GPU and Raster differ in the early transform phase')
-
-
-@pytest.mark.parametrize('entry,exit,dpr', [pytest.param('char_drip', 'char_drip', 1, marks=RASTER_GAP),
-                                            ('char_drip', 'char_drip', 1.5),
-                                            pytest.param('spin_flip', 'spin_flip', 1, marks=RASTER_GAP),
-                                            pytest.param('spin_flip', 'spin_flip', 1.5, marks=RASTER_GAP),
-                                            pytest.param('char_drip', 'spin_flip', 1.5, marks=RASTER_GAP),
+@pytest.mark.parametrize('entry,exit,dpr', [('char_drip', 'char_drip', 1), ('char_drip', 'char_drip', 1.5),
+                                            ('spin_flip', 'spin_flip', 1), ('spin_flip', 'spin_flip', 1.5),
+                                            ('char_drip', 'spin_flip', 1.5),
                                             ('rise', 'spin_flip', 1),
                                             ('spin_flip', 'slide_out', 1.5), ('char_fade', 'char_drip', 1),
                                             ('tracking_in', 'scatter_out', 1.5),
@@ -167,8 +160,10 @@ def test_geometry_and_phase_match_gpu_raster(binary, project, entry, exit, dpr):
     full_a, full_b = sung(refs[steady]), sung(frames[steady])
     resolved = []
     for t, a, b in zip(TIMES, refs, frames, strict=True):
-        assert (a[..., 3].max() == 0) == (b[..., 3].max() == 0), (entry, exit, t, 'visibility')
-        if a[..., 3].max() == 0:
+        # Ganesh writes floats to 8-bit targets rounding toward zero while Raster
+        # rounds to nearest, so a fading tail can leave one level on Raster only.
+        assert (a[..., 3].max() <= 1) == (b[..., 3].max() <= 1), (entry, exit, t, 'visibility')
+        if a[..., 3].max() <= 1:
             continue
         # Phase: composed character opacity. Pivot: coverage-weighted centroid.
         peak_a, peak_b = int(a[..., 3].max()), int(b[..., 3].max())
@@ -374,8 +369,7 @@ def test_transform_wipe_keeps_same_clock_and_supports_out_of_order_seek(binary, 
         assert abs(premultiplied(gpu) - premultiplied(raster)).mean() < .13, time
 
 
-@pytest.mark.parametrize('effect,handoff,dpr', [pytest.param('char_drip', False, 1, marks=RASTER_GAP),
-                                                ('char_drip', True, 1.5),
+@pytest.mark.parametrize('effect,handoff,dpr', [('char_drip', False, 1), ('char_drip', True, 1.5),
                                                 ('spin_flip', False, 1), ('spin_flip', True, 1.5),
                                                 ('tracking_in', False, 1), ('wave_in', True, 1.5)])
 def test_transform_wipe_front_matches_gpu_raster(binary, project, effect, handoff, dpr):

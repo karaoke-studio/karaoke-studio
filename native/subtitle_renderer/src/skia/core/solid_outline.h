@@ -19,4 +19,9 @@ SkPath prepareOutlinePath(const SkPath& body, float width, bool includeBody = fa
 void drawFixedOutline(SkCanvas&, const SkPath&, const SkPaint&, float width);
 void drawSupersampledSolidPath(SkCanvas&, const SkPath&, const SkPaint& fill, const SkPaint& composite);
 void drawSamplePatternPath(SkCanvas&, const SkPath&, const SkPaint&, bool quantize);
+// A posed glyph fill with the Raster target's coverage on a GPU canvas.
+// Ganesh draws convex and short concave fills with analytic edge ramps that
+// over-cover acute sheared corners and misjudge sub-pixel glyphs; other fills
+// already take its software mask, which is the Raster scan converter.
+void drawPosedGlyphPath(SkCanvas&, const SkPath&, const SkPaint&);
 }
