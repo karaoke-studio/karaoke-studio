@@ -1603,6 +1603,7 @@ class PropertyPanel(QWidget):
             self._viewport_rotation_spin.setValue(self._style.viewport_rotation_deg)
             self._rtl_check.setChecked(self._style.right_to_left)
             self._vertical_check.setChecked(self._style.vertical)
+            self._vertical_check.setVisible(self._style.vertical)
             self._refresh_layout_combo()
             self._sync_layout_editor_controls()
             timing = self._style.timing

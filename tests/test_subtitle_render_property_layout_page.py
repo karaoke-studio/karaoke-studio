@@ -130,6 +130,20 @@ def test_layout_vertical_builder_routes_layout_and_style_fields(qapp) -> None:
     ]
 
 
+def test_layout_vertical_box_only_lets_a_vertical_project_turn_it_off(qapp) -> None:
+    """Vertical layout is closed to new use: hidden unless the project already has it."""
+    host = _Host()
+    LayoutPropertyPageBuilder(host).make_vertical_section()
+    assert host._vertical_check.isHidden()
+
+    host._vertical_check.setChecked(True)
+    host._vertical_check.setVisible(True)
+    host._vertical_check.setChecked(False)
+
+    assert host._vertical_check.isHidden()
+    assert host.updates == [{"vertical": True}, {"vertical": False}]
+
+
 def test_layout_builder_no_longer_hosts_overlap_section(qapp) -> None:
     """「重叠设置」已迁至时间卡片（随字幕轴编辑），布局页不再构建。"""
 

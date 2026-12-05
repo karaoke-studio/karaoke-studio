@@ -121,10 +121,17 @@ class LayoutPropertyPageBuilder:
         compact_layout.addWidget(property_field("行间距", host._line_gap_spin), 0)
 
         host._vertical_check = caption(CheckBox("竖排", compact_row))
-        bind(host._vertical_check.setToolTip, "文字改为纵向排列（日文歌词用）；行方向与对齐语义随之切换到竖排口径。")
-        host._vertical_check.toggled.connect(
-            lambda checked: host._update_style(vertical=checked)
-        )
+        bind(host._vertical_check.setToolTip, "竖排尚未完善，已不再提供开启；取消勾选后恢复横排，且不能再次开启。")
+
+        def vertical_toggled(checked: bool) -> None:
+            host._update_style(vertical=checked)
+            # Vertical layout is closed to new use: the box only shows while a
+            # project still carries it, so it can be turned off but not back on.
+            if not checked:
+                host._vertical_check.setVisible(False)
+
+        host._vertical_check.toggled.connect(vertical_toggled)
+        host._vertical_check.setVisible(False)
         compact_layout.addWidget(
             host._vertical_check,
             0,

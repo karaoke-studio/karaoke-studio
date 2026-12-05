@@ -3021,6 +3021,7 @@ def test_property_panel_set_style_populates_controls(qapp):
     assert panel._line_margin_spin.value() == 120
     assert panel._rtl_check.isChecked()
     assert panel._vertical_check.isChecked()
+    assert not panel._vertical_check.isHidden()
     assert panel._line_gap_spin.value() == 66
     assert panel._horizontal_margin_spin.value() == 77
     # 旧项目的「单行 + 逐行独立」投影为右侧唯一的行布局列表。
@@ -5814,9 +5815,10 @@ def test_layout_ruby_and_direction_controls_are_single_row(qapp):
         panel._ruby_alignment_combo,
     ]
     assert len({control.geometry().top() for control in ruby_controls}) == 1
+    # The vertical box stays hidden unless the project already uses vertical layout.
+    assert panel._vertical_check.isHidden()
     direction_controls = [
         panel._line_gap_spin,
-        panel._vertical_check,
         panel._rtl_check,
     ]
     assert len({control.geometry().bottom() for control in direction_controls}) == 1
