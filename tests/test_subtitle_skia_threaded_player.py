@@ -216,7 +216,9 @@ if not validate:
     wait(lambda:window.style.post_filter_kind=='ink_bleed')
     fresh()
     click('filterControl')
-    wait(lambda:len(popup_items('filterGroupHeading'))==len(POST_FILTER_GROUPS))
+    # 重新打开回到“全部”，列表滚到末组的当前滤镜，首个组标题可能已滚出视口。
+    wait(lambda:len(popup_items('filterCategoryTab'))==1+len(POST_FILTER_GROUPS)
+         and popup_items('filterGroupHeading'))
     # 当前滤镜在另一组，方向键须在屏幕组的两行之间移动并写回磁带失真的 ID。
     choose_category(3,list(POST_FILTER_GROUPS[2][1].values()))
     QTest.keyClick(window,Qt.Key.Key_Down)

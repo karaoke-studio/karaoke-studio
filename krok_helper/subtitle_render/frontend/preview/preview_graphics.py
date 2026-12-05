@@ -467,6 +467,9 @@ class PreviewGraphicsView(QGraphicsView):
         self._ensure_quick_preview()
         self._update_quick_preview()
         self._async_renderer.set_playing(self._video_playing)
+        # The target set while starting went to the worker; once the direct
+        # preview is active again it needs its own target to produce frames.
+        self._refresh_async_target()
         self._refresh_async_state()
         self.renderBackendChanged.emit(self.render_backend_label())
         return True
@@ -510,7 +513,6 @@ class PreviewGraphicsView(QGraphicsView):
         else:
             reason = t("Skia 无法渲染当前工程的字幕，原因：") + raw_reason
         self.renderBackendChanged.emit(self.render_backend_label())
-        if switched_to_raster:        self.renderBackendChanged.emit(self.render_backend_label())
         if switched_to_raster:
             skia_fallback = getattr(self, "skiaFallback", None)
             if skia_fallback is not None:

@@ -952,7 +952,7 @@ if '--compare-export' in sys.argv:
     import numpy as np
     from PyQt6.QtCore import QSize, Qt
     from krok_helper.subtitle_render.engine.export.render_job import OUTPUT_FORMAT_PNG_TRANSPARENT, RenderJob
-    from krok_helper.subtitle_render.engine.renderer import _write_frames_native
+    from krok_helper.subtitle_render.engine.renderer import _write_frames_skia
     from krok_helper.subtitle_render.native.skia_backend import SkiaRendererProcess, SkiaSelection
 
     work = Path(sys.argv[-1])
@@ -1004,7 +1004,7 @@ if '--compare-export' in sys.argv:
                     fps=60, duration_ms=2000, include_audio=False, gpu_export_enabled=True,
                     output_format=OUTPUT_FORMAT_PNG_TRANSPARENT, extra_tracks=tuple(extra_tracks))
     pipe = SimpleNamespace(stdin=SimpleNamespace(write=write_frame))
-    _write_frames_native(pipe, job, 120, binary, None, None)
+    _write_frames_skia(pipe, job, 120, binary, None, None)
     assert frame_index == 120 and pipe_frames.keys() == indices.keys()
     from contextlib import ExitStack
 
@@ -1022,14 +1022,20 @@ if '--compare-export' in sys.argv:
             preview_reference = stack.enter_context(SkiaRendererProcess(binary, selection=selection))
             preview_reference.configure(track, style, width=640, height=360, fps=60,
                                         duration_ms=2000, dpr=quick._target[2], extra_tracks=extra_tracks)
+        def render_png(renderer, time_ms, path):
+            request = {'cmd': 'render_frame', 't_ms': int(time_ms), 'output_path': str(path)}
+            renderer._send(request)
+            renderer._expect_ok(renderer._read_command_response(
+                {'frame_ready'}, request=request, waiting_for='render_frame'))
+
         for index, time_ms in indices.items():
             path = work / f'offscreen-{index}.png'
-            process.render_frame_png(time_ms, path)
+            render_png(process, time_ms, path)
             offscreen = QImage(str(path)).convertToFormat(QImage.Format.Format_RGBA8888)
             assert pixels(offscreen).tobytes() == pipe_frames[index], index
             if preview_reference is not process:
                 scaled_path = work / f'offscreen-preview-scale-{index}.png'
-                preview_reference.render_frame_png(time_ms, scaled_path)
+                render_png(preview_reference, time_ms, scaled_path)
                 offscreen = QImage(str(scaled_path))
             premultiplied = offscreen.convertToFormat(QImage.Format.Format_RGBA8888_Premultiplied)
             if preview_reference is not process:

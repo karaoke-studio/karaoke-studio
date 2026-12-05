@@ -105,10 +105,13 @@ C:\Python314\python.exe -m pytest tests -q -n 8
 $env:KROK_TEST_SKIA_SIDECAR="$env:USERPROFILE\.cache\krok-helper\skia-deps\native\windows-x64-vulkan\krok_skia_subtitle_renderer.exe"
 $env:QT_QPA_PLATFORM='windows'
 C:\Python314\python.exe -m pytest tests\test_subtitle_skia_protocol.py -q -n 8
+# QML 直画预览用例另需预览模块所在的 native 根目录
+$env:KROK_SKIA_NATIVE_TEST_ROOT="$env:USERPROFILE\.cache\krok-helper\skia-deps\native"
+C:\Python314\python.exe -m pytest tests\test_subtitle_skia_preview.py tests\test_subtitle_skia_threaded_player.py tests\test_subtitle_skia_workbench_player.py -q -n 8
 ```
 
 - **开发时不要每次都跑全量**：整套约 10,600 个用例（2026-12-05 收集，含参数化），`tests\test_subtitle_render_property_panel.py` 较慢。日常开发只跑与改动相关的测试文件/用例（如 `pytest tests\test_subtitle_render_property_panel.py` 或单个 `::test_name`），全量回归留给发版前或跨模块大改动合并前。
-- **真 sidecar 用例**：请求 `binary` fixture 或标 `@pytest.mark.real_skia` 的用例使用真 Skia sidecar；未设 `KROK_TEST_SKIA_SIDECAR` 时 `binary` 用例自行跳过，其余用例由根 conftest 换成空 Skia 渲染器。改动 Skia 渲染、IR 或导出链路时要带真 sidecar 跑相关文件，否则这些用例只是被跳过（退役阶段 4 的回归就是这样漏掉的）。
+- **真 sidecar 用例**：请求 `binary` fixture 或标 `@pytest.mark.real_skia` 的用例使用真 Skia sidecar；未设 `KROK_TEST_SKIA_SIDECAR` 时 `binary` 用例自行跳过，其余用例由根 conftest 换成空 Skia 渲染器。改动 Skia 渲染、IR 或导出链路时要带真 sidecar 跑相关文件，否则这些用例只是被跳过（退役阶段 4 的回归就是这样漏掉的）。QML 直画预览、浮窗与工作台播放器用例还需要 `KROK_SKIA_NATIVE_TEST_ROOT`，未设置时整批跳过；改动预览链路时要一并设置。
 - GUI 测试结束后的顶层窗口由根 conftest 的 `_reap_stray_toplevel_widgets` 按测试回收，不要再引入跨测试存活的无父窗口。
 
 Qt 嵌入冒烟（无显示器环境；进程退出码不作回归信号，见 §8.12）：

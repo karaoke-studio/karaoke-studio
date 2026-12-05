@@ -50,6 +50,9 @@ def test_startup_gpu_fallback_is_reported_before_output_restore_finishes(qapp, m
     settings.data = {"output": {"preview_quality": "low"}}
     fallbacks = []
     calls = []
+    # The app selects the Qt Quick graphics API before any window exists; this
+    # test does not, so keep the direct preview out of the diagnostic count.
+    monkeypatch.setenv("KROK_SUBTITLE_SKIA_DIRECT_PREVIEW", "0")
     monkeypatch.setattr(SubtitleRenderWindow, "_show_gpu_preview_fallback",
                         lambda self, message: fallbacks.append(message))
 
@@ -419,9 +422,7 @@ def test_export_monitor_card_fits_image_and_tracks_window_width(qapp):
 def test_export_workspace_reports_user_actions_through_its_contract(qapp):
     view = ExportWorkspaceView(
         fps_options=(60, 120),
-        render_worker_options=(0, 4, 8, 12, 16),
         gpu_preview_checked=True,
-        gpu_controls_visible=True,
     )
     try:
         spies = {
@@ -458,8 +459,8 @@ def test_export_language_switch_preserves_format_draft_and_monitor(qapp, monkeyp
     from krok_helper import localization
 
     view = ExportWorkspaceView(
-        fps_options=(60,), render_worker_options=(0, 4),
-        gpu_preview_checked=True, gpu_controls_visible=True,
+        fps_options=(60,),
+        gpu_preview_checked=True,
     )
     controls = view.controls
     try:
@@ -579,9 +580,7 @@ def test_export_workspace_actions_reach_window_coordinator(qapp, monkeypatch):
 def test_export_workspace_preset_combo_syncs_with_size_fields(qapp):
     view = ExportWorkspaceView(
         fps_options=(60, 120),
-        render_worker_options=(0, 4, 8, 12, 16),
         gpu_preview_checked=True,
-        gpu_controls_visible=True,
     )
     try:
         controls = view.controls
@@ -718,9 +717,7 @@ def test_export_workspace_format_combo_reports_changes(qapp):
 
     view = ExportWorkspaceView(
         fps_options=(60, 120),
-        render_worker_options=(0, 4, 8, 12, 16),
         gpu_preview_checked=True,
-        gpu_controls_visible=True,
     )
     try:
         combo = view.controls.format_combo
