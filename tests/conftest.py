@@ -15,12 +15,10 @@
 
 from __future__ import annotations
 
+import functools
 import os
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-# 测试套件默认保持 native 后端，避免依赖本机是否编过 Skia sidecar；
-# 测 Skia 或测默认行为的用例自行设置或删除该环境变量。
-os.environ.setdefault("KROK_SUBTITLE_RENDER_BACKEND", "native")
 
 # 先把 Qt/qfluentwidgets 的导入链预热好，再让 pytest 去导入测试模块。
 # 直接在 pytest 的导入环境里首次加载 PyQt6.QtSvg 会报
@@ -87,6 +85,97 @@ def _strict_skia_scene_rejection(request, monkeypatch):
     from krok_helper.subtitle_render.engine.render import skia_omission
 
     monkeypatch.setattr(skia_omission, "OMIT_UNSUPPORTED_BY_DEFAULT", False)
+    yield
+
+
+def pytest_configure(config):
+    config.addinivalue_line(
+        "markers",
+        "real_skia: 预览与属性缩略图使用真实 Skia sidecar（默认换成空渲染器）",
+    )
+
+
+class _NullFontPreparation:
+    """空渲染器不读字体资源：字体准备立即完成。"""
+
+    def prepare(self, *args, **kwargs):
+        return iter(())
+
+    def clear(self) -> None:
+        pass
+
+
+@functools.cache
+def _null_skia_renderer_class():
+    from PyQt6.QtCore import QObject, pyqtSignal
+    from PyQt6.QtGui import QImage
+
+    from krok_helper.subtitle_render.native.skia_backend import SkiaSelection
+
+    class NullSkiaRenderer(QObject):
+        """与 ``SkiaAsyncSubtitleRenderer`` 同接口但不起 sidecar、不出帧。"""
+
+        frame_ready = pyqtSignal(QImage, int)
+        renderProgress = pyqtSignal(int, str)
+        backendModeChanged = pyqtSignal(str)
+        omitted = pyqtSignal(str)
+        renderError = pyqtSignal(object)
+        supports_font_preparation_steps = True
+
+        def __init__(self, width, height, parent=None, *, gpu_enabled=True):
+            super().__init__(parent)
+            self.selection = SkiaSelection.from_environment(gpu_enabled=gpu_enabled)
+            self.font_preparation_cache = _NullFontPreparation()
+            self.current_backend_mode = None
+            self.backend_label = "Skia"
+            self.target = (int(width), int(height), 1.0)
+            self.state = None
+            self.requests: list[int] = []
+            self.playing = False
+            self.stopped = False
+
+        def set_state(self, track, style, extra_tracks=None, **kwargs):
+            self.state = (track, style, extra_tracks, kwargs)
+
+        def set_render_target(self, width, height, device_pixel_ratio=1.0):
+            self.target = (int(width), int(height), float(device_pixel_ratio))
+
+        def set_size(self, width, height):
+            self.set_render_target(width, height, self.target[2])
+
+        def set_playing(self, playing):
+            self.playing = bool(playing)
+
+        def request(self, t_ms):
+            self.requests.append(int(t_ms))
+
+        def stop(self):
+            self.stopped = True
+
+    return NullSkiaRenderer
+
+
+@pytest.fixture(autouse=True)
+def _null_skia_preview(request, monkeypatch):
+    """默认不起 Skia sidecar：预览换成空渲染器，属性缩略图不渲染。
+
+    需要真实 Skia 的用例标 ``@pytest.mark.real_skia``；不读本机是否编过 sidecar，
+    用例自行判断 ``skia_sidecar_available()`` 并跳过。
+    """
+    if request.node.get_closest_marker("real_skia") is not None:
+        yield
+        return
+    from krok_helper.subtitle_render.frontend.preview import preview_graphics
+    from krok_helper.subtitle_render.frontend.properties.controls import (
+        skia_thumbnail_service,
+    )
+
+    monkeypatch.setattr(
+        preview_graphics, "SkiaAsyncSubtitleRenderer", _null_skia_renderer_class()
+    )
+    monkeypatch.setattr(
+        skia_thumbnail_service.SkiaThumbnailService, "enabled", staticmethod(lambda: False)
+    )
     yield
 
 

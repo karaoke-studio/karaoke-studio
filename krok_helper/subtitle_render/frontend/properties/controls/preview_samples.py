@@ -1,7 +1,6 @@
 """Sample lyric shared by every property-panel preview.
 
-Kept free of renderer imports so both the legacy Painter mocks and the Skia
-thumbnail pipeline use the same rhythm.
+Kept free of renderer imports so every Skia thumbnail uses the same rhythm.
 """
 
 from __future__ import annotations

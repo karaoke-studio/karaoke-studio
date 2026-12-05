@@ -658,8 +658,7 @@ sys.exit(app.exec())
 
 def run_canvas(qml_dir, tmp_path, case):
     env = desktop_environment() | {
-        "PYTHONPATH": str(Path(__file__).resolve().parents[1]), "QT_FORCE_STDERR_LOGGING": "1",
-        "KROK_SUBTITLE_RENDER_BACKEND": "skia"}
+        "PYTHONPATH": str(Path(__file__).resolve().parents[1]), "QT_FORCE_STDERR_LOGGING": "1"}
     result = subprocess.run([sys.executable, "-c", QUICK_CANVAS, str(qml_dir), str(tmp_path), case], env=env,
                             capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120, cwd=tmp_path)
     assert result.returncode == 0, result.stderr
@@ -1116,7 +1115,7 @@ print('floating preview verified', flush=True)
 def run_floating_preview(qml_dir, *, require_hardware=False, compare_path=None, effects=None):
     binary = qml_dir.parent / ('krok_skia_subtitle_renderer.exe' if sys.platform == 'win32' else 'krok_skia_subtitle_renderer')
     env = desktop_environment() | {
-        'KROK_SUBTITLE_RENDER_BACKEND': 'skia', 'KROK_SUBTITLE_SKIA_TARGET': 'gpu',
+        'KROK_SUBTITLE_SKIA_TARGET': 'gpu',
         'KROK_SUBTITLE_SKIA_DIRECT_PREVIEW': '1', 'KROK_SUBTITLE_GPU_PREVIEW': '1',
         'KROK_SUBTITLE_SKIA_REQUIRE_HARDWARE': '1' if require_hardware or sys.platform == 'win32' else '0',
         'KROK_SUBTITLE_SKIA_FALLBACK': 'raster',

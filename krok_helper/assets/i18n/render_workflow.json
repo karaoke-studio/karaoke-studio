@@ -780,34 +780,6 @@
       "Lower values increase quality and file size. On CPU, 18 is often visually lossless. AMD QVBR maps the value to a quality level. AMD CQP passes it directly as a quantizer. Hardware, encoder and content affect the result. TermuxVA maps values 1–51 to bitrates of 100–1 Mbps.",
       "値が小さいほど高画質・大容量になります。CPU では18程度が目視上ほぼ無劣化です。AMD QVBR は品質レベルに換算し、CQP は固定量子化値として使います。結果は GPU、エンコーダー、映像によって変わります。TermuxVA は1～51を100～1 Mbps のビットレートに換算します。"
     ],
-    "自动（最多 8 进程）": [
-      "Auto (up to 8)",
-      "自動（最大8）"
-    ],
-    "{workers} 进程": [
-      "{workers} processes",
-      "{workers} プロセス"
-    ],
-    "字幕帧渲染进程数。12/16 适合核心数较多且内存充足的电脑；进程越多不一定越快，且会明显增加内存占用。": [
-      "Number of subtitle rendering processes. Use 12 or 16 on systems with many cores and enough memory. More processes use extra memory and may not be faster.",
-      "字幕フレームの描画プロセス数です。コア数とメモリが多い環境では12または16を使用できます。増やすとメモリ消費が上がり、速くなるとは限りません。"
-    ],
-    "渲染进程": [
-      "Render processes",
-      "描画プロセス数"
-    ],
-    "实验：使用 native 字幕渲染器导出": [
-      "Experimental native renderer",
-      "実験用ネイティブ描画"
-    ],
-    "native 字幕渲染器暂时停用。": [
-      "The native subtitle renderer is temporarily disabled.",
-      "ネイティブ字幕描画は一時停止中です。"
-    ],
-    "使用 Skia 后端": [
-      "Use Skia",
-      "Skia を使用"
-    ],
     "使用 GPU 渲染字幕预览": [
       "GPU subtitle preview",
       "字幕プレビューに GPU を使用"
@@ -815,14 +787,6 @@
     "开启后使用 GPU 渲染字幕预览，关闭后使用 CPU（Skia Raster）。": [
       "Preview subtitles on the GPU when enabled, or on the CPU (Skia Raster) when disabled.",
       "オンで GPU、オフで CPU（Skia Raster）による字幕プレビューを使用します。"
-    ],
-    "GPU 直画上屏（建议开启）": [
-      "Direct GPU display (recommended)",
-      "GPU 直接表示（推奨）"
-    ],
-    "字幕层由 GPU 直接合成到预览窗口（零回读，最流畅）；失败时自动回退到上一项的 shared-memory 路径。": [
-      "Composite subtitles directly into the preview on the GPU without readback. If this fails, the preview uses the shared-memory path.",
-      "GPU 上で字幕を直接プレビューに合成し、読み戻しを省きます。失敗した場合は共有メモリ経由の表示に切り替えます。"
     ],
     "使用 GPU 渲染字幕导出": [
       "GPU subtitle export",

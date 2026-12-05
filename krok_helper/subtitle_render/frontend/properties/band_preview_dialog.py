@@ -1,9 +1,9 @@
 """行背景带的「真实效果」预览。
 
 属性卡里的预览只显示切割前的原图（用户口径 2026-10-24）；最终效果——端点
-缩放、中段平铺/拉伸、上色、整图投影/发光——在这里按成片比例尺显示。Skia
-启用时由 Skia Raster 把示例歌词连同带子画出来（与成片同一渲染器）；帧未就绪、
-Skia 未启用或无法渲染时暂用旧的 QPainter 画法。
+缩放、中段平铺/拉伸、上色、整图投影/发光——在这里按成片比例尺显示。由
+Skia Raster 把示例歌词连同带子画出来（与成片同一渲染器）；帧就绪前只显示
+棋盘格底。
 """
 
 from __future__ import annotations
@@ -18,19 +18,15 @@ from krok_helper.subtitle_render.domain.models import Style
 from krok_helper.subtitle_render.engine.value_signature import value_signature
 from .controls.skia_thumbnail_clips import LINE_BAND_TIME_MS, line_band_clip
 from .controls.skia_thumbnail_service import SkiaThumbnailSlot
-from krok_helper.subtitle_render.engine.render.elements.band import (
-    band_spec,
-    paint_band,
-)
 
 
-def real_band_pixmap(
+def band_placeholder_pixmap(
     style: Style,
     output_height: int = 1080,
     max_width: int = 900,
     max_height: int | None = None,
 ) -> QPixmap:
-    """按成片比例尺画出带子的最终效果（含端点/中段/上色/描边）。"""
+    """Skia 帧就绪前的占位：按成片比例尺的棋盘格，未选图片时附提示。"""
     output_scale = max(float(output_height), 1.0) / 1080.0
     band_height = (
         float(style.font_size_px) * output_scale
@@ -44,22 +40,14 @@ def real_band_pixmap(
     image.fill(QColor("#242A33"))
     painter = QPainter(image)
     try:
-        cell = 12
-        painter.fillRect(0, 0, width, height, QColor("#3A414C"))
-        for row in range(0, height, cell):
-            for col in range(0, width, cell):
-                if (row // cell + col // cell) % 2 == 0:
-                    painter.fillRect(col, row, cell, cell, QColor("#2B313A"))
-        spec = band_spec(style)
-        if spec is None:
+        _paint_checkerboard(painter, width, height)
+        if not (getattr(style, "line_band_enabled", False) and style.line_band_image):
             painter.setPen(QColor("#8A8F98"))
             painter.drawText(
                 QRectF(0, 0, width, height),
                 Qt.AlignmentFlag.AlignCenter,
                 t("未选择图片"),
             )
-        else:
-            paint_band(painter, QRectF(0, 0, width, height), spec)
     finally:
         painter.end()
     return image
@@ -78,8 +66,8 @@ class LineBandRealPreview(QObject):
     """Drives a ``QLabel`` with the band's final look.
 
     ``set_style`` asks Skia Raster for the sample lyric on its band; until that
-    frame is ready, or when Skia is off or cannot draw it, the label shows
-    ``real_band_pixmap``.
+    frame is ready, or when Skia cannot draw it, the label shows
+    ``band_placeholder_pixmap``.
     """
 
     def __init__(self, label: QLabel, *, max_width: int = 420, max_height: int = 120) -> None:
@@ -106,7 +94,7 @@ class LineBandRealPreview(QObject):
             return
         image = self._skia.frame(LINE_BAND_TIME_MS) if self._skia.ready else None
         if image is None or image.isNull():
-            self._label.setPixmap(real_band_pixmap(
+            self._label.setPixmap(band_placeholder_pixmap(
                 style, self._output_height, int(self._max.width()), max_height=int(self._max.height())))
             return
         ratio = max(self._label.devicePixelRatioF(), 1.0)

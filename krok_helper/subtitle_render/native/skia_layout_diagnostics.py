@@ -6,7 +6,7 @@ the shared timeline and diagnostic policies over it. Workers only read font
 decisions the GUI thread prepared through ``font_preparation_steps``.
 
 Anything Skia cannot prepare raises (``NativeRendererError``, ``ValueError``);
-the caller then reports with the legacy renderer, as preview and export do.
+the caller then keeps the authored timing and skips the layout diagnostics.
 """
 from dataclasses import replace
 import threading

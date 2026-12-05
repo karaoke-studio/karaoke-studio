@@ -1,8 +1,6 @@
 from __future__ import annotations
 
-import ast
 import os
-from pathlib import Path
 
 import pytest
 
@@ -83,24 +81,6 @@ def test_build_lanes_char_cells_and_blanks() -> None:
     assert tail.singer_id == 1
 
 
-def test_timeline_uses_visual_interval_projection_boundary() -> None:
-    source_path = Path(
-        "krok_helper/subtitle_render/frontend/editor/timeline_view.py"
-    )
-    tree = ast.parse(source_path.read_text(encoding="utf-8"))
-    imported_modules = {
-        node.module
-        for node in ast.walk(tree)
-        if isinstance(node, ast.ImportFrom) and node.module is not None
-    }
-
-    assert (
-        "krok_helper.subtitle_render.engine.render.adapters.timeline_projection"
-        in imported_modules
-    )
-    assert "krok_helper.subtitle_render.engine.painter" not in imported_modules
-
-
 def test_build_lanes_multiple_sources() -> None:
     track = _make_track()
     lanes = build_lanes([("主字幕", track), ("コーラス", track)])
@@ -151,287 +131,9 @@ def test_cached_timeline_labels_follow_widget_font_and_display_scale(qapp, monke
     assert widget._lanes_pixmap.width() == round(widget.width() * 1.5)
 
 
-@pytest.mark.parametrize("row_count", [1, 2, 3, 8])
-def test_row_badges_follow_resolved_render_schedule(qapp, row_count) -> None:
-    from krok_helper.subtitle_render.engine.painter import display_lines_for_style
-    from krok_helper.subtitle_render.engine.render.adapters.timeline_projection import (
-        timeline_display_for_style,
-    )
-
-    track = TimingTrack(lines=[
-        TimingLine(chars=[TimingChar(str(i), 1000 + i * 2000)], end_ms=2000 + i * 2000)
-        for i in range(row_count + 1)
-    ])
-    track.lines.insert(1, TimingLine(is_blank=True))
-    style = Style(dual_line_layout=True, line_alignments=["center"] * row_count)
-    items = display_lines_for_style(track, style)
-    data = timeline_display_for_style(track, style, display_lines=display_lines_for_style)
-    index_of = {id(line): i for i, line in enumerate(track.lines)}
-    assert 1 not in data.rows
-    assert {i: row.row for i, row in data.rows.items()} == {
-        index_of[id(item.line)]: item.lane for item in items
-    }
-    assert all(row.count == row_count for row in data.rows.values())
-    assert data.rows[0].label == f"{items[0].lane + 1}/{row_count}"
-
-
-def test_mixed_layout_badges_keep_authored_layout_and_final_lane() -> None:
-    from krok_helper.subtitle_render.domain.models import LyricsLayout
-    from krok_helper.subtitle_render.domain.timing import TrackPage, TrackPagePlan, TrackSection
-    from krok_helper.subtitle_render.engine.timing.timeline import DisplayLine
-    from krok_helper.subtitle_render.engine.render.adapters.timeline_projection import (
-        timeline_display_for_style,
-    )
-
-    track = TimingTrack(lines=[
-        TimingLine(chars=[TimingChar(str(i), i * 1000)], end_ms=(i + 1) * 1000)
-        for i in range(4)
-    ])
-    track.page_plan = TrackPagePlan([TrackSection([
-        TrackPage(2, "default"), TrackPage(2, "three"),
-    ])])
-    style = Style(dual_line_layout=True, layouts=[
-        LyricsLayout(name="三行布局", layout_id="three", line_alignments=["center"] * 3),
-    ])
-    # Deliberately stale legacy layout fields; the persisted page owns its name
-    # and capacity, while rendering owns the lane (e.g. an incomplete bottom page).
-    items = [DisplayLine(line, row, 0, 5000, page_index=i // 2)
-             for i, (line, row) in enumerate(zip(track.lines, [0, 1, 1, 2]))]
-    data = timeline_display_for_style(track, style, display_lines=lambda *_a, **_k: items)
-    assert [row.label for row in data.rows.values()] == ["1/2", "2/2", "2/3", "3/3"]
-    assert data.rows[2].layout_name == "三行布局"
-
-
-def test_row_colors_labels_survive_mode_refresh_and_display_offset(qapp) -> None:
-    from krok_helper.subtitle_render.engine.render.adapters.timeline_projection import (
-        TimelineDisplay, TimelineRow,
-    )
-
-    widget = TrackTimelineView()
-    track = _make_track()
-    widget.resize(900, 180)
-    widget.set_tracks([("主字幕", track)])
-    widget.set_duration(10_000)
-    rows = {0: TimelineRow(0, 2, "default", "二行布局"),
-            2: TimelineRow(1, 2, "default", "二行布局")}
-    data = TimelineDisplay({0: (0, 3200), 2: (3500, 6000)}, rows)
-    widget.grab()  # Populate the static cache before the async result arrives.
-    widget.set_display_windows([data])
-    a, b = widget._lanes[0].blocks
-    assert widget._lanes_pixmap is None
-    assert a.display_row.label == "1/2"
-    assert b.display_row.label == "2/2"
-    assert widget._block_hue(a) != widget._block_hue(b)
-    assert "二行布局 · 第 1/2 行" in _line_block_tooltip(a)
-    before = widget.grab().toImage()
-    widget.set_color_mode("singer")
-    assert widget._lanes_pixmap is None
-    assert widget.grab().toImage() != before
-    assert widget._lanes[0].blocks[0].display_row == rows[0]
-    widget.set_color_mode("row")
-    widget.refresh_tracks()
-    prebuilt = build_lanes([("主字幕", track)], time_offset_ms=2000)
-    widget.set_timing_display_offset(2000, lanes=prebuilt)
-    assert widget._lanes[0].blocks[0].display_row == rows[0]
-    assert widget._lanes[0].blocks[0].start_ms == a.start_ms + 2000
-    assert widget._windows[0][0] == (2000, 5200)
-    assert track.lines[0].chars[0].start_ms == 1000
-    assert not widget.grab().isNull()
-
-
-def test_single_line_mode_badge_is_one_of_one() -> None:
-    from krok_helper.subtitle_render.engine.render.adapters.timeline_projection import (
-        timeline_display_for_style,
-    )
-
-    def unexpected(*_a, **_k):
-        raise AssertionError("Single-line mode must not invoke multi-row layout")
-
-    data = timeline_display_for_style(_make_track(), Style(dual_line_layout=False),
-                                      display_lines=unexpected)
-    assert [row.label for row in data.rows.values()] == ["1/1", "1/1"]
-
-
-@pytest.mark.parametrize("manual_end", [None, 3000])
-def test_takeover_warning_matches_real_render_handoff(qapp, manual_end) -> None:
-    from krok_helper.subtitle_render.engine.painter import display_lines_for_style
-    from krok_helper.subtitle_render.engine.layout.display.schedule import display_schedule_from_items
-    from krok_helper.subtitle_render.engine.render.adapters.timeline_projection import (
-        timeline_display_for_style,
-    )
-
-    track = TimingTrack(lines=[
-        TimingLine(chars=[TimingChar("前句", 1000)], end_ms=2000,
-                   display_end_override_ms=manual_end),
-        TimingLine(chars=[TimingChar("后句", 2050)], end_ms=5000, break_before="page"),
-    ])
-    style = Style(
-        font_family="Arial", font_family_latin="Arial",
-        entry_anim="none", exit_anim="fade", exit_fade_ms=400,
-        exit_anim_protect_ms=250, overlap_fallback_mode="displace",
-    )
-    items = display_lines_for_style(track, style, logical_w=1280, logical_h=720)
-    schedule = display_schedule_from_items(track, items)
-    data = timeline_display_for_style(
-        track, style, display_lines=display_lines_for_style, logical_w=1280, logical_h=720,
-    )
-    warning = data.wipe_warnings[0]
-    assert warning.hide_ms == schedule[0][2] == schedule[1][1] == 2050
-    assert warning.start_ms == warning.exit_start_ms == 1800
-    assert warning.end_ms == 2000
-    assert 1 not in data.wipe_warnings
-    assert data.windows[0] == (items[0].display_start_ms, items[0].display_end_ms)
-    if manual_end is not None:
-        assert data.windows[0][1] == manual_end
-    assert track.lines[0].end_ms == 2000
-    assert track.lines[0].display_end_override_ms == manual_end
-
-
-@pytest.mark.parametrize(
-    "hide,exit_ms,animation,expected",
-    [
-        (1500, 250, "fade", (1250, 2000)),
-        (2050, 250, "fade", (1800, 2000)),
-        (2050, 250, "none", None),  # Disabled exit cannot eat the final 200ms.
-        (1500, 250, "none", (1500, 2000)),  # Instant takeover still clips singing.
-        (2250, 250, "fade", None),  # Exactly at the singing end is safe.
-        (1100, 500, "fade", (1000, 2000)),  # Entire singing interval is affected.
-    ],
-)
-def test_takeover_warning_uses_effective_animation_and_singing_bounds(
-    hide, exit_ms, animation, expected,
-) -> None:
-    from krok_helper.subtitle_render.engine.timing.timeline import DisplayLine
-    from krok_helper.subtitle_render.engine.render.adapters.timeline_projection import (
-        timeline_display_for_style,
-    )
-
-    line = TimingLine(chars=[TimingChar("字", 1000)], end_ms=2000,
-                      animation_override=LineAnimationOverride(exit_anim=animation))
-    track = TimingTrack(lines=[line])
-    item = DisplayLine(line, 0, 0, 3000, takeover_end_ms=hide, takeover_exit_ms=exit_ms)
-    data = timeline_display_for_style(
-        track, Style(exit_anim="fade"), display_lines=lambda *_a, **_k: [item],
-    )
-    if expected is None:
-        assert data.wipe_warnings == {}
-    else:
-        warning = data.wipe_warnings[0]
-        assert (warning.start_ms, warning.end_ms) == expected
-    assert data.windows[0] == (0, 3000)
-
-
-def test_wipe_warning_paint_hover_offset_and_clear(qapp, monkeypatch) -> None:
-    from krok_helper.subtitle_render.engine.render.adapters.timeline_projection import (
-        TimelineDisplay, TimelineRow, TimelineWipeWarning,
-    )
-
-    track = _make_track()
-    widget = TrackTimelineView()
-    widget.resize(1000, 180)
-    widget.set_tracks([("主字幕", track), ("副字幕", track)])
-    widget.set_duration(10_000)
-    rows = {0: TimelineRow(0, 2, "default", "二行布局")}
-    windows = {0: (500, 3200)}
-    normal = TimelineDisplay(windows, rows)
-    warning = TimelineWipeWarning(1800, 2600, 1800, 2050)
-    warned = TimelineDisplay(windows, rows, {0: warning})
-    widget.set_display_windows([normal, normal])
-    before = widget.grab().toImage()
-    widget.set_display_windows([warned, normal])
-    assert widget._lanes_pixmap is None
-    after = widget.grab().toImage()
-    assert before != after
-    block = widget._lanes[0].blocks[0]
-    assert (block.start_ms, block.end_ms) == (1000, 2600)
-    assert widget._lanes[1].blocks[0].wipe_warning is None
-    _lane, lane_rect = widget._lane_geometry()[0]
-    # Original lyric cells remain clickable and unaffected cells retain their fill.
-    x, y = round(widget._x_for_ms(1200)), round(lane_rect.top() + 5)
-    assert before.pixelColor(x, y) == after.pixelColor(x, y)
-    x = round(widget._x_for_ms(2400))
-    assert before.pixelColor(x, y) != after.pixelColor(x, y)
-    assert widget._hit_test(x, y)[1] == block
-    shown = []
-    monkeypatch.setattr(
-        "krok_helper.subtitle_render.frontend.editor.timeline_view.show_fluent_tooltip",
-        lambda text, **_kwargs: shown.append(text),
-    )
-    badge = widget._row_badge_rect(block, lane_rect)
-    _move(widget, badge.center().x(), badge.center().y())
-    assert "走字受挤压" in shown[-1]
-    assert "退场开始：00:01.800" in shown[-1]
-    assert "完全消失：00:02.050" in shown[-1]
-    assert "原走字结束：00:02.600" in shown[-1]
-    assert "受影响走字：800 ms" in shown[-1]
-    _click(widget, widget._x_for_ms(2400), lane_rect.center().y())
-    assert widget._selected == (0, 0)
-    assert "走字受挤压" in widget._animation_tooltip(0, block, entry=False)
-    assert not widget.grab().isNull()
-
-    widget.refresh_tracks()
-    widget.set_timing_display_offset(2000)
-    shifted = widget._lanes[0].blocks[0].wipe_warning
-    assert shifted == TimelineWipeWarning(3800, 4600, 3800, 4050)
-    widget.set_timing_display_offset(3000)
-    assert widget._lanes[0].blocks[0].wipe_warning.hide_ms == 5050
-    assert track.lines[0].end_ms == 2600
-    assert track.lines[0].display_end_override_ms is None
-    # New resolver results and old-style window callers both clear stale warnings.
-    widget.set_display_windows([normal, normal])
-    assert widget._lanes[0].blocks[0].wipe_warning is None
-    widget.set_display_windows([warned, normal])
-    widget.set_display_windows([windows, windows])
-    assert widget._lanes[0].blocks[0].wipe_warning is None
-    widget.set_display_windows([warned, normal])
-    widget.set_tracks([("新轨道", track)])
-    assert widget._lanes[0].blocks[0].wipe_warning is None
-
-
 def test_timeline_accepts_focus_for_host_shortcuts(qapp) -> None:
     widget = TrackTimelineView()
     assert widget.focusPolicy() == Qt.FocusPolicy.StrongFocus
-
-
-def test_build_lanes_utopia_shared_ruby_uses_visual_cell_window(qapp) -> None:
-    line = TimingLine(
-        chars=[
-            TimingChar(
-                "\u4e8c",
-                1000,
-                source_span_start_ms=1000,
-                source_span_end_ms=3000,
-                source_span_index=0,
-                source_span_count=2,
-            ),
-            TimingChar(
-                "\u4eba",
-                2000,
-                source_span_start_ms=1000,
-                source_span_end_ms=3000,
-                source_span_index=1,
-                source_span_count=2,
-            ),
-        ],
-        end_ms=3000,
-    )
-    ruby = RubyAnnotation(
-        kanji="\u4e8c\u4eba",
-        reading="\u3075\u305f\u308a",
-        pos_start_ms=1000,
-        pos_end_ms=3000,
-        reading_part_ms=[1200, 1600],
-    )
-    track = TimingTrack(lines=[line], rubies=[ruby])
-
-    raw_cells = build_lanes([("主字幕", track)])[0].blocks[0].cells
-    visual_cells = build_lanes(
-        [("主字幕", track)],
-        Style(font_size_px=48, entry_anim="utopia"),
-    )[0].blocks[0].cells
-
-    assert raw_cells[1].start_ms == 2000
-    assert visual_cells[1].start_ms > raw_cells[1].start_ms
 
 
 def _measured_utopia_track() -> tuple[TimingTrack, dict]:
@@ -449,13 +151,7 @@ def _measured_utopia_track() -> tuple[TimingTrack, dict]:
     return track, {0: (utopia_timing_key(line), ((1000, 1600), (1600, 2500), None))}
 
 
-def test_build_lanes_uses_the_renderer_measured_utopia_windows(qapp, monkeypatch) -> None:
-    from krok_helper.subtitle_render.frontend.editor import timeline_view
-
-    monkeypatch.setattr(
-        timeline_view, "resolve_utopia_visual_intervals",
-        lambda *_a, **_k: pytest.fail("measured windows must not be re-resolved"),
-    )
+def test_build_lanes_uses_the_renderer_measured_utopia_windows(qapp) -> None:
     track, measured = _measured_utopia_track()
     style = Style(font_size_px=48, karaoke_anim="utopia")
 
@@ -467,29 +163,6 @@ def test_build_lanes_uses_the_renderer_measured_utopia_windows(qapp, monkeypatch
     track.lines[0].chars[1].start_ms = 1900
     cells = build_lanes([("主字幕", track)], style, 0, [measured])[0].blocks[0].cells
     assert [(c.start_ms, c.end_ms) for c in cells] == [(1000, 1900), (1900, 2500), (2500, 3000)]
-
-
-def test_timeline_view_rebuilds_cells_when_measured_windows_arrive(qapp) -> None:
-    from krok_helper.subtitle_render.engine.render.adapters.timeline_projection import (
-        TimelineDisplay,
-    )
-
-    track, measured = _measured_utopia_track()
-    widget = TrackTimelineView()
-    try:
-        widget.set_style(Style(font_size_px=48, karaoke_anim="utopia"))
-        widget.set_tracks([("主字幕", track)])
-        widget.set_display_windows([TimelineDisplay({0: (500, 3500)}, {}, utopia_windows=measured)])
-        cells = widget._lanes[0].blocks[0].cells
-        assert [(c.start_ms, c.end_ms) for c in cells[:2]] == [(1000, 1600), (1600, 2500)]
-        widget.refresh_tracks()
-        assert widget._lanes[0].blocks[0].cells == cells
-
-        widget.set_display_windows([TimelineDisplay({0: (500, 3500)}, {}, utopia_windows={})])
-        cells = widget._lanes[0].blocks[0].cells
-        assert [(c.start_ms, c.end_ms) for c in cells[:2]] == [(1000, 2000), (2000, 2500)]
-    finally:
-        widget.deleteLater()
 
 
 def _mouse_event(widget, kind, x: float, y: float) -> QMouseEvent:

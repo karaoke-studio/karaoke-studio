@@ -19,7 +19,6 @@ from strange_uta_game.backend.infrastructure.parsers.annotated_text import (
 )
 
 from krok_helper.subtitle_render.sources import sug as sug_project_module
-from krok_helper.subtitle_render.engine.painter import _effective_track_time_ms
 from krok_helper.subtitle_render.engine.timing.timeline import compute_char_intervals
 from krok_helper.subtitle_render.domain.models import Style
 from krok_helper.subtitle_render.native.protocol import track_to_ir
@@ -347,30 +346,6 @@ def test_sug_adapter_head_offset_positive_clamped(
     assert track.lines[0].chars[0].start_ms == expected_start_ms
 
 
-@pytest.mark.parametrize(
-    ("offset_ms", "expected_start_ms"),
-    [(200, 1200), (-200, 800)],
-)
-def test_sug_adapter_bakes_global_offset_exactly_once_for_cpu_and_gpu(
-    offset_ms: int,
-    expected_start_ms: int,
-) -> None:
-    project = _sample_sug_project()
-    project.global_offset_ms = offset_ms
-
-    track = timing_track_from_sug_project(project)
-
-    assert track.lines[0].chars[0].start_ms == expected_start_ms
-    assert track.meta.offset_ms == 0
-    assert _effective_track_time_ms(track, expected_start_ms, Style()) == (
-        expected_start_ms
-    )
-
-    native_track = track_to_ir(track)
-    assert native_track["meta"]["offset_ms"] == 0
-    assert native_track["lines"][0]["chars"][0]["start_ms"] == expected_start_ms
-
-
 @pytest.mark.parametrize("offset_ms", [200, -200])
 def test_sug_adapter_software_compensation_shifts_all_absolute_times(
     offset_ms: int,
@@ -424,20 +399,6 @@ def test_sug_adapter_software_compensation_zero_is_noop() -> None:
     zero = timing_track_from_sug_project(project, software_compensation_ms=0)
 
     assert plain == zero
-
-
-def test_sug_adapter_export_offset_is_cumulative_with_style_offset() -> None:
-    """导出偏移+软件补偿烘焙进时间戳；@Offset 槽位与样式「偏移」独立叠加。"""
-    project = _sample_sug_project()
-    project.global_offset_ms = 200
-
-    track = timing_track_from_sug_project(project, software_compensation_ms=-300)
-    style = Style(timing_offset_ms=150)
-
-    assert track.lines[0].chars[0].start_ms == 900
-    assert track.meta.offset_ms == 0
-    # 播放 1050ms 采样到 900ms 起始的字符：三层偏移各退各的，互不覆盖。
-    assert _effective_track_time_ms(track, 1050, style) == 900
 
 
 def test_load_sug_timing_track_applies_software_compensation(
@@ -1350,84 +1311,6 @@ def test_sug_per_character_ruby_keeps_its_own_target(tmp_path):
         (4, 5, "け"),
         (5, 6, "ろ"),
     ]
-
-
-def test_overlapping_lines_keep_their_own_ruby(tmp_path):
-    """A harmony line's ruby must not land on the lead line it overlaps.
-
-    Both sentences carry 空 at index 1 and the harmony line's span sits inside
-    the lead line's, so matching by ``pos_start_ms`` / ``pos_end_ms`` alone lets
-    the harmony annotation resolve onto the lead line as well -- the lead's 空
-    then renders 「そら」 twice.
-    """
-
-    import json
-
-    from krok_helper.subtitle_render.engine import painter as subtitle_painter
-    from krok_helper.subtitle_render.engine.timing.timeline import compute_char_intervals
-    from krok_helper.subtitle_render.sources.sug import load_sug_timing_track
-
-    def char(text, ts, *, ruby=None, end=None):
-        return {
-            "char": text,
-            "check_count": 1,
-            "timestamps": [ts],
-            "sentence_end_ts": end,
-            "linked_to_next": False,
-            "ruby": {"parts": [{"text": ruby, "offset_ms": 0}]} if ruby else None,
-        }
-
-    payload = {
-        "version": "0.3.0",
-        "metadata": {"title": "", "artist": ""},
-        "audio_duration_ms": 20_000,
-        "singers": [
-            {"id": "lead", "name": "lead", "is_default": True},
-            {"id": "harmony", "name": "harmony", "is_default": False},
-        ],
-        "sentences": [
-            {
-                "id": "lead-line",
-                "singer_id": "lead",
-                # Spans 1000..9000, i.e. right across the harmony line below.
-                "characters": [
-                    char("て", 1_000),
-                    char("空", 2_000, ruby="そ"),
-                    char("へ", 8_000, end=9_000),
-                ],
-            },
-            {
-                "id": "harmony-line",
-                "singer_id": "harmony",
-                "characters": [
-                    char("に", 4_000),
-                    char("空", 5_000, ruby="く"),
-                    char("の", 6_000, end=7_000),
-                ],
-            },
-        ],
-        "global_offset_ms": 0,
-    }
-    path = tmp_path / "overlap.sug"
-    path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
-
-    track = load_sug_timing_track(path)
-
-    assert [
-        (ruby.target_line_index, ruby.target_char_start, ruby.reading)
-        for ruby in track.rubies
-    ] == [(0, 1, "そ"), (1, 1, "く")]
-
-    for line_index, expected in ((0, ["そ"]), (1, ["く"])):
-        line = track.lines[line_index]
-        intervals = compute_char_intervals(line)
-        active = subtitle_painter._active_rubies_for_line(track.rubies, line)
-        readings = [
-            ruby.reading
-            for ruby in active
-            if 1 in subtitle_painter._ruby_target_indices(ruby, line, intervals)
-        ]
-        assert readings == expected, (line_index, readings)
 
 
 def test_overlapping_nicokara_repeat_keeps_each_ruby_on_its_source_character() -> None:

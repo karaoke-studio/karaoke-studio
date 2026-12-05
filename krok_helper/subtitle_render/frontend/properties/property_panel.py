@@ -216,7 +216,6 @@ from krok_helper.subtitle_render.frontend.properties.pages.timing import (
     TimingPropertyPageBuilder,
 )
 from krok_helper.subtitle_render.frontend import SUBTITLE_RENDER_ASSET_DIR
-from krok_helper.subtitle_render.native.backend_selection import skia_requested
 from krok_helper.subtitle_render.frontend.widgets.theme import palette, themed
 from krok_helper.subtitle_render.n3.font_catalog import (
     canonicalize_n3_font_family,
@@ -5793,17 +5792,8 @@ class PropertyPanel(QWidget):
         self._glow_after_radius_field.setVisible(layer == "glow" and is_glow)
         self._glow_concentration_field.setVisible(layer == "glow" and is_glow)
         self._glow_strength_field.setVisible(
-            layer == "glow" and is_glow and self._skia_backend_active()
+            layer == "glow" and is_glow
         )
-
-    def _skia_backend_active(self) -> bool:
-        enabled = getattr(self, "_skia_backend_enabled", None)
-        return skia_requested() if enabled is None else enabled
-
-    def set_skia_backend_enabled(self, enabled: bool) -> None:
-        """导出页「使用 Skia 后端」开关变化时同步：发光强度只在 Skia 下显示。"""
-        self._skia_backend_enabled = bool(enabled)
-        self._sync_decoration_visibility()
 
     def _sync_color_subject_style_controls(self) -> None:
         if not hasattr(self, "_shadow_enabled_check"):

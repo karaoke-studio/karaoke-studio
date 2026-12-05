@@ -2,8 +2,7 @@
 
 Process launch, stdio pipes, heartbeats, liveness watchdogs, error types and
 the shared-memory frame ring used by every native subtitle renderer. Renderer
-specific commands live in subclasses (``skia_process.SkiaSidecarProcess`` and
-the legacy Direct2D ``backend.NativeRendererProcess``).
+specific commands live in subclasses (``skia_process.SkiaSidecarProcess``).
 """
 
 from __future__ import annotations
@@ -1234,7 +1233,7 @@ class SidecarProcess:
             except subprocess.TimeoutExpired:
                 continue
 
-    def __enter__(self) -> "NativeRendererProcess":
+    def __enter__(self) -> "SidecarProcess":
         self.start()
         return self
 

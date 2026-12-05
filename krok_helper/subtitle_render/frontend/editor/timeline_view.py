@@ -70,9 +70,6 @@ from krok_helper.subtitle_render.engine.layout.display.timeline_display import (
     TimelineWipeWarning,
 )
 # Legacy fallback while Skia has not measured the track; goes with the old renderers.
-from krok_helper.subtitle_render.engine.render.adapters.timeline_projection import (
-    resolve_utopia_visual_intervals,
-)
 from krok_helper.subtitle_render.engine.timing.timeline import source_char_intervals
 from krok_helper.subtitle_render.frontend.widgets.theme import palette, themed
 from krok_helper.subtitle_render.domain.effect_catalog import effect_label
@@ -179,27 +176,6 @@ def _raw_char_cells(
     ]
 
 
-def _visual_utopia_char_cells(
-    line: TimingLine,
-    end_ms: int,
-    style: Style,
-    rubies: Sequence[RubyAnnotation],
-    time_offset_ms: int = 0,
-) -> list[CharCell] | None:
-    intervals = resolve_utopia_visual_intervals(
-        line,
-        end_ms,
-        style,
-        rubies,
-    )
-    if intervals is None:
-        return None
-    return [
-        CharCell(char.text, start_ms + time_offset_ms, end_ms + time_offset_ms)
-        for char, (start_ms, end_ms) in zip(line.chars, intervals)
-    ]
-
-
 def _measured_utopia_char_cells(
     line: TimingLine,
     end_ms: int,
@@ -232,8 +208,8 @@ def _line_block(
     time_offset_ms: int = 0,
     utopia_windows: dict[int, tuple] | None = None,
 ) -> Optional[LineBlock]:
-    """``utopia_windows`` holds the active renderer's measurements; ``None``
-    resolves Utopia cells here instead."""
+    """``utopia_windows`` holds the Utopia cell windows Skia measured; without
+    them the block keeps the source intervals."""
     if line.is_blank or not line.chars:
         return None
     end_ms = (
@@ -241,14 +217,13 @@ def _line_block(
         if line.end_ms is not None
         else line.chars[-1].start_ms + _FALLBACK_CHAR_MS
     )
-    if utopia_windows is not None:
-        cells = _measured_utopia_char_cells(
+    cells = (
+        _measured_utopia_char_cells(
             line, end_ms, utopia_windows.get(line_index), time_offset_ms
         )
-    elif style is not None:
-        cells = _visual_utopia_char_cells(line, end_ms, style, rubies, time_offset_ms)
-    else:
-        cells = None
+        if utopia_windows is not None
+        else None
+    )
     cells = cells or _raw_char_cells(line, end_ms, time_offset_ms)
     return LineBlock(
         line_index=line_index,
@@ -277,7 +252,7 @@ def build_lanes(
     ``time_offset_ms``：块/字符时刻整体平移（前黑展示层偏移），用于按
     成片 display 坐标显示；写回轨道数据时由视图侧减回。
     ``utopia_windows``：逐轨的渲染器实测 Utopia 字窗（见
-    ``TimelineDisplay.utopia_windows``），缺省时本地推算。
+    ``TimelineDisplay.utopia_windows``），缺省时按源字时间。
     """
     lanes: list[Lane] = []
     for track_index, (name, track) in enumerate(tracks):

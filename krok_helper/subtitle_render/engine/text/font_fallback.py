@@ -17,7 +17,7 @@
 
 线程约定：所有 Qt 调用（``cluster_coverage`` / ``resolve_fallback_family``）
 只在 GUI 线程的预热里跑；渲染线程只查 ``lookup_fallback`` 这张纯 dict 表
-（与 font_capabilities 的预热约定一致，见 preview_async 注释）。
+（与 font_capabilities 的预热约定一致）。
 """
 
 from __future__ import annotations

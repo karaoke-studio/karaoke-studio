@@ -7,7 +7,11 @@ import pytest
 from krok_helper.subtitle_render.domain.models import TimingChar, style_from_dict, style_to_dict
 from krok_helper.subtitle_render.domain.paint import PaintFill
 from test_subtitle_skia_line_fade import premultiplied
-from test_subtitle_skia_print_filters import application, binary, frames, print_font, source
+from test_subtitle_skia_print_filters import (
+    binary,
+    frames,
+    source,
+)
 
 
 def optical_line(kind, *, bright=True, detail=75):
@@ -54,42 +58,6 @@ def test_directional_default_on_selection_preserves_loaded_trigger(application):
     finally:
         panel.close()
         panel.deleteLater()
-
-
-def test_starburst_twinkle_thumbnail_has_separate_highlight_phases():
-    from PyQt6.QtGui import QColor, QImage
-    from krok_helper.subtitle_render.frontend.properties.controls.optical_filter_preview import render_optical_preview
-
-    image = QImage(192, 64, QImage.Format.Format_RGBA8888_Premultiplied)
-    image.fill(0)
-    for x in (40, 120):
-        image.setPixelColor(x, 32, QColor("white"))
-    def rays(t_ms):
-        frame = render_optical_preview(image, 'starburst', 1., .3, 1., twinkle_ms=t_ms)
-        return [frame.pixelColor(x, 38).alpha() for x in (40, 120)]
-
-    first, later = rays(0), rays(800)
-    assert first[0] > later[0] and first[1] < later[1]
-    assert rays(1600) == first
-
-
-def test_starburst_thumbnail_uses_bright_point_and_four_axis_aligned_rays():
-    """独立亮点的十字四臂远于对角，纯暗点及空白处保持原样。"""
-    from PyQt6.QtGui import QColor, QImage
-    from krok_helper.subtitle_render.frontend.properties.controls.optical_filter_preview import render_optical_preview
-    image = QImage(96, 96, QImage.Format.Format_RGBA8888_Premultiplied)
-    image.fill(0)
-    for value in (255, 32):
-        image.setPixelColor(48, 48, QColor(value, value, value))
-        result = render_optical_preview(image, 'starburst', 1., 1., 1.)
-        if value == 32:
-            assert result == image
-            continue
-        assert result.pixelColor(48, 48) == image.pixelColor(48, 48)
-        for dx, dy in [(6, 0), (-6, 0), (0, 6), (0, -6)]:
-            assert result.pixelColor(48 + dx, 48 + dy).alpha() > 2
-        assert result.pixelColor(54, 54).alpha() == 0
-        assert result.pixelColor(0, 0).alpha() == 0
 
 
 @pytest.mark.parametrize('kind', ['directional_blur', 'starburst'])

@@ -4,14 +4,17 @@ The terminal-group adapter below remains deliberately a probe. Product source
 annotations and independent paints are covered in test_subtitle_skia_lower_product.
 """
 from dataclasses import asdict, replace
-import copy
 import json
 
 import numpy as np
 import pytest
 from PyQt6.QtGui import QFontDatabase
 
-from test_subtitle_skia_lower import application, binary, prepared_source, prepare
+from test_subtitle_skia_lower import (
+    application,
+    binary,
+    prepared_source,
+)
 from test_subtitle_skia_protocol import collect, selection, sample
 from test_subtitle_skia_roles import colors
 from test_subtitle_skia_ruby_groups import configure
@@ -19,14 +22,12 @@ from krok_helper.subtitle_render.domain.models import SubtitleStyleScheme
 from krok_helper.subtitle_render.engine.layout.plan.skia_plan import prepare_skia_layout
 from krok_helper.subtitle_render.engine.layout.line.skia_geometry import positioned_cells
 from krok_helper.subtitle_render.engine.render.render_ir import build_render_ir
-from krok_helper.subtitle_render.engine.render.skia_ir import build_skia_render_ir
 from krok_helper.subtitle_render.engine.render.skia_ruby_ir import prepared_ruby_layout
 from krok_helper.subtitle_render.engine.ruby.lower_semantics import lower_style
 from krok_helper.subtitle_render.engine.ruby.skia_reference import measure_references
 from krok_helper.subtitle_render.engine.ruby.skia_timing import prepare_ruby_wipe_timing, wipe_points_to_ir
 from krok_helper.subtitle_render.engine.ruby.skia_overlap import prepare_overlap_wipes
 from krok_helper.subtitle_render.engine.text.font_weight import clear_font_weight_cache
-from krok_helper.subtitle_render.native.sidecar import NativeRendererError
 from skia_reference import SkiaRasterReference
 from krok_helper.subtitle_render.native.protocol import apply_resolved_font_faces
 from krok_helper.subtitle_render.native.skia_backend import SkiaRendererProcess
@@ -95,27 +96,6 @@ def probe_ir(source, value, *, dpr=1):
         'fonts': fonts, 'runs': [*main.runs, *ruby.measured.runs], 'lines': lines}
     apply_resolved_font_faces(ir)
     return ir
-
-
-def test_reference_batch_uses_metadata_cap_height_and_stable_ink(binary, source, monkeypatch, tmp_path):
-    from krok_helper.subtitle_render.engine.ruby import style as qt_style
-    from krok_helper.subtitle_render.engine.render.elements.horizontal import layout
-    fail = lambda *a, **k: pytest.fail('Qt font/reference measurement invoked')
-    monkeypatch.setattr(qt_style, 'build_ruby_font_for_text', fail)
-    monkeypatch.setattr(layout, 'QFontMetrics', fail)
-    track, style, resolve = source
-    batches = []
-    with SkiaTextMetricsProcess(binary) as process:
-        def measure(fonts, runs):
-            batches.append(runs)
-            return process.measure(fonts, runs)
-        refs = measure_references([(style, lower_style(style))]*3, resolve_font=resolve, measure=measure)
-    assert len(batches) == 1 and len(batches[0]) == 3
-    assert sum(len(r['cells']) for r in batches[0]) == 3
-    assert refs[0] == refs[1] == refs[2]
-    assert refs[0].lower_metrics['cap_height'] == pytest.approx(21, abs=1e-4)
-    assert refs[0].lower_baseline(6) == pytest.approx(37, abs=1e-4)
-    (tmp_path/'lower-ruby-reference.json').write_text(json.dumps(asdict(refs[0]), sort_keys=True), encoding='utf-8')
 
 
 def test_reference_cap_height_comes_from_font_metadata_not_glyph_ink(binary, source, tmp_path):

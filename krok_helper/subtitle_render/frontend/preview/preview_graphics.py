@@ -2,9 +2,7 @@
 
 The background video is handled by ``QGraphicsVideoItem`` and the subtitles by
 a transparent ``QGraphicsItem`` on top. The subtitle item shows frames from the
-Skia worker (or, when the Skia quick view is active, steps aside for it). The
-synchronous QPainter layer and the D2D/Painter workers remain only as the
-legacy fallback and retire with the legacy renderer.
+Skia worker, or steps aside for the Skia quick view when it is active.
 """
 
 from __future__ import annotations
@@ -48,26 +46,14 @@ from PyQt6.QtWidgets import (
 )
 
 from krok_helper.qt_audio import follow_default_audio_output
-# Legacy renderers: the synchronous Painter layer and the D2D/Painter workers.
-# They retire together with the legacy renderer; Skia needs none of them.
-from krok_helper.subtitle_render.engine.painter import frame_vertical_bounds, paint_frame_to_painter
-from krok_helper.subtitle_render.frontend.preview.preview_async import (
-    AsyncSubtitleRenderer,
-    GpuAsyncSubtitleRenderer,
-    NativeAsyncSubtitleRenderer,
-    native_preview_enabled,
-)
-from krok_helper.subtitle_render.frontend.preview import preview_options
-from krok_helper.subtitle_render.frontend.preview.preview_options import (
-    async_preview_enabled,
-    gpu_preview_enabled,
-)
+from krok_helper.subtitle_render.frontend.preview.preview_options import gpu_preview_enabled
 from krok_helper.subtitle_render.frontend.preview.preview_quality import (
     DEFAULT_PREVIEW_QUALITY,
     normalize_preview_quality,
     preview_quality_render_scale,
-    preview_render_target_size,
 )
+from krok_helper.subtitle_render.frontend.preview.skia_async import SkiaAsyncSubtitleRenderer
+from krok_helper.subtitle_render.native.skia_backend import SkiaSelection
 from krok_helper.subtitle_render.frontend.preview.preview_media import (
     protect_preview_source,
     qt_playback_source,
@@ -121,19 +107,6 @@ _RENDER_PROGRESS_STALL_S = 1.0
 """进度事件停驻超过该时长视为进入无刻度等待（sidecar 场景构建/首帧实现），
 徽标撤掉冻结的百分比，只显示阶段无关的倒计时。"""
 
-_RENDER_SIDECAR_STAGE_FRESH_S = 3.0
-"""sidecar 心跳阶段快照的新鲜期：超过视为该阶段已结束/无活跃任务。"""
-
-_RENDER_SIDECAR_STAGE_LABELS = {
-    "scene": "场景构建",
-    "realize": "字形烘焙",
-    "d2d-realize": "字形模具烘焙",
-    "d2d-widen": "描边展开",
-    "d2d-protected": "描边保护展开",
-    "range": "逐帧渲染",
-}
-"""sidecar 看门狗心跳的阶段名 → 徽标中文标签（idle 不展示：无任务状态
-不该顶掉 Python 侧的进度文本）。"""
 
 
 class _RenderBusyBadge(QWidget):
@@ -170,7 +143,11 @@ class _RenderBusyBadge(QWidget):
 
 
 class SubtitleGraphicsItem(QGraphicsItem):
-    """Transparent subtitle layer placed above the video item."""
+    """Transparent subtitle layer placed above the video item.
+
+    It only blits the latest frame rendered by the Skia worker; nothing is
+    rasterized on the GUI thread.
+    """
 
     def __init__(
         self,
@@ -185,15 +162,8 @@ class SubtitleGraphicsItem(QGraphicsItem):
         self._track: Optional[TimingTrack] = None
         self._extra_tracks: list[TimingTrack] = []
         self._style: Style = Style()
-        self._t_ms: int = 0
-        self._duration_ms: int = 0
         self._on_painted = on_painted
-        # 异步预览（§9 A4 解耦）：开启后 paint() 只 blit worker 渲染好的位图。
-        self._async_mode: bool = False
         self._async_image: Optional[QImage] = None
-        # FPS 只统计「新字幕帧」：同步路径按 t 去重（过滤视频区重绘触发的同 t 重栅），
-        # 异步路径在 set_async_image（worker 产出新帧）处计数，不计每次 blit 重绘。
-        self._last_painted_t: Optional[int] = None
 
     # ------------------------------------------------------------------ Qt API
 
@@ -201,22 +171,9 @@ class SubtitleGraphicsItem(QGraphicsItem):
         return QRectF(0, 0, self._width, self._height)
 
     def paint(self, painter: QPainter, option, widget: Optional[QWidget] = None) -> None:  # noqa: N802, ARG002
-        if self._async_mode:
-            # 异步路径：只 blit worker 渲染好的最新位图（廉价），不在 GUI 线程栅格化。
-            # 不在此计 FPS：同一帧可能因视频区重绘被重复 blit；新帧计数在 set_async_image。
-            if self._async_image is not None and not self._async_image.isNull():
-                painter.drawImage(0, 0, self._async_image)
-            return
-        if self._track is None:
-            return
-        self._paint_subtitles(painter)
-        # 同步路径：仅当时间推进（新内容）才计为一次字幕渲染，过滤视频重绘触发的同 t 重栅。
-        if self._on_painted is not None and self._t_ms != self._last_painted_t:
-            self._last_painted_t = self._t_ms
-            self._on_painted()
-
-    def set_async_mode(self, enabled: bool) -> None:
-        self._async_mode = bool(enabled)
+        # 同一帧可能因视频区重绘被重复 blit；新帧计数在 set_async_image。
+        if self._async_image is not None and not self._async_image.isNull():
+            painter.drawImage(0, 0, self._async_image)
 
     def set_async_image(self, image: QImage) -> None:
         """GUI 线程：收到 worker 渲染好的帧 → 存最新 + 触发一次廉价 blit 重绘。"""
@@ -228,10 +185,6 @@ class SubtitleGraphicsItem(QGraphicsItem):
 
     def clear_async_image(self) -> None:
         if self._async_image is None:
-            # G6 到点呈现每拍都会清一次（_on_native_frame_presented）——空图
-            # 时也无条件 update() 会让视口按呈现节拍整块重绘（含底下视频项
-            # 区域），弱合成器上表现为频闪（2026-10 低配机报告）。无图可清
-            # 即零操作；真有 CPU 残留图时才清并触发一次重绘。
             return
         self._async_image = None
         self.update()
@@ -240,34 +193,12 @@ class SubtitleGraphicsItem(QGraphicsItem):
 
     def set_track(self, track: Optional[TimingTrack]) -> None:
         self._track = track
-        self.update()
 
     def set_extra_tracks(self, tracks: list[TimingTrack]) -> None:
         self._extra_tracks = list(tracks)
-        self.update()
 
     def set_style(self, style: Style) -> None:
         self._style = style
-        self.update()
-
-    def set_duration(self, duration_ms: int) -> None:
-        self._duration_ms = max(int(duration_ms), 0)
-        self.update()
-
-    def set_time(self, t_ms: int) -> None:
-        if t_ms == self._t_ms:
-            return
-        if self._async_mode:
-            # 异步模式下不在 GUI 线程算脏区/栅格化；由 view 投递 worker，帧到达时再 blit。
-            self._t_ms = t_ms
-            return
-        old_dirty = self._dirty_rect_for_time(self._t_ms)
-        self._t_ms = t_ms
-        new_dirty = self._dirty_rect_for_time(self._t_ms)
-        if old_dirty is None or new_dirty is None:
-            self.update()
-        else:
-            self.update(old_dirty.united(new_dirty).adjusted(0, -2, 0, 2))
 
     def set_output_size(self, width: int, height: int) -> None:
         w = max(int(width), 1)
@@ -279,44 +210,9 @@ class SubtitleGraphicsItem(QGraphicsItem):
         self._height = h
         self.update()
 
-    @property
-    def current_time_ms(self) -> int:
-        return self._t_ms
-
-    def _dirty_rect_for_time(self, t_ms: int) -> QRectF | None:
-        bounds = frame_vertical_bounds(
-            self._width,
-            self._height,
-            self._track,
-            t_ms,
-            self._style,
-            self._extra_tracks,
-            duration_ms=self._duration_ms,
-            roll_shift_ms=getattr(self, "_roll_shift_ms", 0),
-        )
-        if bounds is None:
-            return None
-        top, bottom = bounds
-        top = max(0, min(top, self._height - 1))
-        bottom = max(top, min(bottom, self._height - 1))
-        return QRectF(0.0, float(top), float(self._width), float(bottom - top + 1))
-
-    def _paint_subtitles(self, painter: QPainter) -> None:
-        paint_frame_to_painter(
-            painter,
-            self._width,
-            self._height,
-            self._track,
-            self._t_ms,
-            self._style,
-            self._extra_tracks,
-            duration_ms=self._duration_ms,
-            roll_shift_ms=getattr(self, "_roll_shift_ms", 0),
-        )
-
 
 class PreviewGraphicsView(QGraphicsView):
-    """Graphics View preview with native video plus a QPainter subtitle layer."""
+    """Graphics View preview with native video plus the Skia subtitle layer."""
 
     framePainted = Signal()
     gpuFallback = Signal(str)
@@ -433,14 +329,6 @@ class PreviewGraphicsView(QGraphicsView):
         self._t_ms: int = 0
         self._duration_ms: int = 0
         self._preview_quality = DEFAULT_PREVIEW_QUALITY
-        # G6 直画几何跟随：画布自身 moveEvent 只反映「相对父级」的移动；
-        # 面板被 AspectRatioBox 居中平移时画布相对位置不变、但对顶层窗口
-        # 的绝对位置变了（2026-10 用户实测高度变化字幕偏移）。用自监视
-        # 过滤器盯整条祖先链的 Move/Resize，并随重挂父级（预览窗弹出/
-        # 收回）重装。
-        self._native_geometry_targets: list[QWidget] = []
-        self.installEventFilter(self)
-        self._retarget_native_geometry_watch()
 
         self._resize_render_timer = QTimer(self)
         self._resize_render_timer.setSingleShot(True)
@@ -452,9 +340,8 @@ class PreviewGraphicsView(QGraphicsView):
         # 本视图不再自建/seek 视频 player；set_time 只驱动字幕层。None → 旧自建路径不变。
         self._external_player = None
 
-        # 把字幕栅格化搬到工作线程，GUI 线程只 blit → 主呈现循环不再被
-        # 单帧 14ms paint 阻塞（§9 A4 解耦）。默认开，env KROK_SUBTITLE_ASYNC_PREVIEW=0 回退。
-        self._async_renderer: Optional[AsyncSubtitleRenderer] = None
+        # 字幕在 Skia worker 里栅格化，GUI 线程只 blit。
+        self._async_renderer: Optional[SkiaAsyncSubtitleRenderer] = None
         # 最近一次 set_style 附带的局部重排 scope（None = 全量），
         # 供 _refresh_async_state 透传给 worker 的 configure。
         self._style_relayout_scope: Optional[str] = None
@@ -471,37 +358,19 @@ class PreviewGraphicsView(QGraphicsView):
         self._render_busy_timer = QTimer(self)
         self._render_busy_timer.setInterval(_RENDER_BUSY_POLL_MS)
         self._render_busy_timer.timeout.connect(self._update_render_busy_badge)
-        from krok_helper.subtitle_render.native.backend_selection import skia_requested
-        skia = self._use_skia_backend = skia_requested()
-        if async_preview_enabled() or skia:
-            if skia:
-                from .skia_async import SkiaAsyncSubtitleRenderer
-                renderer_cls = lambda w, h, parent: SkiaAsyncSubtitleRenderer(w, h, parent, gpu_enabled=gpu_preview_enabled())
-                init_label = "SkiaAsyncSubtitleRenderer"
-            elif gpu_preview_enabled():
-                renderer_cls = GpuAsyncSubtitleRenderer
-                init_label = "GpuAsyncSubtitleRenderer"
-            elif native_preview_enabled():
-                renderer_cls = NativeAsyncSubtitleRenderer
-                init_label = "NativeAsyncSubtitleRenderer"
-            else:
-                renderer_cls = AsyncSubtitleRenderer
-                init_label = "AsyncSubtitleRenderer"
-            _log.info(
-                "初始化预览渲染器: renderer=%s skia=%s gpu_preview=%s",
-                init_label,
-                skia,
-                gpu_preview_enabled(),
-            )
-            self._async_renderer = renderer_cls(self._output_w, self._output_h, self)
-            self._connect_async_frame_signal()
-            self._connect_render_progress_signal()
-            self._connect_native_preview_signal()
-            self._connect_gpu_fallback_signal()
-            self._connect_backend_mode_signal()
-            self._connect_skia_error_signal()
-            self._subtitle_item.set_async_mode(True)
-            self._refresh_async_target()
+        gpu = gpu_preview_enabled()
+        _log.info("初始化预览渲染器: renderer=SkiaAsyncSubtitleRenderer gpu_preview=%s", gpu)
+        self._start_async_renderer(gpu)
+
+    def _start_async_renderer(self, gpu_enabled: bool) -> None:
+        self._async_renderer = SkiaAsyncSubtitleRenderer(
+            self._output_w, self._output_h, self, gpu_enabled=gpu_enabled
+        )
+        self._connect_async_frame_signal()
+        self._connect_render_progress_signal()
+        self._connect_backend_mode_signal()
+        self._connect_skia_error_signal()
+        self._refresh_async_target()
 
     # ------------------------------------------------------------------ Qt API
 
@@ -515,52 +384,6 @@ class PreviewGraphicsView(QGraphicsView):
         # subtitle image.  Defer the expensive sharp rerender until the drag
         # settles instead of rebuilding the native scene for every mouse move.
         self._resize_render_timer.start()
-
-    def moveEvent(self, event):  # noqa: N802
-        super().moveEvent(event)
-        self._sync_native_geometry_now()
-
-    def _sync_native_geometry_now(self) -> None:
-        """native 模式下立即重算 DComp 子窗口几何。
-
-        高度变化常只平移画布（尺寸不变，resizeEvent 不触发）；几何同步
-        只是元组替换（廉价），不等待与重渲绑定的去抖（2026-10 用户实测
-        拖拽停稳后 y 向也不更新——去抖期间到来的 Move 若被节流吞掉，
-        最后一次几何就永远停在旧值）。
-        """
-        renderer = self._async_renderer
-        if renderer is None or not getattr(
-            renderer, "uses_native_preview", False
-        ):
-            return
-        if not self.isVisible():
-            return
-        self._sync_native_child_window(self._display_device_scale())
-
-    def _retarget_native_geometry_watch(self) -> None:
-        for target in self._native_geometry_targets:
-            target.removeEventFilter(self)
-        self._native_geometry_targets = []
-        ancestor = self.parentWidget()
-        while ancestor is not None:
-            ancestor.installEventFilter(self)
-            self._native_geometry_targets.append(ancestor)
-            ancestor = ancestor.parentWidget()
-
-    def eventFilter(self, watched, event):  # noqa: N802
-        if event.type() in (
-            QEvent.Type.Move,
-            QEvent.Type.Resize,
-            QEvent.Type.ParentChange,
-        ):
-            if watched is self:
-                # 重挂父级（嵌入页 ↔ 悬浮播放窗）：重装祖先链过滤器。
-                self._retarget_native_geometry_watch()
-            if getattr(self._async_renderer, "uses_native_preview", False):
-                # 几何立即同步；完整重渲（目标尺寸变化时才需要）走去抖。
-                self._sync_native_geometry_now()
-                self._resize_render_timer.start()
-        return super().eventFilter(watched, event)
 
     def event(self, ev):  # noqa: N802
         # 窗口被拖到缩放比例（DPR）不同的显示器时不会触发 resizeEvent，
@@ -579,12 +402,6 @@ class PreviewGraphicsView(QGraphicsView):
 
     def hideEvent(self, event):  # noqa: N802
         super().hideEvent(event)
-        # 视图隐藏（切标签页/关悬浮播放窗）时必须撤掉 DComp 子窗口：
-        # 它挂在顶层窗口 HWND 上，不随视口一起隐藏，残留的话会一直浮在
-        # 其他 UI 上。showEvent → _refresh_async_target 会重新建立。
-        renderer = self._async_renderer
-        if renderer is not None and getattr(renderer, "uses_native_preview", False):
-            renderer.clear_native_target()
         self._resize_render_timer.stop()
 
     def closeEvent(self, event):  # noqa: N802
@@ -628,74 +445,28 @@ class PreviewGraphicsView(QGraphicsView):
         if normalized == self._duration_ms:
             return
         self._duration_ms = normalized
-        self._subtitle_item.set_duration(normalized)
         self._subtitle_item.clear_async_image()
         self._refresh_async_state()
 
-    def set_native_preview_mode(self, enabled: bool) -> bool:
-        """G6↔G5 热切换（不重建渲染器/sidecar）。返回 False 走完整重建。"""
-        if self._quick_preview is not None:
-            self._quick_preview_enabled = enabled
-            self._update_quick_preview()
-            self._refresh_async_target()
-            self._refresh_async_state()
-            return True
-        renderer = self._async_renderer
-        if not isinstance(renderer, GpuAsyncSubtitleRenderer):
-            return False
-        if not renderer.set_native_mode(enabled):
-            return False
-        # 渲染目标口径随模式变化（G6 用未钳制的屏幕物理口径）。
-        self._native_cpu_fallback_active = False
+    def _set_quick_preview_enabled(self, enabled: bool) -> None:
+        if self._quick_preview is None:
+            return
+        self._quick_preview_enabled = enabled
+        self._update_quick_preview()
         self._refresh_async_target()
-        self._sync_native_subtitle_visibility()
-        return True
-
-    def set_skia_backend_enabled(self, enabled: bool, *, gpu_enabled: bool) -> None:
-        self._use_skia_backend = enabled
-        self._subtitle_item.clear_async_image()
-        self._native_cpu_fallback_active = False
-        self.set_gpu_preview_enabled(gpu_enabled)
+        self._refresh_async_state()
 
     def set_gpu_preview_enabled(self, enabled: bool) -> bool:
-        """Switch the subtitle worker between GPU and Painter at runtime."""
-        if enabled and not preview_options.gpu_preview_supported(use_skia_backend=self._use_skia_backend):
-            return False
-        skia = self._use_skia_backend
-        if skia:
-            from krok_helper.subtitle_render.native.skia_backend import SkiaSelection
-            from .skia_async import SkiaAsyncSubtitleRenderer
-            target_cls = SkiaAsyncSubtitleRenderer
-        else:
-            target_cls = GpuAsyncSubtitleRenderer if enabled else AsyncSubtitleRenderer
-        if type(self._async_renderer) is target_cls:
-            if not skia or self._async_renderer.selection == SkiaSelection.from_environment(gpu_enabled=enabled):
-                return True
-        previous_cls = type(self._async_renderer).__name__ if self._async_renderer is not None else "None"
-        self._stop_async_renderer()
-        if not skia and not enabled and not async_preview_enabled():
-            self._update_quick_preview()
-            self._subtitle_item.set_async_mode(False)
-            self._subtitle_item.set_time(self._t_ms)
-            # 同步 QPainter 模式（async 全关）后端确定是 CPU，也必须通知 UI。
-            _log.info("预览渲染器切换: %s -> SyncPainter (skia=%s gpu=%s)", previous_cls, skia, enabled)
-            self.renderBackendChanged.emit(self.render_backend_label())
+        """Switch the Skia worker between its GPU and Raster targets at runtime."""
+        renderer = self._async_renderer
+        if renderer is not None and renderer.selection == SkiaSelection.from_environment(gpu_enabled=enabled):
             return True
-        _log.info("预览渲染器切换: %s -> %s (skia=%s gpu=%s)", previous_cls, target_cls.__name__, skia, enabled)
-        self._async_renderer = target_cls(self._output_w, self._output_h, self, **({"gpu_enabled": enabled} if skia else {}))
-        self._connect_async_frame_signal()
-        self._connect_render_progress_signal()
-        self._connect_native_preview_signal()
-        self._connect_gpu_fallback_signal()
-        self._connect_backend_mode_signal()
-        self._connect_skia_error_signal()
-        self._subtitle_item.set_async_mode(True)
+        self._stop_async_renderer()
+        _log.info("预览渲染器切换: Skia gpu=%s", enabled)
+        self._start_async_renderer(enabled)
         self._ensure_quick_preview()
         self._update_quick_preview()
-        self._sync_native_subtitle_visibility()
-        if hasattr(self._async_renderer, "set_playing"):
-            self._async_renderer.set_playing(self._video_playing)
-        self._refresh_async_target()
+        self._async_renderer.set_playing(self._video_playing)
         self._refresh_async_state()
         self.renderBackendChanged.emit(self.render_backend_label())
         return True
@@ -713,13 +484,6 @@ class PreviewGraphicsView(QGraphicsView):
         self._resize_render_timer.stop()
         self._refresh_async_target()
 
-    def _connect_gpu_fallback_signal(self) -> None:
-        signal = getattr(self._async_renderer, "fallback_occurred", None)
-        if signal is not None:
-            signal.connect(
-                self._on_gpu_fallback, Qt.ConnectionType.QueuedConnection
-            )
-
     def _connect_skia_error_signal(self) -> None:
         signal = getattr(self._async_renderer, "renderError", None)
         if signal is not None:
@@ -730,56 +494,28 @@ class PreviewGraphicsView(QGraphicsView):
             return
         self._note_frame_delivered()
         raw_reason = str(reason)
+        # Skia 是唯一的字幕渲染器：GPU 启动或运行失败时改用 Skia Raster，
+        # 其他错误原样告知用户。
+        selection = getattr(self._async_renderer, "selection", None)
+        target = getattr(selection, "target", "gpu")
+        unsupported = getattr(reason, "unsupported_scene", False)
         switched_to_raster = False
-        if self._use_skia_backend:
-            # 2026-12-05 起 Skia 是唯一产品渲染器，不再切回旧渲染器：
-            # GPU 启动或运行失败时改用 Skia Raster，其他错误原样告知用户。
-            selection = getattr(self._async_renderer, "selection", None)
-            target = getattr(selection, "target", "gpu")
-            # Older renderers deliver an untyped Chinese reason.
-            unsupported = getattr(
-                reason, "unsupported_scene", "暂不支持" in raw_reason or "无法配置" in raw_reason
-            )
-            if target == "gpu" and not unsupported:
-                _log.warning("Skia GPU 预览出错，改用 Skia Raster: reason=%s", raw_reason)
-                switched_to_raster = self.set_gpu_preview_enabled(False)
-            else:
-                _log.warning("Skia 预览出错: target=%s reason=%s", target, raw_reason)
-            if switched_to_raster:
-                reason = t("Skia GPU 预览启动或运行失败，已改用 Skia CPU（Raster）渲染。原因：") + raw_reason
-            else:
-                reason = t("Skia 无法渲染当前工程的字幕，原因：") + raw_reason
+        if target == "gpu" and not unsupported:
+            _log.warning("Skia GPU 预览出错，改用 Skia Raster: reason=%s", raw_reason)
+            switched_to_raster = self.set_gpu_preview_enabled(False)
         else:
-            _log.warning("收到 Skia 预览错误通知（当前未启用 Skia）: reason=%s", raw_reason)
+            _log.warning("Skia 预览出错: target=%s reason=%s", target, raw_reason)
+        if switched_to_raster:
+            reason = t("Skia GPU 预览启动或运行失败，已改用 Skia CPU（Raster）渲染。原因：") + raw_reason
+        else:
+            reason = t("Skia 无法渲染当前工程的字幕，原因：") + raw_reason
         self.renderBackendChanged.emit(self.render_backend_label())
+        if switched_to_raster:        self.renderBackendChanged.emit(self.render_backend_label())
         if switched_to_raster:
             skia_fallback = getattr(self, "skiaFallback", None)
             if skia_fallback is not None:
                 skia_fallback.emit(reason)
         self.gpuFallback.emit(reason)
-
-    def _on_gpu_fallback(self, reason: str) -> None:
-        if self.sender() is not None and self.sender() is not self._async_renderer:
-            return
-        # GPU 整帧回落后字幕由 CPU 图接管：Qt 字幕项要重新显示。
-        self._native_cpu_fallback_active = True
-        self._sync_native_subtitle_visibility()
-        self.gpuFallback.emit(reason)
-
-    def _sync_native_subtitle_visibility(self) -> None:
-        """G6 直画时 DComp 子窗口是唯一字幕层：Qt 字幕项必须隐藏。
-
-        两份字幕叠加时文字几乎重合、不易察觉，但行背景带的端点会因两套
-        字体度量差出十几 px——表现为「左侧的谱号/装饰出现两遍」。
-        """
-        renderer = self._async_renderer
-        native = bool(getattr(renderer, "uses_native_preview", False))
-        fallback = bool(getattr(self, "_native_cpu_fallback_active", False))
-        if native and not fallback:
-            self._subtitle_item.clear_async_image()
-            self._subtitle_item.setVisible(False)
-            return
-        self._subtitle_item.setVisible(True)
 
     def _connect_backend_mode_signal(self) -> None:
         signal = getattr(self._async_renderer, "backendModeChanged", None)
@@ -792,31 +528,18 @@ class PreviewGraphicsView(QGraphicsView):
     def _on_render_backend_mode_changed(self, mode: str) -> None:
         sender = self.sender()
         if sender is not None and sender is not self._async_renderer:
-            # 渲染器热切换后，旧渲染器仍在事件队列里的迟到信号不得污染新状态。
+            # 重建渲染器（如切换 GPU/Raster）后，旧实例仍在事件队列里的迟到信号不得污染新状态。
             return
         self.renderBackendChanged.emit(self.render_backend_label())
 
     def render_backend_label(self) -> str:
-        """当前实际渲染后端的用户可见标签（GPU / CPU）。
-
-        以渲染器最近一次确认的实际出帧后端为准（GPU 渲染器可能因 sidecar
-        故障或功能不支持逐帧回退 Painter）；尚无帧定论时按渲染器选择展示。
-        """
+        """当前实际渲染后端的用户可见标签，以 Skia 渲染器最近一次确认的为准。"""
         if self.uses_skia_quick_preview:
             return 'Skia GPU 直画' if self._quick_preview.established else 'Skia 直画准备中'
         renderer = self._async_renderer
         if renderer is None:
-            return "CPU"
-        if hasattr(renderer, "backend_label"):
-            return renderer.backend_label
-        mode = getattr(renderer, "current_backend_mode", None)
-        if mode is not None:
-            return "CPU" if mode == "cpu" else "GPU"
-        if isinstance(
-            renderer, (GpuAsyncSubtitleRenderer, NativeAsyncSubtitleRenderer)
-        ):
-            return "GPU"
-        return "CPU"
+            return "Skia"
+        return renderer.backend_label
 
     def _connect_render_progress_signal(self) -> None:
         signal = getattr(self._async_renderer, "renderProgress", None)
@@ -828,21 +551,11 @@ class PreviewGraphicsView(QGraphicsView):
         if omitted is not None:
             omitted.connect(self.skiaOmitted.emit, Qt.ConnectionType.QueuedConnection)
 
-    def _connect_native_preview_signal(self) -> None:
-        signal = getattr(self._async_renderer, "frame_presented", None)
-        if signal is not None:
-            signal.connect(
-                self._on_native_frame_presented,
-                Qt.ConnectionType.QueuedConnection,
-            )
-
     def set_roll_plan(self, plan: Optional[RollTimelinePlan]) -> None:
         """设置前黑/后黑展示时间线；None = 关闭（图层与播放器全部释放）。"""
         if self._roll_plan == plan:
             return
         self._roll_plan = plan
-        self._subtitle_item._roll_shift_ms = plan.lyric_shift_ms if plan else 0
-        self._subtitle_item.update()
         self._roll_preview.set_plan(plan)
         self._apply_roll_layer_alphas()
         if self._update_quick_preview():
@@ -878,8 +591,6 @@ class PreviewGraphicsView(QGraphicsView):
         if self._async_renderer is not None:
             self._note_render_requested()
             self._request_prepared_frame(t_ms)
-        else:
-            self._subtitle_item.set_time(t_ms)
         self._sync_video_position(force=not self._video_playing)
         if self._roll_plan is not None and self._roll_plan.active:
             self._roll_preview.set_time(t_ms, self._video_playing)
@@ -920,17 +631,10 @@ class PreviewGraphicsView(QGraphicsView):
         renderer = self._async_renderer
         if renderer is None:
             return
-        if not getattr(renderer, "supports_font_preparation_steps", False):
-            self._commit_async_state()
-            return
         from krok_helper.subtitle_render.engine.text.font_preparation import iter_prepare_fonts
-        font_cache = getattr(renderer, 'font_preparation_cache', None)
-        if font_cache is None:
-            steps = iter_prepare_fonts(self._track, self._style, self._subtitle_item._extra_tracks,
-                                       use_skia_backend=self._use_skia_backend)
-        else:
-            steps = font_cache.prepare(self._track, self._style, self._subtitle_item._extra_tracks,
-                use_skia_backend=self._use_skia_backend, prepare_function=iter_prepare_fonts)
+        steps = renderer.font_preparation_cache.prepare(
+            self._track, self._style, self._subtitle_item._extra_tracks,
+            prepare_function=iter_prepare_fonts)
         timer = QTimer(self)
         timer.setInterval(1)
         self._font_preparation_timer = timer
@@ -963,19 +667,14 @@ class PreviewGraphicsView(QGraphicsView):
             if self._roll_plan is not None and self._roll_plan.active
             else 0
         )
-        try:
-            self._async_renderer.set_state(
-                self._track,
-                self._style,
-                self._subtitle_item._extra_tracks,  # noqa: SLF001
-                duration_ms=self._duration_ms,
-                relayout_scope=self._style_relayout_scope,
-                roll_shift_ms=roll_shift,
-            )
-        except TypeError:
-            # Compatibility with third-party/older preview workers that only
-            # implement the original two-argument embedding contract.
-            self._async_renderer.set_state(self._track, self._style)
+        self._async_renderer.set_state(
+            self._track,
+            self._style,
+            self._subtitle_item._extra_tracks,  # noqa: SLF001
+            duration_ms=self._duration_ms,
+            relayout_scope=self._style_relayout_scope,
+            roll_shift_ms=roll_shift,
+        )
         self._note_render_requested()
         self._request_prepared_frame(self._t_ms)
 
@@ -1025,37 +724,6 @@ class PreviewGraphicsView(QGraphicsView):
         remaining = sorted(history)[len(history) // 2] - elapsed
         return remaining if remaining > 0.05 else None
 
-    def _sidecar_stage_text(self, now: float) -> Optional[str]:
-        """sidecar 心跳阶段文本（忙碌徽标用）；无新鲜阶段返回 None。
-
-        快照来自 GPU 预览 worker 的 progress_snapshot()（backend 管道线程
-        整体替换发布，GUI 线程无锁读）。D2D 大任务（描边展开/字形模具
-        烘焙）期间 Python 侧进度停驻，这正是「卡在哪一段」的地面真相；
-        idle 心跳不展示——空闲不该顶掉 Python 侧的进度文本。
-        """
-        renderer = self._async_renderer
-        snapshot_getter = getattr(renderer, "progress_snapshot", None)
-        if not callable(snapshot_getter):
-            return None
-        try:
-            snapshot = snapshot_getter()
-        except Exception:  # noqa: BLE001 - 徽标轮询绝不向 GUI 抛错
-            return None
-        if not isinstance(snapshot, dict):
-            return None
-        phase = str(snapshot.get("phase", ""))
-        label = _RENDER_SIDECAR_STAGE_LABELS.get(phase)
-        if label is None:
-            return None
-        at = float(snapshot.get("at", 0.0) or 0.0)
-        if now - at > _RENDER_SIDECAR_STAGE_FRESH_S:
-            return None
-        done = int(snapshot.get("done", 0) or 0)
-        total = int(snapshot.get("total", 0) or 0)
-        if total > 0:
-            return t("字幕渲染 · {label}中 {done}/{total}", label=t(label), done=done, total=total)
-        return t("字幕渲染 · {label}中", label=t(label))
-
     def _update_render_busy_badge(self) -> None:
         since = self._render_pending_since
         if since is None:
@@ -1066,10 +734,6 @@ class PreviewGraphicsView(QGraphicsView):
         elapsed = now - since
         if elapsed < _RENDER_BUSY_DELAY_S and not self._render_busy_badge.isVisible():
             return
-        # sidecar 心跳阶段（地面真相）优先：D2D 大任务期间 Python 侧进度
-        # 必然停驻，旧的 stalled 分支只剩阶段无关倒计时——现在能精确到
-        # 「描边展开中 / 字形模具烘焙中 128/598」。
-        sidecar_stage = self._sidecar_stage_text(now)
         # 进度事件停驻超阈值 = 进入无 Python 刻度的等待段（sidecar 场景构建 /
         # 首帧实现）：撤掉冻结的百分比，但保留阶段名，让用户看得出卡在哪一段。
         stalled = (
@@ -1077,9 +741,7 @@ class PreviewGraphicsView(QGraphicsView):
             and self._render_progress_at is not None
             and now - self._render_progress_at > _RENDER_PROGRESS_STALL_S
         )
-        if sidecar_stage is not None:
-            text = sidecar_stage
-        elif stalled:
+        if stalled:
             label = self._render_progress_label
             text = t("字幕渲染 · {label}中", label=t(label)) if label else t("字幕渲染")
         else:
@@ -1126,32 +788,12 @@ class PreviewGraphicsView(QGraphicsView):
     def _on_async_frame(self, image: QImage, t_ms: int) -> None:
         if getattr(self, "uses_skia_quick_preview", False) or getattr(self, "_font_preparation_timer", None) is not None:
             return
-        if (getattr(self._async_renderer, "uses_native_preview", False)
-                and image.text("preview_backend") != "cpu"):
-            return
-        accepts_image = getattr(self._async_renderer, "accepts_realization_image", None)
-        if accepts_image is not None and not accepts_image(image):
-            return
         if int(t_ms) != int(self._t_ms):
             tolerance = self._async_frame_tolerance()
             if tolerance <= 0 or abs(int(t_ms) - int(self._t_ms)) > tolerance:
                 return
         self._note_frame_delivered()
         self._subtitle_item.set_async_image(image)
-
-    def _on_native_frame_presented(self, t_ms: int) -> None:
-        if not getattr(self._async_renderer, "uses_native_preview", False):
-            return
-        # G6 下 DComp 子窗口是唯一的字幕层：任何成功 present 都要立刻清掉
-        # Qt 侧可能残留的异步图。此前 t 不匹配的早退路径不清图，旧 QImage
-        # 会与直画层双绘（两份字幕/错位叠加）。
-        self._subtitle_item.clear_async_image()
-        if int(t_ms) != int(self._t_ms):
-            tolerance = self._async_frame_tolerance()
-            if tolerance <= 0 or abs(int(t_ms) - int(self._t_ms)) > tolerance:
-                return
-        self._note_frame_delivered()
-        self.framePainted.emit()
 
     def set_output_size(self, width: int, height: int) -> None:
         w = max(int(width), 1)
@@ -1212,12 +854,7 @@ class PreviewGraphicsView(QGraphicsView):
         return self._subtitle_item._async_image
 
     def _display_device_scale(self) -> float:
-        """DPR × scene→viewport 缩放，即视频矩形在屏幕上的物理口径。
-
-        未做质量钳制；G6 直画用它作为渲染目标尺度，保证纹理与屏幕矩形
-        逐像素对应（present 走 1:1 拷贝）。质量钳制只应作用于 G5/CPU 的
-        栅格分辨率，见 :meth:`_scene_device_pixel_ratio`。
-        """
+        """DPR × scene→viewport 缩放，即视频矩形在屏幕上的物理口径（未做质量钳制）。"""
         # DPR-aware 渲染（af1ad4e）：worker 直接按 viewport 设备倍率（DPR × scene→viewport
         # 缩放）栅格化，GUI 等倍 blit，省掉 1920×1080→viewport device 的 smooth-scale。
         # KROK_SUBTITLE_PREVIEW_DPR_AWARE=0 回退到旧路径（worker 渲 logical、GUI 缩放），用于 A/B。
@@ -1254,91 +891,13 @@ class PreviewGraphicsView(QGraphicsView):
             return
         if self._async_renderer is None:
             return
-        native_mode = getattr(self._async_renderer, "uses_native_preview", False)
-        render_dpr = self._display_device_scale() if native_mode else (
-            self._scene_device_pixel_ratio()
-        )
         self._async_renderer.set_render_target(
             self._output_w,
             self._output_h,
-            render_dpr,
+            raster_scale,
         )
-        if native_mode:
-            self._sync_native_child_window(render_dpr)
         self._note_render_requested()
         self._request_prepared_frame(self._t_ms)
-
-    def _sync_native_child_window(self, render_dpr: float) -> None:
-        """按屏幕上的可见视频矩形更新 DComp 子窗口几何。
-
-        坐标链：场景 → 视口（mapFromScene）→ 顶层窗口客户区（mapTo）→
-        物理像素（× 顶层 DPR）。子窗口挂在**顶层** HWND 上而不是视口的
-        原生 HWND——视口一旦 WA_NativeWindow，悬浮播放窗的标题栏/传输条
-        （画在顶层 backing store 里的兄弟控件）就会被原生子窗口整体压住；
-        挂顶层后子窗口只覆盖视频矩形，透明像素直接透出底下的 UI。
-
-        ``fitInView`` 是 KeepAspectRatioByExpanding，映射矩形可能超出视口
-        （视口更宽时上下溢出）；超出的部分用户本来看不见，子窗口必须裁掉，
-        否则字幕会画到视口相邻的 UI 上。裁剪后纹理与窗口不再同源起点，
-        通过 src_x/src_y 告诉 sidecar 从渲染纹理的哪个物理像素开始 1:1 拷贝。
-        """
-        window = self.window()
-        viewport = self.viewport()
-        if window is None or viewport is None or not self.isVisible():
-            self._async_renderer.clear_native_target()
-            return
-        physical_w, physical_h, _ = preview_render_target_size(
-            self._output_w,
-            self._output_h,
-            render_dpr,
-        )
-        dpr = max(float(window.devicePixelRatioF() or 1.0), 0.01)
-        mapped_scene = self.mapFromScene(self._scene.sceneRect()).boundingRect()
-        viewport_rect = QRectF(viewport.rect())
-        visible = QRectF(
-            max(mapped_scene.left(), viewport_rect.left()),
-            max(mapped_scene.top(), viewport_rect.top()),
-            0.0,
-            0.0,
-        )
-        visible.setRight(min(mapped_scene.right(), viewport_rect.right()))
-        visible.setBottom(min(mapped_scene.bottom(), viewport_rect.bottom()))
-        if visible.width() < 1.0 or visible.height() < 1.0:
-            self._async_renderer.clear_native_target()
-            return
-        top_left = self.mapTo(window, visible.topLeft().toPoint())
-        win_x = int(round(top_left.x() * dpr))
-        win_y = int(round(top_left.y() * dpr))
-        win_w = min(max(int(round(visible.width() * dpr)), 1), physical_w)
-        win_h = min(max(int(round(visible.height() * dpr)), 1), physical_h)
-        src_x = min(
-            max(int(round((visible.left() - mapped_scene.left()) * dpr)), 0),
-            max(physical_w - win_w, 0),
-        )
-        src_y = min(
-            max(int(round((visible.top() - mapped_scene.top()) * dpr)), 0),
-            max(physical_h - win_h, 0),
-        )
-        self._async_renderer.set_native_target(
-            int(window.winId()),
-            win_x,
-            win_y,
-            win_w,
-            win_h,
-            src_x,
-            src_y,
-        )
-        if os.environ.get("KROK_G6_GEOM_DEBUG", "0").strip().lower() in (
-            "1",
-            "true",
-        ):
-            print(
-                f"[G6 geom] hwnd={int(window.winId())} win=({win_x},{win_y},"
-                f"{win_w}x{win_h}) src=({src_x},{src_y}) "
-                f"visible=({visible.left():.0f},{visible.top():.0f},"
-                f"{visible.width():.0f}x{visible.height():.0f})",
-                flush=True,
-            )
 
     def _stop_async_renderer(self) -> None:
         self._cancel_font_preparation()
@@ -1350,7 +909,6 @@ class PreviewGraphicsView(QGraphicsView):
             try:
                 signal.disconnect(self._on_render_backend_mode_changed)
             except TypeError:
-                # 未连接过（Painter 恒 CPU，从不发射）。
                 pass
         self._async_renderer = None
         renderer.stop()
@@ -1369,7 +927,7 @@ class PreviewGraphicsView(QGraphicsView):
     def _ensure_quick_preview(self) -> None:
         from krok_helper.subtitle_render.native.backend_selection import skia_direct_preview_requested
 
-        if (self._external_player is not None and self._use_skia_backend
+        if (self._external_player is not None
                 and skia_direct_preview_requested() and self._quick_preview is None
                 and getattr(getattr(self._async_renderer, 'selection', None), 'target', None) == 'gpu'):
             try:
@@ -1423,7 +981,7 @@ class PreviewGraphicsView(QGraphicsView):
 
     def _on_quick_failure(self, reason: str) -> None:
         if self._quick_preview.active:
-            self.set_native_preview_mode(False)
+            self._set_quick_preview_enabled(False)
             self.gpuFallback.emit(reason)
 
     def set_video_source(self, path: Optional[Path]) -> None:
@@ -1587,7 +1145,7 @@ class PreviewGraphicsView(QGraphicsView):
             self._quick_preview.clock.set_playing(playing)
         if self._roll_plan is not None and self._roll_plan.active:
             self._roll_preview.set_playing(playing)
-        if self._async_renderer is not None and hasattr(self._async_renderer, "set_playing"):
+        if self._async_renderer is not None:
             self._async_renderer.set_playing(playing)
         if not playing and self._async_renderer is not None and self._track is not None:
             # 暂停后当前位帧可能再无来源：GPU 播放路径的当前帧依赖前瞻缓存

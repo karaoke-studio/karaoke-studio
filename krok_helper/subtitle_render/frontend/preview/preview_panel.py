@@ -1,13 +1,8 @@
-"""中央预览面板：空态拖入背景素材，加载字幕后承载字幕预览画布。
-
-:class:`PreviewPanel` 与渲染后端无关：画布默认是
-:class:`~.preview_graphics.PreviewGraphicsView`，只有
-``KROK_SUBTITLE_PREVIEW=raster`` 时才延迟导入旧的 :class:`~.preview_view.PreviewCanvas`。
-"""
+"""中央预览面板：空态拖入背景素材，加载字幕后承载字幕预览画布
+（:class:`~.preview_graphics.PreviewGraphicsView`）。"""
 
 from __future__ import annotations
 
-import os
 from pathlib import Path
 from typing import Callable, Optional
 
@@ -22,20 +17,8 @@ from krok_helper.subtitle_render.frontend.preview.preview_quality import normali
 from krok_helper.subtitle_render.frontend.widgets.drop_panel import DropPanel
 
 
-def _use_graphics_preview() -> bool:
-    """默认走档2 ``QGraphicsView`` 路径——vsync 对齐 + 视频走 Qt 原生 GPU。
-
-    设环境变量 ``KROK_SUBTITLE_PREVIEW=raster`` 可强制回退到旧版手画式
-    :class:`PreviewCanvas`，便于 A/B 对比或回退。
-    """
-    return os.environ.get("KROK_SUBTITLE_PREVIEW", "graphics").lower() != "raster"
-
-
 class PreviewPanel(DropPanel):
-    """预览面板：空态拖入视频 / populated 后显示画布。
-
-    内部 canvas 默认是 :class:`PreviewGraphicsView`（档2 QGraphicsView 路径）。
-    """
+    """预览面板：空态拖入视频 / populated 后显示 :class:`PreviewGraphicsView`。"""
 
     gpuFallback = Signal(str)
     skiaFallback = Signal(str)
@@ -54,18 +37,11 @@ class PreviewPanel(DropPanel):
             empty_icon="🎬",
             parent=parent,
         )
-        if _use_graphics_preview():
-            # 延迟 import：QGraphicsVideoItem 依赖 QtMultimediaWidgets，
-            # 测试 raster 路径时不需要加载。
-            from krok_helper.subtitle_render.frontend.preview.preview_graphics import (
-                PreviewGraphicsView,
-            )
-            self._canvas = PreviewGraphicsView()
-        else:
-            # Legacy hand-painted canvas; retires with the Painter renderer.
-            from krok_helper.subtitle_render.frontend.preview.preview_view import PreviewCanvas
-
-            self._canvas = PreviewCanvas()
+        # 延迟 import：QGraphicsVideoItem 依赖 QtMultimediaWidgets。
+        from krok_helper.subtitle_render.frontend.preview.preview_graphics import (
+            PreviewGraphicsView,
+        )
+        self._canvas = PreviewGraphicsView()
         gpu_fallback = getattr(self._canvas, "gpuFallback", None)
         if gpu_fallback is not None:
             gpu_fallback.connect(self.gpuFallback.emit)
@@ -139,41 +115,9 @@ class PreviewPanel(DropPanel):
             return False
         return setter(bool(enabled)) is not False
 
-    def set_skia_backend_enabled(self, enabled: bool, *, gpu_enabled: bool) -> bool:
-        setter = getattr(self._canvas, "set_skia_backend_enabled", None)
-        if setter is None:
-            return False
-        setter(enabled, gpu_enabled=gpu_enabled)
-        return True
-
     def current_subtitle_frame(self) -> QImage | None:
         getter = getattr(self._canvas, "current_subtitle_frame", None)
         return getter() if getter is not None else None
-
-    def set_native_preview_mode(self, enabled: bool) -> bool:
-        """G6↔G5 热切换转发（canvas 实现）；画布不支持时返回 False。"""
-        setter = getattr(self._canvas, "set_native_preview_mode", None)
-        if setter is None:
-            return False
-        return setter(bool(enabled))
-
-    @property
-    def uses_native_preview(self) -> bool:
-        """当前渲染器是否处于 G6 直画模式（主窗口模式上报用）。
-
-        主窗口曾直接读 `_preview_panel._async_renderer`——该属性在面板上
-        不存在，模式上报永远误报 G5（2026-10 用户按控制台判断「无法切换
-        到 G6」，实际切换是成功的）。
-        """
-        renderer = getattr(self._canvas, "_async_renderer", None)
-        return bool(renderer and getattr(renderer, "uses_native_preview", False))
-
-    @property
-    def native_target_established(self) -> bool:
-        renderer = getattr(self._canvas, "_async_renderer", None)
-        return bool(
-            renderer and getattr(renderer, "native_target_established", False)
-        )
 
     @property
     def uses_skia_quick_preview(self) -> bool:

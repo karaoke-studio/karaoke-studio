@@ -145,26 +145,6 @@ def test_ink_bleed_keeps_opaque_centers_and_adds_only_local_irregular_ink(binary
 
 
 @pytest.mark.parametrize('kind', KINDS)
-def test_print_thumbnail_keeps_transparent_background_and_premultiplied_pixels(kind):
-    from PyQt6.QtGui import QColor, QImage, QPainter
-    from krok_helper.subtitle_render.frontend.properties.controls.print_filter_preview import render_print_preview
-    image = QImage(96, 64, QImage.Format.Format_RGBA8888_Premultiplied)
-    image.fill(0)
-    painter = QPainter(image)
-    painter.fillRect(30, 20, 30, 25, QColor(105, 140, 180, 128))
-    painter.end()
-    def raw(img):
-        return np.frombuffer(img.constBits().asstring(img.sizeInBytes()), np.uint8).reshape(64, 96, 4)
-    output = render_print_preview(image, kind, 1, .65, .42)
-    pixels = raw(output)
-    assert (pixels[..., :3] <= pixels[..., 3:]).all()
-    assert not pixels[:10].any() and not pixels[:, :10].any()
-    assert not np.array_equal(pixels, raw(image))
-    assert np.array_equal(pixels, raw(render_print_preview(image, kind, 1, .65, .42)))
-    assert render_print_preview(image, kind, 0, .65, .42) is image
-
-
-@pytest.mark.parametrize('kind', KINDS)
 @pytest.mark.parametrize('target', ['gpu', 'raster'])
 def test_print_filters_coexist_with_materials_feather_and_reconfiguration(binary, kind, target):
     track, style = source(kind)

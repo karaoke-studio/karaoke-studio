@@ -7,13 +7,16 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from test_subtitle_skia_font_slots import application, binary, mixed, project
+from test_subtitle_skia_font_slots import (
+    binary,
+    mixed,
+    project,
+)
 from test_subtitle_skia_protocol import collect, selection
 from test_subtitle_skia_resolved import ir_for
 from krok_helper.subtitle_render.domain.models import LyricsLayout, Style, TimingChar, TimingLine
 from krok_helper.subtitle_render.engine.layout.line.skia_placement import place_horizontal_line as place_single_line
 from krok_helper.subtitle_render.engine.render.skia_ir import build_skia_render_ir
-from krok_helper.subtitle_render.native.sidecar import NativeRendererError
 from skia_reference import SkiaRasterReference
 from krok_helper.subtitle_render.native.skia_backend import SkiaRendererProcess
 from krok_helper.subtitle_render.native.skia_fonts import resolve_skia_font
@@ -134,17 +137,6 @@ def test_source_row_frames_ignore_unused_defaults_and_include_hidden_peer_pages(
     extra = 55 if semantics == 'legacy' else 0  # role's effective 10px ruby gap + 45px reading.
     assert both.lines[0].row_frame.ruby_extra == extra
     assert ir['skia_layout']['lines'][0]['cells'][0]['baseline_y'] == 40+extra+96
-
-
-def test_canonical_source_rows_never_query_the_qt_row_adapter(binary, mixed, monkeypatch):
-    from krok_helper.subtitle_render.engine.layout.line import qt_geometry
-    from krok_helper.subtitle_render.engine.render.elements.horizontal import layout
-    fail = lambda *a, **k: pytest.fail('Qt source row measurement invoked')
-    monkeypatch.setattr(qt_geometry, 'source_layout_row_geometry', fail)
-    monkeypatch.setattr(layout, 'QFontMetrics', fail)
-    ir = ir_for(binary, mixed)
-    assert all('resolved_baseline_y' not in line for line in ir['track']['lines'])
-    assert ir['skia_layout']['lines'][0]['cells']
 
 
 @pytest.mark.parametrize('semantics',['legacy','n3_1074'])

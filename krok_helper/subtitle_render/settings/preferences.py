@@ -145,7 +145,6 @@ APP_LOCAL_ONLY_OUTPUT_FIELDS = frozenset(
         "directory_mode",
         "custom_directory",
         "name_template",
-        "render_workers",
     }
 )
 TITLE_FADE_FIELDS = (
@@ -257,13 +256,8 @@ class AppOutputPreferenceValues:
     codec: str
     preset: str
     crf: object
-    render_workers: object
-    allowed_render_workers: tuple[int, ...]
     output_format: str = "mp4"
-    gpu_direct_present: bool = True
     bitrate_mbps: object = DEFAULT_VIDEO_BITRATE_MBPS
-    use_skia_backend: Optional[bool] = None
-    """已退役的「使用 Skia 后端」选择；None 表示从偏好中清除。"""
 
 
 @dataclass(frozen=True)
@@ -731,7 +725,6 @@ def update_app_output_preferences(
     preview_quality: str,
     gpu_export_enabled: bool,
     gpu_export_default_version: int,
-    gpu_direct_present: bool = True,
     directory_mode: str,
     custom_directory: str,
     name_template: str,
@@ -739,11 +732,8 @@ def update_app_output_preferences(
     codec: str,
     preset: str,
     crf: object,
-    render_workers: object,
-    allowed_render_workers: tuple[int, ...],
     output_format: str = "mp4",
     bitrate_mbps: object = DEFAULT_VIDEO_BITRATE_MBPS,
-    use_skia_backend: Optional[bool] = None,
 ) -> dict:
     """Return the app-local output settings while preserving unknown keys."""
     from krok_helper.subtitle_render.engine.export.render_job import OUTPUT_FORMATS
@@ -765,12 +755,6 @@ def update_app_output_preferences(
             "preset": str(preset),
             "crf": int(crf) if isinstance(crf, int) and 0 <= crf <= 51 else 18,
             "bitrate_mbps": normalize_video_bitrate_mbps(bitrate_mbps),
-            "render_workers": (
-                int(render_workers)
-                if isinstance(render_workers, int)
-                and render_workers in allowed_render_workers
-                else 0
-            ),
             "output_format": (
                 str(output_format)
                 if str(output_format) in OUTPUT_FORMATS
@@ -778,14 +762,9 @@ def update_app_output_preferences(
             ),
         }
     )
-    # G6 直画开关随 D2D 预览一并停用；旧值不再写回。
-    del gpu_direct_present
-    output.pop("gpu_direct_present", None)
-    if use_skia_backend is None:
-        # 2026-12-05 起字幕统一使用 Skia，旧的「使用 Skia 后端」选择随下次保存清除。
-        output.pop("use_skia_backend", None)
-    else:
-        output["use_skia_backend"] = bool(use_skia_backend)
+    # 已退役的开关：G6 直画、「使用 Skia 后端」与 Painter 导出进程数，旧值随下次保存清除。
+    for retired in ("gpu_direct_present", "use_skia_backend", "render_workers"):
+        output.pop(retired, None)
     return output
 
 
@@ -935,7 +914,6 @@ def prepare_app_preferences(
             preview_quality=output.preview_quality,
             gpu_export_enabled=output.gpu_export_enabled,
             gpu_export_default_version=output.gpu_export_default_version,
-            gpu_direct_present=output.gpu_direct_present,
             directory_mode=output.directory_mode,
             custom_directory=output.custom_directory,
             name_template=output.name_template,
@@ -944,10 +922,7 @@ def prepare_app_preferences(
             preset=output.preset,
             crf=output.crf,
             bitrate_mbps=output.bitrate_mbps,
-            render_workers=output.render_workers,
-            allowed_render_workers=output.allowed_render_workers,
             output_format=output.output_format,
-            use_skia_backend=output.use_skia_backend,
         )
     return PreparedAppPreferences(
         data=data,

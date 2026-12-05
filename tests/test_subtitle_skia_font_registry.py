@@ -349,12 +349,12 @@ def test_worker_never_discovers_fonts_after_a_registry_change(binary, registry, 
     assert used_fonts(fresh['ir'])['main'] != used_fonts(prepared['ir'])['main']
 
 
+@pytest.mark.real_skia
 def test_skia_preview_reprepares_identical_state_after_registry_change(binary, registry, monkeypatch):
     import time
     from PyQt6.QtWidgets import QApplication
     from krok_helper.subtitle_render.engine.text.font_preparation import prepare_fonts
     from krok_helper.subtitle_render.frontend.preview.skia_async import SkiaAsyncSubtitleRenderer
-    monkeypatch.setenv('KROK_SUBTITLE_RENDER_BACKEND', 'skia')
     for key, path in (('main', registry.font('main-a', MAIN, 600)), ('ruby', registry.font('ruby', RUBY, 500)),
                       ('role', registry.font('role', ROLE, 760))):
         registry.add(key, path)
@@ -383,6 +383,7 @@ def test_skia_preview_reprepares_identical_state_after_registry_change(binary, r
     assert width(images[-1]) > width(images[0])
 
 
+@pytest.mark.real_skia
 @pytest.mark.parametrize('registry_changed', [True, False], ids=['superseded', 'genuine'])
 def test_preview_suppresses_only_superseded_not_prepared_errors(binary, registry, monkeypatch, registry_changed):
     import time
@@ -391,7 +392,6 @@ def test_preview_suppresses_only_superseded_not_prepared_errors(binary, registry
     from krok_helper.subtitle_render.engine.text.font_preparation import prepare_fonts
     from krok_helper.subtitle_render.frontend.preview import skia_async
     from krok_helper.subtitle_render.native.skia_fonts import SkiaFontNotPreparedError
-    monkeypatch.setenv('KROK_SUBTITLE_RENDER_BACKEND', 'skia')
     for key, path in (('main', registry.font('main-a', MAIN, 600)), ('ruby', registry.font('ruby', RUBY, 500)),
                       ('role', registry.font('role', ROLE, 760))):
         registry.add(key, path)
@@ -487,6 +487,7 @@ def test_unlisted_locale_record_resolves_to_its_own_bytes_or_fails_explicitly(bi
         assert drawing_geometry(aliased['skia_layout']['lines']) == drawing_geometry(english['skia_layout']['lines'])
 
 
+@pytest.mark.real_skia
 def test_registry_change_drops_an_inflight_frame_before_gui_repreparation(binary, registry, monkeypatch):
     import threading
     import time
@@ -494,7 +495,6 @@ def test_registry_change_drops_an_inflight_frame_before_gui_repreparation(binary
     from PyQt6.QtWidgets import QApplication
     from krok_helper.subtitle_render.engine.text.font_preparation import prepare_fonts
     from krok_helper.subtitle_render.frontend.preview import skia_async
-    monkeypatch.setenv('KROK_SUBTITLE_RENDER_BACKEND', 'skia')
     for key, path in (('main', registry.font('main-a', MAIN, 600)), ('ruby', registry.font('ruby', RUBY, 500)),
                       ('role', registry.font('role', ROLE, 760))):
         registry.add(key, path)
@@ -540,12 +540,12 @@ def test_registry_change_drops_an_inflight_frame_before_gui_repreparation(binary
         renderer.stop()
 
 
+@pytest.mark.real_skia
 def test_preview_falls_back_on_removed_font_then_recovers_after_reregistration(binary, registry, monkeypatch):
     import time
     from PyQt6.QtWidgets import QApplication
     from krok_helper.subtitle_render.engine.text.font_preparation import prepare_fonts
     from krok_helper.subtitle_render.frontend.preview.skia_async import SkiaAsyncSubtitleRenderer
-    monkeypatch.setenv('KROK_SUBTITLE_RENDER_BACKEND', 'skia')
     main = registry.font('main', MAIN, 600)
     for key, path in (('main', main), ('ruby', registry.font('ruby', RUBY, 500)),
                       ('role', registry.font('role', ROLE, 760))):
@@ -616,6 +616,7 @@ def test_verified_alias_uses_its_physical_family_for_fallback_preparation_and_lo
     assert prepared == [physical.family] and set(consumed) == {physical.family}
 
 
+@pytest.mark.real_skia
 def test_product_export_with_missing_font_falls_back_within_skia(binary, monkeypatch, tmp_path):
     """导出工程包含缺失字体时，Skia 应回退到系统字体继续导出并记日志，而非中断或退回旧渲染器。"""
     from krok_helper.subtitle_render.domain.background import BackgroundSource
@@ -625,7 +626,6 @@ def test_product_export_with_missing_font_falls_back_within_skia(binary, monkeyp
     from test_subtitle_skia_protocol import export_ffmpeg
 
     ffmpeg = export_ffmpeg(tmp_path)
-    monkeypatch.setenv('KROK_SUBTITLE_RENDER_BACKEND', 'skia')
     monkeypatch.setattr(renderer, 'paint_frame', lambda *a, **k: pytest.fail('subtitle QPainter export was called'))
     monkeypatch.setattr(renderer, 'paint_frame_to_painter', lambda *a, **k: pytest.fail('subtitle QPainter export was called'))
 
@@ -647,6 +647,7 @@ def test_product_export_with_missing_font_falls_back_within_skia(binary, monkeyp
     assert not any('Skia 字幕导出失败' in line for line in logs)
 
 
+@pytest.mark.real_skia
 def test_skia_preview_recovers_when_font_snapshot_deleted_mid_session(binary, registry, monkeypatch, tmp_path):
     import time
     from pathlib import Path
@@ -658,7 +659,6 @@ def test_skia_preview_recovers_when_font_snapshot_deleted_mid_session(binary, re
 
     cache_root = tmp_path / 'skia-preview-cache'
     monkeypatch.setenv(CACHE_DIR_ENV, str(cache_root))
-    monkeypatch.setenv('KROK_SUBTITLE_RENDER_BACKEND', 'skia')
     font_weight.clear_font_weight_cache()
     font_resource.clear_resource_cache()
 
@@ -703,6 +703,7 @@ def test_skia_preview_recovers_when_font_snapshot_deleted_mid_session(binary, re
         renderer.stop()
 
 
+@pytest.mark.real_skia
 def test_skia_preview_limits_missing_snapshot_reprepare_attempts(binary, registry, monkeypatch):
     import time
     from PyQt6.QtWidgets import QApplication
@@ -710,7 +711,6 @@ def test_skia_preview_limits_missing_snapshot_reprepare_attempts(binary, registr
     from krok_helper.subtitle_render.frontend.preview import skia_async
     from krok_helper.subtitle_render.native.skia_fonts import SkiaFontResourceMissingError
 
-    monkeypatch.setenv('KROK_SUBTITLE_RENDER_BACKEND', 'skia')
     for key, path in (('main', registry.font('main', MAIN, 600)), ('ruby', registry.font('ruby', RUBY, 500)),
                       ('role', registry.font('role', ROLE, 760))):
         registry.add(key, path)
@@ -741,6 +741,7 @@ def test_skia_preview_limits_missing_snapshot_reprepare_attempts(binary, registr
         renderer.stop()
 
 
+@pytest.mark.real_skia
 def test_product_export_recovers_when_font_snapshot_deleted_before_export(binary, registry, monkeypatch, tmp_path):
     from krok_helper.app_paths import CACHE_DIR_ENV
     from krok_helper.subtitle_render.domain.background import BackgroundSource
@@ -752,7 +753,6 @@ def test_product_export_recovers_when_font_snapshot_deleted_before_export(binary
 
     cache_root = tmp_path / 'skia-export-cache'
     monkeypatch.setenv(CACHE_DIR_ENV, str(cache_root))
-    monkeypatch.setenv('KROK_SUBTITLE_RENDER_BACKEND', 'skia')
     font_weight.clear_font_weight_cache()
     font_resource.clear_resource_cache()
 

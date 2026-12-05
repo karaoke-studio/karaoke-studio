@@ -1,19 +1,12 @@
-"""Subtitle backend choice, independent of process wrappers.
+"""Locate the Skia subtitle sidecar, independent of process wrappers.
 
-Skia is the only product subtitle renderer (stage 3 of the legacy renderer
-retirement, ordered 2026-12-05): preview and export never fall back to the
-Direct2D or Painter renderers. ``KROK_SUBTITLE_RENDER_BACKEND`` survives only
-so the legacy test suite can run without a local Skia sidecar; it is removed
-together with the legacy code in stage 4.
+Skia is the only subtitle renderer: the Direct2D and Painter paths were
+removed in stage 4 of the legacy renderer retirement (2026-12-05).
 """
 import os
 from pathlib import Path
 import platform
 import sys
-
-RENDER_BACKEND_ENV = 'KROK_SUBTITLE_RENDER_BACKEND'
-SKIA_BACKEND = 'skia'
-NATIVE_BACKEND = 'native'
 
 
 def _skia_executable_name() -> str:
@@ -52,19 +45,5 @@ def skia_sidecar_available() -> bool:
     return any(candidate.is_file() for candidate in candidates)
 
 
-def skia_requested(use_skia_backend: bool | None = None) -> bool:
-    """Whether the subtitle preview and export use Skia.
-
-    Always True for the product. An explicit argument or the test-only
-    environment override can still select the legacy path until stage 4.
-    """
-    if use_skia_backend is not None:
-        return bool(use_skia_backend)
-    choice = os.environ.get(RENDER_BACKEND_ENV, '').strip().lower()
-    if choice:
-        return choice == SKIA_BACKEND
-    return True
-
-
 def skia_direct_preview_requested() -> bool:
-    return skia_requested() and os.environ.get('KROK_SUBTITLE_SKIA_DIRECT_PREVIEW', '1') == '1'
+    return os.environ.get('KROK_SUBTITLE_SKIA_DIRECT_PREVIEW', '1') == '1'

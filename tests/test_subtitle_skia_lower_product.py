@@ -1,12 +1,14 @@
 """Real lower-reading product IR, paints, preview/export and failure contracts."""
 from dataclasses import replace
 import copy
-import json
 
 import numpy as np
 import pytest
 
-from test_subtitle_skia_lower_geometry import application, binary, prepared_source, source
+from test_subtitle_skia_lower_geometry import (
+    binary,
+    source,
+)
 from test_subtitle_skia_lower_geometry import test_lower_geometry_matches_gpu_raster as run_lower_geometry
 from test_subtitle_skia_protocol import collect, selection
 from test_subtitle_skia_protocol import test_actual_g5_preview_uses_skia_even_when_gpu_off as run_preview
@@ -471,38 +473,6 @@ def test_lower_gradient_scanline_with_singing_particles_matches_actual_gpu(binar
         replay, _ = collect(process, [2600, 1550], generation=2)
         assert all(np.array_equal(a, b) for a, b in zip(frames, reversed(replay), strict=True))
     assert_ruby_transition_gpu_parity(binary, case, (951, 1120, 1260, 1380, 1550, 2600, 4110, 4450, 4530, 4649))
-
-
-@pytest.mark.parametrize('target', ['gpu', 'raster'])
-def test_product_lower_preserves_source_and_uses_independent_alpha_paints(binary, independent, target, monkeypatch, tmp_path):
-    from krok_helper.subtitle_render.engine.ruby import lower, style as qt_ruby
-    from krok_helper.subtitle_render.engine.render.elements.horizontal import layout
-    fail = lambda *a, **k: pytest.fail('legacy lower font/baseline/derivation invoked')
-    for module, names in [(lower, ['lower_rubies_for_line', 'lower_style_snapshot']),
-            (qt_ruby, ['build_ruby_font_for_text']),
-            (layout, ['resolve_display_baselines', 'lower_ruby_baseline_offset'])]:
-        for name in names: monkeypatch.setattr(module, name, fail)
-    ir = ir_for(binary, independent)
-    assert len(ir['track']['rubies']) == 4 and not ir['track']['rubies'][0].get('lower')
-    assert sum(r.get('lower', False) for r in ir['track']['rubies']) == 3
-    assert 'p05_lower_ruby' in ir['required_features'] and ir['skia_layout']['lower_ruby_schema'] == 1
-    assert all('annotation_baseline_y' not in l for l in ir['track']['lines'])
-    groups = ir['skia_layout']['lines'][0]['ruby_groups']
-    lowers = [g for g in groups if g.get('lower')]
-    assert [g['source_index'] for g in lowers] == [1, 2, 3]
-    assert all(g['paint'] == {'before': [0, 0, 255, 128], 'after': [255, 255, 0, 128]} for g in lowers)
-    with SkiaRendererProcess(binary, selection=selection(target)) as process:
-        track, style, _ = independent
-        process.configure(track, style, width=900, height=600, fps=60)
-        frames, _ = collect(process, [199, 350, 400, 450, 800, 1900, 400])
-    assert np.array_equal(frames[1], frames[2]) and np.array_equal(frames[2], frames[-1])
-    for frame, color in [(frames[0], [0, 0, 255]), (frames[-2], [255, 255, 0])]:
-        mask = np.all(frame[..., :3] == color, axis=-1) & (frame[..., 3] >= 120)
-        assert mask.sum() > 200 and frame[..., 3][mask].max() == 128
-    if target == 'gpu':
-        (tmp_path/'lower-ruby-product.json').write_text(json.dumps({
-            'sources': ir['track']['rubies'], 'layout': ir['skia_layout']['lines'],
-            'features': ir['required_features']}, sort_keys=True), encoding='utf-8')
 
 
 @pytest.mark.parametrize('target', ['gpu', 'raster'])

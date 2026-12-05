@@ -19,6 +19,9 @@ from krok_helper.subtitle_render.frontend.properties.controls.skia_thumbnail_ser
 )
 from krok_helper.subtitle_render.native.skia_thumbnails import SkiaThumbnailRenderer, crop_loop, thumbnail_style
 
+# Thumbnail/export tests drive the real Skia sidecar (default tests swap in a null renderer).
+pytestmark = pytest.mark.real_skia
+
 SIZE = (368, 122)
 
 
@@ -146,7 +149,7 @@ def test_slot_repaints_on_ready_and_falls_back_when_skia_cannot_draw(application
         slot.show("k", _Clip)
         assert slot.active and not slot.ready
         _wait(application, lambda: service.failure("k") is not None)
-        # The canvas draws its legacy mock from now on.
+        # The canvas stays empty from now on.
         assert not slot.active and slot.frame(0) is None
 
         good = SkiaThumbnailService(renderer_factory=_FakeRenderer)
@@ -161,7 +164,7 @@ def test_slot_repaints_on_ready_and_falls_back_when_skia_cannot_draw(application
         widget.deleteLater()
 
 
-def test_slot_stays_legacy_when_skia_is_not_the_active_backend(application, monkeypatch):
+def test_slot_stays_inactive_without_a_skia_sidecar(application, monkeypatch):
     from PyQt6.QtWidgets import QWidget
 
     monkeypatch.setattr(SkiaThumbnailService, "enabled", staticmethod(lambda: False))
@@ -176,7 +179,6 @@ def test_slot_stays_legacy_when_skia_is_not_the_active_backend(application, monk
 
 @pytest.fixture
 def skia_service(binary, application, monkeypatch):
-    monkeypatch.setenv("KROK_SUBTITLE_RENDER_BACKEND", "skia")
     service = SkiaThumbnailService()
     monkeypatch.setattr(service_module, "_SERVICE", service)
     try:
@@ -345,7 +347,7 @@ def test_font_sample_canvas_shows_the_skia_sample(skia_service, application):
 
     canvas = _FontSampleCanvas()
     canvas.request_sample(Style(), "japanese")
-    assert canvas._skia.active and canvas._pending_render is None
+    assert canvas._skia.active and canvas._rendering
     _wait(application, lambda: canvas._skia.ready)
     assert not canvas._rendering
     image = canvas._skia.frame(0)
@@ -355,7 +357,7 @@ def test_font_sample_canvas_shows_the_skia_sample(skia_service, application):
     canvas.deleteLater()
 
 
-def test_font_sample_falls_back_to_the_legacy_worker(application, fonts):
+def test_font_sample_stays_empty_when_skia_cannot_draw(application, fonts):
     from krok_helper.subtitle_render.frontend.properties.controls.font_preview import _FontSampleCanvas
     from krok_helper.subtitle_render.native.skia_backend import SkiaSceneUnsupportedError
 
@@ -364,8 +366,9 @@ def test_font_sample_falls_back_to_the_legacy_worker(application, fonts):
     canvas._skia._service = service
     try:
         canvas.request_sample(Style(), "japanese")
-        assert canvas._pending_render is None
-        _wait(application, lambda: canvas._pending_render is not None or canvas._active_render_task is not None)
+        assert canvas._rendering
+        _wait(application, lambda: not canvas._skia.active)
+        assert not canvas._rendering and canvas._skia.frame(0) is None
     finally:
         service.shutdown()
         canvas.deleteLater()
@@ -392,7 +395,7 @@ def test_line_band_clip_draws_the_band_around_the_sample_lyric(binary, applicati
     assert top.alpha() > 100 and top.blue() > top.red() + 40
 
 
-def test_line_band_preview_shows_skia_and_falls_back_to_the_legacy_drawing(skia_service, application):
+def test_line_band_preview_shows_skia_and_a_placeholder_while_pending(skia_service, application):
     from PyQt6.QtWidgets import QLabel
 
     from krok_helper.subtitle_render.frontend.properties import band_preview_dialog
@@ -400,8 +403,8 @@ def test_line_band_preview_shows_skia_and_falls_back_to_the_legacy_drawing(skia_
     label = QLabel()
     driver = band_preview_dialog.LineBandRealPreview(label)
     legacy = []
-    original = band_preview_dialog.real_band_pixmap
-    band_preview_dialog.real_band_pixmap = lambda *a, **k: legacy.append(a) or original(*a, **k)
+    original = band_preview_dialog.band_placeholder_pixmap
+    band_preview_dialog.band_placeholder_pixmap = lambda *a, **k: legacy.append(a) or original(*a, **k)
     try:
         driver.set_style(_band_style())
         assert legacy  # shown while the Skia frame is pending
@@ -412,5 +415,5 @@ def test_line_band_preview_shows_skia_and_falls_back_to_the_legacy_drawing(skia_
         driver.set_style(replace(_band_style(), line_band_enabled=False))
         assert len(legacy) == count + 1 and not driver._skia.active
     finally:
-        band_preview_dialog.real_band_pixmap = original
+        band_preview_dialog.band_placeholder_pixmap = original
         label.deleteLater()

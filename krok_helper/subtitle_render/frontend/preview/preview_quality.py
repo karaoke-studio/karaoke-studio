@@ -1,7 +1,7 @@
 """Backend-neutral preview quality tiers and raster target sizing.
 
-Shared by every subtitle preview path (Skia and the legacy renderers), so it
-must not import any renderer module.
+Shared by every subtitle preview path (Skia worker and the direct Quick
+preview), so it must not import any renderer module.
 """
 
 from __future__ import annotations
@@ -46,21 +46,3 @@ def preview_quality_render_scale(display_scale: float, quality: object) -> float
 _RENDER_TARGET_MAX_DIMENSION = 8192
 
 
-def preview_render_target_size(
-    logical_width: int,
-    logical_height: int,
-    device_pixel_ratio: float,
-) -> tuple[int, int, float]:
-    """Return physical image size + normalized DPR for async preview rendering."""
-    logical_w = max(int(logical_width), 1)
-    logical_h = max(int(logical_height), 1)
-    dpr = max(float(device_pixel_ratio or 1.0), 0.01)
-    dpr = min(
-        dpr,
-        _RENDER_TARGET_MAX_DIMENSION / max(logical_w, logical_h),
-    )
-    return (
-        max(int(round(logical_w * dpr)), 1),
-        max(int(round(logical_h * dpr)), 1),
-        dpr,
-    )

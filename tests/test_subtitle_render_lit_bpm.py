@@ -14,7 +14,6 @@ from krok_helper.subtitle_render.domain.models import (
     Style, resolve_lit_bpm_timing, style_from_dict, style_to_dict,
 )
 from krok_helper.subtitle_render.engine.layout.display.signal import signal_lead_in_ms
-from krok_helper.subtitle_render.engine.render.elements.signal import shape_active_index_and_phase
 from krok_helper.subtitle_render.frontend.properties.controls.lit_bpm import (
     LitBpmControls, MediaBpmWorker,
 )
@@ -30,12 +29,6 @@ def test_bpm_materializes_existing_duration_and_uses_full_count_offset(bpm, coun
     assert style.signals_duration_ms == expected + 250
     assert signal_lead_in_ms(style) == expected
     assert style.volume_duration_ms == 4000
-
-
-def test_bpm_lamp_countdown_has_one_lamp_per_quarter_note():
-    style = resolve_lit_bpm_timing(Style(lit_bpm_enabled=True, lit_bpm=120, lit_number=4))
-    assert [shape_active_index_and_phase(t, style.signals_duration_ms, 4)[0]
-            for t in (1, 501, 1001, 1501, 2000)] == [3, 2, 1, 0, -1]
 
 
 def test_old_styles_keep_manual_duration_and_bpm_styles_round_trip():

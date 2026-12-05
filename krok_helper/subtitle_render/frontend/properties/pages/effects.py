@@ -702,7 +702,7 @@ class EffectsPropertyPageBuilder:
         host._scanline_blend_pill.setCurrentItem("normal")
         bind(host._scanline_blend_pill.setToolTip, "扫字线高亮带与底层文字的混合模式（仅作用于字形内部，透明导出安全）："
             "正常=普通覆盖；滤色=只提亮不压暗、保留渐变与图片纹理；"
-            "叠加=线性减淡增强高光（仅 Skia 渲染生效）")
+            "叠加=线性减淡增强高光")
         host._scanline_blend_pill.currentItemChanged.connect(
             lambda mode: host._update_style(scanline_blend_mode=mode)
         )
@@ -863,7 +863,7 @@ class EffectsPropertyPageBuilder:
         )
         host._wipe_feather_control.set_slider_range(0, 120)
         bind(host._wipe_feather_control.setToolTip, "未唱→已唱走字交界的软边过渡宽度：0 px = 经典硬切，"
-            "调大后走字前后的切换边界呈平滑羽化过渡（仅 Skia 渲染且非「无 Wipe」模式生效）")
+            "调大后走字前后的切换边界呈平滑羽化过渡（「无 Wipe」模式下不生效）")
         host._wipe_feather_control.valueChanged.connect(
             lambda value: host._update_style(
                 wipe_feather_px=host._scanline_base_px(value)
@@ -1188,7 +1188,7 @@ class EffectsPropertyPageBuilder:
         combo.currentIndexChanged.connect(_select_filter)
         host._post_filter_kind_combo = combo
         host._post_filter_kind_combo.setMinimumWidth(120)
-        bind(host._post_filter_kind_combo.setToolTip, "画面后期滤镜（仅 Skia 渲染生效，透明导出安全）：作用于文字本体与字内"
+        bind(host._post_filter_kind_combo.setToolTip, "画面后期滤镜（透明导出安全）：作用于文字本体与字内"
             "扫字高亮带，行背景带、烈焰棒/水泡、粒子、音量柱与指示灯不受影响。")
         host._post_filter_trigger_pill = PropertyPageNavigation(section, compact=True)
         for label, trigger_key in POST_FILTER_TRIGGER_OPTIONS:

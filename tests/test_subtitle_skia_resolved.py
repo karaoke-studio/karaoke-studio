@@ -1,7 +1,5 @@
 """P05 final IR: real glyph drawing, timing authority and stale-input rejection."""
-import copy
 from dataclasses import replace
-import json
 from pathlib import Path
 
 import numpy as np
@@ -56,34 +54,6 @@ def test_skia_scene_preparation_does_not_retain_transient_layout_plan(binary, pr
     monkeypatch.setattr(orchestrator, 'store_track_layout_plan', unexpected_cache_access)
     first = ir_for(binary, project)
     assert ir_for(binary, project)['skia_layout'] == first['skia_layout']
-
-
-@pytest.mark.parametrize('target', ['gpu', 'raster'])
-def test_canonical_ir_draws_shaped_cells_and_keeps_seek_stable(binary, project, target, monkeypatch, tmp_path):
-    from krok_helper.subtitle_render.engine.render import render_ir
-    from krok_helper.subtitle_render.engine.layout.line import qt_geometry
-    from krok_helper.subtitle_render.engine.text import metrics as qt_metrics
-    fail = lambda *a, **k: pytest.fail('Qt-backed layout was called')
-    monkeypatch.setattr(render_ir, 'build_track_layout_plan', fail)
-    monkeypatch.setattr(qt_geometry, 'resolved_char_intervals_for_line', fail)
-    monkeypatch.setattr(qt_metrics, 'QFontMetrics', fail)
-    monkeypatch.setattr(qt_metrics, 'QPainterPath', fail)
-    with SkiaRendererProcess(binary, selection=selection(target)) as process:
-        configured = process.configure(*project, width=640, height=360, fps=60)
-        assert configured['backend_info']['profile'] == 'p05_resolved_horizontal'
-        frames, _ = collect(process, [100, 800, 1900, 800])
-        assert np.array_equal(frames[1], frames[3])
-        assert not np.array_equal(frames[1], frames[2])
-        assert frames[1][..., 3].max() == 255
-    ir = ir_for(binary, project)
-    cells = ir['skia_layout']['lines'][0]['cells']
-    # fi remains one authored timing unit, drawn from nominal f/i glyphs (cell_glyph_schema=1).
-    assert len(cells) == len(project[0].lines[0].chars)
-    assert [(g['cluster_start'], g['cluster_end']) for g in cells[4]['metrics']['glyphs']] == [(0, 1), (1, 2)]
-    assert cells[3]['metrics']['glyphs'][0]['cluster_end'] == 3
-    if target == 'gpu':
-        (tmp_path / 'resolved-layout.json').write_text(json.dumps({'cells': cells,
-            'intervals': ir['track']['lines'][0]['resolved_intervals']}, sort_keys=True), encoding='utf-8')
 
 
 def test_canonical_metrics_allocate_shared_timing_and_emit_final_geometry(binary, project):

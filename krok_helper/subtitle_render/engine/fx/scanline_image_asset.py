@@ -36,16 +36,6 @@ def set_scanline_image_search_roots(paths: list[Path] | None) -> None:
     _resolve_memo.clear()
 
 
-def scanline_image_search_roots() -> list[Path]:
-    return list(_SEARCH_ROOTS)
-
-
-def clear_scanline_image_resolve_memo() -> None:
-    """丢弃路径解析的短时记忆（素材缓存整体失效时一起清）。"""
-
-    _resolve_memo.clear()
-
-
 def resolve_scanline_image_path(stored: str) -> Optional[str]:
     """素材路径解析：绝对路径优先，失效时按工程目录 basename 回退。
 

@@ -33,7 +33,6 @@ from krok_helper.subtitle_render.engine.export.encoder_select import (
     is_termuxva_mode,
     video_encoder_options,
 )
-from krok_helper.subtitle_render.engine.render.render_bands import packed_offsets
 from krok_helper.subtitle_render.engine.export.render_job import (
     OUTPUT_FORMAT_MP4,
     OUTPUT_FORMAT_MOV_QTRLE,
@@ -97,7 +96,7 @@ def transparent_background_chain(job: RenderJob, duration_seconds: float) -> str
 
     Alpha formats (transparent PNG sequence / QuickTime Animation MOV) skip the
     background input entirely; the subtitle layer is overlaid onto this source
-    so the strip/bands packing optimizations keep working unchanged.
+    so the same overlay graph serves every format.
     """
 
     return (
@@ -210,32 +209,6 @@ def background_scale_chain(job: RenderJob, duration_seconds: float) -> str:
         f"pad={job.width}:{job.height}:(ow-iw)/2:(oh-ih)/2:color=black,"
         f"{hold}{resample},{tail}trim=duration={duration_seconds:.6f},setpts=PTS-STARTPTS[bg];"
     )
-
-
-def bands_filter_graph(
-    job: RenderJob,
-    duration_seconds: float,
-    bands: list[tuple[int, int]],
-    plan: RollTimelinePlan | None = None,
-) -> str:
-    """Restore packed subtitle bands to their original vertical positions."""
-
-    offsets = packed_offsets(bands)
-    n = len(bands)
-    bg, _unused_inputs = background_graph(job, duration_seconds, plan)
-    ov = "[0:v:0]format=rgba,setpts=PTS-STARTPTS[ov];"
-    split = "[ov]split=" + str(n) + "".join(f"[p{i}]" for i in range(n)) + ";"
-    crops = "".join(
-        f"[p{i}]crop={job.width}:{height}:0:{off}[c{i}];"
-        for i, ((_top, height), off) in enumerate(zip(bands, offsets))
-    )
-    chain = ""
-    previous = "[bg]"
-    for index, (top, _height) in enumerate(bands):
-        output = "[v]" if index == n - 1 else f"[o{index}]"
-        chain += f"{previous}[c{index}]overlay=0:{top}:format=auto{output};"
-        previous = output
-    return (bg + ov + split + crops + chain).rstrip(";")
 
 
 # ---------------------------------------------------------------------------
@@ -916,8 +889,6 @@ def build_render_command(
     job: RenderJob,
     *,
     duration_ms: int | None = None,
-    strip: tuple[int, int] | None = None,
-    bands: list[tuple[int, int]] | None = None,
     preview_image_path: Path | None = None,
     preview_width: int | None = None,
 ) -> list[str]:
@@ -936,19 +907,12 @@ def build_render_command(
     )
     output_seconds = selected.duration_seconds if selected else duration_seconds
     roll_plan = resolve_roll_timeline(job)
-    overlay_y = 0
     pipe_w, pipe_h = job.width, job.height
-    if bands is not None:
-        pipe_h = sum(height for _top, height in bands)
-        filter_graph = bands_filter_graph(job, duration_seconds, bands, roll_plan)
-    else:
-        if strip is not None:
-            overlay_y, pipe_h = strip
-        filter_graph = (
-            background_graph(job, duration_seconds, roll_plan)[0]
-            + "[0:v:0]format=rgba,setpts=PTS-STARTPTS[ov];"
-            + f"[bg][ov]overlay=0:{overlay_y}:format=auto[v]"
-        )
+    filter_graph = (
+        background_graph(job, duration_seconds, roll_plan)[0]
+        + "[0:v:0]format=rgba,setpts=PTS-STARTPTS[ov];"
+        + "[bg][ov]overlay=0:0:format=auto[v]"
+    )
     video_label = "[v]"
     if preview_image_path is not None:
         preview_width = resolved_preview_width(job.width, preview_width)

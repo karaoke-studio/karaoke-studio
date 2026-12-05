@@ -1,7 +1,6 @@
 """Analytic outline checks: overlaps are ink, counters are empty at every axis value."""
 from __future__ import annotations
 
-import os
 
 import numpy as np
 import pytest
@@ -98,35 +97,3 @@ def test_variable_outline_pixels_cpu(overlap_variable_font, weight):
     _assert_outline_pixels(image, weight)
 
 
-@pytest.mark.skipif(os.name != "nt", reason="DirectWrite requires Windows")
-@pytest.mark.parametrize("force_warp", [False, True])
-def test_variable_outline_pixels_gpu(overlap_variable_font, force_warp):
-    from krok_helper.subtitle_render.domain.models import Style
-    from krok_helper.subtitle_render.domain.timing import TimingChar, TimingLine, TimingTrack
-    from krok_helper.subtitle_render.native.backend import (
-        NativeRendererProcess, SharedFrameRingReader, resolve_native_renderer_path,
-    )
-    from krok_helper.subtitle_render.engine.render.render_ir import build_style_patch_ir
-    if resolve_native_renderer_path() is None:
-        pytest.skip("Native renderer is not built")
-    track = TimingTrack(lines=[TimingLine(chars=[TimingChar("A", 0)], end_ms=2000)])
-    with NativeRendererProcess(response_timeout_s=30) as renderer:
-        for index, weight in enumerate((400, 650, 900, 400)):
-            style = Style(font_family=overlap_variable_font,
-                          font_family_latin=overlap_variable_font,
-                          font_size_px=200, font_reference_height=360,
-                          font_weight=weight, stroke_width_px=0,
-                          line_y_position="center", line_horizontal_layout="center",
-                          decoration_kind="none", line_lead_in_ms=0, line_tail_ms=0)
-            if index == 0:
-                renderer.configure_gpu(track, style, width=640, height=360, fps=60,
-                                       duration_ms=2000, worker_count=1,
-                                       defer_followers=True, force_warp=force_warp)
-            else:
-                renderer.configure_style_gpu(build_style_patch_ir(
-                    track, style, width=640, height=360, fps=60, duration_ms=2000,
-                ), worker_count=1, force_warp=force_warp)
-            event = renderer.render_gpu_frame(1000, force_warp=force_warp)
-            with SharedFrameRingReader.from_event(event) as reader:
-                image = reader.read_qimage(event).copy()
-            _assert_outline_pixels(image, weight)

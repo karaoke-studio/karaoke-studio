@@ -5,7 +5,10 @@ import numpy as np
 import pytest
 
 from test_subtitle_skia_print_filters import (
-    application, binary, print_font, source, frames,
+    application,
+    binary,
+    source,
+    frames,
     test_print_filter_project_round_trip as check_project,
     test_print_filter_property_panel_round_trip as check_panel,
     test_print_filter_zero_strength_and_trigger_windows_are_exact_noops as check_triggers,
@@ -86,26 +89,6 @@ def test_analog_trigger_windows_and_zero_strength(binary, kind, target):
 @pytest.mark.parametrize('target', ['gpu', 'raster'])
 def test_analog_material_feather_and_scene_reconfiguration(binary, kind, target):
     check_composition(binary, kind, target)
-
-
-@pytest.mark.parametrize('kind', KINDS)
-def test_analog_thumbnail_is_premultiplied_seek_stable_and_time_driven(kind):
-    from PyQt6.QtGui import QColor, QImage, QPainter
-    from krok_helper.subtitle_render.frontend.properties.controls.analog_filter_preview import render_analog_preview
-    image = QImage(96, 64, QImage.Format.Format_RGBA8888_Premultiplied)
-    image.fill(0)
-    painter = QPainter(image)
-    painter.fillRect(30, 20, 30, 25, QColor(144, 144, 144, 128))
-    painter.end()
-    def raw(img):
-        return np.frombuffer(img.constBits().asstring(img.sizeInBytes()), np.uint8).reshape(64, 96, 4)
-    a = raw(render_analog_preview(image, kind, .85, .65, .42, 500))
-    b = raw(render_analog_preview(image, kind, .85, .65, .42, 1500))
-    assert not np.array_equal(a, raw(image)) and not np.array_equal(a, b)
-    assert np.array_equal(a, raw(render_analog_preview(image, kind, .85, .65, .42, 500)))
-    assert (a[..., :3] <= a[..., 3:]).all()
-    assert not a[:10].any() and not a[:, :10].any()
-    assert render_analog_preview(image, kind, 0, .65, .42, 500) is image
 
 
 @pytest.mark.parametrize('kind', KINDS)

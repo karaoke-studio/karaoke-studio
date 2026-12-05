@@ -8,18 +8,17 @@ from __future__ import annotations
 
 import math
 from collections import OrderedDict
-from contextlib import contextmanager
 from contextvars import ContextVar
 from threading import Lock
-from typing import Callable, Iterator, Optional
+from typing import (
+    Callable,
+    Optional,
+)
 
 from PyQt6.QtCore import QPointF, QRectF
 from PyQt6.QtGui import QColor, QBrush, QImage, QLinearGradient, QRadialGradient, QTransform
 
 from krok_helper.subtitle_render.domain.paint import (
-    GLASS_MATERIAL_KINDS,
-    GRADIENT_FILL_MODES,
-    KaraokeColorState,
     PaintFill,
     effective_gradient_angle_deg,
 )
@@ -42,13 +41,6 @@ HARD_BAND_BRUSH_CACHE: "OrderedDict[tuple, QBrush]" = OrderedDict()
 IMAGE_FILL_LOCK = Lock()
 
 
-def clear_fill_caches() -> None:
-    with IMAGE_FILL_LOCK:
-        IMAGE_FILL_CACHE.clear()
-        IMAGE_BRUSH_CACHE.clear()
-        HARD_BAND_BRUSH_CACHE.clear()
-
-
 def fill_brush_rect(
     fill: PaintFill,
     rect: QRectF,
@@ -68,20 +60,6 @@ MaterialBrushFactory = Callable[[PaintFill, QRectF], Optional[QBrush]]
 _MATERIAL_BRUSH_FACTORY: ContextVar[Optional[MaterialBrushFactory]] = ContextVar(
     "material_brush_factory", default=None
 )
-
-
-@contextmanager
-def material_brush_override(factory: Optional[MaterialBrushFactory]) -> Iterator[None]:
-    """Let an editor preview draw ``material`` fills (Skia-only) on this thread.
-
-    Production rendering never sets a factory, so the CPU Painter keeps its
-    solid base-color fallback for materials.
-    """
-    token = _MATERIAL_BRUSH_FACTORY.set(factory)
-    try:
-        yield
-    finally:
-        _MATERIAL_BRUSH_FACTORY.reset(token)
 
 
 def brush_for_fill(fill: PaintFill, rect: QRectF) -> QBrush:
@@ -108,29 +86,6 @@ def brush_for_fill(fill: PaintFill, rect: QRectF) -> QBrush:
     return QBrush(valid_color(fill.color, "#FFFFFF"))
 
 
-def fill_is_alpha(fill: PaintFill) -> bool:
-    """Return whether N3 protects the glyph body from its primary edge."""
-    if fill.mode == "image":
-        return True
-    if (
-        fill.mode == "material"
-        and fill.material_kind in GLASS_MATERIAL_KINDS
-        and _MATERIAL_BRUSH_FACTORY.get() is not None
-    ):
-        # Previews that draw glass draw it see-through, as Skia does.
-        return True
-    if fill.mode in {"gradient_horizontal", "gradient_vertical", "gradient_radial"}:
-        colors = [color for _position, color in gradient_stops(fill)]
-    elif fill.mode == "split_vertical":
-        colors = [color for _position, color in split_gradient_stops(fill)]
-    else:
-        colors = [fill.color]
-        if (fill.mode == "material" and fill.material_kind == "inverse_grunge"
-                and fill.material_spot_color is not None and _MATERIAL_BRUSH_FACTORY.get() is not None):
-            colors.append(fill.material_spot_color)
-    return any(valid_color(color, fill.color).alpha() < 255 for color in colors)
-
-
 def cached_image_brush(path: str, scale_pct: int) -> QBrush | None:
     signature = image_file_signature(path)
     if signature is None:
@@ -155,14 +110,6 @@ def cached_image_brush(path: str, scale_pct: int) -> QBrush | None:
         while len(IMAGE_BRUSH_CACHE) > IMAGE_FILL_CACHE_MAX:
             IMAGE_BRUSH_CACHE.popitem(last=False)
     return QBrush(brush)
-
-
-def anchor_texture_brush(brush: QBrush, rect: QRectF) -> QBrush:
-    anchored = QBrush(brush)
-    transform = QTransform(anchored.transform())
-    transform.translate(rect.left(), rect.top())
-    anchored.setTransform(transform)
-    return anchored
 
 
 def cached_fill_image(signature: tuple[str, int, int]) -> QImage | None:
@@ -347,15 +294,6 @@ def fill_signature(fill: PaintFill) -> tuple:
         fill.material_scale_pct,
         fill.material_spot_color,
         fill.material_size_pct,
-    )
-
-
-def karaoke_state_signature(state: KaraokeColorState) -> tuple:
-    return (
-        fill_signature(state.text),
-        fill_signature(state.stroke),
-        fill_signature(state.stroke2),
-        fill_signature(state.shadow),
     )
 
 

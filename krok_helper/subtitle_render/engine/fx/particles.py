@@ -32,7 +32,6 @@ from krok_helper.subtitle_render.domain.models import (
     Style,
     clamp_particle_speed_pct,
     effective_karaoke_scanline,
-    normalize_glow_concentration_level,
     particle_color_style,
 )
 from krok_helper.subtitle_render.domain.timing import (
@@ -1950,10 +1949,6 @@ _SPRITE_FOR_KIND = {
     "shockwave": "ring",
     "spark": "dot",
 }
-
-
-def sprite_for_kind(kind: str) -> str:
-    return _SPRITE_FOR_KIND.get(kind, "star4")
 
 
 # ---------------------------------------------------------------------------

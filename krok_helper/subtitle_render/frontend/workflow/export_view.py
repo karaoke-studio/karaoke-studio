@@ -581,11 +581,7 @@ class ExportWorkspaceControls:
     crf_spin: FluentSpinBox
     bitrate_spin: FluentSpinBox
     quality_label: CaptionLabel
-    render_workers_combo: FluentComboBox
-    native_check: CheckBox
-    skia_backend_check: CheckBox
     gpu_preview_check: CheckBox
-    gpu_direct_present_check: CheckBox
     gpu_export_check: CheckBox
     monitor_card: SimpleCardWidget
     monitor_layout: QVBoxLayout
@@ -626,12 +622,7 @@ class ExportWorkspaceView(WorkflowLanguageMixin, QWidget):
         self,
         *,
         fps_options: Sequence[int],
-        render_worker_options: Sequence[int],
         gpu_preview_checked: bool,
-        gpu_controls_visible: bool,
-        gpu_direct_present_checked: bool = True,
-        skia_backend_visible: bool = False,
-        skia_backend_checked: bool = False,
         parent: Optional[QWidget] = None,
     ) -> None:
         super().__init__(parent)
@@ -898,50 +889,17 @@ class ExportWorkspaceView(WorkflowLanguageMixin, QWidget):
         quality_row.addWidget(quality_box)
         params_layout.addLayout(quality_row)
 
-        render_workers_combo = FluentComboBox()
-        render_workers_combo.setMinimumHeight(32)
-        add_choice(render_workers_combo, "自动（最多 8 进程）", userData=0)
-        for workers in render_worker_options[1:]:
-            add_choice(render_workers_combo, "{workers} 进程", userData=workers, workers=workers)
-        bind(render_workers_combo.setToolTip, "字幕帧渲染进程数。12/16 适合核心数较多且内存充足的电脑；"
-            "进程越多不一定越快，且会明显增加内存占用。")
-        render_workers_box = make_labeled_export_control(
-            "渲染进程",
-            render_workers_combo,
-            theme_labels,
-        )
-        # Skia 导出不使用多进程 Painter；控件保留以兼容旧偏好读写，但不再展示。
-        render_workers_box.setVisible(False)
-        params_layout.addWidget(render_workers_box)
         settings_layout.addWidget(params_card)
 
         # 显式 parent 防止可见 CheckBox 在加入布局前短暂成为顶层窗口。
-        native_check = caption(CheckBox("实验：使用 native 字幕渲染器导出", settings_col))
-        native_check.setChecked(False)
-        native_check.setEnabled(False)
-        native_check.setVisible(False)
-        bind(native_check.setToolTip, "native 字幕渲染器暂时停用。")
-        skia_backend_check = caption(CheckBox("使用 Skia 后端", settings_col))
-        skia_backend_check.setChecked(skia_backend_checked)
-        skia_backend_check.setVisible(skia_backend_visible)
         gpu_preview_check = caption(CheckBox("使用 GPU 渲染字幕预览", settings_col))
         gpu_preview_check.setChecked(gpu_preview_checked)
-        gpu_preview_check.setVisible(gpu_controls_visible)
         bind(gpu_preview_check.setToolTip, "开启后使用 GPU 渲染字幕预览，关闭后使用 CPU（Skia Raster）。")
-        gpu_direct_present_check = caption(CheckBox("GPU 直画上屏（建议开启）", settings_col))
-        gpu_direct_present_check.setChecked(gpu_direct_present_checked)
-        gpu_direct_present_check.setVisible(gpu_controls_visible)
-        bind(gpu_direct_present_check.setToolTip, "字幕层由 GPU 直接合成到预览窗口（零回读，最流畅）；"
-            "失败时自动回退到上一项的 shared-memory 路径。")
         gpu_export_check = caption(CheckBox("使用 GPU 渲染字幕导出", settings_col))
-        gpu_export_check.setChecked(gpu_controls_visible)
-        gpu_export_check.setVisible(gpu_controls_visible)
+        gpu_export_check.setChecked(True)
         bind(gpu_export_check.setToolTip, "仅控制字幕渲染。视频仍由所选编码器输出。")
-        settings_layout.addWidget(skia_backend_check)
         settings_layout.addWidget(gpu_preview_check)
-        settings_layout.addWidget(gpu_direct_present_check)
         settings_layout.addWidget(gpu_export_check)
-        settings_layout.addWidget(native_check)
         settings_layout.addStretch(1)
 
         monitor_card = SimpleCardWidget()
@@ -1039,11 +997,7 @@ class ExportWorkspaceView(WorkflowLanguageMixin, QWidget):
             crf_spin=crf_spin,
             bitrate_spin=bitrate_spin,
             quality_label=quality_label,
-            render_workers_combo=render_workers_combo,
-            native_check=native_check,
-            skia_backend_check=skia_backend_check,
             gpu_preview_check=gpu_preview_check,
-            gpu_direct_present_check=gpu_direct_present_check,
             gpu_export_check=gpu_export_check,
             monitor_card=monitor_card,
             monitor_layout=monitor_layout,

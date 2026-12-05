@@ -159,38 +159,6 @@ def test_long_subtitle_source_name_does_not_expand_workspace(qapp, monkeypatch):
         qapp.processEvents()
 
 
-@pytest.mark.parametrize("asynchronous", [False, True])
-def test_track_row_badges_refresh_with_layout(qapp, monkeypatch, asynchronous):
-    """同步加载与后台样式刷新都安装最终行位，不保留上一套布局的标签。"""
-    win = _make_window(qapp, monkeypatch)
-    track = TimingTrack(lines=[
-        TimingLine(chars=[TimingChar(str(i), 1000 + i * 3000)], end_ms=2000 + i * 3000)
-        for i in range(3)
-    ])
-    try:
-        win._timing_track = track
-        win._tracks_view.set_tracks([("主字幕", track)])
-        for count in (2, 3):
-            win._style = Style(dual_line_layout=True, line_alignments=["center"] * count)
-            if asynchronous:
-                win._refresh_tracks_view_windows_async()
-                deadline = time.monotonic() + 10
-                while win._tracks_window_worker_busy and time.monotonic() < deadline:
-                    QTest.qWait(10)
-                assert not win._tracks_window_worker_busy
-            else:
-                win._refresh_tracks_view_windows()
-            blocks = win._tracks_view._lanes[0].blocks
-            assert all(block.display_row is not None for block in blocks)
-            assert all(block.display_row.count == count for block in blocks)
-            assert blocks[1].display_row.label == f"2/{count}"
-            assert len(win._tracks_view._windows[0]) == 3
-    finally:
-        win.close()
-        win.deleteLater()
-        qapp.processEvents()
-
-
 def _settle_watch_digest(runtime: SubtitleSourceWatchRuntime) -> None:
     """Commit pending digests the way the window's worker callback does."""
     plan = SubtitleSourceWatchRuntime.prepare_watch_sync(runtime.watch_entries())
@@ -352,6 +320,7 @@ def test_margin_check_waits_for_tracks_window_refresh(qapp, monkeypatch):
 def test_margin_check_runs_when_tracks_window_idle(qapp, monkeypatch):
     """无占用（macOS 同步路径 / 空闲）时余白检查照常直启。"""
     win = _make_window(qapp, monkeypatch)
+    _use_fake_skia_diagnostics(monkeypatch, win)
     win._timing_track = TimingTrack(
         lines=[TimingLine(chars=[TimingChar("A", 1000)], end_ms=2000)]
     )
@@ -2609,12 +2578,6 @@ def test_export_tab_builds_render_job_from_loaded_media(qapp, monkeypatch, tmp_p
     win._export_encoder_combo.setCurrentIndex(win._export_encoder_combo.findData("nvenc"))
     win._export_preset_combo.setCurrentText("slow")
     win._export_crf_spin.setValue(23)
-    win._export_render_workers_combo.setCurrentIndex(
-        win._export_render_workers_combo.findData(16)
-    )
-    blocked = win._export_native_check.blockSignals(True)
-    win._export_native_check.setChecked(True)
-    win._export_native_check.blockSignals(blocked)
     job = win._build_render_job()
 
     assert job.background_video_path == video
@@ -2627,10 +2590,6 @@ def test_export_tab_builds_render_job_from_loaded_media(qapp, monkeypatch, tmp_p
     assert job.encoder_mode == "nvenc"
     assert job.preset == "slow"
     assert job.crf == 23
-    # Skia 导出不用多进程 Painter：隐藏的进程数选择只保留偏好，不进入任务。
-    assert job.render_workers is None
-    assert job.use_skia_backend is True
-    assert job.native_export_enabled is False
     # 2026-12-05 起三平台默认 Skia GPU 字幕导出。
     assert job.gpu_export_enabled is True
 
@@ -2925,7 +2884,6 @@ def test_window_shell_components_present(qapp, monkeypatch):
     assert win._export_encoder_combo is not None
     assert win._export_preset_combo is not None
     assert win._export_crf_spin.value() == 18
-    assert win._export_native_check is not None
     assert isinstance(win._bottom_navigation, WorkspaceSwitcher)
     assert isinstance(win._export_dir_edit, LineEdit)
     assert isinstance(win._export_name_edit, LineEdit)
@@ -3003,6 +2961,33 @@ def test_preview_window_button_is_anchored_to_preview_tab_only(qapp, monkeypatch
     win.close()
 
 
+class _FakeSkiaDiagnostics:
+    """Skia 诊断测量桩：余白与时间诊断各由一个可替换的函数给出。"""
+
+    def __init__(self, margins=None, timing=None):
+        self.margins = margins or (lambda *_args: [])
+        self.timing = timing or (lambda *_args: [])
+
+    def margin_warnings(self, track, style, width, height):
+        return self.margins(track, style, width, height)
+
+    def timing_diagnostics(self, width, height, track, style):
+        return self.timing(width, height, track, style)
+
+
+def _use_fake_skia_diagnostics(monkeypatch, win, **kwargs):
+    """让窗口的余白检查改用测量桩，并跳过 GUI 线程的字体准备。"""
+    fake = _FakeSkiaDiagnostics(**kwargs)
+    original = win._skia_editor_measurements
+    monkeypatch.setattr(
+        win,
+        "_skia_editor_measurements",
+        lambda consumer: fake if consumer == "diagnostics" else original(consumer),
+    )
+    monkeypatch.setattr(win, "_skia_editor_fonts_pending", lambda *_args: False)
+    return fake
+
+
 def _drain_margin_check(win, qapp, timeout_s: float = 5.0) -> None:
     """等待余白检查后台线程完成并把结果送回 GUI 线程。
 
@@ -3038,15 +3023,8 @@ def test_layout_issue_button_lists_and_jumps_to_problem_line(qapp, monkeypatch):
         left=-20,
         right=1940,
     )
-    monkeypatch.setattr(
-        mw,
-        "check_layout_margins",
-        lambda _track, _style, _width: [warning],
-    )
-    monkeypatch.setattr(
-        mw,
-        "layout_timing_diagnostics_for_style",
-        lambda *_args: [],
+    diagnostics = _use_fake_skia_diagnostics(
+        monkeypatch, win, margins=lambda *_args: [warning]
     )
     toast_calls: list[dict] = []
     monkeypatch.setattr(
@@ -3105,16 +3083,8 @@ def test_layout_issue_button_lists_and_jumps_to_problem_line(qapp, monkeypatch):
         summary="第 2 行退场被提前",
         detail="基础自动窗口：00:03.000 – 00:06.000\n最终消费窗口：00:03.000 – 00:05.100",
     )
-    monkeypatch.setattr(
-        mw,
-        "check_layout_margins",
-        lambda _track, _style, _width: [],
-    )
-    monkeypatch.setattr(
-        mw,
-        "layout_timing_diagnostics_for_style",
-        lambda *_args: [timing],
-    )
+    diagnostics.margins = lambda *_args: []
+    diagnostics.timing = lambda *_args: [timing]
     # 换桩后清逐轨结果缓存：缓存按输入签名复用，monkeypatch 打破了
     # 「结果纯函数于输入」的假设，需显式作废。
     win._layout_issue_cache.clear()
@@ -3125,16 +3095,7 @@ def test_layout_issue_button_lists_and_jumps_to_problem_line(qapp, monkeypatch):
     assert "时间窗口自动压缩" in dialog._list_widget.item(0).text()
     assert "最终消费窗口" in dialog._detail.toPlainText()
 
-    monkeypatch.setattr(
-        mw,
-        "check_layout_margins",
-        lambda _track, _style, _width: [],
-    )
-    monkeypatch.setattr(
-        mw,
-        "layout_timing_diagnostics_for_style",
-        lambda *_args: [],
-    )
+    diagnostics.timing = lambda *_args: []
     win._layout_issue_cache.clear()
     win._check_layout_margins()
     _drain_margin_check(win, qapp)
@@ -3161,7 +3122,7 @@ def test_collect_layout_issues_caches_by_layout_signature(qapp, monkeypatch):
     win._apply_timing_track(track, None)
     calls: list[tuple] = []
 
-    def counting_check(source_track, source_style, width):
+    def counting_check(source_track, source_style, width, height):
         calls.append(("margin", source_style.stroke_color, source_style.font_size_px))
         return [
             mw.LayoutMarginWarning(
@@ -3169,15 +3130,12 @@ def test_collect_layout_issues_caches_by_layout_signature(qapp, monkeypatch):
             )
         ]
 
-    monkeypatch.setattr(mw, "check_layout_margins", counting_check)
-    monkeypatch.setattr(
-        mw, "layout_timing_diagnostics_for_style", lambda *_args: []
-    )
+    skia = _FakeSkiaDiagnostics(margins=counting_check)
 
     style_paint = Style()
     style_paint.stroke_color = "#112233"
     first = win._collect_layout_issues(
-        tracks=[track], style=style_paint, logical_w=1920, logical_h=1080
+        tracks=[track], style=style_paint, logical_w=1920, logical_h=1080, skia=skia
     )
     assert calls, "首次收集必须真正执行测量"
 
@@ -3185,7 +3143,7 @@ def test_collect_layout_issues_caches_by_layout_signature(qapp, monkeypatch):
     style_repaint = Style()
     style_repaint.stroke_color = "#445566"
     second = win._collect_layout_issues(
-        tracks=[track], style=style_repaint, logical_w=1920, logical_h=1080
+        tracks=[track], style=style_repaint, logical_w=1920, logical_h=1080, skia=skia
     )
     assert len(calls) == 1, "纯绘制字段变化不应触发诊断重算"
     assert second == first
@@ -3195,7 +3153,7 @@ def test_collect_layout_issues_caches_by_layout_signature(qapp, monkeypatch):
     style_layout.stroke_color = "#445566"
     style_layout.font_size_px = style_layout.font_size_px + 10
     win._collect_layout_issues(
-        tracks=[track], style=style_layout, logical_w=1920, logical_h=1080
+        tracks=[track], style=style_layout, logical_w=1920, logical_h=1080, skia=skia
     )
     assert len(calls) == 2, "布局字段变化必须作废缓存重算"
 
@@ -3207,7 +3165,7 @@ def test_collect_layout_issues_caches_by_layout_signature(qapp, monkeypatch):
         TitleOverlay(enabled=True, text_template="副标题 {artist}")
     ]
     win._collect_layout_issues(
-        tracks=[track], style=style_title, logical_w=1920, logical_h=1080
+        tracks=[track], style=style_title, logical_w=1920, logical_h=1080, skia=skia
     )
     style_fx = Style()
     style_fx.font_size_px = style_layout.font_size_px
@@ -3217,7 +3175,7 @@ def test_collect_layout_issues_caches_by_layout_signature(qapp, monkeypatch):
     style_fx.lit_appearance_mode = "custom"
     style_fx.lit_auto_size_ratio_pct = 80
     win._collect_layout_issues(
-        tracks=[track], style=style_fx, logical_w=1920, logical_h=1080
+        tracks=[track], style=style_fx, logical_w=1920, logical_h=1080, skia=skia
     )
     assert len(calls) == 2, "标题/音量柱外观/指示灯外观编辑不应触发诊断重算"
 
@@ -3226,35 +3184,26 @@ def test_collect_layout_issues_caches_by_layout_signature(qapp, monkeypatch):
     style_signal.font_size_px = style_layout.font_size_px
     style_signal.volume_enabled = not Style().volume_enabled
     win._collect_layout_issues(
-        tracks=[track], style=style_signal, logical_w=1920, logical_h=1080
+        tracks=[track], style=style_signal, logical_w=1920, logical_h=1080, skia=skia
     )
     assert len(calls) == 3, "音量柱开关改变信号窗口，必须重算"
 
     # 轨道内容变化同样作废缓存。
     track.lines[0].end_ms = 3_000
     win._collect_layout_issues(
-        tracks=[track], style=style_signal, logical_w=1920, logical_h=1080
+        tracks=[track], style=style_signal, logical_w=1920, logical_h=1080, skia=skia
     )
     assert len(calls) == 4, "轨道内容变化必须作废缓存重算"
     win.close()
 
 
-def test_collect_layout_issues_measures_with_skia_and_falls_back(qapp, monkeypatch):
-    """Skia 渲染时诊断按 Skia 几何测量；Skia 测不了的工程回退旧口径，两种口径不共用缓存。"""
+def test_collect_layout_issues_measures_with_skia_only(qapp, monkeypatch):
+    """诊断只按 Skia 几何测量；无测量或 Skia 测量失败时不报条目，两种结果不共用缓存。"""
     win = _make_window(qapp, monkeypatch)
     track = TimingTrack(
         lines=[TimingLine(chars=[TimingChar(text="あ", start_ms=1_000)], end_ms=2_000)]
     )
     win._apply_timing_track(track, None)
-    painter_calls: list[str] = []
-    monkeypatch.setattr(
-        mw,
-        "check_layout_margins",
-        lambda *_args: painter_calls.append("margin") or [],
-    )
-    monkeypatch.setattr(
-        mw, "layout_timing_diagnostics_for_style", lambda *_args: []
-    )
     skia_warning = mw.LayoutMarginWarning(
         line_index=0, text="あ", level="overflow", left=-5, right=1925
     )
@@ -3267,42 +3216,38 @@ def test_collect_layout_issues_measures_with_skia_and_falls_back(qapp, monkeypat
         def timing_diagnostics(self, *_args):
             return []
 
-    class UnsupportedSkia:
+    class FailingSkia:
         def margin_warnings(self, *_args):
-            raise ValueError("Skia 暂不支持当前工程")
+            raise ValueError("Skia 测量失败")
 
         def timing_diagnostics(self, *_args):
-            raise AssertionError("margin failure already fell back")
+            raise AssertionError("margin failure already ended the measurement")
 
     style = Style()
-    legacy = win._collect_layout_issues(
+    unmeasured = win._collect_layout_issues(
         tracks=[track], style=style, logical_w=1920, logical_h=1080
     )
-    assert legacy == [] and painter_calls == ["margin"]
+    assert unmeasured == []
 
     measured = win._collect_layout_issues(
         tracks=[track], style=style, logical_w=1920, logical_h=1080, skia=Skia()
     )
     assert [issue.warning for issue in measured] == [skia_warning]
-    assert painter_calls == ["margin"]
 
     win._layout_issue_cache.clear()
-    fallback = win._collect_layout_issues(
+    failed = win._collect_layout_issues(
         tracks=[track],
         style=style,
         logical_w=1920,
         logical_h=1080,
-        skia=UnsupportedSkia(),
+        skia=FailingSkia(),
     )
-    assert fallback == [] and painter_calls == ["margin", "margin"]
+    assert failed == []
     win.close()
 
 
-def test_skia_editor_measurements_follow_the_active_backend(qapp, monkeypatch):
+def test_skia_editor_measurements_share_one_metrics_session(qapp, monkeypatch):
     win = _make_window(qapp, monkeypatch)
-    monkeypatch.setenv("KROK_SUBTITLE_RENDER_BACKEND", "native")
-    assert win._skia_editor_measurements("windows") is None
-    monkeypatch.setenv("KROK_SUBTITLE_RENDER_BACKEND", "skia")
     windows = win._skia_editor_measurements("windows")
     diagnostics = win._skia_editor_measurements("diagnostics")
     assert windows is not None and diagnostics is not None

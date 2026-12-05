@@ -137,12 +137,8 @@ from krok_helper.subtitle_render.engine.layout.display.diagnostics import (
     layout_pass,
 )
 from krok_helper.subtitle_render.engine.layout.line_locator import line_locators
-from krok_helper.subtitle_render.engine.render.adapters.layout_diagnostics import (
-    check_layout_margins,
-    timeline_display_for_style,
-    layout_timing_diagnostics_for_style,
-)
 from krok_helper.subtitle_render.engine.layout.display.timeline_display import (
+    TimelineDisplay,
     timeline_display_for_style as project_timeline_display,
 )
 from krok_helper.subtitle_render.engine.render_progress import (
@@ -536,7 +532,6 @@ def _gpu_default_outdated(stored: int, current: int) -> bool:
     return not (sys.platform == "win32" and stored >= _GPU_DEFAULT_WINDOWS_KEEP.get(current, current))
 _RECENT_PROJECTS_SETTINGS_KEY = "recent_projects"
 _MAX_RECENT_PROJECTS = 10
-RENDER_WORKER_OPTIONS = (0, 4, 8, 12, 16)
 """0 = 自动（最多 8）；其余值为用户显式选择的渲染进程数。"""
 
 
@@ -1870,7 +1865,6 @@ class SubtitleRenderWindow(QWidget):
             gpu_checkbox=self._gpu_preview_check,
             local_output_preferences=self._local_output_preferences,
             save_persisted_state=self._save_persisted_state,
-            warn_gpu_unavailable=self._warn_gpu_preview_unavailable,
             warn_gpu_fallback=self._show_gpu_preview_fallback,
         )
         self._transport_bar.previewQualityChanged.connect(self._on_preview_quality_changed)
@@ -1899,9 +1893,6 @@ class SubtitleRenderWindow(QWidget):
         self._export_crf_spin.valueChanged.connect(self._on_output_settings_changed)
         self._export_bitrate_spin.valueChanged.connect(self._on_output_settings_changed)
         self._export_name_edit.textEdited.connect(self._on_output_settings_changed)
-        self._export_render_workers_combo.currentIndexChanged.connect(
-            self._on_render_workers_changed
-        )
         self._gpu_preview_check.toggled.connect(self._on_gpu_preview_changed)
         self._preview_window.gpuPreviewRequested.connect(
             self._preview_preference_controller.retry_gpu_enabled
@@ -2465,7 +2456,6 @@ class SubtitleRenderWindow(QWidget):
                 preset=str(self._export_preset_combo.currentData() or "medium"),
                 codec=self._export_codec_value(),
                 output_path=self._export_output_text(),
-                native_export_enabled=False,
                 clip_range=getattr(self, "_export_clip_range", None),
             ),
         )
@@ -2972,15 +2962,6 @@ class SubtitleRenderWindow(QWidget):
             f_idx = self._export_format_combo.findData(output_format)
             if f_idx >= 0:
                 self._export_format_combo.setCurrentIndex(f_idx)
-        render_workers = output.get("render_workers")
-        if (
-            not self._loading_project
-            and isinstance(render_workers, int)
-            and render_workers in RENDER_WORKER_OPTIONS
-        ):
-            workers_idx = self._export_render_workers_combo.findData(render_workers)
-            if workers_idx >= 0:
-                self._export_render_workers_combo.setCurrentIndex(workers_idx)
         try:
             gpu_default_version = int(
                 output.get("gpu_preview_default_version", 0) or 0
@@ -3025,11 +3006,6 @@ class SubtitleRenderWindow(QWidget):
             path = Path(out_path.strip())
             self._export_name_edit.setText(path.stem)
         self._sync_export_directory()
-        blocked = self._export_native_check.blockSignals(True)
-        try:
-            self._export_native_check.setChecked(False)
-        finally:
-            self._export_native_check.blockSignals(blocked)
 
     def _reset_export_settings_for_new_project(self) -> None:
         """Restore the last local export choices for a newly created project."""
@@ -3040,9 +3016,7 @@ class SubtitleRenderWindow(QWidget):
             self._export_preset_combo,
             self._export_crf_spin,
             self._export_bitrate_spin,
-            self._export_render_workers_combo,
             self._export_name_edit,
-            self._export_native_check,
         )
         previous_signal_states = [control.blockSignals(True) for control in controls]
         try:
@@ -3070,11 +3044,6 @@ class SubtitleRenderWindow(QWidget):
             self._export_bitrate_spin.setValue(
                 normalize_video_bitrate_mbps(local_output.get("bitrate_mbps"))
             )
-            render_workers = local_output.get("render_workers", 0)
-            self._export_render_workers_combo.setCurrentIndex(
-                max(self._export_render_workers_combo.findData(render_workers), 0)
-            )
-            self._export_native_check.setChecked(False)
             name = self._default_export_name()
             self._export_name_edit.setText(name)
             self._export_auto_name = name
@@ -4345,17 +4314,11 @@ class SubtitleRenderWindow(QWidget):
 
     def _make_export_tab(self) -> QWidget:
         self._note_retired_skia_preference()
-        # Skia is the only renderer (retirement stage 3): the GPU toggles pick
-        # Skia GPU or Skia Raster on every platform; the legacy backend, direct
-        # present and render-process controls stay hidden until stage 4.
+        # Skia is the only renderer: the GPU toggles pick Skia GPU or Skia
+        # Raster on every platform.
         page = ExportWorkspaceView(
             fps_options=SCREEN_FPS_OPTIONS,
-            render_worker_options=RENDER_WORKER_OPTIONS,
             gpu_preview_checked=gpu_preview_enabled(),
-            gpu_controls_visible=True,
-            gpu_direct_present_checked=False,
-            skia_backend_visible=False,
-            skia_backend_checked=True,
         )
         page.locationSettingsRequested.connect(
             self._open_export_location_settings
@@ -4392,14 +4355,8 @@ class SubtitleRenderWindow(QWidget):
         self._export_preset_combo = controls.preset_combo
         self._export_crf_spin = controls.crf_spin
         self._export_bitrate_spin = controls.bitrate_spin
-        self._export_render_workers_combo = controls.render_workers_combo
-        self._export_native_check = controls.native_check
         self._gpu_preview_check = controls.gpu_preview_check
         self._gpu_export_check = controls.gpu_export_check
-        self._skia_backend_check = controls.skia_backend_check
-
-        self._gpu_direct_check = controls.gpu_direct_present_check
-        self._gpu_direct_check.setVisible(False)
         self._export_monitor_card = controls.monitor_card
         self._export_monitor_layout = controls.monitor_layout
         self._export_eta_label = controls.eta_label
@@ -7979,15 +7936,13 @@ class SubtitleRenderWindow(QWidget):
             self._refresh_tracks_view_windows()
 
     def _skia_editor_measurements(self, consumer: str):
-        """Skia measurements for ``consumer`` while Skia renders, else ``None``.
+        """Skia measurements for ``consumer``; ``None`` once the window closes.
 
         ``consumer`` is ``"windows"`` or ``"diagnostics"``: each keeps its own
         layout cache and lock so the two background passes never share mutable
         geometry; both reuse one metrics session.
         """
-        from krok_helper.subtitle_render.native.backend_selection import skia_requested
-
-        if getattr(self, "_closing_window", False) or not skia_requested():
+        if getattr(self, "_closing_window", False):
             return None
         if self._skia_editor_metrics is None:
             from krok_helper.subtitle_render.native.skia_layout_diagnostics import (
@@ -8016,7 +7971,7 @@ class SubtitleRenderWindow(QWidget):
         try:
             if metrics.fonts_ready(tracks, style):
                 return False
-        except Exception:  # noqa: BLE001 — 准备失败由后台测量回退旧口径
+        except Exception:  # noqa: BLE001 — 准备失败由后台测量自行报告
             logging.getLogger(__name__).exception("检查 Skia 编辑器字体准备状态失败")
             return False
         if resume not in self._skia_font_resumes:
@@ -8039,7 +7994,7 @@ class SubtitleRenderWindow(QWidget):
             return
         except StopIteration:
             pass
-        except Exception:  # noqa: BLE001 — 准备失败由后台测量回退旧口径
+        except Exception:  # noqa: BLE001 — 准备失败由后台测量自行报告
             logging.getLogger(__name__).exception("Skia 编辑器字体准备失败")
         self._skia_font_timer.stop()
         self._skia_font_steps = None
@@ -8059,7 +8014,7 @@ class SubtitleRenderWindow(QWidget):
             self._skia_editor_metrics.shutdown()
 
     def _note_skia_editor_fallback(self, error: Exception) -> None:
-        """Log once per reason that editor measurements used the legacy renderer."""
+        """Log once per reason that Skia could not measure for the editor."""
         reason = f"{type(error).__name__}: {error}"
         if reason in self._skia_editor_fallback_reasons:
             return
@@ -8067,7 +8022,7 @@ class SubtitleRenderWindow(QWidget):
         from krok_helper.subtitle_render.native.sidecar import NativeRendererError
 
         logging.getLogger(__name__).warning(
-            "Skia 无法测量当前字幕，轨道窗口与诊断暂用旧渲染器口径：%s",
+            "Skia 无法测量当前字幕，轨道窗口退回歌词原始起止，并跳过排版诊断：%s",
             error,
             exc_info=not isinstance(error, (NativeRendererError, ValueError)),
         )
@@ -8080,7 +8035,10 @@ class SubtitleRenderWindow(QWidget):
         logical_w: int,
         logical_h: int,
     ):
-        """Display windows and row badges, measured like the active renderer."""
+        """Display windows and row badges as Skia measures them.
+
+        Without a Skia measurement the blocks keep the lyrics' source times.
+        """
         if skia is not None:
             try:
                 return skia.timeline_display(
@@ -8090,11 +8048,9 @@ class SubtitleRenderWindow(QWidget):
                     logical_h=logical_h,
                     project=project_timeline_display,
                 )
-            except Exception as exc:  # noqa: BLE001 — 与预览/导出一致回退旧口径
+            except Exception as exc:  # noqa: BLE001 — 测量失败只记日志
                 self._note_skia_editor_fallback(exc)
-        return timeline_display_for_style(
-            track, style, logical_w=logical_w, logical_h=logical_h
-        )
+        return TimelineDisplay(windows={}, rows={})
 
     def _on_editor_measurement_backend_changed(self) -> None:
         """Remeasure track windows and diagnostics with the newly active renderer."""
@@ -9577,7 +9533,7 @@ class SubtitleRenderWindow(QWidget):
         """Collect margin, timing and page-placement diagnostics.
 
         ``skia`` measures with Skia's canonical geometry (what Skia draws);
-        ``None`` or a Skia failure keeps the legacy renderer's measurements.
+        ``None`` or a Skia failure reports no layout issues for that track.
 
         参数可显式传入供后台线程使用（线程里不能读实时 self 状态，快照在
         调度时捕获）；缺省按 GUI 线程当前状态取（诊断对话框路径）。
@@ -9611,25 +9567,15 @@ class SubtitleRenderWindow(QWidget):
             )
             cached = self._layout_issue_cache.get(track_index)
             if cached is None or cached[0] != cache_key:
-                measured = None
+                measured = ([], [])
                 if skia is not None:
                     try:
                         measured = (
                             skia.margin_warnings(track, style, logical_w, logical_h),
                             skia.timing_diagnostics(logical_w, logical_h, track, style),
                         )
-                    except Exception as exc:  # noqa: BLE001 — 与预览/导出一致回退旧口径
+                    except Exception as exc:  # noqa: BLE001 — 测量失败只记日志
                         self._note_skia_editor_fallback(exc)
-                if measured is None:
-                    measured = (
-                        check_layout_margins(track, style, logical_w),
-                        layout_timing_diagnostics_for_style(
-                            logical_w,
-                            logical_h,
-                            track,
-                            style,
-                        ),
-                    )
                 warnings, diagnostics = measured
                 self._layout_issue_cache[track_index] = (
                     cache_key,
@@ -10115,11 +10061,6 @@ class SubtitleRenderWindow(QWidget):
         self._schedule_persisted_state_save()
         self._mark_project_dirty()
 
-    def _on_render_workers_changed(self) -> None:
-        """Persist this hardware-specific preference without dirtying the project."""
-        self._remember_local_export_defaults()
-        self._schedule_persisted_state_save()
-
     def _remember_local_export_defaults(self) -> None:
         self._local_output_preferences.update(
             {
@@ -10132,9 +10073,6 @@ class SubtitleRenderWindow(QWidget):
                 ),
                 "crf": int(self._export_crf_spin.value()),
                 "bitrate_mbps": int(self._export_bitrate_spin.value()),
-                "render_workers": int(
-                    self._export_render_workers_combo.currentData() or 0
-                ),
             }
         )
 
@@ -10173,17 +10111,6 @@ class SubtitleRenderWindow(QWidget):
         """Apply and persist the experimental subtitle-preview backend."""
         self._gpu_preview_runtime_fallback = False
         self._preview_preference_controller.apply_gpu_enabled(enabled)
-
-    def _warn_gpu_preview_unavailable(self) -> None:
-        from .preview.preview_options import gpu_preview_supported
-        fluent_warning(
-            self,
-            render_text("GPU 预览不可用"),
-            (render_text("当前预览模式不支持 GPU 字幕层，已继续使用 Painter。")
-             if gpu_preview_supported() else
-             render_text("当前平台尚未提供正式 GPU 字幕渲染后端，已继续使用 CPU 绘制。"
-             "可降低预览质量以改善流畅度。")),
-        )
 
     def _on_preview_quality_changed(self, quality: str) -> None:
         """Apply and persist a local preview-only raster quality preference."""
@@ -12027,7 +11954,6 @@ class SubtitleRenderWindow(QWidget):
             self._export_preset_combo,
             self._export_crf_spin,
             self._export_bitrate_spin,
-            self._export_render_workers_combo,
             self._export_format_combo,
         )
         blocked = [control.blockSignals(True) for control in controls]
@@ -12042,9 +11968,6 @@ class SubtitleRenderWindow(QWidget):
             self._export_preset_combo.setCurrentIndex(max(preset_index, 0))
             self._export_crf_spin.setValue(18)
             self._export_bitrate_spin.setValue(DEFAULT_VIDEO_BITRATE_MBPS)
-            self._export_render_workers_combo.setCurrentIndex(
-                max(self._export_render_workers_combo.findData(0), 0)
-            )
             format_index = self._export_format_combo.findData(OUTPUT_FORMAT_MP4)
             if format_index >= 0:
                 self._export_format_combo.setCurrentIndex(format_index)
@@ -12060,8 +11983,7 @@ class SubtitleRenderWindow(QWidget):
         # GPU 两个开关的出厂值与 _apply_output_settings 读空配置的分支一致；
         # 静默置位 + 直接下发给面板，同样不走用户点击的 apply 路径。
         gpu_preview_factory = gpu_preview_enabled()
-        from krok_helper.subtitle_render.native.backend_selection import skia_requested
-        gpu_export_factory = sys.platform == "win32" or skia_requested()
+        gpu_export_factory = True
         blocked_preview = self._gpu_preview_check.blockSignals(True)
         try:
             self._gpu_preview_check.setChecked(gpu_preview_factory)
@@ -12176,7 +12098,7 @@ class SubtitleRenderWindow(QWidget):
         if hasattr(self, "_export_width_spin"):
             self._flush_export_spin_edits()
         output_values = None
-        if hasattr(self, "_export_native_check"):
+        if hasattr(self, "_gpu_export_check"):
             local_output = self._local_output_preferences
             output_values = AppOutputPreferenceValues(
                 gpu_preview_enabled=(
@@ -12187,8 +12109,6 @@ class SubtitleRenderWindow(QWidget):
                 preview_quality=self._transport_bar.preview_quality(),
                 gpu_export_enabled=self._gpu_export_check.isChecked(),
                 gpu_export_default_version=GPU_EXPORT_DEFAULT_VERSION,
-                gpu_direct_present=False,
-                use_skia_backend=None,
                 directory_mode=self._export_dir_mode,
                 custom_directory=self._export_custom_dir,
                 name_template=self._export_name_template,
@@ -12197,8 +12117,6 @@ class SubtitleRenderWindow(QWidget):
                 preset=str(local_output.get("preset") or "medium"),
                 crf=local_output.get("crf", 18),
                 bitrate_mbps=local_output.get("bitrate_mbps", DEFAULT_VIDEO_BITRATE_MBPS),
-                render_workers=local_output.get("render_workers", 0),
-                allowed_render_workers=RENDER_WORKER_OPTIONS,
                 output_format=self._export_format_value(),
             )
         save_input = AppPreferenceSaveInput(
@@ -12795,8 +12713,6 @@ class SubtitleRenderWindow(QWidget):
                 preset=str(self._export_preset_combo.currentData() or "medium"),
                 codec=self._export_codec_value(),
                 gpu_export_enabled=self._gpu_export_check.isChecked(),
-                use_skia_backend=True,
-                render_workers=None,
                 output_format=self._export_format_value(),
                 pre_roll=self._pre_roll,
                 post_roll=self._post_roll,
@@ -12827,10 +12743,6 @@ class SubtitleRenderWindow(QWidget):
             self._export_name_edit.setText(result.output_name)
             self._export_auto_name = result.output_name
         return result.job
-
-    def _export_render_workers_value(self) -> Optional[int]:
-        value = int(self._export_render_workers_combo.currentData() or 0)
-        return value if value in RENDER_WORKER_OPTIONS[1:] else None
 
     def _current_export_duration_ms(self) -> int:
         roll_plan = self._current_roll_plan()

@@ -1,4 +1,4 @@
-"""Unsupported platforms must not enter the Direct2D restart loop."""
+"""Skia preview platform switches, GPU→Raster fallback and font preparation."""
 
 import os
 import sys
@@ -6,17 +6,12 @@ from types import SimpleNamespace
 
 import pytest
 
-from krok_helper.subtitle_render.frontend.preview import preview_async as pa
 from krok_helper.subtitle_render.frontend.preview import preview_options as po
 
 
-@pytest.mark.parametrize('backend,override,expected', [
-    ('native', None, False), ('native', '1', False),
-    ('skia', None, True), ('skia', '0', False), ('skia', '1', True),
-])
-def test_quick_presentation_default_preserves_backend_and_explicit_opt_out(monkeypatch, backend, override, expected):
+@pytest.mark.parametrize('override,expected', [(None, True), ('0', False), ('1', True)])
+def test_quick_presentation_default_and_explicit_opt_out(monkeypatch, override, expected):
     from krok_helper.subtitle_render.native.backend_selection import skia_direct_preview_requested
-    monkeypatch.setenv('KROK_SUBTITLE_RENDER_BACKEND', backend)
     if override is None:
         monkeypatch.delenv('KROK_SUBTITLE_SKIA_DIRECT_PREVIEW', raising=False)
     else:
@@ -30,78 +25,34 @@ def qapp():
     return QApplication.instance() or QApplication([])
 
 
-@pytest.mark.parametrize('platform_name,skia,frozen,expected', [
-    ('posix', False, False, False),
-    ('posix', True, False, True),
-    # Packaged builds ship Skia (4.5.0); an explicit choice now works there too.
-    ('posix', True, True, True),
-    ('nt', False, False, True),
-    ('nt', False, True, True),
-])
-def test_gpu_platform_gate_preserves_explicit_source_skia(monkeypatch, platform_name, skia, frozen, expected):
-    monkeypatch.setattr(po, 'os', SimpleNamespace(name=platform_name, environ=os.environ))
-    monkeypatch.setattr(sys, 'frozen', frozen, raising=False)
-    monkeypatch.setenv('KROK_SUBTITLE_RENDER_BACKEND', 'skia' if skia else 'native')
-    monkeypatch.setenv('KROK_SUBTITLE_GPU_PREVIEW', '1')
-    assert po.gpu_preview_supported() is expected
+@pytest.mark.parametrize('override,expected', [(None, True), ('1', True), ('0', False)])
+def test_gpu_preview_defaults_on_and_env_can_turn_it_off(monkeypatch, override, expected):
+    if override is None:
+        monkeypatch.delenv('KROK_SUBTITLE_GPU_PREVIEW', raising=False)
+    else:
+        monkeypatch.setenv('KROK_SUBTITLE_GPU_PREVIEW', override)
     assert po.gpu_preview_enabled() is expected
 
 
-def test_unsupported_toggle_keeps_painter_and_reports_rejection(qapp, monkeypatch):
-    from krok_helper.subtitle_render.frontend.preview import preview_graphics as pg
-    from krok_helper.subtitle_render.frontend.preview.preview_panel import PreviewPanel
-
-    monkeypatch.setenv('KROK_SUBTITLE_RENDER_BACKEND', 'native')
-    monkeypatch.setenv('KROK_SUBTITLE_GPU_PREVIEW', '1')
-    monkeypatch.setenv('KROK_SUBTITLE_NATIVE_RENDER', '0')
-    monkeypatch.setenv('KROK_SUBTITLE_ASYNC_PREVIEW', '1')
-    monkeypatch.setattr(po, 'gpu_preview_supported', lambda **_: False)
-    def unexpected_gpu(*args, **kwargs):
-        pytest.fail('Unsupported platform started a GPU renderer')
-    monkeypatch.setattr(pg, 'GpuAsyncSubtitleRenderer', unexpected_gpu)
-    panel = PreviewPanel()
-    try:
-        renderer = panel.canvas._async_renderer
-        assert isinstance(renderer, pa.AsyncSubtitleRenderer)
-        for index in range(10):
-            assert panel.set_gpu_preview_enabled(True) is False
-            assert panel.canvas._async_renderer is renderer
-            panel.canvas.set_time(index * 100)
-            qapp.processEvents()
-        assert panel.set_gpu_preview_enabled(False) is True
-    finally:
-        panel.canvas.close()
-        panel.close()
-        panel.deleteLater()
-        qapp.processEvents()
-
-
-def test_unsupported_player_does_not_offer_gpu_retry(qapp, monkeypatch):
+def test_player_only_offers_gpu_retry_for_skia_raster(qapp):
     from PyQt6.QtWidgets import QWidget
     from krok_helper.subtitle_render.frontend.preview import player_window as pw
 
-    monkeypatch.delenv('KROK_SUBTITLE_RENDER_BACKEND', raising=False)
-    monkeypatch.setenv('KROK_SUBTITLE_NATIVE_RENDER', '0')
-    monkeypatch.setattr(po, 'gpu_preview_supported', lambda **_: False)
-    monkeypatch.setattr(pw, 'skia_sidecar_available', lambda: False)
     owner = QWidget()
     window = pw.PreviewPlayerWindow(owner)
     try:
         gpu_requests = []
-        skia_requests = []
         window.gpuPreviewRequested.connect(lambda: gpu_requests.append(True))
-        window.skiaBackendRequested.connect(lambda: skia_requests.append(True))
-        for label in ('CPU', 'GPU'):
-            window._set_render_backend_label(label)
-            assert window._backend_label.property('backendAlert') == 'true'
-            assert not window._backend_label.isEnabled()
-            assert '建议切换' not in window._backend_label.text()
-            assert 'Skia 后端暂不可用' in window._backend_label.text()
-            assert '未找到 Skia' in window._backend_label.toolTip()
-            window._backend_label.click()
-            window._confirm_gpu_preview()  # Also protect programmatic requests.
+        window._set_render_backend_label('Skia Vulkan GPU')
+        assert window._backend_label.property('backendAlert') == 'false'
+        assert not window._backend_label.isEnabled()
+        window._confirm_gpu_preview()  # Also protect programmatic requests.
         assert gpu_requests == []
-        assert skia_requests == []
+
+        window._set_render_backend_label('Skia Raster CPU')
+        assert window._backend_label.property('backendAlert') == 'true'
+        assert window._backend_label.isEnabled()
+        assert '建议开启 GPU' in window._backend_label.text()
     finally:
         window.preview_panel.canvas.close()
         window.close()
@@ -119,7 +70,7 @@ def test_retired_skia_switch_is_hidden_and_runtime_gpu_fallback_keeps_the_prefer
 
     class Settings:
         def load(self):
-            return {"output": {"use_skia_backend": False, "gpu_direct_present": True}}
+            return {"output": {"use_skia_backend": False, "gpu_direct_present": True, "render_workers": 8}}
 
         def save(self, state):
             output = state.get("output")
@@ -128,19 +79,18 @@ def test_retired_skia_switch_is_hidden_and_runtime_gpu_fallback_keeps_the_prefer
 
     fake_skia = tmp_path / "krok_skia_subtitle_renderer.exe"
     fake_skia.write_bytes(b"MZ")
-    monkeypatch.setenv("KROK_SUBTITLE_RENDER_BACKEND", "native")
     monkeypatch.setattr(skia_process, "resolve_skia_renderer_path", lambda: fake_skia)
 
     window = SubtitleRenderWindow(embedded=True, settings_provider=Settings())
     try:
-        assert window._skia_backend_check.isHidden() and window._skia_backend_check.isChecked()
-        assert window._gpu_direct_check.isHidden()
+        assert not hasattr(window, "_skia_backend_check")
+        assert not hasattr(window, "_gpu_direct_check")
         assert window._retired_skia_preference_notice is True
 
         window._gpu_preview_check.setChecked(True)
         window._save_persisted_state()
-        assert "use_skia_backend" not in saved_outputs[-1]
-        assert "gpu_direct_present" not in saved_outputs[-1]
+        for retired in ("use_skia_backend", "gpu_direct_present", "render_workers"):
+            assert retired not in saved_outputs[-1]
         assert saved_outputs[-1]["gpu_preview_enabled"] is True
 
         # Skia GPU 预览故障后预览已改用 Raster：勾选框同步取消，但磁盘仍保留 GPU 预览。
@@ -165,7 +115,6 @@ def _skia_error_view(target, emitted, fallbacks, switches, *, switched=True):
     from types import SimpleNamespace
 
     return SimpleNamespace(
-        _use_skia_backend=True,
         _async_renderer=SimpleNamespace(selection=SimpleNamespace(target=target)),
         sender=lambda: None,
         _note_frame_delivered=lambda: None,
@@ -189,98 +138,6 @@ def test_skia_preview_error_switches_gpu_to_raster_and_never_to_the_old_renderer
     assert bool(fallbacks) is switched
     assert emitted and "原因" in emitted[0] and "旧渲染器" not in emitted[0]
     assert ("已改用 Skia CPU" in emitted[0]) is switched
-    assert view._use_skia_backend is True
-
-
-def test_skia_preview_error_distinguishes_startup_failure_from_unsupported(monkeypatch, caplog):
-    """启动/权限故障与工程不支持使用各自准确的提示文案，且必须写入日志。"""
-    import logging
-    from krok_helper.subtitle_render.frontend.preview import preview_graphics as pg
-
-    def run_case(reason: str) -> str:
-        emitted = []
-        view = _skia_error_view("gpu", emitted, [], [])
-        pg.PreviewGraphicsView._on_skia_error(view, reason)
-        return emitted[0]
-
-    with caplog.at_level(logging.WARNING):
-        startup_msg = run_case("Skia 后端启动失败：[WinError 5] 拒绝访问")
-        unsupported_msg = run_case("Skia 字幕渲染失败：Skia 暂不支持当前工程：rtl")
-    assert "启动或运行失败" in startup_msg and "已改用 Skia CPU" in startup_msg
-    assert "Skia 暂不支持当前工程" not in startup_msg
-    assert "Skia 无法渲染当前工程的字幕" in unsupported_msg and "Skia 暂不支持当前工程" in unsupported_msg
-    assert any("Skia GPU 预览出错，改用 Skia Raster" in rec.message for rec in caplog.records)
-    assert any("Skia 预览出错: target=gpu" in rec.message for rec in caplog.records)
-
-    from PyQt6.QtCore import QTranslator
-    from krok_helper import localization
-    from krok_helper.subtitle_render.frontend.preview.skia_async import SkiaPreviewError
-    from krok_helper.subtitle_render.native.backend import NativeRendererError, NativeRendererProcess
-    from krok_helper.subtitle_render.native.skia_backend import SkiaSceneUnsupportedError
-    from scripts.build_workbench_translations import CATALOG_DIR
-
-    native_error = "Skia 图片导唱符几何无效：路径{song}"
-    process = NativeRendererProcess(sys.executable)
-    with pytest.raises(NativeRendererError) as failure:
-        process._expect_ok({"ok": False, "error": native_error})
-    for code, category, detail in (
-        ("en_US", "Skia cannot render this project", "Invalid image cue geometry"),
-        ("ja_JP", "Skia でこのプロジェクトの字幕を描画できません", "画像ガイドの形状が無効"),
-    ):
-        qm = QTranslator()
-        assert qm.load(str(CATALOG_DIR / f"workbench.{code}.qm"))
-        monkeypatch.setattr(localization, "_catalog", qm)
-        message = run_case(SkiaPreviewError("", SkiaSceneUnsupportedError(failure.value.args[0])))
-        assert category in message and detail in message and "路径{song}" in message
-
-
-def test_sidecar_start_retries_transient_winerror5_and_wraps_final_failure(tmp_path, monkeypatch, caplog):
-    """Windows 杀软短暂锁定触发 WinError 5 时自动重试；持续失败包装为 NativeRendererLaunchError。"""
-    import logging
-    from krok_helper.subtitle_render.native import backend as nb
-
-    exe = tmp_path / "krok_skia_subtitle_renderer.exe"
-    exe.write_bytes(b"MZ")
-    monkeypatch.setattr(nb.os, "name", "nt")
-    from krok_helper.subtitle_render.native import sidecar
-
-    monkeypatch.setattr(sidecar, "_LAUNCH_RETRY_DELAYS_S", (0.0, 0.0))
-
-    attempts = {"count": 0}
-
-    def fail_then_succeed(*args, **kwargs):
-        attempts["count"] += 1
-        if attempts["count"] == 1:
-            err = PermissionError(13, "拒绝访问")
-            err.winerror = 5
-            raise err
-        raise FileNotFoundError("stop-after-retry")
-
-    monkeypatch.setattr(nb.subprocess, "Popen", fail_then_succeed)
-    proc = nb.NativeRendererProcess(executable_path=exe)
-    with caplog.at_level(logging.WARNING):
-        with pytest.raises(nb.NativeRendererLaunchError) as caught:
-            proc.start()
-    assert attempts["count"] == 2
-    assert isinstance(caught.value, nb.NativeRendererError)
-    assert any("重试" in rec.message for rec in caplog.records)
-
-    # 持续 WinError 5 时重试耗尽后给出明确的白名单提示
-    always_denied = {"count": 0}
-
-    def always_winerror5(*args, **kwargs):
-        always_denied["count"] += 1
-        err = PermissionError(13, "拒绝访问")
-        err.winerror = 5
-        raise err
-
-    monkeypatch.setattr(nb.subprocess, "Popen", always_winerror5)
-    proc2 = nb.NativeRendererProcess(executable_path=exe)
-    with caplog.at_level(logging.ERROR):
-        with pytest.raises(nb.NativeRendererLaunchError, match="白名单") as caught2:
-            proc2.start()
-    assert always_denied["count"] == 3
-    assert isinstance(caught2.value.__cause__, PermissionError)
 
 
 def test_skia_sidecar_uses_relaxed_startup_and_configure_timeouts(tmp_path):
@@ -305,82 +162,6 @@ def test_skia_sidecar_uses_relaxed_startup_and_configure_timeouts(tmp_path):
     metrics = SkiaTextMetricsProcess(exe)
     assert metrics.startup_timeout_s == SKIA_STARTUP_TIMEOUT_S
     assert metrics.configure_timeout_s == SKIA_METRICS_TIMEOUT_S >= 15.0
-
-
-def test_skia_configure_does_not_misclassify_timeout_as_scene_unsupported(tmp_path, monkeypatch):
-    """configure 等待超时/进程退出属于运行故障，不应被包装成 SkiaSceneUnsupportedError。"""
-    from krok_helper.subtitle_render.native import skia_backend as sb
-    from krok_helper.subtitle_render.native import skia_scene as ss
-    from krok_helper.subtitle_render.native.backend import NativeRendererTimeoutError
-
-    exe = tmp_path / "krok_skia_subtitle_renderer.exe"
-    exe.write_bytes(b"MZ")
-    monkeypatch.setattr(ss, "prepare_skia_scene_ir", lambda *a, **k: {"skia_layout": {"metrics_identity": "m1"}})
-
-    proc = sb.SkiaRendererProcess(exe)
-    monkeypatch.setattr(proc, "_send", lambda payload: None)
-    monkeypatch.setattr(
-        proc,
-        "_read_until_event",
-        lambda *a, **k: (_ for _ in ()).throw(NativeRendererTimeoutError("timed out")),
-    )
-    with pytest.raises(NativeRendererTimeoutError):
-        proc.configure(object(), object(), width=640, height=360, fps=60)
-
-    monkeypatch.setattr(
-        proc,
-        "_read_until_event",
-        lambda *a, **k: {"ok": False, "event": "error", "error": "unsupported feature"},
-    )
-    with pytest.raises(sb.SkiaSceneUnsupportedError, match="无法配置"):
-        proc.configure(object(), object(), width=640, height=360, fps=60)
-
-
-def test_skia_async_retries_transient_launch_failure_and_logs(qapp, monkeypatch, caplog):
-    """SkiaAsyncSubtitleRenderer 对瞬时启动故障重试一次，彻底失败时记错误日志并上报。"""
-    import logging
-    import time
-    from krok_helper.subtitle_render.frontend.preview import skia_async as sa
-    from krok_helper.subtitle_render.native.backend import NativeRendererLaunchError
-
-    monkeypatch.setattr(sa, "_TRANSIENT_RETRY_DELAY_S", 0.01)
-    starts = {"count": 0}
-
-    class FakeSkiaProcess:
-        def __init__(self, *args, **kwargs):
-            self.process_id = None
-            self.executable_path = "fake-skia.exe"
-            self.skia_info = {}
-
-        def start(self):
-            starts["count"] += 1
-            raise NativeRendererLaunchError("无法启动字幕渲染进程（[WinError 5] 拒绝访问）")
-
-        def close(self):
-            pass
-
-        def abort(self, **kwargs):
-            pass
-
-    monkeypatch.setattr(sa, "SkiaRendererProcess", FakeSkiaProcess)
-    renderer = sa.SkiaAsyncSubtitleRenderer(640, 360, gpu_enabled=True)
-    errors = []
-    renderer.renderError.connect(errors.append)
-    try:
-        with caplog.at_level(logging.WARNING):
-            renderer.set_state(object(), object())
-            renderer.request(0)
-            deadline = time.monotonic() + 5.0
-            while not errors and time.monotonic() < deadline:
-                qapp.processEvents()
-                time.sleep(0.01)
-        assert starts["count"] == 2
-        assert errors and errors[0].startswith("Skia 后端启动失败：")
-        assert any("瞬时失败" in rec.message for rec in caplog.records)
-        assert any("Skia 预览失败" in rec.message for rec in caplog.records)
-    finally:
-        renderer.stop()
-        qapp.processEvents()
 
 
 def test_skia_missing_font_fallback_prepares_on_gui_and_resolves_on_worker(qapp, tmp_path, monkeypatch, caplog):

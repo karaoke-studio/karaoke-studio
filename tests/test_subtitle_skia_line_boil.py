@@ -8,7 +8,10 @@ from krok_helper.subtitle_render.domain.timing import LinePostFilterOverride
 from krok_helper.subtitle_render.serialization.timing import (
     line_post_filter_override_from_dict, line_post_filter_override_to_dict,
 )
-from test_subtitle_skia_print_filters import application, binary, frames, print_font
+from test_subtitle_skia_print_filters import (
+    binary,
+    frames,
+)
 from test_subtitle_skia_turbulence import annotated_lyric, assert_wipe_visible, ruby_split
 
 
@@ -41,25 +44,3 @@ def test_boil_keeps_ruby_and_sung_fill_and_changes_only_at_held_poses(binary, pr
     assert np.array_equal(zero, bare)
 
 
-def test_print_thumbnail_protects_internal_color_boundary_and_pauses(application):
-    """样片的彩色交界位于不透明字心，不会被邻居颜色带着跳。"""
-    from PyQt6.QtGui import QColor, QImage, QPainter
-    from krok_helper.subtitle_render.frontend.properties.controls.print_filter_preview import render_print_preview
-    image = QImage(96, 60, QImage.Format.Format_RGBA8888_Premultiplied)
-    image.fill(0)
-    painter = QPainter(image)
-    painter.fillRect(10, 15, 31, 30, QColor(255, 222, 229, 112))
-    painter.fillRect(41, 15, 42, 30, QColor(130, 40, 76, 215))
-    painter.end()
-
-    def pixels(t_ms):
-        """按同一组设置生成软件菜单样片并读取预乘 RGBA。"""
-        out = render_print_preview(image, "line_boil", .85, .5, 1., t_ms)
-        return np.frombuffer(out.constBits().asstring(out.sizeInBytes()), np.uint8).reshape(60, 96, 4)
-
-    original = np.frombuffer(image.constBits().asstring(image.sizeInBytes()), np.uint8).reshape(60, 96, 4)
-    first, following = pixels(1), pixels(200)
-    assert np.array_equal(first, pixels(190)) and np.array_equal(first, pixels(600))
-    assert not np.array_equal(first, following)
-    assert np.array_equal(first[18:42, 13:80], original[18:42, 13:80])
-    assert not first[:6].any() and not first[-6:].any()

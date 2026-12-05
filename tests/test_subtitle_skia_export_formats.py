@@ -21,6 +21,9 @@ from krok_helper.subtitle_render.engine.renderer import render_subtitle_video
 from krok_helper.subtitle_render.native.skia_backend import SkiaRendererProcess
 from test_subtitle_skia_protocol import application, binary, collect, export_ffmpeg, selection, supported_project
 
+# Thumbnail/export tests drive the real Skia sidecar (default tests swap in a null renderer).
+pytestmark = pytest.mark.real_skia
+
 
 WIDTH, HEIGHT = 320, 180
 AUDIO_RATE = 48000
@@ -28,7 +31,6 @@ AUDIO_RATE = 48000
 
 @pytest.fixture(params=['gpu', 'raster'])
 def export_target(request, monkeypatch):
-    monkeypatch.setenv('KROK_SUBTITLE_RENDER_BACKEND', 'skia')
     monkeypatch.setenv('KROK_SUBTITLE_SKIA_TARGET', request.param)
     monkeypatch.setenv('KROK_SUBTITLE_SKIA_FALLBACK', 'none')
     return request.param
@@ -185,7 +187,6 @@ def test_export_page_always_uses_skia_and_gpu_switches_pick_the_target(binary, s
             if 'use_skia_backend' in state.get('output', {}):
                 saved_choices.append(state['output']['use_skia_backend'])
 
-    monkeypatch.delenv('KROK_SUBTITLE_RENDER_BACKEND', raising=False)
     monkeypatch.setenv('KROK_SUBTITLE_SKIA_FALLBACK', 'none')
     window = SubtitleRenderWindow(embedded=True, settings_provider=Settings())
     try:

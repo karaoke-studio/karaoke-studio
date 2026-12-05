@@ -110,7 +110,7 @@ def test_first_frame_recording_preserves_effects_and_latest_seek(qml_dir, tmp_pa
         copyfile(Path(__file__).with_name('data') / 'guide_anim_3frames.gif', tmp_path / 'scanline.gif')
     binary = qml_dir.parent / ('krok_skia_subtitle_renderer.exe' if sys.platform == 'win32' else 'krok_skia_subtitle_renderer')
     env = desktop_environment() | {
-        'KROK_SUBTITLE_RENDER_BACKEND': 'skia', 'KROK_SUBTITLE_SKIA_TARGET': 'gpu',
+        'KROK_SUBTITLE_SKIA_TARGET': 'gpu',
         'KROK_SUBTITLE_SKIA_DIRECT_PREVIEW': '1', 'KROK_SUBTITLE_GPU_PREVIEW': '1',
         'KROK_SUBTITLE_SKIA_REQUIRE_HARDWARE': '1' if sys.platform == 'win32' else '0',
         'KROK_SUBTITLE_SKIA_RENDERER': str(binary),

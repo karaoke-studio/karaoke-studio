@@ -356,7 +356,7 @@ class RoleColorPropertyPageBuilder:
         )
         host._glow_strength_spin.setPrefix("×")
         bind(host._glow_strength_spin.setToolTip, "×1.0 为原样；调高时靠近文字的光晕更亮、核心逐渐发白，调低时变淡，"
-            "×0 不发光。光晕范围不随之扩大。走字前后与注音共用；仅 Skia 渲染时生效。")
+            "×0 不发光。光晕范围不随之扩大。走字前后与注音共用。")
         host._glow_strength_spin.valueChanged.connect(
             lambda value: host._update_glow_strength(value)
         )

@@ -5,9 +5,11 @@ import numpy as np
 import pytest
 
 from krok_helper.subtitle_render.domain.models import Style, style_from_dict, style_to_dict
-from krok_helper.subtitle_render.native.protocol import gpu_unsupported_features
 from krok_helper.subtitle_render.settings.property_controllers import normalize_scanline_shape
-from test_subtitle_skia_print_filters import application, binary, frames, print_font
+from test_subtitle_skia_print_filters import (
+    binary,
+    frames,
+)
 from test_subtitle_skia_turbulence import annotated_lyric, ruby_split
 
 
@@ -18,15 +20,6 @@ def test_energy_pulse_style_round_trip():
     assert normalize_scanline_shape(loaded.scanline_shape) == "energy_pulse"
     assert loaded.scanline_width_px == 19
     assert style_from_dict({}).scanline_shape == "band"
-
-
-def test_legacy_backend_uses_painter_only_when_pulse_is_enabled():
-    """普通带保持旧 GPU 行为；旧 Direct2D 对已启用的脉冲走完整 Qt 绘制。"""
-    track, style = annotated_lyric("Meiryo", "海", [(0, "うみ")])
-    pulse = replace(style, scanline_shape="energy_pulse")
-    assert "scanline_energy_pulse" in gpu_unsupported_features(track, pulse)
-    assert "scanline_energy_pulse" not in gpu_unsupported_features(track, style)
-    assert "scanline_energy_pulse" not in gpu_unsupported_features(track, replace(pulse, scanline_enabled=False))
 
 
 @pytest.mark.parametrize("target", ["raster", "gpu"])

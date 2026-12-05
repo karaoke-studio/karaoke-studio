@@ -444,8 +444,3 @@ def title_overlay_phase(
     return best
 
 
-def title_overlay_opacity(
-    title: Optional[TitleOverlay], track: TimingTrack, t_ms: int, *, duration_ms: Optional[int] = None,
-) -> float:
-    """保留标题时间线原有的可见度接口。"""
-    return title_overlay_phase(title, track, t_ms, duration_ms=duration_ms)[0]

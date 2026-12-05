@@ -5,6 +5,7 @@ from io import BytesIO
 from pathlib import Path
 from types import SimpleNamespace
 import subprocess
+import sys
 import wave
 
 import numpy as np
@@ -24,18 +25,22 @@ from krok_helper.subtitle_render.engine.export.export_command import build_rende
 from krok_helper.subtitle_render.engine.export.export_range import resolve_export_range
 from krok_helper.subtitle_render.engine.export.render_job import RenderJob
 from krok_helper.subtitle_render.engine.export.render_job_policy import resolve_duration_ms
+from test_subtitle_skia_protocol import binary  # noqa: F401 — real Skia exports need the sidecar
 from krok_helper.subtitle_render.frontend.dialogs.export_clip import ClipRangeBar, ExportClipDialog, FrameTimeEdit, parse_clip_time
+
+
+# 真实导出走 Skia sidecar：用系统必有的字体，测试平台的 Qt 字体库可能是空的。
+_FONT_FAMILY = "Arial" if sys.platform in {"win32", "darwin"} else "DejaVu Sans"
 
 
 def _job(tmp_path):
     return RenderJob(
         track=TimingTrack(lines=[TimingLine(chars=[TimingChar("a", 0), TimingChar("b", 1100)], end_ms=2000)]),
-        style=Style(font_size_px=32), background_video_path=None,
+        style=Style(font_size_px=32, font_family=_FONT_FAMILY), background_video_path=None,
         background_source=BackgroundSource(kind="solid", color="#253050"),
         output_path=tmp_path / "full", output_format="png_composited",
         width=320, height=180, fps=10, duration_ms=2000,
-        include_audio=False, gpu_export_enabled=False, native_export_enabled=False,
-        use_skia_backend=False, render_workers=1,
+        include_audio=False, gpu_export_enabled=False,
     )
 
 
@@ -189,30 +194,29 @@ def test_clip_preview_has_no_transport_and_stays_silent_with_video_and_rolls(qap
         dialog.deleteLater()
 
 
-@pytest.mark.parametrize("bands", [False, True])
-def test_single_writer_uses_absolute_timestamps_and_local_progress(qapp, tmp_path, monkeypatch, bands):
+def test_skia_writer_uses_absolute_timestamps_and_local_progress(qapp, tmp_path, monkeypatch):
     job = replace(_job(tmp_path), fps=60, export_start_ms=1217, export_end_ms=1300)
     times, progress = [], []
     process = SimpleNamespace(stdin=BytesIO())
-    if bands:
-        monkeypatch.setattr(renderer, "_frame_bytes_bands", lambda _job, t, *args: times.append(t) or bytes(320 * 8 * 4))
-        renderer._write_frames_single_bands(process, job, [(0, 8)], 8, 5, None, lambda *p: progress.append(p))
-    else:
-        monkeypatch.setattr(renderer, "_frame_bytes", lambda _job, t, *args: times.append(t) or bytes(320 * 8 * 4))
-        renderer._write_frames_single(process, job, 0, 8, 5, None, lambda *p: progress.append(p))
+
+    def frames(_track, _style, timestamps, **_kwargs):
+        times.extend(timestamps)
+        for timestamp in timestamps:
+            yield timestamp, bytes(320 * 180 * 4)
+
+    monkeypatch.setattr(renderer, "iter_native_rgba_frames_at_times", frames)
+    renderer._write_frames_skia(process, job, 5, Path("skia-sidecar"), None, lambda *p: progress.append(p))
     assert times == [1217, 1233, 1250, 1267, 1283]
     assert progress == [(i, 5) for i in range(1, 6)]
 
 
-@pytest.mark.parametrize("bands", ["0", "1"])
-@pytest.mark.parametrize("workers", [1, 2])
-def test_real_png_clip_matches_full_frames_with_sequence_and_rolls(qapp, tmp_path, monkeypatch, bands, workers):
+def test_real_png_clip_matches_full_frames_with_sequence_and_rolls(binary, qapp, tmp_path):
     for i in range(20):
         image = QImage(320, 180, QImage.Format.Format_RGB32)
         image.fill(QColor(i * 11, 60, 130))
         image.save(str(tmp_path / f"bg_{i:03}.png"))
     job = replace(
-        _job(tmp_path), render_workers=workers,
+        _job(tmp_path),
         background_source=BackgroundSource(kind="image_sequence", path=str(tmp_path / "bg_%03d.png"), source_fps=10),
         pre_roll=RollSegmentConfig(enabled=True, duration_ms=500, source=BackgroundSource(kind="solid", color="#AA0000")),
         post_roll=RollSegmentConfig(enabled=True, duration_ms=500, source=BackgroundSource(kind="solid", color="#00AA00")),
@@ -220,11 +224,6 @@ def test_real_png_clip_matches_full_frames_with_sequence_and_rolls(qapp, tmp_pat
         extra_tracks=(TimingTrack(lines=[TimingLine(chars=[TimingChar("c", 700)], end_ms=1700)]),),
         style=replace(_job(tmp_path).style, title_overlays=[TitleOverlay(enabled=True, text_template="tail", show_mode="tail")]),
     )
-    monkeypatch.setenv("KROK_SUBTITLE_RENDER_BANDS", bands)
-    monkeypatch.setenv("KROK_SUBTITLE_RENDER_STRIP", "1")
-    # Force the multiprocessing branch on this deliberately short real export.
-    if workers == 2:
-        monkeypatch.setattr(renderer, "_resolve_worker_count", lambda *args: 2)
     progress = []
     renderer.render_subtitle_video(job)
     clip = replace(job, output_path=tmp_path / "clip", export_start_ms=300, export_end_ms=2800)
@@ -237,7 +236,7 @@ def test_real_png_clip_matches_full_frames_with_sequence_and_rolls(qapp, tmp_pat
         assert QImage(str(full)) == QImage(str(selected))
 
 
-def test_real_transparent_mov_keeps_selected_pcm_audio(qapp, tmp_path, monkeypatch):
+def test_real_transparent_mov_keeps_selected_pcm_audio(binary, qapp, tmp_path):
     rate = 48000
     samples = np.arange(rate * 2)
     signal = (np.sin(samples * (0.003 + samples * 0.00000003)) * 10000).astype("<i2")
@@ -247,7 +246,6 @@ def test_real_transparent_mov_keeps_selected_pcm_audio(qapp, tmp_path, monkeypat
         stream.writeframes(signal.tobytes())
     job = replace(_job(tmp_path), output_path=tmp_path / "clip.mov", output_format="mov_qtrle",
                   include_audio=True, audio_path=audio, export_start_ms=500, export_end_ms=1300)
-    monkeypatch.setenv("KROK_SUBTITLE_RENDER_STRIP", "0")
     renderer.render_subtitle_video(job)
     pcm = subprocess.run([find_tool("ffmpeg.exe"), "-v", "error", "-i", str(job.output_path),
                           "-map", "0:a:0", "-f", "s16le", "-acodec", "pcm_s16le", "-"],
@@ -317,14 +315,13 @@ def test_window_clip_dialog_lifecycle_and_project_range(qapp, tmp_path, monkeypa
         win.deleteLater()
 
 
-def test_video_background_clip_keeps_frame_resampling(qapp, tmp_path, monkeypatch):
+def test_video_background_clip_keeps_frame_resampling(binary, qapp, tmp_path):
     video = tmp_path / "video.mkv"
     subprocess.run([find_tool("ffmpeg.exe"), "-v", "error", "-f", "lavfi", "-i",
                     "testsrc2=size=160x90:rate=30000/1001:duration=2", "-c:v", "ffv1", str(video)],
                    check=True, capture_output=True, timeout=30)
     job = replace(_job(tmp_path), fps=60,
                   background_source=BackgroundSource(kind="video", path=str(video), video_offset_ms=100))
-    monkeypatch.setenv("KROK_SUBTITLE_RENDER_STRIP", "0")
     renderer.render_subtitle_video(job)
     clip = replace(job, output_path=tmp_path / "clip", export_start_ms=217, export_end_ms=717)
     renderer.render_subtitle_video(clip)

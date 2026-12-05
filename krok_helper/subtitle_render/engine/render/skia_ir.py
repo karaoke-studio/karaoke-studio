@@ -307,7 +307,7 @@ def _build_source_ir(track, style, *, measure, resolve_font, title=None, layout_
         return result.plan
 
     ir = build_render_ir(track, style, layout_plan_builder=build_plan,
-                         serialize_source_baselines=False, vertical_scanline_particles=True, **kwargs)
+                         vertical_scanline_particles=True, **kwargs)
     # 两端整层效果单独描述。其余逐字布局继续使用已排好的显示窗口与原始唱字时间。
     visual_transitions = {}
     for item in prepared[0].plan.lines:

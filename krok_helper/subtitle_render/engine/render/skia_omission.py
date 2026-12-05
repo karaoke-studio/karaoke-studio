@@ -1,11 +1,10 @@
 """Leave out what Skia cannot draw instead of rejecting the whole scene.
 
-Once the legacy renderers retire there is nothing to fall back to. A project
-Skia rejects then keeps its lyrics: the kind of element the rejection names is
-left out, the scene is built again, and the caller tells the user what was
+Skia is the only subtitle renderer, so there is nothing to fall back to. A
+project Skia rejects keeps its lyrics: the kind of element the rejection names
+is left out, the scene is built again, and the caller tells the user what was
 omitted. A rejection that names nothing known walks a ladder from the least to
-the most visible loss. Until the fallback to the legacy renderers closes
-(AGENTS.md §0 rule 5) this stays off unless a caller asks for it.
+the most visible loss (AGENTS.md §0 rule 5).
 """
 from __future__ import annotations
 

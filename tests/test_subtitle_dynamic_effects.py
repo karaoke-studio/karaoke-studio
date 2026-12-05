@@ -10,7 +10,7 @@ from krok_helper.subtitle_render.domain.models import (
 from krok_helper.subtitle_render.engine.style.title_semantics import title_overlay_phase
 from krok_helper.subtitle_render.native.skia_backend import SkiaRendererProcess
 from test_subtitle_skia_outline_ruby import upper_ir
-from test_subtitle_skia_print_filters import application, binary, print_font
+from test_subtitle_skia_print_filters import binary
 from test_subtitle_skia_protocol import collect, sample, selection, solid_title
 from test_subtitle_skia_ruby_groups import configure
 from test_subtitle_skia_turbulence import annotated_lyric, assert_wipe_visible, ruby_split
@@ -145,28 +145,3 @@ def test_crystal_shatter_on_an_actual_title(binary, target):
         assert ((crystal[1][..., 3] > 32) & (plain[0][..., 3] < 5)).sum() > 3
 
 
-def test_crystal_title_fallback_draws_displaced_ink(qapp):
-    """旧后端的实际 Painter 路径也要画出飞离标题原位置的碎片。"""
-    from PyQt6.QtGui import QImage
-    from krok_helper.subtitle_render.engine.painter import paint_frame
-    from krok_helper.subtitle_render.native.protocol import gpu_unsupported_features
-
-    track, base = sample()
-    track = replace(track, meta=replace(track.meta, artist="Crystal", offset_ms=5000))
-    title = solid_title(base)
-    ordinary = replace(base, title_overlays=[title])
-    crystal = replace(base, title_overlays=[replace(title, exit_effect="crystal_shatter")])
-    assert "title_crystal_shatter" in gpu_unsupported_features(track, crystal)
-    assert "title_crystal_shatter" not in gpu_unsupported_features(track, ordinary)
-
-    def frame(style, time_ms):
-        image = QImage(640, 360, QImage.Format.Format_RGBA8888_Premultiplied)
-        image.fill(0)
-        paint_frame(image, track, time_ms, style, duration_ms=6000)
-        return np.frombuffer(image.constBits().asstring(image.sizeInBytes()), np.uint8).reshape(360, 640, 4).copy()
-
-    steady = frame(ordinary, 600)
-    assert steady.any() and np.array_equal(frame(crystal, 600), steady)
-    middle = frame(crystal, 925)
-    assert ((middle[..., 3] > 32) & (steady[..., 3] < 5)).sum() > 3
-    assert np.array_equal(middle, frame(crystal, 925)) and not frame(crystal, 1001).any()

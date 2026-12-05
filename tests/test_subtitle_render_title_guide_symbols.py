@@ -29,18 +29,10 @@ from krok_helper.subtitle_render.domain.timing import (
     TimingTrack,
     TimingTrackMeta,
 )
-from krok_helper.subtitle_render.engine.painter import paint_frame
-from krok_helper.subtitle_render.engine.render.elements.title import (
-    layout_title_overlay,
-)
-from krok_helper.subtitle_render.engine.style.title_semantics import (
-    resolve_title_overlay,
-)
 from krok_helper.subtitle_render.frontend.editor.lyrics_list import (
     LyricsPanel,
     _line_content_text,
 )
-from krok_helper.subtitle_render.native.protocol import gpu_unsupported_features
 from krok_helper.subtitle_render.settings.property_controllers import (
     TitleOverlaysController,
 )
@@ -165,134 +157,9 @@ def test_title_controller_migrates_guide_symbols_on_text_edit(tmp_path):
 # ---------------------------------------------------------------------------
 
 
-def test_gpu_renders_title_guide_symbols_natively(tmp_path):
-    """标题导唱符由 GPU sidecar 原生渲染，不触发整帧 Painter 回退。"""
-    symbol = _bitmap_symbol(_color_png(tmp_path / "x.png", "#FF0000"))
-    track = _title_track()
-    assert gpu_unsupported_features(track, Style()) == ()
-
-    enabled = _plain_style(inline_guide_symbols={(0, 0): symbol})
-    assert gpu_unsupported_features(track, enabled) == ()
-
-    row_only = _plain_style(guide_symbols={0: symbol})
-    assert gpu_unsupported_features(track, row_only) == ()
-
-
 # ---------------------------------------------------------------------------
 # 布局与绘制
 # ---------------------------------------------------------------------------
-
-
-def test_title_layout_materializes_inline_and_prefix_guide_glyphs(qapp, tmp_path):
-    symbol = _bitmap_symbol(_color_png(tmp_path / "x.png", "#0000FF", size=10))
-    prefix = replace(symbol, count=2)
-    style = _plain_style(
-        text_template="あい",
-        font_size_px=48,
-        guide_symbols={0: prefix},
-        inline_guide_symbols={(0, 1): symbol},
-    )
-    resolved = resolve_title_overlay(style)
-    layout = layout_title_overlay(1920, 1080, _title_track(), resolved, style=style)
-    assert layout is not None
-    row = layout.glyph_rows[0]
-    # 行前导唱符 count=2 → 两个虚拟字形插在正文之前。
-    assert [glyph.guide_symbol for glyph in row[:2]] == [prefix, prefix]
-    assert row[0].text == "\uFFFC"
-    # 正文第 1 字被行内替换；正方形图片按字号缩放 → 48×48，advance 同宽。
-    assert row[3].guide_symbol is symbol
-    assert row[2].guide_symbol is None
-    assert row[3].advance == pytest.approx(48.0)
-    assert row[0].advance == pytest.approx(48.0)
-    # 布局宽度包含导唱符：两个行前 + 「あ」 + 48px 图片。
-    plain = layout_title_overlay(
-        1920,
-        1080,
-        _title_track(),
-        resolve_title_overlay(_plain_style(text_template="あい", font_size_px=48)),
-        style=_plain_style(text_template="あい", font_size_px=48),
-    )
-    assert plain is not None
-    assert layout.widths[0] > plain.widths[0]
-
-
-def _paint_title(qapp, style: Style, tmp_path) -> tuple[int, int]:
-    """渲染一帧并数红 / 绿像素（走字前 / 走字后图片各自的命中数）。"""
-    image = QImage(800, 450, QImage.Format.Format_ARGB32_Premultiplied)
-    image.fill(QColor("#101010"))
-    paint_frame(image, _title_track(), 1000, style)
-    red = green = 0
-    for y in range(image.height()):
-        for x in range(image.width()):
-            color = QColor(image.pixel(x, y))
-            if color.red() > 200 and color.green() < 60 and color.blue() < 60:
-                red += 1
-            elif color.green() > 200 and color.red() < 60 and color.blue() < 60:
-                green += 1
-    return red, green
-
-
-def test_title_paint_uses_before_image_only(qapp, tmp_path):
-    before = _color_png(tmp_path / "before.png", "#FF0000")
-    after = _color_png(tmp_path / "after.png", "#00FF00")
-    symbol = _bitmap_symbol(before, after)
-    style = _plain_style(
-        text_template="あい",
-        font_size_px=48,
-        inline_guide_symbols={(0, 0): symbol},
-    )
-    red, green = _paint_title(qapp, style, tmp_path)
-    # 标题永不走字：只画「走字前」红图，绝不出现走字后绿图。
-    assert red > 50
-    assert green == 0
-
-    plain_red, plain_green = _paint_title(
-        qapp, _plain_style(text_template="あい", font_size_px=48), tmp_path
-    )
-    assert plain_red == 0 and plain_green == 0
-
-
-def test_title_paint_row_prefix_guide_symbol(qapp, tmp_path):
-    before = _color_png(tmp_path / "before.png", "#FF0000")
-    symbol = replace(_bitmap_symbol(before), count=1)
-    style = _plain_style(
-        text_template="あい",
-        font_size_px=48,
-        guide_symbols={0: symbol},
-    )
-    red, _green = _paint_title(qapp, style, tmp_path)
-    assert red > 50
-
-
-def test_title_guide_symbol_layer_key_separates_symbols(qapp, tmp_path):
-    from krok_helper.subtitle_render.engine.render.elements.title import (
-        title_overlay_layer_key,
-    )
-    from krok_helper.subtitle_render.engine.render.effects import fill_signature
-
-    before_a = _color_png(tmp_path / "a.png", "#FF0000")
-    before_b = _color_png(tmp_path / "b.png", "#0000FF")
-    track = _title_track()
-    style_a = _plain_style(
-        text_template="あい", inline_guide_symbols={(0, 0): _bitmap_symbol(before_a)}
-    )
-    style_b = _plain_style(
-        text_template="あい", inline_guide_symbols={(0, 0): _bitmap_symbol(before_b)}
-    )
-    layout_a = layout_title_overlay(
-        1920, 1080, track, resolve_title_overlay(style_a), style=style_a
-    )
-    layout_b = layout_title_overlay(
-        1920, 1080, track, resolve_title_overlay(style_b), style=style_b
-    )
-    assert layout_a is not None and layout_b is not None
-    key_a = title_overlay_layer_key(
-        layout_a, resolve_title_overlay(style_a), fill_signature=fill_signature
-    )
-    key_b = title_overlay_layer_key(
-        layout_b, resolve_title_overlay(style_b), fill_signature=fill_signature
-    )
-    assert key_a != key_b
 
 
 # ---------------------------------------------------------------------------
@@ -399,17 +266,3 @@ def test_resolve_title_text_composes_metadata_combining_marks():
     assert "デ" in text and "ゔ" in text
 
 
-def test_title_layout_combining_marks_matches_precomposed():
-    track = _title_track()
-    style = _plain_style(text_template="テ\u3099く\u3099れ")
-    pre_style = _plain_style(text_template="デぐれ")
-    decomposed = layout_title_overlay(1920, 1080, track, style.title_overlays[0])
-    precomposed = layout_title_overlay(1920, 1080, track, pre_style.title_overlays[0])
-
-    assert decomposed is not None and precomposed is not None
-    dec_glyphs = [g for row in decomposed.glyph_rows for g in row]
-    pre_glyphs = [g for row in precomposed.glyph_rows for g in row]
-    assert [g.text for g in dec_glyphs] == ["デ", "ぐ", "れ"]
-    assert decomposed.widths == precomposed.widths
-    assert [g.x for g in dec_glyphs] == [g.x for g in pre_glyphs]
-    assert [g.advance for g in dec_glyphs] == [g.advance for g in pre_glyphs]

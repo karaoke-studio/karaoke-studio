@@ -2,15 +2,12 @@
 
 Hovering an item inside :class:`GroupedComboBoxMenu` opens a floating,
 input-transparent, theme-aware card next to the dropdown list that loops a
-live QPainter preview of the hovered animation using the sample lyric
+live Skia Raster preview of the hovered animation using the sample lyric
 ``渇いた 心で駆け抜ける``.
 """
 
 from __future__ import annotations
 
-from krok_helper.subtitle_render.engine.render.core.animator import pudding_pose, scale_pudding
-
-import math
 from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any, Callable, Optional
@@ -35,11 +32,9 @@ from PyQt6.QtGui import (
     QPainter,
     QPainterPath,
     QPen,
-    QTransform,
 )
 from PyQt6.QtWidgets import (
     QApplication,
-    QFrame,
     QHBoxLayout,
     QLabel,
     QVBoxLayout,
@@ -49,8 +44,6 @@ from qfluentwidgets.components.widgets.combo_box import ComboBoxMenu
 from qfluentwidgets.components.widgets.menu import MenuAnimationType
 
 from .menu_category_tabs import MenuCategoryTabs
-from krok_helper.subtitle_render.domain.timing import VISUAL_EXIT_LABELS
-from krok_helper.subtitle_render.engine.render.effects.visual_exit import paint_visual_exit_layer
 
 from krok_helper.subtitle_render.domain.models import Style
 from krok_helper.subtitle_render.domain.paint import KaraokeColors, KaraokeColorState
@@ -58,21 +51,14 @@ from krok_helper.subtitle_render.engine.render.fill_brushes import (
     brush_for_fill,
     fill_brush_rect,
 )
-from krok_helper.subtitle_render.engine.render.effects.metrics import (
+from krok_helper.subtitle_render.engine.fx.metrics import (
     decoration_kind_for_state,
     shadow_offset_x,
     shadow_offset_y,
 )
-from krok_helper.subtitle_render.engine.render.effects.noise import (
-    NOISE_STEPS,
-    noise_buffers,
-    paint_noise,
-)
 from krok_helper.subtitle_render.engine.fx.particles import FX_SPRITES
-from krok_helper.subtitle_render.engine.render.elements.horizontal.transitions import (
+from krok_helper.subtitle_render.engine.fx.char_scale import (
     ZOOM_PULSE_SHRINK_MS,
-    fx_unit_hash,
-    spin_flip_skew,
     zoom_pulse_wipe_scale,
 )
 from krok_helper.subtitle_render.engine.style.style_semantics import (
@@ -439,19 +425,6 @@ def _stagger_progress(progress: float, index: int, count: int) -> float:
     return _clamp01((progress - start) / travel_share)
 
 
-def _random_rank(index: int, count: int, exit_phase: bool) -> int:
-    salt = (31 if exit_phase else 17) + max(count, 1) * 13
-    my_key = fx_unit_hash(index, salt)
-    rank = 0
-    for j in range(count):
-        if j == index:
-            continue
-        other_key = fx_unit_hash(j, salt)
-        if other_key < my_key or (other_key == my_key and j < index):
-            rank += 1
-    return rank
-
-
 class AnimationPreviewCanvas(QWidget):
     """Live QPainter mini-stage demonstrating one entry or exit animation."""
 
@@ -617,75 +590,14 @@ class AnimationPreviewCanvas(QWidget):
         clip_path.addRoundedRect(canvas.adjusted(0.5, 0.5, -0.5, -0.5), 6.5, 6.5)
         painter.setClipPath(clip_path)
 
-        # Subtle stage baseline & frame guides (leave headroom for furigana ruby above kanji).
-        baseline_y = self.height() * 0.62 + self._ascent * 0.28
-        center_y = baseline_y - self._ascent * 0.42
-        if not self._skia.ready:
-            # The mock's baseline guide; Skia centers the real line instead.
-            painter.setPen(QPen(QColor(255, 255, 255, 18), 1.0, Qt.PenStyle.DotLine))
-            painter.drawLine(QPointF(16.0, baseline_y + 4.0), QPointF(self.width() - 16.0, baseline_y + 4.0))
-
         stage_mode, anim_progress, env_alpha = self._resolve_stage()
         is_exit = self._direction == "exit"
 
-        # Compute per-character x positions centered in stage.
-        start_x = (self.width() - self._line_width) / 2.0
-        line_center_x = self.width() / 2.0
-        char_xs: list[float] = []
-        cursor = start_x
-        for w in self._char_widths:
-            char_xs.append(cursor)
-            cursor += w + self._char_spacing
-
-        if self._skia.ready:
-            # Skia draws lyric and particles exactly as the video will.
-            if stage_mode != "empty":
-                self._skia.paint(painter, QRectF(0.0, 0.0, self.width(), self.height()),
-                                 self._skia_loop.time_at(self._phase), env_alpha)
-        # Paint back-layer particles (flame glow / smoke / ripple / sparkle back).
-        elif stage_mode == "active" or (stage_mode == "hold" and not is_exit and self._anim_key in {"petal", "snow", "snow_solid", "feather", "flame"}):
-            particle_p = anim_progress if stage_mode == "active" else (1.0 + (self._phase - 0.62) * 0.7)
-            self._paint_particles(
-                painter,
-                char_xs,
-                center_y,
-                baseline_y,
-                particle_p,
-                is_exit=is_exit,
-                layer="back",
-                accent=accent,
-            )
-
-        # Paint lyric characters.
-        if stage_mode != "empty" and not self._skia.ready:
-            self._paint_lyric(
-                painter,
-                char_xs,
-                line_center_x,
-                baseline_y,
-                center_y,
-                stage_mode=stage_mode,
-                anim_progress=anim_progress,
-                env_alpha=env_alpha,
-                is_exit=is_exit,
-                accent=accent,
-            )
-
-        # Paint front-layer particles.
-        if self._skia.ready:
-            pass
-        elif stage_mode == "active" or (stage_mode == "hold" and not is_exit and self._anim_key in {"petal", "snow", "snow_solid", "feather", "flame"}):
-            particle_p = anim_progress if stage_mode == "active" else (1.0 + (self._phase - 0.62) * 0.7)
-            self._paint_particles(
-                painter,
-                char_xs,
-                center_y,
-                baseline_y,
-                particle_p,
-                is_exit=is_exit,
-                layer="front",
-                accent=accent,
-            )
+        # Skia draws lyric and particles exactly as the video will; until its
+        # frame is ready the stage stays empty.
+        if self._skia.ready and stage_mode != "empty":
+            self._skia.paint(painter, QRectF(0.0, 0.0, self.width(), self.height()),
+                             self._skia_loop.time_at(self._phase), env_alpha)
 
         # Subtle bottom loop progress bar.
         bar_x = 12.0
@@ -731,706 +643,7 @@ class AnimationPreviewCanvas(QWidget):
 
     # ------------------------------------------------------------------ glyph painting
 
-    def _draw_styled_glyph(
-        self,
-        painter: QPainter,
-        path: QPainterPath,
-        *,
-        fill_color: QColor,
-        stroke_color: QColor,
-        stroke_width: float = 2.6,
-        ruby_path: Optional[QPainterPath] = None,
-    ) -> None:
-        if not path.isEmpty():
-            pen = QPen(stroke_color, stroke_width, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin)
-            painter.setPen(pen)
-            painter.setBrush(Qt.BrushStyle.NoBrush)
-            painter.drawPath(path)
-            painter.setPen(Qt.PenStyle.NoPen)
-            painter.setBrush(fill_color)
-            painter.drawPath(path)
-        if ruby_path is not None and not ruby_path.isEmpty():
-            rpen = QPen(stroke_color, max(1.2, stroke_width * 0.58), Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin)
-            painter.setPen(rpen)
-            painter.setBrush(Qt.BrushStyle.NoBrush)
-            painter.drawPath(ruby_path)
-            painter.setPen(Qt.PenStyle.NoPen)
-            painter.setBrush(fill_color)
-            painter.drawPath(ruby_path)
-
-    def _ruby_path_for(self, idx: int) -> Optional[QPainterPath]:
-        if 0 <= idx < len(self._ruby_layouts):
-            layout = self._ruby_layouts[idx]
-            if layout is not None:
-                return layout.combined_path
-        return None
-
-    def _paint_lyric(
-        self,
-        painter: QPainter,
-        char_xs: list[float],
-        line_center_x: float,
-        baseline_y: float,
-        center_y: float,
-        *,
-        stage_mode: str,
-        anim_progress: float,
-        env_alpha: float,
-        is_exit: bool,
-        accent: QColor,
-    ) -> None:
-        key = self._anim_key
-        count = len(self._chars)
-        font_px = 24.0
-        fill_base = QColor("#F8FAFC")
-        stroke_base = QColor("#0F172A")
-
-        # Whole-line hold / reset / none shortcut.
-        if stage_mode in {"hold", "reset"} or key == "none":
-            if key == "none" and stage_mode == "active":
-                visible = (anim_progress >= 0.15) if not is_exit else (anim_progress < 0.85)
-                if not visible:
-                    return
-            painter.save()
-            painter.setOpacity(_clamp01(env_alpha))
-            for idx, path in enumerate(self._glyph_paths):
-                if path.isEmpty():
-                    continue
-                painter.save()
-                painter.translate(char_xs[idx], baseline_y)
-                self._draw_styled_glyph(
-                    painter,
-                    path,
-                    fill_color=fill_base,
-                    stroke_color=stroke_base,
-                    ruby_path=self._ruby_path_for(idx),
-                )
-                painter.restore()
-            painter.restore()
-            return
-
-        # Whole-line transforms: fade / slide_in / slide_out / rise.
-        if key in {"fade", "slide_in", "slide_out", "rise", "pudding_bounce"}:
-            if key == "pudding_bounce":
-                pose = pudding_pose(1.0 - anim_progress if is_exit else anim_progress, 300, font_px,
-                                    entering=not is_exit)
-                alpha, dx, dy = pose.opacity, 0.0, pose.dy
-            elif not is_exit:
-                eased = 1.0 - (1.0 - anim_progress) ** 2
-                alpha = eased
-                dx = -34.0 * (1.0 - eased) if key == "slide_in" else 0.0
-                dy = 22.0 * (1.0 - eased) if key == "rise" else 0.0
-            else:
-                remaining = (1.0 - anim_progress) ** 2
-                alpha = remaining
-                dx = 34.0 * (1.0 - remaining) if key == "slide_out" else 0.0
-                dy = -22.0 * (1.0 - remaining) if key == "rise" else 0.0
-            painter.save()
-            if key == "pudding_bounce":
-                # 从实际样片字符串计算锚点，与整行渲染使用相同的相位和缩放上限。
-                ink = QRectF()
-                for x, glyph in zip(char_xs, self._glyph_paths):
-                    ink = ink.united(glyph.boundingRect().translated(x, baseline_y))
-                painter.translate(0.0, dy)
-                scale_pudding(painter, ink, font_px, pose.squash)
-                dy = 0.0
-            painter.setOpacity(_clamp01(alpha * env_alpha))
-            for idx, path in enumerate(self._glyph_paths):
-                if path.isEmpty():
-                    continue
-                painter.save()
-                painter.translate(char_xs[idx] + dx, baseline_y + dy)
-                self._draw_styled_glyph(
-                    painter,
-                    path,
-                    fill_color=fill_base,
-                    stroke_color=stroke_base,
-                    ruby_path=self._ruby_path_for(idx),
-                )
-                painter.restore()
-            painter.restore()
-            return
-
-        # Glow horizontal echo (whole-line synchronized).
-        if key in {"glow_in", "glow_out"}:
-            q = _smoothstep(anim_progress)
-            if key == "glow_in":
-                alpha = min(anim_progress * 3.0, 1.0)
-                scale_x = 1.0 + 0.6 * (1.0 - q)
-                glow_strength = (1.0 - q) * math.sqrt(max(0.0, 1.0 - q))
-                pitch_mul = 1.0 - 0.25 * q
-            else:
-                alpha = 1.0 - q
-                scale_x = 1.0 + 0.6 * q
-                glow_strength = math.sin(math.pi * q)
-                pitch_mul = 1.0 + 0.9 * q
-            pitch = font_px * 0.14 * pitch_mul
-            # Draw horizontal decaying echoes on both sides.
-            if glow_strength > 0.02:
-                glow_col = QColor(accent.red(), accent.green(), accent.blue(), 255)
-                for step in range(9, 0, -1):
-                    echo_alpha = glow_strength * (0.76 ** step) * 0.52 * env_alpha
-                    if echo_alpha < 0.015:
-                        continue
-                    offset = step * pitch
-                    for sign in (-1.0, 1.0):
-                        painter.save()
-                        painter.setOpacity(_clamp01(echo_alpha))
-                        for idx, path in enumerate(self._glyph_paths):
-                            if path.isEmpty():
-                                continue
-                            painter.save()
-                            cx = char_xs[idx] + self._char_widths[idx] * 0.5
-                            tr = QTransform()
-                            tr.translate(cx + sign * offset, center_y)
-                            tr.scale(scale_x, 1.0)
-                            tr.translate(-self._char_widths[idx] * 0.5, baseline_y - center_y)
-                            painter.setTransform(tr, combine=True)
-                            painter.setPen(Qt.PenStyle.NoPen)
-                            painter.setBrush(glow_col)
-                            painter.drawPath(path)
-                            ruby_p = self._ruby_path_for(idx)
-                            if ruby_p is not None:
-                                painter.drawPath(ruby_p)
-                            painter.restore()
-                        painter.restore()
-            # Main stretched text.
-            if alpha > 0.01:
-                painter.save()
-                painter.setOpacity(_clamp01(alpha * env_alpha))
-                for idx, path in enumerate(self._glyph_paths):
-                    if path.isEmpty():
-                        continue
-                    painter.save()
-                    cx = char_xs[idx] + self._char_widths[idx] * 0.5
-                    tr = QTransform()
-                    tr.translate(cx, center_y)
-                    tr.scale(scale_x, 1.0)
-                    tr.translate(-self._char_widths[idx] * 0.5, baseline_y - center_y)
-                    painter.setTransform(tr, combine=True)
-                    self._draw_styled_glyph(
-                        painter,
-                        path,
-                        fill_color=fill_base,
-                        stroke_color=stroke_base,
-                        ruby_path=self._ruby_path_for(idx),
-                    )
-                    painter.restore()
-                painter.restore()
-            return
-
-        # Noise dissolve — reuse the exact engine/Skia deterministic grain +
-        # horizontal glitch-slice + downward vertical streak-echo compositing.
-        if key == "noise" or key in VISUAL_EXIT_LABELS:
-            coverage = (1.0 - anim_progress) if is_exit else anim_progress
-            level = max(0, min(NOISE_STEPS, int(round(_clamp01(coverage) * NOISE_STEPS))))
-            if key == "noise" and level <= 0:
-                return
-
-            def _draw_full_line(target: QPainter) -> None:
-                for idx, path in enumerate(self._glyph_paths):
-                    if path.isEmpty():
-                        continue
-                    target.save()
-                    target.translate(char_xs[idx], baseline_y)
-                    self._draw_styled_glyph(
-                        target,
-                        path,
-                        fill_color=fill_base,
-                        stroke_color=stroke_base,
-                        ruby_path=self._ruby_path_for(idx),
-                    )
-                    target.restore()
-
-            if key in VISUAL_EXIT_LABELS:
-                # 和正式渲染共用相位与方向计算，正文与注音同步显现。
-                progress = anim_progress if is_exit else 1.0 - anim_progress
-                direction = self.burn_direction if key == "burn_erosion" else self.wind_direction
-                paint_visual_exit_layer(painter, _draw_full_line, key, progress, font_px,
-                                        direction=direction, is_entry=not is_exit)
-                return
-            if level >= NOISE_STEPS:
-                painter.save()
-                painter.setOpacity(_clamp01(env_alpha))
-                _draw_full_line(painter)
-                painter.restore()
-                return
-
-            dpr = max(float(self.devicePixelRatioF()), 1.0)
-            buf_w = max(int(round(self.width() * dpr)), 1)
-            buf_h = max(int(round(self.height() * dpr)), 1)
-            source, scratch = noise_buffers(buf_w, buf_h, dpr)
-            source.fill(0)
-            inner = QPainter(source)
-            try:
-                inner.setRenderHint(QPainter.RenderHint.Antialiasing)
-                inner.setRenderHint(QPainter.RenderHint.TextAntialiasing)
-                _draw_full_line(inner)
-            finally:
-                inner.end()
-
-            painter.save()
-            painter.setOpacity(_clamp01(env_alpha))
-            paint_noise(painter, source, scratch, level, font_px, cell_px=1)
-            painter.restore()
-            return
-
-        # Per-character transitions.
-        for idx, path in enumerate(self._glyph_paths):
-            if path.isEmpty():
-                continue
-            char_w = self._char_widths[idx]
-            char_cx = char_xs[idx] + char_w * 0.5
-            opacity, dx, dy, rot, sx, sy, skew_y, pivot_mode, halo = self._char_state(
-                key,
-                idx,
-                count,
-                anim_progress,
-                is_exit=is_exit,
-                font_px=font_px,
-                char_cx=char_cx,
-                line_cx=line_center_x,
-            )
-            if opacity <= 0.005 and halo <= 0.01:
-                continue
-
-            if pivot_mode == "corner_entry":
-                px, py = char_xs[idx] + char_w, baseline_y
-            elif pivot_mode == "corner_exit":
-                px, py = char_xs[idx] + char_w, baseline_y - self._ascent
-            else:
-                px, py = char_cx, center_y
-
-            tr = QTransform()
-            tr.translate(px + dx, py + dy)
-            if rot:
-                tr.rotate(rot)
-            if skew_y:
-                tr.shear(0.0, skew_y)
-            if sx != 1.0 or sy != 1.0:
-                tr.scale(sx, sy)
-            tr.translate(char_xs[idx] - px, baseline_y - py)
-
-            # Optional luminous halo behind stretch_in / stretch_out.
-            ruby_p = self._ruby_path_for(idx)
-            if halo > 0.02:
-                for width_mul, strength in ((8.5, 0.16), (4.8, 0.30), (2.2, 0.45)):
-                    painter.save()
-                    painter.setTransform(tr, combine=True)
-                    painter.setOpacity(_clamp01(halo * strength * env_alpha))
-                    halo_col = QColor(accent.red(), accent.green(), accent.blue(), 255)
-                    painter.setPen(QPen(halo_col, width_mul, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
-                    painter.setBrush(Qt.BrushStyle.NoBrush)
-                    painter.drawPath(path)
-                    if ruby_p is not None:
-                        painter.setPen(QPen(halo_col, max(1.2, width_mul * 0.55), Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
-                        painter.drawPath(ruby_p)
-                    painter.restore()
-
-            if opacity > 0.005:
-                painter.save()
-                painter.setTransform(tr, combine=True)
-                painter.setOpacity(_clamp01(opacity * env_alpha))
-                self._draw_styled_glyph(
-                    painter,
-                    path,
-                    fill_color=fill_base,
-                    stroke_color=stroke_base,
-                    ruby_path=ruby_p,
-                )
-                painter.restore()
-
-    def _char_state(
-        self,
-        key: str,
-        index: int,
-        count: int,
-        progress: float,
-        *,
-        is_exit: bool,
-        font_px: float,
-        char_cx: float,
-        line_cx: float,
-    ) -> tuple[float, float, float, float, float, float, float, str, float]:
-        """Return ``(opacity, dx, dy, rot, sx, sy, skew_y, pivot_mode, halo)``."""
-        p = _stagger_progress(progress, index, count)
-        q = _smoothstep(p)
-
-        if key == "char_fade":
-            return ((1.0 - p) if is_exit else p), 0.0, 0.0, 0.0, 1.0, 1.0, 0.0, "center", 0.0
-
-        if key == "char_drip":
-            prog = (1.0 - p) if is_exit else p
-            if prog <= 0.001:
-                return 0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 0.0, "center", 0.0
-            direction = -1.0 if is_exit else 1.0
-            skew_y = direction * min(spin_flip_skew(prog), 4.5)
-            pivot = "corner_exit" if is_exit else "corner_entry"
-            return 1.0, 0.0, 0.0, 0.0, 1.0, 1.0, skew_y, pivot, 0.0
-
-        if key == "spin_flip":
-            prog = (1.0 - p) if is_exit else p
-            if prog <= 0.001:
-                return 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, "center", 0.0
-            direction = 1.0 if is_exit else -1.0
-            skew_y = direction * min(spin_flip_skew(prog), 4.5)
-            return prog, 0.0, 0.0, 0.0, prog, prog, skew_y, "center", 0.0
-
-        if key == "utopia":
-            if not is_exit:
-                if p <= 0.0:
-                    return 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, "center", 0.0
-                if p < 0.8:
-                    ratio = p / 0.8
-                    scale = 1.32 * ratio
-                    opacity = min(ratio, 1.0)
-                else:
-                    rem = (1.0 - p) / 0.2
-                    scale = 1.0 + 0.32 * rem
-                    opacity = 1.0
-                return opacity, 0.0, 0.0, 0.0, scale, scale, 0.0, "center", 0.0
-            # Utopia exit: shrink + horizontal cosine flip + -180° spin + downward-left arc.
-            opacity = max(0.0, 1.0 - p)
-            shrink = 1.0 - p
-            amp = 22.0
-            x_travel = (
-                math.sin(math.pi * p) * amp
-                if p <= 0.5
-                else amp + math.sin((p - 0.5) * math.pi) * amp
-            )
-            y_travel = math.sin(math.pi * p / 2.0) * amp
-            x_flip = math.cos(math.pi * p)
-            return opacity, -x_travel, y_travel, -180.0 * p, shrink * x_flip, shrink, 0.0, "center", 0.0
-
-        if key == "tracking_in":
-            norm = 0.0 if count <= 1 else (index - (count - 1) / 2.0) / ((count - 1) / 2.0)
-            dx = norm * font_px * 1.75 * (1.0 - q)
-            return min(p * 4.0, 1.0), dx, 0.0, 0.0, 1.0, 1.0, 0.0, "center", 0.0
-
-        if key == "wave_in":
-            dy = 24.0 * (1.0 - q)
-            return min(p * 4.0, 1.0), 0.0, dy, 0.0, 1.0, 1.0, 0.0, "center", 0.0
-
-        if key == "scatter_out":
-            theta = fx_unit_hash(index, 1) * 2.0 * math.pi
-            speed = 0.55 + 0.45 * fx_unit_hash(index, 2)
-            spin = (fx_unit_hash(index, 3) - 0.5) * 420.0
-            travel = font_px * 2.1 * speed * (1.0 - (1.0 - p) ** 2)
-            scale = 1.0 - 0.4 * p
-            fade = (1.0 - p) * (1.0 - p)
-            return fade, math.cos(theta) * travel, math.sin(theta) * travel, spin * p, scale, scale, 0.0, "center", 0.0
-
-        if key == "converge_out":
-            dx = (line_cx - char_cx) * q
-            scale = 1.0 - 0.22 * q
-            return 1.0 - q, dx, 0.0, 0.0, scale, scale, 0.0, "center", 0.0
-
-        if key == "stretch_in":
-            halo = (1.0 - q) ** 1.4
-            return min(p * 4.0, 1.0), 0.0, 0.0, 0.0, 1.0 + 2.2 * (1.0 - q), 1.0, 0.0, "center", halo
-
-        if key == "stretch_out":
-            halo = math.sin(math.pi * q) * 0.95
-            return 1.0 - q, 0.0, 0.0, 0.0, 1.0 + 2.2 * q, 1.0, 0.0, "center", halo
-
-        if key == "random_zoom":
-            rank = _random_rank(index, count, is_exit)
-            rp = _stagger_progress(progress, rank, count)
-            if is_exit:
-                if rp >= 1.0:
-                    return 0.0, 0.0, 0.0, 0.0, 0.001, 0.001, 0.0, "center", 0.0
-                scale = max(1.0 - rp * rp, 0.001)
-                return min((1.0 - rp) * 6.0, 1.0), 0.0, (1.0 - scale) * font_px * 0.42, 0.0, scale, scale, 0.0, "center", 0.0
-            if rp <= 0.0:
-                return 0.0, 0.0, 0.0, 0.0, 0.001, 0.001, 0.0, "center", 0.0
-            scale = max(1.0 - (1.0 - rp) ** 2, 0.001)
-            return min(rp * 6.0, 1.0), 0.0, (1.0 - scale) * font_px * 0.42, 0.0, scale, scale, 0.0, "center", 0.0
-
-        if key == "flame":
-            raw = _clamp01((p - 0.56) / 0.44)
-            fq = _smoothstep(raw)
-            if is_exit:
-                return 1.0 - fq, 0.0, 0.0, 0.0, 1.0 + 2.2 * fq, 1.0, 0.0, "center", 0.0
-            return min(raw * 4.0, 1.0), 0.0, 0.0, 0.0, 1.0 + 2.2 * (1.0 - fq), 1.0, 0.0, "center", 0.0
-
-        if key == "assemble_in":
-            appear = _smoothstep(p)
-            return max(0.0, (appear - 0.45) / 0.55), 0.0, 0.0, 0.0, 1.0, 1.0, 0.0, "center", 0.0
-
-        if key == "dissolve_out":
-            vanish = _smoothstep(_clamp01(p / 0.55))
-            return 1.0 - vanish, 0.0, 0.0, 0.0, 1.0, 1.0, 0.0, "center", 0.0
-
-        # Decorative particle animations: staggered crisp fade in / out.
-        if is_exit:
-            return 1.0 - q, 0.0, 0.0, 0.0, 1.0, 1.0, 0.0, "center", 0.0
-        return min(p * 4.0, 1.0), 0.0, 0.0, 0.0, 1.0, 1.0, 0.0, "center", 0.0
-
     # ------------------------------------------------------------------ particle painting
-
-    def _draw_sprite(
-        self,
-        painter: QPainter,
-        sprite_name: str,
-        x: float,
-        y: float,
-        size: float,
-        *,
-        color: QColor,
-        alpha: float,
-        angle_deg: float = 0.0,
-        scale_x: float = 1.0,
-    ) -> None:
-        if alpha <= 0.01 or size <= 0.4:
-            return
-        path = _sprite_painter_path(sprite_name)
-        if path.isEmpty():
-            return
-        painter.save()
-        painter.setOpacity(_clamp01(alpha))
-        painter.translate(x, y)
-        if angle_deg:
-            painter.rotate(angle_deg)
-        painter.scale(size * scale_x, size)
-        painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(color)
-        painter.drawPath(path)
-        painter.restore()
-
-    def _paint_particles(
-        self,
-        painter: QPainter,
-        char_xs: list[float],
-        center_y: float,
-        baseline_y: float,
-        progress: float,
-        *,
-        is_exit: bool,
-        layer: str,
-        accent: QColor,
-    ) -> None:
-        key = self._anim_key
-        if key not in {
-            "assemble_in",
-            "dissolve_out",
-            "sparkle",
-            "ripple",
-            "note",
-            "heart",
-            "flame",
-            "feather",
-            "lightning",
-            "petal",
-            "snow",
-            "snow_solid",
-        }:
-            return
-
-        count = len(self._chars)
-
-        if key in {"assemble_in", "dissolve_out"}:
-            if layer != "front":
-                return
-            pixel_col_a = QColor("#F8FAFC")
-            pixel_col_b = QColor(accent.red(), accent.green(), accent.blue(), 255)
-            for idx, ch in enumerate(self._chars):
-                if not ch.strip():
-                    continue
-                p = _stagger_progress(progress, idx, count)
-                if p <= 0.0 or p >= 1.0:
-                    continue
-                cx = char_xs[idx] + self._char_widths[idx] * 0.5
-                for k in range(7):
-                    seed = idx * 31 + k
-                    ang = fx_unit_hash(seed, 101) * 2.0 * math.pi
-                    dist = (24.0 + 30.0 * fx_unit_hash(seed, 102))
-                    ox = (fx_unit_hash(seed, 103) - 0.5) * 14.0
-                    oy = (fx_unit_hash(seed, 104) - 0.5) * 16.0
-                    if key == "assemble_in":
-                        q = _smoothstep(p)
-                        r = dist * (1.0 - q)
-                        alpha = math.sin(math.pi * _clamp01(p))
-                    else:
-                        q = 1.0 - (1.0 - p) ** 2
-                        r = dist * q
-                        alpha = (1.0 - p) ** 1.2
-                    px = cx + ox + math.cos(ang) * r
-                    py = center_y + oy + math.sin(ang) * r
-                    size = 6.0 + 4.0 * fx_unit_hash(seed, 105)
-                    col = pixel_col_a if k % 3 != 0 else pixel_col_b
-                    self._draw_sprite(painter, "pixel", px, py, size, color=col, alpha=alpha * 0.92, angle_deg=p * 90.0)
-            return
-
-        if key == "ripple":
-            if layer != "back":
-                return
-            ring_a = QColor("#FFB7C5")
-            ring_b = QColor("#FFD7E0")
-            for idx, ch in enumerate(self._chars):
-                if not ch.strip():
-                    continue
-                p = _stagger_progress(progress, idx, count)
-                if p <= 0.0:
-                    continue
-                cx = char_xs[idx] + self._char_widths[idx] * 0.5
-                for ring_i in range(3):
-                    rp = _clamp01((p - ring_i * 0.16) / 0.68)
-                    if rp <= 0.0 or rp >= 1.0:
-                        continue
-                    size = 14.0 + 34.0 * (1.0 - (1.0 - rp) ** 2)
-                    alpha = (1.0 - rp) * 0.78
-                    col = ring_a if ring_i % 2 == 0 else ring_b
-                    self._draw_sprite(painter, "ring", cx, center_y, size, color=col, alpha=alpha)
-            return
-
-        if key == "sparkle":
-            if layer != "front":
-                return
-            col_a = QColor("#FFB7C5")
-            col_b = QColor("#FFF1F5")
-            for idx, ch in enumerate(self._chars):
-                if not ch.strip():
-                    continue
-                p = _stagger_progress(progress, idx, count)
-                if p <= 0.0 or p >= 1.0:
-                    continue
-                cx = char_xs[idx] + self._char_widths[idx] * 0.5
-                for k in range(3):
-                    seed = idx * 17 + k
-                    ox = (fx_unit_hash(seed, 201) - 0.5) * 26.0
-                    oy = (fx_unit_hash(seed, 202) - 0.5) * 28.0 - p * 8.0
-                    pulse = math.sin(math.pi * _clamp01(p))
-                    size = (8.0 + 8.0 * fx_unit_hash(seed, 203)) * (0.45 + 0.65 * pulse)
-                    angle = (fx_unit_hash(seed, 204) - 0.5) * 40.0 + p * 35.0
-                    col = col_a if (idx + k) % 2 == 0 else col_b
-                    self._draw_sprite(painter, "star4", cx + ox, center_y + oy, size, color=col, alpha=pulse * 0.95, angle_deg=angle)
-            return
-
-        if key in {"note", "heart"}:
-            if layer != "front":
-                return
-            sprite = "note" if key == "note" else "heart"
-            col_a = QColor("#FFB7C5" if key == "note" else "#FF4D6D")
-            col_b = QColor("#FFD7E0" if key == "note" else "#FF9EBB")
-            for idx, ch in enumerate(self._chars):
-                if not ch.strip():
-                    continue
-                p = _stagger_progress(progress, idx, count)
-                if p <= 0.0 or p >= 1.0:
-                    continue
-                cx = char_xs[idx] + self._char_widths[idx] * 0.5
-                for k in range(2):
-                    seed = idx * 19 + k
-                    drift_x = math.sin(p * 4.5 + seed) * 6.0 + (fx_unit_hash(seed, 301) - 0.5) * 14.0
-                    drift_y = -10.0 - p * (26.0 + 14.0 * fx_unit_hash(seed, 302))
-                    alpha = math.sin(math.pi * _clamp01(p)) ** 0.75
-                    size = 11.0 + 5.0 * fx_unit_hash(seed, 303)
-                    angle = math.sin(p * 5.0 + seed) * 16.0
-                    col = col_a if (idx + k) % 2 == 0 else col_b
-                    self._draw_sprite(painter, sprite, cx + drift_x, center_y + drift_y, size, color=col, alpha=alpha * 0.92, angle_deg=angle)
-            return
-
-        if key == "flame":
-            flame_sprites = ("flame", "flame_tall", "flame_wide", "flame_curl")
-            for idx, ch in enumerate(self._chars):
-                if not ch.strip():
-                    continue
-                p = _stagger_progress(progress, idx, count)
-                if p <= 0.0 or p >= 1.15:
-                    continue
-                lp = _clamp01(p)
-                cx = char_xs[idx] + self._char_widths[idx] * 0.5
-                if layer == "back":
-                    # Warm glow & smoke puff behind text.
-                    smoke_alpha = math.sin(math.pi * lp) * 0.25
-                    self._draw_sprite(painter, "smoke", cx, center_y - lp * 16.0, 26.0 + lp * 14.0, color=QColor("#FB923C"), alpha=smoke_alpha)
-                else:
-                    # Layered rising flame tongues + sparks.
-                    for k in range(3):
-                        seed = idx * 23 + k
-                        sp = _clamp01((p - k * 0.08) / 0.85)
-                        if sp <= 0.0 or sp >= 1.0:
-                            continue
-                        ox = (fx_unit_hash(seed, 401) - 0.5) * 14.0
-                        oy = baseline_y - 4.0 - sp * (24.0 + 12.0 * fx_unit_hash(seed, 402))
-                        env = math.sin(math.pi * sp)
-                        size = (16.0 + 10.0 * fx_unit_hash(seed, 403)) * (0.65 + 0.5 * env)
-                        col = QColor("#FF4500") if k == 0 else (QColor("#FF9E1B") if k == 1 else QColor("#FFF3B0"))
-                        sprite = flame_sprites[(idx + k) % len(flame_sprites)]
-                        self._draw_sprite(painter, sprite, cx + ox, oy, size, color=col, alpha=env * 0.88, angle_deg=(fx_unit_hash(seed, 404) - 0.5) * 18.0)
-                    # Bright ember sparks rising above flame.
-                    ep = _clamp01((p - 0.1) / 0.9)
-                    if 0.0 < ep < 1.0:
-                        ex = cx + (fx_unit_hash(idx, 409) - 0.5) * 18.0 + ep * 8.0
-                        ey = center_y - ep * 36.0
-                        self._draw_sprite(painter, "dot", ex, ey, 3.2, color=QColor("#FEF08A"), alpha=(1.0 - ep) * 0.95)
-            return
-
-        if key == "lightning":
-            if layer != "front":
-                return
-            bolts = ("bolt", "bolt_b", "bolt_c")
-            for idx, ch in enumerate(self._chars):
-                if not ch.strip():
-                    continue
-                p = _stagger_progress(progress, idx, count)
-                if p <= 0.0 or p >= 1.0:
-                    continue
-                cx = char_xs[idx] + self._char_widths[idx] * 0.5
-                # Crisp rapid flicker envelope like real electric discharge.
-                flicker = 0.55 + 0.45 * abs(math.sin(p * 18.0 + idx * 1.7))
-                env = math.sin(math.pi * p) * flicker
-                bolt_sprite = bolts[(idx + int(p * 6.0)) % len(bolts)]
-                # Outer electric blue glow + bright cyan-white core.
-                self._draw_sprite(painter, bolt_sprite, cx, center_y - 2.0, 34.0, color=QColor("#38BDF8"), alpha=env * 0.65, angle_deg=(fx_unit_hash(idx, 501) - 0.5) * 16.0)
-                self._draw_sprite(painter, bolt_sprite, cx, center_y - 2.0, 27.0, color=QColor("#E0FBFF"), alpha=env * 0.95, angle_deg=(fx_unit_hash(idx, 501) - 0.5) * 16.0)
-                # Electric spark dots.
-                for k in range(2):
-                    sx = cx + (fx_unit_hash(idx * 7 + k, 505) - 0.5) * 26.0
-                    sy = center_y + (fx_unit_hash(idx * 7 + k, 506) - 0.5) * 26.0
-                    self._draw_sprite(painter, "dot", sx, sy, 3.0, color=QColor("#E0FBFF"), alpha=env * 0.9)
-            return
-
-        # Falling wind-drifted decorative particles: petal / feather / snow / snow_solid.
-        if layer != "front":
-            return
-        sprite_map = {
-            "petal": ("petal", QColor("#FFB7C5"), QColor("#FFD7E0"), -22.0, 12.0),
-            "feather": ("feather", QColor("#FFFFFF"), QColor("#FFF5E4"), -28.0, 16.0),
-            "snow": ("snow", QColor("#FFFFFF"), QColor("#BAE6FD"), -26.0, 12.5),
-            "snow_solid": ("snow_solid", QColor("#FFFFFF"), QColor("#BAE6FD"), -26.0, 12.0),
-        }
-        sprite, col_a, col_b, lean_deg, base_size = sprite_map[key]
-        for idx, ch in enumerate(self._chars):
-            if not ch.strip():
-                continue
-            p = _stagger_progress(min(progress, 1.35), idx, count)
-            if p <= 0.0:
-                continue
-            cx = char_xs[idx] + self._char_widths[idx] * 0.5
-            for k in range(2):
-                seed = idx * 29 + k
-                fp = _clamp01((p - k * 0.12) / 0.95)
-                if fp <= 0.0 or fp >= 1.0:
-                    continue
-                fade_in = min(fp / 0.14, 1.0)
-                fade_out = 1.0 if fp < 0.80 else (1.0 - (fp - 0.80) / 0.20)
-                alpha = fade_in * fade_out * 0.92
-                wind_x = fp * (22.0 + 12.0 * fx_unit_hash(seed, 601))
-                sway_x = math.sin(fp * 5.0 + seed) * 5.5
-                start_y = center_y - 34.0 - 12.0 * fx_unit_hash(seed, 602)
-                fall_y = start_y + fp * (68.0 + 14.0 * fx_unit_hash(seed, 603))
-                px = cx + (fx_unit_hash(seed, 604) - 0.5) * 14.0 + wind_x + sway_x - 10.0
-                size = base_size * (0.78 + 0.42 * fx_unit_hash(seed, 605))
-                if key in {"snow", "snow_solid"}:
-                    angle = lean_deg + fp * (80.0 if k % 2 == 0 else -80.0)
-                    sx = 1.0
-                else:
-                    angle = lean_deg + math.sin(fp * 6.0 + seed) * 20.0
-                    sx = 0.55 + 0.45 * abs(math.cos(fp * 4.2 + seed))
-                col = col_a if (idx + k) % 2 == 0 else col_b
-                self._draw_sprite(painter, sprite, px, fall_y, size, color=col, alpha=alpha, angle_deg=angle, scale_x=sx)
-
 
 class AnimationPreviewPopover(PropertyPopover):
     """Floating theme-aware card displaying live animation previews beside dropdowns."""
@@ -2167,27 +1380,6 @@ class ZoomPulseCurvePreviewCanvas(QWidget):
         self._skia.show(key, lambda: zoom_pulse_clip(style, level, peak, pixel_size, lead_ms=lead, tail_ms=tail,
                                                      font_px=22.0))
 
-    def _paint_state_glyph(
-        self,
-        painter: QPainter,
-        path: QPainterPath,
-        char_rect: QRectF,
-        line_rect: QRectF,
-        state: KaraokeColorState,
-        *,
-        after: bool,
-    ) -> None:
-        """Draw shadow/glow -> stroke2 -> stroke1 -> text fill for one karaoke state."""
-        paint_styled_karaoke_glyph(
-            painter,
-            path,
-            char_rect,
-            line_rect,
-            state,
-            self._appearance,
-            after=after,
-        )
-
     def set_phase(self, phase: float) -> None:
         self._phase = float(phase) % 1.0
         self.update()
@@ -2245,27 +1437,16 @@ class ZoomPulseCurvePreviewCanvas(QWidget):
         level = self._curve_level
 
         # ---- Upper stage: live karaoke lyric with zoom-pulse scaling ----
-        baseline_y = 60.0
-        center_y = baseline_y - self._ascent * 0.42
-        skia_ready = self._skia.ready
-        if skia_ready:
+        if self._skia.ready:
             self._skia.paint(painter, QRectF(0.0, 0.0, self.width(), self._LYRIC_STAGE_H),
                              sung_time_at(self._phase, self._total_ms))
-        else:
-            painter.setPen(QPen(QColor(255, 255, 255, 18), 1.0, Qt.PenStyle.DotLine))
-            painter.drawLine(QPointF(16.0, baseline_y + 5.0), QPointF(self.width() - 16.0, baseline_y + 5.0))
 
-        start_x = (self.width() - self._line_width) / 2.0
-        cursor_x = start_x
         active_dot_u: Optional[float] = None
         active_scale = 1.0
-        colors = self._appearance.colors
 
-        # Draw non-scaled chars first, then scaled chars on top so zoomed glyphs never clip behind neighbors.
+        # The per-character scales drive the synchronized curve dot below.
         split = self._CURVE_SPLIT
-        char_entries: list[tuple[int, float, float, float, float]] = []
         for idx, path in enumerate(self._glyph_paths):
-            w = self._char_widths[idx]
             interval = self._char_intervals[idx]
             if not path.isEmpty() and interval is not None:
                 c_start, c_end = interval
@@ -2276,11 +1457,6 @@ class ZoomPulseCurvePreviewCanvas(QWidget):
                     curve_level=level,
                     peak_ratio=peak_ratio,
                 )
-                wipe = sample_sing_wipe_progress(
-                    t_ms,
-                    self._sing_chars[idx],
-                    lead_ms=self._LEAD_MS,
-                )
                 # Track active character progress for the synchronized curve dot below.
                 if c_start <= t_ms <= c_end:
                     char_progress = (t_ms - c_start) / float(max(c_end - c_start, 1))
@@ -2290,74 +1466,6 @@ class ZoomPulseCurvePreviewCanvas(QWidget):
                     shrink = (t_ms - c_end) / float(ZOOM_PULSE_SHRINK_MS)
                     active_dot_u = split + shrink * (1.0 - split)
                     active_scale = scale
-                char_entries.append((idx, cursor_x, w, scale, wipe))
-            cursor_x += w + self._char_spacing
-
-        char_entries.sort(key=lambda item: item[3])
-        # The entries still drive the curve dot; Skia already drew the glyphs.
-        for idx, cx_left, w, scale, wipe in [] if skia_ready else char_entries:
-            path = self._glyph_paths[idx]
-            char_cx = cx_left + w * 0.5
-            # Glyph-local boxes for vertical/horizontal/split/image brush alignment.
-            char_rect = QRectF(0.0, -self._ascent, w, self._ascent + self._descent)
-            line_rect = QRectF(
-                start_x - cx_left,
-                -self._ascent,
-                self._line_width,
-                self._ascent + self._descent,
-            )
-            painter.save()
-            tr = QTransform()
-            tr.translate(char_cx, center_y)
-            if scale != 1.0:
-                tr.scale(scale, scale)
-            tr.translate(-w * 0.5, baseline_y - center_y)
-            painter.setTransform(tr, combine=True)
-
-            if wipe <= 0.0:
-                self._paint_state_glyph(
-                    painter, path, char_rect, line_rect, colors.before, after=False
-                )
-            elif wipe >= 1.0:
-                self._paint_state_glyph(
-                    painter, path, char_rect, line_rect, colors.after, after=True
-                )
-            else:
-                clip_pad = 12.0
-                clip_top = -self._ascent - clip_pad
-                clip_h = self._ascent + self._descent + clip_pad * 2.0
-                split_x = w * wipe
-                painter.save()
-                painter.setClipRect(QRectF(-clip_pad, clip_top, split_x + clip_pad, clip_h))
-                self._paint_state_glyph(
-                    painter, path, char_rect, line_rect, colors.after, after=True
-                )
-                painter.restore()
-                painter.save()
-                painter.setClipRect(QRectF(split_x, clip_top, w - split_x + clip_pad, clip_h))
-                self._paint_state_glyph(
-                    painter, path, char_rect, line_rect, colors.before, after=False
-                )
-                painter.restore()
-            ruby_layout = self._ruby_layouts[idx] if idx < len(self._ruby_layouts) else None
-            if ruby_layout is not None:
-                spec = self._sing_chars[idx]
-                k_count = len(ruby_layout.kana_paths)
-                kana_wipes = tuple(
-                    sample_ruby_kana_progress(
-                        t_ms, spec, k_i, k_count, lead_ms=self._LEAD_MS
-                    )
-                    for k_i in range(k_count)
-                )
-                paint_styled_ruby_for_char(
-                    painter,
-                    ruby_layout,
-                    ruby_appearance=self._ruby_appearance,
-                    line_start_rel_x=start_x - cx_left,
-                    line_width=self._line_width,
-                    kana_wipes=kana_wipes,
-                )
-            painter.restore()
 
         # ---- Lower stage: synchronized single-char magnification curve ----
         divider_y = 84.0

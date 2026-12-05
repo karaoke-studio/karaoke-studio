@@ -281,20 +281,6 @@ def positioned_ruby_targets(line, intervals, char_x_ranges, rubies, style):
         yield paint_ruby, indices, target_range, brush_style, ruby_style, lower
 
 
-def ruby_ink_spans(line, intervals, char_x_ranges, rubies, style):
-    for reading, _, (left, right), _, ruby_style, _ in positioned_ruby_targets(
-        line, intervals, char_x_ranges, rubies, style
-    ):
-        font = build_ruby_font_for_text(ruby_style, reading.reading)
-        ink = ruby_layout_ink_bounds(
-            _ruby_utopia_visual_units(reading.reading), QFontMetrics(font), left, max(right - left, 1),
-            style=ruby_style, base_text=reading.kanji, translation_invariant=True,
-        )
-        if ink is not None:
-            pad = (ruby_stroke_width(ruby_style) + ruby_stroke2_width(ruby_style)) / 2
-            yield ink[0] - pad, ink[1] + pad
-
-
 def ruby_char_gaps(
     line: TimingLine,
     char_widths: list[int],

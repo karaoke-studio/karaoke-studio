@@ -1,8 +1,7 @@
 """Player transport controls shared by every subtitle preview canvas.
 
 ``TransportBar`` owns the media clock (audio-anchored wall clock), the progress
-slider and the quality/volume controls. It has no renderer dependency, so the
-Skia preview can use it without loading the legacy Painter preview.
+slider and the quality/volume controls. It has no renderer dependency.
 """
 
 from __future__ import annotations

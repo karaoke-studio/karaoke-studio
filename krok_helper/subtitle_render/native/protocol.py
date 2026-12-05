@@ -24,7 +24,6 @@ from krok_helper.subtitle_render.engine.layout.display.signal import (
     volume_signal_head_context,
 )
 from krok_helper.subtitle_render.domain.timing import (
-    VISUAL_EXIT_LABELS,
     GuideSymbol,
     RubyAnnotation,
     TimingChar,
@@ -38,8 +37,6 @@ from krok_helper.subtitle_render.domain.models import (
     effective_karaoke_animation,
     effective_karaoke_scanline,
     effective_karaoke_zoom_pulse,
-    style_for_track,
-    style_with_line_animation,
     title_overlay_to_dict,
 )
 from krok_helper.subtitle_render.serialization.timing import guide_symbol_to_dict
@@ -172,16 +169,6 @@ class FxPayloadTable:
         }
 
 
-def tabulate_fx_bursts(
-    bursts: list[dict[str, object]] | None,
-    fx_table: FxPayloadTable | None,
-) -> list[dict[str, object]]:
-    """bursts 载荷发射：表在手走 id 引用，无表保持内联（对照/旧路径）。"""
-    if fx_table is None:
-        return list(bursts or [])
-    return [fx_table.tabulate_burst(burst) for burst in (bursts or [])]
-
-
 class LineLayoutTable:
     """每行 ``layout`` 参数快照的去重表（实测 2 唯一 / 66 行）。"""
 
@@ -209,10 +196,6 @@ GPU_UNSUPPORTED_FEATURE_LABELS = {
     "line_animation_override": "\u672a\u77e5\u9010\u884c\u7279\u6548",
     "bitmap_guide_symbol": "\u56fe\u7247\u5bfc\u5531\u7b26 / N3 Emoji \u5934\u50cf",
 }
-
-
-def gpu_unsupported_feature_labels(reasons: tuple[str, ...]) -> tuple[str, ...]:
-    return tuple(GPU_UNSUPPORTED_FEATURE_LABELS.get(reason, reason) for reason in reasons)
 
 
 def _font_face_slot_overrides(payload: dict[str, Any], *, resolve_face: Any = None) -> None:
@@ -514,125 +497,6 @@ def title_overlay_to_ir(
     return payload
 
 
-def gpu_unsupported_features(
-    track: TimingTrack,
-    style: Style,
-    extra_tracks: list[TimingTrack] | None = None,
-) -> tuple[str, ...]:
-    """Return project features that require whole-frame Painter fallback."""
-    reasons: list[str] = []
-    sources = [track, *(extra_tracks or ())]
-    # 旧 Direct2D 的色带只有高亮；实际启用此形态的行要走能绘制笔画鼓起的 Painter。
-    if style.scanline_shape == "energy_pulse":
-        for source in sources:
-            track_style = style_for_track(style, source)
-            if any(effective_karaoke_scanline(style_with_line_animation(track_style, line)) for line in source.lines):
-                reasons.append("scanline_energy_pulse")
-                break
-    # 旧 Direct2D 仅支持按时间窗淡出，晶片由 Painter 回退路径完整绘制。
-    if any(title.enabled and "crystal_shatter" in (title.entry_effect, title.exit_effect)
-           for title in style.title_overlays):
-        reasons.append("title_crystal_shatter")
-    # 2026-09 新增逐字几何特效（tracking_in / wave_in / scatter_out /
-    # converge_out）与粒子/描边闪光由 GPU sidecar 原生渲染（C++ 镜像实现），
-    # 不触发整帧 Painter 回退。
-    if style.entry_anim not in {
-        "none", "fade", "slide_in", "rise", "char_fade", "char_drip", "spin_flip", "utopia",
-        "tracking_in", "wave_in", "stretch_in", "glow_in", "noise", "assemble_in",
-        "sparkle", "ripple", "note", "heart", "petal", "snow", "snow_solid", "flame",
-        "feather", "lightning",
-    } or (
-        style.exit_anim not in {
-            "none", "fade", "slide_out", "rise", "char_fade", "char_drip", "spin_flip", "utopia",
-            "scatter_out", "converge_out", "stretch_out", "glow_out", "noise", "dissolve_out",
-            "sparkle", "ripple", "note", "heart", "petal", "snow", "snow_solid", "flame",
-            "feather", "lightning",
-        }
-    ):
-        reasons.append("line_animation")
-    # 段首和段尾覆盖同样需要整层合成，否则旧 Direct2D 会漏掉这些动画。
-    if style.section_edge_anim_enabled and (
-        style.section_head_anim in VISUAL_EXIT_LABELS or style.section_tail_anim in VISUAL_EXIT_LABELS
-        or "pudding_bounce" in (style.section_head_anim, style.section_tail_anim)
-    ):
-        reasons.append("line_animation")
-    # 扫字线档位（scanline / utopia_scanline / zoom_pulse_scanline）由 GPU
-    # sidecar 原生渲染：主文字与 ruby 的锋面高亮带在 d2d_backend_render 里与
-    # Wipe/Utopia 同路绘制。整字放大（zoom_pulse / zoom_pulse_scanline）同样
-    # 原生渲染：本体按 utopia 逐字变换管线走，曲线/原点由行级 zoom_pulse
-    # 标记在 C++ 侧切换。
-    karaoke_effects = {
-        "inherit", "none", "no_wipe", "utopia", "scanline", "utopia_scanline",
-        "zoom_pulse", "zoom_pulse_scanline"
-    }
-    if (
-        style.karaoke_anim not in karaoke_effects
-        or style.reverse_karaoke_anim not in karaoke_effects
-    ):
-        reasons.append("karaoke_animation")
-    # 自定义图片扫字线形态（2026-10）已由 GPU sidecar 原生渲染（Qt 逐帧
-    # 解码 + 取色层级装饰，d2d_backend_render 的 image 分支），不回退。
-    for source in sources:
-        for line in source.lines:
-            if line.animation_override is not None:
-                if line.animation_override.entry_anim not in {
-                    "none",
-                    "fade",
-                    "slide_in",
-                    "rise",
-                    "char_fade",
-                    "char_drip",
-                    "spin_flip",
-                    "utopia",
-                    "tracking_in",
-                    "wave_in",
-                    "glow_in",
-                    "stretch_in",
-                    "noise",
-                    "assemble_in",
-                    "sparkle",
-                    "ripple",
-                    "note",
-                    "heart",
-                    "flame",
-                    "petal",
-                    "snow",
-                    "snow_solid",
-                    "feather",
-                    "lightning",
-                } or line.animation_override.exit_anim not in {
-                    "none",
-                    "fade",
-                    "slide_out",
-                    "rise",
-                    "char_fade",
-                    "char_drip",
-                    "spin_flip",
-                    "utopia",
-                    "scatter_out",
-                    "converge_out",
-                    "glow_out",
-                    "stretch_out",
-                    "noise",
-                    "dissolve_out",
-                    "sparkle",
-                    "ripple",
-                    "note",
-                    "heart",
-                    "flame",
-                    "petal",
-                    "snow",
-                    "snow_solid",
-                    "feather",
-                    "lightning",
-                }:
-                    reasons.append("line_animation_override")
-    # 标题图片导唱符（2026-09 新增）由 GPU sidecar 原生渲染（gpu_scene_projection
-    # 按字符挂载 bitmap/vector 管线，标题永不走字 → 恒取「走字前」一侧），
-    # 与 Painter 同一口径，不触发整帧回退。
-    return tuple(dict.fromkeys(reasons))
-
-
 def _image_file_signature(path_text: str | None) -> tuple[int, int]:
     if not path_text:
         return (0, 0)
@@ -927,15 +791,13 @@ def track_to_ir(
     fx_table: FxPayloadTable | None = None,
     layout_table: LineLayoutTable | None = None,
     time_offset_delta_ms: int = 0,
-    serialize_source_baselines: bool = True,
     vertical_scanline_particles: bool = False,
 ) -> dict[str, Any]:
     """Serialize one track; ``time_offset_delta_ms`` folds a per-track style
     timing offset into the per-source ``meta.offset_ms`` channel.
 
-    ``serialize_source_baselines=False`` is for canonical final geometry;
-    its consumer owns baseline positions and generated lower annotations and
-    must not query the Qt adapter for either projection.
+    The Skia consumer owns baseline positions and generated lower
+    annotations, so neither is projected here.
 
     C++ 侧每行窗口偏移 = 全局 ``style.timing_offset_ms`` + 每源
     ``meta.offset_ms``（gpu_scene_projection.cpp:483）。主轨/跟随副轨
@@ -986,42 +848,6 @@ def track_to_ir(
         page_indices = {}
         section_indices = {}
         page_offset_windows = {}
-    # Painter resolves the authored baseline once per source/layout. G5/G6
-    # consume this same value before adding animation and page translations.
-    row_baselines = {}
-    if serialize_source_baselines and style is not None and not style.vertical:
-        from krok_helper.subtitle_render.engine.guide import render_line_with_guide_symbols
-        from krok_helper.subtitle_render.engine.text.metrics import latin_slot_differs
-        from krok_helper.subtitle_render.engine.render.elements.horizontal.layout import resolve_display_baselines
-        from krok_helper.subtitle_render.engine.timing.timeline import DisplayLine
-        # Default-only sources already use their actual font in native. Keep
-        # their established fractional sampling; role/singer and independent
-        # Latin fonts require the canonical box to remove the unrelated default.
-        shared_layouts = {
-            int(line.layout_index or 0)
-            for line in track.lines
-            if any(char.text.strip() and char.vector_glyph is None
-                   and (line.singer_id is not None or char.role_label)
-                   for char in render_line_with_guide_symbols(line).chars)
-        }
-        independent_latin = latin_slot_differs(style)
-        for index, item in enumerate(layout_plan.lines):
-            if not independent_latin and int(item.line.layout_index or 0) not in shared_layouts:
-                continue
-            lane = item.lane
-            baseline = resolve_display_baselines(
-                layout_plan.logical_height or 1080, track,
-                [DisplayLine(line=item.line, lane=lane, display_start_ms=0, display_end_ms=1)],
-                item.layout_style, source_style=style,
-            ).get(lane, 0)
-            # Native applies per-row offsets after the shared baseline, along
-            # with viewport/page translations. Keep that addition single.
-            if item.layout_style.line_horizontal_layout == "per_row":
-                if lane == 0:
-                    baseline -= item.layout_style.row1_offset_y
-                elif lane == 1:
-                    baseline -= item.layout_style.row2_offset_y
-            row_baselines[index] = baseline
     # 分模块宿主行（段首基线 + volume_head_override/lit_head_override 行级
     # 覆盖）：signal_head = 并集（任一模块挂载），volume_head/lit_head 供
     # native 分别门控柱组与形状灯（特效行开关）。
@@ -1034,52 +860,6 @@ def track_to_ir(
     # 「真一组」正文侧拓宽闸门（样式级部分）：音量柱启用 + auto/role 档，
     # 且装饰源与正文第一角色同源（auto，或 role 档方案悬空回退）——
     # role 档解析到固定方案时正文渐变不参与（柱体画刷仍取并集跨度）。
-    lower_payload = []
-    lower_styles = []
-    lower_style_indices = {}
-    lower_baselines = {}
-    if serialize_source_baselines and style is not None and style.lower_ruby_enabled and not style.vertical:
-        from krok_helper.subtitle_render.engine.ruby.lower import lower_rubies_for_line, lower_style_snapshot
-        from krok_helper.subtitle_render.engine.ruby.selection import active_rubies_for_line
-        from krok_helper.subtitle_render.engine.render.elements.horizontal.layout import resolve_display_baselines, lower_ruby_baseline_offset
-        from krok_helper.subtitle_render.engine.ruby.style import ruby_script_stroke_style, ruby_style_for_target_indices
-        from krok_helper.subtitle_render.engine.timing.timeline import DisplayLine
-        for index, line in enumerate(render_lines):
-            for ruby in lower_rubies_for_line(
-                line, active_rubies_for_line(track.rubies, track.lines[index]),
-                resolved_intervals[index], animation_styles[index],
-            ):
-                payload = ruby_to_ir(ruby)
-                payload["target_line_index"] = int(line.track_line_index if line.track_line_index is not None else index)
-                payload["lower"] = True
-                payload["lower_line_index"] = index
-                resolved = ruby.render_style
-                payload["lower_baseline_offset_y"] = round(lower_ruby_baseline_offset(
-                    ruby_style_for_target_indices(animation_styles[index], line,
-                        list(range(ruby.target_char_start, ruby.target_char_end))),
-                    ruby_script_stroke_style(resolved, ruby.reading),
-                ))
-                lower_style_payload = ({
-                    key: getattr(resolved, key)
-                    for key in ("font_family", "font_weight", "font_size_px", "italic")
-                } | lower_style_snapshot(resolved) if not style.lower_ruby_follow_upper else {}) | {
-                    "ruby_gap_px": resolved.ruby_gap_px,
-                    "ruby_alignment": resolved.ruby_alignment,
-                    "ruby_interval_px": resolved.ruby_interval_px,
-                    "follow_upper": style.lower_ruby_follow_upper,
-                }
-                style_key = json.dumps(lower_style_payload, sort_keys=True, ensure_ascii=False)
-                if style_key not in lower_style_indices:
-                    lower_style_indices[style_key] = len(lower_styles)
-                    lower_styles.append(lower_style_payload)
-                payload["lower_style_index"] = lower_style_indices[style_key]
-                lower_payload.append(payload)
-            lane = authored_lanes.get(index, 0)
-            lower_baselines[index] = resolve_display_baselines(
-                layout_plan.logical_height or 1080, track,
-                [DisplayLine(line=line, lane=lane, display_start_ms=0, display_end_ms=1)],
-                layout_styles[index],
-            ).get(lane, 0)
     signal_band_style_joins = (
         style is not None
         and style.volume_enabled
@@ -1100,8 +880,7 @@ def track_to_ir(
             "custom": list(track.meta.custom),
         },
         "lines": [
-            ({"resolved_baseline_y": row_baselines[index]} if index in row_baselines else {}) |
-            ({"annotation_baseline_y": lower_baselines[index]} if index in lower_baselines else {}) | timing_line_to_ir(
+            timing_line_to_ir(
                 line,
                 render_line=(render_lines[index] if style is not None else None),
                 layout_style=(layout_styles[index] if style is not None else None),
@@ -1220,16 +999,14 @@ def track_to_ir(
             )
             for index, line in enumerate(track.lines)
         ],
-        "rubies": [ruby_to_ir(ruby) for ruby in track.rubies] + lower_payload,
-        **({"lower_styles": lower_styles} if lower_styles else {}),
+        "rubies": [ruby_to_ir(ruby) for ruby in track.rubies],
     }
 
 
 def font_fallback_family(style: Style | None, text: str) -> str | None:
     """文本缺字时 Qt(CPU) 实际选中的回退族名（渲染线程：纯查表）。
 
-    表在 GUI 线程由 :func:`preview_async._prewarm_font_axis_capabilities`
-    填充（``prewarm_fallback``）；未预热/已覆盖返回 None，native 侧保持
+    表在 GUI 线程的字体准备中填充（``prewarm_fallback``）；未预热/已覆盖返回 None，native 侧保持
     请求字体或改走系统字体回退。
     """
     if style is None or not text:
@@ -1275,156 +1052,3 @@ def _line_char_fallbacks(style: Style, render_line: TimingLine) -> list[dict[str
 
 
 
-def lines_style_to_ir(
-    track: TimingTrack,
-    style: Style,
-    layout_plan: TrackLayoutPlan,
-    *,
-    source_index: int = 0,
-    fx_table: FxPayloadTable | None = None,
-    include_placement: bool = False,
-    layout_table: "LineLayoutTable | None" = None,
-) -> list[dict[str, object]]:
-    """逐行「样式派生字段」载荷（``gpu_configure_style`` 差分更新用）。
-
-    与 :func:`track_to_ir` 的行级样式字段同口径：出入场/唱字动画档位、
-    信号旗标、装饰粒子 bursts——bursts 嵌有逐字解析色（实色回退）与动画
-    时长缩放，**改色也必须随差分更新行数据**，这正是本载荷存在的原因。
-    ``source_index`` 与 sidecar 解析 IR 时的 ``sourceIndex`` 对齐（主轨 0、
-    副轨 1..N）；行号用源内下标，两边一一对应。测试逐字段对照
-    :func:`track_to_ir` 的输出防两处漂移。
-    """
-    schedule: dict[int, tuple[int, int, int]] = {
-        item.track_index: (
-            item.lane,
-            item.display_start_ms,
-            item.display_end_ms,
-        )
-        for item in layout_plan.lines
-        if item.display_start_ms is not None and item.display_end_ms is not None
-    }
-    animation_styles = [item.animation_style for item in layout_plan.lines]
-    render_lines = [item.render_line for item in layout_plan.lines]
-    resolved_intervals = [list(item.resolved_intervals) for item in layout_plan.lines]
-    # 分模块宿主行同 track_to_ir：signal_head = 并集，band 门按柱宿主行。
-    volume_heads: frozenset[int] = frozenset()
-    lit_heads: frozenset[int] = frozenset()
-    if (style.lit_enabled or style.volume_enabled) and not style.vertical:
-        volume_heads = volume_signal_head_context(track, style) or frozenset()
-        lit_heads = lit_signal_head_context(track, style) or frozenset()
-    signal_heads = volume_heads | lit_heads
-    signal_band_style_joins = (
-        style.volume_enabled
-        and style.volume_appearance_mode in {"auto", "role"}
-        and not (
-            style.volume_appearance_mode == "role"
-            and appearance_role_source(style, style.volume_role_name) is not None
-        )
-    )
-    # 布局摆放视图（P6：layout scope 差分附带）：lane / 显示窗口 /
-    # 页号与页内行数 / 行偏移与摆放窗口 / 居中覆写。改字号/边距/行数后
-    # 这些字段变化而字符文本与时间不变——sidecar 在既有行数据上原位更新。
-    placement_by_index: dict[int, dict[str, object]] = {}
-    if include_placement:
-        placement_by_index = {
-            item.track_index: {
-                **(
-                    {"layout_id": layout_table.layout_id(
-                        _line_layout_dict(item.layout_style)
-                    )}
-                    if layout_table is not None
-                    else {}
-                ),
-                "lane": int(item.lane),
-                "display_start_ms": (
-                    int(item.display_start_ms)
-                    if item.display_start_ms is not None
-                    else None
-                ),
-                "display_end_ms": (
-                    int(item.display_end_ms)
-                    if item.display_end_ms is not None
-                    else None
-                ),
-                "page_index": int(item.page_index),
-                "page_line_count": int(item.page_line_count),
-                # 与 track_to_ir 同口径：静态基偏移恒 0，页偏移全部由
-                # layout_offset_windows 的时间窗口承载（native 按帧取当前窗）。
-                "layout_offset_x": 0.0,
-                "layout_offset_y": 0.0,
-                "center_override": bool(item.center_override),
-                "layout_offset_windows": [
-                    {
-                        "start_ms": int(start_ms),
-                        "end_ms": int(end_ms),
-                        "offset_x": float(offset_x),
-                        "offset_y": float(offset_y),
-                    }
-                    for start_ms, end_ms, offset_x, offset_y in (
-                        item.layout_offset_windows or ()
-                    )
-                    if int(end_ms) > int(start_ms)
-                ],
-            }
-            for item in layout_plan.lines
-        }
-    entries: list[dict[str, object]] = []
-    for index, line in enumerate(track.lines):
-        entries.append(
-            {
-                "source_index": int(source_index),
-                "source_line_index": index,
-                **(placement_by_index.get(index) or {}),
-                "signal_head": index in signal_heads,
-                "volume_head": index in volume_heads,
-                "lit_head": index in lit_heads,
-                "signal_band_join": (
-                    signal_band_style_joins
-                    and index in volume_heads
-                    and line is not None
-                    and style.right_to_left == line.wipe_reverse
-                ),
-                "entry_anim": animation_styles[index].entry_anim,
-                "entry_duration_ms": animation_styles[index].entry_lead_ms,
-                "exit_anim": animation_styles[index].exit_anim,
-                "exit_duration_ms": animation_styles[index].exit_fade_ms,
-                "karaoke_anim": effective_karaoke_animation(
-                    animation_styles[index]
-                ),
-                "scanline": effective_karaoke_scanline(animation_styles[index]),
-                "zoom_pulse": effective_karaoke_zoom_pulse(
-                    animation_styles[index]
-                ),
-                "stroke_flash_strength_pct": animation_styles[index].stroke_flash_strength_pct,
-                "stroke_flash": bool(
-                    animation_styles[index].karaoke_stroke_flash
-                ),
-                "fx_bursts": tabulate_fx_bursts(
-                    plan_line_bursts(
-                        animation_styles[index],
-                        index,
-                        schedule[index][1] if index in schedule else None,
-                        schedule[index][2] if index in schedule else None,
-                        line_end_ms(render_lines[index]),
-                        resolved_intervals[index],
-                        char_visible=[
-                            not str(getattr(ch, "text", "") or "").isspace()
-                            for ch in render_lines[index].chars
-                        ],
-                        char_styles=[
-                            style_for_role(
-                                animation_styles[index],
-                                getattr(ch, "role_label", None),
-                            )
-                            for ch in render_lines[index].chars
-                        ],
-                        reverse=bool(
-                            style.right_to_left
-                            != render_lines[index].wipe_reverse
-                        ),
-                    ),
-                    fx_table,
-                ),
-            }
-        )
-    return entries

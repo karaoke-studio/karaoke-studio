@@ -8,14 +8,25 @@ import numpy as np
 import pytest
 
 from test_subtitle_skia_line_fade import (
-    application, binary, project, ir_for, collect, configure, selection, premultiplied,
+    binary,
+    project,
+    ir_for,
+    collect,
+    configure,
+    selection,
+    premultiplied,
 )
 from test_subtitle_skia_reverse import source as clock_source
 from test_subtitle_skia_rtl_flow import colors, rtl_source
 from test_subtitle_skia_secondary_outline import two_outlines
 from test_subtitle_skia_sing_particles import assert_particle_region, blue_coverage
 from test_subtitle_skia_vector_guides import SQUARE, guide_source
-from test_subtitle_skia_outline_ruby import annotated, mixed, pages, reading, upper_source, upper_ir, bands
+from test_subtitle_skia_outline_ruby import (
+    reading,
+    upper_source,
+    upper_ir,
+    bands,
+)
 from krok_helper.subtitle_render.domain.models import LyricsLayout, SubtitleStyleScheme
 from krok_helper.subtitle_render.domain.paint import PaintFill
 from krok_helper.subtitle_render.domain.timing import LineAnimationOverride
@@ -1402,7 +1413,6 @@ def test_scanline_particle_tail_matches_gpu_raster(binary, project, kind, speed,
         assert_particle_region(gpu, raster, ('scanline', kind, speed, reverse, time, 'raster'), check_contour=False)
 
 
-
 @pytest.mark.parametrize('target', ['gpu', 'raster'])
 def test_reverse_scanline_band_and_particle_anchors_follow_singing_order(binary, project, target, tmp_path):
     track, style = particle_band(project, 'star', -200)
@@ -1436,7 +1446,6 @@ def test_reverse_scanline_band_and_particle_anchors_follow_singing_order(binary,
         (tmp_path / 'scanline-reverse-layout.json').write_text(json.dumps({
             'bursts': bursts, 'line': line, 'schema': ir['skia_layout']['scanline_band_schema'],
         }, sort_keys=True), encoding='utf-8')
-
 
 
 def combined_particles(project, singing, scan):
@@ -2302,65 +2311,6 @@ def test_skia_surface_materials_gpu_raster_parity_animation_and_roles(binary, re
     assert not np.array_equal(static_line[0], static_glyph[0])
 
 
-@pytest.mark.parametrize('kind', ['liquid_glass', 'frosted_glass'])
-def test_skia_glass_material_is_translucent_and_tracks_editor_port(binary, reading, kind):
-    """玻璃材质：字身半透明、倒角边缘更实，且与属性面板预览的移植接近。"""
-    from PyQt6.QtCore import QRectF
-    from PyQt6.QtGui import QImage
-    from krok_helper.subtitle_render.frontend.properties.controls.material_preview import (
-        GlassField,
-        _gaussian_blur,
-        material_params,
-        render_material_image,
-    )
-
-    track, style = reading
-
-    def frame(fill):
-        colors = replace(
-            style.karaoke_colors,
-            before=replace(style.karaoke_colors.before, text=fill),
-            after=replace(style.karaoke_colors.after, text=fill),
-        )
-        styled = replace(style, karaoke_colors=colors, karaoke_anim='none', scanline_enabled=False,
-                         stroke_width_px=0, stroke2_enabled=False,
-                         decoration_kind='none', decoration_kind_before='none')
-        ir = upper_ir(binary, (replace(track, rubies=[]), styled), 1)
-        with SkiaRendererProcess(binary, selection=selection('gpu')) as process:
-            configure(process, ir)
-            frames, _ = collect(process, (1100,))
-        return frames[0]
-
-    coverage = frame(PaintFill(mode='solid', color='#FFFFFF'))[..., 3] / 255.0
-    mat = PaintFill(mode='material', color='#7DD3FC', material_kind=kind, material_speed_pct=40)
-    glass = frame(mat)
-    solid = coverage > 0.98
-    assert solid.any()
-    # See-through body, denser at the bevelled edges than in the middle.
-    alpha = glass[..., 3][solid].astype(np.float64)
-    assert alpha.min() < (110 if kind == 'liquid_glass' else 190)
-    assert alpha.max() > 220
-
-    ys, xs = np.nonzero(coverage > 0.03)
-    bounds = QRectF(float(xs.min()), float(ys.min()),
-                    float(xs.max() + 1 - xs.min()), float(ys.max() + 1 - ys.min()))
-    # makeGlassShape: sigma is 5% of the tallest glyph (one row of equal-height cells here).
-    sigma = min(max(bounds.height() * 0.05, 0.75), 24.0)
-    height, width = coverage.shape
-    field = GlassField(_gaussian_blur(coverage, sigma), np.full(coverage.shape, max(sigma * 0.5, 0.5)), 1.0)
-    image = render_material_image(material_params(mat), bounds=bounds, area=QRectF(0, 0, width, height),
-                                  time_s=1.1, px_scale=1.0, glass=field)
-    image = image.convertToFormat(QImage.Format.Format_RGBA8888_Premultiplied)
-    ptr = image.constBits()
-    ptr.setsize(image.sizeInBytes())
-    port = np.frombuffer(ptr, np.uint8).reshape(height, image.bytesPerLine() // 4, 4)[:, :width].astype(np.float64)
-    skia = glass.astype(np.float64)
-    skia_pm = np.concatenate([skia[..., :3] * skia[..., 3:4] / 255.0, skia[..., 3:4]], axis=-1)
-    # Skia's raster blur approximates the Gaussian; the preview only needs to look the same.
-    diff = np.abs(skia_pm[solid] - port[solid])
-    assert diff.mean() < 9.0, (kind, float(diff.mean()))
-
-
 @pytest.mark.parametrize('space', ['line', 'glyph'])
 @pytest.mark.parametrize('role', [False, True])
 @pytest.mark.parametrize('dpr', [1, 1.5])
@@ -2475,83 +2425,6 @@ def test_textured_material_wipe_freeze_alpha_and_seek(binary, reading, kind, dpr
         outputs.append(wiped)
     occupied = (outputs[0][..., 3] > 0) | (outputs[1][..., 3] > 0)
     assert abs(premultiplied(outputs[0])[occupied] - premultiplied(outputs[1])[occupied]).mean() < 1
-
-
-@pytest.mark.parametrize('kind,spot', [
-    ('chrome', None), ('iridescent', None), ('halftone', None), ('sparkle', None),
-    ('inverse_grunge', None), ('inverse_grunge', '#4080FF'), ('inverse_grunge', '#804080FF'),
-    ('crumpled_foil', None), ('satin', None), ('flowing_ice', None), ('lava_embers', None), ('water_surface', None),
-], ids=['chrome', 'iridescent', 'halftone', 'sparkle', 'inverse_grunge', 'inverse-grunge-custom', 'inverse-grunge-alpha',
-        'crumpled-foil', 'satin', 'ice-frost', 'lava-embers', 'water-surface'])
-def test_editor_material_preview_port_matches_skia_shader(binary, reading, kind, spot):
-    """属性面板材质预览的 numpy 移植与 Skia 着色器逐像素一致。"""
-    from PyQt6.QtCore import QRectF
-    from PyQt6.QtGui import QImage
-    from krok_helper.subtitle_render.frontend.properties.controls.material_preview import (
-        material_params,
-        render_material_image,
-    )
-
-    track, style = reading
-    # The flat preview tiles one domain; pin the line domain so the shader samples the same one.
-    mat = PaintFill(mode='material', color='#3D434D', material_kind=kind,
-                    material_speed_pct=40, material_scale_pct=65 if spot else 100,
-                    material_size_pct=170 if spot else 100, material_spot_color=spot, gradient_space='line')
-    colors = replace(
-        style.karaoke_colors,
-        before=replace(style.karaoke_colors.before, text=mat),
-        after=replace(style.karaoke_colors.after, text=mat),
-    )
-    styled = replace(style, karaoke_colors=colors, karaoke_anim='none', scanline_enabled=False,
-                     stroke_width_px=0, stroke2_enabled=False,
-                     decoration_kind='none', decoration_kind_before='none')
-    ir = upper_ir(binary, (replace(track, rubies=[]), styled), 1)
-    with SkiaRendererProcess(binary, selection=selection('gpu')) as process:
-        configure(process, ir)
-        frames, _ = collect(process, (1100,))
-        if spot is not None:
-            opaque = PaintFill(color='#FFFFFF')
-            coverage_palette = replace(colors, before=replace(colors.before, text=opaque),
-                                        after=replace(colors.after, text=opaque))
-            configure(process, upper_ir(binary, (replace(track, rubies=[]),
-                                                 replace(styled, karaoke_colors=coverage_palette)), 1))
-            coverage, _ = collect(process, (1100,), generation=2)
-    frame = frames[0]
-    alpha = frame[..., 3]
-    ys, xs = np.nonzero(alpha > 8)
-    # Without an outline the line's ink box is the material's uv domain.
-    bounds = QRectF(float(xs.min()), float(ys.min()),
-                    float(xs.max() + 1 - xs.min()), float(ys.max() + 1 - ys.min()))
-    if kind in {'inverse_grunge', 'crumpled_foil', 'satin', 'flowing_ice', 'lava_embers', 'water_surface'}:
-        # Fine fixed wear needs the exact subpixel ink origin, not its AA pixel bbox.
-        left, top, right, bottom = ir['skia_layout']['lines'][0]['body_gradient_bounds']
-        bounds = QRectF(left, top, right - left, bottom - top)
-    image = render_material_image(
-        material_params(mat),
-        bounds=bounds,
-        area=QRectF(0, 0, frame.shape[1], frame.shape[0]),
-        time_s=1.1,
-        px_scale=1.0,
-    ).convertToFormat(QImage.Format.Format_RGBA8888)
-    ptr = image.constBits()
-    ptr.setsize(image.sizeInBytes())
-    port = np.frombuffer(ptr, np.uint8).reshape(image.height(), image.bytesPerLine() // 4, 4)
-    solid = (coverage[0][..., 3] if spot is not None else alpha) > 250
-    if kind in {'flowing_ice', 'water_surface'}:
-        from krok_helper.subtitle_render.frontend.properties.controls.material_preview import _gaussian_blur
-        # The flat port has no glyph-height input; compare its optical interior.
-        # The shaped edge is covered separately by the bevel and floating-preview tests.
-        sigma = min(max(bounds.height() * .05, .75), 24)
-        solid &= _gaussian_blur(alpha / 255.0, sigma) > .95
-    assert solid.any()
-    diff = np.abs(frame[..., :3][solid].astype(np.int16) - port[: frame.shape[0], : frame.shape[1], :3][solid])
-    assert diff.mean() < 3.0, (kind, float(diff.mean()))
-    if spot is not None:
-        assert np.abs(frame[..., 3][solid].astype(int) - port[..., 3][solid].astype(int)).max() <= 2
-        with SkiaRendererProcess(binary, selection=selection('raster')) as process:
-            configure(process, ir)
-            raster, _ = collect(process, (1100,))
-        assert np.abs(premultiplied(frame) - premultiplied(raster[0])).mean() < .2
 
 
 @pytest.mark.parametrize('color,equal_channels,dominant', [

@@ -1,7 +1,4 @@
-"""Explicit experimental selection and the Skia sidecar handshake.
-
-The production Direct2D resolver/preferences remain independent of this module.
-"""
+"""Skia target selection (GPU / Raster) and the Skia sidecar handshake."""
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -11,7 +8,6 @@ import time
 import subprocess
 from typing import Any
 from krok_helper.messages import SourceMessage
-from .backend_selection import skia_requested
 from .sidecar import (
     NativeRendererError,
     NativeRendererExitError,

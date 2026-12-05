@@ -26,8 +26,7 @@
 | `--off-name-template` | 伴奏输出模板，不用写扩展名 |
 | `--gui` | 带参数时强制启动图形界面 |
 
-另有两个 `argparse.SUPPRESS` 的隐藏参数 `--package-spawn-smoke` / `--package-gpu-smoke`，供
-`scripts/build_windows.bat` 在打包后自检用，实现在
+另有一个 `argparse.SUPPRESS` 的隐藏参数 `--package-spawn-smoke`，供打包脚本在打包后自检用，实现在
 [`krok_helper/package_smoke.py`](../krok_helper/package_smoke.py)，日常不用管。
 
 ### 示例
@@ -201,11 +200,11 @@ scripts\build_windows.bat
 ```
 
 脚本流程：校验依赖版本 → 校验内嵌 SUG 源码路径 → 准备原生渲染器共用的 aqt Qt SDK（`ensure_qt_sdk.ps1`）
-→ 构建并用 WARP 冒烟测试 Direct2D 渲染侧车（`run_native_renderer_smoke.ps1`）→ 构建 Skia 渲染侧车 → 构建 `Updater.exe` → 拉取 aria2c（`fetch_aria2.py`，SHA-256 固定）
+→ 构建 Direct2D 渲染侧车并确认产物存在（`run_native_renderer_smoke.ps1`，待退役阶段 5 移除）→ 构建 Skia 渲染侧车 → 构建 `Updater.exe` → 拉取 aria2c（`fetch_aria2.py`，SHA-256 固定）
 → 把 SUG 的 `VARIANT` 打成 `noWinIME` → PyInstaller `--onedir --windowed` → 裁剪产物 → 刷新 MSVC 运行时
 DLL → 改名为 `Lin-K Lyrics` → **复制一份旧名 `Karaoke Studio.exe` 兼容副本** →
 复制更新器与 SUG 源码树（AI 打轴 worker 需要）→ 校验包内容 →
-跑 `--package-spawn-smoke` 与 `--package-gpu-smoke` → 调 `build_parts.py`。
+跑 `--package-spawn-smoke` → 调 `build_parts.py`。
 
 成品在 `dist\windows\Lin-K Lyrics\`，主程序 `Lin-K Lyrics.exe`，同目录另有同内容的 `Karaoke Studio.exe` 兼容副本 —— 缺了它，存量客户端的更新会整包失败并且再也重启不起来。
 

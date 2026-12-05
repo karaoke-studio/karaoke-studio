@@ -3,41 +3,14 @@ from dataclasses import replace
 
 import numpy as np
 import pytest
-from PyQt6.QtGui import QImage
 
-from krok_helper.subtitle_render.domain.timing import LineAnimationOverride, VISUAL_EXIT_LABELS
-from krok_helper.subtitle_render.engine.layout.layout_context import layout_pass
-from krok_helper.subtitle_render.engine.layout.line.style import style_for_line
-from krok_helper.subtitle_render.engine.painter import paint_frame
-from krok_helper.subtitle_render.engine.render.effects.visual_exit import entry_reverse_phase, exit_progress
-from krok_helper.subtitle_render.native.protocol import gpu_unsupported_features
+from krok_helper.subtitle_render.domain.timing import VISUAL_EXIT_LABELS
 from krok_helper.subtitle_render.native.skia_backend import SkiaRendererProcess
 from test_subtitle_skia_outline_ruby import upper_ir
-from test_subtitle_skia_print_filters import application, binary
+from test_subtitle_skia_print_filters import binary
 from test_subtitle_skia_protocol import collect, sample, selection
 from test_subtitle_skia_ruby_groups import configure
 from test_subtitle_skia_turbulence import annotated_lyric
-
-
-def test_reverse_phase_handles_clipped_and_missing_entry_margins():
-    """只有一百毫秒的入场留白时应在首音归位；无留白与零时长均直接显示。"""
-    for t_ms in range(0, 101):
-        assert entry_reverse_phase(t_ms, 0, 100, 300) == exit_progress(900 - t_ms, 800, 900, 300)
-    assert entry_reverse_phase(200, 200, 200, 300) == 0
-    assert entry_reverse_phase(0, 0, 100, 0) == 0
-    assert entry_reverse_phase(250, 0, 800, 200) == 0
-
-
-def test_reverse_wind_keeps_line_direction_and_legacy_fallback():
-    """逐行相反风向不能串用布局缓存，旧 Direct2D 在段首覆盖时也需回退。"""
-    track, style = sample()
-    base = LineAnimationOverride(entry_anim="wind_dissolve", entry_duration_ms=350)
-    with layout_pass():
-        for direction in ("left", "right", "up"):
-            line = replace(track.lines[0], animation_override=replace(base, wind_exit_direction=direction))
-            assert style_for_line(style, line).wind_exit_direction == direction
-    assert 'line_animation' in gpu_unsupported_features(track, replace(
-        style, section_edge_anim_enabled=True, section_head_anim="crystal_shatter"))
 
 
 # 成对时刻取相同的离散相位；最后一帧再次回拖到 100ms。
@@ -85,21 +58,6 @@ def assert_transition_frames(frames, kind):
             assert np.array_equal(frames[index], frames[9 - index]), index
 
 
-@pytest.mark.parametrize("kind", tuple(VISUAL_EXIT_LABELS))
-def test_painter_entry_directions_and_mirrored_shapes(qapp, kind):
-    """经实际 Painter 入口确认两种定向显字与两种碎片倒放。"""
-    track, style = mirror_source()
-    style = replace(style, entry_anim=kind, exit_anim=kind, wind_exit_direction="up")
-    frames = []
-    for t_ms in TIMES:
-        canvas = QImage(640, 360, QImage.Format.Format_RGBA8888_Premultiplied)
-        canvas.fill(0)
-        paint_frame(canvas, track, t_ms, style, duration_ms=5000)
-        data = canvas.constBits().asstring(canvas.sizeInBytes())
-        frames.append(np.frombuffer(data, dtype=np.uint8).reshape(360, 640, 4))
-    assert_transition_frames(frames, kind)
-
-
 def directional_scenes():
     """同一句带注音的歌词用两个不同轴出入场，覆盖四个方向及两个独立配置字段。"""
     track, base = mirror_source()
@@ -107,20 +65,6 @@ def directional_scenes():
         for entry, exit_ in (("left", "down"), ("right", "up"), ("down", "left"), ("up", "right")):
             directions = {f"{prefix}_entry_direction": entry, f"{prefix}_exit_direction": exit_}
             yield track, replace(base, entry_anim=kind, exit_anim=kind, **directions), entry, exit_
-
-
-def test_painter_four_sweep_directions(qapp):
-    """从整行 QPainter 取实际候唱与唱完帧，确认设置到的是显字或消字方向。"""
-    for track, style, entry, exit_ in directional_scenes():
-        frames = []
-        for time in (100, 200, 4300, 4400):
-            image = QImage(640, 360, QImage.Format.Format_RGBA8888_Premultiplied)
-            image.fill(0)
-            paint_frame(image, track, time, style, duration_ms=5000)
-            pixels = image.constBits().asstring(image.sizeInBytes())
-            frames.append(np.frombuffer(pixels, dtype=np.uint8).reshape(360, 640, 4))
-        assert_sweep(frames[0], frames[1], entry)
-        assert_sweep(frames[3], frames[2], exit_, entering=False)
 
 
 @pytest.mark.parametrize("target", ("raster", "gpu"))

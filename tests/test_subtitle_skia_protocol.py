@@ -1151,12 +1151,12 @@ def test_saturated_skia_range_keeps_each_borrowed_slot_until_release(binary, tar
         assert crc32(replay[0]) == slots[times.index(550)][1]
 
 
+@pytest.mark.real_skia
 @pytest.mark.parametrize("gpu,missing_loader", [(True, False), (False, False), (True, True)])
 def test_actual_g5_preview_uses_skia_even_when_gpu_off(binary, monkeypatch, tmp_path, supported_project, gpu, missing_loader,
                                                      *, side_track=None):
     from krok_helper.subtitle_render.frontend.preview import preview_graphics as pg
     from krok_helper.subtitle_render.frontend.preview.skia_async import SkiaAsyncSubtitleRenderer
-    monkeypatch.setenv("KROK_SUBTITLE_RENDER_BACKEND", "skia")
     monkeypatch.setenv("KROK_SUBTITLE_GPU_PREVIEW", "1" if gpu else "0")
     if missing_loader:
         if sys.platform == "darwin": pytest.skip("Vulkan loader failure injection")
@@ -1249,6 +1249,7 @@ def export_ffmpeg(tmp_path):
     return Path(ffmpeg)
 
 
+@pytest.mark.real_skia
 @pytest.mark.parametrize("gpu,missing_loader", [(True, False), (False, False), (True, True)])
 def test_product_export_short_mp4_uses_skia(binary, monkeypatch, tmp_path, supported_project, gpu, missing_loader,
                                             *, side_track=None):
@@ -1256,7 +1257,6 @@ def test_product_export_short_mp4_uses_skia(binary, monkeypatch, tmp_path, suppo
     from krok_helper.subtitle_render.engine.export.render_job import RenderJob
     from krok_helper.subtitle_render.domain.background import BackgroundSource
     ffmpeg = export_ffmpeg(tmp_path)
-    monkeypatch.setenv("KROK_SUBTITLE_RENDER_BACKEND", "skia")
     if missing_loader:
         if sys.platform == "darwin": pytest.skip("Vulkan loader failure injection")
         monkeypatch.setenv("KROK_SKIA_VULKAN_LIBRARY", str(tmp_path / "missing"))
@@ -1297,47 +1297,6 @@ def test_multitrack_product_preview_and_export(binary, monkeypatch, tmp_path, su
     check(binary, monkeypatch, tmp_path, (track, style), gpu, False, side_track=side)
 
 
-@pytest.mark.parametrize('target', ['gpu', 'raster'])
-@pytest.mark.parametrize('fps', [60, 120, 60000 / 1001], ids=['60', '120', 'ntsc60'])
-def test_skia_export_pipe_uses_exact_frame_times(binary, monkeypatch, tmp_path, supported_project, target, fps):
-    from hashlib import sha256
-    from types import SimpleNamespace
-    from krok_helper.subtitle_render.domain.frame_rate import frame_timestamp
-    from krok_helper.subtitle_render.engine.export.render_job import RenderJob
-    from krok_helper.subtitle_render.engine.renderer import _write_frames_native
-
-    monkeypatch.setenv('KROK_SUBTITLE_RENDER_BACKEND', 'skia')
-    monkeypatch.setenv('KROK_SUBTITLE_SKIA_TARGET', target)
-    monkeypatch.setenv('KROK_SUBTITLE_SKIA_FALLBACK', 'none')
-    monkeypatch.setenv('KROK_SUBTITLE_NATIVE_EXPORT_CHUNK_BYTES', str(320 * 180 * 4 * 17))
-    track, style = supported_project
-    job = RenderJob(track, style, tmp_path / 'unused', tmp_path / 'unused.mp4', width=320, height=180,
-                    fps=fps, duration_ms=1500, gpu_export_enabled=target == 'gpu')
-    count = round(fps * 1.5)
-    committed = []
-    borrowed = []
-
-    def write_frame(frame):
-        assert isinstance(frame, memoryview)
-        if not committed:
-            borrowed.append(frame)
-        committed.append(sha256(frame).digest())
-
-    pipe = SimpleNamespace(stdin=SimpleNamespace(write=write_frame))
-    _write_frames_native(pipe, job, count, binary, None, None)
-    assert len(committed) == count
-    with pytest.raises(ValueError, match='released memoryview'):
-        bytes(borrowed[0])
-
-    indices = list(range(0, count, 5))
-    times = [frame_timestamp(index, fps) for index in indices]
-    with SkiaRendererProcess(binary, selection=selection(target)) as process:
-        process.configure(track, style, width=320, height=180, fps=fps, duration_ms=1500)
-        reference, _ = collect(process, times)
-    assert len(set(committed)) > 3
-    assert [committed[index] for index in indices] == [sha256(frame).digest() for frame in reference]
-
-
 def transparent_sequence_job(tmp_path, project, *, gpu):
     from krok_helper.subtitle_render.engine.export.render_job import OUTPUT_FORMAT_PNG_TRANSPARENT, RenderJob
 
@@ -1347,12 +1306,11 @@ def transparent_sequence_job(tmp_path, project, *, gpu):
                      output_format=OUTPUT_FORMAT_PNG_TRANSPARENT)
 
 
+@pytest.mark.real_skia
 @pytest.mark.parametrize('policy,failure', [('raster', 'skia_gpu_device'), ('none', 'skia_gpu_device'), ('raster', 'invalid_scene')])
 def test_product_export_retry_only_for_gpu_device_failure(binary, monkeypatch, tmp_path, supported_project, policy, failure):
-    from krok_helper.errors import ProcessingError
     from krok_helper.subtitle_render.engine.renderer import render_subtitle_video
 
-    monkeypatch.setenv('KROK_SUBTITLE_RENDER_BACKEND', 'skia')
     monkeypatch.setenv('KROK_SUBTITLE_SKIA_TARGET', 'gpu')
     monkeypatch.setenv('KROK_SUBTITLE_SKIA_FALLBACK', policy)
     ffmpeg = export_ffmpeg(tmp_path)
@@ -1400,12 +1358,12 @@ def test_product_export_retry_only_for_gpu_device_failure(binary, monkeypatch, t
     assert injected
 
 
+@pytest.mark.real_skia
 @pytest.mark.parametrize('target', ['gpu', 'raster'])
 def test_product_export_cancel_removes_partial_pngs(binary, monkeypatch, tmp_path, supported_project, target):
     from krok_helper.errors import ExportCancelled
     from krok_helper.subtitle_render.engine.renderer import render_subtitle_video
 
-    monkeypatch.setenv('KROK_SUBTITLE_RENDER_BACKEND', 'skia')
     monkeypatch.setenv('KROK_SUBTITLE_SKIA_TARGET', target)
     monkeypatch.setenv('KROK_SUBTITLE_SKIA_FALLBACK', 'none')
     ffmpeg = export_ffmpeg(tmp_path)
@@ -1419,14 +1377,13 @@ def test_product_export_cancel_removes_partial_pngs(binary, monkeypatch, tmp_pat
     assert not job.output_path.exists()
 
 
+@pytest.mark.real_skia
 @pytest.mark.parametrize('fault', ['exit', 'timeout'])
 def test_product_export_cleans_earlier_frames_after_sidecar_interruption(
         binary, monkeypatch, tmp_path, supported_project, fault):
-    from krok_helper.errors import ProcessingError
     from krok_helper.subtitle_render.engine.renderer import render_subtitle_video
 
     psutil = pytest.importorskip('psutil') if fault == 'timeout' else None
-    monkeypatch.setenv('KROK_SUBTITLE_RENDER_BACKEND', 'skia')
     monkeypatch.setenv('KROK_SUBTITLE_SKIA_TARGET', 'gpu')
     monkeypatch.setenv('KROK_SUBTITLE_SKIA_FALLBACK', 'raster')
     # Let the first range finish so the export has real frames in FFmpeg.
@@ -1474,13 +1431,13 @@ def test_product_export_cleans_earlier_frames_after_sidecar_interruption(
                 child.wait(timeout=5)
 
 
+@pytest.mark.real_skia
 def test_unsupported_product_export_falls_back_to_the_old_renderer(binary, monkeypatch, tmp_path, supported_project):
     from krok_helper.subtitle_render.engine import renderer
     from krok_helper.subtitle_render.engine.export.render_job import RenderJob
     from krok_helper.subtitle_render.domain.background import BackgroundSource
     ffmpeg = shutil.which("ffmpeg")
     if not ffmpeg: pytest.skip("Covered by the MP4 fixture on hosts without a system ffmpeg")
-    monkeypatch.setenv("KROK_SUBTITLE_RENDER_BACKEND", "skia")
     track, style = supported_project
     # A right-to-left multi-codepoint cell outside the GPU-validated scripts stays unsupported.
     line = track.lines[0]

@@ -72,7 +72,7 @@ class ExportRuntimeController:
         thread.finished.connect(callbacks.thread_finished)
         thread.started.connect(worker.run)
         handles = ExportRuntimeHandles(thread=thread, worker=worker)
-        steps = iter_prepare_fonts(job.track, job.style, list(job.extra_tracks), use_skia_backend=job.use_skia_backend)
+        steps = iter_prepare_fonts(job.track, job.style, list(job.extra_tracks))
         if isinstance(parent, QObject):
             timer = QTimer(parent)
             timer.setInterval(1)

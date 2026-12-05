@@ -57,7 +57,6 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--gui", action="store_true", help="强制启动图形界面")
     parser.add_argument("--package-updater-smoke", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--package-spawn-smoke", action="store_true", help=argparse.SUPPRESS)
-    parser.add_argument("--package-gpu-smoke", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--package-skia-smoke", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--package-audio-smoke", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--youtube-web-login", action="store_true", help=argparse.SUPPRESS)
@@ -233,10 +232,6 @@ def main() -> int:
         from krok_helper.package_smoke import run_spawn_smoke
 
         return run_spawn_smoke()
-    if args.package_gpu_smoke:
-        from krok_helper.package_smoke import run_gpu_subtitle_smoke
-
-        return run_gpu_subtitle_smoke()
     if args.package_skia_smoke:
         from krok_helper.package_smoke import run_skia_subtitle_smoke
 

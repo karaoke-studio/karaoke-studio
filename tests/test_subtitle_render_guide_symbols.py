@@ -3,21 +3,21 @@ from __future__ import annotations
 from dataclasses import replace
 
 import pytest
-from PyQt6.QtCore import QObject, QRectF, Qt, pyqtSignal
-from PyQt6.QtGui import QColor, QImage, QPainter
+from PyQt6.QtCore import (
+    QObject,
+    Qt,
+    pyqtSignal,
+)
+from PyQt6.QtGui import (
+    QColor,
+    QImage,
+)
 from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QAbstractItemView, QApplication, QDialog
 
-from krok_helper.subtitle_render.engine import painter as subtitle_painter
 from krok_helper.subtitle_render.frontend.dialogs import guide_replacement as guide_replacement_module
 from krok_helper.subtitle_render.frontend.editor import lyrics_list as lyrics_list_module
 from krok_helper.subtitle_render.frontend import main_window as main_window_module
-from krok_helper.subtitle_render.engine.painter import (
-    _layout_line_uncached,
-    _resolve_display_baselines,
-    paint_frame,
-)
-from krok_helper.subtitle_render.engine.timing.timeline import compute_display_lines, find_active_line
 from krok_helper.subtitle_render.frontend.dialogs.guide_replacement import (
     GuidePrefixReplaceDialog,
     GuideRoleSchemeDialog,
@@ -54,12 +54,9 @@ from krok_helper.subtitle_render.domain.models import (
     TimingTrack,
     guide_symbol_from_dict,
     guide_symbol_has_visual,
-    guide_symbol_replacement_count,
     guide_symbol_role_labels,
     guide_symbol_to_dict,
     guide_symbol_with_role_labels,
-    line_visible_chars,
-    timing_line_start_ms,
 )
 from krok_helper.subtitle_render.project.store import project_payload
 from krok_helper.subtitle_render.project.load import apply_track_project_data
@@ -454,61 +451,6 @@ def test_bitmap_guide_import_applies_emoji_style_options(tmp_path):
     assert guide_symbol_from_dict(guide_symbol_to_dict(symbol)) == symbol
 
 
-def test_guide_symbol_cache_signature_reuses_frozen_outline_model(tmp_path):
-    symbol = _symbol(tmp_path)
-
-    signature = subtitle_painter._value_signature(symbol)
-
-    assert signature is symbol
-
-
-def test_bitmap_prefix_guide_is_anchored_to_first_lyric_timestamp(tmp_path):
-    symbol = _bitmap_symbol(tmp_path)
-    line = TimingLine(
-        chars=[TimingChar("a", 2000), TimingChar("b", 2500)],
-        end_ms=3000,
-        guide_symbol=symbol,
-    )
-    track = TimingTrack(lines=[line])
-    style = Style(font_family="Arial", font_size_px=72)
-
-    layout = _layout_line_uncached(track, line, style, 800, 450)
-
-    assert layout is not None
-    assert layout.render_line is not None
-    assert layout.render_line.chars[0].vector_glyph == symbol
-    assert layout.intervals[0][0] == 2000
-    display = compute_display_lines(
-        track,
-        lead_in_ms=0,
-        tail_ms=0,
-        lane_gap_ms=0,
-    )
-    assert display[0].display_start_ms == 2000
-
-
-def test_bitmap_prefix_guide_paints_image_pixels(tmp_path):
-    symbol = _bitmap_symbol(tmp_path)
-    line = TimingLine(
-        chars=[TimingChar("a", 1000), TimingChar("b", 1800)],
-        end_ms=2600,
-        guide_symbol=symbol,
-    )
-    track = TimingTrack(lines=[line])
-    style = Style(
-        font_family="Arial",
-        font_size_px=48,
-        line_y_position="center",
-        line_lead_in_ms=0,
-    )
-    image = QImage(640, 360, QImage.Format.Format_ARGB32_Premultiplied)
-    image.fill(QColor("#101010"))
-
-    paint_frame(image, track, 1200, style)
-
-    assert _count_red_pixels(image) > 20
-
-
 def _avatar_alpha_and_bounds(image: QImage, *, blue=False):
     rgba = image.convertToFormat(QImage.Format.Format_RGBA8888)
     data = bytes(rgba.constBits().asstring(rgba.sizeInBytes()))
@@ -522,147 +464,6 @@ def _avatar_alpha_and_bounds(image: QImage, *, blue=False):
     xs = [i // 4 % image.width() for i in pixels]
     ys = [i // 4 // image.width() for i in pixels]
     return max(data[i + 3] for i in pixels), (min(xs), min(ys), max(xs), max(ys))
-
-
-@pytest.mark.parametrize("effect", ["char_fade", "char_drip", "spin_flip"])
-@pytest.mark.parametrize("role_label", [None, "A"])
-@pytest.mark.parametrize("images", ["before_only", "both", "after_only", "same_image"])
-def test_bitmap_avatar_character_transition_matches_gpu_rules(
-    tmp_path, effect, role_label, images
-):
-    """GPU avatars use wipe image states and character alpha, without char matrices."""
-    symbol = _bitmap_symbol(tmp_path)
-    if images != "before_only":
-        symbol = replace(
-            symbol, bitmap_after_path=_write_png(tmp_path / "after.png", "#0000FF")
-        )
-    if images == "same_image":
-        symbol = replace(symbol, bitmap_after_path=symbol.bitmap_before_path)
-    if images == "after_only":
-        symbol = replace(symbol, bitmap_before_path=None)
-    line = TimingLine(
-        chars=[
-            TimingChar("【A】", 2000, role_label=role_label),
-            TimingChar("a", 2000, role_label=role_label),
-            TimingChar("b", 3000, role_label=role_label),
-        ],
-        end_ms=4000,
-        inline_guide_symbols={0: symbol},
-    )
-    track = TimingTrack(lines=[line])
-    # 描边会让相邻的白色「a」在纯白前景上失去色度差：白描边直接画在白字上
-    # 等于把字往外扩，入场期头像按半透明绘制时，扩出来的字边会把头像的
-    # 测量像素框撑宽。这里测的是头像两态与透明度，不是文字描边。
-    style = Style(
-        font_family="Arial", font_size_px=48, line_y_position="center",
-        dual_line_layout=False, line_lead_in_ms=1000, line_tail_ms=1000,
-        stroke_width_px=0, stroke2_enabled=False, decoration_kind="none",
-        entry_anim=effect, entry_lead_ms=1000,
-        exit_anim=effect, exit_fade_ms=600, karaoke_anim="utopia",
-    )
-
-    def avatar(t_ms, *, blue=False):
-        image = QImage(320, 180, QImage.Format.Format_ARGB32_Premultiplied)
-        image.fill(Qt.GlobalColor.transparent)
-        paint_frame(image, track, t_ms, style)
-        return _avatar_alpha_and_bounds(image, blue=blue)
-
-    assert avatar(1000)[0] == 0
-    entry_alpha, entry_bounds = avatar(1125)
-    stable_alpha, stable_bounds = avatar(1700)
-    if images == "after_only":
-        assert entry_alpha == stable_alpha == 0
-        assert avatar(1125, blue=True)[0] == 0
-    else:
-        assert entry_alpha > 0
-        assert stable_alpha == 255
-        # Direct2D restores the line matrix for images even during spin/drip.
-        assert entry_bounds == stable_bounds
-        if effect != "char_drip":
-            assert entry_alpha == pytest.approx(128, abs=3)
-    blue_after = images in {"both", "after_only"}
-    exit_alpha, _ = avatar(4525, blue=blue_after)
-    assert exit_alpha > 0
-    assert avatar(4675, blue=blue_after)[0] == 0
-    if effect != "char_drip":
-        assert exit_alpha == pytest.approx(128, abs=3)
-
-
-@pytest.mark.parametrize("effect", ["fade", "utopia"])
-def test_before_only_avatar_is_not_composited_twice_during_fade(tmp_path, effect):
-    symbol = _bitmap_symbol(tmp_path)
-    translucent = QImage(12, 8, QImage.Format.Format_ARGB32_Premultiplied)
-    translucent.fill(QColor(255, 0, 0, 128))
-    assert translucent.save(symbol.bitmap_before_path)
-    line = TimingLine(
-        chars=[TimingChar("a", 2000), TimingChar("b", 3000)],
-        end_ms=4000, guide_symbol=symbol,
-    )
-    track = TimingTrack(lines=[line])
-    style = Style(
-        font_family="Arial", font_size_px=48, dual_line_layout=False,
-        line_y_position="center", line_lead_in_ms=1000, line_tail_ms=1000,
-        entry_anim=effect, entry_lead_ms=1000,
-        exit_anim=effect, exit_fade_ms=1000,
-    )
-    # GPU draws the already-sung before-only image once. At 4500ms Fade's
-    # line alpha is (.5)^2 = .25. Utopia follows the next char (end=3000ms):
-    # at 3375ms its char alpha is .5. Image alpha=.5 must remain multiplicative.
-    t_ms = 4500 if effect == "fade" else 3375
-    image = QImage(320, 180, QImage.Format.Format_ARGB32_Premultiplied)
-    image.fill(0)
-    paint_frame(image, track, t_ms, style)
-    alpha, _ = _avatar_alpha_and_bounds(image)
-    assert alpha == pytest.approx(32 if effect == "fade" else 64, abs=3)
-
-
-@pytest.mark.parametrize("after", [False, True])
-def test_bitmap_wipe_preserves_enclosing_painter_clip(tmp_path, after):
-    from krok_helper.subtitle_render.engine.render.elements.horizontal.layers import (
-        bitmap_guide_target_rect, paint_bitmap_guide_glyph,
-    )
-    symbol = replace(
-        _bitmap_symbol(tmp_path),
-        bitmap_after_path=_write_png(tmp_path / "after.png", "#0000FF"),
-    )
-    line = TimingLine(chars=[TimingChar("a", 1000)], end_ms=2000,
-                      inline_guide_symbols={0: symbol})
-    layout = _layout_line_uncached(TimingTrack(lines=[line]), line,
-                                  Style(font_family="Arial", font_size_px=48), 320, 180)
-    glyph = layout.text_layout.glyphs[0]
-    rect = bitmap_guide_target_rect(glyph, layout.baseline_y)
-    image = QImage(320, 180, QImage.Format.Format_ARGB32_Premultiplied)
-    image.fill(0)
-    painter = QPainter(image)
-    # Both GPU wipe clips intersect with the existing viewport/strip clip.
-    allowed = QRectF(rect.left(), rect.top(), rect.width(), rect.height() / 2)
-    painter.setClipRect(allowed)
-    edge = rect.right() if after else rect.left()
-    paint_bitmap_guide_glyph(painter, glyph, layout.baseline_y, after=after,
-                            band=(int(rect.left()), int(edge)), rtl=False)
-    painter.end()
-    alpha, bounds = _avatar_alpha_and_bounds(image, blue=after)
-    assert alpha > 0
-    assert bounds[3] < allowed.bottom()
-
-
-@pytest.mark.parametrize("karaoke", ["none", "utopia"])
-def test_zero_time_avatar_keeps_before_image_at_exact_start(tmp_path, karaoke):
-    symbol = replace(_bitmap_symbol(tmp_path),
-                     bitmap_after_path=_write_png(tmp_path / "after.png", "#0000FF"))
-    track = TimingTrack(lines=[TimingLine(
-        chars=[TimingChar("【A】", 2000), TimingChar("a", 2000)],
-        end_ms=3000, inline_guide_symbols={0: symbol},
-    )])
-    style = Style(font_family="Arial", font_size_px=48,
-                  dual_line_layout=False, karaoke_anim=karaoke,
-                  entry_anim="none", exit_anim="none")
-    for t_ms, after in [(2000, False), (2001, True), (3001, True)]:
-        image = QImage(320, 180, QImage.Format.Format_ARGB32_Premultiplied)
-        image.fill(0)
-        paint_frame(image, track, t_ms, style)
-        assert _avatar_alpha_and_bounds(image, blue=after)[0] > 0
-        assert _avatar_alpha_and_bounds(image, blue=not after)[0] == 0
 
 
 def _count_color_pixels(image: QImage, color: str) -> int:
@@ -694,175 +495,6 @@ def _count_magenta_halo_pixels(image: QImage) -> int:
     return count
 
 
-def _decor_frames(tmp_path, *, decoration_kind: str):
-    """同一条位图导唱符行在「有装饰 / NoDecor」两帧下的着色计数。"""
-    before = _write_png(tmp_path / "avatar.png", "#FF0000")
-    symbol = GuideSymbol(
-        kind="bitmap",
-        bitmap_before_path=before,
-        prefix_timing="anchored",
-    )
-    line = TimingLine(
-        chars=[TimingChar("a", 1000), TimingChar("b", 1800)],
-        end_ms=2600,
-        guide_symbol=symbol,
-    )
-    style = Style(
-        font_family="Arial",
-        font_size_px=48,
-        line_y_position="center",
-        line_lead_in_ms=0,
-        decoration_kind=decoration_kind,
-        shadow_color="#FF00FF",
-        shadow_offset_x=6,
-        shadow_offset_y=6,
-        glow_before_radius_px=8,
-        glow_after_radius_px=8,
-    )
-
-    def frame(guide) -> QImage:
-        image = QImage(640, 360, QImage.Format.Format_ARGB32_Premultiplied)
-        image.fill(QColor("#101010"))
-        paint_frame(
-            image,
-            TimingTrack(lines=[replace(line, guide_symbol=guide)]),
-            1200,
-            style,
-        )
-        return image
-
-    return frame(symbol), frame(replace(symbol, bitmap_no_decor=True))
-
-
-def test_bitmap_guide_shadow_decor_paints_tinted_silhouette(tmp_path):
-    """shadow 装饰：图片 Alpha 剪影按偏移平移、飾り色着色；NoDecor 跳过。"""
-    decor_frame, no_decor_frame = _decor_frames(
-        tmp_path, decoration_kind="shadow"
-    )
-
-    decor_count = _count_color_pixels(decor_frame, "#FF00FF")
-    no_decor_count = _count_color_pixels(no_decor_frame, "#FF00FF")
-
-    assert decor_count > no_decor_count
-    assert decor_frame.constBits().asstring(
-        decor_frame.sizeInBytes()
-    ) != no_decor_frame.constBits().asstring(no_decor_frame.sizeInBytes())
-
-
-def test_bitmap_guide_glow_decor_paints_blurred_halo(tmp_path):
-    """glow 装饰：剪影按发光半径模糊出光晕；NoDecor 跳过。"""
-    decor_frame, no_decor_frame = _decor_frames(
-        tmp_path, decoration_kind="glow"
-    )
-
-    decor_count = _count_magenta_halo_pixels(decor_frame)
-    no_decor_count = _count_magenta_halo_pixels(no_decor_frame)
-
-    assert decor_count > no_decor_count
-    assert decor_count - no_decor_count > 100
-
-
-def test_bitmap_guide_gradient_decor_uses_fill_brush(tmp_path):
-    """飾り画刷为渐变时，剪影按整行跨度取渐变色，而不是主色纯色。"""
-    from krok_helper.subtitle_render.domain.paint import (
-        KaraokeColors,
-        KaraokeColorState,
-        PaintFill,
-    )
-
-    avatar = _write_png(tmp_path / "avatar.png", "#00FF00")
-    gradient = PaintFill(
-        mode="gradient_horizontal",
-        color="#FF0000",
-        start_color="#FF0000",
-        end_color="#FF00FF",
-        gradient_stops=[(0, "#FF0000"), (100, "#FF00FF")],
-    )
-    colors = KaraokeColors(
-        before=KaraokeColorState(shadow=gradient),
-        after=KaraokeColorState(shadow=gradient),
-    )
-    line = TimingLine(
-        chars=[TimingChar("a", 1000), TimingChar("b", 1800)],
-        end_ms=2600,
-    )
-    style = Style(
-        font_family="Arial",
-        font_size_px=48,
-        line_y_position="center",
-        line_lead_in_ms=0,
-        decoration_kind="shadow",
-        shadow_offset_x=6,
-        shadow_offset_y=6,
-        karaoke_colors=colors,
-    )
-
-    def warm_green_counts(no_decor: bool) -> tuple[int, int]:
-        symbol = GuideSymbol(
-            kind="bitmap",
-            bitmap_before_path=avatar,
-            bitmap_no_decor=no_decor,
-            prefix_timing="anchored",
-        )
-        frame = QImage(640, 360, QImage.Format.Format_ARGB32_Premultiplied)
-        frame.fill(QColor("#101010"))
-        paint_frame(
-            frame,
-            TimingTrack(lines=[replace(line, guide_symbol=symbol)]),
-            1200,
-            style,
-        )
-        warm = 0
-        green = 0
-        for y in range(frame.height()):
-            for x in range(frame.width()):
-                pixel = frame.pixelColor(x, y)
-                red, g, blue = pixel.red(), pixel.green(), pixel.blue()
-                if red > 120 and blue > 80 and red > g + 60 and blue > g + 40:
-                    warm += 1
-                elif g > 120 and g > red + 50 and g > blue + 50:
-                    green += 1
-        return warm, green
-
-    decor_warm, decor_green = warm_green_counts(False)
-    plain_warm, plain_green = warm_green_counts(True)
-
-    assert decor_warm > plain_warm
-    assert decor_green == plain_green
-
-
-def test_bitmap_guide_without_decor_style_keeps_plain_image(tmp_path):
-    """decoration_kind=none 时位图导唱符保持纯图片，不画任何装饰。"""
-    before = _write_png(tmp_path / "avatar.png", "#FF0000")
-    symbol = GuideSymbol(
-        kind="bitmap",
-        bitmap_before_path=before,
-        prefix_timing="anchored",
-    )
-    line = TimingLine(
-        chars=[TimingChar("a", 1000), TimingChar("b", 1800)],
-        end_ms=2600,
-        guide_symbol=symbol,
-    )
-    style = Style(
-        font_family="Arial",
-        font_size_px=48,
-        line_y_position="center",
-        line_lead_in_ms=0,
-        decoration_kind="none",
-        shadow_color="#FF00FF",
-        shadow_offset_x=6,
-        shadow_offset_y=6,
-    )
-    image = QImage(640, 360, QImage.Format.Format_ARGB32_Premultiplied)
-    image.fill(QColor("#101010"))
-
-    paint_frame(image, TimingTrack(lines=[line]), 1200, style)
-
-    assert _count_color_pixels(image, "#FF00FF") == 0
-    assert _count_red_pixels(image) > 0
-
-
 def _transparent_png(path, size: int = 8) -> None:
     image = QImage(size, size, QImage.Format.Format_ARGB32_Premultiplied)
     image.fill(QColor(0, 0, 0, 0))
@@ -873,57 +505,6 @@ def _red_png(path, size: int = 64) -> None:
     image = QImage(size, size, QImage.Format.Format_ARGB32_Premultiplied)
     image.fill(QColor(255, 0, 0, 255))
     assert image.save(str(path))
-
-
-def test_bitmap_inline_avatar_wipes_across_own_interval(tmp_path):
-    """带 after 图的行内位图头像必须按自身字符区间做走字 wipe。
-
-    头像字符没有文字轮廓，旧实现墨水范围恒为零宽：after 图要么不出现、
-    要么等后继文字扫过时整块弹出（间奏 ``[ts]【朵】`` 应援行两者必占其一）。
-    现在以头像内容矩形为墨水，reveal 随自身区间渐进推进。
-    """
-    before_path = tmp_path / "透明图像.png"
-    after_path = tmp_path / "chieru.png"
-    _transparent_png(before_path)
-    _red_png(after_path)
-    symbol = replace(
-        _bitmap_symbol(tmp_path),
-        bitmap_before_path=str(before_path),
-        bitmap_after_path=str(after_path),
-        prefix_timing="pre_roll",
-    )
-    line = TimingLine(
-        chars=[TimingChar("朵", 1000), TimingChar("朵", 2000)],
-        end_ms=3000,
-        inline_guide_symbols={0: symbol, 1: symbol},
-    )
-    track = TimingTrack(lines=[line])
-    style = Style(
-        font_family="Arial",
-        font_size_px=48,
-        line_y_position="center",
-        line_lead_in_ms=0,
-    )
-
-    def red_at(t_ms: int) -> int:
-        image = QImage(640, 360, QImage.Format.Format_ARGB32_Premultiplied)
-        image.fill(QColor("#101010"))
-        paint_frame(image, track, t_ms, style)
-        return _count_red_pixels(image)
-
-    start = red_at(1000)
-    early = red_at(1500)
-    late_first = red_at(1995)
-    mid_second = red_at(2500)
-    done = red_at(2999)
-
-    assert start == 0
-    # 第一个头像在自己的窗口内渐进显现，窗口结束时接近完整（单个头像
-    # 48×48 ≈ 2304 px，第二个尚未开始）。
-    assert 0 < early < late_first <= 2600
-    # 第二个头像同样渐进，最终两个都完整。
-    assert late_first < mid_second < done
-    assert done <= 5000
 
 
 def test_bitmap_inline_avatar_content_size_prefers_after_image(tmp_path):
@@ -956,198 +537,6 @@ def test_bitmap_inline_avatar_content_size_prefers_after_image(tmp_path):
     assert spacer_square.save(str(tmp_path / "sq.png"))
     before_only = replace(before_only, bitmap_before_path=str(tmp_path / "sq.png"))
     assert vector_glyph_width(before_only, style) == 64
-
-
-def test_bitmap_inline_avatar_before_image_wipes_to_unsung_side(tmp_path):
-    """不透明 before + after 的头像走严格双侧遮罩。
-
-    未唱侧显示 before 图、已唱侧显示 after 图；全部唱完后 before 图
-    必须消失，不能继续垫在 after 图下面（半透明 after 图时会露底）。
-    """
-    before_path = tmp_path / "before.png"
-    after_path = tmp_path / "after.png"
-    blue = QImage(64, 64, QImage.Format.Format_ARGB32_Premultiplied)
-    blue.fill(QColor(0, 80, 255, 255))
-    assert blue.save(str(before_path))
-    red = QImage(64, 64, QImage.Format.Format_ARGB32_Premultiplied)
-    red.fill(QColor(255, 0, 0, 255))
-    assert red.save(str(after_path))
-    symbol = GuideSymbol(
-        name="avatar",
-        kind="bitmap",
-        bitmap_before_path=str(before_path),
-        bitmap_after_path=str(after_path),
-        bitmap_no_decor=True,
-    )
-    line = TimingLine(
-        chars=[TimingChar("朵", 1000), TimingChar("朵", 2000)],
-        end_ms=3000,
-        inline_guide_symbols={0: symbol, 1: symbol},
-    )
-    track = TimingTrack(lines=[line])
-    style = Style(
-        font_family="Arial",
-        font_size_px=48,
-        line_y_position="center",
-        line_lead_in_ms=0,
-    )
-
-    def blue_pixels(t_ms: int) -> int:
-        image = QImage(640, 360, QImage.Format.Format_ARGB32_Premultiplied)
-        image.fill(QColor("#101010"))
-        paint_frame(image, track, t_ms, style)
-        count = 0
-        for y in range(image.height()):
-            for x in range(image.width()):
-                c = image.pixelColor(x, y)
-                if c.blue() > 200 and c.green() < 150 and c.red() < 80:
-                    count += 1
-        return count
-
-    idle = blue_pixels(900)
-    wiping = blue_pixels(1500)
-    done = blue_pixels(2999)
-
-    # 未开唱：两个 before 图完整可见（各 48×48）。
-    assert idle > 2 * 1800
-    # 走字中：第一个头像的 before 只剩未唱侧（严格小于完整）。
-    assert 0 < wiping < idle
-    # 全部唱完：before 图彻底消失。
-    assert done == 0
-
-
-def test_bitmap_prefix_guide_does_not_consume_text_wipe_segment(tmp_path):
-    symbol = _bitmap_symbol(tmp_path)
-    line = TimingLine(
-        chars=[TimingChar("a", 1000), TimingChar("b", 1800)],
-        end_ms=2600,
-        guide_symbol=symbol,
-    )
-    track = TimingTrack(lines=[line])
-    style = Style(font_family="Arial", font_size_px=48)
-
-    layout = _layout_line_uncached(track, line, style, 640, 360)
-
-    assert layout is not None
-    assert layout.render_line is not None
-    assert layout.render_line.chars[0].vector_glyph == symbol
-    assert all(0 not in segment.indices for segment in layout.fill_segments)
-    assert layout.fill_segments[0].indices == (1,)
-    assert layout.fill_segments[0].start_ms == 1000
-
-
-def test_guide_symbol_is_first_timed_inline_glyph(tmp_path):
-    symbol = _symbol(tmp_path)
-    line = TimingLine(
-        chars=[TimingChar("歌", 2000), TimingChar("詞", 2500)],
-        end_ms=3000,
-        guide_symbol=symbol,
-    )
-    track = TimingTrack(lines=[line])
-    style = Style(font_family="Arial", font_size_px=72)
-
-    layout = _layout_line_uncached(track, line, style, 800, 450)
-
-    assert layout is not None
-    assert layout.render_line is not None
-    assert len(layout.render_line.chars) == 3
-    assert layout.render_line.chars[0].vector_glyph == symbol
-    assert layout.intervals == [(1000, 2000), (2000, 2500), (2500, 3000)]
-    assert layout.text_layout.glyphs[0].left == layout.x0
-    assert layout.char_x_ranges[0][1] == layout.char_x_ranges[1][0]
-    assert layout.total_w > sum(layout.char_widths[1:])
-    assert find_active_line(track, 1500) is line
-    display = compute_display_lines(
-        track,
-        lead_in_ms=0,
-        tail_ms=0,
-        lane_gap_ms=0,
-    )
-    assert display[0].display_start_ms == 1000
-
-
-def test_multiple_guides_are_independent_evenly_timed_inline_glyphs(tmp_path):
-    symbol = _symbol(tmp_path, duration_ms=1000, count=3)
-    line = TimingLine(
-        chars=[TimingChar("歌", 5000), TimingChar("詞", 5500)],
-        end_ms=6000,
-        guide_symbol=symbol,
-    )
-    track = TimingTrack(lines=[line])
-
-    layout = _layout_line_uncached(
-        track, line, Style(font_family="Arial", font_size_px=72), 900, 450
-    )
-
-    assert layout is not None and layout.render_line is not None
-    assert len(layout.render_line.chars) == 5
-    assert [char.start_ms for char in layout.render_line.chars] == [
-        2000,
-        3000,
-        4000,
-        5000,
-        5500,
-    ]
-    assert layout.intervals[:3] == [(2000, 3000), (3000, 4000), (4000, 5000)]
-    assert all(char.vector_glyph == symbol for char in layout.render_line.chars[:3])
-    assert find_active_line(track, 2500) is line
-
-
-def test_large_guide_role_keeps_shared_lane_baselines(tmp_path):
-    symbol = replace(_symbol(tmp_path), role_label="导唱符")
-    upper = TimingLine(
-        chars=[TimingChar("歌", 1200)],
-        end_ms=1600,
-        guide_symbol=symbol,
-    )
-    lower = TimingLine(chars=[TimingChar("詞", 1200)], end_ms=1600)
-    track = TimingTrack(lines=[upper, lower])
-    style = Style(
-        font_family="Arial",
-        font_family_latin="Arial",
-        font_size_px=48,
-        stroke_width_px=0,
-        stroke2_enabled=False,
-        decoration_kind="none",
-        dual_line_layout=True,
-        line_y_position="center",
-        line_gap_px=24,
-        custom_style_schemes={
-            "导唱符": SubtitleStyleScheme(
-                font_family="Arial",
-                font_size_px=260,
-                affects_ruby_anchor=False,
-            )
-        },
-    )
-    for layout_semantics in ("legacy", "n3_1074"):
-        scenario_style = replace(style, layout_semantics=layout_semantics)
-        baselines = _resolve_display_baselines(360, track, [], scenario_style)
-        upper_layout = _layout_line_uncached(
-            track,
-            upper,
-            scenario_style,
-            640,
-            360,
-            baseline_y=baselines[0],
-            lane=0,
-        )
-        lower_layout = _layout_line_uncached(
-            track,
-            lower,
-            scenario_style,
-            640,
-            360,
-            baseline_y=baselines[1],
-            lane=1,
-        )
-
-        assert upper_layout is not None and lower_layout is not None
-        assert upper_layout.baseline_y == baselines[0]
-        assert lower_layout.baseline_y == baselines[1]
-        assert lower_layout.baseline_y - upper_layout.baseline_y == (
-            baselines[1] - baselines[0]
-        )
 
 
 def test_detects_one_or_more_consecutive_timed_prefix_markers():
@@ -1211,46 +600,6 @@ def test_detection_can_include_consecutive_markers_inside_a_line():
     assert matches[1].intervals_ms == (400,)
 
 
-def test_prefix_replacement_reuses_original_timing_and_hides_marker(tmp_path):
-    line = TimingLine(
-        chars=[
-            TimingChar("h", 1000, role_label="导唱A"),
-            TimingChar("h", 1800, role_label="导唱B"),
-            TimingChar("歌", 2500),
-            TimingChar("詞", 2900),
-        ],
-        end_ms=3300,
-    )
-    match = detect_guide_prefix_matches(TimingTrack(lines=[line]), "h")[0]
-    symbol = replacement_symbol_for_match(_symbol(tmp_path), line, match)
-    assert symbol is not None
-    line.guide_symbol = symbol
-
-    layout = _layout_line_uncached(
-        TimingTrack(lines=[line]),
-        line,
-        Style(font_family="Arial", font_size_px=72),
-        900,
-        450,
-    )
-
-    assert guide_symbol_replacement_count(line) == 2
-    assert "".join(char.text for char in line_visible_chars(line)) == "歌詞"
-    assert timing_line_start_ms(line) == 1000
-    assert layout is not None and layout.render_line is not None
-    assert [char.start_ms for char in layout.render_line.chars] == [
-        1000,
-        1800,
-        2500,
-        2900,
-    ]
-    assert [char.role_label for char in layout.render_line.chars[:2]] == [
-        "导唱A",
-        "导唱B",
-    ]
-    assert all(char.vector_glyph == symbol for char in layout.render_line.chars[:2])
-
-
 def test_existing_prefix_guide_can_be_replaced_again(tmp_path):
     line = TimingLine(
         chars=[
@@ -1278,40 +627,6 @@ def test_existing_prefix_guide_can_be_replaced_again(tmp_path):
     assert replacement is not None
     assert replacement.name == "new"
     assert guide_symbol_role_labels(replacement) == ("导唱",)
-
-
-def test_multiple_guide_line_hits_layout_and_layer_caches(tmp_path):
-    symbol = _symbol(tmp_path, duration_ms=1000, count=3)
-    track = TimingTrack(
-        lines=[
-            TimingLine(
-                chars=[TimingChar("歌", 5000), TimingChar("詞", 5500)],
-                end_ms=6000,
-                guide_symbol=symbol,
-            )
-        ]
-    )
-    # 出厂预设（74f5c7b）默认走字动画为 utopia——其图层逐帧动态填充、不经
-    # _TEXT_RUN_LAYER_CACHE 烘焙；本测试的对象是常规走字的图层缓存，显式
-    # 锁定 inherit 路径，不随出厂默认漂移。
-    style = Style(font_family="Arial", font_size_px=72, karaoke_anim="inherit")
-    image = QImage(900, 450, QImage.Format.Format_ARGB32_Premultiplied)
-    subtitle_painter.clear_before_layer_cache()
-
-    paint_frame(image, track, 2500, style)
-    warm_sizes = (
-        len(subtitle_painter._LINE_LAYOUT_CACHE),
-        len(subtitle_painter._TEXT_RUN_LAYER_CACHE),
-    )
-    paint_frame(image, track, 2600, style)
-
-    assert warm_sizes[0] == 1
-    assert warm_sizes[1] > 0
-    assert (
-        len(subtitle_painter._LINE_LAYOUT_CACHE),
-        len(subtitle_painter._TEXT_RUN_LAYER_CACHE),
-    ) == warm_sizes
-    subtitle_painter.clear_before_layer_cache()
 
 
 def test_multiple_guides_keep_independent_role_labels_in_project(tmp_path):
@@ -1342,47 +657,6 @@ def test_legacy_guide_symbol_payload_defaults_to_one_glyph(tmp_path):
     assert guide_symbol_role_labels(restored) == ("角色A",)
 
 
-def test_guide_symbol_renders_during_its_own_karaoke_interval(tmp_path):
-    symbol = _symbol(tmp_path)
-    line = TimingLine(
-        chars=[TimingChar("歌", 2000), TimingChar("詞", 2500)],
-        end_ms=3000,
-        guide_symbol=symbol,
-    )
-    image = QImage(800, 450, QImage.Format.Format_ARGB32_Premultiplied)
-    image.fill(0)
-
-    paint_frame(
-        image,
-        TimingTrack(lines=[line]),
-        1500,
-        Style(font_family="Arial", font_size_px=72),
-    )
-
-    assert any(image.constBits().asstring(image.sizeInBytes()))
-
-
-def test_guide_symbol_renders_in_direct_and_vertical_paths(tmp_path, monkeypatch):
-    symbol = _symbol(tmp_path)
-    line = TimingLine(
-        chars=[TimingChar("歌", 2000), TimingChar("詞", 2500)],
-        end_ms=3000,
-        guide_symbol=symbol,
-    )
-    track = TimingTrack(lines=[line])
-    for vertical in (False, True):
-        monkeypatch.setenv("KROK_SUBTITLE_HORIZONTAL_LAYER", "0")
-        image = QImage(800, 450, QImage.Format.Format_ARGB32_Premultiplied)
-        image.fill(0)
-        paint_frame(
-            image,
-            track,
-            1500,
-            Style(font_family="Arial", font_size_px=72, vertical=vertical),
-        )
-        assert any(image.constBits().asstring(image.sizeInBytes()))
-
-
 def test_char_role_dialog_exposes_guide_as_first_selectable_character(tmp_path):
     symbol = _symbol(tmp_path)
     dialog = _CharRoleDialog(
@@ -1410,6 +684,9 @@ def _fake_bitmap_settings_dialog(
 
         def exec(self) -> int:
             return QDialog.DialogCode.Accepted.value
+
+        def deleteLater(self) -> None:
+            pass
 
         def before_path(self) -> str:
             return before
@@ -1556,6 +833,9 @@ def test_char_role_dialog_bitmap_replacement_cancel_keeps_chars(
         def exec(self) -> int:
             return QDialog.DialogCode.Rejected.value
 
+        def deleteLater(self) -> None:
+            pass
+
     monkeypatch.setattr(
         lyrics_list_module, "GuideBitmapSettingsDialog", _CancelledSettingsDialog
     )
@@ -1635,6 +915,9 @@ def test_char_role_dialog_opens_prefix_replacement_without_protection(
 
         def exec(self):
             return QDialog.DialogCode.Rejected
+
+        def deleteLater(self) -> None:
+            pass
 
     monkeypatch.setattr(lyrics_list_module, "_CharRoleDialog", CapturingDialog)
     panel = LyricsPanel()
@@ -1728,151 +1011,6 @@ def test_prefix_chip_edits_keep_guide_when_all_chips_unchanged(tmp_path, monkeyp
     window.close()
 
 
-def test_replaced_narrow_marker_takes_guide_width_in_layout(tmp_path):
-    """窄字符（i/!）替换为导唱符后，布局与整行宽度按导唱符自身宽度计算。
-
-    锁定智能水平布局的行宽输入：``line_total_width`` 与逐字符布局宽度都
-    必须取图片/SVG 的内容宽度，而不是原始标记字符的文本宽度。
-    """
-    from krok_helper.subtitle_render.engine.render.elements.horizontal.positioning import (
-        line_total_width,
-    )
-
-    before = _write_png(tmp_path / "avatar.png", "#FF0000")
-    image = QImage(96, 48, QImage.Format.Format_ARGB32_Premultiplied)
-    assert image.save(before)
-    symbol = GuideSymbol(kind="bitmap", bitmap_before_path=before)
-    prefix_symbol = replace(symbol, count=1, replacement_prefix=("i",))
-    style = Style(font_family="Arial", font_size_px=48)
-
-    plain = TimingLine(
-        chars=[TimingChar("i", 1000), TimingChar("歌", 1500)], end_ms=2000
-    )
-    inline = replace(plain, inline_guide_symbols={0: symbol})
-    prefix = replace(plain, guide_symbol=prefix_symbol)
-
-    for line, label in ((inline, "inline"), (prefix, "prefix")):
-        layout = _layout_line_uncached(
-            TimingTrack(lines=[line]), line, style, 640, 360
-        )
-        widths = [right - left for left, right in layout.char_x_ranges]
-        assert widths[0] >= 90, f"{label}: guide slot width {widths[0]}"
-        assert line_total_width(line, style) >= line_total_width(plain, style) + 30, (
-            f"{label}: smart line width must follow the guide width"
-        )
-
-
-def test_extreme_negative_margin_keeps_ordered_layout_and_wipe(tmp_path):
-    """右余白 -400 / 底余白 220（故意超出、占零宽）不能打碎布局与走字。
-
-    负余白故意把单元格 advance 压成零宽、让后续文字左移与头像重叠——这是
-    分色合法用法。负宽会让布局区间反转、走字分段与配色碎掉，因此 advance
-    钳到 ≥0；图片矩形与走字墨心按内容矩形（允许溢出单元格）保持有序。
-    """
-    avatar = _write_png(tmp_path / "avatar.png", "#00FF00")
-    symbol = GuideSymbol(
-        kind="bitmap",
-        bitmap_before_path=avatar,
-        bitmap_margin_right_px=-400,
-        bitmap_margin_bottom_px=220,
-    )
-    line = TimingLine(
-        chars=[
-            TimingChar("i", 1000),
-            TimingChar("歌", 1500),
-            TimingChar("詞", 2000),
-        ],
-        end_ms=2500,
-        inline_guide_symbols={0: symbol},
-    )
-    track = TimingTrack(lines=[line])
-    style = Style(font_family="Arial", font_size_px=48)
-
-    layout = _layout_line_uncached(track, line, style, 640, 360)
-
-    widths = [right - left for left, right in layout.char_x_ranges]
-    assert widths[0] == 0
-    assert widths[1] == widths[2]
-    assert all(left <= right for left, right in layout.char_x_ranges)
-    assert all(left <= right for left, right in layout.ink_x_ranges)
-    assert layout.ink_x_ranges[0][1] > layout.ink_x_ranges[0][0]
-    frame = QImage(640, 360, QImage.Format.Format_ARGB32_Premultiplied)
-    frame.fill(QColor("#101010"))
-    paint_frame(frame, track, 1200, style)
-    assert any(frame.constBits().asstring(frame.sizeInBytes()))
-
-
-def test_collapsed_zero_width_cell_consumes_no_letter_spacing(tmp_path):
-    """零宽（负余白压瘪）guide 单元格不占字间距（用户拍板口径）。
-
-    行内有字间距时，压瘪的占位不能让行宽凭空多出一份 spacing，
-    后续文字要直接贴上前一个可见字符——与纯文本行完全同宽。
-    line_text_width / char_left_positions / build_text_layout 三处同口径。
-    """
-    from krok_helper.subtitle_render.engine.render.elements.horizontal.positioning import (
-        line_total_width,
-    )
-    from krok_helper.subtitle_render.engine.text import (
-        char_left_positions,
-        line_text_width,
-    )
-
-    avatar = _write_png(tmp_path / "avatar.png", "#00FF00")
-    symbol = GuideSymbol(
-        kind="bitmap",
-        bitmap_before_path=avatar,
-        bitmap_margin_right_px=-400,
-    )
-    collapsed = TimingLine(
-        chars=[
-            TimingChar("i", 1000),
-            TimingChar("歌", 1500),
-            TimingChar("詞", 2000),
-        ],
-        end_ms=2500,
-        inline_guide_symbols={0: symbol},
-    )
-    plain = TimingLine(
-        chars=[TimingChar("歌", 1000), TimingChar("詞", 1500)],
-        end_ms=2000,
-    )
-    track = TimingTrack(lines=[collapsed])
-    style = Style(
-        font_family="Arial",
-        font_size_px=48,
-        letter_spacing_px=7,
-        layout_semantics="n3_1074",
-    )
-
-    # 度量层：零宽单元格不贡献 spacing——与不含占位的纯文本行同宽。
-    assert line_text_width([50, 0, 50], style) == line_text_width([50, 50], style)
-    legacy = replace(style, layout_semantics="legacy")
-    assert line_text_width([50, 0, 50], legacy) == line_text_width(
-        [50, 50], legacy
-    )
-
-    # 光标层：零宽单元格后面的字符直接贴住零宽单元格起点。
-    lefts = char_left_positions([50, 0, 50], 0, False, 7)
-    assert lefts[1] == lefts[0] + 50 + 7
-    assert lefts[2] == lefts[1]
-    rtl_lefts = char_left_positions([50, 0, 50], 0, True, 7)
-    assert rtl_lefts[0] - rtl_lefts[1] == 7
-    assert rtl_lefts[1] - rtl_lefts[2] == 50
-
-    # 布局层：分色占位行与去掉占位的纯文本行同宽、区间同起点。
-    collapsed_layout = _layout_line_uncached(
-        track, collapsed, style, 640, 360
-    )
-    plain_layout = _layout_line_uncached(
-        TimingTrack(lines=[plain]), plain, style, 640, 360
-    )
-    assert collapsed_layout.char_x_ranges[1][0] == collapsed_layout.char_x_ranges[0][0]
-    assert line_total_width(collapsed, style) == line_total_width(plain, style)
-    collapsed_w = collapsed_layout.char_x_ranges[2][1] - collapsed_layout.char_x_ranges[1][0]
-    plain_w = plain_layout.char_x_ranges[1][1] - plain_layout.char_x_ranges[0][0]
-    assert collapsed_w == plain_w
-
-
 def test_char_role_dialog_restores_selected_svg_replacements_only(tmp_path):
     prefix_symbol = _symbol(tmp_path)
     first_symbol = replace(_symbol(tmp_path), name="first")
@@ -1905,59 +1043,6 @@ def test_char_role_dialog_restores_selected_svg_replacements_only(tmp_path):
     assert symbols[3] is None
     assert not dialog._restore_symbol_button.isEnabled()
     dialog.close()
-
-
-def test_inline_svg_replacement_keeps_middle_character_timing_and_layout(tmp_path):
-    symbol = _symbol(tmp_path)
-    line = TimingLine(
-        chars=[
-            TimingChar("歌", 1000),
-            TimingChar("h", 1500, pause_release_ms=1750),
-            TimingChar("詞", 2000),
-        ],
-        end_ms=2500,
-        inline_guide_symbols={1: symbol},
-    )
-    track = TimingTrack(lines=[line])
-
-    layout = _layout_line_uncached(
-        track, line, Style(font_family="Arial", font_size_px=72), 900, 450
-    )
-
-    assert layout is not None and layout.render_line is not None
-    assert [char.start_ms for char in layout.render_line.chars] == [1000, 1500, 2000]
-    assert layout.render_line.chars[1].pause_release_ms == 1750
-    assert layout.render_line.chars[1].vector_glyph == symbol
-    assert layout.render_line.chars[0].text == "歌"
-    assert layout.render_line.chars[2].text == "詞"
-    assert layout.char_x_ranges[0][1] == layout.char_x_ranges[1][0]
-    assert layout.char_x_ranges[1][1] == layout.char_x_ranges[2][0]
-
-
-def test_inline_svg_replacement_coexists_with_prefix_marker_replacement(tmp_path):
-    prefix_symbol = replace(
-        _symbol(tmp_path), count=1, replacement_prefix=("h",), role_labels=(None,)
-    )
-    inline_symbol = replace(_symbol(tmp_path), name="inline")
-    line = TimingLine(
-        chars=[TimingChar("h", 1000), TimingChar("歌", 1500), TimingChar("x", 2000)],
-        end_ms=2500,
-        guide_symbol=prefix_symbol,
-        inline_guide_symbols={2: inline_symbol},
-    )
-
-    layout = _layout_line_uncached(
-        TimingTrack(lines=[line]),
-        line,
-        Style(font_family="Arial", font_size_px=72),
-        900,
-        450,
-    )
-
-    assert layout is not None and layout.render_line is not None
-    assert [char.start_ms for char in layout.render_line.chars] == [1000, 1500, 2000]
-    assert layout.render_line.chars[0].vector_glyph == prefix_symbol
-    assert layout.render_line.chars[2].vector_glyph == inline_symbol
 
 
 def test_guide_symbol_settings_dialog_returns_count_and_interval():
@@ -2952,79 +2037,6 @@ def test_project_reload_keeps_bitmap_inline_guide_symbols(tmp_path):
     )
 
     assert track.lines[0].inline_guide_symbols == {0: symbol}
-
-
-def test_batch_prefix_replacement_keeps_bitmap_avatar_guide(tmp_path, monkeypatch):
-    """@Emoji 小头像占着行前槽位时，行首标记改走行内替换，小头像不能被顶掉。"""
-    _symbol(tmp_path)
-    avatar = _bitmap_symbol(tmp_path)
-    track = TimingTrack(
-        lines=[
-            TimingLine(
-                chars=[TimingChar("h", 1000), TimingChar("歌", 2000)],
-                end_ms=2600,
-                guide_symbol=avatar,
-            )
-        ]
-    )
-    matches = detect_guide_prefix_matches(track, "h")
-
-    class AcceptedDialog(_ApplyingDialogStub):
-
-        def before_path(self):
-            return tmp_path / "lead.svg"
-
-        def after_path(self):
-            return None
-
-        def bitmap_options(self):
-            return {}
-
-        def selected_matches(self):
-            return matches
-
-    monkeypatch.setattr(
-        main_window_module, "GuidePrefixReplaceDialog", AcceptedDialog
-    )
-    monkeypatch.setattr(
-        main_window_module,
-        "choose_guide_role_scheme",
-        lambda *_args, **_kwargs: None,
-    )
-    monkeypatch.setattr(
-        main_window_module.SubtitleRenderWindow,
-        "_resolve_ffprobe_path",
-        lambda self: "ffprobe",
-    )
-    monkeypatch.setenv("KARAOKE_STUDIO_SETTINGS_DIR", str(tmp_path / "settings"))
-    window = main_window_module.SubtitleRenderWindow(embedded=False)
-    window._timing_track = track
-    window._lyrics_panel.set_track(track)
-
-    window._on_guide_prefix_replace_requested()
-
-    line = track.lines[0]
-    assert line.guide_symbol == avatar
-    assert line.inline_guide_symbols[0].name == "lead"
-
-    style = Style(
-        font_family="Arial",
-        font_size_px=48,
-        line_y_position="center",
-        line_lead_in_ms=0,
-    )
-    image = QImage(640, 360, QImage.Format.Format_ARGB32_Premultiplied)
-    image.fill(QColor("#101010"))
-    paint_frame(image, track, 1500, style)
-    assert _count_red_pixels(image) > 20
-
-    window._undo_edit()
-    assert line.guide_symbol == avatar
-    assert line.inline_guide_symbols == {}
-    window._redo_edit()
-    assert line.guide_symbol == avatar
-    assert line.inline_guide_symbols[0].name == "lead"
-    window.close()
 
 
 def test_prefix_match_with_avatar_guide_stays_replaceable(tmp_path):

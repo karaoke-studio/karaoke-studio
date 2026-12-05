@@ -362,23 +362,6 @@ def _ruby_reading_intervals_with_pauses(
     return intervals
 
 
-def _ruby_utopia_reading_units_and_intervals(ruby: RubyAnnotation) -> list[tuple[str, tuple[int, int]]]:
-    mora_units = _ruby_reading_units(ruby.reading)
-    mora_intervals = _ruby_reading_intervals(ruby)
-    result: list[tuple[str, tuple[int, int]]] = []
-    for mora, (start, end) in zip(mora_units, mora_intervals):
-        visual_units = _ruby_utopia_visual_units(mora)
-        if len(visual_units) <= 1:
-            result.append((mora, (start, end)))
-            continue
-        duration = max(end - start, 0)
-        for index, visual in enumerate(visual_units):
-            unit_start = start + round(duration * index / len(visual_units))
-            unit_end = start + round(duration * (index + 1) / len(visual_units))
-            result.append((visual, (unit_start, max(unit_start, unit_end))))
-    return result
-
-
 def _ruby_utopia_visual_units(text: str) -> list[str]:
     # Keep authored punctuation and part boundaries; only join grapheme clusters.
     return split_graphemes(text)

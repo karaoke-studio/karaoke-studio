@@ -20,8 +20,11 @@
    导出页「使用 Skia 后端」与「GPU 直画上屏」开关已移除（旧偏好随下次保存清除，关过 Skia 的用户只在首次导出日志提示一行）。
    Skia 不支持的元素按 `engine/render/skia_omission.py` 省略并提示，其余画面照常；GPU 设备故障改用 Skia Raster
    （预览只影响本次运行，不改写磁盘上的 GPU 预览选择），其他错误直接报给用户。「使用 GPU 渲染字幕预览/导出」三平台显示，
-   关闭即 Skia Raster。`KROK_SUBTITLE_RENDER_BACKEND` 仅为测试隔离保留到阶段 4 删除；pytest 经 `tests/conftest.py`
-   关闭省略以保留严格拒绝断言。D2D sidecar 本阶段仍随包，便于回滚；改占位文件与删代码分属阶段 4/5，仍须用户下令。
+   关闭即 Skia Raster。pytest 经 `tests/conftest.py` 关闭省略以保留严格拒绝断言。
+   **退役阶段 4 已完成（2026-12-05 用户下令）**：Python 侧 D2D/Painter 渲染、旧预览画布、同步 Painter 预览、
+   G6 子窗口、`native/backend.py` 与 `KROK_SUBTITLE_RENDER_BACKEND` 均已删除；pytest 由 `tests/conftest.py`
+   的空 Skia 渲染器隔离（`@pytest.mark.real_skia` 用真 sidecar），架构测试禁止重新引入。D2D sidecar
+   仍随包构建（打包只校验产物存在，不再做 Python 冒烟）；删 C++ 后端与改占位文件属阶段 5，仍须用户下令。
 
 6. **仅在用户明确指定时使用 Claude**（2026-11-20 用户要求）：默认由当前 agent 实施和验收。用户明确指定 Claude 时，沿用已有上下文并简述目标、边界和验收条件。等待 CLI 退出或结构化完成事件后检查最终 diff 和结果，避免反复读取日志和 CI 状态。
 
@@ -324,8 +327,7 @@ git submodule status
 
    P04 最小字幕链路已接入独立的 C++ `krok_skia_subtitle_renderer`，与生产 D2D
    可执行文件分开；`src/skia/core/prepared_scene` 共用于 GPU/Raster，Qt IR 投影、
-   字体文件读取、GPU session 和共享内存分别在边界模块。显式设置
-   `KROK_SUBTITLE_RENDER_BACKEND=skia` 才启用；`KROK_SUBTITLE_SKIA_TARGET=gpu|raster`、
+   字体文件读取、GPU session 和共享内存分别在边界模块（现为唯一字幕渲染器）。`KROK_SUBTITLE_SKIA_TARGET=gpu|raster`、
    `KROK_SUBTITLE_SKIA_FALLBACK=none|raster`、`KROK_SUBTITLE_SKIA_REQUIRE_HARDWARE=1|0`
    控制目标和回退，`KROK_SUBTITLE_SKIA_RENDERER` 可指定新 sidecar。关闭 GPU 仍走
    Skia Raster；不支持的功能在 Skia 内显式失败、不得在 Skia 内部近似（4.5.0 起产品层整工程回退旧渲染器，见 §0 第 5 条）。当前产品配置使用 P05
@@ -559,8 +561,8 @@ git submodule status
 
 - **引擎选型已定**：离屏栅格化 + ffmpeg rawvideo pipe，不改成 ASS/libass 主路径。
 - **Skia 是唯一渲染口径**（2026-12-03 用户明令，§0 第 8 条）：改动以 Skia 表现为准，只维护 Skia。
-  D2D 与 CPU QPainter 自 2026-12-05 起不再作为产品回退（§0 第 5 条），代码与 sidecar 待阶段 4/5 删除，
-  不再修复，也不是判定正确性的 oracle。
+  D2D 与 CPU QPainter 自 2026-12-05 起不再作为产品回退（§0 第 5 条），Python 侧代码已于阶段 4 删除，
+  C++ 后端与 sidecar 待阶段 5，不再修复，也不是判定正确性的 oracle。
 - **布局按 `layout_semantics` 判对错，不以旧渲染器为准**：`n3_1074` 以 N3 10.74 逆向结论为准，
   `legacy` 以 Skia 现行画面为准；旧工程在 Skia 下与旧渲染器的换行、分页差异不算缺陷，也不要求
   旧渲染器与 Skia 布局一致。不要把 Skia 的现状直接当成 N3 语义的正确答案——行网格属于页级量，

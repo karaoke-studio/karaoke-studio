@@ -13,10 +13,10 @@
 不经这里，后台照常全速；本模块只管纯 UI 的定时器与动画：
 
 - 分离页任务面板忙碌条 / 已用时文本（``separation.widgets.CurrentTaskPanel``）
-- 字幕预览传输条 FPS 读数（``subtitle_render.frontend.preview_view``）
+- 字幕预览传输条 FPS 读数（``subtitle_render.frontend.preview.transport_bar``）
 - 导出监视器预览图轮询（``subtitle_render.frontend.main_window``）
 
-播放时钟（preview_view 的 ``_tick_timer`` / ``_position_poll_timer``）
+播放时钟（传输条的媒体时钟）
 刻意不接：预览播放属于不可节流路径——分屏场景下悬浮预览窗仍可见，
 时钟停了字幕填色就断流。
 """

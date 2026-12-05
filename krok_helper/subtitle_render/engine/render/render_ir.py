@@ -57,7 +57,6 @@ from krok_helper.subtitle_render.native.protocol import (
     LineLayoutTable,
     VectorGlyphTable,
     bitmap_guide_to_ir,
-    lines_style_to_ir,
     title_overlay_to_ir,
     track_to_ir,
 )
@@ -269,14 +268,12 @@ def build_render_ir(
     duration_ms: int | None = None,
     relayout_scope: str | None = None,
     roll_shift_ms: int = 0,
-    layout_plan_builder=None,
-    serialize_source_baselines: bool = True,
+    layout_plan_builder,
     vertical_scanline_particles: bool = False,
 ) -> dict[str, Any]:
     """Build one JSON-friendly native snapshot from shared layout plans.
 
-    Final-geometry consumers disable ``serialize_source_baselines`` to avoid
-    querying Qt row metrics; existing native consumers retain that projection.
+    ``layout_plan_builder`` supplies the canonical (Skia-measured) layout plan.
     Renderers that can emit from a vertical wipe opt into ``vertical_scanline_particles``.
 
     ``relayout_scope``（新增入参，默认 None = 全量）：
@@ -330,11 +327,6 @@ def build_render_ir(
         # 使 GPU 的每轴有效偏移与 CPU painter 的 meta + 轴偏移一致。
         primary_style = style_for_track(style, track)
         plan_builder = layout_plan_builder
-        if plan_builder is None:
-            # Painter geometry is only the legacy default; Skia injects its own plan.
-            from krok_helper.subtitle_render.engine.render.adapters.layout_plan import (
-                build_track_layout_plan as plan_builder,
-            )
         primary_plan = plan_builder(
             track,
             primary_style,
@@ -428,7 +420,6 @@ def build_render_ir(
                 track,
                 primary_style,
                 layout_plan=primary_plan,
-                serialize_source_baselines=serialize_source_baselines,
                 vertical_scanline_particles=vertical_scanline_particles,
                 glyph_table=glyph_table,
                 fx_table=fx_table,
@@ -444,7 +435,6 @@ def build_render_ir(
                     source,
                     source_style,
                     layout_plan=plan,
-                    serialize_source_baselines=serialize_source_baselines,
                     vertical_scanline_particles=vertical_scanline_particles,
                     glyph_table=glyph_table,
                     fx_table=fx_table,
@@ -469,159 +459,3 @@ def build_render_ir(
         return ir
 
 
-def build_style_patch_ir(
-    track: TimingTrack,
-    style: Style,
-    *,
-    width: int,
-    height: int,
-    fps: int,
-    dpr: float = 1.0,
-    extra_tracks: list[TimingTrack] | None = None,
-    duration_ms: int | None = None,
-    include_lines_style: bool = True,
-    include_placement: bool = False,
-    roll_shift_ms: int = 0,
-) -> dict[str, Any]:
-    """paint scope 差分更新载荷（``gpu_configure_style``）。
-
-    轨道内容与布局签名不变、只有样式变化时，完整 ``configure`` 里 99% 的
-    字节（逐字 text/时间 IR + 大 JSON 解析）都是重复劳动。本函数只产出会
-    变的段：style / titles / fx_sprites / screen，外加**逐行样式派生字段**
-    （动画档位 + 信号旗标 + 粒子 bursts——bursts 嵌有逐字解析色，改色也会
-    变）。sidecar 在既有行数据上重放这些段，等价于一次全量重配。
-
-    正确性闸门在调用方（GpuAsyncSubtitleRenderer）：布局签名/轨道签名/画面
-    尺寸任一变化都不得走差分。布局计划按缓存复用（签名命中即几何不变）。
-    """
-    from krok_helper.subtitle_render.engine.render.adapters.layout_plan import (
-        build_track_layout_plan,
-    )
-    from krok_helper.subtitle_render.engine.ruby.lower import snapshot_lower_romaji_options
-    style = snapshot_lower_romaji_options(style)
-    style = style_with_output_signal_offsets(
-        style_with_output_scanline(style, height), height
-    )
-    with layout_pass(), roll_shift_scope(roll_shift_ms):
-        # 推导基准同 build_render_ir：差分载荷与全量 configure 必须物化出
-        # 同一组数值（含行布局的信号消费）。
-        set_signal_auto_basis(style, track)
-        fx_table = FxPayloadTable()
-        layout_table = LineLayoutTable() if include_placement else None
-        primary_style = style_for_track(style, track)
-        primary_plan = build_track_layout_plan(
-            track,
-            primary_style,
-            logical_w=width,
-            logical_h=height,
-            use_cache=True,
-        )
-        extra_sources = list(extra_tracks or ())
-        extra_styles = [style_for_track(style, source) for source in extra_sources]
-        extra_plans = [
-            build_track_layout_plan(
-                source,
-                source_style,
-                logical_w=width,
-                logical_h=height,
-                use_cache=True,
-            )
-            for source, source_style in zip(extra_sources, extra_styles, strict=True)
-        ]
-        lines_style: list[dict[str, Any]] = []
-        if include_lines_style:
-            # "titles" scope：标题属性编辑不动轨道与布局签名，行数据完全
-            # 不变——省掉逐行 bursts 重规划（Python 侧 ~35ms 大头）。
-            # "layout" scope（include_placement）：改字号/边距/行数后行级
-            # 摆放字段变化，随 lines_style 附带原位更新，字符文本/时间
-            # 不重发。
-            lines_style.extend(lines_style_to_ir(
-                track, primary_style, primary_plan, source_index=0,
-                fx_table=fx_table, include_placement=include_placement,
-                layout_table=layout_table,
-            ))
-            for source_index, (source, source_style, plan) in enumerate(
-                zip(extra_sources, extra_styles, extra_plans, strict=True), start=1
-            ):
-                lines_style.extend(
-                    lines_style_to_ir(
-                        source, source_style, plan, source_index=source_index,
-                        fx_table=fx_table, include_placement=include_placement,
-                        layout_table=layout_table,
-                    )
-                )
-        # 推导基准同 build_render_ir：主轨信号宿主行口径（pass 顶部登记），
-        # 差分载荷与全量 configure 物化出同一组数值。
-        patch_style_payload = style_to_dict(
-            resolve_lit_appearance(
-                resolve_volume_appearance(
-                    style, auto_basis=signal_auto_basis(style)
-                ),
-                auto_basis=signal_auto_basis(style),
-            )
-        )
-        patch_band_path = resolve_band_render_image(
-            str(patch_style_payload.get("line_band_image") or ""),
-            dynamic_notes_enabled=bool(
-                getattr(style, "line_band_dynamic_notes_enabled", True)
-            ),
-            static_notes_enabled=bool(
-                getattr(style, "line_band_static_notes_enabled", True)
-            ),
-        )
-        patch_style_payload["line_band_image"] = (
-            str(patch_band_path) if patch_band_path is not None else ""
-        )
-        patch_lines_path = resolve_band_lines_image(
-            str(style.line_band_image or "")
-        )
-        patch_style_payload["line_band_lines_image"] = (
-            str(patch_lines_path) if patch_lines_path is not None else ""
-        )
-        patch_clef_path = resolve_band_clef_image(
-            str(style.line_band_image or "")
-        )
-        patch_style_payload["line_band_clef_image"] = (
-            str(patch_clef_path) if patch_clef_path is not None else ""
-        )
-        if patch_clef_path is not None and not patch_style_payload.get(
-            "line_band_clef_color"
-        ):
-            patch_style_payload["line_band_clef_color"] = default_clef_color_for(
-                str(style.line_band_image or "")
-            )
-        if patch_lines_path is not None and not patch_style_payload.get(
-            "line_band_line_color"
-        ):
-            patch_style_payload["line_band_line_color"] = default_line_color_for(
-                str(style.line_band_image or "")
-            )
-        _apply_band_src_caps(
-            patch_style_payload, str(style.line_band_image or "")
-        )
-        _apply_scanline_image_payload(patch_style_payload, style)
-        if roll_shift_ms:
-            # 与 build_render_ir 同口径：差分 style 段也带 +P 的全局偏移。
-            patch_style_payload["timing_offset_ms"] = (
-                int(patch_style_payload.get("timing_offset_ms") or 0)
-                + int(roll_shift_ms)
-            )
-        return {
-            "schema": RENDER_IR_SCHEMA,
-            "screen": {
-                "width": max(int(width), 1),
-                "height": max(int(height), 1),
-                "fps": max(int(fps), 1),
-                "dpr": max(float(dpr or 1.0), 0.01),
-            },
-            "style": patch_style_payload,
-            "titles": titles_to_ir(track, style, duration_ms=duration_ms),
-            "fx_sprites": dict(FX_SPRITES),
-            **({"lines_style": lines_style} if include_lines_style else {}),
-            **fx_table.payload(),
-            **(
-                {"line_layout_table": layout_table.payload()}
-                if layout_table is not None and layout_table.layouts
-                else {}
-            ),
-        }

@@ -73,11 +73,11 @@ if errorlevel 1 (
     exit /b 1
 )
 
-echo Building and validating Direct2D subtitle renderer...
+echo Building Direct2D subtitle renderer...
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts\run_native_renderer_smoke.ps1
 if errorlevel 1 (
     echo.
-    echo Direct2D subtitle renderer build or WARP smoke failed.
+    echo Direct2D subtitle renderer build failed.
     if not defined IS_CI pause
     exit /b 1
 )
@@ -518,19 +518,6 @@ powershell -NoProfile -ExecutionPolicy Bypass -Command ^
 if errorlevel 1 (
     echo.
     echo Packaged multiprocessing validation failed.
-    if not defined IS_CI pause
-    exit /b 1
-)
-
-echo Validating packaged Direct2D subtitle renderer...
-powershell -NoProfile -ExecutionPolicy Bypass -Command ^
-    "$exe = Resolve-Path '%APP_DIST%\%APP_NAME%.exe';" ^
-    "$process = Start-Process -FilePath $exe -ArgumentList '--package-gpu-smoke' -WindowStyle Hidden -Wait -PassThru;" ^
-    "if ($process.ExitCode -ne 0) { Write-Host ('Packaged GPU subtitle smoke failed with exit code ' + $process.ExitCode); exit 1 };" ^
-    "Write-Host 'Packaged Direct2D subtitle renderer passed.'"
-if errorlevel 1 (
-    echo.
-    echo Packaged Direct2D subtitle renderer validation failed.
     if not defined IS_CI pause
     exit /b 1
 )

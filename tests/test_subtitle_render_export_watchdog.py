@@ -6,6 +6,7 @@ from collections import deque
 import os
 from pathlib import Path
 import shutil
+import sys
 import time
 
 import pytest
@@ -20,6 +21,7 @@ from krok_helper.subtitle_render.domain.timing import (
 from krok_helper.subtitle_render.engine.export import progress_watchdog as pw
 from krok_helper.subtitle_render.engine.export.io_paths import is_remote_path
 from krok_helper.subtitle_render.engine.export.render_job import RenderJob
+from test_subtitle_skia_protocol import binary  # noqa: F401 — the real export needs the Skia sidecar
 from krok_helper.subtitle_render.engine.renderer import (
     _drain_process_output,
     render_subtitle_video,
@@ -476,19 +478,17 @@ def test_drain_process_output_feeds_progress_to_monitor_without_logging() -> Non
 
 
 def test_real_export_emits_batch_heartbeat_and_swallows_progress_lines(
-    tmp_path, monkeypatch
+    binary, tmp_path, monkeypatch
 ) -> None:
-    """真实 ffmpeg：-progress 能被解析、心跳成批出现、进度行不刷日志。"""
+    """真实 Skia + ffmpeg：-progress 能被解析、心跳成批出现、进度行不刷日志。"""
 
-    monkeypatch.setenv("KROK_SUBTITLE_RENDER_STRIP", "0")
-    monkeypatch.setenv("KROK_SUBTITLE_RENDER_BANDS", "0")
     monkeypatch.setenv("KROK_SUBTITLE_GPU_EXPORT", "0")
     track = TimingTrack(
         lines=[TimingLine(chars=[TimingChar("a", 0)], end_ms=4000)]
     )
     job = RenderJob(
         track=track,
-        style=Style(),
+        style=Style(font_family="Arial" if sys.platform in {"win32", "darwin"} else "DejaVu Sans"),
         background_video_path=None,
         output_path=tmp_path / "heartbeat.mp4",
         background_source=BackgroundSource(kind="solid", color="#101010"),
@@ -501,7 +501,6 @@ def test_real_export_emits_batch_heartbeat_and_swallows_progress_lines(
         crf=28,
         preset="medium",
         gpu_export_enabled=False,
-        native_export_enabled=False,
     )
     logs: list[str] = []
     monitor = pw.ExportProgressMonitor(

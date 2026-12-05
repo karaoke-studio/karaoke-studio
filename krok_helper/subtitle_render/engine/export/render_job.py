@@ -85,10 +85,7 @@ class RenderJob:
     preset: str = "medium"
     codec: str = "h264"
     output_format: str = OUTPUT_FORMAT_MP4
-    native_export_enabled: bool | None = None
     gpu_export_enabled: bool | None = None
-    render_workers: int | None = None
-    """Frame-rendering process count; ``None`` selects the automatic policy."""
     extra_tracks: tuple[TimingTrack, ...] = ()
     """Additional subtitle sources composited after the primary track."""
     bitrate_mbps: int = DEFAULT_VIDEO_BITRATE_MBPS
@@ -111,8 +108,6 @@ class RenderJob:
     """前黑开启且自动偏移时歌词展示层整体后移量（渲染器冻结值）。"""
     title_duration_ms: int | None = None
     """标题 tail 锚定时长（display 坐标的内容结束时刻；前黑后黑生效时由渲染器冻结）。"""
-    use_skia_backend: bool | None = None
-    """Session choice captured when export starts. None honors the launch setting."""
     export_start_ms: int = 0
     export_end_ms: int | None = None
     """Optional clip in complete display-timeline coordinates; end is exclusive."""

@@ -52,7 +52,6 @@ def _inputs(tmp_path: Path) -> ExportJobInputs:
         preset="slow",
         codec="h265",
         gpu_export_enabled=True,
-        render_workers=16,
     )
 
 
@@ -79,9 +78,7 @@ def test_export_job_controller_builds_complete_engine_contract(tmp_path) -> None
     )
     # 输入的 25 Mbps 传入导出任务。
     assert job.bitrate_mbps == 25
-    assert job.native_export_enabled is False
     assert job.gpu_export_enabled is True
-    assert job.render_workers == 16
 
 
 def test_export_job_controller_reports_default_name_for_host_backfill(tmp_path) -> None:

@@ -211,7 +211,10 @@ def test_role_sample_window_keeps_geometry_custom_name_and_render_on_language_ch
         window.move(60, 75)
         qapp.processEvents()
         geometry = window.frameGeometry()
-        generation = window.canvas._render_generation
+        sample_requests = []
+        monkeypatch.setattr(
+            window.canvas, "request_sample", lambda *args: sample_requests.append(args)
+        )
         for language in ("en_US", "ja_JP", "zh_CN"):
             _use_catalog(monkeypatch, language)
             retranslate_properties(preview)
@@ -225,7 +228,7 @@ def test_role_sample_window_keeps_geometry_custom_name_and_render_on_language_ch
             assert preview.canvas.accessibleDescription() == t("点击打开独立预览")
             assert window.frameGeometry() == geometry
             assert window.titleBar.closeBtn.geometry().right() == window.titleBar.rect().right()
-            assert window.canvas._render_generation == generation
+            assert sample_requests == []  # 切换语言不得重新渲染样字
             assert (preview._sample_text, preview._ruby_text) == ("LinK", "リンク")
         preview.set_sample_window_context_allowed(False)
         _use_catalog(monkeypatch, "ja_JP")

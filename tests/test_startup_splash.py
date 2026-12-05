@@ -277,7 +277,6 @@ def test_workbench_color_dialog_keeps_native_input_after_repeated_opens(tmp_path
     """Use native Windows messages; direct QTest delivery misses covered HWNDs."""
     env = os.environ.copy()
     env["QT_QPA_PLATFORM"] = "windows"
-    env["KROK_SUBTITLE_RENDER_BACKEND"] = "native"
     env["KARAOKE_STUDIO_SETTINGS_DIR"] = str(tmp_path)
     script = r'''
 import ctypes

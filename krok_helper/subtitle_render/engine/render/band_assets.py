@@ -545,6 +545,3 @@ def _multiplied(image: QImage, color: str) -> QImage:
     ).copy()
 
 
-def clear_band_asset_cache() -> None:
-    _IMAGE_CACHE.clear()
-    _LINE_CACHE.clear()

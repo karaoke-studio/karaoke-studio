@@ -3,7 +3,6 @@ import math
 import os
 from pathlib import Path
 import shutil
-import sys
 
 import pytest
 
@@ -197,37 +196,6 @@ def test_explicit_cjk_korean_emoji_fallback_resources(binary, font):
             cell = cells[0]
             assert cell['selected_font'] == 1 and cell['advance'] > 0
             assert all(0 <= g['cluster_start'] < g['cluster_end'] <= len(text.encode()) for g in cell['glyphs'])
-
-
-def test_native_snapshot_drives_semantic_plan_without_qt_widths(binary, font, monkeypatch):
-    from dataclasses import replace
-    from krok_helper.subtitle_render.domain.models import Style, TimingChar, TimingLine, TimingTrack
-    from krok_helper.subtitle_render.engine.text.metric_snapshot import CellMetric, LineMetric, TextMetricSnapshot
-    from krok_helper.subtitle_render.engine.layout.plan.orchestrator import LayoutPlanResolvers, resolve_track_layout_plan
-    from krok_helper.subtitle_render.engine.layout.line import qt_geometry
-    style = Style(dual_line_layout=False, entry_anim='none', exit_anim='none', karaoke_anim='none')
-    line = TimingLine(chars=[TimingChar(c, 100, source_span_start_ms=100, source_span_end_ms=900,
-                                      source_span_index=i, source_span_count=2) for i, c in enumerate('Wi')], end_ms=900)
-    with SkiaTextMetricsProcess(binary) as process:
-        payloads = run(process, font, ['W', 'i'])
-    cells = tuple(CellMetric.from_payload(c.text, p) for c, p in zip(line.chars, payloads))
-    measured = LineMetric.capture(line, style, cells, layout_widths=[math.ceil(c.advance) for c in cells])
-    snapshot = TextMetricSnapshot((measured,))
-    monkeypatch.setattr(qt_geometry, 'resolved_char_intervals_for_line', lambda *a: pytest.fail('implicit Qt metrics'))
-    display = lambda *a, **kw: []
-    offsets = lambda *a: {}
-    ports = LayoutPlanResolvers(display_lines=display, page_offset_windows=offsets,
-                                char_intervals=snapshot.resolve_intervals, metrics_identity=snapshot.identity)
-    track = TimingTrack(lines=[line])
-    plan = resolve_track_layout_plan(track, style, ports)
-    assert plan.lines[0].resolved_intervals == tuple(snapshot.resolve_intervals(line, style))
-    assert plan.lines[0].resolved_intervals[0][1] > 500
-    newer = TextMetricSnapshot((replace(measured, layout_widths=(1, 100)),))
-    plan2 = resolve_track_layout_plan(track, style, replace(ports, char_intervals=newer.resolve_intervals,
-                                                         metrics_identity=newer.identity))
-    assert plan2.lines[0].resolved_intervals != plan.lines[0].resolved_intervals
-    with pytest.raises(ValueError, match='快照'):
-        snapshot.resolve_intervals(line, replace(style, font_weight=700))
 
 
 def test_portable_font_has_exact_metrics_and_cell_cluster_boundaries(binary, tmp_path):

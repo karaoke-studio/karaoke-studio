@@ -273,9 +273,7 @@ class ExportClipDialog(WorkflowLanguageMixin, ModelessDialog):
         self._picture_player.media_player.setAudioOutput(None)
         self._uses_picture_player = self.preview.use_external_player(self._picture_player)
         self.preview.set_roll_preview_volume(0)
-        self.preview.set_skia_backend_enabled(bool(job.use_skia_backend), gpu_enabled=gpu_preview)
-        if not job.use_skia_backend:
-            self.preview.set_gpu_preview_enabled(gpu_preview)
+        self.preview.set_gpu_preview_enabled(gpu_preview)
         self.preview.set_output_size(job.width, job.height)
         self.preview.set_style(job.style)
         self.preview.set_track(job.track)

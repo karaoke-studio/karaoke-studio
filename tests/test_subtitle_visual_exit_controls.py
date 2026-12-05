@@ -1,14 +1,10 @@
 """四种独立退场的菜单、工程读写和 QPainter 样片回归。"""
 from dataclasses import replace
 
-import numpy as np
 import pytest
-from PyQt6.QtCore import QRect, Qt
-from PyQt6.QtGui import QColor, QImage, QPainter
 
 from krok_helper.subtitle_render.domain.models import Style, style_from_dict, style_to_dict, style_with_line_animation
 from krok_helper.subtitle_render.domain.timing import LineAnimationOverride, TimingLine, VISUAL_EXIT_LABELS
-from krok_helper.subtitle_render.engine.render.effects.visual_exit import exit_progress, paint_visual_exit_layer
 from krok_helper.subtitle_render.frontend.editor.lyrics_list import _LineAnimationDialog
 from krok_helper.subtitle_render.frontend.properties.controls.animation_preview import AnimationPreviewCanvas
 from krok_helper.subtitle_render.frontend.properties.property_panel import PropertyPanel
@@ -143,46 +139,6 @@ def test_line_edits_and_restores_each_animation_phase(qapp, effect, prefix, prop
         dialog.deleteLater()
 
 
-def _frame(kind, phase, direction="right"):
-    """绘制两条不同高度的带色墨迹，涵盖正文/注音的实际透明空隙。"""
-    image = QImage(200, 130, QImage.Format.Format_RGBA8888_Premultiplied)
-    image.fill(Qt.GlobalColor.transparent)
-    painter = QPainter(image)
-    def draw(p):
-        p.fillRect(50, 34, 76, 12, QColor("#FA90AA"))
-        p.fillRect(40, 55, 120, 41, QColor("#AADDFF"))
-    try:
-        paint_visual_exit_layer(painter, draw, kind, phase, 48, direction=direction)
-    finally:
-        painter.end()
-    data = image.constBits().asstring(image.sizeInBytes())
-    return np.frombuffer(data, np.uint8).reshape(image.height(), image.width(), 4)
-
-
-def test_painter_exits_have_distinct_midframes_and_preserve_zero_and_end(qapp):
-    """四种渲染在相同的原图与时刻应有不同结果，回拖到同一时刻逐像素一致。"""
-    bare = _frame("digital_dissolve", 0)
-    middle = []
-    for kind in VISUAL_EXIT_LABELS:
-        start, mid, stop = (_frame(kind, phase) for phase in (0, .54, 1))
-        assert np.array_equal(start, bare)
-        assert not stop.any()
-        assert mid[..., 3].any() and not np.array_equal(mid, bare)
-        assert np.array_equal(mid, _frame(kind, .54))
-        middle.append(mid.tobytes())
-    assert len(set(middle)) == len(VISUAL_EXIT_LABELS)
-    # 数字方块只能原地熄灭；用空间掩码验证没有把颗粒向外甩出。
-    digital = _frame("digital_dissolve", .54)
-    assert np.all((digital == bare).all(axis=2) | (digital == 0).all(axis=2))
-    early_digital = _frame("digital_dissolve", .20)
-    assert not ((digital[..., 3] > 0) & (early_digital[..., 3] == 0)).any()
-    variants = [_frame("wind_dissolve", .6, direction).tobytes() for direction in ("left", "right", "up", "down")]
-    assert len(set(variants)) == 4
-    assert exit_progress(900, 1000, 1300, 800) == 0
-    assert exit_progress(1150, 1000, 1300, 800) == .5
-    assert exit_progress(1400, 1000, 1300, 800) == 1
-
-
 @pytest.mark.parametrize("key", tuple(VISUAL_EXIT_LABELS))
 def test_visual_exit_hover_animates_and_seeks(qapp, key):
     """实际菜单画布渲染同一句带注音样词，检查中间帧、静止帧和回拖。"""
@@ -201,53 +157,3 @@ def test_visual_exit_hover_animates_and_seeks(qapp, key):
         canvas.deleteLater()
 
 
-@pytest.mark.parametrize("key", ("digital_dissolve", "crystal_shatter"))
-def test_visual_entry_hover_matches_reverse_exit_ink(qapp, key):
-    """截取带注音歌词，剔除底部独立的循环进度条，逐帧核对倒放画面。"""
-    entry = AnimationPreviewCanvas("entry", key)
-    exit_ = AnimationPreviewCanvas("exit", key)
-    stage = QRect(0, 0, entry.width(), entry.height() - 12)
-    try:
-        frames = []
-        for progress in (.18, .5, .82):
-            entry.set_phase(.07 + .55 * progress)
-            exit_.set_phase(.24 + .55 * (1.0 - progress))
-            frame = entry.grab(stage).toImage()
-            assert frame == exit_.grab(stage).toImage()
-            frames.append(frame)
-        assert frames[0] != frames[1] != frames[2]
-    finally:
-        for canvas in (entry, exit_):
-            canvas.close()
-            canvas.deleteLater()
-
-
-@pytest.mark.parametrize("key", ("wind_dissolve", "burn_erosion"))
-def test_directional_hover_follows_selected_entry_direction(qapp, key):
-    """在相同相位调换入场方向，菜单样片应从屏幕另一侧开始显字。"""
-    canvas = AnimationPreviewCanvas("entry", key)
-    stage = QRect(0, 0, canvas.width(), canvas.height() - 12)
-
-    def rgb(phase):
-        canvas.set_phase(phase)
-        image = canvas.grab(stage).toImage().convertToFormat(QImage.Format.Format_RGBA8888)
-        data = image.constBits().asstring(image.sizeInBytes())
-        return np.frombuffer(data, np.uint8).reshape(image.height(), image.width(), 4)[..., :3].astype(np.int16)
-
-    try:
-        blank, full = rgb(0), rgb(.7)
-        mid_phase = .07 + .55 * .5
-        attr = "wind_direction" if key == "wind_dissolve" else "burn_direction"
-        # 以空场为基准消除背景、基准线和边框，只比较最终字形左右两半的笔画像素。
-        ink = np.abs(full - blank).max(axis=2) > 50
-        half = ink.shape[1] // 2
-        for direction, sign in (("right", 1), ("left", -1)):
-            setattr(canvas, attr, direction)
-            mid_ink = np.abs(rgb(mid_phase) - blank).max(axis=2) > 50
-            left = mid_ink[:, :half][ink[:, :half]]
-            right = mid_ink[:, half:][ink[:, half:]]
-            assert left.size and right.size
-            assert sign * (left.mean() - right.mean()) > .25
-    finally:
-        canvas.close()
-        canvas.deleteLater()

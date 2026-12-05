@@ -1,8 +1,6 @@
 param(
     [string]$QtRoot = "",
-    [string]$OutputPath = "$env:TEMP\krok-native-renderer-smoke.png",
-    [switch]$InstallQtIfMissing,
-    [switch]$RequireHardware
+    [switch]$InstallQtIfMissing
 )
 
 $ErrorActionPreference = "Stop"
@@ -45,63 +43,11 @@ if ($LASTEXITCODE -ne 0) {
     exit $LASTEXITCODE
 }
 
-$env:QT_QPA_PLATFORM = "offscreen"
-$env:KROK_SUBTITLE_NATIVE_RENDERER = (Resolve-Path ".\build\native-renderer\krok_subtitle_renderer.exe").Path
-$env:KROK_NATIVE_SMOKE_OUTPUT = $OutputPath
-$env:KROK_GPU_REQUIRE_HARDWARE = if ($RequireHardware) { "1" } else { "0" }
-
-@'
-import os
-from pathlib import Path
-
-from PyQt6.QtWidgets import QApplication
-
-from krok_helper.subtitle_render.domain.models import Style, TimingChar, TimingLine, TimingTrack
-from krok_helper.subtitle_render.native.backend import NativeRendererProcess, SharedFrameRingReader
-
-
-def pixel(slot, x, y):
-    offset = y * slot.stride + x * 4
-    return tuple(slot.payload[offset : offset + 4])
-
-
-track = TimingTrack(
-    lines=[TimingLine(chars=[TimingChar("GPU", 0), TimingChar("探针", 500)], end_ms=1000)]
-)
-style = Style(font_size_px=48, line_lead_in_ms=0)
-output = Path(os.environ["KROK_NATIVE_SMOKE_OUTPUT"])
-app = QApplication.instance() or QApplication([])
-
-with NativeRendererProcess(response_timeout_s=15.0) as renderer:
-    configured = renderer.configure(track, style, width=640, height=360, fps=60)
-    frame = renderer.render_frame_png(500, output)
-    assert configured["ok"] and frame["ok"] and output.is_file()
-
-    hardware = renderer.backend_info()
-    if os.environ.get("KROK_GPU_REQUIRE_HARDWARE") == "1":
-        assert hardware["available"] and hardware["hardware"] and not hardware["warp"], hardware
-    print(hardware)
-
-    for force_warp in (False, True):
-        info = renderer.backend_info(force_warp=force_warp)
-        if not info["available"]:
-            if force_warp:
-                raise AssertionError(info)
-            print({"hardware_probe_skipped": info.get("error")})
-            continue
-        event = renderer.render_probe(
-            width=64,
-            height=48,
-            force_warp=force_warp,
-            draw_glyph=True,
-            rgba=(51, 102, 204, 128),
-        )
-        with SharedFrameRingReader.from_event(event) as reader:
-            slot = reader.read_frame(event)
-        assert pixel(slot, 0, 0) == (0, 0, 0, 0)
-        sample = pixel(slot, 16, 24)
-        assert all(abs(a - b) <= 1 for a, b in zip(sample, (51, 102, 204, 128))), sample
-        print(event)
-
-print(output)
-'@ | python -
+# The Direct2D renderer still ships until the placeholder replaces it (retirement
+# stage 5). Its Python client was removed with the legacy preview, so this script
+# only builds the executable and checks that it exists.
+$renderer = ".\build\native-renderer\krok_subtitle_renderer.exe"
+if (-not (Test-Path $renderer)) {
+    throw "Direct2D subtitle renderer was not built: $renderer"
+}
+Write-Output (Resolve-Path $renderer).Path

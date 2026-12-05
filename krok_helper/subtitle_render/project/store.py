@@ -544,7 +544,6 @@ def project_output_payload(
     preset: str,
     output_path: str,
     codec: str = "h264",
-    native_export_enabled: bool = False,
     bitrate_mbps: int = DEFAULT_VIDEO_BITRATE_MBPS,
     clip_range: tuple[int, int] | None = None,
 ) -> dict[str, Any]:
@@ -555,6 +554,7 @@ def project_output_payload(
         "preset": preset,
         "codec": codec,
         "output_path": output_path,
-        "native_export_enabled": bool(native_export_enabled),
+        # 已退役的 Painter 导出开关：固定写 false，旧版本打开工程时不会被启用。
+        "native_export_enabled": False,
         **({"clip_range": list(clip_range)} if clip_range is not None else {}),
     }

@@ -65,25 +65,17 @@ class PreviewPreferenceController:
         gpu_checkbox: Any,
         local_output_preferences: MutableMapping[str, Any],
         save_persisted_state: Callable[[], None],
-        warn_gpu_unavailable: Callable[[], None],
         warn_gpu_fallback: Callable[[str], None],
     ) -> None:
         self._preview_panel = preview_panel
         self._gpu_checkbox = gpu_checkbox
         self._local_output_preferences = local_output_preferences
         self._save_persisted_state = save_persisted_state
-        self._warn_gpu_unavailable = warn_gpu_unavailable
         self._warn_gpu_fallback = warn_gpu_fallback
 
     def apply_gpu_enabled(self, enabled: bool) -> None:
-        """Apply a GPU request, reverting the toggle when unsupported."""
-        if not self._preview_panel.set_gpu_preview_enabled(bool(enabled)):
-            blocked = self._gpu_checkbox.blockSignals(True)
-            try:
-                self._gpu_checkbox.setChecked(False)
-            finally:
-                self._gpu_checkbox.blockSignals(blocked)
-            self._warn_gpu_unavailable()
+        """Switch the Skia preview between GPU and Raster and persist the choice."""
+        self._preview_panel.set_gpu_preview_enabled(bool(enabled))
         self._save_persisted_state()
 
     def apply_quality(self, quality: object) -> str:

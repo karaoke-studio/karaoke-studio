@@ -104,7 +104,6 @@ def _preference_controller(*, gpu_supported: bool = True):
         gpu_checkbox=checkbox,
         local_output_preferences=preferences,
         save_persisted_state=lambda: events.append("save"),
-        warn_gpu_unavailable=lambda: events.append("unavailable"),
         warn_gpu_fallback=lambda message: events.append(("fallback", message)),
     )
     return controller, panel, checkbox, preferences, events
@@ -119,20 +118,6 @@ def test_preview_preferences_apply_supported_gpu_request_and_persist() -> None:
     assert checkbox.checked is True
     assert checkbox.block_calls == []
     assert events == ["save"]
-
-
-def test_preview_preferences_revert_unsupported_gpu_request_without_signal() -> None:
-    controller, panel, checkbox, _preferences, events = _preference_controller(
-        gpu_supported=False
-    )
-
-    controller.apply_gpu_enabled(True)
-
-    assert panel.gpu_requests == [True]
-    assert checkbox.checked is False
-    assert checkbox.block_calls == [True, False]
-    assert checkbox.signals_blocked is False
-    assert events == ["unavailable", "save"]
 
 
 def test_preview_preferences_retry_restarts_gpu_and_synchronizes_toggle() -> None:
@@ -150,17 +135,6 @@ def test_preview_preferences_retry_restarts_gpu_and_synchronizes_toggle() -> Non
     controller.retry_gpu_enabled()
     assert panel.gpu_requests == [False, True, False, True]
     assert checkbox.checked is True
-
-
-def test_preview_preferences_retry_failure_reverts_toggle() -> None:
-    controller, panel, checkbox, _preferences, events = _preference_controller(gpu_supported=False)
-
-    controller.retry_gpu_enabled()
-
-    assert panel.gpu_requests == [False, True]
-    assert checkbox.checked is False
-    assert checkbox.signals_blocked is False
-    assert events == ["unavailable", "save"]
 
 
 def test_preview_preferences_normalize_quality_and_keep_it_local() -> None:
@@ -373,67 +347,27 @@ def test_preview_context_contract_rejects_hidden_export_or_non_preview() -> None
     assert allowed(host_visible=True, preview_tab_active=True, exporting=True) is False
 
 
-def test_prewarm_font_axis_capabilities_warms_on_app_thread(qapp, monkeypatch):
-    from krok_helper.subtitle_render.engine.text import font_preparation
-    """set_state 预热：GUI 线程逐族焐热能力缓存；非 GUI 线程安全跳过。
-
-    渲染线程 configure 里的 ``apply_resolved_font_faces`` 依赖这份缓存，
-    冷缓存会让它在工作线程枚举 Qt 字体库（EMBEDDING §8 禁区，2026-10
-    打开工程「未响应」根因）。
-    """
-    import threading
-
-    from krok_helper.subtitle_render.engine.text import font_capabilities
-    from krok_helper.subtitle_render.frontend.preview import preview_async
-
-    warmed: list[str] = []
-    monkeypatch.setattr(
-        font_preparation,
-        "collect_referenced_font_families",
-        lambda *roots: ["Yu Gothic", "MS Gothic"],
-    )
-    monkeypatch.setattr(
-        font_capabilities,
-        "get_capabilities",
-        lambda family: warmed.append(family),
-    )
-
-    preview_async._prewarm_font_axis_capabilities(None, None, None)
-    assert warmed == ["Yu Gothic", "MS Gothic"]
-
-    warmed.clear()
-    other_thread_result: list[list[str]] = []
-
-    def off_app_thread() -> None:
-        preview_async._prewarm_font_axis_capabilities(None, None, None)
-        other_thread_result.append(list(warmed))
-
-    thread = threading.Thread(target=off_app_thread)
-    thread.start()
-    thread.join(timeout=5)
-
-    assert other_thread_result == [[]]
-
-
 def test_preview_font_preparation_discards_superseded_state(qapp, qtbot, monkeypatch):
     from PyQt6.QtCore import QObject
     from krok_helper.subtitle_render.frontend.preview import preview_graphics as graphics
-    from krok_helper.subtitle_render.engine.text import font_preparation
+
+    class SlowFontPreparation:
+        def prepare(self, track, style, extra, *, prepare_function):
+            for _ in range(3):
+                import time
+                time.sleep(0.01)
+                yield
+
     class Renderer:
         supports_font_preparation_steps = True
+        font_preparation_cache = SlowFontPreparation()
+
         def request(self, t):
             requests.append(t)
-    monkeypatch.setattr(graphics, "AsyncSubtitleRenderer", Renderer)
-    def prepare(track, style, extra, *, use_skia_backend):
-        for _ in range(3):
-            import time
-            time.sleep(0.01)
-            yield
-    monkeypatch.setattr(font_preparation, "iter_prepare_fonts", prepare)
+
     commits, requests = [], []
     class Host(QObject):
         uses_skia_quick_preview = False
-        _use_skia_backend = False
         _refresh_async_state = graphics.PreviewGraphicsView._refresh_async_state
         _cancel_font_preparation = graphics.PreviewGraphicsView._cancel_font_preparation
         _request_prepared_frame = graphics.PreviewGraphicsView._request_prepared_frame

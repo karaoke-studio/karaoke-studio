@@ -33,7 +33,6 @@ from krok_helper.subtitle_render.frontend.preview.preview_panel import PreviewPa
 from krok_helper.subtitle_render.frontend.preview.transport_bar import TransportBar
 from krok_helper.subtitle_render.frontend.widgets.theme import themed
 from krok_helper.subtitle_render.frontend.dialogs.fluent_dialogs import FluentMessageDialog
-from krok_helper.subtitle_render.native.backend_selection import skia_sidecar_available
 
 def fit_size_to_aspect(box: QSize, aspect_ratio: float) -> QSize:
     """把 ``box`` 缩到给定宽高比的最大内接尺寸（用于跟随画布形状的下限/建议值）。"""
@@ -168,7 +167,6 @@ class PreviewPlayerWindow(QWidget):
 
     userClosed = Signal()
     gpuPreviewRequested = Signal()
-    skiaBackendRequested = Signal()
     _TITLE_BAR_HEIGHT = 42
     _MIN_VIDEO_BOX = QSize(426, 240)
     _COLLAPSED_SIZE = QSize(220, 44)
@@ -185,7 +183,7 @@ class PreviewPlayerWindow(QWidget):
         self._threaded_canvas = None
         self._drag_origin: Optional[QPoint] = None
         self._suppress_control_show = False
-        # 所有输入路径共用坐标去重，包括 G6 转发到顶层的 move/enter。
+        # 所有输入路径共用坐标去重，包括直画子窗口转发到顶层的 move/enter。
         self._last_control_move_pos: Optional[QPoint] = None
         self._collapsed = False
         self._gpu_preview_confirmation_open = False
@@ -404,7 +402,7 @@ class PreviewPlayerWindow(QWidget):
                 # 画布是 QGraphicsView，viewport/场景会吃掉 mouse move，事件
                 # 不会冒泡到窗口层 mouseMoveEvent——G5/CPU 形态下悬停视频区
                 # 弹不出进度条（2026-10 用户实测），只能点暂停或移出再入。
-                # 按全局坐标去重：G6 直画时呈现中的 DComp 子窗口会让系统对
+                # 按全局坐标去重：直画时呈现中的原生子窗口会让系统对
                 # 停住的光标持续重发 mouse move（空闲超时改 force=True 的
                 # 根因），坐标未变视为无操作，只有真实移动才唤出控制栏。
                 if self._video_area_contains(watched, event.position().toPoint()):
@@ -582,20 +580,10 @@ class PreviewPlayerWindow(QWidget):
         return active
 
     def _set_render_backend_label(self, label: str) -> None:
-        """跟随真实出帧后端更新指示，突出旧版后端与 CPU 状态及快捷切换建议。"""
-        is_legacy_cpu = label == "CPU"
-        is_legacy_d2d = label == "GPU"
-        is_legacy = is_legacy_cpu or is_legacy_d2d
+        """跟随真实出帧后端更新指示，Skia CPU 时提示可切换到 GPU。"""
         is_skia_cpu = label == "Skia Raster CPU"
-        is_alert = is_legacy or is_skia_cpu
-        skia_available = skia_sidecar_available() if is_legacy else False
-
-        if is_legacy:
-            action = "skia" if skia_available else "none"
-        elif is_skia_cpu:
-            action = "gpu"
-        else:
-            action = "none"
+        is_alert = is_skia_cpu
+        action = "gpu" if is_skia_cpu else "none"
         self._backend_action = action
         can_trigger = action != "none"
 
@@ -610,29 +598,7 @@ class PreviewPlayerWindow(QWidget):
         self._backend_label.setFocusPolicy(
             Qt.FocusPolicy.StrongFocus if can_trigger else Qt.FocusPolicy.NoFocus
         )
-        if is_legacy_cpu:
-            text = (
-                t("CPU渲染中\n建议切换 Skia")
-                if skia_available
-                else t("CPU渲染中\nSkia 后端暂不可用")
-            )
-            tooltip = (
-                t("当前使用旧版 CPU 渲染，建议在「导出」页开启「使用 Skia 后端」，以获得完整特效支持与更高性能。\n点击此处确认后可一键切换到 Skia 后端，并同步开启 GPU 预览与 GPU 导出。")
-                if skia_available
-                else t("当前环境未找到 Skia 渲染后端，正在使用旧版 CPU 绘制。可降低预览质量以改善流畅度。")
-            )
-        elif is_legacy_d2d:
-            text = (
-                t("D2D渲染中\n建议切换 Skia")
-                if skia_available
-                else t("D2D渲染中\nSkia 后端暂不可用")
-            )
-            tooltip = (
-                t("当前使用旧版 D2D GPU 渲染（已停止功能更新，部分新增特效仅在 Skia 后端生效），建议在「导出」页开启「使用 Skia 后端」。\n点击此处确认后可一键切换到 Skia 后端，并同步开启 GPU 预览与 GPU 导出。")
-                if skia_available
-                else t("当前使用旧版 D2D GPU 渲染；本地未找到 Skia 渲染后端，暂无法切换。")
-            )
-        elif is_skia_cpu:
+        if is_skia_cpu:
             text = t("Skia CPU渲染中\n建议开启 GPU")
             tooltip = (
                 t("当前使用 Skia CPU（Raster）渲染，建议在「导出」页开启「使用 GPU 渲染字幕预览」，以提升预览流畅度。\n如果是从 Skia GPU 初始化失败自动降级到 CPU，可以点击此处确认后重新尝试开启 GPU 渲染。")
@@ -640,7 +606,7 @@ class PreviewPlayerWindow(QWidget):
         else:
             text = t("{label}渲染中", label=t(label))
             tooltip = (
-                t("当前实际渲染后端：Skia 渲染失败或工程包含暂不支持的功能时，预览自动回退旧渲染器。")
+                t("当前实际渲染后端。工程中 Skia 暂不支持的特效会被省略，其余画面照常显示。")
             )
         self._backend_label.setText(text)
         self._backend_label.setToolTip(tooltip)
@@ -686,25 +652,15 @@ class PreviewPlayerWindow(QWidget):
         )
 
     def _can_trigger_backend_action(self) -> bool:
-        if self._backend_action == "skia":
-            return skia_sidecar_available()
         return self._backend_action == "gpu"
 
     def _confirm_gpu_preview(self) -> None:
-        action = self._backend_action
         if self._gpu_preview_confirmation_open or not self._can_trigger_backend_action():
             return
         # 无蒙版、非模态确认期间避免重复点击打开多个确认框。
         self._gpu_preview_confirmation_open = True
         self._backend_label.setEnabled(False)
-        if action == "skia":
-            dialog = FluentMessageDialog(
-                t("Skia 后端渲染"),
-                t("是否切换到 Skia 后端渲染？\n将同时开启 GPU 预览与 GPU 导出。"),
-                self,
-            )
-        else:
-            dialog = FluentMessageDialog(t("GPU 渲染"), t("是否尝试开启 GPU 渲染？"), self)
+        dialog = FluentMessageDialog(t("GPU 渲染"), t("是否尝试开启 GPU 渲染？"), self)
         dialog.yesButton.setText(t("是"))
         dialog.cancelButton.setText(t("否"))
         try:
@@ -714,10 +670,7 @@ class PreviewPlayerWindow(QWidget):
             self._gpu_preview_confirmation_open = False
             self._backend_label.setEnabled(self._can_trigger_backend_action())
         if confirmed:
-            if action == "skia":
-                self.skiaBackendRequested.emit()
-            else:
-                self.gpuPreviewRequested.emit()
+            self.gpuPreviewRequested.emit()
 
     def _update_quality_label_visibility(self) -> None:
         """窄窗口优先保留后端提示、质量选项和窗口按钮。"""
@@ -749,7 +702,7 @@ class PreviewPlayerWindow(QWidget):
         self.show_controls()
 
     def _show_controls_for_cursor_change(self, global_pos: QPoint) -> None:
-        # DComp 可将静止光标的 WM_MOUSEMOVE 直接转发给顶层窗口；只在
+        # 原生呈现子窗口可将静止光标的 WM_MOUSEMOVE 直接转发给顶层窗口；只在
         # viewport 过滤器去重会漏掉这条路径，不断续期空闲计时器。控件
         # 隐藏引起的 enter 也须共用此状态，避免刚隐藏就被原坐标唤回。
         if global_pos == self._last_control_move_pos:
@@ -786,13 +739,13 @@ class PreviewPlayerWindow(QWidget):
             return
         # 光标正停在控制栏（标题栏/底部传输条）上时不隐藏：用户在瞄准按钮
         # 或拖动进度条，此时消失只能靠再动一下唤回。用真实光标的几何位置
-        # 判断而不是 underMouse()——G6 转发会持续产生合成 mouse move，
+        # 判断而不是 underMouse()——直画子窗口转发会持续产生合成 mouse move，
         # underMouse 恒真（2026-10 用户实测），位置判断不受合成事件影响。
         if self._cursor_over_control_bars():
             self._hide_controls_timer.start()
             return
         # 空闲即隐藏，不再因「光标停在窗口内」（underMouse）而续期：
-        # G6 直画的输入转发修复后，光标悬停在视频上也持续有 mouse move
+        # 直画的输入转发修复后，光标悬停在视频上也持续有 mouse move
         # 事件到达，underMouse 恒真会导致控件永不自动隐藏（2026-10 用户
         # 实测）。任何真实移动都会经 eventFilter → show_controls 重新唤出。
         self.hide_controls(force=True)

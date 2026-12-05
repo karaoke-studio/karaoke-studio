@@ -5,13 +5,11 @@ from __future__ import annotations
 from collections import deque
 from dataclasses import replace
 from fractions import Fraction
-import json
 import math
 import os
 from pathlib import Path
 import shutil
 import threading
-import time
 
 import pytest
 
@@ -20,83 +18,24 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PyQt6.QtWidgets import QApplication  # noqa: E402
 
 from krok_helper.errors import ExportCancelled, ProcessingError  # noqa: E402
-from krok_helper.subtitle_render.engine import painter as subtitle_painter  # noqa: E402
 from krok_helper.subtitle_render.engine import renderer  # noqa: E402
 import numpy as np  # noqa: E402
-from PyQt6.QtGui import QColor, QImage  # noqa: E402
+from PyQt6.QtGui import QImage  # noqa: E402
 
-from krok_helper.subtitle_render.engine.painter import paint_frame  # noqa: E402
-import krok_helper.subtitle_render.engine.export.parallel_schedule as parallel_schedule  # noqa: E402
-from krok_helper.subtitle_render.engine.export.export_command import (  # noqa: E402
+from krok_helper.subtitle_render.engine.export.export_command import (
     background_input_args,
     background_scale_chain,
-    bands_filter_graph,
     build_render_command as build_render_command_contract,
-    resolved_preview_width,
-)
-from krok_helper.subtitle_render.engine.export.render_job import (  # noqa: E402
-    RenderJob as RenderJobContract,
 )
 from krok_helper.subtitle_render.engine.export.render_job_policy import (  # noqa: E402
-    job_tracks,
-    resolve_duration_ms,
-    resolved_background,
     validate_render_job,
 )
-from krok_helper.subtitle_render.engine.render.render_bands import (  # noqa: E402
-    merge_intervals,
-    packed_offsets,
-)
 from krok_helper.subtitle_render.engine.export import (  # noqa: E402
-    native_export as native_export_module,
     progress_watchdog as progress_watchdog_module,
 )
-from krok_helper.subtitle_render.native.backend import (  # noqa: E402
-    NativeRendererError,
-    NativeRendererStallError,
-)
-from krok_helper.subtitle_render.engine.render.frame_analysis import (  # noqa: E402
-    FrameAnalysisPorts,
-    frame_content_intervals as analyze_frame_content_intervals,
-    frame_has_content as analyze_frame_has_content,
-    frame_vertical_bounds as analyze_frame_vertical_bounds,
-)
-from krok_helper.subtitle_render.engine.render.elements.title import (  # noqa: E402
-    TitleOverlayLayer,
-)
-from krok_helper.subtitle_render.engine.renderer import (  # noqa: E402
-    RenderJob,
-    _compute_content_bands,
-    _compute_subtitle_strip,
-    _drain_pending_head,
-    _frame_count,
-    _image_bytes,
-    _iter_ordered_pool_results,
-    _max_guide_span_em,
-    _max_project_font_size,
-    _merge_intervals,
-    _packed_offsets,
-    _paint_overlay_bands,
-    _paint_overlay_strip,
-    _render_overlay_frame,
-    _resolve_chunk_size,
-    _resolve_effective_worker_count,
-    _resolve_pending_memory_budget,
-    _resolve_pending_window,
-    _resolve_stall_timeout_s,
-    _resolve_worker_count,
-    _strip_safety_margin,
-    _write_frames_multiprocess,
-    _write_frames_multiprocess_bands,
-    _write_frames_single,
-    _write_frames_single_bands,
-    build_render_command,
-    render_subtitle_video,
-)
+from krok_helper.subtitle_render.engine.renderer import RenderJob, _frame_count, build_render_command, render_subtitle_video
 from krok_helper.subtitle_render.domain.models import (  # noqa: E402
     BackgroundSource,
-    GuideSymbol,
-    LineAnimationOverride,
     Style,
     SubtitleStyleScheme,
     TimingChar,
@@ -104,6 +43,17 @@ from krok_helper.subtitle_render.domain.models import (  # noqa: E402
     TimingTrack,
     TitleOverlay,
 )
+
+
+def _fake_skia_writer(process, active_job, total_frames, *_args, **_kwargs):
+    process.stdin.write(b"p" * (active_job.width * active_job.height * 4 * total_frames))
+
+
+@pytest.fixture(autouse=True)
+def _fake_skia_export(monkeypatch):
+    """Keep export tests off the real Skia sidecar; tests override the writer as needed."""
+    monkeypatch.setattr(renderer, "resolve_skia_renderer_path", lambda: Path("skia-sidecar"))
+    monkeypatch.setattr(renderer, "_write_frames_skia", _fake_skia_writer)
 
 
 @pytest.fixture(scope="module")
@@ -121,72 +71,6 @@ def _track() -> TimingTrack:
             )
         ]
     )
-
-
-def test_frame_analysis_aggregates_main_title_and_extra_bounds() -> None:
-    main = TimingTrack()
-    extra = TimingTrack()
-    style = Style(title_overlays=[TitleOverlay(enabled=True)])
-    durations: list[int | None] = []
-
-    def resolve_visible_content(track, _t_ms, resolved_style, **kwargs):
-        durations.append(kwargs.get("duration_ms"))
-        top = 10 if track is main else 40
-        # 第 5 项是 (overlay, opacity) 标题条目序列（多标题模型）
-        title_states = [(resolved_style.title_overlays[0], 0.5)]
-        return 0, resolved_style, [top], [], title_states
-
-    def subtitle_bounds(
-        _logical_w,
-        _logical_h,
-        _track,
-        _track_t_ms,
-        _style,
-        display_lines,
-        _signal_lines,
-    ):
-        top = display_lines[0]
-        return (-5, 30) if top == 10 else (40, 60)
-
-    ports = FrameAnalysisPorts(
-        resolve_visible_content=resolve_visible_content,
-        subtitle_vertical_bounds=subtitle_bounds,
-        title_vertical_bounds=lambda *_args: (80, 120),
-    )
-
-    assert analyze_frame_has_content(
-        main,
-        500,
-        style,
-        [extra],
-        duration_ms=2000,
-        logical_w=160,
-        logical_h=100,
-        ports=ports,
-    )
-    durations.clear()
-    intervals = analyze_frame_content_intervals(
-        160,
-        100,
-        main,
-        500,
-        style,
-        [extra],
-        duration_ms=2000,
-        ports=ports,
-    )
-    assert intervals == [(0, 30), (80, 99), (40, 60)]
-    assert durations == [2000, None]
-    assert analyze_frame_vertical_bounds(
-        160,
-        100,
-        main,
-        500,
-        style,
-        [extra],
-        duration_ms=2000,
-        ports=ports,
-    ) == (0, 99)
 
 
 def _static_style(**changes) -> Style:
@@ -232,32 +116,6 @@ def test_export_command_preserves_fractional_frame_rate(tmp_path, fps, rate):
     assert command[command.index("-r") + 1] == rate
     graph = command[command.index("-filter_complex") + 1]
     assert f"fps={rate}," in graph
-
-
-def test_renderer_keeps_render_job_compatibility_export() -> None:
-    assert RenderJob is RenderJobContract
-    assert renderer._job_tracks is job_tracks
-    assert renderer._resolve_duration_ms is resolve_duration_ms
-    assert renderer._resolved_background is resolved_background
-    assert renderer._validate_job is validate_render_job
-    assert renderer._merge_intervals is merge_intervals
-    assert renderer._packed_offsets is packed_offsets
-    assert renderer._background_input_args is background_input_args
-    assert renderer._background_scale_chain is background_scale_chain
-    assert renderer._bands_filter_graph is bands_filter_graph
-    assert renderer._resolved_preview_width is resolved_preview_width
-    assert build_render_command is build_render_command_contract
-    schedule_names = (
-        "_available_system_memory_bytes",
-        "_resolve_chunk_size",
-        "_resolve_effective_worker_count",
-        "_resolve_pending_memory_budget",
-        "_resolve_pending_window",
-        "_resolve_stall_timeout_s",
-        "_resolve_worker_count",
-    )
-    for name in schedule_names:
-        assert getattr(renderer, name) is getattr(parallel_schedule, name)
 
 
 def test_validate_render_job_rejects_output_path_that_is_a_directory(tmp_path):
@@ -670,20 +528,6 @@ def test_build_render_command_honors_nvenc_encoder(tmp_path):
     assert "-crf" not in command
 
 
-def test_overlay_frame_size_matches_rgba(qapp, tmp_path):
-    job = _job(tmp_path)
-    raw = _render_overlay_frame(job.track, job.style, 500, job.width, job.height)
-    assert len(raw) == job.width * job.height * 4
-
-
-def test_build_render_command_strip_offsets_overlay_and_pipe_size(tmp_path):
-    command = build_render_command("ffmpeg", _job(tmp_path), strip=(20, 40))
-    filter_graph = command[command.index("-filter_complex") + 1]
-    assert "overlay=0:20" in filter_graph
-    assert "scale=320:180" in filter_graph  # 背景仍全幅
-    assert command[command.index("-s:v") + 1] == "320x40"  # pipe 只喂窄条
-
-
 def test_build_render_command_preview_taps_composited_stream(tmp_path):
     preview = tmp_path / "frame.jpg"
     command = build_render_command("ffmpeg", _job(tmp_path), preview_image_path=preview)
@@ -740,131 +584,9 @@ def test_build_render_command_without_preview_keeps_single_output(tmp_path):
     assert "split=2" not in command[command.index("-filter_complex") + 1]
 
 
-def test_compute_subtitle_strip_returns_subband_for_centered_line(qapp, tmp_path):
-    job = replace(_job(tmp_path), style=_static_style(font_size_px=24, line_y_position="center"))
-    strip = _compute_subtitle_strip(job, 1000)
-    assert strip is not None
-    top, height = strip
-    assert 0 <= top
-    assert top + height <= job.height
-    assert height < job.height  # 比全高矮
-    assert top % 2 == 0 and height % 2 == 0  # yuv420p 友好
-
-
-def test_compute_subtitle_strip_uses_layer_bounds_without_alpha_scan(qapp, tmp_path, monkeypatch):
-    job = replace(_job(tmp_path), style=_static_style(font_size_px=24, line_y_position="center"))
-
-    def fail_paint_frame(*_args, **_kwargs):
-        raise AssertionError("layer-bound path should not paint a full scratch frame")
-
-    monkeypatch.setattr(renderer, "paint_frame", fail_paint_frame)
-    assert _compute_subtitle_strip(job, 1000) is not None
-
-
-def test_compute_subtitle_strip_uses_signal_layer_bounds_without_alpha_scan(qapp, tmp_path, monkeypatch):
-    style = _static_style(
-        font_size_px=24,
-        line_y_position="center",
-        lit_enabled=True,
-        lit_style="circle",
-        lit_size=12,
-        lit_stroke_width=0,
-        lit_shadow=False,
-        signals_duration_ms=500,
-    )
-    job = replace(_job(tmp_path), style=style)
-
-    def fail_paint_frame(*_args, **_kwargs):
-        raise AssertionError("signal layer-bound path should not paint a full scratch frame")
-
-    monkeypatch.setattr(renderer, "paint_frame", fail_paint_frame)
-    assert _compute_subtitle_strip(job, 1000) is not None
-
-
-def test_compute_subtitle_strip_falls_back_when_content_fills_height(qapp, tmp_path):
-    # 矮帧 + 大字：内容纵向并集 ≥ 85% 全高 → 退回整帧（None）。
-    # 阴影偏移固定为小值：默认 (10,10) 会把该退化场景的 bounds 推到帧外，
-    # 触发不了本用例要测的“占满高度回退”分支。
-    job = replace(
-        _job(tmp_path),
-        style=Style(
-            font_size_px=72,
-            line_y_position="center",
-            shadow_offset_x=0,
-            shadow_offset_y=1,
-        ),
-        height=80,
-    )
-    assert _compute_subtitle_strip(job, 1000) is None
-
-
-def test_strip_render_is_pixel_identical_to_full_frame_region(qapp, tmp_path):
-    job = replace(_job(tmp_path), style=_static_style(font_size_px=24, line_y_position="center"))
-    t_ms = 800
-    strip = _compute_subtitle_strip(job, 1000)
-    assert strip is not None
-    top, height = strip
-
-    full = QImage(job.width, job.height, QImage.Format.Format_RGBA8888)
-    full.fill(QColor(0, 0, 0, 0))
-    paint_frame(full, job.track, t_ms, job.style)
-
-    buf = QImage(job.width, height, QImage.Format.Format_RGBA8888)
-    _paint_overlay_strip(
-        buf, job.track, job.style, t_ms,
-        logical_w=job.width, logical_h=job.height,
-        strip_top=top, transparent=QColor(0, 0, 0, 0),
-    )
-
-    full_arr = np.frombuffer(_image_bytes(full), dtype=np.uint8).reshape(job.height, job.width * 4)
-    buf_arr = np.frombuffer(_image_bytes(buf), dtype=np.uint8).reshape(height, job.width * 4)
-    # 条带就是整帧 [top, top+height) 行的精确切片
-    assert np.array_equal(full_arr[top : top + height], buf_arr)
-
-
 def test_frame_count_ceil():
     assert _frame_count(1000, 60) == 60
     assert _frame_count(1001, 60) == 61
-
-
-def test_resolve_worker_count_respects_env_and_min_frames(monkeypatch):
-    monkeypatch.setenv("KROK_SUBTITLE_RENDER_WORKERS", "4")
-    assert _resolve_worker_count(10_000) == 4  # 帧数够多 → 用指定数
-    assert _resolve_worker_count(10) == 1       # 帧数太少 → 退回单进程
-    monkeypatch.setenv("KROK_SUBTITLE_RENDER_WORKERS", "1")
-    assert _resolve_worker_count(10_000) == 1   # 显式 1 = 关闭
-
-
-def test_resolve_worker_count_keeps_auto_cap_and_allows_manual_16(monkeypatch):
-    monkeypatch.delenv("KROK_SUBTITLE_RENDER_WORKERS", raising=False)
-    monkeypatch.setattr(renderer.os, "cpu_count", lambda: 32)
-
-    assert _resolve_worker_count(10_000) == 8
-    assert _resolve_worker_count(10_000, 12) == 12
-    assert _resolve_worker_count(10_000, 16) == 16
-    assert _resolve_worker_count(10_000, 32) == 16
-    assert _resolve_worker_count(10, 16) == 1
-
-
-def test_resolve_chunk_size_is_positive_and_balanced(tmp_path):
-    job = replace(_job(tmp_path), width=1920, height=1080)
-    chunk = _resolve_chunk_size(job, 1080, total_frames=10_000, worker_count=4)
-    assert chunk >= 1
-    # 每 worker 至少几块以均衡（不会一块独吞）
-    assert chunk <= 10_000 // 4
-
-
-def test_resolve_chunk_size_scales_target_with_worker_count(tmp_path):
-    # 固定 64MiB chunk + 256MiB 窗口只能容纳 ~4 块，8 worker 会饿死一半；
-    # chunk 目标随 worker 缩放后，窗口 ≥ worker 数，喂满全部 worker。
-    job_1080p = replace(_job(tmp_path), width=1920, height=1080)
-    # 8 worker：目标 256MiB/10 = 25.6MiB → 1080p 全幅（~7.9MiB/帧）3 帧/块
-    assert _resolve_chunk_size(job_1080p, 1080, total_frames=10_000, worker_count=8) == 3
-    # 2 worker：目标仍为 64MiB 上限 → 8 帧/块
-    assert _resolve_chunk_size(job_1080p, 1080, total_frames=10_000, worker_count=2) == 8
-    # 4K 全幅单帧 ~31.6MiB > 25.6MiB 目标 → 1 帧/块（帧不可再分）
-    job_4k = replace(_job(tmp_path), width=3840, height=2160)
-    assert _resolve_chunk_size(job_4k, 2160, total_frames=10_000, worker_count=8) == 1
 
 
 class _CollectStdin:
@@ -881,29 +603,6 @@ class _CollectStdin:
 class _CollectProcess:
     def __init__(self):
         self.stdin = _CollectStdin()
-
-
-def test_multiprocess_output_is_byte_identical_to_single_process(qapp, tmp_path):
-    # 多进程并行渲染的拼接输出必须与单进程逐帧逐字节一致（含 worker 间字体一致性）。
-    job = replace(
-        _job(tmp_path),
-        style=_static_style(font_size_px=24, line_y_position="center"),
-        width=160,
-        height=90,
-        duration_ms=1000,
-    )
-    total = _frame_count(job.duration_ms, job.fps)
-    strip = _compute_subtitle_strip(job, job.duration_ms)
-    strip_top, render_h = strip if strip is not None else (0, job.height)
-
-    single = _CollectProcess()
-    _write_frames_single(single, job, strip_top, render_h, total, None, None)
-
-    multi = _CollectProcess()
-    _write_frames_multiprocess(multi, job, strip_top, render_h, total, 2, None, None)
-
-    assert len(single.stdin.data) == total * job.width * render_h * 4
-    assert bytes(multi.stdin.data) == bytes(single.stdin.data)
 
 
 def test_render_job_validation_requires_subtitles(tmp_path):
@@ -970,8 +669,8 @@ def test_render_cancel_removes_incomplete_output(monkeypatch, tmp_path):
     assert not job.output_path.exists()
 
 
-def test_render_cancel_during_prescan_skips_writer_startup(monkeypatch, tmp_path):
-    """预扫阶段被取消后，不得再拉起写帧器（worker 池 / GPU configure）。"""
+def test_render_cancel_before_writing_skips_writer_startup(monkeypatch, tmp_path):
+    """写帧前已被取消时，不得再拉起 Skia 写帧器（sidecar configure）。"""
     job = replace(_job(tmp_path), duration_ms=30_000)
     job.output_path.write_bytes(b"partial")
 
@@ -1007,28 +706,14 @@ def test_render_cancel_during_prescan_skips_writer_startup(monkeypatch, tmp_path
     fake_process = FakeProcess()
     monkeypatch.setattr(renderer, "find_tool", lambda _name, _ffmpeg_dir=None: "ffmpeg")
     monkeypatch.setattr(renderer.subprocess, "Popen", lambda *args, **kwargs: fake_process)
-    for writer_name in (
-        "_write_frames_single",
-        "_write_frames_single_bands",
-        "_write_frames_multiprocess",
-        "_write_frames_multiprocess_bands",
-        "_write_frames_gpu",
-        "_write_frames_native",
-    ):
-        monkeypatch.setattr(
-            renderer,
-            writer_name,
-            lambda *args, **kwargs: pytest.fail(f"{writer_name} 不应在取消后被调用"),
-        )
-
-    calls = {"count": 0}
-
-    def should_cancel() -> bool:
-        calls["count"] += 1
-        return calls["count"] > 1  # 预扫的第一次检查之后即视为已取消
+    monkeypatch.setattr(
+        renderer,
+        "_write_frames_skia",
+        lambda *args, **kwargs: pytest.fail("_write_frames_skia 不应在取消后被调用"),
+    )
 
     with pytest.raises(ExportCancelled):
-        render_subtitle_video(job, should_cancel=should_cancel)
+        render_subtitle_video(job, should_cancel=lambda: True)
 
     assert fake_process.terminated is True
     assert not job.output_path.exists()
@@ -1148,44 +833,6 @@ class _FakeRenderProcess:
         return self.returncode
 
 
-def test_render_ignores_native_enable_and_uses_python(monkeypatch, tmp_path):
-    job = replace(
-        _job(tmp_path),
-        width=2,
-        height=2,
-        fps=2,
-        duration_ms=1000,
-        native_export_enabled=True,
-    )
-    native_path = tmp_path / "krok_subtitle_renderer.exe"
-    writes = []
-    progress = []
-
-    def fail_native(*_args, **_kwargs):
-        raise AssertionError("hard-disabled native export must not be called")
-
-    def fake_write_frames_single(process, _job, strip_top, render_h, total_frames, should_cancel, on_progress):
-        writes.append((strip_top, render_h, total_frames))
-        process.stdin.write(b"p" * (_job.width * render_h * 4 * total_frames))
-        if on_progress is not None:
-            on_progress(total_frames, total_frames)
-
-    fake_process = _FakeRenderProcess(job.output_path)
-    monkeypatch.setenv("KROK_SUBTITLE_NATIVE_EXPORT", "1")
-    monkeypatch.setenv("KROK_SUBTITLE_RENDER_STRIP", "0")
-    monkeypatch.setattr(renderer, "find_tool", lambda _name, _ffmpeg_dir=None: "ffmpeg")
-    monkeypatch.setattr(renderer, "resolve_native_renderer_path", lambda: native_path)
-    monkeypatch.setattr(renderer, "iter_native_rgba_frames", fail_native)
-    monkeypatch.setattr(renderer, "_write_frames_single", fake_write_frames_single)
-    monkeypatch.setattr(renderer.subprocess, "Popen", lambda *args, **kwargs: fake_process)
-
-    assert render_subtitle_video(job, on_progress=lambda done, total: progress.append((done, total))) == job.output_path
-
-    assert writes == [(0, 2, 2)]
-    assert bytes(fake_process.stdin.data) == b"p" * 32
-    assert progress == [(2, 2)]
-
-
 def test_render_drains_ffmpeg_output_while_writing_frames(monkeypatch, tmp_path):
     job = replace(
         _job(tmp_path),
@@ -1205,274 +852,23 @@ def test_render_drains_ffmpeg_output_while_writing_frames(monkeypatch, tmp_path)
     def fake_write_frames_single(
         process,
         _job,
-        _strip_top,
-        render_h,
         total_frames,
+        _renderer_path,
         _should_cancel,
         _on_progress,
+        _logger=None,
     ):
         assert drain_started.wait(timeout=1.0)
-        process.stdin.write(b"p" * (_job.width * render_h * 4 * total_frames))
+        process.stdin.write(b"p" * (_job.width * _job.height * 4 * total_frames))
         allow_drain_to_finish.set()
 
-    monkeypatch.setenv("KROK_SUBTITLE_RENDER_STRIP", "0")
     monkeypatch.setattr(renderer, "find_tool", lambda _name, _ffmpeg_dir=None: "ffmpeg")
     monkeypatch.setattr(renderer, "_drain_process_output", fake_drain)
-    monkeypatch.setattr(renderer, "_write_frames_single", fake_write_frames_single)
+    monkeypatch.setattr(renderer, "_write_frames_skia", fake_write_frames_single)
     monkeypatch.setattr(renderer.subprocess, "Popen", lambda *args, **kwargs: fake_process)
 
     assert render_subtitle_video(job) == job.output_path
     assert not fake_process.terminated
-
-
-def test_render_job_native_export_flag_and_environment_are_ignored(monkeypatch, tmp_path):
-    monkeypatch.setenv("KROK_SUBTITLE_NATIVE_EXPORT", "1")
-
-    assert renderer._native_export_requested(replace(_job(tmp_path), native_export_enabled=False)) is False
-    assert renderer._native_export_requested(replace(_job(tmp_path), native_export_enabled=True)) is False
-
-    monkeypatch.setenv("KROK_SUBTITLE_NATIVE_EXPORT", "0")
-
-    assert renderer._native_export_requested(replace(_job(tmp_path), native_export_enabled=None)) is False
-
-
-def test_gpu_export_request_defaults_to_gpu_on_windows(monkeypatch, tmp_path):
-    monkeypatch.delenv("KROK_SUBTITLE_GPU_EXPORT", raising=False)
-
-    assert renderer._gpu_export_requested(
-        replace(_job(tmp_path), gpu_export_enabled=None)
-    ) is (os.name == "nt")
-    assert renderer._gpu_export_requested(
-        replace(_job(tmp_path), gpu_export_enabled=True)
-    ) is True
-    assert renderer._gpu_export_requested(
-        replace(_job(tmp_path), gpu_export_enabled=False)
-    ) is False
-
-    monkeypatch.setenv("KROK_SUBTITLE_GPU_EXPORT", "1")
-    assert renderer._gpu_export_requested(
-        replace(_job(tmp_path), gpu_export_enabled=None)
-    ) is True
-    monkeypatch.setenv("KROK_SUBTITLE_GPU_EXPORT", "0")
-    assert renderer._gpu_export_requested(
-        replace(_job(tmp_path), gpu_export_enabled=None)
-    ) is False
-
-
-def test_gpu_export_worker_count_is_bounded_and_warp_stays_serial(monkeypatch):
-    monkeypatch.delenv("KROK_SUBTITLE_GPU_EXPORT_WORKERS", raising=False)
-    monkeypatch.setattr(renderer.os, "cpu_count", lambda: 32)
-    assert renderer._gpu_export_worker_count(force_warp=False) == 4
-
-    monkeypatch.setattr(renderer.os, "cpu_count", lambda: 12)
-    assert renderer._gpu_export_worker_count(force_warp=False) == 4
-
-    monkeypatch.setenv("KROK_SUBTITLE_GPU_EXPORT_WORKERS", "2")
-    assert renderer._gpu_export_worker_count(force_warp=False) == 2
-
-    monkeypatch.setenv("KROK_SUBTITLE_GPU_EXPORT_WORKERS", "8")
-    assert renderer._gpu_export_worker_count(force_warp=False) == 4
-    assert renderer._gpu_export_worker_count(force_warp=True) == 1
-
-    monkeypatch.setenv("KROK_SUBTITLE_GPU_EXPORT_WORKERS", "invalid")
-    assert renderer._gpu_export_worker_count(force_warp=False) == 4
-
-
-def test_gpu_export_diagnostics_flag(monkeypatch):
-    monkeypatch.delenv("KROK_SUBTITLE_GPU_EXPORT_DIAGNOSTICS", raising=False)
-    assert renderer._gpu_export_diagnostics_enabled() is False
-    monkeypatch.setenv("KROK_SUBTITLE_GPU_EXPORT_DIAGNOSTICS", "true")
-    assert renderer._gpu_export_diagnostics_enabled() is True
-
-
-def test_persist_gpu_export_diagnostics_writes_summary_and_frames(
-    monkeypatch, tmp_path
-):
-    output_dir = tmp_path / "diagnostics"
-    monkeypatch.setenv(
-        "KROK_SUBTITLE_GPU_EXPORT_DIAGNOSTICS_DIR", str(output_dir)
-    )
-    messages = []
-
-    renderer._persist_gpu_export_diagnostics(
-        _job(tmp_path),
-        export_run_id="run-1",
-        total_wall_ms=42.0,
-        worker_count=2,
-        force_warp=False,
-        gpu_diagnostics={"adapter": "test gpu"},
-        frame_diagnostics=[
-            {"frame_index": 0, "native_render_ms": 2.0, "stdin_block_ms": 3.0},
-            {"frame_index": 1, "native_render_ms": 4.0, "stdin_block_ms": 5.0},
-        ],
-        crop=(10, 20),
-        bands=None,
-        logger=messages.append,
-    )
-
-    summary = json.loads((output_dir / "run-1-summary.json").read_text("utf-8"))
-    assert summary["export_run_id"] == "run-1"
-    assert summary["frames"] == 2
-    assert summary["crop"] == [10, 20]
-    assert summary["aggregates"]["native_render_ms"]["mean"] == 3.0
-    assert (output_dir / "run-1-frames.csv").is_file()
-    assert messages and "run-1-summary.json" in messages[-1]
-
-
-def test_render_uses_gpu_subtitle_export_without_changing_encoder(monkeypatch, tmp_path):
-    job = replace(
-        _job(tmp_path),
-        width=2,
-        height=2,
-        fps=2,
-        duration_ms=1_000,
-        gpu_export_enabled=True,
-        encoder_mode="cpu",
-    )
-    gpu_path = tmp_path / "krok_subtitle_renderer.exe"
-    gpu_path.write_bytes(b"exe")
-    writes = []
-    fake_process = _FakeRenderProcess(job.output_path)
-
-    def fake_gpu(
-        process,
-        active_job,
-        total_frames,
-        path,
-        should_cancel,
-        on_progress,
-        logger,
-        crop=None,
-        bands=None,
-    ):
-        writes.append((active_job.encoder_mode, total_frames, path, crop, bands))
-        process.stdin.write(b"g" * (active_job.width * active_job.height * 4 * total_frames))
-
-    monkeypatch.setenv("KROK_SUBTITLE_RENDER_STRIP", "1")
-    monkeypatch.setenv("KROK_SUBTITLE_GPU_EXPORT_PACKED", "1")
-    monkeypatch.setattr(
-        renderer, "_compute_subtitle_strip", lambda *_args, **_kwargs: (0, 1)
-    )
-    monkeypatch.setattr(renderer, "find_tool", lambda _name, _ffmpeg_dir=None: "ffmpeg")
-    monkeypatch.setattr(renderer, "resolve_native_renderer_path", lambda: gpu_path)
-    monkeypatch.setattr(renderer, "_write_frames_gpu", fake_gpu)
-    monkeypatch.setattr(
-        renderer,
-        "_write_frames_single",
-        lambda *_args, **_kwargs: pytest.fail("Painter writer must not run"),
-    )
-    monkeypatch.setattr(renderer.subprocess, "Popen", lambda *args, **kwargs: fake_process)
-
-    assert render_subtitle_video(job) == job.output_path
-    assert writes == [("cpu", 2, gpu_path, (0, 1), None)]
-    assert bytes(fake_process.stdin.data) == b"g" * 32
-
-
-def test_shared_counter_value_reads_lockless_counter():
-    import multiprocessing as mp
-
-    counter = mp.get_context("spawn").Value("q", 0, lock=False)
-    counter.value = 7
-    assert renderer._shared_counter_value(counter) == 7
-    assert renderer._shared_counter_value(None) == 0
-
-
-def test_gpu_writer_refunds_allowance_when_cancel_interrupts_retry(
-    monkeypatch, tmp_path
-):
-    monkeypatch.setenv("KROK_SUBTITLE_GPU_RESTART_ATTEMPTS", "1")
-    native_export_module.reset_gpu_restart_budget()
-    budget = native_export_module.gpu_restart_budget()
-    job = replace(_job(tmp_path), width=2, height=2, fps=10, duration_ms=600)
-    process = _CollectProcess()
-    calls = 0
-
-    def fake_gpu_frames(*_args, **_kwargs):
-        nonlocal calls
-        calls += 1
-        if calls == 1:
-            raise NativeRendererStallError("frame wait stall")
-        raise ExportCancelled("已停止导出。")
-        yield b""  # pragma: no cover - keep this a generator
-
-    monkeypatch.setattr(renderer, "iter_gpu_rgba_frames", fake_gpu_frames)
-    try:
-        with pytest.raises(ExportCancelled):
-            renderer._write_frames_gpu(
-                process,
-                job,
-                6,
-                tmp_path / "krok_subtitle_renderer.exe",
-                None,
-                None,
-                lambda _message: None,
-            )
-    finally:
-        native_export_module.reset_gpu_restart_budget()
-
-    assert calls == 2
-    assert budget.remaining == 1  # 重启消耗 1 次，取消后原额退回
-
-
-def test_drain_pending_head_counter_advance_extends_liveness():
-    import multiprocessing as mp
-
-    class _Counter:
-        value = 0
-
-    class _AdvancingResult:
-        def __init__(self, counter):
-            self.counter = counter
-            self.calls = 0
-
-        def get(self, timeout=None):
-            self.calls += 1
-            if self.calls >= 3:
-                self.counter.value += 1
-                return b"ok"
-            # 每次等待都超过一半的 0.5s 轮询宽限，总耗时超过最初的 0.5s
-            # 绝对截止点；只有 counter 前进不断刷新 last_progress 才能成功。
-            time.sleep(0.3)
-            self.counter.value += 1
-            raise mp.TimeoutError
-
-    counter = _Counter()
-    result = _AdvancingResult(counter)
-    started = time.monotonic()
-    assert (
-        renderer._drain_pending_head(
-            deque([result]), 0.1, progress_counter=counter
-        )
-        == b"ok"
-    )
-    assert time.monotonic() - started > 0.5
-    assert result.calls == 3
-
-
-def test_drain_pending_head_frozen_counter_reports_stall():
-    import multiprocessing as mp
-
-    class _Counter:
-        value = 0
-
-    class _FrozenResult:
-        def get(self, timeout=None):
-            raise mp.TimeoutError
-
-    counter = _Counter()
-    with pytest.raises(ProcessingError, match="没有渲出新帧"):
-        renderer._drain_pending_head(
-            deque([_FrozenResult()]), 0.1, progress_counter=counter
-        )
-
-
-def test_multiprocess_liveness_grace_floor_and_override(monkeypatch) -> None:
-    monkeypatch.delenv("KROK_SUBTITLE_RENDER_STALL_TIMEOUT_S", raising=False)
-    assert renderer._multiprocess_liveness_grace_s(1, 1) >= 180.0
-    monkeypatch.setenv("KROK_SUBTITLE_RENDER_STALL_TIMEOUT_S", "5")
-    assert renderer._multiprocess_liveness_grace_s(1, 1) == pytest.approx(5.0)
-    monkeypatch.setenv("KROK_SUBTITLE_RENDER_STALL_TIMEOUT_S", "bad")
-    assert renderer._multiprocess_liveness_grace_s(1, 1) >= 180.0
 
 
 def test_hardware_stall_watchdog_switches_to_cpu_encoder(monkeypatch, tmp_path):
@@ -1498,20 +894,19 @@ def test_hardware_stall_watchdog_switches_to_cpu_encoder(monkeypatch, tmp_path):
     def fake_single(
         process,
         active_job,
-        _strip_top,
-        render_h,
         total,
+        _renderer_path,
         _should_cancel,
         _on_progress,
+        _logger=None,
     ):
         calls.append(active_job.encoder_mode)
         if active_job.encoder_mode != "cpu":
             raise BrokenPipeError("simulated hardware encoder stall")
-        process.stdin.write(b"p" * (active_job.width * render_h * 4 * total))
+        process.stdin.write(b"p" * (active_job.width * active_job.height * 4 * total))
 
-    monkeypatch.setenv("KROK_SUBTITLE_RENDER_STRIP", "0")
     monkeypatch.setattr(renderer, "find_tool", lambda *_a, **_k: "ffmpeg")
-    monkeypatch.setattr(renderer, "_write_frames_single", fake_single)
+    monkeypatch.setattr(renderer, "_write_frames_skia", fake_single)
     monkeypatch.setattr(
         renderer.subprocess, "Popen", lambda *_a, **_k: processes.pop(0)
     )
@@ -1524,524 +919,6 @@ def test_hardware_stall_watchdog_switches_to_cpu_encoder(monkeypatch, tmp_path):
     assert calls == ["nvenc", "cpu"]
     assert any("硬件编码器长时间没有消费新帧" in line for line in logs)
     assert any("libx264" in line for line in logs)
-
-
-def test_gpu_cancel_between_consume_and_retry_refunds_only_once(
-    monkeypatch, tmp_path
-):
-    monkeypatch.setenv("KROK_SUBTITLE_GPU_RESTART_ATTEMPTS", "3")
-    native_export_module.reset_gpu_restart_budget()
-    budget = native_export_module.gpu_restart_budget()
-    assert budget.consume() is True  # 先消耗 1，剩余 2；再区分单次/双次退款
-    job = replace(_job(tmp_path), width=2, height=2, fps=10, duration_ms=600)
-    process = _CollectProcess()
-    calls = 0
-
-    def should_cancel() -> bool:
-        nonlocal calls
-        calls += 1
-        return calls >= 2  # 第一次（失效分支）不取消；consume 后的检查取消
-
-    def fake_gpu_frames(*_args, **_kwargs):
-        raise NativeRendererStallError("frame wait stall")
-        yield b""  # pragma: no cover
-
-    monkeypatch.setattr(renderer, "iter_gpu_rgba_frames", fake_gpu_frames)
-    try:
-        with pytest.raises(ExportCancelled):
-            renderer._write_frames_gpu(
-                process,
-                job,
-                6,
-                tmp_path / "krok_subtitle_renderer.exe",
-                should_cancel,
-                None,
-                lambda _message: None,
-            )
-    finally:
-        native_export_module.reset_gpu_restart_budget()
-
-    # 预耗 1 + 重启消耗 1 = 2，取消退回 1 → 应为 2；退 2 次会到 3。
-    assert budget.remaining == 2
-
-
-def test_gpu_restart_budget_recovers_gradually():
-    budget = native_export_module.GpuRestartBudget(3)
-
-    assert [budget.consume() for _ in range(4)] == [True, True, True, False]
-    assert budget.remaining == 0
-    assert budget.reward_healthy_streak() == 1
-    assert budget.reward_healthy_streak() == 2
-    assert budget.reward_healthy_streak() == 3
-    assert budget.reward_healthy_streak() == 3  # 上限封顶
-
-
-def test_gpu_restartable_error_classification():
-    assert native_export_module.gpu_export_error_is_restartable(
-        NativeRendererStallError("frame wait stall")
-    )
-    assert native_export_module.gpu_export_error_is_restartable(
-        NativeRendererError("DXGI_ERROR_DEVICE_REMOVED")
-    )
-    assert native_export_module.gpu_export_error_is_restartable(
-        NativeRendererError("native renderer response timed out after 180.0s")
-    )
-    assert native_export_module.gpu_export_error_is_restartable(
-        NativeRendererError(
-            "native renderer exited while waiting for 'gpu_frame_ready' "
-            "(returncode=3221225477, exit_hex=0xC0000409)"
-        )
-    )
-    assert native_export_module.gpu_export_error_is_restartable(
-        NativeRendererError(
-            "native renderer pipe write failed for 'gpu_render_frame' "
-            "(BrokenPipeError: [Errno 32])"
-        )
-    )
-    assert not native_export_module.gpu_export_error_is_restartable(
-        NativeRendererError("out of memory")
-    )
-
-
-def test_gpu_writer_restarts_sidecar_and_resumes_from_written_frame(
-    monkeypatch, tmp_path
-):
-    monkeypatch.setenv("KROK_SUBTITLE_GPU_RESTART_ATTEMPTS", "3")
-    native_export_module.reset_gpu_restart_budget()
-    budget = native_export_module.gpu_restart_budget()
-    job = replace(_job(tmp_path), width=2, height=2, fps=10, duration_ms=600)
-    process = _CollectProcess()
-    logs: list[str] = []
-    progress: list[tuple[int, int]] = []
-    calls: list[tuple[int, int]] = []
-    written_blobs = [
-        b"a" * 8,
-        b"b" * 8,
-        b"c" * 8,
-        b"d" * 8,
-        b"e" * 8,
-        b"f" * 8,
-    ]
-
-    def fake_gpu_frames(*_args, **kwargs):
-        attempt = len(calls) + 1
-        calls.append((kwargs["total_frames"], kwargs["start_frame"]))
-        if attempt == 1:
-            yield written_blobs[0]
-            yield written_blobs[1]
-            raise NativeRendererStallError("frame wait stall")
-        if attempt == 2:
-            yield written_blobs[2]
-            yield written_blobs[3]
-            raise NativeRendererStallError("frame wait stall")
-        yield written_blobs[4]
-        yield written_blobs[5]
-
-    monkeypatch.setattr(renderer, "iter_gpu_rgba_frames", fake_gpu_frames)
-    try:
-        renderer._write_frames_gpu(
-            process,
-            job,
-            6,
-            tmp_path / "krok_subtitle_renderer.exe",
-            None,
-            lambda done, total: progress.append((done, total)),
-            logs.append,
-        )
-    finally:
-        native_export_module.reset_gpu_restart_budget()
-
-    assert bytes(process.stdin.data) == b"".join(written_blobs)
-    # 重启从已写帧继续：剩余帧数与起始帧号逐次推进，不重渲、不跳帧。
-    assert calls == [(6, 0), (4, 2), (2, 4)]
-    assert progress == [(1, 6), (2, 6), (3, 6), (4, 6), (5, 6), (6, 6)]
-    assert sum("第 1 次重试" in line for line in logs) == 1
-    assert any("从第 2 帧继续" in line for line in logs)
-    assert sum("第 2 次重试" in line for line in logs) == 1
-    assert any("本单共重试 2 次" in line for line in logs)
-    # 本单只写 6 帧，不足连续 30 帧，不恢复额度；只验证两次重启消耗。
-    assert budget.remaining == 1
-
-
-def test_gpu_max_restarts_per_export_defaults_and_override(monkeypatch):
-    monkeypatch.delenv("KROK_SUBTITLE_GPU_MAX_RESTARTS_PER_EXPORT", raising=False)
-    monkeypatch.setenv("KROK_SUBTITLE_GPU_RESTART_ATTEMPTS", "3")
-    assert native_export_module.gpu_max_restarts_per_export() == 6
-    monkeypatch.setenv("KROK_SUBTITLE_GPU_MAX_RESTARTS_PER_EXPORT", "2")
-    assert native_export_module.gpu_max_restarts_per_export() == 2
-    monkeypatch.setenv("KROK_SUBTITLE_GPU_MAX_RESTARTS_PER_EXPORT", "bad")
-    assert native_export_module.gpu_max_restarts_per_export() == 6
-
-
-def test_gpu_writer_stops_at_per_export_restart_cap(monkeypatch, tmp_path):
-    """边崩边补不能让单次导出无限续命；每单总重启次数有硬上限。"""
-
-    monkeypatch.setenv("KROK_SUBTITLE_GPU_RESTART_ATTEMPTS", "3")
-    monkeypatch.setenv("KROK_SUBTITLE_GPU_MAX_RESTARTS_PER_EXPORT", "2")
-    native_export_module.reset_gpu_restart_budget()
-    budget = native_export_module.gpu_restart_budget()
-    job = replace(_job(tmp_path), width=2, height=2, fps=30, duration_ms=5000)
-    process = _CollectProcess()
-    logs: list[str] = []
-    calls = 0
-
-    def fake_gpu_frames(*_args, **_kwargs):
-        nonlocal calls
-        calls += 1
-        yield b"a" * 8  # 每次先推进 1 帧，避免触发同一帧停滞保护
-        raise NativeRendererStallError("frame wait stall")
-
-    monkeypatch.setattr(renderer, "iter_gpu_rgba_frames", fake_gpu_frames)
-    try:
-        with pytest.raises(NativeRendererError, match="重启已达 2 次上限"):
-            renderer._write_frames_gpu(
-                process,
-                job,
-                100,
-                tmp_path / "krok_subtitle_renderer.exe",
-                None,
-                None,
-                logs.append,
-            )
-    finally:
-        native_export_module.reset_gpu_restart_budget()
-
-    assert calls == 3  # 首次 + 2 次重启，第三次失效命中上限
-    assert any("重启已达 2 次上限" in line for line in logs)
-    assert budget.remaining == 1  # 3 - 2 次重启；每段 1 帧不足 30，无恢复
-
-
-def test_gpu_writer_restores_budget_after_30_consecutive_frames(
-    monkeypatch, tmp_path
-):
-    monkeypatch.setenv("KROK_SUBTITLE_GPU_RESTART_ATTEMPTS", "3")
-    native_export_module.reset_gpu_restart_budget()
-    budget = native_export_module.gpu_restart_budget()
-    assert budget.consume() is True  # 预耗 1，剩余 2
-    job = replace(_job(tmp_path), width=2, height=2, fps=30, duration_ms=1000)
-    process = _CollectProcess()
-    frames = [b"g" * 8 for _ in range(30)]
-    logs: list[str] = []
-
-    def fake_gpu_frames(*_args, **_kwargs):
-        yield from frames
-
-    monkeypatch.setattr(renderer, "iter_gpu_rgba_frames", fake_gpu_frames)
-    try:
-        renderer._write_frames_gpu(
-            process,
-            job,
-            30,
-            tmp_path / "krok_subtitle_renderer.exe",
-            None,
-            None,
-            logs.append,
-        )
-    finally:
-        native_export_module.reset_gpu_restart_budget()
-
-    assert bytes(process.stdin.data) == b"".join(frames)
-    assert budget.remaining == 3  # 连续 30 帧正常 → 恢复 1
-    assert any("连续渲染 30 帧" in line for line in logs)
-
-
-def test_gpu_writer_does_not_restore_budget_before_30_consecutive_frames(
-    monkeypatch, tmp_path
-):
-    monkeypatch.setenv("KROK_SUBTITLE_GPU_RESTART_ATTEMPTS", "3")
-    native_export_module.reset_gpu_restart_budget()
-    budget = native_export_module.gpu_restart_budget()
-    assert budget.consume() is True  # 预耗 1，剩余 2
-    job = replace(_job(tmp_path), width=2, height=2, fps=30, duration_ms=1000)
-    process = _CollectProcess()
-    logs: list[str] = []
-
-    def fake_gpu_frames(*_args, **_kwargs):
-        for _ in range(29):
-            yield b"g" * 8
-
-    monkeypatch.setattr(renderer, "iter_gpu_rgba_frames", fake_gpu_frames)
-    try:
-        renderer._write_frames_gpu(
-            process,
-            job,
-            29,
-            tmp_path / "krok_subtitle_renderer.exe",
-            None,
-            None,
-            logs.append,
-        )
-    finally:
-        native_export_module.reset_gpu_restart_budget()
-
-    assert budget.remaining == 2  # 29 帧还不够，不恢复
-    assert not any("连续渲染 30 帧" in line for line in logs)
-
-
-def test_gpu_writer_restart_resets_healthy_frame_streak(monkeypatch, tmp_path):
-    """失效前行 20 帧 + 重启后 10 帧，不按总数 30 帧恢复额度。"""
-
-    monkeypatch.setenv("KROK_SUBTITLE_GPU_RESTART_ATTEMPTS", "3")
-    native_export_module.reset_gpu_restart_budget()
-    budget = native_export_module.gpu_restart_budget()
-    job = replace(_job(tmp_path), width=2, height=2, fps=30, duration_ms=2000)
-    process = _CollectProcess()
-    logs: list[str] = []
-    calls = 0
-
-    def fake_gpu_frames(*_args, **_kwargs):
-        nonlocal calls
-        calls += 1
-        if calls == 1:
-            for _ in range(20):
-                yield b"a" * 8
-            raise NativeRendererStallError("frame wait stall")
-        for _ in range(10):
-            yield b"b" * 8
-
-    monkeypatch.setattr(renderer, "iter_gpu_rgba_frames", fake_gpu_frames)
-    try:
-        renderer._write_frames_gpu(
-            process,
-            job,
-            30,
-            tmp_path / "krok_subtitle_renderer.exe",
-            None,
-            None,
-            logs.append,
-        )
-    finally:
-        native_export_module.reset_gpu_restart_budget()
-
-    assert calls == 2
-    assert budget.remaining == 2  # 3 - 1 次重启；没有连续 30 帧，不恢复
-    assert not any("连续渲染 30 帧" in line for line in logs)
-
-
-def test_gpu_writer_stops_retrying_after_budget_exhausted(monkeypatch, tmp_path):
-    monkeypatch.setenv("KROK_SUBTITLE_GPU_RESTART_ATTEMPTS", "1")
-    native_export_module.reset_gpu_restart_budget()
-    job = replace(_job(tmp_path), width=2, height=2, fps=10, duration_ms=600)
-    process = _CollectProcess()
-    logs: list[str] = []
-    calls = 0
-
-    def fake_gpu_frames(*_args, **_kwargs):
-        nonlocal calls
-        calls += 1
-        raise NativeRendererStallError("frame wait stall")
-
-    monkeypatch.setattr(renderer, "iter_gpu_rgba_frames", fake_gpu_frames)
-    try:
-        with pytest.raises(NativeRendererStallError):
-            renderer._write_frames_gpu(
-                process,
-                job,
-                6,
-                tmp_path / "krok_subtitle_renderer.exe",
-                None,
-                None,
-                logs.append,
-            )
-    finally:
-        native_export_module.reset_gpu_restart_budget()
-
-    assert calls == 2  # 首次 + 1 次重启
-    assert any("1 次重启额度已用完" in line for line in logs)
-
-
-def test_gpu_writer_stops_after_repeated_same_frame_stalls(monkeypatch, tmp_path):
-    """同一帧连续停滞 3 次是确定性失败，再多额度也不无限重开 sidecar。"""
-
-    monkeypatch.setenv("KROK_SUBTITLE_GPU_RESTART_ATTEMPTS", "5")
-    native_export_module.reset_gpu_restart_budget()
-    budget = native_export_module.gpu_restart_budget()
-    job = replace(_job(tmp_path), width=2, height=2, fps=10, duration_ms=600)
-    process = _CollectProcess()
-    logs: list[str] = []
-    calls = 0
-
-    def fake_gpu_frames(*_args, **_kwargs):
-        nonlocal calls
-        calls += 1
-        raise NativeRendererStallError("frame wait stall")
-
-    monkeypatch.setattr(renderer, "iter_gpu_rgba_frames", fake_gpu_frames)
-    try:
-        with pytest.raises(NativeRendererStallError):
-            renderer._write_frames_gpu(
-                process,
-                job,
-                6,
-                tmp_path / "krok_subtitle_renderer.exe",
-                None,
-                None,
-                logs.append,
-            )
-    finally:
-        native_export_module.reset_gpu_restart_budget()
-
-    assert calls == 3  # 首次 + 2 次重启；第 3 次同帧停滞直接停
-    assert any("同一帧" in line for line in logs)
-    assert budget.remaining == 3  # 5 - 2 次重启（第 3 次未再消耗）
-
-
-def test_gpu_writer_restarts_after_sidecar_crash(monkeypatch, tmp_path):
-    """0xC0000409 / 0xC0000005 崩溃要重启 sidecar，而不是直接回退 CPU。"""
-
-    monkeypatch.setenv("KROK_SUBTITLE_GPU_RESTART_ATTEMPTS", "3")
-    native_export_module.reset_gpu_restart_budget()
-    budget = native_export_module.gpu_restart_budget()
-    job = replace(_job(tmp_path), width=2, height=2, fps=10, duration_ms=200)
-    process = _CollectProcess()
-    logs: list[str] = []
-    calls = 0
-
-    def fake_gpu_frames(*_args, **_kwargs):
-        nonlocal calls
-        calls += 1
-        if calls == 1:
-            raise NativeRendererError(
-                "native renderer exited while waiting for 'gpu_frame_ready' "
-                "(returncode=3221225477, exit_hex=0xC0000409)"
-            )
-        yield b"a" * 8
-        yield b"b" * 8
-
-    monkeypatch.setattr(renderer, "iter_gpu_rgba_frames", fake_gpu_frames)
-    try:
-        renderer._write_frames_gpu(
-            process,
-            job,
-            2,
-            tmp_path / "krok_subtitle_renderer.exe",
-            None,
-            None,
-            logs.append,
-        )
-    finally:
-        native_export_module.reset_gpu_restart_budget()
-
-    assert bytes(process.stdin.data) == b"a" * 8 + b"b" * 8
-    assert calls == 2
-    assert any("第 1 次重试" in line for line in logs)
-    assert budget.remaining == 2
-
-
-def test_gpu_writer_does_not_retry_non_restartable_error(monkeypatch, tmp_path):
-    monkeypatch.setenv("KROK_SUBTITLE_GPU_RESTART_ATTEMPTS", "3")
-    native_export_module.reset_gpu_restart_budget()
-    budget = native_export_module.gpu_restart_budget()
-    job = replace(_job(tmp_path), width=2, height=2, fps=10, duration_ms=600)
-    process = _CollectProcess()
-    calls = 0
-
-    def fake_gpu_frames(*_args, **_kwargs):
-        nonlocal calls
-        calls += 1
-        raise NativeRendererError("out of memory while allocating 4K texture")
-
-    monkeypatch.setattr(renderer, "iter_gpu_rgba_frames", fake_gpu_frames)
-    try:
-        with pytest.raises(NativeRendererError, match="out of memory"):
-            renderer._write_frames_gpu(
-                process,
-                job,
-                6,
-                tmp_path / "krok_subtitle_renderer.exe",
-                None,
-                None,
-                lambda _message: None,
-            )
-    finally:
-        native_export_module.reset_gpu_restart_budget()
-
-    assert calls == 1
-    assert budget.remaining == 3
-
-
-def test_gpu_stall_exhausts_restarts_then_falls_back_to_cpu(monkeypatch, tmp_path):
-    monkeypatch.setenv("KROK_SUBTITLE_GPU_RESTART_ATTEMPTS", "1")
-    native_export_module.reset_gpu_restart_budget()
-    job = replace(
-        _job(tmp_path),
-        width=2,
-        height=2,
-        fps=2,
-        duration_ms=1000,
-        gpu_export_enabled=True,
-    )
-    gpu_path = tmp_path / "krok_subtitle_renderer.exe"
-    gpu_path.write_bytes(b"exe")
-    processes = [_FakeRenderProcess(job.output_path), _FakeRenderProcess(job.output_path)]
-    gpu_calls: list[tuple[int | None, int | None]] = []
-    painter_writes: list[tuple[bool, int, int]] = []
-
-    def fail_gpu(*_args, **kwargs):
-        gpu_calls.append((kwargs.get("total_frames"), kwargs.get("start_frame")))
-        raise NativeRendererStallError("frame wait stall")
-
-    def fake_painter(process, active_job, strip_top, render_h, total, should_cancel, on_progress):
-        painter_writes.append((active_job.gpu_export_enabled, strip_top, render_h))
-        process.stdin.write(b"p" * (active_job.width * render_h * 4 * total))
-
-    monkeypatch.setenv("KROK_SUBTITLE_RENDER_STRIP", "0")
-    monkeypatch.setattr(renderer, "find_tool", lambda *_a, **_k: "ffmpeg")
-    monkeypatch.setattr(renderer, "resolve_native_renderer_path", lambda: gpu_path)
-    monkeypatch.setattr(renderer, "iter_gpu_rgba_frames", fail_gpu)
-    monkeypatch.setattr(renderer, "_write_frames_single", fake_painter)
-    monkeypatch.setattr(
-        renderer.subprocess, "Popen", lambda *_a, **_k: processes.pop(0)
-    )
-    logs: list[str] = []
-    try:
-        assert render_subtitle_video(job, logger=logs.append) == job.output_path
-    finally:
-        native_export_module.reset_gpu_restart_budget()
-
-    assert gpu_calls == [(2, 0), (2, 0)]  # 首次 + 1 次重启（都在第 0 帧停滞）
-    assert painter_writes == [(False, 0, 2)]
-    assert any("1 次重启额度已用完" in line for line in logs)
-    assert any("已自动回退到 CPU Painter" in line for line in logs)
-
-
-def test_gpu_export_runtime_failure_restarts_with_painter(monkeypatch, tmp_path):
-    job = replace(
-        _job(tmp_path),
-        width=2,
-        height=2,
-        fps=2,
-        duration_ms=1_000,
-        gpu_export_enabled=True,
-    )
-    gpu_path = tmp_path / "krok_subtitle_renderer.exe"
-    gpu_path.write_bytes(b"exe")
-    processes = [_FakeRenderProcess(job.output_path), _FakeRenderProcess(job.output_path)]
-    logs = []
-    painter_writes = []
-
-    def fail_gpu(*_args, **_kwargs):
-        raise renderer.NativeRendererError("device removed")
-
-    def fake_painter(process, active_job, strip_top, render_h, total_frames, should_cancel, on_progress):
-        painter_writes.append((active_job.gpu_export_enabled, strip_top, render_h))
-        process.stdin.write(b"p" * (active_job.width * render_h * 4 * total_frames))
-
-    monkeypatch.setenv("KROK_SUBTITLE_RENDER_STRIP", "0")
-    monkeypatch.setattr(renderer, "find_tool", lambda _name, _ffmpeg_dir=None: "ffmpeg")
-    monkeypatch.setattr(renderer, "resolve_native_renderer_path", lambda: gpu_path)
-    monkeypatch.setattr(renderer, "_write_frames_gpu", fail_gpu)
-    monkeypatch.setattr(renderer, "_write_frames_single", fake_painter)
-    monkeypatch.setattr(
-        renderer.subprocess,
-        "Popen",
-        lambda *args, **kwargs: processes.pop(0),
-    )
-
-    assert render_subtitle_video(job, logger=logs.append) == job.output_path
-    assert painter_writes == [(False, 0, 2)]
-    assert any("已自动回退到 CPU Painter" in message for message in logs)
-    assert any("进度会重新从 0 开始计数" in message for message in logs)
 
 
 @pytest.mark.parametrize("mode,encoder,error", [
@@ -2073,12 +950,11 @@ def test_render_retries_hardware_initialization_failure_with_cpu(monkeypatch, tm
         commands.append(command)
         return processes.pop(0)
 
-    def fake_writer(process, active_job, _top, render_h, total, *_args):
-        process.stdin.write(b"p" * (active_job.width * render_h * 4 * total))
+    def fake_writer(process, active_job, total, *_args):
+        process.stdin.write(b"p" * (active_job.width * active_job.height * 4 * total))
 
-    monkeypatch.setenv("KROK_SUBTITLE_RENDER_STRIP", "0")
     monkeypatch.setattr(renderer, "find_tool", lambda *_args, **_kwargs: "ffmpeg")
-    monkeypatch.setattr(renderer, "_write_frames_single", fake_writer)
+    monkeypatch.setattr(renderer, "_write_frames_skia", fake_writer)
     monkeypatch.setattr(renderer.subprocess, "Popen", fake_popen)
 
     assert render_subtitle_video(job, logger=logs.append) == job.output_path
@@ -2124,12 +1000,11 @@ def test_render_retries_hardware_broken_pipe_with_cpu(monkeypatch, tmp_path, mod
         commands.append(command)
         return processes.pop(0)
 
-    def fake_writer(process, active_job, _top, render_h, total, *_args):
-        process.stdin.write(b"p" * (active_job.width * render_h * 4 * total))
+    def fake_writer(process, active_job, total, *_args):
+        process.stdin.write(b"p" * (active_job.width * active_job.height * 4 * total))
 
-    monkeypatch.setenv("KROK_SUBTITLE_RENDER_STRIP", "0")
     monkeypatch.setattr(renderer, "find_tool", lambda *_args, **_kwargs: "ffmpeg")
-    monkeypatch.setattr(renderer, "_write_frames_single", fake_writer)
+    monkeypatch.setattr(renderer, "_write_frames_skia", fake_writer)
     monkeypatch.setattr(renderer.subprocess, "Popen", fake_popen)
 
     assert render_subtitle_video(job) == job.output_path
@@ -2239,12 +1114,11 @@ def test_render_retries_nvenc_broken_pipe_with_cpu(monkeypatch, tmp_path):
         commands.append(command)
         return processes.pop(0)
 
-    def fake_writer(process, active_job, _top, render_h, total, *_args):
-        process.stdin.write(b"p" * (active_job.width * render_h * 4 * total))
+    def fake_writer(process, active_job, total, *_args):
+        process.stdin.write(b"p" * (active_job.width * active_job.height * 4 * total))
 
-    monkeypatch.setenv("KROK_SUBTITLE_RENDER_STRIP", "0")
     monkeypatch.setattr(renderer, "find_tool", lambda *_args, **_kwargs: "ffmpeg")
-    monkeypatch.setattr(renderer, "_write_frames_single", fake_writer)
+    monkeypatch.setattr(renderer, "_write_frames_skia", fake_writer)
     monkeypatch.setattr(renderer.subprocess, "Popen", fake_popen)
 
     assert render_subtitle_video(job, logger=logs.append) == job.output_path
@@ -2280,12 +1154,11 @@ def test_render_failure_message_includes_translated_hint(monkeypatch, tmp_path):
     failed.returncode = 1
     failed.stdout = [b"out.mp4: Permission denied\n"]
 
-    def fake_writer(process, active_job, _top, render_h, total, *_args):
-        process.stdin.write(b"p" * (active_job.width * render_h * 4 * total))
+    def fake_writer(process, active_job, total, *_args):
+        process.stdin.write(b"p" * (active_job.width * active_job.height * 4 * total))
 
-    monkeypatch.setenv("KROK_SUBTITLE_RENDER_STRIP", "0")
     monkeypatch.setattr(renderer, "find_tool", lambda *_args, **_kwargs: "ffmpeg")
-    monkeypatch.setattr(renderer, "_write_frames_single", fake_writer)
+    monkeypatch.setattr(renderer, "_write_frames_skia", fake_writer)
     monkeypatch.setattr(
         renderer.subprocess, "Popen", lambda *args, **kwargs: failed
     )
@@ -2310,12 +1183,11 @@ def test_render_broken_pipe_message_includes_translated_hint(monkeypatch, tmp_pa
     failed.returncode = 1
     failed.stdout = [b"av_interleaved_write_fd: No space left on device\n"]
 
-    def fake_writer(process, active_job, _top, render_h, total, *_args):
-        process.stdin.write(b"p" * (active_job.width * render_h * 4 * total))
+    def fake_writer(process, active_job, total, *_args):
+        process.stdin.write(b"p" * (active_job.width * active_job.height * 4 * total))
 
-    monkeypatch.setenv("KROK_SUBTITLE_RENDER_STRIP", "0")
     monkeypatch.setattr(renderer, "find_tool", lambda *_args, **_kwargs: "ffmpeg")
-    monkeypatch.setattr(renderer, "_write_frames_single", fake_writer)
+    monkeypatch.setattr(renderer, "_write_frames_skia", fake_writer)
     monkeypatch.setattr(
         renderer.subprocess, "Popen", lambda *args, **kwargs: failed
     )
@@ -2325,30 +1197,6 @@ def test_render_broken_pipe_message_includes_translated_hint(monkeypatch, tmp_pa
 
     assert "管道写入失败" in str(excinfo.value)
     assert "磁盘空间不足" in str(excinfo.value)
-
-
-def test_render_falls_back_to_python_when_native_export_sidecar_missing(monkeypatch, tmp_path):
-    job = replace(_job(tmp_path), width=2, height=2, fps=2, duration_ms=1000)
-    fake_process = _FakeRenderProcess(job.output_path)
-    writes = []
-
-    def fake_write_frames_single(process, _job, strip_top, render_h, total_frames, should_cancel, on_progress):
-        writes.append((strip_top, render_h, total_frames))
-        process.stdin.write(b"p" * (_job.width * render_h * 4 * total_frames))
-        if on_progress is not None:
-            on_progress(total_frames, total_frames)
-
-    monkeypatch.setenv("KROK_SUBTITLE_NATIVE_EXPORT", "1")
-    monkeypatch.setenv("KROK_SUBTITLE_RENDER_STRIP", "0")
-    monkeypatch.setattr(renderer, "find_tool", lambda _name, _ffmpeg_dir=None: "ffmpeg")
-    monkeypatch.setattr(renderer, "resolve_native_renderer_path", lambda: None)
-    monkeypatch.setattr(renderer, "_write_frames_single", fake_write_frames_single)
-    monkeypatch.setattr(renderer.subprocess, "Popen", lambda *args, **kwargs: fake_process)
-
-    render_subtitle_video(job)
-
-    assert writes == [(0, 2, 2)]
-    assert bytes(fake_process.stdin.data) == b"p" * 32
 
 
 def _band_job(tmp_path: Path) -> RenderJob:
@@ -2390,678 +1238,14 @@ def _img_rows(image: QImage) -> np.ndarray:
     return arr[:, : w * 4].copy()
 
 
-def test_merge_intervals_groups_by_gap():
-    assert _merge_intervals([(0, 10), (12, 20), (200, 210)], 8) == [(0, 20), (200, 210)]
-    assert _merge_intervals([(0, 10), (200, 210)], 8) == [(0, 10), (200, 210)]
-    assert _merge_intervals([], 8) == []
-
-
-def test_build_render_command_bands_packs_split_crop_overlay(tmp_path):
-    job = _band_job(tmp_path)
-    command = build_render_command("ffmpeg", job, bands=[(0, 40), (600, 60)])
-    # 打包 pipe 高 = 各 band 高之和。
-    assert f"{job.width}x100" in command
-    fg = command[command.index("-filter_complex") + 1]
-    assert "split=2[p0][p1]" in fg
-    assert f"crop={job.width}:40:0:0[c0]" in fg
-    assert f"crop={job.width}:60:0:40[c1]" in fg  # 第二条打包偏移 = 第一条高 40
-    assert "[bg][c0]overlay=0:0" in fg
-    assert "[c1]overlay=0:600" in fg
-    assert fg.rstrip().endswith("[v]")
-
-
-def test_compute_content_bands_splits_title_and_lyrics(qapp, tmp_path):
-    bands = _compute_content_bands(_band_job(tmp_path), 1000)
-    assert bands is not None
-    assert len(bands) >= 2
-    # 第一条在顶部（标题），最后一条在底部（歌词），中间有明显空白。
-    tops = [top for top, _h in bands]
-    assert tops == sorted(tops)
-    first_top, first_h = bands[0]
-    last_top, _last_h = bands[-1]
-    assert first_top < 200
-    # 歌词条带顶：默认「强制顶底(N3)」关闭后孤行停在天然行位（T1），
-    # 720p/48px 下约 332..346（含阴影剪影 pad 与安全边；开启开关则贴底约 455+）。
-    # 阈值取 300：确认条带仍在下半区且与标题带之间留有明显空白。
-    assert last_top > 300
-    assert last_top - (first_top + first_h) > renderer._BAND_MERGE_GAP_PX
-
-
-def test_title_overlay_bake_uses_target_device_pixel_ratio(qapp):
-    subtitle_painter.clear_before_layer_cache()
-    image = QImage(640, 360, QImage.Format.Format_ARGB32_Premultiplied)
-    image.setDevicePixelRatio(2.0)
-    image.fill(QColor(0, 0, 0, 0))
-    style = Style(
-        title_overlays=[TitleOverlay(
-            enabled=True,
-            text_template="Title",
-            font_size_px=48,
-            show_mode="whole",
-        )])
-
-    paint_frame(image, _track(), 200, style)
-
-    title_layers = [
-        baked
-        for key, baked in subtitle_painter._TEXT_RUN_LAYER_CACHE._items.items()
-        if key[0] is TitleOverlayLayer
-    ]
-    assert title_layers
-    assert title_layers[-1].image.devicePixelRatioF() == 2.0
-
-
-def test_packed_offsets_are_cumulative_heights():
-    assert _packed_offsets([(0, 40), (600, 60), (700, 10)]) == [0, 40, 100]
-
-
-def test_bands_render_is_pixel_identical_to_full_frame_regions(qapp, tmp_path):
-    job = _band_job(tmp_path)
-    bands = _compute_content_bands(job, 1000)
-    assert bands is not None and len(bands) >= 2
-    packed_h = sum(h for _t, h in bands)
-
-    t_ms = 600  # 歌词与标题同时可见
-    full = QImage(job.width, job.height, QImage.Format.Format_RGBA8888)
-    full.fill(QColor(0, 0, 0, 0))
-    paint_frame(full, job.track, t_ms, job.style)
-    full_rows = _img_rows(full)
-
-    buffer = QImage(job.width, packed_h, QImage.Format.Format_RGBA8888)
-    renderer._paint_overlay_bands(
-        buffer, job.track, job.style, t_ms,
-        logical_w=job.width, logical_h=job.height,
-        bands=bands, transparent=QColor(0, 0, 0, 0),
-    )
-    packed_rows = _img_rows(buffer)
-
-    offsets = _packed_offsets(bands)
-    for (top, h), off in zip(bands, offsets):
-        np.testing.assert_array_equal(
-            packed_rows[off : off + h], full_rows[top : top + h]
-        )
-
-
-def test_multiprocess_bands_is_byte_identical_to_single_process(qapp, tmp_path):
-    job = _band_job(tmp_path)
-    bands = _compute_content_bands(job, 1000)
-    assert bands is not None and len(bands) >= 2
-    packed_h = sum(h for _t, h in bands)
-    total = _frame_count(job.duration_ms, job.fps)
-
-    single = _CollectProcess()
-    _write_frames_single_bands(single, job, bands, packed_h, total, None, None)
-
-    multi = _CollectProcess()
-    _write_frames_multiprocess_bands(multi, job, bands, packed_h, total, 2, None, None)
-
-    assert len(single.stdin.data) == total * job.width * packed_h * 4
-    assert bytes(multi.stdin.data) == bytes(single.stdin.data)
-
-
 # ---------------------------------------------------------------------------
 # 条带/多带安全边：动画纵向行程上界（4K 丢字幕修复）
 # ---------------------------------------------------------------------------
 
 
-def test_strip_safety_margin_scales_with_output_height(tmp_path):
-    job = _job(tmp_path)  # 320x180：低于 1080p 基准，保持基础边 8px
-    assert _strip_safety_margin(job) == 8
-    big = replace(job, height=2160)
-    assert _strip_safety_margin(big) == 16  # 4K：8 × 2160/1080
-
-
-def test_strip_safety_margin_includes_animation_excursion(tmp_path):
-    # utopia 退场 y_travel 上界 = height/15 + 1.5×字号
-    job = replace(
-        _job(tmp_path),
-        height=2160,
-        style=Style(font_size_px=24, exit_anim="utopia", exit_fade_ms=750),
-    )
-    expected = 2160 / 15.0 + 24 * 1.5
-    assert _strip_safety_margin(job) >= math.ceil(expected)
-
-    # rise 入场行程 = max(字号×0.35, 18)
-    job_rise = replace(
-        _job(tmp_path),
-        style=Style(font_size_px=200, entry_anim="rise", entry_lead_ms=300),
-    )
-    assert _strip_safety_margin(job_rise) >= math.ceil(max(200 * 0.35, 18.0))
-
-
-def test_strip_safety_margin_respects_line_animation_overrides(tmp_path):
-    # 全局 none，但单行覆盖 utopia：行程上界必须按行生效
-    line = TimingLine(
-        chars=[TimingChar("a", 0), TimingChar("b", 500)],
-        end_ms=1000,
-        animation_override=LineAnimationOverride(exit_anim="utopia"),
-    )
-    track = TimingTrack(lines=[line])
-    job = replace(
-        _job(tmp_path),
-        track=track,
-        height=2160,
-    )
-    assert _strip_safety_margin(job) >= math.ceil(2160 / 15.0)
-
-
-def test_strip_safety_margin_unbounded_for_shear_animations(tmp_path):
-    # char_drip / spin_flip 的剪切包络随首帧 tan 发散、且依赖行内字形宽度，
-    # 无可靠上界 → 返回 None，条带/多带优化必须禁用退回整帧
-    job_drip = replace(
-        _job(tmp_path),
-        style=Style(font_size_px=24, entry_anim="char_drip", entry_lead_ms=250),
-    )
-    assert _strip_safety_margin(job_drip) is None
-    job_flip = replace(
-        _job(tmp_path),
-        style=Style(font_size_px=24, exit_anim="spin_flip", exit_fade_ms=250),
-    )
-    assert _strip_safety_margin(job_flip) is None
-
-
-def test_strip_safety_margin_uses_max_referenced_font_size(tmp_path):
-    # 角色方案 / 行内配色 / 注音可把字号覆盖到远超全局样式；utopia 的
-    # 1.3×放大与 rise 行程按字形尺寸缩放，安全边必须按实际引用的最大字号估算
-    style = Style(
-        font_size_px=24,
-        exit_anim="utopia",
-        exit_fade_ms=750,
-        singer_style_overrides={1: SubtitleStyleScheme(font_size_px=200)},
-        custom_style_schemes={
-            "custom": SubtitleStyleScheme(ruby_font_size_px=120),
-            "unused": SubtitleStyleScheme(font_size_px=4096),
-        },
-    )
-    referenced_line = TimingLine(
-        chars=[TimingChar("a", 0, role_label="custom"), TimingChar("b", 500)],
-        end_ms=1000,
-        singer_id=1,
-    )
-    referenced_track = TimingTrack(lines=[referenced_line])
-    job = replace(
-        _job(tmp_path), style=style, track=referenced_track, height=2160
-    )
-    assert _max_project_font_size(style, [referenced_track]) == 200.0
-    expected = 2160 / 15.0 + 200 * 1.5
-    assert _strip_safety_margin(job) >= math.ceil(expected)
-
-    # 未被引用的方案不参与估算：无角色标签 / 歌手不匹配 / 标题未启用时，
-    # N3 导入或编辑遗留的 4096px 方案不应把安全边撑大、让条带优化失效
-    #（45 = Style 默认全局注音字号 ruby_font_size_px，始终生效）
-    plain_track = TimingTrack(
-        lines=[TimingLine(chars=[TimingChar("a", 0)], end_ms=1000)]
-    )
-    assert _max_project_font_size(style, [plain_track]) == 45.0
-
-    # 全局样式自身的拉丁/注音字号同样要进最大值：不使用角色方案、
-    # 只调大全局 latin/ruby 字号的工程不能按主字号算安全边
-    plain_big_latin = Style(
-        font_size_px=48,
-        latin_font_size_px=4096,
-        ruby_font_size_px=3000,
-    )
-    assert _max_project_font_size(plain_big_latin, [plain_track]) == 4096.0
-    plain_big_ruby = Style(font_size_px=48, ruby_font_size_px=3000)
-    assert _max_project_font_size(plain_big_ruby, [plain_track]) == 3000.0
-    plain_utopia = replace(
-        plain_big_latin,
-        exit_anim="utopia",
-        exit_fade_ms=750,
-    )
-    utopia_job = replace(
-        _job(tmp_path), style=plain_utopia, track=plain_track, height=2160
-    )
-    assert _strip_safety_margin(utopia_job) >= math.ceil(2160 / 15.0 + 4096 * 1.5)
-
-    # rise 同样按最大字号缩放（custom 方案经角色标签引用）
-    rise_style = Style(
-        font_size_px=24,
-        entry_anim="rise",
-        entry_lead_ms=300,
-        custom_style_schemes={
-            "custom": SubtitleStyleScheme(font_size_px=300),
-        },
-    )
-    rise_track = TimingTrack(
-        lines=[
-            TimingLine(
-                chars=[TimingChar("a", 0, role_label="custom")],
-                end_ms=1000,
-            )
-        ]
-    )
-    rise_job = replace(_job(tmp_path), style=rise_style, track=rise_track)
-    assert _strip_safety_margin(rise_job) >= math.ceil(max(300 * 0.35, 18.0))
-
-
-def test_strip_safety_margin_includes_vector_guide_span(tmp_path):
-    # SVG 导入的矢量导唱符可远宽于 1em；utopia 旋转包络按「advance 枢轴到
-    # 路径四角的最大距离 ×2」估算；位图导唱符走独立渲染路径，不参与该包络
-    wide_vector = GuideSymbol(
-        name="wide",
-        path_commands=(
-            ("M", 0.0, 0.0),
-            ("L", 10000.0, 0.0),
-            ("L", 0.0, 1000.0),
-            ("Z",),
-        ),
-        units_per_em=1000,
-        advance_width=10000.0,
-    )
-    bitmap = replace(
-        wide_vector,
-        kind="bitmap",
-        bitmap_before_path="before.png",
-        bitmap_after_path="after.png",
-    )
-    style = Style(font_size_px=48, exit_anim="utopia", exit_fade_ms=750)
-
-    vector_track = TimingTrack(
-        lines=[
-            TimingLine(chars=[TimingChar("a", 0)], end_ms=1000, guide_symbol=wide_vector)
-        ]
-    )
-    vector_job = replace(
-        _job(tmp_path), style=style, track=vector_track, height=2160
-    )
-    # 枢轴 (advance/2, 基线) = (5em, 0)；最远角 (0,1em) → 半径 hypot(5,1)
-    span_em = 2 * math.hypot(5.0, 1.0)
-    expected = 2160 / 15.0 + 48 * max(1.5, span_em * 1.3)
-    assert _strip_safety_margin(vector_job) >= math.ceil(expected)
-
-    bitmap_track = TimingTrack(
-        lines=[TimingLine(chars=[TimingChar("a", 0)], end_ms=1000, guide_symbol=bitmap)]
-    )
-    assert _max_guide_span_em([bitmap_track]) == 0.0
-    assert _max_guide_span_em([vector_track]) == pytest.approx(span_em)
-
-    # 轮廓本身只有 1em 宽、advance 却有 10em：旋转枢轴距轮廓 ~5em，
-    # 只按路径宽高会把它估成 ~1.4em 而严重低估
-    narrow_wide_advance = GuideSymbol(
-        name="narrow",
-        path_commands=(
-            ("M", 0.0, 0.0),
-            ("L", 1000.0, 0.0),
-            ("L", 0.0, 1000.0),
-            ("Z",),
-        ),
-        units_per_em=1000,
-        advance_width=10000.0,
-    )
-    narrow_track = TimingTrack(
-        lines=[
-            TimingLine(
-                chars=[TimingChar("a", 0)], end_ms=1000, guide_symbol=narrow_wide_advance
-            )
-        ]
-    )
-    assert _max_guide_span_em([narrow_track]) == pytest.approx(2 * math.hypot(5.0, 1.0))
-
-    # 小轮廓悬离基线：枢轴在基线上，位置主导旋转半径
-    floating = GuideSymbol(
-        name="floating",
-        path_commands=(
-            ("M", 0.0, 8000.0),
-            ("L", 1000.0, 8000.0),
-            ("L", 0.0, 9000.0),
-            ("Z",),
-        ),
-        units_per_em=1000,
-        advance_width=1000.0,
-    )
-    floating_track = TimingTrack(
-        lines=[
-            TimingLine(chars=[TimingChar("a", 0)], end_ms=1000, guide_symbol=floating)
-        ]
-    )
-    assert _max_guide_span_em([floating_track]) == pytest.approx(
-        2 * math.hypot(0.5, 9.0)
-    )
-
-
-def test_strip_safety_margin_counts_guide_role_labels(tmp_path):
-    # 行首导唱符可通过自身 role_label/role_labels 引用自定义方案并按该方案
-    # 字号绘制；4096px 方案经导唱符引用时必须进入最大字号聚合
-    guide = GuideSymbol(
-        name="role_guide",
-        path_commands=(
-            ("M", 0.0, 0.0),
-            ("L", 1000.0, 0.0),
-            ("L", 0.0, 1000.0),
-            ("Z",),
-        ),
-        units_per_em=1000,
-        advance_width=1000.0,
-        role_labels=("big", None),
-        count=2,
-    )
-    style = Style(
-        font_size_px=48,
-        exit_anim="utopia",
-        exit_fade_ms=750,
-        custom_style_schemes={
-            "big": SubtitleStyleScheme(font_size_px=4096),
-        },
-    )
-    guide_track = TimingTrack(
-        lines=[TimingLine(chars=[TimingChar("a", 0)], end_ms=1000, guide_symbol=guide)]
-    )
-    assert _max_project_font_size(style, [guide_track]) == 4096.0
-    job = replace(_job(tmp_path), style=style, track=guide_track, height=2160)
-    assert _strip_safety_margin(job) >= math.ceil(2160 / 15.0 + 4096 * 1.5)
-
-    # 无导唱符、无角色标签引用时该方案不参与
-    plain_track = TimingTrack(
-        lines=[TimingLine(chars=[TimingChar("a", 0)], end_ms=1000)]
-    )
-    assert _max_project_font_size(style, [plain_track]) == 48.0
-
-
-def test_compute_subtitle_strip_disabled_for_char_drip(tmp_path):
-    job = replace(
-        _job(tmp_path),
-        style=Style(font_size_px=24, entry_anim="char_drip", entry_lead_ms=250),
-    )
-    logs: list[str] = []
-    assert _compute_subtitle_strip(job, 1000, logger=logs.append) is None
-    assert _compute_content_bands(job, 1000, logger=logs.append) is None
-    assert any("条带渲染已禁用" in message for message in logs)
-    assert any("多带渲染已禁用" in message for message in logs)
-
-
-def test_compute_subtitle_strip_covers_all_frame_content(qapp, tmp_path):
-    # 预扫并集按采样时刻取值；含动画行程的安全边必须把任意帧的可见像素
-    # 全部罩进条带，否则条带裁剪会静默丢字幕。
-    style = Style(
-        font_size_px=24,
-        entry_anim="utopia",
-        entry_lead_ms=300,
-        exit_anim="utopia",
-        exit_fade_ms=750,
-    )
-    job = replace(_job(tmp_path), style=style, height=1080)
-    strip = _compute_subtitle_strip(job, 1000)
-    assert strip is not None
-    top, height = strip
-
-    for index in range(_frame_count(1000, job.fps)):
-        t_ms = int(round(index * 1000 / job.fps))
-        image = QImage(job.width, job.height, QImage.Format.Format_RGBA8888)
-        image.fill(QColor(0, 0, 0, 0))
-        paint_frame(image, job.track, t_ms, job.style)
-        bounds = renderer._content_row_bounds(image)
-        if bounds is None:
-            continue
-        assert bounds[0] >= top, f"t={t_ms}ms 内容顶部 {bounds[0]} 越出条带顶 {top}"
-        assert bounds[1] < top + height, (
-            f"t={t_ms}ms 内容底部 {bounds[1]} 越出条带底 {top + height - 1}"
-        )
-
-
 # ---------------------------------------------------------------------------
 # 多进程内存护栏：有界在飞窗口 + 停滞超时
 # ---------------------------------------------------------------------------
-
-
-def test_resolve_pending_window_bounds_by_bytes_and_workers():
-    frame_bytes_4k = 3840 * 2160 * 4  # ~31.6MiB
-    # 256MB 在飞上限 → 8 条（8×31.6MiB=253MiB）；worker+2 更小时取 worker+2
-    assert _resolve_pending_window(8, 1, frame_bytes_4k) == 8
-    assert _resolve_pending_window(2, 1, frame_bytes_4k) == 4
-    # 1080p + 8 worker（chunk 缩放为 3 帧 ≈ 23.6MiB）：窗口 10，喂满全部 worker
-    assert _resolve_pending_window(8, 3, 1920 * 1080 * 4) == 10
-    # 小帧不受字节约束，只受 worker 数约束
-    assert _resolve_pending_window(8, 1, 1024) == 10
-    # 单帧巨大（8K ~127MiB）：窗口被字节上限压到 2，绝不突破 256MiB 预算；
-    # 并行度由 _resolve_effective_worker_count 同步降 worker 保住
-    assert _resolve_pending_window(8, 1, 7680 * 4320 * 4) == 2
-
-
-def test_resolve_effective_worker_count_caps_by_budget():
-    frame_bytes_4k = 3840 * 2160 * 4
-    # 8K 自动 8 worker：256MiB/127MiB = 2 → 降为 2，窗口与预算同时成立
-    assert _resolve_effective_worker_count(8, 1, 7680 * 4320 * 4) == 2
-    # 4K 手动 16 worker：256MiB/31.6MiB = 8 → 降为 8
-    assert _resolve_effective_worker_count(16, 1, frame_bytes_4k) == 8
-    # 4K 自动 8 worker：预算内放得下，不降
-    assert _resolve_effective_worker_count(8, 1, frame_bytes_4k) == 8
-    # 1080p + 8 worker（chunk ≈ 23.6MiB）：不降，高性能机器并行度不受影响
-    assert _resolve_effective_worker_count(8, 3, 1920 * 1080 * 4) == 8
-    # 极端下限：预算只容 1 块时保底单 worker
-    assert _resolve_effective_worker_count(8, 1, 512 * 1024 * 1024) == 1
-
-
-def test_resolve_effective_worker_count_caps_4k_by_available_system_memory():
-    frame_bytes_4k = 3840 * 2160 * 4
-    gib = 1024 * 1024 * 1024
-    # 只剩 2GiB 可用时，保留 UI/ffmpeg 与主进程结果窗口后，
-    # 4K 全幅 worker 按 QImage + empty + chunk 多份副本估算只容 3 个。
-    assert _resolve_effective_worker_count(
-        8,
-        1,
-        frame_bytes_4k,
-        available_memory_bytes=2 * gib,
-    ) == 3
-    # 高内存机器保持原有自动 8 worker，不牺牲性能。
-    assert _resolve_effective_worker_count(
-        8,
-        1,
-        frame_bytes_4k,
-        available_memory_bytes=16 * gib,
-    ) == 8
-    # 无法查询系统内存时保持旧的在飞结果护栏。
-    assert _resolve_effective_worker_count(
-        8,
-        1,
-        frame_bytes_4k,
-        available_memory_bytes=None,
-    ) == 8
-
-
-def test_high_memory_4k_manual_16_workers_are_not_capped_to_8():
-    frame_bytes_4k = 3840 * 2160 * 4
-    gib = 1024 * 1024 * 1024
-    available = 16 * gib
-    pending_budget = _resolve_pending_memory_budget(available)
-
-    assert pending_budget == gib
-    effective = _resolve_effective_worker_count(
-        16,
-        1,
-        frame_bytes_4k,
-        available_memory_bytes=available,
-        pending_budget_bytes=pending_budget,
-    )
-    assert effective == 16
-    # worker+2 的窗口能同时喂满 16 worker，且约 570MiB < 1GiB。
-    assert _resolve_pending_window(
-        effective,
-        1,
-        frame_bytes_4k,
-        pending_budget_bytes=pending_budget,
-    ) == 18
-
-
-def test_low_memory_pending_budget_stays_conservative():
-    mib = 1024 * 1024
-    assert _resolve_pending_memory_budget(None) == 256 * mib
-    assert _resolve_pending_memory_budget(2 * 1024 * mib) == 256 * mib
-
-
-def test_resolve_stall_timeout_scales_with_chunk_bytes(monkeypatch):
-    monkeypatch.delenv("KROK_SUBTITLE_RENDER_STALL_TIMEOUT_S", raising=False)
-    # 4K 全幅单帧（~31.6MiB）：60s 基础 + 每 512KiB 1s ≈ 123s
-    assert _resolve_stall_timeout_s(1, 3840 * 2160 * 4) == pytest.approx(123.3, abs=1.0)
-    # 窄条带多帧（42×1.5MiB）：按字节估算约 183s，而非按帧数的 42×60s
-    assert _resolve_stall_timeout_s(42, 1920 * 200 * 4) == pytest.approx(183.0, abs=1.0)
-    monkeypatch.setenv("KROK_SUBTITLE_RENDER_STALL_TIMEOUT_S", "5")
-    assert _resolve_stall_timeout_s(10, 1024) == 5.0
-    monkeypatch.setenv("KROK_SUBTITLE_RENDER_STALL_TIMEOUT_S", "bad")
-    assert _resolve_stall_timeout_s(1, 1024) == pytest.approx(60.0, abs=0.1)
-
-
-def test_iter_ordered_pool_results_bounds_in_flight_and_keeps_order():
-    class _AsyncResult:
-        def __init__(self, pool, value):
-            self._pool = pool
-            self._value = value
-
-        def get(self, timeout=None):
-            self._pool.live -= 1
-            return self._value
-
-    class _FakePool:
-        def __init__(self):
-            self.live = 0
-            self.peak = 0
-
-        def apply_async(self, fn, args):
-            self.live += 1
-            self.peak = max(self.peak, self.live)
-            return _AsyncResult(self, fn(*args))
-
-    tasks = [(index, 1) for index in range(20)]
-    pool = _FakePool()
-    out = list(
-        _iter_ordered_pool_results(
-            pool,
-            lambda task: task[0] * 2,
-            tasks,
-            window=3,
-            stall_timeout_s=5.0,
-        )
-    )
-    assert out == [index * 2 for index in range(20)]
-    assert pool.peak <= 3  # 派发从不超过窗口
-
-
-def test_drain_pending_head_reports_stalled_worker(monkeypatch):
-    import multiprocessing as mp
-
-    monkeypatch.setattr(renderer, "_MULTIPROC_POLL_INTERVAL_S", 0.01)
-
-    class _StalledResult:
-        def get(self, timeout=None):
-            raise mp.TimeoutError()
-
-    pending = deque([_StalledResult()])
-    with pytest.raises(ProcessingError) as excinfo:
-        _drain_pending_head(pending, 0.05)
-    assert "无响应" in str(excinfo.value)
-    assert not pending
-
-
-def test_drain_pending_head_responds_to_cancel(monkeypatch):
-    import multiprocessing as mp
-
-    monkeypatch.setattr(renderer, "_MULTIPROC_POLL_INTERVAL_S", 0.01)
-
-    class _StalledResult:
-        def get(self, timeout=None):
-            raise mp.TimeoutError()
-
-    cancel_calls = {"count": 0}
-
-    def should_cancel() -> bool:
-        cancel_calls["count"] += 1
-        return cancel_calls["count"] >= 2
-
-    pending = deque([_StalledResult()])
-    # 等待期间取消应立即生效，而不是等到停滞截止才被外层发现
-    with pytest.raises(ExportCancelled):
-        _drain_pending_head(pending, 60.0, should_cancel=should_cancel)
-    assert cancel_calls["count"] >= 2
-
-
-def test_drain_pending_head_polls_until_result_arrives(monkeypatch):
-    import multiprocessing as mp
-
-    monkeypatch.setattr(renderer, "_MULTIPROC_POLL_INTERVAL_S", 0.01)
-
-    class _LateResult:
-        def __init__(self):
-            self.calls = 0
-
-        def get(self, timeout=None):
-            self.calls += 1
-            if self.calls < 3:
-                raise mp.TimeoutError()
-            return b"blob"
-
-    result = _LateResult()
-    pending = deque([result])
-    assert _drain_pending_head(pending, 60.0) == b"blob"
-    assert result.calls == 3
-
-
-def test_drain_pending_head_wraps_worker_exceptions(monkeypatch):
-    monkeypatch.setattr(renderer, "_MULTIPROC_POLL_INTERVAL_S", 0.01)
-
-    class _MemoryErrorResult:
-        def get(self, timeout=None):
-            raise MemoryError("cannot allocate QImage")
-
-    pending = deque([_MemoryErrorResult()])
-    # worker 内原样冒泡的 MemoryError 不是 ProcessingError/OSError，会绕过
-    # ffmpeg 清理分支；必须包装成 ProcessingError 走统一清理
-    with pytest.raises(ProcessingError) as excinfo:
-        _drain_pending_head(pending, 60.0)
-    assert "渲染 worker 异常" in str(excinfo.value)
-    assert "MemoryError" in str(excinfo.value)
-    assert isinstance(excinfo.value.__cause__, MemoryError)
-
-
-def test_multiprocess_writer_releases_blob_before_next_dispatch(monkeypatch, tmp_path):
-    # 消费者侧 blob 引用必须在下一次取结果前释放，否则瞬态峰值是
-    # (window+1)×chunk 而不是声明的 window×chunk（8K 下差 ~127MiB）
-    import gc
-    import weakref
-
-    class _Blob:
-        """支持 buffer 协议（可直接 += 进 bytearray）且可 weakref 的 blob 替身。"""
-
-        def __init__(self, payload: bytes):
-            self._payload = payload
-
-        def __buffer__(self, flags: int = 0) -> memoryview:
-            return memoryview(self._payload)
-
-    job = replace(_job(tmp_path), width=2, height=2, fps=2, duration_ms=1000)
-    total = _frame_count(job.duration_ms, job.fps)
-    alive: dict[int, weakref.ref] = {}
-    violations: list[int] = []
-
-    def make_blob(index: int) -> "_Blob":
-        blob = _Blob(b"x" * 8)
-        alive[index] = weakref.ref(blob)
-        return blob
-
-    def fake_iter(
-        pool,
-        task_fn,
-        tasks,
-        *,
-        window,
-        stall_timeout_s,
-        should_cancel=None,
-        monitor=None,
-        progress_counter=None,
-    ):
-        for index, _task in enumerate(tasks):
-            if index:
-                gc.collect()
-                if alive[index - 1]() is not None:
-                    violations.append(index - 1)
-            # 直接 yield 表达式：生成器帧不能持有 blob 局部引用，否则
-            # 消费者释放后仍会被本测试误报为泄漏
-            yield make_blob(index)
-
-    monkeypatch.setattr(renderer, "_iter_ordered_pool_results", fake_iter)
-    proc = _CollectProcess()
-    renderer._write_frames_multiprocess(proc, job, 0, job.height, total, 2, None, None)
-    assert violations == []
-    assert len(proc.stdin.data) > 0  # 假 blob 为 8 字节，只验证确有数据流过
 
 
 def test_render_processing_error_cleans_up_ffmpeg_and_output(monkeypatch, tmp_path):
@@ -3075,9 +1259,8 @@ def test_render_processing_error_cleans_up_ffmpeg_and_output(monkeypatch, tmp_pa
         process.stdin.write(b"partial")
         raise ProcessingError("渲染 worker 超过 60s 无响应")
 
-    monkeypatch.setenv("KROK_SUBTITLE_RENDER_STRIP", "0")
     monkeypatch.setattr(renderer, "find_tool", lambda _name, _ffmpeg_dir=None: "ffmpeg")
-    monkeypatch.setattr(renderer, "_write_frames_single", stall_writer)
+    monkeypatch.setattr(renderer, "_write_frames_skia", stall_writer)
     monkeypatch.setattr(
         renderer.subprocess,
         "Popen",
@@ -3098,7 +1281,7 @@ def test_render_progress_callback_error_cleans_up(monkeypatch, tmp_path):
     fake_process = _FakeRenderProcess(job.output_path)
     job.output_path.write_bytes(b"partial")
 
-    def writer(process, _job, strip_top, render_h, total_frames, should_cancel, on_progress):
+    def writer(process, _job, total_frames, _renderer_path, should_cancel, on_progress, _logger=None):
         process.stdin.write(b"partial")
         if on_progress is not None:
             on_progress(1, total_frames)
@@ -3106,9 +1289,8 @@ def test_render_progress_callback_error_cleans_up(monkeypatch, tmp_path):
     def failing_progress(_done, _total):
         raise RuntimeError("Qt 对象已销毁")
 
-    monkeypatch.setenv("KROK_SUBTITLE_RENDER_STRIP", "0")
     monkeypatch.setattr(renderer, "find_tool", lambda _name, _ffmpeg_dir=None: "ffmpeg")
-    monkeypatch.setattr(renderer, "_write_frames_single", writer)
+    monkeypatch.setattr(renderer, "_write_frames_skia", writer)
     monkeypatch.setattr(
         renderer.subprocess,
         "Popen",
@@ -3235,32 +1417,6 @@ def test_validate_render_job_transparent_requires_audio_source_video(tmp_path):
         validate_render_job(job)
 
 
-def test_build_render_command_transparent_strip_keeps_full_canvas_base(tmp_path):
-    job = _format_job(tmp_path, "mov_transparent")
-
-    command = build_render_command_contract("ffmpeg", job, strip=(40, 60))
-
-    # 条带优化只缩小 pipe 高度；透明底图仍是全画布，overlay 摆回原位。
-    assert "320x60" in command
-    fg = command[command.index("-filter_complex") + 1]
-    assert "color=c=black@0.0:s=320x180:r=60" in fg
-    assert "overlay=0:40:format=auto" in fg
-
-
-def test_build_render_command_transparent_bands_drop_background_input(tmp_path):
-    job = replace(
-        _band_job(tmp_path), output_format="png_transparent", output_path=tmp_path / "seq"
-    )
-
-    command = build_render_command_contract("ffmpeg", job, bands=[(0, 40), (600, 60)])
-
-    fg = command[command.index("-filter_complex") + 1]
-    assert "[1:v:0]" not in fg
-    assert "color=c=black@0.0:s=320x720" in fg
-    assert "split=2[p0][p1]" in fg
-    assert "[bg][c0]overlay=0:0" in fg
-
-
 def test_sequence_output_pattern_escapes_literal_percent():
     from krok_helper.subtitle_render.engine.export.export_command import (
         sequence_output_pattern,
@@ -3331,10 +1487,9 @@ def test_incomplete_sequence_cleanup_keeps_unrelated_files(tmp_path):
 
 
 def _patch_render_single(monkeypatch, fake_process, writer=None):
-    monkeypatch.setenv("KROK_SUBTITLE_RENDER_STRIP", "0")
     monkeypatch.setattr(renderer, "find_tool", lambda _name, _ffmpeg_dir=None: "ffmpeg")
     if writer is not None:
-        monkeypatch.setattr(renderer, "_write_frames_single", writer)
+        monkeypatch.setattr(renderer, "_write_frames_skia", writer)
     monkeypatch.setattr(
         renderer.subprocess, "Popen", lambda *args, **kwargs: fake_process
     )
@@ -3389,7 +1544,7 @@ def test_render_png_sequence_cancel_cleans_partial_frames(monkeypatch, tmp_path)
         _format_job(tmp_path, "png_transparent"), width=2, height=2, fps=2, duration_ms=1000
     )
 
-    def writer(process, _job, strip_top, render_h, total_frames, should_cancel, on_progress):
+    def writer(process, _job, total_frames, _renderer_path, should_cancel, on_progress, _logger=None):
         process.stdin.write(b"p")
         # 模拟 ffmpeg 已经落了两帧半成品
         for index in (1, 2):
@@ -3437,8 +1592,6 @@ def test_build_render_command_mov_qtrle_uses_animation_codec(tmp_path):
 def test_render_reports_stage_progress_logs(monkeypatch, tmp_path, qapp):
     """准备/收尾各阶段要有状态日志，长导出不能只显示「正在准备…」。"""
 
-    monkeypatch.setenv("KROK_SUBTITLE_RENDER_STRIP", "1")
-    monkeypatch.setenv("KROK_SUBTITLE_RENDER_BANDS", "0")
     job = replace(
         _format_job(tmp_path, "mov_transparent"),
         width=320,
@@ -3454,9 +1607,7 @@ def test_render_reports_stage_progress_logs(monkeypatch, tmp_path, qapp):
 
     render_subtitle_video(job, logger=logs.append)
 
-    assert any("准备：预扫字幕渲染范围" in line for line in logs)
-    assert any("预扫字幕渲染范围（" in line for line in logs)  # 百分比进度行
-    assert any("单进程渲染" in line for line in logs)
+    assert any("Skia 导出" in str(line) for line in logs)
     assert any("帧已全部提交" in line for line in logs)
 
 
@@ -3524,7 +1675,6 @@ def test_title_ir_carries_the_before_state_snapshot_as_one_state() -> None:
     from krok_helper.subtitle_render.domain.models import (
         SubtitleStyleScheme,
         TITLE_SCHEME_NAME,
-        TITLE_SCHEME_NAME as _TITLE,
         Style,
         TimingTrack,
         TitleOverlay,
@@ -3618,9 +1768,8 @@ def test_title_ir_carries_layout_space_width_and_biting() -> None:
 def test_render_reports_a_skia_failure_without_falling_back_to_the_old_renderer(monkeypatch, tmp_path):
     from krok_helper.subtitle_render.native import skia_backend
 
-    job = replace(_job(tmp_path), width=2, height=2, fps=2, duration_ms=1000, use_skia_backend=True)
+    job = replace(_job(tmp_path), width=2, height=2, fps=2, duration_ms=1000)
     processes = []
-    writes = []
 
     def popen(*_args, **_kwargs):
         processes.append(_FakeRenderProcess(job.output_path))
@@ -3629,19 +1778,12 @@ def test_render_reports_a_skia_failure_without_falling_back_to_the_old_renderer(
     def reject(*_args, **_kwargs):
         raise skia_backend.SkiaSceneUnsupportedError("Skia 暂不支持当前工程：测试")
 
-    def fake_write_frames_single(*_args, **_kwargs):
-        writes.append(True)
-
-    monkeypatch.setenv("KROK_SUBTITLE_RENDER_STRIP", "0")
     monkeypatch.setattr(renderer, "find_tool", lambda _name, _ffmpeg_dir=None: "ffmpeg")
-    monkeypatch.setattr(skia_backend, "resolve_skia_renderer_path", lambda: tmp_path / "skia-sidecar")
-    monkeypatch.setattr(renderer, "_write_frames_native", reject)
-    monkeypatch.setattr(renderer, "_write_frames_single", fake_write_frames_single)
+    monkeypatch.setattr(renderer, "_write_frames_skia", reject)
     monkeypatch.setattr(renderer.subprocess, "Popen", popen)
 
     with pytest.raises(ProcessingError) as failure:
         render_subtitle_video(job, logger=lambda _line: None)
 
     assert "Skia 字幕导出失败" in str(failure.value) and "测试" in str(failure.value)
-    assert writes == []
     assert len(processes) == 1

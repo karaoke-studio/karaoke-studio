@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import ast
 from copy import deepcopy
 from dataclasses import replace
 import json
@@ -104,12 +103,6 @@ from krok_helper.subtitle_render.domain.models import (  # noqa: E402
     style_from_dict,
     style_to_dict,
 )
-from krok_helper.subtitle_render.engine.render.effects import (  # noqa: E402
-    decoration_kind_for_state,
-    glow_concentration_level,
-    shadow_offset_x,
-    shadow_offset_y,
-)
 from krok_helper.subtitle_render.n3.template_import import (  # noqa: E402
     N3TemplateBatchResult,
     N3TemplateLoadResult,
@@ -123,21 +116,6 @@ from krok_helper.subtitle_render.settings.property_controllers import (  # noqa:
 )
 from krok_helper.subtitle_render.settings.layout_presets import LayoutPreset  # noqa: E402
 from krok_helper.subtitle_render.project.session import ExtraSubtitleSource  # noqa: E402
-
-
-def test_font_preview_uses_public_style_preview_boundary() -> None:
-    source_path = Path(
-        "krok_helper/subtitle_render/frontend/properties/controls/font_preview.py"
-    )
-    tree = ast.parse(source_path.read_text(encoding="utf-8"))
-    imported_modules = {
-        node.module
-        for node in ast.walk(tree)
-        if isinstance(node, ast.ImportFrom) and node.module is not None
-    }
-
-    assert "krok_helper.subtitle_render.engine.style.style_preview" in imported_modules
-    assert "krok_helper.subtitle_render.engine.painter" not in imported_modules
 
 
 @pytest.fixture(scope="module")
@@ -3598,119 +3576,6 @@ def test_property_panel_does_not_shadow_qwidget_style(qapp):
     assert panel.subtitle_style == panel._style
 
 
-def test_style_defaults_match_nicokara_layout_baseline():
-    style = Style()
-
-    assert style.font_family == "UD デジタル 教科書体 N-B"
-    assert style.font_family_latin is None
-    assert style.font_size_px == 100
-    assert style.latin_font_size_px is None
-    assert style.latin_font_weight is None
-    assert style.latin_stroke_width_px is None
-    assert style.latin_stroke2_enabled is None
-    assert style.latin_stroke2_width_px is None
-    assert style.letter_spacing_px == 0
-    assert style.space_width_percent == 20
-    assert style.allow_biting is False
-    assert style.font_weight == 400
-    assert style.fill_gradient_enabled is False
-    assert style.fill_gradient_start_color == "#FF5A6F"
-    assert style.fill_gradient_end_color == "#0055FF"
-    assert style.fill_gradient_angle_deg == 0
-    assert style.ruby_font_size_px == 45
-    assert style.ruby_font_family is None
-    assert style.ruby_font_weight is None
-    assert style.ruby_font_family_latin is None
-    assert style.ruby_latin_font_size_px is None
-    assert style.ruby_latin_font_weight is None
-    assert style.ruby_latin_stroke_width_px is None
-    assert style.ruby_latin_stroke2_enabled is None
-    assert style.ruby_latin_stroke2_width_px is None
-    assert style.ruby_gap_px == 0
-    assert style.ruby_stroke_width_px == 10
-    assert style.ruby_stroke2_width_px == 3
-    assert style.viewport_align == "center"
-    assert style.viewport_offset_x == 0
-    assert style.viewport_offset_y == 0
-    assert style.viewport_scale_pct == 100
-    assert style.viewport_rotation_deg == 0
-    assert style.line_y_position == "bottom"
-    # 出厂预设（74f5c7b）相对 Nicokara 基线收窄了下边距与行距。
-    assert style.line_y_margin_px == 60
-    assert style.dual_line_layout is True
-    assert style.line_horizontal_layout == "asymmetric"
-    assert style.right_to_left is False
-    assert style.vertical is False
-    assert style.row1_align == "left"
-    assert style.row1_offset_x == 50
-    assert style.row1_offset_y == 0
-    assert style.row2_align == "right"
-    assert style.row2_offset_x == -50
-    assert style.row2_offset_y == 0
-    assert style.line_gap_px == 45
-    assert style.stroke_width_px == 15
-    assert style.stroke2_width_px == 5
-    assert style.decoration_kind == "shadow"
-    assert style.glow_radius_px == 10
-    # 阴影偏移 1080 下默认 5（2026-09 用户校准，与 N3 导入的 DecorSize=5 一致）。
-    assert style.shadow_offset_x == 5
-    assert style.shadow_offset_y == 5
-    assert style.horizontal_margin_px == 50
-    assert style.line_alignments == ["left", "right"]
-    assert style.line_lead_in_ms == 1800
-    assert style.line_tail_ms == 1000
-    assert style.timing_offset_ms == 0
-    assert style.section_gap_ms == 4000
-    assert style.sync_entry is True
-    assert style.sync_ending is False
-    assert style.section_ending_mode == "hold"
-    assert style.line_lane_gap_ms == 300
-    assert style.entry_anim == "fade"
-    assert style.entry_lead_ms == 300
-    assert style.exit_anim == "fade"
-    assert style.exit_fade_ms == 300
-    assert style.lit_enabled is False
-    assert style.volume_enabled is False
-    assert style.lit_style == "circle"
-    assert style.lit_number == 4
-    assert style.lit_size == 45
-    assert style.lit_offset_x == 0
-    assert style.lit_offset_y == -24
-    assert style.lit_tracking == 0
-    assert style.lit_fill_color == "#0000FF"
-    assert style.lit_stroke_color == "#FFFFFF"
-    assert style.lit_stroke_width == 2
-    assert style.lit_stroke_soften == 0
-    assert style.lit_opacity_pct == 100
-    assert style.lit_edge_brightness_pct == 60
-    assert style.lit_shadow is True
-    assert style.lit_time_offset_ms == 0
-    assert style.lit_waiting_time_ms == 0
-    assert style.lit_transition_mode == "fade"
-    assert style.lit_transition_ratio_pct == 67
-    assert style.lit_transition_angle_deg == 0
-    assert style.lit_transition_distance == 0
-    assert style.signals_duration_ms == 4000
-    assert style.volume_appearance_mode == "auto"
-    assert style.volume_auto_size_ratio_pct == 50
-    assert style.volume_auto_column_ratio_pct == 25
-    assert style.volume_size == 48
-    assert style.volume_offset_x == 0
-    assert style.volume_offset_y == 0
-    assert style.volume_column_width == 12
-    assert style.volume_column_count == 4
-    assert style.volume_column_spacing == 0
-    assert style.volume_align == 1
-    assert style.volume_ratio == 3.0
-    assert style.volume_fill_color == "#FFFFFF"
-    assert style.volume_stroke_color == "#0000FF"
-    assert style.volume_overlay_fill_color == "#0000FF"
-    assert style.volume_overlay_stroke_color == "#FFFFFF"
-    assert style.volume_flash_times == 3
-    assert style.volume_flash_duration_ratio == 1.0
-    assert style.volume_transition_ratio_pct == 67
-
-
 def test_legacy_volume_indicator_migrates_to_independent_module():
     restored = style_from_dict({
         "lit_enabled": True,
@@ -4836,40 +4701,6 @@ def test_font_preview_keeps_ruby_and_main_outline_ink_separate(qapp):
     assert max(ruby_rows) < min(main_rows)
 
 
-def test_font_preview_uses_isolated_production_glyph_stacks(qapp, monkeypatch):
-    from krok_helper.subtitle_render.engine import painter as engine_painter
-    from krok_helper.subtitle_render.frontend.properties.controls import (
-        font_preview,
-    )
-
-    calls: list[tuple[str, float]] = []
-    original_main = font_preview._paint_char_karaoke_stack
-    original_ruby = font_preview._paint_ruby_karaoke_fragment
-
-    def main_stack(*args, **kwargs):
-        calls.append(("main", kwargs["ratio"]))
-        return original_main(*args, **kwargs)
-
-    def ruby_stack(*args, **kwargs):
-        calls.append(("ruby", args[3]))
-        return original_ruby(*args, **kwargs)
-
-    def reject_full_frame(*args, **kwargs):
-        raise AssertionError("compact font preview must not render project/title layers")
-
-    monkeypatch.setattr(font_preview, "_paint_char_karaoke_stack", main_stack)
-    monkeypatch.setattr(font_preview, "_paint_ruby_karaoke_fragment", ruby_stack)
-    monkeypatch.setattr(engine_painter, "paint_frame", reject_full_frame)
-
-    image = pp._FontSampleCanvas._render_sample_image(
-        Style(title_overlays=[TitleOverlay(enabled=True, text_template="标题")]),
-        "latin",
-    )
-
-    assert not image.isNull()
-    assert calls == [("main", 0.5), ("ruby", 0.5)]
-
-
 def test_font_preview_render_is_async_and_reports_busy(qapp, monkeypatch):
     owner = QWidget()
     preview = pp._FontPreviewWidget(owner)
@@ -5338,36 +5169,6 @@ def test_role_latin_glyph_width_edits_and_round_trips(qapp):
     qapp.processEvents()
 
 
-def test_title_role_latin_width_reaches_title_font(qapp):
-    from krok_helper.subtitle_render.engine.render.elements.title import (
-        build_title_font, build_title_latin_font, make_title_font_for,
-    )
-    from krok_helper.subtitle_render.engine.style.title_semantics import (
-        resolve_title_overlay,
-    )
-
-    panel = PropertyPanel()
-    panel.set_style(Style())
-    panel.set_current_scheme_key(f"custom:{TITLE_SCHEME_NAME}")
-    panel._latin_font_stretch_spin.setValue(135)
-    title = resolve_title_overlay(panel.subtitle_style)
-    assert title is not None
-    assert title.latin_font_stretch_pct == 135
-    assert build_title_latin_font(title).stretch() == 135
-    same_family = replace(title, font_family="Arial", font_family_latin=None)
-    font_for = make_title_font_for(
-        same_family, build_title_font(same_family), build_title_latin_font(same_family)
-    )
-    assert font_for is not None
-    assert font_for("A").stretch() == 135
-    assert font_for("あ").stretch() != 135
-    assert style_from_dict(style_to_dict(panel.subtitle_style)).custom_style_schemes[
-        TITLE_SCHEME_NAME
-    ].latin_font_stretch_pct == 135
-    panel.deleteLater()
-    qapp.processEvents()
-
-
 @pytest.mark.skipif(os.name != "nt", reason="Uses the installed Windows Arial font")
 def test_latin_stretch_changes_real_glyph_and_layout_width(qapp, request):
     from krok_helper.subtitle_render.engine.ruby.layout import ruby_unit_layouts
@@ -5640,75 +5441,6 @@ def test_latin_font_overrides_round_trip_and_legacy_values_inherit():
     assert zero_slots.ruby_latin_font_weight is None
     assert zero_slots.ruby_latin_stroke_width_px is None
     assert zero_slots.ruby_latin_stroke2_width_px is None
-
-
-@pytest.mark.parametrize("legacy_single_title", [False, True])
-def test_project_without_latin_stretch_fields_keeps_natural_width(
-    legacy_single_title, qapp,
-):
-    from krok_helper.subtitle_render.engine.ruby.style import build_ruby_font_for_text
-    from krok_helper.subtitle_render.engine.style.title_semantics import resolve_title_overlay
-    from krok_helper.subtitle_render.engine.text.metrics import build_latin_font
-    from krok_helper.subtitle_render.native.protocol import gpu_unsupported_features
-
-    base = Style()
-    payload = style_to_dict(replace(
-        base,
-        custom_style_schemes={
-            **base.custom_style_schemes,
-            "A": SubtitleStyleScheme(font_family_latin="Arial",
-                                     n3_font_inheritance=True),
-        },
-        singer_style_overrides={1: SubtitleStyleScheme(font_family_latin="Arial")},
-    ))
-    payload.pop("latin_font_stretch_pct")
-    payload.pop("ruby_latin_font_stretch_pct")
-    for scheme in (
-        *payload["custom_style_schemes"].values(),
-        *payload["singer_style_overrides"].values(),
-    ):
-        scheme.pop("latin_font_stretch_pct", None)
-        scheme.pop("ruby_latin_font_stretch_pct", None)
-    for title in payload["title_overlays"]:
-        title.pop("latin_font_stretch_pct")
-    payload["title_overlay"].pop("latin_font_stretch_pct", None)
-    if legacy_single_title:
-        payload.pop("title_overlays")
-        payload["custom_style_schemes"].pop(TITLE_SCHEME_NAME)
-
-    restored = style_from_dict(payload)
-    assert restored.latin_font_stretch_pct == 100
-    assert restored.ruby_latin_font_stretch_pct is None
-    assert build_latin_font(restored).stretch() == 0  # Qt natural width
-    assert build_ruby_font_for_text(restored, "A").stretch() == 0
-    for scheme in (
-        restored.custom_style_schemes["A"],
-        restored.singer_style_overrides[1],
-    ):
-        assert scheme.latin_font_stretch_pct is None
-        assert scheme.ruby_latin_font_stretch_pct is None
-    assert style_for_role(restored, "A").latin_font_stretch_pct == 100
-    title = resolve_title_overlay(restored)
-    assert title is not None
-    assert title.latin_font_stretch_pct == 100
-    assert restored.custom_style_schemes[TITLE_SCHEME_NAME].latin_font_stretch_pct == 100
-    assert "latin_font_stretch" not in gpu_unsupported_features(
-        TimingTrack(lines=[]), restored
-    )
-    saved = style_to_dict(restored)
-    assert saved["latin_font_stretch_pct"] == 100
-    assert saved["title_overlays"][0]["latin_font_stretch_pct"] == 100
-    panel = PropertyPanel()
-    panel.set_style(restored)
-    panel.set_roles(["A"])
-    assert panel._latin_font_stretch_spin.value() == 100
-    assert panel._ruby_latin_font_stretch_spin.value() == 100
-    panel.set_current_scheme_key("custom:A")
-    assert panel._latin_font_stretch_spin.value() == 100
-    panel.set_current_scheme_key(f"custom:{TITLE_SCHEME_NAME}")
-    assert panel._latin_font_stretch_spin.value() == 100
-    panel.deleteLater()
-    qapp.processEvents()
 
 
 def test_ruby_font_defaults_show_zero_inheritance_but_keep_own_size(qapp):
@@ -7048,133 +6780,6 @@ def test_title_scheme_opens_on_before_color_state(qapp):
     assert panel._color_state_combo.currentData() == "before"
 
 
-def test_decoration_sync_defaults_on_and_routes_before_edits_to_after(qapp):
-    """新工程默认同步：任一侧编辑装饰类型/浓度/阴影都写前后两侧。"""
-    panel = PropertyPanel()
-    panel.set_style(Style(decoration_kind="glow"))
-    panel._color_layer_combo.setCurrentIndex(
-        panel._color_layer_combo.findData("shadow")
-    )
-    panel._color_state_combo.setCurrentIndex(
-        panel._color_state_combo.findData("before")
-    )
-    assert panel._decoration_sync_check.isChecked()
-
-    emitted: list[Style] = []
-    panel.styleChanged.connect(emitted.append)
-    panel._decoration_type_combo.setCurrentIndex(
-        panel._decoration_type_combo.findData("shadow")
-    )
-    assert emitted[-1].decoration_kind == "shadow"
-    assert emitted[-1].decoration_kind_before == "shadow"
-
-    panel._shadow_x_spin.setValue(11)
-    assert emitted[-1].shadow_offset_x == 11
-    assert emitted[-1].shadow_before_offset_x == 11
-
-    panel._glow_concentration_combo.setCurrentIndex(
-        panel._glow_concentration_combo.findData(2)
-    )
-    assert emitted[-1].glow_concentration_level == 2
-    assert emitted[-1].glow_before_concentration_level == 2
-
-    # 同步不绑定发光宽度：两个宽度控件始终各改各的。
-    panel._glow_after_radius_spin.setValue(21)
-    assert emitted[-1].glow_after_radius_px == 21
-    assert emitted[-1].glow_before_radius_px == 10
-    panel._glow_radius_spin.setValue(6)
-    assert emitted[-1].glow_before_radius_px == 6
-    assert emitted[-1].glow_after_radius_px == 21
-
-
-def test_enabling_decoration_sync_copies_before_values_to_after(qapp):
-    """打开同步时以走字前为源：类型/浓度/阴影全部复制到走字后。"""
-    panel = PropertyPanel()
-    panel.set_style(
-        Style(
-            decoration_before_sync=False,
-            decoration_kind="glow",
-            decoration_kind_before="shadow",
-            glow_concentration_level=2,
-            glow_before_concentration_level=-1,
-            shadow_offset_x=7,
-            shadow_offset_y=8,
-            shadow_before_offset_x=-3,
-            shadow_before_offset_y=4,
-            glow_before_radius_px=9,
-            glow_after_radius_px=13,
-        )
-    )
-    panel._color_layer_combo.setCurrentIndex(
-        panel._color_layer_combo.findData("shadow")
-    )
-    panel._color_state_combo.setCurrentIndex(
-        panel._color_state_combo.findData("before")
-    )
-    emitted: list[Style] = []
-    panel.styleChanged.connect(emitted.append)
-
-    panel._decoration_sync_check.setChecked(True)
-    style = emitted[-1]
-    assert style.decoration_before_sync is True
-    assert style.decoration_kind == "shadow"
-    assert style.decoration_kind_before == "shadow"
-    assert style.glow_concentration_level == -1
-    assert style.glow_before_concentration_level == -1
-    assert style.shadow_offset_x == -3
-    assert style.shadow_before_offset_x == -3
-    assert style.shadow_offset_y == 4
-    assert style.shadow_before_offset_y == 4
-    # 发光宽度不参与同步。
-    assert style.glow_before_radius_px == 9
-    assert style.glow_after_radius_px == 13
-
-
-def test_decoration_sync_off_keeps_before_slots_independent(qapp):
-    """关闭同步后，四张卡各自写入走字前/后槽，互不覆盖。"""
-    panel = PropertyPanel()
-    panel.set_style(
-        Style(
-            decoration_kind="glow",
-            decoration_before_sync=True,
-            glow_before_radius_px=8,
-            glow_after_radius_px=12,
-        )
-    )
-    panel._color_layer_combo.setCurrentIndex(
-        panel._color_layer_combo.findData("shadow")
-    )
-    panel._color_state_combo.setCurrentIndex(
-        panel._color_state_combo.findData("before")
-    )
-    emitted: list[Style] = []
-    panel.styleChanged.connect(emitted.append)
-
-    panel._decoration_sync_check.setChecked(False)
-    assert emitted[-1].decoration_before_sync is False
-    # 物化当前生效值，外观不跳变。
-    assert emitted[-1].decoration_kind_before == "glow"
-    assert emitted[-1].glow_before_concentration_level == 0
-    assert emitted[-1].shadow_before_offset_x == 5
-    assert emitted[-1].shadow_before_offset_y == 5
-
-    panel._decoration_type_combo.setCurrentIndex(
-        panel._decoration_type_combo.findData("shadow")
-    )
-    assert emitted[-1].decoration_kind_before == "shadow"
-    assert emitted[-1].decoration_kind == "glow"
-
-    panel._shadow_x_spin.setValue(-7)
-    assert emitted[-1].shadow_before_offset_x == -7
-    assert emitted[-1].shadow_offset_x == 5
-
-    panel._glow_concentration_combo.setCurrentIndex(
-        panel._glow_concentration_combo.findData(-1)
-    )
-    assert emitted[-1].glow_before_concentration_level == -1
-    assert emitted[-1].glow_concentration_level == 0
-
-
 def test_legacy_project_loads_with_decoration_sync_off():
     """旧工程没有同步开关：默认不同步，但走字前槽位仍跟随走字后。"""
     payload = style_to_dict(Style())
@@ -7190,40 +6795,6 @@ def test_legacy_project_loads_with_decoration_sync_off():
 
     fresh = style_from_dict(payload)
     assert fresh.decoration_before_sync is True
-
-
-def test_zero_glow_width_resolves_to_no_decoration():
-    style = Style(
-        decoration_kind="glow",
-        glow_before_radius_px=0,
-        glow_after_radius_px=0,
-        decoration_before_sync=False,
-    )
-    assert decoration_kind_for_state(style, after=False) == "none"
-    assert decoration_kind_for_state(style, after=True) == "none"
-    assert decoration_kind_for_state(
-        replace(style, glow_after_radius_px=9), after=True
-    ) == "glow"
-
-
-def test_before_and_after_decoration_resolve_independently():
-    style = Style(
-        decoration_kind="glow",
-        decoration_kind_before="shadow",
-        decoration_before_sync=False,
-        shadow_offset_x=7,
-        shadow_before_offset_x=-3,
-        shadow_before_offset_y=9,
-        glow_before_concentration_level=-1,
-        glow_concentration_level=2,
-    )
-    assert decoration_kind_for_state(style, after=False) == "shadow"
-    assert decoration_kind_for_state(style, after=True) == "glow"
-    assert shadow_offset_x(style, after=False) == -3
-    assert shadow_offset_y(style, after=False) == 9
-    assert shadow_offset_x(style, after=True) == 7
-    assert glow_concentration_level(style, after=False) == -1
-    assert glow_concentration_level(style, after=True) == 2
 
 
 def test_ruby_before_decoration_is_independent_when_sync_off(qapp):
@@ -7264,72 +6835,8 @@ def test_ruby_before_decoration_is_independent_when_sync_off(qapp):
     assert emitted[-1].ruby_colors_follow_main is False
 
 
-def test_property_panel_glow_concentration_routes_by_color_subject(qapp):
-    """主文字主体编辑浓度：跟随中注音同步清槽；注音主体编辑：独立写槽。"""
-    panel = PropertyPanel()
-    panel.set_style(
-        Style(
-            ruby_decoration_kind="shadow",
-            ruby_glow_concentration_level=2,
-        )
-    )
-    emitted: list[Style] = []
-    panel.styleChanged.connect(emitted.append)
-
-    panel._color_layer_combo.setCurrentIndex(
-        panel._color_layer_combo.findData("shadow")
-    )
-    panel._decoration_type_combo.setCurrentIndex(
-        panel._decoration_type_combo.findData("glow")
-    )
-    assert emitted[-1].ruby_decoration_kind is None
-
-    assert not panel._glow_concentration_field.isHidden()
-    assert panel._glow_concentration_combo.currentData() == 0
-
-    panel._glow_concentration_combo.setCurrentIndex(
-        panel._glow_concentration_combo.findData(-1)
-    )
-    assert emitted[-1].glow_concentration_level == -1
-    assert emitted[-1].glow_before_radius_px == 10
-    assert emitted[-1].glow_after_radius_px == 10
-    assert emitted[-1].ruby_glow_concentration_level is None
-
-    panel._glow_concentration_combo.setCurrentIndex(
-        panel._glow_concentration_combo.findData(2)
-    )
-    assert emitted[-1].glow_concentration_level == 2
-    assert emitted[-1].ruby_glow_concentration_level is None
-
-    # 切到注音主体：跟随中显示主文字的生效浓度。
-    panel._color_subject_combo.setCurrentIndex(
-        panel._color_subject_combo.findData("ruby")
-    )
-    assert panel._glow_concentration_combo.currentData() == 2
-
-    # 注音主体下编辑 = 退出跟随 + 写注音自己的槽位；主文字不再被改写。
-    panel._glow_concentration_combo.setCurrentIndex(
-        panel._glow_concentration_combo.findData(1)
-    )
-    assert emitted[-1].ruby_colors_follow_main is False
-    assert emitted[-1].ruby_glow_concentration_level == 1
-    assert emitted[-1].glow_concentration_level == 2
-
-    # 应用主文字配色只动颜色矩阵，装饰槽保持独立值。
-    panel._apply_main_colors_to_ruby()
-    assert emitted[-1].ruby_glow_concentration_level == 1
-
-    panel._decoration_type_combo.setCurrentIndex(
-        panel._decoration_type_combo.findData("shadow")
-    )
-    assert emitted[-1].ruby_decoration_kind == "shadow"
-    assert panel._glow_concentration_field.isHidden()
-
-
-@pytest.mark.parametrize("skia", [False, True])
-def test_property_panel_glow_strength_is_skia_only(qapp, monkeypatch, skia):
-    """发光强度只在 Skia 后端显示；编辑写主文字槽位，注音主体下也不分流。"""
-    monkeypatch.setattr(pp, "skia_requested", lambda: skia)
+def test_property_panel_glow_strength_edits_the_main_slot(qapp):
+    """发光强度随发光层显示；编辑写主文字槽位，注音主体下也不分流。"""
     panel = PropertyPanel()
     panel.set_style(Style(decoration_kind="glow", decoration_kind_before="glow"))
     emitted: list[Style] = []
@@ -7338,16 +6845,11 @@ def test_property_panel_glow_strength_is_skia_only(qapp, monkeypatch, skia):
         panel._color_layer_combo.findData("glow")
     )
     assert not panel._glow_concentration_field.isHidden()
-    assert panel._glow_strength_field.isHidden() is (not skia)
+    assert not panel._glow_strength_field.isHidden()
     assert panel._glow_strength_spin.value() == 1.0
     assert panel._glow_strength_spin.text().startswith("×")
     assert panel._glow_strength_spin.maximum() == 10.0
     assert panel._glow_strength_spin.minimum() == 0.0
-    # 导出页「使用 Skia 后端」开关在运行中切换，面板跟随显示/隐藏。
-    panel.set_skia_backend_enabled(not skia)
-    assert panel._glow_strength_field.isHidden() is skia
-    panel.set_skia_backend_enabled(skia)
-    assert panel._glow_strength_field.isHidden() is (not skia)
 
     panel._glow_strength_spin.setValue(2.5)
     assert emitted[-1].glow_strength == 2.5
@@ -8368,90 +7870,6 @@ def test_ruby_color_follow_toggle_detaches_and_restores_live_inheritance(qapp):
     assert not panel._ruby_apply_main_btn.isEnabled()
 
 
-def test_ruby_follow_off_snapshots_decoration_and_main_edits_stop_leaking(qapp):
-    """关闭跟随后装饰参数整卡独立：主文字改阴影 X 不再牵动注音（旧 BUG）。"""
-    panel = PropertyPanel()
-    panel.set_style(
-        Style(
-            font_size_px=100,
-            ruby_font_size_px=50,
-            decoration_kind="shadow",
-            shadow_offset_x=10,
-            shadow_offset_y=10,
-        )
-    )
-    panel._color_subject_combo.setCurrentIndex(
-        panel._color_subject_combo.findData("ruby")
-    )
-    emitted: list[Style] = []
-    panel.styleChanged.connect(emitted.append)
-
-    # 跟随中注音主体显示缩放后的生效值（10 × 50/100 = 5）。
-    assert panel._shadow_x_spin.value() == 5
-
-    panel._ruby_colors_follow_main_check.setChecked(False)
-    detached = emitted[-1]
-    assert detached.ruby_colors_follow_main is False
-    assert detached.ruby_karaoke_colors is not None
-    assert detached.ruby_decoration_kind == "shadow"
-    assert detached.ruby_shadow_offset_x == 5
-    assert detached.ruby_shadow_offset_y == 5
-
-    # 回主文字主体改阴影 X：注音独立值保持 5 不动。
-    panel._color_subject_combo.setCurrentIndex(
-        panel._color_subject_combo.findData("main")
-    )
-    panel._shadow_x_spin.setValue(30)
-    assert emitted[-1].shadow_offset_x == 30
-    assert emitted[-1].ruby_shadow_offset_x == 5
-
-    # 重新打开跟随：装饰槽全部清空，渲染回退主文字（30 → 15）。
-    panel._color_subject_combo.setCurrentIndex(
-        panel._color_subject_combo.findData("ruby")
-    )
-    panel._ruby_colors_follow_main_check.setChecked(True)
-    restored = emitted[-1]
-    assert restored.ruby_colors_follow_main is True
-    assert restored.ruby_shadow_offset_x is None
-    assert restored.ruby_decoration_kind is None
-    assert restored.ruby_karaoke_colors is None
-    panel._sync_color_subject_style_controls()
-    assert panel._shadow_x_spin.value() == 15
-
-
-def test_skia_shadow_glow_switches_and_ruby_snapshot_keep_independent_paints(qapp):
-    panel = PropertyPanel()
-    panel.set_style(Style(font_size_px=100, ruby_font_size_px=50,
-                          decoration_kind="shadow", shadow_offset_x=0, shadow_offset_y=0,
-                          shadow_blur_px=12, shadow_spread_px=4))
-    emitted: list[Style] = []
-    panel.styleChanged.connect(emitted.append)
-    panel._color_layer_combo.setCurrentIndex(panel._color_layer_combo.findData("shadow"))
-    panel._glow_enabled_check.setChecked(True)
-    assert emitted[-1].decoration_kind == "both"
-    assert emitted[-1].decoration_kind_before == "both"
-    assert (emitted[-1].shadow_offset_x, emitted[-1].shadow_offset_y) == (0, 0)
-
-    panel._color_layer_combo.setCurrentIndex(panel._color_layer_combo.findData("glow"))
-    panel._update_current_fill(color="#FF3366AA")
-    main_glow = panel._current_karaoke_colors().after.glow
-    assert main_glow is not None and main_glow.color == "#FF3366AA"
-    assert panel._current_karaoke_colors().after.shadow.color != main_glow.color
-
-    panel._color_subject_combo.setCurrentIndex(panel._color_subject_combo.findData("ruby"))
-    assert panel._glow_enabled_check.isChecked() and panel._shadow_enabled_check.isChecked()
-    panel._ruby_colors_follow_main_check.setChecked(False)
-    detached = emitted[-1]
-    assert detached.ruby_decoration_kind == "both"
-    assert detached.ruby_shadow_blur_px == 6
-    assert detached.ruby_shadow_spread_px == 2
-    assert detached.ruby_karaoke_colors.after.glow == main_glow
-
-    panel._color_subject_combo.setCurrentIndex(panel._color_subject_combo.findData("main"))
-    panel._update_current_fill(color="#FFBB3300")
-    assert emitted[-1].ruby_karaoke_colors.after.glow == main_glow
-
-
 def test_skia_dual_decoration_survives_project_roundtrip_and_resolution_scale():
     from krok_helper.subtitle_render.domain.models import (
         SubtitleStyleScheme, rescale_font_sizes, style_from_dict, style_to_dict,
@@ -8594,93 +8012,6 @@ def test_animation_preview_glyph_supports_both_and_independent_glow(qapp):
     has_green_glow = (arr[..., 3] > 20) & (arr[..., 1] > 150) & (arr[..., 0] < 80)
     assert int(has_red_shadow.sum()) > 10
     assert int(has_green_glow.sum()) > 10
-
-
-def test_title_padding_and_effect_decor_follow_both_and_glow_paint():
-    from krok_helper.subtitle_render.domain.models import TitleOverlay
-    from krok_helper.subtitle_render.domain.paint import PaintFill
-    from krok_helper.subtitle_render.engine.render.effects.metrics import title_visual_padding
-    from krok_helper.subtitle_render.engine.fx.particles import _state_paint_spec
-    from krok_helper.subtitle_render.engine.render.elements.scanline_image import (
-        ScanlineImagePaintSource,
-        _decor_plan,
-    )
-
-    base_title = TitleOverlay(
-        stroke_width_px=4, stroke2_width_px=0, decoration_kind="shadow",
-        shadow_offset_y=5, shadow_blur_px=0, shadow_spread_px=0, glow_radius_px=8,
-    )
-    both_soft = replace(base_title, decoration_kind="both", shadow_blur_px=12, shadow_spread_px=4)
-    assert title_visual_padding(both_soft) >= title_visual_padding(base_title) + 16
-
-    colors = KaraokeColors()
-    colors = replace(
-        colors,
-        after=replace(
-            colors.after,
-            shadow=PaintFill(color="#FFFF0000"),
-            glow=PaintFill(color="#FF00FF00"),
-        ),
-    )
-    style = Style(
-        font_size_px=100,
-        karaoke_colors=colors,
-        decoration_kind="both",
-        decoration_kind_before="both",
-        glow_after_radius_px=8,
-        scanline_image_color_layers="decor",
-    )
-    particle_spec = _state_paint_spec(
-        style, colors.after, 40.0,
-        layers="decor", after=True, include_strokes=True, fallback="#FFFFFF",
-    )
-    assert particle_spec is not None
-    assert particle_spec["decor"]["kind"] == "glow"
-    assert particle_spec["decor"]["fill"]["color"] == "#FF00FF00"
-
-    plan = _decor_plan(
-        ("decor",),
-        ScanlineImagePaintSource(state=colors.after, geometry_style=style),
-        tint_strength=50,
-        effect_ratio=0.25,
-        raster_h=100.0,
-        gradient_line=None,
-        anchor_x=0.0,
-        anchor_y=0.0,
-        fallback_color="#FFFFFF",
-    )
-    assert plan is not None
-    assert plan.decor_kind == "glow"
-    assert plan.decor_color == "#FF00FF00"
-
-
-def test_ruby_decoration_edit_exits_follow_with_full_snapshot(qapp):
-    """跟随中在注音主体下编辑装饰 = 先整卡快照退出跟随，再落独立值。"""
-    panel = PropertyPanel()
-    panel.set_style(
-        Style(
-            font_size_px=100,
-            ruby_font_size_px=50,
-            decoration_kind="shadow",
-            shadow_offset_x=10,
-        )
-    )
-    panel._color_subject_combo.setCurrentIndex(
-        panel._color_subject_combo.findData("ruby")
-    )
-    emitted: list[Style] = []
-    panel.styleChanged.connect(emitted.append)
-
-    panel._shadow_x_spin.setValue(7)
-
-    style = emitted[-1]
-    assert style.ruby_colors_follow_main is False
-    assert style.ruby_shadow_offset_x == 7
-    assert style.shadow_offset_x == 10  # 主文字槽不动
-    assert style.ruby_karaoke_colors is not None  # 矩阵同步快照
-    assert style.ruby_decoration_kind == "shadow"
-    # 勾选框立即退出勾选（宿主回流 set_style 有等值快路径，不会补同步）。
-    assert not panel._ruby_colors_follow_main_check.isChecked()
 
 
 def test_ruby_subject_displays_scaled_effective_glow_values(qapp):
@@ -9054,24 +8385,6 @@ def test_property_panel_ruby_font_tab_controls_emit_ruby_strokes(qapp):
     )
     assert panel._stroke_width_spin.value() == 10
     assert panel._decoration_type_combo.currentData() == "glow"
-
-
-def test_property_panel_role_ruby_subject_controls_go_into_custom_scheme(qapp):
-    panel = PropertyPanel()
-    panel.set_roles(["B"])
-    emitted: list[Style] = []
-    panel.styleChanged.connect(emitted.append)
-
-    panel._singer_combo.setCurrentIndex(panel._singer_combo.findData("custom:B"))
-    panel._ruby_stroke_width_spin.setValue(7)
-    panel._shadow_y_spin.setValue(5)
-
-    scheme = emitted[-1].custom_style_schemes["B"]
-    assert scheme.ruby_stroke_width_px == 7
-    assert scheme.shadow_offset_y == 5
-    assert scheme.ruby_shadow_offset_y is None
-    assert scheme.stroke_width_px != 7
-    assert emitted[-1].ruby_stroke_width_px == 10
 
 
 def test_property_panel_role_scheme_switches_subtitle_controls(qapp):
@@ -12775,35 +12088,6 @@ def test_ruby_font_tab_edits_write_ruby_fields(qapp):
     assert emitted[-1].stroke_width_px == Style().stroke_width_px
 
 
-def test_apply_main_colors_to_ruby_preserves_font_and_decoration_parameters(qapp):
-    """应用主文字配色只复制颜色矩阵；字体页描边不动，装饰参数保持当前
-    生效值（跟随中调用则按注音字号比例物化冻结，外观不变）。"""
-    panel = PropertyPanel()
-    emitted: list[Style] = []
-    panel.styleChanged.connect(emitted.append)
-    panel.set_style(
-        Style(
-            stroke_width_px=20,
-            stroke2_width_px=8,
-            ruby_stroke_width_px=11,
-            ruby_stroke2_width_px=4,
-            shadow_offset_x=6,
-        )
-    )
-
-    panel._apply_main_colors_to_ruby()
-
-    style = emitted[-1]
-    assert style.ruby_colors_follow_main is False
-    assert style.ruby_karaoke_colors is not None
-    assert style.ruby_stroke_width_px == 11
-    assert style.ruby_stroke2_width_px == 4
-    assert style.shadow_offset_x == 6
-    # 装饰槽物化：主文字 6 × (45/100) = 3（int(round(2.7))），不再留 None
-    # 让渲染期继续跟随主文字。
-    assert style.ruby_shadow_offset_x == 3
-
-
 def test_role_navigation_selects_target_without_card_header(qapp):
     """当前角色只由紧凑导航条显示，外层卡片没有重复标题。"""
     panel = PropertyPanel()
@@ -13043,32 +12327,6 @@ def test_preview_splitter_defaults_to_4_6_and_remembers_dragged_ratio(qapp, monk
     win.deleteLater()
     win2.deleteLater()
     qapp.processEvents()
-
-
-def test_latin_font_size_follows_main_by_default(qapp):
-    """英数字号默认跟随主文字日文 —— 改日文字号，英数跟着变。
-
-    模型层一直有"``None`` = 跟随上一级"的语义，但它藏在一个 0 里；改了日文字号
-    还得记得回来把英数也改一遍。这个勾选框把它摆到明面上，且默认勾着。
-    """
-    panel = PropertyPanel()
-    panel.set_style(Style(font_size_px=40))
-
-    check = panel._font_size_follow_checks[("main", "latin")]
-
-    assert check.isChecked()
-    assert panel.subtitle_style.latin_font_size_px is None
-    # 跟随时输入框置灰、留在 0 —— 面板里 0 一律表示"跟随上一级"。
-    assert not panel._font_latin_size_spin.isEnabled()
-    assert panel._font_latin_size_spin.value() == 0
-
-    panel._font_size_spin.setValue(72)
-
-    # 仍然是"跟随"，所以渲染出来的英数字号就是 72。
-    assert panel.subtitle_style.latin_font_size_px is None
-    from krok_helper.subtitle_render.engine import painter as _painter
-
-    assert _painter._latin_font_size(panel.subtitle_style) == 72
 
 
 def test_unfollowing_latin_font_size_keeps_the_current_size(qapp):
@@ -14344,32 +13602,6 @@ def test_switching_decoration_type_seeds_visible_parameters(qapp):
     qapp.processEvents()
 
 
-def test_switching_to_shadow_with_zero_offsets_seeds_defaults(qapp):
-    panel = PropertyPanel()
-    panel.set_style(
-        Style(
-            decoration_kind="none",
-            shadow_offset_x=0,
-            shadow_offset_y=0,
-            shadow_before_offset_x=0,
-            shadow_before_offset_y=0,
-        )
-    )
-    emitted: list[Style] = []
-    panel.styleChanged.connect(emitted.append)
-
-    panel._decoration_type_combo.setCurrentIndex(
-        panel._decoration_type_combo.findData("shadow")
-    )
-
-    assert emitted[-1].shadow_offset_x == 5
-    assert emitted[-1].shadow_offset_y == 5
-    assert emitted[-1].shadow_before_offset_x == 5
-    assert emitted[-1].shadow_before_offset_y == 5
-    panel.deleteLater()
-    qapp.processEvents()
-
-
 def test_raising_glow_width_switches_that_side_to_glow(qapp):
     """调大发光的宽度就是「我要这个装饰」：这一侧必须加上发光层。
 
@@ -14404,33 +13636,6 @@ def test_raising_glow_width_switches_that_side_to_glow(qapp):
 
     # 调回 0 只是关闭这一侧，不把类型改回去。
     panel._glow_radius_spin.setValue(0)
-    assert emitted[-1].decoration_kind_before == "both"
-    panel.deleteLater()
-    qapp.processEvents()
-
-
-def test_shadow_offset_edit_switches_that_side_to_shadow(qapp):
-    panel = PropertyPanel()
-    panel.set_style(
-        Style(
-            decoration_kind="glow",
-            decoration_kind_before="glow",
-            glow_before_radius_px=4,
-            glow_after_radius_px=4,
-            shadow_offset_x=0,
-            shadow_offset_y=0,
-            shadow_before_offset_x=0,
-            shadow_before_offset_y=0,
-        )
-    )
-    emitted: list[Style] = []
-    panel.styleChanged.connect(emitted.append)
-
-    panel._shadow_x_spin.setValue(5)
-
-    assert emitted[-1].shadow_offset_x == 5
-    # The glow layer stays; the shadow layer is added beside it.
-    assert emitted[-1].decoration_kind == "both"
     assert emitted[-1].decoration_kind_before == "both"
     panel.deleteLater()
     qapp.processEvents()

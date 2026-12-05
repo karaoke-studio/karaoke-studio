@@ -122,7 +122,7 @@ class SkiaAsyncSubtitleRenderer(QObject):
         try:
             # GUI thread and synchronous: no set_state can interleave here.
             self.font_preparation_cache.clear()
-            prepare_fonts(state[0], state[1], state[2], use_skia_backend=True)
+            prepare_fonts(state[0], state[1], state[2])
         finally:
             with self._condition:
                 self._font_change_pending = False
@@ -367,7 +367,7 @@ class SkiaAsyncSubtitleRenderer(QObject):
                         continue
                     failed_version = version
                     _log.error(
-                        "Skia 预览失败（将通知界面回退旧渲染器）: stage=%s retries=%d "
+                        "Skia 预览失败（将通知界面报错）: stage=%s retries=%d "
                         "version=%s t_ms=%s target=%s selection=%s pid=%s elapsed=%.0fms "
                         "executable=%s err_type=%s err=%s",
                         stage,

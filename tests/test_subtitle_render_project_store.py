@@ -833,8 +833,6 @@ def test_app_output_preferences_are_separate_from_project_output_fields(bitrate,
         preset="slow",
         crf=99,
         bitrate_mbps=bitrate,
-        render_workers=7,
-        allowed_render_workers=(0, 4, 8),
     )
 
     assert output["future_key"] == "preserved"
@@ -843,7 +841,7 @@ def test_app_output_preferences_are_separate_from_project_output_fields(bitrate,
     assert output["directory_mode"] == "custom"
     assert output["crf"] == 18
     assert output["bitrate_mbps"] == expected_bitrate
-    assert output["render_workers"] == 0
+    assert "render_workers" not in output
     project_output = {
         "encoder_mode": "nvenc",
         "codec": "hevc",
@@ -910,8 +908,6 @@ def test_prepare_app_preferences_owns_the_complete_save_projection(assignment):
                 preset="slow",
                 crf=18,
                 bitrate_mbps=35,
-                render_workers=8,
-                allowed_render_workers=(0, 4, 8),
             ),
         ),
     )
@@ -930,7 +926,7 @@ def test_prepare_app_preferences_owns_the_complete_save_projection(assignment):
         assert "layout_assignment" not in defaults
     assert prepared.data["output"]["future_output"] == 3
     assert prepared.data["output"]["encoder_mode"] == "nvenc"
-    assert prepared.data["output"]["render_workers"] == 8
+    assert "render_workers" not in prepared.data["output"]
     # 完整偏好保存结果包含输入的 35 Mbps。
     assert prepared.data["output"]["bitrate_mbps"] == 35
     assert prepared.data["guide_replacement"]["marker"] == "「"
@@ -1510,7 +1506,6 @@ def test_window_save_new_open_round_trip(qapp, monkeypatch, tmp_path):
     win._style = Style(font_size_px=88, title_overlays=[TitleOverlay(enabled=True)])
     win._property_panel.set_style(win._style)
     win._export_crf_spin.setValue(23)
-    win._export_native_check.setChecked(True)
     win._mark_project_dirty()
     assert win._project_dirty is True
 
@@ -1532,7 +1527,6 @@ def test_window_save_new_open_round_trip(qapp, monkeypatch, tmp_path):
     assert win._style.font_size_px == 88
     assert win._style.title_overlays and win._style.title_overlays[0].enabled
     assert win._export_crf_spin.value() == 23
-    assert win._export_native_check.isChecked() is False
     # 加载过程中不应把项目标脏
     assert win._project_dirty is False
 
@@ -1617,9 +1611,6 @@ def test_new_project_reuses_last_export_settings_and_keeps_fixed_directory(
         win._export_preset_combo.findData("slow")
     )
     win._export_crf_spin.setValue(27)
-    win._export_render_workers_combo.setCurrentIndex(
-        win._export_render_workers_combo.findData(16)
-    )
     win._project_dirty = False
 
     win._new_project()
@@ -1633,7 +1624,6 @@ def test_new_project_reuses_last_export_settings_and_keeps_fixed_directory(
     assert win._export_codec_combo.currentData() == mw.CODEC_HEVC
     assert win._export_preset_combo.currentData() == "slow"
     assert win._export_crf_spin.value() == 27
-    assert win._export_render_workers_combo.currentData() == 16
     assert (win._export_width_spin.value(), win._export_height_spin.value()) == (
         1920,
         1080,
@@ -5618,79 +5608,6 @@ def test_yurika_sug_ipa_roundtrip_keeps_graphemes_and_checkpoints(qapp, monkeypa
     assert win._timing_track.rubies[0].reading_parts == ["ɛ̃", "t͡ʃ"]
 
 
-@pytest.mark.parametrize("waypoints", [False, True])
-def test_gradient_window_apply_and_undo_reach_live_subtitle_preview(qapp, monkeypatch, waypoints):
-    from PyQt6.QtGui import QImage
-    from PyQt6.QtTest import QTest
-    from krok_helper.subtitle_render.engine.painter import paint_frame
-
-    monkeypatch.setenv("KROK_SUBTITLE_GPU_PREVIEW", "0")
-    win = _make_window(qapp, monkeypatch)
-    panel = win._property_panel
-    panel._fill_mode_combo.setCurrentIndex(panel._fill_mode_combo.findData("gradient_horizontal"))
-    original = deepcopy(panel._current_paint_fill())
-    win._clear_undo_history()
-    win._timing_track = TimingTrack(lines=[TimingLine(
-        chars=[TimingChar(ch, 1000 + i * 150) for i, ch in enumerate("GRADIENT")],
-        end_ms=4000,
-    )])
-    win._preview_panel.set_track(win._timing_track)
-    win._apply_preview_style_now()
-
-    def preview_style():
-        canvas = win._preview_panel._canvas
-        return getattr(canvas, "_subtitle_item", canvas)._style
-
-    def wait_for_preview():
-        for _ in range(100):
-            if style_to_dict(preview_style()) == style_to_dict(win._style):
-                return
-            QTest.qWait(20)
-        pytest.fail("Gradient application did not reach the live preview")
-
-    def rendered_subtitle():
-        image = QImage(640, 360, QImage.Format.Format_RGBA8888)
-        image.fill(0)
-        paint_frame(image, win._timing_track, 3000, preview_style())
-        bits = image.constBits()
-        bits.setsize(image.sizeInBytes())
-        return bytes(bits)
-
-    try:
-        before = rendered_subtitle()
-        panel._gradient_path_btn.click()
-        dialog = panel._gradient_path_dialog
-        dialog.short_button.click()
-        if waypoints:
-            dialog._insert_anchor(len(dialog.wheel.points) // 2, .5)
-            dialog.point_editor.hex_edit.setText("#FF8899")
-            dialog.point_editor.hex_edit.textEdited.emit("#FF8899")
-        dialog.apply_button.click()
-        wait_for_preview()
-        first = rendered_subtitle()
-        assert first != before
-        assert dialog.isVisible()
-        dialog.long_button.click()
-        dialog.apply_button.click()
-        wait_for_preview()
-        assert rendered_subtitle() != first
-        dialog.undo_button.click()
-        wait_for_preview()
-        assert rendered_subtitle() == first
-        assert dialog.isVisible()
-        assert win._project_dirty
-        dialog.close()
-        # Applying through the dialog also participates in the app's own undo.
-        win._undo_edit()
-        wait_for_preview()
-        assert win._style.karaoke_colors.after.text.gradient_stops == original.gradient_stops
-        assert rendered_subtitle() == before
-    finally:
-        if panel._gradient_path_dialog is not None:
-            panel._gradient_path_dialog.close()
-        win.close()
-
-
 def test_error_info_bar_persists_until_closed_and_deduplicates(qapp, monkeypatch):
     """Skia/GPU 等错误提示必须常驻（duration=-1）、支持点 × 关闭、可复制且同类去重。"""
     from PyQt6.QtCore import Qt
@@ -5700,12 +5617,6 @@ def test_error_info_bar_persists_until_closed_and_deduplicates(qapp, monkeypatch
         win.resize(960, 640)
         win.show()
         qapp.processEvents()
-
-        blocked = win._skia_backend_check.blockSignals(True)
-        try:
-            win._skia_backend_check.setChecked(True)
-        finally:
-            win._skia_backend_check.blockSignals(blocked)
 
         win._show_gpu_preview_fallback("Skia 渲染失败详情 #1")
         qapp.processEvents()

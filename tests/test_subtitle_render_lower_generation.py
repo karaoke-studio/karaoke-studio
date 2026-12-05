@@ -18,7 +18,6 @@ from __future__ import annotations
 from dataclasses import replace
 
 import pytest
-from PyQt6.QtGui import QFontMetrics
 
 from krok_helper.subtitle_render.domain.models import Style
 from krok_helper.subtitle_render.domain.timing import (
@@ -27,17 +26,12 @@ from krok_helper.subtitle_render.domain.timing import (
     TimingLine,
 )
 from krok_helper.subtitle_render.engine.layout.layout_context import layout_pass
-from krok_helper.subtitle_render.engine.render.elements.horizontal.ruby import (
-    layout_rubies,
-)
 from krok_helper.subtitle_render.engine.ruby import lower as lower_adapter
 from krok_helper.subtitle_render.engine.ruby import lower_semantics
 from krok_helper.subtitle_render.engine.ruby.lower import (
-    LowerRuby,
     lower_rubies_for_line,
     snapshot_lower_romaji_options,
 )
-from krok_helper.subtitle_render.engine.ruby.style import build_ruby_font
 from krok_helper.subtitle_render.engine.ruby.timing import (
     ruby_visual_units_and_intervals,
 )
@@ -384,36 +378,6 @@ class _Ports:
     @staticmethod
     def ruby_wipe_geometry(*_args, **_kwargs):
         return (), 0.0, 0.0, ()
-
-
-def test_layout_places_each_lower_group_over_its_own_cells(qapp):
-    text = "ユーヘイじゃ"
-    line = _line(text)
-    intervals = _intervals(text)
-    style = _style(RomajiOptions())
-    widths = [40] * len(text)
-    char_x_ranges = [(index * 40, index * 40 + 40) for index in range(len(text))]
-    layouts = layout_rubies(
-        QFontMetrics(build_ruby_font(style)),
-        line,
-        intervals,
-        char_x_ranges,
-        260,
-        [],
-        style,
-        _Ports(),
-    )
-    lower = [layout for layout in layouts if isinstance(layout.ruby, LowerRuby)]
-    assert [(tuple(layout.indices), layout.ruby.reading) for layout in lower] == [
-        ((0,), "yu"), ((1,), "u"), ((2,), "he"), ((3,), "i"), ((4, 5), "ja"),
-    ]
-    for layout in lower:
-        assert layout.x == char_x_ranges[layout.indices[0]][0]
-        assert layout.target_width == (
-            char_x_ranges[layout.indices[-1]][1] - char_x_ranges[layout.indices[0]][0]
-        )
-    merged = lower[-1]
-    assert merged.target_width == 80
 
 
 def test_lower_reading_grouping_is_stable_across_repeated_derivations(qapp):

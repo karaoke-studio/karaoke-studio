@@ -1701,7 +1701,7 @@ class RoleFillPagesBuilder:
         compact_property_control(host._paint_material_kind_combo)
         for value, label in MATERIAL_KIND_LABELS.items():
             add_choice(host._paint_material_kind_combo, label, value)
-        bind(host._paint_material_kind_combo.setToolTip, "内置表面材质（仅 Skia 渲染生效，其余后端按主色调纯色回退，透明导出安全）")
+        bind(host._paint_material_kind_combo.setToolTip, "内置表面材质（透明导出安全）")
         host._paint_material_kind_combo.currentIndexChanged.connect(
             lambda _index: host._update_current_fill(
                 material_kind=str(host._paint_material_kind_combo.currentData() or "chrome")

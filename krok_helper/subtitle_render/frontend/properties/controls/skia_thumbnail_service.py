@@ -23,7 +23,7 @@ from typing import Optional
 from PyQt6.QtCore import QCoreApplication, QObject, QRectF, QTimer, pyqtSignal
 from PyQt6.QtGui import QImage, QPainter
 
-from krok_helper.subtitle_render.native.backend_selection import skia_requested, skia_sidecar_available
+from krok_helper.subtitle_render.native.backend_selection import skia_sidecar_available
 
 _log = logging.getLogger(__name__)
 
@@ -65,8 +65,8 @@ class SkiaThumbnailService(QObject):
 
     @staticmethod
     def enabled() -> bool:
-        """Thumbnails follow the backend the preview and export use."""
-        return skia_requested() and skia_sidecar_available()
+        """Thumbnails render with Skia Raster whenever its sidecar is present."""
+        return skia_sidecar_available()
 
     def set_style_provider(self, provider: Optional[Callable]) -> None:
         """Previews without their own style draw with the project's current style."""

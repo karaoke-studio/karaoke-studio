@@ -10,13 +10,10 @@ import ctypes, sys, time, faulthandler, os
 from dataclasses import replace
 from pathlib import Path
 faulthandler.dump_traceback_later(25,repeat=True)
-os.environ['KROK_SUBTITLE_RENDER_BACKEND']='skia'
 os.environ['KROK_SUBTITLE_GPU_PREVIEW']='1'
 os.environ.pop('KROK_SUBTITLE_SKIA_DIRECT_PREVIEW',None)
-if 'start-cpu' in sys.argv or 'start-legacy' in sys.argv:
+if 'start-cpu' in sys.argv:
     os.environ['KROK_SUBTITLE_GPU_PREVIEW']='0'
-if 'start-legacy' in sys.argv:
-    os.environ['KROK_SUBTITLE_RENDER_BACKEND']='native'
 from PyQt6 import sip
 from PyQt6.QtCore import QCoreApplication, QEvent, QPoint, QPointF, QSize, Qt, QTimer, QThreadPool
 from PyQt6.QtQuick import QQuickItem
@@ -57,10 +54,9 @@ else:
     transport.seekRequested.connect(panel.seek)
     transport.playbackStateChanged.connect(panel.set_playing)
     transport.previewQualityChanged.connect(panel.set_preview_quality)
-if 'start-cpu' in sys.argv or 'start-legacy' in sys.argv:
+if 'start-cpu' in sys.argv:
     assert window._threaded_canvas is None and graphics._quick_preview is None
-    os.environ['KROK_SUBTITLE_RENDER_BACKEND']='skia'
-    panel.set_skia_backend_enabled(True,gpu_enabled=True)
+    panel.set_gpu_preview_enabled(True)
 surface=window._threaded_canvas
 assert surface is not None
 quick=graphics._quick_preview
@@ -177,13 +173,7 @@ wait(surface.container.isVisible);fresh()
 # Explicit CPU selection and return use the same controls and clock.
 panel.set_gpu_preview_enabled(False)
 wait(lambda:not surface.container.isVisible())
-assert graphics._use_skia_backend
 panel.set_gpu_preview_enabled(True)
-wait(surface.container.isVisible);fresh()
-panel.set_skia_backend_enabled(False,gpu_enabled=False)
-wait(lambda:not surface.container.isVisible())
-assert not graphics._use_skia_backend
-panel.set_skia_backend_enabled(True,gpu_enabled=True)
 wait(surface.container.isVisible);fresh()
 for index in range(5):
     window.hide();QTest.qWait(20);window.show();window.show_controls()
@@ -239,6 +229,5 @@ def test_workbench_page_navigation_and_host_shutdown(qml_dir,tmp_path):
     _run_player(qml_dir,tmp_path,'threaded',True,extra=('full-workbench',),code=_RUN)
 
 
-@pytest.mark.parametrize('initial',['start-cpu','start-legacy'])
-def test_workbench_creates_native_surface_only_after_enabling_skia_gpu(qml_dir,tmp_path,initial):
-    _run_player(qml_dir,tmp_path,'threaded',False,extra=(initial,),code=_RUN)
+def test_workbench_creates_native_surface_only_after_enabling_skia_gpu(qml_dir,tmp_path):
+    _run_player(qml_dir,tmp_path,'threaded',False,extra=('start-cpu',),code=_RUN)

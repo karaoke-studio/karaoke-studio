@@ -9,7 +9,13 @@ from typing import Any, Optional
 from uuid import uuid4
 
 from PyQt6.QtCore import QEvent, QPoint, QRectF, QSize, QTimer, Qt, pyqtSignal as Signal
-from PyQt6.QtGui import QColor, QCursor, QIcon, QImage, QPainter, QPixmap
+from PyQt6.QtGui import (
+    QColor,
+    QCursor,
+    QIcon,
+    QPainter,
+    QPixmap,
+)
 from PyQt6.QtWidgets import (
     QApplication,
     QAbstractItemView,
@@ -93,7 +99,7 @@ class _PresetStylePreviewTip(ToolTip):
         self.containerLayout.addWidget(self.preview)
 
     def set_preset(self, name: str, style: Style) -> None:
-        self.preview.canvas.apply_sample(QImage())
+        self.preview.canvas.cancel_sample()
         self.preview.set_preview_state(style, "custom:__preset_preview__", "japanese")
         caption = self.preview.target_caption
         caption.setText(caption.fontMetrics().elidedText(name, Qt.TextElideMode.ElideRight, caption.width()))

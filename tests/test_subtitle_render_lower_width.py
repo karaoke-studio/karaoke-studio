@@ -9,7 +9,6 @@ inflated the line width along the line.
 
 from __future__ import annotations
 
-from dataclasses import replace
 
 import pytest
 
@@ -17,19 +16,11 @@ from krok_helper.subtitle_render.domain.models import Style
 from krok_helper.subtitle_render.domain.timing import (
     TimingChar,
     TimingLine,
-    TimingTrack,
-)
-from krok_helper.subtitle_render.engine.layout.layout_context import layout_pass
-from krok_helper.subtitle_render.engine.layout.line.style import style_for_line
-from krok_helper.subtitle_render.engine.painter import _layout_line
-from krok_helper.subtitle_render.engine.render.elements.horizontal.positioning import (
-    line_total_width,
 )
 from krok_helper.subtitle_render.engine.ruby.interference import (
     RubySpacingSpan,
     resolve_ruby_spacing,
 )
-from krok_helper.subtitle_render.engine.ruby.layout import ruby_char_gaps
 
 
 def _style(**kwargs) -> Style:
@@ -158,110 +149,6 @@ def test_merged_gaps_are_elementwise_max_not_sum():
     assert both == expected
     assert upper_only[1] > 0 and lower_only[1] > 0
     assert both != [a + b for a, b in zip(upper_only, lower_only)]
-
-
-@pytest.mark.parametrize("interval", [0, 200])
-def test_line_total_width_includes_merged_gaps_and_lower_overhang(qapp, interval):
-    line = _line("さくらさくら")
-    style = replace(_style(), lower_ruby_interval_px=interval)
-    track = TimingTrack(lines=[line])
-    layout = _layout_line(track, line, style, 960, 540, baseline_y=400)
-    assert layout is not None
-
-    gaps, left_ext, right_ext = ruby_char_gaps(
-        line, layout.char_widths, [], style, layout.intervals
-    )
-    # The line box is exactly the authored advance + merged pushes + the real
-    # lower overhang on both sides.
-    expected = int(
-        round(
-            sum(layout.char_widths)
-            + int(style.letter_spacing_px) * max(len(layout.char_widths) - 1, 0)
-            + sum(gaps)
-            + left_ext
-            + right_ext
-        )
-    )
-    assert line_total_width(line, style, track.rubies, track=track) == expected
-    assert sum(gaps) >= 0
-
-
-def test_lower_pushes_do_not_grow_without_bound(qapp):
-    """A long lower reading may push, but only by its measured deficit."""
-    line = _line("ししし")
-    style = _style()
-    track = TimingTrack(lines=[line])
-    plain = _layout_line(
-        track, line, replace(style, lower_ruby_enabled=False), 960, 540,
-        baseline_y=400,
-    )
-    for interval in (0, 50):
-        annotated = _layout_line(
-            track, line, replace(style, lower_ruby_interval_px=interval),
-            960, 540, baseline_y=400,
-        )
-        assert annotated is not None
-        gaps, _left, _right = ruby_char_gaps(
-            line, plain.char_widths, [], style, plain.intervals
-        )
-        # Pushes are bounded by the narrowest possible 3-letter reading over
-        # each 40px cell; they must not depend on the previous gaps twice.
-        assert max(gaps, default=0) < 1000
-        assert annotated.total_w >= plain.total_w
-
-
-def test_authored_upper_ruby_keeps_its_own_push(qapp):
-    line = _line("ししし")
-    style = _style()
-    track = TimingTrack(lines=[line])
-    upper = [
-        # Pause-only ruby values exercise a wide authored reading without
-        # requiring any actual text content changes.
-        (0, "ああああああ"),
-        (1, "いいいいいい"),
-    ]
-    from krok_helper.subtitle_render.domain.timing import RubyAnnotation
-
-    rubies = [
-        RubyAnnotation(
-            line.chars[index].text,
-            reading,
-            pos_start_ms=index * 500,
-            pos_end_ms=(index + 1) * 500,
-            target_line_index=0,
-            target_char_start=index,
-            target_char_end=index + 1,
-        )
-        for index, reading in upper
-    ]
-    upper_track = TimingTrack(lines=[line], rubies=rubies)
-    plain = _layout_line(
-        upper_track, line, replace(style, lower_ruby_enabled=False), 960, 540,
-        baseline_y=400,
-    )
-    annotated = _layout_line(upper_track, line, style, 960, 540, baseline_y=400)
-    assert plain is not None and annotated is not None
-    # Upper interference still exists; the lower layer may add to it only where
-    # the romanized reading needs more room (never by re-adding the upper gap).
-    assert plain.total_w > sum(plain.char_widths)
-    assert annotated.total_w >= plain.total_w
-    assert annotated.char_widths == plain.char_widths
-
-
-def test_line_width_is_independent_of_measurement_order(qapp):
-    first = _line("さくらさくら", index=0)
-    second = _line("しししし", index=1)
-    track = TimingTrack(lines=[first, second])
-    style = replace(_style(), lower_ruby_interval_px=200)
-    style_first = style_for_line(style, first)
-    style_second = style_for_line(style, second)
-    with layout_pass():
-        alone = line_total_width(second, style_second, track.rubies, track=track)
-    with layout_pass():
-        line_total_width(first, style_first, track.rubies, track=track)
-        after_first = line_total_width(second, style_second, track.rubies, track=track)
-        repeated = line_total_width(second, style_second, track.rubies, track=track)
-    assert after_first == alone == repeated
 
 
 def test_lower_ink_clearance_still_uses_half_slots():
