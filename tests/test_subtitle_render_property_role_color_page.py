@@ -176,12 +176,7 @@ def test_gradient_upgrade_paint_serialization_roundtrip_and_legacy_omission() ->
     assert restored_radial.radial_radius_y_pct == 45.0
 
 
-def test_property_panel_gradient_angle_radial_space_and_font_preview(qapp) -> None:
-    from dataclasses import replace
-    from krok_helper.subtitle_render.domain.paint import PaintFill
-    from krok_helper.subtitle_render.frontend.properties.controls.font_preview import (
-        _FontSampleCanvas,
-    )
+def test_property_panel_gradient_angle_radial_space_controls(qapp) -> None:
     from krok_helper.subtitle_render.frontend.properties.property_panel import (
         PropertyPanel,
     )
@@ -266,35 +261,11 @@ def test_property_panel_gradient_angle_radial_space_and_font_preview(qapp) -> No
     assert fill.gradient_angle_deg == 30.0
     assert fill.gradient_space == "glyph"
 
-    # Font preview renders distinct non-empty images for radial, angled, and line-vs-glyph fills.
-    base_style = panel.subtitle_style
-    imgs = []
-    for sample_fill in (
-        PaintFill(mode="gradient_vertical", start_color="#FF0000", end_color="#0000FF", gradient_space="line"),
-        PaintFill(mode="gradient_vertical", start_color="#FF0000", end_color="#0000FF", gradient_space="glyph"),
-        PaintFill(mode="gradient_vertical", start_color="#FF0000", end_color="#0000FF", gradient_angle_deg=45.0),
-        PaintFill(mode="gradient_radial", start_color="#FFFFFF", end_color="#0000FF"),
-        PaintFill(mode="split_vertical", split_stops=[(0, "#FF0000"), (50, "#00FF00")], gradient_angle_deg=45.0),
-    ):
-        colors = replace(
-            base_style.karaoke_colors,
-            after=replace(base_style.karaoke_colors.after, text=sample_fill),
-        )
-        img = _FontSampleCanvas._render_sample_image(
-            replace(base_style, karaoke_colors=colors, ruby_colors_follow_main=True),
-            "japanese",
-        )
-        assert not img.isNull()
-        imgs.append(img)
-    assert imgs[0] != imgs[1]
-    assert imgs[0] != imgs[2]
-    assert imgs[0] != imgs[3]
-    assert imgs[3] != imgs[4]
     panel.close()
     panel.deleteLater()
 
 
-def test_surface_material_serialization_property_panel_and_preview(qapp) -> None:
+def test_surface_material_serialization_property_panel_and_preview(qapp, skia_clips) -> None:
     from dataclasses import replace
     from krok_helper.subtitle_render.domain.paint import MATERIAL_KINDS, PaintFill
     from krok_helper.subtitle_render.serialization.paint import (
@@ -435,24 +406,19 @@ def test_surface_material_serialization_property_panel_and_preview(qapp) -> None
     assert panel._paint_material_size_field.isHidden()
     assert panel._paint_material_spot_field.isHidden()
 
-    # Live hover demo produces distinct frames per material kind and over time.
+    # The live hover demo asks Skia for a distinct clip per material kind.
     assert set(MATERIAL_META) == set(MATERIAL_KINDS)
     frames = []
     preview_canvas = SingingEffectPreviewCanvas("material", "chrome", style=panel.subtitle_style)
     for kind in MATERIAL_KINDS:
         preview_canvas.set_effect("material", kind)
-        preview_canvas._phase = 0.35
-        img = preview_canvas.grab().toImage()
-        assert not img.isNull()
+        img = skia_clips(preview_canvas)
+        assert img is not None
         frames.append(img)
     for i in range(len(frames)):
         for j in range(i + 1, len(frames)):
             assert frames[i] != frames[j]
 
-    preview_canvas.set_effect("material", "chrome")
-    preview_canvas._phase = 0.75
-    later = preview_canvas.grab().toImage()
-    assert later != frames[0]
     preview_canvas.close()
     preview_canvas.deleteLater()
 

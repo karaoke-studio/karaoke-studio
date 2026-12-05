@@ -1,6 +1,6 @@
 """音量柱/指示灯全部样式字段的生效性审计（翻转测试）。
 
-对每个 lit_/volume_/signals_ 字段改值后逐帧比对，任何后端上画面完全
+对每个 lit_/volume_/signals_ 字段改值后逐帧比对，Skia Raster 画面完全
 不变的字段即为「实际不生效」。探针时间戳与基准样式的相位强耦合
 （亮闪/闪烁爬坡/半填充/倒计时中段/保持态），改基准样式时需同步校准。
 """
@@ -8,7 +8,7 @@ import os
 
 import pytest
 
-pytestmark = pytest.mark.skipif(os.name != "nt", reason="Windows-only")
+pytestmark = [pytest.mark.skipif(os.name != "nt", reason="Windows-only"), pytest.mark.real_skia]
 
 from krok_helper.subtitle_render.domain.models import Style
 from krok_helper.subtitle_render.domain.timing import (
@@ -139,55 +139,18 @@ def _track() -> TimingTrack:
     )
 
 
-def _cpu_frames(style: Style) -> list[bytes]:
-    import sys
-
-    sys.path.insert(0, os.path.dirname(__file__))
-    from test_subtitle_render_gpu_backend import _render_painter_oracle
-
-    return [
-        _render_painter_oracle(style, t_ms=t, track=_track())
-        for t in TIMESTAMPS
-    ]
-
-
-def test_flip_audit_cpu(qapp, monkeypatch):
-    monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
-    baseline = _cpu_frames(_base_style())
-    inert = []
-    for field, value in VARIANTS.items():
-        variant = _base_style()
-        object.__setattr__(variant, field, value)
-        frames = _cpu_frames(variant)
-        if frames == baseline:
-            inert.append(field)
-    print("\nCPU inert fields:", inert or "NONE")
-    assert not inert
-
-
-def test_flip_audit_gpu(qapp, monkeypatch):
-    monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
-    import sys
-
-    sys.path.insert(0, os.path.dirname(__file__))
-    from test_subtitle_render_gpu_backend import (
-        NativeRendererProcess,
-        _render_g1_frames,
-        _renderer_path,
-    )
+def test_flip_audit_skia(qapp, monkeypatch):
+    """Skia 是唯一字幕渲染器：每个字段改值后 Skia Raster 画面都必须变化。"""
+    from skia_reference import SkiaRasterReference, render_raster_reference
 
     inert = []
-    with NativeRendererProcess(_renderer_path(), response_timeout_s=15.0) as renderer:
-        _, baseline = _render_g1_frames(
-            renderer, _base_style(), TIMESTAMPS, force_warp=True, track=_track()
-        )
+    with SkiaRasterReference() as reference:
+        _, baseline = render_raster_reference(reference, _base_style(), TIMESTAMPS, track=_track())
         for field, value in VARIANTS.items():
             variant = _base_style()
             object.__setattr__(variant, field, value)
-            _, frames = _render_g1_frames(
-                renderer, variant, TIMESTAMPS, force_warp=True, track=_track()
-            )
+            _, frames = render_raster_reference(reference, variant, TIMESTAMPS, track=_track())
             if frames == baseline:
                 inert.append(field)
-    print("\nGPU inert fields:", inert or "NONE")
+    print("Skia inert fields:", inert or "NONE")
     assert not inert

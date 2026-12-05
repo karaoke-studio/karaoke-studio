@@ -64,7 +64,7 @@ def _title(popover):
     ("sing_fx", "twinkle_classic"), ("sing_fx", "heart"), ("sing_fx", "snow_solid"),
     ("scanline_effect", "snow_solid"),
 ))
-def test_hover_plays_every_family_member_without_writing(qapp, scope, saved_id):
+def test_hover_plays_every_family_member_without_writing(qapp, skia_clips, scope, saved_id):
     """旧工程从已选样式开始播放，画面和标题一起循环，点击仍保留已选样式。"""
     family = effect_family(scope, saved_id)
     variants = family.variants
@@ -83,11 +83,11 @@ def test_hover_plays_every_family_member_without_writing(qapp, scope, saved_id):
             assert family.title in title and label in title
             assert f"{position + 1}/{len(variants)}" in title
 
-            # 比较同一进度的真实画布，避免只有标题和 ID 在变、实际画面始终相同。
-            popover.canvas.set_phase(0.46)
-            frame = popover.canvas.grab().toImage()
-            assert not frame.isNull() and all(frame != previous for previous in frames)
-            frames.append(frame)
+            # 样片只由 Skia 绘制：核对每个样式都请求了自己的片段，
+            # 避免只有标题和 ID 在变、实际画面始终相同。
+            clip = skia_clips(popover.canvas)
+            assert clip is not None and key in clip and clip not in frames
+            frames.append(clip)
             timer.timeout.emit()
         assert _canvas_key(popover) == saved_id
 

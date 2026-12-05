@@ -314,7 +314,7 @@ def test_grouped_animation_menu_hides_preview_when_cursor_moves_away(qapp, monke
 
 
 def test_zoom_pulse_curve_combo_hover_previews_all_levels_and_hides_on_leave(
-    qapp, monkeypatch
+    qapp, monkeypatch, skia_clips
 ) -> None:
     """整字放大速度等级（0~5级）下拉项均支持悬停动画预览，且移出即收起。"""
     import pytest
@@ -394,7 +394,8 @@ def test_zoom_pulse_curve_combo_hover_previews_all_levels_and_hides_on_leave(
         from krok_helper.subtitle_render.domain.paint import KaraokeColors, KaraokeColorState, PaintFill
 
         pop.canvas.set_phase(0.36)
-        default_img = pop.canvas.grab().toImage()
+        default_img = skia_clips(pop.canvas)
+        assert default_img is not None
         host._style = Style(
             karaoke_colors=KaraokeColors(
                 before=KaraokeColorState(
@@ -415,7 +416,7 @@ def test_zoom_pulse_curve_combo_hover_previews_all_levels_and_hides_on_leave(
         menu.preview_for_row(5, track_cursor=True)
         pop.canvas.set_phase(0.36)
         qapp.processEvents()
-        styled_img = pop.canvas.grab().toImage()
+        styled_img = skia_clips(pop.canvas)
         assert styled_img != default_img
 
         # Moving cursor outside hides preview even without viewport Leave event.
@@ -778,7 +779,7 @@ def test_effects_lit_builder_routes_transformed_values(qapp) -> None:
 
 
 def test_core_effect_combos_hover_previews_render_and_hide_on_leave(
-    qapp, monkeypatch
+    qapp, monkeypatch, skia_clips
 ) -> None:
     """特效页全部 7 个核心视觉效果下拉框均支持悬停动态演示，且移出即收起。"""
     from PyQt6.QtCore import QPoint, Qt
@@ -864,7 +865,8 @@ def test_core_effect_combos_hover_previews_render_and_hide_on_leave(
 
             if category == "karaoke_anim":
                 pop.canvas.set_phase(0.26)
-                before_img = pop.canvas.grab().toImage()
+                before_img = skia_clips(pop.canvas)
+                assert before_img is not None
                 host._style = Style(
                     karaoke_colors=KaraokeColors(
                         before=KaraokeColorState(
@@ -881,7 +883,7 @@ def test_core_effect_combos_hover_previews_render_and_hide_on_leave(
                 menu.preview_for_row(target_row, track_cursor=True)
                 pop.canvas.set_phase(0.26)
                 qapp.processEvents()
-                after_img = pop.canvas.grab().toImage()
+                after_img = skia_clips(pop.canvas)
                 assert after_img != before_img
 
             outside = QPoint(menu.x() - 220, menu.y() - 220)
@@ -1008,7 +1010,7 @@ def test_effects_wipe_feather_and_scanline_blend_mode_controls(qapp) -> None:
     panel.deleteLater()
 
 
-def test_scanline_blend_pill_hover_preview_and_tooltip_suppression(qapp) -> None:
+def test_scanline_blend_pill_hover_preview_and_tooltip_suppression(qapp, skia_clips) -> None:
     """混合模式药丸三档悬停时弹出实时混合说明动画卡片，并屏蔽重复文本 tooltip。"""
     from PyQt6.QtCore import QEvent, Qt
     from krok_helper.subtitle_render.frontend.properties.controls import (
@@ -1046,9 +1048,10 @@ def test_scanline_blend_pill_hover_preview_and_tooltip_suppression(qapp) -> None
 
             pop.canvas.set_phase(0.42)
             qapp.processEvents()
-            images[mode] = pop.canvas.grab().toImage()
+            images[mode] = skia_clips(pop.canvas)
+            assert images[mode] is not None
 
-        # Normal / Screen / Add must render visibly distinct previews on the same frame.
+        # Normal / Screen / Add must ask Skia for distinct previews.
         assert images["normal"] != images["screen"]
         assert images["normal"] != images["add"]
         assert images["screen"] != images["add"]
@@ -1174,7 +1177,7 @@ def test_post_filter_popup_tabs_filter_without_changing_the_selected_effect(qapp
         QTest.qWait(300)
 
 
-def test_post_filter_builder_routes_controls_and_hover_previews(qapp) -> None:
+def test_post_filter_builder_routes_controls_and_hover_previews(qapp, skia_clips) -> None:
     """画面后期可折叠卡片路由 5 个模型字段，并带实时悬停说明动画预览。"""
     from krok_helper.subtitle_render.domain.models import (
         POST_FILTER_LABELS,
@@ -1229,7 +1232,8 @@ def test_post_filter_builder_routes_controls_and_hover_previews(qapp) -> None:
                 canvas.set_effect("post_filter", key, style=Style(post_filter_strength_pct=85))
                 canvas.set_phase(0.45)
                 qapp.processEvents()
-                previews[key] = canvas.grab().toImage()
+                previews[key] = skia_clips(canvas)
+                assert previews[key] is not None
         finally:
             canvas.close()
             canvas.deleteLater()

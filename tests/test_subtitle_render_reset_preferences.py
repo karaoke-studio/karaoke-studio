@@ -71,15 +71,6 @@ def make_window(settings):
     app.processEvents()
 
 
-@pytest.mark.parametrize("saved", [None, False, True])
-def test_retired_gpu_direct_toggle_stays_hidden_whatever_was_saved(settings, make_window, saved):
-    if saved is not None:
-        settings.data = {"output": {"gpu_direct_present": saved}}
-    window = make_window()
-    assert window._gpu_direct_check.isHidden()
-    assert not window._gpu_direct_check.isChecked()
-
-
 @pytest.fixture
 def confirm(monkeypatch):
     """替身确认弹窗；传入 False 模拟用户取消。"""
@@ -217,7 +208,8 @@ def test_reset_restores_every_memory_category(
     # 恢复默认后，保存的码率和当前控件均为 10 Mbps。
     assert output["bitrate_mbps"] == 10
     assert window._export_bitrate_spin.value() == 10
-    assert output["render_workers"] == 0
+    # Painter 导出进程数已退役，恢复默认时一并清除旧值。
+    assert "render_workers" not in output
     assert output["output_format"] == "mp4"
     assert output["preview_quality"] == "high"
     assert output["gpu_export_enabled"] is (sys.platform == "win32")

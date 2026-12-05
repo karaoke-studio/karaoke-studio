@@ -180,6 +180,28 @@ def _null_skia_preview(request, monkeypatch):
     yield
 
 
+@pytest.fixture
+def skia_clips(monkeypatch):
+    """属性缩略图只由 Skia 绘制：返回 ``clip(canvas)``，取该画布最近向 Skia 请求的片段键。
+
+    默认用例不起 sidecar，画布不出画面；比较片段键即可核对样片随所选效果、样式而变，
+    画面本身由 ``test_subtitle_skia_thumbnails`` 等真 sidecar 用例覆盖。
+    """
+    from krok_helper.subtitle_render.frontend.properties.controls.skia_thumbnail_service import (
+        SkiaThumbnailSlot,
+    )
+
+    requested = {}
+    show = SkiaThumbnailSlot.show
+
+    def record(slot, key, build_clip):
+        requested[id(slot._widget)] = key
+        return show(slot, key, build_clip)
+
+    monkeypatch.setattr(SkiaThumbnailSlot, "show", record)
+    return lambda canvas: requested.get(id(canvas))
+
+
 @pytest.fixture(autouse=True)
 def _reap_stray_toplevel_widgets():
     """测试结束后立刻回收本测试新建的无父顶层窗口。

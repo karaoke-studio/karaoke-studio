@@ -25,7 +25,6 @@ from PyQt6.QtGui import (  # noqa: E402
     QImage,
     QMouseEvent,
     QPainterPath,
-    QRegion,
     QWheelEvent,
 )
 from PyQt6.QtTest import QTest  # noqa: E402
@@ -4479,6 +4478,7 @@ def test_font_preview_resolves_localized_families_before_worker(qapp, monkeypatc
         return aliases.get(name, name)
 
     monkeypatch.setattr(font_preview, "resolve_qt_font_family", resolve)
+    requests = _record_font_samples(monkeypatch)
     owner = QWidget()
     preview = pp._FontPreviewWidget(owner)
     preview.set_preview_state(
@@ -4492,13 +4492,26 @@ def test_font_preview_resolves_localized_families_before_worker(qapp, monkeypatc
         "japanese",
     )
 
-    assert preview.canvas._pending_render is not None
-    resolved = preview.canvas._pending_render[1]
+    assert requests and requests[-1][0] is preview.canvas
+    resolved = requests[-1][1]
     assert resolved.font_family == "UD デジタル 教科書体 N-B"
     assert resolved.font_family_latin == "Latin Runtime Family"
     assert resolved.ruby_font_family == "Ruby Runtime Family"
     assert resolved.ruby_font_family_latin == "Ruby Latin Runtime Family"
     assert "UD Digi Kyokasho N-B" in calls
+
+
+def _record_font_samples(monkeypatch) -> list:
+    """Record (canvas, style, script) for every sample the canvases ask Skia for."""
+    requests = []
+    original = pp._FontSampleCanvas.request_sample
+
+    def request(canvas, style, script):
+        requests.append((canvas, style, script))
+        return original(canvas, style, script)
+
+    monkeypatch.setattr(pp._FontSampleCanvas, "request_sample", request)
+    return requests
 
 
 def _wait_for_font_preview(preview, qapp, timeout_ms: int = 5_000) -> None:
@@ -4535,195 +4548,6 @@ def test_font_preview_neutralizes_project_overlays_and_layout(qapp):
     assert preview._style.viewport_scale_pct == 100
     assert preview._style.line_y_position == "center"
     assert preview._style.entry_anim == "none"
-    _wait_for_font_preview(preview, qapp)
-    assert not preview.canvas._sample.isNull()
-
-
-def test_font_preview_uses_supersampling_and_full_gradient_states(qapp):
-    owner = QWidget()
-    preview = pp._FontPreviewWidget(owner)
-    before = KaraokeColorState(
-        text=PaintFill(
-            mode="gradient_vertical",
-            start_color="#112233",
-            end_color="#445566",
-            gradient_stops=[(0, "#112233"), (100, "#445566")],
-        ),
-        stroke=PaintFill(mode="solid", color="#778899"),
-        stroke2=PaintFill(mode="solid", color="#AABBCC"),
-        shadow=PaintFill(mode="solid", color="#010203"),
-    )
-    after = replace(
-        before,
-        text=PaintFill(
-            mode="gradient_horizontal",
-            start_color="#FF0000",
-            end_color="#FFFF00",
-            gradient_stops=[(0, "#FF0000"), (100, "#FFFF00")],
-        ),
-    )
-    preview.set_preview_state(
-        Style(
-            stroke_width_px=12,
-            stroke2_enabled=True,
-            stroke2_width_px=12,
-            karaoke_colors=KaraokeColors(before=before, after=after),
-        ),
-        "global",
-        "latin",
-    )
-
-    _wait_for_font_preview(preview, qapp)
-    assert preview.canvas._sample.devicePixelRatioF() == pytest.approx(3.0)
-    assert preview._style.stroke_width_px == 12
-    assert preview._style.karaoke_colors.before.text.mode == "gradient_vertical"
-    assert preview._style.karaoke_colors.after.text.mode == "gradient_horizontal"
-    assert pp._FontSampleCanvas._brush(
-        before.text, QRectF(0, 0, 80, 60)
-    ).gradient() is not None
-
-    preview.show()
-    qapp.processEvents()
-    rendered = preview.grab().toImage().convertToFormat(
-        QImage.Format.Format_ARGB32
-    )
-    background = rendered.pixelColor(rendered.width() - 4, rendered.height() - 4)
-    assert any(
-        rendered.pixelColor(x, y) != background
-        for y in range(8, max(rendered.height() - 8, 8))
-        for x in range(8, max(rendered.width() - 8, 8))
-    ), "DPR sample must remain visible inside the logical widget bounds"
-
-
-def test_font_preview_renders_glow_decoration_for_main_and_ruby(qapp):
-    owner = QWidget()
-    preview = pp._FontPreviewWidget(owner)
-    preview.set_preview_state(
-        Style(
-            decoration_kind="glow",
-            glow_before_radius_px=8,
-            glow_after_radius_px=14,
-            glow_concentration_level=2,
-            ruby_decoration_kind="glow",
-            ruby_glow_before_radius_px=5,
-            ruby_glow_after_radius_px=9,
-            ruby_glow_concentration_level=1,
-        ),
-        "global",
-        "japanese",
-    )
-
-    _wait_for_font_preview(preview, qapp)
-    assert not preview.canvas._sample.isNull()
-    assert preview._style.decoration_kind == "glow"
-    assert preview._style.ruby_decoration_kind == "glow"
-
-
-def test_font_preview_renders_full_shadow_silhouette(qapp):
-    state = KaraokeColorState(
-        text=PaintFill(mode="solid", color="#FFFFFF"),
-        stroke=PaintFill(mode="solid", color="#000000"),
-        stroke2=PaintFill(mode="solid", color="#FFFFFF"),
-        shadow=PaintFill(mode="solid", color="#FF0000"),
-    )
-    image = pp._FontSampleCanvas._render_sample(
-        Style(
-            decoration_kind="shadow",
-            shadow_offset_x=8,
-            shadow_offset_y=8,
-            stroke_width_px=12,
-            stroke2_enabled=True,
-            stroke2_width_px=12,
-            karaoke_colors=KaraokeColors(before=state, after=state),
-        ),
-        "japanese",
-    ).toImage().convertToFormat(QImage.Format.Format_ARGB32)
-
-    assert any(
-        (color := image.pixelColor(x, y)).alpha() > 0
-        and color.red() > 180
-        and color.red() > color.green() * 2
-        and color.red() > color.blue() * 2
-        for y in range(image.height())
-        for x in range(image.width())
-    ), "the decoration fill must be visible as a complete offset silhouette"
-
-
-def test_font_preview_keeps_ruby_and_main_outline_ink_separate(qapp):
-    def solid(color: str) -> PaintFill:
-        return PaintFill(mode="solid", color=color)
-
-    def one_color_state(color: str) -> KaraokeColorState:
-        fill = solid(color)
-        return KaraokeColorState(
-            text=fill,
-            stroke=fill,
-            stroke2=fill,
-            shadow=fill,
-        )
-
-    main_state = one_color_state("#0000FF")
-    ruby_state = one_color_state("#FF0000")
-    image = pp._FontSampleCanvas._render_sample_image(
-        Style(
-            decoration_kind="none",
-            stroke_width_px=15,
-            stroke2_enabled=True,
-            stroke2_width_px=5,
-            karaoke_colors=KaraokeColors(
-                before=main_state,
-                after=main_state,
-            ),
-            ruby_colors_follow_main=False,
-            ruby_karaoke_colors=KaraokeColors(
-                before=ruby_state,
-                after=ruby_state,
-            ),
-            ruby_stroke_width_px=10,
-            ruby_stroke2_enabled=True,
-            ruby_stroke2_width_px=3,
-            ruby_gap_px=0,
-        ),
-        "japanese",
-    ).convertToFormat(QImage.Format.Format_ARGB32)
-
-    ruby_rows: list[int] = []
-    main_rows: list[int] = []
-    for y in range(image.height()):
-        for x in range(image.width()):
-            color = image.pixelColor(x, y)
-            if color.red() > 180 and color.blue() < 80:
-                ruby_rows.append(y)
-            elif color.blue() > 180 and color.red() < 80:
-                main_rows.append(y)
-
-    assert ruby_rows and main_rows
-    assert max(ruby_rows) < min(main_rows)
-
-
-def test_font_preview_render_is_async_and_reports_busy(qapp, monkeypatch):
-    owner = QWidget()
-    preview = pp._FontPreviewWidget(owner)
-    original = pp._FontSampleCanvas._render_sample_image.__func__
-
-    def slow_render(cls, style, script):
-        time.sleep(0.15)
-        return original(cls, style, script)
-
-    monkeypatch.setattr(
-        pp._FontSampleCanvas,
-        "_render_sample_image",
-        classmethod(slow_render),
-    )
-    started = time.perf_counter()
-    preview.set_preview_state(Style(font_size_px=96), "global", "japanese")
-    elapsed = time.perf_counter() - started
-
-    assert elapsed < 0.08
-    assert preview.canvas._rendering
-    assert preview.canvas.accessibleName() == "字体预览（正在渲染）"
-    _wait_for_font_preview(preview, qapp)
-    assert preview.canvas.accessibleName() == "字体预览"
 
 
 def test_font_preview_button_lives_in_role_navigation(qapp):
@@ -4785,7 +4609,7 @@ def test_font_preview_caption_tracks_scheme_selection(qapp):
 
 
 def test_role_font_preview_window_opens_once_and_scales_visible_glyphs(qapp):
-    """从角色页样字打开独立窗口，拉伸时实际可见的笔画也要变大。"""
+    """从角色页样字打开独立窗口，拉伸时向 Skia 请求的样字也要变大。"""
     panel = PropertyPanel()
     panel.show()
     qapp.processEvents()
@@ -4801,18 +4625,16 @@ def test_role_font_preview_window_opens_once_and_scales_visible_glyphs(qapp):
     QTest.mouseClick(preview.canvas, Qt.MouseButton.LeftButton)
     assert preview._sample_window is window
 
-    def ink_height():
-        # 只量透明背景上的墨迹，避免把“画布变大，字保持原尺寸”误判为通过。
+    def sample_scale():
+        # 量请求给 Skia 的样字缩放，避免把“画布变大，字保持原尺寸”误判为通过。
         qapp.processEvents()
         _wait_for_font_preview(window, qapp)
-        sample = window.canvas._sample
-        assert not sample.isNull()
-        return QRegion(sample.mask()).boundingRect().height() / sample.devicePixelRatio()
+        return window.canvas._skia_scale
 
     window.resize(320, 220)
-    small = ink_height()
+    small = sample_scale()
     window.resize(640, 440)
-    assert small > 0 and ink_height() > small * 1.5
+    assert small > 0 and sample_scale() > small * 1.5
     assert window.titleBar.width() == window.width()
     assert window.titleBar.closeBtn.geometry().right() == window.titleBar.rect().right()
     assert preview.canvas.size() == QSize(168, 76)
@@ -4834,8 +4656,9 @@ def test_role_font_preview_window_opens_once_and_scales_visible_glyphs(qapp):
     assert not window.isVisible()
 
 
-def test_role_font_preview_window_tracks_style_and_role_after_reopen(qapp):
-    """在角色页修改字体与配色、切换角色、关闭再打开，逐次核对浮窗画面。"""
+def test_role_font_preview_window_tracks_style_and_role_after_reopen(qapp, monkeypatch):
+    """在角色页修改字体与配色、切换角色、关闭再打开，逐次核对浮窗请求的样字。"""
+    requests = _record_font_samples(monkeypatch)
     panel = PropertyPanel()
     panel.set_roles(["主唱", "合唱"])
     panel.show()
@@ -4850,9 +4673,9 @@ def test_role_font_preview_window_tracks_style_and_role_after_reopen(qapp):
     def current_image():
         qapp.processEvents()
         _wait_for_font_preview(window, qapp)
-        image = window.canvas._sample.toImage()
-        assert not image.isNull()
-        return image
+        styles = [style for canvas, style, _script in requests if canvas is window.canvas]
+        assert styles
+        return styles[-1]
 
     initial = current_image()
     panel._font_size_spin.setValue(28)
@@ -7899,63 +7722,6 @@ def test_skia_dual_decoration_survives_project_roundtrip_and_resolution_scale():
             scaled.custom_style_schemes["测试"].ruby_shadow_spread_px) == (6, 1)
 
 
-def test_font_preview_renders_both_soft_shadow_and_independent_glow(qapp):
-    import numpy as np
-    from krok_helper.subtitle_render.domain.paint import PaintFill
-    from krok_helper.subtitle_render.frontend.properties.controls.font_preview import (
-        _FontSampleCanvas,
-    )
-
-    def to_rgba(img):
-        img = img.convertToFormat(img.Format.Format_RGBA8888)
-        ptr = img.constBits()
-        ptr.setsize(img.sizeInBytes())
-        raw = np.frombuffer(ptr, dtype=np.uint8).reshape((img.height(), img.bytesPerLine()))
-        return raw[:, : img.width() * 4].reshape((img.height(), img.width(), 4)).copy()
-
-    colors = KaraokeColors()
-    colors = replace(
-        colors,
-        before=replace(
-            colors.before,
-            shadow=PaintFill(color="#FFE02020"),
-            glow=PaintFill(color="#FF20E040"),
-        ),
-        after=replace(
-            colors.after,
-            shadow=PaintFill(color="#FFE02020"),
-            glow=PaintFill(color="#FF20E040"),
-        ),
-    )
-    both_style = Style(
-        font_size_px=64,
-        ruby_font_size_px=28,
-        karaoke_colors=colors,
-        decoration_kind="both",
-        decoration_kind_before="both",
-        shadow_offset_x=0,
-        shadow_offset_y=0,
-        shadow_blur_px=12,
-        shadow_spread_px=4,
-        glow_before_radius_px=8,
-        glow_after_radius_px=8,
-    )
-    shadow_only = replace(both_style, decoration_kind="shadow", decoration_kind_before="shadow")
-    glow_only = replace(both_style, decoration_kind="glow", decoration_kind_before="glow")
-    hard_zero = replace(shadow_only, shadow_blur_px=0, shadow_spread_px=0)
-
-    both_arr = to_rgba(_FontSampleCanvas._render_sample_image(both_style, "jp"))
-    shadow_arr = to_rgba(_FontSampleCanvas._render_sample_image(shadow_only, "jp"))
-    glow_arr = to_rgba(_FontSampleCanvas._render_sample_image(glow_only, "jp"))
-    hard_arr = to_rgba(_FontSampleCanvas._render_sample_image(hard_zero, "jp"))
-
-    assert not np.array_equal(both_arr, shadow_arr)
-    assert not np.array_equal(both_arr, glow_arr)
-    assert not np.array_equal(shadow_arr, hard_arr)
-    # Green channel from independent glow fill must be present in both/glow samples.
-    assert int(((glow_arr[..., 3] > 20) & (glow_arr[..., 1].astype(int) > glow_arr[..., 0].astype(int) + 40)).sum()) > 10
-
-
 def test_animation_preview_glyph_supports_both_and_independent_glow(qapp):
     import numpy as np
     from PyQt6.QtCore import QRectF
@@ -9093,16 +8859,7 @@ def _hover_style_preset(dialog, row, monkeypatch):
 
 
 def test_style_preset_hover_reuses_async_role_sample_without_selecting_or_applying(qapp, monkeypatch):
-    from threading import get_ident
-
-    calls = []
-    original = pp._FontSampleCanvas._render_sample_image.__func__
-
-    def render(cls, style, script):
-        calls.append((get_ident(), style, script))
-        return original(cls, style, script)
-
-    monkeypatch.setattr(pp._FontSampleCanvas, "_render_sample_image", classmethod(render))
+    calls = _record_font_samples(monkeypatch)
     colors = KaraokeColors(after=KaraokeColorState(text=PaintFill(
         mode="gradient_vertical", gradient_stops=[(0, "#D28AF1"), (100, "#6D4187")],
     )))
@@ -9127,15 +8884,16 @@ def test_style_preset_hover_reuses_async_role_sample_without_selecting_or_applyi
     tip = dialog._hover_preview
     assert tip is not None and tip.isVisible()
     _wait_for_font_preview(tip.preview, qapp)
-    assert len(calls) == 1 and calls[0][0] != get_ident()
-    rendered = calls[0][1]
+    # The tip asks for the preset's sample once it knows the preset.
+    assert calls and calls[-1][0] is tip.preview.canvas
+    rendered = calls[-1][1]
     assert rendered.font_family == "Arial"
     assert rendered.font_size_px == 100  # Unspecified font inherits the target's global font.
     assert rendered.stroke_width_px == 4  # Preset geometry is resolved from 1080 to 720.
     assert rendered.stroke2_enabled is True
     assert rendered.decoration_kind == "shadow"
-    assert rendered.karaoke_colors == colors
-    assert tip.preview.canvas._sample.toImage() == original(pp._FontSampleCanvas, rendered, "japanese")
+    assert rendered.karaoke_colors == colors and calls[-1][2] == "japanese"
+    hovered = len(calls)
     assert tip.preview._sample_text == "人" and tip.preview._ruby_text == "ひと"
     assert tip.preview.target_caption.text() == "浅紫渐变"
     assert dialog._preset_list.currentItem() is current
@@ -9146,7 +8904,9 @@ def test_style_preset_hover_reuses_async_role_sample_without_selecting_or_applyi
     _hover_style_preset(dialog, 1, monkeypatch)
     QTest.qWait(350)
     assert dialog._hover_preview is tip and tip.isVisible()
-    assert len(calls) == 1  # Returning to the last sample does not render again.
+    # Returning to the last sample asks for the same clip, which the Skia
+    # thumbnail cache serves without rendering it again.
+    assert all(call[1] == rendered for call in calls[hovered:])
     dialog.close()
     assert not tip.isVisible()
 
@@ -9174,21 +8934,9 @@ def test_style_preset_hover_debounces_fast_moves_and_suppresses_hex_tooltip(qapp
     dialog.close()
 
 
-def test_style_preset_hover_switch_discards_a_slow_previous_render(qapp, monkeypatch):
-    from threading import Event
-
-    started, release = Event(), Event()
-    original = pp._FontSampleCanvas._render_sample_image.__func__
-    calls = []
-
-    def slow_first_render(cls, style, script):
-        calls.append(style)
-        if len(calls) == 1:
-            started.set()
-            release.wait(3)
-        return original(cls, style, script)
-
-    monkeypatch.setattr(pp._FontSampleCanvas, "_render_sample_image", classmethod(slow_first_render))
+def test_style_preset_hover_switch_requests_the_latest_preset(qapp, monkeypatch):
+    """换到另一个预设时复用同一浮窗，并只向 Skia 请求最新预设的样字。"""
+    calls = _record_font_samples(monkeypatch)
     dialog = StylePresetManagerDialog({
         "first": SubtitleStyleScheme(fill_color="#FF0000"),
         "second": SubtitleStyleScheme(fill_color="#00FF00"),
@@ -9197,23 +8945,16 @@ def test_style_preset_hover_switch_discards_a_slow_previous_render(qapp, monkeyp
     qapp.processEvents()
     try:
         _hover_style_preset(dialog, 0, monkeypatch)
-        for _ in range(100):
-            QTest.qWait(10)
-            if started.is_set():
-                break
-        assert started.is_set()
+        QTest.qWait(350)
         tip = dialog._hover_preview
+        assert tip is not None and calls[-1][1].fill_color == "#FF0000"
         _hover_style_preset(dialog, 1, monkeypatch)
         QTest.qWait(350)
         assert dialog._hover_preview is tip
-        assert len(calls) == 1  # One worker at a time, with only the latest request pending.
         assert tip.preview.target_caption.text() == "second"
-        release.set()
         _wait_for_font_preview(tip.preview, qapp)
-        assert len(calls) == 2 and calls[-1].fill_color == "#00FF00"
-        assert tip.preview.canvas._sample.toImage() == original(pp._FontSampleCanvas, calls[-1], "japanese")
+        assert calls[-1][0] is tip.preview.canvas and calls[-1][1].fill_color == "#00FF00"
     finally:
-        release.set()
         dialog.close()
 
 
@@ -11591,13 +11332,11 @@ def test_main_window_native_export_is_hard_disabled(qapp, monkeypatch):
     provider = FakeSettingsProvider()
     win = mw.SubtitleRenderWindow(embedded=True, settings_provider=provider)
 
-    assert isinstance(win._export_native_check, CheckBox)
-    assert win._export_native_check.isChecked() is False
-    assert win._export_native_check.isEnabled() is False
-    assert win._export_native_check.isHidden() is True
+    assert not hasattr(win, "_export_native_check")
     win._save_persisted_state()
     assert provider.data["output"]["native_export_enabled"] is False
-    assert provider.data["output"]["gpu_preview_enabled"] is False
+    # Skia GPU preview is the default on every platform as well.
+    assert provider.data["output"]["gpu_preview_enabled"] is True
     assert provider.data["output"]["gpu_preview_default_version"] == mw.GPU_PREVIEW_DEFAULT_VERSION
     # Skia GPU export is the default on every platform.
     assert provider.data["output"]["gpu_export_enabled"] is True
@@ -11631,10 +11370,15 @@ def test_main_window_gpu_preferences_are_local_and_persisted(qapp, monkeypatch):
         lambda enabled: calls.append(bool(enabled)) or True,
     )
 
+    # Both GPU choices start on; turning preview off and on again reaches
+    # the preview panel each time.
+    assert win._gpu_preview_check.isChecked() and win._gpu_export_check.isChecked()
+    win._gpu_preview_check.setChecked(False)
+    assert provider.data["output"]["gpu_preview_enabled"] is False
     win._gpu_preview_check.setChecked(True)
     win._gpu_export_check.setChecked(True)
 
-    assert calls == [True]
+    assert calls == [False, True]
     assert provider.data["output"]["gpu_preview_enabled"] is True
     assert provider.data["output"]["gpu_preview_default_version"] == mw.GPU_PREVIEW_DEFAULT_VERSION
     assert provider.data["output"]["gpu_export_enabled"] is True
@@ -11730,40 +11474,6 @@ def test_main_window_migrates_to_g5_default_once(qapp, monkeypatch):
     assert reopened._gpu_export_check.isChecked() is False
 
 
-def test_render_worker_choice_is_local_and_not_saved_in_project(qapp, monkeypatch):
-    monkeypatch.setattr(mw, "fluent_error", lambda *a, **k: None)
-    monkeypatch.setattr(mw, "fluent_warning", lambda *a, **k: None)
-
-    class FakeSettingsProvider:
-        def __init__(self):
-            self.data = {"output": {"render_workers": 16}}
-
-        def load(self):
-            return dict(self.data)
-
-        def save(self, data):
-            self.data = dict(data)
-
-    provider = FakeSettingsProvider()
-    win = mw.SubtitleRenderWindow(embedded=True, settings_provider=provider)
-
-    assert [
-        win._export_render_workers_combo.itemData(index)
-        for index in range(win._export_render_workers_combo.count())
-    ] == [0, 4, 8, 12, 16]
-    assert win._export_render_workers_combo.currentData() == 16
-    assert win._project_dirty is False
-
-    win._export_render_workers_combo.setCurrentIndex(
-        win._export_render_workers_combo.findData(12)
-    )
-    win._flush_persisted_state_save()
-
-    assert provider.data["output"]["render_workers"] == 12
-    assert win._project_dirty is False
-    assert "render_workers" not in win._current_project_data()["output"]
-
-
 def test_export_encoding_choices_persist_as_local_new_project_defaults(
     qapp, monkeypatch
 ):
@@ -11792,23 +11502,18 @@ def test_export_encoding_choices_persist_as_local_new_project_defaults(
         win._export_preset_combo.findData("slow")
     )
     win._export_crf_spin.setValue(24)
-    win._export_render_workers_combo.setCurrentIndex(
-        win._export_render_workers_combo.findData(12)
-    )
     win._flush_persisted_state_save()
 
     assert provider.data["output"]["encoder_mode"] == mw.ENCODER_NVENC
     assert provider.data["output"]["codec"] == mw.CODEC_HEVC
     assert provider.data["output"]["preset"] == "slow"
     assert provider.data["output"]["crf"] == 24
-    assert provider.data["output"]["render_workers"] == 12
 
     reopened = mw.SubtitleRenderWindow(embedded=True, settings_provider=provider)
     assert reopened._export_encoder_combo.currentData() == mw.ENCODER_NVENC
     assert reopened._export_codec_combo.currentData() == mw.CODEC_HEVC
     assert reopened._export_preset_combo.currentData() == "slow"
     assert reopened._export_crf_spin.value() == 24
-    assert reopened._export_render_workers_combo.currentData() == 12
 
     # Existing projects retain their own encoding settings without replacing
     # the last local choices used to seed a future new project.
@@ -11833,7 +11538,6 @@ def test_export_encoding_choices_persist_as_local_new_project_defaults(
     assert win._export_codec_combo.currentData() == mw.CODEC_HEVC
     assert win._export_preset_combo.currentData() == "slow"
     assert win._export_crf_spin.value() == 24
-    assert win._export_render_workers_combo.currentData() == 12
 
 
 def test_legacy_amf_encoder_choice_migrates_to_cqp(qapp, monkeypatch):

@@ -8139,7 +8139,11 @@ class SubtitleRenderWindow(QWidget):
                     "字幕轨道显示窗口后台重算失败"
                 )
                 windows = None
-            self._tracksViewWindowsReady.emit(generation, windows)
+            try:
+                self._tracksViewWindowsReady.emit(generation, windows)
+            except (RuntimeError, AttributeError):
+                # 窗口已销毁（关闭 / 退出 / 测试清理），后台结果无处可送。
+                pass
 
         self._tracks_window_worker_busy = True
         threading.Thread(

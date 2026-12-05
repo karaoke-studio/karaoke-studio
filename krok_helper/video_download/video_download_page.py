@@ -1998,8 +1998,10 @@ class VideoDownloadPage(QWidget):
                 result = BilibiliLoginCheck(None, False)
             try:
                 notify.emit(generation, result)
-            except RuntimeError:
-                pass  # page already destroyed
+            except (RuntimeError, AttributeError):
+                # The page was destroyed meanwhile; PyQt reports a deleted
+                # sender as either error depending on teardown timing.
+                pass
 
         threading.Thread(target=run, name="krok-bilibili-login-check", daemon=True).start()
 
