@@ -68,11 +68,16 @@ class SaveResult:
     local_layout_baseline: object
 
 
+def _same_library(left, right) -> bool:
+    """Equal presets in the same order; dict equality alone ignores a reorder."""
+    return left == right and list(left or ()) == list(right or ())
+
+
 def _prepare_snapshot(existing, snapshot, prepare):
     """Value-only computation; the process worker never touches Qt or files."""
     values = snapshot.values
     library_unchanged = (values.style_presets_baseline is not None
-                         and values.style_presets == values.style_presets_baseline)
+                         and _same_library(values.style_presets, values.style_presets_baseline))
     values = replace(values,
                      style_presets=[] if library_unchanged else style_presets_to_dict(values.style_presets),
                      style_presets_baseline=[] if library_unchanged else
@@ -93,8 +98,8 @@ def _prepare_snapshot(existing, snapshot, prepare):
     # avoids rebuilding thousands of Python containers in the GUI process
     # merely because an animation preference was saved. None means keep it.
     if (snapshot.values.style_presets_baseline is not None
-            and snapshot.values.style_presets == snapshot.values.style_presets_baseline
-            and snapshot.values.style_presets == prepared.style_presets):
+            and _same_library(snapshot.values.style_presets, snapshot.values.style_presets_baseline)
+            and _same_library(snapshot.values.style_presets, prepared.style_presets)):
         prepared = replace(prepared, style_presets=None)
     if (snapshot.values.layout_presets_baseline is not None
             and snapshot.values.layout_presets == snapshot.values.layout_presets_baseline
@@ -105,7 +110,7 @@ def _prepare_snapshot(existing, snapshot, prepare):
     style_baseline = value_snapshot(prepared.style_presets)
     layout_baseline = value_snapshot(prepared.layout_presets)
     local_style = (style_baseline if prepared.style_presets is None
-                   or snapshot.values.style_presets == prepared.style_presets
+                   or _same_library(snapshot.values.style_presets, prepared.style_presets)
                    else value_snapshot(snapshot.values.style_presets))
     local_layout = (layout_baseline if prepared.layout_presets is None
                     or snapshot.values.layout_presets == prepared.layout_presets
@@ -189,7 +194,7 @@ class AppPreferenceSaveRuntime(QObject):
         """Prepare private library values once before the window becomes usable."""
         for name, source in libraries.items():
             previous = self._library_snapshots.get(name)
-            if name in self._library_snapshots and source == previous:
+            if name in self._library_snapshots and _same_library(source, previous):
                 continue
             # Only changed entries need new detached objects. Cached values
             # remain private and are read-only throughout worker projection.

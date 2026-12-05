@@ -848,8 +848,11 @@ def prepare_app_preferences(
         values.subtitle_loading_defaults,
         key="subtitle_loading_defaults",
     )
+    # Dict equality ignores key order, so a drag reorder alone must not count
+    # as "no delta" or the disk order would silently win.
     if (values.style_presets_baseline is not None
             and values.style_presets == values.style_presets_baseline
+            and list(values.style_presets) == list(values.style_presets_baseline)
             and isinstance(data.get("style_presets"), list)
             and all(isinstance(row, dict) and row.get("id") and row.get("name")
                     and isinstance(row.get("scheme"), dict) for row in data["style_presets"])):
