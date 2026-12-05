@@ -413,7 +413,7 @@ def test_preparation_reads_each_physical_face_once_across_instances(binary, sour
         font_family='LinK Fallback Primary', font_size_px=60, font_weight=700, italic=True)})
     track = replace(track, lines=track.lines*8)
     reads, digest = [], skia_fonts._file_sha256
-    monkeypatch.setattr(skia_fonts, '_file_sha256', lambda p: reads.append(str(p)) or digest(p))
+    monkeypatch.setattr(skia_fonts, '_file_sha256', lambda p, *rest: reads.append(str(p)) or digest(p, *rest))
     resolver = SkiaFontResolver()
     for _ in range(2):
         reads.clear()
@@ -431,7 +431,9 @@ def test_removed_face_fails_then_recovers_by_content_identity(binary, source, mu
     resolver = SkiaFontResolver()
     original = ir_for(binary, (track, style, resolver))
     path.unlink()
-    with pytest.raises(OSError): ir_for(binary, (track, style, resolver))
+    # A vanished snapshot asks the GUI thread to prepare the font again.
+    from krok_helper.subtitle_render.native.skia_fonts import SkiaFontResourceMissingError
+    with pytest.raises(SkiaFontResourceMissingError): ir_for(binary, (track, style, resolver))
     new = write(1)
     replaced = ir_for(binary, (track, style, resolver))
     assert primary_digest(replaced, path) == new

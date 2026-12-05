@@ -262,12 +262,13 @@ def test_load_app_preferences_migrates_legacy_library_once() -> None:
 
 def test_load_app_preferences_keeps_persisted_presets_without_migration() -> None:
     # 不带 style 键：changed 只反映布局预设逻辑（带 style 的标题投影本就会
-    # 置 changed，与迁移无关）。
+    # 置 changed，与迁移无关）。渐变默认色迁移闸门也已置，避免它单独置 changed。
     data = {
         "layout_presets": layout_presets_to_dict(
             [LayoutPreset(layout=_custom_layout("存量"), default_load=False)]
         ),
         "layout_presets_migrated": True,
+        "glyph_gradient_defaults_migrated": True,
     }
 
     loaded = load_app_preferences(

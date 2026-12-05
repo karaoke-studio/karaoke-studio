@@ -7333,7 +7333,7 @@ def test_property_panel_glow_strength_is_skia_only(qapp, monkeypatch, skia):
     emitted: list[Style] = []
     panel.styleChanged.connect(emitted.append)
     panel._color_layer_combo.setCurrentIndex(
-        panel._color_layer_combo.findData("shadow")
+        panel._color_layer_combo.findData("glow")
     )
     assert not panel._glow_concentration_field.isHidden()
     assert panel._glow_strength_field.isHidden() is (not skia)
@@ -14370,11 +14370,12 @@ def test_switching_to_shadow_with_zero_offsets_seeds_defaults(qapp):
 
 
 def test_raising_glow_width_switches_that_side_to_glow(qapp):
-    """调大发光的宽度就是「我要这个装饰」：类型还停在阴影/无时必须一并切过去。
+    """调大发光的宽度就是「我要这个装饰」：这一侧必须加上发光层。
 
     存量方案里「装饰类型=阴影、位移 0/0」很常见，等于没有装饰。用户把
-    走字前发光从 0 调大，类型不动的话一个像素都不会画，预览就「保持原来
-    的样子」。调回 0 是关闭，不切类型。
+    走字前发光从 0 调大，不加发光层的话一个像素都不会画，预览就「保持原来
+    的样子」。阴影与发光可叠加（Skia），已有的阴影层保留，结果是 both。
+    调回 0 是关闭，不切类型。
     """
     panel = PropertyPanel()
     panel.set_style(
@@ -14398,11 +14399,11 @@ def test_raising_glow_width_switches_that_side_to_glow(qapp):
     panel._glow_radius_spin.setValue(12)
 
     assert emitted[-1].glow_before_radius_px == 12
-    assert emitted[-1].decoration_kind_before == "glow"
+    assert emitted[-1].decoration_kind_before == "both"
 
     # 调回 0 只是关闭这一侧，不把类型改回去。
     panel._glow_radius_spin.setValue(0)
-    assert emitted[-1].decoration_kind_before == "glow"
+    assert emitted[-1].decoration_kind_before == "both"
     panel.deleteLater()
     qapp.processEvents()
 
@@ -14427,8 +14428,9 @@ def test_shadow_offset_edit_switches_that_side_to_shadow(qapp):
     panel._shadow_x_spin.setValue(5)
 
     assert emitted[-1].shadow_offset_x == 5
-    assert emitted[-1].decoration_kind == "shadow"
-    assert emitted[-1].decoration_kind_before == "shadow"
+    # The glow layer stays; the shadow layer is added beside it.
+    assert emitted[-1].decoration_kind == "both"
+    assert emitted[-1].decoration_kind_before == "both"
     panel.deleteLater()
     qapp.processEvents()
 
@@ -14485,7 +14487,8 @@ def test_title_glow_width_edit_reaches_the_rendered_title(qapp):
     resolved = resolve_title_role_overlay(
         style, resolve_title_overlay(style), role
     )
-    assert resolved.decoration_kind == "glow"
+    # The (0/0) shadow layer stays and the glow layer is added beside it.
+    assert resolved.decoration_kind == "both"
     assert resolved.glow_radius_px == 12
     panel.deleteLater()
     qapp.processEvents()
