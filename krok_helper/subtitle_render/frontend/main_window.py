@@ -521,8 +521,19 @@ AUTO_SAVE_DEBOUNCE_MS = 2_000
 _PERSISTED_STATE_SAVE_DEBOUNCE_MS = 1_500
 """应用级偏好落盘的空闲窗口：编辑停手后才写 settings.json。"""
 AUTO_SAVE_THREAD_WAIT_MS = 3_000
-GPU_PREVIEW_DEFAULT_VERSION = 2
-GPU_EXPORT_DEFAULT_VERSION = 1
+# Version 3/2 (2026-12-05): GPU off now means Skia Raster everywhere. Before,
+# a stored False on macOS/Linux meant the Painter renderer, so those reset.
+GPU_PREVIEW_DEFAULT_VERSION = 3
+GPU_EXPORT_DEFAULT_VERSION = 2
+_GPU_DEFAULT_WINDOWS_KEEP = {GPU_PREVIEW_DEFAULT_VERSION: 2, GPU_EXPORT_DEFAULT_VERSION: 1}
+
+
+def _gpu_default_outdated(stored: int, current: int) -> bool:
+    """Whether a stored GPU toggle predates ``current`` and must take the default."""
+    if stored >= current:
+        return False
+    # Windows choices already meant GPU or not; only reset ones older than that.
+    return not (sys.platform == "win32" and stored >= _GPU_DEFAULT_WINDOWS_KEEP.get(current, current))
 _RECENT_PROJECTS_SETTINGS_KEY = "recent_projects"
 _MAX_RECENT_PROJECTS = 10
 RENDER_WORKER_OPTIONS = (0, 4, 8, 12, 16)
@@ -1895,12 +1906,7 @@ class SubtitleRenderWindow(QWidget):
         self._preview_window.gpuPreviewRequested.connect(
             self._preview_preference_controller.retry_gpu_enabled
         )
-        self._preview_window.skiaBackendRequested.connect(
-            self._request_skia_backend
-        )
-        self._gpu_direct_check.toggled.connect(self._on_gpu_direct_present_changed)
         self._gpu_export_check.toggled.connect(self._on_gpu_export_changed)
-        self._skia_backend_check.toggled.connect(self._on_skia_backend_changed)
 
     def _switch_tab(self, key: str) -> None:
         idx = 0 if key == "preview" else 1
@@ -2982,25 +2988,22 @@ class SubtitleRenderWindow(QWidget):
         except (TypeError, ValueError):
             gpu_default_version = 0
         gpu_env_override = os.environ.get("KROK_SUBTITLE_GPU_PREVIEW")
-        if gpu_env_override is not None or gpu_default_version < GPU_PREVIEW_DEFAULT_VERSION:
+        if gpu_env_override is not None or _gpu_default_outdated(
+            gpu_default_version, GPU_PREVIEW_DEFAULT_VERSION
+        ):
             gpu_preview_on = gpu_preview_enabled()
         else:
-            gpu_preview_on = (sys.platform == "win32" or self._skia_backend_check.isChecked()) and bool(
-                output.get("gpu_preview_enabled", True)
-            )
+            gpu_preview_on = bool(output.get("gpu_preview_enabled", True))
         try:
             gpu_export_default_version = int(
                 output.get("gpu_export_default_version", 0) or 0
             )
         except (TypeError, ValueError):
             gpu_export_default_version = 0
-        gpu_platform = sys.platform == "win32" or self._skia_backend_check.isChecked()
-        if gpu_export_default_version < GPU_EXPORT_DEFAULT_VERSION:
-            gpu_export_enabled = gpu_platform
+        if _gpu_default_outdated(gpu_export_default_version, GPU_EXPORT_DEFAULT_VERSION):
+            gpu_export_enabled = True
         else:
-            gpu_export_enabled = gpu_platform and bool(
-                output.get("gpu_export_enabled", True)
-            )
+            gpu_export_enabled = bool(output.get("gpu_export_enabled", True))
         # GPU preferences are local application settings and are intentionally
         # absent from project files. Loading a project must not reset them.
         if not self._loading_project:
@@ -3012,12 +3015,6 @@ class SubtitleRenderWindow(QWidget):
             self._gpu_preview_check.setChecked(gpu_preview_on)
             self._preview_panel.set_gpu_preview_enabled(gpu_preview_on)
             self._gpu_export_check.setChecked(gpu_export_enabled)
-            blocked_direct = self._gpu_direct_check.blockSignals(True)
-            try:
-                self._gpu_direct_check.setChecked(bool(
-                    output.get("gpu_direct_present", True)))
-            finally:
-                self._gpu_direct_check.blockSignals(blocked_direct)
         if self._loading_project:
             # Project output names are authoritative.  Forget the previous
             # project's auto-generated name before its media starts loading.
@@ -4347,17 +4344,18 @@ class SubtitleRenderWindow(QWidget):
             self._project_shortcuts.append(shortcut)
 
     def _make_export_tab(self) -> QWidget:
-        from krok_helper.subtitle_render.native.backend_selection import skia_requested
-        self._restore_skia_backend_choice()
-        self._persisted_skia_backend_preference = skia_requested()
+        self._note_retired_skia_preference()
+        # Skia is the only renderer (retirement stage 3): the GPU toggles pick
+        # Skia GPU or Skia Raster on every platform; the legacy backend, direct
+        # present and render-process controls stay hidden until stage 4.
         page = ExportWorkspaceView(
             fps_options=SCREEN_FPS_OPTIONS,
             render_worker_options=RENDER_WORKER_OPTIONS,
             gpu_preview_checked=gpu_preview_enabled(),
-            gpu_controls_visible=sys.platform == "win32" or skia_requested(),
-            gpu_direct_present_checked=self._load_direct_present_preference(),
-            skia_backend_visible=True,
-            skia_backend_checked=skia_requested(),
+            gpu_controls_visible=True,
+            gpu_direct_present_checked=False,
+            skia_backend_visible=False,
+            skia_backend_checked=True,
         )
         page.locationSettingsRequested.connect(
             self._open_export_location_settings
@@ -4401,8 +4399,7 @@ class SubtitleRenderWindow(QWidget):
         self._skia_backend_check = controls.skia_backend_check
 
         self._gpu_direct_check = controls.gpu_direct_present_check
-        if skia_requested():
-            self._gpu_direct_check.setVisible(False)
+        self._gpu_direct_check.setVisible(False)
         self._export_monitor_card = controls.monitor_card
         self._export_monitor_layout = controls.monitor_layout
         self._export_eta_label = controls.eta_label
@@ -10141,159 +10138,41 @@ class SubtitleRenderWindow(QWidget):
             }
         )
 
-    def _restore_skia_backend_choice(self) -> None:
-        """恢复上次持久化的「使用 Skia 后端」选择；显式环境变量优先。"""
-        from krok_helper.subtitle_render.native.backend_selection import (
-            RENDER_BACKEND_ENV,
-            set_session_skia_backend,
-            skia_sidecar_available,
-        )
+    def _note_retired_skia_preference(self) -> None:
+        """Remember whether this user had turned Skia off; the switch is gone.
 
-        if os.environ.get(RENDER_BACKEND_ENV) or not skia_sidecar_available():
-            return
+        The next save drops ``use_skia_backend``; the first export of the
+        session logs one line saying subtitles now always use Skia.
+        """
+        self._retired_skia_preference_notice = False
         try:
             data = self._settings_store.load()
             output = data.get("output") if isinstance(data.get("output"), dict) else {}
         except Exception:
             return
         if output.get("use_skia_backend") is False:
-            logging.getLogger(__name__).info("恢复用户偏好：关闭 Skia 字幕后端（use_skia_backend=False）")
-            set_session_skia_backend(False)
-
-    def _request_skia_backend(self) -> None:
-        """从预览窗标题栏一键切换到 Skia 后端（同步启用 GPU 预览与 GPU 导出）。"""
-        if not self._skia_backend_check.isChecked():
-            self._skia_backend_check.setChecked(True)
-            return
-        self._on_skia_backend_changed(True)
+            logging.getLogger(__name__).info("旧偏好 use_skia_backend=False 已不再生效，字幕统一使用 Skia")
+            self._retired_skia_preference_notice = True
 
     def _on_skia_preview_fallback(self, _reason: str = "") -> None:
-        """Skia 预览运行时回退旧渲染器后同步取消勾选（不覆盖磁盘上的用户偏好）。"""
-        from krok_helper.subtitle_render.native.backend_selection import set_session_skia_backend
+        """Skia GPU 预览失败后已改用 Skia Raster：同步取消勾选 GPU 预览。
 
-        if hasattr(self, "_skia_backend_check") and self._skia_backend_check.isChecked():
-            previous = self._skia_backend_check.blockSignals(True)
+        只影响本次运行：保存时仍写回用户原来的 GPU 预览选择，避免一次
+        偶发的设备故障把 GPU 预览永久关掉。用户手动切换后以手动选择为准。
+        """
+        if hasattr(self, "_gpu_preview_check") and self._gpu_preview_check.isChecked():
+            self._gpu_preview_runtime_fallback = True
+            previous = self._gpu_preview_check.blockSignals(True)
             try:
-                self._skia_backend_check.setChecked(False)
+                self._gpu_preview_check.setChecked(False)
             finally:
-                self._skia_backend_check.blockSignals(previous)
-        set_session_skia_backend(False)
-        if hasattr(self, "_property_panel"):
-            self._property_panel.set_skia_backend_enabled(False)
-        if hasattr(self, "_gpu_preview_check"):
-            gpu_controls_visible = sys.platform == "win32"
-            self._gpu_preview_check.setVisible(gpu_controls_visible)
-            self._gpu_export_check.setVisible(gpu_controls_visible)
-            self._gpu_direct_check.setVisible(gpu_controls_visible)
-        self._on_editor_measurement_backend_changed()
-
-    def _on_skia_backend_changed(self, enabled: bool) -> None:
-        from krok_helper.subtitle_render.native.backend_selection import set_session_skia_backend
-
-        log = logging.getLogger(__name__)
-        if enabled:
-            from krok_helper.subtitle_render.native.sidecar import NativeRendererError
-            from krok_helper.subtitle_render.native.skia_process import resolve_skia_renderer_path
-
-            try:
-                skia_path = resolve_skia_renderer_path()
-                log.info("用户启用 Skia 字幕后端: executable=%s", skia_path)
-            except NativeRendererError as error:
-                log.warning("用户尝试启用 Skia 字幕后端失败: %s", error)
-                previous = self._skia_backend_check.blockSignals(True)
-                try:
-                    self._skia_backend_check.setChecked(False)
-                finally:
-                    self._skia_backend_check.blockSignals(previous)
-                self._show_gpu_preview_fallback(localized_processing_message(error))
-                return
-            for checkbox in (self._gpu_preview_check, self._gpu_export_check):
-                previous = checkbox.blockSignals(True)
-                try:
-                    checkbox.setChecked(True)
-                finally:
-                    checkbox.blockSignals(previous)
-        else:
-            log.info("用户关闭 Skia 字幕后端，切回旧渲染器")
-        self._persisted_skia_backend_preference = bool(enabled)
-        set_session_skia_backend(enabled)
-        self._property_panel.set_skia_backend_enabled(enabled)
-        gpu_controls_visible = sys.platform == "win32" or enabled
-        self._gpu_preview_check.setVisible(gpu_controls_visible)
-        self._gpu_export_check.setVisible(gpu_controls_visible)
-        self._gpu_direct_check.setVisible(sys.platform == "win32" and not enabled)
-        if not self._preview_panel.set_skia_backend_enabled(
-            enabled, gpu_enabled=gpu_controls_visible and self._gpu_preview_check.isChecked()
-        ) and enabled:
-            self._show_gpu_preview_fallback(render_text("当前预览模式不支持 Skia，导出仍可使用 Skia。"))
-        self._save_persisted_state()
+                self._gpu_preview_check.blockSignals(previous)
         self._on_editor_measurement_backend_changed()
 
     def _on_gpu_preview_changed(self, enabled: bool) -> None:
         """Apply and persist the experimental subtitle-preview backend."""
+        self._gpu_preview_runtime_fallback = False
         self._preview_preference_controller.apply_gpu_enabled(enabled)
-
-    def _load_direct_present_preference(self) -> bool:
-        """读取 G6 直画偏好；尚未设置时默认开启。"""
-        try:
-            data = self._settings_store.load()
-            output = data.get("output") if isinstance(data.get("output"), dict) else {}
-            return bool(output.get("gpu_direct_present", True))
-        except Exception:
-            return True
-
-    def _on_gpu_direct_present_changed(self, enabled: bool) -> None:
-        """GPU 直画上屏（G6）：立即生效 + 持久化 + 控制台提示。"""
-        import os as _os
-
-        # ① 立即把 env 写成本次开关值（"1"/"0"，不 pop）：渲染器重建发生在
-        #    防抖落盘之前，gpu_native_preview_enabled() 以 env 为会话内权威，
-        #    否则关闭方向会读到磁盘上的旧偏好 → G6 关不掉（2026-10 实测）。
-        _os.environ["KROK_SUBTITLE_GPU_NATIVE_PREVIEW"] = "1" if enabled else "0"
-
-        # ② G6 依赖 GPU 预览开着（G5 是它的回退基座）
-        if enabled and not self._gpu_preview_check.isChecked():
-            self._gpu_preview_check.setChecked(True)
-
-        # ③ 优先热切换：G5↔G6 共用同一 sidecar，翻转直画/读回即可，
-        #    不必杀进程重建（重特效场景 configure 秒级成本会让「多切几次
-        #    越来越慢」）。只有 Painter↔GPU 之间才需要完整重建。
-        if not self._preview_panel.set_native_preview_mode(enabled):
-            self._preview_panel.set_gpu_preview_enabled(False)
-            self._preview_panel.set_gpu_preview_enabled(
-                self._gpu_preview_check.isChecked()
-            )
-
-        # ④ 控制台提示（延迟一拍：渲染器刚重建，等下一个事件循环读最终态）
-        from PyQt6.QtCore import QTimer as _QTimer
-
-        def _report_mode():
-            from krok_helper.subtitle_render.frontend.preview.preview_async import (
-                gpu_native_preview_enabled,
-            )
-            actual = gpu_native_preview_enabled()
-            # 读面板转发的模式属性：面板上没有 _async_renderer（挂在 canvas
-            # 上），直接读会永远拿 None → 模式永远误报 G5。
-            native = bool(self._preview_panel.uses_native_preview)
-            mode = "G6 DirectComposition 直画" if native else "G5 shared-memory/QImage"
-            if self._preview_panel.uses_skia_quick_preview:
-                mode = ('Skia GPU 直画（已建立）' if self._preview_panel.skia_quick_target_established
-                        else 'Skia GPU 直画（准备中）')
-            elif native:
-                established = bool(self._preview_panel.native_target_established)
-                # 开关在导出页，预览画布此刻多半隐藏：G6 已选定，子窗口要等
-                # 画布可见（showEvent）才建立——不是切换失败。
-                mode += "（直画已建立）" if established else "（待预览画布可见后直画）"
-            print(
-                f"[GPU 直画] 开关={enabled} → 实际模式={mode} "
-                f"(env={_os.environ.get('KROK_SUBTITLE_GPU_NATIVE_PREVIEW', '未设')} "
-                f"偏好={actual})",
-                flush=True,
-            )
-
-        _QTimer.singleShot(100, _report_mode)
-
-        self._save_persisted_state()
 
     def _warn_gpu_preview_unavailable(self) -> None:
         from .preview.preview_options import gpu_preview_supported
@@ -10413,8 +10292,7 @@ class SubtitleRenderWindow(QWidget):
 
     def _show_gpu_preview_fallback(self, message: str) -> None:
         # 错误细节常带 sidecar 诊断（stderr 尾巴等），常驻显示直到用户手动关闭。
-        is_skia_message = self._skia_backend_check.isChecked() or "Skia" in str(message)
-        title = render_text("Skia 字幕渲染") if is_skia_message else render_text("GPU 预览已回退")
+        title = render_text("Skia 字幕渲染")
         logging.getLogger(__name__).warning("界面提示[%s]: %s", title, message)
         self._show_error_info_bar(
             title,
@@ -12301,17 +12179,16 @@ class SubtitleRenderWindow(QWidget):
         if hasattr(self, "_export_native_check"):
             local_output = self._local_output_preferences
             output_values = AppOutputPreferenceValues(
-                gpu_preview_enabled=self._gpu_preview_check.isChecked(),
+                gpu_preview_enabled=(
+                    self._gpu_preview_check.isChecked()
+                    or getattr(self, "_gpu_preview_runtime_fallback", False)
+                ),
                 gpu_preview_default_version=GPU_PREVIEW_DEFAULT_VERSION,
                 preview_quality=self._transport_bar.preview_quality(),
                 gpu_export_enabled=self._gpu_export_check.isChecked(),
                 gpu_export_default_version=GPU_EXPORT_DEFAULT_VERSION,
-                gpu_direct_present=self._gpu_direct_check.isChecked(),
-                use_skia_backend=getattr(
-                    self,
-                    "_persisted_skia_backend_preference",
-                    self._skia_backend_check.isChecked(),
-                ),
+                gpu_direct_present=False,
+                use_skia_backend=None,
                 directory_mode=self._export_dir_mode,
                 custom_directory=self._export_custom_dir,
                 name_template=self._export_name_template,
@@ -12918,8 +12795,8 @@ class SubtitleRenderWindow(QWidget):
                 preset=str(self._export_preset_combo.currentData() or "medium"),
                 codec=self._export_codec_value(),
                 gpu_export_enabled=self._gpu_export_check.isChecked(),
-                use_skia_backend=self._skia_backend_check.isChecked(),
-                render_workers=self._export_render_workers_value(),
+                use_skia_backend=True,
+                render_workers=None,
                 output_format=self._export_format_value(),
                 pre_roll=self._pre_roll,
                 post_roll=self._post_roll,
@@ -13142,6 +13019,10 @@ class SubtitleRenderWindow(QWidget):
         self._render_thread = runtime.thread
         self._render_worker = runtime.worker
         self._render_runtime = runtime
+        if getattr(self, "_retired_skia_preference_notice", False):
+            self._retired_skia_preference_notice = False
+            self._on_render_log(render_text(
+                "旧版「使用 Skia 后端」开关已移除，字幕预览和导出统一使用 Skia 渲染。"))
         self._sync_preview_window_visibility()
         self._export_runtime_controller.start(runtime)
         # 线程真正起来后才允许「停止导出」：准备阶段泵事件时按钮若已启用，

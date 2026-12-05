@@ -12,6 +12,11 @@
 
 ## [Unreleased]
 
+### 变更
+
+- **字幕预览和导出统一使用 Skia 渲染**。导出页的「使用 Skia 后端」和「GPU 直画上屏」开关已移除；之前关闭过 Skia 的用户也会改用 Skia，首次导出时日志会提示一行。Skia 暂不支持的特效会被省略并提示，歌词和其余画面照常显示。关闭「使用 GPU 渲染字幕预览/导出」时改用 Skia CPU 渲染，三个平台都显示这两个开关。[@Xuan-cc](https://github.com/Xuan-cc)
+- **彩色 emoji 改为单色轮廓显示**，照常描边和走字。[@Xuan-cc](https://github.com/Xuan-cc)
+
 ---
 
 

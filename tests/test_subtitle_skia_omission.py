@@ -20,8 +20,8 @@ def _track(**line_fields):
     return TimingTrack(lines=[TimingLine(chars=[TimingChar('a', 0), TimingChar('b', 300)], end_ms=600, **line_fields)])
 
 
-def test_omission_stays_off_until_the_fallback_closes():
-    assert skia_omission.OMIT_UNSUPPORTED_BY_DEFAULT is False
+def test_product_omits_unsupported_elements_by_default():
+    assert skia_omission.OMIT_UNSUPPORTED_BY_DEFAULT is True
 
 
 def test_rejection_names_the_element_to_leave_out():
@@ -92,10 +92,10 @@ def test_titles_beyond_the_limit_are_left_out_and_the_lyrics_still_draw(binary, 
     titles = [replace(solid_title(style), text_template='T', font_size_px=20, offset_y=10 + 20 * i) for i in range(17)]
     style = replace(style, title_overlays=titles)
     times = [400, 900, 1500]
-    with SkiaRendererProcess(binary, selection=selection('raster')) as process:
+    with SkiaRendererProcess(binary, selection=selection('raster'), omit_unsupported=False) as process:
         with pytest.raises(NativeRendererError):
             process.configure(track, style, width=640, height=360, fps=60)
-    with SkiaRendererProcess(binary, selection=selection('raster'), omit_unsupported=True) as process:
+    with SkiaRendererProcess(binary, selection=selection('raster')) as process:
         process.configure(track, style, width=640, height=360, fps=60)
         frames, _ = collect(process, times)
         assert [str(notice) for notice in process.omitted] == ['Skia 暂不支持，已省略：标题']

@@ -694,31 +694,17 @@ def _render_subtitle_video_prepared(
             )
             retry_skia_raster_reason = exception_message(exc)
         elif skia_active:
-            # 用户选定的口径：Skia 不支持或失败时自动回退旧渲染器从头导出
-            # （Windows 走 D2D GPU，其余平台走 CPU Painter）。
+            # 2026-12-05 起 Skia 是唯一产品渲染器：失败不再回退旧渲染器。
+            # 不支持的特效已在场景层省略，走到这里的是真实错误，直接报给用户。
             logging.getLogger(__name__).warning(
-                "Skia 字幕导出失败，准备回退旧渲染器重头导出: err_type=%s err=%s",
+                "Skia 字幕导出失败: err_type=%s err=%s",
                 type(exc).__name__,
                 exc,
                 exc_info=True,
             )
-            reason = _export_error_summary(exc, 300)
-            logger(
-                SourceMessage("Skia 字幕导出失败，已自动回退到旧渲染器从头渲染（进度会重新从 0 开始计数，导出仍会正常完成），原因：{reason}", reason=reason)
-            )
-            if monitor is not None:
-                monitor.clear_stall_action()
-                monitor.note_retry(SourceMessage("Skia 回退旧渲染器"))
-            return render_subtitle_video(
-                replace(job, use_skia_backend=False),
-                ffmpeg_dir=ffmpeg_dir,
-                logger=logger,
-                should_cancel=should_cancel,
-                on_process_started=on_process_started,
-                on_progress=on_progress,
-                preview_image_path=preview_image_path,
-                preview_width=preview_width,
-            )
+            raise ProcessingError(
+                SourceMessage("Skia 字幕导出失败：{reason}", reason=_export_error_summary(exc, 300))
+            ) from exc
         else:
             raise ProcessingError(SourceMessage("native 字幕渲染器导出失败: {exc}", exc=exc)) from exc
     except (BrokenPipeError, OSError) as exc:

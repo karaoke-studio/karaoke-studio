@@ -2627,10 +2627,12 @@ def test_export_tab_builds_render_job_from_loaded_media(qapp, monkeypatch, tmp_p
     assert job.encoder_mode == "nvenc"
     assert job.preset == "slow"
     assert job.crf == 23
-    assert job.render_workers == 16
+    # Skia 导出不用多进程 Painter：隐藏的进程数选择只保留偏好，不进入任务。
+    assert job.render_workers is None
+    assert job.use_skia_backend is True
     assert job.native_export_enabled is False
-    # fe4eb4b 起 Windows 默认走 GPU 字幕导出（AGENTS.md §9），其余平台仍关闭。
-    assert job.gpu_export_enabled is (sys.platform == "win32")
+    # 2026-12-05 起三平台默认 Skia GPU 字幕导出。
+    assert job.gpu_export_enabled is True
 
 
 def test_export_output_prefills_dir_and_yurika_name(qapp, monkeypatch, tmp_path):

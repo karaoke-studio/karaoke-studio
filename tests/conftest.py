@@ -76,6 +76,21 @@ def _stop_media_outputs(widgets) -> None:
 
 
 @pytest.fixture(autouse=True)
+def _strict_skia_scene_rejection(request, monkeypatch):
+    """产品默认省略 Skia 不支持的元素；大量旧用例断言的是严格拒绝，测试里默认关闭。
+
+    省略机制自身的用例（test_subtitle_skia_omission）保持产品默认值。
+    """
+    if request.module.__name__.endswith("test_subtitle_skia_omission"):
+        yield
+        return
+    from krok_helper.subtitle_render.engine.render import skia_omission
+
+    monkeypatch.setattr(skia_omission, "OMIT_UNSUPPORTED_BY_DEFAULT", False)
+    yield
+
+
+@pytest.fixture(autouse=True)
 def _reap_stray_toplevel_widgets():
     """测试结束后立刻回收本测试新建的无父顶层窗口。
 

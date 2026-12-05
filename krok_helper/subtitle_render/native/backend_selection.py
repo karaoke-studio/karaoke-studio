@@ -1,9 +1,10 @@
 """Subtitle backend choice, independent of process wrappers.
 
-``KROK_SUBTITLE_RENDER_BACKEND`` is the session authority: ``skia`` selects
-Skia, any other non-empty value (for example ``native``) keeps the legacy
-backend. Without it, both packaged builds and source runs default to Skia
-whenever a Skia sidecar executable is available locally.
+Skia is the only product subtitle renderer (stage 3 of the legacy renderer
+retirement, ordered 2026-12-05): preview and export never fall back to the
+Direct2D or Painter renderers. ``KROK_SUBTITLE_RENDER_BACKEND`` survives only
+so the legacy test suite can run without a local Skia sidecar; it is removed
+together with the legacy code in stage 4.
 """
 import os
 from pathlib import Path
@@ -52,18 +53,17 @@ def skia_sidecar_available() -> bool:
 
 
 def skia_requested(use_skia_backend: bool | None = None) -> bool:
-    """Whether the subtitle preview and export use Skia."""
+    """Whether the subtitle preview and export use Skia.
+
+    Always True for the product. An explicit argument or the test-only
+    environment override can still select the legacy path until stage 4.
+    """
     if use_skia_backend is not None:
         return bool(use_skia_backend)
     choice = os.environ.get(RENDER_BACKEND_ENV, '').strip().lower()
     if choice:
         return choice == SKIA_BACKEND
-    return skia_sidecar_available()
-
-
-def set_session_skia_backend(enabled: bool) -> None:
-    """Make a UI choice authoritative for the rest of this session."""
-    os.environ[RENDER_BACKEND_ENV] = SKIA_BACKEND if enabled else NATIVE_BACKEND
+    return True
 
 
 def skia_direct_preview_requested() -> bool:

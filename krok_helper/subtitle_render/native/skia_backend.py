@@ -56,7 +56,7 @@ class SkiaGpuDeviceError(NativeRendererError):
 
 
 class SkiaSceneUnsupportedError(NativeRendererError):
-    """Skia could not configure this project; callers fall back to the old renderer."""
+    """Skia could not configure this project even after omitting unsupported elements."""
 
 
 def is_scene_rejection(error: BaseException) -> bool:

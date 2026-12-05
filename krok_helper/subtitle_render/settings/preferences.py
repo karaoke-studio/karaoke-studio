@@ -263,7 +263,7 @@ class AppOutputPreferenceValues:
     gpu_direct_present: bool = True
     bitrate_mbps: object = DEFAULT_VIDEO_BITRATE_MBPS
     use_skia_backend: Optional[bool] = None
-    """导出页「使用 Skia 后端」；仅打包版启动时据此恢复（显式环境变量优先）。"""
+    """已退役的「使用 Skia 后端」选择；None 表示从偏好中清除。"""
 
 
 @dataclass(frozen=True)
@@ -771,7 +771,6 @@ def update_app_output_preferences(
                 and render_workers in allowed_render_workers
                 else 0
             ),
-            "gpu_direct_present": bool(gpu_direct_present),
             "output_format": (
                 str(output_format)
                 if str(output_format) in OUTPUT_FORMATS
@@ -779,7 +778,13 @@ def update_app_output_preferences(
             ),
         }
     )
-    if use_skia_backend is not None:
+    # G6 直画开关随 D2D 预览一并停用；旧值不再写回。
+    del gpu_direct_present
+    output.pop("gpu_direct_present", None)
+    if use_skia_backend is None:
+        # 2026-12-05 起字幕统一使用 Skia，旧的「使用 Skia 后端」选择随下次保存清除。
+        output.pop("use_skia_backend", None)
+    else:
         output["use_skia_backend"] = bool(use_skia_backend)
     return output
 

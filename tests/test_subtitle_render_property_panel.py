@@ -12285,11 +12285,10 @@ def test_main_window_native_export_is_hard_disabled(qapp, monkeypatch):
     win._save_persisted_state()
     assert provider.data["output"]["native_export_enabled"] is False
     assert provider.data["output"]["gpu_preview_enabled"] is False
-    assert provider.data["output"]["gpu_preview_default_version"] == 2
-    assert provider.data["output"]["gpu_export_enabled"] is (
-        mw.sys.platform == "win32"
-    )
-    assert provider.data["output"]["gpu_export_default_version"] == 1
+    assert provider.data["output"]["gpu_preview_default_version"] == mw.GPU_PREVIEW_DEFAULT_VERSION
+    # Skia GPU export is the default on every platform.
+    assert provider.data["output"]["gpu_export_enabled"] is True
+    assert provider.data["output"]["gpu_export_default_version"] == mw.GPU_EXPORT_DEFAULT_VERSION
 
 
 def test_main_window_gpu_preferences_are_local_and_persisted(qapp, monkeypatch):
@@ -12324,9 +12323,9 @@ def test_main_window_gpu_preferences_are_local_and_persisted(qapp, monkeypatch):
 
     assert calls == [True]
     assert provider.data["output"]["gpu_preview_enabled"] is True
-    assert provider.data["output"]["gpu_preview_default_version"] == 2
+    assert provider.data["output"]["gpu_preview_default_version"] == mw.GPU_PREVIEW_DEFAULT_VERSION
     assert provider.data["output"]["gpu_export_enabled"] is True
-    assert provider.data["output"]["gpu_export_default_version"] == 1
+    assert provider.data["output"]["gpu_export_default_version"] == mw.GPU_EXPORT_DEFAULT_VERSION
     assert win._project_dirty is False
 
 
@@ -12404,10 +12403,10 @@ def test_main_window_migrates_to_g5_default_once(qapp, monkeypatch):
     win = mw.SubtitleRenderWindow(embedded=True, settings_provider=provider)
 
     assert win._gpu_preview_check.isChecked() is True
-    assert win._gpu_export_check.isChecked() is (mw.sys.platform == "win32")
+    assert win._gpu_export_check.isChecked() is True
     win._save_persisted_state()
-    assert provider.data["output"]["gpu_preview_default_version"] == 2
-    assert provider.data["output"]["gpu_export_default_version"] == 1
+    assert provider.data["output"]["gpu_preview_default_version"] == mw.GPU_PREVIEW_DEFAULT_VERSION
+    assert provider.data["output"]["gpu_export_default_version"] == mw.GPU_EXPORT_DEFAULT_VERSION
 
     win._gpu_preview_check.setChecked(False)
     win._gpu_export_check.setChecked(False)

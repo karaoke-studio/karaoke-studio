@@ -110,9 +110,8 @@ def test_unsupported_player_does_not_offer_gpu_retry(qapp, monkeypatch):
         qapp.processEvents()
 
 
-def test_skia_backend_enable_syncs_gpu_toggles_and_fallback_preserves_persisted_preference(qapp, monkeypatch, tmp_path):
-    """开启 Skia 同步开启 GPU 预览与导出；运行时回退取消勾选但不覆盖磁盘持久化偏好。"""
-    from pathlib import Path
+def test_retired_skia_switch_is_hidden_and_runtime_gpu_fallback_keeps_the_preference(qapp, monkeypatch, tmp_path):
+    """旧的「使用 Skia 后端」/ G6 开关已移除：旧偏好随保存清除；GPU 预览运行时改用 Raster 不改写磁盘选择。"""
     from krok_helper.subtitle_render.frontend.main_window import SubtitleRenderWindow
     from krok_helper.subtitle_render.native import skia_process
 
@@ -120,7 +119,7 @@ def test_skia_backend_enable_syncs_gpu_toggles_and_fallback_preserves_persisted_
 
     class Settings:
         def load(self):
-            return {}
+            return {"output": {"use_skia_backend": False, "gpu_direct_present": True}}
 
         def save(self, state):
             output = state.get("output")
@@ -134,43 +133,27 @@ def test_skia_backend_enable_syncs_gpu_toggles_and_fallback_preserves_persisted_
 
     window = SubtitleRenderWindow(embedded=True, settings_provider=Settings())
     try:
-        preview_calls = []
-        monkeypatch.setattr(
-            window._preview_panel,
-            "set_skia_backend_enabled",
-            lambda enabled, *, gpu_enabled: preview_calls.append((enabled, gpu_enabled)) or True,
-        )
-        # 初始处于旧渲染器且关闭 GPU 预览与 GPU 导出
-        assert not window._skia_backend_check.isChecked()
-        window._gpu_preview_check.setChecked(False)
-        window._gpu_export_check.setChecked(False)
+        assert window._skia_backend_check.isHidden() and window._skia_backend_check.isChecked()
+        assert window._gpu_direct_check.isHidden()
+        assert window._retired_skia_preference_notice is True
 
-        # 通过预览窗标题栏信号切换 Skia → 同时打开 GPU 预览与 GPU 导出并持久化
-        window._preview_window.skiaBackendRequested.emit()
-        assert window._skia_backend_check.isChecked()
-        assert window._gpu_preview_check.isChecked()
-        assert window._gpu_export_check.isChecked()
-        assert preview_calls[-1] == (True, True)
-        assert saved_outputs[-1]["use_skia_backend"] is True
-        assert saved_outputs[-1]["gpu_preview_enabled"] is True
-        assert saved_outputs[-1]["gpu_export_enabled"] is True
-
-        # 运行时 Skia 回退：勾选框取消、当前导出任务随之切旧后端，但不把磁盘偏好改写为 False
-        save_count_before = len(saved_outputs)
-        window._preview_panel.skiaFallback.emit("Skia 预览后端启动或运行失败")
-        assert not window._skia_backend_check.isChecked()
-        assert len(saved_outputs) == save_count_before
+        window._gpu_preview_check.setChecked(True)
         window._save_persisted_state()
-        assert saved_outputs[-1]["use_skia_backend"] is True
+        assert "use_skia_backend" not in saved_outputs[-1]
+        assert "gpu_direct_present" not in saved_outputs[-1]
+        assert saved_outputs[-1]["gpu_preview_enabled"] is True
 
-        # 回退后再次点击预览窗黄标可重新勾回 Skia 与双 GPU 开关
+        # Skia GPU 预览故障后预览已改用 Raster：勾选框同步取消，但磁盘仍保留 GPU 预览。
+        window._preview_panel.skiaFallback.emit("Skia GPU 预览启动或运行失败")
+        assert not window._gpu_preview_check.isChecked()
+        window._save_persisted_state()
+        assert saved_outputs[-1]["gpu_preview_enabled"] is True
+
+        # 用户之后手动切换，以手动选择为准。
+        window._gpu_preview_check.setChecked(True)
         window._gpu_preview_check.setChecked(False)
-        window._gpu_export_check.setChecked(False)
-        window._preview_window.skiaBackendRequested.emit()
-        assert window._skia_backend_check.isChecked()
-        assert window._gpu_preview_check.isChecked()
-        assert window._gpu_export_check.isChecked()
-        assert preview_calls[-1] == (True, True)
+        window._save_persisted_state()
+        assert saved_outputs[-1]["gpu_preview_enabled"] is False
     finally:
         window._preview_window.close()
         window.close()
@@ -178,28 +161,35 @@ def test_skia_backend_enable_syncs_gpu_toggles_and_fallback_preserves_persisted_
         qapp.processEvents()
 
 
-@pytest.mark.parametrize("platform,target,expected_gpu", [
-    ("nt", "gpu", True), ("nt", "raster", False), ("posix", "gpu", False),
-])
-def test_skia_preview_error_falls_back_to_the_old_renderer(monkeypatch, platform, target, expected_gpu):
-    """Skia 预览失败时自动改用旧渲染器：Windows 保持 GPU（D2D），其他平台回到 Painter。"""
-    from krok_helper.subtitle_render.frontend.preview import preview_graphics as pg
+def _skia_error_view(target, emitted, fallbacks, switches, *, switched=True):
+    from types import SimpleNamespace
 
-    calls, emitted = [], []
-    view = SimpleNamespace(
+    return SimpleNamespace(
         _use_skia_backend=True,
         _async_renderer=SimpleNamespace(selection=SimpleNamespace(target=target)),
         sender=lambda: None,
         _note_frame_delivered=lambda: None,
-        set_skia_backend_enabled=lambda enabled, *, gpu_enabled: calls.append((enabled, gpu_enabled)),
+        set_gpu_preview_enabled=lambda enabled: switches.append(enabled) or switched,
         render_backend_label=lambda: "label",
         renderBackendChanged=SimpleNamespace(emit=lambda _label: None),
         gpuFallback=SimpleNamespace(emit=emitted.append),
+        skiaFallback=SimpleNamespace(emit=fallbacks.append),
     )
-    monkeypatch.setattr(pg.os, "name", platform)
+
+
+@pytest.mark.parametrize("target,switched", [("gpu", True), ("raster", False)])
+def test_skia_preview_error_switches_gpu_to_raster_and_never_to_the_old_renderer(target, switched):
+    """Skia GPU 预览故障改用 Skia Raster；Raster 自身出错只告知用户，不切旧渲染器。"""
+    from krok_helper.subtitle_render.frontend.preview import preview_graphics as pg
+
+    emitted, fallbacks, switches = [], [], []
+    view = _skia_error_view(target, emitted, fallbacks, switches)
     pg.PreviewGraphicsView._on_skia_error(view, "原因")
-    assert calls == [(False, expected_gpu)]
-    assert emitted and "已自动改用旧渲染器" in emitted[0] and "原因" in emitted[0]
+    assert switches == ([False] if switched else [])
+    assert bool(fallbacks) is switched
+    assert emitted and "原因" in emitted[0] and "旧渲染器" not in emitted[0]
+    assert ("已改用 Skia CPU" in emitted[0]) is switched
+    assert view._use_skia_backend is True
 
 
 def test_skia_preview_error_distinguishes_startup_failure_from_unsupported(monkeypatch, caplog):
@@ -209,26 +199,18 @@ def test_skia_preview_error_distinguishes_startup_failure_from_unsupported(monke
 
     def run_case(reason: str) -> str:
         emitted = []
-        view = SimpleNamespace(
-            _use_skia_backend=True,
-            _async_renderer=SimpleNamespace(selection=SimpleNamespace(target="gpu")),
-            sender=lambda: None,
-            _note_frame_delivered=lambda: None,
-            set_skia_backend_enabled=lambda enabled, *, gpu_enabled: None,
-            render_backend_label=lambda: "label",
-            renderBackendChanged=SimpleNamespace(emit=lambda _label: None),
-            gpuFallback=SimpleNamespace(emit=emitted.append),
-        )
+        view = _skia_error_view("gpu", emitted, [], [])
         pg.PreviewGraphicsView._on_skia_error(view, reason)
         return emitted[0]
 
     with caplog.at_level(logging.WARNING):
         startup_msg = run_case("Skia 后端启动失败：[WinError 5] 拒绝访问")
         unsupported_msg = run_case("Skia 字幕渲染失败：Skia 暂不支持当前工程：rtl")
-    assert "启动或运行失败" in startup_msg and "安全软件" in startup_msg
+    assert "启动或运行失败" in startup_msg and "已改用 Skia CPU" in startup_msg
     assert "Skia 暂不支持当前工程" not in startup_msg
-    assert "Skia 暂不支持当前工程" in unsupported_msg
-    assert any("Skia 预览出错，自动切换旧渲染器" in rec.message for rec in caplog.records)
+    assert "Skia 无法渲染当前工程的字幕" in unsupported_msg and "Skia 暂不支持当前工程" in unsupported_msg
+    assert any("Skia GPU 预览出错，改用 Skia Raster" in rec.message for rec in caplog.records)
+    assert any("Skia 预览出错: target=gpu" in rec.message for rec in caplog.records)
 
     from PyQt6.QtCore import QTranslator
     from krok_helper import localization
@@ -242,8 +224,8 @@ def test_skia_preview_error_distinguishes_startup_failure_from_unsupported(monke
     with pytest.raises(NativeRendererError) as failure:
         process._expect_ok({"ok": False, "error": native_error})
     for code, category, detail in (
-        ("en_US", "Skia does not support this project", "Invalid image cue geometry"),
-        ("ja_JP", "Skiaが未対応", "画像ガイドの形状が無効"),
+        ("en_US", "Skia cannot render this project", "Invalid image cue geometry"),
+        ("ja_JP", "Skia でこのプロジェクトの字幕を描画できません", "画像ガイドの形状が無効"),
     ):
         qm = QTranslator()
         assert qm.load(str(CATALOG_DIR / f"workbench.{code}.qm"))

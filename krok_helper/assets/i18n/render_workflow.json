@@ -808,17 +808,13 @@
       "Use Skia",
       "Skia を使用"
     ],
-    "本次运行的字幕预览和导出使用 Skia（GPU 开关分别决定使用 GPU 或 Skia Raster）。\n取消勾选将切回旧版兼容渲染器（已停止功能更新，部分新增特效仅在 Skia 后端生效）。": [
-      "Use Skia for preview and export. Each GPU switch selects GPU or Skia Raster separately. Clear to use the legacy renderer, which no longer receives new features. Some effects require Skia.",
-      "プレビューと書き出しに Skia を使います。それぞれの GPU 設定で GPU または Skia Raster を選びます。オフにすると旧描画方式を使用します。旧方式には新機能が追加されず、一部の効果は Skia 専用です。"
-    ],
     "使用 GPU 渲染字幕预览": [
       "GPU subtitle preview",
       "字幕プレビューに GPU を使用"
     ],
-    "开启后使用 GPU 渲染字幕预览，关闭后使用 CPU。": [
-      "Preview subtitles on the GPU when enabled, or on the CPU when disabled.",
-      "オンで GPU、オフで CPU による字幕プレビューを使用します。"
+    "开启后使用 GPU 渲染字幕预览，关闭后使用 CPU（Skia Raster）。": [
+      "Preview subtitles on the GPU when enabled, or on the CPU (Skia Raster) when disabled.",
+      "オンで GPU、オフで CPU（Skia Raster）による字幕プレビューを使用します。"
     ],
     "GPU 直画上屏（建议开启）": [
       "Direct GPU display (recommended)",

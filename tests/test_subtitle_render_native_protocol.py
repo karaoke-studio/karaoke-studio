@@ -5424,7 +5424,7 @@ def test_font_preparation_resolves_other_slots_before_reporting_failure(monkeypa
 @pytest.mark.parametrize("frozen", [False, True])
 @pytest.mark.parametrize("sidecar", [False, True])
 @pytest.mark.parametrize("requested", ["", "native", "skia", " SKIA "])
-def test_skia_selection_defaults_on_when_sidecar_is_available(monkeypatch, tmp_path, frozen, sidecar, requested):
+def test_skia_is_the_product_renderer_with_or_without_a_sidecar(monkeypatch, tmp_path, frozen, sidecar, requested):
     from pathlib import Path
     from krok_helper.subtitle_render.native import backend_selection
     from krok_helper.subtitle_render.native.backend import skia_requested
@@ -5442,9 +5442,7 @@ def test_skia_selection_defaults_on_when_sidecar_is_available(monkeypatch, tmp_p
     monkeypatch.setattr(sys, "executable", str(executable))
     monkeypatch.setenv("KROK_SUBTITLE_RENDER_BACKEND", requested)
     choice = requested.strip().lower()
-    # Explicit choice wins; otherwise both packaged and source runs default to Skia when a sidecar exists.
-    expected = choice == "skia" if choice else sidecar
+    # 2026-12-05: Skia is the only product renderer. The variable stays for test isolation until stage 4.
+    expected = choice == "skia" if choice else True
     assert skia_requested() is expected
     assert skia_requested(True) is True and skia_requested(False) is False
-    backend_selection.set_session_skia_backend(not expected)
-    assert skia_requested() is (not expected)

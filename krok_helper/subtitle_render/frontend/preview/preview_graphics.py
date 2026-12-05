@@ -730,33 +730,29 @@ class PreviewGraphicsView(QGraphicsView):
             return
         self._note_frame_delivered()
         raw_reason = str(reason)
-        was_skia = bool(self._use_skia_backend)
-        if was_skia:
-            # Skia 不支持当前工程（或 sidecar 故障）：预览自动改用旧渲染器，
-            # Windows 保持 GPU（D2D），其他平台回到 CPU Painter。
+        switched_to_raster = False
+        if self._use_skia_backend:
+            # 2026-12-05 起 Skia 是唯一产品渲染器，不再切回旧渲染器：
+            # GPU 启动或运行失败时改用 Skia Raster，其他错误原样告知用户。
             selection = getattr(self._async_renderer, "selection", None)
             target = getattr(selection, "target", "gpu")
-            gpu = os.name == "nt" and target == "gpu"
-            _log.warning(
-                "Skia 预览出错，自动切换旧渲染器: target=%s fallback_gpu=%s reason=%s",
-                target,
-                gpu,
-                raw_reason,
-            )
-            self.set_skia_backend_enabled(False, gpu_enabled=gpu)
             # Older renderers deliver an untyped Chinese reason.
-            if getattr(reason, "unsupported_scene", "暂不支持" in raw_reason or "无法配置" in raw_reason):
-                reason = (
-                    t("Skia 暂不支持当前工程，预览已自动改用旧渲染器，导出也会自动回退。重新勾选「使用 Skia 后端」可再次尝试。原因：") + raw_reason
-                )
+            unsupported = getattr(
+                reason, "unsupported_scene", "暂不支持" in raw_reason or "无法配置" in raw_reason
+            )
+            if target == "gpu" and not unsupported:
+                _log.warning("Skia GPU 预览出错，改用 Skia Raster: reason=%s", raw_reason)
+                switched_to_raster = self.set_gpu_preview_enabled(False)
             else:
-                reason = (
-                    t("Skia 预览后端启动或运行失败，预览已自动改用旧渲染器。如频繁出现请检查安全软件是否拦截了渲染进程，重新勾选「使用 Skia 后端」可再次尝试。原因：") + raw_reason
-                )
+                _log.warning("Skia 预览出错: target=%s reason=%s", target, raw_reason)
+            if switched_to_raster:
+                reason = t("Skia GPU 预览启动或运行失败，已改用 Skia CPU（Raster）渲染。原因：") + raw_reason
+            else:
+                reason = t("Skia 无法渲染当前工程的字幕，原因：") + raw_reason
         else:
             _log.warning("收到 Skia 预览错误通知（当前未启用 Skia）: reason=%s", raw_reason)
         self.renderBackendChanged.emit(self.render_backend_label())
-        if was_skia:
+        if switched_to_raster:
             skia_fallback = getattr(self, "skiaFallback", None)
             if skia_fallback is not None:
                 skia_fallback.emit(reason)

@@ -169,7 +169,7 @@ def test_clip_dialog_uses_selected_skia_preview_and_releases_workers(binary, sup
         QApplication.processEvents()
 
 
-def test_export_page_skia_checkbox_switches_preview_and_freezes_export(binary, supported_project, monkeypatch, tmp_path):
+def test_export_page_always_uses_skia_and_gpu_switches_pick_the_target(binary, supported_project, monkeypatch, tmp_path):
     import time
     from PyQt6.QtWidgets import QApplication
     from krok_helper.subtitle_render.frontend.main_window import SubtitleRenderWindow
@@ -190,7 +190,7 @@ def test_export_page_skia_checkbox_switches_preview_and_freezes_export(binary, s
     window = SubtitleRenderWindow(embedded=True, settings_provider=Settings())
     try:
         controls = window._export_controls
-        assert controls.skia_backend_check.isChecked()
+        assert controls.skia_backend_check.isHidden()
         track, style = supported_project
         window._timing_track = track
         window._style = style
@@ -220,10 +220,8 @@ def test_export_page_skia_checkbox_switches_preview_and_freezes_export(binary, s
         controls.gpu_export_check.setChecked(False)
         raster_job = window._build_render_job()
         assert raster_job.use_skia_backend and not raster_job.gpu_export_enabled
-        controls.skia_backend_check.click()
-        assert not isinstance(panel.canvas._async_renderer, SkiaAsyncSubtitleRenderer)
-        assert not window._build_render_job().use_skia_backend
-        assert saved_choices and saved_choices[-1] is False
+        window._save_persisted_state()
+        assert saved_choices == []
         job = replace(job, width=WIDTH, height=HEIGHT, fps=30, duration_ms=1000)
         result, count = export(job, export_ffmpeg(tmp_path), 'gpu')
         assert count == 30 and any(read_png(path)[..., 3].any() for path in result.glob('*.png'))

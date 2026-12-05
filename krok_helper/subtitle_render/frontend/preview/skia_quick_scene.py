@@ -18,8 +18,9 @@ from krok_helper.subtitle_render.engine.layout.plan.skia_cache import SkiaLayout
 from krok_helper.subtitle_render.native.skia_incremental import SkiaSceneCompiler
 from krok_helper.subtitle_render.native.skia_font_preparation import SkiaFontPreparationCache
 from krok_helper.subtitle_render.native.skia_backend import is_scene_rejection
+from krok_helper.subtitle_render.engine.render import skia_omission
 from krok_helper.subtitle_render.engine.render.skia_omission import (
-    OMIT_UNSUPPORTED_BY_DEFAULT, OmissionState, SceneInputs, omission_summary,
+    OmissionState, SceneInputs, omission_summary,
 )
 
 
@@ -115,7 +116,7 @@ class SkiaQuickScene(QObject):
         self._fonts = SkiaFontPreparationCache()
         self._compiler = SkiaSceneCompiler()
         self._submitted = None
-        self.omit_unsupported = OMIT_UNSUPPORTED_BY_DEFAULT
+        self.omit_unsupported = skia_omission.OMIT_UNSUPPORTED_BY_DEFAULT
         self._omission: OmissionState | None = None
         self._carried_omission: OmissionState | None = None
         # Do not capture this QObject in its own destruction callback.

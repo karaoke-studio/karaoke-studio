@@ -905,13 +905,14 @@ class ExportWorkspaceView(WorkflowLanguageMixin, QWidget):
             add_choice(render_workers_combo, "{workers} 进程", userData=workers, workers=workers)
         bind(render_workers_combo.setToolTip, "字幕帧渲染进程数。12/16 适合核心数较多且内存充足的电脑；"
             "进程越多不一定越快，且会明显增加内存占用。")
-        params_layout.addWidget(
-            make_labeled_export_control(
-                "渲染进程",
-                render_workers_combo,
-                theme_labels,
-            )
+        render_workers_box = make_labeled_export_control(
+            "渲染进程",
+            render_workers_combo,
+            theme_labels,
         )
+        # Skia 导出不使用多进程 Painter；控件保留以兼容旧偏好读写，但不再展示。
+        render_workers_box.setVisible(False)
+        params_layout.addWidget(render_workers_box)
         settings_layout.addWidget(params_card)
 
         # 显式 parent 防止可见 CheckBox 在加入布局前短暂成为顶层窗口。
@@ -923,12 +924,10 @@ class ExportWorkspaceView(WorkflowLanguageMixin, QWidget):
         skia_backend_check = caption(CheckBox("使用 Skia 后端", settings_col))
         skia_backend_check.setChecked(skia_backend_checked)
         skia_backend_check.setVisible(skia_backend_visible)
-        bind(skia_backend_check.setToolTip, "本次运行的字幕预览和导出使用 Skia（GPU 开关分别决定使用 GPU 或 Skia Raster）。\n"
-            "取消勾选将切回旧版兼容渲染器（已停止功能更新，部分新增特效仅在 Skia 后端生效）。")
         gpu_preview_check = caption(CheckBox("使用 GPU 渲染字幕预览", settings_col))
         gpu_preview_check.setChecked(gpu_preview_checked)
         gpu_preview_check.setVisible(gpu_controls_visible)
-        bind(gpu_preview_check.setToolTip, "开启后使用 GPU 渲染字幕预览，关闭后使用 CPU。")
+        bind(gpu_preview_check.setToolTip, "开启后使用 GPU 渲染字幕预览，关闭后使用 CPU（Skia Raster）。")
         gpu_direct_present_check = caption(CheckBox("GPU 直画上屏（建议开启）", settings_col))
         gpu_direct_present_check.setChecked(gpu_direct_present_checked)
         gpu_direct_present_check.setVisible(gpu_controls_visible)

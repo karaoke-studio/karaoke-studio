@@ -72,11 +72,12 @@ def make_window(settings):
 
 
 @pytest.mark.parametrize("saved", [None, False, True])
-def test_gpu_direct_toggle_defaults_on_and_preserves_saved_choice(settings, make_window, saved):
+def test_retired_gpu_direct_toggle_stays_hidden_whatever_was_saved(settings, make_window, saved):
     if saved is not None:
         settings.data = {"output": {"gpu_direct_present": saved}}
     window = make_window()
-    assert window._gpu_direct_check.isChecked() is (True if saved is None else saved)
+    assert window._gpu_direct_check.isHidden()
+    assert not window._gpu_direct_check.isChecked()
 
 
 @pytest.fixture

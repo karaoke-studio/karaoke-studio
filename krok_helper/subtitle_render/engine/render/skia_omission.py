@@ -17,8 +17,10 @@ from krok_helper.messages import SourceMessage
 
 _log = logging.getLogger(__name__)
 
-# Stage 3 of the retirement turns this on together with closing the fallback.
-OMIT_UNSUPPORTED_BY_DEFAULT = False
+# 2026-12-05 retirement stage 3: Skia no longer falls back to the old renderers, so
+# anything it cannot draw is left out instead. Tests that assert the strict
+# rejection keep it off through tests/conftest.py.
+OMIT_UNSUPPORTED_BY_DEFAULT = True
 
 MAX_EXTRA_TRACKS = 15
 MAX_ROW_GRID = 32
