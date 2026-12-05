@@ -9,31 +9,8 @@ $ErrorActionPreference = "Stop"
 $repoRoot = Resolve-Path (Join-Path $PSScriptRoot "..")
 Set-Location $repoRoot
 
-# Native and PyQt must use the same Qt minor version or glyph metrics and
-# antialiasing can silently diverge.
 $qtVersion = (python -c "from PyQt6.QtCore import qVersion; print(qVersion())").Trim()
-if (-not $qtVersion) {
-    throw "Could not read the PyQt6 Qt version."
-}
-if (-not $QtRoot) {
-    $QtRoot = "$env:LOCALAPPDATA\krok-helper\qt\$qtVersion\msvc2022_64"
-}
-# The Skia preview module (P03) also needs Qt Quick/QML from qtdeclarative; an older
-# qtbase-only install is completed in place.
-$quickConfig = Join-Path $QtRoot "lib\cmake\Qt6Quick\Qt6QuickConfig.cmake"
-if (-not (Test-Path $quickConfig)) {
-    if (-not $InstallQtIfMissing) {
-        throw "Qt with Qt Quick not found at '$QtRoot'. Re-run with -InstallQtIfMissing."
-    }
-    # aqtinstall 3.3.0 from PyPI cannot read the Qt 6.11 repository layout.
-    # Pin the exact upstream commit that is verified with Qt 6.11.0 instead of
-    # following a mutable development branch.
-    $aqtCommit = "bbfb1f7c0590b9eb3fa91356e75bb64fb15d3643"
-    $aqtRequirement = "aqtinstall @ git+https://github.com/miurahr/aqtinstall.git@$aqtCommit"
-    python -m pip install --user cmake ninja $aqtRequirement
-    python -m aqt install-qt windows desktop $qtVersion win64_msvc2022_64 `
-        --archives qtbase qtdeclarative --outputdir "$env:LOCALAPPDATA\krok-helper\qt"
-}
+$QtRoot = & (Join-Path $PSScriptRoot "ensure_qt_sdk.ps1") -QtRoot $QtRoot -InstallQtIfMissing:$InstallQtIfMissing
 
 $vswhere = Join-Path ${env:ProgramFiles(x86)} "Microsoft Visual Studio\Installer\vswhere.exe"
 if (-not (Test-Path $vswhere)) {

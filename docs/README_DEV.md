@@ -200,8 +200,8 @@ Cookie 与 `%LOCALAPPDATA%` 下的外部 PyMSS 环境各自也有回退路径。
 scripts\build_windows.bat
 ```
 
-脚本流程：校验依赖版本 → 校验内嵌 SUG 源码路径 → 构建并用 WARP 冒烟测试 Direct2D 渲染侧车
-（`run_native_renderer_smoke.ps1`）→ 构建 `Updater.exe` → 拉取 aria2c（`fetch_aria2.py`，SHA-256 固定）
+脚本流程：校验依赖版本 → 校验内嵌 SUG 源码路径 → 准备原生渲染器共用的 aqt Qt SDK（`ensure_qt_sdk.ps1`）
+→ 构建并用 WARP 冒烟测试 Direct2D 渲染侧车（`run_native_renderer_smoke.ps1`）→ 构建 Skia 渲染侧车 → 构建 `Updater.exe` → 拉取 aria2c（`fetch_aria2.py`，SHA-256 固定）
 → 把 SUG 的 `VARIANT` 打成 `noWinIME` → PyInstaller `--onedir --windowed` → 裁剪产物 → 刷新 MSVC 运行时
 DLL → 改名为 `Lin-K Lyrics` → **复制一份旧名 `Karaoke Studio.exe` 兼容副本** →
 复制更新器与 SUG 源码树（AI 打轴 worker 需要）→ 校验包内容 →

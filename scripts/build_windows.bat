@@ -62,8 +62,19 @@ REM （与 SUG main 变体的 WinRT IME 互为平替，见 ruby_analyzer 回退�
 echo Checking bundled SUG source path...
 %PYTHON_BIN% -c "import sys; from pathlib import Path; src=Path(r'%SUG_SRC%').resolve(); sys.path.insert(0, str(src)); import strange_uta_game; actual=Path(strange_uta_game.__file__).resolve(); expected=src/'strange_uta_game'/'__init__.py'; print('  strange_uta_game:', actual); raise SystemExit(0 if actual == expected else f'Expected {expected}, got {actual}')" || exit /b 1
 
+REM 两个原生渲染器共用的 aqt Qt SDK（与 PyQt6 同版本，含 qtdeclarative）。
+REM 独立于 Direct2D 冒烟，Direct2D 退役后 Skia 构建仍由这一步提供 SDK。
+echo Preparing Qt SDK for native subtitle renderers...
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\ensure_qt_sdk.ps1 -InstallQtIfMissing
+if errorlevel 1 (
+    echo.
+    echo Qt SDK installation failed.
+    if not defined IS_CI pause
+    exit /b 1
+)
+
 echo Building and validating Direct2D subtitle renderer...
-powershell -NoProfile -ExecutionPolicy Bypass -File scripts\run_native_renderer_smoke.ps1 -InstallQtIfMissing
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\run_native_renderer_smoke.ps1
 if errorlevel 1 (
     echo.
     echo Direct2D subtitle renderer build or WARP smoke failed.
@@ -72,7 +83,7 @@ if errorlevel 1 (
 )
 
 REM Skia sidecar（4.5.0 起随包且默认启用）。链接与 PyQt6 同版本的 aqt Qt SDK，
-REM 该 SDK 由上一步 run_native_renderer_smoke.ps1 安装（含 qtdeclarative）。
+REM 该 SDK 由前面的 ensure_qt_sdk.ps1 安装（含 qtdeclarative）。
 echo Building Skia subtitle renderer...
 set "SKIA_QT_ROOT=%LOCALAPPDATA%\krok-helper\qt\%PYQT6_QT_VERSION%\msvc2022_64"
 set "SKIA_NATIVE_DIR=%USERPROFILE%\.cache\krok-helper\skia-deps\native\windows-x64-vulkan"
