@@ -44,7 +44,7 @@ class _SettingsProvider:
 @pytest.mark.parametrize("phase", ["player_attach", "output_restore"])
 def test_startup_gpu_fallback_is_reported_before_output_restore_finishes(qapp, monkeypatch, qtbot, phase):
     """A synchronous backend failure while restoring preferences must not mask its diagnostic."""
-    from krok_helper.subtitle_render.frontend.preview.preview_view import PreviewPanel
+    from krok_helper.subtitle_render.frontend.preview.preview_panel import PreviewPanel
 
     settings = _SettingsProvider()
     settings.data = {"output": {"preview_quality": "low"}}

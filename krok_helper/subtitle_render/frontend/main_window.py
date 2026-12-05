@@ -153,10 +153,10 @@ from krok_helper.subtitle_render.engine.value_signature import (
     lyric_layout_style_signature,
     value_signature,
 )
-from krok_helper.subtitle_render.frontend.preview.preview_async import (
-    _RENDER_STAGE_LABELS,
-    _RENDER_STAGE_SPANS_PAINTER,
-    _render_progress_reporter,
+from krok_helper.subtitle_render.frontend.preview.preview_progress import (
+    LAYOUT_STAGE_SPANS,
+    RENDER_STAGE_LABELS,
+    render_progress_reporter,
 )
 from krok_helper.subtitle_render.engine.style.title_semantics import (
     resolve_title_text,
@@ -272,15 +272,13 @@ from krok_helper.subtitle_render.frontend.preview.player_window import (
 from krok_helper.subtitle_render.frontend.preview.workspace import (
     PreviewWorkspaceView,
 )
-from krok_helper.subtitle_render.frontend.preview.preview_view import (
-    PreviewPanel,
-    decode_background_image,
-)
+from krok_helper.subtitle_render.frontend.preview.preview_media import decode_background_image
+from krok_helper.subtitle_render.frontend.preview.preview_panel import PreviewPanel
 from krok_helper.subtitle_render.frontend.preview.transport_bar import TransportBar
 from krok_helper.subtitle_render.frontend.preview.roll_preview import (
     remember_roll_preview_frame,
 )
-from krok_helper.subtitle_render.frontend.preview.preview_async import (
+from krok_helper.subtitle_render.frontend.preview.preview_options import (
     gpu_preview_enabled,
 )
 from krok_helper.subtitle_render.frontend.preview.preview_quality import (
@@ -4348,7 +4346,7 @@ class SubtitleRenderWindow(QWidget):
             self._project_shortcuts.append(shortcut)
 
     def _make_export_tab(self) -> QWidget:
-        from krok_helper.subtitle_render.native.backend import skia_requested
+        from krok_helper.subtitle_render.native.backend_selection import skia_requested
         self._restore_skia_backend_choice()
         self._persisted_skia_backend_preference = skia_requested()
         page = ExportWorkspaceView(
@@ -9799,8 +9797,8 @@ class SubtitleRenderWindow(QWidget):
         def compute() -> None:
             try:
                 with layout_pass(), render_progress_scope(
-                    _render_progress_reporter(
-                        _RENDER_STAGE_SPANS_PAINTER,
+                    render_progress_reporter(
+                        LAYOUT_STAGE_SPANS,
                         self._layoutCheckProgress.emit,
                     )
                 ):
@@ -9896,7 +9894,7 @@ class SubtitleRenderWindow(QWidget):
     def _on_layout_check_progress(self, percent: int, stage: str) -> None:
         if self._layout_check_tooltip is not None:
             self._layout_check_tooltip.setContent(
-                progress_text(LocalizedText("RenderEditor", _RENDER_STAGE_LABELS.get(stage, stage)), percent)
+                progress_text(LocalizedText("RenderEditor", RENDER_STAGE_LABELS.get(stage, stage)), percent)
             )
 
     def _dismiss_layout_check_tooltip(self) -> None:
@@ -10193,7 +10191,7 @@ class SubtitleRenderWindow(QWidget):
 
         log = logging.getLogger(__name__)
         if enabled:
-            from krok_helper.subtitle_render.native.backend import NativeRendererError
+            from krok_helper.subtitle_render.native.sidecar import NativeRendererError
             from krok_helper.subtitle_render.native.skia_process import resolve_skia_renderer_path
 
             try:
@@ -10297,7 +10295,7 @@ class SubtitleRenderWindow(QWidget):
         self._save_persisted_state()
 
     def _warn_gpu_preview_unavailable(self) -> None:
-        from .preview.preview_async import gpu_preview_supported
+        from .preview.preview_options import gpu_preview_supported
         fluent_warning(
             self,
             render_text("GPU 预览不可用"),
@@ -12168,7 +12166,7 @@ class SubtitleRenderWindow(QWidget):
         # GPU 两个开关的出厂值与 _apply_output_settings 读空配置的分支一致；
         # 静默置位 + 直接下发给面板，同样不走用户点击的 apply 路径。
         gpu_preview_factory = gpu_preview_enabled()
-        from krok_helper.subtitle_render.native.backend import skia_requested
+        from krok_helper.subtitle_render.native.backend_selection import skia_requested
         gpu_export_factory = sys.platform == "win32" or skia_requested()
         blocked_preview = self._gpu_preview_check.blockSignals(True)
         try:

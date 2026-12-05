@@ -1,9 +1,10 @@
 """QGraphicsScene-based subtitle preview path.
 
-This preview widget keeps the public surface of ``PreviewCanvas`` while moving
-video presentation onto Qt's native multimedia item. The background video is
-handled by ``QGraphicsVideoItem`` and the subtitles are painted by a transparent
-``QGraphicsItem`` on top, still using the shared QPainter renderer.
+The background video is handled by ``QGraphicsVideoItem`` and the subtitles by
+a transparent ``QGraphicsItem`` on top. The subtitle item shows frames from the
+Skia worker (or, when the Skia quick view is active, steps aside for it). The
+synchronous QPainter layer and the D2D/Painter workers remain only as the
+legacy fallback and retire with the legacy renderer.
 """
 
 from __future__ import annotations
@@ -47,14 +48,19 @@ from PyQt6.QtWidgets import (
 )
 
 from krok_helper.qt_audio import follow_default_audio_output
+# Legacy renderers: the synchronous Painter layer and the D2D/Painter workers.
+# They retire together with the legacy renderer; Skia needs none of them.
 from krok_helper.subtitle_render.engine.painter import frame_vertical_bounds, paint_frame_to_painter
 from krok_helper.subtitle_render.frontend.preview.preview_async import (
     AsyncSubtitleRenderer,
     GpuAsyncSubtitleRenderer,
     NativeAsyncSubtitleRenderer,
+    native_preview_enabled,
+)
+from krok_helper.subtitle_render.frontend.preview import preview_options
+from krok_helper.subtitle_render.frontend.preview.preview_options import (
     async_preview_enabled,
     gpu_preview_enabled,
-    native_preview_enabled,
 )
 from krok_helper.subtitle_render.frontend.preview.preview_quality import (
     DEFAULT_PREVIEW_QUALITY,
@@ -463,7 +469,7 @@ class PreviewGraphicsView(QGraphicsView):
         self._render_busy_timer = QTimer(self)
         self._render_busy_timer.setInterval(_RENDER_BUSY_POLL_MS)
         self._render_busy_timer.timeout.connect(self._update_render_busy_badge)
-        from krok_helper.subtitle_render.native.backend import skia_requested
+        from krok_helper.subtitle_render.native.backend_selection import skia_requested
         skia = self._use_skia_backend = skia_requested()
         if async_preview_enabled() or skia:
             if skia:
@@ -651,8 +657,7 @@ class PreviewGraphicsView(QGraphicsView):
 
     def set_gpu_preview_enabled(self, enabled: bool) -> bool:
         """Switch the subtitle worker between GPU and Painter at runtime."""
-        from .preview_async import gpu_preview_supported
-        if enabled and not gpu_preview_supported(use_skia_backend=self._use_skia_backend):
+        if enabled and not preview_options.gpu_preview_supported(use_skia_backend=self._use_skia_backend):
             return False
         skia = self._use_skia_backend
         if skia:

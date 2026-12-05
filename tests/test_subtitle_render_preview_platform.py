@@ -7,6 +7,7 @@ from types import SimpleNamespace
 import pytest
 
 from krok_helper.subtitle_render.frontend.preview import preview_async as pa
+from krok_helper.subtitle_render.frontend.preview import preview_options as po
 
 
 @pytest.mark.parametrize('backend,override,expected', [
@@ -38,23 +39,23 @@ def qapp():
     ('nt', False, True, True),
 ])
 def test_gpu_platform_gate_preserves_explicit_source_skia(monkeypatch, platform_name, skia, frozen, expected):
-    monkeypatch.setattr(pa, 'os', SimpleNamespace(name=platform_name, environ=os.environ))
+    monkeypatch.setattr(po, 'os', SimpleNamespace(name=platform_name, environ=os.environ))
     monkeypatch.setattr(sys, 'frozen', frozen, raising=False)
     monkeypatch.setenv('KROK_SUBTITLE_RENDER_BACKEND', 'skia' if skia else 'native')
     monkeypatch.setenv('KROK_SUBTITLE_GPU_PREVIEW', '1')
-    assert pa.gpu_preview_supported() is expected
-    assert pa.gpu_preview_enabled() is expected
+    assert po.gpu_preview_supported() is expected
+    assert po.gpu_preview_enabled() is expected
 
 
 def test_unsupported_toggle_keeps_painter_and_reports_rejection(qapp, monkeypatch):
     from krok_helper.subtitle_render.frontend.preview import preview_graphics as pg
-    from krok_helper.subtitle_render.frontend.preview.preview_view import PreviewPanel
+    from krok_helper.subtitle_render.frontend.preview.preview_panel import PreviewPanel
 
     monkeypatch.setenv('KROK_SUBTITLE_RENDER_BACKEND', 'native')
     monkeypatch.setenv('KROK_SUBTITLE_GPU_PREVIEW', '1')
     monkeypatch.setenv('KROK_SUBTITLE_NATIVE_RENDER', '0')
     monkeypatch.setenv('KROK_SUBTITLE_ASYNC_PREVIEW', '1')
-    monkeypatch.setattr(pa, 'gpu_preview_supported', lambda **_: False)
+    monkeypatch.setattr(po, 'gpu_preview_supported', lambda **_: False)
     def unexpected_gpu(*args, **kwargs):
         pytest.fail('Unsupported platform started a GPU renderer')
     monkeypatch.setattr(pg, 'GpuAsyncSubtitleRenderer', unexpected_gpu)
@@ -81,7 +82,7 @@ def test_unsupported_player_does_not_offer_gpu_retry(qapp, monkeypatch):
 
     monkeypatch.delenv('KROK_SUBTITLE_RENDER_BACKEND', raising=False)
     monkeypatch.setenv('KROK_SUBTITLE_NATIVE_RENDER', '0')
-    monkeypatch.setattr(pa, 'gpu_preview_supported', lambda **_: False)
+    monkeypatch.setattr(po, 'gpu_preview_supported', lambda **_: False)
     monkeypatch.setattr(pw, 'skia_sidecar_available', lambda: False)
     owner = QWidget()
     window = pw.PreviewPlayerWindow(owner)

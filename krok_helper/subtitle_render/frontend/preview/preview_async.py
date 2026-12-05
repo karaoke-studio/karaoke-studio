@@ -130,57 +130,26 @@ def style_patch_base_key(
     return (width, height, fps, round(float(dpr or 1.0), 4), tuple(parts))
 
 
-def _env_enabled(name: str, default: str) -> bool:
-    return os.environ.get(name, default).strip().lower() not in (
-        "0",
-        "false",
-        "no",
-        "off",
-    )
+from krok_helper.subtitle_render.frontend.preview.preview_options import (  # noqa: F401 - re-exported
+    async_preview_enabled,
+    env_enabled as _env_enabled,
+    gpu_preview_default_enabled as _gpu_preview_default_enabled,
+    gpu_preview_enabled,
+    gpu_preview_supported,
+)
+from krok_helper.subtitle_render.frontend.preview.preview_progress import (  # noqa: F401 - re-exported
+    LAYOUT_STAGE_SPANS as _RENDER_STAGE_SPANS_PAINTER,
+    RENDER_STAGE_LABELS as _RENDER_STAGE_LABELS,
+    render_progress_reporter as _render_progress_reporter,
+)
 
-
-_RENDER_STAGE_LABELS = {
-    "display": "显示窗口",
-    "page_offsets": "页偏移",
-    "lines": "逐行排版",
-}
-
-# 各阶段在总进度里的起止比例。display 阶段的实测碰撞循环带逐行回调，
-# 占用最大权重让百分比从接近 0% 连续爬升；GPU 路径的 configure 除整轨重排
-# （引擎刻度）外还有 sidecar 场景构建与首帧实现两段无 Python 刻度的等待，
-# 压缩在高位（92% 之后）；Painter 路径整段就是重排，直接爬到 100%。
-_RENDER_STAGE_SPANS_PAINTER = {
-    "display": (0.00, 0.60),
-    "page_offsets": (0.60, 0.82),
-    "lines": (0.82, 1.00),
-}
+# The GPU configure adds sidecar scene build and first-frame waits with no
+# Python ticks after the relayout, so layout stops at 78%.
 _RENDER_STAGE_SPANS_GPU = {
     "display": (0.00, 0.60),
     "page_offsets": (0.60, 0.72),
     "lines": (0.72, 0.78),
 }
-
-
-def _render_progress_reporter(spans, emit):
-    """把引擎 ``(stage, done, total)`` 刻度合成单调整数百分比再 ``emit``。
-
-    同一次重排内阶段会交错复用（页偏移解析内部复跑显示窗口解析），取历史
-    最大值防回退；只在整数百分比变化时发射，避免长曲目的信号风暴。99% 封顶，
-    100% 保留给真实帧完成（届时徽标由帧到达隐藏）。
-    """
-    state = {"percent": -1}
-
-    def report(stage: str, done: int, total: int) -> None:
-        span = spans.get(stage)
-        if span is None or total <= 0:
-            return
-        fraction = min(max(float(done) / float(total), 0.0), 1.0)
-        percent = int(round((span[0] + (span[1] - span[0]) * fraction) * 100))
-        if percent > state["percent"]:
-            state["percent"] = percent
-            emit(min(percent, 99), _RENDER_STAGE_LABELS.get(stage, stage))
-
-    return report
 
 
 def _env_int(name: str, default: int, *, minimum: int = 1) -> int:
@@ -285,10 +254,6 @@ class _FallbackReportGate:
         self._emit(text)
 
 
-def async_preview_enabled() -> bool:
-    return _env_enabled("KROK_SUBTITLE_ASYNC_PREVIEW", "1")
-
-
 def native_preview_enabled() -> bool:
     """实验开关：显式 ``KROK_SUBTITLE_NATIVE_RENDER=1`` 才启用 native 预览，默认关闭。
 
@@ -296,31 +261,6 @@ def native_preview_enabled() -> bool:
     （见 GPU 计划文档 §2.5 与 G2 调度硬性要求）；产品 UI 不暴露该开关。
     """
     return _env_enabled("KROK_SUBTITLE_NATIVE_RENDER", "0")
-
-
-def _gpu_preview_default_enabled() -> bool:
-    """Enable GPU preview by default only for interactive Windows sessions."""
-    from krok_helper.subtitle_render.native.backend import skia_requested
-    if skia_requested():
-        return True
-    qpa_platform = os.environ.get("QT_QPA_PLATFORM", "").strip().lower()
-    return os.name == "nt" and qpa_platform not in {"offscreen", "minimal"}
-
-
-def gpu_preview_supported(*, use_skia_backend: bool | None = None) -> bool:
-    """Whether this platform has a selected GPU subtitle backend.
-
-    MPS/MLX inference support does not supply the Windows Direct2D renderer.
-    Explicit source-only Skia opt-in keeps its own capability/fallback checks.
-    """
-    from krok_helper.subtitle_render.native.backend import skia_requested
-    return os.name == "nt" or skia_requested(use_skia_backend)
-
-
-def gpu_preview_enabled() -> bool:
-    """Enable GPU preview by default on Windows (direct present or G5 fallback)."""
-    default = "1" if _gpu_preview_default_enabled() else "0"
-    return gpu_preview_supported() and _env_enabled("KROK_SUBTITLE_GPU_PREVIEW", default)
 
 
 def native_due_queue_capacity(

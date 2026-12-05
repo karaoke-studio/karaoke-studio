@@ -463,3 +463,13 @@ def _playback_target_for(
 def normalize_preview_media_quality(value: object) -> str:
     quality = str(value or "").strip().lower()
     return quality if quality in {"low", "medium", "high"} else "high"
+
+
+def decode_background_image(path: Path):
+    """Decode one background frame (worker-thread safe; ``QImage`` is a value type)."""
+    from PyQt6.QtGui import QImage
+
+    image = QImage(str(path))
+    if image.isNull():
+        return image
+    return image.convertToFormat(QImage.Format.Format_ARGB32_Premultiplied)

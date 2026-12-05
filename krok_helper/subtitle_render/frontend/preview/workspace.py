@@ -23,7 +23,7 @@ from krok_helper.subtitle_render.frontend.editor.timeline_view import TrackTimel
 from krok_helper.subtitle_render.frontend.preview.player_window import (
     PreviewPlayerWindow,
 )
-from krok_helper.subtitle_render.frontend.preview.preview_view import PreviewPanel
+from krok_helper.subtitle_render.frontend.preview.preview_panel import PreviewPanel
 from krok_helper.subtitle_render.frontend.preview.transport_bar import TransportBar
 from krok_helper.subtitle_render.frontend.properties.property_panel import PropertyPanel
 from krok_helper.subtitle_render.frontend.widgets.drop_panel import DropPanel

@@ -19,7 +19,7 @@ from krok_helper.subtitle_render.engine.export.render_job import RenderJob, is_p
 from krok_helper.subtitle_render.engine.export.render_job_policy import resolve_duration_ms, resolve_roll_timeline, resolved_background
 from krok_helper.subtitle_render.frontend.preview.player_window import AspectRatioBox
 from krok_helper.subtitle_render.frontend.preview.playback import PlaybackController
-from krok_helper.subtitle_render.frontend.preview.preview_view import PreviewPanel
+from krok_helper.subtitle_render.frontend.preview.preview_panel import PreviewPanel
 from krok_helper.subtitle_render.frontend.widgets.theme import palette, themed
 from krok_helper.subtitle_render.frontend.workflow.ui_text import WorkflowLanguageMixin, bind, caption
 

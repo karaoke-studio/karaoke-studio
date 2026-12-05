@@ -4345,6 +4345,9 @@ def test_preview_frontend_modules_are_grouped_in_one_domain_package() -> None:
         "preview_controller.py",
         "preview_graphics.py",
         "preview_media.py",
+        "preview_options.py",
+        "preview_panel.py",
+        "preview_progress.py",
         "preview_view.py",
         "workspace.py",
     }
@@ -5484,7 +5487,6 @@ _LEGACY_RENDERER_MODULES = (
     f"{PACKAGE}.engine.render.elements",
     f"{PACKAGE}.native.backend",
     f"{PACKAGE}.frontend.preview.preview_async",
-    f"{PACKAGE}.frontend.preview.preview_graphics",
     f"{PACKAGE}.frontend.preview.preview_view",
 )
 
@@ -5506,6 +5508,8 @@ def _skia_path_modules() -> list[str]:
         *modules,
         f"{PACKAGE}.engine.layout.display.diagnostic_pipeline",
         f"{PACKAGE}.native.sidecar",
+        f"{PACKAGE}.frontend.preview.preview_options",
+        f"{PACKAGE}.frontend.preview.preview_progress",
         f"{PACKAGE}.frontend.preview.preview_quality",
         f"{PACKAGE}.frontend.preview.transport_bar",
     ]
@@ -5539,16 +5543,20 @@ def test_skia_modules_load_without_legacy_renderer_modules() -> None:
 # Utopia estimate is the same kind of fallback; main window, preview panel and
 # player go with the preview-window split.
 _EDITOR_LEGACY_IMPORTS = {
-    "frontend.dialogs.export_clip": {"frontend.preview.preview_view"},
     "frontend.editor.timeline_view": {"engine.render.adapters.timeline_projection"},
+    # Layout warnings fall back to Painter geometry when Skia is off; the GPU
+    # direct-present toggle reports the D2D mode.
     "frontend.main_window": {
         "engine.render.adapters.layout_diagnostics",
         "frontend.preview.preview_async",
-        "frontend.preview.preview_view",
-        "native.backend",
     },
-    "frontend.preview.player_window": {"frontend.preview.preview_view"},
-    "frontend.preview.workspace": {"frontend.preview.preview_view"},
+    # The synchronous Painter layer and the three legacy preview renderers.
+    "frontend.preview.preview_graphics": {
+        "engine.painter",
+        "frontend.preview.preview_async",
+    },
+    # KROK_SUBTITLE_PREVIEW=raster builds the legacy hand-painted canvas.
+    "frontend.preview.preview_panel": {"frontend.preview.preview_view"},
     "frontend.properties.band_preview_dialog": {"engine.render.elements.band"},
     "frontend.properties.controls.animation_preview": {
         "engine.render.core.animator",
