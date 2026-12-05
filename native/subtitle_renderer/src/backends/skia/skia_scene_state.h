@@ -1,5 +1,5 @@
 #pragma once
-#include "skia_resource_cache.h"
+#include "../../scene/skia_resource_cache.h"
 #include "core/prepared_scene.h"
 #include <QtCore/QJsonArray>
 #include <QtCore/QJsonObject>

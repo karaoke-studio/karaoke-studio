@@ -1,7 +1,7 @@
 """Build official pinned Skia and the Qt-free native renderer foundation.
 
 Windows/Linux use Vulkan, macOS uses Metal; --cpu-only needs no GPU SDK/loader.
-This does not replace the production Direct2D sidecar or change app preferences.
+It also builds the production Skia sidecar and the Qt Quick preview module when --qt-root is given.
 """
 from __future__ import annotations
 

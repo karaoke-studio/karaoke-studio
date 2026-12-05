@@ -1,7 +1,7 @@
 #include "skia_scene_state.h"
-#include "skia_text_projection.h"
-#include "../backends/skia/resolved_input.h"
-#include "../backends/render_backend.h"
+#include "../../scene/skia_text_projection.h"
+#include "resolved_input.h"
+#include "../render_backend.h"
 #include <algorithm>
 #include <cmath>
 #include <map>

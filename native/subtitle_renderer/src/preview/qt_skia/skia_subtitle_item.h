@@ -1,7 +1,7 @@
 #pragma once
 #include "preview_scene_input.h"
 #include "../../scene/skia_resource_cache.h"
-#include "../../scene/skia_scene_state.h"
+#include "../../backends/skia/skia_scene_state.h"
 #include <QtCore/QFutureWatcher>
 #include <QtQuick/QQuickRhiItem>
 #include <QtQml/qqmlregistration.h>

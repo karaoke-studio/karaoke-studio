@@ -47,8 +47,8 @@ SkPath ResolvedGlyphContext::transform(const SkPath& path, const SkMatrix& matri
     return resources ? resources->transform(path, matrix) : path.makeTransform(matrix);
 }
 SkPath ResolvedGlyphContext::outline(const SkPath& path, float width, bool includeBody) const {
-    return resources ? resources->outline(path, width, includeBody)
-                     : ::subtitle::skia::prepareOutlinePath(path, width, includeBody);
+    const auto build = [&] { return ::subtitle::skia::prepareOutlinePath(path, width, includeBody); };
+    return resources ? resources->outline(path, width, includeBody, build) : build();
 }
 ::subtitle::skia::ResolvedCell ResolvedGlyphContext::cell(const QJsonObject& cell, const QString& sourceText,
     int start, int end, std::uint32_t before, std::uint32_t after, double wipePad) const {
@@ -83,7 +83,7 @@ SkPath vectorGlyphPath(const VectorGlyph& glyph, double size) {
     for (const auto& command : glyph.commands) {
         const auto point = [&](std::size_t i) { return SkPoint::Make(command.values[i] * scale, command.values[i + 1] * scale); };
         if (command.kind == 'M' && command.values.size() == 2) {
-            // Guides describe filled silhouettes. SVG import through QPainterPath
+            // Guides describe filled silhouettes. SVG import through Qt's path loader
             // loses Z markers, including in existing projects. Close each filled
             // contour so outline expansion joins its ends instead of capping them.
             // D2D's filled-ring outline expansion uses the same implicit closure.

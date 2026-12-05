@@ -1,7 +1,7 @@
 #include "preview_scene_input.h"
 #include "backends/skia/resolved_input.h"
 #include "core/prepared_scene.h"
-#include "scene/skia_scene_state.h"
+#include "backends/skia/skia_scene_state.h"
 #include "include/core/SkCanvas.h"
 #include "include/private/chromium/GrDeferredDisplayListRecorder.h"
 #include <QtCore/QJsonDocument>

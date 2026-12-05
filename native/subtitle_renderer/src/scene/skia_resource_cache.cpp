@@ -1,5 +1,4 @@
 #include "skia_resource_cache.h"
-#include "core/solid_outline.h"
 #include <bit>
 #include <list>
 #include <map>
@@ -108,13 +107,14 @@ SkPath SkiaResourceCache::transform(const SkPath& path, const SkMatrix& matrix) 
                      path.approximateBytesUsed() + result.approximateBytesUsed());
     return result;
 }
-SkPath SkiaResourceCache::outline(const SkPath& path, float width, bool includeBody) {
+SkPath SkiaResourceCache::outline(const SkPath& path, float width, bool includeBody,
+                                  const std::function<SkPath()>& build) {
     std::string key; scalar(key, path.getGenerationID()); scalar(key, width); scalar(key, includeBody);
     if (const auto* found = impl_->outlines.find(key); found && found->source == path) {
         ++impl_->counters.outlineHits; return found->result;
     }
     ++impl_->counters.outlineMisses;
-    auto result = ::subtitle::skia::prepareOutlinePath(path, width, includeBody);
+    auto result = build();
     impl_->outlines.put(std::move(key), PathEntry{path, result},
                         path.approximateBytesUsed() + result.approximateBytesUsed());
     return result;

@@ -23,7 +23,9 @@ public:
         ::subtitle::skia::text::FontInstance>>&, const std::string&, bool rtl, bool mixed, bool notdef);
     SkPath sourcePath(const std::string& key, const std::function<SkPath()>&);
     SkPath transform(const SkPath&, const SkMatrix&);
-    SkPath outline(const SkPath&, float width, bool includeBody = false);
+    // `build` must expand exactly (path, width, includeBody); the cache keys on
+    // those inputs and stays free of the drawing core.
+    SkPath outline(const SkPath&, float width, bool includeBody, const std::function<SkPath()>& build);
     Stats stats() const;
 private:
     struct Impl;

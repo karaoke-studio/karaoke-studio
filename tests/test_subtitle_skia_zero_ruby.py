@@ -183,10 +183,17 @@ def test_real_zero_ruby_mp4(binary, mark_source, monkeypatch, tmp_path, gpu, mis
 
 
 @pytest.mark.parametrize('mode', ['reading_units', 'checkpoint_segments'])
-def test_empty_source_window_keeps_existing_annotation_omission(binary, mark_source, mode):
+def test_empty_source_window_annotation_follows_its_loader_target(binary, mark_source, mode):
+    """An empty window with a loader target is an untimed SUG annotation and is drawn
+    (b9ed9ecc); without that target it cannot be placed and stays omitted."""
     track, style, resolve = zero_reading(mark_source, 'all_zero', mode=mode)
     ruby = replace(track.rubies[0], pos_end_ms=track.rubies[0].pos_start_ms)
-    ir = ir_for(binary, (replace(track, rubies=[ruby]), style, resolve))
+    assert ruby.target_char_start is not None
+    drawn = ir_for(binary, (replace(track, rubies=[ruby]), style, resolve))
+    assert any(line.get('ruby_groups') for line in drawn['skia_layout']['lines'])
+
+    untargeted = replace(ruby, target_char_start=None, target_char_end=None)
+    ir = ir_for(binary, (replace(track, rubies=[untargeted]), style, resolve))
     assert ir['track']['rubies']  # Source provenance is retained.
     assert all(not line.get('ruby_groups') for line in ir['skia_layout']['lines'])
     assert 'p07_zero_ruby_no_wipe' not in ir['required_features']

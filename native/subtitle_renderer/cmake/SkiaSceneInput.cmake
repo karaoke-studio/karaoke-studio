@@ -3,7 +3,7 @@ add_library(subtitle_skia_ir STATIC
     src/scene/skia_ir_contract.cpp src/scene/skia_ir_projection.cpp
     src/scene/skia_lower_projection.cpp src/scene/skia_particle_projection.cpp
     src/scene/skia_text_projection.cpp src/scene/skia_resource_cache.cpp
-    src/scene/skia_scene_state.cpp
+    src/backends/skia/skia_scene_state.cpp
     src/backends/skia/resolved_input.cpp src/backends/skia/resolved_wipe.cpp
     src/backends/skia/resolved_sources.cpp src/backends/skia/resolved_role_paints.cpp
     src/backends/skia/resolved_signal.cpp src/backends/skia/resolved_line_band.cpp

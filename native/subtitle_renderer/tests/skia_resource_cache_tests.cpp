@@ -54,13 +54,16 @@ int main(int argc, char** argv) {
         const auto stableId = positioned.getGenerationID();
         require(cache.transform(base, matrix).getGenerationID() == stableId, "placement identity was not reused");
         for (const bool body : {false, true}) {
-            auto outline = cache.outline(positioned, 3.7f, body);
+            int builds = 0;
+            const auto build = [&] { ++builds; return ::subtitle::skia::prepareOutlinePath(positioned, 3.7f, body); };
+            auto outline = cache.outline(positioned, 3.7f, body, build);
             require(outline == ::subtitle::skia::prepareOutlinePath(positioned, 3.7f, body), "outline changed geometry");
-            require(cache.outline(positioned, 3.7f, body).getGenerationID() == outline.getGenerationID(), "outline not reused");
+            require(cache.outline(positioned, 3.7f, body, build).getGenerationID() == outline.getGenerationID(), "outline not reused");
+            require(builds == 1, "cached outline was rebuilt");
         }
         for (int i = 0; i < 1000; ++i) {
             auto path = cache.transform(base, SkMatrix::Translate(float(i) / 7, 12));
-            cache.outline(path, 2);
+            cache.outline(path, 2, false, [&] { return ::subtitle::skia::prepareOutlinePath(path, 2); });
             const auto stats = cache.stats();
             require(stats.geometryBytes <= (1u << 20), "cache budget exceeded");
         }
