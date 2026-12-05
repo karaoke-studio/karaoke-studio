@@ -2,7 +2,6 @@
 from dataclasses import replace
 import json
 from pathlib import Path
-import sys
 from types import SimpleNamespace
 
 import numpy as np
@@ -18,7 +17,8 @@ from krok_helper.subtitle_render.engine.ruby.skia_timing import (
 )
 from krok_helper.subtitle_render.engine.ruby.timing import ruby_main_wipe_intervals
 from krok_helper.subtitle_render.native.skia_backend import SkiaRendererProcess
-from krok_helper.subtitle_render.native.backend import NativeRendererProcess, NativeRendererError
+from krok_helper.subtitle_render.native.sidecar import NativeRendererError
+from skia_reference import SkiaRasterReference
 
 
 @pytest.mark.parametrize('target', ['gpu', 'raster'])
@@ -261,11 +261,10 @@ def test_bad_clock_preserves_previous_scene(binary,project,mutation):
     assert np.array_equal(before[0],after[0])
 
 
-@pytest.mark.skipif(sys.platform!='win32',reason='Direct2D GPU reference is Windows-only')
 @pytest.mark.parametrize('mode',['reading_units','checkpoint_segments'])
 @pytest.mark.parametrize('explicit',[False,True])
-def test_resolved_main_ruby_clock_matches_actual_d2d_gpu(binary,project,mode,explicit):
-    from test_subtitle_render_gpu_backend import _render_g1_frames
+def test_resolved_main_ruby_clock_matches_gpu_raster(binary,project,mode,explicit):
+    from skia_reference import render_raster_reference
     from krok_helper.subtitle_render.domain.paint import KaraokeColors,KaraokeColorState,PaintFill
     track,style=project
     line=line_three()
@@ -287,8 +286,8 @@ def test_resolved_main_ruby_clock_matches_actual_d2d_gpu(binary,project,mode,exp
     for cell,points in zip(ir['skia_layout']['lines'][0]['cells'],timing.main,strict=True):
         if points is not None:cell['wipe_points']=wipe_points_to_ir(points)
     times=[299,300,699,900,1100,1399,1400,1633,2000,2101]
-    with NativeRendererProcess() as d2d:
-        _,raw=_render_g1_frames(d2d,style,tuple(times),force_warp=False,
+    with SkiaRasterReference() as raster_ref:
+        _,raw=render_raster_reference(raster_ref,style,tuple(times),force_warp=False,
                               track=replace(source,rubies=[ruby]),width=640,height=360)
     with SkiaRendererProcess(binary,selection=selection('gpu')) as process:
         configure_ir(process,ir)

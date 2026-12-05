@@ -2,7 +2,6 @@
 import copy
 from dataclasses import replace
 import json
-import sys
 
 import numpy as np
 import pytest
@@ -18,7 +17,8 @@ from krok_helper.subtitle_render.domain.timing import TimingChar, TimingLine
 from krok_helper.subtitle_render.domain.models import SubtitleStyleScheme
 from krok_helper.subtitle_render.engine.render.skia_ir import build_skia_render_ir
 from krok_helper.subtitle_render.engine.render.skia_direction_ir import project_reverse_wipe
-from krok_helper.subtitle_render.native.backend import NativeRendererProcess, NativeRendererError
+from krok_helper.subtitle_render.native.sidecar import NativeRendererError
+from skia_reference import SkiaRasterReference
 from krok_helper.subtitle_render.native.skia_backend import SkiaRendererProcess
 
 
@@ -128,12 +128,12 @@ def test_reverse_decoration_replays_with_translucent_outlines(binary, project, b
 
 
 def assert_reverse_decoration_parity(binary, track, style, times, case):
-    from test_subtitle_render_gpu_backend import _render_g1_frames
+    from skia_reference import render_raster_reference
     from test_subtitle_skia_static_glow import assert_glow_parity
 
     dpr = 1.5
-    with NativeRendererProcess() as process:
-        _, raw = _render_g1_frames(process, style, times, force_warp=False, track=track,
+    with SkiaRasterReference() as process:
+        _, raw = render_raster_reference(process, style, times, force_warp=False, track=track,
                                    width=640, height=360, dpr=dpr, realization_enabled=False)
     reference = [np.frombuffer(frame, np.uint8).reshape(540, 960, 4) for frame in raw]
     ir = ir_for(binary, (track, style), dpr=dpr)
@@ -146,16 +146,14 @@ def assert_reverse_decoration_parity(binary, track, style, times, case):
     assert_glow_parity(times, reference, *rendered, case, check_p00_edges=True)
 
 
-@pytest.mark.skipif(sys.platform != 'win32', reason='Actual Direct2D GPU reference')
 @pytest.mark.parametrize('before,after', REVERSE_DECORATIONS)
 @pytest.mark.parametrize('effect', ['none', 'no_wipe'])
-def test_reverse_decoration_matches_actual_d2d_and_gpu_raster(binary, project, before, after, effect):
+def test_reverse_decoration_matches_gpu_raster(binary, project, before, after, effect):
     track, style = decorated_reverse(project, before, after, effect)
     times = [199, 200, 300, 399, 599, 600, 750, 899, 900, 1200, 1799, 1800, 2200]
     assert_reverse_decoration_parity(binary, track, style, times, (before, after, effect))
 
 
-@pytest.mark.skipif(sys.platform != 'win32', reason='Actual Direct2D GPU reference')
 def test_reverse_vector_guide_uses_existing_shadow_and_glow(binary, project):
     from test_subtitle_skia_vector_guides import CURVES
 
@@ -168,7 +166,6 @@ def test_reverse_vector_guide_uses_existing_shadow_and_glow(binary, project):
                                      'reverse_vector_guide_decoration')
 
 
-@pytest.mark.skipif(sys.platform != 'win32', reason='Actual Direct2D GPU reference')
 def test_reverse_singing_vector_guide_retains_its_outlines(binary, project):
     from test_subtitle_skia_secondary_outline import two_outlines
     from test_subtitle_skia_vector_guides import CURVES
@@ -190,10 +187,9 @@ REVERSE_DECORATION_MOTION = (
 )
 
 
-@pytest.mark.skipif(sys.platform != 'win32', reason='Actual Direct2D GPU reference')
 @pytest.mark.parametrize('guide', [False, True])
-def test_reverse_singing_keeps_role_geometry_and_paint_like_actual_d2d(binary, project, guide):
-    from test_subtitle_render_gpu_backend import _render_g1_frames
+def test_reverse_singing_keeps_role_geometry_and_paint(binary, project, guide):
+    from skia_reference import render_raster_reference
     from test_subtitle_skia_outline_ruby import render_skia
     from test_subtitle_skia_static_glow import assert_glow_parity
 
@@ -212,8 +208,8 @@ def test_reverse_singing_keeps_role_geometry_and_paint_like_actual_d2d(binary, p
     times, dpr = (250, 450, 725, 1100, 1375, 1600, 2100), 3
     refs = []
     for look in (style, replace(style, reverse_karaoke_anim='none'), replace(style, custom_style_schemes={})):
-        with NativeRendererProcess() as process:
-            _, raw = _render_g1_frames(process, look, times, force_warp=False, track=track,
+        with SkiaRasterReference() as process:
+            _, raw = render_raster_reference(process, look, times, force_warp=False, track=track,
                                        width=640, height=360, dpr=dpr, realization_enabled=False)
         refs.append([np.frombuffer(p, np.uint8).reshape(360*dpr, 640*dpr, 4) for p in raw])
     for control in refs[1:]:
@@ -226,9 +222,8 @@ def test_reverse_singing_keeps_role_geometry_and_paint_like_actual_d2d(binary, p
     ir['required_features'].remove(feature)
 
 
-@pytest.mark.skipif(sys.platform != 'win32', reason='Actual Direct2D GPU reference')
-def test_reverse_singing_glow_matches_actual_d2d_gpu(binary, project):
-    from test_subtitle_render_gpu_backend import _render_g1_frames
+def test_reverse_singing_glow_matches_gpu_raster(binary, project):
+    from skia_reference import render_raster_reference
     from test_subtitle_skia_outline_ruby import render_skia
     from test_subtitle_skia_static_glow import assert_glow_parity, glow_source
 
@@ -238,8 +233,8 @@ def test_reverse_singing_glow_matches_actual_d2d_gpu(binary, project):
     times, dpr = (250, 450, 750, 1100, 1450, 1750, 2200), 3
     refs = []
     for look in (style, replace(style, decoration_kind='none', decoration_kind_before='none')):
-        with NativeRendererProcess() as process:
-            _, raw = _render_g1_frames(process, look, times, force_warp=False, track=track,
+        with SkiaRasterReference() as process:
+            _, raw = render_raster_reference(process, look, times, force_warp=False, track=track,
                                        width=640, height=360, dpr=dpr, realization_enabled=False)
         refs.append([np.frombuffer(p, np.uint8).reshape(360*dpr, 640*dpr, 4) for p in raw])
     assert any(np.count_nonzero((a[..., 3] > 16) & (b[..., 3] == 0)) > 100
@@ -267,9 +262,8 @@ def test_reverse_decoration_motion_replays(binary, project, case, target):
     assert all(np.array_equal(frame, repeated) for frame, repeated in zip(frames, replay[::-1], strict=True))
 
 
-@pytest.mark.skipif(sys.platform != 'win32', reason='Actual Direct2D GPU reference')
 @pytest.mark.parametrize('case', REVERSE_DECORATION_MOTION)
-def test_reverse_decoration_motion_matches_actual_d2d_and_gpu_raster(binary, project, case):
+def test_reverse_decoration_motion_matches_gpu_raster(binary, project, case):
     track, style = decorated_reverse(project, *case)
     times = [0, 1, 100, 250, 450, 599, 600, 750, 1200, 1799, 2399, 2400, 2745, 2999, 3000]
     assert_reverse_decoration_parity(binary, track, style, times, case)
@@ -423,17 +417,16 @@ def test_shared_span_clocks_use_gpu_interval_weights(binary, project, font, text
     assert ir_for(binary, (track, style))['track']['lines'][0]['resolved_intervals'] == expected
 
 
-@pytest.mark.skipif(sys.platform != 'win32', reason='Actual Direct2D GPU reference')
 @pytest.mark.parametrize('kind', ['plain', 'shared', 'pause', 'zero', 'all_zero', 'one'])
 @pytest.mark.parametrize('effect', ['none', 'no_wipe'])
 @pytest.mark.parametrize('semantics', ['legacy', 'n3_1074'])
 @pytest.mark.parametrize('dpr', [1, 1.5])
-def test_reverse_matches_actual_d2d_gpu(binary, project, kind, effect, semantics, dpr):
-    from test_subtitle_render_gpu_backend import _render_g1_frames
+def test_reverse_matches_gpu_raster(binary, project, kind, effect, semantics, dpr):
+    from skia_reference import render_raster_reference
     track, style = source(project, kind, effect)
     style = replace(style, layout_semantics=semantics)
-    with NativeRendererProcess() as process:
-        _, raw = _render_g1_frames(process, style, tuple(TIMES), force_warp=False, track=track,
+    with SkiaRasterReference() as process:
+        _, raw = render_raster_reference(process, style, tuple(TIMES), force_warp=False, track=track,
             width=640, height=360, dpr=dpr, realization_enabled=False)
     with SkiaRendererProcess(binary, selection=selection('gpu')) as process:
         configure(process, ir_for(binary, (track, style), dpr=dpr)); frames, _ = collect(process, TIMES)

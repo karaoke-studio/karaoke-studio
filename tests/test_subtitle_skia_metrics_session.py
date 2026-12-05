@@ -7,7 +7,7 @@ from concurrent.futures import ThreadPoolExecutor
 import pytest
 
 from krok_helper.subtitle_render.native import skia_text
-from krok_helper.subtitle_render.native.backend import NativeRendererError
+from krok_helper.subtitle_render.native.sidecar import NativeRendererError
 from krok_helper.subtitle_render.native.skia_text import SkiaTextMetricsSession
 
 

@@ -105,12 +105,10 @@ def test_linear_character_fade_glow_preserves_gpu_raster_parity(binary, project)
 
 
 @pytest.mark.parametrize('mode', ['solid', 'gradient_horizontal'])
-def test_linear_paints_match_direct2d_sdr_output(binary, project, mode):
+def test_linear_paints_match_gpu_raster_sdr_output(binary, project, mode):
     import sys
-    if sys.platform != 'win32':
-        pytest.skip('Windows Direct2D comparison')
-    from test_subtitle_render_gpu_backend import _render_g1_frames
-    from krok_helper.subtitle_render.native.backend import NativeRendererProcess
+    from skia_reference import render_raster_reference
+    from skia_reference import SkiaRasterReference
     track, style = linear_source(project, 'linear(0.5,0.25,0.1,1)')
     if mode != 'solid':
         paint = PaintFill(mode=mode, start_color='linear(0,0,0,1)', end_color='linear(1,1,1,1)',
@@ -118,8 +116,8 @@ def test_linear_paints_match_direct2d_sdr_output(binary, project, mode):
         state = KaraokeColorState(text=paint)
         style = replace(style, karaoke_colors=KaraokeColors(before=state, after=state))
     gpu, raster = render_skia(binary, ir_for(binary, (track, style)), [2200])
-    with NativeRendererProcess() as process:
-        _, raw = _render_g1_frames(process, style, [2200], force_warp=False, track=track,
+    with SkiaRasterReference() as process:
+        _, raw = render_raster_reference(process, style, [2200], force_warp=False, track=track,
                                   width=640, height=360, realization_enabled=False)
     ref = np.frombuffer(raw[0], np.uint8).reshape(360, 640, 4)
     interior = (ref[..., 3] == 255) & (gpu[0][..., 3] == 255)

@@ -370,7 +370,7 @@ def test_native_cached_metrics_still_validate_changes_and_keep_tolerance(binary,
     import numpy as np
     from test_subtitle_skia_protocol import collect, selection
     from krok_helper.subtitle_render.native.skia_backend import SkiaRendererProcess
-    from krok_helper.subtitle_render.native.backend import NativeRendererError
+    from krok_helper.subtitle_render.native.sidecar import NativeRendererError
     track, style = scene
     ir = prepare(binary, track, style)
     with SkiaRendererProcess(binary, selection=selection(target)) as process:

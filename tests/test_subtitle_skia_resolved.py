@@ -3,7 +3,6 @@ import copy
 from dataclasses import replace
 import json
 from pathlib import Path
-import sys
 
 import numpy as np
 import pytest
@@ -14,7 +13,8 @@ from skia_text_fixture import make_font
 from krok_helper.subtitle_render.domain.models import TimingChar, TimingLine, TimingTrack
 from krok_helper.subtitle_render.engine.render.skia_ir import build_skia_render_ir
 from krok_helper.subtitle_render.engine.text.font_weight import clear_font_weight_cache
-from krok_helper.subtitle_render.native.backend import NativeRendererError, NativeRendererProcess
+from krok_helper.subtitle_render.native.sidecar import NativeRendererError
+from skia_reference import SkiaRasterReference
 from krok_helper.subtitle_render.native.protocol import apply_resolved_font_faces
 from krok_helper.subtitle_render.native.skia_backend import SkiaRendererProcess
 from krok_helper.subtitle_render.native.skia_fonts import resolve_skia_font
@@ -163,10 +163,9 @@ def test_final_timing_preserves_source_style_and_roll_offsets(binary, project):
     assert all(np.array_equal(a,b) for a,b in zip(*outputs))
 
 
-@pytest.mark.skipif(sys.platform != 'win32', reason='Direct2D GPU comparison')
 @pytest.mark.parametrize('font_kind', ['portable', 'system', 'cjk'])
-def test_static_font_geometry_matches_existing_d2d_gpu(binary, project, font_kind):
-    from test_subtitle_render_gpu_backend import _render_g1_frames
+def test_static_font_geometry_matches_existing_gpu_raster(binary, project, font_kind):
+    from skia_reference import render_raster_reference
     track, style = project
     # Plain individual glyphs are common to the old D2D path and HarfBuzz.
     texts = ['A', '字', '한'] if font_kind == 'portable' else ['字', '歌', '詞'] if font_kind == 'cjk' else ['A', 'W', 'i']
@@ -175,8 +174,8 @@ def test_static_font_geometry_matches_existing_d2d_gpu(binary, project, font_kin
         if not Path('C:/Windows/Fonts/meiryo.ttc').is_file(): pytest.skip('Meiryo fixture')
         style = replace(style, font_family='Meiryo')
     track = replace(track, lines=[TimingLine(chars=[TimingChar(t, 200+i*200) for i,t in enumerate(texts)], end_ms=1800)])
-    with NativeRendererProcess() as d2d:
-        _, expected = _render_g1_frames(d2d, style, (1900,), force_warp=False, track=track)
+    with SkiaRasterReference() as raster_ref:
+        _, expected = render_raster_reference(raster_ref, style, (1900,), force_warp=False, track=track)
     with SkiaRendererProcess(binary, selection=selection('gpu')) as process:
         process.configure(track, style, width=640, height=360, fps=60)
         frames, _ = collect(process, [1900])

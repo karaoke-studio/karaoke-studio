@@ -2,13 +2,12 @@
 from dataclasses import replace
 import copy
 import json
-import sys
 
 import numpy as np
 import pytest
 
 from test_subtitle_skia_lower_geometry import application, binary, prepared_source, source
-from test_subtitle_skia_lower_geometry import test_lower_geometry_matches_actual_d2d_gpu as run_d2d
+from test_subtitle_skia_lower_geometry import test_lower_geometry_matches_gpu_raster as run_lower_geometry
 from test_subtitle_skia_protocol import collect, selection
 from test_subtitle_skia_protocol import test_actual_g5_preview_uses_skia_even_when_gpu_off as run_preview
 from test_subtitle_skia_protocol import test_product_export_short_mp4_uses_skia as run_mp4
@@ -17,7 +16,8 @@ from test_subtitle_skia_ruby_groups import configure
 from krok_helper.subtitle_render.domain.models import SubtitleStyleScheme
 from krok_helper.subtitle_render.domain.paint import PaintFill
 from krok_helper.subtitle_render.engine.render.skia_ir import build_skia_render_ir
-from krok_helper.subtitle_render.native.backend import NativeRendererError, NativeRendererProcess
+from krok_helper.subtitle_render.native.sidecar import NativeRendererError
+from skia_reference import SkiaRasterReference
 from krok_helper.subtitle_render.native.protocol import apply_resolved_font_faces
 from krok_helper.subtitle_render.native.skia_backend import SkiaRendererProcess
 from krok_helper.subtitle_render.native.skia_text import SkiaTextMetricsProcess
@@ -125,7 +125,6 @@ def test_invalid_lower_glow_keeps_previous_scene(binary, glowing_lower, mutation
     assert np.array_equal(before[0], after[0])
 
 
-@pytest.mark.skipif(sys.platform != 'win32', reason='Actual Direct2D GPU reference')
 def test_lower_glow_matches_p00_actual_gpu(binary, application, tmp_path):
     from scripts.subtitle_gpu_baseline.cases import build_cases
     from test_subtitle_skia_character_fade import assert_ruby_transition_gpu_parity
@@ -156,7 +155,6 @@ def test_lower_reading_line_band_preserves_reading_geometry(binary, source, tmp_
     assert frames[0].any() and np.array_equal(frames[0], replay[0])
 
 
-@pytest.mark.skipif(sys.platform != 'win32', reason='Actual Direct2D GPU reference')
 @pytest.mark.parametrize('image', ['static', 'staff'])
 def test_lower_reading_line_band_matches_actual_gpu(binary, application, tmp_path, image):
     from scripts.subtitle_gpu_baseline.cases import build_cases
@@ -236,7 +234,6 @@ def test_lower_shadow_and_glow_coexist_in_same_phase(binary, independent, target
     assert frames[0].any() and np.array_equal(frames[0], frames[1])
 
 
-@pytest.mark.skipif(sys.platform != 'win32', reason='Actual Direct2D GPU reference')
 @pytest.mark.parametrize('phase', ['before', 'after'])
 def test_lower_shadow_and_glow_match_actual_gpu(binary, application, tmp_path, phase):
     from scripts.subtitle_gpu_baseline.cases import build_cases
@@ -281,7 +278,6 @@ def test_lower_decoration_keeps_its_clocks_under_line_animation(binary, glowing_
         assert 0 < frames[index][..., 3].sum() < static[index][..., 3].sum()
 
 
-@pytest.mark.skipif(sys.platform != 'win32', reason='Actual Direct2D GPU reference')
 @pytest.mark.parametrize('effect', ['utopia', 'none', 'no_wipe'])
 @pytest.mark.parametrize('entry,leave,shadow', [('slide_in', 'slide_out', None), ('rise', 'rise', 'before'),
                                                ('fade', 'fade', 'after')])
@@ -326,7 +322,6 @@ def test_lower_decoration_no_wipe_switches_only_at_clock_boundaries(binary, glow
     assert np.array_equal(frames[-1], replay[0]) and np.array_equal(frames[0], replay[1])
 
 
-@pytest.mark.skipif(sys.platform != 'win32', reason='Actual Direct2D GPU reference')
 @pytest.mark.parametrize('shadow', [None, 'after'])
 def test_lower_decoration_no_wipe_matches_actual_gpu(binary, application, tmp_path, shadow):
     from scripts.subtitle_gpu_baseline.cases import build_cases
@@ -369,7 +364,6 @@ def test_lower_scanline_follows_the_romanized_reading_clock(binary, glowing_lowe
     assert sum(not np.array_equal(a[top:], b[top:]) for a, b in zip(frames, plain, strict=True)) >= 2
 
 
-@pytest.mark.skipif(sys.platform != 'win32', reason='Actual Direct2D GPU reference')
 @pytest.mark.parametrize('karaoke', ['none', 'utopia'])
 def test_lower_scanline_matches_actual_gpu(binary, application, tmp_path, karaoke):
     from scripts.subtitle_gpu_baseline.cases import build_cases
@@ -404,13 +398,12 @@ def test_reverse_flame_scanline_coexists_with_readings_on_another_row(binary, so
     assert 'p07_scanline_shape' in active['required_features']
     assert 'p07_ruby_scanline' not in active['required_features']
     reference = None
-    if sys.platform == 'win32':
-        from test_subtitle_render_gpu_backend import _render_g1_frames
+    from skia_reference import render_raster_reference
 
-        with NativeRendererProcess() as process:
-            _, raw = _render_g1_frames(process, style, times, force_warp=False, track=track,
-                                       width=900, height=600, realization_enabled=False)
-        reference = [np.frombuffer(frame, np.uint8).reshape(600, 900, 4) for frame in raw]
+    with SkiaRasterReference() as process:
+        _, raw = render_raster_reference(process, style, times, force_warp=False, track=track,
+                                   width=900, height=600, realization_enabled=False)
+    reference = [np.frombuffer(frame, np.uint8).reshape(600, 900, 4) for frame in raw]
     gpu, raster = render_skia(binary, active, times)
     assert_glow_parity(times, reference, gpu, raster, 'separate_reverse_flame_and_readings', check_p00_edges=True)
     still, _ = render_skia(binary, base, times)
@@ -418,7 +411,6 @@ def test_reverse_flame_scanline_coexists_with_readings_on_another_row(binary, so
     assert any(np.count_nonzero(a != b) > 100 for a, b in zip(gpu[2:], still[2:], strict=True))
 
 
-@pytest.mark.skipif(sys.platform != 'win32', reason='Actual Direct2D GPU reference')
 @pytest.mark.parametrize('karaoke,entry,exit_,mode,shadow,dpr', [
     (karaoke, entry, exit_, mode, shadow, 1)
     for karaoke in ('none', 'utopia')
@@ -449,7 +441,6 @@ def test_lower_scanline_line_motion_matches_actual_gpu(binary, application, tmp_
     assert_ruby_transition_gpu_parity(binary, case, times, dpr=dpr)
 
 
-@pytest.mark.skipif(sys.platform != 'win32', reason='Actual Direct2D GPU reference')
 def test_lower_gradient_scanline_with_singing_particles_matches_actual_gpu(binary, application, tmp_path):
     from scripts.subtitle_gpu_baseline.cases import build_cases
     from test_subtitle_skia_character_fade import assert_ruby_transition_gpu_parity
@@ -634,10 +625,9 @@ def test_lower_image_shadow_validates_each_paint_before_replacing_scene(binary, 
     assert all(frame.any() for frame in before) and np.array_equal(before, after[::-1])
 
 
-@pytest.mark.skipif(sys.platform != 'win32', reason='Actual Direct2D GPU reference')
-def test_lower_image_shadow_matches_actual_d2d_gpu(binary, application, tmp_path):
+def test_lower_image_shadow_matches_gpu_raster(binary, application, tmp_path):
     from scripts.subtitle_gpu_baseline.cases import build_cases
-    from test_subtitle_render_gpu_backend import _render_g1_frames
+    from skia_reference import render_raster_reference
     from test_subtitle_skia_character_fade import assert_ruby_transition_gpu_parity
     from test_subtitle_skia_image_fills import pattern, write_png
 
@@ -648,18 +638,17 @@ def test_lower_image_shadow_matches_actual_d2d_gpu(binary, application, tmp_path
     times = (1550, 2600, 4110, 4280)
     references = []
     for path in (tile, tmp_path / 'missing.png'):
-        with NativeRendererProcess() as process:
-            _, raw = _render_g1_frames(process, lower_image_shadow_style(style, path), times,
+        with SkiaRasterReference() as process:
+            _, raw = render_raster_reference(process, lower_image_shadow_style(style, path), times,
                                        force_warp=False, track=case.track, realization_enabled=False)
         references.append(raw)
     assert any(a != b for a, b in zip(*references, strict=True))
     assert_ruby_transition_gpu_parity(binary, case, times)
 
 
-@pytest.mark.skipif(sys.platform != 'win32', reason='Actual Direct2D GPU reference')
-def test_multitrack_lower_image_shadow_matches_actual_d2d_gpu(binary, application, tmp_path):
+def test_multitrack_lower_image_shadow_matches_gpu_raster(binary, application, tmp_path):
     from scripts.subtitle_gpu_baseline.cases import build_cases
-    from test_subtitle_render_gpu_backend import _render_g1_frames
+    from skia_reference import render_raster_reference
     from test_subtitle_skia_image_fills import pattern, write_png
     from test_subtitle_skia_static_glow import assert_glow_parity
 
@@ -672,8 +661,8 @@ def test_multitrack_lower_image_shadow_matches_actual_d2d_gpu(binary, applicatio
     times = (299, 1550, 2600, 4110, 5150, 5750, 6399)
     references = []
     for path in (tile, tmp_path / 'missing.png'):
-        with NativeRendererProcess() as process:
-            _, raw = _render_g1_frames(process, lower_image_shadow_style(style, path), times,
+        with SkiaRasterReference() as process:
+            _, raw = render_raster_reference(process, lower_image_shadow_style(style, path), times,
                                        track=track, extra_tracks=[other], force_warp=False,
                                        realization_enabled=False, **viewport)
         references.append([np.frombuffer(frame, np.uint8).reshape(1080, 1920, 4) for frame in raw])
@@ -705,9 +694,8 @@ def test_lower_gradient_shadow_rejects_forged_paint_without_replacing_scene(bina
     assert np.array_equal(before, after[::-1])
 
 
-@pytest.mark.skipif(sys.platform != 'win32', reason='Actual Direct2D GPU reference')
 @pytest.mark.parametrize('gradient', [False, True], ids=['solid', 'gradient'])
-def test_lower_shadow_offsets_match_actual_d2d_gpu(binary, application, tmp_path, gradient):
+def test_lower_shadow_offsets_match_gpu_raster(binary, application, tmp_path, gradient):
     from scripts.subtitle_gpu_baseline.cases import build_cases
     from test_subtitle_skia_character_fade import assert_ruby_transition_gpu_parity
 
@@ -761,12 +749,11 @@ def test_lower_reading_image_rejects_invalid_phase_and_preserves_scene(binary, i
     assert all(frame.any() for frame in frames) and np.array_equal(frames, replay[::-1])
 
 
-@pytest.mark.skipif(sys.platform != 'win32', reason='Actual Direct2D GPU reference')
-def test_lower_reading_image_matches_actual_d2d_gpu(binary, application, tmp_path):
+def test_lower_reading_image_matches_gpu_raster(binary, application, tmp_path):
     from scripts.subtitle_gpu_baseline.cases import build_cases
     from test_subtitle_skia_character_fade import assert_ruby_transition_gpu_parity
     from test_subtitle_skia_image_fills import pattern, write_png
-    from test_subtitle_render_gpu_backend import _render_g1_frames
+    from skia_reference import render_raster_reference
 
     case = next(c for c in build_cases(tmp_path / 'assets') if c.case_id == 'lower_ruby')
     style = replace(case.style, entry_anim='none', exit_anim='none', karaoke_anim='none')
@@ -776,8 +763,8 @@ def test_lower_reading_image_matches_actual_d2d_gpu(binary, application, tmp_pat
     times = (1550, 2600, 4110, 4280)
     reference = []
     for look in (textured, control):
-        with NativeRendererProcess() as process:
-            _, raw = _render_g1_frames(process, look, times, force_warp=False, track=case.track,
+        with SkiaRasterReference() as process:
+            _, raw = render_raster_reference(process, look, times, force_warp=False, track=case.track,
                                        realization_enabled=False)
         reference.append(raw)
     assert any(left != right for left, right in zip(*reference, strict=True))
@@ -821,10 +808,9 @@ def test_lower_reading_image_layers_preserve_scene_after_invalid_paint(binary, i
     assert all(frame.any() for frame in frames) and np.array_equal(frames, replay[::-1])
 
 
-@pytest.mark.skipif(sys.platform != 'win32', reason='Actual Direct2D GPU reference')
-def test_lower_reading_image_outlines_and_glow_match_actual_d2d_gpu(binary, application, tmp_path):
+def test_lower_reading_image_outlines_and_glow_match_gpu_raster(binary, application, tmp_path):
     from scripts.subtitle_gpu_baseline.cases import build_cases
-    from test_subtitle_render_gpu_backend import _render_g1_frames
+    from skia_reference import render_raster_reference
     from test_subtitle_skia_character_fade import assert_ruby_transition_gpu_parity
     from test_subtitle_skia_image_fills import pattern, write_png
 
@@ -834,8 +820,8 @@ def test_lower_reading_image_outlines_and_glow_match_actual_d2d_gpu(binary, appl
     times = (1550, 2600, 4110, 4280)
     refs = []
     for look in (style, lower_image_layers_style(case.style, tmp_path / 'missing.png')):
-        with NativeRendererProcess() as process:
-            _, raw = _render_g1_frames(process, look, times, force_warp=False, track=case.track,
+        with SkiaRasterReference() as process:
+            _, raw = render_raster_reference(process, look, times, force_warp=False, track=case.track,
                                        realization_enabled=False)
         refs.append(raw)
     assert any(left != right for left, right in zip(*refs, strict=True))
@@ -860,9 +846,8 @@ def test_lower_reading_gradient_keeps_existing_scene_after_invalid_paint(binary,
     assert all(frame.any() for frame in frames)
 
 
-@pytest.mark.skipif(sys.platform != 'win32', reason='Actual Direct2D GPU reference')
 @pytest.mark.parametrize('shared', [False, True], ids=['local', 'body'])
-def test_lower_reading_gradient_matches_actual_d2d_gpu(binary, application, tmp_path, shared):
+def test_lower_reading_gradient_matches_gpu_raster(binary, application, tmp_path, shared):
     from scripts.subtitle_gpu_baseline.cases import build_cases
     from test_subtitle_skia_character_fade import assert_ruby_transition_gpu_parity
 
@@ -886,8 +871,7 @@ def test_rtl_lower_reading_preserves_direction_and_scene(binary, independent):
     assert np.array_equal(frames, replay[::-1]) and all(frame.any() for frame in frames)
 
 
-@pytest.mark.skipif(sys.platform != 'win32', reason='Actual Direct2D GPU reference')
-def test_rtl_lower_reading_matches_actual_d2d_gpu(binary, application, tmp_path):
+def test_rtl_lower_reading_matches_gpu_raster(binary, application, tmp_path):
     from scripts.subtitle_gpu_baseline.cases import build_cases
     from test_subtitle_skia_character_fade import assert_ruby_transition_gpu_parity
 
@@ -908,26 +892,24 @@ def test_real_lower_mp4_uses_skia(binary, independent, monkeypatch, tmp_path, gp
     run_mp4(binary, monkeypatch, tmp_path, independent[:2], gpu, missing_loader)
 
 
-@pytest.mark.skipif(sys.platform != 'win32', reason='Actual Direct2D GPU reference')
 @pytest.mark.parametrize('semantics', ['legacy','n3_1074'])
 @pytest.mark.parametrize('independent', [False,True])
 @pytest.mark.parametrize('dpr', [1,1.5])
-def test_real_lower_product_matches_d2d(binary, source, semantics, independent, dpr, monkeypatch):
+def test_real_lower_product_matches_gpu_raster(binary, source, semantics, independent, dpr, monkeypatch):
     import test_subtitle_skia_lower_geometry as probe
     monkeypatch.setattr(probe, 'probe_ir', lambda source, value, dpr=1: ir_for(binary, source, dpr=dpr))
-    run_d2d(binary, source, semantics, independent, dpr)
+    run_lower_geometry(binary, source, semantics, independent, dpr)
 
 
-@pytest.mark.skipif(sys.platform != 'win32', reason='Actual Direct2D GPU reference')
 @pytest.mark.parametrize('semantics', ['legacy','n3_1074'])
 @pytest.mark.parametrize('dpr', [1,1.5])
-def test_independent_lower_alpha_colors_match_d2d(binary, independent, semantics, dpr):
-    from test_subtitle_render_gpu_backend import _render_g1_frames
+def test_independent_lower_alpha_colors_match_gpu_raster(binary, independent, semantics, dpr):
+    from skia_reference import render_raster_reference
     track, style, _ = independent
     style = replace(style, layout_semantics=semantics)
     times = [199,350,400,450,699,800,1200,1900]
-    with NativeRendererProcess() as d2d:
-        _, raw = _render_g1_frames(d2d, style, tuple(times), force_warp=False,
+    with SkiaRasterReference() as raster_ref:
+        _, raw = render_raster_reference(raster_ref, style, tuple(times), force_warp=False,
                                   track=track, width=900, height=600, dpr=dpr)
     with SkiaRendererProcess(binary, selection=selection('gpu')) as skia:
         skia.configure(track, style, width=900, height=600, fps=60, dpr=dpr)
@@ -954,9 +936,8 @@ def test_independent_lower_alpha_colors_match_d2d(binary, independent, semantics
 
 # A lower reading without its own shadow offset uses the main text's offset
 # unscaled, as in Direct2D (the CPU painter scales it by the reading size).
-@pytest.mark.skipif(sys.platform != 'win32', reason='Actual Direct2D GPU reference')
 @pytest.mark.parametrize('sync', [True, False], ids=['synced', 'split'])
-def test_lower_shadow_inherits_the_unscaled_main_offset_like_actual_d2d_gpu(binary, application, tmp_path, sync):
+def test_lower_shadow_inherits_the_unscaled_main_offset_like_gpu_raster(binary, application, tmp_path, sync):
     from scripts.subtitle_gpu_baseline.cases import build_cases
     from test_subtitle_skia_character_fade import assert_ruby_transition_gpu_parity
 

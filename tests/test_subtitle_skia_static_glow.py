@@ -7,7 +7,6 @@ import json
 import os
 from pathlib import Path
 import re
-import sys
 
 import numpy as np
 import pytest
@@ -19,7 +18,8 @@ from test_subtitle_skia_outline_ruby import (
     annotated, mixed, pages, reading, upper_ir, render_skia, UPPER_TIMES,
 )
 from krok_helper.subtitle_render.domain.paint import PaintFill
-from krok_helper.subtitle_render.native.backend import NativeRendererError, NativeRendererProcess
+from krok_helper.subtitle_render.native.sidecar import NativeRendererError
+from skia_reference import SkiaRasterReference
 from krok_helper.subtitle_render.native.skia_backend import SkiaRendererProcess
 from scripts.subtitle_gpu_baseline.policy import COMPARISON_BUDGETS
 
@@ -225,14 +225,13 @@ def test_static_glow_palette_preserves_geometry_and_replay(binary, project, case
         }, sort_keys=True), encoding='utf-8')
 
 
-@pytest.mark.skipif(sys.platform != 'win32', reason='Actual Direct2D GPU reference')
 @pytest.mark.parametrize('case,dpr', [(case, 1.5) for case in CASES] + [('merged', 1)])
-def test_static_glow_matches_actual_d2d_and_gpu_raster(binary, project, case, dpr):
-    from test_subtitle_render_gpu_backend import _render_g1_frames
+def test_static_glow_matches_gpu_raster(binary, project, case, dpr):
+    from skia_reference import render_raster_reference
 
     track, style = glow_source(project, case)
-    with NativeRendererProcess() as process:
-        _, raw = _render_g1_frames(process, style, tuple(TIMES), force_warp=False, track=track,
+    with SkiaRasterReference() as process:
+        _, raw = render_raster_reference(process, style, tuple(TIMES), force_warp=False, track=track,
                                    width=640, height=360, dpr=dpr, realization_enabled=False)
     refs = [np.frombuffer(p, np.uint8).reshape(round(360*dpr), round(640*dpr), 4) for p in raw]
     ir = ir_for(binary, (track, style), dpr=dpr)
@@ -303,7 +302,7 @@ def keep_frames_on_failure(times, refs, gpu_frames, raster_frames, case):
             name = re.sub(r'[^0-9A-Za-z_.-]+', '_', os.environ.get('PYTEST_CURRENT_TEST', str(case)).split(' ')[0])
             arrays = {'times': np.asarray(times), 'gpu': np.stack(gpu_frames), 'raster': np.stack(raster_frames)}
             if refs is not None:
-                arrays['d2d'] = np.stack(refs)
+                arrays['reference'] = np.stack(refs)
             np.savez_compressed(path / f'{name[-150:]}.npz', **arrays)
         raise
 
@@ -317,7 +316,7 @@ def _assert_glow_parity(times, refs, gpu_frames, raster_frames, case, check_p00_
     budget = COMPARISON_BUDGETS['image_categories']['decorated_text']
     comparisons = [('Raster', gpu_frames, raster_frames)]
     if refs is not None:
-        comparisons.insert(0, ('D2D', refs, gpu_frames))
+        comparisons.insert(0, ('reference', refs, gpu_frames))
     for name, first_frames, second_frames in comparisons:
         for t, first, second in zip(times, first_frames, second_frames, strict=True):
             a, b = first[..., 3], second[..., 3]
@@ -394,7 +393,6 @@ def test_horizontal_glow_line_motion_keeps_glow_and_scene(binary, reading, targe
     assert all(np.any(glow[..., 3] > bare[..., 3]) for glow, bare in zip(frames, plain, strict=True))
 
 
-@pytest.mark.skipif(sys.platform != 'win32', reason='Actual Direct2D GPU reference')
 @pytest.mark.parametrize('entry,exit_', [('fade', 'fade'), ('slide_in', 'slide_out'), ('rise', 'rise')])
 @pytest.mark.parametrize('dpr', [1, 1.5])
 @pytest.mark.parametrize('karaoke', ['none', 'no_wipe'])
@@ -459,10 +457,9 @@ def test_plain_gradient_glow_keeps_previous_scene_when_capability_is_missing(
         np.testing.assert_array_equal(frame, again)
 
 
-@pytest.mark.skipif(sys.platform != 'win32', reason='Actual Direct2D GPU reference')
 @pytest.mark.parametrize('mode,ruby,shared,fade', PLAIN_GRADIENT_CASES)
 def test_plain_gradient_glow_matches_actual_gpu(binary, project, reading, mode, ruby, shared, fade):
-    from test_subtitle_render_gpu_backend import _render_g1_frames
+    from skia_reference import render_raster_reference
 
     # D2D spans the main line. Its independent readings span one group each
     # (a single "A" here); shared horizontal readings span the main line.
@@ -475,8 +472,8 @@ def test_plain_gradient_glow_matches_actual_gpu(binary, project, reading, mode, 
         start, end = line['display_start_ms'], line['display_end_ms']
         assert line['entry_duration_ms'] > 50 and line['exit_duration_ms'] > 150
         times = sorted({*times, start + 50, end - 150, end - 50})
-    with NativeRendererProcess() as process:
-        _, raw = _render_g1_frames(process, style, tuple(times), force_warp=False, track=track,
+    with SkiaRasterReference() as process:
+        _, raw = render_raster_reference(process, style, tuple(times), force_warp=False, track=track,
                                    width=640, height=360, dpr=1, realization_enabled=False)
     refs = [np.frombuffer(p, np.uint8).reshape(360, 640, 4) for p in raw]
     gpu, raster = render_skia(binary, ir, times)
@@ -513,7 +510,6 @@ def test_ruby_glow_keeps_clocks_and_seeks(binary, reading, target, singing, tmp_
         }, sort_keys=True), encoding='utf-8')
 
 
-@pytest.mark.skipif(sys.platform != 'win32', reason='Actual Direct2D GPU reference')
 @pytest.mark.parametrize('case,dpr,animation', [
     ('inherited', 1, 'none'), ('inherited', 1.5, 'none'),
     ('independent', 1.5, 'none'), ('two_groups', 1, 'none'),
@@ -521,14 +517,14 @@ def test_ruby_glow_keeps_clocks_and_seeks(binary, reading, target, singing, tmp_
     ('inherited', 1, 'zoom_pulse'), ('independent', 1.5, 'zoom_pulse'), ('two_groups', 1, 'zoom_pulse'),
     ('inherited', 1, 'no_wipe'), ('independent', 1.5, 'no_wipe'),
 ])
-def test_ruby_glow_matches_actual_d2d_and_gpu_raster(binary, reading, case, dpr, animation):
-    from test_subtitle_render_gpu_backend import _render_g1_frames
+def test_ruby_glow_matches_gpu_raster(binary, reading, case, dpr, animation):
+    from skia_reference import render_raster_reference
 
     track, style = glowing_ruby(reading, case)
     style = replace(style, karaoke_anim=animation)
     times = sorted({*UPPER_TIMES, 950, 1199, 1200, 2199, 2400}) if animation == 'zoom_pulse' else UPPER_TIMES
-    with NativeRendererProcess() as process:
-        _, raw = _render_g1_frames(process, style, tuple(times), force_warp=False, track=track,
+    with SkiaRasterReference() as process:
+        _, raw = render_raster_reference(process, style, tuple(times), force_warp=False, track=track,
                                    width=640, height=360, dpr=dpr, realization_enabled=False)
     refs = [np.frombuffer(p, np.uint8).reshape(round(360*dpr), round(640*dpr), 4) for p in raw]
     gpu, raster = render_skia(binary, upper_ir(binary, (track, style), dpr), times)
@@ -550,40 +546,38 @@ def image_glow(reading, case, image):
                                     after=replace(ruby.after, shadow=textured(ruby.after.shadow, '#B03084D0'))))
 
 
-@pytest.mark.skipif(sys.platform != 'win32', reason='Actual Direct2D GPU reference')
 @pytest.mark.parametrize('present', [True, False], ids=['image', 'missing'])
 @pytest.mark.parametrize('case,dpr,animation', [
     ('inherited', 1, 'none'), ('independent', 1, 'none'),
     ('inherited', 1.5, 'utopia'), ('independent', 1.5, 'utopia'), ('inherited', 1, 'zoom_pulse'),
 ])
-def test_image_glows_match_actual_d2d_gpu(binary, reading, case, dpr, animation, present, tmp_path):
+def test_image_glows_match_gpu_raster(binary, reading, case, dpr, animation, present, tmp_path):
     """The GPU blurs the glow outline drawn with the image brush; a missing image falls back to the paint colour."""
-    from test_subtitle_render_gpu_backend import _render_g1_frames
+    from skia_reference import render_raster_reference
     from test_subtitle_skia_image_fills import pattern, write_png
 
     image = write_png(tmp_path / 'glow.png', pattern('transparent')) if present else tmp_path / 'ない.png'
     track, style = image_glow(reading, case, image)
     style = replace(style, karaoke_anim=animation)
-    with NativeRendererProcess() as process:
-        _, raw = _render_g1_frames(process, style, tuple(UPPER_TIMES), force_warp=False, track=track,
+    with SkiaRasterReference() as process:
+        _, raw = render_raster_reference(process, style, tuple(UPPER_TIMES), force_warp=False, track=track,
                                    width=640, height=360, dpr=dpr, realization_enabled=False)
     refs = [np.frombuffer(p, np.uint8).reshape(round(360*dpr), round(640*dpr), 4) for p in raw]
     gpu, raster = render_skia(binary, upper_ir(binary, (track, style), dpr), UPPER_TIMES)
     assert_glow_parity(UPPER_TIMES, refs, gpu, raster, ('image_glow', case, dpr, animation, present))
 
 
-@pytest.mark.skipif(sys.platform != 'win32', reason='Actual Direct2D GPU reference')
 @pytest.mark.parametrize('case_id', ['ordinary_dual_ruby_glow', 'font_variable_latin'])
-def test_p00_glow_matches_actual_d2d_and_gpu_raster(binary, application, case_id, tmp_path):
+def test_p00_glow_matches_gpu_raster(binary, application, case_id, tmp_path):
     from PyQt6.QtGui import QFontDatabase
     from scripts.subtitle_gpu_baseline.cases import build_cases
-    from test_subtitle_render_gpu_backend import _render_g1_frames
+    from skia_reference import render_raster_reference
 
     if case_id == 'font_variable_latin' and 'Bahnschrift' not in QFontDatabase.families():
         pytest.skip('Bahnschrift system font is unavailable')
     case = next(case for case in build_cases(tmp_path / 'assets') if case.case_id == case_id)
-    with NativeRendererProcess() as process:
-        _, raw = _render_g1_frames(process, case.style, case.timestamps_ms, force_warp=False,
+    with SkiaRasterReference() as process:
+        _, raw = render_raster_reference(process, case.style, case.timestamps_ms, force_warp=False,
                                    track=case.track, width=1920, height=1080, dpr=1, realization_enabled=False)
     refs = [np.frombuffer(p, np.uint8).reshape(1080, 1920, 4) for p in raw]
     with SkiaRendererProcess(binary, selection=selection('gpu')) as gpu:

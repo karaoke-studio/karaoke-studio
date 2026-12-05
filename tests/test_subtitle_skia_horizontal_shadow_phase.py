@@ -1,12 +1,10 @@
 """横排正文、假名与罗马音的阴影在每个字唱完时必须完全切换到后态。"""
 from dataclasses import replace
-import sys
 
 import numpy as np
 import pytest
 
 from krok_helper.subtitle_render.domain.paint import PaintFill
-from krok_helper.subtitle_render.native.backend import NativeRendererProcess
 from krok_helper.subtitle_render.native.skia_backend import SkiaRendererProcess
 from test_subtitle_skia_horizontal_ruby_glow import role_sample
 from test_subtitle_skia_protocol import application, binary, collect, selection
@@ -53,7 +51,6 @@ def regions_for(line):
 @pytest.mark.parametrize("target,change", [
     ("gpu", "color"), ("raster", "color"),
     ("gpu", "material"), ("raster", "material"),
-    pytest.param("d2d", "color", marks=pytest.mark.skipif(sys.platform != "win32", reason="Windows Direct2D GPU")),
 ])
 @pytest.mark.parametrize("animated", [False, True], ids=["static", "singing-animation"])
 def test_horizontal_shadow_uses_only_the_current_phase(application, binary, target, change, animated):
@@ -66,18 +63,9 @@ def test_horizontal_shadow_uses_only_the_current_phase(application, binary, targ
     clocks = (800, 1180, 1700, 800)
 
     def frames(appearance):
-        if target == "d2d":
-            from test_subtitle_render_gpu_backend import _render_g1_frames
-
-            # Direct2D 使用生产 sidecar 的硬件渲染入口，与 Skia 对照使用相同尺寸和时钟。
-            with NativeRendererProcess() as renderer:
-                _, raw = _render_g1_frames(renderer, appearance, clocks, force_warp=False,
-                                           track=track, width=640, height=360)
-            result = [np.frombuffer(frame, np.uint8).reshape(360, 640, 4) for frame in raw]
-        else:
-            with SkiaRendererProcess(binary, selection=selection(target)) as renderer:
-                renderer.configure(track, appearance, width=640, height=360, fps=60, duration_ms=2200)
-                result, _ = collect(renderer, clocks)
+        with SkiaRendererProcess(binary, selection=selection(target)) as renderer:
+            renderer.configure(track, appearance, width=640, height=360, fps=60, duration_ms=2200)
+            result, _ = collect(renderer, clocks)
         assert np.array_equal(result[0], result[-1])
         return result[:-1]
 

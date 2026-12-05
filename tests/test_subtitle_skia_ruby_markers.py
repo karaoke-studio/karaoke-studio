@@ -2,7 +2,6 @@
 import copy
 from dataclasses import replace
 import json
-import sys
 
 import numpy as np
 import pytest
@@ -17,7 +16,8 @@ from test_subtitle_skia_ruby_groups import configure
 from krok_helper.subtitle_render.domain.timing import RubyAnnotation
 from krok_helper.subtitle_render.engine.render.skia_ir import build_skia_render_ir
 from krok_helper.subtitle_render.engine.text.font_weight import clear_font_weight_cache
-from krok_helper.subtitle_render.native.backend import NativeRendererProcess, NativeRendererError
+from krok_helper.subtitle_render.native.sidecar import NativeRendererError
+from skia_reference import SkiaRasterReference
 from krok_helper.subtitle_render.native.protocol import apply_resolved_font_faces
 from krok_helper.subtitle_render.native.skia_backend import SkiaRendererProcess
 from krok_helper.subtitle_render.native.skia_text import SkiaTextMetricsProcess
@@ -135,15 +135,14 @@ def test_marker_parts_keep_pause_without_replacing_main_clock(binary,marker_sour
 @pytest.mark.parametrize('lower',[False,True])
 @pytest.mark.parametrize('semantics',['legacy','n3_1074'])
 @pytest.mark.parametrize('dpr',[1,1.5])
-@pytest.mark.skipif(sys.platform!='win32',reason='Actual Direct2D GPU reference')
-def test_product_marker_matches_d2d_gpu(binary,marker_source,text,lower,semantics,dpr):
-    from test_subtitle_render_gpu_backend import _render_g1_frames
+def test_product_marker_matches_gpu_raster(binary,marker_source,text,lower,semantics,dpr):
+    from skia_reference import render_raster_reference
     source=source_with_marker(marker_source,text,lower=lower)
     track,style,_=source
     style=replace(style,layout_semantics=semantics)
     times=[199,200,450,699,700,950,1200,1699,1700,1900]
-    with NativeRendererProcess() as process:
-        _,raw=_render_g1_frames(process,style,tuple(times),force_warp=False,track=track,width=900,height=600,dpr=dpr)
+    with SkiaRasterReference() as process:
+        _,raw=render_raster_reference(process,style,tuple(times),force_warp=False,track=track,width=900,height=600,dpr=dpr)
     with SkiaRendererProcess(binary,selection=selection('gpu')) as process:
         process.configure(track,style,width=900,height=600,fps=60,dpr=dpr)
         frames,_=collect(process,times)

@@ -9,7 +9,7 @@ import pytest
 from PyQt6.QtCore import QNativeIpcKey, QSharedMemory
 
 from test_subtitle_skia_protocol import application, binary, sample, selection, collect
-from krok_helper.subtitle_render.native.backend import SharedFrameRingReader
+from krok_helper.subtitle_render.native.sidecar import SharedFrameRingReader
 from krok_helper.subtitle_render.native.skia_backend import SkiaRendererProcess
 from krok_helper.subtitle_render.native.skia_ipc import OwnedPosixRings, posix_ring_name
 

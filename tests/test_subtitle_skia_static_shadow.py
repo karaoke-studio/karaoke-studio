@@ -3,7 +3,6 @@
 from dataclasses import replace
 import copy
 import json
-import sys
 
 import numpy as np
 import pytest
@@ -16,7 +15,8 @@ from test_subtitle_skia_outline_ruby import (
 )
 from krok_helper.subtitle_render.domain.models import LyricsLayout, SubtitleStyleScheme
 from krok_helper.subtitle_render.domain.paint import PaintFill
-from krok_helper.subtitle_render.native.backend import NativeRendererError, NativeRendererProcess
+from krok_helper.subtitle_render.native.sidecar import NativeRendererError
+from skia_reference import SkiaRasterReference
 from krok_helper.subtitle_render.native.skia_backend import SkiaRendererProcess
 from scripts.subtitle_gpu_baseline.policy import COMPARISON_BUDGETS
 
@@ -52,10 +52,9 @@ def test_shadow_material_animates_on_stationary_text(binary, project, target):
     assert not np.array_equal(moving[0], frames(replace(ice, gradient_space='glyph'))[0])
 
 
-@pytest.mark.skipif(sys.platform != 'win32', reason='Actual Direct2D GPU reference')
 @pytest.mark.parametrize('case', ['solid', 'textured', 'motion', 'utopia', 'vector_guide'])
-def test_inline_role_shadows_match_actual_d2d_gpu(binary, project, tmp_path, case):
-    from test_subtitle_render_gpu_backend import _render_g1_frames
+def test_inline_role_shadows_match_gpu_raster(binary, project, tmp_path, case):
+    from skia_reference import render_raster_reference
     from test_subtitle_skia_reverse import source
     from test_subtitle_skia_roles import colors
     from test_subtitle_skia_static_glow import assert_glow_parity
@@ -91,8 +90,8 @@ def test_inline_role_shadows_match_actual_d2d_gpu(binary, project, tmp_path, cas
         style = replace(style, karaoke_anim='utopia')
     refs = []
     for appearance in (role, replace(role, decoration_kind='none')):
-        with NativeRendererProcess() as process:
-            _, raw = _render_g1_frames(process, replace(style, custom_style_schemes={'lead': appearance}),
+        with SkiaRasterReference() as process:
+            _, raw = render_raster_reference(process, replace(style, custom_style_schemes={'lead': appearance}),
                                        times, force_warp=False, track=track, width=640, height=360, dpr=dpr,
                                        realization_enabled=False)
         refs.append([np.frombuffer(p, np.uint8).reshape(360*dpr, 640*dpr, 4) for p in raw])
@@ -100,14 +99,14 @@ def test_inline_role_shadows_match_actual_d2d_gpu(binary, project, tmp_path, cas
                for a, b in zip(*refs, strict=True))
     if case == 'motion':
         static = replace(style, entry_anim='none', exit_anim='none')
-        with NativeRendererProcess() as process:
-            _, raw = _render_g1_frames(process, static, (35, 2850), force_warp=False, track=track,
+        with SkiaRasterReference() as process:
+            _, raw = render_raster_reference(process, static, (35, 2850), force_warp=False, track=track,
                                        width=640, height=360, dpr=dpr, realization_enabled=False)
         assert all(np.count_nonzero(a != np.frombuffer(b, np.uint8).reshape(a.shape)) > 100
                    for a, b in zip((refs[0][0], refs[0][-2]), raw, strict=True))
     elif case == 'utopia':
-        with NativeRendererProcess() as process:
-            _, raw = _render_g1_frames(process, replace(style, karaoke_anim='none'), times, force_warp=False,
+        with SkiaRasterReference() as process:
+            _, raw = render_raster_reference(process, replace(style, karaoke_anim='none'), times, force_warp=False,
                                        track=track, width=640, height=360, dpr=dpr, realization_enabled=False)
         assert any(np.count_nonzero(a != np.frombuffer(b, np.uint8).reshape(a.shape)) > 100
                    for a, b in zip(refs[0], raw, strict=True))
@@ -119,9 +118,8 @@ def test_inline_role_shadows_match_actual_d2d_gpu(binary, project, tmp_path, cas
     assert_glow_parity(times, refs[0], gpu, raster, ('inline_role_shadows', case), check_p00_edges=True)
 
 
-@pytest.mark.skipif(sys.platform != 'win32', reason='Actual Direct2D GPU reference')
-def test_role_body_and_reading_shadows_match_actual_d2d_gpu(binary, reading):
-    from test_subtitle_render_gpu_backend import _render_g1_frames
+def test_role_body_and_reading_shadows_match_gpu_raster(binary, reading):
+    from skia_reference import render_raster_reference
     from test_subtitle_skia_static_glow import assert_glow_parity
 
     track, style = reading
@@ -134,8 +132,8 @@ def test_role_body_and_reading_shadows_match_actual_d2d_gpu(binary, reading):
     times, dpr = (325, 475, 725, 1000, 1450, 1750, 2250), 3
     refs = []
     for look in (role, replace(role, decoration_kind='none'), replace(role, ruby_decoration_kind='none')):
-        with NativeRendererProcess() as process:
-            _, raw = _render_g1_frames(process, replace(style, custom_style_schemes={'lead': look}), times,
+        with SkiaRasterReference() as process:
+            _, raw = render_raster_reference(process, replace(style, custom_style_schemes={'lead': look}), times,
                                        force_warp=False, track=track, width=640, height=360, dpr=dpr,
                                        realization_enabled=False)
         refs.append([np.frombuffer(p, np.uint8).reshape(360*dpr, 640*dpr, 4) for p in raw])
@@ -181,7 +179,6 @@ def test_horizontal_shadow_motion_keeps_scene_and_replays(binary, reading, targe
     assert all(np.array_equal(frame, repeated) for frame, repeated in zip(frames, replay[::-1], strict=True))
 
 
-@pytest.mark.skipif(sys.platform != 'win32', reason='Actual Direct2D GPU reference')
 @pytest.mark.parametrize('entry,exit_', _LINE_MOTIONS)
 @pytest.mark.parametrize('effect', ['none', 'no_wipe'])
 @pytest.mark.parametrize('layout,body,ruby', [
@@ -245,8 +242,7 @@ def test_multitrack_shadows_stay_with_their_source(binary, reading, target):
     assert not frames[3].any() and np.array_equal(frames[0], frames[-1])
 
 
-@pytest.mark.skipif(sys.platform != 'win32', reason='Actual Direct2D GPU reference')
-def test_multitrack_shadows_match_actual_d2d_gpu(binary, application, tmp_path):
+def test_multitrack_shadows_match_gpu_raster(binary, application, tmp_path):
     from scripts.subtitle_gpu_baseline.cases import build_cases
     from test_subtitle_skia_character_fade import assert_ruby_transition_gpu_parity
 
@@ -370,14 +366,13 @@ def test_reverse_vertical_shadow_starts_on_the_bottom_cell(binary, project, targ
     assert np.flatnonzero(row_masks[0]).min() > np.flatnonzero(row_masks[1]).mean()
 
 
-@pytest.mark.skipif(sys.platform != 'win32', reason='Actual Direct2D GPU reference')
 @pytest.mark.parametrize('case,dpr', [(case, 1.5) for case in CASES] + [('both', 1)])
-def test_static_shadow_matches_actual_d2d_and_gpu_raster(binary, project, case, dpr):
-    from test_subtitle_render_gpu_backend import _render_g1_frames
+def test_static_shadow_matches_gpu_raster(binary, project, case, dpr):
+    from skia_reference import render_raster_reference
 
     track, style = shadow_source(project, case)
-    with NativeRendererProcess() as process:
-        _, raw = _render_g1_frames(process, style, tuple(TIMES), force_warp=False, track=track,
+    with SkiaRasterReference() as process:
+        _, raw = render_raster_reference(process, style, tuple(TIMES), force_warp=False, track=track,
                                    width=640, height=360, dpr=dpr, realization_enabled=False)
     refs = [np.frombuffer(p, np.uint8).reshape(round(360*dpr), round(640*dpr), 4) for p in raw]
     ir = ir_for(binary, (track, style), dpr=dpr)
@@ -389,7 +384,7 @@ def test_static_shadow_matches_actual_d2d_and_gpu_raster(binary, project, case, 
         draws.append(frames)
     tolerance = COMPARISON_BUDGETS['image_categories']['text']
     for t, ref, gpu, raster in zip(TIMES, refs, *draws, strict=True):
-        for name, first, second in (('D2D', ref, gpu), ('Raster', gpu, raster)):
+        for name, first, second in (('reference', ref, gpu), ('Raster', gpu, raster)):
             left, right = first[..., 3] > 16, second[..., 3] > 16
             union = left | right
             if not union.any():
@@ -455,17 +450,16 @@ def test_image_shadows_require_corresponding_capabilities(binary, reading, tmp_p
     assert all(frame.any() for frame in before) and np.array_equal(before, replay[::-1])
 
 
-@pytest.mark.skipif(sys.platform != 'win32', reason='Actual Direct2D GPU reference')
-def test_image_shadows_match_actual_d2d_gpu(binary, reading, tmp_path):
-    from test_subtitle_render_gpu_backend import _render_g1_frames
+def test_image_shadows_match_gpu_raster(binary, reading, tmp_path):
+    from skia_reference import render_raster_reference
     from test_subtitle_skia_static_glow import assert_glow_parity
 
     track, style, controls = image_shadow_source(reading, tmp_path)
     times, dpr = (275, 450, 550, 900, 1150, 1550, 2300), 3
     refs = []
     for look in (style, *controls):
-        with NativeRendererProcess() as process:
-            _, raw = _render_g1_frames(process, look, times, force_warp=False, track=track,
+        with SkiaRasterReference() as process:
+            _, raw = render_raster_reference(process, look, times, force_warp=False, track=track,
                                        width=640, height=360, dpr=dpr, realization_enabled=False)
         refs.append([np.frombuffer(p, np.uint8).reshape(360*dpr, 640*dpr, 4) for p in raw])
     for control in refs[1:]:
@@ -474,9 +468,8 @@ def test_image_shadows_match_actual_d2d_gpu(binary, reading, tmp_path):
     assert_glow_parity(times, refs[0], gpu, raster, 'image_shadows', check_p00_edges=True)
 
 
-@pytest.mark.skipif(sys.platform != 'win32', reason='Actual Direct2D GPU reference')
-def test_multitrack_image_shadows_match_actual_d2d_gpu(binary, reading, tmp_path):
-    from test_subtitle_render_gpu_backend import _render_g1_frames
+def test_multitrack_image_shadows_match_gpu_raster(binary, reading, tmp_path):
+    from skia_reference import render_raster_reference
     from test_subtitle_skia_static_glow import assert_glow_parity
 
     track, style, controls = image_shadow_source(reading, tmp_path)
@@ -485,8 +478,8 @@ def test_multitrack_image_shadows_match_actual_d2d_gpu(binary, reading, tmp_path
     viewport = dict(width=640, height=360, dpr=dpr)
     refs = []
     for look in (style, *controls):
-        with NativeRendererProcess() as process:
-            _, raw = _render_g1_frames(process, look, times, force_warp=False, track=track,
+        with SkiaRasterReference() as process:
+            _, raw = render_raster_reference(process, look, times, force_warp=False, track=track,
                                        extra_tracks=[other], realization_enabled=False, **viewport)
         refs.append([np.frombuffer(frame, np.uint8).reshape(360*dpr, 640*dpr, 4) for frame in raw])
     for control in refs[1:]:
@@ -517,13 +510,12 @@ def test_vector_guide_uses_body_gradient_and_image_shadows(binary, project, tmp_
     assert {'p06_body_gradient_shadow', 'p06_body_image_shadow', 'p05_vector_guide_composition'} <= set(
         ir['required_features'])
     reference = None
-    if sys.platform == 'win32':
-        from test_subtitle_render_gpu_backend import _render_g1_frames
+    from skia_reference import render_raster_reference
 
-        with NativeRendererProcess() as process:
-            _, raw = _render_g1_frames(process, style, times, force_warp=False, track=track,
-                                       width=640, height=360, dpr=dpr, realization_enabled=False)
-        reference = [np.frombuffer(frame, np.uint8).reshape(360*dpr, 640*dpr, 4) for frame in raw]
+    with SkiaRasterReference() as process:
+        _, raw = render_raster_reference(process, style, times, force_warp=False, track=track,
+                                   width=640, height=360, dpr=dpr, realization_enabled=False)
+    reference = [np.frombuffer(frame, np.uint8).reshape(360*dpr, 640*dpr, 4) for frame in raw]
     gpu, raster = render_skia(binary, ir, times)
     assert_glow_parity(times, reference, gpu, raster, 'vector_guide_painted_shadows', check_p00_edges=True)
 
@@ -539,17 +531,16 @@ def test_gradient_shadows_require_corresponding_capabilities(binary, reading):
     assert all(frame.any() for frame in initial) and np.array_equal(initial, replay[::-1])
 
 
-@pytest.mark.skipif(sys.platform != 'win32', reason='Actual Direct2D GPU reference')
-def test_gradient_shadows_match_actual_d2d_gpu(binary, reading):
-    from test_subtitle_render_gpu_backend import _render_g1_frames
+def test_gradient_shadows_match_gpu_raster(binary, reading):
+    from skia_reference import render_raster_reference
     from test_subtitle_skia_static_glow import assert_glow_parity
 
     track, style, solid_controls = gradient_shadow_source(reading)
     times = (450, 550, 1100, 1550, 2300)
     references = []
     for look in (style, *solid_controls):
-        with NativeRendererProcess() as process:
-            _, raw = _render_g1_frames(process, look, times, force_warp=False, track=track,
+        with SkiaRasterReference() as process:
+            _, raw = render_raster_reference(process, look, times, force_warp=False, track=track,
                                        width=640, height=360, realization_enabled=False)
         references.append([np.frombuffer(frame, np.uint8).reshape(360, 640, 4) for frame in raw])
     reference, *controls = references
@@ -606,7 +597,6 @@ def test_faded_gradient_preserves_body_and_annotation_shadows(binary, reading):
         assert np.count_nonzero(frame[..., 3] > 16) > np.count_nonzero(no_shadow[..., 3] > 16), t
 
 
-@pytest.mark.skipif(sys.platform != 'win32', reason='Actual Direct2D GPU reference')
 def test_faded_utopia_gradient_without_readings_matches_actual_gpu(binary, application, tmp_path):
     from scripts.subtitle_gpu_baseline.cases import build_cases
     from test_subtitle_skia_character_fade import assert_ruby_transition_gpu_parity
@@ -621,20 +611,19 @@ def test_faded_utopia_gradient_without_readings_matches_actual_gpu(binary, appli
                                      (300, 450, 650, 1500, 2600, 3700, 5100, 5300, 5500))
 
 
-@pytest.mark.skipif(sys.platform != 'win32', reason='Actual Direct2D GPU reference')
 @pytest.mark.parametrize('utopia,separate,dpr', [(False, False, 1), (False, True, 1.5), (True, False, 1), (True, True, 1.5)])
-def test_ruby_shadow_matches_actual_d2d_and_gpu_raster(binary, reading, utopia, separate, dpr):
-    from test_subtitle_render_gpu_backend import _render_g1_frames
+def test_ruby_shadow_matches_gpu_raster(binary, reading, utopia, separate, dpr):
+    from skia_reference import render_raster_reference
 
     track, style = shaded_ruby(reading, utopia, separate)
-    with NativeRendererProcess() as process:
-        _, raw = _render_g1_frames(process, style, tuple(UPPER_TIMES), force_warp=False, track=track,
+    with SkiaRasterReference() as process:
+        _, raw = render_raster_reference(process, style, tuple(UPPER_TIMES), force_warp=False, track=track,
                                    width=640, height=360, dpr=dpr, realization_enabled=False)
     refs = [np.frombuffer(p, np.uint8).reshape(round(360*dpr), round(640*dpr), 4) for p in raw]
     gpu, raster = render_skia(binary, upper_ir(binary, (track, style), dpr), UPPER_TIMES)
     budget = COMPARISON_BUDGETS['image_categories']['decorated_text']
     for t, ref, gpu_frame, raster_frame in zip(UPPER_TIMES, refs, gpu, raster, strict=True):
-        for label, a, b in (('D2D', ref, gpu_frame), ('Raster', gpu_frame, raster_frame)):
+        for label, a, b in (('reference', ref, gpu_frame), ('Raster', gpu_frame, raster_frame)):
             left, right = a[..., 3] > 16, b[..., 3] > 16
             union = left | right
             assert union.any()

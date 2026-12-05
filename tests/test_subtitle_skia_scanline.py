@@ -3,7 +3,6 @@ from dataclasses import replace
 import copy
 import json
 from pathlib import Path
-import sys
 
 import numpy as np
 import pytest
@@ -20,7 +19,8 @@ from test_subtitle_skia_outline_ruby import annotated, mixed, pages, reading, up
 from krok_helper.subtitle_render.domain.models import LyricsLayout, SubtitleStyleScheme
 from krok_helper.subtitle_render.domain.paint import PaintFill
 from krok_helper.subtitle_render.domain.timing import LineAnimationOverride
-from krok_helper.subtitle_render.native.backend import NativeRendererError, NativeRendererProcess
+from krok_helper.subtitle_render.native.sidecar import NativeRendererError
+from skia_reference import SkiaRasterReference
 from krok_helper.subtitle_render.native.skia_backend import SkiaRendererProcess
 
 
@@ -92,7 +92,6 @@ def test_multitrack_scanline_tracks_each_source_clock(binary, project, target, a
     assert not np.array_equal(frames[1][:180], frames[2][:180])
 
 
-@pytest.mark.skipif(sys.platform != 'win32', reason='Actual Direct2D GPU reference')
 @pytest.mark.parametrize('shape', ['band', 'image'])
 def test_multitrack_scanline_and_particles_match_actual_gpu(binary, application, tmp_path, shape):
     from scripts.subtitle_gpu_baseline.cases import build_cases
@@ -181,9 +180,8 @@ def test_reverse_utopia_scanline_requires_its_capability(binary, project):
     assert all(frame.any() for frame in frames) and np.array_equal(frames, replay[::-1])
 
 
-@pytest.mark.skipif(sys.platform != 'win32', reason='Actual Direct2D GPU reference')
-def test_reverse_utopia_scanline_matches_actual_d2d_gpu(binary, project):
-    from test_subtitle_render_gpu_backend import _render_g1_frames
+def test_reverse_utopia_scanline_matches_gpu_raster(binary, project):
+    from skia_reference import render_raster_reference
     from test_subtitle_skia_outline_ruby import render_skia
     from test_subtitle_skia_static_glow import assert_glow_parity
 
@@ -191,8 +189,8 @@ def test_reverse_utopia_scanline_matches_actual_d2d_gpu(binary, project):
     times = (300, 455, 600, 750, 1050, 1400, 1580, 1850)
     refs = []
     for look in (style, replace(style, scanline_enabled=False), replace(style, reverse_karaoke_anim='none')):
-        with NativeRendererProcess() as process:
-            _, raw = _render_g1_frames(process, look, times, force_warp=False, track=track,
+        with SkiaRasterReference() as process:
+            _, raw = render_raster_reference(process, look, times, force_warp=False, track=track,
                                        width=640, height=360, realization_enabled=False)
         refs.append([np.frombuffer(frame, np.uint8).reshape(360, 640, 4) for frame in raw])
     expected, *controls = refs
@@ -221,10 +219,9 @@ def test_static_cell_band_requires_its_capability(binary, project):
     assert all(frame.any() for frame in frames) and np.array_equal(frames, replay[::-1])
 
 
-@pytest.mark.skipif(sys.platform != 'win32', reason='Actual Direct2D GPU reference')
 @pytest.mark.parametrize('with_inline_outline', [False, True])
-def test_static_cell_band_matches_actual_d2d_gpu(binary, project, with_inline_outline):
-    from test_subtitle_render_gpu_backend import _render_g1_frames
+def test_static_cell_band_matches_gpu_raster(binary, project, with_inline_outline):
+    from skia_reference import render_raster_reference
     from test_subtitle_skia_outline_ruby import render_skia
     from test_subtitle_skia_static_glow import assert_glow_parity
 
@@ -240,8 +237,8 @@ def test_static_cell_band_matches_actual_d2d_gpu(binary, project, with_inline_ou
     times = (290, 400, 520, 680, 750, 850, 1100, 1850)
     references = []
     for look in (style, replace(style, scanline_enabled=False)):
-        with NativeRendererProcess() as process:
-            _, raw = _render_g1_frames(process, look, times, force_warp=False, track=track,
+        with SkiaRasterReference() as process:
+            _, raw = render_raster_reference(process, look, times, force_warp=False, track=track,
                                        width=640, height=360, realization_enabled=False)
         references.append([np.frombuffer(frame, np.uint8).reshape(360, 640, 4) for frame in raw])
     reference, bare = references
@@ -269,17 +266,16 @@ def test_fixed_scanline_shape_keeps_front_over_styled_cells(binary, project, tmp
     plain = replace(style, scanline_enabled=False)
     times = (350, 550, 710, 850)
     reference = None
-    if sys.platform == 'win32':
-        from test_subtitle_render_gpu_backend import _render_g1_frames
+    from skia_reference import render_raster_reference
 
-        frames = []
-        for look in (style, plain):
-            with NativeRendererProcess() as process:
-                _, raw = _render_g1_frames(process, look, times, force_warp=False, track=track,
-                                           width=640, height=360, realization_enabled=False)
-            frames.append([np.frombuffer(frame, np.uint8).reshape(360, 640, 4) for frame in raw])
-        reference, bare = frames
-        assert all(np.count_nonzero(a != b) > 100 for a, b in zip(reference, bare, strict=True))
+    frames = []
+    for look in (style, plain):
+        with SkiaRasterReference() as process:
+            _, raw = render_raster_reference(process, look, times, force_warp=False, track=track,
+                                       width=640, height=360, realization_enabled=False)
+        frames.append([np.frombuffer(frame, np.uint8).reshape(360, 640, 4) for frame in raw])
+    reference, bare = frames
+    assert all(np.count_nonzero(a != b) > 100 for a, b in zip(reference, bare, strict=True))
     gpu, raster = render_skia(binary, ir_for(binary, (track, style)), times)
     if reference is None:
         bare, _ = render_skia(binary, ir_for(binary, (track, plain)), times)
@@ -306,10 +302,9 @@ def test_reverse_image_scanline_keeps_the_image_phase_on_seek(binary, project, t
     assert np.array_equal(frames, replay[::-1]) and all(frame.any() for frame in frames)
 
 
-@pytest.mark.skipif(sys.platform != 'win32', reason='Actual Direct2D GPU reference')
 @pytest.mark.parametrize('reverse', [False, True], ids=['follow-paint', 'reverse'])
-def test_image_scanline_modes_match_actual_d2d_gpu(binary, project, tmp_path, reverse):
-    from test_subtitle_render_gpu_backend import _render_g1_frames
+def test_image_scanline_modes_match_gpu_raster(binary, project, tmp_path, reverse):
+    from skia_reference import render_raster_reference
     from test_subtitle_skia_outline_ruby import render_skia
     from test_subtitle_skia_static_glow import assert_glow_parity
 
@@ -317,8 +312,8 @@ def test_image_scanline_modes_match_actual_d2d_gpu(binary, project, tmp_path, re
     times = (450, 550, 750, 1100, 1550)
     frames = []
     for look in (style, replace(style, scanline_shape='band')):
-        with NativeRendererProcess() as process:
-            _, raw = _render_g1_frames(process, look, times, force_warp=False, track=track,
+        with SkiaRasterReference() as process:
+            _, raw = render_raster_reference(process, look, times, force_warp=False, track=track,
                                        width=640, height=360, realization_enabled=False)
         frames.append([np.frombuffer(frame, np.uint8).reshape(360, 640, 4) for frame in raw])
     reference, no_image = frames
@@ -339,10 +334,9 @@ def test_rtl_scanline_keeps_the_previous_scene_when_capability_is_missing(binary
     assert np.array_equal(frames, replay[::-1]) and all(frame.any() for frame in frames)
 
 
-@pytest.mark.skipif(sys.platform != 'win32', reason='Actual Direct2D GPU reference')
 @pytest.mark.parametrize('case', ['normal', 'reverse', 'inline_guide'])
-def test_rtl_scanline_matches_actual_d2d_gpu(binary, project, case):
-    from test_subtitle_render_gpu_backend import _render_g1_frames
+def test_rtl_scanline_matches_gpu_raster(binary, project, case):
+    from skia_reference import render_raster_reference
     from test_subtitle_skia_outline_ruby import render_skia
     from test_subtitle_skia_static_glow import assert_glow_parity
 
@@ -356,8 +350,8 @@ def test_rtl_scanline_matches_actual_d2d_gpu(binary, project, case):
     times = (450, 550, 750, 1100, 1550)
     frames = []
     for look in (style, replace(style, scanline_enabled=False)):
-        with NativeRendererProcess() as process:
-            _, raw = _render_g1_frames(process, look, times, force_warp=False, track=track,
+        with SkiaRasterReference() as process:
+            _, raw = render_raster_reference(process, look, times, force_warp=False, track=track,
                                        width=640, height=360, realization_enabled=False)
         frames.append([np.frombuffer(frame, np.uint8).reshape(360, 640, 4) for frame in raw])
     reference, bare = frames
@@ -430,22 +424,21 @@ def test_gpu_and_raster_draw_the_same_band_under_out_of_order_seek(binary, proje
         assert delta.mean() < .15 and np.mean(delta.max(axis=-1) > 16) < .003, (kind, t)
 
 
-@pytest.mark.skipif(sys.platform != 'win32', reason='Actual Direct2D GPU reference')
 @pytest.mark.parametrize('kind,dpr', [('plain', 1), ('plain', 1.5), ('pause', 1), ('zero', 1.5), ('shared', 1),
                                       ('narrow', 1.5), ('outlines', 1.5), ('char_fade', 1), ('fade', 1.5),
                                       ('motion', 1.5), ('reverse', 1.5),
                                       ('utopia', 1), ('utopia', 1.5), ('utopia_pause', 1), ('utopia_zero', 1.5),
                                       ('utopia_narrow', 1.5), ('utopia_outlines', 1.5)])
-def test_band_matches_actual_d2d_gpu(binary, project, kind, dpr):
-    """Original 1px ink, sung-front and band-edge budgets against actual D2D GPU."""
-    from test_subtitle_render_gpu_backend import _render_g1_frames
+def test_band_matches_gpu_raster(binary, project, kind, dpr):
+    """Original 1px ink, sung-front and band-edge budgets between Skia GPU and Raster."""
+    from skia_reference import render_raster_reference
     track, style = scanline_source(project, kind)
     # At DPR 1 a posed glyph can enter and leave the opaque-band mask
     # between the clock-boundary samples. Keep those samples and inspect
     # the interior of each wipe at uniform intervals as well.
     times = sorted(set(TIMES) | set(range(250, 1800, 50))) if dpr == 1 and kind.startswith('utopia') else TIMES
-    with NativeRendererProcess() as process:
-        _, raw = _render_g1_frames(process, style, tuple(times), force_warp=False, track=track,
+    with SkiaRasterReference() as process:
+        _, raw = render_raster_reference(process, style, tuple(times), force_warp=False, track=track,
                                    width=640, height=360, dpr=dpr, realization_enabled=False)
     refs = [np.frombuffer(p, np.uint8).reshape(round(360*dpr), round(640*dpr), 4) for p in raw]
     with SkiaRendererProcess(binary, selection=selection('gpu')) as process:
@@ -588,9 +581,8 @@ def test_utopia_entry_scanline_keeps_scene_after_missing_capability(binary, proj
     assert all(frame.any() for frame in frames) and np.array_equal(frames, replay[::-1])
 
 
-@pytest.mark.skipif(sys.platform != 'win32', reason='Actual Direct2D GPU reference')
-def test_utopia_entry_scanline_matches_actual_d2d_gpu(binary, project):
-    from test_subtitle_render_gpu_backend import _render_g1_frames
+def test_utopia_entry_scanline_matches_gpu_raster(binary, project):
+    from skia_reference import render_raster_reference
     from test_subtitle_skia_outline_ruby import render_skia
     from test_subtitle_skia_static_glow import assert_glow_parity
 
@@ -598,8 +590,8 @@ def test_utopia_entry_scanline_matches_actual_d2d_gpu(binary, project):
     times = (275, 335, 399, 451, 521, 620, 750, 1100)
     references = []
     for look in (style, replace(style, scanline_enabled=False)):
-        with NativeRendererProcess() as process:
-            _, raw = _render_g1_frames(process, look, times, force_warp=False, track=track,
+        with SkiaRasterReference() as process:
+            _, raw = render_raster_reference(process, look, times, force_warp=False, track=track,
                                        width=640, height=360, realization_enabled=False)
         references.append([np.frombuffer(frame, np.uint8).reshape(360, 640, 4) for frame in raw])
     reference, bare = references
@@ -618,10 +610,9 @@ def test_role_singing_scanline_requires_its_capability(binary, reading, project)
     assert all(frame.any() for frame in frames) and np.array_equal(frames, replay[::-1])
 
 
-@pytest.mark.skipif(sys.platform != 'win32', reason='Actual Direct2D GPU reference')
 @pytest.mark.parametrize('zoom', [False, True], ids=['utopia_with_ruby', 'zoom_pulse'])
-def test_role_singing_scanline_matches_actual_d2d_gpu(binary, reading, project, zoom):
-    from test_subtitle_render_gpu_backend import _render_g1_frames
+def test_role_singing_scanline_matches_gpu_raster(binary, reading, project, zoom):
+    from skia_reference import render_raster_reference
     from test_subtitle_skia_outline_ruby import render_skia
     from test_subtitle_skia_static_glow import assert_glow_parity
 
@@ -629,8 +620,8 @@ def test_role_singing_scanline_matches_actual_d2d_gpu(binary, reading, project, 
     times = (450, 550, 750, 899, 1100, 1550)
     refs = []
     for look in (style, replace(style, scanline_enabled=False)):
-        with NativeRendererProcess() as process:
-            _, raw = _render_g1_frames(process, look, times, force_warp=False, track=track,
+        with SkiaRasterReference() as process:
+            _, raw = render_raster_reference(process, look, times, force_warp=False, track=track,
                                        width=640, height=360, realization_enabled=False)
         refs.append([np.frombuffer(frame, np.uint8).reshape(360, 640, 4) for frame in raw])
     reference, control = refs
@@ -678,7 +669,6 @@ def test_upper_ruby_scanline_follows_line_animation_and_wipe(binary, reading, ta
     assert all(not np.array_equal(frames[i], plain[i]) for i in (2, 4))
 
 
-@pytest.mark.skipif(sys.platform != 'win32', reason='Actual Direct2D GPU reference')
 @pytest.mark.parametrize('shape,entry,leave,karaoke,mode,dpr', [(*case, 1) for case in SCANLINE_MOTION_CASES] + [
     ('band', 'fade', 'fade', 'none', 'color', 1.5),
     ('band', 'rise', 'rise', 'none', 'brighten', 1.5),
@@ -737,7 +727,6 @@ def test_upper_ruby_shaped_scanline_and_singing_particles_keep_their_clocks(bina
     assert sum(not np.array_equal(a, b) for a, b in zip(frames[:-1], without_particles, strict=True)) >= 3
 
 
-@pytest.mark.skipif(sys.platform != 'win32', reason='Actual Direct2D GPU reference')
 @pytest.mark.parametrize('shape,singing', SHAPED_SCANLINE_SINGING)
 def test_upper_ruby_shaped_scanline_and_singing_particles_match_actual_gpu(binary, application, tmp_path, shape, singing):
     from scripts.subtitle_gpu_baseline.cases import build_cases
@@ -783,7 +772,6 @@ def test_upper_ruby_band_singing_and_scanline_particles_use_separate_speed(binar
     assert any(not np.array_equal(a, b) for a, b in zip(only_scan, neither, strict=True))
 
 
-@pytest.mark.skipif(sys.platform != 'win32', reason='Actual Direct2D GPU reference')
 @pytest.mark.parametrize('speed', [50, 200])
 def test_upper_ruby_band_singing_and_scanline_particles_match_actual_gpu(binary, application, tmp_path, speed):
     from scripts.subtitle_gpu_baseline.cases import build_cases
@@ -891,7 +879,6 @@ def test_faded_scanline_brightens_gradient_outline_and_keeps_its_clock(binary, r
     assert all(np.count_nonzero(a != b) > 100 for a, b in zip(active[:2], plain, strict=True))
 
 
-@pytest.mark.skipif(sys.platform != 'win32', reason='Actual Direct2D GPU reference')
 @pytest.mark.parametrize('gradient', [False, True], ids=['solid', 'painted-particles'])
 def test_faded_scanline_with_singing_particles_matches_actual_gpu(binary, application, tmp_path, gradient):
     from scripts.subtitle_gpu_baseline.cases import build_cases
@@ -974,19 +961,18 @@ def test_upper_ruby_scanline_particles_keep_clocks_and_seek(binary, reading, tar
         }, sort_keys=True), encoding='utf-8')
 
 
-@pytest.mark.skipif(sys.platform != 'win32', reason='Actual Direct2D GPU reference')
 @pytest.mark.parametrize('softness,dpr,utopia', [(0, 1, False), (10, 1, False), (10, 1.5, False),
                                                  (0, 1, True), (0, 1.5, True), (10, 1.5, True)])
-def test_upper_ruby_band_matches_actual_d2d_and_gpu_raster(binary, reading, softness, dpr, utopia):
-    from test_subtitle_render_gpu_backend import _render_g1_frames
+def test_upper_ruby_band_matches_gpu_raster(binary, reading, softness, dpr, utopia):
+    from skia_reference import render_raster_reference
     from test_subtitle_skia_outline_ruby import render_skia
 
     track, style = ruby_band_source(reading, softness, utopia)
     bare = replace(style, scanline_enabled=False)
     expected, expected_bare = [], []
     for look, output in ((style, expected), (bare, expected_bare)):
-        with NativeRendererProcess() as process:
-            _, raw = _render_g1_frames(process, look, tuple(RUBY_BAND_TIMES), force_warp=False, track=track,
+        with SkiaRasterReference() as process:
+            _, raw = render_raster_reference(process, look, tuple(RUBY_BAND_TIMES), force_warp=False, track=track,
                 width=640, height=360, dpr=dpr, realization_enabled=False)
         output.extend(np.frombuffer(p, np.uint8).reshape(round(360*dpr), round(640*dpr), 4) for p in raw)
     gpu, raster = render_skia(binary, upper_ir(binary, (track, style), dpr), RUBY_BAND_TIMES)
@@ -996,7 +982,7 @@ def test_upper_ruby_band_matches_actual_d2d_and_gpu_raster(binary, reading, soft
             RUBY_BAND_TIMES, expected, expected_bare, gpu, gpu_bare, raster, raster_bare, strict=True):
         top = slice(0, reading_y)
         assert_feather_profile(ref[top], first[top], ref_bare[top], first_bare[top],
-                               ('D2D', time, softness, dpr, utopia))
+                               ('reference', time, softness, dpr, utopia))
         assert_feather_profile(first[top], second[top], first_bare[top], second_bare[top],
                                ('Raster', time, softness, dpr, utopia))
 
@@ -1020,19 +1006,18 @@ def test_feather_gpu_and_raster_match_under_repeated_seek(binary, project):
         assert_feather_profile(gpu, raster, bare_gpu, bare_raster, time)
 
 
-@pytest.mark.skipif(sys.platform != 'win32', reason='Actual Direct2D GPU reference')
 @pytest.mark.parametrize('kind,glow,dpr', [('plain', 8, 1), ('plain', 15, 1.5), ('pause', 40, 1.5),
                                          ('outlines', 8, 1.5), ('char_fade', 8, 1), ('motion', 8, 1.5), ('reverse', 8, 1.5)])
-def test_feather_profile_matches_actual_d2d_gpu(binary, project, kind, glow, dpr):
-    from test_subtitle_render_gpu_backend import _render_g1_frames
+def test_feather_profile_matches_gpu_raster(binary, project, kind, glow, dpr):
+    from skia_reference import render_raster_reference
 
     track, style = scanline_source(project, kind)
     style = replace(style, scanline_glow_px=glow)
     bare = replace(style, scanline_enabled=False)
     refs, controls = [], []
     for look in (style, bare):
-        with NativeRendererProcess() as process:
-            _, raw = _render_g1_frames(process, look, tuple(FEATHER_TIMES), force_warp=False,
+        with SkiaRasterReference() as process:
+            _, raw = render_raster_reference(process, look, tuple(FEATHER_TIMES), force_warp=False,
                                        track=track, width=640, height=360, dpr=dpr, realization_enabled=False)
         refs.append([np.frombuffer(frame, np.uint8).reshape(round(360*dpr), round(640*dpr), 4) for frame in raw])
     with SkiaRendererProcess(binary, selection=selection('gpu')) as process:
@@ -1078,9 +1063,8 @@ def test_brighten_zero_disables_the_glyph_band_and_keeps_the_flame(binary, proje
     assert np.count_nonzero((active[0][..., 3] > 16) & (default[0][..., 3] == 0)) > 100
 
 
-@pytest.mark.skipif(sys.platform != 'win32', reason='Actual Direct2D GPU reference')
-def test_annotated_flame_scanline_follows_text_palette_on_d2d_gpu(binary, reading):
-    from test_subtitle_render_gpu_backend import _render_g1_frames
+def test_annotated_flame_scanline_follows_text_palette_on_gpu_raster(binary, reading):
+    from skia_reference import render_raster_reference
     from test_subtitle_skia_static_glow import assert_glow_parity
 
     track, style = reading
@@ -1089,8 +1073,8 @@ def test_annotated_flame_scanline_follows_text_palette_on_d2d_gpu(binary, readin
     times = (450, 550, 899, 1100, 1400, 1900)
     references = []
     for look in (flame, base):
-        with NativeRendererProcess() as process:
-            _, raw = _render_g1_frames(process, look, times, force_warp=False, track=track,
+        with SkiaRasterReference() as process:
+            _, raw = render_raster_reference(process, look, times, force_warp=False, track=track,
                                        width=640, height=360, realization_enabled=False)
         references.append([np.frombuffer(frame, np.uint8).reshape(360, 640, 4) for frame in raw])
     expected, control = references
@@ -1100,12 +1084,11 @@ def test_annotated_flame_scanline_follows_text_palette_on_d2d_gpu(binary, readin
     assert_glow_parity(times, expected, gpu, raster, 'annotated_flame_palette')
 
 
-@pytest.mark.skipif(sys.platform != 'win32', reason='Actual Direct2D GPU reference')
 @pytest.mark.parametrize('shape,mode,brightness', [
     ('flame', 'brighten', 0), ('flame', 'follow_after', 40), ('bubble', 'default', 50), ('bubble', 'role', 50),
 ])
-def test_procedural_scanline_palette_matches_actual_d2d_gpu(binary, project, shape, mode, brightness):
-    from test_subtitle_render_gpu_backend import _render_g1_frames
+def test_procedural_scanline_palette_matches_gpu_raster(binary, project, shape, mode, brightness):
+    from skia_reference import render_raster_reference
     from test_subtitle_skia_outline_ruby import render_skia
     from test_subtitle_skia_static_glow import assert_glow_parity
 
@@ -1114,8 +1097,8 @@ def test_procedural_scanline_palette_matches_actual_d2d_gpu(binary, project, sha
     times = (550, 750, 1100)
     reference = []
     for look in (style, band_style):
-        with NativeRendererProcess() as process:
-            _, raw = _render_g1_frames(process, look, times, force_warp=False, track=track,
+        with SkiaRasterReference() as process:
+            _, raw = render_raster_reference(process, look, times, force_warp=False, track=track,
                                        width=640, height=360, realization_enabled=False)
         reference.append([np.frombuffer(frame, np.uint8).reshape(360, 640, 4) for frame in raw])
     shaped, band = reference
@@ -1125,10 +1108,9 @@ def test_procedural_scanline_palette_matches_actual_d2d_gpu(binary, project, sha
     assert_glow_parity(times, shaped, gpu, raster, (shape, mode, brightness))
 
 
-@pytest.mark.skipif(sys.platform != 'win32', reason='Actual Direct2D GPU reference')
 @pytest.mark.parametrize('shape,mode', [('flame', 'color'), ('bubble', 'follow_after')])
-def test_reverse_procedural_scanline_matches_actual_d2d_gpu(binary, project, shape, mode):
-    from test_subtitle_render_gpu_backend import _render_g1_frames
+def test_reverse_procedural_scanline_matches_gpu_raster(binary, project, shape, mode):
+    from skia_reference import render_raster_reference
     from test_subtitle_skia_outline_ruby import render_skia
     from test_subtitle_skia_static_glow import assert_glow_parity
 
@@ -1137,8 +1119,8 @@ def test_reverse_procedural_scanline_matches_actual_d2d_gpu(binary, project, sha
     times, dpr = (450, 550, 750, 1100, 1550), 3
     reference = []
     for look in (style, band_style):
-        with NativeRendererProcess() as process:
-            _, raw = _render_g1_frames(process, look, times, force_warp=False, track=track,
+        with SkiaRasterReference() as process:
+            _, raw = render_raster_reference(process, look, times, force_warp=False, track=track,
                                        width=640, height=360, dpr=dpr, realization_enabled=False)
         reference.append([np.frombuffer(frame, np.uint8).reshape(360*dpr, 640*dpr, 4) for frame in raw])
     shaped, band_frames = reference
@@ -1241,15 +1223,14 @@ def test_follow_scanline_uses_active_gradient_not_dormant_solid(binary, reading,
             assert (rgb[:, 1] - np.maximum(rgb[:, 0], rgb[:, 2])).max() <= 3, (target, time)
         results.append(frames)
     assert np.abs(premultiplied(np.array(results[0])) - premultiplied(np.array(results[1]))).mean() < .2
-    if sys.platform == 'win32':
-        from test_subtitle_render_gpu_backend import _render_g1_frames
-        from test_subtitle_skia_static_glow import assert_glow_parity
+    from skia_reference import render_raster_reference
+    from test_subtitle_skia_static_glow import assert_glow_parity
 
-        with NativeRendererProcess() as process:
-            _, raw = _render_g1_frames(process, style, tuple(times), force_warp=False, track=track,
-                                       width=640, height=360, realization_enabled=False)
-        reference = [np.frombuffer(frame, np.uint8).reshape(360, 640, 4) for frame in raw]
-        assert_glow_parity(times, reference, *results, (mode, scope, gradient, singing))
+    with SkiaRasterReference() as process:
+        _, raw = render_raster_reference(process, style, tuple(times), force_warp=False, track=track,
+                                   width=640, height=360, realization_enabled=False)
+    reference = [np.frombuffer(frame, np.uint8).reshape(360, 640, 4) for frame in raw]
+    assert_glow_parity(times, reference, *results, (mode, scope, gradient, singing))
 
 
 def test_gradient_role_scanline_uses_role_paint_and_replays(binary, project):
@@ -1265,40 +1246,38 @@ def test_gradient_role_scanline_uses_role_paint_and_replays(binary, project):
     assert np.unique(frame[green, 0]).size > 3
 
 
-@pytest.mark.skipif(sys.platform != 'win32', reason='Actual Direct2D GPU reference')
 @pytest.mark.parametrize('mode,kind', [('gradient_horizontal', 'plain'), ('gradient_vertical', 'outlines'),
                                       ('split_vertical', 'plain')])
-def test_gradient_role_scanline_matches_actual_d2d_gpu(binary, project, mode, kind):
-    from test_subtitle_render_gpu_backend import _render_g1_frames
+def test_gradient_role_scanline_matches_gpu_raster(binary, project, mode, kind):
+    from skia_reference import render_raster_reference
     from test_subtitle_skia_outline_ruby import render_skia
     from test_subtitle_skia_static_glow import assert_glow_parity
 
     track, style = gradient_role_band(project, mode, kind)
     times = (450, 750, 1100, 1500)
-    with NativeRendererProcess() as process:
-        _, raw = _render_g1_frames(process, style, times, force_warp=False, track=track,
+    with SkiaRasterReference() as process:
+        _, raw = render_raster_reference(process, style, times, force_warp=False, track=track,
                                    width=640, height=360, realization_enabled=False)
     refs = [np.frombuffer(frame, np.uint8).reshape(360, 640, 4) for frame in raw]
     gpu, raster = render_skia(binary, ir_for(binary, (track, style)), times)
     assert_glow_parity(times, refs, gpu, raster, (mode, kind))
 
 
-@pytest.mark.skipif(sys.platform != 'win32', reason='Actual Direct2D GPU reference')
 @pytest.mark.parametrize('mode,kind,softness,dpr', [
     ('follow_before', 'plain', 0, 1), ('follow_after', 'outlines', 8, 1.5),
     ('role', 'plain', 8, 1), ('role', 'outlines', 0, 1.5),
     ('brighten', 'plain', 0, 1), ('brighten', 'outlines', 8, 1.5), ('brighten', 'tiny', 0, 1), ('brighten', 'reverse', 6, 1.5),
 ])
-def test_scanline_color_modes_match_actual_d2d_gpu(binary, project, mode, kind, softness, dpr):
-    from test_subtitle_render_gpu_backend import _render_g1_frames
+def test_scanline_color_modes_match_gpu_raster(binary, project, mode, kind, softness, dpr):
+    from skia_reference import render_raster_reference
 
     track, style = paint_band(project, mode, kind, softness)
     bare = replace(style, scanline_enabled=False)
     reference, results = [], []
     times = [*PAINT_TIMES, 750]
     for look in (style, bare):
-        with NativeRendererProcess() as process:
-            _, raw = _render_g1_frames(process, look, tuple(times), force_warp=False, track=track,
+        with SkiaRasterReference() as process:
+            _, raw = render_raster_reference(process, look, tuple(times), force_warp=False, track=track,
                                        width=640, height=360, dpr=dpr, realization_enabled=False)
         reference.append([np.frombuffer(frame, np.uint8).reshape(round(360*dpr), round(640*dpr), 4)
                           for frame in raw])
@@ -1312,8 +1291,8 @@ def test_scanline_color_modes_match_actual_d2d_gpu(binary, project, mode, kind, 
                 assert np.array_equal(received[3], received[-1])
                 frames.append(received)
         results.append(frames)
-    for time, expected, bare_d2d, gpu, bare_gpu, raster, bare_raster in zip(times, *reference, *results[0], *results[1]):
-        base_a, base_b, base_c = (premultiplied(x) for x in (bare_d2d, bare_gpu, bare_raster))
+    for time, expected, bare_ref, gpu, bare_gpu, raster, bare_raster in zip(times, *reference, *results[0], *results[1]):
+        base_a, base_b, base_c = (premultiplied(x) for x in (bare_ref, bare_gpu, bare_raster))
         et, gt, rt = premultiplied(expected), premultiplied(gpu), premultiplied(raster)
         ref = abs(et - base_a)[..., :3].max(axis=-1)
         cand = abs(gt - base_b)[..., :3].max(axis=-1)
@@ -1395,20 +1374,19 @@ def test_invalid_scanline_particle_keeps_raster_scene(binary, project, change):
     assert np.array_equal(before, after)
 
 
-@pytest.mark.skipif(sys.platform != 'win32', reason='Actual Direct2D GPU reference')
 @pytest.mark.parametrize('kind,speed,reverse', [
     ('star', 0, False), ('star', -250, False), ('sakura', 140, False), ('note', 0, False),
     ('star', -250, True), ('note', 0, True),
 ])
-def test_scanline_particle_tail_matches_actual_d2d_and_gpu_raster(binary, project, kind, speed, reverse):
-    from test_subtitle_render_gpu_backend import _render_g1_frames
+def test_scanline_particle_tail_matches_gpu_raster(binary, project, kind, speed, reverse):
+    from skia_reference import render_raster_reference
 
     track, style = particle_band(project, kind, speed)
     if reverse:
         track, style = reverse_band(track, style)
     times = [199, 300, 401, 500, 599, 750, 950, 1400, 1600, 1850, 2000, 2200, 3000]
-    with NativeRendererProcess() as process:
-        _, raw = _render_g1_frames(process, style, tuple(times), force_warp=False, track=track,
+    with SkiaRasterReference() as process:
+        _, raw = render_raster_reference(process, style, tuple(times), force_warp=False, track=track,
                                    width=640, height=360, dpr=1.5, realization_enabled=False)
     reference = [np.frombuffer(p, np.uint8).reshape(540, 960, 4) for p in raw]
     ir = ir_for(binary, (track, style), dpr=1.5)
@@ -1419,8 +1397,8 @@ def test_scanline_particle_tail_matches_actual_d2d_and_gpu_raster(binary, projec
             frames, _ = collect(process, times)
         results.append(frames)
     assert sum(blue_coverage(frame).max() > 30 for frame in reference) >= 4
-    for time, d2d, gpu, raster in zip(times, reference, *results, strict=True):
-        assert_particle_region(d2d, gpu, ('scanline', kind, speed, reverse, time), check_contour=False)
+    for time, raster_ref, gpu, raster in zip(times, reference, *results, strict=True):
+        assert_particle_region(raster_ref, gpu, ('scanline', kind, speed, reverse, time), check_contour=False)
         assert_particle_region(gpu, raster, ('scanline', kind, speed, reverse, time, 'raster'), check_contour=False)
 
 
@@ -1488,9 +1466,8 @@ def test_no_wipe_scanline_keeps_particles_and_suppresses_the_strip(binary, proje
     assert all(frame.any() for frame in frames) and np.array_equal(frames, replay[::-1])
 
 
-@pytest.mark.skipif(sys.platform != 'win32', reason='Actual Direct2D GPU reference')
-def test_no_wipe_scanline_particles_match_actual_d2d_gpu(binary, project):
-    from test_subtitle_render_gpu_backend import _render_g1_frames
+def test_no_wipe_scanline_particles_match_gpu_raster(binary, project):
+    from skia_reference import render_raster_reference
     from test_subtitle_skia_outline_ruby import render_skia
 
     track, style = no_wipe_particle_source(project)
@@ -1498,8 +1475,8 @@ def test_no_wipe_scanline_particles_match_actual_d2d_gpu(binary, project):
     without_particles = replace(style, scanline_effect='none')
     references = []
     for look in (style, without_particles, replace(without_particles, scanline_enabled=False)):
-        with NativeRendererProcess() as process:
-            _, raw = _render_g1_frames(process, look, times, force_warp=False, track=track,
+        with SkiaRasterReference() as process:
+            _, raw = render_raster_reference(process, look, times, force_warp=False, track=track,
                                        width=640, height=360, realization_enabled=False)
         references.append([np.frombuffer(frame, np.uint8).reshape(360, 640, 4) for frame in raw])
     reference, no_particles, bare = references
@@ -1522,17 +1499,16 @@ def test_reverse_singing_particles_require_the_capability(binary, project):
     assert all(frame.any() for frame in before) and np.array_equal(before, after[::-1])
 
 
-@pytest.mark.skipif(sys.platform != 'win32', reason='Actual Direct2D GPU reference')
-def test_reverse_singing_particles_with_scanline_match_actual_d2d_gpu(binary, project):
-    from test_subtitle_render_gpu_backend import _render_g1_frames
+def test_reverse_singing_particles_with_scanline_match_gpu_raster(binary, project):
+    from skia_reference import render_raster_reference
     from test_subtitle_skia_outline_ruby import render_skia
 
     track, style = reverse_band(*combined_particles(project, 'twinkle', 'sakura'))
     times = (300, 500, 620, 750, 1100, 1600, 1850, 2200)
     references = []
     for look in (style, replace(style, sing_fx='none'), replace(style, scanline_effect='none')):
-        with NativeRendererProcess() as process:
-            _, raw = _render_g1_frames(process, look, times, force_warp=False, track=track,
+        with SkiaRasterReference() as process:
+            _, raw = render_raster_reference(process, look, times, force_warp=False, track=track,
                                        width=640, height=360, realization_enabled=False)
         references.append([np.frombuffer(frame, np.uint8).reshape(360, 640, 4) for frame in raw])
     reference, *controls = references
@@ -1590,15 +1566,14 @@ def test_invalid_combined_particle_version_keeps_raster_scene(binary, project):
     assert np.array_equal(before, after)
 
 
-@pytest.mark.skipif(sys.platform != 'win32', reason='Actual Direct2D GPU reference')
 @pytest.mark.parametrize('singing,scan', [('note', 'star'), ('twinkle_classic', 'feather')])
-def test_combined_particle_layers_match_actual_d2d_and_gpu_raster(binary, project, singing, scan):
-    from test_subtitle_render_gpu_backend import _render_g1_frames
+def test_combined_particle_layers_match_gpu_raster(binary, project, singing, scan):
+    from skia_reference import render_raster_reference
 
     track, style = combined_particles(project, singing, scan)
     times = [199, 300, 401, 500, 620, 750, 1100, 1600, 1850, 2000, 2200, 3000]
-    with NativeRendererProcess() as process:
-        _, raw = _render_g1_frames(process, style, tuple(times), force_warp=False, track=track,
+    with SkiaRasterReference() as process:
+        _, raw = render_raster_reference(process, style, tuple(times), force_warp=False, track=track,
                                    width=640, height=360, dpr=1.5, realization_enabled=False)
     refs = [np.frombuffer(p, np.uint8).reshape(540, 960, 4) for p in raw]
     ir = ir_for(binary, (track, style), dpr=1.5)
@@ -1608,8 +1583,8 @@ def test_combined_particle_layers_match_actual_d2d_and_gpu_raster(binary, projec
             configure(process, ir)
             frames, _ = collect(process, times)
         results.append(frames)
-    for time, d2d, gpu, raster in zip(times, refs, *results, strict=True):
-        assert_particle_region(d2d, gpu, ('combined', singing, scan, time), check_contour=False)
+    for time, raster_ref, gpu, raster in zip(times, refs, *results, strict=True):
+        assert_particle_region(raster_ref, gpu, ('combined', singing, scan, time), check_contour=False)
         assert_particle_region(gpu, raster, ('combined', singing, scan, time, 'raster'), check_contour=False)
 
 
@@ -1689,9 +1664,8 @@ def test_glow_band_requires_its_capability_and_keeps_scene(binary, reading, anim
         }, sort_keys=True), encoding='utf-8')
 
 
-@pytest.mark.skipif(sys.platform != 'win32', reason='Actual Direct2D GPU reference')
-def test_zoom_flame_scanline_with_glowing_ruby_matches_actual_d2d_gpu(binary, reading):
-    from test_subtitle_render_gpu_backend import _render_g1_frames
+def test_zoom_flame_scanline_with_glowing_ruby_matches_gpu_raster(binary, reading):
+    from skia_reference import render_raster_reference
     from test_subtitle_skia_static_glow import assert_glow_parity
 
     track, base = glow_band_source(reading, 'inherited')
@@ -1699,8 +1673,8 @@ def test_zoom_flame_scanline_with_glowing_ruby_matches_actual_d2d_gpu(binary, re
     times, dpr = (380, 550, 899, 1100, 1250, 1550, 1900, 2150), 3
     refs = []
     for look in (style, replace(style, scanline_shape='band'), replace(style, karaoke_anim='utopia_scanline')):
-        with NativeRendererProcess() as process:
-            _, pixels = _render_g1_frames(process, look, times, force_warp=False, track=track,
+        with SkiaRasterReference() as process:
+            _, pixels = render_raster_reference(process, look, times, force_warp=False, track=track,
                                           width=640, height=360, dpr=dpr, realization_enabled=False)
         refs.append([np.frombuffer(p, np.uint8).reshape(360*dpr, 640*dpr, 4) for p in pixels])
     for control in refs[1:]:
@@ -1710,9 +1684,8 @@ def test_zoom_flame_scanline_with_glowing_ruby_matches_actual_d2d_gpu(binary, re
     assert_glow_parity(times, refs[0], gpu, raster, 'zoom_flame_scanline', check_p00_edges=True)
 
 
-@pytest.mark.skipif(sys.platform != 'win32', reason='Actual Direct2D GPU reference')
-def test_role_scanline_with_glowing_ruby_fades_like_actual_d2d_gpu(binary, reading):
-    from test_subtitle_render_gpu_backend import _render_g1_frames
+def test_role_scanline_with_glowing_ruby_fades_like_gpu_raster(binary, reading):
+    from skia_reference import render_raster_reference
     from test_subtitle_skia_static_glow import assert_glow_parity
 
     track, base = glow_band_source(reading, 'inherited')
@@ -1722,8 +1695,8 @@ def test_role_scanline_with_glowing_ruby_fades_like_actual_d2d_gpu(binary, readi
     times, dpr = (125, 225, 450, 550, 899, 1100, 1550, 1900), 3
     refs = []
     for look in (style, replace(style, scanline_enabled=False), replace(style, entry_anim='none')):
-        with NativeRendererProcess() as process:
-            _, pixels = _render_g1_frames(process, look, times, force_warp=False, track=track,
+        with SkiaRasterReference() as process:
+            _, pixels = render_raster_reference(process, look, times, force_warp=False, track=track,
                                           width=640, height=360, dpr=dpr, realization_enabled=False)
         refs.append([np.frombuffer(p, np.uint8).reshape(360*dpr, 640*dpr, 4) for p in pixels])
     for name, control in zip(('scanline', 'fade'), refs[1:], strict=True):
@@ -1734,9 +1707,8 @@ def test_role_scanline_with_glowing_ruby_fades_like_actual_d2d_gpu(binary, readi
     assert_glow_parity(times, refs[0], gpu, raster, 'role_scanline_fade', check_p00_edges=True)
 
 
-@pytest.mark.skipif(sys.platform != 'win32', reason='Actual Direct2D GPU reference')
-def test_role_scanline_particles_with_glowing_ruby_match_actual_d2d_gpu(binary, reading):
-    from test_subtitle_render_gpu_backend import _render_g1_frames
+def test_role_scanline_particles_with_glowing_ruby_match_gpu_raster(binary, reading):
+    from skia_reference import render_raster_reference
     from test_subtitle_skia_static_glow import assert_glow_parity
 
     track, base = glow_band_source(reading, 'inherited')
@@ -1744,8 +1716,8 @@ def test_role_scanline_particles_with_glowing_ruby_match_actual_d2d_gpu(binary, 
     times, dpr = (450, 550, 899, 1100, 1550, 1900, 2300), 3
     refs = []
     for look in (style, replace(style, scanline_effect='none')):
-        with NativeRendererProcess() as process:
-            _, pixels = _render_g1_frames(process, look, times, force_warp=False, track=track,
+        with SkiaRasterReference() as process:
+            _, pixels = render_raster_reference(process, look, times, force_warp=False, track=track,
                                           width=640, height=360, dpr=dpr, realization_enabled=False)
         refs.append([np.frombuffer(p, np.uint8).reshape(360*dpr, 640*dpr, 4) for p in pixels])
     assert any(np.count_nonzero(a != b) > 100 for a, b in zip(*refs, strict=True))
@@ -1771,10 +1743,9 @@ def test_shadow_band_requires_its_capability_and_keeps_scene(binary, reading):
     assert all(frame.any() for frame in before) and np.array_equal(before, after[::-1])
 
 
-@pytest.mark.skipif(sys.platform != 'win32', reason='Actual Direct2D GPU reference')
 @pytest.mark.parametrize('case', ['upper_reading', 'inline_guide'])
-def test_shadow_band_matches_actual_d2d_gpu(binary, reading, case):
-    from test_subtitle_render_gpu_backend import _render_g1_frames
+def test_shadow_band_matches_gpu_raster(binary, reading, case):
+    from skia_reference import render_raster_reference
     from test_subtitle_skia_static_glow import assert_glow_parity
 
     track, style = shadow_band_source(reading)
@@ -1784,8 +1755,8 @@ def test_shadow_band_matches_actual_d2d_gpu(binary, reading, case):
     times = (450, 899, 1100, 1550, 2300)
     references = []
     for look in (style, replace(style, scanline_enabled=False), replace(style, decoration_kind='none')):
-        with NativeRendererProcess() as process:
-            _, raw = _render_g1_frames(process, look, times, force_warp=False, track=track,
+        with SkiaRasterReference() as process:
+            _, raw = render_raster_reference(process, look, times, force_warp=False, track=track,
                                        width=640, height=360, realization_enabled=False)
         references.append([np.frombuffer(frame, np.uint8).reshape(360, 640, 4) for frame in raw])
     ref, no_band, no_body_shadow = references
@@ -1796,18 +1767,17 @@ def test_shadow_band_matches_actual_d2d_gpu(binary, reading, case):
     assert_glow_parity(times, ref, gpu, raster, ('shadow_band', case), check_p00_edges=True)
 
 
-@pytest.mark.skipif(sys.platform != 'win32', reason='Actual Direct2D GPU reference')
 @pytest.mark.parametrize('case,utopia,dpr', [('inherited', False, 1), ('inherited', False, 1.5),
                                             ('independent', False, 1.5), ('inherited', True, 1),
                                             ('inherited', True, 1.5)])
-def test_glow_band_matches_actual_d2d_and_gpu_raster(binary, reading, case, utopia, dpr):
-    from test_subtitle_render_gpu_backend import _render_g1_frames
+def test_glow_band_matches_gpu_raster(binary, reading, case, utopia, dpr):
+    from skia_reference import render_raster_reference
     from test_subtitle_skia_static_glow import assert_glow_parity
     track, style = glow_band_source(reading, case, utopia)
     refs = {}
     for name, look in (('band', style), ('bare', replace(style, scanline_enabled=False))):
-        with NativeRendererProcess() as process:
-            _, raw = _render_g1_frames(process, look, tuple(RUBY_BAND_TIMES), force_warp=False, track=track,
+        with SkiaRasterReference() as process:
+            _, raw = render_raster_reference(process, look, tuple(RUBY_BAND_TIMES), force_warp=False, track=track,
                                        width=640, height=360, dpr=dpr, realization_enabled=False)
         refs[name] = [np.frombuffer(p, np.uint8).reshape(round(360*dpr), round(640*dpr), 4) for p in raw]
     gpu, raster = glow_band_frames(binary, (track, style), dpr, RUBY_BAND_TIMES)
@@ -1819,13 +1789,12 @@ def test_glow_band_matches_actual_d2d_and_gpu_raster(binary, reading, case, utop
         assert np.array_equal(ref, ref_bare) == np.array_equal(skia, skia_bare), (case, utopia, dpr, t)
 
 
-@pytest.mark.skipif(sys.platform != 'win32', reason='Actual Direct2D GPU reference')
 @pytest.mark.parametrize('case_id', P00_SCANLINE_CASES)
-def test_p00_scanline_matches_actual_d2d_and_gpu_raster(binary, application, case_id, tmp_path):
+def test_p00_scanline_matches_gpu_raster(binary, application, case_id, tmp_path):
     """Original 1080p P00 scanline cases: outlines, static glow, outlined upper ruby and a feathered band."""
     from scripts.subtitle_gpu_baseline.cases import build_cases
     from scripts.subtitle_gpu_baseline.policy import COMPARISON_BUDGETS
-    from test_subtitle_render_gpu_backend import _render_g1_frames
+    from skia_reference import render_raster_reference
     from test_subtitle_skia_static_glow import assert_glow_parity
 
     case = next(case for case in build_cases(tmp_path / 'assets') if case.case_id == case_id)
@@ -1834,8 +1803,8 @@ def test_p00_scanline_matches_actual_d2d_and_gpu_raster(binary, application, cas
                          karaoke_anim=animation.removesuffix('_scanline') if animation.endswith('_scanline') else 'none')
     refs = {}
     for name, look in (('band', case.style), ('bare', bare_style)):
-        with NativeRendererProcess() as process:
-            _, raw = _render_g1_frames(process, look, case.timestamps_ms, force_warp=False,
+        with SkiaRasterReference() as process:
+            _, raw = render_raster_reference(process, look, case.timestamps_ms, force_warp=False,
                                        track=case.track, width=1920, height=1080, dpr=1, realization_enabled=False)
         refs[name] = [np.frombuffer(p, np.uint8).reshape(1080, 1920, 4) for p in raw]
     frames = {}
@@ -1856,7 +1825,7 @@ def test_p00_scanline_matches_actual_d2d_and_gpu_raster(binary, application, cas
     banded = 0
     for t, ref, ref_bare, gpu, gpu_bare, raster in zip(
             case.timestamps_ms, refs['band'], refs['bare'], frames['gpu'], bare, frames['raster'], strict=True):
-        assert np.max(np.abs(bounds(ref) - bounds(gpu))) <= limit, (case_id, t, 'D2D')
+        assert np.max(np.abs(bounds(ref) - bounds(gpu))) <= limit, (case_id, t, 'reference')
         assert np.max(np.abs(bounds(gpu) - bounds(raster))) <= limit, (case_id, t, 'Raster')
         drawn = not np.array_equal(ref, ref_bare)
         assert drawn == (not np.array_equal(gpu, gpu_bare)), (case_id, t, 'band presence')
@@ -1936,7 +1905,6 @@ def test_scanline_image_replays_and_missing_asset_restores_band(binary, project,
 # Palette-coloured flame and bubble scanlines keep drawing their shape while
 # the line sings (Utopia) or pulses, as in Direct2D; the palette condition no
 # longer requires a static singing animation.
-@pytest.mark.skipif(sys.platform != 'win32', reason='Actual Direct2D GPU reference')
 @pytest.mark.parametrize('shape', ['flame', 'bubble'])
 @pytest.mark.parametrize('mode', ['role', 'brighten'])
 @pytest.mark.parametrize('zoom', [False, True])
@@ -1957,7 +1925,6 @@ def test_palette_scanline_shapes_compose_with_singing_like_actual_gpu(binary, pr
 # A flame or bubble scanline keeps drawing through character entries and
 # singing particles, as in Direct2D (the shape was skipped unless the line was
 # static or used a plain fade/slide).
-@pytest.mark.skipif(sys.platform != 'win32', reason='Actual Direct2D GPU reference')
 @pytest.mark.parametrize('shape', ['flame', 'bubble'])
 @pytest.mark.parametrize('extra', [{'entry_anim': 'spin_flip'}, {'entry_anim': 'sparkle'}, {'sing_fx': 'petal'}],
                          ids=['spin_flip', 'sparkle', 'petal'])
@@ -1975,7 +1942,6 @@ def test_shaped_scanlines_draw_through_transitions_and_particles_like_actual_gpu
 
 # A pulsing (zoom) line keeps its flame or bubble scanline through particles
 # and character entries, as in Direct2D; the shape setting had no effect there.
-@pytest.mark.skipif(sys.platform != 'win32', reason='Actual Direct2D GPU reference')
 @pytest.mark.parametrize('shape', ['flame', 'bubble'])
 @pytest.mark.parametrize('extra', [{'sing_fx': 'feather'}, {'entry_anim': 'noise'}, {'scanline_effect': 'snow'}],
                          ids=['feather', 'noise', 'snow'])
@@ -1994,7 +1960,6 @@ def test_pulse_scanline_shapes_compose_with_particles_and_entries_like_actual_gp
 # Every colour mode keeps its flame or bubble shape on a line with readings,
 # particles, transitions or a reverse/RTL front, as in Direct2D. Default colour
 # with a snow scanline effect used to draw the plain band instead.
-@pytest.mark.skipif(sys.platform != 'win32', reason='Actual Direct2D GPU reference')
 @pytest.mark.parametrize('shape', ['flame', 'bubble'])
 @pytest.mark.parametrize('mode', ['default', 'brighten', 'follow_before', 'role'])
 @pytest.mark.parametrize('extra', [{'scanline_effect': 'snow'}, {'sing_fx': 'feather'},

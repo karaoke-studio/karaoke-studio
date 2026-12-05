@@ -2,7 +2,6 @@
 from dataclasses import replace
 import copy
 import json
-import sys
 
 import numpy as np
 import pytest
@@ -21,7 +20,8 @@ from krok_helper.subtitle_render.engine.text.font_weight import clear_font_weigh
 from krok_helper.subtitle_render.domain.models import SubtitleStyleScheme
 from krok_helper.subtitle_render.domain.paint import PaintFill
 from krok_helper.subtitle_render.domain.timing import RubyAnnotation
-from krok_helper.subtitle_render.native.backend import NativeRendererProcess, NativeRendererError
+from krok_helper.subtitle_render.native.sidecar import NativeRendererError
+from skia_reference import SkiaRasterReference
 from krok_helper.subtitle_render.native.skia_backend import SkiaRendererProcess
 
 
@@ -73,7 +73,6 @@ def test_rtl_moves_cells_without_mirroring_glyphs_or_retiming(binary, project, r
             sort_keys=True),encoding='utf-8')
 
 
-@pytest.mark.skipif(sys.platform != 'win32', reason='Actual Direct2D GPU reference')
 @pytest.mark.parametrize('kind', KINDS)
 @pytest.mark.parametrize('reverse', [False,True])
 @pytest.mark.parametrize('effect', ['none','no_wipe'])
@@ -90,13 +89,13 @@ def assert_actual_gpu_parity(binary,project,kind,reverse,effect,semantics,dpr,*,
 
 
 def assert_gpu_parity(binary,track,style,dpr,case,*,alignment=None):
-    """Original 1px ink and normalized sung-front budgets against actual D2D GPU."""
-    from test_subtitle_render_gpu_backend import _render_g1_frames
+    """Original 1px ink and normalized sung-front budgets between Skia GPU and Raster."""
+    from skia_reference import render_raster_reference
     if alignment:
         style=replace(style,dual_line_layout=True,line_horizontal_layout='per_row',
                       line_alignments=[alignment],row1_align=alignment,row1_offset_x=13,row1_offset_y=7)
-    with NativeRendererProcess() as process:
-        _,raw=_render_g1_frames(process,style,tuple(TIMES),force_warp=False,track=track,
+    with SkiaRasterReference() as process:
+        _,raw=render_raster_reference(process,style,tuple(TIMES),force_warp=False,track=track,
                                 width=640,height=360,dpr=dpr,realization_enabled=False)
     refs=[np.frombuffer(p,np.uint8).reshape(round(360*dpr),round(640*dpr),4) for p in raw]
     with SkiaRendererProcess(binary,selection=selection('gpu')) as process:
@@ -194,8 +193,7 @@ def test_rtl_upper_reading_without_body_stroke_preserves_scene(binary, reading):
     assert np.array_equal(frames, replay[::-1]) and all(frame.any() for frame in frames)
 
 
-@pytest.mark.skipif(sys.platform != 'win32', reason='Actual Direct2D GPU reference')
-def test_rtl_upper_reading_without_body_stroke_matches_d2d_gpu(binary, application, tmp_path):
+def test_rtl_upper_reading_without_body_stroke_matches_gpu_raster(binary, application, tmp_path):
     from scripts.subtitle_gpu_baseline.cases import build_cases
     from test_subtitle_skia_character_fade import assert_ruby_transition_gpu_parity
 
@@ -232,13 +230,12 @@ def test_rtl_reading_and_role_guide_use_own_cells(binary, project, reading_on_gu
         reading_on_guide_row, not reading_on_guide_row]
     assert ir['track']['lines'][0]['chars'][1]['role_label'] == 'lead'
     reference = None
-    if sys.platform == 'win32':
-        from test_subtitle_render_gpu_backend import _render_g1_frames
+    from skia_reference import render_raster_reference
 
-        with NativeRendererProcess() as process:
-            _, raw = _render_g1_frames(process, style, times, force_warp=False, track=track,
-                                       width=640, height=360, dpr=1.5, realization_enabled=False)
-        reference = [np.frombuffer(frame, np.uint8).reshape(540, 960, 4) for frame in raw]
+    with SkiaRasterReference() as process:
+        _, raw = render_raster_reference(process, style, times, force_warp=False, track=track,
+                                   width=640, height=360, dpr=1.5, realization_enabled=False)
+    reference = [np.frombuffer(frame, np.uint8).reshape(540, 960, 4) for frame in raw]
     gpu, raster = render_skia(binary, ir, times)
     assert_glow_parity(times, reference, gpu, raster, ('rtl_reading_and_role_guide', reading_on_guide_row),
                        check_p00_edges=True)
@@ -279,7 +276,6 @@ def test_rtl_upper_reading_keeps_clocks_and_replays(binary, reading, target, sem
         assert not np.any((frames[0][..., 1] > frames[0][..., 0]) & (frames[0][..., 3] > 15))
 
 
-@pytest.mark.skipif(sys.platform != 'win32', reason='Actual Direct2D GPU reference')
 @pytest.mark.parametrize('semantics', ['legacy', 'n3_1074'])
 @pytest.mark.parametrize('glow', [False, True])
 @pytest.mark.parametrize('effect', ['none', 'utopia', 'no_wipe'])
@@ -326,7 +322,6 @@ def test_rtl_ruby_shadow_keeps_the_same_front_after_seek(binary, reading, target
     assert blue > red
 
 
-@pytest.mark.skipif(sys.platform != 'win32', reason='Actual Direct2D GPU reference')
 @pytest.mark.parametrize('effect', ['utopia', 'utopia_scanline'])
 def test_rtl_singing_reading_shadow_and_band_match_actual_gpu(binary, application, effect):
     """Singing RTL readings clip shadows and sweep bands from the right, like the GPU."""
@@ -357,7 +352,6 @@ def test_rtl_singing_reading_shadow_and_band_match_actual_gpu(binary, applicatio
 
 
 
-@pytest.mark.skipif(sys.platform != 'win32', reason='Actual Direct2D GPU reference')
 @pytest.mark.parametrize('transition', ['entry', 'exit'])
 def test_rtl_reading_spin_turns_about_its_run_centre_like_actual_gpu(binary, application, transition):
     """An RTL reading lists its rightmost unit first; its spin still pivots on the whole run."""
@@ -409,7 +403,6 @@ def test_rtl_ruby_line_motion_keeps_clocks_and_replays(binary, reading, target, 
     assert all(np.array_equal(frame, repeated) for frame, repeated in zip(frames, replay[::-1], strict=True))
 
 
-@pytest.mark.skipif(sys.platform != 'win32', reason='Actual Direct2D GPU reference')
 @pytest.mark.parametrize('entry,exit_', _RTL_RUBY_LINE_PHASES)
 def test_rtl_ruby_line_motion_matches_actual_gpu(binary, application, tmp_path, entry, exit_):
     from scripts.subtitle_gpu_baseline.cases import build_cases
@@ -421,7 +414,6 @@ def test_rtl_ruby_line_motion_matches_actual_gpu(binary, application, tmp_path, 
     assert_ruby_transition_gpu_parity(binary, replace(case, style=style), times)
 
 
-@pytest.mark.skipif(sys.platform != 'win32', reason='Actual Direct2D GPU reference')
 @pytest.mark.parametrize('effect,entry,exit_,before,after,dpr', [
     (effect, entry, exit_, before, after, 1)
     for effect in ('none', 'no_wipe')
@@ -451,7 +443,6 @@ def test_rtl_ruby_unscaled_motion_matches_actual_gpu(binary, application, tmp_pa
     assert_ruby_transition_gpu_parity(binary, replace(case, style=style), times, dpr=dpr)
 
 
-@pytest.mark.skipif(sys.platform != 'win32', reason='Actual Direct2D GPU reference')
 @pytest.mark.parametrize('effect,semantics,before,after', [
     ('none', 'legacy', 'shadow', 'shadow'), ('none', 'n3_1074', 'shadow', 'shadow'),
     ('no_wipe', 'legacy', 'shadow', 'shadow'), ('no_wipe', 'n3_1074', 'shadow', 'shadow'),
@@ -515,7 +506,6 @@ COVERAGE_TEXTS=['\u0103a','\u0100\u0103','\u017e\u01ce','\u0219\u024f','e\u1ebf'
                 'a\u00b7\u00d7b']
 
 
-@pytest.mark.skipif(sys.platform != 'win32', reason='Actual Direct2D GPU reference')
 @pytest.mark.parametrize('reverse,dpr',[(False,1),(True,1.5)])
 @pytest.mark.parametrize('text',COVERAGE_TEXTS)
 def test_rtl_cells_with_extended_scalars_match_gpu(binary,project,coverage,text,reverse,dpr):
@@ -527,7 +517,6 @@ def test_rtl_cells_with_extended_scalars_match_gpu(binary,project,coverage,text,
     assert_gpu_parity(binary,track,style,dpr,('coverage',text,reverse,dpr))
 
 
-@pytest.mark.skipif(sys.platform != 'win32', reason='Actual Direct2D GPU reference')
 @pytest.mark.parametrize('kana',[True,False],indirect=True,ids=['gpos','nominal'])
 @pytest.mark.parametrize('reverse',[False,True])
 @pytest.mark.parametrize('text',['\u3099\u304b','\u304b\u3099\u309a','A\u3099'])
@@ -538,7 +527,6 @@ def test_rtl_isolated_and_repeated_kana_marks_match_gpu(binary,project,kana,text
     assert_gpu_parity(binary,track,style,1,('kana-mark',text,reverse))
 
 
-@pytest.mark.skipif(sys.platform != 'win32', reason='Actual Direct2D GPU reference')
 @pytest.mark.parametrize('text',['A\u200dA','A\ufe0f','a\u034f'])
 def test_rtl_cells_with_invisible_joiners_match_gpu(binary,project,text):
     """CGJ, ZWJ and VS16 draw nothing and keep the whole cell's GPU placement."""
@@ -612,7 +600,6 @@ def test_role_spacing_never_changes_the_rtl_layout_gate(binary,project,target):
 
 # Formerly a strict xfail: a finishing cell's front inside an overlapping
 # neighbor's ink. Fixed by body_phase_order_schema=1 (GPU N3 phase stacking).
-@pytest.mark.skipif(sys.platform != 'win32',reason='Actual Direct2D GPU reference')
 @pytest.mark.parametrize('text_flow',[False,True])
 def test_overlapping_cell_front_matches_gpu(binary,project,text_flow):
     track,style=rtl_source(project,'negative_gap')
@@ -649,7 +636,6 @@ def overlap_source(project,texts,rtl,reverse,effect,base,spacing,biting):
     return track,replace(style,right_to_left=rtl,letter_spacing_px=spacing,allow_biting=biting)
 
 
-@pytest.mark.skipif(sys.platform != 'win32',reason='Actual Direct2D GPU reference')
 @pytest.mark.parametrize('case',OVERLAP_CASES,ids=lambda c:'-'.join(map(str,c)))
 def test_overlapping_cells_match_actual_gpu(binary,project,case):
     texts,rtl,reverse,effect,base,spacing,biting,semantics,dpr=case
@@ -760,7 +746,6 @@ KANA_CASES=[
 ]
 
 
-@pytest.mark.skipif(sys.platform != 'win32',reason='Actual Direct2D GPU reference')
 @pytest.mark.parametrize('case',KANA_CASES,ids=lambda c:'-'.join(map(str,c)))
 def test_rtl_kana_cells_match_actual_gpu(binary,project,kana,case):
     texts,reverse,effect,kind,semantics,dpr=case
@@ -768,7 +753,6 @@ def test_rtl_kana_cells_match_actual_gpu(binary,project,kana,case):
     assert_gpu_parity(binary,track,replace(style,layout_semantics=semantics),dpr,case)
 
 
-@pytest.mark.skipif(sys.platform != 'win32',reason='Actual Direct2D GPU reference')
 @pytest.mark.parametrize('alignment',['left','center','right'])
 def test_rtl_kana_row_anchors_match_actual_gpu(binary,project,kana,alignment):
     track,style=kana_source(project,kana,'punct',reverse=alignment=='right')
@@ -776,7 +760,6 @@ def test_rtl_kana_row_anchors_match_actual_gpu(binary,project,kana,alignment):
 
 
 # Former strict xfails for canonical composition and fallback positioning.
-@pytest.mark.skipif(sys.platform != 'win32',reason='Actual Direct2D GPU reference')
 @pytest.mark.parametrize('kana,texts',[(True,['か\u3099','は\u309a','あ','き']),
                                        (False,['う\u3099','あ','き','う'])],indirect=['kana'],ids=['compose','fallback'])
 def test_ltr_kana_voicing_marks_match_gpu(binary,project,kana,texts):
@@ -810,7 +793,6 @@ def test_real_rtl_kana_preview(binary,project,kana,monkeypatch,tmp_path,gpu,miss
     run_preview(binary,monkeypatch,tmp_path,kana_source(project,kana,'punct','roles',reverse=True),gpu,missing_loader)
 
 
-@pytest.mark.skipif(sys.platform != 'win32',reason='Actual Direct2D GPU reference')
 @pytest.mark.parametrize('kind',['cells','spaces','roles','negative'])
 @pytest.mark.parametrize('semantics',['legacy','n3_1074'])
 @pytest.mark.parametrize('dpr',[1,1.5])
@@ -819,7 +801,6 @@ def test_rtl_multicodepoint_cells_match_actual_gpu(binary,project,kind,semantics
     assert_gpu_parity(binary,track,replace(style,layout_semantics=semantics),dpr,(kind,semantics,dpr))
 
 
-@pytest.mark.skipif(sys.platform != 'win32',reason='Actual Direct2D GPU reference')
 @pytest.mark.parametrize('reverse,effect',[(True,'none'),(False,'no_wipe'),(True,'no_wipe')])
 @pytest.mark.parametrize('semantics',['legacy','n3_1074'])
 def test_rtl_multicodepoint_singing_variants_match_actual_gpu(binary,project,reverse,effect,semantics):
@@ -827,7 +808,6 @@ def test_rtl_multicodepoint_singing_variants_match_actual_gpu(binary,project,rev
     assert_gpu_parity(binary,track,replace(style,layout_semantics=semantics),1.5,(reverse,effect,semantics))
 
 
-@pytest.mark.skipif(sys.platform != 'win32',reason='Actual Direct2D GPU reference')
 @pytest.mark.parametrize('alignment',['left','center','right'])
 @pytest.mark.parametrize('semantics',['legacy','n3_1074'])
 @pytest.mark.parametrize('reverse',[False,True])
@@ -900,7 +880,6 @@ def test_real_rtl_mp4(binary,project,monkeypatch,tmp_path,gpu,missing_loader):
     run_mp4(binary,monkeypatch,tmp_path,rtl_source(project,reverse=True,effect='no_wipe'),gpu,missing_loader)
 
 
-@pytest.mark.skipif(sys.platform != 'win32',reason='Actual Direct2D GPU reference')
 @pytest.mark.parametrize('alignment',['left','center','right'])
 @pytest.mark.parametrize('semantics',['legacy','n3_1074'])
 @pytest.mark.parametrize('reverse',[False,True])
@@ -910,18 +889,15 @@ def test_spaces_precomposed_letters_and_row_anchors_match_gpu(binary,project,ali
 
 # Formerly strict xfails: fixed by cell_glyph_schema=1 (nominal mark-free
 # cells; nominal-glyph cell boxes), see test_subtitle_skia_cell_glyphs.py.
-@pytest.mark.skipif(sys.platform != 'win32',reason='Actual Direct2D GPU reference')
 def test_ltr_ligature_source_cell_matches_gpu(binary,project):
     assert_actual_gpu_parity(binary,project,'ligature_only',False,'none','legacy',1.5,text_flow=False)
 
 
-@pytest.mark.skipif(sys.platform != 'win32',reason='Actual Direct2D GPU reference')
 def test_ltr_decomposed_accent_cell_width_matches_gpu(binary,project):
     assert_actual_gpu_parity(binary,project,'decomposed_unit',False,'none','n3_1074',1.5,
                               alignment='left',text_flow=False)
 
 
-@pytest.mark.skipif(sys.platform != 'win32',reason='Actual Direct2D GPU reference')
 @pytest.mark.parametrize('reverse',[False,True])
 @pytest.mark.parametrize('semantics',['legacy','n3_1074'])
 def test_rtl_collapsed_negative_spacing_matches_gpu(binary,project,reverse,semantics):

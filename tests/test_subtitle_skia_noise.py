@@ -2,7 +2,6 @@
 from dataclasses import replace
 import copy
 import json
-import sys
 
 import numpy as np
 import pytest
@@ -14,7 +13,8 @@ from test_subtitle_skia_character_transform import transform_source
 from test_subtitle_skia_lower_geometry import prepared_source, source as lower_source
 from test_subtitle_skia_outline_ruby import annotated, mixed, pages, reading, upper_ir
 from krok_helper.subtitle_render.domain.timing import LineAnimationOverride
-from krok_helper.subtitle_render.native.backend import NativeRendererError, NativeRendererProcess
+from krok_helper.subtitle_render.native.sidecar import NativeRendererError
+from skia_reference import SkiaRasterReference
 from krok_helper.subtitle_render.native.skia_backend import SkiaRendererProcess
 
 
@@ -99,13 +99,12 @@ def test_noise_and_lower_reading_stay_on_their_own_rows(binary, lower_source):
     assert not ir['skia_layout']['lines'][1]['ruby_groups']
     times = (500, 1000, 3560, 3850, 4200, 4700)
     reference = None
-    if sys.platform == 'win32':
-        from test_subtitle_render_gpu_backend import _render_g1_frames
+    from skia_reference import render_raster_reference
 
-        with NativeRendererProcess() as process:
-            _, raw = _render_g1_frames(process, style, times, force_warp=False, track=track,
-                                       width=900, height=600, realization_enabled=False)
-        reference = [np.frombuffer(frame, np.uint8).reshape(600, 900, 4) for frame in raw]
+    with SkiaRasterReference() as process:
+        _, raw = render_raster_reference(process, style, times, force_warp=False, track=track,
+                                   width=900, height=600, realization_enabled=False)
+    reference = [np.frombuffer(frame, np.uint8).reshape(600, 900, 4) for frame in raw]
     gpu, raster = render_skia(binary, ir, times)
     assert 0 < gpu[2][..., 3].sum() < gpu[4][..., 3].sum()
     assert_glow_parity(times, reference, gpu, raster, 'separate_noise_and_lower_reading')
@@ -125,21 +124,19 @@ def test_noise_entry_includes_lower_reading(binary, lower_source):
     bare, _ = render_skia(binary, lower_ir(binary, (track, replace(style, lower_ruby_enabled=False), resolve)), times)
     assert any(np.count_nonzero(a != b) > 40 for a, b in zip(gpu[:2], bare[:2], strict=True))
     reference = None
-    if sys.platform == 'win32':
-        from test_subtitle_render_gpu_backend import _render_g1_frames
+    from skia_reference import render_raster_reference
 
-        with NativeRendererProcess() as process:
-            _, raw = _render_g1_frames(process, style, times, force_warp=False, track=track,
-                                       width=900, height=600, realization_enabled=False)
-        reference = [np.frombuffer(frame, np.uint8).reshape(600, 900, 4) for frame in raw]
+    with SkiaRasterReference() as process:
+        _, raw = render_raster_reference(process, style, times, force_warp=False, track=track,
+                                   width=900, height=600, realization_enabled=False)
+    reference = [np.frombuffer(frame, np.uint8).reshape(600, 900, 4) for frame in raw]
     assert_glow_parity(times, reference, gpu, raster, 'noise_entry_with_lower_reading', check_p00_edges=True)
 
 
-@pytest.mark.skipif(sys.platform != 'win32', reason='Actual Direct2D GPU reference')
 @pytest.mark.parametrize('dpr,content', [(1, 'plain'), (1.5, 'plain'), (1, 'guide'), (1, 'role'), (1, 'signal')])
-def test_noise_matches_actual_d2d_and_gpu_raster(binary, project, dpr, content):
+def test_noise_matches_gpu_raster(binary, project, dpr, content):
     from krok_helper.subtitle_render.domain.models import SubtitleStyleScheme
-    from test_subtitle_render_gpu_backend import _render_g1_frames
+    from skia_reference import render_raster_reference
     from test_subtitle_skia_roles import colors
     from test_subtitle_skia_vector_guides import SQUARE
 
@@ -158,8 +155,8 @@ def test_noise_matches_actual_d2d_and_gpu_raster(binary, project, dpr, content):
                         lit_stroke_width=0, lit_edge_brightness_pct=0, lit_shadow=False)
     track = replace(track, lines=[line])
     times = TIMES if content == 'plain' else [0, 159, 650, 2650, 3000]
-    with NativeRendererProcess() as process:
-        _, raw = _render_g1_frames(process, style, tuple(times), force_warp=False, track=track,
+    with SkiaRasterReference() as process:
+        _, raw = render_raster_reference(process, style, tuple(times), force_warp=False, track=track,
                                    width=640, height=360, dpr=dpr, realization_enabled=False)
     shape = (round(360*dpr), round(640*dpr), 4)
     reference = [np.frombuffer(p, np.uint8).reshape(shape) for p in raw]
@@ -173,8 +170,8 @@ def test_noise_matches_actual_d2d_and_gpu_raster(binary, project, dpr, content):
             configure(process, ir)
             frames, _ = collect(process, times)
         results.append(frames)
-    for t, d2d, gpu, raster in zip(times, reference, *results, strict=True):
-        for name, a, b in (('d2d', d2d, gpu), ('raster', gpu, raster)):
+    for t, raster_ref, gpu, raster in zip(times, reference, *results, strict=True):
+        for name, a, b in (('reference', raster_ref, gpu), ('raster', gpu, raster)):
             pa, pb = premultiplied(a), premultiplied(b)
             assert (pa[..., 3].any() == pb[..., 3].any()), (t, name, 'visibility')
             assert abs(pa[..., 3].sum() - pb[..., 3].sum()) <= max(pa[..., 3].sum(), pb[..., 3].sum()) * .03, (
@@ -200,9 +197,8 @@ def test_noise_zoom_with_upper_reading_requires_capability(binary, reading):
     assert all(frame.any() for frame in before) and np.array_equal(before, after[::-1])
 
 
-@pytest.mark.skipif(sys.platform != 'win32', reason='Actual Direct2D GPU reference')
-def test_noise_zoom_with_upper_reading_matches_actual_d2d_gpu(binary, reading):
-    from test_subtitle_render_gpu_backend import _render_g1_frames
+def test_noise_zoom_with_upper_reading_matches_gpu_raster(binary, reading):
+    from skia_reference import render_raster_reference
     from test_subtitle_skia_outline_ruby import render_skia
     from test_subtitle_skia_static_glow import assert_glow_parity
 
@@ -210,8 +206,8 @@ def test_noise_zoom_with_upper_reading_matches_actual_d2d_gpu(binary, reading):
     times, dpr = (90, 159, 325, 450, 550, 650, 1500, 4600, 4850), 3
     refs = []
     for look in (style, replace(style, entry_anim='none', exit_anim='none'), replace(style, karaoke_anim='utopia')):
-        with NativeRendererProcess() as process:
-            _, raw = _render_g1_frames(process, look, times, force_warp=False, track=track,
+        with SkiaRasterReference() as process:
+            _, raw = render_raster_reference(process, look, times, force_warp=False, track=track,
                                        width=640, height=360, dpr=dpr, realization_enabled=False)
         refs.append([np.frombuffer(frame, np.uint8).reshape(360*dpr, 640*dpr, 4) for frame in raw])
     reference, still, utopia = refs

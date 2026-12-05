@@ -6,7 +6,6 @@ annotations and independent paints are covered in test_subtitle_skia_lower_produ
 from dataclasses import asdict, replace
 import copy
 import json
-import sys
 
 import numpy as np
 import pytest
@@ -27,7 +26,8 @@ from krok_helper.subtitle_render.engine.ruby.skia_reference import measure_refer
 from krok_helper.subtitle_render.engine.ruby.skia_timing import prepare_ruby_wipe_timing, wipe_points_to_ir
 from krok_helper.subtitle_render.engine.ruby.skia_overlap import prepare_overlap_wipes
 from krok_helper.subtitle_render.engine.text.font_weight import clear_font_weight_cache
-from krok_helper.subtitle_render.native.backend import NativeRendererProcess, NativeRendererError
+from krok_helper.subtitle_render.native.sidecar import NativeRendererError
+from skia_reference import SkiaRasterReference
 from krok_helper.subtitle_render.native.protocol import apply_resolved_font_faces
 from krok_helper.subtitle_render.native.skia_backend import SkiaRendererProcess
 from krok_helper.subtitle_render.native.skia_text import SkiaTextMetricsProcess
@@ -245,19 +245,18 @@ def test_lower_final_compiler_requires_source_mapping(binary, source):
         prepared_ruby_layout(prepared(binary, source), width=900, height=600)
 
 
-@pytest.mark.skipif(sys.platform != 'win32', reason='Actual Direct2D GPU reference')
 @pytest.mark.parametrize('semantics', ['legacy', 'n3_1074'])
 @pytest.mark.parametrize('independent', [False, True])
 @pytest.mark.parametrize('dpr', [1, 1.5])
-def test_lower_geometry_matches_actual_d2d_gpu(binary, source, semantics, independent, dpr):
-    from test_subtitle_render_gpu_backend import _render_g1_frames
+def test_lower_geometry_matches_gpu_raster(binary, source, semantics, independent, dpr):
+    from skia_reference import render_raster_reference
     track, style, resolve = source
     style = replace(style, layout_semantics=semantics, lower_ruby_follow_upper=not independent,
         lower_ruby_style={'ruby_latin_font_size_px': 40} if independent else {})
     source = track, style, resolve
     times = [199, 200, 350, 400, 450, 699, 800, 1200, 1900]
-    with NativeRendererProcess() as process:
-        _, raw = _render_g1_frames(process, style, tuple(times), force_warp=False, track=track, width=900, height=600, dpr=dpr)
+    with SkiaRasterReference() as process:
+        _, raw = render_raster_reference(process, style, tuple(times), force_warp=False, track=track, width=900, height=600, dpr=dpr)
     with SkiaRendererProcess(binary, selection=selection('gpu')) as process:
         configure(process, probe_ir(source, prepared(binary, source), dpr=dpr))
         frames, _ = collect(process, times)

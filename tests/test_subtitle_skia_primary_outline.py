@@ -2,7 +2,6 @@
 from dataclasses import replace
 import copy
 import json
-import sys
 
 import numpy as np
 import pytest
@@ -12,7 +11,8 @@ from test_subtitle_skia_protocol import test_actual_g5_preview_uses_skia_even_wh
 from test_subtitle_skia_protocol import test_product_export_short_mp4_uses_skia as run_mp4
 from krok_helper.subtitle_render.domain.models import SubtitleStyleScheme
 from krok_helper.subtitle_render.domain.paint import PaintFill
-from krok_helper.subtitle_render.native.backend import NativeRendererError, NativeRendererProcess
+from krok_helper.subtitle_render.native.sidecar import NativeRendererError
+from skia_reference import SkiaRasterReference
 from krok_helper.subtitle_render.native.skia_backend import SkiaRendererProcess
 
 
@@ -136,14 +136,12 @@ def test_latin_primary_outline_uses_authored_cell_slot(binary, project, target, 
     assert np.array_equal(before[0], after[1]) and np.array_equal(before[1], after[0])
 
 
-@pytest.mark.skipif(sys.platform != 'win32', reason='Actual Direct2D GPU reference')
 @pytest.mark.parametrize('use_role,dpr', [(False, 1), (True, 1.5)])
 def test_latin_primary_outline_matches_actual_gpu(binary, project, use_role, dpr):
     track, style = latin_outline_project(project, use_role)
     assert_outline_matches_actual_gpu(binary, track, style, dpr)
 
 
-@pytest.mark.skipif(sys.platform != 'win32', reason='Actual Direct2D GPU reference')
 @pytest.mark.parametrize('outline', ['latin', 'role'])
 def test_independent_outline_uses_the_shared_viewport(binary, project, outline):
     track, style = latin_outline_project(project, use_role=outline == 'role')
@@ -154,7 +152,6 @@ def test_independent_outline_uses_the_shared_viewport(binary, project, outline):
     assert_outline_matches_actual_gpu(binary, track, style, dpr=1)
 
 
-@pytest.mark.skipif(sys.platform != 'win32', reason='Actual Direct2D GPU reference')
 @pytest.mark.parametrize('latin_enabled', [False, True], ids=['japanese-only', 'latin-only'])
 def test_latin_secondary_outline_matches_actual_gpu(binary, project, latin_enabled):
     track, style = latin_outline_project(project, use_role=False)
@@ -166,7 +163,6 @@ def test_latin_secondary_outline_matches_actual_gpu(binary, project, latin_enabl
     assert_outline_matches_actual_gpu(binary, track, style, dpr=1)
 
 
-@pytest.mark.skipif(sys.platform != 'win32', reason='Actual Direct2D GPU reference')
 @pytest.mark.parametrize('width,translucent,semantics,dpr,effect,position,gap', [
     (6, False, 'legacy', 1, 'none', 'bottom', 0),
     (7, True, 'legacy', 1.5, 'none', 'bottom', 0),
@@ -183,13 +179,13 @@ def test_primary_outline_matches_actual_gpu(binary, project, width, translucent,
 
 
 def assert_outline_matches_actual_gpu(binary, track, style, dpr, extra_masks=()):
-    from test_subtitle_render_gpu_backend import _render_g1_frames
+    from skia_reference import render_raster_reference
 
     times = [199, 200, 399, 599, 600, 750, 899, 900, 1200, 1799, 1800, 2200]
-    with NativeRendererProcess() as process:
-        _, raw = _render_g1_frames(process, style, tuple(times), force_warp=False, track=track,
+    with SkiaRasterReference() as process:
+        _, raw = render_raster_reference(process, style, tuple(times), force_warp=False, track=track,
                                    width=640, height=360, dpr=dpr, realization_enabled=False)
-    frames_d2d = [np.frombuffer(p, np.uint8).reshape(round(360*dpr), round(640*dpr), 4) for p in raw]
+    frames_ref = [np.frombuffer(p, np.uint8).reshape(round(360*dpr), round(640*dpr), 4) for p in raw]
     ir = ir_for(binary, (track, style), dpr=dpr)
     with SkiaRendererProcess(binary, selection=selection('gpu')) as process:
         configure(process, ir)
@@ -197,8 +193,8 @@ def assert_outline_matches_actual_gpu(binary, track, style, dpr, extra_masks=())
     with SkiaRendererProcess(binary, selection=selection('raster')) as process:
         configure(process, ir)
         frames_cpu, _ = collect(process, times)
-    for t, ref, gpu, cpu in zip(times, frames_d2d, frames_gpu, frames_cpu, strict=True):
-        assert_geometry(ref, gpu, ('D2D', t), extra_masks)
+    for t, ref, gpu, cpu in zip(times, frames_ref, frames_gpu, frames_cpu, strict=True):
+        assert_geometry(ref, gpu, ('reference', t), extra_masks)
         assert_geometry(gpu, cpu, ('Raster', t), extra_masks)
 
 

@@ -2,7 +2,6 @@
 from dataclasses import replace
 import copy
 import json
-import sys
 
 import numpy as np
 import pytest
@@ -15,7 +14,8 @@ from test_subtitle_skia_reverse import source as clock_source
 from test_subtitle_skia_outline_ruby import annotated, mixed, pages, prepared_source, reading, source, upper_ir
 from krok_helper.subtitle_render.domain.models import LineAnimationOverride
 from krok_helper.subtitle_render.domain.paint import PaintFill
-from krok_helper.subtitle_render.native.backend import NativeRendererError, NativeRendererProcess
+from krok_helper.subtitle_render.native.sidecar import NativeRendererError
+from skia_reference import SkiaRasterReference
 from krok_helper.subtitle_render.native.skia_backend import SkiaRendererProcess
 from scripts.subtitle_gpu_baseline.policy import COMPARISON_BUDGETS
 
@@ -100,35 +100,33 @@ def test_gradient_effect_on_unannotated_row_works_with_another_rows_ruby(binary,
     gpu, raster = render_skia(binary, ir, times)
 
     reference = None
-    if sys.platform == 'win32':
-        from test_subtitle_render_gpu_backend import _render_g1_frames
+    from skia_reference import render_raster_reference
 
-        without_effect = replace(track, lines=[first, replace(second, animation_override=first.animation_override)])
-        refs = []
-        for source_track in (track, without_effect):
-            with NativeRendererProcess() as process:
-                _, raw = _render_g1_frames(process, style, times, force_warp=False, track=source_track,
-                                           width=640, height=360, realization_enabled=False)
-            refs.append([np.frombuffer(frame, np.uint8).reshape(360, 640, 4) for frame in raw])
-        reference, control = refs
-        assert all(np.array_equal(a, b) for a, b in zip(reference[:2], control[:2], strict=True))
-        assert any(not np.array_equal(a, b) for a, b in zip(reference[2:], control[2:], strict=True))
+    without_effect = replace(track, lines=[first, replace(second, animation_override=first.animation_override)])
+    refs = []
+    for source_track in (track, without_effect):
+        with SkiaRasterReference() as process:
+            _, raw = render_raster_reference(process, style, times, force_warp=False, track=source_track,
+                                       width=640, height=360, realization_enabled=False)
+        refs.append([np.frombuffer(frame, np.uint8).reshape(360, 640, 4) for frame in raw])
+    reference, control = refs
+    assert all(np.array_equal(a, b) for a, b in zip(reference[:2], control[:2], strict=True))
+    assert any(not np.array_equal(a, b) for a, b in zip(reference[2:], control[2:], strict=True))
     assert_glow_parity(times, reference, gpu, raster, ('gradient_on_unannotated_row', effect), check_p00_edges=True)
 
 
-@pytest.mark.skipif(sys.platform != 'win32', reason='Actual Direct2D GPU reference')
 @pytest.mark.parametrize('mode', [*MODES, 'image'])
 @pytest.mark.parametrize('karaoke', ['none', 'utopia'])
 def test_p00_ruby_with_main_paint_matches_actual_gpu(binary, application, tmp_path, mode, karaoke):
     from scripts.subtitle_gpu_baseline.cases import build_cases, representative_style
-    from test_subtitle_render_gpu_backend import _render_g1_frames
+    from skia_reference import render_raster_reference
     from test_subtitle_skia_static_glow import assert_glow_parity
 
     case = next(case for case in build_cases(tmp_path) if case.case_id == f'paint_{mode}')
     style = replace(case.style, karaoke_anim=karaoke, ruby_colors_follow_main=False,
                     ruby_karaoke_colors=representative_style().karaoke_colors)
-    with NativeRendererProcess() as process:
-        _, raw = _render_g1_frames(process, style, case.timestamps_ms, force_warp=False,
+    with SkiaRasterReference() as process:
+        _, raw = render_raster_reference(process, style, case.timestamps_ms, force_warp=False,
                                    track=case.track, width=1920, height=1080, dpr=1, realization_enabled=False)
     reference = [np.frombuffer(p, np.uint8).reshape(1080, 1920, 4) for p in raw]
     rendered = []
@@ -140,7 +138,6 @@ def test_p00_ruby_with_main_paint_matches_actual_gpu(binary, application, tmp_pa
     assert_glow_parity(case.timestamps_ms, reference, *rendered, case.case_id, check_p00_edges=True)
 
 
-@pytest.mark.skipif(sys.platform != 'win32', reason='Actual Direct2D GPU reference')
 def test_utopia_transparent_body_image_keeps_its_cutouts_between_outlines(binary, application, tmp_path):
     from scripts.subtitle_gpu_baseline.cases import build_cases, representative_style
     from test_subtitle_skia_character_fade import assert_ruby_transition_gpu_parity
@@ -158,7 +155,6 @@ def test_utopia_transparent_body_image_keeps_its_cutouts_between_outlines(binary
     assert_ruby_transition_gpu_parity(binary, case, (600, 1230, 1500, 2350, 2600, 3550, 4250, 4600))
 
 
-@pytest.mark.skipif(sys.platform != 'win32', reason='Actual Direct2D GPU reference')
 @pytest.mark.parametrize('mode', MODES)
 def test_p00_inherited_ruby_gradients_match_actual_gpu(binary, application, tmp_path, mode):
     from scripts.subtitle_gpu_baseline.cases import build_cases
@@ -169,7 +165,6 @@ def test_p00_inherited_ruby_gradients_match_actual_gpu(binary, application, tmp_
     assert_ruby_transition_gpu_parity(binary, case, times)
 
 
-@pytest.mark.skipif(sys.platform != 'win32', reason='Actual Direct2D GPU reference')
 @pytest.mark.parametrize('texture', ['original', 'transparent'])
 def test_p00_inherited_ruby_image_matches_actual_gpu(binary, application, tmp_path, texture):
     from scripts.subtitle_gpu_baseline.cases import build_cases
@@ -273,16 +268,15 @@ def test_independent_ruby_paint_uses_separate_phases_and_preserves_scene(binary,
     assert all(frame.any() for frame in frames)
 
 
-@pytest.mark.skipif(sys.platform != 'win32', reason='Actual Direct2D GPU reference')
-def test_independent_ruby_paints_match_actual_d2d_gpu(binary, reading, tmp_path):
-    from test_subtitle_render_gpu_backend import _render_g1_frames
+def test_independent_ruby_paints_match_gpu_raster(binary, reading, tmp_path):
+    from skia_reference import render_raster_reference
     from test_subtitle_skia_outline_ruby import render_skia
     from test_subtitle_skia_static_glow import assert_glow_parity
 
     track, style = independently_painted_reading(reading, tmp_path)
     times = (550, 1100, 1700, 2300)
-    with NativeRendererProcess() as process:
-        _, raw = _render_g1_frames(process, style, times, force_warp=False, track=track,
+    with SkiaRasterReference() as process:
+        _, raw = render_raster_reference(process, style, times, force_warp=False, track=track,
                                    width=640, height=360, realization_enabled=False)
     refs = [np.frombuffer(frame, np.uint8).reshape(360, 640, 4) for frame in raw]
     gpu, raster = render_skia(binary, upper_ir(binary, (track, style), 1), times)
@@ -320,15 +314,14 @@ def test_gradient_uses_one_domain_and_replays(binary, project, mode, target, tmp
         }, sort_keys=True), encoding='utf-8')
 
 
-@pytest.mark.skipif(sys.platform != 'win32', reason='Actual Direct2D GPU reference')
 @pytest.mark.parametrize('mode,translucent', [*((mode, False) for mode in MODES),
                                                ('gradient_horizontal', True), ('gradient_vertical', True)])
-def test_gradient_matches_actual_d2d_and_gpu_raster(binary, project, mode, translucent):
-    from test_subtitle_render_gpu_backend import _render_g1_frames
+def test_gradient_matches_gpu_raster(binary, project, mode, translucent):
+    from skia_reference import render_raster_reference
 
     track, style = gradient_source(project, mode, translucent)
-    with NativeRendererProcess() as process:
-        _, raw = _render_g1_frames(process, style, tuple(TIMES), force_warp=False, track=track,
+    with SkiaRasterReference() as process:
+        _, raw = render_raster_reference(process, style, tuple(TIMES), force_warp=False, track=track,
                                    width=640, height=360, dpr=1.5, realization_enabled=False)
     refs = [np.frombuffer(p, np.uint8).reshape(540, 960, 4) for p in raw]
     ir = ir_for(binary, (track, style), dpr=1.5)
@@ -339,8 +332,8 @@ def test_gradient_matches_actual_d2d_and_gpu_raster(binary, project, mode, trans
             frames, _ = collect(process, TIMES)
         results.append(frames)
     budget = COMPARISON_BUDGETS['image_categories']['text']
-    for t, d2d, gpu, raster in zip(TIMES, refs, *results, strict=True):
-        for name, a, b in (('d2d', d2d, gpu), ('raster', gpu, raster)):
+    for t, raster_ref, gpu, raster in zip(TIMES, refs, *results, strict=True):
+        for name, a, b in (('reference', raster_ref, gpu), ('raster', gpu, raster)):
             ma, mb = a[..., 3] > 16, b[..., 3] > 16
             union = ma | mb
             if not union.any():
@@ -419,20 +412,19 @@ def test_whole_cell_switch_uses_body_and_outline_gradients(binary, project):
     assert not np.array_equal(gpu[1], gpu[2])
     assert np.array_equal(gpu[3], gpu[4])
     reference = None
-    if sys.platform == 'win32':
-        from test_subtitle_render_gpu_backend import _render_g1_frames
+    from skia_reference import render_raster_reference
 
-        with NativeRendererProcess() as process:
-            _, raw = _render_g1_frames(process, style, times, force_warp=False, track=track,
-                                       width=640, height=360, realization_enabled=False)
-        reference = [np.frombuffer(frame, np.uint8).reshape(360, 640, 4) for frame in raw]
+    with SkiaRasterReference() as process:
+        _, raw = render_raster_reference(process, style, times, force_warp=False, track=track,
+                                   width=640, height=360, realization_enabled=False)
+    reference = [np.frombuffer(frame, np.uint8).reshape(360, 640, 4) for frame in raw]
     assert_glow_parity(times, reference, gpu, raster, 'whole_cell_gradient', check_p00_edges=True)
 
 
 def assert_text_parity(refs, results, sample):
     budget = COMPARISON_BUDGETS['image_categories']['text']
-    for t, d2d, gpu, raster in zip(TIMES, refs, *results, strict=True):
-        for name, a, b in (('d2d', d2d, gpu), ('raster', gpu, raster)):
+    for t, raster_ref, gpu, raster in zip(TIMES, refs, *results, strict=True):
+        for name, a, b in (('reference', raster_ref, gpu), ('raster', gpu, raster)):
             ma, mb = a[..., 3] > 16, b[..., 3] > 16
             union = ma | mb
             if not union.any():
@@ -484,15 +476,14 @@ def test_outline_gradients_declare_capability_and_replay(binary, project, case, 
         }, sort_keys=True), encoding='utf-8')
 
 
-@pytest.mark.skipif(sys.platform != 'win32', reason='Actual Direct2D GPU reference')
 @pytest.mark.parametrize('case,dpr', [('primary', 1.5), ('secondary', 1.5), ('body_padded', 1.5), ('body_padded', 1),
                                       ('all', 1.5), ('all', 1), ('translucent', 1.5)])
-def test_outline_gradient_matches_actual_d2d_and_gpu_raster(binary, project, case, dpr):
-    from test_subtitle_render_gpu_backend import _render_g1_frames
+def test_outline_gradient_matches_gpu_raster(binary, project, case, dpr):
+    from skia_reference import render_raster_reference
 
     track, style = outline_gradient_source(project, case)
-    with NativeRendererProcess() as process:
-        _, raw = _render_g1_frames(process, style, tuple(TIMES), force_warp=False, track=track,
+    with SkiaRasterReference() as process:
+        _, raw = render_raster_reference(process, style, tuple(TIMES), force_warp=False, track=track,
                                    width=640, height=360, dpr=dpr, realization_enabled=False)
     refs = [np.frombuffer(p, np.uint8).reshape(round(360*dpr), round(640*dpr), 4) for p in raw]
     ir = ir_for(binary, (track, style), dpr=dpr)

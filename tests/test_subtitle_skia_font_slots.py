@@ -2,7 +2,6 @@
 from dataclasses import replace
 import json
 from pathlib import Path
-import sys
 import numpy as np
 import pytest
 from PyQt6.QtGui import QFontDatabase
@@ -17,7 +16,8 @@ from krok_helper.subtitle_render.engine.render.skia_ir import build_skia_render_
 from krok_helper.subtitle_render.native.skia_fonts import resolve_skia_font
 from krok_helper.subtitle_render.native.skia_text import SkiaTextMetricsProcess
 from krok_helper.subtitle_render.native.skia_backend import SkiaRendererProcess
-from krok_helper.subtitle_render.native.backend import NativeRendererError, NativeRendererProcess
+from krok_helper.subtitle_render.native.sidecar import NativeRendererError
+from skia_reference import SkiaRasterReference
 
 
 @pytest.fixture
@@ -160,10 +160,9 @@ def test_mixed_font_gpu_and_raster_pixels_share_geometry(binary,mixed):
     assert delta.mean()<.15 and np.mean(np.max(delta,axis=-1)>16)<.003
 
 
-@pytest.mark.skipif(sys.platform!='win32',reason='Direct2D GPU comparison')
 @pytest.mark.parametrize('font_kind',['generated','installed'])
-def test_mixed_font_baseline_matches_d2d_gpu(binary,mixed,font_kind):
-    from test_subtitle_render_gpu_backend import _render_g1_frames
+def test_mixed_font_baseline_matches_gpu_raster(binary,mixed,font_kind):
+    from skia_reference import render_raster_reference
     track,style=mixed
     texts=['字','A','한']
     if font_kind=='installed':
@@ -171,8 +170,8 @@ def test_mixed_font_baseline_matches_d2d_gpu(binary,mixed,font_kind):
         style=replace(style,font_family='Meiryo',font_family_latin='Arial')
         texts=['字','g','歌']
     source=replace(track,lines=[TimingLine(chars=[TimingChar(t,200+i*200) for i,t in enumerate(texts)],end_ms=1800)])
-    with NativeRendererProcess() as process:
-        _,raw=_render_g1_frames(process,style,(1900,),force_warp=False,track=source)
+    with SkiaRasterReference() as process:
+        _,raw=render_raster_reference(process,style,(1900,),force_warp=False,track=source)
     with SkiaRendererProcess(binary,selection=selection('gpu')) as process:
         process.configure(source,style,width=640,height=360,fps=60)
         frames,_=collect(process,[1900])

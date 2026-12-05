@@ -2,7 +2,6 @@
 import copy
 from dataclasses import replace
 import json
-import sys
 from types import SimpleNamespace
 
 import numpy as np
@@ -26,7 +25,8 @@ from krok_helper.subtitle_render.engine.layout.display.skia_collision import Ski
 from krok_helper.subtitle_render.native.skia_fonts import resolve_skia_font
 from krok_helper.subtitle_render.native.skia_text import SkiaTextMetricsProcess
 from krok_helper.subtitle_render.native.skia_backend import SkiaRendererProcess
-from krok_helper.subtitle_render.native.backend import NativeRendererError, NativeRendererProcess
+from krok_helper.subtitle_render.native.sidecar import NativeRendererError
+from skia_reference import SkiaRasterReference
 
 
 @pytest.fixture
@@ -240,15 +240,14 @@ def test_invalid_translation_rejected_transactionally(binary,grid,mutation):
         assert np.array_equal(before[0],after[0])
 
 
-@pytest.mark.skipif(sys.platform!='win32',reason='Direct2D GPU comparison')
 @pytest.mark.parametrize('mode',['lift','displace'])
 @pytest.mark.parametrize('semantics',['legacy','n3_1074'])
-def test_manual_page_collision_results_match_d2d_gpu(binary,collisions,semantics,mode):
-    from test_subtitle_render_gpu_backend import _render_g1_frames
+def test_manual_page_collision_results_match_gpu_raster(binary,collisions,semantics,mode):
+    from skia_reference import render_raster_reference
     track,style=pinned_pages(collisions)
     style=replace(style,layout_semantics=semantics,overlap_fallback_mode=mode)
-    with NativeRendererProcess() as d2d:
-        _,raw=_render_g1_frames(d2d,style,(800,2200,4000),force_warp=False,track=track,width=640,height=480)
+    with SkiaRasterReference() as raster_ref:
+        _,raw=render_raster_reference(raster_ref,style,(800,2200,4000),force_warp=False,track=track,width=640,height=480)
     with SkiaRendererProcess(binary,selection=selection('gpu')) as skia:
         skia.configure(track,style,width=640,height=480,fps=60)
         frames,_=collect(skia,[800,2200,4000])

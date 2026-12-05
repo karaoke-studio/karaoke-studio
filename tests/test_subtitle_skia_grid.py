@@ -2,7 +2,6 @@
 import copy
 from dataclasses import replace
 import json
-import sys
 from types import SimpleNamespace
 
 import numpy as np
@@ -15,7 +14,8 @@ from krok_helper.subtitle_render.domain.models import LyricsLayout, SubtitleStyl
 from krok_helper.subtitle_render.domain.timing import TrackDisplayTiming, TrackPage, TrackSection, TrackPagePlan
 from krok_helper.subtitle_render.engine.layout.line.skia_placement import place_horizontal_line
 from krok_helper.subtitle_render.engine.layout.display.skia_schedule import display_lines
-from krok_helper.subtitle_render.native.backend import NativeRendererError, NativeRendererProcess
+from krok_helper.subtitle_render.native.sidecar import NativeRendererError
+from skia_reference import SkiaRasterReference
 from krok_helper.subtitle_render.native.skia_backend import SkiaRendererProcess
 
 
@@ -105,13 +105,12 @@ def test_multitrack_keeps_source_local_latin_outlines(binary, project):
     assert all(frame.any() for frame in gpu)
     assert np.array_equal(gpu[0], gpu[2]) and np.array_equal(gpu[1], gpu[3])
     reference = None
-    if sys.platform == 'win32':
-        from test_subtitle_render_gpu_backend import _render_g1_frames
+    from skia_reference import render_raster_reference
 
-        with NativeRendererProcess() as process:
-            _, pixels = _render_g1_frames(process, style, times, force_warp=False, track=main,
-                                          extra_tracks=[side], width=640, height=360, realization_enabled=False)
-        reference = [np.frombuffer(frame, np.uint8).reshape(360, 640, 4) for frame in pixels]
+    with SkiaRasterReference() as process:
+        _, pixels = render_raster_reference(process, style, times, force_warp=False, track=main,
+                                      extra_tracks=[side], width=640, height=360, realization_enabled=False)
+    reference = [np.frombuffer(frame, np.uint8).reshape(360, 640, 4) for frame in pixels]
     assert_glow_parity(times, reference, gpu, raster, 'multitrack_latin_outline', check_p00_edges=True)
 
 
@@ -132,16 +131,15 @@ def test_multiple_sources_keep_independent_page_plans(binary, grid):
     assert [line['lane'] for line in extra['track']['lines']] == [1, 2, 1, 2]
 
 
-@pytest.mark.skipif(sys.platform != 'win32', reason='Direct2D GPU comparison')
-def test_multiple_sources_match_d2d_gpu(binary, multiple_sources):
-    from test_subtitle_render_gpu_backend import _render_g1_frames
+def test_multiple_sources_match_gpu_raster(binary, multiple_sources):
+    from skia_reference import render_raster_reference
     from test_subtitle_skia_static_glow import assert_glow_parity
 
     main, style, extras = multiple_sources
     style = replace(style, viewport_offset_x=44, viewport_offset_y=-25)
     times = (249, 250, 1129, 1130, 1180, 1930, 2130, 2650)
-    with NativeRendererProcess() as d2d:
-        _, raw = _render_g1_frames(d2d, style, times, track=main, extra_tracks=extras, force_warp=False,
+    with SkiaRasterReference() as raster_ref:
+        _, raw = render_raster_reference(raster_ref, style, times, track=main, extra_tracks=extras, force_warp=False,
                                    width=1920, height=1080, realization_enabled=False)
     ref = [np.frombuffer(frame, np.uint8).reshape(1080, 1920, 4) for frame in raw]
     output = []
@@ -285,18 +283,17 @@ def test_used_role_sizes_change_the_source_grid_consistently_across_pages(binary
         assert all(f[...,3].max()>0 for f in frames)
 
 
-@pytest.mark.skipif(sys.platform!='win32',reason='Direct2D GPU comparison')
 @pytest.mark.parametrize('semantics',['legacy','n3_1074'])
-def test_full_and_short_page_grid_matches_d2d_gpu(binary,grid,semantics):
-    from test_subtitle_render_gpu_backend import _render_g1_frames
+def test_full_and_short_page_grid_matches_gpu_raster(binary,grid,semantics):
+    from skia_reference import render_raster_reference
     track,style=grid
-    with NativeRendererProcess() as d2d, SkiaRendererProcess(binary,selection=selection('gpu')) as skia:
+    with SkiaRasterReference() as raster_ref, SkiaRendererProcess(binary,selection=selection('gpu')) as skia:
         for count in (3,2,1):
             source=replace(track,lines=[replace(l,display_start_override_ms=0,display_end_override_ms=15000)
                                       for l in track.lines[:count]])
             for position in ('top','center','bottom'):
                 appearance=replace(style,layout_semantics=semantics,line_y_position=position)
-                _,raw=_render_g1_frames(d2d,appearance,(10000,),force_warp=False,track=source,width=640,height=480)
+                _,raw=render_raster_reference(raster_ref,appearance,(10000,),force_warp=False,track=source,width=640,height=480)
                 skia.configure(source,appearance,width=640,height=480,fps=60)
                 output,_=collect(skia,[10000])
                 reference=np.frombuffer(raw[0],np.uint8).reshape(480,640,4)

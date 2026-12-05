@@ -21,7 +21,7 @@ from krok_helper.subtitle_render.domain.models import SubtitleStyleScheme, Timin
 from krok_helper.subtitle_render.domain.timing import RubyAnnotation
 from krok_helper.subtitle_render.engine.render.skia_ir import build_skia_render_ir
 from krok_helper.subtitle_render.engine.text.font_capabilities import capabilities_generation
-from krok_helper.subtitle_render.native.backend import NativeRendererError
+from krok_helper.subtitle_render.native.sidecar import NativeRendererError
 from krok_helper.subtitle_render.native.protocol import apply_resolved_font_faces
 from krok_helper.subtitle_render.native.skia_backend import SkiaRendererProcess
 from krok_helper.subtitle_render.native.skia_font_preparation import iter_prepare_skia_fallbacks

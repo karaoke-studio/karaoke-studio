@@ -7,7 +7,6 @@ design metrics. Skia follows the same explicit, versioned rule.
 """
 from dataclasses import replace
 import copy
-import sys
 
 import numpy as np
 import pytest
@@ -19,7 +18,8 @@ from skia_text_fixture import make_font
 from krok_helper.subtitle_render.engine.text.font_weight import clear_font_weight_cache
 from krok_helper.subtitle_render.engine.text.skia_width import cell_geometry
 from krok_helper.subtitle_render.domain.models import Style
-from krok_helper.subtitle_render.native.backend import NativeRendererError, NativeRendererProcess
+from krok_helper.subtitle_render.native.sidecar import NativeRendererError
+from skia_reference import SkiaRasterReference
 from krok_helper.subtitle_render.native.skia_backend import SkiaRendererProcess
 from krok_helper.subtitle_render.native.skia_text import SkiaTextMetricsProcess
 
@@ -134,10 +134,8 @@ def cell_source(project, kind, *, reverse=False, effect='none'):
     return track, replace(style, right_to_left=False)
 
 
-GPU = pytest.mark.skipif(sys.platform != 'win32', reason='Actual Direct2D GPU reference')
 
 
-@GPU
 @pytest.mark.parametrize('kind', ['multi', 'spaces', 'roles', 'negative'])
 @pytest.mark.parametrize('semantics', ['legacy', 'n3_1074'])
 @pytest.mark.parametrize('dpr', [1, 1.5])
@@ -146,7 +144,6 @@ def test_multicodepoint_cells_match_actual_gpu(binary, project, kind, semantics,
     assert_gpu_parity(binary, track, replace(style, layout_semantics=semantics), dpr, (kind, semantics, dpr))
 
 
-@GPU
 @pytest.mark.parametrize('reverse,effect', [(True, 'none'), (False, 'no_wipe'), (True, 'no_wipe')])
 @pytest.mark.parametrize('semantics', ['legacy', 'n3_1074'])
 def test_multicodepoint_singing_variants_match_actual_gpu(binary, project, reverse, effect, semantics):
@@ -154,7 +151,6 @@ def test_multicodepoint_singing_variants_match_actual_gpu(binary, project, rever
     assert_gpu_parity(binary, track, replace(style, layout_semantics=semantics), 1.5, (reverse, effect, semantics))
 
 
-@GPU
 @pytest.mark.parametrize('alignment', ['left', 'center', 'right'])
 @pytest.mark.parametrize('semantics', ['legacy', 'n3_1074'])
 def test_multicodepoint_row_anchors_match_actual_gpu(binary, project, alignment, semantics):
@@ -163,7 +159,6 @@ def test_multicodepoint_row_anchors_match_actual_gpu(binary, project, alignment,
                       (alignment, semantics), alignment=alignment)
 
 
-@GPU
 @pytest.mark.parametrize('kind', ['featured', 'unmapped'])
 @pytest.mark.parametrize('semantics', ['legacy', 'n3_1074'])
 @pytest.mark.parametrize('dpr', [1, 1.5])
@@ -172,7 +167,6 @@ def test_opentype_feature_fonts_match_actual_gpu(binary, project, tmp_path, kind
 
 
 # horizontal_rtl_cell_schema=1: the same cells as whole RTL cells, singing either way.
-@GPU
 @pytest.mark.parametrize('kind', ['featured', 'unmapped'])
 @pytest.mark.parametrize('semantics', ['legacy', 'n3_1074'])
 @pytest.mark.parametrize('reverse', [False, True])
@@ -249,7 +243,6 @@ VERTICAL_CASES = [*[(name, sem, dpr, False, False, 'plain') for name in VERTICAL
                   ('hhea_ignored', 'n3_1074', 1.5, False, True, 'no_wipe')]
 
 
-@GPU
 @pytest.mark.parametrize('case', VERTICAL_CASES, ids=lambda c: '-'.join(map(str, c)))
 def test_line_box_metrics_match_actual_gpu(binary, project, tmp_path, case):
     name, semantics, dpr, rtl, reverse, kind = case
@@ -338,12 +331,11 @@ def test_empty_only_lines_draw_nothing_on_skia_and_actual_gpu(binary, project, r
         with SkiaRendererProcess(binary, selection=selection(target)) as process:
             configure(process, ir); frames, _ = collect(process, times)
         assert all(not f[..., 3].any() for f in frames)
-    if sys.platform == 'win32':
-        from test_subtitle_render_gpu_backend import _render_g1_frames
-        with NativeRendererProcess() as process:
-            _, raw = _render_g1_frames(process, style, tuple(times), force_warp=False, track=track,
-                                       width=640, height=360, dpr=1.5, realization_enabled=False)
-        assert all(not np.frombuffer(r, np.uint8)[3::4].any() for r in raw)
+    from skia_reference import render_raster_reference
+    with SkiaRasterReference() as process:
+        _, raw = render_raster_reference(process, style, tuple(times), force_warp=False, track=track,
+                                   width=640, height=360, dpr=1.5, realization_enabled=False)
+    assert all(not np.frombuffer(r, np.uint8)[3::4].any() for r in raw)
 
 
 def test_empty_cells_gpu_raster_and_out_of_order_seek(binary, project):
@@ -378,7 +370,6 @@ EMPTY_CASES = [
 ]
 
 
-@GPU
 @pytest.mark.parametrize('case', EMPTY_CASES, ids=lambda c: '-'.join(map(str, c)))
 def test_empty_cells_match_actual_gpu(binary, project, case):
     texts, rtl, reverse, effect, kind, semantics, dpr, alignment = case
@@ -386,7 +377,6 @@ def test_empty_cells_match_actual_gpu(binary, project, case):
     assert_gpu_parity(binary, track, replace(style, layout_semantics=semantics), dpr, case, alignment=alignment)
 
 
-@GPU
 @pytest.mark.parametrize('span', [(1, 2), (0, 3)], ids=['empty_base', 'spanning_empty'])
 def test_upper_ruby_over_empty_cells_matches_actual_gpu(binary, project, span):
     from krok_helper.subtitle_render.domain.timing import RubyAnnotation

@@ -2,7 +2,6 @@
 from dataclasses import replace
 import copy
 import json
-import sys
 from pathlib import Path
 
 import numpy as np
@@ -15,11 +14,11 @@ from krok_helper.subtitle_render.domain.models import SubtitleStyleScheme
 from krok_helper.subtitle_render.domain.paint import PaintFill
 from krok_helper.subtitle_render.domain.timing import GuideSymbol, LineAnimationOverride, RubyAnnotation
 from krok_helper.subtitle_render.engine.guide.skia_vector import vector_guide_advance, vector_guide_ink
-from krok_helper.subtitle_render.native.backend import NativeRendererError, NativeRendererProcess
+from krok_helper.subtitle_render.native.sidecar import NativeRendererError
+from skia_reference import SkiaRasterReference
 from krok_helper.subtitle_render.native.protocol import VectorGlyphTable
 from krok_helper.subtitle_render.native.skia_backend import SkiaRendererProcess
 
-GPU = pytest.mark.skipif(sys.platform != 'win32', reason='Actual Direct2D GPU reference')
 SQUARE = GuideSymbol(path_commands=(('M', 100, -700), ('L', 900, -700), ('L', 900, 0), ('L', 100, 0), ('Z',)),
                      units_per_em=1000, advance_width=1010, duration_ms=300)
 # Curves, an implicitly filled open figure and a fractional advance.
@@ -44,7 +43,6 @@ def guide_source(project, kind='prefix', symbol=SQUARE, *, reverse=False, effect
 
 # The GPU searches a reading's base text in the drawn line: a replacement guide
 # leaves no match for the characters it replaces, so that reading is omitted.
-@GPU
 @pytest.mark.parametrize('explicit', [False, True])
 def test_readings_on_guide_replaced_characters_are_omitted_like_actual_gpu(binary, project, explicit):
     track, style = guide_source(project, 'replacement')
@@ -89,13 +87,12 @@ def test_vector_guide_and_line_animation_share_the_same_render_path(binary, proj
             assert 0 < gpu[0][..., 3].sum() < gpu[-1][..., 3].sum()
 
         reference = None
-        if sys.platform == 'win32':
-            from test_subtitle_render_gpu_backend import _render_g1_frames
+        from skia_reference import render_raster_reference
 
-            with NativeRendererProcess() as process:
-                _, pixels = _render_g1_frames(process, style, times, force_warp=False, track=source,
-                                              width=640, height=360, realization_enabled=False)
-            reference = [np.frombuffer(frame, np.uint8).reshape(360, 640, 4) for frame in pixels]
+        with SkiaRasterReference() as process:
+            _, pixels = render_raster_reference(process, style, times, force_warp=False, track=source,
+                                          width=640, height=360, realization_enabled=False)
+        reference = [np.frombuffer(frame, np.uint8).reshape(360, 640, 4) for frame in pixels]
         assert_glow_parity(times, reference, gpu, raster, ('vector_guide_line_animation', placement, entry, len(lines)),
                            check_p00_edges=True)
 
@@ -152,17 +149,16 @@ def test_filled_vector_guide_contours_have_closed_outline_joins(binary, project,
     for implicit, expected in zip(implicit_frames, explicit_frames, strict=True):
         for a, b in zip(implicit, expected, strict=True):
             assert np.array_equal(a, b), (shape, dpr, layers, 'missing contour join')
-    if sys.platform == 'win32':
-        from test_subtitle_render_gpu_backend import _render_g1_frames
+    from skia_reference import render_raster_reference
 
-        with NativeRendererProcess() as process:
-            _, raw = _render_g1_frames(process, style, times, force_warp=False, track=track,
-                                      width=640, height=360, dpr=dpr, realization_enabled=False)
-        for frames in implicit_frames:
-            for time, reference, actual in zip(times, raw, frames, strict=True):
-                reference = np.frombuffer(reference, np.uint8).reshape(round(360*dpr), round(640*dpr), 4)
-                assert within_one_pixel(reference[..., 3] > 127, actual[..., 3] > 127), (
-                    shape, dpr, layers, time, int(reference[..., 3].sum()), int(actual[..., 3].sum()))
+    with SkiaRasterReference() as process:
+        _, raw = render_raster_reference(process, style, times, force_warp=False, track=track,
+                                  width=640, height=360, dpr=dpr, realization_enabled=False)
+    for frames in implicit_frames:
+        for time, reference, actual in zip(times, raw, frames, strict=True):
+            reference = np.frombuffer(reference, np.uint8).reshape(round(360*dpr), round(640*dpr), 4)
+            assert within_one_pixel(reference[..., 3] > 127, actual[..., 3] > 127), (
+                shape, dpr, layers, time, int(reference[..., 3].sum()), int(actual[..., 3].sum()))
 
 
 @pytest.mark.parametrize('kind', ['prefix', 'anchored', 'replacement', 'inline'])
@@ -239,9 +235,8 @@ def test_missing_vector_guide_role_preserves_authored_label(binary, project):
     assert unresolved.lines[0].guide_symbol.role_labels == ('missing',)
 
 
-@GPU
-def test_missing_vector_guide_role_falls_back_like_actual_d2d_gpu(binary, project):
-    from test_subtitle_render_gpu_backend import _render_g1_frames
+def test_missing_vector_guide_role_falls_back_like_gpu_raster(binary, project):
+    from skia_reference import render_raster_reference
     from test_subtitle_skia_outline_ruby import render_skia
     from test_subtitle_skia_static_glow import assert_glow_parity
 
@@ -249,8 +244,8 @@ def test_missing_vector_guide_role_falls_back_like_actual_d2d_gpu(binary, projec
     times = (250, 450, 750, 1550)
     references = []
     for source in (track, unresolved):
-        with NativeRendererProcess() as process:
-            _, raw = _render_g1_frames(process, style, times, force_warp=False, track=source,
+        with SkiaRasterReference() as process:
+            _, raw = render_raster_reference(process, style, times, force_warp=False, track=source,
                                        width=640, height=360, realization_enabled=False)
         references.append([np.frombuffer(frame, np.uint8).reshape(360, 640, 4) for frame in raw])
     assert np.array_equal(*references)
@@ -258,11 +253,10 @@ def test_missing_vector_guide_role_falls_back_like_actual_d2d_gpu(binary, projec
     assert_glow_parity(times, references[0], gpu, raster, 'missing_vector_guide_role', check_p00_edges=True)
 
 
-@GPU
 @pytest.mark.parametrize('entry,rtl', [('none', False), ('fade', False), ('none', True)])
-def test_vector_guide_and_lower_reading_match_actual_d2d_gpu(binary, application, tmp_path, entry, rtl):
+def test_vector_guide_and_lower_reading_match_gpu_raster(binary, application, tmp_path, entry, rtl):
     from scripts.subtitle_gpu_baseline.cases import build_cases
-    from test_subtitle_render_gpu_backend import _render_g1_frames
+    from skia_reference import render_raster_reference
     from test_subtitle_skia_character_fade import assert_ruby_transition_gpu_parity
 
     base = next(case for case in build_cases(tmp_path / 'assets') if case.case_id == 'lower_ruby')
@@ -278,8 +272,8 @@ def test_vector_guide_and_lower_reading_match_actual_d2d_gpu(binary, application
     case = replace(base, track=track, style=style)
     references = []
     for style in (case.style, replace(case.style, lower_ruby_enabled=False)):
-        with NativeRendererProcess() as process:
-            _, frames = _render_g1_frames(process, style, times, force_warp=False, track=case.track,
+        with SkiaRasterReference() as process:
+            _, frames = render_raster_reference(process, style, times, force_warp=False, track=case.track,
                                           realization_enabled=False)
         references.append(frames)
     assert any(with_reading != without for with_reading, without in zip(*references, strict=True))
@@ -290,14 +284,13 @@ def test_vector_guide_and_lower_reading_match_actual_d2d_gpu(binary, application
     assert_ruby_transition_gpu_parity(binary, case, times)
 
 
-@GPU
 @pytest.mark.parametrize('entry,lower,karaoke', [
     ('none', False, 'none'), ('fade', False, 'none'), ('fade', True, 'none'), ('none', True, 'utopia'),
     ('none', True, 'no_wipe'),
 ])
-def test_inline_vector_guide_and_readings_match_actual_d2d_gpu(binary, application, tmp_path, entry, lower, karaoke):
+def test_inline_vector_guide_and_readings_match_gpu_raster(binary, application, tmp_path, entry, lower, karaoke):
     from scripts.subtitle_gpu_baseline.cases import build_cases
-    from test_subtitle_render_gpu_backend import _render_g1_frames
+    from skia_reference import render_raster_reference
     from test_subtitle_skia_character_fade import assert_ruby_transition_gpu_parity
 
     base = next(case for case in build_cases(tmp_path / 'assets') if case.case_id == 'lower_ruby')
@@ -310,8 +303,8 @@ def test_inline_vector_guide_and_readings_match_actual_d2d_gpu(binary, applicati
         times = (450, 600, 850, 1550, 4280)
     references = []
     for source in (track, replace(track, rubies=[]), base.track):
-        with NativeRendererProcess() as process:
-            _, frames = _render_g1_frames(process, style, times, force_warp=False, track=source,
+        with SkiaRasterReference() as process:
+            _, frames = render_raster_reference(process, style, times, force_warp=False, track=source,
                                           realization_enabled=False)
         references.append(frames)
     for control in references[1:]:
@@ -324,10 +317,9 @@ def test_inline_vector_guide_and_readings_match_actual_d2d_gpu(binary, applicati
     assert_ruby_transition_gpu_parity(binary, replace(base, track=track, style=style), times)
 
 
-@GPU
 @pytest.mark.parametrize('entry', ['none', 'fade'])
-def test_vector_guide_shadow_matches_actual_d2d_gpu(binary, project, entry):
-    from test_subtitle_render_gpu_backend import _render_g1_frames
+def test_vector_guide_shadow_matches_gpu_raster(binary, project, entry):
+    from skia_reference import render_raster_reference
     from test_subtitle_skia_outline_ruby import render_skia
     from test_subtitle_skia_static_glow import assert_glow_parity
 
@@ -345,8 +337,8 @@ def test_vector_guide_shadow_matches_actual_d2d_gpu(binary, project, entry):
     times, dpr = (250, 350, 650, 950, 1550, 1900), 3
     refs = []
     for look in (style, replace(style, decoration_kind='none')):
-        with NativeRendererProcess() as process:
-            _, raw = _render_g1_frames(process, look, times, force_warp=False, track=track,
+        with SkiaRasterReference() as process:
+            _, raw = render_raster_reference(process, look, times, force_warp=False, track=track,
                                        width=640, height=360, dpr=dpr, realization_enabled=False)
         refs.append([np.frombuffer(frame, np.uint8).reshape(360*dpr, 640*dpr, 4) for frame in raw])
     reference, bare = refs
@@ -386,10 +378,9 @@ def test_vertical_vector_guide_keeps_cell_clock_and_centers_ink(binary, project)
     assert all(frame.any() for frame in frames) and np.array_equal(frames, replay[::-1])
 
 
-@GPU
 @pytest.mark.parametrize('reverse', [False, True], ids=['top_to_bottom', 'bottom_to_top'])
-def test_vertical_vector_guide_matches_actual_d2d_gpu(binary, project, reverse):
-    from test_subtitle_render_gpu_backend import _render_g1_frames
+def test_vertical_vector_guide_matches_gpu_raster(binary, project, reverse):
+    from skia_reference import render_raster_reference
     from test_subtitle_skia_outline_ruby import render_skia
     from test_subtitle_skia_static_glow import assert_glow_parity
 
@@ -398,8 +389,8 @@ def test_vertical_vector_guide_matches_actual_d2d_gpu(binary, project, reverse):
     times = (250, 450, 750, 1100, 1550, 1900)
     references = []
     for source in (track, replace(track, lines=[replace(line, guide_symbol=None)])):
-        with NativeRendererProcess() as process:
-            _, raw = _render_g1_frames(process, style, times, force_warp=False, track=source,
+        with SkiaRasterReference() as process:
+            _, raw = render_raster_reference(process, style, times, force_warp=False, track=source,
                                        width=640, height=360, realization_enabled=False)
         references.append([np.frombuffer(frame, np.uint8).reshape(360, 640, 4) for frame in raw])
     reference, control = references
@@ -409,11 +400,10 @@ def test_vertical_vector_guide_matches_actual_d2d_gpu(binary, project, reverse):
     assert_glow_parity(times, reference, gpu, raster, 'vertical_vector_guide', check_p00_edges=True)
 
 
-@GPU
 @pytest.mark.parametrize('decoration,reverse', [('glow', False), ('shadow', True)])
-def test_vertical_vector_guide_decoration_matches_actual_d2d_gpu(binary, project, decoration, reverse):
+def test_vertical_vector_guide_decoration_matches_gpu_raster(binary, project, decoration, reverse):
     from krok_helper.subtitle_render.domain.paint import PaintFill
-    from test_subtitle_render_gpu_backend import _render_g1_frames
+    from skia_reference import render_raster_reference
     from test_subtitle_skia_outline_ruby import render_skia
     from test_subtitle_skia_static_glow import assert_glow_parity
 
@@ -427,8 +417,8 @@ def test_vertical_vector_guide_decoration_matches_actual_d2d_gpu(binary, project
     times, dpr = (250, 450, 750, 1100, 1550, 1750), 3
     refs = []
     for look in (style, replace(style, decoration_kind='none')):
-        with NativeRendererProcess() as process:
-            _, raw = _render_g1_frames(process, look, times, force_warp=False, track=track,
+        with SkiaRasterReference() as process:
+            _, raw = render_raster_reference(process, look, times, force_warp=False, track=track,
                                        width=640, height=360, dpr=dpr, realization_enabled=False)
         refs.append([np.frombuffer(frame, np.uint8).reshape(360*dpr, 640*dpr, 4) for frame in raw])
     ir = ir_for(binary, (track, style), dpr=dpr)
@@ -460,16 +450,15 @@ def test_inline_vector_outlines_use_the_existing_outline_capability(binary, proj
     assert np.array_equal(frames, replay[::-1]) and all(frame.any() for frame in frames)
 
 
-@pytest.mark.skipif(sys.platform != 'win32', reason='Actual Direct2D GPU reference')
-def test_inline_vector_outlines_match_actual_d2d_gpu(binary, project):
-    from test_subtitle_render_gpu_backend import _render_g1_frames
+def test_inline_vector_outlines_match_gpu_raster(binary, project):
+    from skia_reference import render_raster_reference
     from test_subtitle_skia_outline_ruby import render_skia
     from test_subtitle_skia_static_glow import assert_glow_parity
 
     track, style = outlined_inline_guide(project)
     times = (450, 550, 750, 1100, 1550)
-    with NativeRendererProcess() as process:
-        _, raw = _render_g1_frames(process, style, times, force_warp=False, track=track,
+    with SkiaRasterReference() as process:
+        _, raw = render_raster_reference(process, style, times, force_warp=False, track=track,
                                    width=640, height=360, realization_enabled=False)
     body = [np.frombuffer(frame, np.uint8).reshape(360, 640, 4) for frame in raw]
     gpu, raster = render_skia(binary, ir_for(binary, (track, style)), times)
@@ -492,13 +481,12 @@ def test_inline_vector_guide_uses_its_own_role_palette(binary, project, directio
         font_size_px=62, karaoke_colors=colors('#FF00FF', '#22DDB0'))})
     times, dpr = (250, 750, 1100, 1550), 1.5
     reference = None
-    if sys.platform == 'win32':
-        from test_subtitle_render_gpu_backend import _render_g1_frames
+    from skia_reference import render_raster_reference
 
-        with NativeRendererProcess() as process:
-            _, raw = _render_g1_frames(process, style, times, force_warp=False, track=track,
-                                       width=640, height=360, dpr=dpr, realization_enabled=False)
-        reference = [np.frombuffer(frame, np.uint8).reshape(540, 960, 4) for frame in raw]
+    with SkiaRasterReference() as process:
+        _, raw = render_raster_reference(process, style, times, force_warp=False, track=track,
+                                   width=640, height=360, dpr=dpr, realization_enabled=False)
+    reference = [np.frombuffer(frame, np.uint8).reshape(540, 960, 4) for frame in raw]
     ir = ir_for(binary, (track, style), dpr=dpr)
     assert ir['track']['lines'][0]['chars'][index]['role_label'] == 'guide'
     assert ir['skia_layout']['lines'][0]['cells'][index]['metrics']['advance'] == pytest.approx(62.62)
@@ -527,13 +515,12 @@ def test_inline_vector_guide_reuses_glow(binary, project, entry):
     if entry == 'slide_in':
         assert 'p07_horizontal_glow_line_animation' in ir['required_features']
     reference = None
-    if sys.platform == 'win32':
-        from test_subtitle_render_gpu_backend import _render_g1_frames
+    from skia_reference import render_raster_reference
 
-        with NativeRendererProcess() as process:
-            _, raw = _render_g1_frames(process, style, times, force_warp=False, track=track,
-                                       width=640, height=360, dpr=dpr, realization_enabled=False)
-        reference = [np.frombuffer(frame, np.uint8).reshape(540, 960, 4) for frame in raw]
+    with SkiaRasterReference() as process:
+        _, raw = render_raster_reference(process, style, times, force_warp=False, track=track,
+                                   width=640, height=360, dpr=dpr, realization_enabled=False)
+    reference = [np.frombuffer(frame, np.uint8).reshape(540, 960, 4) for frame in raw]
     gpu, raster = render_skia(binary, ir, times)
     assert_glow_parity(times, reference, gpu, raster, ('inline_vector_glow', entry), check_p00_edges=True)
 
@@ -549,18 +536,17 @@ def test_rtl_vector_guide_preserves_signal_and_scene(binary, project):
     assert np.array_equal(frames, replay[::-1]) and all(frame.any() for frame in frames)
 
 
-@pytest.mark.skipif(sys.platform != 'win32', reason='Actual Direct2D GPU reference')
 @pytest.mark.parametrize('kind', ['prefix', 'inline'])
-def test_rtl_vector_guide_matches_d2d_gpu(binary, project, kind):
-    from test_subtitle_render_gpu_backend import _render_g1_frames
+def test_rtl_vector_guide_matches_gpu_raster(binary, project, kind):
+    from skia_reference import render_raster_reference
     from test_subtitle_skia_outline_ruby import render_skia
     from test_subtitle_skia_static_glow import assert_glow_parity
 
     track, style = guide_source(project, kind)
     style = replace(style, right_to_left=True)
     times = (250, 550, 750, 1100, 1550)
-    with NativeRendererProcess() as process:
-        _, raw = _render_g1_frames(process, style, times, force_warp=False, track=track,
+    with SkiaRasterReference() as process:
+        _, raw = render_raster_reference(process, style, times, force_warp=False, track=track,
                                    width=640, height=360, realization_enabled=False)
     reference = [np.frombuffer(frame, np.uint8).reshape(360, 640, 4) for frame in raw]
     gpu, raster = render_skia(binary, ir_for(binary, (track, style)), times)
@@ -668,27 +654,25 @@ def test_faded_vector_guides_with_gradients_and_scanline(binary, project, effect
     inline_ir = ir_for(binary, (inline, style))
     assert inline_ir['track']['lines'][0]['chars'][1].get('vector_glyph_id')
     reference = None
-    if sys.platform == 'win32':
-        from test_subtitle_render_gpu_backend import _render_g1_frames
+    from skia_reference import render_raster_reference
 
-        with NativeRendererProcess() as process:
-            _, raw = _render_g1_frames(process, style, times, force_warp=False, track=inline,
-                                       width=640, height=360, realization_enabled=False)
-        reference = [np.frombuffer(frame, np.uint8).reshape(360, 640, 4) for frame in raw]
+    with SkiaRasterReference() as process:
+        _, raw = render_raster_reference(process, style, times, force_warp=False, track=inline,
+                                   width=640, height=360, realization_enabled=False)
+    reference = [np.frombuffer(frame, np.uint8).reshape(360, 640, 4) for frame in raw]
     gpu, raster = render_skia(binary, inline_ir, times)
     assert_glow_parity(times, reference, gpu, raster, ('inline_vector_gradient', effect), check_p00_edges=True)
 
 
-@GPU
 @pytest.mark.parametrize('count', [1, 2])
 def test_p00_prefix_guide_with_utopia_ruby_outlines_and_glow_matches_actual_gpu(binary, application, tmp_path, count):
-    from test_subtitle_render_gpu_backend import _render_g1_frames
+    from skia_reference import render_raster_reference
     from test_subtitle_skia_protocol import collect as collect_frames
     from test_subtitle_skia_static_glow import assert_glow_parity
     case, track = p00_guide(tmp_path, count)
     times = [*case.timestamps_ms, 250, 3700, 4200]
-    with NativeRendererProcess() as process:
-        _, raw = _render_g1_frames(process, case.style, times, force_warp=False, track=track,
+    with SkiaRasterReference() as process:
+        _, raw = render_raster_reference(process, case.style, times, force_warp=False, track=track,
                                    width=1920, height=1080, dpr=1, realization_enabled=False)
     reference = [np.frombuffer(p, np.uint8).reshape(1080, 1920, 4) for p in raw]
     rendered = []
@@ -700,7 +684,6 @@ def test_p00_prefix_guide_with_utopia_ruby_outlines_and_glow_matches_actual_gpu(
     assert_glow_parity(times, reference, *rendered, f'guide_vector-{count}', check_p00_edges=True)
 
 
-@GPU
 @pytest.mark.parametrize('appearance', ['japanese', 'latin-outline', 'guide-role', 'guide-shadow', 'inline-guide-role'])
 def test_faded_solid_replacement_guides_match_actual_gpu(binary, application, tmp_path, appearance):
     from test_subtitle_skia_character_fade import assert_ruby_transition_gpu_parity
@@ -750,7 +733,6 @@ def test_faded_solid_replacement_guides_match_actual_gpu(binary, application, tm
 
 # Role-coloured guides on Utopia lines declare role singing for every entry/exit
 # animation (the narrower none/fade-only declaration made other lines unconfigurable).
-@GPU
 @pytest.mark.parametrize('entry', ['slide_in', 'spin_flip', 'noise', 'rise'])
 def test_role_guides_compose_with_any_line_animation_like_actual_gpu(binary, application, tmp_path, entry):
     from test_subtitle_skia_character_fade import assert_ruby_transition_gpu_parity
@@ -775,7 +757,6 @@ def test_role_guides_compose_with_any_line_animation_like_actual_gpu(binary, app
 # A posed role guide's halo stays inside the rest boxes of its role group's
 # visible cells, as the GPU's per-style glow group clips it; a Utopia exit
 # flies the guide out of those boxes.
-@GPU
 def test_role_guide_utopia_exit_glow_is_clipped_like_actual_gpu(binary, application, tmp_path):
     from test_subtitle_skia_character_fade import assert_ruby_transition_gpu_parity
 
@@ -852,7 +833,6 @@ CASES = [*[(kind, 'square', semantics, dpr, False, 'none') for kind in ('prefix'
          ('prefix', 'square', 'n3_1074', 1.5, True, 'none'), ('inline', 'curves', 'legacy', 1.5, False, 'no_wipe')]
 
 
-@GPU
 @pytest.mark.parametrize('case', CASES, ids=lambda c: '-'.join(map(str, c)))
 def test_vector_guides_match_actual_gpu(binary, project, case):
     kind, shape, semantics, dpr, reverse, effect = case
@@ -863,7 +843,6 @@ def test_vector_guides_match_actual_gpu(binary, project, case):
 
 # A role-coloured guide elsewhere in the scene must not switch every role
 # shadow back to the line's own shadow (the role shadow mode was dropped).
-@GPU
 @pytest.mark.parametrize('dpr', [1, 1.5])
 def test_role_shadows_survive_a_role_guide_on_another_line_like_actual_gpu(binary, project, dpr):
     track, style = guide_source(project, 'prefix', effect='utopia')

@@ -1,7 +1,6 @@
 """Real upper-ruby source flows through product IR, preview and export."""
 from dataclasses import replace
 import json
-import sys
 
 import numpy as np
 import pytest
@@ -15,7 +14,8 @@ from test_subtitle_skia_protocol import test_product_export_short_mp4_uses_skia 
 from krok_helper.subtitle_render.domain.models import LyricsLayout, TimingChar
 from krok_helper.subtitle_render.engine.ruby.timing import ruby_visual_units_and_intervals
 from krok_helper.subtitle_render.engine.ruby.skia_timing import prepare_ruby_wipe_timing
-from krok_helper.subtitle_render.native.backend import NativeRendererError, NativeRendererProcess
+from krok_helper.subtitle_render.native.sidecar import NativeRendererError
+from skia_reference import SkiaRasterReference
 from krok_helper.subtitle_render.native.skia_backend import SkiaRendererProcess
 from krok_helper.subtitle_render.native.skia_text import SkiaTextMetricsProcess
 from krok_helper.subtitle_render.native.skia_fonts import resolve_skia_font
@@ -48,11 +48,10 @@ def test_multitrack_ruby_keeps_annotation_identity_source_local(binary, reading,
     assert np.array_equal(both[2], both[-1])
 
 
-@pytest.mark.skipif(sys.platform != 'win32', reason='Direct2D GPU comparison')
 @pytest.mark.parametrize('lower', [False, True])
-def test_multitrack_ruby_layers_match_actual_d2d_gpu(binary, application, tmp_path, lower):
+def test_multitrack_ruby_layers_match_gpu_raster(binary, application, tmp_path, lower):
     from scripts.subtitle_gpu_baseline.cases import build_cases
-    from test_subtitle_render_gpu_backend import _render_g1_frames
+    from skia_reference import render_raster_reference
     from test_subtitle_skia_static_glow import assert_glow_parity
 
     case = next(case for case in build_cases(tmp_path) if case.case_id == 'lower_ruby')
@@ -62,8 +61,8 @@ def test_multitrack_ruby_layers_match_actual_d2d_gpu(binary, application, tmp_pa
     other = replace(track, meta=replace(track.meta, offset_ms=900),
                     lines=[replace(track.lines[0], layout_index=1)])
     times = (299, 600, 1199, 1200, 1500, 2600, 4400, 5500, 6399, 6400)
-    with NativeRendererProcess() as d2d:
-        _, raw = _render_g1_frames(d2d, style, times, track=track, extra_tracks=[other],
+    with SkiaRasterReference() as raster_ref:
+        _, raw = render_raster_reference(raster_ref, style, times, track=track, extra_tracks=[other],
                                    force_warp=False, width=1920, height=1080, realization_enabled=False)
     reference = [np.frombuffer(frame, np.uint8).reshape(1080, 1920, 4) for frame in raw]
     output = []
@@ -232,9 +231,8 @@ def test_upper_reading_zoom_with_line_animation_requires_capability(binary, read
     assert all(frame.any() for frame in frames) and np.array_equal(frames, replay[::-1])
 
 
-@pytest.mark.skipif(sys.platform != 'win32', reason='Actual Direct2D GPU reference')
-def test_upper_reading_zoom_with_line_animation_matches_actual_d2d_gpu(binary, reading):
-    from test_subtitle_render_gpu_backend import _render_g1_frames
+def test_upper_reading_zoom_with_line_animation_matches_gpu_raster(binary, reading):
+    from skia_reference import render_raster_reference
     from test_subtitle_skia_outline_ruby import render_skia
     from test_subtitle_skia_static_glow import assert_glow_parity
 
@@ -242,8 +240,8 @@ def test_upper_reading_zoom_with_line_animation_matches_actual_d2d_gpu(binary, r
     times, dpr = (125, 325, 450, 550, 620, 1300, 2200, 4600, 4850), 3
     refs = []
     for look in (style, replace(style, entry_anim='none', exit_anim='none'), replace(style, karaoke_anim='utopia')):
-        with NativeRendererProcess() as process:
-            _, raw = _render_g1_frames(process, look, times, force_warp=False, track=track,
+        with SkiaRasterReference() as process:
+            _, raw = render_raster_reference(process, look, times, force_warp=False, track=track,
                                        width=640, height=360, dpr=dpr, realization_enabled=False)
         refs.append([np.frombuffer(frame, np.uint8).reshape(360*dpr, 640*dpr, 4) for frame in raw])
     reference, still, utopia = refs
@@ -255,10 +253,9 @@ def test_upper_reading_zoom_with_line_animation_matches_actual_d2d_gpu(binary, r
     assert_glow_parity(times, reference, gpu, raster, 'upper_reading_zoom_line_animation', check_p00_edges=True)
 
 
-@pytest.mark.skipif(sys.platform != 'win32', reason='Actual Direct2D GPU reference')
 @pytest.mark.parametrize('noise', [False, True], ids=['line_motion', 'noise'])
 def test_animated_upper_reading_zoom_stays_source_local_in_multitrack(binary, reading, noise):
-    from test_subtitle_render_gpu_backend import _render_g1_frames
+    from skia_reference import render_raster_reference
     from test_subtitle_skia_static_glow import assert_glow_parity
 
     track, style = animated_upper_reading(reading)
@@ -271,8 +268,8 @@ def test_animated_upper_reading_zoom_stays_source_local_in_multitrack(binary, re
     times, dpr = (450, 510, 590, 665, 900, 1470, 4850), 3
     refs = []
     for extras in ([other], []):
-        with NativeRendererProcess() as d2d:
-            _, pixels = _render_g1_frames(d2d, style, times, extra_tracks=extras, force_warp=False, track=track,
+        with SkiaRasterReference() as raster_ref:
+            _, pixels = render_raster_reference(raster_ref, style, times, extra_tracks=extras, force_warp=False, track=track,
                                           width=640, height=360, dpr=dpr, realization_enabled=False)
         refs.append([np.frombuffer(p, np.uint8).reshape(360*dpr, 640*dpr, 4) for p in pixels])
     assert any(np.count_nonzero(a != b) > 100 for a, b in zip(*refs, strict=True))
@@ -285,20 +282,19 @@ def test_animated_upper_reading_zoom_stays_source_local_in_multitrack(binary, re
     assert_glow_parity(times, refs[0], *output, 'multitrack_upper_reading_zoom', check_p00_edges=True)
 
 
-@pytest.mark.skipif(sys.platform != 'win32', reason='Actual Direct2D GPU reference')
 @pytest.mark.parametrize('semantics', ['legacy', 'n3_1074'])
 @pytest.mark.parametrize('mode', ['reading_units', 'checkpoint_segments'])
 @pytest.mark.parametrize('fallback_parts', [False, True])
-def test_real_product_ruby_matches_d2d_gpu(binary, reading, semantics, mode, fallback_parts):
-    from test_subtitle_render_gpu_backend import _render_g1_frames
+def test_real_product_ruby_matches_gpu_raster(binary, reading, semantics, mode, fallback_parts):
+    from skia_reference import render_raster_reference
     track, style = reading
     if fallback_parts:
         track = replace(track, rubies=[replace(track.rubies[0], reading_parts=[], reading_part_ms=[])])
     style = replace(style, layout_semantics=semantics, ruby_main_progress_mode=mode,
                     karaoke_colors=colors('#FF0000', '#00FF00'), ruby_karaoke_colors=colors('#FF0000', '#00FF00'))
     times = [299, 300, 550, 899, 900, 1100, 1400, 1700, 2100, 2300]
-    with NativeRendererProcess() as d2d:
-        _, raw = _render_g1_frames(d2d, style, tuple(times), force_warp=False, track=track, width=640, height=360)
+    with SkiaRasterReference() as raster_ref:
+        _, raw = render_raster_reference(raster_ref, style, tuple(times), force_warp=False, track=track, width=640, height=360)
     with SkiaRendererProcess(binary, selection=selection('gpu')) as skia:
         skia.configure(track, style, width=640, height=360, fps=60)
         frames, _ = collect(skia, times)

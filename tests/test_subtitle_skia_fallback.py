@@ -5,7 +5,6 @@ from dataclasses import replace
 import hashlib
 import json
 import os
-import sys
 from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
@@ -22,7 +21,8 @@ from krok_helper.subtitle_render.domain.models import TimingChar, TimingLine, Ti
 from krok_helper.subtitle_render.domain.timing import RubyAnnotation
 from krok_helper.subtitle_render.engine.render.skia_ir import build_skia_render_ir
 from krok_helper.subtitle_render.engine.text.font_weight import clear_font_weight_cache
-from krok_helper.subtitle_render.native.backend import NativeRendererError, NativeRendererProcess
+from krok_helper.subtitle_render.native.sidecar import NativeRendererError
+from skia_reference import SkiaRasterReference
 from krok_helper.subtitle_render.native.protocol import apply_resolved_font_faces
 from krok_helper.subtitle_render.native.skia_backend import SkiaRendererProcess
 from krok_helper.subtitle_render.native.skia_font_preparation import iter_prepare_skia_fallbacks
@@ -197,7 +197,6 @@ def test_platform_preparation_exports_physical_faces_and_worker_never_discovers(
     assert frames[0][...,3].max() > 0
 
 
-@pytest.mark.skipif(sys.platform != 'win32', reason='Windows monochrome lyric symbol font and Direct2D reference')
 def test_original_grapheme_corpus_uses_the_legacy_symbol_font(binary, application, tmp_path, monkeypatch):
     from fontTools.ttLib import TTFont
     from krok_helper.subtitle_render.native import skia_fonts
@@ -267,11 +266,10 @@ def test_real_fallback_mp4(binary, source, monkeypatch, tmp_path, gpu, missing_l
     run_mp4(binary, monkeypatch, tmp_path, source[:2], gpu, missing_loader)
 
 
-@pytest.mark.skipif(sys.platform != 'win32', reason='Actual Direct2D GPU reference')
 @pytest.mark.parametrize('semantics', ['legacy','n3_1074'])
 @pytest.mark.parametrize('dpr', [1,1.5])
-def test_platform_fallback_matches_d2d_gpu(binary, source, semantics, dpr):
-    from test_subtitle_render_gpu_backend import _render_g1_frames
+def test_platform_fallback_matches_gpu_raster(binary, source, semantics, dpr):
+    from skia_reference import render_raster_reference
     from krok_helper.subtitle_render.native.skia_font_preparation import iter_prepare_skia_fallbacks
     track, style, _ = source
     # Keep separate glyph bands simple so the 1 physical pixel budget is
@@ -282,8 +280,8 @@ def test_platform_fallback_matches_d2d_gpu(binary, source, semantics, dpr):
                     font_weight=400, line_y_margin_px=60)
     list(iter_prepare_skia_fallbacks(track, style))
     times = [199,200,350,500,700,900,1100,1400,1500]
-    with NativeRendererProcess() as process:
-        _, raw = _render_g1_frames(process, style, tuple(times), force_warp=False,
+    with SkiaRasterReference() as process:
+        _, raw = render_raster_reference(process, style, tuple(times), force_warp=False,
                                    track=track, width=800,height=600,dpr=dpr)
     with SkiaRendererProcess(binary, selection=selection('gpu')) as process:
         process.configure(track, style,width=800,height=600,fps=60,dpr=dpr)

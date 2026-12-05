@@ -2,7 +2,6 @@
 from dataclasses import replace
 import copy
 import json
-import sys
 
 import numpy as np
 import pytest
@@ -14,7 +13,8 @@ from test_subtitle_skia_protocol import test_product_export_short_mp4_uses_skia 
 from test_subtitle_skia_secondary_outline import two_outlines
 from test_subtitle_skia_vector_guides import guide_source
 from test_subtitle_skia_vertical import vertical_ruby_source
-from krok_helper.subtitle_render.native.backend import NativeRendererError, NativeRendererProcess
+from krok_helper.subtitle_render.native.sidecar import NativeRendererError
+from skia_reference import SkiaRasterReference
 from krok_helper.subtitle_render.native.skia_backend import SkiaRendererProcess
 
 
@@ -114,20 +114,19 @@ def test_vertical_decoration_fades_as_a_complete_layer(binary, project, target, 
         assert delta.max() <= 2, (time, pos, actual[pos[:2]], baseline[pos[:2]], delta.max())
 
 
-@pytest.mark.skipif(sys.platform != 'win32', reason='Actual Direct2D GPU reference')
 @pytest.mark.parametrize('case,dpr', [('plain', 1), ('outlines', 1.5), ('guide', 1), ('vertical_ruby', 1.5)])
 def test_line_fade_matches_actual_gpu(binary, project, case, dpr):
-    from test_subtitle_render_gpu_backend import _render_g1_frames
+    from skia_reference import render_raster_reference
 
     if case == 'vertical_ruby' and 'Meiryo' not in QFontDatabase.families():
-        pytest.skip('Meiryo is required for the actual Direct2D ruby allowance')
+        pytest.skip('Meiryo is required for the ruby allowance')
     track, style = fade_project(project, case)
     ir = ir_for(binary, (track, style), dpr=dpr)
     line = ir['track']['lines'][0]
     start, end = line['display_start_ms'], line['display_end_ms']
     times = [start, start+17, start+100, start+245, start+400, end-601, end-300, end-100, end-1, end]
-    with NativeRendererProcess() as process:
-        _, raw = _render_g1_frames(process, style, tuple(times), force_warp=False, track=track,
+    with SkiaRasterReference() as process:
+        _, raw = render_raster_reference(process, style, tuple(times), force_warp=False, track=track,
                                    width=640, height=360, dpr=dpr, realization_enabled=False)
     oracle = [np.frombuffer(p, np.uint8).reshape(round(360*dpr), round(640*dpr), 4) for p in raw]
     for target in ('gpu', 'raster'):

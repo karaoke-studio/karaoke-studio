@@ -2,13 +2,13 @@
 import copy
 from dataclasses import replace
 import json
-import sys
 
 import numpy as np
 import pytest
 from fontTools.ttLib import TTFont
 
-from krok_helper.subtitle_render.native.backend import NativeRendererError, NativeRendererProcess
+from krok_helper.subtitle_render.native.sidecar import NativeRendererError
+from skia_reference import SkiaRasterReference
 from krok_helper.subtitle_render.native.skia_backend import SkiaRendererProcess
 from krok_helper.subtitle_render.native.skia_text import SkiaTextMetricsProcess
 from skia_text_fixture import make_kana_font
@@ -84,7 +84,6 @@ def test_kana_mark_forged_layout_preserves_previous_scene(binary, project, kana,
     np.testing.assert_array_equal(before[0], after[0])
 
 
-@pytest.mark.skipif(sys.platform != 'win32', reason='Actual Direct2D GPU reference')
 @pytest.mark.parametrize('kana', [False, True], indirect=True, ids=['nominal', 'gpos'])
 @pytest.mark.parametrize('rtl,reverse,effect,kind,semantics,dpr', [
     (False, False, 'none', 'plain', 'n3_1074', 1.5),

@@ -2,7 +2,6 @@
 from dataclasses import replace
 import json
 import math
-import sys
 from types import SimpleNamespace
 
 import pytest
@@ -20,7 +19,7 @@ from krok_helper.subtitle_render.engine.ruby.skia_geometry import prepare_ruby_g
 from krok_helper.subtitle_render.engine.text.skia_metrics import measure_track
 from krok_helper.subtitle_render.native.skia_fonts import resolve_skia_font
 from krok_helper.subtitle_render.native.skia_text import SkiaTextMetricsProcess
-from krok_helper.subtitle_render.native.backend import NativeRendererProcess
+from skia_reference import SkiaRasterReference
 
 
 def prepare(binary, track, style, *, resolve_font=resolve_skia_font, on_measure=None):
@@ -308,9 +307,8 @@ def test_rtl_geometry_reorders_ink_without_retiming_annotation(binary, annotated
         assert positions == sorted(positions, reverse=True)
 
 
-@pytest.mark.skipif(sys.platform!='win32',reason='Direct2D GPU geometry reference is Windows-only')
 @pytest.mark.parametrize('semantics',['legacy','n3_1074'])
-def test_prepared_main_and_ruby_bounds_match_d2d_gpu(binary,annotated,semantics):
+def test_prepared_main_and_ruby_bounds_match_gpu_raster(binary,annotated,semantics):
     track,style=annotated
     from PyQt6.QtGui import QFontDatabase
     if not {'Meiryo','Arial'}<=set(QFontDatabase.families()):pytest.skip('Install Meiryo and Arial')
@@ -324,7 +322,7 @@ def test_prepared_main_and_ruby_bounds_match_d2d_gpu(binary,annotated,semantics)
 
 
 def _assert_gpu_bounds(binary,track,style):
-    from test_subtitle_render_gpu_backend import _render_g1_frames
+    from skia_reference import render_raster_reference
     main,prepared=prepare(binary,track,style)
     local=prepared.lines[0]
     item=SimpleNamespace(line=track.lines[0],layout_style=style,lane=0,page_line_count=1,center_override=False)
@@ -340,15 +338,14 @@ def _assert_gpu_bounds(binary,track,style):
                        math.floor(min(b[1] for b in boxes)+position.baseline_y),
                        math.ceil(max(b[2] for b in boxes)+position.offset_x)-1,
                        math.ceil(max(b[3] for b in boxes)+position.baseline_y)-1])
-    with NativeRendererProcess() as d2d:
-        _,raw=_render_g1_frames(d2d,style,(1200,),force_warp=False,track=track,width=640,height=360)
+    with SkiaRasterReference() as raster_ref:
+        _,raw=render_raster_reference(raster_ref,style,(1200,),force_warp=False,track=track,width=640,height=360)
     pixels=np.frombuffer(raw[0],np.uint8).reshape(360,640,4)
     y,x=np.where(pixels[...,3]>127)
     observed=np.array([x.min(),y.min(),x.max(),y.max()])
     assert np.max(np.abs(expected-observed))<=1,(expected,observed)
 
 
-@pytest.mark.skipif(sys.platform!='win32',reason='Direct2D GPU geometry reference is Windows-only')
 @pytest.mark.parametrize('explicit',[False,True])
 @pytest.mark.parametrize('role',[False,True])
 def test_application_font_ruby_gpu_parity(binary,annotated,explicit,role):
@@ -367,9 +364,8 @@ def test_application_font_ruby_gpu_parity(binary,annotated,explicit,role):
     _assert_gpu_bounds(binary,track,style)
 
 
-@pytest.mark.skipif(sys.platform!='win32',reason='Direct2D GPU geometry reference is Windows-only')
 @pytest.mark.parametrize('semantics',['legacy','n3_1074'])
-def test_interference_line_anchor_matches_d2d_gpu(binary,annotated,semantics):
+def test_interference_line_anchor_matches_gpu_raster(binary,annotated,semantics):
     from PyQt6.QtGui import QFontDatabase
     if not {'Meiryo','Arial'}<=set(QFontDatabase.families()):pytest.skip('Install Meiryo and Arial')
     track,style=annotated

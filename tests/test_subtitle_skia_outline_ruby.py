@@ -2,7 +2,6 @@
 from dataclasses import replace
 import copy
 import json
-import sys
 
 import numpy as np
 import pytest
@@ -16,7 +15,8 @@ from test_subtitle_skia_primary_outline import within_one_pixel
 from test_subtitle_skia_line_fade import premultiplied
 from krok_helper.subtitle_render.domain.paint import PaintFill
 from krok_helper.subtitle_render.engine.render.skia_ir import build_skia_render_ir
-from krok_helper.subtitle_render.native.backend import NativeRendererError, NativeRendererProcess
+from krok_helper.subtitle_render.native.sidecar import NativeRendererError
+from skia_reference import SkiaRasterReference
 from krok_helper.subtitle_render.native.protocol import apply_resolved_font_faces
 from krok_helper.subtitle_render.native.skia_backend import SkiaRendererProcess
 from krok_helper.subtitle_render.native.skia_fonts import resolve_skia_font
@@ -148,24 +148,23 @@ def test_multi_lane_outline_keeps_clocks_and_seeks(binary, pages, target, tmp_pa
         }, sort_keys=True), encoding='utf-8')
 
 
-@pytest.mark.skipif(sys.platform != 'win32', reason='Actual Direct2D GPU reference')
 @pytest.mark.parametrize('semantics,with_ruby,dpr', [
     ('legacy', False, 1), ('n3_1074', False, 1.5),
     ('legacy', True, 1.5), ('n3_1074', True, 1),
 ])
-def test_multi_lane_outline_matches_actual_d2d_and_gpu_raster(binary, pages, semantics, with_ruby, dpr):
-    from test_subtitle_render_gpu_backend import _render_g1_frames
+def test_multi_lane_outline_matches_gpu_raster(binary, pages, semantics, with_ruby, dpr):
+    from skia_reference import render_raster_reference
 
     track, style = multi_lane_source(pages, semantics, with_ruby)
     times = [100, 200, 350, 650, 1200, 1900]
-    with NativeRendererProcess() as process:
-        _, raw = _render_g1_frames(process, style, tuple(times), force_warp=False,
+    with SkiaRasterReference() as process:
+        _, raw = render_raster_reference(process, style, tuple(times), force_warp=False,
             track=track, width=640, height=720, dpr=dpr, realization_enabled=False)
     refs = [np.frombuffer(p, np.uint8).reshape(round(720*dpr), round(640*dpr), 4) for p in raw]
     gpu, raster = render_skia(binary, multi_lane_ir(binary, track, style, dpr), times)
     sample = (semantics, with_ruby, dpr)
     expected = 6 if with_ruby else 3
-    assert_annotated_parity(times, refs, gpu, (*sample, 'D2D'), expected)
+    assert_annotated_parity(times, refs, gpu, (*sample, 'reference'), expected)
     assert_annotated_parity(times, gpu, raster, (*sample, 'Raster'), expected)
 
 
@@ -251,15 +250,14 @@ def test_horizontal_annotation_outlines_share_the_authored_domain(binary, readin
     assert all(not np.array_equal(a, b) for a, b in zip(frames, local_frames, strict=True))
 
 
-@pytest.mark.skipif(sys.platform != 'win32', reason='Actual Direct2D GPU reference')
 @pytest.mark.parametrize('shared', [False, True], ids=['local', 'body'])
-def test_horizontal_annotation_outline_matches_actual_d2d_gpu(binary, reading, shared):
-    from test_subtitle_render_gpu_backend import _render_g1_frames
+def test_horizontal_annotation_outline_matches_gpu_raster(binary, reading, shared):
+    from skia_reference import render_raster_reference
 
     track, style = horizontal_ruby_outline(reading, shared)
     times = (550, 1100, 1700, 2300)
-    with NativeRendererProcess() as process:
-        _, raw = _render_g1_frames(process, style, times, force_warp=False, track=track,
+    with SkiaRasterReference() as process:
+        _, raw = render_raster_reference(process, style, times, force_warp=False, track=track,
                                    width=640, height=360, realization_enabled=False)
     refs = [np.frombuffer(p, np.uint8).reshape(360, 640, 4) for p in raw]
     gpu, raster = render_skia(binary, upper_ir(binary, (track, style), 1), times)
@@ -282,20 +280,19 @@ def image_ruby_paints(reading, image):
     return track, replace(style, ruby_karaoke_colors=replace(colors, before=before, after=after))
 
 
-@pytest.mark.skipif(sys.platform != 'win32', reason='Actual Direct2D GPU reference')
 @pytest.mark.parametrize('present', [True, False], ids=['image', 'missing'])
 @pytest.mark.parametrize('karaoke', ['none', 'utopia'])
-def test_annotation_image_paints_match_actual_d2d_gpu(binary, reading, tmp_path, present, karaoke):
+def test_annotation_image_paints_match_gpu_raster(binary, reading, tmp_path, present, karaoke):
     """Image outlines tile the GPU's bitmap brush; a missing image paints the paint's colour."""
-    from test_subtitle_render_gpu_backend import _render_g1_frames
+    from skia_reference import render_raster_reference
     from test_subtitle_skia_image_fills import pattern, write_png
 
     image = write_png(tmp_path / 'outline.png', pattern('opaque')) if present else tmp_path / 'ない.png'
     track, style = image_ruby_paints(reading, image)
     style = replace(style, karaoke_anim=karaoke)
     times = (550, 1100, 1700, 2300)
-    with NativeRendererProcess() as process:
-        _, raw = _render_g1_frames(process, style, times, force_warp=False, track=track,
+    with SkiaRasterReference() as process:
+        _, raw = render_raster_reference(process, style, times, force_warp=False, track=track,
                                    width=640, height=360, realization_enabled=False)
     refs = [np.frombuffer(p, np.uint8).reshape(360, 640, 4) for p in raw]
     gpu, raster = render_skia(binary, upper_ir(binary, (track, style), 1), times)
@@ -346,16 +343,15 @@ def test_annotated_solid_outlines_preserve_final_wipe_and_replay(binary, reading
         (tmp_path / 'ruby-solid-outline-layout.json').write_text(json.dumps(ruby, sort_keys=True), encoding='utf-8')
 
 
-@pytest.mark.skipif(sys.platform != 'win32', reason='Actual Direct2D GPU reference')
 @pytest.mark.parametrize('layers,translucent', [(1, False), (2, False), (2, True)])
 @pytest.mark.parametrize('dpr', [1, 1.5])
-def test_annotated_solid_outlines_match_actual_d2d_and_gpu_raster(binary, reading, layers, translucent, dpr):
-    from test_subtitle_render_gpu_backend import _render_g1_frames
+def test_annotated_solid_outlines_match_gpu_raster(binary, reading, layers, translucent, dpr):
+    from skia_reference import render_raster_reference
 
     track, style = upper_source(reading, 2)
     style = annotated_paint(style, layers, translucent)
-    with NativeRendererProcess() as process:
-        _, raw = _render_g1_frames(process, style, tuple(UPPER_TIMES), force_warp=False, track=track,
+    with SkiaRasterReference() as process:
+        _, raw = render_raster_reference(process, style, tuple(UPPER_TIMES), force_warp=False, track=track,
                                    width=640, height=360, dpr=dpr, realization_enabled=False)
     refs = [np.frombuffer(p, np.uint8).reshape(round(360*dpr), round(640*dpr), 4) for p in raw]
     gpu, raster = render_skia(binary, upper_ir(binary, (track, style), dpr), UPPER_TIMES)
@@ -364,15 +360,14 @@ def test_annotated_solid_outlines_match_actual_d2d_and_gpu_raster(binary, readin
     assert_annotated_parity(UPPER_TIMES, gpu, raster, (*sample, 'raster'), 2)
 
 
-@pytest.mark.skipif(sys.platform != 'win32', reason='Actual Direct2D GPU reference')
 @pytest.mark.parametrize('dpr', [1, 1.5])
-def test_lower_annotated_solid_outlines_match_actual_d2d_and_gpu_raster(binary, source, dpr):
-    from test_subtitle_render_gpu_backend import _render_g1_frames
+def test_lower_annotated_solid_outlines_match_gpu_raster(binary, source, dpr):
+    from skia_reference import render_raster_reference
 
     track, style, resolve = source
     style = annotated_paint(outlined(style, 2), 2)
-    with NativeRendererProcess() as process:
-        _, raw = _render_g1_frames(process, style, tuple(LOWER_TIMES), force_warp=False, track=track,
+    with SkiaRasterReference() as process:
+        _, raw = render_raster_reference(process, style, tuple(LOWER_TIMES), force_warp=False, track=track,
                                    width=900, height=600, dpr=dpr, realization_enabled=False)
     refs = [np.frombuffer(p, np.uint8).reshape(round(600*dpr), round(900*dpr), 4) for p in raw]
     ir = lower_ir(binary, (track, style, resolve), dpr=dpr)
@@ -384,18 +379,17 @@ def test_lower_annotated_solid_outlines_match_actual_d2d_and_gpu_raster(binary, 
     assert_annotated_parity(LOWER_TIMES, gpu, raster, (*sample, 'raster'), 3)
 
 
-@pytest.mark.skipif(sys.platform != 'win32', reason='Actual Direct2D GPU reference')
 @pytest.mark.parametrize('text,width', [('AA', 7), ('字字', 3), ('A字', 3)])
 def test_annotation_outline_width_follows_the_whole_reading_script(binary, reading, text, width):
-    from test_subtitle_render_gpu_backend import _render_g1_frames
+    from skia_reference import render_raster_reference
 
     track, style = upper_source(reading, 2)
     ruby = replace(track.rubies[0], reading=text, reading_parts=[text[0], '', text[1]])
     track = replace(track, rubies=[ruby])
     style = replace(annotated_paint(style, 2, True), ruby_latin_stroke_width_px=7, ruby_latin_stroke2_width_px=5)
     dpr = 1.5
-    with NativeRendererProcess() as process:
-        _, raw = _render_g1_frames(process, style, tuple(UPPER_TIMES), force_warp=False, track=track,
+    with SkiaRasterReference() as process:
+        _, raw = render_raster_reference(process, style, tuple(UPPER_TIMES), force_warp=False, track=track,
                                    width=640, height=360, dpr=dpr, realization_enabled=False)
     refs = [np.frombuffer(p, np.uint8).reshape(540, 960, 4) for p in raw]
     ir = upper_ir(binary, (track, style), dpr)
@@ -406,16 +400,15 @@ def test_annotation_outline_width_follows_the_whole_reading_script(binary, readi
     assert_annotated_parity(UPPER_TIMES, gpu, raster, (text, width, 'raster'), 2)
 
 
-@pytest.mark.skipif(sys.platform != 'win32', reason='Actual Direct2D GPU reference')
 @pytest.mark.parametrize('semantics', ['legacy', 'n3_1074'])
 @pytest.mark.parametrize('layers,body_alpha', [(1, 'FF'), (2, 'FF'), (2, 'A0')])
 @pytest.mark.parametrize('dpr', [1, 1.5])
-def test_outlined_upper_ruby_matches_actual_d2d_and_gpu_raster(binary, reading, semantics, layers, body_alpha, dpr):
-    from test_subtitle_render_gpu_backend import _render_g1_frames
+def test_outlined_upper_ruby_matches_gpu_raster(binary, reading, semantics, layers, body_alpha, dpr):
+    from skia_reference import render_raster_reference
     track, style = upper_source(reading, layers, body_alpha)
     style = replace(style, layout_semantics=semantics)
-    with NativeRendererProcess() as process:
-        _, raw = _render_g1_frames(process, style, tuple(UPPER_TIMES), force_warp=False, track=track,
+    with SkiaRasterReference() as process:
+        _, raw = render_raster_reference(process, style, tuple(UPPER_TIMES), force_warp=False, track=track,
                                    width=640, height=360, dpr=dpr, realization_enabled=False)
     refs = [np.frombuffer(p, np.uint8).reshape(round(360*dpr), round(640*dpr), 4) for p in raw]
     gpu, raster = render_skia(binary, upper_ir(binary, (track, style), dpr), UPPER_TIMES)
@@ -424,16 +417,15 @@ def test_outlined_upper_ruby_matches_actual_d2d_and_gpu_raster(binary, reading, 
     assert_annotated_parity(UPPER_TIMES, gpu, raster, (*sample, 'raster'), 2)
 
 
-@pytest.mark.skipif(sys.platform != 'win32', reason='Actual Direct2D GPU reference')
 @pytest.mark.parametrize('semantics', ['legacy', 'n3_1074'])
 @pytest.mark.parametrize('layers', [1, 2])
 @pytest.mark.parametrize('dpr', [1, 1.5])
-def test_outlined_upper_and_lower_ruby_match_actual_d2d_and_gpu_raster(binary, source, semantics, layers, dpr):
-    from test_subtitle_render_gpu_backend import _render_g1_frames
+def test_outlined_upper_and_lower_ruby_match_gpu_raster(binary, source, semantics, layers, dpr):
+    from skia_reference import render_raster_reference
     track, style, resolve = source
     style = replace(outlined(style, layers), layout_semantics=semantics)
-    with NativeRendererProcess() as process:
-        _, raw = _render_g1_frames(process, style, tuple(LOWER_TIMES), force_warp=False, track=track,
+    with SkiaRasterReference() as process:
+        _, raw = render_raster_reference(process, style, tuple(LOWER_TIMES), force_warp=False, track=track,
                                    width=900, height=600, dpr=dpr, realization_enabled=False)
     refs = [np.frombuffer(p, np.uint8).reshape(round(600*dpr), round(900*dpr), 4) for p in raw]
     ir = lower_ir(binary, (track, style, resolve), dpr=dpr)
@@ -489,11 +481,10 @@ def test_ruby_utopia_singing_preserves_units_and_replay(binary, reading, target,
         (tmp_path / name).write_text(json.dumps(line, sort_keys=True), encoding='utf-8')
 
 
-@pytest.mark.skipif(sys.platform != 'win32', reason='Actual Direct2D GPU reference')
 @pytest.mark.parametrize('case,dpr', [('upper', 1), ('upper', 1.5), ('outlined', 1), ('outlined', 1.5),
                                      ('lower', 1.5), ('zoom', 1), ('zoom', 1.5), ('zoom_japanese', 1.5)])
-def test_ruby_utopia_singing_matches_actual_d2d_and_gpu_raster(binary, reading, source, case, dpr):
-    from test_subtitle_render_gpu_backend import _render_g1_frames
+def test_ruby_utopia_singing_matches_gpu_raster(binary, reading, source, case, dpr):
+    from skia_reference import render_raster_reference
 
     if case == 'lower':
         track, style, resolve = source
@@ -514,8 +505,8 @@ def test_ruby_utopia_singing_matches_actual_d2d_and_gpu_raster(binary, reading, 
         if zoom:
             times = sorted({*times, 950, 1199, 1200, 1950, 2199, 2200, 2399, 2400})
         ir = upper_ir(binary, (track, style), dpr)
-    with NativeRendererProcess() as process:
-        _, raw = _render_g1_frames(process, style, tuple(times), force_warp=False, track=track,
+    with SkiaRasterReference() as process:
+        _, raw = render_raster_reference(process, style, tuple(times), force_warp=False, track=track,
                                    width=width, height=height, dpr=dpr, realization_enabled=False)
     refs = [np.frombuffer(p, np.uint8).reshape(round(height*dpr), round(width*dpr), 4) for p in raw]
     gpu, raster = render_skia(binary, ir, times)

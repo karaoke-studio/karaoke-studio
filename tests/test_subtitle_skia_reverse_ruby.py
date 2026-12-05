@@ -10,7 +10,6 @@ import copy
 from dataclasses import replace
 import json
 import struct
-import sys
 from types import SimpleNamespace
 
 import numpy as np
@@ -25,7 +24,8 @@ from test_subtitle_skia_protocol import test_actual_g5_preview_uses_skia_even_wh
 from test_subtitle_skia_protocol import test_product_export_short_mp4_uses_skia as run_mp4
 from krok_helper.subtitle_render.domain.timing import RubyAnnotation, TimingChar
 from krok_helper.subtitle_render.engine.ruby.skia_overlap import prepare_overlap_wipes
-from krok_helper.subtitle_render.native.backend import NativeRendererProcess, NativeRendererError
+from krok_helper.subtitle_render.native.sidecar import NativeRendererError
+from skia_reference import SkiaRasterReference
 from krok_helper.subtitle_render.native.skia_backend import SkiaRendererProcess
 
 
@@ -283,17 +283,16 @@ def test_real_reverse_ruby_mp4(binary, marker_source, monkeypatch, tmp_path, gpu
     run_mp4(binary, monkeypatch, tmp_path, reverse_source(marker_source, 'mixed')[:2], gpu, missing_loader)
 
 
-@pytest.mark.skipif(sys.platform != 'win32', reason='Actual Direct2D GPU reference')
 @pytest.mark.parametrize('kind', ['upper', 'lower', 'mark'])
 @pytest.mark.parametrize('semantics', ['legacy', 'n3_1074'])
-def test_actual_d2d_omits_every_annotation_on_reverse_lines(kind, marker_source, semantics):
-    """The oracle itself: identical D2D pixels with and without the sources."""
-    from test_subtitle_render_gpu_backend import _render_g1_frames
+def test_raster_omits_every_annotation_on_reverse_lines(kind, marker_source, semantics):
+    """Identical Raster pixels with and without the sources."""
+    from skia_reference import render_raster_reference
     source = reverse_source(marker_source, kind)
     outputs = []
     for track, style, _ in (source, without_ruby(source)):
-        with NativeRendererProcess() as process:
-            _, raw = _render_g1_frames(process, replace(style, layout_semantics=semantics), (450, 950, 2400),
+        with SkiaRasterReference() as process:
+            _, raw = render_raster_reference(process, replace(style, layout_semantics=semantics), (450, 950, 2400),
                 force_warp=False, track=track, width=900, height=600, realization_enabled=False)
         outputs.append(raw)
     assert all(a == b for a, b in zip(*outputs, strict=True))
@@ -306,19 +305,18 @@ def _bands(p):
     return [v for v in np.split(ys, np.flatnonzero(np.diff(ys) > 1)+1) if len(v)]
 
 
-@pytest.mark.skipif(sys.platform != 'win32', reason='Actual Direct2D GPU reference')
 @pytest.mark.parametrize('case', [*((k, 'reading_units') for k in KINDS), ('mixed', 'checkpoint_segments')])
 @pytest.mark.parametrize('effect', ['none', 'no_wipe'])
 @pytest.mark.parametrize('semantics', ['legacy', 'n3_1074'])
 @pytest.mark.parametrize('dpr', [1, 1.5])
-def test_reverse_ruby_matches_actual_d2d_gpu(binary, marker_source, case, effect, semantics, dpr):
-    """Raw D2D path (realization disabled), as in every prior P05 oracle."""
-    from test_subtitle_render_gpu_backend import _render_g1_frames
+def test_reverse_ruby_matches_gpu_raster(binary, marker_source, case, effect, semantics, dpr):
+    """Skia GPU against the Skia Raster reference."""
+    from skia_reference import render_raster_reference
     kind, mode = case
     track, style, resolve = reverse_source(marker_source, kind, effect, mode)
     style = replace(style, layout_semantics=semantics)
-    with NativeRendererProcess() as process:
-        _, raw = _render_g1_frames(process, style, tuple(TIMES), force_warp=False, track=track,
+    with SkiaRasterReference() as process:
+        _, raw = render_raster_reference(process, style, tuple(TIMES), force_warp=False, track=track,
             width=900, height=600, dpr=dpr, realization_enabled=False)
     with SkiaRendererProcess(binary, selection=selection('gpu')) as process:
         configure(process, ir_for(binary, (track, style, resolve), dpr=dpr))
@@ -340,7 +338,7 @@ def test_reverse_ruby_matches_actual_d2d_gpu(binary, marker_source, case, effect
 
 
 def test_reverse_line_without_annotations_uses_the_same_endpoints(binary, marker_source):
-    # D2D renders these two sources pixel-identically (see the oracle test),
+    # Raster renders these two sources pixel-identically (see the test above),
     # so Skia must not make a reverse line depend on unrelated sources.
     source = reverse_source(marker_source, 'upper')
     annotated, plain = ir_for(binary, source), ir_for(binary, without_ruby(source))
@@ -349,9 +347,8 @@ def test_reverse_line_without_annotations_uses_the_same_endpoints(binary, marker
     assert annotated['skia_layout']['lines'][0]['cells'] == plain['skia_layout']['lines'][0]['cells']
 
 
-@pytest.mark.skipif(sys.platform != 'win32', reason='Actual Direct2D GPU reference')
-def test_reverse_singing_keeps_forward_readings_like_d2d_gpu(binary, marker_source):
-    from test_subtitle_render_gpu_backend import _render_g1_frames
+def test_reverse_singing_keeps_forward_readings_like_gpu_raster(binary, marker_source):
+    from skia_reference import render_raster_reference
     from test_subtitle_skia_outline_ruby import render_skia
     from test_subtitle_skia_static_glow import assert_glow_parity
 
@@ -365,8 +362,8 @@ def test_reverse_singing_keeps_forward_readings_like_d2d_gpu(binary, marker_sour
         (replace(track, rubies=[]), style),
         (track, replace(style, reverse_karaoke_anim='none')),
     ):
-        with NativeRendererProcess() as process:
-            _, raw = _render_g1_frames(process, look, times, force_warp=False, track=source,
+        with SkiaRasterReference() as process:
+            _, raw = render_raster_reference(process, look, times, force_warp=False, track=source,
                                        width=900, height=600, dpr=dpr, realization_enabled=False)
         refs.append([np.frombuffer(p, np.uint8).reshape(900, 1350, 4) for p in raw])
     assert np.array_equal(refs[0], refs[1])
@@ -391,16 +388,15 @@ def test_empty_reverse_line_needs_no_endpoint_capability(binary, marker_source, 
     assert ('p05_reverse_overlap' in ir['required_features']) == blank
 
 
-@pytest.mark.skipif(sys.platform != 'win32', reason='Actual Direct2D GPU reference')
 def test_recorded_forward_endpoint_gap_without_overlap_requirement(binary, marker_source):
     # Formerly a strict xfail (plan §14.38): about 1.05 physical px at end-1ms,
     # DPR 1.5. Closed by §14.39's universal GPU endpoint; same 1px budget.
-    from test_subtitle_render_gpu_backend import _render_g1_frames
+    from skia_reference import render_raster_reference
     track, style, resolve = without_ruby(reverse_source(marker_source, 'upper'))
     track = replace(track, lines=[replace(track.lines[0], wipe_reverse=False)])
     times = [1199, 2400]
-    with NativeRendererProcess() as process:
-        _, raw = _render_g1_frames(process, style, tuple(times), force_warp=False, track=track,
+    with SkiaRasterReference() as process:
+        _, raw = render_raster_reference(process, style, tuple(times), force_warp=False, track=track,
             width=900, height=600, dpr=1.5, realization_enabled=False)
     with SkiaRendererProcess(binary, selection=selection('gpu')) as process:
         configure(process, ir_for(binary, (track, style, resolve), dpr=1.5)); frames, _ = collect(process, times)

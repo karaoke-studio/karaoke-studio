@@ -22,7 +22,8 @@ from krok_helper.subtitle_render.domain.models import (
     GuideSymbol, LyricsLayout, Style, SubtitleStyleScheme, TimingChar, TimingLine, TimingTrack, TitleOverlay, TitleTimeWindow,
 )
 from krok_helper.subtitle_render.domain.paint import KaraokeColorState, KaraokeColors, PaintFill
-from krok_helper.subtitle_render.native.backend import NativeRendererError, NativeRendererProcess, SharedFrameRingReader
+from krok_helper.subtitle_render.native.sidecar import NativeRendererError, SharedFrameRingReader
+from skia_reference import SkiaRasterReference
 from krok_helper.subtitle_render.native.sidecar import SidecarProcess
 from krok_helper.subtitle_render.native.skia_backend import SkiaRendererProcess, SkiaSelection
 
@@ -125,9 +126,8 @@ def test_solid_title_windows_follow_media_clock_and_seek(binary, target, decorat
     assert (pixels[:, 2] > 200).sum() > 100
 
 
-@pytest.mark.skipif(sys.platform != 'win32', reason='Actual Direct2D GPU reference')
 @pytest.mark.parametrize('decoration', ['none', 'glow', 'shadow'])
-def test_solid_title_matches_actual_d2d_gpu(binary, decoration):
+def test_solid_title_matches_gpu_raster(binary, decoration):
     from types import SimpleNamespace
     from test_subtitle_skia_character_fade import assert_ruby_transition_gpu_parity
 
@@ -198,9 +198,8 @@ def test_multiline_title_stacks_mixed_role_heights(binary, anchor, blank):
     assert [row['cells'][0]['baseline_y'] for row in mixed_lines] == pytest.approx(expected)
 
 
-@pytest.mark.skipif(sys.platform != 'win32', reason='Actual Direct2D GPU reference')
 @pytest.mark.parametrize('anchor', ['top', 'center', 'bottom'])
-def test_multiline_title_matches_actual_d2d_gpu(binary, anchor):
+def test_multiline_title_matches_gpu_raster(binary, anchor):
     from types import SimpleNamespace
     from test_subtitle_skia_character_fade import assert_ruby_transition_gpu_parity
 
@@ -252,9 +251,8 @@ def test_title_roles_preserve_fonts_and_static_palette(binary, target, outlined)
     assert np.any(np.all(pixels == [67, 178, 35], axis=-1)) == outlined
 
 
-@pytest.mark.skipif(sys.platform != 'win32', reason='Actual Direct2D GPU reference')
 @pytest.mark.parametrize('outlined', [False, True], ids=['plain', 'outlined'])
-def test_title_roles_match_actual_d2d_gpu(binary, outlined):
+def test_title_roles_match_gpu_raster(binary, outlined):
     from types import SimpleNamespace
     from test_subtitle_skia_character_fade import assert_ruby_transition_gpu_parity
 
@@ -264,7 +262,6 @@ def test_title_roles_match_actual_d2d_gpu(binary, outlined):
         (299, 400, 500, 900, 1000, 1400, 1800, 1801))
 
 
-@pytest.mark.skipif(sys.platform != 'win32', reason='Actual Direct2D GPU reference')
 def test_title_without_layout_uses_each_roles_letter_spacing(binary):
     from types import SimpleNamespace
     from test_subtitle_skia_character_fade import assert_ruby_transition_gpu_parity
@@ -287,7 +284,6 @@ def test_title_without_layout_uses_each_roles_letter_spacing(binary):
         (299, 400, 500, 900, 1000, 1400, 1800, 1801))
 
 
-@pytest.mark.skipif(sys.platform != 'win32', reason='Actual Direct2D GPU reference')
 def test_title_roles_resolve_latin_fonts_independently(binary):
     from types import SimpleNamespace
     from PyQt6.QtGui import QFontDatabase
@@ -315,11 +311,10 @@ def test_title_roles_resolve_latin_fonts_independently(binary):
         (400, 500, 900, 1400))
 
 
-@pytest.mark.skipif(sys.platform != 'win32', reason='Actual Direct2D GPU reference')
 @pytest.mark.parametrize('decoration', ['shadow', 'glow'])
-def test_title_role_decoration_matches_actual_d2d_gpu(binary, decoration):
+def test_title_role_decoration_matches_gpu_raster(binary, decoration):
     from types import SimpleNamespace
-    from test_subtitle_render_gpu_backend import _render_g1_frames
+    from skia_reference import render_raster_reference
     from test_subtitle_skia_character_fade import assert_ruby_transition_gpu_parity
 
     track, base = role_title(outlined=True)
@@ -333,18 +328,17 @@ def test_title_role_decoration_matches_actual_d2d_gpu(binary, decoration):
     times = (299, 400, 500, 900, 1000, 1400, 1750, 1801)
     refs = []
     for look in (style, base):
-        with NativeRendererProcess() as process:
-            _, raw = _render_g1_frames(process, look, times, force_warp=False, track=track, realization_enabled=False)
+        with SkiaRasterReference() as process:
+            _, raw = render_raster_reference(process, look, times, force_warp=False, track=track, realization_enabled=False)
         refs.append(raw)
     assert any(a != b for a, b in zip(*refs, strict=True))
     assert_ruby_transition_gpu_parity(
         binary, SimpleNamespace(track=track, style=style, case_id=f'title_role_{decoration}'), times)
 
 
-@pytest.mark.skipif(sys.platform != 'win32', reason='Actual Direct2D GPU reference')
-def test_title_textured_shadows_match_actual_d2d_gpu(binary, tmp_path):
+def test_title_textured_shadows_match_gpu_raster(binary, tmp_path):
     from types import SimpleNamespace
-    from test_subtitle_render_gpu_backend import _render_g1_frames
+    from skia_reference import render_raster_reference
     from test_subtitle_skia_character_fade import assert_ruby_transition_gpu_parity
     from test_subtitle_skia_image_fills import image_paint, pattern, write_png
 
@@ -369,8 +363,8 @@ def test_title_textured_shadows_match_actual_d2d_gpu(binary, tmp_path):
     times = (299, 400, 500, 900, 1000, 1400, 1750, 1801)
     refs = []
     for look in (style, *controls):
-        with NativeRendererProcess() as process:
-            _, raw = _render_g1_frames(process, look, times, force_warp=False, track=track, realization_enabled=False)
+        with SkiaRasterReference() as process:
+            _, raw = render_raster_reference(process, look, times, force_warp=False, track=track, realization_enabled=False)
         refs.append(raw)
     assert all(any(a != b for a, b in zip(refs[0], control, strict=True)) for control in refs[1:])
     assert_ruby_transition_gpu_parity(
@@ -410,9 +404,8 @@ def test_title_paints_keep_each_row_domain_and_replay(binary, tmp_path, target, 
     assert not frames[3].any() and np.array_equal(frames[1], frames[2]) and np.array_equal(frames[1], frames[4])
 
 
-@pytest.mark.skipif(sys.platform != 'win32', reason='Actual Direct2D GPU reference')
 @pytest.mark.parametrize('mode', ['gradient_horizontal', 'gradient_vertical', 'image'])
-def test_title_paints_match_actual_d2d_gpu(binary, tmp_path, mode):
+def test_title_paints_match_gpu_raster(binary, tmp_path, mode):
     from types import SimpleNamespace
     from test_subtitle_skia_character_fade import assert_ruby_transition_gpu_parity
 
@@ -457,8 +450,7 @@ def test_title_role_paints_use_independent_layers(binary, tmp_path, target):
     assert np.unique(colors, axis=0).shape[0] > 60
 
 
-@pytest.mark.skipif(sys.platform != 'win32', reason='Actual Direct2D GPU reference')
-def test_title_role_paints_match_actual_d2d_gpu(binary, tmp_path):
+def test_title_role_paints_match_gpu_raster(binary, tmp_path):
     from types import SimpleNamespace
     from test_subtitle_skia_character_fade import assert_ruby_transition_gpu_parity
 
@@ -509,9 +501,8 @@ def test_title_guides_ignore_paints_from_inactive_layers(binary):
     assert np.array_equal(expected, actual)
 
 
-@pytest.mark.skipif(sys.platform != 'win32', reason='Actual Direct2D GPU reference')
 @pytest.mark.parametrize('outlined', [False, True])
-def test_title_vector_guides_match_actual_d2d_gpu(binary, outlined):
+def test_title_vector_guides_match_gpu_raster(binary, outlined):
     from types import SimpleNamespace
     from test_subtitle_skia_character_fade import assert_ruby_transition_gpu_parity
 
@@ -525,7 +516,6 @@ def test_title_vector_guides_match_actual_d2d_gpu(binary, outlined):
         (299, 400, 500, 900, 1000, 1400, 1800, 1801))
 
 
-@pytest.mark.skipif(sys.platform != 'win32', reason='Actual Direct2D GPU reference')
 def test_title_vector_guides_can_use_role_and_title_paints(binary):
     from types import SimpleNamespace
     from test_subtitle_skia_character_fade import assert_ruby_transition_gpu_parity
@@ -550,7 +540,6 @@ def test_title_vector_guides_can_use_role_and_title_paints(binary):
         (299, 400, 500, 900, 1000, 1400, 1800, 1801))
 
 
-@pytest.mark.skipif(sys.platform != 'win32', reason='Actual Direct2D GPU reference')
 @pytest.mark.parametrize('decoration', ['shadow', 'glow'])
 def test_title_vector_guides_share_solid_decoration(binary, decoration):
     from types import SimpleNamespace
@@ -566,7 +555,6 @@ def test_title_vector_guides_share_solid_decoration(binary, decoration):
         (299, 400, 500, 900, 1000, 1400, 1800, 1801))
 
 
-@pytest.mark.skipif(sys.platform != 'win32', reason='Actual Direct2D GPU reference')
 @pytest.mark.parametrize('decoration', ['shadow', 'glow'])
 def test_title_vector_guides_compose_gradient_with_solid_decoration(binary, decoration):
     from types import SimpleNamespace
@@ -621,10 +609,9 @@ def test_title_bitmap_guides_use_before_image_at_every_time(binary, tmp_path, ta
         assert np.any(blue[np.flatnonzero(orange).min():np.flatnonzero(orange).max()])
 
 
-@pytest.mark.skipif(sys.platform != 'win32', reason='Actual Direct2D GPU reference')
 @pytest.mark.parametrize('inline,outlined', [(False, False), (True, False), (True, True)],
                          ids=['prefix', 'inline', 'inline_with_text_outlines'])
-def test_title_bitmap_guides_match_actual_d2d_gpu(binary, tmp_path, inline, outlined):
+def test_title_bitmap_guides_match_gpu_raster(binary, tmp_path, inline, outlined):
     from types import SimpleNamespace
     from test_subtitle_skia_character_fade import assert_ruby_transition_gpu_parity
 
@@ -638,7 +625,6 @@ def test_title_bitmap_guides_match_actual_d2d_gpu(binary, tmp_path, inline, outl
         (299, 400, 500, 900, 1000, 1400, 1800, 1801))
 
 
-@pytest.mark.skipif(sys.platform != 'win32', reason='Actual Direct2D GPU reference')
 def test_title_bitmap_guides_use_role_geometry(binary, tmp_path):
     from types import SimpleNamespace
     from test_subtitle_skia_character_fade import assert_ruby_transition_gpu_parity
@@ -663,7 +649,6 @@ def test_title_bitmap_guides_use_role_geometry(binary, tmp_path):
         (299, 400, 500, 900, 1000, 1400, 1800, 1801))
 
 
-@pytest.mark.skipif(sys.platform != 'win32', reason='Actual Direct2D GPU reference')
 @pytest.mark.parametrize('decoration', ['shadow', 'glow'])
 def test_title_bitmap_guides_use_per_image_decoration(binary, tmp_path, decoration):
     from types import SimpleNamespace
@@ -682,7 +667,6 @@ def test_title_bitmap_guides_use_per_image_decoration(binary, tmp_path, decorati
         (299, 400, 500, 900, 1000, 1400, 1800, 1801))
 
 
-@pytest.mark.skipif(sys.platform != 'win32', reason='Actual Direct2D GPU reference')
 def test_title_bitmap_guides_preserve_text_gradient_domains(binary, tmp_path):
     from types import SimpleNamespace
     from test_subtitle_skia_character_fade import assert_ruby_transition_gpu_parity
@@ -706,7 +690,6 @@ def test_title_bitmap_guides_preserve_text_gradient_domains(binary, tmp_path):
         (299, 400, 500, 900, 1000, 1400, 1800, 1801))
 
 
-@pytest.mark.skipif(sys.platform != 'win32', reason='Actual Direct2D GPU reference')
 def test_title_bitmap_guides_share_only_their_roles_horizontal_paint_span(binary, tmp_path):
     from types import SimpleNamespace
     from test_subtitle_skia_character_fade import assert_ruby_transition_gpu_parity
@@ -729,7 +712,6 @@ def test_title_bitmap_guides_share_only_their_roles_horizontal_paint_span(binary
         (299, 400, 500, 900, 1000, 1400, 1800, 1801))
 
 
-@pytest.mark.skipif(sys.platform != 'win32', reason='Actual Direct2D GPU reference')
 @pytest.mark.parametrize('decoration', ['shadow', 'glow'])
 def test_title_bitmap_guides_inherit_their_own_solid_role_decoration(binary, tmp_path, decoration):
     from types import SimpleNamespace
@@ -802,9 +784,8 @@ def test_animated_title_guides_follow_media_time_and_seek(binary, tmp_path, targ
     assert np.count_nonzero(frames[1][..., 3] != frames[3][..., 3]) > 100
 
 
-@pytest.mark.skipif(sys.platform != 'win32', reason='Actual Direct2D GPU reference')
 @pytest.mark.parametrize('long_loop', [False, True], ids=['short', 'over_60_frames'])
-def test_animated_title_guides_match_actual_d2d_gpu(binary, tmp_path, long_loop):
+def test_animated_title_guides_match_gpu_raster(binary, tmp_path, long_loop):
     from types import SimpleNamespace
     from test_subtitle_skia_character_fade import assert_ruby_transition_gpu_parity
 
@@ -831,8 +812,7 @@ def test_mixed_title_guides_share_a_static_layout(binary, tmp_path, target):
     assert frames[0].any() and np.array_equal(frames[0], frames[1]) and not frames[2].any()
 
 
-@pytest.mark.skipif(sys.platform != 'win32', reason='Actual Direct2D GPU reference')
-def test_mixed_title_guides_match_actual_d2d_gpu(binary, tmp_path):
+def test_mixed_title_guides_match_gpu_raster(binary, tmp_path):
     from types import SimpleNamespace
     from test_subtitle_skia_character_fade import assert_ruby_transition_gpu_parity
 

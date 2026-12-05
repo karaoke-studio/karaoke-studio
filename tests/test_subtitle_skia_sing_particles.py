@@ -3,7 +3,6 @@ import copy
 from dataclasses import replace
 import json
 import math
-import sys
 
 import numpy as np
 import pytest
@@ -18,7 +17,8 @@ from test_subtitle_skia_roles import colors
 from test_subtitle_skia_outline_ruby import annotated, mixed, pages, reading, upper_source, upper_ir, render_skia
 from krok_helper.subtitle_render.domain.paint import PaintFill
 from krok_helper.subtitle_render.domain.timing import LineAnimationOverride
-from krok_helper.subtitle_render.native.backend import NativeRendererError, NativeRendererProcess
+from krok_helper.subtitle_render.native.sidecar import NativeRendererError
+from skia_reference import SkiaRasterReference
 from krok_helper.subtitle_render.native.skia_backend import SkiaRendererProcess
 from scripts.subtitle_gpu_baseline.policy import COMPARISON_BUDGETS
 
@@ -54,19 +54,18 @@ def test_custom_particle_lifetime_survives_text_window_and_seek(binary, project,
         assert np.array_equal(result[0], result[2])
         assert np.count_nonzero(result[1][..., 3]) > 0
     assert_particle_region(frames[0][1], frames[1][1], (target_kind, 'custom_lifetime_tail'))
-    if sys.platform == 'win32':
-        from test_subtitle_render_gpu_backend import _render_g1_frames
+    from skia_reference import render_raster_reference
 
-        with NativeRendererProcess() as process:
-            _, raw = _render_g1_frames(process, style, (3300,), force_warp=False,
-                                       track=track, width=640, height=360,
-                                       realization_enabled=False)
-        d2d = np.frombuffer(raw[0], np.uint8).reshape(360, 640, 4)
-        reference = blue_coverage(d2d)
-        candidate = blue_coverage(frames[0][1])
-        assert reference.any() and candidate.any()
-        assert abs(reference.sum() - candidate.sum()) / max(reference.sum(), candidate.sum()) < .08
-        assert within_one_pixel(reference > 40, candidate > 40)
+    with SkiaRasterReference() as process:
+        _, raw = render_raster_reference(process, style, (3300,), force_warp=False,
+                                   track=track, width=640, height=360,
+                                   realization_enabled=False)
+    raster_ref = np.frombuffer(raw[0], np.uint8).reshape(360, 640, 4)
+    reference = blue_coverage(raster_ref)
+    candidate = blue_coverage(frames[0][1])
+    assert reference.any() and candidate.any()
+    assert abs(reference.sum() - candidate.sum()) / max(reference.sum(), candidate.sum()) < .08
+    assert within_one_pixel(reference > 40, candidate > 40)
 
 
 @pytest.mark.parametrize('target_kind,kind', [
@@ -155,22 +154,20 @@ def test_utopia_particles_and_lower_readings_stay_on_their_own_rows(binary, lowe
     assert not ir['track']['lines'][0]['fx_bursts'] and ir['track']['lines'][1]['fx_bursts']
     times = (500, 1000, 4199, 4300, 4750, 5300)
     reference = None
-    if sys.platform == 'win32':
-        from test_subtitle_render_gpu_backend import _render_g1_frames
+    from skia_reference import render_raster_reference
 
-        with NativeRendererProcess() as process:
-            _, raw = _render_g1_frames(process, style, times, force_warp=False, track=track,
-                                       width=900, height=600, realization_enabled=False)
-        reference = [np.frombuffer(frame, np.uint8).reshape(600, 900, 4) for frame in raw]
+    with SkiaRasterReference() as process:
+        _, raw = render_raster_reference(process, style, times, force_warp=False, track=track,
+                                   width=900, height=600, realization_enabled=False)
+    reference = [np.frombuffer(frame, np.uint8).reshape(600, 900, 4) for frame in raw]
     gpu, raster = render_skia(binary, ir, times)
     assert not np.any(blue_coverage(gpu[0])) and np.count_nonzero(blue_coverage(gpu[3]) > 35) > 30
     assert_glow_parity(times, reference, gpu, raster, 'separate_utopia_particles_and_lower', check_p00_edges=True)
 
 
-@pytest.mark.skipif(sys.platform != 'win32', reason='Actual Direct2D GPU reference')
 @pytest.mark.parametrize('case', ['forward', 'reverse', 'zoom', 'outlined', 'outlined_unscaled', 'vector_guide'])
-def test_plain_singing_particles_match_actual_d2d_gpu(binary, project, case):
-    from test_subtitle_render_gpu_backend import _render_g1_frames
+def test_plain_singing_particles_match_gpu_raster(binary, project, case):
+    from skia_reference import render_raster_reference
 
     track, base = twinkle_source(project, 'two_colors')
     if case == 'reverse':
@@ -196,8 +193,8 @@ def test_plain_singing_particles_match_actual_d2d_gpu(binary, project, case):
     times, dpr = (250, 400, 750, 1100, 1500, 1820, 2200), 3
     refs = []
     for look in (style, replace(style, sing_fx='none'), control):
-        with NativeRendererProcess() as process:
-            _, raw = _render_g1_frames(process, look, times, force_warp=False, track=track,
+        with SkiaRasterReference() as process:
+            _, raw = render_raster_reference(process, look, times, force_warp=False, track=track,
                                        width=640, height=360, dpr=dpr, realization_enabled=False)
         refs.append([np.frombuffer(p, np.uint8).reshape(360*dpr, 640*dpr, 4) for p in raw])
     for control in refs[1:]:
@@ -211,16 +208,16 @@ def test_plain_singing_particles_match_actual_d2d_gpu(binary, project, case):
     assert feature in ir['required_features']
     assert ('p07_reverse_singing_particles' in ir['required_features']) == (case == 'reverse')
     gpu, raster = render_skia(binary, ir, times)
-    for time, d2d, vulkan, cpu in zip(times, refs[0], gpu, raster, strict=True):
-        assert_particle_region(d2d, vulkan, ('utopia', case, time), check_contour=not outlined)
+    for time, raster_ref, vulkan, cpu in zip(times, refs[0], gpu, raster, strict=True):
+        assert_particle_region(raster_ref, vulkan, ('utopia', case, time), check_contour=not outlined)
         assert_particle_region(vulkan, cpu, ('utopia', case, time, 'raster'), check_contour=not outlined)
         if outlined:
             # A sprite tip blended over an opaque stroke can straddle 60/255 by three levels.
-            coverage = [blue_coverage(frame) for frame in (d2d, vulkan, cpu)]
+            coverage = [blue_coverage(frame) for frame in (raster_ref, vulkan, cpu)]
             for a, b in zip(coverage, coverage[1:]):
                 edge = (np.minimum(a, b) == 60) & (np.maximum(a, b) <= 63)
                 assert within_one_pixel((a > 60) | edge, (b > 60) | edge), (case, time)
-        assert abs(premultiplied(d2d) - premultiplied(vulkan)).mean() < .16
+        assert abs(premultiplied(raster_ref) - premultiplied(vulkan)).mean() < .16
     if outlined:
         from test_subtitle_skia_static_glow import assert_glow_parity
 
@@ -239,20 +236,18 @@ def test_rtl_singing_particles_follow_resolved_cell_anchors(binary, project):
     assert np.count_nonzero(blue_coverage(gpu[3]) > 35) > 30
     for time, vulkan, cpu in zip(times, gpu, raster, strict=True):
         assert_particle_region(vulkan, cpu, ('rtl_singing', time, 'raster'))
-    if sys.platform != 'win32':
-        return
-    from test_subtitle_render_gpu_backend import _render_g1_frames
+    from skia_reference import render_raster_reference
 
     refs = []
     for look in (style, replace(style, sing_fx='none')):
-        with NativeRendererProcess() as process:
-            _, raw = _render_g1_frames(process, look, times, force_warp=False, track=track,
+        with SkiaRasterReference() as process:
+            _, raw = render_raster_reference(process, look, times, force_warp=False, track=track,
                                        width=640, height=360, dpr=dpr, realization_enabled=False)
         refs.append([np.frombuffer(p, np.uint8).reshape(360*dpr, 640*dpr, 4) for p in raw])
     assert any(np.count_nonzero(a != b) > 100 for a, b in zip(*refs, strict=True))
-    for time, d2d, vulkan in zip(times, refs[0], gpu, strict=True):
-        assert_particle_region(d2d, vulkan, ('rtl_singing', time))
-        assert abs(premultiplied(d2d) - premultiplied(vulkan)).mean() < .16
+    for time, raster_ref, vulkan in zip(times, refs[0], gpu, strict=True):
+        assert_particle_region(raster_ref, vulkan, ('rtl_singing', time))
+        assert abs(premultiplied(raster_ref) - premultiplied(vulkan)).mean() < .16
 
 
 @pytest.mark.parametrize('content', ['vector', 'role'])
@@ -272,13 +267,12 @@ def test_singing_particles_use_styled_cell_anchors(binary, project, content):
     track = replace(track, lines=[line])
     times, dpr = (660, 750, 850, 1100), 3
     reference = None
-    if sys.platform == 'win32':
-        from test_subtitle_render_gpu_backend import _render_g1_frames
+    from skia_reference import render_raster_reference
 
-        with NativeRendererProcess() as process:
-            _, raw = _render_g1_frames(process, style, times, force_warp=False, track=track,
-                                       width=640, height=360, dpr=dpr, realization_enabled=False)
-        reference = [np.frombuffer(p, np.uint8).reshape(360*dpr, 640*dpr, 4) for p in raw]
+    with SkiaRasterReference() as process:
+        _, raw = render_raster_reference(process, style, times, force_warp=False, track=track,
+                                   width=640, height=360, dpr=dpr, realization_enabled=False)
+    reference = [np.frombuffer(p, np.uint8).reshape(360*dpr, 640*dpr, 4) for p in raw]
     ir = ir_for(binary, (track, style), dpr=dpr)
     assert ir['track']['lines'][0]['fx_bursts']
     gpu, raster = render_skia(binary, ir, times)
@@ -329,16 +323,15 @@ def test_singing_sprites_use_inherited_particle_paint_layers(binary, project, tm
             controls += (replace(style, fx_particle_color_layers='solid'),)
     times, dpr = (300, 475, 680, 950, 1280, 1590, 1940), 3
     refs = []
-    if sys.platform == 'win32':
-        from test_subtitle_render_gpu_backend import _render_g1_frames
+    from skia_reference import render_raster_reference
 
-        for look in (style, *controls):
-            with NativeRendererProcess() as process:
-                _, raw = _render_g1_frames(process, look, times, force_warp=False, track=track,
-                                           width=640, height=360, dpr=dpr, realization_enabled=False)
-            refs.append([np.frombuffer(p, np.uint8).reshape(360*dpr, 640*dpr, 4) for p in raw])
-        for control in refs[1:]:
-            assert any(np.count_nonzero(a != b) > 100 for a, b in zip(refs[0], control, strict=True))
+    for look in (style, *controls):
+        with SkiaRasterReference() as process:
+            _, raw = render_raster_reference(process, look, times, force_warp=False, track=track,
+                                       width=640, height=360, dpr=dpr, realization_enabled=False)
+        refs.append([np.frombuffer(p, np.uint8).reshape(360*dpr, 640*dpr, 4) for p in raw])
+    for control in refs[1:]:
+        assert any(np.count_nonzero(a != b) > 100 for a, b in zip(refs[0], control, strict=True))
     ir = ir_for(binary, (track, style), dpr=dpr)
     assert 'p07_singing_sprite_paints' in ir['required_features']
     assert ('p07_energy_singing_paints' in ir['required_features']) == (kind in {'flame', 'lightning'})
@@ -373,15 +366,14 @@ def test_singing_ripple_inherits_color_along_radius(binary, project, mode):
     control = replace(style, custom_style_schemes={'particle': replace(scheme, karaoke_colors=palette)})
     times, dpr = (300, 475, 680, 950, 1280, 1590, 1940), 3
     refs = []
-    if sys.platform == 'win32':
-        from test_subtitle_render_gpu_backend import _render_g1_frames
+    from skia_reference import render_raster_reference
 
-        for look in (style, control):
-            with NativeRendererProcess() as process:
-                _, raw = _render_g1_frames(process, look, times, force_warp=False, track=track,
-                                           width=640, height=360, dpr=dpr, realization_enabled=False)
-            refs.append([np.frombuffer(p, np.uint8).reshape(360*dpr, 640*dpr, 4) for p in raw])
-        assert any(np.count_nonzero(a != b) > 100 for a, b in zip(*refs, strict=True))
+    for look in (style, control):
+        with SkiaRasterReference() as process:
+            _, raw = render_raster_reference(process, look, times, force_warp=False, track=track,
+                                       width=640, height=360, dpr=dpr, realization_enabled=False)
+        refs.append([np.frombuffer(p, np.uint8).reshape(360*dpr, 640*dpr, 4) for p in raw])
+    assert any(np.count_nonzero(a != b) > 100 for a, b in zip(*refs, strict=True))
     ir = ir_for(binary, (track, style), dpr=dpr)
     gpu, raster = render_skia(binary, ir, times)
     assert 'p07_ripple_singing_paints' in ir['required_features']
@@ -429,14 +421,13 @@ def test_upper_ruby_particles_keep_clocks_and_replay(binary, reading, target, ki
         }, sort_keys=True), encoding='utf-8')
 
 
-@pytest.mark.skipif(sys.platform != 'win32', reason='Actual Direct2D GPU reference')
 @pytest.mark.parametrize('kind,dpr', [('twinkle', 1), ('ripple', 1.5)])
-def test_upper_ruby_particles_match_actual_d2d_and_gpu_raster(binary, reading, kind, dpr):
-    from test_subtitle_render_gpu_backend import _render_g1_frames
+def test_upper_ruby_particles_match_gpu_raster(binary, reading, kind, dpr):
+    from skia_reference import render_raster_reference
 
     track, style = outlined_ruby_particles(reading, kind)
-    with NativeRendererProcess() as process:
-        _, raw = _render_g1_frames(process, style, tuple(RUBY_PARTICLE_TIMES), force_warp=False,
+    with SkiaRasterReference() as process:
+        _, raw = render_raster_reference(process, style, tuple(RUBY_PARTICLE_TIMES), force_warp=False,
             track=track, width=640, height=360, dpr=dpr, realization_enabled=False)
     refs = [np.frombuffer(p, np.uint8).reshape(round(360*dpr), round(640*dpr), 4) for p in raw]
     gpu, raster = render_skia(binary, upper_ir(binary, (track, style), dpr), RUBY_PARTICLE_TIMES)
@@ -446,23 +437,22 @@ def test_upper_ruby_particles_match_actual_d2d_and_gpu_raster(binary, reading, k
         return np.maximum(rgb[..., 2] - np.maximum(rgb[..., 0], rgb[..., 1]), 0) * frame[..., 3] / 255
 
     for time, ref, gpu_frame, raster_frame in zip(RUBY_PARTICLE_TIMES, refs, gpu, raster, strict=True):
-        assert_particle_region(ref, gpu_frame, (kind, time, 'D2D'), coverage=blue_particle)
+        assert_particle_region(ref, gpu_frame, (kind, time, 'reference'), coverage=blue_particle)
         assert_particle_region(gpu_frame, raster_frame, (kind, time, 'Raster'), coverage=blue_particle)
 
 
-@pytest.mark.skipif(sys.platform != 'win32', reason='Actual Direct2D GPU reference')
 @pytest.mark.parametrize('case_id', [
     'sing_twinkle', 'sing_twinkle_classic', 'sing_ripple', 'sing_note', 'sing_heart',
     'sing_petal', 'sing_snow', 'sing_snow_solid', 'sing_flame', 'sing_feather', 'sing_lightning',
 ])
-def test_p00_ruby_particles_match_actual_d2d_and_gpu_raster(binary, application, case_id, tmp_path):
+def test_p00_ruby_particles_match_gpu_raster(binary, application, case_id, tmp_path):
     from scripts.subtitle_gpu_baseline.cases import build_cases
-    from test_subtitle_render_gpu_backend import _render_g1_frames
+    from skia_reference import render_raster_reference
     from test_subtitle_skia_static_glow import assert_glow_parity
 
     case = next(case for case in build_cases(tmp_path / 'assets') if case.case_id == case_id)
-    with NativeRendererProcess() as process:
-        _, raw = _render_g1_frames(process, case.style, case.timestamps_ms, force_warp=False,
+    with SkiaRasterReference() as process:
+        _, raw = render_raster_reference(process, case.style, case.timestamps_ms, force_warp=False,
             track=case.track, width=1920, height=1080, dpr=1, realization_enabled=False)
     refs = [np.frombuffer(p, np.uint8).reshape(1080, 1920, 4) for p in raw]
     rendered = []
@@ -627,9 +617,8 @@ def test_singing_particles_keep_clocks_under_line_motion(binary, project):
     assert np.array_equal(frames, replay[::-1]) and all(frame.any() for frame in frames)
 
 
-@pytest.mark.skipif(sys.platform != 'win32', reason='Actual Direct2D GPU reference')
-def test_singing_particles_under_line_motion_match_actual_d2d_gpu(binary, project):
-    from test_subtitle_render_gpu_backend import _render_g1_frames
+def test_singing_particles_under_line_motion_match_gpu_raster(binary, project):
+    from skia_reference import render_raster_reference
     from test_subtitle_skia_outline_ruby import render_skia
     from test_subtitle_skia_static_glow import assert_glow_parity
 
@@ -637,8 +626,8 @@ def test_singing_particles_under_line_motion_match_actual_d2d_gpu(binary, projec
     times = (320, 550, 750, 1600, 1760, 1920, 2060)
     frames = []
     for look in (style, replace(style, sing_fx='none')):
-        with NativeRendererProcess() as process:
-            _, raw = _render_g1_frames(process, look, times, force_warp=False, track=track,
+        with SkiaRasterReference() as process:
+            _, raw = render_raster_reference(process, look, times, force_warp=False, track=track,
                                        width=640, height=360, realization_enabled=False)
         frames.append([np.frombuffer(frame, np.uint8).reshape(360, 640, 4) for frame in raw])
     reference, bare = frames
@@ -700,13 +689,12 @@ def test_singing_twinkle_agrees_between_gpu_and_raster(binary, project):
         assert delta.mean() < .16, (time, delta.mean())
 
 
-@pytest.mark.skipif(sys.platform != 'win32', reason='Actual Direct2D GPU reference')
 @pytest.mark.parametrize('kind,dpr', [('plain', 1), ('plain', 1.5), ('pause', 1.5), ('two_colors', 1.5)])
-def test_singing_twinkle_matches_actual_direct2d(binary, project, kind, dpr):
-    from test_subtitle_render_gpu_backend import _render_g1_frames
+def test_singing_twinkle_matches_gpu_raster(binary, project, kind, dpr):
+    from skia_reference import render_raster_reference
     track, style = twinkle_source(project, kind)
-    with NativeRendererProcess() as process:
-        _, raw = _render_g1_frames(process, style, tuple(TIMES), force_warp=False, track=track,
+    with SkiaRasterReference() as process:
+        _, raw = render_raster_reference(process, style, tuple(TIMES), force_warp=False, track=track,
                                    width=640, height=360, dpr=dpr, realization_enabled=False)
     shape = (round(360*dpr), round(640*dpr), 4)
     reference = [np.frombuffer(p, np.uint8).reshape(shape) for p in raw]
@@ -1285,19 +1273,18 @@ def test_vertical_no_wipe_particles_emit_before_the_cell_changes_color(binary, p
     assert abs(results[0] - results[1]).mean() < .15
 
 
-@pytest.mark.skipif(sys.platform != 'win32', reason='Actual Direct2D GPU reference')
 @pytest.mark.parametrize('variant,speed,crop', [('twinkle_classic', 0, False), ('twinkle_classic', -400, True),
                                                 ('twinkle', 350, False), ('twinkle', -350, True)])
-def test_singing_star_speed_matches_actual_d2d_and_gpu_raster(binary, project, variant, speed, crop):
-    from test_subtitle_render_gpu_backend import _render_g1_frames
+def test_singing_star_speed_matches_gpu_raster(binary, project, variant, speed, crop):
+    from skia_reference import render_raster_reference
 
     track, style = star_tempo(project, variant, speed, crop)
     ir = ir_for(binary, (track, style), dpr=1.5)
     line = ir['track']['lines'][0]
     start, end = line['display_start_ms'], line['display_end_ms']
     times = sorted(set(TIMES + [max(start-1, 0), start, start+250, end-1, end]))
-    with NativeRendererProcess() as process:
-        _, raw = _render_g1_frames(process, style, tuple(times), force_warp=False, track=track,
+    with SkiaRasterReference() as process:
+        _, raw = render_raster_reference(process, style, tuple(times), force_warp=False, track=track,
                                    width=640, height=360, dpr=1.5, realization_enabled=False)
     reference = [np.frombuffer(p, np.uint8).reshape(540, 960, 4) for p in raw]
     results = []
@@ -1369,16 +1356,15 @@ def test_invalid_symbol_sprite_does_not_replace_scene(binary, project, mutation)
     assert np.array_equal(before, after)
 
 
-@pytest.mark.skipif(sys.platform != 'win32', reason='Actual Direct2D GPU reference')
 @pytest.mark.parametrize('kind,speed,crop', [('note', 0, False), ('note', -300, True),
                                              ('heart', 0, False), ('heart', 320, False)])
-def test_singing_symbol_matches_actual_d2d_and_gpu_raster(binary, project, kind, speed, crop):
-    from test_subtitle_render_gpu_backend import _render_g1_frames
+def test_singing_symbol_matches_gpu_raster(binary, project, kind, speed, crop):
+    from skia_reference import render_raster_reference
 
     track, style = star_tempo(project, kind, speed, crop)
     times = [199, 400, 600, 750, 1100, 1500, 1820, 1999, 2000, 2200, 2900, 3000]
-    with NativeRendererProcess() as process:
-        _, raw = _render_g1_frames(process, style, tuple(times), force_warp=False, track=track,
+    with SkiaRasterReference() as process:
+        _, raw = render_raster_reference(process, style, tuple(times), force_warp=False, track=track,
                                    width=640, height=360, dpr=1.5, realization_enabled=False)
     reference = [np.frombuffer(p, np.uint8).reshape(540, 960, 4) for p in raw]
     ir = ir_for(binary, (track, style), dpr=1.5)
@@ -1390,10 +1376,10 @@ def test_singing_symbol_matches_actual_d2d_and_gpu_raster(binary, project, kind,
         assert np.array_equal(frames[times.index(1100)], frames[-1])
         results.append(frames[:-1])
     active = 0
-    for time, d2d, gpu, raster in zip(times, reference, *results, strict=True):
-        assert_particle_region(d2d, gpu, (kind, speed, crop, time), check_contour=False)
+    for time, raster_ref, gpu, raster in zip(times, reference, *results, strict=True):
+        assert_particle_region(raster_ref, gpu, (kind, speed, crop, time), check_contour=False)
         assert_particle_region(gpu, raster, (kind, speed, crop, time, 'raster'), check_contour=False)
-        active += bool((blue_coverage(d2d) > 60).any())
+        active += bool((blue_coverage(raster_ref) > 60).any())
     assert active >= 3
 
 
@@ -1459,16 +1445,15 @@ def test_invalid_ripple_preserves_previous_scene(binary, project, mutation):
     assert np.array_equal(before, after)
 
 
-@pytest.mark.skipif(sys.platform != 'win32', reason='Actual Direct2D GPU reference')
 @pytest.mark.parametrize('speed,crop', [(0, False), (-300, True)])
-def test_singing_ripple_matches_actual_d2d_and_gpu_raster(binary, project, speed, crop):
-    from test_subtitle_render_gpu_backend import _render_g1_frames
+def test_singing_ripple_matches_gpu_raster(binary, project, speed, crop):
+    from skia_reference import render_raster_reference
 
     track, style = star_tempo(project, 'ripple', speed, crop)
     style = replace(style, karaoke_colors=colors('#00000000', '#00000000'))
     times = [199, 240, 349, 351, 450, 499, 501, 650, 750, 1100, 1500, 1999, 2000, 2600]
-    with NativeRendererProcess() as process:
-        _, raw = _render_g1_frames(process, style, tuple(times), force_warp=False, track=track,
+    with SkiaRasterReference() as process:
+        _, raw = render_raster_reference(process, style, tuple(times), force_warp=False, track=track,
                                    width=640, height=360, dpr=1.5, realization_enabled=False)
     reference = [np.frombuffer(p, np.uint8).reshape(540, 960, 4) for p in raw]
     ir = ir_for(binary, (track, style), dpr=1.5)
@@ -1478,16 +1463,16 @@ def test_singing_ripple_matches_actual_d2d_and_gpu_raster(binary, project, speed
             configure(process, ir)
             frames, _ = collect(process, times)
         results.append(frames)
-    for time, d2d, gpu, raster in zip(times, reference, *results, strict=True):
+    for time, raster_ref, gpu, raster in zip(times, reference, *results, strict=True):
         sample = ('ripple', speed, crop, time)
-        assert_thin_particle_contours(d2d, gpu, sample)
+        assert_thin_particle_contours(raster_ref, gpu, sample)
         assert_particle_region(gpu, raster, sample, check_contour=False)
 
 
-def assert_thin_particle_contours(d2d, gpu, sample, *, coverage_epsilon=0):
+def assert_thin_particle_contours(raster_ref, gpu, sample, *, coverage_epsilon=0):
     budget = COMPARISON_BUDGETS['image_categories']['particles']
     threshold = COMPARISON_BUDGETS['low_alpha']['mask_threshold']
-    a, b = blue_coverage(d2d), blue_coverage(gpu)
+    a, b = blue_coverage(raster_ref), blue_coverage(gpu)
     assert a.any() == b.any(), sample
     if not a.any():
         return
@@ -1506,7 +1491,7 @@ def assert_thin_particle_contours(d2d, gpu, sample, *, coverage_epsilon=0):
         windows = np.lib.stride_tricks.sliding_window_view(rgba, (3, 3), axis=(0, 1))
         return windows.mean(axis=(-2, -1))
 
-    reference, candidate = local_coverage(d2d), local_coverage(gpu)
+    reference, candidate = local_coverage(raster_ref), local_coverage(gpu)
     ma, mb = reference[..., 2] > threshold, candidate[..., 2] > threshold
     union = ma | mb
     if union.any():
@@ -1553,16 +1538,15 @@ def test_singing_falling_spritemap_replays_each_shape(binary, project, target, k
         }, sort_keys=True), encoding='utf-8')
 
 
-@pytest.mark.skipif(sys.platform != 'win32', reason='Actual Direct2D GPU reference')
 @pytest.mark.parametrize('kind,speed,crop', [('petal', 0, False), ('feather', -250, True),
                                              ('snow', 0, False), ('snow_solid', 250, False)])
-def test_singing_falling_matches_actual_d2d_and_gpu_raster(binary, project, kind, speed, crop):
-    from test_subtitle_render_gpu_backend import _render_g1_frames
+def test_singing_falling_matches_gpu_raster(binary, project, kind, speed, crop):
+    from skia_reference import render_raster_reference
 
     track, style = star_tempo(project, kind, speed, crop)
     times = [199, 450, 550, 750, 1100, 1500, 1820, 1999, 2000, 2200, 2600, 3000]
-    with NativeRendererProcess() as process:
-        _, raw = _render_g1_frames(process, style, tuple(times), force_warp=False, track=track,
+    with SkiaRasterReference() as process:
+        _, raw = render_raster_reference(process, style, tuple(times), force_warp=False, track=track,
                                    width=640, height=360, dpr=1.5, realization_enabled=False)
     reference = [np.frombuffer(p, np.uint8).reshape(540, 960, 4) for p in raw]
     ir = ir_for(binary, (track, style), dpr=1.5)
@@ -1573,8 +1557,8 @@ def test_singing_falling_matches_actual_d2d_and_gpu_raster(binary, project, kind
             images, _ = collect(process, times)
         frames.append(images)
     assert sum(blue_coverage(frame).max() > 40 for frame in reference) >= 3
-    for time, d2d, gpu, raster in zip(times, reference, *frames, strict=True):
-        assert_particle_region(d2d, gpu, (kind, speed, crop, time), check_contour=False)
+    for time, raster_ref, gpu, raster in zip(times, reference, *frames, strict=True):
+        assert_particle_region(raster_ref, gpu, (kind, speed, crop, time), check_contour=False)
         if kind == 'snow' and time == 450:
             a, b = blue_coverage(gpu), blue_coverage(raster)
             # At first emergence the dim branches have fewer than 64 occupied
@@ -1630,16 +1614,15 @@ def test_singing_energy_layers_replay_in_burst_order(binary, project, target, ki
         }, sort_keys=True), encoding='utf-8')
 
 
-@pytest.mark.skipif(sys.platform != 'win32', reason='Actual Direct2D GPU reference')
 @pytest.mark.parametrize('kind,speed', [('lightning', 0), ('lightning', -200),
                                        ('flame', 0), ('flame', 200)])
-def test_singing_energy_matches_actual_d2d_and_gpu_raster(binary, project, kind, speed):
-    from test_subtitle_render_gpu_backend import _render_g1_frames
+def test_singing_energy_matches_gpu_raster(binary, project, kind, speed):
+    from skia_reference import render_raster_reference
 
     track, style = energy_source(project, kind, speed)
     times = [290, 400, 580, 740, 950, 1210, 1620, 1900, 2300, 2800, 3000]
-    with NativeRendererProcess() as process:
-        _, raw = _render_g1_frames(process, style, tuple(times), force_warp=False, track=track,
+    with SkiaRasterReference() as process:
+        _, raw = render_raster_reference(process, style, tuple(times), force_warp=False, track=track,
                                    width=640, height=360, dpr=1.5, realization_enabled=False)
     reference = [np.frombuffer(p, np.uint8).reshape(540, 960, 4) for p in raw]
     ir = ir_for(binary, (track, style), dpr=1.5)
@@ -1650,14 +1633,13 @@ def test_singing_energy_matches_actual_d2d_and_gpu_raster(binary, project, kind,
             images, _ = collect(process, times)
         frames.append(images)
     assert sum(blue_coverage(frame).max() > 30 for frame in reference) >= 3
-    for time, d2d, gpu, raster in zip(times, reference, *frames, strict=True):
-        assert_particle_region(d2d, gpu, (kind, speed, time), check_contour=False)
+    for time, raster_ref, gpu, raster in zip(times, reference, *frames, strict=True):
+        assert_particle_region(raster_ref, gpu, (kind, speed, time), check_contour=False)
         assert_particle_region(gpu, raster, (kind, speed, time, 'raster'), check_contour=False)
 
 
-@pytest.mark.skipif(sys.platform != 'win32', reason='Actual Direct2D GPU reference')
 @pytest.mark.parametrize('decoration', ['shadow', 'glow'])
-def test_particle_decoration_gradient_spans_each_sprite_like_d2d_gpu(binary, application, decoration):
+def test_particle_decoration_gradient_spans_each_sprite_like_gpu_raster(binary, application, decoration):
     """Only fill and stroke layers sample a horizontal gradient along the line; decoration spans the sprite."""
     from types import SimpleNamespace
     from krok_helper.subtitle_render.domain.timing import TimingChar, TimingLine, TimingTrack
@@ -1686,7 +1668,7 @@ def test_particle_decoration_gradient_spans_each_sprite_like_d2d_gpu(binary, app
     assert_glow_parity(times, reference, gpu, raster, f'particle_decoration_gradient_{decoration}')
 
 
-def test_scanline_particles_inherit_role_paint_and_match_d2d(binary, project, tmp_path):
+def test_scanline_particles_inherit_role_paint_and_match_gpu_raster(binary, project, tmp_path):
     """Scanline particles with follow/role paints (including outlines, shadow, image) must configure and draw."""
     from krok_helper.subtitle_render.domain.models import SubtitleStyleScheme
     from test_subtitle_skia_image_fills import image_paint, pattern, write_png
@@ -1710,13 +1692,12 @@ def test_scanline_particles_inherit_role_paint_and_match_d2d(binary, project, tm
                     scanline_effect_color_layers='all', custom_style_schemes={'particle': scheme})
     times, dpr = (300, 550, 900, 1300), 2
     refs = None
-    if sys.platform == 'win32':
-        from test_subtitle_render_gpu_backend import _render_g1_frames
+    from skia_reference import render_raster_reference
 
-        with NativeRendererProcess() as process:
-            _, raw = _render_g1_frames(process, style, times, force_warp=False, track=track,
-                                       width=640, height=360, dpr=dpr, realization_enabled=False)
-        refs = [np.frombuffer(p, np.uint8).reshape(360 * dpr, 640 * dpr, 4) for p in raw]
+    with SkiaRasterReference() as process:
+        _, raw = render_raster_reference(process, style, times, force_warp=False, track=track,
+                                   width=640, height=360, dpr=dpr, realization_enabled=False)
+    refs = [np.frombuffer(p, np.uint8).reshape(360 * dpr, 640 * dpr, 4) for p in raw]
     ir = ir_for(binary, (track, style), dpr=dpr)
     assert any(b['kind'] == 'scanline' and 'paint_id' in b for b in ir['track']['lines'][0]['fx_bursts'])
     gpu, raster = render_skia(binary, ir, times)
@@ -1724,7 +1705,7 @@ def test_scanline_particles_inherit_role_paint_and_match_d2d(binary, project, tm
     assert_glow_parity(times, refs, gpu, raster, 'scanline_particle_role_paint', check_p00_edges=True)
 
 
-def test_singing_ripple_with_image_fill_matches_d2d(binary, project, tmp_path):
+def test_singing_ripple_with_image_fill_matches_gpu_raster(binary, project, tmp_path):
     """Ripple particles inheriting an image fill must configure and paint the ring path with the image brush."""
     from krok_helper.subtitle_render.domain.models import SubtitleStyleScheme
     from test_subtitle_skia_image_fills import image_paint, pattern, write_png
@@ -1740,20 +1721,19 @@ def test_singing_ripple_with_image_fill_matches_d2d(binary, project, tmp_path):
                     custom_style_schemes={'particle': scheme})
     times, dpr = (300, 550, 950, 1450), 3
     refs = None
-    if sys.platform == 'win32':
-        from test_subtitle_render_gpu_backend import _render_g1_frames
+    from skia_reference import render_raster_reference
 
-        with NativeRendererProcess() as process:
-            _, raw = _render_g1_frames(process, style, times, force_warp=False, track=track,
-                                       width=640, height=360, dpr=dpr, realization_enabled=False)
-        refs = [np.frombuffer(p, np.uint8).reshape(360 * dpr, 640 * dpr, 4) for p in raw]
+    with SkiaRasterReference() as process:
+        _, raw = render_raster_reference(process, style, times, force_warp=False, track=track,
+                                   width=640, height=360, dpr=dpr, realization_enabled=False)
+    refs = [np.frombuffer(p, np.uint8).reshape(360 * dpr, 640 * dpr, 4) for p in raw]
     ir = ir_for(binary, (track, style), dpr=dpr)
     assert {'p07_ripple_singing_paints', 'p07_singing_sprite_images'} <= set(ir['required_features'])
     gpu, raster = render_skia(binary, ir, times)
     assert any(np.count_nonzero(frame[..., 3] > 30) > 100 for frame in gpu)
     alpha_cov = lambda frame: frame[..., 3].astype(float)
     for time, vulkan, cpu, oracle in zip(times, gpu, raster, refs or gpu, strict=True):
-        assert_particle_region(oracle, vulkan, ('ripple_image_fill', time, 'D2D'), coverage=alpha_cov)
+        assert_particle_region(oracle, vulkan, ('ripple_image_fill', time, 'reference'), coverage=alpha_cov)
         assert_particle_region(vulkan, cpu, ('ripple_image_fill', time, 'Raster'), coverage=alpha_cov)
 
 

@@ -2,7 +2,6 @@
 from dataclasses import replace
 import copy
 import json
-import sys
 
 import numpy as np
 import pytest
@@ -13,8 +12,8 @@ from test_subtitle_skia_protocol import collect, selection
 from test_subtitle_skia_protocol import test_actual_g5_preview_uses_skia_even_when_gpu_off as run_preview
 from test_subtitle_skia_protocol import test_product_export_short_mp4_uses_skia as run_mp4
 from test_subtitle_skia_roles import colors
-from krok_helper.subtitle_render.native.backend import NativeRendererProcess
-from krok_helper.subtitle_render.native.backend import NativeRendererError
+from skia_reference import SkiaRasterReference
+from krok_helper.subtitle_render.native.sidecar import NativeRendererError
 from krok_helper.subtitle_render.native.skia_backend import SkiaRendererProcess
 from krok_helper.subtitle_render.domain.models import SubtitleStyleScheme
 
@@ -44,15 +43,14 @@ def bands(frame):
     return [v for v in np.split(ys, np.flatnonzero(np.diff(ys) > 1)+1) if len(v)]
 
 
-@pytest.mark.skipif(sys.platform != 'win32', reason='Actual Direct2D GPU reference')
 @pytest.mark.parametrize('kind', ['leading', 'all_zero'])
 def test_actual_gpu_initial_zero_no_wipe_can_draw_both_stacks(mark_source, kind, tmp_path):
     """Record the singular GPU boundary; do not assume exclusive alpha here."""
-    from test_subtitle_render_gpu_backend import _render_g1_frames
+    from skia_reference import render_raster_reference
     track, style, _ = zero_reading(mark_source, kind, translucent=True)
     times = [199, 200, 201, 1900]
-    with NativeRendererProcess() as process:
-        _, raw = _render_g1_frames(process, style, tuple(times), force_warp=False, track=track,
+    with SkiaRasterReference() as process:
+        _, raw = render_raster_reference(process, style, tuple(times), force_warp=False, track=track,
                                    width=900, height=600, dpr=1, realization_enabled=False)
     frames = [np.frombuffer(p, np.uint8).reshape(600, 900, 4) for p in raw]
     observations = []
@@ -80,18 +78,17 @@ KINDS = ['leading', 'trailing', 'interior', 'leading_pair', 'all_zero']
 TIMES = [199, 200, 201, 599, 600, 601, 999, 1000, 1001, 1699, 1700, 1701, 1900]
 
 
-@pytest.mark.skipif(sys.platform != 'win32', reason='Actual Direct2D GPU reference')
 @pytest.mark.parametrize('kind', KINDS)
 @pytest.mark.parametrize('lower', [False, True], ids=['upper', 'both'])
 @pytest.mark.parametrize('mode', ['reading_units', 'checkpoint_segments'])
 @pytest.mark.parametrize('semantics', ['legacy', 'n3_1074'])
 @pytest.mark.parametrize('dpr', [1, 1.5])
-def test_zero_ruby_matches_actual_d2d_gpu(binary, mark_source, kind, lower, mode, semantics, dpr):
-    from test_subtitle_render_gpu_backend import _render_g1_frames
+def test_zero_ruby_matches_gpu_raster(binary, mark_source, kind, lower, mode, semantics, dpr):
+    from skia_reference import render_raster_reference
     track, style, resolve = zero_reading(mark_source, kind, lower=lower, mode=mode, translucent=True)
     style = replace(style, layout_semantics=semantics)
-    with NativeRendererProcess() as process:
-        _, raw = _render_g1_frames(process, style, tuple(TIMES), force_warp=False, track=track,
+    with SkiaRasterReference() as process:
+        _, raw = render_raster_reference(process, style, tuple(TIMES), force_warp=False, track=track,
                                    width=900, height=600, dpr=dpr, realization_enabled=False)
     refs = [np.frombuffer(p, np.uint8).reshape(round(600*dpr), round(900*dpr), 4) for p in raw]
     with SkiaRendererProcess(binary, selection=selection('gpu')) as process:
@@ -221,10 +218,9 @@ def test_inline_role_geometry_and_paints_keep_zero_ruby_clock(binary, mark_sourc
         assert np.max(abs(frames[3][y, x].astype(int)-after)) <= 1
 
 
-@pytest.mark.skipif(sys.platform != 'win32', reason='Actual Direct2D GPU reference')
 @pytest.mark.parametrize('kind', ['leading_mark', 'all_zero_mark'])
 @pytest.mark.parametrize('lower', [False, True])
 @pytest.mark.parametrize('dpr', [1, 1.5])
 def test_zero_advance_standalone_marks_keep_the_gpu_endpoint(binary, mark_source, kind, lower, dpr):
-    test_zero_ruby_matches_actual_d2d_gpu(binary, mark_source, kind, lower,
+    test_zero_ruby_matches_gpu_raster(binary, mark_source, kind, lower,
                                         'reading_units', 'n3_1074', dpr)

@@ -2,7 +2,6 @@
 import copy
 from dataclasses import replace
 import json
-import sys
 
 import numpy as np
 import pytest
@@ -13,7 +12,8 @@ from test_subtitle_skia_line_fade import (
 from test_subtitle_skia_reverse import source as clock_source
 from test_subtitle_skia_sing_particles import assert_particle_region, assert_thin_particle_contours, blue_coverage
 from krok_helper.subtitle_render.domain.timing import LineAnimationOverride
-from krok_helper.subtitle_render.native.backend import NativeRendererError, NativeRendererProcess
+from krok_helper.subtitle_render.native.sidecar import NativeRendererError
+from skia_reference import SkiaRasterReference
 from krok_helper.subtitle_render.native.skia_backend import SkiaRendererProcess
 
 
@@ -89,16 +89,15 @@ def test_invalid_falling_transition_keeps_scene(binary, project, mutation):
     assert np.array_equal(before, after)
 
 
-@pytest.mark.skipif(sys.platform != 'win32', reason='Actual Direct2D GPU reference')
 @pytest.mark.parametrize('kind,speed', [('petal', 0), ('feather', 0), ('snow', 0), ('snow_solid', -150)])
-def test_falling_transitions_match_actual_d2d_and_gpu_raster(binary, project, kind, speed):
-    from test_subtitle_render_gpu_backend import _render_g1_frames
+def test_falling_transitions_match_gpu_raster(binary, project, kind, speed):
+    from skia_reference import render_raster_reference
 
     track, style = falling_source(project, kind, speed)
     ir = ir_for(binary, (track, style), dpr=1.5)
     times = window_samples(ir)
-    with NativeRendererProcess() as process:
-        _, raw = _render_g1_frames(process, style, tuple(times), force_warp=False, track=track,
+    with SkiaRasterReference() as process:
+        _, raw = render_raster_reference(process, style, tuple(times), force_warp=False, track=track,
                                    width=640, height=360, dpr=1.5, realization_enabled=False)
     reference = [np.frombuffer(p, np.uint8).reshape(540, 960, 4) for p in raw]
     results = []
@@ -112,14 +111,14 @@ def test_falling_transitions_match_actual_d2d_and_gpu_raster(binary, project, ki
                if t < source['display_start_ms'])
     assert any(blue_coverage(ref).max() > 20 for t, ref in zip(times, reference, strict=True)
                if t >= source['display_end_ms'])
-    for t, d2d, gpu, raster in zip(times, reference, *results, strict=True):
+    for t, raster_ref, gpu, raster in zip(times, reference, *results, strict=True):
         sample = ('falling_transition', kind, t)
         if kind == 'snow' or (kind, t) == ('feather', 930):
             # Thin rotated branches and a single feather tip cross the
             # occupancy threshold. Preserve raw mass and compare local coverage.
-            assert_thin_particle_contours(d2d, gpu, sample, coverage_epsilon=4 if kind == 'snow' else 2)
+            assert_thin_particle_contours(raster_ref, gpu, sample, coverage_epsilon=4 if kind == 'snow' else 2)
         else:
-            assert_particle_region(d2d, gpu, sample, check_contour=False)
+            assert_particle_region(raster_ref, gpu, sample, check_contour=False)
         assert_particle_region(gpu, raster, ('falling_transition', kind, t, 'raster'), check_contour=False)
 
 
@@ -168,13 +167,12 @@ def test_particle_transition_rows_keep_independent_clocks(binary, project):
     assert any(blue_coverage(frame).max() > 20 for frame in gpu[6:])
     assert not gpu[5].any()
     reference = None
-    if sys.platform == 'win32':
-        from test_subtitle_render_gpu_backend import _render_g1_frames
+    from skia_reference import render_raster_reference
 
-        with NativeRendererProcess() as process:
-            _, raw = _render_g1_frames(process, style, times, force_warp=False, track=track,
-                                       width=640, height=360, dpr=1.5, realization_enabled=False)
-        reference = [np.frombuffer(frame, np.uint8).reshape(540, 960, 4) for frame in raw]
+    with SkiaRasterReference() as process:
+        _, raw = render_raster_reference(process, style, times, force_warp=False, track=track,
+                                   width=640, height=360, dpr=1.5, realization_enabled=False)
+    reference = [np.frombuffer(frame, np.uint8).reshape(540, 960, 4) for frame in raw]
     for index, time in enumerate(times):
         assert_particle_region(gpu[index], raster[index], ('particle_rows', time, 'raster'), check_contour=False)
         if reference is not None:
@@ -217,16 +215,15 @@ def test_particle_transitions_keep_symbol_windows_and_replay(binary, project, en
         }, sort_keys=True), encoding='utf-8')
 
 
-@pytest.mark.skipif(sys.platform != 'win32', reason='Actual Direct2D GPU reference')
 @pytest.mark.parametrize('entry,exit_,kinds', SYMBOL_MODES)
-def test_symbol_transitions_match_actual_d2d_and_gpu_raster(binary, project, entry, exit_, kinds):
-    from test_subtitle_render_gpu_backend import _render_g1_frames
+def test_symbol_transitions_match_gpu_raster(binary, project, entry, exit_, kinds):
+    from skia_reference import render_raster_reference
 
     track, style = symbol_source(project, entry, exit_)
     ir = ir_for(binary, (track, style), dpr=1.5)
     times = symbol_window_samples(ir)
-    with NativeRendererProcess() as process:
-        _, raw = _render_g1_frames(process, style, tuple(times), force_warp=False, track=track,
+    with SkiaRasterReference() as process:
+        _, raw = render_raster_reference(process, style, tuple(times), force_warp=False, track=track,
                                    width=640, height=360, dpr=1.5, realization_enabled=False)
     reference = [np.frombuffer(p, np.uint8).reshape(540, 960, 4) for p in raw]
     actual = []
@@ -235,12 +232,12 @@ def test_symbol_transitions_match_actual_d2d_and_gpu_raster(binary, project, ent
             configure(process, ir)
             frames, _ = collect(process, times)
         actual.append(frames)
-    for t, d2d, gpu, raster in zip(times, reference, *actual, strict=True):
+    for t, raster_ref, gpu, raster in zip(times, reference, *actual, strict=True):
         sample = ('symbol_transition', entry, t)
         if entry == 'ripple':
-            assert_thin_particle_contours(d2d, gpu, sample)
+            assert_thin_particle_contours(raster_ref, gpu, sample)
         else:
-            assert_particle_region(d2d, gpu, sample, check_contour=False)
+            assert_particle_region(raster_ref, gpu, sample, check_contour=False)
         assert_particle_region(gpu, raster, (*sample, 'raster'), check_contour=False)
 
 
@@ -349,10 +346,9 @@ def test_energy_companion_keeps_scene_after_missing_capability(binary, project, 
     assert np.array_equal(frames, replay[::-1]) and all(frame.any() for frame in frames)
 
 
-@pytest.mark.skipif(sys.platform != 'win32', reason='Actual Direct2D GPU reference')
 @pytest.mark.parametrize('companion', ['fade', 'stars'])
-def test_energy_companion_matches_actual_d2d_gpu(binary, project, companion):
-    from test_subtitle_render_gpu_backend import _render_g1_frames
+def test_energy_companion_matches_gpu_raster(binary, project, companion):
+    from skia_reference import render_raster_reference
     from test_subtitle_skia_outline_ruby import render_skia
 
     track, style = energy_companion_source(project, companion)
@@ -363,8 +359,8 @@ def test_energy_companion_matches_actual_d2d_gpu(binary, project, companion):
     control = replace(style, exit_anim='none') if companion == 'fade' else replace(style, sing_fx='none')
     references = []
     for look in (style, control):
-        with NativeRendererProcess() as process:
-            _, raw = _render_g1_frames(process, look, times, force_warp=False, track=track,
+        with SkiaRasterReference() as process:
+            _, raw = render_raster_reference(process, look, times, force_warp=False, track=track,
                                        width=640, height=360, realization_enabled=False)
         references.append([np.frombuffer(frame, np.uint8).reshape(360, 640, 4) for frame in raw])
     reference, bare = references
@@ -396,9 +392,8 @@ def test_outlined_energy_transition_keeps_scene_after_missing_capability(binary,
     assert np.array_equal(frames, replay[::-1]) and all(frame.any() for frame in frames)
 
 
-@pytest.mark.skipif(sys.platform != 'win32', reason='Actual Direct2D GPU reference')
-def test_outlined_energy_transitions_match_actual_d2d_gpu(binary, project):
-    from test_subtitle_render_gpu_backend import _render_g1_frames
+def test_outlined_energy_transitions_match_gpu_raster(binary, project):
+    from skia_reference import render_raster_reference
     from test_subtitle_skia_outline_ruby import render_skia
 
     track, style = outlined_energy_source(project)
@@ -408,8 +403,8 @@ def test_outlined_energy_transitions_match_actual_d2d_gpu(binary, project):
     times = (start + 150, start + 450, 2100, end - 150, end - 20, end + 40)
     frames = []
     for look in (style, replace(style, stroke_width_px=0, stroke2_enabled=False)):
-        with NativeRendererProcess() as process:
-            _, raw = _render_g1_frames(process, look, times, force_warp=False, track=track,
+        with SkiaRasterReference() as process:
+            _, raw = render_raster_reference(process, look, times, force_warp=False, track=track,
                                        width=640, height=360, realization_enabled=False)
         frames.append([np.frombuffer(frame, np.uint8).reshape(360, 640, 4) for frame in raw])
     reference, bare = frames
@@ -422,16 +417,15 @@ def test_outlined_energy_transitions_match_actual_d2d_gpu(binary, project):
                                coverage=alpha_coverage)
 
 
-@pytest.mark.skipif(sys.platform != 'win32', reason='Actual Direct2D GPU reference')
 @pytest.mark.parametrize('entry,exit_', ENERGY_MODES)
-def test_energy_transitions_match_actual_d2d_and_gpu_raster(binary, project, entry, exit_):
-    from test_subtitle_render_gpu_backend import _render_g1_frames
+def test_energy_transitions_match_gpu_raster(binary, project, entry, exit_):
+    from skia_reference import render_raster_reference
 
     track, style = symbol_source(project, entry, exit_)
     ir = ir_for(binary, (track, style), dpr=1.5)
     times = energy_window_samples(ir)
-    with NativeRendererProcess() as process:
-        _, raw = _render_g1_frames(process, style, tuple(times), force_warp=False, track=track,
+    with SkiaRasterReference() as process:
+        _, raw = render_raster_reference(process, style, tuple(times), force_warp=False, track=track,
                                    width=640, height=360, dpr=1.5, realization_enabled=False)
     reference = [np.frombuffer(p, np.uint8).reshape(540, 960, 4) for p in raw]
     actual = []
@@ -442,9 +436,9 @@ def test_energy_transitions_match_actual_d2d_and_gpu_raster(binary, project, ent
         actual.append(frames)
     end = ir['track']['lines'][0]['display_end_ms']
     assert any(ref[..., 3].any() for t, ref in zip(times, reference, strict=True) if t >= end)
-    for t, d2d, gpu, raster in zip(times, reference, *actual, strict=True):
+    for t, raster_ref, gpu, raster in zip(times, reference, *actual, strict=True):
         sample = ('energy_transition', entry, exit_, t)
         # Blue fire/bolt layers, then the whole composed frame (text body and every companion layer).
-        assert_particle_region(d2d, gpu, sample, check_contour=False)
-        assert_particle_region(d2d, gpu, (*sample, 'alpha'), check_contour=False, coverage=alpha_coverage)
+        assert_particle_region(raster_ref, gpu, sample, check_contour=False)
+        assert_particle_region(raster_ref, gpu, (*sample, 'alpha'), check_contour=False, coverage=alpha_coverage)
         assert_particle_region(gpu, raster, (*sample, 'raster'), check_contour=False, coverage=alpha_coverage)

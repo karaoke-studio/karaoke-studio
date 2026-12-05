@@ -240,7 +240,7 @@ def test_direct_updates_match_fresh_scene_pixels(binary, scene, target, dpr):
 
 @pytest.mark.parametrize('target', ['raster', 'gpu'])
 def test_lost_native_base_retries_full_and_invalid_update_preserves_frame(binary, scene, target):
-    from krok_helper.subtitle_render.native.backend import NativeRendererError
+    from krok_helper.subtitle_render.native.sidecar import NativeRendererError
     track, style = scene
     with SkiaRendererProcess(binary, selection=selection(target)) as process:
         initial = process.configure(track, style, width=640, height=360, fps=60)

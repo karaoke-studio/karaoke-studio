@@ -8,9 +8,10 @@ import numpy as np
 import pytest
 from PyQt6.QtGui import QFontDatabase
 
-from test_subtitle_skia_vertical import GPU, application, binary, project, vertical_ruby_source
+from test_subtitle_skia_vertical import application, binary, project, vertical_ruby_source
 from test_subtitle_skia_rtl_flow import collect, configure, ir_for, selection, kana
-from krok_helper.subtitle_render.native.backend import NativeRendererError, NativeRendererProcess
+from krok_helper.subtitle_render.native.sidecar import NativeRendererError
+from skia_reference import SkiaRasterReference
 from krok_helper.subtitle_render.native.skia_backend import SkiaRendererProcess
 
 
@@ -1193,7 +1194,6 @@ def test_vertical_no_wipe_decoration_changes_at_reading_end(binary, project, tar
     assert blue[0] < blue[1] and blue[1] == blue[2]
 
 
-@GPU
 @pytest.mark.parametrize('semantics', ['legacy', 'n3_1074'])
 @pytest.mark.parametrize('before,after', [('glow', 'glow'), ('shadow', 'shadow'),
                                          ('shadow', 'glow'), ('glow', 'shadow')],
@@ -1261,7 +1261,6 @@ def ink_bounds(mask):
     return np.array([x.min(), y.min(), x.max(), y.max()]) if x.size else np.array([])
 
 
-@GPU
 @pytest.mark.parametrize('span, reading, style_name, dpr, pause, no_wipe', [
     ((0, 1), '字漢', 'legacy', 1, False, False),
     ((1, 3), '字漢字', 'n3_1074', 1.5, False, False),
@@ -1269,16 +1268,16 @@ def ink_bounds(mask):
     ((1, 3), '字漢', 'legacy', 1, True, True),
 ])
 def test_vertical_ruby_multiple_units_match_actual_gpu(binary, project, span, reading, style_name, dpr, pause, no_wipe):
-    from test_subtitle_render_gpu_backend import _render_g1_frames
+    from skia_reference import render_raster_reference
 
     if 'Meiryo' not in QFontDatabase.families():
-        pytest.skip('Meiryo is required for the actual Direct2D ruby allowance')
+        pytest.skip('Meiryo is required for the ruby allowance')
     track, style = vertical_ruby_source(project, span=span, reading=reading, family='Meiryo')
     track = with_pause(track) if pause else track
     style = replace(style, layout_semantics=style_name, karaoke_anim='no_wipe' if no_wipe else 'none')
     times = (199, 350, 399, 400, 450, 599, 600, 601, 799, 800, 900, 1099, 1100, 1200, 1399, 1400, 2200)
-    with NativeRendererProcess() as process:
-        _, raw = _render_g1_frames(process, style, times, force_warp=False, track=track,
+    with SkiaRasterReference() as process:
+        _, raw = render_raster_reference(process, style, times, force_warp=False, track=track,
                                    width=640, height=360, dpr=dpr, realization_enabled=False)
     reference = [np.frombuffer(p, np.uint8).reshape(round(360*dpr), round(640*dpr), 4) for p in raw]
     ir = ir_for(binary, (track, style), dpr=dpr)

@@ -9,7 +9,7 @@ from krok_helper.subtitle_render.engine.text.skia_width import cell_geometry
 from krok_helper.subtitle_render.native.skia_text import SkiaTextMetricsProcess
 from krok_helper.subtitle_render.native.skia_fonts import resolve_skia_font
 from krok_helper.subtitle_render.engine.render.skia_ir import build_skia_render_ir
-from krok_helper.subtitle_render.native.backend import NativeRendererError
+from krok_helper.subtitle_render.native.sidecar import NativeRendererError
 from krok_helper.subtitle_render.native.protocol import apply_resolved_font_faces
 from krok_helper.subtitle_render.native.skia_backend import SkiaRendererProcess
 from test_subtitle_skia_protocol import collect, selection

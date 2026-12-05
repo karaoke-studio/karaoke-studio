@@ -1,7 +1,6 @@
 """Page-wide SmartHorizon from canonical widths, independent of visibility."""
 from dataclasses import replace
 import json
-import sys
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -18,7 +17,8 @@ from krok_helper.subtitle_render.engine.layout.page.skia_smart_horizontal import
 from krok_helper.subtitle_render.engine.layout.display.skia_collision import SkiaCollisionGeometry
 from krok_helper.subtitle_render.engine.layout.line.style import style_for_line
 from krok_helper.subtitle_render.engine.text.skia_metrics import measure_track
-from krok_helper.subtitle_render.native.backend import NativeRendererError, NativeRendererProcess
+from krok_helper.subtitle_render.native.sidecar import NativeRendererError
+from skia_reference import SkiaRasterReference
 from krok_helper.subtitle_render.native.skia_backend import SkiaRendererProcess
 from krok_helper.subtitle_render.native.skia_fonts import resolve_skia_font
 from krok_helper.subtitle_render.native.skia_text import SkiaTextMetricsProcess
@@ -166,17 +166,16 @@ def test_smart_gpu_raster_and_seek_share_final_geometry(binary,smart,semantics,m
     assert delta.mean()<.15 and np.mean(np.max(delta,axis=-1)>16)<.003
 
 
-@pytest.mark.skipif(sys.platform!='win32',reason='Direct2D GPU comparison')
 @pytest.mark.parametrize('semantics',['legacy','n3_1074'])
 @pytest.mark.parametrize('mode',['center_position','equal_margins'])
-def test_smart_page_geometry_matches_d2d_gpu(binary,smart,semantics,mode):
-    from test_subtitle_render_gpu_backend import _render_g1_frames
+def test_smart_page_geometry_matches_gpu_raster(binary,smart,semantics,mode):
+    from skia_reference import render_raster_reference
     track,style=smart
-    with NativeRendererProcess() as d2d, SkiaRendererProcess(binary,selection=selection('gpu')) as skia:
+    with SkiaRasterReference() as raster_ref, SkiaRendererProcess(binary,selection=selection('gpu')) as skia:
         for count in (3,2,1):
             source=replace(track,lines=track.lines[:count])
             appearance=replace(style,layout_semantics=semantics,smart_horizontal=mode)
-            _,raw=_render_g1_frames(d2d,appearance,(10000,),force_warp=False,track=source,width=641,height=720)
+            _,raw=render_raster_reference(raster_ref,appearance,(10000,),force_warp=False,track=source,width=641,height=720)
             skia.configure(source,appearance,width=641,height=720,fps=60)
             frames,_=collect(skia,[10000])
             def boxes(p):
@@ -192,18 +191,17 @@ def test_smart_page_geometry_matches_d2d_gpu(binary,smart,semantics,mode):
             assert np.max(np.abs(np.array(a)-np.array(b)))<=1,(semantics,mode,count,a,b)
 
 
-@pytest.mark.skipif(sys.platform!='win32',reason='Installed Windows fonts and Direct2D comparison')
 @pytest.mark.parametrize('semantics',['legacy','n3_1074'])
 @pytest.mark.parametrize('mode',['center_position','equal_margins'])
-def test_smart_mixed_installed_fonts_match_d2d_gpu(binary,smart,semantics,mode):
+def test_smart_mixed_installed_fonts_match_gpu_raster(binary,smart,semantics,mode):
     if not Path('C:/Windows/Fonts/meiryo.ttc').is_file():pytest.skip('Meiryo fixture')
-    from test_subtitle_render_gpu_backend import _render_g1_frames
+    from skia_reference import render_raster_reference
     track,style=smart
     lead=replace(style.custom_style_schemes['lead'],font_family='Meiryo',font_family_latin='Arial')
     style=replace(style,font_family='Meiryo',font_family_latin='Arial',custom_style_schemes={'lead':lead},
                   layout_semantics=semantics,smart_horizontal=mode)
-    with NativeRendererProcess() as d2d:
-        _,raw=_render_g1_frames(d2d,style,(10000,),force_warp=False,track=track,width=641,height=720)
+    with SkiaRasterReference() as raster_ref:
+        _,raw=render_raster_reference(raster_ref,style,(10000,),force_warp=False,track=track,width=641,height=720)
     with SkiaRendererProcess(binary,selection=selection('gpu')) as skia:
         skia.configure(track,style,width=641,height=720,fps=60)
         frames,_=collect(skia,[10000])

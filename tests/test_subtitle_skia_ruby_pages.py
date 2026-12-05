@@ -5,7 +5,6 @@ the product assertion also verifies the integrated upper-ruby placement.
 """
 from dataclasses import replace
 import json
-import sys
 
 import numpy as np
 import pytest
@@ -19,7 +18,7 @@ from krok_helper.subtitle_render.engine.layout.line.skia_geometry import positio
 from krok_helper.subtitle_render.engine.layout.plan.skia_plan import prepare_skia_layout
 from krok_helper.subtitle_render.engine.render.render_ir import build_render_ir
 from krok_helper.subtitle_render.engine.render.skia_ir import build_skia_render_ir
-from krok_helper.subtitle_render.native.backend import NativeRendererProcess
+from skia_reference import SkiaRasterReference
 from krok_helper.subtitle_render.native.protocol import apply_resolved_font_faces
 from krok_helper.subtitle_render.native.skia_backend import SkiaRendererProcess
 from krok_helper.subtitle_render.native.skia_fonts import resolve_skia_font
@@ -220,19 +219,18 @@ def test_prepared_main_geometry_draws_and_product_ruby_uses_same_placement(binar
             (c['origin_x'], c['baseline_y']) for c in actual['cells']]
 
 
-@pytest.mark.skipif(sys.platform != 'win32', reason='Direct2D GPU reference is Windows-only')
 @pytest.mark.parametrize('semantics', ['legacy', 'n3_1074'])
 @pytest.mark.parametrize('mode', ['none', 'center_position', 'equal_margins'])
-def test_ruby_page_main_ink_matches_actual_d2d_gpu(binary, pages, semantics, mode):
-    from test_subtitle_render_gpu_backend import _render_g1_frames
+def test_ruby_page_main_ink_matches_gpu_raster(binary, pages, semantics, mode):
+    from skia_reference import render_raster_reference
     from krok_helper.subtitle_render.domain.paint import KaraokeColors, KaraokeColorState, PaintFill
     track, style = pages
     transparent = KaraokeColorState(text=PaintFill(color='#00000000'))
     style = replace(style, layout_semantics=semantics, smart_horizontal=mode, ruby_colors_follow_main=False,
                     ruby_karaoke_colors=KaraokeColors(before=transparent, after=transparent))
     prepared = prepare(binary, track, style)
-    with NativeRendererProcess() as d2d:
-        _, reference = _render_g1_frames(d2d, style, (10000,), force_warp=False,
+    with SkiaRasterReference() as raster_ref:
+        _, reference = render_raster_reference(raster_ref, style, (10000,), force_warp=False,
                                         track=track, width=641, height=720)
     with SkiaRendererProcess(binary, selection=selection('gpu')) as process:
         process._send({'cmd': 'configure', 'ir': main_probe_ir(track, style, prepared)})

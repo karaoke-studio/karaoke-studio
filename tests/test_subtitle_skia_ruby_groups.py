@@ -3,7 +3,6 @@ import copy
 from dataclasses import replace
 import json
 from pathlib import Path
-import sys
 
 import numpy as np
 import pytest
@@ -15,7 +14,8 @@ from krok_helper.subtitle_render.domain.paint import KaraokeColors, KaraokeColor
 from krok_helper.subtitle_render.engine.render.render_ir import build_render_ir
 from krok_helper.subtitle_render.engine.render.skia_ruby_ir import prepared_ruby_layout
 from krok_helper.subtitle_render.native.protocol import apply_resolved_font_faces
-from krok_helper.subtitle_render.native.backend import NativeRendererProcess, NativeRendererError
+from krok_helper.subtitle_render.native.sidecar import NativeRendererError
+from skia_reference import SkiaRasterReference
 from krok_helper.subtitle_render.native.skia_backend import SkiaRendererProcess
 from krok_helper.subtitle_render.sources.sug import timing_track_from_sug_project
 
@@ -274,20 +274,19 @@ def test_bad_final_ruby_preserves_the_previous_scene(binary, reading, mutation):
     assert np.array_equal(before[0], after[0])
 
 
-@pytest.mark.skipif(sys.platform != 'win32', reason='Direct2D GPU reference is Windows-only')
 @pytest.mark.parametrize('semantics', ['legacy', 'n3_1074'])
 @pytest.mark.parametrize('mode', ['reading_units', 'checkpoint_segments'])
 @pytest.mark.parametrize('visible_main', [False, True])
-def test_final_ruby_group_matches_actual_d2d_gpu(binary, reading, semantics, mode, visible_main):
-    from test_subtitle_render_gpu_backend import _render_g1_frames
+def test_final_ruby_group_matches_gpu_raster(binary, reading, semantics, mode, visible_main):
+    from skia_reference import render_raster_reference
     track, style = reading
     style = replace(style, layout_semantics=semantics, ruby_main_progress_mode=mode,
                     ruby_karaoke_colors=colors('#FF0000', '#00FF00'))
     if visible_main:
         style = replace(style, karaoke_colors=colors('#FF0000', '#00FF00'))
     times = [299, 300, 500, 899, 900, 1100, 1400, 1700, 2100, 2300]
-    with NativeRendererProcess() as d2d:
-        _, reference = _render_g1_frames(d2d, style, tuple(times), force_warp=False,
+    with SkiaRasterReference() as raster_ref:
+        _, reference = render_raster_reference(raster_ref, style, tuple(times), force_warp=False,
                                         track=track, width=641, height=720)
     with SkiaRendererProcess(binary, selection=selection('gpu')) as process:
         configure(process, ir_for(binary, (track, style)))

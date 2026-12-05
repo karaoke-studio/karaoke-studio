@@ -2,7 +2,6 @@
 from dataclasses import replace
 import copy
 import json
-import sys
 
 import numpy as np
 import pytest
@@ -14,7 +13,8 @@ from test_subtitle_skia_outline_ruby import annotated, mixed, pages, reading, up
 from test_subtitle_skia_rtl_flow import rtl_source
 from test_subtitle_skia_vertical import vertical_ruby_source
 from krok_helper.subtitle_render.domain.timing import LineAnimationOverride
-from krok_helper.subtitle_render.native.backend import NativeRendererError, NativeRendererProcess
+from krok_helper.subtitle_render.native.sidecar import NativeRendererError
+from skia_reference import SkiaRasterReference
 from krok_helper.subtitle_render.native.skia_backend import SkiaRendererProcess
 
 
@@ -528,10 +528,10 @@ def test_ruby_particle_entry_uses_independent_reading_glow(binary, reading, targ
 
 def render_ruby_transition_frames(binary, case, times, *, extra_tracks=None, dpr=1):
     from krok_helper.subtitle_render.engine.export.native_export import native_export_chunk_frames
-    from test_subtitle_render_gpu_backend import _render_g1_frames
+    from skia_reference import render_raster_reference
 
-    with NativeRendererProcess() as process:
-        _, raw = _render_g1_frames(process, case.style, times, force_warp=False,
+    with SkiaRasterReference() as process:
+        _, raw = render_raster_reference(process, case.style, times, force_warp=False,
                                    track=case.track, width=1920, height=1080, dpr=dpr, realization_enabled=False,
                                    extra_tracks=extra_tracks)
     width, height = round(1920 * dpr), round(1080 * dpr)
@@ -577,9 +577,8 @@ def test_ruby_drip_entry_and_exit_share_the_reading_anchor(binary, reading, targ
     assert centers[0] < centers[1] < centers[2]
 
 
-@pytest.mark.skipif(sys.platform != 'win32', reason='Actual Direct2D GPU reference')
 @pytest.mark.parametrize('effect', ['reading_glow', 'drip_pair'])
-def test_ruby_transition_combinations_match_actual_d2d_gpu(binary, reading, effect):
+def test_ruby_transition_combinations_match_gpu_raster(binary, reading, effect):
     from types import SimpleNamespace
     from test_subtitle_skia_static_glow import glowing_ruby
 
@@ -665,22 +664,21 @@ def test_ruby_drip_shears_the_independent_glow(binary, reading, target):
     assert halo_centers[0] < halo_centers[1]
 
 
-@pytest.mark.skipif(sys.platform != 'win32', reason='Actual Direct2D GPU reference')
 @pytest.mark.parametrize(('case_id', 'edge', 'times'), [
     ('entry_char_drip', 301, (299, 300, 310, 325, 450, 650, 750, 899, 900, 1400)),
     ('exit_char_drip', 5499, (3500, 4899, 4900, 4901, 5000, 5100, 5250, 5375, 5500)),
 ])
 def test_undecorated_ruby_drip_matches_actual_gpu(binary, application, tmp_path, case_id, edge, times):
     from scripts.subtitle_gpu_baseline.cases import build_cases
-    from test_subtitle_render_gpu_backend import _render_g1_frames
+    from skia_reference import render_raster_reference
     from test_subtitle_skia_static_glow import assert_glow_parity
 
     case = next(case for case in build_cases(tmp_path, include_real=False) if case.case_id == case_id)
     style = replace(case.style, decoration_kind='none', decoration_kind_before='none',
                     ruby_decoration_kind='none', ruby_decoration_kind_before='none')
     samples = (*times, edge)
-    with NativeRendererProcess() as process:
-        _, raw = _render_g1_frames(process, style, samples, force_warp=False, track=case.track,
+    with SkiaRasterReference() as process:
+        _, raw = render_raster_reference(process, style, samples, force_warp=False, track=case.track,
                                    width=1920, height=1080, realization_enabled=False)
     reference = [np.frombuffer(frame, np.uint8).reshape(1080, 1920, 4) for frame in raw]
     rendered = []
@@ -709,7 +707,6 @@ def test_undecorated_ruby_drip_matches_actual_gpu(binary, application, tmp_path,
     assert abs(premultiplied(expected[union]) - premultiplied(actual[union])).mean() <= 5
 
 
-@pytest.mark.skipif(sys.platform != 'win32', reason='Actual Direct2D GPU reference')
 @pytest.mark.parametrize(('case_id', 'dim_edges', 'ordinary'), [
     ('entry_char_drip', (310, 325, 450), (299, 300, 301, 302, 303, 650, 1000, 1500)),
     ('exit_char_drip', (5499,), (4000, 4500, 4900, 5100, 5900)),
@@ -736,10 +733,9 @@ def test_ruby_drip_with_glow_matches_actual_gpu(binary, application, tmp_path, c
             assert max(abs(first[0] - second[0]), abs(first[-1] - second[-1])) <= 2, (case_id, time)
 
 
-@pytest.mark.skipif(sys.platform != 'win32', reason='Actual Direct2D GPU reference')
 def test_undecorated_ruby_utopia_entry_matches_actual_gpu(binary, application, tmp_path):
     from scripts.subtitle_gpu_baseline.cases import build_cases
-    from test_subtitle_render_gpu_backend import _render_g1_frames
+    from skia_reference import render_raster_reference
     from test_subtitle_skia_static_glow import assert_glow_parity
     from krok_helper.subtitle_render.native.skia_scene import prepare_skia_scene_ir
 
@@ -749,8 +745,8 @@ def test_undecorated_ruby_utopia_entry_matches_actual_gpu(binary, application, t
     faint = (301, 302, 303, 305, 310, 315)
     normal = (299, 350, 419, 420, 450, 650, 701, 740, 901, 1001, 1500, 3500, 3900)
     times = (*faint, *normal)
-    with NativeRendererProcess() as process:
-        _, raw = _render_g1_frames(process, style, times, force_warp=False, track=case.track,
+    with SkiaRasterReference() as process:
+        _, raw = render_raster_reference(process, style, times, force_warp=False, track=case.track,
                                    width=1920, height=1080, realization_enabled=False)
     reference = [np.frombuffer(frame, np.uint8).reshape(1080, 1920, 4) for frame in raw]
     ir = prepare_skia_scene_ir(case.track, style, executable=binary, width=1920, height=1080, fps=60)
@@ -805,7 +801,6 @@ def test_ruby_utopia_entry_glow_follows_scaled_reading(binary, reading, target):
         assert np.any((without_glow[..., 3] == 0) & (with_glow[..., 3] > 16))
 
 
-@pytest.mark.skipif(sys.platform != 'win32', reason='Actual Direct2D GPU reference')
 def test_ruby_utopia_entry_with_glow_matches_actual_gpu(binary, application, tmp_path):
     from scripts.subtitle_gpu_baseline.cases import build_cases
     from test_subtitle_skia_static_glow import assert_glow_parity
@@ -819,7 +814,7 @@ def test_ruby_utopia_entry_with_glow_matches_actual_gpu(binary, application, tmp
     assert_glow_parity(normal, reference[count:], gpu[count:], raster[count:], case.case_id, check_p00_edges=True)
     # Very small glyphs and their first glow pixels carry only a few alpha
     # levels. Compare absolute per-pixel error over the whole visible region.
-    for name, first, second in (('D2D–Vulkan', reference, gpu), ('Vulkan–Raster', gpu, raster)):
+    for name, first, second in (('Reference–Vulkan', reference, gpu), ('Vulkan–Raster', gpu, raster)):
         for time, a, b in zip(faint, first[:count], second[:count], strict=True):
             left, right = a[..., 3], b[..., 3]
             assert left.any() and right.any(), (time, name)
@@ -833,7 +828,6 @@ def test_ruby_utopia_entry_with_glow_matches_actual_gpu(binary, application, tmp
                     assert max(abs(x[0] - y[0]), abs(x[-1] - y[-1])) <= 2, (time, name)
 
 
-@pytest.mark.skipif(sys.platform != 'win32', reason='Actual Direct2D GPU reference')
 @pytest.mark.parametrize('entry,exit_', _ENERGY_PAIRS)
 def test_ruby_energy_pair_matches_actual_gpu(binary, application, tmp_path, entry, exit_):
     from scripts.subtitle_gpu_baseline.cases import build_cases
@@ -884,7 +878,6 @@ def test_ruby_utopia_exit_uses_last_base_unit(binary, reading, target, glow):
     assert all(np.array_equal(frame, repeated) for frame, repeated in zip(frames, replay[::-1], strict=True))
 
 
-@pytest.mark.skipif(sys.platform != 'win32', reason='Actual Direct2D GPU reference')
 @pytest.mark.parametrize('speed', [50, 100, 200])
 @pytest.mark.parametrize('karaoke', ['none', 'utopia'])
 def test_ruby_petal_entry_and_singing_flame_match_actual_gpu(binary, application, tmp_path, speed, karaoke):
@@ -899,7 +892,6 @@ def test_ruby_petal_entry_and_singing_flame_match_actual_gpu(binary, application
     assert_ruby_transition_gpu_parity(binary, replace(case, style=style), times)
 
 
-@pytest.mark.skipif(sys.platform != 'win32', reason='Actual Direct2D GPU reference')
 @pytest.mark.parametrize('effect,speed,overlap', [
     *((effect, speed, False) for effect in ('none', 'star') for speed in (50, 100, 200)),
     ('star', 100, True),
@@ -923,7 +915,6 @@ def test_ruby_petal_entry_and_singing_scanline_match_actual_gpu(binary, applicat
     assert_ruby_transition_gpu_parity(binary, replace(case, style=style), times)
 
 
-@pytest.mark.skipif(sys.platform != 'win32', reason='Actual Direct2D GPU reference')
 @pytest.mark.parametrize('speed', [50, 200])
 @pytest.mark.parametrize('glow', [False, True])
 def test_ruby_petal_scanline_with_note_exit_matches_actual_gpu(binary, application, tmp_path, speed, glow):
@@ -937,7 +928,6 @@ def test_ruby_petal_scanline_with_note_exit_matches_actual_gpu(binary, applicati
     assert_ruby_transition_gpu_parity(binary, replace(case, style=style), times)
 
 
-@pytest.mark.skipif(sys.platform != 'win32', reason='Actual Direct2D GPU reference')
 @pytest.mark.parametrize('line_band', [False, True])
 def test_ruby_animated_scanline_image_with_particle_transitions_matches_actual_gpu(binary, application, tmp_path, line_band):
     from scripts.subtitle_gpu_baseline.cases import build_cases
@@ -949,7 +939,6 @@ def test_ruby_animated_scanline_image_with_particle_transitions_matches_actual_g
     assert_ruby_transition_gpu_parity(binary, replace(case, style=style), times)
 
 
-@pytest.mark.skipif(sys.platform != 'win32', reason='Actual Direct2D GPU reference')
 @pytest.mark.parametrize('glow', ['none', 'ruby', 'body', 'both'])
 def test_ruby_utopia_exit_matches_actual_gpu(binary, application, tmp_path, glow):
     from scripts.subtitle_gpu_baseline.cases import build_cases
@@ -966,7 +955,6 @@ def test_ruby_utopia_exit_matches_actual_gpu(binary, application, tmp_path, glow
     assert_ruby_transition_gpu_parity(binary, replace(case, style=style), times)
 
 
-@pytest.mark.skipif(sys.platform != 'win32', reason='Actual Direct2D GPU reference')
 @pytest.mark.parametrize('effect', ['none', 'utopia'])
 def test_ruby_assembly_pair_matches_actual_gpu(binary, application, tmp_path, effect):
     from scripts.subtitle_gpu_baseline.cases import build_cases
@@ -977,7 +965,6 @@ def test_ruby_assembly_pair_matches_actual_gpu(binary, application, tmp_path, ef
     assert_ruby_transition_gpu_parity(binary, replace(case, style=style), times)
 
 
-@pytest.mark.skipif(sys.platform != 'win32', reason='Actual Direct2D GPU reference')
 @pytest.mark.parametrize('case_id', [
     'entry_spin_flip', 'exit_spin_flip', 'entry_tracking_in', 'entry_wave_in', 'entry_assemble_in', 'exit_dissolve_out',
     'exit_petal', 'exit_feather', 'exit_snow_solid', 'exit_note', 'exit_heart', 'exit_sparkle', 'exit_lightning',
@@ -1002,7 +989,6 @@ def test_p00_ruby_character_transform_matches_actual_gpu(binary, application, tm
     assert_ruby_transition_gpu_parity(binary, case, times)
 
 
-@pytest.mark.skipif(sys.platform != 'win32', reason='Actual Direct2D GPU reference')
 @pytest.mark.parametrize('dpr', [1, 1.5])
 @pytest.mark.parametrize('entry', ['none', 'char_fade', 'spin_flip', 'fade', 'rise'])
 def test_p00_ruby_character_exit_fade_matches_actual_gpu(binary, application, tmp_path, dpr, entry):
@@ -1018,7 +1004,6 @@ def test_p00_ruby_character_exit_fade_matches_actual_gpu(binary, application, tm
     assert_ruby_transition_gpu_parity(binary, case, times, dpr=dpr)
 
 
-@pytest.mark.skipif(sys.platform != 'win32', reason='Actual Direct2D GPU reference')
 @pytest.mark.parametrize('dpr', [1, 1.5])
 def test_ruby_can_spin_in_and_out_on_the_same_line(binary, application, tmp_path, dpr):
     from scripts.subtitle_gpu_baseline.cases import build_cases
@@ -1030,7 +1015,6 @@ def test_ruby_can_spin_in_and_out_on_the_same_line(binary, application, tmp_path
     assert_ruby_transition_gpu_parity(binary, replace(case, style=style), times, dpr=dpr)
 
 
-@pytest.mark.skipif(sys.platform != 'win32', reason='Actual Direct2D GPU reference')
 @pytest.mark.parametrize('entry', ['fade', 'rise', 'char_fade'])
 @pytest.mark.parametrize('dpr', [1, 1.5])
 def test_entry_fade_or_rise_and_ruby_spin_exit_match_gpu(binary, application, tmp_path, entry, dpr):
@@ -1045,7 +1029,6 @@ def test_entry_fade_or_rise_and_ruby_spin_exit_match_gpu(binary, application, tm
     assert_ruby_transition_gpu_parity(binary, replace(case, style=style), times, dpr=dpr)
 
 
-@pytest.mark.skipif(sys.platform != 'win32', reason='Actual Direct2D GPU reference')
 # One baseline per supported pair. Add scale and speed cases for distinct rendering paths.
 @pytest.mark.parametrize('entry,exit_,speed,dpr', [
     (entry, exit_, 100, 1) for entry, exit_ in _UNDECORATED_RUBY_PARTICLE_PAIRS
@@ -1071,7 +1054,6 @@ def test_undecorated_ruby_particle_pair_matches_actual_gpu(binary, application, 
         binary, replace(case, case_id=f'{entry}_in_{exit_}_out_{speed}', style=style), times, dpr=dpr)
 
 
-@pytest.mark.skipif(sys.platform != 'win32', reason='Actual Direct2D GPU reference')
 @pytest.mark.parametrize('effect', ['heart', 'petal', 'feather', 'snow', 'snow_solid'])
 @pytest.mark.parametrize('dpr', [1, 1.5])
 def test_ruby_particle_entry_body_glow_matches_actual_gpu(binary, application, tmp_path, effect, dpr):
@@ -1082,7 +1064,6 @@ def test_ruby_particle_entry_body_glow_matches_actual_gpu(binary, application, t
     assert_ruby_transition_gpu_parity(binary, case, times, dpr=dpr)
 
 
-@pytest.mark.skipif(sys.platform != 'win32', reason='Actual Direct2D GPU reference')
 @pytest.mark.parametrize('effect', ['sparkle', 'ripple', 'note'])
 def test_ruby_symbol_entry_body_glow_matches_actual_gpu(binary, application, tmp_path, effect):
     from scripts.subtitle_gpu_baseline.cases import build_cases
@@ -1113,7 +1094,6 @@ def test_ruby_symbol_entry_body_glow_matches_actual_gpu(binary, application, tmp
     assert np.percentile(delta, 95) <= budget['max_union_p95']
 
 
-@pytest.mark.skipif(sys.platform != 'win32', reason='Actual Direct2D GPU reference')
 @pytest.mark.parametrize('effect', _RUBY_PARTICLE_ENTRIES)
 def test_undecorated_ruby_particle_entry_matches_actual_gpu(binary, application, tmp_path, effect):
     from scripts.subtitle_gpu_baseline.cases import build_cases
@@ -1125,10 +1105,9 @@ def test_undecorated_ruby_particle_entry_matches_actual_gpu(binary, application,
     assert_ruby_transition_gpu_parity(binary, replace(original, style=style), times)
 
 
-@pytest.mark.skipif(sys.platform != 'win32', reason='Actual Direct2D GPU reference')
 @pytest.mark.parametrize('case,dpr', [('plain', 1), ('outlines', 1.5), ('guide', 1.5), ('reverse', 1.5), ('mixed', 1)])
 def test_character_fade_matches_actual_gpu(binary, project, case, dpr):
-    from test_subtitle_render_gpu_backend import _render_g1_frames
+    from skia_reference import render_raster_reference
 
     track, style = character_fade_project(project, case)
     ir = ir_for(binary, (track, style), dpr=dpr)
@@ -1136,8 +1115,8 @@ def test_character_fade_matches_actual_gpu(binary, project, case, dpr):
     start, end = line['display_start_ms'], line['display_end_ms']
     times = sorted({start, start+65, start+125, start+250, start+351, start+600,
                     end-601, end-600, end-500, end-300, end-100, end-1, end})
-    with NativeRendererProcess() as process:
-        _, raw = _render_g1_frames(process, style, tuple(times), force_warp=False, track=track,
+    with SkiaRasterReference() as process:
+        _, raw = render_raster_reference(process, style, tuple(times), force_warp=False, track=track,
                                    width=640, height=360, dpr=dpr, realization_enabled=False)
     reference = [np.frombuffer(p, np.uint8).reshape(round(360*dpr), round(640*dpr), 4) for p in raw]
     for target in ('gpu', 'raster'):

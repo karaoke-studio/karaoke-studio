@@ -2,7 +2,6 @@
 import copy
 from dataclasses import replace
 import json
-import sys
 from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
@@ -20,7 +19,8 @@ from krok_helper.subtitle_render.domain.models import SubtitleStyleScheme
 from krok_helper.subtitle_render.domain.timing import TimingChar, TimingLine, TimingTrack, RubyAnnotation
 from krok_helper.subtitle_render.engine.render.skia_ir import build_skia_render_ir
 from krok_helper.subtitle_render.engine.text.font_weight import clear_font_weight_cache
-from krok_helper.subtitle_render.native.backend import NativeRendererError, NativeRendererProcess
+from krok_helper.subtitle_render.native.sidecar import NativeRendererError
+from skia_reference import SkiaRasterReference
 from krok_helper.subtitle_render.native.protocol import apply_resolved_font_faces
 from krok_helper.subtitle_render.native.skia_backend import SkiaRendererProcess
 from krok_helper.subtitle_render.native.skia_fonts import SkiaFontResolver
@@ -274,11 +274,10 @@ def test_real_mixed_mp4(binary,source,monkeypatch,tmp_path,gpu,missing_loader):
     run_mp4(binary,monkeypatch,tmp_path,source[:2],gpu,missing_loader)
 
 
-@pytest.mark.skipif(sys.platform!='win32',reason='Direct2D controlled union-font reference')
 @pytest.mark.parametrize('semantics',['legacy','n3_1074'])
 @pytest.mark.parametrize('dpr',[1,1.5])
-def test_mixed_paths_match_d2d_gpu_with_equivalent_controlled_union_face(binary,source,semantics,dpr):
-    from test_subtitle_render_gpu_backend import _render_g1_frames
+def test_mixed_paths_match_gpu_raster_with_equivalent_controlled_union_face(binary,source,semantics,dpr):
+    from skia_reference import render_raster_reference
     track,style,resolve,union=source
     track=replace(track,lines=[replace(track.lines[0],chars=[TimingChar('A字한',200),TimingChar('字한A',900)])])
     style=replace(style,layout_semantics=semantics)
@@ -287,8 +286,8 @@ def test_mixed_paths_match_d2d_gpu_with_equivalent_controlled_union_face(binary,
     # face contains the exact same source glyphs/metrics for this GPU oracle;
     # it is not a claim that production D2D already supports mixed-face cells.
     times=[199,200,450,899,900,1200,1599,1600,1700]
-    with NativeRendererProcess() as process:
-        _,raw=_render_g1_frames(process,replace(style,font_family='LinK Mixed Union'),tuple(times),
+    with SkiaRasterReference() as process:
+        _,raw=render_raster_reference(process,replace(style,font_family='LinK Mixed Union'),tuple(times),
             force_warp=False,track=track,width=800,height=600,dpr=dpr,realization_enabled=False)
     with SkiaRendererProcess(binary,selection=selection('gpu')) as process:
         configure(process,ir);frames,_=collect(process,times)

@@ -2,7 +2,6 @@
 from dataclasses import replace
 from itertools import product
 import json
-import sys
 from types import SimpleNamespace
 
 import numpy as np
@@ -14,7 +13,8 @@ from test_subtitle_skia_resolved import ir_for
 from krok_helper.subtitle_render.domain.models import LyricsLayout, Style, TimingChar, TimingLine
 from krok_helper.subtitle_render.engine.layout.line.skia_placement import place_horizontal_line as place_single_line
 from krok_helper.subtitle_render.engine.render.skia_ir import build_skia_render_ir
-from krok_helper.subtitle_render.native.backend import NativeRendererError, NativeRendererProcess
+from krok_helper.subtitle_render.native.sidecar import NativeRendererError
+from skia_reference import SkiaRasterReference
 from krok_helper.subtitle_render.native.skia_backend import SkiaRendererProcess
 from krok_helper.subtitle_render.native.skia_fonts import resolve_skia_font
 from krok_helper.subtitle_render.native.skia_text import SkiaTextMetricsProcess
@@ -164,21 +164,20 @@ def test_gpu_raster_placement_and_dpr(binary,mixed,semantics):
     assert delta.mean()<.15 and np.mean(np.max(delta,axis=-1)>16)<.003
 
 
-@pytest.mark.skipif(sys.platform!='win32',reason='Direct2D GPU comparison')
 @pytest.mark.parametrize('semantics',['legacy','n3_1074'])
-def test_nine_positions_match_d2d_gpu(binary,mixed,semantics):
-    from test_subtitle_render_gpu_backend import _render_g1_frames
+def test_nine_positions_match_gpu_raster(binary,mixed,semantics):
+    from skia_reference import render_raster_reference
     track,style=mixed
     source=replace(track,lines=[TimingLine(chars=[TimingChar(t,200+i*200) for i,t in enumerate(['字','A','한'])],end_ms=1800)])
     def bounds(p):
         y,x=np.where(p[...,3]>127)
         return np.array([x.min(),y.min(),x.max(),y.max()])
-    with NativeRendererProcess() as d2d, SkiaRendererProcess(binary,selection=selection('gpu')) as skia:
+    with SkiaRasterReference() as raster_ref, SkiaRendererProcess(binary,selection=selection('gpu')) as skia:
         for align,position in product(('left','center','right'),('top','center','bottom')):
             appearance=replace(style,layout_semantics=semantics,line_horizontal_layout='asymmetric',
                                line_alignments=[align],line_y_position=position,horizontal_margin_px=23,
                                line_y_margin_px=31,line_offsets_x=[7])
-            _,raw=_render_g1_frames(d2d,appearance,(1900,),force_warp=False,track=source)
+            _,raw=render_raster_reference(raster_ref,appearance,(1900,),force_warp=False,track=source)
             skia.configure(source,appearance,width=640,height=360,fps=60)
             frames,_=collect(skia,[1900])
             expected=np.frombuffer(raw[0],np.uint8).reshape(360,640,4)

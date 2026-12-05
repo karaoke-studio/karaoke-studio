@@ -2,7 +2,6 @@
 from dataclasses import replace
 import copy
 import json
-import sys
 
 import numpy as np
 import pytest
@@ -14,11 +13,11 @@ from test_subtitle_skia_protocol import test_product_export_short_mp4_uses_skia 
 from test_subtitle_skia_font_slots import mixed
 from krok_helper.subtitle_render.domain.timing import RubyAnnotation
 from krok_helper.subtitle_render.domain.models import LyricsLayout, TimingChar, TimingLine
-from krok_helper.subtitle_render.native.backend import NativeRendererError, NativeRendererProcess
+from krok_helper.subtitle_render.native.sidecar import NativeRendererError
+from skia_reference import SkiaRasterReference
 from krok_helper.subtitle_render.native.skia_backend import SkiaRendererProcess
 
 TEXTS = ['字', '한', '字', '字']
-GPU = pytest.mark.skipif(sys.platform != 'win32', reason='Actual Direct2D GPU reference')
 
 
 def vertical_source(project, kind='plain', *, reverse=False, effect='none', texts=TEXTS, position='bottom'):
@@ -33,11 +32,10 @@ def vertical_source(project, kind='plain', *, reverse=False, effect='none', text
     return replace(track, lines=[line]), replace(style, vertical=True, right_to_left=False, line_y_position=position)
 
 
-@GPU
 @pytest.mark.parametrize('case', ['single', 'mixed_columns', 'outlined'])
-def test_vertical_body_paints_match_actual_d2d_gpu(binary, project, tmp_path, case):
+def test_vertical_body_paints_match_gpu_raster(binary, project, tmp_path, case):
     from krok_helper.subtitle_render.domain.paint import PaintFill
-    from test_subtitle_render_gpu_backend import _render_g1_frames
+    from skia_reference import render_raster_reference
     from test_subtitle_skia_image_fills import image_paint, pattern, write_png
     from test_subtitle_skia_outline_ruby import render_skia
     from test_subtitle_skia_static_glow import assert_glow_parity
@@ -66,8 +64,8 @@ def test_vertical_body_paints_match_actual_d2d_gpu(binary, project, tmp_path, ca
     times, dpr = (175, 350, 550, 750, 1100, 1550, 2200), 3
     refs = []
     for look in (style, base):
-        with NativeRendererProcess() as process:
-            _, raw = _render_g1_frames(process, look, times, force_warp=False, track=track,
+        with SkiaRasterReference() as process:
+            _, raw = render_raster_reference(process, look, times, force_warp=False, track=track,
                                        width=640, height=360, dpr=dpr, realization_enabled=False)
         refs.append([np.frombuffer(frame, np.uint8).reshape(360*dpr, 640*dpr, 4) for frame in raw])
     assert np.count_nonzero(refs[0][0] != refs[1][0]) > 100
@@ -140,9 +138,8 @@ def test_vertical_column_offsets_use_authored_slots(binary, project):
     assert frames[0].any() and np.array_equal(frames, replay)
 
 
-@GPU
-def test_vertical_column_offsets_and_ignored_rtl_match_actual_d2d_gpu(binary, project):
-    from test_subtitle_render_gpu_backend import _render_g1_frames
+def test_vertical_column_offsets_and_ignored_rtl_match_gpu_raster(binary, project):
+    from skia_reference import render_raster_reference
     from test_subtitle_skia_outline_ruby import render_skia
     from test_subtitle_skia_static_glow import assert_glow_parity
 
@@ -151,8 +148,8 @@ def test_vertical_column_offsets_and_ignored_rtl_match_actual_d2d_gpu(binary, pr
     looks = (replace(style, right_to_left=True), style, replace(style, line_offsets_x=[0, 0]))
     references = []
     for look in looks:
-        with NativeRendererProcess() as process:
-            _, pixels = _render_g1_frames(process, look, times, force_warp=False, track=track,
+        with SkiaRasterReference() as process:
+            _, pixels = render_raster_reference(process, look, times, force_warp=False, track=track,
                                           width=640, height=360, realization_enabled=False)
         references.append([np.frombuffer(frame, np.uint8).reshape(360, 640, 4) for frame in pixels])
     assert np.array_equal(references[0], references[1])
@@ -161,9 +158,8 @@ def test_vertical_column_offsets_and_ignored_rtl_match_actual_d2d_gpu(binary, pr
     assert_glow_parity(times, references[0], gpu, raster, 'vertical_column_offsets', check_p00_edges=True)
 
 
-@GPU
-def test_vertical_column_layout_margins_and_gaps_match_d2d_gpu(binary, project):
-    from test_subtitle_render_gpu_backend import _render_g1_frames
+def test_vertical_column_layout_margins_and_gaps_match_gpu_raster(binary, project):
+    from skia_reference import render_raster_reference
     from test_subtitle_skia_outline_ruby import render_skia
     from test_subtitle_skia_static_glow import assert_glow_parity
 
@@ -176,8 +172,8 @@ def test_vertical_column_layout_margins_and_gaps_match_d2d_gpu(binary, project):
     times, dpr = (400, 620, 950, 1200, 1660, 2050), 3
     refs = []
     for look in (custom, control):
-        with NativeRendererProcess() as process:
-            _, raw = _render_g1_frames(process, look, times, force_warp=False, track=track,
+        with SkiaRasterReference() as process:
+            _, raw = render_raster_reference(process, look, times, force_warp=False, track=track,
                                        width=640, height=360, dpr=dpr, realization_enabled=False)
         refs.append([np.frombuffer(p, np.uint8).reshape(360*dpr, 640*dpr, 4) for p in raw])
     assert any(np.count_nonzero(a != b) > 100 for a, b in zip(*refs, strict=True))
@@ -209,13 +205,12 @@ def test_vertical_multiscalar_cell_preserves_clock(binary, project):
     assert all(frame.any() for frame in before) and np.array_equal(before, after[::-1])
 
 
-@GPU
-def test_vertical_punctuation_and_multiscalar_cell_match_actual_d2d_gpu(binary, project):
+def test_vertical_punctuation_and_multiscalar_cell_match_gpu_raster(binary, project):
     from PyQt6.QtGui import QFontDatabase
 
     family = 'Meiryo'
     if family not in QFontDatabase.families():
-        pytest.skip('Meiryo is required for the actual Direct2D typography reference')
+        pytest.skip('Meiryo is required for the typography reference')
     track, style = vertical_source(project, texts=['→', '，', '字字', 'θ'], position='center')
     style = replace(style, font_family=family, font_family_latin=family)
     ir = ir_for(binary, (track, style))
@@ -412,7 +407,6 @@ def test_vertical_columns_switch_decoration_at_their_own_unit_ends(binary, proje
     assert diff.mean() < .15 and np.mean(diff.max(axis=-1) > 16) < .003
 
 
-@GPU
 def test_reverse_vertical_no_wipe_keeps_shadow_overhang_before_first_unit(binary, application, tmp_path):
     from scripts.subtitle_gpu_baseline.cases import build_cases
     from test_subtitle_skia_character_fade import assert_ruby_transition_gpu_parity
@@ -445,9 +439,8 @@ def test_vertical_column_decoration_keeps_ruby_when_ignoring_shaped_scanline(bin
     assert any(frame.any() for frame in frames) and np.array_equal(frames, replay[::-1])
 
 
-@GPU
-def test_unsupported_vertical_scanline_shape_is_ignored_like_d2d(binary, project):
-    from test_subtitle_render_gpu_backend import _render_g1_frames
+def test_unsupported_vertical_scanline_shape_is_ignored(binary, project):
+    from skia_reference import render_raster_reference
     from test_subtitle_skia_outline_ruby import render_skia
     from test_subtitle_skia_scanline import band
     from test_subtitle_skia_static_glow import assert_glow_parity
@@ -457,8 +450,8 @@ def test_unsupported_vertical_scanline_shape_is_ignored_like_d2d(binary, project
     times = (300, 520, 750, 1100, 1550, 1780)
     draws = []
     for look in (style, flame):
-        with NativeRendererProcess() as process:
-            _, pixels = _render_g1_frames(process, look, times, force_warp=False, track=track,
+        with SkiaRasterReference() as process:
+            _, pixels = render_raster_reference(process, look, times, force_warp=False, track=track,
                                           width=640, height=360, realization_enabled=False)
         draws.append([np.frombuffer(frame, np.uint8).reshape(360, 640, 4) for frame in pixels])
     assert np.array_equal(*draws)
@@ -485,17 +478,16 @@ def test_vertical_inactive_options_keep_the_row_drawable(binary, project, tmp_pa
         enabled = replace(style, line_band_enabled=True, line_band_image=str(static_band_image(tmp_path)))
     times = (0, 300, 950)
     reference = None
-    if sys.platform == 'win32':
-        from test_subtitle_render_gpu_backend import _render_g1_frames
+    from skia_reference import render_raster_reference
 
-        samples = []
-        for look in (style, enabled):
-            with NativeRendererProcess() as process:
-                _, raw = _render_g1_frames(process, look, times, force_warp=False, track=track,
-                                           width=640, height=360, realization_enabled=False)
-            samples.append([np.frombuffer(frame, np.uint8).reshape(360, 640, 4) for frame in raw])
-        assert np.array_equal(*samples)
-        reference = samples[0]
+    samples = []
+    for look in (style, enabled):
+        with SkiaRasterReference() as process:
+            _, raw = render_raster_reference(process, look, times, force_warp=False, track=track,
+                                       width=640, height=360, realization_enabled=False)
+        samples.append([np.frombuffer(frame, np.uint8).reshape(360, 640, 4) for frame in raw])
+    assert np.array_equal(*samples)
+    reference = samples[0]
     control = ir_for(binary, (track, style))
     ir = ir_for(binary, (track, enabled))
     assert not {'p08_static_line_band', 'p08_custom_shape_signal', 'p08_volume_signal'}.intersection(ir['required_features'])
@@ -519,9 +511,8 @@ def test_vertical_inactive_effects_preserve_display_windows(binary, project):
     assert effects.entry_anim == 'char_drip' and effects.exit_anim == 'lightning' and effects.karaoke_stroke_flash
 
 
-@GPU
-def test_vertical_inactive_effects_are_ignored_like_d2d(binary, project):
-    from test_subtitle_render_gpu_backend import _render_g1_frames
+def test_vertical_inactive_effects_are_ignored(binary, project):
+    from skia_reference import render_raster_reference
     from test_subtitle_skia_outline_ruby import render_skia
     from test_subtitle_skia_static_glow import assert_glow_parity
 
@@ -529,8 +520,8 @@ def test_vertical_inactive_effects_are_ignored_like_d2d(binary, project):
     times = (300, 520, 750, 1100, 1550, 1780)
     references = []
     for look in (base, effects):
-        with NativeRendererProcess() as process:
-            _, pixels = _render_g1_frames(process, look, times, force_warp=False, track=track,
+        with SkiaRasterReference() as process:
+            _, pixels = render_raster_reference(process, look, times, force_warp=False, track=track,
                                           width=640, height=360, realization_enabled=False)
         references.append([np.frombuffer(frame, np.uint8).reshape(360, 640, 4) for frame in pixels])
     assert np.array_equal(*references)
@@ -945,7 +936,6 @@ CASES = [*[('plain', False, 'none', pos, sem, dpr) for pos in ('bottom', 'top', 
          ('shared', False, 'none', 'bottom', 'n3_1074', 1.5)]
 
 
-@GPU
 @pytest.mark.parametrize('case', CASES, ids=lambda c: '-'.join(map(str, c)))
 def test_vertical_matches_actual_gpu(binary, project, case):
     kind, reverse, effect, position, semantics, dpr = case
@@ -953,7 +943,6 @@ def test_vertical_matches_actual_gpu(binary, project, case):
     assert_gpu_parity(binary, track, replace(style, layout_semantics=semantics), dpr, case)
 
 
-@GPU
 @pytest.mark.parametrize('reverse', [False, True])
 def test_vertical_kana_matches_actual_gpu(binary, project, kana, reverse):
     track, style = vertical_source(project, reverse=reverse, texts=['か', 'キ', 'あ', 'ハ'])
@@ -1014,7 +1003,6 @@ def test_invalid_vertical_japanese_transforms_keep_previous_scene(binary, projec
     assert np.array_equal(before[0], after[0])
 
 
-@GPU
 @pytest.mark.parametrize('texts', [('ゃ', '、', 'ー', '」'), ('ャ', '。', '〜', '「'), ('っ', 'ァ', '『', '』')])
 @pytest.mark.parametrize('reverse', [False, True])
 def test_vertical_japanese_glyphs_match_actual_gpu(binary, project, kana, texts, reverse):
@@ -1056,7 +1044,6 @@ def test_vertical_spaces_and_empty_cells_keep_their_box_and_clock(binary, projec
         }, sort_keys=True), encoding='utf-8')
 
 
-@GPU
 @pytest.mark.parametrize('reverse', [False, True])
 @pytest.mark.parametrize('kind', ['blank_between', 'blank_at_edges', 'latin_slots', 'latin_blank', 'japanese_space'])
 def test_vertical_spaces_and_latin_match_actual_gpu(binary, project, mixed, kana, reverse, kind):
@@ -1136,15 +1123,14 @@ def test_vertical_roles_and_lower_reading_leave_the_original_track_unchanged(bin
     assert all(frame.any() for frame in frames) and np.array_equal(frames, replay[::-1])
 
 
-@GPU
-def test_vertical_roles_and_lower_reading_match_actual_d2d_gpu(binary, project):
+def test_vertical_roles_and_lower_reading_match_gpu_raster(binary, project):
     from PyQt6.QtGui import QFontDatabase
-    from test_subtitle_render_gpu_backend import _render_g1_frames
+    from skia_reference import render_raster_reference
     from test_subtitle_skia_outline_ruby import render_skia
     from test_subtitle_skia_static_glow import assert_glow_parity
 
     if 'Meiryo' not in QFontDatabase.families():
-        pytest.skip('Meiryo is required for the actual Direct2D ruby allowance')
+        pytest.skip('Meiryo is required for the ruby allowance')
     track, role_style = vertical_role_source(project)
     annotated, style = vertical_ruby_source(project, span=(0, 2), reading='かな', position='center', family='Meiryo')
     track = replace(track, rubies=annotated.rubies)
@@ -1153,8 +1139,8 @@ def test_vertical_roles_and_lower_reading_match_actual_d2d_gpu(binary, project):
     refs = []
     roles_and_lower = replace(style, lower_ruby_enabled=True)
     for look in (roles_and_lower, replace(style, custom_style_schemes={})):
-        with NativeRendererProcess() as process:
-            _, raw = _render_g1_frames(process, look, times, force_warp=False, track=track,
+        with SkiaRasterReference() as process:
+            _, raw = render_raster_reference(process, look, times, force_warp=False, track=track,
                                        width=640, height=360, realization_enabled=False)
         refs.append([np.frombuffer(frame, np.uint8).reshape(360, 640, 4) for frame in raw])
     reference, bare = refs
@@ -1169,16 +1155,15 @@ def test_unproven_vertical_ruby_stays_gated(binary, project):
         ir_for(binary, (track, style))
 
 
-@GPU
-def test_vertical_overlapping_readings_match_actual_d2d_gpu(binary, project):
+def test_vertical_overlapping_readings_match_gpu_raster(binary, project):
     from PyQt6.QtGui import QFontDatabase
-    from test_subtitle_render_gpu_backend import _render_g1_frames
+    from skia_reference import render_raster_reference
     from test_subtitle_skia_outline_ruby import render_skia
     from test_subtitle_skia_roles import colors
     from test_subtitle_skia_static_glow import assert_glow_parity
 
     if 'Meiryo' not in QFontDatabase.families():
-        pytest.skip('Meiryo is required for the actual Direct2D ruby allowance')
+        pytest.skip('Meiryo is required for the ruby allowance')
     later, _ = vertical_ruby_source(project, span=(1, 3), reading='かな', family='Meiryo')
     earlier, style = vertical_ruby_source(project, span=(0, 2), reading='字字', family='Meiryo')
     track = replace(earlier, rubies=later.rubies + earlier.rubies)
@@ -1186,8 +1171,8 @@ def test_vertical_overlapping_readings_match_actual_d2d_gpu(binary, project):
     times, dpr = (250, 425, 650, 825, 1075, 1400, 1800), 3
     refs = []
     for readings in (track.rubies, track.rubies[:1], track.rubies[1:]):
-        with NativeRendererProcess() as process:
-            _, raw = _render_g1_frames(process, style, times, force_warp=False,
+        with SkiaRasterReference() as process:
+            _, raw = render_raster_reference(process, style, times, force_warp=False,
                                        track=replace(track, rubies=readings), width=640, height=360, dpr=dpr,
                                        realization_enabled=False)
         refs.append([np.frombuffer(p, np.uint8).reshape(360*dpr, 640*dpr, 4) for p in raw])
@@ -1222,12 +1207,11 @@ def test_vertical_reading_latin_and_middle_dot_require_their_capability(binary, 
     assert all(frame.any() for frame in frames) and np.array_equal(frames, replay[::-1])
 
 
-@GPU
 def test_vertical_reading_latin_and_middle_dot_match_actual_gpu(binary, project):
     from PyQt6.QtGui import QFontDatabase
 
     if 'Meiryo' not in QFontDatabase.families():
-        pytest.skip('Meiryo is required for the actual Direct2D ruby allowance')
+        pytest.skip('Meiryo is required for the ruby allowance')
     track, style = vertical_ruby_source(project, span=(0, 2), reading='A・', family='Meiryo')
     assert_gpu_parity(binary, track, style, 1.5, 'vertical_latin_punctuation_reading')
 
@@ -1252,12 +1236,11 @@ def test_vertical_reading_kana_marks_keep_authored_clocks(binary, project, kana)
     assert all(frame.any() for frame in frames) and np.array_equal(frames, replay[::-1])
 
 
-@GPU
 def test_vertical_reading_kana_marks_match_actual_gpu(binary, project):
     from PyQt6.QtGui import QFontDatabase
 
     if 'Meiryo' not in QFontDatabase.families():
-        pytest.skip('Meiryo is required for the actual Direct2D ruby allowance')
+        pytest.skip('Meiryo is required for the ruby allowance')
     track, style = vertical_ruby_source(project, span=(0, 2), reading='か\u309aか\u3099', family='Meiryo')
     assert_gpu_parity(binary, track, style, 1.5, 'vertical_reading_kana_marks')
 
@@ -1290,20 +1273,19 @@ def test_vertical_guide_moves_the_reading_target_to_render_cells(binary, project
     assert all(frame.any() for frame in frames) and np.array_equal(frames[1], frames[-1])
 
 
-@GPU
 @pytest.mark.parametrize('guide_kind', ['vector', 'bitmap'])
-def test_vertical_guide_and_reading_match_actual_d2d_gpu(binary, project, tmp_path, guide_kind):
+def test_vertical_guide_and_reading_match_gpu_raster(binary, project, tmp_path, guide_kind):
     from PyQt6.QtGui import QFontDatabase
-    from test_subtitle_render_gpu_backend import _render_g1_frames
+    from skia_reference import render_raster_reference
     from test_subtitle_skia_outline_ruby import render_skia
     from test_subtitle_skia_static_glow import assert_glow_parity
 
     if 'Meiryo' not in QFontDatabase.families():
-        pytest.skip('Meiryo is required for the actual Direct2D ruby allowance')
+        pytest.skip('Meiryo is required for the ruby allowance')
     track, style = vertical_guide_and_reading(project, tmp_path, guide_kind, family='Meiryo')
     times = (450, 750, 950, 1350, 1670)
-    with NativeRendererProcess() as process:
-        _, raw = _render_g1_frames(process, style, times, force_warp=False, track=track,
+    with SkiaRasterReference() as process:
+        _, raw = render_raster_reference(process, style, times, force_warp=False, track=track,
                                    width=640, height=360, realization_enabled=False)
     refs = [np.frombuffer(frame, np.uint8).reshape(360, 640, 4) for frame in raw]
     gpu, raster = render_skia(binary, ir_for(binary, (track, style)), times)
@@ -1408,7 +1390,6 @@ def test_vertical_ruby_gpu_raster_and_out_of_order_seek(binary, project):
         assert delta.mean() < .15 and np.mean(delta.max(axis=-1) > 16) < .003
 
 
-@GPU
 @pytest.mark.parametrize('span,position,dpr,semantics', [((0, 1), 'bottom', 1, 'legacy'), ((0, 1), 'top', 1.5, 'n3_1074'),
                                                          ((1, 3), 'center', 1, 'legacy'), ((1, 3), 'bottom', 1.5, 'n3_1074')])
 def test_vertical_ruby_matches_actual_gpu(binary, project, span, position, dpr, semantics):
@@ -1416,6 +1397,6 @@ def test_vertical_ruby_matches_actual_gpu(binary, project, span, position, dpr, 
     # The GPU's ruby allowance reads system face metrics; an app-only font
     # would fall back to another face there, so the reading uses Meiryo.
     if 'Meiryo' not in QFontDatabase.families():
-        pytest.skip('Meiryo is required for the actual Direct2D ruby allowance')
+        pytest.skip('Meiryo is required for the ruby allowance')
     track, style = vertical_ruby_source(project, span=span, position=position, family='Meiryo')
     assert_gpu_parity(binary, track, replace(style, layout_semantics=semantics), dpr, (span, position, semantics))

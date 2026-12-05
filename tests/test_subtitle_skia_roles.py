@@ -2,7 +2,6 @@
 import copy
 from dataclasses import replace
 import json
-import sys
 
 import numpy as np
 import pytest
@@ -17,7 +16,8 @@ from krok_helper.subtitle_render.engine.render.skia_ir import build_skia_render_
 from krok_helper.subtitle_render.engine.style.style_semantics import effective_karaoke_colors, style_for_role_in_layout
 from krok_helper.subtitle_render.engine.layout.line.style import style_for_line
 from krok_helper.subtitle_render.engine.text.metric_snapshot import CellMetric, LineMetric, TextMetricSnapshot
-from krok_helper.subtitle_render.native.backend import NativeRendererError, NativeRendererProcess
+from krok_helper.subtitle_render.native.sidecar import NativeRendererError
+from skia_reference import SkiaRasterReference
 from krok_helper.subtitle_render.native.skia_backend import SkiaRendererProcess
 from krok_helper.subtitle_render.native.skia_fonts import resolve_skia_font
 from krok_helper.subtitle_render.native.skia_text import SkiaTextMetricsProcess
@@ -86,12 +86,11 @@ def test_body_role_paints_follow_the_glyphs_and_seek(binary, project, tmp_path, 
     assert np.unique(frames[2][frames[2][..., 3] == 255, :3], axis=0).shape[0] > 40
 
 
-@pytest.mark.skipif(sys.platform != 'win32', reason='Actual Direct2D GPU reference')
 @pytest.mark.parametrize('direction,ruby', [
     ('gradient_horizontal', 'none'), ('gradient_vertical', 'none'),
     ('gradient_horizontal', 'upper'), ('gradient_vertical', 'both'),
 ])
-def test_body_role_paints_match_actual_d2d_gpu(binary, application, tmp_path, direction, ruby):
+def test_body_role_paints_match_gpu_raster(binary, application, tmp_path, direction, ruby):
     from scripts.subtitle_gpu_baseline.cases import build_cases
     from test_subtitle_skia_character_fade import assert_ruby_transition_gpu_parity
 
@@ -106,8 +105,7 @@ def test_body_role_paints_match_actual_d2d_gpu(binary, application, tmp_path, di
     assert_ruby_transition_gpu_parity(binary, case, (299, 300, 1500, 1750, 2600, 4400, 5499, 5500))
 
 
-@pytest.mark.skipif(sys.platform != 'win32', reason='Actual Direct2D GPU reference')
-def test_role_outline_paints_match_actual_d2d_gpu_without_bitmap_guides(binary, application, tmp_path):
+def test_role_outline_paints_match_gpu_raster_without_bitmap_guides(binary, application, tmp_path):
     from scripts.subtitle_gpu_baseline.cases import build_cases
     from test_subtitle_skia_character_fade import assert_ruby_transition_gpu_parity
     from test_subtitle_skia_image_fills import pattern, write_png
@@ -159,11 +157,10 @@ def test_ruby_role_paints_follow_the_group_and_preserve_seek(binary, project, tm
     assert not np.array_equal(frames[1], frames[2])
 
 
-@pytest.mark.skipif(sys.platform != 'win32', reason='Actual Direct2D GPU reference')
 @pytest.mark.parametrize('direction,shared', [
     ('gradient_horizontal', True), ('gradient_horizontal', False), ('gradient_vertical', True),
 ])
-def test_ruby_role_paints_match_actual_d2d_gpu(binary, application, tmp_path, direction, shared):
+def test_ruby_role_paints_match_gpu_raster(binary, application, tmp_path, direction, shared):
     from test_subtitle_skia_character_fade import assert_ruby_transition_gpu_parity
 
     case = ruby_role_paints_case(tmp_path, direction, shared)
@@ -235,9 +232,8 @@ def test_role_static_glow_follows_the_local_wipe_and_seek(binary, project, tmp_p
     assert np.count_nonzero((frames[0][..., 3] > 0) & (no_glow[0][..., 3] == 0)) > 20
 
 
-@pytest.mark.skipif(sys.platform != 'win32', reason='Actual Direct2D GPU reference')
 @pytest.mark.parametrize('painted,base_glow', [(False, False), (True, True)])
-def test_role_static_glow_matches_actual_d2d_gpu(binary, application, tmp_path, painted, base_glow):
+def test_role_static_glow_matches_gpu_raster(binary, application, tmp_path, painted, base_glow):
     from scripts.subtitle_gpu_baseline.cases import build_cases
     from test_subtitle_skia_character_fade import assert_ruby_transition_gpu_parity
 
@@ -253,9 +249,8 @@ def test_role_static_glow_matches_actual_d2d_gpu(binary, application, tmp_path, 
     assert_ruby_transition_gpu_parity(binary, case, (300, 1200, 1500, 1950, 2600, 3500, 3900, 4499))
 
 
-@pytest.mark.skipif(sys.platform != 'win32', reason='Actual Direct2D GPU reference')
 @pytest.mark.parametrize('ruby,karaoke', [(False, 'none'), (True, 'none'), (True, 'utopia')])
-def test_role_image_glow_matches_actual_d2d_gpu(binary, application, tmp_path, ruby, karaoke):
+def test_role_image_glow_matches_gpu_raster(binary, application, tmp_path, ruby, karaoke):
     """A role glow painted with an image blurs the image brush like the GPU."""
     from test_subtitle_skia_character_fade import assert_ruby_transition_gpu_parity
     from test_subtitle_skia_image_fills import pattern, write_png
@@ -298,9 +293,8 @@ def test_ruby_role_glow_preserves_other_groups_and_seek(binary, project, tmp_pat
     assert not np.array_equal(frames[1], frames[2])
 
 
-@pytest.mark.skipif(sys.platform != 'win32', reason='Actual Direct2D GPU reference')
 @pytest.mark.parametrize('direction', ['gradient_horizontal', 'gradient_vertical'])
-def test_ruby_role_glow_matches_actual_d2d_gpu(binary, application, tmp_path, direction):
+def test_ruby_role_glow_matches_gpu_raster(binary, application, tmp_path, direction):
     from test_subtitle_skia_character_fade import assert_ruby_transition_gpu_parity
 
     case = ruby_role_paints_case(tmp_path, direction, True)
@@ -346,7 +340,6 @@ def test_latin_outline_combines_with_role_paints_and_upper_glow(binary, project,
     np.testing.assert_array_equal(frames[1], replay[0])
 
 
-@pytest.mark.skipif(sys.platform != 'win32', reason='Actual Direct2D GPU reference')
 @pytest.mark.parametrize('direction,base_glow', [
     ('gradient_horizontal', False),
     ('gradient_horizontal', True),
@@ -429,7 +422,6 @@ def test_role_line_fade_accepts_a_glowing_line_without_roles_in_the_same_source(
     assert np.array_equal(frames[0], frames[2]) and not np.array_equal(frames[0], frames[1])
 
 
-@pytest.mark.skipif(sys.platform != 'win32', reason='Actual Direct2D GPU reference')
 @pytest.mark.parametrize('direction,glow,latin,shared', [
     ('gradient_horizontal', 'none', False, True), ('gradient_vertical', 'none', False, True),
     ('gradient_horizontal', 'solid', False, True), ('gradient_vertical', 'solid', False, True),
@@ -455,7 +447,6 @@ def test_role_line_fade_with_body_and_ruby_paints_matches_actual_gpu(binary, tmp
     assert_ruby_transition_gpu_parity(binary, case, (300, 420, 650, 900, 1950, 3900, 5100, 5450, 5500))
 
 
-@pytest.mark.skipif(sys.platform != 'win32', reason='Actual Direct2D GPU reference')
 def test_ruby_role_glow_with_static_title_and_extra_track(binary, application, tmp_path):
     from scripts.subtitle_gpu_baseline.cases import build_cases
     from test_subtitle_skia_character_fade import assert_ruby_transition_gpu_parity
@@ -465,7 +456,6 @@ def test_ruby_role_glow_with_static_title_and_extra_track(binary, application, t
     assert_ruby_transition_gpu_parity(binary, case, case.timestamps_ms, extra_tracks=case.extra_tracks)
 
 
-@pytest.mark.skipif(sys.platform != 'win32', reason='Actual Direct2D GPU reference')
 @pytest.mark.parametrize('case_id', ['tactic_like_three_glow_blue_white', 'g3_heavy_roles_fills_title_multisource'])
 def test_role_singing_glow_original_p00_matches_gpu(binary, application, tmp_path, case_id):
     from scripts.subtitle_gpu_baseline.cases import build_cases
@@ -520,9 +510,8 @@ def test_faded_scanline_with_role_gradients_and_reading_glow(binary, project, tm
     assert frames[0][..., 3].any() and not np.array_equal(frames[0], frames[1])
 
 
-@pytest.mark.skipif(sys.platform != 'win32', reason='Actual Direct2D GPU reference')
 @pytest.mark.parametrize('ruby', [False, True], ids=['body', 'upper'])
-def test_role_singing_scale_matches_actual_d2d_gpu(binary, application, tmp_path, ruby):
+def test_role_singing_scale_matches_gpu_raster(binary, application, tmp_path, ruby):
     from test_subtitle_skia_character_fade import assert_ruby_transition_gpu_parity
 
     case = ruby_role_paints_case(tmp_path, 'gradient_horizontal', True)
@@ -589,19 +578,17 @@ def test_disabled_role_outline_paints_do_not_affect_active_guides(binary, projec
     clean_gpu, clean_raster = render_skia(binary, ir_for(binary, (track, clean), dpr=1.5), times)
     assert np.array_equal(gpu, clean_gpu) and np.array_equal(raster, clean_raster)
     reference = None
-    if sys.platform == 'win32':
-        from test_subtitle_render_gpu_backend import _render_g1_frames
+    from skia_reference import render_raster_reference
 
-        with NativeRendererProcess() as process:
-            _, raw = _render_g1_frames(process, style, times, force_warp=False, track=track,
-                                       width=640, height=360, dpr=1.5, realization_enabled=False)
-        reference = [np.frombuffer(frame, np.uint8).reshape(540, 960, 4) for frame in raw]
+    with SkiaRasterReference() as process:
+        _, raw = render_raster_reference(process, style, times, force_warp=False, track=track,
+                                   width=640, height=360, dpr=1.5, realization_enabled=False)
+    reference = [np.frombuffer(frame, np.uint8).reshape(540, 960, 4) for frame in raw]
     assert_glow_parity(times, reference, gpu, raster, 'disabled_role_outline_paints', check_p00_edges=True)
 
 
-@pytest.mark.skipif(sys.platform != 'win32', reason='Actual Direct2D GPU reference')
 @pytest.mark.parametrize('ruby', ['none', 'upper', 'both'])
-def test_body_role_outlines_match_actual_d2d_gpu(binary, application, tmp_path, ruby):
+def test_body_role_outlines_match_gpu_raster(binary, application, tmp_path, ruby):
     from scripts.subtitle_gpu_baseline.cases import build_cases
     from test_subtitle_skia_character_fade import assert_ruby_transition_gpu_parity
 
@@ -786,18 +773,13 @@ def test_unsupported_role_paint_rejected_without_replacing_scene(binary,roles,mu
         assert np.array_equal(before[0],after[0])
 
 
-@pytest.mark.skipif(sys.platform!='win32',reason='Direct2D GPU comparison')
 @pytest.mark.parametrize('semantics',['legacy','n3_1074'])
-def test_role_geometry_matches_d2d_gpu(binary,roles,semantics):
-    from test_subtitle_render_gpu_backend import _render_g1_frames
+def test_role_geometry_matches_gpu_raster(binary,roles,semantics):
+    from skia_reference import render_raster_reference
     track,style=roles
-    # Give the D2D compatibility adapter an explicit physical app-font hint:
-    # color-only schemes otherwise clear that old adapter's font_hint slot.
-    back=replace(style.custom_style_schemes['back'],font_family=style.font_family,
-                 font_family_latin=style.font_family_latin,font_weight=style.font_weight)
-    style=replace(style,layout_semantics=semantics,custom_style_schemes={**style.custom_style_schemes,'back':back})
-    with NativeRendererProcess() as d2d:
-        _,raw=_render_g1_frames(d2d,style,(1900,),force_warp=False,track=track)
+    style=replace(style,layout_semantics=semantics)
+    with SkiaRasterReference() as raster_ref:
+        _,raw=render_raster_reference(raster_ref,style,(1900,),force_warp=False,track=track)
     with SkiaRendererProcess(binary,selection=selection('gpu')) as skia:
         skia.configure(track,style,width=640,height=360,fps=60)
         frames,_=collect(skia,[1900])
@@ -875,10 +857,9 @@ def test_role_ruby_follow_main_ignores_stale_ruby_colors_and_global_overrides(bi
         assert min_dist <= 3, (expected_hex, opaque[:5], expected)
 
 
-@pytest.mark.skipif(sys.platform != 'win32', reason='Direct2D GPU verification')
-def test_d2d_role_ruby_follow_main_uses_role_main_not_global(roles):
-    """Direct2D GPU sidecar also honors ruby_colors_follow_main and n3_font_inheritance on roles."""
-    from test_subtitle_render_gpu_backend import _render_g1_frames
+def test_raster_role_ruby_follow_main_uses_role_main_not_global(roles):
+    """Skia Raster also honors ruby_colors_follow_main and n3_font_inheritance on roles."""
+    from skia_reference import render_raster_reference
     track, style = roles
     global_main = colors('#1133CC', '#1188FF')
     global_ruby = colors('#AA00AA', '#FF00FF')
@@ -922,12 +903,12 @@ def test_d2d_role_ruby_follow_main_uses_role_main_not_global(roles):
         ruby_stroke2_width_px=3,
         custom_style_schemes={**style.custom_style_schemes, 'lead': lead},
     )
-    with NativeRendererProcess() as d2d:
-        _, raw = _render_g1_frames(d2d, configured_style, (1900,), force_warp=True, track=annotated)
+    with SkiaRasterReference() as raster_ref:
+        _, raw = render_raster_reference(raster_ref, configured_style, (1900,), force_warp=True, track=annotated)
     frame = np.frombuffer(raw[0], np.uint8).reshape(360, 640, 4)
     # Ruby sits in the upper part of the line; check that role_main after color (#FFCC00 -> BGR/RGB)
     # appears in the ruby band above the main glyphs, and global_ruby (#FF00FF) does NOT.
-    # Raw D2D buffer from _render_g1_frames is RGBA.
+    # The Raster reference buffer is RGBA.
     opaque_y, opaque_x = np.where(frame[..., 3] > 200)
     assert len(opaque_y) > 0
     ruby_band = frame[opaque_y.min():opaque_y.min() + 30, :]

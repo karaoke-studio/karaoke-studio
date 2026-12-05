@@ -2,7 +2,6 @@
 from dataclasses import replace
 import copy
 import json
-import sys
 
 import numpy as np
 import pytest
@@ -12,7 +11,7 @@ from test_subtitle_skia_primary_outline import (
     assert_outline_matches_actual_gpu,
 )
 from krok_helper.subtitle_render.domain.paint import PaintFill
-from krok_helper.subtitle_render.native.backend import NativeRendererError
+from krok_helper.subtitle_render.native.sidecar import NativeRendererError
 from krok_helper.subtitle_render.native.skia_backend import SkiaRendererProcess
 
 
@@ -27,13 +26,12 @@ def two_outlines(project, *, inner=8, outer=6, body_alpha=False, inner_alpha=Fal
     return track, replace(style, stroke2_enabled=True, stroke2_width_px=outer, karaoke_colors=colors)
 
 
-@pytest.mark.skipif(sys.platform != 'win32', reason='Actual Direct2D GPU reference')
 @pytest.mark.parametrize('direction,guide', [('reverse', False), ('rtl', False), ('reverse', True)])
-def test_directional_solid_outlines_match_actual_d2d_gpu(binary, project, direction, guide):
-    from test_subtitle_render_gpu_backend import _render_g1_frames
+def test_directional_solid_outlines_match_gpu_raster(binary, project, direction, guide):
+    from skia_reference import render_raster_reference
     from test_subtitle_skia_outline_ruby import render_skia
     from test_subtitle_skia_static_glow import assert_glow_parity
-    from krok_helper.subtitle_render.native.backend import NativeRendererProcess
+    from skia_reference import SkiaRasterReference
 
     track, style = two_outlines(project, body_alpha=True, inner_alpha=True)
     track = replace(track, lines=[replace(line, wipe_reverse=direction == 'reverse') for line in track.lines])
@@ -46,8 +44,8 @@ def test_directional_solid_outlines_match_actual_d2d_gpu(binary, project, direct
     times, dpr = (250, 450, 750, 1100, 1400, 1750, 2200), 3
     refs = []
     for look in (style, replace(style, stroke_width_px=0, stroke2_enabled=False)):
-        with NativeRendererProcess() as process:
-            _, raw = _render_g1_frames(process, look, times, track=track, force_warp=False,
+        with SkiaRasterReference() as process:
+            _, raw = render_raster_reference(process, look, times, track=track, force_warp=False,
                                        width=640, height=360, dpr=dpr, realization_enabled=False)
         refs.append([np.frombuffer(frame, np.uint8).reshape(360*dpr, 640*dpr, 4) for frame in raw])
     assert any(np.count_nonzero((a[..., 3] > 16) & (b[..., 3] == 0)) > 100
@@ -59,12 +57,11 @@ def test_directional_solid_outlines_match_actual_d2d_gpu(binary, project, direct
                        check_p00_edges=True)
 
 
-@pytest.mark.skipif(sys.platform != 'win32', reason='Actual Direct2D GPU reference')
-def test_reverse_singing_outlines_match_actual_d2d_gpu(binary, project):
-    from test_subtitle_render_gpu_backend import _render_g1_frames
+def test_reverse_singing_outlines_match_gpu_raster(binary, project):
+    from skia_reference import render_raster_reference
     from test_subtitle_skia_outline_ruby import render_skia
     from test_subtitle_skia_static_glow import assert_glow_parity
-    from krok_helper.subtitle_render.native.backend import NativeRendererProcess
+    from skia_reference import SkiaRasterReference
 
     track, style = two_outlines(project, body_alpha=True, inner_alpha=True)
     track = replace(track, lines=[replace(line, wipe_reverse=True) for line in track.lines])
@@ -72,8 +69,8 @@ def test_reverse_singing_outlines_match_actual_d2d_gpu(binary, project):
     times, dpr = (250, 450, 750, 1100, 1400, 1750, 2200), 3
     refs = []
     for look in (style, replace(style, reverse_karaoke_anim='none')):
-        with NativeRendererProcess() as process:
-            _, raw = _render_g1_frames(process, look, times, track=track, force_warp=False,
+        with SkiaRasterReference() as process:
+            _, raw = render_raster_reference(process, look, times, track=track, force_warp=False,
                                        width=640, height=360, dpr=dpr, realization_enabled=False)
         refs.append([np.frombuffer(frame, np.uint8).reshape(360*dpr, 640*dpr, 4) for frame in raw])
     assert any(np.count_nonzero(a != b) > 100 for a, b in zip(*refs, strict=True))
@@ -129,7 +126,6 @@ def test_use_edge2_off_matches_an_unset_width(binary, project, target):
     assert all(np.array_equal(a, b) for a, b in zip(before, after, strict=True))
 
 
-@pytest.mark.skipif(sys.platform != 'win32', reason='Actual Direct2D GPU reference')
 @pytest.mark.parametrize('inner,body_alpha,inner_alpha,semantics,dpr,enabled', [
     (8, False, False, 'legacy', 1, True),
     (7, True, False, 'legacy', 1.5, True),

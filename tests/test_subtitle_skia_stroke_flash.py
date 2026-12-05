@@ -2,7 +2,6 @@
 import copy
 from dataclasses import replace
 import json
-import sys
 
 import numpy as np
 import pytest
@@ -15,7 +14,8 @@ from test_subtitle_skia_primary_outline import within_one_pixel
 from test_subtitle_skia_reverse import source as clock_source
 from test_subtitle_skia_secondary_outline import two_outlines
 from test_subtitle_skia_outline_ruby import annotated, mixed, pages, reading, upper_ir
-from krok_helper.subtitle_render.native.backend import NativeRendererError, NativeRendererProcess
+from krok_helper.subtitle_render.native.sidecar import NativeRendererError
+from skia_reference import SkiaRasterReference
 from krok_helper.subtitle_render.native.skia_backend import SkiaRendererProcess
 from krok_helper.subtitle_render.domain.timing import LineAnimationOverride
 from scripts.subtitle_gpu_baseline.policy import COMPARISON_BUDGETS
@@ -136,13 +136,12 @@ def test_ruby_flash_strength_after_body_pulse(binary, reading):
         assert time < start + 240
         times = (time, start + 240)
         frames[strength] = render_skia(binary, ir, times)
-        if sys.platform == "win32":
-            from test_subtitle_render_gpu_backend import _render_g1_frames
+        from skia_reference import render_raster_reference
 
-            with NativeRendererProcess() as process:
-                _, raw = _render_g1_frames(process, look, times, force_warp=False, track=track,
-                                           width=640, height=360, realization_enabled=False)
-            frames[strength].append([np.frombuffer(buf, np.uint8).reshape(360, 640, 4) for buf in raw])
+        with SkiaRasterReference() as process:
+            _, raw = render_raster_reference(process, look, times, force_warp=False, track=track,
+                                       width=640, height=360, realization_enabled=False)
+        frames[strength].append([np.frombuffer(buf, np.uint8).reshape(360, 640, 4) for buf in raw])
     for off, soft, full in zip(frames[0], frames[40], frames[100], strict=True):
         # 两个真实 Skia 目标均须呈现中间强度，240ms 后恢复完全相同的字形。
         def delta(frame):
@@ -162,13 +161,12 @@ def test_stroke_flash_composes_below_lower_readings(binary, lower_source):
     assert {'p07_composed_stroke_flash', 'p05_lower_ruby'} <= set(ir['required_features'])
     times = (199, 220, 350, 490, 720, 1000)
     reference = None
-    if sys.platform == 'win32':
-        from test_subtitle_render_gpu_backend import _render_g1_frames
+    from skia_reference import render_raster_reference
 
-        with NativeRendererProcess() as process:
-            _, raw = _render_g1_frames(process, style, times, force_warp=False, track=track,
-                                       width=900, height=600, realization_enabled=False)
-        reference = [np.frombuffer(frame, np.uint8).reshape(600, 900, 4) for frame in raw]
+    with SkiaRasterReference() as process:
+        _, raw = render_raster_reference(process, style, times, force_warp=False, track=track,
+                                   width=900, height=600, realization_enabled=False)
+    reference = [np.frombuffer(frame, np.uint8).reshape(600, 900, 4) for frame in raw]
     gpu, raster = render_skia(binary, ir, times)
     # 只在正文墨迹带核对原脉冲曲线；上下方注音各有独立的触发点。
     from test_subtitle_skia_outline_ruby import bands
@@ -212,14 +210,13 @@ def test_flash_consumes_existing_cell_outline(binary, project, tmp_path, cell_ki
         times += (chars[0].start_ms + 24,)
     controls = replace(style, karaoke_stroke_flash=False)
     results, baseline = [], []
-    if sys.platform == 'win32':
-        from test_subtitle_render_gpu_backend import _render_g1_frames
+    from skia_reference import render_raster_reference
 
-        for appearance, output in ((style, results), (controls, baseline)):
-            with NativeRendererProcess() as process:
-                _, raw = _render_g1_frames(process, appearance, times, force_warp=False, track=track,
-                                           width=640, height=360, realization_enabled=False)
-            output.append([np.frombuffer(frame, np.uint8).reshape(360, 640, 4) for frame in raw])
+    for appearance, output in ((style, results), (controls, baseline)):
+        with SkiaRasterReference() as process:
+            _, raw = render_raster_reference(process, appearance, times, force_warp=False, track=track,
+                                       width=640, height=360, realization_enabled=False)
+        output.append([np.frombuffer(frame, np.uint8).reshape(360, 640, 4) for frame in raw])
     ir = ir_for(binary, (track, style))
     assert ir['track']['lines'][0]['resolved_intervals'][0][0] == clock
     gpu, raster = render_skia(binary, ir, times)
@@ -241,10 +238,9 @@ def test_flash_consumes_existing_cell_outline(binary, project, tmp_path, cell_ki
             assert abs(expected.max() - actual.max()) <= 3, (cell_kind, time)
 
 
-@pytest.mark.skipif(sys.platform != 'win32', reason='Actual Direct2D GPU reference')
 @pytest.mark.parametrize('outlines,dpr', [(False, 1), (False, 1.5), (True, 1.5)])
-def test_flash_matches_actual_d2d_and_gpu_raster(binary, project, outlines, dpr):
-    from test_subtitle_render_gpu_backend import _render_g1_frames
+def test_flash_matches_gpu_raster(binary, project, outlines, dpr):
+    from skia_reference import render_raster_reference
 
     track, style = flash_source(project, outlines)
     source = ir_for(binary, (track, style), dpr=dpr)
@@ -252,8 +248,8 @@ def test_flash_matches_actual_d2d_and_gpu_raster(binary, project, outlines, dpr)
     first, second = clocks[0][0], clocks[1][0]
     times = sorted({first + offset for offset in (-1, 0, 10, 30, 90, 155, 230, 239, 240)}
                    | {second, second + 47})
-    with NativeRendererProcess() as process:
-        _, raw = _render_g1_frames(process, style, tuple(times), force_warp=False, track=track,
+    with SkiaRasterReference() as process:
+        _, raw = render_raster_reference(process, style, tuple(times), force_warp=False, track=track,
                                    width=640, height=360, dpr=dpr, realization_enabled=False)
     shape = (round(360*dpr), round(640*dpr), 4)
     reference = [np.frombuffer(p, np.uint8).reshape(shape) for p in raw]
@@ -264,8 +260,8 @@ def test_flash_matches_actual_d2d_and_gpu_raster(binary, project, outlines, dpr)
             images, _ = collect(process, times)
         frames.append(images)
     rules = COMPARISON_BUDGETS['image_categories']['decorated_text']
-    for t, d2d, gpu, raster in zip(times, reference, *frames, strict=True):
-        for label, a, b in (('d2d', d2d, gpu), ('raster', gpu, raster)):
+    for t, raster_ref, gpu, raster in zip(times, reference, *frames, strict=True):
+        for label, a, b in (('reference', raster_ref, gpu), ('raster', gpu, raster)):
             sample = (outlines, dpr, t, label)
             aw, bw = white_coverage(a), white_coverage(b)
             ma, mb = aw > 24, bw > 24
@@ -274,7 +270,7 @@ def test_flash_matches_actual_d2d_and_gpu_raster(binary, project, outlines, dpr)
             if 0 < max(aw.max(), bw.max()) <= 10:
                 assert abs(aw - bw).max() <= 2 and mass <= 255, (sample, 'dim tail')
             else:
-                limit = .05 if label == 'd2d' and not outlines and t in {210, 355, 647} else rules['max_alpha_sum_relative']
+                limit = rules['max_alpha_sum_relative']
                 assert mass <= limit * max(aw.sum(), bw.sum()), (sample, 'flash coverage', mass)
             alpha_a, alpha_b = (frame[..., 3].sum(dtype=float) for frame in (a, b))
             assert abs(alpha_a - alpha_b) <= rules['max_alpha_sum_relative'] * max(alpha_a, alpha_b), sample
@@ -295,14 +291,13 @@ def test_stroke_flash_is_composited_inside_whole_line_fade(binary, project):
     still = replace(style, karaoke_stroke_flash=False)
     times = (1375, 1420, 1510, 1629)
     references = []
-    if sys.platform == 'win32':
-        from test_subtitle_render_gpu_backend import _render_g1_frames
+    from skia_reference import render_raster_reference
 
-        for look in (style, still):
-            with NativeRendererProcess() as process:
-                _, raw = _render_g1_frames(process, look, times, force_warp=False, track=track,
-                                           width=640, height=360, realization_enabled=False)
-            references.append([np.frombuffer(frame, np.uint8).reshape(360, 640, 4) for frame in raw])
+    for look in (style, still):
+        with SkiaRasterReference() as process:
+            _, raw = render_raster_reference(process, look, times, force_warp=False, track=track,
+                                       width=640, height=360, realization_enabled=False)
+        references.append([np.frombuffer(frame, np.uint8).reshape(360, 640, 4) for frame in raw])
     ir = ir_for(binary, (track, style))
     row, = ir['track']['lines']
     assert row['exit_duration_ms'] == 170
@@ -357,17 +352,16 @@ def test_composed_flash_preserves_ruby_clocks_and_replays(binary, reading, targe
         }, sort_keys=True), encoding='utf-8')
 
 
-@pytest.mark.skipif(sys.platform != 'win32', reason='Actual Direct2D GPU reference')
 @pytest.mark.parametrize('case_id', ['karaoke_inherit', 'karaoke_none', 'karaoke_utopia', 'karaoke_zoom_pulse',
                                      'karaoke_no_wipe'])
 def test_p00_composed_flash_matches_actual_gpu(binary, application, case_id, tmp_path):
     from scripts.subtitle_gpu_baseline.cases import build_cases
-    from test_subtitle_render_gpu_backend import _render_g1_frames
+    from skia_reference import render_raster_reference
     from test_subtitle_skia_static_glow import assert_glow_parity
 
     case = next(case for case in build_cases(tmp_path / 'assets') if case.case_id == case_id)
-    with NativeRendererProcess() as process:
-        _, raw = _render_g1_frames(process, case.style, case.timestamps_ms, force_warp=False,
+    with SkiaRasterReference() as process:
+        _, raw = render_raster_reference(process, case.style, case.timestamps_ms, force_warp=False,
                                    track=case.track, width=1920, height=1080, dpr=1, realization_enabled=False)
     refs = [np.frombuffer(p, np.uint8).reshape(1080, 1920, 4) for p in raw]
     rendered = []

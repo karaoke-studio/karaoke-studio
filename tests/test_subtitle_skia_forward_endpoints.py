@@ -9,7 +9,6 @@ lines about 1.05 physical px behind at end-1ms (DPR 1.5, touching cells).
 import copy
 from dataclasses import replace
 import json
-import sys
 from types import SimpleNamespace
 
 import numpy as np
@@ -25,7 +24,8 @@ from test_subtitle_skia_protocol import test_product_export_short_mp4_uses_skia 
 from krok_helper.subtitle_render.domain.models import SubtitleStyleScheme
 from krok_helper.subtitle_render.domain.timing import TimingChar
 from krok_helper.subtitle_render.engine.ruby.skia_overlap import line_endpoints
-from krok_helper.subtitle_render.native.backend import NativeRendererProcess, NativeRendererError
+from krok_helper.subtitle_render.native.sidecar import NativeRendererError
+from skia_reference import SkiaRasterReference
 from krok_helper.subtitle_render.native.skia_backend import SkiaRendererProcess
 
 
@@ -202,18 +202,17 @@ def test_real_forward_endpoint_mp4(binary, marker_source, monkeypatch, tmp_path,
     run_mp4(binary, monkeypatch, tmp_path, forward_source(marker_source, 'upper')[:2], gpu, missing_loader)
 
 
-@pytest.mark.skipif(sys.platform != 'win32', reason='Actual Direct2D GPU reference')
 @pytest.mark.parametrize('kind', KINDS)
 @pytest.mark.parametrize('effect', ['none', 'no_wipe'])
 @pytest.mark.parametrize('semantics', ['legacy', 'n3_1074'])
 @pytest.mark.parametrize('dpr', [1, 1.5])
-def test_forward_endpoints_match_actual_d2d_gpu(binary, marker_source, kind, effect, semantics, dpr):
-    """Raw D2D path (realization disabled), as in every prior P05 oracle."""
-    from test_subtitle_render_gpu_backend import _render_g1_frames
+def test_forward_endpoints_match_gpu_raster(binary, marker_source, kind, effect, semantics, dpr):
+    """Skia GPU against the Skia Raster reference."""
+    from skia_reference import render_raster_reference
     track, style, resolve = forward_source(marker_source, kind, effect)
     style = replace(style, layout_semantics=semantics)
-    with NativeRendererProcess() as process:
-        _, raw = _render_g1_frames(process, style, tuple(TIMES), force_warp=False, track=track,
+    with SkiaRasterReference() as process:
+        _, raw = render_raster_reference(process, style, tuple(TIMES), force_warp=False, track=track,
             width=900, height=600, dpr=dpr, realization_enabled=False)
     with SkiaRendererProcess(binary, selection=selection('gpu')) as process:
         configure(process, ir_for(binary, (track, style, resolve), dpr=dpr))
