@@ -12,6 +12,7 @@ from .skia_quick_scene import SkiaQuickScene
 
 class SkiaQuickPreview(QObject):
     failed = pyqtSignal(str)
+    omitted = pyqtSignal(str)
     frame_painted = pyqtSignal(int)
     established_changed = pyqtSignal()
 
@@ -31,6 +32,7 @@ class SkiaQuickPreview(QObject):
         self.clock = SkiaQuickClock(self._canvas, fps=60)
         self._scene = SkiaQuickScene(self._canvas)
         self._scene.preparation_failed.connect(self.failed.emit)
+        self._scene.omitted.connect(self.omitted.emit)
         self.active = False
         self.established = False
         self._require_hardware = True

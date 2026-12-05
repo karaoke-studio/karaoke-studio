@@ -39,6 +39,7 @@ class PreviewPanel(DropPanel):
 
     gpuFallback = Signal(str)
     skiaFallback = Signal(str)
+    skiaOmitted = Signal(str)
 
     def __init__(self, parent: Optional[QWidget] = None) -> None:
         super().__init__(
@@ -71,6 +72,9 @@ class PreviewPanel(DropPanel):
         skia_fallback = getattr(self._canvas, "skiaFallback", None)
         if skia_fallback is not None:
             skia_fallback.connect(self.skiaFallback.emit)
+        skia_omitted = getattr(self._canvas, "skiaOmitted", None)
+        if skia_omitted is not None:
+            skia_omitted.connect(self.skiaOmitted.emit)
         self.set_content(self._canvas)
 
     # ------------------------------------------------------------------ public

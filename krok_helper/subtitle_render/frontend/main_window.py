@@ -1865,6 +1865,7 @@ class SubtitleRenderWindow(QWidget):
         self._transport_bar.previewQualityChanged.connect(self._on_preview_quality_changed)
         self._preview_panel.gpuFallback.connect(self._on_gpu_preview_fallback)
         self._preview_panel.skiaFallback.connect(self._on_skia_preview_fallback)
+        self._preview_panel.skiaOmitted.connect(self._on_skia_preview_omitted)
         # Attaching the player can create the native Quick surface immediately.
         # Its diagnostics need the export toggles and controller above to exist.
         if unified_player_enabled():
@@ -10391,6 +10392,21 @@ class SubtitleRenderWindow(QWidget):
         if destroyed_signal is not None:
             destroyed_signal.connect(_release)
         return bar
+
+    def _on_skia_preview_omitted(self, message: str) -> None:
+        # Every reconfigure repeats the same omission; tell the user once per change.
+        if message == getattr(self, "_last_skia_omission", None):
+            return
+        self._last_skia_omission = message
+        logging.getLogger(__name__).warning("界面提示[Skia 字幕渲染]: %s", message)
+        InfoBar.warning(
+            title=render_text("Skia 字幕渲染"),
+            content=message,
+            orient=Qt.Orientation.Vertical,
+            parent=self,
+            position=InfoBarPosition.BOTTOM_RIGHT,
+            duration=8000,
+        )
 
     def _on_gpu_preview_fallback(self, message: str) -> None:
         self._preview_preference_controller.report_gpu_fallback(message)

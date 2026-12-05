@@ -741,6 +741,21 @@
     "是": ["Yes", "はい"],
     "否": ["No", "いいえ"],
     "「{src}」→「{dst}」": ["“{src}” → “{dst}”", "「{src}」→「{dst}」"],
-    "Skia 字体回退：未找到工程字体，已自动回退使用系统字体（{pairs}）": ["Skia could not find the project fonts and substituted system fonts ({pairs}).", "Skia はプロジェクトのフォントが見つからなかったため、システムフォントで代替しました（{pairs}）。"]
+    "Skia 字体回退：未找到工程字体，已自动回退使用系统字体（{pairs}）": ["Skia could not find the project fonts and substituted system fonts ({pairs}).", "Skia はプロジェクトのフォントが見つからなかったため、システムフォントで代替しました（{pairs}）。"],
+    "Skia 暂不支持，已省略：{item}": ["Not yet supported by Skia, left out: {item}", "Skia では未対応のため省略しました：{item}"],
+    "Skia 最多绘制 {limit} 条附加轨道，已省略其余 {count} 条": ["Skia draws at most {limit} extra tracks; the other {count} were left out", "Skia が描画できる追加トラックは最大 {limit} 本のため、残り {count} 本を省略しました"],
+    "{left}；{right}": ["{left}; {right}", "{left}；{right}"],
+    "唱字粒子与扫字线粒子": ["singing and scanline particles", "歌唱パーティクルとスキャンラインパーティクル"],
+    "后期滤镜": ["post filters", "ポストフィルター"],
+    "指示灯与音量柱": ["indicator lights and volume bars", "インジケーターと音量バー"],
+    "行背景带": ["line background bands", "行背景帯"],
+    "扫字线": ["scanlines", "スキャンライン"],
+    "导唱符": ["guide symbols", "ガイド記号"],
+    "标题": ["titles", "タイトル"],
+    "附加轨道": ["extra tracks", "追加トラック"],
+    "超出 32 行的行网格": ["line grid rows beyond 32", "32 行を超える行グリッド"],
+    "注音与罗马音": ["ruby and romanization", "ルビとローマ字"],
+    "入场、退场与唱字动画": ["entry, exit and singing animations", "登場・退場・歌唱アニメーション"],
+    "竖排与右至左排列": ["vertical and right-to-left layout", "縦書きと右から左への配置"]
   }
 }

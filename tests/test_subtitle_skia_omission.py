@@ -1,0 +1,95 @@
+"""Leaving out what Skia cannot draw instead of rejecting the scene (retirement decision #2)."""
+from dataclasses import replace
+
+import numpy as np
+import pytest
+
+from test_subtitle_skia_protocol import application, binary, collect, selection, solid_title  # noqa: F401
+from test_subtitle_skia_resolved import project  # noqa: F401
+from krok_helper.subtitle_render.domain.models import Style
+from krok_helper.subtitle_render.domain.timing import LineAnimationOverride, TimingChar, TimingLine, TimingTrack
+from krok_helper.subtitle_render.engine.render import skia_omission
+from krok_helper.subtitle_render.engine.render.skia_omission import (
+    MAX_EXTRA_TRACKS, OmissionState, SceneInputs, omission_summary, run_with_omission,
+)
+from krok_helper.subtitle_render.native.sidecar import NativeRendererError, NativeRendererExitError
+from krok_helper.subtitle_render.native.skia_backend import SkiaRendererProcess, is_scene_rejection
+
+
+def _track(**line_fields):
+    return TimingTrack(lines=[TimingLine(chars=[TimingChar('a', 0), TimingChar('b', 300)], end_ms=600, **line_fields)])
+
+
+def test_omission_stays_off_until_the_fallback_closes():
+    assert skia_omission.OMIT_UNSUPPORTED_BY_DEFAULT is False
+
+
+def test_rejection_names_the_element_to_leave_out():
+    track = _track(animation_override=LineAnimationOverride(sing_fx='petal'))
+    state = OmissionState.start(SceneInputs(track, Style(sing_fx='petal', vertical=True)))
+    assert state.advance('Skia 字幕粒子未支持此布局或方向')
+    assert state.applied == ['particles']
+    assert state.inputs.style.sing_fx == 'none' and state.inputs.style.vertical
+    assert state.inputs.track.lines[0].animation_override.sing_fx == 'none'
+    assert [str(notice) for notice in state.notices] == ['Skia 暂不支持，已省略：唱字粒子与扫字线粒子']
+
+
+def test_vertical_reading_rejection_keeps_the_vertical_layout():
+    state = OmissionState.start(SceneInputs(_track(), Style(vertical=True, lower_ruby_enabled=True)))
+    assert state.advance('Skia 竖排注音包含未验证的读音字符')
+    assert state.applied == ['ruby'] and state.inputs.style.vertical
+    assert not state.inputs.style.lower_ruby_enabled
+
+
+def test_unnamed_rejection_takes_the_least_visible_loss_that_changes_anything():
+    state = OmissionState.start(SceneInputs(_track(), Style(sing_fx='none', title_overlays=[], entry_anim='fade')))
+    assert state.advance('unexpected')
+    # Nothing earlier on the ladder is in use; entry animations are.
+    assert state.applied[-1] == 'animations' and state.inputs.style.entry_anim == 'none'
+    assert state.advance('unexpected') is False
+
+
+def test_extra_tracks_beyond_the_limit_are_left_out_up_front():
+    extras = tuple(_track() for _ in range(MAX_EXTRA_TRACKS + 2))
+    state = OmissionState.start(SceneInputs(_track(), Style(), extras))
+    assert len(state.inputs.extras) == MAX_EXTRA_TRACKS
+    assert str(state.notices[0]) == 'Skia 最多绘制 15 条附加轨道，已省略其余 2 条'
+
+
+def test_run_with_omission_retries_only_scene_rejections():
+    calls = []
+
+    def attempt(inputs):
+        calls.append(inputs.style.sing_fx)
+        if inputs.style.sing_fx != 'none':
+            raise ValueError('Skia 暂不支持此粒子类型、配色或扫字线组合')
+        return 'built'
+
+    result, notices = run_with_omission(SceneInputs(_track(), Style(sing_fx='heart')), attempt, is_scene_rejection)
+    assert result == 'built' and calls == ['heart', 'none']
+    assert str(omission_summary(notices)) == 'Skia 暂不支持，已省略：唱字粒子与扫字线粒子'
+
+    def crash(inputs):
+        raise NativeRendererExitError('sidecar exited')
+
+    with pytest.raises(NativeRendererExitError):
+        run_with_omission(SceneInputs(_track(), Style(sing_fx='heart')), crash, is_scene_rejection)
+
+
+def test_titles_beyond_the_limit_are_left_out_and_the_lyrics_still_draw(binary, project):  # noqa: F811
+    track, style = project
+    titles = [replace(solid_title(style), text_template='T', font_size_px=20, offset_y=10 + 20 * i) for i in range(17)]
+    style = replace(style, title_overlays=titles)
+    times = [400, 900, 1500]
+    with SkiaRendererProcess(binary, selection=selection('raster')) as process:
+        with pytest.raises(NativeRendererError):
+            process.configure(track, style, width=640, height=360, fps=60)
+    with SkiaRendererProcess(binary, selection=selection('raster'), omit_unsupported=True) as process:
+        process.configure(track, style, width=640, height=360, fps=60)
+        frames, _ = collect(process, times)
+        assert [str(notice) for notice in process.omitted] == ['Skia 暂不支持，已省略：标题']
+    with SkiaRendererProcess(binary, selection=selection('raster')) as process:
+        process.configure(track, replace(style, title_overlays=[]), width=640, height=360, fps=60)
+        plain, _ = collect(process, times)
+    assert all(frame[..., 3].any() for frame in frames)
+    assert all(np.array_equal(a, b) for a, b in zip(frames, plain, strict=True))

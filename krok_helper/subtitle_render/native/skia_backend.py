@@ -59,8 +59,25 @@ class SkiaSceneUnsupportedError(NativeRendererError):
     """Skia could not configure this project; callers fall back to the old renderer."""
 
 
+def is_scene_rejection(error: BaseException) -> bool:
+    """True when Skia rejected the scene's content, not when the sidecar or a font failed."""
+    from .skia_fonts import SkiaFontNotPreparedError, SkiaFontResourceMissingError
+
+    if isinstance(error, (ValueError, NotImplementedError)):
+        return True
+    return isinstance(error, NativeRendererError) and not isinstance(error, (
+        SkiaGpuDeviceError, NativeRendererLaunchError, NativeRendererTimeoutError, NativeRendererExitError,
+        NativeRendererStallError, SkiaFontNotPreparedError, SkiaFontResourceMissingError))
+
+
 class SkiaRendererProcess(SkiaSidecarProcess):
-    def __init__(self, executable_path=None, *, selection: SkiaSelection | None = None, on_backend_info=None, **kwargs) -> None:
+    def __init__(self, executable_path=None, *, selection: SkiaSelection | None = None, on_backend_info=None,
+                 omit_unsupported: bool | None = None, **kwargs) -> None:
+        from krok_helper.subtitle_render.engine.render.skia_omission import OMIT_UNSUPPORTED_BY_DEFAULT
+
+        self.omit_unsupported = OMIT_UNSUPPORTED_BY_DEFAULT if omit_unsupported is None else omit_unsupported
+        # What the last configure left out because Skia cannot draw it (only with omit_unsupported).
+        self.omitted: tuple[SourceMessage, ...] = ()
         self._posix_rings = OwnedPosixRings()
         super().__init__(executable_path, **kwargs)
         self._metrics_session = SkiaTextMetricsSession(self.executable_path)
@@ -128,6 +145,23 @@ class SkiaRendererProcess(SkiaSidecarProcess):
         return ready
 
     def configure(self, track, style, *, progress=None, **kwargs):
+        self.omitted = ()
+        if not self.omit_unsupported:
+            return self._configure_scene(track, style, progress=progress, **kwargs)
+        from krok_helper.subtitle_render.engine.render.skia_omission import SceneInputs, run_with_omission
+
+        extras = tuple(kwargs.pop("extra_tracks", None) or ())
+
+        def attempt(inputs):
+            return self._configure_scene(inputs.track, inputs.style, progress=progress,
+                                         extra_tracks=list(inputs.extras), **kwargs)
+
+        out, self.omitted = run_with_omission(SceneInputs(track, style, extras), attempt, is_scene_rejection)
+        for notice in self.omitted:
+            self._on_backend_info(notice)
+        return out
+
+    def _configure_scene(self, track, style, *, progress=None, **kwargs):
         from .skia_scene import _is_recoverable_skia_font_error, prepare_skia_scene_ir
 
         started_at = time.monotonic()

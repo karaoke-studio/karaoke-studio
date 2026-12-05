@@ -58,6 +58,8 @@ class SkiaAsyncSubtitleRenderer(QObject):
     frame_ready = pyqtSignal(QImage, int)
     renderProgress = pyqtSignal(int, str)
     backendModeChanged = pyqtSignal(str)
+    # What Skia left out of the scene because it cannot draw it (localized).
+    omitted = pyqtSignal(str)
     renderError = pyqtSignal(object)
     _reprepareRequested = pyqtSignal()
     supports_font_preparation_steps = True
@@ -230,6 +232,9 @@ class SkiaAsyncSubtitleRenderer(QObject):
                                            extra_tracks=extras, duration_ms=duration, relayout_scope=scope,
                                            roll_shift_ms=roll_shift or 0)
                         configured_version = version
+                        if renderer.omitted:
+                            from krok_helper.subtitle_render.engine.render.skia_omission import omission_summary
+                            self.omitted.emit(localized_processing_message(omission_summary(renderer.omitted)))
                         info = renderer.skia_info
                         self.current_backend_mode = "gpu" if info["execution_target"] == "gpu" else "cpu"
                         self.backend_label = "Skia " + (info["api"].capitalize() + " GPU" if self.current_backend_mode == "gpu" else "Raster CPU")

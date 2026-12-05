@@ -321,6 +321,8 @@ class PreviewGraphicsView(QGraphicsView):
     framePainted = Signal()
     gpuFallback = Signal(str)
     skiaFallback = Signal(str)
+    skiaOmitted = Signal(str)
+    """Skia 省略了画不出的内容时 emit 已本地化的说明。"""
     renderBackendChanged = Signal(str)
     """实际渲染后端翻转或渲染器切换时 emit 用户可见标签（GPU / CPU）。"""
 
@@ -826,6 +828,9 @@ class PreviewGraphicsView(QGraphicsView):
             signal.connect(
                 self._on_render_progress, Qt.ConnectionType.QueuedConnection
             )
+        omitted = getattr(self._async_renderer, "omitted", None)
+        if omitted is not None:
+            omitted.connect(self.skiaOmitted.emit, Qt.ConnectionType.QueuedConnection)
 
     def _connect_native_preview_signal(self) -> None:
         signal = getattr(self._async_renderer, "frame_presented", None)
@@ -1382,6 +1387,7 @@ class PreviewGraphicsView(QGraphicsView):
             self._quick_preview.clock.set_frame_rate(self._quick_preview_fps)
             self._quick_preview.frame_painted.connect(self._on_quick_frame)
             self._quick_preview.failed.connect(self._on_quick_failure, Qt.ConnectionType.QueuedConnection)
+            self._quick_preview.omitted.connect(self.skiaOmitted.emit, Qt.ConnectionType.QueuedConnection)
             self._quick_preview.established_changed.connect(self._on_quick_established)
 
     def _update_quick_preview(self) -> bool:

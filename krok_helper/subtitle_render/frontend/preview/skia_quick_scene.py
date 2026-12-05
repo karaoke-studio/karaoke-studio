@@ -17,6 +17,10 @@ from krok_helper.subtitle_render.native.skia_text import SkiaTextMetricsSession
 from krok_helper.subtitle_render.engine.layout.plan.skia_cache import SkiaLayoutCache
 from krok_helper.subtitle_render.native.skia_incremental import SkiaSceneCompiler
 from krok_helper.subtitle_render.native.skia_font_preparation import SkiaFontPreparationCache
+from krok_helper.subtitle_render.native.skia_backend import is_scene_rejection
+from krok_helper.subtitle_render.engine.render.skia_omission import (
+    OMIT_UNSUPPORTED_BY_DEFAULT, OmissionState, SceneInputs, omission_summary,
+)
 
 
 class _CloseMetrics(QRunnable):
@@ -44,8 +48,10 @@ class _SceneResult(QObject):
 
 
 class _PrepareScene(QRunnable):
-    def __init__(self, revision, track, style, options, metrics_session, layout_cache, compiler=None):
+    def __init__(self, revision, track, style, options, metrics_session, layout_cache, compiler=None,
+                 omission: OmissionState | None = None):
         super().__init__()
+        self.omission = omission
         self.result = _SceneResult()
         self.revision = revision
         self.track = track
@@ -55,14 +61,28 @@ class _PrepareScene(QRunnable):
         self.layout_cache = layout_cache
         self.compiler = compiler
 
+    def _prepare(self, track, style, options):
+        if self.compiler is None:
+            return prepare_skia_scene_ir(track, style, metrics_session=self.metrics_session,
+                                         layout_cache=self.layout_cache, **options)
+        return self.compiler.prepare(track, style, full_compile=prepare_skia_scene_ir,
+            metrics_session=self.metrics_session, layout_cache=self.layout_cache, **options)
+
+    def _prepare_with_omission(self):
+        while True:
+            inputs = self.omission.inputs
+            try:
+                return self._prepare(inputs.track, inputs.style, dict(self.options, extra_tracks=list(inputs.extras)))
+            except Exception as exc:
+                if not is_scene_rejection(exc) or not self.omission.advance(str(exc)):
+                    raise
+
     def run(self):
         try:
-            if self.compiler is None:
-                ir = prepare_skia_scene_ir(self.track, self.style, metrics_session=self.metrics_session,
-                                           layout_cache=self.layout_cache, **self.options)
+            if self.omission is None:
+                ir = self._prepare(self.track, self.style, self.options)
             else:
-                ir = self.compiler.prepare(self.track, self.style, full_compile=prepare_skia_scene_ir,
-                    metrics_session=self.metrics_session, layout_cache=self.layout_cache, **self.options)
+                ir = self._prepare_with_omission()
             self.resource_id = ir.get('skia_resource_id')
             self.incremental = ir.get('skia_update', False)
             data = json.dumps(ir, ensure_ascii=False, allow_nan=False).encode('utf-8')
@@ -79,6 +99,8 @@ class _PrepareScene(QRunnable):
 
 class SkiaQuickScene(QObject):
     preparation_failed = pyqtSignal(str)
+    # What Skia left out of the accepted scene because it cannot draw it (localized).
+    omitted = pyqtSignal(str)
 
     def __init__(self, canvas):
         super().__init__(canvas)
@@ -93,6 +115,9 @@ class SkiaQuickScene(QObject):
         self._fonts = SkiaFontPreparationCache()
         self._compiler = SkiaSceneCompiler()
         self._submitted = None
+        self.omit_unsupported = OMIT_UNSUPPORTED_BY_DEFAULT
+        self._omission: OmissionState | None = None
+        self._carried_omission: OmissionState | None = None
         # Do not capture this QObject in its own destruction callback.
         self.destroyed.connect(lambda _=None, holder=self._metrics_holder: _release_metrics(holder))
         self._timer = QTimer(self)
@@ -149,8 +174,14 @@ class SkiaQuickScene(QObject):
                     session = SkiaTextMetricsSession(executable)
                     self._metrics_holder['session'] = session
                     self._metrics_holder['layout_cache'] = SkiaLayoutCache()
+                omission = None
+                if self.omit_unsupported:
+                    omission = self._carried_omission or OmissionState.start(
+                        SceneInputs(track, style, tuple(options.get('extra_tracks') or ())))
+                self._carried_omission = None
+                self._omission = omission
                 task = _PrepareScene(revision, track, style, options, session,
-                                     self._metrics_holder['layout_cache'], self._compiler)
+                                     self._metrics_holder['layout_cache'], self._compiler, omission)
                 self._running = task
                 task.result.finished.connect(self._python_prepared, Qt.ConnectionType.QueuedConnection)
                 QThreadPool.globalInstance().start(task)
@@ -191,10 +222,19 @@ class SkiaQuickScene(QObject):
         if accepted:
             if submitted is not None and submitted[0] == revision:
                 self._compiler.accept(submitted[1])
+            if self._omission is not None and self._omission.notices:
+                self.omitted.emit(localized_processing_message(omission_summary(self._omission.notices)))
         elif submitted is not None and submitted[0] == revision and submitted[2] and self._active_source is not None:
             # The base may have been superseded before native prepared it.
             # Retry once with a fresh full configuration and a new revision.
             self._compiler.clear()
+            _, track, style, options = self._active_source
+            self.set_scene(track, style, **options)
+        elif (self._omission is not None and self._active_source is not None
+              and self._omission.advance(str(error))):
+            # The sidecar rejected what Python accepted: leave out one more
+            # kind of element and prepare again under a new revision.
+            self._carried_omission = self._omission
             _, track, style, options = self._active_source
             self.set_scene(track, style, **options)
         else:
