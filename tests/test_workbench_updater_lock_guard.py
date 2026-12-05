@@ -1035,7 +1035,9 @@ def test_full_update_replaces_sidecar_and_dual_named_exes(
     # 放行（test_full_update_accepts_package_without_legacy_copy）；旧名会话遇
     # 无旧名包由 test_full_update_rejects_legacy_session_when_package_lacks_legacy
     # 覆盖。
-    ["Lin-K Lyrics.exe", "krok_subtitle_renderer.exe", "krok_skia_subtitle_renderer.exe", "icudtl.dat",
+    # Direct2D sidecar 同样不在列：它将随旧渲染器退役停发，见
+    # test_full_update_removes_retired_direct2d_sidecar。
+    ["Lin-K Lyrics.exe", "krok_skia_subtitle_renderer.exe", "icudtl.dat",
      "msvcp140.dll", "vcruntime140_1.dll"],
 )
 def test_full_update_rejects_package_missing_required_root_exe(
@@ -1074,6 +1076,72 @@ def test_full_update_rejects_package_missing_required_root_exe(
     # 包校验失败必须发生在触碰任何文件之前
     assert (app_dir / "Lin-K Lyrics.exe").read_bytes() == b"old"
     assert (app_dir / "krok_subtitle_renderer.exe").read_bytes() == b"old-sidecar"
+
+
+def _retirement_package(tmp_path: Path) -> tuple[Path, Path]:
+    app_dir = tmp_path / "app"
+    new_root = tmp_path / "new"
+    (app_dir / "_internal").mkdir(parents=True)
+    (app_dir / "Lin-K Lyrics.exe").write_bytes(b"old")
+    (app_dir / "krok_subtitle_renderer.exe").write_bytes(b"old-sidecar")
+    (app_dir / "notes.txt").write_bytes(b"user file")
+    (new_root / "_internal").mkdir(parents=True)
+    (new_root / "Lin-K Lyrics.exe").write_bytes(b"new")
+    (new_root / "krok_skia_subtitle_renderer.exe").write_bytes(b"new-skia")
+    (new_root / "icudtl.dat").write_bytes(b"new-icu")
+    for runtime in ['msvcp140.dll', 'msvcp140_1.dll', 'msvcp140_2.dll', 'vcruntime140.dll', 'vcruntime140_1.dll']:
+        (new_root / runtime).write_bytes(b"new-runtime")
+    return app_dir, new_root
+
+
+def _generic_apply(app_dir, app_exe, _internal_name, new_root, _log):
+    workbench_updater.shutil.copy2(str(new_root / app_exe), str(app_dir / app_exe))
+    return True, ""
+
+
+@pytest.mark.skipif(not workbench_updater._IS_WINDOWS, reason="Direct2D sidecar is Windows-only")
+def test_full_update_removes_retired_direct2d_sidecar(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A package without the Direct2D sidecar installs and deletes the old copy.
+
+    The installed Updater validates the package, so this must ship before the
+    first release that drops the sidecar (docs/auto_update.md §8.2).
+    """
+    app_dir, new_root = _retirement_package(tmp_path)
+    monkeypatch.setattr(workbench_updater, "_original_apply_update", _generic_apply)
+
+    ok, err = workbench_updater._apply_workbench_update(
+        app_dir, "Lin-K Lyrics.exe", "_internal", new_root, logging.getLogger("sug.updater"))
+
+    assert ok is True and err == ""
+    assert not (app_dir / "krok_subtitle_renderer.exe").exists()
+    assert (app_dir / "krok_skia_subtitle_renderer.exe").read_bytes() == b"new-skia"
+    assert (app_dir / "notes.txt").read_bytes() == b"user file"
+
+
+@pytest.mark.skipif(not workbench_updater._IS_WINDOWS, reason="Direct2D sidecar is Windows-only")
+def test_full_update_renames_retired_sidecar_it_cannot_delete(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    app_dir, new_root = _retirement_package(tmp_path)
+    monkeypatch.setattr(workbench_updater, "_original_apply_update", _generic_apply)
+    sidecar = app_dir / "krok_subtitle_renderer.exe"
+    real_unlink = Path.unlink
+
+    def locked_unlink(self, *args, **kwargs):
+        if self == sidecar:
+            raise PermissionError(32, "in use")
+        return real_unlink(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "unlink", locked_unlink)
+
+    ok, err = workbench_updater._apply_workbench_update(
+        app_dir, "Lin-K Lyrics.exe", "_internal", new_root, logging.getLogger("sug.updater"))
+
+    assert ok is True and err == ""
+    assert not sidecar.exists()
+    assert (app_dir / "krok_subtitle_renderer.exe.old").read_bytes() == b"old-sidecar"
 
 
 def test_full_update_sidecar_copy_blocked_reports_failure(

@@ -287,6 +287,8 @@ part 资产退役后，主程序不再有“下载 app part 以预热新版 Upda
   GPU sidecar），不只回写 `--app-exe` 指定的那一个。**前置校验必备项为新名主程序
   与 sidecar**（4.3.0 起的 Updater；此前已发布的 Updater 还把旧名副本算作必备，
   因此 4.3.x 及之前的包必须继续带旧名）——包里缺任何一个都按损坏包拒绝，不触碰磁盘。
+  2026-12-05 起 Direct2D sidecar 不再是必备项，为它随旧渲染器退役停发做准备（见 §8.2）；
+  Skia sidecar、ICU 数据与 app-local VC++ 运行时仍为必备。
   2026-09 事故：SUG 原版
   `apply_update` 只回写 `--app-exe` + `_internal`，sidecar 与另一份主程序名被静默
   跳过，走全量回退的用户得到「新 Python 代码 + 旧 schema sidecar」的混合安装，
@@ -385,6 +387,25 @@ part 资产退役后，主程序不再有“下载 app part 以预热新版 Upda
      Updater 的三 EXE 硬校验只拦全量回退，表现为更新失败、可重试，不砖。
    - 缩小残余的唯一手段：拉长 4.3.x（最后一批双名版本）作为最新版的时间，
      让沉默用户有机会先收敛到新名会话再迎接 4.4.0。
+
+### 8.2 Direct2D sidecar 停发的过渡（2026-12-05）
+
+与 §8.1 同理，执行全量更新的是用户机器上已装的 Updater。此前所有 Windows Updater
+都把 `krok_subtitle_renderer.exe` 列为全量包必备项：包里缺它就按损坏包拒绝。这样不会
+损坏安装，但每次全量回退都会失败。
+
+- **放宽**：自 2026-12-05 的 Updater 起，它不再是必备项。随包期间照常回写；包里
+  不再带它时，`_remove_retired_root_files` 按 `RETIRED_ROOT_FILES` 把安装里的旧副本删掉
+  （删除失败改名为 `.old`，不影响更新结果），不会留下旧 schema sidecar 组成混合安装。
+  只处理列表里的名字，不碰根目录其他文件。
+- **增量路径无需改动**：签名差分索引的 `removed` 会删掉不再发布的文件。
+- **停发前提**：这一放宽必须先随一个仍带 D2D sidecar 的版本发出，并留足它作为最新版的
+  时间，之后才能发布不带 sidecar 的版本。
+- **残余风险**：一直停在放宽之前版本的用户直更退役版本时，增量路径正常；需要全量
+  回退时会被旧 Updater 拒绝、停在旧版（可重试，不损坏安装），只能手动重下完整包。
+  退役版本的 release body 需要提示这批用户。
+- **退役时同步修改**：`build_parts.APP_TARGETS`、`scripts/build_windows.bat` 的复制与
+  根目录校验、`tests/test_rename_release_invariants.py`。
 
 ## 9. 发布 checklist
 

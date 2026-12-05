@@ -982,9 +982,10 @@ PRIMARY_APP_EXE_NAME = "Lin-K Lyrics" + _EXE_SUFFIX
 # 改名前的主程序名。全量更新路径必须与新版主程序一起回写（详见
 # _apply_workbench_update），否则存量客户端的下一次更新会按旧文件名校验失败。
 LEGACY_APP_EXE_NAME = "Karaoke Studio.exe"
-# GPU 渲染 sidecar。合法全量包必含（build_windows.bat 打包校验与
-# build_parts.APP_TARGETS 双保险）；前置校验缺失即按损坏包拒绝，避免静默
-# 保留旧 sidecar 重新产出混合安装。
+# Direct2D 渲染 sidecar。随包期间照常回写；它将随旧渲染器退役停发，所以
+# 不再是全量包必备项——执行更新的是用户机器上已装的 Updater，必须先于首个
+# 不带它的发布包放宽（见 docs/auto_update.md §8.2）。不带它的包会把安装里的
+# 旧副本删掉（RETIRED_ROOT_FILES），不会留下旧 schema sidecar 组成混合安装。
 NATIVE_RENDERER_EXE_NAME = "krok_subtitle_renderer.exe"
 # Skia sidecar（4.5.0 起随包并默认启用），Windows 还需要旁边的 ICU 数据。
 SKIA_RENDERER_EXE_NAME = "krok_skia_subtitle_renderer" + _EXE_SUFFIX
@@ -999,11 +1000,12 @@ ROOT_VC_RUNTIME_NAMES = (
 )
 #: 全量包根目录里必须存在、由本函数回写的产品文件（主程序由通用逻辑回写）。
 REQUIRED_ROOT_PAYLOAD = (
-    (PRIMARY_APP_EXE_NAME, NATIVE_RENDERER_EXE_NAME, SKIA_RENDERER_EXE_NAME, SKIA_ICU_DATA_NAME,
-     *ROOT_VC_RUNTIME_NAMES)
+    (PRIMARY_APP_EXE_NAME, SKIA_RENDERER_EXE_NAME, SKIA_ICU_DATA_NAME, *ROOT_VC_RUNTIME_NAMES)
     if _IS_WINDOWS
     else (PRIMARY_APP_EXE_NAME, SKIA_RENDERER_EXE_NAME)
 )
+#: 曾随包分发、可能被停发的根目录产品文件：全量包不再带它时从安装里删除。
+RETIRED_ROOT_FILES = (NATIVE_RENDERER_EXE_NAME,) if _IS_WINDOWS else ()
 #: 根目录里不以 .exe 结尾、但属于产品的文件。
 ROOT_DATA_FILES = frozenset(
     {SKIA_ICU_DATA_NAME, *ROOT_VC_RUNTIME_NAMES} if _IS_WINDOWS else {SKIA_RENDERER_EXE_NAME}
@@ -1477,6 +1479,36 @@ def _cleanup_part_backup_residue(app_dir, log) -> None:
             )
 
 
+def _remove_retired_root_files(app_dir: Path, new_root: Path, log) -> None:
+    """Delete root product files that the new full package no longer ships.
+
+    Only names in ``RETIRED_ROOT_FILES`` are touched, never unknown files. A
+    file still held open is renamed to ``.old`` for the next cleanup; neither
+    outcome fails the update, because the new package already works without it.
+    """
+
+    for name in RETIRED_ROOT_FILES:
+        target = Path(app_dir) / name
+        if (Path(new_root) / name).exists() or not _path_lexists(target):
+            continue
+        try:
+            # A plain attempt: no lock diagnostics or recovery dialog for a file
+            # the new install no longer needs.
+            target.unlink()
+            log.info("全量包不再包含 %s，已从安装中删除", name)
+            continue
+        except OSError as exc:
+            log.warning("删除已停发的 %s 失败，改为重命名: %s", name, exc)
+        backup = target.with_name(name + ".old")
+        try:
+            if _path_lexists(backup):
+                backup.unlink()
+            os.rename(str(target), str(backup))
+            log.info("已停发的 %s 被占用，已重命名为 .old 等待下次清理", name)
+        except OSError as exc:
+            log.warning("已停发的 %s 无法删除或重命名（不影响更新结果）: %s", name, exc)
+
+
 def _apply_workbench_update(app_dir, app_exe, internal_name, new_root, log):
     """Replace the package's full root payload, not only the ``--app-exe`` entry.
 
@@ -1592,6 +1624,7 @@ def _apply_workbench_update(app_dir, app_exe, internal_name, new_root, log):
         ok, error = _replace_root_payload_file(entry, app_dir, log)
         if not ok:
             return False, error
+    _remove_retired_root_files(app_dir, new_root, log)
     # A full package replaced the whole tree; any v2 local state from an older
     # partial install is stale and must not drive the next chain preflight.
     try:
