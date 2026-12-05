@@ -49,6 +49,17 @@ def test_unnamed_rejection_takes_the_least_visible_loss_that_changes_anything():
     assert state.advance('unexpected') is False
 
 
+def test_text_rejections_fail_without_walking_the_ladder():
+    state = OmissionState.start(SceneInputs(_track(), Style(sing_fx='heart', entry_anim='fade')))
+    assert state.advance('Skia 当前绘制仅支持有矢量轮廓的字体单元') is False
+    assert state.advance('Skia P04: outline unavailable (bitmap/color glyph not supported)') is False
+    assert state.applied == [] and state.inputs.style.sing_fx == 'heart'
+    # A text rejection that names an element still leaves that element out.
+    named = OmissionState.start(SceneInputs(_track(), Style(lower_ruby_enabled=True)))
+    assert named.advance('Skia 注音字形缺少矢量轮廓')
+    assert named.applied == ['ruby']
+
+
 def test_extra_tracks_beyond_the_limit_are_left_out_up_front():
     extras = tuple(_track() for _ in range(MAX_EXTRA_TRACKS + 2))
     state = OmissionState.start(SceneInputs(_track(), Style(), extras))

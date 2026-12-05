@@ -184,6 +184,12 @@ _ROUTES = (
 )
 
 
+# Rejections of the lyric text itself (glyphs, fonts, shaping). Lyrics are never
+# left out, so walking the ladder for these would only rebuild the scene twelve
+# times and fail anyway.
+_TEXT_REJECTIONS = ("矢量轮廓", "字形", "字体", "塑形", "码位", "字素", "glyph", "font")
+
+
 def omission_notice(label: str) -> SourceMessage:
     return SourceMessage("Skia 暂不支持，已省略：{item}", item=SourceMessage(label))
 
@@ -226,6 +232,8 @@ class OmissionState:
         for keyword, key in _ROUTES:
             if keyword in reason and self._try(key):
                 return True
+        if any(marker in reason for marker in _TEXT_REJECTIONS):
+            return False
         return any(self._try(step.key) for step in STEPS)
 
 

@@ -163,6 +163,38 @@ def cluster_covered(raw: QRawFont, cluster: str) -> bool:
     return False
 
 
+# Skia only draws vector outlines; color emoji (COLR/CBDT/sbix/SVG) are drawn
+# as monochrome outlines from an installed symbol font instead (2026-12-05).
+_COLOR_TABLES = (b"COLR", b"CBDT", b"sbix", b"SVG ")
+_MONOCHROME_SYMBOL_FAMILIES = (
+    "Segoe UI Symbol", "Noto Emoji", "Symbola", "Noto Sans Symbols 2", "Noto Sans Symbols",
+    "Apple Symbols", "DejaVu Sans",
+)
+
+
+def is_color_raw(raw: QRawFont) -> bool:
+    """True when the face paints glyphs in color rather than as outlines."""
+    try:
+        return any(len(raw.fontTable(tag)) for tag in _COLOR_TABLES)
+    except (AttributeError, RuntimeError, TypeError, ValueError):
+        return False
+
+
+def monochrome_symbol_raws(weight: int, italic: bool, cluster: str) -> list[QRawFont]:
+    """Installed outline symbol faces that cover ``cluster``, in preference order."""
+    from PyQt6.QtGui import QFontDatabase
+    installed = {name.casefold() for name in QFontDatabase.families()}
+    raws = []
+    for family in _MONOCHROME_SYMBOL_FAMILIES:
+        if family.casefold() not in installed:
+            continue
+        raw = slot_raw_font(family, weight, italic)
+        if (raw.isValid() and raw.familyName().casefold() == family.casefold()
+                and not is_color_raw(raw) and cluster_covered(raw, cluster)):
+            raws.append(raw)
+    return raws
+
+
 def missing_clusters(family: str, weight: int, italic: bool, text: str) -> tuple[str, ...]:
     """文本中请求字体覆盖不到的簇（GUI 线程预热用）。"""
     if not text:
@@ -372,6 +404,10 @@ def prewarm_fallback(
         for raw in candidate_raws:
             if raw not in ordered_raws:
                 ordered_raws.append(raw)
+        if not ordered_raws or is_color_raw(ordered_raws[0]):
+            # Qt picked a color emoji face: Skia needs outlines, so a covering
+            # monochrome symbol font goes first; color faces stay as a last resort.
+            ordered_raws = monochrome_symbol_raws(weight, italic, cluster) + ordered_raws
         instance = None
         chosen_family = family_hit
         for raw in ordered_raws:

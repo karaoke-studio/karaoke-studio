@@ -511,3 +511,29 @@ def test_source_row_box_does_not_depend_on_whether_first_glyph_uses_fallback(bin
         ir = ir_for(binary,(replace(track,lines=[line]),style,resolve))
         output.append(ir['skia_layout']['lines'][0]['cells'][0]['baseline_y'])
     assert output[0] == output[1]
+
+
+def test_color_emoji_fall_back_to_a_monochrome_outline_font(binary, application, tmp_path):
+    """Retirement decision #3: color emoji are drawn as monochrome outlines."""
+    from test_subtitle_skia_resolved import project as project_fixture
+    from krok_helper.subtitle_render.engine.text.font_fallback import (
+        is_color_raw, lookup_fallback, monochrome_symbol_raws, slot_raw_font,
+    )
+    if not monochrome_symbol_raws(400, False, '\u2764\ufe0f'):
+        pytest.skip('no monochrome symbol font installed')
+    if 'Segoe UI Emoji' in QFontDatabase.families():
+        assert is_color_raw(slot_raw_font('Segoe UI Emoji', 400, False))
+    generator = project_fixture.__wrapped__(tmp_path, application)
+    _, style = next(generator)
+    try:
+        texts = ['\u2764\ufe0f', '\U0001F468\u200d\U0001F469\u200d\U0001F467']
+        track = TimingTrack(lines=[TimingLine(chars=[TimingChar(t, 200 + i * 200) for i, t in enumerate(texts)], end_ms=1000)])
+        with SkiaRendererProcess(binary, selection=selection('raster')) as process:
+            process.configure(track, style, width=640, height=360, fps=60)
+            frames, _ = collect(process, [700])
+        assert frames[0][..., 3].any()
+        for text in texts:
+            family = lookup_fallback(style.font_family, style.font_weight, style.italic, text)
+            assert family and not is_color_raw(slot_raw_font(family, style.font_weight, style.italic))
+    finally:
+        generator.close()
