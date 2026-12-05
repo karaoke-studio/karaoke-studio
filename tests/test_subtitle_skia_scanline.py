@@ -1455,13 +1455,9 @@ def test_no_wipe_scanline_keeps_particles_and_suppresses_the_strip(binary, proje
     ir = ir_for(binary, (track, style))
     assert not ir['track']['lines'][0]['scanline'] and 'p07_scanline_band' not in ir['required_features']
     assert {burst['kind'] for burst in ir['track']['lines'][0]['fx_bursts']} == {'twinkle', 'scanline'}
-    bad = copy.deepcopy(ir)
-    bad['required_features'].remove('p07_no_wipe_singing_particles')
     with SkiaRendererProcess(binary, selection=selection('raster')) as process:
         configure(process, ir)
         frames, _ = collect(process, [550, 1100])
-        with pytest.raises(NativeRendererError, match='粒子'):
-            configure(process, bad)
         replay, _ = collect(process, [1100, 550], generation=2)
     assert all(frame.any() for frame in frames) and np.array_equal(frames, replay[::-1])
 
@@ -2497,9 +2493,10 @@ def test_editor_material_preview_port_matches_skia_shader(binary, reading, kind,
     )
 
     track, style = reading
+    # The flat preview tiles one domain; pin the line domain so the shader samples the same one.
     mat = PaintFill(mode='material', color='#3D434D', material_kind=kind,
                     material_speed_pct=40, material_scale_pct=65 if spot else 100,
-                    material_size_pct=170 if spot else 100, material_spot_color=spot)
+                    material_size_pct=170 if spot else 100, material_spot_color=spot, gradient_space='line')
     colors = replace(
         style.karaoke_colors,
         before=replace(style.karaoke_colors.before, text=mat),

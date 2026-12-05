@@ -225,13 +225,14 @@ def annotated_paint(style, layers, translucent=False):
 
 
 def horizontal_ruby_outline(reading, shared):
+    # Sharing the body's domain only matters for line-space gradients; paints now default to glyph space.
     track, style = upper_source(reading, 2)
     style = annotated_paint(style, 2)
     colors = style.ruby_karaoke_colors
     before = replace(colors.before, stroke=PaintFill(
-        mode='gradient_horizontal', start_color='#FF0000', end_color='#0000FF'))
+        mode='gradient_horizontal', start_color='#FF0000', end_color='#0000FF', gradient_space='line'))
     after = replace(colors.after, stroke2=PaintFill(
-        mode='gradient_horizontal', start_color='#00CCCC', end_color='#DDDD00'))
+        mode='gradient_horizontal', start_color='#00CCCC', end_color='#DDDD00', gradient_space='line'))
     return track, replace(style, ruby_karaoke_colors=replace(colors, before=before, after=after),
                           ruby_horizontal_gradient_with_main=shared)
 
