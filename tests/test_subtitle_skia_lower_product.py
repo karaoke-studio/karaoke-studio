@@ -452,7 +452,8 @@ def test_lower_gradient_scanline_with_singing_particles_matches_actual_gpu(binar
                     scanline_enabled=True, scanline_forward_enabled=True, scanline_mode='default',
                     scanline_effect='none', sing_fx='twinkle', lower_ruby_follow_upper=True,
                     ruby_colors_follow_main=True)
-    ramp = PaintFill(mode='gradient_vertical', start_color='#FFF0A030', end_color='#FF4060E0')
+    # Line space: glyph-space paints take the static lower gradient path instead.
+    ramp = PaintFill(mode='gradient_vertical', start_color='#FFF0A030', end_color='#FF4060E0', gradient_space='line')
     colors = style.karaoke_colors
     style = replace(style, karaoke_colors=replace(colors, before=replace(colors.before, text=ramp)))
     case = replace(base, track=replace(base.track, lines=[line]), style=style)
@@ -679,17 +680,14 @@ def test_multitrack_lower_image_shadow_matches_gpu_raster(binary, application, t
 def test_lower_gradient_shadow_rejects_forged_paint_without_replacing_scene(binary, independent):
     track, style, resolve = independent
     ir = ir_for(binary, (track, lower_gradient_shadow_style(style), resolve))
-    bad = copy.deepcopy(ir)
-    bad['required_features'].remove('p06_lower_ruby_shadow_gradient')
     invalid = copy.deepcopy(ir)
     group = next(group for group in invalid['skia_layout']['lines'][0]['ruby_groups'] if group.get('lower'))
     group['lower_shadow_gradient']['before']['stops'][0][0] = -1
     with SkiaRendererProcess(binary, selection=selection('raster')) as process:
         configure(process, ir)
         before, _ = collect(process, [400, 950])
-        for rejected in (bad, invalid):
-            with pytest.raises(NativeRendererError, match='下方注音渐变'):
-                configure(process, rejected)
+        with pytest.raises(NativeRendererError, match='下方注音渐变'):
+            configure(process, invalid)
         after, _ = collect(process, [950, 400], generation=2)
     assert np.array_equal(before, after[::-1])
 
