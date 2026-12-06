@@ -732,6 +732,9 @@ class YtDlpService:
             "skip_download": True,
             "logger": _QuietYtDlpLogger(),
         }
+        ffmpeg_location = self._configured_ffmpeg_location()
+        if ffmpeg_location:
+            ydl_opts["ffmpeg_location"] = ffmpeg_location
         if not _legacy_javascript and self.detect_source(url) == SOURCE_YOUTUBE:
             ydl_opts["js_runtimes"] = self._javascript_runtimes()
         usable_cookie_file = self._usable_cookie_file(cookie_file)
@@ -817,6 +820,9 @@ class YtDlpService:
             "--no-update",
             url,
         ]
+        ffmpeg_location = self._configured_ffmpeg_location()
+        if ffmpeg_location:
+            command[1:1] = ["--ffmpeg-location", ffmpeg_location]
         if not _legacy_javascript:
             command[1:1] = self._javascript_cli_args(url)
         if extractor_args_hint:
