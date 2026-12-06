@@ -584,6 +584,7 @@ class ExportWorkspaceControls:
     quality_label: CaptionLabel
     gpu_preview_check: CheckBox
     gpu_export_check: CheckBox
+    rgb_composite_check: CheckBox
     monitor_card: SimpleCardWidget
     monitor_layout: QVBoxLayout
     eta_label: CaptionLabel
@@ -912,8 +913,13 @@ class ExportWorkspaceView(WorkflowLanguageMixin, QWidget):
         gpu_export_check = caption(CheckBox("使用 GPU 渲染字幕导出", settings_col))
         gpu_export_check.setChecked(True)
         bind(gpu_export_check.setToolTip, "仅控制字幕渲染。视频仍由所选编码器输出。")
+        rgb_composite_check = caption(CheckBox("MP4 在 RGB 下合成字幕（较慢）", settings_col))
+        bind(rgb_composite_check.setToolTip,
+             "默认直接在 YUV 4:2:0 下合成字幕，导出更快。开启后改为先在 RGB 下合成再转换（旧版做法），"
+             "彩色细描边的边缘略好，但 MP4 本身仍是 4:2:0，差别通常难以察觉。只影响 MP4。")
         settings_layout.addWidget(gpu_preview_check)
         settings_layout.addWidget(gpu_export_check)
+        settings_layout.addWidget(rgb_composite_check)
         settings_layout.addStretch(1)
 
         monitor_card = SimpleCardWidget()
@@ -1019,6 +1025,7 @@ class ExportWorkspaceView(WorkflowLanguageMixin, QWidget):
             quality_label=quality_label,
             gpu_preview_check=gpu_preview_check,
             gpu_export_check=gpu_export_check,
+            rgb_composite_check=rgb_composite_check,
             monitor_card=monitor_card,
             monitor_layout=monitor_layout,
             eta_label=eta_label,

@@ -55,6 +55,7 @@ class ExportJobInputs:
     codec: str
     gpu_export_enabled: bool
     encoding_parallelism: int = 0
+    rgb_composite: bool = False
     output_format: str = OUTPUT_FORMAT_MP4
     bitrate_mbps: int = DEFAULT_VIDEO_BITRATE_MBPS
     pre_roll: RollSegmentConfig | None = None
@@ -142,6 +143,7 @@ class ExportJobController:
             encoding_parallelism=inputs.encoding_parallelism,
             output_format=output_format,
             gpu_export_enabled=inputs.gpu_export_enabled,
+            rgb_composite=inputs.rgb_composite,
         )
         # 组装阶段就拦下「导出名压在素材上」与非法/超长输出路径：留到渲染线程
         # 才报错的话，用户要先走一遍保存工程弹窗、看进度条起跑，才等来一句失败。

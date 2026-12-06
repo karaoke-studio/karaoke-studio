@@ -812,6 +812,14 @@
       "Only subtitle rendering is affected. Video uses the selected encoder.",
       "字幕描画の設定です。動画は選択中のエンコーダーで出力します。"
     ],
+    "MP4 在 RGB 下合成字幕（较慢）": [
+      "Blend MP4 subtitles in RGB (slower)",
+      "MP4 の字幕を RGB で合成（低速）"
+    ],
+    "默认直接在 YUV 4:2:0 下合成字幕，导出更快。开启后改为先在 RGB 下合成再转换（旧版做法），彩色细描边的边缘略好，但 MP4 本身仍是 4:2:0，差别通常难以察觉。只影响 MP4。": [
+      "By default subtitles are blended directly in YUV 4:2:0, which exports faster. When enabled, they are blended in RGB first and then converted (the previous behavior). Thin colored outlines get slightly cleaner edges, but MP4 is 4:2:0 either way, so the difference is usually hard to see. MP4 only.",
+      "既定では YUV 4:2:0 のまま字幕を合成し、書き出しが速くなります。オンにすると RGB で合成してから変換します（従来の方式）。細い色付き縁取りの輪郭がわずかにきれいになりますが、MP4 自体は 4:2:0 のため、違いはほとんど分かりません。MP4 のみに適用されます。"
+    ],
     "导出预览": [
       "Export preview",
       "書き出しプレビュー"

@@ -1335,6 +1335,21 @@ def _format_job(tmp_path: Path, output_format: str, output_path: Path | None = N
     return replace(job, output_format=output_format, output_path=output_path)
 
 
+
+@pytest.mark.parametrize("output_format,rgb_composite,expected", [
+    ("mp4", False, "yuv420"),  # default: blend in the 4:2:0 the MP4 is encoded in
+    ("mp4", True, "auto"),  # opt back into RGB blending
+    ("png_composited", False, "auto"),  # RGB output keeps full colour
+    ("mov_transparent", False, "auto"),  # alpha formats keep the alpha path
+])
+def test_build_render_command_overlay_format(tmp_path, output_format, rgb_composite, expected):
+    job = replace(_format_job(tmp_path, output_format), rgb_composite=rgb_composite)
+
+    fg = build_render_command_contract("ffmpeg", job)
+    fg = fg[fg.index("-filter_complex") + 1]
+
+    assert f"[bg][ov]overlay=0:0:format={expected}[v]" in fg
+
 def test_build_render_command_png_transparent_skips_background(tmp_path):
     job = _format_job(tmp_path, "png_transparent")
 

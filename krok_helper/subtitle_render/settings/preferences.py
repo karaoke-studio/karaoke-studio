@@ -142,6 +142,7 @@ APP_LOCAL_ONLY_OUTPUT_FIELDS = frozenset(
         "preview_quality",
         "gpu_export_enabled",
         "gpu_export_default_version",
+        "rgb_composite",
         "directory_mode",
         "custom_directory",
         "name_template",
@@ -259,6 +260,7 @@ class AppOutputPreferenceValues:
     output_format: str = "mp4"
     bitrate_mbps: object = DEFAULT_VIDEO_BITRATE_MBPS
     encoding_parallelism: object = 0
+    rgb_composite: bool = False
 
 
 @dataclass(frozen=True)
@@ -736,6 +738,7 @@ def update_app_output_preferences(
     output_format: str = "mp4",
     bitrate_mbps: object = DEFAULT_VIDEO_BITRATE_MBPS,
     encoding_parallelism: object = 0,
+    rgb_composite: bool = False,
 ) -> dict:
     """Return the app-local output settings while preserving unknown keys."""
     from krok_helper.subtitle_render.engine.export.render_job import OUTPUT_FORMATS
@@ -759,6 +762,7 @@ def update_app_output_preferences(
             "crf": int(crf) if isinstance(crf, int) and 0 <= crf <= 51 else 18,
             "bitrate_mbps": normalize_video_bitrate_mbps(bitrate_mbps),
             "encoding_parallelism": normalize_encoding_parallelism(encoding_parallelism),
+            "rgb_composite": bool(rgb_composite),
             "output_format": (
                 str(output_format)
                 if str(output_format) in OUTPUT_FORMATS
@@ -927,6 +931,7 @@ def prepare_app_preferences(
             crf=output.crf,
             bitrate_mbps=output.bitrate_mbps,
             encoding_parallelism=output.encoding_parallelism,
+            rgb_composite=output.rgb_composite,
             output_format=output.output_format,
         )
     return PreparedAppPreferences(

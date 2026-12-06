@@ -92,6 +92,11 @@ class RenderJob:
     """Average video bitrate in Mbps for VideoToolbox encoding."""
     encoding_parallelism: int = 0
     """Encoder-specific launch concurrency; 0 keeps its default."""
+    rgb_composite: bool = False
+    """MP4: blend subtitles in RGB before the 4:2:0 conversion (the earlier behaviour).
+
+    By default MP4 blends directly in YUV 4:2:0, which encodes faster; only
+    thin coloured edges differ slightly, and the file is 4:2:0 either way."""
     render_workers: int | None = None
     """Explicit Skia workers for a benchmark trial; ordinary exports use the saved profile."""
     pre_roll: "RollSegmentConfig | None" = None

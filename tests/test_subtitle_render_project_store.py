@@ -833,11 +833,13 @@ def test_app_output_preferences_are_separate_from_project_output_fields(bitrate,
         preset="slow",
         crf=99,
         bitrate_mbps=bitrate,
+        rgb_composite=True,
     )
 
     assert output["future_key"] == "preserved"
     assert output["gpu_preview_enabled"] is True
     assert output["gpu_export_enabled"] is False
+    assert output["rgb_composite"] is True
     assert output["directory_mode"] == "custom"
     assert output["crf"] == 18
     assert output["bitrate_mbps"] == expected_bitrate

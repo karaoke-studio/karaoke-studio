@@ -1902,6 +1902,7 @@ class SubtitleRenderWindow(QWidget):
             self._preview_preference_controller.retry_gpu_enabled
         )
         self._gpu_export_check.toggled.connect(self._on_gpu_export_changed)
+        self._rgb_composite_check.toggled.connect(self._on_gpu_export_changed)
 
     def _switch_tab(self, key: str) -> None:
         idx = 0 if key == "preview" else 1
@@ -3010,6 +3011,7 @@ class SubtitleRenderWindow(QWidget):
             self._gpu_preview_check.setChecked(gpu_preview_on)
             self._preview_panel.set_gpu_preview_enabled(gpu_preview_on)
             self._gpu_export_check.setChecked(gpu_export_enabled)
+            self._rgb_composite_check.setChecked(bool(output.get("rgb_composite", False)))
         if self._loading_project:
             # Project output names are authoritative.  Forget the previous
             # project's auto-generated name before its media starts loading.
@@ -4382,6 +4384,7 @@ class SubtitleRenderWindow(QWidget):
         self._export_parallelism_spin = controls.encoding_parallelism_spin
         self._gpu_preview_check = controls.gpu_preview_check
         self._gpu_export_check = controls.gpu_export_check
+        self._rgb_composite_check = controls.rgb_composite_check
         self._export_monitor_card = controls.monitor_card
         self._export_monitor_layout = controls.monitor_layout
         self._export_eta_label = controls.eta_label
@@ -12044,6 +12047,11 @@ class SubtitleRenderWindow(QWidget):
             self._gpu_export_check.setChecked(gpu_export_factory)
         finally:
             self._gpu_export_check.blockSignals(blocked_export)
+        blocked_composite = self._rgb_composite_check.blockSignals(True)
+        try:
+            self._rgb_composite_check.setChecked(False)
+        finally:
+            self._rgb_composite_check.blockSignals(blocked_composite)
         self._preview_panel.set_gpu_preview_enabled(gpu_preview_factory)
         ratio = DEFAULT_PREVIEW_SPLITTER_RATIO
         self._preview_splitter.setSizes(
@@ -12168,6 +12176,7 @@ class SubtitleRenderWindow(QWidget):
                 crf=local_output.get("crf", 18),
                 bitrate_mbps=local_output.get("bitrate_mbps", DEFAULT_VIDEO_BITRATE_MBPS),
                 encoding_parallelism=local_output.get("encoding_parallelism", 0),
+                rgb_composite=self._rgb_composite_check.isChecked(),
                 output_format=self._export_format_value(),
             )
         save_input = AppPreferenceSaveInput(
@@ -12765,6 +12774,7 @@ class SubtitleRenderWindow(QWidget):
                 preset=str(self._export_preset_combo.currentData() or "medium"),
                 codec=self._export_codec_value(),
                 gpu_export_enabled=self._gpu_export_check.isChecked(),
+                rgb_composite=self._rgb_composite_check.isChecked(),
                 output_format=self._export_format_value(),
                 pre_roll=self._pre_roll,
                 post_roll=self._post_roll,

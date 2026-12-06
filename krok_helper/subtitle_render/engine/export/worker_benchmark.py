@@ -28,7 +28,7 @@ CANDIDATES = tuple(range(1, MAX_WORKERS + 1))
 
 def profile_context(job: RenderJob) -> tuple:
     return (job.encoder_mode, job.codec, job.encoding_parallelism, job.preset,
-            job.crf, job.bitrate_mbps, job.width, job.height, job.fps)
+            job.crf, job.bitrate_mbps, job.width, job.height, job.fps, job.rgb_composite)
 
 
 def profile_key(info: dict, renderer_path: Path, context: tuple) -> str:

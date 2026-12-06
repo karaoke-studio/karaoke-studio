@@ -884,6 +884,15 @@ def _termuxva_prefix_and_device(mode: str) -> tuple[list[str], str | None]:
     return [], None
 
 
+def overlay_format(job: RenderJob) -> str:
+    """MP4 blends in 4:2:0 unless RGB blending was asked for; other formats keep RGB/alpha."""
+    if job.output_format == OUTPUT_FORMAT_MP4 and not job.rgb_composite:
+        # The output is yuv420p anyway: blending there skips an RGB round trip
+        # per frame. Only chroma at thin coloured edges changes slightly.
+        return "yuv420"
+    return "auto"
+
+
 def build_render_command(
     ffmpeg_path: str,
     job: RenderJob,
@@ -911,7 +920,7 @@ def build_render_command(
     filter_graph = (
         background_graph(job, duration_seconds, roll_plan)[0]
         + "[0:v:0]format=rgba,setpts=PTS-STARTPTS[ov];"
-        + "[bg][ov]overlay=0:0:format=auto[v]"
+        + f"[bg][ov]overlay=0:0:format={overlay_format(job)}[v]"
     )
     video_label = "[v]"
     if preview_image_path is not None:
