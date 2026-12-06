@@ -12,8 +12,18 @@ from krok_helper import ffmpeg as ffmpeg_mod
 from krok_helper import linux_environment
 from krok_helper.network import subprocess_env_for_app_settings
 from krok_helper.settings import AppSettings
+from krok_helper.subtitle_render.native.sidecar import SidecarProcess
 from krok_helper.subtitle_render.native.skia_process import SkiaSidecarProcess
 from krok_helper.updater_app import build_updater
+
+
+class _PosixOs:
+    """``os`` as a Linux build sees it, without changing ``os.name`` for the test process."""
+
+    name = "posix"
+
+    def __getattr__(self, attribute):
+        return getattr(os, attribute)
 
 
 def test_restore_linux_library_path_from_orig(monkeypatch) -> None:
@@ -91,6 +101,7 @@ def test_ffmpeg_probe_media_restores_linux_library_path(monkeypatch, tmp_path) -
         )
 
     monkeypatch.setattr(ffmpeg_mod.subprocess, "run", fake_run)
+    monkeypatch.setattr(ffmpeg_mod, "os", _PosixOs())
     ffmpeg_mod.probe_media("ffprobe", tmp_path / "demo.mkv")
 
     env = captured["env"]
@@ -125,10 +136,7 @@ def test_skia_launch_environment_drops_bundle_root_but_keeps_qt_lib(monkeypatch,
         "krok_helper.subtitle_render.native.skia_process.QLibraryInfo.path",
         lambda _which: qt_lib,
     )
-    monkeypatch.setattr(
-        "krok_helper.subtitle_render.native.skia_process.NativeRendererProcess._launch_environment",
-        lambda self: None,
-    )
+    monkeypatch.setattr(SidecarProcess, "_launch_environment", lambda self: None)
 
     dummy_exe = tmp_path / "krok_skia_subtitle_renderer"
     dummy_exe.write_text("", encoding="utf-8")
@@ -165,4 +173,4 @@ def test_build_updater_includes_linux_rthook_on_linux(monkeypatch) -> None:
     monkeypatch.setattr(build_updater.sys, "platform", "linux")
     args = build_updater.pyinstaller_args()
     rthooks = [args[i + 1] for i, arg in enumerate(args) if arg == "--runtime-hook"]
-    assert any(path.endswith("scripts/linux_library_path_rthook.py") for path in rthooks)
+    assert any(Path(path).as_posix().endswith("scripts/linux_library_path_rthook.py") for path in rthooks)
