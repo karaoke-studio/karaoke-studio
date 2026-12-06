@@ -411,6 +411,8 @@ class _FontPreviewWidget(QWidget):
         self._script = "japanese"
         self._sample_text = "人"
         self._ruby_text = "ひと"
+        # 宿主随后用 set_preview_state 传入真实样式；构造时的默认样式不值得请求一次 Skia 渲染。
+        self._has_preview_state = False
         self._refresh_sample()
 
     def sample_window_visible(self) -> bool:
@@ -471,6 +473,7 @@ class _FontPreviewWidget(QWidget):
         )
         self._scheme_key = str(scheme_key or "global")
         self._script = "latin" if script == "latin" else "japanese"
+        self._has_preview_state = True
         self._refresh_sample()
 
     def _refresh_sample(self) -> None:
@@ -485,6 +488,8 @@ class _FontPreviewWidget(QWidget):
         self._resolved_style = _resolve_font_preview_families(
             style_for_role(self._style, role_label)
         )
+        if not self._has_preview_state:
+            return
         if not self.isHidden() or not self.sample_window_visible():
             self.canvas.request_sample(self._resolved_style, self._script)
         self._refresh_sample_window()

@@ -388,8 +388,9 @@ def test_drag_assembly_async_window_result_reaches_tracks_view(qapp, monkeypatch
     win._sync_tracks_view()
 
     # Skia 字体先在 GUI 线程准备，后台重算随后才开始：等结果真正到达，
-    # 不能只看 busy（准备期间 busy 尚未置位）。
-    deadline = time.monotonic() + 5.0
+    # 不能只看 busy（准备期间 busy 尚未置位）。并行全量负载下字体准备
+    # 可能超过 5 秒；结果一到就退出循环，宽限只影响失败时的等待。
+    deadline = time.monotonic() + 20.0
     while time.monotonic() < deadline:
         qapp.processEvents()
         if not win._tracks_window_worker_busy and win._tracks_view._windows:

@@ -8884,15 +8884,15 @@ def test_style_preset_hover_reuses_async_role_sample_without_selecting_or_applyi
     tip = dialog._hover_preview
     assert tip is not None and tip.isVisible()
     _wait_for_font_preview(tip.preview, qapp)
-    # The tip asks for the preset's sample once it knows the preset.
-    assert calls and calls[-1][0] is tip.preview.canvas
-    rendered = calls[-1][1]
+    # The tip asks Skia only for the preset's sample, not for its default style first.
+    assert len(calls) == 1 and calls[0][0] is tip.preview.canvas
+    rendered = calls[0][1]
     assert rendered.font_family == "Arial"
     assert rendered.font_size_px == 100  # Unspecified font inherits the target's global font.
     assert rendered.stroke_width_px == 4  # Preset geometry is resolved from 1080 to 720.
     assert rendered.stroke2_enabled is True
     assert rendered.decoration_kind == "shadow"
-    assert rendered.karaoke_colors == colors and calls[-1][2] == "japanese"
+    assert rendered.karaoke_colors == colors and calls[0][2] == "japanese"
     hovered = len(calls)
     assert tip.preview._sample_text == "人" and tip.preview._ruby_text == "ひと"
     assert tip.preview.target_caption.text() == "浅紫渐变"
