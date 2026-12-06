@@ -172,6 +172,23 @@ def test_iter_native_rgba_frames_yields_ordered_bytes_across_chunks(monkeypatch)
     assert process.configures[0][1] == {"width": 1, "height": 1, "fps": 2}
 
 
+def test_saved_benchmark_workers_override_the_default_gpu_cap(monkeypatch, tmp_path) -> None:
+    from krok_helper.subtitle_render.engine.export import worker_benchmark
+
+    class Process(_FakeNativeRendererProcess):
+        skia_info = {"execution_target": "gpu"}
+        executable_path = tmp_path / "sidecar.exe"
+
+    monkeypatch.setattr(ne, "SharedFrameRingReader", _FakeRingReader)
+    monkeypatch.setattr(worker_benchmark, "load_workers", lambda *_args: 10)
+    frames = list(ne.iter_native_rgba_frames_at_times(
+        _track(), Style(), [0, 17], width=1, height=1, fps=60,
+        process_factory=Process, profile_context=("nvenc", "h264", 0, 1, 1, 60),
+    ))
+    assert len(frames) == 2
+    assert Process.instances[-1].ranges[0]["threads"] == 10
+
+
 def test_iter_native_rgba_frames_sends_cancel_when_cancelled_mid_range(monkeypatch) -> None:
     _FakeNativeRendererProcess.instances.clear()
     monkeypatch.setattr(ne, "SharedFrameRingReader", _FakeRingReader)

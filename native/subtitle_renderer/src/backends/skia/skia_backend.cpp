@@ -366,6 +366,7 @@ SkiaBackend::SkiaBackend(const SkiaOptions& options) : impl_(std::make_unique<Im
         impl_->gpu = ::subtitle::skia::makeGpuSession(options.requireHardware);
         const auto& device = impl_->gpu->info();
         caps.adapterName = device.device;
+        caps.driver = device.driver;
         caps.hardware = device.hardware;
         caps.api = device.api;
         caps.executionTarget = "gpu";

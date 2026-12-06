@@ -33,6 +33,7 @@ from krok_helper.subtitle_render.engine.export.export_command import (
 )
 from krok_helper.subtitle_render.engine.export.io_paths import is_remote_path
 from krok_helper.subtitle_render.engine.export.native_export import iter_native_rgba_frames_at_times
+from krok_helper.subtitle_render.engine.export.worker_benchmark import profile_context
 from krok_helper.subtitle_render.engine.export.progress_watchdog import (
     active_export_monitor,
     parse_ffmpeg_progress_line,
@@ -499,6 +500,8 @@ def _write_frames_skia(
         width=job.width, height=job.height, fps=job.fps,
         duration_ms=_paint_duration_ms(job), roll_shift_ms=_job_roll_shift_ms(job),
         renderer_path=renderer_path, should_cancel=should_cancel, on_log=logger,
+        threads=job.render_workers,
+        profile_context=profile_context(job),
     )
     frames = (frame for _, frame in frames_at_times)
     try:

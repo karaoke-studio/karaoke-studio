@@ -996,6 +996,22 @@
       "MarginRight: right image margin in pixels. Negative values are allowed.\nLarge offsets extending beyond the first character may cause display problems.",
       "MarginRight は画像の右余白（ピクセル）です。負の値も使用できます。\n最初の文字を超えて大きくずらすと、表示が乱れることがあります。"
     ],
+    "渲染线程测速…": ["Benchmark render workers…", "描画スレッドをベンチマーク…"],
+    "用当前工程和导出设置测试相同歌词片段，结果保存在本机。测速可能需要数分钟。": ["Test the same lyric clip with the open project and export settings. Results are saved on this device. This may take several minutes.", "開いているプロジェクトと書き出し設定で同じ歌詞区間を測定します。結果はこの端末に保存されます。数分かかる場合があります。"],
+    "渲染线程测速": ["Render worker benchmark", "描画スレッドのベンチマーク"],
+    "请先选择 MP4 格式。": ["Select MP4 format first.", "先に MP4 形式を選択してください。"],
+    "无法测速": ["Cannot run benchmark", "ベンチマークを実行できません"],
+    "正在准备渲染线程测速…": ["Preparing render worker benchmark…", "描画スレッドのベンチマークを準備中…"],
+    "渲染线程测速 {done}/{total}：{workers} 线程，{seconds:.1f} 秒": ["Render worker benchmark {done}/{total}: {workers} workers, {seconds:.1f} s", "描画スレッドのベンチマーク {done}/{total}：{workers} スレッド、{seconds:.1f} 秒"],
+    "渲染线程测速 {done}/{total}：{workers} 线程不可用，继续测试": ["Render worker benchmark {done}/{total}: {workers} workers unavailable; continuing", "描画スレッドのベンチマーク {done}/{total}：{workers} スレッドは使用できません。続行します"],
+    "测速完成：已记住 {workers} 个 Skia 渲染线程": ["Benchmark complete: saved {workers} Skia render workers", "測定完了：Skia 描画スレッド数 {workers} を保存しました"],
+    "渲染线程测速完成": ["Render worker benchmark complete", "描画スレッドのベンチマークが完了しました"],
+    "本机最合适的渲染线程数：{workers}。后续相同设备和导出设置会直接使用。": ["Best measured render worker count: {workers}. Future exports with the same device and settings will use it directly.", "最適と測定された描画スレッド数：{workers}。同じ端末と書き出し設定では次回から直接使用します。"],
+    "渲染线程测速已停止，未更新结果。": ["Benchmark stopped; saved result unchanged.", "ベンチマークを停止しました。保存済みの結果は変更していません。"],
+    "渲染线程测速失败": ["Render worker benchmark failed", "描画スレッドのベンチマークに失敗しました"],
+    "停止测速": ["Stop benchmark", "ベンチマークを停止"],
+    "确定停止当前渲染线程测速吗？": ["Stop the current render worker benchmark?", "現在の描画スレッドのベンチマークを停止しますか？"],
+    "继续测速": ["Continue benchmark", "ベンチマークを続行"],
     "MarginBottom：图片下方留白（像素，允许负值）。\n偏移量过度超出第一个字符可能导致显示异常。": [
       "MarginBottom: bottom image margin in pixels. Negative values are allowed.\nLarge offsets extending beyond the first character may cause display problems.",
       "MarginBottom は画像の下余白（ピクセル）です。負の値も使用できます。\n最初の文字を超えて大きくずらすと、表示が乱れることがあります。"

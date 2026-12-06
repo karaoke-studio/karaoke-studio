@@ -222,6 +222,7 @@ def iter_native_rgba_frames_at_times(
     reuse_range_mapping: bool = False,
     borrow_rgba: bool = False,
     on_log: Callable[[SourceMessage], None] | None = None,
+    profile_context: tuple | None = None,
 ) -> Iterator[tuple[int, bytes | memoryview]]:
     """Yield RGBA frames for explicit timestamps. A borrowed frame expires on resume.
 
@@ -250,6 +251,10 @@ def iter_native_rgba_frames_at_times(
         if roll_shift_ms:
             configure_kwargs["roll_shift_ms"] = int(roll_shift_ms)
         renderer.configure(track, style, **configure_kwargs)
+        if fixed_workers is None and profile_context is not None:
+            from .worker_benchmark import load_workers
+            fixed_workers = load_workers(getattr(renderer, "skia_info", None) or {},
+                                         renderer.executable_path, profile_context)
         if fixed_workers is not None:
             tuner = ExportWorkerTuner(fixed_workers, fixed_workers, fixed=True)
         else:

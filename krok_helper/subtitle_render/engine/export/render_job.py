@@ -92,6 +92,8 @@ class RenderJob:
     """Average video bitrate in Mbps for VideoToolbox encoding."""
     encoding_parallelism: int = 0
     """Encoder-specific launch concurrency; 0 keeps its default."""
+    render_workers: int | None = None
+    """Explicit Skia workers for a benchmark trial; ordinary exports use the saved profile."""
     pre_roll: "RollSegmentConfig | None" = None
     """前黑段配置（片头插入）；``None`` = 未启用。"""
     post_roll: "RollSegmentConfig | None" = None

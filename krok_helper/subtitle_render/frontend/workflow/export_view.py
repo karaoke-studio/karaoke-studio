@@ -595,6 +595,7 @@ class ExportWorkspaceControls:
     status_label: CaptionLabel
     start_button: FluentPrimaryPushButton
     clip_button: FluentPushButton
+    benchmark_button: FluentPushButton
     stop_button: FluentPushButton
 
 
@@ -622,6 +623,7 @@ class ExportWorkspaceView(WorkflowLanguageMixin, QWidget):
     formatChanged = Signal()
     startRequested = Signal()
     clipRequested = Signal()
+    benchmarkRequested = Signal()
     stopRequested = Signal()
 
     def __init__(
@@ -985,6 +987,11 @@ class ExportWorkspaceView(WorkflowLanguageMixin, QWidget):
         clip_button.setMinimumHeight(38)
         clip_button.clicked.connect(lambda _checked=False: self.clipRequested.emit())
         action_row.addWidget(clip_button)
+        benchmark_button = caption(FluentPushButton(FIF.SPEED_HIGH, "渲染线程测速…"))
+        benchmark_button.setMinimumHeight(38)
+        benchmark_button.clicked.connect(lambda _checked=False: self.benchmarkRequested.emit())
+        bind(benchmark_button.setToolTip, "用当前工程和导出设置测试相同歌词片段，结果保存在本机。测速可能需要数分钟。")
+        action_row.addWidget(benchmark_button)
         action_row.addWidget(stop_button)
         layout.addLayout(action_row)
 
@@ -1023,6 +1030,7 @@ class ExportWorkspaceView(WorkflowLanguageMixin, QWidget):
             status_label=status_label,
             start_button=start_button,
             clip_button=clip_button,
+            benchmark_button=benchmark_button,
             stop_button=stop_button,
         )
 

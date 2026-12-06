@@ -179,10 +179,10 @@ Cookie 与 `%LOCALAPPDATA%` 下的外部 PyMSS 环境各自也有回退路径。
 | `SUG_CACHE_DIR` | `<设置目录>/lyrics_timing_cache` | 由宿主写入，供内嵌 SUG 使用 |
 | `KROK_SUBTITLE_GPU_PREVIEW` | `1`（开） | 设为 `0` 时 Skia 预览改用 Raster（CPU） |
 | `KROK_SUBTITLE_GPU_EXPORT` | `1`（开） | 未在导出任务里指定时，设为 `0` 让 Skia 导出改用 Raster |
-| `KROK_SUBTITLE_NATIVE_EXPORT_THREADS` | —（自动） | 固定 Skia 导出的并行渲染工作线程数（1–16），不再自动调整。未设置时 GPU 从 2 个起步（上限 4），Raster 从 min(4, 逻辑核数/2) 起步（上限 min(逻辑核数−2, 12)）；导出中根据等待真实渲染帧的比例增减线程，不额外试渲染；每次调整写入导出日志 |
+| `KROK_SUBTITLE_NATIVE_EXPORT_THREADS` | —（自动） | 固定 Skia 导出的并行渲染工作线程数（1–16），优先于本机测速结果。没有测速结果时 GPU 从 2 个起步（自动调节上限 4），Raster 从 min(4, 逻辑核数/2) 起步（自动调节上限 min(逻辑核数−2, 12)）；导出中根据等待真实渲染帧的比例增减线程，不额外试渲染；每次调整写入导出日志 |
 | `KROK_PYMSS_RUNTIME_VARIANT` / `KROK_PYMSS_RUNTIME_MANIFEST_URL` | — | 覆盖人声分离运行时的变体与清单地址 |
 
-导出页的「编码并行度」在启动 FFmpeg 时确定，`0` 保留编码器自动设置；CPU 软编映射为 `-threads`，NVENC 为 `-surfaces`，QSV 为 `-async_depth`。其他编码器目前没有等价参数，忽略该数值。它独立于 Skia 的实时渲染线程调节；旧环境变量 `KROK_SUBTITLE_NATIVE_EXPORT_THREADS` 仍只固定 Skia 线程数。
+导出页的「渲染线程测速…」对当前打开的工程取同一段 10 秒歌词片段，在当前分辨率、帧率、编码器与「编码并行度」下完整导出线程数 1–16（sidecar 协议上限），复测最快的三个值，并把结果写入设置目录的 `skia_export_workers.json`。测速只在用户点击时运行；同一设备、驱动、sidecar 构建和导出设置的后续导出直接固定使用测得的线程数，GPU 可超过自动调节的 4 线程上限。结果不适用时沿用原来的自动调节。导出页的「编码并行度」在启动 FFmpeg 时确定，`0` 保留编码器自动设置；CPU 软编映射为 `-threads`，NVENC 为 `-surfaces`，QSV 为 `-async_depth`。其他编码器目前没有等价参数，忽略该数值。`KROK_SUBTITLE_NATIVE_EXPORT_THREADS` 仍只固定 Skia 线程数。
 
 `krok_helper/subtitle_render/engine/` 下还有一批 `KROK_SUBTITLE_*` 的缓存与分层开关
 （`LAYOUT_CACHE` / `GLOW_CACHE` / `RENDER_BANDS` / `GPU_EXPORT_DIAGNOSTICS` 等），

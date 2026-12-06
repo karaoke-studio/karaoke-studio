@@ -32,12 +32,45 @@ from krok_helper.subtitle_render.frontend.main_window import (  # noqa: E402
     SubtitleProjectState,
     SubtitleRenderWindow,
 )
+from krok_helper.subtitle_render.frontend.workflow.export_view import ExportWorkspaceView  # noqa: E402
 
 
 @pytest.fixture(scope="module")
 def qapp():
     app = QApplication.instance() or QApplication([])
     yield app
+
+
+def test_export_workspace_exposes_user_requested_worker_benchmark(qapp) -> None:
+    page = ExportWorkspaceView(fps_options=(30, 60), gpu_preview_checked=False)
+    requested = []
+    page.benchmarkRequested.connect(lambda: requested.append(True))
+    page.controls.benchmark_button.click()
+    assert requested == [True]
+    page.close()
+
+
+def test_worker_benchmark_runs_from_export_page_and_restores_controls(qapp, monkeypatch, tmp_path) -> None:
+    from krok_helper.subtitle_render.domain.models import Style, TimingChar, TimingLine, TimingTrack
+    from krok_helper.subtitle_render.engine.export.render_job import RenderJob
+    from krok_helper.subtitle_render.frontend.workflow import background_tasks
+
+    window = SubtitleRenderWindow(embedded=True)
+    track = TimingTrack(lines=[TimingLine(chars=[TimingChar("a", 0)], end_ms=2000)])
+    job = RenderJob(track, Style(), tmp_path / "background.mp4", tmp_path / "output.mp4", duration_ms=2000)
+    monkeypatch.setattr(window, "_build_render_job", lambda: job)
+    monkeypatch.setattr(background_tasks, "benchmark_export_workers", lambda *_args, **_kwargs: (2, {2: 1.0}))
+    monkeypatch.setattr("krok_helper.subtitle_render.frontend.main_window.fluent_info", lambda *_args, **_kwargs: None)
+    window._export_benchmark_button.click()
+    deadline = time.monotonic() + 5
+    while window._render_thread is not None and time.monotonic() < deadline:
+        qapp.processEvents()
+        QTest.qWait(10)
+    assert window._render_thread is None
+    assert window._export_start_button.isEnabled()
+    assert window._export_benchmark_button.isEnabled()
+    assert not window._export_stop_button.isEnabled()
+    window.close()
 
 
 def test_entering_subtitle_render_only_switches_page() -> None:

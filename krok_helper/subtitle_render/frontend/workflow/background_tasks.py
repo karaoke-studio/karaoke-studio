@@ -33,8 +33,43 @@ from krok_helper.subtitle_render.engine.export.progress_watchdog import (
 )
 from krok_helper.subtitle_render.engine.export.render_job import RenderJob
 from krok_helper.subtitle_render.engine.renderer import render_subtitle_video
+from krok_helper.subtitle_render.engine.export.worker_benchmark import benchmark_export_workers
 from krok_helper.subtitle_render.project.store import save_recovery_project
 from krok_helper.subtitle_render.frontend.workflow.ui_text import t
+
+
+class _WorkerBenchmarkWorker(QObject):
+    """Run a user-requested benchmark off the GUI thread."""
+
+    progressChanged = Signal(int, int, int, float)
+    finished = Signal(int, object)
+    cancelled = Signal()
+    failed = Signal(str)
+
+    def __init__(self, job: RenderJob, ffmpeg_dir: Path | None) -> None:
+        super().__init__()
+        self._job = job
+        self._ffmpeg_dir = ffmpeg_dir
+        self._cancel_requested = False
+
+    def cancel(self) -> None:
+        self._cancel_requested = True
+
+    def run(self) -> None:
+        try:
+            if self._cancel_requested:
+                raise ExportCancelled("测速已取消")
+            result = benchmark_export_workers(
+                self._job, ffmpeg_dir=self._ffmpeg_dir,
+                should_cancel=lambda: self._cancel_requested,
+                on_progress=self.progressChanged.emit,
+            )
+            self.finished.emit(*result)
+        except ExportCancelled:
+            self.cancelled.emit()
+        except Exception as exc:  # noqa: BLE001 - return worker errors to the GUI
+            logging.getLogger(__name__).exception("Skia worker benchmark failed")
+            self.failed.emit(str(exception_message(exc)))
 
 
 class _N3ImportWorker(QObject):

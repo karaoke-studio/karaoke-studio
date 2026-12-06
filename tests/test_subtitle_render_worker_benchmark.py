@@ -1,0 +1,115 @@
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+
+from krok_helper.errors import ExportCancelled
+from krok_helper.subtitle_render.domain.models import Style, TimingChar, TimingLine, TimingTrack
+from krok_helper.subtitle_render.engine.export import worker_benchmark as bench
+from krok_helper.subtitle_render.engine.export.render_job import RenderJob
+
+
+def _job(tmp_path: Path) -> RenderJob:
+    track = TimingTrack(lines=[
+        TimingLine(chars=[TimingChar("a", 1000)], end_ms=2000),
+        TimingLine(chars=[TimingChar("b", 7000)], end_ms=8000),
+        TimingLine(chars=[TimingChar("c", 12000)], end_ms=13000),
+    ])
+    return RenderJob(track=track, style=Style(), background_video_path=tmp_path / "background.mp4",
+                     output_path=tmp_path / "output.mp4", duration_ms=20000, width=320, height=180, fps=30)
+
+
+def test_sample_range_uses_a_lyric_active_clip(tmp_path):
+    assert bench.sample_range(_job(tmp_path)) == (3667, 13667)
+
+
+def test_profile_is_local_to_device_encoder_and_binary(tmp_path, monkeypatch):
+    binary = tmp_path / "sidecar.exe"
+    binary.write_bytes(b"sidecar")
+    monkeypatch.setattr(bench, "_profile_path", lambda: tmp_path / "workers.json")
+    info = {"execution_target": "gpu", "api": "vulkan", "adapter_name": "GPU", "driver": "1"}
+    context = ("nvenc", "h264", 0, 1920, 1080, 60)
+    assert bench.load_workers(info, binary, context) is None
+    bench.save_workers(info, binary, context, 8)
+    assert bench.load_workers(info, binary, context) == 8
+    assert bench.load_workers({**info, "driver": "2"}, binary, context) is None
+    assert bench.load_workers(info, binary, ("cpu", *context[1:])) is None
+    binary.write_bytes(b"new sidecar")
+    assert bench.load_workers(info, binary, context) is None
+
+
+class _FakeRenderer:
+    skia_info = {"execution_target": "gpu", "api": "vulkan", "adapter_name": "GPU", "driver": "1"}
+
+    def __init__(self, *_args, **_kwargs):
+        pass
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_args):
+        pass
+
+    def configure(self, *_args, **_kwargs):
+        pass
+
+
+def test_benchmark_uses_same_clip_and_saves_only_completed_winner(tmp_path, monkeypatch):
+    from krok_helper.subtitle_render.engine import renderer as renderer_module
+
+    binary = tmp_path / "sidecar.exe"
+    binary.write_bytes(b"sidecar")
+    monkeypatch.setattr(bench, "resolve_skia_renderer_path", lambda: binary)
+    monkeypatch.setattr(bench, "SkiaRendererProcess", _FakeRenderer)
+    monkeypatch.setattr(bench, "CANDIDATES", (1, 2, 3))
+    monkeypatch.setattr(bench, "_profile_path", lambda: tmp_path / "workers.json")
+    clock = [0.0]
+    calls = []
+    monkeypatch.setattr(bench.time, "perf_counter", lambda: clock[0])
+
+    def render(job, **_kwargs):
+        calls.append(job)
+        clock[0] += {1: 10.0, 2: 6.0, 3: 7.0}[job.render_workers]
+        job.output_path.write_bytes(b"video")
+
+    monkeypatch.setattr(renderer_module, "render_subtitle_video", render)
+    job = _job(tmp_path)
+    winner, scores = bench.benchmark_export_workers(job)
+    assert winner == 2
+    assert scores == {1: 10.0, 2: 6.0, 3: 7.0}
+    assert len(calls) == 6
+    assert {(call.export_start_ms, call.export_end_ms) for call in calls} == {(3667, 13667)}
+    assert all(call.include_audio is False and call.output_path != job.output_path for call in calls)
+    assert bench.load_workers(_FakeRenderer.skia_info, binary, bench.profile_context(job)) == 2
+
+    with pytest.raises(ExportCancelled):
+        bench.benchmark_export_workers(job, should_cancel=lambda: True)
+    assert bench.load_workers(_FakeRenderer.skia_info, binary, bench.profile_context(job)) == 2
+
+
+def test_unavailable_high_worker_count_does_not_discard_valid_scores(tmp_path, monkeypatch):
+    from krok_helper.subtitle_render.engine import renderer as renderer_module
+
+    binary = tmp_path / "sidecar.exe"
+    binary.write_bytes(b"sidecar")
+    monkeypatch.setattr(bench, "resolve_skia_renderer_path", lambda: binary)
+    monkeypatch.setattr(bench, "SkiaRendererProcess", _FakeRenderer)
+    monkeypatch.setattr(bench, "CANDIDATES", (1, 2, 16))
+    monkeypatch.setattr(bench, "_profile_path", lambda: tmp_path / "workers.json")
+    progress = []
+    clock = [0.0]
+    monkeypatch.setattr(bench.time, "perf_counter", lambda: clock[0])
+
+    def render(job, **_kwargs):
+        if job.render_workers == 16:
+            raise RuntimeError("cannot create GPU worker")
+        clock[0] += {1: 5.0, 2: 8.0}[job.render_workers]
+        job.output_path.write_bytes(b"video")
+
+    monkeypatch.setattr(renderer_module, "render_subtitle_video", render)
+    winner, scores = bench.benchmark_export_workers(
+        _job(tmp_path), on_progress=lambda *args: progress.append(args))
+    assert winner == 1
+    assert set(scores) == {1, 2}
+    assert any(workers == 16 and seconds == 0 for _, _, workers, seconds in progress)

@@ -183,6 +183,7 @@ from krok_helper.subtitle_render.sources.guide_symbols import (
     is_vector_guide_symbol_file,
 )
 from krok_helper.subtitle_render.frontend.workflow.background_tasks import (
+    _WorkerBenchmarkWorker,
     _MediaProbeWorker,
     _N3ImportWorker,
     _RollMediaLoadWorker,
@@ -1500,6 +1501,7 @@ class SubtitleRenderWindow(QWidget):
         self._render_thread: Optional[QThread] = None
         self._render_runtime: Optional[ExportRuntimeHandles] = None
         self._render_worker: Optional[Any] = None
+        self._benchmark_active = False
         self._export_start_pending = False
         self._export_clip_range = None
         self._export_clip_dialog = None
@@ -4354,6 +4356,7 @@ class SubtitleRenderWindow(QWidget):
         page.formatChanged.connect(self._on_export_format_changed)
         page.startRequested.connect(self._start_render_export)
         page.clipRequested.connect(self._open_export_clip_dialog)
+        page.benchmarkRequested.connect(self._start_worker_benchmark)
         page.stopRequested.connect(self._stop_render_export)
 
         controls = page.controls
@@ -4397,6 +4400,7 @@ class SubtitleRenderWindow(QWidget):
         self._export_status_label = controls.status_label
         self._export_start_button = controls.start_button
         self._export_clip_button = controls.clip_button
+        self._export_benchmark_button = controls.benchmark_button
         self._export_stop_button = controls.stop_button
         self._export_auto_name = ""
         # 本次导出实际使用的输出格式；完成弹窗据此决定是否提供「进入下一步」。
@@ -12879,6 +12883,119 @@ class SubtitleRenderWindow(QWidget):
         if selected_job is not None and not self._closing_window:
             self._start_render_export(selected_job)
 
+    def _start_worker_benchmark(self) -> None:
+        """Benchmark the open project and current export settings on demand."""
+        if self._export_start_pending or self._render_thread is not None or getattr(self, "_export_clip_dialog", None) is not None:
+            return
+        self._export_start_pending = True
+        try:
+            job = self._build_render_job()
+            if job.output_format != OUTPUT_FORMAT_MP4:
+                fluent_info(self, render_text("渲染线程测速"), render_text("请先选择 MP4 格式。"))
+                return
+        except (ProcessingError, ValueError) as exc:
+            fluent_error(self, render_text("无法测速"), localized_processing_message(exc))
+            return
+        finally:
+            self._export_start_pending = False
+
+        from ..engine.text.font_preparation import iter_prepare_fonts
+        self._benchmark_active = True
+        self._export_start_button.setEnabled(False)
+        self._export_clip_button.setEnabled(False)
+        self._export_benchmark_button.setEnabled(False)
+        self._export_stop_button.setEnabled(True)
+        self._export_progress.setError(False)
+        self._export_progress.setPaused(False)
+        self._export_progress.setRange(0, 0)
+        self._export_progress.setValue(0)
+        show_status(self._export_status_label, render_text("正在准备渲染线程测速…"))
+        thread = QThread(self)
+        worker = _WorkerBenchmarkWorker(job, self._resolve_ffmpeg_dir())
+        worker.moveToThread(thread)
+        worker.progressChanged.connect(self._on_worker_benchmark_progress)
+        worker.finished.connect(self._finish_worker_benchmark)
+        worker.cancelled.connect(self._cancel_worker_benchmark)
+        worker.failed.connect(self._fail_worker_benchmark)
+        for signal in (worker.finished, worker.cancelled, worker.failed):
+            signal.connect(thread.quit)
+        thread.started.connect(worker.run)
+        thread.finished.connect(worker.deleteLater)
+        thread.finished.connect(self._clear_render_thread)
+        thread.finished.connect(thread.deleteLater)
+        self._render_thread = thread
+        self._render_worker = worker
+        runtime = ExportRuntimeHandles(thread=thread, worker=worker)
+        self._render_runtime = runtime
+        steps = iter_prepare_fonts(job.track, job.style, list(job.extra_tracks))
+        timer = QTimer(self)
+        timer.setInterval(1)
+        runtime.preparation_timer = timer
+        runtime.preparing = True
+
+        def advance() -> None:
+            try:
+                next(steps)
+            except StopIteration:
+                timer.stop()
+                timer.deleteLater()
+                runtime.preparation_timer = None
+                runtime.preparing = False
+                thread.start()
+            except Exception as exc:  # noqa: BLE001
+                timer.stop()
+                timer.deleteLater()
+                runtime.preparation_timer = None
+                runtime.preparing = False
+                self._fail_worker_benchmark(str(exception_message(exc)))
+                worker.deleteLater()
+                thread.deleteLater()
+                self._clear_render_thread()
+
+        timer.timeout.connect(advance)
+        timer.start()
+        self._refresh_project_title()
+
+    def _on_worker_benchmark_progress(self, done: int, total: int, workers: int, seconds: float) -> None:
+        self._export_progress.setRange(0, total)
+        self._export_progress.setValue(done)
+        if seconds <= 0:
+            show_status(self._export_status_label, render_text(
+                "渲染线程测速 {done}/{total}：{workers} 线程不可用，继续测试",
+                done=done, total=total, workers=workers))
+            return
+        show_status(self._export_status_label, render_text(
+            "渲染线程测速 {done}/{total}：{workers} 线程，{seconds:.1f} 秒",
+            done=done, total=total, workers=workers, seconds=seconds))
+
+    def _finish_worker_benchmark(self, workers: int, scores: dict[int, float]) -> None:
+        self._benchmark_active = False
+        self._export_progress.setValue(self._export_progress.maximum())
+        show_status(self._export_status_label, render_text("测速完成：已记住 {workers} 个 Skia 渲染线程", workers=workers))
+        self._reset_worker_benchmark_buttons()
+        fluent_info(self, render_text("渲染线程测速完成"), render_text(
+            "本机最合适的渲染线程数：{workers}。后续相同设备和导出设置会直接使用。",
+            workers=workers))
+
+    def _cancel_worker_benchmark(self) -> None:
+        self._benchmark_active = False
+        self._export_progress.setPaused(True)
+        show_status(self._export_status_label, render_text("渲染线程测速已停止，未更新结果。"))
+        self._reset_worker_benchmark_buttons()
+
+    def _fail_worker_benchmark(self, message: str) -> None:
+        self._benchmark_active = False
+        self._export_progress.setError(True)
+        show_status(self._export_status_label, render_text("渲染线程测速失败"))
+        self._reset_worker_benchmark_buttons()
+        fluent_error(self, render_text("渲染线程测速失败"), localized_processing_message(message))
+
+    def _reset_worker_benchmark_buttons(self) -> None:
+        self._export_start_button.setEnabled(True)
+        self._export_clip_button.setEnabled(True)
+        self._export_benchmark_button.setEnabled(True)
+        self._export_stop_button.setEnabled(False)
+
     def _start_render_export(self, clip_job: RenderJob | None = None) -> None:
         if getattr(self, "_export_clip_dialog", None) is not None:
             return
@@ -12896,6 +13013,7 @@ class SubtitleRenderWindow(QWidget):
         # success/cancelled/failed 三个 finish 回调恢复。
         self._export_start_pending = True
         self._export_start_button.setEnabled(False)
+        self._export_benchmark_button.setEnabled(False)
         if hasattr(self, "_export_clip_button"):
             self._export_clip_button.setEnabled(False)
         # 导出前置检查/字体预热都在 GUI 线程；先把状态画出来再干活，
@@ -12924,6 +13042,7 @@ class SubtitleRenderWindow(QWidget):
             self._export_start_pending = False
             if not launching:
                 self._export_start_button.setEnabled(True)
+                self._export_benchmark_button.setEnabled(True)
                 if hasattr(self, "_export_clip_button"):
                     self._export_clip_button.setEnabled(True)
                 # 早退（构建失败 / 用户取消保存）不能把「正在检查」永久留在
@@ -12995,6 +13114,12 @@ class SubtitleRenderWindow(QWidget):
         if runtime is None or not self._export_runtime_controller.is_active(
             runtime
         ):
+            return
+        if self._benchmark_active:
+            if fluent_question(self, render_text("停止测速"), render_text("确定停止当前渲染线程测速吗？"),
+                               yes_text=render_text("停止测速"), no_text=render_text("继续测速"), default_cancel=True):
+                self._export_runtime_controller.cancel(runtime)
+                self._export_stop_button.setEnabled(False)
             return
         confirmed = fluent_question(
             self,
@@ -13185,6 +13310,7 @@ class SubtitleRenderWindow(QWidget):
         self._export_progress.setValue(1)
         show_status(self._export_status_label, render_text("导出完成: {output_path}", output_path=output_path))
         self._export_start_button.setEnabled(True)
+        self._export_benchmark_button.setEnabled(True)
         if hasattr(self, "_export_clip_button"):
             self._export_clip_button.setEnabled(True)
         self._export_stop_button.setEnabled(False)
@@ -13302,6 +13428,7 @@ class SubtitleRenderWindow(QWidget):
         self._export_progress.setPaused(True)
         show_status(self._export_status_label, render_text("导出已停止，未完成文件已清理。") if message else render_text("导出已停止。"))
         self._export_start_button.setEnabled(True)
+        self._export_benchmark_button.setEnabled(True)
         if hasattr(self, "_export_clip_button"):
             self._export_clip_button.setEnabled(True)
         self._export_stop_button.setEnabled(False)
@@ -13315,6 +13442,7 @@ class SubtitleRenderWindow(QWidget):
         self._export_progress.setError(True)
         show_status(self._export_status_label, render_text("导出失败"))
         self._export_start_button.setEnabled(True)
+        self._export_benchmark_button.setEnabled(True)
         if hasattr(self, "_export_clip_button"):
             self._export_clip_button.setEnabled(True)
         self._export_stop_button.setEnabled(False)

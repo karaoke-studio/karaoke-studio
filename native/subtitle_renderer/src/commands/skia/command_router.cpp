@@ -23,7 +23,8 @@ QJsonObject SkiaCommandRouter::info(RenderBackend& backend) const {
     const auto caps = backend.capabilities();
     return {{"backend", "skia"}, {"api", QString::fromStdString(caps.api)},
         {"execution_target", QString::fromStdString(caps.executionTarget)}, {"hardware", caps.hardware},
-        {"adapter_name", QString::fromStdString(caps.adapterName)}, {"requested_target", requestedTarget_},
+         {"adapter_name", QString::fromStdString(caps.adapterName)},
+         {"driver", QString::fromStdString(caps.driver)}, {"requested_target", requestedTarget_},
         {"fallback_reason", fallbackReason_}, {"profile", static_cast<SkiaBackend&>(backend).profile()},
         {"pixel_format", "rgba8888"}, {"alpha_type", "straight"}, {"origin", "top_left"}, {"color_space", "srgb"}};
 }
