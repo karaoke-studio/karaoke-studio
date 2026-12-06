@@ -275,6 +275,11 @@ def test_export_worker_bounds_follow_target_and_cores() -> None:
     assert ne.export_worker_bounds("raster", 4) == (2, 2)
     assert ne.export_worker_bounds(None, 2) == (1, 1)
     assert ne.export_worker_bounds("raster", 1) == (1, 1)
+    assert ne.export_worker_bounds("gpu", 16, width=1920, height=1080) == (3, 4)
+    assert ne.export_worker_bounds("raster", 16, width=1920, height=1080) == (8, 12)
+    assert ne.export_worker_bounds("raster", 8, width=1920, height=1080) == (4, 6)
+    assert ne.export_worker_bounds("raster", 4, width=1920, height=1080) == (2, 2)
+    assert ne.export_worker_bounds("raster", 16, width=1919, height=1080) == (4, 12)
 
 
 def test_export_threads_env_fixes_the_count(monkeypatch) -> None:

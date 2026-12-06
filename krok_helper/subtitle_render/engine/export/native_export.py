@@ -31,6 +31,7 @@ _MAX_EXPORT_WORKERS = 16
 _GPU_START_WORKERS = 2
 _GPU_MAX_WORKERS = 4
 _RASTER_MAX_WORKERS = 12
+_LARGE_EXPORT_PIXELS = 1920 * 1080
 
 
 def native_export_chunk_frames(
@@ -66,13 +67,21 @@ def native_export_threads() -> int | None:
         return None
 
 
-def export_worker_bounds(execution_target: str | None, cpu_count: int | None = None) -> tuple[int, int]:
+def export_worker_bounds(
+    execution_target: str | None,
+    cpu_count: int | None = None,
+    *,
+    width: int = 0,
+    height: int = 0,
+) -> tuple[int, int]:
     """Return (start, cap) worker counts for one execution target."""
+    large_export = max(int(width), 0) * max(int(height), 0) >= _LARGE_EXPORT_PIXELS
     if execution_target == "gpu":
-        return _GPU_START_WORKERS, _GPU_MAX_WORKERS
+        return _GPU_START_WORKERS + int(large_export), _GPU_MAX_WORKERS
     cores = max(int(cpu_count or os.cpu_count() or 1), 1)
     cap = max(min(cores - 2, _RASTER_MAX_WORKERS), 1)
-    return min(max(min(4, cores // 2), 1), cap), cap
+    start_ceiling = 8 if large_export else 4
+    return min(max(min(start_ceiling, cores // 2), 1), cap), cap
 
 
 class ExportWorkerTuner:
@@ -267,7 +276,7 @@ def iter_native_rgba_frames_at_times(
             tuner = ExportWorkerTuner(fixed_workers, fixed_workers, fixed=True)
         else:
             target = (getattr(renderer, "skia_info", None) or {}).get("execution_target")
-            tuner = ExportWorkerTuner(*export_worker_bounds(target))
+            tuner = ExportWorkerTuner(*export_worker_bounds(target, width=width, height=height))
         if on_log is not None:
             on_log(SourceMessage("Skia 导出并行渲染：固定 {count} 个工作线程", count=tuner.workers) if tuner.fixed
                    else SourceMessage("Skia 导出并行渲染：起始 {count} 个工作线程，自动调整（上限 {cap} 个）",

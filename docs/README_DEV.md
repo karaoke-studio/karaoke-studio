@@ -179,7 +179,7 @@ Cookie 与 `%LOCALAPPDATA%` 下的外部 PyMSS 环境各自也有回退路径。
 | `SUG_CACHE_DIR` | `<设置目录>/lyrics_timing_cache` | 由宿主写入，供内嵌 SUG 使用 |
 | `KROK_SUBTITLE_GPU_PREVIEW` | `1`（开） | 设为 `0` 时 Skia 预览改用 Raster（CPU） |
 | `KROK_SUBTITLE_GPU_EXPORT` | `1`（开） | 未在导出任务里指定时，设为 `0` 让 Skia 导出改用 Raster |
-| `KROK_SUBTITLE_NATIVE_EXPORT_THREADS` | —（自动） | 固定 Skia 导出的并行渲染工作线程数（1–16），不再自动调整。未设置时 GPU 从 2 个起步（上限 4），Raster 从 min(4, 逻辑核数/2) 起步（上限 min(逻辑核数−2, 12)），渲染是瓶颈且每加一个能提速 ≥5% 时才增加；每次调整写入导出日志 |
+| `KROK_SUBTITLE_NATIVE_EXPORT_THREADS` | —（自动） | 固定 Skia 导出的并行渲染工作线程数（1–16），不再自动调整。未设置时 GPU 从 2 个起步（≥1920×1080 从 3 个起步，上限 4），Raster 从 min(4, 逻辑核数/2) 起步（≥1920×1080 从 min(8, 逻辑核数/2) 起步，上限 min(逻辑核数−2, 12)）；渲染是瓶颈且每加一个能提速 ≥5% 时才增加，每次调整写入导出日志 |
 | `KROK_PYMSS_RUNTIME_VARIANT` / `KROK_PYMSS_RUNTIME_MANIFEST_URL` | — | 覆盖人声分离运行时的变体与清单地址 |
 
 `krok_helper/subtitle_render/engine/` 下还有一批 `KROK_SUBTITLE_*` 的缓存与分层开关
