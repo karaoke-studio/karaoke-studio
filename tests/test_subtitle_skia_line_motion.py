@@ -1510,7 +1510,10 @@ def test_volume_utopia_exit_treats_all_columns_as_one_finished_signal(binary, pr
     gpu, raster = render_skia(binary, ir_for(binary, (track, style), dpr=dpr), times)
     assert_glow_parity(times, None, gpu, raster, 'volume_utopia_group_exit')
     for frames in (gpu, raster):
-        columns = [np.where(np.all(frame[..., :3] == [255, 0, 255], axis=-1)) for frame in frames]
+        # Ganesh rounds coverage toward zero, so a finished column may leave
+        # alpha-1 pixels on GPU where Raster has none; one level is tolerated.
+        columns = [np.where(np.all(frame[..., :3] == [255, 0, 255], axis=-1) & (frame[..., 3] > 1))
+                   for frame in frames]
         assert columns[0][1].size > 100
         assert columns[1][1].size >= columns[0][1].size * .9
         assert 0 < columns[2][1].size < columns[1][1].size * .8
@@ -1557,7 +1560,8 @@ def test_volume_geometric_exit_finishes_all_columns_together(binary, project):
     gpu, raster = render_skia(binary, ir_for(binary, (track, style)), times)
     assert_glow_parity(times, None, gpu, raster, 'volume_geometric_group_exit')
     for before, after in ((gpu[0], gpu[1]), (raster[0], raster[1])):
-        color = lambda frame: np.all(frame[..., :3] == [255, 0, 255], axis=-1)
+        # One alpha level of GPU rounding is tolerated, as in the utopia exit.
+        color = lambda frame: np.all(frame[..., :3] == [255, 0, 255], axis=-1) & (frame[..., 3] > 1)
         assert color(before).sum() > 100
         assert color(after).sum() == 0
 
