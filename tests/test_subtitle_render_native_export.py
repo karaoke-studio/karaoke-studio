@@ -101,7 +101,8 @@ class _FakeNativeRendererProcess:
         self.configures.append((args, kwargs))
         return {"ok": True, "event": "configured"}
 
-    def start_render_range(self, timestamps, *, generation, threads, shm_key=None, ring_slots=3):
+    def start_render_range(self, timestamps, *, generation, threads, shm_key=None, ring_slots=3,
+                           queue_depth=1):
         index = len(self.ranges)
         self.ranges.append(
             {
@@ -110,6 +111,7 @@ class _FakeNativeRendererProcess:
                 "threads": threads,
                 "shm_key": shm_key,
                 "ring_slots": ring_slots,
+                "queue_depth": queue_depth,
             }
         )
         for frame_index, t_ms in reversed(list(enumerate(timestamps))):
@@ -133,7 +135,7 @@ class _FakeNativeRendererProcess:
                 "chunk": index,
             }
         )
-        return {"ok": True, "event": "range_started"}
+        return {"ok": True, "event": "range_queued" if queue_depth > 1 else "range_started"}
 
     def read_event(self):
         return self.events.pop(0)
@@ -270,7 +272,7 @@ def test_skia_export_reuses_mapping_and_detaches_before_shutdown(monkeypatch, in
         assert first['generation'] != second['generation']
 
 
-def test_skia_export_starts_next_range_before_last_frame_is_consumed(monkeypatch) -> None:
+def test_skia_export_keeps_the_next_range_queued_while_consuming_one(monkeypatch) -> None:
     monkeypatch.setattr(ne, "SharedFrameRingReader", _FakeRingReader)
     frames = ne.iter_native_rgba_frames_at_times(_track(), Style(), [0, 17, 33, 50, 67, 83, 100], width=1,
                                               height=1, fps=60, chunk_frames=3, threads=2,
@@ -279,10 +281,31 @@ def test_skia_export_starts_next_range_before_last_frame_is_consumed(monkeypatch
     started = []
     for _time_ms, _frame in frames:
         started.append(len(_FakeNativeRendererProcess.instances[-1].ranges))
-    # The next range is already rendering while Python writes each range's last frame.
-    assert started == [1, 1, 2, 2, 2, 3, 3]
-    keys = [item["shm_key"] for item in _FakeNativeRendererProcess.instances[-1].ranges]
+    # The next range is queued while Python writes every frame of the current one;
+    # a range's key is reused only after all of its frames were consumed.
+    assert started == [2, 2, 2, 3, 3, 3, 3]
+    ranges = _FakeNativeRendererProcess.instances[-1].ranges
+    keys = [item["shm_key"] for item in ranges]
     assert keys[0] == keys[2] != keys[1]
+    assert [item["queue_depth"] for item in ranges] == [1, 2, 2]
+
+
+def test_skia_export_parks_events_of_the_queued_range(monkeypatch) -> None:
+    class Process(_FakeNativeRendererProcess):
+        def start_render_range(self, *args, **kwargs):
+            result = super().start_render_range(*args, **kwargs)
+            if len(self.ranges) == 2:
+                # The queued range's frames interleave with the running range's tail.
+                tail = [event for event in self.events if event["generation"] == 2]
+                head = [event for event in self.events if event["generation"] == 1]
+                self.events[:] = head[:1] + tail[:1] + head[1:] + tail[1:]
+            return result
+
+    monkeypatch.setattr(ne, "SharedFrameRingReader", _FakeRingReader)
+    frames = list(ne.iter_native_rgba_frames_at_times(
+        _track(), Style(), [0, 17, 33, 50], width=1, height=1, fps=60, chunk_frames=2, threads=1,
+        process_factory=Process, verify_frame_identity=True))
+    assert [time_ms for time_ms, _ in frames] == [0, 17, 33, 50]
 
 
 def test_export_worker_bounds_follow_target_and_cores() -> None:

@@ -1127,6 +1127,27 @@ def test_cancel_and_reconfigure_remain_usable(binary):
         assert frames[0].shape == (180, 320, 4)
 
 
+
+def test_queued_range_starts_after_the_running_range(binary):
+    keys = ["krok-skia-queued-a-" + uuid.uuid4().hex, "krok-skia-queued-b-" + uuid.uuid4().hex]
+    with SkiaRendererProcess(binary, selection=selection()) as process:
+        process.configure(*sample(), width=320, height=180, fps=60, duration_ms=1600)
+        process.start_render_range([0, 400, 550], generation=1, threads=2, shm_key=keys[0], ring_slots=3)
+        queued = process.start_render_range([700, 900], generation=2, threads=2, shm_key=keys[1],
+                                            ring_slots=2, queue_depth=2)
+        assert queued["event"] == "range_queued" and queued["generation"] == 2
+        order = []
+        while len([kind for kind, _ in order if kind == "range_done"]) < 2:
+            event = process.read_event()
+            assert event["ok"], event
+            if event["event"] in {"range_started", "frame_ready", "range_done"}:
+                order.append((event["event"], event["generation"]))
+        frames = [item for item in order if item[0] == "frame_ready"]
+        assert [generation for _, generation in frames] == [1, 1, 1, 2, 2]
+        # The queued range begins only after the running one reported done.
+        assert order.index(("range_done", 1)) < order.index(("range_started", 2)) < order.index(("range_done", 2))
+
+
 @pytest.mark.parametrize('target', ['gpu', 'raster'])
 def test_saturated_skia_range_keeps_each_borrowed_slot_until_release(binary, target):
     times = list(range(0, 1200, 10))
@@ -1385,15 +1406,15 @@ def test_product_export_cleans_earlier_frames_after_sidecar_interruption(
     psutil = pytest.importorskip('psutil') if fault == 'timeout' else None
     monkeypatch.setenv('KROK_SUBTITLE_SKIA_TARGET', 'gpu')
     monkeypatch.setenv('KROK_SUBTITLE_SKIA_FALLBACK', 'raster')
-    # Let the first range render so the export has real frames in FFmpeg.
-    # Fail before the sidecar accepts the next range.
+    # Let the first two ranges render so the export has real frames in FFmpeg.
+    # Fail before the sidecar accepts the third range.
     monkeypatch.setenv('KROK_SUBTITLE_NATIVE_EXPORT_CHUNK_BYTES', str(320 * 180 * 4 * 12))
     monkeypatch.setenv('KROK_SUBTITLE_HEARTBEAT_LEASE_S', '1')
     start_range = SkiaRendererProcess.start_render_range
     interrupted = []
 
     def start_or_interrupt(process, timestamps, **kwargs):
-        if kwargs['generation'] == 2:
+        if kwargs['generation'] == 3:
             child = process._process
             assert child is not None and child.poll() is None
             interrupted.append(child)
@@ -1419,8 +1440,8 @@ def test_product_export_cleans_earlier_frames_after_sidecar_interruption(
         if fault == 'timeout':
             assert 'timed out' in str(failure.value)
         assert len(interrupted) == 1 and interrupted[0].poll() not in (None, 0)
-        # The next range starts before the first range's last frame is written.
-        assert progress == list(range(1, 12))
+        # The third range starts once every frame of the first one is written.
+        assert progress == list(range(1, 13))
         assert processes[0].poll() is not None
         assert not job.output_path.exists()
     finally:

@@ -6,6 +6,7 @@
 #include "../../scene/skia_ir_projection.h"
 #include "../../protocol/json_protocol.h"
 #include "gpu/gpu_session.h"
+#include <algorithm>
 #include <future>
 #include <QtCore/QJsonArray>
 
@@ -121,6 +122,8 @@ bool SkiaCommandRouter::dispatch(const QJsonObject& request) {
             const auto hint = request.value("shm_key").toString();
             if (hint.isEmpty()) throw BackendError("Skia range requires an explicit shared-memory key");
             const auto key = frames_->reserveKey(hint);
+            // Export queues the next range so the owner starts it the moment this one ends.
+            const int depth = std::clamp(request.value("queue_depth").toInt(1), 1, 2);
             const bool accepted = session_->submit(generation, [frames = frames_, cancellation = cancellation_, request, generation, key](RenderBackend& backend) {
                 auto started = response(true, "range_started"); started.insert("generation", generation);
                 started.insert("shm_key", key); writeJson(started);
@@ -136,10 +139,17 @@ bool SkiaCommandRouter::dispatch(const QJsonObject& request) {
                     catch (const std::exception& e) { addFailure(out, e); }
                 }
                 writeJson(out);
-            });
+            }, depth);
             if (!accepted) {
                 frames_->releaseKey(key, true);
-                throw BackendError("Skia owner busy; one outstanding operation is allowed");
+                throw BackendError("Skia owner busy; no room for another range");
+            }
+            if (depth > 1) {
+                // A queued range starts later; acknowledge it now so the client keeps reading frames.
+                auto queued = response(true, "range_queued");
+                queued.insert("generation", generation);
+                queued.insert("shm_key", key);
+                writeJson(queued);
             }
         } else if (cmd == "release_frame_ring") {
             const auto key = request.value("shm_key").toString();

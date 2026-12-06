@@ -9,6 +9,7 @@ from __future__ import annotations
 import os
 import time
 import uuid
+from collections import deque
 from collections.abc import Callable, Iterator
 
 from krok_helper.messages import SourceMessage
@@ -200,6 +201,8 @@ class _Range:
         self.pending: dict[int, bytes] = {}
         self.wait_s = 0.0
         self.began_at: float | None = None
+        # Events of this range read while an earlier range was being consumed.
+        self.deferred: deque[dict] = deque()
 
 
 def iter_native_rgba_frames_at_times(
@@ -237,7 +240,7 @@ def iter_native_rgba_frames_at_times(
         return
     fixed_workers = max(int(threads), 1) if threads is not None else native_export_threads()
     # Two keys alternate so the next range can render while Python still
-    # writes the last frame of the previous one. Windows Skia keeps each
+    # writes the frames of the previous one. Windows Skia keeps each
     # allocation while its geometry stays the same; Unix still chooses a
     # fresh owned POSIX key in the sidecar, the string is only a hint there.
     process_tag = f"krok-export-{os.getpid()}-{uuid.uuid4().hex}"
@@ -271,38 +274,59 @@ def iter_native_rgba_frames_at_times(
 
         generation = 0
         ranges_started = 0
+        next_frame = 0
+        # Ranges requested but not yet fully consumed, oldest first. Two stay
+        # outstanding: the sidecar renders the next range while Python writes
+        # this one, so no range boundary leaves the render workers idle.
+        outstanding: deque[_Range] = deque()
+        by_generation: dict[int, _Range] = {}
 
-        def start_range(start_frame: int) -> _Range:
-            nonlocal generation, ranges_started
+        def start_next() -> None:
+            nonlocal generation, ranges_started, next_frame
+            if next_frame >= frame_total:
+                return
             generation += 1
             workers = tuner.workers
             count = _range_frames(chunk_frames, workers=workers, width=width, height=height,
-                                  remaining=frame_total - start_frame)
-            item = _Range(start_frame, timestamps_all[start_frame : start_frame + count], generation, workers)
+                                  remaining=frame_total - next_frame)
+            item = _Range(next_frame, timestamps_all[next_frame : next_frame + count], generation, workers)
             shm_key = (range_keys[ranges_started % 2] if range_keys is not None
                        else f"krok-export-{os.getpid()}-{uuid.uuid4().hex}")
             ranges_started += 1
+            next_frame += count
+            # The second range queues behind the running one; the sidecar
+            # admits it because the range before it has already reported done.
             renderer.start_render_range(item.timestamps, generation=item.generation, threads=workers,
-                                        shm_key=shm_key, ring_slots=count)
-            return item
+                                        shm_key=shm_key, ring_slots=count,
+                                        queue_depth=2 if outstanding else 1)
+            outstanding.append(item)
+            by_generation[item.generation] = item
 
         def read(item: _Range) -> dict:
-            began = time.perf_counter()
-            event = renderer.read_event()
-            item.wait_s += time.perf_counter() - began
-            if not event.get("ok", False):
-                raise NativeRendererError(sidecar_diagnostic(str(event.get("error") or event)))
-            return event
+            """Return the next event of ``item``; park other ranges' events on them."""
+            while True:
+                if item.deferred:
+                    event = item.deferred.popleft()
+                else:
+                    began = time.perf_counter()
+                    event = renderer.read_event()
+                    item.wait_s += time.perf_counter() - began
+                if not event.get("ok", False):
+                    raise NativeRendererError(sidecar_diagnostic(str(event.get("error") or event)))
+                owner = int(event.get("generation", item.generation))
+                if owner == item.generation:
+                    return event
+                other = by_generation.get(owner)
+                if other is not None:
+                    other.deferred.append(event)
 
-        def finish(item: _Range) -> _Range | None:
-            """Read range_done and start the next range before the last frame is consumed."""
+        def finish(item: _Range) -> None:
+            """Read range_done before the last frame is handed out."""
             if item.followed:
-                return None
+                return
             item.followed = True
             while not item.done:
                 event = read(item)
-                if int(event.get("generation", item.generation)) != item.generation:
-                    continue
                 kind = event.get("event")
                 if kind == "range_done":
                     item.done = True
@@ -312,29 +336,25 @@ def iter_native_rgba_frames_at_times(
             # could not create or keep some of them.
             if item.reported_workers is not None and item.reported_workers < min(item.workers, item.count):
                 log(tuner.limit(item.reported_workers))
-            next_start = item.start_frame + item.count
-            return start_range(next_start) if next_start < frame_total else None
 
-        def cancel(*items: _Range | None) -> None:
-            for item in items:
-                if item is not None:
-                    renderer.send_cancel_generation(item.generation)
+        def cancel() -> None:
+            for item in outstanding:
+                renderer.send_cancel_generation(item.generation)
             raise ExportCancelled("已停止导出。")
 
-        current: _Range | None = start_range(0)
-        upcoming: _Range | None = None
+        start_next()
+        start_next()
         try:
-            while current is not None:
+            while outstanding:
+                current = outstanding[0]
                 if current.began_at is None:
                     current.began_at = time.perf_counter()
                 if should_cancel is not None and should_cancel():
-                    cancel(current)
+                    cancel()
                 while current.next_emit < current.count:
                     if should_cancel is not None and should_cancel():
-                        cancel(current, upcoming)
+                        cancel()
                     event = read(current)
-                    if int(event.get("generation", current.generation)) != current.generation:
-                        continue
                     kind = event.get("event")
                     if kind == "range_done":
                         raise NativeRendererError(
@@ -361,7 +381,7 @@ def iter_native_rgba_frames_at_times(
                                 or event.get("width") != width or event.get("height") != height):
                             raise NativeRendererError(SourceMessage("Skia 导出共享帧的序号、时间或尺寸与请求不一致"))
                         if index == current.count - 1:
-                            upcoming = finish(current)
+                            finish(current)
                         assert current.reader is not None
                         with current.reader.borrow_packed_rgba_view(event) as frame:
                             yield current.timestamps[index], frame
@@ -383,18 +403,20 @@ def iter_native_rgba_frames_at_times(
                     current.pending[frame_index] = shared_slot_rgba_bytes(slot)
                     while current.next_emit in current.pending:
                         if current.next_emit == current.count - 1:
-                            upcoming = finish(current)
+                            finish(current)
                         yield current.timestamps[current.next_emit], current.pending.pop(current.next_emit)
                         current.next_emit += 1
-                if not current.followed:
-                    upcoming = finish(current)
+                finish(current)
                 if current.reader is not None:
                     current.reader.close()
                     current.reader = None
+                outstanding.popleft()
+                del by_generation[current.generation]
                 log(tuner.observe(current.count, time.perf_counter() - current.began_at, current.wait_s,
                                   workers=current.workers))
-                current, upcoming = upcoming, None
+                # This range's key is free again: reuse it for the range after next.
+                start_next()
         finally:
-            for item in (current, upcoming):
-                if item is not None and item.reader is not None:
+            for item in outstanding:
+                if item.reader is not None:
                     item.reader.close()

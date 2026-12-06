@@ -1,5 +1,6 @@
 #include "owner_backend_session.h"
 #include "work_admission.h"
+#include <algorithm>
 #include <atomic>
 #include <condition_variable>
 #include <deque>
@@ -109,10 +110,10 @@ OwnerBackendSession::~OwnerBackendSession() {
     close();
 }
 
-bool OwnerBackendSession::submit(int generation, Work work, Complete completeCallback) {
+bool OwnerBackendSession::submit(int generation, Work work, Complete completeCallback, int capacity) {
     if (!work) throw BackendError("session work is required");
     std::lock_guard lock(state_->mutex);
-    if (!canAcceptWork(state_->stopping, true, state_->outstanding, 1)) return false;
+    if (!canAcceptWork(state_->stopping, true, state_->outstanding, std::max(capacity, 1))) return false;
     state_->queue.push_back({generation, std::move(work), std::move(completeCallback)});
     ++state_->outstanding;
     state_->ready.notify_one();

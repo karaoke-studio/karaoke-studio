@@ -1248,7 +1248,14 @@ class SidecarProcess:
         threads: int,
         shm_key: str | None = None,
         ring_slots: int = 3,
+        queue_depth: int = 1,
     ) -> dict[str, Any]:
+        """Start a range; ``queue_depth=2`` may queue it behind one running range.
+
+        A queued range is acknowledged with ``range_queued`` as soon as it is
+        admitted; its ``range_started`` and frames arrive after the running
+        range's ``range_done``, so the caller reads them in order later.
+        """
         payload: dict[str, Any] = {
             "cmd": "render_range",
             "t_ms": [int(t_ms) for t_ms in timestamps_ms],
@@ -1258,11 +1265,15 @@ class SidecarProcess:
         }
         if shm_key:
             payload["shm_key"] = shm_key
+        queued = int(queue_depth) > 1
+        if queued:
+            payload["queue_depth"] = int(queue_depth)
         self._send(
             payload
         )
         return self._expect_ok(self._read_until_event(
-            "range_started", heartbeat_lease_s=heartbeat_lease_s()
+            "range_queued" if queued else "range_started",
+            heartbeat_lease_s=heartbeat_lease_s(),
         ))
 
     def cancel_generation(self, generation: int) -> dict[str, Any]:
