@@ -51,6 +51,12 @@ CODEC_H264 = "h264"
 CODEC_HEVC = "hevc"
 VIDEO_CODECS: set[str] = {CODEC_H264, CODEC_HEVC}
 DEFAULT_VIDEO_BITRATE_MBPS = 10
+MAX_ENCODING_PARALLELISM = 64
+
+
+def normalize_encoding_parallelism(value: object) -> int:
+    """0 keeps the selected encoder's own concurrency defaults."""
+    return value if type(value) is int and 0 <= value <= MAX_ENCODING_PARALLELISM else 0
 
 # Termux VAAPI 的质量→码率映射端点（Mbps）。UI 仍沿用 1-51 的 CRF 刻度，
 # 但在该模式下反向映射：crf 1 → 100 Mbps，crf 51 → 1 Mbps。
@@ -166,6 +172,7 @@ def video_encoder_options(
     preset: str,
     codec: str = CODEC_H264,
     bitrate_mbps: int = DEFAULT_VIDEO_BITRATE_MBPS,
+    encoding_parallelism: int = 0,
 ) -> list[str]:
     """Build ffmpeg video encoder options for the selected mode/codec."""
     selected = resolve_encoder_mode(ffmpeg_path, mode, codec)
@@ -182,11 +189,13 @@ def video_encoder_options(
             *hevc_tag,
         ]
     if selected == ENCODER_NVENC:
-        return ["-c:v", names[ENCODER_NVENC], "-preset", "p4", "-cq", str(crf), *hevc_tag]
+        return ["-c:v", names[ENCODER_NVENC], "-preset", "p4", "-cq", str(crf),
+                *(["-surfaces", str(encoding_parallelism)] if encoding_parallelism > 0 else []), *hevc_tag]
     if selected == ENCODER_QSV:
         # QSV ICQ accepts 1-51. A zero value disables ICQ selection in FFmpeg,
         # so preserve the shared UI range while translating only this endpoint.
-        return ["-c:v", names[ENCODER_QSV], "-global_quality", str(max(1, crf)), *hevc_tag]
+        return ["-c:v", names[ENCODER_QSV], "-global_quality", str(max(1, crf)),
+                *(["-async_depth", str(encoding_parallelism)] if encoding_parallelism > 0 else []), *hevc_tag]
     if selected in (ENCODER_ADRENO_TERMUXVA, ENCODER_MAIL_TERMUXVA):
         # VAAPI 的 h264_vaapi / hevc_vaapi 在 VBR 下由 -b:v 决定平均码率；
         # UI 仍用 CRF 刻度，这里反向映射到 1-100 Mbps（crf 1 → 100M，
@@ -236,6 +245,7 @@ def video_encoder_options(
         normalize_cpu_preset(preset),
         "-crf",
         str(crf),
+        *(["-threads", str(encoding_parallelism)] if encoding_parallelism > 0 else []),
         *hevc_tag,
     ]
 

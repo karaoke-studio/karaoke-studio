@@ -483,6 +483,8 @@ def test_export_language_switch_preserves_format_draft_and_monitor(qapp, monkeyp
             assert controls.start_button.text() == localization.tr("RenderWorkflow", "开始导出") != "开始导出"
             assert controls.format_combo.currentText() == localization.tr("RenderWorkflow", "PNG 序列（透明字幕）")
             assert controls.format_combo.currentData() == format_id
+            assert controls.encoding_parallelism_spin.value() == 0
+            assert controls.encoding_parallelism_spin.specialValueText() == localization.tr("RenderWorkflow", "自动")
             assert not len(signals)
             assert controls.name_edit.text() == "MP4 视频"
             assert controls.progress.value() == 1
@@ -747,6 +749,7 @@ def test_export_format_switch_updates_badge_encoder_state_and_label(qapp):
         assert window._export_codec_combo.isEnabled()
         assert window._export_preset_combo.isEnabled()
         assert window._export_crf_spin.isEnabled()
+        assert window._export_parallelism_spin.isEnabled()
         assert window._export_name_suffix_label.text() == ".mp4"
 
         combo = window._export_format_combo
@@ -757,6 +760,7 @@ def test_export_format_switch_updates_badge_encoder_state_and_label(qapp):
         assert not window._export_codec_combo.isEnabled()
         assert not window._export_preset_combo.isEnabled()
         assert not window._export_crf_spin.isEnabled()
+        assert not window._export_parallelism_spin.isEnabled()
         assert "PNG 序列（透明字幕）" in window._export_format_label.text()
 
         combo.setCurrentIndex(combo.findData("mov_transparent"))
@@ -768,6 +772,7 @@ def test_export_format_switch_updates_badge_encoder_state_and_label(qapp):
         combo.setCurrentIndex(combo.findData("mp4"))
         qapp.processEvents()
         assert window._export_encoder_combo.isEnabled()
+        assert window._export_parallelism_spin.isEnabled()
         assert window._export_name_suffix_label.text() == ".mp4"
         assert "MP4 · H.264" in window._export_format_label.text()
     finally:
@@ -892,27 +897,35 @@ def test_video_bitrate_round_trips_through_preferences_and_project(qapp):
     try:
         assert window._export_bitrate_spin.value() == 35
         assert window._export_controls.quality_label.text() == "平均码率（Mbps）"
+        assert not window._export_parallelism_spin.isEnabled()
         window._export_bitrate_spin.setValue(28)
+        window._export_parallelism_spin.setValue(8)
         controls = window._export_controls
         # CPU 显示质量值，VideoToolbox 显示码率，切换后各自保留原值。
         controls.encoder_combo.setCurrentIndex(controls.encoder_combo.findData("cpu"))
         assert controls.quality_label.text() == "质量值"
+        assert controls.encoding_parallelism_spin.isEnabled()
         assert controls.crf_spin.value() == 22
         assert controls.bitrate_spin.isHidden()
         controls.encoder_combo.setCurrentIndex(controls.encoder_combo.findData("videotoolbox"))
         assert controls.quality_label.text() == "平均码率（Mbps）"
+        assert not controls.encoding_parallelism_spin.isEnabled()
         assert controls.bitrate_spin.value() == 28
         assert controls.crf_spin.isHidden()
         window._save_persisted_state()
         output = window._current_project_data()["output"]
         assert output["bitrate_mbps"] == 28
         assert output["crf"] == 22
+        assert output["encoding_parallelism"] == 8
         assert settings.data["output"]["bitrate_mbps"] == 28
+        assert settings.data["output"]["encoding_parallelism"] == 8
         # 缺少码率字段时使用默认值，加载带有该字段的工程时恢复保存值。
         window._apply_output_settings({"encoder_mode": "cpu", "crf": 18})
         assert window._export_bitrate_spin.value() == 10
+        assert window._export_parallelism_spin.value() == 0
         window._apply_output_settings(output)
         assert window._export_bitrate_spin.value() == 28
+        assert window._export_parallelism_spin.value() == 8
         assert window._export_crf_spin.value() == 22
         window._reset_export_settings_for_new_project()
         assert window._export_bitrate_spin.value() == 28

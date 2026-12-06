@@ -54,6 +54,7 @@ class ExportJobInputs:
     preset: str
     codec: str
     gpu_export_enabled: bool
+    encoding_parallelism: int = 0
     output_format: str = OUTPUT_FORMAT_MP4
     bitrate_mbps: int = DEFAULT_VIDEO_BITRATE_MBPS
     pre_roll: RollSegmentConfig | None = None
@@ -138,6 +139,7 @@ class ExportJobController:
             main_background_source_fps=inputs.main_background_source_fps,
             preset=inputs.preset,
             codec=inputs.codec,
+            encoding_parallelism=inputs.encoding_parallelism,
             output_format=output_format,
             gpu_export_enabled=inputs.gpu_export_enabled,
         )

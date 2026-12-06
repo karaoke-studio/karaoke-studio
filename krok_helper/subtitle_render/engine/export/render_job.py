@@ -90,6 +90,8 @@ class RenderJob:
     """Additional subtitle sources composited after the primary track."""
     bitrate_mbps: int = DEFAULT_VIDEO_BITRATE_MBPS
     """Average video bitrate in Mbps for VideoToolbox encoding."""
+    encoding_parallelism: int = 0
+    """Encoder-specific launch concurrency; 0 keeps its default."""
     pre_roll: "RollSegmentConfig | None" = None
     """前黑段配置（片头插入）；``None`` = 未启用。"""
     post_roll: "RollSegmentConfig | None" = None

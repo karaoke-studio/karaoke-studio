@@ -258,6 +258,7 @@ class AppOutputPreferenceValues:
     crf: object
     output_format: str = "mp4"
     bitrate_mbps: object = DEFAULT_VIDEO_BITRATE_MBPS
+    encoding_parallelism: object = 0
 
 
 @dataclass(frozen=True)
@@ -734,9 +735,11 @@ def update_app_output_preferences(
     crf: object,
     output_format: str = "mp4",
     bitrate_mbps: object = DEFAULT_VIDEO_BITRATE_MBPS,
+    encoding_parallelism: object = 0,
 ) -> dict:
     """Return the app-local output settings while preserving unknown keys."""
     from krok_helper.subtitle_render.engine.export.render_job import OUTPUT_FORMATS
+    from krok_helper.subtitle_render.engine.export.encoder_select import normalize_encoding_parallelism
 
     output = dict(existing) if isinstance(existing, dict) else {}
     output.update(
@@ -755,6 +758,7 @@ def update_app_output_preferences(
             "preset": str(preset),
             "crf": int(crf) if isinstance(crf, int) and 0 <= crf <= 51 else 18,
             "bitrate_mbps": normalize_video_bitrate_mbps(bitrate_mbps),
+            "encoding_parallelism": normalize_encoding_parallelism(encoding_parallelism),
             "output_format": (
                 str(output_format)
                 if str(output_format) in OUTPUT_FORMATS
@@ -922,6 +926,7 @@ def prepare_app_preferences(
             preset=output.preset,
             crf=output.crf,
             bitrate_mbps=output.bitrate_mbps,
+            encoding_parallelism=output.encoding_parallelism,
             output_format=output.output_format,
         )
     return PreparedAppPreferences(

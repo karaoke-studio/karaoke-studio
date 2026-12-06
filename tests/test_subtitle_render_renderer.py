@@ -505,6 +505,20 @@ def test_build_render_command_honors_cpu_quality_settings(tmp_path):
     assert command[command.index("-crf") + 1] == "23"
 
 
+@pytest.mark.parametrize("mode,option", [
+    ("cpu", "-threads"), ("nvenc", "-surfaces"), ("qsv", "-async_depth"),
+])
+def test_build_render_command_maps_encoding_parallelism(tmp_path, mode, option):
+    command = build_render_command("ffmpeg", replace(_job(tmp_path), encoder_mode=mode,
+                                                     encoding_parallelism=8))
+    assert command[command.index(option) + 1] == "8"
+
+
+def test_build_render_command_rejects_invalid_encoding_parallelism(tmp_path):
+    with pytest.raises(ProcessingError, match="编码并行度"):
+        build_render_command("ffmpeg", replace(_job(tmp_path), encoding_parallelism=65))
+
+
 def test_build_render_command_honors_hevc_codec(tmp_path):
     job = replace(_job(tmp_path), codec="hevc")
     command = build_render_command("ffmpeg", job)

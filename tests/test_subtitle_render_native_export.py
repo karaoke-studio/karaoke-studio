@@ -275,11 +275,6 @@ def test_export_worker_bounds_follow_target_and_cores() -> None:
     assert ne.export_worker_bounds("raster", 4) == (2, 2)
     assert ne.export_worker_bounds(None, 2) == (1, 1)
     assert ne.export_worker_bounds("raster", 1) == (1, 1)
-    assert ne.export_worker_bounds("gpu", 16, width=1920, height=1080) == (3, 4)
-    assert ne.export_worker_bounds("raster", 16, width=1920, height=1080) == (8, 12)
-    assert ne.export_worker_bounds("raster", 8, width=1920, height=1080) == (4, 6)
-    assert ne.export_worker_bounds("raster", 4, width=1920, height=1080) == (2, 2)
-    assert ne.export_worker_bounds("raster", 16, width=1919, height=1080) == (4, 12)
 
 
 def test_export_threads_env_fixes_the_count(monkeypatch) -> None:
@@ -299,27 +294,26 @@ def _feed(tuner, fps, *, wait_share=0.8, ranges=2, frames=12):
     return [message for message in messages if message is not None]
 
 
-def test_worker_tuner_adds_workers_while_render_bound_and_throughput_grows() -> None:
-    tuner = ne.ExportWorkerTuner(2, 4)
+def test_worker_tuner_grows_from_real_render_pressure_without_comparing_batch_fps() -> None:
+    tuner = ne.ExportWorkerTuner(4, 10)
     assert _feed(tuner, 40, ranges=1) == []  # warm-up range is ignored
-    assert len(_feed(tuner, 40)) == 1 and tuner.workers == 3
-    _feed(tuner, 60, ranges=1)  # the new worker's first range is ignored
-    assert len(_feed(tuner, 60)) == 1 and tuner.workers == 4
+    assert len(_feed(tuner, 40)) == 1 and tuner.workers == 6
+    _feed(tuner, 12, ranges=1)  # each batch can have different lyrics/cost
+    assert len(_feed(tuner, 12)) == 1 and tuner.workers == 8
     _feed(tuner, 80, ranges=1)
-    assert _feed(tuner, 80) == [] and tuner.workers == 4  # capped
+    assert len(_feed(tuner, 80)) == 1 and tuner.workers == 10
+    assert _feed(tuner, 20, ranges=5) == [] and tuner.workers == 10
 
 
-def test_worker_tuner_reverts_a_worker_that_did_not_help_and_cools_down() -> None:
-    tuner = ne.ExportWorkerTuner(2, 4, cooldown=2)
+def test_worker_tuner_sheds_workers_only_after_sustained_encoder_pressure() -> None:
+    tuner = ne.ExportWorkerTuner(4, 8)
     _feed(tuner, 40, ranges=1)
-    _feed(tuner, 40)
+    assert _feed(tuner, 40, wait_share=0.01, ranges=5) == []
+    [message] = _feed(tuner, 40, wait_share=0.01, ranges=1)
+    assert tuner.workers == 3 and "降至 3" in message
+    _feed(tuner, 40, wait_share=0.01, ranges=1)  # skip changed range
+    assert _feed(tuner, 40, wait_share=0.2, ranges=6) == []
     assert tuner.workers == 3
-    _feed(tuner, 41, ranges=1)
-    [message] = _feed(tuner, 41)  # +2.5% is below the 5% threshold
-    assert tuner.workers == 2 and "恢复为" in message
-    assert _feed(tuner, 40) == [] and _feed(tuner, 40) == []
-    assert tuner.workers == 2  # two cooldown windows
-    assert len(_feed(tuner, 40)) == 1 and tuner.workers == 3  # probes again
 
 
 def test_worker_tuner_ignores_ranges_started_before_a_change() -> None:

@@ -688,6 +688,22 @@
       "Quality",
       "品質"
     ],
+    "编码并行度": [
+      "Encoding parallelism",
+      "エンコード並列度"
+    ],
+    "自动": [
+      "Auto",
+      "自動"
+    ],
+    "0 为自动；CPU 软编使用编码线程数，NVENC 使用并发帧表面数，QSV 使用异步深度。": [
+      "0 uses the encoder default. CPU encoding sets threads; NVENC sets concurrent frame surfaces; QSV sets asynchronous depth.",
+      "0 はエンコーダーの既定値です。CPU はスレッド数、NVENC は同時フレームサーフェス数、QSV は非同期深度を設定します。"
+    ],
+    "当前编码器不使用这个数值，按自身默认设置运行；切回 CPU、NVENC 或 QSV 时仍可使用已选数值。": [
+      "This encoder ignores this value and uses its own default. The selected value is kept for CPU, NVENC or QSV.",
+      "このエンコーダーではこの値を使わず、既定設定で動作します。選択値は CPU、NVENC、QSV に戻したときに再使用できます。"
+    ],
     "导出视频位置与默认文件名设置": [
       "Export location and default filename",
       "書き出し先と既定のファイル名"

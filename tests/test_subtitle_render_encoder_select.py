@@ -24,6 +24,23 @@ def test_auto_encoder_falls_back_to_cpu(monkeypatch):
     assert options == ["-c:v", "libx264", "-preset", "slow", "-crf", "21"]
 
 
+def test_encoding_parallelism_maps_to_the_selected_encoder(monkeypatch):
+    cpu = enc.video_encoder_options("ffmpeg", "cpu", crf=18, preset="medium", encoding_parallelism=8)
+    nvenc = enc.video_encoder_options("ffmpeg", "nvenc", crf=18, preset="medium", encoding_parallelism=8)
+    qsv = enc.video_encoder_options("ffmpeg", "qsv", crf=18, preset="medium", encoding_parallelism=8)
+    amf = enc.video_encoder_options("ffmpeg", "amf_cqp", crf=18, preset="medium", encoding_parallelism=8)
+    assert cpu[-2:] == ["-threads", "8"]
+    assert nvenc[-2:] == ["-surfaces", "8"]
+    assert qsv[-2:] == ["-async_depth", "8"]
+    assert "-threads" not in amf and "-surfaces" not in amf and "-async_depth" not in amf
+    monkeypatch.setattr(enc, "_available_encoders", lambda _path: frozenset({"h264_nvenc"}))
+    auto = enc.video_encoder_options("ffmpeg", "auto", crf=18, preset="medium", encoding_parallelism=8)
+    assert auto[-2:] == ["-surfaces", "8"]
+    assert enc.normalize_encoding_parallelism(64) == 64
+    assert enc.normalize_encoding_parallelism(True) == 0
+    assert enc.normalize_encoding_parallelism(65) == 0
+
+
 def test_encoder_options_clamp_crf_and_normalize_bad_values():
     options = enc.video_encoder_options("ffmpeg", "bad", crf=99, preset="turbo")
 

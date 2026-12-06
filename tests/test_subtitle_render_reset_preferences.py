@@ -208,6 +208,8 @@ def test_reset_restores_every_memory_category(
     # 恢复默认后，保存的码率和当前控件均为 10 Mbps。
     assert output["bitrate_mbps"] == 10
     assert window._export_bitrate_spin.value() == 10
+    assert output["encoding_parallelism"] == 0
+    assert window._export_parallelism_spin.value() == 0
     # Painter 导出进程数已退役，恢复默认时一并清除旧值。
     assert "render_workers" not in output
     assert output["output_format"] == "mp4"

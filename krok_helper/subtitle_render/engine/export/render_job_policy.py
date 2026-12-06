@@ -13,6 +13,7 @@ from krok_helper.subtitle_render.engine.export.encoder_select import (
     CPU_PRESETS,
     ENCODER_AMF,
     ENCODER_MODES,
+    MAX_ENCODING_PARALLELISM,
     VIDEO_CODECS,
 )
 from krok_helper.subtitle_render.engine.export.render_job import (
@@ -280,6 +281,8 @@ def validate_render_job(job: RenderJob) -> None:
             raise ProcessingError(SourceMessage("平均码率必须在 1 到 2000 Mbps 之间。"))
         if job.preset not in CPU_PRESETS:
             raise ProcessingError(SourceMessage("不支持的 CPU preset: {preset}", preset=job.preset))
+        if type(job.encoding_parallelism) is not int or not 0 <= job.encoding_parallelism <= MAX_ENCODING_PARALLELISM:
+            raise ProcessingError(SourceMessage("编码并行度必须在 0 到 64 之间。"))
     if not str(job.output_path).strip():
         raise ProcessingError(SourceMessage("请先选择输出路径。"))
     if is_png_sequence(job.output_format):

@@ -1050,6 +1050,7 @@ def build_render_command(
                 preset=job.preset,
                 codec=job.codec,
                 bitrate_mbps=job.bitrate_mbps,
+                encoding_parallelism=job.encoding_parallelism,
             )
         )
         # VAAPI 编码器的输入格式由滤镜图里的 format=nv12,hwupload 决定，

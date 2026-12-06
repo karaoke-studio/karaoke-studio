@@ -545,12 +545,14 @@ def project_output_payload(
     output_path: str,
     codec: str = "h264",
     bitrate_mbps: int = DEFAULT_VIDEO_BITRATE_MBPS,
+    encoding_parallelism: int = 0,
     clip_range: tuple[int, int] | None = None,
 ) -> dict[str, Any]:
     return {
         "encoder_mode": encoder_mode,
         "crf": int(crf),
         "bitrate_mbps": int(bitrate_mbps),
+        "encoding_parallelism": int(encoding_parallelism),
         "preset": preset,
         "codec": codec,
         "output_path": output_path,

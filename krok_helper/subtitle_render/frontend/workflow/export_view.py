@@ -580,6 +580,7 @@ class ExportWorkspaceControls:
     preset_combo: FluentComboBox
     crf_spin: FluentSpinBox
     bitrate_spin: FluentSpinBox
+    encoding_parallelism_spin: FluentSpinBox
     quality_label: CaptionLabel
     gpu_preview_check: CheckBox
     gpu_export_check: CheckBox
@@ -603,6 +604,11 @@ def sync_export_quality_controls(controls: ExportWorkspaceControls, encoder_mode
     bind(controls.quality_label.setText, "平均码率（Mbps）" if uses_bitrate else "质量值")
     controls.crf_spin.setVisible(not uses_bitrate)
     controls.bitrate_spin.setVisible(uses_bitrate)
+    supported = encoder_mode in {ENCODER_CPU, ENCODER_NVENC, ENCODER_QSV}
+    controls.encoding_parallelism_spin.setEnabled(supported)
+    bind(controls.encoding_parallelism_spin.setToolTip,
+         "0 为自动；CPU 软编使用编码线程数，NVENC 使用并发帧表面数，QSV 使用异步深度。"
+         if supported else "当前编码器不使用这个数值，按自身默认设置运行；切回 CPU、NVENC 或 QSV 时仍可使用已选数值。")
 
 
 class ExportWorkspaceView(WorkflowLanguageMixin, QWidget):
@@ -889,6 +895,12 @@ class ExportWorkspaceView(WorkflowLanguageMixin, QWidget):
         quality_row.addWidget(quality_box)
         params_layout.addLayout(quality_row)
 
+        encoding_parallelism_spin = make_export_spin(0, 64, 0, "")
+        bind(encoding_parallelism_spin.setSpecialValueText, "自动")
+        params_layout.addWidget(
+            make_labeled_export_control("编码并行度", encoding_parallelism_spin, theme_labels)
+        )
+
         settings_layout.addWidget(params_card)
 
         # 显式 parent 防止可见 CheckBox 在加入布局前短暂成为顶层窗口。
@@ -996,6 +1008,7 @@ class ExportWorkspaceView(WorkflowLanguageMixin, QWidget):
             preset_combo=preset_combo,
             crf_spin=crf_spin,
             bitrate_spin=bitrate_spin,
+            encoding_parallelism_spin=encoding_parallelism_spin,
             quality_label=quality_label,
             gpu_preview_check=gpu_preview_check,
             gpu_export_check=gpu_export_check,

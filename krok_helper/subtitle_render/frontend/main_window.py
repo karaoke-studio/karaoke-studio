@@ -123,6 +123,7 @@ from krok_helper.subtitle_render.engine.export.encoder_select import (
     ENCODER_NVENC,
     ENCODER_QSV,
     normalize_encoder_mode,
+    normalize_encoding_parallelism,
     normalize_video_bitrate_mbps,
     resolve_encoder_mode,
 )
@@ -1892,6 +1893,7 @@ class SubtitleRenderWindow(QWidget):
         )
         self._export_crf_spin.valueChanged.connect(self._on_output_settings_changed)
         self._export_bitrate_spin.valueChanged.connect(self._on_output_settings_changed)
+        self._export_parallelism_spin.valueChanged.connect(self._on_output_settings_changed)
         self._export_name_edit.textEdited.connect(self._on_output_settings_changed)
         self._gpu_preview_check.toggled.connect(self._on_gpu_preview_changed)
         self._preview_window.gpuPreviewRequested.connect(
@@ -2453,6 +2455,7 @@ class SubtitleRenderWindow(QWidget):
                 encoder_mode=str(self._export_encoder_combo.currentData() or ENCODER_CPU),
                 crf=self._export_crf_spin.value(),
                 bitrate_mbps=self._export_bitrate_spin.value(),
+                encoding_parallelism=self._export_parallelism_spin.value(),
                 preset=str(self._export_preset_combo.currentData() or "medium"),
                 codec=self._export_codec_value(),
                 output_path=self._export_output_text(),
@@ -2958,6 +2961,9 @@ class SubtitleRenderWindow(QWidget):
         self._export_bitrate_spin.setValue(
             normalize_video_bitrate_mbps(output.get("bitrate_mbps"))
         )
+        self._export_parallelism_spin.setValue(
+            normalize_encoding_parallelism(output.get("encoding_parallelism"))
+        )
         codec = output.get("codec")
         if isinstance(codec, str):
             c_idx = self._export_codec_combo.findData(codec)
@@ -3022,6 +3028,7 @@ class SubtitleRenderWindow(QWidget):
             self._export_preset_combo,
             self._export_crf_spin,
             self._export_bitrate_spin,
+            self._export_parallelism_spin,
             self._export_name_edit,
         )
         previous_signal_states = [control.blockSignals(True) for control in controls]
@@ -3049,6 +3056,9 @@ class SubtitleRenderWindow(QWidget):
             )
             self._export_bitrate_spin.setValue(
                 normalize_video_bitrate_mbps(local_output.get("bitrate_mbps"))
+            )
+            self._export_parallelism_spin.setValue(
+                normalize_encoding_parallelism(local_output.get("encoding_parallelism"))
             )
             name = self._default_export_name()
             self._export_name_edit.setText(name)
@@ -4366,6 +4376,7 @@ class SubtitleRenderWindow(QWidget):
         self._export_preset_combo = controls.preset_combo
         self._export_crf_spin = controls.crf_spin
         self._export_bitrate_spin = controls.bitrate_spin
+        self._export_parallelism_spin = controls.encoding_parallelism_spin
         self._gpu_preview_check = controls.gpu_preview_check
         self._gpu_export_check = controls.gpu_export_check
         self._export_monitor_card = controls.monitor_card
@@ -4425,10 +4436,14 @@ class SubtitleRenderWindow(QWidget):
                 report_missing_tool(exc)
                 mode = ENCODER_CPU
         sync_export_quality_controls(self._export_controls, mode)
+        if self._export_format_value() != OUTPUT_FORMAT_MP4:
+            self._export_parallelism_spin.setEnabled(False)
         sync_export_preset_enabled(
             self._export_encoder_combo,
             self._export_preset_combo,
         )
+        if self._export_format_value() != OUTPUT_FORMAT_MP4:
+            self._export_preset_combo.setEnabled(False)
 
     def _export_format_value(self) -> str:
         return str(self._export_format_combo.currentData() or OUTPUT_FORMAT_MP4)
@@ -4446,6 +4461,7 @@ class SubtitleRenderWindow(QWidget):
         self._export_preset_combo.setEnabled(uses_encoder_options)
         self._export_crf_spin.setEnabled(uses_encoder_options)
         self._export_bitrate_spin.setEnabled(uses_encoder_options)
+        self._update_export_encoder_controls()
         self._refresh_export_format_label()
 
     # ------------------------------------------------------------------ browse fallback
@@ -10094,6 +10110,7 @@ class SubtitleRenderWindow(QWidget):
                 ),
                 "crf": int(self._export_crf_spin.value()),
                 "bitrate_mbps": int(self._export_bitrate_spin.value()),
+                "encoding_parallelism": int(self._export_parallelism_spin.value()),
             }
         )
 
@@ -11981,6 +11998,7 @@ class SubtitleRenderWindow(QWidget):
             self._export_preset_combo,
             self._export_crf_spin,
             self._export_bitrate_spin,
+            self._export_parallelism_spin,
             self._export_format_combo,
         )
         blocked = [control.blockSignals(True) for control in controls]
@@ -11995,6 +12013,7 @@ class SubtitleRenderWindow(QWidget):
             self._export_preset_combo.setCurrentIndex(max(preset_index, 0))
             self._export_crf_spin.setValue(18)
             self._export_bitrate_spin.setValue(DEFAULT_VIDEO_BITRATE_MBPS)
+            self._export_parallelism_spin.setValue(0)
             format_index = self._export_format_combo.findData(OUTPUT_FORMAT_MP4)
             if format_index >= 0:
                 self._export_format_combo.setCurrentIndex(format_index)
@@ -12144,6 +12163,7 @@ class SubtitleRenderWindow(QWidget):
                 preset=str(local_output.get("preset") or "medium"),
                 crf=local_output.get("crf", 18),
                 bitrate_mbps=local_output.get("bitrate_mbps", DEFAULT_VIDEO_BITRATE_MBPS),
+                encoding_parallelism=local_output.get("encoding_parallelism", 0),
                 output_format=self._export_format_value(),
             )
         save_input = AppPreferenceSaveInput(
@@ -12737,6 +12757,7 @@ class SubtitleRenderWindow(QWidget):
                 ),
                 crf=self._export_crf_spin.value(),
                 bitrate_mbps=self._export_bitrate_spin.value(),
+                encoding_parallelism=self._export_parallelism_spin.value(),
                 preset=str(self._export_preset_combo.currentData() or "medium"),
                 codec=self._export_codec_value(),
                 gpu_export_enabled=self._gpu_export_check.isChecked(),

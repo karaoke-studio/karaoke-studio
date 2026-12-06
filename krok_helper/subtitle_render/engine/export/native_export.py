@@ -31,7 +31,6 @@ _MAX_EXPORT_WORKERS = 16
 _GPU_START_WORKERS = 2
 _GPU_MAX_WORKERS = 4
 _RASTER_MAX_WORKERS = 12
-_LARGE_EXPORT_PIXELS = 1920 * 1080
 
 
 def native_export_chunk_frames(
@@ -67,47 +66,35 @@ def native_export_threads() -> int | None:
         return None
 
 
-def export_worker_bounds(
-    execution_target: str | None,
-    cpu_count: int | None = None,
-    *,
-    width: int = 0,
-    height: int = 0,
-) -> tuple[int, int]:
+def export_worker_bounds(execution_target: str | None, cpu_count: int | None = None) -> tuple[int, int]:
     """Return (start, cap) worker counts for one execution target."""
-    large_export = max(int(width), 0) * max(int(height), 0) >= _LARGE_EXPORT_PIXELS
     if execution_target == "gpu":
-        return _GPU_START_WORKERS + int(large_export), _GPU_MAX_WORKERS
+        return _GPU_START_WORKERS, _GPU_MAX_WORKERS
     cores = max(int(cpu_count or os.cpu_count() or 1), 1)
     cap = max(min(cores - 2, _RASTER_MAX_WORKERS), 1)
-    start_ceiling = 8 if large_export else 4
-    return min(max(min(start_ceiling, cores // 2), 1), cap), cap
+    return min(max(min(4, cores // 2), 1), cap), cap
 
 
 class ExportWorkerTuner:
-    """Choose the sidecar's export worker count from measured range throughput.
+    """Adjust active render workers from pressure in the real export stream.
 
-    A range is render-bound when Python spends most of it waiting for frames.
-    Then one worker is added; the count stays only if two measured ranges
-    deliver at least ``gain`` more frames per second than the two before it.
-    Otherwise it reverts and waits ``cooldown`` windows before probing again.
-    An encoder-bound export (Python busy writing the pipe) never adds workers.
+    Waiting for sidecar frames means rendering is holding up the encoder;
+    little waiting means more workers cannot raise the output rate. This does
+    not compare adjacent lyric ranges as if they had equal rendering cost.
     """
 
     WINDOW = 2
-    WAIT_SHARE = 0.5
+    GROW_WAIT_SHARE = 0.5
+    SHRINK_WAIT_SHARE = 0.08
+    SHRINK_WINDOWS = 3
 
-    def __init__(self, start: int, cap: int, *, fixed: bool = False, gain: float = 0.05, cooldown: int = 8) -> None:
+    def __init__(self, start: int, cap: int, *, fixed: bool = False) -> None:
         self.cap = max(int(cap), 1)
         self.workers = min(max(int(start), 1), self.cap)
         self.fixed = fixed
-        self.gain = gain
-        self.cooldown = cooldown
         self._skip = 1  # the first range also pays for creating the workers
         self._samples: list[tuple[int, float, float]] = []
-        self._baseline: float | None = None
-        self._probing_from: int | None = None
-        self._rest = 0
+        self._low_windows = 0
 
     def limit(self, available: int) -> SourceMessage | None:
         """Lower the count to what the sidecar could actually run."""
@@ -116,8 +103,7 @@ class ExportWorkerTuner:
             return None
         before = self.workers
         self.workers = self.cap = available
-        self._probing_from = None
-        self._baseline = None
+        self._low_windows = 0
         self._samples.clear()
         self._skip = 1
         return SourceMessage("Skia 导出并行渲染：只能启用 {count} 个工作线程（请求 {requested} 个），已按实际数量继续",
@@ -125,12 +111,7 @@ class ExportWorkerTuner:
 
     def observe(self, frames: int, seconds: float, wait_seconds: float,
                 workers: int | None = None) -> SourceMessage | None:
-        """Record one finished range; return a log line when the count changes.
-
-        ``workers`` is the count the range ran with. The next range is already
-        in flight when a range finishes, so ranges started before the latest
-        change are ignored.
-        """
+        """Record a finished range; ignore ranges launched before a change."""
         if self.fixed or frames <= 0 or seconds <= 0:
             return None
         if workers is not None and workers != self.workers:
@@ -146,27 +127,24 @@ class ExportWorkerTuner:
         wait_share = sum(item[2] for item in self._samples) / total_seconds
         fps = total_frames / total_seconds
         self._samples.clear()
-        if self._probing_from is not None:
-            before, baseline = self._probing_from, self._baseline or 0.0
-            self._probing_from = None
-            if fps < baseline * (1.0 + self.gain):
-                self.workers = before
-                self._baseline = None
-                self._rest = self.cooldown
-                return SourceMessage(
-                    "Skia 导出并行渲染：{tried} 个工作线程未明显提速（{fps} → {new_fps} 帧/秒），恢复为 {count} 个",
-                    tried=before + 1, fps=f"{baseline:.1f}", new_fps=f"{fps:.1f}", count=before)
-        self._baseline = fps
-        if self._rest:
-            self._rest -= 1
-            return None
-        if wait_share < self.WAIT_SHARE or self.workers >= self.cap:
-            return None
-        self._probing_from = self.workers
-        self.workers += 1
-        self._skip = 1
-        return SourceMessage("Skia 导出并行渲染：渲染跟不上编码（{fps} 帧/秒），工作线程增至 {count} 个",
-                             fps=f"{fps:.1f}", count=self.workers)
+        if wait_share >= self.GROW_WAIT_SHARE:
+            self._low_windows = 0
+            if self.workers < self.cap:
+                self.workers = min(self.workers + min(2, max(self.workers // 2, 1)), self.cap)
+                self._skip = 1
+                return SourceMessage("Skia 导出并行渲染：渲染跟不上编码（{fps} 帧/秒），工作线程增至 {count} 个",
+                                     fps=f"{fps:.1f}", count=self.workers)
+        elif wait_share <= self.SHRINK_WAIT_SHARE:
+            self._low_windows += 1
+            if self._low_windows >= self.SHRINK_WINDOWS and self.workers > 1:
+                self.workers -= 1
+                self._low_windows = 0
+                self._skip = 1
+                return SourceMessage("Skia 导出并行渲染：渲染等待较少，工作线程降至 {count} 个",
+                                     count=self.workers)
+        else:
+            self._low_windows = 0
+        return None
 
 
 def shared_slot_rgba_bytes(slot: SharedFrameSlot) -> bytes:
@@ -276,7 +254,7 @@ def iter_native_rgba_frames_at_times(
             tuner = ExportWorkerTuner(fixed_workers, fixed_workers, fixed=True)
         else:
             target = (getattr(renderer, "skia_info", None) or {}).get("execution_target")
-            tuner = ExportWorkerTuner(*export_worker_bounds(target, width=width, height=height))
+            tuner = ExportWorkerTuner(*export_worker_bounds(target))
         if on_log is not None:
             on_log(SourceMessage("Skia 导出并行渲染：固定 {count} 个工作线程", count=tuner.workers) if tuner.fixed
                    else SourceMessage("Skia 导出并行渲染：起始 {count} 个工作线程，自动调整（上限 {cap} 个）",

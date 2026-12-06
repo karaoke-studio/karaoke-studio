@@ -1611,6 +1611,7 @@ def test_new_project_reuses_last_export_settings_and_keeps_fixed_directory(
         win._export_preset_combo.findData("slow")
     )
     win._export_crf_spin.setValue(27)
+    win._export_parallelism_spin.setValue(8)
     win._project_dirty = False
 
     win._new_project()
@@ -1624,6 +1625,7 @@ def test_new_project_reuses_last_export_settings_and_keeps_fixed_directory(
     assert win._export_codec_combo.currentData() == mw.CODEC_HEVC
     assert win._export_preset_combo.currentData() == "slow"
     assert win._export_crf_spin.value() == 27
+    assert win._export_parallelism_spin.value() == 8
     assert (win._export_width_spin.value(), win._export_height_spin.value()) == (
         1920,
         1080,
