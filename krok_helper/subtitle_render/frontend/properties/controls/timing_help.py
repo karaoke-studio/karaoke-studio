@@ -130,7 +130,7 @@ TIMING_HELP_SPECS: dict[str, TimingHelpSpec] = {
     "ruby_main_progress_mode": TimingHelpSpec(
         key="ruby_main_progress_mode",
         title="正文按注音字符切分（N3 式）",
-        summary="正文缺逐字时间时：开启按注音字符数均分，关闭按注音时间段数映射。",
+        summary="开启按注音字符数切分连词正文，即使组内已有逐字时间；关闭则保留已有逐字时间。",
         cycle_ms=4400,
     ),
     "allow_entry_exit_animation_overlap": TimingHelpSpec(

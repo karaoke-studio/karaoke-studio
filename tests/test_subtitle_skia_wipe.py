@@ -101,14 +101,32 @@ def test_time_inversion_preserves_gpu_float32_intermediate_rounding():
 
 
 @pytest.mark.parametrize('internal',['start','end'])
-def test_explicit_internal_main_boundaries_preserve_authoritative_base_intervals(internal):
+@pytest.mark.parametrize('mode',['reading_units','checkpoint_segments'])
+def test_explicit_internal_main_boundaries_follow_selected_mode(internal,mode):
     line=line_three()
     index=1 if internal=='start' else 0
     chars=list(line.chars)
     chars[index]=replace(chars[index],**{'explicit_'+internal:True})
-    result=prepare_ruby_wipe_timing(replace(line,chars=chars),prepared([(clock_ruby(),(0,1,2))]),'reading_units')
-    assert result.main==(None,None,None)
+    result=prepare_ruby_wipe_timing(replace(line,chars=chars),prepared([(clock_ruby(),(0,1,2))]),mode)
+    if mode=='reading_units':
+        assert all(points is not None for points in result.main)
+    else:
+        assert result.main==(None,None,None)
     assert result.readings[0].intervals==((300,900),(1400,2100))
+
+
+def test_linked_two_kanji_three_ruby_units_override_internal_base_boundary():
+    line=TimingLine(chars=[TimingChar('屋',70950,explicit_start=True),
+                           TimingChar('敷',71230,explicit_start=True)],end_ms=72470)
+    ruby=RubyAnnotation('屋敷','やしき',pos_start_ms=70950,pos_end_ms=72470,
+                        reading_parts=['や','し','き'],reading_part_ms=[280,1240])
+    target=prepared([(ruby,(0,1))])
+    enabled=prepare_ruby_wipe_timing(line,target,'reading_units')
+    disabled=prepare_ruby_wipe_timing(line,target,'checkpoint_segments')
+    assert enabled.main==main_wipe_points([(70950,71230),(71230,72190),(72190,72470)],2)
+    assert enabled.main[0][-1]==(71710,1.)
+    assert enabled.main[1][0]==(71710,0.)
+    assert disabled.main==(None,None)
 
 
 def test_outer_main_boundaries_do_not_override_ruby_clock():

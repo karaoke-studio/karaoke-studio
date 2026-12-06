@@ -172,12 +172,15 @@ def test_product_upper_ruby_preserves_all_time_offsets_and_dpr(binary, reading, 
     assert all(np.array_equal(a,b) for a,b in zip(*results))
 
 
-def test_real_source_preserves_explicit_main_boundaries(binary, reading):
+@pytest.mark.parametrize('mode', ['reading_units', 'checkpoint_segments'])
+def test_real_source_explicit_main_boundaries_follow_selected_mode(binary, reading, mode):
     track, style = reading
+    style = replace(style, ruby_main_progress_mode=mode)
     line = replace(track.lines[0], chars=[track.lines[0].chars[0], replace(track.lines[0].chars[1], explicit_start=True)])
     ir = product_ir(binary, (replace(track, lines=[line]), style))
     assert ir['track']['lines'][0]['resolved_intervals'] == [[300,900],[900,2100]]
-    assert all('wipe_points' not in c for c in ir['skia_layout']['lines'][0]['cells'])
+    assert all(('wipe_points' in c) == (mode == 'reading_units')
+               for c in ir['skia_layout']['lines'][0]['cells'])
     assert ir['skia_layout']['lines'][0]['ruby_groups'][0]['units'][1]['interval_ms'] == [1400,2100]
 
 

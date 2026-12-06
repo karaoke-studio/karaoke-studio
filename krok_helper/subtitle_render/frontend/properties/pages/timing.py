@@ -230,9 +230,8 @@ class TimingPropertyPageBuilder:
             "正文按注音字符切分（N3 式）",
             section,
         ))
-        bind(host._ruby_main_reading_units_check.setToolTip, "正文内部已有时间点时，两种模式都会保留正文逐字时钟；"
-            "缺失时，开启按注音可视字符数映射，"
-            "关闭按注音内部时间点形成的时间段数均分正文。")
+        bind(host._ruby_main_reading_units_check.setToolTip, "开启时，连词注音组按注音可视字符数切分正文，覆盖组内逐字时间点；"
+            "关闭时保留已有的正文逐字时间点，缺失时按注音时间段数切分。")
         host._ruby_main_reading_units_check.toggled.connect(
             lambda checked: host._update_style(
                 ruby_main_progress_mode=(

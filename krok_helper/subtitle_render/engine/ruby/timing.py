@@ -430,13 +430,17 @@ def resolve_char_ruby_groups(
 def ruby_main_uses_base_timing(
     line: TimingLine,
     indices: list[int],
+    *,
+    mode: str,
 ) -> bool:
-    """Return whether a ruby target preserves authored main-text checkpoints.
+    """Keep authored main-text boundaries only in checkpoint mode.
 
-    N3 converts ruby time to kanji time only when the target has no internal
-    explicit main-text boundary. The group's outer start/end do not count as
-    internal boundaries.
+    Reading-unit mode projects the ruby clock across the whole target, even
+    when the source assigned timestamps to individual base characters.
     """
+
+    if mode == "reading_units":
+        return False
 
     valid = [index for index in indices if 0 <= index < len(line.chars)]
     if len(valid) <= 1:
@@ -495,7 +499,9 @@ def character_fill_ratio(
             for candidate in raw_indices
             if 0 <= candidate < len(char_x_ranges)
         ]
-        if indices and not ruby_main_uses_base_timing(line, indices):
+        if indices and not ruby_main_uses_base_timing(
+            line, indices, mode=ruby_main_progress_mode
+        ):
             effective_ruby = effective_ruby_for_target(ruby, indices, intervals)
             if (
                 ruby_main_progress_mode == "reading_units"
@@ -579,7 +585,9 @@ def utopia_wipe_window_for_index(
         for candidate in raw_indices
         if 0 <= candidate < len(char_x_ranges)
     ]
-    if index not in indices or ruby_main_uses_base_timing(line, indices):
+    if index not in indices or ruby_main_uses_base_timing(
+        line, indices, mode=style.ruby_main_progress_mode
+    ):
         return fallback_start, fallback_end
 
     effective_ruby = effective_ruby_for_target(ruby, indices, intervals)

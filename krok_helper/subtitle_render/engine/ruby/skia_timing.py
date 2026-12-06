@@ -100,8 +100,8 @@ def prepare_ruby_wipe_timing(line, prepared_line, mode):
 def prepare_ruby_target_timing(line, targets, mode):
     """Consume selected targets in source order; first overlapping group wins.
 
-    Explicit internal main boundaries preserve base timing and still reserve
-    group ownership, matching the GPU projection. Outer boundaries do not.
+    Checkpoint mode preserves explicit internal main boundaries. Reading-unit
+    mode projects the visible ruby units across the full target instead.
     """
     main, readings, assigned = [None] * len(line.chars), [], set()
     for target in targets:
@@ -111,7 +111,7 @@ def prepare_ruby_target_timing(line, targets, mode):
         readings.append(ruby_unit_clock(ruby, target.annotation_index))
         if getattr(target, 'lower', False) or is_utopia_group_marker(ruby) or assigned.intersection(indices):
             continue
-        if not ruby_main_uses_base_timing(line, list(indices)):
+        if not ruby_main_uses_base_timing(line, list(indices), mode=mode):
             first, last = min(indices), max(indices)
             curves = main_wipe_points(ruby_main_wipe_intervals(ruby, mode, round_boundary=_gpu_boundary,
                                                             split_reading_units=split_graphemes), last-first+1)

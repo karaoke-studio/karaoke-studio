@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from types import SimpleNamespace
 
 import krok_helper  # noqa: F401 - ensures bundled SUG src is importable
 import pytest
@@ -20,12 +21,42 @@ from strange_uta_game.backend.infrastructure.parsers.annotated_text import (
 
 from krok_helper.subtitle_render.sources import sug as sug_project_module
 from krok_helper.subtitle_render.engine.timing.timeline import compute_char_intervals
+from krok_helper.subtitle_render.engine.ruby.selection import ruby_target_indices, effective_ruby_for_target
+from krok_helper.subtitle_render.engine.ruby.skia_timing import prepare_ruby_target_timing
 from krok_helper.subtitle_render.domain.models import Style
 from krok_helper.subtitle_render.native.protocol import track_to_ir
 from krok_helper.subtitle_render.sources.sug import (
     load_sug_timing_track,
     timing_track_from_sug_project,
 )
+
+
+def test_linked_sug_ruby_can_override_authored_base_boundary_when_enabled() -> None:
+    singer = Singer(id="main", name="主唱", color="#ff0000", is_default=True)
+    chars = [
+        Character(char="屋", ruby=Ruby(parts=[RubyPart("や")]), check_count=1,
+                  timestamps=[71100], linked_to_next=True, singer_id=singer.id),
+        Character(char="敷", ruby=Ruby(parts=[RubyPart("し"), RubyPart("き", offset_ms=960)]),
+                  check_count=2, timestamps=[71380, 72340], singer_id=singer.id),
+        Character(char="に", check_count=1, timestamps=[72620], singer_id=singer.id),
+    ]
+    project = Project(singers=[singer], sentences=[Sentence(singer_id=singer.id, characters=chars)],
+                      global_offset_ms=-150)
+    track = timing_track_from_sug_project(project)
+    line = track.lines[0]
+    ruby = next(item for item in track.rubies if item.kanji == "屋敷")
+    intervals = compute_char_intervals(line)
+    indices = ruby_target_indices(ruby, line, intervals)
+    target = SimpleNamespace(effective=effective_ruby_for_target(ruby, indices, intervals),
+                             indices=tuple(indices), annotation_index=0, lower=False)
+
+    assert indices == [0, 1]
+    assert line.chars[1].explicit_start
+    enabled = prepare_ruby_target_timing(line, [target], "reading_units")
+    disabled = prepare_ruby_target_timing(line, [target], "checkpoint_segments")
+    assert enabled.main[0][-1] == (71710, 1.0)
+    assert enabled.main[1][0] == (71710, 0.0)
+    assert disabled.main[:2] == (None, None)
 
 
 def _sample_sug_project() -> Project:

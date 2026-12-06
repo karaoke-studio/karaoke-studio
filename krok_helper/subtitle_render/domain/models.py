@@ -1227,9 +1227,9 @@ class Style:
     ruby_main_progress_mode: RubyMainProgressMode = "checkpoint_segments"
     """带注音正文的走字切分方式。
 
-    正文组内有显式时间边界时，两种模式都保留正文逐字时钟；仅在内部边界缺失时，
-    ``checkpoint_segments`` 按注音内部时间点形成的时间段数均分正文，
-    ``reading_units`` 按注音可视字符数映射正文字符。
+    ``checkpoint_segments`` 保留正文组内已有的显式逐字边界；缺失时按注音
+    时间段数分配。``reading_units`` 始终按注音可视字符数映射正文字符，
+    包括正文组内已有显式逐字边界的情况。
     """
 
     line_lane_gap_ms: int = 300
