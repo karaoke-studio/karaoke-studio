@@ -19,7 +19,10 @@ public:
     ProbeResult renderProbe(const ProbeOptions&) override;
     void configure(const RenderScene&) override;
     void configureResolved(const ::subtitle::skia::ResolvedSubtitleInput&);
-    void configurePrepared(std::shared_ptr<const ::subtitle::skia::PreparedScene>);
+    // `input` lets export workers prepare their own scene copies; without it
+    // every sequence renders on the owner thread.
+    void configurePrepared(std::shared_ptr<const ::subtitle::skia::PreparedScene>,
+                           std::shared_ptr<const ::subtitle::skia::ResolvedSubtitleInput> input = {});
     const char* profile() const;
     ProbeResult renderFrame(int, bool = false) override;
     // One straight-RGBA export frame. `rgba` is valid only during the sink call.
@@ -30,12 +33,23 @@ public:
         double renderMs = 0, readbackMs = 0;
         bool empty = false;
     };
-    // Renders `times` in order and hands each frame to `sink` in the same
-    // order. GPU recording of the next frame overlaps the previous transfer;
-    // frames that draw nothing skip the device. Stops before a frame once
-    // `cancelled` returns true.
-    void renderSequence(const std::vector<int>& times, const std::function<bool()>& cancelled,
-                        const std::function<void(std::size_t, const SequenceFrame&)>& sink);
+    // `store` receives each rendered frame; `publish` then announces it. With
+    // one worker both run on the owner thread, `publish(i)` right after
+    // `store(i)`. With several, worker threads call `store` concurrently for
+    // distinct indices and the owner calls `publish` in index order, each
+    // after its `store` returned.
+    struct SequenceSink {
+        std::function<void(std::size_t, const SequenceFrame&)> store;
+        std::function<void(std::size_t, int workers)> publish;
+    };
+    // Renders `times` with up to `workers` threads, each owning a copy of the
+    // scene, a surface and, on GPU, its own device on the selected adapter.
+    // GPU recording of a frame overlaps the previous transfer; frames that draw
+    // nothing skip the device. A worker that cannot be created or prepared is
+    // dropped and the pool limit lowered; rendering errors propagate. Stops
+    // before a frame once `cancelled` returns true. Returns the workers used.
+    int renderSequence(const std::vector<int>& times, int workers, const std::function<bool()>& cancelled,
+                       const SequenceSink& sink);
     NativePreviewResult presentFrame(int, const NativePreviewTarget&, int) override;
     NativeRenderOnlyResult renderFrameOnly(int, int) override;
     NativePreviewResult presentRendered(const NativePreviewTarget&, int, int) override;

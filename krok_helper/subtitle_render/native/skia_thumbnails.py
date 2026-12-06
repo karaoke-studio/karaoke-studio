@@ -165,7 +165,7 @@ class SkiaThumbnailRenderer:
     def _render_range(self, process, times) -> dict[int, QImage]:
         self._generation += 1
         generation = self._generation
-        process.start_render_range(times, generation=generation, threads=2,
+        process.start_render_range(times, generation=generation, threads=1,
                                    shm_key=f"krok-thumb-{os.getpid()}-{uuid.uuid4().hex}", ring_slots=len(times))
         frames: dict[int, QImage] = {}
         while True:

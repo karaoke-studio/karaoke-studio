@@ -3,29 +3,351 @@
 #include "raster/raster_surface.h"
 #include "scene_input.h"
 #include "include/core/SkColorSpace.h"
+#include <algorithm>
 #include <array>
+#include <atomic>
 #include <chrono>
+#include <condition_variable>
+#include <cstdio>
 #include <deque>
+#include <exception>
+#include <future>
+#include <mutex>
 #ifdef KROK_SKIA_GPU_ENABLED
 #include "gpu/gpu_session.h"
 #endif
 #include <thread>
 
 namespace krok::subtitle::native {
+namespace {
+using Clock = std::chrono::steady_clock;
+using FrameStore = std::function<void(std::size_t, const SkiaBackend::SequenceFrame&)>;
+constexpr int kMaxSequenceWorkers = 16;
+
+double msSince(Clock::time_point from) {
+    return std::chrono::duration<double, std::milli>(Clock::now() - from).count();
+}
+
+// What one thread renders with. The owner and every export worker have their
+// own; nothing here is shared between threads.
+struct FrameTarget {
+    const ::subtitle::skia::PreparedScene* prepared = nullptr;
+    SkSurface* surface = nullptr;
+    std::vector<std::uint8_t>* zeros = nullptr;
+    std::vector<std::uint8_t>* readback = nullptr;
+#ifdef KROK_SKIA_GPU_ENABLED
+    ::subtitle::skia::GpuSession* gpu = nullptr;
+    std::array<sk_sp<SkSurface>, 2>* straight = nullptr;
+    bool* asyncReadUnsupported = nullptr;
+#endif
+};
+
+// Draws `tMs` and reads the surface back as straight RGBA into `bytes`.
+void drawAndRead(const FrameTarget& target, int tMs, std::vector<std::uint8_t>& bytes,
+                 double& renderMs, double& readbackMs) {
+    const auto begin = Clock::now();
+    target.prepared->draw(*target.surface->getCanvas(), tMs);
+    const auto rendered = Clock::now();
+    const int width = target.prepared->width(), height = target.prepared->height();
+    const std::size_t stride = std::size_t(width) * 4;
+    bytes.resize(stride * std::size_t(height));
+    auto info = SkImageInfo::Make(width, height, kRGBA_8888_SkColorType,
+                                  kUnpremul_SkAlphaType, SkColorSpace::MakeSRGB());
+    // Ganesh flushes and synchronizes the producing commands during this
+    // read. Avoid a separate synchronous submission before the transfer.
+    const bool read = target.surface->readPixels(info, bytes.data(), stride, 0, 0);
+#ifdef KROK_SKIA_GPU_ENABLED
+    if (target.gpu) {
+        target.gpu->checkDevice();
+        if (!read) throw ::subtitle::skia::GpuDeviceError("Skia GPU RGBA readback failed");
+    }
+#endif
+    if (!read) throw BackendError("Skia RGBA readback failed");
+    renderMs = std::chrono::duration<double, std::milli>(rendered - begin).count();
+    readbackMs = msSince(rendered);
+}
+
+// Renders the frames `next` hands out, in the order it hands them out, and
+// stores each one. GPU recording of a frame overlaps the previous transfer;
+// frames that draw nothing skip the device.
+void streamFrames(const FrameTarget& target, const std::vector<int>& times, const std::function<std::ptrdiff_t()>& next,
+                  const std::function<bool()>& cancelled, const FrameStore& store) {
+    const auto& prepared = *target.prepared;
+    const int width = prepared.width(), height = prepared.height();
+    const std::size_t stride = std::size_t(width) * 4;
+    // A frame that only receives the transparent clear reads back as zeros.
+    const auto emitEmpty = [&](std::size_t index) {
+        auto& zeros = *target.zeros;
+        if (zeros.size() != stride * std::size_t(height)) zeros.assign(stride * std::size_t(height), 0);
+        store(index, {zeros.data(), width, height, stride, 0, 0, true});
+    };
+    const auto emitSynchronous = [&](std::size_t index, int tMs) {
+        double renderMs = 0, readbackMs = 0;
+        drawAndRead(target, tMs, *target.readback, renderMs, readbackMs);
+        store(index, {target.readback->data(), width, height, stride, renderMs, readbackMs, false});
+    };
+#ifdef KROK_SKIA_GPU_ENABLED
+    if (target.gpu && !*target.asyncReadUnsupported) {
+        auto& gpu = *target.gpu;
+        auto& straight = *target.straight;
+        for (auto& surface : straight)
+            if (!surface || surface->width() != width || surface->height() != height)
+                surface = gpu.makeSurface(width, height);
+        struct Pending {
+            std::size_t index;
+            int tMs;
+            bool empty;
+            int slot;
+            double renderMs;
+        };
+        std::array<::subtitle::skia::AsyncStraightRead, 2> reads;
+        // Outstanding callbacks reference `reads`; complete them on every exit.
+        struct Drain {
+            ::subtitle::skia::GpuSession& gpu;
+            ~Drain() {
+                try { gpu.drain(); } catch (...) {}
+            }
+        } drain{gpu};
+        std::deque<Pending> pending;
+        int nextSlot = 0;
+        const auto deliver = [&](const Pending& frame) {
+            if (frame.empty) return emitEmpty(frame.index);
+            auto& read = reads[std::size_t(frame.slot)];
+            const auto waiting = Clock::now();
+            gpu.wait(read);
+            const double waited = msSince(waiting);
+            if (!read.result || read.result->count() != 1) {
+                // Transfer buffers unavailable: keep the synchronous readback.
+                read = {};
+                *target.asyncReadUnsupported = true;
+                return emitSynchronous(frame.index, frame.tMs);
+            }
+            store(frame.index, {static_cast<const std::uint8_t*>(read.result->data(0)), width, height,
+                                read.result->rowBytes(0), frame.renderMs, waited, false});
+            read = {};
+        };
+        for (;;) {
+            if (cancelled()) return;
+            const auto claimed = next();
+            if (claimed < 0) break;
+            const auto index = std::size_t(claimed);
+            Pending frame{index, times[index], !prepared.hasContent(times[index]), -1, 0};
+            if (!frame.empty) {
+                const auto begin = Clock::now();
+                prepared.draw(*target.surface->getCanvas(), frame.tMs);
+                frame.slot = nextSlot;
+                nextSlot ^= 1;
+                gpu.readStraightAsync(*target.surface, *straight[std::size_t(frame.slot)],
+                                      reads[std::size_t(frame.slot)]);
+                frame.renderMs = msSince(begin);
+            }
+            pending.push_back(frame);
+            // Record this frame before waiting on the previous transfer.
+            if (pending.size() > 1) {
+                const auto oldest = pending.front();
+                pending.pop_front();
+                deliver(oldest);
+            }
+        }
+        while (!pending.empty()) {
+            const auto oldest = pending.front();
+            pending.pop_front();
+            deliver(oldest);
+        }
+        return;
+    }
+#endif
+    for (;;) {
+        if (cancelled()) return;
+        const auto claimed = next();
+        if (claimed < 0) break;
+        const auto index = std::size_t(claimed);
+        if (!prepared.hasContent(times[index])) emitEmpty(index);
+        else emitSynchronous(index, times[index]);
+    }
+}
+
+// One export worker thread. Everything it renders with is created, used and
+// released on its own thread: Ganesh contexts are single-threaded, and the
+// prepared scene keeps per-instance caches (glow passes, bitmap halos).
+class SequenceWorker {
+public:
+    SequenceWorker() : thread_([this] { run(); }) {}
+    ~SequenceWorker() {
+        {
+            std::lock_guard lock(mutex_);
+            stopping_ = true;
+        }
+        wake_.notify_all();
+        thread_.join();
+    }
+    SequenceWorker(const SequenceWorker&) = delete;
+    SequenceWorker& operator=(const SequenceWorker&) = delete;
+
+    // Queues `job` for the worker thread. Jobs handle their own errors.
+    void post(std::function<void(SequenceWorker&)> job) {
+        {
+            std::lock_guard lock(mutex_);
+            jobs_.push_back(std::move(job));
+        }
+        wake_.notify_one();
+    }
+
+    // Builds this worker's copy of the scene and a surface of its size.
+    void prepare(const std::shared_ptr<const ::subtitle::skia::ResolvedSubtitleInput>& input) {
+        if (!prepared || preparedInput != input) {
+            prepared.reset();
+            preparedInput.reset();
+            prepared = std::make_shared<const ::subtitle::skia::PreparedScene>(*input);
+            preparedInput = input;
+        }
+        const int width = prepared->width(), height = prepared->height();
+        if (surface && surface->width() == width && surface->height() == height) return;
+#ifdef KROK_SKIA_GPU_ENABLED
+        if (gpu) {
+            straight = {};
+            surface = gpu->makeSurface(width, height);
+            return;
+        }
+#endif
+        surface = ::subtitle::skia::makeRasterSurface(width, height);
+    }
+
+    FrameTarget target() {
+        FrameTarget out;
+        out.prepared = prepared.get();
+        out.surface = surface.get();
+        out.zeros = &zeros;
+        out.readback = &readback;
+#ifdef KROK_SKIA_GPU_ENABLED
+        out.gpu = gpu.get();
+        out.straight = &straight;
+        out.asyncReadUnsupported = &asyncReadUnsupported;
+#endif
+        return out;
+    }
+
+#ifdef KROK_SKIA_GPU_ENABLED
+    std::unique_ptr<::subtitle::skia::GpuSession> gpu;
+#endif
+
+private:
+    void run() {
+        for (;;) {
+            std::function<void(SequenceWorker&)> job;
+            {
+                std::unique_lock lock(mutex_);
+                wake_.wait(lock, [&] { return stopping_ || !jobs_.empty(); });
+                if (jobs_.empty()) break;
+                job = std::move(jobs_.front());
+                jobs_.pop_front();
+            }
+            try { job(*this); } catch (...) {}
+        }
+        // Scene caches and surfaces hold device resources: release them
+        // before the device, on the thread that used them.
+        prepared.reset();
+        preparedInput.reset();
+#ifdef KROK_SKIA_GPU_ENABLED
+        straight = {};
+#endif
+        surface.reset();
+#ifdef KROK_SKIA_GPU_ENABLED
+        gpu.reset();
+#endif
+    }
+
+#ifdef KROK_SKIA_GPU_ENABLED
+    std::array<sk_sp<SkSurface>, 2> straight;
+    bool asyncReadUnsupported = false;
+#endif
+    sk_sp<SkSurface> surface;
+    std::shared_ptr<const ::subtitle::skia::PreparedScene> prepared;
+    // Keeps the input alive so a new scene is never mistaken for the old one.
+    std::shared_ptr<const ::subtitle::skia::ResolvedSubtitleInput> preparedInput;
+    std::vector<std::uint8_t> zeros, readback;
+    std::mutex mutex_;
+    std::condition_variable wake_;
+    std::deque<std::function<void(SequenceWorker&)>> jobs_;
+    bool stopping_ = false;
+    std::thread thread_;  // Last: starts after every member above exists.
+};
+}
+
 struct SkiaBackend::Impl {
     std::thread::id owner = std::this_thread::get_id();
     BackendCaps caps;
+    bool requireHardware = true;
 #ifdef KROK_SKIA_GPU_ENABLED
     std::unique_ptr<::subtitle::skia::GpuSession> gpu;
     // Straight-RGBA conversion targets for the pipelined export readback.
     std::array<sk_sp<SkSurface>, 2> straight;
     bool asyncReadUnsupported = false;
 #endif
-    std::vector<std::uint8_t> zeros;
+    std::vector<std::uint8_t> zeros, readback;
     // Reverse destruction: prepared paths, surface, then the owning GPU session.
     sk_sp<SkSurface> surface;
     std::shared_ptr<const ::subtitle::skia::PreparedScene> prepared;
+    // The source of `prepared`, from which export workers build their copies.
+    std::shared_ptr<const ::subtitle::skia::ResolvedSubtitleInput> input;
     const char* profile = "p04_ascii_solid_wipe";
+    // Lowered to the workers that exist when another cannot be created.
+    int workerLimit = kMaxSequenceWorkers;
+    // Last: workers stop and release their devices before the owner's.
+    std::vector<std::unique_ptr<SequenceWorker>> workers;
+
+    FrameTarget ownerTarget() {
+        FrameTarget out;
+        out.prepared = prepared.get();
+        out.surface = surface.get();
+        out.zeros = &zeros;
+        out.readback = &readback;
+#ifdef KROK_SKIA_GPU_ENABLED
+        out.gpu = gpu.get();
+        out.straight = &straight;
+        out.asyncReadUnsupported = &asyncReadUnsupported;
+#endif
+        return out;
+    }
+
+    // Grows the pool towards `wanted` workers and returns its size. A worker
+    // whose device cannot be created lowers the limit instead of failing.
+    int ensureWorkers(int wanted) {
+        wanted = std::min(wanted, workerLimit);
+        while (int(workers.size()) < wanted) {
+            auto worker = std::make_unique<SequenceWorker>();
+            // Shared: the worker may still be inside set_value when get() returns.
+            const auto ready = std::make_shared<std::promise<void>>();
+            auto initialized = ready->get_future();
+#ifdef KROK_SKIA_GPU_ENABLED
+            const bool device = gpu != nullptr;
+            const std::string adapter = gpu ? gpu->info().device : std::string();
+            const bool hardware = requireHardware;
+            worker->post([ready, device, adapter, hardware](SequenceWorker& self) {
+                try {
+                    if (device) {
+                        self.gpu = ::subtitle::skia::makeGpuSession(hardware);
+                        // Every frame of an export must come from the same adapter.
+                        if (self.gpu->info().device != adapter)
+                            throw BackendError("Skia export worker selected a different GPU adapter");
+                    }
+                    ready->set_value();
+                } catch (...) { ready->set_exception(std::current_exception()); }
+            });
+#else
+            worker->post([ready](SequenceWorker&) { ready->set_value(); });
+#endif
+            try {
+                initialized.get();
+            } catch (const std::exception& error) {
+                std::fprintf(stderr, "Skia export worker %d unavailable: %s\n", int(workers.size()) + 1, error.what());
+                workerLimit = int(workers.size());
+                break;  // Joins the worker, which releases its partial device on its own thread.
+            }
+            workers.push_back(std::move(worker));
+        }
+        return int(workers.size());
+    }
 };
 SkiaBackend::SkiaBackend(const SkiaOptions& options) : impl_(std::make_unique<Impl>()) {
     auto& caps = impl_->caps;
@@ -33,6 +355,7 @@ SkiaBackend::SkiaBackend(const SkiaOptions& options) : impl_(std::make_unique<Im
     caps.supportsGlyphs = true;  // Limited by the explicit P04 input validator.
     caps.supportsTransparentSurface = true;
     caps.supportsStagingReadback = true;
+    impl_->requireHardware = options.requireHardware;
     if (options.target == SkiaTarget::Raster) {
         impl_->surface = ::subtitle::skia::makeRasterSurface(1, 1);
         caps.adapterName = "Skia Raster CPU";
@@ -81,6 +404,7 @@ void SkiaBackend::configure(const RenderScene& scene) {
         surface = ::subtitle::skia::makeRasterSurface(scene.width, scene.height);
     impl_->surface = std::move(surface);
     impl_->prepared = std::move(prepared);
+    impl_->input.reset();
     impl_->profile = "p04_ascii_solid_wipe";
     resetSequenceTargets();
 }
@@ -89,7 +413,8 @@ void SkiaBackend::configureResolved(const ::subtitle::skia::ResolvedSubtitleInpu
     requireOwner();
     configurePrepared(std::make_shared<const ::subtitle::skia::PreparedScene>(input));
 }
-void SkiaBackend::configurePrepared(std::shared_ptr<const ::subtitle::skia::PreparedScene> prepared) {
+void SkiaBackend::configurePrepared(std::shared_ptr<const ::subtitle::skia::PreparedScene> prepared,
+                                    std::shared_ptr<const ::subtitle::skia::ResolvedSubtitleInput> input) {
     requireOwner();
     if (!prepared) throw BackendError("Skia prepared scene is missing");
     auto surface = impl_->surface;
@@ -102,6 +427,7 @@ void SkiaBackend::configurePrepared(std::shared_ptr<const ::subtitle::skia::Prep
     }
     impl_->surface = std::move(surface);
     impl_->prepared = std::move(prepared);
+    impl_->input = std::move(input);
     impl_->profile = "p05_resolved_horizontal";
     resetSequenceTargets();
 }
@@ -109,30 +435,12 @@ ProbeResult SkiaBackend::renderFrame(int tMs, bool compactBands) {
     requireOwner();
     if (!impl_->prepared) throw BackendError("Skia scene is not configured");
     if (compactBands) throw BackendError("Skia P04 does not support compact bands");
-    using Clock = std::chrono::steady_clock;
-    const auto begin = Clock::now();
-    impl_->prepared->draw(*impl_->surface->getCanvas(), tMs);
-    const auto rendered = Clock::now();
     ProbeResult result;
     auto& out = result.surface;
+    drawAndRead(impl_->ownerTarget(), tMs, out.bytes, result.renderMs, result.readbackMs);
     out.width = impl_->prepared->width();
     out.height = impl_->prepared->height();
     out.stride = out.width * 4;
-    out.bytes.resize(std::size_t(out.stride) * out.height);
-    auto info = SkImageInfo::Make(out.width, out.height, kRGBA_8888_SkColorType,
-                                  kUnpremul_SkAlphaType, SkColorSpace::MakeSRGB());
-    // Ganesh flushes and synchronizes the producing commands during this
-    // read. Avoid a separate synchronous submission before the transfer.
-    const bool read = impl_->surface->readPixels(info, out.bytes.data(), out.stride, 0, 0);
-#ifdef KROK_SKIA_GPU_ENABLED
-    if (impl_->gpu) {
-        impl_->gpu->checkDevice();
-        if (!read) throw ::subtitle::skia::GpuDeviceError("Skia GPU RGBA readback failed");
-    }
-#endif
-    if (!read) throw BackendError("Skia RGBA readback failed");
-    result.renderMs = std::chrono::duration<double, std::milli>(rendered - begin).count();
-    result.readbackMs = std::chrono::duration<double, std::milli>(Clock::now() - rendered).count();
     return result;
 }
 void SkiaBackend::resetSequenceTargets() {
@@ -143,100 +451,134 @@ void SkiaBackend::resetSequenceTargets() {
     impl_->zeros.clear();
 }
 
-void SkiaBackend::renderSequence(const std::vector<int>& times, const std::function<bool()>& cancelled,
-                                 const std::function<void(std::size_t, const SequenceFrame&)>& sink) {
+int SkiaBackend::renderSequence(const std::vector<int>& times, int workers, const std::function<bool()>& cancelled,
+                                const SequenceSink& sink) {
     requireOwner();
     if (!impl_->prepared) throw BackendError("Skia scene is not configured");
-    const auto& prepared = *impl_->prepared;
-    const int width = prepared.width(), height = prepared.height();
-    const std::size_t stride = std::size_t(width) * 4;
-    using Clock = std::chrono::steady_clock;
-    const auto elapsed = [](Clock::time_point from) {
-        return std::chrono::duration<double, std::milli>(Clock::now() - from).count();
+    const std::size_t count = times.size();
+    std::atomic<std::ptrdiff_t> claim{0};
+    const std::function<std::ptrdiff_t()> next = [&]() -> std::ptrdiff_t {
+        const auto index = claim.fetch_add(1);
+        return index < std::ptrdiff_t(count) ? index : -1;
     };
-    // A frame that only receives the transparent clear reads back as zeros.
-    const auto emitEmpty = [&](std::size_t index) {
-        if (impl_->zeros.size() != stride * std::size_t(height)) impl_->zeros.assign(stride * std::size_t(height), 0);
-        sink(index, {impl_->zeros.data(), width, height, stride, 0, 0, true});
+    const auto renderOnOwner = [&] {
+        streamFrames(impl_->ownerTarget(), times, next, cancelled, [&](std::size_t index, const SequenceFrame& frame) {
+            sink.store(index, frame);
+            sink.publish(index, 1);
+        });
+        return 1;
     };
-    const auto emitSynchronous = [&](std::size_t index, int tMs) {
-        auto result = renderFrame(tMs);
-        const auto& surface = result.surface;
-        sink(index, {surface.bytes.data(), surface.width, surface.height, std::size_t(surface.stride),
-                     result.renderMs, result.readbackMs, false});
+    int wanted = std::clamp(workers, 1, kMaxSequenceWorkers);
+    // Workers prepare their own scene copies from the resolved input.
+    if (!impl_->input) wanted = 1;
+    wanted = int(std::min<std::size_t>(std::size_t(wanted), count));
+    // One worker would only add a device: the owner renders that sequence.
+    const int pool = wanted > 1 ? impl_->ensureWorkers(wanted) : 0;
+    if (pool < 2) return renderOnOwner();
+
+    // Shared with the jobs, which may still be releasing the lock when the
+    // owner sees the last of them finish.
+    struct State {
+        std::mutex mutex;
+        std::condition_variable changed;
+        std::vector<char> stored, dropped;
+        std::exception_ptr failure;
+        std::atomic<bool> stop{false};
+        int running = 0;
     };
-#ifdef KROK_SKIA_GPU_ENABLED
-    if (impl_->gpu && !impl_->asyncReadUnsupported) {
-        auto& gpu = *impl_->gpu;
-        for (auto& target : impl_->straight)
-            if (!target || target->width() != width || target->height() != height)
-                target = gpu.makeSurface(width, height);
-        struct Pending {
-            std::size_t index;
-            int tMs;
-            bool empty;
-            int slot;
-            double renderMs;
-        };
-        std::array<::subtitle::skia::AsyncStraightRead, 2> reads;
-        // Outstanding callbacks reference `reads`; complete them on every exit.
-        struct Drain {
-            ::subtitle::skia::GpuSession& gpu;
-            ~Drain() {
-                try { gpu.drain(); } catch (...) {}
-            }
-        } drain{gpu};
-        std::deque<Pending> pending;
-        int nextSlot = 0;
-        const auto deliver = [&](const Pending& frame) {
-            if (frame.empty) return emitEmpty(frame.index);
-            auto& read = reads[std::size_t(frame.slot)];
-            const auto waiting = Clock::now();
-            gpu.wait(read);
-            const double waited = elapsed(waiting);
-            if (!read.result || read.result->count() != 1) {
-                // Transfer buffers unavailable: keep the synchronous readback.
-                read = {};
-                impl_->asyncReadUnsupported = true;
-                return emitSynchronous(frame.index, frame.tMs);
-            }
-            sink(frame.index, {static_cast<const std::uint8_t*>(read.result->data(0)), width, height,
-                               read.result->rowBytes(0), frame.renderMs, waited, false});
-            read = {};
-        };
-        for (std::size_t index = 0; index < times.size(); ++index) {
-            if (cancelled()) return;
-            Pending frame{index, times[index], !prepared.hasContent(times[index]), -1, 0};
-            if (!frame.empty) {
-                const auto begin = Clock::now();
-                prepared.draw(*impl_->surface->getCanvas(), frame.tMs);
-                frame.slot = nextSlot;
-                nextSlot ^= 1;
-                gpu.readStraightAsync(*impl_->surface, *impl_->straight[std::size_t(frame.slot)],
-                                      reads[std::size_t(frame.slot)]);
-                frame.renderMs = elapsed(begin);
-            }
-            pending.push_back(frame);
-            // Record this frame before waiting on the previous transfer.
-            if (pending.size() > 1) {
-                const auto oldest = pending.front();
-                pending.pop_front();
-                deliver(oldest);
-            }
+    const auto state = std::make_shared<State>();
+    state->stored.assign(count, 0);
+    state->dropped.assign(std::size_t(pool), 0);
+    const std::function<bool()> stopped = [&] { return state->stop.load() || cancelled(); };
+    const auto input = impl_->input;
+    // Jobs reference the locals above: never leave before every job finished.
+    struct Join {
+        State& state;
+        ~Join() {
+            state.stop = true;
+            std::unique_lock lock(state.mutex);
+            state.changed.wait(lock, [&] { return state.running == 0; });
         }
-        while (!pending.empty()) {
-            const auto oldest = pending.front();
-            pending.pop_front();
-            deliver(oldest);
+    } join{*state};
+    for (int k = 0; k < pool; ++k) {
+        {
+            std::lock_guard lock(state->mutex);
+            ++state->running;
         }
-        return;
+        impl_->workers[std::size_t(k)]->post([&, k, input, state](SequenceWorker& worker) {
+            bool ready = false;
+            try {
+                worker.prepare(input);
+                ready = true;
+            } catch (const std::exception& error) {
+                // Allocation trouble on one worker: the others claim its frames.
+                std::fprintf(stderr, "Skia export worker %d dropped: %s\n", k + 1, error.what());
+            } catch (...) {
+            }
+            if (!ready) {
+                std::lock_guard lock(state->mutex);
+                state->dropped[std::size_t(k)] = 1;
+            } else {
+                try {
+                    streamFrames(worker.target(), times, next, stopped,
+                                 [&](std::size_t index, const SequenceFrame& frame) {
+                                     sink.store(index, frame);
+                                     {
+                                         std::lock_guard lock(state->mutex);
+                                         state->stored[index] = 1;
+                                     }
+                                     state->changed.notify_all();
+                                 });
+                } catch (...) {
+                    std::lock_guard lock(state->mutex);
+                    if (!state->failure) state->failure = std::current_exception();
+                    state->stop = true;
+                }
+            }
+            std::lock_guard lock(state->mutex);
+            --state->running;
+            state->changed.notify_all();
+        });
     }
-#endif
-    for (std::size_t index = 0; index < times.size(); ++index) {
-        if (cancelled()) return;
-        if (!prepared.hasContent(times[index])) emitEmpty(index);
-        else emitSynchronous(index, times[index]);
+
+    std::size_t published = 0;
+    std::exception_ptr publishFailure;
+    {
+        std::unique_lock lock(state->mutex);
+        while (published < count) {
+            state->changed.wait(lock, [&] {
+                return state->stored[published] || state->failure || state->running == 0;
+            });
+            if (!state->stored[published]) break;  // A failure, cancellation, or no worker could prepare.
+            const int active = pool - int(std::count(state->dropped.begin(), state->dropped.end(), 1));
+            lock.unlock();
+            try {
+                sink.publish(published, active);
+            } catch (...) {
+                publishFailure = std::current_exception();
+                lock.lock();
+                break;
+            }
+            lock.lock();
+            ++published;
+        }
+        state->stop = true;
+        state->changed.wait(lock, [&] { return state->running == 0; });
     }
+    // Retire the workers that could not prepare; they would fail again.
+    if (std::count(state->dropped.begin(), state->dropped.end(), 1) > 0) {
+        std::vector<std::unique_ptr<SequenceWorker>> kept;
+        for (int k = 0; k < int(impl_->workers.size()); ++k)
+            if (k >= pool || !state->dropped[std::size_t(k)]) kept.push_back(std::move(impl_->workers[std::size_t(k)]));
+        impl_->workers = std::move(kept);
+        impl_->workerLimit = std::min(impl_->workerLimit, int(impl_->workers.size()));
+    }
+    if (publishFailure) std::rethrow_exception(publishFailure);
+    if (state->failure) std::rethrow_exception(state->failure);
+    if (published == count || cancelled()) return pool;
+    // Only reachable when no worker could prepare, so no frame was claimed.
+    if (claim.load() != 0) throw BackendError("Skia export workers stopped before every frame was rendered");
+    return renderOnOwner();
 }
 
 NativePreviewResult SkiaBackend::presentFrame(int, const NativePreviewTarget&, int) { unavailable(); }

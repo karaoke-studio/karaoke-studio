@@ -332,3 +332,26 @@ def test_export_mp4_rolls_keep_picture_and_audio_timeline(binary, supported_proj
         spectrum = np.abs(np.fft.rfft(window * np.hanning(len(window))))
         assert np.sqrt(np.mean(window.astype(float) ** 2)) > 1500
         assert abs(np.argmax(spectrum) * AUDIO_RATE / len(window) - frequency) <= 10
+
+
+def test_parallel_export_workers_match_one_worker_byte_for_byte(binary, supported_project, export_target):
+    from krok_helper.subtitle_render.engine.export.native_export import iter_native_rgba_frames_at_times
+    from krok_helper.subtitle_render.engine.text.font_preparation import prepare_fonts
+    track, style = supported_project
+    prepare_fonts(track, style, [])
+    times = [frame_timestamp(index, 60) for index in range(84)]
+
+    def frames(threads):
+        logs = []
+        factory = lambda *args, **kwargs: SkiaRendererProcess(*args, selection=selection(export_target), **kwargs)
+        out = [bytes(frame) for _, frame in iter_native_rgba_frames_at_times(
+            track, style, times, width=WIDTH, height=HEIGHT, fps=60, threads=threads, chunk_frames=11,
+            process_factory=factory, verify_frame_identity=True, reuse_range_mapping=True, borrow_rgba=True,
+            on_log=logs.append)]
+        assert logs == [f'Skia 导出并行渲染：固定 {threads} 个工作线程']
+        return out
+
+    single = frames(1)
+    assert sum(any(frame[3::4]) for frame in single) > 30
+    # Workers own their scene copies and devices; frames are identical and in order.
+    assert frames(3) == single

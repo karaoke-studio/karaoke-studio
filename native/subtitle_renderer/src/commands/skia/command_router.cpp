@@ -61,7 +61,7 @@ void SkiaCommandRouter::synchronous(const QJsonObject& request) {
             if (ir.contains("skia_layout") || ir.value("skia_update").toBool()) {
                 auto candidate = scenes_.prepare(ir, &resources_);
                 width = candidate.input->width; height = candidate.input->height;
-                static_cast<SkiaBackend&>(backend).configurePrepared(candidate.prepared);
+                static_cast<SkiaBackend&>(backend).configurePrepared(candidate.prepared, candidate.input);
                 scenes_.accept(candidate);
                 out.insert("metrics_identity", candidate.metrics);
                 out.insert("skia_resource_id", candidate.id);

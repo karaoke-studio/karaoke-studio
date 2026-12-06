@@ -1385,7 +1385,7 @@ def test_product_export_cleans_earlier_frames_after_sidecar_interruption(
     psutil = pytest.importorskip('psutil') if fault == 'timeout' else None
     monkeypatch.setenv('KROK_SUBTITLE_SKIA_TARGET', 'gpu')
     monkeypatch.setenv('KROK_SUBTITLE_SKIA_FALLBACK', 'raster')
-    # Let the first range finish so the export has real frames in FFmpeg.
+    # Let the first range render so the export has real frames in FFmpeg.
     # Fail before the sidecar accepts the next range.
     monkeypatch.setenv('KROK_SUBTITLE_NATIVE_EXPORT_CHUNK_BYTES', str(320 * 180 * 4 * 12))
     monkeypatch.setenv('KROK_SUBTITLE_HEARTBEAT_LEASE_S', '1')
@@ -1419,7 +1419,8 @@ def test_product_export_cleans_earlier_frames_after_sidecar_interruption(
         if fault == 'timeout':
             assert 'timed out' in str(failure.value)
         assert len(interrupted) == 1 and interrupted[0].poll() not in (None, 0)
-        assert progress == list(range(1, 13))
+        # The next range starts before the first range's last frame is written.
+        assert progress == list(range(1, 12))
         assert processes[0].poll() is not None
         assert not job.output_path.exists()
     finally:

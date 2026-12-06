@@ -66,6 +66,9 @@ class _FakeRingReader:
     def __exit__(self, *_exc):
         return None
 
+    def close(self):
+        return None
+
     def read_frame(self, event):
         frame_index = int(event["frame_index"])
         return _FakeSlot(
@@ -245,8 +248,102 @@ def test_skia_export_reuses_mapping_and_detaches_before_shutdown(monkeypatch, in
         assert [time_ms for time_ms, _ in frames] == [0, 17, 33, 50, 67]
         assert lifecycle == ['open', 'close', 'open', 'close', 'shutdown']
         first, second = Process.instances[-1].ranges
-        assert first['shm_key'] == second['shm_key']
+        # Adjacent ranges alternate between two retained mappings.
+        assert first['shm_key'] != second['shm_key']
         assert first['generation'] != second['generation']
+
+
+def test_skia_export_starts_next_range_before_last_frame_is_consumed(monkeypatch) -> None:
+    monkeypatch.setattr(ne, "SharedFrameRingReader", _FakeRingReader)
+    frames = ne.iter_native_rgba_frames_at_times(_track(), Style(), [0, 17, 33, 50, 67, 83, 100], width=1,
+                                              height=1, fps=60, chunk_frames=3, threads=2,
+                                              process_factory=_FakeNativeRendererProcess,
+                                              verify_frame_identity=True, reuse_range_mapping=True)
+    started = []
+    for _time_ms, _frame in frames:
+        started.append(len(_FakeNativeRendererProcess.instances[-1].ranges))
+    # The next range is already rendering while Python writes each range's last frame.
+    assert started == [1, 1, 2, 2, 2, 3, 3]
+    keys = [item["shm_key"] for item in _FakeNativeRendererProcess.instances[-1].ranges]
+    assert keys[0] == keys[2] != keys[1]
+
+
+def test_export_worker_bounds_follow_target_and_cores() -> None:
+    assert ne.export_worker_bounds("gpu", 16) == (2, 4)
+    assert ne.export_worker_bounds("raster", 16) == (4, 12)
+    assert ne.export_worker_bounds("raster", 32) == (4, 12)
+    assert ne.export_worker_bounds("raster", 4) == (2, 2)
+    assert ne.export_worker_bounds(None, 2) == (1, 1)
+    assert ne.export_worker_bounds("raster", 1) == (1, 1)
+
+
+def test_export_threads_env_fixes_the_count(monkeypatch) -> None:
+    monkeypatch.delenv("KROK_SUBTITLE_NATIVE_EXPORT_THREADS", raising=False)
+    assert ne.native_export_threads() is None
+    monkeypatch.setenv("KROK_SUBTITLE_NATIVE_EXPORT_THREADS", "6")
+    assert ne.native_export_threads() == 6
+    monkeypatch.setenv("KROK_SUBTITLE_NATIVE_EXPORT_THREADS", "bad")
+    assert ne.native_export_threads() is None
+
+
+def _feed(tuner, fps, *, wait_share=0.8, ranges=2, frames=12):
+    messages = []
+    for _ in range(ranges):
+        seconds = frames / fps
+        messages.append(tuner.observe(frames, seconds, seconds * wait_share))
+    return [message for message in messages if message is not None]
+
+
+def test_worker_tuner_adds_workers_while_render_bound_and_throughput_grows() -> None:
+    tuner = ne.ExportWorkerTuner(2, 4)
+    assert _feed(tuner, 40, ranges=1) == []  # warm-up range is ignored
+    assert len(_feed(tuner, 40)) == 1 and tuner.workers == 3
+    _feed(tuner, 60, ranges=1)  # the new worker's first range is ignored
+    assert len(_feed(tuner, 60)) == 1 and tuner.workers == 4
+    _feed(tuner, 80, ranges=1)
+    assert _feed(tuner, 80) == [] and tuner.workers == 4  # capped
+
+
+def test_worker_tuner_reverts_a_worker_that_did_not_help_and_cools_down() -> None:
+    tuner = ne.ExportWorkerTuner(2, 4, cooldown=2)
+    _feed(tuner, 40, ranges=1)
+    _feed(tuner, 40)
+    assert tuner.workers == 3
+    _feed(tuner, 41, ranges=1)
+    [message] = _feed(tuner, 41)  # +2.5% is below the 5% threshold
+    assert tuner.workers == 2 and "恢复为" in message
+    assert _feed(tuner, 40) == [] and _feed(tuner, 40) == []
+    assert tuner.workers == 2  # two cooldown windows
+    assert len(_feed(tuner, 40)) == 1 and tuner.workers == 3  # probes again
+
+
+def test_worker_tuner_ignores_ranges_started_before_a_change() -> None:
+    tuner = ne.ExportWorkerTuner(2, 4)
+    tuner.observe(12, 0.3, 0.25, workers=2)  # warm-up
+    tuner.observe(12, 0.3, 0.25, workers=2)
+    assert tuner.observe(12, 0.3, 0.25, workers=2) is not None and tuner.workers == 3
+    # The range already in flight still ran with two workers.
+    assert tuner.observe(12, 0.1, 0.0, workers=2) is None
+    tuner.observe(12, 1.0, 0.9, workers=3)  # first range with the new worker
+    tuner.observe(12, 0.2, 0.15, workers=3)
+    tuner.observe(12, 0.2, 0.15, workers=3)
+    assert tuner.workers == 4  # 60 fps against 40 fps: kept, probing further
+
+
+def test_worker_tuner_does_not_add_workers_when_encoder_bound() -> None:
+    tuner = ne.ExportWorkerTuner(2, 4)
+    _feed(tuner, 40, wait_share=0.2, ranges=1)
+    assert _feed(tuner, 40, wait_share=0.2, ranges=6) == []
+    assert tuner.workers == 2
+
+
+def test_worker_tuner_respects_fixed_count_and_sidecar_limit() -> None:
+    fixed = ne.ExportWorkerTuner(3, 3, fixed=True)
+    assert _feed(fixed, 40, ranges=6) == [] and fixed.workers == 3
+    tuner = ne.ExportWorkerTuner(4, 12)
+    assert tuner.limit(5) is None
+    message = tuner.limit(2)
+    assert tuner.workers == tuner.cap == 2 and "2" in message
 
 
 def test_iter_native_rgba_frames_at_times_uses_explicit_timestamps(monkeypatch) -> None:

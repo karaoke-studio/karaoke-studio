@@ -4,6 +4,9 @@
 #include "../../runtime/generation_cancellation.h"
 #include <QtCore/QJsonObject>
 #include "posix_ring_owner.h"
+#include <deque>
+#include <memory>
+#include <utility>
 namespace krok::subtitle::native::commands {
 class SkiaFrames {
 public:
@@ -13,7 +16,10 @@ public:
     void range(RenderBackend& backend, const QJsonObject& request, runtime::GenerationCancellation& cancellation, const QString& key);
     QJsonObject frame(RenderBackend& backend, const QJsonObject& request);
 private:
-    PosixRingOwner posix_; // ring detaches before the remaining owned names are removed.
-    runtime::SharedFrameRingBuffer ring_;
+    // An export alternates two keys so the next range renders while the
+    // previous one is still read; both stay mapped instead of being recreated.
+    runtime::SharedFrameRingBuffer& ringFor(const QString& key);
+    PosixRingOwner posix_; // rings detach before the remaining owned names are removed.
+    std::deque<std::pair<QString, std::unique_ptr<runtime::SharedFrameRingBuffer>>> rings_;
 };
 }

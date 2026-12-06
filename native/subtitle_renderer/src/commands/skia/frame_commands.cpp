@@ -7,7 +7,9 @@
 #include <QtCore/QSharedMemory>
 #include <QtCore/QNativeIpcKey>
 #include <QtGui/QImage>
+#include <algorithm>
 #include <cmath>
+#include <mutex>
 #include <limits>
 #include <vector>
 
@@ -31,58 +33,105 @@ void SkiaFrames::range(RenderBackend& backend, const QJsonObject& request, runti
             throw BackendError("Skia range requires integer timestamps within one day");
         timestamps.push_back(value.toInt());
     }
-    std::vector<std::uint8_t> premultiplied;
-    static_cast<SkiaBackend&>(backend).renderSequence(timestamps,
-        [&] { return cancellation.cancelled(generation); },
-        [&](std::size_t index, const SkiaBackend::SequenceFrame& frame) {
-            const int i = int(index);
-            const int tMs = timestamps[index];
-            const auto ringBytes = (std::uint64_t(frame.width) * 4 * frame.height + 64) * slotCount;
-            if (ringBytes > 256u * 1024 * 1024)
-                throw BackendError("Skia 共享内存批次超过 256 MiB，请减少批次帧数");
-            const std::uint8_t* pixels = frame.rgba;
-            int stride = int(frame.stride);
-            if (bgra) {
-                premultiplied.resize(std::size_t(frame.width) * 4 * frame.height);
-                for (int y = 0; y < frame.height; ++y) {
-                    const auto* source = frame.rgba + frame.stride * std::size_t(y);
-                    auto* row = premultiplied.data() + std::size_t(frame.width) * 4 * y;
-                    for (int x = 0; x < frame.width; ++x) {
-                        const auto* in = source + x * 4;
-                        auto* out = row + x * 4;
-                        const int alpha = in[3];
-                        out[0] = std::uint8_t((int(in[2]) * alpha + 127) / 255);
-                        out[1] = std::uint8_t((int(in[1]) * alpha + 127) / 255);
-                        out[2] = std::uint8_t((int(in[0]) * alpha + 127) / 255);
-                        out[3] = std::uint8_t(alpha);
-                    }
-                }
-                pixels = premultiplied.data();
-                stride = frame.width * 4;
+    const int requestedWorkers = std::clamp(request.value("threads").toInt(1), 1, 16);
+    auto& ring = ringFor(key);
+    struct Stored {
+        runtime::SharedFrameRing metadata;
+        const SkiaBackend::SequenceFrame* pending = nullptr;
+        double renderMs = 0, readbackMs = 0;
+    };
+    std::vector<Stored> stored(timestamps.size());
+    std::mutex allocation;
+    bool allocated = false;
+    // Writes one frame into its own retained slot; safe for distinct indices
+    // on several threads.
+    const auto write = [&](std::size_t index, const SkiaBackend::SequenceFrame& frame) {
+        const int i = int(index);
+        const auto ringBytes = (std::uint64_t(frame.width) * 4 * frame.height + 64) * slotCount;
+        if (ringBytes > 256u * 1024 * 1024)
+            throw BackendError("Skia 共享内存批次超过 256 MiB，请减少批次帧数");
+        {
+            std::lock_guard lock(allocation);
+            if (!allocated) {
+                QString error;
+                posix_.create(key, int(ringBytes));
+                if (!ring.ensure(key, slotCount, frame.width, frame.height, &error))
+                    throw BackendError(error.toStdString());
+                allocated = true;
             }
-            QString error;
-            if (i == 0) posix_.create(key, int(ringBytes));
-            if (i == 0 && !ring_.ensure(key, slotCount, frame.width, frame.height, &error))
-                throw BackendError(error.toStdString());
+        }
+        const std::uint8_t* pixels = frame.rgba;
+        int stride = int(frame.stride);
+        thread_local std::vector<std::uint8_t> premultiplied;
+        if (bgra) {
+            premultiplied.resize(std::size_t(frame.width) * 4 * frame.height);
+            for (int y = 0; y < frame.height; ++y) {
+                const auto* source = frame.rgba + frame.stride * std::size_t(y);
+                auto* row = premultiplied.data() + std::size_t(frame.width) * 4 * y;
+                for (int x = 0; x < frame.width; ++x) {
+                    const auto* in = source + x * 4;
+                    auto* out = row + x * 4;
+                    const int alpha = in[3];
+                    out[0] = std::uint8_t((int(in[2]) * alpha + 127) / 255);
+                    out[1] = std::uint8_t((int(in[1]) * alpha + 127) / 255);
+                    out[2] = std::uint8_t((int(in[0]) * alpha + 127) / 255);
+                    out[3] = std::uint8_t(alpha);
+                }
+            }
+            pixels = premultiplied.data();
+            stride = frame.width * 4;
+        }
+        if (!ring.writeRgba(pixels, frame.width, frame.height, stride,
+                            generation, i, timestamps[index], i, &stored[index].metadata, bgra ? 2 : 1, format))
+            throw BackendError("Skia shared-memory publication failed");
+        stored[index].renderMs = frame.renderMs;
+        stored[index].readbackMs = frame.readbackMs;
+    };
+    const auto announce = [&](std::size_t index, int workers) {
+        const int i = int(index);
+        auto out = protocol::response(true, "frame_ready");
+        out.insert("generation", generation);
+        out.insert("frame_index", i);
+        out.insert("t_ms", timestamps[index]);
+        out.insert("origin", "top_left");
+        out.insert("alpha_type", bgra ? "premultiplied" : "straight");
+        out.insert("color_space", "srgb");
+        out.insert("render_ms", stored[index].renderMs);
+        out.insert("readback_ms", stored[index].readbackMs);
+        out.insert("workers", workers);
+        diagnostics::appendSharedFrameMetadata(out, stored[index].metadata, i);
+        protocol::writeJson(out);
+    };
+    SkiaBackend::SequenceSink sink;
+    if (requestedWorkers == 1) {
+        // One thread: write and announce under the cancellation authority, so
+        // a cancelled generation never overwrites a slot.
+        sink.store = [&](std::size_t index, const SkiaBackend::SequenceFrame& frame) { stored[index].pending = &frame; };
+        sink.publish = [&](std::size_t index, int workers) {
             cancellation.publishIfActive(generation, [&] {
-                runtime::SharedFrameRing metadata;
-                if (!ring_.writeRgba(pixels, frame.width, frame.height, stride,
-                                     generation, i, tMs, i, &metadata, bgra ? 2 : 1, format))
-                    throw BackendError("Skia shared-memory publication failed");
-                auto out = protocol::response(true, "frame_ready");
-                out.insert("generation", generation);
-                out.insert("frame_index", i);
-                out.insert("t_ms", tMs);
-                out.insert("origin", "top_left");
-                out.insert("alpha_type", bgra ? "premultiplied" : "straight");
-                out.insert("color_space", "srgb");
-                out.insert("render_ms", frame.renderMs);
-                out.insert("readback_ms", frame.readbackMs);
-                diagnostics::appendSharedFrameMetadata(out, metadata, i);
-                protocol::writeJson(out);
+                write(index, *stored[index].pending);
+                announce(index, workers);
             });
-            protocol::emitProgress("skia_render_range", i + 1, times.size());
-        });
+            stored[index].pending = nullptr;
+            protocol::emitProgress("skia_render_range", index + 1, timestamps.size());
+        };
+    } else {
+        // Export workers write their own slots; frames are announced in order.
+        sink.store = write;
+        sink.publish = [&](std::size_t index, int workers) {
+            cancellation.publishIfActive(generation, [&] { announce(index, workers); });
+            protocol::emitProgress("skia_render_range", index + 1, timestamps.size());
+        };
+    }
+    static_cast<SkiaBackend&>(backend).renderSequence(timestamps, requestedWorkers,
+        [&] { return cancellation.cancelled(generation); }, sink);
+}
+runtime::SharedFrameRingBuffer& SkiaFrames::ringFor(const QString& key) {
+    for (auto& entry : rings_)
+        if (entry.first == key) return *entry.second;
+    if (rings_.size() >= 2) rings_.pop_front();
+    rings_.emplace_back(key, std::make_unique<runtime::SharedFrameRingBuffer>());
+    return *rings_.back().second;
 }
 QJsonObject SkiaFrames::frame(RenderBackend& backend, const QJsonObject& request) {
     const int tMs = request.value("t_ms").toInt();

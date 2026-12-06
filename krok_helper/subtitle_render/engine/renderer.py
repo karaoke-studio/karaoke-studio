@@ -498,7 +498,7 @@ def _write_frames_skia(
         reuse_range_mapping=True, borrow_rgba=True,
         width=job.width, height=job.height, fps=job.fps,
         duration_ms=_paint_duration_ms(job), roll_shift_ms=_job_roll_shift_ms(job),
-        renderer_path=renderer_path, should_cancel=should_cancel,
+        renderer_path=renderer_path, should_cancel=should_cancel, on_log=logger,
     )
     frames = (frame for _, frame in frames_at_times)
     try:
