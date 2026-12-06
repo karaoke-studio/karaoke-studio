@@ -996,7 +996,7 @@
       "MarginRight: right image margin in pixels. Negative values are allowed.\nLarge offsets extending beyond the first character may cause display problems.",
       "MarginRight は画像の右余白（ピクセル）です。負の値も使用できます。\n最初の文字を超えて大きくずらすと、表示が乱れることがあります。"
     ],
-    "渲染线程测速…": ["Benchmark render workers…", "描画スレッドをベンチマーク…"],
+    "测出最佳渲染线程数，优化后续导出…": ["Find the best render worker count for future exports…", "最適な描画スレッド数を測定し、今後の書き出しを最適化…"],
     "用当前工程和导出设置测试相同歌词片段，结果保存在本机。测速可能需要数分钟。": ["Test the same lyric clip with the open project and export settings. Results are saved on this device. This may take several minutes.", "開いているプロジェクトと書き出し設定で同じ歌詞区間を測定します。結果はこの端末に保存されます。数分かかる場合があります。"],
     "渲染线程测速": ["Render worker benchmark", "描画スレッドのベンチマーク"],
     "请先选择 MP4 格式。": ["Select MP4 format first.", "先に MP4 形式を選択してください。"],

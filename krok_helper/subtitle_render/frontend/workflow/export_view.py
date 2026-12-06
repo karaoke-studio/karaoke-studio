@@ -987,7 +987,7 @@ class ExportWorkspaceView(WorkflowLanguageMixin, QWidget):
         clip_button.setMinimumHeight(38)
         clip_button.clicked.connect(lambda _checked=False: self.clipRequested.emit())
         action_row.addWidget(clip_button)
-        benchmark_button = caption(FluentPushButton(FIF.SPEED_HIGH, "渲染线程测速…"))
+        benchmark_button = caption(FluentPushButton(FIF.SPEED_HIGH, "测出最佳渲染线程数，优化后续导出…"))
         benchmark_button.setMinimumHeight(38)
         benchmark_button.clicked.connect(lambda _checked=False: self.benchmarkRequested.emit())
         bind(benchmark_button.setToolTip, "用当前工程和导出设置测试相同歌词片段，结果保存在本机。测速可能需要数分钟。")
