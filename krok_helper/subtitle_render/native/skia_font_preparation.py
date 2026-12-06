@@ -128,8 +128,6 @@ def _scene_fallback_requests(track, style, extra_tracks):
             requests[slot].update(texts)
     for title in titles_to_ir(track, style):
         appearance = title_style(title)
-        if appearance is None:
-            continue
         requests[appearance.font_family, appearance.font_weight, appearance.italic].add(MAIN_REFERENCE)
         for row in title_rows(title):
             for unit, role in row:

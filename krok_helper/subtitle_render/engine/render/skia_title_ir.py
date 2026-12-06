@@ -183,8 +183,6 @@ def build_title_sources(titles, build_source, **kwargs):
         if not windows:
             continue
         style = title_style(title)
-        if style is None:
-            raise ValueError(SourceMessage('Skia 标题包含尚未支持的外观、角色组合或导唱符'))
         rows = list(title_rows(title))
         if len(rows) > 32:
             raise ValueError(SourceMessage('Skia 单个标题最多支持 32 行'))

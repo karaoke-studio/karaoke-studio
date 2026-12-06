@@ -290,7 +290,6 @@
     "Skia 注音整字放大缺少规范字体轴心": ["Scaling a whole Skia ruby glyph requires the font pivot.", "Skia でルビの字形全体を拡大するためのフォントの基準軸がありません。"],
     "Skia 注音描边的画笔类型不支持": ["Skia does not support this ruby outline brush type.", "Skia はこのルビの縁取りブラシの種類に対応していません。"],
     "Skia 标题导唱符轮廓无效": ["Invalid Skia title guide symbol outline.", "Skia のタイトルのガイド記号の輪郭が無効です。"],
-    "Skia 标题包含尚未支持的外观、角色组合或导唱符": ["The title uses a style, role combination or guide symbol that Skia does not support yet.", "タイトルに Skia が未対応の外観、役割の組み合わせ、またはガイド記号があります。"],
     "Skia 单个标题最多支持 32 行": ["A Skia title can contain at most 32 lines.", "Skia のタイトル 1 件につき最大 32 行です。"],
     "Skia 最多支持 16 个标题条目": ["Skia supports up to 16 title entries.", "Skia のタイトル項目は最大 16 件です。"],
     "Skia 标题的行首导唱符数量超限": ["Too many guide symbols at the start of a Skia title line.", "Skia のタイトル行の先頭にあるガイド記号が上限を超えています。"],
