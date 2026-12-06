@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import copy
 import json
+import logging
 import os
 import re
 import shutil
@@ -76,6 +77,7 @@ from .runtime import (
     validate_runtime,
 )
 from .pymss_service import BridgeServiceProcess
+from .shared_stems import BatchStemStore, input_identity
 from .studio_runtime import prepare_ai_python, prepared_ai_python, resolve_external_python
 from .service import ManagedServiceProcess, build_server_command
 from .states import (
@@ -91,6 +93,9 @@ from .states import (
     TaskType,
     format_size,
 )
+
+
+log = logging.getLogger(__name__)
 
 
 class _ExternalModelLoadFailure(RuntimeError):
@@ -135,6 +140,8 @@ class RealSeparationBackend(SeparationBackend):
         self._demux_lock = threading.Lock()
         self._demux_dir: tempfile.TemporaryDirectory | None = None
         self._demuxed: tuple[str, Path] | None = None
+        # 同一批里共用一个模型的任务只推理一次：顺带保存的输出轨按批次缓存。
+        self._shared_stems = BatchStemStore("karaoke-shared-stems-")
         self._lock = threading.RLock()
         self._futures: set[Future] = set()
         self._detached_futures: set[Future] = set()
@@ -194,6 +201,8 @@ class RealSeparationBackend(SeparationBackend):
     def _log(self, text: str) -> None:
         line = time.strftime("%H:%M:%S ") + text
         self.recent_logs.append(line)
+        # 同时写进应用主日志：用户反馈时通常只发主日志，分离过程不能在那里缺席。
+        log.info("音频分离：%s", text)
         if not self._shutdown_requested:
             self.logAppended.emit(text)
 
@@ -585,6 +594,8 @@ class RealSeparationBackend(SeparationBackend):
             return extracted
 
     def _release_demux(self) -> None:
+        # 批次收尾：顺带保存的输出轨与解复用音轨同生命周期。
+        self._shared_stems.release()
         with self._demux_lock:
             holder, self._demux_dir = self._demux_dir, None
             self._demuxed = None
@@ -2302,6 +2313,20 @@ class RealSeparationBackend(SeparationBackend):
 
         self._submit(operation, success, failure, detached=self._external_url)
 
+    def _shareable_stems(self, step: SeparationStep, index: int) -> list[str]:
+        """这一步推理时值得顺带保存的输出轨：本步其他轨 + 同批待跑任务第一步要的同模型轨。"""
+        wanted = list(step.stems)
+        if index == 0:
+            for queued in list(self._task_queue):
+                queued_steps = self._steps_for_task(queued)
+                if queued_steps and queued_steps[0].model == step.model:
+                    wanted.extend(queued_steps[0].stems)
+        unique: list[str] = []
+        for stem in wanted:
+            if stem and stem not in unique:
+                unique.append(stem)
+        return unique
+
     def _steps_for_task(self, task: TaskType) -> tuple[SeparationStep, ...]:
         binding = self._external_bindings().get(task)
         if not binding:
@@ -2397,18 +2422,52 @@ class RealSeparationBackend(SeparationBackend):
                         progress(STAGE_SEPARATE, step.model)
                         step_out = work / f"step-{index}-out"
                         produced: dict[str, Path] = {}
+                        device = str(self._settings.get("device", "auto"))
+                        # 第一步读的是原素材，同批其他任务的第一步也一样，可以共用推理；
+                        # 后续步骤读的是本任务的中间结果，只在本步骤内共用。
+                        input_id = (
+                            input_identity(source_path)
+                            if index == 0
+                            else (str(current_input),)
+                        )
+
+                        def shared_key(stem_name: str, _input_id=input_id, _model=step.model):
+                            return (_input_id, _model, stem_name, output_format, device)
+
                         for stem, label in zip(step.stems, step.output_labels):
-                            self._set_separation_device("待模型加载后确认")
-                            path = client.separate_file(
-                                model=step.model,
-                                stem=stem,
-                                input_path=str(current_input),
-                                output_dir=str(step_out),
-                                output_format=output_format,
-                                device=str(self._settings.get("device", "auto")),
-                                on_progress=self._set_separation_progress,
-                                on_device=self._set_separation_device,
-                            )
+                            path = self._shared_stems.get(shared_key(stem))
+                            if path is not None:
+                                self._log(
+                                    f"复用同批任务已由 {step.model} 分离出的 {stem} 轨，不再重复推理。"
+                                )
+                            else:
+                                extra_dirs = {
+                                    extra: str(self._shared_stems.directory_for(extra))
+                                    for extra in self._shareable_stems(step, index)
+                                    if extra != stem
+                                    and not self._shared_stems.has(shared_key(extra))
+                                }
+                                extras: dict[str, str] = {}
+                                self._set_separation_device("待模型加载后确认")
+                                path = client.separate_file(
+                                    model=step.model,
+                                    stem=stem,
+                                    input_path=str(current_input),
+                                    output_dir=str(step_out),
+                                    output_format=output_format,
+                                    device=device,
+                                    on_progress=self._set_separation_progress,
+                                    on_device=self._set_separation_device,
+                                    extra_stems=extra_dirs or None,
+                                    extras_out=extras,
+                                )
+                                for extra, extra_path in extras.items():
+                                    self._shared_stems.put(shared_key(extra), Path(extra_path))
+                                if extras:
+                                    self._log(
+                                        f"同一次推理已顺带保存 {'、'.join(sorted(extras))} 轨，"
+                                        "同批后续任务将直接复用。"
+                                    )
                             produced[stem] = Path(path)
                             if label:
                                 collected[label] = Path(path)

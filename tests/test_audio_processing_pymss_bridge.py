@@ -49,9 +49,12 @@ class TestBridgeScript:
         assert '"catalog": _catalog' in source
         assert '"download": _download' in source
 
-    def test_writes_only_the_requested_stem(self, tmp_path) -> None:
+    def test_writes_the_requested_stem_plus_declared_extras(self, tmp_path) -> None:
+        """只落被请求的轨，外加同批任务要、且模型确实声明了的轨。"""
         source = write_bridge(tmp_path / "work").read_text(encoding="utf-8")
-        assert "separator.store_dirs = {stem: output_dir}" in source
+        assert "store_dirs = {stem: output_dir}" in source
+        assert "extra_stem in instruments" in source
+        assert '"extras": extras' in source
 
     def test_rejects_a_stem_the_model_does_not_declare(self, tmp_path) -> None:
         source = write_bridge(tmp_path / "work").read_text(encoding="utf-8")
@@ -355,3 +358,87 @@ class TestBridgeServiceProcessDropsIn:
         source = inspect.getsource(RealSeparationBackend._start_pipeline)
         assert 'hasattr(client, "separate_file")' in source
         assert "client.separate_file(" in source
+
+
+class _ScriptedProcess:
+    """按脚本吐协议行的假桥接进程；stdout 读完即视为进程退出。"""
+
+    def __init__(self, lines: list[dict], returncode: int | None = None) -> None:
+        self.stdin = io.StringIO()
+        self.stdout = io.StringIO("".join(json.dumps(item) + "\n" for item in lines))
+        self.returncode = returncode
+
+    def poll(self):
+        # 提交任务时进程还活着；读到 EOF 后由 wait 给出退出码。
+        return None
+
+    def wait(self, timeout=None):
+        return self.returncode
+
+
+class TestSharedStemProtocol:
+    def _worker(self, process, log_path=None) -> PyMSSWorker:
+        return PyMSSWorker(
+            process=process, log_stream=None, _lock=threading.Lock(), log_path=log_path
+        )
+
+    def test_engine_forwards_extra_stems_and_collects_extras(self, tmp_path) -> None:
+        process = _ScriptedProcess(
+            [
+                {"event": "progress", "id": 1, "done": 1.0, "total": 2.0},
+                {
+                    "event": "done",
+                    "id": 1,
+                    "ok": True,
+                    "path": "C:/out/song_vocals.wav",
+                    "extras": {"other": "C:/shared/song_other.wav"},
+                },
+            ]
+        )
+        engine = PyMSSBridgeEngine(self._worker(process))
+        extras: dict = {}
+        path = engine.separate_file(
+            model="inst_v1e",
+            stem="vocals",
+            input_path="C:/in/song.wav",
+            output_dir="C:/out",
+            extra_stems={"other": "C:/shared"},
+            extras_out=extras,
+        )
+        job = json.loads(process.stdin.getvalue())
+        assert job["extra_stems"] == {"other": "C:/shared"}
+        assert path == "C:/out/song_vocals.wav"
+        assert extras == {"other": "C:/shared/song_other.wav"}
+
+    def test_engine_omits_extra_stems_when_none_are_wanted(self) -> None:
+        process = _ScriptedProcess(
+            [{"event": "done", "id": 1, "ok": True, "path": "C:/out/song_vocals.wav"}]
+        )
+        engine = PyMSSBridgeEngine(self._worker(process))
+        engine.separate_file(
+            model="inst_v1e", stem="vocals", input_path="C:/in/song.wav", output_dir="C:/out"
+        )
+        assert "extra_stems" not in json.loads(process.stdin.getvalue())
+
+    def test_early_exit_reports_code_and_log_tail(self, tmp_path) -> None:
+        """进程中途退出（例如 CPU 推理内存不足）时，报错要直接带上原因。"""
+        log_path = tmp_path / "pymss-bridge.log"
+        log_path.write_text(
+            "Processing audio chunks:  40%|####      | 4/10\r"
+            "Traceback (most recent call last):\n"
+            "RuntimeError: DefaultCPUAllocator: not enough memory\n",
+            encoding="utf-8",
+        )
+        process = _ScriptedProcess([], returncode=3221225477)
+        engine = PyMSSBridgeEngine(self._worker(process, log_path))
+        with pytest.raises(RuntimeError) as caught:
+            engine.separate_file(
+                model="inst_v1e", stem="vocals", input_path="C:/in/song.wav", output_dir="C:/out"
+            )
+        from krok_helper.messages import exception_message
+
+        message = exception_message(caught.value)
+        assert "3221225477" in message
+        assert "not enough memory" in message
+        assert "%|" not in message, "tqdm 进度条不应挤掉真正的报错"
+        assert str(log_path) in message

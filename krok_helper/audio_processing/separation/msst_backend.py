@@ -13,6 +13,8 @@
 from __future__ import annotations
 
 import copy
+import logging
+import shutil
 import threading
 import time
 from concurrent.futures import Future, ThreadPoolExecutor
@@ -33,6 +35,7 @@ from .backend import (
 from .msst import scan_msst_models
 from .msst_env import check_environment, locate_root, probe_runtime
 from .msst_service import MsstWorker
+from .shared_stems import BatchStemStore, input_identity
 from .states import (
     STAGE_LOAD,
     STAGE_PREPARE,
@@ -49,6 +52,8 @@ from .stems import choose_stem_for_task, parse_model_stems
 #: 设置里 MSST 模式使用的键。
 MSST_ROOT_KEY = "msst_root"
 MSST_BINDINGS_KEY = "msst_bindings"
+
+log = logging.getLogger(__name__)
 
 
 class MsstSeparationBackend(SeparationBackend):
@@ -69,6 +74,8 @@ class MsstSeparationBackend(SeparationBackend):
         self._queue_active = False
         self._scan_candidates: dict[str, object] = {}
         self.recent_logs: list[str] = []
+        # 同一批里绑定同一个模型的任务只推理一次：顺带保存的输出轨按批次缓存。
+        self._shared_stems = BatchStemStore("krok-msst-shared-")
 
         self._snap = SeparationSnapshot()
         root = str(self._settings.get(MSST_ROOT_KEY, "")).strip()
@@ -107,6 +114,8 @@ class MsstSeparationBackend(SeparationBackend):
 
     def _log(self, text: str) -> None:
         self.recent_logs.append(time.strftime("%H:%M:%S ") + text)
+        # 同时写进应用主日志：用户反馈时通常只发主日志，分离过程不能在那里缺席。
+        log.info("音频分离（MSST）：%s", text)
         del self.recent_logs[:-200]
         if not self._shutdown_requested:
             self.logAppended.emit(text)
@@ -164,6 +173,7 @@ class MsstSeparationBackend(SeparationBackend):
 
     def _fail(self, error) -> None:
         message = exception_message(error) or type(error).__name__
+        self._shared_stems.release()
         self._set_state(ServiceState.ERROR, error=message)
         self._log(message)
 
@@ -414,6 +424,7 @@ class MsstSeparationBackend(SeparationBackend):
         ordered = [task for task in TaskType if task in set(tasks)]
         if not ordered:
             return
+        self._shared_stems.release()
         self._queue_active = True
         self._task_queue = ordered[1:]
         with self._lock:
@@ -464,6 +475,39 @@ class MsstSeparationBackend(SeparationBackend):
         target_dir = Path(self._task_context["output_dir"])
         source = Path(input_path)
 
+        # 一次推理本来就算出模型的全部输出轨：同批待跑任务绑定的是同一个模型时，
+        # 把它们要的轨顺带保存下来，轮到它们时直接复用，不再把整首歌推理一遍。
+        model_identity = (
+            input_identity(source),
+            str(binding.get("model_type", "")),
+            str(binding.get("model_path", "")),
+            str(binding.get("config_path", "")),
+            output_format,
+        )
+        own_key = model_identity + (str(binding["stem"]),)
+        cached = self._shared_stems.take(own_key)
+        extra_dirs: dict[str, str] = {}
+        if cached is None:
+            bindings = self._bindings()
+            for queued in list(self._task_queue):
+                other = bindings.get(queued)
+                if other is None:
+                    continue
+                other_stem = str(other.get("stem", ""))
+                same_model = (
+                    str(other.get("model_type", "")),
+                    str(other.get("model_path", "")),
+                    str(other.get("config_path", "")),
+                ) == model_identity[1:4]
+                if (
+                    same_model
+                    and other_stem
+                    and other_stem != binding["stem"]
+                    and other_stem not in extra_dirs
+                    and not self._shared_stems.has(model_identity + (other_stem,))
+                ):
+                    extra_dirs[other_stem] = str(self._shared_stems.directory_for(other_stem))
+
         def stage(name: str) -> None:
             if name == "load":
                 self._progress.stage_index = STAGE_SEPARATE
@@ -481,8 +525,11 @@ class MsstSeparationBackend(SeparationBackend):
 
         def operation() -> list[ResultFile]:
             staging = target_dir / ".krok-msst-staging"
-            produced = worker.separate(
-                {
+            if cached is not None:
+                self._log(f"复用同批任务已分离出的 {binding['stem']} 轨，不再重复推理。")
+                produced = str(cached)
+            else:
+                job = {
                     "id": int(time.time() * 1000) % 1_000_000,
                     "model_type": binding["model_type"],
                     "model_path": binding["model_path"],
@@ -492,17 +539,31 @@ class MsstSeparationBackend(SeparationBackend):
                     "output_dir": str(staging),
                     "format": output_format,
                     "device": "auto",
-                },
-                on_stage=stage,
-                on_progress=progress,
-            )
+                }
+                if extra_dirs:
+                    job["extra_stems"] = dict(extra_dirs)
+                extras: dict[str, str] = {}
+                produced = worker.separate(
+                    job,
+                    on_stage=stage,
+                    on_progress=progress,
+                    extras_out=extras,
+                )
+                for extra, extra_path in extras.items():
+                    self._shared_stems.put(model_identity + (extra,), Path(extra_path))
+                if extras:
+                    self._log(
+                        f"同一次推理已顺带保存 {'、'.join(sorted(extras))} 轨，"
+                        "同批后续任务将直接复用。"
+                    )
             self._progress.show_processing = False
             self._progress.stage_index = STAGE_SAVE
             self.taskProgressChanged.emit(copy.deepcopy(self._progress))
             label = spec.output_labels[-1]
             final = _unique_output_path(target_dir, f"{source.stem}_{label}{Path(produced).suffix}")
             target_dir.mkdir(parents=True, exist_ok=True)
-            Path(produced).replace(final)
+            # 复用的轨在系统临时目录，可能与输出目录不在同一个盘：用 move 而不是 replace。
+            shutil.move(str(produced), str(final))
             try:
                 staging.rmdir()
             except OSError:
@@ -555,6 +616,7 @@ class MsstSeparationBackend(SeparationBackend):
         if not remaining or self._task_cancel.is_set():
             self._task_queue = []
             self._queue_active = False
+            self._shared_stems.release()
             with self._lock:
                 self._snap.queued_tasks = ()
             return False
@@ -572,6 +634,7 @@ class MsstSeparationBackend(SeparationBackend):
 
     def cancel_task(self) -> None:
         self._task_cancel.set()
+        self._shared_stems.release()
         with self._lock:
             self._snap.pending_task = None
             self._task_queue = []
@@ -681,6 +744,7 @@ class MsstSeparationBackend(SeparationBackend):
 
     def shutdown(self, timeout_ms: int = 5000) -> bool:
         self._shutdown_requested = True
+        self._shared_stems.release()
         worker, self._worker = self._worker, None
         if worker is not None:
             worker.stop(max(0.5, timeout_ms / 1000.0))

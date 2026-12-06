@@ -2038,3 +2038,107 @@ def test_task_failure_result_helper_clears_pending_once():
     assert backend._snap.pending_task is None
     assert len(results) == 1
     assert "外部模型" in results[0].error
+
+
+class _BridgeClient(_FakeClient):
+    """模拟去 HTTP 的桥接引擎：按请求落盘，顺带保存 extra_stems。"""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.calls: list[tuple[str, str, tuple[str, ...]]] = []
+
+    def separate_file(self, *, model, stem, input_path, output_dir, output_format="wav",
+                      extra_stems=None, extras_out=None, **_kwargs):
+        self.calls.append((model, stem, tuple(sorted(extra_stems or {}))))
+        name = Path(input_path).stem
+        out = Path(output_dir)
+        out.mkdir(parents=True, exist_ok=True)
+        produced = out / f"{name}_{stem}.{output_format}"
+        produced.write_bytes(f"{model}:{stem}".encode())
+        for extra, directory in (extra_stems or {}).items():
+            path = Path(directory) / f"{name}_{extra}.{output_format}"
+            path.write_bytes(f"{model}:{extra}".encode())
+            if extras_out is not None:
+                extras_out[extra] = str(path)
+        return str(produced)
+
+
+def _bridge_backend(tmp_path, client):
+    class Factory:
+        @classmethod
+        def start(cls, *_args, **_kwargs):
+            return _FakeService(client)
+
+    root = tmp_path / "pymss"
+    _installed_runtime(root)
+    return RealSeparationBackend(
+        {"install_dir": str(root), "downloaded_models": [t.value for t in TaskType]},
+        service_factory=Factory,
+    )
+
+
+def test_tasks_sharing_a_model_run_one_inference(tmp_path) -> None:
+    """回归：人声 + 伴奏同用 inst_v1e，旧流程把整首歌推理两遍（CPU 上第二遍进度从 0 重来）。"""
+    client = _BridgeClient()
+    backend = _bridge_backend(tmp_path, client)
+    source = tmp_path / "song.wav"
+    source.write_bytes(b"input")
+    results: list = []
+    backend.resultReady.connect(results.append)
+    try:
+        backend.start_service()
+        _wait_until(lambda: backend.snapshot().state is ServiceState.SERVICE_READY)
+        backend.request_tasks(
+            [TaskType.VOCAL, TaskType.INSTRUMENTAL, TaskType.HARMONY],
+            input_path=str(source),
+            output_dir=str(tmp_path / "out"),
+            output_format="wav",
+        )
+        _wait_until(lambda: len(results) == 3, timeout=15.0)
+
+        assert [r.error for r in results] == ["", "", ""]
+        assert client.calls == [
+            ("inst_v1e", "vocals", ("other",)),
+            ("model_mel_band_roformer_karaoke_aufr33_viperx_sdr_10.1956", "other", ()),
+        ], "伴奏必须复用人声那次推理顺带保存的 other 轨；和声伴奏模型不同，照常推理"
+        files = {r.task: Path(r.files[0].path).read_bytes() for r in results}
+        assert files[TaskType.VOCAL] == b"inst_v1e:vocals"
+        assert files[TaskType.INSTRUMENTAL] == b"inst_v1e:other"
+        # 批次结束，顺带保存的临时轨随之清掉。
+        assert backend._shared_stems.get(next(iter(backend._shared_stems._entries), ())) is None
+        assert backend._shared_stems._holder is None
+    finally:
+        backend.shutdown()
+
+
+def test_single_task_does_not_save_unneeded_stems(tmp_path) -> None:
+    client = _BridgeClient()
+    backend = _bridge_backend(tmp_path, client)
+    source = tmp_path / "song.wav"
+    source.write_bytes(b"input")
+    results: list = []
+    backend.resultReady.connect(results.append)
+    try:
+        backend.start_service()
+        _wait_until(lambda: backend.snapshot().state is ServiceState.SERVICE_READY)
+        backend.request_task(
+            TaskType.VOCAL,
+            input_path=str(source),
+            output_dir=str(tmp_path / "out"),
+            output_format="wav",
+        )
+        _wait_until(lambda: bool(results))
+        assert client.calls == [("inst_v1e", "vocals", ())]
+    finally:
+        backend.shutdown()
+
+
+def test_backend_log_is_mirrored_into_the_app_log(caplog) -> None:
+    """用户反馈时通常只发主日志：分离过程与失败原因必须出现在那里。"""
+    backend = RealSeparationBackend({})
+    try:
+        with caplog.at_level("INFO", logger=real_backend_module.__name__):
+            backend._log("人声失败：PyMSS 桥接进程在任务完成前退出")
+        assert "人声失败：PyMSS 桥接进程在任务完成前退出" in caplog.text
+    finally:
+        backend.shutdown()

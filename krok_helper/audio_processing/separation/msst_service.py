@@ -28,6 +28,7 @@ from pathlib import Path
 from krok_helper.messages import SourceMessage
 
 from .msst_env import find_python, locate_root
+from .shared_stems import log_tail
 
 #: 桥接脚本源码。用 MSST 自带解释器执行，通过 stdin/stdout 收发行分隔 JSON。
 _BRIDGE_SOURCE = r'''"""Lin-K Lyrics 的 MSST 桥接进程（由工作台生成，请勿手工修改）。"""
@@ -186,16 +187,28 @@ def _run(job):
             raise ValueError(
                 "模型没有名为 %r 的输出轨，它声明的是：%s" % (stem, "/".join(instruments))
             )
-        separator.store_dirs = {stem: output_dir}
+        # 一次推理本来就算出全部输出轨：同批后续任务要的轨顺带保存，免得再推理一遍。
+        extras = {}
+        for extra_stem, extra_dir in (job.get("extra_stems") or {}).items():
+            if extra_stem != stem and extra_stem in instruments and extra_dir:
+                os.makedirs(extra_dir, exist_ok=True)
+                extras[extra_stem] = extra_dir
+        store_dirs = {stem: output_dir}
+        store_dirs.update(extras)
+        separator.store_dirs = store_dirs
         separator.process_folder(staging)
 
         name = os.path.splitext(os.path.basename(source))[0]
-        produced = os.path.join(
-            output_dir, "%s_%s.%s" % (name, stem, job.get("format", "wav"))
-        )
+        fmt = job.get("format", "wav")
+        produced = os.path.join(output_dir, "%s_%s.%s" % (name, stem, fmt))
         if not os.path.isfile(produced):
             raise RuntimeError("分离结束但没有生成预期的输出文件。")
-        return produced
+        extra_paths = {}
+        for extra_stem, extra_dir in extras.items():
+            path = os.path.join(extra_dir, "%s_%s.%s" % (name, extra_stem, fmt))
+            if os.path.isfile(path):
+                extra_paths[extra_stem] = path
+        return produced, extra_paths
     finally:
         shutil.rmtree(staging, ignore_errors=True)
 
@@ -217,8 +230,8 @@ def main():
             _progress_state["job"] = job_id
             _progress_state["ratio"] = -1.0
             _reply({"event": "stage", "id": job_id, "stage": "load"})
-            path = _run(job)
-            _reply({"event": "done", "id": job_id, "ok": True, "path": path})
+            path, extras = _run(job)
+            _reply({"event": "done", "id": job_id, "ok": True, "path": path, "extras": extras})
         except BaseException as exc:  # 任何失败都要回一条，否则工作台会一直等
             traceback.print_exc()
             _reply(
@@ -256,6 +269,7 @@ class MsstWorker:
     process: subprocess.Popen
     log_stream: object
     _lock: threading.Lock
+    log_path: Path | None = None
 
     @property
     def running(self) -> bool:
@@ -302,7 +316,13 @@ class MsstWorker:
             bufsize=1,
             creationflags=creationflags,
         )
-        worker = cls(root=root, process=process, log_stream=log_stream, _lock=threading.Lock())
+        worker = cls(
+            root=root,
+            process=process,
+            log_stream=log_stream,
+            _lock=threading.Lock(),
+            log_path=log_path,
+        )
         worker._await_ready(ready_timeout, log_path)
         return worker
 
@@ -334,8 +354,26 @@ class MsstWorker:
             timeout=timeout, path=log_path,
         ))
 
-    def separate(self, job: dict, *, on_stage=None, on_progress=None) -> str:
-        """提交一个分离任务并等待完成，返回产出的文件路径。"""
+    def _exited_message(self) -> SourceMessage:
+        """桥接进程中途退出时的报错：带上退出码与日志末尾，主日志里就能看到原因。"""
+        try:
+            code = self.process.wait(timeout=2.0)
+        except Exception:
+            code = self.process.poll()
+        tail = log_tail(self.log_path)
+        return SourceMessage(
+            "MSST 桥接进程在任务完成前退出（退出码 {code}）。{detail}\n完整日志：{path}",
+            code="?" if code is None else code,
+            detail=("\n" + tail) if tail else "",
+            path=self.log_path or "",
+        )
+
+    def separate(self, job: dict, *, on_stage=None, on_progress=None,
+                 extras_out: dict | None = None) -> str:
+        """提交一个分离任务并等待完成，返回产出的文件路径。
+
+        ``extras_out`` 收集 ``job["extra_stems"]`` 顺带保存的输出轨（stem → 路径）。
+        """
         with self._lock:
             if not self.running or self.process.stdin is None or self.process.stdout is None:
                 raise RuntimeError("MSST 桥接进程已退出。")
@@ -344,7 +382,7 @@ class MsstWorker:
             while True:
                 line = self.process.stdout.readline()
                 if not line:
-                    raise RuntimeError("MSST 桥接进程在任务完成前退出。")
+                    raise RuntimeError(self._exited_message())
                 try:
                     payload = json.loads(line.strip())
                 except ValueError:
@@ -363,6 +401,12 @@ class MsstWorker:
                     continue
                 if event == "done":
                     if payload.get("ok"):
+                        if extras_out is not None:
+                            extras = payload.get("extras")
+                            if isinstance(extras, dict):
+                                extras_out.update(
+                                    {str(k): str(v) for k, v in extras.items() if v}
+                                )
                         return str(payload.get("path") or "")
                     raise RuntimeError(str(payload.get("error") or "MSST 分离失败。"))
 

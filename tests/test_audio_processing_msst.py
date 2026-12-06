@@ -427,3 +427,86 @@ class TestFlowAlwaysGetsItsOwnBackend:
             page._start_flow(flow)
             assert self._is_msst(self._capability_backend(page)) is expect_msst, flow
         page._backend.shutdown()
+
+
+class TestSharedStems:
+    """绑定同一个 MSST 模型的任务在一批里只推理一次。"""
+
+    class _Worker:
+        running = True
+
+        def __init__(self) -> None:
+            self.jobs: list[dict] = []
+
+        def separate(self, job, *, on_stage=None, on_progress=None, extras_out=None):
+            from pathlib import Path
+
+            self.jobs.append(job)
+            name = Path(job["input"]).stem
+            out = Path(job["output_dir"])
+            out.mkdir(parents=True, exist_ok=True)
+            produced = out / f"{name}_{job['stem']}.{job['format']}"
+            produced.write_bytes(job["stem"].encode())
+            for extra, directory in (job.get("extra_stems") or {}).items():
+                path = Path(directory) / f"{name}_{extra}.{job['format']}"
+                path.write_bytes(extra.encode())
+                if extras_out is not None:
+                    extras_out[extra] = str(path)
+            return str(produced)
+
+        def stop(self, *_args, **_kwargs):
+            self.running = False
+            return True
+
+    def test_vocal_and_instrumental_share_one_inference(self, tmp_path) -> None:
+        from pathlib import Path
+
+        from PyQt6.QtWidgets import QApplication
+
+        weight = tmp_path / "inst_v1e.ckpt"
+        weight.write_bytes(b"w")
+        config = tmp_path / "inst.yaml"
+        config.write_text("x", encoding="utf-8")
+        common = {
+            "model_type": "mel_band_roformer",
+            "model_path": str(weight),
+            "config_path": str(config),
+            "name": "inst_v1e",
+        }
+        backend = _backend(
+            {
+                "msst_root": str(_msst_tree(tmp_path)),
+                "msst_bindings": {
+                    TaskType.VOCAL.value: dict(common, stem="vocals"),
+                    TaskType.INSTRUMENTAL.value: dict(common, stem="other"),
+                },
+            }
+        )
+        worker = self._Worker()
+        backend._worker = worker
+        backend._rebuild_dependencies()
+        source = tmp_path / "song.wav"
+        source.write_bytes(b"input")
+        results: list = []
+        backend.resultReady.connect(results.append)
+        try:
+            backend.request_tasks(
+                [TaskType.VOCAL, TaskType.INSTRUMENTAL],
+                input_path=str(source),
+                output_dir=str(tmp_path / "out"),
+                output_format="wav",
+            )
+            app = QApplication.instance()
+            deadline = time.monotonic() + 5
+            while len(results) < 2 and time.monotonic() < deadline:
+                if app is not None:
+                    app.processEvents()
+                time.sleep(0.01)
+            assert [r.error for r in results] == ["", ""]
+            assert len(worker.jobs) == 1, "伴奏必须复用人声那次推理顺带保存的轨"
+            assert set(worker.jobs[0]["extra_stems"]) == {"other"}
+            contents = {r.task: Path(r.files[0].path).read_bytes() for r in results}
+            assert contents == {TaskType.VOCAL: b"vocals", TaskType.INSTRUMENTAL: b"other"}
+            assert backend._shared_stems._holder is None, "批次结束后临时轨应清掉"
+        finally:
+            backend.shutdown()

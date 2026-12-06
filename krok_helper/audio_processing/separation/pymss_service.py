@@ -31,6 +31,7 @@ from pathlib import Path
 from krok_helper.messages import SourceMessage, exception_message
 
 from krok_helper.windows import hidden_subprocess_kwargs
+from .shared_stems import log_tail
 
 #: 桥接脚本源码。由工作台写入自己的目录，用 PyMSS 运行时的解释器执行。
 _BRIDGE_SOURCE = r'''"""Lin-K Lyrics 的 PyMSS 桥接进程（由工作台生成，请勿手工修改）。"""
@@ -139,17 +140,29 @@ def _run(job):
             raise ValueError(
                 "模型没有名为 %r 的输出轨，它声明的是：%s" % (stem, "/".join(instruments))
             )
-        separator.store_dirs = {stem: output_dir}
+        # 一次推理本来就算出全部输出轨：同批后续任务要的轨顺带保存，免得再推理一遍。
+        extras = {}
+        for extra_stem, extra_dir in (job.get("extra_stems") or {}).items():
+            if extra_stem != stem and extra_stem in instruments and extra_dir:
+                os.makedirs(extra_dir, exist_ok=True)
+                extras[extra_stem] = extra_dir
+        store_dirs = {stem: output_dir}
+        store_dirs.update(extras)
+        separator.store_dirs = store_dirs
         separator.process_folder(staging)
         _report_device(separator)
 
         name = os.path.splitext(os.path.basename(source))[0]
-        produced = os.path.join(
-            output_dir, "%s_%s.%s" % (name, stem, job.get("format", "wav"))
-        )
+        fmt = job.get("format", "wav")
+        produced = os.path.join(output_dir, "%s_%s.%s" % (name, stem, fmt))
         if not os.path.isfile(produced):
             raise RuntimeError("分离结束但没有生成预期的输出文件。")
-        return produced
+        extra_paths = {}
+        for extra_stem, extra_dir in extras.items():
+            path = os.path.join(extra_dir, "%s_%s.%s" % (name, extra_stem, fmt))
+            if os.path.isfile(path):
+                extra_paths[extra_stem] = path
+        return produced, extra_paths
     finally:
         shutil.rmtree(staging, ignore_errors=True)
 
@@ -262,8 +275,8 @@ def main():
                 _reply({"event": "done", "id": _job_id, "ok": True, "data": handler(job)})
                 continue
             _reply({"event": "stage", "id": _job_id, "stage": "load"})
-            path = _run(job)
-            _reply({"event": "done", "id": _job_id, "ok": True, "path": path})
+            path, extras = _run(job)
+            _reply({"event": "done", "id": _job_id, "ok": True, "path": path, "extras": extras})
         except BaseException as exc:  # 任何失败都要回一条，否则工作台会一直等
             traceback.print_exc()
             _reply(
@@ -301,6 +314,7 @@ class PyMSSWorker:
     log_stream: object
     _lock: threading.Lock
     runtime_device: str = ""
+    log_path: Path | None = None
 
     @property
     def running(self) -> bool:
@@ -357,7 +371,9 @@ class PyMSSWorker:
             bufsize=1,
             **hidden_subprocess_kwargs(),
         )
-        worker = cls(process=process, log_stream=log_stream, _lock=threading.Lock())
+        worker = cls(
+            process=process, log_stream=log_stream, _lock=threading.Lock(), log_path=log_path
+        )
         worker._await_ready(ready_timeout, log_path)
         return worker
 
@@ -387,8 +403,26 @@ class PyMSSWorker:
             timeout=timeout, path=log_path,
         ))
 
-    def separate(self, job: dict, *, on_stage=None, on_progress=None, on_device=None) -> str:
-        """提交一个分离任务并等待完成，返回产出的文件路径。"""
+    def _exited_message(self) -> SourceMessage:
+        """桥接进程中途退出时的报错：带上退出码与日志末尾，主日志里就能看到原因。"""
+        try:
+            code = self.process.wait(timeout=2.0)
+        except Exception:
+            code = self.process.poll()
+        tail = log_tail(self.log_path)
+        return SourceMessage(
+            "PyMSS 桥接进程在任务完成前退出（退出码 {code}）。{detail}\n完整日志：{path}",
+            code="?" if code is None else code,
+            detail=("\n" + tail) if tail else "",
+            path=self.log_path or "",
+        )
+
+    def separate(self, job: dict, *, on_stage=None, on_progress=None, on_device=None,
+                 extras_out: dict | None = None) -> str:
+        """提交一个分离任务并等待完成，返回产出的文件路径。
+
+        ``extras_out`` 收集 ``job["extra_stems"]`` 顺带保存的输出轨（stem → 路径）。
+        """
         with self._lock:
             if not self.running or self.process.stdin is None or self.process.stdout is None:
                 raise RuntimeError("PyMSS 桥接进程已退出。")
@@ -398,7 +432,7 @@ class PyMSSWorker:
             while True:
                 line = self.process.stdout.readline()
                 if not line:
-                    raise RuntimeError("PyMSS 桥接进程在任务完成前退出。")
+                    raise RuntimeError(self._exited_message())
                 try:
                     payload = json.loads(line.strip())
                 except ValueError:
@@ -422,6 +456,12 @@ class PyMSSWorker:
                     continue
                 if event == "done":
                     if payload.get("ok"):
+                        if extras_out is not None:
+                            extras = payload.get("extras")
+                            if isinstance(extras, dict):
+                                extras_out.update(
+                                    {str(k): str(v) for k, v in extras.items() if v}
+                                )
                         return str(payload.get("path") or "")
                     raise RuntimeError(str(payload.get("error") or "PyMSS 分离失败。"))
 
@@ -573,23 +613,33 @@ class PyMSSBridgeEngine:
 
     def separate_file(self, *, model: str, stem: str, input_path: str, output_dir: str,
                       output_format: str = "wav", device: str = "auto",
-                      on_stage=None, on_progress=None, on_device=None) -> str:
-        """走文件路径，不再传输整段 PCM，也不生成内存里的 ZIP。"""
+                      on_stage=None, on_progress=None, on_device=None,
+                      extra_stems: dict[str, str] | None = None,
+                      extras_out: dict | None = None) -> str:
+        """走文件路径，不再传输整段 PCM，也不生成内存里的 ZIP。
+
+        ``extra_stems``（stem → 目录）让同一次推理顺带保存其他输出轨，
+        实际保存下来的写入 ``extras_out``。
+        """
         self._next_id += 1
+        job = {
+            "id": self._next_id,
+            "model": model,
+            "stem": stem,
+            "input": input_path,
+            "output_dir": output_dir,
+            "format": output_format,
+            "device": device,
+            "model_dir": self._model_dir,
+        }
+        if extra_stems:
+            job["extra_stems"] = {str(k): str(v) for k, v in extra_stems.items()}
         return self._worker.separate(
-            {
-                "id": self._next_id,
-                "model": model,
-                "stem": stem,
-                "input": input_path,
-                "output_dir": output_dir,
-                "format": output_format,
-                "device": device,
-                "model_dir": self._model_dir,
-            },
+            job,
             on_stage=on_stage,
             on_progress=on_progress,
             on_device=on_device,
+            extras_out=extras_out,
         )
 
 
