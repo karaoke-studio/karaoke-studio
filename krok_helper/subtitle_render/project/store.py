@@ -35,8 +35,8 @@ from krok_helper.subtitle_render.project.resource_paths import (
     with_resource_base,
 )
 
-PROJECT_SCHEMA_VERSION = 4
-"""v3：空格宽度/字间距归属布局域——保存时布局携带显式值，方案槽位不再存空格宽度。"""
+PROJECT_SCHEMA_VERSION = 5
+"""v5 freezes named role and layout values that previously followed global defaults."""
 _RECOVERY_WRITE_LOCK = threading.Lock()
 _RECOVERY_SNAPSHOT_FLOORS: dict[Path, int] = {}
 

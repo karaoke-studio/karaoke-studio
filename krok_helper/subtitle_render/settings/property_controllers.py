@@ -49,6 +49,10 @@ from krok_helper.subtitle_render.domain.paint import (
     KaraokeColorState,
     PaintFill,
 )
+from krok_helper.subtitle_render.engine.style.style_semantics import (
+    materialize_independent_layout,
+    materialize_independent_scheme,
+)
 
 
 SCHEME_ONLY_FIELDS = frozenset({"n3_font_inheritance"})
@@ -366,7 +370,9 @@ class PropertyStyleController:
                 if scheme_factory is None:
                     raise ValueError("scheme_factory is required for a missing role scheme")
                 scheme = scheme_factory()
-            schemes[role_name] = replace(scheme, **normalized)
+            schemes[role_name] = materialize_independent_scheme(
+                style, replace(scheme, **normalized)
+            )
             normalized = {"custom_style_schemes": schemes}
 
         if SCHEME_ONLY_FIELDS.intersection(normalized):
@@ -839,7 +845,7 @@ class RoleSchemeController:
         while resolved in reserved:
             resolved = f"{name} {suffix}"
             suffix += 1
-        schemes[resolved] = deepcopy(scheme)
+        schemes[resolved] = materialize_independent_scheme(style, deepcopy(scheme))
         self.add(resolved)
         return {"custom_style_schemes": schemes}, resolved
 
@@ -862,7 +868,9 @@ class RoleSchemeController:
             name = str(preset.name).strip()
             if not name or name == reserved_name or name in role_names:
                 continue
-            schemes[name] = strip_layout_owned_fields(deepcopy(preset.scheme))
+            schemes[name] = materialize_independent_scheme(
+                style, strip_layout_owned_fields(deepcopy(preset.scheme))
+            )
             role_names.append(name)
         self.replace(role_names)
         return {"custom_style_schemes": schemes}
@@ -875,7 +883,9 @@ class RoleSchemeController:
     ) -> dict[str, object]:
         """Replace one role's project scheme with a detached preset copy."""
         schemes = dict(style.custom_style_schemes)
-        schemes[name] = strip_layout_owned_fields(deepcopy(scheme))
+        schemes[name] = materialize_independent_scheme(
+            style, strip_layout_owned_fields(deepcopy(scheme))
+        )
         self.add(name)
         return {"custom_style_schemes": schemes}
 
@@ -903,6 +913,7 @@ class RoleSchemeController:
                 )
             else:
                 schemes[name] = fallback(index)
+            schemes[name] = materialize_independent_scheme(style, schemes[name])
             changed = True
         if not changed:
             return style, False
@@ -1021,6 +1032,9 @@ class LayoutCatalogController:
                 placed_id = f"layout-{uuid4().hex}"
             layouts.append(replace(incoming, name=name, layout_id=placed_id))
             selected = len(layouts)
+        layouts[selected - 1] = materialize_independent_layout(
+            style, layouts[selected - 1]
+        )
         changes: dict = {"layouts": layouts}
         removed_hidden = [
             value

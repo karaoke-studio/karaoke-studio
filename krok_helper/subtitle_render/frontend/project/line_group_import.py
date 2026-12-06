@@ -12,6 +12,9 @@ from krok_helper.subtitle_render.engine.layout.page.plan import (
     build_page_plan, project_page_plan_to_legacy_fields,
 )
 from krok_helper.subtitle_render.engine.layout.line.style import layout_style_for_line
+from krok_helper.subtitle_render.engine.style.style_semantics import (
+    materialize_independent_layout,
+)
 from krok_helper.subtitle_render.settings.layout_presets import make_layout_id
 from krok_helper.subtitle_render.sources.line_groups import select_source_line_group
 
@@ -45,7 +48,7 @@ def prepare_line_group_import(
     for index in range(1, len(tracks)):
         layout_id = make_layout_id("", used_ids)
         used_ids.add(layout_id)
-        layouts.append(replace(
+        layouts.append(materialize_independent_layout(style, replace(
             primary_style.default_layout,
             name=f"时间分组 {index + 1}（独立行）",
             layout_id=layout_id,
@@ -56,7 +59,7 @@ def prepare_line_group_import(
             ),
             line_alignments=["center"],
             line_offsets_x=[],
-        ))
+        )))
     grouped_style = replace(style, layouts=[*style.layouts, *layouts])
     for index, track in enumerate(tracks):
         track_settings = settings if index == 0 else replace(settings, rows_per_page=1)

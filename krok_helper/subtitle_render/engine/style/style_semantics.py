@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections import Counter
+from copy import deepcopy
 from dataclasses import replace
 
 from krok_helper.subtitle_render.domain.paint import (
@@ -12,11 +13,14 @@ from krok_helper.subtitle_render.domain.paint import (
 )
 from krok_helper.subtitle_render.domain.models import (
     LYRICS_LAYOUT_CHAR_FIELDS,
+    LYRICS_LAYOUT_FIELDS,
+    LyricsLayout,
     N3_FONT_INHERITANCE_FIELDS,
     RUBY_DECORATION_OVERRIDE_FIELDS,
     SCANLINE_GLOBAL_ROLE_KEY,
     Style,
     SubtitleStyleScheme,
+    materialize_ruby_decoration_changes,
 )
 
 
@@ -152,6 +156,81 @@ def style_for_role(style: Style, role_label: str | None) -> Style:
     if not changes:
         return style
     return replace(style, **changes)
+
+
+def materialize_independent_scheme(
+    style: Style, scheme: SubtitleStyleScheme,
+) -> SubtitleStyleScheme:
+    """Freeze external defaults while retaining same-scheme font/ruby following."""
+    key = "\0independent-scheme"
+    merged = style_for_role(
+        replace(style, custom_style_schemes={key: scheme}), key
+    )
+    values = {
+        field: deepcopy(value)
+        for field in SUBTITLE_SCHEME_STYLE_FIELDS
+        if field not in LYRICS_LAYOUT_CHAR_FIELDS
+        and getattr(scheme, field) is None
+        and (value := getattr(merged, field)) is not None
+        and not (scheme.n3_font_inheritance and field in N3_FONT_INHERITANCE_FIELDS)
+    }
+    # Empty before-state slots must follow this scheme, never a later edit to
+    # the global before state.
+    for before, after in (
+        ("decoration_kind_before", "decoration_kind"),
+        ("glow_before_concentration_level", "glow_concentration_level"),
+        ("shadow_before_offset_x", "shadow_offset_x"),
+        ("shadow_before_offset_y", "shadow_offset_y"),
+    ):
+        if getattr(scheme, before) is None and before not in values:
+            values[before] = deepcopy(getattr(merged, after))
+    if (
+        scheme.ruby_latin_font_stretch_pct is None
+        and merged.ruby_latin_font_stretch_pct is None
+    ):
+        values["ruby_latin_font_stretch_pct"] = merged.latin_font_stretch_pct
+    # Keep legacy colors as legacy fields when the role already resolves them
+    # that way.  Turning them into a matrix would hide later same-role edits.
+    # Explicit/global matrices are copied by the field loop above.
+    if not merged.ruby_colors_follow_main:
+        for field, value in materialize_ruby_decoration_changes(merged).items():
+            if getattr(scheme, field) is None:
+                values[field] = value
+    # N3's child-slot None means "follow this scheme's main font".  Also use
+    # that meaning when the old global child slot was empty at migration time.
+    if not scheme.n3_font_inheritance and any(
+        getattr(scheme, field) is None and getattr(merged, field) is None
+        for field in N3_FONT_INHERITANCE_FIELDS
+    ):
+        values["n3_font_inheritance"] = True
+    return replace(scheme, **values) if values else scheme
+
+
+def materialize_independent_layout(style: Style, layout: LyricsLayout) -> LyricsLayout:
+    """Resolve a named layout's empty slots once against the current default."""
+    values = {
+        field: deepcopy(getattr(style, field))
+        for field in LYRICS_LAYOUT_FIELDS
+        if getattr(layout, field) is None
+    }
+    return replace(layout, **values) if values else layout
+
+
+def materialize_independent_styles(style: Style) -> Style:
+    """Detach all named project appearances and layouts from live globals."""
+    schemes = {
+        name: materialize_independent_scheme(style, scheme)
+        for name, scheme in style.custom_style_schemes.items()
+    }
+    singer_schemes = {
+        singer: materialize_independent_scheme(style, scheme)
+        for singer, scheme in style.singer_style_overrides.items()
+    }
+    layouts = [materialize_independent_layout(style, item) for item in style.layouts]
+    return replace(
+        style, custom_style_schemes=schemes,
+        singer_style_overrides=singer_schemes, layouts=layouts,
+    )
 
 
 def uses_authored_decoration(style: Style, kind: str) -> bool:

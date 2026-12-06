@@ -1,5 +1,7 @@
 """Regression tests for the built-in N3-aligned title scheme."""
 
+from dataclasses import replace
+
 from krok_helper.subtitle_render.domain.models import (
     default_title_scheme,
     migrate_legacy_app_title_default,
@@ -133,3 +135,118 @@ def test_title_layout_none_keeps_legacy_explicit_anchor_semantics():
     )
 
     assert title_layout_source(Style(), None) is None
+
+
+def test_named_title_scheme_and_layout_stop_following_global_edits():
+    from krok_helper.subtitle_render.domain.models import (
+        Style, TimingTrack, TitleOverlay, style_from_dict, style_to_dict,
+    )
+    from krok_helper.subtitle_render.engine.render.render_ir import title_to_ir
+    from krok_helper.subtitle_render.engine.style.style_semantics import (
+        materialize_independent_styles,
+    )
+
+    original = Style(
+        title_overlays=[TitleOverlay(enabled=True, text_template="A B")],
+        decoration_kind_before="shadow",
+        glow_before_concentration_level=2,
+        shadow_offset_x=11,
+        shadow_blur_px=4,
+        letter_spacing_px=7,
+        space_width_percent=80,
+        allow_biting=True,
+    )
+    track = TimingTrack()
+    before = title_to_ir(track, original)
+    frozen = materialize_independent_styles(original)
+    assert title_to_ir(track, frozen) == before
+    assert materialize_independent_styles(frozen) == frozen
+    reopened = title_to_ir(track, style_from_dict(style_to_dict(frozen)))
+    assert {k: v for k, v in reopened.items() if k != "char_role_labels"} == {
+        k: v for k, v in before.items() if k != "char_role_labels"
+    }
+
+    changed = replace(
+        frozen,
+        decoration_kind_before="none",
+        glow_before_concentration_level=-1,
+        shadow_offset_x=2,
+        shadow_blur_px=0,
+        letter_spacing_px=0,
+        space_width_percent=20,
+        allow_biting=False,
+    )
+    assert title_to_ir(track, changed) == before
+
+
+def test_distinct_role_and_layout_edits_do_not_change_title_reference():
+    from krok_helper.subtitle_render.domain.models import (
+        LyricsLayout, Style, SubtitleStyleScheme, TimingTrack, TitleOverlay,
+    )
+    from krok_helper.subtitle_render.engine.render.render_ir import title_to_ir
+    from krok_helper.subtitle_render.engine.style.style_semantics import (
+        materialize_independent_styles,
+    )
+    from krok_helper.subtitle_render.settings.property_controllers import (
+        LayoutCatalogController, PropertyStyleController,
+    )
+
+    style = materialize_independent_styles(Style(
+        layouts=[LyricsLayout(name="A"), LyricsLayout(name="B")],
+        custom_style_schemes={
+            "A": SubtitleStyleScheme(font_size_px=44),
+            "B": SubtitleStyleScheme(font_size_px=55),
+        },
+        title_overlays=[TitleOverlay(
+            enabled=True, text_template="TITLE", scheme_name="B", layout_index=2,
+        )],
+    ))
+    baseline = title_to_ir(TimingTrack(), style)
+    role_edit = PropertyStyleController().update(
+        style, {"decoration_kind": "shadow", "font_size_px": 88}, role_name="A",
+    ).style
+    assert title_to_ir(TimingTrack(), role_edit) == baseline
+
+    layout_edit = replace(style, **LayoutCatalogController.field_changes(
+        style, 1, {"line_y_margin_px": 150, "letter_spacing_px": 8},
+    ))
+    assert title_to_ir(TimingTrack(), layout_edit) == baseline
+
+    shared_edit = PropertyStyleController().update(
+        style, {"font_size_px": 88}, role_name="B",
+    ).style
+    assert title_to_ir(TimingTrack(), shared_edit)["font_size_px"] == 88
+
+
+def test_legacy_color_fields_still_edit_their_own_scheme_after_freezing():
+    from krok_helper.subtitle_render.domain.models import Style, SubtitleStyleScheme
+    from krok_helper.subtitle_render.engine.style.style_semantics import (
+        effective_karaoke_colors, materialize_independent_styles, style_for_role,
+    )
+    from krok_helper.subtitle_render.settings.property_controllers import (
+        PropertyStyleController,
+    )
+
+    style = materialize_independent_styles(Style(
+        custom_style_schemes={"A": SubtitleStyleScheme(fill_color="#AABBCC")},
+    ))
+    edited = PropertyStyleController().update(
+        style, {"fill_color": "#123456"}, role_name="A",
+    ).style
+    assert edited.custom_style_schemes["A"].karaoke_colors is None
+    assert effective_karaoke_colors(style_for_role(edited, "A")).after.text.color == "#123456"
+
+
+def test_independent_role_ruby_latin_stretch_ignores_later_global_edit():
+    from krok_helper.subtitle_render.domain.models import Style, SubtitleStyleScheme
+    from krok_helper.subtitle_render.engine.style.style_semantics import (
+        materialize_independent_styles, style_for_role,
+    )
+
+    style = materialize_independent_styles(Style(
+        custom_style_schemes={
+            "A": SubtitleStyleScheme(latin_font_stretch_pct=80),
+        },
+    ))
+    changed = replace(style, ruby_latin_font_stretch_pct=140)
+    assert style_for_role(changed, "A").ruby_latin_font_stretch_pct == 80

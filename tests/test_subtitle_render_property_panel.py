@@ -179,7 +179,8 @@ def test_role_scheme_controller_owns_registry_and_scheme_defaults():
         lambda index: SubtitleStyleScheme(fill_color=f"#{index:06X}"),
     )
     assert changed is True
-    assert style.custom_style_schemes["A"] == preset_scheme
+    assert style.custom_style_schemes["A"].fill_color == preset_scheme.fill_color
+    assert style.custom_style_schemes["A"].font_size_px == Style().font_size_px
     assert style.custom_style_schemes[" B "].fill_color == "#000001"
     assert style.custom_style_schemes["B"].fill_color == "#000002"
     assert style.custom_style_schemes["C"].fill_color == "#000003"

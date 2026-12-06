@@ -230,8 +230,8 @@ def test_legacy_project_load_migrates_spacing_to_used_layouts(qapp, monkeypatch,
     assert win._style.layouts[0].letter_spacing_px == 0
     assert win._style.custom_style_schemes["标题"].space_width_percent is None
 
-    # 当前版本工程（含迁移后重新保存的）不再迁移，布局缺键即继承全局。
-    # v4 引入多标题，v3 工程装载时仍会走一次迁移。
+    # v4 skips the old spacing migration, then freezes its still-empty layout
+    # slots at their current effective values for the independent v5 format.
     win._apply_project_data(
         {
             "schema_version": 4,
@@ -240,7 +240,7 @@ def test_legacy_project_load_migrates_spacing_to_used_layouts(qapp, monkeypatch,
             "line_layout_indices": [1, 0],
         }
     )
-    assert win._style.layouts[0].space_width_percent is None
+    assert win._style.layouts[0].space_width_percent == 20
     assert win._style.custom_style_schemes["标题"].space_width_percent == 80
 
 

@@ -2645,18 +2645,24 @@ class SubtitleRenderWindow(QWidget):
         # 旧工程（schema < v3）与 N3 导入产物：空格宽度/字间距从方案域迁移到
         # 布局域。轨道可能缺失（无字幕源），此时按空行统计退化为全局值绑定。
         self._assert_project_generation(generation)
-        if plan.schema_version < PROJECT_SCHEMA_VERSION:
+        migrated = self._style
+        if plan.schema_version < 4:
             migrated = migrate_spacing_bindings_to_used_layouts(
-                self._style,
+                migrated,
                 self._timing_track.lines if self._timing_track is not None else (),
             )
-            if migrated != self._style:
-                self._style = migrated
-                self._property_panel.set_style(self._style)
-                self._property_panel.mark_style_relayout_full()
-                self._preview_panel.set_style(self._style)
-                self._lyrics_panel.set_style(self._style)
-                self._mark_project_dirty()
+        if plan.schema_version < PROJECT_SCHEMA_VERSION:
+            from krok_helper.subtitle_render.engine.style.style_semantics import (
+                materialize_independent_styles,
+            )
+            migrated = materialize_independent_styles(migrated)
+        if migrated != self._style:
+            self._style = migrated
+            self._property_panel.set_style(self._style)
+            self._property_panel.mark_style_relayout_full()
+            self._preview_panel.set_style(self._style)
+            self._lyrics_panel.set_style(self._style)
+            self._mark_project_dirty()
         yield 75, render_text("安排素材加载")
         self._assert_project_generation(generation)
         self._pump_load_events()
@@ -3442,7 +3448,12 @@ class SubtitleRenderWindow(QWidget):
     def _reset_aborted_assembly_state(self) -> None:
         """Drop style/screen/export values a cancelled assembly may have applied."""
         try:
-            self._style = ensure_page_layout_defaults(Style())
+            from krok_helper.subtitle_render.engine.style.style_semantics import (
+                materialize_independent_styles,
+            )
+            self._style = materialize_independent_styles(
+                ensure_page_layout_defaults(Style())
+            )
             self._property_panel.set_style(self._style)
             self._property_panel.mark_style_relayout_full()
             self._preview_panel.set_style(self._style)
@@ -6644,6 +6655,10 @@ class SubtitleRenderWindow(QWidget):
     def _apply_imported_role_preset_choices(self, role_names: list[str]) -> None:
         """Resolve cross-group preset collisions before roles are materialized."""
 
+        from krok_helper.subtitle_render.engine.style.style_semantics import (
+            materialize_independent_scheme,
+        )
+
         selected = self._property_panel.choose_role_presets_for_import(role_names)
         if not selected:
             return
@@ -6652,7 +6667,9 @@ class SubtitleRenderWindow(QWidget):
         for role_name, scheme in selected.items():
             if role_name in schemes:
                 continue
-            schemes[role_name] = deepcopy(scheme)
+            schemes[role_name] = materialize_independent_scheme(
+                self._style, deepcopy(scheme)
+            )
             changed = True
         if not changed:
             return
@@ -11431,10 +11448,16 @@ class SubtitleRenderWindow(QWidget):
                 ]
                 if len(matches) == 1:
                     # 预设库存的是基准高度下的值，物化进工程时换算到工程输出高度。
-                    from_presets[label] = rescale_scheme_font_sizes(
-                        matches[0].scheme,
-                        matches[0].reference_height,
-                        self._style.font_reference_height,
+                    from krok_helper.subtitle_render.engine.style.style_semantics import (
+                        materialize_independent_scheme,
+                    )
+                    from_presets[label] = materialize_independent_scheme(
+                        self._style,
+                        rescale_scheme_font_sizes(
+                            matches[0].scheme,
+                            matches[0].reference_height,
+                            self._style.font_reference_height,
+                        ),
                     )
             if from_presets:
                 schemes = dict(self._style.custom_style_schemes)

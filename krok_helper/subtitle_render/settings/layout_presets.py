@@ -38,6 +38,9 @@ from krok_helper.subtitle_render.domain.models import (
     rescale_layout_sizes,
 )
 from krok_helper.subtitle_render.serialization.compat import merge_extensible_value
+from krok_helper.subtitle_render.engine.style.style_semantics import (
+    materialize_independent_styles,
+)
 
 #: 旧库数据从未记录保存时的高度，统一按 1080 解释（与样式预设同口径）。
 LEGACY_PRESET_REFERENCE_HEIGHT = 1080
@@ -356,7 +359,7 @@ def style_for_new_project(
         title_overlays=titles,
         default_layout_by_row_count=row_mapping,
     )
-    return ensure_page_layout_defaults(style)
+    return materialize_independent_styles(ensure_page_layout_defaults(style))
 
 
 def rescale_preset_layout(
