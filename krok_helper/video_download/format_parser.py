@@ -45,17 +45,32 @@ class FormatParser:
         candidates: dict[str, tuple[tuple[float, float, int], FormatOption]] = {}
 
         for item in formats:
-            vcodec = str(item.get("vcodec") or "none")
+            # Older Bilibili progressive MP4 formats may omit both codec fields.
+            # A missing codec is unknown, not an explicit audio-only stream.
+            vcodec = str(item.get("vcodec") or "")
             if vcodec == "none":
                 continue
 
             height = int(item.get("height") or 0)
             width = int(item.get("width") or 0)
             if height <= 0 and width <= 0:
+                # Some extractors provide a resolution label without numeric
+                # dimensions. Keep those video formats selectable too.
+                for key in ("resolution", "quality_label", "format_note", "format"):
+                    label = str(item.get(key) or "")
+                    quality = QUALITY_LABEL_PATTERN.search(label)
+                    dimensions = re.search(r"(?<!\d)(\d{3,5})[xX×](\d{3,5})(?!\d)", label)
+                    if quality:
+                        height = int(quality.group(1))
+                        break
+                    if dimensions:
+                        width, height = map(int, dimensions.groups())
+                        break
+            if height <= 0 and width <= 0:
                 continue
 
             resolution = self._build_resolution_label(item, width, height)
-            acodec = str(item.get("acodec") or "none")
+            acodec = str(item.get("acodec") or "")
             ext = str(item.get("ext") or "").lower()
             format_id = str(item.get("format_id") or "")
             if not format_id:
