@@ -10,16 +10,41 @@
 
 ---
 
-## [Unreleased]
+## [4.5.5] — 2026-12-06
 
-### 变更
+<span style="color:#d64545"><b>Lin-K/SUG 反馈交流群 QQ 1108437280</b></span>
 
-- **字幕预览和导出统一使用 Skia 渲染**。导出页的「使用 Skia 后端」和「GPU 直画上屏」开关已移除；之前关闭过 Skia 的用户也会改用 Skia，首次导出时日志会提示一行。Skia 暂不支持的特效会被省略并提示，歌词和其余画面照常显示。关闭「使用 GPU 渲染字幕预览/导出」时改用 Skia CPU 渲染，三个平台都显示这两个开关。[@Xuan-cc](https://github.com/Xuan-cc)
-- **彩色 emoji 改为单色轮廓显示**，照常描边和走字。[@Xuan-cc](https://github.com/Xuan-cc)
-- **移除旧版 Direct2D/CPU 字幕渲染代码**：预览和导出只走 Skia，预览窗口的渲染后端标签只显示 Skia GPU 或 Skia CPU；源码运行不再识别 `KROK_SUBTITLE_RENDER_BACKEND`。Direct2D 渲染程序也已删除，Windows 安装包里同名的 `krok_subtitle_renderer.exe` 只是约 100 KB 的占位文件，让旧版更新器能完成整包更新。[@Xuan-cc](https://github.com/Xuan-cc)
+字幕预览和导出改为只使用 Skia 渲染，自动更新改用签名差分包，以后的更新下载量更小。本版也新增粒子寿命和逐行唱字闪光设置。
+
+### 新增功能
+
+- **唱字装饰粒子和扫字线粒子可以设置寿命**。「粒子寿命」可选「使用原有效果」「固定值」或「区间值」，粒子的运动和淡出随寿命延展；旧工程默认保持原画面。[@凛夜](https://github.com/Myosotis11037)
+- **可以逐行设置唱字闪光**。在「逐行特效」中可让某一行强制开启或关闭唱字闪光，未设置的行跟随全局设置。[@凛夜](https://github.com/Myosotis11037)
+
+### 特性改变
+
+- **自动更新改用签名差分包**。Windows 和 Linux 从下一个版本起只下载有变化的文件，下载前后都会校验签名和文件哈希，校验失败时自动改为下载完整包。本次更新会下载一次完整包完成迁移。[@ZHider](https://github.com/ZHider) [@凛夜](https://github.com/Myosotis11037)
+- **字幕预览和导出统一使用 Skia 渲染**。导出页的「使用 Skia 后端」和「GPU 直画上屏」开关已移除，之前关闭过 Skia 的用户也会改用 Skia，首次导出时日志会提示一行。Skia 暂不支持的特效会被省略并提示，歌词和其余画面照常显示。关闭「使用 GPU 渲染字幕预览/导出」时改用 Skia CPU 渲染，三个平台都显示该开关。[@凛夜](https://github.com/Myosotis11037)
+- **旧版 Direct2D/CPU 字幕渲染已移除**。预览窗口的渲染后端标签只显示 Skia GPU 或 Skia CPU，源码运行不再识别 `KROK_SUBTITLE_RENDER_BACKEND`。Windows 安装包里的 `krok_subtitle_renderer.exe` 现在只是约 100 KB 的占位文件，供旧版更新器完成整包更新。[@凛夜](https://github.com/Myosotis11037)
+- **属性面板的动画、特效缩略图和角色样字改由 Skia 绘制**，与预览画面一致。时间轴上的轨道窗口和 Utopia 走字格也按 Skia 的实际排版显示。[@凛夜](https://github.com/Myosotis11037)
+- **彩色 emoji 改为单色轮廓显示**，照常描边和走字。[@凛夜](https://github.com/Myosotis11037)
+- **布局页的「竖排」选项暂时隐藏**，竖排功能尚未完成。已经使用竖排的工程仍可取消勾选，取消后不能再开启；保留竖排的工程渲染不变。[@凛夜](https://github.com/Myosotis11037)
+
+### 修复项目
+
+- 修复导入 `.sug` 时，行首未打轴的文字跨行后丢失注音或走字时间的问题。这类文字现在沿用上一行末尾的时间，并保留注音。[@凛夜](https://github.com/Myosotis11037)
+- 修复音量柱退场时各列不同步消失的问题，现在所有列作为一个整体一起退场。[@凛夜](https://github.com/Myosotis11037)
+- 修复扫字线没有跟随布丁回弹等整行入场、退场动画移动的问题。[@凛夜](https://github.com/Myosotis11037)
+- 修复 GPU 渲染滴落、旋转翻转等字形变形动画时，开始阶段的字形边缘与 CPU 渲染不一致的问题。[@凛夜](https://github.com/Myosotis11037)
+- 修复样式预设库拖动排序后没有保存的问题。[@凛夜](https://github.com/Myosotis11037)
+
+### 已知问题
+
+- 从 4.5.4.1 及更早版本在软件内更新的用户，字幕直画预览模块要到下一次更新才会换成新版。在此之前，粒子自定义寿命、音量柱退场等少数新效果在预览中可能与导出不同，导出画面不受影响。手动下载完整包覆盖安装可立即更新。
+
+本版贡献者：凛夜（@Myosotis11037）、@ZHider
 
 ---
-
 
 ## [4.5.4.1] — 2026-12-01
 
