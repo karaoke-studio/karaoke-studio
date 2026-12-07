@@ -39,7 +39,11 @@ class OwnedPosixRings:
             with self._lock:
                 if key in self._releasing:
                     self._releasing.discard(key)
-                    if event.get('released'): self._keys.discard(key)
+                    # Native ownership release now defers the shm_unlink until
+                    # the same hint is reserved again. Keep the key so a
+                    # crashed sidecar's cleanup() still removes names it
+                    # orphaned; names are never reused, so a duplicate unlink
+                    # of an already-removed name is a harmless no-op.
                     return True
         return False
 
