@@ -10,6 +10,29 @@
 
 ---
 
+## [4.5.6.1] — 2026-12-08
+
+<span style="color:#d64545"><b>Lin-K/SUG 反馈交流群 QQ 1108437280</b></span>
+
+修复从较早版本在软件内更新后，字幕预览模块等新增文件没有装上的问题。更新源只保留腾讯 CNB 和 GitHub。带模糊软阴影的字幕渲染明显加快。
+
+### 特性改变
+
+- **更新源移除「GitHub Proxy（gh-proxy 多节点）」**，只保留腾讯 CNB 和 GitHub Release。更新到本版后，更新源优先级会自动改为「CNB 优先、GitHub 其次」，只调整一次，之后自己调整的顺序会保留；其他更新设置不变。[@凛夜](https://github.com/Myosotis11037)
+- **带模糊软阴影的字幕渲染更快**。在测试工程上，GPU 渲染速度约从每秒 103 帧提高到 198 帧，4K 背景完整导出约从每秒 35 帧提高到 71 帧。关闭 GPU 渲染时，带滤镜特效的行每帧耗时也降到原来的约八分之一。[@凛夜](https://github.com/Myosotis11037)
+- **完整包更新改为按包内实际内容安装**。新版本新增的文件和目录会照常装上，包里没有的用户文件保持不动。Windows 和 Linux 均已调整。[@ZHider](https://github.com/ZHider)
+
+### 修复项目
+
+- 修复从 4.4.x～4.5.4.1 在软件内更新时，字幕直画预览模块和 `icudtl.dat` 没有装上的问题。这些版本更新时会先把更新器换成新版，再由新版更新器安装。[@ZHider](https://github.com/ZHider) [@Xuan-cc](https://github.com/Xuan-cc)
+- 修复角色使用其他字体或较小字号的行，音量柱比文字高出几个像素、指示灯位置偏移的问题。[@凛夜](https://github.com/Myosotis11037)
+- 修复在导出页滚动鼠标滚轮经过质量值、码率或编码并行度时会改变数值的问题，现在滚轮只滚动页面。[@凛夜](https://github.com/Myosotis11037)
+- 修复全局设置中「更新源优先级」等卡片标题被撑高、说明文字被挤到卡片底部的问题。[@凛夜](https://github.com/Myosotis11037)
+
+本版贡献者：凛夜（@Myosotis11037）、@ZHider、@Xuan-cc
+
+---
+
 ## [4.5.6] — 2026-12-07
 
 <span style="color:#d64545"><b>Lin-K/SUG 反馈交流群 QQ 1108437280</b></span>
