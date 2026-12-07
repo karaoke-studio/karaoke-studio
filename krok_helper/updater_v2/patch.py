@@ -293,6 +293,41 @@ def apply_delta_pack(
     return result
 
 
+def find_entry(pack: DeltaPack, path: str) -> PatchEntry | None:
+    """Return the entry for ``path`` (``None`` when the hop did not change it)."""
+    for entry in pack.files:
+        if entry.path == path:
+            return entry
+    return None
+
+
+def apply_entry_bytes(archive: zipfile.ZipFile, entry: PatchEntry, old_bytes: bytes) -> bytes:
+    """Materialise one entry's new content from ``old_bytes``.
+
+    The Updater self-update path applies only the Updater file of each hop
+    without staging the whole tree, so it cannot reuse
+    :func:`apply_delta_pack` (which walks every entry and touches disk).
+    """
+    if entry.symlink is not None:
+        raise DeltaError(f"{entry.path} 是符号链接，不能用于自更新")
+    if entry.old_sha256 is not None and sha256_bytes(old_bytes) != entry.old_sha256:
+        raise DeltaError(f"本地文件哈希与差分包不符：{entry.path}")
+    if entry.data is not None:
+        data = _read_archive_member(archive, entry.data, entry.data_sha256 or "")
+        if len(data) != entry.new_size or sha256_bytes(data) != entry.new_sha256:
+            raise DeltaError(f"新文件内容哈希不匹配：{entry.path}")
+        return bytes(data)
+    hdiff = _hdiffpatch()
+    patch_bytes = _read_archive_member(archive, entry.patch or "", entry.patch_sha256 or "")
+    try:
+        data = hdiff.apply(old_bytes, patch_bytes)
+    except Exception as exc:  # noqa: BLE001 - third-party extension
+        raise DeltaError(f"HDiffPatch 应用失败：{entry.path}（{exc}）") from exc
+    if len(data) != entry.new_size or sha256_bytes(data) != entry.new_sha256:
+        raise DeltaError(f"补丁结果哈希不匹配：{entry.path}")
+    return bytes(data)
+
+
 def verify_staged_and_local(
     stage_dir: Path,
     old_root: Path,
@@ -325,6 +360,8 @@ __all__ = [
     "DeltaPack",
     "StageResult",
     "parse_index",
+    "find_entry",
+    "apply_entry_bytes",
     "read_delta_pack",
     "apply_delta_pack",
     "verify_staged_and_local",

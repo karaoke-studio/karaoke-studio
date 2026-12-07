@@ -467,6 +467,45 @@ Direct2D sidecar，Linux 目前为空但同样会执行删除），回收逻辑�
   若将来现场确实出现该状态，再在 `_internal/` 写一个本地 `updater.sha256` 标记，
   让核对变成零网络的本地比较。
 
+### 8.4 v2 Updater 自更新（`updater.version`）
+
+v2 的 Updater 平时只在**安装结束时**被换成新版本（下一个 release 生效）。当某一版必须由
+新版 Updater 自己的代码来安装时（例如安装逻辑变化），需要它在安装前替换自己并接管。
+
+- **字段**：签名 v2 清单 `updater` 对象里的 `version`（非负整数，缺失按 0）。它表示
+  **Updater 的行为版本**，与发布版本 `APP_VERSION` 无关。当前版本的 Updater 记为 0；
+  只有目标清单声明了更大的值才会自更新。旧 Updater 的解析器忽略未知键，签名覆盖原始
+  字节，因此新旧清单双向兼容，不会触发全量回退。
+- **常量**：`krok_helper/updater_app/version.py::UPDATER_VERSION`，同时烘进 Updater
+  （它据此知道自己的版本）并由 `scripts/build_delta.py` 写进清单的 `updater.version`。
+  **只有 Updater 行为变化时才 +1**（`krok_helper/updater_app`、`krok_helper/updater`、
+  `krok_helper/updater_v2` 或 SUG `updater_app` 的逻辑改动）；只改 `APP_VERSION` 不算。
+  忘记递增的后果是「这一版不自更新、下一版才生效」，属于安全降级而不是故障。
+- **触发**：Updater 在**主线程、创建任何窗口之前**读签名清单；当
+  `updater.version > 本地 UPDATER_VERSION` 且本地 `Updater` 与清单哈希不一致时：
+  1. 先沿同一条签名差分链只提取 `Updater` 文件的补丁，逐跳应用到本地二进制（每跳校验
+     `old_sha256`/`new_sha256`），最终结果必须等于 `manifest.updater.sha256`；
+  2. 差分链不可用或本地字节不匹配（混合安装/被替换）时**回退到全量包**：下载完整
+     `KaraokeStudio-windows.zip`（走同一套 SHA-256 校验），只从 zip 里取出 `Updater`
+     并核对签名清单的哈希；
+  3. rename-first 替换安装目录里的 `Updater`（POSIX 保留可执行位）；
+  4. 用相同参数从临时副本启动新 Updater 并等待，旧进程以子进程退出码退出。子进程带
+     `KROK_UPDATER_SELF_UPDATED=1`；走全量包回退时还带 `KROK_UPDATE_FULL_ONLY_TAG`，
+     由新 Updater 直接应用已下载好的全量包（此时差分链已与本地树不一致）。
+- **不重复下载**：自更新预检拉到的签名清单会交给同一进程的正常流程复用；需要 re-exec
+  时写入 `v2/manifest-cache` 供子进程读取（仍然重新验签）。差分包落到
+  `<TEMP>/KaraokeStudioUpdater/v2/deltas/`（runner 的同一缓存目录），子进程的
+  `download_verified` 直接复用。走全量包回退时，zip 留在
+  `<TEMP>/KaraokeStudioUpdater/download/` 并带 `.reuse-full-<版本>` 标记，
+  启动清理会为本次子进程保留该目录（用完即删标记），因此不会重复下载。
+- **失败降级**：链与全量包都取不到 Updater、写文件失败等任何一步失败都只写
+  `%TEMP%/KaraokeStudioUpdater/self-update.log` 并继续用当前 Updater 安装；安装结束时
+  仍会替换 `Updater`，只是新代码下一版才生效。替换本地 `Updater` 的 rename/写入遇到
+  瞬时占用（杀软/外壳扫描）时每秒重试一次、最多 10 秒，仍失败才降级。子进程会截断
+  `updater.log`，所以自更新单独记录。
+- **验证**：发布时若提升了 `UPDATER_VERSION`，从旧版安装触发一次更新，日志应先出现
+  `[self-update]`（并区分差分链/全量包两条路径），随后由新 Updater 完成安装。
+
 ## 9. 发布 checklist
 
 1. 确认流程 A（工作台）或流程 B（仅 SUG gitlink），不要同一 release 混发。
@@ -490,6 +529,8 @@ Direct2D sidecar，Linux 目前为空但同样会执行删除），回收逻辑�
     含引导资产后还要验证一次 4.4.x/4.5.4.1 → 新版本：日志里应先出现
     「更新器已是最新/正在下载更新器」，随后由 v2 Updater 完成安装，且安装根目录
     与全量包一致（尤其 `qml/`、`icudtl.dat`、VC++ 运行时）。
+    若本版提升了 `UPDATER_VERSION`，再验证一次旧版 → 新版本：`self-update.log` 应出现
+    `[self-update]` 接管记录，`updater.log` 由新 Updater 完成安装。
 
 `dist/release-notes-*.md` 是本地发版产物，不提交仓库。
 

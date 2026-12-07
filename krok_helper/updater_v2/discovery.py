@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import os
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 from krok_helper.updater import http_client
@@ -17,6 +18,9 @@ V2_MANIFEST_SUFFIX = "-v2.json"
 V2_SIGNATURE_SUFFIX = ".sig"
 UPDATE_SOURCE_VERSION_ENV = "KROK_UPDATE_SOURCE_VERSION"
 FULL_ONLY_TAG_ENV = "KROK_UPDATE_FULL_ONLY_TAG"
+#: Directory holding a manifest already fetched by the parent process (e.g. the
+#: Updater self-update handoff).  Signature verification still applies.
+MANIFEST_CACHE_ENV = "KROK_UPDATER_MANIFEST_CACHE"
 
 
 class DiscoveryError(RuntimeError):
@@ -100,6 +104,47 @@ def _try_manifest_at(
     )
 
 
+def _discover_from_cache(args, asset_name: str, log: logging.Logger) -> Discovery | None:
+    """Reuse a manifest already fetched by the parent process (self-update).
+
+    The cache is plain data on disk, so the signature is verified exactly as for
+    a network response; an unreadable or untrusted cache simply falls through to
+    the normal download path.
+    """
+    directory = os.environ.get(MANIFEST_CACHE_ENV, "").strip()
+    tag = str(getattr(args, "target_tag", "") or "")
+    if not directory or not tag:
+        return None
+    json_path = Path(directory) / f"{tag}.json"
+    sig_path = Path(directory) / f"{tag}.sig"
+    try:
+        raw = json_path.read_bytes()
+        signature = sig_path.read_text(encoding="ascii")
+    except OSError:
+        return None
+    try:
+        manifest = parse_manifest(raw, signature=signature, expected_platform=platform_key())
+    except (ManifestError, signing.SignatureError, UnicodeDecodeError) as exc:
+        log.info("[v2] 忽略不可信的清单缓存：%s", exc)
+        return None
+    urls = _flatten_urls(args)
+    source_id = "cache"
+    prefix = ""
+    if urls:
+        source_id = urls[0][0]
+        prefix = release_prefix(asset_url(urls[0][1], tag, asset_name)) or ""
+    log.info("[v2] 复用父进程已校验的清单缓存（v%s）", manifest.version)
+    return Discovery(
+        manifest=manifest,
+        raw=raw,
+        signature=signature,
+        source_id=source_id,
+        prefix=prefix,
+        manifest_asset=asset_name,
+        signature_asset=asset_name + V2_SIGNATURE_SUFFIX,
+    )
+
+
 def discover(args, log: logging.Logger) -> Discovery:
     """Return the signed v2 manifest or raise :class:`DiscoveryError`.
 
@@ -112,6 +157,9 @@ def discover(args, log: logging.Logger) -> Discovery:
     asset_name = manifest_asset_name(str(getattr(args, "asset_name", "")))
     if not asset_name or asset_name == V2_MANIFEST_SUFFIX:
         raise DiscoveryError("not_found: 无法从资产名派生 v2 清单名")
+    cached = _discover_from_cache(args, asset_name, log)
+    if cached is not None:
+        return cached
     proxies = _proxies(str(getattr(args, "proxy_url", "") or ""))
     errors: list[str] = []
     attempted = 0
