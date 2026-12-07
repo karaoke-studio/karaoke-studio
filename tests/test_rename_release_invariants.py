@@ -130,16 +130,22 @@ def test_full_update_payload_names_match_installer() -> None:
     tests/test_workbench_updater_lock_guard.py 的回归测试）。
     """
 
+    from pathlib import Path
+
     from krok_helper.updater_app.main import (
         LEGACY_APP_EXE_NAME as UPDATER_APP_LEGACY,
-        NATIVE_RENDERER_EXE_NAME as UPDATER_APP_SIDECAR,
         PRIMARY_APP_EXE_NAME,
+        SKIA_RENDERER_EXE_NAME as UPDATER_APP_SKIA,
     )
+    from krok_helper.updater_app.retired_files import RETIRED_ROOT_FILES
     from krok_helper.updater.installer import LEGACY_APP_EXE_NAME
 
     assert UPDATER_APP_LEGACY == LEGACY_APP_EXE_NAME
     assert PRIMARY_APP_EXE_NAME == DEFAULT_APP_EXE_NAME
-    assert UPDATER_APP_SIDECAR == build_parts.NATIVE_RENDERER_EXE_NAME
+    # Updater 按平台决定 .exe 后缀，build_parts 只描述 Windows 包：比较去掉后缀的名字。
+    assert Path(UPDATER_APP_SKIA).stem == Path(build_parts.SKIA_RENDERER_EXE_NAME).stem
+    # 全量安装按包内容回写；Direct2D 占位登记为停发根文件，只在包里不再带它时才删除。
+    assert set(RETIRED_ROOT_FILES) <= {build_parts.NATIVE_RENDERER_EXE_NAME}
     assert build_parts.NATIVE_RENDERER_EXE_NAME in build_parts.APP_TARGETS
 
 
