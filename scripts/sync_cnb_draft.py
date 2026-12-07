@@ -22,7 +22,7 @@ if __package__:
         BOOTSTRAP_MANIFEST_NAME,
         BOOTSTRAP_MANIFEST_SCHEMA,
         MANIFEST_SCHEMA,
-        UPDATER_BOOTSTRAP_SINCE,
+        UPDATER_BOOTSTRAP_AFTER,
         UPDATER_PART_ASSET,
         content_hash_of_zip,
     )
@@ -32,7 +32,7 @@ else:
         BOOTSTRAP_MANIFEST_NAME,
         BOOTSTRAP_MANIFEST_SCHEMA,
         MANIFEST_SCHEMA,
-        UPDATER_BOOTSTRAP_SINCE,
+        UPDATER_BOOTSTRAP_AFTER,
         UPDATER_PART_ASSET,
         content_hash_of_zip,
     )
@@ -90,12 +90,12 @@ def required_assets(tag):
         required.add("KaraokeStudio-linux.zip")
     if version >= (4, 5, 1):
         required.add("KaraokeStudio-linux.tar.xz")
-    if version >= UPDATER_BOOTSTRAP_SINCE:
-        required.add(BOOTSTRAP_MANIFEST_NAME)
-        required.add(UPDATER_PART_ASSET)
     for name in ("KaraokeStudio-linux.zip", "KaraokeStudio-linux.tar.xz"):
         if name in required:
             required.add(f"{name}.sha256")
+    if version > UPDATER_BOOTSTRAP_AFTER:
+        required.add(BOOTSTRAP_MANIFEST_NAME)
+        required.add(UPDATER_PART_ASSET)
     return required
 
 

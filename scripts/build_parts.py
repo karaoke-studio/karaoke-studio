@@ -94,8 +94,10 @@ LOCAL_MANIFEST_V2_FILENAME = ".installed_manifest_v2.json"
 BOOTSTRAP_MANIFEST_SCHEMA = 3
 UPDATER_PART_ASSET = f"{ASSET_BASE}-updater.zip"
 BOOTSTRAP_MANIFEST_NAME = f"{ASSET_BASE}.json"
-#: 从该版本起随发布产出引导资产（更早的 tag 不要求，便于补同步历史 release）。
-UPDATER_BOOTSTRAP_SINCE = (4, 5, 7)
+#: 4.5.6 是最后一个不带引导资产的版本；之后的发行包都产出它，也据此在
+#: ``sync_cnb_draft.required_assets`` 里列为必需资产（用「严格大于」比较，
+#: 于是 4.5.6.1 / 4.5.7 / 4.6.0 都覆盖，历史 tag 不受影响）。
+UPDATER_BOOTSTRAP_AFTER = (4, 5, 6)
 #: Canonical release tree and its hash index.  Every delivered artifact (app
 #: part, runtime part, full zip, v2 manifest/delta) is derived from this one
 #: tree so a file is materialised/generated exactly once per release.

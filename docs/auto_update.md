@@ -437,7 +437,8 @@ part 资产退役后，主程序不再有“下载 app part 以预热新版 Upda
   4.5.5 起修的根目录/根数据文件问题不再需要连更两次。
 - **维护**：`build_parts.write_updater_bootstrap()` 生成、`verify_updater_bootstrap()`
   自检（zip 只含 Updater.exe、大小/内容哈希/版本一致）；`sync_cnb_draft` 对 schema 3
-  清单按 updater-only 规则校验，并从 `UPDATER_BOOTSTRAP_SINCE` 起把它列为必需资产。
+  清单按 updater-only 规则校验，并从 `UPDATER_BOOTSTRAP_AFTER`（4.5.6 之后）起把它
+  与 updater-only 分包列为必需资产——`4.5.6.1`/`4.5.7`/`4.6.0` 都覆盖，历史 tag 不受影响。
 
 ## 9. 发布 checklist
 
