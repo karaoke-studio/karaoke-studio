@@ -1,4 +1,8 @@
-"""Linux 完整包的包内容驱动安装、符号链接及失败回滚。"""
+"""Linux 完整包的包内容驱动安装、符号链接及失败回滚。
+
+只在 Linux 上执行；CI 由 ``.github/workflows/linux-updater-tests.yml`` 运行
+（Windows 开发机会整文件 skip）。
+"""
 
 from __future__ import annotations
 

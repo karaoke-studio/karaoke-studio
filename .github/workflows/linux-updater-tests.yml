@@ -1,0 +1,46 @@
+name: Linux updater tests
+
+# linux_install 只在 Linux 上有意义，这些用例在开发者 Windows 机器上会整体 skip，
+# 而 release.yml 的 build-linux 只构建不跑测试。这里补一个轻量 job：只装 pytest，
+# 用 --noconftest 跳过需要 PyQt6 的根 conftest。
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/linux-updater-tests.yml"
+      - "krok_helper/updater/**"
+      - "krok_helper/updater_app/**"
+      - "tests/test_linux_full_install.py"
+  push:
+    paths:
+      - ".github/workflows/linux-updater-tests.yml"
+      - "krok_helper/updater/**"
+      - "krok_helper/updater_app/**"
+      - "tests/test_linux_full_install.py"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  linux-install:
+    name: Linux full-package install
+    runs-on: ubuntu-22.04
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install pytest
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install pytest
+
+      # 这些用例只依赖标准库 + krok_helper.messages，不需要 PyQt6 或 SUG submodule。
+      - name: Run the Linux install tests
+        run: python -m pytest --noconftest tests/test_linux_full_install.py -q
