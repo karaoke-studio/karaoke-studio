@@ -117,6 +117,8 @@ from krok_helper.subtitle_render.engine.export.encoder_select import (
     CODEC_H264,
     CODEC_HEVC,
     CPU_PRESETS,
+    DEFAULT_CPU_PRESET,
+    DEFAULT_QUALITY,
     DEFAULT_VIDEO_BITRATE_MBPS,
     ENCODER_AUTO,
     ENCODER_CPU,
@@ -2459,7 +2461,7 @@ class SubtitleRenderWindow(QWidget):
                 crf=self._export_crf_spin.value(),
                 bitrate_mbps=self._export_bitrate_spin.value(),
                 encoding_parallelism=self._export_parallelism_spin.value(),
-                preset=str(self._export_preset_combo.currentData() or "medium"),
+                preset=str(self._export_preset_combo.currentData() or DEFAULT_CPU_PRESET),
                 codec=self._export_codec_value(),
                 output_path=self._export_output_text(),
                 clip_range=getattr(self, "_export_clip_range", None),
@@ -3047,16 +3049,16 @@ class SubtitleRenderWindow(QWidget):
             self._export_codec_combo.setCurrentIndex(
                 max(self._export_codec_combo.findData(codec), 0)
             )
-            preset = local_output.get("preset", "medium")
+            preset = local_output.get("preset", DEFAULT_CPU_PRESET)
             preset_index = self._export_preset_combo.findData(preset)
             if preset_index < 0:
-                preset_index = self._export_preset_combo.findData("medium")
+                preset_index = self._export_preset_combo.findData(DEFAULT_CPU_PRESET)
             self._export_preset_combo.setCurrentIndex(
                 max(preset_index, 0)
             )
-            crf = local_output.get("crf", 18)
+            crf = local_output.get("crf", DEFAULT_QUALITY)
             self._export_crf_spin.setValue(
-                crf if isinstance(crf, int) and 0 <= crf <= 51 else 18
+                crf if isinstance(crf, int) and 0 <= crf <= 51 else DEFAULT_QUALITY
             )
             self._export_bitrate_spin.setValue(
                 normalize_video_bitrate_mbps(local_output.get("bitrate_mbps"))
@@ -10113,7 +10115,7 @@ class SubtitleRenderWindow(QWidget):
                 ),
                 "codec": self._export_codec_value(),
                 "preset": str(
-                    self._export_preset_combo.currentData() or "medium"
+                    self._export_preset_combo.currentData() or DEFAULT_CPU_PRESET
                 ),
                 "crf": int(self._export_crf_spin.value()),
                 "bitrate_mbps": int(self._export_bitrate_spin.value()),
@@ -12016,9 +12018,9 @@ class SubtitleRenderWindow(QWidget):
             self._export_codec_combo.setCurrentIndex(
                 max(self._export_codec_combo.findData(CODEC_H264), 0)
             )
-            preset_index = self._export_preset_combo.findData("medium")
+            preset_index = self._export_preset_combo.findData(DEFAULT_CPU_PRESET)
             self._export_preset_combo.setCurrentIndex(max(preset_index, 0))
-            self._export_crf_spin.setValue(18)
+            self._export_crf_spin.setValue(DEFAULT_QUALITY)
             self._export_bitrate_spin.setValue(DEFAULT_VIDEO_BITRATE_MBPS)
             self._export_parallelism_spin.setValue(0)
             format_index = self._export_format_combo.findData(OUTPUT_FORMAT_MP4)
@@ -12172,8 +12174,8 @@ class SubtitleRenderWindow(QWidget):
                 name_template=self._export_name_template,
                 encoder_mode=str(local_output.get("encoder_mode") or ENCODER_CPU),
                 codec=str(local_output.get("codec") or CODEC_H264),
-                preset=str(local_output.get("preset") or "medium"),
-                crf=local_output.get("crf", 18),
+                preset=str(local_output.get("preset") or DEFAULT_CPU_PRESET),
+                crf=local_output.get("crf", DEFAULT_QUALITY),
                 bitrate_mbps=local_output.get("bitrate_mbps", DEFAULT_VIDEO_BITRATE_MBPS),
                 encoding_parallelism=local_output.get("encoding_parallelism", 0),
                 rgb_composite=self._rgb_composite_check.isChecked(),
@@ -12771,7 +12773,7 @@ class SubtitleRenderWindow(QWidget):
                 crf=self._export_crf_spin.value(),
                 bitrate_mbps=self._export_bitrate_spin.value(),
                 encoding_parallelism=self._export_parallelism_spin.value(),
-                preset=str(self._export_preset_combo.currentData() or "medium"),
+                preset=str(self._export_preset_combo.currentData() or DEFAULT_CPU_PRESET),
                 codec=self._export_codec_value(),
                 gpu_export_enabled=self._gpu_export_check.isChecked(),
                 rgb_composite=self._rgb_composite_check.isChecked(),

@@ -2138,8 +2138,8 @@ class OutputConfig:
     height: int = 1080
     fps: int = 60
     encoder_mode: str = "cpu"
-    crf: int = 18
-    preset: str = "medium"
+    crf: int = 17
+    preset: str = "faster"
     codec: str = "h264"
     output_path: str = ""
 

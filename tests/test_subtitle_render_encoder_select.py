@@ -44,7 +44,7 @@ def test_encoding_parallelism_maps_to_the_selected_encoder(monkeypatch):
 def test_encoder_options_clamp_crf_and_normalize_bad_values():
     options = enc.video_encoder_options("ffmpeg", "bad", crf=99, preset="turbo")
 
-    assert options == ["-c:v", "libx264", "-preset", "medium", "-crf", "51"]
+    assert options == ["-c:v", "libx264", "-preset", "faster", "-crf", "51"]
 
 
 def test_qsv_translates_ui_zero_to_lowest_valid_icq_value():
@@ -215,3 +215,10 @@ def test_explicit_videotoolbox_bitrate_is_independent_of_quality(codec):
             "-c:v", f"{codec}_videotoolbox", "-allow_sw", "0", "-b:v", "25000000",
             *(["-tag:v", "hvc1"] if codec == "hevc" else []),
         ]
+
+
+def test_software_encoding_defaults_to_faster_at_quality_17():
+    assert enc.DEFAULT_CPU_PRESET == "faster"
+    assert enc.DEFAULT_QUALITY == 17
+    assert enc.normalize_cpu_preset("turbo") == "faster"
+    assert enc.normalize_cpu_preset("slow") == "slow"

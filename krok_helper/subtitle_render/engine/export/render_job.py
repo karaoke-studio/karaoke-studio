@@ -6,6 +6,8 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from krok_helper.subtitle_render.engine.export.encoder_select import (
+    DEFAULT_CPU_PRESET,
+    DEFAULT_QUALITY,
     DEFAULT_VIDEO_BITRATE_MBPS,
 )
 from krok_helper.subtitle_render.domain.background import BackgroundSource
@@ -81,8 +83,8 @@ class RenderJob:
     include_audio: bool = True
     """MP4 与透明 MOV 携带音频（背景视频内嵌音轨或独立音频）；PNG 序列无音频。"""
     encoder_mode: str = "cpu"
-    crf: int = 18
-    preset: str = "medium"
+    crf: int = DEFAULT_QUALITY
+    preset: str = DEFAULT_CPU_PRESET
     codec: str = "h264"
     output_format: str = OUTPUT_FORMAT_MP4
     gpu_export_enabled: bool | None = None

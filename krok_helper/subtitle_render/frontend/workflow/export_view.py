@@ -42,6 +42,8 @@ from krok_helper.subtitle_render.engine.export.encoder_select import (
     CODEC_H264,
     CODEC_HEVC,
     CPU_PRESETS,
+    DEFAULT_CPU_PRESET,
+    DEFAULT_QUALITY,
     DEFAULT_VIDEO_BITRATE_MBPS,
     ENCODER_AMF_CQP,
     ENCODER_AMF_QVBR,
@@ -880,8 +882,8 @@ class ExportWorkspaceView(WorkflowLanguageMixin, QWidget):
         preset_combo.setMinimumHeight(32)
         for preset in CPU_PRESETS:
             preset_combo.addItem(preset, userData=preset)
-        preset_combo.setCurrentText("medium")
-        crf_spin = make_export_spin(0, 51, 18, "")
+        preset_combo.setCurrentText(DEFAULT_CPU_PRESET)
+        crf_spin = make_export_spin(0, 51, DEFAULT_QUALITY, "")
         bind(crf_spin.setToolTip, "统一质量值：数值越小画质越高、文件越大；CPU 编码时，18 通常接近视觉无损。"
             "AMD AMF (QVBR) 会在后台换算为对应质量等级，AMD AMF (CQP) 则直接"
             "作为固定量化参数直通；"

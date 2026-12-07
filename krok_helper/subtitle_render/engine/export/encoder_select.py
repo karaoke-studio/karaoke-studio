@@ -87,6 +87,9 @@ _CODEC_ENCODER_NAMES: dict[str, dict[str, str]] = {
     },
 }
 
+DEFAULT_CPU_PRESET = "faster"
+DEFAULT_QUALITY = 17
+
 CPU_PRESETS: tuple[str, ...] = (
     "ultrafast",
     "superfast",
@@ -113,8 +116,8 @@ def normalize_video_codec(codec: str) -> str:
 
 
 def normalize_cpu_preset(preset: str) -> str:
-    """Return a supported x264/x265 preset, falling back to ``medium``."""
-    return preset if preset in CPU_PRESETS else "medium"
+    """Return a supported x264/x265 preset, falling back to the default."""
+    return preset if preset in CPU_PRESETS else DEFAULT_CPU_PRESET
 
 
 def normalize_video_bitrate_mbps(value: object) -> int:

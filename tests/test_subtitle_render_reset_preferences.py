@@ -203,8 +203,10 @@ def test_reset_restores_every_memory_category(
     assert output["name_template"] == DEFAULT_EXPORT_NAME_TEMPLATE
     assert output["encoder_mode"] == "cpu"
     assert output["codec"] == "h264"
-    assert output["preset"] == "medium"
-    assert output["crf"] == 18
+    assert output["preset"] == "faster"
+    assert output["crf"] == 17
+    assert window._export_preset_combo.currentData() == "faster"
+    assert window._export_crf_spin.value() == 17
     # 恢复默认后，保存的码率和当前控件均为 10 Mbps。
     assert output["bitrate_mbps"] == 10
     assert window._export_bitrate_spin.value() == 10

@@ -2886,7 +2886,8 @@ def test_window_shell_components_present(qapp, monkeypatch):
     assert win._export_stop_button.isEnabled() is False
     assert win._export_encoder_combo is not None
     assert win._export_preset_combo is not None
-    assert win._export_crf_spin.value() == 18
+    assert win._export_crf_spin.value() == 17
+    assert win._export_preset_combo.currentData() == "faster"
     assert isinstance(win._bottom_navigation, WorkspaceSwitcher)
     assert isinstance(win._export_dir_edit, LineEdit)
     assert isinstance(win._export_name_edit, LineEdit)
