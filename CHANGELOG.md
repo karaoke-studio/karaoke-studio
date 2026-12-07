@@ -10,6 +10,39 @@
 
 ---
 
+## [4.5.6] — 2026-12-07
+
+<span style="color:#d64545"><b>Lin-K/SUG 反馈交流群 QQ 1108437280</b></span>
+
+字幕视频导出明显加快：Skia 改为多线程渲染，MP4 默认直接在 YUV 4:2:0 下合成字幕，软件编码默认改用更快的预设。本版也修复了 Linux/macOS 低性能设备上导出失败的问题。
+
+### 新增功能
+
+- **导出页新增「测出最佳渲染线程数，优化后续导出…」**。用当前工程和导出设置测试同一段歌词，测出的最佳渲染线程数保存在本机，之后导出相同设置时直接使用。测速可能需要几分钟。[@凛夜](https://github.com/Myosotis11037)
+- **导出页新增「编码并行度」**，可以指定编码器使用的线程或并行数，默认「自动」。[@凛夜](https://github.com/Myosotis11037)
+- **软件编码新增「faster（快速优化）」预设**，质量值可以填 0.5 一档（如 16.5）。[@凛夜](https://github.com/Myosotis11037)
+- **导出页新增「MP4 在 RGB 下合成字幕（较慢）」**，开启后恢复旧版先在 RGB 下合成再转换的做法。[@凛夜](https://github.com/Myosotis11037)
+
+### 特性改变
+
+- **Skia 导出改为多线程渲染**，线程数按渲染和编码的速度自动增减，每次调整都会写进导出日志。渲染下一段画面时不再等待上一段写完。[@凛夜](https://github.com/Myosotis11037)
+- **MP4 默认直接在 YUV 4:2:0 下合成字幕**，导出更快。只有很细的彩色描边边缘会有轻微色差。PNG 序列和透明 MOV 仍在 RGB 下合成。[@凛夜](https://github.com/Myosotis11037)
+- **软件编码默认改为「faster（快速优化）」、质量值 16.5**。在测试工程上编码速度约为原来 medium/18 的 1.8 倍，画质不低于原来，文件略大。仍是旧默认值 medium/18 的设置会自动改为新默认；手动选过其他值的保持不变。[@凛夜](https://github.com/Myosotis11037)
+- **NVIDIA 硬件编码的画质与软件编码对齐**。同一质量值下 NVENC 原先画质高出很多、文件约大七成；现在自动加 5.5 换算，并改用 p5 预设，文件明显变小，画质与软件编码相当。[@凛夜](https://github.com/Myosotis11037)
+
+### 修复项目
+
+- 修复 Linux/macOS 上渲染快于写入时，Skia 导出因共享帧被提前释放而失败的问题。[@clannadFurukawanagisa](https://github.com/clannadFurukawanagisa) [@凛夜](https://github.com/Myosotis11037)
+- 修复同时分离人声和伴奏时，同一模型对整首歌推理两次、进度条中途归零的问题。分离失败时，应用日志也会记录原因。[@凛夜](https://github.com/Myosotis11037)
+- 修复修改全局样式后，已命名的标题配色、角色和布局方案跟着变化的问题。[@凛夜](https://github.com/Myosotis11037)
+- 修复连词注音组已有逐字时间时，开启「正文按注音字符切分（N3 式）」不生效的问题。[@凛夜](https://github.com/Myosotis11037)
+- 修复视频链接解析时没有使用设置里的 FFmpeg 位置的问题。[@凛夜](https://github.com/Myosotis11037)
+- 修复缺少编码信息的视频格式在下载列表中被漏掉的问题。[@凛夜](https://github.com/Myosotis11037)
+
+本版贡献者：凛夜（@Myosotis11037）、@clannadFurukawanagisa
+
+---
+
 ## [4.5.5] — 2026-12-06
 
 <span style="color:#d64545"><b>Lin-K/SUG 反馈交流群 QQ 1108437280</b></span>
