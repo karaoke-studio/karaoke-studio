@@ -30,6 +30,10 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          # krok_helper/__init__.py 会安装 SUG 目录探针（import strange_uta_game），
+          # 没有 submodule 时连 import 都过不去。
+          submodules: recursive
 
       - name: Set up Python
         uses: actions/setup-python@v5
@@ -41,6 +45,6 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install pytest
 
-      # 这些用例只依赖标准库 + krok_helper.messages，不需要 PyQt6 或 SUG submodule。
+      # 这些用例只依赖标准库 + krok_helper.messages，不需要 PyQt6（根 conftest 才需要）。
       - name: Run the Linux install tests
         run: python -m pytest --noconftest tests/test_linux_full_install.py -q
