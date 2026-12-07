@@ -283,8 +283,10 @@ part 资产退役后，主程序不再有“下载 app part 以预热新版 Upda
   `build_parts.FIRST_LEGACY_FREE_VERSION` 版本闸自动停发（判定与残余风险见 §8.1
   末尾）。更新器名 `Updater.exe` 同样不可改。（2026-09 起新版主程序固定传新名、
   Updater 在新名会话成功后清理本地旧名副本，活跃安装已收敛到新名。）
-- **全量回退路径必须回写包内全部根目录 EXE**（包内主程序名 + `krok_subtitle_renderer.exe`
-  GPU sidecar），不只回写 `--app-exe` 指定的那一个。**前置校验必备项为新名主程序
+- **全量回退路径以包内容为准**：包内每个顶层目录整目录镜像（旧目录 rename 成
+  `<name>.old` 后 copytree，旧版多出来的文件随备份回收），包内每个顶层文件
+  （主程序、GPU sidecar、`icudtl.dat`、app-local VC++ 运行时等）都 rename-first 覆写；
+  包里没有的根条目属于用户，既不删除也不覆盖。**前置校验必备项为新名主程序
   与 sidecar**（4.3.0 起的 Updater；此前已发布的 Updater 还把旧名副本算作必备，
   因此 4.3.x 及之前的包必须继续带旧名）——包里缺任何一个都按损坏包拒绝，不触碰磁盘。
   2026-12-05 起 Direct2D sidecar 不再是必备项，为它随旧渲染器退役停发做准备（见 §8.2）；
@@ -397,7 +399,8 @@ part 资产退役后，主程序不再有“下载 app part 以预热新版 Upda
 - **放宽**：自 2026-12-05 的 Updater 起，它不再是必备项。随包期间照常回写；包里
   不再带它时，`_remove_retired_root_files` 按 `RETIRED_ROOT_FILES` 把安装里的旧副本删掉
   （删除失败改名为 `.old`，不影响更新结果），不会留下旧 schema sidecar 组成混合安装。
-  只处理列表里的名字，不碰根目录其他文件。
+  只处理列表里的名字，不碰根目录其他文件；增量/「已是最新」路径没有全量包可对照，
+  由启动钩子按 `_internal/.installed_manifest_v2.json` 的文件表复核后再删。
 - **增量路径无需改动**：签名差分索引的 `removed` 会删掉不再发布的文件。
 - **旧 Updater 怎么过**：退役版本的包里继续放一个同名占位 exe（约 100 KB，启动即退出），
   让放宽之前的旧 Updater 全量校验照常通过；新 Updater 会把占位写进安装，也不再依赖它。

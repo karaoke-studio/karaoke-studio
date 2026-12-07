@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import logging
 from pathlib import Path
 
@@ -1550,11 +1551,15 @@ def test_full_update_replaces_root_qml_module(tmp_path: Path, monkeypatch: pytes
     (stale / "removed_in_new.txt").write_bytes(b"stale")
     (app_dir / "_internal").mkdir()
     (app_dir / "Lin-K Lyrics.exe").write_bytes(b"old")
+    # 包外的根条目属于用户，更新不得触碰。
     (app_dir / "user-data").mkdir()
     (app_dir / "user-data" / "keep.txt").write_bytes(b"mine")
+    (app_dir / "user-note.txt").write_bytes(b"mine")
     _full_package_with_qml(new_root, b"new-dll")
-    (new_root / "user-data").mkdir()
-    (new_root / "user-data" / "keep.txt").write_bytes(b"package")
+    # 包内新增的目录/根文件同样必须落位：写入以包内容为准，不再需要白名单。
+    (new_root / "extra-dir").mkdir()
+    (new_root / "extra-dir" / "new.txt").write_bytes(b"new")
+    (new_root / "extra-data.bin").write_bytes(b"new-data")
     monkeypatch.setattr(workbench_updater, "_original_apply_update", _copy_app_exe)
 
     ok, err = workbench_updater._apply_workbench_update(
@@ -1568,8 +1573,42 @@ def test_full_update_replaces_root_qml_module(tmp_path: Path, monkeypatch: pytes
     assert not (module / "removed_in_new.txt").exists()
     # 旧目录留作 qml.old，由下次启动的 _cleanup_old_files 回收。
     assert (app_dir / "qml.old" / "Krok" / "SubtitleSkia" / "subtitle_skia_preview.dll").read_bytes() == b"old-dll"
-    # 不认识的根目录不写，避免覆盖用户数据。
+    # 包内顶层目录与根文件一律落地，不再按白名单过滤。
+    assert (app_dir / "extra-dir" / "new.txt").read_bytes() == b"new"
+    assert (app_dir / "extra-data.bin").read_bytes() == b"new-data"
+    # 包外根条目（文件与目录）属于用户，原样保留。
     assert (app_dir / "user-data" / "keep.txt").read_bytes() == b"mine"
+    assert (app_dir / "user-note.txt").read_bytes() == b"mine"
+
+
+@pytest.mark.skipif(not workbench_updater._IS_WINDOWS, reason="RETIRED_ROOT_FILES 只在 Windows 非空")
+def test_startup_retired_cleanup_follows_local_file_table(tmp_path: Path) -> None:
+    """增量/「已是最新」路径按本地清单复核：仍随包发布的保留，已停发的删除。"""
+
+    app_dir = tmp_path / "app"
+    internal = app_dir / "_internal"
+    internal.mkdir(parents=True)
+    retired = workbench_updater.RETIRED_ROOT_FILES[0]
+    log = logging.getLogger("sug.updater")
+    manifest = internal / workbench_updater.LOCAL_V2_MANIFEST_NAME
+
+    def run() -> None:
+        workbench_updater._remove_retired_root_files_on_startup(app_dir, "_internal", log)
+
+    # 无本地清单：无法证明该文件已停发，保留（留给下一次全量更新处理）。
+    (app_dir / retired).write_bytes(b"old")
+    run()
+    assert (app_dir / retired).is_file()
+
+    # 清单仍列出该文件：当前版本照常随包发布，保留。
+    manifest.write_text(json.dumps({"files": {retired: {"sha256": "0" * 64, "size": 3}}}), encoding="utf-8")
+    run()
+    assert (app_dir / retired).is_file()
+
+    # 清单不再列出：删除。
+    manifest.write_text(json.dumps({"files": {}}), encoding="utf-8")
+    run()
+    assert not (app_dir / retired).exists()
 
 
 @pytest.mark.skipif(not workbench_updater._IS_WINDOWS, reason="Linux 走 linux_install 的 QML 逐文件替换")

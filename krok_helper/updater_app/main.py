@@ -1004,15 +1004,13 @@ REQUIRED_ROOT_PAYLOAD = (
     if _IS_WINDOWS
     else (PRIMARY_APP_EXE_NAME, SKIA_RENDERER_EXE_NAME)
 )
-#: 曾随包分发、可能被停发的根目录产品文件：全量包不再带它时从安装里删除。
+#: 曾随包分发、可能被停发的根目录产品文件：全量包不再带它时从安装里删除，
+#: 增量/「已是最新」路径由启动钩子按本地文件表复核
+#: （见 ``_remove_retired_root_files_on_startup``）。目录不需要登记——包内目录
+#: 整目录镜像，旧内容随备份目录一起回收。
 RETIRED_ROOT_FILES = (NATIVE_RENDERER_EXE_NAME,) if _IS_WINDOWS else ()
-#: 根目录里不以 .exe 结尾、但属于产品的文件。
-ROOT_DATA_FILES = frozenset(
-    {SKIA_ICU_DATA_NAME, *ROOT_VC_RUNTIME_NAMES} if _IS_WINDOWS else {SKIA_RENDERER_EXE_NAME}
-)
-#: 根目录里除 _internal 外属于产品、需要整目录替换的子目录（Skia QML 预览模块）。
-#: Linux 走 linux_install 的逐文件替换，不经过这里。
-ROOT_PAYLOAD_DIRS = frozenset({"qml"} if _IS_WINDOWS else ())
+#: 本地已安装文件表（v2 清单）；启动钩子用它判断某个根文件是否仍随包发布。
+LOCAL_V2_MANIFEST_NAME = ".installed_manifest_v2.json"
 
 
 def _close_logger_handlers(logger: logging.Logger) -> None:
@@ -1155,7 +1153,7 @@ def _cleanup_workbench_temp_workdir(work_dir, keep_parts_version: str = "") -> N
 
 
 def _replace_root_payload_file(source: Path, app_dir: Path, log) -> tuple[bool, str]:
-    """rename-first 替换一个根目录 EXE。
+    """rename-first 替换一个根目录文件。
 
     Windows 允许 rename 运行中的 exe、不允许 delete/overwrite：先把旧文件挪成
     ``.old`` 再写入新文件，即使旧进程仍占着旧镜像也能让新文件落位。残留的
@@ -1217,7 +1215,7 @@ def _replace_root_payload_file(source: Path, app_dir: Path, log) -> tuple[bool, 
 
 
 def _replace_root_payload_dir(source: Path, app_dir: Path, log) -> tuple[bool, str]:
-    """整目录替换一个根目录产品子目录（如 ``qml``）。
+    """整目录替换一个包内顶层目录（如 ``qml``），旧内容随 ``.old`` 回收。
 
     与 ``_internal`` 同口径：旧目录先 rename 成 ``<name>.old``（Windows 允许
     rename 被占用文件所在的目录），再复制新目录；复制失败时删掉半成品并恢复
@@ -1479,34 +1477,69 @@ def _cleanup_part_backup_residue(app_dir, log) -> None:
             )
 
 
-def _remove_retired_root_files(app_dir: Path, new_root: Path, log) -> None:
-    """Delete root product files that the new full package no longer ships.
+def _delete_retired_root_file(app_dir: Path, name: str, log) -> None:
+    """尽力删除一个已停发的根文件；被占用时改名 ``.old`` 交给下次清理。"""
 
-    Only names in ``RETIRED_ROOT_FILES`` are touched, never unknown files. A
-    file still held open is renamed to ``.old`` for the next cleanup; neither
-    outcome fails the update, because the new package already works without it.
+    target = Path(app_dir) / name
+    if not _path_lexists(target):
+        return
+    try:
+        # A plain attempt: no lock diagnostics or recovery dialog for a file
+        # the new install no longer needs.
+        target.unlink()
+        log.info("已停发的 %s 已从安装中删除", name)
+        return
+    except OSError as exc:
+        log.warning("删除已停发的 %s 失败，改为重命名: %s", name, exc)
+    backup = target.with_name(name + ".old")
+    try:
+        if _path_lexists(backup):
+            backup.unlink()
+        os.rename(str(target), str(backup))
+        log.info("已停发的 %s 被占用，已重命名为 .old 等待下次清理", name)
+    except OSError as exc:
+        log.warning("已停发的 %s 无法删除或重命名（不影响更新结果）: %s", name, exc)
+
+
+def _remove_retired_root_files(app_dir: Path, new_root: Path, log) -> None:
+    """全量安装后删除新包不再随包发布的根文件（``RETIRED_ROOT_FILES``）。
+
+    Only names in ``RETIRED_ROOT_FILES`` are touched, never unknown files; a
+    name the package still ships is kept.
     """
 
     for name in RETIRED_ROOT_FILES:
-        target = Path(app_dir) / name
-        if (Path(new_root) / name).exists() or not _path_lexists(target):
+        if (Path(new_root) / name).exists():
             continue
-        try:
-            # A plain attempt: no lock diagnostics or recovery dialog for a file
-            # the new install no longer needs.
-            target.unlink()
-            log.info("全量包不再包含 %s，已从安装中删除", name)
+        _delete_retired_root_file(app_dir, name, log)
+
+
+def _installed_file_table(app_dir: Path, internal_name: str = "_internal"):
+    """读取本地 v2 清单的文件表；缺失或损坏时返回 ``None``。"""
+
+    path = Path(app_dir) / internal_name / LOCAL_V2_MANIFEST_NAME
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    files = data.get("files") if isinstance(data, dict) else None
+    return files if isinstance(files, dict) else None
+
+
+def _remove_retired_root_files_on_startup(app_dir, internal_name, log) -> None:
+    """启动钩子：增量/「已是最新」路径没有全量包可对照，改用本地文件表判断。
+
+    清单仍列出该名字 → 当前版本照常随包发布，保留；清单不存在（例如从旧
+    Updater 升上来的安装）→ 不做任何删除，留给下一次全量更新处理。
+    """
+
+    files = _installed_file_table(app_dir, internal_name)
+    if files is None:
+        return
+    for name in RETIRED_ROOT_FILES:
+        if name in files:
             continue
-        except OSError as exc:
-            log.warning("删除已停发的 %s 失败，改为重命名: %s", name, exc)
-        backup = target.with_name(name + ".old")
-        try:
-            if _path_lexists(backup):
-                backup.unlink()
-            os.rename(str(target), str(backup))
-            log.info("已停发的 %s 被占用，已重命名为 .old 等待下次清理", name)
-        except OSError as exc:
-            log.warning("已停发的 %s 无法删除或重命名（不影响更新结果）: %s", name, exc)
+        _delete_retired_root_file(app_dir, name, log)
 
 
 def _apply_workbench_update(app_dir, app_exe, internal_name, new_root, log):
@@ -1590,8 +1623,10 @@ def _apply_workbench_update(app_dir, app_exe, internal_name, new_root, log):
         )
         return ok, error
 
-    # 原版 apply_update 只回写 app_exe + _internal + Updater 自更新；其余根目录
-    # EXE（另一份主程序名、GPU sidecar）在这里补齐，全部成功才算更新成功。
+    # 包内容驱动：全量包里出现的每个顶层目录都整目录镜像（旧目录 rename 成
+    # <name>.old，新目录 copytree，旧版多出来的文件随备份回收），每个顶层文件都
+    # rename-first 覆写。只有「包里没有」的根条目属于用户，绝不触碰；已停发的
+    # 根文件由 RETIRED_ROOT_FILES 显式删除。
     handled = {
         app_exe,
         internal_name,
@@ -1606,29 +1641,16 @@ def _apply_workbench_update(app_dir, app_exe, internal_name, new_root, log):
         if entry.name in handled:
             continue
         if entry.is_dir():
-            if entry.name not in ROOT_PAYLOAD_DIRS:
-                log.warning("全量包根目录存在未识别目录，跳过: %s", entry.name)
-                continue
-            # The Skia QML module lives outside _internal; skipping it left a
-            # stale module after every full install, which then failed every v2
-            # delta preflight and forced the next update back to full.
             ok, error = _replace_root_payload_dir(entry, app_dir, log)
-            if not ok:
-                return False, error
-            continue
-        if not entry.name.lower().endswith(".exe") and entry.name not in ROOT_DATA_FILES:
-            # 根目录按约定只有产品 EXE（build_windows.bat 校验）；其余文件不
-            # 认识就不写，避免误覆盖将来可能出现的用户数据。
-            log.warning("全量包根目录存在未识别文件，跳过: %s", entry.name)
-            continue
-        ok, error = _replace_root_payload_file(entry, app_dir, log)
+        else:
+            ok, error = _replace_root_payload_file(entry, app_dir, log)
         if not ok:
             return False, error
     _remove_retired_root_files(app_dir, new_root, log)
     # A full package replaced the whole tree; any v2 local state from an older
     # partial install is stale and must not drive the next chain preflight.
     try:
-        (app_dir / internal_name / ".installed_manifest_v2.json").unlink()
+        (app_dir / internal_name / LOCAL_V2_MANIFEST_NAME).unlink()
     except OSError:
         pass
     return True, ""
@@ -1671,6 +1693,9 @@ def _launch_main_app_workbench(app_dir, app_exe, log) -> bool:
     # （详见 _cleanup_part_backup_residue），只有本兜底能覆盖「下次更新不含
     # 该文件」的所有路径。
     _cleanup_part_backup_residue(app_dir, log)
+    # 已停发的根文件同样在此复核：增量路径不经过全量安装，只有本地文件表
+    # 能说明当前版本是否还随包发布它。
+    _remove_retired_root_files_on_startup(app_dir, "_internal", log)
     return True
 
 
