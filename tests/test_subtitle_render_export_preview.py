@@ -454,6 +454,39 @@ def test_export_workspace_reports_user_actions_through_its_contract(qapp):
         qapp.processEvents()
 
 
+def test_export_numeric_fields_ignore_mouse_wheel(qapp):
+    """Scrolling over quality / bitrate / parallelism must not change their values."""
+    from PyQt6.QtCore import QPointF, Qt
+    from PyQt6.QtGui import QWheelEvent
+
+    view = ExportWorkspaceView(fps_options=(60,), gpu_preview_checked=True)
+    controls = view.controls
+    try:
+        view.resize(980, 648)
+        view.show()
+        controls.bitrate_spin.show()
+        qapp.processEvents()
+        fields = (controls.crf_spin, controls.bitrate_spin, controls.encoding_parallelism_spin)
+        for field in fields:
+            field.setEnabled(True)
+            field.setFocus()
+            before = field.value()
+            for delta in (120, -120):
+                center = QPointF(field.rect().center())
+                event = QWheelEvent(
+                    center, QPointF(field.mapToGlobal(center.toPoint())), QPoint(0, 0),
+                    QPoint(0, delta), Qt.MouseButton.NoButton, Qt.KeyboardModifier.NoModifier,
+                    Qt.ScrollPhase.NoScrollPhase, False,
+                )
+                qapp.sendEvent(field, event)
+                assert not event.isAccepted()
+                assert field.value() == before
+    finally:
+        view.close()
+        view.deleteLater()
+        qapp.processEvents()
+
+
 def test_export_language_switch_preserves_format_draft_and_monitor(qapp, monkeypatch):
     from PyQt6.QtCore import QEvent, QTranslator
     from krok_helper import localization

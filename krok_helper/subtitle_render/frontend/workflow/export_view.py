@@ -73,6 +73,7 @@ from krok_helper.subtitle_render.frontend.widgets.theme import (
     themed,
 )
 from krok_helper.subtitle_render.frontend.preview.player_window import AspectRatioBox
+from krok_helper.subtitle_render.frontend.properties.controls.inputs import NoWheelSpinBox
 from krok_helper.subtitle_render.frontend.widgets.canvas_preset import (
     CanvasSizePresetController,
 )
@@ -162,8 +163,11 @@ def make_export_spin(
     value: int,
     suffix: str,
 ) -> FluentSpinBox:
-    """Build an export numeric field with the established dimensions."""
-    spin = FluentSpinBox()
+    """Build an export numeric field with the established dimensions.
+
+    The wheel scrolls the page instead of changing the value.
+    """
+    spin = NoWheelSpinBox()
     spin.setRange(minimum, maximum)
     spin.setValue(value)
     spin.setSuffix(suffix)
@@ -184,6 +188,10 @@ class QualitySpinBox(FluentDoubleSpinBox):
 
     def textFromValue(self, value: float) -> str:  # noqa: N802
         return f"{round(value, 1):g}"
+
+    def wheelEvent(self, event) -> None:  # noqa: N802 - Qt API
+        # Scrolling the export page must not change the quality value.
+        event.ignore()
 
 
 class ExportSizeEdit(FluentLineEdit):
