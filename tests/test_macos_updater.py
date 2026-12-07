@@ -46,7 +46,7 @@ def test_macos_routes_to_native_backend_without_windows_launcher(monkeypatch):
     called = []
     host = SimpleNamespace(_active_update_task_labels=lambda: [],
                            _launch_macos_updater=lambda result, settings: called.append((result, settings)))
-    settings = UpdaterSettings(source_order=["cnb", "github", "gh-proxy"])
+    settings = UpdaterSettings(source_order=["cnb", "github"])
     result = SimpleNamespace(release=object(), download_candidates=[("cnb", "url")])
     monkeypatch.setattr(sys, "platform", "darwin")
     KrokHelperQtApp._launch_workbench_updater(host, result, settings)

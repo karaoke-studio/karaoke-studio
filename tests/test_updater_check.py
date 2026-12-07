@@ -192,7 +192,7 @@ def test_fetch_releases_since_relays_to_next_source(monkeypatch) -> None:
         )
 
     monkeypatch.setattr(worker.http_client, "get_json", fake_get_json)
-    releases, _ = fetch_releases_since("3.0.0", UpdaterSettings())
+    releases, _ = fetch_releases_since("3.0.0", UpdaterSettings(source_order=["github", "cnb"]))
     assert len(calls) == 2 and calls[1] == CNB_INDEX_URL
     assert [r.version for r in releases] == ["9.0.0"]
 
@@ -220,9 +220,7 @@ def _cnb_index() -> dict:
 @pytest.mark.parametrize("cnb_first", [False, True])
 def test_cnb_checks_version_and_history_in_one_request(monkeypatch, cnb_first):
     """GitHub 不通时只等它一次；CNB 优先时整个检查零 GitHub 请求。"""
-    settings = UpdaterSettings()
-    if cnb_first:
-        settings.source_order = ["cnb", "github", "gh-proxy"]
+    settings = UpdaterSettings(source_order=["cnb", "github"] if cnb_first else ["github", "cnb"])
     calls = []
 
     def fake_get_json(url, **kwargs):
@@ -248,7 +246,7 @@ def test_cnb_checks_version_and_history_in_one_request(monkeypatch, cnb_first):
 ])
 def test_invalid_cnb_index_tries_github(monkeypatch, changes):
     """旧版、损坏或非正式的 CNB 索引应按顺序切到 GitHub。"""
-    settings = UpdaterSettings(source_order=["cnb", "github", "gh-proxy"])
+    settings = UpdaterSettings(source_order=["cnb", "github"])
 
     def fake_get_json(url, **kwargs):
         payload = {**_cnb_index(), **changes} if url == CNB_INDEX_URL else {"tag_name": "v9.0.0"}
@@ -345,14 +343,11 @@ def test_do_check_carries_primary_sha256_for_updater(monkeypatch) -> None:
 
 
 def test_build_api_list_urls_covers_all_sources() -> None:
-    from krok_helper.updater.sources import GH_PROXY_PREFIXES
-
-    urls = build_api_list_urls(["github", "ghproxy"])
+    urls = build_api_list_urls(["github", "ghproxy", "gh-proxy"])
     assert urls[0][1] == "https://api.github.com/repos/karaoke-studio/karaoke-studio/releases?per_page=100"
     assert urls[1] == ("cnb", CNB_INDEX_URL)
-    assert all("releases?per_page=100" in url for source, url in urls if source != "cnb")
-    # 失效源 id 被过滤兜底；gh-proxy 按镜像节点逐个展开
-    assert len(urls) == 2 + len(GH_PROXY_PREFIXES)
+    # 已下线的源 id 被过滤兜底，只剩 GitHub 与 CNB
+    assert len(urls) == 2
 
 
 # ── SourceTrialRunner ────────────────────────────────────────────────

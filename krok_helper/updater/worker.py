@@ -240,7 +240,7 @@ def _build_check_error(attempts: list[tuple[SourceId, str, str]]) -> str:
     最常见的失败是 ``api.github.com`` 的 403 限流（代理出口 IP 共享，未认证
     额度 60 次/小时被打满），这与"网络不通"完全是两回事，需要单独提示。
     """
-    if any("403" in err for sid, _url, err in attempts if sid in ("github", "gh-proxy")):
+    if any("403" in err for sid, _url, err in attempts if sid == "github"):
         return UpdateStatus(
             "GitHub 访问频率超限：代理出口 IP 的未认证 API 配额（60 次/小时）已用尽。"
             "这通常是机场共享节点导致，请稍后重试或更换代理节点后再试。"

@@ -28,11 +28,11 @@ def test_open_update_dialogs_keep_source_ids_notes_and_progress(qapp, monkeypatc
 
     notes = "发现新版本"
     release = SimpleNamespace(version="6.7.8", published_at="2030-01-02", body=notes, html_url="", assets=[])
-    prompt = WorkbenchUpdateDialog(release, local_version="1.2.3", source_order=["cnb", "github", "gh-proxy"])
-    order = UpdateSourceOrderDialog(["github", "cnb", "gh-proxy"])
+    prompt = WorkbenchUpdateDialog(release, local_version="1.2.3", source_order=["github", "cnb"])
+    order = UpdateSourceOrderDialog(["github", "cnb"])
     progress = UpdateProgressWindow()
     try:
-        prompt.source_picker.setCurrentIndex(2)
+        prompt.source_picker.setCurrentIndex(1)
         prompt.remember_check.setChecked(True)
         order.order_list.setCurrentRow(1)
         order._move_selected(-1)
@@ -45,7 +45,7 @@ def test_open_update_dialogs_keep_source_ids_notes_and_progress(qapp, monkeypatc
             for window in (prompt, order, progress):
                 qapp.sendEvent(window, QEvent(QEvent.Type.LanguageChange))
             assert prompt.findChild(QTextBrowser).toPlainText() == notes
-            assert prompt.remember_check.isChecked() and prompt.source_picker.currentData() == "gh-proxy"
+            assert prompt.remember_check.isChecked() and prompt.source_picker.currentData() == "cnb"
             assert order.order_list.currentRow() == 0
             assert order.order_list.item(0).data(Qt.ItemDataRole.UserRole) == "cnb"
             assert order.windowTitle() == localization.tr("Updater", "更新源优先级") != "更新源优先级"
@@ -67,7 +67,7 @@ def test_open_update_dialogs_keep_source_ids_notes_and_progress(qapp, monkeypatc
         qapp.sendEvent(progress, QEvent(QEvent.Type.LanguageChange))
         assert progress._status.text() == notes
         prompt._choose_update()
-        assert prompt.source_order == ["gh-proxy", "cnb", "github"]
+        assert prompt.source_order == ["cnb", "github"]
     finally:
         for window in (prompt, order, progress):
             window.close()
@@ -426,13 +426,13 @@ def test_update_prompt_applies_source_only_on_confirmation(qapp, monkeypatch, ac
     opened = []
     monkeypatch.setattr(dialogs.QDesktopServices, "openUrl", lambda url: opened.append(url.toString()) or True)
     monkeypatch.setattr(settings_module, "save_app_settings", lambda data: None)
-    preferred = ["cnb", "gh-proxy", "github"]
-    draft = UpdaterSettings(source_order=["gh-proxy", "github", "cnb"], proxy_mode="off",
+    preferred = ["cnb", "github"]
+    draft = UpdaterSettings(source_order=["github", "cnb"], proxy_mode="off",
                             last_check_at=42, last_seen_version="8.0")
-    candidates = [("gh-proxy", "node-a"), ("gh-proxy", "node-b"), ("github", "direct"), ("cnb", "mirror")]
+    candidates = [("github", "direct-a"), ("github", "direct-b"), ("cnb", "mirror")]
     result = CheckResult(ok=True, has_update=True, release=SimpleNamespace(
         version="8.0", tag="v8.0", published_at="", body="", html_url="", assets=[],
-    ), primary_url="node-a", primary_source="gh-proxy", primary_sha256="digest", download_candidates=candidates)
+    ), primary_url="direct-a", primary_source="github", primary_sha256="digest", download_candidates=candidates)
     host = QWidget()
     host.settings = SimpleNamespace(updater=UpdaterSettings().to_payload())
     launched = []

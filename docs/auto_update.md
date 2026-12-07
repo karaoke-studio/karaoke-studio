@@ -107,7 +107,7 @@ Ed25519 发布签名配置见
 ## 3. 配置项
 
 更新设置保存在工作台 `settings.json` 的 `updater` 节点。旧配置缺字段时会与默认值
-合并，无需迁移：
+合并；更新源顺序另有一次性迁移（见下文 `source_order_revision`）：
 
 ```json
 {
@@ -115,7 +115,8 @@ Ed25519 发布签名配置见
     "enabled": true,
     "check_on_startup": true,
     "min_check_interval_hours": 8,
-    "source_order": ["github", "cnb", "gh-proxy"],
+    "source_order": ["cnb", "github"],
+    "source_order_revision": 1,
     "proxy": {
       "mode": "system",
       "manual_url": ""
@@ -130,7 +131,10 @@ Ed25519 发布签名配置见
 - `enabled`：自动更新总开关。
 - `check_on_startup`：是否在启动时检查。
 - `min_check_interval_hours`：启动检查防抖时间；默认 8 小时，设为 0 关闭防抖。
-- `source_order` 保存检查和下载的先后顺序。旧版默认配置升级后，CNB 排在 GitHub 直连与代理之间。之前已把代理调到首位的用户，升级后仍优先使用代理。
+- `source_order` 保存检查和下载的先后顺序，默认 CNB → GitHub。
+- `source_order_revision`：更新源顺序的设置版本。gh-proxy 源下线时（2026-12）引入，
+  缺失或低于当前值的旧配置在加载时把 `source_order` 一次性改成 CNB → GitHub 并写回，
+  其他更新设置不变；此后用户再调整的顺序照常保留。
 - `proxy.mode`：`off` / `system` / `auto` / `manual`。
 - `proxy.manual_url`：手动代理地址；省略 scheme 时自动补 `http://`。
 - `skipped_version`：用户选择跳过的版本。
@@ -143,11 +147,12 @@ Ed25519 发布签名配置见
 
 | ID | 说明 |
 |---|---|
-| `github` | GitHub 官方 API 与 Release 附件直连 |
 | `cnb` | 腾讯 CNB 上的凛K分发仓库，国内用户推荐 |
-| `gh-proxy` | GitHub 代理，按内置节点顺序尝试 |
+| `github` | GitHub 官方 API 与 Release 附件直连 |
 
-例如，选择 CNB 并记住后，默认顺序变为 CNB → GitHub 直连 → GitHub 代理。
+gh-proxy 代理源已于 2026-12 从更新源中移除，旧配置里的 `gh-proxy` / `ghproxy` /
+`ghproxy-net` 加载时被过滤。（音频分离运行环境的 GitHub 直链下载仍按
+`krok_helper.network.GH_PROXY_PREFIXES` 接力，与更新源无关。）
 CNB 的版本号、更新说明及附件摘要来自公开的 [Latest 更新索引](https://cnb.cool/lin-k-lyrics/lin-k-releases/-/releases/latest/download/update-index.json)，客户端无需登录。
 确认版本后，清单、增量包和完整包都使用带该版本标签的下载地址，以免下载期间发布新版本时混用两个版本的文件。
 

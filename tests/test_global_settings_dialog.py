@@ -220,6 +220,22 @@ def test_application_update_controls_use_setting_cards(monkeypatch) -> None:
     host.close()
 
 
+def test_card_height_recovers_after_narrow_first_measurement() -> None:
+    """构造期卡宽很窄时量出的多行标题高度，不能在拿到真实宽度后残留。"""
+    app = QApplication.instance() or QApplication([])
+    card = settings_page.SettingCard(settings_page.FIF.MOVE, "更新源优先级", "腾讯 CNB（国内推荐） → GitHub Release（官方）")
+    card.resize(100, card.height())
+    settings_page.relax_setting_card_height(card)
+    assert card.titleLabel.minimumHeight() > card.titleLabel.fontMetrics().height()
+
+    settings_page.relax_setting_card_height(card, available_width=740)
+
+    assert card.titleLabel.minimumHeight() == card.titleLabel.fontMetrics().height()
+    assert card.height() == 70
+    card.close()
+    app.processEvents()
+
+
 @pytest.fixture
 def ui_font_catalog(monkeypatch):
     monkeypatch.setattr(settings_page, "QFontDatabase", SimpleNamespace(
@@ -356,7 +372,7 @@ def test_saved_source_in_update_prompt_syncs_open_settings_page(qapp, monkeypatc
 
     host = _SettingsHost()
     dialogs = settings_page.SettingsDialogs(host=host, parent=host)
-    preferred = ["cnb", "github", "gh-proxy"]
+    preferred = ["github", "cnb"]
     monkeypatch.setattr(settings_module, "save_app_settings", lambda _: None)
 
     def change_source_while_page_is_open(dialog):
@@ -366,7 +382,7 @@ def test_saved_source_in_update_prompt_syncs_open_settings_page(qapp, monkeypatc
         dialogs.source_order_saved.emit(preferred)
         card = next(card for card in dialog.findChildren(settings_page.SettingCard)
                     if card.titleLabel.text() == "更新源优先级")
-        assert card.contentLabel.text().startswith(settings_page.SOURCE_LABELS["cnb"])
+        assert card.contentLabel.text().startswith(settings_page.SOURCE_LABELS["github"])
         next(button for button in dialog.findChildren(settings_page.QPushButton)
              if button.text() == "保存设置").click()
         return 0

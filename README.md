@@ -247,8 +247,8 @@
   <td align="center">🔄</td>
   <td>
     <b>应用内自动更新 / In-app auto-update</b><br/>
-    <sub><b>增量更新</b>：按发布清单比对本地文件，只下发生变化的那部分（应用包或运行时包），清单异常时自动回退整包。下载源可在 <b>GitHub 与三个 ghproxy 镜像</b>之间排序，代理支持<b>跟随系统 / 自动探测 / 手动指定 / 关闭</b>四种模式。更新弹窗直接展示中文更新日志。<br/>
-    Manifest-diffed <b>incremental updates</b> download only the changed app or runtime payload, with automatic full-package fallback if the manifest is invalid. Users can reorder GitHub and three ghproxy mirrors, while proxy handling offers four modes: <b>follow system / auto-detect / manual / off</b>. The update dialog displays the Chinese changelog directly.</sub>
+    <sub><b>增量更新</b>：按发布清单比对本地文件，只下发生变化的那部分（应用包或运行时包），清单异常时自动回退整包。下载源可在 <b>腾讯 CNB 与 GitHub</b> 之间排序，代理支持<b>跟随系统 / 自动探测 / 手动指定 / 关闭</b>四种模式。更新弹窗直接展示中文更新日志。<br/>
+    Manifest-diffed <b>incremental updates</b> download only the changed app or runtime payload, with automatic full-package fallback if the manifest is invalid. Users can reorder the Tencent CNB mirror and GitHub, while proxy handling offers four modes: <b>follow system / auto-detect / manual / off</b>. The update dialog displays the Chinese changelog directly.</sub>
   </td>
 </tr>
 <tr>
@@ -617,8 +617,8 @@ Preview and export use Skia on the GPU by default (Vulkan on Windows and Linux, 
 
 <br/>
 
-到 **全局设置 → 网络与更新** 里把 ghproxy 系镜像源排到 GitHub 前面，或者配置代理（跟随系统 / 自动探测 / 手动指定 / 关闭）。另外更新默认是**增量**的，只下发生变化的那部分，正常情况下比整包快得多。
-Under **Settings → Network & Updates**, move the ghproxy mirrors ahead of GitHub, or configure the proxy mode (follow system / auto-detect / manual / off). Updates are incremental by default and download only the changed parts, so they normally transfer far less than a full package.
+到 **全局设置 → 网络与更新** 里确认腾讯 CNB 排在 GitHub 前面（默认如此），或者配置代理（跟随系统 / 自动探测 / 手动指定 / 关闭）。另外更新默认是**增量**的，只下发生变化的那部分，正常情况下比整包快得多。
+Under **Settings → Network & Updates**, keep the Tencent CNB mirror ahead of GitHub (the default), or configure the proxy mode (follow system / auto-detect / manual / off). Updates are incremental by default and download only the changed parts, so they normally transfer far less than a full package.
 
 </details>
 

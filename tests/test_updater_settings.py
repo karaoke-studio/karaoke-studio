@@ -1,5 +1,7 @@
 """更新器 settings namespace、默认合并与防抖测试。"""
 
+import pytest
+
 from krok_helper.settings import AppSettings
 from krok_helper.updater import settings as updater_settings
 from krok_helper.updater.settings import DEFAULT_ORDER, UpdaterSettings, ensure_updater_settings
@@ -39,7 +41,7 @@ def test_to_payload_roundtrip_and_source_normalization():
     app = AppSettings(updater=value.to_payload())
     loaded = UpdaterSettings.load(app)
     assert loaded.enabled is False
-    assert loaded.source_order == ["gh-proxy", "github", "cnb"]
+    assert loaded.source_order == ["github", "cnb"]
     assert loaded.to_payload()["proxy"] == {"mode": "manual", "manual_url": "127.0.0.1:7890"}
 
 
@@ -63,6 +65,57 @@ def test_ensure_persists_missing_schema_and_is_idempotent(monkeypatch):
     assert first.enabled is True and second.enabled is True
     assert len(saved) == 1
     assert "source_order" in app.updater
+
+
+@pytest.mark.parametrize(
+    "old_order",
+    [
+        ["github", "cnb", "gh-proxy"],
+        ["gh-proxy", "github", "cnb"],
+        ["github", "gh-proxy"],
+        ["cnb", "github"],
+    ],
+)
+def test_ensure_moves_saved_source_order_to_cnb_first_once(monkeypatch, old_order):
+    """gh-proxy 下线时把旧配置的更新源顺序一次性改成 CNB → GitHub，其他更新设置不动。"""
+    saved = []
+    monkeypatch.setattr(updater_settings, "save_app_settings", lambda app: saved.append(app.updater.copy()))
+    old = {
+        "enabled": False,
+        "check_on_startup": False,
+        "min_check_interval_hours": 24,
+        "source_order": old_order,
+        "proxy": {"mode": "manual", "manual_url": "127.0.0.1:7890"},
+        "skipped_version": "4.5.6",
+        "last_seen_version": "4.5.6",
+        "last_check_at": 123,
+    }
+    app = AppSettings(ui_theme="dark", updater=dict(old))
+
+    value = ensure_updater_settings(app)
+
+    assert value.source_order == ["cnb", "github"]
+    assert len(saved) == 1
+    persisted = saved[0]
+    assert persisted["source_order"] == ["cnb", "github"]
+    assert persisted["source_order_revision"] == updater_settings.SOURCE_ORDER_REVISION
+    assert {key: persisted[key] for key in old if key != "source_order"} == {
+        key: value for key, value in old.items() if key != "source_order"
+    }
+    assert app.ui_theme == "dark"
+
+    # 迁移只做一次：之后用户改回 GitHub 优先，再加载仍保留，也不再写盘。
+    value.source_order = ["github", "cnb"]
+    value.save(app)
+    saved.clear()
+    assert ensure_updater_settings(app).source_order == ["github", "cnb"]
+    assert UpdaterSettings.load(app).source_order == ["github", "cnb"]
+    assert saved == []
+
+
+def test_corrupt_source_order_revision_counts_as_old():
+    app = AppSettings(updater={"source_order": ["github", "cnb"], "source_order_revision": "bad"})
+    assert UpdaterSettings.load(app).source_order == ["cnb", "github"]
 
 
 def test_check_cooldown_boundaries():
