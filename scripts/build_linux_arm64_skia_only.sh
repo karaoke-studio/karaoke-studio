@@ -6,7 +6,7 @@
 # 位于仓库的 scripts/ 目录下（与 build_skia_renderer.py 同层）
 #
 # 最终产物：
-#   ~/.cache/krok-helper/native/linux-arm64-vulkan/
+#   ~/.cache/krok-helper/skia-deps/native/linux-arm64-vulkan/
 #     ├─ krok_skia_subtitle_renderer
 #     └─ qml/Krok/SubtitleSkia/libsubtitle_skia_preview.so
 #        （预览库为 QML 模块插件，构建器按 QML 布局放入子目录）
@@ -25,9 +25,7 @@
 #
 # 缓存位置说明：
 #   缓存根为 ~/.cache/krok-helper，与 Python 构建器的 skia-deps 及运行时
-#   resolve_skia_renderer_path 的发现路径保持一致。若存在上一版脚本遗留的
-#   ~/.cache/krok-studio，正常模式会自动把其中的 tools/downloads/native
-#   迁回 ~/.cache/krok-helper（避免重复下载 LLVM）；--clean 则两处一并清空。
+#   resolve_skia_renderer_path 的发现路径保持一致。
 #
 # 环境变量：
 #   QT_ROOT      Qt 6.11.0 SDK 根目录（gcc_arm64，含 qtbase + qtdeclarative）
@@ -117,13 +115,13 @@ fi
 # 缓存根与 Python 构建器保持一致：~/.cache/krok-helper
 # （构建器的 Skia 源码位于 ~/.cache/krok-helper/skia-deps，--clean 可一并清掉）
 CACHE="$HOME/.cache/krok-helper"
-LEGACY_CACHE="$HOME/.cache/krok-studio"
 DOWNLOADS="$CACHE/downloads"
 TOOLS_DIR="$CACHE/tools"
 LLVM_DIR="$TOOLS_DIR/llvm-21.1.8-linux-arm64"
 LLVM_URL="https://github.com/llvm/llvm-project/releases/download/llvmorg-21.1.8/LLVM-21.1.8-Linux-ARM64.tar.xz"
 LLVM_SHA256="65ce0b329514e5643407db2d02a5bd34bf33d159055dafa82825c8385bd01993"
-NATIVE_OUT="$CACHE/native/linux-arm64-vulkan"
+# 构建器的 native 产物实际落盘于 skia-deps 子目录下（与 Python 构建器布局一致）
+NATIVE_OUT="$CACHE/skia-deps/native/linux-arm64-vulkan"
 QT_MIN="6.11.0"
 EXE_NAME="krok_skia_subtitle_renderer"
 SO_NAME="libsubtitle_skia_preview.so"
@@ -486,42 +484,12 @@ ensure_llvm() {
 # ---------------------------- CLEAN=1 清缓存 ----------------------------
 # 清空 ~/.cache/krok-helper 全部缓存（含 LLVM 安装包与解压目录、gn/ninja、
 # Skia 源码 skia-deps、构建产物），之后走正常流程重新下载、解压、拉源码、
-# 从零编译。上一版脚本遗留的 ~/.cache/krok-studio 一并清掉。
+# 从零编译。
 clean_cache() {
   log_warn "CLEAN=1：清空全部构建缓存 $CACHE（从头开始重新构建）"
   rm -rf -- "$CACHE"
-  if [ -e "$LEGACY_CACHE" ]; then
-    log_warn "同时清理上一版脚本遗留的旧缓存：$LEGACY_CACHE"
-    rm -rf -- "$LEGACY_CACHE"
-  fi
   log_info "缓存清理完成：LLVM 安装包/解压目录、gn/ninja、Skia 源码（skia-deps）、构建产物已全部删除"
   log_info "本次构建将重新下载 LLVM 并完整重建（耗时较长）"
-}
-
-# ---------------------------- 旧缓存位置迁移（krok-studio -> krok-helper） ----------------------------
-# 上一版脚本曾把缓存放在 ~/.cache/krok-studio。若那里已有下载好的 LLVM 安装包、
-# 解压目录或构建产物，而 ~/.cache/krok-helper 对应子目录尚不存在，则整体搬回，
-# 避免正常模式重复下载 GB 级的 LLVM tar.xz。搬运失败不致命（大不了重新下载）。
-migrate_legacy_cache() {
-  if [ ! -d "$LEGACY_CACHE" ]; then
-    return 0
-  fi
-  log_info "发现上一版脚本遗留的缓存目录：$LEGACY_CACHE，尝试迁回 $CACHE"
-  local sub moved=0
-  for sub in tools downloads native; do
-    if [ -d "$LEGACY_CACHE/$sub" ] && [ ! -e "$CACHE/$sub" ]; then
-      mkdir -p "$CACHE"
-      if mv "$LEGACY_CACHE/$sub" "$CACHE/$sub"; then
-        log_info "已迁移：$LEGACY_CACHE/$sub -> $CACHE/$sub"
-        moved=1
-      else
-        log_warn "迁移失败（忽略，将按需重新下载/构建）：$LEGACY_CACHE/$sub"
-      fi
-    fi
-  done
-  if [ "$moved" -eq 1 ]; then
-    log_info "旧缓存迁移完成"
-  fi
 }
 
 # ---------------------------- 调用 Python 构建器 ----------------------------
@@ -609,8 +577,6 @@ main() {
 
   if [ "$DO_CLEAN" -eq 1 ]; then
     clean_cache
-  else
-    migrate_legacy_cache
   fi
 
   preflight_host
