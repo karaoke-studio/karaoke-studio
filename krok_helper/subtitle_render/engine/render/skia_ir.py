@@ -275,6 +275,21 @@ def build_skia_render_ir(track, style, *, measure, resolve_font, extra_tracks=No
     return ir
 
 
+def _signal_font_box(item, measured):
+    """Return the (ascent, descent) of the font slots the signal host row actually uses.
+
+    A role can switch the whole row to another family or size (e.g. a smaller
+    harmony role); centring the lamp/volume group on the style's main font box
+    would then float it away from the glyphs. Whitespace and bitmap guides own
+    no font box, so a row without other cells keeps the main font metrics.
+    """
+    runs = [run for char, cell, run in zip(item.render_line.chars, measured.cells, measured.slot_metrics)
+            if not cell.get('bitmap_guide') and (char.vector_glyph is not None or char.text.strip())]
+    reference = runs or (measured.baseline_metrics,)
+    return (max(float(run['ascent']) for run in reference),
+            max(float(run['descent']) for run in reference))
+
+
 def _build_source_ir(track, style, *, measure, resolve_font, title=None, layout_cache=None, **kwargs):
     if style.vertical:
         track = use_vertical_line_styles(track)
@@ -1064,7 +1079,7 @@ def _build_source_ir(track, style, *, measure, resolve_font, title=None, layout_
         for item, source, final in zip(plan.lines, ir['track']['lines'], ir['skia_layout']['lines'], strict=True):
             if item.layout_style.lit_enabled and item.layout_style.lit_style != 'volume' and source.get('lit_head'):
                 position = geometry.position(item, kwargs['width'], kwargs['height'])
-                ascent = float(measured.lines[item.track_index].baseline_metrics['ascent'])
+                ascent, _ = _signal_font_box(item, measured.lines[item.track_index])
                 final['shape_signal_anchor'] = [position.offset_x, position.baseline_y - ascent]
     if not style.vertical and any(item.layout_style.volume_enabled
                                   or (item.layout_style.lit_enabled and item.layout_style.lit_style == 'volume')
@@ -1073,8 +1088,8 @@ def _build_source_ir(track, style, *, measure, resolve_font, title=None, layout_
         for item, final in zip(plan.lines, ir['skia_layout']['lines'], strict=True):
             if geometry.volume_widths[item.track_index]:
                 position = geometry.position(item, kwargs['width'], kwargs['height'])
-                metrics = measured.lines[item.track_index].baseline_metrics
-                center = position.baseline_y + (float(metrics['descent']) - float(metrics['ascent'])) * .5
+                ascent, descent = _signal_font_box(item, measured.lines[item.track_index])
+                center = position.baseline_y + (descent - ascent) * .5
                 final['volume_signal_anchor'] = [position.offset_x, center]
     if (style.viewport_scale_pct != 100 or style.viewport_rotation_deg
             or style.viewport_offset_x or style.viewport_offset_y):

@@ -1434,6 +1434,29 @@ def test_volume_signal_seek_and_reconfigure(binary, project, target):
     assert covered[0] < covered[1] < covered[2]
 
 
+def test_signal_anchors_follow_the_row_role_font_box(binary, project):
+    """A smaller role (e.g. a harmony scheme) recentres the volume/lamp on its own font box."""
+    from krok_helper.subtitle_render.domain.models import SubtitleStyleScheme
+
+    track, style = project
+    line, = track.lines
+    small = max(style.font_size_px * 3 // 5, 8)
+    style = replace(style, volume_enabled=True, volume_appearance_mode='custom', lit_enabled=True,
+                    lit_style='square', lit_appearance_mode='custom')
+    role = replace(track, lines=[replace(line, chars=[replace(char, role_label='harmony') for char in line.chars])])
+    scheme = SubtitleStyleScheme(font_family=style.font_family, font_size_px=small)
+
+    def offsets(source, look):
+        final, = ir_for(binary, (source, look))['skia_layout']['lines']
+        baseline = final['cells'][0]['baseline_y']
+        return (final['volume_signal_anchor'][1] - baseline, final['shape_signal_anchor'][1] - baseline)
+
+    main = offsets(track, style)
+    harmony = offsets(role, replace(style, custom_style_schemes={'harmony': scheme}))
+    assert harmony == pytest.approx(offsets(track, replace(style, font_size_px=small)), abs=1e-3)
+    assert harmony[0] > main[0] + 3 and harmony[1] > main[1] + 6
+
+
 @pytest.mark.parametrize('source', ['role_lamp', 'role_volume', 'vector_lamp'])
 def test_automatic_signal_uses_first_visible_cell_palette(binary, project, source):
     from krok_helper.subtitle_render.domain.models import SubtitleStyleScheme
