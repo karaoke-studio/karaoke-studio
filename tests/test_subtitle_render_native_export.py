@@ -412,3 +412,48 @@ def test_iter_native_rgba_frames_at_times_uses_explicit_timestamps(monkeypatch) 
     ]
     process = _FakeNativeRendererProcess.instances[-1]
     assert process.ranges[0]["timestamps"] == [167, 500, 833]
+
+
+def test_posix_ring_is_released_only_when_range_done_reaches_the_consumer(monkeypatch):
+    """A slow writer must not lose the queued range's ring before attaching.
+
+    Waiting for the next range's ``range_queued`` reads the queued range to
+    its end; releasing on that read unlinked the ring on Linux/macOS before
+    the consumer attached to it by name.
+    """
+    from collections import deque
+
+    from krok_helper.subtitle_render.native import skia_backend, skia_ipc, skia_process
+    from krok_helper.subtitle_render.native.skia_ipc import OwnedPosixRings
+
+    key = "posix:/ks-" + "0" * 24
+    monkeypatch.setattr(skia_ipc, "posix_ring_name", lambda value: value[6:] if value == key else None)
+    script = deque([
+        {"ok": True, "event": "range_started", "generation": 2, "shm_key": key},
+        {"ok": True, "event": "frame_ready", "generation": 2, "shm_key": key, "frame_index": 0},
+        {"ok": True, "event": "range_done", "generation": 2, "shm_key": key},
+        {"ok": True, "event": "range_queued", "generation": 3, "shm_key": "posix:other"},
+        {"ok": True, "event": "ring_released", "shm_key": key, "released": True},
+    ])
+    monkeypatch.setattr(skia_process.SkiaSidecarProcess, "_read_response_or_none",
+                        lambda self, **_: script.popleft(), raising=False)
+
+    class Running:
+        def poll(self):
+            return None
+
+    process = object.__new__(skia_backend.SkiaRendererProcess)
+    process._process = Running()
+    process._event_backlog = deque()
+    process.response_timeout_s = 1.0
+    process._posix_rings = OwnedPosixRings()
+    sent = []
+    process._send = sent.append
+
+    assert process._read_until_event("range_queued")["generation"] == 3
+    assert sent == []  # range_done is only backlogged, not handed out yet
+    assert [process.read_event()["event"] for _ in range(2)] == ["range_started", "frame_ready"]
+    assert sent == []
+    assert process.read_event()["event"] == "range_done"
+    assert sent == [{"cmd": "release_frame_ring", "shm_key": key}]
+    assert process._posix_rings._releasing == {key}

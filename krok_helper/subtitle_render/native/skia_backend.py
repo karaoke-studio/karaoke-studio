@@ -334,7 +334,15 @@ class SkiaRendererProcess(SkiaSidecarProcess):
             if (declared is None or (event.get("alpha_type"), event.get("color_space")) != declared
                     or event.get("origin") != "top_left"):
                 raise NativeRendererError(SourceMessage("Skia 帧格式、alpha、方向或色彩空间与声明不符"))
+        self._posix_rings.delivered(event, send=self._send, is_running=lambda: self.is_running)
         return event
+
+    def _read_until_event(self, event, **kwargs):
+        # The awaited event goes to the caller; events read past it wait in
+        # the backlog and are released only when read_event hands them out.
+        found = super()._read_until_event(event, **kwargs)
+        self._posix_rings.delivered(found, send=self._send, is_running=lambda: self.is_running)
+        return found
 
     def _read_response_or_none(self, *, timeout_s=None, waiting_for='protocol response'):
         deadline = time.monotonic()+self._resolved_timeout(timeout_s)

@@ -22,6 +22,7 @@ class OwnedPosixRings:
         self._lock = threading.Lock()
 
     def observe(self, event, *, send, is_running):
+        """Track rings as their events are read; swallow release replies."""
         key = event.get('shm_key')
         if posix_ring_name(key) is None:
             return False
@@ -29,23 +30,31 @@ class OwnedPosixRings:
         if kind in {'range_started', 'frame_ready'}:
             with self._lock: self._keys.add(key)
             if not is_running(): self.cleanup()
-        elif kind == 'range_done':
-            with self._lock: owned = key in self._keys
-            if owned and is_running():
-                with self._lock: self._releasing.add(key)
-                try: send({'cmd': 'release_frame_ring', 'shm_key': key})
-                except (OSError, RuntimeError): pass  # close/abort still owns cleanup.
         elif kind == 'ring_released':
             with self._lock:
                 if key in self._releasing:
                     self._releasing.discard(key)
-                    # Native ownership release now defers the shm_unlink until
-                    # the same hint is reserved again. Keep the key so a
-                    # crashed sidecar's cleanup() still removes names it
-                    # orphaned; names are never reused, so a duplicate unlink
-                    # of an already-removed name is a harmless no-op.
+                    if event.get('released'): self._keys.discard(key)
                     return True
         return False
+
+    def delivered(self, event, *, send, is_running):
+        """Release a range's ring once its range_done reaches the consumer.
+
+        Not when the line is first read: waiting for another command's reply
+        backlogs later events, so a queued range can be read to its end
+        before the consumer attaches to its ring by name. Unlinking then
+        made the attach fail on Linux/macOS whenever writing was slower
+        than rendering. A consumer attaches before it is handed range_done.
+        """
+        key = event.get('shm_key')
+        if event.get('event') != 'range_done' or posix_ring_name(key) is None:
+            return
+        with self._lock: owned = key in self._keys
+        if owned and is_running():
+            with self._lock: self._releasing.add(key)
+            try: send({'cmd': 'release_frame_ring', 'shm_key': key})
+            except (OSError, RuntimeError): pass  # close/abort still owns cleanup.
 
     def cleanup(self):
         with self._lock:
