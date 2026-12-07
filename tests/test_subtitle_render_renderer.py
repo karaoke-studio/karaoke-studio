@@ -539,7 +539,7 @@ def test_build_render_command_honors_nvenc_encoder(tmp_path):
     command = build_render_command("ffmpeg", job)
 
     assert command[command.index("-c:v") + 1] == "h264_nvenc"
-    assert command[command.index("-preset") + 1] == "p4"
+    assert command[command.index("-preset") + 1] == "p5"
     # NVENC adds 5.5 so the shared value means about the CPU encoders' quality.
     assert command[command.index("-cq") + 1] == "25.5"
     assert "-crf" not in command

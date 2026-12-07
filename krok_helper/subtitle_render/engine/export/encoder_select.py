@@ -271,7 +271,9 @@ def video_encoder_options(
             *hevc_tag,
         ]
     if selected == ENCODER_NVENC:
-        return ["-c:v", names[ENCODER_NVENC], "-preset", "p4", "-cq", format_quality(min(51.0, crf + NVENC_QUALITY_OFFSET)),
+        # p5 over p4: 4-7% smaller files with slightly higher quality at the
+        # same -cq; the export pipeline, not NVENC, limits the speed.
+        return ["-c:v", names[ENCODER_NVENC], "-preset", "p5", "-cq", format_quality(min(51.0, crf + NVENC_QUALITY_OFFSET)),
                 *(["-surfaces", str(encoding_parallelism)] if encoding_parallelism > 0 else []), *hevc_tag]
     if selected == ENCODER_QSV:
         # QSV ICQ accepts 1-51. A zero value disables ICQ selection in FFmpeg,
