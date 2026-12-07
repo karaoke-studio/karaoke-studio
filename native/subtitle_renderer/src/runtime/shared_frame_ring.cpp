@@ -255,6 +255,58 @@ bool SharedFrameRingBuffer::writePremultipliedBgra(
     return true;
 }
 
+bool SharedFrameRingBuffer::writePayload(
+    const std::uint8_t *payloadData,
+    int payloadBytes,
+    int width,
+    int height,
+    int stride,
+    int generation,
+    int frameIndex,
+    int tMs,
+    int slotIndex,
+    SharedFrameRing *ringOut,
+    int formatId,
+    const QString &pixelFormat
+) {
+    if (payloadData == nullptr || payloadBytes <= 0 || stride <= 0) {
+        return false;
+    }
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (sharedMemory_ == nullptr || !sharedMemory_->isAttached() || ring_.slotCount <= 0) {
+        return false;
+    }
+    SharedFrameRing ring = ring_;
+    if (width != ring.width || height != ring.height || payloadBytes > ring.pixelBytes) {
+        return false;
+    }
+    const int safeSlot = normalizedSlot(slotIndex, ring.slotCount);
+    if (!sharedMemory_->lock()) {
+        return false;
+    }
+    char *slot = static_cast<char *>(sharedMemory_->data()) + safeSlot * ring.slotBytes;
+    writeSlotInt(slot, 0, 1);
+    writeSlotInt(slot, 4, generation);
+    writeSlotInt(slot, 8, frameIndex);
+    writeSlotInt(slot, 12, tMs);
+    writeSlotInt(slot, 16, width);
+    writeSlotInt(slot, 20, height);
+    writeSlotInt(slot, 24, stride);
+    writeSlotInt(slot, 28, formatId);
+    writeSlotInt(slot, 32, ring.headerBytes);
+    writeSlotInt(slot, 36, payloadBytes);
+    std::memcpy(slot + ring.headerBytes, payloadData, static_cast<std::size_t>(payloadBytes));
+    writeSlotInt(slot, 0, 2);
+    sharedMemory_->unlock();
+    if (ringOut != nullptr) {
+        ring.stride = stride;
+        ring.pixelBytes = payloadBytes;
+        ring.pixelFormat = pixelFormat;
+        *ringOut = ring;
+    }
+    return true;
+}
+
 bool SharedFrameRingBuffer::writeBands(
     const std::uint8_t *payloadData,
     int payloadBytes,

@@ -135,9 +135,10 @@ def test_build_render_command_contains_rawvideo_overlay_and_audio(tmp_path):
     assert command[:2] == ["ffmpeg", "-y"]
     assert "-f" in command
     assert "rawvideo" in command
-    assert "-pix_fmt" in command
-    assert "rgba" in command
+    # MP4 blends in 4:2:0 by default, so the sidecar sends planar YUVA.
+    assert command[command.index("-pix_fmt") + 1] == "yuva420p"
     filter_graph = command[command.index("-filter_complex") + 1]
+    assert "[0:v:0]setpts=PTS-STARTPTS[ov]" in filter_graph
     assert "overlay=0:0" in filter_graph
     assert "scale=320:180" in filter_graph
     assert command[command.index("-map") + 1] == "[v]"
@@ -1345,10 +1346,13 @@ def _format_job(tmp_path: Path, output_format: str, output_path: Path | None = N
 def test_build_render_command_overlay_format(tmp_path, output_format, rgb_composite, expected):
     job = replace(_format_job(tmp_path, output_format), rgb_composite=rgb_composite)
 
-    fg = build_render_command_contract("ffmpeg", job)
-    fg = fg[fg.index("-filter_complex") + 1]
+    command = build_render_command_contract("ffmpeg", job)
+    fg = command[command.index("-filter_complex") + 1]
 
     assert f"[bg][ov]overlay=0:0:format={expected}[v]" in fg
+    # 4:2:0 blending takes planar YUVA from the sidecar; every other path stays RGBA.
+    assert command[command.index("-pix_fmt") + 1] == ("yuva420p" if expected == "yuv420" else "rgba")
+    assert ("[0:v:0]format=rgba," in fg) == (expected != "yuv420")
 
 def test_build_render_command_png_transparent_skips_background(tmp_path):
     job = _format_job(tmp_path, "png_transparent")

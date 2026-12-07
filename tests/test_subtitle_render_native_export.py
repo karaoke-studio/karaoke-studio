@@ -32,6 +32,7 @@ class _FakeSlot:
     payload: bytes
     frame_index: int = 0
     t_ms: int = 0
+    pixel_format: str = "rgba8888"
 
 
 def test_shared_slot_rgba_bytes_packs_strided_rows() -> None:
@@ -102,7 +103,7 @@ class _FakeNativeRendererProcess:
         return {"ok": True, "event": "configured"}
 
     def start_render_range(self, timestamps, *, generation, threads, shm_key=None, ring_slots=3,
-                           queue_depth=1):
+                           queue_depth=1, pixel_format=None):
         index = len(self.ranges)
         self.ranges.append(
             {
@@ -112,6 +113,7 @@ class _FakeNativeRendererProcess:
                 "shm_key": shm_key,
                 "ring_slots": ring_slots,
                 "queue_depth": queue_depth,
+                "pixel_format": pixel_format,
             }
         )
         for frame_index, t_ms in reversed(list(enumerate(timestamps))):

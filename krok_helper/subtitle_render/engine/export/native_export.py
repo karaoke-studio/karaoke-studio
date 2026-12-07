@@ -149,7 +149,12 @@ class ExportWorkerTuner:
 
 
 def shared_slot_rgba_bytes(slot: SharedFrameSlot) -> bytes:
-    """Return tightly packed RGBA bytes suitable for ffmpeg rawvideo stdin."""
+    """Return tightly packed RGBA (or planar YUVA 4:2:0) bytes for ffmpeg rawvideo stdin."""
+    if slot.pixel_format == "yuva420p":
+        expected = max(int(slot.width), 0) * max(int(slot.height), 0) * 5 // 2
+        if len(slot.payload) < expected:
+            raise NativeRendererError(f"shared frame payload is truncated: {len(slot.payload)} < {expected}")
+        return bytes(slot.payload[:expected])
     row_bytes = max(int(slot.width), 0) * 4
     stride = int(slot.stride)
     height = max(int(slot.height), 0)
@@ -226,8 +231,12 @@ def iter_native_rgba_frames_at_times(
     borrow_rgba: bool = False,
     on_log: Callable[[SourceMessage], None] | None = None,
     profile_context: tuple | None = None,
+    pixel_format: str = "rgba8888",
 ) -> Iterator[tuple[int, bytes | memoryview]]:
     """Yield RGBA frames for explicit timestamps. A borrowed frame expires on resume.
+
+    ``pixel_format="yuva420p"`` makes the sidecar convert each frame to planar
+    YUVA 4:2:0 (BT.601 limited) for an MP4 that blends in 4:2:0.
 
     ``threads`` (or ``KROK_SUBTITLE_NATIVE_EXPORT_THREADS``) fixes the number
     of sidecar render workers; otherwise it is tuned between ranges.
@@ -298,7 +307,8 @@ def iter_native_rgba_frames_at_times(
             # admits it because the range before it has already reported done.
             renderer.start_render_range(item.timestamps, generation=item.generation, threads=workers,
                                         shm_key=shm_key, ring_slots=count,
-                                        queue_depth=2 if outstanding else 1)
+                                        queue_depth=2 if outstanding else 1,
+                                        pixel_format=None if pixel_format == "rgba8888" else pixel_format)
             outstanding.append(item)
             by_generation[item.generation] = item
 

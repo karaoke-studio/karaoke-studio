@@ -29,6 +29,7 @@ from krok_helper.subtitle_render.engine.export.encoder_select import (
 )
 from krok_helper.subtitle_render.engine.export.export_command import (
     build_render_command,
+    subtitle_pipe_format,
     deinterlace_video_filter as _deinterlace_video_filter,
 )
 from krok_helper.subtitle_render.engine.export.io_paths import is_remote_path
@@ -484,7 +485,7 @@ def _write_frames_skia(
     on_progress: Callable[[int, int], None] | None,
     logger: Logger | None = None,
 ) -> None:
-    """Write full-frame RGBA frames rendered by the Skia sidecar."""
+    """Write full frames rendered by the Skia sidecar (RGBA, or YUVA 4:2:0 for 4:2:0 blending)."""
     monitor = active_export_monitor()
     written = 0
     enabled = job.gpu_export_enabled
@@ -502,6 +503,7 @@ def _write_frames_skia(
         renderer_path=renderer_path, should_cancel=should_cancel, on_log=logger,
         threads=job.render_workers,
         profile_context=profile_context(job),
+        pixel_format="yuva420p" if subtitle_pipe_format(job) == "yuva420p" else "rgba8888",
     )
     frames = (frame for _, frame in frames_at_times)
     try:

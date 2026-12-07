@@ -63,6 +63,22 @@ public:
         int slotIndex,
         SharedFrameRing *ringOut
     );
+    // Writes an already packed payload (for example planar YUVA 4:2:0) that
+    // fits in one slot; the header records the payload's own stride and size.
+    bool writePayload(
+        const std::uint8_t *payloadData,
+        int payloadBytes,
+        int width,
+        int height,
+        int stride,
+        int generation,
+        int frameIndex,
+        int tMs,
+        int slotIndex,
+        SharedFrameRing *ringOut,
+        int formatId,
+        const QString &pixelFormat
+    );
     bool writeBands(
         const std::uint8_t *payloadData,
         int payloadBytes,

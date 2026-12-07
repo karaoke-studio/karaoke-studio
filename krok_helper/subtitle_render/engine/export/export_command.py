@@ -893,6 +893,11 @@ def overlay_format(job: RenderJob) -> str:
     return "auto"
 
 
+def subtitle_pipe_format(job: RenderJob) -> str:
+    """Pixel format of the subtitle rawvideo pipe: 4:2:0 blending takes YUVA directly."""
+    return "yuva420p" if overlay_format(job) == "yuv420" else "rgba"
+
+
 def build_render_command(
     ffmpeg_path: str,
     job: RenderJob,
@@ -919,7 +924,8 @@ def build_render_command(
     pipe_w, pipe_h = job.width, job.height
     filter_graph = (
         background_graph(job, duration_seconds, roll_plan)[0]
-        + "[0:v:0]format=rgba,setpts=PTS-STARTPTS[ov];"
+        + ("[0:v:0]setpts=PTS-STARTPTS[ov];" if subtitle_pipe_format(job) == "yuva420p"
+           else "[0:v:0]format=rgba,setpts=PTS-STARTPTS[ov];")
         + f"[bg][ov]overlay=0:0:format={overlay_format(job)}[v]"
     )
     video_label = "[v]"
@@ -971,7 +977,7 @@ def build_render_command(
             "-f",
             "rawvideo",
             "-pix_fmt",
-            "rgba",
+            subtitle_pipe_format(job),
             "-s:v",
             f"{pipe_w}x{pipe_h}",
             "-r",

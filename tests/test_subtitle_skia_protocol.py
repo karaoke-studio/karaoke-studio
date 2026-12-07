@@ -1128,6 +1128,45 @@ def test_cancel_and_reconfigure_remain_usable(binary):
 
 
 
+
+def _reference_yuva420(rgba):
+    """BT.601 limited YUVA 4:2:0 with 2x2-mean chroma, in the sidecar's integer arithmetic."""
+    r, g, b, a = (rgba[..., i].astype(np.int64) for i in range(4))
+    y = ((66 * r + 129 * g + 25 * b + 128) >> 8) + 16
+    def chroma(cr, cg, cb):
+        total = (cr * r + cg * g + cb * b).reshape(r.shape[0] // 2, 2, r.shape[1] // 2, 2).sum(axis=(1, 3))
+        return np.clip((total + (128 << 10) + 512) >> 10, 0, 255)
+    planes = [y, chroma(-38, -74, 112), chroma(112, -94, -18), a]
+    return b"".join(plane.astype(np.uint8).tobytes() for plane in planes)
+
+
+@pytest.mark.parametrize("target", ["gpu", "raster"])
+def test_yuva420_range_is_the_exact_conversion_of_rgba(binary, target):
+    times = [0, 550, 900]
+    with SkiaRendererProcess(binary, selection=selection(target)) as process:
+        process.configure(*sample(), width=320, height=180, fps=60, duration_ms=1600)
+        rgba, _ = collect(process, times, generation=1)
+        assert any(frame[..., 3].any() for frame in rgba)
+        for workers, generation in ((1, 2), (2, 3)):
+            process.start_render_range(times, generation=generation, threads=workers,
+                                       shm_key="krok-skia-yuva-" + uuid.uuid4().hex, ring_slots=len(times),
+                                       pixel_format="yuva420p")
+            planar = []
+            while True:
+                event = process.read_event()
+                assert event["ok"], event
+                if event.get("generation") != generation:
+                    continue
+                if event["event"] == "frame_ready":
+                    assert (event["pixel_format"], event["stride"], event["payload_bytes"]) == (
+                        "yuva420p", 320, 320 * 180 * 5 // 2)
+                    with SharedFrameRingReader.from_event(event) as reader:
+                        with reader.borrow_packed_rgba_view(event) as view:
+                            planar.append(bytes(view))
+                elif event["event"] == "range_done":
+                    break
+            assert planar == [_reference_yuva420(frame) for frame in rgba]
+
 def test_queued_range_starts_after_the_running_range(binary):
     keys = ["krok-skia-queued-a-" + uuid.uuid4().hex, "krok-skia-queued-b-" + uuid.uuid4().hex]
     with SkiaRendererProcess(binary, selection=selection()) as process:

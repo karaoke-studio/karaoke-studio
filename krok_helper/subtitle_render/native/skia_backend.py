@@ -329,8 +329,10 @@ class SkiaRendererProcess(SkiaSidecarProcess):
         if event.get('error_code') == 'skia_gpu_device':
             self._expect_ok(event)
         if event.get("event") == "frame_ready" and event.get("payload") == "shared_memory":
-            alpha = {"rgba8888": "straight", "bgra8888_premultiplied": "premultiplied"}.get(event.get("pixel_format"))
-            if alpha is None or event.get("alpha_type") != alpha or event.get("origin") != "top_left" or event.get("color_space") != "srgb":
+            declared = {"rgba8888": ("straight", "srgb"), "bgra8888_premultiplied": ("premultiplied", "srgb"),
+                        "yuva420p": ("straight", "bt601_limited")}.get(event.get("pixel_format"))
+            if (declared is None or (event.get("alpha_type"), event.get("color_space")) != declared
+                    or event.get("origin") != "top_left"):
                 raise NativeRendererError(SourceMessage("Skia 帧格式、alpha、方向或色彩空间与声明不符"))
         return event
 

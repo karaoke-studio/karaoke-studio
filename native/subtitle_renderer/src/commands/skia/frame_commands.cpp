@@ -9,11 +9,65 @@
 #include <QtGui/QImage>
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <mutex>
 #include <limits>
 #include <vector>
 
 namespace krok::subtitle::native::commands {
+namespace {
+// Straight RGBA -> planar YUVA 4:2:0 (BT.601 limited range, the matrix FFmpeg
+// assumes for untagged yuva420p). Chroma is the plain mean of each 2x2 block,
+// alpha keeps full resolution. Width and height must be even.
+void rgbaToYuva420(const std::uint8_t* rgba, std::size_t stride, int width, int height, std::uint8_t* out) {
+    const std::size_t lumaBytes = std::size_t(width) * height;
+    const int chromaWidth = width / 2;
+    std::uint8_t* yPlane = out;
+    std::uint8_t* uPlane = out + lumaBytes;
+    std::uint8_t* vPlane = uPlane + lumaBytes / 4;
+    std::uint8_t* aPlane = vPlane + lumaBytes / 4;
+    for (int y = 0; y < height; y += 2) {
+        const std::uint8_t* rows[2] = {rgba + stride * std::size_t(y), rgba + stride * std::size_t(y + 1)};
+        std::uint8_t* yRows[2] = {yPlane + std::size_t(width) * y, yPlane + std::size_t(width) * (y + 1)};
+        std::uint8_t* aRows[2] = {aPlane + std::size_t(width) * y, aPlane + std::size_t(width) * (y + 1)};
+        std::uint8_t* uRow = uPlane + std::size_t(chromaWidth) * (y / 2);
+        std::uint8_t* vRow = vPlane + std::size_t(chromaWidth) * (y / 2);
+        bool visible = false;
+        for (int r = 0; r < 2 && !visible; ++r)
+            for (int x = 0; x < width; ++x)
+                if (rows[r][x * 4 + 3]) { visible = true; break; }
+        if (!visible) {
+            // Fully transparent row pair: black, neutral chroma, zero alpha.
+            for (int r = 0; r < 2; ++r) {
+                std::memset(yRows[r], 16, std::size_t(width));
+                std::memset(aRows[r], 0, std::size_t(width));
+            }
+            std::memset(uRow, 128, std::size_t(chromaWidth));
+            std::memset(vRow, 128, std::size_t(chromaWidth));
+            continue;
+        }
+        for (int r = 0; r < 2; ++r)
+            for (int x = 0; x < width; ++x) {
+                const std::uint8_t* p = rows[r] + x * 4;
+                yRows[r][x] = std::uint8_t(((66 * p[0] + 129 * p[1] + 25 * p[2] + 128) >> 8) + 16);
+                aRows[r][x] = p[3];
+            }
+        for (int cx = 0; cx < chromaWidth; ++cx) {
+            int u = 0, v = 0;
+            for (int r = 0; r < 2; ++r)
+                for (int dx = 0; dx < 2; ++dx) {
+                    const std::uint8_t* p = rows[r] + (cx * 2 + dx) * 4;
+                    u += -38 * p[0] - 74 * p[1] + 112 * p[2];
+                    v += 112 * p[0] - 94 * p[1] - 18 * p[2];
+                }
+            // Sum of four pixels scaled by 256: divide by 1024 with rounding, around 128.
+            uRow[cx] = std::uint8_t(std::clamp((u + (128 << 10) + 512) >> 10, 0, 255));
+            vRow[cx] = std::uint8_t(std::clamp((v + (128 << 10) + 512) >> 10, 0, 255));
+        }
+    }
+}
+}
+
 void SkiaFrames::range(RenderBackend& backend, const QJsonObject& request, runtime::GenerationCancellation& cancellation, const QString& key) {
     const auto times = request.value("t_ms").toArray();
     const int generation = request.value("generation").toInt();
@@ -23,7 +77,8 @@ void SkiaFrames::range(RenderBackend& backend, const QJsonObject& request, runti
     if (key.isEmpty()) throw BackendError("Skia range requires an explicit shared-memory key");
     const auto format = request.value("pixel_format").toString("rgba8888");
     const bool bgra = format == "bgra8888_premultiplied";
-    if (!bgra && format != "rgba8888") throw BackendError("Unsupported Skia transfer pixel format");
+    const bool yuva = format == "yuva420p";
+    if (!bgra && !yuva && format != "rgba8888") throw BackendError("Unsupported Skia transfer pixel format");
     std::vector<int> timestamps;
     timestamps.reserve(std::size_t(times.size()));
     for (const auto& value : times) {
@@ -60,6 +115,19 @@ void SkiaFrames::range(RenderBackend& backend, const QJsonObject& request, runti
                 allocated = true;
             }
         }
+        if (yuva) {
+            if (frame.width % 2 || frame.height % 2) throw BackendError("YUVA 4:2:0 frames need even dimensions");
+            // Converted on the worker that rendered the frame, so the pool shares the cost.
+            thread_local std::vector<std::uint8_t> planar;
+            planar.resize(std::size_t(frame.width) * frame.height * 5 / 2);
+            rgbaToYuva420(frame.rgba, frame.stride, frame.width, frame.height, planar.data());
+            if (!ring.writePayload(planar.data(), int(planar.size()), frame.width, frame.height, frame.width,
+                                   generation, i, timestamps[index], i, &stored[index].metadata, 4, format))
+                throw BackendError("Skia shared-memory publication failed");
+            stored[index].renderMs = frame.renderMs;
+            stored[index].readbackMs = frame.readbackMs;
+            return;
+        }
         const std::uint8_t* pixels = frame.rgba;
         int stride = int(frame.stride);
         thread_local std::vector<std::uint8_t> premultiplied;
@@ -95,7 +163,7 @@ void SkiaFrames::range(RenderBackend& backend, const QJsonObject& request, runti
         out.insert("t_ms", timestamps[index]);
         out.insert("origin", "top_left");
         out.insert("alpha_type", bgra ? "premultiplied" : "straight");
-        out.insert("color_space", "srgb");
+        out.insert("color_space", yuva ? "bt601_limited" : "srgb");
         out.insert("render_ms", stored[index].renderMs);
         out.insert("readback_ms", stored[index].readbackMs);
         out.insert("workers", workers);

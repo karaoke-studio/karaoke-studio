@@ -35,6 +35,7 @@ _SHARED_FRAME_PIXEL_FORMATS = {
     1: "rgba8888",
     2: "bgra8888_premultiplied",
     3: "bgra8888_premultiplied_bands",
+    4: "yuva420p",
 }
 # QSharedMemory::detach() 内部要拿 Qt 的系统信号量。sidecar 若在持锁写帧时被
 # TerminateProcess 杀掉，Win32 信号量不像互斥量那样有 abandoned 语义，锁会永久
@@ -586,7 +587,7 @@ class SharedFrameRingReader:
 
     @contextmanager
     def borrow_packed_rgba_view(self, frame_ready_event: dict[str, Any]):
-        """Borrow one tightly packed RGBA slot until the caller resumes.
+        """Borrow one tightly packed RGBA (or planar YUVA 4:2:0) slot until the caller resumes.
 
         The export scheduler owns a slot until its synchronous ffmpeg write
         returns. Other workers may fill other slots while this view is
@@ -637,7 +638,7 @@ class SharedFrameRingReader:
                 header_payload_bytes,
             ) = header
             pixel_format = _SHARED_FRAME_PIXEL_FORMATS.get(format_id)
-            if state != _SHARED_FRAME_READY or pixel_format != "rgba8888":
+            if state != _SHARED_FRAME_READY or pixel_format not in {"rgba8888", "yuva420p"}:
                 raise NativeRendererError(
                     "packed export slot is not ready straight RGBA data"
                 )
@@ -659,7 +660,10 @@ class SharedFrameRingReader:
                 stride=stride,
                 pixel_format=pixel_format,
             )
-            if stride != width * 4 or payload_bytes != stride * height:
+            if pixel_format == "yuva420p":
+                if width % 2 or height % 2 or stride != width or payload_bytes != width * height * 5 // 2:
+                    raise NativeRendererError("packed export slot is not full-frame YUVA 4:2:0")
+            elif stride != width * 4 or payload_bytes != stride * height:
                 raise NativeRendererError(
                     "packed export slot is not tightly packed full-frame RGBA"
                 )
@@ -1249,6 +1253,7 @@ class SidecarProcess:
         shm_key: str | None = None,
         ring_slots: int = 3,
         queue_depth: int = 1,
+        pixel_format: str | None = None,
     ) -> dict[str, Any]:
         """Start a range; ``queue_depth=2`` may queue it behind one running range.
 
@@ -1265,6 +1270,8 @@ class SidecarProcess:
         }
         if shm_key:
             payload["shm_key"] = shm_key
+        if pixel_format:
+            payload["pixel_format"] = str(pixel_format)
         queued = int(queue_depth) > 1
         if queued:
             payload["queue_depth"] = int(queue_depth)
