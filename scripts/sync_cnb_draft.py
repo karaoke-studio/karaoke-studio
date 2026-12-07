@@ -47,6 +47,9 @@ class NoRedirect(HTTPRedirectHandler):
 
 DIRECT = build_opener(NoRedirect)
 API = "https://api.cnb.cool"
+#: v2 清单 chain 的版本上限，与 ``krok_helper.updater_v2.manifest.MAX_CHAIN_VERSIONS``
+#: 一致（测试钉住）。同步作业只装标准库，不导入主程序包。
+MAX_CHAIN_VERSIONS = 30
 
 
 def api(method, url, token, body=None, *, expect_json=True):
@@ -228,11 +231,29 @@ def verify_v2_assets(directory, tag, expected):
                 or full.get("sha256") != expected[full_name][1]):
             raise ValueError(f"{manifest_name} 的 full 与全量包 {full_name} 不符")
         chain = payload.get("chain")
-        if not isinstance(chain, list) or not 1 <= len(chain) <= 10:
+        if (not isinstance(chain, list) or not 1 <= len(chain) <= MAX_CHAIN_VERSIONS
+                or not all(isinstance(entry, dict) for entry in chain)):
             raise ValueError(f"{manifest_name} 的 chain 无效")
-        if chain[-1].get("version") != payload.get("version"):
+        if chain[-1].get("version") != payload.get("version") or chain[-1].get("tag") != tag:
             raise ValueError(f"{manifest_name} 的 chain 末尾版本不符")
-        deltas = [entry.get("delta") for entry in chain if entry.get("delta") is not None]
+        # 链上每一跳的差分包随该跳自己的版本发布，客户端按 ``entry.tag`` 去那个
+        # 版本下载；只有本版这一跳（链尾）和顶层 delta 必须是本次附件。更早的跳
+        # 已随各自版本同步过，这里只核对记录本身完整。
+        deltas = []
+        for entry in chain:
+            delta = entry.get("delta")
+            if delta is None:
+                continue
+            if entry.get("tag") == tag:
+                deltas.append(delta)
+                continue
+            if (not isinstance(delta, dict)
+                    or not isinstance(delta.get("asset"), str)
+                    or not re.fullmatch(r"KaraokeStudio-[A-Za-z0-9._-]+\.zip", delta["asset"])
+                    or type(delta.get("size")) is not int or delta["size"] <= 0
+                    or not isinstance(delta.get("sha256"), str)
+                    or not re.fullmatch(r"[0-9a-f]{64}", delta["sha256"])):
+                raise ValueError(f"{manifest_name} 的 chain 中 {entry.get('tag')!r} 的差分记录无效")
         if payload.get("delta") is not None:
             deltas.append(payload["delta"])
         for delta in deltas:

@@ -3,6 +3,7 @@
 import hashlib
 import io
 import json
+import re
 import zipfile
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -165,6 +166,65 @@ class TestCNBV2Assets(TestCase):
             (root / manifest_name).write_text(json.dumps(manifest), encoding="utf-8")
             with self.assertRaisesRegex(ValueError, "差分包"):
                 sync.verify_v2_assets(root, tag, expected)
+
+    def test_earlier_chain_deltas_live_in_their_own_releases(self):
+        """v4.5.6.1 的链带着 4.5.5→4.5.6 那一跳，它的差分包只在 v4.5.6 的附件里。"""
+        tag = "v4.5.6.1"
+        base = "KaraokeStudio-windows"
+        full_name = f"{base}.zip"
+        old_delta = f"{base}-delta-v4.5.5-to-v4.5.6.zip"
+        new_delta = f"{base}-delta-v4.5.6-to-v4.5.6.1.zip"
+        manifest_name = f"{base}-v2.json"
+
+        def ref(name, data, from_version):
+            return {"asset": name, "sha256": hashlib.sha256(data).hexdigest(),
+                    "size": len(data), "from_version": from_version}
+
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / full_name).write_bytes(b"full")
+            (root / new_delta).write_bytes(b"delta")
+            manifest = {
+                "schema": 2, "platform": "windows-x64", "version": "4.5.6.1", "tag": tag,
+                "files": {"Lin-K Lyrics.exe": {"sha256": "1" * 64, "size": 1}},
+                "full": {"asset": full_name, "sha256": hashlib.sha256(b"full").hexdigest(),
+                         "size": 4},
+                "chain": [
+                    {"version": "4.5.5", "tag": "v4.5.5", "delta": None},
+                    {"version": "4.5.6", "tag": "v4.5.6",
+                     "delta": ref(old_delta, b"older delta", "4.5.5")},
+                    {"version": "4.5.6.1", "tag": tag, "delta": ref(new_delta, b"delta", "4.5.6")},
+                ],
+                "delta": ref(new_delta, b"delta", "4.5.6"),
+            }
+            (root / manifest_name).write_text(json.dumps(manifest), encoding="utf-8")
+            (root / (manifest_name + ".sig")).write_text("sig", encoding="ascii")
+            expected = {
+                full_name: (4, hashlib.sha256(b"full").hexdigest()),
+                new_delta: (5, hashlib.sha256(b"delta").hexdigest()),
+                manifest_name: (0, ""),
+                manifest_name + ".sig": (3, hashlib.sha256(b"sig").hexdigest()),
+            }
+            sync.verify_v2_assets(root, tag, expected)
+
+            manifest["chain"][1]["delta"]["sha256"] = "not-a-digest"
+            (root / manifest_name).write_text(json.dumps(manifest), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "v4.5.6"):
+                sync.verify_v2_assets(root, tag, expected)
+
+            manifest["chain"][1]["delta"] = ref(old_delta, b"older delta", "4.5.5")
+            manifest["chain"][2]["delta"]["size"] = 6
+            (root / manifest_name).write_text(json.dumps(manifest), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "差分包"):
+                sync.verify_v2_assets(root, tag, expected)
+
+    def test_chain_limit_matches_the_client_manifest(self):
+        # CNB 作业只有标准库、不检出子模块，导入 krok_helper 会失败：读源码里的常量。
+        source = (Path(__file__).resolve().parents[1] / "krok_helper" / "updater_v2"
+                  / "manifest.py").read_text(encoding="utf-8")
+        match = re.search(r"(?m)^MAX_CHAIN_VERSIONS = (\d+)$", source)
+        self.assertIsNotNone(match)
+        self.assertEqual(sync.MAX_CHAIN_VERSIONS, int(match.group(1)))
 
     def test_old_release_without_v2_assets_is_skipped(self):
         with TemporaryDirectory() as tmp:
