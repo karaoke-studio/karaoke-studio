@@ -102,8 +102,10 @@ NVENC_QUALITY_OFFSET = 5.5
 
 The same number gives NVENC far higher quality (and size) than x264/x265.
 Measured against faster_tuned/x265 faster at 16.5, NVENC p4/p5 matched at
-+5.5 on a video background and needed +9.5 to +13 on calmer content, so
-+5.5 is the largest offset that never left NVENC below the CPU encoders.
++5.5 on a video background and needed +9.5 to +13 on calmer content. At
++5.5 NVENC stayed at or above the CPU encoders on PSNR and VMAF everywhere
+(SSIM within 0.0005 on the video background), and above them on calmer
+content, where its files remain larger.
 """
 DEFAULT_QUALITY = 16.5
 # Version 2 (2026-12-07) moved the defaults from medium/18 to faster/17;
