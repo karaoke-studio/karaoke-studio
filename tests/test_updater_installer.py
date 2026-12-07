@@ -1,5 +1,6 @@
 """LaunchPlan 与随包 Updater CLI 的交接契约测试。"""
 
+import hashlib
 import json
 import os
 import sys
@@ -190,3 +191,86 @@ def test_cleanup_update_residue_removes_leftovers_when_frozen(
     assert (app_dir / "_internal" / "python314.dll").read_bytes() == b"new-dll"
     # 对应本体不存在的备份可能是唯一副本，保留。
     assert (app_dir / "孤儿备份.exe.bak").read_bytes() == b"no-original"
+
+
+def _bootstrap_manifest() -> dict:
+    return {
+        "schema": installer.BOOTSTRAP_MANIFEST_SCHEMA,
+        "version": "4.5.7",
+        "parts": {"app": {
+            "asset": "KaraokeStudio-windows-updater.zip",
+            "sha256": "0" * 64,
+            "size": 123,
+            "targets": ["Updater.exe"],
+        }},
+    }
+
+
+@pytest.mark.parametrize("state", [True, None])
+def test_v2_host_skips_the_updater_only_part_for_a_bootstrap_manifest(
+    tmp_path: Path, monkeypatch, state
+) -> None:
+    """403 兜底时资产清单为空，宿主会读到 schema 3 引导清单：已是最新或无法核对就不下载那 80 MB。"""
+    plan = _plan(app_dir=tmp_path)
+    monkeypatch.setattr(installer, "_fetch_remote_manifest", lambda plan, proxies: _bootstrap_manifest())
+    monkeypatch.setattr(installer, "_local_updater_matches_v2", lambda plan, log: state)
+    downloads = []
+    monkeypatch.setattr(
+        installer, "download_verified_part",
+        lambda *args, **kwargs: downloads.append(args) or True,
+    )
+
+    assert installer._update_updater_from_remote(plan) is True
+    assert downloads == []
+
+
+def test_v2_host_bootstraps_when_local_updater_is_outdated(tmp_path: Path, monkeypatch) -> None:
+    """混合安装（主程序已是 v2、本地 Updater 落后）才值得下载引导分包。"""
+    plan = _plan(app_dir=tmp_path)
+    monkeypatch.setattr(installer, "_fetch_remote_manifest", lambda plan, proxies: _bootstrap_manifest())
+    monkeypatch.setattr(installer, "_local_updater_matches_v2", lambda plan, log: False)
+    calls = []
+
+    class _Stop(Exception):
+        pass
+
+    def fake_download(*args, **kwargs):
+        calls.append(args)
+        raise _Stop()
+
+    monkeypatch.setattr(installer, "download_verified_part", fake_download)
+    with pytest.raises(_Stop):
+        installer._update_updater_from_remote(plan)
+    assert len(calls) == 1
+
+
+def test_local_updater_matches_v2_compares_the_signed_hash(tmp_path: Path, monkeypatch) -> None:
+    """判据是签名清单里的 updater.sha256，而不是“能否看到资产列表”。"""
+    from types import SimpleNamespace
+
+    from krok_helper.updater_v2 import discovery as v2_discovery
+
+    plan = _plan(app_dir=tmp_path)
+    updater = tmp_path / installer.UPDATER_EXE_NAME
+    updater.write_bytes(b"current-updater")
+    digest = hashlib.sha256(b"current-updater").hexdigest()
+    monkeypatch.setattr(
+        v2_discovery, "discover",
+        lambda args, log: SimpleNamespace(manifest=SimpleNamespace(updater_sha256=digest)),
+    )
+
+    assert installer._local_updater_matches_v2(plan, installer.log) is True
+    updater.write_bytes(b"stale")
+    assert installer._local_updater_matches_v2(plan, installer.log) is False
+
+
+def test_bootstrap_manifest_schema_matches_the_packaging_contract() -> None:
+    """宿主识别用的 schema 必须与发布端写清单时用的常量一致。"""
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location(
+        "build_parts", Path(__file__).resolve().parents[1] / "scripts" / "build_parts.py"
+    )
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    assert module.BOOTSTRAP_MANIFEST_SCHEMA == installer.BOOTSTRAP_MANIFEST_SCHEMA

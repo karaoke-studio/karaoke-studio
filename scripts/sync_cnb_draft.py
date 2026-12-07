@@ -17,9 +17,25 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener, urlopen
 
 # 工作流以脚本运行，离线测试以包导入；两处使用打包端同一套 ZIP 内容哈希。
 if __package__:
-    from .build_parts import ASSET_BASE, MANIFEST_SCHEMA, content_hash_of_zip
+    from .build_parts import (
+        ASSET_BASE,
+        BOOTSTRAP_MANIFEST_NAME,
+        BOOTSTRAP_MANIFEST_SCHEMA,
+        MANIFEST_SCHEMA,
+        UPDATER_BOOTSTRAP_AFTER,
+        UPDATER_PART_ASSET,
+        content_hash_of_zip,
+    )
 else:
-    from build_parts import ASSET_BASE, MANIFEST_SCHEMA, content_hash_of_zip
+    from build_parts import (
+        ASSET_BASE,
+        BOOTSTRAP_MANIFEST_NAME,
+        BOOTSTRAP_MANIFEST_SCHEMA,
+        MANIFEST_SCHEMA,
+        UPDATER_BOOTSTRAP_AFTER,
+        UPDATER_PART_ASSET,
+        content_hash_of_zip,
+    )
 
 
 class NoRedirect(HTTPRedirectHandler):
@@ -77,6 +93,9 @@ def required_assets(tag):
     for name in ("KaraokeStudio-linux.zip", "KaraokeStudio-linux.tar.xz"):
         if name in required:
             required.add(f"{name}.sha256")
+    if version > UPDATER_BOOTSTRAP_AFTER:
+        required.add(BOOTSTRAP_MANIFEST_NAME)
+        required.add(UPDATER_PART_ASSET)
     return required
 
 
@@ -117,6 +136,28 @@ def verify_part_targets(path, targets, claimed):
         raise ValueError(f"{path.name} 的 targets 在 ZIP 中找不到：" + "、".join(sorted(declared - matched)))
 
 
+def verify_updater_bootstrap(directory, manifest, expected):
+    """引导清单：app 分包只含 Updater.exe，大小/内容哈希与附件一致。"""
+    parts = manifest.get("parts")
+    if not isinstance(parts, dict) or set(parts) != {"app"}:
+        raise ValueError("引导清单必须且只能包含 app 分包")
+    payload = parts["app"]
+    if payload.get("asset") != UPDATER_PART_ASSET or UPDATER_PART_ASSET not in expected:
+        raise ValueError("引导清单的 app 分包与附件不符")
+    if type(payload.get("size")) is not int or payload["size"] != expected[UPDATER_PART_ASSET][0]:
+        raise ValueError("引导清单的 app 分包大小与附件不符")
+    targets = payload.get("targets")
+    if not isinstance(targets, list) or [windows_relative_path(t) for t in targets] != ["updater.exe"]:
+        raise ValueError("引导分包 targets 必须只有 Updater.exe")
+    path = directory / UPDATER_PART_ASSET
+    if payload.get("sha256") != content_hash_of_zip(path):
+        raise ValueError("引导清单的 app 分包内容 SHA-256 不符")
+    with zipfile.ZipFile(path) as archive:
+        names = [entry.filename for entry in archive.infolist() if not entry.is_dir()]
+    if [windows_relative_path(name) for name in names] != ["updater.exe"]:
+        raise ValueError("引导分包必须只含 Updater.exe")
+
+
 def verify_update_files(directory, tag, expected):
     """校验旁车原文件哈希，以及更新器实际使用的分包清单和解压内容哈希。"""
     for name in expected:
@@ -126,13 +167,18 @@ def verify_update_files(directory, tag, expected):
             if package not in expected or fields != [expected[package][1], package]:
                 raise ValueError(f"{name} 与安装包的 SHA-256 或文件名不符")
 
-    manifest_name = f"{ASSET_BASE}.json"
+    manifest_name = BOOTSTRAP_MANIFEST_NAME
     if manifest_name not in expected:
         return
     manifest = json.loads((directory / manifest_name).read_text(encoding="utf-8"))
     if not isinstance(manifest, dict) or type(manifest.get("schema")) is not int or (
-        manifest["schema"] != MANIFEST_SCHEMA or manifest.get("version") != tag[1:]
+        manifest.get("version") != tag[1:]
     ):
+        raise ValueError(f"{manifest_name} 的 schema 或 version 与版本 {tag} 不符")
+    if manifest["schema"] == BOOTSTRAP_MANIFEST_SCHEMA:
+        verify_updater_bootstrap(directory, manifest, expected)
+        return
+    if manifest["schema"] != MANIFEST_SCHEMA:
         raise ValueError(f"{manifest_name} 的 schema 或 version 与版本 {tag} 不符")
     parts = manifest.get("parts")
     if not isinstance(parts, dict) or set(parts) != {"app", "runtime"}:

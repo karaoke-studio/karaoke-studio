@@ -3,6 +3,7 @@
 import hashlib
 import io
 import json
+import zipfile
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase
@@ -168,3 +169,64 @@ class TestCNBV2Assets(TestCase):
     def test_old_release_without_v2_assets_is_skipped(self):
         with TemporaryDirectory() as tmp:
             sync.verify_v2_assets(Path(tmp), "v4.4.0", {"KaraokeStudio-windows.zip": (1, "0" * 64)})
+
+
+class TestCNBRequiredAssets(TestCase):
+    def test_updater_bootstrap_is_required_after_4_5_6(self):
+        """引导资产从 4.5.6 之后成为必需，历史 tag 不受影响。"""
+        assert sync.BOOTSTRAP_MANIFEST_NAME not in sync.required_assets("v4.5.6")
+        assert sync.UPDATER_PART_ASSET not in sync.required_assets("v4.5.6")
+        for tag in ("v4.5.6.1", "v4.5.7", "v4.6.0"):
+            required = sync.required_assets(tag)
+            assert sync.BOOTSTRAP_MANIFEST_NAME in required
+            assert sync.UPDATER_PART_ASSET in required
+        # 既有门槛不受影响：Linux zip 的旁车仍按原规则要求。
+        assert "KaraokeStudio-linux.zip.sha256" in sync.required_assets("v4.5.1")
+
+class TestCNBUpdaterBootstrap(TestCase):
+    def _assets(self, root: Path, entries: dict[str, bytes] | None = None) -> tuple[Path, dict]:
+        part = root / sync.UPDATER_PART_ASSET
+        with zipfile.ZipFile(part, "w") as archive:
+            for name, data in (entries or {"Updater.exe": b"new-updater"}).items():
+                archive.writestr(name, data)
+        manifest = {
+            "schema": sync.BOOTSTRAP_MANIFEST_SCHEMA,
+            "version": "4.5.7",
+            "parts": {"app": {
+                "asset": sync.UPDATER_PART_ASSET,
+                "sha256": sync.content_hash_of_zip(part),
+                "size": part.stat().st_size,
+                "targets": ["Updater.exe"],
+            }},
+        }
+        path = root / sync.BOOTSTRAP_MANIFEST_NAME
+        path.write_text(json.dumps(manifest), encoding="utf-8")
+        expected = {
+            sync.UPDATER_PART_ASSET: (part.stat().st_size, "0" * 64),
+            sync.BOOTSTRAP_MANIFEST_NAME: (path.stat().st_size, "0" * 64),
+        }
+        return path, expected
+
+    def test_updater_bootstrap_manifest_is_validated_as_updater_only(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            path, expected = self._assets(root)
+            sync.verify_update_files(root, "v4.5.7", expected)
+
+            manifest = json.loads(path.read_text(encoding="utf-8"))
+            manifest["parts"]["app"]["targets"] = ["Updater.exe", "icudtl.dat"]
+            path.write_text(json.dumps(manifest), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "targets"):
+                sync.verify_update_files(root, "v4.5.7", expected)
+
+    def test_updater_bootstrap_rejects_extra_zip_payload(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            path, expected = self._assets(root, {"Updater.exe": b"new-updater", "extra.dll": b"nope"})
+            manifest = json.loads(path.read_text(encoding="utf-8"))
+            manifest["parts"]["app"]["size"] = (root / sync.UPDATER_PART_ASSET).stat().st_size
+            path.write_text(json.dumps(manifest), encoding="utf-8")
+            expected[sync.UPDATER_PART_ASSET] = ((root / sync.UPDATER_PART_ASSET).stat().st_size, "0" * 64)
+            with self.assertRaisesRegex(ValueError, "只含"):
+                sync.verify_update_files(root, "v4.5.7", expected)
+

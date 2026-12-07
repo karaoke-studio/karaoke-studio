@@ -254,6 +254,13 @@ part 资产退役后，主程序不再有“下载 app part 以预热新版 Upda
 完整 zip 必须永久保留，它既是 v2 失败兜底，也是旧客户端的唯一自动升级入口。
 替换文件失败会从 `.bak` / `.old` 恢复。
 
+**全量安装的写入口径（Windows 与 Linux 一致）**：以包内容为准——包里的每个顶层
+目录整目录替换（旧目录里多出来的文件随之消失），每个顶层文件换新；安装目录里
+包里没有的条目属于用户，不删除也不覆盖。停发的根文件按 `RETIRED_ROOT_FILES`
+显式删除（名单在 `krok_helper/updater_app/retired_files.py`，Windows 是已退役的
+Direct2D sidecar，Linux 目前为空但同样会执行删除），回收逻辑两个平台共用；区别只在
+各自的文件锁、符号链接与权限处理。
+
 ## 7. 失败处理矩阵
 
 | 场景 | 用户侧行为 | 数据/降级行为 |
@@ -288,8 +295,10 @@ part 资产退役后，主程序不再有“下载 app part 以预热新版 Upda
   `build_parts.FIRST_LEGACY_FREE_VERSION` 版本闸自动停发（判定与残余风险见 §8.1
   末尾）。更新器名 `Updater.exe` 同样不可改。（2026-09 起新版主程序固定传新名、
   Updater 在新名会话成功后清理本地旧名副本，活跃安装已收敛到新名。）
-- **全量回退路径必须回写包内全部根目录 EXE**（包内主程序名 + `krok_subtitle_renderer.exe`
-  GPU sidecar），不只回写 `--app-exe` 指定的那一个。**前置校验必备项为新名主程序
+- **全量回退路径以包内容为准**：包内每个顶层目录整目录镜像（旧目录 rename 成
+  `<name>.old` 后 copytree，旧版多出来的文件随备份回收），包内每个顶层文件
+  （主程序、GPU sidecar、`icudtl.dat`、app-local VC++ 运行时等）都 rename-first 覆写；
+  包里没有的根条目属于用户，既不删除也不覆盖。**前置校验必备项为新名主程序
   与 sidecar**（4.3.0 起的 Updater；此前已发布的 Updater 还把旧名副本算作必备，
   因此 4.3.x 及之前的包必须继续带旧名）——包里缺任何一个都按损坏包拒绝，不触碰磁盘。
   2026-12-05 起 Direct2D sidecar 不再是必备项，为它随旧渲染器退役停发做准备（见 §8.2）；
@@ -402,7 +411,8 @@ part 资产退役后，主程序不再有“下载 app part 以预热新版 Upda
 - **放宽**：自 2026-12-05 的 Updater 起，它不再是必备项。随包期间照常回写；包里
   不再带它时，`_remove_retired_root_files` 按 `RETIRED_ROOT_FILES` 把安装里的旧副本删掉
   （删除失败改名为 `.old`，不影响更新结果），不会留下旧 schema sidecar 组成混合安装。
-  只处理列表里的名字，不碰根目录其他文件。
+  只处理列表里的名字，不碰根目录其他文件；增量/「已是最新」路径没有全量包可对照，
+  由启动钩子按 `_internal/.installed_manifest_v2.json` 的文件表复核后再删。
 - **增量路径无需改动**：签名差分索引的 `removed` 会删掉不再发布的文件。
 - **旧 Updater 怎么过**：退役版本的包里继续放一个同名占位 exe（约 100 KB，启动即退出），
   让放宽之前的旧 Updater 全量校验照常通过；新 Updater 会把占位写进安装，也不再依赖它。
@@ -418,6 +428,45 @@ part 资产退役后，主程序不再有“下载 app part 以预热新版 Upda
 - **退役时同步修改**：`build_parts.APP_TARGETS`、`scripts/build_windows.bat` 的复制与
   根目录校验、`tests/test_rename_release_invariants.py`。
 
+### 8.3 v1 Updater → v2 的引导资产（2026-12-07）
+
+4.4.0–4.5.4.1 的 Updater 是 v1：宿主在拉起 Updater 前会先读
+`KaraokeStudio-windows.json` 的 `parts.app`，下载对应「app 分包」，从 zip 里抽出
+`Updater.exe` 覆盖本地再启动它。v2 发布不带 schema-1 清单，这个自更新就静默降级，
+于是 v1 更新到 v2 版本时仍由旧代码执行，新增的根条目（`qml/`、`icudtl.dat` 等）
+可能装不全。
+
+- **发布什么**：每次发布额外产出
+  - `KaraokeStudio-windows-updater.zip`：只含 `Updater.exe`（字节取自 canonical tree，
+    与全量包内完全一致）；
+  - `KaraokeStudio-windows.json`：`schema: 3`、`version`、`parts.app = {asset, sha256,
+    size, targets: ["Updater.exe"]}`，`sha256` 是分包的内容哈希（与更新器算法一致）。
+- **为什么 schema 是 3**：v1 宿主的 `_update_updater_from_remote` 只检查 `parts`
+  是否非空，不看 schema，所以会正常下载并替换 `Updater.exe`；而旧 Updater 自己的
+  `try_fetch_manifest` 只接受 schema ≤ 2，读到这份清单会回退完整包——因此这份
+  "app 分包"绝不会被当成真正的 app 载荷安装。
+- **效果**：v1 用户下一次更新时先换成 v2 Updater，再由 v2 清单决定差分或全量，
+  4.5.5 起修的根目录/根数据文件问题不再需要连更两次。
+- **维护**：`build_parts.write_updater_bootstrap()` 生成、`verify_updater_bootstrap()`
+  自检（zip 只含 Updater.exe、大小/内容哈希/版本一致）；`sync_cnb_draft` 对 schema 3
+  清单按 updater-only 规则校验，并从 `UPDATER_BOOTSTRAP_AFTER`（4.5.6 之后）起把它
+  与 updater-only 分包列为必需资产——`4.5.6.1`/`4.5.7`/`4.6.0` 都覆盖，历史 tag 不受影响。
+- **403 兜底路径的代价**：GitHub API 被限流走 302 兜底时拿不到资产清单
+  （`release_asset_names` 为空），4.5.5+ 宿主会把这份 schema 3 清单当作普通旧清单，
+  进而下载整个 updater-only 分包（onefile 的 `Updater.exe` 约 80 MB，几乎压不动），
+  而它本来只需要约 1.6 MB 的差分。自下一个版本起，宿主识别 `BOOTSTRAP_MANIFEST_SCHEMA`
+  后先用签名 v2 清单的 `updater.sha256` 核对本地 `Updater.exe`：一致（或无法核对）就
+  跳过下载，只有不一致（混合安装，例如上次写 Updater 失败）才下载引导分包替换。
+  4.5.5 / 4.5.6 仍会多下一次，属于已知代价。
+- **混合安装的修复范围（有意为之）**：上面那次 `updater.sha256` 比对只在宿主
+  **看不到 release 资产清单**时执行；正常路径（清单可见、`has_v2_manifest` 为真）
+  直接跳过引导，不做哈希比对。因此「v2 主程序 + v1 Updater」的混合安装在正常路径
+  不会自愈，会沿用旧 Updater 的完整包流程更新，根目录条目可能陈旧或缺失，直到下一次
+  更新才恢复。原因是：每次更新都拉一遍 v2 清单会多约 836 KB 流量和一次同步等待，
+  而 Updater 启动后本来还会再拉同一份；为罕见状态付这个常态成本不划算。
+  若将来现场确实出现该状态，再在 `_internal/` 写一个本地 `updater.sha256` 标记，
+  让核对变成零网络的本地比较。
+
 ## 9. 发布 checklist
 
 1. 确认流程 A（工作台）或流程 B（仅 SUG gitlink），不要同一 release 混发。
@@ -431,13 +480,16 @@ part 资产退役后，主程序不再有“下载 app part 以预热新版 Upda
    `dist/release-notes-vX.Y.Z[.N].md` 为完整中文内容。
 7. 完成 release commit，推送 `main`，再创建并推送 `vX.Y.Z[.N]` tag。
 8. 监控 release workflow 三个 job 全绿，并核对 Windows 唯一完整包 + v2 清单/签名/
-   delta、Linux 完整包/v2 资产、macOS 全量 ZIP 及签名清单
+   delta、Updater 引导清单与 updater-only 分包、Linux 完整包/v2 资产、macOS 全量 ZIP 及签名清单
    `KaraokeStudio-macos-appcast.xml`。
 9. CI 的 Publish Release job 会从当前 tag 的 `CHANGELOG.md` 自动提取中文正文，
    并在创建 Release 时通过 `body_path` 直接写入；再用
    `gh release view ... --json body --jq .body` 验证中文 body。
 10. 从旧版客户端验收更新。首个 v2 版本必须验证「无 v2 清单 → 完整 zip 全量迁移」，
     再从迁移后的安装验证下一版统一文件 delta、跳版本链和失败回退，并检查 updater.log。
+    含引导资产后还要验证一次 4.4.x/4.5.4.1 → 新版本：日志里应先出现
+    「更新器已是最新/正在下载更新器」，随后由 v2 Updater 完成安装，且安装根目录
+    与全量包一致（尤其 `qml/`、`icudtl.dat`、VC++ 运行时）。
 
 `dist/release-notes-*.md` 是本地发版产物，不提交仓库。
 

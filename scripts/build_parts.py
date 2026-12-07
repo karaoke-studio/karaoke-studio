@@ -86,6 +86,18 @@ ASSET_BASE = "KaraokeStudio-windows"
 MANIFEST_SCHEMA = 1
 LOCAL_MANIFEST_FILENAME = ".installed_manifest.json"
 LOCAL_MANIFEST_V2_FILENAME = ".installed_manifest_v2.json"
+#: v1（4.4.0–4.5.4.1）→ v2 的引导资产。旧 Updater 的宿主在启动前会按
+#: ``KaraokeStudio-windows.json`` 的 ``parts.app`` 下载「app 分包」，从中抽出
+#: ``Updater.exe`` 覆盖本地、再启动它——但旧 Updater 自己的增量流程只接受
+#: schema ≤ 2。把这里写成 3 就能让同一份清单「只给宿主做引导」：宿主不校验
+#: schema，旧 Updater 读到则回退完整包，于是这份 app part 只承载 Updater.exe。
+BOOTSTRAP_MANIFEST_SCHEMA = 3
+UPDATER_PART_ASSET = f"{ASSET_BASE}-updater.zip"
+BOOTSTRAP_MANIFEST_NAME = f"{ASSET_BASE}.json"
+#: 4.5.6 是最后一个不带引导资产的版本；之后的发行包都产出它，也据此在
+#: ``sync_cnb_draft.required_assets`` 里列为必需资产（用「严格大于」比较，
+#: 于是 4.5.6.1 / 4.5.7 / 4.6.0 都覆盖，历史 tag 不受影响）。
+UPDATER_BOOTSTRAP_AFTER = (4, 5, 6)
 #: Canonical release tree and its hash index.  Every delivered artifact (app
 #: part, runtime part, full zip, v2 manifest/delta) is derived from this one
 #: tree so a file is materialised/generated exactly once per release.
@@ -333,6 +345,73 @@ def write_installed_manifest(app_dir: Path, version: str, parts: dict) -> Path:
     return p
 
 
+def write_updater_bootstrap(dist_root: Path, tree: Path, version: str) -> Tuple[Path, Path]:
+    """生成 v1→v2 引导资产：只含 ``Updater.exe`` 的 app part 与其旧格式清单。
+
+    ``KaraokeStudio-windows.zip`` 的名字由存量客户端硬编码派生 manifest 名，
+    所以清单必须叫 ``KaraokeStudio-windows.json``；schema 用
+    ``BOOTSTRAP_MANIFEST_SCHEMA`` 把「只给宿主引导」和「旧 Updater 的增量清单」
+    区分开（见常量注释）。
+    """
+
+    updater = tree / UPDATER_EXE_NAME
+    if not updater.is_file():
+        raise SystemExit(f"找不到 {updater}")
+
+    part = dist_root / UPDATER_PART_ASSET
+    if part.exists():
+        part.unlink()
+    with zipfile.ZipFile(str(part), "w", zipfile.ZIP_DEFLATED, compresslevel=6) as archive:
+        archive.write(updater, arcname=UPDATER_EXE_NAME)
+
+    manifest = {
+        "schema": BOOTSTRAP_MANIFEST_SCHEMA,
+        "version": version,
+        "parts": {
+            "app": {
+                "asset": part.name,
+                "sha256": content_hash_of_zip(part),
+                "size": part.stat().st_size,
+                "targets": [UPDATER_EXE_NAME],
+            }
+        },
+    }
+    path = dist_root / BOOTSTRAP_MANIFEST_NAME
+    path.write_text(json.dumps(manifest, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    print(f"  + {part.name}  ({part.stat().st_size / 1024 / 1024:.2f} MB)")
+    print(f"  + {path.name}")
+    return path, part
+
+
+def verify_updater_bootstrap(dist_root: Path, version: str) -> None:
+    """自检引导资产：zip 只含 Updater.exe，清单的内容哈希/大小/版本一致。"""
+
+    part = dist_root / UPDATER_PART_ASSET
+    manifest_path = dist_root / BOOTSTRAP_MANIFEST_NAME
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    if manifest.get("schema") != BOOTSTRAP_MANIFEST_SCHEMA:
+        raise SystemExit("引导清单 schema 不符")
+    if manifest.get("version") != version:
+        raise SystemExit("引导清单 version 与当前版本不符")
+    parts = manifest.get("parts")
+    if not isinstance(parts, dict) or set(parts) != {"app"}:
+        raise SystemExit("引导清单必须且只能包含 app 分包")
+    app_part = parts["app"]
+    if app_part.get("asset") != UPDATER_PART_ASSET:
+        raise SystemExit("引导清单的 app 分包名不符")
+    if app_part.get("size") != part.stat().st_size:
+        raise SystemExit("引导清单的 app 分包大小不符")
+    if app_part.get("sha256") != content_hash_of_zip(part):
+        raise SystemExit("引导清单的 app 分包内容哈希不符")
+    if app_part.get("targets") != [UPDATER_EXE_NAME]:
+        raise SystemExit("引导分包 targets 必须只有 Updater.exe")
+    with zipfile.ZipFile(str(part)) as archive:
+        names = [info.filename for info in archive.infolist() if not info.is_dir()]
+    if names != [UPDATER_EXE_NAME]:
+        raise SystemExit(f"引导分包必须只含 {UPDATER_EXE_NAME}：{names}")
+    print("  ✓ 引导资产自检通过")
+
+
 def main(argv: Optional[List[str]] = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument(
@@ -372,7 +451,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         stale.unlink()
 
     runtime_targets = compute_runtime_targets(app_dir)
-    print("[1/4] 物化 canonical release tree...")
+    print("[1/5] 物化 canonical release tree...")
     release_tree = materialize_release_tree(
         app_dir,
         dist_root / RELEASE_TREE_DIRNAME,
@@ -381,22 +460,31 @@ def main(argv: Optional[List[str]] = None) -> int:
     )
     print(f"  + canonical tree: {release_tree}")
 
-    print("[2/4] 写出厂本地清单...")
+    print("[2/5] 写出厂本地清单...")
     write_installed_manifest(release_tree, version, {})
 
-    print("[3/4] 打包全量 zip（唯一发布包，内容来自 canonical tree）...")
+    print("[3/5] 打包全量 zip（唯一发布包，内容来自 canonical tree）...")
     full_zip = dist_root / f"{ASSET_BASE}.zip"
     pack_full_zip(full_zip, release_tree)
     print(f"  + {full_zip.name}  ({full_zip.stat().st_size / 1024 / 1024:.1f} MB)")
     write_sha256_sidecar(full_zip)
 
-    print("[4/4] 校验产物并写 canonical 文件索引...")
+    print("[4/5] 生成 v1→v2 Updater 引导资产（updater-only app part）...")
+    write_updater_bootstrap(dist_root, release_tree, version)
+    verify_updater_bootstrap(dist_root, version)
+
+    print("[5/5] 校验产物并写 canonical 文件索引...")
     verify_release_artifacts(release_tree, full_zip)
     write_release_files_index(release_tree, dist_root / RELEASE_FILES_INDEX)
 
     print()
     print("发布资产（全部上传到 GitHub Release；v2 清单/delta 由 build_delta 生成）：")
-    for name in (f"{ASSET_BASE}.zip", f"{ASSET_BASE}.zip.sha256"):
+    for name in (
+        f"{ASSET_BASE}.zip",
+        f"{ASSET_BASE}.zip.sha256",
+        BOOTSTRAP_MANIFEST_NAME,
+        UPDATER_PART_ASSET,
+    ):
         print(f"  - dist/windows/{name}")
     print(f"  - dist/windows/{RELEASE_TREE_DIRNAME}/（内部 canonical 树，不上传）")
     print(f"  - dist/windows/{RELEASE_FILES_INDEX}（供 build_delta 复用哈希，不上传）")
