@@ -46,9 +46,26 @@ inline void configureShadowBrush(SkPaint& brush, const ShadowState& state) {
     }
 }
 
+// A soft shadow's layer covers the silhouette, its spread and the blur kernel.
+// The bounds clip the blurred result, so they hold the whole 3-sigma support.
+inline SkRect softShadowLayerBounds(const ShadowState& state, const SkRect& silhouette) {
+    const float pad = std::ceil(state.spread) + std::ceil(state.blur) + 2.f;
+    return silhouette.makeOutset(pad, pad);
+}
+
+// Local bounds of a silhouette: the glyph and the outline drawn beneath it.
+template <class Cell> SkRect shadowSilhouetteBounds(const Cell& cell) {
+    SkRect bounds = cell.path.getBounds();
+    if (cell.outerOutline) bounds.join(cell.outerOutline->path.getBounds());
+    else if (cell.outline) bounds.join(cell.outline->path.getBounds());
+    return bounds;
+}
+
+// `silhouette` bounds what drawSilhouette paints in the current local coordinates.
 template <class DrawSilhouette>
 inline void drawShadowState(SkCanvas& canvas, const ShadowState& state, int time, float opacity,
-                            DrawSilhouette&& drawSilhouette, const SkMatrix* pose = nullptr) {
+                            const SkRect& silhouette, DrawSilhouette&& drawSilhouette,
+                            const SkMatrix* pose = nullptr) {
     auto shader = state.shaderAt(time, canvas.getTotalMatrix());
     if (shader && pose && state.glyphShader) shader = shader->makeWithLocalMatrix(*pose);
     if (!state.soft()) {
@@ -60,13 +77,15 @@ inline void drawShadowState(SkCanvas& canvas, const ShadowState& state, int time
         drawSilhouette(brush);
         return;
     }
+    if (silhouette.isEmpty()) return;
+    const SkRect layerBounds = softShadowLayerBounds(state, silhouette);
     SkPaint layerPaint;
     if (state.blur > 0.f)
         layerPaint.setImageFilter(SkImageFilters::Blur(state.blur / 3.f, state.blur / 3.f,
                                                        SkTileMode::kDecal, nullptr));
     if (shader) {
         if (opacity < 1.f) layerPaint.setAlphaf(opacity);
-        canvas.saveLayer(nullptr, &layerPaint);
+        canvas.saveLayer(&layerBounds, &layerPaint);
         SkPaint maskBrush;
         configureShadowBrush(maskBrush, state);
         maskBrush.setColor(SK_ColorWHITE);
@@ -82,7 +101,7 @@ inline void drawShadowState(SkCanvas& canvas, const ShadowState& state, int time
     const float alpha = (SkColorGetA(state.color) / 255.f) * opacity;
     if (alpha <= 0.f) return;
     layerPaint.setAlphaf(alpha);
-    canvas.saveLayer(nullptr, &layerPaint);
+    canvas.saveLayer(&layerBounds, &layerPaint);
     SkPaint solidBrush;
     configureShadowBrush(solidBrush, state);
     solidBrush.setColor(SkColorSetA(state.color, 255));
@@ -162,9 +181,8 @@ struct StaticShadow {
                     if (!state.visible() || cells[index].path.isEmpty() || (!vertical && !inPhase(cells[index], sung))) continue;
                     SkAutoCanvasRestore positioned(&canvas, true);
                     canvas.translate(state.x, state.y);
-                    drawShadowState(canvas, state, time, opacity, [&](const SkPaint& brush) {
-                        silhouette(cells[index], brush, sung);
-                    });
+                    drawShadowState(canvas, state, time, opacity, shadowSilhouetteBounds(cells[index]),
+                                    [&](const SkPaint& brush) { silhouette(cells[index], brush, sung); });
                 }
                 return;
             }
@@ -174,7 +192,10 @@ struct StaticShadow {
             // before the shadow's own translation is applied.
             if (clip) canvas.clipRect(*clip, SkClipOp::kIntersect, true);
             canvas.translate(state.x, state.y);
-            drawShadowState(canvas, state, time, opacity, [&](const SkPaint& brush) {
+            SkRect bounds = SkRect::MakeEmpty();
+            for (const auto& cell : cells)
+                if (vertical || inPhase(cell, sung)) bounds.join(shadowSilhouetteBounds(cell));
+            drawShadowState(canvas, state, time, opacity, bounds, [&](const SkPaint& brush) {
                 for (const auto& cell : cells)
                     if (vertical || inPhase(cell, sung)) silhouette(cell, brush, sung);
             });
@@ -260,7 +281,14 @@ struct StaticShadow {
                     canvas.clipRect(clip, SkClipOp::kIntersect, true);
                 }
                 canvas.translate(offset.x(), offset.y());
-                drawShadowState(canvas, state, time, pose.transform.opacity, [&](const SkPaint& paint) {
+                SkRect bounds = path.getBounds();
+                if (width > 0) {
+                    // A posed outline is stroked at full width around the posed glyph.
+                    if (pose.transform.transformed) bounds.outset(width, width);
+                    else if (cell.outerOutline) bounds.join(cell.outerOutline->path.getBounds());
+                    else if (cell.outline) bounds.join(cell.outline->path.getBounds());
+                }
+                drawShadowState(canvas, state, time, pose.transform.opacity, bounds, [&](const SkPaint& paint) {
                     SkAutoCanvasRestore side(&canvas, !vertical && pose.edge.has_value());
                     if (!vertical && pose.edge) canvas.clipRect(horizontalShadowClip(*pose.edge, sung, reverse));
                     if (width > 0) {

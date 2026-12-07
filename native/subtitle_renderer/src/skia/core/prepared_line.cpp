@@ -647,15 +647,10 @@ void PreparedScene::drawLine(SkCanvas& canvas, const Line& line, int tMs, bool t
         layered = true;
         canvas.saveLayer(SkCanvas::SaveLayerRec(bounds, nullptr, SkCanvas::kF16ColorType));
     }
-    std::optional<SkAutoCanvasRestore> postFilterRestore;
+    std::optional<PostFilterLayer> postFilterRestore;
     auto filter = line.postFilter.imageFilter(tMs, line.startMs, line.endMs);
     const bool filterBodyOnly = line.postFilter.kind == PostFilterKind::LineBoil;
-    const auto beginPostFilter = [&] {
-        postFilterRestore.emplace(&canvas, false);
-        SkPaint filterPaint;
-        filterPaint.setImageFilter(std::move(filter));
-        canvas.saveLayer(nullptr, &filterPaint);
-    };
+    const auto beginPostFilter = [&] { postFilterRestore.emplace(canvas, std::move(filter), line.postFilter.extraReach()); };
     if (filter && !filterBodyOnly) beginPostFilter();
     // Draw shadows underneath glows so soft/dark shadows do not darken bright outer halos.
     const bool posedShadow = utopia || (titleOpacity >= 1.f
@@ -882,6 +877,7 @@ void PreparedScene::drawLine(SkCanvas& canvas, const Line& line, int tMs, bool t
         // 离屏层只产生正文外缘的一圈笔触。原字与扫色继续直接画到目标，避免二次栅格量化。
         beginPostFilter();
         drawGlyphPaint();
+        postFilterRestore->finish();
         postFilterRestore.reset();
     }
     drawGlyphPaint();
@@ -999,7 +995,7 @@ void PreparedScene::drawLine(SkCanvas& canvas, const Line& line, int tMs, bool t
             for (const auto& group : line.rubyGroups)
                 group.drawScanline(canvas, line.scanline, tMs, line.singingScale, line.rubySingingOrigin);
         // 合成字幕滤镜后保留「本行已绘制滤镜内注音高亮」的标记，避免下方再叠一遍未扭曲的扫色。
-        postFilterRestore->restore();
+        postFilterRestore->finish();
     }
     // The GPU's front particle layer covers the main text and readings.
     if (!line.particles.empty()) {

@@ -1,12 +1,21 @@
 #include "post_filter.h"
 
 #include "include/core/SkData.h"
+#include "include/core/SkImage.h"
+#include "include/core/SkImageInfo.h"
+#include "include/core/SkPixmap.h"
+#include "include/core/SkRecorder.h"
 #include "include/core/SkM44.h"
+#include "include/core/SkPaint.h"
 #include "include/core/SkString.h"
 #include "include/effects/SkImageFilters.h"
 #include "include/effects/SkRuntimeEffect.h"
 #include <algorithm>
+#include <bit>
 #include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <iterator>
 #include <stdexcept>
 #include <string_view>
 
@@ -552,6 +561,145 @@ sk_sp<SkImageFilter> PostFilter::imageFilter(int tMs, int lineStartMs, int lineE
         return SkImageFilters::RuntimeShader(builder, radius, "u_content", nullptr);
     }
     return nullptr;
+}
+
+float PostFilter::extraReach() const {
+    if (kind != PostFilterKind::Starburst) return 0.f;
+    // The ray gain lifts the blur's tail above one level up to about five sigma.
+    return 2.f * (8.f + 26.f * param) * std::max(layoutScale, 0.25f);
+}
+
+namespace {
+// Pixels whose alpha is not zero; other color types count as fully covered.
+SkIRect contentBounds(const SkPixmap& pixels) {
+    const auto type = pixels.colorType();
+    if (type != kRGBA_8888_SkColorType && type != kBGRA_8888_SkColorType)
+        return SkIRect::MakeWH(pixels.width(), pixels.height());
+    auto ink = SkIRect::MakeEmpty();
+    // Both byte orders store alpha last, the most significant byte of a little-endian word.
+    static_assert(std::endian::native == std::endian::little);
+    const auto hasAlpha = [](std::uint32_t pixel) { return SkColorGetA(pixel) != 0; };
+    for (int row = 0; row < pixels.height(); ++row) {
+        const auto* begin = pixels.addr32(0, row);
+        const auto* end = begin + pixels.width();
+        const auto* first = std::find_if(begin, end, hasAlpha);
+        if (first == end) continue;
+        const auto last = std::find_if(std::make_reverse_iterator(end), std::make_reverse_iterator(first), hasAlpha);
+        ink.join(SkIRect::MakeLTRB(int(first - begin), row, int(last.base() - begin), row + 1));
+    }
+    return ink;
+}
+} // namespace
+
+PostFilterLayer::PostFilterLayer(SkCanvas& canvas, sk_sp<SkImageFilter> filter, float extraReach)
+    : canvas_(&canvas), filter_(std::move(filter)), saveCount_(canvas.getSaveCount()) {
+    const auto* recorder = canvas.baseRecorder();
+    const bool software = !recorder || recorder->type() == SkRecorder::Type::kCPU;
+    const SkMatrix& ctm = canvas.getTotalMatrix();
+    // Only an integer translation keeps the layer's pixels on the device grid,
+    // so the bounded layer filters exactly the samples the full layer would.
+    const bool gridAligned = ctm.isTranslate() && ctm.getTranslateX() == std::floor(ctm.getTranslateX())
+        && ctm.getTranslateY() == std::floor(ctm.getTranslateY());
+    SkImageInfo info;
+    std::size_t rowBytes = 0;
+    device_ = canvas.getDeviceClipBounds();
+    if (filter_ && software && gridAligned && !device_.isEmpty()
+        && canvas.accessTopLayerPixels(&info, &rowBytes)) {
+        // The input a filter needs around an output pixel is also how far its
+        // output can reach beyond the content.
+        // The available input must not limit the answer, so it is far larger than any reach.
+        const auto output = SkIRect::MakeWH(256, 256);
+        const auto available = output.makeOutset(1 << 16, 1 << 16);
+        const auto input = filter_->filterBounds(output, ctm, SkImageFilter::kReverse_MapDirection, &available);
+        reach_ = std::max({output.left() - input.left(), output.top() - input.top(),
+                           input.right() - output.right(), input.bottom() - output.bottom(), 0})
+            + int(std::ceil(extraReach)) + 1;
+        translation_ = {int(ctm.getTranslateX()), int(ctm.getTranslateY())};
+        // The filtered layer would also hold content up to that reach outside the
+        // clip, which bleeds into it. Skia sizes a layer by its filter's input, so
+        // a filter that shrinks this area onto one pixel asks for exactly that
+        // area, yet its restore produces a single transparent pixel.
+        const auto wanted = device_.makeOutset(reach_, reach_);
+        // Skia rescales larger layers, which would leave the device grid.
+        const int maxLayer = std::max(2 * std::max(device_.width(), device_.height()), 2048);
+        if (std::max(wanted.width(), wanted.height()) <= maxLayer) {
+            const auto pixel = SkIPoint::Make(wanted.left() + wanted.width() / 2, wanted.top() + wanted.height() / 2)
+                - translation_;
+            const auto dot = SkRect::MakeXYWH(float(pixel.x()), float(pixel.y()), 1.f, 1.f);
+            const auto local = SkRect::Make(wanted.makeOffset(-translation_.x(), -translation_.y()));
+            const float halfW = std::max(dot.centerX() - local.left(), local.right() - dot.centerX()) + 1.f;
+            const float halfH = std::max(dot.centerY() - local.top(), local.bottom() - dot.centerY()) + 1.f;
+            SkMatrix shrink;
+            shrink.setScale(0.5f / halfW, 0.5f / halfH, dot.centerX(), dot.centerY());
+            SkPaint plain;
+            plain.setImageFilter(SkImageFilters::Crop(dot, SkTileMode::kDecal,
+                SkImageFilters::MatrixTransform(shrink, SkSamplingOptions(), nullptr)));
+            canvas.saveLayer(nullptr, &plain);
+            // A rescaled layer would hold fewer pixels than the area it covers.
+            SkIPoint origin;
+            if (canvas.accessTopLayerPixels(&info, &rowBytes, &origin)
+                && SkIRect::MakePtSize(origin, info.dimensions()).contains(wanted)) {
+                bounded_ = true;
+                return;
+            }
+            canvas.restoreToCount(saveCount_);
+        }
+    }
+    SkPaint paint;
+    paint.setImageFilter(filter_);
+    canvas.saveLayer(nullptr, &paint);
+}
+
+PostFilterLayer::~PostFilterLayer() {
+    if (!finished_) canvas_->restoreToCount(saveCount_);
+}
+
+void PostFilterLayer::finish() {
+    if (finished_) return;
+    finished_ = true;
+    if (!bounded_) {
+        canvas_->restoreToCount(saveCount_);
+        return;
+    }
+    // Close any layer still open above the plain one, as a full restore would.
+    canvas_->restoreToCount(saveCount_ + 1);
+    // peekPixels would return the base surface; the collected content lives in the top layer.
+    SkImageInfo info;
+    std::size_t rowBytes = 0;
+    SkIPoint origin;
+    void* addr = canvas_->accessTopLayerPixels(&info, &rowBytes, &origin);
+    if (!addr) {
+        canvas_->restoreToCount(saveCount_);
+        throw std::runtime_error("Skia 画面滤镜图层无法取样");
+    }
+    const SkPixmap pixels(info, addr, rowBytes);
+    auto area = contentBounds(pixels);
+    sk_sp<SkImage> content;
+    if (!area.isEmpty()) {
+        area.outset(reach_, reach_);
+        area.intersect(SkIRect::MakeWH(pixels.width(), pixels.height()));
+        SkPixmap subset;
+        if (pixels.extractSubset(&subset, area)) content = SkImages::RasterFromPixmapCopy(subset);
+        if (!content) {
+            canvas_->restoreToCount(saveCount_);
+            throw std::runtime_error("Skia 画面滤镜内容复制失败");
+        }
+    }
+    // The plain layer only collected the content; it composites nothing.
+    canvas_->clear(SK_ColorTRANSPARENT);
+    canvas_->restoreToCount(saveCount_);
+    if (!content) return;
+    const auto local = SkRect::Make(area.makeOffset(origin.x() - translation_.x(),
+                                                    origin.y() - translation_.y()));
+    SkPaint paint;
+    paint.setImageFilter(filter_);
+    // A restore evaluates the filter over the destination's whole clip, and runtime
+    // shader filters have unbounded output; the clip keeps them to the content's reach.
+    canvas_->save();
+    canvas_->clipRect(local);
+    canvas_->saveLayer(&local, &paint);
+    canvas_->drawImage(content, local.left(), local.top());
+    canvas_->restoreToCount(saveCount_);
 }
 
 } // namespace subtitle::skia

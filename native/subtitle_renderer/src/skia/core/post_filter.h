@@ -1,6 +1,8 @@
 #pragma once
 
+#include "include/core/SkCanvas.h"
 #include "include/core/SkImageFilter.h"
+#include "include/core/SkRect.h"
 #include "include/core/SkRefCnt.h"
 
 namespace subtitle::skia {
@@ -30,6 +32,35 @@ struct PostFilter {
     bool active() const { return kind != PostFilterKind::None && strength > 0.f; }
     float envelopeAt(int tMs, int lineStartMs, int lineEndMs) const;
     sk_sp<SkImageFilter> imageFilter(int tMs, int lineStartMs, int lineEndMs) const;
+    // Visible output reach beyond the sampling reach the filter itself declares.
+    float extraReach() const;
+};
+
+// Applies a post filter to everything drawn between construction and finish().
+// Skia treats a runtime-shader filter as able to paint anywhere, so a layer
+// filters the whole canvas. Every filter here leaves pixels transparent when no
+// content lies within its sampling reach, so on a Raster canvas the layer is
+// drawn plainly first, and the filter runs only over the content's alpha bounds
+// plus that reach and extraReach. GPU canvases keep one filtered layer: shading
+// there is cheap.
+class PostFilterLayer {
+public:
+    PostFilterLayer(SkCanvas& canvas, sk_sp<SkImageFilter> filter, float extraReach = 0.f);
+    ~PostFilterLayer();
+    PostFilterLayer(const PostFilterLayer&) = delete;
+    PostFilterLayer& operator=(const PostFilterLayer&) = delete;
+    // Composite the filtered content. Later calls do nothing.
+    void finish();
+
+private:
+    SkCanvas* canvas_;
+    sk_sp<SkImageFilter> filter_;
+    int saveCount_ = 0;
+    bool bounded_ = false;
+    bool finished_ = false;
+    SkIRect device_ = SkIRect::MakeEmpty(); // Device pixels of the plain layer
+    SkIPoint translation_ = {0, 0};         // Integer translation of the canvas
+    int reach_ = 0;
 };
 
 } // namespace subtitle::skia
