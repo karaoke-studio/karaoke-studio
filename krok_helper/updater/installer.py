@@ -469,7 +469,15 @@ def launch_updater(
             reason=UpdateStatus("未找到 Updater.exe。请重新下载完整安装包，或确保 Updater.exe 与主程序位于同一目录。"),
         )
 
-    # 先尝试自更新 Updater.exe（失败仅降级，不阻断更新流程）
+    # 先尝试自更新 Updater.exe（失败仅降级，不阻断更新流程）。
+    #
+    # 这里有意保留一个不对称：
+    # * 能看见 release 资产清单（`has_v2_manifest`）时直接跳过——正常安装的 Updater
+    #   就是 v2，没必要为了核对再拉一次 836 KB 的 v2 清单（Updater 启动后还会拉）；
+    # * 看不到清单时（GitHub API 403 走 302 兜底）才用签名清单的 `updater.sha256`
+    #   核对本地 Updater，避免白下 80 MB 的 updater-only 分包。
+    # 代价是“v2 主程序 + v1 Updater”的混合安装只在后者路径自愈，正常路径仍交给
+    # 旧 Updater 的完整包流程（见 docs/auto_update.md §8.3）。
     manifest_name = _manifest_asset_name(plan.asset_name)
     # 4.5.0+ 的 Linux 包目前只发布完整 ZIP 和 v2 清单，没有旧格式 manifest。
     # 只要发布里存在任一增量入口，就不能把本次更新钉死在全量路径。
