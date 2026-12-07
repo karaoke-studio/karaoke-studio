@@ -201,6 +201,10 @@ def relax_setting_card_height(
             card.contentLabel.fontMetrics().height() * min_content_lines,
         )
     card.contentLabel.setMinimumHeight(content_height)
+    # QLabel.heightForWidth 会被自身 minimumHeight 托底：构造期卡宽很窄时
+    # 标题被量成多行并写进最小高度，之后再按真实宽度量也降不下来，标题行
+    # 被撑高、说明文字被挤到卡片底部。量之前先清掉上一次写入的值。
+    card.titleLabel.setMinimumHeight(0)
     title_height = max(card.titleLabel.fontMetrics().height(), card.titleLabel.heightForWidth(text_width))
     card.titleLabel.setMinimumHeight(title_height)
     block_height = title_height + content_height
