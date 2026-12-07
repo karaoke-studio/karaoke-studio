@@ -38,6 +38,7 @@ from typing import Iterable
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
+from krok_helper.updater_app.version import UPDATER_VERSION  # noqa: E402
 from krok_helper.updater_v2 import manifest as v2_manifest  # noqa: E402
 from krok_helper.updater_v2 import signing  # noqa: E402
 from krok_helper.updater_v2.hashing import file_mode, sha256_bytes, sha256_file, sha256_path  # noqa: E402
@@ -541,6 +542,9 @@ def run(args) -> int:
         "platform": platform,
         "version": new_version,
         "tag": new_tag,
+        # Updater 的行为版本（不是发布版本）：只有 Updater 自身逻辑变化时才递增，
+        # 客户端据此决定是否在安装前替换自己（docs/auto_update.md §8.4）。
+        "updater_version": UPDATER_VERSION,
         "min_supported": chain[0]["version"],
         "files": {rel: {
             "sha256": entry.sha256,

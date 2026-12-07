@@ -6,6 +6,7 @@ import os
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 import zipfile
 from dataclasses import dataclass, field
@@ -630,6 +631,23 @@ def _remove_stale_backup(path, log, label: str) -> tuple[bool, str]:
     return True, ""
 
 
+#: Discovery already fetched by the self-update preflight: ``(target_tag, found)``.
+#: Reused by the normal run so the signed manifest is downloaded only once.
+_prefetched_discovery = None
+
+
+def _take_prefetched_discovery(args):
+    global _prefetched_discovery
+    value = _prefetched_discovery
+    _prefetched_discovery = None
+    if value is None:
+        return None
+    tag, found = value
+    if str(getattr(args, "target_tag", "") or "") != tag:
+        return None
+    return found
+
+
 def _try_fetch_manifest_workbench(args, log):
     """Prefer the signed v2 manifest; fall back to the legacy part manifest.
 
@@ -644,6 +662,10 @@ def _try_fetch_manifest_workbench(args, log):
     from krok_helper.updater_v2 import discovery as v2_discovery
 
     logger = log or logging.getLogger("sug.updater")
+    reused = _take_prefetched_discovery(args)
+    if reused is not None:
+        logger.info("[v2] 复用自更新预检拉取的签名清单（v%s）", reused.manifest.version)
+        return v2_discovery.legacy_stub(reused)
     try:
         found = v2_discovery.discover(args, logger)
     except v2_discovery.DiscoveryError as exc:
@@ -1115,36 +1137,67 @@ def _run_with_diagnostics(args, run_func, *run_args, **run_kwargs):
 
 
 def _cleanup_workbench_temp_workdir(work_dir, keep_parts_version: str = "") -> None:
-    """Preserve parts handed off by the main app while cleaning other stale files.
+    """Preserve handoff caches while cleaning other stale files.
 
-    ``keep_parts_version``（SUG 2026-10 起在 run() 启动期清理传入）透传给原始
-    清理函数；被 handoff 保住的 parts/ 不按版本删，_download_part 复用前仍会
-    校验内容哈希，过期版本缓存会在校验失败时被删除。
+    ``parts/`` holds the app part zip pre-fetched by the main app, and
+    ``download/`` may hold a full package downloaded by the Updater self-update
+    preflight (marked with ``.reuse-full-<version>``).  Both are handed off
+    across the temporary cleanup so the re-executed Updater can verify their
+    hashes and reuse them instead of downloading again.
     """
     global _blocked_lock
     _blocked_lock = None  # run() 开头会调用本函数，顺带复位上一次运行的占用记录
 
+    work_dir = Path(work_dir)
     parts_dir = work_dir / "parts"
-    handoff_dir = work_dir / "parts.handoff"
-    preserved = False
+    parts_handoff = work_dir / "parts.handoff"
+    parts_preserved = False
+
+    full_dir = work_dir / "download"
+    full_handoff = work_dir / "download.handoff"
+    full_marker = full_dir / f".reuse-full-{keep_parts_version}" if keep_parts_version else None
+    full_preserved = False
+    if full_marker is not None and full_marker.is_file():
+        if full_handoff.exists():
+            shutil.rmtree(str(full_handoff), ignore_errors=True)
+        try:
+            full_dir.rename(full_handoff)
+            full_preserved = True
+        except OSError:
+            full_preserved = False
 
     if parts_dir.is_dir():
-        if handoff_dir.exists():
-            shutil.rmtree(str(handoff_dir), ignore_errors=True)
+        if parts_handoff.exists():
+            shutil.rmtree(str(parts_handoff), ignore_errors=True)
         try:
-            parts_dir.rename(handoff_dir)
-            preserved = True
+            parts_dir.rename(parts_handoff)
+            parts_preserved = True
         except OSError:
             # Keeping an unverified cache is safe: _download_part validates its
             # content hash before reuse and deletes mismatches.
+            if full_preserved:
+                try:
+                    full_handoff.rename(full_dir)
+                    full_marker.unlink(missing_ok=True)
+                except OSError:
+                    pass
             return
 
     try:
         _original_cleanup_temp_workdir(work_dir, keep_parts_version=keep_parts_version)
     finally:
-        if preserved and handoff_dir.exists():
+        if full_preserved:
             try:
-                handoff_dir.rename(parts_dir)
+                if full_dir.exists():
+                    shutil.rmtree(str(full_dir), ignore_errors=True)
+                full_handoff.rename(full_dir)
+                # Consume the marker: a later run must not preserve a stale zip.
+                full_marker.unlink(missing_ok=True)
+            except OSError:
+                pass
+        if parts_preserved and parts_handoff.exists():
+            try:
+                parts_handoff.rename(parts_dir)
             except OSError:
                 # Do not turn cleanup into a fatal updater startup failure.
                 pass
@@ -1817,9 +1870,67 @@ def _enable_gui() -> None:
     sys.modules["gui"] = updater_gui
 
 
+def _self_update_before_run(argv):
+    """Hand the run over to the target release's Updater when it is newer.
+
+    在主线程、任何窗口创建之前执行：旧进程等待子进程结束并原样返回它的退出码。
+    这样不需要在 Qt worker 线程里抛 ``SystemExit``，也不会留下一个冻结的旧窗口。
+    差分包落在 runner 共用的缓存目录里，子进程不会重复下载。
+    """
+    if os.environ.get("KROK_UPDATER_SELF_UPDATED") == "1":
+        return None
+    if not getattr(sys, "frozen", False):
+        # 源码运行没有安装目录可替换（app_dir 是仓库），也避免测试触网。
+        return None
+    from krok_helper.updater_v2 import discovery as v2_discovery
+    from krok_helper.updater_v2 import self_update
+
+    try:
+        args = updater_main.parse_args(argv)
+    except SystemExit:
+        # 参数错误交给正式入口报错，这里不抢跑。
+        return None
+    if not getattr(args, "urls", None):
+        return None
+    if not getattr(args, "target_tag", ""):
+        return None
+    work_dir = Path(tempfile.gettempdir()) / updater_main.TMP_DIR_NAME
+    work_dir.mkdir(parents=True, exist_ok=True)
+    log = self_update.open_log(work_dir)
+    try:
+        if not args.proxy_url:
+            args.proxy_url = updater_main.resolve_fallback_proxy(args.app_dir, log)
+        try:
+            found = v2_discovery.discover(args, log)
+        except Exception as exc:  # noqa: BLE001 - 正常流程会重新判断并处理
+            log.info("[self-update] 无法读取签名清单，交给正常流程：%s", exc)
+            return None
+        global _prefetched_discovery
+        _prefetched_discovery = (str(getattr(args, "target_tag", "")), found)
+        return self_update.try_self_update(
+            found=found,
+            args=args,
+            app_dir=Path(args.app_dir),
+            work_dir=work_dir,
+            log=log,
+        )
+    except Exception as exc:  # noqa: BLE001 - 自更新失败绝不能阻断正常更新
+        log.warning("[self-update] 预检异常，继续用当前更新器：%s", exc)
+        return None
+    finally:
+        _close_logger_handlers(log)
+
+
 def main(argv: list[str] | None = None, *, use_gui: bool = True) -> int:
     _configure_product()
     if use_gui:
+        try:
+            self_update_code = _self_update_before_run(argv)
+        except Exception as exc:  # noqa: BLE001 - 自更新预检绝不能挡住更新
+            logging.getLogger("sug.updater").warning("自更新预检失败，继续用当前更新器：%s", exc)
+            self_update_code = None
+        if self_update_code is not None:
+            return self_update_code
         _enable_gui()
     else:
         # Programmatic callers (notably integration tests) can exercise the

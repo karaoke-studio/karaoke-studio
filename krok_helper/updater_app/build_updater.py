@@ -51,6 +51,10 @@ def pyinstaller_args(*, clean: bool = False) -> list[str]:
         "--hidden-import=krok_helper.updater_v2.runner",
         "--hidden-import=krok_helper.updater_v2.patch",
         "--hidden-import=krok_helper.updater_v2.install",
+        # Updater self-update (docs/auto_update.md §8.4): version constant and the
+        # handoff module are imported lazily, so pin them explicitly.
+        "--hidden-import=krok_helper.updater_v2.self_update",
+        "--hidden-import=krok_helper.updater_app.version",
         "--hidden-import=PyQt6.QtCore",
         "--hidden-import=PyQt6.QtGui",
         "--hidden-import=PyQt6.QtWidgets",
@@ -174,9 +178,14 @@ def main() -> int:
     from PyInstaller.archive.readers import CArchiveReader
 
     archive = CArchiveReader(str(exe))
-    if "strange_uta_game.app_dirs" not in archive.open_embedded_archive("PYZ.pyz").toc:
+    pyz_toc = archive.open_embedded_archive("PYZ.pyz").toc
+    if "strange_uta_game.app_dirs" not in pyz_toc:
         print("Updater.exe is missing strange_uta_game.app_dirs.", file=sys.stderr)
         return 1
+    for module in ("krok_helper.updater_v2.self_update", "krok_helper.updater_app.version"):
+        if module not in pyz_toc:
+            print(f"Updater.exe is missing {module}.", file=sys.stderr)
+            return 1
     files = {name.replace("\\", "/") for name in archive.toc}
     for locale in ("en_US", "ja_JP"):
         catalog = f"krok_helper/updater_app/i18n/updater.{locale}.qm"

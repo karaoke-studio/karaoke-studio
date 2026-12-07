@@ -101,3 +101,41 @@ def test_workbench_hook_full_fallbacks_on_untrusted_v2(served, monkeypatch) -> N
     import os
 
     assert os.environ.get(D.FULL_ONLY_TAG_ENV) == "v4.5.2"
+
+
+def _write_cache(cache, dist, *, tamper: bool = False) -> None:
+    raw = (dist / "KaraokeStudio-windows-v2.json").read_bytes()
+    if tamper:
+        raw = raw.replace(b'"4.5.2"', b'"4.5.3"', 1)
+    cache.mkdir(parents=True, exist_ok=True)
+    (cache / "v4.5.2.json").write_bytes(raw)
+    (cache / "v4.5.2.sig").write_text(
+        (dist / "KaraokeStudio-windows-v2.json.sig").read_text(encoding="ascii"),
+        encoding="ascii",
+    )
+
+
+def test_verified_manifest_cache_is_reused_without_network(served, tmp_path, monkeypatch) -> None:
+    dist, base = served
+    cache = tmp_path / "cache"
+    _write_cache(cache, dist)
+    monkeypatch.setenv(D.MANIFEST_CACHE_ENV, str(cache))
+    monkeypatch.setattr(
+        D.http_client, "get_bytes", lambda *args, **kwargs: pytest.fail("network must not be used")
+    )
+
+    found = D.discover(_args(base), logging.getLogger("t"))
+
+    assert found.manifest.version == "4.5.2"
+    assert found.raw == (cache / "v4.5.2.json").read_bytes()
+
+
+def test_untrusted_manifest_cache_falls_back_to_the_network(served, tmp_path, monkeypatch) -> None:
+    dist, base = served
+    cache = tmp_path / "cache"
+    _write_cache(cache, dist, tamper=True)
+    monkeypatch.setenv(D.MANIFEST_CACHE_ENV, str(cache))
+
+    found = D.discover(_args(base), logging.getLogger("t"))
+
+    assert found.manifest.version == "4.5.2"
