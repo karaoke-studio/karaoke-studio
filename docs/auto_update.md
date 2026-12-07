@@ -439,6 +439,11 @@ part 资产退役后，主程序不再有“下载 app part 以预热新版 Upda
   自检（zip 只含 Updater.exe、大小/内容哈希/版本一致）；`sync_cnb_draft` 对 schema 3
   清单按 updater-only 规则校验，并从 `UPDATER_BOOTSTRAP_AFTER`（4.5.6 之后）起把它
   与 updater-only 分包列为必需资产——`4.5.6.1`/`4.5.7`/`4.6.0` 都覆盖，历史 tag 不受影响。
+- **403 兜底路径的代价**：GitHub API 被限流走 302 兜底时拿不到资产清单
+  （`release_asset_names` 为空），4.5.5+ 宿主会把这份 schema 3 清单当作普通旧清单，
+  进而下载整个 updater-only 分包（onefile 的 `Updater.exe` 约 80 MB，几乎压不动），
+  而它本来只需要约 1.6 MB 的差分。自下一个版本起，宿主在 `_update_updater_from_remote`
+  里识别 `BOOTSTRAP_MANIFEST_SCHEMA` 并跳过下载；4.5.5 / 4.5.6 仍会多下一次，属于已知代价。
 
 ## 9. 发布 checklist
 

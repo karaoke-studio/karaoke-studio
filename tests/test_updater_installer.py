@@ -190,3 +190,41 @@ def test_cleanup_update_residue_removes_leftovers_when_frozen(
     assert (app_dir / "_internal" / "python314.dll").read_bytes() == b"new-dll"
     # 对应本体不存在的备份可能是唯一副本，保留。
     assert (app_dir / "孤儿备份.exe.bak").read_bytes() == b"no-original"
+
+
+def test_v2_host_skips_the_updater_only_part_for_a_bootstrap_manifest(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """403 兜底时资产清单为空，宿主会读到 schema 3 引导清单：不再下载那 80 MB。"""
+    plan = _plan(app_dir=tmp_path)
+    manifest = {
+        "schema": installer.BOOTSTRAP_MANIFEST_SCHEMA,
+        "version": "4.5.7",
+        "parts": {"app": {
+            "asset": "KaraokeStudio-windows-updater.zip",
+            "sha256": "0" * 64,
+            "size": 123,
+            "targets": ["Updater.exe"],
+        }},
+    }
+    monkeypatch.setattr(installer, "_fetch_remote_manifest", lambda plan, proxies: manifest)
+    downloads = []
+    monkeypatch.setattr(
+        installer, "download_verified_part",
+        lambda *args, **kwargs: downloads.append(args) or True,
+    )
+
+    assert installer._update_updater_from_remote(plan) is True
+    assert downloads == []
+
+
+def test_bootstrap_manifest_schema_matches_the_packaging_contract() -> None:
+    """宿主识别用的 schema 必须与发布端写清单时用的常量一致。"""
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location(
+        "build_parts", Path(__file__).resolve().parents[1] / "scripts" / "build_parts.py"
+    )
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    assert module.BOOTSTRAP_MANIFEST_SCHEMA == installer.BOOTSTRAP_MANIFEST_SCHEMA

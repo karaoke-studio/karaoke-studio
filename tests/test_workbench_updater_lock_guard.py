@@ -1611,6 +1611,20 @@ def test_startup_retired_cleanup_follows_local_file_table(tmp_path: Path) -> Non
     assert not (app_dir / retired).exists()
 
 
+@pytest.mark.skipif(not workbench_updater._IS_WINDOWS, reason="RETIRED_ROOT_FILES 只在 Windows 非空")
+def test_retired_cleanup_removes_orphan_old_backup(tmp_path: Path) -> None:
+    """本体已被删掉后，残留的 <name>.old 不会被 _cleanup_old_files 回收，这里要清掉。"""
+
+    app_dir = tmp_path / "app"
+    app_dir.mkdir()
+    name = workbench_updater.RETIRED_ROOT_FILES[0]
+    orphan = app_dir / (name + ".old")
+    orphan.write_bytes(b"stale")
+
+    workbench_updater._delete_retired_root_file(app_dir, name, logging.getLogger("sug.updater"))
+
+    assert not orphan.exists()
+
 @pytest.mark.skipif(not workbench_updater._IS_WINDOWS, reason="Linux 走 linux_install 的 QML 逐文件替换")
 def test_full_update_restores_qml_when_copy_fails(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     app_dir = tmp_path / "app"
@@ -1640,3 +1654,4 @@ def test_full_update_restores_qml_when_copy_fails(tmp_path: Path, monkeypatch: p
     assert (app_dir / "qml" / "Krok" / "SubtitleSkia" / "subtitle_skia_preview.dll").read_bytes() == b"old-dll"
     assert not (app_dir / "qml" / "half-written").exists()
     assert not (app_dir / "qml.old").exists()
+

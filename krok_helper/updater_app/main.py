@@ -1478,10 +1478,22 @@ def _cleanup_part_backup_residue(app_dir, log) -> None:
 
 
 def _delete_retired_root_file(app_dir: Path, name: str, log) -> None:
-    """尽力删除一个已停发的根文件；被占用时改名 ``.old`` 交给下次清理。"""
+    """尽力删除一个已停发的根文件；被占用时改名 ``.old`` 交给下次清理。
+
+    本体已不存在时顺手回收 ``<name>.old``：SUG 的 ``_cleanup_old_files`` 只在同名
+    本体仍存在时删除备份，而停发文件的本体正是被删掉的那个，否则那份 ``.old``
+    会一直留在安装里。
+    """
 
     target = Path(app_dir) / name
+    backup = target.with_name(name + ".old")
     if not _path_lexists(target):
+        if _path_lexists(backup):
+            try:
+                backup.unlink()
+                log.info("已清理停发文件的残留备份 %s", backup.name)
+            except OSError as exc:
+                log.warning("清理停发文件备份 %s 失败: %s", backup.name, exc)
         return
     try:
         # A plain attempt: no lock diagnostics or recovery dialog for a file
@@ -1491,7 +1503,6 @@ def _delete_retired_root_file(app_dir: Path, name: str, log) -> None:
         return
     except OSError as exc:
         log.warning("删除已停发的 %s 失败，改为重命名: %s", name, exc)
-    backup = target.with_name(name + ".old")
     try:
         if _path_lexists(backup):
             backup.unlink()
@@ -1527,7 +1538,14 @@ def _installed_file_table(app_dir: Path, internal_name: str = "_internal"):
 
 
 def _remove_retired_root_files_on_startup(app_dir, internal_name, log) -> None:
-    """启动钩子：增量/「已是最新」路径没有全量包可对照，改用本地文件表判断。
+    """启动钩子：给增量/「已是最新」路径补一次停发文件回收。
+
+    全量安装路径已按包对照删过（``_remove_retired_root_files``），且全量结束会删掉
+    本地 v2 清单，所以这个钩子实际覆盖的是：
+
+    * 走 v2 差分更新后，旧版本遗留、而签名索引的 ``removed`` 没覆盖到的根文件
+      （``removed`` 只清理清单内的文件）；
+    * 「已是最新」启动时，安装里仍然存在的历史残留。
 
     清单仍列出该名字 → 当前版本照常随包发布，保留；清单不存在（例如从旧
     Updater 升上来的安装）→ 不做任何删除，留给下一次全量更新处理。
