@@ -416,6 +416,29 @@ part 资产退役后，主程序不再有“下载 app part 以预热新版 Upda
 - **退役时同步修改**：`build_parts.APP_TARGETS`、`scripts/build_windows.bat` 的复制与
   根目录校验、`tests/test_rename_release_invariants.py`。
 
+### 8.3 v1 Updater → v2 的引导资产（2026-12-07）
+
+4.4.0–4.5.4.1 的 Updater 是 v1：宿主在拉起 Updater 前会先读
+`KaraokeStudio-windows.json` 的 `parts.app`，下载对应「app 分包」，从 zip 里抽出
+`Updater.exe` 覆盖本地再启动它。v2 发布不带 schema-1 清单，这个自更新就静默降级，
+于是 v1 更新到 v2 版本时仍由旧代码执行，新增的根条目（`qml/`、`icudtl.dat` 等）
+可能装不全。
+
+- **发布什么**：每次发布额外产出
+  - `KaraokeStudio-windows-updater.zip`：只含 `Updater.exe`（字节取自 canonical tree，
+    与全量包内完全一致）；
+  - `KaraokeStudio-windows.json`：`schema: 3`、`version`、`parts.app = {asset, sha256,
+    size, targets: ["Updater.exe"]}`，`sha256` 是分包的内容哈希（与更新器算法一致）。
+- **为什么 schema 是 3**：v1 宿主的 `_update_updater_from_remote` 只检查 `parts`
+  是否非空，不看 schema，所以会正常下载并替换 `Updater.exe`；而旧 Updater 自己的
+  `try_fetch_manifest` 只接受 schema ≤ 2，读到这份清单会回退完整包——因此这份
+  "app 分包"绝不会被当成真正的 app 载荷安装。
+- **效果**：v1 用户下一次更新时先换成 v2 Updater，再由 v2 清单决定差分或全量，
+  4.5.5 起修的根目录/根数据文件问题不再需要连更两次。
+- **维护**：`build_parts.write_updater_bootstrap()` 生成、`verify_updater_bootstrap()`
+  自检（zip 只含 Updater.exe、大小/内容哈希/版本一致）；`sync_cnb_draft` 对 schema 3
+  清单按 updater-only 规则校验，并从 `UPDATER_BOOTSTRAP_SINCE` 起把它列为必需资产。
+
 ## 9. 发布 checklist
 
 1. 确认流程 A（工作台）或流程 B（仅 SUG gitlink），不要同一 release 混发。
@@ -429,13 +452,16 @@ part 资产退役后，主程序不再有“下载 app part 以预热新版 Upda
    `dist/release-notes-vX.Y.Z[.N].md` 为完整中文内容。
 7. 完成 release commit，推送 `main`，再创建并推送 `vX.Y.Z[.N]` tag。
 8. 监控 release workflow 三个 job 全绿，并核对 Windows 唯一完整包 + v2 清单/签名/
-   delta、Linux 完整包/v2 资产、macOS 全量 ZIP 及签名清单
+   delta、Updater 引导清单与 updater-only 分包、Linux 完整包/v2 资产、macOS 全量 ZIP 及签名清单
    `KaraokeStudio-macos-appcast.xml`。
 9. CI 的 Publish Release job 会从当前 tag 的 `CHANGELOG.md` 自动提取中文正文，
    并在创建 Release 时通过 `body_path` 直接写入；再用
    `gh release view ... --json body --jq .body` 验证中文 body。
 10. 从旧版客户端验收更新。首个 v2 版本必须验证「无 v2 清单 → 完整 zip 全量迁移」，
     再从迁移后的安装验证下一版统一文件 delta、跳版本链和失败回退，并检查 updater.log。
+    含引导资产后还要验证一次 4.4.x/4.5.4.1 → 新版本：日志里应先出现
+    「更新器已是最新/正在下载更新器」，随后由 v2 Updater 完成安装，且安装根目录
+    与全量包一致（尤其 `qml/`、`icudtl.dat`、VC++ 运行时）。
 
 `dist/release-notes-*.md` 是本地发版产物，不提交仓库。
 

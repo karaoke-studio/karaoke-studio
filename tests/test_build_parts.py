@@ -9,6 +9,8 @@ import sys
 import zipfile
 from pathlib import Path
 
+import pytest
+
 
 _SPEC = importlib.util.spec_from_file_location(
     "build_parts", Path(__file__).resolve().parents[1] / "scripts" / "build_parts.py"
@@ -126,6 +128,56 @@ def test_derived_manifest_name_matches_shipped_updater_rule() -> None:
     asset = "KaraokeStudio-windows.zip"
     derived = asset.replace("StrangeUtaGame", "manifest", 1).replace(".zip", ".json")
     assert derived == f"{build_parts.ASSET_BASE}.json"
+    assert derived == build_parts.BOOTSTRAP_MANIFEST_NAME
+
+
+def test_updater_bootstrap_part_contains_only_the_updater(tmp_path) -> None:
+    """v1→v2 引导包只承载 Updater.exe，清单 schema 要让旧 Updater 回退全量。"""
+    tree = tmp_path / "tree"
+    tree.mkdir()
+    (tree / build_parts.UPDATER_EXE_NAME).write_bytes(b"new-updater")
+    dist = tmp_path / "dist"
+    dist.mkdir()
+
+    manifest_path, part = build_parts.write_updater_bootstrap(dist, tree, "9.9.9")
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+
+    assert manifest["schema"] == build_parts.BOOTSTRAP_MANIFEST_SCHEMA
+    assert manifest["schema"] > build_parts.MANIFEST_SCHEMA
+    assert manifest["version"] == "9.9.9"
+    assert set(manifest["parts"]) == {"app"}
+    app = manifest["parts"]["app"]
+    assert app["asset"] == build_parts.UPDATER_PART_ASSET
+    assert app["size"] == part.stat().st_size
+    assert app["sha256"] == build_parts.content_hash_of_zip(part)
+    assert app["targets"] == [build_parts.UPDATER_EXE_NAME]
+
+    with zipfile.ZipFile(str(part)) as archive:
+        names = [info.filename for info in archive.infolist() if not info.is_dir()]
+    assert names == [build_parts.UPDATER_EXE_NAME]
+
+    build_parts.verify_updater_bootstrap(dist, "9.9.9")
+
+
+def test_updater_bootstrap_verification_rejects_extra_payload(tmp_path) -> None:
+    tree = tmp_path / "tree"
+    tree.mkdir()
+    (tree / build_parts.UPDATER_EXE_NAME).write_bytes(b"new-updater")
+    dist = tmp_path / "dist"
+    dist.mkdir()
+    build_parts.write_updater_bootstrap(dist, tree, "9.9.9")
+
+    part = dist / build_parts.UPDATER_PART_ASSET
+    with zipfile.ZipFile(str(part), "a") as archive:
+        archive.writestr("extra.dll", b"nope")
+    manifest_path = dist / build_parts.BOOTSTRAP_MANIFEST_NAME
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    manifest["parts"]["app"]["size"] = part.stat().st_size
+    manifest["parts"]["app"]["sha256"] = build_parts.content_hash_of_zip(part)
+    manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+
+    with pytest.raises(SystemExit):
+        build_parts.verify_updater_bootstrap(dist, "9.9.9")
 
 
 def test_main_emits_single_all_in_one_package(tmp_path, monkeypatch) -> None:
@@ -141,7 +193,8 @@ def test_main_emits_single_all_in_one_package(tmp_path, monkeypatch) -> None:
     assert "KaraokeStudio-windows.zip" in names
     assert "KaraokeStudio-windows.zip.sha256" in names
     assert build_parts.RELEASE_FILES_INDEX in names
-    assert "KaraokeStudio-windows.json" not in names
+    assert build_parts.BOOTSTRAP_MANIFEST_NAME in names
+    assert build_parts.UPDATER_PART_ASSET in names
     assert "KaraokeStudio-windows-app.zip" not in names
     assert "KaraokeStudio-windows-runtime.zip" not in names
     payload = json.loads((dist / build_parts.RELEASE_FILES_INDEX).read_text(encoding="utf-8"))

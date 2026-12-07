@@ -3,6 +3,7 @@
 import hashlib
 import io
 import json
+import zipfile
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase
@@ -168,3 +169,51 @@ class TestCNBV2Assets(TestCase):
     def test_old_release_without_v2_assets_is_skipped(self):
         with TemporaryDirectory() as tmp:
             sync.verify_v2_assets(Path(tmp), "v4.4.0", {"KaraokeStudio-windows.zip": (1, "0" * 64)})
+
+
+class TestCNBUpdaterBootstrap(TestCase):
+    def _assets(self, root: Path, entries: dict[str, bytes] | None = None) -> tuple[Path, dict]:
+        part = root / sync.UPDATER_PART_ASSET
+        with zipfile.ZipFile(part, "w") as archive:
+            for name, data in (entries or {"Updater.exe": b"new-updater"}).items():
+                archive.writestr(name, data)
+        manifest = {
+            "schema": sync.BOOTSTRAP_MANIFEST_SCHEMA,
+            "version": "4.5.7",
+            "parts": {"app": {
+                "asset": sync.UPDATER_PART_ASSET,
+                "sha256": sync.content_hash_of_zip(part),
+                "size": part.stat().st_size,
+                "targets": ["Updater.exe"],
+            }},
+        }
+        path = root / sync.BOOTSTRAP_MANIFEST_NAME
+        path.write_text(json.dumps(manifest), encoding="utf-8")
+        expected = {
+            sync.UPDATER_PART_ASSET: (part.stat().st_size, "0" * 64),
+            sync.BOOTSTRAP_MANIFEST_NAME: (path.stat().st_size, "0" * 64),
+        }
+        return path, expected
+
+    def test_updater_bootstrap_manifest_is_validated_as_updater_only(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            path, expected = self._assets(root)
+            sync.verify_update_files(root, "v4.5.7", expected)
+
+            manifest = json.loads(path.read_text(encoding="utf-8"))
+            manifest["parts"]["app"]["targets"] = ["Updater.exe", "icudtl.dat"]
+            path.write_text(json.dumps(manifest), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "targets"):
+                sync.verify_update_files(root, "v4.5.7", expected)
+
+    def test_updater_bootstrap_rejects_extra_zip_payload(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            path, expected = self._assets(root, {"Updater.exe": b"new-updater", "extra.dll": b"nope"})
+            manifest = json.loads(path.read_text(encoding="utf-8"))
+            manifest["parts"]["app"]["size"] = (root / sync.UPDATER_PART_ASSET).stat().st_size
+            path.write_text(json.dumps(manifest), encoding="utf-8")
+            expected[sync.UPDATER_PART_ASSET] = ((root / sync.UPDATER_PART_ASSET).stat().st_size, "0" * 64)
+            with self.assertRaisesRegex(ValueError, "只含"):
+                sync.verify_update_files(root, "v4.5.7", expected)
