@@ -1,4 +1,4 @@
-"""Linux 完整包的受管文件、符号链接及失败回滚。"""
+"""Linux 完整包的包内容驱动安装、符号链接及失败回滚。"""
 
 from __future__ import annotations
 
@@ -61,9 +61,10 @@ def test_full_update_keeps_relative_links_and_installs_qml(packages):
     (release / LIBRARY).chmod(0o755)
     old_only = installed / INTERNAL / "obsolete.so"
     old_only.write_bytes(b"old")
-    user_files = (installed / "user-settings.json", installed / MODULE / "user.qml")
-    for path in user_files:
-        path.write_bytes(b"user-file")
+    stale_module_file = installed / MODULE / "removed-in-new.qml"
+    stale_module_file.write_bytes(b"stale")
+    user_settings = installed / "user-settings.json"
+    user_settings.write_bytes(b"user-file")
     expected = _installed_files(release)
 
     # 同一个完整包可重试，第二次会遇到已经正确安装的符号链接。
@@ -73,7 +74,9 @@ def test_full_update_keeps_relative_links_and_installs_qml(packages):
         assert not list(installed.glob(".lin-k-update-*"))
     assert _installed_files(installed) == expected
     assert not old_only.exists()
-    assert all(path.read_bytes() == b"user-file" for path in user_files)
+    assert not stale_module_file.exists()
+    # 包外的根条目属于用户，原样保留。
+    assert user_settings.read_bytes() == b"user-file"
     for name, target in links.items():
         path = installed / INTERNAL / name
         assert path.is_symlink() and os.readlink(path) == target
@@ -90,11 +93,36 @@ def test_old_install_without_qml_receives_entire_preview_module(packages):
     assert _installed_files(installed) == expected
 
 
-@pytest.mark.parametrize("missing", (PLUGIN, MODULE / "qmldir", MODULE / "subtitle_skia_preview.qmltypes"))
-def test_incomplete_qml_module_preserves_old_install(packages, missing):
+def test_package_content_installs_new_entries_and_keeps_user_files(packages):
+    """包里新增的目录/文件必须落地；安装里包外的条目不能被删。"""
+    installed, release = packages
+    (release / "plugins").mkdir()
+    (release / "plugins" / "new.so").write_bytes(b"new")
+    (release / "new-data.bin").write_bytes(b"new")
+    user_file = installed / "keep-me.bin"
+    user_file.write_bytes(b"user")
+    user_dir = installed / "user-data"
+    user_dir.mkdir()
+    (user_dir / "keep.txt").write_bytes(b"user")
+
+    ok, error = _apply(installed, release)
+
+    assert ok, error
+    assert (installed / "plugins" / "new.so").read_bytes() == b"new"
+    assert (installed / "new-data.bin").read_bytes() == b"new"
+    assert user_file.read_bytes() == b"user"
+    assert (user_dir / "keep.txt").read_bytes() == b"user"
+
+
+@pytest.mark.parametrize("missing", (APP, Path("krok_skia_subtitle_renderer"), INTERNAL))
+def test_missing_required_entry_preserves_old_install(packages, missing):
     installed, release = packages
     before = _installed_files(installed)
-    (release / missing).unlink()
+    target = release / missing
+    if target.is_dir():
+        shutil.rmtree(target)
+    else:
+        target.unlink()
     ok, error = _apply(installed, release)
     assert not ok and error
     assert _installed_files(installed) == before
@@ -103,12 +131,12 @@ def test_incomplete_qml_module_preserves_old_install(packages, missing):
 def test_failed_install_restores_already_replaced_payload(packages, monkeypatch):
     installed, release = packages
     before = _installed_files(installed)
-    destinations = {installed / name for name in (*FILES, INTERNAL)}
+    destinations = {installed / entry.name for entry in release.iterdir()}
     replace = os.replace
     attempted = []
 
     def fail_second_replacement(source, destination, *args, **kwargs):
-        # 第二个产品路径写入失败，第一次已经完成；之后允许恢复旧版本。
+        # 第二个顶层条目写入失败，第一个已经完成；之后允许恢复旧版本。
         if Path(destination) in destinations:
             attempted.append(Path(destination))
             if len(attempted) == 2:
