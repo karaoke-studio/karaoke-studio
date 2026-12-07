@@ -8,6 +8,7 @@ import shutil
 import tempfile
 
 from krok_helper.messages import SourceMessage, exception_message
+from krok_helper.updater_app.retired_files import remove_retired_root_files
 
 #: 完整包必须携带的根条目：除 ``app_exe`` / ``internal_name`` 之外还有 Skia sidecar。
 _SKIA_RENDERER = "krok_skia_subtitle_renderer"
@@ -107,6 +108,7 @@ def apply_update(
             except BlockingIOError as error:
                 raise OSError(SourceMessage("另一个更新器正在替换此安装目录的文件")) from error
             _install(app_dir, app_exe, internal_name, new_root, log)
+            remove_retired_root_files(app_dir, new_root, log)
             # Full replacement invalidates any v2 chain state from a prior
             # partial install.  Best-effort: the files are already in place.
             try:

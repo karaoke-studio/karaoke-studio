@@ -17,6 +17,11 @@ from krok_helper.messages import SourceMessage, exception_message
 from krok_helper.updater import UI_FONT_FAMILIES_ENV
 from krok_helper.updater.part_download import download_verified_part
 from krok_helper.updater_app import diagnostics, lock_diag
+from krok_helper.updater_app.retired_files import (
+    RETIRED_ROOT_FILES,
+    delete_retired_root_file as _delete_retired_root_file,
+    remove_retired_root_files,
+)
 
 ensure_sug_root_path()
 from updater_app import main as updater_main
@@ -982,11 +987,8 @@ PRIMARY_APP_EXE_NAME = "Lin-K Lyrics" + _EXE_SUFFIX
 # 改名前的主程序名。全量更新路径必须与新版主程序一起回写（详见
 # _apply_workbench_update），否则存量客户端的下一次更新会按旧文件名校验失败。
 LEGACY_APP_EXE_NAME = "Karaoke Studio.exe"
-# Direct2D 渲染 sidecar。随包期间照常回写；它将随旧渲染器退役停发，所以
-# 不再是全量包必备项——执行更新的是用户机器上已装的 Updater，必须先于首个
-# 不带它的发布包放宽（见 docs/auto_update.md §8.2）。不带它的包会把安装里的
-# 旧副本删掉（RETIRED_ROOT_FILES），不会留下旧 schema sidecar 组成混合安装。
-NATIVE_RENDERER_EXE_NAME = "krok_subtitle_renderer.exe"
+# Direct2D 渲染 sidecar 的停发登记在 ``retired_files.RETIRED_ROOT_FILES``（见
+# docs/auto_update.md §8.2）：包里不再带它时，全量安装会把安装里的旧副本删掉。
 # Skia sidecar（4.5.0 起随包并默认启用），Windows 还需要旁边的 ICU 数据。
 SKIA_RENDERER_EXE_NAME = "krok_skia_subtitle_renderer" + _EXE_SUFFIX
 SKIA_ICU_DATA_NAME = "icudtl.dat"
@@ -1004,11 +1006,7 @@ REQUIRED_ROOT_PAYLOAD = (
     if _IS_WINDOWS
     else (PRIMARY_APP_EXE_NAME, SKIA_RENDERER_EXE_NAME)
 )
-#: 曾随包分发、可能被停发的根目录产品文件：全量包不再带它时从安装里删除，
-#: 增量/「已是最新」路径由启动钩子按本地文件表复核
-#: （见 ``_remove_retired_root_files_on_startup``）。目录不需要登记——包内目录
-#: 整目录镜像，旧内容随备份目录一起回收。
-RETIRED_ROOT_FILES = (NATIVE_RENDERER_EXE_NAME,) if _IS_WINDOWS else ()
+#: 停发根文件名单与回收逻辑按平台定义在 ``retired_files``（Windows/Linux 共用）。
 #: 本地已安装文件表（v2 清单）；启动钩子用它判断某个根文件是否仍随包发布。
 LOCAL_V2_MANIFEST_NAME = ".installed_manifest_v2.json"
 
@@ -1477,52 +1475,10 @@ def _cleanup_part_backup_residue(app_dir, log) -> None:
             )
 
 
-def _delete_retired_root_file(app_dir: Path, name: str, log) -> None:
-    """尽力删除一个已停发的根文件；被占用时改名 ``.old`` 交给下次清理。
-
-    本体已不存在时顺手回收 ``<name>.old``：SUG 的 ``_cleanup_old_files`` 只在同名
-    本体仍存在时删除备份，而停发文件的本体正是被删掉的那个，否则那份 ``.old``
-    会一直留在安装里。
-    """
-
-    target = Path(app_dir) / name
-    backup = target.with_name(name + ".old")
-    if not _path_lexists(target):
-        if _path_lexists(backup):
-            try:
-                backup.unlink()
-                log.info("已清理停发文件的残留备份 %s", backup.name)
-            except OSError as exc:
-                log.warning("清理停发文件备份 %s 失败: %s", backup.name, exc)
-        return
-    try:
-        # A plain attempt: no lock diagnostics or recovery dialog for a file
-        # the new install no longer needs.
-        target.unlink()
-        log.info("已停发的 %s 已从安装中删除", name)
-        return
-    except OSError as exc:
-        log.warning("删除已停发的 %s 失败，改为重命名: %s", name, exc)
-    try:
-        if _path_lexists(backup):
-            backup.unlink()
-        os.rename(str(target), str(backup))
-        log.info("已停发的 %s 被占用，已重命名为 .old 等待下次清理", name)
-    except OSError as exc:
-        log.warning("已停发的 %s 无法删除或重命名（不影响更新结果）: %s", name, exc)
-
-
 def _remove_retired_root_files(app_dir: Path, new_root: Path, log) -> None:
-    """全量安装后删除新包不再随包发布的根文件（``RETIRED_ROOT_FILES``）。
+    """全量安装后删除新包不再随包发布的根文件（名单与回收在 ``retired_files``）。"""
 
-    Only names in ``RETIRED_ROOT_FILES`` are touched, never unknown files; a
-    name the package still ships is kept.
-    """
-
-    for name in RETIRED_ROOT_FILES:
-        if (Path(new_root) / name).exists():
-            continue
-        _delete_retired_root_file(app_dir, name, log)
+    remove_retired_root_files(app_dir, new_root, log)
 
 
 def _installed_file_table(app_dir: Path, internal_name: str = "_internal"):

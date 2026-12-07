@@ -251,9 +251,10 @@ part 资产退役后，主程序不再有“下载 app part 以预热新版 Upda
 
 **全量安装的写入口径（Windows 与 Linux 一致）**：以包内容为准——包里的每个顶层
 目录整目录替换（旧目录里多出来的文件随之消失），每个顶层文件换新；安装目录里
-包里没有的条目属于用户，不删除也不覆盖。停发的根文件只按 `RETIRED_ROOT_FILES`
-显式删除。Linux 的 `linux_install._install` 与 Windows 的 `_apply_workbench_update`
-遵循同一规则，区别只在各自的文件锁、符号链接与权限处理。
+包里没有的条目属于用户，不删除也不覆盖。停发的根文件按 `RETIRED_ROOT_FILES`
+显式删除（名单在 `krok_helper/updater_app/retired_files.py`，Windows 是已退役的
+Direct2D sidecar，Linux 目前为空但同样会执行删除），回收逻辑两个平台共用；区别只在
+各自的文件锁、符号链接与权限处理。
 
 ## 7. 失败处理矩阵
 

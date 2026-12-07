@@ -162,6 +162,18 @@ def test_qml_parent_symlink_preserves_external_files(packages, tmp_path):
     assert _installed_files(installed) == before
 
 
+def test_apply_update_removes_retired_root_files(packages, monkeypatch):
+    """停发名单在 Linux 也生效：包里没有的旧根文件会被删除。"""
+    from krok_helper.updater_app import retired_files
+
+    installed, release = packages
+    monkeypatch.setattr(retired_files, "RETIRED_ROOT_FILES", ("obsolete-root.bin",))
+    (installed / "obsolete-root.bin").write_bytes(b"old")
+    ok, error = _apply(installed, release)
+    assert ok, error
+    assert not (installed / "obsolete-root.bin").exists()
+
+
 def test_locked_install_can_retry_after_other_updater_finishes(packages):
     """同一安装目录有更新器持锁时拒绝写入，锁释放后原请求可重试。"""
     import fcntl

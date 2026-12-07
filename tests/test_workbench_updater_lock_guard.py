@@ -1611,6 +1611,27 @@ def test_startup_retired_cleanup_follows_local_file_table(tmp_path: Path) -> Non
     assert not (app_dir / retired).exists()
 
 
+def test_remove_retired_root_files_skips_names_the_package_still_ships(tmp_path: Path, monkeypatch) -> None:
+    """停发名单只删“包里已经没有”的文件，包仍在发就保留。"""
+    from krok_helper.updater_app import retired_files
+
+    app_dir = tmp_path / "app"
+    app_dir.mkdir()
+    package = tmp_path / "package"
+    package.mkdir()
+    monkeypatch.setattr(retired_files, "RETIRED_ROOT_FILES", ("retired.bin",))
+    (app_dir / "retired.bin").write_bytes(b"old")
+    (package / "retired.bin").write_bytes(b"still shipped")
+    log = logging.getLogger("sug.updater")
+
+    retired_files.remove_retired_root_files(app_dir, package, log)
+    assert (app_dir / "retired.bin").is_file()
+
+    (package / "retired.bin").unlink()
+    retired_files.remove_retired_root_files(app_dir, package, log)
+    assert not (app_dir / "retired.bin").exists()
+
+
 @pytest.mark.skipif(not workbench_updater._IS_WINDOWS, reason="RETIRED_ROOT_FILES 只在 Windows 非空")
 def test_retired_cleanup_removes_orphan_old_backup(tmp_path: Path) -> None:
     """本体已被删掉后，残留的 <name>.old 不会被 _cleanup_old_files 回收，这里要清掉。"""
