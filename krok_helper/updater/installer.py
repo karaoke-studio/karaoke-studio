@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import os
@@ -264,6 +265,45 @@ def _manifest_schema(manifest: dict) -> int:
         return 0
 
 
+def _sha256_file(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest().lower()
+
+
+def _local_updater_matches_v2(plan: LaunchPlan, log: logging.Logger) -> Optional[bool]:
+    """本地 ``Updater.exe`` 是否已等于签名 v2 清单里的 ``updater.sha256``。
+
+    ``True``=一致（无需替换）；``False``=落后（值得下载引导分包）；``None``=无法
+    判断（没有 v2 清单、取不到或校验失败）。用签名清单做判据，而不是“能否看到
+    release 资产列表”——后者在 API 403 兜底时为空，会把已是最新的安装误判成需要
+    自更新。
+    """
+
+    from types import SimpleNamespace
+
+    from krok_helper.updater_v2 import discovery as v2_discovery
+
+    args = SimpleNamespace(
+        urls=list(plan.download_urls),
+        asset_name=plan.asset_name,
+        proxy_url=plan.proxy_url,
+        target_tag=plan.target_tag,
+    )
+    try:
+        found = v2_discovery.discover(args, log)
+    except Exception as exc:  # noqa: BLE001 - 任何失败都表示“无法判断”
+        log.info("[self-update] 无法用 v2 清单核对本地 Updater：%s", exc)
+        return None
+    try:
+        local_sha = _sha256_file(plan.app_dir / UPDATER_EXE_NAME)
+    except OSError:
+        return False
+    return local_sha == found.manifest.updater_sha256
+
+
 def _read_local_manifest(plan: LaunchPlan) -> Optional[dict]:
     p = plan.app_dir / plan.internal_dir_name / LOCAL_MANIFEST_FILENAME
     if not p.exists():
@@ -311,12 +351,19 @@ def _update_updater_from_remote(
 
     # GitHub API 被限流（403）走 302 兜底时拿不到资产清单，release_asset_names 为空，
     # full_only / has_v2_manifest 都为 False，于是也会走到这里。发布端同时提供一份
-    # schema 3 的「v1→v2 引导清单」；当前宿主已经是 v2，那个只含 Updater.exe 的
-    # onefile 分包（约 80 MB，几乎压不动）没有任何下载价值——识别到就跳过。
+    # schema 3 的「v1→v2 引导清单」；宿主是否真的需要一个新 Updater，只能由签名 v2
+    # 清单里的 updater.sha256 与本地的比对来回答——只含 Updater.exe 的 onefile 分包
+    # 约 80 MB 且几乎压不动，不该在“本地已是最新”时白下。
     if _manifest_schema(remote) == BOOTSTRAP_MANIFEST_SCHEMA:
-        log.info("[self-update] 检测到 v1→v2 引导清单，当前宿主已是 v2，跳过更新器下载")
-        _notify(UpdateStatus("更新器已是最新，无需更新"))
-        return True
+        state = _local_updater_matches_v2(plan, log)
+        if state is not False:
+            log.info(
+                "[self-update] 本地 Updater %s，跳过引导分包下载",
+                "已与签名清单一致" if state else "无法核对（缺少 v2 清单）",
+            )
+            _notify(UpdateStatus("更新器已是最新，无需更新"))
+            return True
+        log.info("[self-update] 本地 Updater 与签名清单不一致，下载引导分包替换")
 
     app_part = (remote.get("parts") or {}).get("app") or {}
     remote_sha = str(app_part.get("sha256") or "").lower()

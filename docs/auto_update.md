@@ -442,8 +442,10 @@ part 资产退役后，主程序不再有“下载 app part 以预热新版 Upda
 - **403 兜底路径的代价**：GitHub API 被限流走 302 兜底时拿不到资产清单
   （`release_asset_names` 为空），4.5.5+ 宿主会把这份 schema 3 清单当作普通旧清单，
   进而下载整个 updater-only 分包（onefile 的 `Updater.exe` 约 80 MB，几乎压不动），
-  而它本来只需要约 1.6 MB 的差分。自下一个版本起，宿主在 `_update_updater_from_remote`
-  里识别 `BOOTSTRAP_MANIFEST_SCHEMA` 并跳过下载；4.5.5 / 4.5.6 仍会多下一次，属于已知代价。
+  而它本来只需要约 1.6 MB 的差分。自下一个版本起，宿主识别 `BOOTSTRAP_MANIFEST_SCHEMA`
+  后先用签名 v2 清单的 `updater.sha256` 核对本地 `Updater.exe`：一致（或无法核对）就
+  跳过下载，只有不一致（混合安装，例如上次写 Updater 失败）才下载引导分包替换。
+  4.5.5 / 4.5.6 仍会多下一次，属于已知代价。
 
 ## 9. 发布 checklist
 
