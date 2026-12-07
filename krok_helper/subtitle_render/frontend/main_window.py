@@ -124,6 +124,7 @@ from krok_helper.subtitle_render.engine.export.encoder_select import (
     ENCODER_CPU,
     ENCODER_NVENC,
     ENCODER_QSV,
+    migrate_encoding_defaults,
     normalize_encoder_mode,
     normalize_encoding_parallelism,
     normalize_video_bitrate_mbps,
@@ -2931,6 +2932,7 @@ class SubtitleRenderWindow(QWidget):
             )
 
     def _apply_output_settings(self, output: dict) -> None:
+        output = migrate_encoding_defaults(output)
         clip_range = output.get("clip_range")
         self._export_clip_range = (
             tuple(clip_range) if isinstance(clip_range, (list, tuple))
@@ -12079,7 +12081,7 @@ class SubtitleRenderWindow(QWidget):
             font_catalog=get_n3_font_catalog(),
         )
         self._subtitle_loading_defaults = loaded.subtitle_loading_defaults
-        self._local_output_preferences = loaded.output
+        self._local_output_preferences = migrate_encoding_defaults(loaded.output)
         # 旧偏好里的 legacy "amf" 在此归一为 CQP，后续读写都只用新值。
         encoder_pref = self._local_output_preferences.get("encoder_mode")
         if encoder_pref is not None:

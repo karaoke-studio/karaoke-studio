@@ -27,6 +27,7 @@ from uuid import uuid4
 from krok_helper.messages import SourceMessage
 from krok_helper.subtitle_render.engine.export.encoder_select import (
     DEFAULT_VIDEO_BITRATE_MBPS,
+    ENCODING_DEFAULT_VERSION,
 )
 from krok_helper.subtitle_render.domain.background import normalize_sequence_fps
 from krok_helper.subtitle_render.domain.models import PROJECT_FILE_SUFFIX
@@ -555,6 +556,7 @@ def project_output_payload(
         "encoding_parallelism": int(encoding_parallelism),
         "preset": preset,
         "codec": codec,
+        "encoding_default_version": ENCODING_DEFAULT_VERSION,
         "output_path": output_path,
         # 已退役的 Painter 导出开关：固定写 false，旧版本打开工程时不会被启用。
         "native_export_enabled": False,

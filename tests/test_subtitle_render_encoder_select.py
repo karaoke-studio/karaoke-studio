@@ -222,3 +222,14 @@ def test_software_encoding_defaults_to_faster_at_quality_17():
     assert enc.DEFAULT_QUALITY == 17
     assert enc.normalize_cpu_preset("turbo") == "faster"
     assert enc.normalize_cpu_preset("slow") == "slow"
+
+
+def test_migrate_encoding_defaults_moves_only_old_default_values():
+    assert enc.migrate_encoding_defaults({"preset": "medium", "crf": 18}) == {
+        "preset": "faster", "crf": 17, "encoding_default_version": 2,
+    }
+    assert enc.migrate_encoding_defaults({"preset": "slow", "crf": 18})["preset"] == "slow"
+    assert enc.migrate_encoding_defaults({"preset": "medium", "crf": 23})["crf"] == 23
+    current = {"preset": "medium", "crf": 18, "encoding_default_version": 2}
+    assert enc.migrate_encoding_defaults(current) == current
+    assert enc.migrate_encoding_defaults({"encoding_default_version": "x", "crf": 18})["crf"] == 17

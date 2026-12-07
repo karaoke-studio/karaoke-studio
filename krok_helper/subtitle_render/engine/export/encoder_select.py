@@ -89,6 +89,11 @@ _CODEC_ENCODER_NAMES: dict[str, dict[str, str]] = {
 
 DEFAULT_CPU_PRESET = "faster"
 DEFAULT_QUALITY = 17
+# Version 2 (2026-12-07): the defaults moved from medium/18 to faster/17.
+# Settings and projects saved earlier still holding the old values follow.
+ENCODING_DEFAULT_VERSION = 2
+_PREVIOUS_CPU_PRESET = "medium"
+_PREVIOUS_QUALITY = 18
 
 CPU_PRESETS: tuple[str, ...] = (
     "ultrafast",
@@ -118,6 +123,27 @@ def normalize_video_codec(codec: str) -> str:
 def normalize_cpu_preset(preset: str) -> str:
     """Return a supported x264/x265 preset, falling back to the default."""
     return preset if preset in CPU_PRESETS else DEFAULT_CPU_PRESET
+
+
+def migrate_encoding_defaults(output: dict) -> dict:
+    """Move output settings saved before faster/17 off the old defaults.
+
+    Only values equal to the old medium/18 defaults change; settings saved by
+    this version carry ``encoding_default_version`` and stay as chosen.
+    """
+    try:
+        version = int(output.get("encoding_default_version", 0) or 0)
+    except (TypeError, ValueError):
+        version = 0
+    if version >= ENCODING_DEFAULT_VERSION:
+        return output
+    migrated = dict(output)
+    if migrated.get("preset") == _PREVIOUS_CPU_PRESET:
+        migrated["preset"] = DEFAULT_CPU_PRESET
+    if migrated.get("crf") == _PREVIOUS_QUALITY:
+        migrated["crf"] = DEFAULT_QUALITY
+    migrated["encoding_default_version"] = ENCODING_DEFAULT_VERSION
+    return migrated
 
 
 def normalize_video_bitrate_mbps(value: object) -> int:
