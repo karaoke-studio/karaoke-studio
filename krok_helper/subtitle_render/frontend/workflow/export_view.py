@@ -41,6 +41,7 @@ from krok_helper.qfluent_compat import ModelessDialog
 from krok_helper.subtitle_render.engine.export.encoder_select import (
     CODEC_H264,
     CODEC_HEVC,
+    CPU_PRESET_LABELS,
     CPU_PRESETS,
     DEFAULT_CPU_PRESET,
     DEFAULT_QUALITY,
@@ -168,6 +169,21 @@ def make_export_spin(
     spin.setSuffix(suffix)
     spin.setMinimumHeight(32)
     return spin
+
+
+class QualitySpinBox(FluentDoubleSpinBox):
+    """Shared quality value in 0.5 steps; whole values show without ``.0``."""
+
+    def __init__(self, value: float) -> None:
+        super().__init__()
+        self.setDecimals(1)
+        self.setRange(0, 51)
+        self.setSingleStep(0.5)
+        self.setValue(value)
+        self.setMinimumHeight(32)
+
+    def textFromValue(self, value: float) -> str:  # noqa: N802
+        return f"{round(value, 1):g}"
 
 
 class ExportSizeEdit(FluentLineEdit):
@@ -580,7 +596,7 @@ class ExportWorkspaceControls:
     encoder_combo: FluentComboBox
     codec_combo: FluentComboBox
     preset_combo: FluentComboBox
-    crf_spin: FluentSpinBox
+    crf_spin: FluentDoubleSpinBox
     bitrate_spin: FluentSpinBox
     encoding_parallelism_spin: FluentSpinBox
     quality_label: CaptionLabel
@@ -881,9 +897,12 @@ class ExportWorkspaceView(WorkflowLanguageMixin, QWidget):
         preset_combo = FluentComboBox()
         preset_combo.setMinimumHeight(32)
         for preset in CPU_PRESETS:
-            preset_combo.addItem(preset, userData=preset)
-        preset_combo.setCurrentText(DEFAULT_CPU_PRESET)
-        crf_spin = make_export_spin(0, 51, DEFAULT_QUALITY, "")
+            if preset in CPU_PRESET_LABELS:
+                add_choice(preset_combo, CPU_PRESET_LABELS[preset], userData=preset)
+            else:
+                preset_combo.addItem(preset, userData=preset)
+        preset_combo.setCurrentIndex(max(preset_combo.findData(DEFAULT_CPU_PRESET), 0))
+        crf_spin = QualitySpinBox(DEFAULT_QUALITY)
         bind(crf_spin.setToolTip, "统一质量值：数值越小画质越高、文件越大；CPU 编码时，18 通常接近视觉无损。"
             "AMD AMF (QVBR) 会在后台换算为对应质量等级，AMD AMF (CQP) 则直接"
             "作为固定量化参数直通；"

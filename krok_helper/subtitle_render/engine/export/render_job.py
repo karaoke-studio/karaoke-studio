@@ -83,7 +83,7 @@ class RenderJob:
     include_audio: bool = True
     """MP4 与透明 MOV 携带音频（背景视频内嵌音轨或独立音频）；PNG 序列无音频。"""
     encoder_mode: str = "cpu"
-    crf: int = DEFAULT_QUALITY
+    crf: float = DEFAULT_QUALITY
     preset: str = DEFAULT_CPU_PRESET
     codec: str = "h264"
     output_format: str = OUTPUT_FORMAT_MP4

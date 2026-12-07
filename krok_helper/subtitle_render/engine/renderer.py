@@ -24,6 +24,7 @@ from krok_helper.subtitle_render.engine.export.export_range import resolve_expor
 from krok_helper.ffmpeg import _build_subprocess_kwargs, find_tool, terminate_process
 from krok_helper.subtitle_render.engine.export.encoder_select import (
     ENCODER_VIDEOTOOLBOX,
+    format_quality,
     resolve_encoder_mode,
     resolved_encoder_label,
 )
@@ -220,7 +221,7 @@ def _render_subtitle_video_prepared(
         mode = resolve_encoder_mode(ffmpeg_path, job.encoder_mode, job.codec)
         quality_label = (
             SourceMessage("平均码率 {bitrate_mbps} Mbps", bitrate_mbps=job.bitrate_mbps)
-            if mode == ENCODER_VIDEOTOOLBOX else SourceMessage("质量值 {crf}", crf=job.crf)
+            if mode == ENCODER_VIDEOTOOLBOX else SourceMessage("质量值 {crf}", crf=format_quality(job.crf))
         )
         params_tail = SourceMessage("{encoder} / {quality}", encoder=resolved_encoder_label(ffmpeg_path, mode, job.codec),
                                     quality=quality_label)

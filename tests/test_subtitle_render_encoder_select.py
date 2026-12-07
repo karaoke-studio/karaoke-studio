@@ -44,7 +44,7 @@ def test_encoding_parallelism_maps_to_the_selected_encoder(monkeypatch):
 def test_encoder_options_clamp_crf_and_normalize_bad_values():
     options = enc.video_encoder_options("ffmpeg", "bad", crf=99, preset="turbo")
 
-    assert options == ["-c:v", "libx264", "-preset", "faster", "-crf", "51"]
+    assert options == ["-c:v", "libx264", "-preset", "faster", "-x264-params", "subme=2", "-crf", "51"]
 
 
 def test_qsv_translates_ui_zero_to_lowest_valid_icq_value():
@@ -217,19 +217,61 @@ def test_explicit_videotoolbox_bitrate_is_independent_of_quality(codec):
         ]
 
 
-def test_software_encoding_defaults_to_faster_at_quality_17():
-    assert enc.DEFAULT_CPU_PRESET == "faster"
-    assert enc.DEFAULT_QUALITY == 17
-    assert enc.normalize_cpu_preset("turbo") == "faster"
+def test_software_encoding_defaults_to_tuned_faster_at_quality_16_5():
+    assert enc.DEFAULT_CPU_PRESET == "faster_tuned"
+    assert enc.DEFAULT_QUALITY == 16.5
+    assert enc.normalize_cpu_preset("turbo") == "faster_tuned"
     assert enc.normalize_cpu_preset("slow") == "slow"
+    assert enc.CPU_PRESETS.index("faster_tuned") == enc.CPU_PRESETS.index("faster") - 1
+
+
+def test_tuned_faster_adds_subme_2_for_x264_only():
+    h264 = enc.video_encoder_options("ffmpeg", "cpu", crf=16.5, preset="faster_tuned")
+    assert h264 == ["-c:v", "libx264", "-preset", "faster", "-x264-params", "subme=2", "-crf", "16.5"]
+    hevc = enc.video_encoder_options("ffmpeg", "cpu", crf=16.5, preset="faster_tuned", codec="hevc")
+    assert hevc == ["-c:v", "libx265", "-preset", "faster", "-crf", "16.5", "-tag:v", "hvc1"]
+    plain = enc.video_encoder_options("ffmpeg", "cpu", crf=17.0, preset="faster")
+    assert plain == ["-c:v", "libx264", "-preset", "faster", "-crf", "17"]
+
+
+def test_decimal_quality_rounds_half_up_only_for_integer_encoders():
+    nvenc = enc.video_encoder_options("ffmpeg", "nvenc", crf=16.5, preset="faster_tuned")
+    assert nvenc[nvenc.index("-cq") + 1] == "16.5"
+    qsv = enc.video_encoder_options("ffmpeg", "qsv", crf=16.5, preset="faster_tuned")
+    assert qsv[qsv.index("-global_quality") + 1] == "17"
+    amf = enc.video_encoder_options("ffmpeg", "amf_cqp", crf=16.5, preset="faster_tuned")
+    assert amf[amf.index("-qp_i") + 1] == "17"
+    assert amf[amf.index("-qp_b") + 1] == "17"
+    assert enc.amf_qvbr_quality_level(16.5) == round(51 - 16.5 * 25 / 18)
+
+
+def test_quality_values_normalize_to_one_decimal():
+    assert enc.normalize_quality(16.54) == 16.5
+    assert enc.normalize_quality(99) == enc.DEFAULT_QUALITY
+    assert enc.normalize_quality(True) == enc.DEFAULT_QUALITY
+    assert enc.normalize_quality("17") == enc.DEFAULT_QUALITY
+    assert enc.stored_quality(17.0) == 17 and type(enc.stored_quality(17.0)) is int
+    assert enc.stored_quality(16.5) == 16.5
+    assert enc.format_quality(17.0) == "17"
 
 
 def test_migrate_encoding_defaults_moves_only_old_default_values():
     assert enc.migrate_encoding_defaults({"preset": "medium", "crf": 18}) == {
-        "preset": "faster", "crf": 17, "encoding_default_version": 2,
+        "preset": "faster_tuned", "crf": 16.5, "encoding_default_version": 3,
     }
     assert enc.migrate_encoding_defaults({"preset": "slow", "crf": 18})["preset"] == "slow"
     assert enc.migrate_encoding_defaults({"preset": "medium", "crf": 23})["crf"] == 23
-    current = {"preset": "medium", "crf": 18, "encoding_default_version": 2}
+    # Before version 2, faster/17 were the user's own choices.
+    assert enc.migrate_encoding_defaults({"preset": "faster", "crf": 17}) == {
+        "preset": "faster", "crf": 17, "encoding_default_version": 3,
+    }
+    # Version 2 saved faster/17 as its defaults.
+    assert enc.migrate_encoding_defaults(
+        {"preset": "faster", "crf": 17, "encoding_default_version": 2}
+    ) == {"preset": "faster_tuned", "crf": 16.5, "encoding_default_version": 3}
+    assert enc.migrate_encoding_defaults(
+        {"preset": "medium", "crf": 18, "encoding_default_version": 2}
+    )["preset"] == "medium"
+    current = {"preset": "faster", "crf": 17, "encoding_default_version": 3}
     assert enc.migrate_encoding_defaults(current) == current
-    assert enc.migrate_encoding_defaults({"encoding_default_version": "x", "crf": 18})["crf"] == 17
+    assert enc.migrate_encoding_defaults({"encoding_default_version": "x", "crf": 18})["crf"] == 16.5

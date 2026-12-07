@@ -11545,8 +11545,8 @@ def test_export_encoding_choices_persist_as_local_new_project_defaults(
     assert win._export_crf_spin.value() == 24
 
 
-def test_old_medium_18_encoding_defaults_migrate_to_faster_17(qapp, monkeypatch):
-    """Settings and projects saved before faster/17 follow the new defaults once."""
+def test_earlier_encoding_defaults_migrate_to_tuned_faster_16_5(qapp, monkeypatch):
+    """Settings and projects saved under earlier defaults follow the new ones once."""
     monkeypatch.setattr(mw, "fluent_error", lambda *a, **k: None)
     monkeypatch.setattr(mw, "fluent_warning", lambda *a, **k: None)
 
@@ -11562,33 +11562,41 @@ def test_old_medium_18_encoding_defaults_migrate_to_faster_17(qapp, monkeypatch)
 
     provider = FakeSettingsProvider({"preset": "medium", "crf": 18})
     win = mw.SubtitleRenderWindow(embedded=True, settings_provider=provider)
-    assert win._export_preset_combo.currentData() == "faster"
-    assert win._export_crf_spin.value() == 17
+    assert win._export_preset_combo.currentData() == "faster_tuned"
+    assert win._export_crf_spin.value() == 16.5
     win._save_persisted_state()
-    assert provider.data["output"]["preset"] == "faster"
-    assert provider.data["output"]["crf"] == 17
-    assert provider.data["output"]["encoding_default_version"] == 2
+    assert provider.data["output"]["preset"] == "faster_tuned"
+    assert provider.data["output"]["crf"] == 16.5
+    assert provider.data["output"]["encoding_default_version"] == 3
 
     # An old project keeps its deliberate choices and only leaves the old defaults.
     win._apply_project_data({"output": {"preset": "medium", "crf": 23}})
-    assert win._export_preset_combo.currentData() == "faster"
+    assert win._export_preset_combo.currentData() == "faster_tuned"
     assert win._export_crf_spin.value() == 23
     project_output = win._current_project_data()["output"]
-    assert project_output["encoding_default_version"] == 2
+    assert project_output["encoding_default_version"] == 3
+    assert project_output["crf"] == 23 and type(project_output["crf"]) is int
 
-    # medium/18 chosen after the change is kept.
+    # The short-lived version-2 defaults faster/17 move as well.
+    win._apply_project_data(
+        {"output": {"preset": "faster", "crf": 17, "encoding_default_version": 2}}
+    )
+    assert win._export_preset_combo.currentData() == "faster_tuned"
+    assert win._export_crf_spin.value() == 16.5
+
+    # faster/17 chosen after the change is kept.
     chosen = FakeSettingsProvider(
-        {"preset": "medium", "crf": 18, "encoding_default_version": 2}
+        {"preset": "faster", "crf": 17, "encoding_default_version": 3}
     )
     kept = mw.SubtitleRenderWindow(embedded=True, settings_provider=chosen)
-    assert kept._export_preset_combo.currentData() == "medium"
-    assert kept._export_crf_spin.value() == 18
+    assert kept._export_preset_combo.currentData() == "faster"
+    assert kept._export_crf_spin.value() == 17
+    assert kept._export_crf_spin.text() == "17"
     kept._apply_project_data(
-        {"output": {"preset": "medium", "crf": 18, "encoding_default_version": 2}}
+        {"output": {"preset": "medium", "crf": 18, "encoding_default_version": 3}}
     )
     assert kept._export_preset_combo.currentData() == "medium"
     assert kept._export_crf_spin.value() == 18
-
 
 def test_legacy_amf_encoder_choice_migrates_to_cqp(qapp, monkeypatch):
     """旧版保存的 "amf" 在本地偏好与工程加载时都归一到 CQP，不落回 CPU。

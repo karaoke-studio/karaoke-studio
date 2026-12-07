@@ -146,7 +146,8 @@ def test_build_render_command_contains_rawvideo_overlay_and_audio(tmp_path):
     assert str(job.output_path) == command[-1]
     assert command[command.index("-c:v") + 1] == "libx264"
     assert command[command.index("-preset") + 1] == "faster"
-    assert command[command.index("-crf") + 1] == "17"
+    assert command[command.index("-x264-params") + 1] == "subme=2"
+    assert command[command.index("-crf") + 1] == "16.5"
     assert command.count("-r") == 2
     assert command[command.index("-fps_mode") + 1] == "cfr"
 

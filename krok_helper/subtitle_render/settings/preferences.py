@@ -14,9 +14,9 @@ from typing import Any, Optional
 from uuid import uuid4
 
 from krok_helper.subtitle_render.engine.export.encoder_select import (
-    DEFAULT_QUALITY,
     DEFAULT_VIDEO_BITRATE_MBPS,
     ENCODING_DEFAULT_VERSION,
+    stored_quality,
     normalize_video_bitrate_mbps,
 )
 from krok_helper.subtitle_render.engine.style.style_semantics import (
@@ -761,7 +761,7 @@ def update_app_output_preferences(
             "encoder_mode": str(encoder_mode),
             "codec": str(codec),
             "preset": str(preset),
-            "crf": int(crf) if isinstance(crf, int) and 0 <= crf <= 51 else DEFAULT_QUALITY,
+            "crf": stored_quality(crf),
             "encoding_default_version": ENCODING_DEFAULT_VERSION,
             "bitrate_mbps": normalize_video_bitrate_mbps(bitrate_mbps),
             "encoding_parallelism": normalize_encoding_parallelism(encoding_parallelism),

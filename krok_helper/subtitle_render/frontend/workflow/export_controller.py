@@ -50,7 +50,7 @@ class ExportJobInputs:
     duration_ms: int
     include_audio: bool
     encoder_mode: str
-    crf: int
+    crf: float
     preset: str
     codec: str
     gpu_export_enabled: bool

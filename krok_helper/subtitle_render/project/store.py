@@ -28,6 +28,7 @@ from krok_helper.messages import SourceMessage
 from krok_helper.subtitle_render.engine.export.encoder_select import (
     DEFAULT_VIDEO_BITRATE_MBPS,
     ENCODING_DEFAULT_VERSION,
+    stored_quality,
 )
 from krok_helper.subtitle_render.domain.background import normalize_sequence_fps
 from krok_helper.subtitle_render.domain.models import PROJECT_FILE_SUFFIX
@@ -541,7 +542,7 @@ def is_project_file(path: object) -> bool:
 def project_output_payload(
     *,
     encoder_mode: str,
-    crf: int,
+    crf: float,
     preset: str,
     output_path: str,
     codec: str = "h264",
@@ -551,7 +552,7 @@ def project_output_payload(
 ) -> dict[str, Any]:
     return {
         "encoder_mode": encoder_mode,
-        "crf": int(crf),
+        "crf": stored_quality(crf),
         "bitrate_mbps": int(bitrate_mbps),
         "encoding_parallelism": int(encoding_parallelism),
         "preset": preset,

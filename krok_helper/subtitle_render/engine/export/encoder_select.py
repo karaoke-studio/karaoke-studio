@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import subprocess
 from functools import lru_cache
 from typing import Literal
@@ -87,18 +88,28 @@ _CODEC_ENCODER_NAMES: dict[str, dict[str, str]] = {
     },
 }
 
-DEFAULT_CPU_PRESET = "faster"
-DEFAULT_QUALITY = 17
-# Version 2 (2026-12-07): the defaults moved from medium/18 to faster/17.
-# Settings and projects saved earlier still holding the old values follow.
-ENCODING_DEFAULT_VERSION = 2
-_PREVIOUS_CPU_PRESET = "medium"
-_PREVIOUS_QUALITY = 18
+# x264 ``faster`` with the sub-pixel refinement of ``veryfast`` (subme=2).
+# On the benchmark projects it encodes ~25% faster than plain ``faster``; at
+# quality 16.5 it matches faster/17 on PSNR, SSIM and VMAF for 1-2% more size.
+# x265's ``faster`` already uses subme=2, so HEVC maps to plain ``faster``.
+TUNED_FASTER_PRESET = "faster_tuned"
+CPU_PRESET_LABELS: dict[str, str] = {TUNED_FASTER_PRESET: "faster（快速优化）"}
+"""Display text for presets that are not plain x264 preset names."""
+
+DEFAULT_CPU_PRESET = TUNED_FASTER_PRESET
+DEFAULT_QUALITY = 16.5
+# Version 2 (2026-12-07) moved the defaults from medium/18 to faster/17;
+# version 3 (same day, before release) to faster_tuned/16.5. Settings and
+# projects saved earlier still holding the previous defaults follow.
+ENCODING_DEFAULT_VERSION = 3
+_PREVIOUS_DEFAULTS: dict[int, tuple[str, float]] = {2: ("faster", 17)}
+_ORIGINAL_DEFAULTS = ("medium", 18)
 
 CPU_PRESETS: tuple[str, ...] = (
     "ultrafast",
     "superfast",
     "veryfast",
+    TUNED_FASTER_PRESET,
     "faster",
     "fast",
     "medium",
@@ -125,11 +136,38 @@ def normalize_cpu_preset(preset: str) -> str:
     return preset if preset in CPU_PRESETS else DEFAULT_CPU_PRESET
 
 
-def migrate_encoding_defaults(output: dict) -> dict:
-    """Move output settings saved before faster/17 off the old defaults.
+def normalize_quality(value: object, default: float = DEFAULT_QUALITY) -> float:
+    """Return a stored quality value (0-51, one decimal), else ``default``."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return default
+    if not math.isfinite(value):
+        return default
+    quality = round(float(value), 1)
+    return quality if 0 <= quality <= 51 else default
 
-    Only values equal to the old medium/18 defaults change; settings saved by
-    this version carry ``encoding_default_version`` and stay as chosen.
+
+def stored_quality(value: object) -> int | float:
+    """Quality for JSON: whole values stay integers, as older versions wrote."""
+    quality = normalize_quality(value)
+    return int(quality) if quality.is_integer() else quality
+
+
+def format_quality(value: float) -> str:
+    """Quality as ffmpeg and logs show it: ``16.5``, ``17``."""
+    return f"{round(float(value), 1):g}"
+
+
+def whole_quality(value: float) -> int:
+    """Quality for encoders that take only integers (half rounds up)."""
+    return int(math.floor(float(value) + 0.5))
+
+
+def migrate_encoding_defaults(output: dict) -> dict:
+    """Move output settings saved under earlier defaults to the current ones.
+
+    Only values equal to the defaults of the version that saved them change;
+    settings saved by this version carry ``encoding_default_version`` and stay
+    as chosen.
     """
     try:
         version = int(output.get("encoding_default_version", 0) or 0)
@@ -137,10 +175,12 @@ def migrate_encoding_defaults(output: dict) -> dict:
         version = 0
     if version >= ENCODING_DEFAULT_VERSION:
         return output
+    old_preset, old_quality = _PREVIOUS_DEFAULTS.get(version, _ORIGINAL_DEFAULTS)
     migrated = dict(output)
-    if migrated.get("preset") == _PREVIOUS_CPU_PRESET:
+    if migrated.get("preset") == old_preset:
         migrated["preset"] = DEFAULT_CPU_PRESET
-    if migrated.get("crf") == _PREVIOUS_QUALITY:
+    crf = migrated.get("crf")
+    if not isinstance(crf, bool) and crf == old_quality:
         migrated["crf"] = DEFAULT_QUALITY
     migrated["encoding_default_version"] = ENCODING_DEFAULT_VERSION
     return migrated
@@ -167,9 +207,9 @@ def resolve_encoder_mode(ffmpeg_path: str, mode: str, codec: str = CODEC_H264) -
     return selected
 
 
-def amf_qvbr_quality_level(crf: int) -> int:
+def amf_qvbr_quality_level(crf: float) -> int:
     """Map UI quality to the inverse AMF QVBR scale (UI 18 -> QVBR 26)."""
-    normalized_crf = max(0, min(51, int(crf)))
+    normalized_crf = max(0.0, min(51.0, float(crf)))
     if normalized_crf <= 18:
         # Preserve the highest-quality endpoint while anchoring the app's
         # visually-near-lossless default in AMF's practical QVBR range.
@@ -177,14 +217,14 @@ def amf_qvbr_quality_level(crf: int) -> int:
     return round(26 - (normalized_crf - 18) * 25 / 33)
 
 
-def termuxva_bitrate_mbps(crf: int) -> int:
+def termuxva_bitrate_mbps(crf: float) -> int:
     """Map the UI quality slider (CRF 1-51) to VAAPI average bitrate.
 
     The scale is inverted: lower CRF = higher quality = higher bitrate.
     crf=1 → 100 Mbps, crf=51 → 1 Mbps, linear in between. The 0 endpoint
     (which the UI normally never reaches for CRF) is clamped to 1.
     """
-    normalized = max(1, min(51, int(crf)))
+    normalized = max(1.0, min(51.0, float(crf)))
     return round(
         _TERMUXVA_MAX_BITRATE_MBPS
         - (normalized - 1)
@@ -197,7 +237,7 @@ def video_encoder_options(
     ffmpeg_path: str,
     mode: str,
     *,
-    crf: int,
+    crf: float,
     preset: str,
     codec: str = CODEC_H264,
     bitrate_mbps: int = DEFAULT_VIDEO_BITRATE_MBPS,
@@ -208,7 +248,10 @@ def video_encoder_options(
     codec = normalize_video_codec(codec)
 
     names = _CODEC_ENCODER_NAMES[codec]
-    crf = max(0, min(51, int(crf)))
+    crf = max(0.0, min(51.0, round(float(crf), 1)))
+    # x264/x265 and NVENC take decimal quality; QSV and AMF CQP only integers.
+    crf_text = format_quality(crf)
+    crf_whole = whole_quality(crf)
     # MP4 里 HEVC 打 hvc1 tag（默认 hev1 在 Apple 系播放器上不识别）
     hevc_tag = ["-tag:v", "hvc1"] if codec == CODEC_HEVC else []
     if selected == ENCODER_VIDEOTOOLBOX:
@@ -218,12 +261,12 @@ def video_encoder_options(
             *hevc_tag,
         ]
     if selected == ENCODER_NVENC:
-        return ["-c:v", names[ENCODER_NVENC], "-preset", "p4", "-cq", str(crf),
+        return ["-c:v", names[ENCODER_NVENC], "-preset", "p4", "-cq", crf_text,
                 *(["-surfaces", str(encoding_parallelism)] if encoding_parallelism > 0 else []), *hevc_tag]
     if selected == ENCODER_QSV:
         # QSV ICQ accepts 1-51. A zero value disables ICQ selection in FFmpeg,
         # so preserve the shared UI range while translating only this endpoint.
-        return ["-c:v", names[ENCODER_QSV], "-global_quality", str(max(1, crf)),
+        return ["-c:v", names[ENCODER_QSV], "-global_quality", str(max(1, crf_whole)),
                 *(["-async_depth", str(encoding_parallelism)] if encoding_parallelism > 0 else []), *hevc_tag]
     if selected in (ENCODER_ADRENO_TERMUXVA, ENCODER_MAIL_TERMUXVA):
         # VAAPI 的 h264_vaapi / hevc_vaapi 在 VBR 下由 -b:v 决定平均码率；
@@ -247,12 +290,12 @@ def video_encoder_options(
             "-rc",
             "cqp",
             "-qp_i",
-            str(crf),
+            str(crf_whole),
             "-qp_p",
-            str(crf),
+            str(crf_whole),
         ]
         if codec == CODEC_H264:
-            options.extend(["-qp_b", str(crf)])
+            options.extend(["-qp_b", str(crf_whole)])
         return [*options, *hevc_tag]
     if selected == ENCODER_AMF_QVBR:
         return [
@@ -267,13 +310,16 @@ def video_encoder_options(
             *hevc_tag,
         ]
 
+    preset = normalize_cpu_preset(preset)
+    tuned = preset == TUNED_FASTER_PRESET
     return [
         "-c:v",
         names[ENCODER_CPU],
         "-preset",
-        normalize_cpu_preset(preset),
+        "faster" if tuned else preset,
+        *(["-x264-params", "subme=2"] if tuned and codec == CODEC_H264 else []),
         "-crf",
-        str(crf),
+        crf_text,
         *(["-threads", str(encoding_parallelism)] if encoding_parallelism > 0 else []),
         *hevc_tag,
     ]

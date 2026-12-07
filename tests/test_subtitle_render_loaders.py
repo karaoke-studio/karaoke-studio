@@ -24,6 +24,7 @@ from PyQt6.QtTest import QTest  # noqa: E402
 from PyQt6.QtWidgets import QApplication  # noqa: E402
 from qfluentwidgets import (  # noqa: E402
     ComboBox,
+    DoubleSpinBox,
     LineEdit,
     PrimaryPushButton,
     ProgressBar,
@@ -2886,15 +2887,16 @@ def test_window_shell_components_present(qapp, monkeypatch):
     assert win._export_stop_button.isEnabled() is False
     assert win._export_encoder_combo is not None
     assert win._export_preset_combo is not None
-    assert win._export_crf_spin.value() == 17
-    assert win._export_preset_combo.currentData() == "faster"
+    assert win._export_crf_spin.value() == 16.5
+    assert win._export_crf_spin.text() == "16.5"
+    assert win._export_preset_combo.currentData() == "faster_tuned"
     assert isinstance(win._bottom_navigation, WorkspaceSwitcher)
     assert isinstance(win._export_dir_edit, LineEdit)
     assert isinstance(win._export_name_edit, LineEdit)
     assert isinstance(win._export_codec_combo, ComboBox)
     assert win._export_codec_combo.currentData() == "h264"
     assert isinstance(win._export_encoder_combo, ComboBox)
-    assert isinstance(win._export_crf_spin, SpinBox)
+    assert isinstance(win._export_crf_spin, DoubleSpinBox)
     assert isinstance(win._export_progress, ProgressBar)
     assert isinstance(win._export_start_button, PrimaryPushButton)
     assert isinstance(win._export_stop_button, PushButton)

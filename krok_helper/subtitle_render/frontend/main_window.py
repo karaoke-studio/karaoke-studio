@@ -126,6 +126,7 @@ from krok_helper.subtitle_render.engine.export.encoder_select import (
     ENCODER_QSV,
     migrate_encoding_defaults,
     normalize_encoder_mode,
+    normalize_quality,
     normalize_encoding_parallelism,
     normalize_video_bitrate_mbps,
     resolve_encoder_mode,
@@ -2963,8 +2964,8 @@ class SubtitleRenderWindow(QWidget):
             if p_idx >= 0:
                 self._export_preset_combo.setCurrentIndex(p_idx)
         crf = output.get("crf")
-        if isinstance(crf, int):
-            self._export_crf_spin.setValue(crf)
+        if isinstance(crf, (int, float)) and not isinstance(crf, bool):
+            self._export_crf_spin.setValue(float(crf))
         self._export_bitrate_spin.setValue(
             normalize_video_bitrate_mbps(output.get("bitrate_mbps"))
         )
@@ -3058,9 +3059,8 @@ class SubtitleRenderWindow(QWidget):
             self._export_preset_combo.setCurrentIndex(
                 max(preset_index, 0)
             )
-            crf = local_output.get("crf", DEFAULT_QUALITY)
             self._export_crf_spin.setValue(
-                crf if isinstance(crf, int) and 0 <= crf <= 51 else DEFAULT_QUALITY
+                normalize_quality(local_output.get("crf", DEFAULT_QUALITY))
             )
             self._export_bitrate_spin.setValue(
                 normalize_video_bitrate_mbps(local_output.get("bitrate_mbps"))
@@ -10119,7 +10119,7 @@ class SubtitleRenderWindow(QWidget):
                 "preset": str(
                     self._export_preset_combo.currentData() or DEFAULT_CPU_PRESET
                 ),
-                "crf": int(self._export_crf_spin.value()),
+                "crf": normalize_quality(self._export_crf_spin.value()),
                 "bitrate_mbps": int(self._export_bitrate_spin.value()),
                 "encoding_parallelism": int(self._export_parallelism_spin.value()),
             }

@@ -812,6 +812,10 @@
       "Only subtitle rendering is affected. Video uses the selected encoder.",
       "字幕描画の設定です。動画は選択中のエンコーダーで出力します。"
     ],
+    "faster（快速优化）": [
+      "faster (tuned)",
+      "faster（高速最適化）"
+    ],
     "MP4 在 RGB 下合成字幕（较慢）": [
       "Blend MP4 subtitles in RGB (slower)",
       "MP4 の字幕を RGB で合成（低速）"
