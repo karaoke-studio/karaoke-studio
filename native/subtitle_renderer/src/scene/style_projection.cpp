@@ -123,6 +123,10 @@ void applyResolvedStyle(
         target.scanlineRolePaint = projectPaint(
             source.scanlineRolePaint, source.scanlineColor
         );
+        // A gradient's stored solid colour is a dormant editor value (white by
+        // default). Solid fallbacks (shapes, uncovered layers) use its first stop.
+        if (isGradientMode(target.scanlineRolePaint.mode) && !target.scanlineRolePaint.stops.empty())
+            target.scanlineRolePaint.color = target.scanlineRolePaint.stops.front().color;
     } else if (source.scanlineMode == QStringLiteral("default")) {
         target.scanlineMode = "default";
     } else {

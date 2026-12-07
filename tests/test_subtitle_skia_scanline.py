@@ -1259,6 +1259,55 @@ def test_gradient_role_scanline_uses_role_paint_and_replays(binary, project):
     assert np.unique(frame[green, 0]).size > 3
 
 
+@pytest.mark.parametrize('scenario', ['utopia', 'fade', 'motion', 'particles', 'ruby', 'ruby_utopia'])
+@pytest.mark.parametrize('gradient', ['gradient_horizontal', 'gradient_vertical', 'split_vertical'])
+def test_gradient_role_scanline_never_falls_back_to_dormant_solid(binary, reading, scenario, gradient):
+    # The gradient's stored solid is white, as an editor-made gradient leaves it;
+    # every composition must paint the gradient, never that dormant white.
+    track, style = reading
+    ramp = PaintFill(mode=gradient, color='#FFFFFF', start_color='#00C0FF', end_color='#FF00C0',
+                     split_top_color='#00C0FF', split_bottom_color='#FF00C0')
+    scheme = colors('#20A040', '#C020C0')
+    scheme = replace(scheme, after=replace(scheme.after, text=ramp))
+    palette = colors('#2040C0', '#E03030')
+    style = replace(band(style, 36), scanline_mode='role', scanline_role_name='spot', karaoke_colors=palette,
+                    ruby_karaoke_colors=palette, ruby_colors_follow_main=False,
+                    custom_style_schemes={'spot': SubtitleStyleScheme(karaoke_colors=scheme)})
+    if not scenario.startswith('ruby'):
+        track = replace(track, rubies=[])
+    if scenario.endswith('utopia'):
+        style = replace(style, karaoke_anim='utopia')
+    if scenario == 'fade':
+        style = replace(style, entry_anim='fade', entry_lead_ms=200, exit_anim='fade', exit_fade_ms=400)
+    if scenario == 'motion':
+        style = replace(style, entry_anim='rise', entry_lead_ms=200, exit_anim='slide_out', exit_fade_ms=400)
+    if scenario == 'particles':
+        style = replace(style, scanline_effect='star', scanline_effect_color_mode='color',
+                        scanline_effect_color='#0000FF', scanline_effect_color2='#0000FF')
+    ir = upper_ir(binary, (track, style), 1)
+    bare = upper_ir(binary, (track, replace(style, scanline_enabled=False, scanline_effect='none')), 1)
+    assert 'p07_scanline_role_gradient' in ir['required_features']
+    times = [450, 700, 1100, 1400]
+    results = []
+    for target in ('gpu', 'raster'):
+        with SkiaRendererProcess(binary, selection=selection(target)) as process:
+            configure(process, ir)
+            frames, _ = collect(process, times)
+            replay, _ = collect(process, times[::-1], generation=2)
+            configure(process, bare)
+            plain, _ = collect(process, times, generation=4)
+        assert np.array_equal(frames, replay[::-1])
+        changed = 0
+        for time, frame, base in zip(times, frames, plain):
+            swept = (np.abs(frame.astype(int) - base.astype(int)).max(axis=-1) > 24) & (frame[..., 3] > 200)
+            changed += int(swept.sum())
+            white = frame[swept, :3].min(axis=-1) > 200
+            assert not white.any(), (target, time, int(white.sum()))
+        assert changed > 100, target
+        results.append(frames)
+    assert np.abs(premultiplied(np.array(results[0])) - premultiplied(np.array(results[1]))).mean() < .2
+
+
 @pytest.mark.parametrize('mode,kind', [('gradient_horizontal', 'plain'), ('gradient_vertical', 'outlines'),
                                       ('split_vertical', 'plain')])
 def test_gradient_role_scanline_matches_gpu_raster(binary, project, mode, kind):

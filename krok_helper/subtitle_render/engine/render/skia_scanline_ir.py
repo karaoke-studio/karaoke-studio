@@ -189,9 +189,10 @@ def scanline_features(track, style, lines, particle_band_tracks, vertical_singin
         rtl_band |= rtl_scanline
         shadow_band |= static_shadow_band
         static_cell_scanline |= static_cells
+        # A gradient role band keeps its gradient through readings, singing,
+        # line animation and particles; the solid colour beside it is dormant.
         role_gradient |= (role_fill is not None
-                          and role_fill.mode in {'gradient_horizontal', 'gradient_vertical', 'gradient_radial', 'split_vertical'}
-                          and ordinary and not (has_readings or bursts or with_zoom_or_flash or utopia or inline_roles))
+                          and role_fill.mode in {'gradient_horizontal', 'gradient_vertical', 'gradient_radial', 'split_vertical'})
         composed = composed or with_zoom_or_flash
         role_layers = role_layers or role_composition
         role_line_motion |= motion and role_motion

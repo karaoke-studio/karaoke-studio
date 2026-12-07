@@ -821,6 +821,17 @@ std::vector<::subtitle::skia::ResolvedRubyGroup> resolvedSkiaRubyGroups(
                             *paint, ink, outlinePad, highlight, canvasBounds);
                 }
         }
+        // A gradient role band spans the same line domain as the body band, so
+        // readings carry the colour of the body directly beneath them.
+        if (line.scanlineEnabled && scanlineStyle.scanlineMode == "role" && roleBounds
+            && isGradientMode(scanlineStyle.scanlineRolePaint.mode)
+            && features.contains("p07_scanline_role_gradient") && !roleBounds->line.isEmpty()) {
+            const auto& domain = scanlineStyle.scanlineRolePaint.mode == "gradient_horizontal"
+                ? roleBounds->forRole(-1) : roleBounds->line;
+            const auto gradient = ::subtitle::skia::lineGradient(scanlineStyle.scanlineRolePaint, domain,
+                                                                 roleBounds->outlinePad, canvasBounds);
+            for (auto& layers : scanlineGradients) layers = {gradient, gradient};
+        }
         const auto isGlyphGrad = [](const PaintStyle& p) {
             return isGradientMode(p.mode) && p.gradientSpace == "glyph";
         };
