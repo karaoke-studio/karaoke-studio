@@ -68,6 +68,7 @@ def _make_app_dir(tmp_path: Path) -> Path:
     preview = app / build_parts.SKIA_PREVIEW_TARGET
     preview.mkdir(parents=True)
     (preview / "qmldir").write_text("module Krok.SubtitleSkia", encoding="utf-8")
+    (preview / "subtitle_skia_preview.qmltypes").write_bytes(b"TYPES")
     (preview / "subtitle_skia_preview.dll").write_bytes(b"PREVIEW")
     (preview / "icudtl.dat").write_bytes(b"ICU")
     (app / "_internal" / "base_library.zip").write_bytes(b"LIB")
@@ -112,6 +113,7 @@ def test_release_files_index_is_written_from_canonical_tree(tmp_path) -> None:
     index = build_parts.write_release_files_index(tree, tmp_path / "files.json")
     payload = json.loads(index.read_text(encoding="utf-8"))
     assert build_parts.APP_EXE_NAME in payload
+    assert "_internal/krok_helper/qml/Krok/SubtitleSkia/subtitle_skia_preview.dll" in payload
     assert "_internal/PyQt6/Qt6Core.dll" in payload
     assert "_internal/.installed_manifest.json" not in payload
 

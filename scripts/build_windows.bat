@@ -376,7 +376,7 @@ if errorlevel 1 (
 )
 
 echo Copying native Skia preview module...
-%PYTHON_BIN% -m scripts.skia_build.deployment "%SKIA_NATIVE_DIR%" "%APP_DIST%"
+%PYTHON_BIN% -m scripts.skia_build.deployment "%SKIA_NATIVE_DIR%" "%APP_DIST%\_internal\krok_helper"
 if errorlevel 1 (
     echo Skia preview module deployment failed.
     if not defined IS_CI pause

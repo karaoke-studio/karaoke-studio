@@ -70,7 +70,7 @@ NATIVE_RENDERER_EXE_NAME = "krok_subtitle_renderer.exe"
 # 每版重编，属于 app part。
 SKIA_RENDERER_EXE_NAME = "krok_skia_subtitle_renderer.exe"
 SKIA_ICU_DATA_NAME = "icudtl.dat"
-SKIA_PREVIEW_TARGET = "qml/Krok/SubtitleSkia"
+SKIA_PREVIEW_TARGET = "_internal/krok_helper/qml/Krok/SubtitleSkia"
 # 根目录的 VC++ 运行时（app-local），让两个 sidecar 不加载用户系统里更旧的版本。
 # 随构建机更新，属于 app part，复用旧 runtime zip 的版本里也会跟着更新。
 ROOT_VC_RUNTIME_NAMES = (
@@ -146,7 +146,6 @@ APP_TARGETS = [
     NATIVE_RENDERER_EXE_NAME,
     SKIA_RENDERER_EXE_NAME,
     SKIA_ICU_DATA_NAME,
-    SKIA_PREVIEW_TARGET,
     *ROOT_VC_RUNTIME_NAMES,
     "_internal/krok_helper",
     "_internal/strange_uta_game",
@@ -304,6 +303,11 @@ def verify_release_artifacts(tree: Path, full_zip: Path) -> None:
         f"{APP_DIR_NAME}/{path.relative_to(tree).as_posix()}"
         for path in _iter_tree_files(tree)
     }
+    # 4.4.4 Updater copies _internal but skips all new root directories.
+    for filename in ("qmldir", "subtitle_skia_preview.qmltypes", "subtitle_skia_preview.dll", "icudtl.dat"):
+        module_file = f"{APP_DIR_NAME}/{SKIA_PREVIEW_TARGET}/{filename}"
+        if module_file not in names:
+            raise SystemExit(f"Windows ZIP lacks the legacy-updater-compatible preview file: {module_file}")
     if names != expected:
         raise SystemExit("完整 zip 与 canonical tree 文件集合不一致")
     print(f"  ✓ canonical tree 校验：全量 {len(expected)}")

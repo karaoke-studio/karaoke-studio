@@ -53,6 +53,9 @@ def skia_qml_import_dir(binary: Path) -> Path:
     place it under Contents/Frameworks/qml; elsewhere it sits beside the binary.
     """
     parent = binary.parent
+    # Legacy Windows updaters replace _internal but skip new root directories.
+    if sys.platform == "win32" and getattr(sys, "frozen", False) and parent == Path(sys.executable).parent:
+        return parent / "_internal/krok_helper/qml"
     if parent.name == "MacOS" and parent.parent.name == "Contents":
         bundled = parent.parent / "Frameworks" / "qml"
         if bundled.is_dir():
