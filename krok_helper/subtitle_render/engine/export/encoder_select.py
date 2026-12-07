@@ -97,6 +97,14 @@ CPU_PRESET_LABELS: dict[str, str] = {TUNED_FASTER_PRESET: "faster（快速优化
 """Display text for presets that are not plain x264 preset names."""
 
 DEFAULT_CPU_PRESET = TUNED_FASTER_PRESET
+NVENC_QUALITY_OFFSET = 5.5
+"""Added to the shared quality value for NVENC ``-cq``.
+
+The same number gives NVENC far higher quality (and size) than x264/x265.
+Measured against faster_tuned/x265 faster at 16.5, NVENC p4/p5 matched at
++5.5 on a video background and needed +9.5 to +13 on calmer content, so
++5.5 is the largest offset that never left NVENC below the CPU encoders.
+"""
 DEFAULT_QUALITY = 16.5
 # Version 2 (2026-12-07) moved the defaults from medium/18 to faster/17;
 # version 3 (same day, before release) to faster_tuned/16.5. Settings and
@@ -261,7 +269,7 @@ def video_encoder_options(
             *hevc_tag,
         ]
     if selected == ENCODER_NVENC:
-        return ["-c:v", names[ENCODER_NVENC], "-preset", "p4", "-cq", crf_text,
+        return ["-c:v", names[ENCODER_NVENC], "-preset", "p4", "-cq", format_quality(min(51.0, crf + NVENC_QUALITY_OFFSET)),
                 *(["-surfaces", str(encoding_parallelism)] if encoding_parallelism > 0 else []), *hevc_tag]
     if selected == ENCODER_QSV:
         # QSV ICQ accepts 1-51. A zero value disables ICQ selection in FFmpeg,

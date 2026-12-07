@@ -904,6 +904,7 @@ class ExportWorkspaceView(WorkflowLanguageMixin, QWidget):
         preset_combo.setCurrentIndex(max(preset_combo.findData(DEFAULT_CPU_PRESET), 0))
         crf_spin = QualitySpinBox(DEFAULT_QUALITY)
         bind(crf_spin.setToolTip, "统一质量值：数值越小画质越高、文件越大；CPU 编码时，18 通常接近视觉无损。"
+            "NVIDIA NVENC 会在后台加 5.5，使画质与 CPU 编码大致相当；"
             "AMD AMF (QVBR) 会在后台换算为对应质量等级，AMD AMF (CQP) 则直接"
             "作为固定量化参数直通；"
             "实际画质和文件大小会因显卡型号、编码器与画面内容而异。"

@@ -236,7 +236,9 @@ def test_tuned_faster_adds_subme_2_for_x264_only():
 
 def test_decimal_quality_rounds_half_up_only_for_integer_encoders():
     nvenc = enc.video_encoder_options("ffmpeg", "nvenc", crf=16.5, preset="faster_tuned")
-    assert nvenc[nvenc.index("-cq") + 1] == "16.5"
+    assert nvenc[nvenc.index("-cq") + 1] == "22"
+    top = enc.video_encoder_options("ffmpeg", "nvenc", crf=50, preset="faster_tuned")
+    assert top[top.index("-cq") + 1] == "51"
     qsv = enc.video_encoder_options("ffmpeg", "qsv", crf=16.5, preset="faster_tuned")
     assert qsv[qsv.index("-global_quality") + 1] == "17"
     amf = enc.video_encoder_options("ffmpeg", "amf_cqp", crf=16.5, preset="faster_tuned")
