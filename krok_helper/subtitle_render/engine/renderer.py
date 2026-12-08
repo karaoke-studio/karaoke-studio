@@ -22,6 +22,7 @@ from krok_helper.errors import ExportCancelled, ProcessingError
 from krok_helper.subtitle_render.domain.frame_rate import frame_count, frame_timestamp, frame_rate
 from krok_helper.subtitle_render.engine.export.export_range import resolve_export_range
 from krok_helper.ffmpeg import _build_subprocess_kwargs, find_tool, terminate_process
+from krok_helper.process_priority import lower_process_priority
 from krok_helper.subtitle_render.engine.export.encoder_select import (
     ENCODER_VIDEOTOOLBOX,
     format_quality,
@@ -258,6 +259,8 @@ def _render_subtitle_video_prepared(
         stderr=subprocess.STDOUT,
         **_build_subprocess_kwargs(),
     )
+    # Encoding saturates the CPU; below normal priority keeps the desktop usable.
+    lower_process_priority(process)
     if on_process_started is not None:
         on_process_started(process)
     if monitor is not None:
@@ -493,7 +496,7 @@ def _write_frames_skia(
     if enabled is None:
         enabled = os.environ.get("KROK_SUBTITLE_GPU_EXPORT", "1").lower() not in {"0", "false", "off", "no"}
     factory = partial(SkiaRendererProcess, selection=SkiaSelection.from_environment(gpu_enabled=bool(enabled)),
-                      on_backend_info=logger)
+                      on_backend_info=logger, low_priority=True)
     timestamps = [frame_timestamp(_export_start_frame(job) + index, job.fps) for index in range(total_frames)]
     frames_at_times = iter_native_rgba_frames_at_times(
         job.track, job.style, timestamps, process_factory=factory,

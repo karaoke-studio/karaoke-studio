@@ -312,9 +312,11 @@ def test_skia_export_parks_events_of_the_queued_range(monkeypatch) -> None:
 
 def test_export_worker_bounds_follow_target_and_cores() -> None:
     assert ne.export_worker_bounds("gpu", 16) == (2, 4)
-    assert ne.export_worker_bounds("raster", 16) == (4, 12)
+    assert ne.export_worker_bounds("raster", 16) == (4, 8)
     assert ne.export_worker_bounds("raster", 32) == (4, 12)
-    assert ne.export_worker_bounds("raster", 4) == (2, 2)
+    # A 4-core/8-thread laptop keeps half of its threads for FFmpeg and the desktop.
+    assert ne.export_worker_bounds("raster", 8) == (2, 4)
+    assert ne.export_worker_bounds("raster", 4) == (1, 2)
     assert ne.export_worker_bounds(None, 2) == (1, 1)
     assert ne.export_worker_bounds("raster", 1) == (1, 1)
 
@@ -337,7 +339,7 @@ def _feed(tuner, fps, *, wait_share=0.8, ranges=2, frames=12):
 
 
 def test_worker_tuner_grows_from_real_render_pressure_without_comparing_batch_fps() -> None:
-    tuner = ne.ExportWorkerTuner(4, 10)
+    tuner = ne.ExportWorkerTuner(4, 10, warmup_s=0)
     assert _feed(tuner, 40, ranges=1) == []  # warm-up range is ignored
     assert len(_feed(tuner, 40)) == 1 and tuner.workers == 6
     _feed(tuner, 12, ranges=1)  # each batch can have different lyrics/cost
@@ -348,7 +350,7 @@ def test_worker_tuner_grows_from_real_render_pressure_without_comparing_batch_fp
 
 
 def test_worker_tuner_sheds_workers_only_after_sustained_encoder_pressure() -> None:
-    tuner = ne.ExportWorkerTuner(4, 8)
+    tuner = ne.ExportWorkerTuner(4, 8, warmup_s=0)
     _feed(tuner, 40, ranges=1)
     assert _feed(tuner, 40, wait_share=0.01, ranges=5) == []
     [message] = _feed(tuner, 40, wait_share=0.01, ranges=1)
@@ -359,7 +361,7 @@ def test_worker_tuner_sheds_workers_only_after_sustained_encoder_pressure() -> N
 
 
 def test_worker_tuner_ignores_ranges_started_before_a_change() -> None:
-    tuner = ne.ExportWorkerTuner(2, 4)
+    tuner = ne.ExportWorkerTuner(2, 4, warmup_s=0)
     tuner.observe(12, 0.3, 0.25, workers=2)  # warm-up
     tuner.observe(12, 0.3, 0.25, workers=2)
     assert tuner.observe(12, 0.3, 0.25, workers=2) is not None and tuner.workers == 3
@@ -372,10 +374,21 @@ def test_worker_tuner_ignores_ranges_started_before_a_change() -> None:
 
 
 def test_worker_tuner_does_not_add_workers_when_encoder_bound() -> None:
-    tuner = ne.ExportWorkerTuner(2, 4)
+    tuner = ne.ExportWorkerTuner(2, 4, warmup_s=0)
     _feed(tuner, 40, wait_share=0.2, ranges=1)
     assert _feed(tuner, 40, wait_share=0.2, ranges=6) == []
     assert tuner.workers == 2
+
+
+def test_worker_tuner_waits_until_the_encoder_queues_have_filled() -> None:
+    """The 1080p60 freeze log: 65 fps while FFmpeg buffered, 22 fps once it encoded."""
+    tuner = ne.ExportWorkerTuner(4, 6)
+    # Startup: FFmpeg swallows frames, so nearly all time is spent waiting on the renderer.
+    assert _feed(tuner, 65, wait_share=0.9, ranges=15, frames=15) == []
+    assert tuner.workers == 4
+    # Steady state: the pipe blocks on the encoder, so rendering is rarely waited for.
+    assert _feed(tuner, 22, wait_share=0.05, ranges=12, frames=15) != []
+    assert tuner.workers == 3
 
 
 def test_worker_tuner_respects_fixed_count_and_sidecar_limit() -> None:

@@ -68,12 +68,18 @@ def native_export_threads() -> int | None:
 
 
 def export_worker_bounds(execution_target: str | None, cpu_count: int | None = None) -> tuple[int, int]:
-    """Return (start, cap) worker counts for one execution target."""
+    """Return (start, cap) worker counts for one execution target.
+
+    Raster workers share the CPU with FFmpeg's decoder, filters and encoder,
+    which usually set the export speed. Half of the logical processors is the
+    most they may take: on a 4-core/8-thread laptop six of them together with
+    x264 left the desktop unresponsive and the machine had to be restarted.
+    """
     if execution_target == "gpu":
         return _GPU_START_WORKERS, _GPU_MAX_WORKERS
     cores = max(int(cpu_count or os.cpu_count() or 1), 1)
-    cap = max(min(cores - 2, _RASTER_MAX_WORKERS), 1)
-    return min(max(min(4, cores // 2), 1), cap), cap
+    cap = max(min(cores // 2, _RASTER_MAX_WORKERS), 1)
+    return min(4, max(cap // 2, 1)), cap
 
 
 class ExportWorkerTuner:
@@ -82,18 +88,25 @@ class ExportWorkerTuner:
     Waiting for sidecar frames means rendering is holding up the encoder;
     little waiting means more workers cannot raise the output rate. This does
     not compare adjacent lyric ranges as if they had equal rendering cost.
+
+    FFmpeg takes frames without delay while its filter and encoder queues
+    fill, so the first seconds of an export look render-bound even when the
+    encoder is the slower side. Ranges are not judged until ``warmup_s`` of
+    export time has passed.
     """
 
     WINDOW = 2
     GROW_WAIT_SHARE = 0.5
     SHRINK_WAIT_SHARE = 0.08
     SHRINK_WINDOWS = 3
+    WARMUP_S = 5.0
 
-    def __init__(self, start: int, cap: int, *, fixed: bool = False) -> None:
+    def __init__(self, start: int, cap: int, *, fixed: bool = False, warmup_s: float | None = None) -> None:
         self.cap = max(int(cap), 1)
         self.workers = min(max(int(start), 1), self.cap)
         self.fixed = fixed
         self._skip = 1  # the first range also pays for creating the workers
+        self._warmup_left = max(float(self.WARMUP_S if warmup_s is None else warmup_s), 0.0)
         self._samples: list[tuple[int, float, float]] = []
         self._low_windows = 0
 
@@ -114,6 +127,9 @@ class ExportWorkerTuner:
                 workers: int | None = None) -> SourceMessage | None:
         """Record a finished range; ignore ranges launched before a change."""
         if self.fixed or frames <= 0 or seconds <= 0:
+            return None
+        if self._warmup_left > 0:
+            self._warmup_left -= seconds
             return None
         if workers is not None and workers != self.workers:
             return None

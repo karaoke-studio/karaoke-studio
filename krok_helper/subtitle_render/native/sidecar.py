@@ -25,6 +25,7 @@ from typing import Any, Callable
 import numpy as np
 
 from krok_helper.messages import SourceMessage
+from krok_helper.process_priority import lower_process_priority
 from krok_helper.subtitle_render.engine.export.progress_watchdog import (
     sidecar_send_stall_grace_s,
 )
@@ -892,6 +893,7 @@ class SidecarProcess:
         configure_timeout_s: float | None = None,
         gpu_configure_timeout_s: float | None = None,
         close_timeout_s: float = 2.0,
+        low_priority: bool = False,
     ) -> None:
         resolved = self._resolve_executable(executable_path)
         if resolved is None:
@@ -907,6 +909,9 @@ class SidecarProcess:
         # 永久卡死的恢复延迟放大器）。
         self.gpu_resize_timeout_s = min(self.gpu_configure_timeout_s, 10.0)
         self.close_timeout_s = max(0.1, float(close_timeout_s))
+        # Export renderers run below normal priority so a saturated CPU
+        # still leaves the desktop responsive; previews keep normal priority.
+        self.low_priority = bool(low_priority)
         self._process: subprocess.Popen[str] | None = None
         self._stdout_queue: queue.Queue[str | Exception | None] = queue.Queue()
         self._stderr_tail: deque[str] = deque(maxlen=80)
@@ -1041,6 +1046,8 @@ class SidecarProcess:
                 ) from exc
         assert process is not None
         self._process = process
+        if self.low_priority:
+            lower_process_priority(process)
         self._start_pipe_threads(self._process)
         self._start_supervisor()
         try:
