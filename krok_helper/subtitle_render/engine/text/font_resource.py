@@ -2,11 +2,9 @@
 from __future__ import annotations
 
 import hashlib
-from array import array
 import os
 from pathlib import Path
 import struct
-import sys
 import tempfile
 import threading
 
@@ -286,11 +284,13 @@ def snapshot_raw_font(raw: QRawFont, key: tuple) -> str:
     offset = 12 + count * 16
     head_offset = 0
     def checksum(data: bytes) -> int:
-        padded = data + b"\0" * (-len(data) % 4)
-        words = array("I", padded)
-        if sys.byteorder == "little":
-            words.byteswap()
-        return sum(words) & 0xFFFFFFFF
+        # Big-endian uint32 word sum. numpy keeps this off the GUI thread's
+        # critical path: summing a CJK font word by word in Python took ~0.3s.
+        import numpy as np
+
+        padded = bytes(data) + b"\0" * (-len(data) % 4)
+        words = np.frombuffer(padded, dtype=">u4")
+        return int(words.sum(dtype=np.uint64)) & 0xFFFFFFFF
     for tag, data in sorted(tables.items()):
         directory += struct.pack(">4s3I", tag.encode("ascii"), checksum(data), offset, len(data))
         if tag == "head":
