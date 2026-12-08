@@ -10,7 +10,7 @@ from test_subtitle_skia_no_wipe import application, binary, prepared_source, uni
 from test_subtitle_skia_ruby_groups import configure
 from test_subtitle_skia_protocol import collect, selection
 from test_subtitle_skia_protocol import test_actual_g5_preview_uses_skia_even_when_gpu_off as run_preview
-from test_subtitle_skia_protocol import test_product_export_short_mp4_uses_skia as run_mp4
+from test_subtitle_skia_protocol import run_short_mp4_export as run_mp4
 from test_subtitle_skia_roles import colors
 from skia_reference import SkiaRasterReference
 from krok_helper.subtitle_render.native.sidecar import NativeRendererError

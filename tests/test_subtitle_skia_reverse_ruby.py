@@ -21,7 +21,7 @@ from test_subtitle_skia_resolved import ir_for as role_ir_for
 from test_subtitle_skia_ruby_groups import configure
 from test_subtitle_skia_protocol import collect, selection
 from test_subtitle_skia_protocol import test_actual_g5_preview_uses_skia_even_when_gpu_off as run_preview
-from test_subtitle_skia_protocol import test_product_export_short_mp4_uses_skia as run_mp4
+from test_subtitle_skia_protocol import run_short_mp4_export as run_mp4
 from krok_helper.subtitle_render.domain.timing import RubyAnnotation, TimingChar
 from krok_helper.subtitle_render.engine.ruby.skia_overlap import prepare_overlap_wipes
 from krok_helper.subtitle_render.native.sidecar import NativeRendererError

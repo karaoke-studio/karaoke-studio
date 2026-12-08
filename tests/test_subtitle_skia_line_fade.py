@@ -9,7 +9,7 @@ from PyQt6.QtGui import QFontDatabase
 
 from test_subtitle_skia_rtl_flow import application, binary, project, rtl_source, ir_for, collect, configure, selection
 from test_subtitle_skia_protocol import test_actual_g5_preview_uses_skia_even_when_gpu_off as run_preview
-from test_subtitle_skia_protocol import test_product_export_short_mp4_uses_skia as run_mp4
+from test_subtitle_skia_protocol import run_short_mp4_export as run_mp4
 from test_subtitle_skia_secondary_outline import two_outlines
 from test_subtitle_skia_vector_guides import guide_source
 from test_subtitle_skia_vertical import vertical_ruby_source

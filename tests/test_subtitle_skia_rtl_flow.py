@@ -12,7 +12,7 @@ from test_subtitle_skia_resolved import ir_for
 from test_subtitle_skia_ruby_groups import annotated, configure, mixed, pages, reading
 from test_subtitle_skia_protocol import collect, selection
 from test_subtitle_skia_protocol import test_actual_g5_preview_uses_skia_even_when_gpu_off as run_preview
-from test_subtitle_skia_protocol import test_product_export_short_mp4_uses_skia as run_mp4
+from test_subtitle_skia_protocol import run_short_mp4_export as run_mp4
 from test_subtitle_skia_grid import grid
 from skia_text_fixture import make_kana_font, make_rtl_coverage_font
 from PyQt6.QtGui import QFontDatabase

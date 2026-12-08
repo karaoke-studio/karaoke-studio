@@ -1324,7 +1324,13 @@ def export_ffmpeg(tmp_path):
 @pytest.mark.parametrize("gpu,missing_loader", [(True, False), (False, False), (True, True)])
 @pytest.mark.parametrize("rgb_composite", [False, True], ids=["yuv_composite", "rgb_composite"])
 def test_product_export_short_mp4_uses_skia(binary, monkeypatch, tmp_path, supported_project, gpu, missing_loader,
-                                            rgb_composite, *, side_track=None):
+                                            rgb_composite):
+    run_short_mp4_export(binary, monkeypatch, tmp_path, supported_project, gpu, missing_loader, rgb_composite)
+
+
+def run_short_mp4_export(binary, monkeypatch, tmp_path, supported_project, gpu, missing_loader,
+                         rgb_composite=False, *, side_track=None):
+    """导出一段短 MP4 并核对后端、色彩元数据与字幕亮度；其他用例按默认 YUV 合成复用。"""
     from krok_helper.subtitle_render.engine import renderer
     from krok_helper.subtitle_render.engine.export.render_job import RenderJob
     from krok_helper.subtitle_render.domain.background import BackgroundSource
@@ -1382,8 +1388,7 @@ def test_multitrack_product_preview_and_export(binary, monkeypatch, tmp_path, su
         test_actual_g5_preview_uses_skia_even_when_gpu_off(
             binary, monkeypatch, tmp_path, (track, style), gpu, False, side_track=side)
     else:
-        test_product_export_short_mp4_uses_skia(
-            binary, monkeypatch, tmp_path, (track, style), gpu, False, False, side_track=side)
+        run_short_mp4_export(binary, monkeypatch, tmp_path, (track, style), gpu, False, side_track=side)
 
 
 def transparent_sequence_job(tmp_path, project, *, gpu):
