@@ -3,9 +3,11 @@ from __future__ import annotations
 import functools
 import hashlib
 import http.server
+import logging
 import threading
 import zipfile
 from pathlib import Path
+from types import SimpleNamespace
 
 from krok_helper.updater_app import main as workbench_updater
 
@@ -53,6 +55,54 @@ def test_cleanup_discards_the_v1_part_cache(tmp_path) -> None:
     workbench_updater.updater_main._cleanup_temp_workdir(work_dir)
 
     assert not parts_dir.exists()
+
+
+def test_full_download_reuses_a_verified_local_zip(tmp_path, monkeypatch) -> None:
+    """自更新预检留下的全量包不应再发 Range 请求或整包重下。"""
+    archive = tmp_path / "KaraokeStudio-windows.zip"
+    archive.write_bytes(b"verified full package")
+    expected = hashlib.sha256(archive.read_bytes()).hexdigest()
+    calls = []
+    monkeypatch.setattr(
+        workbench_updater,
+        "_original_try_download_from_sources",
+        lambda *args, **kwargs: calls.append((args, kwargs)) or (False, ""),
+    )
+    args = SimpleNamespace(
+        sha256=expected,
+        urls=[("github", "https://example.invalid/KaraokeStudio-windows.zip")],
+    )
+
+    ok, url = workbench_updater._try_download_from_sources_workbench(
+        args, archive, logging.getLogger("test-updater")
+    )
+
+    assert ok is True
+    assert url == "https://example.invalid/KaraokeStudio-windows.zip"
+    assert calls == []
+
+
+def test_full_download_falls_back_when_the_cached_zip_is_wrong(tmp_path, monkeypatch) -> None:
+    archive = tmp_path / "KaraokeStudio-windows.zip"
+    archive.write_bytes(b"corrupt")
+    expected = hashlib.sha256(b"expected").hexdigest()
+    calls = []
+    monkeypatch.setattr(
+        workbench_updater,
+        "_original_try_download_from_sources",
+        lambda *args, **kwargs: calls.append((args, kwargs)) or (True, "https://fallback.invalid/pkg.zip"),
+    )
+    args = SimpleNamespace(
+        sha256=expected,
+        urls=[("github", "https://example.invalid/KaraokeStudio-windows.zip")],
+    )
+
+    ok, url = workbench_updater._try_download_from_sources_workbench(
+        args, archive, logging.getLogger("test-updater")
+    )
+
+    assert (ok, url) == (True, "https://fallback.invalid/pkg.zip")
+    assert len(calls) == 1
 
 
 def test_old_install_applies_renamed_full_zip_from_local_http(tmp_path, monkeypatch) -> None:
