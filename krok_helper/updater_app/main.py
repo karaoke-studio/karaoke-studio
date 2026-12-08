@@ -652,13 +652,14 @@ def _try_fetch_manifest_workbench(args, log):
     """
     if args.target_tag and os.environ.get("KROK_UPDATE_FULL_ONLY_TAG") == args.target_tag:
         return None
+    from krok_helper.updater_app import v2_bridge
     from krok_helper.updater_v2 import discovery as v2_discovery
 
     logger = log or logging.getLogger("sug.updater")
     reused = _take_prefetched_discovery(args)
     if reused is not None:
         logger.info("[v2] 复用自更新预检拉取的签名清单（v%s）", reused.manifest.version)
-        return v2_discovery.legacy_stub(reused)
+        return v2_bridge.legacy_stub(reused)
     try:
         found = v2_discovery.discover(args, logger)
     except v2_discovery.DiscoveryError as exc:
@@ -673,7 +674,7 @@ def _try_fetch_manifest_workbench(args, log):
         logger.warning("[v2] v2 清单探测异常，本版本直接回退完整包：%s", exc)
         os.environ[v2_discovery.FULL_ONLY_TAG_ENV] = args.target_tag
         return None
-    return v2_discovery.legacy_stub(found)
+    return v2_bridge.legacy_stub(found)
 
 
 def _run_incremental_workbench(args, manifest, work_dir, log):

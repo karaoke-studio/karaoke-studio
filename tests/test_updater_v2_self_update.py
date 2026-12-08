@@ -325,6 +325,7 @@ def test_try_self_update_is_skipped_for_the_handed_off_child(handoff_env, tmp_pa
 
 def test_prefetched_manifest_is_reused_by_the_normal_run(monkeypatch):
     from krok_helper.updater_app import main as standalone
+    from krok_helper.updater_app import v2_bridge
     from krok_helper.updater_v2 import discovery as v2_discovery
 
     found = SimpleNamespace(manifest=SimpleNamespace(version="1.0.1"))
@@ -332,7 +333,7 @@ def test_prefetched_manifest_is_reused_by_the_normal_run(monkeypatch):
     monkeypatch.setattr(
         v2_discovery, "discover", lambda *args, **kwargs: pytest.fail("must reuse the prefetch")
     )
-    monkeypatch.setattr(v2_discovery, "legacy_stub", lambda value: {"_v2": value})
+    monkeypatch.setattr(v2_bridge, "legacy_stub", lambda value: {"_v2": value})
     monkeypatch.setattr(standalone, "_prefetched_discovery", ("v1.0.1", found))
     args = SimpleNamespace(target_tag="v1.0.1")
 
