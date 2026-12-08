@@ -1,16 +1,22 @@
-"""Replace the running Updater with the target release's build before installing.
+"""Hand the install over to the target release's Updater before installing.
 
 The v1 → v2 handoff is handled by the host (see docs/auto_update.md §8.3).  This
 module covers the v2 → v2 case: when the signed target manifest declares a
-higher ``updater.version``, the running Updater rebuilds its own binary from the
-same signed delta chain the install is about to use, replaces the installed
-copy, and starts the new binary to continue the update.
+higher ``updater.version``, the running Updater rebuilds the target binary from
+the same signed delta chain the install is about to use and starts it from a
+temporary copy to continue the update.
 
 Design constraints:
 
-* It runs in the main thread *before* any window exists, so the old process can
-  simply return the child's exit code — no ``SystemExit`` inside a Qt worker
-  thread, and no frozen window while the child installs.
+* The installed ``Updater`` is **not** touched here.  The delta chain the child
+  applies was built against the installed tree, whose ``Updater`` entry still
+  expects the old bytes; replacing it first would make every handed-off delta
+  install fail its ``old_sha256`` check and fall back to the full package.  The
+  child's normal install (delta or full) replaces ``Updater`` like any file.
+* It runs in the GUI worker thread, so the progress window stays visible while
+  the manifest and packs download.  On a handoff the child is started detached
+  and the worker returns 0: the window closes silently, exactly like SUG's own
+  relocation to a temporary directory.
 * The delta packs are downloaded into the runner's own cache directory
   (``<work_dir>/v2/deltas``), so the re-executed Updater reuses them instead of
   downloading again.
@@ -24,11 +30,9 @@ from __future__ import annotations
 import logging
 import os
 import shutil
-import stat
 import subprocess
 import sys
 import tempfile
-import time
 import zipfile
 from pathlib import Path
 
@@ -43,6 +47,35 @@ from .patch import DeltaError, apply_entry_bytes, find_entry, read_delta_pack
 SELF_UPDATED_ENV = "KROK_UPDATER_SELF_UPDATED"
 #: The child truncates ``updater.log``, so the handoff keeps its own log.
 SELF_UPDATE_LOG_NAME = "self-update.log"
+#: ``<work_dir>/<SPAWN_DIR_NAME>/<random>/Updater`` holds the handed-off binary.
+#: The parent exits right after starting it, so the next preflight reclaims it.
+SPAWN_DIR_NAME = "self-update"
+
+
+#: Progress templates (whole sentences, so the Updater catalog can translate them).
+DELTA_PROGRESS = "[self-update] 下载差分包：%3d%%  (%.1f / %.1f MB)"
+FULL_PROGRESS = "[self-update] 下载完整包：%3d%%  (%.1f / %.1f MB)"
+
+
+def progress_logger(log, template: str):
+    """Return a download progress callback that logs every 5 %.
+
+    The Updater window drives its progress ring from ``NN%`` in log lines and
+    its status text from the word 下载, so plain log records are enough.
+    ``template`` takes ``percent, done_mb, total_mb``.
+    """
+    last = -5
+
+    def report(done: int, total: int) -> None:
+        nonlocal last
+        if total <= 0:
+            return
+        percent = min(100, int(done * 100 / total))
+        if percent >= last + 5 or (percent == 100 and last != 100):
+            last = percent
+            log.info(template, percent, done / 1024 / 1024, total / 1024 / 1024)
+
+    return report
 
 
 def open_log(work_dir: Path) -> logging.Logger:
@@ -90,6 +123,7 @@ def _download_hop_delta(hop: Hop, *, deltas_dir: Path, args, discovery: Discover
         proxies=proxies_for(str(getattr(args, "proxy_url", "") or "")),
         log=log,
         expected_size=delta.size,
+        progress_cb=progress_logger(log, DELTA_PROGRESS),
     ):
         raise DeltaError(f"差分包下载失败：{delta.asset}")
     return dest
@@ -123,67 +157,6 @@ def build_updater_bytes(
     return data
 
 
-#: Windows AV / shell scanners can transiently lock a freshly written
-#: executable.  Retry the rename once per second for up to ten seconds.
-_RETRY_ATTEMPTS = 10
-_RETRY_INTERVAL_SECONDS = 1.0
-
-
-def _retry_file_op(action, log, what: str) -> None:
-    """Run a file operation, retrying transient Windows locks (1 s, max 10 s)."""
-    for attempt in range(_RETRY_ATTEMPTS + 1):
-        try:
-            action()
-            return
-        except OSError as exc:
-            if attempt >= _RETRY_ATTEMPTS:
-                raise
-            log.info(
-                "[self-update] %s 暂时失败（第 %d 次），1 秒后重试：%s",
-                what,
-                attempt + 1,
-                exc,
-            )
-            time.sleep(_RETRY_INTERVAL_SECONDS)
-
-
-def replace_local_updater(app_dir: Path, updater_path: str, data: bytes, log) -> None:
-    """Rename-first replace the installed Updater (the running copy is in %TEMP%)."""
-    target = app_dir / updater_path
-    backup = target.with_name(target.name + ".old")
-    staged = target.with_name(target.name + ".new")
-    _retry_file_op(lambda: staged.write_bytes(data), log, "写入新 Updater")
-    if os.name != "nt":
-        try:
-            mode = stat.S_IMODE(target.stat().st_mode) if target.exists() else 0o755
-        except OSError:
-            mode = 0o755
-        os.chmod(staged, mode | 0o111)
-
-    def _move_aside() -> None:
-        if backup.exists() or backup.is_symlink():
-            backup.unlink()
-        os.replace(target, backup)
-
-    if target.exists() or target.is_symlink():
-        try:
-            _retry_file_op(_move_aside, log, "备份本地 Updater")
-        except OSError as exc:
-            staged.unlink(missing_ok=True)
-            raise DeltaError(f"备份本地 Updater 失败：{exc}") from exc
-    try:
-        _retry_file_op(lambda: os.replace(staged, target), log, "写入新 Updater")
-    except OSError as exc:
-        staged.unlink(missing_ok=True)
-        if backup.exists():
-            try:
-                os.replace(backup, target)
-            except OSError:
-                pass
-        raise DeltaError(f"写入新 Updater 失败：{exc}") from exc
-    log.info("[self-update] 已替换本地 %s（%d 字节）", updater_path, len(data))
-
-
 def write_manifest_cache(cache_dir: Path, tag: str, raw: bytes, signature: str) -> Path:
     """Persist the verified manifest so the child does not download it again."""
     cache_dir = Path(cache_dir)
@@ -193,34 +166,74 @@ def write_manifest_cache(cache_dir: Path, tag: str, raw: bytes, signature: str) 
     return cache_dir
 
 
-def restart_with_updater(
+def reclaim_spawn_dirs(work_dir: Path) -> None:
+    """Delete binaries handed off by earlier sessions (best effort).
+
+    The parent exits right after starting the child, so it cannot delete the
+    child's binary itself.  On Windows a copy that is still running is locked
+    and simply survives until a later session.
+    """
+    root = Path(work_dir) / SPAWN_DIR_NAME
+    if not root.is_dir():
+        return
+    for entry in root.iterdir():
+        if entry.is_dir() and not entry.is_symlink():
+            shutil.rmtree(str(entry), ignore_errors=True)
+        else:
+            try:
+                entry.unlink()
+            except OSError:
+                pass
+
+
+def spawn_updater(
     data: bytes,
     *,
     updater_path: str,
+    work_dir: Path,
     log,
     cache_dir: Path | None = None,
     full_only_tag: str | None = None,
-) -> int:
-    """Run the new binary from a temporary copy and return its exit code."""
-    folder = Path(tempfile.mkdtemp(prefix="krok-updater-"))
+) -> None:
+    """Start the new binary from a temporary copy without waiting for it.
+
+    The child receives the same command line (``--pid`` included, so it still
+    waits for the main program) and shows its own progress window.
+    """
+    root = Path(work_dir) / SPAWN_DIR_NAME
+    root.mkdir(parents=True, exist_ok=True)
+    folder = Path(tempfile.mkdtemp(prefix="run-", dir=str(root)))
     temp_exe = folder / Path(updater_path).name
-    temp_exe.write_bytes(data)
-    if os.name != "nt":
-        os.chmod(temp_exe, 0o755)
-    env = os.environ.copy()
-    env["PYINSTALLER_RESET_ENVIRONMENT"] = "1"
-    env[SELF_UPDATED_ENV] = "1"
-    if cache_dir is not None:
-        env[MANIFEST_CACHE_ENV] = str(cache_dir)
-    if full_only_tag:
-        # The Updater file was replaced, so the delta chain no longer matches the
-        # installed tree; the child applies the already-downloaded full package.
-        env[FULL_ONLY_TAG_ENV] = full_only_tag
-    log.info("[self-update] 启动新版更新器继续安装：%s", temp_exe)
     try:
-        return int(subprocess.call([str(temp_exe), *sys.argv[1:]], cwd=str(folder), env=env))
-    finally:
+        temp_exe.write_bytes(data)
+        if os.name != "nt":
+            os.chmod(temp_exe, 0o755)
+        env = os.environ.copy()
+        env["PYINSTALLER_RESET_ENVIRONMENT"] = "1"
+        env[SELF_UPDATED_ENV] = "1"
+        if cache_dir is not None:
+            env[MANIFEST_CACHE_ENV] = str(cache_dir)
+        if full_only_tag:
+            # The delta chain could not rebuild the Updater, so it will not apply
+            # to this install either; the child installs the full package that
+            # the preflight already downloaded.
+            env[FULL_ONLY_TAG_ENV] = full_only_tag
+        # Same detach flags as SUG's relocation: the parent exits immediately.
+        flags = 0x00000008 | 0x00000200 if sys.platform == "win32" else 0
+        subprocess.Popen(
+            [str(temp_exe), *sys.argv[1:]],
+            cwd=str(folder),
+            env=env,
+            close_fds=True,
+            creationflags=flags,
+            stdin=None,
+            stdout=None,
+            stderr=None,
+        )
+    except OSError:
         shutil.rmtree(str(folder), ignore_errors=True)
+        raise
+    log.info("[self-update] 已启动新版更新器继续安装：%s", temp_exe)
 
 
 def _updater_member(archive: zipfile.ZipFile, updater_path: str) -> str:
@@ -260,6 +273,7 @@ def build_updater_bytes_from_full(
         proxies=proxies_for(str(getattr(args, "proxy_url", "") or "")),
         log=log,
         expected_size=manifest.full.size,
+        progress_cb=progress_logger(log, FULL_PROGRESS),
     ):
         raise DeltaError(f"全量包下载失败：{asset}")
     with zipfile.ZipFile(str(dest)) as archive:
@@ -279,9 +293,10 @@ def try_self_update(*, found, args, app_dir: Path, work_dir: Path, log) -> int |
 
     ``found`` is the signed discovery result already fetched by the caller (the
     product glue reuses it for the normal run when no handoff happens).
-    Returns the child's exit code when a handoff happened, ``None`` when the
-    caller should continue with the current process (no handoff needed, old
-    manifest without ``updater.version``, or every repair path failed).
+    Returns 0 once the new Updater has been started (the caller exits and the
+    child continues the update), ``None`` when the caller should continue with
+    the current process (no handoff needed, old manifest without
+    ``updater.version``, or every repair path failed).
     """
     if os.environ.get(SELF_UPDATED_ENV) == "1":
         return None
@@ -334,11 +349,8 @@ def try_self_update(*, found, args, app_dir: Path, work_dir: Path, log) -> int |
         except (OSError, DeltaError, ManifestError) as exc:
             log.warning("[self-update] 全量包取 Updater 也失败，继续用当前版本安装：%s", exc)
             return None
-    try:
-        replace_local_updater(app_dir, manifest.updater_path, data, log)
-    except (OSError, DeltaError) as exc:
-        log.warning("[self-update] 替换本地 Updater 失败，继续用当前版本安装：%s", exc)
-        return None
+    # The installed Updater is left alone on purpose: the child's install
+    # replaces it, and replacing it here would break the child's delta chain.
     cache_dir: Path | None = None
     if not full_only:
         cache_dir = Path(work_dir) / "v2" / "manifest-cache"
@@ -350,9 +362,10 @@ def try_self_update(*, found, args, app_dir: Path, work_dir: Path, log) -> int |
             log.info("[self-update] 无法缓存签名清单（子进程会重新下载）：%s", exc)
             cache_dir = None
     try:
-        return restart_with_updater(
+        spawn_updater(
             data,
             updater_path=manifest.updater_path,
+            work_dir=work_dir,
             log=log,
             cache_dir=cache_dir,
             full_only_tag=str(getattr(args, "target_tag", "")) if full_only else None,
@@ -360,3 +373,4 @@ def try_self_update(*, found, args, app_dir: Path, work_dir: Path, log) -> int |
     except OSError as exc:
         log.warning("[self-update] 无法启动新版更新器，继续用当前版本安装：%s", exc)
         return None
+    return 0

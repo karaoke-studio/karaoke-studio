@@ -488,28 +488,37 @@ v2 的 Updater 平时只在**安装结束时**被换成新版本（下一个 rel
   **只有 Updater 行为变化时才 +1**（`krok_helper/updater_app`、`krok_helper/updater`、
   `krok_helper/updater_v2` 或 SUG `updater_app` 的逻辑改动）；只改 `APP_VERSION` 不算。
   忘记递增的后果是「这一版不自更新、下一版才生效」，属于安全降级而不是故障。
-- **触发**：Updater 在**主线程、创建任何窗口之前**读签名清单；当
-  `updater.version > 本地 UPDATER_VERSION` 且本地 `Updater` 与清单哈希不一致时：
+- **触发**：工作台把 SUG 的 `run()` 包成 `_run_workbench`，自更新预检在**更新窗口的
+  worker 线程里、SUG `run()` 之前**执行，所以拉清单和下载差分包/完整包时窗口可见，
+  进度环随 `[self-update] 下载差分包/完整包：NN%` 日志刷新（每进程只预检一次，占用恢复的
+  重试不会再跑）。当 `updater.version > 本地 UPDATER_VERSION` 且本地 `Updater` 与清单
+  哈希不一致时：
   1. 先沿同一条签名差分链只提取 `Updater` 文件的补丁，逐跳应用到本地二进制（每跳校验
      `old_sha256`/`new_sha256`），最终结果必须等于 `manifest.updater.sha256`；
   2. 差分链不可用或本地字节不匹配（混合安装/被替换）时**回退到全量包**：下载完整
      `KaraokeStudio-windows.zip`（走同一套 SHA-256 校验），只从 zip 里取出 `Updater`
      并核对签名清单的哈希；
-  3. rename-first 替换安装目录里的 `Updater`（POSIX 保留可执行位）；
-  4. 用相同参数从临时副本启动新 Updater 并等待，旧进程以子进程退出码退出。子进程带
+  3. **不替换安装目录里的 `Updater`**：差分链是按安装树构建的，其中 `Updater` 条目的
+     `old_sha256` 仍是旧版；提前替换会让子进程的差分校验必然失败、每次接管都回退全量包。
+     `Updater` 由子进程的正常安装（差分或全量）像其他文件一样替换；
+  4. 把新二进制写到 `<TEMP>/KaraokeStudioUpdater/self-update/run-*/`，用相同参数
+     （含 `--pid`）**分离启动、不等待**，worker 返回 0，旧窗口随之静默关闭——与 SUG 搬迁到
+     临时目录的交接方式相同；新 Updater 自己显示窗口、等待主程序退出并完成安装。旧进程
+     删不掉正在运行的副本，下一次预检开始时回收 `self-update/` 下的残留。子进程带
      `KROK_UPDATER_SELF_UPDATED=1`；走全量包回退时还带 `KROK_UPDATE_FULL_ONLY_TAG`，
-     由新 Updater 直接应用已下载好的全量包（此时差分链已与本地树不一致）。
+     由新 Updater 直接应用已下载好的全量包（差分链连 `Updater` 都重建不了，对安装树同样
+     不可用）。
 - **不重复下载**：自更新预检拉到的签名清单会交给同一进程的正常流程复用；需要 re-exec
   时写入 `v2/manifest-cache` 供子进程读取（仍然重新验签）。差分包落到
   `<TEMP>/KaraokeStudioUpdater/v2/deltas/`（runner 的同一缓存目录），子进程的
   `download_verified` 直接复用。走全量包回退时，zip 留在
   `<TEMP>/KaraokeStudioUpdater/download/` 并带 `.reuse-full-<版本>` 标记，
   启动清理会为本次子进程保留该目录（用完即删标记），因此不会重复下载。
-- **失败降级**：链与全量包都取不到 Updater、写文件失败等任何一步失败都只写
-  `%TEMP%/KaraokeStudioUpdater/self-update.log` 并继续用当前 Updater 安装；安装结束时
-  仍会替换 `Updater`，只是新代码下一版才生效。替换本地 `Updater` 的 rename/写入遇到
-  瞬时占用（杀软/外壳扫描）时每秒重试一次、最多 10 秒，仍失败才降级。子进程会截断
-  `updater.log`，所以自更新单独记录。
+- **失败降级**：链与全量包都取不到 Updater、启动新进程失败等任何一步失败都写
+  `%TEMP%/KaraokeStudioUpdater/self-update.log`（同时显示在更新窗口）并继续用当前
+  Updater 安装；安装结束时仍会替换 `Updater`，只是新代码下一版才生效。子进程会截断
+  `updater.log`，所以自更新单独记录。`[self-update]` 日志模板已收入 Updater 词表
+  （`krok_helper/updater_app/i18n/standalone.json` 的 `UpdaterLog`），新增或修改时同步译文。
 - **验证**：发布时若提升了 `UPDATER_VERSION`，从旧版安装触发一次更新，日志应先出现
   `[self-update]`（并区分差分链/全量包两条路径），随后由新 Updater 完成安装。
 

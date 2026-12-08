@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 import os
 from pathlib import Path
-from typing import Iterable
+from typing import Callable, Iterable
 from urllib.parse import quote
 
 from krok_helper.updater import http_client
@@ -76,8 +76,13 @@ def download_verified(
     proxies: dict[str, str] | None,
     log: logging.Logger,
     expected_size: int | None = None,
+    progress_cb: Callable[[int, int], None] | None = None,
 ) -> bool:
-    """Download ``dest`` from the first candidate whose file hash matches."""
+    """Download ``dest`` from the first candidate whose file hash matches.
+
+    ``progress_cb(done, total)`` is forwarded to the HTTP client for callers that
+    show download progress (the Updater self-update preflight).
+    """
     expected = expected_sha256.lower()
     if dest.is_file():
         if sha256_file(dest) == expected:
@@ -98,6 +103,7 @@ def download_verified(
             str(temporary),
             proxies=proxies,
             expected_size=expected_size,
+            progress_cb=progress_cb,
         )
         if not result.ok:
             log.warning("[v2][%s] 下载失败：%s", source_id, result.error)

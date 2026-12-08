@@ -1045,6 +1045,62 @@
     "{error}（{holders}）": [
       "{error} ({holders})",
       "{error}（{holders}）"
+    ],
+    "[self-update] 下载差分包：%3d%%  (%.1f / %.1f MB)": [
+      "[self-update] Downloading the delta package: %3d%%  (%.1f / %.1f MB)",
+      "[self-update] 差分パッケージをダウンロード中：%3d%%（%.1f / %.1f MB）"
+    ],
+    "[self-update] 下载完整包：%3d%%  (%.1f / %.1f MB)": [
+      "[self-update] Downloading the full package: %3d%%  (%.1f / %.1f MB)",
+      "[self-update] 完全パッケージをダウンロード中：%3d%%（%.1f / %.1f MB）"
+    ],
+    "[self-update] 目标清单要求 Updater v%d（本地 v%d），准备接管更新": [
+      "[self-update] The target release needs Updater v%d (installed: v%d); handing the update over to it",
+      "[self-update] 更新先は Updater v%d を必要とします（現在 v%d）。新しい Updater に更新を引き継ぎます"
+    ],
+    "[self-update] 读取本地 Updater 失败，不自更新：%s": [
+      "[self-update] Could not read the installed Updater; skipping its self-update: %s",
+      "[self-update] インストール済みの Updater を読み込めないため、自己更新を行いません：%s"
+    ],
+    "[self-update] 无法规划版本链，改从全量包取 Updater：%s": [
+      "[self-update] No usable version chain; taking the Updater from the full package: %s",
+      "[self-update] バージョンチェーンを組めないため、完全パッケージから Updater を取り出します：%s"
+    ],
+    "[self-update] 差分链取 Updater 失败，改从全量包取：%s": [
+      "[self-update] Could not rebuild the Updater from the delta chain; using the full package: %s",
+      "[self-update] 差分チェーンから Updater を再構築できないため、完全パッケージを使用します：%s"
+    ],
+    "[self-update] 全量包取 Updater 也失败，继续用当前版本安装：%s": [
+      "[self-update] The full package did not work either; continuing with the current Updater: %s",
+      "[self-update] 完全パッケージも使用できないため、現在の Updater で更新を続けます：%s"
+    ],
+    "[self-update] 无法写入全量包复用标记（子进程会重新校验/下载）：%s": [
+      "[self-update] Could not mark the full package for reuse (the new Updater will verify or download it again): %s",
+      "[self-update] 完全パッケージの再利用マークを書き込めません（新しい Updater が再検証または再ダウンロードします）：%s"
+    ],
+    "[self-update] 无法缓存签名清单（子进程会重新下载）：%s": [
+      "[self-update] Could not cache the signed manifest (the new Updater will download it again): %s",
+      "[self-update] 署名付きマニフェストをキャッシュできません（新しい Updater が再ダウンロードします）：%s"
+    ],
+    "[self-update] 已启动新版更新器继续安装：%s": [
+      "[self-update] Started the new Updater to continue the update: %s",
+      "[self-update] 新しい Updater を起動して更新を続けます：%s"
+    ],
+    "[self-update] 无法启动新版更新器，继续用当前版本安装：%s": [
+      "[self-update] Could not start the new Updater; continuing with the current one: %s",
+      "[self-update] 新しい Updater を起動できないため、現在の Updater で更新を続けます：%s"
+    ],
+    "[self-update] 已交给新版更新器继续安装，本窗口即将关闭": [
+      "[self-update] The new Updater has taken over the update. This window will close.",
+      "[self-update] 新しい Updater に更新を引き継ぎました。このウィンドウは閉じます"
+    ],
+    "[self-update] 无法读取签名清单，交给正常流程：%s": [
+      "[self-update] Could not read the signed manifest; continuing with the normal update: %s",
+      "[self-update] 署名付きマニフェストを読み込めないため、通常の更新を続けます：%s"
+    ],
+    "[self-update] 预检异常，继续用当前更新器：%s": [
+      "[self-update] The self-update check failed; continuing with the current Updater: %s",
+      "[self-update] 自己更新の確認に失敗したため、現在の Updater で更新を続けます：%s"
     ]
   }
 }

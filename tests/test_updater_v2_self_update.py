@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import logging
-import os
 import shutil
 import sys
 from pathlib import Path
@@ -101,73 +100,105 @@ def test_build_updater_bytes_rebuilds_from_the_signed_chain(handoff_env, tmp_pat
     assert data == (app_new / "Updater.exe").read_bytes()
 
 
-def test_replace_local_updater_keeps_the_previous_copy(handoff_env):
-    _dist, _manifest, installed, _app_old, _app_new = handoff_env
-    target = installed / "Updater.exe"
-    previous = target.read_bytes()
+def _record_spawns(monkeypatch) -> list[dict]:
+    spawns: list[dict] = []
 
-    self_update.replace_local_updater(installed, "Updater.exe", b"updater:new", LOG)
+    def fake_spawn(data, **kwargs):
+        spawns.append({"data": data, **kwargs})
 
-    assert target.read_bytes() == b"updater:new"
-    assert (installed / "Updater.exe.old").read_bytes() == previous
-
-
-def test_replace_local_updater_retries_transient_locks(handoff_env, monkeypatch):
-    _dist, _manifest, installed, _app_old, _app_new = handoff_env
-    real_replace = os.replace
-    calls = 0
-    sleeps: list[float] = []
-
-    def flaky_replace(src, dst):
-        nonlocal calls
-        calls += 1
-        if calls <= 2:
-            raise PermissionError("locked by scanner")
-        return real_replace(src, dst)
-
-    monkeypatch.setattr(os, "replace", flaky_replace)
-    monkeypatch.setattr(self_update.time, "sleep", sleeps.append)
-
-    self_update.replace_local_updater(installed, "Updater.exe", b"updater:new", LOG)
-
-    assert (installed / "Updater.exe").read_bytes() == b"updater:new"
-    assert sleeps == [1.0, 1.0]
+    monkeypatch.setattr(self_update, "spawn_updater", fake_spawn)
+    return spawns
 
 
-def test_replace_local_updater_gives_up_after_ten_seconds(handoff_env, monkeypatch):
-    _dist, _manifest, installed, _app_old, _app_new = handoff_env
-    attempts = 0
-    sleeps: list[float] = []
+def _serve_release(monkeypatch, dist: Path) -> list[str]:
+    """Serve release assets through the real verified-download path."""
+    from krok_helper.updater_v2 import net
 
-    def always_locked(src, dst):
-        nonlocal attempts
-        attempts += 1
-        raise PermissionError("locked by scanner")
+    fetched: list[str] = []
 
-    monkeypatch.setattr(os, "replace", always_locked)
-    monkeypatch.setattr(self_update.time, "sleep", sleeps.append)
+    def fake_download(url, dest, *, proxies=None, expected_size=None, progress_cb=None, **kwargs):
+        name = url.rsplit("/", 1)[-1]
+        fetched.append(name)
+        source = dist / name
+        if not source.is_file():
+            return SimpleNamespace(ok=False, error="HTTP 404")
+        shutil.copy2(source, dest)
+        if progress_cb is not None:
+            size = source.stat().st_size
+            progress_cb(size, size)
+        return SimpleNamespace(ok=True, error="")
 
-    with pytest.raises(self_update.DeltaError, match="备份本地 Updater"):
-        self_update.replace_local_updater(installed, "Updater.exe", b"updater:new", LOG)
+    monkeypatch.setattr(net.http_client, "download", fake_download)
+    return fetched
 
-    assert attempts == 11
-    assert len(sleeps) == 10
+
+def test_handed_off_child_installs_through_the_delta_chain(handoff_env, tmp_path, monkeypatch):
+    """Parent preflight then child install: the delta chain must still apply.
+
+    Regression: the parent used to replace the installed Updater before the
+    handoff, so the child's delta entry for Updater no longer matched its
+    ``old_sha256`` and every handoff fell back to the full package.
+    """
+    from krok_helper.updater_app import v2_bridge
+    from krok_helper.updater_v2 import discovery as D
+    from krok_helper.updater_v2 import runner
+
+    dist, manifest, installed, app_old, app_new = handoff_env
+    monkeypatch.setenv("KROK_UPDATE_SOURCE_VERSION", "1.0.0")
+    fetched = _serve_release(monkeypatch, dist)
+    spawns = _record_spawns(monkeypatch)
+    args = SimpleNamespace(
+        urls=[("github", "https://example.invalid/releases/download/v1.0.1/KaraokeStudio-windows.zip")],
+        proxy_url="",
+        asset_name="KaraokeStudio-windows.zip",
+        target_tag="v1.0.1",
+        target_version="1.0.1",
+        internal_name="_internal",
+        app_dir=installed,
+    )
+    found = D.Discovery(
+        manifest=manifest,
+        raw=manifest.raw,
+        signature=(dist / "KaraokeStudio-windows-v2.json.sig").read_text(encoding="ascii"),
+        source_id="github",
+        prefix="https://example.invalid/releases/download/v1.0.1/",
+        manifest_asset="KaraokeStudio-windows-v2.json",
+        signature_asset="KaraokeStudio-windows-v2.json.sig",
+    )
+    work_dir = tmp_path / "work"
+
+    assert self_update.try_self_update(
+        found=found, args=args, app_dir=installed, work_dir=work_dir, log=LOG
+    ) == 0
+    # The parent leaves the install alone; only the child's install changes it.
+    assert (installed / "Updater.exe").read_bytes() == (app_old / "Updater.exe").read_bytes()
+    assert spawns[0]["data"] == (app_new / "Updater.exe").read_bytes()
+    assert spawns[0]["full_only_tag"] is None
+
+    # The child re-reads the signed manifest from the handed-over cache.
+    monkeypatch.setenv(self_update.SELF_UPDATED_ENV, "1")
+    monkeypatch.setenv(D.MANIFEST_CACHE_ENV, str(spawns[0]["cache_dir"]))
+    child_found = D.discover(args, LOG)
+    rc = runner.run_v2_update(args, v2_bridge.legacy_stub(child_found), work_dir, LOG)
+
+    assert rc == 0
+    for rel in ("Updater.exe", "Lin-K Lyrics.exe", "_internal/krok_helper/a.py"):
+        assert (installed / rel).read_bytes() == (app_new / rel).read_bytes(), rel
+    delta = manifest.chain[-1].delta
+    assert delta is not None
+    # One delta download for both processes, and never the full package.
+    assert fetched == [delta.asset]
 
 
 def test_try_self_update_hands_off_and_caches_the_delta(handoff_env, tmp_path, monkeypatch):
-    dist, manifest, installed, _app_old, app_new = handoff_env
+    dist, manifest, installed, app_old, app_new = handoff_env
     monkeypatch.setenv("KROK_UPDATE_SOURCE_VERSION", "1.0.0")
     found = SimpleNamespace(
         manifest=manifest, source_id="github", raw=manifest.raw, signature="sig"
     )
     downloaded: list[str] = []
     _serve_deltas(monkeypatch, dist, downloaded)
-    handoffs: list[bytes] = []
-    monkeypatch.setattr(
-        self_update,
-        "restart_with_updater",
-        lambda data, *, updater_path, log, cache_dir=None, full_only_tag=None: handoffs.append(data) or 0,
-    )
+    spawns = _record_spawns(monkeypatch)
     args = SimpleNamespace(
         urls=[("github", "https://example.invalid/x")],
         proxy_url="",
@@ -183,8 +214,9 @@ def test_try_self_update_hands_off_and_caches_the_delta(handoff_env, tmp_path, m
     )
 
     assert code == 0
-    assert (installed / "Updater.exe").read_bytes() == (app_new / "Updater.exe").read_bytes()
-    assert handoffs == [(app_new / "Updater.exe").read_bytes()]
+    assert (installed / "Updater.exe").read_bytes() == (app_old / "Updater.exe").read_bytes()
+    assert [spawn["data"] for spawn in spawns] == [(app_new / "Updater.exe").read_bytes()]
+    assert spawns[0]["work_dir"] == work_dir
     # The delta lands in the runner's cache directory so the child reuses it.
     delta = manifest.chain[-1].delta
     assert delta is not None
@@ -205,12 +237,7 @@ def test_self_update_falls_back_to_the_full_package(handoff_env, tmp_path, monke
         manifest=manifest, source_id="github", raw=manifest.raw, signature="sig"
     )
     _serve_deltas(monkeypatch, dist)
-    spawns: list[dict] = []
-    monkeypatch.setattr(
-        self_update,
-        "restart_with_updater",
-        lambda data, **kwargs: spawns.append(kwargs) or 0,
-    )
+    spawns = _record_spawns(monkeypatch)
     args = SimpleNamespace(
         urls=[("github", "https://example.invalid/x")],
         proxy_url="",
@@ -226,7 +253,9 @@ def test_self_update_falls_back_to_the_full_package(handoff_env, tmp_path, monke
     )
 
     assert code == 0
-    assert (installed / "Updater.exe").read_bytes() == (app_new / "Updater.exe").read_bytes()
+    # The child's full install replaces the Updater; the parent does not.
+    assert (installed / "Updater.exe").read_bytes() == b"locally-modified"
+    assert spawns[0]["data"] == (app_new / "Updater.exe").read_bytes()
     assert spawns[0]["full_only_tag"] == "v1.0.1"
     assert spawns[0]["cache_dir"] is None
     # The full zip stays in the download directory with a reuse marker for the child.
@@ -250,7 +279,7 @@ def test_self_update_gives_up_when_both_repair_paths_fail(handoff_env, tmp_path,
         lambda **kwargs: (_ for _ in ()).throw(self_update.DeltaError("full")),
     )
     monkeypatch.setattr(
-        self_update, "restart_with_updater", lambda *args, **kwargs: pytest.fail("must not hand off")
+        self_update, "spawn_updater", lambda *args, **kwargs: pytest.fail("must not hand off")
     )
     args = SimpleNamespace(
         urls=[("github", "https://example.invalid/x")],
@@ -341,18 +370,174 @@ def test_prefetched_manifest_is_reused_by_the_normal_run(monkeypatch):
     assert standalone._prefetched_discovery is None
 
 
-def test_product_hook_is_disabled_for_source_runs(monkeypatch):
+def _preflight_args(tmp_path) -> SimpleNamespace:
+    return SimpleNamespace(
+        urls=[("github", "https://example.invalid/x")],
+        proxy_url="http://proxy.invalid:8080",
+        target_tag="v1.0.1",
+        target_version="1.0.1",
+        internal_name="_internal",
+        app_dir=tmp_path / "app",
+    )
+
+
+class _ListHandler(logging.Handler):
+    def __init__(self):
+        super().__init__()
+        self.messages: list[str] = []
+
+    def emit(self, record):
+        self.messages.append(record.getMessage())
+
+
+@pytest.fixture()
+def frozen_preflight(tmp_path, monkeypatch):
+    """Run the product preflight as a frozen Updater with a fake discovery."""
+    from krok_helper.updater_app import main as standalone
+    from krok_helper.updater_v2 import discovery as v2_discovery
+
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    monkeypatch.delenv(self_update.SELF_UPDATED_ENV, raising=False)
+    monkeypatch.setattr(standalone, "_self_update_checked", False)
+    monkeypatch.setattr(standalone, "_prefetched_discovery", None)
+    monkeypatch.setattr(standalone.tempfile, "gettempdir", lambda: str(tmp_path))
+    found = SimpleNamespace(manifest=SimpleNamespace(version="1.0.1"))
+    monkeypatch.setattr(v2_discovery, "discover", lambda args, log: found)
+    return standalone, found
+
+
+def test_preflight_runs_in_the_worker_and_shows_its_log(frozen_preflight, tmp_path, monkeypatch):
+    """The handoff is reported to the progress window and skips SUG's run()."""
+    standalone, _found = frozen_preflight
+
+    def fake_try(*, found, args, app_dir, work_dir, log):
+        log.info("[self-update] 下载差分包：%3d%%  (%.1f / %.1f MB)", 40, 1.0, 2.5)
+        return 0
+
+    monkeypatch.setattr(self_update, "try_self_update", fake_try)
+    monkeypatch.setattr(
+        standalone, "_original_run", lambda *args, **kwargs: pytest.fail("must not run after a handoff")
+    )
+    window = _ListHandler()
+
+    code = standalone._run_workbench(_preflight_args(tmp_path), extra_log_handler=window, gui_mode=True)
+
+    assert code == 0
+    assert any("40%" in message for message in window.messages)
+    assert any("已交给新版更新器" in message for message in window.messages)
+    assert window not in self_update.open_log(tmp_path).handlers
+
+
+def test_preflight_falls_through_to_the_normal_run(frozen_preflight, tmp_path, monkeypatch):
+    standalone, found = frozen_preflight
+    monkeypatch.setattr(self_update, "try_self_update", lambda **kwargs: None)
+    calls: list[dict] = []
+    monkeypatch.setattr(standalone, "_original_run", lambda args, **kwargs: calls.append(kwargs) or 7)
+    window = _ListHandler()
+
+    args = _preflight_args(tmp_path)
+    assert standalone._run_workbench(args, extra_log_handler=window, gui_mode=True) == 7
+    assert calls == [{"extra_log_handler": window, "gui_mode": True}]
+    # The normal run reuses the signed manifest the preflight already fetched.
+    assert standalone._prefetched_discovery == ("v1.0.1", found)
+
+    # A lock-recovery retry re-enters run(); the preflight does not run twice.
+    monkeypatch.setattr(
+        self_update, "try_self_update", lambda **kwargs: pytest.fail("preflight must run once")
+    )
+    assert standalone._run_workbench(args, extra_log_handler=window, gui_mode=True) == 7
+
+
+def test_preflight_is_installed_as_sug_run(monkeypatch):
+    from krok_helper.updater_app import main as standalone
+
+    monkeypatch.setattr(standalone.updater_main, "run", standalone._original_run)
+    standalone._configure_product()
+
+    assert standalone.updater_main.run is standalone._run_workbench
+
+
+def test_product_hook_is_disabled_for_source_runs(tmp_path, monkeypatch):
     from krok_helper.updater_app import main as standalone
 
     monkeypatch.delattr(sys, "frozen", raising=False)
+    monkeypatch.setattr(standalone, "_self_update_checked", False)
 
-    assert standalone._self_update_before_run(None) is None
+    assert standalone._self_update_preflight(_preflight_args(tmp_path)) is None
 
 
-def test_product_hook_is_disabled_inside_the_handed_off_child(monkeypatch):
+def test_product_hook_is_disabled_inside_the_handed_off_child(tmp_path, monkeypatch):
     from krok_helper.updater_app import main as standalone
 
     monkeypatch.setattr(sys, "frozen", True, raising=False)
     monkeypatch.setenv("KROK_UPDATER_SELF_UPDATED", "1")
+    monkeypatch.setattr(standalone, "_self_update_checked", False)
 
-    assert standalone._self_update_before_run(None) is None
+    assert standalone._self_update_preflight(_preflight_args(tmp_path)) is None
+
+
+def test_spawn_updater_starts_the_child_detached(tmp_path, monkeypatch):
+    launched: list[dict] = []
+
+    class FakePopen:
+        def __init__(self, argv, **kwargs):
+            launched.append({"argv": argv, **kwargs})
+
+        def wait(self, *args, **kwargs):  # pragma: no cover - must not be called
+            pytest.fail("the parent must not wait for the child")
+
+    monkeypatch.setattr(self_update.subprocess, "Popen", FakePopen)
+    monkeypatch.setattr(sys, "argv", ["Updater.exe", "--pid", "123"])
+    work = tmp_path / "work"
+
+    self_update.spawn_updater(
+        b"updater:new",
+        updater_path="Updater.exe",
+        work_dir=work,
+        log=LOG,
+        cache_dir=work / "v2" / "manifest-cache",
+        full_only_tag="v1.0.1",
+    )
+
+    [call] = launched
+    exe = Path(call["argv"][0])
+    assert exe.read_bytes() == b"updater:new"
+    assert exe.parent.parent == work / self_update.SPAWN_DIR_NAME
+    assert call["argv"][1:] == ["--pid", "123"]
+    assert call["env"][self_update.SELF_UPDATED_ENV] == "1"
+    assert call["env"]["KROK_UPDATE_FULL_ONLY_TAG"] == "v1.0.1"
+    assert call["env"]["KROK_UPDATER_MANIFEST_CACHE"] == str(work / "v2" / "manifest-cache")
+
+    # The next session reclaims the binary the exited parent could not delete.
+    self_update.reclaim_spawn_dirs(work)
+    assert not exe.exists()
+
+
+def test_spawn_updater_cleans_up_when_the_launch_fails(tmp_path, monkeypatch):
+    def broken_popen(*args, **kwargs):
+        raise OSError("blocked")
+
+    monkeypatch.setattr(self_update.subprocess, "Popen", broken_popen)
+    work = tmp_path / "work"
+
+    with pytest.raises(OSError):
+        self_update.spawn_updater(b"updater:new", updater_path="Updater.exe", work_dir=work, log=LOG)
+
+    assert list((work / self_update.SPAWN_DIR_NAME).iterdir()) == []
+
+
+def test_progress_logger_reports_in_five_percent_steps():
+    handler = _ListHandler()
+    log = logging.getLogger("tests.self-update.progress")
+    log.setLevel(logging.INFO)
+    log.addHandler(handler)
+    try:
+        report = self_update.progress_logger(log, self_update.FULL_PROGRESS)
+        for done in range(0, 101):
+            report(done, 100)
+    finally:
+        log.removeHandler(handler)
+
+    percents = [int(message.split("：")[1].split("%")[0]) for message in handler.messages]
+    assert percents == list(range(0, 101, 5))
+    assert all(message.startswith("[self-update] 下载完整包") for message in handler.messages)

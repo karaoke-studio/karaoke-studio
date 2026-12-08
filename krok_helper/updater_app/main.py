@@ -129,6 +129,7 @@ def _reap_verified_product_lockers(entries, handle_entries, log) -> int:
 
 
 _original_wait_for_pid_exit = updater_main.wait_for_pid_exit
+_original_run = updater_main.run
 
 
 def _best_effort_diagnostic(func, *args, **kwargs):
@@ -1615,6 +1616,9 @@ def _configure_product() -> None:
     updater_main.wait_for_pid_exit = _wait_for_pid_exit_workbench
     updater_main.run_incremental = _run_incremental_workbench
     updater_main.try_fetch_manifest = _try_fetch_manifest_workbench
+    # SUG main() 调 ``run_gui(args, run)`` 时按全局名取 ``run``：替换后自更新预检就跑在
+    # GUI worker 线程里，窗口能显示下载进度（docs/auto_update.md §8.4）。
+    updater_main.run = _run_workbench
 
 
 def _enable_gui() -> None:
@@ -1702,34 +1706,41 @@ def _enable_gui() -> None:
     sys.modules["gui"] = updater_gui
 
 
-def _self_update_before_run(argv):
+#: The preflight runs once per process: the lock-recovery retry re-enters run().
+_self_update_checked = False
+
+
+def _self_update_preflight(args, extra_log_handler=None):
     """Hand the run over to the target release's Updater when it is newer.
 
-    在主线程、任何窗口创建之前执行：旧进程等待子进程结束并原样返回它的退出码。
-    这样不需要在 Qt worker 线程里抛 ``SystemExit``，也不会留下一个冻结的旧窗口。
-    差分包落在 runner 共用的缓存目录里，子进程不会重复下载。
+    在 GUI worker 线程里、SUG ``run()`` 之前执行，所以下载签名清单和差分包/完整包时
+    更新窗口一直可见，进度环和日志照常刷新。需要接管时启动新 Updater（不等待）并返回
+    0：窗口随之静默关闭，与 SUG 搬迁到临时目录的交接方式相同。新进程带着原命令行
+    （含 ``--pid``）继续等待主程序退出并完成安装。差分包落在 runner 共用的缓存目录里，
+    子进程不会重复下载。
     """
-    if os.environ.get("KROK_UPDATER_SELF_UPDATED") == "1":
+    global _self_update_checked, _prefetched_discovery
+    if _self_update_checked:
         return None
-    if not getattr(sys, "frozen", False):
-        # 源码运行没有安装目录可替换（app_dir 是仓库），也避免测试触网。
-        return None
-    from krok_helper.updater_v2 import discovery as v2_discovery
+    _self_update_checked = True
     from krok_helper.updater_v2 import self_update
 
-    try:
-        args = updater_main.parse_args(argv)
-    except SystemExit:
-        # 参数错误交给正式入口报错，这里不抢跑。
+    if os.environ.get(self_update.SELF_UPDATED_ENV) == "1":
         return None
-    if not getattr(args, "urls", None):
+    if not getattr(sys, "frozen", False):
+        # 源码运行没有可接管的安装（app_dir 是仓库），也避免测试触网。
         return None
-    if not getattr(args, "target_tag", ""):
+    if not getattr(args, "urls", None) or not getattr(args, "target_tag", ""):
         return None
+    from krok_helper.updater_v2 import discovery as v2_discovery
+
     work_dir = Path(tempfile.gettempdir()) / updater_main.TMP_DIR_NAME
     work_dir.mkdir(parents=True, exist_ok=True)
     log = self_update.open_log(work_dir)
+    if extra_log_handler is not None:
+        log.addHandler(extra_log_handler)
     try:
+        self_update.reclaim_spawn_dirs(work_dir)
         if not args.proxy_url:
             args.proxy_url = updater_main.resolve_fallback_proxy(args.app_dir, log)
         try:
@@ -1737,32 +1748,37 @@ def _self_update_before_run(argv):
         except Exception as exc:  # noqa: BLE001 - 正常流程会重新判断并处理
             log.info("[self-update] 无法读取签名清单，交给正常流程：%s", exc)
             return None
-        global _prefetched_discovery
         _prefetched_discovery = (str(getattr(args, "target_tag", "")), found)
-        return self_update.try_self_update(
+        code = self_update.try_self_update(
             found=found,
             args=args,
             app_dir=Path(args.app_dir),
             work_dir=work_dir,
             log=log,
         )
+        if code is not None:
+            log.info("[self-update] 已交给新版更新器继续安装，本窗口即将关闭")
+        return code
     except Exception as exc:  # noqa: BLE001 - 自更新失败绝不能阻断正常更新
         log.warning("[self-update] 预检异常，继续用当前更新器：%s", exc)
         return None
     finally:
+        if extra_log_handler is not None:
+            log.removeHandler(extra_log_handler)
         _close_logger_handlers(log)
+
+
+def _run_workbench(args, *run_args, extra_log_handler=None, **run_kwargs):
+    """SUG ``run()`` preceded by the Updater self-update preflight."""
+    code = _self_update_preflight(args, extra_log_handler)
+    if code is not None:
+        return code
+    return _original_run(args, *run_args, extra_log_handler=extra_log_handler, **run_kwargs)
 
 
 def main(argv: list[str] | None = None, *, use_gui: bool = True) -> int:
     _configure_product()
     if use_gui:
-        try:
-            self_update_code = _self_update_before_run(argv)
-        except Exception as exc:  # noqa: BLE001 - 自更新预检绝不能挡住更新
-            logging.getLogger("sug.updater").warning("自更新预检失败，继续用当前更新器：%s", exc)
-            self_update_code = None
-        if self_update_code is not None:
-            return self_update_code
         _enable_gui()
     else:
         # Programmatic callers (notably integration tests) can exercise the
