@@ -2075,6 +2075,39 @@ def test_volume_horizontal_gradient_spans_the_columns_and_first_text_role(binary
         assert 18 < column_red.min() < column_red.max() <= 238
 
 
+@pytest.mark.parametrize('kind', ['chrome', 'liquid_glass'])
+def test_auto_volume_columns_wear_the_text_material(binary, project, kind):
+    """Auto-mode columns take the lyric's surface material instead of its flat base colour."""
+    from krok_helper.subtitle_render.domain.models import KaraokeColorState, KaraokeColors
+    from krok_helper.subtitle_render.domain.paint import PaintFill
+    from test_subtitle_skia_outline_ruby import render_skia
+
+    track, style = project
+    material = PaintFill(mode='material', color='#3C8CDC', material_kind=kind, material_speed_pct=100)
+    palette = KaraokeColors(before=KaraokeColorState(text=material), after=KaraokeColorState(text=material))
+    style = replace(style, karaoke_colors=palette, stroke_width_px=0, stroke2_enabled=False, decoration_kind='none',
+                    volume_enabled=True, volume_appearance_mode='auto', volume_offset_x=-12, volume_size=55,
+                    volume_column_count=3, volume_flash_times=0)
+    ir = ir_for(binary, (track, style))
+    text_left = round(ir['skia_layout']['lines'][0]['volume_signal_anchor'][0])
+    times = (600, 1400)
+    gpu, raster = render_skia(binary, ir, times)
+    for frames in (gpu, raster):
+        columns = [frame[:, :text_left].astype(int) for frame in frames]
+        covered = columns[0][..., 3] > 0  # glass is translucent by design
+        assert covered.sum() > 200
+        # Frames carry straight alpha: a flat brush keeps one colour across the columns (spread
+        # of about 2 levels), while the material shades them.
+        body = columns[0][columns[0][..., 3] > 96]
+        assert np.ptp(body[:, :3], axis=0).max() > 40
+        if kind == 'chrome':
+            # The sheen moves with the clock, as it does on the text.
+            assert np.abs(columns[0][covered] - columns[1][covered]).max() > 8
+    # Skia GPU and Raster shade the same surface; only antialiased column edges differ.
+    columns = [frames[0][:, :text_left].astype(int) for frames in (gpu, raster)]
+    assert np.abs(columns[0] - columns[1])[columns[0][..., 3] > 0].mean() <= 2
+
+
 @pytest.mark.parametrize('signal', ['lamp', 'volume'])
 def test_signal_shadow_uses_its_authored_gradient(binary, project, signal):
     _assert_signal_decoration_gradient(binary, project, signal, 'shadow')

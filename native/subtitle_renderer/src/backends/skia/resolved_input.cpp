@@ -689,7 +689,9 @@ void solidUndecodableDecorationImages(RenderScene& scene) {
                                  &palette.beforeDecorPaint, &palette.afterDecorPaint,
                                  &palette.beforeGlowPaint, &palette.afterGlowPaint};
             if (line.signalBandJoin
-                || std::ranges::any_of(paints, [](const auto* paint) { return paint->mode == "gradient_horizontal"; })) {
+                || std::ranges::any_of(paints, [](const auto* paint) {
+                       return paint->mode == "gradient_horizontal" || isMaterialMode(paint->mode);
+                   })) {
                 const auto domains = collectRolePaintBounds(prepared, line, style, projected.charStyles,
                                                            projected.layoutReferenceScale, true);
                 leftmostVolumeRole = domains.leftmostRole();
@@ -920,21 +922,24 @@ void solidUndecodableDecorationImages(RenderScene& scene) {
                 const auto materialFor = [&](const PaintStyle& paint, const SkRect& rect) {
                     return ::subtitle::skia::surfaceMaterial(paint, rect, projected.layoutReferenceScale);
                 };
+                // Joined volume columns share the line's surface, so a line-wide material spans them too.
+                auto materialInk = ink;
+                if (volumeBandLeft) materialInk.fLeft = std::min(ink.left(), *volumeBandLeft);
                 prepared.beforeGradient = gradientFor(style.beforeFillPaint);
                 prepared.afterGradient = gradientFor(style.afterFillPaint);
-                prepared.materials.body[0] = materialFor(style.beforeFillPaint, ink);
-                prepared.materials.body[1] = materialFor(style.afterFillPaint, ink);
+                prepared.materials.body[0] = materialFor(style.beforeFillPaint, materialInk);
+                prepared.materials.body[1] = materialFor(style.afterFillPaint, materialInk);
                 if (primaryOutline) {
                     prepared.beforeOutlineGradient = gradientFor(style.beforeStrokePaint);
                     prepared.afterOutlineGradient = gradientFor(style.afterStrokePaint);
-                    prepared.materials.outline[0] = materialFor(style.beforeStrokePaint, ink);
-                    prepared.materials.outline[1] = materialFor(style.afterStrokePaint, ink);
+                    prepared.materials.outline[0] = materialFor(style.beforeStrokePaint, materialInk);
+                    prepared.materials.outline[1] = materialFor(style.afterStrokePaint, materialInk);
                 }
                 if (secondaryOutline) {
                     prepared.beforeOuterGradient = gradientFor(style.beforeStroke2Paint);
                     prepared.afterOuterGradient = gradientFor(style.afterStroke2Paint);
-                    prepared.materials.outer[0] = materialFor(style.beforeStroke2Paint, ink);
-                    prepared.materials.outer[1] = materialFor(style.afterStroke2Paint, ink);
+                    prepared.materials.outer[0] = materialFor(style.beforeStroke2Paint, materialInk);
+                    prepared.materials.outer[1] = materialFor(style.afterStroke2Paint, materialInk);
                 }
                 const auto isGlyphGradient = [](const PaintStyle& p) {
                     return isGradientMode(p.mode) && p.gradientSpace == "glyph";

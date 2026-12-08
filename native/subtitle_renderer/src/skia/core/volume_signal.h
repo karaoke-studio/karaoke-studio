@@ -3,6 +3,7 @@
 #include "../../effects/signal_state.h"
 #include "image_fill.h"
 #include "static_glow.h"
+#include "surface_material.h"
 #include "include/core/SkRRect.h"
 #include "include/core/SkShader.h"
 #include <array>
@@ -18,6 +19,8 @@ struct VolumeSignal {
         float shadowX = 0, shadowY = 0;
         sk_sp<SkShader> fillGradient, strokeGradient, outerGradient, shadowGradient;
         ImageFill fillImage, strokeImage, outerImage, shadowImage, glowImage;
+        // Time-driven surface materials; they take precedence over the gradient slots.
+        MaterialPaint fillMaterial, strokeMaterial, outerMaterial, shadowMaterial;
     };
     struct Bar {
         SkRRect rect;

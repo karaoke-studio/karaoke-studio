@@ -73,9 +73,14 @@ void VolumeSignal::draw(SkCanvas& canvas, int time, const SignalTransition& tran
     struct Brushes {
         sk_sp<SkShader> fill, stroke, outer, shadow;
     };
+    const auto brushAt = [&](const ImageFill& texture, const MaterialPaint& material, const sk_sp<SkShader>& gradient) {
+        return material ? material.shaderAt(time) : shaderAt(texture, gradient);
+    };
     const auto brushesFor = [&](const Palette& look) {
-        return Brushes{shaderAt(look.fillImage, look.fillGradient), shaderAt(look.strokeImage, look.strokeGradient),
-                       shaderAt(look.outerImage, look.outerGradient), shaderAt(look.shadowImage, look.shadowGradient)};
+        return Brushes{brushAt(look.fillImage, look.fillMaterial, look.fillGradient),
+                       brushAt(look.strokeImage, look.strokeMaterial, look.strokeGradient),
+                       brushAt(look.outerImage, look.outerMaterial, look.outerGradient),
+                       brushAt(look.shadowImage, look.shadowMaterial, look.shadowGradient)};
     };
     const std::array brushes{brushesFor(palette[0]), brushesFor(palette[1])};
     const auto column = [&](int index, bool filled) {

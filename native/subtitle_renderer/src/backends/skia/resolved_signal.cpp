@@ -1,12 +1,14 @@
 #include "resolved_signal.h"
 #include "image_fill_cache.h"
 #include "../../skia/core/subtitle_gradient.h"
+#include "../../skia/core/surface_material.h"
 #include "../render_backend.h"
 #include "../../model/text_line.h"
 #include <QtCore/QJsonArray>
 #include <QtCore/QJsonObject>
 #include <algorithm>
 #include <cmath>
+#include <vector>
 namespace krok::subtitle::native {
 namespace {
 std::uint32_t argb(const RgbaColor& c) {
@@ -208,25 +210,55 @@ std::optional<::subtitle::skia::VolumeSignal> resolveVolumeSignal(
             horizontalBounds.fLeft = std::min(bounds.left(), firstRoleInk.left());
             horizontalBounds.fRight = std::max(bounds.right(), firstRoleInk.right());
         }
-        const auto prepareBrush = [&](const PaintStyle& paint, sk_sp<SkShader>& gradient, ImageFill& image) {
-            if (paint.mode == "image") image = context.images.fill(paint, context.layoutScale);
-            else gradient = lineGradient(paint, paint.mode == "gradient_horizontal" ? horizontalBounds : bounds, 0,
-                                         context.canvasBounds);
+        // A line-wide material spans the bars and the text they lead, so its sheen
+        // and grain continue across both; a per-glyph material treats the bar group
+        // as one glyph.
+        auto materialBounds = bounds;
+        if (!firstRoleInk.isEmpty()) materialBounds.join(firstRoleInk);
+        std::vector<MaterialPaint*> shapedMaterials;
+        const auto prepareBrush = [&](const PaintStyle& paint, sk_sp<SkShader>& gradient, ImageFill& image,
+                                      MaterialPaint& material) {
+            if (paint.mode == "image") {
+                image = context.images.fill(paint, context.layoutScale);
+            } else if (isMaterialMode(paint.mode)) {
+                material = surfaceMaterial(paint, paint.gradientSpace == "glyph" ? bounds : materialBounds,
+                                           context.layoutScale);
+                if (material.usesShape()) shapedMaterials.push_back(&material);
+            } else {
+                gradient = lineGradient(paint, paint.mode == "gradient_horizontal" ? horizontalBounds : bounds, 0,
+                                        context.canvasBounds);
+            }
         };
         GlowGradients glowGradients;
         for (const bool after : {false, true}) {
             auto& brush = signal.palette[after];
             const auto& fill = after ? palette.afterFillPaint : palette.beforeFillPaint;
-            prepareBrush(fill, brush.fillGradient, brush.fillImage);
+            prepareBrush(fill, brush.fillGradient, brush.fillImage, brush.fillMaterial);
             if (signal.strokeWidth > 0)
-                prepareBrush(after ? palette.afterStrokePaint : palette.beforeStrokePaint, brush.strokeGradient, brush.strokeImage);
+                prepareBrush(after ? palette.afterStrokePaint : palette.beforeStrokePaint, brush.strokeGradient,
+                             brush.strokeImage, brush.strokeMaterial);
             if (signal.outerWidth > 0)
-                prepareBrush(after ? palette.afterStroke2Paint : palette.beforeStroke2Paint, brush.outerGradient, brush.outerImage);
+                prepareBrush(after ? palette.afterStroke2Paint : palette.beforeStroke2Paint, brush.outerGradient,
+                             brush.outerImage, brush.outerMaterial);
             const auto& decor = after ? palette.afterDecorPaint : palette.beforeDecorPaint;
             const auto& glowPaint = after ? palette.afterGlowPaint : palette.beforeGlowPaint;
-            if (brush.shadowX || brush.shadowY) prepareBrush(decor, brush.shadowGradient, brush.shadowImage);
-            if ((after ? glow.after : glow.before).radius > 0)
-                prepareBrush(glowPaint, glowGradients[after], brush.glowImage);
+            if (brush.shadowX || brush.shadowY)
+                prepareBrush(decor, brush.shadowGradient, brush.shadowImage, brush.shadowMaterial);
+            if ((after ? glow.after : glow.before).radius > 0) {
+                // Halos keep the material's base colour; only their gradient/image brushes are shaped.
+                MaterialPaint unused;
+                prepareBrush(glowPaint, glowGradients[after], brush.glowImage, unused);
+            }
+        }
+        if (!shapedMaterials.empty()) {
+            // Glass, ice and water bevel along the bar outlines, like glyph outlines on the text.
+            std::vector<SkPath> outlines;
+            outlines.reserve(signal.bars.size());
+            for (const auto& bar : signal.bars) outlines.push_back(SkPath::RRect(bar.rect));
+            std::vector<const SkPath*> paths;
+            for (const auto& path : outlines) paths.push_back(&path);
+            const auto shape = makeGlassShape(paths);
+            for (auto* material : shapedMaterials) material->glass = shape;
         }
         for (auto& bar : signal.bars)
             for (auto& layer : bar.glow)
