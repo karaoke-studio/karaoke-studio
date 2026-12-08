@@ -1457,6 +1457,76 @@ def test_signal_anchors_follow_the_row_role_font_box(binary, project):
     assert harmony[0] > main[0] + 3 and harmony[1] > main[1] + 6
 
 
+def _volume_reference_font(path, *, with_reference):
+    from fontTools.fontBuilder import FontBuilder
+    from fontTools.pens.ttGlyphPen import TTGlyphPen
+
+    # (yMin, yMax) per glyph; the font box (ascent 1200, descent 300) is deliberately lopsided.
+    boxes = {'.notdef': (0, 700), 'space': None, 'zi': (100, 600), 'A': (0, 500), 'H': (0, 700)}
+    cmap = {32: 'space', 0x5b57: 'zi', 65: 'A'}
+    if with_reference:
+        boxes['guo'] = (-100, 700)
+        cmap.update({0x56fd: 'guo', 72: 'H'})
+    glyphs = {}
+    for name, box in boxes.items():
+        pen = TTGlyphPen(None)
+        if box is not None:
+            pen.moveTo((50, box[0])); pen.lineTo((950, box[0])); pen.lineTo((950, box[1]))
+            pen.lineTo((50, box[1])); pen.closePath()
+        glyphs[name] = pen.glyph()
+    family = 'LinK Volume Ref' if with_reference else 'LinK Volume NoRef'
+    fb = FontBuilder(1000, isTTF=True)
+    fb.setupGlyphOrder(list(boxes))
+    fb.setupCharacterMap(cmap)
+    fb.setupGlyf(glyphs)
+    fb.setupHorizontalMetrics({name: (1000, 50) for name in boxes})
+    fb.setupHorizontalHeader(ascent=1200, descent=-300)
+    fb.setupNameTable({'familyName': family, 'styleName': 'Regular', 'uniqueFontIdentifier': family,
+                       'fullName': family, 'psName': family.replace(' ', '-'), 'version': 'Version 1.0'})
+    fb.setupOS2(sTypoAscender=1200, sTypoDescender=-300, usWinAscent=1200, usWinDescent=300)
+    fb.setupPost()
+    fb.setupMaxp()
+    fb.font.save(path)
+    return path
+
+
+@pytest.mark.parametrize('with_reference', [True, False], ids=['reference', 'missing_reference'])
+def test_volume_centres_on_fixed_reference_glyph_ink(binary, application, tmp_path, with_reference):
+    """Volume bars centre on '国' (CJK) / 'H' (Latin) ink in the row's face, never on the row's own glyphs."""
+    from PyQt6.QtGui import QFontDatabase
+    from test_subtitle_skia_protocol import sample
+    from krok_helper.subtitle_render.domain.models import TimingChar, TimingLine, TimingTrack
+    from krok_helper.subtitle_render.engine.text.font_weight import clear_font_weight_cache
+
+    registered = QFontDatabase.addApplicationFont(
+        str(_volume_reference_font(tmp_path / 'volume-ref.ttf', with_reference=with_reference)))
+    assert registered >= 0
+    clear_font_weight_cache()
+    try:
+        family = QFontDatabase.applicationFontFamilies(registered)[0]
+        style = replace(sample()[1], font_family=family, font_size_px=50, volume_enabled=True,
+                        volume_appearance_mode='custom')
+
+        def centre(text):
+            track = TimingTrack(lines=[TimingLine(chars=[TimingChar(t, 1000 + i * 200) for i, t in enumerate(text)],
+                                                  end_ms=2000)])
+            final, = ir_for(binary, (track, style))['skia_layout']['lines']
+            cell = final['cells'][0]
+            scale = -cell['metrics']['ink'][1] / (600 if text[0] == '字' else 500)
+            return (final['volume_signal_anchor'][1] - cell['baseline_y']) / scale
+
+        if with_reference:
+            # '国' spans -700..+100 em units around the baseline; '字' would give -350.
+            assert centre('字字') == pytest.approx(-300, abs=1)
+            assert centre('AA') == pytest.approx(-350, abs=1)
+        else:
+            # No reference glyph in the face: keep its font box centre (-1200 + 300) / 2.
+            assert centre('字字') == pytest.approx(-450, abs=1)
+    finally:
+        QFontDatabase.removeApplicationFont(registered)
+        clear_font_weight_cache()
+
+
 @pytest.mark.parametrize('source', ['role_lamp', 'role_volume', 'vector_lamp'])
 def test_automatic_signal_uses_first_visible_cell_palette(binary, project, source):
     from krok_helper.subtitle_render.domain.models import SubtitleStyleScheme
