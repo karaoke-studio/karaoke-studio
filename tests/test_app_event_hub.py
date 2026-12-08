@@ -52,3 +52,61 @@ def test_throttle_receives_show_and_hide_through_the_shared_hub(app):
         assert len(received) > shown
     finally:
         widget.deleteLater()
+
+
+class _Owner(QObject):
+    def __init__(self):
+        super().__init__()
+        self.seen = []
+
+    def handle(self, obj, event):
+        self.objectName()  # raises RuntimeError once the C++ side is gone
+        self.seen.append(event.type())
+
+
+def test_handler_of_destroyed_owner_is_dropped(app):
+    from PyQt6 import sip
+
+    hub = AppEventHub(app)
+    owner = _Owner()
+    try:
+        hub.subscribe((QEvent.Type.Show,), owner.handle)
+        hub.eventFilter(QObject(), QEvent(QEvent.Type.Show))
+        assert owner.seen == [QEvent.Type.Show]
+        sip.delete(owner)
+        assert QEvent.Type.Show not in hub._handlers
+        assert hub.eventFilter(QObject(), QEvent(QEvent.Type.Show)) is False
+    finally:
+        app.removeEventFilter(hub)
+        hub.deleteLater()
+
+
+def test_owner_deleted_without_destroyed_signal_is_dropped_not_raised(app):
+    from PyQt6 import sip
+
+    hub = AppEventHub(app)
+    owner = _Owner()
+    try:
+        hub.subscribe((QEvent.Type.Show,), owner.handle)
+        owner.blockSignals(True)  # destroyed() never reaches the hub
+        sip.delete(owner)
+        assert hub.eventFilter(QObject(), QEvent(QEvent.Type.Show)) is False
+        assert QEvent.Type.Show not in hub._handlers
+    finally:
+        app.removeEventFilter(hub)
+        hub.deleteLater()
+
+
+def test_other_runtime_errors_still_propagate(app):
+    hub = AppEventHub(app)
+
+    def broken(obj, event):
+        raise RuntimeError("real bug")
+
+    try:
+        hub.subscribe((QEvent.Type.Show,), broken)
+        with pytest.raises(RuntimeError, match="real bug"):
+            hub.eventFilter(QObject(), QEvent(QEvent.Type.Show))
+    finally:
+        app.removeEventFilter(hub)
+        hub.deleteLater()
