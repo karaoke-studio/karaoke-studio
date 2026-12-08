@@ -631,7 +631,7 @@ void solidUndecodableDecorationImages(RenderScene& scene) {
                 const bool expandedOuter = vector && !bodyAlpha && !strokeAlpha;
                 if (strokeWidth > 0)
                     glyph.outline = ::subtitle::skia::SolidOutline{
-                        glyphs.outline(glyph.path, strokeWidth, staticTitle && vector && !bodyAlpha),
+                        glyphs.outline(glyph.path, strokeWidth, !bodyAlpha),
                         beforeOutline, afterOutline, bodyAlpha, strokeWidth};
                 if (stroke2Width > 0)
                     glyph.outerOutline = ::subtitle::skia::SolidOutline{

@@ -4,6 +4,8 @@
 #include "include/core/SkImage.h"
 #include "include/core/SkPaint.h"
 #include "include/core/SkPathUtils.h"
+#include "include/core/SkPathBuilder.h"
+#include "include/pathops/SkPathOps.h"
 #include "include/core/SkSurface.h"
 #include "include/effects/SkRuntimeEffect.h"
 #include <cmath>
@@ -12,11 +14,42 @@
 namespace subtitle::skia {
 SkPath prepareOutlinePath(const SkPath& body, float width, bool includeBody) {
     SkPaint stroke;
-    stroke.setStyle(includeBody ? SkPaint::kStrokeAndFill_Style : SkPaint::kStroke_Style);
+    stroke.setStyle(SkPaint::kStroke_Style);
     stroke.setStrokeWidth(width);
     stroke.setStrokeJoin(SkPaint::kRound_Join);
     bool isFill = false;
     auto path = skpathutils::FillPathWithPaint(body, stroke, &isFill);
+    if (includeBody) {
+        // A counter narrower than the stroke should close. Skia's expanded
+        // path can leave a tiny hole where the counter's opposing edges meet.
+        // Fill those contours in the outline layer, underneath the body paint.
+        SkPathBuilder contour;
+        SkPath::Iter iterator(body, false);
+        SkPoint points[4];
+        if (auto united = Op(path, body, kUnion_SkPathOp)) path = std::move(*united);
+        else throw std::runtime_error("Skia 无法合并正文描边轮廓");
+        const auto addContour = [&] {
+            auto source = contour.detach();
+            const auto bounds = source.computeTightBounds();
+            if (bounds.width() <= width && bounds.height() <= width) {
+                if (auto united = Op(path, source, kUnion_SkPathOp)) path = std::move(*united);
+                else throw std::runtime_error("Skia 无法合并正文小内孔");
+            }
+        };
+        bool open = false;
+        for (auto verb = iterator.next(points); verb != SkPath::kDone_Verb; verb = iterator.next(points)) {
+            if (verb == SkPath::kMove_Verb) {
+                if (open) { contour.close(); addContour(); }
+                contour.moveTo(points[0]);
+                open = true;
+            } else if (verb == SkPath::kLine_Verb) contour.lineTo(points[1]);
+            else if (verb == SkPath::kQuad_Verb) contour.quadTo(points[1], points[2]);
+            else if (verb == SkPath::kConic_Verb) contour.conicTo(points[1], points[2], iterator.conicWeight());
+            else if (verb == SkPath::kCubic_Verb) contour.cubicTo(points[1], points[2], points[3]);
+            else if (verb == SkPath::kClose_Verb) { contour.close(); addContour(); open = false; }
+        }
+        if (open) { contour.close(); addContour(); }
+    }
     if (!isFill || !path.isFinite())
         throw std::runtime_error("Skia 无法准备正文描边轮廓");
     return path;
