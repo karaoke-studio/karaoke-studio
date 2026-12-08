@@ -18,6 +18,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from .files import atomic_write
+from .hashing import sha256_bytes
 from .manifest import ManifestError, V2Manifest, safe_relative_path
 
 LOCAL_V2_MANIFEST_FILENAME = ".installed_manifest_v2.json"
@@ -64,7 +66,7 @@ def _remove_path(path: Path) -> None:
         _retry(lambda: shutil.rmtree(str(path), ignore_errors=False))
 
 
-def preflight_targets(app_dir: Path, manifest: V2Manifest, changed: set[str]) -> None:
+def preflight_targets(app_dir: Path, changed: set[str]) -> None:
     """Fail before any mutation if the install directory is not writable."""
     if not app_dir.is_dir():
         raise InstallError(f"安装目录不存在：{app_dir}")
@@ -128,7 +130,7 @@ def install_staged(
             safe_relative_path(rel)
         except ManifestError as exc:
             raise InstallError(f"拒绝安装目录外的路径：{rel!r}（{exc}）") from exc
-    preflight_targets(app_dir, manifest, set(changed))
+    preflight_targets(app_dir, set(changed))
     backups: list[_Backup] = []
     try:
         for rel in sorted(changed):
@@ -203,16 +205,15 @@ def write_local_manifests(
         "installed_at": int(time.time()),
     }
     local_path = internal / LOCAL_V2_MANIFEST_FILENAME
-    temporary = local_path.with_name(local_path.name + ".tmp")
-    temporary.write_text(json.dumps(payload, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-    os.replace(temporary, local_path)
+    atomic_write(local_path, json.dumps(payload, indent=2, ensure_ascii=False) + "\n")
 
     # Keep the legacy updater's local state recognisable: the fake "v2" part
-    # prevents the old part diff from re-downloading parts after a successful
-    # v2 update.  All-in-one releases no longer publish a schema-1 manifest.
+    # prevents SUG's part diff from re-downloading after a successful v2
+    # update (see updater_app/v2_bridge.py).  All-in-one releases no longer
+    # publish a schema-1 manifest.
     legacy_parts = {
         "v2": {
-            "sha256": _manifest_file_sha(manifest.raw),
+            "sha256": sha256_bytes(manifest.raw),
             "asset": manifest.full.asset.replace(".zip", "-v2.json")
             if manifest.full.asset.endswith(".zip") else "v2.json",
             "targets": [],
@@ -224,18 +225,12 @@ def write_local_manifests(
         "parts": legacy_parts,
         "installed_at": int(time.time()),
     }
-    legacy_path = internal / LEGACY_LOCAL_MANIFEST_FILENAME
-    legacy_temporary = legacy_path.with_name(legacy_path.name + ".tmp")
-    legacy_temporary.write_text(json.dumps(legacy, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-    os.replace(legacy_temporary, legacy_path)
+    atomic_write(
+        internal / LEGACY_LOCAL_MANIFEST_FILENAME,
+        json.dumps(legacy, indent=2, ensure_ascii=False) + "\n",
+    )
     if log is not None:
         log.info("[v2] 已写入本地清单：%s", local_path)
-
-
-def _manifest_file_sha(raw: bytes) -> str:
-    import hashlib
-
-    return hashlib.sha256(raw).hexdigest().lower()
 
 
 __all__ = [

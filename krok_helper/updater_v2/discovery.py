@@ -11,7 +11,7 @@ from krok_helper.updater import http_client
 
 from . import signing
 from .manifest import ManifestError, V2Manifest, parse_manifest, platform_key
-from .net import asset_url, release_prefix
+from .net import asset_url, proxies_for, release_prefix
 
 V2_MANIFEST_SUFFIX = "-v2.json"
 V2_SIGNATURE_SUFFIX = ".sig"
@@ -50,8 +50,19 @@ def local_version_from_env(default: str = "") -> str:
     return os.environ.get(UPDATE_SOURCE_VERSION_ENV, "").strip() or default
 
 
-def _proxies(proxy_url: str) -> dict[str, str] | None:
-    return {"http": proxy_url, "https": proxy_url} if proxy_url else None
+def local_version(app_dir: Path, internal_name: str = "_internal") -> str:
+    """Version used to plan the chain: env handoff > local v2 manifest > ``APP_VERSION``."""
+    value = local_version_from_env()
+    if value:
+        return value
+    from .install import read_local_v2_manifest
+
+    local = read_local_v2_manifest(app_dir, internal_name)
+    if local and isinstance(local.get("version"), str):
+        return local["version"]
+    from krok_helper.config import APP_VERSION
+
+    return APP_VERSION
 
 
 def _flatten_urls(args) -> list[tuple[str, str]]:
@@ -159,7 +170,7 @@ def discover(args, log: logging.Logger) -> Discovery:
     cached = _discover_from_cache(args, asset_name, log)
     if cached is not None:
         return cached
-    proxies = _proxies(str(getattr(args, "proxy_url", "") or ""))
+    proxies = proxies_for(str(getattr(args, "proxy_url", "") or ""))
     errors: list[str] = []
     attempted = 0
     for source_id, base_url in _flatten_urls(args):
@@ -188,5 +199,6 @@ __all__ = [
     "Discovery",
     "manifest_asset_name",
     "local_version_from_env",
+    "local_version",
     "discover",
 ]

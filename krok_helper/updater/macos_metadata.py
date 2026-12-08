@@ -54,7 +54,7 @@ def verify_bundled_sparkle() -> None:
     if not (bundle / "Contents/Resources/Sparkle-LICENSE.txt").is_file():
         raise ValueError("应用包缺少 Sparkle 许可文件。")
     import objc
-    import AppKit  # Ensure the Cocoa bridge is also available in the frozen app.
+    import AppKit  # noqa: F401 - Ensure the Cocoa bridge is also available in the frozen app.
 
     objc.loadBundle("Sparkle", {}, bundle_path=str(framework))
     objc.lookUpClass("SPUUpdater")
