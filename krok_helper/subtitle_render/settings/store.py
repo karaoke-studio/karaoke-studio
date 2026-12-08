@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from krok_helper.settings import (
-    load_app_settings,
     read_app_settings_namespace,
     settings_io_transaction,
     write_app_settings_namespace,
@@ -24,7 +23,9 @@ class SubtitleRenderSettingsStore:
         if self._provider is not None and hasattr(self._provider, "load"):
             loaded = self._provider.load()
         else:
-            loaded = load_app_settings().subtitle_render
+            # Only this namespace is needed: skip building the whole AppSettings
+            # and its baseline copy (startup reads this a handful of times).
+            loaded = read_app_settings_namespace("subtitle_render")
         return dict(loaded) if isinstance(loaded, dict) else {}
 
     def save(self, data: dict) -> None:

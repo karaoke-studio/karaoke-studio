@@ -22,8 +22,8 @@ def test_settings_store_uses_injected_provider_without_global_io(monkeypatch) ->
     store = settings_store.SubtitleRenderSettingsStore(provider)
     monkeypatch.setattr(
         settings_store,
-        "load_app_settings",
-        lambda: (_ for _ in ()).throw(AssertionError("unexpected global load")),
+        "read_app_settings_namespace",
+        lambda _namespace: (_ for _ in ()).throw(AssertionError("unexpected global load")),
     )
 
     assert store.load() == {"preview": 1}
@@ -39,7 +39,11 @@ def test_settings_store_preserves_non_dict_provider_fallback() -> None:
 def test_settings_store_replaces_only_global_module_namespace(monkeypatch) -> None:
     app_settings = SimpleNamespace(subtitle_render={"old": True}, other="kept")
     saved: list[tuple[str, dict]] = []
-    monkeypatch.setattr(settings_store, "load_app_settings", lambda: app_settings)
+    monkeypatch.setattr(
+        settings_store,
+        "read_app_settings_namespace",
+        lambda namespace: getattr(app_settings, namespace),
+    )
     monkeypatch.setattr(
         settings_store,
         "write_app_settings_namespace",
@@ -58,7 +62,11 @@ def test_settings_store_replaces_only_global_module_namespace(monkeypatch) -> No
 def test_incomplete_provider_preserves_global_fallback(monkeypatch) -> None:
     app_settings = SimpleNamespace(subtitle_render={"global": True})
     saved: list[tuple[str, dict]] = []
-    monkeypatch.setattr(settings_store, "load_app_settings", lambda: app_settings)
+    monkeypatch.setattr(
+        settings_store,
+        "read_app_settings_namespace",
+        lambda namespace: getattr(app_settings, namespace),
+    )
     monkeypatch.setattr(
         settings_store,
         "write_app_settings_namespace",

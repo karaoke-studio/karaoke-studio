@@ -105,6 +105,7 @@ from krok_helper.settings import (
     get_settings_path,
     load_app_settings,
     migrate_strange_uta_game_settings,
+    read_app_settings_namespace,
     save_app_settings,
     sync_baseline_field,
 )
@@ -170,8 +171,8 @@ class KrokHelperSettingsBridge:
         self._save_callback = save_callback
 
     def load(self) -> dict:
-        latest = load_app_settings()
-        config = deepcopy(latest.lyrics_timing)
+        # A fresh parse of just this namespace; no full AppSettings, no extra copy.
+        config = read_app_settings_namespace("lyrics_timing")
         self._fill_sparse_shortcut_defaults(config)
         self.inject_host_managed_settings(config)
         self._app_settings.lyrics_timing = config

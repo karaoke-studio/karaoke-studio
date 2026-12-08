@@ -1,3 +1,4 @@
+import copy
 import json
 from types import SimpleNamespace
 
@@ -353,7 +354,11 @@ def test_krok_helper_settings_bridge_injects_current_host_ffmpeg_and_proxy(monke
         },
     )
     disk = HostSettings(lyrics_timing=host.lyrics_timing)
-    monkeypatch.setattr(gui_qt, "load_app_settings", lambda: disk)
+    monkeypatch.setattr(
+        gui_qt,
+        "read_app_settings_namespace",
+        lambda namespace: copy.deepcopy(getattr(disk, namespace)),
+    )
     monkeypatch.setattr(
         gui_qt,
         "find_tool",

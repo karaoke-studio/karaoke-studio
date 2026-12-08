@@ -12,6 +12,7 @@ from typing import Callable
 from krok_helper.settings import (
     AppSettings,
     load_app_settings,
+    read_app_settings_namespace,
     save_app_settings,
     sync_baseline_field,
 )
@@ -25,8 +26,8 @@ class KrokHelperSubtitleRenderSettingsBridge:
         self._save_callback = save_callback
 
     def load(self) -> dict:
-        latest = load_app_settings()
-        self._app_settings.subtitle_render = deepcopy(latest.subtitle_render)
+        # A fresh parse of just this namespace; no full AppSettings, no extra copy.
+        self._app_settings.subtitle_render = read_app_settings_namespace("subtitle_render")
         sync_baseline_field(self._app_settings, "subtitle_render")
         return deepcopy(self._app_settings.subtitle_render)
 
