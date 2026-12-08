@@ -186,6 +186,9 @@ class V2Manifest:
     runtime_files: tuple[str, ...]
     updater_path: str
     updater_sha256: str
+    #: ``updater.version``：0 = 未声明（旧清单）。只有 Updater 行为变化时
+    #: 才递增，见 ``krok_helper/updater_app/version.py`` 与 docs/auto_update.md §8.4。
+    updater_version: int
     full: FullPackage
     delta: DeltaRef | None
     chain: tuple[ChainEntry, ...]
@@ -274,6 +277,20 @@ def _parse_chain(raw: object, *, version: str, tag: str) -> tuple[ChainEntry, ..
     return tuple(entries)
 
 
+def _parse_updater_version(updater: dict[str, Any]) -> int:
+    """Read ``updater.version``; missing means 0.
+
+    Only this field is honoured.  ``0`` is a valid declared value (it is the
+    baseline Updater build); negative or non-integer values are rejected so the
+    comparison ``remote > local`` stays well-defined.
+    """
+    value = updater.get("version")
+    if value is None:
+        return 0
+    _expect(type(value) is int and value >= 0, "updater.version 必须是非负整数")
+    return int(value)
+
+
 def parse_manifest(
     raw: bytes | str | dict[str, Any],
     *,
@@ -345,6 +362,7 @@ def parse_manifest(
     _expect(updater_info is not None, "updater.path 不在 files 中")
     _expect(_sha256(updater.get("sha256"), "updater.sha256") == updater_info.sha256,
             "updater.sha256 与 files 不一致")
+    updater_version = _parse_updater_version(updater)
 
     full_raw = _object(data.get("full"), "full")
     full_asset = full_raw.get("asset")
@@ -380,6 +398,7 @@ def parse_manifest(
         runtime_files=tuple(runtime_files),
         updater_path=updater_path,
         updater_sha256=updater_info.sha256,
+        updater_version=updater_version,
         full=full,
         delta=delta,
         chain=chain,

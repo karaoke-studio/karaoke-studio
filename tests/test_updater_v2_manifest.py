@@ -6,6 +6,7 @@ import json
 
 import pytest
 
+from krok_helper.updater_app.version import UPDATER_VERSION
 from krok_helper.updater_v2 import manifest as M, signing
 from tests.updater_v2_fixtures import (
     build_release,
@@ -133,3 +134,28 @@ def test_runtime_files_must_be_declared_in_files(release_env):
     payload["runtime_files"] = ["_internal/missing.dll"]
     with pytest.raises(M.ManifestError, match="runtime_files"):
         M.parse_manifest(json.dumps(payload).encode(), verify=False)
+
+
+def test_updater_version_is_optional_and_validated(release_env):
+    _dist, _prev, _app1, _app2, raw, _sig, _public = release_env
+    payload = json.loads(raw)
+    assert payload["updater"]["version"] == UPDATER_VERSION
+    assert M.parse_manifest(json.dumps(payload).encode(), verify=False).updater_version == UPDATER_VERSION
+
+    payload["updater"].pop("version")
+    assert M.parse_manifest(json.dumps(payload).encode(), verify=False).updater_version == 0
+
+    for bad in ("1", -1, 1.5):
+        payload["updater"]["version"] = bad
+        with pytest.raises(M.ManifestError, match="updater.version"):
+            M.parse_manifest(json.dumps(payload).encode(), verify=False)
+
+
+def test_updater_version_is_read_from_the_updater_object(release_env):
+    _dist, _prev, _app1, _app2, raw, _sig, _public = release_env
+    payload = json.loads(raw)
+    payload["updater"]["version"] = 7
+    # 旧顶层字段不再参与解析。
+    payload["updater_version"] = 9
+
+    assert M.parse_manifest(json.dumps(payload).encode(), verify=False).updater_version == 7

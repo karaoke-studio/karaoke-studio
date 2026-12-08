@@ -63,10 +63,12 @@ def _args(base: str):
 
 
 def test_discover_returns_signed_manifest_and_stub(served) -> None:
+    from krok_helper.updater_app import v2_bridge
+
     _dist, base = served
     found = D.discover(_args(base), logging.getLogger("t"))
     assert found.manifest.version == "4.5.2"
-    stub = D.legacy_stub(found)
+    stub = v2_bridge.legacy_stub(found)
     assert stub["schema"] == 1
     assert stub["_v2"] is found
     assert stub["parts"]["v2"]["sha256"]
@@ -95,9 +97,46 @@ def test_workbench_hook_full_fallbacks_on_untrusted_v2(served, monkeypatch) -> N
     dist, base = served
     (dist / "KaraokeStudio-windows-v2.json.sig").write_text("AAAA\n", encoding="ascii")
     args = _args(base)
-    monkeypatch.setattr(standalone, "_original_try_fetch_manifest", lambda *a: pytest.fail("legacy must not run"))
     monkeypatch.delenv(D.FULL_ONLY_TAG_ENV, raising=False)
     assert standalone._try_fetch_manifest_workbench(args, logging.getLogger("t")) is None
     import os
 
     assert os.environ.get(D.FULL_ONLY_TAG_ENV) == "v4.5.2"
+
+
+def _write_cache(cache, dist, *, tamper: bool = False) -> None:
+    raw = (dist / "KaraokeStudio-windows-v2.json").read_bytes()
+    if tamper:
+        raw = raw.replace(b'"4.5.2"', b'"4.5.3"', 1)
+    cache.mkdir(parents=True, exist_ok=True)
+    (cache / "v4.5.2.json").write_bytes(raw)
+    (cache / "v4.5.2.sig").write_text(
+        (dist / "KaraokeStudio-windows-v2.json.sig").read_text(encoding="ascii"),
+        encoding="ascii",
+    )
+
+
+def test_verified_manifest_cache_is_reused_without_network(served, tmp_path, monkeypatch) -> None:
+    dist, base = served
+    cache = tmp_path / "cache"
+    _write_cache(cache, dist)
+    monkeypatch.setenv(D.MANIFEST_CACHE_ENV, str(cache))
+    monkeypatch.setattr(
+        D.http_client, "get_bytes", lambda *args, **kwargs: pytest.fail("network must not be used")
+    )
+
+    found = D.discover(_args(base), logging.getLogger("t"))
+
+    assert found.manifest.version == "4.5.2"
+    assert found.raw == (cache / "v4.5.2.json").read_bytes()
+
+
+def test_untrusted_manifest_cache_falls_back_to_the_network(served, tmp_path, monkeypatch) -> None:
+    dist, base = served
+    cache = tmp_path / "cache"
+    _write_cache(cache, dist, tamper=True)
+    monkeypatch.setenv(D.MANIFEST_CACHE_ENV, str(cache))
+
+    found = D.discover(_args(base), logging.getLogger("t"))
+
+    assert found.manifest.version == "4.5.2"

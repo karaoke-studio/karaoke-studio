@@ -10,7 +10,14 @@ from urllib.parse import quote
 
 from krok_helper.updater import http_client
 
+from .hashing import sha256_file
+
 _RELEASE_MARKERS = ("/releases/download/", "/download/")
+
+
+def proxies_for(proxy_url: str) -> dict[str, str] | None:
+    """Return the requests proxies mapping for a single proxy URL."""
+    return {"http": proxy_url, "https": proxy_url} if proxy_url else None
 
 
 def release_prefix(url: str) -> str | None:
@@ -73,10 +80,7 @@ def download_verified(
     """Download ``dest`` from the first candidate whose file hash matches."""
     expected = expected_sha256.lower()
     if dest.is_file():
-        import hashlib
-
-        digest = hashlib.sha256(dest.read_bytes()).hexdigest().lower()
-        if digest == expected:
+        if sha256_file(dest) == expected:
             log.info("[v2] 复用已校验文件 %s", dest.name)
             return True
         dest.unlink(missing_ok=True)
@@ -99,13 +103,7 @@ def download_verified(
             log.warning("[v2][%s] 下载失败：%s", source_id, result.error)
             temporary.unlink(missing_ok=True)
             continue
-        import hashlib
-
-        digest = hashlib.sha256()
-        with open(temporary, "rb") as stream:
-            for chunk in iter(lambda: stream.read(1024 * 1024), b""):
-                digest.update(chunk)
-        if digest.hexdigest().lower() != expected:
+        if sha256_file(temporary) != expected:
             log.warning("[v2][%s] 哈希不匹配，换源重试", source_id)
             temporary.unlink(missing_ok=True)
             continue
@@ -119,5 +117,6 @@ __all__ = [
     "release_prefix",
     "asset_url",
     "candidates_for_asset",
+    "proxies_for",
     "download_verified",
 ]

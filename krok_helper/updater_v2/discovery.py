@@ -5,18 +5,21 @@ from __future__ import annotations
 import logging
 import os
 from dataclasses import dataclass
-from typing import Any
+from pathlib import Path
 
 from krok_helper.updater import http_client
 
 from . import signing
 from .manifest import ManifestError, V2Manifest, parse_manifest, platform_key
-from .net import asset_url, release_prefix
+from .net import asset_url, proxies_for, release_prefix
 
 V2_MANIFEST_SUFFIX = "-v2.json"
 V2_SIGNATURE_SUFFIX = ".sig"
 UPDATE_SOURCE_VERSION_ENV = "KROK_UPDATE_SOURCE_VERSION"
 FULL_ONLY_TAG_ENV = "KROK_UPDATE_FULL_ONLY_TAG"
+#: Directory holding a manifest already fetched by the parent process (e.g. the
+#: Updater self-update handoff).  Signature verification still applies.
+MANIFEST_CACHE_ENV = "KROK_UPDATER_MANIFEST_CACHE"
 
 
 class DiscoveryError(RuntimeError):
@@ -47,8 +50,19 @@ def local_version_from_env(default: str = "") -> str:
     return os.environ.get(UPDATE_SOURCE_VERSION_ENV, "").strip() or default
 
 
-def _proxies(proxy_url: str) -> dict[str, str] | None:
-    return {"http": proxy_url, "https": proxy_url} if proxy_url else None
+def local_version(app_dir: Path, internal_name: str = "_internal") -> str:
+    """Version used to plan the chain: env handoff > local v2 manifest > ``APP_VERSION``."""
+    value = local_version_from_env()
+    if value:
+        return value
+    from .install import read_local_v2_manifest
+
+    local = read_local_v2_manifest(app_dir, internal_name)
+    if local and isinstance(local.get("version"), str):
+        return local["version"]
+    from krok_helper.config import APP_VERSION
+
+    return APP_VERSION
 
 
 def _flatten_urls(args) -> list[tuple[str, str]]:
@@ -100,6 +114,47 @@ def _try_manifest_at(
     )
 
 
+def _discover_from_cache(args, asset_name: str, log: logging.Logger) -> Discovery | None:
+    """Reuse a manifest already fetched by the parent process (self-update).
+
+    The cache is plain data on disk, so the signature is verified exactly as for
+    a network response; an unreadable or untrusted cache simply falls through to
+    the normal download path.
+    """
+    directory = os.environ.get(MANIFEST_CACHE_ENV, "").strip()
+    tag = str(getattr(args, "target_tag", "") or "")
+    if not directory or not tag:
+        return None
+    json_path = Path(directory) / f"{tag}.json"
+    sig_path = Path(directory) / f"{tag}.sig"
+    try:
+        raw = json_path.read_bytes()
+        signature = sig_path.read_text(encoding="ascii")
+    except OSError:
+        return None
+    try:
+        manifest = parse_manifest(raw, signature=signature, expected_platform=platform_key())
+    except (ManifestError, signing.SignatureError, UnicodeDecodeError) as exc:
+        log.info("[v2] 忽略不可信的清单缓存：%s", exc)
+        return None
+    urls = _flatten_urls(args)
+    source_id = "cache"
+    prefix = ""
+    if urls:
+        source_id = urls[0][0]
+        prefix = release_prefix(asset_url(urls[0][1], tag, asset_name)) or ""
+    log.info("[v2] 复用父进程已校验的清单缓存（v%s）", manifest.version)
+    return Discovery(
+        manifest=manifest,
+        raw=raw,
+        signature=signature,
+        source_id=source_id,
+        prefix=prefix,
+        manifest_asset=asset_name,
+        signature_asset=asset_name + V2_SIGNATURE_SUFFIX,
+    )
+
+
 def discover(args, log: logging.Logger) -> Discovery:
     """Return the signed v2 manifest or raise :class:`DiscoveryError`.
 
@@ -112,7 +167,10 @@ def discover(args, log: logging.Logger) -> Discovery:
     asset_name = manifest_asset_name(str(getattr(args, "asset_name", "")))
     if not asset_name or asset_name == V2_MANIFEST_SUFFIX:
         raise DiscoveryError("not_found: 无法从资产名派生 v2 清单名")
-    proxies = _proxies(str(getattr(args, "proxy_url", "") or ""))
+    cached = _discover_from_cache(args, asset_name, log)
+    if cached is not None:
+        return cached
+    proxies = proxies_for(str(getattr(args, "proxy_url", "") or ""))
     errors: list[str] = []
     attempted = 0
     for source_id, base_url in _flatten_urls(args):
@@ -132,30 +190,6 @@ def discover(args, log: logging.Logger) -> Discovery:
     raise DiscoveryError("not_found: 没有可用的下载源")
 
 
-def legacy_stub(discovery: Discovery) -> dict[str, Any]:
-    """Adapt a v2 manifest into the legacy shape consumed by SUG's run loop."""
-    manifest = discovery.manifest
-    import hashlib
-
-    manifest_sha = hashlib.sha256(discovery.raw).hexdigest().lower()
-    return {
-        "schema": 1,
-        "version": manifest.version,
-        "parts": {
-            "v2": {
-                "asset": discovery.manifest_asset,
-                "sha256": manifest_sha,
-                "size": len(discovery.raw),
-                "targets": [],
-            }
-        },
-        "full": {"asset": manifest.full.asset, "sha256": manifest.full.sha256, "size": manifest.full.size},
-        "_v2": discovery,
-        "_url_prefix": discovery.prefix,
-        "_source_id": discovery.source_id,
-    }
-
-
 __all__ = [
     "V2_MANIFEST_SUFFIX",
     "V2_SIGNATURE_SUFFIX",
@@ -165,6 +199,6 @@ __all__ = [
     "Discovery",
     "manifest_asset_name",
     "local_version_from_env",
+    "local_version",
     "discover",
-    "legacy_stub",
 ]

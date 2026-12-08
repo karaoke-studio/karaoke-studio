@@ -8,7 +8,7 @@ import xml.etree.ElementTree as ET
 from dataclasses import dataclass
 
 from krok_helper.updater.sources import build_download_url
-from krok_helper.updater.macos_metadata import validate_ed_key
+from krok_helper.updater.macos_metadata import validate_ed_key  # noqa: F401 - re-exported for build scripts/tests
 from krok_helper.updater.progress_text import UpdateStatus
 
 ASSET_NAME = "KaraokeStudio-macos.zip"

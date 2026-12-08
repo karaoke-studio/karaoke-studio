@@ -210,8 +210,12 @@ git push origin vX.Y.Z[.N]
   | `KaraokeStudio-windows.zip` (+`.sha256`) | 唯一完整包：旧客户端全量升级 + v2 兜底 |
   | `KaraokeStudio-windows-v2.json` / `.sig` | 签名 v2 清单（全部文件哈希、相邻 delta、≤30 版链） |
   | `KaraokeStudio-windows-delta-v{prev}-to-v{new}.zip` | 相邻版本统一文件差分；首个 v2 版本无 delta |
+  | `KaraokeStudio-windows.json` | schema 3 v1→v2 引导清单；只有 4.4.x–4.5.4.1 的 v1 宿主读取 |
+  | `KaraokeStudio-windows-updater.zip` | 只含 `Updater.exe` 的引导分包；只有 v1 宿主下载 |
 
-  不再发布 `KaraokeStudio-windows.json`、`-app.zip`、`-runtime.zip`。旧客户端
+  不再发布 schema-1 增量清单与 `-app.zip`/`-runtime.zip`；同名
+  `KaraokeStudio-windows.json` 仍发布，但只承载 schema 3 引导元数据（见
+  [`auto_update.md`](./auto_update.md) §8.3），当前客户端不读取它。旧客户端
   拉不到 schema-1 manifest 时直接下载完整 zip，首个 v2 版本即强制全量迁移；
   第二个 v2 版本起发布统一文件 delta。Linux job 同样只发布完整包 + v2 资产。
   CI 以 `--require-signature` 调用 `build_delta.py`：缺少 Sparkle 密钥会直接失败，
@@ -266,7 +270,8 @@ gh release view vX.Y.Z[.N] --json body --jq .body
 2. 点「检查更新」，弹窗应显示 §8 覆盖好的中文 release notes（跨版本升级时聚合展示中间所有版本）。
 3. 点「立即更新」，`Updater.exe` 接管：
    - 本地版本在 v2 链上 → 逐跳下载签名 delta，staging 预检通过后原地替换；
-   - 没有 v2 清单（首个 v2 版本 / 旧客户端）→ 下载唯一完整 zip；
+   - 没有 v2 清单（首个 v2 版本 / 旧客户端）→ 下载唯一完整 zip；v1 客户端由它
+     自己的旧代码先换掉 `Updater.exe`，再进入同一条全量/差分流程；
    - v2 任一跳失败、签名错误、目标哈希不符或链不可用 → 自动回退完整 zip。
 4. 重启后关于页应显示新版本号。
 

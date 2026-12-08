@@ -2626,7 +2626,6 @@ class KrokHelperQtApp(QMainWindow):
             # GitHub API 的 asset digest：让 Updater 的全量兜底校验不依赖
             # 运行时再拉 .sha256 旁车文件（代理不稳时可能拉取失败）。
             expected_sha256=result.primary_sha256,
-            release_asset_names=tuple(asset.name for asset in result.release.assets),
             locale=self.settings.ui_language,
             ui_font_families=tuple(QApplication.font().families()),
         )
