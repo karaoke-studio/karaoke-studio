@@ -3,11 +3,12 @@
 #include "include/core/SkCanvas.h"
 #include "include/core/SkImage.h"
 #include "include/core/SkPaint.h"
-#include "include/core/SkPathUtils.h"
 #include "include/core/SkPathBuilder.h"
-#include "include/pathops/SkPathOps.h"
+#include "include/core/SkPathUtils.h"
 #include "include/core/SkSurface.h"
 #include "include/effects/SkRuntimeEffect.h"
+#include "include/pathops/SkPathOps.h"
+#include <algorithm>
 #include <cmath>
 #include <stdexcept>
 
@@ -31,7 +32,7 @@ SkPath prepareOutlinePath(const SkPath& body, float width, bool includeBody) {
         const auto addContour = [&] {
             auto source = contour.detach();
             const auto bounds = source.computeTightBounds();
-            if (bounds.width() <= width && bounds.height() <= width) {
+            if (std::min(bounds.width(), bounds.height()) <= width) {
                 if (auto united = Op(path, source, kUnion_SkPathOp)) path = std::move(*united);
                 else throw std::runtime_error("Skia 无法合并正文小内孔");
             }

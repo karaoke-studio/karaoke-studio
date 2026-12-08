@@ -45,7 +45,14 @@ def ir_for(binary, project, **kwargs):
 
 
 @pytest.mark.parametrize('target', ['raster', 'gpu'])
-def test_opaque_outline_closes_counter_narrower_than_stroke(binary, tmp_path, application, target):
+@pytest.mark.parametrize(('hole_right', 'hole_top', 'probe_x', 'probe_y', 'closed'), [
+    (270, 130, 23.5, 9, True),
+    (270, 350, 23.5, 20, True),
+    (450, 350, 32.5, 20, False),
+])
+def test_opaque_outline_closes_counter_narrower_than_stroke(
+    binary, tmp_path, application, target, hole_right, hole_top, probe_x, probe_y, closed
+):
     from fontTools.ttLib import TTFont
     from fontTools.pens.ttGlyphPen import TTGlyphPen
     from PyQt6.QtGui import QFontDatabase
@@ -55,7 +62,8 @@ def test_opaque_outline_closes_counter_narrower_than_stroke(binary, tmp_path, ap
     font = TTFont(font_path)
     pen = TTGlyphPen(None)
     pen.moveTo((50, 0)); pen.lineTo((550, 0)); pen.lineTo((550, 900)); pen.lineTo((50, 900)); pen.closePath()
-    pen.moveTo((200, 50)); pen.lineTo((200, 130)); pen.lineTo((270, 130)); pen.lineTo((270, 50)); pen.closePath()
+    pen.moveTo((200, 50)); pen.lineTo((200, hole_top))
+    pen.lineTo((hole_right, hole_top)); pen.lineTo((hole_right, 50)); pen.closePath()
     font['glyf']['A'] = pen.glyph()
     font.save(font_path)
     font_id = QFontDatabase.addApplicationFont(str(font_path))
@@ -67,19 +75,22 @@ def test_opaque_outline_closes_counter_narrower_than_stroke(binary, tmp_path, ap
                         base_color='#FFFFFF', stroke_color='#000000', stroke_width_px=0)
         track = TimingTrack(lines=[TimingLine(chars=[TimingChar('A', 200)], end_ms=1200)])
         cell = ir_for(binary, (track, style))['skia_layout']['lines'][0]['cells'][0]
-        x = round(cell['origin_x'] + 23.5)
-        y = round(cell['baseline_y'] - 9)
+        x = round(cell['origin_x'] + probe_x)
+        y = round(cell['baseline_y'] - probe_y)
         outlined_style = replace(style, stroke_width_px=16)
         outlined_cell = ir_for(binary, (track, outlined_style))['skia_layout']['lines'][0]['cells'][0]
-        outlined_x = round(outlined_cell['origin_x'] + 23.5)
-        outlined_y = round(outlined_cell['baseline_y'] - 9)
+        outlined_x = round(outlined_cell['origin_x'] + probe_x)
+        outlined_y = round(outlined_cell['baseline_y'] - probe_y)
         with SkiaRendererProcess(binary, selection=selection(target)) as process:
             process.configure(track, style, width=640, height=360, fps=60)
             plain, _ = collect(process, [800])
             process.configure(track, outlined_style, width=640, height=360, fps=60)
             outlined, _ = collect(process, [800], generation=2)
         assert plain[0][y, x, 3] == 0
-        assert tuple(outlined[0][outlined_y, outlined_x]) == (0, 0, 0, 255)
+        if closed:
+            assert tuple(outlined[0][outlined_y, outlined_x]) == (0, 0, 0, 255)
+        else:
+            assert outlined[0][outlined_y, outlined_x, 3] == 0
     finally:
         QFontDatabase.removeApplicationFont(font_id)
         clear_font_weight_cache()
