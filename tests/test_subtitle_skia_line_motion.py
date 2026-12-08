@@ -1613,29 +1613,42 @@ def test_volume_utopia_exit_treats_all_columns_as_one_finished_signal(binary, pr
         assert columns[4][1].size == columns[5][1].size == 0
 
 
-def test_volume_character_fade_exit_uses_one_clock_for_all_columns(binary, project):
+@pytest.mark.parametrize('exit_anim', ['char_fade', 'char_drip', 'spin_flip'])
+def test_volume_character_exit_leaves_with_the_first_cell(binary, project, exit_anim):
+    """All columns share one clock, and it is the leading cell's: the group must not outlive the text before it."""
     from test_subtitle_skia_outline_ruby import render_skia
     from test_subtitle_skia_static_glow import assert_glow_parity
 
     track, style = project
     line, = track.lines
     track = replace(track, lines=[replace(line, display_start_override_ms=0, display_end_override_ms=2750)])
-    style = replace(style, entry_anim='none', exit_anim='char_fade', exit_fade_ms=600,
+    style = replace(style, entry_anim='none', exit_anim=exit_anim, exit_fade_ms=600,
                     volume_enabled=True, volume_appearance_mode='custom', volume_column_count=3,
                     volume_column_spacing=12, volume_fill_color='#FF00FF',
                     volume_overlay_fill_color='#FF00FF', volume_duration_ms=1200,
                     volume_stroke_width=0, volume_flash_times=0)
-    times = (2200, 2650)
-    gpu, raster = render_skia(binary, ir_for(binary, (track, style)), times)
-    assert_glow_parity(times, None, gpu, raster, 'volume_char_fade_group_exit')
-    for before, during in ((gpu[0], gpu[1]), (raster[0], raster[1])):
+    ir = ir_for(binary, (track, style))
+    cells = len(ir['skia_layout']['lines'][0]['cells'])
+    # The text staggers its 250ms exits by 350 / (cells - 1) ms; the first cell ends first.
+    first_end = 2750 - 350 // (cells - 1) * (cells - 1)
+    times = (2100, first_end - 100, first_end + 50)
+    gpu, raster = render_skia(binary, ir, times)
+    assert_glow_parity(times, None, gpu, raster, ('volume_character_group_exit', exit_anim))
+    split = round(ir['skia_layout']['lines'][0]['volume_signal_anchor'][0])
+    for before, during, after in (gpu, raster):
         mask = np.all(before[..., :3] == [255, 0, 255], axis=-1)
         occupied = np.flatnonzero(mask.any(axis=0))
         groups = np.split(occupied, np.flatnonzero(np.diff(occupied) > 1) + 1)
         assert len(groups) == 3
-        ratios = [during[:, group, 3].sum() / before[:, group, 3].sum() for group in groups]
-        assert all(.25 < ratio < .55 for ratio in ratios)
-        assert max(ratios) - min(ratios) < .1
+        if exit_anim == 'char_fade':
+            ratios = [during[:, group, 3].sum() / before[:, group, 3].sum() for group in groups]
+            assert all(.25 < ratio < .55 for ratio in ratios)
+            assert max(ratios) - min(ratios) < .1
+        else:
+            assert np.all(during[..., :3] == [255, 0, 255], axis=-1).any()
+        # The first cell has gone while later cells are still on screen: so has the group.
+        assert not np.all(after[:, :split, :3] == [255, 0, 255], axis=-1).any()
+        assert after[:, split:, 3].any()
 
 
 def test_volume_geometric_exit_finishes_all_columns_together(binary, project):

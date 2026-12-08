@@ -11,16 +11,18 @@ struct SignalTransition {
     const UtopiaTransition& utopia;
     std::optional<float> lineCenter;
     int startMs, endMs;
+    // Lyric cells the character exit staggers over; the volume group leaves with the first.
+    int cellCount = 1;
 
     CharacterTransformState volumeAt(int time, int index, int count, float x, float y,
                                      const CharacterPivot& groupPivot, std::int64_t doneMs) const {
         // Filling and entry stay per bar; every exit uses the whole group as one character.
-        auto group = fade;
-        const int fadeSide = group.side(time, startMs, endMs);
-        if (fadeSide > 0) {
-            group.delay = 0;
-            return characterTransformAt(group, time, startMs, endMs, 0, 1, groupPivot);
-        }
+        // The group sits before the first lyric cell, so it leaves on that cell's clock
+        // (as the geometric exits below do). Ending with the last cell left it lit
+        // after the leading text had gone.
+        const int fadeSide = fade.side(time, startMs, endMs);
+        if (fadeSide > 0)
+            return characterTransformAt(fade, time, startMs, endMs, 0, std::max(cellCount, 1), groupPivot);
         if (fadeSide < 0) return at(time, index, count, x, y);
         if (geometry.exitMs > 0 && time >= geometry.exitStart(endMs))
             return geometry.at(time, startMs, endMs, 0, 1, groupPivot, lineCenter);
