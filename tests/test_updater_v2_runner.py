@@ -13,6 +13,7 @@ from pathlib import Path
 
 import pytest
 
+from krok_helper.updater_app import v2_bridge
 from krok_helper.updater_v2 import discovery as D, install, manifest as M, runner
 from tests.updater_v2_fixtures import (
     build_release,
@@ -85,7 +86,7 @@ def _stub(parsed, base: str):
         manifest_asset="KaraokeStudio-windows-v2.json",
         signature_asset="KaraokeStudio-windows-v2.json.sig",
     )
-    return D.legacy_stub(discovery)
+    return v2_bridge.legacy_stub(discovery)
 
 
 def test_runner_installs_delta_and_writes_local_manifest(release, tmp_path, monkeypatch):

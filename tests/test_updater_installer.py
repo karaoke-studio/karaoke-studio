@@ -104,6 +104,7 @@ def test_launch_updater_uses_temp_cwd_and_fresh_pyinstaller_environment(
         return FakeProcess()
 
     fonts = ("A Font With Spaces", "日本語フォント")
+    monkeypatch.delenv("KROK_UPDATE_FULL_ONLY_TAG", raising=False)
     plan = _plan(
         app_dir=app_dir,
         asset_name="KaraokeStudio-linux.zip",
@@ -160,7 +161,7 @@ def test_standalone_full_fallbacks_when_v2_manifest_is_missing(monkeypatch):
     assert not calls
     assert os.environ[v2_discovery.FULL_ONLY_TAG_ENV] == plan.target_tag
 
-    monkeypatch.delenv(v2_discovery.FULL_ONLY_TAG_ENV)
+    os.environ.pop(v2_discovery.FULL_ONLY_TAG_ENV, None)
     assert standalone._try_fetch_manifest_workbench(args, None) is None
     assert len(calls) == 1
     assert v2_discovery.FULL_ONLY_TAG_ENV not in os.environ

@@ -6,7 +6,6 @@ import logging
 import os
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
 
 from krok_helper.updater import http_client
 
@@ -180,30 +179,6 @@ def discover(args, log: logging.Logger) -> Discovery:
     raise DiscoveryError("not_found: 没有可用的下载源")
 
 
-def legacy_stub(discovery: Discovery) -> dict[str, Any]:
-    """Adapt a v2 manifest into the legacy shape consumed by SUG's run loop."""
-    manifest = discovery.manifest
-    import hashlib
-
-    manifest_sha = hashlib.sha256(discovery.raw).hexdigest().lower()
-    return {
-        "schema": 1,
-        "version": manifest.version,
-        "parts": {
-            "v2": {
-                "asset": discovery.manifest_asset,
-                "sha256": manifest_sha,
-                "size": len(discovery.raw),
-                "targets": [],
-            }
-        },
-        "full": {"asset": manifest.full.asset, "sha256": manifest.full.sha256, "size": manifest.full.size},
-        "_v2": discovery,
-        "_url_prefix": discovery.prefix,
-        "_source_id": discovery.source_id,
-    }
-
-
 __all__ = [
     "V2_MANIFEST_SUFFIX",
     "V2_SIGNATURE_SUFFIX",
@@ -214,5 +189,4 @@ __all__ = [
     "manifest_asset_name",
     "local_version_from_env",
     "discover",
-    "legacy_stub",
 ]

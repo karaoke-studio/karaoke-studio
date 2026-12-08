@@ -63,10 +63,12 @@ def _args(base: str):
 
 
 def test_discover_returns_signed_manifest_and_stub(served) -> None:
+    from krok_helper.updater_app import v2_bridge
+
     _dist, base = served
     found = D.discover(_args(base), logging.getLogger("t"))
     assert found.manifest.version == "4.5.2"
-    stub = D.legacy_stub(found)
+    stub = v2_bridge.legacy_stub(found)
     assert stub["schema"] == 1
     assert stub["_v2"] is found
     assert stub["parts"]["v2"]["sha256"]

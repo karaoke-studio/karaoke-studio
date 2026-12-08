@@ -54,6 +54,7 @@ def pyinstaller_args(*, clean: bool = False) -> list[str]:
         # Updater self-update (docs/auto_update.md §8.4): version constant and the
         # handoff module are imported lazily, so pin them explicitly.
         "--hidden-import=krok_helper.updater_v2.self_update",
+        "--hidden-import=krok_helper.updater_app.v2_bridge",
         "--hidden-import=krok_helper.updater_app.version",
         "--hidden-import=PyQt6.QtCore",
         "--hidden-import=PyQt6.QtGui",
