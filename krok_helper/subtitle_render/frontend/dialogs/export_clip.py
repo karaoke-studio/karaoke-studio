@@ -4,18 +4,23 @@ from __future__ import annotations
 
 from dataclasses import replace
 from pathlib import Path
+from queue import Empty, Queue
+import subprocess
+import tempfile
+from threading import Event, Thread
 
 from PyQt6.QtCore import QElapsedTimer, QPointF, QRectF, QTimer, Qt, pyqtSignal as Signal
-from PyQt6.QtGui import QColor, QPainter, QPen, QPolygonF
-from PyQt6.QtWidgets import QHBoxLayout, QVBoxLayout, QWidget
+from PyQt6.QtGui import QColor, QImage, QPainter, QPen, QPixmap, QPolygonF
+from PyQt6.QtWidgets import QHBoxLayout, QLabel, QStackedWidget, QVBoxLayout, QWidget
 from qfluentwidgets import BodyLabel, CaptionLabel, LineEdit, PrimaryPushButton, PushButton, SpinBox, StrongBodyLabel
 
 from krok_helper.errors import ProcessingError
+from krok_helper.ffmpeg import find_tool
 from krok_helper.qfluent_compat import ModelessDialog
 from krok_helper.qt_ui_font import windows_ui_font
 from krok_helper.subtitle_render.domain.frame_rate import frame_count, frame_rate, frame_timestamp
 from krok_helper.subtitle_render.engine.export.export_range import resolve_export_range
-from krok_helper.subtitle_render.engine.export.render_job import RenderJob, is_png_sequence
+from krok_helper.subtitle_render.engine.export.render_job import OUTPUT_FORMAT_MP4, RenderJob, is_png_sequence
 from krok_helper.subtitle_render.engine.export.render_job_policy import resolve_duration_ms, resolve_roll_timeline, resolved_background
 from krok_helper.subtitle_render.frontend.preview.player_window import AspectRatioBox
 from krok_helper.subtitle_render.frontend.preview.playback import PlaybackController
@@ -29,6 +34,31 @@ def format_clip_time(ms: int) -> str:
     minutes, seconds = divmod(seconds, 60)
     hours, minutes = divmod(minutes, 60)
     return f"{hours:02}:{minutes:02}:{seconds:02}.{millis:03}"
+
+
+def _render_mp4_proof_frame(job: RenderJob, frame: int, ffmpeg_dir: Path | None,
+                            cancelled: Event) -> bytes:
+    """Encode and decode one output frame with the selected MP4 settings."""
+    from krok_helper.subtitle_render.engine.renderer import render_subtitle_video
+
+    start = frame_timestamp(frame, job.fps)
+    stop = min(frame_timestamp(frame + 1, job.fps), resolve_duration_ms(job))
+    with tempfile.TemporaryDirectory(prefix="krok-color-proof-") as directory:
+        output = Path(directory) / "frame.mp4"
+        proof_job = replace(job, output_path=output, output_format=OUTPUT_FORMAT_MP4,
+                            include_audio=False, export_start_ms=start, export_end_ms=stop)
+        render_subtitle_video(proof_job, ffmpeg_dir=ffmpeg_dir,
+                              should_cancel=cancelled.is_set)
+        if cancelled.is_set():
+            return b""
+        decoded = subprocess.run(
+            [find_tool("ffmpeg", ffmpeg_dir), "-v", "error", "-i", str(output),
+             "-frames:v", "1", "-f", "image2pipe", "-vcodec", "png", "-"],
+            capture_output=True, timeout=30,
+        )
+        if decoded.returncode or not decoded.stdout:
+            raise RuntimeError(decoded.stderr.decode("utf-8", errors="replace"))
+        return decoded.stdout
 
 
 def parse_clip_time(text: str) -> int:
@@ -233,13 +263,21 @@ class ClipRangeBar(QWidget):
 
 
 class ExportClipDialog(WorkflowLanguageMixin, ModelessDialog):
-    def __init__(self, job: RenderJob, *, position_ms=0, previous_range=None, gpu_preview=True, parent=None):
+    def __init__(self, job: RenderJob, *, position_ms=0, previous_range=None, gpu_preview=True,
+                 ffmpeg_dir: Path | None = None, parent=None):
         super().__init__(parent)
         bind(self.setWindowTitle, "导出片段")
         self.setObjectName("ExportClipDialog")
         themed(self, lambda: f"#ExportClipDialog {{ background: {palette().shell_bg}; }}")
         self.resize(820, 720)
         self.job = job
+        self._ffmpeg_dir = ffmpeg_dir
+        self._proof_cancel = Event()
+        self._proof_result: Queue[tuple[bytes, str]] = Queue(maxsize=1)
+        self._proof_thread: Thread | None = None
+        self._proof_timer = QTimer(self)
+        self._proof_timer.setInterval(50)
+        self._proof_timer.timeout.connect(self._poll_proof_frame)
         self.duration_ms = resolve_duration_ms(job)
         self.total_frames = frame_count(self.duration_ms, job.fps)
         self._name_edited = False
@@ -265,7 +303,13 @@ class ExportClipDialog(WorkflowLanguageMixin, ModelessDialog):
         layout.addWidget(caption(StrongBodyLabel("导出片段", self)))
         self.preview = PreviewPanel(self)
         self.preview.setAcceptDrops(False)
-        layout.addWidget(AspectRatioBox(self.preview, aspect_ratio=job.width / job.height), 1)
+        self.proof_image = QLabel(self)
+        self.proof_image.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.proof_image.setScaledContents(True)
+        self.proof_stack = QStackedWidget(self)
+        self.proof_stack.addWidget(self.preview)
+        self.proof_stack.addWidget(self.proof_image)
+        layout.addWidget(AspectRatioBox(self.proof_stack, aspect_ratio=job.width / job.height), 1)
         # Keep the established single-player video path, with its audio output
         # detached. No transport widget or independent audio source is loaded.
         self._picture_player = PlaybackController(self)
@@ -321,8 +365,14 @@ class ExportClipDialog(WorkflowLanguageMixin, ModelessDialog):
             button = caption(PushButton(text, self))
             button.clicked.connect(lambda _=False, d=delta: self._step_preview(d))
             audition_row.addWidget(button)
+        self.proof_button = caption(PushButton("预览 MP4 成片帧", self))
+        self.proof_button.setEnabled(job.output_format == OUTPUT_FORMAT_MP4)
+        self.proof_button.clicked.connect(self._toggle_proof_frame)
+        audition_row.addWidget(self.proof_button)
         audition_row.addStretch(1)
         layout.addLayout(audition_row)
+        self.proof_status = CaptionLabel("", self)
+        layout.addWidget(self.proof_status)
         name_row = QHBoxLayout()
         name_row.addWidget(caption(BodyLabel("输出名称", self)))
         self.name_edit = LineEdit(self)
@@ -422,6 +472,63 @@ class ExportClipDialog(WorkflowLanguageMixin, ModelessDialog):
     def _step_preview(self, delta):
         self._seek_frame(round(self._position_ms * frame_rate(self.job.fps) / 1000) + delta)
 
+    def _toggle_proof_frame(self):
+        if self.proof_stack.currentIndex() == 1:
+            self._hide_proof_frame()
+            return
+        if self._proof_thread is not None and self._proof_thread.is_alive():
+            return
+        self._stop_audition()
+        frame = max(0, min(round(self._position_ms * frame_rate(self.job.fps) / 1000),
+                           self.total_frames - 1))
+        self._proof_cancel = Event()
+        self._proof_result = Queue(maxsize=1)
+        self.proof_button.setEnabled(False)
+        bind(self.proof_status.setText, "正在生成 MP4 成片帧…")
+        job = self.job
+        ffmpeg_dir = self._ffmpeg_dir
+        cancelled = self._proof_cancel
+        result_queue = self._proof_result
+
+        def render() -> None:
+            try:
+                result = (_render_mp4_proof_frame(job, frame, ffmpeg_dir, cancelled), "")
+            except Exception as exc:  # noqa: BLE001
+                result = (b"", str(exc))
+            result_queue.put(result)
+
+        self._proof_thread = Thread(target=render, name="krok-mp4-proof", daemon=True)
+        self._proof_thread.start()
+        self._proof_timer.start()
+
+    def _poll_proof_frame(self):
+        try:
+            data, error = self._proof_result.get_nowait()
+        except Empty:
+            return
+        self._proof_timer.stop()
+        if self._shutdown:
+            return
+        self.proof_button.setEnabled(True)
+        if error:
+            bind(self.proof_status.setText, "无法生成成片帧：{error}", error=error)
+            return
+        image = QImage.fromData(data, "PNG")
+        if image.isNull():
+            bind(self.proof_status.setText, "无法读取成片帧")
+            return
+        self.proof_image.setPixmap(QPixmap.fromImage(image))
+        self.proof_stack.setCurrentIndex(1)
+        bind(self.proof_button.setText, "返回实时预览")
+        bind(self.proof_status.setText, "当前显示 MP4 编码后画面")
+
+    def _hide_proof_frame(self):
+        if self.proof_stack.currentIndex() != 1:
+            return
+        self.proof_stack.setCurrentIndex(0)
+        bind(self.proof_button.setText, "预览 MP4 成片帧")
+        self.proof_status.setText("")
+
     def _audition(self):
         if self._auditioning:
             self._stop_audition()
@@ -445,6 +552,8 @@ class ExportClipDialog(WorkflowLanguageMixin, ModelessDialog):
             bind(self.audition.setText, "预览片段")
 
     def _set_preview_time(self, ms, *, seek=False):
+        if hasattr(self, "proof_stack"):
+            self._hide_proof_frame()
         self._position_ms = ms
         if seek:
             self.preview.seek(ms)
@@ -486,6 +595,8 @@ class ExportClipDialog(WorkflowLanguageMixin, ModelessDialog):
         if self._shutdown:
             return
         self._shutdown = True
+        self._proof_cancel.set()
+        self._proof_timer.stop()
         self._stop_audition()
         self.preview.set_playing(False)
         self.preview.set_roll_plan(None)

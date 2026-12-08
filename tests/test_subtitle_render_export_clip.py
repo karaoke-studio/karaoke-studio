@@ -91,10 +91,48 @@ def test_open_clip_retranslates_without_changing_range_name_or_preview(qapp, tmp
             qapp.sendEvent(dialog, QEvent(QEvent.Type.LanguageChange))
             assert dialog.windowTitle() == localization.tr("RenderWorkflow", "导出片段") != "导出片段"
             assert dialog.audition.text() == localization.tr("RenderWorkflow", "停止预览")
+            assert dialog.proof_button.text() == localization.tr("RenderWorkflow", "预览 MP4 成片帧")
             assert dialog._auditioning
             assert dialog.range_ms == (600, 1400)
             assert dialog.output_path() == tmp_path / "导出片段"
             assert dialog.path_label.text() == localization.tr("RenderWorkflow", "输出位置：{path}").format(path=dialog.output_path())
+    finally:
+        dialog.shutdown()
+        dialog.close()
+
+
+def test_mp4_proof_frame_switches_back_to_live_preview(qapp, tmp_path, monkeypatch):
+    from PyQt6.QtCore import QBuffer, QByteArray, QIODevice
+    from krok_helper.subtitle_render.frontend.dialogs import export_clip
+
+    image = QImage(16, 9, QImage.Format.Format_RGB32)
+    image.fill(QColor("#308060"))
+    data = QByteArray()
+    buffer = QBuffer(data)
+    assert buffer.open(QIODevice.OpenModeFlag.WriteOnly)
+    assert image.save(buffer, "PNG")
+    buffer.close()
+    requested = []
+
+    def proof(job, frame, ffmpeg_dir, cancelled):
+        requested.append((frame, job.output_format, cancelled.is_set()))
+        return bytes(data)
+
+    monkeypatch.setattr(export_clip, "_render_mp4_proof_frame", proof)
+    dialog = ExportClipDialog(replace(_job(tmp_path), output_format="mp4"),
+                              position_ms=500, gpu_preview=False)
+    try:
+        dialog._toggle_proof_frame()
+        for _ in range(30):
+            qapp.processEvents()
+            if dialog.proof_stack.currentIndex() == 1:
+                break
+            QTest.qWait(20)
+        assert requested == [(5, "mp4", False)]
+        assert dialog.proof_stack.currentIndex() == 1
+        assert not dialog.proof_image.pixmap().isNull()
+        dialog._step_preview(1)
+        assert dialog.proof_stack.currentIndex() == 0
     finally:
         dialog.shutdown()
         dialog.close()

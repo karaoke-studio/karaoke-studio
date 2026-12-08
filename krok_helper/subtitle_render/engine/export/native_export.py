@@ -252,7 +252,7 @@ def iter_native_rgba_frames_at_times(
     """Yield RGBA frames for explicit timestamps. A borrowed frame expires on resume.
 
     ``pixel_format="yuva420p"`` makes the sidecar convert each frame to planar
-    YUVA 4:2:0 (BT.601 limited) for an MP4 that blends in 4:2:0.
+    YUVA 4:2:0 (BT.709 limited) for an MP4 that blends in 4:2:0.
 
     ``threads`` (or ``KROK_SUBTITLE_NATIVE_EXPORT_THREADS``) fixes the number
     of sidecar render workers; otherwise it is tuned between ranges.

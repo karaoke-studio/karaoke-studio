@@ -12898,7 +12898,8 @@ class SubtitleRenderWindow(QWidget):
         dialog = ExportClipDialog(
             job, position_ms=self._transport_bar.current_time_ms,
             previous_range=self._export_clip_range,
-            gpu_preview=self._gpu_preview_check.isChecked(), parent=self,
+            gpu_preview=self._gpu_preview_check.isChecked(),
+            ffmpeg_dir=self._resolve_ffmpeg_dir(), parent=self,
         )
         self._export_clip_dialog = dialog
         # All export entry points share the existing reentrancy guard. The

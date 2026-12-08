@@ -1351,7 +1351,15 @@ def test_build_render_command_overlay_format(tmp_path, output_format, rgb_compos
     command = build_render_command_contract("ffmpeg", job)
     fg = command[command.index("-filter_complex") + 1]
 
-    assert f"[bg][ov]overlay=0:0:format={expected}[v]" in fg
+    overlay_output = "[vraw]" if output_format == "mp4" else "[v]"
+    assert f"[bg][ov]overlay=0:0:format={expected}{overlay_output}" in fg
+    if output_format == "mp4":
+        assert "out_color_matrix=bt709:out_range=tv" in fg
+        assert "setparams=range=tv:colorspace=bt709:" in fg
+        assert "color_primaries=bt709:color_trc=bt709[v]" in fg
+        assert [command[command.index(flag) + 1] for flag in (
+            "-color_range", "-colorspace", "-color_primaries", "-color_trc"
+        )] == ["tv", "bt709", "bt709", "bt709"]
     # 4:2:0 blending takes planar YUVA from the sidecar; every other path stays RGBA.
     assert command[command.index("-pix_fmt") + 1] == ("yuva420p" if expected == "yuv420" else "rgba")
     assert ("[0:v:0]format=rgba," in fg) == (expected != "yuv420")

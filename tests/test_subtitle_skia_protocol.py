@@ -1130,13 +1130,13 @@ def test_cancel_and_reconfigure_remain_usable(binary):
 
 
 def _reference_yuva420(rgba):
-    """BT.601 limited YUVA 4:2:0 with 2x2-mean chroma, in the sidecar's integer arithmetic."""
+    """BT.709 limited YUVA 4:2:0 with 2x2-mean chroma, in the sidecar's integer arithmetic."""
     r, g, b, a = (rgba[..., i].astype(np.int64) for i in range(4))
-    y = ((66 * r + 129 * g + 25 * b + 128) >> 8) + 16
+    y = ((47 * r + 157 * g + 16 * b + 128) >> 8) + 16
     def chroma(cr, cg, cb):
         total = (cr * r + cg * g + cb * b).reshape(r.shape[0] // 2, 2, r.shape[1] // 2, 2).sum(axis=(1, 3))
         return np.clip((total + (128 << 10) + 512) >> 10, 0, 255)
-    planes = [y, chroma(-38, -74, 112), chroma(112, -94, -18), a]
+    planes = [y, chroma(-26, -86, 112), chroma(112, -102, -10), a]
     return b"".join(plane.astype(np.uint8).tobytes() for plane in planes)
 
 
@@ -1311,8 +1311,9 @@ def export_ffmpeg(tmp_path):
 
 @pytest.mark.real_skia
 @pytest.mark.parametrize("gpu,missing_loader", [(True, False), (False, False), (True, True)])
+@pytest.mark.parametrize("rgb_composite", [False, True], ids=["yuv_composite", "rgb_composite"])
 def test_product_export_short_mp4_uses_skia(binary, monkeypatch, tmp_path, supported_project, gpu, missing_loader,
-                                            *, side_track=None):
+                                            rgb_composite, *, side_track=None):
     from krok_helper.subtitle_render.engine import renderer
     from krok_helper.subtitle_render.engine.export.render_job import RenderJob
     from krok_helper.subtitle_render.domain.background import BackgroundSource
@@ -1324,11 +1325,26 @@ def test_product_export_short_mp4_uses_skia(binary, monkeypatch, tmp_path, suppo
     job = RenderJob(track, style, tmp_path / "unused", tmp_path / "p04.mp4", width=640, height=360,
                     background_source=BackgroundSource(kind="solid", color="#183048"), fps=60,
                     duration_ms=1500, include_audio=False, gpu_export_enabled=gpu, preset="ultrafast",
-                    extra_tracks=() if side_track is None else (side_track,))
+                    extra_tracks=() if side_track is None else (side_track,),
+                    rgb_composite=rgb_composite)
     logs = []
     result = renderer.render_subtitle_video(job, ffmpeg_dir=Path(ffmpeg).parent, logger=logs.append)
     assert any("Skia 字幕后端" in line and ("GPU" if gpu and not missing_loader else "Raster CPU") in line for line in logs)
     assert result.is_file() and result.stat().st_size > 1000
+    ffprobe = Path(ffmpeg).with_name("ffprobe" + Path(ffmpeg).suffix)
+    if ffprobe.is_file():
+        from json import loads
+
+        metadata = subprocess.run(
+            [ffprobe, "-v", "error", "-select_streams", "v:0", "-show_entries",
+             "stream=pix_fmt,color_range,color_space,color_transfer,color_primaries",
+             "-of", "json", str(result)], capture_output=True, text=True, timeout=10,
+        )
+        assert metadata.returncode == 0, metadata.stderr
+        assert loads(metadata.stdout)["streams"][0] == {
+            "pix_fmt": "yuv420p", "color_range": "tv", "color_space": "bt709",
+            "color_transfer": "bt709", "color_primaries": "bt709",
+        }
     decoded = subprocess.run([ffmpeg, "-v", "error", "-i", str(result), "-f", "rawvideo", "-pix_fmt", "rgb24", "-"],
                              capture_output=True, timeout=30)
     assert decoded.returncode == 0, decoded.stderr
@@ -1351,9 +1367,12 @@ def test_multitrack_product_preview_and_export(binary, monkeypatch, tmp_path, su
                    meta=replace(track.meta, offset_ms=100))
     style = replace(style, line_y_position='bottom', line_y_margin_px=80,
                     layouts=[LyricsLayout(layout_id='top', line_y_position='top', line_y_margin_px=80)])
-    check = (test_actual_g5_preview_uses_skia_even_when_gpu_off if surface == 'preview'
-             else test_product_export_short_mp4_uses_skia)
-    check(binary, monkeypatch, tmp_path, (track, style), gpu, False, side_track=side)
+    if surface == 'preview':
+        test_actual_g5_preview_uses_skia_even_when_gpu_off(
+            binary, monkeypatch, tmp_path, (track, style), gpu, False, side_track=side)
+    else:
+        test_product_export_short_mp4_uses_skia(
+            binary, monkeypatch, tmp_path, (track, style), gpu, False, False, side_track=side)
 
 
 def transparent_sequence_job(tmp_path, project, *, gpu):

@@ -164,6 +164,30 @@
       "Preview clip",
       "区間をプレビュー"
     ],
+    "预览 MP4 成片帧": [
+      "Preview encoded MP4 frame",
+      "MP4のエンコード後のフレームをプレビュー"
+    ],
+    "正在生成 MP4 成片帧…": [
+      "Generating encoded MP4 frame…",
+      "MP4のエンコード後のフレームを生成中…"
+    ],
+    "无法生成成片帧：{error}": [
+      "Cannot generate encoded frame: {error}",
+      "エンコード後のフレームを生成できません: {error}"
+    ],
+    "无法读取成片帧": [
+      "Cannot read encoded frame",
+      "エンコード後のフレームを読み込めません"
+    ],
+    "返回实时预览": [
+      "Return to live preview",
+      "リアルタイムプレビューに戻る"
+    ],
+    "当前显示 MP4 编码后画面": [
+      "Showing the encoded MP4 frame",
+      "MP4のエンコード後のフレームを表示中"
+    ],
     "上一帧": [
       "Previous frame",
       "前のフレーム"

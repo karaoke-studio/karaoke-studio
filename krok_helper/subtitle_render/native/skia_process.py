@@ -65,7 +65,7 @@ def skia_qml_import_dir(binary: Path) -> Path:
 
 # The sidecar and this client ship from one source tree. Any change to the IR,
 # measurement or frame protocol bumps this single version on both sides.
-SKIA_PROTOCOL = 32
+SKIA_PROTOCOL = 33
 
 
 class SkiaSidecarProcess(SidecarProcess):

@@ -16,8 +16,8 @@
 
 namespace krok::subtitle::native::commands {
 namespace {
-// Straight RGBA -> planar YUVA 4:2:0 (BT.601 limited range, the matrix FFmpeg
-// assumes for untagged yuva420p). Chroma is the plain mean of each 2x2 block,
+// Straight RGBA -> planar YUVA 4:2:0 (BT.709 limited range). Chroma is the
+// plain mean of each 2x2 block,
 // alpha keeps full resolution. Width and height must be even.
 void rgbaToYuva420(const std::uint8_t* rgba, std::size_t stride, int width, int height, std::uint8_t* out) {
     const std::size_t lumaBytes = std::size_t(width) * height;
@@ -49,7 +49,7 @@ void rgbaToYuva420(const std::uint8_t* rgba, std::size_t stride, int width, int 
         for (int r = 0; r < 2; ++r)
             for (int x = 0; x < width; ++x) {
                 const std::uint8_t* p = rows[r] + x * 4;
-                yRows[r][x] = std::uint8_t(((66 * p[0] + 129 * p[1] + 25 * p[2] + 128) >> 8) + 16);
+                yRows[r][x] = std::uint8_t(((47 * p[0] + 157 * p[1] + 16 * p[2] + 128) >> 8) + 16);
                 aRows[r][x] = p[3];
             }
         for (int cx = 0; cx < chromaWidth; ++cx) {
@@ -57,8 +57,8 @@ void rgbaToYuva420(const std::uint8_t* rgba, std::size_t stride, int width, int 
             for (int r = 0; r < 2; ++r)
                 for (int dx = 0; dx < 2; ++dx) {
                     const std::uint8_t* p = rows[r] + (cx * 2 + dx) * 4;
-                    u += -38 * p[0] - 74 * p[1] + 112 * p[2];
-                    v += 112 * p[0] - 94 * p[1] - 18 * p[2];
+                    u += -26 * p[0] - 86 * p[1] + 112 * p[2];
+                    v += 112 * p[0] - 102 * p[1] - 10 * p[2];
                 }
             // Sum of four pixels scaled by 256: divide by 1024 with rounding, around 128.
             uRow[cx] = std::uint8_t(std::clamp((u + (128 << 10) + 512) >> 10, 0, 255));
@@ -163,7 +163,7 @@ void SkiaFrames::range(RenderBackend& backend, const QJsonObject& request, runti
         out.insert("t_ms", timestamps[index]);
         out.insert("origin", "top_left");
         out.insert("alpha_type", bgra ? "premultiplied" : "straight");
-        out.insert("color_space", yuva ? "bt601_limited" : "srgb");
+        out.insert("color_space", yuva ? "bt709_limited" : "srgb");
         out.insert("render_ms", stored[index].renderMs);
         out.insert("readback_ms", stored[index].readbackMs);
         out.insert("workers", workers);

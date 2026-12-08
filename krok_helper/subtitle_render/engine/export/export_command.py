@@ -692,6 +692,16 @@ def background_graph(
         graph = graph.replace("[bg];", "[bgfull];")
         graph += (f"[bgfull]trim=start_frame={selected.start}:end_frame={selected.stop},"
                   "setpts=PTS-STARTPTS[bg];")
+    if job.output_format == OUTPUT_FORMAT_MP4:
+        # Normalize the matrix and range of every background variant (including
+        # roll segments) to the subtitle pipe's limited BT.709 YUV target.
+        # Primaries and transfer remain the SDR BT.709 output assumption.
+        graph = graph.replace("[bg];", "[bgraw];")
+        graph += (
+            "[bgraw]scale=iw:ih:out_color_matrix=bt709:out_range=tv,"
+            "format=yuv420p,setparams=range=tv:colorspace=bt709:"
+            "color_primaries=bt709:color_trc=bt709[bg];"
+        )
     return graph, inputs
 
 
@@ -922,12 +932,26 @@ def build_render_command(
     output_seconds = selected.duration_seconds if selected else duration_seconds
     roll_plan = resolve_roll_timeline(job)
     pipe_w, pipe_h = job.width, job.height
+    mp4 = job.output_format == OUTPUT_FORMAT_MP4
     filter_graph = (
         background_graph(job, duration_seconds, roll_plan)[0]
         + ("[0:v:0]setpts=PTS-STARTPTS[ov];" if subtitle_pipe_format(job) == "yuva420p"
            else "[0:v:0]format=rgba,setpts=PTS-STARTPTS[ov];")
-        + f"[bg][ov]overlay=0:0:format={overlay_format(job)}[v]"
+        + f"[bg][ov]overlay=0:0:format={overlay_format(job)}"
+        + ("[vraw]" if mp4 else "[v]")
     )
+    if mp4:
+        # The YUV pipe and background are both BT.709 limited before overlay.
+        # Tag the filtered frame too: output-only -colorspace can leave H.264's
+        # matrix unspecified when overlay has dropped the input frame metadata.
+        filter_graph += (
+            ";[vraw]"
+            + ("scale=iw:ih:out_color_matrix=bt709:out_range=tv,"
+               if job.rgb_composite else "")
+            + "format=yuv420p,"
+            "setparams=range=tv:colorspace=bt709:"
+            "color_primaries=bt709:color_trc=bt709[v]"
+        )
     video_label = "[v]"
     if preview_image_path is not None:
         preview_width = resolved_preview_width(job.width, preview_width)
@@ -1072,6 +1096,12 @@ def build_render_command(
         # 不接受（也不应该）再传 -pix_fmt。
         if not vaapi_mode:
             command.extend(["-pix_fmt", "yuv420p"])
+        command.extend([
+            "-color_range", "tv",
+            "-colorspace", "bt709",
+            "-color_primaries", "bt709",
+            "-color_trc", "bt709",
+        ])
         if has_output_audio:
             command.extend(["-c:a", "aac", "-b:a", "192k"])
         command.extend(["-movflags", "+faststart", str(job.output_path)])
