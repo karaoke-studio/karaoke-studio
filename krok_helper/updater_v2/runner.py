@@ -22,7 +22,7 @@ from .install import (
     write_local_manifests,
 )
 from .manifest import ChainError, ManifestError, Hop, plan_chain, safe_relative_path
-from .net import candidates_for_asset, download_verified
+from .net import candidates_for_asset, download_verified, proxies_for
 from .patch import (
     DeltaError,
     apply_delta_pack,
@@ -44,18 +44,6 @@ class V2Abort(RuntimeError):
     def __init__(self, code: int, message: str):
         super().__init__(message)
         self.code = code
-
-
-def _local_version(stub: dict, app_dir: Path, internal_name: str) -> str:
-    value = discovery_module.local_version_from_env()
-    if value:
-        return value
-    local = read_local_v2_manifest(app_dir, internal_name)
-    if local and isinstance(local.get("version"), str):
-        return local["version"]
-    from krok_helper.config import APP_VERSION
-
-    return APP_VERSION
 
 
 def _free_bytes(path: Path) -> int:
@@ -104,7 +92,7 @@ def _verify_hop_manifest(
         dest,
         candidates,
         entry.manifest_sha256,
-        proxies=({"http": args.proxy_url, "https": args.proxy_url} if getattr(args, "proxy_url", "") else None),
+        proxies=proxies_for(str(getattr(args, "proxy_url", "") or "")),
         log=log,
     ):
         raise V2Abort(RC_V2_DOWNLOAD, f"链上中间清单下载失败：v{hop.to_version}")
@@ -137,7 +125,7 @@ def _apply_hop(
         dest,
         candidates,
         delta.sha256,
-        proxies=({"http": args.proxy_url, "https": args.proxy_url} if getattr(args, "proxy_url", "") else None),
+        proxies=proxies_for(str(getattr(args, "proxy_url", "") or "")),
         log=log,
         expected_size=delta.size,
     ):
@@ -171,7 +159,7 @@ def run_v2_update(args, stub: dict, work_dir: Path, log: logging.Logger) -> int:
         log.error("[v2] 清单版本 %s 与目标版本 %s 不一致", manifest.version, target_version)
         return RC_V2_REFUSED
 
-    local_version = _local_version(stub, app_dir, internal_name)
+    local_version = discovery_module.local_version(app_dir, internal_name)
     try:
         hops = plan_chain(manifest, local_version)
     except (ChainError, ManifestError) as exc:
@@ -252,7 +240,7 @@ def run_v2_update(args, stub: dict, work_dir: Path, log: logging.Logger) -> int:
         )
         return RC_V2_REFUSED
     try:
-        preflight_targets(app_dir, manifest, set(final_changed))
+        preflight_targets(app_dir, set(final_changed))
     except (InstallError, OSError) as exc:
         log.error("[v2] 安装目录预检失败：%s", exc)
         return RC_V2_VERIFY

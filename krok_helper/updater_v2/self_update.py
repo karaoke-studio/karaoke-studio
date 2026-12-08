@@ -32,11 +32,11 @@ import time
 import zipfile
 from pathlib import Path
 
-from .discovery import FULL_ONLY_TAG_ENV, MANIFEST_CACHE_ENV, Discovery, local_version_from_env
+from .discovery import FULL_ONLY_TAG_ENV, MANIFEST_CACHE_ENV, Discovery, local_version
+from .files import atomic_write
 from .hashing import sha256_bytes
-from .install import read_local_v2_manifest
 from .manifest import ChainError, Hop, ManifestError, plan_chain
-from .net import candidates_for_asset, download_verified
+from .net import candidates_for_asset, download_verified, proxies_for
 from .patch import DeltaError, apply_entry_bytes, find_entry, read_delta_pack
 
 #: Set on the re-executed child so it never tries to bootstrap itself again.
@@ -73,28 +73,9 @@ def needs_self_update(manifest) -> bool:
     return int(getattr(manifest, "updater_version", 0) or 0) > own_updater_version()
 
 
-def _local_version(app_dir: Path, internal_name: str) -> str:
-    value = local_version_from_env()
-    if value:
-        return value
-    local = read_local_v2_manifest(app_dir, internal_name)
-    if local and isinstance(local.get("version"), str):
-        return local["version"]
-    from krok_helper.config import APP_VERSION
-
-    return APP_VERSION
-
-
-def _proxies(args) -> dict[str, str] | None:
-    proxy_url = str(getattr(args, "proxy_url", "") or "")
-    return {"http": proxy_url, "https": proxy_url} if proxy_url else None
-
-
 def _download_hop_delta(hop: Hop, *, deltas_dir: Path, args, discovery: Discovery, log) -> Path:
     """Fetch one hop's delta pack into the runner's own cache directory."""
     delta = hop.delta
-    if delta is None:
-        raise DeltaError("链上缺少差分包")
     dest = deltas_dir / delta.asset
     candidates = candidates_for_asset(
         getattr(args, "urls", None) or [],
@@ -106,7 +87,7 @@ def _download_hop_delta(hop: Hop, *, deltas_dir: Path, args, discovery: Discover
         dest,
         candidates,
         delta.sha256,
-        proxies=_proxies(args),
+        proxies=proxies_for(str(getattr(args, "proxy_url", "") or "")),
         log=log,
         expected_size=delta.size,
     ):
@@ -207,14 +188,8 @@ def write_manifest_cache(cache_dir: Path, tag: str, raw: bytes, signature: str) 
     """Persist the verified manifest so the child does not download it again."""
     cache_dir = Path(cache_dir)
     cache_dir.mkdir(parents=True, exist_ok=True)
-    for suffix, payload, encoding in ((".json", raw, None), (".sig", signature, "ascii")):
-        path = cache_dir / f"{tag}{suffix}"
-        temporary = path.with_name(path.name + ".tmp")
-        if encoding is None:
-            temporary.write_bytes(payload)
-        else:
-            temporary.write_text(payload, encoding=encoding)
-        os.replace(temporary, path)
+    for suffix, payload, encoding in ((".json", raw, "utf-8"), (".sig", signature, "ascii")):
+        atomic_write(cache_dir / f"{tag}{suffix}", payload, encoding=encoding)
     return cache_dir
 
 
@@ -282,7 +257,7 @@ def build_updater_bytes_from_full(
         dest,
         candidates,
         manifest.full.sha256,
-        proxies=_proxies(args),
+        proxies=proxies_for(str(getattr(args, "proxy_url", "") or "")),
         log=log,
         expected_size=manifest.full.size,
     ):
@@ -331,7 +306,7 @@ def try_self_update(*, found, args, app_dir: Path, work_dir: Path, log) -> int |
     deltas_dir.mkdir(parents=True, exist_ok=True)
     hops: list[Hop] = []
     try:
-        hops = plan_chain(manifest, _local_version(app_dir, getattr(args, "internal_name", "_internal")))
+        hops = plan_chain(manifest, local_version(app_dir, getattr(args, "internal_name", "_internal")))
     except (ChainError, ManifestError) as exc:
         log.info("[self-update] 无法规划版本链，改从全量包取 Updater：%s", exc)
     data: bytes | None = None

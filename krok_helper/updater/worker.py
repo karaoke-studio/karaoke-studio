@@ -200,11 +200,6 @@ def _parse_cnb_index(payload: dict[str, Any]) -> LatestRelease:
     return replace(release, recent_releases=_parse_history(history) if isinstance(history, list) else [])
 
 
-def _proxies_for(settings: UpdaterSettings) -> dict[str, str] | None:
-    _session, proxies = requests_session_for_proxy(settings.proxy_mode, settings.proxy_manual_url)
-    return proxies
-
-
 def probe_github_connectivity(proxy_mode: str, proxy_manual_url: str = "") -> tuple[bool, str]:
     """Test GitHub reachability without treating API rate limiting as a network failure."""
 
