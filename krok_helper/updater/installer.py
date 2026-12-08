@@ -14,6 +14,7 @@ from typing import Callable, Optional
 
 from krok_helper.config import APP_VERSION
 from krok_helper.updater import UI_FONT_FAMILIES_ENV
+from krok_helper.updater.backups import remove_path, stale_backup_paths
 from krok_helper.updater.progress_text import UpdateStatus
 
 log = logging.getLogger(__name__)
@@ -108,39 +109,28 @@ def find_app_exe_name() -> str:
 def cleanup_update_residue() -> int:
     """主程序启动时兜底清理更新器遗留的 ``*.bak`` 备份，返回清理个数。
 
-    背景：增量更新把旧 target 改名 ``<target>.bak`` 后只做一次裸删除，被
-    杀软瞬时扫描或残留旧实例占着镜像时删除失败，且不影响更新成功；旧
+    背景：rename-first 安装把旧 target 改名 ``<target>.bak`` 后只做一次裸删除，
+    被杀软瞬时扫描或残留旧实例占着镜像时删除失败，且不影响更新成功；旧
     更新器的回收只覆盖 ``*.old`` 与「下次更新恰好包含同一文件」，用户实测
     ``Lin-K Lyrics.exe.bak`` 会永久残留。更新器侧已在成功拉起后统一兜底
-    （``updater_app._cleanup_part_backup_residue``），但把修复发给用户的
+    （``updater_app._cleanup_backup_residue``），但把修复发给用户的
     那次更新本身仍由旧更新器执行——主程序首次启动即回收，不依赖用户
     再次更新。
 
     仅 frozen 安装生效（开发仓库里的 ``*.bak`` 可能是手工备份，绝不能碰）；
-    只扫安装根目录与 ``_internal`` 顶层（增量 targets 的备份只会落在这两
+    只扫安装根目录与 ``_internal`` 顶层（安装 targets 的备份只会落在这两
     处）；仅当去掉 ``.bak`` 的同名本体存在时才删除。全程尽力而为，任何
-    异常吞掉，绝不影响启动。
+    异常吞掉，绝不影响启动。扫描与删除规则与更新器共用 ``backups``。
     """
     if not getattr(sys, "frozen", False):
         return 0
     cleaned = 0
     try:
-        root = find_app_dir()
-        internal = root / "_internal"
-        victims = list(root.glob("*.bak"))
-        if internal.is_dir():
-            victims.extend(internal.glob("*.bak"))
-        for victim in victims:
-            orig = victim.with_suffix("")
-            if not orig.exists():
+        for victim in stale_backup_paths(find_app_dir()):
+            if not victim.with_suffix("").exists():
                 continue
             try:
-                if victim.is_dir() and not victim.is_symlink():
-                    shutil.rmtree(str(victim), ignore_errors=True)
-                    if victim.exists():
-                        continue
-                else:
-                    victim.unlink()
+                remove_path(victim)
             except OSError as exc:
                 log.debug("清理更新残留 %s 失败: %s", victim, exc)
                 continue
