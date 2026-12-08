@@ -21,10 +21,7 @@ from krok_helper.subtitle_render.engine.layout.plan.skia_plan import prepare_ski
 from krok_helper.subtitle_render.engine.style.style_semantics import (
     effective_karaoke_colors, style_for_role_in_layout, uses_authored_decoration,
 )
-from krok_helper.subtitle_render.engine.text.skia_batch import TextMeasurementBatch, font_snapshot
-from krok_helper.subtitle_render.engine.text.font_slots import (
-    font_style_for_cell, is_n3_latin_text, main_script_stroke_style,
-)
+from krok_helper.subtitle_render.engine.text.skia_batch import font_snapshot
 from .render_ir import build_render_ir
 from .skia_ruby_ir import prepared_ruby_layout
 from .skia_ruby_paint_ir import ruby_decoration_kinds
@@ -293,63 +290,27 @@ def _signal_font_box(item, measured):
             max(float(run['descent']) for run in reference))
 
 
-# Fixed reference glyphs for the volume group's vertical centre: an ideograph
-# that fills the CJK body, and a capital for Latin-slot cells.
-_VOLUME_REFERENCE_CJK = '国'
-_VOLUME_REFERENCE_LATIN = 'H'
+def _volume_row_centre(item, final):
+    """Return the vertical centre of the host row's own body glyph ink, in canvas pixels.
 
-
-def _volume_glyph_extents(items, measured, *, measure, resolve_font):
-    """Return each host row's (top, bottom) reference-glyph ink relative to its baseline.
-
-    The volume group is centred on the glyph body, not the font box: font boxes
-    reserve uneven space above/below the strokes (a 40px YaHei box centre is
-    ~2px above its ideographs).
-    Each used body slot (after roles) measures one fixed reference glyph in its
-    primary face, so the centre never depends on the row's actual characters
-    and peer rows stay aligned. A face without the reference glyph keeps its
-    font box instead of discovering a fallback.
+    The bars are centred on what the row actually shows. A fixed reference glyph
+    ('国' / 'H') misses by a few pixels: other faces draw their ideographs and kana
+    lower than '国', and lowercase Latin sits well below a capital's centre.
+    Volume bars hang only on a section's head row, so following each row's ink
+    never makes a visible group jump. Readings, guides and whitespace are not
+    body text; a row without body ink keeps the centre of its font box.
     """
-    batch, requests = TextMeasurementBatch(resolve_font), []
-    for item in items:
-        line = measured.lines[item.track_index]
-        looks, cells = {}, []
-        for index, (char, cell) in enumerate(zip(item.render_line.chars, line.cells)):
-            if cell.get('bitmap_guide') or (char.vector_glyph is None and not char.text.strip()):
-                continue
-            if char.role_label not in looks:
-                looks[char.role_label] = style_for_role_in_layout(item.layout_style, char.role_label)
-            look, stretch = looks[char.role_label], 1.0
-            text = _VOLUME_REFERENCE_CJK
-            if char.vector_glyph is None:
-                look, stretch = font_style_for_cell(main_script_stroke_style(look, char.text), char.text)
-                if is_n3_latin_text(char.text):
-                    text = _VOLUME_REFERENCE_LATIN
-            run = batch.instance(look, stretch)
-            cells.append((index, run, batch.cell(run, text)))
-        requests.append(cells)
-    for run in batch.runs:
-        # A missing reference glyph comes back as .notdef and falls back below.
-        run['allow_notdef_fallback'] = True
-    results = batch.measure(measure)
-    extents = []
-    for item, cells in zip(items, requests, strict=True):
-        line = measured.lines[item.track_index]
-        boxes = []
-        for index, run, cell_index in cells:
-            reference = results[run]['cells'][cell_index]
-            left, top, right, bottom = (float(value) for value in reference['ink'])
-            if (reference.get('outline_available') and right > left and bottom > top
-                    and reference.get('glyphs') and all(glyph['id'] for glyph in reference['glyphs'])):
-                boxes.append((top, bottom))
-            else:
-                slot = line.slot_metrics[index]
-                boxes.append((-float(slot['ascent']), float(slot['descent'])))
-        if not boxes:
-            metrics = line.baseline_metrics
-            boxes.append((-float(metrics['ascent']), float(metrics['descent'])))
-        extents.append((min(top for top, _ in boxes), max(bottom for _, bottom in boxes)))
-    return extents
+    tops, bottoms = [], []
+    for char, cell in zip(item.render_line.chars, final['cells'], strict=True):
+        if char.vector_glyph is not None or not char.text.strip() or cell['metrics'].get('bitmap_guide'):
+            continue
+        _, top, _, bottom = (float(value) for value in cell['metrics']['ink'])
+        if bottom > top:
+            tops.append(cell['baseline_y'] + top)
+            bottoms.append(cell['baseline_y'] + bottom)
+    if tops:
+        return (min(tops) + max(bottoms)) * .5
+    return None
 
 
 def _build_source_ir(track, style, *, measure, resolve_font, title=None, layout_cache=None, **kwargs):
@@ -1147,13 +1108,14 @@ def _build_source_ir(track, style, *, measure, resolve_font, title=None, layout_
                                   or (item.layout_style.lit_enabled and item.layout_style.lit_style == 'volume')
                                   for item in plan.lines):
         ir['required_features'].append('p08_volume_signal')
-        hosts = [(item, final) for item, final in zip(plan.lines, ir['skia_layout']['lines'], strict=True)
-                 if geometry.volume_widths[item.track_index]]
-        extents = _volume_glyph_extents([item for item, _ in hosts], measured,
-                                        measure=measure, resolve_font=resolve_font) if hosts else ()
-        for (item, final), (top, bottom) in zip(hosts, extents, strict=True):
-            position = geometry.position(item, kwargs['width'], kwargs['height'])
-            final['volume_signal_anchor'] = [position.offset_x, position.baseline_y + (top + bottom) * .5]
+        for item, final in zip(plan.lines, ir['skia_layout']['lines'], strict=True):
+            if geometry.volume_widths[item.track_index]:
+                position = geometry.position(item, kwargs['width'], kwargs['height'])
+                centre = _volume_row_centre(item, final)
+                if centre is None:
+                    ascent, descent = _signal_font_box(item, measured.lines[item.track_index])
+                    centre = position.baseline_y + (descent - ascent) * .5
+                final['volume_signal_anchor'] = [position.offset_x, centre]
     if (style.viewport_scale_pct != 100 or style.viewport_rotation_deg
             or style.viewport_offset_x or style.viewport_offset_y):
         ir['required_features'].append('p08_viewport')

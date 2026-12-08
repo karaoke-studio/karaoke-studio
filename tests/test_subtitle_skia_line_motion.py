@@ -1457,16 +1457,12 @@ def test_signal_anchors_follow_the_row_role_font_box(binary, project):
     assert harmony[0] > main[0] + 3 and harmony[1] > main[1] + 6
 
 
-def _volume_reference_font(path, *, with_reference):
+def _volume_ink_font(path):
     from fontTools.fontBuilder import FontBuilder
     from fontTools.pens.ttGlyphPen import TTGlyphPen
 
     # (yMin, yMax) per glyph; the font box (ascent 1200, descent 300) is deliberately lopsided.
-    boxes = {'.notdef': (0, 700), 'space': None, 'zi': (100, 600), 'A': (0, 500), 'H': (0, 700)}
-    cmap = {32: 'space', 0x5b57: 'zi', 65: 'A'}
-    if with_reference:
-        boxes['guo'] = (-100, 700)
-        cmap.update({0x56fd: 'guo', 72: 'H'})
+    boxes = {'.notdef': (0, 700), 'space': None, 'zi': (100, 600), 'A': (0, 500)}
     glyphs = {}
     for name, box in boxes.items():
         pen = TTGlyphPen(None)
@@ -1474,10 +1470,10 @@ def _volume_reference_font(path, *, with_reference):
             pen.moveTo((50, box[0])); pen.lineTo((950, box[0])); pen.lineTo((950, box[1]))
             pen.lineTo((50, box[1])); pen.closePath()
         glyphs[name] = pen.glyph()
-    family = 'LinK Volume Ref' if with_reference else 'LinK Volume NoRef'
+    family = 'LinK Volume Ink'
     fb = FontBuilder(1000, isTTF=True)
     fb.setupGlyphOrder(list(boxes))
-    fb.setupCharacterMap(cmap)
+    fb.setupCharacterMap({32: 'space', 0x5b57: 'zi', 65: 'A'})
     fb.setupGlyf(glyphs)
     fb.setupHorizontalMetrics({name: (1000, 50) for name in boxes})
     fb.setupHorizontalHeader(ascent=1200, descent=-300)
@@ -1490,16 +1486,14 @@ def _volume_reference_font(path, *, with_reference):
     return path
 
 
-@pytest.mark.parametrize('with_reference', [True, False], ids=['reference', 'missing_reference'])
-def test_volume_centres_on_fixed_reference_glyph_ink(binary, application, tmp_path, with_reference):
-    """Volume bars centre on '国' (CJK) / 'H' (Latin) ink in the row's face, never on the row's own glyphs."""
+def test_volume_centres_on_the_rows_own_glyph_ink(binary, application, tmp_path):
+    """Volume bars centre on the union of the row's body glyph ink, not on the font box."""
     from PyQt6.QtGui import QFontDatabase
     from test_subtitle_skia_protocol import sample
     from krok_helper.subtitle_render.domain.models import TimingChar, TimingLine, TimingTrack
     from krok_helper.subtitle_render.engine.text.font_weight import clear_font_weight_cache
 
-    registered = QFontDatabase.addApplicationFont(
-        str(_volume_reference_font(tmp_path / 'volume-ref.ttf', with_reference=with_reference)))
+    registered = QFontDatabase.addApplicationFont(str(_volume_ink_font(tmp_path / 'volume-ink.ttf')))
     assert registered >= 0
     clear_font_weight_cache()
     try:
@@ -1515,13 +1509,10 @@ def test_volume_centres_on_fixed_reference_glyph_ink(binary, application, tmp_pa
             scale = -cell['metrics']['ink'][1] / (600 if text[0] == '字' else 500)
             return (final['volume_signal_anchor'][1] - cell['baseline_y']) / scale
 
-        if with_reference:
-            # '国' spans -700..+100 em units around the baseline; '字' would give -350.
-            assert centre('字字') == pytest.approx(-300, abs=1)
-            assert centre('AA') == pytest.approx(-350, abs=1)
-        else:
-            # No reference glyph in the face: keep its font box centre (-1200 + 300) / 2.
-            assert centre('字字') == pytest.approx(-450, abs=1)
+        # In font units above the baseline; the font box centre would be (-1200 + 300) / 2 = -450.
+        assert centre('字字') == pytest.approx(-350, abs=1)
+        assert centre('AA') == pytest.approx(-250, abs=1)
+        assert centre('字 A') == pytest.approx(-300, abs=1)
     finally:
         QFontDatabase.removeApplicationFont(registered)
         clear_font_weight_cache()
