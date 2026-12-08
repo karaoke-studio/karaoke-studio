@@ -226,4 +226,3 @@ def test_cleanup_update_residue_removes_leftovers_when_frozen(
     assert (app_dir / "_internal" / "python314.dll").read_bytes() == b"new-dll"
     # 对应本体不存在的备份可能是唯一副本，保留。
     assert (app_dir / "孤儿备份.exe.bak").read_bytes() == b"no-original"
-

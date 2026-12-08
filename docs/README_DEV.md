@@ -210,11 +210,19 @@ DLL → 改名为 `Lin-K Lyrics` → **复制一份旧名 `Karaoke Studio.exe` �
 仓库里**没有提交 `.spec` 文件**，PyInstaller 完全靠命令行参数驱动。`torch` / `pymss` / `pymss_core`
 是显式 `--exclude-module` 的 —— 它们属于运行时按需下载的托管环境，不进安装包。
 
-### 增量分包
+### 完整包与 v2 差分
 
-`scripts/build_parts.py` 产出整包 zip、`-app.zip`、`-runtime.zip` 与 `KaraokeStudio-windows.json`
-清单（内容哈希，schema 1）。应用内更新器拿这份清单和本地
-`_internal/.installed_manifest.json` 比对，只下发生变化的那部分；清单异常时回退整包。
+`scripts/build_parts.py` 物化 canonical release tree，只打一个完整 zip
+（`KaraokeStudio-windows.zip` + `.sha256`），并写出 `release-tree-files.json`。
+不再产出 `-app.zip`、`-runtime.zip` 或 schema-1 增量清单。
+`scripts/build_delta.py` 用 `--tree-dir` + `--files-index` 生成签名 v2 清单与
+相邻版本 HDiffPatch 差分包；应用内更新器只走 v2 签名清单/差分，失败或旧客户端
+回退完整 zip，v1 part 增量已从客户端退役。
+
+发布端仍会额外生成 v1→v2 引导资产 `KaraokeStudio-windows-updater.zip` 与
+`KaraokeStudio-windows.json`（schema 3，只含 `Updater.exe`），仅服务
+4.4.x–4.5.4.1 的 v1 宿主；当前客户端不读取它们。机制见
+[`auto_update.md`](./auto_update.md) §8.3。
 
 ### 独立更新器
 
