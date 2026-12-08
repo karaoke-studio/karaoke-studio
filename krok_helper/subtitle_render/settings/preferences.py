@@ -284,6 +284,7 @@ class AppPreferenceSaveInput:
     auto_save_enabled: bool
     auto_save_interval_minutes: int
     project_backup_count: int
+    last_initial_file_directory: str = ""
     output: Optional[AppOutputPreferenceValues] = None
     #: 新歌词源落位后是否自动识别括号和声；默认开启，未传时按出厂语义处理。
     auto_chorus_auto_apply: bool = True
@@ -793,6 +794,8 @@ def prepare_app_preferences(
     # the end detaches the complete result once. Copying everything here too
     # duplicated the entire unchanged preset library on every animation edit.
     data = dict(existing)
+    if values.last_initial_file_directory:
+        data["last_initial_file_directory"] = values.last_initial_file_directory
     data["style"] = merge_app_setting_field(
         data.get("style"),
         app_default_style_to_dict(app_default_style),

@@ -3199,10 +3199,12 @@ class SubtitleRenderWindow(QWidget):
         path = self._project_command_controller.choose_open_path(
             self,
             current_project_path=self._project_path,
+            initial_directory=self._initial_file_dialog_directory(),
             choose_file=QFileDialog.getOpenFileName,
         )
         if path is None:
             return
+        self._remember_initial_file_directory(path)
         self._open_project_path(path, confirm_discard=False)
 
     # ------------------------------------------------------------------ project progress
@@ -3705,10 +3707,12 @@ class SubtitleRenderWindow(QWidget):
         path = self._n3_import_controller.choose_path(
             self,
             current_project_path=self._project_path,
+            initial_directory=self._initial_file_dialog_directory(),
             choose_file=QFileDialog.getOpenFileName,
         )
         if path is None:
             return
+        self._remember_initial_file_directory(path)
         self._import_n3_project_path(path, confirm_discard=False)
 
     def _import_n3_project_path(
@@ -4477,20 +4481,36 @@ class SubtitleRenderWindow(QWidget):
 
     # ------------------------------------------------------------------ browse fallback
 
+    def _initial_file_dialog_directory(self, current: Optional[Path] = None) -> str:
+        if current is not None:
+            return str(current.parent)
+        if self._project_path is not None or self._background_source is not None:
+            return ""
+        remembered = self._last_initial_file_directory
+        return nearest_existing_directory(remembered) if remembered else ""
+
+    def _remember_initial_file_directory(self, path: Path) -> None:
+        directory = str(path.parent)
+        if directory != self._last_initial_file_directory:
+            self._last_initial_file_directory = directory
+            self._schedule_persisted_state_save()
+
     def _browse_subtitle(self) -> None:
-        start_dir = str(self._subtitle_path.parent) if self._subtitle_path else ""
+        start_dir = self._initial_file_dialog_directory(self._subtitle_path)
         path_str, _ = QFileDialog.getOpenFileName(
             self, render_text("选择 SUG、LRC 等字幕文件"), start_dir, file_filter(SUBTITLE_FILTER)
         )
         if path_str:
+            self._remember_initial_file_directory(Path(path_str))
             self.load_subtitle_source(Path(path_str))
 
     def _browse_video(self) -> None:
-        start_dir = str(self._video_path.parent) if self._video_path else ""
+        start_dir = self._initial_file_dialog_directory(self._video_path)
         path_str, _ = QFileDialog.getOpenFileName(
             self, render_text("选择背景视频"), start_dir, file_filter(VIDEO_FILTER)
         )
         if path_str:
+            self._remember_initial_file_directory(Path(path_str))
             self.load_video(Path(path_str))
 
     def _browse_background_media(self) -> None:
@@ -4499,11 +4519,12 @@ class SubtitleRenderWindow(QWidget):
             if self._background_source is not None and self._background_source.path
             else self._video_path
         )
-        start_dir = str(current.parent) if current is not None else ""
+        start_dir = self._initial_file_dialog_directory(current)
         path_str, _ = QFileDialog.getOpenFileName(
             self, render_text("选择背景视频或静态图片"), start_dir, file_filter(BACKGROUND_MEDIA_FILTER)
         )
         if path_str:
+            self._remember_initial_file_directory(Path(path_str))
             self._load_dropped_background(Path(path_str))
 
     def _load_dropped_background(self, path: Path) -> None:
@@ -5105,15 +5126,19 @@ class SubtitleRenderWindow(QWidget):
         )
 
     def _browse_background_image(self) -> None:
-        start_dir = str(Path(self._background_source.path).parent) if self._background_source and self._background_source.path else ""
+        current = Path(self._background_source.path) if self._background_source and self._background_source.path else None
+        start_dir = self._initial_file_dialog_directory(current)
         path_str, _ = QFileDialog.getOpenFileName(self, render_text("选择静态背景图片"), start_dir, file_filter(IMAGE_FILTER))
         if path_str:
+            self._remember_initial_file_directory(Path(path_str))
             self.load_background_image(Path(path_str))
 
     def _browse_background_sequence(self) -> None:
-        start_dir = str(Path(self._background_source.path).parent) if self._background_source and self._background_source.path else ""
+        current = Path(self._background_source.path) if self._background_source and self._background_source.path else None
+        start_dir = self._initial_file_dialog_directory(current)
         path_str, _ = QFileDialog.getOpenFileName(self, render_text("选择图片序列首帧"), start_dir, file_filter(IMAGE_FILTER))
         if path_str:
+            self._remember_initial_file_directory(Path(path_str))
             fps, ok = fluent_get_fps(
                 self,
                 render_text("图片序列帧率"),
@@ -5138,9 +5163,10 @@ class SubtitleRenderWindow(QWidget):
             self.set_solid_background(color.name())
 
     def _browse_audio(self) -> None:
-        start_dir = str(self._audio_path.parent) if self._audio_path else ""
+        start_dir = self._initial_file_dialog_directory(self._audio_path)
         path_str, _ = QFileDialog.getOpenFileName(self, render_text("选择独立音频"), start_dir, file_filter(AUDIO_FILTER))
         if path_str:
+            self._remember_initial_file_directory(Path(path_str))
             self.load_audio(Path(path_str))
 
     def _browse_export_output(self) -> None:
@@ -12064,6 +12090,8 @@ class SubtitleRenderWindow(QWidget):
 
     def _load_persisted_state(self) -> None:
         raw_settings = self._load_subtitle_settings()
+        remembered = raw_settings.get("last_initial_file_directory")
+        self._last_initial_file_directory = remembered if isinstance(remembered, str) else ""
         self._roll_defaults = roll_defaults_from_dict(
             raw_settings.get("roll_defaults")
         )
@@ -12211,6 +12239,7 @@ class SubtitleRenderWindow(QWidget):
             auto_save_enabled=self._auto_save_enabled,
             auto_save_interval_minutes=self._auto_save_interval_minutes,
             project_backup_count=self._project_backup_count,
+            last_initial_file_directory=self._last_initial_file_directory,
             output=output_values,
         )
         self._preference_save_runtime.submit(save_input, dict(self._roll_defaults), prepare=prepare_app_preferences)

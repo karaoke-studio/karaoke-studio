@@ -101,6 +101,37 @@ def _make_window(qapp, monkeypatch):
     return mw.SubtitleRenderWindow(embedded=False)
 
 
+def test_empty_project_background_picker_remembers_selected_folder(
+    qapp, monkeypatch, tmp_path
+):
+    previous = tmp_path / "previous"
+    previous.mkdir()
+    selected_dir = tmp_path / "selected"
+    selected_dir.mkdir()
+    image = selected_dir / "background.png"
+    win = _make_window(qapp, monkeypatch)
+    win._last_initial_file_directory = str(previous)
+    starts = []
+    remembered = []
+    loaded = []
+    monkeypatch.setattr(
+        mw.QFileDialog,
+        "getOpenFileName",
+        lambda _parent, _title, start, _filter: (starts.append(start), (str(image), ""))[1],
+    )
+    monkeypatch.setattr(win, "_schedule_persisted_state_save", lambda: remembered.append(True))
+    monkeypatch.setattr(win, "load_background_image", lambda path: loaded.append(path))
+
+    win._browse_background_image()
+    win._browse_background_image()
+
+    assert starts == [str(previous), str(selected_dir)]
+    assert loaded == [image, image]
+    assert win._last_initial_file_directory == str(selected_dir)
+    assert remembered == [True]
+    assert not win._project_dirty
+
+
 def test_long_subtitle_source_name_does_not_expand_workspace(qapp, monkeypatch):
     from krok_helper.subtitle_render.frontend.editor import lyrics_list
 

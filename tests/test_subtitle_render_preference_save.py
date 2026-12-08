@@ -70,6 +70,15 @@ def values(**changes):
     ), **changes)
 
 
+def test_last_initial_file_directory_survives_unrelated_preference_save(tmp_path):
+    directory = str(tmp_path)
+    saved = prepare_app_preferences(
+        {}, values(last_initial_file_directory=directory)
+    ).data
+    assert saved["last_initial_file_directory"] == directory
+    assert prepare_app_preferences(saved, values()).data["last_initial_file_directory"] == directory
+
+
 @pytest.mark.parametrize("previous_scope", [None, "line", "canvas", "glyph"])
 def test_gradient_scope_app_default_migrates_once_and_remembers_manual_choice(previous_scope):
     """旧软件默认和工程遵守同一规则：缺字段用单字，显式范围按原值读。"""

@@ -27,10 +27,13 @@ class N3ProjectImportController:
         parent: Any,
         *,
         current_project_path: Optional[Path],
+        initial_directory: str = "",
         choose_file: FilePicker,
     ) -> Optional[Path]:
         start_dir = (
-            str(current_project_path.parent) if current_project_path is not None else ""
+            str(current_project_path.parent)
+            if current_project_path is not None
+            else initial_directory
         )
         path_text, _selected_filter = choose_file(
             parent,

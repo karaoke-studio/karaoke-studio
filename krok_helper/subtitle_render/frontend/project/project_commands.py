@@ -152,11 +152,14 @@ class ProjectCommandController:
         parent: Any,
         *,
         current_project_path: Optional[Path],
+        initial_directory: str = "",
         choose_file: FilePicker,
     ) -> Optional[Path]:
         """Return the project selected by the existing open-file dialog."""
         start_dir = (
-            str(current_project_path.parent) if current_project_path is not None else ""
+            str(current_project_path.parent)
+            if current_project_path is not None
+            else initial_directory
         )
         path_text, _selected_filter = choose_file(
             parent,
