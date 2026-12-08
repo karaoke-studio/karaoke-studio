@@ -11,48 +11,91 @@
 #include <algorithm>
 #include <cmath>
 #include <stdexcept>
+#include <vector>
 
 namespace subtitle::skia {
+namespace {
+struct BodyContour {
+    SkPath path;
+    double area; // Signed, over the contour's on-curve and control points.
+};
+
+std::vector<BodyContour> bodyContours(const SkPath& body) {
+    std::vector<BodyContour> contours;
+    SkPathBuilder contour;
+    double area = 0;
+    SkPoint start{}, last{};
+    const auto edgeTo = [&](SkPoint point) {
+        area += double(last.fX) * point.fY - double(point.fX) * last.fY;
+        last = point;
+    };
+    bool open = false;
+    const auto finish = [&] {
+        if (!open) return;
+        contour.close();
+        edgeTo(start);
+        contours.push_back({contour.detach(), area / 2});
+        area = 0;
+        open = false;
+    };
+    SkPath::Iter iterator(body, false);
+    SkPoint points[4];
+    for (auto verb = iterator.next(points); verb != SkPath::kDone_Verb; verb = iterator.next(points)) {
+        if (verb == SkPath::kMove_Verb) {
+            finish();
+            contour.moveTo(points[0]);
+            start = last = points[0];
+            open = true;
+        } else if (verb == SkPath::kLine_Verb) {
+            contour.lineTo(points[1]);
+            edgeTo(points[1]);
+        } else if (verb == SkPath::kQuad_Verb || verb == SkPath::kConic_Verb) {
+            if (verb == SkPath::kQuad_Verb) contour.quadTo(points[1], points[2]);
+            else contour.conicTo(points[1], points[2], iterator.conicWeight());
+            edgeTo(points[1]);
+            edgeTo(points[2]);
+        } else if (verb == SkPath::kCubic_Verb) {
+            contour.cubicTo(points[1], points[2], points[3]);
+            edgeTo(points[1]);
+            edgeTo(points[2]);
+            edgeTo(points[3]);
+        } else if (verb == SkPath::kClose_Verb) finish();
+    }
+    finish();
+    return contours;
+}
+}
+
 SkPath prepareOutlinePath(const SkPath& body, float width, bool includeBody) {
     SkPaint stroke;
-    stroke.setStyle(SkPaint::kStroke_Style);
+    stroke.setStyle(includeBody ? SkPaint::kStrokeAndFill_Style : SkPaint::kStroke_Style);
     stroke.setStrokeWidth(width);
     stroke.setStrokeJoin(SkPaint::kRound_Join);
     bool isFill = false;
     auto path = skpathutils::FillPathWithPaint(body, stroke, &isFill);
-    if (includeBody) {
-        // A counter narrower than the stroke should close. Skia's expanded
-        // path can leave a tiny hole where the counter's opposing edges meet.
-        // Fill those contours in the outline layer, underneath the body paint.
-        SkPathBuilder contour;
-        SkPath::Iter iterator(body, false);
-        SkPoint points[4];
-        if (auto united = Op(path, body, kUnion_SkPathOp)) path = std::move(*united);
-        else throw std::runtime_error("Skia 无法合并正文描边轮廓");
-        const auto addContour = [&] {
-            auto source = contour.detach();
-            const auto bounds = source.computeTightBounds();
-            if (std::min(bounds.width(), bounds.height()) <= width) {
-                if (auto united = Op(path, source, kUnion_SkPathOp)) path = std::move(*united);
-                else throw std::runtime_error("Skia 无法合并正文小内孔");
-            }
-        };
-        bool open = false;
-        for (auto verb = iterator.next(points); verb != SkPath::kDone_Verb; verb = iterator.next(points)) {
-            if (verb == SkPath::kMove_Verb) {
-                if (open) { contour.close(); addContour(); }
-                contour.moveTo(points[0]);
-                open = true;
-            } else if (verb == SkPath::kLine_Verb) contour.lineTo(points[1]);
-            else if (verb == SkPath::kQuad_Verb) contour.quadTo(points[1], points[2]);
-            else if (verb == SkPath::kConic_Verb) contour.conicTo(points[1], points[2], iterator.conicWeight());
-            else if (verb == SkPath::kCubic_Verb) contour.cubicTo(points[1], points[2], points[3]);
-            else if (verb == SkPath::kClose_Verb) { contour.close(); addContour(); open = false; }
-        }
-        if (open) { contour.close(); addContour(); }
-    }
     if (!isFill || !path.isFinite())
         throw std::runtime_error("Skia 无法准备正文描边轮廓");
+    if (!includeBody) return path;
+    // A counter narrower than the stroke should close. Skia's expanded path
+    // can leave a tiny hole where the counter's opposing edges meet, so fill
+    // those counters in the outline layer, underneath the body paint.
+    // Counters wind against the outer contours. Filling an outer contour
+    // changes nothing, so only counters are merged, and only when present.
+    const auto contours = bodyContours(body);
+    const auto outer = std::ranges::max_element(contours, {}, [](const BodyContour& contour) {
+        return std::abs(contour.area);
+    });
+    if (outer == contours.end()) return path;
+    SkPathBuilder counters;
+    for (const auto& contour : contours) {
+        const auto bounds = contour.path.computeTightBounds();
+        if (contour.area * outer->area < 0 && std::min(bounds.width(), bounds.height()) <= width)
+            counters.addPath(contour.path);
+    }
+    if (counters.isEmpty()) return path;
+    // On failure keep the stroked fill: the counter is then only left open.
+    if (auto united = Op(path, counters.detach(), kUnion_SkPathOp); united && united->isFinite())
+        return std::move(*united);
     return path;
 }
 void drawFixedOutline(SkCanvas& canvas, const SkPath& path, const SkPaint& paint, float width) {

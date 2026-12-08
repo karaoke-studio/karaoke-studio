@@ -45,14 +45,16 @@ def ir_for(binary, project, **kwargs):
 
 
 @pytest.mark.parametrize('target', ['raster', 'gpu'])
+@pytest.mark.parametrize('reverse', [False, True], ids=['truetype-winding', 'reversed-winding'])
 @pytest.mark.parametrize(('hole_right', 'hole_top', 'probe_x', 'probe_y', 'closed'), [
     (270, 130, 23.5, 9, True),
     (270, 350, 23.5, 20, True),
     (450, 350, 32.5, 20, False),
 ])
 def test_opaque_outline_closes_counter_narrower_than_stroke(
-    binary, tmp_path, application, target, hole_right, hole_top, probe_x, probe_y, closed
+    binary, tmp_path, application, target, reverse, hole_right, hole_top, probe_x, probe_y, closed
 ):
+    """窄内孔按与外轮廓相反的绕向识别，不依赖字体采用哪种方向约定。"""
     from fontTools.ttLib import TTFont
     from fontTools.pens.ttGlyphPen import TTGlyphPen
     from PyQt6.QtGui import QFontDatabase
@@ -61,9 +63,14 @@ def test_opaque_outline_closes_counter_narrower_than_stroke(
     font_path = make_font(tmp_path / 'small-counter.ttf', family='LinK Small Counter')
     font = TTFont(font_path)
     pen = TTGlyphPen(None)
-    pen.moveTo((50, 0)); pen.lineTo((550, 0)); pen.lineTo((550, 900)); pen.lineTo((50, 900)); pen.closePath()
-    pen.moveTo((200, 50)); pen.lineTo((200, hole_top))
-    pen.lineTo((hole_right, hole_top)); pen.lineTo((hole_right, 50)); pen.closePath()
+    outer = [(50, 0), (550, 0), (550, 900), (50, 900)]
+    counter = [(200, 50), (200, hole_top), (hole_right, hole_top), (hole_right, 50)]
+    for contour in (outer, counter):
+        points = contour[:1] + contour[:0:-1] if reverse else contour
+        pen.moveTo(points[0])
+        for point in points[1:]:
+            pen.lineTo(point)
+        pen.closePath()
     font['glyf']['A'] = pen.glyph()
     font.save(font_path)
     font_id = QFontDatabase.addApplicationFont(str(font_path))
