@@ -138,7 +138,8 @@ def test_build_render_command_contains_rawvideo_overlay_and_audio(tmp_path):
     # MP4 blends in 4:2:0 by default, so the sidecar sends planar YUVA.
     assert command[command.index("-pix_fmt") + 1] == "yuva420p"
     filter_graph = command[command.index("-filter_complex") + 1]
-    assert "[0:v:0]setpts=PTS-STARTPTS[ov]" in filter_graph
+    assert ("[0:v:0]setparams=range=tv:colorspace=bt709:color_primaries=bt709:"
+            "color_trc=bt709,setpts=PTS-STARTPTS[ov]") in filter_graph
     assert "overlay=0:0" in filter_graph
     assert "scale=320:180" in filter_graph
     assert command[command.index("-map") + 1] == "[v]"

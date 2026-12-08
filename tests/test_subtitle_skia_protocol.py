@@ -1130,12 +1130,18 @@ def test_cancel_and_reconfigure_remain_usable(binary):
 
 
 def _reference_yuva420(rgba):
-    """BT.709 limited YUVA 4:2:0 with 2x2-mean chroma, in the sidecar's integer arithmetic."""
+    """BT.709 limited YUVA with coverage-weighted chroma and full-resolution alpha."""
     r, g, b, a = (rgba[..., i].astype(np.int64) for i in range(4))
     y = ((47 * r + 157 * g + 16 * b + 128) >> 8) + 16
+    def block_sum(values):
+        return values.reshape(r.shape[0] // 2, 2, r.shape[1] // 2, 2).sum(axis=(1, 3))
+
+    divisor = np.maximum(1, 256 * block_sum(a))
+
     def chroma(cr, cg, cb):
-        total = (cr * r + cg * g + cb * b).reshape(r.shape[0] // 2, 2, r.shape[1] // 2, 2).sum(axis=(1, 3))
-        return np.clip((total + (128 << 10) + 512) >> 10, 0, 255)
+        total = block_sum(a * (cr * r + cg * g + cb * b))
+        return 128 + (total + divisor // 2) // divisor
+
     planes = [y, chroma(-26, -86, 112), chroma(112, -102, -10), a]
     return b"".join(plane.astype(np.uint8).tobytes() for plane in planes)
 
@@ -1143,8 +1149,13 @@ def _reference_yuva420(rgba):
 @pytest.mark.parametrize("target", ["gpu", "raster"])
 def test_yuva420_range_is_the_exact_conversion_of_rgba(binary, target):
     times = [0, 550, 900]
+    track, style = sample()
+    style = replace(style, karaoke_colors=KaraokeColors(
+        before=KaraokeColorState(text=PaintFill(color="#80F0141E")),
+        after=KaraokeColorState(text=PaintFill(color="#2255EE")),
+    ))
     with SkiaRendererProcess(binary, selection=selection(target)) as process:
-        process.configure(*sample(), width=320, height=180, fps=60, duration_ms=1600)
+        process.configure(track, style, width=320, height=180, fps=60, duration_ms=1600)
         rgba, _ = collect(process, times, generation=1)
         assert any(frame[..., 3].any() for frame in rgba)
         for workers, generation in ((1, 2), (2, 3)):

@@ -16,9 +16,9 @@
 
 namespace krok::subtitle::native::commands {
 namespace {
-// Straight RGBA -> planar YUVA 4:2:0 (BT.709 limited range). Chroma is the
-// plain mean of each 2x2 block,
-// alpha keeps full resolution. Width and height must be even.
+// Straight RGBA -> BT.709 limited YUVA 4:2:0. Average chroma by coverage:
+// overlay applies the block's alpha later, so transparent neighbours must
+// contribute no colour to a thin stroke. Luma and alpha stay full resolution.
 void rgbaToYuva420(const std::uint8_t* rgba, std::size_t stride, int width, int height, std::uint8_t* out) {
     const std::size_t lumaBytes = std::size_t(width) * height;
     const int chromaWidth = width / 2;
@@ -53,16 +53,23 @@ void rgbaToYuva420(const std::uint8_t* rgba, std::size_t stride, int width, int 
                 aRows[r][x] = p[3];
             }
         for (int cx = 0; cx < chromaWidth; ++cx) {
-            int u = 0, v = 0;
+            int red = 0, green = 0, blue = 0, alpha = 0;
             for (int r = 0; r < 2; ++r)
                 for (int dx = 0; dx < 2; ++dx) {
                     const std::uint8_t* p = rows[r] + (cx * 2 + dx) * 4;
-                    u += -26 * p[0] - 86 * p[1] + 112 * p[2];
-                    v += 112 * p[0] - 102 * p[1] - 10 * p[2];
+                    red += p[0] * p[3];
+                    green += p[1] * p[3];
+                    blue += p[2] * p[3];
+                    alpha += p[3];
                 }
-            // Sum of four pixels scaled by 256: divide by 1024 with rounding, around 128.
-            uRow[cx] = std::uint8_t(std::clamp((u + (128 << 10) + 512) >> 10, 0, 255));
-            vRow[cx] = std::uint8_t(std::clamp((v + (128 << 10) + 512) >> 10, 0, 255));
+            if (alpha == 0) {
+                uRow[cx] = vRow[cx] = 128;
+                continue;
+            }
+            const int scale = 256 * alpha;
+            const int bias = 128 * scale + scale / 2;
+            uRow[cx] = std::uint8_t((bias - 26 * red - 86 * green + 112 * blue) / scale);
+            vRow[cx] = std::uint8_t((bias + 112 * red - 102 * green - 10 * blue) / scale);
         }
     }
 }

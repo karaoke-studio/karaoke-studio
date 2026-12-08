@@ -79,6 +79,35 @@ def export(job, ffmpeg, target):
     return result, len(progress)
 
 
+def test_default_mp4_preserves_sung_and_unsung_colours(binary, supported_project, export_target, tmp_path):
+    track, style = supported_project
+    style = replace(style, font_size_px=72, font_weight=900, karaoke_colors=KaraokeColors(
+        before=KaraokeColorState(text=PaintFill(color='#80F0141E')),
+        after=KaraokeColorState(text=PaintFill(color='#E06E0A')),
+    ))
+    job = RenderJob(track, style, tmp_path / 'unused', tmp_path / 'colour.mp4',
+                    width=640, height=360, fps=60, duration_ms=1000, export_start_ms=550,
+                    export_end_ms=566, include_audio=False, gpu_export_enabled=export_target == 'gpu',
+                    background_source=BackgroundSource(kind='solid', color='#000000'))
+    ffmpeg = export_ffmpeg(tmp_path)
+    result, count = export(job, ffmpeg, export_target)
+    assert count == 1
+    decoded = decode(ffmpeg, result, '-f', 'rawvideo', '-pix_fmt', 'rgb24')
+    actual = np.frombuffer(decoded, np.uint8).reshape(360, 640, 3)
+    with SkiaRendererProcess(binary, selection=selection(export_target)) as process:
+        process.configure(track, style, width=640, height=360, fps=60, duration_ms=1000)
+        (rgba,), _ = collect(process, [550])
+
+    # Compare flat glyph interiors over black, clear of 4:2:0 chroma bleed.
+    for colour, alpha in [((240, 20, 30), 128), ((224, 110, 10), 255)]:
+        mask = (rgba[..., 3] == alpha) & (np.abs(rgba[..., :3].astype(int) - colour).max(axis=2) <= 2)
+        interior = np.lib.stride_tricks.sliding_window_view(mask, (5, 5)).all(axis=(-1, -2))
+        assert interior.sum() > 10
+        expected = np.array(colour) * alpha / 255
+        measured = np.median(actual[2:-2, 2:-2][interior], axis=0)
+        assert np.max(np.abs(measured - expected)) <= 5, (measured, expected)
+
+
 @pytest.fixture
 def textured_export_project(supported_project, tmp_path):
     from skia_text_fixture import make_font

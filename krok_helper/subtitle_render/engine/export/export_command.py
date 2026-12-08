@@ -53,6 +53,7 @@ from krok_helper.subtitle_render.engine.export.render_job_policy import (
 _PREVIEW_FPS = 2
 _PREVIEW_WIDTH = 640
 _PREVIEW_MIN_WIDTH = 320
+_MP4_COLOR_PARAMS = "setparams=range=tv:colorspace=bt709:color_primaries=bt709:color_trc=bt709"
 
 # Termux VAAPI 模式固定的编码输入像素格式。与简单转码的
 # ``-vf "format=nv12,hwupload"`` 等价，只是被拼进 filter_complex。
@@ -699,8 +700,7 @@ def background_graph(
         graph = graph.replace("[bg];", "[bgraw];")
         graph += (
             "[bgraw]scale=iw:ih:out_color_matrix=bt709:out_range=tv,"
-            "format=yuv420p,setparams=range=tv:colorspace=bt709:"
-            "color_primaries=bt709:color_trc=bt709[bg];"
+            f"format=yuv420p,{_MP4_COLOR_PARAMS}[bg];"
         )
     return graph, inputs
 
@@ -933,10 +933,12 @@ def build_render_command(
     roll_plan = resolve_roll_timeline(job)
     pipe_w, pipe_h = job.width, job.height
     mp4 = job.output_format == OUTPUT_FORMAT_MP4
+    # Rawvideo carries no matrix metadata. Tag the sidecar's YUVA before
+    # overlay negotiates its inputs, or FFmpeg can convert it as BT.601.
+    subtitle_filter = _MP4_COLOR_PARAMS if subtitle_pipe_format(job) == "yuva420p" else "format=rgba"
     filter_graph = (
         background_graph(job, duration_seconds, roll_plan)[0]
-        + ("[0:v:0]setpts=PTS-STARTPTS[ov];" if subtitle_pipe_format(job) == "yuva420p"
-           else "[0:v:0]format=rgba,setpts=PTS-STARTPTS[ov];")
+        + f"[0:v:0]{subtitle_filter},setpts=PTS-STARTPTS[ov];"
         + f"[bg][ov]overlay=0:0:format={overlay_format(job)}"
         + ("[vraw]" if mp4 else "[v]")
     )
@@ -948,9 +950,7 @@ def build_render_command(
             ";[vraw]"
             + ("scale=iw:ih:out_color_matrix=bt709:out_range=tv,"
                if job.rgb_composite else "")
-            + "format=yuv420p,"
-            "setparams=range=tv:colorspace=bt709:"
-            "color_primaries=bt709:color_trc=bt709[v]"
+            + f"format=yuv420p,{_MP4_COLOR_PARAMS}[v]"
         )
     video_label = "[v]"
     if preview_image_path is not None:
