@@ -38,6 +38,7 @@ from krok_helper.subtitle_render.engine.layout.display.section_edges import (
 )
 from krok_helper.subtitle_render.engine.layout.display.signal import (
     display_style_for_signal_window,
+    volume_prefixes,
 )
 from krok_helper.subtitle_render.engine.timing.timeline import DisplayLine
 from krok_helper.subtitle_render.engine.value_signature import (
@@ -117,6 +118,7 @@ def _rebind_plan_line_styles(
     if not plan.lines:
         return plan
     with layout_pass():
+        prefixes = volume_prefixes(track, style)
         section_edge_context(track, style)
         new_lines = []
         changed = False
@@ -132,6 +134,7 @@ def _rebind_plan_line_styles(
                 line,
                 line_plan.display_start_ms,
                 line_plan.display_end_ms,
+                volume_prefix_ms=prefixes.get(index, 0),
             )
             if line_plan.displace_exit_ms is not None:
                 # 被顶掉行的退场动画时长覆写必须在窗口钳制之后重应用，
@@ -210,6 +213,7 @@ def resolve_track_layout_plan(
     # 段首/段尾页标记必须先于逐行样式解析注册；包一层 layout_pass 保证
     # 无外层 pass 的调用方（IR 构建等）也能拿到同样的替换结果。
     with layout_pass():
+        prefixes = volume_prefixes(track, style)
         section_edge_context(track, style)
         display_style = display_style_for_signal_window(style)
         display_items: list[DisplayLine] = []
@@ -256,6 +260,7 @@ def resolve_track_layout_plan(
                     line,
                     schedule[index][1] if index in schedule else None,
                     schedule[index][2] if index in schedule else None,
+                    volume_prefix_ms=prefixes.get(index, 0),
                 )
             )
             report_render_progress("lines", index + 1, line_total)

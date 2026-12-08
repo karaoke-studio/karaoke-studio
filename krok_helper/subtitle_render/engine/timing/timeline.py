@@ -59,6 +59,12 @@ class DisplayLine:
     ``exit_fade_ms``，CPU 与 GPU 共用同一份逐行动画样式。
     """
 
+    volume_prefix_ms: int = 0
+
+    @property
+    def entry_anchor_ms(self) -> int:
+        return timing_line_start_ms(self.line) - self.volume_prefix_ms
+
 
 def assign_lanes(
     render_lines: list[TimingLine],
@@ -216,6 +222,7 @@ def compute_display_lines(
     section_gap_ms: int = 0,
     signal_head_indexes: Optional[set[int]] = None,
     signal_lead_ms: int | Mapping[int, int] = 0,
+    volume_prefixes_ms: Mapping[int, int] | None = None,
     sync_entry: bool = False,
     sync_ending: bool = False,
     sync_each_page: bool = False,
@@ -248,13 +255,9 @@ def compute_display_lines(
 
     ``protect_ms`` 传 0 表示按 N3 规则自动推导（``min(PreTime, PostTime) / 2``）。
 
-    ``signal_head_indexes``（``track.lines`` 索引）+ ``signal_lead_ms`` 描述只
-    提前部分行的信号窗口（音量柱只挂每段第一行）：命中的行 lead 取
-    ``max(lead_in_ms, signal_lead_ms)``，其余行保持 ``lead_in_ms``。省略时全部
-    行使用同一 lead。``protect_ms`` 仍按未扩展的 ``lead_in_ms`` 推导，信号扩展
-    不撑大碰撞保护。``signal_lead_ms`` 也接受 ``{行索引: 提前量}`` 映射
-    （特效行开关让两模块宿主行不同时，各行取自己实际挂载模块的最大
-    提前量）；命中的行缺映射键按 0 处理。
+    挂有行内音量柱的行以倒计时起点作为进场和自动压缩的基准，其余行以
+    原走字起点为基准。形状灯只扩展理想显示窗，仍从原走字起点倒推。
+    各行独立取实际挂载模块的时长；全局保护时间由字幕自身的提前量推导。
 
     ``sync_entry`` / ``sync_ending`` 是同步页内各个自动 T 的最长单向延长候选；
     默认只作用于段首页入场和段尾页退场，``sync_each_page`` 开启后作用于每页；
@@ -270,25 +273,20 @@ def compute_display_lines(
     tail = max(tail_ms, 0)
     section_gap = max(section_gap_ms, 0)
     base_pre = max(lead_in_ms, 0)
-    if signal_head_indexes:
-        if isinstance(signal_lead_ms, Mapping):
-            pre_per_line = [
-                max(base_pre, max(int(signal_lead_ms.get(track_index, 0)), 0))
-                if track_index in signal_head_indexes
-                else base_pre
-                for track_index, _line in enumerate(track.lines)
-                if not _line.is_blank and _line.chars
-            ]
-        else:
-            extended_pre = max(base_pre, max(int(signal_lead_ms), 0))
-            pre_per_line = [
-                extended_pre if track_index in signal_head_indexes else base_pre
-                for track_index, _line in enumerate(track.lines)
-                if not _line.is_blank and _line.chars
-            ]
-        pre_argument: int | list[int] = pre_per_line
-    else:
-        pre_argument = base_pre
+    prefixes = []
+    pre_argument = []
+    volume_prefixes_ms = volume_prefixes_ms or {}
+    for index, line in enumerate(track.lines):
+        if line.is_blank or not line.chars:
+            continue
+        prefix = volume_prefixes_ms.get(index, 0)
+        prefixes.append(prefix)
+        signal_lead = 0
+        if signal_head_indexes and index in signal_head_indexes:
+            signal_lead = signal_lead_ms.get(index, 0) if isinstance(signal_lead_ms, Mapping) else signal_lead_ms
+        # Shape lights count back from singing; PreTime counts back from
+        # the first active element, which may be the inline volume bars.
+        pre_argument.append(max(base_pre, signal_lead - prefix))
     explicit_structure = _assign_lanes_from_page_plan(track, render_lines)
     if explicit_structure is None:
         section_ids = _compute_section_ids(render_lines, section_gap)
@@ -314,7 +312,7 @@ def compute_display_lines(
         force_bottom_of,
     )
     show_times = compute_show_times(
-        [timing_line_start_ms(line) for line in render_lines],
+        [timing_line_start_ms(line) - prefix for line, prefix in zip(render_lines, prefixes, strict=True)],
         [_line_end_ms(line) for line in render_lines],
         pages,
         pre_time_ms=pre_argument,
@@ -396,6 +394,7 @@ def compute_display_lines(
                 section_index=section_ids[index],
                 page_index=page_ids[index],
                 page_line_count=page_rows[index],
+                volume_prefix_ms=prefixes[index],
             )
         )
     return result

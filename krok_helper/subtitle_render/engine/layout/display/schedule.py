@@ -16,6 +16,7 @@ from krok_helper.subtitle_render.engine.layout.line.style import (
 )
 from krok_helper.subtitle_render.engine.layout.display.signal import (
     signal_host_lead_map,
+    volume_prefixes,
 )
 from krok_helper.subtitle_render.engine.layout.page.placement import (
     LineVisualBand,
@@ -52,6 +53,7 @@ def display_line_static_collision_window(
         display_line.line,
         display_line.display_start_ms,
         display_line.display_end_ms,
+        volume_prefix_ms=display_line.volume_prefix_ms,
     )
     start = int(display_line.display_start_ms)
     end = int(display_line.display_end_ms)
@@ -107,11 +109,12 @@ def single_line_display_windows(
     tail = max(style.line_tail_ms, 0)
     # 宿主行并集 + 逐行提前量（特效行开关下两模块宿主行可不同）。
     signal_leads = signal_host_lead_map(track, style)
+    prefixes = volume_prefixes(track, style)
     for index, line in enumerate(track.lines):
         if line.is_blank or not line.chars:
             continue
         line_lead = (
-            max(lead, signal_leads.get(index, 0))
+            max(lead + prefixes.get(index, 0), signal_leads.get(index, 0))
             if signal_leads is not None
             else lead
         )
@@ -188,11 +191,12 @@ def single_visible_display_line(
     tail = max(style.line_tail_ms, 0)
     # 宿主行并集 + 逐行提前量（特效行开关下两模块宿主行可不同）。
     signal_leads = signal_host_lead_map(track, style)
+    prefixes = volume_prefixes(track, style)
     for index, line in enumerate(track.lines):
         if line.is_blank or not line.chars:
             continue
         line_lead = (
-            max(lead, signal_leads.get(index, 0))
+            max(lead + prefixes.get(index, 0), signal_leads.get(index, 0))
             if signal_leads is not None
             else lead
         )

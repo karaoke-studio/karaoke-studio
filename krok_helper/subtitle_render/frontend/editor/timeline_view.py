@@ -63,6 +63,7 @@ from qfluentwidgets import (
 
 from krok_helper.qfluent_compat import hide_fluent_tooltip, show_fluent_tooltip
 from krok_helper.qt_ui_font import windows_ui_font
+from krok_helper.subtitle_render.engine.layout.display.signal import volume_prefixes
 from krok_helper.subtitle_render.engine.layout.display.skia_diagnostics import utopia_timing_key
 from krok_helper.subtitle_render.engine.layout.display.timeline_display import (
     TimelineDisplay,
@@ -77,10 +78,12 @@ from krok_helper.subtitle_render.domain.timing import (
     RubyAnnotation,
     TimingLine,
     TimingTrack,
+    timing_line_start_ms,
 )
 from krok_helper.subtitle_render.domain.models import (
     Style,
     style_with_line_animation,
+    style_for_track,
 )
 
 _LABEL_GUTTER_W = 72
@@ -154,6 +157,8 @@ class LineBlock:
     """指示灯特效挂载行覆盖（None/True/False）；块右下画圆点标记。"""
     display_row: TimelineRow | None = None
     wipe_warning: TimelineWipeWarning | None = None
+    volume_cell: CharCell | None = None
+    visible_start_ms: int | None = None
 
 
 @dataclass(frozen=True)
@@ -207,6 +212,7 @@ def _line_block(
     rubies: Sequence[RubyAnnotation] = (),
     time_offset_ms: int = 0,
     utopia_windows: dict[int, tuple] | None = None,
+    volume_prefix_ms: int = 0,
 ) -> Optional[LineBlock]:
     """``utopia_windows`` holds the Utopia cell windows Skia measured; without
     them the block keeps the source intervals."""
@@ -225,9 +231,16 @@ def _line_block(
         else None
     )
     cells = cells or _raw_char_cells(line, end_ms, time_offset_ms)
+    volume_cell = None
+    if volume_prefix_ms:
+        end = timing_line_start_ms(line) + time_offset_ms
+        start = max(0, end - volume_prefix_ms)
+        if start < end:
+            volume_cell = CharCell("", start, end)
     return LineBlock(
+        volume_cell=volume_cell,
         line_index=line_index,
-        start_ms=cells[0].start_ms,
+        start_ms=min(volume_cell.start_ms, cells[0].start_ms) if volume_cell else cells[0].start_ms,
         # 本地 end_ms 仍是源坐标，cells 已含偏移；两侧统一到 display。
         end_ms=max(end_ms + time_offset_ms, cells[-1].end_ms),
 
@@ -259,10 +272,11 @@ def build_lanes(
         measured = (
             utopia_windows[track_index] if track_index < len(utopia_windows) else None
         )
+        prefixes = volume_prefixes(track, style_for_track(style, track)) if style is not None else {}
         blocks = []
         for index, line in enumerate(track.lines):
             block = _line_block(
-                line, index, style, track.rubies, time_offset_ms, measured
+                line, index, style, track.rubies, time_offset_ms, measured, prefixes.get(index, 0)
             )
             if block is not None:
                 blocks.append(block)
@@ -422,7 +436,6 @@ class TrackTimelineView(QWidget):
             item.wipe_warnings if isinstance(item, TimelineDisplay) else {}
             for item in windows
         ]
-        self._apply_display_rows()
         offset = self._timing_display_offset_ms
         self._windows = [
             {
@@ -433,6 +446,7 @@ class TrackTimelineView(QWidget):
             }
             for item in windows
         ]
+        self._apply_display_rows()
         self.update()
 
     def _apply_display_rows(self) -> None:
@@ -452,8 +466,10 @@ class TrackTimelineView(QWidget):
                         exit_start_ms=warning.exit_start_ms + offset,
                         hide_ms=warning.hide_ms + offset,
                     )
+                window = self._windows[index].get(block.line_index) if index < len(self._windows) else None
                 blocks.append(replace(
                     block, display_row=rows.get(block.line_index), wipe_warning=warning,
+                    visible_start_ms=window[0] if window and block.volume_cell else None,
                 ))
             lanes.append(replace(lane, blocks=tuple(blocks)))
         self._lanes = tuple(lanes)
@@ -734,6 +750,9 @@ class TrackTimelineView(QWidget):
                     for cell in block.cells:
                         if cell.start_ms <= ms < cell.end_ms:
                             return lane_index, block, cell
+                    volume = block.volume_cell
+                    if volume and volume.start_ms <= ms < volume.end_ms:
+                        return lane_index, block, volume
                     return lane_index, block, None
             return lane_index, None, None
         return None, None, None
@@ -780,7 +799,7 @@ class TrackTimelineView(QWidget):
         height = strip.height() - 4
 
         left_x0 = self._x_for_ms(show_ms)
-        left_x1 = self._x_for_ms(block.start_ms)
+        left_x1 = max(left_x0, self._x_for_ms(block.start_ms))
         right_x0 = self._x_for_ms(block.end_ms)
         right_x1 = self._x_for_ms(hide_ms)
         return (
@@ -804,7 +823,8 @@ class TrackTimelineView(QWidget):
 
     def _apply_lead_drag(self, lane_index: int, block: LineBlock, x: float) -> None:
         """拖左把手：改「上屏时刻」覆盖，不晚于开始走字。"""
-        ms = min(self._ms_for_x(x), block.start_ms)
+        latest = block.volume_cell.end_ms if block.volume_cell else block.start_ms
+        ms = min(self._ms_for_x(x), latest)
         self._set_display_start_override(lane_index, block, ms)
         self.update()
 
@@ -959,15 +979,13 @@ class TrackTimelineView(QWidget):
             # 时间写法 = 期望的绝对上屏/消失时刻，按演唱区间自动反算余量；
             # 入场不晚于开始走字、退场不早于走字结束（与拖把手同一钳制）。
             if entry:
-                value_ms = max(block.start_ms - value_ms, 0)
+                latest = block.volume_cell.end_ms if block.volume_cell else block.start_ms
+                self._set_display_start_override(lane_index, block, min(value_ms, latest))
             else:
-                value_ms = max(value_ms - block.end_ms, 0)
-        self._apply_margin_value(
-            lane_index,
-            block,
-            entry=entry,
-            value_ms=value_ms,
-        )
+                self._set_display_end_override(lane_index, block, max(value_ms, block.end_ms))
+            self.update()
+        else:
+            self._apply_margin_value(lane_index, block, entry=entry, value_ms=value_ms)
         new_values = self._line_override_values(lane_index, block.line_index)
         self._hide_margin_editor()
         if new_values != old_values:
@@ -1016,6 +1034,12 @@ class TrackTimelineView(QWidget):
     def _theme_key(self) -> tuple:
         p = palette()
         return (p.panel_bg, p.accent_primary, p.text_secondary, p.card_border)
+
+    def changeEvent(self, event) -> None:
+        if event.type() == QEvent.Type.LanguageChange:
+            self._lanes_pixmap = None
+            self.update()
+        super().changeEvent(event)
 
     def paintEvent(self, event) -> None:  # noqa: N802 — Qt override
         painter = QPainter(self)
@@ -1206,6 +1230,25 @@ class TrackTimelineView(QWidget):
             _paint_host_override_markers(painter, block_rect, border, block)
 
         painter.setFont(char_font)
+        volume = block.volume_cell
+        if volume:
+            left = self._x_for_ms(volume.start_ms)
+            right = self._x_for_ms(volume.end_ms)
+            area = QRectF(left, top + 1, right - left, height - 2)
+            painter.fillRect(area, QColor.fromHsvF(hue, 0.34, 0.93))
+            if block.visible_start_ms is not None and block.visible_start_ms > volume.start_ms:
+                clipped = QRectF(area)
+                clipped.setRight(min(right, self._x_for_ms(block.visible_start_ms)))
+                painter.fillRect(clipped, Qt.BrushStyle.BDiagPattern)
+            painter.setPen(text_color)
+            label = property_text("音量柱")
+            if area.width() >= char_metrics.horizontalAdvance(label) + 4:
+                painter.drawText(area, Qt.AlignmentFlag.AlignCenter, label)
+            elif area.width() >= 9:
+                for i in range(3):
+                    x = area.center().x() - 3 + 3 * i
+                    painter.drawLine(QPointF(x, area.center().y() + 4),
+                                     QPointF(x, area.center().y() + 1 - 2 * i))
         for cell in block.cells:
             cx0 = self._x_for_ms(cell.start_ms)
             cx1 = self._x_for_ms(cell.end_ms)
@@ -1322,6 +1365,9 @@ class TrackTimelineView(QWidget):
         geometry = self._lane_geometry()
         if lane_index < len(geometry):
             _lane, lane_rect = geometry[lane_index]
+            if block.volume_cell:
+                show, _ = self._selected_window(lane_index, block)
+                block = replace(block, visible_start_ms=show)
             x0 = self._x_for_ms(block.start_ms)
             x1 = max(self._x_for_ms(block.end_ms), x0 + 2)
             painter.save()
@@ -1731,9 +1777,12 @@ class TrackTimelineView(QWidget):
             label = property_text(effect_label("entry", animation))
             # 余量 = 把手框本身的宽度（上屏 → 开始走字），与特效时长各算各的
             margin_ms = max(block.start_ms - show_ms, 0)
-            duration_ms = min(max(int(effective.entry_lead_ms), 0), margin_ms)
+            available_ms = margin_ms
+            if line.display_start_override_ms is not None and block.volume_cell:
+                available_ms = max(block.volume_cell.end_ms - show_ms, 0)
+            duration_ms = min(max(int(effective.entry_lead_ms), 0), available_ms)
             phase = t("入场")
-            range_start, range_end = show_ms, block.start_ms
+            range_start, range_end = show_ms, max(show_ms, block.start_ms)
         else:
             animation = effective.exit_anim
             label = property_text(effect_label("exit", animation))

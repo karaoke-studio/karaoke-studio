@@ -177,6 +177,24 @@ def signal_host_context(
     return (volume_heads or frozenset()) | (lit_heads or frozenset())
 
 
+def volume_prefix_ms(style: Style) -> int:
+    """Part of the volume clock before the first sung element (including a guide)."""
+    if style.volume_enabled:
+        duration, wait, offset = style.volume_duration_ms, style.volume_waiting_time_ms, style.volume_time_offset_ms
+    else:
+        duration, wait, offset = style.signals_duration_ms, style.lit_waiting_time_ms, style.lit_time_offset_ms
+    active = duration - max(wait, 0)
+    return max(active - offset, 0) if active > 0 else 0
+
+
+def volume_prefixes(track: TimingTrack, style: Style) -> dict[int, int]:
+    heads = volume_signal_head_context(track, style)
+    if not heads:
+        return {}
+    length = volume_prefix_ms(style)
+    return dict.fromkeys(heads, length) if length else {}
+
+
 def signal_lead_in_ms(
     style: Style,
     *,
@@ -196,25 +214,7 @@ def signal_lead_in_ms(
     """
     leads = []
     if volume_host and _volume_module_active(style):
-        if style.volume_enabled:
-            leads.append(
-                max(
-                    0,
-                    int(style.volume_duration_ms)
-                    - max(int(style.volume_waiting_time_ms), 0)
-                    - int(style.volume_time_offset_ms),
-                )
-            )
-        else:
-            # legacy lit_style="volume"：柱组时序存在 lit/signals 字段里。
-            leads.append(
-                max(
-                    0,
-                    int(style.signals_duration_ms)
-                    - max(int(style.lit_waiting_time_ms), 0)
-                    - int(style.lit_time_offset_ms),
-                )
-            )
+        leads.append(volume_prefix_ms(style))
     if lit_host and _shape_lamp_active(style):
         leads.append(
             max(
@@ -298,5 +298,6 @@ __all__ = [
     "signal_host_context",
     "signal_host_lead_map",
     "signal_lead_in_ms",
+    "volume_prefixes",
     "volume_signal_head_context",
 ]

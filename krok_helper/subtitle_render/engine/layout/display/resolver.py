@@ -31,7 +31,6 @@ from krok_helper.subtitle_render.engine.layout.line.style import (
     force_top_bottom_resolver,
     lane_count,
     line_end_ms,
-    line_start_ms,
     row_count_resolver,
     style_for_line,
     style_for_line_display_window,
@@ -51,6 +50,7 @@ from krok_helper.subtitle_render.engine.layout.display.section_edges import (
 from krok_helper.subtitle_render.engine.layout.display.signal import (
     signal_host_context,
     signal_host_lead_map,
+    volume_prefixes,
 )
 from krok_helper.subtitle_render.engine.layout.layout_context import layout_pass
 from krok_helper.subtitle_render.engine.timing.timeline import DisplayLine
@@ -726,7 +726,7 @@ def apply_animation_time_guard(
         exit_duration = ports.exit_animation_ms(item.line)
         entry_durations.append(entry_duration)
         exit_durations.append(exit_duration)
-        line_start = line_start_ms(item.line)
+        line_start = item.entry_anchor_ms
         line_end = line_end_ms(item.line)
         line_starts.append(line_start)
         line_ends.append(line_end)
@@ -1217,6 +1217,7 @@ def resolve_display_lines_for_style(
             base_kwargs["signal_head_indexes"] = signal_heads
             # 特效行开关下两模块宿主行可不同：逐行取实际挂载模块的提前量。
             base_kwargs["signal_lead_ms"] = signal_host_lead_map(track, style)
+            base_kwargs["volume_prefixes_ms"] = volume_prefixes(track, style)
         # 段首/段尾页标记供逐行动画解析（style_for_line）读取；此处注册后，
         # 本函数产出的显示窗口与后续布局计划看到的替换结果保持一致。
         section_edge_context(track, style)

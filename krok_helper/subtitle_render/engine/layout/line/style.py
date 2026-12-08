@@ -203,12 +203,18 @@ def style_for_line_display_window(
     line: TimingLine,
     display_start_ms: int | None,
     display_end_ms: int | None,
+    *, volume_prefix_ms: int = 0,
 ) -> Style:
     """Clamp line animation durations to its resolved display margins."""
     line_style = style_for_line(style, line)
     start = line_start_ms(line) if display_start_ms is None else int(display_start_ms)
     end = line_end_ms(line) if display_end_ms is None else int(display_end_ms)
-    entry_available = max(line_start_ms(line) - start, 0)
+    # A manual boundary can intentionally place the entrance on top of the
+    # countdown. Keep its authored animation available through the first lyric.
+    entry_anchor = line_start_ms(line)
+    if line.display_start_override_ms is None:
+        entry_anchor -= volume_prefix_ms
+    entry_available = max(entry_anchor - start, 0)
     exit_available = max(end - line_end_ms(line), 0)
     return replace(
         line_style,

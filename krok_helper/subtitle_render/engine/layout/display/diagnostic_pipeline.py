@@ -35,6 +35,7 @@ from .signal import (
     display_style_for_signal_window,
     signal_host_context,
     signal_host_lead_map,
+    volume_prefixes,
 )
 
 
@@ -89,6 +90,7 @@ def layout_timing_diagnostics(
         base_kwargs["signal_head_indexes"] = signal_heads
         # 与渲染同一口径：逐行取实际挂载模块的信号提前量。
         base_kwargs["signal_lead_ms"] = signal_host_lead_map(track, style)
+        base_kwargs["volume_prefixes_ms"] = volume_prefixes(track, style)
     ideal = compute_display_lines(
         track,
         **base_kwargs,

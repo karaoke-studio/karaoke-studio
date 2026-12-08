@@ -1408,6 +1408,54 @@ def test_decorated_shape_signal_uses_after_palette_before_lyrics_start(binary, p
     assert not np.any(frames[1][..., 3][lamp])
 
 
+def test_cross_page_avoidance_reserves_the_volume_countdown(binary, project):
+    track, style = project
+    template = track.lines[0]
+    previous = replace(template, chars=[replace(template.chars[0], start_ms=4000)],
+                       end_ms=5050, volume_head_override=False)
+    upcoming = replace(template, chars=[replace(template.chars[0], start_ms=8000)],
+                       end_ms=9000, volume_head_override=True, break_before="page")
+    style = replace(style, dual_line_layout=True, line_alignments=["center"],
+                    line_lead_in_ms=1200, line_tail_ms=800, line_lane_gap_ms=200,
+                    allow_inter_page_line_overlap=False, auto_fill_section_time=False,
+                    entry_anim="none", exit_anim="none", volume_enabled=True, volume_duration_ms=2600)
+    before, after = ir_for(binary, (replace(track, lines=[previous, upcoming]), style))["track"]["lines"]
+    # The ideal 4200 onset collides with the previous lyric. Squeeze the
+    # margins to make room while preserving the volume countdown from 5400.
+    assert 4200 < after["display_start_ms"] <= 5400
+    assert 5050 <= before["display_end_ms"] <= after["display_start_ms"] - 200
+    assert after["resolved_intervals"][0][0] == 8000
+
+
+@pytest.mark.parametrize("target", ["gpu", "raster"])
+def test_inline_volume_prefix_precedes_page_sync_and_singing(binary, project, target):
+    track, style = project
+    template = track.lines[0]
+    def row(start, volume):
+        return replace(template, chars=[replace(template.chars[0], start_ms=start)],
+                       end_ms=start + 1000, volume_head_override=volume)
+
+    track = replace(track, lines=[row(5000, True), row(5500, False)])
+    style = replace(style, dual_line_layout=True, sync_entry=True, line_alignments=["center", "center"],
+                    line_lead_in_ms=1000,
+                    entry_anim="none", exit_anim="none", volume_enabled=True,
+                    volume_duration_ms=2000, volume_flash_times=1, volume_flash_duration_ratio=1,
+                    volume_appearance_mode="custom", volume_fill_color="#FF00FF",
+                    volume_stroke_width=0)
+    ir = ir_for(binary, (track, style))
+    first, second = ir["track"]["lines"]
+    assert first["display_start_ms"] == second["display_start_ms"] == 2000
+    assert [first["resolved_intervals"][0][0], second["resolved_intervals"][0][0]] == [5000, 5500]
+    with SkiaRendererProcess(binary, selection=selection(target)) as process:
+        configure(process, ir)
+        frames, _ = collect(process, [1999, 2050, 2900, 3500])
+    def bars(frame):
+        return np.count_nonzero((frame[..., 0] > 250) & (frame[..., 1] < 5)
+                                & (frame[..., 2] > 250) & (frame[..., 3] > 200))
+    assert bars(frames[1]) == bars(frames[2]) > 0
+    assert bars(frames[0]) == bars(frames[3]) == 0
+
+
 @pytest.mark.parametrize('target', ['gpu', 'raster'])
 def test_volume_signal_seek_and_reconfigure(binary, project, target):
     track, style = project

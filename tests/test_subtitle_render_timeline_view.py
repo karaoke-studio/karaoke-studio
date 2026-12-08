@@ -81,6 +81,34 @@ def test_build_lanes_char_cells_and_blanks() -> None:
     assert tail.singer_id == 1
 
 
+def test_volume_prefix_matches_window_and_handle_without_moving_lyrics(qapp):
+    from krok_helper.subtitle_render.engine.layout.display.schedule import single_line_display_windows
+
+    track = _make_track()
+    style = Style(volume_enabled=True, volume_duration_ms=500, line_lead_in_ms=200)
+    track.lines[-1].volume_head_override = False
+    view = TrackTimelineView()
+    view.resize(900, 180)
+    view.set_style(style)
+    view.set_tracks([("T1", track)])
+    windows = single_line_display_windows(track, style)
+    assert windows[0][0] == 300
+    view.set_display_windows([windows])
+    view._selected = (0, 0)
+    block, tail = view._lanes[0].blocks
+    assert block.start_ms == block.volume_cell.start_ms == 500
+    assert block.volume_cell.end_ms == block.cells[0].start_ms == 1000
+    assert tail.volume_cell is None
+    assert view._handle_rects()[0].right() == pytest.approx(view._x_for_ms(500))
+    _, rect = view._lane_geometry()[0]
+    assert view._hit_test(view._x_for_ms(700), rect.center().y())[2] == block.volume_cell
+    track.lines[0].display_start_override_ms = 750
+    view.set_display_windows([single_line_display_windows(track, style)])
+    assert view._handle_rects()[0].width() == 0
+    assert view._lanes[0].blocks[0].visible_start_ms == 750
+    view.grab()  # Includes a partially clipped prefix in the selected row.
+
+
 def test_build_lanes_multiple_sources() -> None:
     track = _make_track()
     lanes = build_lanes([("主字幕", track), ("コーラス", track)])
