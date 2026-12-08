@@ -1345,6 +1345,36 @@ def test_scanline_body_never_shows_its_light_outline_through(binary, project, si
         assert swept > 20, target
 
 
+@pytest.mark.parametrize('singing', ['none', 'utopia'])
+@pytest.mark.parametrize('mode', ['follow_before', 'follow_after'])
+def test_follow_scanline_paints_outlines_with_the_text_color(binary, project, singing, mode):
+    # "Follow the text" repaints the whole glyph inside the band with the text
+    # fill, so a light outline turns the text's hue instead of a brighter gray.
+    track, style = scanline_source(project, 'utopia' if singing == 'utopia' else 'plain')
+    light = PaintFill(mode='solid', color='#DEDEDE')
+    palette = colors('#0BA842', '#0BA842')
+    palette = replace(palette, before=replace(palette.before, stroke=light), after=replace(palette.after, stroke=light))
+    style = replace(style, karaoke_colors=palette, stroke_width_px=10, scanline_mode=mode,
+                    scanline_glow_px=0, scanline_width_px=30, scanline_brightness_pct=60)
+    ir = ir_for(binary, (track, style))
+    bare = ir_for(binary, (track, replace(style, scanline_enabled=False)))
+    times = [300, 750, 1100, 1600]
+    for target in ('gpu', 'raster'):
+        with SkiaRendererProcess(binary, selection=selection(target)) as process:
+            configure(process, ir)
+            frames, _ = collect(process, times)
+            configure(process, bare)
+            plain, _ = collect(process, times, generation=2)
+        green = gray = 0
+        for frame, base in zip(frames, plain):
+            rgb, base_rgb = frame[..., :3].astype(int), base[..., :3].astype(int)
+            outline = ((np.abs(base_rgb - 222).max(axis=-1) <= 2) & (base[..., 3] == 255)
+                       & (np.abs(rgb - base_rgb).max(axis=-1) > 8))
+            green += int((outline & (rgb[..., 1] - np.maximum(rgb[..., 0], rgb[..., 2]) > 100)).sum())
+            gray += int((outline & (rgb.max(axis=-1) - rgb.min(axis=-1) < 20)).sum())
+        assert green > 20 and gray == 0, (target, green, gray)
+
+
 @pytest.mark.parametrize('mode,kind', [('gradient_horizontal', 'plain'), ('gradient_vertical', 'outlines'),
                                       ('split_vertical', 'plain')])
 def test_gradient_role_scanline_matches_gpu_raster(binary, project, mode, kind):

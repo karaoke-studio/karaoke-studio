@@ -11,7 +11,7 @@ namespace subtitle::skia {
 namespace {
 template <class Color>
 void paintRubyLayer(SkCanvas& canvas, SkPaint& brush, const ResolvedCell& cell, int layer, Color&& color,
-                    float opacity = 1.f, sk_sp<SkShader> shader = {}) {
+                    float opacity = 1.f, sk_sp<SkShader> shader = {}, bool bodyColors = false) {
     const auto paint = [&](const SkPath& path, std::uint32_t before, std::uint32_t after) {
         brush.setShader(shader);
         brush.setColor(shader ? SK_ColorWHITE : color(before, after));
@@ -29,7 +29,8 @@ void paintRubyLayer(SkCanvas& canvas, SkPaint& brush, const ResolvedCell& cell, 
         canvas.clipPath(cell.path, SkClipOp::kDifference, true);
         if (layer == 0 && cell.outline) canvas.clipPath(cell.outline->path, SkClipOp::kDifference, true);
     }
-    paint(stroke->path, stroke->before, stroke->after);
+    if (bodyColors) paint(stroke->path, cell.before, cell.after);
+    else paint(stroke->path, stroke->before, stroke->after);
 }
 
 void paintRubyCell(SkCanvas& canvas, SkPaint& brush, const ResolvedCell& cell, bool after, float opacity,
@@ -375,7 +376,8 @@ void PreparedWipeGroup::drawScanline(SkCanvas& canvas, const ScanlineBand& band,
             band.drawSlices(canvas, edge, [&](int layer, bool after, float opacity) {
                 paintRubyLayer(canvas, brush, cell, layer,
                     [&](auto before, auto sung) { return band.paint.shade(before, sung, after); },
-                    opacity, scanlineGradients_[layer][after]);
+                    opacity, scanlineGradients_[band.paint.sourceLayer(layer)][after],
+                    band.paint.followsText());
             }, bandAlpha);
         }
         return;
@@ -387,7 +389,8 @@ void PreparedWipeGroup::drawScanline(SkCanvas& canvas, const ScanlineBand& band,
         band.drawSlices(canvas, front, [&](int layer, bool after, float opacity) {
             paintRubyLayer(canvas, brush, cell, layer,
                 [&](auto before, auto sung) { return band.paint.shade(before, sung, after); },
-                opacity, scanlineGradients_[layer][after]);
+                opacity, scanlineGradients_[band.paint.sourceLayer(layer)][after],
+                band.paint.followsText());
         }, bandAlpha);
     }
 }
