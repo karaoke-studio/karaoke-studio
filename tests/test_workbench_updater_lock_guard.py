@@ -38,8 +38,8 @@ def test_configure_product_registers_lock_guard_patches() -> None:
     assert workbench_updater.updater_main.run_incremental is (
         workbench_updater._run_incremental_workbench
     )
-    assert workbench_updater.updater_main._apply_part is (
-        workbench_updater._apply_part_workbench
+    assert workbench_updater.updater_main.try_fetch_manifest is (
+        workbench_updater._try_fetch_manifest_workbench
     )
     assert workbench_updater.updater_main.launch_main_app is (
         workbench_updater._launch_main_app_workbench
@@ -416,87 +416,29 @@ def test_retry_non_lock_oserror_raises_immediately(
     assert not sleeps
 
 
-def test_apply_part_removes_stale_backup_before_generic_apply(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    app_dir = tmp_path / "app"
-    leftover = app_dir / "_internal" / "strange_uta_game.bak"
-    leftover.mkdir(parents=True)
-    (leftover / "old.py").write_text("old", encoding="utf-8")
-    called = False
-
-    def generic_apply(*args):
-        nonlocal called
-        called = True
-        assert not leftover.exists()
-        return True, ""
-
-    monkeypatch.setattr(workbench_updater, "_original_apply_part", generic_apply)
-    ok, err = workbench_updater._apply_part_workbench(
-        tmp_path / "part.zip",
-        ["_internal/strange_uta_game"],
-        app_dir,
-        tmp_path,
-        "app",
-        logging.getLogger("sug.updater"),
-    )
-
-    assert ok is True and err == ""
-    assert called is True
-
-
-def test_apply_part_stops_when_stale_backup_cannot_be_removed(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    app_dir = tmp_path / "app"
-    leftover = app_dir / "_internal" / "strange_uta_game.bak"
-    leftover.mkdir(parents=True)
-    monkeypatch.setattr(
-        workbench_updater.shutil,
-        "rmtree",
-        lambda *args, **kwargs: (_ for _ in ()).throw(PermissionError(5, "拒绝访问")),
-    )
-    monkeypatch.setattr(workbench_updater.time, "sleep", lambda _seconds: None)
-    monkeypatch.setattr(
-        workbench_updater.lock_diag,
-        "diagnose_lockers_for_exception",
-        lambda exc: _rm_diagnosis(),
-    )
-    called = False
-
-    def generic_apply(*args):
-        nonlocal called
-        called = True
-        return True, ""
-
-    monkeypatch.setattr(workbench_updater, "_original_apply_part", generic_apply)
-    ok, err = workbench_updater._apply_part_workbench(
-        tmp_path / "part.zip",
-        ["_internal/strange_uta_game"],
-        app_dir,
-        tmp_path,
-        "app",
-        logging.getLogger("sug.updater"),
-    )
-
-    assert ok is False
-    assert "清理旧备份目标" in err
-    assert called is False
-
-
 def test_incremental_failure_keeps_full_fallback_and_clears_stale_lock(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    from types import SimpleNamespace
+
+    from krok_helper.updater_v2 import runner as v2_runner
+
     monkeypatch.setattr(workbench_updater, "_blocked_lock", workbench_updater.BlockedLockInfo(
         entries=[(42, "demo.exe")], detail="stale"
     ))
-    monkeypatch.setattr(workbench_updater, "_original_run_incremental", lambda *args: 33)
+    calls = []
+    monkeypatch.setattr(v2_runner, "run_v2_update", lambda *args: calls.append(args) or 33)
+    manifest = {"_v2": object(), "parts": {"v2": {}}}
+    args = SimpleNamespace(app_dir="unused")
 
     rc = workbench_updater._run_incremental_workbench(
-        None, {}, None, logging.getLogger("sug.updater")
+        args, manifest, None, logging.getLogger("sug.updater")
     )
 
     assert rc == 33
+    assert len(calls) == 1
+    # 失败时清空伪 part，避免 SUG 把失败状态写成“已是最新”。
+    assert manifest["parts"] == {}
     assert workbench_updater._blocked_lock is None
 
 
@@ -1300,9 +1242,11 @@ def test_incremental_success_defers_cleanup_to_relaunch(
     """增量成功本身不清理：统一等成功拉起后的启动挂钩，保证任何时刻有可用入口。"""
     from types import SimpleNamespace
 
+    from krok_helper.updater_v2 import runner as v2_runner
+
     app_dir = tmp_path / "app"
     _make_dual_name_install(app_dir)
-    monkeypatch.setattr(workbench_updater, "_original_run_incremental", lambda *args: 0)
+    monkeypatch.setattr(v2_runner, "run_v2_update", lambda *args: 0)
     monkeypatch.setattr(
         workbench_updater,
         "_cleanup_legacy_main_exe",
@@ -1313,7 +1257,7 @@ def test_incremental_success_defers_cleanup_to_relaunch(
     )
 
     rc = workbench_updater._run_incremental_workbench(
-        args, {}, tmp_path, logging.getLogger("sug.updater")
+        args, {"_v2": object()}, tmp_path, logging.getLogger("sug.updater")
     )
 
     assert rc == 0

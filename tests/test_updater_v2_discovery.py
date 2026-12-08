@@ -95,7 +95,6 @@ def test_workbench_hook_full_fallbacks_on_untrusted_v2(served, monkeypatch) -> N
     dist, base = served
     (dist / "KaraokeStudio-windows-v2.json.sig").write_text("AAAA\n", encoding="ascii")
     args = _args(base)
-    monkeypatch.setattr(standalone, "_original_try_fetch_manifest", lambda *a: pytest.fail("legacy must not run"))
     monkeypatch.delenv(D.FULL_ONLY_TAG_ENV, raising=False)
     assert standalone._try_fetch_manifest_workbench(args, logging.getLogger("t")) is None
     import os

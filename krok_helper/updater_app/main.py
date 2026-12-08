@@ -16,7 +16,6 @@ from pathlib import Path
 from krok_helper import ensure_sug_root_path
 from krok_helper.messages import SourceMessage, exception_message
 from krok_helper.updater import UI_FONT_FAMILIES_ENV
-from krok_helper.updater.part_download import download_verified_part
 from krok_helper.updater_app import diagnostics, lock_diag
 from krok_helper.updater_app.retired_files import (
     RETIRED_ROOT_FILES,
@@ -128,11 +127,7 @@ def _reap_verified_product_lockers(entries, handle_entries, log) -> int:
     return reaped
 
 
-_original_run_incremental = updater_main.run_incremental
-_original_try_fetch_manifest = updater_main.try_fetch_manifest
-_original_apply_part = updater_main._apply_part
 _original_wait_for_pid_exit = updater_main.wait_for_pid_exit
-_original_download_one = updater_main.download_one
 
 
 def _best_effort_diagnostic(func, *args, **kwargs):
@@ -649,13 +644,11 @@ def _take_prefetched_discovery(args):
 
 
 def _try_fetch_manifest_workbench(args, log):
-    """Prefer the signed v2 manifest; fall back to the legacy part manifest.
+    """只认签名 v2 清单；拿不到就走全量，不再回退 v1 part 清单。
 
-    A missing v2 asset set is normal for older/transition releases and keeps the
-    legacy incremental path.  A v2 manifest that exists but fails signature,
-    schema or chain validation is *not* a reason to trust the legacy manifest:
-    the updater pins that tag to full-package mode so a corrupted or downgraded
-    manifest can never be patched in.
+    - v2 资产缺失（``not_found``）：返回 None，SUG 的 ``run()`` 走全量下载。
+    - 清单存在但不可信：把本次 tag 钉死为全量并返回 None，绝不让损坏或降级的
+      清单进入差分。
     """
     if args.target_tag and os.environ.get("KROK_UPDATE_FULL_ONLY_TAG") == args.target_tag:
         return None
@@ -671,8 +664,7 @@ def _try_fetch_manifest_workbench(args, log):
     except v2_discovery.DiscoveryError as exc:
         message = str(exc)
         if message.startswith("not_found"):
-            logger.info("[v2] 未发现可用 v2 清单，继续旧版增量流程：%s", message)
-            return _original_try_fetch_manifest(args, logger)
+            logger.info("[v2] 未发现可用 v2 清单，本次走全量更新：%s", message)
         else:
             logger.warning("[v2] v2 清单不可信，本版本直接回退完整包：%s", message)
             os.environ[v2_discovery.FULL_ONLY_TAG_ENV] = args.target_tag
@@ -685,135 +677,24 @@ def _try_fetch_manifest_workbench(args, log):
 
 
 def _run_incremental_workbench(args, manifest, work_dir, log):
-    """Keep full fallback enabled and discard stale incremental lock state."""
+    """唯一的增量路径：签名 v2 差分链；非 0 一律交给 SUG 的全量兜底。"""
     global _blocked_lock
-    v2 = manifest.get("_v2") if isinstance(manifest, dict) else None
-    if v2 is not None:
-        from krok_helper.updater_v2 import runner as v2_runner
+    from krok_helper.updater_v2 import runner as v2_runner
 
-        rc = v2_runner.run_v2_update(args, manifest, work_dir, log)
-        if rc == 0:
-            return 0
-        # Do not let SUG's full fallback write the adapted v2 stub as the local
-        # part manifest: an empty part table makes the next run re-evaluate.
-        manifest["parts"] = {}
-        _blocked_lock = None
-        _flush_logger(log)
-        _persist_diagnostic_failure(
-            "incremental_v2_update_failed",
-            extra_paths=[getattr(args, "app_dir", "")],
-            details={"exit_code": rc},
-        )
-        return rc
-    rc = _original_run_incremental(args, manifest, work_dir, log)
-    if rc != 0:
-        _blocked_lock = None
-        _flush_logger(log)
-        _persist_diagnostic_failure(
-            "incremental_update_failed",
-            extra_paths=[getattr(args, "app_dir", "")],
-            details={"exit_code": rc},
-        )
+    rc = v2_runner.run_v2_update(args, manifest, work_dir, log)
+    if rc == 0:
+        return 0
+    # Do not let SUG's full fallback write the adapted v2 stub as the local
+    # part manifest: an empty part table makes the next run re-evaluate.
+    manifest["parts"] = {}
+    _blocked_lock = None
+    _flush_logger(log)
+    _persist_diagnostic_failure(
+        "incremental_v2_update_failed",
+        extra_paths=[getattr(args, "app_dir", "")],
+        details={"exit_code": rc},
+    )
     return rc
-
-
-def _download_part_workbench(args, manifest, part_id, work_dir, log):
-    """优先尝试提供清单的源，校验同一分包的所有候选后才允许全量兜底。"""
-    part = manifest["parts"][part_id]
-    asset = part["asset"]
-    expected = (part.get("sha256") or "").lower()
-    if not expected:
-        log.warning("分包 %s 缺少内容 SHA-256，无法验证", asset)
-        return None
-    sources = list(args.urls)
-    prefix = manifest.get("_url_prefix")
-    if prefix:
-        sources.insert(0, (manifest.get("_source_id", "primary"), f"{prefix}/{asset}"))
-    proxies = {"http": args.proxy_url, "https": args.proxy_url} if args.proxy_url else None
-
-    def download(url, candidate):
-        # 共用下载流程已经隔离各源的临时文件；这里沿用 SUG 的单源续传和网络重试。
-        return _original_download_one(url, candidate, proxies, log)
-
-    dest = work_dir / "parts" / asset
-    try:
-        return dest if download_verified_part(dest, expected, sources, download, log) else None
-    except OSError as exc:
-        log.warning("分包 %s 无法写入缓存：%s", asset, exc)
-        return None
-
-
-def _download_one_workbench(url, dest, proxies, log):
-    """Download into a resumable .part file and publish it with an atomic rename."""
-    partial = dest.with_name(dest.name + ".part")
-    ok, error = _original_download_one(url, partial, proxies, log)
-    if not ok:
-        # The caller may switch mirrors. Never resume bytes from one source against
-        # another source during the same attempt.
-        try:
-            partial.unlink()
-        except FileNotFoundError:
-            pass
-        except OSError as cleanup_exc:
-            log.warning("清理未完成下载失败：%s（%s）", partial, cleanup_exc)
-        return False, error
-    try:
-        # HTTP 200 only proves that bytes arrived. Reject HTML error pages and
-        # truncated archives before they can become the canonical cache file.
-        with zipfile.ZipFile(str(partial), "r") as archive:
-            archive.infolist()
-    except (zipfile.BadZipFile, EOFError, OSError) as exc:
-        log.warning("下载结果不是有效 ZIP：%s（%s）", partial, exc)
-        try:
-            partial.unlink()
-        except OSError:
-            pass
-        return False, SourceMessage("下载结果不是有效 ZIP: {error}", error=str(exc))
-    try:
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        os.replace(str(partial), str(dest))
-    except OSError as exc:
-        log.error("提交下载文件失败：%s → %s（%s）", partial, dest, exc)
-        return False, SourceMessage("提交下载文件失败: {error}", error=str(exc))
-    return True, ""
-
-
-def _apply_part_workbench(part_zip, targets, app_dir, work_dir, part_id, log):
-    """SUG _apply_part wrapper with verified stale-backup cleanup."""
-    for rel in targets:
-        if not isinstance(rel, str) or rel in (
-            updater_main.UPDATER_EXE_NAME,
-            updater_main.UPDATER_EX_NAME,
-        ):
-            continue
-        backup = app_dir / (rel + ".bak")
-        ok, error = _remove_stale_backup(backup, log, rel + ".bak")
-        if not ok:
-            return False, error
-
-    ok, err = _original_apply_part(part_zip, targets, app_dir, work_dir, part_id, log)
-    if not ok:
-        _flush_logger(log)
-        target_paths = [app_dir / rel for rel in targets if isinstance(rel, str)]
-        target_paths.extend(
-            app_dir / (rel + ".bak") for rel in targets if isinstance(rel, str)
-        )
-        _persist_diagnostic_failure(
-            f"incremental_part_{part_id}_failed",
-            extra_paths=target_paths,
-            details={"part_id": part_id, "error": err},
-        )
-    if ok:
-        leftovers = [
-            rel for rel in targets
-            if isinstance(rel, str) and (app_dir / (rel + ".bak")).exists()
-        ]
-        if leftovers:
-            log.error(
-                "[%s] 备份清理失败，残留：%s（下次更新会先尝试清理残留，不影响本次更新结果）",
-                part_id, ", ".join(leftovers),
-            )
-    return ok, err
 
 
 # ───────────────────────── 占用进程恢复弹窗 ─────────────────────────
@@ -1137,21 +1018,22 @@ def _run_with_diagnostics(args, run_func, *run_args, **run_kwargs):
 
 
 def _cleanup_workbench_temp_workdir(work_dir, keep_parts_version: str = "") -> None:
-    """Preserve handoff caches while cleaning other stale files.
+    """Preserve the self-update full-package handoff while cleaning stale files.
 
-    ``parts/`` holds the app part zip pre-fetched by the main app, and
     ``download/`` may hold a full package downloaded by the Updater self-update
-    preflight (marked with ``.reuse-full-<version>``).  Both are handed off
-    across the temporary cleanup so the re-executed Updater can verify their
-    hashes and reuse them instead of downloading again.
+    preflight (marked with ``.reuse-full-<version>``); it is handed off across
+    the temporary cleanup so the re-executed Updater can verify its hash and
+    reuse it.  ``keep_parts_version`` is kept because SUG's ``run()`` passes it
+    as a keyword; v1 part caches no longer exist.
     """
     global _blocked_lock
     _blocked_lock = None  # run() 开头会调用本函数，顺带复位上一次运行的占用记录
 
     work_dir = Path(work_dir)
+    # v1 part 缓存不再有任何复用路径，启动时直接回收（含旧版本残留）。
     parts_dir = work_dir / "parts"
-    parts_handoff = work_dir / "parts.handoff"
-    parts_preserved = False
+    if parts_dir.is_dir():
+        shutil.rmtree(str(parts_dir), ignore_errors=True)
 
     full_dir = work_dir / "download"
     full_handoff = work_dir / "download.handoff"
@@ -1166,23 +1048,6 @@ def _cleanup_workbench_temp_workdir(work_dir, keep_parts_version: str = "") -> N
         except OSError:
             full_preserved = False
 
-    if parts_dir.is_dir():
-        if parts_handoff.exists():
-            shutil.rmtree(str(parts_handoff), ignore_errors=True)
-        try:
-            parts_dir.rename(parts_handoff)
-            parts_preserved = True
-        except OSError:
-            # Keeping an unverified cache is safe: _download_part validates its
-            # content hash before reuse and deletes mismatches.
-            if full_preserved:
-                try:
-                    full_handoff.rename(full_dir)
-                    full_marker.unlink(missing_ok=True)
-                except OSError:
-                    pass
-            return
-
     try:
         _original_cleanup_temp_workdir(work_dir, keep_parts_version=keep_parts_version)
     finally:
@@ -1194,12 +1059,6 @@ def _cleanup_workbench_temp_workdir(work_dir, keep_parts_version: str = "") -> N
                 # Consume the marker: a later run must not preserve a stale zip.
                 full_marker.unlink(missing_ok=True)
             except OSError:
-                pass
-        if parts_preserved and parts_handoff.exists():
-            try:
-                parts_handoff.rename(parts_dir)
-            except OSError:
-                # Do not turn cleanup into a fatal updater startup failure.
                 pass
 
 
@@ -1774,15 +1633,12 @@ def _configure_product() -> None:
     # - 3s 间隔重试 + 诊断后的最终尝试；
     # - 增量失败仍保留全量兜底；
     # - 备份目标清理失败不再静默。
-    # run_incremental / _apply_part 的调用点都在 SUG 模块内按全局名解析，
-    # 替换模块属性即可生效。
+    # run_incremental / try_fetch_manifest 的调用点都在 SUG 模块内按全局名解析，
+    # 替换模块属性即可生效；v1 的 download_one/_download_part/_apply_part 不再接管。
     updater_main._retry_on_permission_error = _retry_workbench
     updater_main.wait_for_pid_exit = _wait_for_pid_exit_workbench
-    updater_main.download_one = _download_one_workbench
-    updater_main._download_part = _download_part_workbench
     updater_main.run_incremental = _run_incremental_workbench
     updater_main.try_fetch_manifest = _try_fetch_manifest_workbench
-    updater_main._apply_part = _apply_part_workbench
 
 
 def _enable_gui() -> None:
