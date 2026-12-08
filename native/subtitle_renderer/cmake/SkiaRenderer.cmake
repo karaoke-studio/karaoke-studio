@@ -59,6 +59,20 @@ target_include_directories(subtitle_skia_core PUBLIC src/skia "${KROK_SKIA_SOURC
 target_include_directories(subtitle_skia_core PRIVATE thirdparty/clipper2/include)
 target_link_libraries(subtitle_skia_core PUBLIC krok_skshaper krok_skunicode_icu krok_skunicode_core krok_skia subtitle_scene)
 target_compile_definitions(subtitle_skia_core PUBLIC SK_RELEASE)
+# PathOps (Op/SkOpBuilder) is a GN source set that only enters the skia archive
+# through a feature that needs it. On Windows XPS pulls it in; Linux and macOS
+# build neither XPS nor PDF, so compile the same pinned sources here.
+if(NOT WIN32)
+    file(GLOB krok_skia_pathops_sources CONFIGURE_DEPENDS "${KROK_SKIA_SOURCE}/src/pathops/*.cpp")
+    if(NOT krok_skia_pathops_sources)
+        message(FATAL_ERROR "Missing pinned Skia PathOps sources in ${KROK_SKIA_SOURCE}/src/pathops")
+    endif()
+    add_library(krok_skia_pathops STATIC ${krok_skia_pathops_sources})
+    target_include_directories(krok_skia_pathops PRIVATE "${KROK_SKIA_SOURCE}")
+    target_compile_definitions(krok_skia_pathops PRIVATE SK_RELEASE)
+    target_link_libraries(krok_skia_pathops PUBLIC krok_skia)
+    target_link_libraries(subtitle_skia_core PUBLIC krok_skia_pathops)
+endif()
 krok_strict_float(subtitle_skia_core)
 if(WIN32)
     target_link_libraries(subtitle_skia_core PUBLIC ole32 uuid)
