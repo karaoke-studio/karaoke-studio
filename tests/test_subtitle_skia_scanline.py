@@ -1308,6 +1308,43 @@ def test_gradient_role_scanline_never_falls_back_to_dormant_solid(binary, readin
     assert np.abs(premultiplied(np.array(results[0])) - premultiplied(np.array(results[1]))).mean() < .2
 
 
+@pytest.mark.parametrize('singing', ['none', 'utopia'])
+@pytest.mark.parametrize('softness', [0, 8])
+@pytest.mark.parametrize('mode', ['follow_before', 'follow_after', 'brighten'])
+def test_scanline_body_never_shows_its_light_outline_through(binary, project, singing, softness, mode):
+    # A wide light outline under a saturated body: the band composes the
+    # glyph stack before its feather/edge coverage, so the body keeps its hue
+    # instead of mixing with the outline drawn beneath it.
+    track, style = scanline_source(project, 'utopia' if singing == 'utopia' else 'plain')
+    light = PaintFill(mode='solid', color='#DEDEDE')
+    palette = colors('#0BA842', '#3449A2')
+    palette = replace(palette, before=replace(palette.before, stroke=light), after=replace(palette.after, stroke=light))
+    style = replace(style, karaoke_colors=palette, stroke_width_px=10, scanline_mode=mode,
+                    scanline_glow_px=softness, scanline_width_px=30, scanline_brightness_pct=60)
+    ir = ir_for(binary, (track, style))
+    bare = ir_for(binary, (track, replace(style, scanline_enabled=False)))
+    times = [300, 750, 1100, 1600]
+    for target in ('gpu', 'raster'):
+        with SkiaRendererProcess(binary, selection=selection(target)) as process:
+            configure(process, ir)
+            frames, _ = collect(process, times)
+            configure(process, bare)
+            plain, _ = collect(process, times, generation=2)
+        swept = 0
+        for time, frame, base in zip(times, frames, plain):
+            rgb, base_rgb = frame[..., :3].astype(int), base[..., :3].astype(int)
+            # Pure body pixels (no outline blended in) that the band repainted.
+            body = ((base_rgb.min(axis=-1) <= 60) & (base_rgb.max(axis=-1) >= 150) & (base[..., 3] == 255)
+                    & (np.abs(rgb - base_rgb).max(axis=-1) > 8))
+            swept += int(body.sum())
+            if body.any():
+                # Both brightened bodies keep a darkest channel <= 70; a tenth of
+                # the #DEDEDE outline mixed in lifts it above 85.
+                whitest = int(rgb[body].min(axis=-1).max())
+                assert whitest <= 85, (target, time, whitest)
+        assert swept > 20, target
+
+
 @pytest.mark.parametrize('mode,kind', [('gradient_horizontal', 'plain'), ('gradient_vertical', 'outlines'),
                                       ('split_vertical', 'plain')])
 def test_gradient_role_scanline_matches_gpu_raster(binary, project, mode, kind):

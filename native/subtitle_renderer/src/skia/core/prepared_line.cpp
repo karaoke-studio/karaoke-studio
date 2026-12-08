@@ -894,10 +894,12 @@ void PreparedScene::drawLine(SkCanvas& canvas, const Line& line, int tMs, bool t
     if (utopia) {
         line.scanline.drawPosed(canvas, line.cells, tMs, line.inkStart,
             [&](std::size_t index) { return line.vertical ? states[index].edge : transformedEdge(index); },
+            [&](std::size_t index) { return states[index].transform.opacity * scanlineAlpha; },
             [&](std::size_t index, int layer, bool after, float slice) {
                 const auto& cell = line.cells[index];
                 const auto& state = states[index];
-                const float opacity = state.transform.opacity * slice * scanlineAlpha;
+                // Band alpha, blend mode and the cell's opacity apply to the composed stack.
+                const float opacity = slice;
                 const auto& stroke = layer == 0 ? cell.outerOutline : cell.outline;
                 if (opacity <= 0 || (layer < 2 && !stroke)) return;
                 SkAutoCanvasRestore keep(&canvas, true);
@@ -907,7 +909,6 @@ void PreparedScene::drawLine(SkCanvas& canvas, const Line& line, int tMs, bool t
                 }
                 const auto shader = scanlineShader(cell, layer, after);
                 paint.setShader(shader);
-                paint.setBlender(scanlineBlender(line.scanline.paint.blend));
                 paint.setColor(shader ? SK_ColorWHITE
                     : layer < 2 ? line.scanline.paint.shade(stroke->before, stroke->after, after)
                                 : line.scanline.paint.shade(cell.before, cell.after, after));
@@ -930,6 +931,9 @@ void PreparedScene::drawLine(SkCanvas& canvas, const Line& line, int tMs, bool t
         const auto& state = states[index];
         const float opacity = state.transform.opacity * scanlineAlpha;
         if (opacity <= 0) return;
+        // A fading cell composes its outline/body stack before its opacity applies.
+        const int restoreTo = canvas.getSaveCount();
+        if (opacity < 1.f) canvas.saveLayerAlphaf(nullptr, opacity);
         if (state.transform.transformed) {
             const float pad = line.scanline.solidPad;
             // The line-wide scanline mask stays within the unposed ink band.
@@ -942,7 +946,6 @@ void PreparedScene::drawLine(SkCanvas& canvas, const Line& line, int tMs, bool t
             const auto shader = scanlineShader(cell, layer, sung);
             paint.setShader(shader);
             paint.setColor(shader ? SK_ColorWHITE : line.scanline.paint.shade(before, after, sung));
-            if (opacity < 1.f) paint.setAlphaf(paint.getAlphaf() * opacity);
         };
         for (const bool outer : {true, false}) {
             const auto& stroke = outer ? cell.outerOutline : cell.outline;
@@ -965,6 +968,7 @@ void PreparedScene::drawLine(SkCanvas& canvas, const Line& line, int tMs, bool t
         if (state.transform.transformed) drawPosedGlyphPath(canvas, body, paint);
         else canvas.drawPath(body, paint);
         paint.setShader(nullptr);
+        canvas.restoreToCount(restoreTo);
     });
     if (line.hasStrokeFlash)
         for (std::size_t index = 0; index < line.cells.size(); ++index) {

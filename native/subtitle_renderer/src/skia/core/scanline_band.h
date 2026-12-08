@@ -37,6 +37,12 @@ struct ScanlineBand {
 
     bool repaintsGlyphs() const { return !image || image->showBand; }
 
+    // Band clips are snapped to whole pixels: Ganesh resolves a fractional
+    // non-AA rect differently for a draw that also has an anti-aliased path
+    // clip (a protected outline) than for the body, which then lets a column
+    // of outline through the body at the clip edge.
+    static SkRect pixelAligned(const SkRect& r) { return SkRect::Make(r.round()); }
+
     // A procedural shape fades the ordinary band with its display-window fade.
     float alphaAt(int t) const { return shape ? shape.fadeAt(t) : 1.f; }
 
@@ -53,34 +59,41 @@ struct ScanlineBand {
         if (rightToLeft ? edge >= inkStart : edge <= inkStart) return std::nullopt;
         return edge;
     }
-    // The annotation pass repaints each phase with physical-width feather slices.
+    // The annotation and singing passes repaint each phase with physical-width
+    // feather slices. The glyph stack is composed opaquely first and the slice
+    // weights are applied once, so a translucent body never lets its outline
+    // layer show through; the blend mode applies to the composed stack.
+    // paintSlice(layer, after, opacity) receives opacity 1 and draws normally;
+    // ``alpha`` (fades) also applies to the composed stack.
     template <class PaintSlice>
-    void drawSlices(SkCanvas& canvas, float front, PaintSlice&& paintSlice) const {
+    void drawSlices(SkCanvas& canvas, float front, PaintSlice&& paintSlice, float alpha = 1.f) const {
+        if (alpha <= 0.f) return;
         const int count = std::clamp(int(std::lround(halfWidth * 2.f)), 1, 64);
-        const float step = halfWidth * 2.f / count;
         for (const bool after : {false, true}) {
             const bool negativeSide = after != rightToLeft;
-            for (int layer = 0; layer < 3; ++layer) {
-                for (int i = 0; i < count; ++i) {
-                    const float left = -halfWidth + i * step;
-                    const float distance = std::abs(left + step * .5f);
-                    const float opacity = softness > 0 ? std::clamp((halfWidth - distance) / softness, 0.f, 1.f) : 1.f;
-                    const float lo = front + (negativeSide ? left : std::max(left, 0.f));
-                    const float hi = front + (negativeSide ? std::min(left + step, 0.f) : left + step);
-                    if (lo >= hi || opacity <= 0) continue;
-                    SkAutoCanvasRestore keep(&canvas, true);
-                    clipScanlineSlice(canvas, lo, hi, vertical);
-                    paintSlice(layer, after, opacity * opacity * (3.f - 2.f * opacity));
-                }
-            }
+            const float lo = negativeSide ? front - halfWidth : front;
+            const float hi = negativeSide ? front : front + halfWidth;
+            SkAutoCanvasRestore keep(&canvas, true);
+            const SkRect side = vertical ? SkRect::MakeLTRB(-1e6f, lo - 1.f, 1e6f, hi + 1.f)
+                                         : SkRect::MakeLTRB(lo - 1.f, -1e6f, hi + 1.f, 1e6f);
+            canvas.clipRect(pixelAligned(side), SkClipOp::kIntersect, false);
+            if (canvas.isClipEmpty()) continue;
+            SkPaint layerPaint;
+            if (auto blender = scanlineBlender(paint.blend))
+                layerPaint.setBlender(std::move(blender));
+            layerPaint.setAlphaf(std::min(alpha, 1.f));
+            canvas.saveLayer(nullptr, &layerPaint);
+            for (int layer = 0; layer < 3; ++layer) paintSlice(layer, after, 1.f);
+            maskScanlineSide(canvas, front, halfWidth, softness, count, negativeSide, vertical);
         }
     }
     // Utopia singing: the line front only gates the band. Each sweeping cell
     // repaints its posed layers around its own front. Horizontal glyphs
     // use their transformed edge, while vertical glyphs use a fixed cell.
-    template <class Cell, class EdgeOf, class PaintLayer>
+    // alphaOf(index) is the cell's uniform opacity, applied to its composed stack.
+    template <class Cell, class EdgeOf, class AlphaOf, class PaintLayer>
     void drawPosed(SkCanvas& canvas, const std::vector<Cell>& cells, int t, float inkStart,
-                   EdgeOf&& edgeOf, PaintLayer&& paintLayer) const {
+                   EdgeOf&& edgeOf, AlphaOf&& alphaOf, PaintLayer&& paintLayer) const {
         if (!repaintsGlyphs() || !frontAt(cells, t, inkStart)) return;
         for (std::size_t i = 0; i < cells.size(); ++i) {
             const auto& c = cells[i];
@@ -89,7 +102,8 @@ struct ScanlineBand {
             const float start = vertical ? c.top : c.left;
             const float end = vertical ? c.bottom : c.right;
             if (!(edge - halfWidth < end + solidPad && start - solidPad < edge + halfWidth)) continue;
-            drawSlices(canvas, edge, [&](int layer, bool after, float opacity) { paintLayer(i, layer, after, opacity); });
+            drawSlices(canvas, edge, [&](int layer, bool after, float opacity) { paintLayer(i, layer, after, opacity); },
+                       alphaOf(i));
         }
     }
     // paintCell(index, sung) repaints one cell's stack with the palette side.
@@ -101,45 +115,50 @@ struct ScanlineBand {
         const SkRect band = vertical ? SkRect::MakeLTRB(-1e6f, bandStart, 1e6f, bandEnd)
                                     : SkRect::MakeLTRB(bandStart, -1e6f, bandEnd, 1e6f);
         SkAutoCanvasRestore restore(&canvas, false);
+        // The cells are composed opaquely in one layer and the band coverage
+        // (feather or hard edge) is applied once, so an anti-aliased edge never
+        // lets an outline layer show through the body painted over it.
         SkRect layer = vertical ? band.makeOutset(0.f, 1.f) : band.makeOutset(1.f, 0.f);
-        const bool needsLayer = softness > 0 || paint.blend != ScanlineBlendMode::Normal;
-        if (needsLayer) {
-            if (!layer.intersect(canvas.getLocalClipBounds())) return;
-            SkPaint layerPaint;
-            if (auto blender = scanlineBlender(paint.blend))
-                layerPaint.setBlender(std::move(blender));
-            canvas.saveLayer(layer, &layerPaint);
-        }
-        for (std::size_t i = 0; i < cells.size(); ++i) {
-            const auto& c = cells[i];
-            const float cellStart = vertical ? c.top : c.left;
-            const float cellEnd = vertical ? c.bottom : c.right;
-            if (!sweeping(c, t) || !(bandStart < cellEnd + solidPad && cellStart - solidPad < bandEnd)) continue;
-            canvas.save();
-            canvas.clipRect(band, SkClipOp::kIntersect, true);
-            if (paint.splitAtFront()) {
-                // The GPU offsets before/after by +1/-1 in physical x.
-                // The feather is applied to both passes at once.
-                for (const bool sung : {false, true}) {
-                    SkAutoCanvasRestore keep(&canvas, true);
-                    const float edge = *front + (sung ? -1.f : 1.f);
-                    const bool positiveSide = sung == rightToLeft;
-                    const float lo = positiveSide ? edge : -1e6f;
-                    const float hi = positiveSide ? 1e6f : edge;
-                    const auto phase = vertical ? SkRect::MakeLTRB(band.fLeft, lo, band.fRight, hi)
-                                                : SkRect::MakeLTRB(lo, band.fTop, hi, band.fBottom);
-                    canvas.clipRect(phase, SkClipOp::kIntersect, true);
-                    paintCell(i, sung);
-                }
-            } else {
-                paintCell(i, false);
+        if (!layer.intersect(canvas.getLocalClipBounds())) return;
+        // Whole pixels, so the coverage mask reaches every pixel the layer holds.
+        layer = SkRect::Make(layer.roundOut());
+        SkPaint layerPaint;
+        if (auto blender = scanlineBlender(paint.blend))
+            layerPaint.setBlender(std::move(blender));
+        canvas.saveLayer(layer, &layerPaint);
+        const SkRect covered = pixelAligned(vertical ? band.makeOutset(0.f, 1.f) : band.makeOutset(1.f, 0.f));
+        const auto paintCells = [&](bool sung) {
+            for (std::size_t i = 0; i < cells.size(); ++i) {
+                const auto& c = cells[i];
+                const float cellStart = vertical ? c.top : c.left;
+                const float cellEnd = vertical ? c.bottom : c.right;
+                if (!sweeping(c, t) || !(bandStart < cellEnd + solidPad && cellStart - solidPad < bandEnd)) continue;
+                SkAutoCanvasRestore keep(&canvas, true);
+                canvas.clipRect(covered, SkClipOp::kIntersect, false);
+                paintCell(i, sung);
             }
-            canvas.restore();
+        };
+        if (paint.splitAtFront()) {
+            // The GPU offsets before/after by +1/-1 in physical x. Each phase is
+            // composed in its own layer and masked by its exact coverage, so the
+            // split stays fractional without anti-aliased clips.
+            for (const bool sung : {false, true}) {
+                const float edge = *front + (sung ? -1.f : 1.f);
+                const bool positiveSide = sung == rightToLeft;
+                canvas.saveLayer(layer, nullptr);
+                paintCells(sung);
+                maskScanlineSlice(canvas, positiveSide ? edge : -1e6f, positiveSide ? 1e6f : edge, vertical);
+                canvas.restore();
+            }
+        } else {
+            paintCells(false);
         }
         if (softness > 0) {
             const float maskLeft = (vertical ? layer.fLeft : band.fLeft) - solidPad;
             const float maskTop = (vertical ? band.fTop : inkTop) - solidPad;
             applyScanlineFeather(canvas, layer, *front, halfWidth, softness, maskLeft, maskTop, vertical);
+        } else {
+            maskScanlineSlice(canvas, bandStart, bandEnd, vertical);
         }
     }
 };

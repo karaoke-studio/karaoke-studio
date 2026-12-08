@@ -4,12 +4,14 @@
 #include "include/core/SkPaint.h"
 #include "include/core/SkString.h"
 #include "include/effects/SkRuntimeEffect.h"
+#include <algorithm>
 #include <stdexcept>
 
 namespace subtitle::skia {
-void clipScanlineSlice(SkCanvas& canvas, float low, float high, bool vertical) {
-    // The path is already in physical line coordinates. Use explicit pixel
-    // coverage so Ganesh and Raster agree at the shared edge of adjacent slices.
+namespace {
+// Explicit pixel coverage of [low, high] so Ganesh and Raster agree at the
+// shared edge of adjacent slices.
+sk_sp<SkShader> sliceCoverage(float low, float high, bool vertical) {
     static const auto effect = [] {
         auto result = SkRuntimeEffect::MakeForShader(SkString(R"(
             uniform float2 edges;
@@ -28,10 +30,70 @@ void clipScanlineSlice(SkCanvas& canvas, float low, float high, bool vertical) {
     builder.uniform("axis") = vertical ? SkV2{0, 1} : SkV2{1, 0};
     auto shader = builder.makeShader();
     if (!shader) throw std::runtime_error("Skia scanline slice shader unavailable");
+    return shader;
+}
+
+void drawDstInMask(SkCanvas& canvas, sk_sp<SkShader> shader) {
+    SkPaint paint;
+    paint.setShader(std::move(shader));
+    paint.setBlendMode(SkBlendMode::kDstIn);
+    canvas.drawPaint(paint);
+}
+}
+
+void clipScanlineSlice(SkCanvas& canvas, float low, float high, bool vertical) {
+    // The path is already in physical line coordinates.
     const auto bounds = vertical ? SkRect::MakeLTRB(-1e6f, low - 1.f, 1e6f, high + 1.f)
                                  : SkRect::MakeLTRB(low - 1.f, -1e6f, high + 1.f, 1e6f);
     canvas.clipRect(bounds, SkClipOp::kIntersect, false);
-    canvas.clipShader(std::move(shader));
+    canvas.clipShader(sliceCoverage(low, high, vertical));
+}
+
+void maskScanlineSlice(SkCanvas& canvas, float low, float high, bool vertical) {
+    drawDstInMask(canvas, sliceCoverage(low, high, vertical));
+}
+
+void maskScanlineSide(SkCanvas& canvas, float front, float halfWidth, float softness, int count,
+                      bool negativeSide, bool vertical) {
+    static const auto effect = [] {
+        auto result = SkRuntimeEffect::MakeForShader(SkString(R"(
+            uniform float front;
+            uniform float halfWidth;
+            uniform float softness;
+            uniform float count;
+            uniform float negativeSide;
+            uniform float2 axis;
+            half4 main(float2 p) {
+                float along = dot(p, axis);
+                float step = halfWidth * 2.0 / count;
+                float alpha = 0.0;
+                for (int i = 0; i < 64; ++i) {
+                    if (float(i) >= count) break;
+                    float left = -halfWidth + float(i) * step;
+                    float distance = abs(left + step * 0.5);
+                    float o = softness > 0.0 ? clamp((halfWidth - distance) / softness, 0.0, 1.0) : 1.0;
+                    float lo = front + (negativeSide > 0.5 ? left : max(left, 0.0));
+                    float hi = front + (negativeSide > 0.5 ? min(left + step, 0.0) : left + step);
+                    if (lo < hi)
+                        alpha += o * o * (3.0 - 2.0 * o)
+                            * clamp(min(along + 0.5, hi) - max(along - 0.5, lo), 0.0, 1.0);
+                }
+                return half4(clamp(alpha, 0.0, 1.0));
+            }
+        )"));
+        if (!result.effect) throw std::runtime_error(result.errorText.c_str());
+        return result.effect;
+    }();
+    SkRuntimeShaderBuilder builder(effect);
+    builder.uniform("front") = front;
+    builder.uniform("halfWidth") = halfWidth;
+    builder.uniform("softness") = softness;
+    builder.uniform("count") = float(std::clamp(count, 1, 64));
+    builder.uniform("negativeSide") = negativeSide ? 1.f : 0.f;
+    builder.uniform("axis") = vertical ? SkV2{0, 1} : SkV2{1, 0};
+    auto shader = builder.makeShader();
+    if (!shader) throw std::runtime_error("Skia scanline side mask unavailable");
+    drawDstInMask(canvas, std::move(shader));
 }
 
 void applyScanlineFeather(SkCanvas& canvas, const SkRect& layer, float front, float halfWidth,

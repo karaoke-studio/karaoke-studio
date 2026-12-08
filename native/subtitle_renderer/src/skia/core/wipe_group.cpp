@@ -357,10 +357,10 @@ void PreparedWipeGroup::drawScanline(SkCanvas& canvas, const ScanlineBand& band,
     const float pad = std::max(shadow_.outlineWidth + shadow_.secondaryWidth, 2.f) + 4.f;
     const float inkStart = vertical_ ? bounds_.top() : bounds_.left();
     const float inkEnd = vertical_ ? bounds_.bottom() : bounds_.right();
+    // ScanlineBand::drawSlices composes each phase in a layer and applies the
+    // blend mode and band alpha to that layer.
     SkPaint brush;
     brush.setAntiAlias(true);
-    if (auto blender = scanlineBlender(band.paint.blend))
-        brush.setBlender(std::move(blender));
     if (scale.active) {
         // Utopia singing: each unit inside its open wipe window carries its own
         // band at the posed unit's front, as the existing GPU's ruby pass does.
@@ -375,8 +375,8 @@ void PreparedWipeGroup::drawScanline(SkCanvas& canvas, const ScanlineBand& band,
             band.drawSlices(canvas, edge, [&](int layer, bool after, float opacity) {
                 paintRubyLayer(canvas, brush, cell, layer,
                     [&](auto before, auto sung) { return band.paint.shade(before, sung, after); },
-                    opacity * bandAlpha, scanlineGradients_[layer][after]);
-            });
+                    opacity, scanlineGradients_[layer][after]);
+            }, bandAlpha);
         }
         return;
     }
@@ -387,8 +387,8 @@ void PreparedWipeGroup::drawScanline(SkCanvas& canvas, const ScanlineBand& band,
         band.drawSlices(canvas, front, [&](int layer, bool after, float opacity) {
             paintRubyLayer(canvas, brush, cell, layer,
                 [&](auto before, auto sung) { return band.paint.shade(before, sung, after); },
-                opacity * bandAlpha, scanlineGradients_[layer][after]);
-        });
+                opacity, scanlineGradients_[layer][after]);
+        }, bandAlpha);
     }
 }
 
