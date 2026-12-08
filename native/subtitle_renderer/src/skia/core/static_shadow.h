@@ -68,12 +68,15 @@ inline void drawShadowState(SkCanvas& canvas, const ShadowState& state, int time
                             const SkMatrix* pose = nullptr) {
     auto shader = state.shaderAt(time, canvas.getTotalMatrix());
     if (shader && pose && state.glyphShader) shader = shader->makeWithLocalMatrix(*pose);
-    if (!state.soft()) {
+    // The silhouette overlaps its outline, body and neighbouring cells. Only an
+    // opaque hard brush can paint them directly; a translucent one composes the
+    // shape first so every covered pixel takes the shadow alpha exactly once.
+    const bool opaque = opacity >= 1.f && (shader ? shader->isOpaque() : SkColorGetA(state.color) == 255);
+    if (!state.soft() && opaque) {
         SkPaint brush;
         brush.setAntiAlias(true);
         brush.setColor(shader ? SK_ColorWHITE : state.color);
         brush.setShader(std::move(shader));
-        if (opacity < 1.f) brush.setAlphaf(brush.getAlphaf() * opacity);
         drawSilhouette(brush);
         return;
     }

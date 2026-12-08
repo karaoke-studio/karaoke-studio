@@ -634,3 +634,40 @@ def test_ruby_shadow_matches_gpu_raster(binary, reading, utopia, separate, dpr):
             diff = abs(premultiplied(a)[union] - premultiplied(b)[union])
             assert diff.mean() <= budget['max_union_channel_mae'], (*where, diff.mean())
             assert np.percentile(diff, 95) <= budget['max_union_p95'], where
+
+
+@pytest.mark.parametrize('target', ['raster', 'gpu'])
+def test_translucent_hard_shadow_takes_its_alpha_once(binary, application, tmp_path, target):
+    """描边轮廓并入正文后，半透明硬阴影的字身与外圈只叠一次色。"""
+    from fontTools.pens.ttGlyphPen import TTGlyphPen
+    from fontTools.ttLib import TTFont
+    from PyQt6.QtGui import QFontDatabase
+    from skia_text_fixture import make_font
+    from test_subtitle_skia_protocol import sample
+    from krok_helper.subtitle_render.domain.models import TimingChar, TimingLine, TimingTrack
+    from krok_helper.subtitle_render.engine.text.font_weight import clear_font_weight_cache
+
+    font_path = make_font(tmp_path / 'square-shadow.ttf')
+    font = TTFont(font_path)
+    pen = TTGlyphPen(None)
+    pen.moveTo((50, 0)); pen.lineTo((550, 0)); pen.lineTo((550, 900)); pen.lineTo((50, 900)); pen.closePath()
+    font['glyf']['A'] = pen.glyph()
+    font.save(font_path)
+    font_id = QFontDatabase.addApplicationFont(str(font_path))
+    clear_font_weight_cache()
+    try:
+        family = QFontDatabase.applicationFontFamilies(font_id)[0]
+        track = TimingTrack(lines=[TimingLine(chars=[TimingChar('A', 200)], end_ms=1200)])
+        style = replace(sample()[1], font_family=family, font_size_px=100, base_color='#FFFFFF',
+                        stroke_color='#FFFFFF', stroke_width_px=4, decoration_kind='shadow',
+                        shadow_color='#80000000', shadow_offset_x=30, shadow_offset_y=0)
+        with SkiaRendererProcess(binary, selection=selection(target)) as process:
+            process.configure(track, style, width=640, height=360, fps=60)
+            frame = collect(process, [800])[0][0]
+    finally:
+        QFontDatabase.removeApplicationFont(font_id)
+        clear_font_weight_cache()
+    shadow = frame[(frame[..., :3] == 0).all(axis=2) & (frame[..., 3] > 0), 3]
+    # The body part of the shadow extends past the white glyph; the outline part is only 2px wide.
+    assert np.count_nonzero(shadow == 128) > 20 * 80
+    assert shadow.max() == 128
