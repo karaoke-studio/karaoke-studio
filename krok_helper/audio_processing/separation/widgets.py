@@ -1325,6 +1325,7 @@ class ResultsPanel(CardWidget):
         self._groups.append(group)
 
     def clear_results(self) -> None:
+        self._stop_play()
         for group in list(self._groups):
             self._remove_group(group)
         self._empty_hint.setVisible(True)

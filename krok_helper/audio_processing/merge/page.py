@@ -1717,6 +1717,24 @@ class MergePage(QWidget):
     def is_busy(self) -> bool:
         return bool(self.running_tasks())
 
+    def reset_workflow_state(self) -> None:
+        """Clear the arrangement and temporary preview, preserving export preferences."""
+        if self.is_busy():
+            raise RuntimeError("audio merge is busy")
+        self._stop_playback()
+        self._cleanup_preview()
+        self._clips.clear()
+        self._selected_index = None
+        self._playing_clip = None
+        self._preview_dirty = True
+        self._last_output = None
+        self._output_card.name_edit.clear()
+        self._log_view.clear()
+        self._rebuild_clip_rows()
+        self._sync_timeline()
+        self._refresh_selected_clip()
+        self._update_action_state()
+
     def update_blocking_labels(self) -> list[str]:
         labels = []
         if self.merge_analysis_task is not None and self.merge_analysis_task.isRunning():

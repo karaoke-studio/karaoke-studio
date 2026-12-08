@@ -1065,6 +1065,16 @@ class LyricsSearchPage(QWidget):
         self._refresh_search_feedback()
         self._refresh_lyrics_preview()
 
+    def reset_workflow_state(self) -> None:
+        if self.running_tasks():
+            raise RuntimeError("lyrics search is busy")
+        self.lyrics_keyword_edit.clear()
+        self.lyrics_artist_edit.clear()
+        self.lyrics_search_keyword = ""
+        self.lyrics_search_artist = ""
+        self._status_source = "不确定歌曲版本时，可选「聚合」，对照不同来源的歌手、专辑和时长。"
+        self._clear_lyrics_results()
+
     def _restore_lyrics_preferences(self) -> None:
         saved_source_ids = tuple(str(item) for item in (self._host.settings.lyrics_source_ids or DEFAULT_LYRICS_PROVIDER_IDS) if str(item))
         if not saved_source_ids:

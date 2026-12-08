@@ -403,6 +403,71 @@ def test_save_project_page_for_close_requires_dirty_state_to_clear() -> None:
     assert failed.save_count == 1
 
 
+def test_workflow_reset_starts_both_projects_and_clears_each_step(monkeypatch) -> None:
+    calls = []
+    store = SimpleNamespace(project=object())
+    editor = SimpleNamespace(_on_new_project=lambda: setattr(store, "project", object()))
+    timing = SimpleNamespace(
+        editorInterface=editor,
+        _store=store,
+        has_unsaved_changes=lambda: False,
+        switchTo=lambda page: calls.append(("timing_view", page)),
+    )
+    render = SimpleNamespace(
+        has_unsaved_changes=lambda: False,
+        reset_workflow_state=lambda: calls.append("yurika") or True,
+    )
+    pages = [SimpleNamespace(reset_workflow_state=lambda name=name: calls.append(name))
+             for name in ("download", "align", "separate", "merge", "search", "hires")]
+    app = SimpleNamespace(
+        _active_update_task_labels=lambda: [],
+        lyrics_timing_page=timing,
+        subtitle_render_page=render,
+        video_download_page=pages[0],
+        align_page=pages[1],
+        audio_separation_page=pages[2],
+        audio_merge_page=pages[3],
+        lyrics_page=pages[4],
+        hires_page=pages[5],
+        _show_module=lambda module: calls.append(("show", module)),
+    )
+    monkeypatch.setattr(gui_qt, "ask_fluent_confirm", lambda *_args, **_kwargs: True)
+
+    KrokHelperQtApp._reset_workflow(app)
+
+    assert calls == [
+        "yurika", ("timing_view", editor), "download", "align", "separate",
+        "merge", "search", "hires", ("show", gui_qt.WORKFLOW_VIDEO_DOWNLOAD),
+    ]
+
+
+def test_workflow_reset_waits_for_running_task(monkeypatch) -> None:
+    notices = []
+    app = SimpleNamespace(_active_update_task_labels=lambda: ["音频分离－处理中"])
+    monkeypatch.setattr(
+        gui_qt, "show_fluent_info",
+        lambda _parent, message, **_kwargs: notices.append(message),
+    )
+
+    KrokHelperQtApp._reset_workflow(app)
+
+    assert "音频分离－处理中" in notices[0]
+
+
+def test_workflow_reset_cancelled_unsaved_project_leaves_pages_intact() -> None:
+    calls = []
+    app = SimpleNamespace(
+        _active_update_task_labels=lambda: [],
+        lyrics_timing_page=SimpleNamespace(has_unsaved_changes=lambda: True),
+        subtitle_render_page=SimpleNamespace(has_unsaved_changes=lambda: False),
+        _confirm_unsaved_projects=lambda event, *, purpose: calls.append((event, purpose)) or False,
+    )
+
+    KrokHelperQtApp._reset_workflow(app)
+
+    assert calls == [(None, "reset")]
+
+
 def test_unsaved_project_confirmation_saves_both_modules(monkeypatch) -> None:
     dialog_call: dict[str, object] = {}
 
@@ -439,6 +504,28 @@ def test_unsaved_project_confirmation_saves_both_modules(monkeypatch) -> None:
         "buttons": ("全部保存", "全部放弃", "取消"),
         "default": 0,
     }
+
+
+def test_workflow_reset_unsaved_prompt_saves_both_projects(monkeypatch) -> None:
+    captured = {}
+
+    def choose(_parent, _title, content, buttons, **_kwargs):
+        captured["content"] = content
+        captured["buttons"] = tuple(buttons)
+        return 0
+
+    monkeypatch.setattr(
+        "krok_helper.subtitle_render.frontend.dialogs.fluent_dialogs.fluent_choice",
+        choose,
+    )
+    timing_page = _FakeProjectPage()
+    subtitle_page = _FakeProjectPage()
+    app = SimpleNamespace(lyrics_timing_page=timing_page, subtitle_render_page=subtitle_page)
+
+    assert KrokHelperQtApp._confirm_unsaved_projects(app, None, purpose="reset")
+    assert timing_page.save_count == subtitle_page.save_count == 1
+    assert "新建打轴和字幕项目" in captured["content"]
+    assert captured["buttons"] == ("保存并重新开始", "放弃并重新开始", "取消")
 
 
 @pytest.mark.parametrize(

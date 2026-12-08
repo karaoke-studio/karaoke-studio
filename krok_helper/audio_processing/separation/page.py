@@ -674,6 +674,18 @@ class AudioSeparationPage(QWidget):
         """Return whether closing now would interrupt installation or a task."""
         return self._backend.snapshot().state in BUSY_STATES
 
+    def reset_workflow_state(self) -> None:
+        """Clear per-song UI state while keeping the model service alive."""
+        if self.is_busy():
+            raise RuntimeError("audio separation is busy")
+        self._input_card.clear()
+        self._results_panel.clear_results()
+        self._results_panel.setVisible(False)
+        for card in self._task_cards.values():
+            card.set_selected(False, emit=False)
+        self._batch_results.clear()
+        self._batch_input_path = None
+
     def update_blocking_labels(self) -> list[str]:
         snapshot = self._backend.snapshot()
         if snapshot.state not in BUSY_STATES:

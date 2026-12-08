@@ -2582,6 +2582,11 @@ class AlignmentPage(QWidget):
         self._refresh_alignment_preview_controls()
         bind_text(self.align_status_label, "准备生成波形")
 
+    def reset_workflow_state(self) -> None:
+        if self.is_busy():
+            raise RuntimeError("waveform alignment is busy")
+        self._clear_alignment_inputs()
+
     def _open_align_output_dir(self) -> None:
         video_path = self.align_video_zone.path
         source_path = video_path or self.align_audio_zone.path

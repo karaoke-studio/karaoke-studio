@@ -44,6 +44,23 @@ def _make_separation_page(settings: AppSettings | None = None) -> AudioSeparatio
     return AudioSeparationPage(settings, lambda: None, backend=backend)
 
 
+def test_workflow_reset_keeps_loaded_separation_service() -> None:
+    page = _make_separation_page()
+    backend = page.backend
+    backend.start_service()
+    backend._snap.current_model = "inst_v1e"
+    page._input_card.set_path("song.wav")
+    page._batch_results.append(object())
+
+    page.reset_workflow_state()
+
+    assert page.backend is backend
+    assert backend.snapshot().state is ServiceState.SERVICE_READY
+    assert backend.snapshot().current_model == "inst_v1e"
+    assert page._input_card.path() == ""
+    assert page._batch_results == []
+
+
 def _switch_page_language(monkeypatch, page, code):
     from krok_helper import localization
 

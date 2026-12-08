@@ -14,7 +14,7 @@ from PyQt6.QtTest import QTest
 from krok_helper.audio_alignment import WaveformData
 from krok_helper.audio_processing.merge import page as merge_page_module
 from krok_helper.audio_processing.merge.analysis import ClipAnalysis
-from krok_helper.audio_processing.merge.model import TRIM_SOURCE_AUTO, TRIM_SOURCE_MANUAL
+from krok_helper.audio_processing.merge.model import MergeClip, TRIM_SOURCE_AUTO, TRIM_SOURCE_MANUAL
 from krok_helper.audio_processing.merge.page import MergePage
 from krok_helper.settings import AppSettings
 
@@ -75,6 +75,20 @@ def _fake_wav(tmp_path: Path, name: str) -> Path:
 
 
 class TestMergePageBasics:
+    def test_workflow_reset_clears_arrangement_and_keeps_output_preferences(self, page: MergePage) -> None:
+        output_dir = page._output_card.output_dir()
+        page._clips.append(MergeClip(path=Path("song.wav")))
+        page._rebuild_clip_rows()
+        page._sync_timeline()
+        page._last_output = Path("finished.wav")
+
+        page.reset_workflow_state()
+
+        assert page._clips == []
+        assert page._timeline.total_duration() == 0
+        assert page._last_output is None
+        assert page._output_card.output_dir() == output_dir
+
     def test_initial_state(self, page: MergePage) -> None:
         assert page._merge_button.isEnabled() is False
         assert page._play_button.isEnabled() is False

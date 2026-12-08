@@ -85,6 +85,20 @@ def _on_disk() -> dict:
     return json.loads(Path(get_settings_path()).read_text(encoding="utf-8"))
 
 
+def test_workflow_reset_button_starts_fresh_projects(workbench, monkeypatch) -> None:
+    from krok_helper import gui_qt
+
+    monkeypatch.setattr(gui_qt, "ask_fluent_confirm", lambda *_args, **_kwargs: True)
+    previous = workbench.lyrics_timing_page._store.project
+
+    workbench.workflow_reset_button.click()
+
+    assert workbench.lyrics_timing_page._store.project is not previous
+    assert workbench.subtitle_render_page._project_path is None
+    assert workbench.active_module == gui_qt.WORKFLOW_VIDEO_DOWNLOAD
+    assert workbench.settings.align_output_custom_dir == str(Path(get_settings_path()).parent)
+
+
 def test_every_saved_setting_survives_startup(workbench, tmp_path: Path) -> None:
     """一个工作台把所有项一次断完 —— 起一次窗口要好几秒，别按项参数化。"""
     disk = _on_disk()

@@ -1525,6 +1525,18 @@ class HiResPage(QWidget):
         self._set_hires_status("已清空已选文件")
         self._set_hires_status_color(None)
 
+    def reset_workflow_state(self) -> None:
+        if self.is_busy():
+            raise RuntimeError("Hi-Res mux is busy")
+        self._clear_hires_inputs()
+        self.hires_log.clear()
+        self._pre_roll_audio_path = None
+        self._post_roll_audio_path = None
+        self._update_roll_audio_field("pre", None)
+        self._update_roll_audio_field("post", None)
+        self.pre_roll_edit.setText(self._format_roll_seconds(0))
+        self.post_roll_edit.setText(self._format_roll_seconds(0))
+
     def _open_hires_output_dir(self) -> None:
         video_path = self.video_zone.path
         if video_path is None:

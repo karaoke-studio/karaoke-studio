@@ -1015,6 +1015,13 @@ class KrokHelperQtApp(QMainWindow):
         self._workflow_bar_layout.setSpacing(10)
         self._workflow_bar_layout.addWidget(self.workflow_stepper, 1)
 
+        self.workflow_reset_button = ToolButton(FIF.ROTATE)
+        self.workflow_reset_button.setObjectName("WorkflowResetButton")
+        self.workflow_reset_button.setFixedSize(48, 48)
+        self.workflow_reset_button.setIconSize(QSize(18, 18))
+        self.workflow_reset_button.clicked.connect(self._reset_workflow)
+        self._workflow_bar_layout.addWidget(self.workflow_reset_button, 0, Qt.AlignmentFlag.AlignVCenter)
+
         # 折叠/展开按钮：紧凑模式 ↔ 完整模式的开关，状态持久化到 settings.workflow_compact
         self.workflow_compact_button = ToolButton(FIF.UP)
         self.workflow_compact_button.setObjectName("WorkflowCompactButton")
@@ -1783,6 +1790,73 @@ class KrokHelperQtApp(QMainWindow):
     def _handle_workflow_step_clicked(self, index: int) -> None:
         self._show_module(self.workflow_stepper.moduleIdAt(index))
 
+    def _reset_workflow(self) -> None:
+        """Start a fresh workflow without stopping an idle separation service."""
+        running = self._active_update_task_labels()
+        if running:
+            show_fluent_info(
+                self,
+                _shell_text("请等待以下任务结束后再重新开始：\n{tasks}",
+                            tasks="\n".join(f"• {label}" for label in running)),
+                title=_shell_text("暂时无法重新开始"),
+            )
+            return
+
+        projects = (self.lyrics_timing_page, self.subtitle_render_page)
+        try:
+            has_unsaved = any(page.has_unsaved_changes() for page in projects)
+        except Exception:
+            logging.getLogger(__name__).warning("检查项目未保存状态失败", exc_info=True)
+            show_fluent_error(self, _shell_text("无法确认项目的保存状态，请稍后重试。"))
+            return
+        if has_unsaved:
+            if not self._confirm_unsaved_projects(None, purpose="reset"):
+                return
+        elif not ask_fluent_confirm(
+            self,
+            _shell_text("清空各模块的当前素材与结果，并为打轴和字幕视频生成新建项目？已生成的文件和设置会保留。"),
+            title=_shell_text("重新开始整个工作流"),
+            yes_text="重新开始",
+        ):
+            return
+
+        # A queued task may have started while the modal confirmation was open.
+        running = self._active_update_task_labels()
+        if running:
+            show_fluent_info(
+                self,
+                _shell_text("请等待以下任务结束后再重新开始：\n{tasks}",
+                            tasks="\n".join(f"• {label}" for label in running)),
+                title=_shell_text("暂时无法重新开始"),
+            )
+            return
+
+        try:
+            # Project resets come first: ordinary pages must stay intact if a
+            # project could not be replaced after the save/discard decision.
+            if not self.subtitle_render_page.reset_workflow_state():
+                raise RuntimeError("Yurika did not create a new project")
+            editor = self.lyrics_timing_page.editorInterface
+            store = self.lyrics_timing_page._store
+            previous_project = store.project
+            editor._on_new_project()
+            if store.project is previous_project:
+                raise RuntimeError("SUG did not create a new project")
+            self.lyrics_timing_page.switchTo(editor)
+            for page in (
+                self.video_download_page,
+                self.align_page,
+                self.audio_separation_page,
+                self.audio_merge_page,
+                self.lyrics_page,
+                self.hires_page,
+            ):
+                page.reset_workflow_state()
+            self._show_module(WORKFLOW_VIDEO_DOWNLOAD)
+        except Exception:
+            logging.getLogger(__name__).exception("重新开始工作流失败")
+            show_fluent_error(self, _shell_text("重新开始未能完成，请检查当前页面状态后重试。"))
+
     def _toggle_workflow_compact(self) -> None:
         new_state = not bool(self.settings.workflow_compact)
         self._apply_workflow_compact(new_state)
@@ -1870,11 +1944,14 @@ class KrokHelperQtApp(QMainWindow):
 
     def _refresh_workflow_tool_labels(self) -> None:
         compact_label = "展开工作流栏" if self.workflow_stepper.isCompact() else "折叠工作流栏"
-        for button, source in (
+        buttons = [
             (self.workflow_compact_button, compact_label),
             (self.language_button, "界面语言"),
             (self.global_settings_button, "全局设置"),
-        ):
+        ]
+        if hasattr(self, "workflow_reset_button"):
+            buttons.insert(0, (self.workflow_reset_button, "重新开始整个工作流"))
+        for button, source in buttons:
             label = tr("Workflow", source)
             button.setToolTip(label)
             button.setAccessibleName(label)
@@ -1898,6 +1975,9 @@ class KrokHelperQtApp(QMainWindow):
         if hasattr(self, "global_settings_button"):
             self.global_settings_button.setFixedSize(button_size, button_size)
             self.global_settings_button.setIconSize(icon_size)
+        if hasattr(self, "workflow_reset_button"):
+            self.workflow_reset_button.setFixedSize(button_size, button_size)
+            self.workflow_reset_button.setIconSize(icon_size)
         if hasattr(self, "language_button"):
             self.language_button.setFixedSize(button_size, button_size)
             self.language_button.setIconSize(icon_size)
@@ -2917,7 +2997,7 @@ class KrokHelperQtApp(QMainWindow):
         except Exception:
             logging.getLogger(__name__).warning("音频合成页收尾失败", exc_info=True)
 
-    def _confirm_unsaved_projects(self, event, pages=None) -> bool:
+    def _confirm_unsaved_projects(self, event, pages=None, *, purpose: str = "exit") -> bool:
         from krok_helper.subtitle_render.contracts import SubtitleProjectState
 
         candidates = pages or (
@@ -2961,17 +3041,28 @@ class KrokHelperQtApp(QMainWindow):
 
         from krok_helper.subtitle_render.frontend.dialogs.fluent_dialogs import fluent_choice
 
+        question = (
+            _shell_text("重新开始将清空各模块的当前素材与结果，并新建打轴和字幕项目。以下项目有未保存的更改：\n\n{projects}\n\n要如何处理这些更改？已生成文件和设置会保留。",
+                        projects="\n".join(f"• {label}" for label, _page in dirty_pages))
+            if purpose == "reset"
+            else _shell_text("以下项目有未保存的更改：\n\n{projects}\n\n是否在退出前全部保存？",
+                             projects="\n".join(f"• {label}" for label, _page in dirty_pages))
+        )
         choice = fluent_choice(
             self,
             _shell_text("未保存的更改"),
-            _shell_text("以下项目有未保存的更改：\n\n{projects}\n\n是否在退出前全部保存？",
-                       projects="\n".join(f"• {label}" for label, _page in dirty_pages)),
-            (_shell_text("全部保存"), _shell_text("全部放弃"), _shell_text("取消")),
+            question,
+            (
+                (_shell_text("保存并重新开始"), _shell_text("放弃并重新开始"), _shell_text("取消"))
+                if purpose == "reset"
+                else (_shell_text("全部保存"), _shell_text("全部放弃"), _shell_text("取消"))
+            ),
             default=0,
         )
 
         if choice not in (0, 1):
-            event.ignore()
+            if event is not None:
+                event.ignore()
             return False
 
         if choice == 1:
@@ -2984,6 +3075,8 @@ class KrokHelperQtApp(QMainWindow):
                         logging.getLogger(__name__).warning(
                             "放弃嵌入项目更改失败", exc_info=True
                         )
+                        if purpose == "reset":
+                            return False
                 else:
                     # SUG's current embedding contract has no public discard API.
                     # Clear its dirty flag before the child closeEvent runs;
@@ -2997,11 +3090,23 @@ class KrokHelperQtApp(QMainWindow):
                             logging.getLogger(__name__).warning(
                                 "清除歌词打轴未保存状态失败", exc_info=True
                             )
+                            if purpose == "reset":
+                                return False
+            if purpose == "reset":
+                try:
+                    remaining = any(page.has_unsaved_changes() for _label, page in dirty_pages)
+                except Exception:
+                    logging.getLogger(__name__).warning("检查放弃后的项目状态失败", exc_info=True)
+                    remaining = True
+                if remaining:
+                    show_fluent_error(self, _shell_text("无法确认项目的保存状态，请稍后重试。"))
+                    return False
             return True
 
         for label, page in dirty_pages:
             if not KrokHelperQtApp._save_project_page_for_close(self, label, page):
-                event.ignore()
+                if event is not None:
+                    event.ignore()
                 return False
         return True
 

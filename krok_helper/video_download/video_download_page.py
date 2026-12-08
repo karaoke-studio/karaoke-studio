@@ -3624,6 +3624,13 @@ class VideoDownloadPage(QWidget):
         self._refresh_download_table()
         self._set_parse_status("已清空下载列表。")
 
+    def reset_workflow_state(self) -> None:
+        """Clear this session's input and task list without touching downloads or settings."""
+        if self.is_busy():
+            raise RuntimeError("video download is busy")
+        self.link_input.clear()
+        self._clear_task_list()
+
     def _current_task(self) -> DownloadTask | None:
         return self._task_index.get(self._current_task_id)
 

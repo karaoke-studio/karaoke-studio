@@ -3089,9 +3089,9 @@ class SubtitleRenderWindow(QWidget):
             discard=self.discard_unsaved,
         )
 
-    def _new_project(self) -> None:
+    def _new_project(self) -> bool:
         if not self._confirm_discard_changes():
-            return
+            return False
         # 新建工程不启动进度提示，也必须收掉上一轮加载残留的提示（否则它会
         # 一直停在「加载附加素材 90%」并被本次装配的进度串写）。
         self._clear_project_load_progress()
@@ -3124,18 +3124,25 @@ class SubtitleRenderWindow(QWidget):
                 content=render_text("读取/初始化超时，已清空未命名工程。"),
                 is_error=True,
             )
-            return
+            return False
         except ProjectTaskCanceled:
             # 新建工程没有进度/取消 UI；只在关窗等边缘路径出现，干净退出即可。
-            return
+            return False
         if applied is False:
-            return
+            return False
         self._reset_export_settings_for_new_project()
         self._project_session.adopt_project_identity(
             path=None,
             disk_revision=None,
         )
         self._set_project_dirty(False)
+        return True
+
+    def reset_workflow_state(self) -> bool:
+        """Start an empty project after the host has resolved unsaved changes."""
+        if self.is_busy():
+            return False
+        return self._new_project()
 
     def _clear_loaded_media(self) -> None:
         """清空已加载的字幕 / 视频 / 音频，把各面板复位到空态（新建项目用）。"""
