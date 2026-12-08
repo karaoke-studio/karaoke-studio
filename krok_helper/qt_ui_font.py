@@ -93,18 +93,30 @@ class _WidgetFontPolicy(QObject):
         super().__init__(app)
         self.controls = set(_TEXT_CONTROLS)
         self._updating: set[int] = set()
+        # C++ class name -> whether it is (derived from) a text control.
+        self._applies_cache: dict[str, bool] = {}
+
+    def add_controls(self, names) -> None:
+        self.controls.update(names)
+        self._applies_cache.clear()
 
     def eventFilter(self, widget: QObject, event: QEvent) -> bool:  # noqa: N802
+        if event.type() in _FONT_EVENTS:
+            self.handle(widget, event)
+        return False
+
+    def handle(self, widget: QObject, event: QEvent) -> None:
+        """React to one of ``_FONT_EVENTS`` (delivered by the app event hub)."""
         # QWidgetWindow dispatches DevicePixelRatioChange to every descendant.
-        if event.type() not in _FONT_EVENTS or not isinstance(widget, QWidget):
-            return False
+        if not isinstance(widget, QWidget):
+            return
         key = id(widget)
         if key in self._updating or not self._applies_to(widget):
-            return False
+            return
         font = widget.font()
         hint = _hinting(font, widget)
         if font.hintingPreference() == hint:
-            return False
+            return
 
         # QStyleSheetStyle in Qt 6.11 saves the widget's own font here.
         # Writing back the polished font would pin the stylesheet's family,
@@ -119,15 +131,20 @@ class _WidgetFontPolicy(QObject):
             QWidget.setFont(widget, base)
         finally:
             self._updating.remove(key)
-        return False
 
     def _applies_to(self, widget: QWidget) -> bool:
         meta = widget.metaObject()
-        while meta is not None:
-            if meta.className() in self.controls:
-                return True
-            meta = meta.superClass()
-        return False
+        name = meta.className()
+        applies = self._applies_cache.get(name)
+        if applies is None:
+            applies = False
+            while meta is not None:
+                if meta.className() in self.controls:
+                    applies = True
+                    break
+                meta = meta.superClass()
+            self._applies_cache[name] = applies
+        return applies
 
 
 def apply_windows_ui_font_hinting(
@@ -138,11 +155,13 @@ def apply_windows_ui_font_hinting(
         return
     policy = getattr(app, "_workbench_widget_font_policy", None)
     if policy is None:
+        from krok_helper.app_event_hub import app_event_hub
+
         policy = _WidgetFontPolicy(app)
         app._workbench_widget_font_policy = policy
-        app.installEventFilter(policy)
+        app_event_hub(app).subscribe(_FONT_EVENTS, policy.handle)
         app.fontDatabaseChanged.connect(_gasp_ranges.cache_clear)
-    policy.controls.update(painted_controls)
+    policy.add_controls(painted_controls)
 
     # Target text controls. A QPainter on a plain QWidget or QGraphicsView
     # viewport can render project lyrics and resolves its fonts against that

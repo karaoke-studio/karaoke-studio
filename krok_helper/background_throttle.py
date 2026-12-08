@@ -6,8 +6,9 @@
 纯属浪费 CPU。
 
 与 SUG 的 ``strange_uta_game.frontend.background_throttle`` 同一思路：
-在 QApplication 上安装事件过滤器，监听窗口 Show/Hide/最小化/页面显隐等
-事件后广播 ``visibility_maybe_changed``，消费方各自按自身 widget 重估。
+经工作台共享的应用级事件分发器（:mod:`krok_helper.app_event_hub`）监听
+窗口 Show/Hide/最小化/页面显隐等事件后广播 ``visibility_maybe_changed``，
+消费方各自按自身 widget 重估。
 
 任务线程（导出 / 下载 / 分离 worker、QMediaPlayer、异步字幕渲染线程）
 不经这里，后台照常全速；本模块只管纯 UI 的定时器与动画：
@@ -49,7 +50,11 @@ class BackgroundThrottle(QObject):
         super().__init__(parent)
         self._app = app
         app.applicationStateChanged.connect(self._refresh_visibility)
-        app.installEventFilter(self)
+        # 不单独装应用级过滤器：每多一个 Python 过滤器，全应用每个事件都要多
+        # 付一次 Python 调用和 event.type() 转换（启动期约 25 万个事件）。
+        from krok_helper.app_event_hub import app_event_hub
+
+        app_event_hub(app).subscribe(_REEVALUATE_EVENTS, self.handle)
 
     @property
     def is_visible(self) -> bool:
@@ -61,9 +66,14 @@ class BackgroundThrottle(QObject):
         return any(w.isVisible() and not w.isMinimized() for w in widgets)
 
     def eventFilter(self, obj, event) -> bool:
-        if event.type() in _REEVALUATE_EVENTS and obj.isWidgetType():
-            self._refresh_visibility()
+        if event.type() in _REEVALUATE_EVENTS:
+            self.handle(obj, event)
         return super().eventFilter(obj, event)
+
+    def handle(self, obj, event) -> None:
+        """React to one of ``_REEVALUATE_EVENTS`` (delivered by the app event hub)."""
+        if obj.isWidgetType():
+            self._refresh_visibility()
 
     def _refresh_visibility(self, *args) -> None:
         # 无条件广播：各消费方按自己的 widget（而非全局可见性）重估，
