@@ -6,6 +6,7 @@ from pathlib import Path
 
 import pytest
 
+from krok_helper.updater import backups
 from krok_helper.updater_app import lock_diag
 from krok_helper.updater_app import main as workbench_updater
 
@@ -1383,14 +1384,14 @@ def _make_backup_residue_install(app_dir: Path) -> None:
     (internal / "krok_helper.bak" / "__init__.py").write_bytes(b"old")
 
 
-def test_cleanup_part_backup_residue_removes_leftovers_with_original_present(
+def test_cleanup_backup_residue_removes_leftovers_with_original_present(
     tmp_path: Path,
 ) -> None:
     """用户实测回归：Lin-K Lyrics.exe.bak 等残留（本体在）应被启动挂钩回收。"""
     app_dir = tmp_path / "app"
     _make_backup_residue_install(app_dir)
 
-    workbench_updater._cleanup_part_backup_residue(
+    workbench_updater._cleanup_backup_residue(
         app_dir, logging.getLogger("sug.updater")
     )
 
@@ -1402,7 +1403,7 @@ def test_cleanup_part_backup_residue_removes_leftovers_with_original_present(
     assert (app_dir / "_internal" / "krok_helper" / "__init__.py").exists()
 
 
-def test_cleanup_part_backup_residue_keeps_backup_when_original_missing(
+def test_cleanup_backup_residue_keeps_backup_when_original_missing(
     tmp_path: Path,
 ) -> None:
     """本体缺失说明上次会话半途而废，备份可能是唯一可恢复副本——保留。"""
@@ -1410,14 +1411,14 @@ def test_cleanup_part_backup_residue_keeps_backup_when_original_missing(
     (app_dir / "_internal").mkdir(parents=True)
     (app_dir / "Lin-K Lyrics.exe.bak").write_bytes(b"only-copy")
 
-    workbench_updater._cleanup_part_backup_residue(
+    workbench_updater._cleanup_backup_residue(
         app_dir, logging.getLogger("sug.updater")
     )
 
     assert (app_dir / "Lin-K Lyrics.exe.bak").read_bytes() == b"only-copy"
 
 
-def test_cleanup_part_backup_residue_retries_then_leaves_residue_on_failure(
+def test_cleanup_backup_residue_retries_then_leaves_residue_on_failure(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
@@ -1425,7 +1426,7 @@ def test_cleanup_part_backup_residue_retries_then_leaves_residue_on_failure(
     """删除持续被拒（镜像仍被占用/杀软扫描）时短重试后放弃，不影响更新结果。"""
     app_dir = tmp_path / "app"
     _make_backup_residue_install(app_dir)
-    monkeypatch.setattr(workbench_updater.time, "sleep", lambda _seconds: None)
+    monkeypatch.setattr(backups.time, "sleep", lambda _seconds: None)
     real_unlink = Path.unlink
     attempts: list[Path] = []
 
@@ -1438,7 +1439,7 @@ def test_cleanup_part_backup_residue_retries_then_leaves_residue_on_failure(
     monkeypatch.setattr(Path, "unlink", refusing_unlink)
 
     with caplog.at_level(logging.INFO, logger="sug.updater"):
-        workbench_updater._cleanup_part_backup_residue(
+        workbench_updater._cleanup_backup_residue(
             app_dir, logging.getLogger("sug.updater")
         )
 
