@@ -1613,6 +1613,37 @@ def test_volume_utopia_exit_treats_all_columns_as_one_finished_signal(binary, pr
         assert columns[4][1].size == columns[5][1].size == 0
 
 
+def test_volume_survives_the_glowing_character_fade_layer(binary, project):
+    """A glowing char_fade composes the line in a layer; it must not crop the bars to the text bounds."""
+    from test_subtitle_skia_outline_ruby import render_skia
+    from test_subtitle_skia_static_glow import assert_glow_parity
+
+    track, style = project
+    line, = track.lines
+    track = replace(track, lines=[replace(line, display_start_override_ms=0, display_end_override_ms=2750)])
+    style = replace(style, entry_anim='none', exit_anim='char_fade', exit_fade_ms=600,
+                    decoration_kind='glow', glow_radius_px=6, glow_before_radius_px=6, glow_after_radius_px=6,
+                    volume_enabled=True, volume_appearance_mode='custom', volume_column_count=4,
+                    volume_size=60, volume_column_width=14, volume_offset_x=-20,
+                    volume_fill_color='#FF00FF', volume_overlay_fill_color='#FF00FF', volume_duration_ms=1200,
+                    volume_stroke_width=0, volume_flash_times=0)
+    ir = ir_for(binary, (track, style))
+    cells = len(ir['skia_layout']['lines'][0]['cells'])
+    first_end = 2750 - 350 // (cells - 1) * (cells - 1)
+    # The first cell is half faded: the layer is open while the bars are still drawn.
+    times = (2100, first_end - 125)
+    gpu, raster = render_skia(binary, ir, times)
+    assert_glow_parity(times, None, gpu, raster, 'volume_glowing_char_fade_layer')
+    split = round(ir['skia_layout']['lines'][0]['volume_signal_anchor'][0]) - 2
+    for before, during in (gpu, raster):
+        shown = [np.argwhere(frame[:, :split, 3] > 0) for frame in (before, during)]
+        assert len(shown[0]) > 500
+        # Same footprint at lower opacity, not a column cut away at the text's paint bounds.
+        assert len(shown[1]) > len(shown[0]) * .9
+        assert shown[1][:, 1].min() <= shown[0][:, 1].min() + 1
+        assert during[:, :split, 3].sum() < before[:, :split, 3].sum() * .8
+
+
 @pytest.mark.parametrize('exit_anim', ['char_fade', 'char_drip', 'spin_flip'])
 def test_volume_character_exit_leaves_with_the_first_cell(binary, project, exit_anim):
     """All columns share one clock, and it is the leading cell's: the group must not outlive the text before it."""

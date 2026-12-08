@@ -644,7 +644,10 @@ void PreparedScene::drawLine(SkCanvas& canvas, const Line& line, int tMs, bool t
         return state.transform.opacity * 255.f >= 1.5f;
     });
     if (opacityTransition && !particleExitFade && !particleEntryGlow && (!rubyExitFade || subByteFade)) {
-        const auto* bounds = line.characterFade.transforms() || rubyGeometryPhase || utopiaExitGlow ? nullptr : &line.paintBounds;
+        // Volume bars and plain lamps are drawn inside this layer but lie outside the text paint bounds.
+        const bool signalsInLayer = line.volumeSignal || (line.shapeSignal && !decoratedLamp);
+        const auto* bounds = line.characterFade.transforms() || rubyGeometryPhase || utopiaExitGlow || signalsInLayer
+            ? nullptr : &line.paintBounds;
         layered = true;
         canvas.saveLayer(SkCanvas::SaveLayerRec(bounds, nullptr, SkCanvas::kF16ColorType));
     }
