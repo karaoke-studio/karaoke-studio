@@ -141,21 +141,46 @@ def test_launch_updater_honours_cancel_before_spawn(tmp_path, monkeypatch):
     assert spawned == []
 
 
-def test_standalone_skips_manifest_only_for_confirmed_tag(monkeypatch):
-    """独立更新器只对宿主已确认的 tag 跳过网络探测。"""
+def test_standalone_full_fallbacks_when_v2_manifest_is_missing(monkeypatch):
+    """v2 清单缺失不再回退 v1 清单：直接返回 None，交给 SUG 的全量流程。"""
     from krok_helper.updater_app import main as standalone
     from krok_helper.updater_v2 import discovery as v2_discovery
 
     plan = _plan()
     args = standalone.updater_main.parse_args(plan.command_args(Path("Updater"), 1)[1:])
     calls = []
-    monkeypatch.setattr(standalone, "_original_try_fetch_manifest", lambda *arg: calls.append(arg) or {})
+
+    def missing(*_args):
+        calls.append(True)
+        raise v2_discovery.DiscoveryError("not_found: 所有源均无 v2 清单")
+
+    monkeypatch.setattr(v2_discovery, "discover", missing)
     monkeypatch.setenv(v2_discovery.FULL_ONLY_TAG_ENV, plan.target_tag)
     assert standalone._try_fetch_manifest_workbench(args, None) is None
     assert not calls
-    monkeypatch.setenv(v2_discovery.FULL_ONLY_TAG_ENV, "v1.0.0")
-    assert standalone._try_fetch_manifest_workbench(args, None) == {}
+    assert os.environ[v2_discovery.FULL_ONLY_TAG_ENV] == plan.target_tag
+
+    monkeypatch.delenv(v2_discovery.FULL_ONLY_TAG_ENV)
+    assert standalone._try_fetch_manifest_workbench(args, None) is None
     assert len(calls) == 1
+    assert v2_discovery.FULL_ONLY_TAG_ENV not in os.environ
+
+
+def test_standalone_pins_full_only_for_an_untrusted_v2_manifest(monkeypatch):
+    """清单存在但校验失败时钉死全量，绝不放行到差分。"""
+    from krok_helper.updater_app import main as standalone
+    from krok_helper.updater_v2 import discovery as v2_discovery
+
+    plan = _plan()
+    args = standalone.updater_main.parse_args(plan.command_args(Path("Updater"), 1)[1:])
+    monkeypatch.delenv(v2_discovery.FULL_ONLY_TAG_ENV, raising=False)
+
+    def broken(*_args):
+        raise v2_discovery.DiscoveryError("v2 清单校验失败：签名无效")
+
+    monkeypatch.setattr(v2_discovery, "discover", broken)
+    assert standalone._try_fetch_manifest_workbench(args, None) is None
+    assert os.environ[v2_discovery.FULL_ONLY_TAG_ENV] == plan.target_tag
 
 
 # ───────────────── 启动时的更新残留兜底清理 ─────────────────
