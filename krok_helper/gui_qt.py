@@ -1054,6 +1054,13 @@ class KrokHelperQtApp(QMainWindow):
         self._page_stack_container_layout.setSpacing(0)
         self._page_stack_container_layout.addWidget(self.page_stack)
 
+        # Attach the empty shell before any page exists. Building ~4k widgets under
+        # an orphan page stack and reparenting them into the styled main window
+        # afterwards re-polishes the whole tree (about 1.3s of startup).
+        shell.addWidget(workflow_bar_container)
+        shell.addWidget(page_stack_container, 1)
+        self.setCentralWidget(central)
+
         self._report_startup(38, "正在加载视频下载模块")
         self.video_download_page = VideoDownloadPage(self.settings, self._save_all_settings, self)
         self._report_startup(42, "正在加载波形对齐模块")
@@ -1219,9 +1226,6 @@ class KrokHelperQtApp(QMainWindow):
         self.page_stack.addWidget(self.subtitle_render_page)
         self.page_stack.addWidget(self.hires_page)
 
-        shell.addWidget(workflow_bar_container)
-        shell.addWidget(page_stack_container, 1)
-        self.setCentralWidget(central)
         self.statusBar().hide()
         self._apply_workflow_compact(bool(self.settings.workflow_compact))
         self._show_module(WORKFLOW_VIDEO_DOWNLOAD)
