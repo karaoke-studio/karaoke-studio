@@ -41,10 +41,17 @@ def test_webp_image_plugin_stays_in_the_package() -> None:
         "imageformats/qico.dll",  # 窗口与任务栏图标
         "imageformats/qsvg.dll",  # 导唱符等矢量素材
         "imageformats/qgif.dll",  # 用户上传的行背景动图
+        "imageformats/qtiff.dll",  # 字幕页选图对话框都列出 *.tif；Skia sidecar 靠它读 TIFF 素材
     ],
 )
 def test_essential_plugins_are_never_trimmed(plugin: str) -> None:
     assert plugin not in _removed_plugins()
+
+
+def test_macos_package_keeps_the_tiff_plugin() -> None:
+    text = (SCRIPT.parent / "build_macos.command").read_text(encoding="utf-8")
+    removed = text.split("REMOVE_PLUGIN_FILES=(", 1)[1].split(")", 1)[0]
+    assert "libqtiff" not in removed
 
 
 @pytest.mark.parametrize("script", ["build_windows.bat", "build_macos.command"])

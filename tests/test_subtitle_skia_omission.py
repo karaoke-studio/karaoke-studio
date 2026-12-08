@@ -67,6 +67,35 @@ def test_extra_tracks_beyond_the_limit_are_left_out_up_front():
     assert str(state.notices[0]) == 'Skia 最多绘制 15 条附加轨道，已省略其余 2 条'
 
 
+def _lit_notices(tmp_path, **fields):
+    style = Style(lit_enabled=True, lit_style='image', **fields)
+    return [str(notice) for notice in OmissionState.start(SceneInputs(_track(), style)).notices]
+
+
+def test_unreadable_signal_image_is_reported_up_front(tmp_path, monkeypatch):
+    from PyQt6.QtGui import QImage, QImageReader
+
+    assert _lit_notices(tmp_path) == ['指示灯形状为图片，但没有选择图片，已画成圆形']
+    missing = tmp_path / 'gone.png'
+    assert _lit_notices(tmp_path, lit_image_path=str(missing)) == [f'指示灯图片不存在，已画成圆形：{missing}']
+    broken = tmp_path / 'logo.tif'
+    broken.write_bytes(b'not an image')
+    assert _lit_notices(tmp_path, lit_image_path=str(broken)) == [
+        f'指示灯图片无法读取（格式不受支持或文件已损坏），已画成圆形：{broken}']
+    good = tmp_path / 'logo.png'
+    image = QImage(4, 4, QImage.Format.Format_ARGB32)
+    image.fill(0xFFFF0000)
+    assert image.save(str(good))
+    assert _lit_notices(tmp_path, lit_image_path=str(good)) == []
+    # Vertical layouts and non-image shapes never draw the image, so say nothing.
+    assert _lit_notices(tmp_path, lit_image_path=str(missing), vertical=True) == []
+    assert OmissionState.start(SceneInputs(_track(), Style(lit_enabled=True, lit_style='circle'))).notices == []
+    from PyQt6.QtCore import QSize
+    monkeypatch.setattr(QImageReader, 'size', lambda self: QSize(9000, 10))
+    assert _lit_notices(tmp_path, lit_image_path=str(good)) == [
+        f'指示灯图片超过 8192 像素，已画成圆形：{good}']
+
+
 def test_run_with_omission_retries_only_scene_rejections():
     calls = []
 

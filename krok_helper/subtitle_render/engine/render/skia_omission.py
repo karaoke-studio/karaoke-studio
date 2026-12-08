@@ -9,6 +9,7 @@ the most visible loss (AGENTS.md §0 rule 5).
 from __future__ import annotations
 
 import logging
+import os
 from dataclasses import dataclass, field, replace
 from typing import Callable, TypeVar
 
@@ -23,6 +24,8 @@ OMIT_UNSUPPORTED_BY_DEFAULT = True
 
 MAX_EXTRA_TRACKS = 15
 MAX_ROW_GRID = 32
+# Mirrors kMaxSide in native image_fill_cache.cpp: larger images are not decoded.
+MAX_IMAGE_SIDE = 8192
 
 T = TypeVar("T")
 
@@ -195,6 +198,31 @@ def omission_notice(label: str) -> SourceMessage:
     return SourceMessage("Skia 暂不支持，已省略：{item}", item=SourceMessage(label))
 
 
+def lit_image_notice(style) -> SourceMessage | None:
+    """Say why an image signal will be drawn as a circle, or None when it will not.
+
+    The sidecar decodes the image with the same Qt image plugins as this
+    process and silently draws a circle when it cannot, so check up front.
+    """
+    if (not getattr(style, "lit_enabled", False) or getattr(style, "lit_style", "") != "image"
+            or getattr(style, "vertical", False)):
+        return None
+    path = (getattr(style, "lit_image_path", "") or "").strip()
+    if not path:
+        return SourceMessage("指示灯形状为图片，但没有选择图片，已画成圆形")
+    if not os.path.isfile(path):
+        return SourceMessage("指示灯图片不存在，已画成圆形：{path}", path=path)
+    from PyQt6.QtGui import QImageReader
+
+    reader = QImageReader(path)
+    if not reader.canRead():
+        return SourceMessage("指示灯图片无法读取（格式不受支持或文件已损坏），已画成圆形：{path}", path=path)
+    size = reader.size()
+    if size.isValid() and max(size.width(), size.height()) > MAX_IMAGE_SIDE:
+        return SourceMessage("指示灯图片超过 {limit} 像素，已画成圆形：{path}", limit=MAX_IMAGE_SIDE, path=path)
+    return None
+
+
 def omission_summary(notices) -> SourceMessage | str:
     """One message for everything a configure left out; empty when nothing was."""
     return SourceMessage.join_parts("{left}；{right}", notices)
@@ -214,6 +242,8 @@ class OmissionState:
             state.inputs = replace(inputs, extras=tuple(inputs.extras[:MAX_EXTRA_TRACKS]))
             state.notices.append(SourceMessage(
                 "Skia 最多绘制 {limit} 条附加轨道，已省略其余 {count} 条", limit=MAX_EXTRA_TRACKS, count=dropped))
+        if (notice := lit_image_notice(inputs.style)) is not None:
+            state.notices.append(notice)
         return state
 
     def _try(self, key: str) -> bool:
