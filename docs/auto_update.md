@@ -29,11 +29,11 @@
 | `krok_helper/updater/sources.py` | 三种更新源的顺序、版本查询地址和按标签固定的附件地址 |
 | `krok_helper/updater/http_client.py` | HTTP 请求、续传下载、重试、取消与逐源接力 |
 | `krok_helper/updater/worker.py` | 异步检查、四段版本比较、302 兜底、跨版本日志聚合 |
-| `krok_helper/updater/installer.py` | 生成交接参数、Updater 自更新、临时副本与进程启动 |
+| `krok_helper/updater/installer.py` | 生成交接参数、复制临时副本与启动 Updater（不再预热/替换 Updater.exe） |
 | `krok_helper/updater/progress_window.py` | 主程序退出前的下载/准备进度和取消入口 |
-| `krok_helper/updater_app/` | 独立 Updater 包装层；核心实现复用 SUG updater_app |
+| `krok_helper/updater_app/` | 独立 Updater 包装层；核心实现复用 SUG updater_app，`v2_bridge.py` 把签名 v2 清单适配成 SUG 的伪 part |
 | `krok_helper/updater_v2/` | v2 签名清单、30 版链规划、HDiffPatch 应用、staging 与原地替换（Windows/Linux） |
-| `scripts/build_parts.py` | 物化 canonical release tree、打包唯一完整 zip、写出文件哈希索引 |
+| `scripts/build_parts.py` | 物化 canonical release tree、打包唯一完整 zip、写出文件哈希索引，并生成 v1→v2 引导资产 |
 | `scripts/build_delta.py` | 生成 v2 清单、Ed25519 签名与相邻版本 HDiffPatch 差分包 |
 | `krok_helper/updater/macos_metadata.py` | 公钥校验与包内原生框架加载检查 |
 | `krok_helper/updater/macos_feed.py` | macOS 版本映射与签名清单校验 |
@@ -167,8 +167,10 @@ CNB 的版本号、更新说明及附件摘要来自公开的 [Latest 更新索�
 | `KaraokeStudio-windows-v2.json` / `.sig` | 签名 v2 清单（全部文件哈希、相邻 delta、最近 ≤30 版链） |
 | `KaraokeStudio-windows-delta-v{prev}-to-v{new}.zip` | 相邻版本统一文件差分（从第二个 v2 版本开始发布） |
 
-不再发布 `KaraokeStudio-windows.json`、`-app.zip`、`-runtime.zip`。旧客户端
-拉不到 schema-1 manifest 时直接下载完整 zip；首个 v2 版本因此天然成为一次
+不再发布 schema-1 增量清单、`-app.zip`、`-runtime.zip`。同名
+`KaraokeStudio-windows.json` 仍随发布，但只承载 schema 3 的 v1→v2 引导元数据
+（见 §8.3），v2 客户端不读取它。旧客户端拉不到 schema-1 manifest 时直接下载
+完整 zip；首个 v2 版本因此天然成为一次
 **强制全量迁移**，从第二个 v2 版本起所有客户端共享同一棵 canonical 文件树。
 
 发布端先把最终内容物化成一棵 **canonical release tree**
@@ -270,7 +272,7 @@ Direct2D sidecar，Linux 目前为空但同样会执行删除），回收逻辑�
 | API 全 403 | 尝试 GitHub latest 302 | 能探测 tag 时继续构造 release |
 | 防抖期内启动检查 | 无提示 | 不发请求 |
 | 用户跳过该版本 | 不再提示该版本 | 新版本出现后恢复提示 |
-| 自更新 manifest 不可用 | 准备流程继续 | 使用旧 Updater，由完整包路径更新 |
+| 宿主不再预下载 Updater（v1 分体更新已退役） | 直接启动本地 Updater | v2 Updater 走签名差分；v1 Updater 走完整包并顺带替换自己 |
 | 用户在准备窗取消 | 留在当前版本 | 不退出主程序，不替换文件 |
 | 没有 v2 清单（旧 release / 未启用签名） | 下载完整 zip | 旧客户端迁移或全量兜底 |
 | v2 清单签名/schema/平台校验失败 | 本 tag 直接走全量 | 不信任同 tag 的其他清单，避免降级/篡改 |
@@ -428,13 +430,13 @@ Direct2D sidecar，Linux 目前为空但同样会执行删除），回收逻辑�
 - **退役时同步修改**：`build_parts.APP_TARGETS`、`scripts/build_windows.bat` 的复制与
   根目录校验、`tests/test_rename_release_invariants.py`。
 
-### 8.3 v1 Updater → v2 的引导资产（2026-12-07）
+### 8.3 v1 Updater → v2 的引导资产（发布端保留，当前客户端已不再消费）
 
 4.4.0–4.5.4.1 的 Updater 是 v1：宿主在拉起 Updater 前会先读
 `KaraokeStudio-windows.json` 的 `parts.app`，下载对应「app 分包」，从 zip 里抽出
 `Updater.exe` 覆盖本地再启动它。v2 发布不带 schema-1 清单，这个自更新就静默降级，
 于是 v1 更新到 v2 版本时仍由旧代码执行，新增的根条目（`qml/`、`icudtl.dat` 等）
-可能装不全。
+可能装不全。发布端因此继续产出引导资产，**只服务这批存量 v1 宿主**。
 
 - **发布什么**：每次发布额外产出
   - `KaraokeStudio-windows-updater.zip`：只含 `Updater.exe`（字节取自 canonical tree，
@@ -451,21 +453,26 @@ Direct2D sidecar，Linux 目前为空但同样会执行删除），回收逻辑�
   自检（zip 只含 Updater.exe、大小/内容哈希/版本一致）；`sync_cnb_draft` 对 schema 3
   清单按 updater-only 规则校验，并从 `UPDATER_BOOTSTRAP_AFTER`（4.5.6 之后）起把它
   与 updater-only 分包列为必需资产——`4.5.6.1`/`4.5.7`/`4.6.0` 都覆盖，历史 tag 不受影响。
-- **403 兜底路径的代价**：GitHub API 被限流走 302 兜底时拿不到资产清单
-  （`release_asset_names` 为空），4.5.5+ 宿主会把这份 schema 3 清单当作普通旧清单，
-  进而下载整个 updater-only 分包（onefile 的 `Updater.exe` 约 80 MB，几乎压不动），
-  而它本来只需要约 1.6 MB 的差分。自下一个版本起，宿主识别 `BOOTSTRAP_MANIFEST_SCHEMA`
-  后先用签名 v2 清单的 `updater.sha256` 核对本地 `Updater.exe`：一致（或无法核对）就
-  跳过下载，只有不一致（混合安装，例如上次写 Updater 失败）才下载引导分包替换。
-  4.5.5 / 4.5.6 仍会多下一次，属于已知代价。
-- **混合安装的修复范围（有意为之）**：上面那次 `updater.sha256` 比对只在宿主
-  **看不到 release 资产清单**时执行；正常路径（清单可见、`has_v2_manifest` 为真）
-  直接跳过引导，不做哈希比对。因此「v2 主程序 + v1 Updater」的混合安装在正常路径
-  不会自愈，会沿用旧 Updater 的完整包流程更新，根目录条目可能陈旧或缺失，直到下一次
-  更新才恢复。原因是：每次更新都拉一遍 v2 清单会多约 836 KB 流量和一次同步等待，
-  而 Updater 启动后本来还会再拉同一份；为罕见状态付这个常态成本不划算。
-  若将来现场确实出现该状态，再在 `_internal/` 写一个本地 `updater.sha256` 标记，
-  让核对变成零网络的本地比较。
+- **2026-12 起客户端移除读取逻辑**：工作台不再实现 `_update_updater_from_remote`，
+  也不再读取 schema-1/3 清单、`release_asset_names` 或
+  `BOOTSTRAP_MANIFEST_SCHEMA`（相关常量已删除）；宿主拉起
+  Updater 前只做「复制到 TEMP → 传参 → 启动」。因此：
+  - v2 宿主永远不会请求 updater-only 分包，403/302 兜底也不会再下载它
+    （4.5.5/4.5.6 曾因资产清单为空多下一次约 80 MB，该代价随本改动消失）；
+  - 只有 v1 宿主会消费这两份资产，而消费逻辑在**用户机器上的旧代码**里，
+    与当前仓库无关；
+  - 用户在准备窗取消由 `launch_updater` 在启动前检查，不再需要为 bootstrap
+    下载保留取消回调。
+- **混合安装如何恢复**：「v2 主程序 + v1 Updater」来自上一次安装写 `Updater.exe` 失败
+  （SUG 的 `apply_update` 只记 warning、不中断更新）。下一次更新由 v1 Updater 读不了
+  v2 清单、走完整包兜底；全量安装里的 `apply_update` 会把 `Updater.exe` 换成新版本，
+  之后就是正常 v2 流程。宿主不再尝试提前替换它，因此这次会多下载一个完整包，属于
+  已经接受的尾部代价。
+- **为什么宿主侧不做版本比对**（历史结论，现仍成立）：引导分包的唯一意义是「把 v1 的
+  Updater 换成 v2」。v1 宿主由自己的代码完成这件事；v2 宿主不参与引导，升级过程中的
+  Updater 自更新由 §8.4 的签名差分链负责。`Updater.exe` 的 PyInstaller 产物不可复现，
+  本地文件与目标清单里的 `updater.sha256` 永远不相等，用签名清单做判据只会恒为
+  「需要下载」。
 
 ### 8.4 v2 Updater 自更新（`updater.version`）
 
@@ -519,16 +526,17 @@ v2 的 Updater 平时只在**安装结束时**被换成新版本（下一个 rel
    `dist/release-notes-vX.Y.Z[.N].md` 为完整中文内容。
 7. 完成 release commit，推送 `main`，再创建并推送 `vX.Y.Z[.N]` tag。
 8. 监控 release workflow 三个 job 全绿，并核对 Windows 唯一完整包 + v2 清单/签名/
-   delta、Updater 引导清单与 updater-only 分包、Linux 完整包/v2 资产、macOS 全量 ZIP 及签名清单
+   delta、Updater 引导清单与 updater-only 分包（仅 v1 宿主消费）、Linux 完整包/v2 资产、macOS 全量 ZIP 及签名清单
    `KaraokeStudio-macos-appcast.xml`。
 9. CI 的 Publish Release job 会从当前 tag 的 `CHANGELOG.md` 自动提取中文正文，
    并在创建 Release 时通过 `body_path` 直接写入；再用
    `gh release view ... --json body --jq .body` 验证中文 body。
 10. 从旧版客户端验收更新。首个 v2 版本必须验证「无 v2 清单 → 完整 zip 全量迁移」，
     再从迁移后的安装验证下一版统一文件 delta、跳版本链和失败回退，并检查 updater.log。
-    含引导资产后还要验证一次 4.4.x/4.5.4.1 → 新版本：日志里应先出现
-    「更新器已是最新/正在下载更新器」，随后由 v2 Updater 完成安装，且安装根目录
-    与全量包一致（尤其 `qml/`、`icudtl.dat`、VC++ 运行时）。
+    含引导资产后还要验证一次 4.4.x/4.5.4.1 → 新版本：v1 客户端自己的旧代码会下载
+    `KaraokeStudio-windows-updater.zip` 并换掉 `Updater.exe`，随后由 v2 Updater
+    完成安装，且安装根目录与全量包一致（尤其 `qml/`、`icudtl.dat`、VC++ 运行时）。
+    新版客户端不应再请求引导清单或 updater-only 分包，可在代理或服务端日志确认。
     若本版提升了 `UPDATER_VERSION`，再验证一次旧版 → 新版本：`self-update.log` 应出现
     `[self-update]` 接管记录，`updater.log` 由新 Updater 完成安装。
 
