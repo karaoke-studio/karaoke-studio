@@ -456,6 +456,10 @@ def test_preflight_is_installed_as_sug_run(monkeypatch):
     standalone._configure_product()
 
     assert standalone.updater_main.run is standalone._run_workbench
+    assert (
+        standalone.updater_main.try_download_from_sources
+        is standalone._try_download_from_sources_workbench
+    )
 
 
 def test_product_hook_is_disabled_for_source_runs(tmp_path, monkeypatch):

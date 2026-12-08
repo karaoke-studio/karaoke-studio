@@ -1113,6 +1113,14 @@
     "[self-update] 预检异常，继续用当前更新器：%s": [
       "[self-update] The self-update check failed; continuing with the current Updater: %s",
       "[self-update] 自己更新の確認に失敗したため、現在の Updater で更新を続けます：%s"
+    ],
+    "本地全量包已通过 SHA-256 校验，跳过重复下载": [
+      "Local full package passed SHA-256 verification; skipping the duplicate download",
+      "ローカルの完全パッケージは SHA-256 検証済みのため、重複ダウンロードをスキップします"
+    ],
+    "无法校验本地全量包，交给下载器：%s": [
+      "Could not verify the local full package; handing it to the downloader: %s",
+      "ローカルの完全パッケージを検証できないため、ダウンローダーに引き渡します：%s"
     ]
   }
 }

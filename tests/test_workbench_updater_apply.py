@@ -105,6 +105,92 @@ def test_full_download_falls_back_when_the_cached_zip_is_wrong(tmp_path, monkeyp
     assert len(calls) == 1
 
 
+def test_full_only_child_reuses_the_prefetched_zip_without_http(tmp_path, monkeypatch) -> None:
+    """full-only handoff: the child must consume the prefetched zip without HTTP."""
+    app_dir = tmp_path / "installed" / "Karaoke Studio"
+    internal_dir = app_dir / "_internal"
+    internal_dir.mkdir(parents=True)
+    (app_dir / "Karaoke Studio.exe").write_text("old exe\n", encoding="utf-8")
+    (app_dir / "Updater.exe").write_text("old updater\n", encoding="utf-8")
+    (internal_dir / "version.txt").write_text("3.0.0\n", encoding="utf-8")
+
+    release_dir = tmp_path / "release"
+    release_dir.mkdir()
+    asset_name = "KaraokeStudio-windows.zip"
+    digest = _write_release_zip(release_dir / asset_name)
+
+    updater_temp = tmp_path / "temp"
+    work_dir = updater_temp / "KaraokeStudioUpdater"
+    download_dir = work_dir / "download"
+    download_dir.mkdir(parents=True)
+    (download_dir / asset_name).write_bytes((release_dir / asset_name).read_bytes())
+    (download_dir / ".reuse-full-3.0.1").write_text("", encoding="utf-8")
+
+    monkeypatch.setenv("KROK_UPDATE_FULL_ONLY_TAG", "v3.0.1")
+    monkeypatch.setattr(workbench_updater.updater_main.tempfile, "gettempdir", lambda: str(updater_temp))
+    monkeypatch.setattr(workbench_updater.updater_main, "POST_EXIT_GRACE_SECONDS", 0.0)
+    monkeypatch.setattr(workbench_updater.updater_main.sys, "platform", "linux")
+
+    def fail_download(*args, **kwargs):
+        raise AssertionError("the prefetched full package must not be downloaded again")
+
+    monkeypatch.setattr(workbench_updater.updater_main, "download_one", fail_download)
+
+    rc = workbench_updater.main(
+        [
+            "--app-dir",
+            str(app_dir),
+            "--app-exe",
+            "Karaoke Studio.exe",
+            "--target-version",
+            "3.0.1",
+            "--target-tag",
+            "v3.0.1",
+            "--asset-name",
+            asset_name,
+            "--internal-name",
+            "_internal",
+            "--pid",
+            "0",
+            "--url",
+            f"local|https://example.invalid/{asset_name}",
+            "--sha256",
+            digest,
+            "--no-launch",
+        ],
+        use_gui=False,
+    )
+
+    assert rc == 0
+    assert (app_dir / "Lin-K Lyrics.exe").read_text(encoding="utf-8") == "new exe\n"
+    assert (app_dir / "Updater.exe").read_text(encoding="utf-8") == "new updater\n"
+    assert (internal_dir / "version.txt").read_text(encoding="utf-8") == "3.0.1\n"
+
+
+def test_full_download_falls_back_when_the_cached_zip_cannot_be_hashed(tmp_path, monkeypatch) -> None:
+    archive = tmp_path / "KaraokeStudio-windows.zip"
+    archive.write_bytes(b"locked")
+    calls = []
+    monkeypatch.setattr(
+        workbench_updater,
+        "_original_try_download_from_sources",
+        lambda *args, **kwargs: calls.append((args, kwargs)) or (True, "https://fallback.invalid/pkg.zip"),
+    )
+
+    def locked(*args, **kwargs):
+        raise OSError("file is locked")
+
+    monkeypatch.setattr("krok_helper.updater_v2.hashing.sha256_file", locked)
+    args = SimpleNamespace(sha256="0" * 64, urls=[("github", "https://example.invalid/pkg.zip")])
+
+    ok, url = workbench_updater._try_download_from_sources_workbench(
+        args, archive, logging.getLogger("test-updater")
+    )
+
+    assert (ok, url) == (True, "https://fallback.invalid/pkg.zip")
+    assert len(calls) == 1
+
+
 def test_old_install_applies_renamed_full_zip_from_local_http(tmp_path, monkeypatch) -> None:
     app_dir = tmp_path / "installed" / "Karaoke Studio"
     internal_dir = app_dir / "_internal"

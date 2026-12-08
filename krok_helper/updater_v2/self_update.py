@@ -178,7 +178,9 @@ def spawn_updater(
     """Start the new binary from a temporary copy without waiting for it.
 
     The child receives the same command line (``--pid`` included, so it still
-    waits for the main program) and shows its own progress window.
+    waits for the main program) and shows its own progress window.  For a
+    full-only handoff, ``full_sha256`` is appended as ``--sha256`` so the child
+    can verify and reuse the full package before making any HTTP request.
     """
     root = Path(work_dir) / SPAWN_DIR_NAME
     root.mkdir(parents=True, exist_ok=True)

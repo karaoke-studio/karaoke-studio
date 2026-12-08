@@ -1605,10 +1605,15 @@ def _try_download_from_sources_workbench(args, download_path, log):
     if expected and path.is_file():
         from krok_helper.updater_v2.hashing import sha256_file
 
-        if sha256_file(path) == expected:
-            log.info("本地全量包已通过 SHA-256 校验，跳过重复下载")
-            candidates = list(getattr(args, "urls", None) or [])
-            return True, (candidates[0][1] if candidates else "")
+        try:
+            digest = sha256_file(path)
+        except OSError as exc:
+            log.warning("无法校验本地全量包，交给下载器：%s", exc)
+        else:
+            if digest == expected:
+                log.info("本地全量包已通过 SHA-256 校验，跳过重复下载")
+                candidates = list(getattr(args, "urls", None) or [])
+                return True, (candidates[0][1] if candidates else "")
     return _original_try_download_from_sources(args, download_path, log)
 
 
@@ -1633,8 +1638,9 @@ def _configure_product() -> None:
     # - 3s 间隔重试 + 诊断后的最终尝试；
     # - 增量失败仍保留全量兜底；
     # - 备份目标清理失败不再静默。
-    # run_incremental / try_fetch_manifest 的调用点都在 SUG 模块内按全局名解析，
-    # 替换模块属性即可生效；v1 的 download_one/_download_part/_apply_part 不再接管。
+    # run_incremental / try_fetch_manifest / try_download_from_sources 的调用点都在 SUG
+    # 模块内按全局名解析，替换模块属性即可生效；v1 的 download_one/_download_part/
+    # _apply_part 不再接管。
     updater_main._retry_on_permission_error = _retry_workbench
     updater_main.wait_for_pid_exit = _wait_for_pid_exit_workbench
     updater_main.run_incremental = _run_incremental_workbench
