@@ -22,6 +22,18 @@ ARCHIVE_VIEW_URL = f"{MEMBER_HOST}/x/vupre/web/archive/view"
 SEASONS_URL = f"{MEMBER_HOST}/x2/creative/web/seasons"
 SEASON_SECTION_URL = f"{MEMBER_HOST}/x2/creative/web/season/section"
 SEASON_EPISODES_ADD_URL = f"{MEMBER_HOST}/x2/creative/web/season/section/episodes/add"
+SEASON_DETAIL_URL = f"{MEMBER_HOST}/x2/creative/web/season"
+SEASON_ADD_URL = f"{MEMBER_HOST}/x2/creative/web/season/add"
+SEASON_EDIT_URL = f"{MEMBER_HOST}/x2/creative/web/season/edit"
+SEASON_DELETE_URL = f"{MEMBER_HOST}/x2/creative/web/season/del"
+SEASON_SECTION_EDIT_URL = f"{MEMBER_HOST}/x2/creative/web/season/section/edit"
+SEASON_EPISODE_DELETE_URL = f"{MEMBER_HOST}/x2/creative/web/season/section/episode/del"
+# Deleting an archive needs a Geetest captcha (and sometimes an SMS code) solved by the
+# user in the creator center; the app sends the user there instead of calling the API.
+ARCHIVE_MANAGER_URL = f"{MEMBER_HOST}/platform/upload-manager/article"
+SEASON_MANAGER_URL = f"{MEMBER_HOST}/platform/upload-manager/ugc-season"
+# The creator center answers 601 with a ``v_voucher`` when it wants a captcha first.
+CAPTCHA_REQUIRED_CODE = 601
 PUBLIC_VIEW_URL = f"{API_HOST}/x/web-interface/view"
 
 # ``status`` values of the archive list, as the creator center tabs use them.
@@ -60,9 +72,121 @@ class SeasonSection:
     section_title: str
 
 
+@dataclass(frozen=True)
+class CollectionSection:
+    """A section (小节) of a collection; collections without sections have one, 「正片」."""
+
+    id: int
+    title: str
+    type: int
+    season_id: int
+    episode_count: int = 0
+
+
+@dataclass(frozen=True)
+class Collection:
+    """A collection (合集) as the creator center lists it."""
+
+    id: int
+    title: str
+    desc: str
+    cover: str
+    is_end: bool
+    state: int
+    reject_reason: str
+    sections: tuple[CollectionSection, ...]
+    views: int = 0
+    subscriptions: int = 0
+    mtime: int = 0
+
+    @property
+    def episode_count(self) -> int:
+        return sum(section.episode_count for section in self.sections)
+
+    @property
+    def main_section(self) -> CollectionSection | None:
+        return self.sections[0] if self.sections else None
+
+    @classmethod
+    def from_payload(cls, entry: dict[str, Any]) -> "Collection":
+        season = entry.get("season") or {}
+        stat = entry.get("seasonStat") or {}
+        sections = tuple(
+            CollectionSection(
+                id=int(item.get("id") or 0),
+                title=str(item.get("title") or ""),
+                type=int(item.get("type") or 0),
+                season_id=int(item.get("seasonId") or season.get("id") or 0),
+                episode_count=int(item.get("epCount") or 0),
+            )
+            for item in (entry.get("sections") or {}).get("sections") or []
+            if item.get("id")
+        )
+        return cls(
+            id=int(season.get("id") or 0),
+            title=str(season.get("title") or ""),
+            desc=str(season.get("desc") or ""),
+            cover=str(season.get("cover") or ""),
+            is_end=bool(season.get("isEnd")),
+            state=int(season.get("state") or 0),
+            reject_reason=str(season.get("rejectReason") or ""),
+            sections=sections,
+            views=int(stat.get("view") or 0),
+            subscriptions=int(stat.get("subscription") or 0),
+            mtime=int(season.get("mtime") or 0),
+        )
+
+
+@dataclass(frozen=True)
+class CollectionEpisode:
+    """One archive in a collection section; ``id`` is the episode id, not the aid."""
+
+    id: int
+    title: str
+    archive_title: str
+    aid: int
+    bvid: str
+    cid: int
+    order: int
+    state: int = 0
+    reject_reason: str = ""
+
+    @classmethod
+    def from_payload(cls, item: dict[str, Any]) -> "CollectionEpisode":
+        return cls(
+            id=int(item.get("id") or 0),
+            title=str(item.get("title") or ""),
+            archive_title=str(item.get("archiveTitle") or ""),
+            aid=int(item.get("aid") or 0),
+            bvid=str(item.get("bvid") or ""),
+            cid=int(item.get("cid") or 0),
+            order=int(item.get("order") or 0),
+            state=int(item.get("archiveState") or item.get("state") or 0),
+            reject_reason=str(item.get("rejectReason") or ""),
+        )
+
+
+class CaptchaRequiredError(BilibiliApiError):
+    """The creator center wants a captcha solved in the browser before this change."""
+
+    def __init__(self, message: str = "", *, action: str = "") -> None:
+        super().__init__(CAPTCHA_REQUIRED_CODE, message, action=action)
+        self.args = (SourceMessage("B 站要求先完成人机验证，请在创作中心网页完成这项操作。"),)
+
+
 class CreatorApi:
     def __init__(self, session: CreatorSession) -> None:
         self.session = session
+
+    def _guarded(self, *args, **kwargs) -> Any:
+        """``session.call`` that turns the creator center's captcha demand into its own error."""
+
+        try:
+            return self.session.call(*args, **kwargs)
+        except BilibiliApiError as error:
+            if error.code == CAPTCHA_REQUIRED_CODE:
+                raise CaptchaRequiredError(error.message, action=error.action) from error
+            raise
 
     # -- account and metadata -------------------------------------------------
 
@@ -192,26 +316,104 @@ class CreatorApi:
     # -- collections (合集) ---------------------------------------------------
 
     def season_sections(self, page: int = 1, page_size: int = 30) -> list[SeasonSection]:
+        return [
+            SeasonSection(collection.id, collection.title, section.id, section.title)
+            for collection in self.collections(page, page_size)
+            for section in collection.sections
+        ]
+
+    # -- collections (合集) ------------------------------------------------------
+
+    def collections(self, page: int = 1, page_size: int = 30) -> list[Collection]:
         data = self.session.call(
             "GET", SEASONS_URL, params={"pn": page, "ps": page_size, "draft": 1}, action="seasons"
         ) or {}
-        result: list[SeasonSection] = []
-        for entry in data.get("seasons") or []:
-            season = entry.get("season") or {}
-            sections = (entry.get("sections") or {}).get("sections") or []
-            for section in sections:
-                result.append(
-                    SeasonSection(
-                        season_id=int(season.get("id") or 0),
-                        season_title=str(season.get("title") or ""),
-                        section_id=int(section.get("id") or 0),
-                        section_title=str(section.get("title") or ""),
-                    )
-                )
-        return [item for item in result if item.section_id > 0]
+        return [Collection.from_payload(entry) for entry in data.get("seasons") or [] if (entry.get("season") or {}).get("id")]
+
+    def all_collections(self, page_size: int = 30) -> list[Collection]:
+        result: list[Collection] = []
+        for page in range(1, 50):
+            batch = self.collections(page, page_size)
+            result.extend(batch)
+            if len(batch) < page_size:
+                break
+        return result
+
+    def collection(self, collection_id: int) -> Collection:
+        data = self.session.call("GET", SEASON_DETAIL_URL, params={"id": collection_id}, action="season") or {}
+        return Collection.from_payload(data)
+
+    def collection_episodes(self, section_id: int) -> list[CollectionEpisode]:
+        data = self.session.call("GET", SEASON_SECTION_URL, params={"id": section_id}, action="season_section") or {}
+        episodes = [CollectionEpisode.from_payload(item) for item in data.get("episodes") or []]
+        return sorted(episodes, key=lambda episode: episode.order)
+
+    def create_collection(self, title: str, desc: str = "", cover: str = "") -> int:
+        """Create a free collection; returns its id."""
+
+        data = self._guarded(
+            "POST", SEASON_ADD_URL, params={"csrf": self.session.csrf},
+            json={"title": title, "desc": desc, "cover": cover, "captcha_token": ""}, action="season_create",
+        )
+        return int(data or 0)
+
+    def edit_collection(self, collection: Collection, *, title: str, desc: str, cover: str, is_end: bool) -> None:
+        """Rename a collection or change its description, cover or 完结 flag; sections keep their order."""
+
+        self._guarded(
+            "POST", SEASON_EDIT_URL, params={"csrf": self.session.csrf},
+            json={
+                "season": {
+                    "id": collection.id, "title": title, "desc": desc, "cover": cover,
+                    "isEnd": int(is_end), "captcha_token": "",
+                },
+                "sorts": [{"id": section.id, "sort": index + 1} for index, section in enumerate(collection.sections)],
+            },
+            action="season_edit",
+        )
+
+    def delete_collection(self, collection_id: int) -> None:
+        """Delete a collection; its archives stay, they only leave the collection."""
+
+        self.session.call(
+            "POST", SEASON_DELETE_URL, data={"id": collection_id, "csrf": self.session.csrf}, action="season_delete"
+        )
+
+    def remove_episode(self, episode_id: int) -> None:
+        self.session.call(
+            "POST", SEASON_EPISODE_DELETE_URL, data={"id": episode_id, "csrf": self.session.csrf},
+            action="season_episode_delete",
+        )
+
+    def reorder_episodes(self, section: CollectionSection, episode_ids: list[int]) -> None:
+        """Save the order of a section's episodes; ``episode_ids`` lists every episode, first to last."""
+
+        self._guarded(
+            "POST", SEASON_SECTION_EDIT_URL, params={"csrf": self.session.csrf},
+            json={
+                "section": {"id": section.id, "type": section.type, "seasonId": section.season_id, "title": section.title},
+                "sorts": [{"id": episode_id, "sort": index + 1} for index, episode_id in enumerate(episode_ids)],
+            },
+            action="season_section_edit",
+        )
+
+    def add_archives_to_section(self, section_id: int, archives: list[tuple[int, str]]) -> None:
+        """Add ``(aid, title)`` archives to a section, in that order, with each first part's cid."""
+
+        episodes = [{"aid": aid, "cid": self._first_cid(aid), "title": title, "charging_pay": 0} for aid, title in archives]
+        csrf = self.session.csrf
+        self.session.call(
+            "POST", SEASON_EPISODES_ADD_URL, params={"csrf": csrf},
+            json={"sectionId": section_id, "episodes": episodes, "csrf": csrf}, action="season_add",
+        )
 
     def add_to_season(self, section_id: int, aid: int, title: str) -> None:
-        """Add an archive to a collection section; it uses the first part's cid.
+        """Add an archive to a collection section; it uses the first part's cid."""
+
+        self.add_archives_to_section(section_id, [(aid, title)])
+
+    def _first_cid(self, aid: int) -> int:
+        """cid of an archive's first part.
 
         A just-submitted archive is still in review and absent from the public
         view, so the cid comes from the creator view first.
@@ -229,15 +431,4 @@ class CreatorApi:
             cid = int(view.get("cid") or (pages[0].get("cid") if pages else 0) or 0)
         if not cid:
             raise RuntimeError(SourceMessage("稿件尚未生成视频编号，审核通过后再加入合集。"))
-        csrf = self.session.csrf
-        self.session.call(
-            "POST",
-            SEASON_EPISODES_ADD_URL,
-            params={"csrf": csrf},
-            json={
-                "sectionId": section_id,
-                "episodes": [{"aid": aid, "cid": cid, "title": title, "charging_pay": 0}],
-                "csrf": csrf,
-            },
-            action="season_add",
-        )
+        return cid

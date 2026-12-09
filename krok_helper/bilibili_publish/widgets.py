@@ -33,6 +33,7 @@ from qfluentwidgets import (
     PushButton,
     StrongBodyLabel,
     ToolButton,
+    TransparentPushButton,
     TransparentToolButton,
 )
 
@@ -839,17 +840,22 @@ class StatusBadge(QLabel):
 class ArchiveThumbnail(QWidget):
     """Cover cropped to 16:10 with rounded corners and the duration in the corner."""
 
-    def __init__(self, duration: int, parent: QWidget | None = None) -> None:
+    def __init__(self, duration: int, parent: QWidget | None = None, *, size: QSize = QSize(160, 100),
+                 icon: FIF = FIF.VIDEO) -> None:
         super().__init__(parent)
         self._pixmap = QPixmap()
+        self._icon = icon
         self._duration = format_duration(duration) if duration else ""
-        self.setFixedSize(160, 100)
+        self.setFixedSize(size)
 
     def set_image(self, data: bytes) -> None:
+        """Show ``data``; empty data goes back to the placeholder."""
+
         pixmap = QPixmap()
-        if data and pixmap.loadFromData(data):
-            self._pixmap = pixmap
-            self.update()
+        if data and not pixmap.loadFromData(data):
+            return
+        self._pixmap = pixmap
+        self.update()
 
     def paintEvent(self, _event) -> None:  # noqa: N802
         p = palette()
@@ -861,7 +867,7 @@ class ArchiveThumbnail(QWidget):
         painter.setClipPath(path)
         painter.fillPath(path, QColor(p.preview_bg))
         if self._pixmap.isNull():
-            FIF.VIDEO.icon(color=QColor(p.text_disabled)).paint(
+            self._icon.icon(color=QColor(p.text_disabled)).paint(
                 painter, QRectF(rect.center().x() - 14, rect.center().y() - 14, 28, 28).toRect()
             )
         else:
@@ -903,6 +909,7 @@ class ArchiveRow(QFrame):
 
     editRequested = Signal()
     openRequested = Signal()
+    deleteRequested = Signal()
 
     def __init__(self, archive: ArchiveSummary, editable: bool, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -969,8 +976,12 @@ class ArchiveRow(QFrame):
         self.open_button = PushButton(FIF.LINK, "", self)
         self.open_button.setEnabled(bool(archive.bvid))
         self.open_button.clicked.connect(self.openRequested.emit)
+        self.delete_button = TransparentPushButton(FIF.DELETE, "", self)
+        self.delete_button.setEnabled(editable)
+        self.delete_button.clicked.connect(self.deleteRequested.emit)
         actions.addWidget(self.edit_button)
         actions.addWidget(self.open_button)
+        actions.addWidget(self.delete_button)
         actions.addStretch(1)
         layout.addLayout(actions)
         self._editable = editable
@@ -1002,6 +1013,7 @@ class ArchiveRow(QFrame):
         self.edit_button.setText(_t("修改"))
         self.open_button.setText(_t("打开"))
         self.open_button.setToolTip(_t("在浏览器中打开"))
+        self.delete_button.setText(_t("删除"))
         self.edit_button.setToolTip("" if self._editable else _t("这是别人发起的联合投稿，只有发起人能修改。"))
 
     def enterEvent(self, event) -> None:  # noqa: N802
@@ -1099,3 +1111,162 @@ class AvatarLabel(QWidget):
             painter.setFont(font)
             painter.drawText(rect, Qt.AlignmentFlag.AlignCenter, self._letter or "B")
         painter.end()
+
+
+def image_to_jpeg(image, max_width: int = 1920) -> bytes:
+    """Encode a QImage as JPEG for upload, scaled down to ``max_width``."""
+
+    from PyQt6.QtCore import QBuffer, QByteArray, QIODevice
+    from PyQt6.QtGui import QImage
+
+    if image.width() > max_width:
+        image = image.scaledToWidth(max_width, Qt.TransformationMode.SmoothTransformation)
+    data = QByteArray()
+    buffer = QBuffer(data)
+    buffer.open(QIODevice.OpenModeFlag.WriteOnly)
+    image.convertToFormat(QImage.Format.Format_RGB888).save(buffer, "JPEG", 92)
+    buffer.close()
+    return bytes(data)
+
+
+class CollectionCard(QFrame):
+    """A collection in the left-hand list: cover, title and episode count; click to select."""
+
+    clicked = Signal()
+
+    def __init__(self, collection, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.collection = collection
+        self.setObjectName("PublishCollectionCard")
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._hovered = False
+        self._selected = False
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(10, 10, 12, 10)
+        layout.setSpacing(12)
+        self.thumbnail = ArchiveThumbnail(0, self, size=QSize(104, 65), icon=FIF.LIBRARY)
+        layout.addWidget(self.thumbnail, 0, Qt.AlignmentFlag.AlignVCenter)
+        column = QVBoxLayout()
+        column.setSpacing(4)
+        self.title_label = StrongBodyLabel(collection.title, self)
+        self.title_label.setWordWrap(True)
+        self.title_label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        column.addWidget(self.title_label)
+        meta = QHBoxLayout()
+        meta.setSpacing(6)
+        self.state_badge = StatusBadge(self)
+        meta.addWidget(self.state_badge)
+        self.meta_label = CaptionLabel(self)
+        themed(self.meta_label, lambda: f"color: {palette().text_hint}; background: transparent;")
+        meta.addWidget(self.meta_label)
+        meta.addStretch(1)
+        column.addLayout(meta)
+        column.addStretch(1)
+        layout.addLayout(column, 1)
+        self.retranslate()
+        self._restyle()
+
+    def retranslate(self) -> None:
+        collection = self.collection
+        self.meta_label.setText(_t("{count} 个视频", count=collection.episode_count))
+        if collection.state < 0:
+            self.state_badge.set_badge(_t("未通过") if collection.reject_reason else _t("审核中"),
+                                       KIND_COLORS[ARCHIVE_KIND_REJECTED if collection.reject_reason else ARCHIVE_KIND_REVIEWING])
+        elif collection.is_end:
+            self.state_badge.set_badge(_t("已完结"), KIND_COLORS[ARCHIVE_KIND_PRIVATE])
+        else:
+            self.state_badge.set_badge(_t("连载中"), KIND_COLORS[ARCHIVE_KIND_PUBLISHED])
+
+    def set_selected(self, selected: bool) -> None:
+        self._selected = selected
+        self._restyle()
+
+    def mouseReleaseEvent(self, event) -> None:  # noqa: N802
+        if event.button() == Qt.MouseButton.LeftButton and self.rect().contains(event.position().toPoint()):
+            self.clicked.emit()
+        super().mouseReleaseEvent(event)
+
+    def enterEvent(self, event) -> None:  # noqa: N802
+        self._hovered = True
+        self._restyle()
+        super().enterEvent(event)
+
+    def leaveEvent(self, event) -> None:  # noqa: N802
+        self._hovered = False
+        self._restyle()
+        super().leaveEvent(event)
+
+    def _restyle(self) -> None:
+        p = palette()
+        if self._selected:
+            background, border = tint(p.accent_primary, 0.08), tint(p.accent_primary, 0.55)
+        else:
+            background = p.table_row_hover if self._hovered else p.card_bg
+            border = p.secondary_button_hover_border if self._hovered else p.card_border
+        self.setStyleSheet(
+            f"#PublishCollectionCard {{ background: {background}; border: 1px solid {border}; border-radius: 10px; }}"
+        )
+
+
+class EpisodeRow(QFrame):
+    """One archive inside a collection: position, titles and move/remove actions."""
+
+    moveUpRequested = Signal()
+    moveDownRequested = Signal()
+    removeRequested = Signal()
+    openRequested = Signal()
+
+    def __init__(self, episode, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.episode = episode
+        self.setObjectName("PublishEpisodeRow")
+        themed(self, lambda: (
+            f"#PublishEpisodeRow {{ background: {palette().card_bg}; border: 1px solid {palette().card_border};"
+            " border-radius: 8px; }"
+            f"#PublishEpisodeRow:hover {{ background: {palette().table_row_hover}; }}"
+        ))
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(10, 6, 6, 6)
+        layout.setSpacing(10)
+        self.index_label = QLabel(self)
+        self.index_label.setFixedWidth(38)
+        self.index_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        themed(self.index_label, lambda: (
+            f"color: {palette().text_secondary}; background: {palette().table_header_bg}; border-radius: 6px;"
+            " padding: 3px 0; font-weight: 600;"
+        ))
+        layout.addWidget(self.index_label, 0, Qt.AlignmentFlag.AlignVCenter)
+        column = QVBoxLayout()
+        column.setSpacing(1)
+        title = episode.archive_title or episode.title
+        self.title_label = BodyLabel(title, self)
+        self.title_label.setToolTip(title)
+        self.title_label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        column.addWidget(self.title_label)
+        detail = " · ".join(part for part in (episode.bvid,
+                                               episode.title if episode.title != title else "") if part)
+        self.detail_label = CaptionLabel(detail, self)
+        themed(self.detail_label, lambda: f"color: {palette().text_hint}; background: transparent;")
+        column.addWidget(self.detail_label)
+        layout.addLayout(column, 1)
+        self.open_button = TransparentToolButton(FIF.LINK, self)
+        self.up_button = TransparentToolButton(FIF.UP, self)
+        self.down_button = TransparentToolButton(FIF.DOWN, self)
+        self.remove_button = TransparentToolButton(FIF.DELETE, self)
+        for button, signal in ((self.open_button, self.openRequested), (self.up_button, self.moveUpRequested),
+                               (self.down_button, self.moveDownRequested), (self.remove_button, self.removeRequested)):
+            button.setFixedSize(30, 30)
+            button.clicked.connect(signal.emit)
+            layout.addWidget(button, 0, Qt.AlignmentFlag.AlignVCenter)
+        self.retranslate()
+
+    def retranslate(self) -> None:
+        self.open_button.setToolTip(_t("在浏览器中打开"))
+        self.up_button.setToolTip(_t("上移"))
+        self.down_button.setToolTip(_t("下移"))
+        self.remove_button.setToolTip(_t("移出合集"))
+
+    def set_index(self, index: int, total: int) -> None:
+        self.index_label.setText(str(index + 1))
+        self.up_button.setEnabled(index > 0)
+        self.down_button.setEnabled(index < total - 1)

@@ -10,9 +10,10 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Protocol, Sequence, runtime_checkable
 
-from PyQt6.QtCore import QBuffer, QByteArray, QDateTime, QIODevice, QTime, Qt, pyqtSignal as Signal
+from PyQt6.QtCore import QDateTime, QTime, Qt, pyqtSignal as Signal
 from PyQt6.QtGui import QColor, QImage
 from PyQt6.QtWidgets import (
+    QApplication,
     QFileDialog,
     QFrame,
     QGridLayout,
@@ -50,11 +51,12 @@ from krok_helper.background import BackgroundTask
 from krok_helper.localization import bind_text, localized_processing_message, refresh_bound_text, tr
 from krok_helper.media_formats import VIDEO_EXTENSIONS
 from krok_helper.notifications import play_completion_sound
-from krok_helper.qfluent_compat import show_fluent_error, show_fluent_info
+from krok_helper.qfluent_compat import ask_fluent_confirm, show_fluent_error, show_fluent_info
 from krok_helper.ui_kit import CardWidget, ControlBar, apply_card_shadow
 from krok_helper.workspace_switcher import WorkspaceSwitcher
 
 from .api import (
+    ARCHIVE_MANAGER_URL,
     ARCHIVE_STATUS_ALL,
     ARCHIVE_STATUS_IN_REVIEW,
     ARCHIVE_STATUS_PUBLISHED,
@@ -85,6 +87,7 @@ from .publish import (
     grab_video_frame,
     run_publish,
 )
+from .collection_panel import CollectionsPanel
 from .session import CreatorSession
 from .widgets import (
     COLOR_COVER,
@@ -109,6 +112,7 @@ from .widgets import (
     field_label,
     format_size,
     format_time,
+    image_to_jpeg,
     palette,
     split_tags,
     themed,
@@ -168,14 +172,7 @@ class _Metadata:
 
 
 def _image_to_jpeg(image: QImage, max_width: int = 1920) -> bytes:
-    if image.width() > max_width:
-        image = image.scaledToWidth(max_width, Qt.TransformationMode.SmoothTransformation)
-    data = QByteArray()
-    buffer = QBuffer(data)
-    buffer.open(QIODevice.OpenModeFlag.WriteOnly)
-    image.convertToFormat(QImage.Format.Format_RGB888).save(buffer, "JPEG", 92)
-    buffer.close()
-    return bytes(data)
+    return image_to_jpeg(image, max_width)
 
 
 def _split_tags(text: str) -> list[str]:
@@ -255,6 +252,7 @@ class BilibiliPublishPage(QWidget):
         self._render_schedule_hint()
         self.tag_editor.retranslate()
         self.drop_zone.refresh_text()
+        self.collections_panel.retranslate()
         self._set_status(self._status_source[0], **self._status_source[1])
 
     def is_busy(self) -> bool:
@@ -275,6 +273,8 @@ class BilibiliPublishPage(QWidget):
         self._refresh_desc_counter()
         self._render_account()
         self.drop_zone.refresh_text()
+        for card in self.collections_panel._cards:
+            card._restyle()
         self._set_status(self._status_source[0], **self._status_source[1])
         self.update()
 
@@ -312,7 +312,8 @@ class BilibiliPublishPage(QWidget):
         top = QHBoxLayout()
         top.setSpacing(12)
         self.mode_switch = WorkspaceSwitcher(self)
-        for key, source, icon in (("compose", "新建投稿", FIF.SEND), ("manage", "稿件管理", FIF.LIBRARY)):
+        for key, source, icon in (("compose", "新建投稿", FIF.SEND), ("manage", "稿件管理", FIF.LIBRARY),
+                                  ("collections", "合集管理", FIF.ALBUM)):
             button = self.mode_switch.addItem(
                 key, _t(source), onClick=lambda _checked=False, k=key: self._switch_mode(k), icon=icon
             )
@@ -328,6 +329,9 @@ class BilibiliPublishPage(QWidget):
         self.manage_page = self._build_manage_page()
         self.stack.addWidget(self.compose_page)
         self.stack.addWidget(self.manage_page)
+        self.collections_panel = CollectionsPanel(self)
+        self.collections_panel.collectionsChanged.connect(self._on_collections_changed)
+        self.stack.addWidget(self.collections_panel)
         shell.addWidget(self.stack, 1)
 
     def _build_account_chip(self) -> QWidget:
@@ -765,6 +769,7 @@ class BilibiliPublishPage(QWidget):
             self._metadata_error = message
             self._render_account()
             self._render_archive_rows()
+            self.collections_panel.on_account_changed()
 
         def done(metadata: _Metadata) -> None:
             self._on_metadata_loaded(metadata)
@@ -779,8 +784,21 @@ class BilibiliPublishPage(QWidget):
         self._render_account()
         self._render_choices()
         self._render_schedule_hint()
+        self.collections_panel.on_account_changed()
         if not self._archives:
             self._load_archives(1)
+
+    def _on_collections_changed(self, collections: list) -> None:
+        """Keep 「加入合集」 in step with changes made on the 合集管理 tab."""
+
+        if self._metadata is None:
+            return
+        self._metadata.sections = [
+            SeasonSection(collection.id, collection.title, section.id, section.title)
+            for collection in collections
+            for section in collection.sections
+        ]
+        self._render_choices()
 
     def _render_account(self) -> None:
         metadata = self._metadata
@@ -1228,7 +1246,11 @@ class BilibiliPublishPage(QWidget):
         self.stack.setCurrentWidget(self.compose_page)
 
     def _switch_mode(self, key: str) -> None:
-        self.stack.setCurrentWidget(self.compose_page if key == "compose" else self.manage_page)
+        self.stack.setCurrentWidget(
+            {"compose": self.compose_page, "manage": self.manage_page}.get(key, self.collections_panel)
+        )
+        if key == "collections":
+            self.collections_panel.ensure_loaded()
         if key == "manage" and not self._archives and self._metadata is not None and not self._archives_loading:
             self._load_archives(1)
 
@@ -1290,6 +1312,7 @@ class BilibiliPublishPage(QWidget):
             row.edit_button.setEnabled(editable and not busy)
             row.editRequested.connect(lambda a=archive: self._edit_archive(a))
             row.openRequested.connect(lambda a=archive: self._open_archive(a))
+            row.deleteRequested.connect(lambda a=archive: self._delete_archive(a))
             row.thumbnail.set_image(self._thumbnails.get(archive.cover, b""))
             self.archive_list.insertWidget(index, row)
             self._archive_rows.append(row)
@@ -1326,6 +1349,19 @@ class BilibiliPublishPage(QWidget):
                     row.thumbnail.set_image(images[row.archive.cover])
 
         self._run(runner, done, lambda _message: None)
+
+    def _delete_archive(self, archive: ArchiveSummary) -> None:
+        """B 站 only deletes after a captcha the user solves, so the deletion itself happens on the web."""
+
+        text = _t(
+            "B 站删除稿件前要求完成人机验证（有时还要短信验证码），只能在创作中心网页操作。"
+            "点击下方按钮会复制 BV 号 {bvid} 并打开稿件管理页，在搜索框粘贴后即可找到并删除。删除后无法恢复。",
+            bvid=archive.bvid,
+        )
+        if not ask_fluent_confirm(self, text, yes_text=_t("复制 BV 号并打开网页")):
+            return
+        QApplication.clipboard().setText(archive.bvid)
+        webbrowser.open(ARCHIVE_MANAGER_URL)
 
     def _open_archive(self, archive: ArchiveSummary) -> None:
         if archive.bvid:

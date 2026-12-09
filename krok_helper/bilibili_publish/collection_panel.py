@@ -1,0 +1,883 @@
+"""Step 7, third tab: manage collections (合集) — create, edit, delete, order and fill them."""
+
+from __future__ import annotations
+
+import webbrowser
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from typing import TYPE_CHECKING, Any, Callable
+
+from PyQt6.QtCore import QSize, Qt, pyqtSignal as Signal
+from PyQt6.QtGui import QColor, QImage
+from PyQt6.QtWidgets import QFileDialog, QFrame, QHBoxLayout, QScrollArea, QSizePolicy, QVBoxLayout, QWidget
+from qfluentwidgets import (
+    BodyLabel,
+    CaptionLabel,
+    CheckBox,
+    ComboBox,
+    FluentIcon as FIF,
+    IconWidget,
+    LineEdit,
+    PlainTextEdit,
+    PrimaryPushButton,
+    PushButton,
+    StrongBodyLabel,
+    SubtitleLabel,
+    SwitchButton,
+    ToolButton,
+    TransparentPushButton,
+)
+
+from krok_helper.localization import bind_text
+from krok_helper.qfluent_compat import ModelessDialog, ask_fluent_confirm, show_fluent_error, show_fluent_info
+from krok_helper.ui_kit import CardWidget, apply_card_shadow
+
+from .api import (
+    ARCHIVE_STATUS_ALL,
+    SEASON_MANAGER_URL,
+    CaptchaRequiredError,
+    Collection,
+    CollectionEpisode,
+    CollectionSection,
+    CreatorApi,
+)
+from .models import ArchiveSummary
+from .widgets import (
+    CONTEXT,
+    ArchiveThumbnail,
+    CollectionCard,
+    CoverView,
+    EmptyState,
+    EpisodeRow,
+    _t,
+    caption,
+    field_label,
+    image_to_jpeg,
+    palette,
+    themed,
+    tint,
+)
+
+if TYPE_CHECKING:
+    from .page import BilibiliPublishPage
+
+__all__ = ["CollectionsPanel"]
+
+COVER_SUFFIX = "@320w_200h_1c.jpg"
+COLLECTION_TITLE_MAX = 80
+COLLECTION_DESC_MAX = 200
+PICKER_PAGE_SIZE = 12
+_CAPTCHA = object()
+
+
+def _transparent_scroll(widget: QWidget) -> QScrollArea:
+    scroll = QScrollArea()
+    scroll.setWidgetResizable(True)
+    scroll.setFrameShape(QFrame.Shape.NoFrame)
+    scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+    scroll.setStyleSheet("QScrollArea { background: transparent; border: 0; }")
+    scroll.viewport().setAutoFillBackground(False)
+    widget.setObjectName(widget.objectName() or f"PublishScroll{id(widget)}")
+    widget.setStyleSheet(f"#{widget.objectName()} {{ background: transparent; }}")
+    scroll.setWidget(widget)
+    return scroll
+
+
+def _clear(layout) -> None:
+    while layout.count():
+        item = layout.takeAt(0)
+        widget = item.widget()
+        if widget is not None:
+            widget.hide()
+            widget.deleteLater()
+
+
+def _guard_captcha(work: Callable[[], Any]) -> Any:
+    """Run ``work``; a captcha demand becomes the ``_CAPTCHA`` marker instead of an error."""
+
+    try:
+        return work()
+    except CaptchaRequiredError:
+        return _CAPTCHA
+
+
+class CollectionEditDialog(ModelessDialog):
+    """Title, description, cover and (when editing) the 完结 flag of a collection."""
+
+    def __init__(self, parent: QWidget, collection: Collection | None = None, cover: bytes = b"") -> None:
+        super().__init__(parent.window())
+        self.setWindowTitle(_t("编辑合集") if collection else _t("新建合集"))
+        self.setMinimumWidth(560)
+        self.cover_image = b""
+        self.cover_url = collection.cover if collection else ""
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(24, 20, 24, 20)
+        layout.setSpacing(12)
+        layout.addWidget(SubtitleLabel(self.windowTitle(), self))
+
+        layout.addWidget(field_label("标题", self))
+        self.title_edit = LineEdit(self)
+        self.title_edit.setMaxLength(COLLECTION_TITLE_MAX)
+        self.title_edit.setPlaceholderText(_t("例如：动画歌曲 KTV 字幕合集"))
+        self.title_edit.setText(collection.title if collection else "")
+        layout.addWidget(self.title_edit)
+
+        layout.addWidget(field_label("简介", self))
+        self.desc_edit = PlainTextEdit(self)
+        self.desc_edit.setFixedHeight(84)
+        self.desc_edit.setPlaceholderText(_t("选填，介绍一下这个合集"))
+        self.desc_edit.setPlainText(collection.desc if collection else "")
+        layout.addWidget(self.desc_edit)
+
+        layout.addWidget(field_label("封面", self))
+        cover_row = QHBoxLayout()
+        cover_row.setSpacing(14)
+        self.cover_view = CoverView(self)
+        self.cover_view.setFixedSize(240, 150)
+        self.cover_view.clicked.connect(self._choose_cover)
+        self.cover_view.imageDropped.connect(self._load_cover)
+        self.cover_view.set_image(cover, _t("沿用现有封面") if cover else "")
+        cover_row.addWidget(self.cover_view)
+        side = QVBoxLayout()
+        choose = PushButton(FIF.FOLDER, _t("选择图片"), self)
+        choose.clicked.connect(self._choose_cover)
+        side.addWidget(choose, 0, Qt.AlignmentFlag.AlignLeft)
+        side.addWidget(caption("建议使用 16:10 的图片。", self))
+        side.addStretch(1)
+        cover_row.addLayout(side, 1)
+        layout.addLayout(cover_row)
+
+        self.end_switch = SwitchButton(self)
+        self.end_switch.setOnText(_t("已完结"))
+        self.end_switch.setOffText(_t("连载中"))
+        self.end_switch.setChecked(bool(collection and collection.is_end))
+        self.end_switch.setVisible(collection is not None)
+        layout.addWidget(self.end_switch)
+
+        buttons = QHBoxLayout()
+        buttons.addStretch(1)
+        self.ok_button = PrimaryPushButton(_t("保存") if collection else _t("创建"), self)
+        self.ok_button.clicked.connect(self._accept)
+        cancel = PushButton(_t("取消"), self)
+        cancel.clicked.connect(self.reject)
+        buttons.addWidget(self.ok_button)
+        buttons.addWidget(cancel)
+        layout.addLayout(buttons)
+
+    def title(self) -> str:
+        return self.title_edit.text().strip()
+
+    def desc(self) -> str:
+        return self.desc_edit.toPlainText().strip()
+
+    def _accept(self) -> None:
+        if not self.title():
+            show_fluent_info(self, _t("请填写合集标题。"))
+            return
+        if len(self.desc()) > COLLECTION_DESC_MAX:
+            show_fluent_info(self, _t("简介最多 {limit} 个字。", limit=COLLECTION_DESC_MAX))
+            return
+        self.accept()
+
+    def _choose_cover(self) -> None:
+        path, _ = QFileDialog.getOpenFileName(self, _t("选择封面"), "", f"{_t('图片')} (*.jpg *.jpeg *.png *.webp *.bmp)")
+        if path:
+            self._load_cover(Path(path))
+
+    def _load_cover(self, path: Path) -> None:
+        image = QImage(str(path))
+        if image.isNull():
+            show_fluent_error(self, _t("无法读取这张图片。"))
+            return
+        self.cover_image = image_to_jpeg(image)
+        self.cover_view.set_image(self.cover_image)
+
+
+class _PickerRow(QFrame):
+    toggled = Signal(bool)
+
+    def __init__(self, archive: ArchiveSummary, checked: bool, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.archive = archive
+        self.setObjectName("PublishPickerRow")
+        themed(self, lambda: (
+            f"#PublishPickerRow {{ background: transparent; border-bottom: 1px solid {palette().card_border}; }}"
+        ))
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(4, 6, 4, 6)
+        layout.setSpacing(10)
+        self.check = CheckBox(self)
+        self.check.setFixedWidth(26)
+        self.check.setChecked(checked)
+        self.check.toggled.connect(self.toggled.emit)
+        layout.addWidget(self.check, 0, Qt.AlignmentFlag.AlignVCenter)
+        self.thumbnail = ArchiveThumbnail(archive.duration, self, size=QSize(96, 60))
+        layout.addWidget(self.thumbnail)
+        column = QVBoxLayout()
+        column.setSpacing(2)
+        title = BodyLabel(archive.title, self)
+        title.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        title.setToolTip(archive.title)
+        column.addWidget(title)
+        detail = CaptionLabel(archive.bvid, self)
+        themed(detail, lambda: f"color: {palette().text_hint}; background: transparent;")
+        column.addWidget(detail)
+        layout.addLayout(column, 1)
+
+    def mouseReleaseEvent(self, event) -> None:  # noqa: N802
+        if event.button() == Qt.MouseButton.LeftButton:
+            self.check.setChecked(not self.check.isChecked())
+        super().mouseReleaseEvent(event)
+
+
+class ArchivePickerDialog(ModelessDialog):
+    """Pick own archives, across pages, to add to a collection."""
+
+    def __init__(self, panel: "CollectionsPanel", exclude: set[int]) -> None:
+        super().__init__(panel.window())
+        self._panel = panel
+        self._exclude = exclude
+        self._page = 1
+        self._pages = 1
+        self._chosen: dict[int, str] = {}
+        self._rows: list[_PickerRow] = []
+        self.setWindowTitle(_t("添加稿件到合集"))
+        self.resize(640, 640)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(24, 20, 24, 20)
+        layout.setSpacing(10)
+        layout.addWidget(SubtitleLabel(self.windowTitle(), self))
+        layout.addWidget(caption("已在这个合集里的稿件不会列出。稿件按选择的先后顺序加入合集末尾。", self))
+        body = QWidget()
+        body.setObjectName("PublishPickerBody")
+        self.list_layout = QVBoxLayout(body)
+        self.list_layout.setContentsMargins(0, 0, 6, 0)
+        self.list_layout.setSpacing(0)
+        self.list_layout.addStretch(1)
+        layout.addWidget(_transparent_scroll(body), 1)
+        self.status = CaptionLabel(self)
+        layout.addWidget(self.status)
+        bottom = QHBoxLayout()
+        self.prev_button = ToolButton(FIF.LEFT_ARROW, self)
+        self.prev_button.clicked.connect(lambda: self._load(self._page - 1))
+        self.page_label = CaptionLabel(self)
+        self.next_button = ToolButton(FIF.RIGHT_ARROW, self)
+        self.next_button.clicked.connect(lambda: self._load(self._page + 1))
+        bottom.addWidget(self.prev_button)
+        bottom.addWidget(self.page_label)
+        bottom.addWidget(self.next_button)
+        bottom.addStretch(1)
+        self.ok_button = PrimaryPushButton(FIF.ADD, "", self)
+        self.ok_button.clicked.connect(self.accept)
+        cancel = PushButton(_t("取消"), self)
+        cancel.clicked.connect(self.reject)
+        bottom.addWidget(self.ok_button)
+        bottom.addWidget(cancel)
+        layout.addLayout(bottom)
+        self._refresh_ok()
+        self._load(1)
+
+    def chosen(self) -> list[tuple[int, str]]:
+        return list(self._chosen.items())
+
+    def _refresh_ok(self) -> None:
+        self.ok_button.setText(_t("加入所选（{count}）", count=len(self._chosen)))
+        self.ok_button.setEnabled(bool(self._chosen))
+
+    def _load(self, page: int) -> None:
+        page = max(1, min(page, self._pages))
+        self.status.setText(_t("正在加载稿件…"))
+        self.prev_button.setEnabled(False)
+        self.next_button.setEnabled(False)
+        mid = self._panel.account_mid()
+
+        def done(result) -> None:
+            self._page = result.page
+            self._pages = max(1, -(-result.total // PICKER_PAGE_SIZE))
+            archives = [a for a in result.items if a.editable_by(mid) and a.aid not in self._exclude]
+            self._render(archives)
+
+        def failed(message: str) -> None:
+            self.status.setText(message)
+            self._update_pager()
+
+        self._panel.run(
+            lambda _log: self._panel.api().archives(ARCHIVE_STATUS_ALL, page, PICKER_PAGE_SIZE), done, failed
+        )
+
+    def _update_pager(self) -> None:
+        self.page_label.setText(_t("第 {page} / {pages} 页", page=self._page, pages=self._pages))
+        self.prev_button.setEnabled(self._page > 1)
+        self.next_button.setEnabled(self._page < self._pages)
+
+    def _render(self, archives: list[ArchiveSummary]) -> None:
+        for row in self._rows:
+            self.list_layout.removeWidget(row)
+            row.hide()
+            row.deleteLater()
+        self._rows = []
+        for index, archive in enumerate(archives):
+            row = _PickerRow(archive, archive.aid in self._chosen, self)
+            row.toggled.connect(lambda checked, a=archive: self._toggle(a, checked))
+            self.list_layout.insertWidget(index, row)
+            self._rows.append(row)
+            data = self._panel.thumbnail(archive.cover)
+            if data:
+                row.thumbnail.set_image(data)
+        self._panel.load_thumbnails([a.cover for a in archives], self._apply_thumbnails)
+        self.status.setText("" if archives else _t("这一页没有可以加入的稿件。"))
+        self._update_pager()
+
+    def _apply_thumbnails(self) -> None:
+        for row in self._rows:
+            data = self._panel.thumbnail(row.archive.cover)
+            if data:
+                row.thumbnail.set_image(data)
+
+    def _toggle(self, archive: ArchiveSummary, checked: bool) -> None:
+        if checked:
+            self._chosen[archive.aid] = archive.title
+        else:
+            self._chosen.pop(archive.aid, None)
+        self._refresh_ok()
+
+
+class CollectionsPanel(QWidget):
+    """The 合集管理 tab. Background work and the account come from the step 7 page."""
+
+    collectionsChanged = Signal(list)
+
+    def __init__(self, page: "BilibiliPublishPage", parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self._page = page
+        self._collections: list[Collection] = []
+        self._cards: list[CollectionCard] = []
+        self._selected_id = 0
+        self._section: CollectionSection | None = None
+        self._episodes: list[CollectionEpisode] = []
+        self._rows: list[EpisodeRow] = []
+        self._saved_order: list[int] = []
+        self._covers: dict[str, bytes] = {}
+        self._loading = False
+        self._episodes_loading = False
+        self._loaded_once = False
+        self._build_ui()
+        self._render_collections()
+
+    # -- page contract -------------------------------------------------------
+
+    def api(self) -> CreatorApi:
+        return CreatorApi(self._page._session())
+
+    def run(self, runner, ok, fail=None) -> None:
+        self._page._run(runner, ok, fail)
+
+    def account_mid(self) -> int:
+        return self._page._account_mid()
+
+    def thumbnail(self, url: str) -> bytes:
+        return self._covers.get(url) or self._page._thumbnails.get(url, b"")
+
+    def ensure_loaded(self) -> None:
+        if not self._loaded_once and self._page._metadata is not None and not self._loading:
+            self.reload()
+
+    def on_account_changed(self) -> None:
+        if self._page._metadata is None:
+            self._collections = []
+            self._selected_id = 0
+            self._loaded_once = False
+            self._render_collections()
+        elif self.isVisible():
+            self.reload()
+
+    def retranslate(self) -> None:
+        for card in self._cards:
+            card.retranslate()
+        for row in self._rows:
+            row.retranslate()
+        self._render_collections_header()
+        self._render_detail_header()
+        self._render_empty_states()
+
+    # -- ui --------------------------------------------------------------------
+
+    def _build_ui(self) -> None:
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(14)
+
+        left = QVBoxLayout()
+        left.setSpacing(10)
+        header = QHBoxLayout()
+        header.setSpacing(8)
+        self.list_title = StrongBodyLabel(self)
+        header.addWidget(self.list_title)
+        self.list_count = CaptionLabel(self)
+        themed(self.list_count, lambda: f"color: {palette().text_hint}; background: transparent;")
+        header.addWidget(self.list_count)
+        header.addStretch(1)
+        self.reload_button = ToolButton(FIF.SYNC, self)
+        bind_text(self.reload_button.setToolTip, CONTEXT, "刷新")
+        self.reload_button.clicked.connect(self.reload)
+        header.addWidget(self.reload_button)
+        self.create_button = PrimaryPushButton(FIF.ADD, "", self)
+        bind_text(self.create_button.setText, CONTEXT, "新建合集")
+        self.create_button.clicked.connect(self._create_collection)
+        header.addWidget(self.create_button)
+        left.addLayout(header)
+        list_body = QWidget()
+        list_body.setObjectName("PublishCollectionList")
+        self.card_layout = QVBoxLayout(list_body)
+        self.card_layout.setContentsMargins(0, 0, 6, 4)
+        self.card_layout.setSpacing(8)
+        self.list_empty = EmptyState(FIF.LIBRARY, "还没有合集", "", list_body)
+        self.card_layout.addWidget(self.list_empty)
+        self.card_layout.addStretch(1)
+        left.addWidget(_transparent_scroll(list_body), 1)
+        left_host = QWidget(self)
+        left_host.setLayout(left)
+        left_host.setFixedWidth(360)
+        layout.addWidget(left_host)
+
+        self.detail = CardWidget(radius=10, padding=(18, 16, 18, 14), spacing=10)
+        apply_card_shadow(self.detail)
+        detail = self.detail.createVBoxLayout()
+        top = QHBoxLayout()
+        top.setSpacing(16)
+        self.detail_cover = ArchiveThumbnail(0, self.detail, size=QSize(192, 120), icon=FIF.LIBRARY)
+        top.addWidget(self.detail_cover, 0, Qt.AlignmentFlag.AlignTop)
+        info = QVBoxLayout()
+        info.setSpacing(4)
+        self.detail_title = SubtitleLabel(self.detail)
+        self.detail_title.setWordWrap(True)
+        info.addWidget(self.detail_title)
+        self.detail_meta = CaptionLabel(self.detail)
+        themed(self.detail_meta, lambda: f"color: {palette().text_secondary}; background: transparent;")
+        info.addWidget(self.detail_meta)
+        self.detail_desc = CaptionLabel(self.detail)
+        self.detail_desc.setWordWrap(True)
+        themed(self.detail_desc, lambda: f"color: {palette().text_hint}; background: transparent;")
+        info.addWidget(self.detail_desc)
+        info.addStretch(1)
+        actions = QHBoxLayout()
+        actions.setSpacing(8)
+        self.edit_button = PushButton(FIF.EDIT, "", self.detail)
+        bind_text(self.edit_button.setText, CONTEXT, "编辑信息")
+        self.edit_button.clicked.connect(self._edit_collection)
+        self.add_button = PushButton(FIF.ADD, "", self.detail)
+        bind_text(self.add_button.setText, CONTEXT, "添加稿件")
+        self.add_button.clicked.connect(self._add_archives)
+        self.web_button = TransparentPushButton(FIF.LINK, "", self.detail)
+        bind_text(self.web_button.setText, CONTEXT, "在浏览器中打开")
+        self.web_button.clicked.connect(lambda: webbrowser.open(SEASON_MANAGER_URL))
+        self.delete_button = TransparentPushButton(FIF.DELETE, "", self.detail)
+        bind_text(self.delete_button.setText, CONTEXT, "删除合集")
+        self.delete_button.clicked.connect(self._delete_collection)
+        for button in (self.edit_button, self.add_button):
+            actions.addWidget(button)
+        actions.addStretch(1)
+        actions.addWidget(self.web_button)
+        actions.addWidget(self.delete_button)
+        info.addLayout(actions)
+        top.addLayout(info, 1)
+        detail.addLayout(top)
+
+        self.section_combo = ComboBox(self.detail)
+        self.section_combo.currentIndexChanged.connect(lambda _index: self._select_section())
+        detail.addWidget(self.section_combo)
+
+        self.order_bar = QFrame(self.detail)
+        self.order_bar.setObjectName("PublishOrderBar")
+        themed(self.order_bar, lambda: (
+            f"#PublishOrderBar {{ background: {tint(palette().accent_primary, 0.08)};"
+            f" border: 1px solid {tint(palette().accent_primary, 0.35)}; border-radius: 8px; }}"
+        ))
+        bar = QHBoxLayout(self.order_bar)
+        bar.setContentsMargins(12, 6, 8, 6)
+        bar.setSpacing(10)
+        icon = IconWidget(FIF.INFO.icon(color=QColor(palette().accent_primary)), self.order_bar)
+        icon.setFixedSize(16, 16)
+        bar.addWidget(icon)
+        self.order_label = BodyLabel(self.order_bar)
+        bind_text(self.order_label.setText, CONTEXT, "顺序已调整，保存后才会生效。")
+        bar.addWidget(self.order_label, 1)
+        self.undo_order_button = TransparentPushButton(FIF.CANCEL, "", self.order_bar)
+        bind_text(self.undo_order_button.setText, CONTEXT, "撤销")
+        self.undo_order_button.clicked.connect(self._undo_order)
+        self.save_order_button = PrimaryPushButton(FIF.SAVE, "", self.order_bar)
+        bind_text(self.save_order_button.setText, CONTEXT, "保存顺序")
+        self.save_order_button.clicked.connect(self._save_order)
+        bar.addWidget(self.undo_order_button)
+        bar.addWidget(self.save_order_button)
+        self.order_bar.hide()
+        detail.addWidget(self.order_bar)
+
+        episodes_body = QWidget()
+        episodes_body.setObjectName("PublishEpisodeList")
+        self.episode_layout = QVBoxLayout(episodes_body)
+        self.episode_layout.setContentsMargins(0, 0, 6, 0)
+        self.episode_layout.setSpacing(6)
+        self.episodes_empty = EmptyState(FIF.VIDEO, "合集里还没有稿件", "", episodes_body)
+        self.episode_layout.addWidget(self.episodes_empty)
+        self.episode_layout.addStretch(1)
+        detail.addWidget(_transparent_scroll(episodes_body), 1)
+
+        self.no_selection = EmptyState(FIF.LIBRARY, "选择一个合集", "", self)
+        right = QVBoxLayout()
+        right.addWidget(self.detail, 1)
+        right.addWidget(self.no_selection, 1)
+        layout.addLayout(right, 1)
+        themed(self.list_title, lambda: f"color: {palette().text_primary}; background: transparent;")
+
+    # -- collections list ------------------------------------------------------
+
+    def reload(self) -> None:
+        if self._page._metadata is None or self._loading:
+            return
+        self._loading = True
+        self._loaded_once = True
+        self.reload_button.setEnabled(False)
+        self._render_empty_states()
+
+        def done(collections: list[Collection]) -> None:
+            self._loading = False
+            self.reload_button.setEnabled(True)
+            self._collections = collections
+            if not any(c.id == self._selected_id for c in collections):
+                self._selected_id = collections[0].id if collections else 0
+                self._section = None
+            self._render_collections()
+            self.collectionsChanged.emit(collections)
+            self.load_thumbnails([c.cover for c in collections], self._apply_covers)
+
+        def failed(message: str) -> None:
+            self._loading = False
+            self.reload_button.setEnabled(True)
+            self._render_empty_states()
+            show_fluent_error(self, message)
+
+        self.run(lambda _log: self.api().all_collections(), done, failed)
+
+    def load_thumbnails(self, urls: list[str], after: Callable[[], None]) -> None:
+        wanted = [url for url in dict.fromkeys(urls) if url and not self.thumbnail(url)]
+        if not wanted:
+            return
+        session = self._page._session
+
+        def runner(_log):
+            http = session()
+
+            def fetch(url: str) -> bytes:
+                try:
+                    return http.request("GET", url + COVER_SUFFIX, timeout=20).content
+                except Exception:  # noqa: BLE001 - pictures are decoration only
+                    return b""
+
+            with ThreadPoolExecutor(max_workers=6) as pool:
+                return dict(zip(wanted, pool.map(fetch, wanted)))
+
+        def done(images: dict[str, bytes]) -> None:
+            self._covers.update({url: data for url, data in images.items() if data})
+            after()
+
+        self.run(runner, done, lambda _message: None)
+
+    def _apply_covers(self) -> None:
+        for card in self._cards:
+            data = self.thumbnail(card.collection.cover)
+            if data:
+                card.thumbnail.set_image(data)
+        current = self._current()
+        if current is not None and self.thumbnail(current.cover):
+            self.detail_cover.set_image(self.thumbnail(current.cover))
+
+    def _current(self) -> Collection | None:
+        return next((c for c in self._collections if c.id == self._selected_id), None)
+
+    def _render_collections_header(self) -> None:
+        self.list_title.setText(_t("我的合集"))
+        self.list_count.setText(str(len(self._collections)) if self._collections else "")
+
+    def _render_collections(self) -> None:
+        for card in self._cards:
+            self.card_layout.removeWidget(card)
+            card.hide()
+            card.deleteLater()
+        self._cards = []
+        for index, collection in enumerate(self._collections):
+            card = CollectionCard(collection, self)
+            card.clicked.connect(lambda c=collection: self._select(c.id))
+            card.set_selected(collection.id == self._selected_id)
+            data = self.thumbnail(collection.cover)
+            if data:
+                card.thumbnail.set_image(data)
+            self.card_layout.insertWidget(index, card)
+            self._cards.append(card)
+        self._render_collections_header()
+        self.create_button.setEnabled(self._page._metadata is not None)
+        self._render_empty_states()
+        self._render_detail_header()
+        if self._current() is not None and self._section is None:
+            self._select(self._selected_id, force=True)
+
+    def _render_empty_states(self) -> None:
+        if self._page._metadata is None:
+            self.list_empty.set_text("登录后管理合集", "在第 1 步扫码登录 B 站后，这里会列出你的合集。")
+        elif self._loading and not self._collections:
+            self.list_empty.set_text("正在加载合集…")
+        else:
+            self.list_empty.set_text("还没有合集", "点击「新建合集」创建第一个合集。")
+        self.list_empty.setVisible(not self._collections)
+        has_selection = self._current() is not None
+        self.detail.setVisible(has_selection)
+        self.no_selection.setVisible(not has_selection)
+        self.no_selection.set_text("选择一个合集", "在左侧选择合集后，可以修改信息、调整顺序或添加稿件。")
+        if self._episodes_loading:
+            self.episodes_empty.set_text("正在加载稿件…")
+        else:
+            self.episodes_empty.set_text("合集里还没有稿件", "点击「添加稿件」把已投稿的视频加入合集。")
+        self.episodes_empty.setVisible(not self._episodes)
+
+    def _select(self, collection_id: int, *, force: bool = False) -> None:
+        if collection_id == self._selected_id and not force:
+            return
+        if not force and not self._confirm_drop_order():
+            return
+        self._selected_id = collection_id
+        for card in self._cards:
+            card.set_selected(card.collection.id == collection_id)
+        current = self._current()
+        self.section_combo.blockSignals(True)
+        self.section_combo.clear()
+        for section in (current.sections if current else ()):
+            self.section_combo.addItem(section.title, userData=section.id)
+        self.section_combo.blockSignals(False)
+        self.section_combo.setVisible(bool(current) and len(current.sections) > 1)
+        self._render_detail_header()
+        self._section = None
+        self._select_section()
+
+    def _render_detail_header(self) -> None:
+        current = self._current()
+        if current is None:
+            self._render_empty_states()
+            return
+        self.detail_title.setText(current.title)
+        meta = [_t("{count} 个视频", count=current.episode_count),
+                _t("已完结") if current.is_end else _t("连载中"),
+                _t("播放 {count}", count=f"{current.views:,}"),
+                _t("订阅 {count}", count=f"{current.subscriptions:,}")]
+        self.detail_meta.setText(" · ".join(meta))
+        self.detail_desc.setText(current.desc or _t("没有简介"))
+        self.detail_cover.set_image(self.thumbnail(current.cover))
+        self._render_empty_states()
+
+    # -- episodes --------------------------------------------------------------
+
+    def _select_section(self) -> None:
+        current = self._current()
+        if current is None or not current.sections:
+            self._section = None
+            self._set_episodes([])
+            return
+        section_id = self.section_combo.currentData() or current.sections[0].id
+        self._section = next((s for s in current.sections if s.id == section_id), current.sections[0])
+        self._load_episodes()
+
+    def _load_episodes(self) -> None:
+        section = self._section
+        if section is None:
+            return
+        self._episodes_loading = True
+        self._set_episodes([])
+
+        def done(episodes: list[CollectionEpisode]) -> None:
+            if self._section is not section:
+                return
+            self._episodes_loading = False
+            self._set_episodes(episodes)
+
+        def failed(message: str) -> None:
+            self._episodes_loading = False
+            self._render_empty_states()
+            show_fluent_error(self, message)
+
+        self.run(lambda _log: self.api().collection_episodes(section.id), done, failed)
+
+    def _set_episodes(self, episodes: list[CollectionEpisode]) -> None:
+        self._episodes = list(episodes)
+        self._saved_order = [episode.id for episode in episodes]
+        for row in self._rows:
+            self.episode_layout.removeWidget(row)
+            row.hide()
+            row.deleteLater()
+        self._rows = []
+        for index, episode in enumerate(self._episodes):
+            row = EpisodeRow(episode, self)
+            row.moveUpRequested.connect(lambda r=row: self._move(r, -1))
+            row.moveDownRequested.connect(lambda r=row: self._move(r, 1))
+            row.removeRequested.connect(lambda r=row: self._remove(r.episode))
+            row.openRequested.connect(lambda r=row: webbrowser.open(f"https://www.bilibili.com/video/{r.episode.bvid}")
+                                      if r.episode.bvid else None)
+            self.episode_layout.insertWidget(index, row)
+            self._rows.append(row)
+        self._reindex()
+        self._render_order_bar()
+        self._render_empty_states()
+
+    def _reindex(self) -> None:
+        total = len(self._rows)
+        for index, row in enumerate(self._rows):
+            row.set_index(index, total)
+
+    def _move(self, row: EpisodeRow, offset: int) -> None:
+        index = self._rows.index(row)
+        target = index + offset
+        if not 0 <= target < len(self._rows):
+            return
+        self._rows[index], self._rows[target] = self._rows[target], self._rows[index]
+        self._episodes[index], self._episodes[target] = self._episodes[target], self._episodes[index]
+        self.episode_layout.removeWidget(row)
+        self.episode_layout.insertWidget(target, row)
+        self._reindex()
+        self._render_order_bar()
+
+    def _order_changed(self) -> bool:
+        return [episode.id for episode in self._episodes] != self._saved_order
+
+    def _render_order_bar(self) -> None:
+        self.order_bar.setVisible(self._order_changed())
+
+    def _undo_order(self) -> None:
+        by_id = {episode.id: episode for episode in self._episodes}
+        self._set_episodes([by_id[episode_id] for episode_id in self._saved_order if episode_id in by_id])
+
+    def _confirm_drop_order(self) -> bool:
+        if not self._order_changed():
+            return True
+        return ask_fluent_confirm(self, _t("调整后的顺序还没有保存，确定放弃吗？"), yes_text=_t("放弃修改"))
+
+    def _save_order(self) -> None:
+        section = self._section
+        if section is None:
+            return
+        order = [episode.id for episode in self._episodes]
+        self.save_order_button.setEnabled(False)
+
+        def done(result) -> None:
+            self.save_order_button.setEnabled(True)
+            if result is _CAPTCHA:
+                self._offer_web(_t("B 站要求先完成人机验证，请在创作中心网页完成这项操作。"))
+                return
+            self._saved_order = order
+            self._render_order_bar()
+
+        def failed(message: str) -> None:
+            self.save_order_button.setEnabled(True)
+            show_fluent_error(self, message)
+
+        self.run(lambda _log: _guard_captcha(lambda: self.api().reorder_episodes(section, order)), done, failed)
+
+    def _remove(self, episode: CollectionEpisode) -> None:
+        if not self._confirm_drop_order():
+            return
+        title = episode.archive_title or episode.title
+        if not ask_fluent_confirm(self, _t("把「{title}」移出这个合集吗？稿件本身不会被删除。", title=title),
+                                  yes_text=_t("移出合集")):
+            return
+        self.run(lambda _log: self.api().remove_episode(episode.id), lambda _r: self._after_change(), self._fail)
+
+    def _add_archives(self) -> None:
+        section = self._section
+        if section is None:
+            return
+        dialog = ArchivePickerDialog(self, {episode.aid for episode in self._episodes})
+        if not dialog.exec():
+            return
+        chosen = dialog.chosen()
+        if not chosen:
+            return
+        self.add_button.setEnabled(False)
+
+        def done(_result) -> None:
+            self.add_button.setEnabled(True)
+            self._after_change()
+
+        def failed(message: str) -> None:
+            self.add_button.setEnabled(True)
+            show_fluent_error(self, message)
+
+        self.run(lambda _log: self.api().add_archives_to_section(section.id, chosen), done, failed)
+
+    def _after_change(self) -> None:
+        self._section = None
+        self.reload()
+
+    def _fail(self, message: str) -> None:
+        show_fluent_error(self, message)
+
+    def _offer_web(self, message: str) -> None:
+        if ask_fluent_confirm(self, message, yes_text=_t("打开网页")):
+            webbrowser.open(SEASON_MANAGER_URL)
+
+    # -- collection create / edit / delete --------------------------------------
+
+    def _create_collection(self) -> None:
+        dialog = CollectionEditDialog(self)
+        if not dialog.exec():
+            return
+        title, desc, cover = dialog.title(), dialog.desc(), dialog.cover_image
+
+        def runner(_log):
+            api = self.api()
+            url = api.upload_cover(cover) if cover else ""
+            return _guard_captcha(lambda: api.create_collection(title, desc, url))
+
+        def done(result) -> None:
+            if result is _CAPTCHA:
+                self._offer_web(_t("B 站要求先完成人机验证，请在创作中心网页完成这项操作。"))
+                return
+            if result:
+                self._selected_id = int(result)
+            self._after_change()
+
+        self.run(runner, done, self._fail)
+
+    def _edit_collection(self) -> None:
+        current = self._current()
+        if current is None:
+            return
+        dialog = CollectionEditDialog(self, current, self.thumbnail(current.cover))
+        if not dialog.exec():
+            return
+        title, desc, cover, is_end = dialog.title(), dialog.desc(), dialog.cover_image, dialog.end_switch.isChecked()
+
+        def runner(_log):
+            api = self.api()
+            url = api.upload_cover(cover) if cover else current.cover
+            return _guard_captcha(lambda: api.edit_collection(current, title=title, desc=desc, cover=url, is_end=is_end))
+
+        def done(result) -> None:
+            if result is _CAPTCHA:
+                self._offer_web(_t("B 站要求先完成人机验证，请在创作中心网页完成这项操作。"))
+                return
+            self._after_change()
+
+        self.run(runner, done, self._fail)
+
+    def _delete_collection(self) -> None:
+        current = self._current()
+        if current is None:
+            return
+        text = _t("删除合集「{title}」吗？里面的 {count} 个稿件不会被删除，只是不再属于这个合集。删除后无法恢复。",
+                  title=current.title, count=current.episode_count)
+        if not ask_fluent_confirm(self, text, yes_text=_t("删除合集")):
+            return
+
+        def done(_result) -> None:
+            self._selected_id = 0
+            self._section = None
+            self.reload()
+
+        self.run(lambda _log: self.api().delete_collection(current.id), done, self._fail)

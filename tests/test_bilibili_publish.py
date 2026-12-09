@@ -475,3 +475,83 @@ def test_season_failure_is_reported_as_a_warning(video, monkeypatch) -> None:
 def test_archive_kind_follows_creator_center_states(state, reject_reason, kind) -> None:
     archive = ArchiveSummary(1, "BV1", "t", "", state, str(state), 0, reject_reason=reject_reason)
     assert archive.kind == kind
+
+
+def _season_entry(season_id=10, *, sections=((20, "正片", 3),), is_end=0, state=0):
+    return {
+        "season": {"id": season_id, "title": "合集", "desc": "说明", "cover": "https://c/s.jpg", "isEnd": is_end,
+                   "state": state, "mtime": 5},
+        "sections": {"sections": [{"id": sid, "title": title, "type": 1, "seasonId": season_id, "epCount": count}
+                                  for sid, title, count in sections]},
+        "seasonStat": {"view": 1200, "subscription": 34},
+    }
+
+
+def test_collections_parse_sections_and_counts() -> None:
+    fake = FakeHttp()
+    fake.replies["/x2/creative/web/seasons"] = {"code": 0, "data": {"seasons": [
+        _season_entry(sections=((20, "正片", 3), (21, "番外", 2)), is_end=1), {"season": {}},
+    ]}}
+
+    (collection,) = CreatorApi(make_session(fake)).collections()
+
+    assert collection.id == 10 and collection.is_end and collection.views == 1200 and collection.subscriptions == 34
+    assert [s.id for s in collection.sections] == [20, 21]
+    assert collection.episode_count == 5 and collection.main_section.title == "正片"
+    sections = CreatorApi(make_session(fake)).season_sections()
+    assert [(s.season_id, s.section_id, s.section_title) for s in sections] == [(10, 20, "正片"), (10, 21, "番外")]
+
+
+def test_collection_episodes_come_sorted_by_order() -> None:
+    fake = FakeHttp()
+    fake.replies["/x2/creative/web/season/section"] = {"code": 0, "data": {"episodes": [
+        {"id": 2, "title": "b", "aid": 22, "bvid": "BV2", "cid": 9, "order": 2},
+        {"id": 1, "title": "a", "archiveTitle": "A", "aid": 11, "bvid": "BV1", "cid": 8, "order": 1},
+    ]}}
+
+    episodes = CreatorApi(make_session(fake)).collection_episodes(20)
+
+    assert [e.id for e in episodes] == [1, 2] and episodes[0].archive_title == "A"
+    assert fake.calls[-1]["params"] == {"id": 20}
+
+
+def test_collection_writes_use_creator_center_payloads() -> None:
+    from krok_helper.bilibili_publish.api import Collection
+
+    fake = FakeHttp()
+    for path in ("/x2/creative/web/season/add", "/x2/creative/web/season/edit", "/x2/creative/web/season/del",
+                 "/x2/creative/web/season/section/edit", "/x2/creative/web/season/section/episode/del"):
+        fake.replies[path] = {"code": 0, "data": 99}
+    api = CreatorApi(make_session(fake))
+    collection = Collection.from_payload(_season_entry(sections=((20, "正片", 2), (21, "番外", 0))))
+
+    assert api.create_collection("新", "d", "https://c/n.jpg") == 99
+    create = fake.calls[-1]
+    assert create["params"] == {"csrf": "CSRF"} and create["json"]["title"] == "新"
+
+    api.edit_collection(collection, title="改", desc="", cover="https://c/s.jpg", is_end=True)
+    edit = fake.calls[-1]["json"]
+    assert edit["season"]["id"] == 10 and edit["season"]["isEnd"] == 1 and edit["season"]["title"] == "改"
+    assert edit["sorts"] == [{"id": 20, "sort": 1}, {"id": 21, "sort": 2}]
+
+    api.reorder_episodes(collection.sections[0], [5, 3, 4])
+    reorder = fake.calls[-1]["json"]
+    assert reorder["section"] == {"id": 20, "type": 1, "seasonId": 10, "title": "正片"}
+    assert reorder["sorts"] == [{"id": 5, "sort": 1}, {"id": 3, "sort": 2}, {"id": 4, "sort": 3}]
+
+    api.remove_episode(5)
+    assert fake.calls[-1]["data"] == {"id": 5, "csrf": "CSRF"}
+    api.delete_collection(10)
+    assert urlsplit(fake.calls[-1]["url"]).path.endswith("/season/del")
+    assert fake.calls[-1]["data"] == {"id": 10, "csrf": "CSRF"}
+
+
+def test_captcha_demand_becomes_its_own_error() -> None:
+    from krok_helper.bilibili_publish.api import CaptchaRequiredError
+
+    fake = FakeHttp()
+    fake.replies["/x2/creative/web/season/add"] = {"code": 601, "message": "", "data": {"v_voucher": "x"}}
+
+    with pytest.raises(CaptchaRequiredError) as caught:
+        CreatorApi(make_session(fake)).create_collection("新")
+    assert caught.value.code == 601 and "人机验证" in str(caught.value)

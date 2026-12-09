@@ -792,6 +792,7 @@
     "B 站拒绝了上传请求：{message}": ["Bilibili refused the upload: {message}", "Bilibili がアップロードを拒否しました：{message}"],
     "视频分片上传失败：{error}": ["Uploading a video chunk failed: {error}", "動画チャンクのアップロードに失敗しました：{error}"],
     "B 站未能合并视频分片。": ["Bilibili could not join the video chunks.", "Bilibili が動画チャンクを結合できませんでした。"],
-    "视频分片合并失败：{error}": ["Joining the video chunks failed: {error}", "動画チャンクの結合に失敗しました：{error}"]
+    "视频分片合并失败：{error}": ["Joining the video chunks failed: {error}", "動画チャンクの結合に失敗しました：{error}"],
+    "B 站要求先完成人机验证，请在创作中心网页完成这项操作。": ["Bilibili wants a human verification first. Do this in the Creator Center website.", "Bilibili が先に人間確認を求めています。クリエイターセンターのウェブサイトで操作してください。"]
   }
 }

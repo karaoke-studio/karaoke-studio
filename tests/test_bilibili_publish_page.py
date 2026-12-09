@@ -196,3 +196,74 @@ def test_language_switch_retranslates_live_state(page) -> None:
         apply_language("zh_CN")
         widget.retranslate_ui()
     assert widget.submit_button.text() == "保存修改"
+
+
+def _collections():
+    from krok_helper.bilibili_publish.api import Collection, CollectionSection
+
+    return [
+        Collection(10, "卡拉OK合集", "", "", False, 0, "", (CollectionSection(20, "正片", 1, 10, 3),), 5, 1),
+        Collection(11, "其他", "", "", True, 0, "", (CollectionSection(30, "正片", 1, 11, 0),)),
+    ]
+
+
+def _episodes():
+    from krok_helper.bilibili_publish.api import CollectionEpisode
+
+    return [CollectionEpisode(i, f"t{i}", f"稿件{i}", 100 + i, f"BV{i}", 0, i) for i in (1, 2, 3)]
+
+
+def test_collections_tab_lists_and_reorders(page) -> None:
+    widget, calls = page
+    widget._on_metadata_loaded(_metadata())
+    panel = widget.collections_panel
+    widget._switch_mode("collections")
+    assert widget.stack.currentWidget() is panel
+    load = next(c for c in calls if c[0] == "run" and c[2].__qualname__.endswith("reload.<locals>.done"))
+    load[2](_collections())
+
+    assert [card.collection.id for card in panel._cards] == [10, 11]
+    assert panel._cards[0]._selected and not panel._cards[1]._selected
+    assert [s.section_id for s in widget._metadata.sections] == [20, 30]  # 「加入合集」 follows the tab
+    episodes_done = calls[-1][2]
+    episodes_done(_episodes())
+    assert [row.index_label.text() for row in panel._rows] == ["1", "2", "3"]
+    assert not panel._rows[0].up_button.isEnabled() and not panel._rows[2].down_button.isEnabled()
+    assert not panel.order_bar.isVisibleTo(panel)
+
+    panel._move(panel._rows[2], -1)
+    assert [e.id for e in panel._episodes] == [1, 3, 2]
+    assert panel.order_bar.isVisibleTo(panel)
+    panel._undo_order()
+    assert [e.id for e in panel._episodes] == [1, 2, 3] and not panel.order_bar.isVisibleTo(panel)
+
+    panel._move(panel._rows[0], 1)
+    panel._save_order()
+    save = calls[-1]
+    save[2](None)
+    assert panel._saved_order == [2, 1, 3] and not panel.order_bar.isVisibleTo(panel)
+
+
+def test_collections_tab_waits_for_sign_in(page) -> None:
+    widget, calls = page
+    widget._switch_mode("collections")
+    panel = widget.collections_panel
+    assert not [c for c in calls if c[0] == "run"]
+    assert panel.list_empty.isVisibleTo(panel) and not panel.create_button.isEnabled()
+    assert panel.no_selection.isVisibleTo(panel) and not panel.detail.isVisibleTo(panel)
+
+
+def test_archive_delete_hands_off_to_the_website(page, monkeypatch) -> None:
+    widget, _calls = page
+    opened: list = []
+    monkeypatch.setattr(page_module, "ask_fluent_confirm", lambda *a, **k: True)
+    monkeypatch.setattr(page_module.webbrowser, "open", opened.append)
+    widget._on_metadata_loaded(_metadata())
+    widget._archives = [ArchiveSummary(1, "BV1own", "自己的", "", 0, "已通过", 5, mid=7)]
+    widget._archive_total = 1
+    widget._render_archive_rows()
+
+    widget._archive_rows[0].delete_button.click()
+
+    assert opened == [page_module.ARCHIVE_MANAGER_URL]
+    assert QApplication.clipboard().text() == "BV1own"
