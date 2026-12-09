@@ -2,7 +2,9 @@ from __future__ import annotations
 
 import email.utils
 import http.cookies
+import io
 import json
+import logging
 import urllib.parse
 import urllib.request
 from dataclasses import dataclass
@@ -13,8 +15,9 @@ from .cookie_manager import CookieManager
 
 BILIBILI_QR_GENERATE_URL = "https://passport.bilibili.com/x/passport-login/web/qrcode/generate"
 BILIBILI_QR_POLL_URL = "https://passport.bilibili.com/x/passport-login/web/qrcode/poll"
-QR_IMAGE_API = "https://api.qrserver.com/v1/create-qr-code/?size=240x240&data={data}"
 IMPORTANT_COOKIE_NAMES = ("SESSDATA", "bili_jct", "DedeUserID", "DedeUserID__ckMd5", "sid")
+
+_LOGGER = logging.getLogger(__name__)
 
 
 @dataclass(slots=True)
@@ -29,6 +32,27 @@ class QrLoginStatus:
     code: int
     message: str
     success: bool = False
+
+
+def render_qr_png(login_url: str) -> bytes:
+    """Render the login QR code locally.
+
+    The login URL carries the ``qrcode_key`` that the poll endpoint accepts, so it
+    must never leave this machine: anyone holding it could poll alongside us and
+    receive the session cookies once the user confirms on their phone.
+    Returns ``b""`` on failure so the UI falls back to "open in browser".
+    """
+
+    try:
+        import segno
+
+        qr = segno.make(login_url, error="m", micro=False)
+        buffer = io.BytesIO()
+        qr.save(buffer, kind="png", scale=8, border=4)
+        return buffer.getvalue()
+    except Exception:
+        _LOGGER.warning("Failed to render the Bilibili login QR code", exc_info=True)
+        return b""
 
 
 class BilibiliQrLoginService:
@@ -47,7 +71,7 @@ class BilibiliQrLoginService:
         return QrLoginTicket(
             login_url=login_url,
             qrcode_key=qrcode_key,
-            image_bytes=self._fetch_qr_image_bytes(login_url),
+            image_bytes=render_qr_png(login_url),
         )
 
     def poll_login(self, qrcode_key: str, *, save_cookies: bool = True) -> QrLoginStatus:
@@ -90,14 +114,6 @@ class BilibiliQrLoginService:
                 "Referer": "https://www.bilibili.com/",
             },
         )
-
-    def _fetch_qr_image_bytes(self, login_url: str) -> bytes:
-        qr_url = QR_IMAGE_API.format(data=urllib.parse.quote(login_url, safe=""))
-        try:
-            with self._cookie_manager.build_opener().open(self._make_request(qr_url), timeout=20) as response:
-                return response.read()
-        except Exception:
-            return b""
 
     def _persist_login_cookies(self, response_headers, redirect_url: str) -> None:
         self._merge_cookies_from_set_cookie(response_headers)

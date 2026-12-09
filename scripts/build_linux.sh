@@ -116,6 +116,7 @@ ensure_pkg qfluentwidgets "PyQt6-Fluent-Widgets"
 "$PYTHON_BIN" -m pip install "yt-dlp[default]"
 "$PYTHON_BIN" scripts/fetch_deno.py
 ensure_pkg requests requests
+ensure_pkg segno segno==1.6.6
 ensure_pkg psutil psutil
 ensure_pkg sounddevice sounddevice
 ensure_pkg soundfile soundfile

@@ -43,6 +43,7 @@ call :ensure_pkg qfluentwidgets "PyQt6-Fluent-Widgets" || exit /b 1
 %PYTHON_BIN% -m pip install "yt-dlp[default]" || exit /b 1
 %PYTHON_BIN% scripts\fetch_deno.py || exit /b 1
 call :ensure_pkg requests requests || exit /b 1
+call :ensure_pkg segno segno==1.6.6 || exit /b 1
 call :ensure_pkg psutil psutil || exit /b 1
 call :ensure_pkg sounddevice sounddevice || exit /b 1
 call :ensure_pkg soundfile soundfile || exit /b 1
