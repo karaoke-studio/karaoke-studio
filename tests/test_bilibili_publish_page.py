@@ -576,3 +576,57 @@ def test_creator_sessions_share_one_connection_pool_but_not_cookies(monkeypatch)
     second = CreatorSession.from_cookie_manager(SimpleNamespace(load_cookie_jar=lambda: jar("b")), object())
     assert first.http.get_adapter("https://member.bilibili.com") is second.http.get_adapter("https://i0.hdslb.com")
     assert first.http.cookies.get("SESSDATA") == "a" and second.http.cookies.get("SESSDATA") == "b"
+
+
+def test_middle_button_scrolls_lists_like_a_browser(page, monkeypatch) -> None:
+    from PyQt6.QtCore import QEvent, QPoint, QPointF, Qt
+    from PyQt6.QtGui import QGuiApplication, QMouseEvent
+
+    from krok_helper.bilibili_publish import autoscroll
+    from krok_helper.bilibili_publish.api import CollectionEpisode
+
+    widget, _calls = page
+    panel = widget.collections_panel
+    widget._switch_mode("collections")
+    widget.resize(1200, 800)
+    widget.show()
+    panel._set_episodes([CollectionEpisode(i, f"t{i}", f"稿件{i}", i, f"BV{i}", 0, i) for i in range(1, 200)])
+    panel.detail.show()
+    QApplication.processEvents()
+    scroller = autoscroll._scroller()
+    bar = panel.episode_scroll.verticalScrollBar()
+    assert bar.maximum() > 0
+    cursor = {"y": 0}
+    monkeypatch.setattr(scroller, "_cursor", lambda: QPoint(0, cursor["y"]))
+    monkeypatch.setattr(QApplication, "activeWindow", staticmethod(lambda: widget.window()))
+    monkeypatch.setattr(QGuiApplication, "mouseButtons", staticmethod(lambda: Qt.MouseButton.MiddleButton))
+
+    def mouse(kind, button=Qt.MouseButton.MiddleButton):
+        point = QPointF(20, 20)
+        event = QMouseEvent(kind, point, QPointF(panel.episode_list.mapToGlobal(point.toPoint())), button,
+                            button if kind != QEvent.Type.MouseButtonRelease else Qt.MouseButton.NoButton,
+                            Qt.KeyboardModifier.NoModifier)
+        QApplication.sendEvent(panel.episode_list, event)
+
+    mouse(QEvent.Type.MouseButtonPress)
+    assert scroller.active
+    cursor["y"] = scroller._anchor.y() + 5  # inside the dead zone: still
+    scroller._last_tick -= 0.1
+    scroller._tick()
+    assert bar.value() == 0
+    cursor["y"] = scroller._anchor.y() + 110  # 100 px past the dead zone: 800 px/s downwards
+    scroller._last_tick -= 0.1
+    scroller._tick()
+    assert 70 <= bar.value() <= 90
+    cursor["y"] = scroller._anchor.y() - 110
+    scroller._last_tick -= 0.05
+    scroller._tick()
+    assert 30 <= bar.value() <= 50
+    mouse(QEvent.Type.MouseButtonRelease)  # moved, so releasing the button stops
+    assert not scroller.active
+
+    mouse(QEvent.Type.MouseButtonPress)
+    mouse(QEvent.Type.MouseButtonRelease)  # a plain middle click keeps scrolling
+    assert scroller.active
+    mouse(QEvent.Type.MouseButtonPress, Qt.MouseButton.LeftButton)  # until the next click
+    assert not scroller.active

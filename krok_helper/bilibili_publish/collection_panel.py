@@ -55,6 +55,7 @@ from .api import (
     CollectionSection,
     CreatorApi,
 )
+from .autoscroll import enable_middle_button_scrolling
 from .models import ArchiveSummary
 from .widgets import (
     CONTEXT,
@@ -93,7 +94,7 @@ def _transparent_scroll(widget: QWidget) -> QScrollArea:
     widget.setObjectName(widget.objectName() or f"PublishScroll{id(widget)}")
     widget.setStyleSheet(f"#{widget.objectName()} {{ background: transparent; }}")
     scroll.setWidget(widget)
-    return scroll
+    return enable_middle_button_scrolling(scroll)
 
 
 def _clear(layout) -> None:
@@ -923,6 +924,7 @@ class CollectionsPanel(QWidget):
         self.episode_scroll.setStyleSheet("QScrollArea { background: transparent; border: 0; }")
         self.episode_scroll.viewport().setAutoFillBackground(False)
         self.episode_scroll.setWidget(self.episode_list)
+        enable_middle_button_scrolling(self.episode_scroll)
         detail.addWidget(self.episode_scroll, 1)
 
         self.no_selection = EmptyState(FIF.LIBRARY, "选择一个合集", "", self)

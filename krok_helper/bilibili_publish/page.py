@@ -67,6 +67,7 @@ from .api import (
     Partition,
     SeasonSection,
 )
+from .autoscroll import enable_middle_button_scrolling
 from .models import (
     COPYRIGHT_ORIGINAL,
     COPYRIGHT_REPRINT,
@@ -221,7 +222,7 @@ def _transparent_scroll(widget: QWidget) -> QScrollArea:
     scroll.viewport().setAutoFillBackground(False)
     widget.setStyleSheet(f"#{widget.objectName()} {{ background: transparent; }}")
     scroll.setWidget(widget)
-    return scroll
+    return enable_middle_button_scrolling(scroll)
 
 
 def _card(spacing: int = 12) -> tuple[CardWidget, QVBoxLayout]:
