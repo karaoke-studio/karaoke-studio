@@ -391,6 +391,27 @@ def test_worker_tuner_waits_until_the_encoder_queues_have_filled() -> None:
     assert tuner.workers == 3
 
 
+def test_worker_tuner_adds_gpu_workers_only_while_memory_is_free() -> None:
+    """The AMD iGPU log: workers grew to 4 while the machine ran out of memory."""
+    free = [int(1.5 * 1024 ** 3)]
+    tuner = ne.ExportWorkerTuner(2, 4, warmup_s=0, free_memory=lambda: free[0])
+    _feed(tuner, 40, ranges=1)
+    [message] = _feed(tuner, 40)
+    assert tuner.workers == 2 and "1.5 GB" in str(message)
+    assert _feed(tuner, 40, ranges=6) == [] and tuner.workers == 2  # reported once
+    free[0] = 3 * 1024 ** 3
+    [message] = _feed(tuner, 40)
+    assert tuner.workers == 3 and "增至 3" in str(message)
+    unknown = ne.ExportWorkerTuner(2, 4, warmup_s=0, free_memory=lambda: None)
+    _feed(unknown, 40, ranges=1)
+    assert len(_feed(unknown, 40)) == 1 and unknown.workers == 3
+
+
+def test_available_memory_is_read_on_this_platform() -> None:
+    free = ne.available_memory_bytes()
+    assert free is None or free > 0
+
+
 def test_worker_tuner_respects_fixed_count_and_sidecar_limit() -> None:
     fixed = ne.ExportWorkerTuner(3, 3, fixed=True)
     assert _feed(fixed, 40, ranges=6) == [] and fixed.workers == 3

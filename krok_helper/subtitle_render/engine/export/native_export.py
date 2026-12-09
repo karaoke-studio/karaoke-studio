@@ -32,6 +32,45 @@ _MAX_EXPORT_WORKERS = 16
 _GPU_START_WORKERS = 2
 _GPU_MAX_WORKERS = 4
 _RASTER_MAX_WORKERS = 12
+# Measured on an AMD iGPU (Vulkan, 1080p60): each further GPU worker took about
+# 0.9 GiB, half of it process memory and half GPU memory, which an integrated
+# GPU also takes from system RAM. A worker is added only while this much stays
+# free for every new worker plus the headroom.
+_GPU_WORKER_RESERVE_BYTES = 1024 * 1024 * 1024
+_GPU_GROW_HEADROOM_BYTES = 1024 * 1024 * 1024
+
+
+def available_memory_bytes() -> int | None:
+    """Memory a new allocation can still get, or None when it cannot be read.
+
+    On Windows the smaller of available physical memory and remaining commit:
+    an export that ran out of commit had FFmpeg and Python fail to allocate
+    while integrated-GPU textures silently failed and frames lost content.
+    """
+    try:
+        if os.name == "nt":
+            import ctypes
+            from ctypes import wintypes
+
+            class _Status(ctypes.Structure):
+                _fields_ = [("dwLength", wintypes.DWORD), ("dwMemoryLoad", wintypes.DWORD),
+                            ("ullTotalPhys", ctypes.c_ulonglong), ("ullAvailPhys", ctypes.c_ulonglong),
+                            ("ullTotalPageFile", ctypes.c_ulonglong), ("ullAvailPageFile", ctypes.c_ulonglong),
+                            ("ullTotalVirtual", ctypes.c_ulonglong), ("ullAvailVirtual", ctypes.c_ulonglong),
+                            ("ullAvailExtendedVirtual", ctypes.c_ulonglong)]
+
+            status = _Status()
+            status.dwLength = ctypes.sizeof(status)
+            if not ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(status)):
+                return None
+            return int(min(status.ullAvailPhys, status.ullAvailPageFile))
+        with open("/proc/meminfo", encoding="ascii") as meminfo:
+            for line in meminfo:
+                if line.startswith("MemAvailable:"):
+                    return int(line.split()[1]) * 1024
+    except (OSError, ValueError, AttributeError):
+        return None
+    return None
 
 
 def native_export_chunk_frames(
@@ -108,10 +147,14 @@ class ExportWorkerTuner:
     SHRINK_WINDOWS = 3
     WARMUP_S = 5.0
 
-    def __init__(self, start: int, cap: int, *, fixed: bool = False, warmup_s: float | None = None) -> None:
+    def __init__(self, start: int, cap: int, *, fixed: bool = False, warmup_s: float | None = None,
+                 free_memory: Callable[[], int | None] | None = None) -> None:
         self.cap = max(int(cap), 1)
         self.workers = min(max(int(start), 1), self.cap)
         self.fixed = fixed
+        # GPU exports only: growth stops while free memory is short.
+        self._free_memory = free_memory
+        self._memory_blocked = False
         self._skip = 1  # the first range also pays for creating the workers
         self._warmup_left = max(float(self.WARMUP_S if warmup_s is None else warmup_s), 0.0)
         self._samples: list[tuple[int, float, float]] = []
@@ -154,7 +197,17 @@ class ExportWorkerTuner:
         if wait_share >= self.GROW_WAIT_SHARE:
             self._low_windows = 0
             if self.workers < self.cap:
-                self.workers = min(self.workers + min(2, max(self.workers // 2, 1)), self.cap)
+                grown = min(self.workers + min(2, max(self.workers // 2, 1)), self.cap)
+                free = self._free_memory() if self._free_memory is not None else None
+                needed = (grown - self.workers) * _GPU_WORKER_RESERVE_BYTES + _GPU_GROW_HEADROOM_BYTES
+                if free is not None and free < needed:
+                    if self._memory_blocked:
+                        return None
+                    self._memory_blocked = True
+                    return SourceMessage("Skia 导出并行渲染：可用内存不足（剩余 {free} GB），暂不增加工作线程",
+                                         free=f"{free / 1024 ** 3:.1f}")
+                self._memory_blocked = False
+                self.workers = grown
                 self._skip = 1
                 return SourceMessage("Skia 导出并行渲染：渲染跟不上编码（{fps} 帧/秒），工作线程增至 {count} 个",
                                      fps=f"{fps:.1f}", count=self.workers)
@@ -294,7 +347,8 @@ def iter_native_rgba_frames_at_times(
             tuner = ExportWorkerTuner(fixed_workers, fixed_workers, fixed=True)
         else:
             target = (getattr(renderer, "skia_info", None) or {}).get("execution_target")
-            tuner = ExportWorkerTuner(*export_worker_bounds(target))
+            tuner = ExportWorkerTuner(*export_worker_bounds(target),
+                                      free_memory=available_memory_bytes if target == "gpu" else None)
         if on_log is not None:
             on_log(SourceMessage("Skia 导出并行渲染：固定 {count} 个工作线程", count=tuner.workers) if tuner.fixed
                    else SourceMessage("Skia 导出并行渲染：起始 {count} 个工作线程，自动调整（上限 {cap} 个）",
