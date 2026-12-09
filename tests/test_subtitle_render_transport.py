@@ -1366,3 +1366,50 @@ def test_transport_resume_keeps_media_position_without_decoder_flush(qapp):
     bar.pause()
 
 
+
+
+@pytest.mark.parametrize(
+    ("ms", "fmt", "expected"),
+    [
+        (261_153, "display", "04:21.15"),
+        (261_153, "milliseconds_clock", "04:21.153"),
+        (261_153, "lrc", "[04:21.15]"),
+        (261_153, "milliseconds", "261153"),
+        (59_999, "display", "00:59.99"),
+        (6_000_000, "display", "100:00.00"),
+        (0, "milliseconds_clock", "00:00.000"),
+    ],
+)
+def test_format_timecode_formats(ms, fmt, expected):
+    assert tb.format_timecode(ms, fmt) == expected
+
+
+def test_timecode_click_copies_displayed_time_and_flashes(qapp):
+    bar = _bar(qapp)
+    bar.set_time(4_321)
+    QApplication.clipboard().clear()
+    bar._timecode.copyRequested.emit()  # noqa: SLF001
+    assert QApplication.clipboard().text() == "00:04.32"
+    assert bar._timecode.text() == tb.t("已复制")  # noqa: SLF001
+    # Playback keeps moving during the flash; the label shows the latest time after it.
+    bar.set_time(5_000)
+    assert bar._timecode.text() == tb.t("已复制")  # noqa: SLF001
+    bar._copy_flash_timer.stop()  # noqa: SLF001
+    bar._end_copy_flash()  # noqa: SLF001
+    assert bar._timecode.text() == "00:05.00"  # noqa: SLF001
+
+
+def test_timecode_menu_copies_time_when_menu_opened(qapp):
+    bar = _bar(qapp)
+    bar.set_duration(400_000)
+    bar.set_time(261_153)
+    menu = bar._build_timecode_menu(bar.current_time_ms)  # noqa: SLF001
+    actions = {action.data(): action for action in menu.actions()}
+    assert list(actions) == list(tb.TIMECODE_COPY_FORMATS)
+    bar.set_time(300_000)  # time moves on while the menu is open
+    actions["lrc"].trigger()
+    assert QApplication.clipboard().text() == "[04:21.15]"
+    actions["milliseconds"].trigger()
+    assert QApplication.clipboard().text() == "261153"
+    assert "04:21.153" in actions["milliseconds_clock"].text()
+    menu.deleteLater()

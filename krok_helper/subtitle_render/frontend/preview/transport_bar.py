@@ -24,6 +24,7 @@ from PyQt6.QtCore import (
 )
 from PyQt6.QtGui import (
     QColor,
+    QContextMenuEvent,
     QIcon,
     QMouseEvent,
     QPainter,
@@ -31,6 +32,7 @@ from PyQt6.QtGui import (
 )
 from PyQt6.QtMultimedia import QAudioOutput, QMediaPlayer
 from PyQt6.QtWidgets import (
+    QApplication,
     QComboBox,
     QHBoxLayout,
     QLabel,
@@ -38,6 +40,7 @@ from PyQt6.QtWidgets import (
     QToolButton,
     QWidget,
 )
+from qfluentwidgets import Action, MenuAnimationType, RoundMenu
 
 from krok_helper.background_throttle import UiActivityGuard
 from krok_helper.qt_audio import follow_default_audio_output
@@ -186,6 +189,55 @@ class PlayerProgressSlider(QSlider):
         self.setValue(int(round(self.minimum() + (self.maximum() - self.minimum()) * ratio)))
 
 
+TIMECODE_COPY_FORMATS = ("display", "milliseconds_clock", "lrc", "milliseconds")
+"""时间码可复制的格式；第一个是单击复制使用的格式（与显示一致）。"""
+
+_COPY_FLASH_MS = 800
+
+
+def format_timecode(ms: int, fmt: str = "display") -> str:
+    """把播放时间（毫秒）格式化为可复制的文本。"""
+    ms = max(0, int(ms))
+    minutes, rest_ms = divmod(ms, 60_000)
+    seconds, millis = divmod(rest_ms, 1000)
+    clock = f"{minutes:02d}:{seconds:02d}"
+    if fmt == "display":
+        return f"{clock}.{millis // 10:02d}"
+    if fmt == "milliseconds_clock":
+        return f"{clock}.{millis:03d}"
+    if fmt == "lrc":
+        return f"[{clock}.{millis // 10:02d}]"
+    if fmt == "milliseconds":
+        return str(ms)
+    raise ValueError(f"Unknown timecode format: {fmt!r}")
+
+
+_COPY_FORMAT_CAPTIONS = {
+    "display": "{text}（与显示一致）",
+    "milliseconds_clock": "{text}（毫秒精度）",
+    "lrc": "{text}（LRC）",
+    "milliseconds": "{text}（总毫秒数）",
+}
+
+
+class _TimecodeLabel(QLabel):
+    """时间码：单击复制当前时间，右键选择复制格式。"""
+
+    copyRequested = Signal()
+    menuRequested = Signal(QContextMenuEvent)
+
+    def mousePressEvent(self, event: QMouseEvent):  # noqa: N802
+        if event.button() == Qt.MouseButton.LeftButton:
+            self.copyRequested.emit()
+            event.accept()
+            return
+        super().mousePressEvent(event)
+
+    def contextMenuEvent(self, event: QContextMenuEvent):  # noqa: N802
+        self.menuRequested.emit(event)
+        event.accept()
+
+
 class TransportBar(QWidget):
     """播放控件 + 时间码 + 进度条。
 
@@ -263,7 +315,7 @@ class TransportBar(QWidget):
         self._slider.setPageStep(1000)
         self._slider.valueChanged.connect(self._on_slider_changed)
 
-        self._timecode = QLabel("00:00.00", self)
+        self._timecode = _TimecodeLabel("00:00.00", self)
         workbench_ui_fonts().bind_fixed(self._timecode)
         themed(
             self._timecode,
@@ -274,6 +326,17 @@ class TransportBar(QWidget):
         )
         self._timecode.setFixedWidth(80)
         self._timecode.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        self._timecode.setCursor(Qt.CursorShape.PointingHandCursor)
+        bind(self._timecode.setToolTip, "单击复制时间，右键选择格式")
+        bind(self._timecode.setAccessibleName, "当前时间，单击复制")
+        self._timecode.copyRequested.connect(self.copy_current_time)
+        self._timecode.menuRequested.connect(self._show_timecode_menu)
+        # 复制后短暂显示「已复制」；期间播放推进只记下最新时间，结束后再显示。
+        self._timecode_text = "00:00.00"
+        self._copy_flash_timer = QTimer(self)
+        self._copy_flash_timer.setSingleShot(True)
+        self._copy_flash_timer.setInterval(_COPY_FLASH_MS)
+        self._copy_flash_timer.timeout.connect(self._end_copy_flash)
 
         self._fps_label = QLabel("FPS --", self)
         workbench_ui_fonts().bind_fixed(self._fps_label)
@@ -825,11 +888,39 @@ class TransportBar(QWidget):
             self._suppress_seek = False
 
     def _update_timecode(self, ms: int) -> None:
-        total_cs = ms // 10
-        minutes = total_cs // 6000
-        seconds = (total_cs % 6000) // 100
-        centiseconds = total_cs % 100
-        self._timecode.setText(f"{minutes:02d}:{seconds:02d}.{centiseconds:02d}")
+        self._timecode_text = format_timecode(ms)
+        if not self._copy_flash_timer.isActive():
+            self._timecode.setText(self._timecode_text)
+
+    # ------------------------------------------------------------------ copy time
+
+    def copy_current_time(self, fmt: str = "display", ms: Optional[int] = None) -> str:
+        """把当前（或给定）时间按 ``fmt`` 复制到剪贴板，返回复制的文本。"""
+        text = format_timecode(self.current_time_ms if ms is None else ms, fmt)
+        QApplication.clipboard().setText(text)
+        self._timecode.setText(t("已复制"))
+        self._copy_flash_timer.start()
+        return text
+
+    def _end_copy_flash(self) -> None:
+        self._timecode.setText(self._timecode_text)
+
+    def _build_timecode_menu(self, ms: int) -> RoundMenu:
+        """右键菜单：每项显示该格式下的实际文本，复制打开菜单那一刻的时间。"""
+        menu = RoundMenu(parent=self)
+        for fmt in TIMECODE_COPY_FORMATS:
+            text = format_timecode(ms, fmt)
+            action = Action(t(_COPY_FORMAT_CAPTIONS[fmt], text=text), menu)
+            action.setData(fmt)
+            action.triggered.connect(
+                lambda _checked=False, f=fmt: self.copy_current_time(f, ms)
+            )
+            menu.addAction(action)
+        return menu
+
+    def _show_timecode_menu(self, event: QContextMenuEvent) -> None:
+        menu = self._build_timecode_menu(self.current_time_ms)
+        menu.exec(event.globalPos(), aniType=MenuAnimationType.NONE)
 
     def _update_play_button(self, playing: bool) -> None:
         if playing != self._playing_state:
