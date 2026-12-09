@@ -136,7 +136,7 @@ def test_edit_mode_keeps_archive_fields_and_hides_unknown_switches(page) -> None
     widget._on_metadata_loaded(_metadata())
     draft = ArchiveDraft(
         title="旧", tid=24, tags=["a", "b"], aid=123, cover="https://old/c.jpg",
-        videos=[VideoPart("n1", "P1", cid=1001)], extra={"human_type2": {"id": 1003}},
+        videos=[VideoPart("n1", "P1", cid=1001)], extra={"human_type2": 1003},
     )
 
     widget._enter_edit_mode("BV1xx", draft, b"")
@@ -149,7 +149,7 @@ def test_edit_mode_keeps_archive_fields_and_hides_unknown_switches(page) -> None
     assert widget.partition_parent_combo.currentText() == "动画"
     assert widget.tag_editor.tags() == ["a", "b"]
     assert plan.draft.aid == 123 and plan.draft.title == "新" and plan.draft.tid == 24
-    assert plan.draft.extra == {"human_type2": {"id": 1003}}
+    assert plan.draft.extra == {"human_type2": 1003}
     assert plan.draft.cover == "https://old/c.jpg" and plan.cover_image == b""
     assert plan.draft.up_close_danmu is None
     assert [part.existing.cid for part in plan.parts] == [1001]

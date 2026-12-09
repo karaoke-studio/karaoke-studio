@@ -254,7 +254,8 @@ def test_edit_round_trips_unmodelled_fields_and_keeps_part_cids() -> None:
     body = fake.calls[-1]["json"]
     assert fake.calls[-1]["params"]["csrf"] == "CSRF"
     assert body["aid"] == 123 and body["title"] == "新标题" and body["tag"] == "a,b"
-    assert body["human_type2"] == {"id": 1003, "name": "音乐"} and body["topic_id"] == 5
+    assert body["human_type2"] == 1003 and body["topic_id"] == 5
+    assert "mid" not in body and "staffs" not in body  # read-only view fields stay out
     assert body["dolby"] == 1 and body["lossless_music"] == 1
     assert body["up_selection_reply"] is True
     assert "up_close_reply" not in body and "up_close_danmu" not in body
@@ -464,3 +465,13 @@ def test_season_failure_is_reported_as_a_warning(video, monkeypatch) -> None:
 
     assert outcome.result.bvid == "BV1new"
     assert len(outcome.warnings) == 1 and "合集已满" in outcome.warnings[0]
+
+
+@pytest.mark.parametrize(
+    ("state", "reject_reason", "kind"),
+    [(0, "", "published"), (-50, "", "private"), (-40, "", "scheduled"), (-2, "", "rejected"),
+     (-1, "", "reviewing"), (-30, "画面问题", "rejected")],
+)
+def test_archive_kind_follows_creator_center_states(state, reject_reason, kind) -> None:
+    archive = ArchiveSummary(1, "BV1", "t", "", state, str(state), 0, reject_reason=reject_reason)
+    assert archive.kind == kind

@@ -39,6 +39,7 @@ from qfluentwidgets import (
 from krok_helper.localization import bind_text, tr
 
 from .models import (
+    ARCHIVE_KIND_PRIVATE,
     ARCHIVE_KIND_PUBLISHED,
     ARCHIVE_KIND_REJECTED,
     ARCHIVE_KIND_REVIEWING,
@@ -62,6 +63,7 @@ KIND_COLORS = {
     ARCHIVE_KIND_SCHEDULED: "#2F6BFF",
     ARCHIVE_KIND_REVIEWING: "#c07f1a",
     ARCHIVE_KIND_REJECTED: "#d64545",
+    ARCHIVE_KIND_PRIVATE: "#7a8599",
 }
 JOINT_COLOR = "#7C5CFF"
 TAG_SEPARATORS = ("，", "、", ";", "；", "\n", ",")
@@ -977,8 +979,11 @@ class ArchiveRow(QFrame):
 
     def retranslate(self) -> None:
         archive = self.archive
-        state = archive.state_desc or {
+        desc = archive.state_desc.strip()
+        # The list sometimes gives only the numeric state ("-50"); fall back to our own label then.
+        state = desc if desc and not desc.lstrip("-").isdigit() else {
             ARCHIVE_KIND_PUBLISHED: _t("已通过"),
+            ARCHIVE_KIND_PRIVATE: _t("仅自己可见"),
             ARCHIVE_KIND_SCHEDULED: _t("定时发布"),
             ARCHIVE_KIND_REVIEWING: _t("审核中"),
             ARCHIVE_KIND_REJECTED: _t("未通过"),

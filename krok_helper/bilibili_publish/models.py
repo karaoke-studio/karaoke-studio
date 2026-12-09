@@ -43,14 +43,23 @@ class VideoPart:
         )
 
 
+# Unmodelled archive fields an edit sends back; everything else in the view is read-only.
+_EDIT_PASSTHROUGH = frozenset({
+    "desc_format_id", "desc_v2", "mission_id", "topic_id", "interactive", "human_type2", "charging_pay", "recreate",
+})
+
+
 @dataclass
 class ArchiveDraft:
     """Fields of a new or edited archive, mirroring biliup's ``Studio``.
 
-    ``extra`` carries fields this class does not model (for example the new
-    ``human_type2`` partition) read from an existing archive, so an edit sends
-    them back unchanged, as biliup does. The reply/danmaku switches are ``None``
-    when unknown and are then left out, so an edit never flips them by accident.
+    ``extra`` carries the few editable fields this class does not model (for
+    example the new ``human_type2`` partition) read from an existing archive, so
+    an edit sends them back unchanged. Like biliup's ``Studio``, only fields the
+    edit form owns are sent: echoing the whole archive view (state, chapter,
+    tp_info …) makes the creator center answer 21001. The reply/danmaku switches
+    are ``None`` when unknown and are then left out, so an edit never flips them
+    by accident.
     """
 
     title: str
@@ -113,7 +122,9 @@ class ArchiveDraft:
         return seen
 
     def to_payload(self) -> dict[str, Any]:
-        payload: dict[str, Any] = dict(self.extra)
+        payload: dict[str, Any] = {
+            key: value for key, value in self.extra.items() if key in _EDIT_PASSTHROUGH and value is not None
+        }
         payload.update(
             {
                 "copyright": self.copyright,
@@ -163,12 +174,13 @@ class ArchiveDraft:
             ]
         videos = [VideoPart.from_payload(item) for item in data.get("videos") or []]
         reply = data.get("reply") or {}
-        modelled = {
-            "title", "tid", "tag", "desc", "copyright", "source", "cover", "dynamic", "dtime",
-            "no_reprint", "is_only_self", "up_close_reply", "up_close_danmu", "up_selection_reply",
-            "lossless_music", "dolby", "is_dolby", "aid", "videos",
-        }
-        extra = {key: value for key, value in archive.items() if key not in modelled}
+        extra = {key: value for key, value in archive.items() if key in _EDIT_PASSTHROUGH or key == "staffs"}
+        human_type2 = extra.get("human_type2")
+        if isinstance(human_type2, dict):
+            extra["human_type2"] = int(human_type2.get("id") or 0) or None
+        recreate = extra.get("recreate")
+        if isinstance(recreate, dict):
+            extra["recreate"] = recreate.get("switch")
         tags = [part for part in str(archive.get("tag") or "").split(",") if part]
 
         def optional_flag(key: str, fallback: Any = None) -> bool | None:
@@ -214,8 +226,10 @@ ARCHIVE_KIND_PUBLISHED = "published"
 ARCHIVE_KIND_SCHEDULED = "scheduled"
 ARCHIVE_KIND_REVIEWING = "reviewing"
 ARCHIVE_KIND_REJECTED = "rejected"
+ARCHIVE_KIND_PRIVATE = "private"
 _REJECTED_STATES = frozenset({-2, -4, -5, -11, -16, -100})
 _SCHEDULED_STATE = -40
+_PRIVATE_STATE = -50  # passed review, visible only to the uploader
 
 
 @dataclass(frozen=True)
@@ -242,7 +256,7 @@ class ArchiveSummary:
 
     @property
     def kind(self) -> str:
-        """``published``, ``scheduled``, ``rejected`` or ``reviewing``, for the status badge."""
+        """``published``, ``private``, ``scheduled``, ``rejected`` or ``reviewing``, for the status badge."""
 
         if self.state >= 0:
             return ARCHIVE_KIND_PUBLISHED
@@ -250,6 +264,8 @@ class ArchiveSummary:
             return ARCHIVE_KIND_REJECTED
         if self.state == _SCHEDULED_STATE:
             return ARCHIVE_KIND_SCHEDULED
+        if self.state == _PRIVATE_STATE:
+            return ARCHIVE_KIND_PRIVATE
         return ARCHIVE_KIND_REVIEWING
 
     def editable_by(self, mid: int) -> bool:
