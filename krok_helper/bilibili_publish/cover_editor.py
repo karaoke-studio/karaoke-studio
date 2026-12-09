@@ -18,7 +18,7 @@ from typing import Any, Callable
 
 from PyQt6.QtCore import QObject, QPointF, QRect, QRectF, QSize, Qt, QTimer, QUrl, pyqtSignal as Signal
 from PyQt6.QtGui import QColor, QImage, QPainter, QPainterPath, QPen, QPixmap, QPolygonF
-from PyQt6.QtWidgets import QFileDialog, QHBoxLayout, QVBoxLayout, QWidget
+from PyQt6.QtWidgets import QApplication, QFileDialog, QHBoxLayout, QVBoxLayout, QWidget
 from qfluentwidgets import (
     CaptionLabel,
     CheckBox,
@@ -46,7 +46,7 @@ RATIO_WIDE = "16:9"
 RATIO_HOME = "4:3"
 RATIOS = {RATIO_WIDE: 16 / 9, RATIO_HOME: 4 / 3}
 ZOOM_MAX = 3.0
-THUMBNAIL_COUNT = 10
+THUMBNAIL_COUNT = 7  # fewer, wider cells: a 16:9 frame loses less of its sides
 _ACCENT = "#00AEEC"
 
 
@@ -140,10 +140,22 @@ class CropCanvas(QWidget):
 
     def set_image(self, image: QImage) -> None:
         self._image = image
-        self._pixmap = QPixmap.fromImage(image.scaled(
-            self.size(), Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation,
-        )) if not image.isNull() else QPixmap()
+        self._pixmap = QPixmap()  # scaled when painted, for the screen it is on
         self.update()
+
+    def _scaled(self) -> QPixmap:
+        """The image reduced once, straight to the canvas's device pixels: scaling to its logical
+        size would leave Qt to stretch it again on a scaled (say 125%) screen, which blurs it."""
+
+        if self._image.isNull():
+            return QPixmap()
+        ratio = self.devicePixelRatioF()
+        if self._pixmap.isNull() or self._pixmap.devicePixelRatio() != ratio:
+            target = QSize(max(1, round(self.width() * ratio)), max(1, round(self.height() * ratio)))
+            self._pixmap = QPixmap.fromImage(self._image.scaled(
+                target, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation))
+            self._pixmap.setDevicePixelRatio(ratio)
+        return self._pixmap
 
     def set_crop(self, rect: QRectF) -> None:
         self._crop = QRectF(rect)
@@ -161,11 +173,14 @@ class CropCanvas(QWidget):
         self.update()
 
     def _image_area(self) -> QRectF:
-        if self._pixmap.isNull():
+        pixmap = self._scaled()
+        if pixmap.isNull():
             return QRectF()
-        ratio = self._pixmap.devicePixelRatio() or 1.0
-        width, height = self._pixmap.width() / ratio, self._pixmap.height() / ratio
-        return QRectF((self.width() - width) / 2, (self.height() - height) / 2, width, height)
+        ratio = pixmap.devicePixelRatio() or 1.0
+        # Centred on whole device pixels, so the pixmap is copied 1:1 rather than resampled.
+        left = round((self.width() * ratio - pixmap.width()) / 2) / ratio
+        top = round((self.height() * ratio - pixmap.height()) / 2) / ratio
+        return QRectF(left, top, pixmap.width() / ratio, pixmap.height() / ratio)
 
     def _scale(self) -> float:
         area = self._image_area()
@@ -201,7 +216,7 @@ class CropCanvas(QWidget):
             painter.setPen(QColor("#9a9a9f"))
             painter.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter | Qt.TextFlag.TextWordWrap, self._placeholder)
             return
-        painter.drawPixmap(area.toRect(), self._pixmap)
+        painter.drawPixmap(area.topLeft(), self._scaled())
         scale = self._scale()
         crop = QRectF(area.left() + self._crop.left() * scale, area.top() + self._crop.top() * scale,
                       self._crop.width() * scale, self._crop.height() * scale)
@@ -225,13 +240,14 @@ class FrameStrip(QWidget):
     chosen = Signal(float)
 
     BUBBLE = 28  # room above the thumbnails for the time bubble and its pointer
-    THUMB_HEIGHT = 76
+    THUMB_HEIGHT = 120
     WHEEL_SETTLE_MS = 350  # a pause in wheel turning that counts as choosing the frame
 
-    def __init__(self, parent: QWidget | None = None) -> None:
+    def __init__(self, parent: QWidget | None = None, *, thumb_height: int = THUMB_HEIGHT) -> None:
         super().__init__(parent)
+        self.thumb_height = thumb_height
         self.setMinimumWidth(420)
-        self.setFixedHeight(self.THUMB_HEIGHT + self.BUBBLE)
+        self.setFixedHeight(thumb_height + self.BUBBLE)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self._duration = 0.0
         self._frame_rate = 30.0
@@ -258,7 +274,7 @@ class FrameStrip(QWidget):
     def thumbnail_pixels(self) -> int:
         """Pixel height to grab thumbnails at, so they are drawn without scaling."""
 
-        return max(1, math.ceil(self.THUMB_HEIGHT * self.devicePixelRatioF()))
+        return max(1, math.ceil(self.thumb_height * self.devicePixelRatioF()))
 
     def set_thumbnails(self, images: list[bytes]) -> None:
         self._thumbnails = [QPixmap.fromImage(_decode(data)) for data in images]
@@ -529,6 +545,9 @@ class CoverEditorDialog(ModelessDialog):
         tools.addStretch(1)
         root.addLayout(tools)
 
+        # As large as the screen allows: the picture and the thumbnails stay sharp only when
+        # they are not reduced too far from the video's own size.
+        canvas_size, thumb_height = self._sizes_for(parent)
         canvases = QHBoxLayout()
         canvases.setSpacing(16)
         self.canvases: dict[str, CropCanvas] = {}
@@ -538,7 +557,7 @@ class CoverEditorDialog(ModelessDialog):
             label = CaptionLabel(_t(source), self)
             themed(label, lambda: f"color: {palette().text_secondary}; background: transparent;")
             column.addWidget(label)
-            canvas = CropCanvas(self)
+            canvas = CropCanvas(self, size=canvas_size)
             canvas.set_placeholder(_t("上传图片，或在下方视频画面中选取"))
             canvas.dragged.connect(lambda dx, dy, key=key: self._drag(key, dx, dy))
             canvas.activated.connect(lambda key=key: self._activate(key))
@@ -563,9 +582,9 @@ class CoverEditorDialog(ModelessDialog):
         upload_column.addWidget(self.upload_button)
         upload_column.addWidget(upload_hint)
         upload_column.addStretch(1)
-        self.upload_box.setFixedHeight(FrameStrip.THUMB_HEIGHT + FrameStrip.BUBBLE)
+        self.upload_box.setFixedHeight(thumb_height + FrameStrip.BUBBLE)
         bottom.addWidget(self.upload_box, 0, Qt.AlignmentFlag.AlignTop)
-        self.strip = FrameStrip(self)
+        self.strip = FrameStrip(self, thumb_height=thumb_height)
         self.strip.chosen.connect(self._grab_frame)
         self.strip.scrubbed.connect(self._scrub)
         self._preview: ScrubPreview | None = None
@@ -616,6 +635,20 @@ class CoverEditorDialog(ModelessDialog):
         self._render(image=True)
         if video is not None:
             self._load_timeline()
+
+    @staticmethod
+    def _sizes_for(parent: QWidget) -> tuple[QSize, int]:
+        """Crop canvas size and thumbnail height that fit the screen ``parent`` is on."""
+
+        screen = parent.window().screen() or QApplication.primaryScreen()
+        area = screen.availableGeometry() if screen is not None else QRect(0, 0, 1920, 1040)
+        thumb_height = FrameStrip.THUMB_HEIGHT if area.height() >= 760 else 84
+        # Everything but the canvases (margins, title, tools, labels, timeline, hint, buttons: about
+        # 300 px) plus the window's title bar and some room around the dialog.
+        spare_height = area.height() - 390 - thumb_height
+        width = min(640, (area.width() * 0.9 - 64) / 2, spare_height * 16 / 9)
+        width = int(max(400, width))
+        return QSize(width, round(width * 9 / 16)), thumb_height
 
     # -- state ---------------------------------------------------------------
 
@@ -688,9 +721,12 @@ class CoverEditorDialog(ModelessDialog):
         self._frame_rate = preview_frame_rate(duration)
         self._drain.start()
 
+        canvas = next(iter(self.canvases.values()))
+        height = min(720, math.ceil(canvas.height() * canvas.devicePixelRatioF()))  # no upscaling while scrubbing
+
         def runner(_log):
             stream_video_previews(video, duration, lambda index, data: incoming.put((index, data)),
-                                  lambda: self._stop_stream, ffmpeg_dir)
+                                  lambda: self._stop_stream, ffmpeg_dir, height=height)
 
         def finished(*_args) -> None:
             if self._alive:
