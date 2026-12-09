@@ -756,6 +756,31 @@ def test_play_button_uses_app_owned_svg_icons(qapp):
     assert not bar._play_btn.icon().isNull()
 
 
+@pytest.mark.parametrize("background", ["white", "black"])
+def test_overlay_text_and_play_pause_icons_contrast_with_video(qapp, background):
+    bar = _bar(qapp)
+    bar.resize(900, 44)
+    bar.ensurePolished()
+    bar.layout().activate()
+    base = QColor(background)
+    bar._fps_label.setText("FPS 60")
+    def check(control):
+        image = QImage(control.size(), QImage.Format.Format_ARGB32_Premultiplied)
+        image.fill(base)
+        painter = QPainter(image)
+        control.render(painter)
+        painter.end()
+        levels = [image.pixelColor(x, y).red() for y in range(image.height()) for x in range(image.width())]
+        assert min(levels) < 120 and max(levels) > 220
+        assert levels.count(base.red()) > len(levels) / 3
+
+    check(bar._fps_label)
+    check(bar._volume_label)
+    check(bar._play_btn)
+    bar._update_play_button(True)
+    check(bar._play_btn)
+
+
 def test_play_button_has_no_opaque_background(qapp):
     bar = _bar(qapp)
     button = bar._play_btn

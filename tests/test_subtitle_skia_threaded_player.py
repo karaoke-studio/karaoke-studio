@@ -100,6 +100,7 @@ def test_quick_preview_timecode_click_copies_and_menu_offers_formats(qapp):
     view.style = Style()
     controls = skia_threaded_player.ThreadedPlayerControls(view)
     controls.duration_ms = 400_000
+    controls._fps_text = lambda: "FPS 60"
     view.rootContext().setContextProperty("playerControls", controls)
     qml_path = Path(skia_threaded_player.__file__).with_name("skia_threaded_player.qml")
     view.setResizeMode(QQuickView.ResizeMode.SizeRootObjectToView)
@@ -132,18 +133,21 @@ def test_quick_preview_timecode_click_copies_and_menu_offers_formats(qapp):
         timecode = root.findChild(QQuickItem, "timecode")
         assert timecode.property("text") == "04:21.15"
 
-        # Composite the actual timecode over solid white and black, keeping its
-        # click target in place. Only the digits and their edges cover video.
+        # The overlays must remain legible on white and black without a backplate.
         root.findChild(QQuickItem, "sceneLoader").setVisible(False)
-        origin = timecode.mapToScene(QPointF()).toPoint()
         for background in ("white", "black"):
             root.property("background").setProperty("color", QColor(background))
             frame = view.grabWindow().scaled(view.width(), view.height())
-            area = frame.copy(origin.x(), origin.y(), round(timecode.width()), round(timecode.height()))
-            levels = [area.pixelColor(x, y).red() for y in range(area.height()) for x in range(area.width())]
-            assert min(levels) < 120 and max(levels) > 220
-            clear = 255 if background == "white" else 0
-            assert levels.count(clear) > len(levels) / 2
+            for name in ("timecode", "playButton", "fpsLabel", "volumeLabel"):
+                item = root.findChild(QQuickItem, name)
+                origin = item.mapToScene(QPointF()).toPoint()
+                area = frame.copy(origin.x(), origin.y(), round(item.width()), round(item.height()))
+                levels = [area.pixelColor(x, y).red() for y in range(area.height()) for x in range(area.width())]
+                assert min(levels) < 120 and max(levels) > 220, (name, background)
+                clear = 255 if background == "white" else 0
+                # The two dense Chinese characters occupy more of their tight label.
+                clear_fraction = 0.25 if name == "volumeLabel" else 0.5
+                assert levels.count(clear) > len(levels) * clear_fraction, (name, background)
 
         QApplication.clipboard().clear()
         click(timecode, Qt.MouseButton.LeftButton)

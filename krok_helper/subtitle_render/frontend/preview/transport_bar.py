@@ -235,11 +235,12 @@ def timecode_copy_choices(ms: int) -> list[tuple[str, str]]:
     ]
 
 
-class _TimecodeLabel(QLabel):
-    """时间码：单击复制当前时间，右键选择复制格式。"""
+class _OverlayLabel(QLabel):
+    """White text with a thin dark outline over the preview."""
 
-    copyRequested = Signal()
-    menuRequested = Signal(QContextMenuEvent)
+    def __init__(self, text: str, parent: QWidget) -> None:
+        super().__init__(text, parent)
+        self.setStyleSheet("background: transparent; font-size: 9.5pt;")
 
     def paintEvent(self, event):  # noqa: N802
         painter = QPainter(self)
@@ -251,6 +252,13 @@ class _TimecodeLabel(QLabel):
             painter.drawText(rect.translated(dx, dy), alignment, text)
         painter.setPen(Qt.GlobalColor.white)
         painter.drawText(rect, alignment, text)
+
+
+class _TimecodeLabel(_OverlayLabel):
+    """时间码：单击复制当前时间，右键选择复制格式。"""
+
+    copyRequested = Signal()
+    menuRequested = Signal(QContextMenuEvent)
 
     def mousePressEvent(self, event: QMouseEvent):  # noqa: N802
         if event.button() == Qt.MouseButton.LeftButton:
@@ -343,7 +351,6 @@ class TransportBar(QWidget):
 
         self._timecode = _TimecodeLabel("00:00.00", self)
         workbench_ui_fonts().bind_fixed(self._timecode)
-        self._timecode.setStyleSheet("background: transparent; font-size: 9.5pt;")
         self._timecode.setMinimumWidth(80)
         self._timecode.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
         self._timecode.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -358,15 +365,8 @@ class TransportBar(QWidget):
         self._copy_flash_timer.setInterval(_COPY_FLASH_MS)
         self._copy_flash_timer.timeout.connect(self._end_copy_flash)
 
-        self._fps_label = QLabel("FPS --", self)
+        self._fps_label = _OverlayLabel("FPS --", self)
         workbench_ui_fonts().bind_fixed(self._fps_label)
-        themed(
-            self._fps_label,
-            lambda: (
-                f"color: {palette().text_secondary}; "
-                f"font-size: 9.5pt;"
-            ),
-        )
         self._fps_label.setFixedWidth(58)
         self._fps_label.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
 
@@ -388,13 +388,9 @@ class TransportBar(QWidget):
             self._on_preview_quality_changed
         )
 
-        self._volume_label = caption(QLabel("音量", self))
+        self._volume_label = caption(_OverlayLabel("音量", self))
         bind(self._volume_label.setToolTip, "预览音量")
-        themed(
-            self._volume_label,
-            lambda: f"color: {palette().text_secondary}; font-size: 9pt;",
-        )
-        self._volume_label.setFixedWidth(28)
+        self._volume_label.setMinimumWidth(28)
         self._volume_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
 
         # 复用自绘播放轨道，避免 Windows 原生 QSlider 在深色悬浮栏上

@@ -37,6 +37,12 @@ Pane {
         return Math.floor(cs / 6000).toString().padStart(2, "0") + ":"
             + (Math.floor(cs / 100) % 60).toString().padStart(2, "0") + "." + (cs % 100).toString().padStart(2, "0")
     }
+    component OverlayLabel: Label {
+        color: "white"
+        style: Text.Outline
+        styleColor: "#b4000000"
+        verticalAlignment: Text.AlignVCenter
+    }
     component WindowButton: ToolButton {
         implicitWidth: 28
         implicitHeight: 28
@@ -408,7 +414,7 @@ Pane {
                 stepSize: 50
                 onUserChanged: function(value) { playerControls.seek(Math.round(value)); root.showControls() }
             }
-            Label {
+            OverlayLabel {
                 id: timecodeLabel
                 objectName: "timecode"
                 // 单击复制当前时间，右键选格式；复制后短暂显示「已复制」。
@@ -419,14 +425,10 @@ Pane {
                     copiedFlash.restart()
                 }
                 text: copied ? playerControls.captions.copied : root.clockText(playerControls.position)
-                color: "white"
                 font: root.timecodeFont
                 Layout.preferredWidth: Math.max(80, implicitWidth)
                 horizontalAlignment: Text.AlignRight
-                verticalAlignment: Text.AlignVCenter
                 rightPadding: 1
-                style: Text.Outline
-                styleColor: "#b4000000"
                 ToolTip.text: playerControls.captions.copyHint
                 ToolTip.visible: timecodeArea.containsMouse && !timecodeMenu.visible
                 Timer { id: copiedFlash; interval: 800; onTriggered: timecodeLabel.copied = false }
@@ -464,8 +466,16 @@ Pane {
                     }
                 }
             }
-            Label { text: playerControls.fpsText; color: "#d2ffffff"; font: root.timecodeFont; Layout.preferredWidth: 58; horizontalAlignment: Text.AlignRight }
-            Label { text: playerControls.captions.volume; color: "#d2ffffff"; font.pointSize: 9.5; Layout.preferredWidth: 28; horizontalAlignment: Text.AlignHCenter }
+            OverlayLabel {
+                objectName: "fpsLabel"
+                text: playerControls.fpsText; font: root.timecodeFont
+                Layout.preferredWidth: 58; horizontalAlignment: Text.AlignRight
+            }
+            OverlayLabel {
+                objectName: "volumeLabel"
+                text: playerControls.captions.volume; font.pointSize: 9.5
+                Layout.preferredWidth: Math.max(28, implicitWidth); horizontalAlignment: Text.AlignHCenter
+            }
             PlayerSlider {
                 objectName: "volumeControl"
                 Layout.preferredWidth: 64

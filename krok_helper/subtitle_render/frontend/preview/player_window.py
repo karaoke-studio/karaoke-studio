@@ -1016,19 +1016,6 @@ class PreviewPlayerWindow(QWidget):
             }
             """
         )
-        for label in (
-            self._transport_bar._fps_label,
-            self._transport_bar._volume_label,
-        ):
-            label.setStyleSheet(
-                """
-                QLabel {
-                    color: rgba(255, 255, 255, 210);
-                    background: transparent;
-                    font-size: 9.5pt;
-                }
-                """
-            )
         self._transport_bar._preview_quality_label.setStyleSheet(
             """
             QLabel {
