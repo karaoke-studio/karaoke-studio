@@ -241,6 +241,17 @@ class _TimecodeLabel(QLabel):
     copyRequested = Signal()
     menuRequested = Signal(QContextMenuEvent)
 
+    def paintEvent(self, event):  # noqa: N802
+        painter = QPainter(self)
+        rect = self.contentsRect().adjusted(1, 0, -1, 0)
+        text = self.text()
+        alignment = self.alignment()
+        painter.setPen(QColor(0, 0, 0, 180))
+        for dx, dy in ((-1, 0), (1, 0), (0, -1), (0, 1)):
+            painter.drawText(rect.translated(dx, dy), alignment, text)
+        painter.setPen(Qt.GlobalColor.white)
+        painter.drawText(rect, alignment, text)
+
     def mousePressEvent(self, event: QMouseEvent):  # noqa: N802
         if event.button() == Qt.MouseButton.LeftButton:
             self.copyRequested.emit()
@@ -332,14 +343,8 @@ class TransportBar(QWidget):
 
         self._timecode = _TimecodeLabel("00:00.00", self)
         workbench_ui_fonts().bind_fixed(self._timecode)
-        themed(
-            self._timecode,
-            lambda: (
-                f"color: {palette().text_primary}; "
-                f"font-size: 10pt;"
-            ),
-        )
-        self._timecode.setFixedWidth(80)
+        self._timecode.setStyleSheet("background: transparent; font-size: 9.5pt;")
+        self._timecode.setMinimumWidth(80)
         self._timecode.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
         self._timecode.setCursor(Qt.CursorShape.PointingHandCursor)
         bind(self._timecode.setToolTip, "单击复制时间，右键选择格式")
@@ -409,7 +414,7 @@ class TransportBar(QWidget):
         layout.setSpacing(10)
         layout.addWidget(self._play_btn)
         layout.addWidget(self._slider, 1)
-        layout.addWidget(self._timecode)
+        layout.addWidget(self._timecode, 0, Qt.AlignmentFlag.AlignVCenter)
         layout.addWidget(self._fps_label)
         layout.addWidget(self._preview_quality_label)
         layout.addWidget(self._preview_quality_combo)

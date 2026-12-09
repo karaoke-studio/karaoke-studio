@@ -419,7 +419,14 @@ Pane {
                     copiedFlash.restart()
                 }
                 text: copied ? playerControls.captions.copied : root.clockText(playerControls.position)
-                color: "#d2ffffff"; font: root.timecodeFont; Layout.preferredWidth: 80; horizontalAlignment: Text.AlignRight
+                color: "white"
+                font: root.timecodeFont
+                Layout.preferredWidth: Math.max(80, implicitWidth)
+                horizontalAlignment: Text.AlignRight
+                verticalAlignment: Text.AlignVCenter
+                rightPadding: 1
+                style: Text.Outline
+                styleColor: "#b4000000"
                 ToolTip.text: playerControls.captions.copyHint
                 ToolTip.visible: timecodeArea.containsMouse && !timecodeMenu.visible
                 Timer { id: copiedFlash; interval: 800; onTriggered: timecodeLabel.copied = false }

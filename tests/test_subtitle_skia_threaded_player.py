@@ -82,7 +82,7 @@ def test_quick_preview_switches_labels_without_changing_quality(qapp):
 def test_quick_preview_timecode_click_copies_and_menu_offers_formats(qapp):
     """直画浮窗的时间码是 QML 控件：单击复制显示的时间，右键菜单复制打开那一刻的各格式。"""
     from PyQt6.QtCore import QCoreApplication, QEvent, QObject, QPointF, Qt, QUrl
-    from PyQt6.QtGui import QMouseEvent
+    from PyQt6.QtGui import QColor, QMouseEvent
     from PyQt6.QtQuick import QQuickItem, QQuickView
     from PyQt6.QtTest import QTest
     from PyQt6.QtWidgets import QApplication
@@ -131,6 +131,19 @@ def test_quick_preview_timecode_click_copies_and_menu_offers_formats(qapp):
         root = view.rootObject()
         timecode = root.findChild(QQuickItem, "timecode")
         assert timecode.property("text") == "04:21.15"
+
+        # Composite the actual timecode over solid white and black, keeping its
+        # click target in place. Only the digits and their edges cover video.
+        root.findChild(QQuickItem, "sceneLoader").setVisible(False)
+        origin = timecode.mapToScene(QPointF()).toPoint()
+        for background in ("white", "black"):
+            root.property("background").setProperty("color", QColor(background))
+            frame = view.grabWindow().scaled(view.width(), view.height())
+            area = frame.copy(origin.x(), origin.y(), round(timecode.width()), round(timecode.height()))
+            levels = [area.pixelColor(x, y).red() for y in range(area.height()) for x in range(area.width())]
+            assert min(levels) < 120 and max(levels) > 220
+            clear = 255 if background == "white" else 0
+            assert levels.count(clear) > len(levels) / 2
 
         QApplication.clipboard().clear()
         click(timecode, Qt.MouseButton.LeftButton)
