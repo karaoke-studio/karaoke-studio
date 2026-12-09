@@ -555,3 +555,31 @@ def test_captcha_demand_becomes_its_own_error() -> None:
     with pytest.raises(CaptchaRequiredError) as caught:
         CreatorApi(make_session(fake)).create_collection("新")
     assert caught.value.code == 601 and "人机验证" in str(caught.value)
+
+
+def test_run_publish_uploads_the_4_3_cover_as_cover43(video, monkeypatch) -> None:
+    from krok_helper.bilibili_publish import upload as upload_module
+
+    monkeypatch.setattr(upload_module, "choose_line", lambda _session: LINE)
+    fake = _publish_fake()
+    plan = PublishPlan(
+        draft=ArchiveDraft(title="歌", tid=31, tags=["卡拉OK"]),
+        parts=[PartSource("P1", path=video)],
+        cover_image=b"\xff\xd8main",
+        cover43_image=b"\xff\xd8home",
+    )
+
+    run_publish(CreatorApi(make_session(fake)), plan)
+
+    uploads = [call for call in fake.calls if urlsplit(call["url"]).path == "/x/vu/web/cover/up"]
+    assert len(uploads) == 2
+    submit = fake.calls[-1]["json"]
+    assert submit["cover"] == submit["cover43"] == "https://i0.hdslb.com/c.jpg"
+
+
+def test_edit_keeps_cover43_from_the_creator_view() -> None:
+    draft = ArchiveDraft.from_archive_view({"archive": {"title": "t", "tid": 1, "cover": "https://c/16.jpg",
+                                                        "cover43": "https://c/43.jpg"}, "videos": []})
+    assert draft.cover43 == "https://c/43.jpg"
+    assert draft.to_payload()["cover43"] == "https://c/43.jpg"
+    assert ArchiveDraft(title="t", tid=1).to_payload()["cover43"] == ""

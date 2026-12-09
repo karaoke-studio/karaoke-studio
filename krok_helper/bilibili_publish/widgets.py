@@ -388,14 +388,14 @@ class CoverView(_Clickable, QWidget):
 
     IMAGE_EXTENSIONS = (".jpg", ".jpeg", ".png", ".webp", ".bmp")
 
-    def __init__(self, parent: QWidget | None = None) -> None:
+    def __init__(self, parent: QWidget | None = None, *, size: QSize = QSize(336, 210)) -> None:
         super().__init__(parent)
         self._pixmap = QPixmap()
         self._note = ""
         self._dragging = False
         self._init_clickable()
         self.setAcceptDrops(True)
-        self.setFixedSize(336, 210)
+        self.setFixedSize(size)
 
     def set_image(self, data: bytes, note: str = "") -> None:
         pixmap = QPixmap()
@@ -1127,6 +1127,24 @@ def image_to_jpeg(image, max_width: int = 1920) -> bytes:
     image.convertToFormat(QImage.Format.Format_RGB888).save(buffer, "JPEG", 92)
     buffer.close()
     return bytes(data)
+
+
+def crop_to_aspect(data: bytes, width: int, height: int) -> bytes:
+    """Centre-crop an encoded image to ``width:height`` and return it as JPEG; b"" if unreadable."""
+
+    from PyQt6.QtGui import QImage
+
+    image = QImage()
+    if not data or not image.loadFromData(data):
+        return b""
+    target = width / height
+    if image.width() / image.height() > target:
+        crop_width = round(image.height() * target)
+        image = image.copy((image.width() - crop_width) // 2, 0, crop_width, image.height())
+    else:
+        crop_height = round(image.width() / target)
+        image = image.copy(0, (image.height() - crop_height) // 2, image.width(), crop_height)
+    return image_to_jpeg(image)
 
 
 class CollectionCard(QFrame):

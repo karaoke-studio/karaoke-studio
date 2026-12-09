@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Protocol, Sequence, runtime_checkable
 
-from PyQt6.QtCore import QDateTime, QTime, Qt, pyqtSignal as Signal
+from PyQt6.QtCore import QDateTime, QSize, QTime, Qt, pyqtSignal as Signal
 from PyQt6.QtGui import QColor, QImage
 from PyQt6.QtWidgets import (
     QApplication,
@@ -111,6 +111,7 @@ from .widgets import (
     card_header,
     field_label,
     format_size,
+    crop_to_aspect,
     format_time,
     image_to_jpeg,
     palette,
@@ -219,6 +220,11 @@ class BilibiliPublishPage(QWidget):
         self._cover_image = b""
         self._cover_preview_bytes = b""
         self._cover_url = ""
+        # The 4:3 home-page cover follows the main cover (centre crop) until one is chosen for it.
+        self._cover43_image = b""
+        self._cover43_preview_bytes = b""
+        self._cover43_url = ""
+        self._cover43_custom = False
         self._editing: ArchiveDraft | None = None
         self._editing_bvid = ""
         self._pending_tid = 0
@@ -460,12 +466,25 @@ class BilibiliPublishPage(QWidget):
         card, layout = _card(10)
         layout.addLayout(card_header("封面", FIF.PHOTO, COLOR_COVER, card))
         row = QHBoxLayout()
-        row.setSpacing(16)
-        self.cover_view = CoverView(card)
+        row.setSpacing(14)
+        self.cover_view = CoverView(card, size=QSize(320, 180))
         self.cover_view.clicked.connect(self._choose_cover)
         self.cover_view.imageDropped.connect(self._load_cover_file)
-        row.addWidget(self.cover_view, 0, Qt.AlignmentFlag.AlignTop)
-        buttons = QVBoxLayout()
+        self.cover43_view = CoverView(card, size=QSize(240, 180))
+        self.cover43_view.clicked.connect(self._choose_cover43)
+        self.cover43_view.imageDropped.connect(self._load_cover43_file)
+        for view, source in ((self.cover_view, "个人空间封面（16:9）"), (self.cover43_view, "首页推荐封面（4:3）")):
+            column = QVBoxLayout()
+            column.setSpacing(6)
+            label = CaptionLabel(card)
+            bind_text(label.setText, CONTEXT, source)
+            themed(label, lambda: f"color: {palette().text_secondary}; background: transparent;")
+            column.addWidget(label)
+            column.addWidget(view)
+            row.addLayout(column)
+        row.addStretch(1)
+        layout.addLayout(row)
+        buttons = QHBoxLayout()
         buttons.setSpacing(10)
         self.choose_cover_button = PushButton(FIF.FOLDER, "", card)
         bind_text(self.choose_cover_button.setText, CONTEXT, "选择图片")
@@ -485,12 +504,17 @@ class BilibiliPublishPage(QWidget):
         grab_row.addWidget(self.grab_cover_button)
         grab_row.addWidget(self.grab_seconds)
         grab_row.addStretch(1)
-        buttons.addWidget(self.choose_cover_button, 0, Qt.AlignmentFlag.AlignLeft)
+        buttons.addWidget(self.choose_cover_button)
         buttons.addLayout(grab_row)
-        buttons.addWidget(caption("B 站会按 16:10 裁切封面，建议至少 960×600。截取时使用第一个本地视频的画面。", card))
         buttons.addStretch(1)
-        row.addLayout(buttons, 1)
-        layout.addLayout(row)
+        self.cover43_follow_button = TransparentPushButton(FIF.SYNC, "", card)
+        bind_text(self.cover43_follow_button.setText, CONTEXT, "4:3 跟随主封面")
+        self.cover43_follow_button.clicked.connect(self._follow_main_cover)
+        buttons.addWidget(self.cover43_follow_button)
+        layout.addLayout(buttons)
+        layout.addWidget(caption(
+            "两种比例都会展示给观众，建议至少 1280×720。4:3 封面默认从主封面居中裁切，点击它可以单独换一张。"
+            "截取时使用第一个本地视频的画面。", card))
         return card
 
     def _build_info_card(self) -> QWidget:
@@ -966,6 +990,45 @@ class BilibiliPublishPage(QWidget):
     def _render_cover(self) -> None:
         note = _t("沿用现有封面") if (self._cover_url and not self._cover_image) else ""
         self.cover_view.set_image(self._cover_preview_bytes, note)
+        if self._cover43_url and not self._cover43_image:
+            note43 = _t("沿用现有封面")
+        elif self._cover43_preview_bytes and not self._cover43_custom:
+            note43 = _t("跟随主封面")
+        else:
+            note43 = ""
+        self.cover43_view.set_image(self._cover43_preview_bytes, note43)
+        self.cover43_follow_button.setVisible(self._cover43_custom)
+
+    def _choose_cover43(self) -> None:
+        path, _ = QFileDialog.getOpenFileName(
+            self, _t("选择 4:3 封面"), "", f"{_t('图片')} (*.jpg *.jpeg *.png *.webp *.bmp)"
+        )
+        if path:
+            self._load_cover43_file(Path(path))
+
+    def _load_cover43_file(self, path: Path) -> None:
+        image = QImage(str(path))
+        if image.isNull():
+            show_fluent_error(self, _t("无法读取这张图片。"))
+            return
+        self._cover43_custom = True
+        self._cover43_image = crop_to_aspect(_image_to_jpeg(image), 4, 3)
+        self._cover43_preview_bytes = self._cover43_image
+        self._cover43_url = ""
+        self._render_cover()
+
+    def _follow_main_cover(self) -> None:
+        """Drop the separately chosen 4:3 cover and crop it from the main cover again."""
+
+        self._cover43_custom = False
+        self._sync_cover43()
+        self._render_cover()
+
+    def _sync_cover43(self) -> None:
+        source = self._cover_image or self._cover_preview_bytes
+        self._cover43_image = crop_to_aspect(source, 4, 3) if source else b""
+        self._cover43_preview_bytes = self._cover43_image
+        self._cover43_url = ""
 
     def _choose_cover(self) -> None:
         path, _ = QFileDialog.getOpenFileName(
@@ -1007,6 +1070,10 @@ class BilibiliPublishPage(QWidget):
         self._cover_preview_bytes = image
         if image or self._editing is None:
             self._cover_url = ""
+        if not image and self._editing is None:
+            self._cover43_custom = False
+        if not self._cover43_custom and (image or self._editing is None):
+            self._sync_cover43()
         self._render_cover()
 
     # -- form ----------------------------------------------------------------
@@ -1098,10 +1165,12 @@ class BilibiliPublishPage(QWidget):
             draft.up_close_reply = self.close_reply_switch.isChecked()
         if self._cover_url and not self._cover_image:
             draft.cover = self._cover_url
+        draft.cover43 = self._cover43_url if not self._cover43_image else ""
         return PublishPlan(
             draft=draft,
             parts=[copy.copy(part) for part in self._parts],
             cover_image=self._cover_image,
+            cover43_image=self._cover43_image,
             season_section_id=int(self.season_combo.currentData() or 0) if self._editing is None else 0,
             schedule=self._metadata.schedule if self._metadata else None,
         )
@@ -1387,15 +1456,16 @@ class BilibiliPublishPage(QWidget):
             api = CreatorApi(self._session())
             draft = api.load_draft(bvid=bvid)
             cover = _fetch(api.session, draft.cover) if draft.cover else b""
-            return draft, cover
+            cover43 = _fetch(api.session, draft.cover43) if draft.cover43 else b""
+            return draft, cover, cover43
 
         def done(result) -> None:
             restore()
-            draft, cover = result
+            draft, cover, cover43 = result
             if draft.staffs:
                 show_fluent_info(self, _t("暂不支持在应用内修改联合投稿，请在 B 站创作中心网页修改。"))
                 return
-            self._enter_edit_mode(bvid, draft, cover)
+            self._enter_edit_mode(bvid, draft, cover, cover43)
 
         def failed(message: str) -> None:
             restore()
@@ -1403,7 +1473,7 @@ class BilibiliPublishPage(QWidget):
 
         self._run(runner, done, failed)
 
-    def _enter_edit_mode(self, bvid: str, draft: ArchiveDraft, cover: bytes) -> None:
+    def _enter_edit_mode(self, bvid: str, draft: ArchiveDraft, cover: bytes, cover43: bytes = b"") -> None:
         self._clear_form()
         self._editing = draft
         self._editing_bvid = bvid
@@ -1426,6 +1496,11 @@ class BilibiliPublishPage(QWidget):
         self._cover_image = b""
         self._cover_preview_bytes = cover
         self._cover_url = draft.cover
+        # An existing 4:3 cover may have been chosen on purpose: keep it until the user lets it follow.
+        self._cover43_image = b""
+        self._cover43_url = draft.cover43
+        self._cover43_custom = bool(draft.cover43)
+        self._cover43_preview_bytes = cover43 if draft.cover43 else crop_to_aspect(cover, 4, 3)
         self._render_cover()
         self._render_parts()
         self._apply_edit_mode()

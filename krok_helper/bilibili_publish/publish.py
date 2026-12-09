@@ -47,6 +47,7 @@ class PublishPlan:
     parts: list[PartSource]
     cover_image: bytes = b""
     cover_mime: str = "image/jpeg"
+    cover43_image: bytes = b""
     season_section_id: int = 0
     schedule: ScheduleWindow | None = None
 
@@ -122,6 +123,9 @@ def run_publish(
     if plan.cover_image:
         report(PublishProgress(STAGE_COVER))
         draft.cover = api.upload_cover(plan.cover_image, plan.cover_mime)
+    if plan.cover43_image:
+        report(PublishProgress(STAGE_COVER))
+        draft.cover43 = api.upload_cover(plan.cover43_image)
 
     report(PublishProgress(STAGE_SUBMIT))
     edited = bool(draft.aid)

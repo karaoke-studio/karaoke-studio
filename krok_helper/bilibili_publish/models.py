@@ -70,6 +70,8 @@ class ArchiveDraft:
     copyright: int = COPYRIGHT_ORIGINAL
     source: str = ""
     cover: str = ""
+    # The 4:3 cover shown on the home page feed; empty lets Bilibili crop ``cover``.
+    cover43: str = ""
     dynamic: str = ""
     dtime: int | None = None
     no_reprint: int = 1
@@ -131,6 +133,7 @@ class ArchiveDraft:
                 "source": self.source.strip() if self.copyright == COPYRIGHT_REPRINT else "",
                 "tid": self.tid,
                 "cover": self.cover,
+                "cover43": self.cover43,
                 "title": self.title.strip(),
                 "desc": self.desc,
                 "dynamic": self.dynamic,
@@ -196,6 +199,7 @@ class ArchiveDraft:
             copyright=int(archive.get("copyright") or COPYRIGHT_ORIGINAL),
             source=str(archive.get("source") or ""),
             cover=str(archive.get("cover") or ""),
+            cover43=str(archive.get("cover43") or ""),
             dynamic=str(archive.get("dynamic") or ""),
             dtime=int(archive["dtime"]) if archive.get("dtime") else None,
             no_reprint=int(archive.get("no_reprint") or 0),

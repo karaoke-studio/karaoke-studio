@@ -283,3 +283,65 @@ def test_new_collection_needs_a_cover(page, monkeypatch) -> None:
     dialog._accept()
     assert dialog.result() == 1
     dialog.deleteLater()
+
+
+def _jpeg(width: int, height: int) -> bytes:
+    from PyQt6.QtGui import QColor, QImage
+
+    from krok_helper.bilibili_publish.widgets import image_to_jpeg
+
+    image = QImage(width, height, QImage.Format.Format_RGB32)
+    image.fill(QColor("#336699"))
+    return image_to_jpeg(image)
+
+
+def _size(data: bytes) -> tuple[int, int]:
+    from PyQt6.QtGui import QImage
+
+    image = QImage()
+    image.loadFromData(data)
+    return image.width(), image.height()
+
+
+def test_4_3_cover_follows_the_main_cover_until_chosen(page, tmp_path) -> None:
+    widget, _calls = page
+    widget._set_cover(_jpeg(1600, 900))
+    assert _size(widget._cover43_image) == (1200, 900)
+    assert not widget.cover43_follow_button.isVisibleTo(widget)
+
+    own = tmp_path / "home.png"
+    from PyQt6.QtGui import QColor, QImage
+
+    square = QImage(800, 800, QImage.Format.Format_RGB32)
+    square.fill(QColor("red"))
+    square.save(str(own))
+    widget._load_cover43_file(own)
+    assert _size(widget._cover43_image) == (800, 600) and widget._cover43_custom
+    assert widget.cover43_follow_button.isVisibleTo(widget)
+
+    widget._set_cover(_jpeg(1280, 720))  # a chosen 4:3 cover stays
+    assert _size(widget._cover43_image) == (800, 600)
+    widget._follow_main_cover()
+    assert _size(widget._cover43_image) == (960, 720) and not widget._cover43_custom
+    assert widget._build_plan().cover43_image == widget._cover43_image
+
+
+def test_edit_mode_keeps_existing_4_3_cover_unless_changed(page) -> None:
+    widget, _calls = page
+    widget._on_metadata_loaded(_metadata())
+    draft = ArchiveDraft(title="旧", tid=24, tags=["a"], aid=1, cover="https://c/16.jpg", cover43="https://c/43.jpg")
+    widget._enter_edit_mode("BV1xx", draft, _jpeg(1600, 900), _jpeg(400, 300))
+
+    plan = widget._build_plan()
+    assert plan.draft.cover43 == "https://c/43.jpg" and plan.cover43_image == b""
+    widget._set_cover(_jpeg(1280, 720))
+    assert widget._build_plan().draft.cover43 == "https://c/43.jpg"  # chosen on purpose, kept
+    widget._follow_main_cover()
+    plan = widget._build_plan()
+    assert plan.draft.cover43 == "" and _size(plan.cover43_image) == (960, 720)
+
+    bare = ArchiveDraft(title="旧", tid=24, tags=["a"], aid=2, cover="https://c/16.jpg")
+    widget._enter_edit_mode("BV2xx", bare, _jpeg(1600, 900))
+    assert _size(widget._cover43_preview_bytes) == (1200, 900) and not widget._cover43_custom
+    plan = widget._build_plan()
+    assert plan.draft.cover43 == "" and plan.cover43_image == b""  # left to Bilibili, nothing uploaded
