@@ -8,6 +8,7 @@ everything that can be rejected locally is checked before the first byte.
 from __future__ import annotations
 
 import copy
+import os
 import subprocess
 import threading
 from dataclasses import dataclass, field
@@ -218,43 +219,42 @@ def preview_frame_rate(duration: float) -> float:
     return min(PREVIEW_MAX_RATE, PREVIEW_FRAME_BUDGET / duration) if duration > 0 else 0.0
 
 
-def stream_video_previews(video: Path, duration: float, emit: Callable[[int, bytes], None],
-                          stop: Callable[[], bool], ffmpeg_dir: Path | None = None, *, height: int = 360) -> None:
-    """Small JPEG frames of ``video`` at :func:`preview_frame_rate`, in order: ``emit(index, jpeg)``
-    for the frame at ``index / rate`` seconds. One pass over the video, so scrubbing can show them
-    at once; ``stop()`` returning true ends it early."""
+def start_video_previews(video: Path, duration: float, folder: Path, ffmpeg_dir: Path | None = None,
+                         *, height: int = 360) -> subprocess.Popen | None:
+    """Start writing small JPEG frames of ``video`` into ``folder`` at :func:`preview_frame_rate`,
+    in order: :func:`preview_frame_path` ``(folder, i)`` is the frame at ``i / rate`` seconds.
+
+    ffmpeg writes the files itself and runs below normal priority: no Python thread reads its output
+    (one that did kept taking the GIL from the UI thread), and decoding never crowds out the UI.
+    Returns the running process (``None`` for an empty video); kill it to stop early."""
 
     from krok_helper.ffmpeg import _build_subprocess_kwargs, find_tool
 
     rate = preview_frame_rate(duration)
     if rate <= 0:
-        return
-    command = [find_tool("ffmpeg", ffmpeg_dir), "-hide_banner", "-loglevel", "error"]
+        return None
+    command = [find_tool("ffmpeg", ffmpeg_dir), "-hide_banner", "-loglevel", "error", "-nostdin"]
     if duration > PREVIEW_FULL_DECODE_LIMIT:
         command += ["-skip_frame", "nokey"]  # between keyframes the nearest earlier one stands in
     command += [
         "-i", str(video), "-an", "-sn", "-vf", f"fps={rate:.6f},scale=-2:{height}",
-        "-f", "image2pipe", "-vcodec", "mjpeg", "-q:v", "4", "-",
+        "-q:v", "4", "-start_number", "0", str(folder / "%06d.jpg"),
     ]
-    process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                               **_build_subprocess_kwargs())
-    buffer = bytearray()
-    index = 0
-    try:
-        while not stop():
-            chunk = process.stdout.read1(1 << 16) if hasattr(process.stdout, "read1") else process.stdout.read(1 << 16)
-            if not chunk:
-                break
-            buffer += chunk
-            # Byte stuffing keeps FF D9 out of JPEG data, so it only ever ends a frame.
-            while (end := buffer.find(b"\xff\xd9")) >= 0:
-                emit(index, bytes(buffer[:end + 2]))
-                index += 1
-                del buffer[:end + 2]
-    finally:
-        if process.poll() is None:
-            process.kill()
-        process.wait()
+    kwargs = _build_subprocess_kwargs()
+    if os.name == "nt":
+        kwargs["creationflags"] = kwargs.get("creationflags", 0) | subprocess.BELOW_NORMAL_PRIORITY_CLASS
+    process = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                               stderr=subprocess.DEVNULL, **kwargs)
+    if os.name != "nt":
+        try:
+            os.setpriority(os.PRIO_PROCESS, process.pid, 10)
+        except (AttributeError, OSError):
+            pass
+    return process
+
+
+def preview_frame_path(folder: Path, index: int) -> Path:
+    return folder / f"{index:06d}.jpg"
 
 
 def grab_video_thumbnails(video: Path, duration: float, count: int, ffmpeg_dir: Path | None = None,

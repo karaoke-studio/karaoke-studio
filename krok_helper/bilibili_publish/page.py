@@ -232,6 +232,9 @@ def _card(spacing: int = 12) -> tuple[CardWidget, QVBoxLayout]:
     return card, card.createVBoxLayout()
 
 
+PROGRESS_INTERVAL = 0.1  # seconds between upload progress repaints
+
+
 class BilibiliPublishPage(QWidget):
     def __init__(self, host: PublishHost, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -1353,10 +1356,19 @@ class BilibiliPublishPage(QWidget):
         upload.status, upload.sent, upload.error, upload.clock, upload.speed = "uploading", 0, "", None, 0
         upload.cancel = threading.Event()
         cancel, path, relay = upload.cancel, upload.part.path, self._upload_relay
+        last_report = [0.0]
+
+        def report(sent: int, size: int) -> None:
+            # Every read reports progress, hundreds of times a second; each report repaints the
+            # part rows. Passing them all on piled up queued repaints until the UI stalled for
+            # seconds (worst while something else, like the cover dialog's decoding, used the CPU).
+            now = time.monotonic()
+            if sent >= size or now - last_report[0] >= PROGRESS_INTERVAL:
+                last_report[0] = now
+                relay.progress.emit(upload, sent)
 
         def runner(_log):
-            uploader = UposUploader(self._session(), cancel_event=cancel,
-                                    progress=lambda sent, _size: relay.progress.emit(upload, sent))
+            uploader = UposUploader(self._session(), cancel_event=cancel, progress=report)
             return uploader.upload(path)
 
         self._run(runner, lambda video: self._on_upload_done(upload, video),

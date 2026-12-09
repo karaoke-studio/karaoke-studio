@@ -10,7 +10,9 @@ together.
 from __future__ import annotations
 
 import math
-import queue
+import shutil
+import subprocess
+import tempfile
 from collections import OrderedDict
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -36,7 +38,8 @@ from .publish import (
     grab_video_frame,
     grab_video_thumbnails,
     preview_frame_rate,
-    stream_video_previews,
+    preview_frame_path,
+    start_video_previews,
     video_duration,
     video_frame_rate,
 )
@@ -593,14 +596,10 @@ class CoverEditorDialog(ModelessDialog):
         self._scrub_serial = 0  # bumped by every move, so a grab for a spot already left is dropped
         # Small frames over the whole video, decoded once in the background, show at once while scrubbing;
         # the exact frame follows when the handle rests.
-        self._frames: dict[int, bytes] = {}
+        self._frame_dir: Path | None = None  # ffmpeg writes the frames here, numbered from 0
+        self._frame_process: subprocess.Popen | None = None
         self._frame_rate = 0.0
         self._decoded: OrderedDict[int, QImage] = OrderedDict()
-        self._incoming: queue.SimpleQueue[tuple[int, bytes]] = queue.SimpleQueue()
-        self._stop_stream = False
-        self._drain = QTimer(self)
-        self._drain.setInterval(80)
-        self._drain.timeout.connect(self._take_frames)
         self._rest = QTimer(self)
         self._rest.setSingleShot(True)
         self._rest.setInterval(160)
@@ -654,8 +653,7 @@ class CoverEditorDialog(ModelessDialog):
 
     def _closed(self, _code: int = 0) -> None:
         self._alive = False
-        self._stop_stream = True
-        self._drain.stop()
+        self._stop_previews()
         self._rest.stop()
         if self._preview is not None:
             self._preview.close()
@@ -694,46 +692,61 @@ class CoverEditorDialog(ModelessDialog):
         self._show_frame(image)
 
     def _cached_frame(self, seconds: float) -> QImage | None:
-        if not self._frame_rate:
+        if not self._frame_rate or self._frame_dir is None:
             return None
         index = round(seconds * self._frame_rate)
         for candidate in (index, index - 1, index + 1):
-            data = self._frames.get(candidate)
-            if data is None:
+            image = self._decoded.pop(candidate, None)
+            if image is None:
+                image = self._read_frame(candidate)
+            if image is None:
                 continue
-            image = self._decoded.pop(candidate, None) or _decode(data)
             self._decoded[candidate] = image
             while len(self._decoded) > 24:
                 self._decoded.popitem(last=False)
-            return None if image.isNull() else image
+            return image
         return None
 
-    def _take_frames(self) -> None:
-        while True:
-            try:
-                index, data = self._incoming.get_nowait()
-            except queue.Empty:
-                return
-            self._frames[index] = data
+    def _read_frame(self, index: int) -> QImage | None:
+        """Frame ``index`` once ffmpeg has finished writing it: the next one exists, or ffmpeg is done."""
+
+        if index < 0 or self._frame_dir is None:
+            return None
+        path = preview_frame_path(self._frame_dir, index)
+        if not path.exists():
+            return None
+        finished = self._frame_process is None or self._frame_process.poll() is not None
+        if not finished and not preview_frame_path(self._frame_dir, index + 1).exists():
+            return None  # possibly still being written
+        image = QImage(str(path))
+        return None if image.isNull() else image
 
     def _stream_previews(self, duration: float) -> None:
-        video, ffmpeg_dir, incoming = self._video, self._ffmpeg_dir, self._incoming
-        self._frame_rate = preview_frame_rate(duration)
-        self._drain.start()
-
+        if self._video is None or self._frame_dir is not None:
+            return
         canvas = next(iter(self.canvases.values()))
         height = min(720, math.ceil(canvas.height() * canvas.devicePixelRatioF()))  # no upscaling while scrubbing
+        self._frame_dir = Path(tempfile.mkdtemp(prefix="krok-cover-frames-"))
+        try:
+            self._frame_process = start_video_previews(self._video, duration, self._frame_dir, self._ffmpeg_dir,
+                                                       height=height)
+        except OSError:
+            self._frame_process = None
+        if self._frame_process is not None:
+            self._frame_rate = preview_frame_rate(duration)
 
-        def runner(_log):
-            stream_video_previews(video, duration, lambda index, data: incoming.put((index, data)),
-                                  lambda: self._stop_stream, ffmpeg_dir, height=height)
-
-        def finished(*_args) -> None:
-            if self._alive:
-                self._take_frames()
-                self._drain.stop()
-
-        self._run(runner, finished, finished)
+    def _stop_previews(self) -> None:
+        process, self._frame_process = self._frame_process, None
+        if process is not None and process.poll() is None:
+            process.kill()
+            try:
+                process.wait(timeout=2)
+            except subprocess.TimeoutExpired:
+                pass
+        folder, self._frame_dir = self._frame_dir, None
+        self._decoded.clear()
+        if folder is not None:
+            shutil.rmtree(folder, ignore_errors=True)
 
     def _show_frame(self, image: QImage) -> None:
         for key, canvas in self.canvases.items():

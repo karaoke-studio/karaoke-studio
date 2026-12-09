@@ -481,6 +481,33 @@ def test_videos_upload_in_the_background_as_soon_as_added(page, tmp_path) -> Non
     assert uploads["b.mp4"].status == "uploading"
 
 
+def test_upload_progress_reaches_the_ui_at_a_bounded_rate(page, tmp_path, monkeypatch) -> None:
+    from krok_helper.bilibili_publish import page as page_module
+
+    widget, calls = page
+    video = tmp_path / "a.mp4"
+    video.write_bytes(b"\0" * 1000)
+    widget.add_videos([video])
+    widget._on_metadata_loaded(_metadata())
+    runner = next(call[1] for call in calls if call[0] == "run" and "_start_upload" in call[1].__qualname__)
+
+    class Uploader:
+        def __init__(self, _session, *, cancel_event, progress) -> None:
+            self.progress = progress
+
+        def upload(self, _path):
+            for sent in range(1, 1001):  # a report per read, far faster than the UI repaints
+                self.progress(sent, 1000)
+            return VideoPart("n_a", "a")
+
+    reported: list[int] = []
+    widget._upload_relay.progress.connect(lambda _upload, sent: reported.append(sent))
+    monkeypatch.setattr(page_module, "UposUploader", Uploader)
+    monkeypatch.setattr(widget, "_session", lambda: None)
+    runner(None)
+    assert 1 <= len(reported) <= 5 and reported[-1] == 1000  # the finish always gets through
+
+
 def test_submit_waits_for_uploads_and_reuses_them(page, tmp_path, monkeypatch) -> None:
     widget, calls = page
     widget._on_metadata_loaded(_metadata())

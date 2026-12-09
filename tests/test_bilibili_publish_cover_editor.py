@@ -137,15 +137,17 @@ def test_dialog_shows_exact_frames_while_scrubbing_until_the_chosen_frame_lands(
     assert canvas.image_size().width() == 640
 
 
-def test_decoded_frames_show_at_once_and_the_exact_one_follows_at_rest(dialog) -> None:
+def test_decoded_frames_show_at_once_and_the_exact_one_follows_at_rest(dialog, tmp_path: Path) -> None:
+    from krok_helper.bilibili_publish.publish import preview_frame_path
+
     dialog, _runs = dialog
     dialog._frame_rate = 4.0
-    for index in range(0, 80):
-        dialog._incoming.put((index, _jpeg(64 + index % 2)))
-    dialog._take_frames()
+    dialog._frame_dir = tmp_path
+    for index in range(0, 81):  # ffmpeg's frames; the last one may still be being written
+        preview_frame_path(tmp_path, index).write_bytes(_jpeg(64 + index % 2))
     canvas = dialog.canvases[RATIO_HOME]
 
-    dialog.strip.scrubbed.emit(10.0)  # frame 40 is decoded: shown at once, no seek yet
+    dialog.strip.scrubbed.emit(10.0)  # frame 40 is written: shown at once, no seek yet
     assert canvas.image_size().width() == 64 and dialog._preview is None
     dialog.strip.scrubbed.emit(10.25)
     assert canvas.image_size().width() == 65
@@ -181,41 +183,33 @@ def test_a_grab_for_a_spot_already_left_does_not_pull_the_handle_back(dialog) ->
     assert dialog.strip.position() == pytest.approx(30 + 2 / 30)
 
 
-def test_stream_video_previews_splits_the_jpeg_stream(monkeypatch) -> None:
+def test_preview_frames_are_written_by_ffmpeg_at_low_priority(monkeypatch, tmp_path: Path) -> None:
+    import os
+    import subprocess
+
     from krok_helper.bilibili_publish import publish
 
-    frames = [_jpeg(32), _jpeg(48, Qt.GlobalColor.blue), _jpeg(40)]
-    payload = b"".join(frames)
-
-    class Pipe:
-        def __init__(self) -> None:
-            self.offset = 0
-
-        def read1(self, size: int) -> bytes:  # odd chunks, so frames straddle reads
-            chunk = payload[self.offset:self.offset + 1000]
-            self.offset += len(chunk)
-            return chunk
-
-    commands: list[list[str]] = []
+    calls: list[tuple[list[str], dict]] = []
 
     class Process:
-        def __init__(self, command, **_kwargs) -> None:
-            commands.append(command)
-            self.stdout = Pipe()
+        pid = 1
 
-        def poll(self):
-            return 0
-
-        def wait(self):
-            return 0
+        def __init__(self, command, **kwargs) -> None:
+            calls.append((command, kwargs))
 
     monkeypatch.setattr(publish.subprocess, "Popen", Process)
     monkeypatch.setattr("krok_helper.ffmpeg.find_tool", lambda name, _dir=None: name)
-    got: list[tuple[int, bytes]] = []
-    publish.stream_video_previews(Path("v.mkv"), 120.0, lambda i, data: got.append((i, data)), lambda: False)
-    assert got == list(enumerate(frames))
-    assert "fps=4.000000,scale=-2:360" in commands[0] and "-skip_frame" not in commands[0]
+    monkeypatch.setattr(publish.os, "setpriority", lambda *_a: None, raising=False)
+    publish.start_video_previews(Path("v.mkv"), 120.0, tmp_path, height=400)
+    command, kwargs = calls[0]
+    assert "fps=4.000000,scale=-2:400" in command and "-skip_frame" not in command
+    assert command[-1] == str(tmp_path / "%06d.jpg") and command[command.index("-start_number") + 1] == "0"
+    assert kwargs["stdout"] == subprocess.DEVNULL  # nothing for a Python thread to read
+    if os.name == "nt":
+        assert kwargs["creationflags"] & subprocess.BELOW_NORMAL_PRIORITY_CLASS
+    assert publish.preview_frame_path(tmp_path, 7) == tmp_path / "000007.jpg"
 
-    publish.stream_video_previews(Path("v.mkv"), 4 * 3600.0, lambda *_: None, lambda: False)
-    assert "-skip_frame" in commands[1]  # hours of video: keyframes only
+    publish.start_video_previews(Path("v.mkv"), 4 * 3600.0, tmp_path)
+    assert "-skip_frame" in calls[1][0]  # hours of video: keyframes only
     assert publish.preview_frame_rate(4 * 3600.0) == pytest.approx(1200 / (4 * 3600))
+    assert publish.start_video_previews(Path("v.mkv"), 0.0, tmp_path) is None
