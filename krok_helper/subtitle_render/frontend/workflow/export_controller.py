@@ -65,6 +65,7 @@ class ExportJobInputs:
     main_background_has_audio: bool = False
     main_background_interlaced: bool = False
     main_background_source_fps: float | None = None
+    main_background_color_params: str = ""
 
 
 @dataclass(frozen=True)
@@ -138,6 +139,7 @@ class ExportJobController:
             main_background_has_audio=inputs.main_background_has_audio,
             main_background_interlaced=inputs.main_background_interlaced,
             main_background_source_fps=inputs.main_background_source_fps,
+            main_background_color_params=inputs.main_background_color_params,
             preset=inputs.preset,
             codec=inputs.codec,
             encoding_parallelism=inputs.encoding_parallelism,

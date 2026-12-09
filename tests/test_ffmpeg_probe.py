@@ -134,6 +134,23 @@ def test_probe_media_tolerates_na_video_fps(monkeypatch, tmp_path):
 
 
 @pytest.mark.parametrize(
+    ("tags", "expected"),
+    [
+        ({"color_space": "bt709", "color_range": "tv"}, ("bt709", "tv")),
+        ({"color_space": "unknown", "color_range": "unknown"}, ("unknown", "unknown")),
+        ({}, ("unknown", "unknown")),
+        ({"color_space": "SMPTE170M", "color_range": "pc"}, ("smpte170m", "pc")),
+    ],
+)
+def test_probe_media_extracts_video_colour_tags(monkeypatch, tmp_path, tags, expected):
+    stream = {"codec_type": "video", "width": 1920, "height": 1080, "r_frame_rate": "60/1", **tags}
+    _patch_ffprobe(monkeypatch, {"format": {"duration": "10.0"}, "streams": [stream]})
+
+    info = ffmpeg_mod.probe_media("ffprobe", tmp_path / "demo.mp4")
+    assert (info.video_color_space, info.video_color_range) == expected
+
+
+@pytest.mark.parametrize(
     ("field_order", "expected_order", "expected_interlaced"),
     [
         ("tt", "tt", True),

@@ -26,6 +26,7 @@ from krok_helper.subtitle_render.engine.export.export_command import (
     background_input_args,
     background_scale_chain,
     build_render_command as build_render_command_contract,
+    untagged_video_color_params,
 )
 from krok_helper.subtitle_render.engine.export.render_job_policy import (  # noqa: E402
     validate_render_job,
@@ -305,6 +306,8 @@ def test_build_render_command_supports_solid_background(tmp_path):
 
     assert "lavfi" in command
     assert any("color=c=#123456:s=320x180:r=60" in part for part in command)
+    # MP4 draws the colour in RGB so its BT.709 conversion is exact.
+    assert any(part.startswith("color=c=#123456") and part.endswith(",format=rgb24") for part in command)
     filter_graph = command[command.index("-filter_complex") + 1]
     assert "[1:v:0]scale=320:180" in filter_graph
 
@@ -329,7 +332,7 @@ def test_build_render_command_supports_static_image_and_audio(tmp_path):
     ]
     assert "-loop" not in command
     filter_graph = command[command.index("-filter_complex") + 1]
-    assert "crop=320:180,loop=loop=-1:size=1,setpts=N,fps=60,trim=" in filter_graph
+    assert "crop=320:180,scale=iw:ih:out_color_matrix=bt709:out_range=tv,format=yuv420p,setparams=range=tv:colorspace=bt709:color_primaries=bt709:color_trc=bt709,loop=loop=-1:size=1,setpts=N,fps=60,trim=" in filter_graph
     assert "2:a:0?" in command
 
 
@@ -1364,6 +1367,44 @@ def test_build_render_command_overlay_format(tmp_path, output_format, rgb_compos
     # 4:2:0 blending takes planar YUVA from the sidecar; every other path stays RGBA.
     assert command[command.index("-pix_fmt") + 1] == ("yuva420p" if expected == "yuv420" else "rgba")
     assert ("[0:v:0]format=rgba," in fg) == (expected != "yuv420")
+
+
+@pytest.mark.parametrize("output_format", ["mp4", "png_composited"])
+def test_mp4_solid_background_converts_one_frame(tmp_path, output_format):
+    job = replace(_format_job(tmp_path, output_format),
+                  background_video_path=None, background_source=BackgroundSource(kind="solid", color="#183048"))
+
+    fg = build_render_command_contract("ffmpeg", job)
+    fg = fg[fg.index("-filter_complex") + 1]
+
+    held = "trim=end_frame=1,scale=iw:ih:out_color_matrix=bt709:out_range=tv,format=yuv420p,setparams=range=tv:colorspace=bt709:color_primaries=bt709:color_trc=bt709,loop=loop=-1:size=1,setpts=N,"
+    # MP4 converts one frame to BT.709 and holds it; the final normalization then passes it through.
+    assert (held in fg) == (output_format == "mp4")
+    assert ("out_color_matrix" in fg) == (output_format == "mp4")
+
+
+@pytest.mark.parametrize(("width", "height", "space", "color_range", "expected"), [
+    (1920, 1080, "unknown", "unknown", "colorspace=bt709:range=tv"),
+    (1280, 720, "unknown", "tv", "colorspace=bt709"),
+    (720, 576, "unknown", "unknown", "range=tv"),  # SD keeps FFmpeg's BT.601 default
+    (1920, 1080, "bt709", "tv", ""),
+    (1920, 1080, "smpte170m", "pc", ""),  # tagged BT.601 / full range is converted
+    (1920, 1080, None, None, ""),  # not probed
+])
+def test_untagged_video_color_params(width, height, space, color_range, expected):
+    assert untagged_video_color_params(width, height, space, color_range) == expected
+
+
+@pytest.mark.parametrize("output_format", ["mp4", "png_composited"])
+def test_main_video_color_params_tag_the_source(tmp_path, output_format):
+    job = replace(_format_job(tmp_path, output_format), main_background_color_params="colorspace=bt709:range=tv")
+    job = replace(job, background_source=BackgroundSource(kind="video", path=str(job.background_video_path)))
+
+    fg = build_render_command_contract("ffmpeg", job)
+    fg = fg[fg.index("-filter_complex") + 1]
+
+    assert ("[1:v:0]setparams=colorspace=bt709:range=tv,scale=" in fg) == (output_format == "mp4")
+
 
 def test_build_render_command_png_transparent_skips_background(tmp_path):
     job = _format_job(tmp_path, "png_transparent")

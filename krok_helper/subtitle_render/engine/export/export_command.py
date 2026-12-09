@@ -54,6 +54,22 @@ _PREVIEW_FPS = 2
 _PREVIEW_WIDTH = 640
 _PREVIEW_MIN_WIDTH = 320
 _MP4_COLOR_PARAMS = "setparams=range=tv:colorspace=bt709:color_primaries=bt709:color_trc=bt709"
+# Convert a background frame to the MP4's limited BT.709 YUV. A frame that is
+# already tagged that way passes through the scale filter without conversion.
+_MP4_BT709_CONVERSION = f"scale=iw:ih:out_color_matrix=bt709:out_range=tv,format=yuv420p,{_MP4_COLOR_PARAMS}"
+
+
+def _solid_input_graph(job: RenderJob, color: QColor, seconds: float) -> str:
+    """The lavfi colour source of a solid background or roll segment.
+
+    For MP4 it draws RGB inside the input graph: by default the input settles
+    on BT.601 YUV before the filter graph sees it, and converting that matrix
+    to BT.709 loses a few levels. From RGB the conversion is exact.
+    """
+
+    graph = f"color=c={color.name()}:s={job.width}x{job.height}:r={frame_rate_text(job.fps)}:d={seconds:.6f}"
+    return graph + (",format=rgb24" if job.output_format == OUTPUT_FORMAT_MP4 else "")
+
 
 # Termux VAAPI 模式固定的编码输入像素格式。与简单转码的
 # ``-vf "format=nv12,hwupload"`` 等价，只是被拼进 filter_complex。
@@ -184,6 +200,49 @@ def _main_video_deinterlace_prefix(job: RenderJob, source: BackgroundSource) -> 
     )
 
 
+def untagged_video_color_params(
+    width: int | None, height: int | None, color_space: str | None, color_range: str | None,
+) -> str:
+    """Complete an untagged video's colour tags for the MP4 BT.709 normalization.
+
+    Players treat untagged HD video (width >= 1280 or height > 576) as BT.709,
+    so the export does too; it then passes through without a per-frame matrix
+    conversion. Untagged SD keeps FFmpeg's BT.601 default and is converted.
+    An unknown range is limited, which is also FFmpeg's default. ``None``
+    (not probed) adds nothing.
+    """
+
+    params = []
+    if color_space == "unknown" and ((width or 0) >= 1280 or (height or 0) > 576):
+        params.append("colorspace=bt709")
+    if color_range == "unknown":
+        params.append("range=tv")
+    return ":".join(params)
+
+
+def _main_source_prefix(job: RenderJob, source: BackgroundSource) -> str:
+    """Filters for the main background straight after it is decoded."""
+
+    mp4 = job.output_format == OUTPUT_FORMAT_MP4
+    tags = (f"setparams={job.main_background_color_params},"
+            if mp4 and source.kind == "video" and job.main_background_color_params else "")
+    return tags + _main_video_deinterlace_prefix(job, source)
+
+
+def still_background_hold(job: RenderJob, kind: str) -> str:
+    """Hold one prepared frame of a still image or solid colour for the whole background.
+
+    MP4 converts that frame to limited BT.709 once, before the hold, so the
+    final normalization passes every held frame through. Other formats keep
+    the still image hold and draw a solid colour frame by frame as before.
+    """
+
+    if job.output_format != OUTPUT_FORMAT_MP4:
+        return still_image_hold_filter() if kind == "image" else ""
+    first = "trim=end_frame=1," if kind == "solid" else ""
+    return f"{first}{_MP4_BT709_CONVERSION},{still_image_hold_filter()}"
+
+
 def background_scale_chain(job: RenderJob, duration_seconds: float) -> str:
     """Build the background scaling chain with preview-equivalent semantics."""
 
@@ -195,8 +254,8 @@ def background_scale_chain(job: RenderJob, duration_seconds: float) -> str:
     tail = "tpad=stop_mode=add:stop=-1:color=black," if source.kind == "video" else ""
     cover = source.kind in {"image", "image_sequence"} and source.image_fit == "cover"
     resample = background_resample_filter(job, source.kind)
-    deint = _main_video_deinterlace_prefix(job, source)
-    hold = still_image_hold_filter() if source.kind == "image" else ""
+    deint = _main_source_prefix(job, source)
+    hold = still_background_hold(job, source.kind) if source.kind in {"image", "solid"} else ""
     if cover:
         return (
             f"[1:v:0]scale={job.width}:{job.height}"
@@ -248,13 +307,7 @@ def roll_segment_input_args(
         color = QColor(source.color)
         if not color.isValid():
             raise ProcessingError(SourceMessage("前黑/后黑背景颜色无效: {color}", color=source.color))
-        return [
-            "-f",
-            "lavfi",
-            "-i",
-            f"color=c={color.name()}:s={job.width}x{job.height}"
-            f":r={frame_rate_text(job.fps)}:d={max(segment_seconds, 0.001):.6f}",
-        ]
+        return ["-f", "lavfi", "-i", _solid_input_graph(job, color, max(segment_seconds, 0.001))]
     if source.kind == "image":
         suffix = Path(str(source.path)).suffix.lower()
         if suffix == ".ffconcat":
@@ -388,7 +441,8 @@ def _roll_segment_chain(
         deint_prefix = f"[{in_label}]{deinterlace_video_filter()}[{deint_label}];"
         fill_in_label = deint_label
     graph = deint_prefix + _roll_fill_chain(fill_in_label, f"{in_label}f", job, config)
-    hold = still_image_hold_filter() if _is_still_roll_image(source) else ""
+    still = _is_still_roll_image(source) or source.kind == "solid"
+    hold = still_background_hold(job, source.kind) if still else ""
     chain = f"{hold}{background_resample_filter(job, source.kind)},format=yuv420p"
     if prepend_clone_ms > 0:
         chain += f",tpad=start_mode=clone:start_duration={_seconds(prepend_clone_ms)}"
@@ -435,7 +489,7 @@ def _roll_main_chain(
 
     source = resolved_background(job)
     cover = source.kind in {"image", "image_sequence"} and source.image_fit == "cover"
-    deint = _main_video_deinterlace_prefix(job, source)
+    deint = _main_source_prefix(job, source)
     scale = (
         f"scale={job.width}:{job.height}"
         ":force_original_aspect_ratio=increase:force_divisible_by=2,"
@@ -444,7 +498,7 @@ def _roll_main_chain(
         else f"{deint}scale={job.width}:{job.height}:force_original_aspect_ratio=decrease,"
         f"pad={job.width}:{job.height}:(ow-iw)/2:(oh-ih)/2:color=black"
     )
-    hold = still_image_hold_filter() if source.kind == "image" else ""
+    hold = still_background_hold(job, source.kind) if source.kind in {"image", "solid"} else ""
     chain = f"{scale},{hold}{background_resample_filter(job, source.kind)},format=yuv420p"
     if prepend_clone_ms > 0:
         chain += f",tpad=start_mode=clone:start_duration={_seconds(prepend_clone_ms)}"
@@ -698,10 +752,7 @@ def background_graph(
         # roll segments) to the subtitle pipe's limited BT.709 YUV target.
         # Primaries and transfer remain the SDR BT.709 output assumption.
         graph = graph.replace("[bg];", "[bgraw];")
-        graph += (
-            "[bgraw]scale=iw:ih:out_color_matrix=bt709:out_range=tv,"
-            f"format=yuv420p,{_MP4_COLOR_PARAMS}[bg];"
-        )
+        graph += f"[bgraw]{_MP4_BT709_CONVERSION}[bg];"
     return graph, inputs
 
 
@@ -830,12 +881,7 @@ def background_input_args(
         color = QColor(source.color)
         if not color.isValid():
             raise ProcessingError(SourceMessage("背景颜色无效: {color}", color=source.color))
-        return [
-            "-f",
-            "lavfi",
-            "-i",
-            f"color=c={color.name()}:s={job.width}x{job.height}:r={frame_rate_text(job.fps)}:d={duration_seconds:.6f}",
-        ]
+        return ["-f", "lavfi", "-i", _solid_input_graph(job, color, duration_seconds)]
     if source.kind == "image":
         return still_image_input_args(job, str(source.path))
     if source.kind == "image_sequence":

@@ -257,3 +257,10 @@ def test_export_job_controller_forwards_interlaced_metadata(tmp_path) -> None:
     )
     assert result.job.main_background_interlaced is True
     assert result.job.main_background_source_fps == pytest.approx(29.97)
+
+
+def test_export_job_controller_forwards_background_colour_tags(tmp_path) -> None:
+    result = ExportJobController.build(
+        replace(_inputs(tmp_path), main_background_color_params="colorspace=bt709")
+    )
+    assert result.job.main_background_color_params == "colorspace=bt709"

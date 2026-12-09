@@ -27,6 +27,10 @@ class MediaInfo:
     video_height: int | None = None
     video_fps: float | None = None
     video_field_order: str | None = None
+    # 主视频流的色彩矩阵与范围（ffprobe color_space / color_range）。有视频流但
+    # 未标记时为 "unknown"；None 表示没有视频流。
+    video_color_space: str | None = None
+    video_color_range: str | None = None
 
     @property
     def is_interlaced(self) -> bool:

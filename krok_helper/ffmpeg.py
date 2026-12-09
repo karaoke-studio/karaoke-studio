@@ -84,6 +84,12 @@ def describe_tool_source(tool_path: str, ffmpeg_dir: Path | None = None) -> str:
     return SourceMessage("FFmpeg 来源: 系统环境变量 PATH")
 
 
+def _color_tag(value: object) -> str:
+    """Normalize an ffprobe colour tag; a missing or unspecified tag is ``"unknown"``."""
+    text = str(value or "").strip().lower()
+    return "unknown" if text in {"", "n/a", "unknown", "unspecified", "reserved"} else text
+
+
 def probe_media(ffprobe_path: str, media_path: Path) -> MediaInfo:
     command = [
         ffprobe_path,
@@ -152,6 +158,8 @@ def probe_media(ffprobe_path: str, media_path: Path) -> MediaInfo:
     video_height = None
     video_fps = None
     video_field_order = None
+    video_color_space = None
+    video_color_range = None
     if video_streams:
         first_video = video_streams[0]
         width_raw = first_video.get("width")
@@ -160,6 +168,8 @@ def probe_media(ffprobe_path: str, media_path: Path) -> MediaInfo:
             video_width = int(width_raw)
         if height_raw not in (None, "N/A", ""):
             video_height = int(height_raw)
+        video_color_space = _color_tag(first_video.get("color_space"))
+        video_color_range = _color_tag(first_video.get("color_range"))
         field_order_raw = first_video.get("field_order")
         if isinstance(field_order_raw, str):
             normalized_field_order = field_order_raw.strip().lower()
@@ -196,6 +206,8 @@ def probe_media(ffprobe_path: str, media_path: Path) -> MediaInfo:
         video_height=video_height,
         video_fps=video_fps,
         video_field_order=video_field_order,
+        video_color_space=video_color_space,
+        video_color_range=video_color_range,
     )
 
 

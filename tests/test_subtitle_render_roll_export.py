@@ -21,6 +21,7 @@ from krok_helper.subtitle_render.engine.export.export_command import (
     build_render_command,
     roll_audio_plan,
     roll_background_graph,
+    subtitle_pipe_format,
 )
 from krok_helper.subtitle_render.engine.export.render_job import (
     OUTPUT_FORMAT_MP4,
@@ -377,8 +378,10 @@ def test_roll_still_images_decode_once_and_hold(tmp_path):
     graph, inputs = roll_background_graph(job, resolve_roll_timeline(job), 7.5)
     assert inputs[0] == ["-framerate", "30", "-i", str(image)]
     assert inputs[1] == ["-framerate", "30", "-i", "D:/img/a.png"]
-    assert "[2:v:0f]loop=loop=-1:size=1,setpts=N,fps=30," in graph
-    assert "crop=320:180,loop=loop=-1:size=1,setpts=N,fps=30," in graph
+    # MP4 converts the held frame to BT.709 once; the final normalization passes it through.
+    conversion = "scale=iw:ih:out_color_matrix=bt709:out_range=tv,format=yuv420p,setparams=range=tv:colorspace=bt709:color_primaries=bt709:color_trc=bt709,"
+    assert f"[2:v:0f]{conversion}loop=loop=-1:size=1,setpts=N,fps=30," in graph
+    assert f"crop=320:180,{conversion}loop=loop=-1:size=1,setpts=N,fps=30," in graph
     assert graph.count("loop=loop=-1:size=1") == 2
 
 
@@ -567,7 +570,7 @@ def test_roll_graph_runs_real_ffmpeg(tmp_path, fps):
     )
     command = build_render_command(ffmpeg, job)
     process = subprocess.Popen(command, stdin=subprocess.PIPE)
-    frame = bytes(320 * 180 * 4)
+    frame = bytes(320 * 180 * 5 // 2 if subtitle_pipe_format(job) == "yuva420p" else 320 * 180 * 4)
     # total = max(1500+3500, 1500+4000+1000) = 6500ms.
     for _ in range(round(6.5 * fps)):
         process.stdin.write(frame)
@@ -582,6 +585,37 @@ def test_roll_graph_runs_real_ffmpeg(tmp_path, fps):
     hours, minutes, seconds = token.split(":")
     total = int(hours) * 3600 + int(minutes) * 60 + float(seconds)
     assert abs(total - 6.5) < 0.05
+
+
+@pytest.mark.skipif(_ffmpeg_path() is None, reason="本机无 ffmpeg，跳过实跑冒烟")
+@pytest.mark.parametrize("kind", ["solid", "image"])
+def test_mp4_still_background_keeps_its_colour(tmp_path, kind):
+    """静态背景只把一帧换算到 BT.709 再循环；成片按 BT.709 解码仍是原色。"""
+    from PyQt6.QtGui import QColor, QImage
+
+    ffmpeg = _ffmpeg_path()
+    source = BackgroundSource(kind="solid", color="#183048")
+    if kind == "image":
+        image = QImage(320, 180, QImage.Format.Format_RGB32)
+        image.fill(QColor("#183048"))
+        assert image.save(str(tmp_path / "bg.png"))
+        source = BackgroundSource(kind="image", path=str(tmp_path / "bg.png"))
+    job = RenderJob(track=_track(end_ms=900), style=None, background_video_path=None,
+                    output_path=tmp_path / "out.mp4", background_source=source, width=320, height=180,
+                    fps=30, duration_ms=1000, output_format=OUTPUT_FORMAT_MP4, include_audio=False)
+    assert subtitle_pipe_format(job) == "yuva420p"
+    process = subprocess.Popen(build_render_command(ffmpeg, job), stdin=subprocess.PIPE)
+    for _ in range(30):  # all-zero YUVA: a fully transparent subtitle layer
+        process.stdin.write(bytes(320 * 180 * 5 // 2))
+    process.stdin.close()
+    assert process.wait(timeout=60) == 0
+    pixels = subprocess.run(
+        [ffmpeg, "-v", "error", "-ss", "0.5", "-i", str(tmp_path / "out.mp4"),
+         "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"],
+        capture_output=True, check=True,
+    ).stdout
+    centre = (90 * 320 + 160) * 3
+    assert all(abs(a - b) <= 2 for a, b in zip(pixels[centre:centre + 3], (0x18, 0x30, 0x48))), pixels[centre:centre + 3]
 
 
 @pytest.mark.skipif(_ffmpeg_path() is None, reason="本机无 ffmpeg，跳过实跑冒烟")

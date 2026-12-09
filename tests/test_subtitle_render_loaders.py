@@ -2599,6 +2599,8 @@ def test_export_tab_builds_render_job_from_loaded_media(qapp, monkeypatch, tmp_p
         video_width=1920,
         video_height=1080,
         video_fps=60.0,
+        video_color_space="unknown",
+        video_color_range="tv",
     )
     monkeypatch.setattr(mw, "probe_media", lambda probe, path: video_info)
     video = tmp_path / "bg.mp4"
@@ -2627,6 +2629,8 @@ def test_export_tab_builds_render_job_from_loaded_media(qapp, monkeypatch, tmp_p
     assert job.crf == 23
     # 2026-12-05 起三平台默认 Skia GPU 字幕导出。
     assert job.gpu_export_enabled is True
+    # Untagged HD video is treated as BT.709, so the export does not convert it per frame.
+    assert job.main_background_color_params == "colorspace=bt709"
 
 
 def test_export_output_prefills_dir_and_yurika_name(qapp, monkeypatch, tmp_path):
