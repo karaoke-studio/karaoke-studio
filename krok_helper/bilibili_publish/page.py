@@ -79,6 +79,7 @@ from .models import (
     ScheduleWindow,
     VideoPart,
 )
+from .pagination import Pagination
 from .publish import (
     STAGE_COVER,
     STAGE_SEASON,
@@ -732,20 +733,12 @@ class BilibiliPublishPage(QWidget):
         self.status_filter.currentChanged.connect(self._select_status)
         toolbar.addWidget(self.status_filter, 0, Qt.AlignmentFlag.AlignVCenter)
         toolbar.addStretch(1)
-        self.page_label = CaptionLabel(page)
-        themed(self.page_label, lambda: f"color: {palette().text_secondary}; background: transparent;")
-        self.prev_page_button = ToolButton(FIF.LEFT_ARROW, page)
-        bind_text(self.prev_page_button.setToolTip, CONTEXT, "上一页")
-        self.prev_page_button.clicked.connect(lambda: self._load_archives(self._archive_page - 1))
-        self.next_page_button = ToolButton(FIF.RIGHT_ARROW, page)
-        bind_text(self.next_page_button.setToolTip, CONTEXT, "下一页")
-        self.next_page_button.clicked.connect(lambda: self._load_archives(self._archive_page + 1))
+        self.pagination = Pagination(page)
+        self.pagination.pageRequested.connect(self._load_archives)
         self.reload_archives_button = ToolButton(FIF.SYNC, page)
         bind_text(self.reload_archives_button.setToolTip, CONTEXT, "刷新")
         self.reload_archives_button.clicked.connect(lambda: self._load_archives(self._archive_page))
-        toolbar.addWidget(self.prev_page_button)
-        toolbar.addWidget(self.page_label)
-        toolbar.addWidget(self.next_page_button)
+        toolbar.addWidget(self.pagination, 0, Qt.AlignmentFlag.AlignVCenter)
         toolbar.addSpacing(6)
         toolbar.addWidget(self.reload_archives_button)
         layout.addLayout(toolbar)
@@ -1600,9 +1593,7 @@ class BilibiliPublishPage(QWidget):
 
     def _render_archive_paging(self) -> None:
         pages = max(1, -(-self._archive_total // ARCHIVE_PAGE_SIZE))
-        self.page_label.setText(_t("第 {page} / {pages} 页", page=self._archive_page, pages=pages))
-        self.prev_page_button.setEnabled(self._archive_page > 1 and not self._archives_loading)
-        self.next_page_button.setEnabled(self._archive_page < pages and not self._archives_loading)
+        self.pagination.set_pages(self._archive_page, pages)
 
     def _load_thumbnails(self) -> None:
         wanted = [a.cover for a in self._archives if a.cover and a.cover not in self._thumbnails]
