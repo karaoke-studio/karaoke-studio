@@ -220,6 +220,21 @@ _COPY_FORMAT_CAPTIONS = {
 }
 
 
+def copy_timecode(ms: int, fmt: str = "display") -> str:
+    """把时间按 ``fmt`` 放进剪贴板，返回复制的文本（Widgets 与 QML 预览共用）。"""
+    text = format_timecode(ms, fmt)
+    QApplication.clipboard().setText(text)
+    return text
+
+
+def timecode_copy_choices(ms: int) -> list[tuple[str, str]]:
+    """右键菜单的 ``(格式键, 菜单文字)``；菜单文字直接写出要复制的内容。"""
+    return [
+        (fmt, t(_COPY_FORMAT_CAPTIONS[fmt], text=format_timecode(ms, fmt)))
+        for fmt in TIMECODE_COPY_FORMATS
+    ]
+
+
 class _TimecodeLabel(QLabel):
     """时间码：单击复制当前时间，右键选择复制格式。"""
 
@@ -896,8 +911,7 @@ class TransportBar(QWidget):
 
     def copy_current_time(self, fmt: str = "display", ms: Optional[int] = None) -> str:
         """把当前（或给定）时间按 ``fmt`` 复制到剪贴板，返回复制的文本。"""
-        text = format_timecode(self.current_time_ms if ms is None else ms, fmt)
-        QApplication.clipboard().setText(text)
+        text = copy_timecode(self.current_time_ms if ms is None else ms, fmt)
         self._timecode.setText(t("已复制"))
         self._copy_flash_timer.start()
         return text
@@ -908,9 +922,8 @@ class TransportBar(QWidget):
     def _build_timecode_menu(self, ms: int) -> RoundMenu:
         """右键菜单：每项显示该格式下的实际文本，复制打开菜单那一刻的时间。"""
         menu = RoundMenu(parent=self)
-        for fmt in TIMECODE_COPY_FORMATS:
-            text = format_timecode(ms, fmt)
-            action = Action(t(_COPY_FORMAT_CAPTIONS[fmt], text=text), menu)
+        for fmt, caption_text in timecode_copy_choices(ms):
+            action = Action(caption_text, menu)
             action.setData(fmt)
             action.triggered.connect(
                 lambda _checked=False, f=fmt: self.copy_current_time(f, ms)

@@ -17,7 +17,7 @@ from .skia_quick_surface import SkiaQuickSurface
 from .skia_quick_scene import SkiaQuickScene
 from .skia_quick_clock import SkiaQuickClock
 from .playback import PlaybackController
-from .transport_bar import TransportBar
+from .transport_bar import TransportBar, copy_timecode, timecode_copy_choices
 from .preview_quality import PREVIEW_QUALITY_OPTIONS, preview_quality_render_scale
 from .. import SUBTITLE_RENDER_ASSET_DIR
 from ...native.skia_process import resolve_skia_renderer_path, skia_qml_import_dir
@@ -89,6 +89,7 @@ class ThreadedPlayerControls(QObject):
             "play": t("播放"), "pause": t("暂停"), "playHint": t("播放 / 暂停 (Space)"),
             "volumeHint": t("预览音量：{percent}%").replace("{percent}", "%1"),
             "qualities": [t(label) for _, label, _ in PREVIEW_QUALITY_OPTIONS],
+            "copied": t("已复制"), "copyHint": t("单击复制时间，右键选择格式"),
         }
 
     def retranslate_ui(self):
@@ -212,6 +213,14 @@ class ThreadedPlayerControls(QObject):
 
     @pyqtSlot(int)
     def setVolume(self, value): self.window.transport.set_volume(value)
+
+    @pyqtSlot(str, int, result=str)
+    def copyTime(self, fmt, ms): return copy_timecode(ms, fmt)
+
+    @pyqtSlot(int, result='QVariantList')
+    def timeCopyChoices(self, ms):
+        """右键菜单在打开时取一次时间，之后播放推进也复制这一刻。"""
+        return [{'format': fmt, 'text': text, 'ms': ms} for fmt, text in timecode_copy_choices(ms)]
 
     @pyqtSlot(int)
     def setQuality(self, index):

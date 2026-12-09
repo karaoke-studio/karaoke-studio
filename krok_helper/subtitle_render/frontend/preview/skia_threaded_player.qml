@@ -130,7 +130,7 @@ Pane {
         id: idle
         interval: 2600
         onTriggered: {
-            if (topHover.hovered || bottomHover.hovered) restart()
+            if (topHover.hovered || bottomHover.hovered || timecodeMenu.visible) restart()
             else root.controlsVisible = false
         }
     }
@@ -408,7 +408,55 @@ Pane {
                 stepSize: 50
                 onUserChanged: function(value) { playerControls.seek(Math.round(value)); root.showControls() }
             }
-            Label { objectName: "timecode"; text: root.clockText(playerControls.position); color: "#d2ffffff"; font: root.timecodeFont; Layout.preferredWidth: 80; horizontalAlignment: Text.AlignRight }
+            Label {
+                id: timecodeLabel
+                objectName: "timecode"
+                // 单击复制当前时间，右键选格式；复制后短暂显示「已复制」。
+                property bool copied: false
+                function copyTime(format, ms) {
+                    playerControls.copyTime(format, ms)
+                    copied = true
+                    copiedFlash.restart()
+                }
+                text: copied ? playerControls.captions.copied : root.clockText(playerControls.position)
+                color: "#d2ffffff"; font: root.timecodeFont; Layout.preferredWidth: 80; horizontalAlignment: Text.AlignRight
+                ToolTip.text: playerControls.captions.copyHint
+                ToolTip.visible: timecodeArea.containsMouse && !timecodeMenu.visible
+                Timer { id: copiedFlash; interval: 800; onTriggered: timecodeLabel.copied = false }
+                MouseArea {
+                    id: timecodeArea
+                    objectName: "timecodeCopyArea"
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    acceptedButtons: Qt.LeftButton | Qt.RightButton
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: function(mouse) {
+                        if (mouse.button === Qt.RightButton) {
+                            timecodeMenu.choices = playerControls.timeCopyChoices(playerControls.position)
+                            timecodeMenu.popup(timecodeArea, mouse.x, mouse.y)
+                        } else {
+                            timecodeLabel.copyTime("display", playerControls.position)
+                        }
+                        root.showControls()
+                    }
+                }
+                Menu {
+                    id: timecodeMenu
+                    objectName: "timecodeMenu"
+                    property var choices: []
+                    Instantiator {
+                        model: timecodeMenu.choices
+                        delegate: MenuItem {
+                            required property var modelData
+                            objectName: "timecodeCopy_" + modelData.format
+                            text: modelData.text
+                            onTriggered: timecodeLabel.copyTime(modelData.format, modelData.ms)
+                        }
+                        onObjectAdded: function(index, object) { timecodeMenu.insertItem(index, object) }
+                        onObjectRemoved: function(index, object) { timecodeMenu.removeItem(object) }
+                    }
+                }
+            }
             Label { text: playerControls.fpsText; color: "#d2ffffff"; font: root.timecodeFont; Layout.preferredWidth: 58; horizontalAlignment: Text.AlignRight }
             Label { text: playerControls.captions.volume; color: "#d2ffffff"; font.pointSize: 9.5; Layout.preferredWidth: 28; horizontalAlignment: Text.AlignHCenter }
             PlayerSlider {

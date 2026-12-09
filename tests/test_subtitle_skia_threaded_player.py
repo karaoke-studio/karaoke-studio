@@ -78,6 +78,86 @@ def test_quick_preview_switches_labels_without_changing_quality(qapp):
         apply_language(previous)
 
 
+
+def test_quick_preview_timecode_click_copies_and_menu_offers_formats(qapp):
+    """直画浮窗的时间码是 QML 控件：单击复制显示的时间，右键菜单复制打开那一刻的各格式。"""
+    from PyQt6.QtCore import QCoreApplication, QEvent, QObject, QPointF, Qt, QUrl
+    from PyQt6.QtGui import QMouseEvent
+    from PyQt6.QtQuick import QQuickItem, QQuickView
+    from PyQt6.QtTest import QTest
+    from PyQt6.QtWidgets import QApplication
+    from krok_helper.localization import apply_language
+    from krok_helper import localization
+    from krok_helper.subtitle_render.domain.models import Style
+    from krok_helper.subtitle_render.frontend.preview import skia_threaded_player
+    from krok_helper.subtitle_render.frontend.preview.transport_bar import TransportBar
+
+    previous = localization._choice or "zh_CN"
+    apply_language("zh_CN")
+    view = QQuickView()
+    view.transport = TransportBar()
+    view.transport.set_duration(400_000)
+    view.style = Style()
+    controls = skia_threaded_player.ThreadedPlayerControls(view)
+    controls.duration_ms = 400_000
+    view.rootContext().setContextProperty("playerControls", controls)
+    qml_path = Path(skia_threaded_player.__file__).with_name("skia_threaded_player.qml")
+    view.setResizeMode(QQuickView.ResizeMode.SizeRootObjectToView)
+    view.setSource(QUrl.fromLocalFile(str(qml_path)))
+    view.resize(860, 480)
+    view.show()
+
+    def click(item, button):
+        # 投递事件再由 processEvents 分发：QTest 的同步分发持有 GIL，而悬停提示首次
+        # 加载 ToolTip 类型时 QML 加载线程要经 Python 翻译器取 GIL，会互相等死。
+        point = QPointF(item.mapToScene(QPointF(item.width() / 2, item.height() / 2)))
+        no_button = Qt.MouseButton.NoButton
+        for kind, pressed, held in (
+            (QEvent.Type.MouseMove, no_button, no_button),
+            (QEvent.Type.MouseButtonPress, button, button),
+            (QEvent.Type.MouseButtonRelease, button, no_button),
+        ):
+            global_point = QPointF(view.mapToGlobal(point.toPoint()))
+            QCoreApplication.postEvent(view, QMouseEvent(
+                kind, point, global_point, pressed, held, Qt.KeyboardModifier.NoModifier))
+            qapp.processEvents()
+
+    try:
+        assert view.status() == QQuickView.Status.Ready
+        QTest.qWaitForWindowExposed(view)
+        view.transport.set_time(261_153)
+        controls.changed.emit()
+        qapp.processEvents()
+        root = view.rootObject()
+        timecode = root.findChild(QQuickItem, "timecode")
+        assert timecode.property("text") == "04:21.15"
+
+        QApplication.clipboard().clear()
+        click(timecode, Qt.MouseButton.LeftButton)
+        assert QApplication.clipboard().text() == "04:21.15"
+        assert timecode.property("text") == "已复制"
+
+        click(timecode, Qt.MouseButton.RightButton)
+        menu = root.findChild(QObject, "timecodeMenu")
+        assert menu.property("visible")
+        view.transport.set_time(300_000)  # 菜单打开期间播放继续推进
+        controls.changed.emit()
+        qapp.processEvents()
+        lrc = next(item for item in view.contentItem().findChildren(QQuickItem)
+                   if item.objectName() == "timecodeCopy_lrc")
+        assert lrc.property("text") == "[04:21.15]（LRC）"
+        click(lrc, Qt.MouseButton.LeftButton)
+        assert QApplication.clipboard().text() == "[04:21.15]"
+        assert not menu.property("visible")
+    finally:
+        view.hide()
+        view.setSource(QUrl())
+        view.transport.close()
+        view.transport.deleteLater()
+        view.deleteLater()
+        apply_language(previous)
+
+
 _RUN = r'''
 import ctypes, json, sys, time, faulthandler
 faulthandler.dump_traceback_later(25,repeat=True)
