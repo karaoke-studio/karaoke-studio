@@ -795,7 +795,7 @@ def import_legacy_sug_settings(src_dir: Path, settings: AppSettings) -> dict:
 
     冲突策略：
     - 主 config（``config.json`` → ``lyrics_timing``）：按 SUG
-      ``AppSettings.DEFAULT_SETTINGS`` 树过滤未知 key 后整体覆盖。缺失项不补
+      的已知顶层字段过滤后整体覆盖。缺失项不补
       默认值，由 SUG 运行时 ``get()`` 自带的 fallback 处理。
     - 词典（按 ``word`` 去重）、演唱者（按 ``name`` 去重）：合并到现有列表，
       host 已有同 key 的条目优先保留——避免覆盖用户在工作台里改过的数据。
@@ -892,7 +892,7 @@ def import_legacy_sug_settings(src_dir: Path, settings: AppSettings) -> dict:
 
 
 def _sug_default_settings_schema() -> dict:
-    """读取 SUG ``AppSettings.DEFAULT_SETTINGS`` 作为「合法 key 清单」的事实来源。
+    """从 SUG 的默认配置和独立设置模块读取可导入的顶层字段。
 
     懒加载——只在导入时才 import strange_uta_game，避免无谓启动开销。
     导入失败（比如 submodule 没初始化）时返回空 dict —— 等价于「所有 key 都未知」，
@@ -900,8 +900,10 @@ def _sug_default_settings_schema() -> dict:
     """
     try:
         import krok_helper  # noqa: F401 — installs bundled SUG src on sys.path
+        from strange_uta_game.backend.application.ai_timing.settings import SETTINGS_SECTION
         from strange_uta_game.frontend.settings.app_settings import AppSettings as SugAppSettings
-        return SugAppSettings.DEFAULT_SETTINGS
+        # AI 打轴的默认值由自己的设置模块维护，仍保存在同一份 config.json。
+        return {SETTINGS_SECTION: {}, **SugAppSettings.DEFAULT_SETTINGS}
     except Exception:
         logging.getLogger(__name__).warning(
             "无法加载 SUG AppSettings.DEFAULT_SETTINGS，将跳过未知 key 过滤",

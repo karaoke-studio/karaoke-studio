@@ -222,6 +222,16 @@ def test_import_legacy_sug_settings_filters_unknown_keys_and_merges_lists(tmp_pa
                     "line_height_factor": 0.9,
                 },
                 "audio": {"default_volume": 55},
+                "ai_timing": {"skip_separation": True},
+                "auto_chorus": {"begin_chars": "[", "end_chars": "]", "target_name": "Chorus"},
+                "import": {"singer_preset_replace_placeholder": False},
+                "shortcut_defaults_rev": 1,
+                "shortcuts": {
+                    "timing_mode": {
+                        "analyze_rubies_selected": "CTRL+A:short",
+                        "analyze_rubies_by_line": "",
+                    },
+                },
                 "an_unknown_top_level_namespace": {"x": 1},
                 "export": {"default_format": "Nicokara (带注音)"},
             },
@@ -263,6 +273,16 @@ def test_import_legacy_sug_settings_filters_unknown_keys_and_merges_lists(tmp_pa
     # 主 config：已知顶层 namespace 整 subtree 透传（含未在 DEFAULT_SETTINGS 声明的子键），
     # 未知顶层 namespace 被过滤
     assert settings.lyrics_timing["audio"]["default_volume"] == 55
+    assert settings.lyrics_timing["ai_timing"] == {"skip_separation": True}
+    assert settings.lyrics_timing["auto_chorus"] == {
+        "begin_chars": "[", "end_chars": "]", "target_name": "Chorus",
+    }
+    assert settings.lyrics_timing["import"]["singer_preset_replace_placeholder"] is False
+    assert settings.lyrics_timing["shortcut_defaults_rev"] == 1
+    assert settings.lyrics_timing["shortcuts"]["timing_mode"] == {
+        "analyze_rubies_selected": "CTRL+A:short",
+        "analyze_rubies_by_line": "",
+    }
     assert settings.lyrics_timing["ui"]["current_line_font_size"] == 24
     assert settings.lyrics_timing["ui"]["ruby_size"] == 11
     assert settings.lyrics_timing["ui"]["line_height_factor"] == 0.9
