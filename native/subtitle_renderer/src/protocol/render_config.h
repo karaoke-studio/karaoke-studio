@@ -139,6 +139,7 @@ struct TimingLine {
     // 唱字描边闪光开关（与唱字档位正交）；缺省 false 兼容旧 IR。
     bool strokeFlashEnabled = false;
     float strokeFlashStrength = 1.0f;
+    QString strokeFlashColor = QStringLiteral("#FFFFFF");
     // 装饰粒子（Python plan_line_bursts 规划；空表兼容旧 IR）。
     struct FxBurst {
         QString kind;

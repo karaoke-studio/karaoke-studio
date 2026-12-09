@@ -184,11 +184,15 @@ class AnimationCardBody(QWidget):
         # 闪光的开关和强度占用同一字段，关闭时保留与羽化滑条对齐的操作位置。
         flash = QWidget()
         flash.setMinimumHeight(host._stroke_flash_strength.height())
-        flash_layout = QHBoxLayout(flash)
-        flash_layout.setContentsMargins(0, 0, 0, 0)
+        flash_column = QVBoxLayout(flash)
+        flash_column.setContentsMargins(0, 0, 0, 0)
+        flash_layout = QHBoxLayout()
+        flash_column.addLayout(flash_layout)
         flash_layout.setSpacing(6)
         flash_layout.addWidget(host._stroke_flash_check, 0, Qt.AlignmentFlag.AlignLeft)
         flash_layout.addWidget(host._stroke_flash_strength, 1)
+        self._flash_color_field = property_field("闪光颜色", host._stroke_flash_color_btn)
+        flash_column.addWidget(self._flash_color_field)
         flash_field = property_field("唱字闪光", flash)
         details_grid.add_widget(flash_field)
         feather_field = property_field("走字边界羽化", host._wipe_feather_control)
@@ -280,6 +284,7 @@ class AnimationCardBody(QWidget):
         self.shared_zoom.setVisible(not (forward_zoom or reverse_zoom))
         self.shared_zoom.set_summary(f"{h._zoom_pulse_peak_control.value()}% · {h._zoom_pulse_curve_combo.currentText()}")
         h._stroke_flash_strength.setVisible(h._stroke_flash_check.isChecked())
+        self._flash_color_field.setVisible(h._stroke_flash_check.isChecked())
         self._particles.fit_choices()
 
         details = [t("反向跟随") if h._reverse_karaoke_anim_combo.currentData() == "inherit"

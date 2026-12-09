@@ -33,7 +33,7 @@ _DRAW_FIELDS = frozenset('''
     ruby_glow_concentration_level ruby_glow_before_concentration_level
     ruby_shadow_offset_x ruby_shadow_offset_y ruby_shadow_before_offset_x
     ruby_shadow_before_offset_y ruby_shadow_blur_px ruby_shadow_spread_px
-    karaoke_anim reverse_karaoke_anim karaoke_stroke_flash stroke_flash_strength_pct
+    karaoke_anim reverse_karaoke_anim karaoke_stroke_flash stroke_flash_strength_pct stroke_flash_color
     scanline_enabled scanline_reverse_enabled scanline_forward_enabled
     scanline_width_px scanline_mode scanline_color scanline_role_name
     scanline_brightness_pct scanline_glow_px scanline_blend_mode wipe_feather_px

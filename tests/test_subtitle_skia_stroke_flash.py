@@ -120,6 +120,26 @@ def test_invalid_flash_ir_preserves_scene(binary, project, mutation):
     assert np.array_equal(before, after)
 
 
+def test_flash_color_changes_body_and_ruby_on_gpu_and_raster(binary, reading):
+    from test_subtitle_skia_outline_ruby import render_skia
+
+    track, style = reading
+    frames = []
+    for color in ("#FF0000", "#0000FF"):
+        ir = upper_ir(binary, (track, replace(style, karaoke_stroke_flash=True, stroke_flash_color=color)), 1)
+        line = ir["track"]["lines"][0]
+        assert line["stroke_flash_color"] == color
+        body_start = line["resolved_intervals"][0][0]
+        ruby_start = ir["skia_layout"]["lines"][0]["ruby_groups"][0]["units"][-1]["interval_ms"][0]
+        assert ruby_start >= max(pair[0] for pair in line["resolved_intervals"]) + 240
+        frames.append(render_skia(binary, ir, (body_start, ruby_start, ruby_start + 240)))
+    for red, blue in zip(*frames, strict=True):
+        for r, b in zip(red[:2], blue[:2], strict=True):
+            diff = premultiplied(r) - premultiplied(b)
+            assert np.any((diff[..., 0] > 50) & (diff[..., 2] < -50))
+        assert np.array_equal(red[-1], blue[-1])
+
+
 def test_ruby_flash_strength_after_body_pulse(binary, reading):
     """第二个注音的起唱晚于正文；只在正文闪光结束后取帧，隔离注音贡献。"""
     from test_subtitle_skia_outline_ruby import render_skia

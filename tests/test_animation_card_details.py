@@ -87,6 +87,7 @@ def test_open_card_summaries_follow_language_at_narrow_width(panel, monkeypatch,
         assert not card.section_edges.body.isVisible()
         summary = card.sing_details.summary.text()
         assert flash in summary and feather in summary
+        assert panel._stroke_flash_color_btn.accessibleName() == t("闪光颜色")
         assert card.sing_details.button.toolTip() == card.sing_details.button.accessibleDescription() == summary
         assert card.sing_details.button.accessibleName() == t("唱字细节")
         assert panel._section_tail_anim_combo.currentText() in card.section_edges.summary.text()
@@ -199,7 +200,9 @@ def test_sing_detail_control_layout_and_particle_variant(qtbot, panel, width, wi
             assert text_rect.width() >= combo.fontMetrics().horizontalAdvance(combo.currentText()), combo.currentText()
 
     assert variant.isVisible() and variant.currentData() == "twinkle"
-    assert not strength.isVisible()
+    color = panel._stroke_flash_color_btn
+    assert not strength.isVisible() and not color.isVisible()
+    assert color.color == "#FFFFFF"
 
     def check_layout():
         if wide:
@@ -221,12 +224,17 @@ def test_sing_detail_control_layout_and_particle_variant(qtbot, panel, width, wi
     qtbot.waitUntil(check_particle_labels)
     flash.click()
     qtbot.waitUntil(strength.isVisible)
+    assert color.isVisible()
+    color.colorEntered.emit("#5074FA")
+    assert color.color == "#5074FA"
+    saved = style_from_dict(style_to_dict(panel.subtitle_style))
+    assert saved.stroke_flash_color == "#5074FA"
     strength.setValue(68)
     assert panel.subtitle_style.karaoke_stroke_flash
     assert panel.subtitle_style.stroke_flash_strength_pct == 68
 
     def check_strength_layout():
-        for control in (reverse, particle, variant, flash, strength, feather):
+        for control in (reverse, particle, variant, flash, strength, color, feather):
             assert 0 <= bounds(control).left() and bounds(control).right() < viewport.width()
         if wide:
             assert bounds(strength).right() < bounds(feather).left()

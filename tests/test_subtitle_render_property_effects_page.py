@@ -23,6 +23,7 @@ class _Host:
     def __init__(self) -> None:
         self.updates: list[dict[str, object]] = []
         self._style = SimpleNamespace(
+            stroke_flash_color="#FFFFFF",
             volume_fill_color="#101010",
             volume_stroke_color="#202020",
             volume_overlay_fill_color="#303030",
@@ -99,6 +100,9 @@ class _Host:
         button = QPushButton(color)
         button.setObjectName(field)
         return button
+
+    _global_color_button = _color_button
+
 
 def test_grouped_animation_combos_categorize_and_filter_all_options(qapp) -> None:
     host = _Host()

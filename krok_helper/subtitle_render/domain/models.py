@@ -1473,8 +1473,10 @@ class Style:
     stroke_flash_strength_pct: int = 100
     """正文和注音共用的闪光不透明度百分比。"""
 
+    stroke_flash_color: str = "#FFFFFF"
+
     karaoke_stroke_flash: bool = False
-    """唱字描边闪光：每个字唱到的瞬间，描边以白色高亮短暂脉冲后回落。
+    """唱字描边闪光：每个字唱到的瞬间，描边以所选颜色短暂闪光后回落。
     可与任意唱字动画叠加；纯绘制参数，不参与布局推导。"""
 
     entry_fx: EntryFx = "none"

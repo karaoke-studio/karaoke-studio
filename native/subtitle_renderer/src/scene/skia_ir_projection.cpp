@@ -2,6 +2,7 @@
 #include "skia_ir_contract.h"
 #include "skia_lower_projection.h"
 #include "style_projection.h"
+#include "paint_projection.h"
 #include "line_layout_projection.h"
 #include "skia_particle_projection.h"
 #include "../protocol/render_config_parser.h"
@@ -413,6 +414,7 @@ RenderScene skiaSceneFromIr(const QJsonObject& ir, bool staticTitle) {
         line.karaokeAnimation = source.karaokeAnimation.toStdString();
         line.zoomPulseEnabled = source.zoomPulseEnabled;
         line.scanlineEnabled = source.scanlineEnabled;
+        line.strokeFlashColor = projectColor(source.strokeFlashColor, QStringLiteral("#FFFFFF"));
         line.strokeFlashStrength = source.strokeFlashStrength;
         line.strokeFlashEnabled = source.strokeFlashEnabled;
         line.lane = source.lane;

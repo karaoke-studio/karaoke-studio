@@ -877,12 +877,13 @@ class EffectsPropertyPageBuilder:
         )
         host._stroke_flash_check = caption(CheckBox("启用", section))
         bind(host._stroke_flash_check.setAccessibleName, "启用唱字闪光")
-        bind(host._stroke_flash_check.setToolTip, "每个字唱到的瞬间，描边沿字形轮廓闪白脉冲约 240ms 后回落；"
-            "正文与注音按各自的唱字时间闪光，强度 100% 为原正文亮度")
+        bind(host._stroke_flash_check.setToolTip, "正文和注音会在各自起唱时以所选颜色闪光，约 240 毫秒后淡出")
+        host._stroke_flash_color_btn = host._global_color_button("stroke_flash_color", host._style.stroke_flash_color)
+        bind(host._stroke_flash_color_btn.setAccessibleName, "闪光颜色")
         host._stroke_flash_strength = CanvasSliderSpinBox(self._spin_factory(0, 100, suffix=" %"))
         bind(host._stroke_flash_strength.setAccessibleName, "闪光强度")
         host._stroke_flash_strength.set_slider_range(0, 100)
-        bind(host._stroke_flash_strength.setToolTip, "闪光强度：0% 为透明，100% 为原正文亮度")
+        bind(host._stroke_flash_strength.setToolTip, "调节闪光强度，0% 为完全透明")
         host._stroke_flash_strength.valueChanged.connect(
             lambda value: host._update_style(stroke_flash_strength_pct=value)
         )

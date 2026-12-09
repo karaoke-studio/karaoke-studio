@@ -793,6 +793,7 @@ effect_styles = {
     'drip-glow': dict(entry_anim='char_drip', entry_lead_ms=600, karaoke_anim='utopia',
                       decoration_kind='glow', glow_before_radius_px=6, glow_after_radius_px=8,
                       ruby_decoration_kind='glow', ruby_glow_before_radius_px=4, ruby_glow_after_radius_px=5),
+    'colored-flash': dict(karaoke_stroke_flash=True, stroke_flash_color='#24B7DA', stroke_flash_strength_pct=75),
     'particle-image-band': dict(entry_anim='petal', exit_anim='note', entry_lead_ms=600, exit_fade_ms=600,
                                 karaoke_anim='utopia', sing_fx='flame', scanline_enabled=True,
                                 scanline_shape='image', scanline_mode='color', decoration_kind='glow',
@@ -966,6 +967,7 @@ if '--compare-export' in sys.argv:
         'faded-scanline-particles': {18: 300, 30: 500, 57: 950, 105: 1750},
         'petal-sparkle': {18: 300, 57: 950, 108: 1800},
         'petal-ripple': {18: 300, 57: 950, 108: 1800},
+        'colored-flash': {24: 400, 27: 450, 40: 667},
         'particle-image-band': {18: 300, 33: 550, 48: 800, 93: 1550, 105: 1750},
         'band-motion': {24: 400, 48: 800, 90: 1500, 93: 1550},
         'vertical-petals': {12: 200, 60: 1000, 81: 1350},
@@ -1013,7 +1015,7 @@ if '--compare-export' in sys.argv:
         process = stack.enter_context(SkiaRendererProcess(binary, selection=selection))
         process.configure(track, style, width=640, height=360, fps=60, duration_ms=2000, extra_tracks=extra_tracks)
         preview_reference = process
-        if vertical_effect or effect in {'band-motion', 'particle-image-band', 'petal-sparkle', 'petal-ripple',
+        if vertical_effect or effect in {'band-motion', 'colored-flash', 'particle-image-band', 'petal-sparkle', 'petal-ripple',
                                         'faded-scanline-particles', 'drip-glow', 'linear-color', 'inverse-grunge',
                                         'inverse-grunge-custom', 'shadow-material', 'crumpled_foil', 'satin', 'flowing_ice', 'lava_embers',
                                         'water_surface', 'directional_blur', 'starburst', 'starburst-twinkle', 'cute-slow', 'cute-fast'}:
@@ -1163,7 +1165,7 @@ def test_cute_lyrics_match_preview_and_export(qml_dir, tmp_path, speed):
                                      'vertical-band-notes', 'vertical-sweep-particles', 'vertical-reverse-sweep-particles',
                                      'vertical-motion-sweep-particles', 'vertical-outlined-particles',
                                      'vertical-multi-sweep', 'vertical-decorated-particles', 'vertical-no-wipe-particles',
-                                     'particle-image-band', 'petal-sparkle', 'petal-ripple', 'faded-scanline-particles',
+                                     'colored-flash', 'particle-image-band', 'petal-sparkle', 'petal-ripple', 'faded-scanline-particles',
                                      'drip-glow', 'inverse-grunge', 'inverse-grunge-custom',
                                      'crumpled_foil', 'satin', 'flowing_ice', 'lava_embers', 'water_surface',
                                      'directional_blur', 'starburst', 'starburst-twinkle'],
@@ -1175,7 +1177,7 @@ def test_cute_lyrics_match_preview_and_export(qml_dir, tmp_path, speed):
                               'vertical-band-notes', 'vertical-sweep-particles', 'vertical-reverse-sweep-particles',
                               'vertical-motion-sweep-particles', 'vertical-outlined-particles',
                               'vertical-multi-sweep', 'vertical-decorated-particles', 'vertical-no-wipe-particles',
-                              'particle-image-band', 'petal-sparkle', 'petal-ripple', 'faded-scanline-particles',
+                              'colored-flash', 'particle-image-band', 'petal-sparkle', 'petal-ripple', 'faded-scanline-particles',
                               'drip-glow', 'inverse-grunge', 'inverse-grunge-custom',
                               'crumpled_foil', 'satin', 'flowing_ice', 'lava_embers', 'water_surface',
                               'directional_blur', 'starburst', 'starburst-twinkle'])

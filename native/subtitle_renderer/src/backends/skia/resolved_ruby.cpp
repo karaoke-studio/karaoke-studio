@@ -608,6 +608,7 @@ std::vector<::subtitle::skia::ResolvedRubyGroup> resolvedSkiaRubyGroups(
             // 使用每个读音自己的最终起唱时间，描边尺寸随注音字体缩放。
             if (line.strokeFlashEnabled) {
                 glyph.strokeFlashWidth = ::subtitle::skia::strokeFlashBaseWidth(paint.rubyFontSize, innerWidth);
+                glyph.strokeFlashColor = line.strokeFlashColor;
                 glyph.strokeFlashStrength = line.strokeFlashStrength;
             }
             if (affineComposition) {

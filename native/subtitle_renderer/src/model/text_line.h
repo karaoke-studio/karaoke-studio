@@ -1,6 +1,7 @@
 #pragma once
 
 #include "glyph_resources.h"
+#include "paint_types.h"
 #include "particle_types.h"
 #include "wipe_point.h"
 #include <memory>
@@ -126,6 +127,7 @@ struct TextLine {
     // 唱字描边闪光：与唱字档位正交；时间锚 = 字符唱字起点，240ms 白色脉冲。
     bool strokeFlashEnabled = false;
     float strokeFlashStrength = 1.0f;
+    RgbaColor strokeFlashColor;
     // 装饰粒子（见 ParticleBurst）；空表兼容旧 IR。
     std::vector<ParticleBurst> bursts;
     std::vector<DisplayWindow> displayWindows;

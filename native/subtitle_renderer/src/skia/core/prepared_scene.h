@@ -58,6 +58,7 @@ private:
         std::shared_ptr<const PreparedBitmapGuide> bitmap;
         int bodyPaintIndex = -1;
         float strokeFlashStrength = 1.f;
+        krok::subtitle::native::RgbaColor strokeFlashColor;
     };
     struct Line {
         std::vector<Cell> cells;

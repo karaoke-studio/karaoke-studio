@@ -1313,6 +1313,7 @@ class PropertyPanel(QWidget):
         等输入控件，避免切页瞬间改写用户正在编辑的数值。
         """
         self._scanline_color_btn.set_color(self._style.scanline_color)
+        self._stroke_flash_color_btn.set_color(self._style.stroke_flash_color)
         fields = PARTICLE_TARGET_FIELDS.get(self._fx_target, {})
         self._fx_color_btn.set_color(
             getattr(self._style, fields.get("color", "fx_particle_color"), "#FFFFFF")
@@ -1698,6 +1699,7 @@ class PropertyPanel(QWidget):
                 bool(getattr(self._style, "karaoke_stroke_flash", False))
             )
             self._stroke_flash_strength.setValue(self._style.stroke_flash_strength_pct)
+            self._stroke_flash_color_btn.set_color(self._style.stroke_flash_color)
             self._stroke_flash_strength.setEnabled(self._style.karaoke_stroke_flash)
             self._fx_sing_combo.setCurrentIndex(
                 max(
@@ -7626,6 +7628,8 @@ class PropertyPanel(QWidget):
                 "post_filter_param_pct",
             }.intersection(changes):
                 self._sync_post_filter_controls()
+            if "stroke_flash_color" in changes:
+                self._stroke_flash_color_btn.set_color(self._style.stroke_flash_color)
             if "scanline_color" in changes:
                 # 扫字线颜色不在方案/指示灯的再同步集合里：选色后按钮必须
                 # 立即回显新值（宿主回流 set_style 会走等值快路径跳过）。
