@@ -4325,6 +4325,9 @@ class SubtitleRenderWindow(QWidget):
         self._tracks_view.volumeHostEdited.connect(
             self._on_volume_host_edited
         )
+        self._tracks_view.volumeDurationEdited.connect(
+            self._on_volume_duration_edited
+        )
         self._tracks_view.litHostEdited.connect(
             self._on_lit_host_edited
         )
@@ -8357,6 +8360,34 @@ class SubtitleRenderWindow(QWidget):
         self._register_head_override_edit(
             "volume_host", track_index, (int(line_index),), (old_value,), (new_value,)
         )
+
+    def _on_volume_duration_edited(
+        self, track_index: int, line_index: int, old_value: object, new_value: object
+    ) -> None:
+        """字幕轨道拖动或双击修改音量柱逐行时长：入撤销栈 + 刷新预览 + 标脏。"""
+        if self._track_by_index(track_index) is None:
+            return
+        self._undo_stack.append(
+            ("volume_duration", track_index, (int(line_index),), (old_value,), (new_value,))
+        )
+        del self._undo_stack[:-_UNDO_STACK_LIMIT]
+        self._redo_stack.clear()
+        self._refresh_after_display_edit(track_index)
+
+    def _restore_volume_duration_rows(
+        self, track_index: int, rows: object, values: object
+    ) -> bool:
+        track = self._track_by_index(track_index)
+        if track is None or not isinstance(rows, tuple) or not isinstance(values, tuple):
+            return False
+        if len(rows) != len(values) or any(not 0 <= row < len(track.lines) for row in rows):
+            return False
+        for row, value in zip(rows, values):
+            track.lines[row].volume_duration_override_ms = (
+                None if value is None else max(0, min(int(value), 60_000))
+            )
+        self._refresh_after_display_edit(track_index)
+        return True
 
     def _on_lit_host_edited(
         self, track_index: int, line_index: int, old_value: object, new_value: object

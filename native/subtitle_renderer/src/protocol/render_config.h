@@ -106,6 +106,7 @@ struct TimingLine {
     // on/off per line, so each side gates on its own flag. Absent field
     // parses as the signalHead value to keep legacy per-line IRs identical.
     bool volumeHead = false;
+    std::optional<int> volumeDurationOverrideMs;
     bool litHead = false;
     // 「真一组」渐变带正文侧拓宽闸门：音量柱 auto/role 且装饰源与正文
     // 第一角色同源（auto 或 role 悬空回退）+ 段首行 + 非 RTL。configure

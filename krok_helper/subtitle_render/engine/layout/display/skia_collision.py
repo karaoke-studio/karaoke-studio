@@ -45,7 +45,15 @@ class SkiaCollisionGeometry:
         basis = auto_appearance_basis(style, track) if heads else None
         self.volume_styles = tuple(resolve_volume_appearance(s, auto_basis=basis) if i in heads else None
                                    for i, s in enumerate(self.styles))
-        self.volume_widths = tuple(self._volume_width(s) if s is not None else 0 for s in self.volume_styles)
+        self.volume_widths = tuple(
+            self._volume_width(
+                s,
+                duration_override_ms=getattr(track.lines[i], "volume_duration_override_ms", None),
+            )
+            if s is not None
+            else 0
+            for i, s in enumerate(self.volume_styles)
+        )
         anchors = None
         if any(self.volume_widths) or any(local.visual_anchor for local in self.locals):
             anchors = tuple(self._horizontal_anchor(i) for i in range(len(self.locals)))
@@ -58,14 +66,18 @@ class SkiaCollisionGeometry:
         self.cache = {}
 
     @staticmethod
-    def _volume_width(style):
+    def _volume_width(style, *, duration_override_ms=None):
         independent = style.volume_enabled
         if style.vertical or not (independent or (style.lit_enabled and style.lit_style == 'volume')):
             return 0
-        duration = style.volume_duration_ms if independent else style.signals_duration_ms
-        waiting = style.volume_waiting_time_ms if independent else style.lit_waiting_time_ms
-        if duration <= max(waiting, 0):
-            return 0
+        if duration_override_ms is not None:
+            if int(duration_override_ms) <= 0:
+                return 0
+        else:
+            duration = style.volume_duration_ms if independent else style.signals_duration_ms
+            waiting = style.volume_waiting_time_ms if independent else style.lit_waiting_time_ms
+            if duration <= max(waiting, 0):
+                return 0
         count = min(max(int(style.volume_column_count), 1), 16)
         spacing = max(int(style.volume_column_spacing), 0)
         stroke = style.volume_stroke_width if independent else style.lit_stroke_width

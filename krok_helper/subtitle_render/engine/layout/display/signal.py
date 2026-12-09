@@ -177,13 +177,27 @@ def signal_host_context(
     return (volume_heads or frozenset()) | (lit_heads or frozenset())
 
 
-def volume_prefix_ms(style: Style) -> int:
+def volume_prefix_ms(
+    style: Style, *, duration_override_ms: int | None = None
+) -> int:
     """Part of the volume clock before the first sung element (including a guide)."""
     if style.volume_enabled:
-        duration, wait, offset = style.volume_duration_ms, style.volume_waiting_time_ms, style.volume_time_offset_ms
+        duration, wait, offset = (
+            style.volume_duration_ms,
+            style.volume_waiting_time_ms,
+            style.volume_time_offset_ms,
+        )
     else:
-        duration, wait, offset = style.signals_duration_ms, style.lit_waiting_time_ms, style.lit_time_offset_ms
-    active = duration - max(wait, 0)
+        duration, wait, offset = (
+            style.signals_duration_ms,
+            style.lit_waiting_time_ms,
+            style.lit_time_offset_ms,
+        )
+    active = (
+        max(int(duration_override_ms), 0)
+        if duration_override_ms is not None
+        else duration - max(wait, 0)
+    )
     return max(active - offset, 0) if active > 0 else 0
 
 
@@ -191,8 +205,15 @@ def volume_prefixes(track: TimingTrack, style: Style) -> dict[int, int]:
     heads = volume_signal_head_context(track, style)
     if not heads:
         return {}
-    length = volume_prefix_ms(style)
-    return dict.fromkeys(heads, length) if length else {}
+    result: dict[int, int] = {}
+    for index in heads:
+        if not 0 <= index < len(track.lines):
+            continue
+        override = getattr(track.lines[index], "volume_duration_override_ms", None)
+        length = volume_prefix_ms(style, duration_override_ms=override)
+        if length > 0:
+            result[index] = length
+    return result
 
 
 def signal_lead_in_ms(
@@ -200,6 +221,7 @@ def signal_lead_in_ms(
     *,
     volume_host: bool = True,
     lit_host: bool = True,
+    volume_duration_override_ms: int | None = None,
 ) -> int:
     """How far before singing a configured signal must become visible.
 
@@ -214,7 +236,9 @@ def signal_lead_in_ms(
     """
     leads = []
     if volume_host and _volume_module_active(style):
-        leads.append(volume_prefix_ms(style))
+        leads.append(
+            volume_prefix_ms(style, duration_override_ms=volume_duration_override_ms)
+        )
     if lit_host and _shape_lamp_active(style):
         leads.append(
             max(
@@ -246,6 +270,11 @@ def signal_host_lead_map(
             style,
             volume_host=volume_heads is not None and index in volume_heads,
             lit_host=lit_heads is not None and index in lit_heads,
+            volume_duration_override_ms=(
+                getattr(track.lines[index], "volume_duration_override_ms", None)
+                if 0 <= index < len(track.lines)
+                else None
+            ),
         )
         for index in hosts
     }

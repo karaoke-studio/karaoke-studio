@@ -102,6 +102,7 @@ struct TextLine {
     bool signalHead = false;
     // 分模块宿主旗标（协议注释见 render_config.h）：柱组/形状灯各自门控。
     bool volumeHead = false;
+    std::optional<int> volumeDurationOverrideMs;
     bool litHead = false;
     // 「真一组」渐变带正文侧拓宽闸门（协议注释见 render_config.h）。
     bool signalBandJoin = false;

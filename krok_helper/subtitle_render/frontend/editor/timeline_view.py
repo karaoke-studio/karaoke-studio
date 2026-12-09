@@ -63,7 +63,11 @@ from qfluentwidgets import (
 
 from krok_helper.qfluent_compat import hide_fluent_tooltip, show_fluent_tooltip
 from krok_helper.qt_ui_font import windows_ui_font
-from krok_helper.subtitle_render.engine.layout.display.signal import volume_prefixes
+from krok_helper.subtitle_render.engine.layout.display.signal import (
+    volume_prefix_ms as _resolve_volume_prefix_ms,
+    volume_prefixes,
+    volume_signal_head_context,
+)
 from krok_helper.subtitle_render.engine.layout.display.skia_diagnostics import utopia_timing_key
 from krok_helper.subtitle_render.engine.layout.display.timeline_display import (
     TimelineDisplay,
@@ -103,6 +107,9 @@ _HANDLE_MIN_W = 12
 
 _VOLUME_EDGE_HIT_PX = 6.0
 """音量柱块左边缘的鼠标命中半径（像素）。"""
+
+_VOLUME_DURATION_MAX_MS = 60_000
+"""逐行音量柱倒数时长上限（毫秒），与全局「持续时间」控件一致。"""
 
 _MARGIN_MS_MAX = 5_999_990
 """余量输入上限（毫秒），约 100 分钟；与解析器的钳制上限一致。"""
@@ -216,6 +223,7 @@ def _line_block(
     time_offset_ms: int = 0,
     utopia_windows: dict[int, tuple] | None = None,
     volume_prefix_ms: int = 0,
+    is_volume_host: bool = False,
 ) -> Optional[LineBlock]:
     """``utopia_windows`` holds the Utopia cell windows Skia measured; without
     them the block keeps the source intervals."""
@@ -235,11 +243,14 @@ def _line_block(
     )
     cells = cells or _raw_char_cells(line, end_ms, time_offset_ms)
     volume_cell = None
-    if volume_prefix_ms:
+    if volume_prefix_ms > 0:
         end = timing_line_start_ms(line) + time_offset_ms
         start = max(0, end - volume_prefix_ms)
         if start < end:
             volume_cell = CharCell("", start, end)
+    elif is_volume_host and getattr(line, "volume_duration_override_ms", None) == 0:
+        end = timing_line_start_ms(line) + time_offset_ms
+        volume_cell = CharCell("", end, end)
     return LineBlock(
         volume_cell=volume_cell,
         line_index=line_index,
@@ -275,11 +286,24 @@ def build_lanes(
         measured = (
             utopia_windows[track_index] if track_index < len(utopia_windows) else None
         )
-        prefixes = volume_prefixes(track, style_for_track(style, track)) if style is not None else {}
+        track_style = style_for_track(style, track) if style is not None else None
+        prefixes = volume_prefixes(track, track_style) if track_style is not None else {}
+        volume_heads = (
+            volume_signal_head_context(track, track_style) or frozenset()
+            if track_style is not None
+            else frozenset()
+        )
         blocks = []
         for index, line in enumerate(track.lines):
             block = _line_block(
-                line, index, style, track.rubies, time_offset_ms, measured, prefixes.get(index, 0)
+                line,
+                index,
+                style,
+                track.rubies,
+                time_offset_ms,
+                measured,
+                prefixes.get(index, 0),
+                is_volume_host=index in volume_heads,
             )
             if block is not None:
                 blocks.append(block)
@@ -328,6 +352,10 @@ class TrackTimelineView(QWidget):
     """用户右键设置音量柱特效挂载行覆盖：
     ``(轨道序号, 行索引, 旧覆盖 None/True/False, 新覆盖)``。新值已写在
     ``volume_head_override`` 上；宿主入撤销栈并按行级标记刷新。"""
+    volumeDurationEdited = Signal(int, int, object, object)
+    """用户拖动或双击音量柱块修改逐行倒数时长覆盖：
+    ``(轨道序号, 行索引, 旧覆盖 int|None, 新覆盖 int|None)``。新值已写在
+    ``volume_duration_override_ms`` 上；宿主入撤销栈并刷新预览。"""
     litHostEdited = Signal(int, int, object, object)
     """用户右键设置指示灯特效挂载行覆盖：语义同 ``volumeHostEdited``。"""
 
@@ -370,7 +398,7 @@ class TrackTimelineView(QWidget):
         self._margin_edit: Optional[LineEdit] = None
         self._margin_label: Optional[BodyLabel] = None
         self._margin_reset_btn: Optional[PushButton] = None
-        self._margin_editor_context: Optional[tuple[int, LineBlock, str, tuple]] = None
+        self._margin_editor_context: Optional[tuple[int, LineBlock, str, object]] = None
         self._lanes_pixmap: Optional[QPixmap] = None
         self._pixmap_key: Optional[tuple] = None
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
@@ -901,7 +929,11 @@ class TrackTimelineView(QWidget):
         top = strip.top() + 2
         height = strip.height() - 4
 
-        if block.volume_cell is not None and show_ms >= block.volume_cell.start_ms:
+        if (
+            block.volume_cell is not None
+            and block.volume_cell.start_ms < block.volume_cell.end_ms
+            and show_ms >= block.volume_cell.start_ms
+        ):
             # 上屏落在倒数内（或恰好倒数起点）时隐藏入场把手，由音量柱左边缘承担调整。
             left_rect: Optional[QRectF] = None
         else:
@@ -936,16 +968,103 @@ class TrackTimelineView(QWidget):
         self._set_display_start_override(lane_index, block, ms)
         self.update()
 
+    def _volume_time_offset_ms(self, lane_index: int) -> int:
+        track = self._track_refs[lane_index]
+        track_style = style_for_track(self._style, track)
+        return (
+            int(track_style.volume_time_offset_ms)
+            if track_style.volume_enabled
+            else int(track_style.lit_time_offset_ms)
+        )
+
+    def _effective_volume_duration_ms(self, lane_index: int, block: LineBlock) -> int:
+        track = self._track_refs[lane_index]
+        line = track.lines[block.line_index]
+        override = getattr(line, "volume_duration_override_ms", None)
+        if override is not None:
+            return max(int(override), 0)
+        track_style = style_for_track(self._style, track)
+        if track_style.volume_enabled:
+            return max(
+                int(track_style.volume_duration_ms)
+                - max(int(track_style.volume_waiting_time_ms), 0),
+                0,
+            )
+        return max(
+            int(track_style.signals_duration_ms)
+            - max(int(track_style.lit_waiting_time_ms), 0),
+            0,
+        )
+
+    def _line_volume_duration_override(
+        self, lane_index: int, line_index: int
+    ) -> Optional[int]:
+        line = self._track_refs[lane_index].lines[line_index]
+        value = getattr(line, "volume_duration_override_ms", None)
+        return None if value is None else max(int(value), 0)
+
     def _apply_volume_edge_drag(
         self, lane_index: int, block: LineBlock, x: float
     ) -> None:
-        """拖音量柱左边缘：修改上屏时刻，范围限制在 [倒数起点, 开唱时刻]。"""
+        """拖音量柱左边缘：修改本行音量柱持续时间覆盖，保留倒数前的前置等待时间。"""
         volume = block.volume_cell
         if volume is None:
             return
-        ms = max(volume.start_ms, min(self._ms_for_x(x), volume.end_ms))
-        self._set_display_start_override(lane_index, block, ms)
+        sing_start = volume.end_ms
+        ms = min(self._ms_for_x(x), sing_start)
+        if ms >= sing_start:
+            new_duration = 0
+        else:
+            offset = self._volume_time_offset_ms(lane_index)
+            new_duration = max(
+                0, min((sing_start - ms) + offset, _VOLUME_DURATION_MAX_MS)
+            )
+        self._set_volume_duration_override(lane_index, block, new_duration)
         self.update()
+
+    def _set_volume_duration_override(
+        self, lane_index: int, block: LineBlock, duration_ms: Optional[int]
+    ) -> None:
+        track = self._track_refs[lane_index]
+        line = track.lines[block.line_index]
+        clamped = (
+            None
+            if duration_ms is None
+            else max(0, min(int(duration_ms), _VOLUME_DURATION_MAX_MS))
+        )
+        old_block = next(
+            (
+                item
+                for item in self._lanes[lane_index].blocks
+                if item.line_index == block.line_index
+            ),
+            block,
+        )
+        old_countdown = (
+            old_block.volume_cell.start_ms
+            if old_block.volume_cell is not None
+            else old_block.start_ms
+        )
+        line.volume_duration_override_ms = clamped
+        track_style = style_for_track(self._style, track)
+        new_prefix = _resolve_volume_prefix_ms(
+            track_style, duration_override_ms=clamped
+        )
+        sing_start = timing_line_start_ms(line) + self._timing_display_offset_ms
+        new_countdown = max(0, sing_start - new_prefix) if new_prefix > 0 else sing_start
+        if (
+            line.display_start_override_ms is None
+            and lane_index < len(self._windows)
+            and block.line_index in self._windows[lane_index]
+        ):
+            old_show, hide = self._windows[lane_index][block.line_index]
+            if old_show < old_countdown:
+                lead = old_countdown - old_show
+                new_show = max(0, new_countdown - lead)
+            else:
+                new_show = max(0, min(old_show, new_countdown))
+            self._windows[lane_index][block.line_index] = (new_show, hide)
+        self._rebuild_lanes()
 
     def _update_block_visible_start(
         self, lane_index: int, line_index: int, visible_start_ms: int | None
@@ -1030,13 +1149,16 @@ class TrackTimelineView(QWidget):
         editor_mode = mode if mode is not None else ("entry" if entry else "exit")
         show_ms, hide_ms = self._selected_window(lane_index, block)
         if editor_mode == "volume":
-            span = self._volume_visible_span(lane_index, block)
-            value = max(span[1] - span[0], 0) if span is not None else 0
+            value = self._effective_volume_duration_ms(lane_index, block)
+            old_values: object = self._line_volume_duration_override(
+                lane_index, block.line_index
+            )
         elif editor_mode == "entry":
             value = max(block.start_ms - show_ms, 0)
+            old_values = self._line_override_values(lane_index, block.line_index)
         else:
             value = max(hide_ms - block.end_ms, 0)
-        old_values = self._line_override_values(lane_index, block.line_index)
+            old_values = self._line_override_values(lane_index, block.line_index)
 
         if self._margin_editor is None:
             frame = CardWidget(self)
@@ -1087,7 +1209,7 @@ class TrackTimelineView(QWidget):
             if editor_mode == "volume":
                 bind(
                     self._margin_label.setToolTip,
-                    "输入格式自动识别：整数按音量柱显示毫秒数（2500 = 开唱前显示 2500ms）；时间写法按期望的绝对上屏时刻（1.5 或 0:01.5 = 00:01.500），限制在倒数起点到开唱之间。",
+                    "输入格式自动识别：整数按本行音量柱持续毫秒数（2500 = 开唱前倒数 2500ms）；时间写法按期望的倒数起点时刻（1.5 或 0:01.5 = 00:01.500），不早于 0 且不晚于开唱；前置等待时间自动保留。",
                 )
             else:
                 bind(
@@ -1097,10 +1219,20 @@ class TrackTimelineView(QWidget):
         self._margin_editor_context = (lane_index, block, editor_mode, old_values)
         if self._margin_reset_btn is not None:
             # 该侧已是自动时没有可恢复的覆盖，禁用按钮作提示
-            is_entry_side = editor_mode in ("entry", "volume")
-            self._margin_reset_btn.setEnabled(
-                old_values[0 if is_entry_side else 1] is not None
-            )
+            if editor_mode == "volume":
+                bind(
+                    self._margin_reset_btn.setToolTip,
+                    "清除本行的音量柱时长覆盖，恢复跟随全局音量柱持续时间",
+                )
+                self._margin_reset_btn.setEnabled(old_values is not None)
+            else:
+                bind(
+                    self._margin_reset_btn.setToolTip,
+                    "清除本侧的手动覆盖，恢复按全局提前入场 / 延迟退场自动计算",
+                )
+                self._margin_reset_btn.setEnabled(
+                    old_values[0 if editor_mode == "entry" else 1] is not None
+                )
         self._margin_edit.blockSignals(True)
         self._margin_edit.setText(str(int(value)))
         self._margin_edit.blockSignals(False)
@@ -1134,17 +1266,28 @@ class TrackTimelineView(QWidget):
             if volume is None:
                 self._hide_margin_editor()
                 return
-            countdown_start = volume.start_ms
             sing_start = volume.end_ms
-            countdown_len = max(sing_start - countdown_start, 0)
             if ":" in text or "." in text:
-                target_ms = max(countdown_start, min(value_ms, sing_start))
+                target_start_ms = min(value_ms, sing_start)
+                if target_start_ms >= sing_start:
+                    new_duration = 0
+                else:
+                    offset = self._volume_time_offset_ms(lane_index)
+                    new_duration = max(
+                        0,
+                        min((sing_start - target_start_ms) + offset, _VOLUME_DURATION_MAX_MS),
+                    )
             else:
-                duration = max(0, min(value_ms, countdown_len))
-                target_ms = sing_start - duration
-            self._set_display_start_override(lane_index, block, target_ms)
+                new_duration = max(0, min(value_ms, _VOLUME_DURATION_MAX_MS))
+            self._set_volume_duration_override(lane_index, block, new_duration)
             self.update()
-        elif ":" in text or "." in text:
+            self._hide_margin_editor()
+            if new_duration != old_values:
+                self.volumeDurationEdited.emit(
+                    lane_index, block.line_index, old_values, new_duration
+                )
+            return
+        if ":" in text or "." in text:
             # 时间写法 = 期望的绝对上屏/消失时刻，按演唱区间自动反算余量；
             # 入场不晚于开始走字、退场不早于走字结束（与拖把手同一钳制）。
             if editor_mode == "entry":
@@ -1172,10 +1315,19 @@ class TrackTimelineView(QWidget):
         if self._margin_editor_context is None:
             return
         lane_index, block, editor_mode, old_values = self._margin_editor_context
-        is_entry_side = editor_mode in ("entry", "volume")
         track = self._track_refs[lane_index]
         if not 0 <= block.line_index < len(track.lines):
             return
+        if editor_mode == "volume":
+            self._set_volume_duration_override(lane_index, block, None)
+            self._hide_margin_editor()
+            self.update()
+            if old_values is not None:
+                self.volumeDurationEdited.emit(
+                    lane_index, block.line_index, old_values, None
+                )
+            return
+        is_entry_side = editor_mode == "entry"
         line = track.lines[block.line_index]
         if is_entry_side:
             line.display_start_override_ms = None
@@ -1750,10 +1902,12 @@ class TrackTimelineView(QWidget):
             lane_index, block = volume_edge
             self._selected = (lane_index, block.line_index)
             self.lineSelected.emit(lane_index, block.line_index)
-            old_values = self._line_override_values(lane_index, block.line_index)
+            old_duration = self._line_volume_duration_override(
+                lane_index, block.line_index
+            )
             span = self._volume_visible_span(lane_index, block)
             anchor_ms = span[0] if span is not None else block.start_ms
-            self._drag = ("volume_edge", lane_index, block, old_values, anchor_ms)
+            self._drag = ("volume_edge", lane_index, block, old_duration, anchor_ms)
             hide_fluent_tooltip(parent=self)
             self.update()
             event.accept()
@@ -2089,7 +2243,16 @@ class TrackTimelineView(QWidget):
         return line.display_start_override_ms, line.display_end_override_ms
 
     def mouseReleaseEvent(self, event) -> None:  # noqa: N802 — Qt override
-        if self._drag is not None and self._drag[0] in ("lead", "tail", "volume_edge"):
+        if self._drag is not None and self._drag[0] == "volume_edge":
+            _mode, lane_index, block, old_duration, _anchor_ms = self._drag
+            new_duration = self._line_volume_duration_override(
+                lane_index, block.line_index
+            )
+            if new_duration != old_duration:
+                self.volumeDurationEdited.emit(
+                    lane_index, block.line_index, old_duration, new_duration
+                )
+        elif self._drag is not None and self._drag[0] in ("lead", "tail"):
             # 拖动结束才通知宿主刷新预览，避免拖动中反复重渲染
             _mode, lane_index, block, old_values, _anchor_ms = self._drag
             new_values = self._line_override_values(lane_index, block.line_index)

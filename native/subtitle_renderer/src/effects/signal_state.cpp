@@ -168,13 +168,43 @@ ShapeSignalState shapeSignalState(
     return shapeSignalState(shapeSignalClock(lineStartMs, style), tMs);
 }
 
-VolumeSignalClock volumeSignalClock(int lineStartMs, const TextStyle &style) {
+VolumeSignalClock volumeSignalClock(
+    int lineStartMs,
+    const TextStyle &style,
+    std::optional<int> activeDurationOverrideMs
+) {
     const int duration = std::max(style.volumeEnabled ? style.volumeDurationMs : style.signalsDurationMs, 0);
     const int wait = style.volumeEnabled ? style.volumeWaitingTimeMs : style.litWaitingTimeMs;
     const int offset = style.volumeEnabled ? style.volumeTimeOffsetMs : style.litTimeOffsetMs;
-    return {std::clamp(style.volumeColumnCount, 1, 16), std::max(duration - std::max(wait, 0), 0),
-            std::int64_t(lineStartMs) + offset, std::max(style.volumeFlashTimes, 0),
-            std::max(style.volumeFlashDurationRatio, 0.f), style.volumeTransitionRatioPct};
+    const int baseActive = std::max(duration - std::max(wait, 0), 0);
+    const int count = std::clamp(style.volumeColumnCount, 1, 16);
+    const int baseFlashes = std::max(style.volumeFlashTimes, 0);
+    const float baseFlashRatio = std::max(style.volumeFlashDurationRatio, 0.f);
+    if (!activeDurationOverrideMs.has_value()) {
+        return {count, baseActive, std::int64_t(lineStartMs) + offset,
+                baseFlashes, baseFlashRatio, style.volumeTransitionRatioPct};
+    }
+    const int active = std::max(*activeDurationOverrideMs, 0);
+    int flashes = baseFlashes;
+    float flashRatio = baseFlashRatio;
+    if (active > 0 && baseActive > 0 && baseFlashes > 0 && baseFlashRatio > 0.f) {
+        const float baseFill = static_cast<float>(baseActive)
+            / (static_cast<float>(baseFlashes) * baseFlashRatio + 1.0f);
+        const float baseFlash = std::max(static_cast<float>(baseActive) - baseFill, 0.0f);
+        const float basePerFlash = baseFlash / static_cast<float>(baseFlashes);
+        const float newFlash = std::max(static_cast<float>(active) - baseFill, 0.0f);
+        if (newFlash <= 0.0f) {
+            flashes = 0;
+            flashRatio = 0.0f;
+        } else {
+            flashes = std::max(
+                1, static_cast<int>(std::lround(newFlash / std::max(basePerFlash, 1.0f)))
+            );
+            flashRatio = newFlash / (baseFill * static_cast<float>(flashes));
+        }
+    }
+    return {count, active, std::int64_t(lineStartMs) + offset,
+            flashes, flashRatio, style.volumeTransitionRatioPct};
 }
 
 VolumeSignalState volumeSignalState(const VolumeSignalClock &clock, int tMs) {

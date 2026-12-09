@@ -405,6 +405,7 @@ RenderScene skiaSceneFromIr(const QJsonObject& ir, bool staticTitle) {
         TextLine line;
         line.litHead = source.litHead;
         line.volumeHead = source.volumeHead;
+        line.volumeDurationOverrideMs = source.volumeDurationOverrideMs;
         line.signalBandJoin = source.signalBandJoin;
         line.wipeReverse = source.wipeReverse;
         line.entryAnimation = source.entryAnimation.toStdString();

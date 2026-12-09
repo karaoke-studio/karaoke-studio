@@ -116,9 +116,12 @@ def test_volume_bar_edge_drag_double_click_clamping_restore_and_undo(qapp):
     from krok_helper.subtitle_render.engine.layout.display.schedule import (
         single_line_display_windows,
     )
+    from krok_helper.subtitle_render.frontend.editor.edit_history import undo_edit
     from krok_helper.subtitle_render.frontend.editor.timeline_view import (
         _volume_bar_tooltip,
     )
+    from krok_helper.subtitle_render.project.load import apply_track_project_data
+    from krok_helper.subtitle_render.project.session import _track_project_data
 
     line0 = TimingLine(
         chars=[TimingChar("あ", 1000), TimingChar("い", 2000)],
@@ -126,29 +129,31 @@ def test_volume_bar_edge_drag_double_click_clamping_restore_and_undo(qapp):
         volume_head_override=False,
     )
     line1 = TimingLine(
-        chars=[TimingChar("か", 6000), TimingChar("き", 7000)],
-        end_ms=8000,
+        chars=[TimingChar("か", 7000), TimingChar("き", 8000)],
+        end_ms=9000,
         volume_head_override=True,
     )
     track = TimingTrack(lines=[line0, line1])
-    style = Style(volume_enabled=True, volume_duration_ms=3000, line_lead_in_ms=500)
+    style = Style(volume_enabled=True, volume_duration_ms=3000, line_lead_in_ms=1000)
     view = TrackTimelineView()
     view.resize(900, 180)
     view.set_style(style)
     view.set_tracks([("T1", track)])
     view.set_duration(12_000)
-    # Auto-squeezed display start inside the 3000..6000 countdown (at 4200).
-    windows = {0: (500, 4100), 1: (4200, 9000)}
+    # Spacious display window: line1 enters at 3000 (1000ms static wait before
+    # 4000..7000 countdown), dashed entry handle covers 3000..4000.
+    windows = {0: (0, 4100), 1: (3000, 10000)}
     view.set_display_windows([windows])
 
     _, rect = view._lane_geometry()[0]
     cy = rect.center().y()
     line0_block, line1_block = view._lanes[0].blocks
 
-    # Character priority: even if line1's volume bar is dragged into line0's
-    # singing span (3000..4000), clicking line0's character hits line0 first.
-    line1.display_start_override_ms = 3000
-    view.set_display_windows([{0: (500, 4100), 1: (3000, 9000)}])
+    # Character priority: even if line1's volume bar overlaps line0's singing
+    # span (3000..4000), clicking line0's character hits line0 first.
+    line1.volume_duration_override_ms = 4000
+    view.refresh_tracks()
+    view.set_display_windows([{0: (0, 4100), 1: (2000, 10000)}])
     hit_lane, hit_block, hit_cell = view._hit_test(view._x_for_ms(3500), cy)
     assert hit_lane == 0
     assert hit_block.line_index == 0
@@ -156,106 +161,125 @@ def test_volume_bar_edge_drag_double_click_clamping_restore_and_undo(qapp):
     assert view._hit_volume_edge(QPointF(view._x_for_ms(3500), cy)) is None
     view.grab()
 
-    # Reset to clipped at 4200 (clear of line0) for drag and editor checks.
-    line1.display_start_override_ms = None
-    view.set_display_windows([{0: (500, 4100), 1: (4200, 9000)}])
+    # Reset line1 to global 3000ms (4000..7000) with 1000ms pre-countdown wait.
+    line1.volume_duration_override_ms = None
+    view.refresh_tracks()
+    view.set_display_windows([{0: (0, 4100), 1: (3000, 10000)}])
     assert view._selected is None
 
     # Hover tooltip reports countdown range, visible range, and clipped amount.
-    clipped_tip = _volume_bar_tooltip(view._lanes[0].blocks[1], 4200)
-    assert "00:03.000 → 00:06.000" in clipped_tip
-    assert "00:04.200 → 00:06.000" in clipped_tip
+    clipped_tip = _volume_bar_tooltip(view._lanes[0].blocks[1], 5200)
+    assert "00:04.000 → 00:07.000" in clipped_tip
+    assert "00:05.200 → 00:07.000" in clipped_tip
     assert "1800 ms" in clipped_tip
     assert "1200 ms" in clipped_tip
-    full_tip = _volume_bar_tooltip(view._lanes[0].blocks[1], 2500)
-    assert "00:03.000 → 00:06.000" in full_tip
+    full_tip = _volume_bar_tooltip(view._lanes[0].blocks[1], 3000)
+    assert "00:04.000 → 00:07.000" in full_tip
     assert "3000 ms" in full_tip
     assert "截掉" not in full_tip
 
-    # Drag volume bar left edge (currently at 4200): clamped to [3000, 6000].
+    # Drag volume bar left edge (at 4000): updates volume_duration_override_ms
+    # without clobbering display_start_override_ms, and keeps the dashed entry
+    # handle visible!
     edits: list[tuple] = []
-    view.displayWindowEdited.connect(lambda *args: edits.append(args))
+    window_edits: list[tuple] = []
+    view.volumeDurationEdited.connect(lambda *args: edits.append(args))
+    view.displayWindowEdited.connect(lambda *args: window_edits.append(args))
 
-    edge_x = view._x_for_ms(4200)
+    edge_x = view._x_for_ms(4000)
     _click(view, edge_x, cy)
     assert view._drag is not None and view._drag[0] == "volume_edge"
-    assert view._handle_rects()[0] is None
-    # Drag past singing start -> clamped to 6000.
-    _move(view, view._x_for_ms(7500), cy)
-    assert track.lines[1].display_start_override_ms == 6000
-    assert view._lanes[0].blocks[1].visible_start_ms == 6000
+    # Drag right by 1000ms (4000 -> 5000): volume duration becomes 2000ms,
+    # dashed entry handle shifts to [4000, 5000] and remains visible!
+    _move(view, view._x_for_ms(5000), cy)
+    assert track.lines[1].volume_duration_override_ms == 2000
+    assert track.lines[1].display_start_override_ms is None
+    left_handle = view._handle_rects()[0]
+    assert left_handle is not None and left_handle.width() > 0
+    assert left_handle.right() == pytest.approx(view._x_for_ms(5000))
+    # Drag past singing start -> clamped to 0 ms (entry handle still visible).
+    _move(view, view._x_for_ms(8500), cy)
+    assert track.lines[1].volume_duration_override_ms == 0
+    assert view._handle_rects()[0] is not None
     view.grab()  # 0-width volume bar renders cleanly.
-    # Drag before countdown start -> clamped to 3000.
-    _move(view, view._x_for_ms(1000), cy)
-    assert track.lines[1].display_start_override_ms == 3000
-    # Drag to 4800 and release -> emits displayWindowEdited(old, new).
-    _move(view, view._x_for_ms(4800), cy)
-    _release(view, view._x_for_ms(4800), cy)
-    assert track.lines[1].display_start_override_ms == 4800
-    assert len(edits) == 1
-    assert edits[-1] == (0, 1, (None, None), (4800, None))
+    # Drag left past global 3000ms to 4500ms -> lengthening is allowed!
+    _move(view, view._x_for_ms(2500), cy)
+    assert track.lines[1].volume_duration_override_ms == 4500
+    # Release at 5200 (duration 1800ms) -> emits volumeDurationEdited(old, new).
+    _move(view, view._x_for_ms(5200), cy)
+    _release(view, view._x_for_ms(5200), cy)
+    assert track.lines[1].volume_duration_override_ms == 1800
+    assert track.lines[1].display_start_override_ms is None
+    assert window_edits == []
+    assert edits == [(0, 1, None, 1800)]
     view.grab()
 
-    # Double-click volume bar: pure integer input = visible ms duration.
-    _double_click(view, view._x_for_ms(5400), cy)
+    # Double-click volume bar: pure integer sets per-line duration (ms).
+    _double_click(view, view._x_for_ms(6000), cy)
     assert view._margin_editor is not None and not view._margin_editor.isHidden()
-    assert view._margin_edit.text() == "1200"
-    view._margin_edit.setText("2000")
+    assert view._margin_edit.text() == "1800"
+    view._margin_edit.setText("2200")
     view._commit_margin_editor()
-    assert track.lines[1].display_start_override_ms == 4000
-    assert edits[-1] == (0, 1, (4800, None), (4000, None))
+    assert track.lines[1].volume_duration_override_ms == 2200
+    assert track.lines[1].display_start_override_ms is None
+    assert edits[-1] == (0, 1, 1800, 2200)
 
-    # Pure integer > countdown duration (3000) clamps to countdown_start (3000).
-    _double_click(view, view._x_for_ms(5000), cy)
-    view._margin_edit.setText("9999")
+    # Pure integer > 60_000 clamps to 60_000.
+    _double_click(view, view._x_for_ms(6000), cy)
+    view._margin_edit.setText("99999")
     view._commit_margin_editor()
-    assert track.lines[1].display_start_override_ms == 3000
+    assert track.lines[1].volume_duration_override_ms == 60_000
 
-    # Absolute time format (with ':' or '.') clamps to [3000, 6000].
-    _double_click(view, view._x_for_ms(5000), cy)
-    view._margin_edit.setText("0:04.500")
+    # Absolute time format (with ':' or '.') sets countdown start time.
+    _double_click(view, view._x_for_ms(6000), cy)
+    view._margin_edit.setText("0:05.500")
     view._commit_margin_editor()
-    assert track.lines[1].display_start_override_ms == 4500
+    assert track.lines[1].volume_duration_override_ms == 1500
 
-    _double_click(view, view._x_for_ms(5000), cy)
-    view._margin_edit.setText("1.2")
-    view._commit_margin_editor()
-    assert track.lines[1].display_start_override_ms == 3000
-
-    _double_click(view, view._x_for_ms(5000), cy)
+    _double_click(view, view._x_for_ms(6000), cy)
     view._margin_edit.setText("9.5")
     view._commit_margin_editor()
-    assert track.lines[1].display_start_override_ms == 6000
-    assert view._lanes[0].blocks[1].visible_start_ms == 6000
+    assert track.lines[1].volume_duration_override_ms == 0
 
-    # Even when collapsed to 0 ms (6000..6000), hovering/double-clicking just
-    # left of 6000 re-opens the volume editor, and "恢复自动" clears override.
-    _double_click(view, view._x_for_ms(6000) - 3, cy)
+    # Even when overridden to 0 ms, double-clicking just left of singing start
+    # re-opens the editor, and "恢复自动" clears volume_duration_override_ms.
+    _double_click(view, view._x_for_ms(7000) - 3, cy)
     assert view._margin_editor is not None and not view._margin_editor.isHidden()
     assert view._margin_reset_btn.isEnabled()
-    prev_override = track.lines[1].display_start_override_ms
+    prev_override = track.lines[1].volume_duration_override_ms
     view._margin_reset_btn.click()
-    assert track.lines[1].display_start_override_ms is None
-    assert edits[-1] == (0, 1, (prev_override, None), (None, None))
+    assert track.lines[1].volume_duration_override_ms is None
+    assert edits[-1] == (0, 1, prev_override, None)
     assert view._margin_editor.isHidden()
 
-    # Undo replay using the recorded displayWindowEdited payloads restores the
-    # previous override value accurately.
-    from krok_helper.subtitle_render.frontend.editor.edit_history import undo_edit
-
-    undo_stack = [edits[-1]]
+    # Undo replay using the recorded volumeDurationEdited payload restores cleanly.
+    undo_stack = [("volume_duration", 0, (1,), (prev_override,), (None,))]
     redo_stack: list = []
 
     class _HostStub:
-        def _restore_display_override(self, ti, li, values):
-            track.lines[li].display_start_override_ms = values[0]
-            track.lines[li].display_end_override_ms = values[1]
+        def _restore_volume_duration_rows(self, ti, rows, values):
+            for r, v in zip(rows, values):
+                track.lines[r].volume_duration_override_ms = v
             return True
 
     undo_edit(undo_stack, redo_stack, _HostStub())
     assert undo_stack == []
-    assert redo_stack == [edits[-1]]
-    assert track.lines[1].display_start_override_ms == prev_override
+    assert track.lines[1].volume_duration_override_ms == prev_override
+
+    # Project serialization round-trip preserves volume_duration_override_ms.
+    track.lines[1].volume_duration_override_ms = 2400
+    saved = _track_project_data(track)
+    assert saved["line_volume_duration_overrides"] == [None, 2400]
+    restored_track = TimingTrack(
+        lines=[
+            TimingLine(chars=[TimingChar("あ", 1000)], end_ms=4000),
+            TimingLine(chars=[TimingChar("か", 7000)], end_ms=9000),
+        ]
+    )
+    apply_track_project_data(restored_track, style, saved)
+    assert restored_track.lines[0].volume_duration_override_ms is None
+    assert restored_track.lines[1].volume_duration_override_ms == 2400
+
     view.set_display_windows([single_line_display_windows(track, style)])
     view.grab()
 

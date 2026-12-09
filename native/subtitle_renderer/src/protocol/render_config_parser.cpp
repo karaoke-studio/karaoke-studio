@@ -2171,6 +2171,14 @@ static void applyLineStyleSection(
             line.volumeHead = lineObject.value(
                 QStringLiteral("volume_head")
             ).toBool(line.signalHead);
+            const auto volumeDurationOverride = lineObject.value(
+                QStringLiteral("volume_duration_override_ms")
+            );
+            if (volumeDurationOverride.isDouble()) {
+                line.volumeDurationOverrideMs = std::max(
+                    0, static_cast<int>(std::llround(volumeDurationOverride.toDouble()))
+                );
+            }
             line.litHead = lineObject.value(
                 QStringLiteral("lit_head")
             ).toBool(line.signalHead);

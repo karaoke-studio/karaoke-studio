@@ -693,6 +693,11 @@ def timing_line_to_ir(
         # 分模块宿主旗标（特效行开关）：native 分别门控柱组与形状灯；
         # 旧 IR 缺 key 时 native 回退 signal_head（等价旧行为）。
         "volume_head": bool(volume_head),
+        **(
+            {"volume_duration_override_ms": max(int(line.volume_duration_override_ms), 0)}
+            if getattr(line, "volume_duration_override_ms", None) is not None
+            else {}
+        ),
         "lit_head": bool(lit_head),
         # 「真一组」渐变带正文侧拓宽闸门（音量柱 auto/role 且装饰源与正文
         # 第一角色同源 + 柱宿主行 + 非 RTL）：native configure 据此把第一

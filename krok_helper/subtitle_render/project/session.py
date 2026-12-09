@@ -394,6 +394,7 @@ def _track_project_data(track: Optional[TimingTrack]) -> dict:
             "line_post_filter_overrides": None,
             "line_wipe_reverse_overrides": None,
             "line_volume_host_overrides": None,
+            "line_volume_duration_overrides": None,
             "line_lit_host_overrides": None,
             "page_plan": None,
             "loading_settings_mode": None,
@@ -416,6 +417,7 @@ def _track_project_data(track: Optional[TimingTrack]) -> dict:
         "line_post_filter_overrides": _post_filter_override_rows(track),
         "line_wipe_reverse_overrides": _wipe_reverse_override_rows(track),
         "line_volume_host_overrides": _head_override_rows(track, "volume_head_override"),
+        "line_volume_duration_overrides": _volume_duration_override_rows(track),
         "line_lit_host_overrides": _head_override_rows(track, "lit_head_override"),
         "page_plan": track_page_plan_to_dict(track.page_plan),
         "loading_settings_mode": track.loading_settings_mode,
@@ -537,6 +539,17 @@ def _post_filter_override_rows(track: TimingTrack) -> Optional[list]:
 def _head_override_rows(track: TimingTrack, field_name: str) -> Optional[list]:
     """挂载行开关（音量柱/指示灯特效）的逐行覆盖；全部 None 时不落键。"""
     rows = [getattr(line, field_name, None) for line in track.lines]
+    return rows if any(row is not None for row in rows) else None
+
+
+def _volume_duration_override_rows(track: TimingTrack) -> Optional[list]:
+    """音量柱逐行倒数时长覆盖；全部 None 时不落键。"""
+    rows = [
+        max(int(line.volume_duration_override_ms), 0)
+        if getattr(line, "volume_duration_override_ms", None) is not None
+        else None
+        for line in track.lines
+    ]
     return rows if any(row is not None for row in rows) else None
 
 

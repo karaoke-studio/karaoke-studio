@@ -122,7 +122,7 @@ std::optional<::subtitle::skia::VolumeSignal> resolveVolumeSignal(
 ) {
     const auto anchor = source.value("volume_signal_anchor");
     const bool enabled = style.volumeEnabled || (style.litEnabled && style.litStyle == "volume");
-    const auto clock = volumeSignalClock(line.startMs, style);
+    const auto clock = volumeSignalClock(line.startMs, style, line.volumeDurationOverrideMs);
     if (!enabled || !line.volumeHead || clock.activeDurationMs <= 0) {
         if (!anchor.isUndefined()) throw BackendError("Skia 音量柱锚点缺少宿主行");
         return std::nullopt;

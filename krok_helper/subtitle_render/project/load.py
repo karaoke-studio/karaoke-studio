@@ -101,6 +101,9 @@ def apply_track_project_data(
     _apply_head_overrides(
         track, data.get("line_volume_host_overrides"), "volume_head_override"
     )
+    _apply_volume_duration_overrides(
+        track, data.get("line_volume_duration_overrides")
+    )
     _apply_head_overrides(
         track, data.get("line_lit_host_overrides"), "lit_head_override"
     )
@@ -534,6 +537,24 @@ def _apply_head_overrides(
             field_name,
             value if isinstance(value, bool) else None,
         )
+
+
+def _apply_volume_duration_overrides(
+    track: TimingTrack, payload: object
+) -> None:
+    """回放音量柱逐行倒数时长覆盖。"""
+    if not isinstance(payload, list):
+        return
+    for line, value in zip(track.lines, payload):
+        if isinstance(value, bool) or value is None:
+            line.volume_duration_override_ms = None
+            continue
+        try:
+            ms = int(value)
+        except (TypeError, ValueError):
+            line.volume_duration_override_ms = None
+            continue
+        line.volume_duration_override_ms = max(0, min(ms, 60_000))
 
 
 def _schema_version(value: object) -> int:

@@ -384,6 +384,11 @@ class TimingLine:
     首行），``True`` = 本行强制挂柱组（非段首也可），``False`` = 本行强制
     不挂（段首也不挂）。与 :attr:`wipe_reverse_override` 同款三态单字段
     ——挂载判定没有源数据自动检测层，不需要拆有效值/意图两个字段。"""
+    volume_duration_override_ms: Optional[int] = None
+    """音量柱逐行有效倒数时长覆盖（毫秒）：``None`` = 跟随全局音量柱
+    ``duration - waiting``；非 ``None`` 时覆盖本行音量柱的倒数长度（拖动
+    或双击轨道音量柱块写入），保持最后逐柱填充速度不变、优先缩短或延长
+    闪烁阶段，且保留该行倒数前的前置等待时间与入场把手。"""
     lit_head_override: Optional[bool] = None
     """指示灯挂载行覆盖（特效行开关）：语义同 :attr:`volume_head_override`，
     独立控制形状灯组（两模块可在同一行分别覆盖）。"""

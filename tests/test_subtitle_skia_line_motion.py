@@ -1498,6 +1498,75 @@ def test_short_gap_truncates_volume_countdown_without_displacing_or_lifting(
 
 
 @pytest.mark.parametrize("target", ["gpu", "raster"])
+def test_per_line_volume_duration_override_preserves_wait_and_fill_speed(
+    binary, project, target
+):
+    track, style = project
+    template = track.lines[0]
+    line = replace(
+        template,
+        chars=[replace(template.chars[0], start_ms=7000)],
+        end_ms=9000,
+        volume_head_override=True,
+        volume_duration_override_ms=3000,
+    )
+    style = replace(
+        style,
+        dual_line_layout=True,
+        line_alignments=["center"],
+        line_lead_in_ms=1800,
+        line_tail_ms=1000,
+        entry_anim="none",
+        exit_anim="none",
+        volume_enabled=True,
+        volume_duration_ms=4000,
+        volume_flash_times=3,
+        volume_flash_duration_ratio=1.0,
+        volume_appearance_mode="custom",
+        volume_fill_color="#FF00FF",
+        volume_overlay_fill_color="#00FF00",
+        volume_stroke_width=0,
+    )
+    ir = ir_for(binary, (replace(track, lines=[line]), style))
+    ir_line = ir["track"]["lines"][0]
+    # 3000ms countdown (4000..7000) + 1800ms static pre-countdown wait (2200..4000).
+    assert ir_line["display_start_ms"] == 2200
+    assert ir_line["volume_duration_override_ms"] == 3000
+
+    with SkiaRendererProcess(binary, selection=selection(target)) as process:
+        configure(process, ir)
+        # 2800 & 3500: static wait (full magenta, no flash, no green fill);
+        # 4500: midpoint of first flash (4000..5000 -> invisible);
+        # 6150 & 6850: last 1000ms fill phase (6000..7000, green fills progressively).
+        frames, _ = collect(process, [2800, 3500, 4500, 6150, 6850])
+
+    def magenta(frame):
+        return np.count_nonzero(
+            (frame[..., 0] > 200) & (frame[..., 1] < 40) & (frame[..., 2] > 200) & (frame[..., 3] > 200)
+        )
+
+    def green(frame):
+        return np.count_nonzero(
+            (frame[..., 0] < 40) & (frame[..., 1] > 200) & (frame[..., 2] < 40) & (frame[..., 3] > 200)
+        )
+
+    assert magenta(frames[0]) == magenta(frames[1]) > 0
+    assert green(frames[0]) == green(frames[1]) == 0
+    assert magenta(frames[2]) == 0 and green(frames[2]) == 0
+    assert 0 < green(frames[3]) < green(frames[4])
+
+    # Overriding to 0 ms hides the bar cleanly without anchor mismatch errors.
+    zero_line = replace(line, volume_duration_override_ms=0)
+    zero_ir = ir_for(binary, (replace(track, lines=[zero_line]), style))
+    assert zero_ir["track"]["lines"][0]["display_start_ms"] == 5200
+    assert "volume_signal_anchor" not in zero_ir["skia_layout"]["lines"][0]
+    with SkiaRendererProcess(binary, selection=selection(target)) as process:
+        configure(process, zero_ir)
+        zero_frames, _ = collect(process, [5500, 6500])
+    assert all(magenta(f) == 0 and green(f) == 0 for f in zero_frames)
+
+
+@pytest.mark.parametrize("target", ["gpu", "raster"])
 def test_inline_volume_prefix_precedes_page_sync_and_singing(binary, project, target):
     track, style = project
     template = track.lines[0]

@@ -2,6 +2,7 @@
 
 #include "../model/text_style.h"
 #include <cstdint>
+#include <optional>
 
 namespace krok::subtitle::native {
 
@@ -65,7 +66,11 @@ struct ShapeSignalClock {
 
 VolumeSignalGeometry volumeSignalGeometry(const TextStyle &style);
 
-VolumeSignalClock volumeSignalClock(int lineStartMs, const TextStyle &style);
+VolumeSignalClock volumeSignalClock(
+    int lineStartMs,
+    const TextStyle &style,
+    std::optional<int> activeDurationOverrideMs = std::nullopt
+);
 VolumeSignalState volumeSignalState(const VolumeSignalClock &clock, int tMs);
 
 VolumeSignalState volumeSignalState(

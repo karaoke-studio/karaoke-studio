@@ -61,6 +61,10 @@ class EditRestorePort(Protocol):
         self, track_index: int, rows: object, values: object
     ) -> bool: ...
 
+    def _restore_volume_duration_rows(
+        self, track_index: int, rows: object, values: object
+    ) -> bool: ...
+
     def _restore_lit_host_rows(
         self, track_index: int, rows: object, values: object
     ) -> bool: ...
@@ -183,6 +187,11 @@ def _restore_command(
     if len(command) == 5 and kind == "volume_host":
         _kind, track_index, rows, old_values, new_values = command
         return restorer._restore_volume_host_rows(
+            track_index, rows, new_values if use_new_value else old_values
+        )
+    if len(command) == 5 and kind == "volume_duration":
+        _kind, track_index, rows, old_values, new_values = command
+        return restorer._restore_volume_duration_rows(
             track_index, rows, new_values if use_new_value else old_values
         )
     if len(command) == 5 and kind == "lit_host":
