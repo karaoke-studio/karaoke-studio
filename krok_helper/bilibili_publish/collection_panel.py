@@ -28,7 +28,6 @@ from qfluentwidgets import (
     CheckBox,
     ComboBox,
     FluentIcon as FIF,
-    IconWidget,
     LineEdit,
     PlainTextEdit,
     PrimaryPushButton,
@@ -71,7 +70,6 @@ from .widgets import (
     image_to_jpeg,
     palette,
     themed,
-    tint,
 )
 
 if TYPE_CHECKING:
@@ -1011,7 +1009,30 @@ class CollectionsPanel(QWidget):
         info.setSpacing(4)
         self.detail_title = SubtitleLabel(self.detail)
         self.detail_title.setWordWrap(True)
-        info.addWidget(self.detail_title)
+        title_row = QHBoxLayout()
+        title_row.setSpacing(12)
+        title_row.addWidget(self.detail_title, 1, Qt.AlignmentFlag.AlignTop)
+        # Undo / save for a changed episode order, top right. The space stays reserved while
+        # they are hidden, so showing them never shifts the title or pushes the list down.
+        self.order_bar = QWidget(self.detail)
+        bar = QHBoxLayout(self.order_bar)
+        bar.setContentsMargins(0, 0, 0, 0)
+        bar.setSpacing(8)
+        self.undo_order_button = TransparentPushButton(FIF.CANCEL, "", self.order_bar)
+        bind_text(self.undo_order_button.setText, CONTEXT, "撤销")
+        self.undo_order_button.clicked.connect(self._undo_order)
+        self.save_order_button = PrimaryPushButton(FIF.SAVE, "", self.order_bar)
+        bind_text(self.save_order_button.setText, CONTEXT, "保存顺序")
+        bind_text(self.save_order_button.setToolTip, CONTEXT, "顺序已调整，保存后才会生效。")
+        self.save_order_button.clicked.connect(self._save_order)
+        bar.addWidget(self.undo_order_button)
+        bar.addWidget(self.save_order_button)
+        policy = self.order_bar.sizePolicy()
+        policy.setRetainSizeWhenHidden(True)
+        self.order_bar.setSizePolicy(policy)
+        self.order_bar.hide()
+        title_row.addWidget(self.order_bar, 0, Qt.AlignmentFlag.AlignTop)
+        info.addLayout(title_row)
         self.detail_meta = CaptionLabel(self.detail)
         themed(self.detail_meta, lambda: f"color: {palette().text_secondary}; background: transparent;")
         info.addWidget(self.detail_meta)
@@ -1047,31 +1068,6 @@ class CollectionsPanel(QWidget):
         self.section_combo.currentIndexChanged.connect(lambda _index: self._select_section())
         detail.addWidget(self.section_combo)
 
-        self.order_bar = QFrame(self.detail)
-        self.order_bar.setObjectName("PublishOrderBar")
-        themed(self.order_bar, lambda: (
-            f"#PublishOrderBar {{ background: {tint(palette().accent_primary, 0.08)};"
-            f" border: 1px solid {tint(palette().accent_primary, 0.35)}; border-radius: 8px; }}"
-        ))
-        bar = QHBoxLayout(self.order_bar)
-        bar.setContentsMargins(12, 6, 8, 6)
-        bar.setSpacing(10)
-        icon = IconWidget(FIF.INFO.icon(color=QColor(palette().accent_primary)), self.order_bar)
-        icon.setFixedSize(16, 16)
-        bar.addWidget(icon)
-        self.order_label = BodyLabel(self.order_bar)
-        bind_text(self.order_label.setText, CONTEXT, "顺序已调整，保存后才会生效。")
-        bar.addWidget(self.order_label, 1)
-        self.undo_order_button = TransparentPushButton(FIF.CANCEL, "", self.order_bar)
-        bind_text(self.undo_order_button.setText, CONTEXT, "撤销")
-        self.undo_order_button.clicked.connect(self._undo_order)
-        self.save_order_button = PrimaryPushButton(FIF.SAVE, "", self.order_bar)
-        bind_text(self.save_order_button.setText, CONTEXT, "保存顺序")
-        self.save_order_button.clicked.connect(self._save_order)
-        bar.addWidget(self.undo_order_button)
-        bar.addWidget(self.save_order_button)
-        self.order_bar.hide()
-        detail.addWidget(self.order_bar)
 
         self.episode_list = EpisodeList()
         self.episode_list.actionTriggered.connect(self._on_episode_action)

@@ -656,6 +656,7 @@ def test_collection_episodes_reorder_by_dragging(page) -> None:
         QApplication.sendEvent(episodes, event)
 
     grab = episodes.slot_rect(1).center() - QPoint(200, 0)  # on the row's text, not a button
+    list_top = panel.episode_scroll.mapTo(panel, QPoint()).y()
     mouse(QEvent.Type.MouseButtonPress, grab)
     mouse(QEvent.Type.MouseMove, grab + QPoint(0, 2))  # within the drag distance: still a click
     assert not episodes.dragging
@@ -667,6 +668,8 @@ def test_collection_episodes_reorder_by_dragging(page) -> None:
     assert not episodes.dragging
     assert [e.id for e in panel._episodes] == [1, 3, 4, 5, 2, 6, 7, 8]
     assert panel.order_bar.isVisibleTo(panel)
+    QApplication.processEvents()
+    assert panel.episode_scroll.mapTo(panel, QPoint()).y() == list_top  # undo/save never push the list down
 
     mouse(QEvent.Type.MouseButtonPress, grab)
     mouse(QEvent.Type.MouseMove, grab - QPoint(0, 60))
