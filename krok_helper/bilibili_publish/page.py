@@ -4,50 +4,56 @@ from __future__ import annotations
 
 import copy
 import threading
-import time
 import webbrowser
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Protocol, Sequence, runtime_checkable
 
-from PyQt6.QtCore import QBuffer, QByteArray, QDateTime, QIODevice, Qt, pyqtSignal as Signal
-from PyQt6.QtGui import QImage, QPixmap
+from PyQt6.QtCore import QBuffer, QByteArray, QDateTime, QIODevice, QTime, Qt, pyqtSignal as Signal
+from PyQt6.QtGui import QColor, QImage
 from PyQt6.QtWidgets import (
-    QAbstractItemView,
-    QDateTimeEdit,
     QFileDialog,
+    QFrame,
     QGridLayout,
     QHBoxLayout,
-    QHeaderView,
-    QLabel,
     QScrollArea,
     QSizePolicy,
     QStackedWidget,
-    QTableWidgetItem,
     QVBoxLayout,
     QWidget,
 )
 from qfluentwidgets import (
-    CheckBox,
+    BodyLabel,
+    CalendarPicker,
+    CaptionLabel,
     ComboBox,
-    DoubleSpinBox,
+    CompactDoubleSpinBox,
     FlowLayout,
+    FluentIcon as FIF,
+    IconWidget,
     LineEdit,
     PlainTextEdit,
     PrimaryPushButton,
     ProgressBar,
     PushButton,
+    RadioButton,
     SegmentedWidget,
-    TableWidget,
+    StrongBodyLabel,
+    SwitchButton,
+    TimePicker,
+    ToolButton,
     TransparentPushButton,
+    TransparentToolButton,
 )
 
 from krok_helper.background import BackgroundTask
-from krok_helper.localization import add_choice, bind_text, localized_processing_message, refresh_bound_text, tr
+from krok_helper.localization import bind_text, localized_processing_message, refresh_bound_text, tr
 from krok_helper.media_formats import VIDEO_EXTENSIONS
 from krok_helper.notifications import play_completion_sound
 from krok_helper.qfluent_compat import show_fluent_error, show_fluent_info
-from krok_helper.ui_kit import CardWidget, apply_card_shadow
+from krok_helper.ui_kit import CardWidget, ControlBar, apply_card_shadow
+from krok_helper.workspace_switcher import WorkspaceSwitcher
 
 from .api import (
     ARCHIVE_STATUS_ALL,
@@ -81,12 +87,52 @@ from .publish import (
     run_publish,
 )
 from .session import CreatorSession
+from .widgets import (
+    COLOR_COVER,
+    COLOR_DESC,
+    COLOR_INFO,
+    COLOR_SETTINGS,
+    COLOR_VIDEO,
+    ArchiveRow,
+    AvatarLabel,
+    CoverView,
+    Divider,
+    EmptyState,
+    OptionRow,
+    PartRow,
+    SuggestedTagButton,
+    TagEditor,
+    VideoDropZone,
+    caption,
+    card_header,
+    field_label,
+    format_size,
+    format_time,
+    palette,
+    split_tags,
+    themed,
+    tint,
+)
 
 __all__ = ["BilibiliPublishPage", "PublishHost"]
 
 CONTEXT = "Publish"
 ARCHIVE_PAGE_SIZE = 20
-COVER_PREVIEW_SIZE = (256, 160)
+DESC_MAX_LENGTH = 2000
+THUMBNAIL_SUFFIX = "@320w_200h_1c.jpg"
+AVATAR_SUFFIX = "@96w_96h_1c.jpg"
+STATUS_FILTERS = (
+    ("全部", ARCHIVE_STATUS_ALL, ""),
+    ("已通过", ARCHIVE_STATUS_PUBLISHED, "pubed"),
+    ("审核中", ARCHIVE_STATUS_IN_REVIEW, "is_pubing"),
+    ("未通过", ARCHIVE_STATUS_REJECTED, "not_pubed"),
+)
+_STATUS_TONES = {
+    "info": (FIF.INFO, None),
+    "busy": (FIF.SYNC, None),
+    "done": (FIF.COMPLETED, "#2e9e5b"),
+    "error": (FIF.CLOSE, "#d64545"),
+}
 
 
 def _t(source: str, **values) -> str:
@@ -117,6 +163,7 @@ class _Metadata:
     partitions: list[Partition]
     sections: list[SeasonSection]
     schedule: ScheduleWindow | None
+    avatar: bytes = b""
 
 
 def _image_to_jpeg(image: QImage, max_width: int = 1920) -> bytes:
@@ -131,9 +178,32 @@ def _image_to_jpeg(image: QImage, max_width: int = 1920) -> bytes:
 
 
 def _split_tags(text: str) -> list[str]:
-    for separator in ("，", "、", ";", "；", "\n"):
-        text = text.replace(separator, ",")
-    return [part.strip() for part in text.split(",") if part.strip()]
+    return split_tags(text)
+
+
+def _fetch(session: CreatorSession, url: str) -> bytes:
+    try:
+        return session.request("GET", url, timeout=20).content
+    except Exception:  # noqa: BLE001 - pictures are decoration only
+        return b""
+
+
+def _transparent_scroll(widget: QWidget) -> QScrollArea:
+    scroll = QScrollArea()
+    scroll.setWidgetResizable(True)
+    scroll.setFrameShape(QFrame.Shape.NoFrame)
+    scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+    scroll.setStyleSheet("QScrollArea { background: transparent; border: 0; }")
+    scroll.viewport().setAutoFillBackground(False)
+    widget.setStyleSheet(f"#{widget.objectName()} {{ background: transparent; }}")
+    scroll.setWidget(widget)
+    return scroll
+
+
+def _card(spacing: int = 12) -> tuple[CardWidget, QVBoxLayout]:
+    card = CardWidget(radius=10, padding=(18, 16, 18, 16), spacing=spacing)
+    apply_card_shadow(card)
+    return card, card.createVBoxLayout()
 
 
 class BilibiliPublishPage(QWidget):
@@ -145,7 +215,9 @@ class BilibiliPublishPage(QWidget):
         self._cancel = threading.Event()
         self._metadata: _Metadata | None = None
         self._metadata_loading = False
+        self._metadata_error = ""
         self._parts: list[PartSource] = []
+        self._part_rows: list[PartRow] = []
         self._cover_image = b""
         self._cover_preview_bytes = b""
         self._cover_url = ""
@@ -155,8 +227,14 @@ class BilibiliPublishPage(QWidget):
         self._pending_section = 0
         self._archive_page = 1
         self._archive_total = 0
+        self._archive_counts: dict[str, int] = {}
+        self._archive_status = ARCHIVE_STATUS_ALL
         self._archives: list[ArchiveSummary] = []
-        self._status_source = ("", {})
+        self._archive_rows: list[ArchiveRow] = []
+        self._archives_loading = False
+        self._thumbnails: dict[str, bytes] = {}
+        self._suggested_tags: list[str] = []
+        self._status_source: tuple[str, dict] = ("", {})
         self._build_ui()
         self._set_status("")
         self._render_account()
@@ -166,10 +244,16 @@ class BilibiliPublishPage(QWidget):
     def retranslate_ui(self) -> None:
         refresh_bound_text(self)
         self._refresh_title_counter()
+        self._refresh_desc_counter()
         self._render_account()
+        self._render_choices()
+        self._render_status_filter()
         self._render_archive_rows()
         self._render_parts()
         self._render_cover()
+        self._render_schedule_hint()
+        self.tag_editor.retranslate()
+        self.drop_zone.refresh_text()
         self._set_status(self._status_source[0], **self._status_source[1])
 
     def is_busy(self) -> bool:
@@ -186,6 +270,12 @@ class BilibiliPublishPage(QWidget):
 
     def rerender_after_theme_change(self) -> None:
         self._render_cover()
+        self._refresh_title_counter()
+        self._refresh_desc_counter()
+        self._render_account()
+        self.drop_zone.refresh_text()
+        self._set_status(self._status_source[0], **self._status_source[1])
+        self.update()
 
     def reset_workflow_state(self) -> None:
         if self.is_busy():
@@ -199,20 +289,11 @@ class BilibiliPublishPage(QWidget):
             return 0
         if self._editing is not None:
             self._leave_edit_mode()
-        known = {part.path for part in self._parts}
-        added = 0
-        for path in (Path(item) for item in paths):
-            if path.is_file() and path not in known:
-                self._parts.append(PartSource(title=path.stem[:TITLE_MAX_LENGTH], path=path))
-                added += 1
+        added = self._append_videos(paths)
+        if added and hires:
+            self.lossless_switch.setChecked(True)
         if added:
-            if not self.title_edit.text().strip() and self._parts:
-                self.title_edit.setText(self._parts[0].path.stem[:TITLE_MAX_LENGTH])
-            if hires:
-                self.lossless_check.setChecked(True)
-            self._render_parts()
-            self.mode_switch.setCurrentItem("compose")
-            self.stack.setCurrentWidget(self.compose_page)
+            self._show_compose()
         return added
 
     def showEvent(self, event) -> None:  # noqa: N802
@@ -223,91 +304,72 @@ class BilibiliPublishPage(QWidget):
     # -- ui ------------------------------------------------------------------
 
     def _build_ui(self) -> None:
-        from krok_helper.theme_workbench import palette, themed
-
         shell = QVBoxLayout(self)
-        shell.setContentsMargins(20, 20, 20, 20)
-        shell.setSpacing(14)
+        shell.setContentsMargins(20, 14, 20, 16)
+        shell.setSpacing(12)
 
-        header = QHBoxLayout()
-        titles = QVBoxLayout()
-        titles.setSpacing(4)
-        title = QLabel()
-        title.setObjectName("PageTitle")
-        bind_text(title.setText, CONTEXT, "B 站投稿")
-        desc = QLabel()
-        desc.setWordWrap(True)
-        bind_text(desc.setText, CONTEXT, "上传成片并提交稿件，也可以查看和修改已有稿件。使用第 1 步扫码登录的 B 站账号。")
-        themed(desc, lambda: f"color: {palette().text_secondary}; font-size: 10.5pt;")
-        titles.addWidget(title)
-        titles.addWidget(desc)
-        header.addLayout(titles, 1)
-        self.account_label = QLabel()
-        themed(self.account_label, lambda: f"color: {palette().text_secondary}; font-size: 10.5pt;")
-        self.login_button = PushButton()
-        bind_text(self.login_button.setText, CONTEXT, "去第 1 步登录")
-        self.login_button.clicked.connect(self._host.open_bilibili_login)
-        self.refresh_account_button = TransparentPushButton()
-        bind_text(self.refresh_account_button.setText, CONTEXT, "刷新")
-        self.refresh_account_button.clicked.connect(self._load_metadata)
-        header.addWidget(self.account_label, 0, Qt.AlignmentFlag.AlignVCenter)
-        header.addWidget(self.login_button, 0, Qt.AlignmentFlag.AlignVCenter)
-        header.addWidget(self.refresh_account_button, 0, Qt.AlignmentFlag.AlignVCenter)
-        shell.addLayout(header)
+        top = QHBoxLayout()
+        top.setSpacing(12)
+        self.mode_switch = WorkspaceSwitcher(self)
+        for key, source, icon in (("compose", "新建投稿", FIF.SEND), ("manage", "稿件管理", FIF.LIBRARY)):
+            button = self.mode_switch.addItem(
+                key, _t(source), onClick=lambda _checked=False, k=key: self._switch_mode(k), icon=icon
+            )
+            bind_text(button.setText, CONTEXT, source)
+        self.mode_switch.setCurrentItem("compose")
+        top.addWidget(self.mode_switch, 0, Qt.AlignmentFlag.AlignVCenter)
+        top.addStretch(1)
+        top.addWidget(self._build_account_chip(), 0, Qt.AlignmentFlag.AlignVCenter)
+        shell.addLayout(top)
 
-        self.mode_switch = SegmentedWidget(self)
         self.stack = QStackedWidget(self)
         self.compose_page = self._build_compose_page()
         self.manage_page = self._build_manage_page()
         self.stack.addWidget(self.compose_page)
         self.stack.addWidget(self.manage_page)
-        self.mode_switch.addItem("compose", _t("新建投稿"), lambda: self._switch_mode("compose"))
-        self.mode_switch.addItem("manage", _t("稿件管理"), lambda: self._switch_mode("manage"))
-        for key, source in (("compose", "新建投稿"), ("manage", "稿件管理")):
-            item = self.mode_switch.items[key]
-            bind_text(item.setText, CONTEXT, source)
-        self.mode_switch.setCurrentItem("compose")
-        switch_row = QHBoxLayout()
-        switch_row.addWidget(self.mode_switch, 0)
-        switch_row.addStretch(1)
-        shell.addLayout(switch_row)
         shell.addWidget(self.stack, 1)
 
-    def _section_label(self, source: str) -> QLabel:
-        from krok_helper.theme_workbench import palette, themed
-
-        label = QLabel()
-        bind_text(label.setText, CONTEXT, source)
-        themed(label, lambda: f"font-size: 10.5pt; color: {palette().text_secondary};")
-        return label
+    def _build_account_chip(self) -> QWidget:
+        chip = QFrame(self)
+        chip.setObjectName("PublishAccountChip")
+        themed(chip, lambda: (
+            f"#PublishAccountChip {{ background: {palette().card_bg}; border: 1px solid {palette().card_border};"
+            " border-radius: 21px; }"
+        ))
+        layout = QHBoxLayout(chip)
+        layout.setContentsMargins(5, 4, 8, 4)
+        layout.setSpacing(9)
+        self.avatar = AvatarLabel(32, chip)
+        layout.addWidget(self.avatar, 0, Qt.AlignmentFlag.AlignVCenter)
+        texts = QVBoxLayout()
+        texts.setSpacing(0)
+        self.account_name = StrongBodyLabel(chip)
+        self.account_status = CaptionLabel(chip)
+        texts.addWidget(self.account_name)
+        texts.addWidget(self.account_status)
+        layout.addLayout(texts)
+        self.login_button = PrimaryPushButton(FIF.QRCODE, "", chip)
+        bind_text(self.login_button.setText, CONTEXT, "去第 1 步登录")
+        self.login_button.clicked.connect(self._host.open_bilibili_login)
+        layout.addWidget(self.login_button, 0, Qt.AlignmentFlag.AlignVCenter)
+        self.refresh_account_button = TransparentToolButton(FIF.SYNC, chip)
+        self.refresh_account_button.setFixedSize(30, 30)
+        bind_text(self.refresh_account_button.setToolTip, CONTEXT, "刷新账号与稿件")
+        self.refresh_account_button.clicked.connect(self._refresh_everything)
+        layout.addWidget(self.refresh_account_button, 0, Qt.AlignmentFlag.AlignVCenter)
+        return chip
 
     def _build_compose_page(self) -> QWidget:
         page = QWidget()
         outer = QVBoxLayout(page)
         outer.setContentsMargins(0, 0, 0, 0)
         outer.setSpacing(12)
+        outer.addWidget(self._build_edit_banner())
 
-        self.edit_banner = CardWidget(radius=8, padding=(14, 8, 14, 8), spacing=10)
-        banner_layout = self.edit_banner.createHBoxLayout()
-        self.edit_banner_label = QLabel()
-        self.leave_edit_button = PushButton()
-        bind_text(self.leave_edit_button.setText, CONTEXT, "退出修改")
-        self.leave_edit_button.clicked.connect(self._leave_edit_mode)
-        banner_layout.addWidget(self.edit_banner_label, 1)
-        banner_layout.addWidget(self.leave_edit_button)
-        self.edit_banner.hide()
-        outer.addWidget(self.edit_banner)
-
-        scroll = QScrollArea()
-        scroll.setWidgetResizable(True)
-        scroll.setFrameShape(QScrollArea.Shape.NoFrame)
-        scroll.setStyleSheet("QScrollArea { background: transparent; border: 0; }")
-        scroll.viewport().setAutoFillBackground(False)
         body = QWidget()
-        body.setObjectName("PublishFormBody")
-        body.setStyleSheet("#PublishFormBody { background: transparent; }")
+        body.setObjectName("PublishComposeBody")
         columns = QHBoxLayout(body)
-        columns.setContentsMargins(0, 0, 6, 0)
+        columns.setContentsMargins(0, 0, 8, 4)
         columns.setSpacing(14)
         left = QVBoxLayout()
         left.setSpacing(14)
@@ -315,269 +377,339 @@ class BilibiliPublishPage(QWidget):
         right.setSpacing(14)
         columns.addLayout(left, 5)
         columns.addLayout(right, 6)
-        scroll.setWidget(body)
-        outer.addWidget(scroll, 1)
 
-        # Videos (分P)
-        videos_card = CardWidget(radius=10, padding=(16, 14, 16, 14), spacing=10)
-        apply_card_shadow(videos_card)
-        videos_layout = videos_card.createVBoxLayout()
-        videos_layout.addWidget(self._section_label("视频（分P）"))
-        self.parts_table = TableWidget()
-        self.parts_table.setColumnCount(2)
-        self.parts_table.verticalHeader().hide()
-        self.parts_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
-        self.parts_table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
-        self.parts_table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
-        self.parts_table.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
-        self.parts_table.setMinimumHeight(150)
-        self.parts_table.itemChanged.connect(self._on_part_title_edited)
-        videos_layout.addWidget(self.parts_table)
-        part_buttons = QHBoxLayout()
-        self.add_video_button = PushButton()
-        bind_text(self.add_video_button.setText, CONTEXT, "添加视频…")
+        left.addWidget(self._build_videos_card())
+        left.addWidget(self._build_cover_card())
+        left.addStretch(1)
+        right.addWidget(self._build_info_card())
+        right.addWidget(self._build_desc_card())
+        right.addWidget(self._build_settings_card())
+        right.addStretch(1)
+        outer.addWidget(_transparent_scroll(body), 1)
+        outer.addWidget(self._build_action_bar())
+
+        self._set_copyright(COPYRIGHT_ORIGINAL)
+        self._refresh_title_counter()
+        self._refresh_desc_counter()
+        self._render_parts()
+        self._render_cover()
+        self._render_choices()
+        self._render_schedule_hint()
+        self._apply_edit_mode()
+        return page
+
+    def _build_edit_banner(self) -> QWidget:
+        self.edit_banner = QFrame()
+        self.edit_banner.setObjectName("PublishEditBanner")
+        themed(self.edit_banner, lambda: (
+            f"#PublishEditBanner {{ background: {tint(palette().accent_primary, 0.08)};"
+            f" border: 1px solid {tint(palette().accent_primary, 0.35)}; border-radius: 10px; }}"
+        ))
+        layout = QHBoxLayout(self.edit_banner)
+        layout.setContentsMargins(16, 10, 12, 10)
+        layout.setSpacing(12)
+        icon = IconWidget(FIF.EDIT.icon(color=QColor(palette().accent_primary)), self.edit_banner)
+        icon.setFixedSize(20, 20)
+        layout.addWidget(icon, 0, Qt.AlignmentFlag.AlignVCenter)
+        texts = QVBoxLayout()
+        texts.setSpacing(2)
+        self.edit_banner_label = StrongBodyLabel(self.edit_banner)
+        texts.addWidget(self.edit_banner_label)
+        texts.addWidget(caption("已上传的分P会保留；新加入的视频会作为新分P上传。保存后稿件重新进入审核。", self.edit_banner))
+        layout.addLayout(texts, 1)
+        self.open_editing_button = TransparentPushButton(FIF.LINK, "", self.edit_banner)
+        bind_text(self.open_editing_button.setText, CONTEXT, "在浏览器中打开")
+        self.open_editing_button.clicked.connect(self._open_editing_archive)
+        layout.addWidget(self.open_editing_button, 0, Qt.AlignmentFlag.AlignVCenter)
+        self.leave_edit_button = PushButton(FIF.CLOSE, "", self.edit_banner)
+        bind_text(self.leave_edit_button.setText, CONTEXT, "退出修改")
+        self.leave_edit_button.clicked.connect(self._leave_edit_mode)
+        layout.addWidget(self.leave_edit_button, 0, Qt.AlignmentFlag.AlignVCenter)
+        self.edit_banner.hide()
+        return self.edit_banner
+
+    def _build_videos_card(self) -> QWidget:
+        card, layout = _card(10)
+        header = card_header("视频（分P）", FIF.VIDEO, COLOR_VIDEO, card)
+        self.parts_count_label = CaptionLabel(card)
+        themed(self.parts_count_label, lambda: f"color: {palette().text_hint}; background: transparent;")
+        header.addWidget(self.parts_count_label, 0, Qt.AlignmentFlag.AlignVCenter)
+        self.add_video_button = ToolButton(FIF.ADD, card)
+        bind_text(self.add_video_button.setToolTip, CONTEXT, "添加视频")
         self.add_video_button.clicked.connect(self._choose_videos)
-        self.remove_video_button = PushButton()
-        bind_text(self.remove_video_button.setText, CONTEXT, "移除")
-        self.remove_video_button.clicked.connect(self._remove_part)
-        self.part_up_button = PushButton()
-        bind_text(self.part_up_button.setText, CONTEXT, "上移")
-        self.part_up_button.clicked.connect(lambda: self._move_part(-1))
-        self.part_down_button = PushButton()
-        bind_text(self.part_down_button.setText, CONTEXT, "下移")
-        self.part_down_button.clicked.connect(lambda: self._move_part(1))
-        for button in (self.add_video_button, self.remove_video_button, self.part_up_button, self.part_down_button):
-            part_buttons.addWidget(button)
-        part_buttons.addStretch(1)
-        videos_layout.addLayout(part_buttons)
-        left.addWidget(videos_card)
+        header.addWidget(self.add_video_button)
+        layout.addLayout(header)
+        self.parts_host = QWidget(card)
+        self.parts_layout = QVBoxLayout(self.parts_host)
+        self.parts_layout.setContentsMargins(0, 0, 0, 0)
+        self.parts_layout.setSpacing(8)
+        layout.addWidget(self.parts_host)
+        self.drop_zone = VideoDropZone(VIDEO_EXTENSIONS, card)
+        self.drop_zone.clicked.connect(self._choose_videos)
+        self.drop_zone.filesDropped.connect(self._append_videos)
+        layout.addWidget(self.drop_zone)
+        return card
 
-        # Cover
-        cover_card = CardWidget(radius=10, padding=(16, 14, 16, 14), spacing=10)
-        apply_card_shadow(cover_card)
-        cover_layout = cover_card.createVBoxLayout()
-        cover_layout.addWidget(self._section_label("封面"))
-        self.cover_preview = QLabel()
-        self.cover_preview.setFixedSize(*COVER_PREVIEW_SIZE)
-        self.cover_preview.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        cover_layout.addWidget(self.cover_preview)
-        cover_buttons = QHBoxLayout()
-        self.choose_cover_button = PushButton()
-        bind_text(self.choose_cover_button.setText, CONTEXT, "选择图片…")
+    def _build_cover_card(self) -> QWidget:
+        card, layout = _card(10)
+        layout.addLayout(card_header("封面", FIF.PHOTO, COLOR_COVER, card))
+        row = QHBoxLayout()
+        row.setSpacing(16)
+        self.cover_view = CoverView(card)
+        self.cover_view.clicked.connect(self._choose_cover)
+        self.cover_view.imageDropped.connect(self._load_cover_file)
+        row.addWidget(self.cover_view, 0, Qt.AlignmentFlag.AlignTop)
+        buttons = QVBoxLayout()
+        buttons.setSpacing(10)
+        self.choose_cover_button = PushButton(FIF.FOLDER, "", card)
+        bind_text(self.choose_cover_button.setText, CONTEXT, "选择图片")
         self.choose_cover_button.clicked.connect(self._choose_cover)
-        self.grab_cover_button = PushButton()
-        bind_text(self.grab_cover_button.setText, CONTEXT, "从第一个视频截取")
+        self.grab_cover_button = PushButton(FIF.CAMERA, "", card)
+        bind_text(self.grab_cover_button.setText, CONTEXT, "截取视频画面")
         self.grab_cover_button.clicked.connect(self._grab_cover)
-        self.grab_seconds = DoubleSpinBox()
+        self.grab_seconds = CompactDoubleSpinBox(card)
         self.grab_seconds.setRange(0, 36000)
         self.grab_seconds.setDecimals(1)
+        self.grab_seconds.setSingleStep(0.5)
         self.grab_seconds.setValue(3.0)
         self.grab_seconds.setSuffix(" s")
-        cover_buttons.addWidget(self.choose_cover_button)
-        cover_buttons.addWidget(self.grab_cover_button)
-        cover_buttons.addWidget(self.grab_seconds)
-        cover_buttons.addStretch(1)
-        cover_layout.addLayout(cover_buttons)
-        left.addWidget(cover_card)
-        left.addStretch(1)
+        bind_text(self.grab_seconds.setToolTip, CONTEXT, "从第一个视频的第几秒截取")
+        grab_row = QHBoxLayout()
+        grab_row.setSpacing(8)
+        grab_row.addWidget(self.grab_cover_button)
+        grab_row.addWidget(self.grab_seconds)
+        grab_row.addStretch(1)
+        buttons.addWidget(self.choose_cover_button, 0, Qt.AlignmentFlag.AlignLeft)
+        buttons.addLayout(grab_row)
+        buttons.addWidget(caption("B 站会按 16:10 裁切封面，建议至少 960×600。截取时使用第一个本地视频的画面。", card))
+        buttons.addStretch(1)
+        row.addLayout(buttons, 1)
+        layout.addLayout(row)
+        return card
 
-        # Archive information
-        info_card = CardWidget(radius=10, padding=(16, 14, 16, 14), spacing=10)
-        apply_card_shadow(info_card)
-        grid: QGridLayout = info_card.createGridLayout()
+    def _build_info_card(self) -> QWidget:
+        card, layout = _card(12)
+        layout.addLayout(card_header("基本信息", FIF.DOCUMENT, COLOR_INFO, card))
+        grid = QGridLayout()
+        grid.setHorizontalSpacing(14)
+        grid.setVerticalSpacing(12)
         grid.setColumnStretch(1, 1)
         row = 0
 
-        self.title_edit = LineEdit()
+        self.title_edit = LineEdit(card)
         self.title_edit.setMaxLength(TITLE_MAX_LENGTH)
+        bind_text(self.title_edit.setPlaceholderText, CONTEXT, "填写稿件标题")
         self.title_edit.textChanged.connect(self._refresh_title_counter)
-        self.title_counter = QLabel()
+        self.title_counter = CaptionLabel(card)
         title_row = QHBoxLayout()
+        title_row.setSpacing(10)
         title_row.addWidget(self.title_edit, 1)
-        title_row.addWidget(self.title_counter)
-        grid.addWidget(self._section_label("标题"), row, 0)
+        title_row.addWidget(self.title_counter, 0, Qt.AlignmentFlag.AlignVCenter)
+        grid.addWidget(field_label("标题", card), row, 0)
         grid.addLayout(title_row, row, 1)
         row += 1
 
-        self.copyright_combo = ComboBox()
-        add_choice(self.copyright_combo, CONTEXT, "自制", userData=COPYRIGHT_ORIGINAL)
-        add_choice(self.copyright_combo, CONTEXT, "转载", userData=COPYRIGHT_REPRINT)
-        self.copyright_combo.currentIndexChanged.connect(self._refresh_copyright_fields)
-        self.source_edit = LineEdit()
-        bind_text(self.source_edit.setPlaceholderText, CONTEXT, "转载来源（必填）")
-        copyright_row = QHBoxLayout()
-        copyright_row.addWidget(self.copyright_combo)
-        copyright_row.addWidget(self.source_edit, 1)
-        grid.addWidget(self._section_label("类型"), row, 0)
-        grid.addLayout(copyright_row, row, 1)
+        self.original_radio = RadioButton(card)
+        bind_text(self.original_radio.setText, CONTEXT, "自制")
+        self.reprint_radio = RadioButton(card)
+        bind_text(self.reprint_radio.setText, CONTEXT, "转载")
+        self.original_radio.toggled.connect(lambda _checked: self._refresh_copyright_fields())
+        self.reprint_radio.toggled.connect(lambda _checked: self._refresh_copyright_fields())
+        type_row = QHBoxLayout()
+        type_row.setSpacing(24)
+        type_row.addWidget(self.original_radio)
+        type_row.addWidget(self.reprint_radio)
+        type_row.addStretch(1)
+        grid.addWidget(field_label("类型", card), row, 0)
+        grid.addLayout(type_row, row, 1)
+        row += 1
+        self.source_edit = LineEdit(card)
+        bind_text(self.source_edit.setPlaceholderText, CONTEXT, "转载来源（必填），例如原视频链接")
+        grid.addWidget(self.source_edit, row, 1)
         row += 1
 
-        self.partition_combo = ComboBox()
+        self.partition_parent_combo = ComboBox(card)
+        self.partition_parent_combo.setMaxVisibleItems(16)
+        self.partition_parent_combo.currentIndexChanged.connect(lambda _index: self._render_child_partitions())
+        self.partition_combo = ComboBox(card)
         self.partition_combo.setMaxVisibleItems(16)
-        grid.addWidget(self._section_label("分区"), row, 0)
-        grid.addWidget(self.partition_combo, row, 1)
+        partition_row = QHBoxLayout()
+        partition_row.setSpacing(10)
+        partition_row.addWidget(self.partition_parent_combo, 1)
+        partition_row.addWidget(self.partition_combo, 1)
+        grid.addWidget(field_label("分区", card), row, 0)
+        grid.addLayout(partition_row, row, 1)
         row += 1
 
-        self.tags_edit = LineEdit()
-        bind_text(self.tags_edit.setPlaceholderText, CONTEXT, "用逗号分隔，最多 10 个")
-        self.recommend_button = PushButton()
-        bind_text(self.recommend_button.setText, CONTEXT, "推荐标签")
-        self.recommend_button.clicked.connect(self._load_recommended_tags)
-        tags_row = QHBoxLayout()
-        tags_row.addWidget(self.tags_edit, 1)
-        tags_row.addWidget(self.recommend_button)
-        grid.addWidget(self._section_label("标签"), row, 0)
-        grid.addLayout(tags_row, row, 1)
+        self.tag_editor = TagEditor(card)
+        self.tag_editor.tagsChanged.connect(self._render_suggested_tags)
+        grid.addWidget(field_label("标签", card), row, 0, Qt.AlignmentFlag.AlignTop)
+        grid.addWidget(self.tag_editor, row, 1)
         row += 1
-        self.recommend_host = QWidget()
+
+        suggest = QVBoxLayout()
+        suggest.setSpacing(6)
+        suggest_header = QHBoxLayout()
+        suggest_header.setSpacing(6)
+        suggest_header.addWidget(caption("根据标题和分区推荐，点击即可添加。", card), 1)
+        self.recommend_button = TransparentPushButton(FIF.TAG, "", card)
+        bind_text(self.recommend_button.setText, CONTEXT, "获取推荐标签")
+        self.recommend_button.clicked.connect(self._load_recommended_tags)
+        suggest_header.addWidget(self.recommend_button)
+        suggest.addLayout(suggest_header)
+        self.recommend_host = QWidget(card)
         self.recommend_layout = FlowLayout(self.recommend_host, needAni=False)
         self.recommend_layout.setContentsMargins(0, 0, 0, 0)
         self.recommend_layout.setHorizontalSpacing(6)
         self.recommend_layout.setVerticalSpacing(6)
-        grid.addWidget(self.recommend_host, row, 1)
-        row += 1
+        self.recommend_host.hide()
+        suggest.addWidget(self.recommend_host)
+        grid.addLayout(suggest, row, 1)
+        layout.addLayout(grid)
+        return card
 
-        self.desc_edit = PlainTextEdit()
-        self.desc_edit.setMinimumHeight(110)
-        grid.addWidget(self._section_label("简介"), row, 0, Qt.AlignmentFlag.AlignTop)
-        grid.addWidget(self.desc_edit, row, 1)
-        row += 1
-
-        self.dynamic_edit = LineEdit()
+    def _build_desc_card(self) -> QWidget:
+        card, layout = _card(10)
+        header = card_header("简介与动态", FIF.MESSAGE, COLOR_DESC, card)
+        self.desc_counter = CaptionLabel(card)
+        header.addWidget(self.desc_counter, 0, Qt.AlignmentFlag.AlignVCenter)
+        layout.addLayout(header)
+        self.desc_edit = PlainTextEdit(card)
+        self.desc_edit.setMinimumHeight(130)
+        bind_text(self.desc_edit.setPlaceholderText, CONTEXT, "介绍一下这个视频，例如原曲、歌词来源和制作说明")
+        self.desc_edit.textChanged.connect(self._refresh_desc_counter)
+        layout.addWidget(self.desc_edit)
+        layout.addWidget(field_label("粉丝动态", card))
+        self.dynamic_edit = LineEdit(card)
         bind_text(self.dynamic_edit.setPlaceholderText, CONTEXT, "选填，发布时同步到粉丝动态")
-        grid.addWidget(self._section_label("粉丝动态"), row, 0)
-        grid.addWidget(self.dynamic_edit, row, 1)
-        row += 1
+        layout.addWidget(self.dynamic_edit)
+        return card
 
-        self.schedule_check = CheckBox()
-        bind_text(self.schedule_check.setText, CONTEXT, "定时发布")
-        self.schedule_edit = QDateTimeEdit()
-        self.schedule_edit.setCalendarPopup(True)
-        self.schedule_edit.setDisplayFormat("yyyy-MM-dd HH:mm")
-        self.schedule_edit.setEnabled(False)
-        self.schedule_check.toggled.connect(self.schedule_edit.setEnabled)
-        schedule_row = QHBoxLayout()
-        schedule_row.addWidget(self.schedule_check)
-        schedule_row.addWidget(self.schedule_edit)
-        schedule_row.addStretch(1)
-        grid.addWidget(self._section_label("发布时间"), row, 0)
-        grid.addLayout(schedule_row, row, 1)
-        row += 1
+    def _build_settings_card(self) -> QWidget:
+        card, layout = _card(0)
+        layout.addLayout(card_header("发布设置", FIF.SETTING, COLOR_SETTINGS, card))
+        layout.addSpacing(6)
 
-        self.season_combo = ComboBox()
-        grid.addWidget(self._section_label("合集"), row, 0)
-        grid.addWidget(self.season_combo, row, 1)
-        row += 1
+        def switch() -> SwitchButton:
+            button = SwitchButton(card)
+            button.setOnText("")
+            button.setOffText("")
+            return button
 
-        options = QWidget()
-        options_layout = FlowLayout(options, needAni=False)
-        options_layout.setContentsMargins(0, 0, 0, 0)
-        options_layout.setHorizontalSpacing(16)
-        self.no_reprint_check = CheckBox()
-        bind_text(self.no_reprint_check.setText, CONTEXT, "未经作者授权禁止转载")
-        self.no_reprint_check.setChecked(True)
-        self.lossless_check = CheckBox()
-        bind_text(self.lossless_check.setText, CONTEXT, "Hi-Res 无损音质")
-        self.only_self_check = CheckBox()
-        bind_text(self.only_self_check.setText, CONTEXT, "仅自己可见")
-        self.close_danmu_check = CheckBox()
-        bind_text(self.close_danmu_check.setText, CONTEXT, "关闭弹幕")
-        self.close_reply_check = CheckBox()
-        bind_text(self.close_reply_check.setText, CONTEXT, "关闭评论")
-        for check in (self.no_reprint_check, self.lossless_check, self.only_self_check,
-                      self.close_danmu_check, self.close_reply_check):
-            options_layout.addWidget(check)
-        grid.addWidget(self._section_label("选项"), row, 0, Qt.AlignmentFlag.AlignTop)
-        grid.addWidget(options, row, 1)
-        right.addWidget(info_card)
-        right.addStretch(1)
+        self.schedule_switch = switch()
+        self.schedule_switch.checkedChanged.connect(self._refresh_schedule_fields)
+        self.schedule_row = OptionRow(FIF.DATE_TIME, "定时发布", "登录后显示可选的时间范围", self.schedule_switch, card)
+        layout.addWidget(self.schedule_row)
+        self.schedule_pickers = QWidget(card)
+        pickers = QHBoxLayout(self.schedule_pickers)
+        pickers.setContentsMargins(30, 0, 0, 8)
+        pickers.setSpacing(8)
+        self.schedule_date = CalendarPicker(self.schedule_pickers)
+        self.schedule_date.setDateFormat(Qt.DateFormat.ISODate)
+        self.schedule_time = TimePicker(self.schedule_pickers)
+        pickers.addWidget(self.schedule_date)
+        pickers.addWidget(self.schedule_time)
+        pickers.addStretch(1)
+        layout.addWidget(self.schedule_pickers)
 
-        # Action bar
-        actions = CardWidget(radius=10, padding=(16, 10, 16, 10), spacing=10)
-        actions_layout = actions.createHBoxLayout()
-        self.status_label = QLabel()
+        self.season_combo = ComboBox(card)
+        self.season_combo.setMinimumWidth(220)
+        self.season_row = OptionRow(FIF.LIBRARY, "加入合集", "提交后自动把稿件加入所选合集", self.season_combo, card)
+        self.no_reprint_switch = switch()
+        self.no_reprint_switch.setChecked(True)
+        self.no_reprint_row = OptionRow(
+            FIF.CERTIFICATE, "未经作者授权禁止转载", "仅自制稿件可以设置", self.no_reprint_switch, card
+        )
+        self.lossless_switch = switch()
+        self.lossless_row = OptionRow(
+            FIF.MUSIC, "Hi-Res 无损音质", "成片带无损音轨时开启，例如第 6 步 Hi-Res 混流的输出", self.lossless_switch, card
+        )
+        self.only_self_switch = switch()
+        self.only_self_row = OptionRow(FIF.HIDE, "仅自己可见", "", self.only_self_switch, card)
+        self.close_danmu_switch = switch()
+        self.close_danmu_row = OptionRow(FIF.CHAT, "关闭弹幕", "", self.close_danmu_switch, card)
+        self.close_reply_switch = switch()
+        self.close_reply_row = OptionRow(FIF.MESSAGE, "关闭评论", "", self.close_reply_switch, card)
+        self._option_dividers: dict[QWidget, Divider] = {}
+        for row in (self.season_row, self.no_reprint_row, self.lossless_row, self.only_self_row,
+                    self.close_danmu_row, self.close_reply_row):
+            divider = Divider(card)
+            self._option_dividers[row] = divider
+            layout.addWidget(divider)
+            layout.addWidget(row)
+        self._refresh_schedule_fields()
+        return card
+
+    def _build_action_bar(self) -> QWidget:
+        bar = ControlBar()
+        layout = bar.createHBoxLayout()
+        layout.setSpacing(12)
+        self.status_icon = IconWidget(FIF.INFO, bar)
+        self.status_icon.setFixedSize(16, 16)
+        layout.addWidget(self.status_icon, 0, Qt.AlignmentFlag.AlignVCenter)
+        self.status_label = BodyLabel(bar)
         self.status_label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
-        self.progress = ProgressBar()
+        layout.addWidget(self.status_label, 1)
+        self.progress = ProgressBar(bar)
         self.progress.setRange(0, 1000)
         self.progress.setValue(0)
-        self.progress.setFixedWidth(220)
+        self.progress.setFixedWidth(240)
         self.progress.hide()
-        self.cancel_button = PushButton()
-        bind_text(self.cancel_button.setText, CONTEXT, "取消")
-        self.cancel_button.setEnabled(False)
+        layout.addWidget(self.progress, 0, Qt.AlignmentFlag.AlignVCenter)
+        self.cancel_button = PushButton(FIF.CLOSE, "", bar)
+        bind_text(self.cancel_button.setText, CONTEXT, "取消上传")
         self.cancel_button.clicked.connect(self._cancel_publish)
-        self.submit_button = PrimaryPushButton()
-        bind_text(self.submit_button.setText, CONTEXT, "投稿")
+        self.cancel_button.hide()
+        layout.addWidget(self.cancel_button)
+        self.submit_button = PrimaryPushButton(FIF.SEND, "", bar)
+        self.submit_button.setMinimumWidth(150)
         self.submit_button.clicked.connect(self._start_publish)
-        actions_layout.addWidget(self.status_label, 1)
-        actions_layout.addWidget(self.progress)
-        actions_layout.addWidget(self.cancel_button)
-        actions_layout.addWidget(self.submit_button)
-        outer.addWidget(actions)
-
-        self._refresh_copyright_fields()
-        self._refresh_title_counter()
-        self._render_parts()
-        self._render_cover()
-        self._render_choices()
-        return page
+        layout.addWidget(self.submit_button)
+        bar.apply_button_metrics(self.cancel_button, self.submit_button)
+        return bar
 
     def _build_manage_page(self) -> QWidget:
         page = QWidget()
         layout = QVBoxLayout(page)
         layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(10)
+        layout.setSpacing(12)
+
         toolbar = QHBoxLayout()
-        self.status_filter = ComboBox()
-        for source, status in (("全部", ARCHIVE_STATUS_ALL), ("已通过", ARCHIVE_STATUS_PUBLISHED),
-                               ("审核中", ARCHIVE_STATUS_IN_REVIEW), ("未通过", ARCHIVE_STATUS_REJECTED)):
-            add_choice(self.status_filter, CONTEXT, source, userData=status)
-        self.status_filter.currentIndexChanged.connect(lambda _index: self._load_archives(1))
-        self.reload_archives_button = PushButton()
-        bind_text(self.reload_archives_button.setText, CONTEXT, "刷新")
-        self.reload_archives_button.clicked.connect(lambda: self._load_archives(self._archive_page))
-        self.prev_page_button = PushButton()
-        bind_text(self.prev_page_button.setText, CONTEXT, "上一页")
-        self.prev_page_button.clicked.connect(lambda: self._load_archives(self._archive_page - 1))
-        self.next_page_button = PushButton()
-        bind_text(self.next_page_button.setText, CONTEXT, "下一页")
-        self.next_page_button.clicked.connect(lambda: self._load_archives(self._archive_page + 1))
-        self.page_label = QLabel()
-        toolbar.addWidget(self.status_filter)
-        toolbar.addWidget(self.reload_archives_button)
+        toolbar.setSpacing(8)
+        self.status_filter = SegmentedWidget(page)
+        for source, status, _count_key in STATUS_FILTERS:
+            self.status_filter.addItem(status, _t(source), onClick=lambda s=status: self._select_status(s))
+        self.status_filter.setCurrentItem(ARCHIVE_STATUS_ALL)
+        toolbar.addWidget(self.status_filter, 0, Qt.AlignmentFlag.AlignVCenter)
         toolbar.addStretch(1)
+        self.page_label = CaptionLabel(page)
+        themed(self.page_label, lambda: f"color: {palette().text_secondary}; background: transparent;")
+        self.prev_page_button = ToolButton(FIF.LEFT_ARROW, page)
+        bind_text(self.prev_page_button.setToolTip, CONTEXT, "上一页")
+        self.prev_page_button.clicked.connect(lambda: self._load_archives(self._archive_page - 1))
+        self.next_page_button = ToolButton(FIF.RIGHT_ARROW, page)
+        bind_text(self.next_page_button.setToolTip, CONTEXT, "下一页")
+        self.next_page_button.clicked.connect(lambda: self._load_archives(self._archive_page + 1))
+        self.reload_archives_button = ToolButton(FIF.SYNC, page)
+        bind_text(self.reload_archives_button.setToolTip, CONTEXT, "刷新")
+        self.reload_archives_button.clicked.connect(lambda: self._load_archives(self._archive_page))
         toolbar.addWidget(self.prev_page_button)
         toolbar.addWidget(self.page_label)
         toolbar.addWidget(self.next_page_button)
+        toolbar.addSpacing(6)
+        toolbar.addWidget(self.reload_archives_button)
         layout.addLayout(toolbar)
 
-        self.archive_table = TableWidget()
-        self.archive_table.setColumnCount(4)
-        self.archive_table.verticalHeader().hide()
-        self.archive_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
-        self.archive_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
-        self.archive_table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
-        header = self.archive_table.horizontalHeader()
-        header.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
-        for column in (1, 2, 3):
-            header.setSectionResizeMode(column, QHeaderView.ResizeMode.ResizeToContents)
-        self.archive_table.itemSelectionChanged.connect(self._refresh_archive_buttons)
-        self.archive_table.itemDoubleClicked.connect(lambda _item: self._open_selected_archive())
-        layout.addWidget(self.archive_table, 1)
-
-        bottom = QHBoxLayout()
-        self.archive_hint = QLabel()
-        self.archive_hint.setWordWrap(True)
-        self.open_archive_button = PushButton()
-        bind_text(self.open_archive_button.setText, CONTEXT, "在浏览器中打开")
-        self.open_archive_button.clicked.connect(self._open_selected_archive)
-        self.edit_archive_button = PrimaryPushButton()
-        bind_text(self.edit_archive_button.setText, CONTEXT, "修改稿件")
-        self.edit_archive_button.clicked.connect(self._edit_selected_archive)
-        bottom.addWidget(self.archive_hint, 1)
-        bottom.addWidget(self.open_archive_button)
-        bottom.addWidget(self.edit_archive_button)
-        layout.addLayout(bottom)
+        self.archive_body = QWidget()
+        self.archive_body.setObjectName("PublishArchiveBody")
+        self.archive_list = QVBoxLayout(self.archive_body)
+        self.archive_list.setContentsMargins(0, 0, 8, 4)
+        self.archive_list.setSpacing(10)
+        self.archive_empty = EmptyState(FIF.LIBRARY, "还没有稿件", "", self.archive_body)
+        self.archive_list.addWidget(self.archive_empty)
+        self.archive_list.addStretch(1)
+        layout.addWidget(_transparent_scroll(self.archive_body), 1)
+        self._render_status_filter()
         self._render_archive_rows()
         return page
 
@@ -602,64 +734,95 @@ class BilibiliPublishPage(QWidget):
 
     # -- account and metadata -------------------------------------------------
 
-    def _load_metadata(self) -> None:
+    def _refresh_everything(self) -> None:
+        self._load_metadata(reload_archives=True)
+
+    def _load_metadata(self, *, reload_archives: bool = False) -> None:
         if self._metadata_loading:
             return
         self._metadata_loading = True
+        self._metadata_error = ""
         self._render_account()
 
         def runner(_log):
-            api = CreatorApi(self._session())
+            session = self._session()
+            api = CreatorApi(session)
             account = api.account()
             pre = api.archive_pre()
             try:
                 sections = api.season_sections()
             except Exception:  # noqa: BLE001 - collections are optional
                 sections = []
-            return _Metadata(account, api.partitions(pre), sections, api.schedule_window(pre))
+            avatar = _fetch(session, account.face + AVATAR_SUFFIX) if account.face else b""
+            return _Metadata(account, api.partitions(pre), sections, api.schedule_window(pre), avatar)
 
         def failed(message: str) -> None:
             self._metadata_loading = False
             self._metadata = None
-            self._render_account(error=message)
+            self._metadata_error = message
+            self._render_account()
+            self._render_archive_rows()
 
-        self._run(runner, self._on_metadata_loaded, failed)
+        def done(metadata: _Metadata) -> None:
+            self._on_metadata_loaded(metadata)
+            if reload_archives:
+                self._load_archives(self._archive_page)
+
+        self._run(runner, done, failed)
 
     def _on_metadata_loaded(self, metadata: _Metadata) -> None:
         self._metadata_loading = False
         self._metadata = metadata
         self._render_account()
         self._render_choices()
+        self._render_schedule_hint()
         if not self._archives:
             self._load_archives(1)
 
-    def _render_account(self, error: str = "") -> None:
+    def _render_account(self) -> None:
         metadata = self._metadata
         if metadata is not None:
-            self.account_label.setText(_t("已登录：{name}", name=metadata.account.name))
-            self.login_button.hide()
+            self.avatar.set_avatar(metadata.account.name, metadata.avatar)
+            self.account_name.setText(metadata.account.name)
+            self.account_status.setText(_t("已登录"))
+            color = "#2e9e5b"
         elif self._metadata_loading:
-            self.account_label.setText(_t("正在读取 B 站账号…"))
-            self.login_button.hide()
+            self.avatar.set_avatar("")
+            self.account_name.setText(_t("B 站账号"))
+            self.account_status.setText(_t("正在读取 B 站账号…"))
+            color = palette().text_hint
         else:
-            self.account_label.setText(error or _t("未登录 B 站"))
-            self.login_button.show()
+            self.avatar.set_avatar("")
+            self.account_name.setText(_t("未登录 B 站"))
+            self.account_status.setText(
+                _t("读取失败，请刷新或重新登录") if self._metadata_error else _t("扫码登录后即可投稿")
+            )
+            color = "#d64545"
+        self.account_status.setStyleSheet(f"color: {color}; background: transparent;")
+        self.account_status.setToolTip(self._metadata_error)
+        self.login_button.setVisible(metadata is None and not self._metadata_loading)
         logged_in = metadata is not None
         self.submit_button.setEnabled(logged_in and not self.is_busy())
-        self.reload_archives_button.setEnabled(logged_in)
+        self.reload_archives_button.setEnabled(logged_in and not self._archives_loading)
 
     def _render_choices(self) -> None:
         metadata = self._metadata
-        current_tid = self.partition_combo.currentData() or self._pending_tid
-        self.partition_combo.clear()
-        add_choice(self.partition_combo, CONTEXT, "请选择分区", userData=0)
+        current_tid = int(self.partition_combo.currentData() or 0) or self._pending_tid
+        parents: list[str] = []
         for partition in (metadata.partitions if metadata else []):
-            self.partition_combo.addItem(f"{partition.parent_name} › {partition.name}", userData=partition.tid)
-        self._select_data(self.partition_combo, current_tid)
+            if partition.parent_name not in parents:
+                parents.append(partition.parent_name)
+        self.partition_parent_combo.blockSignals(True)
+        self.partition_parent_combo.clear()
+        self.partition_parent_combo.addItem(_t("选择主分区"), userData="")
+        for name in parents:
+            self.partition_parent_combo.addItem(name, userData=name)
+        self.partition_parent_combo.blockSignals(False)
+        self._select_partition(current_tid)
 
-        current_section = self.season_combo.currentData() or self._pending_section
+        current_section = int(self.season_combo.currentData() or 0) or self._pending_section
         self.season_combo.clear()
-        add_choice(self.season_combo, CONTEXT, "不加入合集", userData=0)
+        self.season_combo.addItem(_t("不加入合集"), userData=0)
         for section in (metadata.sections if metadata else []):
             label = section.season_title if section.section_title in ("", "正片") else (
                 f"{section.season_title} › {section.section_title}")
@@ -667,11 +830,35 @@ class BilibiliPublishPage(QWidget):
         self._select_data(self.season_combo, current_section)
 
         schedule = metadata.schedule if metadata else None
-        if schedule is not None:
-            self.schedule_edit.setMinimumDateTime(QDateTime.fromSecsSinceEpoch(schedule.earliest))
-            self.schedule_edit.setMaximumDateTime(QDateTime.fromSecsSinceEpoch(schedule.latest))
-            if not self.schedule_check.isChecked():
-                self.schedule_edit.setDateTime(QDateTime.fromSecsSinceEpoch(schedule.earliest + 3600))
+        if schedule is not None and not self.schedule_switch.isChecked():
+            self._set_schedule_time(schedule.earliest + 3600)
+
+    def _render_child_partitions(self, tid: int = 0) -> None:
+        parent = self.partition_parent_combo.currentData() or ""
+        partitions = [p for p in (self._metadata.partitions if self._metadata else []) if p.parent_name == parent]
+        self.partition_combo.clear()
+        self.partition_combo.addItem(_t("选择子分区") if parent else _t("请先选择主分区"), userData=0)
+        for partition in partitions:
+            self.partition_combo.addItem(partition.name, userData=partition.tid)
+        self.partition_combo.setEnabled(bool(parent))
+        self._select_data(self.partition_combo, tid)
+
+    def _select_partition(self, tid: int) -> None:
+        partitions = self._metadata.partitions if self._metadata else []
+        partition = next((p for p in partitions if p.tid == tid), None)
+        self.partition_parent_combo.blockSignals(True)
+        self._select_data(self.partition_parent_combo, partition.parent_name if partition else "")
+        self.partition_parent_combo.blockSignals(False)
+        self._render_child_partitions(tid)
+
+    def _render_schedule_hint(self) -> None:
+        schedule = self._metadata.schedule if self._metadata else None
+        label = self.schedule_row.hint_label
+        if schedule is None:
+            bind_text(label.setText, CONTEXT, "登录后显示可选的时间范围")
+        else:
+            bind_text(label.setText, CONTEXT, "可选 {start} 至 {end} 之间的时间",
+                      start=format_time(schedule.earliest), end=format_time(schedule.latest))
 
     @staticmethod
     def _select_data(combo: ComboBox, value: Any) -> None:
@@ -683,74 +870,91 @@ class BilibiliPublishPage(QWidget):
 
     # -- parts ---------------------------------------------------------------
 
-    def _render_parts(self) -> None:
-        table = self.parts_table
-        table.blockSignals(True)
-        table.setHorizontalHeaderLabels([_t("分P标题"), _t("文件")])
-        table.setRowCount(len(self._parts))
-        for row, part in enumerate(self._parts):
-            title = QTableWidgetItem(part.title)
-            source = QTableWidgetItem(
-                part.path.name if part.path is not None else _t("已上传（{name}）", name=part.existing.filename)
-            )
-            source.setFlags(source.flags() & ~Qt.ItemFlag.ItemIsEditable)
-            if part.path is not None:
-                source.setToolTip(str(part.path))
-            table.setItem(row, 0, title)
-            table.setItem(row, 1, source)
-        table.blockSignals(False)
+    def _append_videos(self, paths: Sequence[Path]) -> int:
+        if self.is_busy():
+            return 0
+        known = {part.path for part in self._parts}
+        added = 0
+        for path in (Path(item) for item in paths):
+            if path.is_file() and path not in known:
+                self._parts.append(PartSource(title=path.stem[:TITLE_MAX_LENGTH], path=path))
+                known.add(path)
+                added += 1
+        if added:
+            first = next((part.path for part in self._parts if part.path is not None), None)
+            if not self.title_edit.text().strip() and first is not None:
+                self.title_edit.setText(first.stem[:TITLE_MAX_LENGTH])
+            self._render_parts()
+            if not self._status_source[0]:
+                self._set_status("")
+        return added
 
-    def _on_part_title_edited(self, item: QTableWidgetItem) -> None:
-        if item.column() == 0 and 0 <= item.row() < len(self._parts):
-            self._parts[item.row()].title = item.text().strip()[:TITLE_MAX_LENGTH]
+    def _render_parts(self) -> None:
+        for row in self._part_rows:
+            self.parts_layout.removeWidget(row)
+            row.hide()
+            row.deleteLater()
+        self._part_rows = []
+        busy = self.is_busy()
+        for index, part in enumerate(self._parts):
+            if part.path is not None:
+                try:
+                    detail = f"{part.path.name} · {format_size(part.path.stat().st_size)}"
+                except OSError:
+                    detail = part.path.name
+                tooltip = str(part.path)
+            else:
+                detail = _t("已上传，保留原视频")
+                tooltip = part.existing.filename if part.existing else ""
+            row = PartRow(part.title, detail, tooltip, part.path is None, self.parts_host)
+            row.set_index(index, len(self._parts))
+            row.titleEdited.connect(lambda text, i=index: self._set_part_title(i, text))
+            row.moveUpRequested.connect(lambda i=index: self._move_part(i, -1))
+            row.moveDownRequested.connect(lambda i=index: self._move_part(i, 1))
+            row.removeRequested.connect(lambda i=index: self._remove_part(i))
+            row.setEnabled(not busy)
+            self.parts_layout.addWidget(row)
+            self._part_rows.append(row)
+        self.parts_host.setVisible(bool(self._parts))
+        self.drop_zone.set_compact(bool(self._parts))
+        self.parts_count_label.setText(_t("{count} 个分P", count=len(self._parts)) if self._parts else "")
+
+    def _set_part_title(self, index: int, title: str) -> None:
+        if 0 <= index < len(self._parts):
+            self._parts[index].title = title[:TITLE_MAX_LENGTH]
 
     def _choose_videos(self) -> None:
         patterns = " ".join(f"*{ext}" for ext in sorted(VIDEO_EXTENSIONS))
         paths, _ = QFileDialog.getOpenFileNames(self, _t("选择视频"), "", f"{_t('视频文件')} ({patterns})")
         if paths:
-            self.add_videos([Path(path) for path in paths])
+            self._append_videos([Path(path) for path in paths])
 
-    def _selected_part(self) -> int:
-        rows = self.parts_table.selectionModel().selectedRows()
-        return rows[0].row() if rows else -1
-
-    def _remove_part(self) -> None:
-        row = self._selected_part()
-        if 0 <= row < len(self._parts):
-            del self._parts[row]
+    def _remove_part(self, index: int) -> None:
+        if 0 <= index < len(self._parts) and not self.is_busy():
+            del self._parts[index]
             self._render_parts()
 
-    def _move_part(self, offset: int) -> None:
-        row = self._selected_part()
-        target = row + offset
-        if 0 <= row < len(self._parts) and 0 <= target < len(self._parts):
-            self._parts[row], self._parts[target] = self._parts[target], self._parts[row]
+    def _move_part(self, index: int, offset: int) -> None:
+        target = index + offset
+        if 0 <= index < len(self._parts) and 0 <= target < len(self._parts) and not self.is_busy():
+            self._parts[index], self._parts[target] = self._parts[target], self._parts[index]
             self._render_parts()
-            self.parts_table.selectRow(target)
 
     # -- cover ---------------------------------------------------------------
 
     def _render_cover(self) -> None:
-        from krok_helper.theme_workbench import palette
-
-        pal = palette()
-        self.cover_preview.setStyleSheet(
-            f"border: 1px dashed {pal.input_border}; border-radius: 6px; color: {pal.text_secondary};"
-        )
-        pixmap = QPixmap()
-        if self._cover_preview_bytes and pixmap.loadFromData(self._cover_preview_bytes):
-            self.cover_preview.setPixmap(pixmap.scaled(
-                *COVER_PREVIEW_SIZE, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation))
-        elif self._cover_url:
-            self.cover_preview.setText(_t("沿用现有封面"))
-        else:
-            self.cover_preview.setText(_t("未设置封面"))
+        note = _t("沿用现有封面") if (self._cover_url and not self._cover_image) else ""
+        self.cover_view.set_image(self._cover_preview_bytes, note)
 
     def _choose_cover(self) -> None:
-        path, _ = QFileDialog.getOpenFileName(self, _t("选择封面"), "", f"{_t('图片')} (*.jpg *.jpeg *.png *.webp *.bmp)")
-        if not path:
-            return
-        image = QImage(path)
+        path, _ = QFileDialog.getOpenFileName(
+            self, _t("选择封面"), "", f"{_t('图片')} (*.jpg *.jpeg *.png *.webp *.bmp)"
+        )
+        if path:
+            self._load_cover_file(Path(path))
+
+    def _load_cover_file(self, path: Path) -> None:
+        image = QImage(str(path))
         if image.isNull():
             show_fluent_error(self, _t("无法读取这张图片。"))
             return
@@ -775,15 +979,55 @@ class BilibiliPublishPage(QWidget):
 
         self._run(lambda _log: grab_video_frame(video, seconds, ffmpeg_dir), done, failed)
 
+    def _set_cover(self, image: bytes) -> None:
+        """A newly chosen cover; it replaces an edited archive's existing cover URL."""
+
+        self._cover_image = image
+        self._cover_preview_bytes = image
+        if image or self._editing is None:
+            self._cover_url = ""
+        self._render_cover()
+
     # -- form ----------------------------------------------------------------
+
+    def _copyright(self) -> int:
+        return COPYRIGHT_REPRINT if self.reprint_radio.isChecked() else COPYRIGHT_ORIGINAL
+
+    def _set_copyright(self, value: int) -> None:
+        (self.reprint_radio if value == COPYRIGHT_REPRINT else self.original_radio).setChecked(True)
+        self._refresh_copyright_fields()
+
+    def _refresh_copyright_fields(self) -> None:
+        reprint = self._copyright() == COPYRIGHT_REPRINT
+        self.source_edit.setVisible(reprint)
+        self.no_reprint_switch.setEnabled(not reprint)
 
     def _refresh_title_counter(self) -> None:
         self.title_counter.setText(f"{len(self.title_edit.text())}/{TITLE_MAX_LENGTH}")
+        self.title_counter.setStyleSheet(f"color: {palette().text_hint}; background: transparent;")
 
-    def _refresh_copyright_fields(self) -> None:
-        reprint = self.copyright_combo.currentData() == COPYRIGHT_REPRINT
-        self.source_edit.setVisible(reprint)
-        self.no_reprint_check.setEnabled(not reprint)
+    def _refresh_desc_counter(self) -> None:
+        length = len(self.desc_edit.toPlainText())
+        self.desc_counter.setText(f"{length}/{DESC_MAX_LENGTH}")
+        color = "#d64545" if length > DESC_MAX_LENGTH else palette().text_hint
+        self.desc_counter.setStyleSheet(f"color: {color}; background: transparent;")
+
+    def _refresh_schedule_fields(self, *_args) -> None:
+        self.schedule_pickers.setVisible(self.schedule_switch.isChecked())
+
+    def _schedule_timestamp(self) -> int | None:
+        if not self.schedule_switch.isChecked():
+            return None
+        date = self.schedule_date.getDate()
+        when = self.schedule_time.getTime()
+        if not date.isValid():
+            return None
+        return QDateTime(date, when if when.isValid() else QTime(0, 0)).toSecsSinceEpoch()
+
+    def _set_schedule_time(self, timestamp: int) -> None:
+        moment = QDateTime.fromSecsSinceEpoch(int(timestamp))
+        self.schedule_date.setDate(moment.date())
+        self.schedule_time.setTime(QTime(moment.time().hour(), moment.time().minute()))
 
     def _load_recommended_tags(self) -> None:
         tid = int(self.partition_combo.currentData() or 0)
@@ -796,7 +1040,8 @@ class BilibiliPublishPage(QWidget):
 
         def done(tags: list[str]) -> None:
             self.recommend_button.setEnabled(True)
-            self._render_recommended_tags(tags)
+            self._suggested_tags = list(tags[:20])
+            self._render_suggested_tags()
 
         def failed(message: str) -> None:
             self.recommend_button.setEnabled(True)
@@ -804,38 +1049,32 @@ class BilibiliPublishPage(QWidget):
 
         self._run(lambda _log: CreatorApi(self._session()).recommend_tags(tid, title, desc=desc), done, failed)
 
-    def _render_recommended_tags(self, tags: list[str]) -> None:
-        while self.recommend_layout.count():
-            widget = self.recommend_layout.takeAt(0)
-            if widget is not None:
-                widget.deleteLater()
-        for tag in tags[:20]:
-            button = TransparentPushButton(f"+ {tag}")
-            button.clicked.connect(lambda _checked=False, tag=tag: self._add_tag(tag))
+    def _render_suggested_tags(self) -> None:
+        self.recommend_layout.takeAllWidgets()
+        chosen = set(self.tag_editor.tags())
+        shown = [tag for tag in self._suggested_tags if tag not in chosen]
+        for tag in shown:
+            button = SuggestedTagButton(tag, self.recommend_host)
+            button.clicked.connect(lambda _checked=False, tag=tag: self.tag_editor.add_tag(tag))
             self.recommend_layout.addWidget(button)
-
-    def _add_tag(self, tag: str) -> None:
-        tags = _split_tags(self.tags_edit.text())
-        if tag not in tags:
-            tags.append(tag)
-        self.tags_edit.setText(", ".join(tags))
+        self.recommend_host.setVisible(bool(shown))
 
     def _build_plan(self) -> PublishPlan:
         draft = copy.deepcopy(self._editing) if self._editing is not None else ArchiveDraft(title="", tid=0)
         draft.title = self.title_edit.text().strip()
         draft.tid = int(self.partition_combo.currentData() or 0)
-        draft.tags = _split_tags(self.tags_edit.text())
+        draft.tags = self.tag_editor.tags()
         draft.desc = self.desc_edit.toPlainText()
         draft.dynamic = self.dynamic_edit.text().strip()
-        draft.copyright = int(self.copyright_combo.currentData() or COPYRIGHT_ORIGINAL)
-        draft.source = self.source_edit.text().strip()
-        draft.no_reprint = int(self.no_reprint_check.isChecked() and draft.copyright == COPYRIGHT_ORIGINAL)
-        draft.lossless_music = int(self.lossless_check.isChecked())
-        draft.is_only_self = int(self.only_self_check.isChecked())
-        draft.dtime = self.schedule_edit.dateTime().toSecsSinceEpoch() if self.schedule_check.isChecked() else None
+        draft.copyright = self._copyright()
+        draft.source = self.source_edit.text().strip() if draft.copyright == COPYRIGHT_REPRINT else ""
+        draft.no_reprint = int(self.no_reprint_switch.isChecked() and draft.copyright == COPYRIGHT_ORIGINAL)
+        draft.lossless_music = int(self.lossless_switch.isChecked())
+        draft.is_only_self = int(self.only_self_switch.isChecked())
+        draft.dtime = self._schedule_timestamp()
         if self._editing is None:
-            draft.up_close_danmu = self.close_danmu_check.isChecked()
-            draft.up_close_reply = self.close_reply_check.isChecked()
+            draft.up_close_danmu = self.close_danmu_switch.isChecked()
+            draft.up_close_reply = self.close_reply_switch.isChecked()
         if self._cover_url and not self._cover_image:
             draft.cover = self._cover_url
         return PublishPlan(
@@ -849,20 +1088,23 @@ class BilibiliPublishPage(QWidget):
     def _clear_form(self) -> None:
         self._editing = None
         self._editing_bvid = ""
+        self._pending_tid = 0
+        self._pending_section = 0
         self._parts = []
         self.title_edit.clear()
-        self.tags_edit.clear()
+        self.tag_editor.clear()
         self.desc_edit.clear()
         self.dynamic_edit.clear()
         self.source_edit.clear()
-        self.copyright_combo.setCurrentIndex(0)
-        self.partition_combo.setCurrentIndex(0)
+        self._set_copyright(COPYRIGHT_ORIGINAL)
+        self._select_partition(0)
         self.season_combo.setCurrentIndex(0)
-        self.schedule_check.setChecked(False)
-        for check in (self.lossless_check, self.only_self_check, self.close_danmu_check, self.close_reply_check):
-            check.setChecked(False)
-        self.no_reprint_check.setChecked(True)
-        self._render_recommended_tags([])
+        self.schedule_switch.setChecked(False)
+        for switch in (self.lossless_switch, self.only_self_switch, self.close_danmu_switch, self.close_reply_switch):
+            switch.setChecked(False)
+        self.no_reprint_switch.setChecked(True)
+        self._suggested_tags = []
+        self._render_suggested_tags()
         self._set_cover(b"")
         self._render_parts()
         self._apply_edit_mode()
@@ -871,9 +1113,24 @@ class BilibiliPublishPage(QWidget):
 
     # -- publishing ----------------------------------------------------------
 
-    def _set_status(self, source: str, **values) -> None:
-        self._status_source = (source, values)
-        self.status_label.setText(_t(source, **values) if source else "")
+    def _set_status(self, source: str, *, tone: str = "", **values) -> None:
+        self._status_source = (source, dict(values, tone=tone) if tone else dict(values))
+        if source:
+            text = _t(source, **values)
+            tone = tone or "busy"
+        else:
+            if self._editing is not None:
+                text = _t("修改完成后点击「保存修改」。")
+            elif self._parts:
+                text = _t("已添加 {count} 个分P，填写信息后即可投稿。", count=len(self._parts))
+            else:
+                text = _t("添加视频并填写稿件信息后即可投稿。")
+            tone = "info"
+        icon, color = _STATUS_TONES[tone]
+        if color is None:
+            color = palette().accent_primary if tone == "busy" else palette().text_hint
+        self.status_icon.setIcon(icon.icon(color=QColor(color)))
+        self.status_label.setText(text)
 
     def _start_publish(self) -> None:
         if self.is_busy():
@@ -907,12 +1164,14 @@ class BilibiliPublishPage(QWidget):
 
     def _set_busy(self, busy: bool) -> None:
         self.progress.setVisible(busy)
+        self.cancel_button.setVisible(busy)
         self.cancel_button.setEnabled(busy)
         self.submit_button.setEnabled(not busy and self._metadata is not None)
-        for widget in (self.add_video_button, self.remove_video_button, self.part_up_button,
-                       self.part_down_button, self.leave_edit_button, self.edit_archive_button):
+        for widget in (self.add_video_button, self.drop_zone, self.leave_edit_button, *self._part_rows):
             widget.setEnabled(not busy)
-        self.parts_table.setEnabled(not busy)
+        mid = self._account_mid()
+        for row in self._archive_rows:
+            row.edit_button.setEnabled(not busy and row.archive.editable_by(mid))
 
     def _on_publish_progress(self, progress: PublishProgress) -> None:
         if progress.stage == STAGE_COVER:
@@ -932,6 +1191,7 @@ class BilibiliPublishPage(QWidget):
 
     def _cancel_publish(self) -> None:
         self._cancel.set()
+        self.cancel_button.setEnabled(False)
         self._set_status("正在取消…")
 
     def _on_publish_done(self, outcome: PublishOutcome) -> None:
@@ -945,6 +1205,7 @@ class BilibiliPublishPage(QWidget):
         lines.extend(localized_processing_message(warning) for warning in outcome.warnings)
         show_fluent_info(self, "\n".join(lines))
         self._clear_form()
+        self._set_status("稿件已修改，等待审核。" if outcome.edited else "投稿成功，等待审核。", tone="done")
         self._load_archives(1)
 
     def _on_publish_failed(self, message: str) -> None:
@@ -952,103 +1213,148 @@ class BilibiliPublishPage(QWidget):
         self._set_busy(False)
         self.progress.setValue(0)
         if self._cancel.is_set():
-            self._set_status("已取消上传")
+            self._set_status("已取消上传", tone="info")
             return
-        self._set_status("投稿失败")
+        self._set_status("投稿失败", tone="error")
         show_fluent_error(self, message)
 
     # -- archive management --------------------------------------------------
 
+    def _show_compose(self) -> None:
+        self.mode_switch.setCurrentItem("compose")
+        self.stack.setCurrentWidget(self.compose_page)
+
     def _switch_mode(self, key: str) -> None:
         self.stack.setCurrentWidget(self.compose_page if key == "compose" else self.manage_page)
-        if key == "manage" and not self._archives and self._metadata is not None:
+        if key == "manage" and not self._archives and self._metadata is not None and not self._archives_loading:
             self._load_archives(1)
+
+    def _account_mid(self) -> int:
+        return self._metadata.account.mid if self._metadata else 0
+
+    def _select_status(self, status: str) -> None:
+        if status != self._archive_status:
+            self._archive_status = status
+            self._load_archives(1)
+
+    def _render_status_filter(self) -> None:
+        counts = self._archive_counts
+        for source, status, count_key in STATUS_FILTERS:
+            item = self.status_filter.items.get(status)
+            if item is None:
+                continue
+            count = sum(counts.values()) if not count_key else counts.get(count_key)
+            item.setText(_t(source) if not counts or count is None else f"{_t(source)} {count}")
+        self.status_filter.adjustSize()
 
     def _load_archives(self, page: int) -> None:
         if self._metadata is None:
             return
         page = max(1, page)
-        status = self.status_filter.currentData() or ARCHIVE_STATUS_ALL
+        status = self._archive_status
         self.reload_archives_button.setEnabled(False)
+        self._archives_loading = True
+        self._render_archive_rows()
 
         def done(result: ArchivePage) -> None:
+            self._archives_loading = False
             self.reload_archives_button.setEnabled(True)
             self._archive_page = result.page
             self._archive_total = result.total
+            if result.counts:
+                self._archive_counts = dict(result.counts)
             self._archives = list(result.items)
+            self._render_status_filter()
             self._render_archive_rows()
+            self._load_thumbnails()
 
         def failed(message: str) -> None:
+            self._archives_loading = False
             self.reload_archives_button.setEnabled(True)
+            self._render_archive_rows()
             show_fluent_error(self, message)
 
         self._run(lambda _log: CreatorApi(self._session()).archives(status, page, ARCHIVE_PAGE_SIZE), done, failed)
 
     def _render_archive_rows(self) -> None:
-        table = self.archive_table
-        table.setHorizontalHeaderLabels([_t("标题"), _t("状态"), _t("发布时间"), "BV"])
-        table.setRowCount(len(self._archives))
-        mid = self._metadata.account.mid if self._metadata else 0
-        for row, archive in enumerate(self._archives):
-            title = archive.title if archive.editable_by(mid) else _t("{title}（合作）", title=archive.title)
-            state = archive.state_desc
-            if archive.reject_reason:
-                state = f"{state}：{archive.reject_reason}"
-            when = archive.dtime or archive.ptime
-            cells = [title, state, time.strftime("%Y-%m-%d %H:%M", time.localtime(when)) if when else "", archive.bvid]
-            for column, text in enumerate(cells):
-                item = QTableWidgetItem(text)
-                item.setToolTip(text)
-                table.setItem(row, column, item)
-        pages = max(1, -(-self._archive_total // ARCHIVE_PAGE_SIZE))
-        self.page_label.setText(_t("第 {page}/{pages} 页，共 {total} 个", page=self._archive_page, pages=pages,
-                                   total=self._archive_total))
-        self.prev_page_button.setEnabled(self._archive_page > 1)
-        self.next_page_button.setEnabled(self._archive_page < pages)
-        self._refresh_archive_buttons()
+        for row in self._archive_rows:
+            self.archive_list.removeWidget(row)
+            row.hide()
+            row.deleteLater()
+        self._archive_rows = []
+        mid = self._account_mid()
+        busy = self.is_busy()
+        for index, archive in enumerate(self._archives):
+            editable = archive.editable_by(mid)
+            row = ArchiveRow(archive, editable, self.archive_body)
+            row.edit_button.setEnabled(editable and not busy)
+            row.editRequested.connect(lambda a=archive: self._edit_archive(a))
+            row.openRequested.connect(lambda a=archive: self._open_archive(a))
+            row.thumbnail.set_image(self._thumbnails.get(archive.cover, b""))
+            self.archive_list.insertWidget(index, row)
+            self._archive_rows.append(row)
 
-    def _selected_archive(self) -> ArchiveSummary | None:
-        rows = self.archive_table.selectionModel().selectedRows()
-        if not rows or rows[0].row() >= len(self._archives):
-            return None
-        return self._archives[rows[0].row()]
-
-    def _refresh_archive_buttons(self) -> None:
-        archive = self._selected_archive()
-        mid = self._metadata.account.mid if self._metadata else 0
-        self.open_archive_button.setEnabled(archive is not None and bool(archive.bvid))
-        editable = archive is not None and archive.editable_by(mid) and not self.is_busy()
-        self.edit_archive_button.setEnabled(editable)
-        if archive is not None and not archive.editable_by(mid):
-            self.archive_hint.setText(_t("这是别人发起的联合投稿，只有发起人能修改。"))
+        if self._archives:
+            self.archive_empty.hide()
         else:
-            self.archive_hint.setText("")
+            self.archive_empty.show()
+            if self._metadata is None:
+                self.archive_empty.set_text("登录后查看稿件", "在第 1 步扫码登录 B 站后，这里会列出你的投稿。")
+            elif self._archives_loading:
+                self.archive_empty.set_text("正在加载稿件…")
+            else:
+                self.archive_empty.set_text("还没有稿件", "这个分类下暂时没有稿件。")
+        pages = max(1, -(-self._archive_total // ARCHIVE_PAGE_SIZE))
+        self.page_label.setText(_t("第 {page} / {pages} 页", page=self._archive_page, pages=pages))
+        self.prev_page_button.setEnabled(self._archive_page > 1 and not self._archives_loading)
+        self.next_page_button.setEnabled(self._archive_page < pages and not self._archives_loading)
 
-    def _open_selected_archive(self) -> None:
-        archive = self._selected_archive()
-        if archive is not None and archive.bvid:
+    def _load_thumbnails(self) -> None:
+        wanted = [a.cover for a in self._archives if a.cover and a.cover not in self._thumbnails]
+        if not wanted:
+            return
+
+        def runner(_log):
+            session = self._session()
+            with ThreadPoolExecutor(max_workers=6) as pool:
+                return dict(zip(wanted, pool.map(lambda url: _fetch(session, url + THUMBNAIL_SUFFIX), wanted)))
+
+        def done(images: dict[str, bytes]) -> None:
+            self._thumbnails.update({url: data for url, data in images.items() if data})
+            for row in self._archive_rows:
+                if images.get(row.archive.cover):
+                    row.thumbnail.set_image(images[row.archive.cover])
+
+        self._run(runner, done, lambda _message: None)
+
+    def _open_archive(self, archive: ArchiveSummary) -> None:
+        if archive.bvid:
             webbrowser.open(f"https://www.bilibili.com/video/{archive.bvid}")
 
-    def _edit_selected_archive(self) -> None:
-        archive = self._selected_archive()
-        if archive is None or self.is_busy():
+    def _open_editing_archive(self) -> None:
+        if self._editing_bvid:
+            webbrowser.open(f"https://www.bilibili.com/video/{self._editing_bvid}")
+
+    def _edit_archive(self, archive: ArchiveSummary) -> None:
+        if self.is_busy() or not archive.editable_by(self._account_mid()):
             return
         bvid = archive.bvid
-        self.edit_archive_button.setEnabled(False)
+        row = next((r for r in self._archive_rows if r.archive is archive), None)
+        if row is not None:
+            row.edit_button.setEnabled(False)
+
+        def restore() -> None:
+            if row is not None and row in self._archive_rows:
+                row.edit_button.setEnabled(not self.is_busy())
 
         def runner(_log):
             api = CreatorApi(self._session())
             draft = api.load_draft(bvid=bvid)
-            cover = b""
-            if draft.cover:
-                try:
-                    cover = api.session.request("GET", draft.cover, timeout=20).content
-                except Exception:  # noqa: BLE001 - the preview is optional
-                    cover = b""
+            cover = _fetch(api.session, draft.cover) if draft.cover else b""
             return draft, cover
 
         def done(result) -> None:
-            self._refresh_archive_buttons()
+            restore()
             draft, cover = result
             if draft.staffs:
                 show_fluent_info(self, _t("暂不支持在应用内修改联合投稿，请在 B 站创作中心网页修改。"))
@@ -1056,7 +1362,7 @@ class BilibiliPublishPage(QWidget):
             self._enter_edit_mode(bvid, draft, cover)
 
         def failed(message: str) -> None:
-            self._refresh_archive_buttons()
+            restore()
             show_fluent_error(self, message)
 
         self._run(runner, done, failed)
@@ -1068,18 +1374,18 @@ class BilibiliPublishPage(QWidget):
         self._parts = [PartSource(title=video.title, existing=video) for video in draft.videos]
         self.title_edit.setText(draft.title)
         self._pending_tid = draft.tid
-        self._select_data(self.partition_combo, draft.tid)
-        self.tags_edit.setText(", ".join(draft.tags))
+        self._select_partition(draft.tid)
+        self.tag_editor.set_tags(draft.tags)
         self.desc_edit.setPlainText(draft.desc)
         self.dynamic_edit.setText(draft.dynamic)
-        self._select_data(self.copyright_combo, draft.copyright)
+        self._set_copyright(draft.copyright)
         self.source_edit.setText(draft.source)
-        self.no_reprint_check.setChecked(bool(draft.no_reprint))
-        self.lossless_check.setChecked(bool(draft.lossless_music))
-        self.only_self_check.setChecked(bool(draft.is_only_self))
+        self.no_reprint_switch.setChecked(bool(draft.no_reprint))
+        self.lossless_switch.setChecked(bool(draft.lossless_music))
+        self.only_self_switch.setChecked(bool(draft.is_only_self))
         if draft.dtime:
-            self.schedule_check.setChecked(True)
-            self.schedule_edit.setDateTime(QDateTime.fromSecsSinceEpoch(draft.dtime))
+            self.schedule_switch.setChecked(True)
+            self._set_schedule_time(draft.dtime)
         # The existing cover is only previewed; unless replaced, its URL is sent back.
         self._cover_image = b""
         self._cover_preview_bytes = cover
@@ -1087,17 +1393,8 @@ class BilibiliPublishPage(QWidget):
         self._render_cover()
         self._render_parts()
         self._apply_edit_mode()
-        self.mode_switch.setCurrentItem("compose")
-        self.stack.setCurrentWidget(self.compose_page)
-
-    def _set_cover(self, image: bytes) -> None:
-        """A newly chosen cover; it replaces an edited archive's existing cover URL."""
-
-        self._cover_image = image
-        self._cover_preview_bytes = image
-        if image or self._editing is None:
-            self._cover_url = ""
-        self._render_cover()
+        self._set_status("")
+        self._show_compose()
 
     def _leave_edit_mode(self) -> None:
         if self.is_busy():
@@ -1113,6 +1410,6 @@ class BilibiliPublishPage(QWidget):
         else:
             bind_text(self.submit_button.setText, CONTEXT, "投稿")
         # Their current state is not in the edit view; leave them untouched.
-        self.close_danmu_check.setVisible(not editing)
-        self.close_reply_check.setVisible(not editing)
-        self.season_combo.setEnabled(not editing)
+        for row in (self.close_danmu_row, self.close_reply_row, self.season_row):
+            row.setVisible(not editing)
+            self._option_dividers[row].setVisible(not editing)

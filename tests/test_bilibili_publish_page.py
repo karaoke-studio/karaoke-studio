@@ -57,10 +57,16 @@ def test_handoff_from_hires_adds_parts_once_and_marks_lossless(page, tmp_path) -
     assert widget.add_videos([on, off], hires=True) == 2
     assert widget.add_videos([on]) == 0
 
-    assert widget.parts_table.rowCount() == 2
-    assert widget.parts_table.item(1, 0).text() == "歌_off"
+    assert len(widget._part_rows) == 2
+    assert widget._part_rows[1].title_edit.text() == "歌_off"
     assert widget.title_edit.text() == "歌_on"
-    assert widget.lossless_check.isChecked()
+    assert widget.lossless_switch.isChecked()
+
+    widget._part_rows[1].title_edit.textEdited.emit("伴奏")
+    widget._part_rows[1].moveUpRequested.emit()
+
+    assert [part.title for part in widget._parts] == ["伴奏", "歌_on"]
+    assert widget._part_rows[0].title_edit.text() == "伴奏"
 
 
 def test_metadata_fills_choices_and_enables_submit(page) -> None:
@@ -72,8 +78,12 @@ def test_metadata_fills_choices_and_enables_submit(page) -> None:
 
     assert widget.submit_button.isEnabled()
     assert not widget.login_button.isVisibleTo(widget)
-    assert [widget.partition_combo.itemData(i) for i in range(widget.partition_combo.count())] == [0, 31, 24]
-    assert widget.partition_combo.itemText(1) == "音乐 › 翻唱"
+    parents = widget.partition_parent_combo
+    assert [parents.itemData(i) for i in range(parents.count())] == ["", "音乐", "动画"]
+    assert not widget.partition_combo.isEnabled()
+    widget._select_partition(24)
+    assert parents.currentText() == "动画"
+    assert [widget.partition_combo.itemData(i) for i in range(widget.partition_combo.count())] == [0, 24]
     assert widget.season_combo.itemText(1) == "卡拉OK合集"
     assert any(call[0] == "run" for call in calls)  # archive list requested
 
@@ -85,13 +95,14 @@ def test_form_becomes_a_plan(page, tmp_path) -> None:
     video.write_bytes(b"\0")
     widget.add_videos([video])
     widget.title_edit.setText("  【KTV】歌  ")
-    widget._select_data(widget.partition_combo, 31)
-    widget.tags_edit.setText("卡拉OK，字幕、Lin-K")
+    widget._select_partition(31)
+    widget.tag_editor.set_tags(["卡拉OK", "字幕"])
+    widget.tag_editor.input.setText("Lin-K")  # typed but not yet confirmed still counts
     widget.desc_edit.setPlainText("简介")
-    widget._select_data(widget.copyright_combo, COPYRIGHT_REPRINT)
+    widget._set_copyright(COPYRIGHT_REPRINT)
     widget.source_edit.setText("BV1source")
     widget._select_data(widget.season_combo, 2)
-    widget.close_danmu_check.setChecked(True)
+    widget.close_danmu_switch.setChecked(True)
 
     plan = widget._build_plan()
 
@@ -109,8 +120,8 @@ def test_submit_without_cover_explains_instead_of_uploading(page, tmp_path, monk
     video = tmp_path / "v.mp4"
     video.write_bytes(b"\0")
     widget.add_videos([video])
-    widget._select_data(widget.partition_combo, 31)
-    widget.tags_edit.setText("a")
+    widget._select_partition(31)
+    widget.tag_editor.set_tags(["a"])
     messages: list[str] = []
     monkeypatch.setattr(page_module, "show_fluent_info", lambda _parent, message, **_kw: messages.append(message))
 
@@ -134,7 +145,9 @@ def test_edit_mode_keeps_archive_fields_and_hides_unknown_switches(page) -> None
 
     assert widget.submit_button.text() == "保存修改"
     assert widget.edit_banner.isVisibleTo(widget)
-    assert not widget.close_danmu_check.isVisibleTo(widget)
+    assert not widget.close_danmu_row.isVisibleTo(widget)
+    assert widget.partition_parent_combo.currentText() == "动画"
+    assert widget.tag_editor.tags() == ["a", "b"]
     assert plan.draft.aid == 123 and plan.draft.title == "新" and plan.draft.tid == 24
     assert plan.draft.extra == {"human_type2": {"id": 1003}}
     assert plan.draft.cover == "https://old/c.jpg" and plan.cover_image == b""
@@ -144,7 +157,8 @@ def test_edit_mode_keeps_archive_fields_and_hides_unknown_switches(page) -> None
     widget._leave_edit_mode()
 
     assert widget.submit_button.text() == "投稿"
-    assert widget._editing is None and widget.parts_table.rowCount() == 0
+    assert widget._editing is None and widget._part_rows == []
+    assert widget.close_danmu_row.isVisibleTo(widget)
 
 
 def test_joint_archives_of_others_cannot_be_edited(page) -> None:
@@ -157,12 +171,11 @@ def test_joint_archives_of_others_cannot_be_edited(page) -> None:
     widget._archive_total = 2
     widget._render_archive_rows()
 
-    widget.archive_table.selectRow(0)
-    assert widget.edit_archive_button.isEnabled()
-    widget.archive_table.selectRow(1)
-    assert not widget.edit_archive_button.isEnabled()
-    assert widget.archive_table.item(1, 0).text() == "合作的（合作）"
-    assert widget.archive_hint.text()
+    own, joint = widget._archive_rows
+    assert own.edit_button.isEnabled()
+    assert not joint.edit_button.isEnabled()
+    assert joint.joint_badge.isVisibleTo(joint) and not own.joint_badge.isVisibleTo(own)
+    assert not widget.archive_empty.isVisibleTo(widget)
 
 
 def test_language_switch_retranslates_live_state(page) -> None:
@@ -173,9 +186,11 @@ def test_language_switch_retranslates_live_state(page) -> None:
         apply_language("en_US")
         widget.retranslate_ui()
         assert widget.submit_button.text() == "Save changes"
-        assert widget.account_label.text() == "Signed in: me"
-        assert widget.partition_combo.itemText(0) == "Choose a category"
-        assert widget.partition_combo.itemText(1) == "音乐 › 翻唱"  # Bilibili's own names stay as they are
+        assert widget.account_status.text() == "Signed in"
+        assert widget.account_name.text() == "me"
+        assert widget.partition_parent_combo.itemText(0) == "Choose a category"
+        assert widget.partition_parent_combo.currentText() == "动画"  # Bilibili's own names stay as they are
+        assert widget.mode_switch._items["manage"].text() == "My uploads"
         assert widget.title_edit.text() == "旧"
     finally:
         apply_language("zh_CN")

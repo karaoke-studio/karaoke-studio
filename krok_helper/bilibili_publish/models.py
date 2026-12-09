@@ -210,6 +210,14 @@ class ScheduleWindow:
         return self.earliest <= timestamp <= self.latest
 
 
+ARCHIVE_KIND_PUBLISHED = "published"
+ARCHIVE_KIND_SCHEDULED = "scheduled"
+ARCHIVE_KIND_REVIEWING = "reviewing"
+ARCHIVE_KIND_REJECTED = "rejected"
+_REJECTED_STATES = frozenset({-2, -4, -5, -11, -16, -100})
+_SCHEDULED_STATE = -40
+
+
 @dataclass(frozen=True)
 class ArchiveSummary:
     """One row of the creator center archive list."""
@@ -226,6 +234,23 @@ class ArchiveSummary:
     tid: int = 0
     dtime: int = 0
     is_joint: bool = False
+    duration: int = 0
+    views: int = 0
+    likes: int = 0
+    replies: int = 0
+    danmaku: int = 0
+
+    @property
+    def kind(self) -> str:
+        """``published``, ``scheduled``, ``rejected`` or ``reviewing``, for the status badge."""
+
+        if self.state >= 0:
+            return ARCHIVE_KIND_PUBLISHED
+        if self.reject_reason or self.state in _REJECTED_STATES:
+            return ARCHIVE_KIND_REJECTED
+        if self.state == _SCHEDULED_STATE:
+            return ARCHIVE_KIND_SCHEDULED
+        return ARCHIVE_KIND_REVIEWING
 
     def editable_by(self, mid: int) -> bool:
         """Only the owner may edit; the list also shows others' joint submissions you are part of."""
@@ -235,6 +260,7 @@ class ArchiveSummary:
     @classmethod
     def from_payload(cls, item: dict[str, Any]) -> "ArchiveSummary":
         archive = item.get("Archive") or item.get("archive") or item
+        stat = item.get("stat") or {}
         return cls(
             aid=int(archive.get("aid") or 0),
             bvid=str(archive.get("bvid") or ""),
@@ -248,6 +274,11 @@ class ArchiveSummary:
             tid=int(archive.get("tid") or 0),
             dtime=int(archive.get("dtime") or 0),
             is_joint=bool(archive.get("is_staff")),
+            duration=int(archive.get("duration") or 0),
+            views=int(stat.get("view") or 0),
+            likes=int(stat.get("like") or 0),
+            replies=int(stat.get("reply") or 0),
+            danmaku=int(stat.get("danmaku") or 0),
         )
 
 
@@ -257,3 +288,5 @@ class ArchivePage:
     page: int
     page_size: int
     total: int
+    #: Archive counts per list status (``pubed`` / ``is_pubing`` / ``not_pubed``).
+    counts: dict[str, int] = field(default_factory=dict)

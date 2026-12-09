@@ -186,6 +186,7 @@ class CreatorApi:
             page=int(info.get("pn") or page),
             page_size=int(info.get("ps") or page_size),
             total=int(info.get("count") or 0),
+            counts={str(key): int(value or 0) for key, value in (data.get("class") or {}).items()},
         )
 
     # -- collections (合集) ---------------------------------------------------
