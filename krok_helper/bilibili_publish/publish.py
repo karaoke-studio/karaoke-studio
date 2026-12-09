@@ -30,11 +30,16 @@ COVER_MAX_WIDTH = 1920
 
 @dataclass
 class PartSource:
-    """One 分P: either an already submitted part (edit) or a local file to upload."""
+    """One 分P: either an already submitted part (edit) or a local file to upload.
+
+    ``uploaded`` is set once the page has uploaded the file in the background;
+    submitting then reuses it instead of uploading again.
+    """
 
     title: str
     path: Path | None = None
     existing: VideoPart | None = None
+    uploaded: VideoPart | None = None
 
     @property
     def size(self) -> int:
@@ -77,7 +82,7 @@ def check_plan(plan: PublishPlan) -> None:
     if not plan.parts:
         raise DraftError(SourceMessage("请至少添加一个视频。"))
     for part in plan.parts:
-        if part.existing is None and (part.path is None or not part.path.is_file()):
+        if part.existing is None and part.uploaded is None and (part.path is None or not part.path.is_file()):
             raise DraftError(SourceMessage("找不到视频文件：{path}", path=str(part.path or "")))
     if not plan.cover_image and not plan.draft.cover:
         raise DraftError(SourceMessage("请设置封面。"))
@@ -99,15 +104,16 @@ def run_publish(
     report = progress or (lambda _progress: None)
     check_plan(plan)
 
-    uploads = [part for part in plan.parts if part.existing is None]
+    uploads = [part for part in plan.parts if part.existing is None and part.uploaded is None]
     total = sum(part.size for part in uploads)
     done = 0
     videos: list[VideoPart] = []
     for part in plan.parts:
-        if part.existing is not None:
-            existing = copy.copy(part.existing)
-            existing.title = part.title
-            videos.append(existing)
+        ready = part.existing if part.existing is not None else part.uploaded
+        if ready is not None:
+            video = copy.copy(ready)
+            video.title = part.title
+            videos.append(video)
             continue
         index = uploads.index(part)
         base = done

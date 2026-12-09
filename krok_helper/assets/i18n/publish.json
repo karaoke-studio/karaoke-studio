@@ -1,5 +1,14 @@
 {
   "Publish": {
+    "重新上传": ["Upload again", "再アップロード"],
+    "已上传": ["Uploaded", "アップロード済み"],
+    "上传失败": ["Upload failed", "アップロード失敗"],
+    "等待上传": ["Waiting to upload", "アップロード待ち"],
+    "登录后开始上传": ["Uploads after sign-in", "ログイン後にアップロード"],
+    "视频上传完成后自动投稿：{percent}%": ["Submitting once the videos finish uploading: {percent}%", "動画のアップロード完了後に自動で投稿します：{percent}%"],
+    "已取消投稿": ["Submission cancelled", "投稿をキャンセルしました"],
+    "取消投稿": ["Cancel submission", "投稿をキャンセル"],
+    "有分P上传失败，重新上传后再投稿。": ["A part failed to upload. Upload it again, then submit.", "アップロードに失敗したパートがあります。再アップロードしてから投稿してください。"],
     "设置封面": ["Set cover", "カバーを設定"],
     "两种比例都会展示给观众。点击封面可以在视频时间轴上选取画面或上传图片，并分别调整两种比例的取景。": ["Viewers see both ratios. Click a cover to pick a frame from the video timeline or upload an image, and frame each ratio.", "両方の比率が視聴者に表示されます。カバーをクリックすると、動画のタイムラインからフレームを選ぶか画像をアップロードして、比率ごとに範囲を調整できます。"],
     "两个比例的封面都会展示给观众，请确认 4:3、16:9 比例下的封面效果。": ["Viewers see the cover in both ratios; check how it looks at 4:3 and 16:9.", "カバーは両方の比率で視聴者に表示されます。4:3 と 16:9 での見え方を確認してください。"],
@@ -105,7 +114,6 @@
     "提交后自动把稿件加入所选合集": ["Adds the upload to the chosen collection after submitting", "投稿後に選択したコレクションへ自動で追加します"],
     "仅自制稿件可以设置": ["Only for original uploads", "自作の投稿のみ設定できます"],
     "成片带无损音轨时开启，例如第 6 步 Hi-Res 混流的输出": ["Turn on when the video carries a lossless track, such as the output of step 6 Hi-Res mux", "ロスレス音声付きの動画で有効にします（例：ステップ 6 Hi-Res ミックスの出力）"],
-    "取消上传": ["Cancel upload", "アップロードを中止"],
     "还没有稿件": ["No uploads yet", "投稿はまだありません"],
     "已上传的分P会保留；新加入的视频会作为新分P上传。保存后稿件重新进入审核。": ["Uploaded parts are kept; newly added videos are uploaded as new parts. Saving sends the upload back to review.", "アップロード済みのパートは保持され、追加した動画は新しいパートとしてアップロードされます。保存すると再審査になります。"],
     "个人空间封面（16:9）": ["Profile cover (16:9)", "個人スペースのカバー（16:9）"],

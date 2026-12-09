@@ -11,7 +11,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Protocol, Sequence, runtime_checkable
 
-from PyQt6.QtCore import QDateTime, QSize, QTime, Qt, pyqtSignal as Signal
+from PyQt6.QtCore import QDateTime, QObject, QSize, QTime, Qt, pyqtSignal as Signal
 from PyQt6.QtGui import QColor, QImage
 from PyQt6.QtWidgets import (
     QApplication,
@@ -76,6 +76,7 @@ from .models import (
     ArchivePage,
     ArchiveSummary,
     ScheduleWindow,
+    VideoPart,
 )
 from .publish import (
     STAGE_COVER,
@@ -89,6 +90,7 @@ from .publish import (
     run_publish,
 )
 from .collection_panel import CollectionsPanel
+from .upload import UposUploader
 from .cover_editor import RATIO_HOME, RATIO_WIDE, CoverEditorDialog, CoverLayout
 from .session import CreatorSession
 from .widgets import (
@@ -165,6 +167,25 @@ class PublishTask(BackgroundTask):
     progress = Signal(object)
 
 
+class _UploadRelay(QObject):
+    """Carries byte counts from upload threads to the GUI thread."""
+
+    progress = Signal(object, int)
+
+
+@dataclass(eq=False)
+class _PartUpload:
+    """Background upload of one local 分P, started as soon as the video is added."""
+
+    part: PartSource
+    status: str = "queued"  # queued, uploading, done, failed
+    sent: int = 0
+    error: str = ""
+    cancel: threading.Event = field(default_factory=threading.Event)
+    clock: tuple[float, int] | None = None
+    speed: int = 0
+
+
 @dataclass
 class _Metadata:
     account: Account
@@ -233,7 +254,10 @@ class BilibiliPublishPage(QWidget):
         self._editing_bvid = ""
         self._pending_tid = 0
         self._pending_human_type = 0
-        self._upload_clock: tuple[int, float, int] | None = None
+        self._uploads: list[_PartUpload] = []
+        self._submit_waiting = False
+        self._upload_relay = _UploadRelay(self)
+        self._upload_relay.progress.connect(self._on_upload_progress)
         self._pending_section = 0
         self._archive_page = 1
         self._archive_total = 0
@@ -268,13 +292,18 @@ class BilibiliPublishPage(QWidget):
         self._set_status(self._status_source[0], **self._status_source[1])
 
     def is_busy(self) -> bool:
-        return self._publish_task is not None and self._publish_task.isRunning()
+        """Submitting, or waiting for background uploads to finish before submitting."""
+
+        return self._submit_waiting or (self._publish_task is not None and self._publish_task.isRunning())
+
+    def is_uploading(self) -> bool:
+        return any(upload.status == "uploading" for upload in self._uploads)
 
     def running_tasks(self) -> list[BackgroundTask]:
         return [task for task in self._tasks if task.isRunning()]
 
     def update_blocking_labels(self) -> list[str]:
-        return [_t("B 站投稿－上传中")] if self.is_busy() else []
+        return [_t("B 站投稿－上传中")] if self.is_busy() or self.is_uploading() else []
 
     def collect_settings(self) -> None:
         """Nothing persisted yet; present so the shell can treat pages alike."""
@@ -285,6 +314,7 @@ class BilibiliPublishPage(QWidget):
         self._refresh_desc_counter()
         self._render_account()
         self.drop_zone.refresh_text()
+        self._render_upload_states()
         for card in self.collections_panel._cards:
             card._restyle()
         self._set_status(self._status_source[0], **self._status_source[1])
@@ -669,7 +699,7 @@ class BilibiliPublishPage(QWidget):
         self.progress.hide()
         layout.addWidget(self.progress, 0, Qt.AlignmentFlag.AlignVCenter)
         self.cancel_button = PushButton(FIF.CLOSE, "", bar)
-        bind_text(self.cancel_button.setText, CONTEXT, "取消上传")
+        bind_text(self.cancel_button.setText, CONTEXT, "取消投稿")
         self.cancel_button.clicked.connect(self._cancel_publish)
         self.cancel_button.hide()
         layout.addWidget(self.cancel_button)
@@ -794,6 +824,8 @@ class BilibiliPublishPage(QWidget):
         self.collections_panel.on_account_changed()
         if not self._archives:
             self._load_archives(1)
+        self._pump_uploads()
+        self._render_upload_states()
 
     def _on_collections_changed(self, collections: list) -> None:
         """Keep 「加入合集」 in step with changes made on the 合集管理 tab."""
@@ -975,12 +1007,14 @@ class BilibiliPublishPage(QWidget):
             row.moveUpRequested.connect(lambda i=index: self._move_part(i, -1))
             row.moveDownRequested.connect(lambda i=index: self._move_part(i, 1))
             row.removeRequested.connect(lambda i=index: self._remove_part(i))
+            row.retryRequested.connect(lambda part=part: self._retry_upload(part))
             row.set_editable(not busy)
             self.parts_layout.addWidget(row)
             self._part_rows.append(row)
         self.parts_host.setVisible(bool(self._parts))
         self.drop_zone.set_compact(bool(self._parts))
         self.parts_count_label.setText(_t("{count} 个分P", count=len(self._parts)) if self._parts else "")
+        self._sync_uploads()
 
     def _set_part_title(self, index: int, title: str) -> None:
         if 0 <= index < len(self._parts):
@@ -1220,6 +1254,21 @@ class BilibiliPublishPage(QWidget):
         except Exception as exc:  # noqa: BLE001 - shown to the user as is
             show_fluent_info(self, localized_processing_message(exc))
             return
+        pending = [upload for upload in self._uploads if upload.part.uploaded is None]
+        if not pending:
+            self._launch_publish(plan)
+            return
+        # Videos still uploading: lock the form and submit as soon as the last one is done.
+        for upload in pending:
+            if upload.status == "failed":
+                upload.status = "queued"
+        self._submit_waiting = True
+        self._set_busy(True)
+        self._pump_uploads()
+        self._render_upload_states()
+        self._show_wait_progress()
+
+    def _launch_publish(self, plan: PublishPlan) -> None:
         self._cancel = threading.Event()
         cancel = self._cancel
         task_holder: dict[str, PublishTask] = {}
@@ -1250,9 +1299,7 @@ class BilibiliPublishPage(QWidget):
             widget.setEnabled(not busy)
         for row in self._part_rows:
             row.set_editable(not busy)
-            if not busy:
-                row.set_progress(None)
-        self._upload_clock = None
+        self._render_upload_states()
         mid = self._account_mid()
         for row in self._archive_rows:
             row.edit_button.setEnabled(not busy and row.archive.editable_by(mid))
@@ -1268,33 +1315,132 @@ class BilibiliPublishPage(QWidget):
         else:
             fraction = progress.sent / progress.total if progress.total else 0
             self.progress.setValue(int(fraction * 1000))
-            self._show_part_progress(progress)
             self._set_status(
                 "正在上传第 {index}/{count} 个视频：{percent}%",
                 index=progress.part_index + 1, count=progress.part_count, percent=int(fraction * 100),
             )
 
-    def _show_part_progress(self, progress: PublishProgress) -> None:
-        """Light the progress bar of the part being uploaded, with bytes and speed."""
+    # -- background uploads ----------------------------------------------------
 
-        rows = [row for row, part in zip(self._part_rows, self._parts) if part.path is not None]
-        if not 0 <= progress.part_index < len(rows):
+    def _upload_for(self, part: PartSource) -> _PartUpload | None:
+        return next((upload for upload in self._uploads if upload.part is part), None)
+
+    def _sync_uploads(self) -> None:
+        """Queue newly added videos and stop the uploads of removed ones."""
+
+        for upload in list(self._uploads):
+            if not any(part is upload.part for part in self._parts):
+                upload.cancel.set()
+                self._uploads.remove(upload)
+        for part in self._parts:
+            if part.path is not None and part.uploaded is None and self._upload_for(part) is None:
+                self._uploads.append(_PartUpload(part))
+        self._pump_uploads()
+        self._render_upload_states()
+
+    def _pump_uploads(self) -> None:
+        """Upload one video at a time, in 分P order, once signed in."""
+
+        if self._metadata is None or self.is_uploading():
             return
-        for row in rows[:progress.part_index]:
-            row.set_progress(1.0, "100%")
+        for part in self._parts:
+            upload = self._upload_for(part)
+            if upload is not None and upload.status == "queued":
+                self._start_upload(upload)
+                return
+
+    def _start_upload(self, upload: _PartUpload) -> None:
+        upload.status, upload.sent, upload.error, upload.clock, upload.speed = "uploading", 0, "", None, 0
+        upload.cancel = threading.Event()
+        cancel, path, relay = upload.cancel, upload.part.path, self._upload_relay
+
+        def runner(_log):
+            uploader = UposUploader(self._session(), cancel_event=cancel,
+                                    progress=lambda sent, _size: relay.progress.emit(upload, sent))
+            return uploader.upload(path)
+
+        self._run(runner, lambda video: self._on_upload_done(upload, video),
+                  lambda message: self._on_upload_failed(upload, message))
+
+    def _on_upload_progress(self, upload: _PartUpload, sent: int) -> None:
+        upload.sent = sent
         now = time.monotonic()
-        clock = self._upload_clock
-        if clock is None or clock[0] != progress.part_index:
-            clock = self._upload_clock = (progress.part_index, now, progress.part_sent)
-        size = progress.part_size
-        fraction = progress.part_sent / size if size else 0.0
-        text = f"{int(fraction * 100)}%  ·  {format_size(progress.part_sent)} / {format_size(size)}"
-        elapsed = now - clock[1]
-        if elapsed >= 1 and progress.part_sent > clock[2]:
-            text += f"  ·  {format_size(int((progress.part_sent - clock[2]) / elapsed))}/s"
-        rows[progress.part_index].set_progress(fraction, text)
+        if upload.clock is None:
+            upload.clock = (now, sent)
+        elif now - upload.clock[0] >= 1.5:
+            upload.speed = int((sent - upload.clock[1]) / (now - upload.clock[0]))
+            upload.clock = (now, sent)
+        self._render_upload_states()
+        self._show_wait_progress()
+
+    def _on_upload_done(self, upload: _PartUpload, video: VideoPart) -> None:
+        if upload not in self._uploads:
+            return
+        upload.status = "done"
+        upload.part.uploaded = video
+        self._pump_uploads()
+        self._render_upload_states()
+        if self._submit_waiting and all(item.part.uploaded is not None for item in self._uploads):
+            self._submit_waiting = False
+            self._launch_publish(self._build_plan())
+
+    def _on_upload_failed(self, upload: _PartUpload, message: str) -> None:
+        if upload not in self._uploads or upload.cancel.is_set():
+            self._pump_uploads()
+            return
+        upload.status, upload.error = "failed", message
+        self._pump_uploads()
+        self._render_upload_states()
+        if self._submit_waiting:
+            self._submit_waiting = False
+            self._set_busy(False)
+            self._set_status("投稿失败", tone="error")
+            show_fluent_error(self, _t("有分P上传失败，重新上传后再投稿。") + "\n" + message)
+
+    def _retry_upload(self, part: PartSource) -> None:
+        upload = self._upload_for(part)
+        if upload is not None and upload.status == "failed":
+            upload.status = "queued"
+            self._pump_uploads()
+            self._render_upload_states()
+
+    def _render_upload_states(self) -> None:
+        for row, part in zip(self._part_rows, self._parts):
+            upload = self._upload_for(part)
+            if part.path is None:
+                row.set_progress(None)
+            elif part.uploaded is not None:
+                row.set_progress(1.0, _t("已上传"))
+            elif upload is None:
+                row.set_progress(None)
+            elif upload.status == "failed":
+                row.set_progress(upload.sent / part.size if part.size else 0.0, _t("上传失败"),
+                                 failed=True, detail=upload.error)
+            elif upload.status == "uploading":
+                size = part.size
+                fraction = upload.sent / size if size else 0.0
+                text = f"{int(fraction * 100)}%  ·  {format_size(upload.sent)} / {format_size(size)}"
+                if upload.speed > 0:
+                    text += f"  ·  {format_size(upload.speed)}/s"
+                row.set_progress(fraction, text)
+            else:
+                row.set_progress(0.0, _t("等待上传") if self._metadata is not None else _t("登录后开始上传"))
+
+    def _show_wait_progress(self) -> None:
+        if not self._submit_waiting:
+            return
+        total = sum(upload.part.size for upload in self._uploads) or 1
+        sent = sum(upload.part.size if upload.part.uploaded is not None else upload.sent for upload in self._uploads)
+        self.progress.setValue(int(sent / total * 1000))
+        self._set_status("视频上传完成后自动投稿：{percent}%", percent=int(sent * 100 / total))
 
     def _cancel_publish(self) -> None:
+        if self._submit_waiting:
+            # Only the automatic submit is called off; the videos keep uploading.
+            self._submit_waiting = False
+            self._set_busy(False)
+            self._set_status("已取消投稿", tone="info")
+            return
         self._cancel.set()
         self.cancel_button.setEnabled(False)
         self._set_status("正在取消…")

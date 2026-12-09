@@ -381,22 +381,85 @@ def test_new_partition_mode_uses_one_flat_list(page) -> None:
     assert widget._build_plan().draft.tid == 31  # an edited archive keeps its old partition
 
 
-def test_part_rows_show_their_own_upload_progress(page, tmp_path) -> None:
-    from krok_helper.bilibili_publish.publish import STAGE_UPLOAD, PublishProgress
-
-    widget, _calls = page
-    videos = [tmp_path / "a.mp4", tmp_path / "b.mp4"]
+def test_videos_upload_in_the_background_as_soon_as_added(page, tmp_path) -> None:
+    widget, calls = page
+    videos = [tmp_path / "a.mp4", tmp_path / "b.mp4", tmp_path / "c.mp4"]
     for path in videos:
         path.write_bytes(b"\0" * 10)
     widget.add_videos(videos)
-    widget._set_busy(True)
-    widget._on_publish_progress(PublishProgress(STAGE_UPLOAD, 1, 2, 15, 20, 5, 10))
-    first, second = widget._part_rows
-    assert first.progress_host.isVisibleTo(widget) and first.progress.value() == 1000
-    assert second.progress.value() == 500 and second.progress_label.text().startswith("50%")
-    assert not second.title_edit.isEnabled()
-    widget._set_busy(False)
-    assert not second.progress_host.isVisibleTo(widget) and second.title_edit.isEnabled()
+    first, second, third = widget._part_rows
+    assert not calls and second.progress_label.text() == "登录后开始上传"
+
+    widget._on_metadata_loaded(_metadata())
+    runs = [call for call in calls if call[0] == "run" and "_start_upload" in call[1].__qualname__]
+    assert len(runs) == 1  # one at a time, in 分P order
+    uploads = {upload.part.path.name: upload for upload in widget._uploads}
+    assert uploads["a.mp4"].status == "uploading" and uploads["b.mp4"].status == "queued"
+
+    widget._on_upload_progress(uploads["a.mp4"], 5)
+    assert first.progress.value() == 500 and first.progress_label.text().startswith("50%")
+    assert first.title_edit.isEnabled()  # still editable while uploading
+
+    widget._on_upload_done(uploads["a.mp4"], VideoPart("n_a", "a"))
+    assert widget._parts[0].uploaded.filename == "n_a" and first.progress_label.text() == "已上传"
+    assert uploads["b.mp4"].status == "uploading"
+
+    widget._on_upload_failed(uploads["b.mp4"], "网络错误")
+    assert second.retry_button.isVisibleTo(widget) and second.progress_label.text() == "上传失败"
+    assert uploads["c.mp4"].status == "uploading"  # a failure does not hold up the rest
+
+    widget._remove_part(2)  # removing a part stops its upload
+    assert uploads["c.mp4"].cancel.is_set() and uploads["c.mp4"] not in widget._uploads
+    widget._on_upload_failed(uploads["c.mp4"], "cancelled")
+
+    second.retryRequested.emit()
+    assert uploads["b.mp4"].status == "uploading"
+
+
+def test_submit_waits_for_uploads_and_reuses_them(page, tmp_path, monkeypatch) -> None:
+    widget, calls = page
+    widget._on_metadata_loaded(_metadata())
+    video = tmp_path / "a.mp4"
+    video.write_bytes(b"\0" * 10)
+    widget.add_videos([video])
+    widget.title_edit.setText("歌")
+    widget.tag_editor.set_tags(["a"])
+    widget._select_partition(31)
+    widget._set_cover(_jpeg(1280, 720))
+    launched = []
+    monkeypatch.setattr(widget, "_launch_publish", launched.append)
+
+    widget._start_publish()
+    assert widget.is_busy() and not launched
+    assert widget.cancel_button.isVisibleTo(widget)
+    upload = widget._uploads[0]
+    widget._on_upload_progress(upload, 4)
+    assert widget.progress.value() == 400
+
+    widget._on_upload_done(upload, VideoPart("n_a", "a"))
+    assert not widget._submit_waiting and len(launched) == 1
+    assert launched[0].parts[0].uploaded.filename == "n_a"
+
+
+def test_run_publish_skips_parts_uploaded_in_the_background(monkeypatch) -> None:
+    from krok_helper.bilibili_publish import publish
+
+    class Api:
+        session = None
+
+        def submit(self, draft, schedule):
+            self.draft = draft
+            return SimpleNamespace(aid=1, bvid="BV1")
+
+    def no_upload(*_args, **_kwargs):
+        raise AssertionError("uploaded again")
+
+    monkeypatch.setattr(publish, "UposUploader", no_upload)
+    api = Api()
+    part = publish.PartSource(title="P1", path=None, uploaded=VideoPart("n_a", "old"))
+    draft = ArchiveDraft(title="歌", tid=31, tags=["a"], cover="https://c/1.jpg")
+    publish.run_publish(api, publish.PublishPlan(draft=draft, parts=[part]))
+    assert [(video.filename, video.title) for video in api.draft.videos] == [("n_a", "P1")]
 
 
 def test_cover_layout_moves_boxes_together_until_unsynced() -> None:

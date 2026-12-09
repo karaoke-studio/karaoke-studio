@@ -321,6 +321,7 @@ class PartRow(QFrame):
     moveUpRequested = Signal()
     moveDownRequested = Signal()
     removeRequested = Signal()
+    retryRequested = Signal()
 
     def __init__(self, title: str, detail: str, tooltip: str, uploaded: bool, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -360,9 +361,14 @@ class PartRow(QFrame):
         self.progress = ProgressBar(self.progress_host)
         self.progress.setRange(0, 1000)
         progress_row.addWidget(self.progress, 1, Qt.AlignmentFlag.AlignVCenter)
-        self.progress_label = CaptionLabel(self.progress_host)
-        themed(self.progress_label, lambda: f"color: {palette().text_secondary}; background: transparent;")
+        self.progress_label = CaptionLabel(self.progress_host)  # coloured by set_progress
         progress_row.addWidget(self.progress_label, 0, Qt.AlignmentFlag.AlignVCenter)
+        self.retry_button = TransparentToolButton(FIF.SYNC, self.progress_host)
+        self.retry_button.setFixedSize(24, 24)
+        bind_text(self.retry_button.setToolTip, CONTEXT, "重新上传")
+        self.retry_button.clicked.connect(self.retryRequested.emit)
+        self.retry_button.hide()
+        progress_row.addWidget(self.retry_button, 0, Qt.AlignmentFlag.AlignVCenter)
         self.progress_host.hide()
         column.addWidget(self.progress_host)
         layout.addLayout(column, 1)
@@ -401,13 +407,20 @@ class PartRow(QFrame):
         self.down_button.setEnabled(editable and self._index < self._total - 1)
         self.remove_button.setEnabled(editable)
 
-    def set_progress(self, fraction: float | None, text: str = "") -> None:
-        """Show upload progress under the file info; ``None`` hides it."""
+    def set_progress(self, fraction: float | None, text: str = "", *, failed: bool = False,
+                     detail: str = "") -> None:
+        """Show upload progress under the file info; ``None`` hides it, ``failed`` offers a retry."""
 
         self.progress_host.setVisible(fraction is not None)
-        if fraction is not None:
-            self.progress.setValue(int(max(0.0, min(1.0, fraction)) * 1000))
-            self.progress_label.setText(text)
+        if fraction is None:
+            return
+        self.progress.setValue(int(max(0.0, min(1.0, fraction)) * 1000))
+        self.progress.setError(failed)
+        self.progress_label.setText(text)
+        self.progress_label.setToolTip(detail)
+        color = "#d64545" if failed else palette().text_secondary
+        self.progress_label.setStyleSheet(f"color: {color}; background: transparent;")
+        self.retry_button.setVisible(failed)
 
 
 class CoverView(_Clickable, QWidget):
