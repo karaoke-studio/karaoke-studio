@@ -1,0 +1,309 @@
+from __future__ import annotations
+
+import http.cookiejar
+import threading
+from urllib.parse import parse_qs, urlsplit
+
+import pytest
+
+from krok_helper.bilibili_publish import api as api_module
+from krok_helper.bilibili_publish.api import CreatorApi
+from krok_helper.bilibili_publish.models import ArchiveDraft, DraftError, VideoPart
+from krok_helper.bilibili_publish.session import BilibiliApiError, CreatorSession, NotLoggedInError
+from krok_helper.bilibili_publish.upload import UploadCancelled, UploadError, UploadLine, UposUploader
+
+LINE = UploadLine("bda2", "upcdn=bda2&probe_version=20211012")
+CHUNK = 1000
+
+
+class FakeResponse:
+    def __init__(self, payload=None, status: int = 200) -> None:
+        self._payload = payload if payload is not None else {}
+        self.status_code = status
+
+    def json(self):
+        return self._payload
+
+    def raise_for_status(self) -> None:
+        if self.status_code >= 400:
+            raise RuntimeError(f"HTTP {self.status_code}")
+
+
+class FakeHttp:
+    """Answers like Bilibili; reads streamed bodies the way requests does."""
+
+    def __init__(self) -> None:
+        self.cookies = http.cookiejar.CookieJar()
+        self.headers: dict[str, str] = {}
+        self.calls: list[dict] = []
+        self.chunks: dict[int, bytes] = {}
+        self.fail_parts: dict[int, int] = {}
+        self.preupload_status: list[int] = []
+        self.replies: dict[str, object] = {}
+        self.on_chunk = None
+        self._lock = threading.Lock()
+
+    def request(self, method, url, *, params=None, data=None, json=None, headers=None, proxies=None, timeout=None):
+        call = {"method": method, "url": url, "params": dict(params or {}), "data": data, "json": json,
+                "headers": dict(headers or {})}
+        with self._lock:
+            self.calls.append(call)
+        path = urlsplit(url).path
+        if path == "/preupload":
+            status = self.preupload_status.pop(0) if self.preupload_status else 200
+            if status != 200:
+                return FakeResponse(status=status)
+            return FakeResponse({
+                "OK": 1, "chunk_size": CHUNK, "auth": "AUTH", "endpoint": "//upos-sz-upcdnbda2.bilivideo.com",
+                "biz_id": 42, "upos_uri": "upos://ugcfx2lf/n2412abc.mp4",
+            })
+        if "upos-sz" in url and method == "POST" and "uploads" in url:
+            return FakeResponse({"upload_id": "UPLOAD"})
+        if "upos-sz" in url and method == "PUT":
+            part = params["partNumber"]
+            body = bytearray()
+            while block := data.read(256):
+                body.extend(block)
+                if self.on_chunk is not None:
+                    self.on_chunk(part)
+            with self._lock:
+                remaining = self.fail_parts.get(part, 0)
+                if remaining:
+                    self.fail_parts[part] = remaining - 1
+                    return FakeResponse(status=500)
+                self.chunks[part] = bytes(body)
+            return FakeResponse({})
+        if "upos-sz" in url and method == "POST":
+            return FakeResponse({"OK": 1})
+        reply = self.replies.get(path)
+        if callable(reply):
+            reply = reply(call)
+        return FakeResponse(reply if reply is not None else {"code": 0, "data": {}})
+
+
+def make_session(fake: FakeHttp, *, logged_in: bool = True) -> CreatorSession:
+    jar = http.cookiejar.CookieJar()
+    if logged_in:
+        for name, value in (("bili_jct", "CSRF"), ("SESSDATA", "S"), ("DedeUserID", "7")):
+            jar.set_cookie(http.cookiejar.Cookie(
+                0, name, value, None, False, ".bilibili.com", True, True, "/", True, True, None, False,
+                None, None, {}, False,
+            ))
+    return CreatorSession(fake, jar)
+
+
+@pytest.fixture
+def video(tmp_path):
+    path = tmp_path / "成片.mp4"
+    path.write_bytes(bytes(range(256)) * 10 + b"tail")  # 2564 bytes -> 3 chunks
+    return path
+
+
+def test_upload_sends_every_chunk_and_completes(video) -> None:
+    fake = FakeHttp()
+    progress: list[tuple[int, int]] = []
+    part = UposUploader(make_session(fake), line=LINE, progress=lambda sent, total: progress.append((sent, total))).upload(video)
+
+    assert part.filename == "n2412abc"
+    assert part.title == "成片"
+    assert b"".join(fake.chunks[index] for index in (1, 2, 3)) == video.read_bytes()
+    put = next(call for call in fake.calls if call["method"] == "PUT" and call["params"]["partNumber"] == 3)
+    assert put["params"] | {} == {
+        "partNumber": 3, "uploadId": "UPLOAD", "chunk": 2, "chunks": 3, "size": 564,
+        "start": 2000, "end": 2564, "total": 2564,
+    }
+    assert put["headers"]["X-Upos-Auth"] == "AUTH"
+    complete = fake.calls[-1]
+    assert complete["params"]["uploadId"] == "UPLOAD" and complete["params"]["biz_id"] == 42
+    assert complete["json"] == {"parts": [{"partNumber": n, "eTag": "etag"} for n in (1, 2, 3)]}
+    assert progress[-1] == (2564, 2564)
+    preupload = fake.calls[0]
+    assert preupload["url"].endswith("?" + LINE.query)
+    assert preupload["params"]["size"] == 2564 and preupload["params"]["profile"] == "ugcupos/bup"
+
+
+def test_failed_chunk_is_retried_and_progress_rolls_back(video) -> None:
+    fake = FakeHttp()
+    fake.fail_parts = {2: 2}
+    progress: list[int] = []
+    UposUploader(make_session(fake), line=LINE, retry_delay=0, progress=lambda sent, _t: progress.append(sent)).upload(video)
+
+    assert b"".join(fake.chunks[index] for index in (1, 2, 3)) == video.read_bytes()
+    assert sum(1 for call in fake.calls if call["method"] == "PUT" and call["params"]["partNumber"] == 2) == 3
+    assert max(progress) == 2564
+
+
+def test_chunk_that_keeps_failing_aborts_without_setting_user_cancel(video) -> None:
+    fake = FakeHttp()
+    fake.fail_parts = {1: 99}
+    cancel = threading.Event()
+
+    with pytest.raises(UploadError):
+        UposUploader(make_session(fake), line=LINE, retry_delay=0, concurrency=1, cancel_event=cancel).upload(video)
+
+    assert not cancel.is_set()
+    assert not any(call["method"] == "POST" and "uploadId" in call["params"] for call in fake.calls)
+
+
+def test_cancel_stops_mid_chunk(video) -> None:
+    fake = FakeHttp()
+    cancel = threading.Event()
+    fake.on_chunk = lambda _part: cancel.set()
+
+    with pytest.raises(UploadCancelled):
+        UposUploader(make_session(fake), line=LINE, cancel_event=cancel).upload(video)
+
+    assert not any(call["method"] == "POST" and "uploadId" in call["params"] for call in fake.calls)
+
+
+def test_rate_limited_preupload_is_retried(video, monkeypatch) -> None:
+    fake = FakeHttp()
+    fake.preupload_status = [601]
+    UposUploader(make_session(fake), line=LINE, retry_delay=0).upload(video)
+
+    assert sum(1 for call in fake.calls if urlsplit(call["url"]).path == "/preupload") == 2
+
+
+def _draft(**overrides) -> ArchiveDraft:
+    values = dict(title="【卡拉OK】测试", tid=31, tags=["卡拉OK", " 字幕 ", "卡拉OK"],
+                  videos=[VideoPart("n2412abc", "成片")])
+    values.update(overrides)
+    return ArchiveDraft(**values)
+
+
+def test_submit_posts_web_payload_with_csrf() -> None:
+    fake = FakeHttp()
+    fake.replies["/x/vu/web/add/v3"] = {"code": 0, "data": {"aid": 123, "bvid": "BV1xx"}}
+
+    result = CreatorApi(make_session(fake)).submit(_draft(dtime=1_900_000_000))
+
+    assert (result.aid, result.bvid) == (123, "BV1xx")
+    call = fake.calls[-1]
+    assert call["params"]["csrf"] == "CSRF" and call["params"]["t"] > 0
+    assert call["headers"]["Origin"] == "https://member.bilibili.com"
+    body = call["json"]
+    assert body["tag"] == "卡拉OK,字幕"
+    assert body["videos"] == [{"filename": "n2412abc", "title": "成片", "desc": ""}]
+    assert body["dtime"] == 1_900_000_000 and body["copyright"] == 1 and "aid" not in body
+
+
+def test_submit_reports_bilibili_message() -> None:
+    fake = FakeHttp()
+    fake.replies["/x/vu/web/add/v3"] = {"code": 21058, "message": "分P数量已达上限"}
+
+    with pytest.raises(BilibiliApiError) as caught:
+        CreatorApi(make_session(fake)).submit(_draft())
+
+    assert caught.value.code == 21058
+    assert "分P数量已达上限" in str(caught.value)
+
+
+def test_submit_without_login_cookie_is_refused_before_any_request() -> None:
+    fake = FakeHttp()
+
+    with pytest.raises(NotLoggedInError):
+        CreatorApi(make_session(fake, logged_in=False)).submit(_draft())
+
+    assert fake.calls == []
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"title": "  "},
+        {"title": "字" * 81},
+        {"tid": 0},
+        {"tags": []},
+        {"tags": [f"t{i}" for i in range(11)]},
+        {"videos": []},
+        {"videos": [VideoPart("")]},
+        {"copyright": 2, "source": ""},
+    ],
+)
+def test_invalid_drafts_are_rejected(overrides) -> None:
+    with pytest.raises(DraftError):
+        _draft(**overrides).validate()
+
+
+def test_edit_round_trips_unmodelled_fields_and_keeps_part_cids() -> None:
+    fake = FakeHttp()
+    fake.replies["/x/vupre/web/archive/view"] = {"code": 0, "data": {
+        "archive": {"aid": 123, "title": "旧标题", "tid": 31, "tag": "a,b", "copyright": 1,
+                    "desc": "旧简介", "staffs": [{"mid": 9, "title": "混音"}], "topic_id": 5},
+        "videos": [{"filename": "n1", "title": "P1", "cid": 1001}, {"filename": "n2", "title": "P2", "cid": 1002}],
+    }}
+    fake.replies["/x/vu/web/edit"] = {"code": 0, "data": {"aid": 123, "bvid": "BV1xx"}}
+    creator = CreatorApi(make_session(fake))
+
+    draft = creator.load_draft(bvid="BV1xx")
+    draft.title = "新标题"
+    draft.videos.append(VideoPart("n3", "P3"))
+    creator.edit(draft)
+
+    view = next(call for call in fake.calls if urlsplit(call["url"]).path == "/x/vupre/web/archive/view")
+    assert view["params"]["bvid"] == "BV1xx"
+    body = fake.calls[-1]["json"]
+    assert fake.calls[-1]["params"]["csrf"] == "CSRF"
+    assert body["aid"] == 123 and body["title"] == "新标题" and body["tag"] == "a,b"
+    assert body["staffs"] == [{"mid": 9, "title": "混音"}] and body["topic_id"] == 5
+    assert [part.get("cid") for part in body["videos"]] == [1001, 1002, None]
+
+
+def test_archive_list_and_partitions_are_parsed() -> None:
+    fake = FakeHttp()
+    fake.replies["/x/web/archives"] = {"code": 0, "data": {
+        "page": {"pn": 2, "ps": 10, "count": 31},
+        "arc_audits": [{"Archive": {"aid": 1, "bvid": "BV1a", "title": "歌", "state": -2,
+                                    "state_desc": "已退回", "reject_reason": "封面不合规", "ptime": 5}}],
+    }}
+    fake.replies["/x/vupre/web/archive/pre"] = {"code": 0, "data": {"typelist": [
+        {"id": 3, "name": "音乐", "children": [{"id": 31, "name": "翻唱", "desc": "翻唱作品"}, {"id": 0}]},
+    ]}}
+    creator = CreatorApi(make_session(fake))
+
+    page = creator.archives(page=2)
+    partitions = creator.partitions()
+
+    assert page.total == 31 and page.page == 2
+    assert page.items[0].bvid == "BV1a" and page.items[0].reject_reason == "封面不合规"
+    assert [(p.tid, p.name, p.parent_name) for p in partitions] == [(31, "翻唱", "音乐")]
+
+
+def test_add_to_season_uses_first_part_cid() -> None:
+    fake = FakeHttp()
+    fake.replies["/x/web-interface/view"] = {"code": 0, "data": {"cid": 555, "pages": [{"cid": 555}]}}
+
+    CreatorApi(make_session(fake)).add_to_season(77, 123, "歌")
+
+    call = fake.calls[-1]
+    assert urlsplit(call["url"]).path == "/x2/creative/web/season/section/episodes/add"
+    assert call["params"] == {"csrf": "CSRF"}
+    assert call["json"]["sectionId"] == 77
+    assert call["json"]["episodes"] == [{"aid": 123, "cid": 555, "title": "歌", "charging_pay": 0}]
+
+
+def test_cover_upload_sends_data_uri() -> None:
+    fake = FakeHttp()
+    fake.replies["/x/vu/web/cover/up"] = {"code": 0, "data": {"url": "https://i0.hdslb.com/c.jpg"}}
+
+    url = CreatorApi(make_session(fake)).upload_cover(b"\xff\xd8jpeg")
+
+    assert url == "https://i0.hdslb.com/c.jpg"
+    form = fake.calls[-1]["data"]
+    assert form["csrf"] == "CSRF" and form["cover"].startswith("data:image/jpeg;base64,")
+
+
+def test_session_copies_login_cookies_and_web_headers() -> None:
+    fake = FakeHttp()
+    session = make_session(fake)
+
+    assert {cookie.name for cookie in fake.cookies} == {"bili_jct", "SESSDATA", "DedeUserID"}
+    assert fake.headers["Referer"] == "https://member.bilibili.com/"
+    assert session.mid == 7
+
+
+def test_api_module_uses_web_endpoints_only() -> None:
+    """No client app endpoints (they need app keys) may creep in."""
+
+    urls = [value for name, value in vars(api_module).items() if name.endswith("_URL")]
+    assert urls and not any("/x/vu/app/" in url or "/x/vu/client/" in url or "access_key" in url for url in urls)
