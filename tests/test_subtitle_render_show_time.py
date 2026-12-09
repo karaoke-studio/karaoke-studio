@@ -624,3 +624,59 @@ def test_compression_floor_has_no_automatic_value_and_caps_at_the_smaller_margin
     assert compression_floor_ms(600, 1_000, 4_000) == 600
     assert compression_floor_ms(1_800, 0, 400) == 0
     assert compression_floor_ms(1_800, 1_000, -50) == 0
+
+
+def test_volume_countdown_squeezes_on_short_gap_and_matches_baseline_when_spacious():
+    # Previous line 6.0-10.0 s, next line sings at 13.0 s with a 4.0 s volume
+    # countdown (9.0-13.0 s), PreTime=1800, PostTime=1000, exit reserve=100,
+    # entry reserve=250.
+    pages = [
+        ShowTimePage(lines=(0,), section=0, configured_rows=1, vertical_position="top"),
+        ShowTimePage(lines=(1,), section=0, configured_rows=1, vertical_position="top"),
+    ]
+    short = compute_show_times(
+        [6_000, 9_000],
+        [10_000, 15_000],
+        pages,
+        pre_time_ms=1_800,
+        post_time_ms=1_000,
+        interval_ms=300,
+        protect_ms=protect_time_ms(1_800, 1_000),
+        squeeze_begins=[6_000, 13_000],
+        auto_entry_reserve_ms=[250, 250],
+        auto_exit_reserve_ms=[100, 100],
+        auto_fill_section_time=False,
+    )
+    assert short.ends[0] == 10_100
+    assert 9_000 < short.starts[1] <= 13_000 - 250
+    assert short.ends[0] <= short.starts[1]
+
+    # When the gap is spacious (10 s between 10.0 s and 20.0 s, countdown at
+    # 16.0 s, ideal start at 14.2 s), squeeze_begins does not alter the result.
+    spacious = compute_show_times(
+        [6_000, 16_000],
+        [10_000, 22_000],
+        pages,
+        pre_time_ms=1_800,
+        post_time_ms=1_000,
+        interval_ms=300,
+        protect_ms=protect_time_ms(1_800, 1_000),
+        squeeze_begins=[6_000, 20_000],
+        auto_entry_reserve_ms=[250, 250],
+        auto_exit_reserve_ms=[100, 100],
+        auto_fill_section_time=False,
+    )
+    baseline = compute_show_times(
+        [6_000, 16_000],
+        [10_000, 22_000],
+        pages,
+        pre_time_ms=1_800,
+        post_time_ms=1_000,
+        interval_ms=300,
+        protect_ms=protect_time_ms(1_800, 1_000),
+        auto_entry_reserve_ms=[250, 250],
+        auto_exit_reserve_ms=[100, 100],
+        auto_fill_section_time=False,
+    )
+    assert spacious.starts == baseline.starts == [4_200, 14_200]
+    assert spacious.ends == baseline.ends == [11_000, 23_000]

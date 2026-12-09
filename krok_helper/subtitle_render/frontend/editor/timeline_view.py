@@ -101,6 +101,9 @@ _HANDLE_STRIP_H = 16
 _HANDLE_MIN_W = 12
 """虚线把手的最小鼠标命中宽度（像素）；不改变实际绘制宽度。"""
 
+_VOLUME_EDGE_HIT_PX = 6.0
+"""音量柱块左边缘的鼠标命中半径（像素）。"""
+
 _MARGIN_MS_MAX = 5_999_990
 """余量输入上限（毫秒），约 100 分钟；与解析器的钳制上限一致。"""
 
@@ -365,8 +368,9 @@ class TrackTimelineView(QWidget):
         ("zoom_right",)。拖动期间暂停播放头自动翻页。"""
         self._margin_editor: Optional[CardWidget] = None
         self._margin_edit: Optional[LineEdit] = None
+        self._margin_label: Optional[BodyLabel] = None
         self._margin_reset_btn: Optional[PushButton] = None
-        self._margin_editor_context: Optional[tuple[int, LineBlock, bool, tuple]] = None
+        self._margin_editor_context: Optional[tuple[int, LineBlock, str, tuple]] = None
         self._lanes_pixmap: Optional[QPixmap] = None
         self._pixmap_key: Optional[tuple] = None
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
@@ -731,6 +735,105 @@ class TrackTimelineView(QWidget):
             y += lane_h + _ROW_BADGE_H + _LANE_GAP
         return result
 
+    def _volume_visible_span(
+        self, lane_index: int, block: LineBlock
+    ) -> Optional[tuple[int, int]]:
+        """Return the visible ``(start_ms, end_ms)`` of ``block``'s volume bar."""
+        volume = block.volume_cell
+        if volume is None:
+            return None
+        show_ms: Optional[int] = None
+        if lane_index < len(self._windows):
+            window = self._windows[lane_index].get(block.line_index)
+            if window is not None:
+                show_ms = window[0]
+        if show_ms is None:
+            show_ms = block.visible_start_ms
+        if show_ms is None:
+            show_ms = volume.start_ms
+        vis_start = max(volume.start_ms, min(int(show_ms), volume.end_ms))
+        return vis_start, volume.end_ms
+
+    @staticmethod
+    def _hit_lyric_block(
+        lane: Lane, ms: int
+    ) -> tuple[Optional[LineBlock], Optional[CharCell]]:
+        for block in reversed(lane.blocks):
+            body_start = _block_body_start_ms(block)
+            if body_start <= ms < block.end_ms:
+                for cell in block.cells:
+                    if cell.start_ms <= ms < cell.end_ms:
+                        return block, cell
+                return block, None
+        return None, None
+
+    def _hit_volume_edge(self, pos: QPointF) -> Optional[tuple[int, LineBlock]]:
+        """Hit-test the draggable left edge of any volume bar (characters win)."""
+        for lane_index, (lane, rect) in enumerate(self._lane_geometry()):
+            if not (rect.top() <= pos.y() <= rect.bottom()):
+                continue
+            if pos.x() < rect.left():
+                return None
+            ms = self._ms_for_x(pos.x())
+            if self._hit_lyric_block(lane, ms)[0] is not None:
+                return None
+            blocks = list(reversed(lane.blocks))
+            if self._selected is not None and self._selected[0] == lane_index:
+                selected_line = self._selected[1]
+                blocks.sort(key=lambda item: item.line_index != selected_line)
+            for block in blocks:
+                span = self._volume_visible_span(lane_index, block)
+                if span is None:
+                    continue
+                vis_start, vis_end = span
+                edge_x = self._x_for_ms(vis_start)
+                right_x = self._x_for_ms(vis_end)
+                hit_left = edge_x - _VOLUME_EDGE_HIT_PX
+                hit_right = min(edge_x + _VOLUME_EDGE_HIT_PX, right_x)
+                if vis_start < vis_end:
+                    if hit_left <= pos.x() <= hit_right:
+                        return lane_index, block
+                elif hit_left <= pos.x() < right_x:
+                    return lane_index, block
+            return None
+        return None
+
+    def _hit_volume_bar(
+        self, pos: QPointF
+    ) -> Optional[tuple[int, LineBlock, QRectF]]:
+        """Hit-test a volume bar body or collapsed left edge for double-click editing."""
+        lane_index, block, cell = self._hit_test(pos.x(), pos.y())
+        if (
+            lane_index is not None
+            and block is not None
+            and block.volume_cell is not None
+            and cell is block.volume_cell
+        ):
+            span = self._volume_visible_span(lane_index, block)
+            if span is not None:
+                _lane, rect = self._lane_geometry()[lane_index]
+                left = self._x_for_ms(span[0])
+                right = self._x_for_ms(span[1])
+                return (
+                    lane_index,
+                    block,
+                    QRectF(left, rect.top() + 2, max(right - left, 2.0), rect.height() - 4),
+                )
+        edge = self._hit_volume_edge(pos)
+        if edge is not None:
+            lane_index, block = edge
+            span = self._volume_visible_span(lane_index, block)
+            if span is not None:
+                _lane, rect = self._lane_geometry()[lane_index]
+                left = self._x_for_ms(span[0])
+                right = self._x_for_ms(span[1])
+                return (
+                    lane_index,
+                    block,
+                    QRectF(left, rect.top() + 2, max(right - left, 2.0), rect.height() - 4),
+                )
+        return None
+
     def _hit_test(
         self, x: float, y: float
     ) -> tuple[Optional[int], Optional[LineBlock], Optional[CharCell]]:
@@ -745,15 +848,15 @@ class TrackTimelineView(QWidget):
             if x < rect.left():
                 return lane_index, None, None
             ms = self._ms_for_x(x)
+            # Pass 1: lyric characters and lyric bodies always win over volume bars.
+            hit_block, hit_cell = self._hit_lyric_block(lane, ms)
+            if hit_block is not None:
+                return lane_index, hit_block, hit_cell
+            # Pass 2: visible portion of volume bars.
             for block in reversed(lane.blocks):
-                if block.start_ms <= ms < block.end_ms:
-                    for cell in block.cells:
-                        if cell.start_ms <= ms < cell.end_ms:
-                            return lane_index, block, cell
-                    volume = block.volume_cell
-                    if volume and volume.start_ms <= ms < volume.end_ms:
-                        return lane_index, block, volume
-                    return lane_index, block, None
+                span = self._volume_visible_span(lane_index, block)
+                if span is not None and span[0] < span[1] and span[0] <= ms < span[1]:
+                    return lane_index, block, block.volume_cell
             return lane_index, None, None
         return None, None, None
 
@@ -787,8 +890,8 @@ class TrackTimelineView(QWidget):
             float(_HANDLE_STRIP_H),
         )
 
-    def _handle_rects(self) -> Optional[tuple[QRectF, QRectF, int, LineBlock]]:
-        """选中句的两个虚线把手矩形 (左=上屏余量, 右=消失余量, 轨道序号, 块)。"""
+    def _handle_rects(self) -> Optional[tuple[Optional[QRectF], QRectF, int, LineBlock]]:
+        """选中句的两个虚线把手矩形 (左=上屏余量或 None, 右=消失余量, 轨道序号, 块)。"""
         selected = self._selected_block()
         if selected is None:
             return None
@@ -798,12 +901,17 @@ class TrackTimelineView(QWidget):
         top = strip.top() + 2
         height = strip.height() - 4
 
-        left_x0 = self._x_for_ms(show_ms)
-        left_x1 = max(left_x0, self._x_for_ms(block.start_ms))
+        if block.volume_cell is not None and show_ms >= block.volume_cell.start_ms:
+            # 上屏落在倒数内（或恰好倒数起点）时隐藏入场把手，由音量柱左边缘承担调整。
+            left_rect: Optional[QRectF] = None
+        else:
+            left_x0 = self._x_for_ms(show_ms)
+            left_x1 = max(left_x0, self._x_for_ms(block.start_ms))
+            left_rect = QRectF(left_x0, top, left_x1 - left_x0, height)
         right_x0 = self._x_for_ms(block.end_ms)
         right_x1 = self._x_for_ms(hide_ms)
         return (
-            QRectF(left_x0, top, left_x1 - left_x0, height),
+            left_rect,
             QRectF(right_x0, top, right_x1 - right_x0, height),
             lane_index,
             block,
@@ -828,6 +936,34 @@ class TrackTimelineView(QWidget):
         self._set_display_start_override(lane_index, block, ms)
         self.update()
 
+    def _apply_volume_edge_drag(
+        self, lane_index: int, block: LineBlock, x: float
+    ) -> None:
+        """拖音量柱左边缘：修改上屏时刻，范围限制在 [倒数起点, 开唱时刻]。"""
+        volume = block.volume_cell
+        if volume is None:
+            return
+        ms = max(volume.start_ms, min(self._ms_for_x(x), volume.end_ms))
+        self._set_display_start_override(lane_index, block, ms)
+        self.update()
+
+    def _update_block_visible_start(
+        self, lane_index: int, line_index: int, visible_start_ms: int | None
+    ) -> None:
+        if not 0 <= lane_index < len(self._lanes):
+            return
+        lane = self._lanes[lane_index]
+        updated = tuple(
+            replace(item, visible_start_ms=visible_start_ms)
+            if item.line_index == line_index and item.volume_cell is not None
+            else item
+            for item in lane.blocks
+        )
+        lanes = list(self._lanes)
+        lanes[lane_index] = replace(lane, blocks=updated)
+        self._lanes = tuple(lanes)
+        self._lanes_pixmap = None
+
     def _set_display_start_override(
         self, lane_index: int, block: LineBlock, ms: int
     ) -> None:
@@ -841,6 +977,8 @@ class TrackTimelineView(QWidget):
                 block.line_index, (block.start_ms, block.end_ms)
             )
             self._windows[lane_index][block.line_index] = (ms, hide)
+        if block.volume_cell is not None:
+            self._update_block_visible_start(lane_index, block.line_index, ms)
 
     def _apply_tail_drag(self, lane_index: int, block: LineBlock, x: float) -> None:
         """拖右把手：改「消失时刻」覆盖，不早于走字结束。"""
@@ -887,13 +1025,17 @@ class TrackTimelineView(QWidget):
         *,
         entry: bool,
         handle_rect: QRectF,
+        mode: Optional[str] = None,
     ) -> None:
+        editor_mode = mode if mode is not None else ("entry" if entry else "exit")
         show_ms, hide_ms = self._selected_window(lane_index, block)
-        value = (
-            max(block.start_ms - show_ms, 0)
-            if entry
-            else max(hide_ms - block.end_ms, 0)
-        )
+        if editor_mode == "volume":
+            span = self._volume_visible_span(lane_index, block)
+            value = max(span[1] - span[0], 0) if span is not None else 0
+        elif editor_mode == "entry":
+            value = max(block.start_ms - show_ms, 0)
+        else:
+            value = max(hide_ms - block.end_ms, 0)
         old_values = self._line_override_values(lane_index, block.line_index)
 
         if self._margin_editor is None:
@@ -908,7 +1050,6 @@ class TrackTimelineView(QWidget):
             input_row.setSpacing(6)
             label = BodyLabel("ms", frame)
             label.setObjectName("TimelineMarginEditorLabel")
-            bind(label.setToolTip, "输入格式自动识别：整数按余量毫秒（200 = 提前 200ms 上屏）；时间写法按期望的绝对时刻（1.5 或 0:01.5 = 00:01.500 上屏 / 消失，1:30.5 = 01:30.500），自动换算所需余量。")
             edit = LineEdit(frame)
             edit.setValidator(
                 QRegularExpressionValidator(
@@ -937,15 +1078,28 @@ class TrackTimelineView(QWidget):
             reset.clicked.connect(self._restore_margin_auto)
             self._margin_editor = frame
             self._margin_edit = edit
+            self._margin_label = label
             self._margin_reset_btn = reset
 
         assert self._margin_editor is not None
         assert self._margin_edit is not None
-        self._margin_editor_context = (lane_index, block, bool(entry), old_values)
+        if self._margin_label is not None:
+            if editor_mode == "volume":
+                bind(
+                    self._margin_label.setToolTip,
+                    "输入格式自动识别：整数按音量柱显示毫秒数（2500 = 开唱前显示 2500ms）；时间写法按期望的绝对上屏时刻（1.5 或 0:01.5 = 00:01.500），限制在倒数起点到开唱之间。",
+                )
+            else:
+                bind(
+                    self._margin_label.setToolTip,
+                    "输入格式自动识别：整数按余量毫秒（200 = 提前 200ms 上屏）；时间写法按期望的绝对时刻（1.5 或 0:01.5 = 00:01.500 上屏 / 消失，1:30.5 = 01:30.500），自动换算所需余量。",
+                )
+        self._margin_editor_context = (lane_index, block, editor_mode, old_values)
         if self._margin_reset_btn is not None:
             # 该侧已是自动时没有可恢复的覆盖，禁用按钮作提示
+            is_entry_side = editor_mode in ("entry", "volume")
             self._margin_reset_btn.setEnabled(
-                old_values[0 if entry else 1] is not None
+                old_values[0 if is_entry_side else 1] is not None
             )
         self._margin_edit.blockSignals(True)
         self._margin_edit.setText(str(int(value)))
@@ -972,20 +1126,37 @@ class TrackTimelineView(QWidget):
             or self._margin_editor is None
         ):
             return
-        lane_index, block, entry, old_values = self._margin_editor_context
+        lane_index, block, editor_mode, old_values = self._margin_editor_context
         text = self._margin_edit.text().strip()
         value_ms = _parse_margin_text_ms(text)
-        if ":" in text or "." in text:
+        if editor_mode == "volume":
+            volume = block.volume_cell
+            if volume is None:
+                self._hide_margin_editor()
+                return
+            countdown_start = volume.start_ms
+            sing_start = volume.end_ms
+            countdown_len = max(sing_start - countdown_start, 0)
+            if ":" in text or "." in text:
+                target_ms = max(countdown_start, min(value_ms, sing_start))
+            else:
+                duration = max(0, min(value_ms, countdown_len))
+                target_ms = sing_start - duration
+            self._set_display_start_override(lane_index, block, target_ms)
+            self.update()
+        elif ":" in text or "." in text:
             # 时间写法 = 期望的绝对上屏/消失时刻，按演唱区间自动反算余量；
             # 入场不晚于开始走字、退场不早于走字结束（与拖把手同一钳制）。
-            if entry:
+            if editor_mode == "entry":
                 latest = block.volume_cell.end_ms if block.volume_cell else block.start_ms
                 self._set_display_start_override(lane_index, block, min(value_ms, latest))
             else:
                 self._set_display_end_override(lane_index, block, max(value_ms, block.end_ms))
             self.update()
         else:
-            self._apply_margin_value(lane_index, block, entry=entry, value_ms=value_ms)
+            self._apply_margin_value(
+                lane_index, block, entry=(editor_mode == "entry"), value_ms=value_ms
+            )
         new_values = self._line_override_values(lane_index, block.line_index)
         self._hide_margin_editor()
         if new_values != old_values:
@@ -1000,12 +1171,13 @@ class TrackTimelineView(QWidget):
         宿主收到 :pyattr:`displayWindowEdited` 后会重算并推送真实自动值。"""
         if self._margin_editor_context is None:
             return
-        lane_index, block, entry, old_values = self._margin_editor_context
+        lane_index, block, editor_mode, old_values = self._margin_editor_context
+        is_entry_side = editor_mode in ("entry", "volume")
         track = self._track_refs[lane_index]
         if not 0 <= block.line_index < len(track.lines):
             return
         line = track.lines[block.line_index]
-        if entry:
+        if is_entry_side:
             line.display_start_override_ms = None
         else:
             line.display_end_override_ms = None
@@ -1014,7 +1186,11 @@ class TrackTimelineView(QWidget):
                 block.line_index, (block.start_ms, block.end_ms)
             )
             self._windows[lane_index][block.line_index] = (
-                (block.start_ms, hide) if entry else (show, block.end_ms)
+                (block.start_ms, hide) if is_entry_side else (show, block.end_ms)
+            )
+        if is_entry_side and block.volume_cell is not None:
+            self._update_block_visible_start(
+                lane_index, block.line_index, block.volume_cell.start_ms
             )
         new_values = self._line_override_values(lane_index, block.line_index)
         self._hide_margin_editor()
@@ -1190,10 +1366,70 @@ class TrackTimelineView(QWidget):
         view_start = self._view_start_ms
         view_end = view_start + self._view_span_ms
 
+        # 第一遍：先画全部音量柱块的实际可见段，避免遮住其他句子的歌词正文。
         for block in lane.blocks:
-            if block.end_ms < view_start or block.start_ms > view_end:
+            volume = block.volume_cell
+            if volume is None:
+                continue
+            vis_start = (
+                max(volume.start_ms, block.visible_start_ms)
+                if block.visible_start_ms is not None
+                else volume.start_ms
+            )
+            vis_end = volume.end_ms
+            if vis_start >= vis_end:
+                continue
+            if vis_end < view_start or vis_start > view_end:
+                continue
+            self._paint_volume_bar(painter, block, vis_start, vis_end, rect, dark)
+
+        # 第二遍：再画全部句块正文（字符始终在音量柱上方）。
+        for block in lane.blocks:
+            body_start = _block_body_start_ms(block)
+            if block.end_ms < view_start or body_start > view_end:
                 continue
             self._paint_lane_block(painter, block, rect, dark)
+
+    def _paint_volume_bar(
+        self,
+        painter: QPainter,
+        block: LineBlock,
+        vis_start: int,
+        vis_end: int,
+        rect: QRectF,
+        dark: bool,
+    ) -> None:
+        top = rect.top() + 2
+        height = rect.height() - 4
+        char_font = self._timeline_label_font(max(6.5, min(10.5, height * 0.42)))
+        char_metrics = QFontMetrics(char_font)
+        text_color = QColor("#1F2937")
+
+        hue = self._block_hue(block)
+        border = QColor.fromHsvF(hue, 0.55, 0.72 if not dark else 0.80)
+        fill = QColor.fromHsvF(hue, 0.34, 0.93)
+
+        left = self._x_for_ms(vis_start)
+        right = self._x_for_ms(vis_end)
+        if right <= left:
+            return
+        area = QRectF(left, top, right - left, height)
+        painter.setPen(border)
+        painter.setBrush(fill)
+        painter.drawRoundedRect(area, 2.0, 2.0)
+
+        painter.setFont(char_font)
+        painter.setPen(text_color)
+        label = property_text("音量柱")
+        if area.width() >= char_metrics.horizontalAdvance(label) + 4:
+            painter.drawText(area, Qt.AlignmentFlag.AlignCenter, label)
+        elif area.width() >= 9:
+            for i in range(3):
+                x = area.center().x() - 3 + 3 * i
+                painter.drawLine(
+                    QPointF(x, area.center().y() + 4),
+                    QPointF(x, area.center().y() + 1 - 2 * i),
+                )
 
     def _paint_lane_block(
         self,
@@ -1214,7 +1450,7 @@ class TrackTimelineView(QWidget):
         border = QColor.fromHsvF(hue, 0.55, 0.72 if not dark else 0.80)
         separator = QColor.fromHsvF(hue, 0.40, 0.82)
 
-        x0 = self._x_for_ms(block.start_ms)
+        x0 = self._x_for_ms(_block_body_start_ms(block))
         x1 = max(self._x_for_ms(block.end_ms), x0 + 2)
         block_rect = QRectF(x0, top, x1 - x0, height)
         painter.setPen(border)
@@ -1230,25 +1466,6 @@ class TrackTimelineView(QWidget):
             _paint_host_override_markers(painter, block_rect, border, block)
 
         painter.setFont(char_font)
-        volume = block.volume_cell
-        if volume:
-            left = self._x_for_ms(volume.start_ms)
-            right = self._x_for_ms(volume.end_ms)
-            area = QRectF(left, top + 1, right - left, height - 2)
-            painter.fillRect(area, QColor.fromHsvF(hue, 0.34, 0.93))
-            if block.visible_start_ms is not None and block.visible_start_ms > volume.start_ms:
-                clipped = QRectF(area)
-                clipped.setRight(min(right, self._x_for_ms(block.visible_start_ms)))
-                painter.fillRect(clipped, Qt.BrushStyle.BDiagPattern)
-            painter.setPen(text_color)
-            label = property_text("音量柱")
-            if area.width() >= char_metrics.horizontalAdvance(label) + 4:
-                painter.drawText(area, Qt.AlignmentFlag.AlignCenter, label)
-            elif area.width() >= 9:
-                for i in range(3):
-                    x = area.center().x() - 3 + 3 * i
-                    painter.drawLine(QPointF(x, area.center().y() + 4),
-                                     QPointF(x, area.center().y() + 1 - 2 * i))
         for cell in block.cells:
             cx0 = self._x_for_ms(cell.start_ms)
             cx1 = self._x_for_ms(cell.end_ms)
@@ -1324,7 +1541,7 @@ class TrackTimelineView(QWidget):
     def _row_badge_rect(self, block: LineBlock, rect: QRectF) -> QRectF | None:
         if block.display_row is None and block.wipe_warning is None:
             return None
-        x0 = max(self._x_for_ms(block.start_ms), rect.left())
+        x0 = max(self._x_for_ms(_block_body_start_ms(block)), rect.left())
         x1 = min(self._x_for_ms(block.end_ms), rect.right())
         if x1 <= x0:
             return None
@@ -1365,19 +1582,16 @@ class TrackTimelineView(QWidget):
         geometry = self._lane_geometry()
         if lane_index < len(geometry):
             _lane, lane_rect = geometry[lane_index]
-            if block.volume_cell:
-                show, _ = self._selected_window(lane_index, block)
-                block = replace(block, visible_start_ms=show)
-            x0 = self._x_for_ms(block.start_ms)
+            body_start = _block_body_start_ms(block)
+            vis_span = self._volume_visible_span(lane_index, block)
+            if vis_span is not None and vis_span[0] < vis_span[1]:
+                highlight_start = min(vis_span[0], body_start)
+            else:
+                highlight_start = body_start
+            x0 = self._x_for_ms(highlight_start)
             x1 = max(self._x_for_ms(block.end_ms), x0 + 2)
             painter.save()
             painter.setClipRect(lane_rect.adjusted(-1, -_ROW_BADGE_H, 1, 2))
-            self._paint_lane_block(
-                painter,
-                block,
-                lane_rect,
-                bool(getattr(palette(), "is_dark", False)),
-            )
             pen = painter.pen()
             pen.setColor(accent)
             pen.setWidthF(2.0)
@@ -1409,7 +1623,8 @@ class TrackTimelineView(QWidget):
         painter.setPen(pen)
         painter.setBrush(fill)
         for rect in (left_rect, right_rect):
-            painter.drawRect(rect)
+            if rect is not None:
+                painter.drawRect(rect)
         painter.restore()
 
     def _paint_playhead(self, painter: QPainter) -> None:
@@ -1429,11 +1644,23 @@ class TrackTimelineView(QWidget):
     def _drag_badge_content(self) -> Optional[tuple[str, str, int]]:
         """Return the SUG-style delta and absolute time for a margin drag."""
 
-        if self._drag is None or self._drag[0] not in ("lead", "tail"):
+        if self._drag is None or self._drag[0] not in ("lead", "tail", "volume_edge"):
             return None
         mode, lane_index, block, _old_values, anchor_ms = self._drag
-        show_ms, hide_ms = self._selected_window(lane_index, block)
-        current_ms = show_ms if mode == "lead" else hide_ms
+        if mode == "volume_edge":
+            live_block = next(
+                (
+                    item
+                    for item in self._lanes[lane_index].blocks
+                    if item.line_index == block.line_index
+                ),
+                block,
+            ) if 0 <= lane_index < len(self._lanes) else block
+            span = self._volume_visible_span(lane_index, live_block)
+            current_ms = span[0] if span is not None else anchor_ms
+        else:
+            show_ms, hide_ms = self._selected_window(lane_index, block)
+            current_ms = show_ms if mode == "lead" else hide_ms
         delta = int(current_ms) - int(anchor_ms)
         sign = "+" if delta >= 0 else "−"
         return (
@@ -1501,7 +1728,7 @@ class TrackTimelineView(QWidget):
             left_rect, right_rect, lane_index, block = handles
             # 按下时记住旧覆盖值，松手时作为一次可撤销的编辑上报
             old_values = self._line_override_values(lane_index, block.line_index)
-            if self._handle_hit_rect(left_rect, entry=True).contains(pos):
+            if left_rect is not None and self._handle_hit_rect(left_rect, entry=True).contains(pos):
                 show_ms, _hide_ms = self._selected_window(lane_index, block)
                 self._drag = ("lead", lane_index, block, old_values, show_ms)
                 hide_fluent_tooltip(parent=self)
@@ -1518,14 +1745,30 @@ class TrackTimelineView(QWidget):
             self.seekRequested.emit(self._ms_for_x(pos.x()))
             event.accept()
             return
+        volume_edge = self._hit_volume_edge(pos)
+        if volume_edge is not None:
+            lane_index, block = volume_edge
+            self._selected = (lane_index, block.line_index)
+            self.lineSelected.emit(lane_index, block.line_index)
+            old_values = self._line_override_values(lane_index, block.line_index)
+            span = self._volume_visible_span(lane_index, block)
+            anchor_ms = span[0] if span is not None else block.start_ms
+            self._drag = ("volume_edge", lane_index, block, old_values, anchor_ms)
+            hide_fluent_tooltip(parent=self)
+            self.update()
+            event.accept()
+            return
         lane_index, block, cell = self._hit_test(pos.x(), pos.y())
         if block is not None:
             # 单击句子 → 选中（出现显示/隐藏余量把手）并跳到点击的字符
             self._selected = (lane_index, block.line_index)
             self.lineSelected.emit(lane_index, block.line_index)
-            self.seekRequested.emit(
-                cell.start_ms if cell is not None else block.start_ms
-            )
+            if cell is not None and cell is block.volume_cell:
+                span = self._volume_visible_span(lane_index, block)
+                seek_ms = span[0] if span is not None else cell.start_ms
+            else:
+                seek_ms = cell.start_ms if cell is not None else block.start_ms
+            self.seekRequested.emit(seek_ms)
         else:
             self._selected = None
             self.seekRequested.emit(self._ms_for_x(pos.x()))
@@ -1647,31 +1890,44 @@ class TrackTimelineView(QWidget):
         if event.button() != Qt.MouseButton.LeftButton or not self._lanes:
             super().mouseDoubleClickEvent(event)
             return
-        handles = self._handle_rects()
-        if handles is None:
-            super().mouseDoubleClickEvent(event)
-            return
         pos = event.position()
-        left_rect, right_rect, lane_index, block = handles
-        if self._handle_hit_rect(left_rect, entry=True).contains(pos):
+        handles = self._handle_rects()
+        if handles is not None:
+            left_rect, right_rect, lane_index, block = handles
+            if left_rect is not None and self._handle_hit_rect(left_rect, entry=True).contains(pos):
+                self._drag = None
+                hide_fluent_tooltip(parent=self)
+                self._show_margin_editor(
+                    lane_index,
+                    block,
+                    entry=True,
+                    handle_rect=left_rect,
+                )
+                event.accept()
+                return
+            if self._handle_hit_rect(right_rect, entry=False).contains(pos):
+                self._drag = None
+                hide_fluent_tooltip(parent=self)
+                self._show_margin_editor(
+                    lane_index,
+                    block,
+                    entry=False,
+                    handle_rect=right_rect,
+                )
+                event.accept()
+                return
+        volume_hit = self._hit_volume_bar(pos)
+        if volume_hit is not None:
+            lane_index, block, volume_rect = volume_hit
+            self._selected = (lane_index, block.line_index)
             self._drag = None
             hide_fluent_tooltip(parent=self)
             self._show_margin_editor(
                 lane_index,
                 block,
                 entry=True,
-                handle_rect=left_rect,
-            )
-            event.accept()
-            return
-        if self._handle_hit_rect(right_rect, entry=False).contains(pos):
-            self._drag = None
-            hide_fluent_tooltip(parent=self)
-            self._show_margin_editor(
-                lane_index,
-                block,
-                entry=False,
-                handle_rect=right_rect,
+                handle_rect=volume_rect,
+                mode="volume",
             )
             event.accept()
             return
@@ -1702,6 +1958,8 @@ class TrackTimelineView(QWidget):
                 self._apply_lead_drag(self._drag[1], self._drag[2], pos.x())
             elif mode == "tail":
                 self._apply_tail_drag(self._drag[1], self._drag[2], pos.x())
+            elif mode == "volume_edge":
+                self._apply_volume_edge_drag(self._drag[1], self._drag[2], pos.x())
             elif mode == "pan":
                 self._set_view(
                     self._zoombar_ms_for_x(pos.x()) - self._drag[1],
@@ -1731,7 +1989,10 @@ class TrackTimelineView(QWidget):
         handles = self._handle_rects()
         if handles is not None:
             left_rect, right_rect, lane_index, block = handles
-            left_hovered = self._handle_hit_rect(left_rect, entry=True).contains(pos)
+            left_hovered = (
+                left_rect is not None
+                and self._handle_hit_rect(left_rect, entry=True).contains(pos)
+            )
             right_hovered = self._handle_hit_rect(right_rect, entry=False).contains(pos)
             if left_hovered or right_hovered:
                 self.setCursor(Qt.CursorShape.SizeHorCursor)
@@ -1754,11 +2015,33 @@ class TrackTimelineView(QWidget):
                 self.setCursor(Qt.CursorShape.OpenHandCursor)
             hide_fluent_tooltip(parent=self)
             return
-        _lane, block, _cell = self._hit_test(pos.x(), pos.y())
+        volume_edge = self._hit_volume_edge(pos)
+        if volume_edge is not None:
+            lane_index, block = volume_edge
+            self.setCursor(Qt.CursorShape.SizeHorCursor)
+            span = self._volume_visible_span(lane_index, block)
+            show_fluent_tooltip(
+                _volume_bar_tooltip(block, span[0] if span is not None else None),
+                parent=self,
+                global_pos=event.globalPosition().toPoint(),
+            )
+            return
+        lane_index, block, cell = self._hit_test(pos.x(), pos.y())
         if block is not None:
             self.setCursor(Qt.CursorShape.PointingHandCursor)
+            if (
+                lane_index is not None
+                and cell is not None
+                and cell is block.volume_cell
+            ):
+                span = self._volume_visible_span(lane_index, block)
+                tooltip = _volume_bar_tooltip(
+                    block, span[0] if span is not None else None
+                )
+            else:
+                tooltip = _line_block_tooltip(block)
             show_fluent_tooltip(
-                _line_block_tooltip(block),
+                tooltip,
                 parent=self,
                 global_pos=event.globalPosition().toPoint(),
             )
@@ -1806,7 +2089,7 @@ class TrackTimelineView(QWidget):
         return line.display_start_override_ms, line.display_end_override_ms
 
     def mouseReleaseEvent(self, event) -> None:  # noqa: N802 — Qt override
-        if self._drag is not None and self._drag[0] in ("lead", "tail"):
+        if self._drag is not None and self._drag[0] in ("lead", "tail", "volume_edge"):
             # 拖动结束才通知宿主刷新预览，避免拖动中反复重渲染
             _mode, lane_index, block, old_values, _anchor_ms = self._drag
             new_values = self._line_override_values(lane_index, block.line_index)
@@ -2008,6 +2291,58 @@ def _parse_margin_text_ms(text: str) -> int:
     except (ValueError, OverflowError):
         # round(NaN)/round(inf) 与非法字符都会落到这里：按 0 处理
         return 0
+
+
+def _block_body_start_ms(block: LineBlock) -> int:
+    """Start of the lyric body (excluding any inline volume bar countdown)."""
+    if block.volume_cell is not None:
+        return (
+            min(block.volume_cell.end_ms, block.cells[0].start_ms)
+            if block.cells
+            else block.volume_cell.end_ms
+        )
+    return block.start_ms
+
+
+def _volume_bar_tooltip(block: LineBlock, show_ms: Optional[int] = None) -> str:
+    volume = block.volume_cell
+    if volume is None:
+        return _line_block_tooltip(block)
+    effective_show = (
+        int(show_ms)
+        if show_ms is not None
+        else (
+            int(block.visible_start_ms)
+            if block.visible_start_ms is not None
+            else volume.start_ms
+        )
+    )
+    countdown_start = volume.start_ms
+    countdown_end = volume.end_ms
+    total_ms = max(countdown_end - countdown_start, 0)
+    visible_start = max(countdown_start, min(effective_show, countdown_end))
+    visible_ms = max(countdown_end - visible_start, 0)
+    clipped_ms = max(visible_start - countdown_start, 0)
+    if clipped_ms > 0:
+        return t(
+            "音量柱倒数：{countdown_start} → {countdown_end}（{total_ms} ms）\n实际显示：{visible_start} → {visible_end}（{visible_ms} ms，已截掉开头 {clipped_ms} ms）\n拖动左边缘或双击可调整显示长度。",
+            countdown_start=_format_precise_ms(countdown_start),
+            countdown_end=_format_precise_ms(countdown_end),
+            total_ms=total_ms,
+            visible_start=_format_precise_ms(visible_start),
+            visible_end=_format_precise_ms(countdown_end),
+            visible_ms=visible_ms,
+            clipped_ms=clipped_ms,
+        )
+    return t(
+        "音量柱倒数：{countdown_start} → {countdown_end}（{total_ms} ms）\n实际显示：{visible_start} → {visible_end}（{visible_ms} ms）\n拖动左边缘或双击可调整显示长度。",
+        countdown_start=_format_precise_ms(countdown_start),
+        countdown_end=_format_precise_ms(countdown_end),
+        total_ms=total_ms,
+        visible_start=_format_precise_ms(visible_start),
+        visible_end=_format_precise_ms(countdown_end),
+        visible_ms=visible_ms,
+    )
 
 
 def _line_block_tooltip(block: LineBlock) -> str:

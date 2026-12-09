@@ -31,6 +31,7 @@ from krok_helper.subtitle_render.engine.layout.line.style import (
     force_top_bottom_resolver,
     lane_count,
     line_end_ms,
+    line_start_ms,
     row_count_resolver,
     style_for_line,
     style_for_line_display_window,
@@ -720,6 +721,7 @@ def apply_animation_time_guard(
     entry_durations: list[int] = []
     exit_durations: list[int] = []
     line_starts: list[int] = []
+    sing_starts: list[int] = []
     line_ends: list[int] = []
     for index, item in enumerate(guarded):
         entry_duration = ports.entry_animation_ms(item.line)
@@ -727,17 +729,22 @@ def apply_animation_time_guard(
         entry_durations.append(entry_duration)
         exit_durations.append(exit_duration)
         line_start = item.entry_anchor_ms
+        sing_start = line_start_ms(item.line)
         line_end = line_end_ms(item.line)
         line_starts.append(line_start)
+        sing_starts.append(sing_start)
         line_ends.append(line_end)
 
         start = int(item.display_start_ms)
         end = int(item.display_end_ms)
         if item.line.display_start_override_ms is None and entry_duration > 0:
+            # 已经被截进倒数区间时以真实开唱时刻恢复入场窗口，不能再拉回倒数起点之前。
+            restore_anchor = sing_start if start > line_start else line_start
             # 前黑开启时入场动画窗口允许伸进前黑区间（与 show-time 求解器
             # 同一条 -偏移 下界）。
             start = min(
-                start, max(line_start - entry_duration, -current_roll_shift_ms())
+                start,
+                max(restore_anchor - entry_duration, -current_roll_shift_ms()),
             )
         if item.line.display_end_override_ms is None and exit_duration > 0:
             end = max(end, line_end + exit_duration)
@@ -857,6 +864,10 @@ def apply_animation_time_guard(
                     line_starts[incoming_index]
                     - int(incoming.display_start_ms)
                 )
+                entry_sing_margin = (
+                    sing_starts[incoming_index]
+                    - int(incoming.display_start_ms)
+                )
                 if previous.line.display_end_override_ms is None:
                     exit_total = max(exit_margin - exit_stop, 0)
                     # 缓冲区 = 余量中动画完整保留仍可砍的部分。
@@ -875,8 +886,9 @@ def apply_animation_time_guard(
                         - max(entry_durations[incoming_index], entry_stop),
                         0,
                     )
+                    entry_sing_total = max(entry_sing_margin - entry_stop, 0)
                 else:
-                    entry_total = entry_free = 0
+                    entry_total = entry_free = entry_sing_total = 0
                 entry_zone = entry_total - entry_free
 
                 remaining = overlap_ms
@@ -898,8 +910,21 @@ def apply_animation_time_guard(
                         entry_zone,
                         remaining - exit_zone_take,
                     )
+                    remaining -= exit_zone_take + entry_zone_take
+                entry_countdown_take = 0
+                if remaining > 0:
+                    # 阶段 C · 音量柱倒数：前句已压到最短退场、本句前置停留已压完后，
+                    # 从倒数开头往后截，下限为「真实开唱 - entry_stop」。
+                    entry_countdown_cap = max(
+                        entry_sing_total - (entry_free_take + entry_zone_take),
+                        0,
+                    )
+                    entry_countdown_take = min(remaining, entry_countdown_cap)
+                    remaining -= entry_countdown_take
                 exit_take = exit_free_take + exit_zone_take
-                entry_take = entry_free_take + entry_zone_take
+                entry_take = (
+                    entry_free_take + entry_zone_take + entry_countdown_take
+                )
                 displace_residual = 0
                 if style.overlap_fallback_mode == "displace":
                     # 「吃掉走字时长」：压缩到底仍有残余时，由将要演唱的
@@ -933,7 +958,7 @@ def apply_animation_time_guard(
                 if entry_take > 0:
                     new_start = int(incoming.display_start_ms) + entry_take
                     latest_entry_start = max(
-                        line_starts[incoming_index] - entry_stop,
+                        sing_starts[incoming_index] - entry_stop,
                         -current_roll_shift_ms(),
                     )
                     new_start = min(new_start, latest_entry_start)

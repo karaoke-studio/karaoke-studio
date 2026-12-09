@@ -1428,6 +1428,76 @@ def test_cross_page_avoidance_reserves_the_volume_countdown(binary, project):
 
 
 @pytest.mark.parametrize("target", ["gpu", "raster"])
+def test_short_gap_truncates_volume_countdown_without_displacing_or_lifting(
+    binary, project, target
+):
+    track, style = project
+    template = track.lines[0]
+    previous = replace(
+        template,
+        chars=[replace(template.chars[0], start_ms=6000)],
+        end_ms=10000,
+        volume_head_override=False,
+    )
+    upcoming = replace(
+        template,
+        chars=[replace(template.chars[0], start_ms=13000)],
+        end_ms=15000,
+        volume_head_override=True,
+        break_before="page",
+    )
+    style = replace(
+        style,
+        dual_line_layout=True,
+        line_alignments=["center"],
+        line_lead_in_ms=1800,
+        line_tail_ms=1000,
+        line_lane_gap_ms=300,
+        entry_anim="fade",
+        entry_lead_ms=300,
+        entry_anim_protect_ms=250,
+        exit_anim="fade",
+        exit_fade_ms=300,
+        exit_anim_protect_ms=100,
+        allow_inter_page_line_overlap=False,
+        auto_fill_section_time=False,
+        overlap_fallback_mode="displace",
+        volume_enabled=True,
+        volume_duration_ms=4000,
+        volume_flash_times=0,
+        volume_appearance_mode="custom",
+        volume_fill_color="#FF00FF",
+        volume_overlay_fill_color="#00FF00",
+        volume_stroke_width=0,
+    )
+    ir = ir_for(binary, (replace(track, lines=[previous, upcoming]), style))
+    before, after = ir["track"]["lines"]
+    # Previous line keeps only its shortest exit reserve (10000 + 100); no
+    # displacement or lane/page lift occurs.
+    assert before["display_end_ms"] == 10100
+    assert 9000 < after["display_start_ms"] <= 13000 - 250
+    assert before["display_end_ms"] + 300 <= after["display_start_ms"]
+    assert before["lane"] == after["lane"] == 0
+    assert not any(line.get("page_offsets") for line in ir["track"]["lines"])
+    # Entry animation remains active (does not collapse to 0 inside countdown).
+    assert after["entry_duration_ms"] > 0
+
+    onset = after["display_start_ms"]
+    with SkiaRendererProcess(binary, selection=selection(target)) as process:
+        configure(process, ir)
+        frames, _ = collect(process, [onset - 10, onset + 350, 12500])
+
+    def bar_pixels(frame):
+        magenta = (frame[..., 0] > 200) & (frame[..., 1] < 40) & (frame[..., 2] > 200)
+        green = (frame[..., 0] < 40) & (frame[..., 1] > 200) & (frame[..., 2] < 40)
+        return np.count_nonzero((magenta | green) & (frame[..., 3] > 180))
+
+    assert bar_pixels(frames[0]) == 0
+    assert bar_pixels(frames[1]) > 0
+    assert bar_pixels(frames[2]) > 0
+
+
+@pytest.mark.parametrize("target", ["gpu", "raster"])
 def test_inline_volume_prefix_precedes_page_sync_and_singing(binary, project, target):
     track, style = project
     template = track.lines[0]

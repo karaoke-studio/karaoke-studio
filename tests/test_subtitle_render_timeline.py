@@ -1005,3 +1005,44 @@ def test_n3_bottom_single_pages_alternate_only_against_immediate_page():
     assert [item.lane for item in top_aligned] == [0, 0, 0]
     # 手动时刻让三页窗口互相重叠：第 2 页被顶上一行，第 3 页又能用回最下行。
     assert [item.lane for item in n3] == [1, 0, 1]
+
+
+def test_compute_display_lines_squeezes_volume_countdown_on_short_gap():
+    previous = _make_line([("a", 6_000)], end_ms=10_000)
+    upcoming = _make_line([("b", 13_000)], end_ms=15_000)
+    upcoming.break_before = "page"
+    track = _track(previous, upcoming)
+
+    items = compute_display_lines(
+        track,
+        lead_in_ms=1_800,
+        tail_ms=1_000,
+        lane_gap_ms=300,
+        lane_count=1,
+        volume_prefixes_ms={1: 4_000},
+        auto_entry_reserve_ms_of=lambda _line: 250,
+        auto_exit_reserve_ms_of=lambda _line: 100,
+        auto_fill_section_time=False,
+    )
+
+    assert items[0].display_end_ms == 10_100
+    assert 9_000 < items[1].display_start_ms <= 13_000 - 250
+    assert items[0].lane == items[1].lane == 0
+    assert items[0].display_end_ms <= items[1].display_start_ms
+
+    # Spacious gap (10 s): full pre-time + countdown preserved unchanged.
+    spacious_next = _make_line([("b", 20_000)], end_ms=22_000)
+    spacious_next.break_before = "page"
+    spacious = compute_display_lines(
+        _track(previous, spacious_next),
+        lead_in_ms=1_800,
+        tail_ms=1_000,
+        lane_gap_ms=300,
+        lane_count=1,
+        volume_prefixes_ms={1: 4_000},
+        auto_entry_reserve_ms_of=lambda _line: 250,
+        auto_exit_reserve_ms_of=lambda _line: 100,
+        auto_fill_section_time=False,
+    )
+    assert spacious[0].display_end_ms == 11_000
+    assert spacious[1].display_start_ms == 14_200

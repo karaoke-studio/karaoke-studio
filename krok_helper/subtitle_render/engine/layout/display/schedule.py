@@ -214,6 +214,7 @@ def single_visible_display_line(
             lane=0,
             display_start_ms=display_start,
             display_end_ms=display_end,
+            volume_prefix_ms=prefixes.get(index, 0),
         )
         if sing_start <= t_ms < sing_end:
             if best_live is None or sing_start >= line_start_ms(best_live.line):

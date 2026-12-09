@@ -209,16 +209,27 @@ def style_for_line_display_window(
     line_style = style_for_line(style, line)
     start = line_start_ms(line) if display_start_ms is None else int(display_start_ms)
     end = line_end_ms(line) if display_end_ms is None else int(display_end_ms)
-    # A manual boundary can intentionally place the entrance on top of the
-    # countdown. Keep its authored animation available through the first lyric.
-    entry_anchor = line_start_ms(line)
-    if line.display_start_override_ms is None:
-        entry_anchor -= volume_prefix_ms
+    # Keep the authored entry animation anchored to singing whenever the
+    # display start is manually overridden or squeezed into (or closer than
+    # the authored animation to) the countdown, so the entry animation never
+    # collapses to zero.
+    sing_start = line_start_ms(line)
+    countdown_start = sing_start - max(int(volume_prefix_ms), 0)
+    entry_lead = max(int(line_style.entry_lead_ms), 0)
+    entry_anchor = (
+        countdown_start
+        if (
+            line.display_start_override_ms is None
+            and volume_prefix_ms > 0
+            and start <= countdown_start - entry_lead
+        )
+        else sing_start
+    )
     entry_available = max(entry_anchor - start, 0)
     exit_available = max(end - line_end_ms(line), 0)
     return replace(
         line_style,
-        entry_lead_ms=min(max(int(line_style.entry_lead_ms), 0), entry_available),
+        entry_lead_ms=min(entry_lead, entry_available),
         exit_fade_ms=min(max(int(line_style.exit_fade_ms), 0), exit_available),
     )
 

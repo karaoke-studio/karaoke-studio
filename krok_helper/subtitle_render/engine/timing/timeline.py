@@ -323,6 +323,7 @@ def compute_display_lines(
         # 手动时刻要参与本趟计算：N3 的 ForceBottom / 下行入场都读模型里的
         # ShowBegin / ShowEnd，用户改过就该被下游页看见。
         overrides=[_effective_override(line) for line in render_lines],
+        squeeze_begins=[timing_line_start_ms(line) for line in render_lines],
         auto_entry_reserve_ms=[
             max(int(auto_entry_reserve_ms_of(line)), 0)
             if auto_entry_reserve_ms_of is not None

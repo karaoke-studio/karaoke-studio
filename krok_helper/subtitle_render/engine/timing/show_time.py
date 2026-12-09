@@ -102,6 +102,7 @@ def compute_show_times(
     interval_ms: int,
     protect_ms: int,
     overrides: Optional[Sequence[tuple[Optional[int], Optional[int]]]] = None,
+    squeeze_begins: Optional[Sequence[int]] = None,
     auto_entry_reserve_ms: Optional[Sequence[int]] = None,
     auto_exit_reserve_ms: Optional[Sequence[int]] = None,
     entry_animation_ms: Optional[Sequence[int]] = None,
@@ -162,6 +163,7 @@ def compute_show_times(
         interval=max(int(interval_ms), 0),
         protect=max(int(protect_ms), 0),
         overrides=overrides,
+        squeeze_begins=squeeze_begins,
         auto_entry_reserve_ms=auto_entry_reserve_ms,
         auto_exit_reserve_ms=auto_exit_reserve_ms,
         entry_animation_ms=entry_animation_ms,
@@ -185,11 +187,12 @@ class _Solver:
         sing_ends: Sequence[int],
         pages: Sequence[ShowTimePage],
         *,
-        pre: int,
+        pre: int | Sequence[int],
         post: int,
         interval: int,
         protect: int,
         overrides: Optional[Sequence[tuple[Optional[int], Optional[int]]]],
+        squeeze_begins: Optional[Sequence[int]],
         auto_entry_reserve_ms: Optional[Sequence[int]],
         auto_exit_reserve_ms: Optional[Sequence[int]],
         entry_animation_ms: Optional[Sequence[int]],
@@ -206,6 +209,15 @@ class _Solver:
         self.ends = sing_ends
         self.pages = pages
         total_lines = len(sing_begins)
+        if squeeze_begins is None:
+            self.squeeze_begins = [int(value) for value in sing_begins]
+        else:
+            self.squeeze_begins = [
+                max(int(squeeze_begins[index]), int(sing_begins[index]))
+                if index < len(squeeze_begins)
+                else int(sing_begins[index])
+                for index in range(total_lines)
+            ]
         if isinstance(pre, int):
             self._pre_per_line = [max(int(pre), 0)] * total_lines
         else:
@@ -423,14 +435,17 @@ class _Solver:
         if end is not None:
             self.out.ends[line] = end
 
+    def _latest_auto_start(self, line: int) -> int:
+        return max(
+            self.squeeze_begins[line] - self.auto_entry_reserve_ms[line],
+            0,
+        )
+
     def _enforce_auto_wipe_bounds(self, line: int) -> None:
         """Protect the wipe span and the minimum automatic entry animation."""
 
         if self.start_override[line] is None:
-            latest_start = max(
-                self.begins[line] - self.auto_entry_reserve_ms[line],
-                0,
-            )
+            latest_start = self._latest_auto_start(line)
             self.out.starts[line] = min(self.out.starts[line], latest_start)
         if self.end_override[line] is None:
             self.out.ends[line] = max(
@@ -439,7 +454,13 @@ class _Solver:
             )
 
     def _stable_start(self, line: int) -> int:
-        margin = max(self.begins[line] - self.out.starts[line], 0)
+        anchor = (
+            self.begins[line]
+            if self.out.starts[line]
+            <= self.begins[line] - self.entry_animation_ms[line]
+            else self.squeeze_begins[line]
+        )
+        margin = max(anchor - self.out.starts[line], 0)
         animation = min(self.entry_animation_ms[line], margin)
         return self.out.starts[line] + animation
 
@@ -494,7 +515,11 @@ class _Solver:
 
         if self.end_override[other] is None:
             # 先压缩上一行的稳定退场余量；纯退场动画允许与下一行入场重叠。
-            capacity = max(self._stable_end(other) - self.ends[other], 0)
+            min_end = self.ends[other] + max(
+                self.exit_animation_ms[other],
+                self.auto_exit_reserve_ms[other],
+            )
+            capacity = max(ends[other] - min_end, 0)
             delta = min(overlap, capacity)
             ends[other] -= delta
             overlap = self._stable_end(other) - self._stable_start(line)
@@ -503,18 +528,15 @@ class _Solver:
 
         if self.start_override[line] is None:
             # 缩短提前入场，但保留该行自动入场动画的视觉反应下限。
-            latest_start = max(
-                self.begins[line] - self.auto_entry_reserve_ms[line],
-                0,
-            )
+            latest_start = self._latest_auto_start(line)
             target_stable_start = min(
                 self._stable_start(line) + overlap,
-                self.begins[line],
+                self.squeeze_begins[line],
             )
             animation = self.entry_animation_ms[line]
             proposed_start = (
                 latest_start
-                if target_stable_start >= self.begins[line]
+                if target_stable_start >= self.squeeze_begins[line]
                 else target_stable_start - animation
             )
             starts[line] = min(
@@ -561,7 +583,11 @@ class _Solver:
 
         if self.end_override[other] is None:
             # 先压缩上一行的稳定退场余量；纯退场动画允许与下一行入场重叠。
-            capacity = max(self._stable_end(other) - self.ends[other], 0)
+            min_end = self.ends[other] + max(
+                self.exit_animation_ms[other],
+                self.auto_exit_reserve_ms[other],
+            )
+            capacity = max(ends[other] - min_end, 0)
             delta = min(overlap, capacity)
             ends[other] -= delta
             overlap = self._stable_end(other) - self._stable_start(line)
@@ -570,18 +596,15 @@ class _Solver:
 
         if self.start_override[line] is None:
             # 缩短提前入场，但保留该行自动入场动画的视觉反应下限。
-            latest_start = max(
-                self.begins[line] - self.auto_entry_reserve_ms[line],
-                0,
-            )
+            latest_start = self._latest_auto_start(line)
             target_stable_start = min(
                 self._stable_start(line) + overlap,
-                self.begins[line],
+                self.squeeze_begins[line],
             )
             animation = self.entry_animation_ms[line]
             proposed_start = (
                 latest_start
-                if target_stable_start >= self.begins[line]
+                if target_stable_start >= self.squeeze_begins[line]
                 else target_stable_start - animation
             )
             starts[line] = min(
@@ -634,11 +657,19 @@ class _Solver:
         over = ends[other] + quarter - starts[line]
         if over <= 0:
             return
-        if over <= post - protect:
+        has_volume_prefix = self.squeeze_begins[line] > self.begins[line]
+        min_other_end = (
+            self.ends[other] + self.auto_exit_reserve_ms[other]
+            if has_volume_prefix
+            else self.ends[other]
+        )
+        stage1_floor = max(self.ends[other] + protect, min_other_end)
+        stage1_take = max(ends[other] - stage1_floor, 0)
+        if over <= stage1_take:
             ends[other] -= over
             return
-        ends[other] = self.ends[other] + protect
-        over -= post - protect
+        ends[other] -= stage1_take
+        over -= stage1_take
         if over <= pre - protect:
             starts[line] += over
             return
@@ -647,15 +678,26 @@ class _Solver:
         if over <= quarter:
             return
         over -= quarter
-        if over <= protect:
+        stage4_take = max(ends[other] - min_other_end, 0)
+        if over <= stage4_take:
             ends[other] -= over
             return
-        ends[other] = self.ends[other]
-        over -= protect
+        ends[other] -= stage4_take
+        over -= stage4_take
         if over <= protect:
             starts[line] += over
             return
         starts[line] += protect
+        over -= protect
+        if has_volume_prefix:
+            countdown_cap = max(
+                self._latest_auto_start(line) - starts[line],
+                0,
+            )
+            if over <= countdown_cap:
+                starts[line] += over
+                return
+            starts[line] += countdown_cap
         ends[other] = starts[line]
 
     def _preserve_page_entry_order(self, reference: Sequence[int]) -> None:
@@ -664,10 +706,7 @@ class _Solver:
         def delay(line: int, target: int) -> bool:
             if self.start_override[line] is not None:
                 return False
-            latest_start = max(
-                self.begins[line] - self.auto_entry_reserve_ms[line],
-                0,
-            )
+            latest_start = self._latest_auto_start(line)
             if target > latest_start:
                 return False
             self.out.starts[line] = max(self.out.starts[line], target)
@@ -678,10 +717,7 @@ class _Solver:
                 return True
             if self.start_override[line] is not None:
                 return False
-            latest_start = max(
-                self.begins[line] - self.auto_entry_reserve_ms[line],
-                0,
-            )
+            latest_start = self._latest_auto_start(line)
             return target <= latest_start
 
         def advance(line: int, target: int) -> bool:
@@ -753,6 +789,7 @@ class _Solver:
                 interval_ms=self.interval,
                 protect_ms=self.protect,
                 overrides=list(zip(self.start_override, self.end_override)),
+                squeeze_begins=self.squeeze_begins,
                 auto_entry_reserve_ms=self.auto_entry_reserve_ms,
                 auto_exit_reserve_ms=self.auto_exit_reserve_ms,
                 adjust_same_position=False,
