@@ -8,6 +8,8 @@ from typing import Any
 from krok_helper.messages import SourceMessage
 
 TITLE_MAX_LENGTH = 80
+# The old partition the upload page falls back to (生活 › 日常) when it no longer asks for one.
+DEFAULT_TID = 21
 TAG_MAX_COUNT = 10
 TAG_MAX_LENGTH = 20
 COPYRIGHT_ORIGINAL = 1
@@ -96,7 +98,8 @@ class ArchiveDraft:
             raise DraftError(SourceMessage("请填写稿件标题。"))
         if len(title) > TITLE_MAX_LENGTH:
             raise DraftError(SourceMessage("标题不能超过 {limit} 个字。", limit=TITLE_MAX_LENGTH))
-        if self.tid <= 0:
+        # In the new partition mode the page sets human_type2; 0 there means none was chosen.
+        if self.tid <= 0 or self.extra.get("human_type2") == 0:
             raise DraftError(SourceMessage("请选择投稿分区。"))
         tags = self.clean_tags()
         if not tags:

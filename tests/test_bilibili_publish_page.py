@@ -13,6 +13,7 @@ from krok_helper.bilibili_publish.models import (
     COPYRIGHT_REPRINT,
     ArchiveDraft,
     ArchiveSummary,
+    DraftError,
     ScheduleWindow,
     VideoPart,
 )
@@ -303,45 +304,119 @@ def _size(data: bytes) -> tuple[int, int]:
     return image.width(), image.height()
 
 
-def test_4_3_cover_follows_the_main_cover_until_chosen(page, tmp_path) -> None:
+def test_a_cover_image_is_cropped_to_both_ratios(page, tmp_path) -> None:
     widget, _calls = page
-    widget._set_cover(_jpeg(1600, 900))
-    assert _size(widget._cover43_image) == (1200, 900)
-    assert not widget.cover43_follow_button.isVisibleTo(widget)
+    widget._set_cover(_jpeg(1600, 1000))
+    assert _size(widget._cover_image) == (1600, 900)
+    assert _size(widget._cover43_image) == (1333, 1000)
+    plan = widget._build_plan()
+    assert plan.cover_image == widget._cover_image and plan.cover43_image == widget._cover43_image
 
-    own = tmp_path / "home.png"
-    from PyQt6.QtGui import QColor, QImage
-
-    square = QImage(800, 800, QImage.Format.Format_RGB32)
-    square.fill(QColor("red"))
-    square.save(str(own))
-    widget._load_cover43_file(own)
-    assert _size(widget._cover43_image) == (800, 600) and widget._cover43_custom
-    assert widget.cover43_follow_button.isVisibleTo(widget)
-
-    widget._set_cover(_jpeg(1280, 720))  # a chosen 4:3 cover stays
-    assert _size(widget._cover43_image) == (800, 600)
-    widget._follow_main_cover()
-    assert _size(widget._cover43_image) == (960, 720) and not widget._cover43_custom
-    assert widget._build_plan().cover43_image == widget._cover43_image
+    widget._set_cover(b"")
+    assert widget._cover_image == widget._cover43_image == b"" and widget._cover_layout is None
 
 
-def test_edit_mode_keeps_existing_4_3_cover_unless_changed(page) -> None:
+def test_cover_editor_result_replaces_both_covers(page, monkeypatch) -> None:
+    from krok_helper.bilibili_publish import page as page_module
+    from krok_helper.bilibili_publish.cover_editor import RATIO_HOME, RATIO_WIDE, CoverLayout
+
     widget, _calls = page
     widget._on_metadata_loaded(_metadata())
     draft = ArchiveDraft(title="旧", tid=24, tags=["a"], aid=1, cover="https://c/16.jpg", cover43="https://c/43.jpg")
     widget._enter_edit_mode("BV1xx", draft, _jpeg(1600, 900), _jpeg(400, 300))
-
     plan = widget._build_plan()
     assert plan.draft.cover43 == "https://c/43.jpg" and plan.cover43_image == b""
-    widget._set_cover(_jpeg(1280, 720))
-    assert widget._build_plan().draft.cover43 == "https://c/43.jpg"  # chosen on purpose, kept
-    widget._follow_main_cover()
-    plan = widget._build_plan()
-    assert plan.draft.cover43 == "" and _size(plan.cover43_image) == (960, 720)
 
-    bare = ArchiveDraft(title="旧", tid=24, tags=["a"], aid=2, cover="https://c/16.jpg")
-    widget._enter_edit_mode("BV2xx", bare, _jpeg(1600, 900))
-    assert _size(widget._cover43_preview_bytes) == (1200, 900) and not widget._cover43_custom
+    seen = {}
+
+    class FakeDialog:
+        def __init__(self, _parent, *, layout, video, ffmpeg_dir, run):
+            seen["layout"] = layout
+            self.layout_state = CoverLayout(source=_jpeg(1920, 1080), zooms={RATIO_WIDE: 2.0, RATIO_HOME: 1.0},
+                                            synced=False)
+            self.changed = True
+
+        def exec(self):
+            return 1
+
+        def deleteLater(self):
+            pass
+
+    monkeypatch.setattr(page_module, "CoverEditorDialog", FakeDialog)
+    widget._open_cover_editor()
+    assert _size(seen["layout"].source) == (1600, 900)  # starts from the existing cover
     plan = widget._build_plan()
-    assert plan.draft.cover43 == "" and plan.cover43_image == b""  # left to Bilibili, nothing uploaded
+    assert plan.draft.cover43 == ""  # the 16:9 URL is replaced once the new cover is uploaded
+    assert _size(plan.cover_image) == (960, 540) and _size(plan.cover43_image) == (1440, 1080)
+
+
+def test_new_partition_mode_uses_one_flat_list(page) -> None:
+    from krok_helper.bilibili_publish.api import HumanType
+
+    widget, _calls = page
+    metadata = _metadata()
+    metadata.human_types = [HumanType(1003, "音乐"), HumanType(1005, "动画")]
+    widget._on_metadata_loaded(metadata)
+    combo = widget.partition_parent_combo
+    assert [combo.itemData(i) for i in range(combo.count())] == [0, 1003, 1005]
+    assert not widget.partition_combo.isVisibleTo(widget)
+
+    widget.title_edit.setText("歌")
+    widget.tag_editor.set_tags(["a"])
+    plan = widget._build_plan()
+    plan.draft.videos = [VideoPart("n1", "P1")]
+    assert plan.draft.extra["human_type2"] == 0
+    with pytest.raises(DraftError, match="分区"):
+        plan.draft.validate()
+
+    combo.setCurrentIndex(1)
+    plan = widget._build_plan()
+    plan.draft.videos = [VideoPart("n1", "P1")]
+    assert plan.draft.extra["human_type2"] == 1003 and plan.draft.tid == 21
+    plan.draft.validate()
+
+    draft = ArchiveDraft(title="旧", tid=31, tags=["a"], aid=1, extra={"human_type2": 1005})
+    widget._enter_edit_mode("BV1xx", draft, b"")
+    assert combo.currentData() == 1005
+    assert widget._build_plan().draft.tid == 31  # an edited archive keeps its old partition
+
+
+def test_part_rows_show_their_own_upload_progress(page, tmp_path) -> None:
+    from krok_helper.bilibili_publish.publish import STAGE_UPLOAD, PublishProgress
+
+    widget, _calls = page
+    videos = [tmp_path / "a.mp4", tmp_path / "b.mp4"]
+    for path in videos:
+        path.write_bytes(b"\0" * 10)
+    widget.add_videos(videos)
+    widget._set_busy(True)
+    widget._on_publish_progress(PublishProgress(STAGE_UPLOAD, 1, 2, 15, 20, 5, 10))
+    first, second = widget._part_rows
+    assert first.progress_host.isVisibleTo(widget) and first.progress.value() == 1000
+    assert second.progress.value() == 500 and second.progress_label.text().startswith("50%")
+    assert not second.title_edit.isEnabled()
+    widget._set_busy(False)
+    assert not second.progress_host.isVisibleTo(widget) and second.title_edit.isEnabled()
+
+
+def test_cover_layout_moves_boxes_together_until_unsynced() -> None:
+    from krok_helper.bilibili_publish.cover_editor import RATIO_HOME, RATIO_WIDE, CoverLayout
+
+    layout = CoverLayout(source=b"")
+    layout.move(RATIO_HOME, 200, 0, 1920, 1080)
+    assert layout.rect(RATIO_HOME, 1920, 1080).left() == 440
+    assert layout.rect(RATIO_WIDE, 1920, 1080).left() == 0  # full width: nowhere to go
+    layout.set_zoom(RATIO_HOME, 2.0)
+    assert layout.rect(RATIO_WIDE, 1920, 1080).width() == 960
+
+    layout.move(RATIO_HOME, 5000, 5000, 1920, 1080)  # pinned to the corner, not beyond
+    home = layout.rect(RATIO_HOME, 1920, 1080)
+    assert (home.right(), home.bottom()) == (1920, 1080)
+    layout.move(RATIO_HOME, -10, 0, 1920, 1080)
+    assert layout.rect(RATIO_HOME, 1920, 1080).right() == 1910
+
+    layout.synced = False
+    before = layout.rect(RATIO_WIDE, 1920, 1080)
+    layout.move(RATIO_HOME, -100, 0, 1920, 1080)
+    layout.set_zoom(RATIO_HOME, 1.0)
+    assert layout.rect(RATIO_WIDE, 1920, 1080) == before

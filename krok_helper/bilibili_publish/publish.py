@@ -59,6 +59,9 @@ class PublishProgress:
     part_count: int = 0
     sent: int = 0
     total: int = 0
+    # Bytes of the current part only; ``sent``/``total`` count all new parts.
+    part_sent: int = 0
+    part_size: int = 0
 
 
 @dataclass
@@ -110,9 +113,9 @@ def run_publish(
         base = done
 
         def on_bytes(sent: int, _size: int, *, base=base, index=index) -> None:
-            report(PublishProgress(STAGE_UPLOAD, index, len(uploads), base + sent, total))
+            report(PublishProgress(STAGE_UPLOAD, index, len(uploads), base + sent, total, sent, part.size))
 
-        report(PublishProgress(STAGE_UPLOAD, index, len(uploads), base, total))
+        report(PublishProgress(STAGE_UPLOAD, index, len(uploads), base, total, 0, part.size))
         uploaded = UposUploader(api.session, cancel_event=cancel, progress=on_bytes).upload(part.path)
         uploaded.title = part.title
         videos.append(uploaded)
@@ -141,19 +144,52 @@ def run_publish(
     return outcome
 
 
-def grab_video_frame(video: Path, seconds: float, ffmpeg_dir: Path | None = None) -> bytes:
-    """One JPEG frame of ``video`` at ``seconds``, for use as the cover."""
+def grab_video_frame(video: Path, seconds: float, ffmpeg_dir: Path | None = None, *, height: int = 0) -> bytes:
+    """One JPEG frame of ``video`` at ``seconds``: full size for the cover, or ``height`` px tall."""
 
     from krok_helper.ffmpeg import _build_subprocess_kwargs, find_tool
 
+    scale = f"scale=-2:{height}" if height else f"scale='min({COVER_MAX_WIDTH},iw)':-2"
     command = [
         find_tool("ffmpeg", ffmpeg_dir), "-hide_banner", "-loglevel", "error",
         "-ss", f"{max(0.0, seconds):.3f}", "-i", str(video), "-frames:v", "1",
-        "-vf", f"scale='min({COVER_MAX_WIDTH},iw)':-2",
-        "-f", "image2pipe", "-vcodec", "mjpeg", "-q:v", "2", "-",
+        "-vf", scale, "-f", "image2pipe", "-vcodec", "mjpeg", "-q:v", "2" if not height else "5", "-",
     ]
     completed = subprocess.run(command, capture_output=True, timeout=60, **_build_subprocess_kwargs())
     if completed.returncode != 0 or not completed.stdout:
         detail = completed.stderr.decode("utf-8", errors="replace").strip()
         raise RuntimeError(SourceMessage("无法从视频截取封面：{detail}", detail=detail or completed.returncode))
     return completed.stdout
+
+
+def video_duration(video: Path, ffmpeg_dir: Path | None = None) -> float:
+    """Length of ``video`` in seconds (0 when ffprobe cannot tell)."""
+
+    from krok_helper.ffmpeg import _build_subprocess_kwargs, find_tool
+
+    command = [
+        find_tool("ffprobe", ffmpeg_dir), "-v", "error", "-show_entries", "format=duration",
+        "-of", "default=noprint_wrappers=1:nokey=1", str(video),
+    ]
+    completed = subprocess.run(command, capture_output=True, text=True, timeout=30, **_build_subprocess_kwargs())
+    try:
+        return max(0.0, float(completed.stdout.strip()))
+    except ValueError:
+        return 0.0
+
+
+def grab_video_thumbnails(video: Path, duration: float, count: int, ffmpeg_dir: Path | None = None,
+                          *, height: int = 90) -> list[bytes]:
+    """``count`` small frames spread evenly over ``video`` for the cover timeline; b"" where one fails."""
+
+    from concurrent.futures import ThreadPoolExecutor
+
+    def grab(seconds: float) -> bytes:
+        try:
+            return grab_video_frame(video, seconds, ffmpeg_dir, height=height)
+        except Exception:  # noqa: BLE001 - one missing thumbnail must not hide the rest
+            return b""
+
+    times = [(index + 0.5) * duration / count for index in range(count)]
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        return list(pool.map(grab, times))

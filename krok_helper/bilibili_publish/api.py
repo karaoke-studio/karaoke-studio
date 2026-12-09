@@ -22,6 +22,8 @@ ARCHIVE_VIEW_URL = f"{MEMBER_HOST}/x/vupre/web/archive/view"
 SEASONS_URL = f"{MEMBER_HOST}/x2/creative/web/seasons"
 SEASON_SECTION_URL = f"{MEMBER_HOST}/x2/creative/web/season/section"
 SEASON_EPISODES_ADD_URL = f"{MEMBER_HOST}/x2/creative/web/season/section/episodes/add"
+HUMAN_TYPE_LIST_URL = f"{MEMBER_HOST}/x/vupre/web/archive/human/type2/list"
+HUMAN_TYPE_MODE = 2
 SEASON_DETAIL_URL = f"{MEMBER_HOST}/x2/creative/web/season"
 SEASON_ADD_URL = f"{MEMBER_HOST}/x2/creative/web/season/add"
 SEASON_EDIT_URL = f"{MEMBER_HOST}/x2/creative/web/season/edit"
@@ -70,6 +72,14 @@ class SeasonSection:
     season_title: str
     section_id: int
     section_title: str
+
+
+@dataclass(frozen=True)
+class HumanType:
+    """A partition of the new flat partition list (``human_type2``)."""
+
+    id: int
+    name: str
 
 
 @dataclass(frozen=True)
@@ -215,6 +225,21 @@ class CreatorApi:
                     )
                 )
         return [item for item in result if item.tid > 0]
+
+    def human_types(self, pre: dict[str, Any] | None = None) -> list[HumanType]:
+        """The flat partition list (分区) of accounts in the new partition mode (``type_mode`` 2).
+
+        In that mode the upload page only asks for this partition, sent as
+        ``human_type2``; the old two-level ``tid`` is no longer chosen by the
+        user. Other accounts get an empty list and keep the two-level choice.
+        """
+
+        pre = pre if pre is not None else self.archive_pre()
+        if int(pre.get("type_mode") or 0) != HUMAN_TYPE_MODE:
+            return []
+        data = self.session.call("GET", HUMAN_TYPE_LIST_URL, action="human_types") or {}
+        return [HumanType(int(item.get("id") or 0), str(item.get("name") or ""))
+                for item in data.get("type_list") or [] if int(item.get("id") or 0) > 0]
 
     def schedule_window(self, pre: dict[str, Any] | None = None) -> ScheduleWindow | None:
         """Allowed 定时发布 range; the creator center currently says 5 minutes to 15 days ahead."""

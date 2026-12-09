@@ -4,9 +4,10 @@ from __future__ import annotations
 
 import copy
 import threading
+import time
 import webbrowser
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Protocol, Sequence, runtime_checkable
 
@@ -29,7 +30,6 @@ from qfluentwidgets import (
     CalendarPicker,
     CaptionLabel,
     ComboBox,
-    CompactDoubleSpinBox,
     FlowLayout,
     FluentIcon as FIF,
     IconWidget,
@@ -63,12 +63,14 @@ from .api import (
     ARCHIVE_STATUS_REJECTED,
     Account,
     CreatorApi,
+    HumanType,
     Partition,
     SeasonSection,
 )
 from .models import (
     COPYRIGHT_ORIGINAL,
     COPYRIGHT_REPRINT,
+    DEFAULT_TID,
     TITLE_MAX_LENGTH,
     ArchiveDraft,
     ArchivePage,
@@ -84,10 +86,10 @@ from .publish import (
     PublishPlan,
     PublishProgress,
     check_plan,
-    grab_video_frame,
     run_publish,
 )
 from .collection_panel import CollectionsPanel
+from .cover_editor import RATIO_HOME, RATIO_WIDE, CoverEditorDialog, CoverLayout
 from .session import CreatorSession
 from .widgets import (
     COLOR_COVER,
@@ -170,6 +172,8 @@ class _Metadata:
     sections: list[SeasonSection]
     schedule: ScheduleWindow | None
     avatar: bytes = b""
+    # Non-empty in the new partition mode: one flat list replaces the two-level choice.
+    human_types: list[HumanType] = field(default_factory=list)
 
 
 def _image_to_jpeg(image: QImage, max_width: int = 1920) -> bytes:
@@ -224,10 +228,12 @@ class BilibiliPublishPage(QWidget):
         self._cover43_image = b""
         self._cover43_preview_bytes = b""
         self._cover43_url = ""
-        self._cover43_custom = False
+        self._cover_layout: CoverLayout | None = None
         self._editing: ArchiveDraft | None = None
         self._editing_bvid = ""
         self._pending_tid = 0
+        self._pending_human_type = 0
+        self._upload_clock: tuple[int, float, int] | None = None
         self._pending_section = 0
         self._archive_page = 1
         self._archive_total = 0
@@ -467,13 +473,11 @@ class BilibiliPublishPage(QWidget):
         layout.addLayout(card_header("封面", FIF.PHOTO, COLOR_COVER, card))
         row = QHBoxLayout()
         row.setSpacing(14)
-        self.cover_view = CoverView(card, size=QSize(320, 180))
-        self.cover_view.clicked.connect(self._choose_cover)
-        self.cover_view.imageDropped.connect(self._load_cover_file)
         self.cover43_view = CoverView(card, size=QSize(240, 180))
-        self.cover43_view.clicked.connect(self._choose_cover43)
-        self.cover43_view.imageDropped.connect(self._load_cover43_file)
-        for view, source in ((self.cover_view, "个人空间封面（16:9）"), (self.cover43_view, "首页推荐封面（4:3）")):
+        self.cover_view = CoverView(card, size=QSize(320, 180))
+        for view, source in ((self.cover43_view, "首页推荐封面（4:3）"), (self.cover_view, "个人空间封面（16:9）")):
+            view.clicked.connect(self._open_cover_editor)
+            view.imageDropped.connect(self._load_cover_file)
             column = QVBoxLayout()
             column.setSpacing(6)
             label = CaptionLabel(card)
@@ -485,36 +489,14 @@ class BilibiliPublishPage(QWidget):
         row.addStretch(1)
         layout.addLayout(row)
         buttons = QHBoxLayout()
-        buttons.setSpacing(10)
-        self.choose_cover_button = PushButton(FIF.FOLDER, "", card)
-        bind_text(self.choose_cover_button.setText, CONTEXT, "选择图片")
-        self.choose_cover_button.clicked.connect(self._choose_cover)
-        self.grab_cover_button = PushButton(FIF.CAMERA, "", card)
-        bind_text(self.grab_cover_button.setText, CONTEXT, "截取视频画面")
-        self.grab_cover_button.clicked.connect(self._grab_cover)
-        self.grab_seconds = CompactDoubleSpinBox(card)
-        self.grab_seconds.setRange(0, 36000)
-        self.grab_seconds.setDecimals(1)
-        self.grab_seconds.setSingleStep(0.5)
-        self.grab_seconds.setValue(3.0)
-        self.grab_seconds.setSuffix(" s")
-        bind_text(self.grab_seconds.setToolTip, CONTEXT, "从第一个视频的第几秒截取")
-        grab_row = QHBoxLayout()
-        grab_row.setSpacing(8)
-        grab_row.addWidget(self.grab_cover_button)
-        grab_row.addWidget(self.grab_seconds)
-        grab_row.addStretch(1)
-        buttons.addWidget(self.choose_cover_button)
-        buttons.addLayout(grab_row)
+        self.edit_cover_button = PushButton(FIF.EDIT, "", card)
+        bind_text(self.edit_cover_button.setText, CONTEXT, "设置封面")
+        self.edit_cover_button.clicked.connect(self._open_cover_editor)
+        buttons.addWidget(self.edit_cover_button)
         buttons.addStretch(1)
-        self.cover43_follow_button = TransparentPushButton(FIF.SYNC, "", card)
-        bind_text(self.cover43_follow_button.setText, CONTEXT, "4:3 跟随主封面")
-        self.cover43_follow_button.clicked.connect(self._follow_main_cover)
-        buttons.addWidget(self.cover43_follow_button)
         layout.addLayout(buttons)
         layout.addWidget(caption(
-            "两种比例都会展示给观众，建议至少 1280×720。4:3 封面默认从主封面居中裁切，点击它可以单独换一张。"
-            "截取时使用第一个本地视频的画面。", card))
+            "两种比例都会展示给观众。点击封面可以在视频时间轴上选取画面或上传图片，并分别调整两种比例的取景。", card))
         return card
 
     def _build_info_card(self) -> QWidget:
@@ -785,7 +767,8 @@ class BilibiliPublishPage(QWidget):
             except Exception:  # noqa: BLE001 - collections are optional
                 sections = []
             avatar = _fetch(session, account.face + AVATAR_SUFFIX) if account.face else b""
-            return _Metadata(account, api.partitions(pre), sections, api.schedule_window(pre), avatar)
+            return _Metadata(account, api.partitions(pre), sections, api.schedule_window(pre), avatar,
+                             api.human_types(pre))
 
         def failed(message: str) -> None:
             self._metadata_loading = False
@@ -850,20 +833,22 @@ class BilibiliPublishPage(QWidget):
         self.submit_button.setEnabled(logged_in and not self.is_busy())
         self.reload_archives_button.setEnabled(logged_in and not self._archives_loading)
 
+    def _human_mode(self) -> bool:
+        return bool(self._metadata and self._metadata.human_types)
+
+    def _current_tid(self) -> int:
+        """The old two-level partition: chosen by the user, or kept/defaulted in the new mode."""
+
+        if self._human_mode():
+            return self._editing.tid if self._editing is not None and self._editing.tid else DEFAULT_TID
+        return int(self.partition_combo.currentData() or 0)
+
     def _render_choices(self) -> None:
         metadata = self._metadata
-        current_tid = int(self.partition_combo.currentData() or 0) or self._pending_tid
-        parents: list[str] = []
-        for partition in (metadata.partitions if metadata else []):
-            if partition.parent_name not in parents:
-                parents.append(partition.parent_name)
-        self.partition_parent_combo.blockSignals(True)
-        self.partition_parent_combo.clear()
-        self.partition_parent_combo.addItem(_t("选择主分区"), userData="")
-        for name in parents:
-            self.partition_parent_combo.addItem(name, userData=name)
-        self.partition_parent_combo.blockSignals(False)
-        self._select_partition(current_tid)
+        if self._human_mode():
+            self._render_human_types()
+        else:
+            self._render_two_level_partitions()
 
         current_section = int(self.season_combo.currentData() or 0) or self._pending_section
         self.season_combo.clear()
@@ -878,7 +863,37 @@ class BilibiliPublishPage(QWidget):
         if schedule is not None and not self.schedule_switch.isChecked():
             self._set_schedule_time(schedule.earliest + 3600)
 
+    def _render_human_types(self) -> None:
+        current = self.partition_parent_combo.currentData()
+        current = current if isinstance(current, int) and current else self._pending_human_type
+        self.partition_parent_combo.blockSignals(True)
+        self.partition_parent_combo.clear()
+        self.partition_parent_combo.addItem(_t("请选择分区"), userData=0)
+        for human_type in self._metadata.human_types:
+            self.partition_parent_combo.addItem(human_type.name, userData=human_type.id)
+        self._select_data(self.partition_parent_combo, current)
+        self.partition_parent_combo.blockSignals(False)
+        self.partition_combo.hide()
+
+    def _render_two_level_partitions(self) -> None:
+        metadata = self._metadata
+        current_tid = int(self.partition_combo.currentData() or 0) or self._pending_tid
+        parents: list[str] = []
+        for partition in (metadata.partitions if metadata else []):
+            if partition.parent_name not in parents:
+                parents.append(partition.parent_name)
+        self.partition_parent_combo.blockSignals(True)
+        self.partition_parent_combo.clear()
+        self.partition_parent_combo.addItem(_t("选择主分区"), userData="")
+        for name in parents:
+            self.partition_parent_combo.addItem(name, userData=name)
+        self.partition_parent_combo.blockSignals(False)
+        self.partition_combo.show()
+        self._select_partition(current_tid)
+
     def _render_child_partitions(self, tid: int = 0) -> None:
+        if self._human_mode():
+            return
         parent = self.partition_parent_combo.currentData() or ""
         partitions = [p for p in (self._metadata.partitions if self._metadata else []) if p.parent_name == parent]
         self.partition_combo.clear()
@@ -889,6 +904,9 @@ class BilibiliPublishPage(QWidget):
         self._select_data(self.partition_combo, tid)
 
     def _select_partition(self, tid: int) -> None:
+        if self._human_mode():
+            self._select_data(self.partition_parent_combo, self._pending_human_type)
+            return
         partitions = self._metadata.partitions if self._metadata else []
         partition = next((p for p in partitions if p.tid == tid), None)
         self.partition_parent_combo.blockSignals(True)
@@ -957,7 +975,7 @@ class BilibiliPublishPage(QWidget):
             row.moveUpRequested.connect(lambda i=index: self._move_part(i, -1))
             row.moveDownRequested.connect(lambda i=index: self._move_part(i, 1))
             row.removeRequested.connect(lambda i=index: self._remove_part(i))
-            row.setEnabled(not busy)
+            row.set_editable(not busy)
             self.parts_layout.addWidget(row)
             self._part_rows.append(row)
         self.parts_host.setVisible(bool(self._parts))
@@ -988,54 +1006,40 @@ class BilibiliPublishPage(QWidget):
     # -- cover ---------------------------------------------------------------
 
     def _render_cover(self) -> None:
-        note = _t("沿用现有封面") if (self._cover_url and not self._cover_image) else ""
-        self.cover_view.set_image(self._cover_preview_bytes, note)
-        if self._cover43_url and not self._cover43_image:
-            note43 = _t("沿用现有封面")
-        elif self._cover43_preview_bytes and not self._cover43_custom:
-            note43 = _t("跟随主封面")
-        else:
-            note43 = ""
-        self.cover43_view.set_image(self._cover43_preview_bytes, note43)
-        self.cover43_follow_button.setVisible(self._cover43_custom)
+        kept = _t("沿用现有封面")
+        self.cover_view.set_image(self._cover_preview_bytes,
+                                  kept if (self._cover_url and not self._cover_image) else "")
+        self.cover43_view.set_image(self._cover43_preview_bytes,
+                                    kept if (self._cover43_url and not self._cover43_image) else "")
 
-    def _choose_cover43(self) -> None:
-        path, _ = QFileDialog.getOpenFileName(
-            self, _t("选择 4:3 封面"), "", f"{_t('图片')} (*.jpg *.jpeg *.png *.webp *.bmp)"
+    def _open_cover_editor(self) -> None:
+        if self.is_busy():
+            return
+        layout = self._cover_layout
+        if layout is None and self._cover_preview_bytes:
+            layout = CoverLayout(source=self._cover_preview_bytes)
+        video = next((part.path for part in self._parts if part.path is not None), None)
+        dialog = CoverEditorDialog(
+            self, layout=copy.deepcopy(layout), video=video,
+            ffmpeg_dir=self._host.resolve_ffmpeg_dir(), run=self._run,
         )
-        if path:
-            self._load_cover43_file(Path(path))
+        accepted = dialog.exec()
+        if accepted and dialog.changed:
+            self._apply_cover_layout(dialog.layout_state)
+        dialog.deleteLater()
 
-    def _load_cover43_file(self, path: Path) -> None:
-        image = QImage(str(path))
-        if image.isNull():
+    def _apply_cover_layout(self, layout: CoverLayout) -> None:
+        """Crop both ratios from ``layout``; they replace an edited archive's existing covers."""
+
+        crops = layout.crops()
+        if not crops[RATIO_WIDE]:
             show_fluent_error(self, _t("无法读取这张图片。"))
             return
-        self._cover43_custom = True
-        self._cover43_image = crop_to_aspect(_image_to_jpeg(image), 4, 3)
-        self._cover43_preview_bytes = self._cover43_image
-        self._cover43_url = ""
+        self._cover_layout = layout
+        self._cover_image = self._cover_preview_bytes = crops[RATIO_WIDE]
+        self._cover43_image = self._cover43_preview_bytes = crops[RATIO_HOME]
+        self._cover_url = self._cover43_url = ""
         self._render_cover()
-
-    def _follow_main_cover(self) -> None:
-        """Drop the separately chosen 4:3 cover and crop it from the main cover again."""
-
-        self._cover43_custom = False
-        self._sync_cover43()
-        self._render_cover()
-
-    def _sync_cover43(self) -> None:
-        source = self._cover_image or self._cover_preview_bytes
-        self._cover43_image = crop_to_aspect(source, 4, 3) if source else b""
-        self._cover43_preview_bytes = self._cover43_image
-        self._cover43_url = ""
-
-    def _choose_cover(self) -> None:
-        path, _ = QFileDialog.getOpenFileName(
-            self, _t("选择封面"), "", f"{_t('图片')} (*.jpg *.jpeg *.png *.webp *.bmp)"
-        )
-        if path:
-            self._load_cover_file(Path(path))
 
     def _load_cover_file(self, path: Path) -> None:
         image = QImage(str(path))
@@ -1044,36 +1048,18 @@ class BilibiliPublishPage(QWidget):
             return
         self._set_cover(_image_to_jpeg(image))
 
-    def _grab_cover(self) -> None:
-        video = next((part.path for part in self._parts if part.path is not None), None)
-        if video is None:
-            show_fluent_info(self, _t("请先添加一个本地视频。"))
-            return
-        seconds = self.grab_seconds.value()
-        ffmpeg_dir = self._host.resolve_ffmpeg_dir()
-        self.grab_cover_button.setEnabled(False)
-
-        def done(image: bytes) -> None:
-            self.grab_cover_button.setEnabled(True)
-            self._set_cover(image)
-
-        def failed(message: str) -> None:
-            self.grab_cover_button.setEnabled(True)
-            show_fluent_error(self, message)
-
-        self._run(lambda _log: grab_video_frame(video, seconds, ffmpeg_dir), done, failed)
-
     def _set_cover(self, image: bytes) -> None:
-        """A newly chosen cover; it replaces an edited archive's existing cover URL."""
+        """Use ``image`` as the cover source with the current framing; b"" clears the cover."""
 
-        self._cover_image = image
-        self._cover_preview_bytes = image
-        if image or self._editing is None:
-            self._cover_url = ""
-        if not image and self._editing is None:
-            self._cover43_custom = False
-        if not self._cover43_custom and (image or self._editing is None):
-            self._sync_cover43()
+        if image:
+            base = self._cover_layout or CoverLayout(source=b"")
+            self._apply_cover_layout(base.with_source(image, None))
+            return
+        self._cover_layout = None
+        self._cover_image = self._cover_preview_bytes = b""
+        self._cover_url = ""
+        self._cover43_image = self._cover43_preview_bytes = b""
+        self._cover43_url = ""
         self._render_cover()
 
     # -- form ----------------------------------------------------------------
@@ -1118,7 +1104,7 @@ class BilibiliPublishPage(QWidget):
         self.schedule_time.setTime(QTime(moment.time().hour(), moment.time().minute()))
 
     def _load_recommended_tags(self) -> None:
-        tid = int(self.partition_combo.currentData() or 0)
+        tid = self._current_tid()
         title = self.title_edit.text().strip()
         if not tid or not title:
             show_fluent_info(self, _t("请先填写标题并选择分区。"))
@@ -1150,7 +1136,9 @@ class BilibiliPublishPage(QWidget):
     def _build_plan(self) -> PublishPlan:
         draft = copy.deepcopy(self._editing) if self._editing is not None else ArchiveDraft(title="", tid=0)
         draft.title = self.title_edit.text().strip()
-        draft.tid = int(self.partition_combo.currentData() or 0)
+        draft.tid = self._current_tid()
+        if self._human_mode():
+            draft.extra["human_type2"] = int(self.partition_parent_combo.currentData() or 0)
         draft.tags = self.tag_editor.tags()
         draft.desc = self.desc_edit.toPlainText()
         draft.dynamic = self.dynamic_edit.text().strip()
@@ -1179,6 +1167,7 @@ class BilibiliPublishPage(QWidget):
         self._editing = None
         self._editing_bvid = ""
         self._pending_tid = 0
+        self._pending_human_type = 0
         self._pending_section = 0
         self._parts = []
         self.title_edit.clear()
@@ -1257,8 +1246,13 @@ class BilibiliPublishPage(QWidget):
         self.cancel_button.setVisible(busy)
         self.cancel_button.setEnabled(busy)
         self.submit_button.setEnabled(not busy and self._metadata is not None)
-        for widget in (self.add_video_button, self.drop_zone, self.leave_edit_button, *self._part_rows):
+        for widget in (self.add_video_button, self.drop_zone, self.leave_edit_button):
             widget.setEnabled(not busy)
+        for row in self._part_rows:
+            row.set_editable(not busy)
+            if not busy:
+                row.set_progress(None)
+        self._upload_clock = None
         mid = self._account_mid()
         for row in self._archive_rows:
             row.edit_button.setEnabled(not busy and row.archive.editable_by(mid))
@@ -1274,10 +1268,31 @@ class BilibiliPublishPage(QWidget):
         else:
             fraction = progress.sent / progress.total if progress.total else 0
             self.progress.setValue(int(fraction * 1000))
+            self._show_part_progress(progress)
             self._set_status(
                 "正在上传第 {index}/{count} 个视频：{percent}%",
                 index=progress.part_index + 1, count=progress.part_count, percent=int(fraction * 100),
             )
+
+    def _show_part_progress(self, progress: PublishProgress) -> None:
+        """Light the progress bar of the part being uploaded, with bytes and speed."""
+
+        rows = [row for row, part in zip(self._part_rows, self._parts) if part.path is not None]
+        if not 0 <= progress.part_index < len(rows):
+            return
+        for row in rows[:progress.part_index]:
+            row.set_progress(1.0, "100%")
+        now = time.monotonic()
+        clock = self._upload_clock
+        if clock is None or clock[0] != progress.part_index:
+            clock = self._upload_clock = (progress.part_index, now, progress.part_sent)
+        size = progress.part_size
+        fraction = progress.part_sent / size if size else 0.0
+        text = f"{int(fraction * 100)}%  ·  {format_size(progress.part_sent)} / {format_size(size)}"
+        elapsed = now - clock[1]
+        if elapsed >= 1 and progress.part_sent > clock[2]:
+            text += f"  ·  {format_size(int((progress.part_sent - clock[2]) / elapsed))}/s"
+        rows[progress.part_index].set_progress(fraction, text)
 
     def _cancel_publish(self) -> None:
         self._cancel.set()
@@ -1480,6 +1495,7 @@ class BilibiliPublishPage(QWidget):
         self._parts = [PartSource(title=video.title, existing=video) for video in draft.videos]
         self.title_edit.setText(draft.title)
         self._pending_tid = draft.tid
+        self._pending_human_type = int(draft.extra.get("human_type2") or 0)
         self._select_partition(draft.tid)
         self.tag_editor.set_tags(draft.tags)
         self.desc_edit.setPlainText(draft.desc)
@@ -1496,10 +1512,10 @@ class BilibiliPublishPage(QWidget):
         self._cover_image = b""
         self._cover_preview_bytes = cover
         self._cover_url = draft.cover
-        # An existing 4:3 cover may have been chosen on purpose: keep it until the user lets it follow.
+        # Without its own 4:3 cover Bilibili crops one from the 16:9 cover; preview that crop.
+        self._cover_layout = None
         self._cover43_image = b""
         self._cover43_url = draft.cover43
-        self._cover43_custom = bool(draft.cover43)
         self._cover43_preview_bytes = cover43 if draft.cover43 else crop_to_aspect(cover, 4, 3)
         self._render_cover()
         self._render_parts()

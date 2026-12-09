@@ -30,6 +30,7 @@ from qfluentwidgets import (
     FluentIcon as FIF,
     IconWidget,
     LineEdit,
+    ProgressBar,
     PushButton,
     StrongBodyLabel,
     ToolButton,
@@ -324,6 +325,7 @@ class PartRow(QFrame):
     def __init__(self, title: str, detail: str, tooltip: str, uploaded: bool, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.setObjectName("PublishPartRow")
+        self._index = self._total = 0
         layout = QHBoxLayout(self)
         layout.setContentsMargins(10, 8, 8, 8)
         layout.setSpacing(10)
@@ -351,6 +353,18 @@ class PartRow(QFrame):
         themed(self.detail_label, lambda: f"color: {palette().text_hint}; background: transparent;")
         info.addWidget(self.detail_label, 1)
         column.addLayout(info)
+        self.progress_host = QWidget(self)
+        progress_row = QHBoxLayout(self.progress_host)
+        progress_row.setContentsMargins(0, 2, 0, 0)
+        progress_row.setSpacing(8)
+        self.progress = ProgressBar(self.progress_host)
+        self.progress.setRange(0, 1000)
+        progress_row.addWidget(self.progress, 1, Qt.AlignmentFlag.AlignVCenter)
+        self.progress_label = CaptionLabel(self.progress_host)
+        themed(self.progress_label, lambda: f"color: {palette().text_secondary}; background: transparent;")
+        progress_row.addWidget(self.progress_label, 0, Qt.AlignmentFlag.AlignVCenter)
+        self.progress_host.hide()
+        column.addWidget(self.progress_host)
         layout.addLayout(column, 1)
 
         self.up_button = TransparentToolButton(FIF.UP, self)
@@ -376,8 +390,24 @@ class PartRow(QFrame):
         self.badge.setStyleSheet(
             f"background: {color}; color: #FFFFFF; border-radius: 11px; font-weight: 600; border: none;"
         )
-        self.up_button.setEnabled(index > 0)
-        self.down_button.setEnabled(index < total - 1)
+        self._index, self._total = index, total
+        self.set_editable(True)
+
+    def set_editable(self, editable: bool) -> None:
+        """Lock the title and buttons during an upload; the progress bar stays lit."""
+
+        self.title_edit.setEnabled(editable)
+        self.up_button.setEnabled(editable and self._index > 0)
+        self.down_button.setEnabled(editable and self._index < self._total - 1)
+        self.remove_button.setEnabled(editable)
+
+    def set_progress(self, fraction: float | None, text: str = "") -> None:
+        """Show upload progress under the file info; ``None`` hides it."""
+
+        self.progress_host.setVisible(fraction is not None)
+        if fraction is not None:
+            self.progress.setValue(int(max(0.0, min(1.0, fraction)) * 1000))
+            self.progress_label.setText(text)
 
 
 class CoverView(_Clickable, QWidget):
