@@ -130,6 +130,7 @@ def _reap_verified_product_lockers(entries, handle_entries, log) -> int:
 
 _original_wait_for_pid_exit = updater_main.wait_for_pid_exit
 _original_run = updater_main.run
+_original_try_download_from_sources = updater_main.try_download_from_sources
 
 
 def _best_effort_diagnostic(func, *args, **kwargs):
@@ -1589,6 +1590,33 @@ def _extract_archive_posix(archive, extract_dir, log):
     return extract_dir
 
 
+def _try_download_from_sources_workbench(args, download_path, log):
+    """Reuse a verified full package before SUG starts a Range request.
+
+    The self-update preflight leaves a complete, signed full zip in
+    ``download/`` for the handed-off child. SUG only sees an existing file,
+    sends ``Range: bytes=<size>-`` and treats 416 as "already complete"; a
+    mirror that ignores Range answers 200 and the whole package is downloaded
+    again. Verify the cached file against the signed full hash first and only
+    delegate to SUG's downloader when it does not match.
+    """
+    expected = str(getattr(args, "sha256", "") or "").strip().lower()
+    path = Path(download_path)
+    if expected and path.is_file():
+        from krok_helper.updater_v2.hashing import sha256_file
+
+        try:
+            digest = sha256_file(path)
+        except OSError as exc:
+            log.warning("无法校验本地全量包，交给下载器：%s", exc)
+        else:
+            if digest == expected:
+                log.info("本地全量包已通过 SHA-256 校验，跳过重复下载")
+                candidates = list(getattr(args, "urls", None) or [])
+                return True, (candidates[0][1] if candidates else "")
+    return _original_try_download_from_sources(args, download_path, log)
+
+
 def _configure_product() -> None:
     updater_main.TMP_DIR_NAME = "KaraokeStudioUpdater"
     if not _IS_WINDOWS:
@@ -1610,12 +1638,14 @@ def _configure_product() -> None:
     # - 3s 间隔重试 + 诊断后的最终尝试；
     # - 增量失败仍保留全量兜底；
     # - 备份目标清理失败不再静默。
-    # run_incremental / try_fetch_manifest 的调用点都在 SUG 模块内按全局名解析，
-    # 替换模块属性即可生效；v1 的 download_one/_download_part/_apply_part 不再接管。
+    # run_incremental / try_fetch_manifest / try_download_from_sources 的调用点都在 SUG
+    # 模块内按全局名解析，替换模块属性即可生效；v1 的 download_one/_download_part/
+    # _apply_part 不再接管。
     updater_main._retry_on_permission_error = _retry_workbench
     updater_main.wait_for_pid_exit = _wait_for_pid_exit_workbench
     updater_main.run_incremental = _run_incremental_workbench
     updater_main.try_fetch_manifest = _try_fetch_manifest_workbench
+    updater_main.try_download_from_sources = _try_download_from_sources_workbench
     # SUG main() 调 ``run_gui(args, run)`` 时按全局名取 ``run``：替换后自更新预检就跑在
     # GUI worker 线程里，窗口能显示下载进度（docs/auto_update.md §8.4）。
     updater_main.run = _run_workbench

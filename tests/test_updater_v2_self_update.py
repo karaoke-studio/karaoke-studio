@@ -257,6 +257,7 @@ def test_self_update_falls_back_to_the_full_package(handoff_env, tmp_path, monke
     assert (installed / "Updater.exe").read_bytes() == b"locally-modified"
     assert spawns[0]["data"] == (app_new / "Updater.exe").read_bytes()
     assert spawns[0]["full_only_tag"] == "v1.0.1"
+    assert spawns[0]["full_sha256"] == manifest.full.sha256
     assert spawns[0]["cache_dir"] is None
     # The full zip stays in the download directory with a reuse marker for the child.
     assert (work_dir / "download" / "KaraokeStudio-windows.zip").is_file()
@@ -455,6 +456,10 @@ def test_preflight_is_installed_as_sug_run(monkeypatch):
     standalone._configure_product()
 
     assert standalone.updater_main.run is standalone._run_workbench
+    assert (
+        standalone.updater_main.try_download_from_sources
+        is standalone._try_download_from_sources_workbench
+    )
 
 
 def test_product_hook_is_disabled_for_source_runs(tmp_path, monkeypatch):
@@ -497,13 +502,14 @@ def test_spawn_updater_starts_the_child_detached(tmp_path, monkeypatch):
         log=LOG,
         cache_dir=work / "v2" / "manifest-cache",
         full_only_tag="v1.0.1",
+        full_sha256="A" * 64,
     )
 
     [call] = launched
     exe = Path(call["argv"][0])
     assert exe.read_bytes() == b"updater:new"
     assert exe.parent.parent == work / self_update.SPAWN_DIR_NAME
-    assert call["argv"][1:] == ["--pid", "123"]
+    assert call["argv"][1:] == ["--pid", "123", "--sha256", "a" * 64]
     assert call["env"][self_update.SELF_UPDATED_ENV] == "1"
     assert call["env"]["KROK_UPDATE_FULL_ONLY_TAG"] == "v1.0.1"
     assert call["env"]["KROK_UPDATER_MANIFEST_CACHE"] == str(work / "v2" / "manifest-cache")

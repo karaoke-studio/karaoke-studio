@@ -173,11 +173,14 @@ def spawn_updater(
     log,
     cache_dir: Path | None = None,
     full_only_tag: str | None = None,
+    full_sha256: str | None = None,
 ) -> None:
     """Start the new binary from a temporary copy without waiting for it.
 
     The child receives the same command line (``--pid`` included, so it still
-    waits for the main program) and shows its own progress window.
+    waits for the main program) and shows its own progress window.  For a
+    full-only handoff, ``full_sha256`` is appended as ``--sha256`` so the child
+    can verify and reuse the full package before making any HTTP request.
     """
     root = Path(work_dir) / SPAWN_DIR_NAME
     root.mkdir(parents=True, exist_ok=True)
@@ -199,8 +202,13 @@ def spawn_updater(
             env[FULL_ONLY_TAG_ENV] = full_only_tag
         # Same detach flags as SUG's relocation: the parent exits immediately.
         flags = 0x00000008 | 0x00000200 if sys.platform == "win32" else 0
+        child_argv = [str(temp_exe), *sys.argv[1:]]
+        if full_sha256:
+            # The preflight already verified this zip; tell the child so it can
+            # reuse it without a Range request. argparse keeps the last value.
+            child_argv += ["--sha256", full_sha256.lower()]
         subprocess.Popen(
-            [str(temp_exe), *sys.argv[1:]],
+            child_argv,
             cwd=str(folder),
             env=env,
             close_fds=True,
@@ -348,6 +356,7 @@ def try_self_update(*, found, args, app_dir: Path, work_dir: Path, log) -> int |
             log=log,
             cache_dir=cache_dir,
             full_only_tag=str(getattr(args, "target_tag", "")) if full_only else None,
+            full_sha256=manifest.full.sha256 if full_only else None,
         )
     except OSError as exc:
         log.warning("[self-update] 无法启动新版更新器，继续用当前版本安装：%s", exc)
