@@ -349,7 +349,7 @@ class CreatorApi:
         return sorted(episodes, key=lambda episode: episode.order)
 
     def create_collection(self, title: str, desc: str = "", cover: str = "") -> int:
-        """Create a free collection; returns its id."""
+        """Create a free collection; returns its id. The creator center requires a cover (-400 without)."""
 
         data = self._guarded(
             "POST", SEASON_ADD_URL, params={"csrf": self.session.csrf},

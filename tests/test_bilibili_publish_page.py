@@ -267,3 +267,19 @@ def test_archive_delete_hands_off_to_the_website(page, monkeypatch) -> None:
 
     assert opened == [page_module.ARCHIVE_MANAGER_URL]
     assert QApplication.clipboard().text() == "BV1own"
+
+
+def test_new_collection_needs_a_cover(page, monkeypatch) -> None:
+    from krok_helper.bilibili_publish import collection_panel
+
+    widget, _calls = page
+    told: list = []
+    monkeypatch.setattr(collection_panel, "show_fluent_info", lambda _p, text, **_k: told.append(text))
+    dialog = collection_panel.CollectionEditDialog(widget.collections_panel)
+    dialog.title_edit.setText("新合集")
+    dialog._accept()
+    assert told == ["请选择合集封面。"] and dialog.result() == 0
+    dialog.cover_image = b"jpeg"
+    dialog._accept()
+    assert dialog.result() == 1
+    dialog.deleteLater()

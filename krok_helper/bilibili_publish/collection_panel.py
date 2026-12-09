@@ -174,6 +174,10 @@ class CollectionEditDialog(ModelessDialog):
         if not self.title():
             show_fluent_info(self, _t("请填写合集标题。"))
             return
+        if not self.cover_image and not self.cover_url:
+            # The creator center refuses a collection without a cover (-400).
+            show_fluent_info(self, _t("请选择合集封面。"))
+            return
         if len(self.desc()) > COLLECTION_DESC_MAX:
             show_fluent_info(self, _t("简介最多 {limit} 个字。", limit=COLLECTION_DESC_MAX))
             return

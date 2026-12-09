@@ -150,6 +150,7 @@
     "连载中": ["Ongoing", "連載中"],
     "保存": ["Save", "保存"],
     "创建": ["Create", "作成"],
+    "请选择合集封面。": ["Choose a cover for the collection.", "コレクションのカバーを選んでください。"],
     "请填写合集标题。": ["Enter a collection title.", "コレクションのタイトルを入力してください。"],
     "简介最多 {limit} 个字。": ["The description can be at most {limit} characters.", "紹介文は最大 {limit} 文字です。"],
     "添加稿件到合集": ["Add uploads to the collection", "コレクションに投稿を追加"],
