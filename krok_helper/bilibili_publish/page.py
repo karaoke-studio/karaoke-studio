@@ -38,7 +38,6 @@ from qfluentwidgets import (
     ProgressBar,
     PushButton,
     RadioButton,
-    SegmentedWidget,
     StrongBodyLabel,
     SwitchButton,
     TimePicker,
@@ -100,10 +99,12 @@ from .widgets import (
     EmptyState,
     OptionRow,
     PartRow,
+    StatusFilterBar,
     SuggestedTagButton,
     TagEditor,
     VideoDropZone,
     caption,
+    detach_fluent,
     card_header,
     field_label,
     format_size,
@@ -122,10 +123,10 @@ DESC_MAX_LENGTH = 2000
 THUMBNAIL_SUFFIX = "@320w_200h_1c.jpg"
 AVATAR_SUFFIX = "@96w_96h_1c.jpg"
 STATUS_FILTERS = (
-    ("全部", ARCHIVE_STATUS_ALL, ""),
-    ("已通过", ARCHIVE_STATUS_PUBLISHED, "pubed"),
-    ("审核中", ARCHIVE_STATUS_IN_REVIEW, "is_pubing"),
-    ("未通过", ARCHIVE_STATUS_REJECTED, "not_pubed"),
+    ("全部", ARCHIVE_STATUS_ALL, "", ""),
+    ("已通过", ARCHIVE_STATUS_PUBLISHED, "pubed", "#2e9e5b"),
+    ("审核中", ARCHIVE_STATUS_IN_REVIEW, "is_pubing", "#c07f1a"),
+    ("未通过", ARCHIVE_STATUS_REJECTED, "not_pubed", "#d64545"),
 )
 _STATUS_TONES = {
     "info": (FIF.INFO, None),
@@ -388,6 +389,7 @@ class BilibiliPublishPage(QWidget):
         outer.addWidget(_transparent_scroll(body), 1)
         outer.addWidget(self._build_action_bar())
 
+        detach_fluent(self.title_counter, self.desc_counter, self.account_status)
         self._set_copyright(COPYRIGHT_ORIGINAL)
         self._refresh_title_counter()
         self._refresh_desc_counter()
@@ -676,10 +678,11 @@ class BilibiliPublishPage(QWidget):
 
         toolbar = QHBoxLayout()
         toolbar.setSpacing(8)
-        self.status_filter = SegmentedWidget(page)
-        for source, status, _count_key in STATUS_FILTERS:
-            self.status_filter.addItem(status, _t(source), onClick=lambda s=status: self._select_status(s))
+        self.status_filter = StatusFilterBar(page)
+        for source, status, _count_key, color in STATUS_FILTERS:
+            self.status_filter.addItem(status, source, color)
         self.status_filter.setCurrentItem(ARCHIVE_STATUS_ALL)
+        self.status_filter.currentChanged.connect(self._select_status)
         toolbar.addWidget(self.status_filter, 0, Qt.AlignmentFlag.AlignVCenter)
         toolbar.addStretch(1)
         self.page_label = CaptionLabel(page)
@@ -1239,13 +1242,10 @@ class BilibiliPublishPage(QWidget):
 
     def _render_status_filter(self) -> None:
         counts = self._archive_counts
-        for source, status, count_key in STATUS_FILTERS:
-            item = self.status_filter.items.get(status)
-            if item is None:
-                continue
-            count = sum(counts.values()) if not count_key else counts.get(count_key)
-            item.setText(_t(source) if not counts or count is None else f"{_t(source)} {count}")
-        self.status_filter.adjustSize()
+        self.status_filter.retranslate()
+        for _source, status, count_key, _color in STATUS_FILTERS:
+            count = (sum(counts.values()) if not count_key else counts.get(count_key)) if counts else None
+            self.status_filter.set_count(status, count)
 
     def _load_archives(self, page: int) -> None:
         if self._metadata is None:

@@ -11,8 +11,10 @@ from pathlib import Path
 from typing import Iterable, Sequence
 
 from PyQt6.QtCore import QPointF, QRectF, QSize, Qt, pyqtSignal as Signal
-from PyQt6.QtGui import QColor, QFont, QPainter, QPainterPath, QPen, QPixmap
+from PyQt6.QtGui import QColor, QFont, QFontMetrics, QPainter, QPainterPath, QPen, QPixmap
 from PyQt6.QtWidgets import (
+    QAbstractButton,
+    QButtonGroup,
     QFrame,
     QHBoxLayout,
     QLabel,
@@ -77,9 +79,20 @@ def palette():
 
 
 def themed(widget: QWidget, factory) -> None:
-    from krok_helper.theme_workbench import themed as _themed
+    """Self-drawn QSS that follows the theme; Fluent must not overwrite it."""
 
+    from krok_helper.theme_workbench import detach_fluent_qss, themed as _themed
+
+    detach_fluent_qss(widget)
     _themed(widget, factory)
+
+
+def detach_fluent(*widgets: QWidget) -> None:
+    """For labels whose colour is set by hand on every render."""
+
+    from krok_helper.theme_workbench import detach_fluent_qss
+
+    detach_fluent_qss(*widgets)
 
 
 def tint(color: str, alpha: float) -> str:
@@ -614,6 +627,163 @@ class SuggestedTagButton(QPushButton):
             f"QPushButton:hover {{ border-color: {palette().accent_primary}; color: {palette().accent_primary};"
             f" background: {tint(palette().accent_primary, 0.06)}; }}"
         ))
+
+
+class _FilterChip(QAbstractButton):
+    """One status filter: colour dot, label and a count pill, drawn by hand."""
+
+    _HEIGHT = 34
+
+    def __init__(self, source: str, color: str, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.source = source
+        self.color = color
+        self.count: int | None = None
+        self._hover = False
+        self.setCheckable(True)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setFixedHeight(self._HEIGHT)
+        self.retranslate()
+
+    def retranslate(self) -> None:
+        self.setText(_t(self.source))
+        self.updateGeometry()
+        self.update()
+
+    def set_count(self, count: int | None) -> None:
+        self.count = count
+        self.updateGeometry()
+        self.update()
+
+    def _fonts(self) -> tuple[QFont, QFont]:
+        label = QFont(self.font())
+        label.setPixelSize(14)
+        label.setWeight(QFont.Weight.DemiBold if self.isChecked() else QFont.Weight.Normal)
+        small = QFont(self.font())
+        small.setPixelSize(12)
+        small.setWeight(QFont.Weight.DemiBold)
+        return label, small
+
+    def _count_text(self) -> str:
+        return "" if self.count is None else (f"{self.count:,}" if self.count < 100_000 else "99,999+")
+
+    def sizeHint(self) -> QSize:  # noqa: N802
+        label, small = self._fonts()
+        bold = QFont(label)
+        bold.setWeight(QFont.Weight.DemiBold)
+        width = 14 + (14 if self.color else 0) + QFontMetrics(bold).horizontalAdvance(self.text()) + 14
+        if self._count_text():
+            width += 8 + QFontMetrics(small).horizontalAdvance(self._count_text()) + 14
+        return QSize(width, self._HEIGHT)
+
+    def minimumSizeHint(self) -> QSize:  # noqa: N802
+        return self.sizeHint()
+
+    def enterEvent(self, event) -> None:  # noqa: N802
+        self._hover = True
+        self.update()
+        super().enterEvent(event)
+
+    def leaveEvent(self, event) -> None:  # noqa: N802
+        self._hover = False
+        self.update()
+        super().leaveEvent(event)
+
+    def paintEvent(self, _event) -> None:  # noqa: N802
+        colors = palette()
+        accent = QColor(colors.accent_primary)
+        checked = self.isChecked()
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        rect = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
+        radius = rect.height() / 2
+        if checked:
+            fill = QColor(accent)
+            fill.setAlphaF(0.10)
+            border = QColor(accent)
+            border.setAlphaF(0.55)
+        else:
+            fill = QColor(colors.table_row_hover) if self._hover else QColor(colors.card_bg)
+            border = QColor(colors.input_border_hover if self._hover else colors.card_border)
+        if not self.isEnabled():
+            fill.setAlphaF(fill.alphaF() * 0.5)
+        painter.setPen(QPen(border, 1))
+        painter.setBrush(fill)
+        painter.drawRoundedRect(rect, radius, radius)
+
+        x = 14.0
+        if self.color:
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(QColor(self.color))
+            painter.drawEllipse(QPointF(x + 3.5, rect.center().y()), 3.5, 3.5)
+            x += 14
+        label, small = self._fonts()
+        painter.setFont(label)
+        text_color = accent if checked else QColor(colors.text_primary if self._hover else colors.text_secondary)
+        if not self.isEnabled():
+            text_color = QColor(colors.text_disabled)
+        painter.setPen(text_color)
+        text_width = QFontMetrics(label).horizontalAdvance(self.text())
+        painter.drawText(QRectF(x, 0, text_width + 2, self.height()), Qt.AlignmentFlag.AlignVCenter, self.text())
+        x += text_width + 8
+        count = self._count_text()
+        if count:
+            painter.setFont(small)
+            pill_width = QFontMetrics(small).horizontalAdvance(count) + 12
+            pill = QRectF(x, rect.center().y() - 9, pill_width, 18)
+            if checked:
+                pill_fill, pill_text = accent, QColor("#ffffff")
+            else:
+                pill_fill = QColor(colors.text_secondary)
+                pill_fill.setAlphaF(0.12)
+                pill_text = QColor(colors.text_secondary)
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(pill_fill)
+            painter.drawRoundedRect(pill, 9, 9)
+            painter.setPen(pill_text)
+            painter.drawText(pill, Qt.AlignmentFlag.AlignCenter, count)
+        painter.end()
+
+
+class StatusFilterBar(QWidget):
+    """Mutually exclusive status filters with per-status counts."""
+
+    currentChanged = Signal(str)
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.chips: dict[str, _FilterChip] = {}
+        self._group = QButtonGroup(self)
+        self._group.setExclusive(True)
+        self._layout = QHBoxLayout(self)
+        self._layout.setContentsMargins(0, 0, 0, 0)
+        self._layout.setSpacing(8)
+
+    def addItem(self, key: str, source: str, color: str = "") -> _FilterChip:  # noqa: N802
+        chip = _FilterChip(source, color, self)
+        chip.clicked.connect(lambda _checked=False, key=key: self.currentChanged.emit(key))
+        self._group.addButton(chip)
+        self._layout.addWidget(chip)
+        self.chips[key] = chip
+        return chip
+
+    def setCurrentItem(self, key: str) -> None:  # noqa: N802
+        if key in self.chips:
+            self.chips[key].setChecked(True)
+            for chip in self.chips.values():
+                chip.updateGeometry()
+                chip.update()
+
+    def currentItem(self) -> str:  # noqa: N802
+        return next((key for key, chip in self.chips.items() if chip.isChecked()), "")
+
+    def set_count(self, key: str, count: int | None) -> None:
+        if key in self.chips:
+            self.chips[key].set_count(count)
+
+    def retranslate(self) -> None:
+        for chip in self.chips.values():
+            chip.retranslate()
 
 
 class OptionRow(QWidget):
