@@ -337,6 +337,7 @@ def project_payload(
     line_post_filter_overrides: Optional[list] = None,
     line_wipe_reverse_overrides: Optional[list] = None,
     line_volume_host_overrides: Optional[list] = None,
+    line_volume_duration_overrides: Optional[list] = None,
     line_lit_host_overrides: Optional[list] = None,
     page_plan: Optional[dict] = None,
     loading_settings_mode: Optional[str] = None,
@@ -474,6 +475,13 @@ def project_payload(
                 bool(row) if isinstance(row, bool) else None
                 for row in _rows
             ]
+    if line_volume_duration_overrides is not None:
+        payload["line_volume_duration_overrides"] = [
+            max(int(row), 0)
+            if isinstance(row, int) and not isinstance(row, bool)
+            else None
+            for row in line_volume_duration_overrides
+        ]
     if page_plan is not None:
         payload["page_plan"] = dict(page_plan)
     if loading_settings_mode in {"global", "custom"}:

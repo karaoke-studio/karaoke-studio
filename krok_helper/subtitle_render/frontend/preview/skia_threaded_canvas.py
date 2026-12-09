@@ -14,6 +14,8 @@ class WorkbenchPlayerControls(ThreadedPlayerControls):
     def __init__(self, window):
         super().__init__(window)
         self.status_text = 'Skia GPU'
+        self._toggle_maximized_pending = False
+        self._collapse_pending = False
 
     # Keep the QML properties and their notify signal in the base metaobject.
     # Redeclaring only some properties/signals in a subclass leaves inherited
@@ -38,16 +40,34 @@ class WorkbenchPlayerControls(ThreadedPlayerControls):
     @pyqtSlot()
     def fullscreen(self):
         # Do not enter a native resize/render synchronization while a QML
-        # callback is on the Python stack.
-        QTimer.singleShot(0, self.window.host._toggle_maximized)
+        # callback is on the Python stack; also coalesce same-tick double clicks.
+        if self._toggle_maximized_pending:
+            return
+        self._toggle_maximized_pending = True
+        def run():
+            self._toggle_maximized_pending = False
+            self.window.host._toggle_maximized()
+        QTimer.singleShot(0, run)
 
     @pyqtSlot()
     def leaveFullscreen(self):
-        if self.window.host._is_expanded():
-            QTimer.singleShot(0, self.window.host._restore_windowed)
+        if self._toggle_maximized_pending or not self.window.host._is_expanded():
+            return
+        self._toggle_maximized_pending = True
+        def run():
+            self._toggle_maximized_pending = False
+            self.window.host._restore_windowed()
+        QTimer.singleShot(0, run)
 
     @pyqtSlot()
-    def minimize(self): QTimer.singleShot(0, self.window.host._collapse_window)
+    def minimize(self):
+        if self._collapse_pending:
+            return
+        self._collapse_pending = True
+        def run():
+            self._collapse_pending = False
+            self.window.host._collapse_window()
+        QTimer.singleShot(0, run)
 
     @pyqtSlot()
     def close(self):

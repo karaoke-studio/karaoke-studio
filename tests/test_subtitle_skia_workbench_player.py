@@ -158,8 +158,22 @@ assert transport.current_time_ms==900
 click('minimizeButton');wait(window.is_collapsed)
 assert not surface.container.isVisible()
 window._restore_from_collapsed();wait(surface.container.isVisible)
+fs_btn=surface.rootObject().findChild(QQuickItem,'fullscreenButton')
+assert fs_btn.property('iconSource').fileName()=='window-maximize.svg'
+window.resize(800,492);QTest.qWait(50)
+before_max=window.geometry()
 click('fullscreenButton');wait(window._is_expanded)
+wait(lambda:fs_btn.property('iconSource').fileName()=='window-restore.svg')
+window.hide();QTest.qWait(50);window.show();window.show_controls();wait(surface.container.isVisible)
 click('fullscreenButton');wait(lambda:not window._is_expanded())
+wait(lambda:fs_btn.property('iconSource').fileName()=='window-maximize.svg')
+assert window.geometry().size()==before_max.size()
+click('fullscreenButton');wait(window._is_expanded)
+window.hide();QTest.qWait(50);window.show();window.show_controls();wait(surface.container.isVisible)
+click('minimizeButton');wait(window.is_collapsed)
+QTest.qWait(100)
+assert window.size()==QSize(220,44) and not window._is_expanded()
+window._restore_from_collapsed();wait(surface.container.isVisible)
 window.resize(800,492)
 
 # Pre/post roll retains the established compositor and its shared media sink.

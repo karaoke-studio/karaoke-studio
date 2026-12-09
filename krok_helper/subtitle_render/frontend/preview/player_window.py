@@ -5,6 +5,7 @@ from __future__ import annotations
 from krok_helper.localization import refresh_bound_text
 from krok_helper.subtitle_render.frontend.widgets.text import t
 
+import ctypes
 import sys
 from pathlib import Path
 from typing import Optional
@@ -20,7 +21,7 @@ from PyQt6.QtCore import (
     Qt,
     pyqtSignal as Signal,
 )
-from PyQt6.QtGui import QCursor, QKeySequence, QShortcut
+from PyQt6.QtGui import QCursor, QGuiApplication, QIcon, QKeySequence, QShortcut
 from PyQt6.QtWidgets import (
     QHBoxLayout,
     QLabel,
@@ -29,6 +30,7 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
+from krok_helper.subtitle_render.frontend import SUBTITLE_RENDER_ASSET_DIR
 from krok_helper.subtitle_render.frontend.preview.preview_panel import PreviewPanel
 from krok_helper.subtitle_render.frontend.preview.transport_bar import TransportBar
 from krok_helper.subtitle_render.frontend.widgets.theme import themed
@@ -171,6 +173,8 @@ class PreviewPlayerWindow(QWidget):
     _MIN_VIDEO_BOX = QSize(426, 240)
     _COLLAPSED_SIZE = QSize(220, 44)
     _COLLAPSED_CENTER_Y_RATIO = 0.70
+    _MAX_WINDOW_SIZE = QSize(16_777_215, 16_777_215)
+    _WINDOW_ICON_SIZE = QSize(14, 14)
 
     def __init__(self, owner: QWidget) -> None:
         flags = Qt.WindowType.Window | Qt.WindowType.FramelessWindowHint
@@ -186,6 +190,7 @@ class PreviewPlayerWindow(QWidget):
         # 所有输入路径共用坐标去重，包括直画子窗口转发到顶层的 move/enter。
         self._last_control_move_pos: Optional[QPoint] = None
         self._collapsed = False
+        self._restore_geometry: Optional[QRect] = None
         self._gpu_preview_confirmation_open = False
         self._backend_action = "none"
         self._output_aspect = 16 / 9
@@ -237,17 +242,26 @@ class PreviewPlayerWindow(QWidget):
         top_layout.addWidget(self._transport_bar._preview_quality_label)
         top_layout.addWidget(self._transport_bar._preview_quality_combo)
 
-        self._minimize_button = QPushButton("－", self._top_controls)
-        self._maximize_button = QPushButton("□", self._top_controls)
-        self._close_button = QPushButton("×", self._top_controls)
+        self._minimize_icon = QIcon(str(SUBTITLE_RENDER_ASSET_DIR / "window-minimize.svg"))
+        self._maximize_icon = QIcon(str(SUBTITLE_RENDER_ASSET_DIR / "window-maximize.svg"))
+        self._restore_icon = QIcon(str(SUBTITLE_RENDER_ASSET_DIR / "window-restore.svg"))
+        self._close_icon = QIcon(str(SUBTITLE_RENDER_ASSET_DIR / "window-close.svg"))
+
+        self._minimize_button = QPushButton(self._top_controls)
+        self._maximize_button = QPushButton(self._top_controls)
+        self._close_button = QPushButton(self._top_controls)
         for button in (self._minimize_button, self._maximize_button, self._close_button):
             button.setFixedSize(28, 28)
+            button.setIconSize(self._WINDOW_ICON_SIZE)
             button.setCursor(Qt.CursorShape.PointingHandCursor)
             button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
             top_layout.addWidget(button)
+        self._minimize_button.setIcon(self._minimize_icon)
+        self._close_button.setIcon(self._close_icon)
         self._minimize_button.clicked.connect(self._collapse_window)
         self._maximize_button.clicked.connect(self._toggle_maximized)
         self._close_button.clicked.connect(self.close)
+        self._sync_window_state_controls()
 
         self._init_playback_shortcuts()
 
@@ -469,6 +483,7 @@ class PreviewPlayerWindow(QWidget):
         if aspect == self._output_aspect:
             return
         self._output_aspect = aspect
+        self._restore_geometry = None
         self._preview_frame.set_aspect_ratio(width, height)
         if self._collapsed:
             return
@@ -537,6 +552,7 @@ class PreviewPlayerWindow(QWidget):
         self.setWindowTitle(t("预览窗口") if self._collapsed else t("字幕视频预览"))
         self._transport_bar.retranslate_ui()
         self._set_render_backend_label(self._backend_label.property("renderBackend") or "CPU")
+        self._sync_window_state_controls()
         if self._threaded_canvas is not None:
             self._threaded_canvas.controls.retranslate_ui()
 
@@ -915,12 +931,109 @@ class PreviewPlayerWindow(QWidget):
         # reopening the preview window would restart from the beginning.  The
         # remembered position is restored by PreviewWindowController.
         self._transport_bar.pause()
+        self._restore_geometry = None
         self.userClosed.emit()
         super().closeEvent(event)
 
+    def changeEvent(self, event):  # noqa: N802
+        super().changeEvent(event)
+        if event.type() == QEvent.Type.WindowStateChange:
+            self._layout_edge_grips()
+            self._sync_window_state_controls()
+
+    def _is_native_win32_maximized(self) -> bool:
+        if (
+            sys.platform != "win32"
+            or QGuiApplication.platformName() != "windows"
+            or not self.testAttribute(Qt.WidgetAttribute.WA_WState_Created)
+        ):
+            return False
+        try:
+            hwnd = int(self.winId())
+        except (TypeError, ValueError, RuntimeError):
+            return False
+        if not hwnd:
+            return False
+        return bool(ctypes.windll.user32.IsZoomed(hwnd))
+
+    def _exit_expanded_state(self) -> None:
+        if self._is_native_win32_maximized():
+            # Windows 上 Qt 6 对 FramelessWindowHint 窗口调用 showNormal()/
+            # setWindowState(WindowNoState) 不会清除 Win32 WS_MAXIMIZE（例如
+            # 最大化后切页触发 hide()->show() 或 Win+Up 贴边后），窗口会被系统
+            # 弹回全屏并在折叠时变成全屏黑屏；先以 SW_RESTORE 解除原生最大化。
+            ctypes.windll.user32.ShowWindow(int(self.winId()), 9)
+        expanded = Qt.WindowState.WindowMaximized | Qt.WindowState.WindowFullScreen
+        current = self.windowState()
+        if current & expanded:
+            self.setWindowState(current & ~expanded)
+        elif self.isMaximized() or self.isFullScreen():
+            self.showNormal()
+
     def _is_expanded(self) -> bool:
         expanded = Qt.WindowState.WindowMaximized | Qt.WindowState.WindowFullScreen
-        return bool(self.windowState() & expanded) or self.isMaximized() or self.isFullScreen()
+        return (
+            bool(self.windowState() & expanded)
+            or self.isMaximized()
+            or self.isFullScreen()
+            or self._is_native_win32_maximized()
+        )
+
+    def _remember_windowed_geometry(self) -> None:
+        if not self.isVisible() or self._collapsed or self._is_expanded():
+            return
+        rect = QRect(self.geometry())
+        min_size = self.minimumSize()
+        if rect.width() < min_size.width() or rect.height() < min_size.height():
+            return
+        screen = self.screen() or QGuiApplication.screenAt(rect.center())
+        if screen is not None:
+            avail = screen.availableGeometry()
+            if rect.width() >= avail.width() and rect.height() >= avail.height():
+                return
+        self._restore_geometry = rect
+
+    def _apply_restore_geometry(self) -> None:
+        rect = self._restore_geometry
+        if rect is not None:
+            min_size = self.minimumSize()
+            if rect.width() >= min_size.width() and rect.height() >= min_size.height():
+                visible_on_screen = any(
+                    screen.availableGeometry().intersected(rect).width() >= 64
+                    and screen.availableGeometry().intersected(rect).height() >= self._TITLE_BAR_HEIGHT
+                    for screen in QGuiApplication.screens()
+                )
+                if visible_on_screen:
+                    self.setGeometry(rect)
+                    return
+        self.apply_workspace_geometry()
+
+    def _sync_window_state_controls(self) -> None:
+        expanded = not self._collapsed and self._is_expanded()
+        min_tip = t("最小化")
+        self._minimize_button.setToolTip(min_tip)
+        self._minimize_button.setAccessibleName(min_tip)
+        close_tip = t("关闭窗口")
+        self._close_button.setToolTip(close_tip)
+        self._close_button.setAccessibleName(close_tip)
+        if self._collapsed:
+            icon = self._maximize_icon
+            tip = t("恢复预览窗口")
+            role = "collapsed"
+        elif expanded:
+            icon = self._restore_icon
+            tip = t("还原窗口")
+            role = "restore"
+        else:
+            icon = self._maximize_icon
+            tip = t("最大化")
+            role = "maximize"
+        self._maximize_button.setIcon(icon)
+        self._maximize_button.setToolTip(tip)
+        self._maximize_button.setAccessibleName(tip)
+        self._maximize_button.setProperty("windowStateRole", role)
+        if self._threaded_canvas is not None:
+            self._threaded_canvas.controls.changed.emit()
 
     def is_collapsed(self) -> bool:
         return self._collapsed
@@ -928,25 +1041,26 @@ class PreviewPlayerWindow(QWidget):
     def _collapse_window(self) -> None:
         if self._collapsed:
             return
+        self._remember_windowed_geometry()
         self._collapsed = True
         self._sync_threaded_surface()
         self._hide_controls_timer.stop()
-        self.setWindowState(Qt.WindowState.WindowNoState)
-        self.showNormal()
+        self._exit_expanded_state()
         self.setMinimumSize(self._COLLAPSED_SIZE)
+        self.setMaximumSize(self._COLLAPSED_SIZE)
         self._preview_frame.hide()
         self._bottom_controls.hide()
         self._transport_bar._preview_quality_label.hide()
         self._transport_bar._preview_quality_combo.hide()
         self._backend_label.hide()
         self._minimize_button.hide()
-        self._maximize_button.setToolTip(t("恢复预览窗口"))
         self._title_label.setText(t("预览窗口"))
         self.setWindowTitle(t("预览窗口"))
         self._apply_collapsed_geometry()
         self._top_controls.show()
         self._top_controls.raise_()
         self._layout_edge_grips()
+        self._sync_window_state_controls()
         self.show()
         self.raise_()
 
@@ -954,28 +1068,29 @@ class PreviewPlayerWindow(QWidget):
         if not self._collapsed:
             return
         self._collapsed = False
+        self.setMaximumSize(self._MAX_WINDOW_SIZE)
+        self._exit_expanded_state()
         self._apply_minimum_window_size()
         self._transport_bar._preview_quality_label.show()
         self._transport_bar._preview_quality_combo.show()
         self._backend_label.show()
         self._minimize_button.show()
-        self._maximize_button.setToolTip("")
         self._title_label.setText(self._media_title)
         self.setWindowTitle(t("字幕视频预览"))
         self._preview_frame.show()
-        self.showNormal()
-        self.apply_workspace_geometry()
+        self._apply_restore_geometry()
         self._layout_edge_grips()
+        self._sync_window_state_controls()
         self.show_controls()
 
     def _restore_windowed(self) -> None:
         if self._collapsed:
             self._restore_from_collapsed()
             return
-        self.setWindowState(Qt.WindowState.WindowNoState)
-        self.showNormal()
-        self.apply_workspace_geometry()
+        self._exit_expanded_state()
+        self._apply_restore_geometry()
         self._layout_edge_grips()
+        self._sync_window_state_controls()
         self.show_controls()
 
     def _toggle_maximized(self) -> None:
@@ -985,7 +1100,9 @@ class PreviewPlayerWindow(QWidget):
         if self._is_expanded():
             self._restore_windowed()
         else:
+            self._remember_windowed_geometry()
             self.showMaximized()
+            self._sync_window_state_controls()
 
     def _apply_player_transport_style(self) -> None:
         self._transport_bar.setFixedHeight(58)

@@ -90,6 +90,8 @@ class ThreadedPlayerControls(QObject):
             "volumeHint": t("预览音量：{percent}%").replace("{percent}", "%1"),
             "qualities": [t(label) for _, label, _ in PREVIEW_QUALITY_OPTIONS],
             "copied": t("已复制"), "copyHint": t("单击复制时间，右键选择格式"),
+            "minimize": t("最小化"), "maximize": t("最大化"),
+            "restore": t("还原窗口"), "close": t("关闭窗口"),
         }
 
     def retranslate_ui(self):
@@ -179,6 +181,18 @@ class ThreadedPlayerControls(QObject):
     @pyqtProperty(QUrl, notify=changed)
     def playIcon(self):
         return QUrl.fromLocalFile(str(SUBTITLE_RENDER_ASSET_DIR / ('pause.svg' if self.playing else 'play.svg')))
+
+    @pyqtProperty(QUrl, constant=True)
+    def minimizeIcon(self):
+        return QUrl.fromLocalFile(str(SUBTITLE_RENDER_ASSET_DIR / 'window-minimize.svg'))
+
+    @pyqtProperty(QUrl, notify=changed)
+    def maximizeIcon(self):
+        return QUrl.fromLocalFile(str(SUBTITLE_RENDER_ASSET_DIR / ('window-restore.svg' if self.expanded else 'window-maximize.svg')))
+
+    @pyqtProperty(QUrl, constant=True)
+    def closeIcon(self):
+        return QUrl.fromLocalFile(str(SUBTITLE_RENDER_ASSET_DIR / 'window-close.svg'))
 
     @pyqtProperty(str, notify=changed)
     def qualityTooltip(self): return self.window.transport._preview_quality_combo.toolTip()
@@ -334,8 +348,7 @@ class SkiaThreadedPlayer(QQuickView, SkiaQuickSurface):
         self.heightChanged.connect(self._update_target)
         self.screenChanged.connect(lambda _: QTimer.singleShot(0, self._update_target))
         self.visibleChanged.connect(self._visible_changed)
-        self.visibilityChanged.connect(lambda visibility: self.transport.pause()
-            if visibility == QQuickView.Visibility.Minimized else None)
+        self.visibilityChanged.connect(self._on_visibility_changed)
 
     def set_source(self, track, style, *, width=1920, height=1080, duration_ms=None, extra_tracks=()):
         self.transport.pause()
@@ -404,6 +417,11 @@ class SkiaThreadedPlayer(QQuickView, SkiaQuickSurface):
 
     def _visible_changed(self, visible):
         if not visible: self.transport.pause()
+
+    def _on_visibility_changed(self, visibility):
+        if visibility == QQuickView.Visibility.Minimized:
+            self.transport.pause()
+        self.controls.changed.emit()
 
     def request_close(self):
         self.shutdown()

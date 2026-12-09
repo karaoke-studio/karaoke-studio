@@ -44,11 +44,34 @@ Pane {
         verticalAlignment: Text.AlignVCenter
     }
     component WindowButton: ToolButton {
+        id: windowButton
+        property url iconSource: ""
+        property int iconSize: 14
         implicitWidth: 28
         implicitHeight: 28
         padding: 0
         font.pointSize: 13
-        contentItem: Text { text: parent.text; font: parent.font; color: "white"; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
+        contentItem: Item {
+            Text {
+                anchors.fill: parent
+                visible: windowButton.iconSource.toString().length === 0
+                text: windowButton.text
+                font: windowButton.font
+                color: "white"
+                horizontalAlignment: Text.AlignHCenter
+                verticalAlignment: Text.AlignVCenter
+            }
+            Image {
+                anchors.centerIn: parent
+                visible: windowButton.iconSource.toString().length > 0
+                width: windowButton.iconSize
+                height: windowButton.iconSize
+                source: windowButton.iconSource
+                sourceSize.width: windowButton.iconSize * 2
+                sourceSize.height: windowButton.iconSize * 2
+                smooth: true
+            }
+        }
         background: Rectangle { radius: 4; color: parent.down ? "#48ffffff" : parent.hovered ? "#30ffffff" : "transparent" }
         HoverHandler { cursorShape: Qt.PointingHandCursor }
     }
@@ -375,9 +398,30 @@ Pane {
                 background: Rectangle { radius: 4; color: qualityCombo.down ? "#1cffffff" : qualityCombo.hovered ? "#12ffffff" : "transparent"; border.color: "#24ffffff" }
                 onActivated: function(index) { playerControls.setQuality(index) }
             }
-            WindowButton { objectName: "minimizeButton"; text: "－"; onClicked: playerControls.minimize() }
-            WindowButton { objectName: "fullscreenButton"; text: "□"; onClicked: playerControls.fullscreen() }
-            WindowButton { objectName: "closeButton"; text: "×"; onClicked: playerControls.close() }
+            WindowButton {
+                objectName: "minimizeButton"
+                iconSource: playerControls.minimizeIcon
+                Accessible.name: playerControls.captions.minimize
+                ToolTip.visible: hovered
+                ToolTip.text: playerControls.captions.minimize
+                onClicked: playerControls.minimize()
+            }
+            WindowButton {
+                objectName: "fullscreenButton"
+                iconSource: playerControls.maximizeIcon
+                Accessible.name: playerControls.expanded ? playerControls.captions.restore : playerControls.captions.maximize
+                ToolTip.visible: hovered
+                ToolTip.text: playerControls.expanded ? playerControls.captions.restore : playerControls.captions.maximize
+                onClicked: playerControls.fullscreen()
+            }
+            WindowButton {
+                objectName: "closeButton"
+                iconSource: playerControls.closeIcon
+                Accessible.name: playerControls.captions.close
+                ToolTip.visible: hovered
+                ToolTip.text: playerControls.captions.close
+                onClicked: playerControls.close()
+            }
         }
     }
 

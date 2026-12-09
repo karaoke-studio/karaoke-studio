@@ -4576,14 +4576,56 @@ def test_project_payload_writes_head_override_rows() -> None:
     payload = project_payload(
         **common,
         line_volume_host_overrides=[True, None],
+        line_volume_duration_overrides=[1800, None],
         line_lit_host_overrides=[None, False],
     )
     assert payload["line_volume_host_overrides"] == [True, None]
+    assert payload["line_volume_duration_overrides"] == [1800, None]
     assert payload["line_lit_host_overrides"] == [None, False]
     # 全默认（None）时不落键，工程文件不膨胀。
     empty = project_payload(**common)
     assert "line_volume_host_overrides" not in empty
+    assert "line_volume_duration_overrides" not in empty
     assert "line_lit_host_overrides" not in empty
+
+    # 端到端通过 SubtitleProjectDocument.to_project_data 序列化与回放，防止自动保存/恢复崩溃。
+    from krok_helper.subtitle_render.project.load import apply_track_project_data
+    from krok_helper.subtitle_render.project.session import SubtitleProjectDocument
+
+    track = TimingTrack(
+        lines=[
+            TimingLine(chars=[TimingChar("甲", 1000)], end_ms=1500, volume_duration_override_ms=2400),
+            TimingLine(chars=[TimingChar("乙", 2000)], end_ms=2500),
+        ]
+    )
+    doc = SubtitleProjectDocument()
+    doc.timing_track = track
+    saved = doc.to_project_data(
+        screen={"width": 1920, "height": 1080, "fps": 60},
+        selected_scheme_key="",
+        output={},
+    )
+    assert saved["line_volume_duration_overrides"] == [2400, None]
+
+    reloaded = TimingTrack(
+        lines=[
+            TimingLine(chars=[TimingChar("甲", 1000)], end_ms=1500),
+            TimingLine(chars=[TimingChar("乙", 2000)], end_ms=2500),
+        ]
+    )
+    apply_track_project_data(reloaded, Style(), saved)
+    assert reloaded.lines[0].volume_duration_override_ms == 2400
+    assert reloaded.lines[1].volume_duration_override_ms is None
+
+    # 清空覆盖后再序列化，不从 preserved_project_data 残留旧值。
+    doc.remember_project_data(saved)
+    track.lines[0].volume_duration_override_ms = None
+    cleared = doc.to_project_data(
+        screen={"width": 1920, "height": 1080, "fps": 60},
+        selected_scheme_key="",
+        output={},
+    )
+    assert "line_volume_duration_overrides" not in cleared
 
 
 def test_selected_rows_context_menu_sets_head_overrides(qapp, monkeypatch):

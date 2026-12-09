@@ -585,6 +585,102 @@ def test_preview_controls_stay_at_bottom_through_frames_and_window_changes(qapp,
         qapp.processEvents()
 
 
+def test_preview_window_restore_button_geometry_and_win32_zoom_collapse(qapp, monkeypatch):
+    """最大化切为还原态、还原保留自定义几何，且 Win32 WS_MAXIMIZE 下还原与折叠不会锁死黑屏。"""
+    import ctypes
+    import sys
+    from PyQt6.QtCore import QRect, QSize
+    from PyQt6.QtGui import QGuiApplication
+    from PyQt6.QtTest import QTest
+    from PyQt6.QtWidgets import QWidget
+    from krok_helper import localization
+    from krok_helper.localization import apply_language
+    from krok_helper.subtitle_render.frontend.preview import preview_graphics as pg
+    from krok_helper.subtitle_render.frontend.preview.player_window import PreviewPlayerWindow
+
+    previous_lang = localization._choice or "zh_CN"
+    apply_language("zh_CN")
+    monkeypatch.setattr(pg, "gpu_preview_enabled", lambda: False)
+    owner = QWidget()
+    owner.resize(1280, 800)
+    owner.show()
+    window = PreviewPlayerWindow(owner)
+    try:
+        window.show_near_workspace()
+        qapp.processEvents()
+        custom = QRect(120, 110, 900, 548)
+        window.setGeometry(custom)
+        qapp.processEvents()
+
+        assert window._maximize_button.property("windowStateRole") == "maximize"
+        assert window._maximize_button.toolTip() == "最大化"
+
+        window._toggle_maximized()
+        qapp.processEvents()
+        QTest.qWait(100)
+        assert window._is_expanded()
+        assert window._maximize_button.property("windowStateRole") == "restore"
+        assert window._maximize_button.toolTip() == "还原窗口"
+
+        apply_language("en_US")
+        window.retranslate_ui()
+        assert window._maximize_button.toolTip() == "Restore"
+        apply_language("ja_JP")
+        window.retranslate_ui()
+        assert window._maximize_button.toolTip() == "元に戻す"
+        apply_language("zh_CN")
+        window.retranslate_ui()
+        assert window._maximize_button.toolTip() == "还原窗口"
+
+        # 模拟切页触发 hide()->show()：Windows 下 Qt 6 会由此设上 Win32 WS_MAXIMIZE。
+        window.hide()
+        qapp.processEvents()
+        window.show()
+        qapp.processEvents()
+        QTest.qWait(100)
+
+        window._toggle_maximized()
+        qapp.processEvents()
+        QTest.qWait(150)
+        assert not window._is_expanded()
+        assert window.geometry() == custom
+        assert window._maximize_button.property("windowStateRole") == "maximize"
+        if sys.platform == "win32" and QGuiApplication.platformName() == "windows":
+            assert not ctypes.windll.user32.IsZoomed(int(window.winId()))
+
+        # 再次最大化并经 hide()->show() 后直接折叠，窗口必须缩成 220x44 而非全屏黑屏。
+        window._toggle_maximized()
+        qapp.processEvents()
+        window.hide()
+        qapp.processEvents()
+        window.show()
+        qapp.processEvents()
+        QTest.qWait(100)
+        window._collapse_window()
+        qapp.processEvents()
+        QTest.qWait(150)
+        assert window.is_collapsed()
+        assert not window._is_expanded()
+        assert window.size() == QSize(220, 44)
+        assert window._maximize_button.property("windowStateRole") == "collapsed"
+        assert window._maximize_button.toolTip() == "恢复预览窗口"
+        if sys.platform == "win32" and QGuiApplication.platformName() == "windows":
+            assert not ctypes.windll.user32.IsZoomed(int(window.winId()))
+
+        window._restore_from_collapsed()
+        qapp.processEvents()
+        assert not window.is_collapsed()
+        assert window.geometry() == custom
+        assert window._maximize_button.property("windowStateRole") == "maximize"
+    finally:
+        apply_language(previous_lang)
+        window.preview_panel.canvas.close()
+        window.close()
+        window.deleteLater()
+        owner.deleteLater()
+        qapp.processEvents()
+
+
 def test_preview_graphics_pause_re_requests_current_frame(qapp, monkeypatch):
     """回归：暂停必须补发当前位帧请求。
 

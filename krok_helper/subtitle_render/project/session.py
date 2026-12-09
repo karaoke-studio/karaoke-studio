@@ -82,6 +82,7 @@ _PROJECT_OWNED_KEYS = frozenset(
         "line_post_filter_overrides",
         "line_wipe_reverse_overrides",
         "line_volume_host_overrides",
+        "line_volume_duration_overrides",
         "line_lit_host_overrides",
         "page_plan",
         "loading_settings_mode",
