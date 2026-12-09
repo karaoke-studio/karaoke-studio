@@ -999,6 +999,7 @@ class ArchiveRow(QFrame):
         self.title_label.setToolTip(archive.title)
         self.title_label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         column.addWidget(self.title_label)
+        column.addStretch(1)  # status and time sit midway between the title and the numbers
 
         meta = QHBoxLayout()
         meta.setSpacing(8)
@@ -1018,7 +1019,7 @@ class ArchiveRow(QFrame):
         self.reason_label.setStyleSheet(f"color: {KIND_COLORS[ARCHIVE_KIND_REJECTED]}; background: transparent;")
         self.reason_label.setVisible(bool(archive.reject_reason))
         column.addWidget(self.reason_label)
-        column.addStretch(1)  # the numbers line up with the bottom of the cover
+        column.addStretch(1)  # and the numbers line up with the bottom of the cover
 
         stats = QHBoxLayout()
         stats.setSpacing(16)
