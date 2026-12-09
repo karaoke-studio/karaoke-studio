@@ -76,6 +76,7 @@ from .api import (
     MentionUser,
     Partition,
     SeasonSection,
+    StaffConfig,
     Topic,
 )
 from .autoscroll import enable_middle_button_scrolling
@@ -88,6 +89,7 @@ from .models import (
     ArchivePage,
     ArchiveSummary,
     ScheduleWindow,
+    StaffMember,
     VideoPart,
 )
 from .pagination import Pagination
@@ -114,6 +116,7 @@ from .collection_panel import CollectionsPanel
 from .upload import UposUploader
 from .cover_editor import RATIO_HOME, RATIO_WIDE, CoverEditorDialog, CoverLayout
 from .mention_edit import MentionTextEdit
+from .staff_picker import StaffPickerDialog, StaffRow
 from .topic_picker import TopicPickerDialog
 from .session import CreatorSession
 from .widgets import (
@@ -219,6 +222,7 @@ class _Metadata:
     avatar: bytes = b""
     # Non-empty in the new partition mode: one flat list replaces the two-level choice.
     human_types: list[HumanType] = field(default_factory=list)
+    staff: StaffConfig | None = None
 
 
 def _image_to_jpeg(image: QImage, max_width: int = 1920) -> bytes:
@@ -281,6 +285,9 @@ class BilibiliPublishPage(QWidget):
         self._editing: ArchiveDraft | None = None
         self._editing_bvid = ""
         self._topic: Topic | None = None
+        self._staff: list[StaffMember] = []
+        self._staff_faces: dict[int, bytes] = {}
+        self._staff_rows: list[StaffRow] = []
         self._pending_tid = 0
         self._pending_human_type = 0
         self._uploads: list[_PartUpload] = []
@@ -326,6 +333,7 @@ class BilibiliPublishPage(QWidget):
         self._render_parts()
         self._render_cover()
         self._render_schedule_hint()
+        self._render_staff()
         self.tag_editor.retranslate()
         self.drop_zone.refresh_text()
         self.collections_panel.retranslate()
@@ -822,13 +830,23 @@ class BilibiliPublishPage(QWidget):
         self.close_danmu_row = OptionRow(FIF.CHAT, "关闭弹幕", "", self.close_danmu_switch, card)
         self.close_reply_switch = switch()
         self.close_reply_row = OptionRow(FIF.MESSAGE, "关闭评论", "", self.close_reply_switch, card)
+        self.staff_add_button = PushButton(FIF.ADD, "", card)
+        bind_text(self.staff_add_button.setText, CONTEXT, "添加合作成员")
+        self.staff_add_button.clicked.connect(self._add_staff)
+        self.staff_row = OptionRow(FIF.PEOPLE, "联合投稿", "登录后显示联合投稿资格", self.staff_add_button, card)
+        self.staff_list = QWidget(card)
+        self.staff_list_layout = QVBoxLayout(self.staff_list)
+        self.staff_list_layout.setContentsMargins(0, 0, 0, 8)
+        self.staff_list_layout.setSpacing(4)
+        self.staff_list.hide()
         self._option_dividers: dict[QWidget, Divider] = {}
         for row in (self.season_row, self.no_reprint_row, self.lossless_row, self.only_self_row,
-                    self.close_danmu_row, self.close_reply_row):
+                    self.close_danmu_row, self.close_reply_row, self.staff_row):
             divider = Divider(card)
             self._option_dividers[row] = divider
             layout.addWidget(divider)
             layout.addWidget(row)
+        layout.addWidget(self.staff_list)
         self._refresh_schedule_fields()
         return card
 
@@ -942,7 +960,7 @@ class BilibiliPublishPage(QWidget):
                 sections = []
             avatar = _fetch(session, account.face + AVATAR_SUFFIX) if account.face else b""
             return _Metadata(account, api.partitions(pre), sections, api.schedule_window(pre), avatar,
-                             api.human_types(pre))
+                             api.human_types(pre), StaffConfig.from_pre(pre))
 
         def failed(message: str) -> None:
             if generation != self._state_generation:
@@ -968,6 +986,7 @@ class BilibiliPublishPage(QWidget):
         self._metadata = metadata
         self._render_account()
         self._render_choices()
+        self._render_staff()
         self._render_schedule_hint()
         self.collections_panel.on_account_changed()
         if not self._archives:
@@ -1084,6 +1103,7 @@ class BilibiliPublishPage(QWidget):
             self._restoring_partition = False
 
     def _on_partition_parent_changed(self, _index: int) -> None:
+        self._render_staff()  # roles depend on the partition
         if self._human_mode():
             if self._editing is None and not self._restoring_partition:
                 human_type = int(self.partition_parent_combo.currentData() or 0)
@@ -1094,6 +1114,7 @@ class BilibiliPublishPage(QWidget):
         self._render_child_partitions()
 
     def _on_partition_child_changed(self, _index: int) -> None:
+        self._render_staff()
         if self._human_mode() or self._editing is not None or self._restoring_partition:
             return
         tid = int(self.partition_combo.currentData() or 0)
@@ -1312,6 +1333,7 @@ class BilibiliPublishPage(QWidget):
         reprint = self._copyright() == COPYRIGHT_REPRINT
         self.source_edit.setVisible(reprint)
         self.no_reprint_switch.setEnabled(not reprint)
+        self._render_staff()
 
     def _refresh_title_counter(self) -> None:
         self.title_counter.setText(f"{len(self.title_edit.text())}/{TITLE_MAX_LENGTH}")
@@ -1417,6 +1439,77 @@ class BilibiliPublishPage(QWidget):
         if dialog.exec():
             self._set_topic(dialog.result_topic)
         dialog.deleteLater()
+
+    # -- joint submission (联合投稿) -------------------------------------------
+
+    def _staff_config(self) -> StaffConfig | None:
+        return self._metadata.staff if self._metadata is not None else None
+
+    def _staff_titles(self) -> tuple[str, ...]:
+        config = self._staff_config()
+        return config.titles_for(self._current_tid()) if config is not None else ()
+
+    def _render_staff(self) -> None:
+        if not hasattr(self, "staff_row"):
+            return  # partition and copyright signals fire while the cards are still being built
+        config = self._staff_config()
+        reprint = self._copyright() == COPYRIGHT_REPRINT
+        if config is None:
+            hint = _t("登录后显示联合投稿资格")
+        elif reprint:
+            hint = _t("联合投稿仅支持自制稿件。")
+        elif not config.allowed:
+            hint = config.notice or _t("当前账号暂时不能发起联合投稿（需要权益等级 Lv3 或参与指定活动）。")
+        else:
+            hint = _t("已添加 {count}/{limit} 位，对方在 B 站确认后显示。", count=len(self._staff),
+                      limit=config.max_staff)
+            if config.notice:
+                hint = f"{hint} {config.notice}"
+        if self.staff_row.hint_label is not None:
+            self.staff_row.hint_label.setText(hint)
+        full = config is not None and len(self._staff) >= config.max_staff
+        self.staff_add_button.setEnabled(config is not None and config.allowed and not reprint and not full
+                                         and not self.is_busy())
+        for row in self._staff_rows:
+            self.staff_list_layout.removeWidget(row)
+            row.deleteLater()
+        self._staff_rows = []
+        titles = self._staff_titles()
+        for member in self._staff:
+            row = StaffRow(member, self._staff_faces.get(member.mid, b""), titles, self.staff_list)
+            row.titleChanged.connect(lambda title, mid=member.mid: self._set_staff_title(mid, title))
+            row.removeRequested.connect(lambda mid=member.mid: self._remove_staff(mid))
+            row.setEnabled(not self.is_busy())
+            self.staff_list_layout.addWidget(row)
+            self._staff_rows.append(row)
+        self.staff_list.setVisible(self._editing is None and bool(self._staff))
+
+    def _add_staff(self) -> None:
+        config = self._staff_config()
+        if self.is_busy() or config is None or not config.allowed:
+            return
+        dialog = StaffPickerDialog(
+            self, titles=self._staff_titles(),
+            search=lambda keyword: CreatorApi(self._session()).search_staff(keyword),
+            fetch_avatars=self._lookup_avatars, run=self._run,
+            own_mid=self._account_mid(), taken=[member.mid for member in self._staff],
+        )
+        if dialog.exec() and dialog.result_member is not None:
+            member = dialog.result_member
+            if all(existing.mid != member.mid for existing in self._staff) and len(self._staff) < config.max_staff:
+                self._staff.append(member)
+                if dialog.result_face:
+                    self._staff_faces[member.mid] = dialog.result_face
+            self._render_staff()
+        dialog.deleteLater()
+
+    def _remove_staff(self, mid: int) -> None:
+        self._staff = [member for member in self._staff if member.mid != mid]
+        self._render_staff()
+
+    def _set_staff_title(self, mid: int, title: str) -> None:
+        self._staff = [StaffMember(member.mid, title, member.name) if member.mid == mid else member
+                       for member in self._staff]
 
     # -- @ mentions ----------------------------------------------------------
 
@@ -1563,6 +1656,8 @@ class BilibiliPublishPage(QWidget):
         draft.topic_id = topic.id if topic is not None else 0
         draft.topic_name = topic.name if topic is not None else ""
         draft.mission_id = topic.mission_id if topic is not None else 0
+        if self._editing is None:
+            draft.staff_members = list(self._staff)
         draft.dynamic = self.dynamic_edit.text().strip()
         draft.copyright = self._copyright()
         draft.source = self.source_edit.text().strip() if draft.copyright == COPYRIGHT_REPRINT else ""
@@ -1601,6 +1696,8 @@ class BilibiliPublishPage(QWidget):
         self.desc_edit.clear()
         self.desc_edit.set_known_mentions(self._prefs.known_mentions)
         self._set_topic(None)
+        self._staff = []
+        self._render_staff()
         self.dynamic_edit.clear()
         self.source_edit.clear()
         self._set_copyright(COPYRIGHT_ORIGINAL)
@@ -1959,6 +2056,7 @@ class BilibiliPublishPage(QWidget):
         mid = self._account_mid()
         for row in self._archive_rows:
             row.edit_button.setEnabled(not busy and row.archive.editable_by(mid))
+        self._render_staff()
 
     def _on_publish_progress(self, progress: PublishProgress) -> None:
         if progress.stage == STAGE_COVER:
@@ -2401,6 +2499,7 @@ class BilibiliPublishPage(QWidget):
         else:
             bind_text(self.submit_button.setText, CONTEXT, "投稿")
         # Their current state is not in the edit view; leave them untouched.
-        for row in (self.close_danmu_row, self.close_reply_row, self.season_row):
+        for row in (self.close_danmu_row, self.close_reply_row, self.season_row, self.staff_row):
             row.setVisible(not editing)
             self._option_dividers[row].setVisible(not editing)
+        self.staff_list.setVisible(not editing and bool(self._staff))

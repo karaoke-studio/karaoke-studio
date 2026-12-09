@@ -292,6 +292,21 @@
     "用这个稿件的标题、分区、标签、简介和发布设置新建投稿；已添加的视频和封面会保留。": ["Start a new submission with this video's title, category, tags, description and publish settings; videos and cover already added stay.", "この動画のタイトル・カテゴリ・タグ・説明・公開設定で新しい投稿を作成します。追加済みの動画とカバーはそのまま残ります。"],
     "用稿件「{title}」的标题、分区、标签、简介和发布设置替换当前填写的内容吗？已添加的视频和封面会保留。": ["Replace what you have filled in with the title, category, tags, description and publish settings of “{title}”? Videos and cover already added stay.", "入力中の内容を「{title}」のタイトル・カテゴリ・タグ・説明・公開設定で置き換えますか？追加済みの動画とカバーはそのまま残ります。"],
     "替换": ["Replace", "置き換える"],
-    "已填入稿件「{title}」的设置，添加视频后即可投稿。": ["Filled in the settings of “{title}”. Add videos, then submit.", "「{title}」の設定を入力しました。動画を追加すると投稿できます。"]
+    "已填入稿件「{title}」的设置，添加视频后即可投稿。": ["Filled in the settings of “{title}”. Add videos, then submit.", "「{title}」の設定を入力しました。動画を追加すると投稿できます。"],
+    "添加合作成员": ["Add collaborator", "共同制作者を追加"],
+    "对方在 B 站确认邀请后才会显示为合作成员。联合投稿仅支持自制稿件。": ["Collaborators show once they accept the invitation on Bilibili. Joint uploads must be original works.", "相手が Bilibili で招待を承認すると共同制作者として表示されます。共同投稿はオリジナル作品のみ対応です。"],
+    "输入用户名或 UID 搜索": ["Search by user name or UID", "ユーザー名または UID で検索"],
+    "输入名字后开始搜索。": ["Type a name to search.", "名前を入力すると検索します。"],
+    "职能": ["Role", "担当"],
+    "添加": ["Add", "追加"],
+    "正在搜索…": ["Searching…", "検索中…"],
+    "不能添加自己": ["You can't add yourself", "自分は追加できません"],
+    "已添加": ["Already added", "追加済み"],
+    "无法邀请": ["Can't be invited", "招待できません"],
+    "移除合作成员": ["Remove collaborator", "共同制作者を削除"],
+    "登录后显示联合投稿资格": ["Sign in to see whether you can start joint uploads", "ログインすると共同投稿の資格が表示されます"],
+    "联合投稿仅支持自制稿件。": ["Joint uploads must be original works.", "共同投稿はオリジナル作品のみ対応です。"],
+    "当前账号暂时不能发起联合投稿（需要权益等级 Lv3 或参与指定活动）。": ["This account can't start joint uploads yet (it needs creator benefit level 3 or a qualifying event).", "このアカウントはまだ共同投稿を開始できません（権益レベル Lv3 または対象イベントへの参加が必要です）。"],
+    "已添加 {count}/{limit} 位，对方在 B 站确认后显示。": ["{count}/{limit} added; they show once they accept on Bilibili.", "{count}/{limit} 人追加済み。相手が Bilibili で承認すると表示されます。"]
   }
 }

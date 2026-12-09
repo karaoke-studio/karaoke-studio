@@ -1748,3 +1748,68 @@ def test_saving_the_description_as_a_template_keeps_its_mentions(page, monkeypat
     save.trigger()
     assert seen["draft_desc"][0] == "感谢 @甲乙 " and seen["draft_mentions"] == {"甲乙": "7"}
     assert seen["run"] is not None and seen["fetch_avatars"] is not None
+
+
+def _staff_metadata(allowed: bool = True):
+    from krok_helper.bilibili_publish.api import StaffConfig
+
+    metadata = _metadata()
+    metadata.staff = StaffConfig(allowed=allowed, remaining=6, notice="12月剩余联合投稿发起次数：6次",
+                                 max_staff=2, common_titles=("参演", "混音"),
+                                 titles_by_tid={31: ("作曲", "混音")})
+    return metadata
+
+
+def test_collaborators_are_added_with_roles_and_go_into_the_plan(page, monkeypatch) -> None:
+    from krok_helper.bilibili_publish.models import StaffMember
+
+    widget, _calls = page
+    widget._on_metadata_loaded(_staff_metadata())
+    widget._select_partition(31)
+    picks = iter([StaffMember(348912, "作曲", "凛夜"), StaffMember(9, "混音", "乙")])
+    seen = []
+
+    class FakePicker:
+        def __init__(self, _parent, *, titles, search, fetch_avatars, run, own_mid, taken):
+            seen.append((tuple(titles), own_mid, tuple(taken)))
+            self.result_member = next(picks)
+            self.result_face = b""
+
+        def exec(self):
+            return 1
+
+        def deleteLater(self):
+            pass
+
+    monkeypatch.setattr(page_module, "StaffPickerDialog", FakePicker)
+    assert widget.staff_add_button.isEnabled()
+    widget._add_staff()
+    widget._add_staff()
+    assert seen == [(("作曲", "混音"), 7, ()), (("作曲", "混音"), 7, (348912,))]
+    assert not widget.staff_add_button.isEnabled()  # max_staff reached
+    assert widget.staff_list.isVisibleTo(widget) and len(widget._staff_rows) == 2
+
+    widget._staff_rows[0].title_combo.setCurrentIndex(1)  # 作曲 → 混音
+    widget._staff_rows[1].removeRequested.emit()
+    assert widget._build_plan().draft.staff_members == [StaffMember(348912, "混音", "凛夜")]
+
+    widget.reprint_radio.setChecked(True)
+    assert not widget.staff_add_button.isEnabled()
+    assert widget.staff_row.hint_label.text() == "联合投稿仅支持自制稿件。"
+
+    widget._clear_form()
+    assert widget._staff == [] and not widget.staff_list.isVisibleTo(widget)
+
+
+def test_collaborators_need_a_qualified_account_and_stay_out_of_edits(page) -> None:
+    widget, _calls = page
+    assert not widget.staff_add_button.isEnabled()  # not signed in yet
+    widget._on_metadata_loaded(_staff_metadata(allowed=False))
+    assert not widget.staff_add_button.isEnabled()
+    assert widget.staff_row.hint_label.text() == "12月剩余联合投稿发起次数：6次"
+
+    widget._on_metadata_loaded(_staff_metadata())
+    widget._enter_edit_mode("BV1xx", ArchiveDraft(title="旧", tid=31, tags=["a"], aid=1,
+                                                   videos=[VideoPart("n1", "P1", cid=1)]), b"")
+    assert not widget.staff_row.isVisibleTo(widget)
+    assert widget._build_plan().draft.staff_members == []

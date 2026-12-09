@@ -795,6 +795,11 @@
     "B 站未能合并视频分片。": ["Bilibili could not join the video chunks.", "Bilibili が動画チャンクを結合できませんでした。"],
     "视频分片合并失败：{error}": ["Joining the video chunks failed: {error}", "動画チャンクの結合に失敗しました：{error}"],
     "B 站要求先完成人机验证，请在创作中心网页完成这项操作。": ["Bilibili wants a human verification first. Do this in the Creator Center website.", "Bilibili が先に人間確認を求めています。クリエイターセンターのウェブサイトで操作してください。"],
-    "B 站提示合集编辑过于频繁，请过一会儿再试。": ["Bilibili says the collection is being edited too often. Try again in a moment.", "Bilibili からコレクションの編集が頻繁すぎると言われました。少し待ってからもう一度お試しください。"]
+    "B 站提示合集编辑过于频繁，请过一会儿再试。": ["Bilibili says the collection is being edited too often. Try again in a moment.", "Bilibili からコレクションの編集が頻繁すぎると言われました。少し待ってからもう一度お試しください。"],
+    "联合投稿仅支持自制稿件。": ["Joint uploads must be original works.", "共同投稿はオリジナル作品のみ対応です。"],
+    "合作成员不能超过 {limit} 位。": ["No more than {limit} collaborators.", "共同制作者は {limit} 人までです。"],
+    "请为合作成员「{name}」选择职能。": ["Choose a role for collaborator “{name}”.", "共同制作者「{name}」の担当を選んでください。"],
+    "同一位合作成员只能添加一次。": ["Each collaborator can be added only once.", "同じ共同制作者は 1 回だけ追加できます。"],
+    "不能把自己添加为合作成员。": ["You can't add yourself as a collaborator.", "自分を共同制作者に追加することはできません。"]
   }
 }

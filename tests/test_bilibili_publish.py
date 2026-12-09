@@ -712,3 +712,87 @@ def test_topics_are_recommended_and_searched() -> None:
     found = creator.search_topics("翻唱")
     assert fake.calls[-1]["params"]["keywords"] == "翻唱"
     assert [(t.id, t.mission_id, t.activity) for t in found] == [(31, 41, "有奖活动")]
+
+
+def _staff_pre(**qualification):
+    v2 = {"staff_auth": True, "black": False, "tips": {
+        "cnt_remaining_tips": [{"text": "12月剩余联合投稿发起次数："}, {"text": "6次"}],
+        "cnt_empty_tips": [{"text": "本月次数已用完"}]}}
+    v1 = {"black": False, "rating": True, "cnt_remaining": 6}
+    v1.update(qualification)
+    return {
+        "myinfo": {"staff_qualification": v1, "staff_qualification_v2": v2},
+        "common_staff_conf": {"max_staff": 10, "titles": ["参演", "混音", "曲绘"]},
+        "staff_conf": {"typelist": [{"typeid": 28, "max_staff": 10, "titles": ["作词", "作曲", "混音"]}]},
+    }
+
+
+def test_staff_config_reads_qualification_and_roles_per_partition() -> None:
+    from krok_helper.bilibili_publish.api import StaffConfig
+
+    config = StaffConfig.from_pre(_staff_pre())
+    assert config.allowed and config.remaining == 6 and config.max_staff == 10
+    assert config.notice == "12月剩余联合投稿发起次数：6次"
+    assert config.titles_for(28) == ("作词", "作曲", "混音")
+    assert config.titles_for(21) == ("参演", "混音", "曲绘")  # partitions without their own list
+
+    used_up = StaffConfig.from_pre(_staff_pre(cnt_remaining=0))
+    assert not used_up.allowed and used_up.notice == "本月次数已用完"
+    assert not StaffConfig.from_pre({}).allowed
+
+
+def test_staff_search_marks_users_who_cannot_join() -> None:
+    fake = FakeHttp()
+    fake.replies["/x/web/staff/user/search"] = {"code": 0, "data": {"users": [
+        {"mid": 348912, "name": "凛夜", "face": "http://i0/f.jpg", "can_apply": True},
+        {"mid": 5, "name": "封禁", "can_apply": True, "is_black": True},
+        {"mid": 6, "name": "不可", "can_apply": False},
+    ]}}
+    found = CreatorApi(make_session(fake)).search_staff(" 凛夜 ")
+    assert fake.calls[-1]["params"] == {"kw": "凛夜"}
+    assert [(user.mid, user.uid, user.can_apply) for user in found] == [
+        (348912, "348912", True), (5, "5", False), (6, "6", False)]
+
+
+def test_joint_submission_sends_staffs_with_roles() -> None:
+    from krok_helper.bilibili_publish.models import StaffMember
+
+    fake = FakeHttp()
+    fake.replies["/x/vu/web/add/v3"] = {"code": 0, "data": {"aid": 1, "bvid": "BV1"}}
+    draft = _draft(staff_members=[StaffMember(348912, "混音", "凛夜"), StaffMember(9, " 曲绘 ")])
+    CreatorApi(make_session(fake)).submit(draft)
+    assert fake.calls[-1]["json"]["staffs"] == [{"title": "混音", "mid": 348912}, {"title": "曲绘", "mid": 9}]
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"copyright": 2, "source": "BV1"},  # only original works
+        {"staff_members": "self"},  # never yourself (bilibili answers 21091 for the whole archive)
+        {"staff_members": "dup"},
+        {"staff_members": "no_title"},
+        {"staff_members": "too_many"},
+    ],
+)
+def test_invalid_joint_submissions_are_refused_before_sending(overrides) -> None:
+    from krok_helper.bilibili_publish.models import StaffMember
+
+    members = {
+        "self": [StaffMember(7, "混音")],  # make_session's DedeUserID
+        "dup": [StaffMember(9, "混音"), StaffMember(9, "曲绘")],
+        "no_title": [StaffMember(9, " ")],
+        "too_many": [StaffMember(100 + i, "混音") for i in range(11)],
+    }
+    values = dict(overrides)
+    values["staff_members"] = members.get(values.get("staff_members"), [StaffMember(9, "混音")])
+    fake = FakeHttp()
+    with pytest.raises(DraftError):
+        CreatorApi(make_session(fake)).submit(_draft(**values))
+    assert not fake.calls
+
+
+def test_edits_never_send_staffs() -> None:
+    from krok_helper.bilibili_publish.models import StaffMember
+
+    payload = _draft(aid=5, staff_members=[StaffMember(9, "混音")]).to_payload()
+    assert "staffs" not in payload

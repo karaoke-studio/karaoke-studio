@@ -15,6 +15,8 @@ TAG_MAX_COUNT = 10
 TAG_MAX_LENGTH = 20
 COPYRIGHT_ORIGINAL = 1
 COPYRIGHT_REPRINT = 2
+# 联合投稿: at most this many collaborators, as the creator center's staff_conf says.
+STAFF_MAX = 10
 # ``desc_v2`` segment types: plain text, and an @ of a user (``biz_id`` is the uid).
 DESC_TEXT = 1
 DESC_MENTION = 2
@@ -80,6 +82,15 @@ def mentions_from_desc_v2(desc_v2: Any) -> dict[str, str]:
 
 class DraftError(ValueError):
     """The draft breaks a rule the creator center would reject."""
+
+
+@dataclass(frozen=True)
+class StaffMember:
+    """A collaborator of a joint submission (联合投稿): who, and their role (职能)."""
+
+    mid: int
+    title: str
+    name: str = ""
 
 
 @dataclass
@@ -153,6 +164,8 @@ class ArchiveDraft:
     topic_id: int = 0
     topic_name: str = ""
     mission_id: int = 0
+    # Collaborators invited with a new submission; they confirm on Bilibili before they show.
+    staff_members: list[StaffMember] = field(default_factory=list)
     extra: dict[str, Any] = field(default_factory=dict)
 
     @property
@@ -184,6 +197,17 @@ class ArchiveDraft:
             raise DraftError(SourceMessage("有分P尚未上传完成。"))
         if self.copyright == COPYRIGHT_REPRINT and not self.source.strip():
             raise DraftError(SourceMessage("转载稿件需要填写转载来源。"))
+        if self.staff_members:
+            if self.copyright != COPYRIGHT_ORIGINAL:
+                raise DraftError(SourceMessage("联合投稿仅支持自制稿件。"))
+            if len(self.staff_members) > STAFF_MAX:
+                raise DraftError(SourceMessage("合作成员不能超过 {limit} 位。", limit=STAFF_MAX))
+            for member in self.staff_members:
+                if not member.title.strip():
+                    raise DraftError(SourceMessage("请为合作成员「{name}」选择职能。",
+                                                   name=member.name or member.mid))
+            if len({member.mid for member in self.staff_members}) != len(self.staff_members):
+                raise DraftError(SourceMessage("同一位合作成员只能添加一次。"))
         if self.dtime and schedule is not None and not schedule.allows(self.dtime):
             raise DraftError(schedule.message or SourceMessage("定时发布时间超出允许范围。"))
 
@@ -242,6 +266,8 @@ class ArchiveDraft:
         if self.mission_id or self.aid:
             # Older activities have a mission without a topic; an edit sends it back unchanged.
             payload["mission_id"] = self.mission_id
+        if self.staff_members and not self.aid:
+            payload["staffs"] = [{"title": member.title.strip(), "mid": member.mid} for member in self.staff_members]
         if self.dtime:
             payload["dtime"] = self.dtime
         else:

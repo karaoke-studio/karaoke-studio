@@ -3,12 +3,12 @@
 from __future__ import annotations
 
 import base64
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 from krok_helper.messages import SourceMessage
 
-from .models import ArchiveDraft, ArchivePage, ArchiveSummary, DraftError, ScheduleWindow
+from .models import STAFF_MAX, ArchiveDraft, ArchivePage, ArchiveSummary, DraftError, ScheduleWindow
 from .session import API_HOST, MEMBER_HOST, BilibiliApiError, CreatorSession, NotLoggedInError, millis
 
 NAV_URL = f"{API_HOST}/x/web-interface/nav"
@@ -20,6 +20,10 @@ TOPIC_RECOMMEND_URL = f"{MEMBER_HOST}/x/vupre/web/topic/type"
 TOPIC_SEARCH_URL = f"{MEMBER_HOST}/x/vupre/web/topic/search"
 # The @ picker of dynamics and the upload page: followed users first, then others.
 MENTION_SEARCH_URL = f"{API_HOST}/x/polymer/web-dynamic/v1/mention/search"
+# Collaborator search of the upload page's 联合投稿 (parameter ``kw``); checked 2026-12-10.
+STAFF_SEARCH_URL = f"{MEMBER_HOST}/x/web/staff/user/search"
+# Adding yourself (or an account that cannot join) rejects the whole submission.
+INVALID_STAFF_CODE = 21091
 COVER_UPLOAD_URL = f"{MEMBER_HOST}/x/vu/web/cover/up"
 SUBMIT_URL = f"{MEMBER_HOST}/x/vu/web/add/v3"
 EDIT_URL = f"{MEMBER_HOST}/x/vu/web/edit"
@@ -84,6 +88,64 @@ class MentionUser:
     face: str = ""
     fans: int = 0
     followed: bool = False
+
+
+@dataclass(frozen=True)
+class StaffCandidate:
+    """A user found for 联合投稿; ``can_apply`` is False when Bilibili will not let them join."""
+
+    mid: int
+    name: str
+    face: str = ""
+    can_apply: bool = True
+
+    @property
+    def uid(self) -> str:
+        return str(self.mid)
+
+
+@dataclass(frozen=True)
+class StaffConfig:
+    """Whether the account may start joint submissions (联合投稿), and the roles on offer.
+
+    From the upload page's ``archive/pre``: ``myinfo.staff_qualification(_v2)`` and the
+    roles per partition (``staff_conf``), else the general list (``common_staff_conf``).
+    """
+
+    allowed: bool
+    remaining: int | None = None
+    notice: str = ""
+    max_staff: int = STAFF_MAX
+    common_titles: tuple[str, ...] = ()
+    titles_by_tid: dict[int, tuple[str, ...]] = field(default_factory=dict)
+
+    def titles_for(self, tid: int) -> tuple[str, ...]:
+        return self.titles_by_tid.get(tid) or self.common_titles
+
+    @classmethod
+    def from_pre(cls, pre: dict[str, Any]) -> "StaffConfig":
+        info = pre.get("myinfo") or {}
+        v1, v2 = info.get("staff_qualification") or {}, info.get("staff_qualification_v2") or {}
+        black = bool(v1.get("black") or v2.get("black"))
+        allowed = not black and bool(v2.get("staff_auth") if "staff_auth" in v2 else (v1.get("rating") or v1.get("white")))
+        remaining = v1.get("cnt_remaining")
+        remaining = int(remaining) if isinstance(remaining, (int, float)) else None
+        if remaining is not None and remaining <= 0:
+            allowed = False
+        tips = v2.get("tips") or {}
+        parts = tips.get("cnt_empty_tips") if remaining == 0 and tips.get("cnt_empty_tips") else tips.get("cnt_remaining_tips")
+        notice = "".join(str(part.get("text") or "") for part in parts or [] if isinstance(part, dict))
+        common = pre.get("common_staff_conf") or {}
+        titles_by_tid = {
+            int(entry.get("typeid") or 0): tuple(str(title) for title in entry.get("titles") or [] if title)
+            for entry in (pre.get("staff_conf") or {}).get("typelist") or [] if int(entry.get("typeid") or 0) > 0
+        }
+        return cls(
+            allowed=allowed, remaining=remaining, notice=notice,
+            max_staff=int(common.get("max_staff") or STAFF_MAX),
+            common_titles=tuple(str(title) for title in common.get("titles") or [] if title),
+            titles_by_tid=titles_by_tid,
+        )
 
 
 @dataclass(frozen=True)
@@ -338,6 +400,20 @@ class CreatorApi:
                 users.append(MentionUser(uid, name, str(item.get("face") or ""), int(item.get("fans") or 0), followed))
         return users
 
+    def search_staff(self, keyword: str) -> list[StaffCandidate]:
+        """Users matching ``keyword`` who could be invited to a joint submission."""
+
+        keyword = keyword.strip()
+        if not keyword:
+            return []
+        data = self.session.call("GET", STAFF_SEARCH_URL, params={"kw": keyword}, action="staff_search") or {}
+        return [
+            StaffCandidate(int(item.get("mid") or 0), str(item.get("name") or ""), str(item.get("face") or ""),
+                           bool(item.get("can_apply", True)) and not item.get("is_deleted")
+                           and not item.get("is_block") and not item.get("is_black"))
+            for item in data.get("users") or [] if int(item.get("mid") or 0) > 0 and item.get("name")
+        ]
+
     def recommend_topics(self, tid: int, title: str = "", page_size: int = 30) -> list[Topic]:
         """Topics and activities the upload page suggests for the partition ``tid`` and ``title``."""
 
@@ -380,6 +456,8 @@ class CreatorApi:
 
     def submit(self, draft: ArchiveDraft, schedule: ScheduleWindow | None = None) -> SubmitResult:
         draft.validate(schedule)
+        if any(member.mid == self.session.mid for member in draft.staff_members):
+            raise DraftError(SourceMessage("不能把自己添加为合作成员。"))
         payload = draft.to_payload()
         payload.pop("aid", None)
         data = self.session.call(
