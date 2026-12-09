@@ -116,6 +116,7 @@ from .collection_panel import CollectionsPanel
 from .upload import UposUploader
 from .cover_editor import RATIO_HOME, RATIO_WIDE, CoverEditorDialog, CoverLayout
 from .mention_edit import MentionTextEdit
+from .archive_picker import PICKER_PAGE_SIZE, ArchivePickerDialog
 from .staff_picker import StaffPickerDialog, StaffRow
 from .topic_picker import TopicPickerDialog
 from .session import CreatorSession
@@ -623,6 +624,13 @@ class BilibiliPublishPage(QWidget):
     def _build_info_card(self) -> QWidget:
         card, layout = _card(12)
         header = card_header("基本信息", FIF.DOCUMENT, COLOR_INFO, card)
+        self.reuse_archive_button = TransparentPushButton(FIF.HISTORY, "", card)
+        bind_text(self.reuse_archive_button.setText, CONTEXT, "复用历史稿件")
+        bind_text(self.reuse_archive_button.setToolTip, CONTEXT,
+                  "选择以前的稿件，用它的标题、分区、标签、简介和发布设置填写投稿")
+        self.reuse_archive_button.clicked.connect(self._pick_archive_template)
+        self.reuse_archive_button.setEnabled(False)
+        header.addWidget(self.reuse_archive_button, 0, Qt.AlignmentFlag.AlignVCenter)
         self.title_template_button = TransparentPushButton(FIF.EDIT, "", card)
         bind_text(self.title_template_button.setText, CONTEXT, "标题模板")
         self.title_template_button.clicked.connect(self._on_title_template_clicked)
@@ -1006,7 +1014,33 @@ class BilibiliPublishPage(QWidget):
         ]
         self._render_choices()
 
+    def _refresh_reuse_button(self) -> None:
+        self.reuse_archive_button.setVisible(self._editing is None)
+        self.reuse_archive_button.setEnabled(self._metadata is not None and not self.is_busy())
+
+    def _pick_archive_template(self) -> None:
+        """「复用历史稿件」: choose one of your archives and fill the form from it."""
+
+        if self._metadata is None or self.is_busy() or self._editing is not None:
+            return
+
+        def fetch_covers(urls: list[str]) -> dict[str, bytes]:
+            session = self._session()
+            with ThreadPoolExecutor(max_workers=6) as pool:
+                return dict(zip(urls, pool.map(lambda url: _fetch(session, url + THUMBNAIL_SUFFIX), urls)))
+
+        dialog = ArchivePickerDialog(
+            self,
+            load=lambda page: CreatorApi(self._session()).archives(ARCHIVE_STATUS_ALL, page, PICKER_PAGE_SIZE),
+            fetch_covers=fetch_covers, run=self._run, own_mid=self._account_mid(), covers=self._thumbnails,
+        )
+        chosen = dialog.result_archive if dialog.exec() else None
+        dialog.deleteLater()
+        if chosen is not None:
+            self._use_archive_as_template(chosen)
+
     def _render_account(self) -> None:
+        self._refresh_reuse_button()
         metadata = self._metadata
         if metadata is not None:
             self.avatar.set_avatar(metadata.account.name, metadata.avatar)
@@ -2057,6 +2091,7 @@ class BilibiliPublishPage(QWidget):
         for row in self._archive_rows:
             row.edit_button.setEnabled(not busy and row.archive.editable_by(mid))
         self._render_staff()
+        self._refresh_reuse_button()
 
     def _on_publish_progress(self, progress: PublishProgress) -> None:
         if progress.stage == STAGE_COVER:
@@ -2493,6 +2528,7 @@ class BilibiliPublishPage(QWidget):
     def _apply_edit_mode(self) -> None:
         editing = self._editing is not None
         self.edit_banner.setVisible(editing)
+        self._refresh_reuse_button()
         if editing:
             bind_text(self.edit_banner_label.setText, CONTEXT, "正在修改稿件 {bvid}", bvid=self._editing_bvid)
             bind_text(self.submit_button.setText, CONTEXT, "保存修改")

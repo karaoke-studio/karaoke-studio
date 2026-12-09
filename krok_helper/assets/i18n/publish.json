@@ -309,6 +309,15 @@
     "当前账号暂时不能发起联合投稿（需要权益等级 Lv3 或参与指定活动）。": ["This account can't start joint uploads yet (it needs creator benefit level 3 or a qualifying event).", "このアカウントはまだ共同投稿を開始できません（権益レベル Lv3 または対象イベントへの参加が必要です）。"],
     "已添加 {count}/{limit} 位，对方在 B 站确认后显示。": ["{count}/{limit} added; they show once they accept on Bilibili.", "{count}/{limit} 人追加済み。相手が Bilibili で承認すると表示されます。"],
     "正在确认能否邀请…": ["Checking whether they can be invited…", "招待できるか確認しています…"],
-    "无法邀请这位用户为合作成员。": ["This user can't be invited as a collaborator.", "このユーザーは共同制作者として招待できません。"]
+    "无法邀请这位用户为合作成员。": ["This user can't be invited as a collaborator.", "このユーザーは共同制作者として招待できません。"],
+    "复用历史稿件": ["Reuse a past upload", "過去の投稿を再利用"],
+    "选择以前的稿件，用它的标题、分区、标签、简介和发布设置填写投稿": ["Pick an earlier upload and fill this one with its title, category, tags, description and publishing settings", "以前の投稿を選び、そのタイトル・カテゴリー・タグ・説明・公開設定で入力します"],
+    "用所选稿件的标题、分区、标签、简介和发布设置填写投稿；已添加的视频和封面会保留。": ["Fills this upload with the chosen one's title, category, tags, description and publishing settings. Videos and the cover you added stay.", "選んだ投稿のタイトル・カテゴリー・タグ・説明・公開設定で入力します。追加済みの動画とカバーはそのまま残ります。"],
+    "按标题筛选已加载的稿件": ["Filter loaded uploads by title", "読み込んだ投稿をタイトルで絞り込む"],
+    "加载更多": ["Load more", "さらに読み込む"],
+    "使用这个稿件": ["Use this upload", "この投稿を使う"],
+    "还没有可以复用的稿件。": ["No uploads to reuse yet.", "再利用できる投稿はまだありません。"],
+    "已加载的稿件里没有匹配的标题。": ["No loaded upload has a matching title.", "読み込んだ投稿に一致するタイトルはありません。"],
+    "已加载 {count} 个稿件": ["{count} uploads loaded", "{count} 件の投稿を読み込みました"]
   }
 }

@@ -1846,3 +1846,68 @@ def test_staff_picker_confirms_partial_matches_before_adding(qtbot) -> None:
     assert searched[-1] == "凛夜delin"
     assert dialog.result_member is not None and (dialog.result_member.mid, dialog.result_member.title) == (11, "混音")
     dialog.deleteLater()
+
+
+def test_archive_picker_lists_own_archives_pages_and_filters(qtbot) -> None:
+    from PyQt6.QtCore import Qt
+
+    from krok_helper.bilibili_publish.archive_picker import ArchivePickerDialog
+    from krok_helper.bilibili_publish.models import ArchivePage
+
+    parent = QWidget()
+    qtbot.addWidget(parent)
+    pages = {
+        1: ArchivePage((ArchiveSummary(1, "BV1", "卡拉OK 一", "c1", 0, "", 5, mid=7),
+                        ArchiveSummary(2, "BV2", "别人的合作", "c2", 0, "", 5, mid=99, is_joint=True)), 1, 2, 3),
+        2: ArchivePage((ArchiveSummary(3, "BV3", "混剪", "c3", 0, "", 5, mid=7),), 2, 2, 3),
+    }
+    covers_asked = []
+
+    def fetch_covers(urls):
+        covers_asked.append(list(urls))
+        return {}
+
+    dialog = ArchivePickerDialog(parent, load=pages.__getitem__, fetch_covers=fetch_covers,
+                                 run=lambda runner, done, failed=None: done(runner(None)), own_mid=7,
+                                 covers={"c1": b""})
+    titles = lambda: [dialog.list.item(i).data(Qt.ItemDataRole.UserRole).title for i in range(dialog.list.count())]
+    assert titles() == ["卡拉OK 一"]  # others' joint submissions cannot be reused
+    assert dialog.more_button.isVisibleTo(dialog)
+    dialog.more_button.click()
+    assert titles() == ["卡拉OK 一", "混剪"] and not dialog.more_button.isVisibleTo(dialog)
+    assert covers_asked == [["c2"], ["c3"]]  # c1 was already cached by the page
+
+    dialog.filter_edit.setText("混")
+    assert titles() == ["混剪"]
+    dialog._accept()
+    assert dialog.result_archive.aid == 3
+    dialog.deleteLater()
+
+
+def test_reuse_button_fills_the_form_from_the_chosen_archive(page, monkeypatch) -> None:
+    widget, _calls = page
+    assert not widget.reuse_archive_button.isEnabled()  # needs the account
+    widget._on_metadata_loaded(_metadata())
+    assert widget.reuse_archive_button.isEnabled()
+    chosen = ArchiveSummary(5, "BV5", "旧稿", "", 0, "", 5, mid=7)
+
+    class FakePicker:
+        def __init__(self, _parent, *, load, fetch_covers, run, own_mid, covers):
+            assert own_mid == 7
+            self.result_archive = chosen
+
+        def exec(self):
+            return 1
+
+        def deleteLater(self):
+            pass
+
+    used = []
+    monkeypatch.setattr(page_module, "ArchivePickerDialog", FakePicker)
+    monkeypatch.setattr(widget, "_use_archive_as_template", used.append)
+    widget.reuse_archive_button.click()
+    assert used == [chosen]
+
+    widget._enter_edit_mode("BV1xx", ArchiveDraft(title="旧", tid=31, tags=["a"], aid=1,
+                                                   videos=[VideoPart("n1", "P1", cid=1)]), b"")
+    assert not widget.reuse_archive_button.isVisibleTo(widget)
