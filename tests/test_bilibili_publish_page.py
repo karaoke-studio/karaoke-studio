@@ -5,7 +5,7 @@ from __future__ import annotations
 from types import SimpleNamespace
 
 import pytest
-from PyQt6.QtWidgets import QApplication
+from PyQt6.QtWidgets import QApplication, QWidget
 
 from krok_helper.bilibili_publish import page as page_module
 from krok_helper.bilibili_publish.api import Account, Partition, SeasonSection
@@ -228,17 +228,19 @@ def test_collections_tab_lists_and_reorders(page) -> None:
     assert [s.section_id for s in widget._metadata.sections] == [20, 30]  # 「加入合集」 follows the tab
     episodes_done = calls[-1][2]
     episodes_done(_episodes())
-    assert [row.index_label.text() for row in panel._rows] == ["1", "2", "3"]
-    assert not panel._rows[0].up_button.isEnabled() and not panel._rows[2].down_button.isEnabled()
+    episodes = panel.episode_list
+    assert not episodes.action_enabled(0, "up") and episodes.action_enabled(1, "up")
+    assert not episodes.action_enabled(2, "down") and episodes.action_enabled(2, "open")
     assert not panel.order_bar.isVisibleTo(panel)
 
-    panel._move(panel._rows[2], -1)
+    episodes.trigger(2, "up")
     assert [e.id for e in panel._episodes] == [1, 3, 2]
     assert panel.order_bar.isVisibleTo(panel)
     panel._undo_order()
     assert [e.id for e in panel._episodes] == [1, 2, 3] and not panel.order_bar.isVisibleTo(panel)
 
-    panel._move(panel._rows[0], 1)
+    episodes.trigger(0, "down")
+    episodes.trigger(0, "up")  # disabled at the top: ignored
     panel._save_order()
     save = calls[-1]
     save[2](None)
@@ -514,27 +516,44 @@ def test_archive_filters_reuse_rows_and_show_cached_pages_at_once(page) -> None:
     assert widget._archive_rows == rows  # the hidden spare row came back
 
 
-def test_long_collections_fill_rows_in_batches_and_reuse_them(page) -> None:
-    from krok_helper.bilibili_publish import collection_panel
+def test_collection_episodes_are_painted_with_a_skeleton_while_loading(page) -> None:
+    from PyQt6.QtCore import QEvent, QPointF, Qt
+    from PyQt6.QtGui import QMouseEvent
+
     from krok_helper.bilibili_publish.api import CollectionEpisode
 
-    widget, _calls = page
+    widget, calls = page
+    widget._on_metadata_loaded(_metadata())
+    widget._switch_mode("collections")
     panel = widget.collections_panel
-    many = [CollectionEpisode(i, f"t{i}", f"稿件{i}", 100 + i, f"BV{i}", 0, i) for i in range(1, 76)]
-    panel._set_episodes(many)
-    assert len(panel._rows) == collection_panel.EPISODE_ROW_BATCH
-    body = panel.episode_layout.parentWidget()
-    assert body.height() >= body.minimumSizeHint().height()  # rows are never squeezed while filling
-    assert panel._rows[-1].down_button.isEnabled()  # numbered against the whole collection
-    for _ in range(10):
-        QApplication.processEvents()
-    assert [row.index_label.text() for row in panel._rows][-1] == "75"
-    built = list(panel._rows)
+    load = next(c for c in calls if c[0] == "run" and c[2].__qualname__.endswith("reload.<locals>.done"))
+    load[2](_collections())  # selects the first collection and starts loading its episodes
+    episodes = panel.episode_list
+    assert panel._episodes_loading and episodes._skeletons == 3  # the section's episode count
+    assert not panel.episodes_empty.isVisibleTo(panel)
+    widget.resize(1200, 800)
+    widget.show()
+    QApplication.processEvents()
+    assert episodes._pulse.isActive()
+    assert not episodes.grab().isNull()  # paints the skeleton
 
-    panel._set_episodes(many[:3])
-    assert panel._rows == built[:3] and len(panel._spare_rows) == 72
-    panel._set_episodes(many[10:20])
-    assert set(panel._rows) <= set(built) and panel._rows[0].title_label.text() == "稿件11"
+    many = [CollectionEpisode(i, f"t{i}", f"稿件{i}", 100 + i, f"BV{i}", 0, i) for i in range(1, 301)]
+    calls[-1][2](many)
+    assert not episodes._pulse.isActive()
+    assert [c for c in episodes.children() if isinstance(c, QWidget)] == [panel.episodes_empty]  # no row widgets
+    assert episodes.minimumHeight() == 300 * 55 - 6  # the scroll range covers every episode at once
+    assert not episodes.grab().isNull()
+
+    clicked: list = []
+    episodes.actionTriggered.connect(lambda index, action: clicked.append((index, action)))
+    row = episodes.slot_rect(4)
+    button = episodes._button_rect(row, 2)  # 「下移」
+    for kind in (QEvent.Type.MouseButtonPress, QEvent.Type.MouseButtonRelease):
+        event = QMouseEvent(kind, QPointF(button.center()), QPointF(episodes.mapToGlobal(button.center())),
+                            Qt.MouseButton.LeftButton, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier)
+        QApplication.sendEvent(episodes, event)
+    assert clicked == [(4, "down")]
+    assert [e.id for e in panel._episodes[3:7]] == [4, 6, 5, 7] and panel.order_bar.isVisibleTo(panel)
 
 
 def test_creator_sessions_share_one_connection_pool_but_not_cookies(monkeypatch) -> None:

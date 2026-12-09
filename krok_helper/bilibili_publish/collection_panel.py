@@ -2,14 +2,24 @@
 
 from __future__ import annotations
 
+import math
+import time
 import webbrowser
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable
 
-from PyQt6.QtCore import QSize, Qt, QTimer, pyqtSignal as Signal
-from PyQt6.QtGui import QColor, QImage
-from PyQt6.QtWidgets import QFileDialog, QFrame, QHBoxLayout, QScrollArea, QSizePolicy, QVBoxLayout, QWidget
+from PyQt6.QtCore import QEvent, QRect, QRectF, QSize, Qt, QTimer, pyqtSignal as Signal
+from PyQt6.QtGui import QColor, QCursor, QFont, QFontMetrics, QImage, QPainter, QPixmap
+from PyQt6.QtWidgets import (
+    QFileDialog,
+    QFrame,
+    QHBoxLayout,
+    QScrollArea,
+    QSizePolicy,
+    QVBoxLayout,
+    QWidget,
+)
 from qfluentwidgets import (
     BodyLabel,
     CaptionLabel,
@@ -25,12 +35,16 @@ from qfluentwidgets import (
     SubtitleLabel,
     SwitchButton,
     ToolButton,
+    ToolTip,
     TransparentPushButton,
+    getFont,
+    isDarkTheme,
 )
 
 from krok_helper.localization import bind_text
 from krok_helper.qfluent_compat import ModelessDialog, ask_fluent_confirm, show_fluent_error, show_fluent_info
-from krok_helper.ui_kit import CardWidget, apply_card_shadow
+from krok_helper.qt_ui_font import windows_ui_font
+from krok_helper.ui_kit import CardWidget
 
 from .api import (
     ARCHIVE_STATUS_ALL,
@@ -48,7 +62,6 @@ from .widgets import (
     CollectionCard,
     CoverView,
     EmptyState,
-    EpisodeRow,
     _t,
     caption,
     field_label,
@@ -67,7 +80,6 @@ COVER_SUFFIX = "@320w_200h_1c.jpg"
 COLLECTION_TITLE_MAX = 80
 COLLECTION_DESC_MAX = 200
 PICKER_PAGE_SIZE = 12
-EPISODE_ROW_BATCH = 30
 _CAPTCHA = object()
 
 
@@ -347,6 +359,368 @@ class ArchivePickerDialog(ModelessDialog):
         self._refresh_ok()
 
 
+_SHADOW_SPREAD = 12
+_SHADOW_EVENTS = frozenset((QEvent.Type.Move, QEvent.Type.Resize, QEvent.Type.Show, QEvent.Type.Hide))
+
+
+def _card_shadow(size: QSize, ratio: float) -> QPixmap:
+    """The soft shadow ``apply_card_shadow`` gives a card, painted once into a pixmap.
+
+    Stacked rounded rectangles, each a little larger, fade from alpha 12 at the
+    card's edge to nothing ``_SHADOW_SPREAD`` pixels out, offset 2 px downwards.
+    """
+
+    spread = _SHADOW_SPREAD
+    pixmap = QPixmap(QSize(size.width() + 2 * spread, size.height() + 2 * spread) * ratio)
+    pixmap.setDevicePixelRatio(ratio)
+    pixmap.fill(Qt.GlobalColor.transparent)
+    painter = QPainter(pixmap)
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+    painter.setPen(Qt.PenStyle.NoPen)
+    card = QRectF(spread, spread + 2, size.width(), size.height())
+    for step in range(spread, 0, -1):
+        painter.setBrush(QColor(16, 24, 40, 1))
+        painter.drawRoundedRect(card.adjusted(-step, -step, step, step), 8 + step, 8 + step)
+    painter.end()
+    return pixmap
+
+
+_EPISODE_ACTIONS = (
+    ("open", FIF.LINK, "在浏览器中打开"),
+    ("up", FIF.UP, "上移"),
+    ("down", FIF.DOWN, "下移"),
+    ("remove", FIF.DELETE, "移出合集"),
+)
+
+
+class EpisodeList(QWidget):
+    """A collection's episodes, painted directly: one widget however long the collection is.
+
+    A widget per episode costs tens of milliseconds to build and about 3 ms to paint (each has
+    seven stylesheet-styled children), so collections with hundreds of episodes froze the
+    window while opening and stuttered while scrolling. This list paints only the visible rows
+    and handles hover, clicks and tooltips of the row buttons itself. While the episodes are
+    still loading it paints pulsing skeleton rows.
+    """
+
+    actionTriggered = Signal(int, str)  # episode index, action key from _EPISODE_ACTIONS
+
+    ROW_HEIGHT = 49
+    SPACING = 6
+    MARGIN_RIGHT = 6
+    LOADING_SLOTS = 8
+    BUTTON = 30
+    BUTTON_GAP = 10
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self._episodes: list[CollectionEpisode] = []
+        self._skeletons = 0
+        self._hover: tuple[int, str] = (-1, "")
+        self._pressed: tuple[int, str] | None = None
+        self._icons: dict[tuple, QPixmap] = {}
+        self._pulse = QTimer(self)
+        self._pulse.setInterval(50)
+        self._pulse.timeout.connect(self._update_skeletons)
+        self._tip_timer = QTimer(self)
+        self._tip_timer.setSingleShot(True)
+        self._tip_timer.setInterval(300)
+        self._tip_timer.timeout.connect(self._show_tip)
+        self._tip: ToolTip | None = None
+        self.empty: QWidget | None = None
+        self.setMouseTracking(True)
+        # Opaque: the parents (the card and its shadow backdrop) need not repaint under the list
+        # on every scroll step. paintEvent fills the card colour itself.
+        self.setAttribute(Qt.WidgetAttribute.WA_OpaquePaintEvent)
+
+    # -- content -------------------------------------------------------------------------------
+
+    def set_episodes(self, episodes: list[CollectionEpisode], *, skeletons: int = 0) -> None:
+        """Show ``episodes`` (kept by reference, so reordering it in place is seen on ``refresh``)."""
+
+        self._episodes = episodes
+        self._skeletons = 0 if episodes else max(0, skeletons)
+        self._pressed = None
+        self._hide_tip()
+        count = len(self._episodes) or self._skeletons
+        if count:
+            self.setMinimumHeight(count * self._stride() - self.SPACING)  # resizes right away
+        else:
+            self.setMinimumHeight(self.empty.sizeHint().height() if self.empty is not None else 0)
+        self._sync_pulse()
+        self._update_hover()
+        self.update()
+
+    def refresh(self) -> None:
+        self._update_hover()
+        self.update()
+
+    def slot_rect(self, index: int) -> QRect:
+        return QRect(0, index * self._stride(), max(0, self.width() - self.MARGIN_RIGHT), self.ROW_HEIGHT)
+
+    def action_enabled(self, index: int, action: str) -> bool:
+        if not 0 <= index < len(self._episodes):
+            return False
+        if action == "open":
+            return bool(self._episodes[index].bvid)
+        if action == "up":
+            return index > 0
+        if action == "down":
+            return index < len(self._episodes) - 1
+        return action == "remove"
+
+    def trigger(self, index: int, action: str) -> None:
+        if self.action_enabled(index, action):
+            self.actionTriggered.emit(index, action)
+
+    # -- geometry ------------------------------------------------------------------------------
+
+    def _stride(self) -> int:
+        return self.ROW_HEIGHT + self.SPACING
+
+    def _button_rect(self, row: QRect, position: int) -> QRect:
+        right = row.right() - 6 - (len(_EPISODE_ACTIONS) - 1 - position) * (self.BUTTON + self.BUTTON_GAP)
+        return QRect(right - self.BUTTON + 1, row.center().y() - self.BUTTON // 2 + 1, self.BUTTON, self.BUTTON)
+
+    def _text_rect(self, row: QRect) -> QRect:
+        left = row.x() + 58
+        right = self._button_rect(row, 0).left() - 10
+        return QRect(left, row.y(), max(0, right - left), row.height())
+
+    def _hit(self, pos) -> tuple[int, str]:
+        index = pos.y() // self._stride()
+        if not 0 <= index < len(self._episodes):
+            return -1, ""
+        row = self.slot_rect(index)
+        if not row.contains(pos):
+            return -1, ""
+        for position, (action, _icon, _tip) in enumerate(_EPISODE_ACTIONS):
+            if self._button_rect(row, position).contains(pos):
+                return index, action
+        if self._text_rect(row).contains(pos):
+            return index, "title"
+        return index, ""
+
+    def _visible_rows(self, rect: QRect) -> range:
+        stride = self._stride()
+        count = len(self._episodes) or self._skeletons
+        return range(max(0, rect.top() // stride), min(count, rect.bottom() // stride + 1))
+
+    # -- interaction ---------------------------------------------------------------------------
+
+    def _set_hover(self, hover: tuple[int, str]) -> None:
+        if hover == self._hover:
+            return
+        for index in {self._hover[0], hover[0]}:
+            if index >= 0:
+                self.update(self.slot_rect(index))
+        self._hover = hover
+        self._hide_tip()
+        if hover[1]:
+            self._tip_timer.start()
+
+    def _update_hover(self) -> None:
+        if self.underMouse():
+            self._set_hover(self._hit(self.mapFromGlobal(QCursor.pos())))
+        else:
+            self._set_hover((-1, ""))
+
+    def mouseMoveEvent(self, event) -> None:  # noqa: N802
+        self._set_hover(self._hit(event.position().toPoint()))
+        super().mouseMoveEvent(event)
+
+    def leaveEvent(self, event) -> None:  # noqa: N802
+        self._set_hover((-1, ""))
+        super().leaveEvent(event)
+
+    def mousePressEvent(self, event) -> None:  # noqa: N802
+        hit = self._hit(event.position().toPoint())
+        if event.button() == Qt.MouseButton.LeftButton and self.action_enabled(*hit):
+            self._pressed = hit
+            self._hide_tip()
+            self.update(self.slot_rect(hit[0]))
+            return
+        super().mousePressEvent(event)
+
+    def mouseReleaseEvent(self, event) -> None:  # noqa: N802
+        pressed, self._pressed = self._pressed, None
+        if pressed is None:
+            super().mouseReleaseEvent(event)
+            return
+        self.update(self.slot_rect(pressed[0]))
+        if self._hit(event.position().toPoint()) == pressed:
+            self.trigger(*pressed)
+
+    def moveEvent(self, event) -> None:  # noqa: N802 - the scroll area moves us when scrolling
+        super().moveEvent(event)
+        self._update_hover()
+
+    def resizeEvent(self, event) -> None:  # noqa: N802
+        super().resizeEvent(event)
+        if self.empty is not None:
+            self.empty.setGeometry(0, 0, max(0, self.width() - self.MARGIN_RIGHT), self.empty.sizeHint().height())
+
+    def hideEvent(self, event) -> None:  # noqa: N802
+        super().hideEvent(event)
+        self._pulse.stop()
+        self._hide_tip()
+
+    def showEvent(self, event) -> None:  # noqa: N802
+        super().showEvent(event)
+        self._sync_pulse()
+
+    def _tip_text(self) -> tuple[str, QRect] | None:
+        index, area = self._hover
+        if index < 0 or not area:
+            return None
+        row = self.slot_rect(index)
+        if area == "title":
+            episode = self._episodes[index]
+            title = episode.archive_title or episode.title
+            text = self._text_rect(row)
+            if QFontMetrics(self._font("title")).horizontalAdvance(title) <= text.width():
+                return None
+            return title, QRect(text.x(), row.y(), text.width(), row.height() // 2)
+        position = next(i for i, (key, _icon, _tip) in enumerate(_EPISODE_ACTIONS) if key == area)
+        return _t(_EPISODE_ACTIONS[position][2]), self._button_rect(row, position)
+
+    def _show_tip(self) -> None:
+        tip = self._tip_text()
+        if tip is None or not self.isVisible():
+            return
+        text, rect = tip
+        if self._tip is None:
+            self._tip = ToolTip("", self.window())
+            self._tip.setDuration(-1)
+        self._tip.setText(text)
+        corner = self.mapToGlobal(rect.topLeft())
+        self._tip.move(corner.x() + rect.width() // 2 - self._tip.width() // 2, corner.y() - self._tip.height())
+        self._tip.show()
+
+    def _hide_tip(self) -> None:
+        self._tip_timer.stop()
+        if self._tip is not None:
+            self._tip.hide()
+
+    # -- painting ------------------------------------------------------------------------------
+
+    def _font(self, role: str) -> QFont:
+        size, weight = {"title": (14, QFont.Weight.Normal), "detail": (12, QFont.Weight.Normal),
+                        "index": (12, QFont.Weight.DemiBold)}[role]
+        return windows_ui_font(getFont(size, weight), device=self)
+
+    def _icon(self, icon: FIF) -> QPixmap:
+        ratio = self.devicePixelRatioF()
+        key = (icon, isDarkTheme(), ratio)
+        pixmap = self._icons.get(key)
+        if pixmap is None:
+            pixmap = icon.icon().pixmap(QSize(16, 16), ratio)
+            self._icons[key] = pixmap
+        return pixmap
+
+    def _sync_pulse(self) -> None:
+        if self._skeletons and not self._episodes and self.isVisible():
+            self._pulse.start()
+        else:
+            self._pulse.stop()
+
+    def _update_skeletons(self) -> None:
+        visible = self.visibleRegion().boundingRect()
+        if visible.isEmpty():
+            return
+        self.update(visible)
+
+    def paintEvent(self, event) -> None:  # noqa: N802
+        p = palette()
+        painter = QPainter(self)
+        clip = event.rect()
+        painter.fillRect(clip, QColor(p.card_bg))
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        rows = self._visible_rows(clip)
+        if self._episodes:
+            fonts = {role: self._font(role) for role in ("title", "detail", "index")}
+            for index in rows:
+                self._paint_row(painter, index, p, fonts)
+        else:
+            self._paint_skeletons(painter, rows, p)
+        painter.end()
+
+    def _paint_card(self, painter: QPainter, row: QRect, background: str, p) -> None:
+        painter.setPen(QColor(p.card_border))
+        painter.setBrush(QColor(background))
+        painter.drawRoundedRect(QRectF(row).adjusted(0.5, 0.5, -0.5, -0.5), 8, 8)
+
+    def _paint_row(self, painter: QPainter, index: int, p, fonts: dict[str, QFont]) -> None:
+        episode = self._episodes[index]
+        row = self.slot_rect(index)
+        hovered = self._hover[0] == index
+        self._paint_card(painter, row, p.table_row_hover if hovered else p.card_bg, p)
+
+        badge = QRect(row.x() + 10, row.center().y() - 11, 38, 24)
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(QColor(p.table_header_bg))
+        painter.drawRoundedRect(QRectF(badge), 6, 6)
+        painter.setFont(fonts["index"])
+        painter.setPen(QColor(p.text_secondary))
+        painter.drawText(badge, Qt.AlignmentFlag.AlignCenter, str(index + 1))
+
+        title = episode.archive_title or episode.title
+        detail = " · ".join(part for part in (episode.bvid, episode.title if episode.title != title else "") if part)
+        text = self._text_rect(row)
+        title_metrics = QFontMetrics(fonts["title"])
+        detail_metrics = QFontMetrics(fonts["detail"])
+        top = row.center().y() - (title_metrics.height() + 1 + detail_metrics.height()) // 2
+        painter.setFont(fonts["title"])
+        painter.setPen(QColor(p.text_primary))
+        painter.drawText(QRect(text.x(), top, text.width(), title_metrics.height()),
+                         Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
+                         title_metrics.elidedText(title, Qt.TextElideMode.ElideRight, text.width()))
+        painter.setFont(fonts["detail"])
+        painter.setPen(QColor(p.text_hint))
+        painter.drawText(QRect(text.x(), top + title_metrics.height() + 1, text.width(), detail_metrics.height()),
+                         Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
+                         detail_metrics.elidedText(detail, Qt.TextElideMode.ElideRight, text.width()))
+
+        dark = isDarkTheme()
+        for position, (action, icon, _tip) in enumerate(_EPISODE_ACTIONS):
+            button = self._button_rect(row, position)
+            enabled = self.action_enabled(index, action)
+            pressed = self._pressed == (index, action)
+            if enabled and (pressed or self._hover == (index, action)):
+                # The same hover/press washes as Fluent's TransparentToolButton.
+                alpha = (11 if pressed else 15) if dark else (6 if pressed else 9)
+                painter.setPen(Qt.PenStyle.NoPen)
+                painter.setBrush(QColor(255, 255, 255, alpha) if dark else QColor(0, 0, 0, alpha))
+                painter.drawRoundedRect(QRectF(button), 5, 5)
+            painter.setOpacity(0.43 if not enabled else 0.63 if pressed else 1.0)
+            painter.drawPixmap(QRect(button.center().x() - 7, button.center().y() - 7, 16, 16), self._icon(icon))
+            painter.setOpacity(1.0)
+
+    def _paint_skeletons(self, painter: QPainter, rows: range, p) -> None:
+        # A slow pulse between the bar colour and a lighter shade, like web placeholders.
+        wave = (math.sin(time.monotonic() * 4.0) + 1) / 2
+        bar = QColor(p.table_header_bg)
+        light = QColor(p.card_border)
+        shade = QColor(
+            round(bar.red() + (light.red() - bar.red()) * wave),
+            round(bar.green() + (light.green() - bar.green()) * wave),
+            round(bar.blue() + (light.blue() - bar.blue()) * wave),
+        )
+        for index in rows:
+            row = self.slot_rect(index)
+            self._paint_card(painter, row, p.card_bg, p)
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(shade)
+            middle = row.center().y()
+            painter.drawRoundedRect(QRectF(row.x() + 10, middle - 11, 38, 24), 6, 6)
+            text = self._text_rect(row)
+            painter.drawRoundedRect(QRectF(text.x(), middle - 13, text.width() * 0.55, 12), 4, 4)
+            painter.drawRoundedRect(QRectF(text.x(), middle + 4, text.width() * 0.25, 9), 4, 4)
+            for position in range(len(_EPISODE_ACTIONS)):
+                button = self._button_rect(row, position)
+                painter.drawRoundedRect(QRectF(button.center().x() - 8, button.center().y() - 8, 16, 16), 4, 4)
+
+
 class CollectionsPanel(QWidget):
     """The 合集管理 tab. Background work and the account come from the step 7 page."""
 
@@ -360,11 +734,6 @@ class CollectionsPanel(QWidget):
         self._selected_id = 0
         self._section: CollectionSection | None = None
         self._episodes: list[CollectionEpisode] = []
-        self._rows: list[EpisodeRow] = []
-        # Hidden rows kept for reuse: building a row costs several ms, so long collections
-        # are filled by reusing rows and creating the missing ones a batch at a time.
-        self._spare_rows: list[EpisodeRow] = []
-        self._fill_generation = 0
         self._saved_order: list[int] = []
         self._covers: dict[str, bytes] = {}
         self._loading = False
@@ -403,13 +772,29 @@ class CollectionsPanel(QWidget):
     def retranslate(self) -> None:
         for card in self._cards:
             card.retranslate()
-        for row in (*self._rows, *self._spare_rows):
-            row.retranslate()
         self._render_collections_header()
         self._render_detail_header()
         self._render_empty_states()
 
     # -- ui --------------------------------------------------------------------
+
+    def eventFilter(self, watched, event) -> bool:  # noqa: N802
+        if watched is self.detail and event.type() in _SHADOW_EVENTS:
+            self.update()  # the shadow lies outside the card, where Qt would not repaint by itself
+        return super().eventFilter(watched, event)
+
+    def paintEvent(self, event) -> None:  # noqa: N802
+        super().paintEvent(event)
+        if not self.detail.isVisible():
+            return
+        rect = self.detail.geometry()
+        ratio = self.devicePixelRatioF()
+        cached = self._detail_shadow
+        if cached is None or cached[0] != rect.size() or cached[1] != ratio:
+            cached = self._detail_shadow = (rect.size(), ratio, _card_shadow(rect.size(), ratio))
+        painter = QPainter(self)
+        painter.drawPixmap(rect.x() - _SHADOW_SPREAD, rect.y() - _SHADOW_SPREAD, cached[2])
+        painter.end()
 
     def _build_ui(self) -> None:
         layout = QHBoxLayout(self)
@@ -449,8 +834,11 @@ class CollectionsPanel(QWidget):
         left_host.setFixedWidth(360)
         layout.addWidget(left_host)
 
+        # No graphics-effect shadow here: the effect re-renders and re-blurs the whole card on
+        # every scroll step of the episode list (~12 ms). The panel paints a cached one instead.
         self.detail = CardWidget(radius=10, padding=(18, 16, 18, 14), spacing=10)
-        apply_card_shadow(self.detail)
+        self.detail.installEventFilter(self)
+        self._detail_shadow: tuple[QSize, float, QPixmap] | None = None
         detail = self.detail.createVBoxLayout()
         top = QHBoxLayout()
         top.setSpacing(16)
@@ -522,15 +910,20 @@ class CollectionsPanel(QWidget):
         self.order_bar.hide()
         detail.addWidget(self.order_bar)
 
-        episodes_body = QWidget()
-        episodes_body.setObjectName("PublishEpisodeList")
-        self.episode_layout = QVBoxLayout(episodes_body)
-        self.episode_layout.setContentsMargins(0, 0, 6, 0)
-        self.episode_layout.setSpacing(6)
-        self.episodes_empty = EmptyState(FIF.VIDEO, "合集里还没有稿件", "", episodes_body)
-        self.episode_layout.addWidget(self.episodes_empty)
-        self.episode_layout.addStretch(1)
-        detail.addWidget(_transparent_scroll(episodes_body), 1)
+        self.episode_list = EpisodeList()
+        self.episode_list.actionTriggered.connect(self._on_episode_action)
+        self.episode_list.setObjectName("PublishEpisodeList")
+        self.episodes_empty = EmptyState(FIF.VIDEO, "合集里还没有稿件", "", self.episode_list)
+        self.episode_list.empty = self.episodes_empty
+        # Not _transparent_scroll: a stylesheet on the list would clear its opaque attribute.
+        self.episode_scroll = QScrollArea()
+        self.episode_scroll.setWidgetResizable(True)
+        self.episode_scroll.setFrameShape(QFrame.Shape.NoFrame)
+        self.episode_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.episode_scroll.setStyleSheet("QScrollArea { background: transparent; border: 0; }")
+        self.episode_scroll.viewport().setAutoFillBackground(False)
+        self.episode_scroll.setWidget(self.episode_list)
+        detail.addWidget(self.episode_scroll, 1)
 
         self.no_selection = EmptyState(FIF.LIBRARY, "选择一个合集", "", self)
         right = QVBoxLayout()
@@ -646,7 +1039,7 @@ class CollectionsPanel(QWidget):
             self.episodes_empty.set_text("正在加载稿件…")
         else:
             self.episodes_empty.set_text("合集里还没有稿件", "点击「添加稿件」把已投稿的视频加入合集。")
-        self.episodes_empty.setVisible(not self._episodes)
+        self.episodes_empty.setVisible(not self._episodes and not self._episodes_loading)
 
     def _select(self, collection_id: int, *, force: bool = False) -> None:
         if collection_id == self._selected_id and not force:
@@ -699,7 +1092,7 @@ class CollectionsPanel(QWidget):
         if section is None:
             return
         self._episodes_loading = True
-        self._set_episodes([])
+        self._set_episodes([], skeletons=min(section.episode_count, 50) or EpisodeList.LOADING_SLOTS)
 
         def done(episodes: list[CollectionEpisode]) -> None:
             if self._section is not section:
@@ -708,76 +1101,41 @@ class CollectionsPanel(QWidget):
             self._set_episodes(episodes)
 
         def failed(message: str) -> None:
+            if self._section is not section:
+                return
             self._episodes_loading = False
-            self._render_empty_states()
+            self._set_episodes([])
             show_fluent_error(self, message)
 
         self.run(lambda _log: self.api().collection_episodes(section.id), done, failed)
 
-    def _set_episodes(self, episodes: list[CollectionEpisode]) -> None:
+    def _set_episodes(self, episodes: list[CollectionEpisode], *, skeletons: int = 0) -> None:
         self._episodes = list(episodes)
         self._saved_order = [episode.id for episode in episodes]
-        keep = min(len(self._rows), len(self._episodes))
-        for row in self._rows[keep:]:
-            row.hide()
-            self._spare_rows.append(row)
-        self._rows = self._rows[:keep]
-        for row, episode in zip(self._rows, self._episodes):
-            row.set_episode(episode)
-        self._fill_generation += 1
-        self._fill_rows(self._fill_generation)
+        self.episode_list.set_episodes(self._episodes, skeletons=skeletons)
         self._render_order_bar()
         self._render_empty_states()
 
-    def _fill_rows(self, generation: int) -> None:
-        """Add rows for episodes that have none yet, one batch now and the rest on later ticks."""
+    def _on_episode_action(self, index: int, action: str) -> None:
+        episode = self._episodes[index]
+        if action == "open":
+            if episode.bvid:
+                webbrowser.open(f"https://www.bilibili.com/video/{episode.bvid}")
+        elif action == "up":
+            self._move(index, -1)
+        elif action == "down":
+            self._move(index, 1)
+        elif action == "remove":
+            self._remove(episode)
 
-        if generation != self._fill_generation:
-            return
-        missing = self._episodes[len(self._rows):len(self._rows) + EPISODE_ROW_BATCH]
-        for episode in missing:
-            row = self._spare_rows.pop() if self._spare_rows else self._new_row(episode)
-            row.set_episode(episode)
-            self.episode_layout.removeWidget(row)
-            self.episode_layout.insertWidget(len(self._rows), row)
-            row.show()
-            self._rows.append(row)
-        self._reindex()
-        # The scroll area only grows its content on a later layout pass; until then the layout
-        # squeezes every row into the old height and the list visibly stretches back. Grow now.
-        body = self.episode_layout.parentWidget()
-        needed = body.minimumSizeHint().height()
-        if needed > body.height():
-            body.resize(body.width(), needed)
-        if len(self._rows) < len(self._episodes):
-            QTimer.singleShot(0, lambda: self._fill_rows(generation))
-
-    def _new_row(self, episode: CollectionEpisode) -> EpisodeRow:
-        row = EpisodeRow(episode, self)
-        row.moveUpRequested.connect(lambda r=row: self._move(r, -1))
-        row.moveDownRequested.connect(lambda r=row: self._move(r, 1))
-        row.removeRequested.connect(lambda r=row: self._remove(r.episode))
-        row.openRequested.connect(lambda r=row: webbrowser.open(f"https://www.bilibili.com/video/{r.episode.bvid}")
-                                  if r.episode.bvid else None)
-        return row
-
-    def _reindex(self) -> None:
-        total = len(self._episodes)
-        for index, row in enumerate(self._rows):
-            row.set_index(index, total)
-
-    def _move(self, row: EpisodeRow, offset: int) -> None:
-        if row not in self._rows:
-            return
-        index = self._rows.index(row)
+    def _move(self, index: int, offset: int) -> None:
         target = index + offset
-        if not 0 <= target < len(self._rows):
+        if not 0 <= index < len(self._episodes) or not 0 <= target < len(self._episodes):
             return
-        self._rows[index], self._rows[target] = self._rows[target], self._rows[index]
         self._episodes[index], self._episodes[target] = self._episodes[target], self._episodes[index]
-        self.episode_layout.removeWidget(row)
-        self.episode_layout.insertWidget(target, row)
-        self._reindex()
+        self.episode_list.refresh()
+        rect = self.episode_list.slot_rect(target)
+        self.episode_scroll.ensureVisible(0, rect.center().y(), 0, rect.height() // 2 + EpisodeList.SPACING)
         self._render_order_bar()
 
     def _order_changed(self) -> bool:
