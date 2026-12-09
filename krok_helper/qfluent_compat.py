@@ -10,6 +10,7 @@ from qfluentwidgets import Dialog
 
 
 _PATCH_MARKER = "_krok_menu_lifetime_safe"
+_POPUP_DWM_PATCH_MARKER = "_krok_popup_dwm_clean"
 _TOOLTIP_PATCH_MARKER = "_krok_parentless_tooltip"
 _TOOLTIP_SHADOW_PATCH_MARKER = "_krok_slim_tooltip_shadow"
 _FLUENT_TOOLTIP_FILTER_ATTRIBUTE = "_strange_uta_game_fluent_tooltip_filter"
@@ -174,6 +175,44 @@ def apply_qfluent_menu_lifetime_patch() -> None:
     setattr(_update_menu_viewport_if_alive, _PATCH_MARKER, True)
     setattr(_update_menu_viewport_if_alive, "_krok_original", original)
     MenuAnimationManager._updateMenuViewport = _update_menu_viewport_if_alive
+
+
+def apply_qfluent_popup_dwm_patch() -> None:
+    """Remove the Windows 11 DWM outer border drawn around translucent Fluent popups.
+
+    ``CalendarView``, ``PickerPanel`` and ``RoundMenu`` use ``WA_TranslucentBackground``
+    with outer margins reserved for their drop shadow.  On Windows 11, DWM rounds the
+    outer top-level popup HWND and strokes a visible 1 px gray frame around that
+    transparent margin unless ``DWMWCP_DONOTROUND`` / ``DWMWA_COLOR_NONE`` is set.
+    """
+
+    from PyQt6.QtWidgets import QStyleFactory
+    from qfluentwidgets.components.date_time.calendar_view import CalendarView
+    from qfluentwidgets.components.date_time.picker_base import PickerPanel
+    from qfluentwidgets.components.widgets.menu import RoundMenu
+
+    from krok_helper import ui_kit
+
+    for cls, force_fusion in ((CalendarView, True), (PickerPanel, True), (RoundMenu, False)):
+        current_show = cls.showEvent
+        if getattr(current_show, _POPUP_DWM_PATCH_MARKER, False):
+            continue
+
+        def _make_show(original, use_fusion: bool):
+            def _clean_popup_show(self, event) -> None:
+                if use_fusion and not getattr(self, "_krok_fusion_applied", False):
+                    fusion = QStyleFactory.create("fusion")
+                    if fusion is not None:
+                        self.setStyle(fusion)
+                    self._krok_fusion_applied = True
+                original(self, event)
+                ui_kit.disable_dwm_popup_frame(self)
+
+            setattr(_clean_popup_show, _POPUP_DWM_PATCH_MARKER, True)
+            setattr(_clean_popup_show, "_krok_original", original)
+            return _clean_popup_show
+
+        cls.showEvent = _make_show(current_show, force_fusion)
 
 
 def apply_qfluent_tooltip_parent_patch() -> None:

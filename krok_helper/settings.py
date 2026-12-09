@@ -164,6 +164,10 @@ class AppSettings:
     # （阈值、最短静音时长、保留余量）与输出目录/格式。
     audio_merge: dict = field(default_factory=dict)
 
+    # ── 「B 站投稿」模块（bilibili_publish）的设置 namespace ──
+    # 保存上次选择的分区、钉住的常用标签、标题模板（含自动填入配置）与简介/动态模板。
+    bilibili_publish: dict = field(default_factory=dict)
+
 
 # settings.json 解析失败时，``load_app_settings`` 会把坏文件备份并把备份路径
 # 记到这里。GUI 在主窗口起来后调 :func:`consume_corruption_backup` 取走（同时清零）
@@ -504,6 +508,7 @@ def _settings_from_payload(payload: dict) -> AppSettings:
         subtitle_render=_safe_dict(payload.get("subtitle_render")),
         pymss=_safe_dict(payload.get("pymss")),
         audio_merge=_safe_dict(payload.get("audio_merge")),
+        bilibili_publish=_safe_dict(payload.get("bilibili_publish")),
     )
 
 
@@ -520,6 +525,7 @@ MODULE_NAMESPACE_FIELDS = (
     "lyrics_timing_singers",
     "lyrics_timing_network_dictionary",
     "subtitle_render",
+    "bilibili_publish",
 )
 
 

@@ -38,7 +38,26 @@ from .qt_ui_font import apply_windows_ui_font_hinting, windows_ui_font
 
 #: Win11 圆角策略：下拉菜单自绘边框，交给 DWM 会多一层描边。
 DWMWA_WINDOW_CORNER_PREFERENCE = 33
+DWMWA_BORDER_COLOR = 34
 DWMWCP_DONOTROUND = 1
+DWMWA_COLOR_NONE = 0xFFFFFFFE
+
+
+def disable_dwm_popup_frame(widget: QWidget) -> None:
+    """Suppress Windows 11 DWM rounded corners and outer border on translucent popups."""
+
+    if sys.platform != "win32":
+        return
+    try:
+        hwnd = int(widget.winId())
+        dwm = ctypes.windll.dwmapi.DwmSetWindowAttribute
+        preference = ctypes.c_int(DWMWCP_DONOTROUND)
+        dwm(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, ctypes.byref(preference), ctypes.sizeof(preference))
+        border_none = ctypes.c_uint(DWMWA_COLOR_NONE)
+        dwm(hwnd, DWMWA_BORDER_COLOR, ctypes.byref(border_none), ctypes.sizeof(border_none))
+    except Exception:
+        pass
+
 
 __all__ = [
     "apply_card_shadow",
@@ -50,6 +69,7 @@ __all__ = [
     "combo_box_view_qss",
     "ControlBar",
     "DEFAULT_UI_FONT_FAMILIES",
+    "disable_dwm_popup_frame",
     "ElidedLabel",
     "build_app_ui_font",
     "configure_korean_font_fallback",
@@ -313,16 +333,7 @@ class WhiteComboBoxMenu(ComboBoxMenu):
 
     def showEvent(self, event) -> None:  # noqa: N802
         super().showEvent(event)
-        try:
-            preference = ctypes.c_int(DWMWCP_DONOTROUND)
-            ctypes.windll.dwmapi.DwmSetWindowAttribute(
-                int(self.winId()),
-                DWMWA_WINDOW_CORNER_PREFERENCE,
-                ctypes.byref(preference),
-                ctypes.sizeof(preference),
-            )
-        except Exception:
-            pass
+        disable_dwm_popup_frame(self)
 
     def exec(self, pos, ani=True, aniType=MenuAnimationType.DROP_DOWN):
         self.view.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)

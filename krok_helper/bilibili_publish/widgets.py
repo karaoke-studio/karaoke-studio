@@ -10,7 +10,7 @@ import time
 from pathlib import Path
 from typing import Iterable, Sequence
 
-from PyQt6.QtCore import QEvent, QPointF, QRectF, QSize, Qt, QTimer, pyqtSignal as Signal
+from PyQt6.QtCore import QEvent, QObject, QPoint, QPointF, QRect, QRectF, QSize, Qt, QTimer, pyqtSignal as Signal
 from PyQt6.QtGui import QColor, QFont, QFontMetrics, QPainter, QPainterPath, QPen, QPixmap
 from PyQt6.QtWidgets import (
     QAbstractButton,
@@ -19,6 +19,9 @@ from PyQt6.QtWidgets import (
     QFrame,
     QHBoxLayout,
     QLabel,
+    QLayout,
+    QLayoutItem,
+    QLineEdit,
     QPushButton,
     QSizePolicy,
     QVBoxLayout,
@@ -34,10 +37,12 @@ from qfluentwidgets import (
     ProgressBar,
     PushButton,
     StrongBodyLabel,
+    TimePicker,
     ToolButton,
     TransparentPushButton,
     TransparentToolButton,
 )
+from qfluentwidgets.components.date_time.picker_base import PickerPanel
 
 from krok_helper.localization import bind_text, tr
 
@@ -157,6 +162,7 @@ def caption(source: str, parent: QWidget | None = None, **values) -> CaptionLabe
 
 def field_label(source: str, parent: QWidget | None = None) -> BodyLabel:
     label = BodyLabel(parent)
+    label.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
     bind_text(label.setText, CONTEXT, source)
     themed(label, lambda: f"color: {palette().text_secondary}; background: transparent;")
     return label
@@ -539,51 +545,472 @@ class CoverView(_Clickable, QWidget):
             self.imageDropped.emit(files[0])
 
 
-class _Chip(QFrame):
+class _InlineTagFlowLayout(QLayout):
+    """Flow layout for the tag input box; the trailing line edit stretches to fill its row."""
+
+    def __init__(self, parent: QWidget | None = None, *, h_spacing: int = 6, v_spacing: int = 5) -> None:
+        super().__init__(parent)
+        self._items: list[QLayoutItem] = []
+        self._h_spacing = h_spacing
+        self._v_spacing = v_spacing
+        self._min_stretch_width = 130
+        self._stretch_widget: QWidget | None = None
+
+    def set_stretch_widget(self, widget: QWidget | None) -> None:
+        self._stretch_widget = widget
+
+    def addItem(self, item: QLayoutItem) -> None:  # noqa: N802
+        self._items.append(item)
+
+    def count(self) -> int:
+        return len(self._items)
+
+    def itemAt(self, index: int) -> QLayoutItem | None:  # noqa: N802
+        return self._items[index] if 0 <= index < len(self._items) else None
+
+    def takeAt(self, index: int) -> QLayoutItem | None:  # noqa: N802
+        return self._items.pop(index) if 0 <= index < len(self._items) else None
+
+    def expandingDirections(self) -> Qt.Orientation:  # noqa: N802
+        return Qt.Orientation(0)
+
+    def hasHeightForWidth(self) -> bool:  # noqa: N802
+        return True
+
+    def heightForWidth(self, width: int) -> int:  # noqa: N802
+        return self._do_layout(QRect(0, 0, width, 0), test_only=True)
+
+    def setGeometry(self, rect: QRect) -> None:  # noqa: N802
+        super().setGeometry(rect)
+        self._do_layout(rect, test_only=False)
+
+    def sizeHint(self) -> QSize:  # noqa: N802
+        return self.minimumSize()
+
+    def minimumSize(self) -> QSize:  # noqa: N802
+        margins = self.contentsMargins()
+        line_h = 23
+        for item in self._items:
+            if item.widget() is None or not item.widget().isHidden():
+                line_h = max(line_h, item.sizeHint().height())
+        return QSize(margins.left() + margins.right() + self._min_stretch_width,
+                     margins.top() + margins.bottom() + line_h)
+
+    def _do_layout(self, rect: QRect, *, test_only: bool) -> int:
+        margins = self.contentsMargins()
+        effective = rect.adjusted(margins.left(), margins.top(), -margins.right(), -margins.bottom())
+        x = effective.x()
+        y = effective.y()
+        line_height = 0
+        row_items: list[tuple[QLayoutItem, int, int, int]] = []
+
+        def flush_row() -> None:
+            if test_only:
+                return
+            for item, ix, iw, ih in row_items:
+                iy = y + max(0, (line_height - ih) // 2)
+                item.setGeometry(QRect(ix, iy, iw, ih))
+
+        for item in self._items:
+            widget = item.widget()
+            if widget is not None and widget.isHidden():
+                continue
+            hint = item.sizeHint()
+            ih = max(23, hint.height())
+            if widget is self._stretch_widget:
+                remaining = effective.right() - x + 1
+                if x > effective.x() and remaining < self._min_stretch_width:
+                    flush_row()
+                    row_items.clear()
+                    x = effective.x()
+                    y += line_height + self._v_spacing
+                    line_height = 0
+                    remaining = effective.width()
+                iw = max(self._min_stretch_width, remaining)
+                line_height = max(line_height, ih)
+                row_items.append((item, x, iw, ih))
+                x += iw + self._h_spacing
+            else:
+                iw = min(hint.width(), effective.width()) if effective.width() > 0 else hint.width()
+                if x > effective.x() and x + iw - 1 > effective.right():
+                    flush_row()
+                    row_items.clear()
+                    x = effective.x()
+                    y += line_height + self._v_spacing
+                    line_height = 0
+                line_height = max(line_height, ih)
+                row_items.append((item, x, iw, ih))
+                x += iw + self._h_spacing
+
+        flush_row()
+        total_height = (y - rect.y()) + max(23, line_height) + margins.bottom()
+        return max(33, total_height)
+
+
+class _SelectedTagPill(QFrame):
+    """Inline selected tag pill inside the tag input box (``[ tag × ]``)."""
+
     removed = Signal(str)
 
     def __init__(self, text: str, parent: QWidget | None = None) -> None:
         super().__init__(parent)
-        self.setObjectName("PublishTagChip")
+        self.setObjectName("PublishSelectedTagPill")
         self.text = text
+        self.setFixedHeight(23)
         layout = QHBoxLayout(self)
-        layout.setContentsMargins(10, 2, 2, 2)
-        layout.setSpacing(0)
+        layout.setContentsMargins(8, 0, 3, 0)
+        layout.setSpacing(2)
+
         label = QLabel(text, self)
-        layout.addWidget(label)
-        close = TransparentToolButton(FIF.CLOSE, self)
-        close.setFixedSize(22, 22)
-        close.setIconSize(QSize(9, 9))
-        bind_text(close.setToolTip, CONTEXT, "移除")
-        close.clicked.connect(lambda: self.removed.emit(self.text))
-        layout.addWidget(close)
-        themed(self, lambda: (
-            f"#PublishTagChip {{ background: {tint(palette().accent_primary, 0.10)};"
-            f" border: 1px solid {tint(palette().accent_primary, 0.30)}; border-radius: 13px; }}"
-            f"#PublishTagChip QLabel {{ color: {palette().accent_hover}; background: transparent; }}"
-        ))
+        label.setAlignment(Qt.AlignmentFlag.AlignVCenter)
+        layout.addWidget(label, 0, Qt.AlignmentFlag.AlignVCenter)
+
+        self.close_button = QPushButton(self)
+        self.close_button.setObjectName("PublishSelectedTagClose")
+        self.close_button.setFixedSize(16, 16)
+        self.close_button.setIconSize(QSize(8, 8))
+        self.close_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.close_button.setFlat(True)
+        self.close_button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.close_button.setToolTip(_t("移除"))
+        self.close_button.clicked.connect(lambda: self.removed.emit(self.text))
+        layout.addWidget(self.close_button, 0, Qt.AlignmentFlag.AlignVCenter)
+
+        self.restyle()
+        themed(self, self._qss)
+
+    def _qss(self) -> str:
+        p = palette()
+        return (
+            f"#PublishSelectedTagPill {{ background: {p.accent_primary}; border: none; border-radius: 5px; }}"
+            "#PublishSelectedTagPill QLabel { color: #FFFFFF; background: transparent; font-size: 12px; }"
+            "#PublishSelectedTagClose { background: transparent; border: none; border-radius: 8px; padding: 0; }"
+            "#PublishSelectedTagClose:hover { background: rgba(255, 255, 255, 0.24); }"
+        )
+
+    def restyle(self) -> None:
+        self.close_button.setIcon(FIF.CLOSE.icon(color=QColor("#FFFFFF")))
+        self.close_button.setToolTip(_t("移除"))
+        self.setStyleSheet(self._qss())
 
 
-class TagEditor(QWidget):
-    """Tags as removable chips; type and press Enter (or a comma) to add one."""
+class _TagLineEdit(QLineEdit):
+    """Borderless text input living inline after the selected tag pills."""
 
-    tagsChanged = Signal()
+    backspaceOnEmpty = Signal()
+    focusChanged = Signal(bool)
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
-        self._tags: list[str] = []
+        self.setObjectName("PublishTagInlineInput")
+        self.setFrame(False)
+        self.setFixedHeight(23)
+        themed(self, lambda: (
+            f"#PublishTagInlineInput {{ background: transparent; border: none; padding: 0 4px;"
+            f" color: {palette().text_primary}; font-size: 14px; }}"
+        ))
+
+    def keyPressEvent(self, event) -> None:  # noqa: N802
+        if event.key() == Qt.Key.Key_Backspace and not self.text():
+            self.backspaceOnEmpty.emit()
+            return
+        super().keyPressEvent(event)
+
+    def focusInEvent(self, event) -> None:  # noqa: N802
+        super().focusInEvent(event)
+        self.focusChanged.emit(True)
+
+    def focusOutEvent(self, event) -> None:  # noqa: N802
+        super().focusOutEvent(event)
+        self.focusChanged.emit(False)
+
+
+class _TagInputBox(QFrame):
+    """Fluent-styled input container holding selected tag pills inline before the text input."""
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setObjectName("PublishTagInputBox")
+        self._focused = False
+        self.setMinimumHeight(33)
+        self.setCursor(Qt.CursorShape.IBeamCursor)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
+        self.flow = _InlineTagFlowLayout(self, h_spacing=6, v_spacing=4)
+        self.flow.setContentsMargins(6, 4, 6, 4)
+        self.input = _TagLineEdit(self)
+        self.input.focusChanged.connect(self._set_focused)
+        self.flow.set_stretch_widget(self.input)
+        self.flow.addWidget(self.input)
+        themed(self, self._qss)
+
+    def _set_focused(self, focused: bool) -> None:
+        if focused != self._focused:
+            self._focused = focused
+            self.setStyleSheet(self._qss())
+
+    def _qss(self) -> str:
+        p = palette()
+        if self._focused:
+            return (
+                f"#PublishTagInputBox {{ background: {p.input_bg}; border: 1px solid {p.input_border};"
+                f" border-bottom: 2px solid {p.accent_primary}; border-radius: 5px; }}"
+            )
+        return (
+            f"#PublishTagInputBox {{ background: {p.input_bg}; border: 1px solid {p.input_border};"
+            f" border-bottom: 1px solid {p.input_border_hover}; border-radius: 5px; }}"
+            f"#PublishTagInputBox:hover {{ border-color: {p.input_border_hover}; }}"
+        )
+
+    def mousePressEvent(self, event) -> None:  # noqa: N802
+        if event.button() == Qt.MouseButton.LeftButton:
+            self.input.setFocus()
+        super().mousePressEvent(event)
+
+    def restyle(self) -> None:
+        self.setStyleSheet(self._qss())
+
+
+class _PinToggleButton(QAbstractButton):
+    """Crisp custom-painted thumbtack button with unmistakable pinned vs unpinned states.
+
+    Pinned: upright, filled thumbtack inside a solid high-contrast circular badge.
+    Unpinned: tilted outline thumbtack with no badge fill.
+    """
+
+    def __init__(self, *, selected: bool = False, pinned: bool = False, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self._chip_selected = selected
+        self._hovered = False
+        self.setCheckable(True)
+        self.setChecked(pinned)
+        self.setFixedSize(20, 20)
+        self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+
+    def set_chip_selected(self, selected: bool) -> None:
+        self._chip_selected = selected
+        self.update()
+
+    def enterEvent(self, event) -> None:  # noqa: N802
+        self._hovered = True
+        self.update()
+        super().enterEvent(event)
+
+    def leaveEvent(self, event) -> None:  # noqa: N802
+        self._hovered = False
+        self.update()
+        super().leaveEvent(event)
+
+    def paintEvent(self, _event) -> None:  # noqa: N802
+        p = palette()
+        pinned = self.isChecked()
+        accent = QColor(p.accent_primary)
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        center = QPointF(self.width() / 2.0, self.height() / 2.0)
+
+        if pinned:
+            badge_bg = QColor("#FFFFFF") if self._chip_selected else QColor(accent)
+            if self._hovered:
+                badge_bg = QColor(255, 255, 255, 235) if self._chip_selected else QColor(p.accent_hover)
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(badge_bg)
+            painter.drawEllipse(center, 9.0, 9.0)
+
+            pin_color = accent if self._chip_selected else QColor("#FFFFFF")
+            painter.translate(center)
+            # Upright filled thumbtack: cap + waist + flare + needle
+            head = QPainterPath()
+            head.moveTo(-3.2, -4.6)
+            head.lineTo(3.2, -4.6)
+            head.lineTo(3.2, -3.2)
+            head.lineTo(2.0, -3.2)
+            head.lineTo(2.4, 0.2)
+            head.lineTo(3.8, 1.4)
+            head.lineTo(-3.8, 1.4)
+            head.lineTo(-2.4, 0.2)
+            head.lineTo(-2.0, -3.2)
+            head.lineTo(-3.2, -3.2)
+            head.closeSubpath()
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(pin_color)
+            painter.drawPath(head)
+            pen = QPen(pin_color, 1.5, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap)
+            painter.setPen(pen)
+            painter.drawLine(QPointF(0.0, 1.2), QPointF(0.0, 5.2))
+        else:
+            if self._hovered:
+                hover_bg = QColor(255, 255, 255, 45) if self._chip_selected else QColor(accent.red(), accent.green(), accent.blue(), 26)
+                painter.setPen(Qt.PenStyle.NoPen)
+                painter.setBrush(hover_bg)
+                painter.drawEllipse(center, 9.0, 9.0)
+            outline = (
+                QColor(255, 255, 255, 220 if self._hovered else 155)
+                if self._chip_selected
+                else (accent if self._hovered else QColor(p.text_hint))
+            )
+            painter.translate(center)
+            painter.rotate(38.0)
+            pen = QPen(outline, 1.3, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin)
+            painter.setPen(pen)
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            body = QPainterPath()
+            body.moveTo(-2.8, -4.4)
+            body.lineTo(2.8, -4.4)
+            body.moveTo(-1.8, -4.4)
+            body.lineTo(-2.2, 0.0)
+            body.lineTo(-3.4, 1.3)
+            body.lineTo(3.4, 1.3)
+            body.lineTo(2.2, 0.0)
+            body.lineTo(1.8, -4.4)
+            painter.drawPath(body)
+            painter.drawLine(QPointF(0.0, 1.4), QPointF(0.0, 5.0))
+        painter.end()
+
+
+class _PoolTagChip(QFrame):
+    """Selectable + pinnable tag pill in the bar below the input box.
+
+    Clicking the chip toggles whether the tag is selected (imported into this
+    upload); clicking the left pin icon toggles persistence across restarts.
+    """
+
+    toggled = Signal(str)
+    pinToggled = Signal(str, bool)
+    dismissed = Signal(str)
+
+    def __init__(
+        self,
+        text: str,
+        *,
+        selected: bool = False,
+        pinned: bool = False,
+        parent: QWidget | None = None,
+    ) -> None:
+        super().__init__(parent)
+        self.setObjectName("PublishTagChip")
+        self.text = text
+        self.selected = selected
+        self.pinned = pinned
+        self.setFixedHeight(28)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+
+        layout = QHBoxLayout(self)
+        show_dismiss = not pinned and not selected
+        layout.setContentsMargins(4, 2, 4 if show_dismiss else 10, 2)
+        layout.setSpacing(5)
+
+        self.pin_button = _PinToggleButton(selected=selected, pinned=pinned, parent=self)
+        self.pin_button.clicked.connect(self._on_pin_clicked)
+        layout.addWidget(self.pin_button, 0, Qt.AlignmentFlag.AlignVCenter)
+
+        self.label = QLabel(text, self)
+        self.label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+        layout.addWidget(self.label, 0, Qt.AlignmentFlag.AlignVCenter)
+
+        self.dismiss_button: QPushButton | None = None
+        if show_dismiss:
+            btn = QPushButton(self)
+            btn.setObjectName("PublishTagDismissButton")
+            btn.setFixedSize(16, 16)
+            btn.setIconSize(QSize(8, 8))
+            btn.setFlat(True)
+            btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+            btn.setCursor(Qt.CursorShape.PointingHandCursor)
+            btn.clicked.connect(lambda: self.dismissed.emit(self.text))
+            layout.addWidget(btn, 0, Qt.AlignmentFlag.AlignVCenter)
+            self.dismiss_button = btn
+
+        self.restyle()
+        themed(self, self._qss)
+
+    def _on_pin_clicked(self, checked: bool) -> None:
+        self.pinned = bool(checked)
+        self.restyle()
+        self.pinToggled.emit(self.text, self.pinned)
+
+    def mouseReleaseEvent(self, event) -> None:  # noqa: N802
+        pos = event.position().toPoint()
+        if event.button() == Qt.MouseButton.LeftButton and self.rect().contains(pos):
+            hit_pin = self.pin_button.geometry().contains(pos)
+            hit_dismiss = self.dismiss_button is not None and self.dismiss_button.geometry().contains(pos)
+            if not hit_pin and not hit_dismiss:
+                self.toggled.emit(self.text)
+                event.accept()
+                return
+        super().mouseReleaseEvent(event)
+
+    def _qss(self) -> str:
+        p = palette()
+        if self.selected:
+            return (
+                f"#PublishTagChip {{ background: {p.accent_primary};"
+                f" border: 1px solid {p.accent_primary}; border-radius: 6px; }}"
+                f"#PublishTagChip:hover {{ background: {p.accent_hover}; border-color: {p.accent_hover}; }}"
+                "#PublishTagChip QLabel { color: #FFFFFF; background: transparent; font-size: 13px; }"
+            )
+        if self.pinned:
+            return (
+                f"#PublishTagChip {{ background: {tint(p.accent_primary, 0.06)};"
+                f" border: 1px solid {tint(p.accent_primary, 0.42)}; border-radius: 6px; }}"
+                f"#PublishTagChip:hover {{ border-color: {p.accent_primary}; background: {tint(p.accent_primary, 0.12)}; }}"
+                f"#PublishTagChip QLabel {{ color: {p.text_primary}; background: transparent; font-size: 13px; }}"
+            )
+        return (
+            f"#PublishTagChip {{ background: {p.table_header_bg};"
+            f" border: 1px dashed {p.card_border}; border-radius: 6px; }}"
+            f"#PublishTagChip:hover {{ border-color: {p.accent_primary}; background: {tint(p.accent_primary, 0.06)}; }}"
+            f"#PublishTagChip QLabel {{ color: {p.text_secondary}; background: transparent; font-size: 13px; }}"
+            "#PublishTagDismissButton { background: transparent; border: none; border-radius: 8px; padding: 0; }"
+            f"#PublishTagDismissButton:hover {{ background: {tint(p.text_hint, 0.18)}; }}"
+        )
+
+    def restyle(self) -> None:
+        p = palette()
+        self.pin_button.set_chip_selected(self.selected)
+        self.pin_button.setToolTip(_t("已钉住，点击取消钉住") if self.pinned else _t("钉住标签，下次自动保留"))
+        if self.dismiss_button is not None:
+            self.dismiss_button.setIcon(FIF.CLOSE.icon(color=QColor(p.text_hint)))
+            self.dismiss_button.setToolTip(_t("移除"))
+        self.setToolTip(_t("点击取消选择") if self.selected else _t("点击导入到本次投稿"))
+        self.setStyleSheet(self._qss())
+
+
+class TagEditor(QWidget):
+    """Bilibili-style inline tag input box + selectable/pinnable tag bar below."""
+
+    tagsChanged = Signal()
+    pinnedTagsChanged = Signal(list)
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self._tags: list[str] = []  # selected tags imported into this upload
+        self._pinned: list[str] = []  # persisted pinned tags
+        self._pool_order: list[str] = []  # stable display order in the bottom tag bar
+        self._selected_pills: list[_SelectedTagPill] = []
+        self._chip_widgets: list[_PoolTagChip] = []
+
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(8)
+
         row = QHBoxLayout()
-        row.setSpacing(8)
-        self.input = LineEdit(self)
+        row.setContentsMargins(0, 0, 0, 0)
+        row.setSpacing(10)
+        self.input_box = _TagInputBox(self)
+        self.input = self.input_box.input
         self.input.returnPressed.connect(self._commit_input)
         self.input.textEdited.connect(self._on_text_edited)
-        row.addWidget(self.input, 1)
+        self.input.backspaceOnEmpty.connect(self._remove_last_selected)
+        row.addWidget(self.input_box, 1)
+
         self.counter = CaptionLabel(self)
-        row.addWidget(self.counter, 0, Qt.AlignmentFlag.AlignVCenter)
+        self.counter.setFixedHeight(33)
+        self.counter.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        detach_fluent(self.counter)
+        row.addWidget(self.counter, 0, Qt.AlignmentFlag.AlignTop)
         layout.addLayout(row)
+
         self._chips_host = QWidget(self)
         self._chips = FlowLayout(self._chips_host, needAni=False)
         self._chips.setContentsMargins(0, 0, 0, 0)
@@ -593,7 +1020,7 @@ class TagEditor(QWidget):
         self._render()
 
     def tags(self) -> list[str]:
-        """Committed chips plus whatever is still typed in the box."""
+        """Selected tags plus whatever is still typed in the box."""
 
         tags = list(self._tags)
         for tag in split_tags(self.input.text()):
@@ -601,12 +1028,99 @@ class TagEditor(QWidget):
                 tags.append(tag)
         return tags
 
+    def pinned_tags(self) -> list[str]:
+        return list(self._pinned)
+
+    def pool_tags(self) -> list[str]:
+        """All tags shown in the bottom selector bar in stable order."""
+
+        pool: list[str] = []
+        for tag in (*self._pool_order, *self._pinned, *self._tags):
+            if tag and tag not in pool:
+                pool.append(tag)
+        return pool
+
+    def _ensure_in_pool(self, tag: str) -> None:
+        if tag and tag not in self._pool_order:
+            self._pool_order.append(tag)
+
+    def set_pinned_tags(self, tags: Sequence[str], *, apply_to_current: bool = False) -> None:
+        cleaned: list[str] = []
+        for tag in tags:
+            text = str(tag).strip()
+            if text and text not in cleaned:
+                cleaned.append(text)
+                if len(cleaned) >= TAG_MAX_COUNT:
+                    break
+        self._pinned = cleaned
+        for tag in self._pinned:
+            self._ensure_in_pool(tag)
+        changed = False
+        if apply_to_current:
+            for tag in self._pinned:
+                if tag not in self._tags and len(self._tags) < TAG_MAX_COUNT:
+                    self._tags.append(tag)
+                    changed = True
+        self._render()
+        if changed:
+            self.tagsChanged.emit()
+
+    def toggle_select(self, tag: str) -> bool:
+        """Toggle whether ``tag`` is imported into this upload. Returns the new selected state."""
+
+        tag = tag.strip()
+        if not tag:
+            return False
+        self._ensure_in_pool(tag)
+        if tag in self._tags:
+            self._tags.remove(tag)
+            self._render()
+            self.tagsChanged.emit()
+            return False
+        if len(self._tags) >= TAG_MAX_COUNT:
+            return False
+        self._tags.append(tag)
+        self._render()
+        self.tagsChanged.emit()
+        return True
+
+    def toggle_pin(self, tag: str, pinned: bool) -> None:
+        """Toggle persistence for ``tag`` without deleting it from the current tag bar."""
+
+        tag = tag.strip()
+        if not tag:
+            return
+        self._ensure_in_pool(tag)
+        if pinned:
+            if tag not in self._pinned:
+                if len(self._pinned) >= TAG_MAX_COUNT:
+                    self._render()
+                    return
+                self._pinned.append(tag)
+        elif tag in self._pinned:
+            self._pinned.remove(tag)
+        else:
+            return
+        self._render()
+        self.pinnedTagsChanged.emit(list(self._pinned))
+
     def set_tags(self, tags: Sequence[str]) -> None:
         self._tags = []
+        self._pool_order = list(self._pinned)
         for tag in tags:
             tag = tag.strip()
-            if tag and tag not in self._tags:
+            if tag and tag not in self._tags and len(self._tags) < TAG_MAX_COUNT:
                 self._tags.append(tag)
+                self._ensure_in_pool(tag)
+        self.input.clear()
+        self._render()
+        self.tagsChanged.emit()
+
+    def reset_for_new_compose(self) -> None:
+        """Clear selected and temporary tags while keeping pinned tags unselected in the bar."""
+
+        self._tags = []
+        self._pool_order = list(self._pinned)
         self.input.clear()
         self._render()
         self.tagsChanged.emit()
@@ -616,6 +1130,7 @@ class TagEditor(QWidget):
         if not tag or tag in self._tags or len(self._tags) >= TAG_MAX_COUNT:
             return False
         self._tags.append(tag)
+        self._ensure_in_pool(tag)
         self._render()
         self.tagsChanged.emit()
         return True
@@ -626,11 +1141,32 @@ class TagEditor(QWidget):
     def retranslate(self) -> None:
         self._render()
 
-    def _remove(self, tag: str) -> None:
+    def restyle(self) -> None:
+        self.input_box.restyle()
+        for pill in self._selected_pills:
+            pill.restyle()
+        for chip in self._chip_widgets:
+            chip.restyle()
+        self.counter.setStyleSheet(f"color: {palette().text_hint}; background: transparent;")
+
+    def _dismiss_from_pool(self, tag: str) -> None:
+        if tag in self._pinned or tag in self._tags:
+            return
+        if tag in self._pool_order:
+            self._pool_order.remove(tag)
+            self._render()
+
+    def _deselect_from_box(self, tag: str) -> None:
         if tag in self._tags:
             self._tags.remove(tag)
+            if tag not in self._pinned and tag in self._pool_order:
+                self._pool_order.remove(tag)
             self._render()
             self.tagsChanged.emit()
+
+    def _remove_last_selected(self) -> None:
+        if self._tags:
+            self._deselect_from_box(self._tags[-1])
 
     def _on_text_edited(self, text: str) -> None:
         if any(separator in text for separator in TAG_SEPARATORS):
@@ -646,12 +1182,46 @@ class TagEditor(QWidget):
         self.input.clear()
 
     def _render(self) -> None:
-        self._chips.takeAllWidgets()
+        # 1. Inline selected pills inside the top input box
+        flow = self.input_box.flow
+        while flow.count():
+            item = flow.takeAt(0)
+            widget = item.widget() if item is not None else None
+            if widget is not None and widget is not self.input:
+                widget.hide()
+                widget.deleteLater()
+        self._selected_pills = []
         for tag in self._tags:
-            chip = _Chip(tag, self._chips_host)
-            chip.removed.connect(self._remove)
+            pill = _SelectedTagPill(tag, self.input_box)
+            pill.removed.connect(self._deselect_from_box)
+            flow.addWidget(pill)
+            self._selected_pills.append(pill)
+        flow.addWidget(self.input)
+        flow.invalidate()
+        self.input_box.updateGeometry()
+
+        # 2. Bottom selectable + pinnable tag bar
+        for old in self._chip_widgets:
+            old.hide()
+        self._chips.takeAllWidgets()
+        self._chip_widgets = []
+        selected_set = set(self._tags)
+        pinned_set = set(self._pinned)
+        pool = self.pool_tags()
+        for tag in pool:
+            chip = _PoolTagChip(
+                tag,
+                selected=tag in selected_set,
+                pinned=tag in pinned_set,
+                parent=self._chips_host,
+            )
+            chip.toggled.connect(self.toggle_select)
+            chip.pinToggled.connect(self.toggle_pin)
+            chip.dismissed.connect(self._dismiss_from_pool)
             self._chips.addWidget(chip)
-        self._chips_host.setVisible(bool(self._tags))
+            self._chip_widgets.append(chip)
+        self._chips_host.setVisible(bool(pool))
+
         full = len(self._tags) >= TAG_MAX_COUNT
         self.input.setEnabled(not full)
         self.input.setPlaceholderText(
@@ -661,19 +1231,90 @@ class TagEditor(QWidget):
         self.counter.setStyleSheet(f"color: {palette().text_hint}; background: transparent;")
 
 
+class AutoConfirmTimePicker(TimePicker):
+    """TimePicker whose popup applies the scrolled time when dismissed by clicking outside.
+
+    Clicking ✓ confirms as usual; clicking × or pressing Esc cancels without applying;
+    clicking anywhere outside the popup commits the currently scrolled time.
+    """
+
+    def _showPanel(self) -> None:  # noqa: N802
+        panel = PickerPanel(self)
+        for column in self.columns:
+            if column.isVisible():
+                panel.addColumn(column.items(), column.width(), column.align())
+
+        panel.setValue(self.panelInitialValue())
+        panel.setResetEnabled(self.isRestEnabled())
+        panel.setScrollButtonRepeatEnabled(self._isScrollButtonRepeatEnabled)
+        panel.setSelectedBackgroundColor(
+            self.lightSelectedBackgroundColor, self.darkSelectedBackgroundColor
+        )
+
+        resolved = False
+
+        def mark_resolved(*_args) -> None:
+            nonlocal resolved
+            resolved = True
+
+        panel.yesButton.clicked.connect(mark_resolved)
+        panel.cancelButton.clicked.connect(mark_resolved)
+        panel.resetButton.clicked.connect(mark_resolved)
+        panel.confirmed.connect(mark_resolved)
+        panel.confirmed.connect(self._onConfirmed)
+        panel.resetted.connect(self.reset)
+        panel.columnValueChanged.connect(
+            lambda i, v: self._onColumnValueChanged(panel, i, v)
+        )
+
+        class _DismissFilter(QObject):
+            def eventFilter(self, obj, event) -> bool:  # noqa: N802
+                nonlocal resolved
+                if obj is panel:
+                    if event.type() == QEvent.Type.KeyPress and event.key() == Qt.Key.Key_Escape:
+                        resolved = True
+                    elif event.type() in (QEvent.Type.Hide, QEvent.Type.Close) and not resolved:
+                        resolved = True
+                        if panel.listWidgets and all(w.currentItem() is not None for w in panel.listWidgets):
+                            panel.confirmed.emit(panel.value())
+                return False
+
+        dismiss_filter = _DismissFilter(panel)
+        panel.installEventFilter(dismiss_filter)
+        panel._krok_dismiss_filter = dismiss_filter
+        self._active_panel = panel
+
+        w = panel.vBoxLayout.sizeHint().width() - self.width()
+        panel.exec(self.mapToGlobal(QPoint(-w // 2, -37 * 4)))
+
+
 class SuggestedTagButton(QPushButton):
-    def __init__(self, tag: str, parent: QWidget | None = None) -> None:
-        super().__init__(f"+ {tag}", parent)
+    def __init__(self, tag: str, *, selected: bool = False, parent: QWidget | None = None) -> None:
+        super().__init__(tag, parent)
         self.tag = tag
+        self.selected = selected
         self.setCursor(Qt.CursorShape.PointingHandCursor)
-        themed(self, lambda: (
+        self.setFixedHeight(28)
+        themed(self, self._qss)
+
+    def _qss(self) -> str:
+        p = palette()
+        if self.selected:
+            return (
+                "QPushButton {"
+                f" background: {p.accent_primary}; border: 1px solid {p.accent_primary};"
+                " border-radius: 6px; padding: 0 11px; color: #FFFFFF; font-size: 13px;"
+                "}"
+                f"QPushButton:hover {{ background: {p.accent_hover}; border-color: {p.accent_hover}; }}"
+            )
+        return (
             "QPushButton {"
-            f" background: transparent; border: 1px dashed {palette().input_border_hover};"
-            f" border-radius: 12px; padding: 3px 10px; color: {palette().text_secondary};"
+            f" background: {p.table_header_bg}; border: 1px solid {p.card_border};"
+            f" border-radius: 6px; padding: 0 11px; color: {p.text_secondary}; font-size: 13px;"
             "}"
-            f"QPushButton:hover {{ border-color: {palette().accent_primary}; color: {palette().accent_primary};"
-            f" background: {tint(palette().accent_primary, 0.06)}; }}"
-        ))
+            f"QPushButton:hover {{ border-color: {p.accent_primary}; color: {p.accent_primary};"
+            f" background: {tint(p.accent_primary, 0.06)}; }}"
+        )
 
 
 class _FilterChip(QAbstractButton):
