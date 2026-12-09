@@ -630,3 +630,75 @@ def test_middle_button_scrolls_lists_like_a_browser(page, monkeypatch) -> None:
     assert scroller.active
     mouse(QEvent.Type.MouseButtonPress, Qt.MouseButton.LeftButton)  # until the next click
     assert not scroller.active
+
+
+def test_collection_episodes_reorder_by_dragging(page) -> None:
+    from PyQt6.QtCore import QEvent, QPoint, QPointF, Qt
+    from PyQt6.QtGui import QKeyEvent, QMouseEvent
+
+    from krok_helper.bilibili_publish.api import CollectionEpisode
+
+    widget, _calls = page
+    panel = widget.collections_panel
+    widget._switch_mode("collections")
+    widget.resize(1200, 800)
+    widget.show()
+    panel._set_episodes([CollectionEpisode(i, f"t{i}", f"稿件{i}", i, f"BV{i}", 0, i) for i in range(1, 9)])
+    panel.detail.show()
+    QApplication.processEvents()
+    episodes = panel.episode_list
+
+    def mouse(kind, point: QPoint):
+        buttons = Qt.MouseButton.NoButton if kind == QEvent.Type.MouseButtonRelease else Qt.MouseButton.LeftButton
+        button = Qt.MouseButton.NoButton if kind == QEvent.Type.MouseMove else Qt.MouseButton.LeftButton
+        event = QMouseEvent(kind, QPointF(point), QPointF(episodes.mapToGlobal(point)), button, buttons,
+                            Qt.KeyboardModifier.NoModifier)
+        QApplication.sendEvent(episodes, event)
+
+    grab = episodes.slot_rect(1).center() - QPoint(200, 0)  # on the row's text, not a button
+    mouse(QEvent.Type.MouseButtonPress, grab)
+    mouse(QEvent.Type.MouseMove, grab + QPoint(0, 2))  # within the drag distance: still a click
+    assert not episodes.dragging
+    mouse(QEvent.Type.MouseMove, grab + QPoint(0, 3 * 55))
+    assert episodes.dragging and episodes._drag_target == 4
+    assert [episodes._shift_for(i) for i in range(6)] == [0, 0, -1, -1, -1, 0]
+    assert not episodes.grab().isNull()  # paints the lifted row and the gap
+    mouse(QEvent.Type.MouseButtonRelease, grab + QPoint(0, 3 * 55))
+    assert not episodes.dragging
+    assert [e.id for e in panel._episodes] == [1, 3, 4, 5, 2, 6, 7, 8]
+    assert panel.order_bar.isVisibleTo(panel)
+
+    mouse(QEvent.Type.MouseButtonPress, grab)
+    mouse(QEvent.Type.MouseMove, grab - QPoint(0, 60))
+    assert episodes._drag_target == 0
+    QApplication.sendEvent(episodes, QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_Escape, Qt.KeyboardModifier.NoModifier))
+    assert not episodes.dragging
+    mouse(QEvent.Type.MouseButtonRelease, grab - QPoint(0, 60))
+    assert [e.id for e in panel._episodes] == [1, 3, 4, 5, 2, 6, 7, 8]  # Esc put it back
+
+    panel._undo_order()
+    assert [e.id for e in panel._episodes] == list(range(1, 9)) and not panel.order_bar.isVisibleTo(panel)
+
+
+def test_dragging_near_the_list_edge_scrolls_it(page) -> None:
+    from PyQt6.QtCore import QPoint
+
+    from krok_helper.bilibili_publish.api import CollectionEpisode
+
+    widget, _calls = page
+    panel = widget.collections_panel
+    widget._switch_mode("collections")
+    widget.resize(1200, 800)
+    widget.show()
+    panel._set_episodes([CollectionEpisode(i, f"t{i}", f"稿件{i}", i, f"BV{i}", 0, i) for i in range(1, 100)])
+    panel.detail.show()
+    QApplication.processEvents()
+    episodes = panel.episode_list
+    bar = panel.episode_scroll.verticalScrollBar()
+    viewport = panel.episode_scroll.viewport()
+    episodes._begin_drag(0, episodes.slot_rect(0).center(), viewport.mapToGlobal(QPoint(100, viewport.height() - 5)))
+    for _ in range(5):
+        episodes._drag_tick()
+    assert bar.value() > 0 and episodes._drag_target > 0
+    episodes._end_drag()
+    assert not episodes.dragging and episodes._drag_timer.isActive() is False

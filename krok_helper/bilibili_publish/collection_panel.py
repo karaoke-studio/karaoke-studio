@@ -9,9 +9,11 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable
 
-from PyQt6.QtCore import QEvent, QRect, QRectF, QSize, Qt, QTimer, pyqtSignal as Signal
+from PyQt6.QtCore import QEvent, QPoint, QRect, QRectF, QSize, Qt, QTimer, pyqtSignal as Signal
 from PyQt6.QtGui import QColor, QCursor, QFont, QFontMetrics, QImage, QPainter, QPixmap
 from PyQt6.QtWidgets import (
+    QAbstractScrollArea,
+    QApplication,
     QFileDialog,
     QFrame,
     QHBoxLayout,
@@ -405,6 +407,7 @@ class EpisodeList(QWidget):
     """
 
     actionTriggered = Signal(int, str)  # episode index, action key from _EPISODE_ACTIONS
+    moveRequested = Signal(int, int)  # an episode dragged from one index to another
 
     ROW_HEIGHT = 49
     SPACING = 6
@@ -412,6 +415,8 @@ class EpisodeList(QWidget):
     LOADING_SLOTS = 8
     BUTTON = 30
     BUTTON_GAP = 10
+    DRAG_EDGE = 48  # px from the viewport's top or bottom where a drag scrolls the list
+    DRAG_SCROLL = 0.5  # px per tick per px inside that edge
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -428,6 +433,16 @@ class EpisodeList(QWidget):
         self._tip_timer.setInterval(300)
         self._tip_timer.timeout.connect(self._show_tip)
         self._tip: ToolTip | None = None
+        # Dragging a row to reorder: the press that may become a drag, then the drag itself.
+        self._drag_press: tuple[int, QPoint] | None = None
+        self._drag_index = -1
+        self._drag_target = -1
+        self._drag_grab = 0  # px from the dragged row's top to the pointer
+        self._drag_pointer = QPoint()  # global position
+        self._shifts: dict[int, float] = {}  # rows gliding aside, current offset in px
+        self._drag_timer = QTimer(self)
+        self._drag_timer.setInterval(16)
+        self._drag_timer.timeout.connect(self._drag_tick)
         self.empty: QWidget | None = None
         self.setMouseTracking(True)
         # Opaque: the parents (the card and its shadow backdrop) need not repaint under the list
@@ -442,6 +457,7 @@ class EpisodeList(QWidget):
         self._episodes = episodes
         self._skeletons = 0 if episodes else max(0, skeletons)
         self._pressed = None
+        self._end_drag()
         self._hide_tip()
         count = len(self._episodes) or self._skeletons
         if count:
@@ -519,6 +535,12 @@ class EpisodeList(QWidget):
         self._hide_tip()
         if hover[1]:
             self._tip_timer.start()
+        if self.dragging:
+            return
+        if hover[0] >= 0 and hover[1] in ("", "title") and len(self._episodes) > 1:
+            self.setCursor(Qt.CursorShape.OpenHandCursor)  # the row body can be dragged
+        else:
+            self.unsetCursor()
 
     def _update_hover(self) -> None:
         if self.underMouse():
@@ -527,7 +549,16 @@ class EpisodeList(QWidget):
             self._set_hover((-1, ""))
 
     def mouseMoveEvent(self, event) -> None:  # noqa: N802
-        self._set_hover(self._hit(event.position().toPoint()))
+        pos = event.position().toPoint()
+        if self.dragging:
+            self._drag_pointer = event.globalPosition().toPoint()
+            self._update_drag()
+            return
+        if self._drag_press is not None and (
+                (pos - self._drag_press[1]).manhattanLength() >= QApplication.startDragDistance()):
+            self._begin_drag(self._drag_press[0], self._drag_press[1], event.globalPosition().toPoint())
+            return
+        self._set_hover(self._hit(pos))
         super().mouseMoveEvent(event)
 
     def leaveEvent(self, event) -> None:  # noqa: N802
@@ -541,9 +572,18 @@ class EpisodeList(QWidget):
             self._hide_tip()
             self.update(self.slot_rect(hit[0]))
             return
+        if (event.button() == Qt.MouseButton.LeftButton and hit[0] >= 0 and hit[1] in ("", "title")
+                and len(self._episodes) > 1):
+            self._drag_press = (hit[0], event.position().toPoint())
+            return
         super().mousePressEvent(event)
 
     def mouseReleaseEvent(self, event) -> None:  # noqa: N802
+        self._drag_press = None
+        if self.dragging:
+            if event.button() == Qt.MouseButton.LeftButton:
+                self._finish_drag()
+            return
         pressed, self._pressed = self._pressed, None
         if pressed is None:
             super().mouseReleaseEvent(event)
@@ -552,9 +592,18 @@ class EpisodeList(QWidget):
         if self._hit(event.position().toPoint()) == pressed:
             self.trigger(*pressed)
 
+    def keyPressEvent(self, event) -> None:  # noqa: N802
+        if self.dragging and event.key() == Qt.Key.Key_Escape:
+            self._end_drag()  # put the row back
+            return
+        super().keyPressEvent(event)
+
     def moveEvent(self, event) -> None:  # noqa: N802 - the scroll area moves us when scrolling
         super().moveEvent(event)
-        self._update_hover()
+        if self.dragging:
+            self._update_drag()  # the pointer stays put while the rows move under it
+        else:
+            self._update_hover()
 
     def resizeEvent(self, event) -> None:  # noqa: N802
         super().resizeEvent(event)
@@ -565,6 +614,95 @@ class EpisodeList(QWidget):
         super().hideEvent(event)
         self._pulse.stop()
         self._hide_tip()
+        self._end_drag()
+
+    # -- drag to reorder -----------------------------------------------------------------------
+
+    @property
+    def dragging(self) -> bool:
+        return self._drag_index >= 0
+
+    def _begin_drag(self, index: int, press: QPoint, pointer: QPoint) -> None:
+        self._drag_press = None
+        self._drag_index = self._drag_target = index
+        self._drag_grab = press.y() - self.slot_rect(index).y()
+        self._drag_pointer = pointer
+        self._shifts = {}
+        self._set_hover((-1, ""))
+        self.setCursor(Qt.CursorShape.ClosedHandCursor)
+        self.grabKeyboard()  # for Esc
+        self._drag_timer.start()
+        self._update_drag()
+
+    def _dragged_top(self) -> int:
+        top = self.mapFromGlobal(self._drag_pointer).y() - self._drag_grab
+        return max(0, min(top, (len(self._episodes) - 1) * self._stride()))
+
+    def _update_drag(self) -> None:
+        center = self._dragged_top() + self.ROW_HEIGHT // 2
+        self._drag_target = max(0, min(len(self._episodes) - 1, center // self._stride()))
+        self.update()
+
+    def _shift_for(self, index: int) -> int:
+        """Where a row not being dragged goes while the dragged row hovers over ``_drag_target``."""
+
+        source, target = self._drag_index, self._drag_target
+        if source < index <= target:
+            return -1
+        if target <= index < source:
+            return 1
+        return 0
+
+    def _drag_tick(self) -> None:
+        if not self.dragging:
+            self._drag_timer.stop()
+            return
+        viewport = self.parentWidget()
+        area = viewport.parentWidget() if viewport is not None else None
+        if isinstance(area, QAbstractScrollArea):
+            pointer = self.mapFromGlobal(self._drag_pointer).y()
+            top = -self.y()
+            bottom = top + viewport.height()
+            if pointer < top + self.DRAG_EDGE:
+                step = -(top + self.DRAG_EDGE - pointer)
+            elif pointer > bottom - self.DRAG_EDGE:
+                step = pointer - (bottom - self.DRAG_EDGE)
+            else:
+                step = 0
+            if step:
+                bar = area.verticalScrollBar()
+                bar.setValue(bar.value() + round(max(-40, min(40, step * self.DRAG_SCROLL))) or (1 if step > 0 else -1))
+        stride = self._stride()
+        moving = False
+        for index in self._visible_rows(self.visibleRegion().boundingRect().adjusted(0, -stride, 0, stride)):
+            goal = self._shift_for(index) * stride
+            current = self._shifts.get(index, 0.0)
+            if abs(goal - current) < 0.5:
+                if current != goal:
+                    self._shifts[index] = goal
+                continue
+            self._shifts[index] = current + (goal - current) * 0.35
+            moving = True
+        if moving:
+            self.update()
+
+    def _finish_drag(self) -> None:
+        source, target = self._drag_index, self._drag_target
+        self._end_drag()
+        if 0 <= source != target >= 0:
+            self.moveRequested.emit(source, target)
+
+    def _end_drag(self) -> None:
+        self._drag_press = None
+        if not self.dragging:
+            return
+        self._drag_index = self._drag_target = -1
+        self._shifts = {}
+        self._drag_timer.stop()
+        self.releaseKeyboard()
+        self.unsetCursor()
+        self.update()
+        self._update_hover()
 
     def showEvent(self, event) -> None:  # noqa: N802
         super().showEvent(event)
@@ -640,8 +778,11 @@ class EpisodeList(QWidget):
         rows = self._visible_rows(clip)
         if self._episodes:
             fonts = {role: self._font(role) for role in ("title", "detail", "index")}
-            for index in rows:
-                self._paint_row(painter, index, p, fonts)
+            if self.dragging:
+                self._paint_drag(painter, clip, p, fonts)
+            else:
+                for index in rows:
+                    self._paint_row(painter, index, p, fonts)
         else:
             self._paint_skeletons(painter, rows, p)
         painter.end()
@@ -651,10 +792,29 @@ class EpisodeList(QWidget):
         painter.setBrush(QColor(background))
         painter.drawRoundedRect(QRectF(row).adjusted(0.5, 0.5, -0.5, -0.5), 8, 8)
 
-    def _paint_row(self, painter: QPainter, index: int, p, fonts: dict[str, QFont]) -> None:
+    def _paint_drag(self, painter: QPainter, clip: QRect, p, fonts: dict[str, QFont]) -> None:
+        stride = self._stride()
+        for index in self._visible_rows(clip.adjusted(0, -stride, 0, stride)):
+            if index == self._drag_index:
+                continue
+            row = self.slot_rect(index).translated(0, round(self._shifts.get(index, 0.0)))
+            if row.intersects(clip):
+                self._paint_row(painter, index, p, fonts, rect=row, number=index + self._shift_for(index))
+        # The dragged row floats above the others, numbered where it would land.
+        row = self.slot_rect(self._drag_index)
+        row.moveTop(self._dragged_top())
+        painter.setPen(Qt.PenStyle.NoPen)
+        for spread, alpha in ((6, 10), (4, 14), (2, 20)):
+            painter.setBrush(QColor(16, 24, 40, alpha))
+            painter.drawRoundedRect(QRectF(row).adjusted(-spread, -spread + 3, spread, spread + 3),
+                                    8 + spread, 8 + spread)
+        self._paint_row(painter, self._drag_index, p, fonts, rect=row, number=self._drag_target, lifted=True)
+
+    def _paint_row(self, painter: QPainter, index: int, p, fonts: dict[str, QFont], *,
+                   rect: QRect | None = None, number: int | None = None, lifted: bool = False) -> None:
         episode = self._episodes[index]
-        row = self.slot_rect(index)
-        hovered = self._hover[0] == index
+        row = rect if rect is not None else self.slot_rect(index)
+        hovered = lifted or (not self.dragging and self._hover[0] == index)
         self._paint_card(painter, row, p.table_row_hover if hovered else p.card_bg, p)
 
         badge = QRect(row.x() + 10, row.center().y() - 11, 38, 24)
@@ -663,7 +823,7 @@ class EpisodeList(QWidget):
         painter.drawRoundedRect(QRectF(badge), 6, 6)
         painter.setFont(fonts["index"])
         painter.setPen(QColor(p.text_secondary))
-        painter.drawText(badge, Qt.AlignmentFlag.AlignCenter, str(index + 1))
+        painter.drawText(badge, Qt.AlignmentFlag.AlignCenter, str((index if number is None else number) + 1))
 
         title = episode.archive_title or episode.title
         detail = " · ".join(part for part in (episode.bvid, episode.title if episode.title != title else "") if part)
@@ -687,12 +847,14 @@ class EpisodeList(QWidget):
             button = self._button_rect(row, position)
             enabled = self.action_enabled(index, action)
             pressed = self._pressed == (index, action)
-            if enabled and (pressed or self._hover == (index, action)):
+            if enabled and not self.dragging and (pressed or self._hover == (index, action)):
                 # The same hover/press washes as Fluent's TransparentToolButton.
                 alpha = (11 if pressed else 15) if dark else (6 if pressed else 9)
                 painter.setPen(Qt.PenStyle.NoPen)
                 painter.setBrush(QColor(255, 255, 255, alpha) if dark else QColor(0, 0, 0, alpha))
                 painter.drawRoundedRect(QRectF(button), 5, 5)
+            if self.dragging:
+                enabled = True  # the buttons' states are about to change; don't flicker them
             painter.setOpacity(0.43 if not enabled else 0.63 if pressed else 1.0)
             painter.drawPixmap(QRect(button.center().x() - 7, button.center().y() - 7, 16, 16), self._icon(icon))
             painter.setOpacity(1.0)
@@ -913,6 +1075,7 @@ class CollectionsPanel(QWidget):
 
         self.episode_list = EpisodeList()
         self.episode_list.actionTriggered.connect(self._on_episode_action)
+        self.episode_list.moveRequested.connect(self._move_to)
         self.episode_list.setObjectName("PublishEpisodeList")
         self.episodes_empty = EmptyState(FIF.VIDEO, "合集里还没有稿件", "", self.episode_list)
         self.episode_list.empty = self.episodes_empty
@@ -1129,6 +1292,13 @@ class CollectionsPanel(QWidget):
             self._move(index, 1)
         elif action == "remove":
             self._remove(episode)
+
+    def _move_to(self, source: int, target: int) -> None:
+        if not 0 <= source < len(self._episodes) or not 0 <= target < len(self._episodes) or source == target:
+            return
+        self._episodes.insert(target, self._episodes.pop(source))
+        self.episode_list.refresh()
+        self._render_order_bar()
 
     def _move(self, index: int, offset: int) -> None:
         target = index + offset
