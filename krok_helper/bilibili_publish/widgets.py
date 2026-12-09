@@ -988,11 +988,12 @@ class ArchiveRow(QFrame):
         layout.setContentsMargins(12, 10, 12, 10)
         layout.setSpacing(14)
 
-        self.thumbnail = ArchiveThumbnail(archive.duration, self)
-        layout.addWidget(self.thumbnail, 0, Qt.AlignmentFlag.AlignVCenter)
+        # The cover sets the row's height; keep it about as tall as the text beside it.
+        self.thumbnail = ArchiveThumbnail(archive.duration, self, size=QSize(128, 80))
+        layout.addWidget(self.thumbnail, 0, Qt.AlignmentFlag.AlignTop)
 
         column = QVBoxLayout()
-        column.setSpacing(6)
+        column.setSpacing(4)
         self.title_label = StrongBodyLabel(archive.title, self)
         self.title_label.setWordWrap(True)
         self.title_label.setToolTip(archive.title)
@@ -1017,6 +1018,7 @@ class ArchiveRow(QFrame):
         self.reason_label.setStyleSheet(f"color: {KIND_COLORS[ARCHIVE_KIND_REJECTED]}; background: transparent;")
         self.reason_label.setVisible(bool(archive.reject_reason))
         column.addWidget(self.reason_label)
+        column.addStretch(1)  # the numbers line up with the bottom of the cover
 
         stats = QHBoxLayout()
         stats.setSpacing(16)
@@ -1033,11 +1035,11 @@ class ArchiveRow(QFrame):
             stats.addWidget(widget)
         stats.addStretch(1)
         column.addLayout(stats)
-        column.addStretch(1)
         layout.addLayout(column, 1)
 
         actions = QVBoxLayout()
-        actions.setSpacing(6)
+        actions.setSpacing(4)
+        actions.addStretch(1)
         self.edit_button = PushButton(FIF.EDIT, "", self)
         self.edit_button.setEnabled(editable)
         self.edit_button.clicked.connect(self.editRequested.emit)
