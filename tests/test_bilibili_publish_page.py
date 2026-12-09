@@ -1489,3 +1489,161 @@ def test_workflow_reset_restores_fresh_startup_state_while_keeping_prefs(tmp_pat
     page._on_metadata_loaded(_metadata())
     assert page.partition_combo.currentData() == 31
     page.deleteLater()
+
+
+def test_cover_sync_choice_is_remembered_even_without_other_changes(page, monkeypatch) -> None:
+    from krok_helper.bilibili_publish.cover_editor import CoverLayout
+
+    widget, _calls = page
+    widget._set_cover(_jpeg(1600, 900))
+    seen = []
+
+    class FakeDialog:
+        def __init__(self, _parent, *, layout, video, ffmpeg_dir, run):
+            seen.append(layout.synced)
+            self.layout_state = layout
+            self.changed = False
+
+        def exec(self):
+            self.layout_state.synced = False  # only the checkbox was unticked, then 「完成」
+            return 1
+
+        def deleteLater(self):
+            pass
+
+    monkeypatch.setattr(page_module, "CoverEditorDialog", FakeDialog)
+    widget._open_cover_editor()
+    widget._open_cover_editor()
+    assert seen == [True, False]
+    assert widget._prefs.cover_synced is False and widget._cover_layout.synced is False
+
+    widget._clear_form()
+    widget._set_cover(_jpeg(1600, 900))  # a new submission's cover keeps the choice
+    assert widget._cover_layout.synced is False
+
+
+def test_cover_dialog_toggle_keeps_boxes_apart_when_unsynced(page) -> None:
+    from krok_helper.bilibili_publish.cover_editor import RATIO_HOME, RATIO_WIDE, CoverEditorDialog, CoverLayout
+
+    widget, _calls = page
+    dialog = CoverEditorDialog(widget, layout=CoverLayout(source=_jpeg(1920, 1080)), video=None,
+                               ffmpeg_dir=None, run=lambda *a: None)
+    dialog.sync_check.setChecked(False)
+    dialog._activate(RATIO_HOME)
+    dialog.zoom_slider.setValue(200)
+    dialog._drag(RATIO_HOME, 100, 50)
+    assert dialog.layout_state.zooms == {RATIO_WIDE: 1.0, RATIO_HOME: 2.0}
+    assert dialog.layout_state.centers[RATIO_WIDE] == (0.5, 0.5)
+    assert dialog.layout_state.centers[RATIO_HOME] != (0.5, 0.5)
+    dialog.deleteLater()
+
+
+def test_description_mentions_are_picked_highlighted_and_sent(page) -> None:
+    from krok_helper.bilibili_publish.api import MentionUser
+    from krok_helper.bilibili_publish.mention_edit import mention_query
+
+    widget, _calls = page
+    assert mention_query("感谢 @甲", 5) == (3, "甲")
+    assert mention_query("感谢 @甲 乙", 7) is None and mention_query("a@", 2) is None
+
+    edit = widget.desc_edit
+    edit.setPlainText("感谢 @甲")
+    cursor = edit.textCursor()
+    cursor.movePosition(cursor.MoveOperation.End)
+    edit.setTextCursor(cursor)
+    assert edit._query == (3, "甲")
+    edit.choose(MentionUser("42", "甲乙丙"))
+    edit.insertPlainText("的视频，@路人 只是文字")
+
+    assert edit.toPlainText() == "感谢 @甲乙丙 的视频，@路人 只是文字"
+    plan = widget._build_plan()
+    assert plan.draft.mentions == {"甲乙丙": "42"}
+    assert widget._prefs.known_mentions == {"甲乙丙": "42"}
+
+    # A later description (say from a template) links the remembered user again.
+    widget._clear_form()
+    widget.desc_edit.setPlainText("原作者 @甲乙丙")
+    assert widget._build_plan().draft.mentions == {"甲乙丙": "42"}
+
+
+def test_description_mention_search_runs_in_the_background(page) -> None:
+    from krok_helper.bilibili_publish.api import MentionUser
+
+    widget, calls = page
+    widget._on_metadata_loaded(_metadata())
+    calls.clear()
+    widget._search_mentions("甲")
+    (_kind, _runner, done), = [call for call in calls if call[0] == "run"]
+    shown = []
+    widget.desc_edit.show_mention_results = lambda keyword, users: shown.append((keyword, users))
+    done([MentionUser("1", "甲")])
+    assert shown == [("甲", [MentionUser("1", "甲")])]
+
+
+def test_topic_choice_goes_into_the_plan_and_clears_with_the_form(page, monkeypatch) -> None:
+    from krok_helper.bilibili_publish.api import Topic
+
+    widget, _calls = page
+    widget._on_metadata_loaded(_metadata())
+
+    class FakePicker:
+        def __init__(self, _parent, *, current, recommend, search, run):
+            self.result_topic = Topic(7, "卡拉OK挑战", mission_id=9, activity="有奖活动", activity_detail="赢奖品")
+
+        def exec(self):
+            return 1
+
+        def deleteLater(self):
+            pass
+
+    monkeypatch.setattr(page_module, "TopicPickerDialog", FakePicker)
+    widget._choose_topic()
+    assert widget.topic_button.text() == "#卡拉OK挑战" and widget.topic_clear_button.isVisibleTo(widget)
+    draft = widget._build_plan().draft
+    assert (draft.topic_id, draft.topic_name, draft.mission_id) == (7, "卡拉OK挑战", 9)
+
+    widget._clear_form()
+    assert widget._topic is None and widget._build_plan().draft.topic_id == 0
+
+
+def test_an_archive_fills_a_new_submission_as_a_template(page, tmp_path) -> None:
+    widget, calls = page
+    widget._on_metadata_loaded(_metadata())
+    video = tmp_path / "成片.mp4"
+    video.write_bytes(b"v")
+    widget._append_videos([video])
+    archive = ArchiveSummary(aid=5, bvid="BV5", title="旧稿", cover="", state=0, state_desc="", ptime=0, mid=7)
+    calls.clear()
+
+    widget._use_archive_as_template(archive)
+    (_kind, _runner, done), = [call for call in calls if call[0] == "run"]
+    done(ArchiveDraft(
+        title="【卡拉OK】旧稿", tid=24, tags=["卡拉OK", "字幕"], desc="原作者 @某人", mentions={"某人": "3"},
+        dynamic="动态", copyright=COPYRIGHT_REPRINT, source="BV1old", no_reprint=0, lossless_music=1,
+        up_close_reply=True, aid=5, dtime=1_900_000_000, cover="https://old/c.jpg",
+        videos=[VideoPart("old", "P1", cid=1)], topic_id=8, topic_name="翻唱", mission_id=0,
+    ))
+
+    assert widget._editing is None and widget.submit_button.text() == "投稿"
+    assert widget.title_edit.text() == "【卡拉OK】旧稿" and widget.partition_combo.currentData() == 24
+    plan = widget._build_plan()
+    draft = plan.draft
+    assert draft.aid is None and draft.dtime is None and draft.cover == "" and draft.videos == []
+    assert [part.path for part in plan.parts] == [video]  # the videos already added stay
+    assert draft.tags == ["卡拉OK", "字幕"] and draft.mentions == {"某人": "3"}
+    assert draft.copyright == COPYRIGHT_REPRINT and draft.source == "BV1old"
+    assert draft.lossless_music == 1 and draft.up_close_reply is True
+    assert draft.topic_id == 8  # a plain topic carries over; an activity would not
+
+
+def test_template_asks_before_replacing_what_was_typed(page, monkeypatch) -> None:
+    widget, calls = page
+    widget._on_metadata_loaded(_metadata())
+    widget.title_edit.setText("我写的标题")
+    asked = []
+    monkeypatch.setattr(page_module, "ask_fluent_confirm", lambda *_a, **_kw: asked.append(1) or False)
+    archive = ArchiveSummary(aid=5, bvid="BV5", title="旧稿", cover="", state=0, state_desc="", ptime=0, mid=7)
+    calls.clear()
+
+    widget._use_archive_as_template(archive)
+    assert asked == [1] and not [call for call in calls if call[0] == "run"]

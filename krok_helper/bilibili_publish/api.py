@@ -14,6 +14,12 @@ from .session import API_HOST, MEMBER_HOST, BilibiliApiError, CreatorSession, No
 NAV_URL = f"{API_HOST}/x/web-interface/nav"
 ARCHIVE_PRE_URL = f"{MEMBER_HOST}/x/vupre/web/archive/pre"
 TAG_RECOMMEND_URL = f"{MEMBER_HOST}/x/vupre/web/tag/recommend"
+# Topics (话题) the upload page suggests for a partition and title, and its topic search; a topic
+# with a ``mission_id`` is an activity (活动). Checked against the creator center 2026-12-10.
+TOPIC_RECOMMEND_URL = f"{MEMBER_HOST}/x/vupre/web/topic/type"
+TOPIC_SEARCH_URL = f"{MEMBER_HOST}/x/vupre/web/topic/search"
+# The @ picker of dynamics and the upload page: followed users first, then others.
+MENTION_SEARCH_URL = f"{API_HOST}/x/polymer/web-dynamic/v1/mention/search"
 COVER_UPLOAD_URL = f"{MEMBER_HOST}/x/vu/web/cover/up"
 SUBMIT_URL = f"{MEMBER_HOST}/x/vu/web/add/v3"
 EDIT_URL = f"{MEMBER_HOST}/x/vu/web/edit"
@@ -67,6 +73,33 @@ class Partition:
 class SubmitResult:
     aid: int
     bvid: str
+
+
+@dataclass(frozen=True)
+class MentionUser:
+    """A user the description can @; ``followed`` when the account follows them."""
+
+    uid: str
+    name: str
+    face: str = ""
+    fans: int = 0
+    followed: bool = False
+
+
+@dataclass(frozen=True)
+class Topic:
+    """A topic (话题); with a ``mission_id`` it is an activity (活动) and ``activity`` says what it offers."""
+
+    id: int
+    name: str
+    description: str = ""
+    mission_id: int = 0
+    activity: str = ""
+    activity_detail: str = ""
+
+    @property
+    def is_activity(self) -> bool:
+        return self.mission_id > 0
 
 
 @dataclass(frozen=True)
@@ -284,6 +317,51 @@ class CreatorApi:
             if name and name not in tags:
                 tags.append(name)
         return tags
+
+    def search_mentions(self, keyword: str) -> list[MentionUser]:
+        """Users matching ``keyword`` for an @ in the description, followed users first."""
+
+        keyword = keyword.strip()
+        if not keyword:
+            return []
+        data = self.session.call("GET", MENTION_SEARCH_URL, params={"keyword": keyword}, action="mention_search") or {}
+        users: list[MentionUser] = []
+        seen: set[str] = set()
+        groups = sorted(data.get("groups") or [], key=lambda group: int(group.get("group_type") or 0))
+        for group in groups:
+            followed = int(group.get("group_type") or 0) == 2  # 「我的关注」
+            for item in group.get("items") or []:
+                uid, name = str(item.get("uid") or "").strip(), str(item.get("name") or "").strip()
+                if not uid or uid == "0" or not name or uid in seen:
+                    continue
+                seen.add(uid)
+                users.append(MentionUser(uid, name, str(item.get("face") or ""), int(item.get("fans") or 0), followed))
+        return users
+
+    def recommend_topics(self, tid: int, title: str = "", page_size: int = 30) -> list[Topic]:
+        """Topics and activities the upload page suggests for the partition ``tid`` and ``title``."""
+
+        params = {"type_id": tid, "pn": 0, "ps": page_size, "title": title, "t": millis()}
+        data = self.session.call("GET", TOPIC_RECOMMEND_URL, params=params, action="topic_recommend") or {}
+        return [
+            Topic(int(item.get("topic_id") or 0), str(item.get("topic_name") or ""),
+                  str(item.get("description") or ""), int(item.get("mission_id") or 0),
+                  str(item.get("activity_text") or ""), str(item.get("activity_description") or ""))
+            for item in data.get("topics") or [] if int(item.get("topic_id") or 0) > 0 and item.get("topic_name")
+        ]
+
+    def search_topics(self, keyword: str, page_size: int = 30) -> list[Topic]:
+        keyword = keyword.strip()
+        if not keyword:
+            return []
+        params = {"keywords": keyword, "page_size": page_size, "offset": 0, "t": millis()}
+        data = self.session.call("GET", TOPIC_SEARCH_URL, params=params, action="topic_search") or {}
+        return [
+            Topic(int(item.get("id") or 0), str(item.get("name") or ""), str(item.get("description") or ""),
+                  int(item.get("mission_id") or 0), str(item.get("activity_sign") or ""),
+                  str(item.get("act_protocol") or ""))
+            for item in (data.get("result") or {}).get("topics") or [] if int(item.get("id") or 0) > 0 and item.get("name")
+        ]
 
     def upload_cover(self, image: bytes, mime_type: str = "image/jpeg") -> str:
         encoded = base64.b64encode(image).decode("ascii")

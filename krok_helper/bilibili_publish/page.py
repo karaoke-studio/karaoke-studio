@@ -73,8 +73,10 @@ from .api import (
     Account,
     CreatorApi,
     HumanType,
+    MentionUser,
     Partition,
     SeasonSection,
+    Topic,
 )
 from .autoscroll import enable_middle_button_scrolling
 from .models import (
@@ -111,6 +113,8 @@ from .publish import (
 from .collection_panel import CollectionsPanel
 from .upload import UposUploader
 from .cover_editor import RATIO_HOME, RATIO_WIDE, CoverEditorDialog, CoverLayout
+from .mention_edit import MentionTextEdit
+from .topic_picker import TopicPickerDialog
 from .session import CreatorSession
 from .widgets import (
     COLOR_COVER,
@@ -276,6 +280,7 @@ class BilibiliPublishPage(QWidget):
         self._cover_layout: CoverLayout | None = None
         self._editing: ArchiveDraft | None = None
         self._editing_bvid = ""
+        self._topic: Topic | None = None
         self._pending_tid = 0
         self._pending_human_type = 0
         self._uploads: list[_PartUpload] = []
@@ -710,7 +715,28 @@ class BilibiliPublishPage(QWidget):
         self.recommend_host.hide()
         suggest.addWidget(self.recommend_host)
         grid.addLayout(suggest, row, 1)
+        row += 1
+
+        topic_row = QHBoxLayout()
+        topic_row.setContentsMargins(0, 0, 0, 0)
+        topic_row.setSpacing(8)
+        self.topic_button = PushButton(FIF.FLAG, "", card)
+        self.topic_button.clicked.connect(self._choose_topic)
+        topic_row.addWidget(self.topic_button, 0, Qt.AlignmentFlag.AlignVCenter)
+        self.topic_clear_button = TransparentToolButton(FIF.CLOSE, card)
+        self.topic_clear_button.setFixedSize(28, 28)
+        self.topic_clear_button.setIconSize(QSize(10, 10))
+        bind_text(self.topic_clear_button.setToolTip, CONTEXT, "不参与话题")
+        self.topic_clear_button.clicked.connect(lambda: self._set_topic(None))
+        topic_row.addWidget(self.topic_clear_button, 0, Qt.AlignmentFlag.AlignVCenter)
+        self.topic_hint = caption("", card)
+        topic_row.addWidget(self.topic_hint, 1, Qt.AlignmentFlag.AlignVCenter)
+        self.topic_field_label = field_label("话题", card)
+        self.topic_field_label.setFixedHeight(33)
+        grid.addWidget(self.topic_field_label, row, 0, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+        grid.addLayout(topic_row, row, 1)
         layout.addLayout(grid)
+        self._render_topic()
         return card
 
     def _build_desc_card(self) -> QWidget:
@@ -726,14 +752,23 @@ class BilibiliPublishPage(QWidget):
         self.desc_template_menu_button.clicked.connect(self._show_desc_template_menu)
         header.addWidget(self.desc_template_button, 0, Qt.AlignmentFlag.AlignVCenter)
         header.addWidget(self.desc_template_menu_button, 0, Qt.AlignmentFlag.AlignVCenter)
+        self.mention_button = TransparentPushButton(FIF.PEOPLE, "", card)
+        bind_text(self.mention_button.setText, CONTEXT, "@ 用户")
+        bind_text(self.mention_button.setToolTip, CONTEXT, "在简介里 @ 其他 B 站用户：输入 @ 和名字后从列表中选择")
+        self.mention_button.clicked.connect(lambda: self.desc_edit.begin_mention())
+        header.addWidget(self.mention_button, 0, Qt.AlignmentFlag.AlignVCenter)
         header.addSpacing(4)
         self.desc_counter = CaptionLabel(card)
         header.addWidget(self.desc_counter, 0, Qt.AlignmentFlag.AlignVCenter)
         layout.addLayout(header)
-        self.desc_edit = PlainTextEdit(card)
+        self.desc_edit = MentionTextEdit(card)
         self.desc_edit.setMinimumHeight(130)
-        bind_text(self.desc_edit.setPlaceholderText, CONTEXT, "介绍一下这个视频，例如原曲、歌词来源和制作说明")
+        bind_text(self.desc_edit.setPlaceholderText, CONTEXT,
+                  "介绍一下这个视频，例如原曲、歌词来源和制作说明；输入 @ 可以提及其他用户")
         self.desc_edit.textChanged.connect(self._refresh_desc_counter)
+        self.desc_edit.mentionSearch.connect(self._search_mentions)
+        self.desc_edit.knownMentionsChanged.connect(self._on_mention_picked)
+        self.desc_edit.set_known_mentions(self._prefs.known_mentions)
         layout.addWidget(self.desc_edit)
         layout.addWidget(field_label("粉丝动态", card))
         self.dynamic_edit = LineEdit(card)
@@ -1208,15 +1243,23 @@ class BilibiliPublishPage(QWidget):
     def _open_cover_editor(self) -> None:
         if self.is_busy():
             return
-        layout = self._cover_layout
-        if layout is None and self._cover_preview_bytes:
+        layout = copy.deepcopy(self._cover_layout)
+        if layout is None:
             layout = CoverLayout(source=self._cover_preview_bytes)
+        # 「双比例同步改动」 is the user's standing choice, not part of one cover.
+        layout.synced = self._prefs.cover_synced
         video = next((part.path for part in self._parts if part.path is not None), None)
         dialog = CoverEditorDialog(
-            self, layout=copy.deepcopy(layout), video=video,
+            self, layout=layout, video=video,
             ffmpeg_dir=self._host.resolve_ffmpeg_dir(), run=self._run,
         )
         accepted = dialog.exec()
+        synced = dialog.layout_state.synced
+        if synced != self._prefs.cover_synced:
+            self._prefs.cover_synced = synced
+            self._save_prefs()
+        if self._cover_layout is not None:
+            self._cover_layout.synced = synced
         if accepted and dialog.changed:
             self._apply_cover_layout(dialog.layout_state)
         dialog.deleteLater()
@@ -1245,7 +1288,7 @@ class BilibiliPublishPage(QWidget):
         """Use ``image`` as the cover source with the current framing; b"" clears the cover."""
 
         if image:
-            base = self._cover_layout or CoverLayout(source=b"")
+            base = self._cover_layout or CoverLayout(source=b"", synced=self._prefs.cover_synced)
             self._apply_cover_layout(base.with_source(image, None))
             return
         self._cover_layout = None
@@ -1332,6 +1375,157 @@ class BilibiliPublishPage(QWidget):
             self.recommend_layout.addWidget(button)
         self.recommend_host.setVisible(bool(self._suggested_tags))
 
+    # -- topics (话题 / 活动) ----------------------------------------------------
+
+    @staticmethod
+    def _topic_of(draft: ArchiveDraft) -> Topic | None:
+        if not draft.topic_id:
+            return None
+        return Topic(draft.topic_id, draft.topic_name or str(draft.topic_id), mission_id=draft.mission_id)
+
+    def _set_topic(self, topic: Topic | None) -> None:
+        self._topic = topic
+        self._render_topic()
+
+    def _render_topic(self) -> None:
+        topic = self._topic
+        if topic is None:
+            self.topic_button.setText(_t("选择话题或活动"))
+            self.topic_hint.setText(_t("参加 B 站活动需要在这里选择活动话题，只写进标签不算参加。"))
+        else:
+            self.topic_button.setText(f"#{topic.name}")
+            self.topic_hint.setText(
+                _t("活动：{detail}", detail=topic.activity_detail or topic.activity or topic.name)
+                if topic.is_activity else _t("话题名会作为第一个标签一起提交。"))
+        self.topic_clear_button.setVisible(topic is not None)
+
+    def _choose_topic(self) -> None:
+        if self.is_busy():
+            return
+        if self._metadata is None:
+            show_fluent_info(self, _t("请先登录 B 站。"))
+            return
+        tid = self._current_tid()
+        title = self.title_edit.text().strip()
+        dialog = TopicPickerDialog(
+            self, current=self._topic,
+            recommend=lambda: CreatorApi(self._session()).recommend_topics(tid, title),
+            search=lambda keyword: CreatorApi(self._session()).search_topics(keyword),
+            run=self._run,
+        )
+        if dialog.exec():
+            self._set_topic(dialog.result_topic)
+        dialog.deleteLater()
+
+    # -- @ mentions ----------------------------------------------------------
+
+    def _search_mentions(self, keyword: str) -> None:
+        if self._metadata is None:
+            return
+        generation = self._state_generation
+
+        def done(users: list[MentionUser]) -> None:
+            if generation == self._state_generation:
+                self.desc_edit.show_mention_results(keyword, users)
+
+        # A failed lookup only leaves the popup closed; the user can type the name as plain text.
+        self._run(lambda _log: CreatorApi(self._session()).search_mentions(keyword), done, lambda _message: None)
+
+    def _on_mention_picked(self) -> None:
+        if self._prefs.remember_mentions(self.desc_edit.mentions()):
+            self._save_prefs()
+
+    # -- archive as template -------------------------------------------------
+
+    def _form_has_content(self) -> bool:
+        """Anything the user typed; titles the page filled in (template, file name) do not count."""
+
+        pinned = set(self.tag_editor.pinned_tags())
+        title = self.title_edit.text().strip()
+        filled = {self._auto_filled_title or ""} | {
+            part.path.stem[:TITLE_MAX_LENGTH] for part in self._parts if part.path is not None}
+        return bool(
+            (title and title not in filled)
+            or self.desc_edit.toPlainText().strip()
+            or self.dynamic_edit.text().strip()
+            or any(tag not in pinned for tag in self.tag_editor.tags())
+            or self._topic is not None
+        )
+
+    def _use_archive_as_template(self, archive: ArchiveSummary) -> None:
+        """Start a new submission filled from ``archive``'s settings; videos and cover stay as they are."""
+
+        if self.is_busy() or not archive.editable_by(self._account_mid()):
+            return
+        if self._editing is None and self._form_has_content() and not ask_fluent_confirm(
+            self,
+            _t("用稿件「{title}」的标题、分区、标签、简介和发布设置替换当前填写的内容吗？已添加的视频和封面会保留。",
+               title=archive.title),
+            yes_text=_t("替换"),
+        ):
+            return
+        bvid = archive.bvid
+        generation = self._state_generation
+        row = next((r for r in self._archive_rows if r.archive is archive), None)
+        if row is not None:
+            row.template_button.setEnabled(False)
+
+        def restore() -> None:
+            if row is not None and row in self._archive_rows:
+                row.template_button.setEnabled(not self.is_busy())
+
+        def done(draft: ArchiveDraft) -> None:
+            if generation != self._state_generation:
+                return
+            restore()
+            if self.is_busy():
+                return
+            self._apply_template(draft)
+
+        def failed(message: str) -> None:
+            if generation != self._state_generation:
+                return
+            restore()
+            show_fluent_error(self, message)
+
+        self._run(lambda _log: CreatorApi(self._session()).load_draft(bvid=bvid), done, failed)
+
+    def _apply_template(self, draft: ArchiveDraft) -> None:
+        if self._editing is not None:
+            self._clear_form()  # the edited archive's own videos are not this submission's
+        self._auto_filled_title = None
+        self.title_edit.setText(draft.title)
+        self._pending_tid = draft.tid
+        self._pending_human_type = int(draft.extra.get("human_type2") or 0)
+        self._restoring_partition = True
+        try:
+            self._select_partition(draft.tid)
+        finally:
+            self._restoring_partition = False
+        self.tag_editor.set_tags(draft.tags)
+        self._suggested_tags = []
+        self._render_suggested_tags()
+        self.desc_edit.remember_mentions(draft.mentions)
+        self.desc_edit.setPlainText(draft.desc)
+        if self._prefs.remember_mentions(draft.mentions):
+            self._save_prefs()
+        # An activity may well have ended since; a plain topic carries over.
+        topic = self._topic_of(draft)
+        self._set_topic(topic if topic is not None and not topic.is_activity else None)
+        self.dynamic_edit.setText(draft.dynamic)
+        self._set_copyright(draft.copyright)
+        self.source_edit.setText(draft.source)
+        self.no_reprint_switch.setChecked(bool(draft.no_reprint))
+        self.lossless_switch.setChecked(bool(draft.lossless_music))
+        self.only_self_switch.setChecked(bool(draft.is_only_self))
+        for switch, value in ((self.close_reply_switch, draft.up_close_reply),
+                              (self.close_danmu_switch, draft.up_close_danmu)):
+            if value is not None:
+                switch.setChecked(bool(value))
+        self._set_status("已填入稿件「{title}」的设置，添加视频后即可投稿。", tone="info", title=draft.title)
+        self._show_compose()
+        self._compose_scroll.verticalScrollBar().setValue(0)
+
     def _build_plan(self) -> PublishPlan:
         draft = copy.deepcopy(self._editing) if self._editing is not None else ArchiveDraft(title="", tid=0)
         draft.title = self.title_edit.text().strip()
@@ -1340,6 +1534,11 @@ class BilibiliPublishPage(QWidget):
             draft.extra["human_type2"] = int(self.partition_parent_combo.currentData() or 0)
         draft.tags = self.tag_editor.tags()
         draft.desc = self.desc_edit.toPlainText()
+        draft.mentions = self.desc_edit.mentions()
+        topic = self._topic
+        draft.topic_id = topic.id if topic is not None else 0
+        draft.topic_name = topic.name if topic is not None else ""
+        draft.mission_id = topic.mission_id if topic is not None else 0
         draft.dynamic = self.dynamic_edit.text().strip()
         draft.copyright = self._copyright()
         draft.source = self.source_edit.text().strip() if draft.copyright == COPYRIGHT_REPRINT else ""
@@ -1376,6 +1575,8 @@ class BilibiliPublishPage(QWidget):
         else:
             self.tag_editor.clear()
         self.desc_edit.clear()
+        self.desc_edit.set_known_mentions(self._prefs.known_mentions)
+        self._set_topic(None)
         self.dynamic_edit.clear()
         self.source_edit.clear()
         self._set_copyright(COPYRIGHT_ORIGINAL)
@@ -2004,6 +2205,7 @@ class BilibiliPublishPage(QWidget):
                 row.show()
                 self._archive_rows.append(row)
             row.edit_button.setEnabled(editable and not busy)
+            row.template_button.setEnabled(editable and not busy)
             row.thumbnail.set_image(self._thumbnails.get(archive.cover, b""))
 
         if self._archives:
@@ -2023,6 +2225,7 @@ class BilibiliPublishPage(QWidget):
         row.editRequested.connect(lambda r=row: self._edit_archive(r.archive))
         row.openRequested.connect(lambda r=row: self._open_archive(r.archive))
         row.deleteRequested.connect(lambda r=row: self._delete_archive(r.archive))
+        row.templateRequested.connect(lambda r=row: self._use_archive_as_template(r.archive))
         return row
 
     def _render_archive_paging(self) -> None:
@@ -2124,7 +2327,9 @@ class BilibiliPublishPage(QWidget):
         finally:
             self._restoring_partition = False
         self.tag_editor.set_tags(draft.tags)
+        self.desc_edit.remember_mentions(draft.mentions)
         self.desc_edit.setPlainText(draft.desc)
+        self._set_topic(self._topic_of(draft))
         self.dynamic_edit.setText(draft.dynamic)
         self._set_copyright(draft.copyright)
         self.source_edit.setText(draft.source)

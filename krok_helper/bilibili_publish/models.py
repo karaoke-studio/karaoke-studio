@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, Mapping
 
 from krok_helper.messages import SourceMessage
 
@@ -14,6 +15,67 @@ TAG_MAX_COUNT = 10
 TAG_MAX_LENGTH = 20
 COPYRIGHT_ORIGINAL = 1
 COPYRIGHT_REPRINT = 2
+# ``desc_v2`` segment types: plain text, and an @ of a user (``biz_id`` is the uid).
+DESC_TEXT = 1
+DESC_MENTION = 2
+# Where the upload page says a topic was picked from; sent with ``topic_detail``.
+TOPIC_SOURCE = "arc.web.recommend"
+
+
+def mentioned_names(desc: str, mentions: Mapping[str, str]) -> list[str]:
+    """Names of ``mentions`` written as ``@name`` in ``desc``, in order of first appearance."""
+
+    found: list[str] = []
+    for match in mention_pattern(mentions).finditer(desc) if mentions else ():
+        if match.group(1) not in found:
+            found.append(match.group(1))
+    return found
+
+
+def mention_pattern(mentions: Mapping[str, str]) -> re.Pattern:
+    # Longest first, so ``@ab`` never wins over ``@abc`` when both are known.
+    names = sorted((name for name in mentions if name), key=len, reverse=True)
+    return re.compile("@(" + "|".join(re.escape(name) for name in names) + ")") if names else re.compile(r"(?!)")
+
+
+def build_desc_v2(desc: str, mentions: Mapping[str, str]) -> list[dict[str, Any]]:
+    """``desc`` as the creator center's ``desc_v2`` segments.
+
+    ``@name`` of a name in ``mentions`` (name → uid) becomes an @ segment whose
+    ``raw_text`` is the bare name; the ``@`` itself is in neither segment, as in
+    archives the creator center saved. Everything else is text.
+    """
+
+    segments: list[dict[str, Any]] = []
+    position = 0
+
+    def text(chunk: str) -> None:
+        if chunk:
+            segments.append({"raw_text": chunk, "type": DESC_TEXT, "biz_id": ""})
+
+    for match in mention_pattern(mentions).finditer(desc) if mentions else ():
+        uid = str(mentions.get(match.group(1)) or "").strip()
+        if not uid:
+            continue
+        text(desc[position:match.start()])
+        segments.append({"raw_text": match.group(1), "type": DESC_MENTION, "biz_id": uid})
+        position = match.end()
+    text(desc[position:])
+    return segments
+
+
+def mentions_from_desc_v2(desc_v2: Any) -> dict[str, str]:
+    """name → uid of the @ segments of a saved ``desc_v2``."""
+
+    result: dict[str, str] = {}
+    for item in desc_v2 if isinstance(desc_v2, list) else ():
+        if not isinstance(item, dict):
+            continue
+        kind = item.get("type", item.get("type_id"))
+        name, uid = str(item.get("raw_text") or "").strip(), str(item.get("biz_id") or "").strip()
+        if str(kind) == str(DESC_MENTION) and name and uid and uid != "0":
+            result[name] = uid
+    return result
 
 
 class DraftError(ValueError):
@@ -46,8 +108,9 @@ class VideoPart:
 
 
 # Unmodelled archive fields an edit sends back; everything else in the view is read-only.
+# ``desc_v2`` is rebuilt from ``desc`` and ``mentions``: echoing the saved one would undo description edits.
 _EDIT_PASSTHROUGH = frozenset({
-    "desc_format_id", "desc_v2", "mission_id", "topic_id", "interactive", "human_type2", "charging_pay", "recreate",
+    "desc_format_id", "interactive", "human_type2", "charging_pay", "recreate",
 })
 
 
@@ -84,6 +147,12 @@ class ArchiveDraft:
     lossless_music: int = 0
     dolby: int = 0
     aid: int | None = None
+    # Users @-ed in ``desc``: name → uid. Only names written as ``@name`` in ``desc`` are sent.
+    mentions: dict[str, str] = field(default_factory=dict)
+    # The topic (话题) the archive joins; ``mission_id`` is set when the topic is an activity (活动).
+    topic_id: int = 0
+    topic_name: str = ""
+    mission_id: int = 0
     extra: dict[str, Any] = field(default_factory=dict)
 
     @property
@@ -101,7 +170,7 @@ class ArchiveDraft:
         # In the new partition mode the page sets human_type2; 0 there means none was chosen.
         if self.tid <= 0 or self.extra.get("human_type2") == 0:
             raise DraftError(SourceMessage("请选择投稿分区。"))
-        tags = self.clean_tags()
+        tags = self.payload_tags()
         if not tags:
             raise DraftError(SourceMessage("至少需要一个标签。"))
         if len(tags) > TAG_MAX_COUNT:
@@ -126,6 +195,15 @@ class ArchiveDraft:
                 seen.append(text)
         return seen
 
+    def payload_tags(self) -> list[str]:
+        """The tags sent: a chosen topic's name leads them, as the upload page adds it."""
+
+        tags = self.clean_tags()
+        name = self.topic_name.strip()
+        if self.topic_id and name and len(name) <= TAG_MAX_LENGTH and name not in tags:
+            tags.insert(0, name)
+        return tags
+
     def to_payload(self) -> dict[str, Any]:
         payload: dict[str, Any] = {
             key: value for key, value in self.extra.items() if key in _EDIT_PASSTHROUGH and value is not None
@@ -139,8 +217,9 @@ class ArchiveDraft:
                 "cover43": self.cover43,
                 "title": self.title.strip(),
                 "desc": self.desc,
+                "desc_v2": build_desc_v2(self.desc, self.mentions),
                 "dynamic": self.dynamic,
-                "tag": ",".join(self.clean_tags()),
+                "tag": ",".join(self.payload_tags()),
                 "videos": [part.to_payload() for part in self.videos],
                 "no_reprint": self.no_reprint if self.copyright == COPYRIGHT_ORIGINAL else 0,
                 "is_only_self": self.is_only_self,
@@ -154,6 +233,15 @@ class ArchiveDraft:
                 payload.pop(key, None)
             else:
                 payload[key] = value
+        if self.topic_id:
+            payload["topic_id"] = self.topic_id
+            if not self.aid:
+                payload["topic_detail"] = {"from_topic_id": self.topic_id, "from_source": TOPIC_SOURCE}
+        elif self.aid:
+            payload["topic_id"] = 0  # an edit that drops the topic says so; a new archive simply has none
+        if self.mission_id or self.aid:
+            # Older activities have a mission without a topic; an edit sends it back unchanged.
+            payload["mission_id"] = self.mission_id
         if self.dtime:
             payload["dtime"] = self.dtime
         else:
@@ -166,18 +254,12 @@ class ArchiveDraft:
     def from_archive_view(cls, data: dict[str, Any]) -> "ArchiveDraft":
         """Build an edit draft from the creator center's archive view (``archive`` + ``videos``).
 
-        Normalised like biliup's ``archive_edit``: ``limited_free`` is dropped and
-        ``desc_v2`` items use ``type`` instead of ``type_id``.
+        Normalised like biliup's ``archive_edit``: ``limited_free`` is dropped; the
+        @ users of ``desc_v2`` become ``mentions``.
         """
 
         archive = dict(data.get("archive") or {})
         archive.pop("limited_free", None)
-        if isinstance(archive.get("desc_v2"), list):
-            archive["desc_v2"] = [
-                {("type" if key == "type_id" else key): value for key, value in item.items()}
-                if isinstance(item, dict) else item
-                for item in archive["desc_v2"]
-            ]
         videos = [VideoPart.from_payload(item) for item in data.get("videos") or []]
         reply = data.get("reply") or {}
         extra = {key: value for key, value in archive.items() if key in _EDIT_PASSTHROUGH or key == "staffs"}
@@ -188,6 +270,10 @@ class ArchiveDraft:
         if isinstance(recreate, dict):
             extra["recreate"] = recreate.get("switch")
         tags = [part for part in str(archive.get("tag") or "").split(",") if part]
+        topic_id = int(archive.get("topic_id") or 0)
+        topic_name = str(archive.get("topic_name") or "") if topic_id else ""
+        if topic_name in tags:
+            tags.remove(topic_name)  # it leads the tags again on save, see ``payload_tags``
 
         def optional_flag(key: str, fallback: Any = None) -> bool | None:
             value = archive.get(key, fallback)
@@ -213,6 +299,10 @@ class ArchiveDraft:
             lossless_music=int(archive.get("lossless_music") or 0),
             dolby=int(archive.get("dolby", archive.get("is_dolby")) or 0),
             aid=int(archive["aid"]) if archive.get("aid") else None,
+            mentions=mentions_from_desc_v2(archive.get("desc_v2")),
+            topic_id=topic_id,
+            topic_name=topic_name,
+            mission_id=int(archive.get("mission_id") or 0),
             extra=extra,
         )
 

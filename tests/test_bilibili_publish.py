@@ -602,3 +602,113 @@ def test_edit_keeps_cover43_from_the_creator_view() -> None:
     assert draft.cover43 == "https://c/43.jpg"
     assert draft.to_payload()["cover43"] == "https://c/43.jpg"
     assert ArchiveDraft(title="t", tid=1).to_payload()["cover43"] == ""
+
+
+def test_desc_mentions_become_desc_v2_segments_like_the_creator_center() -> None:
+    from krok_helper.bilibili_publish.models import build_desc_v2
+
+    desc = "剪辑原作者@沙理戰-動漫遊戲頻道-  \n感谢@ab 和@abc，@路人 只是文字"
+    segments = build_desc_v2(desc, {"沙理戰-動漫遊戲頻道-": "407183085", "ab": "1", "abc": "2"})
+
+    assert segments == [
+        {"raw_text": "剪辑原作者", "type": 1, "biz_id": ""},
+        {"raw_text": "沙理戰-動漫遊戲頻道-", "type": 2, "biz_id": "407183085"},
+        {"raw_text": "  \n感谢", "type": 1, "biz_id": ""},
+        {"raw_text": "ab", "type": 2, "biz_id": "1"},
+        {"raw_text": " 和", "type": 1, "biz_id": ""},
+        {"raw_text": "abc", "type": 2, "biz_id": "2"},  # the longer known name wins
+        {"raw_text": "，@路人 只是文字", "type": 1, "biz_id": ""},
+    ]
+    assert build_desc_v2("", {"ab": "1"}) == []
+
+
+def test_submit_sends_mentions_topic_and_activity() -> None:
+    fake = FakeHttp()
+    fake.replies["/x/vu/web/add/v3"] = {"code": 0, "data": {"aid": 1, "bvid": "BV1"}}
+    draft = _draft(desc="感谢 @up主 的视频", mentions={"up主": "99", "没写进简介": "5"},
+                   topic_id=1352734, topic_name="卡拉OK挑战", mission_id=4076159)
+
+    CreatorApi(make_session(fake)).submit(draft)
+
+    body = fake.calls[-1]["json"]
+    assert body["desc"] == "感谢 @up主 的视频"
+    assert body["desc_v2"] == [
+        {"raw_text": "感谢 ", "type": 1, "biz_id": ""},
+        {"raw_text": "up主", "type": 2, "biz_id": "99"},
+        {"raw_text": " 的视频", "type": 1, "biz_id": ""},
+    ]
+    assert body["topic_id"] == 1352734 and body["mission_id"] == 4076159
+    assert body["topic_detail"] == {"from_topic_id": 1352734, "from_source": "arc.web.recommend"}
+    assert body["tag"].split(",")[0] == "卡拉OK挑战"
+
+
+def test_submit_without_topic_sends_none() -> None:
+    fake = FakeHttp()
+    fake.replies["/x/vu/web/add/v3"] = {"code": 0, "data": {"aid": 1, "bvid": "BV1"}}
+    CreatorApi(make_session(fake)).submit(_draft())
+    body = fake.calls[-1]["json"]
+    assert "topic_id" not in body and "mission_id" not in body and "topic_detail" not in body
+
+
+def test_edit_reads_mentions_and_topic_and_rebuilds_desc_v2_from_the_new_text() -> None:
+    fake = FakeHttp()
+    fake.replies["/x/vupre/web/archive/view"] = _view(
+        desc="原作者@某人 ", tag="卡拉OK挑战,a", topic_id=77, topic_name="卡拉OK挑战", mission_id=88,
+        desc_v2=[{"raw_text": "原作者", "type_id": 1, "biz_id": ""},
+                 {"raw_text": "某人", "type_id": 2, "biz_id": "123"},
+                 {"raw_text": " ", "type_id": 1, "biz_id": ""}])
+    fake.replies["/x/vu/web/edit"] = {"code": 0, "data": {"aid": 123, "bvid": "BV1xx"}}
+    creator = CreatorApi(make_session(fake))
+
+    draft = creator.load_draft(bvid="BV1xx")
+    assert draft.mentions == {"某人": "123"}
+    assert (draft.topic_id, draft.topic_name, draft.mission_id) == (77, "卡拉OK挑战", 88)
+    assert draft.tags == ["a"]  # the topic name is sent again in front, not kept twice
+
+    draft.desc = "新简介，原作者@某人"
+    creator.edit(draft)
+    body = fake.calls[-1]["json"]
+    assert body["desc_v2"] == [{"raw_text": "新简介，原作者", "type": 1, "biz_id": ""},
+                               {"raw_text": "某人", "type": 2, "biz_id": "123"}]
+    assert body["tag"] == "卡拉OK挑战,a" and body["topic_id"] == 77 and body["mission_id"] == 88
+    assert "topic_detail" not in body
+
+    draft.topic_id, draft.topic_name, draft.mission_id = 0, "", 0
+    creator.edit(draft)
+    body = fake.calls[-1]["json"]
+    assert body["topic_id"] == 0 and body["mission_id"] == 0 and body["tag"] == "a"
+
+
+def test_mention_search_lists_followed_users_first_once() -> None:
+    fake = FakeHttp()
+    fake.replies["/x/polymer/web-dynamic/v1/mention/search"] = {"code": 0, "data": {"groups": [
+        {"group_type": 4, "group_name": "其他", "items": [
+            {"uid": "2", "name": "乙", "fans": 5}, {"uid": "1", "name": "甲", "fans": 9}]},
+        {"group_type": 2, "group_name": "我的关注", "items": [{"uid": "1", "name": "甲", "fans": 9}]},
+    ]}}
+    users = CreatorApi(make_session(fake)).search_mentions(" 甲 ")
+
+    assert fake.calls[-1]["params"] == {"keyword": "甲"}
+    assert [(user.uid, user.name, user.followed) for user in users] == [("1", "甲", True), ("2", "乙", False)]
+    assert CreatorApi(make_session(fake)).search_mentions("  ") == []
+
+
+def test_topics_are_recommended_and_searched() -> None:
+    fake = FakeHttp()
+    fake.replies["/x/vupre/web/topic/type"] = {"code": 0, "data": {"topics": [
+        {"topic_id": 11, "topic_name": "有奖", "mission_id": 22, "activity_text": "有奖活动",
+         "activity_description": "投稿赢奖品"},
+        {"topic_id": 12, "topic_name": "普通", "mission_id": 0},
+    ]}}
+    fake.replies["/x/vupre/web/topic/search"] = {"code": 0, "data": {"result": {"topics": [
+        {"id": 31, "name": "翻唱", "mission_id": 41, "activity_sign": "有奖活动", "act_protocol": "赢大奖"},
+    ]}}}
+    creator = CreatorApi(make_session(fake))
+
+    recommended = creator.recommend_topics(31, "标题")
+    assert fake.calls[-1]["params"]["type_id"] == 31 and fake.calls[-1]["params"]["title"] == "标题"
+    assert [(t.id, t.name, t.is_activity, t.activity_detail) for t in recommended] == [
+        (11, "有奖", True, "投稿赢奖品"), (12, "普通", False, "")]
+    found = creator.search_topics("翻唱")
+    assert fake.calls[-1]["params"]["keywords"] == "翻唱"
+    assert [(t.id, t.mission_id, t.activity) for t in found] == [(31, 41, "有奖活动")]

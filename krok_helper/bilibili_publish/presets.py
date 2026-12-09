@@ -66,6 +66,17 @@ DESC_PLACEHOLDERS: tuple[tuple[str, str], ...] = (
 )
 
 
+KNOWN_MENTIONS_MAX = 200
+
+
+def _clean_mentions(raw: Any) -> dict[str, str]:
+    if not isinstance(raw, dict):
+        return {}
+    cleaned = {str(name).strip(): str(uid).strip() for name, uid in raw.items()
+               if str(name).strip() and str(uid).strip() not in ("", "0")}
+    return dict(list(cleaned.items())[-KNOWN_MENTIONS_MAX:])
+
+
 def _new_id() -> str:
     return uuid.uuid4().hex[:10]
 
@@ -155,6 +166,21 @@ class PublishPreferences:
     auto_fill_title: bool = True
     desc_templates: list[DescTemplate] = field(default_factory=list)
     default_desc_template_id: str = ""
+    # The cover dialog's 「双比例同步改动」, remembered for the next cover.
+    cover_synced: bool = True
+    # Users picked for an @ in a description (name → uid): their ``@name`` links in later
+    # descriptions and templates too. Most recent last, at most KNOWN_MENTIONS_MAX.
+    known_mentions: dict[str, str] = field(default_factory=dict)
+
+    def remember_mentions(self, mentions: dict[str, str]) -> bool:
+        """Add ``mentions`` as the most recent; True when anything changed."""
+
+        before = list(self.known_mentions.items())
+        for name, uid in mentions.items():
+            self.known_mentions.pop(name, None)
+            self.known_mentions[name] = uid
+        self.known_mentions = _clean_mentions(self.known_mentions)
+        return list(self.known_mentions.items()) != before
 
     def default_title_template(self) -> TitleTemplate | None:
         if not self.title_templates:
@@ -176,6 +202,7 @@ class PublishPreferences:
         self.last_tid = max(0, int(self.last_tid or 0))
         self.last_human_type = max(0, int(self.last_human_type or 0))
         self.pinned_tags = _clean_tags(self.pinned_tags)
+        self.known_mentions = _clean_mentions(self.known_mentions)
         title_ids = {item.id for item in self.title_templates}
         if self.default_title_template_id not in title_ids:
             self.default_title_template_id = self.title_templates[0].id if self.title_templates else ""
@@ -194,6 +221,8 @@ class PublishPreferences:
             "auto_fill_title": bool(self.auto_fill_title),
             "desc_templates": [item.to_dict() for item in self.desc_templates],
             "default_desc_template_id": self.default_desc_template_id,
+            "cover_synced": bool(self.cover_synced),
+            "known_mentions": dict(self.known_mentions),
         }
 
     @classmethod
@@ -229,6 +258,8 @@ class PublishPreferences:
             auto_fill_title=bool(raw.get("auto_fill_title", True)),
             desc_templates=desc_templates,
             default_desc_template_id=str(raw.get("default_desc_template_id") or ""),
+            cover_synced=bool(raw.get("cover_synced", True)),
+            known_mentions=_clean_mentions(raw.get("known_mentions")),
         )
         prefs.normalize()
         return prefs

@@ -1619,6 +1619,7 @@ class ArchiveRow(QFrame):
     editRequested = Signal()
     openRequested = Signal()
     deleteRequested = Signal()
+    templateRequested = Signal()
 
     def __init__(self, archive: ArchiveSummary, editable: bool, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -1685,10 +1686,14 @@ class ArchiveRow(QFrame):
         self.edit_button = PushButton(FIF.EDIT, "", self)
         self.edit_button.setEnabled(editable)
         self.edit_button.clicked.connect(self.editRequested.emit)
+        self.template_button = TransparentPushButton(FIF.COPY, "", self)
+        self.template_button.setEnabled(editable)
+        self.template_button.clicked.connect(self.templateRequested.emit)
         self.delete_button = TransparentPushButton(FIF.DELETE, "", self)
         self.delete_button.setEnabled(editable)
         self.delete_button.clicked.connect(self.deleteRequested.emit)
         actions.addWidget(self.edit_button)
+        actions.addWidget(self.template_button)
         actions.addWidget(self.delete_button)
         actions.addStretch(1)
         layout.addLayout(actions)
@@ -1738,6 +1743,8 @@ class ArchiveRow(QFrame):
         self.edit_button.setText(_t("修改"))
         self.setToolTip(_t("在浏览器中打开") if archive.bvid else "")
         self.delete_button.setText(_t("删除"))
+        self.template_button.setText(_t("用作模板"))
+        self.template_button.setToolTip(_t("用这个稿件的标题、分区、标签、简介和发布设置新建投稿；已添加的视频和封面会保留。"))
         self.edit_button.setToolTip("" if self._editable else _t("这是别人发起的联合投稿，只有发起人能修改。"))
 
     def set_archive(self, archive: ArchiveSummary, editable: bool) -> None:
@@ -1755,6 +1762,7 @@ class ArchiveRow(QFrame):
                                                                 archive.replies, archive.likes)):
             widget.set_value(value)
         self.edit_button.setEnabled(editable)
+        self.template_button.setEnabled(editable)
         self.delete_button.setEnabled(editable)
         self._pending_open.stop()
         self._sync_openable()
