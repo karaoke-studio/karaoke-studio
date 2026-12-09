@@ -264,3 +264,9 @@ def test_export_job_controller_forwards_background_colour_tags(tmp_path) -> None
         replace(_inputs(tmp_path), main_background_color_params="colorspace=bt709")
     )
     assert result.job.main_background_color_params == "colorspace=bt709"
+
+
+@pytest.mark.parametrize("low_priority", [False, True])
+def test_export_job_controller_forwards_low_priority_choice(tmp_path, low_priority) -> None:
+    result = ExportJobController.build(replace(_inputs(tmp_path), low_priority=low_priority))
+    assert result.job.low_priority is low_priority

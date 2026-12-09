@@ -848,6 +848,14 @@
       "By default subtitles are blended directly in YUV 4:2:0, which exports faster. When enabled, they are blended in RGB first and then converted (the previous behavior). Thin colored outlines get slightly cleaner edges, but MP4 is 4:2:0 either way, so the difference is usually hard to see. MP4 only.",
       "既定では YUV 4:2:0 のまま字幕を合成し、書き出しが速くなります。オンにすると RGB で合成してから変換します（従来の方式）。細い色付き縁取りの輪郭がわずかにきれいになりますが、MP4 自体は 4:2:0 のため、違いはほとんど分かりません。MP4 のみに適用されます。"
     ],
+    "低优先级导出（电脑更流畅，导出更慢）": [
+      "Low priority export (smoother PC, slower export)",
+      "低優先度で書き出し（PC は快適、書き出しは低速）"
+    ],
+    "导出时把字幕渲染和视频编码降为低于正常的优先级，让其他程序保持流畅，但导出通常会慢很多（实测约慢一倍）。电脑配置较低、导出时卡得无法操作时再开启。": [
+      "Runs subtitle rendering and video encoding below normal priority during export so other apps stay responsive, but exports usually become much slower (about twice as long in tests). Turn it on only if a low-end computer becomes unusable while exporting.",
+      "書き出し中は字幕の描画と動画のエンコードを通常より低い優先度で実行し、他のアプリの動作を保ちます。ただし書き出しは大幅に遅くなります（実測で約 2 倍の時間）。性能の低いパソコンで書き出し中に操作できなくなる場合にのみオンにしてください。"
+    ],
     "导出预览": [
       "Export preview",
       "書き出しプレビュー"

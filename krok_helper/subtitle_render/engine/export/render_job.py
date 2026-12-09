@@ -99,6 +99,11 @@ class RenderJob:
 
     By default MP4 blends directly in YUV 4:2:0, which encodes faster; only
     thin coloured edges differ slightly, and the file is 4:2:0 either way."""
+    low_priority: bool = False
+    """Run the Skia renderer and FFmpeg below normal priority (user choice).
+
+    Keeps other programs responsive on a busy machine, but the export
+    becomes much slower; normal priority is the default."""
     render_workers: int | None = None
     """Explicit Skia workers for a benchmark trial; ordinary exports use the saved profile."""
     pre_roll: "RollSegmentConfig | None" = None

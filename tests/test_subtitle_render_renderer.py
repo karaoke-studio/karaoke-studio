@@ -46,6 +46,9 @@ from krok_helper.subtitle_render.domain.models import (  # noqa: E402
 )
 
 
+_REAL_WRITE_FRAMES_SKIA = renderer._write_frames_skia
+
+
 def _fake_skia_writer(process, active_job, total_frames, *_args, **_kwargs):
     process.stdin.write(b"p" * (active_job.width * active_job.height * 4 * total_frames))
 
@@ -852,6 +855,32 @@ class _FakeRenderProcess:
             self.output_path.write_bytes(b"ok")
             self.returncode = 0
         return self.returncode
+
+
+@pytest.mark.parametrize("low_priority", [False, True], ids=["normal", "low"])
+def test_export_priority_follows_the_users_choice(monkeypatch, tmp_path, low_priority):
+    """Exports keep normal priority unless the user chose low priority export."""
+    job = replace(_job(tmp_path), width=2, height=2, fps=2, duration_ms=1_000,
+                  include_audio=False, low_priority=low_priority)
+    ffmpeg = _FakeRenderProcess(job.output_path)
+    lowered: list[object] = []
+    factories: list[object] = []
+
+    def capture_frames(*_args, process_factory, **_kwargs):
+        factories.append(process_factory)
+        return iter(())
+
+    monkeypatch.setattr(renderer, "find_tool", lambda *_args, **_kwargs: "ffmpeg")
+    monkeypatch.setattr(renderer.subprocess, "Popen", lambda *_args, **_kwargs: ffmpeg)
+    monkeypatch.setattr(renderer, "lower_process_priority", lowered.append)
+    monkeypatch.setattr(renderer, "iter_native_rgba_frames_at_times", capture_frames)
+    monkeypatch.setattr(renderer, "_write_frames_skia", _REAL_WRITE_FRAMES_SKIA)
+
+    with pytest.raises(Exception):
+        render_subtitle_video(job)  # no frames reach FFmpeg; only the launches matter
+    assert lowered == ([ffmpeg] if low_priority else [])
+    [factory] = factories
+    assert factory.keywords["low_priority"] is low_priority
 
 
 def test_render_drains_ffmpeg_output_while_writing_frames(monkeypatch, tmp_path):

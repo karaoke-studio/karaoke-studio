@@ -611,6 +611,7 @@ class ExportWorkspaceControls:
     gpu_preview_check: CheckBox
     gpu_export_check: CheckBox
     rgb_composite_check: CheckBox
+    low_priority_check: CheckBox
     monitor_card: SimpleCardWidget
     monitor_layout: QVBoxLayout
     eta_label: CaptionLabel
@@ -949,7 +950,12 @@ class ExportWorkspaceView(WorkflowLanguageMixin, QWidget):
              "彩色细描边的边缘略好，但 MP4 本身仍是 4:2:0，差别通常难以察觉。只影响 MP4。")
         settings_layout.addWidget(gpu_preview_check)
         settings_layout.addWidget(gpu_export_check)
+        low_priority_check = caption(CheckBox("低优先级导出（电脑更流畅，导出更慢）", settings_col))
+        bind(low_priority_check.setToolTip,
+             "导出时把字幕渲染和视频编码降为低于正常的优先级，让其他程序保持流畅，"
+             "但导出通常会慢很多（实测约慢一倍）。电脑配置较低、导出时卡得无法操作时再开启。")
         settings_layout.addWidget(rgb_composite_check)
+        settings_layout.addWidget(low_priority_check)
         settings_layout.addStretch(1)
 
         monitor_card = SimpleCardWidget()
@@ -1056,6 +1062,7 @@ class ExportWorkspaceView(WorkflowLanguageMixin, QWidget):
             gpu_preview_check=gpu_preview_check,
             gpu_export_check=gpu_export_check,
             rgb_composite_check=rgb_composite_check,
+            low_priority_check=low_priority_check,
             monitor_card=monitor_card,
             monitor_layout=monitor_layout,
             eta_label=eta_label,

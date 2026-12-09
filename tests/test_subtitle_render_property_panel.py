@@ -11463,6 +11463,7 @@ def test_main_window_migrates_to_g5_default_once(qapp, monkeypatch):
     assert win._gpu_preview_check.isChecked() is True
     assert win._gpu_export_check.isChecked() is True
     assert win._rgb_composite_check.isChecked() is False
+    assert win._low_priority_export_check.isChecked() is False
     win._save_persisted_state()
     assert provider.data["output"]["gpu_preview_default_version"] == mw.GPU_PREVIEW_DEFAULT_VERSION
     assert provider.data["output"]["gpu_export_default_version"] == mw.GPU_EXPORT_DEFAULT_VERSION
@@ -11470,13 +11471,16 @@ def test_main_window_migrates_to_g5_default_once(qapp, monkeypatch):
     win._gpu_preview_check.setChecked(False)
     win._gpu_export_check.setChecked(False)
     win._rgb_composite_check.setChecked(True)
+    win._low_priority_export_check.setChecked(True)
     assert provider.data["output"]["gpu_preview_enabled"] is False
     assert provider.data["output"]["gpu_export_enabled"] is False
     assert provider.data["output"]["rgb_composite"] is True
+    assert provider.data["output"]["low_priority_export"] is True
     reopened = mw.SubtitleRenderWindow(embedded=True, settings_provider=provider)
     assert reopened._gpu_preview_check.isChecked() is False
     assert reopened._gpu_export_check.isChecked() is False
     assert reopened._rgb_composite_check.isChecked() is True
+    assert reopened._low_priority_export_check.isChecked() is True
 
 
 def test_export_encoding_choices_persist_as_local_new_project_defaults(
