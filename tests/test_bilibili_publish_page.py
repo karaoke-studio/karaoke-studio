@@ -1647,3 +1647,30 @@ def test_template_asks_before_replacing_what_was_typed(page, monkeypatch) -> Non
 
     widget._use_archive_as_template(archive)
     assert asked == [1] and not [call for call in calls if call[0] == "run"]
+
+
+def test_mention_list_shows_avatars_fetched_in_the_background(page) -> None:
+    from krok_helper.bilibili_publish.api import MentionUser
+
+    widget, calls = page
+    edit = widget.desc_edit
+    edit.setPlainText("@甲")
+    cursor = edit.textCursor()
+    cursor.movePosition(cursor.MoveOperation.End)
+    edit.setTextCursor(cursor)
+    edit.hasFocus = lambda: True
+    users = [MentionUser("1", "甲", face="http://i0.hdslb.com/bfs/face/a.jpg"), MentionUser("2", "甲乙")]
+    calls.clear()
+
+    edit.show_mention_results("甲", users)
+    (_kind, _runner, done), = [call for call in calls if call[0] == "run"]  # only the user with a face
+    face = _jpeg(96, 96)
+    done({"1": face})
+    assert not edit.popup._rows["1"].avatar._pixmap.isNull()
+    assert edit.popup._rows["2"].avatar._pixmap.isNull()  # no face: the first letter stays
+
+    calls.clear()
+    edit.show_mention_results("甲", users)  # a later search shows the kept face at once
+    assert not [call for call in calls if call[0] == "run"]
+    assert not edit.popup._rows["1"].avatar._pixmap.isNull()
+    edit.close_popup()

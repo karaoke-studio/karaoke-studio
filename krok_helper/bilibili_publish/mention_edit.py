@@ -17,8 +17,9 @@ from qfluentwidgets import BodyLabel, CaptionLabel, PlainTextEdit
 
 from .api import MentionUser
 from .models import mention_pattern, mentioned_names
-from .widgets import _t, palette, themed, tint
+from .widgets import AvatarLabel, _t, palette, themed, tint
 
+AVATAR_SIZE = 28
 MENTION_QUERY_MAX = 20  # Bilibili names are at most 16 characters; longer runs are not a name
 SEARCH_DELAY_MS = 250
 
@@ -56,11 +57,14 @@ class _MentionHighlighter(QSyntaxHighlighter):
 
 
 class _MentionRow(QWidget):
-    def __init__(self, user: MentionUser, parent: QWidget | None = None) -> None:
+    def __init__(self, user: MentionUser, avatar: bytes = b"", parent: QWidget | None = None) -> None:
         super().__init__(parent)
         layout = QHBoxLayout(self)
-        layout.setContentsMargins(10, 4, 10, 4)
+        layout.setContentsMargins(8, 4, 10, 4)
         layout.setSpacing(10)
+        self.avatar = AvatarLabel(AVATAR_SIZE, self)
+        self.avatar.set_avatar(user.name, avatar)
+        layout.addWidget(self.avatar, 0, Qt.AlignmentFlag.AlignVCenter)
         name = BodyLabel(user.name, self)
         themed(name, lambda: f"color: {palette().text_primary}; background: transparent;")
         layout.addWidget(name, 1)
@@ -82,6 +86,7 @@ class MentionPopup(QFrame):
         self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
         self.setObjectName("PublishMentionPopup")
         self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self._rows: dict[str, _MentionRow] = {}
         layout = QVBoxLayout(self)
         layout.setContentsMargins(4, 4, 4, 4)
         self.list = QListWidget(self)
@@ -105,12 +110,15 @@ class MentionPopup(QFrame):
             f"QLabel {{ color: {palette().text_hint}; background: transparent; }}"
         ))
 
-    def set_users(self, users: Sequence[MentionUser], hint: str = "") -> None:
+    def set_users(self, users: Sequence[MentionUser], hint: str = "",
+                  avatars: Mapping[str, bytes] | None = None) -> None:
         self.list.clear()
+        self._rows = {}
         for user in users:
             item = QListWidgetItem(self.list)
             item.setData(Qt.ItemDataRole.UserRole, user)
-            row = _MentionRow(user, self.list)
+            row = _MentionRow(user, (avatars or {}).get(user.uid, b""), self.list)
+            self._rows[user.uid] = row
             item.setSizeHint(row.sizeHint())
             self.list.setItemWidget(item, row)
         if users:
@@ -121,6 +129,11 @@ class MentionPopup(QFrame):
         rows = sum(self.list.sizeHintForRow(index) for index in range(min(len(users), 8)))
         self.list.setFixedHeight(rows + 4 if users else 0)
         self.adjustSize()
+
+    def set_avatar(self, user: MentionUser, data: bytes) -> None:
+        row = self._rows.get(user.uid)
+        if row is not None and data:
+            row.avatar.set_avatar(user.name, data)
 
     def current_user(self) -> MentionUser | None:
         item = self.list.currentItem()
@@ -148,10 +161,14 @@ class MentionTextEdit(PlainTextEdit):
 
     mentionSearch = Signal(str)
     knownMentionsChanged = Signal()
+    # Users shown without a picture yet; the page fetches their faces and calls set_avatars.
+    avatarsNeeded = Signal(list)
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self._known: dict[str, str] = {}
+        self._avatars: dict[str, bytes] = {}  # uid → face, kept for later searches
+        self._shown: list[MentionUser] = []
         self._query: tuple[int, str] | None = None
         self._search_timer = QTimer(self)
         self._search_timer.setSingleShot(True)
@@ -217,9 +234,21 @@ class MentionTextEdit(PlainTextEdit):
 
         if self._query is None or self._query[1] != keyword or not self.hasFocus():
             return
-        self.popup.set_users(users, "" if users else _t("没有找到这个用户"))
+        self._shown = list(users)
+        self.popup.set_users(users, "" if users else _t("没有找到这个用户"), self._avatars)
         rect = self.cursorRect()
         self.popup.show_at(self.viewport().mapToGlobal(QPoint(rect.left(), rect.bottom() + 6)))
+        missing = [user for user in users if user.face and user.uid not in self._avatars]
+        if missing:
+            self.avatarsNeeded.emit(missing)
+
+    def set_avatars(self, faces: Mapping[str, bytes]) -> None:
+        """Faces fetched for :attr:`avatarsNeeded` (uid → image); rows still shown pick them up."""
+
+        self._avatars.update({uid: data for uid, data in faces.items() if data})
+        for user in self._shown:
+            if user.uid in faces:
+                self.popup.set_avatar(user, faces[user.uid])
 
     def close_popup(self) -> None:
         self._search_timer.stop()

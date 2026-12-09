@@ -768,6 +768,7 @@ class BilibiliPublishPage(QWidget):
         self.desc_edit.textChanged.connect(self._refresh_desc_counter)
         self.desc_edit.mentionSearch.connect(self._search_mentions)
         self.desc_edit.knownMentionsChanged.connect(self._on_mention_picked)
+        self.desc_edit.avatarsNeeded.connect(self._fetch_mention_avatars)
         self.desc_edit.set_known_mentions(self._prefs.known_mentions)
         layout.addWidget(self.desc_edit)
         layout.addWidget(field_label("粉丝动态", card))
@@ -1430,6 +1431,21 @@ class BilibiliPublishPage(QWidget):
 
         # A failed lookup only leaves the popup closed; the user can type the name as plain text.
         self._run(lambda _log: CreatorApi(self._session()).search_mentions(keyword), done, lambda _message: None)
+
+    def _fetch_mention_avatars(self, users: list[MentionUser]) -> None:
+        generation = self._state_generation
+
+        def runner(_log):
+            session = self._session()
+            urls = [user.face.replace("http://", "https://", 1) + AVATAR_SUFFIX for user in users]
+            with ThreadPoolExecutor(max_workers=6) as pool:
+                return dict(zip((user.uid for user in users), pool.map(lambda url: _fetch(session, url), urls)))
+
+        def done(faces: dict[str, bytes]) -> None:
+            if generation == self._state_generation:
+                self.desc_edit.set_avatars(faces)
+
+        self._run(runner, done, lambda _message: None)  # pictures are decoration only
 
     def _on_mention_picked(self) -> None:
         if self._prefs.remember_mentions(self.desc_edit.mentions()):
