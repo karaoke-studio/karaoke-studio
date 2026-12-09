@@ -13,8 +13,8 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Callable
 
-from PyQt6.QtCore import QPointF, QRect, QRectF, QSize, Qt, pyqtSignal as Signal
-from PyQt6.QtGui import QColor, QImage, QPainter, QPainterPath, QPen, QPixmap
+from PyQt6.QtCore import QObject, QPointF, QRect, QRectF, QSize, Qt, QTimer, QUrl, pyqtSignal as Signal
+from PyQt6.QtGui import QColor, QImage, QPainter, QPainterPath, QPen, QPixmap, QPolygonF
 from PyQt6.QtWidgets import QFileDialog, QHBoxLayout, QVBoxLayout, QWidget
 from qfluentwidgets import (
     CaptionLabel,
@@ -26,10 +26,11 @@ from qfluentwidgets import (
     SubtitleLabel,
 )
 
+from krok_helper.localization import bind_text
 from krok_helper.qfluent_compat import ModelessDialog, show_fluent_error
 
 from .publish import grab_video_frame, grab_video_thumbnails, video_duration
-from .widgets import _t, caption, image_to_jpeg, palette, themed
+from .widgets import CONTEXT, _t, caption, image_to_jpeg, palette, themed
 
 RATIO_WIDE = "16:9"
 RATIO_HOME = "4:3"
@@ -210,17 +211,23 @@ class FrameStrip(QWidget):
     scrubbed = Signal(float)
     chosen = Signal(float)
 
-    BUBBLE = 22
+    BUBBLE = 28  # room above the thumbnails for the time bubble and its pointer
+    WHEEL_SETTLE_MS = 350  # a pause in wheel turning that counts as choosing the frame
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.setMinimumWidth(420)
         self.setFixedHeight(64 + self.BUBBLE)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
+        bind_text(self.setToolTip, CONTEXT, "拖动或滚动鼠标滚轮选取画面，按住 Shift 滚动可微调")
         self._duration = 0.0
         self._position: float | None = None
         self._thumbnails: list[QPixmap] = []
         self._dragging = False
+        self._wheel_settle = QTimer(self)
+        self._wheel_settle.setSingleShot(True)
+        self._wheel_settle.setInterval(self.WHEEL_SETTLE_MS)
+        self._wheel_settle.timeout.connect(lambda: self.chosen.emit(self._position or 0.0))
 
     def set_duration(self, seconds: float) -> None:
         self._duration = max(0.0, seconds)
@@ -274,10 +281,32 @@ class FrameStrip(QWidget):
             self.chosen.emit(self._position or 0.0)
         super().mouseReleaseEvent(event)
 
+    def wheelEvent(self, event) -> None:  # noqa: N802
+        if self._duration <= 0:
+            return super().wheelEvent(event)
+        delta = event.angleDelta()
+        notches = (delta.y() or delta.x()) / 120
+        if not notches:
+            return event.accept()
+        # A notch moves 1% of the video; with Shift a tenth of a second, to settle on an exact frame.
+        fine = bool(event.modifiers() & Qt.KeyboardModifier.ShiftModifier)
+        step = 0.1 if fine else max(0.5, self._duration / 100)
+        start = self._position if self._position is not None else 0.0
+        self._move_to(start - notches * step)  # wheel down / towards you: later in the video
+        self._wheel_settle.start()
+        event.accept()
+
     def _scrub(self, x: float) -> None:
-        self._position = self._seconds_at(x)
+        self._wheel_settle.stop()
+        self._move_to(self._seconds_at(x))
+
+    def _move_to(self, seconds: float) -> None:
+        seconds = max(0.0, min(self._duration, seconds))
+        if seconds == self._position:
+            return
+        self._position = seconds
         self.update()
-        self.scrubbed.emit(self._position)
+        self.scrubbed.emit(seconds)
 
     def paintEvent(self, _event) -> None:  # noqa: N802
         painter = QPainter(self)
@@ -304,19 +333,115 @@ class FrameStrip(QWidget):
             return
         x = self._x_of(self._position)
         box = QRectF(x - cell / 2, strip.top() - 2, cell, strip.height() + 4)
-        painter.setPen(QPen(QColor("#FFFFFF"), 3))
+        # Dim the thumbnails outside the box so the chosen moment stands out.
+        painter.save()
+        painter.setClipPath(clip)
+        painter.fillRect(QRectF(strip.left(), strip.top(), box.left() - strip.left(), strip.height()),
+                         QColor(0, 0, 0, 120))
+        painter.fillRect(QRectF(box.right(), strip.top(), strip.right() - box.right(), strip.height()),
+                         QColor(0, 0, 0, 120))
+        painter.restore()
+        frame = box.adjusted(1.5, 1.5, -1.5, -1.5)
         painter.setBrush(Qt.BrushStyle.NoBrush)
-        painter.drawRoundedRect(box.adjusted(1.5, 1.5, -1.5, -1.5), 4, 4)
+        painter.setPen(QPen(QColor(0, 0, 0, 70), 5))  # a soft edge that keeps white visible on light frames
+        painter.drawRoundedRect(frame, 5, 5)
+        painter.setPen(QPen(QColor("#FFFFFF"), 3))
+        painter.drawRoundedRect(frame, 5, 5)
+        # Notches on the box's top and bottom edges point at the exact moment.
+        notch_w, notch_h = 16.0, 9.0
+        top, bottom = frame.top(), frame.bottom()
+        notches = [
+            QPolygonF([QPointF(x - notch_w / 2, top), QPointF(x + notch_w / 2, top), QPointF(x, top + notch_h)]),
+            QPolygonF([QPointF(x - notch_w / 2, bottom), QPointF(x + notch_w / 2, bottom),
+                       QPointF(x, bottom - notch_h)]),
+        ]
+        painter.setPen(QPen(QColor(0, 0, 0, 80), 1))
+        painter.setBrush(QColor("#FFFFFF"))
+        for notch in notches:
+            painter.drawPolygon(notch)
+        # The time in a bubble whose tail points down at the same spot.
         label = format_seconds(self._position)
         metrics = painter.fontMetrics()
-        bubble = QRectF(0, 0, metrics.horizontalAdvance(label) + 14, self.BUBBLE - 4)
+        bubble = QRectF(0, 0, metrics.horizontalAdvance(label) + 16, self.BUBBLE - 9)
         bubble.moveCenter(QPointF(min(max(x, bubble.width() / 2), self.width() - bubble.width() / 2),
-                                  (self.BUBBLE - 4) / 2))
+                                  bubble.height() / 2))
+        tail_x = min(max(x, bubble.left() + 8), bubble.right() - 8)
+        shape = QPainterPath()
+        shape.addRoundedRect(bubble, 5, 5)
+        tail = QPainterPath()
+        tail.addPolygon(QPolygonF([QPointF(tail_x - 6, bubble.bottom() - 1), QPointF(tail_x + 6, bubble.bottom() - 1),
+                                   QPointF(tail_x, bubble.bottom() + 6)]))
+        shape = shape.united(tail)
         painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(QColor(0, 0, 0, 190))
-        painter.drawRoundedRect(bubble, 4, 4)
+        painter.setBrush(QColor(20, 20, 24, 220))
+        painter.drawPath(shape)
         painter.setPen(QColor("#FFFFFF"))
         painter.drawText(bubble, Qt.AlignmentFlag.AlignCenter, label)
+
+class ScrubPreview(QObject):
+    """The exact video frame under the timeline handle while it moves.
+
+    Qt's decoder seeks to a precise frame in well under half a second, but every new
+    seek cancels the one in flight; so a seek is sent only once the previous frame has
+    arrived, always for the latest position. Dragging thus shows a steady run of frames.
+    """
+
+    frameReady = Signal(QImage)
+    STALL_MS = 1500  # a seek that never delivers a frame (past the end, say) stops blocking
+
+    def __init__(self, video: Path, parent: QObject | None = None) -> None:
+        super().__init__(parent)
+        from PyQt6.QtMultimedia import QMediaPlayer, QVideoSink
+
+        self._loaded = QMediaPlayer.MediaStatus.LoadedMedia
+        self._player = QMediaPlayer(self)  # no audio output: silent
+        self._sink = QVideoSink(self)
+        self._player.setVideoSink(self._sink)
+        self._sink.videoFrameChanged.connect(self._frame_arrived)
+        self._player.mediaStatusChanged.connect(self._status_changed)
+        self._ready = False
+        self._busy = False
+        self._pending: int | None = None
+        self._stall = QTimer(self)
+        self._stall.setSingleShot(True)
+        self._stall.setInterval(self.STALL_MS)
+        self._stall.timeout.connect(self._next)
+        self._player.setSource(QUrl.fromLocalFile(str(video)))
+
+    def seek(self, seconds: float) -> None:
+        self._pending = max(0, int(seconds * 1000))
+        if self._ready and not self._busy:
+            self._next()
+
+    def close(self) -> None:
+        self._stall.stop()
+        self._pending = None
+        self._player.stop()
+        self._player.setSource(QUrl())
+
+    def _status_changed(self, status) -> None:
+        if status in (self._loaded, type(status).BufferedMedia) and not self._ready:
+            self._ready = True
+            self._player.pause()
+            self._next()
+
+    def _next(self) -> None:
+        self._busy = False
+        if self._pending is None:
+            return
+        position, self._pending = self._pending, None
+        self._busy = True
+        self._stall.start()
+        self._player.setPosition(position)
+
+    def _frame_arrived(self, frame) -> None:
+        if not self._busy or not frame.isValid():
+            return  # the first frame after opening, or one nobody asked for
+        self._stall.stop()
+        image = frame.toImage()
+        self._next()  # start the next seek before handing this frame on
+        if not image.isNull():
+            self.frameReady.emit(image)
 
 
 def format_seconds(seconds: float) -> str:
@@ -386,16 +511,27 @@ class CoverEditorDialog(ModelessDialog):
 
         bottom = QHBoxLayout()
         bottom.setSpacing(14)
-        upload_column = QVBoxLayout()
-        upload_column.setSpacing(4)
-        self.upload_button = PushButton(FIF.PHOTO, _t("上传封面"), self)
+        # The button and its hint sit centred on the thumbnails, level with them.
+        self.upload_box = QWidget(self)
+        upload_column = QVBoxLayout(self.upload_box)
+        upload_column.setContentsMargins(0, FrameStrip.BUBBLE, 0, 0)
+        upload_column.setSpacing(6)
+        self.upload_button = PushButton(FIF.PHOTO, _t("上传封面"), self.upload_box)
         self.upload_button.clicked.connect(self._choose_image)
-        upload_column.addWidget(self.upload_button)
-        upload_column.addWidget(caption("建议至少 1280×720", self))
+        upload_hint = caption("建议至少 1280×720", self.upload_box)
+        upload_hint.setWordWrap(False)
+        upload_hint.setAlignment(Qt.AlignmentFlag.AlignHCenter)
         upload_column.addStretch(1)
-        bottom.addLayout(upload_column)
+        upload_column.addWidget(self.upload_button)
+        upload_column.addWidget(upload_hint)
+        upload_column.addStretch(1)
+        self.upload_box.setFixedHeight(64 + FrameStrip.BUBBLE)
+        bottom.addWidget(self.upload_box, 0, Qt.AlignmentFlag.AlignTop)
         self.strip = FrameStrip(self)
         self.strip.chosen.connect(self._grab_frame)
+        self.strip.scrubbed.connect(self._scrub)
+        self._preview: ScrubPreview | None = None
+        self._previewing = False
         self.strip.set_position(self.layout_state.seconds)
         bottom.addWidget(self.strip, 1)
         self.strip_hint = caption("添加本地视频后，可以在这里拖动选取视频画面。", self)
@@ -425,6 +561,26 @@ class CoverEditorDialog(ModelessDialog):
 
     def _closed(self, _code: int = 0) -> None:
         self._alive = False
+        if self._preview is not None:
+            self._preview.close()
+
+    def _scrub(self, seconds: float) -> None:
+        """Show the frame under the moving handle at once; the full-quality grab follows on release."""
+
+        if self._video is None:
+            return
+        if self._preview is None:
+            self._preview = ScrubPreview(self._video, self)
+            self._preview.frameReady.connect(self._show_preview)
+        self._previewing = True
+        self._preview.seek(seconds)
+
+    def _show_preview(self, image: QImage) -> None:
+        if not self._alive or not self._previewing:
+            return  # the chosen frame has landed; a late preview must not replace it
+        for key, canvas in self.canvases.items():
+            canvas.set_image(image)
+            canvas.set_crop(self.layout_state.rect(key, image.width(), image.height()))
 
     def _render(self, *, image: bool = False) -> None:
         width, height = self._image.width(), self._image.height()
@@ -527,6 +683,7 @@ class CoverEditorDialog(ModelessDialog):
             if not self._alive or request != self._frame_request:
                 return
             self.status_label.setText("")
+            self._previewing = False
             self.set_source(frame, seconds)
 
         def failed(message: str) -> None:
