@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import base64
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 from krok_helper.messages import SourceMessage
@@ -92,12 +92,18 @@ class MentionUser:
 
 @dataclass(frozen=True)
 class StaffCandidate:
-    """A user found for 联合投稿; ``can_apply`` is False when Bilibili will not let them join."""
+    """A user found for 联合投稿; ``can_apply`` is False when Bilibili will not let them join.
+
+    ``verified`` is False for users found by the fuzzy @ search only: whether they can join
+    is unknown until the exact-name staff search confirms it.
+    """
 
     mid: int
     name: str
     face: str = ""
     can_apply: bool = True
+    followed: bool = False
+    verified: bool = True
 
     @property
     def uid(self) -> str:
@@ -413,6 +419,36 @@ class CreatorApi:
                            and not item.get("is_block") and not item.get("is_black"))
             for item in data.get("users") or [] if int(item.get("mid") or 0) > 0 and item.get("name")
         ]
+
+    def find_staff(self, keyword: str) -> list[StaffCandidate]:
+        """Collaborator search that also finds partial names.
+
+        The staff search only matches a whole user name, like the upload page; the @ search
+        matches parts of names and lists followed users first. Exact matches come first,
+        then the @ results not already there, unverified.
+        """
+
+        errors: list[Exception] = []
+        try:
+            exact = self.search_staff(keyword)
+        except Exception as error:  # noqa: BLE001 - the other search may still answer
+            exact, errors = [], [error]
+        try:
+            fuzzy = self.search_mentions(keyword)
+        except Exception as error:  # noqa: BLE001
+            fuzzy = []
+            errors.append(error)
+        if len(errors) == 2:
+            raise errors[0]
+        followed = {int(user.uid) for user in fuzzy if user.followed and user.uid.isdigit()}
+        found = [replace(candidate, followed=candidate.mid in followed) for candidate in exact]
+        seen = {candidate.mid for candidate in found}
+        for user in fuzzy:
+            if user.uid.isdigit() and int(user.uid) not in seen:
+                seen.add(int(user.uid))
+                found.append(StaffCandidate(int(user.uid), user.name, user.face, followed=user.followed,
+                                            verified=False))
+        return found
 
     def recommend_topics(self, tid: int, title: str = "", page_size: int = 30) -> list[Topic]:
         """Topics and activities the upload page suggests for the partition ``tid`` and ``title``."""

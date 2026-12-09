@@ -307,6 +307,8 @@
     "登录后显示联合投稿资格": ["Sign in to see whether you can start joint uploads", "ログインすると共同投稿の資格が表示されます"],
     "联合投稿仅支持自制稿件。": ["Joint uploads must be original works.", "共同投稿はオリジナル作品のみ対応です。"],
     "当前账号暂时不能发起联合投稿（需要权益等级 Lv3 或参与指定活动）。": ["This account can't start joint uploads yet (it needs creator benefit level 3 or a qualifying event).", "このアカウントはまだ共同投稿を開始できません（権益レベル Lv3 または対象イベントへの参加が必要です）。"],
-    "已添加 {count}/{limit} 位，对方在 B 站确认后显示。": ["{count}/{limit} added; they show once they accept on Bilibili.", "{count}/{limit} 人追加済み。相手が Bilibili で承認すると表示されます。"]
+    "已添加 {count}/{limit} 位，对方在 B 站确认后显示。": ["{count}/{limit} added; they show once they accept on Bilibili.", "{count}/{limit} 人追加済み。相手が Bilibili で承認すると表示されます。"],
+    "正在确认能否邀请…": ["Checking whether they can be invited…", "招待できるか確認しています…"],
+    "无法邀请这位用户为合作成员。": ["This user can't be invited as a collaborator.", "このユーザーは共同制作者として招待できません。"]
   }
 }

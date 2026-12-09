@@ -1490,7 +1490,7 @@ class BilibiliPublishPage(QWidget):
             return
         dialog = StaffPickerDialog(
             self, titles=self._staff_titles(),
-            search=lambda keyword: CreatorApi(self._session()).search_staff(keyword),
+            search=lambda keyword: CreatorApi(self._session()).find_staff(keyword),
             fetch_avatars=self._lookup_avatars, run=self._run,
             own_mid=self._account_mid(), taken=[member.mid for member in self._staff],
         )

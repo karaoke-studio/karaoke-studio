@@ -796,3 +796,27 @@ def test_edits_never_send_staffs() -> None:
 
     payload = _draft(aid=5, staff_members=[StaffMember(9, "混音")]).to_payload()
     assert "staffs" not in payload
+
+
+def test_find_staff_adds_partial_name_matches_from_the_mention_search() -> None:
+    fake = FakeHttp()
+    fake.replies["/x/web/staff/user/search"] = {"code": 0, "data": {"users": [
+        {"mid": 348912, "name": "凛", "can_apply": True}]}}
+    fake.replies["/x/polymer/web-dynamic/v1/mention/search"] = {"code": 0, "data": {"groups": [
+        {"group_type": 4, "items": [{"uid": "348912", "name": "凛"}, {"uid": "11", "name": "凛夜delin"}]},
+        {"group_type": 2, "items": [{"uid": "348912", "name": "凛", "face": "f"}, {"uid": "12", "name": "小凛"}]},
+    ]}}
+    found = CreatorApi(make_session(fake)).find_staff("凛")
+    assert [(user.mid, user.followed, user.verified) for user in found] == [
+        (348912, True, True), (12, True, False), (11, False, False)]
+
+
+def test_find_staff_survives_one_search_failing() -> None:
+    fake = FakeHttp()
+    fake.replies["/x/web/staff/user/search"] = {"code": -400, "message": "bad"}
+    fake.replies["/x/polymer/web-dynamic/v1/mention/search"] = {"code": 0, "data": {"groups": [
+        {"group_type": 4, "items": [{"uid": "11", "name": "凛夜delin"}]}]}}
+    assert [user.mid for user in CreatorApi(make_session(fake)).find_staff("凛")] == [11]
+    fake.replies["/x/polymer/web-dynamic/v1/mention/search"] = {"code": -400, "message": "bad"}
+    with pytest.raises(Exception):
+        CreatorApi(make_session(fake)).find_staff("凛")

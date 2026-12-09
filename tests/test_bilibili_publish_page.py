@@ -1813,3 +1813,36 @@ def test_collaborators_need_a_qualified_account_and_stay_out_of_edits(page) -> N
                                                    videos=[VideoPart("n1", "P1", cid=1)]), b"")
     assert not widget.staff_row.isVisibleTo(widget)
     assert widget._build_plan().draft.staff_members == []
+
+
+def test_staff_picker_confirms_partial_matches_before_adding(qtbot) -> None:
+    from krok_helper.bilibili_publish.api import StaffCandidate
+    from krok_helper.bilibili_publish.staff_picker import StaffPickerDialog
+
+    parent = QWidget()
+    qtbot.addWidget(parent)
+    answers = {
+        "凛": [StaffCandidate(11, "凛夜delin", verified=False), StaffCandidate(12, "小凛", verified=False)],
+        "凛夜delin": [StaffCandidate(11, "凛夜delin", can_apply=True)],
+        "小凛": [StaffCandidate(12, "小凛", can_apply=False)],
+    }
+    searched = []
+
+    def search(keyword):
+        searched.append(keyword)
+        return answers[keyword]
+
+    dialog = StaffPickerDialog(parent, titles=("混音",), search=search, fetch_avatars=lambda users: {},
+                               run=lambda runner, done, failed=None: done(runner(None)))
+    dialog.search_edit.setText("凛")
+    dialog._load()
+    dialog.list.setCurrentRow(1)
+    dialog._accept()
+    assert searched[-1] == "小凛" and dialog.result_member is None
+    assert dialog.status_label.text() == "无法邀请这位用户为合作成员。"
+
+    dialog.list.setCurrentRow(0)
+    dialog._accept()
+    assert searched[-1] == "凛夜delin"
+    assert dialog.result_member is not None and (dialog.result_member.mid, dialog.result_member.title) == (11, "混音")
+    dialog.deleteLater()

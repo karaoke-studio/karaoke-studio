@@ -63,7 +63,7 @@ class _CandidateRow(QWidget):
         themed(name, lambda: f"color: {palette().text_primary if candidate.can_apply else palette().text_hint};"
                              " background: transparent;")
         layout.addWidget(name, 1)
-        detail = CaptionLabel(note or f"UID {candidate.mid}", self)
+        detail = CaptionLabel(note or (_t("已关注") if candidate.followed else f"UID {candidate.mid}"), self)
         themed(detail, lambda: f"color: {palette().text_hint}; background: transparent;")
         layout.addWidget(detail)
 
@@ -86,6 +86,7 @@ class StaffPickerDialog(ModelessDialog):
         self._request = 0
         self._faces: dict[str, bytes] = {}
         self._rows: dict[int, _CandidateRow] = {}
+        self._checking = False
         self.result_member: StaffMember | None = None
         self.result_face = b""
 
@@ -152,6 +153,7 @@ class StaffPickerDialog(ModelessDialog):
         keyword = self.search_edit.text().strip()
         self._request += 1
         request = self._request
+        self._checking = False
         if not keyword:
             self.list.clear()
             self.status_label.setText(_t("输入名字后开始搜索。"))
@@ -213,13 +215,47 @@ class StaffPickerDialog(ModelessDialog):
     def _sync_buttons(self) -> None:
         item = self.list.currentItem()
         self.ok_button.setEnabled(item is not None and bool(item.flags() & Qt.ItemFlag.ItemIsEnabled)
-                                  and self.title_combo.count() > 0)
+                                  and self.title_combo.count() > 0 and not self._checking)
 
     def _accept(self) -> None:
         item = self.list.currentItem()
-        if item is None or not item.flags() & Qt.ItemFlag.ItemIsEnabled:
+        if item is None or not item.flags() & Qt.ItemFlag.ItemIsEnabled or self._checking:
             return
         candidate: StaffCandidate = item.data(Qt.ItemDataRole.UserRole)
+        if not candidate.verified:
+            self._verify(candidate)
+            return
+        self._finish(candidate)
+
+    def _verify(self, candidate: StaffCandidate) -> None:
+        """A user from the @ search: ask the staff search, by their exact name, whether they can join."""
+
+        self._checking = True
+        request = self._request
+        self.status_label.setText(_t("正在确认能否邀请…"))
+        self._sync_buttons()
+
+        def done(found: list[StaffCandidate]) -> None:
+            if not self._alive or request != self._request:
+                return
+            self._checking = False
+            match = next((user for user in found if user.mid == candidate.mid and user.verified), None)
+            if match is None or not match.can_apply:
+                self.status_label.setText(_t("无法邀请这位用户为合作成员。"))
+                self._sync_buttons()
+                return
+            self.status_label.setText("")
+            self._finish(match)
+
+        def failed(message: str) -> None:
+            if self._alive and request == self._request:
+                self._checking = False
+                self.status_label.setText(message)
+                self._sync_buttons()
+
+        self._run(lambda _log: self._search(candidate.name), done, failed)
+
+    def _finish(self, candidate: StaffCandidate) -> None:
         title = str(self.title_combo.currentData() or self.title_combo.currentText() or "")
         self.result_member = StaffMember(candidate.mid, title, candidate.name)
         self.result_face = self._faces.get(str(candidate.mid), b"")
