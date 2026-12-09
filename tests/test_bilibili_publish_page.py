@@ -603,7 +603,8 @@ def test_collection_episodes_are_painted_with_a_skeleton_while_loading(page) -> 
     many = [CollectionEpisode(i, f"t{i}", f"稿件{i}", 100 + i, f"BV{i}", 0, i) for i in range(1, 301)]
     calls[-1][2](many)
     assert not episodes._pulse.isActive()
-    assert [c for c in episodes.children() if isinstance(c, QWidget)] == [panel.episodes_empty]  # no row widgets
+    # No row widgets: only the empty state and the one title editor, shown while editing.
+    assert [c for c in episodes.children() if isinstance(c, QWidget)] == [episodes.editor, panel.episodes_empty]
     assert episodes.minimumHeight() == 300 * 55 - 6  # the scroll range covers every episode at once
     assert not episodes.grab().isNull()
 
@@ -744,6 +745,79 @@ def test_collection_episodes_reorder_by_dragging(page) -> None:
 
     panel._undo_order()
     assert [e.id for e in panel._episodes] == list(range(1, 9)) and not panel.order_bar.isVisibleTo(panel)
+
+
+def test_collection_episode_title_is_edited_in_place(page, monkeypatch) -> None:
+    from PyQt6.QtCore import QPoint, Qt
+    from PyQt6.QtTest import QTest
+
+    from krok_helper.bilibili_publish import collection_panel
+    from krok_helper.bilibili_publish.api import CollectionEpisode, CollectionSection
+
+    widget, calls = page
+    panel = widget.collections_panel
+    widget._switch_mode("collections")
+    widget.resize(1200, 800)
+    widget.show()
+    panel._section = CollectionSection(20, "正片", 1, 10, 3)
+    panel._set_episodes([CollectionEpisode(1, "单集1", "稿件1", 11, "BV1", 101, 1),
+                         CollectionEpisode(2, "", "稿件2", 22, "BV2", 202, 2),
+                         CollectionEpisode(3, "单集3", "稿件3", 33, "BV3", 303, 3)])
+    panel.detail.show()
+    QApplication.processEvents()
+    episodes = panel.episode_list
+    assert episodes.episode_title(panel._episodes[1]) == "稿件2"  # no title of its own yet
+    assert episodes._detail_text(panel._episodes[0]) == "BV1 · 稿件1"  # the archive's own title below
+
+    title_at = episodes._rename_rect(episodes.slot_rect(1), 1).center()
+    count = len(calls)
+    QTest.mouseClick(episodes, Qt.MouseButton.LeftButton, pos=title_at)
+    assert episodes.editing is panel._episodes[1] and episodes.editor.isVisible()
+    assert episodes.editor.text() == "稿件2"
+    QApplication.sendEvent(episodes.editor, _escape())
+    assert episodes.editing is None and not episodes.editor.isVisible()
+    assert len(calls) == count  # Esc saves nothing
+
+    panel._move(2, -1)  # an unsaved reorder must not ride along with the rename
+    index = next(i for i, e in enumerate(panel._episodes) if e.id == 2)
+    episodes.start_editing(index)
+    episodes.editor.setText("  新标题  ")
+    QTest.keyClick(episodes.editor, Qt.Key.Key_Return)
+    assert episodes.editing is None
+    assert panel._episodes[index].title == "新标题"  # shown at once
+    runner = calls[-1][1]
+    sent: list = []
+    monkeypatch.setattr(panel, "api", lambda: SimpleNamespace(
+        rename_episode=lambda section, episode, title, order: sent.append((section.id, episode.id, title, order))))
+    runner(None)
+    assert sent == [(20, 2, "新标题", [1, 2, 3])]
+
+    count = len(calls)
+    episodes.start_editing(index)
+    episodes.editor.setText("新标题")  # unchanged: nothing to save
+    episodes.finish_editing()
+    assert len(calls) == count
+
+    errors: list = []
+    monkeypatch.setattr(collection_panel, "show_fluent_error", lambda _p, message, **_k: errors.append(message))
+    monkeypatch.setattr(panel, "run", lambda _runner, _ok, failed=None: failed("网络错误"))
+    episodes.start_editing(0)
+    episodes.editor.setText("会失败")
+    episodes.finish_editing()
+    assert panel._episodes[0].title == "单集1" and errors == ["网络错误"]  # put back after the error
+
+    episodes.start_editing(0)
+    grab = episodes._rename_rect(episodes.slot_rect(0), 0).center()
+    episodes._begin_drag(0, grab, episodes.mapToGlobal(grab + QPoint(0, 120)))
+    assert episodes.dragging and episodes.editing is None  # a title can still be dragged; editing ends
+    episodes._end_drag()
+
+
+def _escape():
+    from PyQt6.QtCore import QEvent, Qt
+    from PyQt6.QtGui import QKeyEvent
+
+    return QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_Escape, Qt.KeyboardModifier.NoModifier)
 
 
 def test_dragging_near_the_list_edge_scrolls_it(page) -> None:

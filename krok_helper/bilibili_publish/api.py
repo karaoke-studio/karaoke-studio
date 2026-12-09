@@ -30,6 +30,7 @@ SEASON_EDIT_URL = f"{MEMBER_HOST}/x2/creative/web/season/edit"
 SEASON_DELETE_URL = f"{MEMBER_HOST}/x2/creative/web/season/del"
 SEASON_SECTION_EDIT_URL = f"{MEMBER_HOST}/x2/creative/web/season/section/edit"
 SEASON_EPISODE_DELETE_URL = f"{MEMBER_HOST}/x2/creative/web/season/section/episode/del"
+SEASON_EPISODE_EDIT_URL = f"{MEMBER_HOST}/x2/creative/web/season/section/episode/edit"
 # Deleting an archive needs a Geetest captcha (and sometimes an SMS code) solved by the
 # user in the creator center; the app sends the user there instead of calling the API.
 ARCHIVE_MANAGER_URL = f"{MEMBER_HOST}/platform/upload-manager/article"
@@ -420,6 +421,25 @@ class CreatorApi:
                 "sorts": [{"id": episode_id, "sort": index + 1} for index, episode_id in enumerate(episode_ids)],
             },
             action="season_section_edit",
+        )
+
+    def rename_episode(self, section: CollectionSection, episode: CollectionEpisode, title: str,
+                       episode_ids: list[int]) -> None:
+        """Change an episode's title inside the collection; the archive keeps its own title.
+
+        ``episode_ids`` is the section's saved order, first to last: the creator center sends it
+        along with the edit, so it must not carry a reorder the user has not saved yet.
+        """
+
+        self._guarded(
+            "POST", SEASON_EPISODE_EDIT_URL, params={"csrf": self.session.csrf},
+            json={
+                "id": episode.id, "aid": episode.aid, "cid": episode.cid, "title": title,
+                "seasonId": section.season_id, "sectionId": section.id,
+                "order": episode_ids.index(episode.id) + 1 if episode.id in episode_ids else episode.order,
+                "sorts": [{"id": episode_id, "sort": index + 1} for index, episode_id in enumerate(episode_ids)],
+            },
+            action="season_episode_edit",
         )
 
     def add_archives_to_section(self, section_id: int, archives: list[tuple[int, str]]) -> None:

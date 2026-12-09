@@ -198,6 +198,7 @@
     "B 站要求先完成人机验证，请在创作中心网页完成这项操作。": ["Bilibili wants a human verification first. Do this in the Creator Center website.", "Bilibili が先に人間確認を求めています。クリエイターセンターのウェブサイトで操作してください。"],
     "把「{title}」移出这个合集吗？稿件本身不会被删除。": ["Remove \"{title}\" from this collection? The upload itself is kept.", "「{title}」をこのコレクションから外しますか？投稿自体は削除されません。"],
     "移出合集": ["Remove from collection", "コレクションから外す"],
+    "点击修改合集内标题": ["Click to rename it in this collection", "クリックしてコレクション内のタイトルを編集"],
     "打开网页": ["Open website", "ウェブサイトを開く"],
     "删除合集「{title}」吗？里面的 {count} 个稿件不会被删除，只是不再属于这个合集。删除后无法恢复。": ["Delete the collection \"{title}\"? Its {count} uploads are kept; they just leave the collection. This can't be undone.", "コレクション「{title}」を削除しますか？中の投稿 {count} 本は削除されず、コレクションから外れるだけです。元に戻せません。"],
     "删除合集": ["Delete collection", "コレクションを削除"],

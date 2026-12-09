@@ -6,6 +6,7 @@ import math
 import time
 import webbrowser
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable
 
@@ -57,7 +58,7 @@ from .api import (
     CreatorApi,
 )
 from .autoscroll import enable_middle_button_scrolling
-from .models import ArchiveSummary
+from .models import TITLE_MAX_LENGTH, ArchiveSummary
 from .widgets import (
     CONTEXT,
     ArchiveThumbnail,
@@ -406,8 +407,11 @@ class EpisodeList(QWidget):
 
     actionTriggered = Signal(int, str)  # episode index, action key from _EPISODE_ACTIONS
     moveRequested = Signal(int, int)  # an episode dragged from one index to another
+    renameRequested = Signal(int, str)  # episode index, its new title inside the collection
 
     ROW_HEIGHT = 49
+    EDIT_ICON = 16
+    EDIT_HEIGHT = 27
     SPACING = 6
     MARGIN_RIGHT = 6
     LOADING_SLOTS = 8
@@ -441,6 +445,16 @@ class EpisodeList(QWidget):
         self._drag_timer = QTimer(self)
         self._drag_timer.setInterval(16)
         self._drag_timer.timeout.connect(self._drag_tick)
+        # Clicking an episode's title edits it in place, as in the creator center.
+        self._rename_press: int | None = None
+        self._editing: CollectionEpisode | None = None
+        self.editor = LineEdit(self)
+        self.editor.setMaxLength(TITLE_MAX_LENGTH)
+        self.editor.setFixedHeight(self.EDIT_HEIGHT)
+        self.editor.hide()
+        self.editor.returnPressed.connect(self.finish_editing)
+        self.editor.editingFinished.connect(self.finish_editing)  # also when it loses focus
+        self.editor.installEventFilter(self)
         self.empty: QWidget | None = None
         self.setMouseTracking(True)
         # Opaque: the parents (the card and its shadow backdrop) need not repaint under the list
@@ -452,9 +466,11 @@ class EpisodeList(QWidget):
     def set_episodes(self, episodes: list[CollectionEpisode], *, skeletons: int = 0) -> None:
         """Show ``episodes`` (kept by reference, so reordering it in place is seen on ``refresh``)."""
 
+        self.cancel_editing()
         self._episodes = episodes
         self._skeletons = 0 if episodes else max(0, skeletons)
         self._pressed = None
+        self._rename_press = None
         self._end_drag()
         self._hide_tip()
         count = len(self._episodes) or self._skeletons
@@ -467,8 +483,65 @@ class EpisodeList(QWidget):
         self.update()
 
     def refresh(self) -> None:
+        self._place_editor()  # a reorder may have moved the episode being edited
         self._update_hover()
         self.update()
+
+    # -- editing an episode's title ------------------------------------------------------------
+
+    @property
+    def editing(self) -> CollectionEpisode | None:
+        return self._editing
+
+    def start_editing(self, index: int) -> None:
+        if not 0 <= index < len(self._episodes) or self.dragging:
+            return
+        self._editing = self._episodes[index]
+        self._hide_tip()
+        self.editor.setText(self.episode_title(self._editing))
+        self._place_editor()
+        self.editor.show()
+        self.editor.setFocus(Qt.FocusReason.MouseFocusReason)
+        self.editor.selectAll()
+        self.update(self.slot_rect(index))
+
+    def finish_editing(self) -> None:
+        episode = self._close_editor()
+        if episode is None:
+            return
+        title = self.editor.text().strip()
+        index = next((i for i, item in enumerate(self._episodes) if item.id == episode.id), -1)
+        if title and index >= 0 and title != self.episode_title(episode):
+            self.renameRequested.emit(index, title)
+
+    def cancel_editing(self) -> None:
+        self._close_editor()
+
+    def _close_editor(self) -> CollectionEpisode | None:
+        episode, self._editing = self._editing, None
+        if episode is not None:
+            self.editor.hide()  # hiding moves the focus away and fires editingFinished: ignored now
+            self.update()
+        return episode
+
+    def _place_editor(self) -> None:
+        if self._editing is None:
+            return
+        index = next((i for i, item in enumerate(self._episodes) if item.id == self._editing.id), -1)
+        if index < 0:
+            self.cancel_editing()
+            return
+        line, _detail = self._line_rects(self.slot_rect(index))
+        # The edit's text starts where the title is drawn (Fluent pads it by 10 px).
+        self.editor.setGeometry(line.x() - 11, line.center().y() - self.EDIT_HEIGHT // 2,
+                                line.width() + 11, self.EDIT_HEIGHT)
+
+    def eventFilter(self, watched, event) -> bool:  # noqa: N802
+        if (watched is self.editor and event.type() == QEvent.Type.KeyPress
+                and event.key() == Qt.Key.Key_Escape):
+            self.cancel_editing()
+            return True
+        return super().eventFilter(watched, event)
 
     def slot_rect(self, index: int) -> QRect:
         return QRect(0, index * self._stride(), max(0, self.width() - self.MARGIN_RIGHT), self.ROW_HEIGHT)
@@ -502,6 +575,32 @@ class EpisodeList(QWidget):
         right = self._button_rect(row, 0).left() - 10
         return QRect(left, row.y(), max(0, right - left), row.height())
 
+    def _line_rects(self, row: QRect) -> tuple[QRect, QRect]:
+        """Where the episode title and, below it, the BV id and archive title are drawn."""
+
+        text = self._text_rect(row)
+        title_height = QFontMetrics(self._font("title")).height()
+        detail_height = QFontMetrics(self._font("detail")).height()
+        top = row.center().y() - (title_height + 1 + detail_height) // 2
+        return (QRect(text.x(), top, text.width(), title_height),
+                QRect(text.x(), top + title_height + 1, text.width(), detail_height))
+
+    @staticmethod
+    def episode_title(episode: CollectionEpisode) -> str:
+        return episode.title or episode.archive_title
+
+    @staticmethod
+    def _detail_text(episode: CollectionEpisode) -> str:
+        return " · ".join(part for part in (episode.bvid, episode.archive_title) if part)
+
+    def _rename_rect(self, row: QRect, index: int) -> QRect:
+        """The episode title as drawn, padded: hovering it offers editing, clicking it edits."""
+
+        line, _detail = self._line_rects(row)
+        width = QFontMetrics(self._font("title")).horizontalAdvance(self.episode_title(self._episodes[index]))
+        width = max(40, min(width + self.EDIT_ICON + 6, line.width()))
+        return QRect(line.x() - 5, line.y() - 2, width + 10, line.height() + 4)
+
     def _hit(self, pos) -> tuple[int, str]:
         index = pos.y() // self._stride()
         if not 0 <= index < len(self._episodes):
@@ -512,6 +611,8 @@ class EpisodeList(QWidget):
         for position, (action, _icon, _tip) in enumerate(_EPISODE_ACTIONS):
             if self._button_rect(row, position).contains(pos):
                 return index, action
+        if self._rename_rect(row, index).contains(pos):
+            return index, "rename"
         if self._text_rect(row).contains(pos):
             return index, "title"
         return index, ""
@@ -535,7 +636,9 @@ class EpisodeList(QWidget):
             self._tip_timer.start()
         if self.dragging:
             return
-        if hover[0] >= 0 and hover[1] in ("", "title") and len(self._episodes) > 1:
+        if hover[1] == "rename" and (self._editing is None or self._editing is not self._episodes[hover[0]]):
+            self.setCursor(Qt.CursorShape.IBeamCursor)  # click to edit; it can still be dragged
+        elif hover[0] >= 0 and hover[1] in ("", "title") and len(self._episodes) > 1:
             self.setCursor(Qt.CursorShape.OpenHandCursor)  # the row body can be dragged
         else:
             self.unsetCursor()
@@ -570,7 +673,9 @@ class EpisodeList(QWidget):
             self._hide_tip()
             self.update(self.slot_rect(hit[0]))
             return
-        if (event.button() == Qt.MouseButton.LeftButton and hit[0] >= 0 and hit[1] in ("", "title")
+        if event.button() == Qt.MouseButton.LeftButton and hit[1] == "rename":
+            self._rename_press = hit[0]
+        if (event.button() == Qt.MouseButton.LeftButton and hit[0] >= 0 and hit[1] in ("", "title", "rename")
                 and len(self._episodes) > 1):
             self._drag_press = (hit[0], event.position().toPoint())
             return
@@ -578,9 +683,13 @@ class EpisodeList(QWidget):
 
     def mouseReleaseEvent(self, event) -> None:  # noqa: N802
         self._drag_press = None
+        rename, self._rename_press = self._rename_press, None
         if self.dragging:
             if event.button() == Qt.MouseButton.LeftButton:
                 self._finish_drag()
+            return
+        if rename is not None and self._hit(event.position().toPoint()) == (rename, "rename"):
+            self.start_editing(rename)
             return
         pressed, self._pressed = self._pressed, None
         if pressed is None:
@@ -610,6 +719,7 @@ class EpisodeList(QWidget):
 
     def hideEvent(self, event) -> None:  # noqa: N802
         super().hideEvent(event)
+        self.cancel_editing()
         self._pulse.stop()
         self._hide_tip()
         self._end_drag()
@@ -622,6 +732,8 @@ class EpisodeList(QWidget):
 
     def _begin_drag(self, index: int, press: QPoint, pointer: QPoint) -> None:
         self._drag_press = None
+        self._rename_press = None
+        self.finish_editing()
         self._drag_index = self._drag_target = index
         self._drag_grab = press.y() - self.slot_rect(index).y()
         self._drag_pointer = pointer
@@ -711,13 +823,22 @@ class EpisodeList(QWidget):
         if index < 0 or not area:
             return None
         row = self.slot_rect(index)
-        if area == "title":
-            episode = self._episodes[index]
-            title = episode.archive_title or episode.title
-            text = self._text_rect(row)
-            if QFontMetrics(self._font("title")).horizontalAdvance(title) <= text.width():
+        episode = self._episodes[index]
+        if area == "rename":
+            if self._editing is not None:
                 return None
-            return title, QRect(text.x(), row.y(), text.width(), row.height() // 2)
+            hint = _t("点击修改合集内标题")
+            title = self.episode_title(episode)
+            line, _detail = self._line_rects(row)
+            if QFontMetrics(self._font("title")).horizontalAdvance(title) > line.width():
+                hint = f"{title}\n{hint}"  # the full title, which the row cuts short
+            return hint, self._rename_rect(row, index)
+        if area == "title":
+            line, detail = self._line_rects(row)
+            text = self._detail_text(episode)
+            if QFontMetrics(self._font("detail")).horizontalAdvance(text) <= detail.width():
+                return None
+            return text, detail
         position = next(i for i, (key, _icon, _tip) in enumerate(_EPISODE_ACTIONS) if key == area)
         return _t(_EPISODE_ACTIONS[position][2]), self._button_rect(row, position)
 
@@ -823,22 +944,35 @@ class EpisodeList(QWidget):
         painter.setPen(QColor(p.text_secondary))
         painter.drawText(badge, Qt.AlignmentFlag.AlignCenter, str((index if number is None else number) + 1))
 
-        title = episode.archive_title or episode.title
-        detail = " · ".join(part for part in (episode.bvid, episode.title if episode.title != title else "") if part)
-        text = self._text_rect(row)
+        # Top: the title inside the collection (click to edit). Below: the archive's own title.
+        line, detail_line = self._line_rects(row)
         title_metrics = QFontMetrics(fonts["title"])
+        editing = self._editing is not None and self._editing.id == episode.id and rect is None
+        if not editing:
+            title = self.episode_title(episode)
+            if not self.dragging and self._hover == (index, "rename") and self._editing is None:
+                wash = self._rename_rect(row, index)
+                painter.setPen(Qt.PenStyle.NoPen)
+                painter.setBrush(QColor(255, 255, 255, 15) if isDarkTheme() else QColor(0, 0, 0, 9))
+                painter.drawRoundedRect(QRectF(wash), 5, 5)
+                room = line.width() - self.EDIT_ICON - 6
+                shown = title_metrics.elidedText(title, Qt.TextElideMode.ElideRight, room)
+                icon_x = line.x() + title_metrics.horizontalAdvance(shown) + 5
+                painter.setOpacity(0.6)
+                painter.drawPixmap(QRect(icon_x, line.center().y() - self.EDIT_ICON // 2 + 1,
+                                         self.EDIT_ICON, self.EDIT_ICON), self._icon(FIF.EDIT))
+                painter.setOpacity(1.0)
+            else:
+                shown = title_metrics.elidedText(title, Qt.TextElideMode.ElideRight, line.width())
+            painter.setFont(fonts["title"])
+            painter.setPen(QColor(p.text_primary))
+            painter.drawText(line, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, shown)
         detail_metrics = QFontMetrics(fonts["detail"])
-        top = row.center().y() - (title_metrics.height() + 1 + detail_metrics.height()) // 2
-        painter.setFont(fonts["title"])
-        painter.setPen(QColor(p.text_primary))
-        painter.drawText(QRect(text.x(), top, text.width(), title_metrics.height()),
-                         Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
-                         title_metrics.elidedText(title, Qt.TextElideMode.ElideRight, text.width()))
         painter.setFont(fonts["detail"])
         painter.setPen(QColor(p.text_hint))
-        painter.drawText(QRect(text.x(), top + title_metrics.height() + 1, text.width(), detail_metrics.height()),
-                         Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
-                         detail_metrics.elidedText(detail, Qt.TextElideMode.ElideRight, text.width()))
+        painter.drawText(detail_line, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
+                         detail_metrics.elidedText(self._detail_text(episode), Qt.TextElideMode.ElideRight,
+                                                   detail_line.width()))
 
         dark = isDarkTheme()
         for position, (action, icon, _tip) in enumerate(_EPISODE_ACTIONS):
@@ -1072,6 +1206,7 @@ class CollectionsPanel(QWidget):
         self.episode_list = EpisodeList()
         self.episode_list.actionTriggered.connect(self._on_episode_action)
         self.episode_list.moveRequested.connect(self._move_to)
+        self.episode_list.renameRequested.connect(self._rename)
         self.episode_list.setObjectName("PublishEpisodeList")
         self.episodes_empty = EmptyState(FIF.VIDEO, "合集里还没有稿件", "", self.episode_list)
         self.episode_list.empty = self.episodes_empty
@@ -1341,6 +1476,37 @@ class CollectionsPanel(QWidget):
             show_fluent_error(self, message)
 
         self.run(lambda _log: _guard_captcha(lambda: self.api().reorder_episodes(section, order)), done, failed)
+
+    def _rename(self, index: int, title: str) -> None:
+        """Save an episode's new title in the collection; the row shows it at once."""
+
+        section = self._section
+        if section is None or not 0 <= index < len(self._episodes):
+            return
+        old = self._episodes[index]
+        self._replace_episode(replace(old, title=title))
+        saved_order = list(self._saved_order)
+
+        def done(result) -> None:
+            if result is _CAPTCHA:
+                self._replace_episode(old)
+                self._offer_web(_t("B 站要求先完成人机验证，请在创作中心网页完成这项操作。"))
+
+        def failed(message: str) -> None:
+            self._replace_episode(old)
+            show_fluent_error(self, message)
+
+        self.run(lambda _log: _guard_captcha(lambda: self.api().rename_episode(section, old, title, saved_order)),
+                 done, failed)
+
+    def _replace_episode(self, episode: CollectionEpisode) -> None:
+        """Put ``episode`` where the episode with its id is; gone (another section loaded) is fine."""
+
+        for i, item in enumerate(self._episodes):
+            if item.id == episode.id:
+                self._episodes[i] = episode
+                self.episode_list.refresh()
+                return
 
     def _remove(self, episode: CollectionEpisode) -> None:
         if not self._confirm_drop_order():

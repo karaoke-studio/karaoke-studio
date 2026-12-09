@@ -539,6 +539,18 @@ def test_collection_writes_use_creator_center_payloads() -> None:
     assert reorder["section"] == {"id": 20, "type": 1, "seasonId": 10, "title": "正片"}
     assert reorder["sorts"] == [{"id": 5, "sort": 1}, {"id": 3, "sort": 2}, {"id": 4, "sort": 3}]
 
+    from krok_helper.bilibili_publish.api import CollectionEpisode
+
+    fake.replies["/x2/creative/web/season/section/episode/edit"] = {"code": 0, "data": None}
+    episode = CollectionEpisode(3, "旧单集标题", "稿件标题", 33, "BV3", 333, 2)
+    api.rename_episode(collection.sections[0], episode, "新单集标题", [5, 3, 4])
+    rename = fake.calls[-1]
+    assert urlsplit(rename["url"]).path.endswith("/season/section/episode/edit") and rename["params"] == {"csrf": "CSRF"}
+    assert rename["json"] == {
+        "id": 3, "aid": 33, "cid": 333, "title": "新单集标题", "seasonId": 10, "sectionId": 20, "order": 2,
+        "sorts": [{"id": 5, "sort": 1}, {"id": 3, "sort": 2}, {"id": 4, "sort": 3}],
+    }
+
     api.remove_episode(5)
     assert fake.calls[-1]["data"] == {"id": 5, "csrf": "CSRF"}
     api.delete_collection(10)
