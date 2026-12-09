@@ -483,3 +483,75 @@ def test_cover_layout_moves_boxes_together_until_unsynced() -> None:
     layout.move(RATIO_HOME, -100, 0, 1920, 1080)
     layout.set_zoom(RATIO_HOME, 1.0)
     assert layout.rect(RATIO_WIDE, 1920, 1080) == before
+
+
+def test_archive_filters_reuse_rows_and_show_cached_pages_at_once(page) -> None:
+    from krok_helper.bilibili_publish.models import ArchivePage
+
+    widget, calls = page
+    widget._on_metadata_loaded(_metadata())
+
+    def answer(items):
+        done = [c for c in calls if c[0] == "run" and c[2].__qualname__.endswith("_load_archives.<locals>.done")][-1]
+        done[2](ArchivePage(tuple(items), 1, 20, len(items), {"pubed": 2}))
+
+    own = [ArchiveSummary(i, f"BV{i}", f"稿件{i}", "", 0, "已通过", 5, mid=7) for i in (1, 2)]
+    answer(own)
+    rows = list(widget._archive_rows)
+    assert [row.title_label.text() for row in rows] == ["稿件1", "稿件2"]
+
+    widget._select_status("not_pubed")
+    assert widget._archive_rows == rows  # the old page stays up until the new one arrives
+    stale = [c for c in calls if c[0] == "run"][-1][2]
+    widget._select_status("pubed")
+    stale(ArchivePage((own[0],), 1, 20, 1, {}))  # a late answer for a filter already left
+    assert len(widget._archive_rows) == 2
+    answer([own[1]])
+    assert widget._archive_rows == rows[:1] and rows[0].title_label.text() == "稿件2"
+
+    widget._select_status("is_pubing,pubed,not_pubed")
+    assert [row.title_label.text() for row in widget._archive_rows] == ["稿件1", "稿件2"]  # from the cache
+    assert widget._archive_rows == rows  # the hidden spare row came back
+
+
+def test_long_collections_fill_rows_in_batches_and_reuse_them(page) -> None:
+    from krok_helper.bilibili_publish import collection_panel
+    from krok_helper.bilibili_publish.api import CollectionEpisode
+
+    widget, _calls = page
+    panel = widget.collections_panel
+    many = [CollectionEpisode(i, f"t{i}", f"稿件{i}", 100 + i, f"BV{i}", 0, i) for i in range(1, 76)]
+    panel._set_episodes(many)
+    assert len(panel._rows) == collection_panel.EPISODE_ROW_BATCH
+    assert panel._rows[-1].down_button.isEnabled()  # numbered against the whole collection
+    for _ in range(10):
+        QApplication.processEvents()
+    assert [row.index_label.text() for row in panel._rows][-1] == "75"
+    built = list(panel._rows)
+
+    panel._set_episodes(many[:3])
+    assert panel._rows == built[:3] and len(panel._spare_rows) == 72
+    panel._set_episodes(many[10:20])
+    assert set(panel._rows) <= set(built) and panel._rows[0].title_label.text() == "稿件11"
+
+
+def test_creator_sessions_share_one_connection_pool_but_not_cookies(monkeypatch) -> None:
+    import http.cookiejar
+
+    import requests
+
+    from krok_helper import network
+    from krok_helper.bilibili_publish.session import CreatorSession
+
+    monkeypatch.setattr(network, "requests_session_for_app_settings", lambda _settings: (requests.Session(), None))
+
+    def jar(value):
+        cookies = http.cookiejar.CookieJar()
+        cookies.set_cookie(http.cookiejar.Cookie(0, "SESSDATA", value, None, False, ".bilibili.com", True, True,
+                                                 "/", True, False, None, False, None, None, {}))
+        return cookies
+
+    first = CreatorSession.from_cookie_manager(SimpleNamespace(load_cookie_jar=lambda: jar("a")), object())
+    second = CreatorSession.from_cookie_manager(SimpleNamespace(load_cookie_jar=lambda: jar("b")), object())
+    assert first.http.get_adapter("https://member.bilibili.com") is second.http.get_adapter("https://i0.hdslb.com")
+    assert first.http.cookies.get("SESSDATA") == "a" and second.http.cookies.get("SESSDATA") == "b"

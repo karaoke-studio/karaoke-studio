@@ -880,6 +880,9 @@ class StatusBadge(QLabel):
         )
 
 
+_SCALED_THUMBNAILS: dict[tuple, QPixmap] = {}
+
+
 class ArchiveThumbnail(QWidget):
     """Cover cropped to 16:10 with rounded corners and the duration in the corner."""
 
@@ -889,15 +892,33 @@ class ArchiveThumbnail(QWidget):
         self._pixmap = QPixmap()
         self._icon = icon
         self._duration = format_duration(duration) if duration else ""
+        self._scaled = QPixmap()
         self.setFixedSize(size)
+
+    def set_duration(self, duration: int) -> None:
+        self._duration = format_duration(duration) if duration else ""
+        self.update()
 
     def set_image(self, data: bytes) -> None:
         """Show ``data``; empty data goes back to the placeholder."""
 
-        pixmap = QPixmap()
-        if data and not pixmap.loadFromData(data):
-            return
-        self._pixmap = pixmap
+        ratio = self.devicePixelRatioF()
+        key = (hash(data), self.width(), self.height(), ratio)
+        cached = _SCALED_THUMBNAILS.get(key) if data else None
+        if cached is None:
+            pixmap = QPixmap()
+            if data and not pixmap.loadFromData(data):
+                return
+            # Scale once rather than on every repaint, and remember it: lists show the same
+            # covers again on every filter or page switch.
+            cached = pixmap.scaled(self.size() * ratio, Qt.AspectRatioMode.KeepAspectRatioByExpanding,
+                                   Qt.TransformationMode.SmoothTransformation) if not pixmap.isNull() else pixmap
+            cached.setDevicePixelRatio(ratio)
+            if data:
+                if len(_SCALED_THUMBNAILS) >= 400:
+                    _SCALED_THUMBNAILS.pop(next(iter(_SCALED_THUMBNAILS)))
+                _SCALED_THUMBNAILS[key] = cached
+        self._pixmap = self._scaled = cached
         self.update()
 
     def paintEvent(self, _event) -> None:  # noqa: N802
@@ -914,10 +935,10 @@ class ArchiveThumbnail(QWidget):
                 painter, QRectF(rect.center().x() - 14, rect.center().y() - 14, 28, 28).toRect()
             )
         else:
-            scaled = self._pixmap.scaled(self.size(), Qt.AspectRatioMode.KeepAspectRatioByExpanding,
-                                         Qt.TransformationMode.SmoothTransformation)
-            painter.drawPixmap(QPointF((self.width() - scaled.width()) / 2, (self.height() - scaled.height()) / 2),
-                               scaled)
+            scaled = self._scaled
+            ratio = scaled.devicePixelRatio() or 1.0
+            width, height = scaled.width() / ratio, scaled.height() / ratio
+            painter.drawPixmap(QPointF((self.width() - width) / 2, (self.height() - height) / 2), scaled)
         if self._duration:
             font = QFont(painter.font())
             font.setPointSizeF(8)
@@ -941,10 +962,13 @@ class _Stat(QWidget):
         icon_widget = IconWidget(icon, self)
         icon_widget.setFixedSize(13, 13)
         layout.addWidget(icon_widget, 0, Qt.AlignmentFlag.AlignVCenter)
-        label = CaptionLabel(f"{value:,}", self)
-        themed(label, lambda: f"color: {palette().text_hint}; background: transparent;")
-        layout.addWidget(label, 0, Qt.AlignmentFlag.AlignVCenter)
+        self.label = CaptionLabel(f"{value:,}", self)
+        themed(self.label, lambda: f"color: {palette().text_hint}; background: transparent;")
+        layout.addWidget(self.label, 0, Qt.AlignmentFlag.AlignVCenter)
         self.setToolTip(tooltip)
+
+    def set_value(self, value: int) -> None:
+        self.label.setText(f"{value:,}")
 
 
 class ArchiveRow(QFrame):
@@ -1058,6 +1082,25 @@ class ArchiveRow(QFrame):
         self.open_button.setToolTip(_t("在浏览器中打开"))
         self.delete_button.setText(_t("删除"))
         self.edit_button.setToolTip("" if self._editable else _t("这是别人发起的联合投稿，只有发起人能修改。"))
+
+    def set_archive(self, archive: ArchiveSummary, editable: bool) -> None:
+        """Show another archive in this row; lists reuse their rows instead of rebuilding them."""
+
+        self.archive = archive
+        self._editable = editable
+        self.thumbnail.set_duration(archive.duration)
+        self.title_label.setText(archive.title)
+        self.title_label.setToolTip(archive.title)
+        self.joint_badge.setVisible(archive.is_joint)
+        self.reason_label.setText(archive.reject_reason)
+        self.reason_label.setVisible(bool(archive.reject_reason))
+        for (widget, _source), value in zip(self._stat_widgets, (archive.views, archive.danmaku,
+                                                                archive.replies, archive.likes)):
+            widget.set_value(value)
+        self.edit_button.setEnabled(editable)
+        self.open_button.setEnabled(bool(archive.bvid))
+        self.delete_button.setEnabled(editable)
+        self.retranslate()
 
     def enterEvent(self, event) -> None:  # noqa: N802
         self._hovered = True
@@ -1299,14 +1342,10 @@ class EpisodeRow(QFrame):
         layout.addWidget(self.index_label, 0, Qt.AlignmentFlag.AlignVCenter)
         column = QVBoxLayout()
         column.setSpacing(1)
-        title = episode.archive_title or episode.title
-        self.title_label = BodyLabel(title, self)
-        self.title_label.setToolTip(title)
+        self.title_label = BodyLabel(self)
         self.title_label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         column.addWidget(self.title_label)
-        detail = " · ".join(part for part in (episode.bvid,
-                                               episode.title if episode.title != title else "") if part)
-        self.detail_label = CaptionLabel(detail, self)
+        self.detail_label = CaptionLabel(self)
         themed(self.detail_label, lambda: f"color: {palette().text_hint}; background: transparent;")
         column.addWidget(self.detail_label)
         layout.addLayout(column, 1)
@@ -1319,7 +1358,18 @@ class EpisodeRow(QFrame):
             button.setFixedSize(30, 30)
             button.clicked.connect(signal.emit)
             layout.addWidget(button, 0, Qt.AlignmentFlag.AlignVCenter)
+        self.set_episode(episode)
         self.retranslate()
+
+    def set_episode(self, episode) -> None:
+        """Show another episode in this row; the panel reuses rows instead of rebuilding them."""
+
+        self.episode = episode
+        title = episode.archive_title or episode.title
+        self.title_label.setText(title)
+        self.title_label.setToolTip(title)
+        self.detail_label.setText(" · ".join(
+            part for part in (episode.bvid, episode.title if episode.title != title else "") if part))
 
     def retranslate(self) -> None:
         self.open_button.setToolTip(_t("在浏览器中打开"))

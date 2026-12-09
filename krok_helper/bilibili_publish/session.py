@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import http.cookiejar
+import threading
 import time
 from typing import Any
 
@@ -41,6 +42,48 @@ def millis() -> int:
     return int(time.time() * 1000)
 
 
+_ADAPTERS: dict[tuple, Any] = {}
+_ADAPTERS_LOCK = threading.Lock()
+
+
+def _shared_adapter(key: tuple) -> Any:
+    """One HTTP adapter (and so one keep-alive pool) per proxy setup, shared across sessions.
+
+    Only the pool is shared: cookies and headers stay on each ``requests.Session``,
+    so sessions of different accounts never see each other's cookies. Opening a
+    connection is what is slow: requests reloads the whole CA bundle for every new
+    connection (about a second here), so the adapter verifies with one SSL context
+    built once, trusting the system store plus certifi like the rest of the app.
+    """
+
+    from requests.adapters import HTTPAdapter
+
+    from krok_helper.network import shared_ssl_context
+
+    class SharedContextAdapter(HTTPAdapter):
+        def init_poolmanager(self, *args, **kwargs):
+            kwargs["ssl_context"] = shared_ssl_context()
+            return super().init_poolmanager(*args, **kwargs)
+
+        def proxy_manager_for(self, proxy, **proxy_kwargs):
+            proxy_kwargs.setdefault("ssl_context", shared_ssl_context())
+            return super().proxy_manager_for(proxy, **proxy_kwargs)
+
+        def cert_verify(self, conn, url, verify, cert):
+            super().cert_verify(conn, url, verify, cert)
+            if verify is True:
+                # The shared context already holds the trust anchors; a CA path here would
+                # make urllib3 load the bundle into it again on every connection.
+                conn.ca_certs = None
+                conn.ca_cert_dir = None
+
+    with _ADAPTERS_LOCK:
+        adapter = _ADAPTERS.get(key)
+        if adapter is None:
+            adapter = _ADAPTERS[key] = SharedContextAdapter(pool_connections=16, pool_maxsize=16)
+        return adapter
+
+
 class CreatorSession:
     """Cookie-authenticated session; ``client`` is anything with ``requests.Session.request``."""
 
@@ -62,6 +105,12 @@ class CreatorSession:
 
         settings = app_settings if app_settings is not None else load_current_app_settings()
         client, proxies = requests_session_for_app_settings(settings)
+        # Each page action builds a fresh session (fresh cookies, current proxy), but they share
+        # one connection pool: opening a new TLS connection to Bilibili costs over a second,
+        # a request on a kept-alive one about 0.2 s.
+        adapter = _shared_adapter((client.trust_env, tuple(sorted((proxies or {}).items()))))
+        client.mount("https://", adapter)
+        client.mount("http://", adapter)
         return cls(client, cookie_manager.load_cookie_jar(), proxies=proxies)
 
     def cookie(self, name: str) -> str:

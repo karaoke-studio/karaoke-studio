@@ -7,7 +7,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable
 
-from PyQt6.QtCore import QSize, Qt, pyqtSignal as Signal
+from PyQt6.QtCore import QSize, Qt, QTimer, pyqtSignal as Signal
 from PyQt6.QtGui import QColor, QImage
 from PyQt6.QtWidgets import QFileDialog, QFrame, QHBoxLayout, QScrollArea, QSizePolicy, QVBoxLayout, QWidget
 from qfluentwidgets import (
@@ -67,6 +67,7 @@ COVER_SUFFIX = "@320w_200h_1c.jpg"
 COLLECTION_TITLE_MAX = 80
 COLLECTION_DESC_MAX = 200
 PICKER_PAGE_SIZE = 12
+EPISODE_ROW_BATCH = 30
 _CAPTCHA = object()
 
 
@@ -360,6 +361,10 @@ class CollectionsPanel(QWidget):
         self._section: CollectionSection | None = None
         self._episodes: list[CollectionEpisode] = []
         self._rows: list[EpisodeRow] = []
+        # Hidden rows kept for reuse: building a row costs several ms, so long collections
+        # are filled by reusing rows and creating the missing ones a batch at a time.
+        self._spare_rows: list[EpisodeRow] = []
+        self._fill_generation = 0
         self._saved_order: list[int] = []
         self._covers: dict[str, bytes] = {}
         self._loading = False
@@ -398,7 +403,7 @@ class CollectionsPanel(QWidget):
     def retranslate(self) -> None:
         for card in self._cards:
             card.retranslate()
-        for row in self._rows:
+        for row in (*self._rows, *self._spare_rows):
             row.retranslate()
         self._render_collections_header()
         self._render_detail_header()
@@ -712,30 +717,52 @@ class CollectionsPanel(QWidget):
     def _set_episodes(self, episodes: list[CollectionEpisode]) -> None:
         self._episodes = list(episodes)
         self._saved_order = [episode.id for episode in episodes]
-        for row in self._rows:
-            self.episode_layout.removeWidget(row)
+        keep = min(len(self._rows), len(self._episodes))
+        for row in self._rows[keep:]:
             row.hide()
-            row.deleteLater()
-        self._rows = []
-        for index, episode in enumerate(self._episodes):
-            row = EpisodeRow(episode, self)
-            row.moveUpRequested.connect(lambda r=row: self._move(r, -1))
-            row.moveDownRequested.connect(lambda r=row: self._move(r, 1))
-            row.removeRequested.connect(lambda r=row: self._remove(r.episode))
-            row.openRequested.connect(lambda r=row: webbrowser.open(f"https://www.bilibili.com/video/{r.episode.bvid}")
-                                      if r.episode.bvid else None)
-            self.episode_layout.insertWidget(index, row)
-            self._rows.append(row)
-        self._reindex()
+            self._spare_rows.append(row)
+        self._rows = self._rows[:keep]
+        for row, episode in zip(self._rows, self._episodes):
+            row.set_episode(episode)
+        self._fill_generation += 1
+        self._fill_rows(self._fill_generation)
         self._render_order_bar()
         self._render_empty_states()
 
+    def _fill_rows(self, generation: int) -> None:
+        """Add rows for episodes that have none yet, one batch now and the rest on later ticks."""
+
+        if generation != self._fill_generation:
+            return
+        missing = self._episodes[len(self._rows):len(self._rows) + EPISODE_ROW_BATCH]
+        for episode in missing:
+            row = self._spare_rows.pop() if self._spare_rows else self._new_row(episode)
+            row.set_episode(episode)
+            self.episode_layout.removeWidget(row)
+            self.episode_layout.insertWidget(len(self._rows), row)
+            row.show()
+            self._rows.append(row)
+        self._reindex()
+        if len(self._rows) < len(self._episodes):
+            QTimer.singleShot(0, lambda: self._fill_rows(generation))
+
+    def _new_row(self, episode: CollectionEpisode) -> EpisodeRow:
+        row = EpisodeRow(episode, self)
+        row.moveUpRequested.connect(lambda r=row: self._move(r, -1))
+        row.moveDownRequested.connect(lambda r=row: self._move(r, 1))
+        row.removeRequested.connect(lambda r=row: self._remove(r.episode))
+        row.openRequested.connect(lambda r=row: webbrowser.open(f"https://www.bilibili.com/video/{r.episode.bvid}")
+                                  if r.episode.bvid else None)
+        return row
+
     def _reindex(self) -> None:
-        total = len(self._rows)
+        total = len(self._episodes)
         for index, row in enumerate(self._rows):
             row.set_index(index, total)
 
     def _move(self, row: EpisodeRow, offset: int) -> None:
+        if row not in self._rows:
+            return
         index = self._rows.index(row)
         target = index + offset
         if not 0 <= target < len(self._rows):

@@ -265,7 +265,11 @@ class BilibiliPublishPage(QWidget):
         self._archive_status = ARCHIVE_STATUS_ALL
         self._archives: list[ArchiveSummary] = []
         self._archive_rows: list[ArchiveRow] = []
+        self._spare_archive_rows: list[ArchiveRow] = []
         self._archives_loading = False
+        # Last page seen per (status, page): switching filters shows it at once while it refreshes.
+        self._archive_cache: dict[tuple[str, int], ArchivePage] = {}
+        self._archive_request: tuple[str, int] = ("", 0)
         self._thumbnails: dict[str, bytes] = {}
         self._suggested_tags: list[str] = []
         self._status_source: tuple[str, dict] = ("", {})
@@ -317,6 +321,8 @@ class BilibiliPublishPage(QWidget):
         self._render_upload_states()
         for card in self.collections_panel._cards:
             card._restyle()
+        for row in (*self._archive_rows, *self._spare_archive_rows):
+            row._restyle()
         self._set_status(self._status_source[0], **self._status_source[1])
         self.update()
 
@@ -1504,23 +1510,32 @@ class BilibiliPublishPage(QWidget):
             return
         page = max(1, page)
         status = self._archive_status
+        request = self._archive_request = (status, page)
         self.reload_archives_button.setEnabled(False)
         self._archives_loading = True
-        self._render_archive_rows()
+        cached = self._archive_cache.get(request)
+        if cached is not None:
+            self._show_archive_page(cached)
+        else:
+            # Keep the current rows on screen until the new page arrives; only the paging updates.
+            self._render_archive_paging()
+            if not self._archives:
+                self._render_archive_rows()
 
         def done(result: ArchivePage) -> None:
-            self._archives_loading = False
-            self.reload_archives_button.setEnabled(True)
-            self._archive_page = result.page
-            self._archive_total = result.total
+            self._archive_cache[request] = result
             if result.counts:
                 self._archive_counts = dict(result.counts)
-            self._archives = list(result.items)
-            self._render_status_filter()
-            self._render_archive_rows()
-            self._load_thumbnails()
+                self._render_status_filter()
+            if request != self._archive_request:
+                return  # the user has moved on to another filter or page
+            self._archives_loading = False
+            self.reload_archives_button.setEnabled(True)
+            self._show_archive_page(result)
 
         def failed(message: str) -> None:
+            if request != self._archive_request:
+                return
             self._archives_loading = False
             self.reload_archives_button.setEnabled(True)
             self._render_archive_rows()
@@ -1528,24 +1543,40 @@ class BilibiliPublishPage(QWidget):
 
         self._run(lambda _log: CreatorApi(self._session()).archives(status, page, ARCHIVE_PAGE_SIZE), done, failed)
 
+    def _show_archive_page(self, result: ArchivePage) -> None:
+        self._archive_page = result.page
+        self._archive_total = result.total
+        if result.counts:
+            self._archive_counts = dict(result.counts)
+        self._archives = list(result.items)
+        self._render_status_filter()
+        self._render_archive_rows()
+        self._load_thumbnails()
+
     def _render_archive_rows(self) -> None:
-        for row in self._archive_rows:
-            self.archive_list.removeWidget(row)
-            row.hide()
-            row.deleteLater()
-        self._archive_rows = []
+        """Show ``self._archives``, reusing row widgets: building a row costs several ms."""
+
         mid = self._account_mid()
         busy = self.is_busy()
+        keep = min(len(self._archive_rows), len(self._archives))
+        for row in self._archive_rows[keep:]:
+            row.hide()
+            self._spare_archive_rows.append(row)
+        self._archive_rows = self._archive_rows[:keep]
         for index, archive in enumerate(self._archives):
             editable = archive.editable_by(mid)
-            row = ArchiveRow(archive, editable, self.archive_body)
+            if index < keep:
+                row = self._archive_rows[index]
+                row.set_archive(archive, editable)
+            else:
+                row = self._spare_archive_rows.pop() if self._spare_archive_rows else self._new_archive_row(archive)
+                row.set_archive(archive, editable)
+                self.archive_list.removeWidget(row)
+                self.archive_list.insertWidget(index, row)
+                row.show()
+                self._archive_rows.append(row)
             row.edit_button.setEnabled(editable and not busy)
-            row.editRequested.connect(lambda a=archive: self._edit_archive(a))
-            row.openRequested.connect(lambda a=archive: self._open_archive(a))
-            row.deleteRequested.connect(lambda a=archive: self._delete_archive(a))
             row.thumbnail.set_image(self._thumbnails.get(archive.cover, b""))
-            self.archive_list.insertWidget(index, row)
-            self._archive_rows.append(row)
 
         if self._archives:
             self.archive_empty.hide()
@@ -1557,6 +1588,16 @@ class BilibiliPublishPage(QWidget):
                 self.archive_empty.set_text("正在加载稿件…")
             else:
                 self.archive_empty.set_text("还没有稿件", "这个分类下暂时没有稿件。")
+        self._render_archive_paging()
+
+    def _new_archive_row(self, archive: ArchiveSummary) -> ArchiveRow:
+        row = ArchiveRow(archive, False, self.archive_body)
+        row.editRequested.connect(lambda r=row: self._edit_archive(r.archive))
+        row.openRequested.connect(lambda r=row: self._open_archive(r.archive))
+        row.deleteRequested.connect(lambda r=row: self._delete_archive(r.archive))
+        return row
+
+    def _render_archive_paging(self) -> None:
         pages = max(1, -(-self._archive_total // ARCHIVE_PAGE_SIZE))
         self.page_label.setText(_t("第 {page} / {pages} 页", page=self._archive_page, pages=pages))
         self.prev_page_button.setEnabled(self._archive_page > 1 and not self._archives_loading)
