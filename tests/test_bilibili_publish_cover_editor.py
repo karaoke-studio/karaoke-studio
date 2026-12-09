@@ -63,8 +63,8 @@ def test_scrub_preview_seeks_once_at_a_time_and_always_to_the_latest_spot(tmp_pa
     player = _FakePlayer()
     preview._player = player
     preview._ready = True
-    images: list[QImage] = []
-    preview.frameReady.connect(images.append)
+    images: list[tuple[QImage, float]] = []
+    preview.frameReady.connect(lambda image, seconds: images.append((image, seconds)))
 
     preview._frame_arrived(_frame())  # nobody asked: ignored
     preview.seek(1.0)
@@ -72,9 +72,9 @@ def test_scrub_preview_seeks_once_at_a_time_and_always_to_the_latest_spot(tmp_pa
     preview.seek(3.5)  # the drag went on while the first seek was decoding
     assert player.positions == [1000]
     preview._frame_arrived(_frame())
-    assert player.positions == [1000, 3500] and len(images) == 1
+    assert player.positions == [1000, 3500] and [seconds for _image, seconds in images] == [1.0]
     preview._frame_arrived(_frame())
-    assert len(images) == 2 and player.positions == [1000, 3500]
+    assert [seconds for _image, seconds in images] == [1.0, 3.5] and player.positions == [1000, 3500]
 
     preview.seek(9.0)
     preview._stall.timeout.emit()  # a seek that never delivers stops blocking the next one
@@ -84,7 +84,7 @@ def test_scrub_preview_seeks_once_at_a_time_and_always_to_the_latest_spot(tmp_pa
 
 
 class _FakePreview(QObject):
-    frameReady = pyqtSignal(QImage)
+    frameReady = pyqtSignal(QImage, float)
 
     def __init__(self, video, parent=None) -> None:
         super().__init__(parent)
@@ -97,29 +97,114 @@ class _FakePreview(QObject):
         pass
 
 
-def test_dialog_shows_frames_while_scrubbing_until_the_chosen_frame_lands(monkeypatch, tmp_path: Path) -> None:
+def _jpeg(width: int, color=Qt.GlobalColor.red) -> bytes:
+    from krok_helper.bilibili_publish.widgets import image_to_jpeg
+
+    image = QImage(width, width * 9 // 16, QImage.Format.Format_RGB32)
+    image.fill(color)
+    return image_to_jpeg(image)
+
+
+@pytest.fixture
+def dialog(monkeypatch, tmp_path: Path):
     monkeypatch.setattr(cover_editor, "ScrubPreview", _FakePreview)
     runs: list = []
     host = QWidget()
-    dialog = cover_editor.CoverEditorDialog(host, layout=None, video=tmp_path / "v.mkv", ffmpeg_dir=None,
+    widget = cover_editor.CoverEditorDialog(host, layout=None, video=tmp_path / "v.mkv", ffmpeg_dir=None,
                                             run=lambda runner, ok, fail=None: runs.append(ok))
-    dialog.strip.set_duration(60.0)
-    dialog.strip.scrubbed.emit(12.0)
+    widget.strip.set_duration(60.0)
+    yield widget, runs
+    widget.close()
+    widget.deleteLater()
+    host.deleteLater()
+
+
+def test_dialog_shows_exact_frames_while_scrubbing_until_the_chosen_frame_lands(dialog) -> None:
+    dialog, runs = dialog
+    dialog.strip.scrubbed.emit(12.0)  # nothing decoded yet: the player is asked at once
     preview = dialog._preview
     assert preview.seeks == [12.0]
 
-    preview.frameReady.emit(QImage(320, 180, QImage.Format.Format_RGB32))
+    preview.frameReady.emit(QImage(320, 180, QImage.Format.Format_RGB32), 12.0)
     canvas = dialog.canvases[RATIO_HOME]
-    assert canvas._image.size().width() == 320 and canvas._crop.height() == 180
+    assert canvas.image_size().width() == 320 and canvas._crop.height() == 180
 
     dialog._grab_frame(12.0)
-    frame = QImage(640, 360, QImage.Format.Format_RGB32)
-    frame.fill(Qt.GlobalColor.red)
-    from krok_helper.bilibili_publish.widgets import image_to_jpeg
-    runs[-1](image_to_jpeg(frame))  # the full-quality grab arrives
-    assert canvas._image.width() == 640
-    preview.frameReady.emit(QImage(320, 180, QImage.Format.Format_RGB32))  # a late preview frame
-    assert canvas._image.width() == 640
-    dialog.close()
-    dialog.deleteLater()
-    host.deleteLater()
+    runs[-1](_jpeg(640))  # the full-quality grab arrives
+    assert canvas.image_size().width() == 640
+    preview.frameReady.emit(QImage(320, 180, QImage.Format.Format_RGB32), 12.0)  # a late preview frame
+    assert canvas.image_size().width() == 640
+
+
+def test_decoded_frames_show_at_once_and_the_exact_one_follows_at_rest(dialog) -> None:
+    dialog, _runs = dialog
+    dialog._frame_rate = 4.0
+    for index in range(0, 80):
+        dialog._incoming.put((index, _jpeg(64 + index % 2)))
+    dialog._take_frames()
+    canvas = dialog.canvases[RATIO_HOME]
+
+    dialog.strip.scrubbed.emit(10.0)  # frame 40 is decoded: shown at once, no seek yet
+    assert canvas.image_size().width() == 64 and dialog._preview is None
+    dialog.strip.scrubbed.emit(10.25)
+    assert canvas.image_size().width() == 65
+    dialog._rest.timeout.emit()  # the handle rests: now the exact frame
+    preview = dialog._preview
+    assert preview.seeks == [10.25]
+    preview.frameReady.emit(QImage(1280, 720, QImage.Format.Format_RGB32), 9.0)  # for a spot already left
+    assert canvas.image_size().width() == 65
+    preview.frameReady.emit(QImage(1280, 720, QImage.Format.Format_RGB32), 10.25)
+    assert canvas.image_size().width() == 1280
+
+
+def test_a_grab_for_a_spot_already_left_does_not_pull_the_handle_back(dialog) -> None:
+    dialog, runs = dialog
+    dialog.strip.set_position(30.0)
+    dialog.strip.chosen.emit(30.0)  # the wheel rested a moment: a grab starts
+    grab = runs[-1]
+    _wheel(dialog.strip, -1, Qt.KeyboardModifier.ShiftModifier)  # ... and the user goes on scrolling
+    grab(_jpeg(640))
+    assert dialog.strip.position() == pytest.approx(30.1)
+    assert dialog.layout_state.seconds is None  # nothing chosen from the stale grab
+    _wheel(dialog.strip, -1, Qt.KeyboardModifier.ShiftModifier)
+    assert dialog.strip.position() == pytest.approx(30.2)
+
+
+def test_stream_video_previews_splits_the_jpeg_stream(monkeypatch) -> None:
+    from krok_helper.bilibili_publish import publish
+
+    frames = [_jpeg(32), _jpeg(48, Qt.GlobalColor.blue), _jpeg(40)]
+    payload = b"".join(frames)
+
+    class Pipe:
+        def __init__(self) -> None:
+            self.offset = 0
+
+        def read1(self, size: int) -> bytes:  # odd chunks, so frames straddle reads
+            chunk = payload[self.offset:self.offset + 1000]
+            self.offset += len(chunk)
+            return chunk
+
+    commands: list[list[str]] = []
+
+    class Process:
+        def __init__(self, command, **_kwargs) -> None:
+            commands.append(command)
+            self.stdout = Pipe()
+
+        def poll(self):
+            return 0
+
+        def wait(self):
+            return 0
+
+    monkeypatch.setattr(publish.subprocess, "Popen", Process)
+    monkeypatch.setattr("krok_helper.ffmpeg.find_tool", lambda name, _dir=None: name)
+    got: list[tuple[int, bytes]] = []
+    publish.stream_video_previews(Path("v.mkv"), 120.0, lambda i, data: got.append((i, data)), lambda: False)
+    assert got == list(enumerate(frames))
+    assert "fps=4.000000,scale=-2:360" in commands[0] and "-skip_frame" not in commands[0]
+
+    publish.stream_video_previews(Path("v.mkv"), 4 * 3600.0, lambda *_: None, lambda: False)
+    assert "-skip_frame" in commands[1]  # hours of video: keyframes only
+    assert publish.preview_frame_rate(4 * 3600.0) == pytest.approx(1200 / (4 * 3600))

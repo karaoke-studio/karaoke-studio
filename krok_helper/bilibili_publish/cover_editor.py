@@ -9,6 +9,8 @@ together.
 
 from __future__ import annotations
 
+import queue
+from collections import OrderedDict
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Callable
@@ -29,7 +31,13 @@ from qfluentwidgets import (
 from krok_helper.localization import bind_text
 from krok_helper.qfluent_compat import ModelessDialog, show_fluent_error
 
-from .publish import grab_video_frame, grab_video_thumbnails, video_duration
+from .publish import (
+    grab_video_frame,
+    grab_video_thumbnails,
+    preview_frame_rate,
+    stream_video_previews,
+    video_duration,
+)
 from .widgets import CONTEXT, _t, caption, image_to_jpeg, palette, themed
 
 RATIO_WIDE = "16:9"
@@ -37,6 +45,7 @@ RATIO_HOME = "4:3"
 RATIOS = {RATIO_WIDE: 16 / 9, RATIO_HOME: 4 / 3}
 ZOOM_MAX = 3.0
 THUMBNAIL_COUNT = 10
+THUMBNAIL_HEIGHT = 180  # sharp in the 64 px strip even at 250% scaling
 _ACCENT = "#00AEEC"
 
 
@@ -143,6 +152,9 @@ class CropCanvas(QWidget):
         self._active = active
         self.update()
 
+    def image_size(self) -> QSize:
+        return self._image.size()
+
     def set_placeholder(self, text: str) -> None:
         self._placeholder = text
         self.update()
@@ -223,6 +235,7 @@ class FrameStrip(QWidget):
         self._duration = 0.0
         self._position: float | None = None
         self._thumbnails: list[QPixmap] = []
+        self._cells: tuple[tuple, list[QPixmap]] = ((), [])  # thumbnails scaled to their cells
         self._dragging = False
         self._wheel_settle = QTimer(self)
         self._wheel_settle.setSingleShot(True)
@@ -238,7 +251,29 @@ class FrameStrip(QWidget):
 
     def set_thumbnails(self, images: list[bytes]) -> None:
         self._thumbnails = [QPixmap.fromImage(_decode(data)) for data in images]
+        self._cells = ((), [])
         self.update()
+
+    def _cell_pixmaps(self, width: float, height: float) -> list[QPixmap]:
+        """The thumbnails cropped to the cells' shape and scaled smoothly to their device pixels."""
+
+        ratio = self.devicePixelRatioF()
+        key = (len(self._thumbnails), round(width, 2), round(height, 2), ratio)
+        if self._cells[0] != key:
+            target = QSize(max(1, round(width * ratio)), max(1, round(height * ratio)))
+            cells = []
+            for pixmap in self._thumbnails[:THUMBNAIL_COUNT]:
+                if pixmap.isNull():
+                    cells.append(pixmap)
+                    continue
+                scaled = pixmap.scaled(target, Qt.AspectRatioMode.KeepAspectRatioByExpanding,
+                                       Qt.TransformationMode.SmoothTransformation)
+                cell = scaled.copy((scaled.width() - target.width()) // 2, (scaled.height() - target.height()) // 2,
+                                   target.width(), target.height())
+                cell.setDevicePixelRatio(ratio)
+                cells.append(cell)
+            self._cells = (key, cells)
+        return self._cells[1]
 
     def set_position(self, seconds: float | None) -> None:
         self._position = seconds
@@ -318,16 +353,9 @@ class FrameStrip(QWidget):
         painter.setClipPath(clip)
         painter.fillRect(strip, QColor("#2a2a2e"))
         cell = self._cell_width()
-        for index, pixmap in enumerate(self._thumbnails[:THUMBNAIL_COUNT]):
-            if pixmap.isNull():
-                continue
-            target = QRectF(strip.left() + index * cell, strip.top(), cell, strip.height())
-            source = QRectF(pixmap.rect())
-            aspect = target.width() / target.height()
-            if source.width() / source.height() > aspect:
-                width = source.height() * aspect
-                source = QRectF(source.left() + (source.width() - width) / 2, source.top(), width, source.height())
-            painter.drawPixmap(target, pixmap, source)
+        for index, pixmap in enumerate(self._cell_pixmaps(cell, strip.height())):
+            if not pixmap.isNull():
+                painter.drawPixmap(QPointF(strip.left() + index * cell, strip.top()), pixmap)
         painter.restore()
         if self._position is None or self._duration <= 0:
             return
@@ -386,7 +414,7 @@ class ScrubPreview(QObject):
     arrived, always for the latest position. Dragging thus shows a steady run of frames.
     """
 
-    frameReady = Signal(QImage)
+    frameReady = Signal(QImage, float)  # the frame, and the position it was asked for
     STALL_MS = 1500  # a seek that never delivers a frame (past the end, say) stops blocking
 
     def __init__(self, video: Path, parent: QObject | None = None) -> None:
@@ -402,6 +430,7 @@ class ScrubPreview(QObject):
         self._ready = False
         self._busy = False
         self._pending: int | None = None
+        self._target = 0
         self._stall = QTimer(self)
         self._stall.setSingleShot(True)
         self._stall.setInterval(self.STALL_MS)
@@ -430,6 +459,7 @@ class ScrubPreview(QObject):
         if self._pending is None:
             return
         position, self._pending = self._pending, None
+        self._target = position
         self._busy = True
         self._stall.start()
         self._player.setPosition(position)
@@ -438,10 +468,10 @@ class ScrubPreview(QObject):
         if not self._busy or not frame.isValid():
             return  # the first frame after opening, or one nobody asked for
         self._stall.stop()
-        image = frame.toImage()
+        image, target = frame.toImage(), self._target
         self._next()  # start the next seek before handing this frame on
         if not image.isNull():
-            self.frameReady.emit(image)
+            self.frameReady.emit(image, target / 1000)
 
 
 def format_seconds(seconds: float) -> str:
@@ -531,7 +561,23 @@ class CoverEditorDialog(ModelessDialog):
         self.strip.chosen.connect(self._grab_frame)
         self.strip.scrubbed.connect(self._scrub)
         self._preview: ScrubPreview | None = None
-        self._previewing = False
+        self._previewing = False  # showing scrub frames until the chosen frame lands
+        self._scrub_at = 0.0
+        self._scrub_serial = 0  # bumped by every move, so a grab for a spot already left is dropped
+        # Small frames over the whole video, decoded once in the background, show at once while scrubbing;
+        # the exact frame follows when the handle rests.
+        self._frames: dict[int, bytes] = {}
+        self._frame_rate = 0.0
+        self._decoded: OrderedDict[int, QImage] = OrderedDict()
+        self._incoming: queue.SimpleQueue[tuple[int, bytes]] = queue.SimpleQueue()
+        self._stop_stream = False
+        self._drain = QTimer(self)
+        self._drain.setInterval(80)
+        self._drain.timeout.connect(self._take_frames)
+        self._rest = QTimer(self)
+        self._rest.setSingleShot(True)
+        self._rest.setInterval(160)
+        self._rest.timeout.connect(lambda: self._exact(self._scrub_at))
         self.strip.set_position(self.layout_state.seconds)
         bottom.addWidget(self.strip, 1)
         self.strip_hint = caption("添加本地视频后，可以在这里拖动选取视频画面。", self)
@@ -561,6 +607,9 @@ class CoverEditorDialog(ModelessDialog):
 
     def _closed(self, _code: int = 0) -> None:
         self._alive = False
+        self._stop_stream = True
+        self._drain.stop()
+        self._rest.stop()
         if self._preview is not None:
             self._preview.close()
 
@@ -569,15 +618,71 @@ class CoverEditorDialog(ModelessDialog):
 
         if self._video is None:
             return
+        self._scrub_serial += 1
+        self._scrub_at = seconds
+        self._previewing = True
+        image = self._cached_frame(seconds)
+        if image is None:
+            self._exact(seconds)  # not decoded yet: ask the player straight away
+            return
+        self._show_frame(image)
+        self._rest.start()
+
+    def _exact(self, seconds: float) -> None:
+        if self._video is None or not self._alive:
+            return
         if self._preview is None:
             self._preview = ScrubPreview(self._video, self)
             self._preview.frameReady.connect(self._show_preview)
-        self._previewing = True
         self._preview.seek(seconds)
 
-    def _show_preview(self, image: QImage) -> None:
+    def _show_preview(self, image: QImage, seconds: float) -> None:
         if not self._alive or not self._previewing:
             return  # the chosen frame has landed; a late preview must not replace it
+        if seconds != self._scrub_at and self._cached_frame(self._scrub_at) is not None:
+            return  # the handle moved on and a decoded frame already shows where it is
+        self._show_frame(image)
+
+    def _cached_frame(self, seconds: float) -> QImage | None:
+        if not self._frame_rate:
+            return None
+        index = round(seconds * self._frame_rate)
+        for candidate in (index, index - 1, index + 1):
+            data = self._frames.get(candidate)
+            if data is None:
+                continue
+            image = self._decoded.pop(candidate, None) or _decode(data)
+            self._decoded[candidate] = image
+            while len(self._decoded) > 24:
+                self._decoded.popitem(last=False)
+            return None if image.isNull() else image
+        return None
+
+    def _take_frames(self) -> None:
+        while True:
+            try:
+                index, data = self._incoming.get_nowait()
+            except queue.Empty:
+                return
+            self._frames[index] = data
+
+    def _stream_previews(self, duration: float) -> None:
+        video, ffmpeg_dir, incoming = self._video, self._ffmpeg_dir, self._incoming
+        self._frame_rate = preview_frame_rate(duration)
+        self._drain.start()
+
+        def runner(_log):
+            stream_video_previews(video, duration, lambda index, data: incoming.put((index, data)),
+                                  lambda: self._stop_stream, ffmpeg_dir)
+
+        def finished(*_args) -> None:
+            if self._alive:
+                self._take_frames()
+                self._drain.stop()
+
+        self._run(runner, finished, finished)
+
+    def _show_frame(self, image: QImage) -> None:
         for key, canvas in self.canvases.items():
             canvas.set_image(image)
             canvas.set_crop(self.layout_state.rect(key, image.width(), image.height()))
@@ -602,7 +707,11 @@ class CoverEditorDialog(ModelessDialog):
     def _drag(self, key: str, dx: float, dy: float) -> None:
         if self._image.isNull():
             return
-        self.layout_state.move(key, dx, dy, self._image.width(), self._image.height())
+        # ``dx``/``dy`` are pixels of the image on screen, which is a small scrub frame while scrubbing.
+        shown = self.canvases[key].image_size()
+        width, height = (shown.width(), shown.height()) if not shown.isEmpty() else (self._image.width(),
+                                                                                     self._image.height())
+        self.layout_state.move(key, dx, dy, width, height)
         self.changed = True
         self._render()
 
@@ -652,7 +761,8 @@ class CoverEditorDialog(ModelessDialog):
 
         def runner(_log):
             duration = video_duration(video, ffmpeg_dir)
-            return duration, grab_video_thumbnails(video, duration, THUMBNAIL_COUNT, ffmpeg_dir) if duration else []
+            return duration, (grab_video_thumbnails(video, duration, THUMBNAIL_COUNT, ffmpeg_dir, height=THUMBNAIL_HEIGHT)
+                              if duration else [])
 
         def done(result) -> None:
             if not self._alive:
@@ -661,6 +771,8 @@ class CoverEditorDialog(ModelessDialog):
             self.status_label.setText("")
             self.strip.set_duration(duration)
             self.strip.set_thumbnails(thumbnails)
+            if duration:
+                self._stream_previews(duration)
             if self._image.isNull() and duration:
                 self._grab_frame(duration * 0.1)
 
@@ -674,7 +786,7 @@ class CoverEditorDialog(ModelessDialog):
         if self._video is None:
             return
         self._frame_request += 1
-        request = self._frame_request
+        request, serial = self._frame_request, self._scrub_serial
         video, ffmpeg_dir = self._video, self._ffmpeg_dir
         self.strip.set_position(seconds)
         self.status_label.setText(_t("正在截取画面…"))
@@ -682,6 +794,8 @@ class CoverEditorDialog(ModelessDialog):
         def done(frame: bytes) -> None:
             if not self._alive or request != self._frame_request:
                 return
+            if serial != self._scrub_serial:
+                return  # the handle moved on since; landing here would pull it back
             self.status_label.setText("")
             self._previewing = False
             self.set_source(frame, seconds)

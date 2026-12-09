@@ -184,6 +184,56 @@ def video_duration(video: Path, ffmpeg_dir: Path | None = None) -> float:
         return 0.0
 
 
+PREVIEW_FRAME_BUDGET = 1200  # frames kept for scrubbing the cover timeline
+PREVIEW_MAX_RATE = 4.0  # frames per second of video, at most
+PREVIEW_FULL_DECODE_LIMIT = 600.0  # longer videos are sampled from keyframes only, which is far quicker
+
+
+def preview_frame_rate(duration: float) -> float:
+    """Frames per second of video that :func:`stream_video_previews` delivers."""
+
+    return min(PREVIEW_MAX_RATE, PREVIEW_FRAME_BUDGET / duration) if duration > 0 else 0.0
+
+
+def stream_video_previews(video: Path, duration: float, emit: Callable[[int, bytes], None],
+                          stop: Callable[[], bool], ffmpeg_dir: Path | None = None, *, height: int = 360) -> None:
+    """Small JPEG frames of ``video`` at :func:`preview_frame_rate`, in order: ``emit(index, jpeg)``
+    for the frame at ``index / rate`` seconds. One pass over the video, so scrubbing can show them
+    at once; ``stop()`` returning true ends it early."""
+
+    from krok_helper.ffmpeg import _build_subprocess_kwargs, find_tool
+
+    rate = preview_frame_rate(duration)
+    if rate <= 0:
+        return
+    command = [find_tool("ffmpeg", ffmpeg_dir), "-hide_banner", "-loglevel", "error"]
+    if duration > PREVIEW_FULL_DECODE_LIMIT:
+        command += ["-skip_frame", "nokey"]  # between keyframes the nearest earlier one stands in
+    command += [
+        "-i", str(video), "-an", "-sn", "-vf", f"fps={rate:.6f},scale=-2:{height}",
+        "-f", "image2pipe", "-vcodec", "mjpeg", "-q:v", "4", "-",
+    ]
+    process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                               **_build_subprocess_kwargs())
+    buffer = bytearray()
+    index = 0
+    try:
+        while not stop():
+            chunk = process.stdout.read1(1 << 16) if hasattr(process.stdout, "read1") else process.stdout.read(1 << 16)
+            if not chunk:
+                break
+            buffer += chunk
+            # Byte stuffing keeps FF D9 out of JPEG data, so it only ever ends a frame.
+            while (end := buffer.find(b"\xff\xd9")) >= 0:
+                emit(index, bytes(buffer[:end + 2]))
+                index += 1
+                del buffer[:end + 2]
+    finally:
+        if process.poll() is None:
+            process.kill()
+        process.wait()
+
+
 def grab_video_thumbnails(video: Path, duration: float, count: int, ffmpeg_dir: Path | None = None,
                           *, height: int = 90) -> list[bytes]:
     """``count`` small frames spread evenly over ``video`` for the cover timeline; b"" where one fails."""
