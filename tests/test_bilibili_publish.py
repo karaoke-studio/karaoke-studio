@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import http.cookiejar
 import threading
+from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
@@ -323,6 +324,7 @@ def test_archive_list_and_partitions_are_parsed() -> None:
 
 def test_add_to_season_uses_first_part_cid() -> None:
     fake = FakeHttp()
+    fake.replies["/x/vupre/web/archive/view"] = {"code": 0, "data": {"archive": {}, "videos": []}}
     fake.replies["/x/web-interface/view"] = {"code": 0, "data": {"cid": 555, "pages": [{"cid": 555}]}}
 
     CreatorApi(make_session(fake)).add_to_season(77, 123, "歌")
@@ -332,6 +334,17 @@ def test_add_to_season_uses_first_part_cid() -> None:
     assert call["params"] == {"csrf": "CSRF"}
     assert call["json"]["sectionId"] == 77
     assert call["json"]["episodes"] == [{"aid": 123, "cid": 555, "title": "歌", "charging_pay": 0}]
+
+
+def test_add_to_season_prefers_creator_view_for_archives_in_review() -> None:
+    fake = FakeHttp()
+    fake.replies["/x/vupre/web/archive/view"] = {"code": 0, "data": {"archive": {"aid": 123},
+                                                                  "videos": [{"cid": 777, "filename": "n1"}]}}
+
+    CreatorApi(make_session(fake)).add_to_season(77, 123, "歌")
+
+    assert fake.calls[-1]["json"]["episodes"][0]["cid"] == 777
+    assert not any(urlsplit(call["url"]).path == "/x/web-interface/view" for call in fake.calls)
 
 
 def test_cover_upload_sends_data_uri() -> None:
@@ -359,3 +372,95 @@ def test_api_module_uses_web_endpoints_only() -> None:
 
     urls = [value for name, value in vars(api_module).items() if name.endswith("_URL")]
     assert urls and not any("/x/vu/app/" in url or "/x/vu/client/" in url or "access_key" in url for url in urls)
+
+
+# -- publish pipeline -------------------------------------------------------
+
+from krok_helper.bilibili_publish.publish import (  # noqa: E402
+    STAGE_SUBMIT,
+    PartSource,
+    PublishPlan,
+    check_plan,
+    run_publish,
+)
+
+
+def _publish_fake() -> FakeHttp:
+    fake = FakeHttp()
+    fake.replies["/x/vu/web/cover/up"] = {"code": 0, "data": {"url": "https://i0.hdslb.com/c.jpg"}}
+    fake.replies["/x/vu/web/add/v3"] = {"code": 0, "data": {"aid": 321, "bvid": "BV1new"}}
+    fake.replies["/x/vu/web/edit"] = {"code": 0, "data": {"aid": 123, "bvid": "BV1xx"}}
+    fake.replies["/preupload"] = None
+    return fake
+
+
+def test_run_publish_uploads_parts_cover_then_submits(video, monkeypatch) -> None:
+    from krok_helper.bilibili_publish import upload as upload_module
+
+    monkeypatch.setattr(upload_module, "choose_line", lambda _session: LINE)
+    fake = _publish_fake()
+    stages: list[str] = []
+    plan = PublishPlan(
+        draft=ArchiveDraft(title="歌", tid=31, tags=["卡拉OK"]),
+        parts=[PartSource("on_vocal", path=video), PartSource("off_vocal", path=video)],
+        cover_image=b"\xff\xd8jpeg",
+    )
+
+    outcome = run_publish(CreatorApi(make_session(fake)), plan, progress=lambda p: stages.append(p.stage))
+
+    assert outcome.result.bvid == "BV1new" and not outcome.edited
+    submit = next(call for call in fake.calls if urlsplit(call["url"]).path == "/x/vu/web/add/v3")
+    assert [part["title"] for part in submit["json"]["videos"]] == ["on_vocal", "off_vocal"]
+    assert submit["json"]["cover"] == "https://i0.hdslb.com/c.jpg"
+    assert stages[-1] == STAGE_SUBMIT and stages.index("cover") < stages.index(STAGE_SUBMIT)
+
+
+def test_run_publish_edit_keeps_existing_parts_without_uploading() -> None:
+    fake = _publish_fake()
+    draft = ArchiveDraft(title="改", tid=31, tags=["a"], aid=123, cover="https://old/cover.jpg")
+    plan = PublishPlan(draft=draft, parts=[PartSource("新标题", existing=VideoPart("n1", "P1", cid=1001))])
+
+    outcome = run_publish(CreatorApi(make_session(fake)), plan)
+
+    assert outcome.edited
+    assert not any(urlsplit(call["url"]).path in ("/preupload", "/x/vu/web/cover/up") for call in fake.calls)
+    body = fake.calls[-1]["json"]
+    assert body["videos"] == [{"filename": "n1", "title": "新标题", "desc": "", "cid": 1001}]
+    assert body["cover"] == "https://old/cover.jpg"
+
+
+@pytest.mark.parametrize(
+    "plan_kwargs",
+    [
+        {"parts": []},
+        {"cover_image": b""},
+        {"draft": ArchiveDraft(title="", tid=31, tags=["a"])},
+        {"parts": [PartSource("x", path=Path("does-not-exist.mp4"))]},
+    ],
+)
+def test_check_plan_rejects_before_any_upload(video, plan_kwargs) -> None:
+    values = dict(draft=ArchiveDraft(title="歌", tid=31, tags=["a"]), parts=[PartSource("p", path=video)],
+                  cover_image=b"jpeg")
+    values.update(plan_kwargs)
+    fake = FakeHttp()
+
+    with pytest.raises(DraftError):
+        run_publish(CreatorApi(make_session(fake)), PublishPlan(**values))
+
+    assert fake.calls == []
+
+
+def test_season_failure_is_reported_as_a_warning(video, monkeypatch) -> None:
+    from krok_helper.bilibili_publish import upload as upload_module
+
+    monkeypatch.setattr(upload_module, "choose_line", lambda _session: LINE)
+    fake = _publish_fake()
+    fake.replies["/x/vupre/web/archive/view"] = {"code": 0, "data": {"videos": [{"cid": 9}]}}
+    fake.replies["/x2/creative/web/season/section/episodes/add"] = {"code": 20080, "message": "合集已满"}
+    plan = PublishPlan(draft=ArchiveDraft(title="歌", tid=31, tags=["a"]), parts=[PartSource("p", path=video)],
+                       cover_image=b"jpeg", season_section_id=5)
+
+    outcome = run_publish(CreatorApi(make_session(fake)), plan)
+
+    assert outcome.result.bvid == "BV1new"
+    assert len(outcome.warnings) == 1 and "合集已满" in outcome.warnings[0]

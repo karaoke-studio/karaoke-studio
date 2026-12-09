@@ -418,7 +418,7 @@ def test_workflow_reset_starts_both_projects_and_clears_each_step(monkeypatch) -
         reset_workflow_state=lambda: calls.append("yurika") or True,
     )
     pages = [SimpleNamespace(reset_workflow_state=lambda name=name: calls.append(name))
-             for name in ("download", "align", "separate", "merge", "search", "hires")]
+             for name in ("download", "align", "separate", "merge", "search", "hires", "publish")]
     app = SimpleNamespace(
         _active_update_task_labels=lambda: [],
         lyrics_timing_page=timing,
@@ -429,6 +429,7 @@ def test_workflow_reset_starts_both_projects_and_clears_each_step(monkeypatch) -
         audio_merge_page=pages[3],
         lyrics_page=pages[4],
         hires_page=pages[5],
+        publish_page=pages[6],
         _show_module=lambda module: calls.append(("show", module)),
     )
     monkeypatch.setattr(gui_qt, "ask_fluent_confirm", lambda *_args, **_kwargs: True)
@@ -437,7 +438,7 @@ def test_workflow_reset_starts_both_projects_and_clears_each_step(monkeypatch) -
 
     assert calls == [
         "yurika", ("timing_view", editor), "download", "align", "separate",
-        "merge", "search", "hires", ("show", gui_qt.WORKFLOW_VIDEO_DOWNLOAD),
+        "merge", "search", "hires", "publish", ("show", gui_qt.WORKFLOW_VIDEO_DOWNLOAD),
     ]
 
 

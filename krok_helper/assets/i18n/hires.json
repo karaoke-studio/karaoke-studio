@@ -78,6 +78,7 @@
     "处理失败: {message}": ["Processing failed: {message}", "処理に失敗しました：{message}"],
     "当前生成任务还在处理中，请稍等。": ["Please wait for the export to finish.", "出力が終了するまでお待ちください。"],
     "已清空已选文件": ["Selection cleared", "選択を解除しました"],
-    "请先选择字幕视频。": ["Choose a subtitled video first.", "先に字幕付き動画を選んでください。"]
+    "请先选择字幕视频。": ["Choose a subtitled video first.", "先に字幕付き動画を選んでください。"],
+    "去 B 站投稿": ["Upload to Bilibili", "Bilibili に投稿"]
   }
 }

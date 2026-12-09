@@ -31,6 +31,7 @@ from PyQt6.QtWidgets import (
 from krok_helper.localization import tr
 from krok_helper.ui_kit import ElidedLabel
 from krok_helper.workflow import (
+    WORKFLOW_BILIBILI_PUBLISH,
     WORKFLOW_HIRES_MIX,
     WORKFLOW_LYRICS_SEARCH,
     WORKFLOW_LYRICS_TIMING,
@@ -58,6 +59,7 @@ WORKFLOW_STEPS = [
     WorkflowStepItem(WORKFLOW_LYRICS_TIMING, 4, "歌词打轴", "逐字 / 逐句打轴", False),
     WorkflowStepItem(WORKFLOW_SUBTITLE_RENDER, 5, "字幕视频生成", "渲染字幕样式", False),
     WorkflowStepItem(WORKFLOW_HIRES_MIX, 6, "Hi-Res 混流", "音视频混流导出", True),
+    WorkflowStepItem(WORKFLOW_BILIBILI_PUBLISH, 7, "B 站投稿", "上传并管理稿件", True),
 ]
 
 

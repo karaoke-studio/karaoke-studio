@@ -75,11 +75,11 @@ class CreatorApi:
     def archive_pre(self) -> dict[str, Any]:
         return self.session.call("GET", ARCHIVE_PRE_URL, action="archive_pre") or {}
 
-    def partitions(self) -> list[Partition]:
+    def partitions(self, pre: dict[str, Any] | None = None) -> list[Partition]:
         """Leaf partitions (二级分区) the account may submit to."""
 
         result: list[Partition] = []
-        for parent in self.archive_pre().get("typelist") or []:
+        for parent in (pre if pre is not None else self.archive_pre()).get("typelist") or []:
             parent_name = str(parent.get("name") or "")
             for child in parent.get("children") or []:
                 result.append(
@@ -210,11 +210,22 @@ class CreatorApi:
         return [item for item in result if item.section_id > 0]
 
     def add_to_season(self, section_id: int, aid: int, title: str) -> None:
-        """Add an archive to a collection section; it uses the first part's cid."""
+        """Add an archive to a collection section; it uses the first part's cid.
 
-        view = self.session.call("GET", PUBLIC_VIEW_URL, params={"aid": aid}, action="view") or {}
-        pages = view.get("pages") or []
-        cid = int(view.get("cid") or (pages[0].get("cid") if pages else 0) or 0)
+        A just-submitted archive is still in review and absent from the public
+        view, so the cid comes from the creator view first.
+        """
+
+        cid = 0
+        try:
+            videos = self.archive_view(aid=aid).get("videos") or []
+            cid = int(videos[0].get("cid") or 0) if videos else 0
+        except BilibiliApiError:
+            cid = 0
+        if not cid:
+            view = self.session.call("GET", PUBLIC_VIEW_URL, params={"aid": aid}, action="view") or {}
+            pages = view.get("pages") or []
+            cid = int(view.get("cid") or (pages[0].get("cid") if pages else 0) or 0)
         if not cid:
             raise RuntimeError(SourceMessage("稿件尚未生成视频编号，审核通过后再加入合集。"))
         csrf = self.session.csrf

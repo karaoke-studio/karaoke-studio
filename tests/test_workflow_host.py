@@ -27,6 +27,9 @@ class _FullHost:
     def accept_source_as_on_vocal(self, path: Path) -> bool:
         return True
 
+    def accept_publish_videos(self, paths: Sequence[Path]) -> int:
+        return len(paths)
+
 
 class _RenamedHost:
     """模拟"宿主把方法改了名"——这正是契约要挡住的情况。"""

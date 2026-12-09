@@ -73,6 +73,7 @@ from strange_uta_game.frontend.dialog_policy import install_frameless_native_sib
 from krok_helper.alignment import AlignmentHandoffDialog
 from krok_helper.alignment.page import AlignmentPage
 from krok_helper.global_settings.page import SettingsDialogs, set_update_status
+from krok_helper.bilibili_publish.page import BilibiliPublishPage
 from krok_helper.hires.page import DropZoneCard, HiResPage
 from krok_helper.lyrics_search.page import LyricsSearchPage
 from krok_helper.localization import (
@@ -122,6 +123,7 @@ from krok_helper.workflow_bar import (
     WorkflowStepper,
 )
 from krok_helper.workflow import (
+    WORKFLOW_BILIBILI_PUBLISH,
     WORKFLOW_HIRES_MIX,
     WORKFLOW_LYRICS_SEARCH,
     WORKFLOW_LYRICS_TIMING,
@@ -621,7 +623,7 @@ class KrokHelperQtApp(QMainWindow):
         去 ``getattr`` —— 名字对不上时那种写法是静默空转，出过事。
         """
         pages = []
-        for name in ("align_page", "lyrics_page", "hires_page"):
+        for name in ("align_page", "lyrics_page", "hires_page", "publish_page"):
             page = getattr(self, name, None)
             if page is not None:
                 pages.append(page)
@@ -646,6 +648,7 @@ class KrokHelperQtApp(QMainWindow):
             ("波形对齐－后台任务运行中", "align_page"),
             ("歌词检索－后台任务运行中", "lyrics_page"),
             ("Hi-Res 混流－后台任务运行中", "hires_page"),
+            ("B 站投稿－上传中", "publish_page"),
             ("视频下载", "video_download_page"),
             ("音频分离", "audio_separation_page"),
             ("音频合成", "audio_merge_page"),
@@ -1218,6 +1221,7 @@ class KrokHelperQtApp(QMainWindow):
             pass
         self._report_startup(88, "正在加载 Hi-Res 混流模块")
         self.hires_page = HiResPage(host=self, parent=self.page_stack)
+        self.publish_page = BilibiliPublishPage(host=self, parent=self.page_stack)
         self.module_pages = {
             WORKFLOW_VIDEO_DOWNLOAD: self.video_download_page,
             WORKFLOW_WAVEFORM_ALIGN: self.audio_processing_page,
@@ -1225,6 +1229,7 @@ class KrokHelperQtApp(QMainWindow):
             WORKFLOW_LYRICS_TIMING: self.lyrics_timing_page,
             WORKFLOW_SUBTITLE_RENDER: self.subtitle_render_page,
             WORKFLOW_HIRES_MIX: self.hires_page,
+            WORKFLOW_BILIBILI_PUBLISH: self.publish_page,
         }
         self._report_startup(92, "正在组装工作流页面")
         self.page_stack.addWidget(self.video_download_page)
@@ -1233,6 +1238,7 @@ class KrokHelperQtApp(QMainWindow):
         self.page_stack.addWidget(self.lyrics_timing_page)
         self.page_stack.addWidget(self.subtitle_render_page)
         self.page_stack.addWidget(self.hires_page)
+        self.page_stack.addWidget(self.publish_page)
 
         self.statusBar().hide()
         self._apply_workflow_compact(bool(self.settings.workflow_compact))
@@ -1420,6 +1426,26 @@ class KrokHelperQtApp(QMainWindow):
                 bar.move(ani.endValue())
         except Exception:  # noqa: BLE001
             logging.getLogger(__name__).debug("转交提示弹出失败", exc_info=True)
+
+    # ── PublishHost / PublishVideoSink 实现 ──────────────────────
+
+    def bilibili_cookie_manager(self):
+        """第 7 步投稿沿用第 1 步扫码登录的 B 站 Cookie。"""
+        return self.video_download_page.cookie_manager
+
+    def open_bilibili_login(self) -> None:
+        self._show_module(WORKFLOW_VIDEO_DOWNLOAD)
+
+    def accept_publish_videos(self, paths: Sequence[Path]) -> int:
+        """第 6 步混流好的成片放进第 7 步投稿（作为分P），并切到第 7 步。"""
+        added = self.publish_page.add_videos(paths, hires=True)
+        if added:
+            self._show_module(WORKFLOW_BILIBILI_PUBLISH)
+            self._notify_handoff(
+                tr("Workflow", "成片已交给下一步"),
+                tr("Workflow", "{count} 个视频已放入第 7 步 B 站投稿。").format(count=added),
+            )
+        return added
 
     def accept_subtitle_video(
         self,
@@ -1850,6 +1876,7 @@ class KrokHelperQtApp(QMainWindow):
                 self.audio_merge_page,
                 self.lyrics_page,
                 self.hires_page,
+                self.publish_page,
             ):
                 page.reset_workflow_state()
             self._show_module(WORKFLOW_VIDEO_DOWNLOAD)
@@ -1933,7 +1960,7 @@ class KrokHelperQtApp(QMainWindow):
         for page in (
             self.video_download_page, self.audio_processing_page, self.align_page,
             self.audio_separation_page, self.audio_merge_page, self.lyrics_page,
-            self.subtitle_render_page, self.hires_page,
+            self.subtitle_render_page, self.hires_page, self.publish_page,
         ):
             page.retranslate_ui()
         self._settings_dialogs.retranslate_ui()

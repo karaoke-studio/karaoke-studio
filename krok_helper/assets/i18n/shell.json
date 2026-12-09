@@ -344,6 +344,7 @@
     "{label}（{status}）": [
       "{label} ({status})",
       "{label}（{status}）"
-    ]
+    ],
+    "B 站投稿－上传中": ["Bilibili upload in progress", "Bilibili 投稿をアップロード中"]
   }
 }

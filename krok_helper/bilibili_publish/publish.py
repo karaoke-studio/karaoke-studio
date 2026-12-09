@@ -1,0 +1,155 @@
+"""The submit/edit pipeline behind step 7, independent of Qt.
+
+Order: check the draft, upload new video files, upload the cover, submit or
+edit, then add the archive to a collection (合集). Uploading takes minutes, so
+everything that can be rejected locally is checked before the first byte.
+"""
+
+from __future__ import annotations
+
+import copy
+import subprocess
+import threading
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Callable
+
+from krok_helper.messages import SourceMessage
+
+from .api import CreatorApi, SubmitResult
+from .models import ArchiveDraft, DraftError, ScheduleWindow, VideoPart
+from .upload import UposUploader
+
+STAGE_UPLOAD = "upload"
+STAGE_COVER = "cover"
+STAGE_SUBMIT = "submit"
+STAGE_SEASON = "season"
+
+COVER_MAX_WIDTH = 1920
+
+
+@dataclass
+class PartSource:
+    """One 分P: either an already submitted part (edit) or a local file to upload."""
+
+    title: str
+    path: Path | None = None
+    existing: VideoPart | None = None
+
+    @property
+    def size(self) -> int:
+        return self.path.stat().st_size if self.path is not None else 0
+
+
+@dataclass
+class PublishPlan:
+    draft: ArchiveDraft
+    parts: list[PartSource]
+    cover_image: bytes = b""
+    cover_mime: str = "image/jpeg"
+    season_section_id: int = 0
+    schedule: ScheduleWindow | None = None
+
+
+@dataclass(frozen=True)
+class PublishProgress:
+    stage: str
+    part_index: int = 0
+    part_count: int = 0
+    sent: int = 0
+    total: int = 0
+
+
+@dataclass
+class PublishOutcome:
+    result: SubmitResult
+    edited: bool
+    warnings: list[str] = field(default_factory=list)
+
+
+def check_plan(plan: PublishPlan) -> None:
+    """Reject what the creator center would reject, before anything is uploaded."""
+
+    if not plan.parts:
+        raise DraftError(SourceMessage("请至少添加一个视频。"))
+    for part in plan.parts:
+        if part.existing is None and (part.path is None or not part.path.is_file()):
+            raise DraftError(SourceMessage("找不到视频文件：{path}", path=str(part.path or "")))
+    if not plan.cover_image and not plan.draft.cover:
+        raise DraftError(SourceMessage("请设置封面。"))
+    if plan.draft.aid and plan.draft.staffs:
+        raise DraftError(SourceMessage("暂不支持在应用内修改联合投稿，请在 B 站创作中心网页修改。"))
+    probe = copy.copy(plan.draft)
+    probe.videos = [VideoPart(filename="pending", title=part.title) for part in plan.parts]
+    probe.validate(plan.schedule)
+
+
+def run_publish(
+    api: CreatorApi,
+    plan: PublishPlan,
+    *,
+    cancel: threading.Event | None = None,
+    progress: Callable[[PublishProgress], None] | None = None,
+) -> PublishOutcome:
+    cancel = cancel or threading.Event()
+    report = progress or (lambda _progress: None)
+    check_plan(plan)
+
+    uploads = [part for part in plan.parts if part.existing is None]
+    total = sum(part.size for part in uploads)
+    done = 0
+    videos: list[VideoPart] = []
+    for part in plan.parts:
+        if part.existing is not None:
+            existing = copy.copy(part.existing)
+            existing.title = part.title
+            videos.append(existing)
+            continue
+        index = uploads.index(part)
+        base = done
+
+        def on_bytes(sent: int, _size: int, *, base=base, index=index) -> None:
+            report(PublishProgress(STAGE_UPLOAD, index, len(uploads), base + sent, total))
+
+        report(PublishProgress(STAGE_UPLOAD, index, len(uploads), base, total))
+        uploaded = UposUploader(api.session, cancel_event=cancel, progress=on_bytes).upload(part.path)
+        uploaded.title = part.title
+        videos.append(uploaded)
+        done += part.size
+
+    draft = copy.copy(plan.draft)
+    draft.videos = videos
+    if plan.cover_image:
+        report(PublishProgress(STAGE_COVER))
+        draft.cover = api.upload_cover(plan.cover_image, plan.cover_mime)
+
+    report(PublishProgress(STAGE_SUBMIT))
+    edited = bool(draft.aid)
+    result = api.edit(draft, plan.schedule) if edited else api.submit(draft, plan.schedule)
+
+    outcome = PublishOutcome(result=result, edited=edited)
+    if plan.season_section_id and result.aid:
+        report(PublishProgress(STAGE_SEASON))
+        try:
+            api.add_to_season(plan.season_section_id, result.aid, draft.title)
+        except Exception as exc:  # noqa: BLE001 - the archive itself is already submitted
+            outcome.warnings.append(SourceMessage("稿件已提交，但加入合集失败：{error}", error=exc))
+    return outcome
+
+
+def grab_video_frame(video: Path, seconds: float, ffmpeg_dir: Path | None = None) -> bytes:
+    """One JPEG frame of ``video`` at ``seconds``, for use as the cover."""
+
+    from krok_helper.ffmpeg import _build_subprocess_kwargs, find_tool
+
+    command = [
+        find_tool("ffmpeg", ffmpeg_dir), "-hide_banner", "-loglevel", "error",
+        "-ss", f"{max(0.0, seconds):.3f}", "-i", str(video), "-frames:v", "1",
+        "-vf", f"scale='min({COVER_MAX_WIDTH},iw)':-2",
+        "-f", "image2pipe", "-vcodec", "mjpeg", "-q:v", "2", "-",
+    ]
+    completed = subprocess.run(command, capture_output=True, timeout=60, **_build_subprocess_kwargs())
+    if completed.returncode != 0 or not completed.stdout:
+        detail = completed.stderr.decode("utf-8", errors="replace").strip()
+        raise RuntimeError(SourceMessage("无法从视频截取封面：{detail}", detail=detail or completed.returncode))
+    return completed.stdout

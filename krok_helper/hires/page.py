@@ -115,6 +115,10 @@ class HiResHost(Protocol):
         """打开全局设置对话框的指定分页。"""
         ...
 
+    def accept_publish_videos(self, paths: Sequence[Path]) -> int:
+        """把导出的成片交给第 7 步 B 站投稿（作为分P），返回实际放入的个数。"""
+        ...
+
 
 class CornerBadge(QLabel):
     """卡片右上角的小角标；左右键分别发不同的信号。"""
@@ -1482,17 +1486,20 @@ class HiResPage(QWidget):
         self._set_hires_status("完成")
         self._set_hires_status_color("#10B981")
         self._reset_hires_cancel_state()
-        lines = "\n".join(str(path) for path in outputs) if isinstance(outputs, list) else str(outputs)
+        paths = [Path(path) for path in outputs] if isinstance(outputs, list) else [Path(str(outputs))]
+        lines = "\n".join(str(path) for path in paths)
         play_completion_sound()
-        from krok_helper.subtitle_render.frontend.dialogs.fluent_dialogs import fluent_info
+        from krok_helper.subtitle_render.frontend.dialogs.fluent_dialogs import fluent_choice
 
-        fluent_info(
+        choice = fluent_choice(
             self,
             _t("Hi-Res 导出完成"),
             _t("文件已成功导出：\n{lines}", lines=lines),
-            ok_text=_t("确定"),
-            copyable=True,
+            [_t("去 B 站投稿"), _t("确定")],
+            default=1,
         )
+        if choice == 0:
+            self._host.accept_publish_videos(paths)
 
     def _finish_hires_failure(self, message: str) -> None:
         was_cancelled = self._hires_cancel_requested

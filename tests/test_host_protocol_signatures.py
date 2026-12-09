@@ -19,10 +19,11 @@ import pytest
 from krok_helper.alignment.page import AlignmentHost
 from krok_helper.global_settings.page import SettingsHost
 from krok_helper.gui_qt import KrokHelperQtApp
+from krok_helper.bilibili_publish.page import PublishHost
 from krok_helper.hires.page import HiResHost
 from krok_helper.lyrics_search.page import LyricsSearchHost
 
-PROTOCOLS = [AlignmentHost, HiResHost, LyricsSearchHost, SettingsHost]
+PROTOCOLS = [AlignmentHost, HiResHost, LyricsSearchHost, SettingsHost, PublishHost]
 
 
 def _protocol_methods(protocol) -> list[str]:

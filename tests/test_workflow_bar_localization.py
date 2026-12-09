@@ -15,7 +15,8 @@ def test_retranslate_keeps_current_step_and_status(qapp, monkeypatch):
     bar = WorkflowStepper(WORKFLOW_STEPS)
     bar.setCurrentModule(WORKFLOW_LYRICS_TIMING)
     bar.setCompact(True)
-    bar.resize(1024, 32)
+    # About 170 px per step, as six steps had at 1024 px.
+    bar.resize(1200, 32)
     bar.show()
     status = "Recording_" * 20 + ".sug · Unsaved"
     bar.setStepStatus(WORKFLOW_LYRICS_TIMING, status, dirty=True)
@@ -48,7 +49,7 @@ def test_retranslate_keeps_current_step_and_status(qapp, monkeypatch):
     assert item.accessibleDescription() == "Time words and lines"
 
 
-def test_long_labels_fit_and_all_six_steps_remain_clickable(qapp, monkeypatch):
+def test_long_labels_fit_and_all_steps_remain_clickable(qapp, monkeypatch):
     # Exercise expansion beyond any production language, including at the
     # reduced stepper width available on small screens beside the two tools.
     monkeypatch.setattr(workflow_bar, "tr", lambda ctx, source: source + " multilingual" * 6)
@@ -78,4 +79,4 @@ def test_long_labels_fit_and_all_six_steps_remain_clickable(qapp, monkeypatch):
             assert item.title_label.text().endswith("…")
             assert item.accessibleName() in item.toolTip()
             QTest.mouseClick(item, Qt.MouseButton.LeftButton)
-    assert clicked == list(range(6)) * 3
+    assert clicked == list(range(len(WORKFLOW_STEPS))) * 3

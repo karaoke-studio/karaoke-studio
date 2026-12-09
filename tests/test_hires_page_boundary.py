@@ -37,6 +37,7 @@ def _fake_host(calls: list) -> SimpleNamespace:
         resolve_output_name_templates=lambda: ("{video_name}_on", "{video_name}_off"),
         notify_handoff=lambda title, content: calls.append(("toast", title)),
         open_settings_window=lambda context: calls.append(("settings", context)),
+        accept_publish_videos=lambda paths: (calls.append(("publish", list(paths))), len(paths))[1],
     )
 
 

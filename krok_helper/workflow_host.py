@@ -11,6 +11,7 @@
 * :class:`SubtitleVideoSink` —— 第 5 步字幕渲染交成片；
 * :class:`AccompanimentSink` —— 第 2 步音频分离交伴奏；
 * :class:`OnVocalSink` —— 第 2 步音频分离把分离用的原始音频交作原唱；
+* :class:`PublishVideoSink` —— 第 6 步 Hi-Res 混流把成片交给第 7 步投稿；
 * :class:`WorkflowHost` —— 工作台主窗口，两样都实现。
 
 拆开而不是让每个调用点都去校验整个 :class:`WorkflowHost`，是因为宿主不一定
@@ -28,7 +29,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Protocol, Sequence, runtime_checkable
 
-__all__ = ["AccompanimentSink", "OnVocalSink", "SubtitleVideoSink", "WorkflowHost"]
+__all__ = ["AccompanimentSink", "OnVocalSink", "PublishVideoSink", "SubtitleVideoSink", "WorkflowHost"]
 
 
 @runtime_checkable
@@ -77,5 +78,14 @@ class OnVocalSink(Protocol):
 
 
 @runtime_checkable
-class WorkflowHost(SubtitleVideoSink, AccompanimentSink, OnVocalSink, Protocol):
+class PublishVideoSink(Protocol):
+    """能接收第 6 步混流好的成片，用于第 7 步 B 站投稿。"""
+
+    def accept_publish_videos(self, paths: Sequence[Path]) -> int:
+        """把成片作为分P放进第 7 步投稿，并切到第 7 步；返回实际放入的个数。"""
+        ...
+
+
+@runtime_checkable
+class WorkflowHost(SubtitleVideoSink, AccompanimentSink, OnVocalSink, PublishVideoSink, Protocol):
     """完整的工作台宿主 —— 主窗口实现全部转交能力。"""

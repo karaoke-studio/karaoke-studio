@@ -20,6 +20,7 @@ import pathlib
 import pytest
 
 from krok_helper.alignment.page import AlignmentHost
+from krok_helper.bilibili_publish.page import PublishHost
 from krok_helper.global_settings.page import SettingsHost
 from krok_helper.hires.page import HiResHost
 from krok_helper.lyrics_search.page import LyricsSearchHost
@@ -31,6 +32,7 @@ PAGES = [
     (ROOT / "lyrics_search" / "page.py", LyricsSearchHost),
     (ROOT / "hires" / "page.py", HiResHost),
     (ROOT / "global_settings" / "page.py", SettingsHost),
+    (ROOT / "bilibili_publish" / "page.py", PublishHost),
 ]
 
 

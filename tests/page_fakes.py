@@ -48,6 +48,7 @@ def hires_host(calls: list | None = None) -> SimpleNamespace:
         resolve_output_name_templates=lambda: ("{video_name}_on", "{video_name}_off"),
         notify_handoff=lambda title, content: log.append(("toast", title)),
         open_settings_window=lambda context: log.append(("settings", context)),
+        accept_publish_videos=lambda paths: (log.append(("publish", list(paths))), len(paths))[1],
     )
 
 
