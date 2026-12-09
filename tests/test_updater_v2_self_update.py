@@ -41,7 +41,7 @@ def handoff_env(tmp_path, monkeypatch):
     app_new = make_app(tmp_path / "app-new", "new")
     make_full_zip(app_new, dist / "KaraokeStudio-windows.zip")
     # Simulate a newer Updater build in the target release: its manifest declares
-    # one version above the installed (baseline 0) Updater.
+    # one version above the currently installed Updater.
     build_delta = load_build_delta()
     monkeypatch.setattr(build_delta, "UPDATER_VERSION", UPDATER_VERSION + 1)
     assert build_release(dist=dist, prev_dir=prev, app=app_new, version="1.0.1", prev_tag="v1.0.0") == 0
@@ -67,8 +67,9 @@ def _serve_deltas(monkeypatch, dist: Path, calls: list[str] | None = None):
 
 
 def test_needs_self_update_compares_the_declared_version():
-    assert UPDATER_VERSION == 0
-    assert self_update.needs_self_update(SimpleNamespace(updater_version=1))
+    assert UPDATER_VERSION == 1
+    assert self_update.needs_self_update(SimpleNamespace(updater_version=UPDATER_VERSION + 1))
+    assert not self_update.needs_self_update(SimpleNamespace(updater_version=UPDATER_VERSION))
     assert not self_update.needs_self_update(SimpleNamespace(updater_version=0))
     assert not self_update.needs_self_update(SimpleNamespace())
 

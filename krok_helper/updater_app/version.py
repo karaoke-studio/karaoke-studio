@@ -7,10 +7,10 @@ Updater 是否值得在安装前替换自己”，而不是比较二进制哈希
 
 同一份常量会被打包进 ``Updater.exe``（Updater 读取自己的值）并写进签名 v2
 清单的 ``updater.version``（发布端读取），两边必须来自这个模块。当前版本的
-Updater 记为 0：``updater`` 对象里没有 ``version`` 或值为 0 时都不会触发自更新。
+Updater 记为 1：``updater`` 对象里没有 ``version`` 或值为 0 时都不会触发自更新。
 """
 from __future__ import annotations
 
-UPDATER_VERSION = 0
+UPDATER_VERSION = 1
 
 __all__ = ["UPDATER_VERSION"]
