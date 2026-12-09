@@ -11,7 +11,7 @@ import datetime
 import re
 import uuid
 from dataclasses import dataclass, field
-from typing import Any, Mapping, Sequence
+from typing import Any, Callable, Mapping, Sequence
 
 from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import (
@@ -30,17 +30,18 @@ from qfluentwidgets import (
     FlowLayout,
     FluentIcon as FIF,
     LineEdit,
-    PlainTextEdit,
     PrimaryPushButton,
     PushButton,
     StrongBodyLabel,
     SubtitleLabel,
+    TransparentPushButton,
 )
 
 from krok_helper.localization import bind_text
 from krok_helper.qfluent_compat import ModelessDialog, show_fluent_info
 from krok_helper.workspace_switcher import WorkspaceSwitcher
 
+from .mention_edit import MentionTextEdit
 from .models import TAG_MAX_COUNT, TITLE_MAX_LENGTH
 from .widgets import CONTEXT, _t, caption, field_label, palette, themed, tint
 
@@ -136,9 +137,14 @@ class DescTemplate:
     name: str
     desc: str = ""
     dynamic: str = ""
+    # Users @-ed in ``desc`` (name → uid), so the template's @ links wherever it is used.
+    mentions: dict[str, str] = field(default_factory=dict)
 
-    def to_dict(self) -> dict[str, str]:
-        return {"id": self.id, "name": self.name, "desc": self.desc, "dynamic": self.dynamic}
+    def to_dict(self) -> dict[str, Any]:
+        data: dict[str, Any] = {"id": self.id, "name": self.name, "desc": self.desc, "dynamic": self.dynamic}
+        if self.mentions:
+            data["mentions"] = dict(self.mentions)
+        return data
 
     @classmethod
     def from_dict(cls, raw: Any) -> "DescTemplate | None":
@@ -151,7 +157,7 @@ class DescTemplate:
             return None
         tid = str(raw.get("id") or "").strip() or _new_id()
         return cls(id=tid, name=name or (desc.strip().splitlines()[0][:24] if desc.strip() else dynamic.strip()[:24]),
-                   desc=desc, dynamic=dynamic)
+                   desc=desc, dynamic=dynamic, mentions=_clean_mentions(raw.get("mentions")))
 
 
 @dataclass
@@ -314,8 +320,20 @@ class PublishTemplatesDialog(ModelessDialog):
         sample_title: str = "",
         draft_title: str | None = None,
         draft_desc: tuple[str, str] | None = None,
+        draft_mentions: Mapping[str, str] | None = None,
+        search_mentions: Callable[[str], list] | None = None,
+        fetch_avatars: Callable[[list], dict[str, bytes]] | None = None,
+        run: Callable[..., Any] | None = None,
     ) -> None:
+        """``search_mentions``/``fetch_avatars`` run through ``run`` (the page's background runner);
+        without them the description box still links users already known, but cannot look up new ones."""
+
         super().__init__(parent.window() if parent is not None else None)
+        self._search_mentions = search_mentions
+        self._fetch_avatars = fetch_avatars
+        self._run = run
+        self._alive = True
+        self.finished.connect(self._closed)
         self._prefs = copy.deepcopy(prefs)
         self._prefs.normalize()
         self.result_prefs: PublishPreferences = copy.deepcopy(self._prefs)
@@ -370,7 +388,8 @@ class PublishTemplatesDialog(ModelessDialog):
             self._add_title_template(initial_content=draft_title)
             initial_tab = "title"
         elif draft_desc is not None:
-            self._add_desc_template(initial_desc=draft_desc[0], initial_dynamic=draft_desc[1])
+            self._add_desc_template(initial_desc=draft_desc[0], initial_dynamic=draft_desc[1],
+                                    initial_mentions=draft_mentions)
             initial_tab = "desc"
 
         self._switch_tab("desc" if initial_tab == "desc" else "title")
@@ -494,11 +513,22 @@ class PublishTemplatesDialog(ModelessDialog):
         self.desc_name_edit.textChanged.connect(self._on_desc_fields_changed)
         right.addWidget(self.desc_name_edit)
 
-        right.addWidget(field_label("简介模板", self.desc_editor_host))
-        self.desc_content_edit = PlainTextEdit(self.desc_editor_host)
+        desc_header = QHBoxLayout()
+        desc_header.setContentsMargins(0, 0, 0, 0)
+        desc_header.addWidget(field_label("简介模板", self.desc_editor_host))
+        desc_header.addStretch(1)
+        self.desc_mention_button = TransparentPushButton(FIF.PEOPLE, _t("@ 用户"), self.desc_editor_host)
+        self.desc_mention_button.setToolTip(_t("在简介里 @ 其他 B 站用户：输入 @ 和名字后从列表中选择"))
+        self.desc_mention_button.clicked.connect(lambda: self.desc_content_edit.begin_mention())
+        desc_header.addWidget(self.desc_mention_button)
+        right.addLayout(desc_header)
+        self.desc_content_edit = MentionTextEdit(self.desc_editor_host)
         self.desc_content_edit.setMinimumHeight(110)
         self.desc_content_edit.setPlaceholderText(_t("例如：曲名：{title}\n制作工具：Lin-K Lyrics 凛K"))
         self.desc_content_edit.textChanged.connect(self._on_desc_fields_changed)
+        self.desc_content_edit.mentionSearch.connect(self._on_mention_search)
+        self.desc_content_edit.avatarsNeeded.connect(self._on_avatars_needed)
+        self.desc_content_edit.knownMentionsChanged.connect(self._on_mention_picked)
         right.addWidget(self.desc_content_edit, 1)
 
         right.addWidget(field_label("粉丝动态模板", self.desc_editor_host))
@@ -549,6 +579,39 @@ class PublishTemplatesDialog(ModelessDialog):
         if event.type() == event.Type.FocusIn and obj in (self.desc_content_edit, self.dynamic_content_edit):
             self._last_desc_target = obj
         return super().eventFilter(obj, event)
+
+    # -- @ mentions ----------------------------------------------------------
+
+    def _closed(self, _code: int = 0) -> None:
+        self._alive = False
+        self.desc_content_edit.close_popup()
+
+    def _on_mention_search(self, keyword: str) -> None:
+        if self._search_mentions is None or self._run is None:
+            return
+        search = self._search_mentions
+
+        def done(users: list) -> None:
+            if self._alive:
+                self.desc_content_edit.show_mention_results(keyword, users)
+
+        self._run(lambda _log: search(keyword), done, lambda _message: None)
+
+    def _on_avatars_needed(self, users: list) -> None:
+        if self._fetch_avatars is None or self._run is None:
+            return
+        fetch = self._fetch_avatars
+
+        def done(faces: dict[str, bytes]) -> None:
+            if self._alive:
+                self.desc_content_edit.set_avatars(faces)
+
+        self._run(lambda _log: fetch(users), done, lambda _message: None)
+
+    def _on_mention_picked(self) -> None:
+        # Picked here, the user also links in the post page's description from now on.
+        self._prefs.remember_mentions(self.desc_content_edit.mentions())
+        self._on_desc_fields_changed()
 
     # -- helpers -------------------------------------------------------------
 
@@ -692,6 +755,7 @@ class PublishTemplatesDialog(ModelessDialog):
         self._syncing_desc = True
         try:
             self.desc_name_edit.setText(item.name)
+            self.desc_content_edit.set_known_mentions({**self._prefs.known_mentions, **item.mentions})
             self.desc_content_edit.setPlainText(item.desc)
             self.dynamic_content_edit.setText(item.dynamic)
         finally:
@@ -707,6 +771,7 @@ class PublishTemplatesDialog(ModelessDialog):
         item = self._prefs.desc_templates[row]
         item.name = self.desc_name_edit.text()
         item.desc = self.desc_content_edit.toPlainText()
+        item.mentions = self.desc_content_edit.mentions()
         item.dynamic = self.dynamic_content_edit.text()
         list_item = self.desc_list.item(row)
         if list_item is not None:
@@ -718,13 +783,15 @@ class PublishTemplatesDialog(ModelessDialog):
         self.set_default_desc_btn.setEnabled(not is_default)
         self.set_default_desc_btn.setText(_t("当前默认") if is_default else _t("设为默认"))
 
-    def _add_desc_template(self, *, initial_desc: str = "", initial_dynamic: str = "") -> None:
+    def _add_desc_template(self, *, initial_desc: str = "", initial_dynamic: str = "",
+                           initial_mentions: Mapping[str, str] | None = None) -> None:
         index = len(self._prefs.desc_templates) + 1
         item = DescTemplate(
             id=_new_id(),
             name=_t("简介模板 {index}", index=index),
             desc=initial_desc,
             dynamic=initial_dynamic,
+            mentions=dict(initial_mentions or {}),
         )
         self._prefs.desc_templates.append(item)
         if not self._prefs.default_desc_template_id:

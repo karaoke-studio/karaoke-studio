@@ -1674,3 +1674,77 @@ def test_mention_list_shows_avatars_fetched_in_the_background(page) -> None:
     assert not [call for call in calls if call[0] == "run"]
     assert not edit.popup._rows["1"].avatar._pixmap.isNull()
     edit.close_popup()
+
+
+def test_desc_templates_keep_their_mentions_across_restarts(tmp_path, monkeypatch) -> None:
+    from krok_helper.bilibili_publish.api import MentionUser
+    from krok_helper.bilibili_publish.presets import PublishTemplatesDialog
+
+    QApplication.instance() or QApplication([])
+    build = _make_persisted_page(tmp_path, monkeypatch)
+
+    page1, settings1 = build()
+    runs = []
+    dialog = PublishTemplatesDialog(
+        page1, page1._prefs, initial_tab="desc",
+        search_mentions=lambda keyword: [MentionUser("42", "原作者大人")],
+        fetch_avatars=lambda users: {}, run=lambda runner, ok, fail=None: runs.append((runner, ok)),
+    )
+    dialog._add_desc_template()
+    edit = dialog.desc_content_edit
+    edit.setPlainText("视频剪辑 @原作")
+    cursor = edit.textCursor()
+    cursor.movePosition(cursor.MoveOperation.End)
+    edit.setTextCursor(cursor)
+    dialog._on_mention_search("原作")  # the editor asks the page to look users up
+    runner, ok = runs[-1]
+    assert runner(None) == [MentionUser("42", "原作者大人")]
+    edit.choose(MentionUser("42", "原作者大人"))
+    edit.insertPlainText("的作品 {title}")
+    dialog._accept()
+    page1._prefs = dialog.result_prefs
+    page1._save_prefs()
+    dialog.deleteLater()
+    saved = settings1.bilibili_publish["desc_templates"][0]
+    assert saved["desc"] == "视频剪辑 @原作者大人 的作品 {title}" and saved["mentions"] == {"原作者大人": "42"}
+    page1.deleteLater()
+
+    # Even with the remembered users gone, the template itself still links its @.
+    page2, settings2 = build()
+    page2._prefs.known_mentions = {}
+    page2.desc_edit.set_known_mentions({})
+    page2.title_edit.setText("歌")
+    page2._apply_desc_template(page2._prefs.desc_templates[0])
+    assert page2.desc_edit.toPlainText() == "视频剪辑 @原作者大人 的作品 歌"
+    assert page2._build_plan().draft.mentions == {"原作者大人": "42"}
+    page2.deleteLater()
+
+
+def test_saving_the_description_as_a_template_keeps_its_mentions(page, monkeypatch) -> None:
+    from krok_helper.bilibili_publish.api import MentionUser
+
+    widget, _calls = page
+    edit = widget.desc_edit
+    edit.setPlainText("感谢 @甲")
+    cursor = edit.textCursor()
+    cursor.movePosition(cursor.MoveOperation.End)
+    edit.setTextCursor(cursor)
+    edit.choose(MentionUser("7", "甲乙"))
+    seen = {}
+
+    class FakeDialog:
+        def __init__(self, _parent, _prefs, **kwargs):
+            seen.update(kwargs)
+
+        def exec(self):
+            return 0
+
+        def deleteLater(self):
+            pass
+
+    monkeypatch.setattr(page_module, "PublishTemplatesDialog", FakeDialog)
+    save = next(action for action in widget._build_desc_template_menu().actions()
+                if action.text() == "将当前简介与动态保存为模板…")
+    save.trigger()
+    assert seen["draft_desc"][0] == "感谢 @甲乙 " and seen["draft_mentions"] == {"甲乙": "7"}
+    assert seen["run"] is not None and seen["fetch_avatars"] is not None

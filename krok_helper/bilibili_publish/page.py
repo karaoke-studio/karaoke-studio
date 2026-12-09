@@ -1430,22 +1430,30 @@ class BilibiliPublishPage(QWidget):
                 self.desc_edit.show_mention_results(keyword, users)
 
         # A failed lookup only leaves the popup closed; the user can type the name as plain text.
-        self._run(lambda _log: CreatorApi(self._session()).search_mentions(keyword), done, lambda _message: None)
+        self._run(lambda _log: self._lookup_mentions(keyword), done, lambda _message: None)
+
+    def _lookup_mentions(self, keyword: str) -> list[MentionUser]:
+        """Background work: users matching ``keyword`` for an @."""
+
+        return CreatorApi(self._session()).search_mentions(keyword)
+
+    def _lookup_avatars(self, users: list[MentionUser]) -> dict[str, bytes]:
+        """Background work: the faces of ``users`` (uid → image); missing ones stay empty."""
+
+        session = self._session()
+        urls = [user.face.replace("http://", "https://", 1) + AVATAR_SUFFIX for user in users]
+        with ThreadPoolExecutor(max_workers=6) as pool:
+            return dict(zip((user.uid for user in users), pool.map(lambda url: _fetch(session, url), urls)))
 
     def _fetch_mention_avatars(self, users: list[MentionUser]) -> None:
         generation = self._state_generation
-
-        def runner(_log):
-            session = self._session()
-            urls = [user.face.replace("http://", "https://", 1) + AVATAR_SUFFIX for user in users]
-            with ThreadPoolExecutor(max_workers=6) as pool:
-                return dict(zip((user.uid for user in users), pool.map(lambda url: _fetch(session, url), urls)))
 
         def done(faces: dict[str, bytes]) -> None:
             if generation == self._state_generation:
                 self.desc_edit.set_avatars(faces)
 
-        self._run(runner, done, lambda _message: None)  # pictures are decoration only
+        # Pictures are decoration only.
+        self._run(lambda _log: self._lookup_avatars(users), done, lambda _message: None)
 
     def _on_mention_picked(self) -> None:
         if self._prefs.remember_mentions(self.desc_edit.mentions()):
@@ -1720,6 +1728,7 @@ class BilibiliPublishPage(QWidget):
         ctx = self._template_context()
         if template.desc:
             rendered_desc = render_template(template.desc, ctx)
+            self.desc_edit.remember_mentions(template.mentions)
             self._set_plain_text_undoable(self.desc_edit, rendered_desc)
         if template.dynamic:
             rendered_dynamic = render_template(template.dynamic, ctx)
@@ -1813,6 +1822,7 @@ class BilibiliPublishPage(QWidget):
             lambda _c=False: self._open_templates_dialog(
                 initial_tab="desc",
                 draft_desc=(self.desc_edit.toPlainText(), self.dynamic_edit.text()),
+                draft_mentions=self.desc_edit.mentions(),
             )
         )
         menu.addAction(save_current)
@@ -1832,6 +1842,7 @@ class BilibiliPublishPage(QWidget):
         initial_tab: str = "title",
         draft_title: str | None = None,
         draft_desc: tuple[str, str] | None = None,
+        draft_mentions: dict[str, str] | None = None,
     ) -> None:
         ctx = self._template_context()
         dialog = PublishTemplatesDialog(
@@ -1842,11 +1853,17 @@ class BilibiliPublishPage(QWidget):
             sample_title=ctx["title"],
             draft_title=draft_title,
             draft_desc=draft_desc,
+            draft_mentions=draft_mentions,
+            search_mentions=self._lookup_mentions if self._metadata is not None else None,
+            fetch_avatars=self._lookup_avatars,
+            run=self._run,
         )
         accepted = dialog.exec()
         if accepted:
             self._prefs = dialog.result_prefs
             self._save_prefs()
+            # Users picked in the dialog link in this description too.
+            self.desc_edit.remember_mentions(self._prefs.known_mentions)
             self._refresh_template_buttons()
             self._maybe_auto_fill_title()
         dialog.deleteLater()
