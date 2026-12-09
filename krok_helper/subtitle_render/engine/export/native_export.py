@@ -74,6 +74,12 @@ def export_worker_bounds(execution_target: str | None, cpu_count: int | None = N
     which usually set the export speed. Half of the logical processors is the
     most they may take: on a 4-core/8-thread laptop six of them together with
     x264 left the desktop unresponsive and the machine had to be restarted.
+
+    This cap is what keeps such machines usable; the export children stay at
+    normal priority. Below normal priority nearly halved the export speed on
+    every machine tried, also with the export confined to 4 or 8 logical
+    processors, while at normal priority under this cap a 60 Hz thread
+    sharing those processors was never more than 50 ms late.
     """
     if execution_target == "gpu":
         return _GPU_START_WORKERS, _GPU_MAX_WORKERS
