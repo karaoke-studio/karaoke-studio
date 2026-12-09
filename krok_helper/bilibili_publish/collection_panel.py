@@ -743,6 +743,12 @@ class CollectionsPanel(QWidget):
             row.show()
             self._rows.append(row)
         self._reindex()
+        # The scroll area only grows its content on a later layout pass; until then the layout
+        # squeezes every row into the old height and the list visibly stretches back. Grow now.
+        body = self.episode_layout.parentWidget()
+        needed = body.minimumSizeHint().height()
+        if needed > body.height():
+            body.resize(body.width(), needed)
         if len(self._rows) < len(self._episodes):
             QTimer.singleShot(0, lambda: self._fill_rows(generation))
 

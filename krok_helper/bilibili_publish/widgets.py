@@ -1324,6 +1324,9 @@ class EpisodeRow(QFrame):
         super().__init__(parent)
         self.episode = episode
         self.setObjectName("PublishEpisodeRow")
+        # Never squeeze a row below its natural height: while a long collection is filled in
+        # batches the scroll area would otherwise compress every row and stretch them back later.
+        self.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
         themed(self, lambda: (
             f"#PublishEpisodeRow {{ background: {palette().card_bg}; border: 1px solid {palette().card_border};"
             " border-radius: 8px; }"

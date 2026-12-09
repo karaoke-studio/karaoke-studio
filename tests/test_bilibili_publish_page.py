@@ -523,6 +523,8 @@ def test_long_collections_fill_rows_in_batches_and_reuse_them(page) -> None:
     many = [CollectionEpisode(i, f"t{i}", f"稿件{i}", 100 + i, f"BV{i}", 0, i) for i in range(1, 76)]
     panel._set_episodes(many)
     assert len(panel._rows) == collection_panel.EPISODE_ROW_BATCH
+    body = panel.episode_layout.parentWidget()
+    assert body.height() >= body.minimumSizeHint().height()  # rows are never squeezed while filling
     assert panel._rows[-1].down_button.isEnabled()  # numbered against the whole collection
     for _ in range(10):
         QApplication.processEvents()
