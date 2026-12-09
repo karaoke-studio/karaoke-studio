@@ -41,7 +41,12 @@
     "折叠工作流栏": ["Collapse workflow bar", "ステップバーを折りたたむ"],
     "B 站投稿": ["Bilibili upload", "Bilibili 投稿"],
     "上传并管理稿件": ["Upload and manage", "投稿と管理"],
-    "{count} 个视频已放入第 7 步 B 站投稿。": ["{count} videos are ready in step 7 (Bilibili upload).", "{count} 本の動画をステップ7の Bilibili 投稿に追加しました。"]
+    "{count} 个视频已放入第 7 步 B 站投稿。": ["{count} videos are ready in step 7 (Bilibili upload).", "{count} 本の動画をステップ7の Bilibili 投稿に追加しました。"],
+    "B 站投稿正在提交中，请等待当前投稿完成后再送入新视频。": [
+      "A Bilibili upload is currently being submitted. Wait for it to finish before adding new videos.",
+      "Bilibili への投稿を送信中です。完了してから新しい動画を送ってください。"
+    ],
+    "暂时无法新建投稿": ["Cannot start a new upload yet", "新規投稿を開始できません"]
   },
   "Startup": {
     "正在加载": ["Loading", "読み込み中"],

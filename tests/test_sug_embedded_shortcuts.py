@@ -469,6 +469,37 @@ def test_workflow_reset_cancelled_unsaved_project_leaves_pages_intact() -> None:
     assert calls == [(None, "reset")]
 
 
+def test_accept_publish_videos_creates_new_submission_or_reports_busy(monkeypatch, tmp_path) -> None:
+    calls = []
+    videos = [tmp_path / "p1.mkv", tmp_path / "p2.mkv"]
+    publish_page = SimpleNamespace(
+        is_busy=lambda: False,
+        add_videos=lambda paths, **kwargs: (calls.append(("add", list(paths), kwargs)), len(paths))[1],
+    )
+    app = SimpleNamespace(
+        publish_page=publish_page,
+        _show_module=lambda module: calls.append(("show", module)),
+        _notify_handoff=lambda title, content: calls.append(("notify", title, content)),
+    )
+
+    assert KrokHelperQtApp.accept_publish_videos(app, videos) == 2
+    assert calls[0] == ("add", videos, {"hires": True, "new_submission": True})
+    assert calls[1] == ("show", gui_qt.WORKFLOW_BILIBILI_PUBLISH)
+    assert calls[2][0] == "notify"
+
+    notices = []
+    busy_app = SimpleNamespace(
+        publish_page=SimpleNamespace(is_busy=lambda: True),
+        _show_module=lambda module: calls.append(("unexpected_show", module)),
+    )
+    monkeypatch.setattr(
+        gui_qt, "show_fluent_info",
+        lambda _parent, message, **_kwargs: notices.append(message),
+    )
+    assert KrokHelperQtApp.accept_publish_videos(busy_app, videos) == 0
+    assert len(notices) == 1
+
+
 def test_unsaved_project_confirmation_saves_both_modules(monkeypatch) -> None:
     dialog_call: dict[str, object] = {}
 

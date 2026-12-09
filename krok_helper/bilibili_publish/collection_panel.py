@@ -1050,6 +1050,7 @@ class CollectionsPanel(QWidget):
         self._loading = False
         self._episodes_loading = False
         self._loaded_once = False
+        self._state_generation = 0
         # Episode renames waiting for their turn, the one being sent, and when the next may go.
         self._renames: list[_PendingRename] = []
         self._renaming: _PendingRename | None = None
@@ -1077,6 +1078,37 @@ class CollectionsPanel(QWidget):
     def ensure_loaded(self) -> None:
         if not self._loaded_once and self._page._metadata is not None and not self._loading:
             self.reload()
+
+    def is_busy(self) -> bool:
+        return bool(self._renames or self._renaming)
+
+    def reset_workflow_state(self) -> None:
+        self._state_generation += 1
+        self._rename_timer.stop()
+        self._renames.clear()
+        self._renaming = None
+        self._next_edit_at = 0.0
+        self._collections = []
+        self._selected_id = 0
+        self._section = None
+        self._episodes = []
+        self._saved_order = []
+        self._covers.clear()
+        self._loading = False
+        self._episodes_loading = False
+        self._loaded_once = False
+        self.reload_button.setEnabled(True)
+        self.save_order_button.setEnabled(True)
+        self.add_button.setEnabled(True)
+        self.section_combo.blockSignals(True)
+        self.section_combo.clear()
+        self.section_combo.blockSignals(False)
+        self.section_combo.hide()
+        self.episode_list.set_episodes([], skeletons=0)
+        self._render_order_bar()
+        self._render_collections()
+        self._list_scroll.verticalScrollBar().setValue(0)
+        self.episode_scroll.verticalScrollBar().setValue(0)
 
     def on_account_changed(self) -> None:
         if self._page._metadata is None:
@@ -1146,7 +1178,8 @@ class CollectionsPanel(QWidget):
         self.list_empty = EmptyState(FIF.LIBRARY, "还没有合集", "", list_body)
         self.card_layout.addWidget(self.list_empty)
         self.card_layout.addStretch(1)
-        left.addWidget(_transparent_scroll(list_body), 1)
+        self._list_scroll = _transparent_scroll(list_body)
+        left.addWidget(self._list_scroll, 1)
         left_host = QWidget(self)
         left_host.setLayout(left)
         left_host.setFixedWidth(360)
@@ -1256,12 +1289,15 @@ class CollectionsPanel(QWidget):
     def reload(self) -> None:
         if self._page._metadata is None or self._loading:
             return
+        generation = self._state_generation
         self._loading = True
         self._loaded_once = True
         self.reload_button.setEnabled(False)
         self._render_empty_states()
 
         def done(collections: list[Collection]) -> None:
+            if generation != self._state_generation:
+                return
             self._loading = False
             self.reload_button.setEnabled(True)
             self._collections = collections
@@ -1273,6 +1309,8 @@ class CollectionsPanel(QWidget):
             self.load_thumbnails([c.cover for c in collections], self._apply_covers)
 
         def failed(message: str) -> None:
+            if generation != self._state_generation:
+                return
             self._loading = False
             self.reload_button.setEnabled(True)
             self._render_empty_states()
@@ -1284,6 +1322,7 @@ class CollectionsPanel(QWidget):
         wanted = [url for url in dict.fromkeys(urls) if url and not self.thumbnail(url)]
         if not wanted:
             return
+        generation = self._state_generation
         session = self._page._session
 
         def runner(_log):
@@ -1299,6 +1338,8 @@ class CollectionsPanel(QWidget):
                 return dict(zip(wanted, pool.map(fetch, wanted)))
 
         def done(images: dict[str, bytes]) -> None:
+            if generation != self._state_generation:
+                return
             self._covers.update({url: data for url, data in images.items() if data})
             after()
 
@@ -1410,17 +1451,18 @@ class CollectionsPanel(QWidget):
         section = self._section
         if section is None:
             return
+        generation = self._state_generation
         self._episodes_loading = True
         self._set_episodes([], skeletons=min(section.episode_count, 50) or EpisodeList.LOADING_SLOTS)
 
         def done(episodes: list[CollectionEpisode]) -> None:
-            if self._section is not section:
+            if generation != self._state_generation or self._section is not section:
                 return
             self._episodes_loading = False
             self._set_episodes(episodes)
 
         def failed(message: str) -> None:
-            if self._section is not section:
+            if generation != self._state_generation or self._section is not section:
                 return
             self._episodes_loading = False
             self._set_episodes([])

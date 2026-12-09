@@ -1494,9 +1494,10 @@ class HiResPage(QWidget):
         choice = fluent_choice(
             self,
             _t("Hi-Res 导出完成"),
-            _t("文件已成功导出：\n{lines}", lines=lines),
+            _t("文件已成功导出：\n{lines}\n\n是否送入第 7 步 B 站投稿？将自动新建投稿并按顺序作为分P上传。", lines=lines),
             [_t("去 B 站投稿"), _t("确定")],
-            default=1,
+            default=0,
+            copyable=True,
         )
         if choice == 0:
             self._host.accept_publish_videos(paths)

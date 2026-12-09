@@ -73,6 +73,10 @@
     "完成": ["Done", "完了"],
     "Hi-Res 导出完成": ["Hi-Res export complete", "Hi-Res の書き出しが完了しました"],
     "文件已成功导出：\n{lines}": ["Exported files:\n{lines}", "書き出したファイル：\n{lines}"],
+    "文件已成功导出：\n{lines}\n\n是否送入第 7 步 B 站投稿？将自动新建投稿并按顺序作为分P上传。": [
+      "Exported files:\n{lines}\n\nSend to step 7 (Bilibili upload)? A new upload will be created and the videos will be queued in order as parts.",
+      "書き出したファイル：\n{lines}\n\nステップ7の Bilibili 投稿へ送りますか？新規投稿を作成し、順番にパートとしてアップロードします。"
+    ],
     "确定": ["OK", "OK"],
     "失败": ["Failed", "失敗"],
     "处理失败: {message}": ["Processing failed: {message}", "処理に失敗しました：{message}"],

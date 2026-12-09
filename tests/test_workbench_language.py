@@ -330,17 +330,26 @@ def _exercise_editor(tmp_path, monkeypatch):
         )
         render._export_start_button.setEnabled(False)
         show_status(render._export_format_label, format_message)
+        assert not window.language_button.isVisibleTo(window)
         for code, expected_button, dirty_text in (
             ("en_US", "Go to Next Step", "Unsaved"),
             ("ja_JP", "次のステップへ進む", "未保存"),
             ("zh_CN", "进入下一步", "未保存"),
         ):
-            window.language_button.click()
-            menu = app.activePopupWidget()
-            assert isinstance(menu, QMenu)
-            action = next(action for action in menu.actions() if action.data() == code)
-            action.trigger()
-            menu.close()
+            def select_language(dialog, target_code=code):
+                dialog.show()
+                combo = dialog.findChild(global_settings.ComboBox, "WorkbenchLanguageCombo")
+                QTest.mouseClick(combo, Qt.MouseButton.LeftButton)
+                menu = combo.dropMenu
+                menu.actions()[combo.findData(target_code)].trigger()
+                menu.close()
+                app.processEvents()
+                dialog.close()
+                return 0
+
+            with monkeypatch.context() as patches:
+                patches.setattr(global_settings.ModelessDialog, "exec", select_language)
+                window._settings_dialogs.open_global_settings()
             for _ in range(4):
                 app.processEvents()
             assert load_app_settings().ui_language == code

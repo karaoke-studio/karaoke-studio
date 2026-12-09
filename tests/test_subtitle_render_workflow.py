@@ -296,9 +296,13 @@ def test_hires_success_plays_sound_and_uses_fluent_dialog(
         def setText(self, text: str) -> None:
             calls.append(("text", text))
 
+    published: list[list[Path]] = []
     app = SimpleNamespace(
         _hires_cancel_requested=False,
         _hires_process=object(),
+        _host=SimpleNamespace(
+            accept_publish_videos=lambda paths: (published.append(list(paths)), len(paths))[1],
+        ),
         hires_progress=ValueWidget(),
         hires_start_button=ValueWidget(),
         hires_cancel_button=ValueWidget(),
@@ -312,15 +316,18 @@ def test_hires_success_plays_sound_and_uses_fluent_dialog(
         lambda: calls.append(("sound",)),
     )
 
-    def show_info(*args, **kwargs) -> None:
+    second_output = tmp_path / "song_off.mkv"
+
+    def show_choice(*args, **kwargs) -> int:
         calls.append(("dialog", args, kwargs))
+        return 0
 
     monkeypatch.setattr(
-        "krok_helper.subtitle_render.frontend.dialogs.fluent_dialogs.fluent_info",
-        show_info,
+        "krok_helper.subtitle_render.frontend.dialogs.fluent_dialogs.fluent_choice",
+        show_choice,
     )
 
-    HiResPage._finish_hires_success(app, [output])
+    HiResPage._finish_hires_success(app, [output, second_output])
 
     assert ("sound",) in calls
     dialog_call = next(call for call in calls if call[0] == "dialog")
@@ -328,7 +335,10 @@ def test_hires_success_plays_sound_and_uses_fluent_dialog(
     assert args[0] is app
     assert args[1] == "Hi-Res 导出完成"
     assert str(output) in args[2]
-    assert kwargs == {"ok_text": "确定", "copyable": True}
+    assert str(second_output) in args[2]
+    assert args[3] == ["去 B 站投稿", "确定"]
+    assert kwargs == {"default": 0, "copyable": True}
+    assert published == [[output, second_output]]
 
 
 def test_accept_subtitle_video_forwards_roll_timing(tmp_path: Path) -> None:

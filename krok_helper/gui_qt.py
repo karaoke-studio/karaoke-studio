@@ -63,6 +63,7 @@ from qfluentwidgets import (
 
 from krok_helper.qfluent_compat import (
     apply_qfluent_menu_lifetime_patch,
+    apply_qfluent_popup_dwm_patch,
     apply_qfluent_tooltip_parent_patch,
     ask_fluent_confirm,
     show_fluent_error,
@@ -145,6 +146,7 @@ from krok_helper.video_download import VideoDownloadPage
 from krok_helper.windows import set_explicit_app_user_model_id
 
 apply_qfluent_menu_lifetime_patch()
+apply_qfluent_popup_dwm_patch()
 apply_qfluent_tooltip_parent_patch()
 
 
@@ -1038,6 +1040,8 @@ class KrokHelperQtApp(QMainWindow):
         self.language_button.setFixedSize(48, 48)
         self.language_button.clicked.connect(self._open_language_menu)
         self._workflow_bar_layout.addWidget(self.language_button, 0, Qt.AlignmentFlag.AlignVCenter)
+        # 界面语言统一在全局设置中切换，隐藏右上角快捷按钮。
+        self.language_button.hide()
 
         self.global_settings_button = ToolButton(FIF.SETTING)
         self.global_settings_button.setObjectName("GlobalSettingsButton")
@@ -1437,8 +1441,15 @@ class KrokHelperQtApp(QMainWindow):
         self._show_module(WORKFLOW_VIDEO_DOWNLOAD)
 
     def accept_publish_videos(self, paths: Sequence[Path]) -> int:
-        """第 6 步混流好的成片放进第 7 步投稿（作为分P），并切到第 7 步。"""
-        added = self.publish_page.add_videos(paths, hires=True)
+        """第 6 步混流好的成片放进第 7 步投稿（自动新建投稿并按顺序作为分P），并切到第 7 步。"""
+        if self.publish_page.is_busy():
+            show_fluent_info(
+                self,
+                tr("Workflow", "B 站投稿正在提交中，请等待当前投稿完成后再送入新视频。"),
+                title=tr("Workflow", "暂时无法新建投稿"),
+            )
+            return 0
+        added = self.publish_page.add_videos(paths, hires=True, new_submission=True)
         if added:
             self._show_module(WORKFLOW_BILIBILI_PUBLISH)
             self._notify_handoff(

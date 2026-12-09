@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import logging
 import threading
 import time
 import webbrowser
@@ -11,8 +12,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Protocol, Sequence, runtime_checkable
 
-from PyQt6.QtCore import QDateTime, QObject, QSize, QTime, Qt, pyqtSignal as Signal
-from PyQt6.QtGui import QColor, QImage
+from PyQt6.QtCore import QDateTime, QObject, QPoint, QSize, QTime, Qt, pyqtSignal as Signal
+from PyQt6.QtGui import QColor, QImage, QTextCursor
 from PyQt6.QtWidgets import (
     QApplication,
     QFileDialog,
@@ -26,6 +27,7 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 from qfluentwidgets import (
+    Action,
     BodyLabel,
     CalendarPicker,
     CaptionLabel,
@@ -39,6 +41,7 @@ from qfluentwidgets import (
     ProgressBar,
     PushButton,
     RadioButton,
+    RoundMenu,
     StrongBodyLabel,
     SwitchButton,
     TimePicker,
@@ -51,7 +54,13 @@ from krok_helper.background import BackgroundTask
 from krok_helper.localization import bind_text, localized_processing_message, refresh_bound_text, tr
 from krok_helper.media_formats import VIDEO_EXTENSIONS
 from krok_helper.notifications import play_completion_sound
-from krok_helper.qfluent_compat import ask_fluent_confirm, show_fluent_error, show_fluent_info
+from krok_helper.qfluent_compat import (
+    apply_qfluent_popup_dwm_patch,
+    ask_fluent_confirm,
+    show_fluent_error,
+    show_fluent_info,
+)
+from krok_helper.settings import AppSettings, sync_baseline_field, write_app_settings_namespace
 from krok_helper.ui_kit import CardWidget, ControlBar, apply_card_shadow
 from krok_helper.workspace_switcher import WorkspaceSwitcher
 
@@ -80,6 +89,14 @@ from .models import (
     VideoPart,
 )
 from .pagination import Pagination
+from .presets import (
+    DescTemplate,
+    PublishPreferences,
+    PublishTemplatesDialog,
+    TitleTemplate,
+    render_template,
+    today_date_text,
+)
 from .publish import (
     STAGE_COVER,
     STAGE_SEASON,
@@ -102,6 +119,7 @@ from .widgets import (
     COLOR_SETTINGS,
     COLOR_VIDEO,
     ArchiveRow,
+    AutoConfirmTimePicker,
     AvatarLabel,
     CoverView,
     Divider,
@@ -238,6 +256,7 @@ PROGRESS_INTERVAL = 0.1  # seconds between upload progress repaints
 class BilibiliPublishPage(QWidget):
     def __init__(self, host: PublishHost, parent: QWidget | None = None) -> None:
         super().__init__(parent)
+        apply_qfluent_popup_dwm_patch()
         self._host = host
         self._tasks: list[BackgroundTask] = []
         self._publish_task: PublishTask | None = None
@@ -278,7 +297,13 @@ class BilibiliPublishPage(QWidget):
         self._thumbnails: dict[str, bytes] = {}
         self._suggested_tags: list[str] = []
         self._status_source: tuple[str, dict] = ("", {})
+        self._prefs: PublishPreferences = self._load_prefs()
+        self._restoring_partition = False
+        self._auto_filled_title: str | None = None
+        self._state_generation = 0
         self._build_ui()
+        self._apply_persisted_compose_defaults()
+        self._refresh_template_buttons()
         self._set_status("")
         self._render_account()
 
@@ -288,6 +313,7 @@ class BilibiliPublishPage(QWidget):
         refresh_bound_text(self)
         self._refresh_title_counter()
         self._refresh_desc_counter()
+        self._refresh_template_buttons()
         self._render_account()
         self._render_choices()
         self._render_status_filter()
@@ -312,16 +338,22 @@ class BilibiliPublishPage(QWidget):
         return [task for task in self._tasks if task.isRunning()]
 
     def update_blocking_labels(self) -> list[str]:
-        return [_t("B 站投稿－上传中")] if self.is_busy() or self.is_uploading() else []
+        if self.is_busy() or self.is_uploading() or self.collections_panel.is_busy():
+            return [_t("B 站投稿－上传中")]
+        return []
 
     def collect_settings(self) -> None:
-        """Nothing persisted yet; present so the shell can treat pages alike."""
+        settings = getattr(self._host, "settings", None)
+        if settings is not None:
+            setattr(settings, "bilibili_publish", self._prefs.to_dict())
 
     def rerender_after_theme_change(self) -> None:
         self._render_cover()
         self._refresh_title_counter()
         self._refresh_desc_counter()
         self._render_account()
+        self.tag_editor.restyle()
+        self._render_suggested_tags()
         self.drop_zone.refresh_text()
         self._render_upload_states()
         for card in self.collections_panel._cards:
@@ -332,18 +364,52 @@ class BilibiliPublishPage(QWidget):
         self.update()
 
     def reset_workflow_state(self) -> None:
-        if self.is_busy():
+        if self.is_busy() or self.is_uploading() or self.collections_panel.is_busy():
             raise RuntimeError("Bilibili upload is busy")
-        self._clear_form()
+        self._state_generation += 1
+        self._metadata = None
+        self._metadata_loading = False
+        self._metadata_error = ""
+        self._archive_page = 1
+        self._archive_total = 0
+        self._archive_counts = {}
+        self._archive_status = ARCHIVE_STATUS_ALL
+        self._archives = []
+        self._archive_cache.clear()
+        self._archive_request = ("", 0)
+        self._archives_loading = False
+        self._thumbnails.clear()
+        self.status_filter.setCurrentItem(ARCHIVE_STATUS_ALL)
+        self.collections_panel.reset_workflow_state()
+        self._clear_form(restore_defaults=True)
+        self._show_compose()
+        self._render_account()
+        self._render_choices()
+        self._render_schedule_hint()
+        self._render_status_filter()
+        self._render_archive_rows()
+        self._manage_scroll.verticalScrollBar().setValue(0)
 
-    def add_videos(self, paths: Sequence[Path], *, hires: bool = False) -> int:
+    def add_videos(
+        self,
+        paths: Sequence[Path],
+        *,
+        hires: bool = False,
+        new_submission: bool | None = None,
+    ) -> int:
         """Hand finished videos over from step 6 as 分P of a new submission."""
 
         if self.is_busy():
             return 0
-        if self._editing is not None:
+        valid = [Path(item) for item in paths if Path(item).is_file()]
+        if not valid:
+            return 0
+        start_new = hires if new_submission is None else new_submission
+        if start_new:
+            self._clear_form()
+        elif self._editing is not None:
             self._leave_edit_mode()
-        added = self._append_videos(paths)
+        added = self._append_videos(valid)
         if added and hires:
             self.lossless_switch.setChecked(True)
         if added:
@@ -443,7 +509,8 @@ class BilibiliPublishPage(QWidget):
         right.addWidget(self._build_desc_card())
         right.addWidget(self._build_settings_card())
         right.addStretch(1)
-        outer.addWidget(_transparent_scroll(body), 1)
+        self._compose_scroll = _transparent_scroll(body)
+        outer.addWidget(self._compose_scroll, 1)
         outer.addWidget(self._build_action_bar())
 
         detach_fluent(self.title_counter, self.desc_counter, self.account_status)
@@ -542,7 +609,18 @@ class BilibiliPublishPage(QWidget):
 
     def _build_info_card(self) -> QWidget:
         card, layout = _card(12)
-        layout.addLayout(card_header("基本信息", FIF.DOCUMENT, COLOR_INFO, card))
+        header = card_header("基本信息", FIF.DOCUMENT, COLOR_INFO, card)
+        self.title_template_button = TransparentPushButton(FIF.EDIT, "", card)
+        bind_text(self.title_template_button.setText, CONTEXT, "标题模板")
+        self.title_template_button.clicked.connect(self._on_title_template_clicked)
+        self.title_template_menu_button = TransparentToolButton(FIF.CHEVRON_DOWN_MED, card)
+        self.title_template_menu_button.setFixedSize(28, 28)
+        self.title_template_menu_button.setIconSize(QSize(11, 11))
+        bind_text(self.title_template_menu_button.setToolTip, CONTEXT, "选择或管理标题模板")
+        self.title_template_menu_button.clicked.connect(self._show_title_template_menu)
+        header.addWidget(self.title_template_button, 0, Qt.AlignmentFlag.AlignVCenter)
+        header.addWidget(self.title_template_menu_button, 0, Qt.AlignmentFlag.AlignVCenter)
+        layout.addLayout(header)
         grid = QGridLayout()
         grid.setHorizontalSpacing(14)
         grid.setVerticalSpacing(12)
@@ -553,12 +631,16 @@ class BilibiliPublishPage(QWidget):
         self.title_edit.setMaxLength(TITLE_MAX_LENGTH)
         bind_text(self.title_edit.setPlaceholderText, CONTEXT, "填写稿件标题")
         self.title_edit.textChanged.connect(self._refresh_title_counter)
+        self.title_edit.textEdited.connect(self._on_title_manually_edited)
         self.title_counter = CaptionLabel(card)
         title_row = QHBoxLayout()
+        title_row.setContentsMargins(0, 0, 0, 0)
         title_row.setSpacing(10)
-        title_row.addWidget(self.title_edit, 1)
+        title_row.addWidget(self.title_edit, 1, Qt.AlignmentFlag.AlignVCenter)
         title_row.addWidget(self.title_counter, 0, Qt.AlignmentFlag.AlignVCenter)
-        grid.addWidget(field_label("标题", card), row, 0)
+        self.title_field_label = field_label("标题", card)
+        self.title_field_label.setFixedHeight(self.title_edit.height() or 33)
+        grid.addWidget(self.title_field_label, row, 0, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
         grid.addLayout(title_row, row, 1)
         row += 1
 
@@ -569,11 +651,14 @@ class BilibiliPublishPage(QWidget):
         self.original_radio.toggled.connect(lambda _checked: self._refresh_copyright_fields())
         self.reprint_radio.toggled.connect(lambda _checked: self._refresh_copyright_fields())
         type_row = QHBoxLayout()
+        type_row.setContentsMargins(0, 0, 0, 0)
         type_row.setSpacing(24)
-        type_row.addWidget(self.original_radio)
-        type_row.addWidget(self.reprint_radio)
+        type_row.addWidget(self.original_radio, 0, Qt.AlignmentFlag.AlignVCenter)
+        type_row.addWidget(self.reprint_radio, 0, Qt.AlignmentFlag.AlignVCenter)
         type_row.addStretch(1)
-        grid.addWidget(field_label("类型", card), row, 0)
+        self.type_field_label = field_label("类型", card)
+        self.type_field_label.setFixedHeight(max(24, self.original_radio.sizeHint().height()))
+        grid.addWidget(self.type_field_label, row, 0, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
         grid.addLayout(type_row, row, 1)
         row += 1
         self.source_edit = LineEdit(card)
@@ -583,20 +668,27 @@ class BilibiliPublishPage(QWidget):
 
         self.partition_parent_combo = ComboBox(card)
         self.partition_parent_combo.setMaxVisibleItems(16)
-        self.partition_parent_combo.currentIndexChanged.connect(lambda _index: self._render_child_partitions())
+        self.partition_parent_combo.currentIndexChanged.connect(self._on_partition_parent_changed)
         self.partition_combo = ComboBox(card)
         self.partition_combo.setMaxVisibleItems(16)
+        self.partition_combo.currentIndexChanged.connect(self._on_partition_child_changed)
         partition_row = QHBoxLayout()
+        partition_row.setContentsMargins(0, 0, 0, 0)
         partition_row.setSpacing(10)
-        partition_row.addWidget(self.partition_parent_combo, 1)
-        partition_row.addWidget(self.partition_combo, 1)
-        grid.addWidget(field_label("分区", card), row, 0)
+        partition_row.addWidget(self.partition_parent_combo, 1, Qt.AlignmentFlag.AlignVCenter)
+        partition_row.addWidget(self.partition_combo, 1, Qt.AlignmentFlag.AlignVCenter)
+        self.partition_field_label = field_label("分区", card)
+        self.partition_field_label.setFixedHeight(max(32, self.partition_parent_combo.sizeHint().height()))
+        grid.addWidget(self.partition_field_label, row, 0, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
         grid.addLayout(partition_row, row, 1)
         row += 1
 
         self.tag_editor = TagEditor(card)
         self.tag_editor.tagsChanged.connect(self._render_suggested_tags)
-        grid.addWidget(field_label("标签", card), row, 0, Qt.AlignmentFlag.AlignTop)
+        self.tag_editor.pinnedTagsChanged.connect(self._on_pinned_tags_changed)
+        self.tag_field_label = field_label("标签", card)
+        self.tag_field_label.setFixedHeight(33)
+        grid.addWidget(self.tag_field_label, row, 0, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop)
         grid.addWidget(self.tag_editor, row, 1)
         row += 1
 
@@ -624,6 +716,17 @@ class BilibiliPublishPage(QWidget):
     def _build_desc_card(self) -> QWidget:
         card, layout = _card(10)
         header = card_header("简介与动态", FIF.MESSAGE, COLOR_DESC, card)
+        self.desc_template_button = TransparentPushButton(FIF.DOCUMENT, "", card)
+        bind_text(self.desc_template_button.setText, CONTEXT, "填入模板")
+        self.desc_template_button.clicked.connect(self._on_desc_template_clicked)
+        self.desc_template_menu_button = TransparentToolButton(FIF.CHEVRON_DOWN_MED, card)
+        self.desc_template_menu_button.setFixedSize(28, 28)
+        self.desc_template_menu_button.setIconSize(QSize(11, 11))
+        bind_text(self.desc_template_menu_button.setToolTip, CONTEXT, "选择或管理简介与动态模板")
+        self.desc_template_menu_button.clicked.connect(self._show_desc_template_menu)
+        header.addWidget(self.desc_template_button, 0, Qt.AlignmentFlag.AlignVCenter)
+        header.addWidget(self.desc_template_menu_button, 0, Qt.AlignmentFlag.AlignVCenter)
+        header.addSpacing(4)
         self.desc_counter = CaptionLabel(card)
         header.addWidget(self.desc_counter, 0, Qt.AlignmentFlag.AlignVCenter)
         layout.addLayout(header)
@@ -659,7 +762,7 @@ class BilibiliPublishPage(QWidget):
         pickers.setSpacing(8)
         self.schedule_date = CalendarPicker(self.schedule_pickers)
         self.schedule_date.setDateFormat(Qt.DateFormat.ISODate)
-        self.schedule_time = TimePicker(self.schedule_pickers)
+        self.schedule_time = AutoConfirmTimePicker(self.schedule_pickers)
         pickers.addWidget(self.schedule_date)
         pickers.addWidget(self.schedule_time)
         pickers.addStretch(1)
@@ -754,7 +857,8 @@ class BilibiliPublishPage(QWidget):
         self.archive_empty = EmptyState(FIF.LIBRARY, "还没有稿件", "", self.archive_body)
         self.archive_list.addWidget(self.archive_empty)
         self.archive_list.addStretch(1)
-        layout.addWidget(_transparent_scroll(self.archive_body), 1)
+        self._manage_scroll = _transparent_scroll(self.archive_body)
+        layout.addWidget(self._manage_scroll, 1)
         self._render_status_filter()
         self._render_archive_rows()
         return page
@@ -786,6 +890,7 @@ class BilibiliPublishPage(QWidget):
     def _load_metadata(self, *, reload_archives: bool = False) -> None:
         if self._metadata_loading:
             return
+        generation = self._state_generation
         self._metadata_loading = True
         self._metadata_error = ""
         self._render_account()
@@ -804,6 +909,8 @@ class BilibiliPublishPage(QWidget):
                              api.human_types(pre))
 
         def failed(message: str) -> None:
+            if generation != self._state_generation:
+                return
             self._metadata_loading = False
             self._metadata = None
             self._metadata_error = message
@@ -812,6 +919,8 @@ class BilibiliPublishPage(QWidget):
             self.collections_panel.on_account_changed()
 
         def done(metadata: _Metadata) -> None:
+            if generation != self._state_generation:
+                return
             self._on_metadata_loaded(metadata)
             if reload_archives:
                 self._load_archives(self._archive_page)
@@ -901,46 +1010,80 @@ class BilibiliPublishPage(QWidget):
     def _render_human_types(self) -> None:
         current = self.partition_parent_combo.currentData()
         current = current if isinstance(current, int) and current else self._pending_human_type
-        self.partition_parent_combo.blockSignals(True)
-        self.partition_parent_combo.clear()
-        self.partition_parent_combo.addItem(_t("请选择分区"), userData=0)
-        for human_type in self._metadata.human_types:
-            self.partition_parent_combo.addItem(human_type.name, userData=human_type.id)
-        self._select_data(self.partition_parent_combo, current)
-        self.partition_parent_combo.blockSignals(False)
-        self.partition_combo.hide()
+        if not current and self._editing is None:
+            current = self._prefs.last_human_type
+        self._restoring_partition = True
+        try:
+            self.partition_parent_combo.blockSignals(True)
+            self.partition_parent_combo.clear()
+            self.partition_parent_combo.addItem(_t("请选择分区"), userData=0)
+            for human_type in self._metadata.human_types:
+                self.partition_parent_combo.addItem(human_type.name, userData=human_type.id)
+            self._select_data(self.partition_parent_combo, current)
+            self.partition_parent_combo.blockSignals(False)
+            self.partition_combo.hide()
+        finally:
+            self._restoring_partition = False
 
     def _render_two_level_partitions(self) -> None:
         metadata = self._metadata
         current_tid = int(self.partition_combo.currentData() or 0) or self._pending_tid
+        if not current_tid and self._editing is None:
+            current_tid = self._prefs.last_tid
         parents: list[str] = []
         for partition in (metadata.partitions if metadata else []):
             if partition.parent_name not in parents:
                 parents.append(partition.parent_name)
-        self.partition_parent_combo.blockSignals(True)
-        self.partition_parent_combo.clear()
-        self.partition_parent_combo.addItem(_t("选择主分区"), userData="")
-        for name in parents:
-            self.partition_parent_combo.addItem(name, userData=name)
-        self.partition_parent_combo.blockSignals(False)
-        self.partition_combo.show()
-        self._select_partition(current_tid)
+        self._restoring_partition = True
+        try:
+            self.partition_parent_combo.blockSignals(True)
+            self.partition_parent_combo.clear()
+            self.partition_parent_combo.addItem(_t("选择主分区"), userData="")
+            for name in parents:
+                self.partition_parent_combo.addItem(name, userData=name)
+            self.partition_parent_combo.blockSignals(False)
+            self.partition_combo.show()
+            self._select_partition(current_tid)
+        finally:
+            self._restoring_partition = False
+
+    def _on_partition_parent_changed(self, _index: int) -> None:
+        if self._human_mode():
+            if self._editing is None and not self._restoring_partition:
+                human_type = int(self.partition_parent_combo.currentData() or 0)
+                if human_type > 0 and human_type != self._prefs.last_human_type:
+                    self._prefs.last_human_type = human_type
+                    self._save_prefs()
+            return
+        self._render_child_partitions()
+
+    def _on_partition_child_changed(self, _index: int) -> None:
+        if self._human_mode() or self._editing is not None or self._restoring_partition:
+            return
+        tid = int(self.partition_combo.currentData() or 0)
+        if tid > 0 and tid != self._prefs.last_tid:
+            self._prefs.last_tid = tid
+            self._save_prefs()
 
     def _render_child_partitions(self, tid: int = 0) -> None:
         if self._human_mode():
             return
         parent = self.partition_parent_combo.currentData() or ""
         partitions = [p for p in (self._metadata.partitions if self._metadata else []) if p.parent_name == parent]
+        self.partition_combo.blockSignals(True)
         self.partition_combo.clear()
         self.partition_combo.addItem(_t("选择子分区") if parent else _t("请先选择主分区"), userData=0)
         for partition in partitions:
             self.partition_combo.addItem(partition.name, userData=partition.tid)
         self.partition_combo.setEnabled(bool(parent))
         self._select_data(self.partition_combo, tid)
+        self.partition_combo.blockSignals(False)
 
     def _select_partition(self, tid: int) -> None:
         if self._human_mode():
+            self.partition_parent_combo.blockSignals(True)
             self._select_data(self.partition_parent_combo, self._pending_human_type)
+            self.partition_parent_combo.blockSignals(False)
             return
         partitions = self._metadata.partitions if self._metadata else []
         partition = next((p for p in partitions if p.tid == tid), None)
@@ -948,6 +1091,18 @@ class BilibiliPublishPage(QWidget):
         self._select_data(self.partition_parent_combo, partition.parent_name if partition else "")
         self.partition_parent_combo.blockSignals(False)
         self._render_child_partitions(tid)
+
+    def _restore_remembered_partition(self) -> None:
+        self._restoring_partition = True
+        try:
+            if self._human_mode():
+                self.partition_parent_combo.blockSignals(True)
+                self._select_data(self.partition_parent_combo, self._prefs.last_human_type)
+                self.partition_parent_combo.blockSignals(False)
+            else:
+                self._select_partition(self._prefs.last_tid)
+        finally:
+            self._restoring_partition = False
 
     def _render_schedule_hint(self) -> None:
         schedule = self._metadata.schedule if self._metadata else None
@@ -979,9 +1134,10 @@ class BilibiliPublishPage(QWidget):
                 known.add(path)
                 added += 1
         if added:
-            first = next((part.path for part in self._parts if part.path is not None), None)
-            if not self.title_edit.text().strip() and first is not None:
-                self.title_edit.setText(first.stem[:TITLE_MAX_LENGTH])
+            if not self._maybe_auto_fill_title():
+                first = next((part.path for part in self._parts if part.path is not None), None)
+                if not self.title_edit.text().strip() and first is not None:
+                    self.title_edit.setText(first.stem[:TITLE_MAX_LENGTH])
             self._render_parts()
             if not self._status_source[0]:
                 self._set_status("")
@@ -1147,28 +1303,34 @@ class BilibiliPublishPage(QWidget):
             show_fluent_info(self, _t("请先填写标题并选择分区。"))
             return
         desc = self.desc_edit.toPlainText()
+        generation = self._state_generation
         self.recommend_button.setEnabled(False)
 
         def done(tags: list[str]) -> None:
+            if generation != self._state_generation:
+                return
             self.recommend_button.setEnabled(True)
             self._suggested_tags = list(tags[:20])
             self._render_suggested_tags()
 
         def failed(message: str) -> None:
+            if generation != self._state_generation:
+                return
             self.recommend_button.setEnabled(True)
             show_fluent_error(self, message)
 
         self._run(lambda _log: CreatorApi(self._session()).recommend_tags(tid, title, desc=desc), done, failed)
 
     def _render_suggested_tags(self) -> None:
+        for child in self.recommend_host.findChildren(SuggestedTagButton):
+            child.hide()
         self.recommend_layout.takeAllWidgets()
         chosen = set(self.tag_editor.tags())
-        shown = [tag for tag in self._suggested_tags if tag not in chosen]
-        for tag in shown:
-            button = SuggestedTagButton(tag, self.recommend_host)
-            button.clicked.connect(lambda _checked=False, tag=tag: self.tag_editor.add_tag(tag))
+        for tag in self._suggested_tags:
+            button = SuggestedTagButton(tag, selected=tag in chosen, parent=self.recommend_host)
+            button.clicked.connect(lambda _checked=False, tag=tag: self.tag_editor.toggle_select(tag))
             self.recommend_layout.addWidget(button)
-        self.recommend_host.setVisible(bool(shown))
+        self.recommend_host.setVisible(bool(self._suggested_tags))
 
     def _build_plan(self) -> PublishPlan:
         draft = copy.deepcopy(self._editing) if self._editing is not None else ArchiveDraft(title="", tid=0)
@@ -1200,32 +1362,277 @@ class BilibiliPublishPage(QWidget):
             schedule=self._metadata.schedule if self._metadata else None,
         )
 
-    def _clear_form(self) -> None:
+    def _clear_form(self, *, restore_defaults: bool = True) -> None:
         self._editing = None
         self._editing_bvid = ""
         self._pending_tid = 0
         self._pending_human_type = 0
         self._pending_section = 0
+        self._auto_filled_title = None
         self._parts = []
         self.title_edit.clear()
-        self.tag_editor.clear()
+        if restore_defaults:
+            self.tag_editor.reset_for_new_compose()
+        else:
+            self.tag_editor.clear()
         self.desc_edit.clear()
         self.dynamic_edit.clear()
         self.source_edit.clear()
         self._set_copyright(COPYRIGHT_ORIGINAL)
-        self._select_partition(0)
+        if restore_defaults:
+            self._restore_remembered_partition()
+        else:
+            self._restoring_partition = True
+            try:
+                self._select_partition(0)
+            finally:
+                self._restoring_partition = False
         self.season_combo.setCurrentIndex(0)
         self.schedule_switch.setChecked(False)
+        schedule = self._metadata.schedule if self._metadata else None
+        if schedule is not None:
+            self._set_schedule_time(schedule.earliest + 3600)
         for switch in (self.lossless_switch, self.only_self_switch, self.close_danmu_switch, self.close_reply_switch):
             switch.setChecked(False)
         self.no_reprint_switch.setChecked(True)
+        self.recommend_button.setEnabled(True)
         self._suggested_tags = []
         self._render_suggested_tags()
         self._set_cover(b"")
         self._render_parts()
         self._apply_edit_mode()
+        if restore_defaults:
+            self._maybe_auto_fill_title()
         self.progress.setValue(0)
         self._set_status("")
+        self._compose_scroll.verticalScrollBar().setValue(0)
+
+    # -- preferences and templates -------------------------------------------
+
+    def _load_prefs(self) -> PublishPreferences:
+        settings = getattr(self._host, "settings", None)
+        raw = getattr(settings, "bilibili_publish", None) if settings is not None else None
+        return PublishPreferences.from_dict(raw)
+
+    def _save_prefs(self) -> None:
+        data = self._prefs.to_dict()
+        settings = getattr(self._host, "settings", None)
+        if settings is None:
+            return
+        setattr(settings, "bilibili_publish", copy.deepcopy(data))
+        if isinstance(settings, AppSettings):
+            try:
+                write_app_settings_namespace("bilibili_publish", copy.deepcopy(data))
+                sync_baseline_field(settings, "bilibili_publish")
+            except OSError:
+                logging.getLogger(__name__).warning("保存 B 站投稿偏好失败", exc_info=True)
+
+    def _apply_persisted_compose_defaults(self) -> None:
+        self.tag_editor.set_pinned_tags(self._prefs.pinned_tags, apply_to_current=False)
+        self._maybe_auto_fill_title()
+
+    def _on_pinned_tags_changed(self, pinned: list[str]) -> None:
+        self._prefs.pinned_tags = list(pinned)
+        self._save_prefs()
+
+    def _on_title_manually_edited(self, text: str) -> None:
+        if self._auto_filled_title is not None and text != self._auto_filled_title:
+            self._auto_filled_title = None
+
+    def _template_context(self) -> dict[str, str]:
+        first = next((part.path for part in self._parts if part.path is not None), None)
+        parts_lines = [
+            f"P{index + 1} {part.title or (part.path.stem if part.path else '')}".strip()
+            for index, part in enumerate(self._parts)
+        ]
+        return {
+            "filename": first.stem if first is not None else "",
+            "title": self.title_edit.text().strip(),
+            "parts": "\n".join(parts_lines),
+            "date": today_date_text(),
+        }
+
+    def _render_title_template(self, template: TitleTemplate) -> str:
+        ctx = self._template_context()
+        return render_template(template.template, {"filename": ctx["filename"], "date": ctx["date"]})[:TITLE_MAX_LENGTH]
+
+    def _maybe_auto_fill_title(self, *, force_if_auto: bool = True) -> bool:
+        if self._editing is not None or not self._prefs.auto_fill_title:
+            return False
+        template = self._prefs.default_title_template()
+        if template is None:
+            return False
+        current = self.title_edit.text()
+        can_replace = not current.strip() or (
+            force_if_auto and self._auto_filled_title is not None and current == self._auto_filled_title
+        )
+        if not can_replace:
+            return False
+        rendered = self._render_title_template(template)
+        self.title_edit.setText(rendered)
+        self._auto_filled_title = rendered
+        return True
+
+    @staticmethod
+    def _set_line_edit_undoable(edit: LineEdit, text: str) -> None:
+        if edit.text() == text:
+            return
+        edit.selectAll()
+        if text:
+            edit.insert(text)
+        else:
+            edit.backspace()
+
+    @staticmethod
+    def _set_plain_text_undoable(edit: PlainTextEdit, text: str) -> None:
+        if edit.toPlainText() == text:
+            return
+        cursor = edit.textCursor()
+        cursor.beginEditBlock()
+        cursor.select(QTextCursor.SelectionType.Document)
+        cursor.insertText(text)
+        cursor.endEditBlock()
+        edit.setTextCursor(cursor)
+
+    def _apply_title_template(self, template: TitleTemplate) -> None:
+        rendered = self._render_title_template(template)
+        self._set_line_edit_undoable(self.title_edit, rendered)
+        self._auto_filled_title = rendered if self._editing is None else None
+
+    def _apply_desc_template(self, template: DescTemplate) -> None:
+        ctx = self._template_context()
+        if template.desc:
+            rendered_desc = render_template(template.desc, ctx)
+            self._set_plain_text_undoable(self.desc_edit, rendered_desc)
+        if template.dynamic:
+            rendered_dynamic = render_template(template.dynamic, ctx)
+            self._set_line_edit_undoable(self.dynamic_edit, rendered_dynamic)
+
+    def _refresh_template_buttons(self) -> None:
+        default_title = self._prefs.default_title_template()
+        if default_title is not None:
+            if self._prefs.auto_fill_title:
+                self.title_template_button.setToolTip(
+                    _t("一键填入标题模板「{name}」（添加视频时自动套用）", name=default_title.name)
+                )
+            else:
+                self.title_template_button.setToolTip(_t("一键填入标题模板「{name}」", name=default_title.name))
+        else:
+            self.title_template_button.setToolTip(_t("设置标题模板（支持添加视频时自动填入）"))
+
+        default_desc = self._prefs.default_desc_template()
+        if default_desc is not None:
+            self.desc_template_button.setToolTip(_t("一键填入模板「{name}」", name=default_desc.name))
+        else:
+            self.desc_template_button.setToolTip(_t("设置并一键填入简介与动态模板"))
+
+    def _on_title_template_clicked(self) -> None:
+        template = self._prefs.default_title_template()
+        if template is None:
+            self._open_templates_dialog(initial_tab="title")
+        else:
+            self._apply_title_template(template)
+
+    def _on_desc_template_clicked(self) -> None:
+        template = self._prefs.default_desc_template()
+        if template is None:
+            self._open_templates_dialog(initial_tab="desc")
+        else:
+            self._apply_desc_template(template)
+
+    def _toggle_auto_fill_title(self, checked: bool) -> None:
+        self._prefs.auto_fill_title = bool(checked)
+        self._save_prefs()
+        self._refresh_template_buttons()
+        if checked:
+            self._maybe_auto_fill_title()
+
+    def _build_title_template_menu(self) -> RoundMenu:
+        menu = RoundMenu(parent=self)
+        default_id = self._prefs.default_title_template_id
+        for tpl in self._prefs.title_templates:
+            label = f"{tpl.name} · {_t('默认')}" if tpl.id == default_id else tpl.name
+            action = Action(FIF.EDIT, label, menu)
+            action.triggered.connect(lambda _c=False, t=tpl: self._apply_title_template(t))
+            menu.addAction(action)
+        if self._prefs.title_templates:
+            menu.addSeparator()
+        auto_action = Action(
+            FIF.ACCEPT if self._prefs.auto_fill_title else FIF.REMOVE,
+            _t("自动填入默认标题模板"),
+            menu,
+        )
+        auto_action.setCheckable(True)
+        auto_action.setChecked(self._prefs.auto_fill_title)
+        auto_action.triggered.connect(lambda checked=False: self._toggle_auto_fill_title(bool(checked)))
+        menu.addAction(auto_action)
+        save_current = Action(FIF.SAVE, _t("将当前标题保存为模板…"), menu)
+        save_current.triggered.connect(
+            lambda _c=False: self._open_templates_dialog(initial_tab="title", draft_title=self.title_edit.text())
+        )
+        menu.addAction(save_current)
+        manage = Action(FIF.SETTING, _t("管理标题模板…"), menu)
+        manage.triggered.connect(lambda _c=False: self._open_templates_dialog(initial_tab="title"))
+        menu.addAction(manage)
+        return menu
+
+    def _show_title_template_menu(self) -> None:
+        menu = self._build_title_template_menu()
+        anchor = self.title_template_menu_button
+        menu.exec(anchor.mapToGlobal(QPoint(0, anchor.height())))
+
+    def _build_desc_template_menu(self) -> RoundMenu:
+        menu = RoundMenu(parent=self)
+        default_id = self._prefs.default_desc_template_id
+        for tpl in self._prefs.desc_templates:
+            label = f"{tpl.name} · {_t('默认')}" if tpl.id == default_id else tpl.name
+            action = Action(FIF.DOCUMENT, label, menu)
+            action.triggered.connect(lambda _c=False, t=tpl: self._apply_desc_template(t))
+            menu.addAction(action)
+        if self._prefs.desc_templates:
+            menu.addSeparator()
+        save_current = Action(FIF.SAVE, _t("将当前简介与动态保存为模板…"), menu)
+        save_current.triggered.connect(
+            lambda _c=False: self._open_templates_dialog(
+                initial_tab="desc",
+                draft_desc=(self.desc_edit.toPlainText(), self.dynamic_edit.text()),
+            )
+        )
+        menu.addAction(save_current)
+        manage = Action(FIF.SETTING, _t("管理简介与动态模板…"), menu)
+        manage.triggered.connect(lambda _c=False: self._open_templates_dialog(initial_tab="desc"))
+        menu.addAction(manage)
+        return menu
+
+    def _show_desc_template_menu(self) -> None:
+        menu = self._build_desc_template_menu()
+        anchor = self.desc_template_menu_button
+        menu.exec(anchor.mapToGlobal(QPoint(0, anchor.height())))
+
+    def _open_templates_dialog(
+        self,
+        *,
+        initial_tab: str = "title",
+        draft_title: str | None = None,
+        draft_desc: tuple[str, str] | None = None,
+    ) -> None:
+        ctx = self._template_context()
+        dialog = PublishTemplatesDialog(
+            self,
+            self._prefs,
+            initial_tab=initial_tab,
+            sample_filename=ctx["filename"],
+            sample_title=ctx["title"],
+            draft_title=draft_title,
+            draft_desc=draft_desc,
+        )
+        accepted = dialog.exec()
+        if accepted:
+            self._prefs = dialog.result_prefs
+            self._save_prefs()
+            self._refresh_template_buttons()
+            self._maybe_auto_fill_title()
+        dialog.deleteLater()
 
     # -- publishing ----------------------------------------------------------
 
@@ -1257,6 +1664,18 @@ class BilibiliPublishPage(QWidget):
         except Exception as exc:  # noqa: BLE001 - shown to the user as is
             show_fluent_info(self, localized_processing_message(exc))
             return
+        if self._editing is None:
+            changed = False
+            if self._human_mode():
+                human_type = int(plan.draft.extra.get("human_type2") or 0)
+                if human_type > 0 and human_type != self._prefs.last_human_type:
+                    self._prefs.last_human_type = human_type
+                    changed = True
+            elif plan.draft.tid > 0 and plan.draft.tid != self._prefs.last_tid:
+                self._prefs.last_tid = plan.draft.tid
+                changed = True
+            if changed:
+                self._save_prefs()
         pending = [upload for upload in self._uploads if upload.part.uploaded is None]
         if not pending:
             self._launch_publish(plan)
@@ -1514,6 +1933,7 @@ class BilibiliPublishPage(QWidget):
     def _load_archives(self, page: int) -> None:
         if self._metadata is None:
             return
+        generation = self._state_generation
         page = max(1, page)
         status = self._archive_status
         request = self._archive_request = (status, page)
@@ -1529,6 +1949,8 @@ class BilibiliPublishPage(QWidget):
                 self._render_archive_rows()
 
         def done(result: ArchivePage) -> None:
+            if generation != self._state_generation:
+                return
             self._archive_cache[request] = result
             if result.counts:
                 self._archive_counts = dict(result.counts)
@@ -1540,7 +1962,7 @@ class BilibiliPublishPage(QWidget):
             self._show_archive_page(result)
 
         def failed(message: str) -> None:
-            if request != self._archive_request:
+            if generation != self._state_generation or request != self._archive_request:
                 return
             self._archives_loading = False
             self.reload_archives_button.setEnabled(True)
@@ -1611,6 +2033,7 @@ class BilibiliPublishPage(QWidget):
         wanted = [a.cover for a in self._archives if a.cover and a.cover not in self._thumbnails]
         if not wanted:
             return
+        generation = self._state_generation
 
         def runner(_log):
             session = self._session()
@@ -1618,6 +2041,8 @@ class BilibiliPublishPage(QWidget):
                 return dict(zip(wanted, pool.map(lambda url: _fetch(session, url + THUMBNAIL_SUFFIX), wanted)))
 
         def done(images: dict[str, bytes]) -> None:
+            if generation != self._state_generation:
+                return
             self._thumbnails.update({url: data for url, data in images.items() if data})
             for row in self._archive_rows:
                 if images.get(row.archive.cover):
@@ -1650,6 +2075,7 @@ class BilibiliPublishPage(QWidget):
         if self.is_busy() or not archive.editable_by(self._account_mid()):
             return
         bvid = archive.bvid
+        generation = self._state_generation
         row = next((r for r in self._archive_rows if r.archive is archive), None)
         if row is not None:
             row.edit_button.setEnabled(False)
@@ -1666,6 +2092,8 @@ class BilibiliPublishPage(QWidget):
             return draft, cover, cover43
 
         def done(result) -> None:
+            if generation != self._state_generation:
+                return
             restore()
             draft, cover, cover43 = result
             if draft.staffs:
@@ -1674,20 +2102,27 @@ class BilibiliPublishPage(QWidget):
             self._enter_edit_mode(bvid, draft, cover, cover43)
 
         def failed(message: str) -> None:
+            if generation != self._state_generation:
+                return
             restore()
             show_fluent_error(self, message)
 
         self._run(runner, done, failed)
 
     def _enter_edit_mode(self, bvid: str, draft: ArchiveDraft, cover: bytes, cover43: bytes = b"") -> None:
-        self._clear_form()
+        self._clear_form(restore_defaults=False)
         self._editing = draft
         self._editing_bvid = bvid
+        self._auto_filled_title = None
         self._parts = [PartSource(title=video.title, existing=video) for video in draft.videos]
         self.title_edit.setText(draft.title)
         self._pending_tid = draft.tid
         self._pending_human_type = int(draft.extra.get("human_type2") or 0)
-        self._select_partition(draft.tid)
+        self._restoring_partition = True
+        try:
+            self._select_partition(draft.tid)
+        finally:
+            self._restoring_partition = False
         self.tag_editor.set_tags(draft.tags)
         self.desc_edit.setPlainText(draft.desc)
         self.dynamic_edit.setText(draft.dynamic)

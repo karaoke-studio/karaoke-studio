@@ -936,3 +936,556 @@ def test_dragging_near_the_list_edge_scrolls_it(page) -> None:
     assert bar.value() > 0 and episodes._drag_target > 0
     episodes._end_drag()
     assert not episodes.dragging and episodes._drag_timer.isActive() is False
+
+
+def _make_persisted_page(tmp_path, monkeypatch):
+    from krok_helper import settings as settings_module
+
+    monkeypatch.setenv(settings_module.SETTINGS_DIR_ENV, str(tmp_path / "cfg"))
+    settings_module._reset_raw_settings_text_cache()
+
+    def build() -> tuple[BilibiliPublishPage, settings_module.AppSettings]:
+        app_settings = settings_module.load_app_settings()
+        host = SimpleNamespace(
+            settings=app_settings,
+            track_background_task=lambda task: task,
+            resolve_ffmpeg_dir=lambda: None,
+            bilibili_cookie_manager=lambda: None,
+            open_bilibili_login=lambda: None,
+        )
+        widget = BilibiliPublishPage(host)
+        monkeypatch.setattr(widget, "_run", lambda *_a, **_kw: None)
+        return widget, app_settings
+
+    return build
+
+
+def test_info_card_labels_align_with_controls(page) -> None:
+    widget, _calls = page
+    widget.tag_editor.add_tag("ニコカラ")
+    widget.tag_editor.toggle_pin("ニコカラ", True)
+    widget.resize(1200, 800)
+    widget.show()
+    QApplication.processEvents()
+
+    for label, control in (
+        (widget.title_field_label, widget.title_edit),
+        (widget.type_field_label, widget.original_radio),
+        (widget.partition_field_label, widget.partition_parent_combo),
+        (widget.tag_field_label, widget.tag_editor.input),
+    ):
+        label_center = label.mapTo(widget, label.rect().topLeft()).y() + label.height() / 2
+        control_center = control.mapTo(widget, control.rect().topLeft()).y() + control.height() / 2
+        assert abs(label_center - control_center) <= 2.0
+
+
+def test_schedule_picker_popups_disable_dwm_frame(page, monkeypatch) -> None:
+    from qfluentwidgets.components.date_time.calendar_view import CalendarView
+    from qfluentwidgets.components.date_time.picker_base import PickerPanel
+
+    from krok_helper import ui_kit
+
+    seen: list[str] = []
+    monkeypatch.setattr(ui_kit, "disable_dwm_popup_frame", lambda widget: seen.append(type(widget).__name__))
+
+    cv = CalendarView()
+    cv.show()
+    pp = PickerPanel()
+    pp.show()
+    QApplication.processEvents()
+    cv.close()
+    pp.close()
+    cv.deleteLater()
+    pp.deleteLater()
+
+    assert "CalendarView" in seen
+    assert "PickerPanel" in seen
+
+
+def test_partition_memory_persists_across_restarts_and_ignores_edit_mode(tmp_path, monkeypatch) -> None:
+    from krok_helper.bilibili_publish.api import HumanType
+
+    QApplication.instance() or QApplication([])
+    build = _make_persisted_page(tmp_path, monkeypatch)
+
+    # New flat human_types mode
+    page1, settings1 = build()
+    meta_flat = _metadata()
+    meta_flat.human_types = [HumanType(1003, "音乐"), HumanType(1005, "动画")]
+    page1._on_metadata_loaded(meta_flat)
+    page1.partition_parent_combo.setCurrentIndex(1)  # 1003 音乐
+    assert settings1.bilibili_publish["last_human_type"] == 1003
+
+    # Editing an archive with another partition must not overwrite compose memory
+    draft = ArchiveDraft(title="旧", tid=31, tags=["a"], aid=1, extra={"human_type2": 1005})
+    page1._enter_edit_mode("BV1xx", draft, b"")
+    assert page1.partition_parent_combo.currentData() == 1005
+    assert settings1.bilibili_publish["last_human_type"] == 1003
+    page1._leave_edit_mode()
+    assert page1.partition_parent_combo.currentData() == 1003
+    page1.deleteLater()
+
+    # Fresh page after restart restores 1003 once metadata arrives
+    page2, _settings2 = build()
+    page2._on_metadata_loaded(meta_flat)
+    assert page2.partition_parent_combo.currentData() == 1003
+    page2.deleteLater()
+
+    # Legacy two-level partition mode
+    page3, settings3 = build()
+    page3._on_metadata_loaded(_metadata())
+    page3.partition_parent_combo.setCurrentIndex(2)  # 动画
+    page3.partition_combo.setCurrentIndex(1)  # tid 24 MAD·AMV
+    assert settings3.bilibili_publish["last_tid"] == 24
+    page3._clear_form()
+    assert page3.partition_combo.currentData() == 24
+    page3.deleteLater()
+
+    page4, _settings4 = build()
+    page4._on_metadata_loaded(_metadata())
+    assert page4.partition_combo.currentData() == 24
+    page4.deleteLater()
+
+
+def test_pinned_tags_persist_across_restarts_and_survive_clear_form(tmp_path, monkeypatch) -> None:
+    from PyQt6.QtCore import Qt
+    from PyQt6.QtTest import QTest
+
+    QApplication.instance() or QApplication([])
+    build = _make_persisted_page(tmp_path, monkeypatch)
+
+    page1, settings1 = build()
+    page1.tag_editor.add_tag("ニコカラ")
+    page1.tag_editor.add_tag("临时标签")
+    assert [p.text for p in page1.tag_editor._selected_pills] == ["ニコカラ", "临时标签"]
+
+    # Pinning an already-selected tag keeps it selected and persists it
+    chip_map = {chip.text: chip for chip in page1.tag_editor._chip_widgets}
+    chip_map["ニコカラ"].pin_button.click()
+    assert page1.tag_editor.pinned_tags() == ["ニコカラ"]
+    assert page1.tag_editor.tags() == ["ニコカラ", "临时标签"]
+    assert settings1.bilibili_publish["pinned_tags"] == ["ニコカラ"]
+    chip_map = {chip.text: chip for chip in page1.tag_editor._chip_widgets}
+    assert chip_map["ニコカラ"].selected and chip_map["ニコカラ"].pinned
+    assert chip_map["临时标签"].selected and not chip_map["临时标签"].pinned
+
+    # Single click on the chip body toggles selection off and back on
+    page1.resize(1200, 800)
+    page1.show()
+    QApplication.processEvents()
+    chip = next(c for c in page1.tag_editor._chip_widgets if c.text == "ニコカラ")
+    QTest.mouseClick(chip, Qt.MouseButton.LeftButton, pos=chip.label.geometry().center())
+    assert page1.tag_editor.tags() == ["临时标签"]
+    assert [p.text for p in page1.tag_editor._selected_pills] == ["临时标签"]
+    chip = next(c for c in page1.tag_editor._chip_widgets if c.text == "ニコカラ")
+    assert chip.pinned and not chip.selected
+
+    QTest.mouseClick(chip, Qt.MouseButton.LeftButton, pos=chip.label.geometry().center())
+    assert page1.tag_editor.tags() == ["临时标签", "ニコカラ"]
+    assert [p.text for p in page1.tag_editor._selected_pills] == ["临时标签", "ニコカラ"]
+
+    # Closing an unpinned pill inside the input box removes it completely
+    temp_pill = next(p for p in page1.tag_editor._selected_pills if p.text == "临时标签")
+    temp_pill.close_button.click()
+    assert page1.tag_editor.tags() == ["ニコカラ"]
+    assert "临时标签" not in page1.tag_editor.pool_tags()
+
+    # Recommended tags stay visible and toggle selection on click
+    page1._suggested_tags = ["ニコカラ", "日语"]
+    page1._render_suggested_tags()
+    from krok_helper.bilibili_publish.widgets import SuggestedTagButton
+
+    rec_buttons = {btn.tag: btn for btn in page1.recommend_host.findChildren(SuggestedTagButton) if btn.isVisibleTo(page1.recommend_host)}
+    assert rec_buttons["ニコカラ"].selected and not rec_buttons["日语"].selected
+    rec_buttons["日语"].click()
+    assert page1.tag_editor.tags() == ["ニコカラ", "日语"]
+
+    # Clearing form keeps pinned tags unselected and drops temporary ones
+    page1._clear_form()
+    assert page1.tag_editor.tags() == []
+    assert page1.tag_editor._selected_pills == []
+    assert page1.tag_editor.pinned_tags() == ["ニコカラ"]
+    assert len(page1.tag_editor._chip_widgets) == 1
+    assert page1.tag_editor._chip_widgets[0].pinned and not page1.tag_editor._chip_widgets[0].selected
+
+    # Edit mode loads archive's tags while keeping pinned tags intact
+    page1._on_metadata_loaded(_metadata())
+    page1._enter_edit_mode("BV1xx", ArchiveDraft(title="旧", tid=24, tags=["归档标签"], aid=1), b"")
+    assert page1.tag_editor.tags() == ["归档标签"]
+    assert [p.text for p in page1.tag_editor._selected_pills] == ["归档标签"]
+    assert page1.tag_editor.pinned_tags() == ["ニコカラ"]
+    page1._leave_edit_mode()
+    assert page1.tag_editor.tags() == []
+    assert page1.tag_editor.pinned_tags() == ["ニコカラ"]
+    page1.deleteLater()
+
+    # Fresh page after restart shows pinned tags unselected by default
+    page2, settings2 = build()
+    assert page2.tag_editor.tags() == []
+    assert page2.tag_editor._selected_pills == []
+    assert page2.tag_editor.pinned_tags() == ["ニコカラ"]
+    assert page2.tag_editor._chip_widgets[0].pinned and not page2.tag_editor._chip_widgets[0].selected
+
+    # Unpinning an unselected tag must keep it visible in the bar (not delete it immediately)
+    page2.tag_editor._chip_widgets[0].pin_button.click()
+    assert page2.tag_editor.pinned_tags() == []
+    assert settings2.bilibili_publish["pinned_tags"] == []
+    assert page2.tag_editor.pool_tags() == ["ニコカラ"]
+    assert not page2.tag_editor._chip_widgets[0].pinned and not page2.tag_editor._chip_widgets[0].selected
+    assert page2.tag_editor._chip_widgets[0].dismiss_button is not None
+
+    # Re-pinning and selecting works right in place; unpinning while selected also keeps it
+    page2.tag_editor._chip_widgets[0].pin_button.click()
+    assert page2.tag_editor.pinned_tags() == ["ニコカラ"]
+    page2.tag_editor.toggle_select("ニコカラ")
+    assert page2.tag_editor.tags() == ["ニコカラ"]
+    assert [p.text for p in page2.tag_editor._selected_pills] == ["ニコカラ"]
+    page2.tag_editor._chip_widgets[0].pin_button.click()
+    assert page2.tag_editor.pinned_tags() == []
+    assert settings2.bilibili_publish["pinned_tags"] == []
+    assert page2.tag_editor.tags() == ["ニコカラ"]
+    page2.deleteLater()
+
+
+def test_time_picker_applies_on_outside_dismiss_and_cancels_on_x(page) -> None:
+    from PyQt6.QtCore import QTime
+
+    widget, _calls = page
+    widget.schedule_switch.setChecked(True)
+    widget.show()
+    QApplication.processEvents()
+    picker = widget.schedule_time
+    picker.setTime(QTime(10, 15))
+
+    # Dismissing the popup without clicking ✓ or × (simulating clicking outside) commits the scrolled time
+    picker._showPanel()
+    panel = picker._active_panel
+    panel.setValue(["18", "45"])
+    panel.hide()
+    QApplication.processEvents()
+    assert picker.getTime() == QTime(18, 45)
+    panel.deleteLater()
+
+    # Clicking × cancels without applying
+    picker._showPanel()
+    panel2 = picker._active_panel
+    panel2.setValue(["23", "59"])
+    panel2.cancelButton.click()
+    panel2.hide()
+    QApplication.processEvents()
+    assert picker.getTime() == QTime(18, 45)
+    panel2.deleteLater()
+
+    # Pressing Esc also cancels without applying
+    picker._showPanel()
+    panel_esc = picker._active_panel
+    panel_esc.setValue(["22", "10"])
+    QApplication.sendEvent(panel_esc, _escape())
+    panel_esc.hide()
+    QApplication.processEvents()
+    assert picker.getTime() == QTime(18, 45)
+    panel_esc.deleteLater()
+
+    # Clicking ✓ applies cleanly
+    picker._showPanel()
+    panel3 = picker._active_panel
+    panel3.setValue(["9", "30"])
+    panel3.yesButton.click()
+    panel3.hide()
+    QApplication.processEvents()
+    assert picker.getTime() == QTime(9, 30)
+    panel3.deleteLater()
+
+
+def test_title_template_auto_fills_and_respects_manual_edits(tmp_path, monkeypatch) -> None:
+    from krok_helper.bilibili_publish.presets import (
+        PublishPreferences,
+        PublishTemplatesDialog,
+        TitleTemplate,
+        render_template,
+    )
+
+    assert render_template("【KTV】{filename} {unknown} {bad", {"filename": "曲名"}) == "【KTV】曲名 {unknown} {bad"
+    # Single-pass substitution must not double-expand tokens inside values
+    assert render_template("{filename}-{date}", {"filename": "{date}", "date": "2026-12-09"}) == "{date}-2026-12-09"
+
+    QApplication.instance() or QApplication([])
+    build = _make_persisted_page(tmp_path, monkeypatch)
+
+    page1, settings1 = build()
+    dialog = PublishTemplatesDialog(page1, page1._prefs, initial_tab="title", sample_filename="示例")
+    dialog._add_title_template()
+    dialog.title_name_edit.setText("日文卡拉OK")
+    dialog.title_content_edit.setText("【KTV/Hi-Res】{filename}")
+    dialog._accept()
+    assert dialog.result() == 1
+    page1._prefs = dialog.result_prefs
+    page1._save_prefs()
+    page1._refresh_template_buttons()
+    page1._maybe_auto_fill_title()
+    dialog.deleteLater()
+    assert page1.title_edit.text() == "【KTV/Hi-Res】"
+    assert settings1.bilibili_publish["auto_fill_title"] is True
+    page1.deleteLater()
+
+    # Restarted page auto-fills prefix and updates with {filename} when video is added
+    page2, _settings2 = build()
+    assert page2.title_edit.text() == "【KTV/Hi-Res】"
+    v1 = tmp_path / "打上花火.mp4"
+    v2 = tmp_path / "群青.mp4"
+    v1.write_bytes(b"\0")
+    v2.write_bytes(b"\0")
+    page2.add_videos([v1])
+    assert page2.title_edit.text() == "【KTV/Hi-Res】打上花火"
+
+    # Manual edit must not be overwritten by adding more videos
+    page2.title_edit.setText("我的自定义标题")
+    page2.title_edit.textEdited.emit("我的自定义标题")
+    page2.add_videos([v2])
+    assert page2.title_edit.text() == "我的自定义标题"
+
+    # Clicking title template button applies default template explicitly
+    page2.title_template_button.click()
+    assert page2.title_edit.text() == "【KTV/Hi-Res】打上花火"
+
+    # Disabling auto-fill stops auto-fill after clearing
+    page2._toggle_auto_fill_title(False)
+    page2._clear_form()
+    assert page2.title_edit.text() == ""
+    page2.deleteLater()
+
+
+def test_desc_and_dynamic_template_one_click_fill_and_undo(tmp_path, monkeypatch) -> None:
+    from krok_helper.bilibili_publish.presets import DescTemplate, PublishTemplatesDialog
+
+    QApplication.instance() or QApplication([])
+    build = _make_persisted_page(tmp_path, monkeypatch)
+
+    page1, settings1 = build()
+    dialog = PublishTemplatesDialog(page1, page1._prefs, initial_tab="desc")
+    dialog._add_desc_template()
+    dialog.desc_name_edit.setText("通用模板")
+    dialog.desc_content_edit.setPlainText("曲名：{title}\n文件：{filename}\n{parts}")
+    dialog.dynamic_content_edit.setText("新投稿《{title}》上线啦！")
+    dialog._accept()
+    assert dialog.result() == 1
+    page1._prefs = dialog.result_prefs
+    page1._save_prefs()
+    page1._refresh_template_buttons()
+    dialog.deleteLater()
+    assert len(settings1.bilibili_publish["desc_templates"]) == 1
+    page1.deleteLater()
+
+    # Restarted page fills both desc and dynamic in one click
+    page2, _settings2 = build()
+    v1 = tmp_path / "歌_on.mp4"
+    v2 = tmp_path / "歌_off.mp4"
+    v1.write_bytes(b"\0")
+    v2.write_bytes(b"\0")
+    page2.add_videos([v1, v2])
+    page2.title_edit.setText("【KTV】测试曲")
+    page2.desc_edit.setPlainText("旧简介")
+    page2.desc_template_button.click()
+
+    assert page2.desc_edit.toPlainText() == "曲名：【KTV】测试曲\n文件：歌_on\nP1 歌_on\nP2 歌_off"
+    assert page2.dynamic_edit.text() == "新投稿《【KTV】测试曲》上线啦！"
+
+    # Single-step undo restores previous description
+    page2.desc_edit.undo()
+    assert page2.desc_edit.toPlainText() == "旧简介"
+
+    # Description-only template preserves existing dynamic text
+    desc_only = DescTemplate(id="only", name="仅简介", desc="只有简介：{title}", dynamic="")
+    page2._apply_desc_template(desc_only)
+    assert page2.desc_edit.toPlainText() == "只有简介：【KTV】测试曲"
+    assert page2.dynamic_edit.text() == "新投稿《【KTV】测试曲》上线啦！"
+
+    # Language switch retranslates new controls cleanly
+    try:
+        apply_language("en_US")
+        page2.retranslate_ui()
+        assert page2.title_template_button.text() == "Title templates"
+        assert page2.desc_template_button.text() == "Fill template"
+        apply_language("ja_JP")
+        page2.retranslate_ui()
+        assert page2.title_template_button.text() == "タイトルテンプレート"
+        assert page2.desc_template_button.text() == "テンプレート入力"
+    finally:
+        apply_language("zh_CN")
+        page2.retranslate_ui()
+    page2.deleteLater()
+
+
+def test_hires_handoff_creates_fresh_submission_in_order_and_uploads(tmp_path, monkeypatch) -> None:
+    from krok_helper.bilibili_publish.presets import TitleTemplate
+
+    QApplication.instance() or QApplication([])
+    build = _make_persisted_page(tmp_path, monkeypatch)
+    page, _settings = build()
+    calls: list = []
+    monkeypatch.setattr(page, "_run", lambda runner, ok, fail=None, **_kw: calls.append(("run", runner, ok)))
+    page._on_metadata_loaded(_metadata())
+
+    # Persist preferences that must survive a new submission
+    page._prefs.pinned_tags = ["ニコカラ"]
+    page.tag_editor.set_pinned_tags(["ニコカラ"], apply_to_current=False)
+    page._prefs.last_tid = 31
+    page._prefs.title_templates = [TitleTemplate(id="t1", name="默认", template="【KTV】{filename}")]
+    page._prefs.default_title_template_id = "t1"
+    page._prefs.auto_fill_title = True
+
+    # Populate an existing draft (with an active upload) and switch to another tab
+    old_video = tmp_path / "old.mkv"
+    old_video.write_bytes(b"\0" * 10)
+    page.add_videos([old_video])
+    old_upload = page._uploads[0]
+    assert old_upload.status == "uploading"
+    page.title_edit.setText("旧稿件标题")
+    page.title_edit.textEdited.emit("旧稿件标题")
+    page.desc_edit.setPlainText("旧简介")
+    page.dynamic_edit.setText("旧动态")
+    page.tag_editor.set_tags(["ニコカラ", "临时标签"])
+    page._set_cover(_jpeg(1280, 720))
+    page._switch_mode("manage")
+    assert page.stack.currentWidget() is page.manage_page
+
+    # Hand off 3 Hi-Res outputs in order
+    p1 = tmp_path / "新歌_on.mkv"
+    p2 = tmp_path / "新歌_off1.mkv"
+    p3 = tmp_path / "新歌_off2.mkv"
+    for p in (p1, p2, p3):
+        p.write_bytes(b"\0" * 16)
+
+    added = page.add_videos([p1, p2, p3], hires=True)
+
+    assert added == 3
+    assert old_upload.cancel.is_set()
+    assert page.stack.currentWidget() is page.compose_page
+    assert [part.path for part in page._parts] == [p1, p2, p3]
+    assert [part.title for part in page._parts] == ["新歌_on", "新歌_off1", "新歌_off2"]
+    assert page.title_edit.text() == "【KTV】新歌_on"
+    assert page.desc_edit.toPlainText() == ""
+    assert page.dynamic_edit.text() == ""
+    assert page._cover_image == b""
+    assert page.tag_editor.tags() == []
+    assert page.tag_editor.pinned_tags() == ["ニコカラ"]
+    assert page.partition_combo.currentData() == 31
+    assert page.lossless_switch.isChecked()
+    # Uploads queued in exact 分P order, starting with P1
+    assert [u.part.path for u in page._uploads] == [p1, p2, p3]
+    assert [u.status for u in page._uploads] == ["uploading", "queued", "queued"]
+    page._on_upload_done(page._uploads[0], VideoPart("f1", "新歌_on"))
+    assert [u.status for u in page._uploads] == ["done", "uploading", "queued"]
+    page._on_upload_done(page._uploads[1], VideoPart("f2", "新歌_off1"))
+    assert [u.status for u in page._uploads] == ["done", "done", "uploading"]
+    page.deleteLater()
+
+
+def test_workflow_reset_restores_fresh_startup_state_while_keeping_prefs(tmp_path, monkeypatch) -> None:
+    from krok_helper.bilibili_publish.api import (
+        ARCHIVE_STATUS_ALL,
+        ARCHIVE_STATUS_REJECTED,
+        Collection,
+        CollectionEpisode,
+        CollectionSection,
+    )
+    from krok_helper.bilibili_publish.models import ArchivePage
+    from krok_helper.bilibili_publish.presets import DescTemplate, TitleTemplate
+
+    QApplication.instance() or QApplication([])
+    build = _make_persisted_page(tmp_path, monkeypatch)
+    page, _settings = build()
+    calls: list = []
+    monkeypatch.setattr(page, "_run", lambda runner, ok, fail=None, **_kw: calls.append(("run", runner, ok, fail)))
+
+    # Configure persistent preferences that must survive reset
+    page._prefs.pinned_tags = ["卡拉OK"]
+    page.tag_editor.set_pinned_tags(["卡拉OK"], apply_to_current=False)
+    page._prefs.last_tid = 31
+    page._prefs.title_templates = [TitleTemplate(id="t1", name="默认", template="【KTV】{filename}")]
+    page._prefs.default_title_template_id = "t1"
+    page._prefs.auto_fill_title = True
+    page._prefs.desc_templates = [DescTemplate(id="d1", name="简介", desc="正文", dynamic="动态")]
+    page._prefs.default_desc_template_id = "d1"
+
+    # Simulate an active session across all 3 tabs
+    page._on_metadata_loaded(_metadata())
+    archive = ArchiveSummary(
+        aid=10, bvid="BV1abc", title="旧稿件", cover="https://img/1.jpg",
+        state=0, state_desc="已通过", ptime=1_700_000_000, duration=60,
+    )
+    page._archive_status = ARCHIVE_STATUS_REJECTED
+    page.status_filter.setCurrentItem(ARCHIVE_STATUS_REJECTED)
+    page._show_archive_page(ArchivePage(items=[archive], page=2, page_size=20, total=40, counts={"pubed": 10}))
+    page._archive_cache[(ARCHIVE_STATUS_REJECTED, 2)] = ArchivePage(items=[archive], page=2, page_size=20, total=40)
+    page._thumbnails["https://img/1.jpg"] = b"img"
+
+    # Trigger an in-flight archive load whose callback arrives after reset
+    page._load_archives(3)
+    stale_archive_done = calls[-1][2]
+
+    # Populate collections tab with selection, episodes, covers, and unsaved order
+    section = CollectionSection(id=100, title="正片", type=1, season_id=9, episode_count=2)
+    collection = Collection(
+        id=9, title="合集A", desc="描述", cover="https://img/c.jpg",
+        is_end=False, state=0, reject_reason="", sections=(section,),
+    )
+    page.collections_panel._collections = [collection]
+    page.collections_panel._selected_id = 9
+    page.collections_panel._loaded_once = True
+    page.collections_panel._covers["https://img/c.jpg"] = b"cov"
+    page.collections_panel._section = section
+    ep1 = CollectionEpisode(id=1, title="P1", archive_title="P1", aid=11, bvid="BV1", cid=101, order=1)
+    ep2 = CollectionEpisode(id=2, title="P2", archive_title="P2", aid=12, bvid="BV2", cid=102, order=2)
+    page.collections_panel._set_episodes([ep1, ep2])
+    page.collections_panel._move(0, 1)
+    assert page.collections_panel._order_changed()
+
+    # Fill compose form & switch away from compose tab
+    page._enter_edit_mode("BV1abc", ArchiveDraft(title="编辑中", tid=24, tags=["旧标签"], aid=10), b"")
+    page.desc_edit.setPlainText("旧简介")
+    page.lossless_switch.setChecked(True)
+    page._switch_mode("collections")
+    assert page.stack.currentWidget() is page.collections_panel
+
+    # Reset workflow!
+    page.reset_workflow_state()
+
+    # Sub-tab, compose form, account/metadata cache, manage tab, and collections tab all match fresh startup
+    assert page.stack.currentWidget() is page.compose_page
+    assert page._editing is None and page._editing_bvid == ""
+    assert page._parts == [] and page._uploads == []
+    assert page.title_edit.text() == "【KTV】"
+    assert page.desc_edit.toPlainText() == ""
+    assert page.dynamic_edit.text() == ""
+    assert page._cover_image == b""
+    assert not page.lossless_switch.isChecked()
+    assert page.no_reprint_switch.isChecked()
+    assert page._metadata is None and not page._metadata_loading
+    assert page.login_button.isVisibleTo(page)
+    assert page._archive_status == ARCHIVE_STATUS_ALL
+    assert page.status_filter.currentItem() == ARCHIVE_STATUS_ALL
+    assert page._archive_page == 1 and page._archive_total == 0
+    assert page._archives == [] and page._archive_cache == {} and page._thumbnails == {}
+    assert page.collections_panel._collections == []
+    assert page.collections_panel._selected_id == 0
+    assert page.collections_panel._episodes == []
+    assert page.collections_panel._covers == {}
+    assert not page.collections_panel._loaded_once
+    assert not page.collections_panel._order_changed()
+
+    # Persisted preferences survived reset
+    assert page.tag_editor.tags() == []
+    assert page.tag_editor.pinned_tags() == ["卡拉OK"]
+    assert page._prefs.last_tid == 31
+    assert len(page._prefs.title_templates) == 1
+    assert len(page._prefs.desc_templates) == 1
+
+    # Stale callback from before reset is ignored
+    stale_archive_done(ArchivePage(items=[archive], page=3, page_size=20, total=40, counts={"pubed": 99}))
+    assert page._archives == [] and page._archive_cache == {} and page._archive_counts == {}
+
+    # Re-entering Step 7 (metadata reload) restores remembered partition just like fresh startup
+    page._on_metadata_loaded(_metadata())
+    assert page.partition_combo.currentData() == 31
+    page.deleteLater()

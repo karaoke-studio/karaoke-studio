@@ -331,6 +331,7 @@ def fluent_choice(
     *,
     default: int = 0,
     sticky: Optional[Mapping[int, Callable[[], None]]] = None,
+    copyable: bool = False,
 ) -> int:
     """Return the clicked button index, or ``-1`` when closed externally.
 
@@ -341,6 +342,8 @@ def fluent_choice(
     if len(buttons) < 2:
         raise ValueError("fluent_choice requires at least two buttons")
     dialog = FluentMessageDialog(title, content, parent)
+    if copyable:
+        dialog.setContentCopyable(True)
     handlers = dict(sticky or {})
     selected = {"index": -1}
 
