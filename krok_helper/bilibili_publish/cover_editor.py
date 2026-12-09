@@ -9,6 +9,7 @@ together.
 
 from __future__ import annotations
 
+import math
 import queue
 from collections import OrderedDict
 from dataclasses import dataclass, field, replace
@@ -37,6 +38,7 @@ from .publish import (
     preview_frame_rate,
     stream_video_previews,
     video_duration,
+    video_frame_rate,
 )
 from .widgets import CONTEXT, _t, caption, image_to_jpeg, palette, themed
 
@@ -45,7 +47,6 @@ RATIO_HOME = "4:3"
 RATIOS = {RATIO_WIDE: 16 / 9, RATIO_HOME: 4 / 3}
 ZOOM_MAX = 3.0
 THUMBNAIL_COUNT = 10
-THUMBNAIL_HEIGHT = 180  # sharp in the 64 px strip even at 250% scaling
 _ACCENT = "#00AEEC"
 
 
@@ -224,15 +225,16 @@ class FrameStrip(QWidget):
     chosen = Signal(float)
 
     BUBBLE = 28  # room above the thumbnails for the time bubble and its pointer
+    THUMB_HEIGHT = 76
     WHEEL_SETTLE_MS = 350  # a pause in wheel turning that counts as choosing the frame
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.setMinimumWidth(420)
-        self.setFixedHeight(64 + self.BUBBLE)
+        self.setFixedHeight(self.THUMB_HEIGHT + self.BUBBLE)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
-        bind_text(self.setToolTip, CONTEXT, "拖动或滚动鼠标滚轮选取画面，按住 Shift 滚动可微调")
         self._duration = 0.0
+        self._frame_rate = 30.0
         self._position: float | None = None
         self._thumbnails: list[QPixmap] = []
         self._cells: tuple[tuple, list[QPixmap]] = ((), [])  # thumbnails scaled to their cells
@@ -248,6 +250,15 @@ class FrameStrip(QWidget):
 
     def duration(self) -> float:
         return self._duration
+
+    def set_frame_rate(self, rate: float) -> None:
+        if rate > 0:
+            self._frame_rate = rate
+
+    def thumbnail_pixels(self) -> int:
+        """Pixel height to grab thumbnails at, so they are drawn without scaling."""
+
+        return max(1, math.ceil(self.THUMB_HEIGHT * self.devicePixelRatioF()))
 
     def set_thumbnails(self, images: list[bytes]) -> None:
         self._thumbnails = [QPixmap.fromImage(_decode(data)) for data in images]
@@ -266,7 +277,8 @@ class FrameStrip(QWidget):
                 if pixmap.isNull():
                     cells.append(pixmap)
                     continue
-                scaled = pixmap.scaled(target, Qt.AspectRatioMode.KeepAspectRatioByExpanding,
+                scaled = pixmap if pixmap.height() == target.height() and pixmap.width() >= target.width() \
+                    else pixmap.scaled(target, Qt.AspectRatioMode.KeepAspectRatioByExpanding,
                                        Qt.TransformationMode.SmoothTransformation)
                 cell = scaled.copy((scaled.width() - target.width()) // 2, (scaled.height() - target.height()) // 2,
                                    target.width(), target.height())
@@ -323,9 +335,9 @@ class FrameStrip(QWidget):
         notches = (delta.y() or delta.x()) / 120
         if not notches:
             return event.accept()
-        # A notch moves 1% of the video; with Shift a tenth of a second, to settle on an exact frame.
+        # A notch moves 1% of the video; with Shift a single frame, to settle on an exact one.
         fine = bool(event.modifiers() & Qt.KeyboardModifier.ShiftModifier)
-        step = 0.1 if fine else max(0.5, self._duration / 100)
+        step = 1 / self._frame_rate if fine else max(0.5, self._duration / 100)
         start = self._position if self._position is not None else 0.0
         self._move_to(start - notches * step)  # wheel down / towards you: later in the video
         self._wheel_settle.start()
@@ -365,9 +377,9 @@ class FrameStrip(QWidget):
         painter.save()
         painter.setClipPath(clip)
         painter.fillRect(QRectF(strip.left(), strip.top(), box.left() - strip.left(), strip.height()),
-                         QColor(0, 0, 0, 120))
+                         QColor(0, 0, 0, 60))
         painter.fillRect(QRectF(box.right(), strip.top(), strip.right() - box.right(), strip.height()),
-                         QColor(0, 0, 0, 120))
+                         QColor(0, 0, 0, 60))
         painter.restore()
         frame = box.adjusted(1.5, 1.5, -1.5, -1.5)
         painter.setBrush(Qt.BrushStyle.NoBrush)
@@ -388,7 +400,7 @@ class FrameStrip(QWidget):
         for notch in notches:
             painter.drawPolygon(notch)
         # The time in a bubble whose tail points down at the same spot.
-        label = format_seconds(self._position)
+        label = format_seconds(self._position, precise=True)
         metrics = painter.fontMetrics()
         bubble = QRectF(0, 0, metrics.horizontalAdvance(label) + 16, self.BUBBLE - 9)
         bubble.moveCenter(QPointF(min(max(x, bubble.width() / 2), self.width() - bubble.width() / 2),
@@ -474,10 +486,14 @@ class ScrubPreview(QObject):
             self.frameReady.emit(image, target / 1000)
 
 
-def format_seconds(seconds: float) -> str:
-    total = int(max(0.0, seconds))
+def format_seconds(seconds: float, *, precise: bool = False) -> str:
+    """``mm:ss`` (``h:mm:ss`` past an hour); ``precise`` adds hundredths, so single frames show."""
+
+    hundredths = round(max(0.0, seconds) * 100)
+    total, fraction = divmod(hundredths, 100)
     hours, rest = divmod(total, 3600)
-    return f"{hours}:{rest // 60:02}:{rest % 60:02}" if hours else f"{rest // 60:02}:{rest % 60:02}"
+    text = f"{hours}:{rest // 60:02}:{rest % 60:02}" if hours else f"{rest // 60:02}:{rest % 60:02}"
+    return f"{text}.{fraction:02}" if precise else text
 
 
 class CoverEditorDialog(ModelessDialog):
@@ -555,7 +571,7 @@ class CoverEditorDialog(ModelessDialog):
         upload_column.addWidget(self.upload_button)
         upload_column.addWidget(upload_hint)
         upload_column.addStretch(1)
-        self.upload_box.setFixedHeight(64 + FrameStrip.BUBBLE)
+        self.upload_box.setFixedHeight(FrameStrip.THUMB_HEIGHT + FrameStrip.BUBBLE)
         bottom.addWidget(self.upload_box, 0, Qt.AlignmentFlag.AlignTop)
         self.strip = FrameStrip(self)
         self.strip.chosen.connect(self._grab_frame)
@@ -579,7 +595,12 @@ class CoverEditorDialog(ModelessDialog):
         self._rest.setInterval(160)
         self._rest.timeout.connect(lambda: self._exact(self._scrub_at))
         self.strip.set_position(self.layout_state.seconds)
-        bottom.addWidget(self.strip, 1)
+        strip_column = QVBoxLayout()
+        strip_column.setSpacing(6)
+        strip_column.addWidget(self.strip)
+        self.scrub_hint = caption("拖动或滚动鼠标滚轮选取画面；按住 Shift 滚动可逐帧微调。", self)
+        strip_column.addWidget(self.scrub_hint)
+        bottom.addLayout(strip_column, 1)
         self.strip_hint = caption("添加本地视频后，可以在这里拖动选取视频画面。", self)
         bottom.addWidget(self.strip_hint, 1)
         root.addLayout(bottom)
@@ -598,6 +619,7 @@ class CoverEditorDialog(ModelessDialog):
 
         self.strip.setVisible(video is not None)
         self.strip_hint.setVisible(video is None)
+        self.scrub_hint.setVisible(video is not None)
         self.finished.connect(self._closed)
         self._render(image=True)
         if video is not None:
@@ -619,11 +641,14 @@ class CoverEditorDialog(ModelessDialog):
         if self._video is None:
             return
         self._scrub_serial += 1
+        # Moves finer than the decoded frames' spacing (frame by frame) go straight to the exact frame;
+        # a nearby decoded one would flash a different moment first.
+        fine = bool(self._frame_rate) and abs(seconds - self._scrub_at) < 1 / self._frame_rate
         self._scrub_at = seconds
         self._previewing = True
-        image = self._cached_frame(seconds)
+        image = None if fine else self._cached_frame(seconds)
         if image is None:
-            self._exact(seconds)  # not decoded yet: ask the player straight away
+            self._exact(seconds)  # not decoded yet, or a fine step: ask the player straight away
             return
         self._show_frame(image)
         self._rest.start()
@@ -758,16 +783,20 @@ class CoverEditorDialog(ModelessDialog):
     def _load_timeline(self) -> None:
         video, ffmpeg_dir = self._video, self._ffmpeg_dir
         self.status_label.setText(_t("正在读取视频画面…"))
+        thumb_pixels = self.strip.thumbnail_pixels()
 
         def runner(_log):
             duration = video_duration(video, ffmpeg_dir)
-            return duration, (grab_video_thumbnails(video, duration, THUMBNAIL_COUNT, ffmpeg_dir, height=THUMBNAIL_HEIGHT)
-                              if duration else [])
+            if not duration:
+                return duration, 0.0, []
+            thumbnails = grab_video_thumbnails(video, duration, THUMBNAIL_COUNT, ffmpeg_dir, height=thumb_pixels)
+            return duration, video_frame_rate(video, ffmpeg_dir), thumbnails
 
         def done(result) -> None:
             if not self._alive:
                 return
-            duration, thumbnails = result
+            duration, rate, thumbnails = result
+            self.strip.set_frame_rate(rate)
             self.status_label.setText("")
             self.strip.set_duration(duration)
             self.strip.set_thumbnails(thumbnails)

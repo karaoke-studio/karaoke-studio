@@ -16,7 +16,7 @@
     "双比例同步改动": ["Change both ratios together", "両方の比率を連動"],
     "上传图片，或在下方视频画面中选取": ["Upload an image, or pick a frame from the video below", "画像をアップロードするか、下の動画からフレームを選んでください"],
     "上传封面": ["Upload cover", "カバーをアップロード"],
-    "拖动或滚动鼠标滚轮选取画面，按住 Shift 滚动可微调": ["Drag or turn the mouse wheel to pick a frame; hold Shift while scrolling to fine-tune", "ドラッグまたはマウスホイールでコマを選択、Shift を押しながらスクロールで微調整"],
+    "拖动或滚动鼠标滚轮选取画面；按住 Shift 滚动可逐帧微调。": ["Drag or turn the mouse wheel to pick a frame; hold Shift while scrolling to step one frame at a time.", "ドラッグまたはマウスホイールでコマを選べます。Shift を押しながらスクロールすると 1 コマずつ調整できます。"],
     "建议至少 1280×720": ["At least 1280×720 recommended", "1280×720 以上を推奨"],
     "添加本地视频后，可以在这里拖动选取视频画面。": ["Add a local video to pick a frame from it here.", "ローカル動画を追加すると、ここでドラッグしてフレームを選べます。"],
     "正在读取视频画面…": ["Reading video frames…", "動画のフレームを読み込んでいます…"],

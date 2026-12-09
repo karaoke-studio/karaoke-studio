@@ -155,17 +155,37 @@ def grab_video_frame(video: Path, seconds: float, ffmpeg_dir: Path | None = None
 
     from krok_helper.ffmpeg import _build_subprocess_kwargs, find_tool
 
-    scale = f"scale=-2:{height}" if height else f"scale='min({COVER_MAX_WIDTH},iw)':-2"
+    # Thumbnails come at their final pixel height, scaled once with Lanczos so they stay crisp.
+    scale = f"scale=-2:{height}:flags=lanczos" if height else f"scale='min({COVER_MAX_WIDTH},iw)':-2"
     command = [
         find_tool("ffmpeg", ffmpeg_dir), "-hide_banner", "-loglevel", "error",
         "-ss", f"{max(0.0, seconds):.3f}", "-i", str(video), "-frames:v", "1",
-        "-vf", scale, "-f", "image2pipe", "-vcodec", "mjpeg", "-q:v", "2" if not height else "5", "-",
+        "-vf", scale, "-f", "image2pipe", "-vcodec", "mjpeg", "-q:v", "2" if not height else "3", "-",
     ]
     completed = subprocess.run(command, capture_output=True, timeout=60, **_build_subprocess_kwargs())
     if completed.returncode != 0 or not completed.stdout:
         detail = completed.stderr.decode("utf-8", errors="replace").strip()
         raise RuntimeError(SourceMessage("无法从视频截取封面：{detail}", detail=detail or completed.returncode))
     return completed.stdout
+
+
+def video_frame_rate(video: Path, ffmpeg_dir: Path | None = None) -> float:
+    """Frames per second of ``video``'s first video stream (0 when ffprobe cannot tell)."""
+
+    from krok_helper.ffmpeg import _build_subprocess_kwargs, find_tool
+
+    command = [
+        find_tool("ffprobe", ffmpeg_dir), "-v", "error", "-select_streams", "v:0",
+        "-show_entries", "stream=avg_frame_rate", "-of", "default=noprint_wrappers=1:nokey=1", str(video),
+    ]
+    completed = subprocess.run(command, capture_output=True, text=True, timeout=30, **_build_subprocess_kwargs())
+    text = completed.stdout.strip().splitlines()[0] if completed.stdout.strip() else ""
+    try:
+        numerator, _, denominator = text.partition("/")
+        rate = float(numerator) / float(denominator or 1)
+    except (ValueError, ZeroDivisionError):
+        return 0.0
+    return rate if 0 < rate <= 1000 else 0.0
 
 
 def video_duration(video: Path, ffmpeg_dir: Path | None = None) -> float:

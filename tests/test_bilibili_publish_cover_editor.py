@@ -34,11 +34,12 @@ def test_wheel_moves_along_the_strip_and_settles_on_a_frame() -> None:
 
     _wheel(strip, -1)  # towards you: later, 1% of the video
     _wheel(strip, 2)
-    _wheel(strip, -1, Qt.KeyboardModifier.ShiftModifier)  # a fine step
-    assert scrubbed == pytest.approx([102.0, 98.0, 98.1])
+    strip.set_frame_rate(50.0)
+    _wheel(strip, -1, Qt.KeyboardModifier.ShiftModifier)  # one frame
+    assert scrubbed == pytest.approx([102.0, 98.0, 98.02])
     assert chosen == [] and strip._wheel_settle.isActive()  # chosen once the wheel rests
     strip._wheel_settle.timeout.emit()
-    assert chosen == pytest.approx([98.1])
+    assert chosen == pytest.approx([98.02])
 
     _wheel(strip, 500)  # never before the start
     assert strip.position() == 0.0
@@ -156,6 +157,16 @@ def test_decoded_frames_show_at_once_and_the_exact_one_follows_at_rest(dialog) -
     preview.frameReady.emit(QImage(1280, 720, QImage.Format.Format_RGB32), 10.25)
     assert canvas.image_size().width() == 1280
 
+    seeks = len(preview.seeks)
+    dialog.strip.scrubbed.emit(10.25 + 1 / 30)  # a single frame on: no decoded frame flashed first
+    assert canvas.image_size().width() == 1280 and len(preview.seeks) == seeks + 1
+
+
+def test_bubble_time_shows_hundredths_and_hint_names_the_shift_step() -> None:
+    assert cover_editor.format_seconds(121.257) == "02:01"
+    assert cover_editor.format_seconds(121.257, precise=True) == "02:01.26"
+    assert cover_editor.format_seconds(3725.5, precise=True) == "1:02:05.50"
+
 
 def test_a_grab_for_a_spot_already_left_does_not_pull_the_handle_back(dialog) -> None:
     dialog, runs = dialog
@@ -164,10 +175,10 @@ def test_a_grab_for_a_spot_already_left_does_not_pull_the_handle_back(dialog) ->
     grab = runs[-1]
     _wheel(dialog.strip, -1, Qt.KeyboardModifier.ShiftModifier)  # ... and the user goes on scrolling
     grab(_jpeg(640))
-    assert dialog.strip.position() == pytest.approx(30.1)
+    assert dialog.strip.position() == pytest.approx(30 + 1 / 30)
     assert dialog.layout_state.seconds is None  # nothing chosen from the stale grab
     _wheel(dialog.strip, -1, Qt.KeyboardModifier.ShiftModifier)
-    assert dialog.strip.position() == pytest.approx(30.2)
+    assert dialog.strip.position() == pytest.approx(30 + 2 / 30)
 
 
 def test_stream_video_previews_splits_the_jpeg_stream(monkeypatch) -> None:
