@@ -8,7 +8,7 @@ from typing import Any
 
 from krok_helper.messages import SourceMessage
 
-from .models import ArchiveDraft, ArchivePage, ArchiveSummary
+from .models import ArchiveDraft, ArchivePage, ArchiveSummary, DraftError, ScheduleWindow
 from .session import API_HOST, MEMBER_HOST, BilibiliApiError, CreatorSession, NotLoggedInError, millis
 
 NAV_URL = f"{API_HOST}/x/web-interface/nav"
@@ -92,6 +92,15 @@ class CreatorApi:
                 )
         return [item for item in result if item.tid > 0]
 
+    def schedule_window(self, pre: dict[str, Any] | None = None) -> ScheduleWindow | None:
+        """Allowed 定时发布 range; the creator center currently says 5 minutes to 15 days ahead."""
+
+        info = (pre if pre is not None else self.archive_pre()).get("myinfo") or {}
+        earliest, latest = int(info.get("deftime") or 0), int(info.get("deftime_end") or 0)
+        if not earliest or not latest:
+            return None
+        return ScheduleWindow(earliest, latest, str(info.get("deftime_msg") or ""))
+
     def recommend_tags(self, tid: int, title: str, filename: str = "", desc: str = "") -> list[str]:
         params = {
             "upload_id": "",
@@ -125,8 +134,8 @@ class CreatorApi:
 
     # -- submit and edit ------------------------------------------------------
 
-    def submit(self, draft: ArchiveDraft) -> SubmitResult:
-        draft.validate()
+    def submit(self, draft: ArchiveDraft, schedule: ScheduleWindow | None = None) -> SubmitResult:
+        draft.validate(schedule)
         payload = draft.to_payload()
         payload.pop("aid", None)
         data = self.session.call(
@@ -149,12 +158,16 @@ class CreatorApi:
     def load_draft(self, *, bvid: str = "", aid: int = 0) -> ArchiveDraft:
         return ArchiveDraft.from_archive_view(self.archive_view(bvid=bvid, aid=aid))
 
-    def edit(self, draft: ArchiveDraft) -> SubmitResult:
+    def edit(self, draft: ArchiveDraft, schedule: ScheduleWindow | None = None) -> SubmitResult:
         """Save changes to an existing archive. Existing parts must keep their ``cid``."""
 
         if not draft.aid:
             raise ValueError("an edit needs the archive aid")
-        draft.validate()
+        if draft.staffs:
+            # The view lists collaborators as application records; how the edit expects
+            # them back is unverified, and a wrong guess could drop collaborators.
+            raise DraftError(SourceMessage("暂不支持在应用内修改联合投稿，请在 B 站创作中心网页修改。"))
+        draft.validate(schedule)
         data = self.session.call(
             "POST", EDIT_URL, params={"t": millis(), "csrf": self.session.csrf},
             json=draft.to_payload(), action="edit",

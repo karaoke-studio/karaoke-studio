@@ -47,9 +47,10 @@ class VideoPart:
 class ArchiveDraft:
     """Fields of a new or edited archive, mirroring biliup's ``Studio``.
 
-    ``extra`` carries fields this class does not model (for example the
-    collaborators of a joint submission) and fields read from an existing
-    archive, so an edit sends them back unchanged.
+    ``extra`` carries fields this class does not model (for example the new
+    ``human_type2`` partition) read from an existing archive, so an edit sends
+    them back unchanged, as biliup does. The reply/danmaku switches are ``None``
+    when unknown and are then left out, so an edit never flips them by accident.
     """
 
     title: str
@@ -64,15 +65,21 @@ class ArchiveDraft:
     dtime: int | None = None
     no_reprint: int = 1
     is_only_self: int = 0
-    up_close_reply: bool = False
-    up_close_danmu: bool = False
-    up_selection_reply: bool = False
+    up_close_reply: bool | None = None
+    up_close_danmu: bool | None = None
+    up_selection_reply: bool | None = None
     lossless_music: int = 0
     dolby: int = 0
     aid: int | None = None
     extra: dict[str, Any] = field(default_factory=dict)
 
-    def validate(self) -> None:
+    @property
+    def staffs(self) -> list[Any]:
+        """Collaborators of a joint submission (联合投稿), as the archive view lists them."""
+
+        return list(self.extra.get("staffs") or [])
+
+    def validate(self, schedule: "ScheduleWindow | None" = None) -> None:
         title = self.title.strip()
         if not title:
             raise DraftError(SourceMessage("请填写稿件标题。"))
@@ -94,6 +101,8 @@ class ArchiveDraft:
             raise DraftError(SourceMessage("有分P尚未上传完成。"))
         if self.copyright == COPYRIGHT_REPRINT and not self.source.strip():
             raise DraftError(SourceMessage("转载稿件需要填写转载来源。"))
+        if self.dtime and schedule is not None and not schedule.allows(self.dtime):
+            raise DraftError(schedule.message or SourceMessage("定时发布时间超出允许范围。"))
 
     def clean_tags(self) -> list[str]:
         seen: list[str] = []
@@ -118,13 +127,16 @@ class ArchiveDraft:
                 "videos": [part.to_payload() for part in self.videos],
                 "no_reprint": self.no_reprint if self.copyright == COPYRIGHT_ORIGINAL else 0,
                 "is_only_self": self.is_only_self,
-                "up_close_reply": self.up_close_reply,
-                "up_close_danmu": self.up_close_danmu,
-                "up_selection_reply": self.up_selection_reply,
                 "lossless_music": self.lossless_music,
                 "dolby": self.dolby,
             }
         )
+        for key in ("up_close_reply", "up_close_danmu", "up_selection_reply"):
+            value = getattr(self, key)
+            if value is None:
+                payload.pop(key, None)
+            else:
+                payload[key] = value
         if self.dtime:
             payload["dtime"] = self.dtime
         else:
@@ -135,17 +147,34 @@ class ArchiveDraft:
 
     @classmethod
     def from_archive_view(cls, data: dict[str, Any]) -> "ArchiveDraft":
-        """Build an edit draft from the creator center's archive view (``archive`` + ``videos``)."""
+        """Build an edit draft from the creator center's archive view (``archive`` + ``videos``).
+
+        Normalised like biliup's ``archive_edit``: ``limited_free`` is dropped and
+        ``desc_v2`` items use ``type`` instead of ``type_id``.
+        """
 
         archive = dict(data.get("archive") or {})
+        archive.pop("limited_free", None)
+        if isinstance(archive.get("desc_v2"), list):
+            archive["desc_v2"] = [
+                {("type" if key == "type_id" else key): value for key, value in item.items()}
+                if isinstance(item, dict) else item
+                for item in archive["desc_v2"]
+            ]
         videos = [VideoPart.from_payload(item) for item in data.get("videos") or []]
+        reply = data.get("reply") or {}
         modelled = {
             "title", "tid", "tag", "desc", "copyright", "source", "cover", "dynamic", "dtime",
             "no_reprint", "is_only_self", "up_close_reply", "up_close_danmu", "up_selection_reply",
-            "lossless_music", "dolby", "aid", "videos",
+            "lossless_music", "dolby", "is_dolby", "aid", "videos",
         }
         extra = {key: value for key, value in archive.items() if key not in modelled}
         tags = [part for part in str(archive.get("tag") or "").split(",") if part]
+
+        def optional_flag(key: str, fallback: Any = None) -> bool | None:
+            value = archive.get(key, fallback)
+            return None if value is None else bool(value)
+
         return cls(
             title=str(archive.get("title") or ""),
             tid=int(archive.get("tid") or 0),
@@ -159,14 +188,26 @@ class ArchiveDraft:
             dtime=int(archive["dtime"]) if archive.get("dtime") else None,
             no_reprint=int(archive.get("no_reprint") or 0),
             is_only_self=int(archive.get("is_only_self") or 0),
-            up_close_reply=bool(archive.get("up_close_reply")),
-            up_close_danmu=bool(archive.get("up_close_danmu")),
-            up_selection_reply=bool(archive.get("up_selection_reply")),
+            up_close_reply=optional_flag("up_close_reply"),
+            up_close_danmu=optional_flag("up_close_danmu"),
+            up_selection_reply=optional_flag("up_selection_reply", reply.get("up_selection")),
             lossless_music=int(archive.get("lossless_music") or 0),
-            dolby=int(archive.get("dolby") or 0),
+            dolby=int(archive.get("dolby", archive.get("is_dolby")) or 0),
             aid=int(archive["aid"]) if archive.get("aid") else None,
             extra=extra,
         )
+
+
+@dataclass(frozen=True)
+class ScheduleWindow:
+    """Allowed 定时发布 range, from the creator center (``myinfo.deftime``/``deftime_end``)."""
+
+    earliest: int
+    latest: int
+    message: str = ""
+
+    def allows(self, timestamp: int) -> bool:
+        return self.earliest <= timestamp <= self.latest
 
 
 @dataclass(frozen=True)
@@ -181,6 +222,15 @@ class ArchiveSummary:
     state_desc: str
     ptime: int
     reject_reason: str = ""
+    mid: int = 0
+    tid: int = 0
+    dtime: int = 0
+    is_joint: bool = False
+
+    def editable_by(self, mid: int) -> bool:
+        """Only the owner may edit; the list also shows others' joint submissions you are part of."""
+
+        return bool(mid) and self.mid == mid
 
     @classmethod
     def from_payload(cls, item: dict[str, Any]) -> "ArchiveSummary":
@@ -194,6 +244,10 @@ class ArchiveSummary:
             state_desc=str(archive.get("state_desc") or ""),
             ptime=int(archive.get("ptime") or 0),
             reject_reason=str(archive.get("reject_reason") or ""),
+            mid=int(archive.get("mid") or 0),
+            tid=int(archive.get("tid") or 0),
+            dtime=int(archive.get("dtime") or 0),
+            is_joint=bool(archive.get("is_staff")),
         )
 
 

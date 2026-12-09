@@ -8,7 +8,7 @@ import pytest
 
 from krok_helper.bilibili_publish import api as api_module
 from krok_helper.bilibili_publish.api import CreatorApi
-from krok_helper.bilibili_publish.models import ArchiveDraft, DraftError, VideoPart
+from krok_helper.bilibili_publish.models import ArchiveDraft, ArchiveSummary, DraftError, ScheduleWindow, VideoPart
 from krok_helper.bilibili_publish.session import BilibiliApiError, CreatorSession, NotLoggedInError
 from krok_helper.bilibili_publish.upload import UploadCancelled, UploadError, UploadLine, UposUploader
 
@@ -225,13 +225,21 @@ def test_invalid_drafts_are_rejected(overrides) -> None:
         _draft(**overrides).validate()
 
 
+def _view(**archive_overrides):
+    archive = {"aid": 123, "mid": 7, "title": "旧标题", "tid": 31, "tag": "a,b", "copyright": 1, "desc": "旧简介",
+               "is_dolby": 1, "lossless_music": 1, "human_type2": {"id": 1003, "name": "音乐"}, "topic_id": 5,
+               "limited_free": 1, "staffs": [], "desc_v2": [{"raw_text": "旧简介", "type_id": 1, "biz_id": ""}]}
+    archive.update(archive_overrides)
+    return {"code": 0, "data": {
+        "archive": archive,
+        "videos": [{"filename": "n1", "title": "P1", "cid": 1001}, {"filename": "n2", "title": "P2", "cid": 1002}],
+        "reply": {"aid": 123, "state": 0, "up_selection": True},
+    }}
+
+
 def test_edit_round_trips_unmodelled_fields_and_keeps_part_cids() -> None:
     fake = FakeHttp()
-    fake.replies["/x/vupre/web/archive/view"] = {"code": 0, "data": {
-        "archive": {"aid": 123, "title": "旧标题", "tid": 31, "tag": "a,b", "copyright": 1,
-                    "desc": "旧简介", "staffs": [{"mid": 9, "title": "混音"}], "topic_id": 5},
-        "videos": [{"filename": "n1", "title": "P1", "cid": 1001}, {"filename": "n2", "title": "P2", "cid": 1002}],
-    }}
+    fake.replies["/x/vupre/web/archive/view"] = _view()
     fake.replies["/x/vu/web/edit"] = {"code": 0, "data": {"aid": 123, "bvid": "BV1xx"}}
     creator = CreatorApi(make_session(fake))
 
@@ -245,16 +253,58 @@ def test_edit_round_trips_unmodelled_fields_and_keeps_part_cids() -> None:
     body = fake.calls[-1]["json"]
     assert fake.calls[-1]["params"]["csrf"] == "CSRF"
     assert body["aid"] == 123 and body["title"] == "新标题" and body["tag"] == "a,b"
-    assert body["staffs"] == [{"mid": 9, "title": "混音"}] and body["topic_id"] == 5
+    assert body["human_type2"] == {"id": 1003, "name": "音乐"} and body["topic_id"] == 5
+    assert body["dolby"] == 1 and body["lossless_music"] == 1
+    assert body["up_selection_reply"] is True
+    assert "up_close_reply" not in body and "up_close_danmu" not in body
+    assert "limited_free" not in body
+    assert body["desc_v2"] == [{"raw_text": "旧简介", "type": 1, "biz_id": ""}]
     assert [part.get("cid") for part in body["videos"]] == [1001, 1002, None]
+
+
+def test_joint_submission_edit_is_refused_before_any_write() -> None:
+    fake = FakeHttp()
+    fake.replies["/x/vupre/web/archive/view"] = _view(staffs=[{"apply_staff_mid": 9, "apply_title": "混音"}])
+    creator = CreatorApi(make_session(fake))
+
+    draft = creator.load_draft(bvid="BV1xx")
+    with pytest.raises(DraftError):
+        creator.edit(draft)
+
+    assert not any(urlsplit(call["url"]).path == "/x/vu/web/edit" for call in fake.calls)
+
+
+def test_schedule_window_comes_from_creator_center_and_is_enforced() -> None:
+    fake = FakeHttp()
+    fake.replies["/x/vupre/web/archive/pre"] = {"code": 0, "data": {"myinfo": {
+        "deftime": 1000, "deftime_end": 2000, "deftime_msg": "发布时间离当前时间必须≥5分钟且≤15天，请重新选择"}}}
+    creator = CreatorApi(make_session(fake))
+
+    window = creator.schedule_window()
+
+    assert window == ScheduleWindow(1000, 2000, "发布时间离当前时间必须≥5分钟且≤15天，请重新选择")
+    _draft(dtime=1500).validate(window)
+    with pytest.raises(DraftError, match="≤15天"):
+        creator.submit(_draft(dtime=2001), window)
+    assert not any(urlsplit(call["url"]).path == "/x/vu/web/add/v3" for call in fake.calls)
+
+
+def test_new_submission_leaves_unknown_switches_to_bilibili_defaults() -> None:
+    body = _draft().to_payload()
+
+    assert not {"up_close_reply", "up_close_danmu", "up_selection_reply", "dtime"} & body.keys()
+    assert _draft(up_close_danmu=True).to_payload()["up_close_danmu"] is True
 
 
 def test_archive_list_and_partitions_are_parsed() -> None:
     fake = FakeHttp()
     fake.replies["/x/web/archives"] = {"code": 0, "data": {
         "page": {"pn": 2, "ps": 10, "count": 31},
-        "arc_audits": [{"Archive": {"aid": 1, "bvid": "BV1a", "title": "歌", "state": -2,
-                                    "state_desc": "已退回", "reject_reason": "封面不合规", "ptime": 5}}],
+        "arc_audits": [
+            {"Archive": {"aid": 1, "bvid": "BV1a", "mid": 7, "title": "歌", "state": -2,
+                         "state_desc": "已退回", "reject_reason": "封面不合规", "ptime": 5}},
+            {"Archive": {"aid": 2, "bvid": "BV1b", "mid": 99, "is_staff": 1, "title": "合作", "state": 0}},
+        ],
     }}
     fake.replies["/x/vupre/web/archive/pre"] = {"code": 0, "data": {"typelist": [
         {"id": 3, "name": "音乐", "children": [{"id": 31, "name": "翻唱", "desc": "翻唱作品"}, {"id": 0}]},
@@ -266,6 +316,8 @@ def test_archive_list_and_partitions_are_parsed() -> None:
 
     assert page.total == 31 and page.page == 2
     assert page.items[0].bvid == "BV1a" and page.items[0].reject_reason == "封面不合规"
+    assert page.items[0].editable_by(7)
+    assert page.items[1].is_joint and not page.items[1].editable_by(7)
     assert [(p.tid, p.name, p.parent_name) for p in partitions] == [(31, "翻唱", "音乐")]
 
 
