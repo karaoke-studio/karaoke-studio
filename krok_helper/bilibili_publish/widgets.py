@@ -10,10 +10,11 @@ import time
 from pathlib import Path
 from typing import Iterable, Sequence
 
-from PyQt6.QtCore import QPointF, QRectF, QSize, Qt, pyqtSignal as Signal
+from PyQt6.QtCore import QEvent, QPointF, QRectF, QSize, Qt, QTimer, pyqtSignal as Signal
 from PyQt6.QtGui import QColor, QFont, QFontMetrics, QPainter, QPainterPath, QPen, QPixmap
 from PyQt6.QtWidgets import (
     QAbstractButton,
+    QApplication,
     QButtonGroup,
     QFrame,
     QHBoxLayout,
@@ -1040,18 +1041,31 @@ class ArchiveRow(QFrame):
         self.edit_button = PushButton(FIF.EDIT, "", self)
         self.edit_button.setEnabled(editable)
         self.edit_button.clicked.connect(self.editRequested.emit)
-        self.open_button = PushButton(FIF.LINK, "", self)
-        self.open_button.setEnabled(bool(archive.bvid))
-        self.open_button.clicked.connect(self.openRequested.emit)
         self.delete_button = TransparentPushButton(FIF.DELETE, "", self)
         self.delete_button.setEnabled(editable)
         self.delete_button.clicked.connect(self.deleteRequested.emit)
         actions.addWidget(self.edit_button)
-        actions.addWidget(self.open_button)
         actions.addWidget(self.delete_button)
         actions.addStretch(1)
         layout.addLayout(actions)
+
+        # The whole row opens the archive; its text stays selectable. A click on the text opens
+        # it too, but only once it is clear the click is not the start of a double click.
+        self._selectable = [self.title_label, self.time_label, self.reason_label,
+                            *(widget.label for widget, _source in self._stat_widgets)]
+        for label in self._selectable:
+            label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+            label.setCursor(Qt.CursorShape.IBeamCursor)
+            label.installEventFilter(self)
+        self._row_press: QPointF | None = None
+        self._text_press: tuple[QPointF, bool] | None = None
+        self._quiet_until = 0.0
+        self._pending_open = QTimer(self)
+        self._pending_open.setSingleShot(True)
+        self._pending_open.timeout.connect(self._open)
+
         self._editable = editable
+        self._sync_openable()
         self.retranslate()
         self._restyle()
 
@@ -1078,8 +1092,7 @@ class ArchiveRow(QFrame):
         for widget, source in self._stat_widgets:
             widget.setToolTip(_t(source))
         self.edit_button.setText(_t("修改"))
-        self.open_button.setText(_t("打开"))
-        self.open_button.setToolTip(_t("在浏览器中打开"))
+        self.setToolTip(_t("在浏览器中打开") if archive.bvid else "")
         self.delete_button.setText(_t("删除"))
         self.edit_button.setToolTip("" if self._editable else _t("这是别人发起的联合投稿，只有发起人能修改。"))
 
@@ -1098,9 +1111,53 @@ class ArchiveRow(QFrame):
                                                                 archive.replies, archive.likes)):
             widget.set_value(value)
         self.edit_button.setEnabled(editable)
-        self.open_button.setEnabled(bool(archive.bvid))
         self.delete_button.setEnabled(editable)
+        self._pending_open.stop()
+        self._sync_openable()
         self.retranslate()
+
+    def _sync_openable(self) -> None:
+        self.setCursor(Qt.CursorShape.PointingHandCursor if self.archive.bvid else Qt.CursorShape.ArrowCursor)
+
+    def _open(self) -> None:
+        if self.archive.bvid:
+            self.openRequested.emit()
+
+    def mousePressEvent(self, event) -> None:  # noqa: N802
+        # Presses on the buttons never get here; disabled ones pass theirs on, so skip those.
+        child = self.childAt(event.position().toPoint())
+        on_button = isinstance(child, QAbstractButton) or (child is not None and isinstance(
+            child.parentWidget(), QAbstractButton))
+        self._row_press = None if on_button or event.button() != Qt.MouseButton.LeftButton \
+            else event.position()
+        super().mousePressEvent(event)
+
+    def mouseReleaseEvent(self, event) -> None:  # noqa: N802
+        pressed, self._row_press = self._row_press, None
+        if (pressed is not None and event.button() == Qt.MouseButton.LeftButton
+                and self.rect().contains(event.position().toPoint())):
+            self._open()
+        super().mouseReleaseEvent(event)
+
+    def eventFilter(self, watched, event) -> bool:  # noqa: N802
+        if watched not in self._selectable:
+            return super().eventFilter(watched, event)
+        kind = event.type()
+        if kind == QEvent.Type.MouseButtonDblClick:
+            # A double click selects a word, a following third click the whole text.
+            self._pending_open.stop()
+            self._text_press = None
+            self._quiet_until = time.monotonic() + QApplication.doubleClickInterval() / 1000
+        elif kind == QEvent.Type.MouseButtonPress and event.button() == Qt.MouseButton.LeftButton:
+            # A click that only clears an earlier selection must not open the archive.
+            self._text_press = (event.globalPosition(), any(label.hasSelectedText() for label in self._selectable))
+        elif kind == QEvent.Type.MouseButtonRelease and event.button() == Qt.MouseButton.LeftButton:
+            pressed, self._text_press = self._text_press, None
+            if pressed is not None and not pressed[1] and not watched.hasSelectedText() \
+                    and time.monotonic() >= self._quiet_until \
+                    and (event.globalPosition() - pressed[0]).manhattanLength() < QApplication.startDragDistance():
+                self._pending_open.start(QApplication.doubleClickInterval())
+        return False
 
     def enterEvent(self, event) -> None:  # noqa: N802
         self._hovered = True

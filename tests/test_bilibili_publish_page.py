@@ -272,6 +272,69 @@ def test_archive_delete_hands_off_to_the_website(page, monkeypatch) -> None:
     assert QApplication.clipboard().text() == "BV1own"
 
 
+def _send_mouse(widget, kind, pos, buttons) -> None:
+    from PyQt6.QtCore import QPointF, Qt
+    from PyQt6.QtGui import QMouseEvent
+
+    button = Qt.MouseButton.NoButton if kind.name == "MouseMove" else Qt.MouseButton.LeftButton
+    point = QPointF(pos)
+    event = QMouseEvent(kind, point, QPointF(widget.mapToGlobal(pos)), button, buttons,
+                        Qt.KeyboardModifier.NoModifier)
+    QApplication.sendEvent(widget, event)
+
+
+def test_archive_row_opens_on_click_and_keeps_text_selectable(page) -> None:
+    from PyQt6.QtCore import QEvent, QPoint, Qt
+    from PyQt6.QtTest import QTest
+
+    from krok_helper.bilibili_publish.widgets import ArchiveRow
+
+    widget, _calls = page
+    row = ArchiveRow(ArchiveSummary(1, "BV1own", "可以复制的标题", "", 0, "已通过", 5, mid=7), False, widget)
+    row.resize(900, 140)
+    row.show()
+    opened: list = []
+    row.openRequested.connect(lambda: opened.append(row.archive.bvid))
+    assert not hasattr(row, "open_button")
+    assert row.title_label.textInteractionFlags() & Qt.TextInteractionFlag.TextSelectableByMouse
+    assert row.time_label.textInteractionFlags() & Qt.TextInteractionFlag.TextSelectableByMouse
+    wait = QApplication.doubleClickInterval() + 100
+
+    QTest.mouseClick(row.thumbnail, Qt.MouseButton.LeftButton)
+    assert opened == ["BV1own"]  # anywhere outside the text opens at once
+
+    QTest.mouseClick(row.edit_button, Qt.MouseButton.LeftButton)  # disabled: someone else's joint upload
+    assert opened == ["BV1own"]
+
+    title = row.title_label
+    QTest.mouseClick(title, Qt.MouseButton.LeftButton, pos=QPoint(10, 8))
+    assert opened == ["BV1own"]  # held back in case it is a double click
+    QTest.qWait(wait)
+    assert opened == ["BV1own", "BV1own"]
+
+    QTest.mouseDClick(title, Qt.MouseButton.LeftButton, pos=QPoint(10, 8))
+    QTest.qWait(wait)
+    assert title.hasSelectedText() and opened == ["BV1own", "BV1own"]  # selecting a word does not open
+
+    title.setSelection(0, 0)  # pressing inside a selection and moving would start a text drag
+    left, right = QPoint(2, 8), QPoint(title.width() - 4, 8)
+    held = Qt.MouseButton.LeftButton
+    _send_mouse(title, QEvent.Type.MouseButtonPress, left, held)
+    _send_mouse(title, QEvent.Type.MouseMove, right, held)
+    _send_mouse(title, QEvent.Type.MouseButtonRelease, right, Qt.MouseButton.NoButton)
+    QTest.qWait(wait)
+    assert title.hasSelectedText() and opened == ["BV1own", "BV1own"]  # dragging selects text
+
+    QTest.mouseClick(title, Qt.MouseButton.LeftButton, pos=QPoint(10, 8))
+    QTest.qWait(wait)
+    assert opened == ["BV1own", "BV1own"]  # that click only cleared the selection
+
+    row.set_archive(ArchiveSummary(2, "", "没有 BV 号", "", 0, "审核中", 0, mid=7), True)
+    QTest.mouseClick(row.thumbnail, Qt.MouseButton.LeftButton)
+    assert opened == ["BV1own", "BV1own"]
+    row.deleteLater()
+
+
 def test_new_collection_needs_a_cover(page, monkeypatch) -> None:
     from krok_helper.bilibili_publish import collection_panel
 
