@@ -22,7 +22,7 @@ from .install import (
     write_local_manifests,
 )
 from .manifest import ChainError, ManifestError, Hop, plan_chain, safe_relative_path
-from .net import candidates_for_asset, download_verified, proxies_for
+from .net import candidates_for_asset, download_verified, progress_logger, proxies_for
 from .patch import (
     DeltaError,
     apply_delta_pack,
@@ -38,6 +38,16 @@ RC_V2_DOWNLOAD = 32
 RC_V2_PATCH = 33
 RC_V2_VERIFY = 34
 RC_V2_INSTALL = 35
+
+#: GUI progress lines.  The Updater window takes the ring value from ``NN%``
+#: and its status text from 下载 / 增量更新 / 写入 in the raw message, so each
+#: phase names itself; whole sentences keep them translatable.
+DOWNLOAD_PROGRESS = "[v2] 下载差分包：%3d%%  (%.1f / %.1f MB)"
+APPLY_PROGRESS = "[v2] 增量更新：应用补丁 %3d%%"
+INSTALL_STARTED = "[v2] 写入新文件：%d 个改动，%d 个删除"
+
+#: Progress units per hop while applying, so each hop advances the ring evenly.
+_APPLY_UNITS = 1000
 
 
 class V2Abort(RuntimeError):
@@ -98,16 +108,15 @@ def _verify_hop_manifest(
         raise V2Abort(RC_V2_DOWNLOAD, f"链上中间清单下载失败：v{hop.to_version}")
 
 
-def _apply_hop(
+def _download_hop(
     hop: Hop,
     *,
-    app_dir: Path,
-    stage_dir: Path,
-    deltas_dir: Path,
     args,
     discovery: Discovery,
+    deltas_dir: Path,
     log: logging.Logger,
-) -> tuple[list[str], list[str]]:
+    progress_cb,
+) -> Path:
     _verify_hop_manifest(hop, args=args, discovery=discovery, deltas_dir=deltas_dir, log=log)
     delta = hop.delta
     dest = deltas_dir / delta.asset
@@ -128,8 +137,21 @@ def _apply_hop(
         proxies=proxies_for(str(getattr(args, "proxy_url", "") or "")),
         log=log,
         expected_size=delta.size,
+        progress_cb=progress_cb,
     ):
         raise V2Abort(RC_V2_DOWNLOAD, f"差分包下载失败：{delta.asset}")
+    return dest
+
+
+def _apply_hop(
+    hop: Hop,
+    dest: Path,
+    *,
+    app_dir: Path,
+    stage_dir: Path,
+    log: logging.Logger,
+    progress_cb,
+) -> tuple[list[str], list[str]]:
     pack, archive = read_delta_pack(dest)
     try:
         result = apply_delta_pack(
@@ -140,10 +162,60 @@ def _apply_hop(
             expected_from=hop.from_version,
             expected_to=hop.to_version,
             log=log,
+            progress_cb=progress_cb,
         )
     finally:
         archive.close()
     return result.changed, result.removed
+
+
+def _download_hops(hops: list[Hop], *, args, discovery: Discovery, deltas_dir: Path, log) -> list[Path]:
+    """Download every hop first, reporting one progress across the whole chain."""
+    total = sum(hop.delta.size for hop in hops)
+    report = progress_logger(log, DOWNLOAD_PROGRESS)
+    report(0, total)
+    paths: list[Path] = []
+    offset = 0
+    for hop in hops:
+        def hop_progress(done: int, _total: int, base: int = offset) -> None:
+            report(base + done, total)
+
+        paths.append(_download_hop(
+            hop, args=args, discovery=discovery, deltas_dir=deltas_dir, log=log, progress_cb=hop_progress,
+        ))
+        # A reused (already verified) file reports nothing while "downloading".
+        offset += hop.delta.size
+        report(offset, total)
+    return paths
+
+
+def _apply_hops(hops: list[Hop], paths: list[Path], *, app_dir: Path, stage_dir: Path, log):
+    total = len(hops) * _APPLY_UNITS
+    last = -5
+
+    def report(units: int) -> None:
+        nonlocal last
+        percent = min(100, units * 100 // total)
+        if percent >= last + 5 or (percent == 100 and last != 100):
+            last = percent
+            log.info(APPLY_PROGRESS, percent)
+
+    report(0)
+    changed: list[str] = []
+    removed: list[str] = []
+    for index, (hop, dest) in enumerate(zip(hops, paths)):
+        log.info("[v2] 应用相邻补丁 %s → %s", hop.from_version, hop.to_version)
+
+        def hop_progress(done: int, count: int, base: int = index * _APPLY_UNITS) -> None:
+            report(base + done * _APPLY_UNITS // max(count, 1))
+
+        hop_changed, hop_removed = _apply_hop(
+            hop, dest, app_dir=app_dir, stage_dir=stage_dir, log=log, progress_cb=hop_progress,
+        )
+        changed.extend(hop_changed)
+        removed.extend(hop_removed)
+        report((index + 1) * _APPLY_UNITS)
+    return changed, removed
 
 
 def run_v2_update(args, stub: dict, work_dir: Path, log: logging.Logger) -> int:
@@ -183,22 +255,9 @@ def run_v2_update(args, stub: dict, work_dir: Path, log: logging.Logger) -> int:
         return RC_V2_REFUSED
 
     stage_dir, deltas_dir = _prepare_stage(work_dir)
-    changed: list[str] = []
-    removed: list[str] = []
     try:
-        for hop in hops:
-            log.info("[v2] 应用相邻补丁 %s → %s", hop.from_version, hop.to_version)
-            hop_changed, hop_removed = _apply_hop(
-                hop,
-                app_dir=app_dir,
-                stage_dir=stage_dir,
-                deltas_dir=deltas_dir,
-                args=args,
-                discovery=discovery_obj,
-                log=log,
-            )
-            changed.extend(hop_changed)
-            removed.extend(hop_removed)
+        paths = _download_hops(hops, args=args, discovery=discovery_obj, deltas_dir=deltas_dir, log=log)
+        changed, removed = _apply_hops(hops, paths, app_dir=app_dir, stage_dir=stage_dir, log=log)
     except V2Abort as exc:
         log.error("[v2] %s", exc)
         return exc.code
@@ -245,6 +304,7 @@ def run_v2_update(args, stub: dict, work_dir: Path, log: logging.Logger) -> int:
         log.error("[v2] 安装目录预检失败：%s", exc)
         return RC_V2_VERIFY
 
+    log.info(INSTALL_STARTED, len(final_changed), len(removed_set))
     try:
         install_staged(
             app_dir,
@@ -270,6 +330,9 @@ def run_v2_update(args, stub: dict, work_dir: Path, log: logging.Logger) -> int:
 
 
 __all__ = [
+    "DOWNLOAD_PROGRESS",
+    "APPLY_PROGRESS",
+    "INSTALL_STARTED",
     "RC_V2_REFUSED",
     "RC_V2_DOWNLOAD",
     "RC_V2_PATCH",

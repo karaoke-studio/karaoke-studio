@@ -1054,6 +1054,18 @@
       "[self-update] Downloading the full package: %3d%%  (%.1f / %.1f MB)",
       "[self-update] 完全パッケージをダウンロード中：%3d%%（%.1f / %.1f MB）"
     ],
+    "[v2] 下载差分包：%3d%%  (%.1f / %.1f MB)": [
+      "[v2] Downloading delta packages: %3d%%  (%.1f / %.1f MB)",
+      "[v2] 差分パッケージをダウンロード中：%3d%%（%.1f / %.1f MB）"
+    ],
+    "[v2] 增量更新：应用补丁 %3d%%": [
+      "[v2] Incremental update: applying patches %3d%%",
+      "[v2] 差分更新：パッチを適用中 %3d%%"
+    ],
+    "[v2] 写入新文件：%d 个改动，%d 个删除": [
+      "[v2] Writing new files: %d changed, %d removed",
+      "[v2] 新しいファイルを書き込み中：変更 %d 件、削除 %d 件"
+    ],
     "[self-update] 目标清单要求 Updater v%d（本地 v%d），准备接管更新": [
       "[self-update] The target release needs Updater v%d (installed: v%d); handing the update over to it",
       "[self-update] 更新先は Updater v%d を必要とします（現在 v%d）。新しい Updater に更新を引き継ぎます"

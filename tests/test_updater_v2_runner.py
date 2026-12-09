@@ -7,6 +7,7 @@ import functools
 import http.server
 import json
 import logging
+import re
 import shutil
 import threading
 from pathlib import Path
@@ -101,6 +102,70 @@ def test_runner_installs_delta_and_writes_local_manifest(release, tmp_path, monk
     assert (install_dir / "_internal/PyQt6/Qt6Core.dll").read_bytes() == b"new runtime\n"
     local = install.read_local_v2_manifest(install_dir)
     assert local is not None and local["version"] == "4.5.2"
+
+
+class _ListHandler(logging.Handler):
+    def __init__(self):
+        super().__init__()
+        self.messages: list[str] = []
+
+    def emit(self, record):
+        self.messages.append(record.getMessage())
+
+
+def _run_logged(args, stub, work_dir: Path) -> tuple[int, list[str]]:
+    log = logging.getLogger("tests.v2-runner.progress")
+    log.setLevel(logging.INFO)
+    handler = _ListHandler()
+    log.addHandler(handler)
+    try:
+        return runner.run_v2_update(args, stub, work_dir, log), handler.messages
+    finally:
+        log.removeHandler(handler)
+
+
+def _percents(messages: list[str], prefix: str) -> list[int]:
+    return [int(re.search(r"(\d+)%", m).group(1)) for m in messages if m.startswith(prefix)]
+
+
+def test_delta_update_drives_updater_ring_through_each_phase(release, tmp_path, monkeypatch):
+    old_app, _new_app, _dist, base, _raw, _sig, parsed = release
+    install_dir = tmp_path / "install"
+    shutil.copytree(old_app, install_dir)
+    monkeypatch.setenv("KROK_UPDATE_SOURCE_VERSION", "4.5.1")
+
+    rc, messages = _run_logged(_args(install_dir, base), _stub(parsed, base), tmp_path / "work")
+
+    assert rc == 0
+    download = _percents(messages, "[v2] 下载差分包")
+    apply = _percents(messages, "[v2] 增量更新：应用补丁")
+    assert download[0] == 0 and download[-1] == 100 and download == sorted(download)
+    assert apply[0] == 0 and apply[-1] == 100 and apply == sorted(apply)
+    # The Updater ring reads the first ``NN%`` of every line: only the phase
+    # progress lines may carry one, and the status keywords follow the phases.
+    assert all(m.startswith(("[v2] 下载差分包", "[v2] 增量更新")) for m in messages if re.search(r"\d+%", m))
+    first_apply = next(i for i, m in enumerate(messages) if m.startswith("[v2] 增量更新"))
+    last_download = max(i for i, m in enumerate(messages) if m.startswith("[v2] 下载差分包"))
+    writing = next(i for i, m in enumerate(messages) if m.startswith("[v2] 写入新文件"))
+    assert last_download < first_apply < writing
+
+
+def test_reused_delta_pack_still_completes_download_progress(release, tmp_path, monkeypatch):
+    old_app, _new_app, dist, base, _raw, _sig, parsed = release
+    install_dir = tmp_path / "install"
+    shutil.copytree(old_app, install_dir)
+    monkeypatch.setenv("KROK_UPDATE_SOURCE_VERSION", "4.5.1")
+    # The self-update preflight leaves verified packs in the runner's cache.
+    deltas = tmp_path / "work" / "v2" / "deltas"
+    deltas.mkdir(parents=True)
+    for path in dist.glob("KaraokeStudio-windows-delta-*.zip"):
+        shutil.copy2(path, deltas / path.name)
+
+    rc, messages = _run_logged(_args(install_dir, base), _stub(parsed, base), tmp_path / "work")
+
+    assert rc == 0
+    assert any(m.startswith("[v2] 复用已校验文件") for m in messages)
+    assert _percents(messages, "[v2] 下载差分包") == [0, 100]
 
 
 def test_corrupted_local_runtime_falls_back_before_touching_install(release, tmp_path, monkeypatch):

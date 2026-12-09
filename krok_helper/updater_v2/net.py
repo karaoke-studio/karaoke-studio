@@ -68,6 +68,29 @@ def candidates_for_asset(
     return result
 
 
+def progress_logger(log, template: str, *, unit: float = 1024 * 1024):
+    """Return a ``report(done, total)`` callback that logs every 5 %.
+
+    The Updater window drives its progress ring from ``NN%`` in log lines and
+    its status text from keywords such as 下载, so plain log records are enough.
+    ``template`` takes ``percent, done / unit, total / unit``.  Reports never go
+    backwards: a retry from another source restarts the byte count, and the
+    ring must not jump back with it.
+    """
+    last = -5
+
+    def report(done: int, total: int) -> None:
+        nonlocal last
+        if total <= 0:
+            return
+        percent = max(0, min(100, int(done * 100 / total)))
+        if percent >= last + 5 or (percent == 100 and last != 100):
+            last = percent
+            log.info(template, percent, done / unit, total / unit)
+
+    return report
+
+
 def download_verified(
     dest: Path,
     candidates: Iterable[tuple[str, str]],
@@ -125,4 +148,5 @@ __all__ = [
     "candidates_for_asset",
     "proxies_for",
     "download_verified",
+    "progress_logger",
 ]

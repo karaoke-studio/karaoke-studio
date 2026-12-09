@@ -40,7 +40,7 @@ from .discovery import FULL_ONLY_TAG_ENV, MANIFEST_CACHE_ENV, Discovery, local_v
 from .files import atomic_write
 from .hashing import sha256_bytes
 from .manifest import ChainError, Hop, ManifestError, plan_chain
-from .net import candidates_for_asset, download_verified, proxies_for
+from .net import candidates_for_asset, download_verified, progress_logger, proxies_for
 from .patch import DeltaError, apply_entry_bytes, find_entry, read_delta_pack
 
 #: Set on the re-executed child so it never tries to bootstrap itself again.
@@ -55,27 +55,6 @@ SPAWN_DIR_NAME = "self-update"
 #: Progress templates (whole sentences, so the Updater catalog can translate them).
 DELTA_PROGRESS = "[self-update] 下载差分包：%3d%%  (%.1f / %.1f MB)"
 FULL_PROGRESS = "[self-update] 下载完整包：%3d%%  (%.1f / %.1f MB)"
-
-
-def progress_logger(log, template: str):
-    """Return a download progress callback that logs every 5 %.
-
-    The Updater window drives its progress ring from ``NN%`` in log lines and
-    its status text from the word 下载, so plain log records are enough.
-    ``template`` takes ``percent, done_mb, total_mb``.
-    """
-    last = -5
-
-    def report(done: int, total: int) -> None:
-        nonlocal last
-        if total <= 0:
-            return
-        percent = min(100, int(done * 100 / total))
-        if percent >= last + 5 or (percent == 100 and last != 100):
-            last = percent
-            log.info(template, percent, done / 1024 / 1024, total / 1024 / 1024)
-
-    return report
 
 
 def open_log(work_dir: Path) -> logging.Logger:

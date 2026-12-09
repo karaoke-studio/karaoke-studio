@@ -17,6 +17,7 @@ import stat
 import zipfile
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Callable
 
 from .hashing import file_mode, sha256_bytes, sha256_path
 from .manifest import ManifestError, safe_relative_path, version_key
@@ -239,8 +240,12 @@ def apply_delta_pack(
     expected_from: str,
     expected_to: str,
     log=None,
+    progress_cb: Callable[[int, int], None] | None = None,
 ) -> StageResult:
-    """Apply one hop to ``stage_dir``, returning changed/removed paths."""
+    """Apply one hop to ``stage_dir``, returning changed/removed paths.
+
+    ``progress_cb(done, total)`` is called after each file entry is staged.
+    """
     if pack.from_version != expected_from or pack.to_version != expected_to:
         raise DeltaError(
             f"差分包版本不匹配：{pack.from_version}->{pack.to_version}，"
@@ -282,6 +287,8 @@ def apply_delta_pack(
         result.new_sizes += entry.new_size
         if log is not None:
             log.info("[v2] 已应用 %s（%d 字节）", entry.path, entry.new_size)
+        if progress_cb is not None:
+            progress_cb(len(result.changed), len(pack.files))
     for rel in pack.removed:
         staged = _stage_path(stage_dir, rel)
         if staged is not None:
