@@ -785,11 +785,11 @@ def test_collection_episode_title_is_edited_in_place(page, monkeypatch) -> None:
     QTest.keyClick(episodes.editor, Qt.Key.Key_Return)
     assert episodes.editing is None
     assert panel._episodes[index].title == "新标题"  # shown at once
-    runner = calls[-1][1]
+    _run, runner, done = calls[-1]
     sent: list = []
     monkeypatch.setattr(panel, "api", lambda: SimpleNamespace(
         rename_episode=lambda section, episode, title, order: sent.append((section.id, episode.id, title, order))))
-    runner(None)
+    done(runner(None))
     assert sent == [(20, 2, "新标题", [1, 2, 3])]
 
     count = len(calls)
@@ -801,6 +801,7 @@ def test_collection_episode_title_is_edited_in_place(page, monkeypatch) -> None:
     errors: list = []
     monkeypatch.setattr(collection_panel, "show_fluent_error", lambda _p, message, **_k: errors.append(message))
     monkeypatch.setattr(panel, "run", lambda _runner, _ok, failed=None: failed("网络错误"))
+    panel._next_edit_at = 0.0
     episodes.start_editing(0)
     episodes.editor.setText("会失败")
     episodes.finish_editing()
@@ -811,6 +812,72 @@ def test_collection_episode_title_is_edited_in_place(page, monkeypatch) -> None:
     episodes._begin_drag(0, grab, episodes.mapToGlobal(grab + QPoint(0, 120)))
     assert episodes.dragging and episodes.editing is None  # a title can still be dragged; editing ends
     episodes._end_drag()
+
+
+def test_collection_renames_are_paced_and_retried_when_bilibili_says_too_often(page, monkeypatch) -> None:
+    from krok_helper.bilibili_publish import collection_panel
+    from krok_helper.bilibili_publish.api import CollectionEpisode, CollectionSection, EditTooFrequentError
+
+    widget, _calls = page
+    panel = widget.collections_panel
+    panel._section = CollectionSection(20, "正片", 1, 10, 2)
+    panel._set_episodes([CollectionEpisode(1, "单集1", "稿件1", 11, "BV1", 101, 1),
+                         CollectionEpisode(2, "单集2", "稿件2", 22, "BV2", 202, 2)])
+    clock = [100.0]
+    monkeypatch.setattr(collection_panel.time, "monotonic", lambda: clock[0])
+    jobs: list = []  # (runner, ok, failed) waiting to be run, as the background tasks would
+    monkeypatch.setattr(panel, "run", lambda runner, ok, failed=None: jobs.append((runner, ok, failed)))
+    replies: list = []  # what Bilibili answers to each rename, in order
+    sent: list = []
+
+    def rename_episode(_section, episode, title, _order):
+        sent.append((episode.id, title))
+        reply = replies.pop(0)
+        if reply:
+            raise reply
+
+    monkeypatch.setattr(panel, "api", lambda: SimpleNamespace(rename_episode=rename_episode))
+    errors: list = []
+    monkeypatch.setattr(collection_panel, "show_fluent_error", lambda _p, message, **_k: errors.append(message))
+
+    def finish_job() -> None:
+        runner, ok, _failed = jobs.pop(0)
+        ok(runner(None))
+
+    panel._rename(0, "新1")
+    panel._rename(1, "新2")
+    panel._rename(1, "新2b")  # edited again before it went out: only the latest title is sent
+    assert [e.title for e in panel._episodes] == ["新1", "新2b"]  # both shown at once
+    assert len(jobs) == 1  # one at a time
+
+    replies.append(None)
+    finish_job()
+    assert sent == [(1, "新1")] and not jobs  # the next waits its turn
+    assert panel._rename_timer.isActive()
+    clock[0] += collection_panel.RENAME_INTERVAL
+    panel._pump_renames()
+
+    replies.append(EditTooFrequentError())  # refused anyway: tried again later, still shown
+    finish_job()
+    assert not jobs and panel._episodes[1].title == "新2b" and not errors
+    clock[0] += collection_panel.RENAME_RETRY_WAITS[0]
+    panel._pump_renames()
+    replies.append(None)
+    finish_job()
+    assert sent == [(1, "新1"), (2, "新2b"), (2, "新2b")] and not errors
+
+    clock[0] += collection_panel.RENAME_INTERVAL
+    panel._rename(0, "总被拒")
+    for wait in collection_panel.RENAME_RETRY_WAITS:
+        replies.append(EditTooFrequentError())
+        finish_job()
+        clock[0] += wait
+        panel._pump_renames()
+    replies.append(EditTooFrequentError())
+    finish_job()
+    assert panel._episodes[0].title == "新1"  # given up: back to what it was
+    assert errors == ["B 站提示合集编辑过于频繁，请过一会儿再试。"]
+    assert not panel._renames and panel._renaming is None
 
 
 def _escape():

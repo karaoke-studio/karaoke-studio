@@ -37,6 +37,8 @@ ARCHIVE_MANAGER_URL = f"{MEMBER_HOST}/platform/upload-manager/article"
 SEASON_MANAGER_URL = f"{MEMBER_HOST}/platform/upload-manager/ugc-season"
 # The creator center answers 601 with a ``v_voucher`` when it wants a captcha first.
 CAPTCHA_REQUIRED_CODE = 601
+# The server's own rate limit on collection edits (「合集编辑过于频繁」), not just the web page's.
+EDIT_TOO_FREQUENT_CODE = 20111
 PUBLIC_VIEW_URL = f"{API_HOST}/x/web-interface/view"
 
 # ``status`` values of the archive list, as the creator center tabs use them.
@@ -185,18 +187,32 @@ class CaptchaRequiredError(BilibiliApiError):
         self.args = (SourceMessage("B 站要求先完成人机验证，请在创作中心网页完成这项操作。"),)
 
 
+class EditTooFrequentError(BilibiliApiError):
+    """A collection edit came too soon after the previous one.
+
+    Measured 2026-12-09 against the creator center: two episode renames 0.1 s apart, the
+    second got 20111 「合集编辑过于频繁」 and was not applied; 3 s apart, both went through.
+    """
+
+    def __init__(self, message: str = "", *, action: str = "") -> None:
+        super().__init__(EDIT_TOO_FREQUENT_CODE, message, action=action)
+        self.args = (SourceMessage("B 站提示合集编辑过于频繁，请过一会儿再试。"),)
+
+
 class CreatorApi:
     def __init__(self, session: CreatorSession) -> None:
         self.session = session
 
     def _guarded(self, *args, **kwargs) -> Any:
-        """``session.call`` that turns the creator center's captcha demand into its own error."""
+        """``session.call`` that turns the creator center's captcha and rate limit into their own errors."""
 
         try:
             return self.session.call(*args, **kwargs)
         except BilibiliApiError as error:
             if error.code == CAPTCHA_REQUIRED_CODE:
                 raise CaptchaRequiredError(error.message, action=error.action) from error
+            if error.code == EDIT_TOO_FREQUENT_CODE:
+                raise EditTooFrequentError(error.message, action=error.action) from error
             raise
 
     # -- account and metadata -------------------------------------------------
@@ -401,12 +417,12 @@ class CreatorApi:
     def delete_collection(self, collection_id: int) -> None:
         """Delete a collection; its archives stay, they only leave the collection."""
 
-        self.session.call(
+        self._guarded(
             "POST", SEASON_DELETE_URL, data={"id": collection_id, "csrf": self.session.csrf}, action="season_delete"
         )
 
     def remove_episode(self, episode_id: int) -> None:
-        self.session.call(
+        self._guarded(
             "POST", SEASON_EPISODE_DELETE_URL, data={"id": episode_id, "csrf": self.session.csrf},
             action="season_episode_delete",
         )
@@ -447,7 +463,7 @@ class CreatorApi:
 
         episodes = [{"aid": aid, "cid": self._first_cid(aid), "title": title, "charging_pay": 0} for aid, title in archives]
         csrf = self.session.csrf
-        self.session.call(
+        self._guarded(
             "POST", SEASON_EPISODES_ADD_URL, params={"csrf": csrf},
             json={"sectionId": section_id, "episodes": episodes, "csrf": csrf}, action="season_add",
         )

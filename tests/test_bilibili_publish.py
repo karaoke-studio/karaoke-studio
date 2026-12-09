@@ -551,6 +551,13 @@ def test_collection_writes_use_creator_center_payloads() -> None:
         "sorts": [{"id": 5, "sort": 1}, {"id": 3, "sort": 2}, {"id": 4, "sort": 3}],
     }
 
+    from krok_helper.bilibili_publish.api import EditTooFrequentError
+
+    fake.replies["/x2/creative/web/season/section/episode/edit"] = {"code": 20111, "message": "合集编辑过于频繁"}
+    with pytest.raises(EditTooFrequentError) as caught:
+        api.rename_episode(collection.sections[0], episode, "又改", [5, 3, 4])
+    assert caught.value.code == 20111 and "过于频繁" in str(caught.value)
+
     api.remove_episode(5)
     assert fake.calls[-1]["data"] == {"id": 5, "csrf": "CSRF"}
     api.delete_collection(10)

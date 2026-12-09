@@ -197,6 +197,7 @@
     "调整后的顺序还没有保存，确定放弃吗？": ["The new order isn't saved yet. Discard it?", "並べ替えた順序はまだ保存されていません。破棄しますか？"],
     "放弃修改": ["Discard", "破棄"],
     "B 站要求先完成人机验证，请在创作中心网页完成这项操作。": ["Bilibili wants a human verification first. Do this in the Creator Center website.", "Bilibili が先に人間確認を求めています。クリエイターセンターのウェブサイトで操作してください。"],
+    "B 站提示合集编辑过于频繁，请过一会儿再试。": ["Bilibili says the collection is being edited too often. Try again in a moment.", "Bilibili からコレクションの編集が頻繁すぎると言われました。少し待ってからもう一度お試しください。"],
     "把「{title}」移出这个合集吗？稿件本身不会被删除。": ["Remove \"{title}\" from this collection? The upload itself is kept.", "「{title}」をこのコレクションから外しますか？投稿自体は削除されません。"],
     "移出合集": ["Remove from collection", "コレクションから外す"],
     "点击修改合集内标题": ["Click to rename it in this collection", "クリックしてコレクション内のタイトルを編集"],

@@ -751,6 +751,7 @@
     "Skia 导出并行渲染：起始 {count} 个工作线程，自动调整（上限 {cap} 个）": ["Skia export parallel rendering: starting with {count} workers, adjusted automatically (up to {cap})", "Skia 書き出しの並列レンダリング：ワーカー {count} 個で開始し、自動調整します（上限 {cap} 個）"],
     "Skia 导出并行渲染：只能启用 {count} 个工作线程（请求 {requested} 个），已按实际数量继续": ["Skia export parallel rendering: only {count} of {requested} requested workers could start; continuing with {count}", "Skia 書き出しの並列レンダリング：要求した {requested} 個のうちワーカー {count} 個しか起動できなかったため、{count} 個で続行します"],
     "Skia 导出并行渲染：渲染跟不上编码（{fps} 帧/秒），工作线程增至 {count} 个": ["Skia export parallel rendering: rendering is slower than encoding ({fps} fps); workers increased to {count}", "Skia 書き出しの並列レンダリング：レンダリングがエンコードに追いつかないため（{fps} fps）、ワーカーを {count} 個に増やしました"],
+    "Skia 导出并行渲染：可用内存不足（剩余 {free} GB），暂不增加工作线程": ["Skia export parallel rendering: low on free memory ({free} GB left); not adding workers for now", "Skia 書き出しの並列レンダリング：空きメモリが不足しているため（残り {free} GB）、ワーカーを増やしません"],
     "Skia 导出并行渲染：渲染等待较少，工作线程降至 {count} 个": ["Skia export parallel rendering: little time is spent waiting for frames; reduced to {count} workers", "Skia 書き出しの並列レンダリング：フレーム待ちが少ないため、ワーカーを {count} 個に減らしました"],
     "编码并行度必须在 0 到 64 之间。": ["Encoding parallelism must be between 0 and 64.", "エンコード並列度は 0 から 64 の間で指定してください。"],
     "{left}；{right}": ["{left}; {right}", "{left}；{right}"],
@@ -793,6 +794,7 @@
     "视频分片上传失败：{error}": ["Uploading a video chunk failed: {error}", "動画チャンクのアップロードに失敗しました：{error}"],
     "B 站未能合并视频分片。": ["Bilibili could not join the video chunks.", "Bilibili が動画チャンクを結合できませんでした。"],
     "视频分片合并失败：{error}": ["Joining the video chunks failed: {error}", "動画チャンクの結合に失敗しました：{error}"],
-    "B 站要求先完成人机验证，请在创作中心网页完成这项操作。": ["Bilibili wants a human verification first. Do this in the Creator Center website.", "Bilibili が先に人間確認を求めています。クリエイターセンターのウェブサイトで操作してください。"]
+    "B 站要求先完成人机验证，请在创作中心网页完成这项操作。": ["Bilibili wants a human verification first. Do this in the Creator Center website.", "Bilibili が先に人間確認を求めています。クリエイターセンターのウェブサイトで操作してください。"],
+    "B 站提示合集编辑过于频繁，请过一会儿再试。": ["Bilibili says the collection is being edited too often. Try again in a moment.", "Bilibili からコレクションの編集が頻繁すぎると言われました。少し待ってからもう一度お試しください。"]
   }
 }

@@ -6,7 +6,7 @@ import math
 import time
 import webbrowser
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable
 
@@ -56,6 +56,7 @@ from .api import (
     CollectionEpisode,
     CollectionSection,
     CreatorApi,
+    EditTooFrequentError,
 )
 from .autoscroll import enable_middle_button_scrolling
 from .models import TITLE_MAX_LENGTH, ArchiveSummary
@@ -83,6 +84,21 @@ COLLECTION_TITLE_MAX = 80
 COLLECTION_DESC_MAX = 200
 PICKER_PAGE_SIZE = 12
 _CAPTCHA = object()
+_TOO_FREQUENT = object()
+# Bilibili refuses a collection edit right after another (20111 「合集编辑过于频繁」): measured,
+# 0.1 s apart is refused and 3 s apart goes through. Renames keep this distance, and one
+# refused anyway is tried again after these waits before it is given up.
+RENAME_INTERVAL = 3.0
+RENAME_RETRY_WAITS = (5.0, 10.0, 20.0)
+
+
+@dataclass
+class _PendingRename:
+    section: CollectionSection
+    episode: CollectionEpisode  # as shown before this rename: put back if it fails
+    title: str
+    saved_order: list[int]  # the section's saved order, if another section is open by then
+    retries: int = 0
 
 
 def _transparent_scroll(widget: QWidget) -> QScrollArea:
@@ -1034,6 +1050,13 @@ class CollectionsPanel(QWidget):
         self._loading = False
         self._episodes_loading = False
         self._loaded_once = False
+        # Episode renames waiting for their turn, the one being sent, and when the next may go.
+        self._renames: list[_PendingRename] = []
+        self._renaming: _PendingRename | None = None
+        self._next_edit_at = 0.0
+        self._rename_timer = QTimer(self)
+        self._rename_timer.setSingleShot(True)
+        self._rename_timer.timeout.connect(self._pump_renames)
         self._build_ui()
         self._render_collections()
 
@@ -1478,26 +1501,72 @@ class CollectionsPanel(QWidget):
         self.run(lambda _log: _guard_captcha(lambda: self.api().reorder_episodes(section, order)), done, failed)
 
     def _rename(self, index: int, title: str) -> None:
-        """Save an episode's new title in the collection; the row shows it at once."""
+        """Queue an episode's new title; the row shows it at once, Bilibili gets it in turn.
+
+        Bilibili refuses collection edits that follow each other too closely (20111), so the
+        renames go out one at a time, RENAME_INTERVAL apart, and one that is refused anyway is
+        tried again a little later before the row goes back to the old title.
+        """
 
         section = self._section
         if section is None or not 0 <= index < len(self._episodes):
             return
-        old = self._episodes[index]
-        self._replace_episode(replace(old, title=title))
-        saved_order = list(self._saved_order)
+        shown = self._episodes[index]
+        waiting = next((item for item in self._renames if item.episode.id == shown.id), None)
+        if waiting is not None:
+            waiting.title = title  # not sent yet: send only the latest title
+        else:
+            self._renames.append(_PendingRename(section, shown, title, list(self._saved_order)))
+        self._replace_episode(replace(shown, title=title))
+        self._pump_renames()
+
+    def _pump_renames(self) -> None:
+        if self._renaming is not None or not self._renames:
+            return
+        wait = self._next_edit_at - time.monotonic()
+        if wait > 0:
+            self._rename_timer.start(math.ceil(wait * 1000))
+            return
+        item = self._renames.pop(0)
+        self._renaming = item
+        order = list(self._saved_order) if item.section is self._section else item.saved_order
+
+        def runner(_log):
+            try:
+                return _guard_captcha(lambda: self.api().rename_episode(item.section, item.episode, item.title, order))
+            except EditTooFrequentError:
+                return _TOO_FREQUENT
 
         def done(result) -> None:
-            if result is _CAPTCHA:
-                self._replace_episode(old)
+            self._renaming = None
+            self._next_edit_at = time.monotonic() + RENAME_INTERVAL
+            if result is _TOO_FREQUENT and item.retries < len(RENAME_RETRY_WAITS):
+                self._next_edit_at = time.monotonic() + RENAME_RETRY_WAITS[item.retries]
+                item.retries += 1
+                self._renames.insert(0, item)
+            elif result is _TOO_FREQUENT:
+                self._undo_rename(item)
+                show_fluent_error(self, _t("B 站提示合集编辑过于频繁，请过一会儿再试。"))
+            elif result is _CAPTCHA:
+                self._undo_rename(item)
                 self._offer_web(_t("B 站要求先完成人机验证，请在创作中心网页完成这项操作。"))
+            self._pump_renames()
 
         def failed(message: str) -> None:
-            self._replace_episode(old)
+            self._renaming = None
+            self._next_edit_at = time.monotonic() + RENAME_INTERVAL
+            self._undo_rename(item)
             show_fluent_error(self, message)
+            self._pump_renames()
 
-        self.run(lambda _log: _guard_captcha(lambda: self.api().rename_episode(section, old, title, saved_order)),
-                 done, failed)
+        self.run(runner, done, failed)
+
+    def _undo_rename(self, item: "_PendingRename") -> None:
+        """Show the title from before a rename that did not go through, unless it was edited again."""
+
+        current = next((episode for episode in self._episodes if episode.id == item.episode.id), None)
+        if current is not None and current.title == item.title:
+            self._replace_episode(item.episode)
 
     def _replace_episode(self, episode: CollectionEpisode) -> None:
         """Put ``episode`` where the episode with its id is; gone (another section loaded) is fine."""
