@@ -373,14 +373,6 @@ class FrameStrip(QWidget):
             return
         x = self._x_of(self._position)
         box = QRectF(x - cell / 2, strip.top() - 2, cell, strip.height() + 4)
-        # Dim the thumbnails outside the box so the chosen moment stands out.
-        painter.save()
-        painter.setClipPath(clip)
-        painter.fillRect(QRectF(strip.left(), strip.top(), box.left() - strip.left(), strip.height()),
-                         QColor(0, 0, 0, 60))
-        painter.fillRect(QRectF(box.right(), strip.top(), strip.right() - box.right(), strip.height()),
-                         QColor(0, 0, 0, 60))
-        painter.restore()
         frame = box.adjusted(1.5, 1.5, -1.5, -1.5)
         painter.setBrush(Qt.BrushStyle.NoBrush)
         painter.setPen(QPen(QColor(0, 0, 0, 70), 5))  # a soft edge that keeps white visible on light frames

@@ -151,16 +151,19 @@ def run_publish(
 
 
 def grab_video_frame(video: Path, seconds: float, ffmpeg_dir: Path | None = None, *, height: int = 0) -> bytes:
-    """One JPEG frame of ``video`` at ``seconds``: full size for the cover, or ``height`` px tall."""
+    """One frame of ``video`` at ``seconds``: a full-size JPEG for the cover, or a ``height`` px tall
+    thumbnail (PNG, sharpened: a tenfold reduction otherwise looks soft)."""
 
     from krok_helper.ffmpeg import _build_subprocess_kwargs, find_tool
 
     # Thumbnails come at their final pixel height, scaled once with Lanczos so they stay crisp.
-    scale = f"scale=-2:{height}:flags=lanczos" if height else f"scale='min({COVER_MAX_WIDTH},iw)':-2"
+    scale = (f"scale=-2:{height}:flags=lanczos,unsharp=3:3:1.0" if height
+             else f"scale='min({COVER_MAX_WIDTH},iw)':-2")
+    output = ["-vcodec", "png"] if height else ["-vcodec", "mjpeg", "-q:v", "2"]
     command = [
         find_tool("ffmpeg", ffmpeg_dir), "-hide_banner", "-loglevel", "error",
         "-ss", f"{max(0.0, seconds):.3f}", "-i", str(video), "-frames:v", "1",
-        "-vf", scale, "-f", "image2pipe", "-vcodec", "mjpeg", "-q:v", "2" if not height else "3", "-",
+        "-vf", scale, "-f", "image2pipe", *output, "-",
     ]
     completed = subprocess.run(command, capture_output=True, timeout=60, **_build_subprocess_kwargs())
     if completed.returncode != 0 or not completed.stdout:
