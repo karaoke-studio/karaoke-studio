@@ -3096,6 +3096,23 @@ class SubtitleRenderWindow(QWidget):
         self._update_export_encoder_controls()
         self._refresh_export_format_label()
 
+    def _reset_export_run_display(self) -> None:
+        """Forget the previous project's export frame, progress and status."""
+        if self.is_busy() or getattr(self, "_benchmark_active", False):
+            return
+        self._export_preview_activity.set_desired(False)
+        self._export_pending_progress = None
+        self._export_pending_log = None
+        self._export_preview_mtime_ns = 0
+        self._cleanup_export_preview_dir()
+        self._export_monitor_view.clear_frame()
+        self._export_progress.setPaused(False)
+        self._export_progress.setError(False)
+        self._export_progress.setRange(0, 1)
+        self._export_progress.setValue(0)
+        show_status(self._export_status_label, "")
+        show_status(self._export_eta_label, "")
+
     def _confirm_discard_changes(self) -> bool:
         """有未保存改动时弹确认；返回 True 表示可以继续（已处理）。"""
         return self._project_command_controller.confirm_discard(
@@ -3148,6 +3165,7 @@ class SubtitleRenderWindow(QWidget):
         if applied is False:
             return False
         self._reset_export_settings_for_new_project()
+        self._reset_export_run_display()
         self._project_session.adopt_project_identity(
             path=None,
             disk_revision=None,

@@ -1597,6 +1597,10 @@ def test_window_open_edit_save_preserves_future_project_fields(
 def test_new_project_reuses_last_export_settings_and_keeps_fixed_directory(
     qapp, monkeypatch, tmp_path
 ):
+    from krok_helper.subtitle_render.engine.export.encoder_select import (
+        ENCODER_NVENC,
+    )
+
     win = _make_window(qapp, monkeypatch)
     fixed_dir = tmp_path / "fixed-exports"
     win._set_export_directory_settings(
@@ -1606,7 +1610,7 @@ def test_new_project_reuses_last_export_settings_and_keeps_fixed_directory(
     )
     win._export_name_edit.setText("旧项目输出")
     win._export_encoder_combo.setCurrentIndex(
-        win._export_encoder_combo.findData(mw.ENCODER_NVENC)
+        win._export_encoder_combo.findData(ENCODER_NVENC)
     )
     win._export_codec_combo.setCurrentIndex(
         win._export_codec_combo.findData(mw.CODEC_HEVC)
@@ -1625,7 +1629,7 @@ def test_new_project_reuses_last_export_settings_and_keeps_fixed_directory(
     assert win._export_dir_edit.text() == str(fixed_dir)
     assert win._export_name_edit.text() == "subtitle_render_yurika出力"
     assert win._export_auto_name == "subtitle_render_yurika出力"
-    assert win._export_encoder_combo.currentData() == mw.ENCODER_NVENC
+    assert win._export_encoder_combo.currentData() == ENCODER_NVENC
     assert win._export_codec_combo.currentData() == mw.CODEC_HEVC
     assert win._export_preset_combo.currentData() == "slow"
     assert win._export_crf_spin.value() == 27
@@ -1636,6 +1640,40 @@ def test_new_project_reuses_last_export_settings_and_keeps_fixed_directory(
     )
     assert win._export_fps_value() == 60
     assert win._project_dirty is False
+
+
+def test_new_project_clears_previous_export_frame_progress_and_status(
+    qapp, monkeypatch, tmp_path
+):
+    from PyQt6.QtGui import QImage
+
+    win = _make_window(qapp, monkeypatch)
+    frame = QImage(32, 18, QImage.Format.Format_RGB32)
+    frame.fill(0xFF336699)
+    win._export_monitor_view.set_frame(frame)
+    preview_dir = tmp_path / "old-export-preview"
+    preview_dir.mkdir()
+    win._export_preview_dir = preview_dir
+    win._export_preview_file = preview_dir / "frame.png"
+    win._export_progress.setRange(0, 400)
+    win._export_progress.setValue(37)
+    win._finish_render_cancelled("cancelled")
+    assert win._export_status_label.text() == "导出已停止，未完成文件已清理。"
+    assert win._export_eta_label.text() == "已停止"
+    win._project_dirty = False
+
+    win._new_project()
+
+    assert win._export_monitor_view._frame is None
+    assert win._export_monitor_view.text() == "准备开始导出"
+    assert (win._export_progress.minimum(), win._export_progress.maximum()) == (0, 1)
+    assert win._export_progress.value() == 0
+    assert not win._export_progress.isPaused()
+    assert not win._export_progress.isError()
+    assert win._export_status_label.text() == ""
+    assert win._export_eta_label.text() == ""
+    assert win._export_preview_file is None
+    assert not preview_dir.exists()
 
 
 def test_new_project_clears_old_source_video_export_directory(
