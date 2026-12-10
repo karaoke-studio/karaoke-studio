@@ -1,0 +1,124 @@
+name: Keep Build Caches Warm
+
+# GitHub 会删除 7 天内没被访问过的缓存。两次发版间隔超过一周时，Skia/Qt/MSVC 缓存
+# 会被清掉，下一次发版要从头编 Skia（Windows 约 8 分钟）。这里每周两次只查找缓存
+# （lookup-only，不下载内容），让它们的最后访问时间保持新鲜。
+#
+# 缓存的版本号由 path 字符串和平台压缩方式算出，所以下面的 path、key 与 runner
+# 必须和 release.yml 中对应的恢复步骤逐字一致；改了那边就同步改这里。
+# 查不到缓存时这里直接失败，方便发现缓存已丢失或两边配置走样。
+on:
+  schedule:
+    - cron: "17 3 * * 1,4"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    name: Windows caches
+    runs-on: windows-latest
+    steps:
+      - name: Checkout cache key files
+        uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            native/subtitle_renderer/skia.lock.json
+            scripts/skia_build/configuration.py
+          sparse-checkout-cone-mode: false
+
+      - name: Look up Skia dependencies
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/.cache/krok-helper/skia-deps
+          key: skia-m150-windows-x64-v2-${{ hashFiles('native/subtitle_renderer/skia.lock.json', 'scripts/skia_build/configuration.py') }}
+          lookup-only: true
+          fail-on-cache-miss: true
+
+      - name: Look up Qt SDK
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/AppData/Local/krok-helper/qt
+          key: qt-6.11.0-windows-msvc2022_64-qtbase-qtdeclarative-v1
+          lookup-only: true
+          fail-on-cache-miss: true
+
+      - name: Locate MSVC toolset for Skia
+        id: msvc
+        shell: powershell
+        run: |
+          $lock = Get-Content native/subtitle_renderer/skia.lock.json -Raw | ConvertFrom-Json
+          $version = $lock.toolchains.'windows-x64'.msvc
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $installPath = & $vswhere -latest -property installationPath
+          if (-not $installPath) { throw 'No Visual Studio installation found.' }
+          $dir = (Join-Path $installPath "VC\Tools\MSVC\$version") -replace '\\', '/'
+          [IO.File]::AppendAllText($env:GITHUB_OUTPUT, "version=$version`ndir=$dir`n")
+
+      - name: Look up MSVC toolset
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ${{ steps.msvc.outputs.dir }}/include
+            ${{ steps.msvc.outputs.dir }}/lib/x64
+            ${{ steps.msvc.outputs.dir }}/bin/Hostx64/x64
+          key: msvc-${{ steps.msvc.outputs.version }}-x64-skia-v1
+          lookup-only: true
+          fail-on-cache-miss: true
+
+  macos:
+    name: macOS caches
+    runs-on: macos-15
+    steps:
+      - name: Checkout cache key files
+        uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            native/subtitle_renderer/skia.lock.json
+            scripts/skia_build/configuration.py
+          sparse-checkout-cone-mode: false
+
+      - name: Look up Qt SDK
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/qt-krok
+          key: qt-6.11.0-macos-qtbase-qtdeclarative-v1
+          lookup-only: true
+          fail-on-cache-miss: true
+
+      - name: Look up Skia dependencies
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/.cache/krok-helper/skia-deps
+          key: skia-m150-macos-arm64-${{ hashFiles('native/subtitle_renderer/skia.lock.json', 'scripts/skia_build/configuration.py') }}
+          lookup-only: true
+          fail-on-cache-miss: true
+
+  linux:
+    name: Linux caches
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Checkout cache key files
+        uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            native/subtitle_renderer/skia.lock.json
+            scripts/skia_build/configuration.py
+          sparse-checkout-cone-mode: false
+
+      - name: Look up Qt SDK
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/qt-krok
+          key: qt-6.11.0-linux-qtbase-qtdeclarative-icu-v2
+          lookup-only: true
+          fail-on-cache-miss: true
+
+      - name: Look up Skia dependencies
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/.cache/krok-helper/skia-deps
+          key: skia-m150-linux-x64-${{ hashFiles('native/subtitle_renderer/skia.lock.json', 'scripts/skia_build/configuration.py') }}
+          lookup-only: true
+          fail-on-cache-miss: true
