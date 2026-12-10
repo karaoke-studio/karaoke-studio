@@ -326,6 +326,21 @@ jobs:
           path: ~/.cache/krok-helper/skia-deps
           key: skia-m150-macos-arm64-${{ hashFiles('native/subtitle_renderer/skia.lock.json', 'scripts/skia_build/configuration.py') }}
 
+      # Runner 镜像更新后，Xcode SDK 头文件的修改时间会晚于缓存里的 Skia 产物，ninja 因此整体重编
+      # （1655 个目标，约 6.5 分钟），而命中缓存时不会回存，之后每次构建都要重编。缓存键含
+      # skia.lock.json（固定 Xcode 版本），同一 Xcode 的 SDK 内容不变，所以把恢复的产物统一刷新到
+      # 同一时刻，再用 ninja -t restat 同步构建日志里的时间（ninja 也会比对日志时间）。编译命令变化
+      # 时 ninja 仍按命令哈希照常重编。
+      - name: Refresh restored Skia build timestamps
+        if: steps.skia-cache.outputs.cache-hit == 'true'
+        run: |
+          out="$HOME/.cache/krok-helper/skia-deps/out/macos-arm64-metal"
+          if [ -f "$out/.ninja_log" ]; then
+            stamp=$(date +%Y%m%d%H%M.%S)
+            find "$out" -type f -exec touch -t "$stamp" {} +
+            "$HOME/.cache/krok-helper/skia-deps/tools/ninja" -C "$out" -t restat
+          fi
+
       - name: Build macOS package
         env:
           # skia.lock.json pins the Xcode used for the Skia sidecar.
