@@ -334,7 +334,7 @@ class ProjectFolderPanel(QWidget):
         active = self._folder.active_dir()
         if active is None:
             self.name_label.setText(_t("未设置作品文件夹"))
-            self.path_label.setText(_t("各步按原来的位置打开和保存。新建或打开一个文件夹后，下载、音视频处理、字幕视频和混流都会默认放在里面。"))
+            self.path_label.setText(_t("各步按原来的位置打开和保存。新建或打开一个文件夹后，下载、音视频处理、打轴、字幕视频和混流都会默认放在里面。"))
             self.path_label.setToolTip("")
         else:
             self.name_label.setText(active.name or str(active))

@@ -232,3 +232,27 @@ def test_new_subtitle_project_saves_into_project_folder(tmp_path):
         str(media.parent / f"song{suffix}"),
         str(saved),
     ]
+
+
+def test_lyrics_timing_provider_follows_folder_and_unify_switch(tmp_path):
+    from krok_helper.project_folder import lyrics_timing_dir_provider
+
+    install_project_folder(SimpleNamespace(project_folder={"root": str(tmp_path)}), None)
+    folder = current_project_folder()
+    assert lyrics_timing_dir_provider("open") is None
+    assert lyrics_timing_dir_provider("export") is None
+
+    created = folder.create("Song")
+    switched: list[int] = []
+    folder.folder_switched.connect(lambda: switched.append(1))
+    assert lyrics_timing_dir_provider("open") == str(created)
+    assert lyrics_timing_dir_provider("save") == str(created)
+    assert lyrics_timing_dir_provider("export") == str(created)
+
+    folder.remember_manual_output("download", tmp_path)
+    assert switched == []
+
+    folder.set_unify_output(False)
+    assert lyrics_timing_dir_provider("open") == str(created)
+    assert lyrics_timing_dir_provider("export") is None
+    assert switched == [1]

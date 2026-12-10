@@ -92,9 +92,9 @@
       "No project folder",
       "作品フォルダー未設定"
     ],
-    "各步按原来的位置打开和保存。新建或打开一个文件夹后，下载、音视频处理、字幕视频和混流都会默认放在里面。": [
-      "Each step opens and saves files where it always has. Create or open a folder to keep downloads, audio processing, subtitle videos and muxed videos in it by default.",
-      "各ステップは従来どおりの場所で開いて保存します。フォルダーを作成するか開くと、ダウンロード・音声処理・字幕動画・多重化の出力が既定でそこに保存されます。"
+    "各步按原来的位置打开和保存。新建或打开一个文件夹后，下载、音视频处理、打轴、字幕视频和混流都会默认放在里面。": [
+      "Each step opens and saves files where it always has. Create or open a folder to keep downloads, audio processing, timing, subtitle videos and muxed videos in it by default.",
+      "各ステップは従来どおりの場所で開いて保存します。フォルダーを作成するか開くと、ダウンロード・音声処理・歌詞タイミング・字幕動画・多重化の出力が既定でそこに保存されます。"
     ],
     "作品文件夹：{path}": [
       "Project folder: {path}",

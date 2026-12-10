@@ -1124,6 +1124,7 @@ class KrokHelperQtApp(QMainWindow):
         from strange_uta_game.frontend.main_window import MainWindow as LyricsTimingMainWindow
 
         lyrics_timing_settings = KrokHelperSettingsBridge(self.settings, self._save_all_settings)
+        from krok_helper.project_folder import lyrics_timing_dir_provider
         self.lyrics_timing_settings_bridge = lyrics_timing_settings
         self._report_startup(54, "正在初始化 AI 打轴服务")
         ai_timing_host = self._build_ai_timing_host()
@@ -1132,7 +1133,9 @@ class KrokHelperQtApp(QMainWindow):
             parent=self.page_stack,
             settings_provider=lyrics_timing_settings,
             ai_timing_host=ai_timing_host,
+            host_dir_provider=lyrics_timing_dir_provider,
         )
+        self.project_folder.folder_switched.connect(self.lyrics_timing_page.notify_host_dirs_changed)
         if sys.platform == "darwin":
             from krok_helper.audio_processing.separation.studio_ai import install_editor_adapter
 

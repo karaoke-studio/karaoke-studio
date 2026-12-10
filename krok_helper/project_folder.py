@@ -86,6 +86,8 @@ class ProjectFolderState(QObject):
     """当前作品文件夹的唯一来源；``changed`` 在作品文件夹或其设置变化时发出。"""
 
     changed = Signal()
+    #: 只在作品文件夹本身或「统一输出」开关变化时发出（手动输出选择不触发）。
+    folder_switched = Signal()
 
     def __init__(
         self,
@@ -161,6 +163,7 @@ class ProjectFolderState(QObject):
             self._data[RECENT_KEY] = [str(target), *others][:MAX_RECENT]
         self._persist()
         self.changed.emit()
+        self.folder_switched.emit()
 
     def clear(self) -> None:
         self.set_active(None)
@@ -182,6 +185,7 @@ class ProjectFolderState(QObject):
         self._data[UNIFY_OUTPUT_KEY] = bool(enabled)
         self._persist()
         self.changed.emit()
+        self.folder_switched.emit()
 
     def forget_recent(self, path: Path | str) -> None:
         target = Path(str(path))
@@ -273,6 +277,24 @@ class ProjectFolderState(QObject):
 
     def manual_output(self, key: str) -> Path | None:
         return self._manual_outputs.get(key)
+
+
+#: 第 4 步（嵌入的 SUG）导出时作品文件夹用的输出键。
+LYRICS_TIMING_OUTPUT_KEY = "lyrics_timing"
+
+
+def lyrics_timing_dir_provider(purpose: str) -> str | None:
+    """交给嵌入的 SUG 的宿主目录（见 SUG docs/EMBEDDING.md §4.1）。
+
+    打开、保存对话框从作品文件夹开始；导出预填路径与其他步骤的输出一样
+    受「统一输出」开关控制。没有作品文件夹时返回 ``None``，SUG 按原逻辑走。
+    """
+    folder = current_project_folder()
+    if purpose == "export":
+        path = folder.output_dir(LYRICS_TIMING_OUTPUT_KEY)
+    else:
+        path = folder.active_dir()
+    return str(path) if path is not None else None
 
 
 _project_folder: ProjectFolderState | None = None
