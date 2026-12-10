@@ -2576,6 +2576,8 @@ class SubtitleRenderWindow(QWidget):
         self._project_document.remember_project_data_snapshot(preserved_snapshot)
         # 项目内容整体替换，旧的样式/轨道撤销记录全部失效
         self._clear_undo_history()
+        # 上一个工程的导出预览帧、进度与状态也随之作废（新建/打开/导入/恢复同口径）。
+        self._reset_export_run_display()
         yield 15, render_text("恢复样式与字体")
         # 1) 样式 / 屏幕 / 配色方案
         self._assert_project_generation(generation)
@@ -3165,7 +3167,6 @@ class SubtitleRenderWindow(QWidget):
         if applied is False:
             return False
         self._reset_export_settings_for_new_project()
-        self._reset_export_run_display()
         self._project_session.adopt_project_identity(
             path=None,
             disk_revision=None,

@@ -1642,8 +1642,9 @@ def test_new_project_reuses_last_export_settings_and_keeps_fixed_directory(
     assert win._project_dirty is False
 
 
-def test_new_project_clears_previous_export_frame_progress_and_status(
-    qapp, monkeypatch, tmp_path
+@pytest.mark.parametrize("action", ["new", "open"])
+def test_project_switch_clears_previous_export_frame_progress_and_status(
+    qapp, monkeypatch, tmp_path, action
 ):
     from PyQt6.QtGui import QImage
 
@@ -1662,7 +1663,12 @@ def test_new_project_clears_previous_export_frame_progress_and_status(
     assert win._export_eta_label.text() == "已停止"
     win._project_dirty = False
 
-    win._new_project()
+    if action == "new":
+        assert win._new_project()
+    else:
+        project = tmp_path / "other.yurika"
+        save_render_project(project, {})
+        assert win._open_project_path(project, confirm_discard=False)
 
     assert win._export_monitor_view._frame is None
     assert win._export_monitor_view.text() == "准备开始导出"
