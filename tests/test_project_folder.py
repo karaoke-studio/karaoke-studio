@@ -45,7 +45,7 @@ def test_create_sanitizes_name_avoids_collisions_and_persists(tmp_path):
     assert second.name == "A／B： ＂Live＂ ver (2)"
 
     assert state.active_dir() == second
-    assert settings.project_folder["active"] == str(second)
+    assert "active" not in settings.project_folder
     assert settings.project_folder["recent"][:2] == [str(second), str(first)]
     assert saves and changes
 
@@ -146,15 +146,36 @@ def test_settings_round_trip_keeps_namespace():
     assert AppSettings().project_folder == {}
 
 
-def test_install_shares_one_instance_and_reads_saved_state(tmp_path):
+def test_install_shares_one_instance_and_starts_without_project_folder(tmp_path):
     folder = tmp_path / "song"
     folder.mkdir()
-    settings = SimpleNamespace(project_folder={"active": str(folder)})
+    root = tmp_path / "songs"
+    settings = SimpleNamespace(project_folder={
+        "root": str(root),
+        "active": str(folder),  # 旧版本存下的当前作品文件夹
+        "recent": [str(folder)],
+        "unify_output": False,
+    })
 
     installed = install_project_folder(settings, None)
 
     assert current_project_folder() is installed
-    assert installed.active_dir() == folder
+    assert installed.active_dir() is None
+    assert installed.root_dir() == root
+    assert installed.recent_dirs() == [folder]
+    assert not installed.unify_output()
+
+
+def test_project_folder_is_not_restored_after_restart(tmp_path):
+    state, settings, _saves = _state(tmp_path)
+    folder = state.create("Song")
+    state.set_root_dir(tmp_path / "elsewhere")
+
+    restarted = ProjectFolderState(settings, None)
+
+    assert restarted.active_dir() is None
+    assert restarted.root_dir() == tmp_path / "elsewhere"
+    assert restarted.recent_dirs() == [folder]
 
 
 def test_output_card_keeps_own_setting_while_project_folder_shows(tmp_path, monkeypatch):

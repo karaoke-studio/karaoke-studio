@@ -12,7 +12,8 @@
 记在内存里，切换或关闭作品文件夹时清空，不写回任何全局设置。
 
 持久化在 settings.json 的 ``project_folder`` 命名空间：``root``（新建位置）、
-``active``（当前作品文件夹）、``recent``（最近使用）与 ``unify_output``。
+``recent``（最近使用）与 ``unify_output``。当前作品文件夹只在本次运行内有效，
+每次启动都从没有作品文件夹开始；旧版本存下的 ``active`` 在读取时丢弃。
 """
 
 from __future__ import annotations
@@ -29,7 +30,8 @@ log = logging.getLogger(__name__)
 
 FOLDER_NAMESPACE = "project_folder"
 ROOT_KEY = "root"
-ACTIVE_KEY = "active"
+#: 旧版本把当前作品文件夹存在这个键里；现在只在读取时清掉它。
+LEGACY_ACTIVE_KEY = "active"
 RECENT_KEY = "recent"
 UNIFY_OUTPUT_KEY = "unify_output"
 MAX_RECENT = 10
@@ -99,6 +101,7 @@ class ProjectFolderState(QObject):
         self._settings = settings
         self._save = save
         self._data: dict = {}
+        self._active: Path | None = None
         self._manual_outputs: dict[str, Path] = {}
         self._load()
 
@@ -107,6 +110,8 @@ class ProjectFolderState(QObject):
     def _load(self) -> None:
         raw = getattr(self._settings, FOLDER_NAMESPACE, None) if self._settings is not None else None
         self._data = dict(raw) if isinstance(raw, dict) else {}
+        # 每次启动都从没有作品文件夹开始；下次落盘时旧键随之消失。
+        self._data.pop(LEGACY_ACTIVE_KEY, None)
 
     def _persist(self) -> None:
         if self._settings is not None:
@@ -123,8 +128,8 @@ class ProjectFolderState(QObject):
     # ------------------------------------------------------------------ state
 
     def active_dir(self) -> Path | None:
-        """当前作品文件夹；未设置或已被删除时返回 ``None``。"""
-        return _existing_dir(self._data.get(ACTIVE_KEY))
+        """当前作品文件夹（只在本次运行内有效）；未设置或已被删除时返回 ``None``。"""
+        return _existing_dir(self._active)
 
     def root_dir(self) -> Path:
         """新建作品文件夹的位置（可能尚不存在，新建时再创建）。"""
@@ -150,15 +155,13 @@ class ProjectFolderState(QObject):
     def set_active(self, path: Path | str | None) -> None:
         target = _existing_dir(path) if path else None
         current = self.active_dir()
-        if target is None and current is None and not self._data.get(ACTIVE_KEY):
+        if target is None and current is None and self._active is None:
             return
         if target is not None and current is not None and _same_path(target, current):
             return
         self._manual_outputs.clear()
-        if target is None:
-            self._data.pop(ACTIVE_KEY, None)
-        else:
-            self._data[ACTIVE_KEY] = str(target)
+        self._active = target
+        if target is not None:
             others = [str(item) for item in self.recent_dirs() if not _same_path(item, target)]
             self._data[RECENT_KEY] = [str(target), *others][:MAX_RECENT]
         self._persist()
