@@ -157,20 +157,21 @@ std::array<sk_sp<SkShader>, 3> PreparedWipeGroup::layerShaders(const SkCanvas& c
 }
 
 std::array<sk_sp<SkShader>, 3> PreparedWipeGroup::cellShaders(const SkCanvas& canvas, std::size_t index,
-                                                              bool after, int timeMs) const {
+                                                              bool after, int timeMs, const SkMatrix* pose) const {
     if (index >= cellPaints_.size()) return layerShaders(canvas, after, timeMs);
     const auto& paint = cellPaints_[index];
     const auto fallback = layerShaders(canvas, after, timeMs);
     const auto pick = [&](const ImageFill& image, const MaterialPaint& material,
-                          const sk_sp<SkShader>& gradient, const sk_sp<SkShader>& base) {
+                          const sk_sp<SkShader>& gradient, const sk_sp<SkShader>& base, int layer) {
         if (image) return image.shaderAt(canvas.getTotalMatrix());
-        if (material) return material.shaderAt(timeMs);
-        return gradient ? gradient : base;
+        const bool glyph = paint.glyphSpace[layer][after];
+        if (material) return poseGlyphShader(material.shaderAt(timeMs), glyph, pose);
+        return gradient ? poseGlyphShader(gradient, glyph, pose) : base;
     };
     return {
-        pick(paint.images.outer[after], paint.materials.outer[after], paint.outerGradients[after], fallback[0]),
-        pick(paint.images.outline[after], paint.materials.outline[after], paint.outlineGradients[after], fallback[1]),
-        pick(paint.images.body[after], paint.materials.body[after], paint.gradients[after], fallback[2]),
+        pick(paint.images.outer[after], paint.materials.outer[after], paint.outerGradients[after], fallback[0], 0),
+        pick(paint.images.outline[after], paint.materials.outline[after], paint.outlineGradients[after], fallback[1], 1),
+        pick(paint.images.body[after], paint.materials.body[after], paint.gradients[after], fallback[2], 2),
     };
 }
 
@@ -180,6 +181,7 @@ void PreparedWipeGroup::drawSinging(SkCanvas& canvas, int timeMs, const SingingS
     SkPaint paint;
     paint.setAntiAlias(true);
     std::vector<std::optional<ResolvedCell>> animated(cells_.size());
+    std::vector<SkMatrix> poses(cells_.size(), SkMatrix::I());
     float exitOpacity = 1.f;
     for (std::size_t index = 0; index < cells_.size(); ++index) {
         const auto& cell = cells_[index];
@@ -188,6 +190,7 @@ void PreparedWipeGroup::drawSinging(SkCanvas& canvas, int timeMs, const SingingS
         exitOpacity = transform.opacity;
         if (exitOpacity <= 0.f) return;
         animated[index] = posedUnit(cell, transform);
+        if (animated[index]) poses[index] = transform.matrix;
     }
     for (bool after : {false, true}) {
         if (after && !afterVisible) break;
@@ -208,7 +211,7 @@ void PreparedWipeGroup::drawSinging(SkCanvas& canvas, int timeMs, const SingingS
                 clipViewportWipe(canvas, clip, viewportHeight);
             }
             paintRubyCell(canvas, paint, cell, after, opacity * exitOpacity,
-                          cellPaints_.empty() ? shaders : cellShaders(canvas, index, after, timeMs));
+                          cellPaints_.empty() ? shaders : cellShaders(canvas, index, after, timeMs, &poses[index]));
             drawStrokeFlash(canvas, cell.path, timeMs - cell.startMs, cell.strokeFlashWidth,
                             opacity * exitOpacity * cell.strokeFlashStrength, cell.strokeFlashColor);
         }
@@ -412,15 +415,18 @@ void PreparedWipeGroup::draw(SkCanvas& canvas, int timeMs, const SingingScale& s
         const auto shaders = layerShaders(canvas, after, timeMs);
         for (std::size_t index = 0; index < cells_.size(); ++index) {
             const auto& cell = cells_[index];
-            const auto cellShader = cellPaints_.empty() ? shaders : cellShaders(canvas, index, after, timeMs);
             const auto singing = scale.at(timeMs, cell.startMs, cell.endMs, cell.pivot);
             if (pose.isIdentity()) {
                 const auto posed = posedUnit(cell, singing);
+                const auto cellShader = cellPaints_.empty() ? shaders
+                    : cellShaders(canvas, index, after, timeMs, posed ? &singing.matrix : nullptr);
                 paintRubyCell(canvas, paint, posed ? *posed : cell, after, opacity, cellShader);
                 drawStrokeFlash(canvas, (posed ? *posed : cell).path, timeMs - cell.startMs, cell.strokeFlashWidth,
                                 opacity * cell.strokeFlashStrength, cell.strokeFlashColor);
             } else {
-                const auto posed = posedUnit(cell, {opacity, unitPose(cell, pose, ownerPivot), true});
+                const auto unit = unitPose(cell, pose, ownerPivot);
+                const auto posed = posedUnit(cell, {opacity, unit, true});
+                const auto cellShader = cellPaints_.empty() ? shaders : cellShaders(canvas, index, after, timeMs, &unit);
                 paintRubyCell(canvas, paint, *posed, after, opacity, cellShader);
                 drawStrokeFlash(canvas, (*posed).path, timeMs - cell.startMs, cell.strokeFlashWidth,
                                 opacity * cell.strokeFlashStrength, cell.strokeFlashColor);

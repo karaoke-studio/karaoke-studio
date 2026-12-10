@@ -47,5 +47,14 @@ struct BodyPaint {
     LineMaterialFills materials;
     std::array<sk_sp<SkShader>, 2> outlineGradients, outerGradients;
     ScanlineGradients scanlineGradients;
+    // Slots laid out over the cell's own unposed ink ([outer, outline, body][phase],
+    // scanline by its layer), not over the line or canvas: they move with a posed glyph.
+    std::array<std::array<bool, 2>, 3> glyphSpace{};
+    std::array<std::array<bool, 2>, 3> glyphScanline{};
 };
+
+// A glyph-space shader follows the cell's pose; line and canvas paint stays put.
+inline sk_sp<SkShader> poseGlyphShader(sk_sp<SkShader> shader, bool glyphSpace, const SkMatrix* pose) {
+    return shader && glyphSpace && pose && !pose->isIdentity() ? shader->makeWithLocalMatrix(*pose) : shader;
+}
 }

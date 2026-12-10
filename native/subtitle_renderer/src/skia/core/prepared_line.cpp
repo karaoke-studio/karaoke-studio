@@ -425,7 +425,8 @@ void PreparedScene::drawLine(SkCanvas& canvas, const Line& line, int tMs, bool t
             featherHalf = std::clamp(std::min({requestedHalf, distStart, distEnd}), 0.f, requestedHalf);
         }
     }
-    const auto drawCell = [&](std::size_t index, Layer layer, const PhaseShaders& shaders) {
+    using PhaseFlags = std::array<bool, 2>;
+    const auto drawCell = [&](std::size_t index, Layer layer, const PhaseShaders& shaders, const PhaseFlags& glyph) {
         const auto& cell = line.cells[index];
         if (cell.bitmap) {
             if (layer == Layer::Body) drawBitmapGuide(index);
@@ -461,7 +462,9 @@ void PreparedScene::drawLine(SkCanvas& canvas, const Line& line, int tMs, bool t
                     canvas.clipPath(inner, SkClipOp::kDifference, true);
                 }
             }
-            const auto& shader = shaders[sung];
+            // A posed glyph carries the paint laid out over its own ink.
+            const auto shader = animatedInk ? poseGlyphShader(shaders[sung], glyph[sung], &transform.matrix)
+                                            : shaders[sung];
             paint.setShader(shader);
             paint.setColor(shader ? SK_ColorWHITE : drawOutline ? (sung ? stroke->after : stroke->before)
                                                                : (sung ? cell.after : cell.before));
@@ -568,8 +571,10 @@ void PreparedScene::drawLine(SkCanvas& canvas, const Line& line, int tMs, bool t
                 shaders[phase] = materials[phase].shaderAt(tMs);
         }
         std::vector<PhaseShaders> roles;
+        std::vector<PhaseFlags> roleGlyph;
         if (!line.roleBodyPaints.empty()) {
             roles.reserve(line.roleBodyPaints.size());
+            roleGlyph.reserve(line.roleBodyPaints.size());
             for (const auto& paint : line.roleBodyPaints) {
                 auto pair = layer == Layer::Body ? paint.gradients
                     : layer == Layer::Outline ? paint.outlineGradients : paint.outerGradients;
@@ -577,18 +582,23 @@ void PreparedScene::drawLine(SkCanvas& canvas, const Line& line, int tMs, bool t
                     : layer == Layer::Outline ? paint.images.outline : paint.images.outer;
                 const auto& roleMaterials = layer == Layer::Body ? paint.materials.body
                     : layer == Layer::Outline ? paint.materials.outline : paint.materials.outer;
+                auto glyph = paint.glyphSpace[std::size_t(layer)];
                 for (std::size_t phase = 0; phase < pair.size(); ++phase) {
-                    if (roleImages[phase])
+                    if (roleImages[phase]) {
                         pair[phase] = roleImages[phase].shaderAt(canvas.getTotalMatrix());
-                    else if (roleMaterials[phase])
+                        glyph[phase] = false; // Image tiles stay on the device grid.
+                    } else if (roleMaterials[phase]) {
                         pair[phase] = roleMaterials[phase].shaderAt(tMs);
+                    }
                 }
                 roles.push_back(std::move(pair));
+                roleGlyph.push_back(glyph);
             }
         }
         inPhaseOrder([&](std::size_t index, Phase) {
             const int paint = line.cells[index].bodyPaintIndex;
-            drawCell(index, layer, roles.empty() || paint < 0 ? shaders : roles[paint]);
+            if (roles.empty() || paint < 0) drawCell(index, layer, shaders, {});
+            else drawCell(index, layer, roles[paint], roleGlyph[paint]);
         });
     };
     if (!line.particles.empty())
@@ -887,13 +897,15 @@ void PreparedScene::drawLine(SkCanvas& canvas, const Line& line, int tMs, bool t
     drawGlyphPaint();
     // The GPU repaints the sweeping cells after the body.
     const float scanlineAlpha = line.scanline.alphaAt(tMs);
-    const auto scanlineShader = [&](const auto& cell, int layer, bool after) -> sk_sp<SkShader> {
+    const auto scanlineShader = [&](const auto& cell, const State& state, int layer, bool after) -> sk_sp<SkShader> {
         // Follow the active paint of this role/glyph, including its gradient domain.
         // The solid color stored beside a gradient is an inactive editor value.
-        return cell.bodyPaintIndex >= 0
-            && line.scanline.paint.mode != ScanlineColorMode::Color
-            ? line.roleBodyPaints[cell.bodyPaintIndex].scanlineGradients[layer][after]
-            : line.scanline.gradients[layer][after];
+        if (cell.bodyPaintIndex < 0 || line.scanline.paint.mode == ScanlineColorMode::Color)
+            return line.scanline.gradients[layer][after];
+        const auto& paint = line.roleBodyPaints[cell.bodyPaintIndex];
+        // A posed glyph path carries its own glyph-space gradient; a canvas-posed one already does.
+        return poseGlyphShader(paint.scanlineGradients[layer][after], paint.glyphScanline[layer][after],
+                               state.animatedInk ? &state.transform.matrix : nullptr);
     };
     if (utopia) {
         line.scanline.drawPosed(canvas, line.cells, tMs, line.inkStart,
@@ -912,7 +924,7 @@ void PreparedScene::drawLine(SkCanvas& canvas, const Line& line, int tMs, bool t
                     if (layer == 0 && cell.outline) canvas.clipPath(cell.outline->path, SkClipOp::kDifference, true);
                 }
                 const int source = line.scanline.paint.sourceLayer(layer);
-                const auto shader = scanlineShader(cell, source, after);
+                const auto shader = scanlineShader(cell, state, source, after);
                 paint.setShader(shader);
                 paint.setColor(shader ? SK_ColorWHITE
                     : source < 2 ? line.scanline.paint.shade(stroke->before, stroke->after, after)
@@ -949,7 +961,7 @@ void PreparedScene::drawLine(SkCanvas& canvas, const Line& line, int tMs, bool t
         const auto& body = state.animatedInk ? *state.animatedInk : cell.path;
         const auto setPaint = [&](int layer, std::uint32_t before, std::uint32_t after) {
             const int source = line.scanline.paint.sourceLayer(layer);
-            const auto shader = scanlineShader(cell, source, sung);
+            const auto shader = scanlineShader(cell, state, source, sung);
             paint.setShader(shader);
             paint.setColor(shader ? SK_ColorWHITE
                 : source < 2 ? line.scanline.paint.shade(before, after, sung)

@@ -973,6 +973,8 @@ void solidUndecodableDecorationImages(RenderScene& scene) {
                         };
                         cellPaint.materials.body[0] = cellMaterial(style.beforeFillPaint, prepared.materials.body[0]);
                         cellPaint.materials.body[1] = cellMaterial(style.afterFillPaint, prepared.materials.body[1]);
+                        cellPaint.glyphSpace[2] = {isGlyphDomain(style.beforeFillPaint),
+                                                   isGlyphDomain(style.afterFillPaint)};
                         if (primaryOutline) {
                             cellPaint.outlineGradients = {
                                 cellShader(style.beforeStrokePaint, prepared.beforeOutlineGradient),
@@ -982,6 +984,8 @@ void solidUndecodableDecorationImages(RenderScene& scene) {
                                 style.beforeStrokePaint, prepared.materials.outline[0]);
                             cellPaint.materials.outline[1] = cellMaterial(
                                 style.afterStrokePaint, prepared.materials.outline[1]);
+                            cellPaint.glyphSpace[1] = {isGlyphDomain(style.beforeStrokePaint),
+                                                       isGlyphDomain(style.afterStrokePaint)};
                         }
                         if (secondaryOutline) {
                             cellPaint.outerGradients = {
@@ -992,6 +996,8 @@ void solidUndecodableDecorationImages(RenderScene& scene) {
                                 style.beforeStroke2Paint, prepared.materials.outer[0]);
                             cellPaint.materials.outer[1] = cellMaterial(
                                 style.afterStroke2Paint, prepared.materials.outer[1]);
+                            cellPaint.glyphSpace[0] = {isGlyphDomain(style.beforeStroke2Paint),
+                                                       isGlyphDomain(style.afterStroke2Paint)};
                         }
                         cell.bodyPaintIndex = int(prepared.roleBodyPaints.size());
                         if (prepared.scanline.enabled)
@@ -1003,6 +1009,7 @@ void solidUndecodableDecorationImages(RenderScene& scene) {
                                     const auto& domain = isGlyphGradient(*paint) ? cellInk : ink;
                                     cellPaint.scanlineGradients[layer][phase] = ::subtitle::skia::scanlineGradient(
                                         *paint, domain, pad, prepared.scanline.paint, canvasBounds);
+                                    cellPaint.glyphScanline[layer][phase] = isGlyphGradient(*paint);
                                 }
                         prepared.roleBodyPaints.push_back(std::move(cellPaint));
                     }

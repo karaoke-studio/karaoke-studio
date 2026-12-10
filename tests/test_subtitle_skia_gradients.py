@@ -14,6 +14,7 @@ from test_subtitle_skia_reverse import source as clock_source
 from test_subtitle_skia_outline_ruby import annotated, mixed, pages, prepared_source, reading, source, upper_ir
 from krok_helper.subtitle_render.domain.models import LineAnimationOverride
 from krok_helper.subtitle_render.domain.paint import PaintFill
+from krok_helper.subtitle_render.domain.timing import TimingChar
 from krok_helper.subtitle_render.native.sidecar import NativeRendererError
 from skia_reference import SkiaRasterReference
 from krok_helper.subtitle_render.native.skia_backend import SkiaRendererProcess
@@ -713,3 +714,44 @@ def test_skia_ruby_whole_line_vs_glyph_and_multi_role_isolation(binary, reading)
 
 
 
+
+
+def _spot_in_ink_box(frame):
+    """The bright spot's centroid as a fraction of the glyph's own ink box."""
+    rgb = premultiplied(frame)[..., :3]
+    ink = frame[..., 3] > 200
+    spot = ink & (rgb.min(axis=2) > 200)
+    assert ink.any() and spot.any(), 'the spot must lie on the glyph'
+    ys, xs = np.nonzero(ink)
+    left, top, width, height = xs.min(), ys.min(), xs.max() - xs.min() + 1, ys.max() - ys.min() + 1
+    sy, sx = np.nonzero(spot)
+    return np.array([(sx.mean() - left) / width, (sy.mean() - top) / height]), np.array([width, height])
+
+
+@pytest.mark.parametrize('target', ['gpu', 'raster'])
+@pytest.mark.parametrize('layer', ['text', 'stroke'])
+def test_glyph_space_gradient_moves_with_utopia_scaled_glyph(binary, project, target, layer):
+    # A glyph-space paint is laid out over the glyph's own ink: while utopia
+    # scales the glyph, its off-centre radial spot stays on the same part of it.
+    # The outline ring lies outside the body: its spot reaches the glyph's edge.
+    reach = 25 if layer == 'text' else 45
+    spot = PaintFill(mode='gradient_radial', gradient_space='glyph', radial_center_x_pct=30.0,
+                     radial_center_y_pct=30.0, radial_radius_x_pct=60.0, radial_radius_y_pct=60.0,
+                     gradient_stops=[(0, '#FFFFFF'), (reach, '#FFFFFF'), (reach + 2, '#0022FF'), (100, '#0022FF')])
+    plain = PaintFill(color='#0022FF')
+    track, style = _style_with_text_fill(project, plain, stroke_width_px=12 if layer == 'stroke' else 0)
+    colors = style.karaoke_colors
+    colors = replace(colors, before=replace(colors.before, **{layer: spot}),
+                     after=replace(colors.after, **{layer: spot}))
+    line = replace(track.lines[0], chars=[TimingChar('字', 200)], end_ms=1800)
+    style = replace(style, karaoke_colors=colors, karaoke_anim='utopia', decoration_kind='none')
+    ir = ir_for(binary, (replace(track, lines=[line]), style))
+    with SkiaRendererProcess(binary, selection=selection(target)) as process:
+        configure(process, ir)
+        (rest, scaled), _ = collect(process, [100, 300])
+    rest_spot, rest_size = _spot_in_ink_box(rest)
+    scaled_spot, scaled_size = _spot_in_ink_box(scaled)
+    assert (scaled_size / rest_size).min() > 1.08, 'the sampled frame must be scaled'
+    # A posed outline keeps its pixel width, so its ring is not exactly similar.
+    tolerance = 0.02 if layer == 'text' else 0.04
+    assert np.abs(scaled_spot - rest_spot).max() < tolerance, (rest_spot, scaled_spot)

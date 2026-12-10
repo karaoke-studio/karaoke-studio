@@ -70,6 +70,8 @@ private:
     float wipeFeather_ = 0.f;
     // Outer outline, primary outline and fill shaders of one phase.
     std::array<sk_sp<SkShader>, 3> layerShaders(const SkCanvas&, bool after, int timeMs) const;
-    std::array<sk_sp<SkShader>, 3> cellShaders(const SkCanvas&, std::size_t index, bool after, int timeMs) const;
+    // pose: the unit's posed-path matrix, carried by its glyph-space paint.
+    std::array<sk_sp<SkShader>, 3> cellShaders(const SkCanvas&, std::size_t index, bool after, int timeMs,
+                                               const SkMatrix* pose = nullptr) const;
 };
 }

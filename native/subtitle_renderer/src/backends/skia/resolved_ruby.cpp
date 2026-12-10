@@ -952,6 +952,19 @@ std::vector<::subtitle::skia::ResolvedRubyGroup> resolvedSkiaRubyGroups(
                             if (isGlyphMat(*stroke2Paints[1]))
                                 cellPaint.materials.outer[1] = ::subtitle::skia::surfaceMaterial(*stroke2Paints[1], cellInk, scene.layoutReferenceScale);
                         }
+                        // Every slot set above is laid out over this unit's own ink.
+                        const auto glyphSlot = [](const sk_sp<SkShader>& gradient,
+                                                  const ::subtitle::skia::MaterialPaint& material) {
+                            return bool(gradient) || bool(material);
+                        };
+                        for (int phase = 0; phase < 2; ++phase) {
+                            cellPaint.glyphSpace[0][phase] = glyphSlot(cellPaint.outerGradients[phase],
+                                                                       cellPaint.materials.outer[phase]);
+                            cellPaint.glyphSpace[1][phase] = glyphSlot(cellPaint.outlineGradients[phase],
+                                                                       cellPaint.materials.outline[phase]);
+                            cellPaint.glyphSpace[2][phase] = glyphSlot(cellPaint.gradients[phase],
+                                                                       cellPaint.materials.body[phase]);
+                        }
                     }
                 }
                 grp.cellPaints.push_back(std::move(cellPaint));
