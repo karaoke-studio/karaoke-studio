@@ -378,7 +378,7 @@ def test_video_download_update_labels_identify_each_operation() -> None:
 
 def test_update_handoff_is_blocked_while_task_is_running(monkeypatch) -> None:
     notices: list[str] = []
-    app = SimpleNamespace(_active_update_task_labels=lambda: ["AI 打轴"])
+    app = SimpleNamespace(_active_update_task_labels=lambda **_: ["AI 打轴"])
     monkeypatch.setattr(
         gui_qt,
         "show_fluent_info",
@@ -403,7 +403,8 @@ def test_save_project_page_for_close_requires_dirty_state_to_clear() -> None:
     assert failed.save_count == 1
 
 
-def test_workflow_reset_starts_both_projects_and_clears_each_step(monkeypatch) -> None:
+@pytest.mark.parametrize("publish_visible", [True, False])
+def test_workflow_reset_starts_both_projects_and_clears_each_step(monkeypatch, publish_visible) -> None:
     calls = []
     store = SimpleNamespace(project=object())
     editor = SimpleNamespace(_on_new_project=lambda: setattr(store, "project", object()))
@@ -420,7 +421,7 @@ def test_workflow_reset_starts_both_projects_and_clears_each_step(monkeypatch) -
     pages = [SimpleNamespace(reset_workflow_state=lambda name=name: calls.append(name))
              for name in ("download", "align", "separate", "merge", "search", "hires", "publish")]
     app = SimpleNamespace(
-        _active_update_task_labels=lambda: [],
+        _active_update_task_labels=lambda **_: [],
         lyrics_timing_page=timing,
         subtitle_render_page=render,
         video_download_page=pages[0],
@@ -430,15 +431,18 @@ def test_workflow_reset_starts_both_projects_and_clears_each_step(monkeypatch) -
         lyrics_page=pages[4],
         hires_page=pages[5],
         publish_page=pages[6],
+        is_publish_module_visible=lambda: publish_visible,
         _show_module=lambda module: calls.append(("show", module)),
     )
     monkeypatch.setattr(gui_qt, "ask_fluent_confirm", lambda *_args, **_kwargs: True)
 
     KrokHelperQtApp._reset_workflow(app)
 
+    # A step hidden in settings keeps its draft through a reset.
     assert calls == [
         "yurika", ("timing_view", editor), "download", "align", "separate",
-        "merge", "search", "hires", "publish", ("show", gui_qt.WORKFLOW_VIDEO_DOWNLOAD),
+        "merge", "search", "hires", *(["publish"] if publish_visible else []),
+        ("show", gui_qt.WORKFLOW_VIDEO_DOWNLOAD),
     ]
 
 
@@ -451,7 +455,7 @@ def test_workflow_reset_closes_the_project_folder(monkeypatch, tmp_path) -> None
     editor = SimpleNamespace(_on_new_project=lambda: setattr(store, "project", object()))
     page = SimpleNamespace(reset_workflow_state=lambda: None)
     app = SimpleNamespace(
-        _active_update_task_labels=lambda: [],
+        _active_update_task_labels=lambda **_: [],
         lyrics_timing_page=SimpleNamespace(
             editorInterface=editor, _store=store,
             has_unsaved_changes=lambda: False, switchTo=lambda _page: None,
@@ -461,6 +465,7 @@ def test_workflow_reset_closes_the_project_folder(monkeypatch, tmp_path) -> None
         ),
         video_download_page=page, align_page=page, audio_separation_page=page,
         audio_merge_page=page, lyrics_page=page, hires_page=page, publish_page=page,
+        is_publish_module_visible=lambda: True,
         _show_module=lambda _module: None,
     )
     messages = []
@@ -482,7 +487,7 @@ def test_workflow_reset_cancel_keeps_the_project_folder(monkeypatch, tmp_path) -
     install_project_folder(SimpleNamespace(project_folder={"root": str(tmp_path)}), None)
     created = current_project_folder().create("Song")
     app = SimpleNamespace(
-        _active_update_task_labels=lambda: [],
+        _active_update_task_labels=lambda **_: [],
         lyrics_timing_page=SimpleNamespace(has_unsaved_changes=lambda: False),
         subtitle_render_page=SimpleNamespace(has_unsaved_changes=lambda: False),
     )
@@ -495,7 +500,7 @@ def test_workflow_reset_cancel_keeps_the_project_folder(monkeypatch, tmp_path) -
 
 def test_workflow_reset_waits_for_running_task(monkeypatch) -> None:
     notices = []
-    app = SimpleNamespace(_active_update_task_labels=lambda: ["音频分离－处理中"])
+    app = SimpleNamespace(_active_update_task_labels=lambda **_: ["音频分离－处理中"])
     monkeypatch.setattr(
         gui_qt, "show_fluent_info",
         lambda _parent, message, **_kwargs: notices.append(message),
@@ -509,7 +514,7 @@ def test_workflow_reset_waits_for_running_task(monkeypatch) -> None:
 def test_workflow_reset_cancelled_unsaved_project_leaves_pages_intact() -> None:
     calls = []
     app = SimpleNamespace(
-        _active_update_task_labels=lambda: [],
+        _active_update_task_labels=lambda **_: [],
         lyrics_timing_page=SimpleNamespace(has_unsaved_changes=lambda: True),
         subtitle_render_page=SimpleNamespace(has_unsaved_changes=lambda: False),
         _confirm_unsaved_projects=lambda event, *, purpose: calls.append((event, purpose)) or False,
@@ -873,6 +878,8 @@ def test_publish_module_toggle_persists_and_leaves_hidden_step(monkeypatch) -> N
     app = SimpleNamespace(
         settings=AppSettings(),
         active_module=gui_qt.WORKFLOW_BILIBILI_PUBLISH,
+        _publish_account_change_pending=False,
+        publish_page=SimpleNamespace(on_download_account_changed=lambda: calls.append("account")),
         workflow_stepper=SimpleNamespace(setStepVisible=lambda module, visible: calls.append(("step", module, visible))),
         _show_module=lambda module: calls.append(("show", module)),
     )
@@ -900,3 +907,39 @@ def test_hidden_publish_module_cannot_be_shown() -> None:
     app.is_publish_module_visible = lambda: KrokHelperQtApp.is_publish_module_visible(app)
     KrokHelperQtApp._show_module(app, gui_qt.WORKFLOW_BILIBILI_PUBLISH)
     assert pages == []
+
+
+def test_hidden_publish_step_ignores_step_one_account_until_shown(monkeypatch) -> None:
+    from krok_helper.settings import AppSettings
+
+    monkeypatch.setattr(gui_qt, "load_app_settings", AppSettings)
+    monkeypatch.setattr(gui_qt, "save_app_settings", lambda settings: None)
+    calls = []
+    app = SimpleNamespace(
+        settings=AppSettings(),
+        active_module=gui_qt.WORKFLOW_VIDEO_DOWNLOAD,
+        _publish_account_change_pending=False,
+        publish_page=SimpleNamespace(on_download_account_changed=lambda: calls.append("account")),
+        workflow_stepper=SimpleNamespace(setStepVisible=lambda module, visible: None),
+        _show_module=lambda module: calls.append(("show", module)),
+    )
+    app.is_publish_module_visible = lambda: KrokHelperQtApp.is_publish_module_visible(app)
+
+    KrokHelperQtApp._forward_download_account_change(app)
+    KrokHelperQtApp._forward_download_account_change(app)
+    assert calls == []
+    # Shown again: the account it missed is loaded once.
+    KrokHelperQtApp.set_bilibili_publish_visible(app, True)
+    assert calls == ["account"]
+    KrokHelperQtApp._forward_download_account_change(app)
+    assert calls == ["account", "account"]
+
+
+@pytest.mark.parametrize("include_hidden", [True, False])
+def test_hidden_publish_upload_blocks_update_but_not_reset(include_hidden) -> None:
+    app = SimpleNamespace(
+        is_publish_module_visible=lambda: False,
+        publish_page=SimpleNamespace(update_blocking_labels=lambda: ["B 站投稿－上传中"]),
+    )
+    labels = KrokHelperQtApp._active_update_task_labels(app, include_hidden_publish=include_hidden)
+    assert labels == (["B 站投稿－上传中"] if include_hidden else [])

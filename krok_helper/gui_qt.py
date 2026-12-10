@@ -655,8 +655,13 @@ class KrokHelperQtApp(QMainWindow):
             tasks.extend(running)
         return tasks
 
-    def _active_update_task_labels(self) -> list[str]:
-        """Describe work that must finish before handing files to Updater."""
+    def _active_update_task_labels(self, *, include_hidden_publish: bool = True) -> list[str]:
+        """Describe work that must finish before handing files to Updater.
+
+        ``include_hidden_publish=False`` leaves out step 7 while it is hidden in
+        settings: a reset does not touch the hidden page, so its upload must not
+        block one. Closing and updating still wait for it.
+        """
 
         labels: list[str] = []
         settings_dialogs = getattr(self, "_settings_dialogs", None)
@@ -672,6 +677,12 @@ class KrokHelperQtApp(QMainWindow):
             ("音频合成", "audio_merge_page"),
             ("字幕视频生成", "subtitle_render_page"),
         ):
+            if (
+                attr_name == "publish_page"
+                and not include_hidden_publish
+                and not self.is_publish_module_visible()
+            ):
+                continue
             page = getattr(self, attr_name, None)
             blocking_labels = getattr(page, "update_blocking_labels", None) if page is not None else None
             if callable(blocking_labels):
@@ -1253,7 +1264,9 @@ class KrokHelperQtApp(QMainWindow):
         self._report_startup(88, "正在加载 Hi-Res 混流模块")
         self.hires_page = HiResPage(host=self, parent=self.page_stack)
         self.publish_page = BilibiliPublishPage(host=self, parent=self.page_stack)
-        self.video_download_page.bilibiliAccountChanged.connect(self.publish_page.on_download_account_changed)
+        # 第 7 步隐藏时不随第 1 步换号去重载账号、重启上传；记下来，重新显示时再补。
+        self._publish_account_change_pending = False
+        self.video_download_page.bilibiliAccountChanged.connect(self._forward_download_account_change)
         self.module_pages = {
             WORKFLOW_VIDEO_DOWNLOAD: self.video_download_page,
             WORKFLOW_WAVEFORM_ALIGN: self.audio_processing_page,
@@ -1490,6 +1503,16 @@ class KrokHelperQtApp(QMainWindow):
         self.workflow_stepper.setStepVisible(WORKFLOW_BILIBILI_PUBLISH, visible)
         if not visible and self.active_module == WORKFLOW_BILIBILI_PUBLISH:
             self._show_module(WORKFLOW_HIRES_MIX)
+        if visible and self._publish_account_change_pending:
+            self._publish_account_change_pending = False
+            self.publish_page.on_download_account_changed()
+
+    def _forward_download_account_change(self) -> None:
+        """第 1 步登录/退出 B 站：第 7 步显示时照常转告，隐藏时只记一笔。"""
+        if self.is_publish_module_visible():
+            self.publish_page.on_download_account_changed()
+        else:
+            self._publish_account_change_pending = True
 
     def accept_publish_videos(self, paths: Sequence[Path]) -> int:
         """第 6 步混流好的成片放进第 7 步投稿（自动新建投稿并按顺序作为分P），并切到第 7 步。"""
@@ -1882,7 +1905,7 @@ class KrokHelperQtApp(QMainWindow):
 
     def _reset_workflow(self) -> None:
         """Start a fresh workflow without stopping an idle separation service."""
-        running = self._active_update_task_labels()
+        running = self._active_update_task_labels(include_hidden_publish=False)
         if running:
             show_fluent_info(
                 self,
@@ -1913,7 +1936,7 @@ class KrokHelperQtApp(QMainWindow):
             return
 
         # A queued task may have started while the modal confirmation was open.
-        running = self._active_update_task_labels()
+        running = self._active_update_task_labels(include_hidden_publish=False)
         if running:
             show_fluent_info(
                 self,
@@ -1942,7 +1965,8 @@ class KrokHelperQtApp(QMainWindow):
                 self.audio_merge_page,
                 self.lyrics_page,
                 self.hires_page,
-                self.publish_page,
+                # 第 7 步在设置里隐藏时不参与重新开始，草稿与上传原样留着。
+                *((self.publish_page,) if self.is_publish_module_visible() else ()),
             ):
                 page.reset_workflow_state()
             # 新的一轮不再沿用上一首的作品文件夹；文件夹里的文件原样保留。
