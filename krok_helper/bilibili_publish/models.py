@@ -40,12 +40,43 @@ def mention_pattern(mentions: Mapping[str, str]) -> re.Pattern:
     return re.compile("@(" + "|".join(re.escape(name) for name in names) + ")") if names else re.compile(r"(?!)")
 
 
+def _linked_mentions(desc: str, mentions: Mapping[str, str]) -> list[tuple[re.Match, str]]:
+    """The ``@name`` matches in ``desc`` of names with a uid, with that uid."""
+
+    found = []
+    for match in mention_pattern(mentions).finditer(desc) if mentions else ():
+        uid = str(mentions.get(match.group(1)) or "").strip()
+        if uid:
+            found.append((match, uid))
+    return found
+
+
+def desc_with_mention_spaces(desc: str, mentions: Mapping[str, str]) -> str:
+    """``desc`` with a space after every linked ``@name`` that lacks one.
+
+    Bilibili reads an @ segment back as ``@name`` plus one space (its editor always
+    adds it), so the plain ``desc`` must have that space too or the two disagree.
+    """
+
+    parts: list[str] = []
+    position = 0
+    for match, _uid in _linked_mentions(desc, mentions):
+        parts.append(desc[position:match.end()])
+        position = match.end()
+        if desc[position:position + 1] != " ":
+            parts.append(" ")
+    parts.append(desc[position:])
+    return "".join(parts)
+
+
 def build_desc_v2(desc: str, mentions: Mapping[str, str]) -> list[dict[str, Any]]:
     """``desc`` as the creator center's ``desc_v2`` segments.
 
     ``@name`` of a name in ``mentions`` (name → uid) becomes an @ segment whose
-    ``raw_text`` is the bare name; the ``@`` itself is in neither segment, as in
-    archives the creator center saved. Everything else is text.
+    ``raw_text`` is the bare name; the ``@`` and the one space after it belong to
+    the segment, as in archives the creator center saved (it reads the segment
+    back as ``@name `` ). Everything else is text. Pass ``desc`` through
+    :func:`desc_with_mention_spaces` first so every @ has that space.
     """
 
     segments: list[dict[str, Any]] = []
@@ -55,15 +86,21 @@ def build_desc_v2(desc: str, mentions: Mapping[str, str]) -> list[dict[str, Any]
         if chunk:
             segments.append({"raw_text": chunk, "type": DESC_TEXT, "biz_id": ""})
 
-    for match in mention_pattern(mentions).finditer(desc) if mentions else ():
-        uid = str(mentions.get(match.group(1)) or "").strip()
-        if not uid:
-            continue
+    for match, uid in _linked_mentions(desc, mentions):
         text(desc[position:match.start()])
         segments.append({"raw_text": match.group(1), "type": DESC_MENTION, "biz_id": uid})
         position = match.end()
+        if desc[position:position + 1] == " ":
+            position += 1  # part of the @ segment
     text(desc[position:])
     return segments
+
+
+def desc_from_desc_v2(segments: list[dict[str, Any]]) -> str:
+    """The plain text Bilibili reads ``desc_v2`` back as: each @ segment is ``@name `` ."""
+
+    return "".join(f"@{item['raw_text']} " if str(item.get("type")) == str(DESC_MENTION) else item["raw_text"]
+                   for item in segments)
 
 
 def mentions_from_desc_v2(desc_v2: Any) -> dict[str, str]:
@@ -232,6 +269,8 @@ class ArchiveDraft:
         payload: dict[str, Any] = {
             key: value for key, value in self.extra.items() if key in _EDIT_PASSTHROUGH and value is not None
         }
+        # Bilibili refuses (21010) a desc_v2 that does not read back as ``desc``.
+        desc = desc_with_mention_spaces(self.desc, self.mentions)
         payload.update(
             {
                 "copyright": self.copyright,
@@ -240,8 +279,8 @@ class ArchiveDraft:
                 "cover": self.cover,
                 "cover43": self.cover43,
                 "title": self.title.strip(),
-                "desc": self.desc,
-                "desc_v2": build_desc_v2(self.desc, self.mentions),
+                "desc": desc,
+                "desc_v2": build_desc_v2(desc, self.mentions),
                 "dynamic": self.dynamic,
                 "tag": ",".join(self.payload_tags()),
                 "videos": [part.to_payload() for part in self.videos],

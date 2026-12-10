@@ -605,21 +605,49 @@ def test_edit_keeps_cover43_from_the_creator_view() -> None:
 
 
 def test_desc_mentions_become_desc_v2_segments_like_the_creator_center() -> None:
-    from krok_helper.bilibili_publish.models import build_desc_v2
+    from krok_helper.bilibili_publish.models import build_desc_v2, desc_from_desc_v2, desc_with_mention_spaces
 
-    desc = "剪辑原作者@沙理戰-動漫遊戲頻道-  \n感谢@ab 和@abc，@路人 只是文字"
-    segments = build_desc_v2(desc, {"沙理戰-動漫遊戲頻道-": "407183085", "ab": "1", "abc": "2"})
+    mentions = {"沙理戰-動漫遊戲頻道-": "407183085", "ab": "1", "abc": "2"}
+    desc = desc_with_mention_spaces("剪辑原作者@沙理戰-動漫遊戲頻道-  \n感谢@ab 和@abc，@路人 只是文字@ab", mentions)
+    # Every linked @ gets the one space Bilibili reads back after it; an unknown @ stays text.
+    assert desc == "剪辑原作者@沙理戰-動漫遊戲頻道-  \n感谢@ab 和@abc ，@路人 只是文字@ab "
+    segments = build_desc_v2(desc, mentions)
 
     assert segments == [
         {"raw_text": "剪辑原作者", "type": 1, "biz_id": ""},
         {"raw_text": "沙理戰-動漫遊戲頻道-", "type": 2, "biz_id": "407183085"},
-        {"raw_text": "  \n感谢", "type": 1, "biz_id": ""},
+        {"raw_text": " \n感谢", "type": 1, "biz_id": ""},  # the @'s own space is not repeated here
         {"raw_text": "ab", "type": 2, "biz_id": "1"},
-        {"raw_text": " 和", "type": 1, "biz_id": ""},
+        {"raw_text": "和", "type": 1, "biz_id": ""},
         {"raw_text": "abc", "type": 2, "biz_id": "2"},  # the longer known name wins
         {"raw_text": "，@路人 只是文字", "type": 1, "biz_id": ""},
+        {"raw_text": "ab", "type": 2, "biz_id": "1"},
     ]
+    assert desc_from_desc_v2(segments) == desc
     assert build_desc_v2("", {"ab": "1"}) == []
+    assert desc_with_mention_spaces("没有@", {}) == "没有@"
+
+
+def test_resaving_an_archive_sends_desc_v2_as_the_creator_center_saved_it() -> None:
+    from krok_helper.bilibili_publish.models import desc_from_desc_v2
+
+    # Shaped like a real archive: two @ users side by side, each followed by two spaces in desc.
+    saved = [{"raw_text": "现场", "type": 1, "biz_id": ""},
+             {"raw_text": "甲", "type": 2, "biz_id": "12854682"},
+             {"raw_text": " ", "type": 1, "biz_id": ""},
+             {"raw_text": "AuroraNeko", "type": 2, "biz_id": "152248087"},
+             {"raw_text": " 以及一位\n结尾", "type": 1, "biz_id": ""}]
+    desc = "现场@甲  @AuroraNeko  以及一位\n结尾"
+    assert desc_from_desc_v2(saved) == desc
+    fake = FakeHttp()
+    fake.replies["/x/vupre/web/archive/view"] = _view(desc=desc, desc_v2=saved)
+    fake.replies["/x/vu/web/edit"] = {"code": 0, "data": {"aid": 123, "bvid": "BV1xx"}}
+    creator = CreatorApi(make_session(fake))
+
+    creator.edit(creator.load_draft(bvid="BV1xx"))
+    body = fake.calls[-1]["json"]
+    assert body["desc"] == desc and body["desc_v2"] == saved
+    assert desc_from_desc_v2(body["desc_v2"]) == body["desc"]
 
 
 def test_submit_sends_mentions_topic_and_activity() -> None:
@@ -635,7 +663,7 @@ def test_submit_sends_mentions_topic_and_activity() -> None:
     assert body["desc_v2"] == [
         {"raw_text": "感谢 ", "type": 1, "biz_id": ""},
         {"raw_text": "up主", "type": 2, "biz_id": "99"},
-        {"raw_text": " 的视频", "type": 1, "biz_id": ""},
+        {"raw_text": "的视频", "type": 1, "biz_id": ""},
     ]
     assert body["topic_id"] == 1352734 and body["mission_id"] == 4076159
     assert body["topic_detail"] == {"from_topic_id": 1352734, "from_source": "arc.web.recommend"}
@@ -668,6 +696,7 @@ def test_edit_reads_mentions_and_topic_and_rebuilds_desc_v2_from_the_new_text() 
     draft.desc = "新简介，原作者@某人"
     creator.edit(draft)
     body = fake.calls[-1]["json"]
+    assert body["desc"] == "新简介，原作者@某人 "  # the space Bilibili reads back after an @
     assert body["desc_v2"] == [{"raw_text": "新简介，原作者", "type": 1, "biz_id": ""},
                                {"raw_text": "某人", "type": 2, "biz_id": "123"}]
     assert body["tag"] == "卡拉OK挑战,a" and body["topic_id"] == 77 and body["mission_id"] == 88
