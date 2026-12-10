@@ -113,11 +113,9 @@ jobs:
         if: inputs.reuse_windows_run_id == ''
         uses: actions/cache/restore@v4
         with:
-          # LLVM 安装包已解压到 tools/llvm，只有 clang-cl 缺失时才会用到，不进缓存。
-          path: |
-            ~/.cache/krok-helper/skia-deps
-            !~/.cache/krok-helper/skia-deps/downloads/LLVM-*.exe
-          key: skia-m150-windows-x64-${{ hashFiles('native/subtitle_renderer/skia.lock.json', 'scripts/skia_build/configuration.py') }}
+          path: ~/.cache/krok-helper/skia-deps
+          # v2：不含 LLVM 安装包（见下方保存前的清理步骤）。
+          key: skia-m150-windows-x64-v2-${{ hashFiles('native/subtitle_renderer/skia.lock.json', 'scripts/skia_build/configuration.py') }}
 
       # Skia sidecar 链接的 aqt Qt SDK：命中时 ensure_qt_sdk.ps1 检测到 Qt Quick 已在就跳过下载。
       - name: Restore Qt SDK for the Skia sidecar
@@ -207,13 +205,18 @@ jobs:
         run: scripts\build_windows.bat
 
       # 只在 main 上写缓存（见文件顶部说明）；放在打包成功之后，与原 post 步骤一样只存成功构建的状态。
+      # LLVM 安装包已解压到 tools/llvm，只有 clang-cl 缺失时才会再用到，不进缓存（约省 20 秒恢复时间）。
+      # actions/cache 的 ! 排除只作用于顶层匹配项，排除不了目录里的文件，所以保存前直接删掉。
+      - name: Drop LLVM installer before caching Skia
+        if: inputs.reuse_windows_run_id == '' && github.ref == 'refs/heads/main' && steps.skia-cache.outputs.cache-hit != 'true'
+        shell: powershell
+        run: Remove-Item "$HOME\.cache\krok-helper\skia-deps\downloads\LLVM-*.exe" -Force -ErrorAction SilentlyContinue
+
       - name: Save Skia dependencies
         if: inputs.reuse_windows_run_id == '' && github.ref == 'refs/heads/main' && steps.skia-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
-          path: |
-            ~/.cache/krok-helper/skia-deps
-            !~/.cache/krok-helper/skia-deps/downloads/LLVM-*.exe
+          path: ~/.cache/krok-helper/skia-deps
           key: ${{ steps.skia-cache.outputs.cache-primary-key }}
 
       - name: Save Qt SDK for the Skia sidecar
