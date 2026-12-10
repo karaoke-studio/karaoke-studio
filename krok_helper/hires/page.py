@@ -1493,15 +1493,14 @@ class HiResPage(QWidget):
         paths = [Path(path) for path in outputs] if isinstance(outputs, list) else [Path(str(outputs))]
         lines = "\n".join(str(path) for path in paths)
         play_completion_sound()
-        from krok_helper.subtitle_render.frontend.dialogs.fluent_dialogs import fluent_choice
+        from krok_helper.subtitle_render.frontend.dialogs.fluent_dialogs import fluent_choice, fluent_info
 
         if not self._host.is_publish_module_visible():
-            fluent_choice(
+            # 只有一个按钮：fluent_choice 至少要两个，给一个会抛 ValueError。
+            fluent_info(
                 self,
                 _t("Hi-Res 导出完成"),
                 _t("文件已成功导出：\n{lines}", lines=lines),
-                [_t("确定")],
-                default=0,
                 copyable=True,
             )
             return

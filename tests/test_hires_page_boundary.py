@@ -270,3 +270,30 @@ def test_the_shell_still_satisfies_the_workflow_contract() -> None:
     from krok_helper.workflow_host import WorkflowHost
 
     assert issubclass(KrokHelperQtApp, WorkflowHost)
+
+
+@pytest.mark.parametrize("publish_visible", [False, True])
+def test_finishing_an_export_shows_the_completion_dialog(page, tmp_path, monkeypatch, publish_visible):
+    """第 7 步隐藏时只给「确定」：单按钮必须走 fluent_info，fluent_choice 至少要两个按钮。"""
+    from krok_helper.hires import page as hires
+    from krok_helper.subtitle_render.frontend.dialogs import fluent_dialogs
+
+    widget, calls = page
+    widget._host.is_publish_module_visible = lambda: publish_visible
+    monkeypatch.setattr(hires, "play_completion_sound", lambda: None)
+    shown: list = []
+    monkeypatch.setattr(fluent_dialogs, "fluent_info", lambda *a, **k: shown.append(("info", a[2])))
+
+    def choice(parent, title, content, buttons, **kwargs):
+        assert len(buttons) >= 2
+        shown.append(("choice", content))
+        return 0
+
+    monkeypatch.setattr(fluent_dialogs, "fluent_choice", choice)
+    output = tmp_path / "成片.mp4"
+
+    widget._finish_hires_success([str(output)])
+
+    assert [kind for kind, _ in shown] == (["choice"] if publish_visible else ["info"])
+    assert str(output) in shown[0][1]
+    assert (("publish", [output]) in calls) is publish_visible
