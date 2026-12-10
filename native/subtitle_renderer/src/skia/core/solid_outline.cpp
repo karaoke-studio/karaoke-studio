@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <cmath>
 #include <stdexcept>
+#include <utility>
 #include <vector>
 
 namespace subtitle::skia {
@@ -64,9 +65,85 @@ std::vector<BodyContour> bodyContours(const SkPath& body) {
     finish();
     return contours;
 }
+
+// Traced artwork (a bitmap vectorised into pixel staircases, for example) can
+// carry thousands of sub-pixel line segments. Its stroke then has a round join
+// per step, and the counter union below runs PathOps over all of them, which
+// takes minutes. Runs of line segments are collapsed to the points that leave
+// their chord by more than a quarter device pixel before outlining. Curves stay
+// as they are, and ordinary glyph outlines are far below the point limit.
+constexpr int kDenseOutlinePoints = 2048;
+constexpr float kDenseOutlineTolerance = 0.25f;
+
+float segmentDistance(SkPoint point, SkPoint a, SkPoint b) {
+    const SkVector ab = b - a;
+    const float length = ab.dot(ab);
+    if (!(length > 0)) return SkPoint::Distance(point, a);
+    const float t = std::clamp((point - a).dot(ab) / length, 0.f, 1.f);
+    return SkPoint::Distance(point, a + ab * t);
 }
 
-SkPath prepareOutlinePath(const SkPath& body, float width, bool includeBody) {
+// Douglas-Peucker over run[0..n), appending the kept points after run[0].
+void appendSimplifiedRun(const std::vector<SkPoint>& run, SkPathBuilder& out) {
+    if (run.size() < 2) return;
+    std::vector<bool> keep(run.size(), false);
+    keep.front() = keep.back() = true;
+    std::vector<std::pair<std::size_t, std::size_t>> pending{{0, run.size() - 1}};
+    while (!pending.empty()) {
+        const auto [first, last] = pending.back();
+        pending.pop_back();
+        float farthest = -1;
+        std::size_t index = first;
+        for (std::size_t i = first + 1; i < last; ++i) {
+            const float distance = segmentDistance(run[i], run[first], run[last]);
+            if (distance > farthest) farthest = distance, index = i;
+        }
+        if (farthest > kDenseOutlineTolerance) {
+            keep[index] = true;
+            pending.push_back({first, index});
+            pending.push_back({index, last});
+        }
+    }
+    for (std::size_t i = 1; i < run.size(); ++i)
+        if (keep[i]) out.lineTo(run[i]);
+}
+
+SkPath simplifiedDenseBody(const SkPath& body) {
+    if (body.countPoints() <= kDenseOutlinePoints) return body;
+    SkPathBuilder out(body.getFillType());
+    std::vector<SkPoint> run;
+    const auto flush = [&] {
+        appendSimplifiedRun(run, out);
+        if (!run.empty()) run.erase(run.begin(), run.end() - 1);
+    };
+    SkPath::Iter iterator(body, false);
+    SkPoint points[4];
+    for (auto verb = iterator.next(points); verb != SkPath::kDone_Verb; verb = iterator.next(points)) {
+        if (verb == SkPath::kMove_Verb) {
+            flush();
+            run.assign(1, points[0]);
+            out.moveTo(points[0]);
+        } else if (verb == SkPath::kLine_Verb) {
+            if (run.empty()) run.push_back(points[0]);
+            run.push_back(points[1]);
+        } else if (verb == SkPath::kClose_Verb) {
+            flush();
+            out.close();
+        } else {
+            flush();
+            if (verb == SkPath::kQuad_Verb) out.quadTo(points[1], points[2]);
+            else if (verb == SkPath::kConic_Verb) out.conicTo(points[1], points[2], iterator.conicWeight());
+            else out.cubicTo(points[1], points[2], points[3]);
+            run.assign(1, verb == SkPath::kCubic_Verb ? points[3] : points[2]);
+        }
+    }
+    flush();
+    return out.detach();
+}
+}
+
+SkPath prepareOutlinePath(const SkPath& sourceBody, float width, bool includeBody) {
+    const SkPath body = simplifiedDenseBody(sourceBody);
     SkPaint stroke;
     stroke.setStyle(includeBody ? SkPaint::kStrokeAndFill_Style : SkPaint::kStroke_Style);
     stroke.setStrokeWidth(width);

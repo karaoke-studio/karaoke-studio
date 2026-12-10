@@ -865,3 +865,36 @@ def test_role_shadows_survive_a_role_guide_on_another_line_like_actual_gpu(binar
     from test_subtitle_skia_character_fade import assert_ruby_transition_gpu_parity
     assert_ruby_transition_gpu_parity(binary, SimpleNamespace(track=track, style=style, case_id=f'role-shadow-{dpr}'),
                                       (2700, 3100, 3500, 3900), dpr=dpr)
+
+
+def _staircase_guide(steps=2500):
+    """A bitmap-traced silhouette: a disc drawn as one-unit pixel stairs, with a small hole."""
+    import math
+
+    def stairs(cx, cy, radius, clockwise):
+        points = []
+        for i in range(steps):
+            angle = 2 * math.pi * i / steps * (-1 if clockwise else 1)
+            x, y = round(cx + radius * math.cos(angle)), round(cy + radius * math.sin(angle))
+            if points and points[-1] != (x, y):
+                px, py = points[-1]
+                points.append((x, py))  # horizontal then vertical step
+            points.append((x, y))
+        return [('M', *points[0])] + [('L', *point) for point in points[1:]] + [('Z',)]
+
+    commands = stairs(1024, -1024, 900, False) + stairs(1024, -1024, 40, True)
+    return replace(SQUARE, path_commands=tuple(commands), units_per_em=2048, advance_width=2048)
+
+
+@pytest.mark.parametrize('layers', [1, 2])
+def test_dense_traced_guide_outline_configures_promptly(binary, project, layers):
+    """Thousands of sub-pixel stair steps used to stall the counter union for minutes."""
+    from test_subtitle_skia_outline_ruby import outlined, render_skia
+
+    symbol = _staircase_guide()
+    assert len(symbol.path_commands) > 5000
+    track, style = guide_source(project, symbol=symbol)
+    style = outlined(replace(style, font_size_px=150), layers)  # opaque body: outline includes counters
+    gpu, raster = render_skia(binary, ir_for(binary, (track, style)), (199, 600))
+    for frames in (gpu, raster):
+        assert all(frame[..., 3].any() for frame in frames)
