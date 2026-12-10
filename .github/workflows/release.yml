@@ -73,6 +73,9 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           python -m pip install pyinstaller PySide6
+          # Skia 构建要用 cmake；以前随 ensure_qt_sdk.ps1 安装 Qt 时顺带装上，
+          # Qt SDK 命中缓存后那一步会跳过，所以在这里显式安装。
+          python -m pip install cmake ninja
 
       # all-in-one 发布只保留完整 zip + v2 清单/delta。构建 delta 需要上一版
       # 完整 zip 与（存在时的）v2 清单/签名；首个 v2 版本没有上一版 v2 清单，
@@ -106,6 +109,43 @@ jobs:
         with:
           path: ~/.cache/krok-helper/skia-deps
           key: skia-m150-windows-x64-${{ hashFiles('native/subtitle_renderer/skia.lock.json', 'scripts/skia_build/configuration.py') }}
+
+      # Skia sidecar 链接的 aqt Qt SDK：命中时 ensure_qt_sdk.ps1 检测到 Qt Quick 已在就跳过下载。
+      - name: Cache Qt SDK for the Skia sidecar
+        if: inputs.reuse_windows_run_id == ''
+        uses: actions/cache@v4
+        with:
+          path: ~/AppData/Local/krok-helper/qt
+          key: qt-6.11.0-windows-msvc2022_64-qtbase-qtdeclarative-v1
+
+      # MSVC 14.50 只给 Skia 用：取它的 STL 头、x64 库与 x64 工具（ml64 等），编译器是 clang-cl。
+      # 镜像没有这个版本，现场安装要近 5 分钟。这里只缓存这三部分（完整工具集 2 GB 以上），
+      # 恢复到 VS 安装目录的原位置后，下一步按目录检测即视为已安装、不再运行安装器。
+      # 缓存路径含 VS 安装目录，镜像换了 VS 大版本时自然失配，重新安装并重存一次。
+      - name: Locate MSVC toolset for Skia
+        id: msvc
+        if: inputs.reuse_windows_run_id == ''
+        shell: powershell
+        run: |
+          $lock = Get-Content native/subtitle_renderer/skia.lock.json -Raw | ConvertFrom-Json
+          $version = $lock.toolchains.'windows-x64'.msvc
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $installPath = & $vswhere -latest -property installationPath
+          if (-not $installPath) { throw 'No Visual Studio installation found.' }
+          $dir = (Join-Path $installPath "VC\Tools\MSVC\$version") -replace '\\', '/'
+          Write-Host "MSVC $version cache location: $dir"
+          # Windows PowerShell 的 Out-File utf8 会写 BOM，步骤输出改用无 BOM 的写法。
+          [IO.File]::AppendAllText($env:GITHUB_OUTPUT, "version=$version`ndir=$dir`n")
+
+      - name: Cache MSVC toolset for Skia
+        if: inputs.reuse_windows_run_id == ''
+        uses: actions/cache@v4
+        with:
+          path: |
+            ${{ steps.msvc.outputs.dir }}/include
+            ${{ steps.msvc.outputs.dir }}/lib/x64
+            ${{ steps.msvc.outputs.dir }}/bin/Hostx64/x64
+          key: msvc-${{ steps.msvc.outputs.version }}-x64-skia-v1
 
       # Skia 用锁定的 clang-cl 21 编译，但用 MSVC 的 STL 头：14.52 起 STL 要求 Clang 22，
       # 因此构建机必须用 14.50 LTS 工具集（用户只需随包的 VC++ 运行时）。runner 没有时
