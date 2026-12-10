@@ -469,6 +469,21 @@ def test_finished_run_reclaims_the_v2_work_tree(frozen_preflight, tmp_path, monk
     assert v2.exists() is (rc != 0)
 
 
+def test_relocation_handoff_keeps_the_v2_work_tree(frozen_preflight, tmp_path, monkeypatch):
+    """SUG's relocation returns 0 before installing; the copy still needs ``v2/``."""
+    standalone, _found = frozen_preflight
+    monkeypatch.setattr(self_update, "try_self_update", lambda **kwargs: None)
+    monkeypatch.setattr(standalone.updater_main, "_needs_relocation", lambda app_dir, internal_name: True)
+    monkeypatch.setattr(standalone, "_original_run", lambda args, **kwargs: 0)
+    v2 = tmp_path / standalone.updater_main.TMP_DIR_NAME / "v2"
+    (v2 / "deltas").mkdir(parents=True)
+    (v2 / "deltas" / "pack.zip").write_bytes(b"pack")
+
+    assert standalone._run_workbench(_preflight_args(tmp_path), gui_mode=True) == 0
+
+    assert (v2 / "deltas" / "pack.zip").is_file()
+
+
 def test_preflight_is_installed_as_sug_run(monkeypatch):
     from krok_helper.updater_app import main as standalone
 

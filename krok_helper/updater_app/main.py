@@ -1811,15 +1811,34 @@ def _reclaim_v2_work_tree() -> None:
     v2_runner.discard_work_tree(Path(tempfile.gettempdir()) / updater_main.TMP_DIR_NAME)
 
 
+def _relocates_before_install(args) -> bool:
+    """Whether SUG ``run()`` will hand the update to a copy under ``relocated/``.
+
+    When this Updater shares the app's ``_internal`` (it was started straight
+    from the install directory), ``run()`` starts that copy detached and returns
+    0 at once: the install has not happened yet and the copy still needs ``v2/``.
+    """
+    try:
+        return bool(
+            updater_main._needs_relocation(
+                Path(args.app_dir), getattr(args, "internal_name", "_internal")
+            )
+        )
+    except Exception:  # noqa: BLE001 - unsure means keep the tree
+        return True
+
+
 def _run_workbench(args, *run_args, extra_log_handler=None, **run_kwargs):
     """SUG ``run()`` preceded by the Updater self-update preflight."""
     code = _self_update_preflight(args, extra_log_handler)
     if code is not None:
         return code
+    relocates = _relocates_before_install(args)
     code = _original_run(args, *run_args, extra_log_handler=extra_log_handler, **run_kwargs)
-    if code == 0:
+    if code == 0 and not relocates:
         # The install is finished (delta, full package or already up to date).
-        # A handoff returned above and keeps ``v2/`` for the child process.
+        # A handoff (self-update above, or SUG's relocation) returns 0 before
+        # installing and keeps ``v2/`` for the child process.
         _reclaim_v2_work_tree()
     return code
 
