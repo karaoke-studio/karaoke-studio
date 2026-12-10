@@ -128,3 +128,35 @@ print(path)
     assert "category=application-font-initial" in contents
     assert "category=application-font-changed" in contents
     assert "origin=MainThread" in contents
+
+
+def test_every_record_carries_session_and_app_version(tmp_path: Path) -> None:
+    root_logger = logging.getLogger()
+    old_level = root_logger.level
+    log_path = logging_config.configure_application_logging(
+        tmp_path,
+        enable_native_crash_log=False,
+        install_exception_hooks=False,
+        install_qt_handler=False,
+    )
+    handler = next(
+        item
+        for item in root_logger.handlers
+        if getattr(item, logging_config._HANDLER_MARKER, False)
+    )
+    try:
+        logging.getLogger("tests.session").info("session-check")
+        handler.flush()
+        contents = log_path.read_text(encoding="utf-8")
+        session = logging_config.get_session_id()
+
+        line = next(line for line in contents.splitlines() if "session-check" in line)
+        assert f"[{session} " in line
+        assert logging_config.APP_VERSION in contents
+        assert "运行环境 cpu=" in contents
+        assert logging_config.get_session_id() == session
+    finally:
+        root_logger.removeHandler(handler)
+        handler.close()
+        root_logger.setLevel(old_level)
+        logging_config._configured_log_path = None

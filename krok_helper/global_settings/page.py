@@ -10,6 +10,7 @@
 
 from __future__ import annotations
 
+import logging
 import math
 from pathlib import Path
 from typing import Protocol, runtime_checkable
@@ -370,6 +371,10 @@ class SettingsDialogs(QObject):
         #: 对话框的父窗口，只用于定位与继承图标 —— 和 ``host`` 分开传，
         #: 这样 ``SettingsHost`` 不必顺带要求"你还得是个 QWidget"。
         self._parent = parent
+        #: 诊断包按钮卡与它的后台任务；任务进行中要一直持有引用，否则
+        #: QThread 可能在运行期间被回收（见 generate_diagnostics_bundle）。
+        self._diagnostics_card = None
+        self._diagnostics_task = None
         self._media_tools = MediaToolsController(
             parent,
             directory=lambda: self._host.ffmpeg_dir_text,
@@ -388,6 +393,57 @@ class SettingsDialogs(QObject):
 
     def media_tools_busy(self) -> bool:
         return self._media_tools.is_busy()
+
+    def _forget_diagnostics_task(self, task) -> None:
+        if self._diagnostics_task is task:
+            self._diagnostics_task = None
+
+    def _set_diagnostics_bundle_busy(self, busy: bool) -> None:
+        card = self._diagnostics_card
+        try:
+            card.setEnabled(not busy)
+        except (AttributeError, RuntimeError):
+            pass
+
+    def _parent_alive(self) -> bool:
+        """False once Qt deleted the dialog parent.
+
+        诊断包在后台线程里生成，用户完全可以在写盘期间关掉全局设置；此时
+        父窗口可能已被销毁，再拿它弹提示会抛 ``RuntimeError``。
+        """
+
+        parent = self._parent
+        if parent is None:
+            return True
+        from PyQt6 import sip
+
+        return not sip.isdeleted(parent)
+
+    def _on_diagnostics_bundle_ready(self, result) -> None:
+        self._set_diagnostics_bundle_busy(False)
+        path = getattr(result, "path", None)
+        show_message = self._parent_alive()
+        if path is None:
+            if show_message:
+                show_fluent_error(
+                    self._parent,
+                    _t("生成诊断包失败：{error}", error="unknown"),
+                )
+            return
+        if show_message:
+            show_fluent_info(
+                self._parent,
+                _t("诊断包已生成：{path}", path=path),
+            )
+        QDesktopServices.openUrl(QUrl.fromLocalFile(str(Path(path).parent)))
+
+    def _on_diagnostics_bundle_failed(self, message: str) -> None:
+        self._set_diagnostics_bundle_busy(False)
+        if self._parent_alive():
+            show_fluent_error(
+                self._parent,
+                _t("生成诊断包失败：{error}", error=message),
+            )
 
     def open_page_settings(self, context: str) -> None:
         dialog = ModelessDialog(self._parent)
@@ -1092,17 +1148,64 @@ class SettingsDialogs(QObject):
 
         log_card.clicked.connect(open_log_directory)
 
+        bundle_card = PushSettingCard(
+            _t("生成诊断包"),
+            FIF.ZIP_FOLDER,
+            _t("诊断信息"),
+            _t("打包日志、卡死快照、系统信息与脱敏后的设置，不包含工程内容。"),
+            about_group,
+        )
+        about_group.addSettingCard(bundle_card)
+
+        def _screen_snapshot() -> dict:
+            app = QApplication.instance()
+            screen = app.primaryScreen() if app is not None else None
+            if screen is None:
+                return {}
+            geometry = screen.geometry()
+            return {
+                "name": screen.name(),
+                "size": [geometry.width(), geometry.height()],
+                "device_pixel_ratio": screen.devicePixelRatio(),
+                "logical_dpi": screen.logicalDotsPerInch(),
+            }
+
+        def generate_diagnostics_bundle() -> None:
+            from krok_helper.background import BackgroundTask
+            from krok_helper.diagnostics_bundle import create_diagnostics_bundle
+
+            if self._diagnostics_task is not None and self._diagnostics_task.isRunning():
+                return
+            self._diagnostics_card = bundle_card
+            self._set_diagnostics_bundle_busy(True)
+            screen = _screen_snapshot()
+            task = BackgroundTask(
+                lambda _log: create_diagnostics_bundle(screen=screen)
+            )
+            # 任务对象由这里持有到 finished：中途被回收会由 Qt 直接 abort
+            # （"QThread: Destroyed while thread is still running"）。
+            self._diagnostics_task = task
+            task.finished.connect(lambda task=task: self._forget_diagnostics_task(task))
+            task.finished.connect(task.deleteLater)
+
+            # Bound QObject methods: PyQt queues them back onto the GUI thread.
+            task.task_succeeded.connect(self._on_diagnostics_bundle_ready)
+            task.task_failed.connect(self._on_diagnostics_bundle_failed)
+            task.start()
+
+        bundle_card.clicked.connect(generate_diagnostics_bundle)
+
         # 统一在卡片全部装配完后计算换行高度（右侧控件宽度需参与文字列宽）。
         # 先用估算卡宽算一次，对话框显示后再用真实卡宽精调。两张状态卡的文本
         # 会动态变长（连通性 / 检查结果），按两行预留。
-        _card_min_lines = {proxy_status_card: 2, check_now_card: 2}
+        _card_min_lines = {proxy_status_card: 2, check_now_card: 2, bundle_card: 2}
 
         def _relax_all_setting_cards(available_width: int = 740) -> None:
             for _card in (
                 theme_card, language_card, font_card, publish_module_card, ffmpeg_card, ffmpeg_setup_card,
                 import_card, folder_root_card, folder_unify_card, proxy_mode_card, proxy_manual_card, proxy_status_card,
                 auto_update_card, startup_check_card, interval_card, order_card, check_now_card,
-                product_card, github_card, log_card,
+                product_card, github_card, log_card, bundle_card,
             ):
                 relax_setting_card_height(
                     _card,
@@ -1169,11 +1272,12 @@ class SettingsDialogs(QObject):
         static_cards = (theme_card, language_card, font_card, publish_module_card, ffmpeg_card, ffmpeg_setup_card, import_card,
                         folder_root_card, folder_unify_card,
                         proxy_mode_card, proxy_manual_card, auto_update_card, startup_check_card,
-                        interval_card, log_card)
+                        interval_card, log_card, bundle_card)
         captions = _DialogTexts(
             heading, save_button, close_button, hours_label,
             choose_button, system_button, folder_root_button, auto_detect_button, test_proxy_button, edit_order_button,
-            check_now_button, import_card.button, ffmpeg_setup_card.button, log_card.button, github_card.linkButton,
+            check_now_button, import_card.button, ffmpeg_setup_card.button, log_card.button, bundle_card.button,
+            github_card.linkButton,
             *(group.titleLabel for group in groups),
             *(card.titleLabel for card in (*static_cards, check_now_card, order_card, proxy_status_card)),
             *(card.contentLabel for card in static_cards),

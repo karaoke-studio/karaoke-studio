@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import atexit
 import faulthandler
+import locale
 import logging
 import logging.handlers
 import os
@@ -13,10 +14,12 @@ import tempfile
 import threading
 import time
 import traceback
+import uuid
 from pathlib import Path
 from typing import TextIO
 
 from krok_helper.config import APP_NAME, APP_VERSION
+from krok_helper.environment_info import cpu_description, total_memory_bytes
 from krok_helper.app_paths import (
     SETTINGS_APP_NAME_ENV,
     SETTINGS_DIR_ENV,
@@ -39,6 +42,7 @@ _qt_handler_installed = False
 _qt_message_handler_callback = None
 _shutdown_registered = False
 _font_trace_recorder = None
+_SESSION_ID: str | None = None
 FONT_TRACE_ENV = "KARAOKE_STUDIO_FONT_TRACE"
 
 
@@ -166,6 +170,46 @@ def get_active_log_dir() -> Path:
     if _configured_log_path is not None:
         return _configured_log_path.parent
     return get_log_dir()
+
+
+def get_session_id() -> str:
+    """Return the id shared by every log record written by this process run."""
+
+    global _SESSION_ID
+    if _SESSION_ID is None:
+        _SESSION_ID = f"{time.strftime('%Y%m%d-%H%M%S')}-{uuid.uuid4().hex[:6]}"
+    return _SESSION_ID
+
+
+def _install_record_factory() -> None:
+    """Stamp the session id on every record, including third-party loggers."""
+
+    previous = logging.getLogRecordFactory()
+    if getattr(previous, "_karaoke_studio_session_factory", False):
+        return
+    session_id = get_session_id()
+
+    def factory(*args, **kwargs):
+        record = previous(*args, **kwargs)
+        record.session_id = session_id
+        return record
+
+    setattr(factory, "_karaoke_studio_session_factory", True)
+    logging.setLogRecordFactory(factory)
+
+
+def _format_memory(value: int | None) -> str:
+    if not value or value <= 0:
+        return "unknown"
+    return f"{value / (1024 ** 3):.1f}GiB"
+
+
+def _current_locale() -> str:
+    try:
+        value = locale.getlocale()[0]
+    except Exception:
+        value = None
+    return value or os.environ.get("LANG") or os.environ.get("LC_ALL") or "unknown"
 
 
 def _redact_sensitive_text(text: str) -> str:
@@ -309,6 +353,7 @@ def configure_application_logging(
 ) -> Path:
     global _configured_log_path, _shutdown_registered
 
+    _install_record_factory()
     target_dir = Path(log_dir) if log_dir is not None else get_log_dir()
     fallback_reason: OSError | None = None
     try:
@@ -348,7 +393,7 @@ def configure_application_logging(
         handler.setFormatter(
             _SafeFormatter(
                 "%(asctime)s.%(msecs)03d %(levelname)-8s "
-                "[%(process)d:%(threadName)s] %(name)s: %(message)s",
+                "[%(session_id)s %(process)d:%(threadName)s] %(name)s: %(message)s",
                 datefmt="%Y-%m-%d %H:%M:%S",
             )
         )
@@ -361,7 +406,8 @@ def configure_application_logging(
         logging.getLogger("PIL").setLevel(logging.WARNING)
         logging.getLogger(__name__).info("=" * 72)
         logging.getLogger(__name__).info(
-            "应用启动 version=%s pid=%s frozen=%s python=%s platform=%s",
+            "应用启动 session=%s version=%s pid=%s frozen=%s python=%s platform=%s",
+            get_session_id(),
             APP_VERSION,
             os.getpid(),
             bool(getattr(sys, "frozen", False)),
@@ -373,6 +419,13 @@ def configure_application_logging(
             sys.executable,
             Path.cwd(),
             log_path,
+        )
+        logging.getLogger(__name__).info(
+            "运行环境 cpu=%s cores=%s memory=%s locale=%s",
+            cpu_description(),
+            os.cpu_count() or 0,
+            _format_memory(total_memory_bytes()),
+            _current_locale(),
         )
         if fallback_reason is not None:
             logging.getLogger(__name__).warning(
