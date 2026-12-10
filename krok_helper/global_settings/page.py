@@ -10,6 +10,7 @@
 
 from __future__ import annotations
 
+import logging
 import math
 from pathlib import Path
 from typing import Protocol, runtime_checkable
@@ -388,6 +389,35 @@ class SettingsDialogs(QObject):
 
     def media_tools_busy(self) -> bool:
         return self._media_tools.is_busy()
+
+    def _set_diagnostics_bundle_busy(self, busy: bool) -> None:
+        card = getattr(self, "_diagnostics_card", None)
+        try:
+            card.setEnabled(not busy)
+        except (AttributeError, RuntimeError):
+            pass
+
+    def _on_diagnostics_bundle_ready(self, result) -> None:
+        self._set_diagnostics_bundle_busy(False)
+        path = getattr(result, "path", None)
+        if path is None:
+            show_fluent_error(
+                self._parent,
+                _t("生成诊断包失败：{error}", error="unknown"),
+            )
+            return
+        show_fluent_info(
+            self._parent,
+            _t("诊断包已生成：{path}", path=path),
+        )
+        QDesktopServices.openUrl(QUrl.fromLocalFile(str(Path(path).parent)))
+
+    def _on_diagnostics_bundle_failed(self, message: str) -> None:
+        self._set_diagnostics_bundle_busy(False)
+        show_fluent_error(
+            self._parent,
+            _t("生成诊断包失败：{error}", error=message),
+        )
 
     def open_page_settings(self, context: str) -> None:
         dialog = ModelessDialog(self._parent)
@@ -1092,17 +1122,60 @@ class SettingsDialogs(QObject):
 
         log_card.clicked.connect(open_log_directory)
 
+        bundle_card = PushSettingCard(
+            _t("生成诊断包"),
+            FIF.ZIP_FOLDER,
+            _t("诊断信息"),
+            _t("打包日志、卡死快照、系统信息与脱敏后的设置，不包含工程内容。"),
+            about_group,
+        )
+        about_group.addSettingCard(bundle_card)
+
+        def _screen_snapshot() -> dict:
+            app = QApplication.instance()
+            screen = app.primaryScreen() if app is not None else None
+            if screen is None:
+                return {}
+            geometry = screen.geometry()
+            return {
+                "name": screen.name(),
+                "size": [geometry.width(), geometry.height()],
+                "device_pixel_ratio": screen.devicePixelRatio(),
+                "logical_dpi": screen.logicalDotsPerInch(),
+            }
+
+        def generate_diagnostics_bundle() -> None:
+            from krok_helper.background import BackgroundTask
+            from krok_helper.diagnostics_bundle import create_diagnostics_bundle
+
+            self._diagnostics_card = bundle_card
+            self._set_diagnostics_bundle_busy(True)
+            screen = _screen_snapshot()
+            task = BackgroundTask(
+                lambda _log: create_diagnostics_bundle(screen=screen)
+            )
+            # Keep the QThread referenced until it finishes; the dialog may close
+            # while the bundle is being written.
+            self._diagnostics_task = task
+
+            # Bound QObject methods: PyQt queues them back onto the GUI thread.
+            task.task_succeeded.connect(self._on_diagnostics_bundle_ready)
+            task.task_failed.connect(self._on_diagnostics_bundle_failed)
+            task.start()
+
+        bundle_card.clicked.connect(generate_diagnostics_bundle)
+
         # 统一在卡片全部装配完后计算换行高度（右侧控件宽度需参与文字列宽）。
         # 先用估算卡宽算一次，对话框显示后再用真实卡宽精调。两张状态卡的文本
         # 会动态变长（连通性 / 检查结果），按两行预留。
-        _card_min_lines = {proxy_status_card: 2, check_now_card: 2}
+        _card_min_lines = {proxy_status_card: 2, check_now_card: 2, bundle_card: 2}
 
         def _relax_all_setting_cards(available_width: int = 740) -> None:
             for _card in (
                 theme_card, language_card, font_card, publish_module_card, ffmpeg_card, ffmpeg_setup_card,
                 import_card, folder_root_card, folder_unify_card, proxy_mode_card, proxy_manual_card, proxy_status_card,
                 auto_update_card, startup_check_card, interval_card, order_card, check_now_card,
-                product_card, github_card, log_card,
+                product_card, github_card, log_card, bundle_card,
             ):
                 relax_setting_card_height(
                     _card,

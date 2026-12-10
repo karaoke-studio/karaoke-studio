@@ -258,6 +258,26 @@
       "If the app crashes or a task fails, send the log files in this folder to the developers.",
       "クラッシュや処理エラーの際は、このフォルダーのログファイルを開発者にお送りください。"
     ],
+    "生成诊断包": [
+      "Create diagnostic bundle",
+      "診断パッケージを作成"
+    ],
+    "诊断信息": [
+      "Diagnostic information",
+      "診断情報"
+    ],
+    "打包日志、卡死快照、系统信息与脱敏后的设置，不包含工程内容。": [
+      "Collects logs, hang snapshots, system information and redacted settings. Project content is not included.",
+      "ログ、フリーズ時のスナップショット、システム情報、個人情報を伏せた設定をまとめます。作品の内容は含みません。"
+    ],
+    "诊断包已生成：{path}": [
+      "Diagnostic bundle created: {path}",
+      "診断パッケージを作成しました：{path}"
+    ],
+    "生成诊断包失败：{error}": [
+      "Failed to create diagnostic bundle: {error}",
+      "診断パッケージの作成に失敗しました：{error}"
+    ],
     "输出命名": [
       "Output filenames",
       "出力ファイル名"

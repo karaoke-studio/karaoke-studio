@@ -195,16 +195,27 @@ def run_gui(args: argparse.Namespace) -> int:
         trace("gui.main_window_shown")
         log.info("主窗口已显示，进入 Qt 事件循环")
         splash.finish()
-        if args.project:
-            startup_project = args.project.expanduser()
-            QTimer.singleShot(
-                0,
-                lambda path=startup_project: window.open_project_file(path),
-            )
-        exit_code = qt_app.exec()
-        trace("gui.event_loop_exited", f"exit_code={exit_code}")
-        log.info("Qt 事件循环结束 exit_code=%s", exit_code)
-        return exit_code
+        watchdog = None
+        try:
+            from krok_helper.ui_watchdog import install_ui_watchdog
+
+            watchdog = install_ui_watchdog(qt_app)
+        except Exception:
+            log.exception("启动 UI 心跳看门狗失败")
+        try:
+            if args.project:
+                startup_project = args.project.expanduser()
+                QTimer.singleShot(
+                    0,
+                    lambda path=startup_project: window.open_project_file(path),
+                )
+            exit_code = qt_app.exec()
+            trace("gui.event_loop_exited", f"exit_code={exit_code}")
+            log.info("Qt 事件循环结束 exit_code=%s", exit_code)
+            return exit_code
+        finally:
+            if watchdog is not None:
+                watchdog.stop()
     except Exception as exc:
         trace("gui.failed", f"{type(exc).__name__}: {exc}")
         log.exception("GUI 初始化或运行失败")

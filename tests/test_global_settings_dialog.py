@@ -465,3 +465,47 @@ def test_update_source_order_dialog_is_mask_free_and_modeless() -> None:
     dialog.close()
     host.close()
     app.processEvents()
+
+
+def test_diagnostics_bundle_card_runs_in_background(monkeypatch, tmp_path) -> None:
+    from types import SimpleNamespace
+
+    from PyQt6.QtTest import QTest
+
+    from krok_helper import diagnostics_bundle
+
+    app, dialog, host = _open_global_settings_dialog(monkeypatch)
+    messages: list[str] = []
+    monkeypatch.setattr(
+        settings_page, "show_fluent_info", lambda _parent, message: messages.append(str(message))
+    )
+    monkeypatch.setattr(
+        settings_page, "show_fluent_error", lambda _parent, message: messages.append(str(message))
+    )
+    monkeypatch.setattr(
+        settings_page.QDesktopServices, "openUrl", lambda _url: True
+    )
+    bundle_path = tmp_path / "bundle.zip"
+    bundle_path.write_text("x", encoding="utf-8")
+    monkeypatch.setattr(
+        diagnostics_bundle,
+        "create_diagnostics_bundle",
+        lambda **_kwargs: SimpleNamespace(path=bundle_path),
+    )
+
+    card = next(
+        item
+        for item in dialog.findChildren(settings_page.PushSettingCard)
+        if item.titleLabel.text() in {"诊断信息", "Diagnostic information", "診断情報"}
+    )
+    card.button.click()
+    for _ in range(300):
+        QTest.qWait(10)
+        if messages:
+            break
+
+    assert messages
+    assert "bundle.zip" in messages[0]
+    dialog.close()
+    host.close()
+    app.processEvents()
