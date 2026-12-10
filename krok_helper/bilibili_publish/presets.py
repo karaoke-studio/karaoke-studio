@@ -160,6 +160,12 @@ class DescTemplate:
                    desc=desc, dynamic=dynamic, mentions=_clean_mentions(raw.get("mentions")))
 
 
+# Which Bilibili account step 7 uses: its own sign-in, or the one step 1 (download) signed in.
+ACCOUNT_SOURCE_OWN = "own"
+ACCOUNT_SOURCE_DOWNLOAD = "download"
+ACCOUNT_SOURCES = (ACCOUNT_SOURCE_OWN, ACCOUNT_SOURCE_DOWNLOAD)
+
+
 @dataclass
 class PublishPreferences:
     """User preferences persisted in ``AppSettings.bilibili_publish``."""
@@ -177,6 +183,9 @@ class PublishPreferences:
     # Users picked for an @ in a description (name → uid): their ``@name`` links in later
     # descriptions and templates too. Most recent last, at most KNOWN_MENTIONS_MAX.
     known_mentions: dict[str, str] = field(default_factory=dict)
+    # Before step 7 had an account of its own it always used step 1's; keep that until
+    # the user signs in here or picks the account themselves.
+    account_source: str = ACCOUNT_SOURCE_DOWNLOAD
 
     def remember_mentions(self, mentions: dict[str, str]) -> bool:
         """Add ``mentions`` as the most recent; True when anything changed."""
@@ -209,6 +218,8 @@ class PublishPreferences:
         self.last_human_type = max(0, int(self.last_human_type or 0))
         self.pinned_tags = _clean_tags(self.pinned_tags)
         self.known_mentions = _clean_mentions(self.known_mentions)
+        if self.account_source not in ACCOUNT_SOURCES:
+            self.account_source = ACCOUNT_SOURCE_DOWNLOAD
         title_ids = {item.id for item in self.title_templates}
         if self.default_title_template_id not in title_ids:
             self.default_title_template_id = self.title_templates[0].id if self.title_templates else ""
@@ -229,6 +240,7 @@ class PublishPreferences:
             "default_desc_template_id": self.default_desc_template_id,
             "cover_synced": bool(self.cover_synced),
             "known_mentions": dict(self.known_mentions),
+            "account_source": self.account_source,
         }
 
     @classmethod
@@ -266,6 +278,7 @@ class PublishPreferences:
             default_desc_template_id=str(raw.get("default_desc_template_id") or ""),
             cover_synced=bool(raw.get("cover_synced", True)),
             known_mentions=_clean_mentions(raw.get("known_mentions")),
+            account_source=str(raw.get("account_source") or ACCOUNT_SOURCE_DOWNLOAD),
         )
         prefs.normalize()
         return prefs

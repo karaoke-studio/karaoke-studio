@@ -93,7 +93,10 @@ from .models import (
     VideoPart,
 )
 from .pagination import Pagination
+from .account import PublishLoginDialog, publish_cookie_manager
 from .presets import (
+    ACCOUNT_SOURCE_DOWNLOAD,
+    ACCOUNT_SOURCE_OWN,
     DescTemplate,
     PublishPreferences,
     PublishTemplatesDialog,
@@ -186,9 +189,11 @@ class PublishHost(Protocol):
 
     def resolve_ffmpeg_dir(self) -> Path | None: ...
 
-    def bilibili_cookie_manager(self): ...
+    def bilibili_cookie_manager(self):
+        """Step 1's (download) cookies, used when the user picks that account here."""
 
-    def open_bilibili_login(self) -> None: ...
+    def open_bilibili_login(self) -> None:
+        """Show step 1, to sign in the account step 7 shares with it."""
 
 
 class PublishTask(BackgroundTask):
@@ -311,6 +316,8 @@ class BilibiliPublishPage(QWidget):
         self._suggested_tags: list[str] = []
         self._status_source: tuple[str, dict] = ("", {})
         self._prefs: PublishPreferences = self._load_prefs()
+        # Step 7's own sign-in, apart from step 1's (see ``account.py``).
+        self._own_cookies = publish_cookie_manager()
         self._restoring_partition = False
         self._auto_filled_title: str | None = None
         self._state_generation = 0
@@ -487,9 +494,13 @@ class BilibiliPublishPage(QWidget):
         texts.addWidget(self.account_status)
         layout.addLayout(texts)
         self.login_button = PrimaryPushButton(FIF.QRCODE, "", chip)
-        bind_text(self.login_button.setText, CONTEXT, "去第 1 步登录")
-        self.login_button.clicked.connect(self._host.open_bilibili_login)
+        self.login_button.clicked.connect(self._on_login_clicked)
         layout.addWidget(self.login_button, 0, Qt.AlignmentFlag.AlignVCenter)
+        self.account_menu_button = TransparentToolButton(FIF.PEOPLE, chip)
+        self.account_menu_button.setFixedSize(30, 30)
+        bind_text(self.account_menu_button.setToolTip, CONTEXT, "切换投稿账号")
+        self.account_menu_button.clicked.connect(self._show_account_menu)
+        layout.addWidget(self.account_menu_button, 0, Qt.AlignmentFlag.AlignVCenter)
         self.refresh_account_button = TransparentToolButton(FIF.SYNC, chip)
         self.refresh_account_button.setFixedSize(30, 30)
         bind_text(self.refresh_account_button.setToolTip, CONTEXT, "刷新账号与稿件")
@@ -927,8 +938,13 @@ class BilibiliPublishPage(QWidget):
 
     # -- background work -----------------------------------------------------
 
+    def _cookie_manager(self):
+        if self._prefs.account_source == ACCOUNT_SOURCE_DOWNLOAD:
+            return self._host.bilibili_cookie_manager()
+        return self._own_cookies
+
     def _session(self) -> CreatorSession:
-        return CreatorSession.from_cookie_manager(self._host.bilibili_cookie_manager())
+        return CreatorSession.from_cookie_manager(self._cookie_manager())
 
     def _run(self, runner: Callable[..., Any], on_success: Callable[[Any], None],
              on_failure: Callable[[str], None] | None = None, *, task_class=BackgroundTask) -> BackgroundTask:
@@ -949,8 +965,116 @@ class BilibiliPublishPage(QWidget):
     def _refresh_everything(self) -> None:
         self._load_metadata(reload_archives=True)
 
+    def _uses_download_account(self) -> bool:
+        return self._prefs.account_source == ACCOUNT_SOURCE_DOWNLOAD
+
+    def _on_login_clicked(self) -> None:
+        if self._uses_download_account():
+            self._host.open_bilibili_login()
+        else:
+            self._sign_in_own_account()
+
+    def _account_switch_blocked(self) -> bool:
+        if self.is_busy() or self.collections_panel.is_busy():
+            show_fluent_info(self, _t("正在投稿或保存合集，完成后再切换账号。"))
+            return True
+        return False
+
+    def _build_account_menu(self) -> RoundMenu:
+        menu = RoundMenu(parent=self)
+        for source, label in ((ACCOUNT_SOURCE_OWN, "使用投稿专用账号"),
+                              (ACCOUNT_SOURCE_DOWNLOAD, "使用第 1 步下载账号")):
+            chosen = self._prefs.account_source == source
+            action = Action(FIF.ACCEPT if chosen else FIF.PEOPLE, _t(label), menu)
+            action.setCheckable(True)
+            action.setChecked(chosen)
+            action.triggered.connect(lambda _c=False, s=source: self._choose_account_source(s))
+            menu.addAction(action)
+        menu.addSeparator()
+        sign_in = Action(FIF.QRCODE, _t("扫码登录投稿账号…"), menu)
+        sign_in.triggered.connect(lambda _c=False: self._sign_in_own_account())
+        menu.addAction(sign_in)
+        sign_out = Action(FIF.CLOSE, _t("退出投稿账号"), menu)
+        sign_out.setEnabled(self._own_cookies.has_cookie())
+        sign_out.triggered.connect(lambda _c=False: self._sign_out_own_account())
+        menu.addAction(sign_out)
+        return menu
+
+    def _show_account_menu(self) -> None:
+        menu = self._build_account_menu()
+        anchor = self.account_menu_button
+        menu.exec(anchor.mapToGlobal(QPoint(0, anchor.height())))
+
+    def _choose_account_source(self, source: str) -> None:
+        if source == self._prefs.account_source or self._account_switch_blocked():
+            return
+        self._prefs.account_source = source
+        self._save_prefs()
+        self._on_account_changed()
+
+    def _sign_in_own_account(self) -> None:
+        if self._account_switch_blocked():
+            return
+        dialog = PublishLoginDialog(self, self._own_cookies)
+        signed_in = bool(dialog.exec())
+        dialog.deleteLater()
+        if not signed_in or self._account_switch_blocked():
+            return
+        self._prefs.account_source = ACCOUNT_SOURCE_OWN
+        self._save_prefs()
+        self._on_account_changed()
+
+    def _sign_out_own_account(self) -> None:
+        if self._account_switch_blocked():
+            return
+        try:
+            self._own_cookies.clear_cookie()
+        except OSError as exc:
+            show_fluent_error(self, str(exc))
+            return
+        if not self._uses_download_account():
+            self._on_account_changed()
+        show_fluent_info(self, _t("已退出投稿账号。"))
+
+    def _on_account_changed(self) -> None:
+        """Forget everything the previous account loaded, then load the new one."""
+
+        self._state_generation += 1
+        self._metadata = None
+        self._metadata_loading = False
+        self._metadata_error = ""
+        self._archive_page = 1
+        self._archive_total = 0
+        self._archive_counts = {}
+        self._archives = []
+        self._archive_cache.clear()
+        self._archive_request = ("", 0)
+        self._archives_loading = False
+        self._thumbnails.clear()
+        self.collections_panel.reset_workflow_state()
+        if self._editing is not None:
+            # The archive being edited belongs to the previous account.
+            self._clear_form()
+        self._restart_uploads()
+        self._render_account()
+        self._render_choices()
+        self._render_staff()
+        self._render_schedule_hint()
+        self._render_status_filter()
+        self._render_archive_rows()
+        self._load_metadata()
+
     def _load_metadata(self, *, reload_archives: bool = False) -> None:
         if self._metadata_loading:
+            return
+        manager = self._cookie_manager()
+        if manager is not None and not manager.has_cookie():
+            # Never signed in (or signed out): say so instead of reporting a failed read.
+            self._metadata = None
+            self._metadata_error = ""
+            self._render_account()
+            self._render_archive_rows()
+            self.collections_panel.on_account_changed()
             return
         generation = self._state_generation
         self._metadata_loading = True
@@ -1043,10 +1167,11 @@ class BilibiliPublishPage(QWidget):
     def _render_account(self) -> None:
         self._refresh_reuse_button()
         metadata = self._metadata
+        download = self._uses_download_account()
         if metadata is not None:
             self.avatar.set_avatar(metadata.account.name, metadata.avatar)
             self.account_name.setText(metadata.account.name)
-            self.account_status.setText(_t("已登录"))
+            self.account_status.setText(_t("已登录 · 与第 1 步共用") if download else _t("已登录 · 投稿专用"))
             color = "#2e9e5b"
         elif self._metadata_loading:
             self.avatar.set_avatar("")
@@ -1056,12 +1181,16 @@ class BilibiliPublishPage(QWidget):
         else:
             self.avatar.set_avatar("")
             self.account_name.setText(_t("未登录 B 站"))
-            self.account_status.setText(
-                _t("读取失败，请刷新或重新登录") if self._metadata_error else _t("扫码登录后即可投稿")
-            )
+            if self._metadata_error:
+                self.account_status.setText(_t("读取失败，请刷新或重新登录"))
+            elif download:
+                self.account_status.setText(_t("第 1 步尚未登录 B 站"))
+            else:
+                self.account_status.setText(_t("扫码登录后即可投稿"))
             color = "#d64545"
         self.account_status.setStyleSheet(f"color: {color}; background: transparent;")
         self.account_status.setToolTip(self._metadata_error)
+        self.login_button.setText(_t("去第 1 步登录") if download else _t("扫码登录"))
         self.login_button.setVisible(metadata is None and not self._metadata_loading)
         logged_in = metadata is not None
         self.submit_button.setEnabled(logged_in and not self.is_busy())
@@ -2196,6 +2325,17 @@ class BilibiliPublishPage(QWidget):
             self._set_status("投稿失败", tone="error")
             show_fluent_error(self, _t("有分P上传失败，重新上传后再投稿。") + "\n" + message)
 
+    def _restart_uploads(self) -> None:
+        """Upload the local videos again: the previous account's uploads cannot be submitted."""
+
+        for upload in self._uploads:
+            upload.cancel.set()
+        self._uploads = []
+        for part in self._parts:
+            if part.path is not None:
+                part.uploaded = None
+        self._sync_uploads()
+
     def _retry_upload(self, part: PartSource) -> None:
         upload = self._upload_for(part)
         if upload is not None and upload.status == "failed":
@@ -2380,7 +2520,7 @@ class BilibiliPublishPage(QWidget):
         else:
             self.archive_empty.show()
             if self._metadata is None:
-                self.archive_empty.set_text("登录后查看稿件", "在第 1 步扫码登录 B 站后，这里会列出你的投稿。")
+                self.archive_empty.set_text("登录后查看稿件", "登录 B 站后，这里会列出你的投稿。")
             elif self._archives_loading:
                 self.archive_empty.set_text("正在加载稿件…")
             else:

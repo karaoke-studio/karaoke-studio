@@ -187,7 +187,7 @@ def test_language_switch_retranslates_live_state(page) -> None:
         apply_language("en_US")
         widget.retranslate_ui()
         assert widget.submit_button.text() == "Save changes"
-        assert widget.account_status.text() == "Signed in"
+        assert widget.account_status.text() == "Signed in · shared with step 1"
         assert widget.account_name.text() == "me"
         assert widget.partition_parent_combo.itemText(0) == "Choose a category"
         assert widget.partition_parent_combo.currentText() == "动画"  # Bilibili's own names stay as they are
@@ -2008,3 +2008,136 @@ def test_collection_picker_lists_own_archives_page_after_page(qtbot) -> None:
     assert len(requests) == 2  # nothing more to ask for
     dialog.reject()
     dialog.deleteLater()
+
+
+def test_publish_account_is_kept_apart_from_step_1(page, tmp_path, monkeypatch) -> None:
+    from krok_helper.bilibili_publish.presets import (
+        ACCOUNT_SOURCE_DOWNLOAD,
+        ACCOUNT_SOURCE_OWN,
+        PublishPreferences,
+    )
+    from krok_helper.video_download.cookie_manager import CookieManager
+
+    widget, calls = page
+    download = CookieManager(str(tmp_path / "download.txt"))
+    own = CookieManager(str(tmp_path / "publish.txt"))
+    monkeypatch.setattr(widget._host, "bilibili_cookie_manager", lambda: download, raising=False)
+    widget._own_cookies = own
+    # Settings written before step 7 had its own account keep using step 1's.
+    assert PublishPreferences.from_dict({}).account_source == ACCOUNT_SOURCE_DOWNLOAD
+    assert PublishPreferences.from_dict({"account_source": "x"}).account_source == ACCOUNT_SOURCE_DOWNLOAD
+    assert PublishPreferences.from_dict({"account_source": "own"}).to_dict()["account_source"] == ACCOUNT_SOURCE_OWN
+    assert widget._cookie_manager() is download
+
+    video = tmp_path / "a.mp4"
+    video.write_bytes(b"\0" * 10)
+    widget.add_videos([video])
+    widget._on_metadata_loaded(_metadata())
+    upload = widget._uploads[0]
+    widget._on_upload_done(upload, VideoPart("n_a", "a"))
+    assert widget._parts[0].uploaded is not None
+    calls.clear()
+
+    widget._choose_account_source(ACCOUNT_SOURCE_OWN)
+
+    assert widget._prefs.account_source == ACCOUNT_SOURCE_OWN
+    assert widget._cookie_manager() is own
+    assert widget._metadata is None
+    # The video was uploaded with step 1's account: it goes up again with the new one.
+    assert widget._parts[0].uploaded is None and widget._uploads[0] is not upload
+    assert widget._uploads[0].status == "queued"
+    # No cookies of its own yet: the chip asks for a QR sign-in instead of reading over the network.
+    assert not [call for call in calls if call[0] == "run"]
+    assert widget.login_button.text() == "扫码登录"
+    assert widget.account_status.text() == "扫码登录后即可投稿"
+
+    widget._choose_account_source(ACCOUNT_SOURCE_DOWNLOAD)
+    assert widget.login_button.text() == "去第 1 步登录"
+    assert widget.account_status.text() == "第 1 步尚未登录 B 站"
+
+
+def test_publish_account_cannot_switch_mid_submission(page, monkeypatch) -> None:
+    from krok_helper.bilibili_publish.presets import ACCOUNT_SOURCE_DOWNLOAD, ACCOUNT_SOURCE_OWN
+
+    widget, _calls = page
+    infos: list[str] = []
+    monkeypatch.setattr(page_module, "show_fluent_info", lambda _parent, text, **_kw: infos.append(text))
+    widget._submit_waiting = True
+
+    widget._choose_account_source(ACCOUNT_SOURCE_OWN)
+
+    assert widget._prefs.account_source == ACCOUNT_SOURCE_DOWNLOAD
+    assert infos
+
+
+def test_account_menu_offers_both_accounts(page, tmp_path) -> None:
+    from krok_helper.video_download.cookie_manager import CookieManager
+
+    widget, _calls = page
+    widget._own_cookies = CookieManager(str(tmp_path / "publish.txt"))
+    menu = widget._build_account_menu()
+    actions = [action for action in menu.actions() if not action.isSeparator()]
+    texts = [action.text() for action in actions]
+    assert texts == ["使用投稿专用账号", "使用第 1 步下载账号", "扫码登录投稿账号…", "退出投稿账号"]
+    assert actions[1].isChecked() and not actions[0].isChecked()
+    assert not actions[3].isEnabled()  # nothing to sign out of yet
+    menu.deleteLater()
+
+
+def test_login_dialog_saves_the_upload_account_only_from_its_current_round(page, tmp_path, monkeypatch) -> None:
+    from PyQt6.QtCore import QObject, pyqtSignal
+
+    from krok_helper.bilibili_publish.account import PublishLoginDialog, publish_cookie_path
+    from krok_helper.video_download import video_download_page
+    from krok_helper.video_download.bilibili_auth import BilibiliQrLoginService, QrLoginStatus, QrLoginTicket
+
+    widget, _calls = page
+    workers: list = []
+
+    class Worker(QObject):
+        resultReady = pyqtSignal(object)
+
+        def __init__(self, cookie_manager, parent) -> None:
+            super().__init__(parent)
+            self.cookie_manager = cookie_manager
+            self.stopped = False
+            workers.append(self)
+
+        def start(self) -> None:
+            pass
+
+        def stop(self) -> None:
+            self.stopped = True
+
+    saved: list = []
+
+    class Service(BilibiliQrLoginService):
+        def __init__(self) -> None:
+            pass
+
+        def save_login_cookies(self):
+            saved.append(True)
+            return tmp_path / "publish.txt"
+
+    monkeypatch.setattr(video_download_page, "BilibiliQrLoginWorker", Worker)
+    own = object()
+    dialog = PublishLoginDialog(widget, own)
+    first = workers[0]
+    assert first.cookie_manager is own
+    first.resultReady.emit(QrLoginTicket("https://x", "k", b""))
+    QApplication.processEvents()
+    assert dialog.status_label.text() == "请使用哔哩哔哩 App 扫码"
+    first.resultReady.emit(QrLoginStatus(86090, ""))
+    QApplication.processEvents()
+    assert dialog.status_label.text() == "已扫码，请在手机上确认登录"
+
+    dialog.refresh_button.click()
+    assert first.stopped and len(workers) == 2
+    first.resultReady.emit(Service())  # a stale round must not sign anyone in
+    QApplication.processEvents()
+    assert not saved
+    workers[1].resultReady.emit(Service())
+    QApplication.processEvents()
+    assert saved and dialog.result() == dialog.DialogCode.Accepted
+    dialog.deleteLater()
+    assert publish_cookie_path().parent.name == "bilibili_publish"

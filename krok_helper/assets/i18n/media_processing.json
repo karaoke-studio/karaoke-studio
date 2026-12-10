@@ -786,7 +786,7 @@
     "稿件已提交，但加入合集失败：{error}": ["Submitted, but adding it to the collection failed: {error}", "投稿しましたが、コレクションへの追加に失敗しました：{error}"],
     "B 站返回错误（{code}）：{message}": ["Bilibili returned an error ({code}): {message}", "Bilibili からエラーが返されました（{code}）：{message}"],
     "B 站返回错误（{code}）": ["Bilibili returned an error ({code})", "Bilibili からエラーが返されました（{code}）"],
-    "尚未登录 B 站，请先在第 1 步扫码登录。": ["Not signed in to Bilibili. Sign in with the QR code in step 1 first.", "Bilibili にログインしていません。先にステップ1でQRコードログインしてください。"],
+    "尚未登录 B 站，请先扫码登录。": ["Not signed in to Bilibili. Sign in with the QR code first.", "Bilibili にログインしていません。先に QR コードでログインしてください。"],
     "视频文件为空：{name}": ["The video file is empty: {name}", "動画ファイルが空です：{name}"],
     "B 站未返回上传任务编号。": ["Bilibili did not return an upload ID.", "Bilibili からアップロードIDが返されませんでした。"],
     "上传过于频繁，请稍后再试。": ["Too many uploads. Try again later.", "アップロードが多すぎます。しばらくしてから再試行してください。"],

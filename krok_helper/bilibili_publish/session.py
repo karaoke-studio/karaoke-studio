@@ -35,7 +35,7 @@ class BilibiliApiError(RuntimeError):
 class NotLoggedInError(BilibiliApiError):
     def __init__(self) -> None:
         super().__init__(-101, "")
-        self.args = (SourceMessage("尚未登录 B 站，请先在第 1 步扫码登录。"),)
+        self.args = (SourceMessage("尚未登录 B 站，请先扫码登录。"),)
 
 
 def millis() -> int:

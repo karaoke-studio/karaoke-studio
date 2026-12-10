@@ -1431,7 +1431,7 @@ class CollectionsPanel(QWidget):
 
     def _render_empty_states(self) -> None:
         if self._page._metadata is None:
-            self.list_empty.set_text("登录后管理合集", "在第 1 步扫码登录 B 站后，这里会列出你的合集。")
+            self.list_empty.set_text("登录后管理合集", "登录 B 站后，这里会列出你的合集。")
         elif self._loading and not self._collections:
             self.list_empty.set_text("正在加载合集…")
         else:

@@ -1434,7 +1434,7 @@ class KrokHelperQtApp(QMainWindow):
     # ── PublishHost / PublishVideoSink 实现 ──────────────────────
 
     def bilibili_cookie_manager(self):
-        """第 7 步投稿沿用第 1 步扫码登录的 B 站 Cookie。"""
+        """第 1 步扫码登录的 B 站 Cookie；第 7 步选用“第 1 步下载账号”时使用。"""
         return self.video_download_page.cookie_manager
 
     def open_bilibili_login(self) -> None:
