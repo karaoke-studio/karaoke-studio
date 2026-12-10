@@ -70,7 +70,11 @@ from krok_helper.ui_kit import (
     apply_safe_label_metrics,
     workbench_ui_fonts,
 )
+from krok_helper.project_folder import current_project_folder
 from krok_helper.windows import open_in_explorer
+
+# 作品文件夹记录「本作品手动选过的输出目录」时用的键。
+HIRES_OUTPUT_KEY = "hires"
 
 __all__ = ["CardFlipOverlay", "CornerBadge", "DropZoneCard", "HiResHost", "HiResPage"]
 
@@ -752,8 +756,7 @@ class HiResPage(QWidget):
             setter(_t(source))
         for zone in (self.video_zone, self.on_vocal_zone, self.off_vocal_zone):
             zone.retranslate_ui()
-        if self.video_zone.path is None:
-            self.output_dir_label.setText(_t("跟随字幕视频所在目录"))
+        self._refresh_output_dir_label()
         self.set_ffmpeg_dir_text(self._ffmpeg_dir_text)
         self._update_roll_audio_field("pre", self._pre_roll_audio_path)
         self._update_roll_audio_field("post", self._post_roll_audio_path)
@@ -862,6 +865,7 @@ class HiResPage(QWidget):
         settings_button.clicked.connect(lambda: self._host.open_settings_window("hires"))
         settings_layout.addWidget(output_label, 0, 0)
         settings_layout.addWidget(self.output_dir_label, 0, 1)
+        current_project_folder().changed.connect(self._refresh_output_dir_label)
         settings_layout.addWidget(settings_button, 0, 2)
         settings_layout.setColumnStretch(1, 1)
 
@@ -1153,11 +1157,7 @@ class HiResPage(QWidget):
         post_roll_audio_path: str | None = None,
     ) -> None:
         """同步当前视频的输出目录和前后黑设置，移除视频时恢复空态。"""
-        path = self.video_zone.path
-        self.output_dir_label.setText(
-            str(resolve_output_dir(path)) if path is not None else _t("跟随字幕视频所在目录")
-        )
-        self.output_dir_label.setToolTip(self.output_dir_label.text() if path is not None else "")
+        self._refresh_output_dir_label()
         # 工作流转交会显式带入；手动选择视频则回到“无前后黑”，由用户按秒填写。
         self.pre_roll_edit.setText(self._format_roll_seconds(pre_roll_ms or 0))
         self.post_roll_edit.setText(self._format_roll_seconds(post_roll_ms or 0))
@@ -1191,7 +1191,7 @@ class HiResPage(QWidget):
         current = (
             self._pre_roll_audio_path if segment == "pre" else self._post_roll_audio_path
         )
-        start_dir = str(current.parent) if current is not None else ""
+        start_dir = current_project_folder().dialog_start_dir(current)
         path_str, _ = QFileDialog.getOpenFileName(
             self,
             _t("选择视频内前黑音频") if segment == "pre" else _t("选择视频内后黑音频"),
@@ -1218,7 +1218,7 @@ class HiResPage(QWidget):
         return self.off_vocal_zone.add_paths(list(paths))
 
     def _choose_video(self) -> None:
-        path, _ = QFileDialog.getOpenFileName(self, _t("选择字幕视频"), "", _t("视频文件 (*.mkv *.mp4 *.mov *.avi);;所有文件 (*.*)"))
+        path, _ = QFileDialog.getOpenFileName(self, _t("选择字幕视频"), current_project_folder().dialog_start_dir(self.video_zone.path), _t("视频文件 (*.mkv *.mp4 *.mov *.avi);;所有文件 (*.*)"))
         if path:
             self.set_video_path(Path(path))
 
@@ -1226,7 +1226,7 @@ class HiResPage(QWidget):
         path, _ = QFileDialog.getOpenFileName(
             self,
             _t("选择原唱音频"),
-            "",
+            current_project_folder().dialog_start_dir(self.on_vocal_zone.path),
             _t("音频文件 (*.flac *.wav *.mp3 *.m4a *.aac *.ape *.alac *.mkv *.mp4);;所有文件 (*.*)"),
         )
         if path:
@@ -1237,7 +1237,7 @@ class HiResPage(QWidget):
         paths, _ = QFileDialog.getOpenFileNames(
             self,
             _t("选择伴奏音频（可多选）"),
-            "",
+            current_project_folder().dialog_start_dir(self.off_vocal_zone.path),
             _t("音频文件 (*.flac *.wav *.mp3 *.m4a *.aac *.ape *.alac *.mkv *.mp4);;所有文件 (*.*)"),
         )
         if paths:
@@ -1283,7 +1283,7 @@ class HiResPage(QWidget):
             if any(path.resolve() == on_resolved for path in off_vocal_paths):
                 raise ProcessingError(_t("原唱音频和伴奏音频不能是同一个文件。"))
 
-        output_dir = resolve_output_dir(video_path)
+        output_dir = self._resolve_hires_output_dir(video_path)
         if output_name_mode == OUTPUT_NAME_MODE_TEMPLATE:
             on_template, off_template = self._host.resolve_output_name_templates(require_valid=True)
         else:
@@ -1545,11 +1545,31 @@ class HiResPage(QWidget):
         self.pre_roll_edit.setText(self._format_roll_seconds(0))
         self.post_roll_edit.setText(self._format_roll_seconds(0))
 
+    def _resolve_hires_output_dir(self, video_path: Path) -> Path:
+        """作品文件夹接管时输出到作品文件夹，否则跟随字幕视频所在目录。"""
+        original = resolve_output_dir(video_path)
+        return current_project_folder().output_dir(HIRES_OUTPUT_KEY, original) or original
+
+    def _refresh_output_dir_label(self) -> None:
+        path = self.video_zone.path
+        folder_dir = current_project_folder().output_dir(HIRES_OUTPUT_KEY)
+        if path is not None:
+            text = str(self._resolve_hires_output_dir(path))
+        elif folder_dir is not None:
+            text = str(folder_dir)
+        else:
+            self.output_dir_label.setText(_t("跟随字幕视频所在目录"))
+            self.output_dir_label.setToolTip("")
+            return
+        self.output_dir_label.setText(text)
+        self.output_dir_label.setToolTip(text)
+
     def _open_hires_output_dir(self) -> None:
         video_path = self.video_zone.path
-        if video_path is None:
+        folder_dir = current_project_folder().output_dir(HIRES_OUTPUT_KEY)
+        if video_path is None and folder_dir is None:
             show_fluent_info(self, _t("请先选择字幕视频。"))
             return
-        output_dir = resolve_output_dir(video_path)
+        output_dir = self._resolve_hires_output_dir(video_path) if video_path is not None else folder_dir
         output_dir.mkdir(parents=True, exist_ok=True)
         open_in_explorer(output_dir)

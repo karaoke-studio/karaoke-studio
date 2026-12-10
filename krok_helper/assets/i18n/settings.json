@@ -1,5 +1,11 @@
 {
   "Settings": {
+    "作品文件夹": ["Project folder", "作品フォルダー"],
+    "新建位置": ["Location for new folders", "新規作成の場所"],
+    "第 1 步「新建」作品文件夹时，在这个目录下建文件夹。": ["Step 1 creates new project folders inside this folder.", "ステップ 1 で作品フォルダーを作成するときは、このフォルダー内に作成します。"],
+    "选择作品文件夹的新建位置": ["Choose where to create project folders", "作品フォルダーの作成場所を選択"],
+    "各步输出统一放进作品文件夹": ["Save every step's output to the project folder", "各ステップの出力を作品フォルダーに保存"],
+    "开启后，有作品文件夹时下载、对齐、分离、合成、字幕视频导出等默认输出到作品文件夹；在当前作品里手动改过的目录仍以手动为准。关闭后只影响打开对话框的起始位置。": ["When on and a project folder is open, downloads, alignment, separation, merging, subtitle video exports and more are saved to it by default. A folder you pick by hand for the current project still wins. When off, the project folder only sets where file dialogs start.", "オンにすると、作品フォルダーを開いている間、ダウンロード・同期・分離・結合・字幕動画の書き出しなどが既定で作品フォルダーに保存されます。現在の作品で手動で選んだフォルダーが優先されます。オフにすると、ファイルダイアログの開始位置だけに使います。"],
     "波形对齐设置": [
       "Waveform alignment settings",
       "波形位置合わせの設定"

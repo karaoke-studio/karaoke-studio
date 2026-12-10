@@ -33,6 +33,7 @@ from qfluentwidgets import (
 
 from krok_helper.localization import bind_text
 from krok_helper.qfluent_compat import ModelessDialog, show_fluent_error
+from krok_helper.project_folder import current_project_folder
 
 from .publish import (
     grab_video_frame,
@@ -852,7 +853,7 @@ class CoverEditorDialog(ModelessDialog):
 
     def _choose_image(self) -> None:
         path, _ = QFileDialog.getOpenFileName(
-            self, _t("选择封面"), "", f"{_t('图片')} (*.jpg *.jpeg *.png *.webp *.bmp)"
+            self, _t("选择封面"), current_project_folder().dialog_start_dir(), f"{_t('图片')} (*.jpg *.jpeg *.png *.webp *.bmp)"
         )
         if not path:
             return

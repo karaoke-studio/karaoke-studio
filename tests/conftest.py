@@ -249,6 +249,16 @@ def _reap_stray_toplevel_widgets():
 
 
 @pytest.fixture(autouse=True)
+def _reset_project_folder():
+    """作品文件夹是进程级单例：每个测试从「未设置」开始，结束后丢弃。"""
+    from krok_helper.project_folder import reset_project_folder_for_tests
+
+    reset_project_folder_for_tests()
+    yield
+    reset_project_folder_for_tests()
+
+
+@pytest.fixture(autouse=True)
 def _isolated_app_settings(request, tmp_path_factory, monkeypatch):
     """给每个测试一份独立的设置目录。
 

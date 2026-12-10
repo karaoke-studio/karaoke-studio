@@ -54,6 +54,7 @@ from krok_helper.qfluent_compat import (
 )
 from krok_helper.qt_ui_font import windows_ui_font
 from krok_helper.ui_kit import StyledComboBox
+from krok_helper.project_folder import current_project_folder
 from krok_helper.windows import open_in_explorer
 
 
@@ -88,6 +89,10 @@ from .video_logic import (
     video_identity_keys,
 )
 from .ytdlp_service import DownloadCancelledError, VideoDownloadError, YtDlpService
+
+
+# 作品文件夹记录「本作品手动选过的输出目录」时用的键。
+DOWNLOAD_OUTPUT_KEY = "download"
 
 
 def _t(source: str, /, **values) -> str:
@@ -975,6 +980,7 @@ class VideoDownloadPage(QWidget):
         panel.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Expanding)
         layout = panel.create_vbox()
 
+        layout.addWidget(self._build_project_folder_card(panel), 0)
         layout.addWidget(self._build_account_card(panel), 0)
         layout.addWidget(self._build_account_status_card(panel), 0)
         layout.addStretch(1)
@@ -1515,6 +1521,21 @@ class VideoDownloadPage(QWidget):
         self.format_hint_label.setWordWrap(True)
         layout.addWidget(self.format_hint_label)
         return details
+
+    def _build_project_folder_card(self, parent: QWidget) -> QWidget:
+        from krok_helper.project_folder_ui import ProjectFolderPanel
+
+        card = PanelCard(parent, padding=(16, 16, 16, 14), spacing=10)
+        layout = card.create_vbox()
+        layout.addWidget(self._create_panel_title("作品文件夹"))
+        self.project_folder_panel = ProjectFolderPanel(self._suggested_project_folder_name, card)
+        layout.addWidget(self.project_folder_panel)
+        return card
+
+    def _suggested_project_folder_name(self) -> str:
+        """新建作品文件夹时预填的名称：当前解析出的视频标题。"""
+        task = self._current_task()
+        return task.info.title if task is not None and task.info is not None else ""
 
     def _build_account_card(self, parent: QWidget) -> QWidget:
         account_card = PanelCard(parent, padding=(16, 16, 16, 14))
@@ -2334,6 +2355,14 @@ class VideoDownloadPage(QWidget):
         save_path_row.addWidget(save_dir_edit, 1)
         save_path_row.addWidget(browse_button, 0)
         form_layout.addLayout(save_path_row)
+        from krok_helper.project_folder_ui import output_override_hint
+
+        folder_hint = output_override_hint(DOWNLOAD_OUTPUT_KEY, self._own_save_dir())
+        if folder_hint:
+            folder_hint_label = CaptionLabel()
+            folder_hint_label.setWordWrap(True)
+            bind_text(folder_hint_label.setText, "ProjectFolder", folder_hint)
+            form_layout.addWidget(folder_hint_label)
 
         form_layout.addWidget(self._create_section_title("并发下载"))
         concurrent_combo = StyledComboBox()
@@ -3408,7 +3437,7 @@ class VideoDownloadPage(QWidget):
         if naming_rule not in (NAMING_RULE_TITLE, NAMING_RULE_TITLE_UPLOADER, NAMING_RULE_CUSTOM):
             naming_rule = NAMING_RULE_TITLE
         return DownloadOptions(
-            save_dir=getattr(self.settings, "video_download_save_dir", "") or str(Path.home() / "Downloads"),
+            save_dir=self._effective_save_dir(),
             naming_rule=naming_rule,
             custom_template=(task.custom_template if task is not None else None) or DEFAULT_CUSTOM_TEMPLATE,
             merge_video_audio=bool(task.merge_video_audio if task is not None else True),
@@ -3426,7 +3455,7 @@ class VideoDownloadPage(QWidget):
             self._set_parse_status("请先解析视频链接。")
             return
 
-        if not (getattr(self.settings, "video_download_save_dir", "") or "").strip():
+        if not self._effective_save_dir().strip():
             self._set_parse_status("请先选择保存路径。")
             return
 
@@ -3605,8 +3634,17 @@ class VideoDownloadPage(QWidget):
         self._refresh_download_table()
         self._set_parse_status("已发送取消请求。")
 
+    def _own_save_dir(self) -> str:
+        """下载设置里的保存路径（全局设置，不含作品文件夹）。"""
+        return getattr(self.settings, "video_download_save_dir", "") or str(Path.home() / "Downloads")
+
+    def _effective_save_dir(self) -> str:
+        """实际保存位置：作品文件夹接管时为作品文件夹，否则为下载设置里的保存路径。"""
+        path = current_project_folder().output_dir(DOWNLOAD_OUTPUT_KEY, self._own_save_dir())
+        return str(path) if path is not None else ""
+
     def _open_save_folder(self) -> None:
-        open_in_explorer(Path(getattr(self.settings, "video_download_save_dir", "") or str(Path.home() / "Downloads")))
+        open_in_explorer(Path(self._effective_save_dir()))
 
     def _open_task_file(self, task_id: str) -> None:
         task = self._task_index.get(task_id)

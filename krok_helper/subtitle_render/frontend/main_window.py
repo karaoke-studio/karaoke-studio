@@ -95,6 +95,7 @@ from krok_helper.qfluent_compat import (
     apply_qfluent_menu_lifetime_patch,
     apply_qfluent_tooltip_parent_patch,
 )
+from krok_helper.project_folder import current_project_folder
 from krok_helper.settings import get_settings_path, load_app_settings, save_app_settings
 from krok_helper.subtitle_render.domain.background import (
     BackgroundSource,
@@ -498,6 +499,8 @@ from krok_helper.subtitle_render.frontend.widgets.theme import palette, themed
 apply_qfluent_menu_lifetime_patch()
 apply_qfluent_tooltip_parent_patch()
 
+# 作品文件夹记录「本作品手动选过的输出目录」时用的键。
+SUBTITLE_EXPORT_OUTPUT_KEY = "subtitle_render"
 SUBTITLE_FILTER = "SUG、LRC 等字幕文件 (*.sug *.lrc *.kra);;所有文件 (*.*)"
 
 _UNDO_STACK_LIMIT = 200
@@ -3967,6 +3970,7 @@ class SubtitleRenderWindow(QWidget):
             current_project_path=self._project_path,
             subtitle_path=self._subtitle_path,
             video_path=self._video_path,
+            project_folder=current_project_folder().active_dir(),
             choose_file=QFileDialog.getSaveFileName,
         )
         if path is None:
@@ -4391,6 +4395,7 @@ class SubtitleRenderWindow(QWidget):
         self._export_settings_col = controls.settings_col
         self._export_location_settings_button = controls.location_settings_button
         self._export_dir_edit = controls.directory_edit
+        current_project_folder().changed.connect(self._sync_export_directory)
         self._export_browse_button = controls.browse_button
         self._export_name_edit = controls.name_edit
         self._export_format_combo = controls.format_combo
@@ -4499,6 +4504,9 @@ class SubtitleRenderWindow(QWidget):
     def _initial_file_dialog_directory(self, current: Optional[Path] = None) -> str:
         if current is not None:
             return str(current.parent)
+        folder = current_project_folder().active_dir()
+        if folder is not None:
+            return str(folder)
         if self._project_path is not None or self._background_source is not None:
             return ""
         remembered = self._last_initial_file_directory
@@ -4772,7 +4780,7 @@ class SubtitleRenderWindow(QWidget):
     def _on_roll_browse(self, segment: str, kind: str) -> None:
         label = render_text("前黑") if segment == "pre" else render_text("后黑")
         current = self._roll_config_for(segment)
-        start_dir = str(Path(current.source.path).parent) if current.source.path else ""
+        start_dir = current_project_folder().dialog_start_dir(current.source.path or None)
         sequence_fps = None
         if kind == "video":
             path_str, _ = QFileDialog.getOpenFileName(
@@ -5048,7 +5056,7 @@ class SubtitleRenderWindow(QWidget):
     def _on_roll_audio_browse(self, segment: str) -> None:
         label = render_text("前黑") if segment == "pre" else render_text("后黑")
         current = self._roll_config_for(segment)
-        start_dir = str(Path(current.audio_path).parent) if current.audio_path else ""
+        start_dir = current_project_folder().dialog_start_dir(current.audio_path or None)
         path_str, _ = QFileDialog.getOpenFileName(
             self, render_text("选择{label}独立音频", label=label), start_dir, file_filter(AUDIO_FILTER)
         )
@@ -5190,16 +5198,21 @@ class SubtitleRenderWindow(QWidget):
             self, render_text("选择输出文件夹"), nearest_existing_directory(raw)
         )
         if path_str:
-            self._set_export_directory_settings(
-                EXPORT_DIR_CUSTOM, path_str, persist=True
-            )
+            self._apply_chosen_export_directory(path_str)
 
     def _on_export_directory_edited(self) -> None:
         directory = self._export_dir_edit.text().strip()
-        if directory:
-            self._set_export_directory_settings(
-                EXPORT_DIR_CUSTOM, directory, persist=True
-            )
+        if directory and directory != str(self._resolved_export_dir()):
+            self._apply_chosen_export_directory(directory)
+
+    def _apply_chosen_export_directory(self, directory: str) -> None:
+        """作品文件夹接管时只记作本作品的手动选择，否则写回导出位置设置。"""
+        folder = current_project_folder()
+        if folder.controls_output(SUBTITLE_EXPORT_OUTPUT_KEY):
+            folder.remember_manual_output(SUBTITLE_EXPORT_OUTPUT_KEY, directory)
+            self._sync_export_directory()
+            return
+        self._set_export_directory_settings(EXPORT_DIR_CUSTOM, directory, persist=True)
 
     def _open_export_location_settings(self) -> None:
         dialog = _ExportLocationDialog(
@@ -9173,7 +9186,7 @@ class SubtitleRenderWindow(QWidget):
         if self._timing_track is None:
             fluent_info(self, render_text("先加载主字幕"), render_text("请先加载主字幕文件，再添加副字幕源。"))
             return
-        start_dir = str(self._subtitle_path.parent) if self._subtitle_path else ""
+        start_dir = current_project_folder().dialog_start_dir(self._subtitle_path)
         path_str, _ = QFileDialog.getOpenFileName(
             self, render_text("添加副字幕源（与主字幕同时显示）"), start_dir, file_filter(SUBTITLE_FILTER)
         )
@@ -9318,7 +9331,7 @@ class SubtitleRenderWindow(QWidget):
         if self._timing_track is None or not 0 <= track_index <= len(self._extra_sources):
             return
         current = self._source_path_for_track_index(track_index)
-        start_dir = str(current.parent) if current is not None else ""
+        start_dir = current_project_folder().dialog_start_dir(current)
         name = render_text("主字幕") if track_index == 0 else self._extra_sources[track_index - 1].name
         path_str, _ = QFileDialog.getOpenFileName(
             self, render_text("替换「{name}」的歌词文件", name=name), start_dir, file_filter(SUBTITLE_FILTER)
@@ -12724,14 +12737,24 @@ class SubtitleRenderWindow(QWidget):
         base = self._export_output_base()
         return base.parent if base is not None else Path.cwd()
 
-    def _resolved_export_dir(self) -> Path:
+    def _own_export_dir(self) -> Path:
+        """导出位置设置给出的目录（全局设置，不含作品文件夹）。"""
         if self._export_dir_mode == EXPORT_DIR_CUSTOM and self._export_custom_dir:
             return Path(self._export_custom_dir).expanduser()
         return self._default_export_dir()
 
+    def _resolved_export_dir(self) -> Path:
+        """实际导出目录：作品文件夹接管时为作品文件夹，否则按导出位置设置。"""
+        original = self._own_export_dir()
+        return current_project_folder().output_dir(SUBTITLE_EXPORT_OUTPUT_KEY, original) or original
+
     def _sync_export_directory(self) -> None:
         if hasattr(self, "_export_dir_edit"):
             self._export_dir_edit.setText(str(self._resolved_export_dir()))
+            from krok_helper.project_folder_ui import output_override_hint
+
+            hint = output_override_hint(SUBTITLE_EXPORT_OUTPUT_KEY, self._own_export_dir())
+            self._export_dir_edit.setToolTip(hint or "")
 
     def _set_export_directory_settings(
         self,

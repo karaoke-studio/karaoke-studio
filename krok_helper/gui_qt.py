@@ -462,6 +462,12 @@ class KrokHelperQtApp(QMainWindow):
         self.setMinimumSize(WINDOW_MIN_WIDTH, WINDOW_MIN_HEIGHT)
 
         self._apply_styles()
+        # 作品文件夹要在各页构造前装好：页面在构造期就会读它、连它的 changed。
+        from krok_helper.project_folder import install_project_folder
+
+        self.project_folder = install_project_folder(
+            self.settings, lambda: save_app_settings(self.settings)
+        )
         self._build_ui()
         self._report_startup(95, "正在应用用户设置")
         self._load_settings_into_ui()
@@ -1019,6 +1025,11 @@ class KrokHelperQtApp(QMainWindow):
         self._workflow_bar_layout.setContentsMargins(10, 8, 10, 8)
         self._workflow_bar_layout.setSpacing(10)
         self._workflow_bar_layout.addWidget(self.workflow_stepper, 1)
+
+        from krok_helper.project_folder_ui import ProjectFolderChip
+
+        self.project_folder_chip = ProjectFolderChip(self.workflow_bar)
+        self._workflow_bar_layout.addWidget(self.project_folder_chip, 0, Qt.AlignmentFlag.AlignVCenter)
 
         self.workflow_reset_button = ToolButton(FIF.ROTATE)
         self.workflow_reset_button.setObjectName("WorkflowResetButton")

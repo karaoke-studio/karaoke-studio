@@ -1,0 +1,116 @@
+{
+  "ProjectFolder": {
+    "新建作品文件夹": [
+      "New project folder",
+      "作品フォルダーを新規作成"
+    ],
+    "文件夹名称": [
+      "Folder name",
+      "フォルダー名"
+    ],
+    "例如歌曲名": [
+      "For example, the song title",
+      "例：曲名"
+    ],
+    "新建位置": [
+      "Location",
+      "作成場所"
+    ],
+    "浏览…": [
+      "Browse…",
+      "参照…"
+    ],
+    "之后各步的打开和保存都会默认在这个文件夹里。新建位置会被记住，也可以在全局设置里修改。": [
+      "From now on, every step opens and saves files in this folder by default. The location is remembered and can be changed in Global settings.",
+      "以降の各ステップは、このフォルダーで開いて保存します。作成場所は記憶され、全体設定で変更できます。"
+    ],
+    "新建": [
+      "Create",
+      "作成"
+    ],
+    "取消": [
+      "Cancel",
+      "キャンセル"
+    ],
+    "选择新建位置": [
+      "Choose where to create the folder",
+      "作成場所を選択"
+    ],
+    "将创建：{path}": [
+      "Will create: {path}",
+      "作成先：{path}"
+    ],
+    "无法创建作品文件夹：{error}": [
+      "Couldn't create the project folder: {error}",
+      "作品フォルダーを作成できません：{error}"
+    ],
+    "打开作品文件夹": [
+      "Open project folder",
+      "作品フォルダーを開く"
+    ],
+    "新建作品文件夹…": [
+      "New project folder…",
+      "作品フォルダーを新規作成…"
+    ],
+    "打开作品文件夹…": [
+      "Open project folder…",
+      "作品フォルダーを開く…"
+    ],
+    "最近使用": [
+      "Recent",
+      "最近使ったもの"
+    ],
+    "暂无最近使用的作品文件夹": [
+      "No recent project folders",
+      "最近使った作品フォルダーはありません"
+    ],
+    "在文件管理器中打开": [
+      "Show in file manager",
+      "ファイルマネージャーで開く"
+    ],
+    "关闭作品文件夹": [
+      "Close project folder",
+      "作品フォルダーを閉じる"
+    ],
+    "在新建位置下建一个文件夹，名称默认取当前解析的视频标题。": [
+      "Create a folder in the project location, named after the parsed video by default.",
+      "作成場所にフォルダーを作成します。名前は解析した動画のタイトルが既定です。"
+    ],
+    "打开": [
+      "Open",
+      "開く"
+    ],
+    "把已有的文件夹设为作品文件夹。": [
+      "Use an existing folder as the project folder.",
+      "既存のフォルダーを作品フォルダーにします。"
+    ],
+    "更多": [
+      "More",
+      "その他"
+    ],
+    "未设置作品文件夹": [
+      "No project folder",
+      "作品フォルダー未設定"
+    ],
+    "各步按原来的位置打开和保存。新建或打开一个文件夹后，下载、音视频处理、字幕视频和混流都会默认放在里面。": [
+      "Each step opens and saves files where it always has. Create or open a folder to keep downloads, audio processing, subtitle videos and muxed videos in it by default.",
+      "各ステップは従来どおりの場所で開いて保存します。フォルダーを作成するか開くと、ダウンロード・音声処理・字幕動画・多重化の出力が既定でそこに保存されます。"
+    ],
+    "作品文件夹：{path}": [
+      "Project folder: {path}",
+      "作品フォルダー：{path}"
+    ],
+    "只在当前作品里使用这个目录，关闭作品文件夹后恢复原设置。": [
+      "This folder is used for the current project only. Your setting comes back when you close the project folder.",
+      "このフォルダーは現在の作品でのみ使います。作品フォルダーを閉じると元の設定に戻ります。"
+    ],
+    "作品文件夹生效中；关闭作品文件夹后恢复为 {path}。": [
+      "The project folder is in use. Closing it restores {path}.",
+      "作品フォルダーを使用中です。閉じると {path} に戻ります。"
+    ],
+    "作品文件夹生效中；关闭作品文件夹后恢复为原来的位置。": [
+      "The project folder is in use. Closing it restores the previous location.",
+      "作品フォルダーを使用中です。閉じると元の場所に戻ります。"
+    ]
+  }
+}

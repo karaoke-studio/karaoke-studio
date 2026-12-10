@@ -84,6 +84,7 @@ from krok_helper.audio_processing.separation.audio_io import (
     ACCEPTED_VIDEO_EXTENSIONS,
 )
 from krok_helper.audio_processing.separation.widgets import OutputSettingsCard
+from krok_helper.project_folder import current_project_folder
 from krok_helper.messages import SourceMessage, exception_message
 from krok_helper.localization import localized_processing_message, bind_text, bound_widget, refresh_bound_text, tr
 from krok_helper.background import BackgroundTask
@@ -315,7 +316,7 @@ class _MergeOutputCard(OutputSettingsCard):
     """
 
     def __init__(self, parent: QWidget | None = None) -> None:
-        super().__init__(parent, title="输出")
+        super().__init__(parent, title="输出", output_key="merge")
 
         from PyQt6.QtWidgets import QVBoxLayout as _QVBL  # noqa: F401
 
@@ -1062,7 +1063,8 @@ class MergePage(QWidget):
                 f"{tr('Merge', '视频文件')} ({video_patterns})",
             )
         )
-        files, _filter = QFileDialog.getOpenFileNames(self, tr("Merge", "选择待拼接素材"), "", filters)
+        start = current_project_folder().dialog_start_dir(self._clips[-1].path if self._clips else None)
+        files, _filter = QFileDialog.getOpenFileNames(self, tr("Merge", "选择待拼接素材"), start, filters)
         if files:
             self._on_files_dropped(files)
 
@@ -1443,7 +1445,7 @@ class MergePage(QWidget):
             stem = stem.strip() or datetime.now().strftime("合成_%Y%m%d-%H%M%S")
         else:
             stem = datetime.now().strftime("合成_%Y%m%d-%H%M%S")
-        output_dir = Path(self._output_card.output_dir() or self._clips[0].path.parent)
+        output_dir = Path(self._output_card.effective_output_dir() or self._clips[0].path.parent)
         return unique_output_path(output_dir, f"{stem}.{fmt}")
 
     def _start_export(self, *, preview: bool = False) -> None:

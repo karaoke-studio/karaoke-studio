@@ -53,6 +53,7 @@ from qfluentwidgets import (
 from krok_helper.alignment.text import bind_text, text as _t
 from krok_helper.localization import localized_processing_message, refresh_bound_text
 from krok_helper.qfluent_compat import show_fluent_error, show_fluent_info
+from krok_helper.project_folder import current_project_folder
 from krok_helper.alignment import export_naming
 from krok_helper.alignment.drop_card import AlignmentDropCard
 from krok_helper.alignment.handoff_dialog import AlignmentHandoffDialog
@@ -93,6 +94,9 @@ from krok_helper.settings import (
 from krok_helper.ui_kit import CardWidget, build_app_ui_font, workbench_ui_fonts
 from krok_helper.windows import open_in_explorer
 from krok_helper.workflow import WORKFLOW_WAVEFORM_ALIGN
+
+# 作品文件夹记录「本作品手动选过的输出目录」时用的键。
+ALIGNMENT_OUTPUT_KEY = "alignment"
 
 __all__ = ["AlignmentHost", "AlignmentPage"]
 
@@ -1663,12 +1667,12 @@ class AlignmentPage(QWidget):
         self.align_output_custom_dir_text = custom_dir
 
     def _choose_align_video(self) -> None:
-        path, _ = QFileDialog.getOpenFileName(self, _t("选择用于对齐的字幕视频"), "", _t("视频文件 (*.mkv *.mp4 *.mov *.avi);;所有文件 (*.*)"))
+        path, _ = QFileDialog.getOpenFileName(self, _t("选择用于对齐的字幕视频"), current_project_folder().dialog_start_dir(self.align_video_zone.path), _t("视频文件 (*.mkv *.mp4 *.mov *.avi);;所有文件 (*.*)"))
         if path:
             self.set_align_video_path(Path(path))
 
     def _choose_align_audio(self) -> None:
-        path, _ = QFileDialog.getOpenFileName(self, _t("选择需要对齐的原唱音源"), "", _t("音频或 MP4 文件 (*.flac *.wav *.mp3 *.m4a *.aac *.ape *.alac *.mkv *.mp4);;所有文件 (*.*)"))
+        path, _ = QFileDialog.getOpenFileName(self, _t("选择需要对齐的原唱音源"), current_project_folder().dialog_start_dir(self.align_audio_zone.path), _t("音频或 MP4 文件 (*.flac *.wav *.mp3 *.m4a *.aac *.ape *.alac *.mkv *.mp4);;所有文件 (*.*)"))
         if path:
             self.set_align_audio_path(Path(path))
 
@@ -2294,7 +2298,8 @@ class AlignmentPage(QWidget):
             if self.align_output_dir_mode_value == ALIGN_OUTPUT_DIR_CUSTOM
             else None
         )
-        return export_naming.resolve_output_dir(video_path, custom_dir=custom_dir)
+        original = export_naming.resolve_output_dir(video_path, custom_dir=custom_dir)
+        return current_project_folder().output_dir(ALIGNMENT_OUTPUT_KEY, original) or original
 
     def _render_alignment_output_path(
         self,
@@ -2350,6 +2355,8 @@ class AlignmentPage(QWidget):
         if not output_path_text:
             return
         output_path = Path(output_path_text).expanduser()
+        if output_path.parent != initial_path.parent:
+            current_project_folder().remember_manual_output(ALIGNMENT_OUTPUT_KEY, output_path.parent)
         offset_seconds = self.waveform_view.offset_seconds
         encode_mode = self._current_alignment_encode_mode()
         if self.align_lead_fill_white_radio.isChecked():

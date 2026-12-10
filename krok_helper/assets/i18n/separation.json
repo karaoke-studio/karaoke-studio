@@ -1,5 +1,6 @@
 {
   "Separation": {
+    "素材所在目录": ["the source file's folder", "素材のあるフォルダー"],
     "已取消": ["Canceled", "キャンセルしました"],
     "PyTorch {torch} · Transformers {transformers} · Apple GPU（MPS 可用）": ["PyTorch {torch} · Transformers {transformers} · Apple GPU (MPS available)", "PyTorch {torch}・Transformers {transformers}・Apple GPU（MPS 利用可）"],
     "对齐环境尚未就绪，请点击安装 / 修复。": ["The alignment environment is not ready. Select Install / Repair.", "タイミング調整環境の準備ができていません。「インストール／修復」を選択してください。"],

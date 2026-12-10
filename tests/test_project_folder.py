@@ -1,0 +1,234 @@
+"""作品文件夹：目录解析优先级、持久化与各步输出卡的共存规则。"""
+
+from __future__ import annotations
+
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+from krok_helper.project_folder import (
+    ProjectFolderState,
+    current_project_folder,
+    install_project_folder,
+    sanitize_folder_name,
+)
+from krok_helper.settings import AppSettings, _settings_from_payload
+
+
+def _state(tmp_path: Path) -> tuple[ProjectFolderState, SimpleNamespace, list[int]]:
+    settings = SimpleNamespace(project_folder={"root": str(tmp_path / "root")})
+    saves: list[int] = []
+    return ProjectFolderState(settings, lambda: saves.append(1)), settings, saves
+
+
+def test_without_project_folder_everything_falls_back_to_existing_logic(tmp_path):
+    state, _settings, _saves = _state(tmp_path)
+
+    assert state.active_dir() is None
+    assert state.dialog_start_dir(None, "D:/old") == "D:/old"
+    assert state.dialog_start_dir() == ""
+    assert state.output_dir("download", tmp_path / "Downloads") == tmp_path / "Downloads"
+    assert state.output_dir("separation", "") is None
+    assert not state.controls_output("download")
+
+
+def test_create_sanitizes_name_avoids_collisions_and_persists(tmp_path):
+    state, settings, saves = _state(tmp_path)
+    changes: list[int] = []
+    state.changed.connect(lambda: changes.append(1))
+
+    first = state.create('A/B: "Live" ver.')
+    assert first == tmp_path / "root" / "A／B： ＂Live＂ ver"
+    assert first.is_dir()
+    second = state.create('A/B: "Live" ver.')
+    assert second.name == "A／B： ＂Live＂ ver (2)"
+
+    assert state.active_dir() == second
+    assert settings.project_folder["active"] == str(second)
+    assert settings.project_folder["recent"][:2] == [str(second), str(first)]
+    assert saves and changes
+
+
+def test_create_at_explicit_location_remembers_it_as_new_root(tmp_path):
+    state, settings, _saves = _state(tmp_path)
+
+    created = state.create("Song", root=tmp_path / "elsewhere")
+
+    assert created == tmp_path / "elsewhere" / "Song"
+    assert state.root_dir() == tmp_path / "elsewhere"
+    assert settings.project_folder["root"] == str(tmp_path / "elsewhere")
+
+
+@pytest.mark.parametrize("name", ["", "   ", "...", " . . "])
+def test_create_rejects_names_that_clean_to_nothing(tmp_path, name):
+    state, _settings, _saves = _state(tmp_path)
+    assert sanitize_folder_name(name) == ""
+    with pytest.raises(ValueError):
+        state.create(name)
+
+
+def test_sanitize_folder_name_handles_reserved_and_long_names():
+    assert sanitize_folder_name("con") == "con_"
+    assert len(sanitize_folder_name("あ" * 200)) == 80
+    assert sanitize_folder_name("  a   b  ") == "a b"
+    assert sanitize_folder_name("a\tb") == "a b"
+    assert sanitize_folder_name("x?*|<>") == "x？＊｜＜＞"
+
+
+def test_dialog_start_dir_prefers_the_field_own_file_then_project_folder(tmp_path):
+    state, _settings, _saves = _state(tmp_path)
+    folder = state.create("Song")
+    media_dir = tmp_path / "media"
+    media_dir.mkdir()
+    media = media_dir / "clip.mp4"
+    media.write_bytes(b"")
+
+    assert state.dialog_start_dir(media, "D:/old") == str(media_dir)
+    assert state.dialog_start_dir(media_dir) == str(media_dir)
+    assert state.dialog_start_dir(None, "D:/old") == str(folder)
+    assert state.dialog_start_path("a.sug") == str(folder / "a.sug")
+
+
+def test_output_dir_priority_manual_then_folder_then_fallback(tmp_path):
+    state, settings, _saves = _state(tmp_path)
+    folder = state.create("Song")
+    manual = tmp_path / "manual"
+
+    assert state.output_dir("download", "D:/Downloads") == folder
+    assert state.controls_output("download")
+
+    state.remember_manual_output("download", manual)
+    assert state.output_dir("download", "D:/Downloads") == manual
+    assert state.output_dir("hires", "D:/video") == folder
+    assert "manual" not in str(settings.project_folder)
+
+    state.set_unify_output(False)
+    assert state.output_dir("hires", "D:/video") == Path("D:/video")
+    assert state.output_dir("download", "D:/Downloads") == manual
+
+
+def test_switching_or_closing_clears_manual_choices(tmp_path):
+    state, _settings, _saves = _state(tmp_path)
+    state.create("One")
+    state.remember_manual_output("download", tmp_path / "manual")
+    other = state.create("Two")
+
+    assert state.manual_output("download") is None
+    assert state.output_dir("download", "D:/x") == other
+
+    state.remember_manual_output("download", tmp_path / "manual")
+    state.clear()
+    assert state.manual_output("download") is None
+    assert state.output_dir("download", "D:/x") == Path("D:/x")
+
+
+def test_manual_choice_is_ignored_without_project_folder(tmp_path):
+    state, _settings, _saves = _state(tmp_path)
+    state.remember_manual_output("download", tmp_path)
+    assert state.manual_output("download") is None
+
+
+def test_deleted_project_folder_falls_back_silently(tmp_path):
+    state, _settings, _saves = _state(tmp_path)
+    folder = state.create("Gone")
+    folder.rmdir()
+
+    assert state.active_dir() is None
+    assert state.dialog_start_dir(None, "D:/old") == "D:/old"
+    assert folder not in state.recent_dirs()
+
+
+def test_settings_round_trip_keeps_namespace():
+    payload = {"project_folder": {"root": "D:/songs", "active": "D:/songs/a", "unify_output": False}}
+    assert _settings_from_payload(payload).project_folder == payload["project_folder"]
+    assert _settings_from_payload({"project_folder": "broken"}).project_folder == {}
+    assert AppSettings().project_folder == {}
+
+
+def test_install_shares_one_instance_and_reads_saved_state(tmp_path):
+    folder = tmp_path / "song"
+    folder.mkdir()
+    settings = SimpleNamespace(project_folder={"active": str(folder)})
+
+    installed = install_project_folder(settings, None)
+
+    assert current_project_folder() is installed
+    assert installed.active_dir() == folder
+
+
+def test_output_card_keeps_own_setting_while_project_folder_shows(tmp_path, monkeypatch):
+    from krok_helper.audio_processing.separation import widgets
+
+    install_project_folder(SimpleNamespace(project_folder={"root": str(tmp_path)}), None)
+    card = widgets.OutputSettingsCard(output_key="separation")
+    emitted: list[str] = []
+    card.outputDirChanged.connect(emitted.append)
+    own = str(tmp_path / "own")
+    card.set_output_dir(own, emit=False)
+    assert card.effective_output_dir() == own
+
+    folder = current_project_folder().create("Song")
+    assert card.output_dir() == own
+    assert card.effective_output_dir() == str(folder)
+    assert card._dir_edit.text() == str(folder)
+    assert card._folder_hint.isVisibleTo(card)
+
+    picked = tmp_path / "picked"
+    picked.mkdir()
+    monkeypatch.setattr(
+        "krok_helper.project_folder_ui.QFileDialog.getExistingDirectory",
+        lambda *_args, **_kwargs: str(picked),
+    )
+    card._browse()
+    assert card.output_dir() == own
+    assert card.effective_output_dir() == str(picked)
+    assert emitted == []
+
+    current_project_folder().clear()
+    assert card.effective_output_dir() == own
+    assert card._dir_edit.text() == own
+    assert not card._folder_hint.isVisibleTo(card)
+
+    card._browse()
+    assert card.output_dir() == str(picked)
+    assert emitted == [str(picked)]
+    card.deleteLater()
+
+
+def test_new_subtitle_project_saves_into_project_folder(tmp_path):
+    from krok_helper.subtitle_render.frontend.project.project_commands import ProjectCommandController
+
+    controller = ProjectCommandController(project_filter="*.yurika", project_suffix=".yurika")
+    media = tmp_path / "media" / "song.sug"
+    media.parent.mkdir()
+    media.write_text("", encoding="utf-8")
+    folder = tmp_path / "folder"
+    folder.mkdir()
+    seen: list[str] = []
+
+    def choose(_parent, _title, start, _filter):
+        seen.append(start)
+        return "", ""
+
+    controller.choose_save_path(
+        None, current_project_path=None, subtitle_path=media, video_path=None,
+        project_folder=folder, choose_file=choose,
+    )
+    controller.choose_save_path(
+        None, current_project_path=None, subtitle_path=media, video_path=None,
+        choose_file=choose,
+    )
+    saved = tmp_path / "saved" / "old.yurika"
+    saved.parent.mkdir()
+    controller.choose_save_path(
+        None, current_project_path=saved, subtitle_path=media, video_path=None,
+        project_folder=folder, choose_file=choose,
+    )
+
+    suffix = controller.project_suffix
+    assert seen == [
+        str(folder / f"song{suffix}"),
+        str(media.parent / f"song{suffix}"),
+        str(saved),
+    ]

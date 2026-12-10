@@ -168,6 +168,11 @@ class AppSettings:
     # 保存上次选择的分区、钉住的常用标签、标题模板（含自动填入配置）与简介/动态模板。
     bilibili_publish: dict = field(default_factory=dict)
 
+    # ── 作品文件夹（krok_helper/project_folder.py）──
+    # 新建位置 root、当前作品文件夹 active、最近使用 recent 与统一输出开关
+    # unify_output。各步原有的目录设置不受影响，作品文件夹只在解析时叠加一层。
+    project_folder: dict = field(default_factory=dict)
+
 
 # settings.json 解析失败时，``load_app_settings`` 会把坏文件备份并把备份路径
 # 记到这里。GUI 在主窗口起来后调 :func:`consume_corruption_backup` 取走（同时清零）
@@ -509,6 +514,7 @@ def _settings_from_payload(payload: dict) -> AppSettings:
         pymss=_safe_dict(payload.get("pymss")),
         audio_merge=_safe_dict(payload.get("audio_merge")),
         bilibili_publish=_safe_dict(payload.get("bilibili_publish")),
+        project_folder=_safe_dict(payload.get("project_folder")),
     )
 
 

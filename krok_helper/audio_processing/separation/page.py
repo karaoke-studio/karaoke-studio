@@ -472,7 +472,7 @@ class AudioSeparationPage(QWidget):
         ):
             return
 
-        output_dir = self._output_card.output_dir() or str(Path(input_path).parent)
+        output_dir = self._output_card.effective_output_dir() or str(Path(input_path).parent)
         # 记下这一批真正送进去的那份音频：转交对话框要拿它当"原唱"，
         # 而卡片里的路径在跑的过程中随时可能被用户换掉。
         self._batch_input_path = Path(input_path)

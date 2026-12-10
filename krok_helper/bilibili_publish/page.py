@@ -54,6 +54,7 @@ from krok_helper.background import BackgroundTask
 from krok_helper.localization import bind_text, localized_processing_message, refresh_bound_text, tr
 from krok_helper.media_formats import VIDEO_EXTENSIONS
 from krok_helper.notifications import play_completion_sound
+from krok_helper.project_folder import current_project_folder
 from krok_helper.qfluent_compat import (
     apply_qfluent_popup_dwm_patch,
     ask_fluent_confirm,
@@ -1420,7 +1421,9 @@ class BilibiliPublishPage(QWidget):
 
     def _choose_videos(self) -> None:
         patterns = " ".join(f"*{ext}" for ext in sorted(VIDEO_EXTENSIONS))
-        paths, _ = QFileDialog.getOpenFileNames(self, _t("选择视频"), "", f"{_t('视频文件')} ({patterns})")
+        current = next((part.path for part in reversed(self._parts) if part.path is not None), None)
+        start = current_project_folder().dialog_start_dir(current)
+        paths, _ = QFileDialog.getOpenFileNames(self, _t("选择视频"), start, f"{_t('视频文件')} ({patterns})")
         if paths:
             self._append_videos([Path(path) for path in paths])
 

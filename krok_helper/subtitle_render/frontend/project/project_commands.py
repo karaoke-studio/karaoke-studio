@@ -177,9 +177,13 @@ class ProjectCommandController:
         subtitle_path: Optional[Path],
         video_path: Optional[Path],
         current_directory: Optional[Path] = None,
+        project_folder: Optional[Path] = None,
         choose_file: FilePicker,
     ) -> Optional[Path]:
         """Return a suffixed path selected by the existing save-file dialog.
+
+        新工程（还没有保存位置）在有作品文件夹时默认存进作品文件夹，文件名
+        仍取素材名；已保存过的工程始终从它自己的位置开始。
 
         起始位置逐级退回现存目录：工程原路径或素材所在目录被删除、盘符被
         拔除时不把对话框开在一个写不进去的位置（用户顺手一点「保存」就会
@@ -202,6 +206,10 @@ class ProjectCommandController:
                 media = Path(media)
                 directory = _existing_directory(media.parent)
                 name = media.stem
+            if project_folder is not None and Path(project_folder).is_dir():
+                directory = Path(project_folder)
+                if media is None:
+                    name = "未命名项目"
             start = str(directory / f"{name}{self.project_suffix}")
         path_text, _selected_filter = choose_file(
             parent,

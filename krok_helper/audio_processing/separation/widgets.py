@@ -57,6 +57,8 @@ from krok_helper.audio_processing.separation.audio_io import (
     is_video_input,
 )
 from krok_helper.localization import refresh_bound_text
+from krok_helper.project_folder import current_project_folder
+from krok_helper.project_folder_ui import choose_output_dir, output_override_hint
 from krok_helper.messages import SourceMessage
 from krok_helper.qt_ui_font import windows_ui_font
 from .ui_text import Message, bind, caption, service_error, t
@@ -777,7 +779,9 @@ class AudioInputCard(CardWidget):
                 t("视频文件 ({video_patterns})", video_patterns=video_patterns),
             )
         )
-        path, _ = QFileDialog.getOpenFileName(self, t("选择待处理素材"), "", filters)
+        path, _ = QFileDialog.getOpenFileName(
+            self, t("选择待处理素材"), current_project_folder().dialog_start_dir(self.path() or None), filters
+        )
         if path:
             self.set_path(path)
 
@@ -790,8 +794,18 @@ class OutputSettingsCard(CardWidget):
 
     FORMATS = (("WAV（无损）", "wav"), ("FLAC（无损）", "flac"))
 
-    def __init__(self, parent: QWidget | None = None, *, title: str = "输出设置") -> None:
+    def __init__(
+        self,
+        parent: QWidget | None = None,
+        *,
+        title: str = "输出设置",
+        output_key: str = "separation",
+    ) -> None:
         super().__init__(parent)
+        # 用户自己的输出目录设置（持久化用）。作品文件夹接管时界面显示的是
+        # effective_output_dir()，但这里的值保持不变，关闭作品文件夹即恢复。
+        self._own_dir = ""
+        self._output_key = output_key
         layout = self.createVBoxLayout()
 
         header = QHBoxLayout()
@@ -816,6 +830,10 @@ class OutputSettingsCard(CardWidget):
         browse.clicked.connect(self._browse)
         dir_row.addWidget(browse)
         layout.addLayout(dir_row)
+        self._folder_hint = CaptionLabel(self)
+        self._folder_hint.setWordWrap(True)
+        self._folder_hint.hide()
+        layout.addWidget(self._folder_hint)
 
         format_row = QHBoxLayout()
         format_row.setContentsMargins(0, 0, 0, 0)
@@ -834,19 +852,37 @@ class OutputSettingsCard(CardWidget):
         # 与素材卡等高后多出来的高度收在底部，内容保持顶对齐。
         layout.addStretch(1)
 
+        current_project_folder().changed.connect(self._refresh_dir_display)
+        self._refresh_dir_display()
+
     def retranslate_ui(self) -> None:
         refresh_bound_text(self)
         for index, (label, _value) in enumerate(self.FORMATS):
             self._format_combo.setItemText(index, t(label))
+        self._refresh_dir_display()
 
     def output_dir(self) -> str:
-        return self._dir_edit.text().strip()
+        """用户自己设置的输出目录（持久化用，不含作品文件夹）。"""
+        return self._own_dir
+
+    def effective_output_dir(self) -> str:
+        """实际输出目录：作品文件夹接管时为作品文件夹，否则为用户设置；空串表示同素材目录。"""
+        path = current_project_folder().output_dir(self._output_key, self._own_dir or None)
+        return str(path) if path is not None else ""
 
     def set_output_dir(self, path: str, *, emit: bool = True) -> None:
-        self._dir_edit.setText(path)
-        self._open_dir_button.setEnabled(bool(path))
+        self._own_dir = str(path or "").strip()
+        self._refresh_dir_display()
         if emit:
-            self.outputDirChanged.emit(path)
+            self.outputDirChanged.emit(self._own_dir)
+
+    def _refresh_dir_display(self) -> None:
+        effective = self.effective_output_dir()
+        self._dir_edit.setText(effective)
+        self._open_dir_button.setEnabled(bool(effective))
+        hint = output_override_hint(self._output_key, self._own_dir or t("素材所在目录"))
+        self._folder_hint.setText(hint or "")
+        self._folder_hint.setVisible(bool(hint))
 
     def output_format(self) -> str:
         index = self._format_combo.currentIndex()
@@ -859,13 +895,13 @@ class OutputSettingsCard(CardWidget):
                 return
 
     def _browse(self) -> None:
-        path = QFileDialog.getExistingDirectory(self, t("选择输出目录"))
-        if path:
-            self.set_output_dir(path)
+        path = choose_output_dir(self, self._output_key, t("选择输出目录"), self.effective_output_dir() or None)
+        if path is not None:
+            self.set_output_dir(str(path))
 
     def _open_output_dir(self) -> None:
-        if self.output_dir():
-            QDesktopServices.openUrl(QUrl.fromLocalFile(self.output_dir()))
+        if self.effective_output_dir():
+            QDesktopServices.openUrl(QUrl.fromLocalFile(self.effective_output_dir()))
 
 
 class _CheckIndicator(QWidget):

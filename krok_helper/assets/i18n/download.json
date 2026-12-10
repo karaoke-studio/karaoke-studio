@@ -1,5 +1,6 @@
 {
   "Download": {
+    "作品文件夹": ["Project folder", "作品フォルダー"],
     "{fps}帧": ["{fps} fps", "{fps} fps"],
     "登录状态未知": ["Unknown sign-in status", "ログイン状態が不明です"],
     "视频下载": [

@@ -754,6 +754,47 @@ class SettingsDialogs(QObject):
         self._media_tools.configured.connect(ffmpeg_display.setText)
         tools_group.addSettingCard(ffmpeg_setup_card)
 
+        from krok_helper.project_folder import current_project_folder
+
+        project_folder = current_project_folder()
+        folder_group = SettingCardGroup("作品文件夹", dialog)
+        folder_root_card = SettingCard(
+            FIF.FOLDER_ADD,
+            "新建位置",
+            "第 1 步「新建」作品文件夹时，在这个目录下建文件夹。",
+            folder_group,
+        )
+        folder_root_edit = QLineEdit(folder_root_card)
+        folder_root_edit.setText(str(project_folder.root_dir()))
+        folder_root_edit.setMinimumWidth(220)
+        folder_root_button = QPushButton("选择目录", folder_root_card)
+
+        def _choose_folder_root() -> None:
+            start = folder_root_edit.text().strip() or str(project_folder.root_dir())
+            candidate = Path(start).expanduser()
+            while not candidate.is_dir() and candidate != candidate.parent:
+                candidate = candidate.parent
+            chosen = QFileDialog.getExistingDirectory(
+                dialog, _t("选择作品文件夹的新建位置"), str(candidate if candidate.is_dir() else Path.home())
+            )
+            if chosen:
+                folder_root_edit.setText(chosen)
+
+        folder_root_button.clicked.connect(_choose_folder_root)
+        add_setting_card_actions(folder_root_card, folder_root_edit, folder_root_button)
+        folder_group.addSettingCard(folder_root_card)
+        folder_unify_card = SettingCard(
+            FIF.SAVE_AS,
+            "各步输出统一放进作品文件夹",
+            "开启后，有作品文件夹时下载、对齐、分离、合成、字幕视频导出等默认输出到作品文件夹；"
+            "在当前作品里手动改过的目录仍以手动为准。关闭后只影响打开对话框的起始位置。",
+            folder_group,
+        )
+        folder_unify_switch = SwitchButton(folder_unify_card)
+        folder_unify_switch.setChecked(project_folder.unify_output())
+        add_setting_card_actions(folder_unify_card, folder_unify_switch)
+        folder_group.addSettingCard(folder_unify_card)
+
         migrate_group = SettingCardGroup("数据迁移", dialog)
         import_card = PushSettingCard(
             "选择旧版 SUG 数据目录…",
@@ -1043,7 +1084,7 @@ class SettingsDialogs(QObject):
         def _relax_all_setting_cards(available_width: int = 740) -> None:
             for _card in (
                 theme_card, language_card, font_card, ffmpeg_card, ffmpeg_setup_card, import_card,
-                proxy_mode_card, proxy_manual_card, proxy_status_card,
+                folder_root_card, folder_unify_card, proxy_mode_card, proxy_manual_card, proxy_status_card,
                 auto_update_card, startup_check_card, interval_card, order_card, check_now_card,
                 product_card, github_card, log_card,
             ):
@@ -1060,7 +1101,7 @@ class SettingsDialogs(QObject):
             for group in groups:
                 group.adjustSize()
 
-        settings_stack.addWidget(build_settings_tab_page(settings_stack, [tools_group, migrate_group]))
+        settings_stack.addWidget(build_settings_tab_page(settings_stack, [tools_group, folder_group, migrate_group]))
         settings_stack.addWidget(build_settings_tab_page(settings_stack, [theme_group]))
         settings_stack.addWidget(build_settings_tab_page(settings_stack, [proxy_group, update_group]))
         settings_stack.addWidget(build_settings_tab_page(settings_stack, [about_group]))
@@ -1089,6 +1130,8 @@ class SettingsDialogs(QObject):
 
             self._host.set_ffmpeg_dir(ffmpeg_dir)
             self._host.settings.ffmpeg_dir = self._host.ffmpeg_dir_text
+            project_folder.set_root_dir(folder_root_edit.text().strip())
+            project_folder.set_unify_output(folder_unify_switch.isChecked())
             # 写入新选择的界面主题。``UpdaterSettings.save`` 内部
             # 会调 ``save_app_settings(self._host.settings)``，连同 ``ui_theme``
             # 一起持久化。这里只需更新 in-memory 字段即可。
@@ -1106,13 +1149,14 @@ class SettingsDialogs(QObject):
             self._host.sync_lyrics_timing_host_paths()
             update_status.set("设置已保存到本地。")
 
-        groups = (theme_group, tools_group, migrate_group, proxy_group, update_group, about_group)
+        groups = (theme_group, tools_group, folder_group, migrate_group, proxy_group, update_group, about_group)
         static_cards = (theme_card, language_card, font_card, ffmpeg_card, ffmpeg_setup_card, import_card,
+                        folder_root_card, folder_unify_card,
                         proxy_mode_card, proxy_manual_card, auto_update_card, startup_check_card,
                         interval_card, log_card)
         captions = _DialogTexts(
             heading, save_button, close_button, hours_label,
-            choose_button, system_button, auto_detect_button, test_proxy_button, edit_order_button,
+            choose_button, system_button, folder_root_button, auto_detect_button, test_proxy_button, edit_order_button,
             check_now_button, import_card.button, ffmpeg_setup_card.button, log_card.button, github_card.linkButton,
             *(group.titleLabel for group in groups),
             *(card.titleLabel for card in (*static_cards, check_now_card, order_card, proxy_status_card)),
@@ -1134,7 +1178,7 @@ class SettingsDialogs(QObject):
             with QSignalBlocker(language_combo):
                 language_combo.setCurrentIndex(language_combo.findData(self._host.settings.ui_language))
             font_combo.retranslate()
-            for switch in (updater_enabled_check, startup_check):
+            for switch in (updater_enabled_check, startup_check, folder_unify_switch):
                 switch.setOnText(_t("开"))
                 switch.setOffText(_t("关"))
             refresh_source_order_label()
