@@ -1,9 +1,20 @@
 name: Build And Release
 
+# 构建缓存只在 main 上写入：tag 运行只能读到 main 的缓存，它自己存的副本以后的
+# 发版用不上，只会占用仓库 10 GB 的缓存额度。所以各缓存步骤一律拆成 restore（所有
+# 运行都读）+ save（仅 refs/heads/main 且未命中时写）。缓存键取决于下面 paths 里的
+# 文件（Skia 锁文件与构建配置；Qt/缓存版本号写在本文件里），这些文件推到 main 时
+# 自动在 main 上构建一次（不发版）补存新缓存，之后的发版直接命中。
 on:
   push:
     tags:
       - "v*"
+    branches:
+      - main
+    paths:
+      - native/subtitle_renderer/skia.lock.json
+      - scripts/skia_build/configuration.py
+      - .github/workflows/release.yml
   workflow_dispatch:
     inputs:
       release_tag:
@@ -103,17 +114,19 @@ jobs:
           Write-Host 'Previous release full package + v2 manifest ready for delta.'
 
       # Skia sidecar（4.5.0 起随包）：依赖与 LLVM 按锁文件缓存。
-      - name: Cache Skia dependencies
+      - name: Restore Skia dependencies
+        id: skia-cache
         if: inputs.reuse_windows_run_id == ''
-        uses: actions/cache@v4
+        uses: actions/cache/restore@v4
         with:
           path: ~/.cache/krok-helper/skia-deps
           key: skia-m150-windows-x64-${{ hashFiles('native/subtitle_renderer/skia.lock.json', 'scripts/skia_build/configuration.py') }}
 
       # Skia sidecar 链接的 aqt Qt SDK：命中时 ensure_qt_sdk.ps1 检测到 Qt Quick 已在就跳过下载。
-      - name: Cache Qt SDK for the Skia sidecar
+      - name: Restore Qt SDK for the Skia sidecar
+        id: qt-cache
         if: inputs.reuse_windows_run_id == ''
-        uses: actions/cache@v4
+        uses: actions/cache/restore@v4
         with:
           path: ~/AppData/Local/krok-helper/qt
           key: qt-6.11.0-windows-msvc2022_64-qtbase-qtdeclarative-v1
@@ -137,9 +150,10 @@ jobs:
           # Windows PowerShell 的 Out-File utf8 会写 BOM，步骤输出改用无 BOM 的写法。
           [IO.File]::AppendAllText($env:GITHUB_OUTPUT, "version=$version`ndir=$dir`n")
 
-      - name: Cache MSVC toolset for Skia
+      - name: Restore MSVC toolset for Skia
+        id: msvc-cache
         if: inputs.reuse_windows_run_id == ''
-        uses: actions/cache@v4
+        uses: actions/cache/restore@v4
         with:
           path: |
             ${{ steps.msvc.outputs.dir }}/include
@@ -194,6 +208,31 @@ jobs:
           CI: "1"
           KROK_SPARKLE_PUBLIC_ED_KEY: ${{ secrets.SPARKLE_PUBLIC_ED_KEY }}
         run: scripts\build_windows.bat
+
+      # 只在 main 上写缓存（见文件顶部说明）；放在打包成功之后，与原 post 步骤一样只存成功构建的状态。
+      - name: Save Skia dependencies
+        if: inputs.reuse_windows_run_id == '' && github.ref == 'refs/heads/main' && steps.skia-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ~/.cache/krok-helper/skia-deps
+          key: ${{ steps.skia-cache.outputs.cache-primary-key }}
+
+      - name: Save Qt SDK for the Skia sidecar
+        if: inputs.reuse_windows_run_id == '' && github.ref == 'refs/heads/main' && steps.qt-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ~/AppData/Local/krok-helper/qt
+          key: ${{ steps.qt-cache.outputs.cache-primary-key }}
+
+      - name: Save MSVC toolset for Skia
+        if: inputs.reuse_windows_run_id == '' && github.ref == 'refs/heads/main' && steps.msvc-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ${{ steps.msvc.outputs.dir }}/include
+            ${{ steps.msvc.outputs.dir }}/lib/x64
+            ${{ steps.msvc.outputs.dir }}/bin/Hostx64/x64
+          key: ${{ steps.msvc-cache.outputs.cache-primary-key }}
 
       - name: Build Updater v2 manifest and adjacent delta
         if: inputs.reuse_windows_run_id == ''
@@ -265,8 +304,9 @@ jobs:
           python3 -m pip install --upgrade pip
           python3 -m pip install pyinstaller cryptography cmake "aqtinstall @ git+https://github.com/miurahr/aqtinstall.git@bbfb1f7c0590b9eb3fa91356e75bb64fb15d3643"
 
-      - name: Cache Qt SDK for the Skia sidecar
-        uses: actions/cache@v4
+      - name: Restore Qt SDK for the Skia sidecar
+        id: qt-cache
+        uses: actions/cache/restore@v4
         with:
           path: ~/qt-krok
           key: qt-6.11.0-macos-qtbase-qtdeclarative-v1
@@ -277,8 +317,9 @@ jobs:
             python3 -m aqt install-qt mac desktop 6.11.0 clang_64 --archives qtbase qtdeclarative --outputdir ~/qt-krok
           fi
 
-      - name: Cache Skia dependencies
-        uses: actions/cache@v4
+      - name: Restore Skia dependencies
+        id: skia-cache
+        uses: actions/cache/restore@v4
         with:
           path: ~/.cache/krok-helper/skia-deps
           key: skia-m150-macos-arm64-${{ hashFiles('native/subtitle_renderer/skia.lock.json', 'scripts/skia_build/configuration.py') }}
@@ -288,6 +329,21 @@ jobs:
           # skia.lock.json pins the Xcode used for the Skia sidecar.
           DEVELOPER_DIR: /Applications/Xcode_26.1.1.app/Contents/Developer
         run: bash ./scripts/build_macos.command
+
+      # 只在 main 上写缓存（见文件顶部说明）。
+      - name: Save Qt SDK for the Skia sidecar
+        if: github.ref == 'refs/heads/main' && steps.qt-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ~/qt-krok
+          key: ${{ steps.qt-cache.outputs.cache-primary-key }}
+
+      - name: Save Skia dependencies
+        if: github.ref == 'refs/heads/main' && steps.skia-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ~/.cache/krok-helper/skia-deps
+          key: ${{ steps.skia-cache.outputs.cache-primary-key }}
 
       - name: Archive macOS package
         run: |
@@ -357,8 +413,9 @@ jobs:
           python3 -m pip install --upgrade pip
           python3 -m pip install pyinstaller cmake "aqtinstall @ git+https://github.com/miurahr/aqtinstall.git@bbfb1f7c0590b9eb3fa91356e75bb64fb15d3643"
 
-      - name: Cache Qt SDK for the Skia sidecar
-        uses: actions/cache@v4
+      - name: Restore Qt SDK for the Skia sidecar
+        id: qt-cache
+        uses: actions/cache/restore@v4
         with:
           path: ~/qt-krok
           key: qt-6.11.0-linux-qtbase-qtdeclarative-icu-v2
@@ -370,8 +427,9 @@ jobs:
             python3 -m aqt install-qt linux desktop 6.11.0 linux_gcc_64 --archives qtbase qtdeclarative icu --outputdir ~/qt-krok
           fi
 
-      - name: Cache Skia dependencies
-        uses: actions/cache@v4
+      - name: Restore Skia dependencies
+        id: skia-cache
+        uses: actions/cache/restore@v4
         with:
           path: ~/.cache/krok-helper/skia-deps
           key: skia-m150-linux-x64-${{ hashFiles('native/subtitle_renderer/skia.lock.json', 'scripts/skia_build/configuration.py') }}
@@ -397,6 +455,21 @@ jobs:
           CI: "1"
           KROK_SPARKLE_PUBLIC_ED_KEY: ${{ secrets.SPARKLE_PUBLIC_ED_KEY }}
         run: bash ./scripts/build_linux.sh
+
+      # 只在 main 上写缓存（见文件顶部说明）。
+      - name: Save Qt SDK for the Skia sidecar
+        if: github.ref == 'refs/heads/main' && steps.qt-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ~/qt-krok
+          key: ${{ steps.qt-cache.outputs.cache-primary-key }}
+
+      - name: Save Skia dependencies
+        if: github.ref == 'refs/heads/main' && steps.skia-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ~/.cache/krok-helper/skia-deps
+          key: ${{ steps.skia-cache.outputs.cache-primary-key }}
 
       - name: Build Updater v2 manifest and adjacent delta
         shell: bash
