@@ -602,6 +602,7 @@ class ExportWorkspaceControls:
     fps_combo: FluentComboBox
     fps_spin: FluentDoubleSpinBox
     encoder_combo: FluentComboBox
+    encoder_hint_label: QLabel
     codec_combo: FluentComboBox
     preset_combo: FluentComboBox
     crf_spin: FluentDoubleSpinBox
@@ -900,6 +901,23 @@ class ExportWorkspaceView(WorkflowLanguageMixin, QWidget):
         )
         params_layout.addLayout(encode_row)
 
+        # Shown only when a trial encode found the selected hardware encoder unusable.
+        encoder_hint_label = QLabel("")
+        encoder_hint_label.setObjectName("SrExportEncoderHint")
+        encoder_hint_label.setWordWrap(True)
+        themed(
+            encoder_hint_label,
+            lambda: (
+                "#SrExportEncoderHint {{ background: {bg}; color: {fg};"
+                " border-radius: 6px; padding: 6px 10px; font-size: 9pt; }}"
+            ).format(
+                bg="#3A2E1C" if palette().is_dark else "#FFF4E5",
+                fg="#FFC772" if palette().is_dark else "#9A5B00",
+            ),
+        )
+        encoder_hint_label.hide()
+        params_layout.addWidget(encoder_hint_label)
+
         quality_row = QHBoxLayout()
         quality_row.setContentsMargins(0, 0, 0, 0)
         quality_row.setSpacing(10)
@@ -1053,6 +1071,7 @@ class ExportWorkspaceView(WorkflowLanguageMixin, QWidget):
             fps_combo=fps_combo,
             fps_spin=fps_spin,
             encoder_combo=encoder_combo,
+            encoder_hint_label=encoder_hint_label,
             codec_combo=codec_combo,
             preset_combo=preset_combo,
             crf_spin=crf_spin,

@@ -438,6 +438,13 @@
     "背景素材": ["Background media", "背景素材"],
     "字幕渲染项目": ["Subtitle projects", "字幕プロジェクト"],
     "Yurika 项目": ["Yurika projects", "Yurika プロジェクト"],
-    "NicoKaraMaker3 项目": ["NicoKaraMaker3 projects", "NicoKaraMaker3 プロジェクト"]
+    "NicoKaraMaker3 项目": ["NicoKaraMaker3 projects", "NicoKaraMaker3 プロジェクト"],
+    "当前 FFmpeg 的 NVENC 需要 NVIDIA 驱动 {required} 或更新，本机驱动是 {current}。请升级显卡驱动；显卡装不上这么新的驱动时（如 GTX 10 系及更早），请换用较旧的 FFmpeg 或改用 CPU 编码。": ["This FFmpeg needs NVIDIA driver {required} or newer for NVENC; this computer has {current}. Update the graphics driver. If your card cannot install a driver this new (GTX 10 series and older), use an older FFmpeg or CPU encoding.", "この FFmpeg の NVENC には NVIDIA ドライバー {required} 以降が必要です（この PC は {current}）。グラフィックドライバーを更新してください。これほど新しいドライバーを入れられない GPU（GTX 10 シリーズ以前など）では、古い FFmpeg か CPU エンコードを使用してください。"],
+    "当前 FFmpeg 的 NVENC 需要 NVIDIA 驱动 {required} 或更新，本机驱动版本不够。请升级显卡驱动；显卡装不上这么新的驱动时（如 GTX 10 系及更早），请换用较旧的 FFmpeg 或改用 CPU 编码。": ["This FFmpeg needs NVIDIA driver {required} or newer for NVENC, and this computer's driver is older. Update the graphics driver. If your card cannot install a driver this new (GTX 10 series and older), use an older FFmpeg or CPU encoding.", "この FFmpeg の NVENC には NVIDIA ドライバー {required} 以降が必要ですが、この PC のドライバーは古いバージョンです。グラフィックドライバーを更新してください。これほど新しいドライバーを入れられない GPU（GTX 10 シリーズ以前など）では、古い FFmpeg か CPU エンコードを使用してください。"],
+    "本机 NVIDIA 驱动太旧，当前 FFmpeg 的 NVENC 无法使用。请升级显卡驱动，或换用较旧的 FFmpeg，或改用 CPU 编码。": ["The NVIDIA driver is too old for this FFmpeg's NVENC. Update the graphics driver, use an older FFmpeg, or use CPU encoding.", "NVIDIA ドライバーが古いため、この FFmpeg の NVENC は使用できません。グラフィックドライバーを更新するか、古い FFmpeg か CPU エンコードを使用してください。"],
+    "未检测到可用的 NVIDIA 显卡，NVENC 无法使用。": ["No usable NVIDIA GPU was found, so NVENC is unavailable.", "使用できる NVIDIA GPU が見つからないため、NVENC は使用できません。"],
+    "本机 NVIDIA 显卡的 NVENC 不支持 {codec} 编码。": ["This NVIDIA GPU's NVENC does not support {codec}.", "この NVIDIA GPU の NVENC は {codec} に対応していません。"],
+    "自动硬编已跳过 NVENC。": ["Automatic hardware encoding skipped NVENC.", "自動ハードウェアエンコードで NVENC を除外しました。"],
+    "已改用 CPU 编码导出。": ["Exporting with CPU encoding instead.", "CPU エンコードに切り替えて書き出します。"]
   }
 }

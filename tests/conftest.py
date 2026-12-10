@@ -259,6 +259,17 @@ def _reset_project_folder():
 
 
 @pytest.fixture(autouse=True)
+def _no_nvenc_trial_encodes(monkeypatch):
+    """Windows and exports must not run trial encodes with the machine's real FFmpeg."""
+    from krok_helper.subtitle_render.engine.export import encoder_probe
+
+    monkeypatch.setattr(encoder_probe, "PROBES_ENABLED", False)
+    encoder_probe.clear_memory_cache()
+    yield
+    encoder_probe.clear_memory_cache()
+
+
+@pytest.fixture(autouse=True)
 def _isolated_app_settings(request, tmp_path_factory, monkeypatch):
     """给每个测试一份独立的设置目录。
 

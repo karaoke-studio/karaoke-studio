@@ -1059,6 +1059,14 @@
     "MarginBottom：图片下方留白（像素，允许负值）。\n偏移量过度超出第一个字符可能导致显示异常。": [
       "MarginBottom: bottom image margin in pixels. Negative values are allowed.\nLarge offsets extending beyond the first character may cause display problems.",
       "MarginBottom は画像の下余白（ピクセル）です。負の値も使用できます。\n最初の文字を超えて大きくずらすと、表示が乱れることがあります。"
-    ]
+    ],
+    "当前 FFmpeg 的 NVENC 需要 NVIDIA 驱动 {required} 或更新，本机驱动是 {current}。请升级显卡驱动；显卡装不上这么新的驱动时（如 GTX 10 系及更早），请换用较旧的 FFmpeg 或改用 CPU 编码。": ["This FFmpeg needs NVIDIA driver {required} or newer for NVENC; this computer has {current}. Update the graphics driver. If your card cannot install a driver this new (GTX 10 series and older), use an older FFmpeg or CPU encoding.", "この FFmpeg の NVENC には NVIDIA ドライバー {required} 以降が必要です（この PC は {current}）。グラフィックドライバーを更新してください。これほど新しいドライバーを入れられない GPU（GTX 10 シリーズ以前など）では、古い FFmpeg か CPU エンコードを使用してください。"],
+    "当前 FFmpeg 的 NVENC 需要 NVIDIA 驱动 {required} 或更新，本机驱动版本不够。请升级显卡驱动；显卡装不上这么新的驱动时（如 GTX 10 系及更早），请换用较旧的 FFmpeg 或改用 CPU 编码。": ["This FFmpeg needs NVIDIA driver {required} or newer for NVENC, and this computer's driver is older. Update the graphics driver. If your card cannot install a driver this new (GTX 10 series and older), use an older FFmpeg or CPU encoding.", "この FFmpeg の NVENC には NVIDIA ドライバー {required} 以降が必要ですが、この PC のドライバーは古いバージョンです。グラフィックドライバーを更新してください。これほど新しいドライバーを入れられない GPU（GTX 10 シリーズ以前など）では、古い FFmpeg か CPU エンコードを使用してください。"],
+    "本机 NVIDIA 驱动太旧，当前 FFmpeg 的 NVENC 无法使用。请升级显卡驱动，或换用较旧的 FFmpeg，或改用 CPU 编码。": ["The NVIDIA driver is too old for this FFmpeg's NVENC. Update the graphics driver, use an older FFmpeg, or use CPU encoding.", "NVIDIA ドライバーが古いため、この FFmpeg の NVENC は使用できません。グラフィックドライバーを更新するか、古い FFmpeg か CPU エンコードを使用してください。"],
+    "未检测到可用的 NVIDIA 显卡，NVENC 无法使用。": ["No usable NVIDIA GPU was found, so NVENC is unavailable.", "使用できる NVIDIA GPU が見つからないため、NVENC は使用できません。"],
+    "本机 NVIDIA 显卡的 NVENC 不支持 {codec} 编码。": ["This NVIDIA GPU's NVENC does not support {codec}.", "この NVIDIA GPU の NVENC は {codec} に対応していません。"],
+    "{problem}\n{action}": ["{problem}\n{action}", "{problem}\n{action}"],
+    "自动硬编会跳过 NVENC。": ["Automatic hardware encoding will skip NVENC.", "自動ハードウェアエンコードでは NVENC を使用しません。"],
+    "选 NVENC 导出时会自动改用 CPU 编码。": ["Exports set to NVENC will use CPU encoding instead.", "NVENC を選んだ書き出しは CPU エンコードに切り替わります。"]
   }
 }

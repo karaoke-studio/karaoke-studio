@@ -130,8 +130,10 @@ from krok_helper.subtitle_render.engine.export.encoder_select import (
     normalize_quality,
     normalize_encoding_parallelism,
     normalize_video_bitrate_mbps,
+    nvenc_listed,
     resolve_encoder_mode,
 )
+from krok_helper.subtitle_render.engine.export import encoder_probe
 from krok_helper.subtitle_render.engine.layout.page.assignment import (
     apply_layout_to_page,
     assign_layout_to_all,
@@ -507,6 +509,8 @@ _UNDO_STACK_LIMIT = 200
 """撤销栈上限（字幕轨道显示/隐藏时间编辑）。"""
 _PREVIEW_STYLE_REFRESH_MS = 150
 """预览重刷的纯尾沿防抖窗口：属性面板连打停止后过这么久才渲一帧。"""
+_NVENC_PROBE_DELAY_MS = 4_000
+"""Background NVENC trial encodes start once startup work has settled."""
 VIDEO_FILTER = "视频文件 (*.mp4 *.mkv *.mov *.webm *.avi *.flv);;所有文件 (*.*)"
 
 
@@ -1109,6 +1113,7 @@ class SubtitleRenderWindow(QWidget):
     _tracksViewWindowsReady = Signal(int, object)
     _layoutIssuesReady = Signal(int, object)
     _layoutCheckProgress = Signal(int, str)
+    _nvencProbeFinished = Signal()
     _embedded: bool = False
 
     # Project-document compatibility facade. The existing frontend and tests
@@ -1583,6 +1588,9 @@ class SubtitleRenderWindow(QWidget):
         )
         self._layoutCheckProgress.connect(
             self._on_layout_check_progress, Qt.ConnectionType.QueuedConnection
+        )
+        self._nvencProbeFinished.connect(
+            self._on_nvenc_probe_finished, Qt.ConnectionType.QueuedConnection
         )
         # 预览 / 歌词面板的重刷防抖（纯尾沿）：连打期间（滚轮、逐键、拖色、
         # 字体下拉连选）完全不渲，停手 ``_PREVIEW_STYLE_REFRESH_MS`` 后渲最后
@@ -4453,23 +4461,34 @@ class SubtitleRenderWindow(QWidget):
         self._export_preview_mtime_ns = 0
         self._export_started_monotonic = 0.0
 
+        self._export_encoder_hint_label = controls.encoder_hint_label
+        # Trial encodes wait until startup has settled; see _start_nvenc_probes.
+        self._nvenc_probes_started = False
+        self._nvenc_probe_running = False
+        self._nvenc_probes_tried: set[tuple[str, str]] = set()
+        QTimer.singleShot(_NVENC_PROBE_DELAY_MS, self._start_nvenc_probes)
         self._update_export_encoder_controls()
         return page
 
     def _update_export_encoder_controls(self) -> None:
         mode = str(self._export_encoder_combo.currentData() or ENCODER_CPU)
+        selected = normalize_encoder_mode(mode)
+        ffmpeg_path: Optional[str] = None
         if mode == ENCODER_AUTO:
             try:
-                mode = resolve_encoder_mode(
-                    find_tool("ffmpeg.exe", self._resolve_ffmpeg_dir()),
-                    mode,
-                    self._export_codec_value(),
-                )
+                ffmpeg_path = find_tool("ffmpeg.exe", self._resolve_ffmpeg_dir())
+                mode = resolve_encoder_mode(ffmpeg_path, mode, self._export_codec_value())
             except ProcessingError as exc:
                 from krok_helper.media_tools import report_missing_tool
 
                 report_missing_tool(exc)
                 mode = ENCODER_CPU
+        elif selected == ENCODER_NVENC:
+            try:
+                ffmpeg_path = find_tool("ffmpeg.exe", self._resolve_ffmpeg_dir())
+            except ProcessingError:
+                ffmpeg_path = None
+        self._sync_nvenc_hint(selected, ffmpeg_path)
         sync_export_quality_controls(self._export_controls, mode)
         if self._export_format_value() != OUTPUT_FORMAT_MP4:
             self._export_parallelism_spin.setEnabled(False)
@@ -4479,6 +4498,75 @@ class SubtitleRenderWindow(QWidget):
         )
         if self._export_format_value() != OUTPUT_FORMAT_MP4:
             self._export_preset_combo.setEnabled(False)
+
+    def _sync_nvenc_hint(self, selected: str, ffmpeg_path: Optional[str]) -> None:
+        """Explain, under the encoder, why NVENC cannot run on this machine.
+
+        Uses only the cached trial-encode result; an unknown answer starts a
+        background trial encode and the hint follows when it finishes.
+        """
+        label = getattr(self, "_export_encoder_hint_label", None)
+        if label is None:
+            return
+        problem = None
+        codec = self._export_codec_value()
+        relevant = (
+            ffmpeg_path is not None
+            and self._export_format_value() == OUTPUT_FORMAT_MP4
+            and selected in (ENCODER_AUTO, ENCODER_NVENC)
+        )
+        if relevant:
+            probe = encoder_probe.cached_nvenc_probe(ffmpeg_path, codec)
+            if probe is None:
+                self._request_nvenc_probe(ffmpeg_path, codec)
+            # Auto quietly moves past NVENC on a machine without an NVIDIA GPU.
+            elif not (selected == ENCODER_AUTO and probe.status == encoder_probe.STATUS_NO_DEVICE):
+                problem = encoder_probe.nvenc_problem(probe, codec)
+        if problem is None:
+            label.hide()
+            return
+        template, fields = problem
+        action = "自动硬编会跳过 NVENC。" if selected == ENCODER_AUTO else "选 NVENC 导出时会自动改用 CPU 编码。"
+        bind_text(
+            label.setText, "RenderWorkflow", "{problem}\n{action}",
+            problem=LocalizedText("RenderWorkflow", template, **fields),
+            action=LocalizedText("RenderWorkflow", action),
+        )
+        label.show()
+
+    def _start_nvenc_probes(self) -> None:
+        self._nvenc_probes_started = True
+        self._update_export_encoder_controls()
+
+    def _request_nvenc_probe(self, ffmpeg_path: str, codec: str) -> None:
+        """Run one trial encode per FFmpeg and codec, off the GUI thread."""
+        if (
+            not encoder_probe.PROBES_ENABLED
+            or not self._nvenc_probes_started
+            or self._nvenc_probe_running
+            or (ffmpeg_path, codec) in self._nvenc_probes_tried
+        ):
+            return
+        self._nvenc_probes_tried.add((ffmpeg_path, codec))
+        self._nvenc_probe_running = True
+
+        def run() -> None:
+            try:
+                if nvenc_listed(ffmpeg_path, codec):
+                    encoder_probe.probe_nvenc(ffmpeg_path, codec)
+            except Exception:
+                logging.getLogger(__name__).debug("NVENC 试编码失败", exc_info=True)
+            finally:
+                try:
+                    self._nvencProbeFinished.emit()
+                except RuntimeError:
+                    pass  # The window was destroyed while FFmpeg ran.
+
+        threading.Thread(target=run, name="nvenc-probe", daemon=True).start()
+
+    def _on_nvenc_probe_finished(self) -> None:
+        self._nvenc_probe_running = False
+        self._update_export_encoder_controls()
 
     def _export_format_value(self) -> str:
         return str(self._export_format_combo.currentData() or OUTPUT_FORMAT_MP4)

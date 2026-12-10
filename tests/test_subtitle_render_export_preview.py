@@ -922,6 +922,61 @@ def test_auto_quality_controls_follow_available_encoders_and_codec(
         qapp.processEvents()
 
 
+
+def test_encoder_hint_explains_unusable_nvenc(qapp, monkeypatch):
+    """试编码查出驱动过旧时，编码器下方说明原因；CPU 或非 MP4 时隐藏。"""
+    from krok_helper.subtitle_render.engine.export import encoder_probe, encoder_select
+    from krok_helper.subtitle_render.frontend import main_window
+
+    too_old = encoder_probe.NvencProbe(
+        encoder_probe.STATUS_DRIVER_TOO_OLD, required_driver="610.0", driver_version="581.80",
+    )
+    monkeypatch.setattr(main_window, "find_tool", lambda *_args: "ffmpeg")
+    monkeypatch.setattr(encoder_select, "_available_encoders", lambda _: frozenset({"h264_nvenc", "h264_qsv"}))
+    monkeypatch.setattr(encoder_probe, "cached_nvenc_probe", lambda *_args: too_old)
+    window = SubtitleRenderWindow(embedded=True, settings_provider=_SettingsProvider())
+    try:
+        controls = window._export_controls
+        hint = controls.encoder_hint_label
+        controls.encoder_combo.setCurrentIndex(controls.encoder_combo.findData("nvenc"))
+        assert not hint.isHidden()
+        assert "610.0" in hint.text() and "581.80" in hint.text()
+        assert "改用 CPU 编码" in hint.text()
+        # 自动硬编跳过 NVENC，落到下一个可用的硬件编码器。
+        controls.encoder_combo.setCurrentIndex(controls.encoder_combo.findData("auto"))
+        assert "跳过 NVENC" in hint.text()
+        assert encoder_select.resolve_encoder_mode("ffmpeg", "auto") == "qsv"
+        controls.encoder_combo.setCurrentIndex(controls.encoder_combo.findData("cpu"))
+        assert hint.isHidden()
+        controls.encoder_combo.setCurrentIndex(controls.encoder_combo.findData("nvenc"))
+        controls.format_combo.setCurrentIndex(controls.format_combo.findData("png_transparent"))
+        assert hint.isHidden()
+    finally:
+        window.close()
+        window.deleteLater()
+        qapp.processEvents()
+
+
+def test_encoder_hint_stays_hidden_for_auto_without_nvidia_gpu(qapp, monkeypatch):
+    from krok_helper.subtitle_render.engine.export import encoder_probe, encoder_select
+    from krok_helper.subtitle_render.frontend import main_window
+
+    no_gpu = encoder_probe.NvencProbe(encoder_probe.STATUS_NO_DEVICE)
+    monkeypatch.setattr(main_window, "find_tool", lambda *_args: "ffmpeg")
+    monkeypatch.setattr(encoder_select, "_available_encoders", lambda _: frozenset({"h264_nvenc"}))
+    monkeypatch.setattr(encoder_probe, "cached_nvenc_probe", lambda *_args: no_gpu)
+    window = SubtitleRenderWindow(embedded=True, settings_provider=_SettingsProvider())
+    try:
+        controls = window._export_controls
+        controls.encoder_combo.setCurrentIndex(controls.encoder_combo.findData("auto"))
+        assert controls.encoder_hint_label.isHidden()
+        controls.encoder_combo.setCurrentIndex(controls.encoder_combo.findData("nvenc"))
+        assert not controls.encoder_hint_label.isHidden()
+    finally:
+        window.close()
+        window.deleteLater()
+        qapp.processEvents()
+
 def test_video_bitrate_round_trips_through_preferences_and_project(qapp):
     """检查质量值与码率分别保留，并能经过偏好、工程和新建工程流程恢复。"""
     settings = _SettingsProvider()

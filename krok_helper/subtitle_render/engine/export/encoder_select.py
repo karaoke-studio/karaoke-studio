@@ -8,6 +8,7 @@ from functools import lru_cache
 from typing import Literal
 
 from krok_helper.ffmpeg import _build_subprocess_kwargs
+from krok_helper.subtitle_render.engine.export.encoder_probe import nvenc_definitely_unusable
 
 EncoderMode = Literal[
     "cpu",
@@ -357,14 +358,25 @@ def resolved_encoder_label(ffmpeg_path: str, mode: str, codec: str = CODEC_H264)
     return f"{base}({encoder_name})"
 
 
+def nvenc_listed(ffmpeg_path: str, codec: str = CODEC_H264) -> bool:
+    """True when this FFmpeg was built with NVENC for ``codec`` (not that it runs)."""
+    name = _CODEC_ENCODER_NAMES[normalize_video_codec(codec)][ENCODER_NVENC]
+    return name in _available_encoders(ffmpeg_path)
+
+
 def _best_available_hardware_encoder(ffmpeg_path: str, codec: str = CODEC_H264) -> str | None:
     encoders = _available_encoders(ffmpeg_path)
     names = _CODEC_ENCODER_NAMES[normalize_video_codec(codec)]
     # auto 模式解析到 A 卡时走 CQP；QVBR 必须用户显式选择。
     # Termux VAAPI 模式依赖 Termux 专有环境变量与设备名，auto 不自动落。
     for mode in (ENCODER_NVENC, ENCODER_QSV, ENCODER_AMF_CQP, ENCODER_VIDEOTOOLBOX):
-        if names[mode] in encoders:
-            return mode
+        if names[mode] not in encoders:
+            continue
+        # Listed is not usable: skip NVENC once a trial encode showed it
+        # cannot run here (no NVIDIA GPU, or a driver too old for this FFmpeg).
+        if mode == ENCODER_NVENC and nvenc_definitely_unusable(ffmpeg_path, normalize_video_codec(codec)):
+            continue
+        return mode
     return None
 
 
