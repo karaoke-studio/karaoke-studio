@@ -4518,7 +4518,7 @@ class SubtitleRenderWindow(QWidget):
                 probes, complete = auto_encoder_probes(ffmpeg_path, codec, run=False)
                 if not complete:
                     self._request_encoder_probe(ffmpeg_path, codec, selected)
-                # GPU detection (DXGI, ~10 ms once) also waits for startup to settle.
+                # GPU detection also waits for startup to settle.
                 reminder = (
                     unused_gpu_reminder(ffmpeg_path, codec)
                     if getattr(self, "_encoder_probes_started", False) else None
@@ -4564,6 +4564,9 @@ class SubtitleRenderWindow(QWidget):
 
     def _start_encoder_probes(self) -> None:
         self._encoder_probes_started = True
+        # GPU detection (DXGI, 10-20 ms once) puts the main GPU's encoder
+        # first in auto's order, so it waits until startup has settled.
+        encoder_probe.present_gpus()
         self._update_export_encoder_controls()
 
     def _request_encoder_probe(self, ffmpeg_path: str, codec: str, selected: str) -> None:

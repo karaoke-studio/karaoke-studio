@@ -409,7 +409,7 @@ def auto_encoder_probes(
     """
     codec = normalize_video_codec(codec)
     probes: list[tuple[str, EncoderProbe]] = []
-    for mode in _AUTO_HARDWARE_ORDER:
+    for mode in _auto_order():
         if not encoder_listed(ffmpeg_path, mode, codec):
             continue
         if probe_kind(mode) is None:
@@ -454,16 +454,28 @@ def _main_gpu(gpus: tuple[tuple[str, str], ...]) -> tuple[str, str] | None:
     return None
 
 
+def _auto_order() -> tuple[str, ...]:
+    """Auto's encoder order: the main GPU's encoder first, once GPUs are known.
+
+    Without this an Intel iGPU's QSV beat a Radeon card's AMF. GPUs are only
+    read once detected (off the GUI thread or after startup), never here.
+    """
+    gpus = encoder_probe.known_present_gpus()
+    main = _main_gpu(gpus) if gpus else None
+    if main is None:
+        return _AUTO_HARDWARE_ORDER
+    return (main[0], *(mode for mode in _AUTO_HARDWARE_ORDER if mode != main[0]))
+
+
 def unused_gpu_reminder(ffmpeg_path: str, codec: str = CODEC_H264) -> UnusedGpuReminder | None:
     """Explain why auto does not encode on this machine's main GPU, or None.
 
     Uses cached trial encodes only; None while the answer is not known yet.
     """
     codec = normalize_video_codec(codec)
-    if not auto_encoder_probes(ffmpeg_path, codec, run=False)[1]:
-        return None
+    # Detect first: the GPUs also decide the order auto walks.
     main = _main_gpu(encoder_probe.present_gpus())
-    if main is None:
+    if main is None or not auto_encoder_probes(ffmpeg_path, codec, run=False)[1]:
         return None
     mode, gpu = main
     kind = probe_kind(mode)
@@ -484,14 +496,15 @@ def unused_gpu_reminder(ffmpeg_path: str, codec: str = CODEC_H264) -> UnusedGpuR
         if probe is not None and probe.status == encoder_probe.STATUS_NO_DEVICE:
             reason = (encoder_probe.GPU_ENCODER_NO_DEVICE, {"encoder": encoder})
         else:
-            # Driver too old or codec unsupported; untried means auto chose earlier.
+            # Driver too old or codec unsupported. Untried can only mean the
+            # GPUs were detected after auto chose, which the next update fixes.
             reason = encoder_probe.encoder_problem(probe, codec) or reason
     return UnusedGpuReminder(kind, (head, reason))
 
 
 def _best_available_hardware_encoder(ffmpeg_path: str, codec: str = CODEC_H264) -> str | None:
     codec = normalize_video_codec(codec)
-    for mode in _AUTO_HARDWARE_ORDER:
+    for mode in _auto_order():
         if not encoder_listed(ffmpeg_path, mode, codec):
             continue
         # Listed is not usable: skip an encoder once a trial encode showed it

@@ -25,7 +25,6 @@ import sys
 import threading
 import uuid
 from dataclasses import dataclass, replace
-from functools import lru_cache
 from pathlib import Path
 
 from krok_helper.app_paths import get_settings_path
@@ -201,19 +200,35 @@ _PCI_VENDORS = {0x10DE: VENDOR_NVIDIA, 0x1002: VENDOR_AMD, 0x8086: VENDOR_INTEL}
 _DXGI_ADAPTER_FLAG_SOFTWARE = 2
 
 
-@lru_cache(maxsize=1)
+_gpus: tuple[tuple[str, str], ...] | None = None
+
+
 def present_gpus() -> tuple[tuple[str, str], ...]:
     """(vendor, name) of each GPU actually in this machine, Windows only.
 
     Asks DXGI rather than the registry, which keeps entries for cards that
-    were removed. Takes about 10 ms once per run.
+    were removed. Takes 10-20 ms once per run, so the GUI asks only after
+    startup has settled.
     """
-    if sys.platform != "win32":
-        return ()
-    try:
-        return _dxgi_gpus()
-    except (OSError, AttributeError, ValueError):
-        return ()
+    global _gpus
+    with _lock:
+        if _gpus is not None:
+            return _gpus
+    gpus: tuple[tuple[str, str], ...] = ()
+    if sys.platform == "win32":
+        try:
+            gpus = _dxgi_gpus()
+        except (OSError, AttributeError, ValueError):
+            gpus = ()
+    with _lock:
+        _gpus = gpus
+    return gpus
+
+
+def known_present_gpus() -> tuple[tuple[str, str], ...] | None:
+    """The GPUs once :func:`present_gpus` has run, else None; never detects."""
+    with _lock:
+        return _gpus
 
 
 def _dxgi_gpus() -> tuple[tuple[str, str], ...]:

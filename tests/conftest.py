@@ -266,6 +266,7 @@ def _no_nvenc_trial_encodes(monkeypatch):
     monkeypatch.setattr(encoder_probe, "PROBES_ENABLED", False)
     # Nor see this machine's GPUs: hints would depend on where the tests run.
     monkeypatch.setattr(encoder_probe, "present_gpus", lambda: ())
+    monkeypatch.setattr(encoder_probe, "known_present_gpus", lambda: None)
     encoder_probe.clear_memory_cache()
     yield
     encoder_probe.clear_memory_cache()

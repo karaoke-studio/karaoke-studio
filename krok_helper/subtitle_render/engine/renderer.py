@@ -28,6 +28,7 @@ from krok_helper.subtitle_render.engine.export.encoder_probe import (
     STATUS_NO_DEVICE,
     encoder_problem,
 )
+from krok_helper.subtitle_render.engine.export import encoder_probe
 from krok_helper.subtitle_render.engine.export.encoder_select import (
     ENCODER_AUTO,
     ENCODER_CPU,
@@ -168,6 +169,8 @@ def _preflight_hardware_encoder(job: RenderJob, ffmpeg_path: str, logger: Logger
     mode = normalize_encoder_mode(job.encoder_mode)
     codec = normalize_video_codec(job.codec)
     if mode == ENCODER_AUTO:
+        # Known GPUs put the main GPU's encoder first in auto's order.
+        encoder_probe.present_gpus()
         probes, _complete = auto_encoder_probes(ffmpeg_path, codec, run=True)
         # The machine has a GPU that auto does not encode on: say so and why.
         reminder = unused_gpu_reminder(ffmpeg_path, codec)

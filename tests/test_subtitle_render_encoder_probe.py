@@ -325,6 +325,7 @@ def machine(ffmpeg, monkeypatch):
     """FFmpeg lists every hardware encoder; set ``gpus`` to the machine's GPUs."""
     state = SimpleNamespace(gpus=(), encoders=set(ALL_HARDWARE))
     monkeypatch.setattr(probe, "present_gpus", lambda: state.gpus)
+    monkeypatch.setattr(probe, "known_present_gpus", lambda: state.gpus)
     monkeypatch.setattr(enc, "_available_encoders", lambda _path: frozenset(state.encoders))
     return state
 
@@ -359,16 +360,39 @@ def test_nvidia_card_ffmpeg_cannot_reach_falls_to_the_igpu(ffmpeg, machine):
     assert reason == (probe.GPU_ENCODER_NO_DEVICE, {"encoder": "NVENC"})
 
 
-def test_radeon_card_beside_an_intel_igpu_is_named(ffmpeg, machine):
-    """Auto tries QSV before AMF, so the iGPU wins without AMF ever failing."""
+def test_radeon_card_beside_an_intel_igpu_comes_first(ffmpeg, machine):
+    """Intel iGPU + Radeon card: auto used to stop at the iGPU's QSV."""
     machine.gpus = (UHD_770, RX_6600)
     machine.encoders.discard("h264_nvenc")
+
+    probes, complete = enc.auto_encoder_probes(ffmpeg.path, "h264", run=True)
+
+    assert complete and [mode for mode, _ in probes] == [enc.ENCODER_AMF_CQP]
+    assert _encoders(ffmpeg.runs) == ["h264_amf"]
+    assert enc.resolve_encoder_mode(ffmpeg.path, "auto") == enc.ENCODER_AMF_CQP
+    assert enc.unused_gpu_reminder(ffmpeg.path, "h264") is None
+
+
+def test_radeon_card_that_cannot_encode_falls_to_the_igpu(ffmpeg, machine):
+    machine.gpus = (UHD_770, RX_6600)
+    machine.encoders.discard("h264_nvenc")
+    ffmpeg.outcomes["h264_amf"] = ("[h264_amf @ 0] CreateContext() failed with error 3\n", 1)
     enc.auto_encoder_probes(ffmpeg.path, "h264", run=True)
 
+    assert _encoders(ffmpeg.runs) == ["h264_amf", "h264_qsv"]
+    assert enc.resolve_encoder_mode(ffmpeg.path, "auto") == enc.ENCODER_QSV
     head, reason = enc.unused_gpu_reminder(ffmpeg.path, "h264").messages
-
     assert head == (probe.GPU_UNUSED, {"gpu": "AMD Radeon RX 6600", "encoder": "Intel QSV"})
-    assert reason == (probe.GPU_ENCODER_CHOOSE, {"encoder": "AMD AMF"})
+    assert reason == (probe.GPU_ENCODER_NO_DEVICE, {"encoder": "AMD AMF"})
+
+
+def test_order_stays_put_until_gpus_are_detected(ffmpeg, machine, monkeypatch):
+    """The GUI reads GPUs only after startup; until then auto keeps its usual order."""
+    machine.gpus = (UHD_770, RX_6600)
+    monkeypatch.setattr(probe, "known_present_gpus", lambda: None)
+    assert enc._auto_order() == enc._AUTO_HARDWARE_ORDER
+    monkeypatch.setattr(probe, "known_present_gpus", lambda: machine.gpus)
+    assert enc._auto_order()[0] == enc.ENCODER_AMF_CQP
 
 
 def test_ffmpeg_without_the_cards_encoder_is_named(ffmpeg, machine):
