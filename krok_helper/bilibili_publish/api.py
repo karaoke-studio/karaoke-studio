@@ -534,8 +534,11 @@ class CreatorApi:
 
     # -- listing --------------------------------------------------------------
 
-    def archives(self, status: str = ARCHIVE_STATUS_ALL, page: int = 1, page_size: int = 10) -> ArchivePage:
-        params = {"status": status, "pn": page, "ps": page_size, "coop": 1, "interactive": 1}
+    def archives(self, status: str = ARCHIVE_STATUS_ALL, page: int = 1, page_size: int = 10, *,
+                 coop: bool = True) -> ArchivePage:
+        """A page of the archive list; ``coop=False`` leaves out others' joint submissions you are part of."""
+
+        params = {"status": status, "pn": page, "ps": page_size, "coop": 1 if coop else 0, "interactive": 1}
         data = self.session.call("GET", ARCHIVES_URL, params=params, action="archives") or {}
         info = data.get("page") or {}
         items = tuple(ArchiveSummary.from_payload(item) for item in data.get("arc_audits") or [])

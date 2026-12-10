@@ -1848,7 +1848,7 @@ def test_staff_picker_confirms_partial_matches_before_adding(qtbot) -> None:
     dialog.deleteLater()
 
 
-def test_archive_picker_lists_own_archives_pages_and_filters(qtbot) -> None:
+def test_archive_picker_keeps_loading_own_archives_and_filters(qtbot) -> None:
     from PyQt6.QtCore import Qt
 
     from krok_helper.bilibili_publish.archive_picker import ArchivePickerDialog
@@ -1861,26 +1861,70 @@ def test_archive_picker_lists_own_archives_pages_and_filters(qtbot) -> None:
                         ArchiveSummary(2, "BV2", "别人的合作", "c2", 0, "", 5, mid=99, is_joint=True)), 1, 2, 3),
         2: ArchivePage((ArchiveSummary(3, "BV3", "混剪", "c3", 0, "", 5, mid=7),), 2, 2, 3),
     }
-    covers_asked = []
+    loaded, covers_asked = [], []
+
+    def load(page):
+        loaded.append(page)
+        return pages[page]
 
     def fetch_covers(urls):
         covers_asked.append(list(urls))
         return {}
 
-    dialog = ArchivePickerDialog(parent, load=pages.__getitem__, fetch_covers=fetch_covers,
+    dialog = ArchivePickerDialog(parent, load=load, fetch_covers=fetch_covers,
                                  run=lambda runner, done, failed=None: done(runner(None)), own_mid=7,
                                  covers={"c1": b""})
+    assert loaded == [1]  # nothing more until the list is on screen and can tell whether it is filled
+    dialog.show()
+    qtbot.waitUntil(lambda: loaded == [1, 2])
     titles = lambda: [dialog.list.item(i).data(Qt.ItemDataRole.UserRole).title for i in range(dialog.list.count())]
-    assert titles() == ["卡拉OK 一"]  # others' joint submissions cannot be reused
-    assert dialog.more_button.isVisibleTo(dialog)
-    dialog.more_button.click()
-    assert titles() == ["卡拉OK 一", "混剪"] and not dialog.more_button.isVisibleTo(dialog)
+    # The list does not fill the view, so the next page loads by itself; then the server has no more.
+    assert loaded == [1, 2]
+    assert titles() == ["卡拉OK 一", "混剪"]  # others' joint submissions cannot be reused
     assert covers_asked == [["c2"], ["c3"]]  # c1 was already cached by the page
+    assert dialog.status_label.text() == "已加载 2 / 3 个稿件"
 
     dialog.filter_edit.setText("混")
-    assert titles() == ["混剪"]
+    assert titles() == ["混剪"] and loaded == [1, 2]
     dialog._accept()
     assert dialog.result_archive.aid == 3
+    dialog.deleteLater()
+
+
+def test_archive_picker_waits_for_retry_after_a_failed_page(qtbot) -> None:
+    from krok_helper.bilibili_publish.archive_picker import ArchivePickerDialog
+    from krok_helper.bilibili_publish.models import ArchivePage
+
+    parent = QWidget()
+    qtbot.addWidget(parent)
+    answers = iter([ArchivePage((ArchiveSummary(1, "BV1", "一", "", 0, "", 5, mid=7),), 1, 1, 2),
+                    RuntimeError("网络错误"), ArchivePage((ArchiveSummary(2, "BV2", "二", "", 0, "", 5, mid=7),), 2, 1, 2)])
+    loaded = []
+
+    def load(page):
+        loaded.append(page)
+        answer = next(answers)
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    def run(runner, done, failed=None):
+        try:
+            result = runner(None)
+        except Exception as error:  # noqa: BLE001
+            failed(str(error))
+        else:
+            done(result)
+
+    dialog = ArchivePickerDialog(parent, load=load, fetch_covers=lambda urls: {}, run=run, own_mid=7)
+    dialog.show()
+    qtbot.waitUntil(lambda: loaded == [1, 2])
+    assert loaded == [1, 2] and dialog.status_label.text() == "网络错误"
+    assert dialog.more_button.isVisibleTo(dialog)
+    dialog._maybe_load_more()  # scrolling does not hammer a failing server
+    assert loaded == [1, 2]
+    dialog.more_button.click()
+    assert loaded == [1, 2, 2] and dialog.list.count() == 2 and not dialog.more_button.isVisibleTo(dialog)
     dialog.deleteLater()
 
 

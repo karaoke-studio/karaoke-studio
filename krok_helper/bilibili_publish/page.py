@@ -1031,7 +1031,8 @@ class BilibiliPublishPage(QWidget):
 
         dialog = ArchivePickerDialog(
             self,
-            load=lambda page: CreatorApi(self._session()).archives(ARCHIVE_STATUS_ALL, page, PICKER_PAGE_SIZE),
+            load=lambda page: CreatorApi(self._session()).archives(ARCHIVE_STATUS_ALL, page, PICKER_PAGE_SIZE,
+                                                                   coop=False),
             fetch_covers=fetch_covers, run=self._run, own_mid=self._account_mid(), covers=self._thumbnails,
         )
         chosen = dialog.result_archive if dialog.exec() else None

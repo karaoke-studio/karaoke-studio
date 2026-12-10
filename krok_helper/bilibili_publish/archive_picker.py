@@ -1,15 +1,16 @@
 """「复用历史稿件」: pick one of your recent archives to fill a new submission from.
 
-Like the upload page's entry of the same name. Lists your own archives newest first, a
-page at a time; the filter box narrows the loaded ones by title.
+Like the upload page's entry of the same name. Lists your own archives newest first and
+loads the next page when the list is scrolled to its end; the filter box narrows the
+loaded ones by title.
 """
 
 from __future__ import annotations
 
 from typing import Any, Callable, Mapping, Sequence
 
-from PyQt6.QtCore import QSize, Qt
-from PyQt6.QtWidgets import QFrame, QHBoxLayout, QListWidget, QListWidgetItem, QVBoxLayout, QWidget
+from PyQt6.QtCore import QSize, Qt, QTimer
+from PyQt6.QtWidgets import QAbstractItemView, QFrame, QHBoxLayout, QListWidget, QListWidgetItem, QVBoxLayout, QWidget
 from qfluentwidgets import BodyLabel, CaptionLabel, PrimaryPushButton, PushButton, SearchLineEdit, SubtitleLabel
 
 from krok_helper.qfluent_compat import ModelessDialog
@@ -18,6 +19,8 @@ from .models import ARCHIVE_KIND_SCHEDULED, ArchivePage, ArchiveSummary
 from .widgets import ArchiveThumbnail, _t, caption, format_time, palette, themed, tint
 
 PICKER_PAGE_SIZE = 30
+# Start loading the next page this close to the end of the list.
+LOAD_AHEAD_PX = 120
 
 
 class _ArchiveItem(QWidget):
@@ -65,6 +68,7 @@ class ArchivePickerDialog(ModelessDialog):
         self._page = 0
         self._total = 0
         self._loading = False
+        self._failed = False  # a page failed: wait for 重试 instead of retrying on every scroll
         self._alive = True
         self.result_archive: ArchiveSummary | None = None
 
@@ -82,8 +86,17 @@ class ArchivePickerDialog(ModelessDialog):
         self.list.setObjectName("PublishArchivePickerList")
         self.list.setFrameShape(QFrame.Shape.NoFrame)
         self.list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.list.setVerticalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)  # LOAD_AHEAD_PX is in pixels
         self.list.currentItemChanged.connect(lambda *_args: self._sync_buttons())
         self.list.itemDoubleClicked.connect(lambda _item: self._accept())
+        # Checked from the event loop, never inside these signals: they also fire while _render
+        # rebuilds the rows, and loading a page from there would rebuild them mid-rebuild.
+        self._check_timer = QTimer(self)
+        self._check_timer.setSingleShot(True)
+        self._check_timer.setInterval(0)
+        self._check_timer.timeout.connect(self._maybe_load_more)
+        self.list.verticalScrollBar().valueChanged.connect(lambda _value: self._check_timer.start())
+        self.list.verticalScrollBar().rangeChanged.connect(lambda *_range: self._check_timer.start())
         themed(self.list, lambda: (
             f"#PublishArchivePickerList {{ background: {palette().table_header_bg};"
             f" border: 1px solid {palette().card_border}; border-radius: 8px; padding: 4px; outline: none; }}"
@@ -96,7 +109,7 @@ class ArchivePickerDialog(ModelessDialog):
         status = QHBoxLayout()
         self.status_label = caption("", self)
         status.addWidget(self.status_label, 1)
-        self.more_button = PushButton(_t("加载更多"), self)
+        self.more_button = PushButton(_t("重试"), self)  # only after a page failed to load
         self.more_button.clicked.connect(self._load_more)
         self.more_button.hide()
         status.addWidget(self.more_button)
@@ -115,15 +128,21 @@ class ArchivePickerDialog(ModelessDialog):
         self._sync_buttons()
         self._load_more()
 
+    def showEvent(self, event) -> None:  # noqa: N802 - Qt override
+        super().showEvent(event)
+        self._check_timer.start()
+
     def _closed(self, _code: int = 0) -> None:
         self._alive = False
+        self._check_timer.stop()
 
     def _load_more(self) -> None:
         if self._loading:
             return
         self._loading = True
         page = self._page + 1
-        self.more_button.setEnabled(False)
+        self._failed = False
+        self.more_button.hide()
         self.status_label.setText(_t("正在加载稿件…"))
 
         def done(result: ArchivePage) -> None:
@@ -133,18 +152,21 @@ class ArchivePickerDialog(ModelessDialog):
             self._page = page
             self._total = result.total
             known = {archive.aid for archive in self._archives}
-            # The list also has others' joint submissions you are part of; only your own can be reused.
+            # Others' joint submissions you are part of cannot be reused; the caller normally leaves them out.
             self._archives += [archive for archive in result.items
                                if archive.editable_by(self._own_mid) and archive.aid not in known]
+            if not result.items:
+                self._total = self._seen  # the server ran out early; stop asking
             self._seen += len(result.items)
             self._render()
             self._load_covers([archive.cover for archive in result.items])
+            self._check_timer.start()  # a short page may leave the list without a scroll bar
 
         def failed(message: str) -> None:
             if self._alive:
                 self._loading = False
+                self._failed = True
                 self.status_label.setText(message)
-                self.more_button.setEnabled(True)
                 self.more_button.setVisible(True)
 
         self._run(lambda _log: self._load_page(page), done, failed)
@@ -152,10 +174,25 @@ class ArchivePickerDialog(ModelessDialog):
     def _has_more(self) -> bool:
         return self._seen < self._total
 
+    def _maybe_load_more(self) -> None:
+        """Load the next page once the list is scrolled near its end, or does not fill the view yet."""
+
+        bar = self.list.verticalScrollBar()
+        if not self.list.isVisible():
+            return  # without its real size the list always looks unfilled; showEvent checks again
+        # Rows just added are laid out later; a stale scroll range would read as "at the end"
+        # and pull in every page at once.
+        self.list.doItemsLayout()
+        near_end = bar.value() >= bar.maximum() - LOAD_AHEAD_PX
+        if self._alive and not self._loading and not self._failed and self._has_more() and near_end:
+            self._load_more()
+
     def _render(self) -> None:
         keyword = self.filter_edit.text().strip().casefold()
         current = self.list.currentItem()
         selected = current.data(Qt.ItemDataRole.UserRole).aid if current is not None else 0
+        bar = self.list.verticalScrollBar()
+        position = bar.value()  # appending a page keeps the reader where they were
         self.list.clear()
         shown = [archive for archive in self._archives if keyword in archive.title.casefold()]
         for archive in shown:
@@ -168,15 +205,17 @@ class ArchivePickerDialog(ModelessDialog):
                 self.list.setCurrentItem(item)
         if self.list.currentItem() is None and self.list.count():
             self.list.setCurrentRow(0)  # the selected archive is filtered out, or nothing was selected yet
+        self.list.doItemsLayout()
+        bar.setValue(position)
         if not self._loading:
             if not self._archives:
                 self.status_label.setText(_t("还没有可以复用的稿件。"))
             elif not shown:
                 self.status_label.setText(_t("已加载的稿件里没有匹配的标题。"))
             else:
-                self.status_label.setText(_t("已加载 {count} 个稿件", count=len(self._archives)))
-        self.more_button.setVisible(self._has_more())
-        self.more_button.setEnabled(not self._loading)
+                self.status_label.setText(_t("已加载 {count} / {total} 个稿件", count=len(self._archives),
+                                             total=max(self._total, len(self._archives))))
+        self.more_button.setVisible(self._failed)
         self._sync_buttons()
 
     def _load_covers(self, urls: Sequence[str]) -> None:

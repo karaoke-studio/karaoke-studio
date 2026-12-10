@@ -820,3 +820,13 @@ def test_find_staff_survives_one_search_failing() -> None:
     fake.replies["/x/polymer/web-dynamic/v1/mention/search"] = {"code": -400, "message": "bad"}
     with pytest.raises(Exception):
         CreatorApi(make_session(fake)).find_staff("凛")
+
+
+def test_archive_list_can_leave_out_others_joint_submissions() -> None:
+    fake = FakeHttp()
+    fake.replies["/x/web/archives"] = {"code": 0, "data": {"arc_audits": [], "page": {"pn": 1, "ps": 30, "count": 0}}}
+    api = CreatorApi(make_session(fake))
+    api.archives(page_size=30)
+    assert fake.calls[-1]["params"]["coop"] == 1
+    api.archives(page_size=30, coop=False)
+    assert fake.calls[-1]["params"]["coop"] == 0
