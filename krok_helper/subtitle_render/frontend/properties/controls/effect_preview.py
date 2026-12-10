@@ -118,7 +118,7 @@ REVERSE_KARAOKE_ANIM_META: dict[str, AnimationPreviewMeta] = {
 
 STROKE_FLASH_META = AnimationPreviewMeta(
     "唱字闪光",
-    "正文和注音会在各自起唱时以所选颜色闪光，约 240 毫秒后淡出",
+    "正文和注音按各自的唱字时间闪光，每处闪光约 240 毫秒后淡出",
 )
 
 SCANLINE_BLEND_MODE_META: dict[str, AnimationPreviewMeta] = {
@@ -693,11 +693,12 @@ class SingingEffectPreviewCanvas(QWidget):
             flash = 0.0
             if self._category == "stroke_flash":
                 dt = t_ms - c_start
+                gradient = getattr(self._style, "stroke_flash_gradient", False)
+                if gradient and dt >= 0:
+                    dt = t_ms - c_end if karaoke_mode == "no_wipe" else max(0, t_ms - c_end)
                 if 0.0 <= dt <= self._STROKE_FLASH_MS:
                     amount = 1.0 - dt / self._STROKE_FLASH_MS
-                    if getattr(self._style, "stroke_flash_gradient", False):
-                        attack_ms = 50
-                        amount = min(dt / attack_ms, (self._STROKE_FLASH_MS - dt) / (self._STROKE_FLASH_MS - attack_ms))
+                    if gradient:
                         amount = amount * amount * (3 - 2 * amount)
                     flash = amount * getattr(self._style, "stroke_flash_strength_pct", 100) / 100
                     max_flash = max(max_flash, flash)

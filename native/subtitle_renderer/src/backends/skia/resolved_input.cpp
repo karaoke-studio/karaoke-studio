@@ -667,10 +667,11 @@ void solidUndecodableDecorationImages(RenderScene& scene) {
                 throw BackendError("Skia 版面单元轴心缺少逐字特效能力声明");
             }
             glyph.strokeFlashColor = line.strokeFlashColor;
-            glyph.strokeFlashGradient = line.strokeFlashGradient;
             glyph.strokeFlashStrength = line.strokeFlashStrength;
-            if (line.strokeFlashEnabled && !glyph.path.isEmpty())
+            if (line.strokeFlashEnabled && !glyph.path.isEmpty()) {
+                glyph.strokeFlashGradient = line.strokeFlashGradient;
                 glyph.strokeFlashWidth = ::subtitle::skia::strokeFlashBaseWidth(paint.fontSize, paint.strokeWidth);
+            }
             if (!firstVisiblePaint && (!glyph.path.isEmpty() || glyph.bitmap))
                 firstVisiblePaint = &paint;
             prepared.cells.push_back(std::move(glyph));

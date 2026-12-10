@@ -11,10 +11,12 @@ namespace subtitle::skia {
 namespace {
 template <class Color>
 void paintRubyLayer(SkCanvas& canvas, SkPaint& brush, const ResolvedCell& cell, int layer, Color&& color,
-                    float opacity = 1.f, sk_sp<SkShader> shader = {}, bool bodyColors = false) {
+                    float opacity = 1.f, sk_sp<SkShader> shader = {}, bool bodyColors = false,
+                    const SungFlashSweep* flash = nullptr) {
     const auto paint = [&](const SkPath& path, std::uint32_t before, std::uint32_t after) {
         brush.setShader(shader);
         brush.setColor(shader ? SK_ColorWHITE : color(before, after));
+        if (flash) flash->apply(brush, cell.strokeFlashColor, cell.strokeFlashStrength);
         if (opacity < 1.f) brush.setAlphaf(brush.getAlphaf() * opacity);
         canvas.drawPath(path, brush);
     };
@@ -34,10 +36,10 @@ void paintRubyLayer(SkCanvas& canvas, SkPaint& brush, const ResolvedCell& cell, 
 }
 
 void paintRubyCell(SkCanvas& canvas, SkPaint& brush, const ResolvedCell& cell, bool after, float opacity,
-                   const std::array<sk_sp<SkShader>, 3>& shaders) {
+                   const std::array<sk_sp<SkShader>, 3>& shaders, const SungFlashSweep& flash) {
     for (int layer = 0; layer < 3; ++layer)
         paintRubyLayer(canvas, brush, cell, layer, [=](auto before, auto sung) { return after ? sung : before; },
-                       opacity, shaders[layer]);
+                       opacity, shaders[layer], false, flash.newest > 0 ? &flash : nullptr);
 }
 
 // Protected ruby rings scale with the glyph. Opaque outlines keep their width.
@@ -199,16 +201,23 @@ void PreparedWipeGroup::drawSinging(SkCanvas& canvas, int timeMs, const SingingS
             const bool complete = !before && timeMs >= cell.endMs;
             if (after ? before : complete) continue;
             SkAutoCanvasRestore restore(&canvas, !before && !complete);
-            if (!before && !complete) {
-                const auto ink = cell.path.computeTightBounds();
+            const bool wiping = !before && !complete;
+            const bool fading = after && cell.strokeFlashGradient
+                && timeMs < cell.endMs + krok::subtitle::native::effects::kStrokeFlashMs;
+            const auto ink = wiping || fading ? cell.path.computeTightBounds() : SkRect::MakeEmpty();
+            if (wiping) {
                 const float edge = exit ? transformedWipeEdge(originX, ink.left(), ink.right(), 1.f, cell.pivot.wipePad)
                                         : singingFront(cell, timeMs, originX, ink, rightToLeft_);
                 const auto clip = after != rightToLeft_ ? SkRect::MakeLTRB(-1e6f, -1e6f, edge, 1e6f)
                                                        : SkRect::MakeLTRB(edge, -1e6f, 1e6f, 1e6f);
                 clipViewportWipe(canvas, clip, viewportHeight);
             }
+            const auto flash = fading
+                ? sungFlashSweep(cell, timeMs, cell.startMs, cell.endMs, false, rightToLeft_, noWipe_,
+                    [&](int time) { return singingFront(cell, time, originX, ink, rightToLeft_); })
+                : SungFlashSweep{};
             paintRubyCell(canvas, paint, cell, after, opacity * exitOpacity,
-                          cellPaints_.empty() ? shaders : cellShaders(canvas, index, after, timeMs));
+                          cellPaints_.empty() ? shaders : cellShaders(canvas, index, after, timeMs), flash);
             drawStrokeFlash(canvas, cell.path, timeMs - cell.startMs, cell.strokeFlashWidth,
                             opacity * exitOpacity * cell.strokeFlashStrength, cell);
         }
@@ -333,18 +342,22 @@ void PreparedWipeGroup::drawUtopiaExit(SkCanvas& canvas, int timeMs, int followi
     drawSinging(canvas, timeMs, {}, originX, true, 1.f, viewportHeight, &transition, followingDone);
 }
 
+float PreparedWipeGroup::unitFront(const ResolvedCell& cell, int timeMs) const {
+    const float progress = noWipe_ ? (timeMs >= cell.endMs ? 1.f : 0.f)
+        : timeMs <= cell.startMs ? 0.f : (timeMs >= cell.endMs ? 1.f
+        : float(timeMs - cell.startMs) / float(cell.endMs - cell.startMs));
+    const float endpoint = cell.wipePoints.empty() ? 1.f : cell.wipePoints.back().position;
+    const float low = vertical_ ? cell.top : cell.left;
+    const float high = vertical_ ? cell.bottom : cell.right;
+    const float width = (high - low) * (progress * endpoint);
+    return rightToLeft_ ? high - width : low + width;
+}
+
 float PreparedWipeGroup::frontAt(int timeMs, float startEdge) const {
     float edge = startEdge;
     for (const auto& cell : cells_) {
         if (timeMs < cell.startMs) break;
-        const float progress = noWipe_ ? (timeMs >= cell.endMs ? 1.f : 0.f)
-            : timeMs <= cell.startMs ? 0.f : (timeMs >= cell.endMs ? 1.f
-            : float(timeMs - cell.startMs) / float(cell.endMs - cell.startMs));
-        const float endpoint = cell.wipePoints.empty() ? 1.f : cell.wipePoints.back().position;
-        const float low = vertical_ ? cell.top : cell.left;
-        const float high = vertical_ ? cell.bottom : cell.right;
-        const float width = (high - low) * (progress * endpoint);
-        edge = rightToLeft_ ? high - width : low + width;
+        edge = unitFront(cell, timeMs);
         if (timeMs <= cell.endMs) break;
     }
     return edge;
@@ -414,14 +427,18 @@ void PreparedWipeGroup::draw(SkCanvas& canvas, int timeMs, const SingingScale& s
             const auto& cell = cells_[index];
             const auto cellShader = cellPaints_.empty() ? shaders : cellShaders(canvas, index, after, timeMs);
             const auto singing = scale.at(timeMs, cell.startMs, cell.endMs, cell.pivot);
+            const auto flash = after && cell.strokeFlashGradient
+                ? sungFlashSweep(cell, timeMs, cell.startMs, cell.endMs, vertical_, rightToLeft_, noWipe_,
+                    [&](int time) { return unitFront(cell, time); })
+                : SungFlashSweep{};
             if (pose.isIdentity()) {
                 const auto posed = posedUnit(cell, singing);
-                paintRubyCell(canvas, paint, posed ? *posed : cell, after, opacity, cellShader);
+                paintRubyCell(canvas, paint, posed ? *posed : cell, after, opacity, cellShader, flash);
                 drawStrokeFlash(canvas, (posed ? *posed : cell).path, timeMs - cell.startMs, cell.strokeFlashWidth,
                                 opacity * cell.strokeFlashStrength, cell);
             } else {
                 const auto posed = posedUnit(cell, {opacity, unitPose(cell, pose, ownerPivot), true});
-                paintRubyCell(canvas, paint, *posed, after, opacity, cellShader);
+                paintRubyCell(canvas, paint, *posed, after, opacity, cellShader, flash);
                 drawStrokeFlash(canvas, (*posed).path, timeMs - cell.startMs, cell.strokeFlashWidth,
                                 opacity * cell.strokeFlashStrength, cell);
             }

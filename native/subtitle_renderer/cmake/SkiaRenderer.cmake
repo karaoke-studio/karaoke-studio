@@ -38,7 +38,7 @@ add_library(subtitle_skia_core STATIC src/skia/core/validation_scene.cpp src/ski
             src/skia/core/signal_paths.cpp thirdparty/clipper2/src/clipper.engine.cpp
             src/skia/core/volume_signal.cpp
             src/skia/core/subtitle_gradient.cpp
-            src/skia/core/scanline_feather.cpp src/skia/core/scanline_shape.cpp
+            src/skia/core/scanline_feather.cpp src/skia/core/scanline_shape.cpp src/skia/core/stroke_flash.cpp
             src/skia/core/scanline_image.cpp src/skia/core/static_glow.cpp
             src/skia/core/post_filter.cpp src/skia/core/surface_material.cpp
             src/skia/core/bitmap_guide.cpp src/skia/core/line_band.cpp src/skia/core/line_band_effects.cpp)

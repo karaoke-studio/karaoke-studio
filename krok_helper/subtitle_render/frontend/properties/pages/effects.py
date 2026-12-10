@@ -877,10 +877,11 @@ class EffectsPropertyPageBuilder:
         )
         host._stroke_flash_check = caption(CheckBox("启用", section))
         bind(host._stroke_flash_check.setAccessibleName, "启用唱字闪光")
-        bind(host._stroke_flash_check.setToolTip, "正文和注音会在各自起唱时以所选颜色闪光，约 240 毫秒后淡出")
+        bind(host._stroke_flash_check.setToolTip, "正文和注音按各自的唱字时间闪光，每处闪光约 240 毫秒后淡出")
         host._stroke_flash_color_btn = host._global_color_button("stroke_flash_color", host._style.stroke_flash_color)
         bind(host._stroke_flash_color_btn.setAccessibleName, "闪光颜色")
         host._stroke_flash_gradient = caption(CheckBox("渐变过渡", section))
+        bind(host._stroke_flash_gradient.setToolTip, "走字扫过的笔画先显示闪光色，再沿短路线渐变为已唱色")
         host._stroke_flash_gradient.toggled.connect(
             lambda checked: host._update_style(stroke_flash_gradient=checked)
         )
