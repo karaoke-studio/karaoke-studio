@@ -1027,6 +1027,9 @@ class KrokHelperQtApp(QMainWindow):
 
         self.workflow_stepper = WorkflowStepper(WORKFLOW_STEPS, self)
         self.workflow_stepper.stepClicked.connect(self._handle_workflow_step_clicked)
+        self.workflow_stepper.setStepVisible(
+            WORKFLOW_BILIBILI_PUBLISH, bool(self.settings.show_bilibili_publish)
+        )
 
         self.workflow_bar = CardWidget(radius=10, padding=(12, 8, 12, 8), spacing=0)
         self.workflow_bar.setObjectName("WorkflowBar")
@@ -1276,6 +1279,8 @@ class KrokHelperQtApp(QMainWindow):
     def _show_module(self, module_id: str) -> None:
         if module_id not in self.module_pages:
             return
+        if module_id == WORKFLOW_BILIBILI_PUBLISH and not self.is_publish_module_visible():
+            return
         previous_module = self.active_module
         module_changed = previous_module != module_id
         if module_changed and previous_module == WORKFLOW_LYRICS_TIMING:
@@ -1465,8 +1470,31 @@ class KrokHelperQtApp(QMainWindow):
     def open_bilibili_login(self) -> None:
         self._show_module(WORKFLOW_VIDEO_DOWNLOAD)
 
+    def is_publish_module_visible(self) -> bool:
+        """第 7 步 B 站投稿是否在工作流栏显示（全局设置「界面」页的开关，默认关）。"""
+        return bool(self.settings.show_bilibili_publish)
+
+    def set_bilibili_publish_visible(self, visible: bool) -> None:
+        """切换第 7 步的显示并立即保存。隐藏不打断进行中的上传，关窗/更新前仍会询问。"""
+        visible = bool(visible)
+        if visible == self.is_publish_module_visible():
+            return
+        self.settings.show_bilibili_publish = visible
+        try:
+            latest = load_app_settings()
+            latest.show_bilibili_publish = visible
+            save_app_settings(latest)
+            sync_baseline_field(self.settings, "show_bilibili_publish")
+        except OSError:
+            logging.getLogger(__name__).warning("保存 B 站投稿模块显示设置失败", exc_info=True)
+        self.workflow_stepper.setStepVisible(WORKFLOW_BILIBILI_PUBLISH, visible)
+        if not visible and self.active_module == WORKFLOW_BILIBILI_PUBLISH:
+            self._show_module(WORKFLOW_HIRES_MIX)
+
     def accept_publish_videos(self, paths: Sequence[Path]) -> int:
         """第 6 步混流好的成片放进第 7 步投稿（自动新建投稿并按顺序作为分P），并切到第 7 步。"""
+        if not self.is_publish_module_visible():
+            return 0
         if self.publish_page.is_busy():
             show_fluent_info(
                 self,

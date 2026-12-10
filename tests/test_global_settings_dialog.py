@@ -34,6 +34,9 @@ class _SettingsHost(QWidget):
     def set_ui_font_family(self, family: str) -> None:
         self.settings.ui_font_family = family
 
+    def set_bilibili_publish_visible(self, visible: bool) -> None:
+        self.settings.show_bilibili_publish = visible
+
     def set_ffmpeg_dir(self, path) -> None:
         # 与外壳的实现同义：None 表示"走系统 PATH"，记成空串。
         self.ffmpeg_dir_text = str(path) if path is not None else ""

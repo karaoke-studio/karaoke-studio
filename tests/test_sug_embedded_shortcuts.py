@@ -528,6 +528,7 @@ def test_accept_publish_videos_creates_new_submission_or_reports_busy(monkeypatc
         add_videos=lambda paths, **kwargs: (calls.append(("add", list(paths), kwargs)), len(paths))[1],
     )
     app = SimpleNamespace(
+        is_publish_module_visible=lambda: True,
         publish_page=publish_page,
         _show_module=lambda module: calls.append(("show", module)),
         _notify_handoff=lambda title, content: calls.append(("notify", title, content)),
@@ -540,6 +541,7 @@ def test_accept_publish_videos_creates_new_submission_or_reports_busy(monkeypatc
 
     notices = []
     busy_app = SimpleNamespace(
+        is_publish_module_visible=lambda: True,
         publish_page=SimpleNamespace(is_busy=lambda: True),
         _show_module=lambda module: calls.append(("unexpected_show", module)),
     )
@@ -549,6 +551,16 @@ def test_accept_publish_videos_creates_new_submission_or_reports_busy(monkeypatc
     )
     assert KrokHelperQtApp.accept_publish_videos(busy_app, videos) == 0
     assert len(notices) == 1
+
+    # 第 7 步在全局设置里隐藏着：不收、不跳页、不提示。
+    hidden_app = SimpleNamespace(
+        is_publish_module_visible=lambda: False,
+        publish_page=SimpleNamespace(is_busy=lambda: False, add_videos=lambda *a, **k: calls.append("unexpected_add")),
+        _show_module=lambda module: calls.append(("unexpected_show", module)),
+    )
+    before = list(calls)
+    assert KrokHelperQtApp.accept_publish_videos(hidden_app, videos) == 0
+    assert calls == before and len(notices) == 1
 
 
 def test_unsaved_project_confirmation_saves_both_modules(monkeypatch) -> None:
@@ -849,3 +861,42 @@ def test_release_embedded_sug_resources_falls_back_to_audio_engine() -> None:
     KrokHelperQtApp._release_lyrics_timing_resources(timing_page)
 
     assert engine.release_count == 1
+
+
+def test_publish_module_toggle_persists_and_leaves_hidden_step(monkeypatch) -> None:
+    from krok_helper.settings import AppSettings
+
+    stored = AppSettings()
+    monkeypatch.setattr(gui_qt, "load_app_settings", lambda: stored)
+    monkeypatch.setattr(gui_qt, "save_app_settings", lambda settings: None)
+    calls = []
+    app = SimpleNamespace(
+        settings=AppSettings(),
+        active_module=gui_qt.WORKFLOW_BILIBILI_PUBLISH,
+        workflow_stepper=SimpleNamespace(setStepVisible=lambda module, visible: calls.append(("step", module, visible))),
+        _show_module=lambda module: calls.append(("show", module)),
+    )
+    app.is_publish_module_visible = lambda: KrokHelperQtApp.is_publish_module_visible(app)
+
+    KrokHelperQtApp.set_bilibili_publish_visible(app, True)
+    assert stored.show_bilibili_publish is True
+    assert calls == [("step", gui_qt.WORKFLOW_BILIBILI_PUBLISH, True)]
+
+    # Hiding the step that is on screen moves to the previous step.
+    KrokHelperQtApp.set_bilibili_publish_visible(app, False)
+    assert stored.show_bilibili_publish is False
+    assert calls[1:] == [("step", gui_qt.WORKFLOW_BILIBILI_PUBLISH, False), ("show", gui_qt.WORKFLOW_HIRES_MIX)]
+
+
+def test_hidden_publish_module_cannot_be_shown() -> None:
+    from krok_helper.settings import AppSettings
+
+    pages = []
+    app = SimpleNamespace(
+        settings=AppSettings(),
+        module_pages={gui_qt.WORKFLOW_BILIBILI_PUBLISH: object()},
+        page_stack=SimpleNamespace(setCurrentWidget=pages.append),
+    )
+    app.is_publish_module_visible = lambda: KrokHelperQtApp.is_publish_module_visible(app)
+    KrokHelperQtApp._show_module(app, gui_qt.WORKFLOW_BILIBILI_PUBLISH)
+    assert pages == []

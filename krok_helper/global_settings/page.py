@@ -110,6 +110,8 @@ class SettingsHost(Protocol):
 
     def set_ui_font_family(self, family: str) -> None: ...
 
+    def set_bilibili_publish_visible(self, visible: bool) -> None: ...
+
     def set_ffmpeg_dir(self, path: Path | None) -> None: ...
 
     def sync_ffmpeg_labels(self) -> None: ...
@@ -727,6 +729,20 @@ class SettingsDialogs(QObject):
             Qt.ConnectionType.QueuedConnection,
         )
 
+        modules_group = SettingCardGroup("工作流模块", dialog)
+        publish_module_card = SettingCard(
+            FIF.SEND,
+            "显示 B 站投稿模块",
+            "开启后工作流栏显示第 7 步「B 站投稿」，Hi-Res 混流完成后也可直接送去投稿。"
+            "关闭只隐藏入口，投稿设置和登录状态保留。",
+            modules_group,
+        )
+        publish_module_switch = SwitchButton(publish_module_card)
+        publish_module_switch.setChecked(bool(getattr(self._host.settings, "show_bilibili_publish", False)))
+        add_setting_card_actions(publish_module_card, publish_module_switch)
+        modules_group.addSettingCard(publish_module_card)
+        publish_module_switch.checkedChanged.connect(self._host.set_bilibili_publish_visible)
+
         tools_group = SettingCardGroup("外部工具", dialog)
         ffmpeg_card = SettingCard(
             FIF.FOLDER,
@@ -1083,8 +1099,8 @@ class SettingsDialogs(QObject):
 
         def _relax_all_setting_cards(available_width: int = 740) -> None:
             for _card in (
-                theme_card, language_card, font_card, ffmpeg_card, ffmpeg_setup_card, import_card,
-                folder_root_card, folder_unify_card, proxy_mode_card, proxy_manual_card, proxy_status_card,
+                theme_card, language_card, font_card, publish_module_card, ffmpeg_card, ffmpeg_setup_card,
+                import_card, folder_root_card, folder_unify_card, proxy_mode_card, proxy_manual_card, proxy_status_card,
                 auto_update_card, startup_check_card, interval_card, order_card, check_now_card,
                 product_card, github_card, log_card,
             ):
@@ -1102,7 +1118,7 @@ class SettingsDialogs(QObject):
                 group.adjustSize()
 
         settings_stack.addWidget(build_settings_tab_page(settings_stack, [tools_group, folder_group, migrate_group]))
-        settings_stack.addWidget(build_settings_tab_page(settings_stack, [theme_group]))
+        settings_stack.addWidget(build_settings_tab_page(settings_stack, [theme_group, modules_group]))
         settings_stack.addWidget(build_settings_tab_page(settings_stack, [proxy_group, update_group]))
         settings_stack.addWidget(build_settings_tab_page(settings_stack, [about_group]))
         tabs = (("tools", "工具"), ("ui", "界面"), ("network", "网络与更新"), ("about", "关于"))
@@ -1149,8 +1165,8 @@ class SettingsDialogs(QObject):
             self._host.sync_lyrics_timing_host_paths()
             update_status.set("设置已保存到本地。")
 
-        groups = (theme_group, tools_group, folder_group, migrate_group, proxy_group, update_group, about_group)
-        static_cards = (theme_card, language_card, font_card, ffmpeg_card, ffmpeg_setup_card, import_card,
+        groups = (theme_group, modules_group, tools_group, folder_group, migrate_group, proxy_group, update_group, about_group)
+        static_cards = (theme_card, language_card, font_card, publish_module_card, ffmpeg_card, ffmpeg_setup_card, import_card,
                         folder_root_card, folder_unify_card,
                         proxy_mode_card, proxy_manual_card, auto_update_card, startup_check_card,
                         interval_card, log_card)
@@ -1178,7 +1194,7 @@ class SettingsDialogs(QObject):
             with QSignalBlocker(language_combo):
                 language_combo.setCurrentIndex(language_combo.findData(self._host.settings.ui_language))
             font_combo.retranslate()
-            for switch in (updater_enabled_check, startup_check, folder_unify_switch):
+            for switch in (updater_enabled_check, startup_check, folder_unify_switch, publish_module_switch):
                 switch.setOnText(_t("开"))
                 switch.setOffText(_t("关"))
             refresh_source_order_label()

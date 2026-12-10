@@ -439,7 +439,7 @@ class WorkflowStepper(QWidget):
     def _snap_underline(self) -> None:
         """无动画地把滑动下划线贴到当前步骤（布局未就绪时先隐藏）。"""
         try:
-            if self._compact:
+            if self._compact or self._items[self._current_index].isHidden():
                 self._underline.hide()
                 return
             target = self._underline_rect(self._current_index)
@@ -506,6 +506,30 @@ class WorkflowStepper(QWidget):
 
     def moduleIdAt(self, index: int) -> str:
         return self._steps[index].module_id
+
+    def isStepVisible(self, module_id: str) -> bool:
+        for index, step in enumerate(self._steps):
+            if step.module_id == module_id:
+                return not self._items[index].isHidden()
+        return False
+
+    def setStepVisible(self, module_id: str, visible: bool) -> None:
+        """显示或隐藏某一步的按钮；分隔符 › 只留在两个可见步骤之间。
+
+        隐藏当前步不会自动换步 —— 换到哪一步由宿主决定。
+        """
+        for index, step in enumerate(self._steps):
+            if step.module_id == module_id:
+                self._items[index].setHidden(not visible)
+                break
+        else:
+            return
+        shown = [not item.isHidden() for item in self._items]
+        for index, separator in enumerate(self._separators):
+            separator.setHidden(not (shown[index] and any(shown[index + 1:])))
+        # 其余按钮会重新分宽，下划线等布局排完后贴回当前步
+        self._stop_underline_anim()
+        QTimer.singleShot(0, self._snap_underline)
 
     def setStepStatus(self, module_id: str, text: str | None, *, dirty: bool = False) -> None:
         """把某一步的描述行替换为瞬时状态文本（None 恢复默认描述）。"""

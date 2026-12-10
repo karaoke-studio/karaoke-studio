@@ -277,8 +277,9 @@ def test_fluent_choice_sticky_button_keeps_dialog_open(qapp, monkeypatch) -> Non
     assert choice == 2
 
 
+@pytest.mark.parametrize("publish_visible", [True, False])
 def test_hires_success_plays_sound_and_uses_fluent_dialog(
-    monkeypatch, tmp_path: Path
+    monkeypatch, tmp_path: Path, publish_visible: bool
 ) -> None:
     calls: list[tuple] = []
     output = tmp_path / "hires.mp4"
@@ -301,6 +302,7 @@ def test_hires_success_plays_sound_and_uses_fluent_dialog(
         _hires_cancel_requested=False,
         _hires_process=object(),
         _host=SimpleNamespace(
+            is_publish_module_visible=lambda: publish_visible,
             accept_publish_videos=lambda paths: (published.append(list(paths)), len(paths))[1],
         ),
         hires_progress=ValueWidget(),
@@ -336,9 +338,15 @@ def test_hires_success_plays_sound_and_uses_fluent_dialog(
     assert args[1] == "Hi-Res 导出完成"
     assert str(output) in args[2]
     assert str(second_output) in args[2]
-    assert args[3] == ["去 B 站投稿", "确定"]
     assert kwargs == {"default": 0, "copyable": True}
-    assert published == [[output, second_output]]
+    if publish_visible:
+        assert args[3] == ["去 B 站投稿", "确定"]
+        assert published == [[output, second_output]]
+    else:
+        # 第 7 步隐藏时只报导出完成，不提投稿，也不转交。
+        assert args[3] == ["确定"]
+        assert "B 站" not in args[2]
+        assert published == []
 
 
 def test_accept_subtitle_video_forwards_roll_timing(tmp_path: Path) -> None:

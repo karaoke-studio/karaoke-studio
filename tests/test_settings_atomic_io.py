@@ -602,3 +602,21 @@ def test_settings_cache_reflects_own_and_external_writes(tmp_path: Path):
     future = path.stat().st_mtime_ns + 10_000_000
     _os.utime(path, ns=(future, future))
     assert load_app_settings().ffmpeg_dir == "three"
+
+
+def test_bilibili_publish_module_is_hidden_unless_turned_on(tmp_path: Path):
+    """第 7 步默认隐藏；旧版文件没有这个键，升级后同样按隐藏处理。"""
+    assert AppSettings().show_bilibili_publish is False
+    path = _settings_path(tmp_path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({"ffmpeg_dir": "D:/老版本"}), encoding="utf-8")
+    assert load_app_settings().show_bilibili_publish is False
+
+    path.write_text(json.dumps({"show_bilibili_publish": "yes"}), encoding="utf-8")
+    assert load_app_settings().show_bilibili_publish is False
+
+    settings = load_app_settings()
+    settings.show_bilibili_publish = True
+    save_app_settings(settings)
+    assert json.loads(path.read_text(encoding="utf-8"))["show_bilibili_publish"] is True
+    assert load_app_settings().show_bilibili_publish is True

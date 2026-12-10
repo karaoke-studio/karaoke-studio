@@ -119,6 +119,10 @@ class HiResHost(Protocol):
         """打开全局设置对话框的指定分页。"""
         ...
 
+    def is_publish_module_visible(self) -> bool:
+        """第 7 步 B 站投稿是否已在全局设置里打开；关着时不提供送去投稿。"""
+        ...
+
     def accept_publish_videos(self, paths: Sequence[Path]) -> int:
         """把导出的成片交给第 7 步 B 站投稿（作为分P），返回实际放入的个数。"""
         ...
@@ -1491,6 +1495,16 @@ class HiResPage(QWidget):
         play_completion_sound()
         from krok_helper.subtitle_render.frontend.dialogs.fluent_dialogs import fluent_choice
 
+        if not self._host.is_publish_module_visible():
+            fluent_choice(
+                self,
+                _t("Hi-Res 导出完成"),
+                _t("文件已成功导出：\n{lines}", lines=lines),
+                [_t("确定")],
+                default=0,
+                copyable=True,
+            )
+            return
         choice = fluent_choice(
             self,
             _t("Hi-Res 导出完成"),

@@ -453,6 +453,12 @@
     "将从该目录导入旧版 SUG 数据到工作台：\n\n  {src}\n\n• 主配置：未知项会被忽略，缺失项使用默认值，整体覆盖现有配置\n• 词典 / 演唱者：按名称合并，工作台已有的同名条目优先保留\n• 网络词典缓存：整体覆盖\n\n是否继续？": [
       "Import legacy SUG data from this folder?\n\n  {src}\n\n• Settings replace the current configuration. Unknown options are skipped and missing ones use defaults.\n• Dictionaries and singers are merged by name. Existing workbench entries take priority.\n• The network dictionary cache is replaced.",
       "このフォルダーから旧版の SUG データを取り込みますか？\n\n  {src}\n\n• 設定は全体を上書きします。不明な項目は無視し、不足項目には既定値を使います。\n• 辞書・歌手は名前で統合し、同名の場合はワークベンチの項目を優先します。\n• ネット辞書のキャッシュは全体を上書きします。"
+    ],
+    "工作流模块": ["Workflow modules", "ワークフローのモジュール"],
+    "显示 B 站投稿模块": ["Show the Bilibili upload module", "Bilibili 投稿モジュールを表示"],
+    "开启后工作流栏显示第 7 步「B 站投稿」，Hi-Res 混流完成后也可直接送去投稿。关闭只隐藏入口，投稿设置和登录状态保留。": [
+      "When on, the workflow bar shows step 7 (Bilibili upload), and finished Hi-Res mixes can be sent straight to it. Turning it off only hides the entry; your upload settings and sign-in are kept.",
+      "オンにすると、ワークフローバーにステップ7「Bilibili 投稿」が表示され、Hi-Res ミックスの完了後にそのまま投稿へ送れます。オフにしても入口が隠れるだけで、投稿の設定とログイン状態は保持されます。"
     ]
   }
 }

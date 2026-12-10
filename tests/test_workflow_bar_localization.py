@@ -80,3 +80,32 @@ def test_long_labels_fit_and_all_steps_remain_clickable(qapp, monkeypatch):
             assert item.accessibleName() in item.toolTip()
             QTest.mouseClick(item, Qt.MouseButton.LeftButton)
     assert clicked == list(range(len(WORKFLOW_STEPS))) * 3
+
+
+def test_hidden_step_drops_out_with_its_separator(qapp):
+    from krok_helper.workflow import WORKFLOW_BILIBILI_PUBLISH, WORKFLOW_HIRES_MIX
+
+    bar = WorkflowStepper(WORKFLOW_STEPS)
+    bar.resize(1400, 60)
+    bar.show()
+    publish = next(i for i, s in enumerate(WORKFLOW_STEPS) if s.module_id == WORKFLOW_BILIBILI_PUBLISH)
+    middle = next(i for i, s in enumerate(WORKFLOW_STEPS) if s.module_id == WORKFLOW_HIRES_MIX)
+    width_before = bar._items[0].width()
+
+    bar.setStepVisible(WORKFLOW_BILIBILI_PUBLISH, False)
+    qapp.processEvents()
+    assert not bar.isStepVisible(WORKFLOW_BILIBILI_PUBLISH)
+    assert bar._items[publish].isHidden()
+    # No dangling "›" after the last remaining step; the others share the width.
+    assert [sep.isHidden() for sep in bar._separators] == [False] * (len(bar._separators) - 1) + [True]
+    assert bar._items[0].width() > width_before
+
+    bar.setStepVisible(WORKFLOW_BILIBILI_PUBLISH, True)
+    qapp.processEvents()
+    assert bar.isStepVisible(WORKFLOW_BILIBILI_PUBLISH)
+    assert not any(sep.isHidden() for sep in bar._separators)
+    assert bar._items[0].width() == width_before
+
+    # Hiding a step in the middle keeps exactly one separator between its neighbours.
+    bar.setStepVisible(WORKFLOW_HIRES_MIX, False)
+    assert bar._separators[middle].isHidden() and not bar._separators[middle - 1].isHidden()

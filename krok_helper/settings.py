@@ -127,6 +127,11 @@ class AppSettings:
     # 全局开关（不分页面），用户在工作流栏右上角的折叠按钮里手动切换并持久化。
     workflow_compact: bool = False
 
+    # ── 第 7 步「B 站投稿」是否出现在工作流栏 ──
+    # 默认隐藏，在全局设置「界面」页打开。旧版 settings.json 没有这个键，
+    # 升级后同样按隐藏处理。隐藏只影响入口，模块代码与投稿设置原样保留。
+    show_bilibili_publish: bool = False
+
     # ── 主窗口几何记忆 ──
     # 上次退出时的窗口化几何 [x, y, width, height] 与最大化/全屏状态。空列表表示
     # 首次运行或上次记录无效，启动时按默认尺寸居中。恢复顺序：先摆好窗口化几何
@@ -507,6 +512,7 @@ def _settings_from_payload(payload: dict) -> AppSettings:
         lyrics_timing_network_dictionary=_safe_dict(payload.get("lyrics_timing_network_dictionary")),
         lyrics_timing_migrated_v1=bool(payload.get(LYRICS_TIMING_MIGRATED_KEY, False)),
         workflow_compact=bool(payload.get("workflow_compact", False)),
+        show_bilibili_publish=payload.get("show_bilibili_publish") is True,
         window_geometry=_safe_window_geometry(payload.get("window_geometry")),
         window_maximized=bool(payload.get("window_maximized", False)),
         window_fullscreen=bool(payload.get("window_fullscreen", False)),
