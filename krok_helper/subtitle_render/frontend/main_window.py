@@ -4248,6 +4248,8 @@ class SubtitleRenderWindow(QWidget):
         self._playback: Optional[PlaybackController] = None
 
         self._property_panel.styleChanged.connect(self._apply_style)
+        self._property_panel.undoRequested.connect(self._undo_edit)
+        self._property_panel.redoRequested.connect(self._redo_edit)
         self._property_panel.set_lit_bpm_source_provider(self._lit_bpm_source)
         self._property_panel.trackTimingChanged.connect(self._on_track_timing_changed)
         self._property_panel.set_title_window_provider(self._derive_title_windows)

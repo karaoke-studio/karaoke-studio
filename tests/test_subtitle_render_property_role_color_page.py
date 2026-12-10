@@ -2,6 +2,9 @@
 
 from pathlib import Path
 
+import pytest
+
+from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import QToolButton, QWidget
 
 from krok_helper.subtitle_render.frontend.properties.roles.color import (
@@ -450,6 +453,7 @@ def test_radial_gradient_dialog_edits_the_panel_slot_both_ways(qapp) -> None:
     assert (fill.radial_radius_x_pct, fill.radial_radius_y_pct) == (70.0, 70.0)
 
     dialog.pad.geometryChanged.emit(20.0, 30.0, 40.0, 60.0)
+    dialog.flush_edits()
     fill = panel._current_paint_fill()
     assert (
         fill.radial_center_x_pct,
@@ -467,6 +471,7 @@ def test_radial_gradient_dialog_edits_the_panel_slot_both_ways(qapp) -> None:
     assert panel._radial_space_combo.currentData() == "line"
 
     dialog.stops_editor.set_selected_color("#123456")
+    dialog.flush_edits()
     stops = panel._current_paint_fill().gradient_stops
     assert stops[0] == (0, "#123456")
     assert panel._gradient_editor.stops == list(stops)
@@ -523,9 +528,157 @@ def test_radial_gradient_dialog_previews_the_roles_own_outline(qapp) -> None:
     pad = sample.outline_pad_em * 200.0
     assert abs(box.width() / box.height() - 60.0 / (180.0 + 2 * pad)) < 0.01
     # A typed sample overrides the track; whole-line scope uses all of it.
+    dialog.source_combo.setCurrentIndex(dialog.source_combo.findData("text"))
+    assert not dialog.sample_field.isHidden()
     dialog.sample_edit.setText("WIDE")
     dialog.space_combo.setCurrentIndex(dialog.space_combo.findData("line"))
     box = dialog.pad._box_rect()
     assert box.width() > box.height()
+    dialog.close()
+    panel.close()
+
+
+def test_radial_gradient_dialog_throttles_drags_and_forwards_history(qapp) -> None:
+    from krok_helper.subtitle_render.frontend.properties.property_panel import (
+        PropertyPanel,
+    )
+
+    panel = PropertyPanel()
+    panel._fill_mode_pill._buttons["gradient_radial"].click()
+    panel._radial_expand_btn.click()
+    dialog = panel._radial_gradient_dialog
+    sent = []
+    dialog.fillEdited.connect(sent.append)
+
+    # A drag reaches the panel once at once, then only with the latest values.
+    for x in (20.0, 21.0, 22.0, 23.0):
+        dialog.pad.geometryChanged.emit(x, 40.0, 50.0, 50.0)
+    assert len(sent) == 1 and sent[0]["radial_center_x_pct"] == 20.0
+    assert dialog.center_x_spin.value() == 23.0  # the dialog itself is never behind
+    dialog.pad.editFinished.emit()
+    assert len(sent) == 2 and sent[1]["radial_center_x_pct"] == 23.0
+    assert panel._current_paint_fill().radial_center_x_pct == 23.0
+
+    history = []
+    panel.undoRequested.connect(lambda: history.append("undo"))
+    panel.redoRequested.connect(lambda: history.append("redo"))
+    dialog.pad.geometryChanged.emit(30.0, 40.0, 50.0, 50.0)
+    dialog._request_history(dialog.undoRequested)
+    dialog._request_history(dialog.redoRequested)
+    assert history == ["undo", "redo"]
+    # Pending edits land before the history step, so undo never skips them.
+    assert panel._current_paint_fill().radial_center_x_pct == 30.0
+    dialog.close()
+    panel.close()
+
+
+def test_radial_pad_zoom_and_pan_change_the_view_only(qapp) -> None:
+    from PyQt6.QtCore import QPoint, QPointF
+    from PyQt6.QtGui import QWheelEvent
+
+    from krok_helper.subtitle_render.frontend.properties.roles.fills import (
+        RadialGradientPad,
+    )
+
+    pad = RadialGradientPad(expanded=True)
+    pad.resize(500, 400)
+    pad.set_geometry_values(30.0, 40.0, 50.0, 60.0)
+    geometry = []
+    zooms = []
+    pad.geometryChanged.connect(lambda *values: geometry.append(values))
+    pad.viewChanged.connect(zooms.append)
+    fit = pad._box_rect()
+    anchor = QPointF(fit.left() + fit.width() * 0.3, fit.top() + fit.height() * 0.4)
+
+    def at_anchor(box):
+        return QPointF(
+            (anchor.x() - box.left()) / box.width(),
+            (anchor.y() - box.top()) / box.height(),
+        )
+
+    before = at_anchor(fit)
+    pad.wheelEvent(QWheelEvent(
+        anchor, pad.mapToGlobal(anchor), QPoint(0, 0), QPoint(0, 240),
+        Qt.MouseButton.NoButton, Qt.KeyboardModifier.ControlModifier,
+        Qt.ScrollPhase.NoScrollPhase, False,
+    ))
+    zoomed = pad._box_rect()
+    assert abs(zoomed.width() / fit.width() - 1.44) < 1e-6
+    after = at_anchor(zoomed)
+    assert abs(after.x() - before.x()) < 1e-6 and abs(after.y() - before.y()) < 1e-6
+    # Without Ctrl the wheel is left to the dialog; zoom never edits the gradient.
+    pad.wheelEvent(QWheelEvent(
+        anchor, pad.mapToGlobal(anchor), QPoint(0, 0), QPoint(0, 120),
+        Qt.MouseButton.NoButton, Qt.KeyboardModifier.NoModifier,
+        Qt.ScrollPhase.NoScrollPhase, False,
+    ))
+    assert pad.view_zoom == pytest.approx(1.44)
+    pad.set_geometry_values(80.0, 90.0, 120.0, 120.0)
+    assert pad._box_rect() == zoomed  # the frame stays put while zoomed
+    assert geometry == [] and pad.geometry_values() == (80.0, 90.0, 120.0, 120.0)
+    pad.reset_view()
+    assert pad.view_zoom == 1.0 and zooms == [pytest.approx(1.44), 1.0]
+    pad.close()
+
+
+def test_radial_gradient_dialog_previews_any_vector_guide_or_svg(qapp, tmp_path, monkeypatch) -> None:
+    from krok_helper.subtitle_render.domain.timing import (
+        GuideSymbol,
+        TimingChar,
+        TimingLine,
+        TimingTrack,
+    )
+    from krok_helper.subtitle_render.frontend.properties import radial_gradient_dialog
+    from krok_helper.subtitle_render.frontend.properties.property_panel import (
+        PropertyPanel,
+    )
+
+    def box(width, height, name):
+        return GuideSymbol(
+            name=name,
+            path_commands=(("M", 0, -height), ("L", width, -height), ("L", width, 0), ("L", 0, 0), ("Z",)),
+        )
+
+    tall, wide = box(200, 800, "钥匙"), box(800, 200, "十字")
+    track = TimingTrack(lines=[
+        TimingLine(chars=[TimingChar("あ", 0)], guide_symbol=tall),
+        TimingLine(chars=[TimingChar("い", 100)], inline_guide_symbols={0: wide}),
+    ])
+    panel = PropertyPanel()
+    panel.set_auto_appearance_track(track)
+    panel._fill_mode_pill._buttons["gradient_radial"].click()
+    panel._radial_expand_btn.click()
+    dialog = panel._radial_gradient_dialog
+    combo = dialog.source_combo
+    assert [combo.itemData(i) for i in range(combo.count())] == [
+        "auto", "text", "guide:0", "guide:1", "svg_file",
+    ]
+    assert combo.itemText(3).endswith("十字")
+
+    def aspect():
+        rect = dialog.pad._box_rect()
+        return rect.width() / rect.height()
+
+    combo.setCurrentIndex(combo.findData("guide:1"))
+    assert aspect() > 1.5  # includes the outline pad above and below
+    combo.setCurrentIndex(combo.findData("guide:0"))
+    assert aspect() < 0.5
+    # A track refresh keeps the hand-picked symbol.
+    panel.set_auto_appearance_track(TimingTrack(lines=[*track.lines, TimingLine(chars=[TimingChar("う", 300)])]))
+    assert dialog._selected_symbol() is tall
+
+    svg = tmp_path / "ring.svg"
+    svg.write_text(
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 100">'
+        '<rect x="0" y="0" width="300" height="100"/></svg>',
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(
+        radial_gradient_dialog.QFileDialog, "getOpenFileName",
+        staticmethod(lambda *_args, **_kwargs: (str(svg), "")),
+    )
+    combo.setCurrentIndex(combo.findData("svg_file"))
+    assert combo.currentData() == "guide:2" and combo.count() == 6
+    assert aspect() > 1.2 and dialog._selected_symbol().name != "十字"
     dialog.close()
     panel.close()

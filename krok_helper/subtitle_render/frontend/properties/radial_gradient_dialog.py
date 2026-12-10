@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Callable, Optional
 
-from PyQt6.QtCore import QSignalBlocker, Qt, pyqtSignal as Signal
-from PyQt6.QtGui import QFont, QPainterPath, QTransform
-from PyQt6.QtWidgets import QGridLayout, QHBoxLayout, QVBoxLayout, QWidget
+from PyQt6.QtCore import QSignalBlocker, Qt, QTimer, pyqtSignal as Signal
+from PyQt6.QtGui import QFont, QKeySequence, QPainterPath, QShortcut, QTransform
+from PyQt6.QtWidgets import QFileDialog, QGridLayout, QHBoxLayout, QVBoxLayout, QWidget
 from qfluentwidgets import (
     CaptionLabel,
     CheckBox,
@@ -27,6 +28,7 @@ from krok_helper.subtitle_render.frontend.properties.color_controls import (
     selected_color_value,
 )
 from krok_helper.subtitle_render.frontend.properties.controls.inputs import (
+    WheelFocusedComboBox,
     WheelFocusedDoubleSpinBox,
 )
 from krok_helper.subtitle_render.frontend.properties.controls.layout import property_field
@@ -39,12 +41,19 @@ from krok_helper.subtitle_render.frontend.properties.roles.fills import (
     make_gradient_space_field,
 )
 from krok_helper.subtitle_render.frontend.widgets.theme import palette, themed
-from krok_helper.subtitle_render.sources.guide_symbols import guide_symbol_path
+from krok_helper.subtitle_render.sources.guide_symbols import (
+    GuideSymbolImportError,
+    guide_symbol_path,
+    import_svg_guide_symbol,
+)
 
-from .text import PropertyDialog, bind, caption, icon_tip, t
+from .text import PropertyDialog, add_choice, bind, caption, icon_tip, t
 
 #: Sample outlines are built at this pixel size; only their proportions matter.
 _SAMPLE_PX = 200.0
+#: Edits reach the panel (and the whole preview pipeline, ~40 ms a pass) at most
+#: this often while dragging; the canvas itself follows the pointer every move.
+_EDIT_INTERVAL_MS = 100
 
 
 @dataclass(frozen=True)
@@ -54,23 +63,42 @@ class RadialPreviewSample:
     glyph_text: str = "字"
     line_text: str = "字"
     guide_symbol: Optional[GuideSymbol] = None
+    guide_symbols: tuple[GuideSymbol, ...] = ()
+    """Every vector guide symbol in the track, for picking a preview by hand."""
     font_family: str = ""
     outline_pad_em: float = 0.0
     """Renderer's vertical box pad, ``ceil((stroke + stroke2) / 2)``, over font size."""
 
 
+def _symbol_outline(symbol: GuideSymbol) -> QPainterPath:
+    scale = _SAMPLE_PX / max(int(symbol.units_per_em), 1)
+    return QTransform.fromScale(scale, scale).map(guide_symbol_path(symbol))
+
+
+def _symbol_key(symbol: GuideSymbol) -> tuple:
+    commands = symbol.path_commands
+    return (symbol.name, symbol.units_per_em, len(commands), commands[:2])
+
+
 def sample_outline(
-    sample: RadialPreviewSample, space: str, custom_text: str = ""
+    sample: RadialPreviewSample,
+    space: str,
+    custom_text: str = "",
+    symbol: Optional[GuideSymbol] = None,
 ) -> QPainterPath:
-    """Outline whose ink box the gradient spans: one cell, or the role's line."""
+    """Outline whose ink box the gradient spans: one cell, or the role's line.
+
+    ``symbol`` previews that guide symbol; ``custom_text`` previews typed text;
+    with neither the role's own guide symbol or lyrics are used.
+    """
+    if symbol is not None:
+        return _symbol_outline(symbol)
     text = custom_text.strip()
     if space == "glyph" and text:
         text = text[0]
     if not text:
         if sample.guide_symbol is not None and (space == "glyph" or not sample.line_text):
-            symbol = sample.guide_symbol
-            scale = _SAMPLE_PX / max(int(symbol.units_per_em), 1)
-            return QTransform.fromScale(scale, scale).map(guide_symbol_path(symbol))
+            return _symbol_outline(sample.guide_symbol)
         text = sample.glyph_text if space == "glyph" else sample.line_text
     path = QPainterPath()
     if text:
@@ -88,6 +116,8 @@ class RadialGradientDialog(PropertyDialog):
     """
 
     fillEdited = Signal(dict)
+    undoRequested = Signal()
+    redoRequested = Signal()
 
     def __init__(
         self,
@@ -108,6 +138,14 @@ class RadialGradientDialog(PropertyDialog):
         self._fill: Optional[PaintFill] = None
         self._sample = RadialPreviewSample()
         self._syncing = False
+        self._pending: dict = {}
+        self._edit_timer = QTimer(self)
+        self._edit_timer.setSingleShot(True)
+        self._edit_timer.setInterval(_EDIT_INTERVAL_MS)
+        self._edit_timer.timeout.connect(self._on_edit_timer)
+        self._symbols: list[GuideSymbol] = []
+        self._loaded_symbols: list[GuideSymbol] = []
+        self._source_index = 0
 
         root = QVBoxLayout(self)
         root.setContentsMargins(16, 12, 16, 14)
@@ -119,12 +157,23 @@ class RadialGradientDialog(PropertyDialog):
 
         sample_row = QHBoxLayout()
         sample_row.setSpacing(8)
+        self.source_combo = WheelFocusedComboBox(self)
+        bind(self.source_combo.setAccessibleName, "预览对象")
+        bind(
+            self.source_combo.setToolTip,
+            "选择画布上预览的字形：该角色的歌词或导唱符、自定义文字、工程里的任一矢量导唱符，"
+            "或从 SVG 文件载入。位图导唱符按原图绘制，不受渐变影响，因此不在列表中。",
+        )
+        self.source_combo.currentIndexChanged.connect(self._on_source_changed)
+        sample_row.addWidget(property_field("预览对象", self.source_combo), 1)
         self.sample_edit = LineEdit(self)
         self.sample_edit.setClearButtonEnabled(True)
-        bind(self.sample_edit.setPlaceholderText, "留空时使用该角色歌词或导唱符")
+        bind(self.sample_edit.setPlaceholderText, "输入要预览的文字")
         bind(self.sample_edit.setAccessibleName, "预览文字")
         self.sample_edit.textChanged.connect(lambda _text: self._refresh_sample())
-        sample_row.addWidget(property_field("预览文字", self.sample_edit), 1)
+        self.sample_field = property_field("预览文字", self.sample_edit)
+        self.sample_field.hide()
+        sample_row.addWidget(self.sample_field, 1)
         self.space_combo = make_gradient_space_combo(self)
         self.space_combo.setFixedWidth(110)
         self.space_combo.currentIndexChanged.connect(self._on_space_changed)
@@ -133,11 +182,13 @@ class RadialGradientDialog(PropertyDialog):
 
         self.pad = RadialGradientPad(self, expanded=True)
         self.pad.geometryChanged.connect(self._on_pad_geometry)
+        self.pad.editFinished.connect(self.flush_edits)
+        self.pad.viewChanged.connect(self._show_zoom)
         root.addWidget(self.pad, 1)
 
         self.hint_label = caption(CaptionLabel(
-            "虚线框即渐变的 0%–100% 范围，按预览字形的实际墨迹（含描边余量）计算；"
-            "按住 Shift 拖动半径保持等比。",
+            "虚线框即渐变的 0%–100% 范围，按预览字形的实际墨迹（含描边余量）计算。"
+            "Ctrl+滚轮缩放视图，右键或中键拖动平移；按住 Shift 拖动半径保持等比。",
             self,
         ))
         self.hint_label.setWordWrap(True)
@@ -168,6 +219,13 @@ class RadialGradientDialog(PropertyDialog):
         self.lock_check.toggled.connect(self._on_lock_toggled)
         options.addWidget(self.lock_check)
         options.addStretch(1)
+        self.zoom_label = CaptionLabel("100%", self)
+        bind(self.zoom_label.setToolTip, "视图缩放比例（只影响显示，不改变渐变）")
+        options.addWidget(self.zoom_label)
+        self.fit_view_button = caption(PushButton("适配视图", self))
+        bind(self.fit_view_button.setToolTip, "恢复自动适配的视图（Ctrl+0）")
+        self.fit_view_button.clicked.connect(self.pad.reset_view)
+        options.addWidget(self.fit_view_button)
         self.reset_button = caption(PushButton("重置", self))
         bind(self.reset_button.setToolTip, "恢复中心居中 (50%, 50%) 与默认半径")
         self.reset_button.clicked.connect(self.pad.reset_geometry)
@@ -210,6 +268,21 @@ class RadialGradientDialog(PropertyDialog):
         self.status_label.hide()
         root.addWidget(self.status_label)
 
+        # Main-window shortcuts stop at its own window; forward history keys from here.
+        for sequence, signal in (
+            (QKeySequence.StandardKey.Undo, self.undoRequested),
+            (QKeySequence.StandardKey.Redo, self.redoRequested),
+            (QKeySequence("Ctrl+Shift+Z"), self.redoRequested),
+        ):
+            shortcut = QShortcut(QKeySequence(sequence), self)
+            shortcut.setContext(Qt.ShortcutContext.WindowShortcut)
+            shortcut.activated.connect(lambda signal=signal: self._request_history(signal))
+        fit = QShortcut(QKeySequence("Ctrl+0"), self)
+        fit.setContext(Qt.ShortcutContext.WindowShortcut)
+        fit.activated.connect(self.pad.reset_view)
+        self.finished.connect(lambda _result: self.flush_edits())
+        self._rebuild_sources()
+
         self._editors = (
             self.pad, self.space_combo, self.center_x_spin, self.center_y_spin,
             self.radius_x_spin, self.radius_y_spin, self.lock_check, self.reset_button,
@@ -233,8 +306,93 @@ class RadialGradientDialog(PropertyDialog):
 
     def set_sample(self, sample: RadialPreviewSample) -> None:
         if sample != self._sample:
+            rebuild = [_symbol_key(s) for s in sample.guide_symbols] != [
+                _symbol_key(s) for s in self._sample.guide_symbols
+            ]
             self._sample = sample
+            if rebuild:
+                self._rebuild_sources()
             self._refresh_sample()
+
+    # -- preview source --------------------------------------------------
+
+    def _rebuild_sources(self) -> None:
+        """Auto, typed text, each guide symbol (project, then loaded SVGs), load…"""
+        previous = self.source_combo.currentData()
+        previous_symbol = self._selected_symbol()
+        symbols: list[GuideSymbol] = []
+        seen: set[tuple] = set()
+        for symbol in (*self._sample.guide_symbols, *self._loaded_symbols):
+            key = _symbol_key(symbol)
+            if key not in seen:
+                seen.add(key)
+                symbols.append(symbol)
+        self._symbols = symbols
+        with QSignalBlocker(self.source_combo):
+            self.source_combo.clear()
+            add_choice(self.source_combo, "自动（该角色的歌词或导唱符）", "auto")
+            add_choice(self.source_combo, "自定义文字", "text")
+            for index, symbol in enumerate(symbols):
+                add_choice(
+                    self.source_combo, "导唱符：{name}", f"guide:{index}",
+                    fields={"name": symbol.name or str(index + 1)},
+                )
+            add_choice(self.source_combo, "从 SVG 文件载入…", "svg_file")
+            index = 0
+            if previous_symbol is not None:
+                key = _symbol_key(previous_symbol)
+                index = next(
+                    (i + 2 for i, symbol in enumerate(symbols) if _symbol_key(symbol) == key), 0
+                )
+            elif previous == "text":
+                index = 1
+            self.source_combo.setCurrentIndex(index)
+            self._source_index = index
+        self.sample_field.setVisible(self.source_combo.currentData() == "text")
+
+    def _selected_symbol(self) -> Optional[GuideSymbol]:
+        data = self.source_combo.currentData() if self.source_combo.count() else None
+        if isinstance(data, str) and data.startswith("guide:"):
+            index = int(data.removeprefix("guide:"))
+            if 0 <= index < len(self._symbols):
+                return self._symbols[index]
+        return None
+
+    def select_preview_symbol(self, symbol: GuideSymbol) -> None:
+        """Preview ``symbol``, adding it to the list when it is not in the project."""
+        key = _symbol_key(symbol)
+        if all(_symbol_key(known) != key for known in self._symbols):
+            self._loaded_symbols.append(symbol)
+            self._rebuild_sources()
+        index = next(i for i, known in enumerate(self._symbols) if _symbol_key(known) == key)
+        self.source_combo.setCurrentIndex(index + 2)
+
+    def _on_source_changed(self, index: int) -> None:
+        if self.source_combo.currentData() == "svg_file":
+            with QSignalBlocker(self.source_combo):
+                self.source_combo.setCurrentIndex(self._source_index)
+            self._load_svg_symbol()
+            return
+        self._source_index = index
+        typed = self.source_combo.currentData() == "text"
+        self.sample_field.setVisible(typed)
+        if typed:
+            self.sample_edit.setFocus()
+        self._refresh_sample()
+
+    def _load_svg_symbol(self) -> None:
+        path, _filter = QFileDialog.getOpenFileName(
+            self, t("选择 SVG 文件"), "", t("SVG 图形 (*.svg)")
+        )
+        if not path:
+            return
+        try:
+            symbol = import_svg_guide_symbol(Path(path))
+        except GuideSymbolImportError as exc:
+            bind(self.status_label.setText, "无法载入 SVG：{error}", error=str(exc))
+            self.status_label.show()
+            return
+        self.select_preview_symbol(symbol)
 
     def set_fill(self, fill: PaintFill) -> None:
         """Show the panel's current fill; anything but a radial gradient is read-only."""
@@ -248,7 +406,8 @@ class RadialGradientDialog(PropertyDialog):
             self.status_label.show()
         previous = self._fill
         self._fill = fill
-        if not radial:
+        if not radial or self._pending:
+            # Pending edits are newer than this fill; they are flushed shortly.
             return
         self._syncing = True
         try:
@@ -279,8 +438,31 @@ class RadialGradientDialog(PropertyDialog):
     # -- dialog → host -------------------------------------------------
 
     def _emit(self, **changes) -> None:
-        if not self._syncing and self._fill is not None and self._fill.mode == "gradient_radial":
+        """Merge an edit; the first after a pause goes out at once, the rest at most
+        every ``_EDIT_INTERVAL_MS`` with the latest values, and on release."""
+        if self._syncing or self._fill is None or self._fill.mode != "gradient_radial":
+            return
+        self._pending.update(changes)
+        if not self._edit_timer.isActive():
+            self.flush_edits()
+            self._edit_timer.start()
+
+    def _on_edit_timer(self) -> None:
+        if self._pending:
+            self.flush_edits()
+            self._edit_timer.start()
+
+    def flush_edits(self) -> None:
+        if self._pending:
+            changes, self._pending = self._pending, {}
             self.fillEdited.emit(changes)
+
+    def _request_history(self, signal) -> None:
+        self.flush_edits()
+        signal.emit()
+
+    def _show_zoom(self, zoom: float) -> None:
+        self.zoom_label.setText(f"{zoom * 100:.0f}%")
 
     def _on_pad_geometry(self, cx: float, cy: float, rx: float, ry: float) -> None:
         self._show_geometry(cx, cy, rx, ry)
@@ -301,6 +483,7 @@ class RadialGradientDialog(PropertyDialog):
                 rx = ry
         self.pad.set_geometry_values(cx, cy, rx, ry)
         self._on_pad_geometry(*self.pad.geometry_values())
+        self.flush_edits()
 
     def _show_geometry(self, cx: float, cy: float, rx: float, ry: float) -> None:
         was_syncing = self._syncing
@@ -321,6 +504,7 @@ class RadialGradientDialog(PropertyDialog):
     def _on_space_changed(self, _index: int) -> None:
         self._refresh_sample()
         self._emit(gradient_space=str(self.space_combo.currentData() or "glyph"))
+        self.flush_edits()
 
     def _on_stops(self, stops: list) -> None:
         normalized = _normalize_gradient_stops(stops)
@@ -363,6 +547,11 @@ class RadialGradientDialog(PropertyDialog):
 
     def _refresh_sample(self) -> None:
         space = str(self.space_combo.currentData() or "glyph")
-        path = sample_outline(self._sample, space, self.sample_edit.text())
+        typed = self.source_combo.currentData() == "text"
+        path = sample_outline(
+            self._sample, space,
+            self.sample_edit.text() if typed else "",
+            self._selected_symbol(),
+        )
         self.pad.set_sample(path, self._sample.outline_pad_em * _SAMPLE_PX)
 

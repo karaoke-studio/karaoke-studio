@@ -943,6 +943,10 @@ class PropertyPanel(QWidget):
     defaultSchemeSaveRequested = Signal(str)
     defaultLayoutSaveRequested = Signal(int)
     layoutLibraryRequested = Signal()
+    #: Ctrl+Z / Ctrl+Y pressed in a detached property window (the main window's
+    #: shortcuts do not reach other top-level windows).
+    undoRequested = Signal()
+    redoRequested = Signal()
     """打开布局库管理对话框（宿主持有预设库与偏好读写）。"""
     layoutAssignAllRequested = Signal(int)
     """「应用到全部页」：参数为布局 index（0 = 默认布局）。"""
@@ -6074,6 +6078,8 @@ class PropertyPanel(QWidget):
                 self._radial_gradient_dialog = None
 
         dialog.fillEdited.connect(apply_changes)
+        dialog.undoRequested.connect(self.undoRequested)
+        dialog.redoRequested.connect(self.redoRequested)
         dialog.finished.connect(finished)
         self.destroyed.connect(dialog.close)
         self._sync_radial_gradient_dialog()
@@ -6109,15 +6115,19 @@ class PropertyPanel(QWidget):
 
         key = self._current_scheme_key() or _GLOBAL_SCHEME_KEY
         role = key.removeprefix(_CUSTOM_SCHEME_PREFIX) if key.startswith(_CUSTOM_SCHEME_PREFIX) else None
-        glyph_text, line_text, guide = "", "", None
+        glyph_text, line_text, guide, found = "", "", None, False
+        vector_symbols = []
         for line in getattr(self._auto_appearance_track, "lines", None) or ():
             symbols = [line.guide_symbol] if line.guide_symbol is not None else []
             symbols.extend(line.inline_guide_symbols.values())
+            symbols = [s for s in symbols if s.kind == "vector" and s.path_commands]
+            vector_symbols.extend(s for s in symbols if all(s is not k for k in vector_symbols))
+            if found:
+                continue
             guide = next(
                 (
                     symbol for symbol in symbols
-                    if symbol.kind == "vector" and symbol.path_commands
-                    and role in {label or None for label in guide_symbol_role_labels(symbol)}
+                    if role in {label or None for label in guide_symbol_role_labels(symbol)}
                 ),
                 None,
             )
@@ -6128,7 +6138,7 @@ class PropertyPanel(QWidget):
             if guide is not None or chars:
                 glyph_text = chars[0] if chars else ""
                 line_text = "".join(chars)
-                break
+                found = True
         stroke = max(int(self._scheme_value("stroke_width_px") or 0), 0)
         stroke2 = max(int(self._scheme_value("stroke2_width_px") or 0), 0)
         if self._scheme_value("stroke2_enabled") is False:
@@ -6138,6 +6148,7 @@ class PropertyPanel(QWidget):
             glyph_text=glyph_text or "字",
             line_text=line_text or ("" if guide is not None else "字"),
             guide_symbol=guide,
+            guide_symbols=tuple(vector_symbols),
             font_family=str(self._scheme_value("font_family") or ""),
             outline_pad_em=math.ceil((stroke + stroke2) / 2.0) / font_size,
         )

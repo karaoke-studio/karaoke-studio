@@ -788,6 +788,10 @@ class RadialGradientPad(QWidget):
     """
 
     geometryChanged = Signal(float, float, float, float)
+    #: A handle drag ended (mouse released); throttled hosts flush on it.
+    editFinished = Signal()
+    #: Expanded view zoom factor changed (Ctrl+wheel, reset_view).
+    viewChanged = Signal(float)
 
     _PAD_MARGIN_X = 12.0
     _PAD_MARGIN_Y = 12.0
@@ -797,6 +801,8 @@ class RadialGradientPad(QWidget):
     _CENTER_MAX = 150.0
     _RADIUS_MIN = 1.0
     _RADIUS_MAX = 200.0
+    _ZOOM_MIN = 0.25
+    _ZOOM_MAX = 8.0
 
     def __init__(self, parent: Optional[QWidget] = None, *, expanded: bool = False) -> None:
         super().__init__(parent)
@@ -813,9 +819,16 @@ class RadialGradientPad(QWidget):
         self._drag_box: Optional[QRectF] = None
         self._hover_handle: Optional[str] = None
         self._hovered = False
+        # Expanded view only: zoom/pan over a frozen fit so the frame stays put.
+        self._view_zoom = 1.0
+        self._view_pan = QPointF(0.0, 0.0)
+        self._view_base: Optional[QRectF] = None
+        self._pan_last: Optional[QPointF] = None
         if self._expanded:
             self.setMinimumSize(360, 240)
             self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
+            # Clicking the canvas takes focus off a spin box, so Ctrl+Z reaches the window.
+            self.setFocusPolicy(Qt.FocusPolicy.ClickFocus)
         else:
             self.setFixedHeight(104)
             self.setMinimumWidth(140)
@@ -841,7 +854,37 @@ class RadialGradientPad(QWidget):
             pad = max(float(vertical_pad), 0.0)
             self._sample = QPainterPath(path)
             self._sample_box = box.adjusted(0.0, -pad, 0.0, pad)
+        self.reset_view()
+
+    @property
+    def view_zoom(self) -> float:
+        return self._view_zoom
+
+    def reset_view(self) -> None:
+        """Back to the auto-fitted view."""
+        changed = self._view_zoom != 1.0
+        self._view_zoom = 1.0
+        self._view_pan = QPointF(0.0, 0.0)
+        self._view_base = None
         self.update()
+        if changed:
+            self.viewChanged.emit(1.0)
+
+    def zoom_view(self, factor: float, anchor: Optional[QPointF] = None) -> None:
+        """Scale the view (not the gradient) keeping ``anchor`` under the pointer."""
+        old = self._view_zoom
+        zoom = max(self._ZOOM_MIN, min(self._ZOOM_MAX, old * float(factor)))
+        if abs(zoom - old) < 1e-9:
+            return
+        if self._view_base is None:
+            self._view_base = self._fit_box_rect()
+        center = self._pad_rect().center()
+        point = anchor if anchor is not None else center
+        base_point = center + (point - self._view_pan - center) / old
+        self._view_pan = point - center - (base_point - center) * zoom
+        self._view_zoom = zoom
+        self.update()
+        self.viewChanged.emit(zoom)
 
     def geometry_values(self) -> tuple[float, float, float, float]:
         return self._cx, self._cy, self._rx, self._ry
@@ -875,6 +918,7 @@ class RadialGradientPad(QWidget):
         self._cx, self._cy, self._rx, self._ry = 50.0, 50.0, 50.0, 50.0
         self.update()
         self.geometryChanged.emit(self._cx, self._cy, self._rx, self._ry)
+        self.editFinished.emit()
 
     def _pad_rect(self) -> QRectF:
         return QRectF(1.0, 1.0, max(self.width() - 2.0, 1.0), max(self.height() - 2.0, 1.0))
@@ -882,6 +926,15 @@ class RadialGradientPad(QWidget):
     def _box_rect(self) -> QRectF:
         if self._drag_box is not None:
             return self._drag_box
+        if self._view_base is None:
+            return self._fit_box_rect()
+        center = self._pad_rect().center()
+        base = self._view_base
+        zoom = self._view_zoom
+        top_left = center + (base.topLeft() - center) * zoom + self._view_pan
+        return QRectF(top_left.x(), top_left.y(), base.width() * zoom, base.height() * zoom)
+
+    def _fit_box_rect(self) -> QRectF:
         pad = self._pad_rect()
         inner = pad.adjusted(
             self._PAD_MARGIN_X,
@@ -1148,7 +1201,30 @@ class RadialGradientPad(QWidget):
         self.update()
         super().leaveEvent(event)
 
+    def wheelEvent(self, event) -> None:  # noqa: N802
+        if not (self._expanded and event.modifiers() & Qt.KeyboardModifier.ControlModifier):
+            super().wheelEvent(event)
+            return
+        steps = event.angleDelta().y() / 120.0
+        if steps:
+            self.zoom_view(1.2 ** steps, event.position())
+        event.accept()
+
+    def resizeEvent(self, event) -> None:  # noqa: N802
+        # A frozen fit belongs to the old size; refit rather than drift.
+        if self._view_base is not None:
+            self.reset_view()
+        super().resizeEvent(event)
+
     def mousePressEvent(self, event) -> None:  # noqa: N802
+        if self._expanded and event.button() in (
+            Qt.MouseButton.MiddleButton, Qt.MouseButton.RightButton
+        ):
+            if self._view_base is None:
+                self._view_base = self._fit_box_rect()
+            self._pan_last = event.position()
+            self.setCursor(Qt.CursorShape.SizeAllCursor)
+            return
         if event.button() != Qt.MouseButton.LeftButton:
             return
         pos = event.position()
@@ -1160,6 +1236,11 @@ class RadialGradientPad(QWidget):
 
     def mouseMoveEvent(self, event) -> None:  # noqa: N802
         pos = event.position()
+        if self._pan_last is not None:
+            self._view_pan += pos - self._pan_last
+            self._pan_last = pos
+            self.update()
+            return
         if self._drag_handle is not None:
             self._apply_drag(pos, event.modifiers())
             return
@@ -1170,12 +1251,17 @@ class RadialGradientPad(QWidget):
         self._update_cursor(hit)
 
     def mouseReleaseEvent(self, event) -> None:  # noqa: N802
+        if self._pan_last is not None:
+            self._pan_last = None
+            self._update_cursor(self._hit_test(event.position()))
+            return
         if self._drag_handle is not None:
             self._drag_handle = None
             self._drag_box = None
             self._hover_handle = self._hit_test(event.position())
             self._update_cursor(self._hover_handle)
             self.update()
+            self.editFinished.emit()
 
     def mouseDoubleClickEvent(self, event) -> None:  # noqa: N802
         if event.button() == Qt.MouseButton.LeftButton:
