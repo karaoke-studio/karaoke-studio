@@ -157,12 +157,15 @@ def test_cancel_stops_mid_chunk(video) -> None:
     assert not any(call["method"] == "POST" and "uploadId" in call["params"] for call in fake.calls)
 
 
-def test_rate_limited_preupload_is_retried(video, monkeypatch) -> None:
+def test_rate_limited_preupload_is_not_retried(video) -> None:
     fake = FakeHttp()
     fake.preupload_status = [601]
-    UposUploader(make_session(fake), line=LINE, retry_delay=0).upload(video)
 
-    assert sum(1 for call in fake.calls if urlsplit(call["url"]).path == "/preupload") == 2
+    with pytest.raises(UploadError) as caught:
+        UposUploader(make_session(fake), line=LINE, retry_delay=0).upload(video)
+
+    assert "过于频繁" in str(caught.value)
+    assert [urlsplit(call["url"]).path for call in fake.calls] == ["/preupload"]
 
 
 def _draft(**overrides) -> ArchiveDraft:

@@ -214,27 +214,24 @@ class UposUploader:
             "size": size,
         }
         url = f"{PREUPLOAD_URL}?{line.query}"
-        for attempt in range(REQUEST_RETRIES):
-            response = self._session.http.request(
-                "GET", url, params=params, proxies=self._session.proxies, timeout=30
-            )
-            if response.status_code == RATE_LIMITED_STATUS and attempt + 1 < REQUEST_RETRIES:
-                self._sleep(attempt + 2)
-                continue
-            if response.status_code == RATE_LIMITED_STATUS:
-                raise UploadError(SourceMessage("上传过于频繁，请稍后再试。"))
-            response.raise_for_status()
-            data = response.json()
-            if int(data.get("OK", 0)) != 1:
-                raise UploadError(SourceMessage("B 站拒绝了上传请求：{message}", message=str(data.get("message") or data)))
-            return UploadBucket(
-                chunk_size=int(data["chunk_size"]),
-                auth=str(data["auth"]),
-                endpoint=str(data["endpoint"]),
-                biz_id=int(data.get("biz_id") or 0),
-                upos_uri=str(data["upos_uri"]),
-            )
-        raise AssertionError("unreachable")
+        # Asked once: a rate limit (601) or refusal is Bilibili's risk control, and asking
+        # again at once is exactly what it looks for.
+        response = self._session.http.request(
+            "GET", url, params=params, proxies=self._session.proxies, timeout=30
+        )
+        if response.status_code == RATE_LIMITED_STATUS:
+            raise UploadError(SourceMessage("上传过于频繁，请稍后再试。"))
+        response.raise_for_status()
+        data = response.json()
+        if int(data.get("OK", 0)) != 1:
+            raise UploadError(SourceMessage("B 站拒绝了上传请求：{message}", message=str(data.get("message") or data)))
+        return UploadBucket(
+            chunk_size=int(data["chunk_size"]),
+            auth=str(data["auth"]),
+            endpoint=str(data["endpoint"]),
+            biz_id=int(data.get("biz_id") or 0),
+            upos_uri=str(data["upos_uri"]),
+        )
 
     def _open(self, bucket: UploadBucket) -> str:
         response = self._upos("POST", bucket, f"{bucket.url}?uploads&output=json", timeout=60)
