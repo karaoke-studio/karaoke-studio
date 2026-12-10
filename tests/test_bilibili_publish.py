@@ -42,6 +42,7 @@ class FakeHttp:
         self.fail_parts: dict[int, int] = {}
         self.fail_with: int | Exception = 500  # a chunk failure: HTTP status, or an error raised
         self.complete_failures: list[int | dict | Exception] = []  # merge answers before the OK
+        self.open_failures: list[int | Exception] = []  # answers to opening the upload before the id
         self.preupload_status: list[int] = []
         self.replies: dict[str, object] = {}
         self.on_chunk = None
@@ -62,6 +63,11 @@ class FakeHttp:
                 "biz_id": 42, "upos_uri": "upos://ugcfx2lf/n2412abc.mp4",
             })
         if "upos-sz" in url and method == "POST" and "uploads" in url:
+            failure = self.open_failures.pop(0) if self.open_failures else None
+            if isinstance(failure, Exception):
+                raise failure
+            if failure is not None:
+                return FakeResponse(status=failure)
             return FakeResponse({"upload_id": "UPLOAD"})
         if "upos-sz" in url and method == "PUT":
             part = params["partNumber"]
@@ -158,6 +164,41 @@ def test_chunk_that_keeps_failing_aborts_without_setting_user_cancel(video) -> N
 
 def _puts(fake: FakeHttp, part: int) -> int:
     return sum(1 for call in fake.calls if call["method"] == "PUT" and call["params"]["partNumber"] == part)
+
+
+def _opens(fake: FakeHttp) -> int:
+    return sum(1 for call in fake.calls if call["method"] == "POST" and "uploads" in call["url"])
+
+
+@pytest.mark.parametrize("failure", [500, 408, requests.ConnectionError("reset"), requests.ReadTimeout("slow")])
+def test_opening_the_upload_is_retried_after_a_network_or_server_hiccup(video, failure) -> None:
+    fake = FakeHttp()
+    fake.open_failures = [failure]
+
+    UposUploader(make_session(fake), line=LINE, retry_delay=0).upload(video)
+
+    assert _opens(fake) == 2 and len(fake.chunks) == 3
+
+
+def test_opening_the_upload_gives_up_after_three_hiccups(video) -> None:
+    fake = FakeHttp()
+    fake.open_failures = [503, 503, 503, 503]
+
+    with pytest.raises(requests.HTTPError):
+        UposUploader(make_session(fake), line=LINE, retry_delay=0).upload(video)
+
+    assert _opens(fake) == 3 and not fake.chunks
+
+
+@pytest.mark.parametrize("status", [403, 429])
+def test_opening_the_upload_refused_by_bilibili_is_not_retried(video, status) -> None:
+    fake = FakeHttp()
+    fake.open_failures = [status, status]
+
+    with pytest.raises(requests.HTTPError):
+        UposUploader(make_session(fake), line=LINE, retry_delay=0).upload(video)
+
+    assert _opens(fake) == 1 and not fake.chunks
 
 
 def _merges(fake: FakeHttp) -> int:

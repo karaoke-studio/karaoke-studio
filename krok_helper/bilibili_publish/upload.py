@@ -253,7 +253,15 @@ class UposUploader:
         )
 
     def _open(self, bucket: UploadBucket) -> str:
-        response = self._upos("POST", bucket, f"{bucket.url}?uploads&output=json", timeout=60)
+        for attempt in range(REQUEST_RETRIES):
+            self._check_cancel()
+            try:
+                response = self._upos("POST", bucket, f"{bucket.url}?uploads&output=json", timeout=60)
+                break
+            except Exception as exc:
+                if attempt + 1 >= REQUEST_RETRIES or not is_transient(exc):
+                    raise
+                self._sleep(attempt)
         upload_id = str(response.json().get("upload_id") or "")
         if not upload_id:
             raise UploadError(SourceMessage("B 站未返回上传任务编号。"))
