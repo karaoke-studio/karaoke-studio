@@ -444,7 +444,10 @@
     "本机 NVIDIA 驱动太旧，当前 FFmpeg 的 NVENC 无法使用。请升级显卡驱动，或换用较旧的 FFmpeg，或改用 CPU 编码。": ["The NVIDIA driver is too old for this FFmpeg's NVENC. Update the graphics driver, use an older FFmpeg, or use CPU encoding.", "NVIDIA ドライバーが古いため、この FFmpeg の NVENC は使用できません。グラフィックドライバーを更新するか、古い FFmpeg か CPU エンコードを使用してください。"],
     "未检测到可用的 NVIDIA 显卡，NVENC 无法使用。": ["No usable NVIDIA GPU was found, so NVENC is unavailable.", "使用できる NVIDIA GPU が見つからないため、NVENC は使用できません。"],
     "本机 NVIDIA 显卡的 NVENC 不支持 {codec} 编码。": ["This NVIDIA GPU's NVENC does not support {codec}.", "この NVIDIA GPU の NVENC は {codec} に対応していません。"],
-    "自动硬编已跳过 NVENC。": ["Automatic hardware encoding skipped NVENC.", "自動ハードウェアエンコードで NVENC を除外しました。"],
+    "未检测到可用的 Intel 核显或显卡，Intel QSV 无法使用。": ["No usable Intel GPU was found, so Intel QSV is unavailable.", "使用できる Intel GPU が見つからないため、Intel QSV は使用できません。"],
+    "本机 Intel 显卡的 QSV 不支持 {codec} 编码。": ["This Intel GPU's QSV does not support {codec}.", "この Intel GPU の QSV は {codec} に対応していません。"],
+    "未检测到可用的 AMD 显卡或核显，AMD AMF 无法使用。": ["No usable AMD GPU was found, so AMD AMF is unavailable.", "使用できる AMD GPU が見つからないため、AMD AMF は使用できません。"],
+    "本机 AMD 显卡的 AMF 不支持 {codec} 编码。": ["This AMD GPU's AMF does not support {codec}.", "この AMD GPU の AMF は {codec} に対応していません。"],    "自动硬编已跳过 {encoder}。": ["Automatic hardware encoding skipped {encoder}.", "自動ハードウェアエンコードで {encoder} を除外しました。"],
     "已改用 CPU 编码导出。": ["Exporting with CPU encoding instead.", "CPU エンコードに切り替えて書き出します。"]
   }
 }

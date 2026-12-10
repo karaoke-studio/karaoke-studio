@@ -928,12 +928,16 @@ def test_encoder_hint_explains_unusable_nvenc(qapp, monkeypatch):
     from krok_helper.subtitle_render.engine.export import encoder_probe, encoder_select
     from krok_helper.subtitle_render.frontend import main_window
 
-    too_old = encoder_probe.NvencProbe(
-        encoder_probe.STATUS_DRIVER_TOO_OLD, required_driver="610.0", driver_version="581.80",
+    too_old = encoder_probe.EncoderProbe(
+        encoder_probe.KIND_NVENC, encoder_probe.STATUS_DRIVER_TOO_OLD,
+        required_driver="610.0", driver_version="581.80",
     )
     monkeypatch.setattr(main_window, "find_tool", lambda *_args: "ffmpeg")
     monkeypatch.setattr(encoder_select, "_available_encoders", lambda _: frozenset({"h264_nvenc", "h264_qsv"}))
-    monkeypatch.setattr(encoder_probe, "cached_nvenc_probe", lambda *_args: too_old)
+    monkeypatch.setattr(
+        encoder_probe, "cached_probe",
+        lambda _path, kind, _codec="h264": too_old if kind == encoder_probe.KIND_NVENC else None,
+    )
     window = SubtitleRenderWindow(embedded=True, settings_provider=_SettingsProvider())
     try:
         controls = window._export_controls
@@ -961,10 +965,10 @@ def test_encoder_hint_stays_hidden_for_auto_without_nvidia_gpu(qapp, monkeypatch
     from krok_helper.subtitle_render.engine.export import encoder_probe, encoder_select
     from krok_helper.subtitle_render.frontend import main_window
 
-    no_gpu = encoder_probe.NvencProbe(encoder_probe.STATUS_NO_DEVICE)
+    no_gpu = encoder_probe.EncoderProbe(encoder_probe.KIND_NVENC, encoder_probe.STATUS_NO_DEVICE)
     monkeypatch.setattr(main_window, "find_tool", lambda *_args: "ffmpeg")
     monkeypatch.setattr(encoder_select, "_available_encoders", lambda _: frozenset({"h264_nvenc"}))
-    monkeypatch.setattr(encoder_probe, "cached_nvenc_probe", lambda *_args: no_gpu)
+    monkeypatch.setattr(encoder_probe, "cached_probe", lambda *_args: no_gpu)
     window = SubtitleRenderWindow(embedded=True, settings_provider=_SettingsProvider())
     try:
         controls = window._export_controls
@@ -972,6 +976,38 @@ def test_encoder_hint_stays_hidden_for_auto_without_nvidia_gpu(qapp, monkeypatch
         assert controls.encoder_hint_label.isHidden()
         controls.encoder_combo.setCurrentIndex(controls.encoder_combo.findData("nvenc"))
         assert not controls.encoder_hint_label.isHidden()
+    finally:
+        window.close()
+        window.deleteLater()
+        qapp.processEvents()
+
+
+def test_encoder_hint_covers_qsv_and_amf(qapp, monkeypatch):
+    """A 卡机器：QSV、NVENC 都没有设备时，自动硬编安静地落到 AMF；显式选 QSV 才提示。"""
+    from krok_helper.subtitle_render.engine.export import encoder_probe, encoder_select
+    from krok_helper.subtitle_render.frontend import main_window
+
+    def cached(_path, kind, _codec="h264"):
+        status = encoder_probe.STATUS_OK if kind == encoder_probe.KIND_AMF else encoder_probe.STATUS_NO_DEVICE
+        return encoder_probe.EncoderProbe(kind, status)
+
+    monkeypatch.setattr(main_window, "find_tool", lambda *_args: "ffmpeg")
+    monkeypatch.setattr(
+        encoder_select, "_available_encoders", lambda _: frozenset({"h264_nvenc", "h264_qsv", "h264_amf"})
+    )
+    monkeypatch.setattr(encoder_probe, "cached_probe", cached)
+    window = SubtitleRenderWindow(embedded=True, settings_provider=_SettingsProvider())
+    try:
+        controls = window._export_controls
+        hint = controls.encoder_hint_label
+        controls.encoder_combo.setCurrentIndex(controls.encoder_combo.findData("auto"))
+        assert hint.isHidden()
+        assert encoder_select.resolve_encoder_mode("ffmpeg", "auto") == "amf_cqp"
+        controls.encoder_combo.setCurrentIndex(controls.encoder_combo.findData("qsv"))
+        assert not hint.isHidden()
+        assert "Intel QSV" in hint.text() and "改用 CPU 编码" in hint.text()
+        controls.encoder_combo.setCurrentIndex(controls.encoder_combo.findData("amf_qvbr"))
+        assert hint.isHidden()
     finally:
         window.close()
         window.deleteLater()

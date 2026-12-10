@@ -23,22 +23,21 @@ from krok_helper.subtitle_render.domain.frame_rate import frame_count, frame_tim
 from krok_helper.subtitle_render.engine.export.export_range import resolve_export_range
 from krok_helper.ffmpeg import _build_subprocess_kwargs, find_tool, terminate_process
 from krok_helper.process_priority import lower_process_priority
-from krok_helper.subtitle_render.engine.export import encoder_probe
 from krok_helper.subtitle_render.engine.export.encoder_probe import (
+    KIND_LABELS,
     STATUS_NO_DEVICE,
-    cached_nvenc_probe,
-    nvenc_problem,
-    probe_nvenc,
+    encoder_problem,
 )
 from krok_helper.subtitle_render.engine.export.encoder_select import (
     ENCODER_AUTO,
     ENCODER_CPU,
-    ENCODER_NVENC,
     ENCODER_VIDEOTOOLBOX,
+    auto_encoder_probes,
     format_quality,
     normalize_encoder_mode,
     normalize_video_codec,
-    nvenc_listed,
+    probe_encoder_mode,
+    probe_kind,
     resolve_encoder_mode,
     resolved_encoder_label,
 )
@@ -156,32 +155,32 @@ def render_subtitle_video(
         )
 
 
-def _preflight_nvenc(job: RenderJob, ffmpeg_path: str, logger: Logger) -> RenderJob:
-    """Check NVENC with a trial encode before an MP4 export would use it.
+def _preflight_hardware_encoder(job: RenderJob, ffmpeg_path: str, logger: Logger) -> RenderJob:
+    """Check NVENC, QSV or AMF with a trial encode before an MP4 export uses it.
 
-    Automatic selection then skips an NVENC that cannot run; an explicit NVENC
-    choice switches to CPU encoding up front, with FFmpeg's reason in the log,
-    instead of failing on the first frames and starting over.
+    Automatic selection then skips encoders that cannot run; an explicit
+    choice that cannot run switches to CPU encoding up front, with FFmpeg's
+    reason in the log, instead of failing on the first frames and starting over.
     """
     if job.output_format != OUTPUT_FORMAT_MP4:
         return job
     mode = normalize_encoder_mode(job.encoder_mode)
     codec = normalize_video_codec(job.codec)
-    if mode not in (ENCODER_AUTO, ENCODER_NVENC):
+    if mode == ENCODER_AUTO:
+        probes, _complete = auto_encoder_probes(ffmpeg_path, codec, run=True)
+        for skipped, probe in probes:
+            problem = encoder_problem(probe, codec)
+            # A missing GPU is nothing to report: auto simply moves on.
+            if problem is None or probe.status == STATUS_NO_DEVICE:
+                continue
+            template, fields = problem
+            logger(SourceMessage(template, **fields))
+            logger(SourceMessage("自动硬编已跳过 {encoder}。", encoder=KIND_LABELS[probe_kind(skipped)]))
         return job
-    probe = cached_nvenc_probe(ffmpeg_path, codec)
-    if probe is None and encoder_probe.PROBES_ENABLED and nvenc_listed(ffmpeg_path, codec):
-        probe = probe_nvenc(ffmpeg_path, codec)
-    problem = nvenc_problem(probe, codec)
+    problem = encoder_problem(probe_encoder_mode(ffmpeg_path, mode, codec, run=True), codec)
     if problem is None:
         return job
     template, fields = problem
-    if mode == ENCODER_AUTO:
-        # Without an NVIDIA GPU there is nothing to report: auto simply moves on.
-        if probe.status != STATUS_NO_DEVICE:
-            logger(SourceMessage(template, **fields))
-            logger(SourceMessage("自动硬编已跳过 NVENC。"))
-        return job
     logger(SourceMessage(template, **fields))
     logger(SourceMessage("已改用 CPU 编码导出。"))
     return replace(job, encoder_mode=ENCODER_CPU)
@@ -206,7 +205,7 @@ def _render_subtitle_video_prepared(
     logger = logger or (lambda _message: None)
     _validate_job(job)
     ffmpeg_path = find_tool("ffmpeg.exe", ffmpeg_dir)
-    job = _preflight_nvenc(job, ffmpeg_path, logger)
+    job = _preflight_hardware_encoder(job, ffmpeg_path, logger)
     source_job = job
 
     roll_plan = _resolve_roll_plan(job)

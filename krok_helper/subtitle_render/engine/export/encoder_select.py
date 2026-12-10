@@ -8,7 +8,8 @@ from functools import lru_cache
 from typing import Literal
 
 from krok_helper.ffmpeg import _build_subprocess_kwargs
-from krok_helper.subtitle_render.engine.export.encoder_probe import nvenc_definitely_unusable
+from krok_helper.subtitle_render.engine.export import encoder_probe
+from krok_helper.subtitle_render.engine.export.encoder_probe import EncoderProbe
 
 EncoderMode = Literal[
     "cpu",
@@ -358,23 +359,77 @@ def resolved_encoder_label(ffmpeg_path: str, mode: str, codec: str = CODEC_H264)
     return f"{base}({encoder_name})"
 
 
-def nvenc_listed(ffmpeg_path: str, codec: str = CODEC_H264) -> bool:
-    """True when this FFmpeg was built with NVENC for ``codec`` (not that it runs)."""
-    name = _CODEC_ENCODER_NAMES[normalize_video_codec(codec)][ENCODER_NVENC]
-    return name in _available_encoders(ffmpeg_path)
+_PROBE_KINDS: dict[str, str] = {
+    ENCODER_NVENC: encoder_probe.KIND_NVENC,
+    ENCODER_QSV: encoder_probe.KIND_QSV,
+    ENCODER_AMF_QVBR: encoder_probe.KIND_AMF,
+    ENCODER_AMF_CQP: encoder_probe.KIND_AMF,
+}
+# auto 模式解析到 A 卡时走 CQP；QVBR 必须用户显式选择。
+# Termux VAAPI 模式依赖 Termux 专有环境变量与设备名，auto 不自动落。
+_AUTO_HARDWARE_ORDER = (ENCODER_NVENC, ENCODER_QSV, ENCODER_AMF_CQP, ENCODER_VIDEOTOOLBOX)
+
+
+def probe_kind(mode: str) -> str | None:
+    """The trial-encode kind that checks ``mode``, or None when it is not probed."""
+    return _PROBE_KINDS.get(normalize_encoder_mode(mode))
+
+
+def encoder_listed(ffmpeg_path: str, mode: str, codec: str = CODEC_H264) -> bool:
+    """True when this FFmpeg was built with ``mode``'s encoder (not that it runs)."""
+    name = _CODEC_ENCODER_NAMES[normalize_video_codec(codec)].get(normalize_encoder_mode(mode))
+    return name is not None and name in _available_encoders(ffmpeg_path)
+
+
+def probe_encoder_mode(ffmpeg_path: str, mode: str, codec: str = CODEC_H264, *, run: bool) -> EncoderProbe | None:
+    """Trial-encode result for ``mode``; ``run`` allows FFmpeg on a cache miss.
+
+    With ``run`` this may block for about a second, so keep it off the GUI
+    thread. None means unknown: not probed, not listed, or not run yet.
+    """
+    kind = probe_kind(mode)
+    if kind is None:
+        return None
+    codec = normalize_video_codec(codec)
+    probe = encoder_probe.cached_probe(ffmpeg_path, kind, codec)
+    if probe is None and run and encoder_probe.PROBES_ENABLED and encoder_listed(ffmpeg_path, mode, codec):
+        probe = encoder_probe.run_probe(ffmpeg_path, kind, codec)
+    return probe
+
+
+def auto_encoder_probes(
+    ffmpeg_path: str, codec: str = CODEC_H264, *, run: bool
+) -> tuple[list[tuple[str, EncoderProbe]], bool]:
+    """Walk the auto order the way resolution will: (probed encoders, complete).
+
+    Stops at the first listed encoder that is not known to fail. ``complete``
+    is False when that walk reached an encoder with no result yet.
+    """
+    codec = normalize_video_codec(codec)
+    probes: list[tuple[str, EncoderProbe]] = []
+    for mode in _AUTO_HARDWARE_ORDER:
+        if not encoder_listed(ffmpeg_path, mode, codec):
+            continue
+        if probe_kind(mode) is None:
+            break
+        probe = probe_encoder_mode(ffmpeg_path, mode, codec, run=run)
+        if probe is None:
+            return probes, False
+        probes.append((mode, probe))
+        if not probe.definitely_unusable:
+            break
+    return probes, True
 
 
 def _best_available_hardware_encoder(ffmpeg_path: str, codec: str = CODEC_H264) -> str | None:
-    encoders = _available_encoders(ffmpeg_path)
-    names = _CODEC_ENCODER_NAMES[normalize_video_codec(codec)]
-    # auto 模式解析到 A 卡时走 CQP；QVBR 必须用户显式选择。
-    # Termux VAAPI 模式依赖 Termux 专有环境变量与设备名，auto 不自动落。
-    for mode in (ENCODER_NVENC, ENCODER_QSV, ENCODER_AMF_CQP, ENCODER_VIDEOTOOLBOX):
-        if names[mode] not in encoders:
+    codec = normalize_video_codec(codec)
+    for mode in _AUTO_HARDWARE_ORDER:
+        if not encoder_listed(ffmpeg_path, mode, codec):
             continue
-        # Listed is not usable: skip NVENC once a trial encode showed it
-        # cannot run here (no NVIDIA GPU, or a driver too old for this FFmpeg).
-        if mode == ENCODER_NVENC and nvenc_definitely_unusable(ffmpeg_path, normalize_video_codec(codec)):
+        # Listed is not usable: skip an encoder once a trial encode showed it
+        # cannot run here (no such GPU, or a driver too old for this FFmpeg).
+        kind = probe_kind(mode)
+        if kind is not None and encoder_probe.definitely_unusable(ffmpeg_path, kind, codec):
             continue
         return mode
     return None
