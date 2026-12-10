@@ -1955,3 +1955,56 @@ def test_reuse_button_fills_the_form_from_the_chosen_archive(page, monkeypatch) 
     widget._enter_edit_mode("BV1xx", ArchiveDraft(title="旧", tid=31, tags=["a"], aid=1,
                                                    videos=[VideoPart("n1", "P1", cid=1)]), b"")
     assert not widget.reuse_archive_button.isVisibleTo(widget)
+
+
+def test_collection_picker_lists_own_archives_page_after_page(qtbot) -> None:
+    from krok_helper.bilibili_publish import collection_panel
+    from krok_helper.bilibili_publish.models import ArchivePage
+
+    window = QWidget()
+    qtbot.addWidget(window)
+    pages = {
+        1: ArchivePage((ArchiveSummary(1, "BV1", "已在合集", "", 0, "", 5, mid=7),
+                        ArchiveSummary(2, "BV2", "二", "", 0, "", 5, mid=7)), 1, 30, 3),
+        2: ArchivePage((ArchiveSummary(3, "BV3", "三", "", 0, "", 5, mid=7),), 2, 30, 3),
+    }
+    requests = []
+
+    class FakeApi:
+        def archives(self, status, page, page_size, *, coop=True):
+            requests.append((page, page_size, coop))
+            return pages[page]
+
+    class FakePanel:
+        def window(self):
+            return window
+
+        def account_mid(self):
+            return 7
+
+        def api(self):
+            return FakeApi()
+
+        def run(self, runner, ok, fail=None):
+            ok(runner(None))
+
+        def thumbnail(self, _url):
+            return b""
+
+        def load_thumbnails(self, _urls, _after):
+            pass
+
+    dialog = collection_panel.ArchivePickerDialog(FakePanel(), exclude={1})
+    assert requests == [(1, 30, False)]  # only your own archives, a full page at a time
+    dialog.show()
+    qtbot.waitUntil(lambda: len(requests) == 2)  # the short list does not fill the view
+    assert [row.archive.title for row in dialog._rows] == ["二", "三"]
+    assert dialog.status.text() == "已加载 3 / 3 个稿件"
+
+    dialog._rows[1].check.setChecked(True)
+    dialog._rows[0].check.setChecked(True)
+    assert dialog.chosen() == [(3, "三"), (2, "二")]
+    qtbot.wait(20)
+    assert len(requests) == 2  # nothing more to ask for
+    dialog.reject()
+    dialog.deleteLater()

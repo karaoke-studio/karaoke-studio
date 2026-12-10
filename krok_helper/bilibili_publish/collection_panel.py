@@ -82,7 +82,9 @@ __all__ = ["CollectionsPanel"]
 COVER_SUFFIX = "@320w_200h_1c.jpg"
 COLLECTION_TITLE_MAX = 80
 COLLECTION_DESC_MAX = 200
-PICKER_PAGE_SIZE = 12
+PICKER_PAGE_SIZE = 30
+# Start loading the next page this close to the end of the list.
+PICKER_LOAD_AHEAD_PX = 120
 _CAPTCHA = object()
 _TOO_FREQUENT = object()
 # Bilibili refuses a collection edit right after another (20111 「合集编辑过于频繁」): measured,
@@ -266,14 +268,18 @@ class _PickerRow(QFrame):
 
 
 class ArchivePickerDialog(ModelessDialog):
-    """Pick own archives, across pages, to add to a collection."""
+    """Pick own archives to add to a collection; the next page loads as the list is scrolled to its end."""
 
     def __init__(self, panel: "CollectionsPanel", exclude: set[int]) -> None:
         super().__init__(panel.window())
         self._panel = panel
         self._exclude = exclude
-        self._page = 1
-        self._pages = 1
+        self._page = 0
+        self._total = 0
+        self._seen = 0  # archives the server listed so far, those already in the collection included
+        self._loading = False
+        self._failed = False  # a page failed: wait for 重试 instead of retrying on every scroll
+        self._alive = True
         self._chosen: dict[int, str] = {}
         self._rows: list[_PickerRow] = []
         self.setWindowTitle(_t("添加稿件到合集"))
@@ -289,19 +295,24 @@ class ArchivePickerDialog(ModelessDialog):
         self.list_layout.setContentsMargins(0, 0, 6, 0)
         self.list_layout.setSpacing(0)
         self.list_layout.addStretch(1)
-        layout.addWidget(_transparent_scroll(body), 1)
-        self.status = CaptionLabel(self)
-        layout.addWidget(self.status)
+        self.scroll = _transparent_scroll(body)
+        layout.addWidget(self.scroll, 1)
+        # Checked from the event loop, never inside the scroll bar's signals, which also fire
+        # while rows are being added.
+        self._check_timer = QTimer(self)
+        self._check_timer.setSingleShot(True)
+        self._check_timer.setInterval(0)
+        self._check_timer.timeout.connect(self._maybe_load_more)
+        bar = self.scroll.verticalScrollBar()
+        bar.valueChanged.connect(lambda _value: self._check_timer.start())
+        bar.rangeChanged.connect(lambda *_range: self._check_timer.start())
         bottom = QHBoxLayout()
-        self.prev_button = ToolButton(FIF.LEFT_ARROW, self)
-        self.prev_button.clicked.connect(lambda: self._load(self._page - 1))
-        self.page_label = CaptionLabel(self)
-        self.next_button = ToolButton(FIF.RIGHT_ARROW, self)
-        self.next_button.clicked.connect(lambda: self._load(self._page + 1))
-        bottom.addWidget(self.prev_button)
-        bottom.addWidget(self.page_label)
-        bottom.addWidget(self.next_button)
-        bottom.addStretch(1)
+        self.status = CaptionLabel(self)
+        bottom.addWidget(self.status, 1)
+        self.retry_button = PushButton(_t("重试"), self)
+        self.retry_button.clicked.connect(self._load_more)
+        self.retry_button.hide()
+        bottom.addWidget(self.retry_button)
         self.ok_button = PrimaryPushButton(FIF.ADD, "", self)
         self.ok_button.clicked.connect(self.accept)
         cancel = PushButton(_t("取消"), self)
@@ -309,61 +320,96 @@ class ArchivePickerDialog(ModelessDialog):
         bottom.addWidget(self.ok_button)
         bottom.addWidget(cancel)
         layout.addLayout(bottom)
+        self.finished.connect(self._closed)
         self._refresh_ok()
-        self._load(1)
+        self._load_more()
 
     def chosen(self) -> list[tuple[int, str]]:
         return list(self._chosen.items())
+
+    def showEvent(self, event) -> None:  # noqa: N802 - Qt override
+        super().showEvent(event)
+        self._check_timer.start()
+
+    def _closed(self, _code: int = 0) -> None:
+        self._alive = False
+        self._check_timer.stop()
 
     def _refresh_ok(self) -> None:
         self.ok_button.setText(_t("加入所选（{count}）", count=len(self._chosen)))
         self.ok_button.setEnabled(bool(self._chosen))
 
-    def _load(self, page: int) -> None:
-        page = max(1, min(page, self._pages))
+    def _has_more(self) -> bool:
+        return self._seen < self._total
+
+    def _maybe_load_more(self) -> None:
+        """Load the next page once the list is scrolled near its end, or does not fill the view yet."""
+
+        if not self._alive or self._loading or self._failed or not self._has_more() or not self.scroll.isVisible():
+            return  # hidden, the list has no real size and always looks unfilled; showEvent checks again
+        # Measure the rows themselves: the scroll range catches up with rows just added only later,
+        # and a stale range would read as "at the end" and pull in another page at once.
+        content = self.list_layout.sizeHint().height()
+        bottom = self.scroll.verticalScrollBar().value() + self.scroll.viewport().height()
+        if bottom >= content - PICKER_LOAD_AHEAD_PX:
+            self._load_more()
+
+    def _load_more(self) -> None:
+        if self._loading:
+            return
+        self._loading = True
+        self._failed = False
+        self.retry_button.hide()
+        page = self._page + 1
         self.status.setText(_t("正在加载稿件…"))
-        self.prev_button.setEnabled(False)
-        self.next_button.setEnabled(False)
         mid = self._panel.account_mid()
 
         def done(result) -> None:
-            self._page = result.page
-            self._pages = max(1, -(-result.total // PICKER_PAGE_SIZE))
-            archives = [a for a in result.items if a.editable_by(mid) and a.aid not in self._exclude]
-            self._render(archives)
+            if not self._alive:
+                return
+            self._loading = False
+            self._page = page
+            self._total = result.total
+            self._seen += len(result.items)
+            if not result.items:
+                self._total = self._seen  # the server ran out early; stop asking
+            listed = {row.archive.aid for row in self._rows}
+            self._append([a for a in result.items
+                          if a.editable_by(mid) and a.aid not in self._exclude and a.aid not in listed])
+            self._check_timer.start()  # a short page may leave the list without a scroll bar
 
         def failed(message: str) -> None:
-            self.status.setText(message)
-            self._update_pager()
+            if self._alive:
+                self._loading = False
+                self._failed = True
+                self.status.setText(message)
+                self.retry_button.show()
 
+        # Without others' joint submissions you are part of: only your own can join your collection.
         self._panel.run(
-            lambda _log: self._panel.api().archives(ARCHIVE_STATUS_ALL, page, PICKER_PAGE_SIZE), done, failed
+            lambda _log: self._panel.api().archives(ARCHIVE_STATUS_ALL, page, PICKER_PAGE_SIZE, coop=False),
+            done, failed,
         )
 
-    def _update_pager(self) -> None:
-        self.page_label.setText(_t("第 {page} / {pages} 页", page=self._page, pages=self._pages))
-        self.prev_button.setEnabled(self._page > 1)
-        self.next_button.setEnabled(self._page < self._pages)
-
-    def _render(self, archives: list[ArchiveSummary]) -> None:
-        for row in self._rows:
-            self.list_layout.removeWidget(row)
-            row.hide()
-            row.deleteLater()
-        self._rows = []
-        for index, archive in enumerate(archives):
+    def _append(self, archives: list[ArchiveSummary]) -> None:
+        for archive in archives:
             row = _PickerRow(archive, archive.aid in self._chosen, self)
             row.toggled.connect(lambda checked, a=archive: self._toggle(a, checked))
-            self.list_layout.insertWidget(index, row)
+            self.list_layout.insertWidget(len(self._rows), row)
             self._rows.append(row)
             data = self._panel.thumbnail(archive.cover)
             if data:
                 row.thumbnail.set_image(data)
         self._panel.load_thumbnails([a.cover for a in archives], self._apply_thumbnails)
-        self.status.setText("" if archives else _t("这一页没有可以加入的稿件。"))
-        self._update_pager()
+        if self._rows:
+            self.status.setText(_t("已加载 {count} / {total} 个稿件", count=self._seen,
+                                   total=max(self._total, self._seen)))
+        elif not self._has_more():
+            self.status.setText(_t("没有可以加入的稿件。"))
 
     def _apply_thumbnails(self) -> None:
+        if not self._alive:
+            return
         for row in self._rows:
             data = self._panel.thumbnail(row.archive.cover)
             if data:
