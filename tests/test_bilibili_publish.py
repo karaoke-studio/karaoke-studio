@@ -6,6 +6,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
+import requests
 
 from krok_helper.bilibili_publish import api as api_module
 from krok_helper.bilibili_publish.api import CreatorApi
@@ -27,7 +28,7 @@ class FakeResponse:
 
     def raise_for_status(self) -> None:
         if self.status_code >= 400:
-            raise RuntimeError(f"HTTP {self.status_code}")
+            raise requests.HTTPError(f"HTTP {self.status_code}", response=self)
 
 
 class FakeHttp:
@@ -39,6 +40,8 @@ class FakeHttp:
         self.calls: list[dict] = []
         self.chunks: dict[int, bytes] = {}
         self.fail_parts: dict[int, int] = {}
+        self.fail_with: int | Exception = 500  # a chunk failure: HTTP status, or an error raised
+        self.complete_failures: list[int | dict | Exception] = []  # merge answers before the OK
         self.preupload_status: list[int] = []
         self.replies: dict[str, object] = {}
         self.on_chunk = None
@@ -71,11 +74,18 @@ class FakeHttp:
                 remaining = self.fail_parts.get(part, 0)
                 if remaining:
                     self.fail_parts[part] = remaining - 1
-                    return FakeResponse(status=500)
+                    if isinstance(self.fail_with, Exception):
+                        raise self.fail_with
+                    return FakeResponse(status=self.fail_with)
                 self.chunks[part] = bytes(body)
             return FakeResponse({})
         if "upos-sz" in url and method == "POST":
-            return FakeResponse({"OK": 1})
+            failure = self.complete_failures.pop(0) if self.complete_failures else None
+            if isinstance(failure, Exception):
+                raise failure
+            if isinstance(failure, int):
+                return FakeResponse(status=failure)
+            return FakeResponse(failure if failure is not None else {"OK": 1})
         reply = self.replies.get(path)
         if callable(reply):
             reply = reply(call)
@@ -144,6 +154,57 @@ def test_chunk_that_keeps_failing_aborts_without_setting_user_cancel(video) -> N
 
     assert not cancel.is_set()
     assert not any(call["method"] == "POST" and "uploadId" in call["params"] for call in fake.calls)
+
+
+def _puts(fake: FakeHttp, part: int) -> int:
+    return sum(1 for call in fake.calls if call["method"] == "PUT" and call["params"]["partNumber"] == part)
+
+
+def _merges(fake: FakeHttp) -> int:
+    return sum(1 for call in fake.calls if call["method"] == "POST" and "uploadId" in call["params"])
+
+
+@pytest.mark.parametrize("failure", [500, 503, 408, requests.ConnectionError("reset"), requests.ReadTimeout("slow")])
+def test_chunk_is_retried_after_a_network_or_server_hiccup(video, failure) -> None:
+    fake = FakeHttp()
+    fake.fail_parts, fake.fail_with = {2: 1}, failure
+
+    UposUploader(make_session(fake), line=LINE, retry_delay=0).upload(video)
+
+    assert _puts(fake, 2) == 2 and b"".join(fake.chunks[index] for index in (1, 2, 3)) == video.read_bytes()
+
+
+@pytest.mark.parametrize("status", [403, 404, 429])
+def test_chunk_refused_by_bilibili_is_not_retried(video, status) -> None:
+    fake = FakeHttp()
+    fake.fail_parts, fake.fail_with = {2: 99}, status
+
+    with pytest.raises(UploadError) as caught:
+        UposUploader(make_session(fake), line=LINE, retry_delay=0, concurrency=1).upload(video)
+
+    assert _puts(fake, 2) == 1 and _merges(fake) == 0
+    assert str(status) in str(caught.value)
+
+
+@pytest.mark.parametrize("failure", [502, requests.ConnectionError("reset")])
+def test_merge_is_retried_after_a_network_or_server_hiccup(video, failure) -> None:
+    fake = FakeHttp()
+    fake.complete_failures = [failure]
+
+    UposUploader(make_session(fake), line=LINE, retry_delay=0).upload(video)
+
+    assert _merges(fake) == 2
+
+
+@pytest.mark.parametrize("failure", [{"OK": 0}, 403, 429])
+def test_merge_refused_by_bilibili_is_not_retried(video, failure) -> None:
+    fake = FakeHttp()
+    fake.complete_failures = [failure, failure]
+
+    with pytest.raises(UploadError) as caught:
+        UposUploader(make_session(fake), line=LINE, retry_delay=0).upload(video)
+
+    assert _merges(fake) == 1 and "合并失败" in str(caught.value)
 
 
 def test_cancel_stops_mid_chunk(video) -> None:

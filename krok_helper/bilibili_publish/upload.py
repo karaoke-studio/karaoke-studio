@@ -10,12 +10,15 @@
 from __future__ import annotations
 
 import math
+import random
 import threading
 import time
 from concurrent.futures import FIRST_EXCEPTION, ThreadPoolExecutor, wait
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable
+
+import requests
 
 from krok_helper.messages import SourceMessage
 
@@ -35,6 +38,20 @@ PROBE_TIMEOUT = 15
 READ_BLOCK = 64 * 1024
 
 ProgressCallback = Callable[[int, int], None]
+
+# Upload node answers worth asking again: request timeout, or the server's own trouble. A 429
+# is a rate limit, Bilibili's risk control like 601, so it is reported at once with every other
+# refusal.
+TRANSIENT_HTTP_STATUSES = frozenset({408})
+
+
+def is_transient(error: BaseException) -> bool:
+    """Whether ``error`` is a network or server hiccup rather than a refusal."""
+
+    if isinstance(error, requests.HTTPError):
+        status = getattr(error.response, "status_code", None) or 0
+        return status in TRANSIENT_HTTP_STATUSES or status >= 500
+    return isinstance(error, (requests.ConnectionError, requests.Timeout, requests.exceptions.ChunkedEncodingError))
 
 
 class UploadCancelled(Exception):
@@ -198,7 +215,9 @@ class UposUploader:
             raise UploadCancelled()
 
     def _sleep(self, attempt: int) -> None:
-        deadline = time.monotonic() + self._retry_delay * (2 ** attempt)
+        # Jittered, so chunks that failed together do not all ask again at the same moment.
+        delay = self._retry_delay * (2 ** attempt) + random.uniform(0, self._retry_delay / 2)
+        deadline = time.monotonic() + delay
         while (remaining := deadline - time.monotonic()) > 0:
             if self._cancel.wait(min(remaining, 0.2)) or self._abort.is_set():
                 raise UploadCancelled()
@@ -274,9 +293,9 @@ class UposUploader:
                     return
                 except UploadCancelled:
                     raise
-                except Exception:
+                except Exception as exc:
                     progress.add(-sent)
-                    if attempt + 1 >= CHUNK_RETRIES:
+                    if attempt + 1 >= CHUNK_RETRIES or not is_transient(exc):
                         raise
                     self._sleep(attempt)
                 finally:
@@ -314,9 +333,9 @@ class UposUploader:
                 error: Exception = UploadError(SourceMessage("B 站未能合并视频分片。"))
             except UploadCancelled:
                 raise
-            except Exception as exc:  # noqa: BLE001 - retried, then reported
+            except Exception as exc:  # noqa: BLE001 - retried if transient, then reported
                 error = exc
-            if attempt + 1 >= REQUEST_RETRIES:
+            if attempt + 1 >= REQUEST_RETRIES or not is_transient(error):
                 raise UploadError(SourceMessage("视频分片合并失败：{error}", error=error))
             self._sleep(attempt)
 
