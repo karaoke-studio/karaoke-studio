@@ -6,8 +6,10 @@
   脱敏后的设置、报告与错误清单。
 * 每个收集动作单独 try/except。某个文件读不到、GPU 查询超时、设置解析失败，
   都只写进 ``collection-errors.txt``，不中断其余打包。
-* 不打包工程内容、Cookie、令牌或完整设置命名空间；路径统一替换为
-  ``%USERPROFILE%`` / ``%APPDATA%`` 之类的占位符。
+* 不打包工程内容、Cookie、令牌或完整设置命名空间。``system.json``、``settings.json``、
+  ``report.txt`` 与 ``collection-errors.txt`` 里的本机路径统一替换为
+  ``%USERPROFILE%`` / ``%APPDATA%`` 之类的占位符；日志文件本身按原文保留
+  （写日志时已做凭据脱敏），排障时需要它的原始上下文。
 """
 
 from __future__ import annotations
@@ -28,6 +30,7 @@ from typing import Any, Callable
 
 from krok_helper.app_paths import get_settings_path
 from krok_helper.config import APP_VERSION
+from krok_helper.environment_info import total_memory_bytes
 from krok_helper.logging_config import get_active_log_dir, get_session_id
 from krok_helper.startup_trace import trace_path
 
@@ -85,9 +88,10 @@ def _sanitize_text(text: str) -> str:
         if value:
             text = text.replace(value, token)
     # Paths under another account (e.g. %USERPROFILE% of the reporter) should
-    # not leak the account name either.
-    text = re.sub(r"(?i)[A-Z]:\\Users\\[^\\/]+", "%USERPROFILE%", text)
-    text = re.sub(r"(?i)/home/[^/]+", "%HOME%", text)
+    # not leak the account name either. Both separators are accepted because
+    # user-typed directories and Qt may store forward slashes.
+    text = re.sub(r"(?i)[A-Z]:[\\/]+Users[\\/]+[^\\/\s]+", "%USERPROFILE%", text)
+    text = re.sub(r"(?i)/home/[^/\s]+", "%HOME%", text)
     return text
 
 
@@ -102,34 +106,6 @@ def _sanitize_value(value: Any) -> Any:
             for key, item in list(value.items())[:50]
         }
     return value
-
-
-def _memory_bytes() -> int | None:
-    try:
-        if os.name == "nt":
-            import ctypes
-
-            class _MemoryStatusEx(ctypes.Structure):
-                _fields_ = [
-                    ("dwLength", ctypes.c_ulong),
-                    ("dwMemoryLoad", ctypes.c_ulong),
-                    ("ullTotalPhys", ctypes.c_ulonglong),
-                    ("ullAvailPhys", ctypes.c_ulonglong),
-                    ("ullTotalPageFile", ctypes.c_ulonglong),
-                    ("ullAvailPageFile", ctypes.c_ulonglong),
-                    ("ullTotalVirtual", ctypes.c_ulonglong),
-                    ("ullAvailVirtual", ctypes.c_ulonglong),
-                    ("ullAvailExtendedVirtual", ctypes.c_ulonglong),
-                ]
-
-            status = _MemoryStatusEx()
-            status.dwLength = ctypes.sizeof(status)
-            if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(status)):
-                return int(status.ullTotalPhys)
-            return None
-        return int(os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES"))
-    except Exception:
-        return None
 
 
 def _qt_versions() -> dict[str, str] | None:
@@ -212,7 +188,7 @@ def collect_system_info(
         },
         "qt": _safe(errors, "system.qt", _qt_versions, None),
         "cpu_count": os.cpu_count(),
-        "memory_bytes": _memory_bytes(),
+        "memory_bytes": total_memory_bytes(),
         "display": screen,
         "gpu": _safe(errors, "system.gpu", _gpu_adapters, None),
     }
@@ -348,7 +324,14 @@ def _create_zip(
     notes: list[str],
     screen: dict[str, Any] | None,
 ) -> Path:
-    path = destination / f"LinK-Diagnostics-{session}-{time.strftime('%Y%m%d-%H%M%S')}.zip"
+    # The session id already carries the start timestamp; only add a counter when
+    # the same run writes a second bundle.
+    base_name = f"LinK-Diagnostics-{session}"
+    path = destination / f"{base_name}.zip"
+    suffix = 2
+    while path.exists():
+        path = destination / f"{base_name}-{suffix}.zip"
+        suffix += 1
     log_dir = get_active_log_dir()
     log_files = sorted(log_dir.glob("lin-k-lyrics.log*"))
     hang_files = sorted(log_dir.glob("hang-*.log"))[-MAX_HANG_FILES:]
@@ -390,22 +373,22 @@ def _create_zip(
             archive,
             errors,
             "system.json",
-            json.dumps(system, ensure_ascii=False, indent=2),
+            json.dumps(_sanitize_value(system), ensure_ascii=False, indent=2),
         )
         _add_text(
             archive,
             errors,
             "settings.json",
-            json.dumps(settings, ensure_ascii=False, indent=2),
+            json.dumps(_sanitize_value(settings), ensure_ascii=False, indent=2),
         )
         report = _build_report(
             session, system, errors, notes, included, _recent_error_lines(errors)
         )
-        _add_text(archive, errors, "report.txt", report)
+        _add_text(archive, errors, "report.txt", _sanitize_text(report))
         error_text = "\n".join(errors) or "none"
         if notes:
             error_text += "\n\n--- notes ---\n" + "\n".join(notes)
-        _add_text(archive, errors, "collection-errors.txt", error_text)
+        _add_text(archive, errors, "collection-errors.txt", _sanitize_text(error_text))
     return path
 
 

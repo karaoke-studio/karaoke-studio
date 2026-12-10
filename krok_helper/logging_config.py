@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import TextIO
 
 from krok_helper.config import APP_NAME, APP_VERSION
+from krok_helper.environment_info import cpu_description, total_memory_bytes
 from krok_helper.app_paths import (
     SETTINGS_APP_NAME_ENV,
     SETTINGS_DIR_ENV,
@@ -181,57 +182,20 @@ def get_session_id() -> str:
 
 
 def _install_record_factory() -> None:
-    """Stamp session/version on every record, including third-party loggers."""
+    """Stamp the session id on every record, including third-party loggers."""
 
     previous = logging.getLogRecordFactory()
     if getattr(previous, "_karaoke_studio_session_factory", False):
         return
     session_id = get_session_id()
-    app_version = APP_VERSION
 
     def factory(*args, **kwargs):
         record = previous(*args, **kwargs)
         record.session_id = session_id
-        record.app_version = app_version
         return record
 
     setattr(factory, "_karaoke_studio_session_factory", True)
     logging.setLogRecordFactory(factory)
-
-
-def _cpu_description() -> str:
-    try:
-        return (platform.processor() or platform.machine() or "unknown").strip()
-    except Exception:
-        return "unknown"
-
-
-def _total_memory_bytes() -> int | None:
-    try:
-        if os.name == "nt":
-            import ctypes
-
-            class _MemoryStatusEx(ctypes.Structure):
-                _fields_ = [
-                    ("dwLength", ctypes.c_ulong),
-                    ("dwMemoryLoad", ctypes.c_ulong),
-                    ("ullTotalPhys", ctypes.c_ulonglong),
-                    ("ullAvailPhys", ctypes.c_ulonglong),
-                    ("ullTotalPageFile", ctypes.c_ulonglong),
-                    ("ullAvailPageFile", ctypes.c_ulonglong),
-                    ("ullTotalVirtual", ctypes.c_ulonglong),
-                    ("ullAvailVirtual", ctypes.c_ulonglong),
-                    ("ullAvailExtendedVirtual", ctypes.c_ulonglong),
-                ]
-
-            status = _MemoryStatusEx()
-            status.dwLength = ctypes.sizeof(status)
-            if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(status)):
-                return int(status.ullTotalPhys)
-            return None
-        return int(os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES"))
-    except Exception:
-        return None
 
 
 def _format_memory(value: int | None) -> str:
@@ -458,9 +422,9 @@ def configure_application_logging(
         )
         logging.getLogger(__name__).info(
             "运行环境 cpu=%s cores=%s memory=%s locale=%s",
-            _cpu_description(),
+            cpu_description(),
             os.cpu_count() or 0,
-            _format_memory(_total_memory_bytes()),
+            _format_memory(total_memory_bytes()),
             _current_locale(),
         )
         if fallback_reason is not None:

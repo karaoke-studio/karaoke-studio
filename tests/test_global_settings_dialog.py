@@ -13,6 +13,10 @@ from krok_helper.settings import AppSettings
 from krok_helper.updater.settings import UpdaterSettings
 
 
+def _contains_cjk(text: str) -> bool:
+    return any("\u3400" <= char <= "\u9fff" for char in text)
+
+
 class _SettingsHost(QWidget):
     """满足 ``SettingsHost`` 的最小替身 —— 对话框只能碰到这些。"""
 
@@ -312,6 +316,20 @@ def test_language_switch_preserves_open_settings_drafts_and_scroll(qapp, monkeyp
             assert proxy.text() == "http://手動.example:5432"
             assert dialog.windowTitle().endswith(localization.tr("Settings", "全局设置"))
             assert update_status.text() == localization.tr("Shell", "发现新版本 v{version}").format(version="10.0")
+            if code == "en_US":
+                # 切到英文后，"关于"页所有推送卡（含新增的诊断包卡）都必须跟着换字；
+                # 漏登记到 _DialogTexts 的卡片会留下中文。
+                about_cards = stack.widget(3).findChildren(settings_page.PushSettingCard)
+                assert "Diagnostic information" in {
+                    card.titleLabel.text() for card in about_cards
+                }
+                for card in about_cards:
+                    for text in (
+                        card.titleLabel.text(),
+                        card.contentLabel.text(),
+                        card.button.text(),
+                    ):
+                        assert not _contains_cjk(text), text
             for card in stack.currentWidget().findChildren(settings_page.SettingCard):
                 assert card.titleLabel.height() >= card.titleLabel.heightForWidth(card.titleLabel.width())
         assert calls == ["en_US", "ja_JP", "zh_CN"]
@@ -506,6 +524,64 @@ def test_diagnostics_bundle_card_runs_in_background(monkeypatch, tmp_path) -> No
 
     assert messages
     assert "bundle.zip" in messages[0]
+    assert card.isEnabled()
     dialog.close()
     host.close()
     app.processEvents()
+
+
+def test_diagnostics_bundle_failure_shows_error_and_reenables_card(
+    monkeypatch, tmp_path
+) -> None:
+    from PyQt6.QtTest import QTest
+
+    from krok_helper import diagnostics_bundle
+
+    app, dialog, host = _open_global_settings_dialog(monkeypatch)
+    messages: list[str] = []
+    monkeypatch.setattr(
+        settings_page, "show_fluent_info", lambda _parent, message: messages.append(str(message))
+    )
+    monkeypatch.setattr(
+        settings_page, "show_fluent_error", lambda _parent, message: messages.append(str(message))
+    )
+    monkeypatch.setattr(
+        settings_page.QDesktopServices, "openUrl", lambda _url: True
+    )
+
+    def fail(**_kwargs):
+        raise RuntimeError("disk full")
+
+    monkeypatch.setattr(diagnostics_bundle, "create_diagnostics_bundle", fail)
+    card = next(
+        item
+        for item in dialog.findChildren(settings_page.PushSettingCard)
+        if item.titleLabel.text() in {"诊断信息", "Diagnostic information", "診断情報"}
+    )
+    assert card.isEnabled()
+    card.button.click()
+    for _ in range(300):
+        QTest.qWait(10)
+        if messages:
+            break
+
+    assert messages
+    assert "disk full" in messages[0]
+    assert card.isEnabled()
+    dialog.close()
+    host.close()
+    app.processEvents()
+
+
+def test_diagnostics_messages_skip_deleted_parent(qapp) -> None:
+    from PyQt6 import sip
+
+    host = _SettingsHost()
+    dialogs = settings_page.SettingsDialogs(host=host, parent=host)
+    assert dialogs._parent_alive()
+
+    sip.delete(host)
+
+    assert not dialogs._parent_alive()
+    # 父窗口已销毁时不再尝试弹提示（以前会在 RuntimeError 里丢掉这次回调）。
+    dialogs._on_diagnostics_bundle_failed("boom")

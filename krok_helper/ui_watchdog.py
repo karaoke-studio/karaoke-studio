@@ -8,6 +8,15 @@
 休眠/恢复和系统时间跳变用墙钟差守卫掉：整个进程被挂起时，看门狗这一拍也会
 跨越很久；真正的 UI 卡死时看门狗线程照常每 ``CHECK_INTERVAL_SECONDS`` 跑，
 墙钟差很小。两种情形因此可以直接区分，不需要平台会话事件。
+
+两个已知边界：
+
+* 快照本身要拿 GIL。UI 线程若卡在**持有 GIL 的 C 调用**里（个别 GPU/驱动接口
+  会这样做），看门狗线程既跑不到判定也 dump 不出来，这种情况不会有
+  ``hang-*.log``，只能靠 native 崩溃日志或用户描述定位。
+* ``HARD_TIMEOUT_SECONDS`` 是"多久没心跳"而不是"多久没响应"。GUI 线程上合法
+  的同步长任务（例如大工程初始化）超过阈值也会落一份卡死快照；它是诊断素材，
+  不是断言，不要据此判定缺陷。
 """
 
 from __future__ import annotations
@@ -79,6 +88,7 @@ class UiWatchdog:
         self._thread = threading.Thread(target=self._run, name="UiWatchdog", daemon=True)
         self._timer = None
         self._handler: _BreadcrumbHandler | None = None
+        self._app = None
 
     @property
     def hard_timeout(self) -> float:
@@ -108,6 +118,13 @@ class UiWatchdog:
             except Exception:
                 pass
             self._handler = None
+        app = self._app
+        if app is not None:
+            try:
+                app.aboutToQuit.disconnect(self.stop)
+            except (TypeError, RuntimeError):
+                pass
+            self._app = None
         if self._thread.is_alive() and threading.current_thread() is not self._thread:
             self._thread.join(timeout=1.0)
 
@@ -209,6 +226,7 @@ def install_ui_watchdog(app, log_dir: Path | str | None = None) -> UiWatchdog:
 
     watchdog.start()
     watchdog.beat()
+    watchdog._app = app
     try:
         app.aboutToQuit.connect(watchdog.stop)
     except Exception:

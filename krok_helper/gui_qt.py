@@ -3435,18 +3435,7 @@ def launch_qt_app() -> int:
         app.setWindowIcon(app_icon)
     window = KrokHelperQtApp()
     window.show()
-    watchdog = None
-    try:
-        from krok_helper.ui_watchdog import install_ui_watchdog
-
-        watchdog = install_ui_watchdog(app)
-    except Exception:
-        logging.getLogger(__name__).exception("启动 UI 心跳看门狗失败")
-    try:
-        exit_code = app.exec()
-    finally:
-        if watchdog is not None:
-            watchdog.stop()
+    exit_code = app.exec()
     window.deleteLater()
     app.processEvents()
     return exit_code

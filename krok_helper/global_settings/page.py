@@ -371,6 +371,10 @@ class SettingsDialogs(QObject):
         #: 对话框的父窗口，只用于定位与继承图标 —— 和 ``host`` 分开传，
         #: 这样 ``SettingsHost`` 不必顺带要求"你还得是个 QWidget"。
         self._parent = parent
+        #: 诊断包按钮卡与它的后台任务；任务进行中要一直持有引用，否则
+        #: QThread 可能在运行期间被回收（见 generate_diagnostics_bundle）。
+        self._diagnostics_card = None
+        self._diagnostics_task = None
         self._media_tools = MediaToolsController(
             parent,
             directory=lambda: self._host.ffmpeg_dir_text,
@@ -390,34 +394,56 @@ class SettingsDialogs(QObject):
     def media_tools_busy(self) -> bool:
         return self._media_tools.is_busy()
 
+    def _forget_diagnostics_task(self, task) -> None:
+        if self._diagnostics_task is task:
+            self._diagnostics_task = None
+
     def _set_diagnostics_bundle_busy(self, busy: bool) -> None:
-        card = getattr(self, "_diagnostics_card", None)
+        card = self._diagnostics_card
         try:
             card.setEnabled(not busy)
         except (AttributeError, RuntimeError):
             pass
 
+    def _parent_alive(self) -> bool:
+        """False once Qt deleted the dialog parent.
+
+        诊断包在后台线程里生成，用户完全可以在写盘期间关掉全局设置；此时
+        父窗口可能已被销毁，再拿它弹提示会抛 ``RuntimeError``。
+        """
+
+        parent = self._parent
+        if parent is None:
+            return True
+        from PyQt6 import sip
+
+        return not sip.isdeleted(parent)
+
     def _on_diagnostics_bundle_ready(self, result) -> None:
         self._set_diagnostics_bundle_busy(False)
         path = getattr(result, "path", None)
+        show_message = self._parent_alive()
         if path is None:
-            show_fluent_error(
-                self._parent,
-                _t("生成诊断包失败：{error}", error="unknown"),
-            )
+            if show_message:
+                show_fluent_error(
+                    self._parent,
+                    _t("生成诊断包失败：{error}", error="unknown"),
+                )
             return
-        show_fluent_info(
-            self._parent,
-            _t("诊断包已生成：{path}", path=path),
-        )
+        if show_message:
+            show_fluent_info(
+                self._parent,
+                _t("诊断包已生成：{path}", path=path),
+            )
         QDesktopServices.openUrl(QUrl.fromLocalFile(str(Path(path).parent)))
 
     def _on_diagnostics_bundle_failed(self, message: str) -> None:
         self._set_diagnostics_bundle_busy(False)
-        show_fluent_error(
-            self._parent,
-            _t("生成诊断包失败：{error}", error=message),
-        )
+        if self._parent_alive():
+            show_fluent_error(
+                self._parent,
+                _t("生成诊断包失败：{error}", error=message),
+            )
 
     def open_page_settings(self, context: str) -> None:
         dialog = ModelessDialog(self._parent)
@@ -1148,15 +1174,19 @@ class SettingsDialogs(QObject):
             from krok_helper.background import BackgroundTask
             from krok_helper.diagnostics_bundle import create_diagnostics_bundle
 
+            if self._diagnostics_task is not None and self._diagnostics_task.isRunning():
+                return
             self._diagnostics_card = bundle_card
             self._set_diagnostics_bundle_busy(True)
             screen = _screen_snapshot()
             task = BackgroundTask(
                 lambda _log: create_diagnostics_bundle(screen=screen)
             )
-            # Keep the QThread referenced until it finishes; the dialog may close
-            # while the bundle is being written.
+            # 任务对象由这里持有到 finished：中途被回收会由 Qt 直接 abort
+            # （"QThread: Destroyed while thread is still running"）。
             self._diagnostics_task = task
+            task.finished.connect(lambda task=task: self._forget_diagnostics_task(task))
+            task.finished.connect(task.deleteLater)
 
             # Bound QObject methods: PyQt queues them back onto the GUI thread.
             task.task_succeeded.connect(self._on_diagnostics_bundle_ready)
@@ -1242,11 +1272,12 @@ class SettingsDialogs(QObject):
         static_cards = (theme_card, language_card, font_card, publish_module_card, ffmpeg_card, ffmpeg_setup_card, import_card,
                         folder_root_card, folder_unify_card,
                         proxy_mode_card, proxy_manual_card, auto_update_card, startup_check_card,
-                        interval_card, log_card)
+                        interval_card, log_card, bundle_card)
         captions = _DialogTexts(
             heading, save_button, close_button, hours_label,
             choose_button, system_button, folder_root_button, auto_detect_button, test_proxy_button, edit_order_button,
-            check_now_button, import_card.button, ffmpeg_setup_card.button, log_card.button, github_card.linkButton,
+            check_now_button, import_card.button, ffmpeg_setup_card.button, log_card.button, bundle_card.button,
+            github_card.linkButton,
             *(group.titleLabel for group in groups),
             *(card.titleLabel for card in (*static_cards, check_now_card, order_card, proxy_status_card)),
             *(card.contentLabel for card in static_cards),

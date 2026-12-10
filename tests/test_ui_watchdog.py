@@ -1,11 +1,12 @@
 from __future__ import annotations
 
+import logging
 import time
 from pathlib import Path
 
 import pytest
 
-from krok_helper.ui_watchdog import UiWatchdog
+from krok_helper.ui_watchdog import UiWatchdog, _BreadcrumbHandler, install_ui_watchdog
 
 
 def _watchdog(tmp_path: Path, **kwargs) -> UiWatchdog:
@@ -81,3 +82,53 @@ def test_stop_is_idempotent(tmp_path: Path) -> None:
     watchdog.stop()
     watchdog.stop()
     assert not watchdog.is_alive
+
+
+def _detach(qapp) -> None:
+    existing = getattr(qapp, "_krok_ui_watchdog", None)
+    if existing is not None:
+        existing.stop()
+        delattr(qapp, "_krok_ui_watchdog")
+
+
+def test_install_ui_watchdog_is_idempotent_and_stops_cleanly(qapp, tmp_path) -> None:
+    root_logger = logging.getLogger()
+    _detach(qapp)
+    handlers_before = list(root_logger.handlers)
+
+    first = install_ui_watchdog(qapp, tmp_path)
+    try:
+        assert first.is_alive
+        assert first._timer is not None and first._timer.isActive()
+        assert first._handler in root_logger.handlers
+
+        second = install_ui_watchdog(qapp, tmp_path)
+        assert second is first
+        assert [
+            handler
+            for handler in root_logger.handlers
+            if isinstance(handler, _BreadcrumbHandler)
+        ] == [first._handler]
+
+        first.breadcrumb("导出开始 project.yurika")
+        assert "导出开始 project.yurika" in list(first._crumbs)
+    finally:
+        first.stop()
+        if getattr(qapp, "_krok_ui_watchdog", None) is first:
+            delattr(qapp, "_krok_ui_watchdog")
+
+    assert not first.is_alive
+    assert first._timer is None
+    assert first._handler is None
+    assert first._app is None
+    assert root_logger.handlers == handlers_before
+
+    # 停过之后允许重新安装，且不会复用已停止的实例。
+    replacement = install_ui_watchdog(qapp, tmp_path)
+    try:
+        assert replacement is not first
+        assert replacement.is_alive
+    finally:
+        replacement.stop()
+        if getattr(qapp, "_krok_ui_watchdog", None) is replacement:
+            delattr(qapp, "_krok_ui_watchdog")

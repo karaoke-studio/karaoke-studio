@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 import zipfile
 from pathlib import Path
 
@@ -130,3 +131,68 @@ def test_invalid_settings_do_not_abort_bundle(tmp_path: Path, monkeypatch) -> No
     assert "settings: JSONDecodeError" in errors
     assert settings_payload == {}
     assert (log_dir / "lin-k-lyrics.log").is_file()
+
+
+def test_sanitize_text_handles_forward_slash_user_paths() -> None:
+    assert (
+        bundle._sanitize_text("C:/Users/alice/ffmpeg/bin")
+        == "%USERPROFILE%/ffmpeg/bin"
+    )
+
+
+def test_system_payload_paths_are_placeholders(tmp_path: Path, monkeypatch) -> None:
+    _fixture(tmp_path, monkeypatch)
+    home = Path.home()
+    token = "%USERPROFILE%" if os.name == "nt" else "%HOME%"
+    monkeypatch.setattr(
+        bundle,
+        "collect_system_info",
+        lambda errors, screen=None: {
+            "app": {
+                "cwd": str(home / "project"),
+                "executable": home.as_posix() + "/bin/app.exe",
+            },
+            "display": screen,
+        },
+    )
+
+    result = bundle.create_diagnostics_bundle(destination=tmp_path / "out")
+
+    with zipfile.ZipFile(result.path) as archive:
+        system = json.loads(archive.read("system.json"))
+    payload = system["app"]
+    assert payload["cwd"].startswith(token)
+    assert payload["executable"].startswith(token)
+    assert str(home) not in json.dumps(system)
+
+
+def test_collection_errors_are_sanitized(tmp_path: Path, monkeypatch) -> None:
+    _fixture(tmp_path, monkeypatch)
+    home = Path.home()
+    monkeypatch.setattr(
+        bundle,
+        "get_settings_path",
+        lambda: (_ for _ in ()).throw(PermissionError(str(home / "settings.json"))),
+    )
+
+    result = bundle.create_diagnostics_bundle(destination=tmp_path / "out")
+
+    with zipfile.ZipFile(result.path) as archive:
+        errors = archive.read("collection-errors.txt").decode("utf-8")
+    assert str(home) not in errors
+    assert "settings.json" in errors
+
+
+def test_second_bundle_in_one_session_gets_a_suffix(
+    tmp_path: Path, monkeypatch
+) -> None:
+    _fixture(tmp_path, monkeypatch)
+
+    first = bundle.create_diagnostics_bundle(destination=tmp_path / "out")
+    second = bundle.create_diagnostics_bundle(destination=tmp_path / "out")
+
+    assert first.path.is_file()
+    assert second.path.is_file()
+    assert second.path.parent == first.path.parent
+    assert second.path.stem.endswith("-2")
+    assert first.path.stem == f"LinK-Diagnostics-{bundle.get_session_id()}"
