@@ -339,6 +339,9 @@ jobs:
             stamp=$(date +%Y%m%d%H%M.%S)
             find "$out" -type f -exec touch -t "$stamp" {} +
             "$HOME/.cache/krok-helper/skia-deps/tools/ninja" -C "$out" -t restat
+            # 预演一次并打印 ninja 判定重编的前几条原因，便于确认这一步是否生效。
+            "$HOME/.cache/krok-helper/skia-deps/tools/ninja" -C "$out" -n -d explain skia skshaper skunicode_core skunicode_icu 2>&1 \
+              | grep 'ninja explain' | head -n 12 || true
           fi
 
       - name: Build macOS package
