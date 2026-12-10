@@ -290,29 +290,6 @@ def _signal_font_box(item, measured):
             max(float(run['descent']) for run in reference))
 
 
-def _volume_row_centre(item, final):
-    """Return the vertical centre of the host row's own body glyph ink, in canvas pixels.
-
-    The bars are centred on what the row actually shows. A fixed reference glyph
-    ('国' / 'H') misses by a few pixels: other faces draw their ideographs and kana
-    lower than '国', and lowercase Latin sits well below a capital's centre.
-    Volume bars hang only on a section's head row, so following each row's ink
-    never makes a visible group jump. Readings, guides and whitespace are not
-    body text; a row without body ink keeps the centre of its font box.
-    """
-    tops, bottoms = [], []
-    for char, cell in zip(item.render_line.chars, final['cells'], strict=True):
-        if char.vector_glyph is not None or not char.text.strip() or cell['metrics'].get('bitmap_guide'):
-            continue
-        _, top, _, bottom = (float(value) for value in cell['metrics']['ink'])
-        if bottom > top:
-            tops.append(cell['baseline_y'] + top)
-            bottoms.append(cell['baseline_y'] + bottom)
-    if tops:
-        return (min(tops) + max(bottoms)) * .5
-    return None
-
-
 def _build_source_ir(track, style, *, measure, resolve_font, title=None, layout_cache=None, **kwargs):
     if style.vertical:
         track = use_vertical_line_styles(track)
@@ -1111,10 +1088,9 @@ def _build_source_ir(track, style, *, measure, resolve_font, title=None, layout_
         for item, final in zip(plan.lines, ir['skia_layout']['lines'], strict=True):
             if geometry.volume_widths[item.track_index]:
                 position = geometry.position(item, kwargs['width'], kwargs['height'])
-                centre = _volume_row_centre(item, final)
-                if centre is None:
-                    ascent, descent = _signal_font_box(item, measured.lines[item.track_index])
-                    centre = position.baseline_y + (descent - ascent) * .5
+                # Centre on the font box like the retired D2D renderer, not on glyph ink.
+                ascent, descent = _signal_font_box(item, measured.lines[item.track_index])
+                centre = position.baseline_y + (descent - ascent) * .5
                 final['volume_signal_anchor'] = [position.offset_x, centre]
     if (style.viewport_scale_pct != 100 or style.viewport_rotation_deg
             or style.viewport_offset_x or style.viewport_offset_y):

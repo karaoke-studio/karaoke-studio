@@ -1673,8 +1673,8 @@ def _volume_ink_font(path):
     return path
 
 
-def test_volume_centres_on_the_rows_own_glyph_ink(binary, application, tmp_path):
-    """Volume bars centre on the union of the row's body glyph ink, not on the font box."""
+def test_volume_centres_on_the_font_box_not_glyph_ink(binary, application, tmp_path):
+    """Volume bars centre on the row's font box (as the retired D2D renderer did), never on glyph ink."""
     from PyQt6.QtGui import QFontDatabase
     from test_subtitle_skia_protocol import sample
     from krok_helper.subtitle_render.domain.models import TimingChar, TimingLine, TimingTrack
@@ -1696,10 +1696,11 @@ def test_volume_centres_on_the_rows_own_glyph_ink(binary, application, tmp_path)
             scale = -cell['metrics']['ink'][1] / (600 if text[0] == '字' else 500)
             return (final['volume_signal_anchor'][1] - cell['baseline_y']) / scale
 
-        # In font units above the baseline; the font box centre would be (-1200 + 300) / 2 = -450.
-        assert centre('字字') == pytest.approx(-350, abs=1)
-        assert centre('AA') == pytest.approx(-250, abs=1)
-        assert centre('字 A') == pytest.approx(-300, abs=1)
+        # In font units above the baseline: the font box centre (-1200 + 300) / 2 = -450 whatever
+        # the glyph ink ('字' ink centre -350, 'A' -250).
+        assert centre('字字') == pytest.approx(-450, abs=1)
+        assert centre('AA') == pytest.approx(-450, abs=1)
+        assert centre('字 A') == pytest.approx(-450, abs=1)
     finally:
         QFontDatabase.removeApplicationFont(registered)
         clear_font_weight_cache()
