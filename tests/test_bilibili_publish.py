@@ -43,7 +43,7 @@ class FakeHttp:
         self.fail_with: int | Exception = 500  # a chunk failure: HTTP status, or an error raised
         self.complete_failures: list[int | dict | Exception] = []  # merge answers before the OK
         self.open_failures: list[int | Exception] = []  # answers to opening the upload before the id
-        self.preupload_status: list[int] = []
+        self.preupload_status: list[int | Exception] = []
         self.replies: dict[str, object] = {}
         self.on_chunk = None
         self._lock = threading.Lock()
@@ -56,6 +56,8 @@ class FakeHttp:
         path = urlsplit(url).path
         if path == "/preupload":
             status = self.preupload_status.pop(0) if self.preupload_status else 200
+            if isinstance(status, Exception):
+                raise status
             if status != 200:
                 return FakeResponse(status=status)
             return FakeResponse({
@@ -257,6 +259,41 @@ def test_cancel_stops_mid_chunk(video) -> None:
         UposUploader(make_session(fake), line=LINE, cancel_event=cancel).upload(video)
 
     assert not any(call["method"] == "POST" and "uploadId" in call["params"] for call in fake.calls)
+
+
+def _preuploads(fake: FakeHttp) -> int:
+    return sum(1 for call in fake.calls if urlsplit(call["url"]).path == "/preupload")
+
+
+@pytest.mark.parametrize("failure", [500, 502, 408, requests.ConnectionError("reset"), requests.ReadTimeout("slow")])
+def test_preupload_is_retried_after_a_network_or_server_hiccup(video, failure) -> None:
+    fake = FakeHttp()
+    fake.preupload_status = [failure]
+
+    UposUploader(make_session(fake), line=LINE, retry_delay=0).upload(video)
+
+    assert _preuploads(fake) == 2 and len(fake.chunks) == 3
+
+
+def test_preupload_gives_up_after_three_hiccups(video) -> None:
+    fake = FakeHttp()
+    fake.preupload_status = [503, 503, 503, 503]
+
+    with pytest.raises(requests.HTTPError):
+        UposUploader(make_session(fake), line=LINE, retry_delay=0).upload(video)
+
+    assert _preuploads(fake) == 3
+
+
+@pytest.mark.parametrize("status", [403, 429])
+def test_preupload_refused_by_bilibili_is_not_retried(video, status) -> None:
+    fake = FakeHttp()
+    fake.preupload_status = [status, status]
+
+    with pytest.raises(requests.HTTPError):
+        UposUploader(make_session(fake), line=LINE, retry_delay=0).upload(video)
+
+    assert _preuploads(fake) == 1
 
 
 def test_rate_limited_preupload_is_not_retried(video) -> None:

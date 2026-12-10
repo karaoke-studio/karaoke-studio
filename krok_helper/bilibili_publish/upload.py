@@ -233,14 +233,22 @@ class UposUploader:
             "size": size,
         }
         url = f"{PREUPLOAD_URL}?{line.query}"
-        # Asked once: a rate limit (601) or refusal is Bilibili's risk control, and asking
-        # again at once is exactly what it looks for.
-        response = self._session.http.request(
-            "GET", url, params=params, proxies=self._session.proxies, timeout=30
-        )
-        if response.status_code == RATE_LIMITED_STATUS:
-            raise UploadError(SourceMessage("上传过于频繁，请稍后再试。"))
-        response.raise_for_status()
+        # Only network and server hiccups are asked again: a rate limit (601) or other refusal is
+        # Bilibili's risk control, and asking again at once is exactly what it looks for.
+        for attempt in range(REQUEST_RETRIES):
+            self._check_cancel()
+            try:
+                response = self._session.http.request(
+                    "GET", url, params=params, proxies=self._session.proxies, timeout=30
+                )
+                if response.status_code == RATE_LIMITED_STATUS:
+                    raise UploadError(SourceMessage("上传过于频繁，请稍后再试。"))
+                response.raise_for_status()
+                break
+            except Exception as exc:
+                if attempt + 1 >= REQUEST_RETRIES or not is_transient(exc):
+                    raise
+                self._sleep(attempt)
         data = response.json()
         if int(data.get("OK", 0)) != 1:
             raise UploadError(SourceMessage("B 站拒绝了上传请求：{message}", message=str(data.get("message") or data)))
