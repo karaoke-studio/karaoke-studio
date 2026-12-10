@@ -20,10 +20,6 @@
       "Browse…",
       "参照…"
     ],
-    "之后各步的打开和保存都会默认在这个文件夹里。新建位置会被记住，也可以在全局设置里修改。": [
-      "From now on, every step opens and saves files in this folder by default. The location is remembered and can be changed in Global settings.",
-      "以降の各ステップは、このフォルダーで開いて保存します。作成場所は記憶され、全体設定で変更できます。"
-    ],
     "新建": [
       "Create",
       "作成"
@@ -92,9 +88,9 @@
       "No project folder",
       "作品フォルダー未設定"
     ],
-    "各步按原来的位置打开和保存。新建或打开一个文件夹后，下载、音视频处理、打轴、字幕视频和混流都会默认放在里面。": [
-      "Each step opens and saves files where it always has. Create or open a folder to keep downloads, audio processing, timing, subtitle videos and muxed videos in it by default.",
-      "各ステップは従来どおりの場所で開いて保存します。フォルダーを作成するか開くと、ダウンロード・音声処理・歌詞タイミング・字幕動画・多重化の出力が既定でそこに保存されます。"
+    "新建或打开后，各步默认存到这里。": [
+      "Once created or opened, every step saves its files here by default.",
+      "作成または開くと、各ステップのファイルは既定でここに保存されます。"
     ],
     "作品文件夹：{path}": [
       "Project folder: {path}",

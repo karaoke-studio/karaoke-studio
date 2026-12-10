@@ -28,7 +28,6 @@ from qfluentwidgets import (
     PrimaryPushButton,
     PushButton,
     RoundMenu,
-    SubtitleLabel,
     ToolButton,
     TransparentPushButton,
 )
@@ -86,6 +85,9 @@ def choose_output_dir(parent: QWidget | None, key: str, title: str, current: str
     return Path(chosen)
 
 
+DIALOG_WIDTH = 520
+
+
 class ProjectFolderCreateDialog(ModelessDialog):
     """新建作品文件夹：名称（预填视频标题）+ 新建位置。"""
 
@@ -93,29 +95,32 @@ class ProjectFolderCreateDialog(ModelessDialog):
         super().__init__(parent)
         self._folder = folder
         self.created_path: Path | None = None
-        self.setMinimumWidth(520)
+        self.setFixedWidth(DIALOG_WIDTH)
         bind_text(self.setWindowTitle, CONTEXT, "新建作品文件夹")
+        if parent is not None:
+            self.setWindowIcon(parent.window().windowIcon())
 
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(24, 20, 24, 18)
-        layout.setSpacing(10)
+        layout.setContentsMargins(24, 20, 24, 20)
+        layout.setSpacing(0)
 
-        heading = SubtitleLabel(self)
-        bind_text(heading.setText, CONTEXT, "新建作品文件夹")
-        layout.addWidget(heading)
+        def field(caption_text: str, widget_or_layout) -> None:
+            label = BodyLabel(self)
+            bind_text(label.setText, CONTEXT, caption_text)
+            layout.addWidget(label)
+            layout.addSpacing(6)
+            if isinstance(widget_or_layout, QWidget):
+                layout.addWidget(widget_or_layout)
+            else:
+                layout.addLayout(widget_or_layout)
 
-        name_label = BodyLabel(self)
-        bind_text(name_label.setText, CONTEXT, "文件夹名称")
-        layout.addWidget(name_label)
         self.name_edit = LineEdit(self)
         self.name_edit.setText(sanitize_folder_name(suggested_name))
         bind_text(self.name_edit.setPlaceholderText, CONTEXT, "例如歌曲名")
         self.name_edit.setClearButtonEnabled(True)
-        layout.addWidget(self.name_edit)
+        field("文件夹名称", self.name_edit)
+        layout.addSpacing(16)
 
-        location_label = BodyLabel(self)
-        bind_text(location_label.setText, CONTEXT, "新建位置")
-        layout.addWidget(location_label)
         location_row = QHBoxLayout()
         location_row.setSpacing(8)
         self.location_edit = LineEdit(self)
@@ -125,18 +130,18 @@ class ProjectFolderCreateDialog(ModelessDialog):
         bind_text(browse.setText, CONTEXT, "浏览…")
         browse.clicked.connect(self._browse_location)
         location_row.addWidget(browse, 0)
-        layout.addLayout(location_row)
+        field("新建位置", location_row)
+        layout.addSpacing(8)
 
+        # 完整路径常常很长：只占一行，从中间省略，悬停看全路径。
         self.preview_label = CaptionLabel(self)
-        self.preview_label.setWordWrap(True)
+        self.preview_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         layout.addWidget(self.preview_label)
+        self._preview_path = ""
 
-        hint = CaptionLabel(self)
-        hint.setWordWrap(True)
-        bind_text(hint.setText, CONTEXT, "之后各步的打开和保存都会默认在这个文件夹里。新建位置会被记住，也可以在全局设置里修改。")
-        layout.addWidget(hint)
-
+        layout.addSpacing(20)
         buttons = QHBoxLayout()
+        buttons.setSpacing(8)
         buttons.addStretch(1)
         self.create_button = PrimaryPushButton(self)
         bind_text(self.create_button.setText, CONTEXT, "新建")
@@ -146,7 +151,6 @@ class ProjectFolderCreateDialog(ModelessDialog):
         cancel.clicked.connect(self.reject)
         buttons.addWidget(self.create_button)
         buttons.addWidget(cancel)
-        layout.addSpacing(6)
         layout.addLayout(buttons)
 
         self.name_edit.textChanged.connect(self._refresh_preview)
@@ -166,10 +170,24 @@ class ProjectFolderCreateDialog(ModelessDialog):
         name = sanitize_folder_name(self.name_edit.text())
         location = self.location_edit.text().strip()
         self.create_button.setEnabled(bool(name and location))
-        if name and location:
-            self.preview_label.setText(_t("将创建：{path}", path=str(Path(location) / name)))
-        else:
+        self._preview_path = str(Path(location) / name) if name and location else ""
+        self._elide_preview()
+
+    def _elide_preview(self) -> None:
+        if not self._preview_path:
             self.preview_label.setText("")
+            self.preview_label.setToolTip("")
+            return
+        prefix = _t("将创建：{path}", path="")
+        metrics = self.preview_label.fontMetrics()
+        available = max(80, self.width() - 48 - metrics.horizontalAdvance(prefix) - 4)
+        shown = metrics.elidedText(self._preview_path, Qt.TextElideMode.ElideMiddle, available)
+        self.preview_label.setText(_t("将创建：{path}", path=shown))
+        self.preview_label.setToolTip(self._preview_path)
+
+    def resizeEvent(self, event) -> None:  # noqa: N802
+        super().resizeEvent(event)
+        self._elide_preview()
 
     def _create(self) -> None:
         name = self.name_edit.text()
@@ -334,7 +352,7 @@ class ProjectFolderPanel(QWidget):
         active = self._folder.active_dir()
         if active is None:
             self.name_label.setText(_t("未设置作品文件夹"))
-            self.path_label.setText(_t("各步按原来的位置打开和保存。新建或打开一个文件夹后，下载、音视频处理、打轴、字幕视频和混流都会默认放在里面。"))
+            self.path_label.setText(_t("新建或打开后，各步默认存到这里。"))
             self.path_label.setToolTip("")
         else:
             self.name_label.setText(active.name or str(active))
