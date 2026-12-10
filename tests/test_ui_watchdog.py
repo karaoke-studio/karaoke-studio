@@ -6,6 +6,7 @@ from pathlib import Path
 
 import pytest
 
+from krok_helper import ui_watchdog
 from krok_helper.ui_watchdog import UiWatchdog, _BreadcrumbHandler, install_ui_watchdog
 
 
@@ -74,6 +75,43 @@ def test_thread_writes_hang_file_with_breadcrumbs(tmp_path: Path) -> None:
     assert "recent log records" in text
     assert "导出开始 project.yurika" in text
     assert "python thread stacks" in text
+
+
+def test_breadcrumbs_are_redacted_like_the_main_log(tmp_path: Path) -> None:
+    """Hang snapshots ship inside the diagnostics bundle, so no credentials."""
+    watchdog = _watchdog(tmp_path)
+    handler = _BreadcrumbHandler(watchdog.breadcrumb)
+    logger = logging.getLogger("test.ui_watchdog.redact")
+    logger.setLevel(logging.INFO)
+    logger.addHandler(handler)
+    try:
+        logger.info(
+            "GET http://user:secret@proxy:8080/x?access_token=tok123 cookie: SESSDATA=abc"
+        )
+    finally:
+        logger.removeHandler(handler)
+
+    crumb = list(watchdog._crumbs)[-1]
+    for leaked in ("secret", "tok123", "SESSDATA=abc"):
+        assert leaked not in crumb
+    assert "http://***:***@proxy:8080" in crumb
+
+
+def test_dump_keeps_only_the_newest_hang_files(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setattr(ui_watchdog, "HANG_FILE_LIMIT", 3)
+    for index in range(5):
+        (tmp_path / f"hang-20260101-00000{index}-aaaaaa-20260101-000000.log").write_text("old")
+    keep = tmp_path / "lin-k-lyrics.log"
+    keep.write_text("log")
+
+    _watchdog(tmp_path)._dump(9.0)
+
+    files = sorted(path.name for path in tmp_path.glob("hang-*.log"))
+    assert len(files) == 3
+    # The two oldest go; the snapshot that was just written is never pruned.
+    assert files[0].startswith("hang-20260101-000003")
+    assert not files[-1].startswith("hang-20260101")
+    assert keep.read_text() == "log"
 
 
 def test_stop_is_idempotent(tmp_path: Path) -> None:

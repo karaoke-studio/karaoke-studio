@@ -32,6 +32,16 @@ def _fixture(tmp_path: Path, monkeypatch) -> tuple[Path, Path]:
                 "ffmpeg_dir": r"C:\Users\alice\bin",
                 "video_download_cookie_path": "secret-cookie.txt",
                 "updater": {"proxy_manual_url": "http://user:pass@proxy"},
+                "subtitle_render": {
+                    "output": {
+                        "gpu_preview_enabled": False,
+                        "gpu_export_enabled": True,
+                        "codec": "h264",
+                        "custom_directory": r"C:\Users\alice\Videos",
+                        "name_template": "{project}",
+                    },
+                    "app_default_style": {"font": "secret-font"},
+                },
             }
         ),
         encoding="utf-8",
@@ -87,6 +97,13 @@ def test_bundle_contains_mandatory_items_and_records_errors(
         assert "alice" not in settings["ffmpeg_dir"]
         assert settings["ffmpeg_dir"].startswith("%USERPROFILE%")
 
+        assert settings["subtitle_render.output"] == {
+            "gpu_preview_enabled": False,
+            "gpu_export_enabled": True,
+            "codec": "h264",
+        }
+        assert "subtitle_render" not in settings
+
         report = archive.read("report.txt").decode("utf-8")
         assert "Lin-K Lyrics 诊断包" in report
         assert "boom" in report
@@ -103,6 +120,29 @@ def test_missing_startup_trace_is_recorded_not_raised(
     with zipfile.ZipFile(result.path) as archive:
         errors = archive.read("collection-errors.txt").decode("utf-8")
     assert "startup-trace.log: not present" in errors
+
+
+def test_report_lists_only_files_that_were_bundled(
+    tmp_path: Path, monkeypatch
+) -> None:
+    log_dir, _settings = _fixture(tmp_path, monkeypatch)
+    (log_dir / "native-crash.log").unlink()
+    monkeypatch.setattr(bundle, "trace_path", lambda: tmp_path / "missing.log")
+
+    result = bundle.create_diagnostics_bundle(destination=tmp_path / "out")
+
+    with zipfile.ZipFile(result.path) as archive:
+        names = set(archive.namelist())
+        report = archive.read("report.txt").decode("utf-8")
+    listed = {
+        line.strip()[2:]
+        for line in report.splitlines()
+        if line.startswith("  - ")
+    }
+    assert "native-crash.log" not in listed
+    assert "startup-trace.log" not in listed
+    assert "logs/lin-k-lyrics.log" in listed
+    assert listed <= names
 
 
 def test_truncated_log_is_noted(tmp_path: Path, monkeypatch) -> None:

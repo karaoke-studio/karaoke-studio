@@ -573,6 +573,73 @@ def test_diagnostics_bundle_failure_shows_error_and_reenables_card(
     app.processEvents()
 
 
+def test_reopened_dialog_card_follows_a_running_bundle(monkeypatch, tmp_path) -> None:
+    import threading
+    from types import SimpleNamespace
+
+    from PyQt6.QtTest import QTest
+
+    from krok_helper import diagnostics_bundle
+
+    app = QApplication.instance() or QApplication([])
+    opened: list[settings_page.QDialog] = []
+    monkeypatch.setattr(settings_page, "ensure_updater_settings", lambda _settings: UpdaterSettings())
+
+    def capture_dialog(dialog: settings_page.QDialog) -> int:
+        opened.append(dialog)
+        dialog.show()
+        app.processEvents()
+        return 0
+
+    monkeypatch.setattr(settings_page.ModelessDialog, "exec", capture_dialog)
+    messages: list[str] = []
+    monkeypatch.setattr(settings_page, "show_fluent_info", lambda _parent, message: messages.append(str(message)))
+    monkeypatch.setattr(settings_page, "show_fluent_error", lambda _parent, message: messages.append(str(message)))
+    monkeypatch.setattr(settings_page.QDesktopServices, "openUrl", lambda _url: True)
+    release = threading.Event()
+    bundle_path = tmp_path / "bundle.zip"
+
+    def slow_bundle(**_kwargs):
+        release.wait(5)
+        return SimpleNamespace(path=bundle_path)
+
+    monkeypatch.setattr(diagnostics_bundle, "create_diagnostics_bundle", slow_bundle)
+
+    def bundle_card(dialog):
+        return next(
+            item
+            for item in dialog.findChildren(settings_page.PushSettingCard)
+            if item.titleLabel.text() in {"诊断信息", "Diagnostic information", "診断情報"}
+        )
+
+    host = _SettingsHost()
+    dialogs = settings_page.SettingsDialogs(host=host, parent=host)
+    try:
+        dialogs.open_global_settings()
+        bundle_card(opened[-1]).button.click()
+        assert not bundle_card(opened[-1]).isEnabled()
+        opened[-1].close()
+        app.processEvents()
+
+        # 打包还在跑时重新打开全局设置：新按钮同样不可点，完成后恢复。
+        dialogs.open_global_settings()
+        card = bundle_card(opened[-1])
+        assert not card.isEnabled()
+        release.set()
+        for _ in range(300):
+            QTest.qWait(10)
+            if messages:
+                break
+        assert messages and "bundle.zip" in messages[0]
+        assert card.isEnabled()
+    finally:
+        release.set()
+        for dialog in opened:
+            dialog.close()
+        host.close()
+        app.processEvents()
+
+
 def test_diagnostics_messages_skip_deleted_parent(qapp) -> None:
     from PyQt6 import sip
 

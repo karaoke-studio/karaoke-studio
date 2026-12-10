@@ -32,7 +32,11 @@ from pathlib import Path
 from typing import Callable
 
 from krok_helper.config import APP_VERSION
-from krok_helper.logging_config import get_active_log_dir, get_session_id
+from krok_helper.logging_config import (
+    _redact_sensitive_text,
+    get_active_log_dir,
+    get_session_id,
+)
 
 __all__ = ["UiWatchdog", "install_ui_watchdog"]
 
@@ -44,6 +48,9 @@ CHECK_INTERVAL_SECONDS = 0.5
 WALL_GAP_SECONDS = 5.0
 BREADCRUMB_LIMIT = 64
 BREADCRUMB_TEXT_LIMIT = 300
+#: 日志目录里最多保留的卡死快照数。GUI 线程上合法的长任务也会落快照，
+#: 不设上限的话会随使用时长无限累积。
+HANG_FILE_LIMIT = 20
 
 
 class _BreadcrumbHandler(logging.Handler):
@@ -133,7 +140,8 @@ class UiWatchdog:
         self._wall = time.time()
 
     def breadcrumb(self, line: str) -> None:
-        text = " ".join(str(line).split())
+        # 快照会随诊断包外发，必须与主日志的 ``_SafeFormatter`` 同口径脱敏。
+        text = _redact_sensitive_text(" ".join(str(line).split()))
         if len(text) > BREADCRUMB_TEXT_LIMIT:
             text = text[: BREADCRUMB_TEXT_LIMIT - 1] + "…"
         with self._lock:
@@ -201,6 +209,24 @@ class UiWatchdog:
             try:
                 log.exception("写入卡死日志失败: %s", path)
             except Exception:
+                pass
+        self._prune_hang_files()
+
+    def _prune_hang_files(self) -> None:
+        """Keep only the newest ``HANG_FILE_LIMIT`` snapshots in the log dir.
+
+        File names start with the session id, which starts with the launch
+        timestamp, so name order is chronological across sessions.
+        """
+
+        try:
+            files = sorted(self._log_dir.glob("hang-*.log"))
+        except OSError:
+            return
+        for stale in files[: max(0, len(files) - HANG_FILE_LIMIT)]:
+            try:
+                stale.unlink()
+            except OSError:
                 pass
 
 

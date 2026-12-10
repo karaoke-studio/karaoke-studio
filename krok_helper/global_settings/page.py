@@ -1194,6 +1194,11 @@ class SettingsDialogs(QObject):
             task.start()
 
         bundle_card.clicked.connect(generate_diagnostics_bundle)
+        if self._diagnostics_task is not None and self._diagnostics_task.isRunning():
+            # 上一次打开的对话框里开始的打包还在跑：新卡片接管忙碌状态，
+            # 完成回调会把它恢复可用，而不是让按钮看起来可点却没反应。
+            self._diagnostics_card = bundle_card
+            self._set_diagnostics_bundle_busy(True)
 
         # 统一在卡片全部装配完后计算换行高度（右侧控件宽度需参与文字列宽）。
         # 先用估算卡宽算一次，对话框显示后再用真实卡宽精调。两张状态卡的文本

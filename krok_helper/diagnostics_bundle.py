@@ -70,6 +70,25 @@ _SAFE_SETTING_KEYS = (
     "window_fullscreen",
 )
 
+# 字幕渲染的本机导出/预览偏好（``subtitle_render.output``）。渲染问题最需要
+# GPU 开关、编码器与格式这几项；目录与文件名模板不带。
+_SAFE_SUBTITLE_OUTPUT_KEYS = (
+    "gpu_preview_enabled",
+    "gpu_preview_default_version",
+    "gpu_export_enabled",
+    "gpu_export_default_version",
+    "preview_quality",
+    "encoder_mode",
+    "codec",
+    "preset",
+    "crf",
+    "bitrate_mbps",
+    "encoding_parallelism",
+    "rgb_composite",
+    "low_priority_export",
+    "output_format",
+)
+
 
 @dataclass
 class BundleResult:
@@ -210,11 +229,20 @@ def collect_settings(errors: list[str]) -> dict[str, Any]:
     if not isinstance(raw, dict):
         errors.append(f"settings: unexpected payload: {type(raw).__name__}")
         return {}
-    return {
+    settings = {
         key: _sanitize_value(raw[key])
         for key in _SAFE_SETTING_KEYS
         if key in raw
     }
+    subtitle = raw.get("subtitle_render")
+    output = subtitle.get("output") if isinstance(subtitle, dict) else None
+    if isinstance(output, dict):
+        settings["subtitle_render.output"] = {
+            key: _sanitize_value(output[key])
+            for key in _SAFE_SUBTITLE_OUTPUT_KEYS
+            if key in output
+        }
+    return settings
 
 
 def _read_tail(path: Path, limit: int) -> bytes:
@@ -300,11 +328,12 @@ def _add_file(
     source: Path,
     *,
     tail: int | None = None,
-) -> None:
+) -> bool:
+    """Add ``source`` as ``arcname``; return whether it ended up in the zip."""
     try:
         if not source.is_file():
             notes.append(f"{arcname}: not present: {source}")
-            return
+            return False
         with source.open("rb") as handle:
             if tail is not None:
                 handle.seek(0, os.SEEK_END)
@@ -313,8 +342,10 @@ def _add_file(
                     handle.seek(size - tail)
                     notes.append(f"{arcname}: 仅保留最后 {_format_bytes(tail)}")
             archive.writestr(arcname, handle.read())
+        return True
     except Exception as exc:  # noqa: BLE001
         errors.append(f"{arcname}: {type(exc).__name__}: {exc}")
+        return False
 
 
 def _create_zip(
@@ -335,32 +366,23 @@ def _create_zip(
     log_dir = get_active_log_dir()
     log_files = sorted(log_dir.glob("lin-k-lyrics.log*"))
     hang_files = sorted(log_dir.glob("hang-*.log"))[-MAX_HANG_FILES:]
-    included = [f"logs/{item.name}" for item in log_files]
-    included += ["native-crash.log", "startup-trace.log"]
-    included += [f"hang/{item.name}" for item in hang_files]
-    included += ["system.json", "settings.json", "report.txt", "collection-errors.txt"]
+    sources: list[tuple[str, Path, int | None]] = [
+        (f"logs/{item.name}", item, LOG_TAIL_BYTES) for item in log_files
+    ]
+    sources.append(("native-crash.log", log_dir / "native-crash.log", LOG_TAIL_BYTES))
+    sources += [(f"hang/{item.name}", item, None) for item in hang_files]
+    trace = _safe(errors, "startup-trace.log", trace_path, None)
+    if trace is not None:
+        sources.append(("startup-trace.log", Path(trace), None))
 
     with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as archive:
-        for item in log_files:
-            _add_file(
-                archive,
-                errors,
-                notes,
-                f"logs/{item.name}",
-                item,
-                tail=LOG_TAIL_BYTES,
-            )
-        _add_file(
-            archive,
-            errors,
-            notes,
-            "native-crash.log",
-            log_dir / "native-crash.log",
-            tail=LOG_TAIL_BYTES,
-        )
-        for item in hang_files:
-            _add_file(archive, errors, notes, f"hang/{item.name}", item)
-        _add_file(archive, errors, notes, "startup-trace.log", trace_path())
+        # 「包含文件」只列真正写进 zip 的条目；缺失或读失败的已进 notes/errors。
+        included = [
+            arcname
+            for arcname, source, tail in sources
+            if _add_file(archive, errors, notes, arcname, source, tail=tail)
+        ]
+        included += ["system.json", "settings.json", "report.txt", "collection-errors.txt"]
 
         system = _safe(
             errors,
