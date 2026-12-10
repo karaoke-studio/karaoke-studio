@@ -23,6 +23,9 @@ set "PYQT6_BINDING_VERSION=6.11.0"
 set "PYQT6_QT_VERSION=6.11.0"
 set "IS_CI="
 if defined CI set "IS_CI=1"
+set "UPDATER_LOG=build\updater-build.log"
+set "UPDATER_RC=build\updater-build.rc"
+if "%~1"==":build_updater_bg" goto build_updater_bg
 
 echo Checking Python...
 where %PYTHON_BIN% >nul 2>&1
@@ -32,36 +35,32 @@ if errorlevel 1 (
     exit /b 1
 )
 
-call :ensure_pkg PyInstaller pyinstaller || exit /b 1
-
-rem Updater v2 的 HDiffPatch Python 扩展（构建期装进 Updater.exe，不进主程序）。
-call :ensure_pkg hdiffpatch hdiffpatch==2.6.0 || exit /b 1
+rem 构建依赖一次装齐（逐个 pip install 在 CI 上要 80 多秒）；装有 uv 时用 uv 并行安装。
+rem hdiffpatch 是 Updater v2 的 HDiffPatch Python 扩展（构建期装进 Updater.exe，不进主程序）。
+echo Installing build dependencies...
+set "PIP_INSTALL=%PYTHON_BIN% -m pip install"
+where uv >nul 2>&1
+if not errorlevel 1 set "PIP_INSTALL=uv pip install --python %PYTHON_BIN%"
+%PIP_INSTALL% pyinstaller hdiffpatch==2.6.0 "PyQt6==%PYQT6_BINDING_VERSION%" "PyQt6-Qt6==%PYQT6_QT_VERSION%" "PyQt6-WebEngine==6.11.0" "PyQt6-WebEngine-Qt6==6.11.0" fonttools PyQt6-Fluent-Widgets "yt-dlp[default]" requests segno==1.6.6 psutil sounddevice soundfile pedalboard numpy pillow pykakasi jaconv pyphen sudachipy sudachidict_small jieba pypinyin
+if errorlevel 1 (
+    echo Failed to install build dependencies.
+    if not defined IS_CI pause
+    exit /b 1
+)
 call :ensure_pyqt6 || exit /b 1
-call :ensure_pkg fontTools fonttools || exit /b 1
-call :ensure_pkg qfluentwidgets "PyQt6-Fluent-Widgets" || exit /b 1
-%PYTHON_BIN% -m pip install "PyQt6==%PYQT6_BINDING_VERSION%" "PyQt6-Qt6==%PYQT6_QT_VERSION%" "PyQt6-WebEngine==6.11.0" "PyQt6-WebEngine-Qt6==6.11.0" || exit /b 1
-%PYTHON_BIN% -m pip install "yt-dlp[default]" || exit /b 1
 %PYTHON_BIN% scripts\fetch_deno.py || exit /b 1
-call :ensure_pkg requests requests || exit /b 1
-call :ensure_pkg segno segno==1.6.6 || exit /b 1
-call :ensure_pkg psutil psutil || exit /b 1
-call :ensure_pkg sounddevice sounddevice || exit /b 1
-call :ensure_pkg soundfile soundfile || exit /b 1
-call :ensure_pkg pedalboard pedalboard || exit /b 1
-call :ensure_pkg numpy numpy || exit /b 1
-call :ensure_pkg PIL pillow || exit /b 1
-call :ensure_pkg pykakasi pykakasi || exit /b 1
-call :ensure_pkg jaconv jaconv || exit /b 1
-call :ensure_pkg pyphen pyphen || exit /b 1
-call :ensure_pkg sudachipy sudachipy || exit /b 1
-call :ensure_pkg sudachidict_small sudachidict_small || exit /b 1
-call :ensure_pkg jieba jieba || exit /b 1
-call :ensure_pkg pypinyin pypinyin || exit /b 1
 REM 刻意不安装/收集 winrt：工作台选择 Sudachi 作为日语注音引擎
 REM （与 SUG main 变体的 WinRT IME 互为平替，见 ruby_analyzer 回退链）。
 
 echo Checking bundled SUG source path...
 %PYTHON_BIN% -c "import sys; from pathlib import Path; src=Path(r'%SUG_SRC%').resolve(); sys.path.insert(0, str(src)); import strange_uta_game; actual=Path(strange_uta_game.__file__).resolve(); expected=src/'strange_uta_game'/'__init__.py'; print('  strange_uta_game:', actual); raise SystemExit(0 if actual == expected else f'Expected {expected}, got {actual}')" || exit /b 1
+
+rem Updater.exe 与 Skia 编译互不依赖：先在后台打包，下面改 SUG VARIANT 之前等它结束
+rem （Updater 也收集 strange_uta_game，必须在原 VARIANT 下完成分析）。
+echo Building GUI Updater.exe in the background (log: %UPDATER_LOG%)...
+if not exist build mkdir build
+if exist "%UPDATER_RC%" del /q "%UPDATER_RC%"
+start "" /b cmd /c ""%~f0" :build_updater_bg"
 
 REM Skia 渲染器使用的 aqt Qt SDK（与 PyQt6 同版本，含 qtdeclarative）。
 echo Preparing Qt SDK for native subtitle renderers...
@@ -88,15 +87,6 @@ if errorlevel 1 (
     exit /b 1
 )
 
-echo Building GUI Updater.exe...
-%PYTHON_BIN% krok_helper\updater_app\build_updater.py
-if errorlevel 1 (
-    echo.
-    echo Updater build failed.
-    if not defined IS_CI pause
-    exit /b 1
-)
-
 echo Fetching aria2c (bundled multi-connection downloader for Bilibili)...
 %PYTHON_BIN% scripts\fetch_aria2.py
 if errorlevel 1 (
@@ -111,6 +101,22 @@ if not exist "%WORK_PATH%" mkdir "%WORK_PATH%"
 if not exist "%SPEC_PATH%" mkdir "%SPEC_PATH%"
 powershell -NoProfile -ExecutionPolicy Bypass -Command ^
     "Get-ChildItem -LiteralPath '%SPEC_PATH%' -Filter '*.spec' -File -ErrorAction SilentlyContinue | Remove-Item -Force"
+
+echo Waiting for the background Updater.exe build...
+:wait_updater
+if exist "%UPDATER_RC%" goto updater_finished
+ping -n 2 127.0.0.1 >nul
+goto wait_updater
+:updater_finished
+set "UPDATER_EXIT="
+set /p UPDATER_EXIT=<"%UPDATER_RC%"
+type "%UPDATER_LOG%"
+if not "%UPDATER_EXIT%"=="0" (
+    echo.
+    echo Updater build failed.
+    if not defined IS_CI pause
+    exit /b 1
+)
 
 echo Setting SUG package variant to noWinIME for this build...
 copy /Y "%SUG_PACKAGE%\__version__.py" "%SUG_PACKAGE%\__version__.py.bak" >nul
@@ -561,16 +567,8 @@ if errorlevel 1 (
 )
 exit /b 0
 
-:ensure_pkg
-echo Checking %~1...
-%PYTHON_BIN% -c "import %~1" >nul 2>&1
-if errorlevel 1 (
-    echo %~1 not found, installing %~2...
-    %PYTHON_BIN% -m pip install %~2
-    if errorlevel 1 (
-        echo Failed to install %~2.
-        if not defined IS_CI pause
-        exit /b 1
-    )
-)
+:build_updater_bg
+%PYTHON_BIN% krok_helper\updater_app\build_updater.py >"%UPDATER_LOG%" 2>&1
+>"%UPDATER_RC%.tmp" echo %errorlevel%
+move /y "%UPDATER_RC%.tmp" "%UPDATER_RC%" >nul
 exit /b 0

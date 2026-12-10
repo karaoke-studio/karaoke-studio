@@ -72,21 +72,15 @@ jobs:
         with:
           python-version: "3.12"
 
-      # PySide6 本身无代码引用（宿主/SUG 均不 import，build_windows.bat 也
-      # --exclude-module PySide6，装不装都不进包），但 build_parts 的 runtime
-      # 复用闸对构建环境 pip freeze 计指纹且 FREEZE_EXCLUDES 未排除它，
-      # 历版 freeze_hash 都含 PySide6——现在移除会让下个版本指纹必翻转、
-      # runtime 必重打，全量更新用户多下一次 runtime zip。等某次发版本就
-      # 要改 runtime 内容（依赖真变/收集规则调整）时顺带移除。
+      # 构建依赖由 build_windows.bat 一次装齐；这里只装 uv（bat 检测到就用它并行安装）
+      # 和 Skia 构建要用的 cmake/ninja（以前随 ensure_qt_sdk.ps1 装 Qt 时顺带装上，
+      # Qt SDK 命中缓存后那一步会跳过）。
       - name: Install dependencies
         if: inputs.reuse_windows_run_id == ''
         shell: powershell
         run: |
-          python -m pip install --upgrade pip
-          python -m pip install pyinstaller PySide6
-          # Skia 构建要用 cmake；以前随 ensure_qt_sdk.ps1 安装 Qt 时顺带装上，
-          # Qt SDK 命中缓存后那一步会跳过，所以在这里显式安装。
-          python -m pip install cmake ninja
+          python -m pip install uv
+          uv pip install --python python cmake ninja
 
       # all-in-one 发布只保留完整 zip + v2 清单/delta。构建 delta 需要上一版
       # 完整 zip 与（存在时的）v2 清单/签名；首个 v2 版本没有上一版 v2 清单，
@@ -119,7 +113,10 @@ jobs:
         if: inputs.reuse_windows_run_id == ''
         uses: actions/cache/restore@v4
         with:
-          path: ~/.cache/krok-helper/skia-deps
+          # LLVM 安装包已解压到 tools/llvm，只有 clang-cl 缺失时才会用到，不进缓存。
+          path: |
+            ~/.cache/krok-helper/skia-deps
+            !~/.cache/krok-helper/skia-deps/downloads/LLVM-*.exe
           key: skia-m150-windows-x64-${{ hashFiles('native/subtitle_renderer/skia.lock.json', 'scripts/skia_build/configuration.py') }}
 
       # Skia sidecar 链接的 aqt Qt SDK：命中时 ensure_qt_sdk.ps1 检测到 Qt Quick 已在就跳过下载。
@@ -214,7 +211,9 @@ jobs:
         if: inputs.reuse_windows_run_id == '' && github.ref == 'refs/heads/main' && steps.skia-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
-          path: ~/.cache/krok-helper/skia-deps
+          path: |
+            ~/.cache/krok-helper/skia-deps
+            !~/.cache/krok-helper/skia-deps/downloads/LLVM-*.exe
           key: ${{ steps.skia-cache.outputs.cache-primary-key }}
 
       - name: Save Qt SDK for the Skia sidecar
