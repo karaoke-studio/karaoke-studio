@@ -77,6 +77,7 @@ from .api import (
     Partition,
     SeasonSection,
     StaffConfig,
+    StaffRule,
     Topic,
 )
 from .autoscroll import enable_middle_button_scrolling
@@ -1109,7 +1110,7 @@ class BilibiliPublishPage(QWidget):
                 sections = []
             avatar = _fetch(session, account.face + AVATAR_SUFFIX) if account.face else b""
             return _Metadata(account, api.partitions(pre), sections, api.schedule_window(pre), avatar,
-                             api.human_types(pre), StaffConfig.from_pre(pre))
+                             api.human_types(pre), api.staff_config(pre))
 
         def failed(message: str) -> None:
             if generation != self._state_generation:
@@ -1590,6 +1591,7 @@ class BilibiliPublishPage(QWidget):
     def _set_topic(self, topic: Topic | None) -> None:
         self._topic = topic
         self._render_topic()
+        self._render_staff()  # an activity may open joint submissions for this archive
 
     def _render_topic(self) -> None:
         topic = self._topic
@@ -1611,11 +1613,15 @@ class BilibiliPublishPage(QWidget):
             return
         tid = self._current_tid()
         title = self.title_edit.text().strip()
+        config = self._staff_config()
         dialog = TopicPickerDialog(
             self, current=self._topic,
             recommend=lambda: CreatorApi(self._session()).recommend_topics(tid, title),
             search=lambda keyword: CreatorApi(self._session()).search_topics(keyword),
             run=self._run,
+            # Only worth marking when the account needs an activity for joint submissions.
+            staff_unlocks=(lambda topic: config.unlocks(tid, topic.mission_id))
+            if config is not None and config.may_unlock and self._editing is None else None,
         )
         if dialog.exec():
             self._set_topic(dialog.result_topic)
@@ -1626,31 +1632,63 @@ class BilibiliPublishPage(QWidget):
     def _staff_config(self) -> StaffConfig | None:
         return self._metadata.staff if self._metadata is not None else None
 
+    def _staff_rule(self) -> StaffRule | None:
+        """The joint submission the form's partition and activity allow; ``None`` for none."""
+
+        config = self._staff_config()
+        if config is None:
+            return None
+        topic = self._topic
+        return config.rule_for(self._current_tid(), topic.mission_id if topic is not None else 0)
+
     def _staff_titles(self) -> tuple[str, ...]:
+        rule = self._staff_rule()
+        if rule is not None:
+            return rule.titles
         config = self._staff_config()
         return config.titles_for(self._current_tid()) if config is not None else ()
+
+    def _staff_blocker(self) -> str:
+        """Why the collaborators added cannot be submitted as they stand; empty when they can."""
+
+        if self._editing is not None or not self._staff:
+            return ""
+        rule = self._staff_rule()
+        if rule is None:
+            return _t("所选分区或活动不支持联合投稿，请换成带「可联合投稿」标记的活动，或移除合作成员。")
+        if len(self._staff) > rule.max_staff:
+            return _t("合作成员不能超过 {limit} 位。", limit=rule.max_staff)
+        return ""
 
     def _render_staff(self) -> None:
         if not hasattr(self, "staff_row"):
             return  # partition and copyright signals fire while the cards are still being built
         config = self._staff_config()
+        rule = self._staff_rule()
         reprint = self._copyright() == COPYRIGHT_REPRINT
         if config is None:
             hint = _t("登录后显示联合投稿资格")
         elif reprint:
             hint = _t("联合投稿仅支持自制稿件。")
-        elif not config.allowed:
-            hint = config.notice or _t("当前账号暂时不能发起联合投稿（需要权益等级 Lv3 或参与指定活动）。")
-        else:
+        elif rule is not None:
             hint = _t("已添加 {count}/{limit} 位，对方在 B 站确认后显示。", count=len(self._staff),
-                      limit=config.max_staff)
+                      limit=rule.max_staff)
+            if rule.via_activity:
+                hint = f"{hint} {_t('本稿件通过所选活动获得联合投稿资格。')}"
             if config.notice:
                 hint = f"{hint} {config.notice}"
+        elif self._staff:
+            hint = self._staff_blocker()
+        elif config.may_unlock:
+            hint = _t("在「话题」中选择带「可联合投稿」标记的活动后，可以为本稿件添加合作成员。")
+            if config.notice:
+                hint = f"{hint} {config.notice}"
+        else:
+            hint = config.notice or _t("当前账号暂时不能发起联合投稿（需要权益等级 Lv3 或参与指定活动）。")
         if self.staff_row.hint_label is not None:
             self.staff_row.hint_label.setText(hint)
-        full = config is not None and len(self._staff) >= config.max_staff
-        self.staff_add_button.setEnabled(config is not None and config.allowed and not reprint and not full
-                                         and not self.is_busy())
+        full = rule is not None and len(self._staff) >= rule.max_staff
+        self.staff_add_button.setEnabled(rule is not None and not reprint and not full and not self.is_busy())
         for row in self._staff_rows:
             self.staff_list_layout.removeWidget(row)
             row.deleteLater()
@@ -1666,8 +1704,8 @@ class BilibiliPublishPage(QWidget):
         self.staff_list.setVisible(self._editing is None and bool(self._staff))
 
     def _add_staff(self) -> None:
-        config = self._staff_config()
-        if self.is_busy() or config is None or not config.allowed:
+        rule = self._staff_rule()
+        if self.is_busy() or rule is None:
             return
         dialog = StaffPickerDialog(
             self, titles=self._staff_titles(),
@@ -1677,7 +1715,7 @@ class BilibiliPublishPage(QWidget):
         )
         if dialog.exec() and dialog.result_member is not None:
             member = dialog.result_member
-            if all(existing.mid != member.mid for existing in self._staff) and len(self._staff) < config.max_staff:
+            if all(existing.mid != member.mid for existing in self._staff) and len(self._staff) < rule.max_staff:
                 self._staff.append(member)
                 if dialog.result_face:
                     self._staff_faces[member.mid] = dialog.result_face
@@ -2175,6 +2213,10 @@ class BilibiliPublishPage(QWidget):
             check_plan(plan)
         except Exception as exc:  # noqa: BLE001 - shown to the user as is
             show_fluent_info(self, localized_processing_message(exc))
+            return
+        blocker = self._staff_blocker()
+        if blocker:
+            show_fluent_info(self, blocker)
             return
         if self._editing is None:
             changed = False

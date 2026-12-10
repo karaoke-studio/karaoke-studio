@@ -94,6 +94,23 @@ def check_plan(plan: PublishPlan) -> None:
     probe.validate(plan.schedule)
 
 
+def check_staff_rule(api: CreatorApi, draft: ArchiveDraft) -> None:
+    """Ask Bilibili afresh whether this joint submission is still open, before anything is sent.
+
+    The activities that unlock joint submissions change over time, and the page may have
+    read them days ago: an activity that has since dropped out would reject the whole archive.
+    """
+
+    if draft.aid or not draft.staff_members:
+        return
+    rule = api.staff_config(strict=True).rule_for(draft.tid, draft.mission_id)
+    if rule is None:
+        raise DraftError(SourceMessage(
+            "B 站目前不允许本稿件发起联合投稿：所选活动可能已结束或不支持联合投稿。请换成支持的活动，或移除合作成员。"))
+    if len(draft.staff_members) > rule.max_staff:
+        raise DraftError(SourceMessage("合作成员不能超过 {limit} 位。", limit=rule.max_staff))
+
+
 def run_publish(
     api: CreatorApi,
     plan: PublishPlan,
@@ -104,6 +121,7 @@ def run_publish(
     cancel = cancel or threading.Event()
     report = progress or (lambda _progress: None)
     check_plan(plan)
+    check_staff_rule(api, plan.draft)
 
     uploads = [part for part in plan.parts if part.existing is None and part.uploaded is None]
     total = sum(part.size for part in uploads)

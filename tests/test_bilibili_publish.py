@@ -741,6 +741,88 @@ def test_staff_config_reads_qualification_and_roles_per_partition() -> None:
     assert not StaffConfig.from_pre({}).allowed
 
 
+# Shaped like an account with 74 followers on 2026-12-10: no qualification of its own, but
+# ``archive/white`` lets it join activities, and ``archive/pre`` lists which ones count.
+_STAFF_WHITE = {"staff_activity": [{"typeid": 22, "mission_ids": [12696]}]}
+
+
+def _activity_pre(*, type_mode: int = 0, **qualification):
+    pre = _staff_pre(rating=False, **qualification)
+    pre["myinfo"]["staff_qualification_v2"]["staff_auth"] = False
+    pre["type_mode"] = type_mode
+    pre["common_staff_conf"]["missions"] = [4071453, 4074897]
+    pre["staff_activity_conf"] = {"typelist": [
+        {"typeid": 31, "max_staff": 5, "titles": ["演唱", "混音"], "mission_ids": [4071453]}]}
+    return pre
+
+
+def test_an_activity_opens_joint_submissions_for_one_archive() -> None:
+    from krok_helper.bilibili_publish.api import StaffConfig, StaffRule
+
+    # New partition mode: one list of activities, and the general roles.
+    config = StaffConfig.from_pre(_activity_pre(type_mode=2), _STAFF_WHITE)
+    assert not config.allowed and config.may_unlock
+    assert config.rule_for(21, 0) is None and config.rule_for(21, 4076159) is None
+    assert config.rule_for(21, 4074897) == StaffRule(("参演", "混音", "曲绘"), 10, via_activity=True)
+
+    # Old partitions: each has its own activities, roles and limit.
+    old = StaffConfig.from_pre(_activity_pre(), _STAFF_WHITE)
+    assert old.rule_for(31, 4071453) == StaffRule(("演唱", "混音"), 5, via_activity=True)
+    assert old.rule_for(31, 4074897) is None and old.rule_for(28, 4071453) is None
+
+    # Not for accounts the upload page keeps off activities, banned ones, or a used-up month.
+    assert not StaffConfig.from_pre(_activity_pre(type_mode=2), {"staff_activity": []}).unlocks(21, 4074897)
+    assert not StaffConfig.from_pre(_activity_pre(type_mode=2)).may_unlock
+    assert not StaffConfig.from_pre(_activity_pre(type_mode=2, black=True), _STAFF_WHITE).unlocks(21, 4074897)
+    assert not StaffConfig.from_pre(_activity_pre(type_mode=2, cnt_remaining=0), _STAFF_WHITE).may_unlock
+
+    # A qualified account needs no activity; in the new mode it gets the general roles.
+    qualified = StaffConfig.from_pre(dict(_staff_pre(), type_mode=2), _STAFF_WHITE)
+    assert not qualified.may_unlock and qualified.rule_for(28, 0) == StaffRule(("参演", "混音", "曲绘"), 10)
+
+
+def test_staff_config_reads_white_and_survives_it_failing() -> None:
+    fake = FakeHttp()
+    fake.replies["/x/vupre/web/archive/pre"] = {"code": 0, "data": _activity_pre(type_mode=2)}
+    fake.replies["/x/vupre/web/archive/white"] = {"code": 0, "data": _STAFF_WHITE}
+    creator = CreatorApi(make_session(fake))
+    assert creator.staff_config().unlocks(21, 4074897)
+
+    fake.replies["/x/vupre/web/archive/white"] = {"code": -500, "message": "busy"}
+    assert not creator.staff_config().may_unlock  # the account's own qualification still stands
+    with pytest.raises(BilibiliApiError):
+        creator.staff_config(strict=True)
+
+
+def test_run_publish_asks_again_whether_the_activity_still_opens_joint_submissions(video, monkeypatch) -> None:
+    from krok_helper.bilibili_publish import upload as upload_module
+    from krok_helper.bilibili_publish.models import StaffMember
+
+    monkeypatch.setattr(upload_module, "choose_line", lambda _session: LINE)
+    fake = _publish_fake()
+    fake.replies["/x/vupre/web/archive/pre"] = {"code": 0, "data": _activity_pre(type_mode=2)}
+    fake.replies["/x/vupre/web/archive/white"] = {"code": 0, "data": _STAFF_WHITE}
+    creator = CreatorApi(make_session(fake))
+
+    def plan(mission_id: int, members: int = 1) -> PublishPlan:
+        draft = ArchiveDraft(title="歌", tid=21, tags=["a"], topic_id=1, topic_name="翻唱", mission_id=mission_id,
+                             staff_members=[StaffMember(100 + i, "混音") for i in range(members)])
+        return PublishPlan(draft=draft, parts=[PartSource("p", path=video)], cover_image=b"jpeg")
+
+    with pytest.raises(DraftError):
+        run_publish(creator, plan(4076159))  # the activity has dropped out of Bilibili's list since
+    assert not any(urlsplit(call["url"]).path in ("/preupload", "/x/vu/web/add/v3") for call in fake.calls)
+
+    outcome = run_publish(creator, plan(4074897))
+    assert outcome.result.bvid == "BV1new"
+    assert fake.calls[-1]["json"]["staffs"] == [{"title": "混音", "mid": 100}]
+
+    fake.calls.clear()
+    run_publish(creator, PublishPlan(draft=ArchiveDraft(title="歌", tid=21, tags=["a"]),
+                                     parts=[PartSource("p", path=video)], cover_image=b"jpeg"))
+    assert not any(urlsplit(call["url"]).path == "/x/vupre/web/archive/white" for call in fake.calls)
+
+
 def test_staff_search_marks_users_who_cannot_join() -> None:
     fake = FakeHttp()
     fake.replies["/x/web/staff/user/search"] = {"code": 0, "data": {"users": [

@@ -800,6 +800,7 @@
     "合作成员不能超过 {limit} 位。": ["No more than {limit} collaborators.", "共同制作者は {limit} 人までです。"],
     "请为合作成员「{name}」选择职能。": ["Choose a role for collaborator “{name}”.", "共同制作者「{name}」の担当を選んでください。"],
     "同一位合作成员只能添加一次。": ["Each collaborator can be added only once.", "同じ共同制作者は 1 回だけ追加できます。"],
-    "不能把自己添加为合作成员。": ["You can't add yourself as a collaborator.", "自分を共同制作者に追加することはできません。"]
+    "不能把自己添加为合作成员。": ["You can't add yourself as a collaborator.", "自分を共同制作者に追加することはできません。"],
+    "B 站目前不允许本稿件发起联合投稿：所选活动可能已结束或不支持联合投稿。请换成支持的活动，或移除合作成员。": ["Bilibili doesn't allow this upload to be a joint upload right now: the chosen event may have ended or doesn't support joint uploads. Pick a supported event, or remove the collaborators.", "Bilibili は現在この投稿の共同投稿を許可していません。選んだイベントが終了したか、共同投稿に対応していない可能性があります。対応するイベントを選ぶか、共同制作者を削除してください。"]
   }
 }

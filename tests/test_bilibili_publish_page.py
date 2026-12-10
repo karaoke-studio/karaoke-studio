@@ -1587,7 +1587,8 @@ def test_topic_choice_goes_into_the_plan_and_clears_with_the_form(page, monkeypa
     widget._on_metadata_loaded(_metadata())
 
     class FakePicker:
-        def __init__(self, _parent, *, current, recommend, search, run):
+        def __init__(self, _parent, *, current, recommend, search, run, staff_unlocks):
+            assert staff_unlocks is None  # the account can't start joint submissions at all
             self.result_topic = Topic(7, "卡拉OK挑战", mission_id=9, activity="有奖活动", activity_detail="赢奖品")
 
         def exec(self):
@@ -1813,6 +1814,110 @@ def test_collaborators_need_a_qualified_account_and_stay_out_of_edits(page) -> N
                                                    videos=[VideoPart("n1", "P1", cid=1)]), b"")
     assert not widget.staff_row.isVisibleTo(widget)
     assert widget._build_plan().draft.staff_members == []
+
+
+def _activity_metadata():
+    from krok_helper.bilibili_publish.api import StaffActivity, StaffConfig
+
+    metadata = _metadata()
+    metadata.staff = StaffConfig(allowed=False, remaining=6, notice="12月剩余联合投稿发起次数：6次",
+                                 max_staff=2, common_titles=("参演", "混音"), titles_by_tid={31: ("作曲", "混音")},
+                                 activity_gate=True,
+                                 activity_by_tid={31: StaffActivity(frozenset({4071453}), ("演唱", "混音"), 1)})
+    return metadata
+
+
+def test_an_activity_opens_collaborators_and_leaving_it_blocks_the_submission(page, tmp_path, monkeypatch) -> None:
+    from krok_helper.bilibili_publish.api import Topic
+    from krok_helper.bilibili_publish.models import StaffMember
+
+    widget, _calls = page
+    widget._on_metadata_loaded(_activity_metadata())
+    widget._select_partition(31)
+    assert not widget.staff_add_button.isEnabled()
+    assert widget.staff_row.hint_label.text() == (
+        "在「话题」中选择带「可联合投稿」标记的活动后，可以为本稿件添加合作成员。 12月剩余联合投稿发起次数：6次")
+
+    picked = {}
+
+    class FakeTopicPicker:
+        def __init__(self, _parent, *, current, recommend, search, run, staff_unlocks):
+            picked["unlocks"] = staff_unlocks
+            self.result_topic = Topic(8, "翻唱总动员", mission_id=4071453)
+
+        def exec(self):
+            return 1
+
+        def deleteLater(self):
+            pass
+
+    monkeypatch.setattr(page_module, "TopicPickerDialog", FakeTopicPicker)
+    widget._choose_topic()
+    assert picked["unlocks"](Topic(1, "翻唱挑战赛", mission_id=4071453))
+    assert not picked["unlocks"](Topic(2, "别的活动", mission_id=5))
+    assert widget.staff_add_button.isEnabled()
+    assert "本稿件通过所选活动获得联合投稿资格。" in widget.staff_row.hint_label.text()
+
+    offered = []
+
+    class FakeStaffPicker:
+        def __init__(self, _parent, *, titles, search, fetch_avatars, run, own_mid, taken):
+            offered.append(tuple(titles))
+            self.result_member = StaffMember(9, "演唱", "乙")
+            self.result_face = b""
+
+        def exec(self):
+            return 1
+
+        def deleteLater(self):
+            pass
+
+    monkeypatch.setattr(page_module, "StaffPickerDialog", FakeStaffPicker)
+    widget._add_staff()
+    assert offered == [("演唱", "混音")]  # the partition's roles for this activity
+    assert not widget.staff_add_button.isEnabled()  # this activity allows one collaborator
+
+    # Leaving the activity keeps the collaborator, but says why it can't go out and refuses to submit.
+    widget._set_topic(None)
+    blocker = "所选分区或活动不支持联合投稿，请换成带「可联合投稿」标记的活动，或移除合作成员。"
+    assert widget.staff_row.hint_label.text() == blocker
+    assert widget.staff_list.isVisibleTo(widget) and not widget.staff_add_button.isEnabled()
+    video = tmp_path / "a.mp4"
+    video.write_bytes(b"\0" * 10)
+    widget.add_videos([video])
+    widget.title_edit.setText("歌")
+    widget.tag_editor.set_tags(["a"])
+    widget._set_cover(_jpeg(1280, 720))
+    infos = []
+    launched = []
+    monkeypatch.setattr(page_module, "show_fluent_info", lambda _parent, text, **_kw: infos.append(text))
+    monkeypatch.setattr(widget, "_launch_publish", launched.append)
+    widget._start_publish()
+    assert infos == [blocker] and not launched and not widget.is_busy()
+
+    widget._staff_rows[0].removeRequested.emit()
+    assert widget.staff_row.hint_label.text().startswith("在「话题」中选择带「可联合投稿」标记的活动后")
+
+
+def test_topic_picker_marks_activities_that_open_joint_submissions(qtbot) -> None:
+    from krok_helper.bilibili_publish.api import Topic
+    from krok_helper.bilibili_publish.topic_picker import TopicPickerDialog
+
+    parent = QWidget()
+    qtbot.addWidget(parent)
+    topics = [Topic(1, "翻唱总动员", mission_id=4071453, activity="有奖活动"),
+              Topic(2, "别的活动", mission_id=5, activity="有奖活动"), Topic(3, "普通话题")]
+    pending = []
+    dialog = TopicPickerDialog(parent, current=None, recommend=lambda: topics, search=lambda _kw: [],
+                               run=lambda runner, ok, fail=None, **_kw: pending.append((runner, ok)),
+                               staff_unlocks=lambda topic: topic.mission_id == 4071453)
+    runner, ok = pending.pop()
+    ok(runner(None))
+    rows = [dialog.list.itemWidget(dialog.list.item(i)) for i in range(dialog.list.count())]
+    assert [row.staff_badge is not None for row in rows] == [True, False, False]
+    assert rows[0].staff_badge.text() == "可联合投稿"
+    dialog.reject()
+    dialog.deleteLater()
 
 
 def test_staff_picker_confirms_partial_matches_before_adding(qtbot) -> None:

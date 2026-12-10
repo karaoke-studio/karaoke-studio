@@ -13,6 +13,9 @@ from .session import API_HOST, MEMBER_HOST, BilibiliApiError, CreatorSession, No
 
 NAV_URL = f"{API_HOST}/x/web-interface/nav"
 ARCHIVE_PRE_URL = f"{MEMBER_HOST}/x/vupre/web/archive/pre"
+# The upload page's feature switches; a non-empty ``staff_activity`` lets the account start a
+# joint submission (联合投稿) by joining an activity. Checked against the upload page 2026-12-10.
+ARCHIVE_WHITE_URL = f"{MEMBER_HOST}/x/vupre/web/archive/white"
 TAG_RECOMMEND_URL = f"{MEMBER_HOST}/x/vupre/web/tag/recommend"
 # Topics (话题) the upload page suggests for a partition and title, and its topic search; a topic
 # with a ``mission_id`` is an activity (活动). Checked against the creator center 2026-12-10.
@@ -111,11 +114,45 @@ class StaffCandidate:
 
 
 @dataclass(frozen=True)
+class StaffRule:
+    """What a joint submission may carry: the roles (职能) on offer and how many collaborators."""
+
+    titles: tuple[str, ...]
+    max_staff: int
+    # Granted for this archive by the chosen activity, not by the account's own qualification.
+    via_activity: bool = False
+
+
+@dataclass(frozen=True)
+class StaffActivity:
+    """The activities (``mission_id``) that unlock joint submissions in one old partition."""
+
+    missions: frozenset[int]
+    titles: tuple[str, ...] = ()
+    max_staff: int = STAFF_MAX
+
+
+def _titles(entry: dict[str, Any]) -> tuple[str, ...]:
+    return tuple(str(title) for title in entry.get("titles") or [] if title)
+
+
+def _mission_ids(values: Any) -> frozenset[int]:
+    return frozenset(int(value) for value in values or [] if isinstance(value, (int, float, str)) and str(value).isdigit())
+
+
+@dataclass(frozen=True)
 class StaffConfig:
     """Whether the account may start joint submissions (联合投稿), and the roles on offer.
 
     From the upload page's ``archive/pre``: ``myinfo.staff_qualification(_v2)`` and the
     roles per partition (``staff_conf``), else the general list (``common_staff_conf``).
+
+    Accounts without the qualification (Lv3, 1000 followers) may still start one for a
+    single archive that joins one of the activities Bilibili lists for it: ``archive/white``
+    says whether the account may (``staff_activity``), and ``archive/pre`` lists the
+    activities: ``common_staff_conf.missions`` in the new partition mode (``type_mode``),
+    else ``staff_activity_conf`` per old partition. The lists change as activities come and
+    go, so they are read anew with every ``archive/pre`` and never kept.
     """
 
     allowed: bool
@@ -124,12 +161,49 @@ class StaffConfig:
     max_staff: int = STAFF_MAX
     common_titles: tuple[str, ...] = ()
     titles_by_tid: dict[int, tuple[str, ...]] = field(default_factory=dict)
+    activity_gate: bool = False
+    new_mode: bool = False
+    common_missions: frozenset[int] = frozenset()
+    activity_by_tid: dict[int, StaffActivity] = field(default_factory=dict)
 
     def titles_for(self, tid: int) -> tuple[str, ...]:
+        if self.new_mode:
+            return self.common_titles
         return self.titles_by_tid.get(tid) or self.common_titles
 
+    @property
+    def may_unlock(self) -> bool:
+        """The account lacks the qualification but may gain it per archive through an activity."""
+
+        return not self.allowed and self.activity_gate and self.remaining != 0
+
+    def unlocks(self, tid: int, mission_id: int) -> bool:
+        """Whether joining activity ``mission_id`` in partition ``tid`` opens joint submissions."""
+
+        if not self.may_unlock or mission_id <= 0:
+            return False
+        if self.new_mode:
+            return mission_id in self.common_missions
+        activity = self.activity_by_tid.get(tid)
+        return activity is not None and mission_id in activity.missions
+
+    def rule_for(self, tid: int, mission_id: int) -> StaffRule | None:
+        """The joint submission an archive in ``tid`` joining ``mission_id`` may carry; ``None`` for none.
+
+        Mirrors the upload page's ``getStaffInfo``.
+        """
+
+        if self.allowed:
+            return StaffRule(self.titles_for(tid), self.max_staff)
+        if not self.unlocks(tid, mission_id):
+            return None
+        if self.new_mode:
+            return StaffRule(self.common_titles, self.max_staff, via_activity=True)
+        activity = self.activity_by_tid[tid]
+        return StaffRule(activity.titles or self.common_titles, activity.max_staff, via_activity=True)
+
     @classmethod
-    def from_pre(cls, pre: dict[str, Any]) -> "StaffConfig":
+    def from_pre(cls, pre: dict[str, Any], white: dict[str, Any] | None = None) -> "StaffConfig":
         info = pre.get("myinfo") or {}
         v1, v2 = info.get("staff_qualification") or {}, info.get("staff_qualification_v2") or {}
         black = bool(v1.get("black") or v2.get("black"))
@@ -142,15 +216,26 @@ class StaffConfig:
         parts = tips.get("cnt_empty_tips") if remaining == 0 and tips.get("cnt_empty_tips") else tips.get("cnt_remaining_tips")
         notice = "".join(str(part.get("text") or "") for part in parts or [] if isinstance(part, dict))
         common = pre.get("common_staff_conf") or {}
+        max_staff = int(common.get("max_staff") or STAFF_MAX)
         titles_by_tid = {
-            int(entry.get("typeid") or 0): tuple(str(title) for title in entry.get("titles") or [] if title)
+            int(entry.get("typeid") or 0): _titles(entry)
             for entry in (pre.get("staff_conf") or {}).get("typelist") or [] if int(entry.get("typeid") or 0) > 0
+        }
+        activity_by_tid = {
+            int(entry.get("typeid") or 0): StaffActivity(
+                _mission_ids(entry.get("mission_ids")), _titles(entry), int(entry.get("max_staff") or max_staff))
+            for entry in (pre.get("staff_activity_conf") or {}).get("typelist") or []
+            if int(entry.get("typeid") or 0) > 0
         }
         return cls(
             allowed=allowed, remaining=remaining, notice=notice,
-            max_staff=int(common.get("max_staff") or STAFF_MAX),
-            common_titles=tuple(str(title) for title in common.get("titles") or [] if title),
+            max_staff=max_staff,
+            common_titles=_titles(common),
             titles_by_tid=titles_by_tid,
+            activity_gate=not black and bool((white or {}).get("staff_activity")),
+            new_mode=bool(pre.get("type_mode")),
+            common_missions=_mission_ids(common.get("missions")),
+            activity_by_tid=activity_by_tid,
         )
 
 
@@ -326,6 +411,25 @@ class CreatorApi:
 
     def archive_pre(self) -> dict[str, Any]:
         return self.session.call("GET", ARCHIVE_PRE_URL, action="archive_pre") or {}
+
+    def archive_white(self) -> dict[str, Any]:
+        return self.session.call("GET", ARCHIVE_WHITE_URL, action="archive_white") or {}
+
+    def staff_config(self, pre: dict[str, Any] | None = None, *, strict: bool = False) -> StaffConfig:
+        """Joint submission rules as they stand now; ``pre`` saves reading ``archive/pre`` again.
+
+        ``archive/white`` only adds the activity route: unless ``strict``, a failure there
+        leaves the account's own qualification standing instead of failing the whole read.
+        """
+
+        pre = pre if pre is not None else self.archive_pre()
+        try:
+            white = self.archive_white()
+        except BilibiliApiError:
+            if strict:
+                raise
+            white = {}
+        return StaffConfig.from_pre(pre, white)
 
     def partitions(self, pre: dict[str, Any] | None = None) -> list[Partition]:
         """Leaf partitions (二级分区) the account may submit to."""
