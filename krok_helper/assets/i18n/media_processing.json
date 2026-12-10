@@ -795,6 +795,7 @@
     "B 站未能合并视频分片。": ["Bilibili could not join the video chunks.", "Bilibili が動画チャンクを結合できませんでした。"],
     "视频分片合并失败：{error}": ["Joining the video chunks failed: {error}", "動画チャンクの結合に失敗しました：{error}"],
     "B 站要求先完成人机验证，请在创作中心网页完成这项操作。": ["Bilibili wants a human verification first. Do this in the Creator Center website.", "Bilibili が先に人間確認を求めています。クリエイターセンターのウェブサイトで操作してください。"],
+    "B 站要求先完成人机验证才能投稿，请到创作中心网页投稿。": ["Bilibili wants a human verification before this upload. Submit it on the Creator Center website.", "Bilibili が投稿の前に人間確認を求めています。クリエイターセンターのウェブサイトから投稿してください。"],
     "B 站提示合集编辑过于频繁，请过一会儿再试。": ["Bilibili says the collection is being edited too often. Try again in a moment.", "Bilibili からコレクションの編集が頻繁すぎると言われました。少し待ってからもう一度お試しください。"],
     "联合投稿仅支持自制稿件。": ["Joint uploads must be original works.", "共同投稿はオリジナル作品のみ対応です。"],
     "合作成员不能超过 {limit} 位。": ["No more than {limit} collaborators.", "共同制作者は {limit} 人までです。"],

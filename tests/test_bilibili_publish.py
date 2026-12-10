@@ -199,6 +199,52 @@ def test_submit_reports_bilibili_message() -> None:
     assert "分P数量已达上限" in str(caught.value)
 
 
+def _paths(fake: FakeHttp) -> list[str]:
+    return [urlsplit(call["url"]).path for call in fake.calls]
+
+
+def test_submit_asks_the_captcha_precheck_once_before_adding() -> None:
+    fake = FakeHttp()
+    fake.replies["/x/geetest/pre/add"] = {"code": 0, "data": {"success": 0, "gt": "", "challenge": "",
+                                                              "limit": {"add": False}}}
+
+    CreatorApi(make_session(fake)).submit(_draft())
+
+    assert _paths(fake) == ["/x/geetest/pre/add", "/x/vu/web/add/v3"]
+    assert fake.calls[0]["method"] == "GET"
+
+
+def test_submit_stops_without_adding_when_a_captcha_is_issued() -> None:
+    from krok_helper.bilibili_publish.api import SubmitCaptchaRequiredError
+
+    fake = FakeHttp()
+    fake.replies["/x/geetest/pre/add"] = {"code": 0, "data": {"success": 1, "gt": "g", "challenge": "c"}}
+
+    with pytest.raises(SubmitCaptchaRequiredError) as caught:
+        CreatorApi(make_session(fake)).submit(_draft())
+
+    assert _paths(fake) == ["/x/geetest/pre/add"]
+    assert "人机验证" in str(caught.value) and "网页投稿" in str(caught.value)
+
+
+@pytest.mark.parametrize("reply", [{"code": -352, "message": "风控校验失败"}, lambda _call: 1 / 0])
+def test_a_failed_precheck_still_submits_once(reply) -> None:
+    fake = FakeHttp()
+    fake.replies["/x/geetest/pre/add"] = reply
+
+    CreatorApi(make_session(fake)).submit(_draft())
+
+    assert _paths(fake) == ["/x/geetest/pre/add", "/x/vu/web/add/v3"]
+
+
+def test_edit_does_not_ask_the_submission_precheck() -> None:
+    fake = FakeHttp()
+
+    CreatorApi(make_session(fake)).edit(_draft(aid=123))
+
+    assert _paths(fake) == ["/x/vu/web/edit"]
+
+
 def test_submit_without_login_cookie_is_refused_before_any_request() -> None:
     fake = FakeHttp()
 

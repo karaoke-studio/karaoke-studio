@@ -29,6 +29,9 @@ STAFF_SEARCH_URL = f"{MEMBER_HOST}/x/web/staff/user/search"
 INVALID_STAFF_CODE = 21091
 COVER_UPLOAD_URL = f"{MEMBER_HOST}/x/vu/web/cover/up"
 SUBMIT_URL = f"{MEMBER_HOST}/x/vu/web/add/v3"
+# Asked before a new submission, as the upload page does: ``data`` carries a Geetest ``gt`` and
+# ``challenge`` when the submission needs a captcha, empty strings otherwise.
+SUBMIT_PRECHECK_URL = f"{MEMBER_HOST}/x/geetest/pre/add"
 EDIT_URL = f"{MEMBER_HOST}/x/vu/web/edit"
 ARCHIVES_URL = f"{MEMBER_HOST}/x/web/archives"
 ARCHIVE_VIEW_URL = f"{MEMBER_HOST}/x/vupre/web/archive/view"
@@ -373,6 +376,14 @@ class CaptchaRequiredError(BilibiliApiError):
         self.args = (SourceMessage("B 站要求先完成人机验证，请在创作中心网页完成这项操作。"),)
 
 
+class SubmitCaptchaRequiredError(CaptchaRequiredError):
+    """The pre-check says this submission needs a captcha, which only the website can show."""
+
+    def __init__(self, message: str = "", *, action: str = "") -> None:
+        super().__init__(message, action=action)
+        self.args = (SourceMessage("B 站要求先完成人机验证才能投稿，请到创作中心网页投稿。"),)
+
+
 class EditTooFrequentError(BilibiliApiError):
     """A collection edit came too soon after the previous one.
 
@@ -600,10 +611,29 @@ class CreatorApi:
             raise DraftError(SourceMessage("不能把自己添加为合作成员。"))
         payload = draft.to_payload()
         payload.pop("aid", None)
+        csrf = self.session.csrf
+        self._check_submit_captcha()
         data = self.session.call(
-            "POST", SUBMIT_URL, params={"t": millis(), "csrf": self.session.csrf}, json=payload, action="submit"
+            "POST", SUBMIT_URL, params={"t": millis(), "csrf": csrf}, json=payload, action="submit"
         ) or {}
         return SubmitResult(aid=int(data.get("aid") or 0), bvid=str(data.get("bvid") or ""))
+
+    def _check_submit_captcha(self) -> None:
+        """Ask once, like the upload page, whether this submission needs a captcha.
+
+        Only a challenge Bilibili actually issued stops the submission. Any other answer or a
+        failed check lets it go ahead, and the submission reports a refusal itself; nothing
+        here is retried.
+        """
+
+        try:
+            data = self.session.call("GET", SUBMIT_PRECHECK_URL, action="submit_precheck")
+        except NotLoggedInError:
+            raise
+        except Exception:  # noqa: BLE001 - only advisory
+            return
+        if isinstance(data, dict) and data.get("gt") and data.get("challenge"):
+            raise SubmitCaptchaRequiredError(action="submit_precheck")
 
     def archive_view(self, *, bvid: str = "", aid: int = 0) -> dict[str, Any]:
         """The creator center's editable view of one own archive (``archive`` + ``videos``)."""
