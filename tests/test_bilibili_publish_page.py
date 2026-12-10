@@ -2141,3 +2141,36 @@ def test_login_dialog_saves_the_upload_account_only_from_its_current_round(page,
     assert saved and dialog.result() == dialog.DialogCode.Accepted
     dialog.deleteLater()
     assert publish_cookie_path().parent.name == "bilibili_publish"
+
+
+def test_step_1_account_change_reloads_only_a_shared_account(page, tmp_path, monkeypatch) -> None:
+    from krok_helper.bilibili_publish.presets import ACCOUNT_SOURCE_OWN
+
+    widget, _calls = page
+    widget._on_metadata_loaded(_metadata())
+    loads: list[bool] = []
+    monkeypatch.setattr(widget, "_load_metadata", lambda **_kw: loads.append(True))
+    monkeypatch.setattr(widget, "isVisible", lambda: True)
+
+    widget._prefs.account_source = ACCOUNT_SOURCE_OWN
+    widget.on_download_account_changed()
+    assert widget._metadata is not None and not loads  # its own account is not step 1's
+
+    widget._prefs.account_source = page_module.ACCOUNT_SOURCE_DOWNLOAD
+    widget.on_download_account_changed()
+    assert widget._metadata is None and loads == [True]
+
+
+def test_step_1_account_change_waits_for_the_running_submission(page, monkeypatch) -> None:
+    widget, _calls = page
+    widget._on_metadata_loaded(_metadata())
+    monkeypatch.setattr(widget, "isVisible", lambda: False)
+    widget._submit_waiting = True
+
+    widget.on_download_account_changed()
+    assert widget._metadata is not None and widget._download_account_pending
+
+    widget._submit_waiting = False
+    widget._set_busy(False)
+    QApplication.processEvents()
+    assert widget._metadata is None and not widget._download_account_pending

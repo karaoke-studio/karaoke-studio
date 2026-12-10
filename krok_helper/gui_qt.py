@@ -1226,6 +1226,7 @@ class KrokHelperQtApp(QMainWindow):
         self._report_startup(88, "正在加载 Hi-Res 混流模块")
         self.hires_page = HiResPage(host=self, parent=self.page_stack)
         self.publish_page = BilibiliPublishPage(host=self, parent=self.page_stack)
+        self.video_download_page.bilibiliAccountChanged.connect(self.publish_page.on_download_account_changed)
         self.module_pages = {
             WORKFLOW_VIDEO_DOWNLOAD: self.video_download_page,
             WORKFLOW_WAVEFORM_ALIGN: self.audio_processing_page,

@@ -728,6 +728,8 @@ def probe_bilibili_login(cookie_manager: CookieManager) -> BilibiliLoginCheck:
 
 class VideoDownloadPage(QWidget):
     settingsChanged = Signal()
+    # The saved Bilibili cookies now belong to another account, or to none (QR sign-in, sign-out).
+    bilibiliAccountChanged = Signal()
     _bilibiliLoginChecked = Signal(int, object)
 
     def __init__(self, settings, save_settings: Callable[[], None], parent: QWidget | None = None) -> None:
@@ -1970,6 +1972,7 @@ class VideoDownloadPage(QWidget):
         self._set_cookie_status_display("未登录", PLATFORM_STATUS_LOGGED_OUT)
         self.qr_placeholder.set_message("已退出登录，正在生成新的二维码…")
         self._set_parse_status("已退出 Bilibili 登录，并清空本地 Cookie。")
+        self.bilibiliAccountChanged.emit()
         self._start_qr_login_unless_logged_in(None, force_restart=True)
 
     def _check_bilibili_login(self, on_result: Callable[[BilibiliLoginCheck], None]) -> None:
@@ -2191,6 +2194,7 @@ class VideoDownloadPage(QWidget):
         self.qr_placeholder.set_message("登录成功，正在同步账号信息…")
         self._set_parse_status("扫码登录成功，Cookie 已保存到 {path}。", path=cookie_path or self.cookie_manager.resolved_cookie_path())
         self._refresh_cookie_status_with_retry(remaining=6)
+        self.bilibiliAccountChanged.emit()
 
     def _handle_qr_login_failed(self, message: str) -> None:
         self._clear_account_profile()

@@ -12,7 +12,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Protocol, Sequence, runtime_checkable
 
-from PyQt6.QtCore import QDateTime, QObject, QPoint, QSize, QTime, Qt, pyqtSignal as Signal
+from PyQt6.QtCore import QDateTime, QObject, QPoint, QSize, QTime, QTimer, Qt, pyqtSignal as Signal
 from PyQt6.QtGui import QColor, QImage, QTextCursor
 from PyQt6.QtWidgets import (
     QApplication,
@@ -318,6 +318,8 @@ class BilibiliPublishPage(QWidget):
         self._prefs: PublishPreferences = self._load_prefs()
         # Step 7's own sign-in, apart from step 1's (see ``account.py``).
         self._own_cookies = publish_cookie_manager()
+        # Step 1 changed account while a submission was running: follow it once that ends.
+        self._download_account_pending = False
         self._restoring_partition = False
         self._auto_filled_title: str | None = None
         self._state_generation = 0
@@ -437,8 +439,21 @@ class BilibiliPublishPage(QWidget):
             self._show_compose()
         return added
 
+    def on_download_account_changed(self) -> None:
+        """Step 1 signed in or out: reload when step 7 shares its account."""
+
+        if not self._uses_download_account():
+            return
+        if self.is_busy() or self.collections_panel.is_busy():
+            # The running submission keeps the session it started with.
+            self._download_account_pending = True
+            return
+        self._on_account_changed()
+
     def showEvent(self, event) -> None:  # noqa: N802
         super().showEvent(event)
+        if self._download_account_pending:
+            self.on_download_account_changed()
         if self._metadata is None and not self._metadata_loading:
             self._load_metadata()
 
@@ -1039,6 +1054,7 @@ class BilibiliPublishPage(QWidget):
     def _on_account_changed(self) -> None:
         """Forget everything the previous account loaded, then load the new one."""
 
+        self._download_account_pending = False
         self._state_generation += 1
         self._metadata = None
         self._metadata_loading = False
@@ -1062,7 +1078,8 @@ class BilibiliPublishPage(QWidget):
         self._render_schedule_hint()
         self._render_status_filter()
         self._render_archive_rows()
-        self._load_metadata()
+        if self.isVisible():  # otherwise showing the page loads it
+            self._load_metadata()
 
     def _load_metadata(self, *, reload_archives: bool = False) -> None:
         if self._metadata_loading:
@@ -2222,6 +2239,8 @@ class BilibiliPublishPage(QWidget):
             row.edit_button.setEnabled(not busy and row.archive.editable_by(mid))
         self._render_staff()
         self._refresh_reuse_button()
+        if not busy and self._download_account_pending:
+            QTimer.singleShot(0, self.on_download_account_changed)
 
     def _on_publish_progress(self, progress: PublishProgress) -> None:
         if progress.stage == STAGE_COVER:

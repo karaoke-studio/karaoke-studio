@@ -105,7 +105,10 @@ def test_logout_discards_in_flight_login_result(monkeypatch, qr_starts) -> None:
     for page in _make_page(monkeypatch, probe):
         _wait_until(lambda: probe.calls == 1)
 
+        changes: list[bool] = []
+        page.bilibiliAccountChanged.connect(lambda: changes.append(True))
         page._handle_logout_cookie_clicked()
+        assert changes == [True]  # step 7 follows when it shares this account
         probe.release.set()
         _wait_until(lambda: page._bilibili_check_inflight is None)
 
@@ -153,6 +156,8 @@ def test_qr_result_only_commits_while_its_page_owns_the_login(monkeypatch, tmp_p
     stack = QStackedWidget(QWidget(central))
     page = VideoDownloadPage(AppSettings(), lambda: None, host)
     stack.addWidget(page)
+    changes: list[bool] = []
+    page.bilibiliAccountChanged.connect(lambda: changes.append(True))
     try:
         _wait_until(entered.is_set)
         assert page.parent() is stack
@@ -167,11 +172,12 @@ def test_qr_result_only_commits_while_its_page_owns_the_login(monkeypatch, tmp_p
         if action == "complete":
             _wait_until(lambda: page._qr_login_worker is None)
             assert "qa-cookie" in cookie.read_text(encoding="utf-8")
+            assert changes == [True]
         else:
             if action == "cancel_queued":
                 page.shutdown_login()
             QApplication.processEvents()
-            assert not cookie.exists()
+            assert not cookie.exists() and not changes
     finally:
         release.set()
         if not sip.isdeleted(host):
