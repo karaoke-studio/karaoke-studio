@@ -179,25 +179,24 @@ void PreparedScene::drawLine(SkCanvas& canvas, const Line& line, int tMs, bool t
             canvas.saveLayerAlphaf(bounds, lineOpacity);
         }
     }
-    const auto progressAt = [&](const Cell& cell, int time) {
-        if (line.wipeRightToLeft && time <= (cell.wipePoints.empty() ? cell.startMs : cell.wipePoints.front().timeMs))
+    const auto rawProgress = [&](const Cell& cell) {
+        if (line.wipeRightToLeft && tMs <= (cell.wipePoints.empty() ? cell.startMs : cell.wipePoints.front().timeMs))
             return 0.f;
         if (line.noWipe) {
             // The existing GPU's Before phase wins at the initial sample,
             // including a zero-duration cell. Switch on the next sample.
             const int start = cell.wipePoints.empty() ? cell.startMs : cell.wipePoints.front().timeMs;
-            if (time <= start) return 0.f;
+            if (tMs <= start) return 0.f;
             if (!cell.wipePoints.empty())
-                return time >= cell.wipePoints.back().timeMs
+                return tMs >= cell.wipePoints.back().timeMs
                     ? cell.wipePoints.back().position : cell.wipePoints.front().position;
-            return time >= cell.endMs ? 1.f : 0.f;
+            return tMs >= cell.endMs ? 1.f : 0.f;
         }
         return !cell.wipePoints.empty()
-            ? krok::subtitle::native::effects::wipePositionAt(cell.wipePoints, time)
-            : (cell.endMs == cell.startMs ? (time >= cell.startMs ? 1.f : 0.f)
-               : std::clamp(float(double(time) - cell.startMs) / float(double(cell.endMs) - cell.startMs), 0.f, 1.f));
+            ? krok::subtitle::native::effects::wipePositionAt(cell.wipePoints, tMs)
+            : (cell.endMs == cell.startMs ? (tMs >= cell.startMs ? 1.f : 0.f)
+               : std::clamp(float(double(tMs) - cell.startMs) / float(double(cell.endMs) - cell.startMs), 0.f, 1.f));
     };
-    const auto rawProgress = [&](const Cell& cell) { return progressAt(cell, tMs); };
     // Cells are already in singing order; this flag only chooses the physical front.
     // Vertical lines wipe along y over the fixed cell box (reverse: bottom to top).
     const auto low = [&](const Cell& cell) { return line.vertical ? cell.top : cell.left; };
@@ -293,22 +292,21 @@ void PreparedScene::drawLine(SkCanvas& canvas, const Line& line, int tMs, bool t
         for (std::size_t index = 0; index < line.cells.size(); ++index)
             if (states[index].phase == Phase::Wiping) paintCell(index, Phase::Wiping);
     };
-    const auto transformedEdgeAt = [&](std::size_t index, int time) {
+    const auto transformedEdge = [&](std::size_t index) {
         auto owner = index;
-        if (time > wipeEnd(line.cells[index]) && index + 1 < line.cells.size() && !line.cells[index + 1].path.isEmpty())
+        if (tMs > wipeEnd(line.cells[index]) && index + 1 < line.cells.size() && !line.cells[index + 1].path.isEmpty())
             owner = index + 1;
         const auto& cell = line.cells[owner];
         const auto& transform = states[owner].transform;
-        const bool useCellProgress = line.noWipe || (utopia && time <= wipeEnd(cell));
+        const bool useCellProgress = line.noWipe || (utopia && tMs <= wipeEnd(cell));
         const float ratio = transform.utopiaExit ? 1.f
-            : useCellProgress ? progressAt(cell, time)
-            : transformedWipeRatio(cell.wipePoints, cell.adjustedWipeEnd, wipeStart(cell), wipeEnd(cell), time);
+            : useCellProgress ? rawProgress(cell)
+            : transformedWipeRatio(cell.wipePoints, cell.adjustedWipeEnd, wipeStart(cell), wipeEnd(cell), tMs);
         const float origin = utopia && !line.rubyGroups.empty()
             ? line.rubySingingOrigin : std::min(line.cells.front().pivot.layoutLeft, line.cells.back().pivot.layoutLeft);
         return transformedWipeEdge(origin, transform.matrix.mapPoint({cell.pivot.inkLeft, 0}).x(),
             transform.matrix.mapPoint({cell.pivot.inkRight, 0}).x(), ratio, cell.pivot.wipePad, line.wipeRightToLeft);
     };
-    const auto transformedEdge = [&](std::size_t index) { return transformedEdgeAt(index, tMs); };
     // bitmap_guide_schema=1: the existing GPU draws a bitmap guide (glow, then
     // image) in the body pass. A wiping guide clips each side around its own
     // box by the stroke pad; after its own clock the front is the next
@@ -467,19 +465,7 @@ void PreparedScene::drawLine(SkCanvas& canvas, const Line& line, int tMs, bool t
             paint.setShader(shader);
             paint.setColor(shader ? SK_ColorWHITE : drawOutline ? (sung ? stroke->after : stroke->before)
                                                                : (sung ? cell.after : cell.before));
-            if (sung && cell.strokeFlashGradient) {
-                const Cell* next = cell.adjustedWipeEnd && index + 1 < line.cells.size() ? &line.cells[index + 1] : nullptr;
-                const int end = next ? std::max(wipeEnd(cell), wipeEnd(*next)) : wipeEnd(cell);
-                const auto sweep = sungFlashSweep(cell, tMs, wipeStart(cell), end, line.vertical,
-                    line.wipeRightToLeft, line.noWipe, [&](int time) {
-                        if (!line.vertical && (utopia || (line.transformedWipe && transform.transformed)))
-                            return transformedEdgeAt(index, time);
-                        const auto& owner = next && time > wipeEnd(cell) ? *next : cell;
-                        return front(owner, progressAt(owner, time));
-                    });
-                sweep.apply(paint, cell.strokeFlashColor, cell.strokeFlashStrength);
-            }
-            if ((particleExitFade || symbolEntryGlow) && opacity < 1.f && !transform.transformed && !paint.getShader()) {
+            if ((particleExitFade || symbolEntryGlow) && opacity < 1.f && !transform.transformed && !shader) {
                 // Sample stroke coverage before applying the fixed-point fade.
                 // Round the painted pass before blending it into the target.
                 const float fixed = std::floor(opacity * opacitySteps) / opacitySteps;
@@ -492,13 +478,13 @@ void PreparedScene::drawLine(SkCanvas& canvas, const Line& line, int tMs, bool t
             // Entry also needs consistent edge coverage once the paint
             // contributes more than one rounded alpha step.
             if ((rubyExitFade || (fadeBeforeSpin && opacity * 255.f >= 1.5f))
-                && opacity < .125f && !transform.transformed && !paint.getShader()) {
+                && opacity < .125f && !transform.transformed && !shader) {
                 drawSamplePatternPath(canvas, path, paint, true);
                 return;
             }
             // Near the start of a spin, a one-byte change in edge coverage
             // can remove the only visible part of a letter from one target.
-            if (animatedInk && !paint.getShader() && transform.opacity < .125f
+            if (animatedInk && !shader && transform.opacity < .125f
                 && (rubyUtopiaEntry || (entrySpin && drawOutline)
                     || (lineSpins && cell.outerOutline && cell.outerOutline->poseWithGlyph))) {
                 const auto posed = posedStroke ? *posedStroke
@@ -996,7 +982,7 @@ void PreparedScene::drawLine(SkCanvas& canvas, const Line& line, int tMs, bool t
         for (std::size_t index = 0; index < line.cells.size(); ++index) {
             const auto& cell = line.cells[index];
             const auto& ink = states[index].animatedInk;
-            drawStrokeFlash(canvas, ink ? *ink : cell.path, tMs - cell.startMs, cell.strokeFlashWidth, cell.strokeFlashStrength, cell);
+            drawStrokeFlash(canvas, ink ? *ink : cell.path, tMs - cell.startMs, cell.strokeFlashWidth, cell.strokeFlashStrength, cell.strokeFlashColor);
         }
     if (pulseLayer) pulseLayer->restore();
     for (const auto& group : line.rubyGroups) {

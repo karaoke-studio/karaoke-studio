@@ -1474,7 +1474,6 @@ class Style:
     """正文和注音共用的闪光不透明度百分比。"""
 
     stroke_flash_color: str = "#FFFFFF"
-    stroke_flash_gradient: bool = False
 
     karaoke_stroke_flash: bool = False
     """唱字描边闪光：每个字唱到的瞬间，描边以所选颜色短暂闪光后回落。
@@ -3217,7 +3216,7 @@ def style_from_dict(payload: object, *, legacy_project: bool = False) -> Style:
             changes[key] = clamp_zoom_pulse_peak_pct(value)
         elif key == "fx_apply_to_entry_exit":
             changes[key] = bool(value)
-        elif key in {"karaoke_stroke_flash", "stroke_flash_gradient"}:
+        elif key == "karaoke_stroke_flash":
             changes[key] = bool(value)
         elif key in {"karaoke_anim", "reverse_karaoke_anim"}:
             changes[key] = (

@@ -609,7 +609,6 @@ std::vector<::subtitle::skia::ResolvedRubyGroup> resolvedSkiaRubyGroups(
             if (line.strokeFlashEnabled) {
                 glyph.strokeFlashWidth = ::subtitle::skia::strokeFlashBaseWidth(paint.rubyFontSize, innerWidth);
                 glyph.strokeFlashColor = line.strokeFlashColor;
-                glyph.strokeFlashGradient = line.strokeFlashGradient;
                 glyph.strokeFlashStrength = line.strokeFlashStrength;
             }
             if (affineComposition) {

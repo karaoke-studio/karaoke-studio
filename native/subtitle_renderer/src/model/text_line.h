@@ -129,7 +129,6 @@ struct TextLine {
     bool strokeFlashEnabled = false;
     float strokeFlashStrength = 1.0f;
     RgbaColor strokeFlashColor;
-    bool strokeFlashGradient = false;
     // 装饰粒子（见 ParticleBurst）；空表兼容旧 IR。
     std::vector<ParticleBurst> bursts;
     std::vector<DisplayWindow> displayWindows;

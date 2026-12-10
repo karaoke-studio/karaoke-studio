@@ -120,76 +120,24 @@ def test_invalid_flash_ir_preserves_scene(binary, project, mutation):
     assert np.array_equal(before, after)
 
 
-@pytest.mark.parametrize("gradient", [False, True])
-def test_flash_color_changes_body_and_ruby_on_gpu_and_raster(binary, reading, gradient):
+def test_flash_color_changes_body_and_ruby_on_gpu_and_raster(binary, reading):
     from test_subtitle_skia_outline_ruby import render_skia
 
     track, style = reading
     frames = []
     for color in ("#FF0000", "#0000FF"):
-        ir = upper_ir(binary, (track, replace(style, karaoke_stroke_flash=True, stroke_flash_color=color,
-                                              stroke_flash_gradient=gradient)), 1)
+        ir = upper_ir(binary, (track, replace(style, karaoke_stroke_flash=True, stroke_flash_color=color)), 1)
         line = ir["track"]["lines"][0]
         assert line["stroke_flash_color"] == color
         body_start = line["resolved_intervals"][0][0]
         ruby_start = ir["skia_layout"]["lines"][0]["ruby_groups"][0]["units"][-1]["interval_ms"][0]
         assert ruby_start >= max(pair[0] for pair in line["resolved_intervals"]) + 240
-        ruby_end = ir["skia_layout"]["lines"][0]["ruby_groups"][0]["units"][-1]["interval_ms"][1]
-        body_sample = sum(line["resolved_intervals"][0]) // 2 if gradient else body_start
-        ruby_sample = (ruby_start + ruby_end) // 2 if gradient else ruby_start
-        frames.append(render_skia(binary, ir, (body_sample, ruby_sample, ruby_end + 240)))
+        frames.append(render_skia(binary, ir, (body_start, ruby_start, ruby_start + 240)))
     for red, blue in zip(*frames, strict=True):
         for r, b in zip(red[:2], blue[:2], strict=True):
             diff = premultiplied(r) - premultiplied(b)
             assert np.any((diff[..., 0] > 50) & (diff[..., 2] < -50))
         assert np.array_equal(red[-1], blue[-1])
-
-
-@pytest.mark.parametrize("target", ["raster", "gpu"])
-@pytest.mark.parametrize("reverse", [False, True])
-def test_gradient_flash_follows_wipe_then_settles_to_sung_color(binary, project, target, reverse):
-    from test_subtitle_skia_roles import colors
-
-    track, style = flash_source(project)
-    line = track.lines[0]
-    block = replace(line.chars[0], text="W", start_ms=200)
-    track = replace(track, lines=[replace(line, chars=[block], end_ms=1000, wipe_reverse=reverse)])
-    look = replace(style, karaoke_colors=colors("#FFFF00", "#00FFFF"), stroke_width_px=0,
-                   stroke_flash_color="#FF0000", stroke_flash_gradient=True)
-    times = [199, 650, 1020, 1240, 650]
-    with SkiaRendererProcess(binary, selection=selection(target)) as process:
-        configure(process, ir_for(binary, (track, look)))
-        frames, _ = collect(process, times)
-        configure(process, ir_for(binary, (track, replace(look, karaoke_stroke_flash=False))))
-        plain, _ = collect(process, times, generation=2)
-
-    assert np.array_equal(frames[0], plain[0])
-    assert np.array_equal(frames[3], plain[3])
-    assert np.array_equal(frames[1], frames[4])
-    assert not np.array_equal(frames[2], plain[2])  # last strokes keep fading after the glyph ends
-    r, g, b, alpha = np.moveaxis(frames[1], -1, 0)
-    # Left to right: settled cyan, blue/purple short hue arc, red front, untouched yellow.
-    zones = [(r < 10) & (g > 240) & (b > 240), (g < 25) & (b > 180),
-             (r > 230) & (g < 25) & (b < 120), (r > 240) & (g > 240) & (b < 10)]
-    columns = [np.where(zone & (alpha > 210))[1] for zone in zones]
-    if reverse:
-        columns.reverse()
-    assert all(len(xs) for xs in columns)
-    assert all(left.max() < right.min() for left, right in zip(columns, columns[1:]))
-
-
-def test_gradient_flash_for_instant_wipe_starts_at_the_color_change(binary, project):
-    track, style = flash_source(project)
-    line = track.lines[0]
-    track = replace(track, lines=[replace(line, chars=line.chars[:1], end_ms=800)])
-    look = replace(style, karaoke_anim="no_wipe", stroke_flash_gradient=True, stroke_flash_color="#FF0088")
-    times = [250, 799, 805, 1040]
-    with SkiaRendererProcess(binary, selection=selection("raster")) as process:
-        configure(process, ir_for(binary, (track, look)))
-        frames, _ = collect(process, times)
-        configure(process, ir_for(binary, (track, replace(look, karaoke_stroke_flash=False))))
-        plain, _ = collect(process, times, generation=2)
-    assert [np.array_equal(frame, ref) for frame, ref in zip(frames, plain)] == [True, True, False, True]
 
 
 def test_ruby_flash_strength_after_body_pulse(binary, reading):

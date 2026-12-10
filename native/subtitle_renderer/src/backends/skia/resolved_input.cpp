@@ -668,10 +668,8 @@ void solidUndecodableDecorationImages(RenderScene& scene) {
             }
             glyph.strokeFlashColor = line.strokeFlashColor;
             glyph.strokeFlashStrength = line.strokeFlashStrength;
-            if (line.strokeFlashEnabled && !glyph.path.isEmpty()) {
-                glyph.strokeFlashGradient = line.strokeFlashGradient;
+            if (line.strokeFlashEnabled && !glyph.path.isEmpty())
                 glyph.strokeFlashWidth = ::subtitle::skia::strokeFlashBaseWidth(paint.fontSize, paint.strokeWidth);
-            }
             if (!firstVisiblePaint && (!glyph.path.isEmpty() || glyph.bitmap))
                 firstVisiblePaint = &paint;
             prepared.cells.push_back(std::move(glyph));

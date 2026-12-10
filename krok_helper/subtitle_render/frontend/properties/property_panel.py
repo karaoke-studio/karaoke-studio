@@ -1698,7 +1698,6 @@ class PropertyPanel(QWidget):
             self._stroke_flash_check.setChecked(
                 bool(getattr(self._style, "karaoke_stroke_flash", False))
             )
-            self._stroke_flash_gradient.setChecked(self._style.stroke_flash_gradient)
             self._stroke_flash_strength.setValue(self._style.stroke_flash_strength_pct)
             self._stroke_flash_color_btn.set_color(self._style.stroke_flash_color)
             self._stroke_flash_strength.setEnabled(self._style.karaoke_stroke_flash)

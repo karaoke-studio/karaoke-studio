@@ -416,7 +416,6 @@ RenderScene skiaSceneFromIr(const QJsonObject& ir, bool staticTitle) {
         line.zoomPulseEnabled = source.zoomPulseEnabled;
         line.scanlineEnabled = source.scanlineEnabled;
         line.strokeFlashColor = projectColor(source.strokeFlashColor, QStringLiteral("#FFFFFF"));
-        line.strokeFlashGradient = source.strokeFlashGradient;
         line.strokeFlashStrength = source.strokeFlashStrength;
         line.strokeFlashEnabled = source.strokeFlashEnabled;
         line.lane = source.lane;

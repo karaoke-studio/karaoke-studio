@@ -44,7 +44,6 @@ private:
                      int followingDone = 0, std::optional<float> entryScale = {}) const;
     SkMatrix unitPose(const ResolvedCell&, const SkMatrix& pose, std::optional<SkPoint> ownerPivot) const;
     float wipeStart() const;
-    float unitFront(const ResolvedCell&, int timeMs) const;
     float frontAt(int timeMs, float startEdge) const;
     sk_sp<SkShader> fillShader(const SkCanvas&, bool after, int timeMs) const;
     std::vector<ResolvedCell> cells_;

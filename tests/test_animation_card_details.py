@@ -69,7 +69,7 @@ def test_open_card_summaries_follow_language_at_narrow_width(panel, monkeypatch,
     from krok_helper.subtitle_render.frontend.properties.text import t
 
     panel.resize(320, 760)
-    panel.set_style(Style(section_edge_anim_enabled=True, karaoke_stroke_flash=True, stroke_flash_gradient=True,
+    panel.set_style(Style(section_edge_anim_enabled=True, karaoke_stroke_flash=True,
                           stroke_flash_strength_pct=70, wipe_feather_px=8))
     card = panel._animation_card
     snapshot = style_to_dict(panel.subtitle_style)
@@ -88,8 +88,6 @@ def test_open_card_summaries_follow_language_at_narrow_width(panel, monkeypatch,
         summary = card.sing_details.summary.text()
         assert flash in summary and feather in summary
         assert panel._stroke_flash_color_btn.accessibleName() == t("闪光颜色")
-        assert panel._stroke_flash_gradient.text() == t("渐变过渡")
-        assert panel._stroke_flash_gradient.isChecked()
         assert card.sing_details.button.toolTip() == card.sing_details.button.accessibleDescription() == summary
         assert card.sing_details.button.accessibleName() == t("唱字细节")
         assert panel._section_tail_anim_combo.currentText() in card.section_edges.summary.text()
@@ -203,8 +201,6 @@ def test_sing_detail_control_layout_and_particle_variant(qtbot, panel, width, wi
 
     assert variant.isVisible() and variant.currentData() == "twinkle"
     color = panel._stroke_flash_color_btn
-    gradient = panel._stroke_flash_gradient
-    assert not gradient.isVisible() and not gradient.isChecked()
     assert not strength.isVisible() and not color.isVisible()
     assert color.color == "#FFFFFF"
 
@@ -229,13 +225,10 @@ def test_sing_detail_control_layout_and_particle_variant(qtbot, panel, width, wi
     flash.click()
     qtbot.waitUntil(strength.isVisible)
     assert color.isVisible()
-    assert gradient.isVisible()
-    gradient.click()
     color.colorEntered.emit("#5074FA")
     assert color.color == "#5074FA"
     saved = style_from_dict(style_to_dict(panel.subtitle_style))
     assert saved.stroke_flash_color == "#5074FA"
-    assert saved.stroke_flash_gradient
     strength.setValue(68)
     assert panel.subtitle_style.karaoke_stroke_flash
     assert panel.subtitle_style.stroke_flash_strength_pct == 68

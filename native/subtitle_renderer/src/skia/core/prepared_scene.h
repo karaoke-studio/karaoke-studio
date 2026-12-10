@@ -59,7 +59,6 @@ private:
         int bodyPaintIndex = -1;
         float strokeFlashStrength = 1.f;
         krok::subtitle::native::RgbaColor strokeFlashColor;
-        bool strokeFlashGradient = false;
     };
     struct Line {
         std::vector<Cell> cells;
