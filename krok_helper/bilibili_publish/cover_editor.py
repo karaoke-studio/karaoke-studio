@@ -74,12 +74,33 @@ class CoverLayout:
     zooms: dict[str, float] = field(default_factory=lambda: {key: 1.0 for key in RATIOS})
     synced: bool = True
     seconds: float | None = None
+    # A ratio given its own frame or image while unsynced: key → (source, seconds).
+    overrides: dict[str, tuple[bytes, float | None]] = field(default_factory=dict)
 
-    def with_source(self, source: bytes, seconds: float | None) -> "CoverLayout":
-        """A new frame or image, keeping how the boxes are framed (as the creator center does)."""
+    def with_source(self, source: bytes, seconds: float | None, key: str | None = None) -> "CoverLayout":
+        """A new frame or image, keeping how the boxes are framed (as the creator center does).
 
-        return replace(self, source=source, seconds=seconds,
-                       centers=dict(self.centers), zooms=dict(self.zooms))
+        With ``key`` only that ratio takes it; otherwise both do.
+        """
+
+        if key is None:
+            return replace(self, source=source, seconds=seconds, overrides={},
+                           centers=dict(self.centers), zooms=dict(self.zooms))
+        overrides = dict(self.overrides)
+        overrides[key] = (source, seconds)
+        return replace(self, overrides=overrides, centers=dict(self.centers), zooms=dict(self.zooms))
+
+    def source_for(self, key: str) -> bytes:
+        return self.overrides[key][0] if key in self.overrides else self.source
+
+    def seconds_for(self, key: str) -> float | None:
+        return self.overrides[key][1] if key in self.overrides else self.seconds
+
+    def share(self, key: str) -> None:
+        """Make ``key``'s frame the one both ratios use."""
+
+        self.source, self.seconds = self.source_for(key), self.seconds_for(key)
+        self.overrides = {}
 
     def rect(self, key: str, width: int, height: int) -> QRectF:
         """The crop of ratio ``key`` in source pixels, kept inside the image."""
@@ -113,11 +134,11 @@ class CoverLayout:
     def crops(self) -> dict[str, bytes]:
         """JPEG crops of both ratios, or empty when there is no usable source."""
 
-        image = _decode(self.source)
-        if image.isNull():
+        images = {key: _decode(self.source_for(key)) for key in RATIOS}
+        if any(image.isNull() for image in images.values()):
             return {key: b"" for key in RATIOS}
         result = {}
-        for key in RATIOS:
+        for key, image in images.items():
             rect = self.rect(key, image.width(), image.height())
             box = QRect(round(rect.left()), round(rect.top()), round(rect.width()), round(rect.height()))
             result[key] = image_to_jpeg(image.copy(box))
@@ -520,7 +541,7 @@ class CoverEditorDialog(ModelessDialog):
         self._alive = True
         self._frame_request = 0
         self.layout_state = layout or CoverLayout(source=b"")
-        self._image = _decode(self.layout_state.source)
+        self._images = {key: _decode(self.layout_state.source_for(key)) for key in RATIOS}
         self._active = RATIO_HOME
         self.changed = False
 
@@ -748,35 +769,44 @@ class CoverEditorDialog(ModelessDialog):
         if folder is not None:
             shutil.rmtree(folder, ignore_errors=True)
 
+    def _targets(self) -> tuple[str, ...]:
+        """The ratios a new frame or image goes to: both, or only the selected one while unsynced."""
+
+        return tuple(RATIOS) if self.layout_state.synced else (self._active,)
+
     def _show_frame(self, image: QImage) -> None:
-        for key, canvas in self.canvases.items():
+        for key in self._targets():
+            canvas = self.canvases[key]
             canvas.set_image(image)
             canvas.set_crop(self.layout_state.rect(key, image.width(), image.height()))
 
     def _render(self, *, image: bool = False) -> None:
-        width, height = self._image.width(), self._image.height()
         for key, canvas in self.canvases.items():
             if image:
-                canvas.set_image(self._image)
-            canvas.set_crop(self.layout_state.rect(key, width, height))
+                canvas.set_image(self._images[key])
+            # The size of what the canvas shows, which is a small scrub frame while scrubbing.
+            shown = canvas.image_size()
+            canvas.set_crop(self.layout_state.rect(key, shown.width(), shown.height()))
             canvas.set_active(key == self._active or self.layout_state.synced)
         self.zoom_slider.blockSignals(True)
         self.zoom_slider.setValue(round(self.layout_state.zooms.get(self._active, 1.0) * 100))
         self.zoom_slider.blockSignals(False)
-        self.zoom_slider.setEnabled(not self._image.isNull())
-        self.ok_button.setEnabled(not self._image.isNull())
+        self.zoom_slider.setEnabled(not self._images[self._active].isNull())
+        self.ok_button.setEnabled(not any(image.isNull() for image in self._images.values()))
 
     def _activate(self, key: str) -> None:
         self._active = key
+        if not self.layout_state.synced and not self._previewing:
+            self.strip.set_position(self.layout_state.seconds_for(key))  # where this ratio's frame came from
         self._render()
 
     def _drag(self, key: str, dx: float, dy: float) -> None:
-        if self._image.isNull():
+        image = self._images[key]
+        if image.isNull():
             return
         # ``dx``/``dy`` are pixels of the image on screen, which is a small scrub frame while scrubbing.
         shown = self.canvases[key].image_size()
-        width, height = (shown.width(), shown.height()) if not shown.isEmpty() else (self._image.width(),
-                                                                                     self._image.height())
+        width, height = (shown.width(), shown.height()) if not shown.isEmpty() else (image.width(), image.height())
         self.layout_state.move(key, dx, dy, width, height)
         self.changed = True
         self._render()
@@ -789,20 +819,31 @@ class CoverEditorDialog(ModelessDialog):
     def _sync_toggled(self, checked: bool) -> None:
         self.layout_state.synced = checked
         if checked:
-            # Line the other box up with the one being edited.
+            # Line the other box up with the one being edited, on the same frame.
             other = RATIO_WIDE if self._active == RATIO_HOME else RATIO_HOME
             self.layout_state.centers[other] = self.layout_state.centers[self._active]
             self.layout_state.zooms[other] = self.layout_state.zooms[self._active]
+            if self.layout_state.overrides:
+                self.layout_state.share(self._active)
+                self._images = {key: self._images[self._active] for key in RATIOS}
             self.changed = True
-        self._render()
+        self._render(image=checked)
 
-    def set_source(self, source: bytes, seconds: float | None) -> None:
+    def set_source(self, source: bytes, seconds: float | None, targets: tuple[str, ...] | None = None) -> None:
+        """Use ``source`` for ``targets`` (by default both ratios, or the selected one while unsynced)."""
+
         image = _decode(source)
         if image.isNull():
             show_fluent_error(self, _t("无法读取这张图片。"))
             return
-        self.layout_state = self.layout_state.with_source(source, seconds)
-        self._image = image
+        targets = self._targets() if targets is None else targets
+        if set(targets) >= set(RATIOS):
+            self.layout_state = self.layout_state.with_source(source, seconds)
+        else:
+            for key in targets:
+                self.layout_state = self.layout_state.with_source(source, seconds, key)
+        for key in targets:
+            self._images[key] = image
         self.strip.set_position(seconds)
         self.changed = True
         self._render(image=True)
@@ -843,7 +884,7 @@ class CoverEditorDialog(ModelessDialog):
             self.strip.set_thumbnails(thumbnails)
             if duration:
                 self._stream_previews(duration)
-            if self._image.isNull() and duration:
+            if all(image.isNull() for image in self._images.values()) and duration:
                 self._grab_frame(duration * 0.1)
 
         def failed(message: str) -> None:
@@ -857,6 +898,7 @@ class CoverEditorDialog(ModelessDialog):
             return
         self._frame_request += 1
         request, serial = self._frame_request, self._scrub_serial
+        targets = self._targets()  # the ratio selected now, even if another is clicked before it lands
         video, ffmpeg_dir = self._video, self._ffmpeg_dir
         self.strip.set_position(seconds)
         self.status_label.setText(_t("正在截取画面…"))
@@ -868,7 +910,7 @@ class CoverEditorDialog(ModelessDialog):
                 return  # the handle moved on since; landing here would pull it back
             self.status_label.setText("")
             self._previewing = False
-            self.set_source(frame, seconds)
+            self.set_source(frame, seconds, targets)
 
         def failed(message: str) -> None:
             if self._alive and request == self._frame_request:
@@ -877,6 +919,6 @@ class CoverEditorDialog(ModelessDialog):
         self._run(lambda _log: grab_video_frame(video, seconds, ffmpeg_dir), done, failed)
 
     def _accept(self) -> None:
-        if self._image.isNull():
+        if any(image.isNull() for image in self._images.values()):
             return
         self.accept()

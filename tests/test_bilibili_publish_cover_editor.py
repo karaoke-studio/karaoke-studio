@@ -183,6 +183,49 @@ def test_a_grab_for_a_spot_already_left_does_not_pull_the_handle_back(dialog) ->
     assert dialog.strip.position() == pytest.approx(30 + 2 / 30)
 
 
+def _color(data: bytes):
+    image = QImage()
+    image.loadFromData(data)
+    return image.pixelColor(image.width() // 2, image.height() // 2)
+
+
+def test_unsynced_frames_go_only_to_the_selected_ratio(dialog) -> None:
+    from krok_helper.bilibili_publish.cover_editor import RATIO_WIDE
+
+    dialog, runs = dialog
+    dialog._grab_frame(5.0)
+    runs[-1](_jpeg(640, Qt.GlobalColor.red))  # the first frame goes to both
+    dialog.sync_check.setChecked(False)
+    home, wide = dialog.canvases[RATIO_HOME], dialog.canvases[RATIO_WIDE]
+
+    dialog.strip.scrubbed.emit(20.0)  # 4:3 is selected: only it follows the handle
+    dialog._preview.frameReady.emit(QImage(320, 180, QImage.Format.Format_RGB32), 20.0)
+    assert home.image_size().width() == 320 and wide.image_size().width() == 640
+    dialog._grab_frame(20.0)
+    grab = runs[-1]
+    wide.activated.emit()  # clicking 16:9 before the frame lands does not send it there
+    grab(_jpeg(800, Qt.GlobalColor.blue))
+    assert home.image_size().width() == 800 and wide.image_size().width() == 640
+    assert dialog.strip.position() == 20.0
+
+    wide.activated.emit()
+    assert dialog.strip.position() == 5.0  # back to where 16:9's frame came from
+    dialog._grab_frame(40.0)
+    runs[-1](_jpeg(960, Qt.GlobalColor.green))
+    assert home.image_size().width() == 800 and wide.image_size().width() == 960
+    crops = dialog.layout_state.crops()
+    assert _color(crops[RATIO_HOME]).blue() > 200 and _color(crops[RATIO_HOME]).green() < 60
+    assert _color(crops[RATIO_WIDE]).green() > 100 and _color(crops[RATIO_WIDE]).blue() < 60
+    assert dialog.layout_state.seconds_for(RATIO_HOME) == 20.0 and dialog.layout_state.seconds_for(RATIO_WIDE) == 40.0
+
+    dialog.sync_check.setChecked(True)  # syncing again puts both on the selected ratio's frame
+    assert home.image_size().width() == wide.image_size().width() == 960
+    assert not dialog.layout_state.overrides and dialog.layout_state.seconds == 40.0
+    dialog._grab_frame(50.0)
+    runs[-1](_jpeg(1024))
+    assert home.image_size().width() == wide.image_size().width() == 1024
+
+
 def test_preview_frames_are_written_by_ffmpeg_at_low_priority(monkeypatch, tmp_path: Path) -> None:
     import os
     import subprocess
