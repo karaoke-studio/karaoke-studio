@@ -1798,12 +1798,30 @@ def _self_update_preflight(args, extra_log_handler=None):
         _close_logger_handlers(log)
 
 
+def _reclaim_v2_work_tree() -> None:
+    """Drop the v2 work tree after this process finished a successful update.
+
+    The delta runner reclaims its own tree, but ``v2/`` can also be left behind
+    by a delta attempt that fell back to the full package, or by an earlier
+    session that failed; SUG's temporary-directory cleanup never covers it.
+    Failures keep it on purpose so a retry reuses the verified downloads.
+    """
+    from krok_helper.updater_v2 import runner as v2_runner
+
+    v2_runner.discard_work_tree(Path(tempfile.gettempdir()) / updater_main.TMP_DIR_NAME)
+
+
 def _run_workbench(args, *run_args, extra_log_handler=None, **run_kwargs):
     """SUG ``run()`` preceded by the Updater self-update preflight."""
     code = _self_update_preflight(args, extra_log_handler)
     if code is not None:
         return code
-    return _original_run(args, *run_args, extra_log_handler=extra_log_handler, **run_kwargs)
+    code = _original_run(args, *run_args, extra_log_handler=extra_log_handler, **run_kwargs)
+    if code == 0:
+        # The install is finished (delta, full package or already up to date).
+        # A handoff returned above and keeps ``v2/`` for the child process.
+        _reclaim_v2_work_tree()
+    return code
 
 
 def main(argv: list[str] | None = None, *, use_gui: bool = True) -> int:

@@ -102,6 +102,9 @@ def test_runner_installs_delta_and_writes_local_manifest(release, tmp_path, monk
     assert (install_dir / "_internal/PyQt6/Qt6Core.dll").read_bytes() == b"new runtime\n"
     local = install.read_local_v2_manifest(install_dir)
     assert local is not None and local["version"] == "4.5.2"
+    # The stage, the delta packs and the manifest cache are dead once the
+    # install is in place; keeping them would leak the largest temp artifact.
+    assert not (tmp_path / "work" / "v2").exists()
 
 
 class _ListHandler(logging.Handler):
@@ -177,6 +180,8 @@ def test_corrupted_local_runtime_falls_back_before_touching_install(release, tmp
     before = (install_dir / "Lin-K Lyrics.exe").read_bytes()
     rc = runner.run_v2_update(_args(install_dir, base), _stub(parsed, base), tmp_path / "work", logging.getLogger("t"))
     assert rc == runner.RC_V2_PATCH
+    # A retry must reuse the verified downloads instead of fetching them again.
+    assert any((tmp_path / "work" / "v2" / "deltas").glob("KaraokeStudio-windows-delta-*.zip"))
     assert (install_dir / "Lin-K Lyrics.exe").read_bytes() == before
     assert not (install_dir / "_internal/krok_helper/new.py").exists()
 
@@ -359,3 +364,19 @@ def test_multi_hop_chain_verifies_pinned_intermediate_manifest(tmp_path, monkeyp
         server.server_close()
     assert rc == 0
     assert (install_dir / "Lin-K Lyrics.exe").read_bytes() == b"exe:three"
+
+
+def test_discard_work_tree_is_scoped_and_idempotent(tmp_path):
+    work = tmp_path / "work"
+    (work / "v2" / "deltas").mkdir(parents=True)
+    (work / "v2" / "deltas" / "a.zip").write_bytes(b"pack")
+    (work / "v2" / "stage" / "_internal").mkdir(parents=True)
+    (work / "v2" / "stage" / "_internal" / "x.py").write_bytes(b"new")
+    keep = work / "updater.log"
+    keep.write_text("log")
+
+    runner.discard_work_tree(work)
+    runner.discard_work_tree(work)  # idempotent
+
+    assert not (work / "v2").exists()
+    assert keep.read_text() == "log"

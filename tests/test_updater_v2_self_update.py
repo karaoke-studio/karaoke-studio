@@ -421,6 +421,8 @@ def test_preflight_runs_in_the_worker_and_shows_its_log(frozen_preflight, tmp_pa
         standalone, "_original_run", lambda *args, **kwargs: pytest.fail("must not run after a handoff")
     )
     window = _ListHandler()
+    v2 = tmp_path / standalone.updater_main.TMP_DIR_NAME / "v2"
+    (v2 / "deltas").mkdir(parents=True)
 
     code = standalone._run_workbench(_preflight_args(tmp_path), extra_log_handler=window, gui_mode=True)
 
@@ -428,6 +430,8 @@ def test_preflight_runs_in_the_worker_and_shows_its_log(frozen_preflight, tmp_pa
     assert any("40%" in message for message in window.messages)
     assert any("已交给新版更新器" in message for message in window.messages)
     assert window not in self_update.open_log(tmp_path).handlers
+    # The handed-off child still needs the verified delta packs.
+    assert v2.is_dir()
 
 
 def test_preflight_falls_through_to_the_normal_run(frozen_preflight, tmp_path, monkeypatch):
@@ -448,6 +452,21 @@ def test_preflight_falls_through_to_the_normal_run(frozen_preflight, tmp_path, m
         self_update, "try_self_update", lambda **kwargs: pytest.fail("preflight must run once")
     )
     assert standalone._run_workbench(args, extra_log_handler=window, gui_mode=True) == 7
+
+
+@pytest.mark.parametrize("rc", [0, 7])
+def test_finished_run_reclaims_the_v2_work_tree(frozen_preflight, tmp_path, monkeypatch, rc):
+    """A successful session drops ``v2/``; a failure keeps it for the retry."""
+    standalone, _found = frozen_preflight
+    monkeypatch.setattr(self_update, "try_self_update", lambda **kwargs: None)
+    monkeypatch.setattr(standalone, "_original_run", lambda args, **kwargs: rc)
+    v2 = tmp_path / standalone.updater_main.TMP_DIR_NAME / "v2"
+    (v2 / "deltas").mkdir(parents=True)
+    (v2 / "deltas" / "pack.zip").write_bytes(b"pack")
+
+    assert standalone._run_workbench(_preflight_args(tmp_path), gui_mode=True) == rc
+
+    assert v2.exists() is (rc != 0)
 
 
 def test_preflight_is_installed_as_sug_run(monkeypatch):

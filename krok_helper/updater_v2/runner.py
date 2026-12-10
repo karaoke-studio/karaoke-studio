@@ -74,6 +74,31 @@ def _prepare_stage(work_dir: Path) -> tuple[Path, Path]:
     return stage, deltas
 
 
+def discard_work_tree(work_dir: Path, *, log: logging.Logger | None = None) -> None:
+    """Delete ``<work_dir>/v2`` once the update has finished successfully.
+
+    That directory holds the sparse stage, the verified delta packs and the
+    handed-off manifest cache.  Nothing reads them after ``install_staged`` has
+    run, and SUG's temporary-directory cleanup does not cover ``v2/``, so the
+    largest temporary artifact would otherwise stay in the temp directory
+    forever.  Failure paths deliberately keep the tree: a retry reuses the
+    verified delta packs instead of downloading them again.
+    """
+    root = Path(work_dir) / "v2"
+    if not root.exists():
+        return
+    shutil.rmtree(root, ignore_errors=True)
+    if root.exists():
+        # Windows keeps files that another process (antivirus, an older
+        # Updater still shutting down) holds open.  Leaving the tree for the
+        # next run is enough; never fail the update over it.
+        if log is not None:
+            log.warning("[v2] 临时工作目录未能完全删除，下次更新会重试：%s", root)
+        return
+    if log is not None:
+        log.info("[v2] 已回收临时差分工作目录")
+
+
 def _verify_hop_manifest(
     hop: Hop,
     *,
@@ -326,6 +351,7 @@ def run_v2_update(args, stub: dict, work_dir: Path, log: logging.Logger) -> int:
         log.warning("[v2] 写本地清单失败（下次更新将回退完整包）：%s", exc)
 
     log.info("[v2] 链式更新完成：%s → %s（%d 跳）", local_version, manifest.version, len(hops))
+    discard_work_tree(work_dir, log=log)
     return 0
 
 
@@ -339,5 +365,6 @@ __all__ = [
     "RC_V2_VERIFY",
     "RC_V2_INSTALL",
     "V2Abort",
+    "discard_work_tree",
     "run_v2_update",
 ]
