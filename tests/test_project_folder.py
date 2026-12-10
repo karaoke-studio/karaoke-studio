@@ -256,3 +256,27 @@ def test_lyrics_timing_provider_follows_folder_and_unify_switch(tmp_path):
     assert lyrics_timing_dir_provider("open") == str(created)
     assert lyrics_timing_dir_provider("export") is None
     assert switched == [1]
+
+
+def test_create_dialog_is_parented_to_the_window_not_the_panel(tmp_path, monkeypatch):
+    """面板的透明样式曾层叠到新建弹窗上，屏幕上显示为黑底黑字。"""
+    from PyQt6.QtWidgets import QApplication, QWidget
+
+    import krok_helper.project_folder_ui as ui
+
+    _app = QApplication.instance() or QApplication([])
+    install_project_folder(SimpleNamespace(project_folder={"root": str(tmp_path)}), None)
+    window = QWidget()
+    panel = ui.ProjectFolderPanel(parent=window)
+    shown = []
+
+    def fake_exec(dialog):
+        shown.append((dialog.parent(), dialog.styleSheet()))
+        return 0
+
+    monkeypatch.setattr(ui, "exec_modeless_dialog", fake_exec)
+    ui.create_project_folder_interactive(panel)
+
+    assert shown and shown[0][0] is window
+    assert panel.styleSheet().startswith("QWidget#ProjectFolderPanel")
+    window.deleteLater()

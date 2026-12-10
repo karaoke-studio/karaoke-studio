@@ -34,7 +34,12 @@ from qfluentwidgets import (
 
 from krok_helper.localization import LocalizedText, bind_text, refresh_bound_text
 from krok_helper.project_folder import ProjectFolderState, current_project_folder, sanitize_folder_name
-from krok_helper.qfluent_compat import ModelessDialog, exec_modeless_dialog, show_fluent_info
+from krok_helper.qfluent_compat import (
+    ModelessDialog,
+    exec_modeless_dialog,
+    resolve_fluent_dialog_parent,
+    show_fluent_info,
+)
 from krok_helper.windows import open_in_explorer
 
 
@@ -210,7 +215,8 @@ class ProjectFolderCreateDialog(ModelessDialog):
 
 def create_project_folder_interactive(parent: QWidget | None, suggested_name: str = "") -> Path | None:
     folder = current_project_folder()
-    dialog = ProjectFolderCreateDialog(folder, suggested_name, parent)
+    # 挂到顶层窗口：页面内各层卡片的样式和调色板不应影响独立弹窗。
+    dialog = ProjectFolderCreateDialog(folder, suggested_name, resolve_fluent_dialog_parent(parent))
     try:
         exec_modeless_dialog(dialog)
         return dialog.created_path
@@ -284,7 +290,10 @@ class ProjectFolderPanel(QWidget):
         super().__init__(parent)
         self._suggested_name = suggested_name or (lambda: "")
         self._folder = current_project_folder()
-        self.setStyleSheet("background: transparent; border: 0;")
+        # 只作用于面板自身：不带选择器的样式会层叠到以面板为父对象的弹窗和菜单，
+        # 让新建弹窗变成全透明，在屏幕上显示为黑底。
+        self.setObjectName("ProjectFolderPanel")
+        self.setStyleSheet("QWidget#ProjectFolderPanel { background: transparent; border: 0; }")
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
