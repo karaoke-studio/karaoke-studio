@@ -6,6 +6,8 @@
     "无法确认项目的保存状态，请稍后重试。": ["Could not check whether the projects are saved. Try again shortly.", "プロジェクトの保存状態を確認できません。しばらくしてから再試行してください。"],
     "清空各模块的当前素材与结果，并为打轴和字幕视频生成新建项目？已生成的文件和设置会保留。": ["Clear the current inputs and results in every step and create new timing and subtitle projects? Generated files and settings will be kept.", "各ステップの現在の素材と結果を消去し、タイミング編集と字幕作成のプロジェクトを新規作成しますか？生成済みファイルと設定は保持されます。"],
     "重新开始将清空各模块的当前素材与结果，并新建打轴和字幕项目。以下项目有未保存的更改：\n\n{projects}\n\n要如何处理这些更改？已生成文件和设置会保留。": ["Starting over will clear current inputs and results in every step and create new timing and subtitle projects. These projects have unsaved changes:\n\n{projects}\n\nHow should they be handled? Generated files and settings will be kept.", "最初からやり直すと、各ステップの現在の素材と結果を消去し、タイミング編集と字幕作成のプロジェクトを新規作成します。次のプロジェクトに未保存の変更があります：\n\n{projects}\n\n変更をどう扱いますか？生成済みファイルと設定は保持されます。"],
+    "作品文件夹「{name}」也会关闭，里面的文件不受影响。": ["The project folder \"{name}\" will also be closed. Its files will not be touched.", "作品フォルダー「{name}」も閉じます。中のファイルはそのまま残ります。"],
+    "{message}\n\n{note}": ["{message}\n\n{note}", "{message}\n\n{note}"],
     "保存并重新开始": ["Save and start over", "保存して最初からやり直す"],
     "放弃并重新开始": ["Discard and start over", "破棄して最初からやり直す"],
     "重新开始未能完成，请检查当前页面状态后重试。": ["Could not finish starting over. Check the current page and try again.", "最初からやり直せませんでした。現在の画面を確認して再試行してください。"],

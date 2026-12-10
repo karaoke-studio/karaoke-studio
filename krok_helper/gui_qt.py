@@ -159,6 +159,16 @@ def _shell_text(source: str, /, **values) -> LocalizedText:
 
 
 from krok_helper.subtitle_render.frontend.render_text import project_status_text as _subtitle_status_text
+from krok_helper.project_folder import current_project_folder
+
+
+def _with_project_folder_note(message: LocalizedText) -> LocalizedText:
+    """重新开始的确认文字：有作品文件夹时补一句它也会被关闭。"""
+    active = current_project_folder().active_dir()
+    if active is None:
+        return message
+    note = _shell_text("作品文件夹「{name}」也会关闭，里面的文件不受影响。", name=active.name)
+    return _shell_text("{message}\n\n{note}", message=message, note=note)
 
 
 class KrokHelperSettingsBridge:
@@ -1866,7 +1876,9 @@ class KrokHelperQtApp(QMainWindow):
                 return
         elif not ask_fluent_confirm(
             self,
-            _shell_text("清空各模块的当前素材与结果，并为打轴和字幕视频生成新建项目？已生成的文件和设置会保留。"),
+            _with_project_folder_note(
+                _shell_text("清空各模块的当前素材与结果，并为打轴和字幕视频生成新建项目？已生成的文件和设置会保留。")
+            ),
             title=_shell_text("重新开始整个工作流"),
             yes_text="重新开始",
         ):
@@ -1905,6 +1917,8 @@ class KrokHelperQtApp(QMainWindow):
                 self.publish_page,
             ):
                 page.reset_workflow_state()
+            # 新的一轮不再沿用上一首的作品文件夹；文件夹里的文件原样保留。
+            current_project_folder().clear()
             self._show_module(WORKFLOW_VIDEO_DOWNLOAD)
         except Exception:
             logging.getLogger(__name__).exception("重新开始工作流失败")
@@ -3095,8 +3109,10 @@ class KrokHelperQtApp(QMainWindow):
         from krok_helper.subtitle_render.frontend.dialogs.fluent_dialogs import fluent_choice
 
         question = (
-            _shell_text("重新开始将清空各模块的当前素材与结果，并新建打轴和字幕项目。以下项目有未保存的更改：\n\n{projects}\n\n要如何处理这些更改？已生成文件和设置会保留。",
-                        projects="\n".join(f"• {label}" for label, _page in dirty_pages))
+            _with_project_folder_note(
+                _shell_text("重新开始将清空各模块的当前素材与结果，并新建打轴和字幕项目。以下项目有未保存的更改：\n\n{projects}\n\n要如何处理这些更改？已生成文件和设置会保留。",
+                            projects="\n".join(f"• {label}" for label, _page in dirty_pages))
+            )
             if purpose == "reset"
             else _shell_text("以下项目有未保存的更改：\n\n{projects}\n\n是否在退出前全部保存？",
                              projects="\n".join(f"• {label}" for label, _page in dirty_pages))

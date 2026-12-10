@@ -442,6 +442,57 @@ def test_workflow_reset_starts_both_projects_and_clears_each_step(monkeypatch) -
     ]
 
 
+def test_workflow_reset_closes_the_project_folder(monkeypatch, tmp_path) -> None:
+    from krok_helper.project_folder import current_project_folder, install_project_folder
+
+    install_project_folder(SimpleNamespace(project_folder={"root": str(tmp_path)}), None)
+    created = current_project_folder().create("Song")
+    store = SimpleNamespace(project=object())
+    editor = SimpleNamespace(_on_new_project=lambda: setattr(store, "project", object()))
+    page = SimpleNamespace(reset_workflow_state=lambda: None)
+    app = SimpleNamespace(
+        _active_update_task_labels=lambda: [],
+        lyrics_timing_page=SimpleNamespace(
+            editorInterface=editor, _store=store,
+            has_unsaved_changes=lambda: False, switchTo=lambda _page: None,
+        ),
+        subtitle_render_page=SimpleNamespace(
+            has_unsaved_changes=lambda: False, reset_workflow_state=lambda: True,
+        ),
+        video_download_page=page, align_page=page, audio_separation_page=page,
+        audio_merge_page=page, lyrics_page=page, hires_page=page, publish_page=page,
+        _show_module=lambda _module: None,
+    )
+    messages = []
+    monkeypatch.setattr(
+        gui_qt, "ask_fluent_confirm",
+        lambda _parent, message, **_kwargs: messages.append(str(message)) or True,
+    )
+
+    KrokHelperQtApp._reset_workflow(app)
+
+    assert "Song" in messages[0]
+    assert current_project_folder().active_dir() is None
+    assert created.is_dir()
+
+
+def test_workflow_reset_cancel_keeps_the_project_folder(monkeypatch, tmp_path) -> None:
+    from krok_helper.project_folder import current_project_folder, install_project_folder
+
+    install_project_folder(SimpleNamespace(project_folder={"root": str(tmp_path)}), None)
+    created = current_project_folder().create("Song")
+    app = SimpleNamespace(
+        _active_update_task_labels=lambda: [],
+        lyrics_timing_page=SimpleNamespace(has_unsaved_changes=lambda: False),
+        subtitle_render_page=SimpleNamespace(has_unsaved_changes=lambda: False),
+    )
+    monkeypatch.setattr(gui_qt, "ask_fluent_confirm", lambda *_args, **_kwargs: False)
+
+    KrokHelperQtApp._reset_workflow(app)
+
+    assert current_project_folder().active_dir() == created
+
+
 def test_workflow_reset_waits_for_running_task(monkeypatch) -> None:
     notices = []
     app = SimpleNamespace(_active_update_task_labels=lambda: ["音频分离－处理中"])
