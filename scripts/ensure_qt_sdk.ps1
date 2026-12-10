@@ -1,5 +1,8 @@
 param(
     [string]$QtRoot = "",
+    # The packaging build passes the pinned version: its base Python no longer
+    # has PyQt6 (packaging uses build/pkg-venv, see scripts/build_env.py).
+    [string]$QtVersion = "",
     [switch]$InstallQtIfMissing
 )
 
@@ -10,7 +13,10 @@ $ErrorActionPreference = "Stop"
 
 # Native and PyQt must use the same Qt minor version or glyph metrics and
 # antialiasing can silently diverge.
-$qtVersion = (python -c "from PyQt6.QtCore import qVersion; print(qVersion())").Trim()
+$qtVersion = $QtVersion
+if (-not $qtVersion) {
+    $qtVersion = (python -c "from PyQt6.QtCore import qVersion; print(qVersion())").Trim()
+}
 if (-not $qtVersion) {
     throw "Could not read the PyQt6 Qt version."
 }
@@ -29,8 +35,18 @@ if (-not (Test-Path $quickConfig)) {
     # following a mutable development branch.
     $aqtCommit = "bbfb1f7c0590b9eb3fa91356e75bb64fb15d3643"
     $aqtRequirement = "aqtinstall @ git+https://github.com/miurahr/aqtinstall.git@$aqtCommit"
-    python -m pip install --user cmake ninja $aqtRequirement | Out-Host
-    python -m aqt install-qt windows desktop $qtVersion win64_msvc2022_64 `
+    # aqtinstall runs from its own venv. Installed into the build Python it
+    # dragged py7zr -> backports.zstd/defusedxml along, which PyInstaller then
+    # bundled through optional imports - but only when this Qt download ran.
+    python -m pip install --user cmake ninja | Out-Host
+    $aqtVenv = "$env:LOCALAPPDATA\krok-helper\aqt-venv"
+    if (-not (Test-Path "$aqtVenv\Scripts\python.exe")) {
+        python -m venv $aqtVenv | Out-Host
+        if ($LASTEXITCODE -ne 0) { throw "Could not create the aqtinstall venv." }
+    }
+    & "$aqtVenv\Scripts\python.exe" -m pip install --disable-pip-version-check $aqtRequirement | Out-Host
+    if ($LASTEXITCODE -ne 0) { throw "Could not install aqtinstall." }
+    & "$aqtVenv\Scripts\python.exe" -m aqt install-qt windows desktop $qtVersion win64_msvc2022_64 `
         --archives qtbase qtdeclarative --outputdir "$env:LOCALAPPDATA\krok-helper\qt" | Out-Host
     if ($LASTEXITCODE -ne 0) {
         throw "aqt failed to install Qt $qtVersion."

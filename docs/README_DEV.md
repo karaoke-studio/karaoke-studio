@@ -198,7 +198,7 @@ Cookie 与 `%LOCALAPPDATA%` 下的外部 PyMSS 环境各自也有回退路径。
 scripts\build_windows.bat
 ```
 
-脚本流程：校验依赖版本 → 校验内嵌 SUG 源码路径 → 准备 Skia 渲染器使用的 aqt Qt SDK（`ensure_qt_sdk.ps1`）
+脚本流程：按锁文件新建打包环境（`build_env.py`，见下）→ 校验内嵌 SUG 源码路径 → 准备 Skia 渲染器使用的 aqt Qt SDK（`ensure_qt_sdk.ps1`）
 → 构建 Skia 渲染侧车（同时产出已退役 Direct2D 侧车的占位 `krok_subtitle_renderer.exe`，见 `docs/auto_update.md` §8.2）→ 构建 `Updater.exe` → 拉取 aria2c（`fetch_aria2.py`，SHA-256 固定）
 → 把 SUG 的 `VARIANT` 打成 `noWinIME` → PyInstaller `--onedir --windowed` → 裁剪产物 → 刷新 MSVC 运行时
 DLL → 改名为 `Lin-K Lyrics` → **复制一份旧名 `Karaoke Studio.exe` 兼容副本** →
@@ -206,6 +206,8 @@ DLL → 改名为 `Lin-K Lyrics` → **复制一份旧名 `Karaoke Studio.exe` �
 跑 `--package-spawn-smoke` → 调 `build_parts.py`。
 
 成品在 `dist\windows\Lin-K Lyrics\`，主程序 `Lin-K Lyrics.exe`，同目录另有同内容的 `Karaoke Studio.exe` 兼容副本 —— 缺了它，存量客户端的更新会整包失败并且再也重启不起来。
+
+**打包环境与构建工具分开**（三平台一致）：`scripts/build_env.py` 每次都用机器上的 Python 重建 `build/pkg-venv`，再用 uv 按 `scripts/build-requirements.lock`（带哈希、三平台共用一份）精确同步；PyInstaller、Updater 打包、`build_parts.py` 与 CI 里的 `build_delta.py`、macOS appcast 脚本都用这个 venv。Skia 构建、下载脚本、cmake/ninja 留在机器 Python，aqtinstall 在独立 venv 里运行。PyInstaller 会收集可选导入能找到的任何模块：5.0.0.2 在 Qt 缓存未命中时装了 aqtinstall，其依赖 `backports.zstd` 因 urllib3 的可选导入被打进包，命中缓存的 5.0.1 又没有了。升级或新增打包依赖时改 `scripts/build-requirements.in`，再运行 `uv pip compile scripts/build-requirements.in --universal --generate-hashes --python-version 3.12 -o scripts/build-requirements.lock`，不要在构建脚本里直接 `pip install`。
 
 仓库里**没有提交 `.spec` 文件**，PyInstaller 完全靠命令行参数驱动。`torch` / `pymss` / `pymss_core`
 是显式 `--exclude-module` 的 —— 它们属于运行时按需下载的托管环境，不进安装包。

@@ -6,7 +6,7 @@
 #
 # Build on the oldest supported glibc (CI: ubuntu-22.04); the package runs on
 # that distribution or newer. Requirements on the build machine:
-#   - Python 3.14 with pip, clang 21.1.8 (skia.lock.json), cmake/ninja
+#   - Python 3.12 with pip, clang 21.1.8 (skia.lock.json), cmake/ninja
 #   - Qt 6.11.0 gcc_64 SDK with qtbase + qtdeclarative (SKIA_QT_ROOT)
 #   - libportaudio2 (bundled for users without it)
 set -euo pipefail
@@ -14,7 +14,11 @@ set -euo pipefail
 PROJECT_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$PROJECT_ROOT"
 
-PYTHON_BIN="${PYTHON_BIN:-python3}"
+# Build tools (Skia build, downloads, uv) run on the machine Python; PyInstaller
+# and every packaging step use build/pkg-venv, recreated from the hashed lock
+# by scripts/build_env.py so nothing else installed here reaches the package.
+BASE_PYTHON="${PYTHON_BIN:-python3}"
+PYTHON_BIN="$PROJECT_ROOT/build/pkg-venv/bin/python"
 APP_NAME="Lin-K Lyrics"
 DIST_PATH="$PROJECT_ROOT/dist/linux"
 WORK_PATH="$PROJECT_ROOT/build/pyinstaller-linux"
@@ -89,46 +93,17 @@ EXCLUDED_MODULES=(
   pip
 )
 
-ensure_pkg() {
-  local module="$1"
-  local pip_name="$2"
-  echo "Checking $module..."
-  if ! "$PYTHON_BIN" -c "import $module" >/dev/null 2>&1; then
-    echo "$module not found, installing $pip_name..."
-    "$PYTHON_BIN" -m pip install "$pip_name"
-  fi
-}
-
 echo "Checking Python..."
-if ! command -v "$PYTHON_BIN" >/dev/null 2>&1; then
-  echo "Python 3 not found. Please install Python 3.10+ first."
+if ! command -v "$BASE_PYTHON" >/dev/null 2>&1; then
+  echo "Python 3 not found. Please install Python 3.12 first."
   exit 1
 fi
 
-ensure_pkg PyInstaller pyinstaller
-# Updater v2 的 HDiffPatch Python 扩展（构建期装进 Updater，不进主程序）。
-ensure_pkg hdiffpatch hdiffpatch==2.6.0
-ensure_pkg PIL pillow
-"$PYTHON_BIN" -m pip install "PyQt6==$PYQT6_BINDING_VERSION" "PyQt6-Qt6==$PYQT6_QT_VERSION" \
-  "PyQt6-WebEngine==6.11.0" "PyQt6-WebEngine-Qt6==6.11.0"
-ensure_pkg fontTools fonttools
-ensure_pkg qfluentwidgets "PyQt6-Fluent-Widgets"
-"$PYTHON_BIN" -m pip install "yt-dlp[default]"
-"$PYTHON_BIN" scripts/fetch_deno.py
-ensure_pkg requests requests
-ensure_pkg segno segno==1.6.6
-ensure_pkg psutil psutil
-ensure_pkg sounddevice sounddevice
-ensure_pkg soundfile soundfile
-ensure_pkg pedalboard pedalboard
-ensure_pkg numpy numpy
-ensure_pkg pykakasi pykakasi
-ensure_pkg jaconv jaconv
-ensure_pkg pyphen pyphen
-ensure_pkg sudachipy sudachipy
-ensure_pkg sudachidict_small sudachidict_small
-ensure_pkg jieba jieba
-ensure_pkg pypinyin pypinyin
+# Packaging dependencies come only from scripts/build-requirements.lock (shared
+# by all platforms, hashes required). hdiffpatch goes into the Updater only.
+echo "Preparing the packaging environment..."
+"$BASE_PYTHON" scripts/build_env.py
+"$BASE_PYTHON" scripts/fetch_deno.py
 
 echo "Checking bundled SUG source path..."
 "$PYTHON_BIN" - <<PY
@@ -168,7 +143,7 @@ else
     echo "Qt $PYQT6_QT_VERSION SDK not found at $SKIA_QT_ROOT (set SKIA_QT_ROOT)."
     exit 1
   fi
-  "$PYTHON_BIN" scripts/build_skia_renderer.py --platform linux --arch x64 --gpu-api vulkan --qt-root "$SKIA_QT_ROOT"
+  "$BASE_PYTHON" scripts/build_skia_renderer.py --platform linux --arch x64 --gpu-api vulkan --qt-root "$SKIA_QT_ROOT"
 fi
 
 echo "Building GUI Updater..."

@@ -57,8 +57,13 @@ def test_macos_package_keeps_the_tiff_plugin() -> None:
 @pytest.mark.parametrize("script", ["build_windows.bat", "build_macos.command"])
 def test_webengine_runtime_is_bundled_without_trimming_dependencies(script):
     text = (SCRIPT.parent / script).read_text(encoding="utf-8")
-    assert "PyQt6-WebEngine==6.11.0" in text
-    assert "PyQt6-WebEngine-Qt6==6.11.0" in text
+    # Packaging dependencies come from the shared lock, not from the scripts.
+    assert "scripts/build_env.py" in text.replace("\\", "/")
+    requirements = (SCRIPT.parent / "build-requirements.in").read_text(encoding="utf-8")
+    lock = (SCRIPT.parent / "build-requirements.lock").read_text(encoding="utf-8")
+    for pin in ("PyQt6-WebEngine==6.11.0", "PyQt6-WebEngine-Qt6==6.11.0"):
+        assert pin in requirements
+        assert f"{pin.lower()} \\" in lock
     for module in ("QtWebEngineCore", "QtWebEngineWidgets"):
         assert f"--hidden-import PyQt6.{module}" in text
         assert f"--exclude-module PyQt6.{module} " not in text

@@ -1,0 +1,35 @@
+# 打包环境的全部依赖：PyInstaller 只从这些包里收集模块。
+# 构建脚本经 scripts/build_env.py 每次新建 build/pkg-venv，并按锁文件精确同步，
+# 不读系统或用户 site-packages，也不装 aqtinstall/cmake 之类的构建工具。
+# 改动本文件或升级依赖后重新生成锁文件（三平台共用一份）：
+#   uv pip compile scripts/build-requirements.in --universal --generate-hashes \
+#     --python-version 3.12 -o scripts/build-requirements.lock
+pyinstaller
+# Updater v2 的 HDiffPatch 扩展（只进 Updater，不进主程序）；macOS 走 Sparkle 不需要。
+hdiffpatch==2.6.0 ; sys_platform != "darwin"
+PyQt6==6.11.0
+PyQt6-Qt6==6.11.0
+PyQt6-WebEngine==6.11.0
+PyQt6-WebEngine-Qt6==6.11.0
+fonttools
+PyQt6-Fluent-Widgets
+yt-dlp[default]
+requests
+segno==1.6.6
+psutil
+sounddevice
+soundfile
+pedalboard
+numpy
+pillow
+pykakasi
+jaconv
+pyphen
+sudachipy
+sudachidict_small
+jieba
+pypinyin
+pyobjc-core==12.2.2 ; sys_platform == "darwin"
+pyobjc-framework-Cocoa==12.2.2 ; sys_platform == "darwin"
+# macOS 的 Sparkle appcast 签名脚本在同一环境里运行。
+cryptography ; sys_platform == "darwin"

@@ -4,7 +4,10 @@ setlocal
 
 cd /d "%~dp0\.."
 
-set "PYTHON_BIN=python"
+rem 构建工具（Skia 构建、下载脚本、uv）用机器自带的 Python；PyInstaller 等打包步骤只用
+rem scripts\build_env.py 按锁文件新建的 build\pkg-venv（见该脚本说明）。
+set "BASE_PYTHON=python"
+set "PYTHON_BIN=%CD%\build\pkg-venv\Scripts\python.exe"
 set "BUILD_NAME=LinKLyrics"
 set "APP_NAME=Lin-K Lyrics"
 rem 改名前的 EXE 名。仅在 build_parts 判定仍处迁移期（APP_VERSION < 4.4.0，即
@@ -28,33 +31,24 @@ set "UPDATER_RC=build\updater-build.rc"
 if "%~1"==":build_updater_bg" goto build_updater_bg
 
 echo Checking Python...
-where %PYTHON_BIN% >nul 2>&1
+where %BASE_PYTHON% >nul 2>&1
 if errorlevel 1 (
-    echo Python not found. Please install Python 3.10+ first.
+    echo Python not found. Please install Python 3.12 first.
     if not defined IS_CI pause
     exit /b 1
 )
 
-rem 构建依赖一次装齐（逐个 pip install 在 CI 上要 80 多秒）；装有 uv 时用 uv 并行安装。
-rem hdiffpatch 是 Updater v2 的 HDiffPatch Python 扩展（构建期装进 Updater.exe，不进主程序）。
-echo Installing build dependencies...
-set "PIP_INSTALL=%PYTHON_BIN% -m pip install"
-rem uv 的 --python 必须给解释器完整路径：只给名字时它会自行在 PATH 里挑解释器，
-rem 可能与 cmd 解析到的 python 不是同一个（例如 Inkscape 自带的 python）。
-where uv >nul 2>&1
-if errorlevel 1 goto pip_install_ready
-set "PYTHON_EXE="
-for /f "delims=" %%I in ('%PYTHON_BIN% -c "import sys; print(sys.executable)"') do set "PYTHON_EXE=%%I"
-if defined PYTHON_EXE set "PIP_INSTALL=uv pip install --python "%PYTHON_EXE%""
-:pip_install_ready
-%PIP_INSTALL% pyinstaller hdiffpatch==2.6.0 "PyQt6==%PYQT6_BINDING_VERSION%" "PyQt6-Qt6==%PYQT6_QT_VERSION%" "PyQt6-WebEngine==6.11.0" "PyQt6-WebEngine-Qt6==6.11.0" fonttools PyQt6-Fluent-Widgets "yt-dlp[default]" requests segno==1.6.6 psutil sounddevice soundfile pedalboard numpy pillow pykakasi jaconv pyphen sudachipy sudachidict_small jieba pypinyin
+rem 打包依赖全部来自 scripts\build-requirements.lock（三平台共用、带哈希）。每次构建都
+rem 重建 build\pkg-venv 并精确同步：机器上的 Python 装过什么（例如 Qt 缓存未命中时
+rem 装的 aqtinstall）都进不了安装包。hdiffpatch 只进 Updater.exe，不进主程序。
+echo Preparing the packaging environment...
+%BASE_PYTHON% scripts\build_env.py
 if errorlevel 1 (
-    echo Failed to install build dependencies.
+    echo Failed to prepare the packaging environment.
     if not defined IS_CI pause
     exit /b 1
 )
-call :ensure_pyqt6 || exit /b 1
-%PYTHON_BIN% scripts\fetch_deno.py || exit /b 1
+%BASE_PYTHON% scripts\fetch_deno.py || exit /b 1
 REM 刻意不安装/收集 winrt：工作台选择 Sudachi 作为日语注音引擎
 REM （与 SUG main 变体的 WinRT IME 互为平替，见 ruby_analyzer 回退链）。
 
@@ -70,7 +64,7 @@ start "" /b cmd /c ""%~f0" :build_updater_bg"
 
 REM Skia 渲染器使用的 aqt Qt SDK（与 PyQt6 同版本，含 qtdeclarative）。
 echo Preparing Qt SDK for native subtitle renderers...
-powershell -NoProfile -ExecutionPolicy Bypass -File scripts\ensure_qt_sdk.ps1 -InstallQtIfMissing
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\ensure_qt_sdk.ps1 -QtVersion %PYQT6_QT_VERSION% -InstallQtIfMissing
 if errorlevel 1 (
     echo.
     echo Qt SDK installation failed.
@@ -85,7 +79,7 @@ REM 退役前安装的 Updater 要求完整包含有该文件（docs/auto_update
 echo Building Skia subtitle renderer...
 set "SKIA_QT_ROOT=%LOCALAPPDATA%\krok-helper\qt\%PYQT6_QT_VERSION%\msvc2022_64"
 set "SKIA_NATIVE_DIR=%USERPROFILE%\.cache\krok-helper\skia-deps\native\windows-x64-vulkan"
-%PYTHON_BIN% scripts\build_skia_renderer.py --platform windows --arch x64 --gpu-api vulkan --qt-root "%SKIA_QT_ROOT%"
+%BASE_PYTHON% scripts\build_skia_renderer.py --platform windows --arch x64 --gpu-api vulkan --qt-root "%SKIA_QT_ROOT%"
 if errorlevel 1 (
     echo.
     echo Skia subtitle renderer build failed.
@@ -94,7 +88,7 @@ if errorlevel 1 (
 )
 
 echo Fetching aria2c (bundled multi-connection downloader for Bilibili)...
-%PYTHON_BIN% scripts\fetch_aria2.py
+%BASE_PYTHON% scripts\fetch_aria2.py
 if errorlevel 1 (
     echo.
     echo aria2c fetch/verify failed.
@@ -557,20 +551,6 @@ echo Build complete:
 echo %CD%\%APP_DIST%
 echo %CD%\%DIST_PATH%\KaraokeStudio-windows.zip
 if not defined IS_CI pause
-exit /b 0
-
-:ensure_pyqt6
-echo Checking PyQt6 %PYQT6_BINDING_VERSION% with Qt %PYQT6_QT_VERSION%...
-%PYTHON_BIN% -c "from PyQt6.QtCore import PYQT_VERSION_STR, qVersion; raise SystemExit(0 if PYQT_VERSION_STR == '%PYQT6_BINDING_VERSION%' and qVersion() == '%PYQT6_QT_VERSION%' else 1)" >nul 2>&1
-if errorlevel 1 (
-    echo Installing PyQt6 %PYQT6_BINDING_VERSION% with Qt %PYQT6_QT_VERSION%...
-    %PYTHON_BIN% -m pip install --upgrade "PyQt6==%PYQT6_BINDING_VERSION%" "PyQt6-Qt6==%PYQT6_QT_VERSION%"
-    if errorlevel 1 (
-        echo Failed to install PyQt6 %PYQT6_BINDING_VERSION% with Qt %PYQT6_QT_VERSION%.
-        if not defined IS_CI pause
-        exit /b 1
-    )
-)
 exit /b 0
 
 :build_updater_bg

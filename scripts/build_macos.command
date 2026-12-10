@@ -4,7 +4,11 @@ set -euo pipefail
 PROJECT_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$PROJECT_ROOT"
 
-PYTHON_BIN="${PYTHON_BIN:-python3}"
+# Build tools (Skia build, downloads, uv) run on the machine Python; PyInstaller
+# and every packaging step use build/pkg-venv, recreated from the hashed lock
+# by scripts/build_env.py so nothing else installed here reaches the package.
+BASE_PYTHON="${PYTHON_BIN:-python3}"
+PYTHON_BIN="$PROJECT_ROOT/build/pkg-venv/bin/python"
 APP_NAME="Lin-K Lyrics"
 APP_BUNDLE_ID="io.github.karaoke-studio.lin-k-lyrics"
 DIST_PATH="$PROJECT_ROOT/dist/macos"
@@ -105,74 +109,30 @@ REMOVE_QT_LIBS=(
   "QtVirtualKeyboard.framework"
 )
 
-ensure_pyqt6() {
-  echo "Checking PyQt6 $PYQT6_BINDING_VERSION with Qt $PYQT6_QT_VERSION..."
-  if ! "$PYTHON_BIN" -c "from PyQt6.QtCore import PYQT_VERSION_STR, qVersion; raise SystemExit(0 if PYQT_VERSION_STR == '$PYQT6_BINDING_VERSION' and qVersion() == '$PYQT6_QT_VERSION' else 1)" >/dev/null 2>&1; then
-    echo "Installing PyQt6 $PYQT6_BINDING_VERSION with Qt $PYQT6_QT_VERSION..."
-    if ! "$PYTHON_BIN" -m pip install --upgrade "PyQt6==$PYQT6_BINDING_VERSION" "PyQt6-Qt6==$PYQT6_QT_VERSION"; then
-      echo "Failed to install PyQt6 $PYQT6_BINDING_VERSION with Qt $PYQT6_QT_VERSION."
-      if [ -z "${CI:-}" ]; then
-        read -r -p "Press Enter to close..."
-      fi
-      exit 1
-    fi
-  fi
-}
-
-ensure_pkg() {
-  local module="$1"
-  local pip_name="$2"
-  echo "Checking $module..."
-  if ! "$PYTHON_BIN" -c "import $module" >/dev/null 2>&1; then
-    echo "$module not found, installing $pip_name..."
-    if ! "$PYTHON_BIN" -m pip install "$pip_name"; then
-      echo "Failed to install $pip_name."
-      if [ -z "${CI:-}" ]; then
-        read -r -p "Press Enter to close..."
-      fi
-      exit 1
-    fi
-  fi
-}
-
 echo "Checking Python..."
-if ! command -v "$PYTHON_BIN" >/dev/null 2>&1; then
-  echo "Python 3 not found. Please install Python 3.10+ first."
+if ! command -v "$BASE_PYTHON" >/dev/null 2>&1; then
+  echo "Python 3 not found. Please install Python 3.12 first."
   if [ -z "${CI:-}" ]; then
     read -r -p "Press Enter to close..."
   fi
   exit 1
 fi
 
-ensure_pkg PyInstaller pyinstaller
-ensure_pkg PIL pillow
-ensure_pyqt6
-ensure_pkg fontTools fonttools
-ensure_pkg qfluentwidgets "PyQt6-Fluent-Widgets"
-# Keep bindings and browser runtime aligned with the host Qt.
-"$PYTHON_BIN" -m pip install "PyQt6==$PYQT6_BINDING_VERSION" "PyQt6-Qt6==$PYQT6_QT_VERSION" "PyQt6-WebEngine==6.11.0" "PyQt6-WebEngine-Qt6==6.11.0"
-"$PYTHON_BIN" -m pip install "yt-dlp[default]"
-"$PYTHON_BIN" scripts/fetch_deno.py
-ensure_pkg requests requests
-ensure_pkg segno segno==1.6.6
-ensure_pkg objc "pyobjc-core==12.2.2"
-ensure_pkg AppKit "pyobjc-framework-Cocoa==12.2.2"
-ensure_pkg psutil psutil
+# Packaging dependencies come only from scripts/build-requirements.lock (shared
+# by all platforms, hashes required).
+echo "Preparing the packaging environment..."
+if ! "$BASE_PYTHON" "$PROJECT_ROOT/scripts/build_env.py"; then
+  echo "Failed to prepare the packaging environment."
+  if [ -z "${CI:-}" ]; then
+    read -r -p "Press Enter to close..."
+  fi
+  exit 1
+fi
+"$BASE_PYTHON" scripts/fetch_deno.py
 
 export KROK_SPARKLE_PUBLIC_ED_KEY="$("$PYTHON_BIN" -c 'import os; print(os.environ.get("KROK_SPARKLE_PUBLIC_ED_KEY", "").strip())')"
 echo "Preparing signed macOS updater support..."
 "$PYTHON_BIN" "$PROJECT_ROOT/scripts/prepare_macos_updater.py" --sdk-dir "$SPARKLE_SDK_DIR"
-ensure_pkg sounddevice sounddevice
-ensure_pkg soundfile soundfile
-ensure_pkg pedalboard pedalboard
-ensure_pkg numpy numpy
-ensure_pkg pykakasi pykakasi
-ensure_pkg jaconv jaconv
-ensure_pkg pyphen pyphen
-ensure_pkg sudachipy sudachipy
-ensure_pkg sudachidict_small sudachidict_small
-ensure_pkg jieba jieba
-ensure_pkg pypinyin pypinyin
 
 echo "Checking bundled SUG source path..."
 "$PYTHON_BIN" - <<PY
@@ -430,7 +390,7 @@ if [ ! -f "$SKIA_QT_ROOT/lib/cmake/Qt6Quick/Qt6QuickConfig.cmake" ]; then
   echo "Qt $PYQT6_QT_VERSION SDK not found at $SKIA_QT_ROOT (set SKIA_QT_ROOT)."
   exit 1
 fi
-if ! "$PYTHON_BIN" "$PROJECT_ROOT/scripts/build_skia_renderer.py" --platform macos --arch "$SKIA_ARCH"     --gpu-api metal --qt-root "$SKIA_QT_ROOT"; then
+if ! "$BASE_PYTHON" "$PROJECT_ROOT/scripts/build_skia_renderer.py" --platform macos --arch "$SKIA_ARCH"     --gpu-api metal --qt-root "$SKIA_QT_ROOT"; then
   echo "Skia subtitle renderer build failed."
   exit 1
 fi

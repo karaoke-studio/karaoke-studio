@@ -72,14 +72,14 @@ jobs:
         with:
           python-version: "3.12"
 
-      # 构建依赖由 build_windows.bat 一次装齐；这里只装 uv（bat 检测到就用它并行安装）
-      # 和 Skia 构建要用的 cmake/ninja（以前随 ensure_qt_sdk.ps1 装 Qt 时顺带装上，
-      # Qt SDK 命中缓存后那一步会跳过）。
+      # 这里只装构建工具：uv（scripts/build_env.py 用它按锁文件建打包 venv）和 Skia 构建
+      # 要用的 cmake/ninja。打包依赖全部在 build/pkg-venv 里，不装进这个 Python：
+      # 这个 Python 装过什么都不能影响安装包内容（aqtinstall 也在自己的 venv 里运行）。
       - name: Install dependencies
         if: inputs.reuse_windows_run_id == ''
         shell: powershell
         run: |
-          python -m pip install uv
+          python -m pip install uv==0.13.13
           uv pip install --python (python -c "import sys; print(sys.executable)") cmake ninja
 
       # all-in-one 发布只保留完整 zip + v2 清单/delta。构建 delta 需要上一版
@@ -245,7 +245,7 @@ jobs:
         run: |
           $deltaArgs = @('--platform', 'windows-x64', '--dist-root', 'dist/windows', '--prev-dir', 'dist/windows/prev', '--tree-dir', 'dist/windows/release-tree/Lin-K Lyrics', '--files-index', 'dist/windows/release-tree-files.json')
           if ($env:KROK_PREV_TAG) { $deltaArgs += @('--prev-tag', $env:KROK_PREV_TAG) }
-          python scripts/build_delta.py @deltaArgs --require-signature
+          build\pkg-venv\Scripts\python.exe scripts/build_delta.py @deltaArgs --require-signature
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Upload Windows artifact
@@ -301,10 +301,11 @@ jobs:
               stream.write(f"KROK_SPARKLE_PUBLIC_ED_KEY={public}\n")
           PY
 
+      # 只装构建工具；打包依赖由 build_macos.command 经 scripts/build_env.py 装进 build/pkg-venv。
       - name: Install dependencies
         run: |
           python3 -m pip install --upgrade pip
-          python3 -m pip install pyinstaller cryptography cmake "aqtinstall @ git+https://github.com/miurahr/aqtinstall.git@bbfb1f7c0590b9eb3fa91356e75bb64fb15d3643"
+          python3 -m pip install cmake
 
       - name: Restore Qt SDK for the Skia sidecar
         id: qt-cache
@@ -316,7 +317,10 @@ jobs:
       - name: Install Qt 6.11.0 SDK for the Skia sidecar
         run: |
           if [ ! -f ~/qt-krok/6.11.0/macos/lib/cmake/Qt6Quick/Qt6QuickConfig.cmake ]; then
-            python3 -m aqt install-qt mac desktop 6.11.0 clang_64 --archives qtbase qtdeclarative --outputdir ~/qt-krok
+            # aqtinstall 在自己的 venv 里运行，带来的 py7zr/backports.zstd 等不能进打包环境。
+            python3 -m venv "$RUNNER_TEMP/aqt-venv"
+            "$RUNNER_TEMP/aqt-venv/bin/python" -m pip install "aqtinstall @ git+https://github.com/miurahr/aqtinstall.git@bbfb1f7c0590b9eb3fa91356e75bb64fb15d3643"
+            "$RUNNER_TEMP/aqt-venv/bin/python" -m aqt install-qt mac desktop 6.11.0 clang_64 --archives qtbase qtdeclarative --outputdir ~/qt-krok
           fi
 
       - name: Restore Skia dependencies
@@ -376,14 +380,14 @@ jobs:
         if: env.KROK_SPARKLE_PUBLIC_ED_KEY != ''
         env:
           KROK_SPARKLE_PRIVATE_ED_KEY: ${{ secrets.SPARKLE_PRIVATE_ED_KEY }}
-        run: python3 scripts/build_macos_appcast.py KaraokeStudio-macos.zip --sdk-dir build/sparkle-2.9.6
+        run: build/pkg-venv/bin/python scripts/build_macos_appcast.py KaraokeStudio-macos.zip --sdk-dir build/sparkle-2.9.6
 
       - name: Build and verify macOS direct deltas
         if: env.KROK_SPARKLE_PUBLIC_ED_KEY != ''
         env:
           GH_TOKEN: ${{ github.token }}
           KROK_SPARKLE_PRIVATE_ED_KEY: ${{ secrets.SPARKLE_PRIVATE_ED_KEY }}
-        run: python3 scripts/build_macos_deltas.py KaraokeStudio-macos.zip --sdk-dir build/sparkle-2.9.6 --app "dist/macos/Lin-K Lyrics.app"
+        run: build/pkg-venv/bin/python scripts/build_macos_deltas.py KaraokeStudio-macos.zip --sdk-dir build/sparkle-2.9.6 --app "dist/macos/Lin-K Lyrics.app"
 
       - name: Upload macOS artifact
         uses: actions/upload-artifact@v4
@@ -430,10 +434,11 @@ jobs:
           sudo apt-get install -y clang-21 lld-21
           clang++-21 --version
 
+      # 只装构建工具；打包依赖由 build_linux.sh 经 scripts/build_env.py 装进 build/pkg-venv。
       - name: Install Python build tools
         run: |
           python3 -m pip install --upgrade pip
-          python3 -m pip install pyinstaller cmake "aqtinstall @ git+https://github.com/miurahr/aqtinstall.git@bbfb1f7c0590b9eb3fa91356e75bb64fb15d3643"
+          python3 -m pip install cmake
 
       - name: Restore Qt SDK for the Skia sidecar
         id: qt-cache
@@ -446,7 +451,10 @@ jobs:
         run: |
           # Qt's own tools (qtpaths) need the ICU libraries shipped as the separate icu archive.
           if [ ! -f ~/qt-krok/6.11.0/gcc_64/lib/libicui18n.so.73 ]; then
-            python3 -m aqt install-qt linux desktop 6.11.0 linux_gcc_64 --archives qtbase qtdeclarative icu --outputdir ~/qt-krok
+            # aqtinstall 在自己的 venv 里运行，带来的 py7zr/backports.zstd 等不能进打包环境。
+            python3 -m venv "$RUNNER_TEMP/aqt-venv"
+            "$RUNNER_TEMP/aqt-venv/bin/python" -m pip install "aqtinstall @ git+https://github.com/miurahr/aqtinstall.git@bbfb1f7c0590b9eb3fa91356e75bb64fb15d3643"
+            "$RUNNER_TEMP/aqt-venv/bin/python" -m aqt install-qt linux desktop 6.11.0 linux_gcc_64 --archives qtbase qtdeclarative icu --outputdir ~/qt-krok
           fi
 
       - name: Restore Skia dependencies
@@ -501,7 +509,7 @@ jobs:
         run: |
           extra=()
           if [ -n "${KROK_PREV_TAG:-}" ]; then extra+=(--prev-tag "$KROK_PREV_TAG"); fi
-          python3 scripts/build_delta.py --platform linux-x64 --dist-root dist \
+          build/pkg-venv/bin/python scripts/build_delta.py --platform linux-x64 --dist-root dist \
             --prev-dir dist/prev --app-dir "dist/linux/Lin-K Lyrics" "${extra[@]}" --require-signature
 
       - name: Upload Linux artifact
