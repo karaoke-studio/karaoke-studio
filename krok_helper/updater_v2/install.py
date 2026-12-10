@@ -172,6 +172,38 @@ def install_staged(
         except OSError as exc:
             log.warning("[v2] 清理备份失败（不影响本次更新）：%s（%s）", backup.backup, exc)
 
+    _prune_emptied_dirs(app_dir, removed, log)
+
+
+def _prune_emptied_dirs(app_dir: Path, removed: list[str], log) -> None:
+    """Remove directories that the deleted files left empty.
+
+    An empty package directory is still importable as a namespace package:
+    5.0.0.2 → 5.0.1 deleted ``backports/zstd/_zstd*.pyd`` but kept the empty
+    ``backports/zstd``, so urllib3's ``from backports import zstd`` succeeded
+    and ``zstd.ZstdError`` crashed the app at startup.  Only directories
+    emptied by this update are touched, never ``app_dir`` itself.
+    """
+    root = os.path.normcase(os.path.abspath(app_dir))
+    candidates: set[Path] = set()
+    for rel in removed:
+        parent = (app_dir / rel).parent
+        while os.path.normcase(os.path.abspath(parent)) != root:
+            candidates.add(parent)
+            parent = parent.parent
+    # Deepest first, so a parent is only tried after its children are gone.
+    for directory in sorted(candidates, key=lambda path: len(path.parts), reverse=True):
+        if directory.is_symlink() or not directory.is_dir():
+            continue
+        try:
+            if any(directory.iterdir()):
+                continue
+            directory.rmdir()
+        except OSError as exc:
+            log.warning("[v2] 清理空目录失败（不影响本次更新）：%s（%s）", directory, exc)
+            continue
+        log.info("[v2] 已移除空目录 %s", directory.relative_to(app_dir).as_posix())
+
 
 def local_v2_manifest_path(app_dir: Path, internal_name: str = "_internal") -> Path:
     return app_dir / internal_name / LOCAL_V2_MANIFEST_FILENAME

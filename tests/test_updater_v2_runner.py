@@ -217,6 +217,42 @@ def test_unsafe_local_manifest_paths_never_delete_outside_install(release, tmp_p
     assert (install_dir / "Lin-K Lyrics.exe").read_bytes() == (new_app / "Lin-K Lyrics.exe").read_bytes()
 
 
+def test_install_staged_removes_directories_left_empty(release, tmp_path):
+    # 5.0.0.2 → 5.0.1 removed backports/zstd/_zstd*.pyd but kept the empty
+    # directory; Python imported it as a namespace package and urllib3 then
+    # crashed on ``zstd.ZstdError`` at startup.
+    old_app, _new_app, _dist, _base, _raw, _sig, parsed = release
+    install_dir = tmp_path / "install"
+    shutil.copytree(old_app, install_dir)
+    internal = install_dir / "_internal"
+    gone = internal / "backports" / "zstd" / "_zstd.cp312-win_amd64.pyd"
+    gone.parent.mkdir(parents=True)
+    gone.write_bytes(b"pyd")
+    kept = internal / "shared" / "keep.txt"
+    kept.parent.mkdir(parents=True)
+    kept.write_text("keep")
+    (internal / "shared" / "old.txt").write_text("old")
+    stage = tmp_path / "stage"
+    stage.mkdir()
+
+    install.install_staged(
+        install_dir,
+        stage,
+        parsed,
+        changed=[],
+        removed=[
+            "_internal/backports/zstd/_zstd.cp312-win_amd64.pyd",
+            "_internal/shared/old.txt",
+        ],
+        log=logging.getLogger("t"),
+    )
+
+    assert not (internal / "backports").exists()
+    assert kept.read_text() == "keep"
+    assert internal.is_dir()
+    assert install_dir.is_dir()
+
+
 @pytest.mark.parametrize("bad", ["../outside.txt", "C:/Windows/x.dll", "/etc/passwd"])
 def test_install_staged_rejects_paths_outside_install(release, tmp_path, bad):
     old_app, _new_app, _dist, _base, _raw, _sig, parsed = release

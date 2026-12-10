@@ -67,7 +67,7 @@ def _serve_deltas(monkeypatch, dist: Path, calls: list[str] | None = None):
 
 
 def test_needs_self_update_compares_the_declared_version():
-    assert UPDATER_VERSION == 1
+    assert UPDATER_VERSION == 2
     assert self_update.needs_self_update(SimpleNamespace(updater_version=UPDATER_VERSION + 1))
     assert not self_update.needs_self_update(SimpleNamespace(updater_version=UPDATER_VERSION))
     assert not self_update.needs_self_update(SimpleNamespace(updater_version=0))
