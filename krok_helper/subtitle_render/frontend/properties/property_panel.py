@@ -1787,6 +1787,7 @@ class PropertyPanel(QWidget):
         尺寸 spin 在 auto/role 档停用，纯回显，不会打断输入中的控件。
         """
         self._auto_appearance_track = track
+        self._sync_radial_gradient_dialog()
         if self._style_synced:
             self._syncing = True
             try:
@@ -5622,6 +5623,7 @@ class PropertyPanel(QWidget):
         """
         if not hasattr(self, "_fill_mode_combo"):
             return
+        self._sync_radial_gradient_dialog()
         fill = self._current_paint_fill()
         # 判重必须带上「当前编辑的是哪一格颜色」（方案 / before-after / 图层）：
         # 换格子时新旧填充可能恰好相等，但可见性等仍要按新格子重算。
@@ -6046,6 +6048,99 @@ class PropertyPanel(QWidget):
         dialog.finished.connect(finished)
         self.destroyed.connect(dialog.close)
         show_modeless_dialog(dialog)
+
+    def _edit_radial_gradient(self) -> None:
+        """Open (or raise) the expanded radial editor; it follows the current color slot."""
+        from krok_helper.qfluent_compat import show_modeless_dialog
+        from krok_helper.subtitle_render.frontend.properties.radial_gradient_dialog import (
+            RadialGradientDialog,
+        )
+
+        existing = getattr(self, "_radial_gradient_dialog", None)
+        if existing is not None:
+            existing.raise_()
+            existing.activateWindow()
+            return
+        dialog = RadialGradientDialog(self, screen_pick=self._begin_screen_color_pick)
+        self._radial_gradient_dialog = dialog
+
+        def apply_changes(changes: dict) -> None:
+            # Edits land on whatever slot the panel shows now, exactly like the small pad.
+            if self._current_paint_fill().mode == "gradient_radial":
+                self._update_current_fill(**changes)
+
+        def finished(_result: int) -> None:
+            if getattr(self, "_radial_gradient_dialog", None) is dialog:
+                self._radial_gradient_dialog = None
+
+        dialog.fillEdited.connect(apply_changes)
+        dialog.finished.connect(finished)
+        self.destroyed.connect(dialog.close)
+        self._sync_radial_gradient_dialog()
+        show_modeless_dialog(dialog)
+
+    def _sync_radial_gradient_dialog(self) -> None:
+        dialog = getattr(self, "_radial_gradient_dialog", None)
+        if dialog is None:
+            return
+        parts = [
+            combo.currentText()
+            for combo in (
+                getattr(self, "_singer_combo", None),
+                getattr(self, "_color_subject_combo", None),
+                getattr(self, "_color_state_combo", None),
+                getattr(self, "_color_layer_combo", None),
+            )
+            if combo is not None and combo.currentText()
+        ]
+        dialog.set_target_label(" · ".join(parts))
+        dialog.set_sample(self._radial_preview_sample())
+        dialog.set_fill(self._current_paint_fill())
+
+    def _radial_preview_sample(self):
+        """The edited role's first glyph (or guide symbol) and line in the main track."""
+        from krok_helper.subtitle_render.domain.timing import (
+            guide_symbol_role_labels,
+            line_visible_chars,
+        )
+        from krok_helper.subtitle_render.frontend.properties.radial_gradient_dialog import (
+            RadialPreviewSample,
+        )
+
+        key = self._current_scheme_key() or _GLOBAL_SCHEME_KEY
+        role = key.removeprefix(_CUSTOM_SCHEME_PREFIX) if key.startswith(_CUSTOM_SCHEME_PREFIX) else None
+        glyph_text, line_text, guide = "", "", None
+        for line in getattr(self._auto_appearance_track, "lines", None) or ():
+            symbols = [line.guide_symbol] if line.guide_symbol is not None else []
+            symbols.extend(line.inline_guide_symbols.values())
+            guide = next(
+                (
+                    symbol for symbol in symbols
+                    if symbol.kind == "vector" and symbol.path_commands
+                    and role in {label or None for label in guide_symbol_role_labels(symbol)}
+                ),
+                None,
+            )
+            chars = [
+                ch.text for ch in line_visible_chars(line)
+                if (ch.role_label or None) == role and ch.text.strip()
+            ]
+            if guide is not None or chars:
+                glyph_text = chars[0] if chars else ""
+                line_text = "".join(chars)
+                break
+        stroke = max(int(self._scheme_value("stroke_width_px") or 0), 0)
+        stroke2 = max(int(self._scheme_value("stroke2_width_px") or 0), 0)
+        if self._scheme_value("stroke2_enabled") is False:
+            stroke2 = 0
+        font_size = max(float(self._scheme_value("font_size_px") or 0), 1.0)
+        return RadialPreviewSample(
+            glyph_text=glyph_text or "字",
+            line_text=line_text or ("" if guide is not None else "字"),
+            guide_symbol=guide,
+            font_family=str(self._scheme_value("font_family") or ""),
+            outline_pad_em=math.ceil((stroke + stroke2) / 2.0) / font_size,
+        )
 
     def _sync_gradient_stop_controls(self) -> None:
         if not hasattr(self, "_gradient_stop_color_btn"):

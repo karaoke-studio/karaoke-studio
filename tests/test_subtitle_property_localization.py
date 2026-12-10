@@ -377,3 +377,19 @@ def test_open_preset_libraries_keep_filtered_checked_rows(qapp, monkeypatch):
         assert "时间" in current and current != previous
     styles.close()
     layouts.close()
+
+
+def test_radial_gradient_dialog_retranslates(qapp, monkeypatch):
+    _use_catalog(monkeypatch, "en_US")
+    panel = PropertyPanel()
+    panel._fill_mode_pill._buttons["gradient_radial"].click()
+    panel._radial_expand_btn.click()
+    dialog = panel._radial_gradient_dialog
+    assert dialog.windowTitle() == "Radial gradient"
+    assert dialog.target_label.text().startswith("Editing: ")
+    _use_catalog(monkeypatch, "ja_JP")
+    qapp.sendEvent(dialog, QEvent(QEvent.Type.LanguageChange))
+    assert dialog.windowTitle() == t("径向渐变") != "Radial gradient"
+    assert dialog.target_label.text().startswith("編集中：")
+    dialog.close()
+    panel.close()

@@ -424,3 +424,108 @@ def test_surface_material_serialization_property_panel_and_preview(qapp, skia_cl
 
     panel.close()
     panel.deleteLater()
+
+
+def test_radial_gradient_dialog_edits_the_panel_slot_both_ways(qapp) -> None:
+    from krok_helper.subtitle_render.frontend.properties.property_panel import (
+        PropertyPanel,
+    )
+
+    panel = PropertyPanel()
+    panel._fill_mode_pill._buttons["gradient_radial"].click()
+    panel._radial_expand_btn.click()
+    dialog = panel._radial_gradient_dialog
+    assert dialog.isVisible() and dialog.pad.isEnabled()
+    assert dialog.pad.height() > panel._radial_pad.height()
+
+    dialog.center_x_spin.setValue(15.0)
+    dialog.center_x_spin.editingFinished.emit()
+    assert panel._current_paint_fill().radial_center_x_pct == 15.0
+    assert panel._radial_pad.geometry_values()[0] == 15.0
+
+    dialog.lock_check.setChecked(True)
+    dialog.radius_x_spin.setValue(70.0)
+    dialog.radius_x_spin.editingFinished.emit()
+    fill = panel._current_paint_fill()
+    assert (fill.radial_radius_x_pct, fill.radial_radius_y_pct) == (70.0, 70.0)
+
+    dialog.pad.geometryChanged.emit(20.0, 30.0, 40.0, 60.0)
+    fill = panel._current_paint_fill()
+    assert (
+        fill.radial_center_x_pct,
+        fill.radial_center_y_pct,
+        fill.radial_radius_x_pct,
+        fill.radial_radius_y_pct,
+    ) == (20.0, 30.0, 40.0, 60.0)
+
+    panel._radial_pad.geometryChanged.emit(10.0, 11.0, 12.0, 13.0)
+    assert dialog.pad.geometry_values() == (10.0, 11.0, 12.0, 13.0)
+    assert dialog.center_y_spin.value() == 11.0
+
+    dialog.space_combo.setCurrentIndex(dialog.space_combo.findData("line"))
+    assert panel._current_paint_fill().gradient_space == "line"
+    assert panel._radial_space_combo.currentData() == "line"
+
+    dialog.stops_editor.set_selected_color("#123456")
+    stops = panel._current_paint_fill().gradient_stops
+    assert stops[0] == (0, "#123456")
+    assert panel._gradient_editor.stops == list(stops)
+
+    # A non-radial slot keeps the window open but read-only, and edits nothing.
+    panel._fill_mode_pill._buttons["gradient_linear"].click()
+    assert not dialog.pad.isEnabled() and not dialog.status_label.isHidden()
+    before = panel._current_paint_fill()
+    dialog.pad.geometryChanged.emit(90.0, 90.0, 90.0, 90.0)
+    assert panel._current_paint_fill() == before
+
+    panel._radial_expand_btn.click()
+    assert panel._radial_gradient_dialog is dialog
+    dialog.close()
+    assert panel._radial_gradient_dialog is None
+    panel.close()
+
+
+def test_radial_gradient_dialog_previews_the_roles_own_outline(qapp) -> None:
+    from krok_helper.subtitle_render.domain.timing import (
+        GuideSymbol,
+        TimingChar,
+        TimingLine,
+        TimingTrack,
+    )
+    from krok_helper.subtitle_render.frontend.properties.property_panel import (
+        PropertyPanel,
+    )
+
+    key = GuideSymbol(
+        path_commands=(("M", 0, -900), ("L", 300, -900), ("L", 300, 0), ("L", 0, 0), ("Z",)),
+        role_label="导唱2",
+    )
+    track = TimingTrack(lines=[
+        TimingLine(chars=[TimingChar("あ", 0), TimingChar("い", 100)]),
+        TimingLine(chars=[TimingChar("う", 200, role_label="导唱2")], guide_symbol=key),
+    ])
+    panel = PropertyPanel()
+    panel.set_auto_appearance_track(track)
+    panel._fill_mode_pill._buttons["gradient_radial"].click()
+
+    sample = panel._radial_preview_sample()
+    assert (sample.glyph_text, sample.line_text, sample.guide_symbol) == ("あ", "あい", None)
+    panel._current_scheme_key = lambda: "custom:导唱2"
+    sample = panel._radial_preview_sample()
+    assert sample.guide_symbol is key and sample.line_text == "う"
+
+    panel._radial_expand_btn.click()
+    dialog = panel._radial_gradient_dialog
+    dialog.resize(640, 720)
+    qapp.processEvents()
+    # Single-glyph scope previews the tall key itself, unstretched (plus outline pad).
+    box = dialog.pad._box_rect()
+    pad = sample.outline_pad_em * 200.0
+    assert abs(box.width() / box.height() - 60.0 / (180.0 + 2 * pad)) < 0.01
+    # A typed sample overrides the track; whole-line scope uses all of it.
+    dialog.sample_edit.setText("WIDE")
+    dialog.space_combo.setCurrentIndex(dialog.space_combo.findData("line"))
+    box = dialog.pad._box_rect()
+    assert box.width() > box.height()
+    dialog.close()
+    panel.close()

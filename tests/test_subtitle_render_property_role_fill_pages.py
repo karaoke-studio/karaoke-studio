@@ -36,6 +36,9 @@ class _Host:
     def _edit_gradient_path(self):
         self.requests.append("gradient_path")
 
+    def _edit_radial_gradient(self):
+        self.requests.append("radial_gradient")
+
     def _update_split_stops(self, _stops):
         pass
 
@@ -134,6 +137,8 @@ def test_gradient_fill_page_preserves_editor_and_control_contracts(qapp) -> None
         assert field.layout().itemAt(0).widget().text() == "渐变范围"
     host._gradient_path_btn.click()
     assert host.requests[-1] == "gradient_path"
+    host._radial_expand_btn.click()
+    assert host.requests[-1] == "radial_gradient"
     assert host.arrangements[0][1] == {
         "vertical": False,
         "footer": host._gradient_footer,

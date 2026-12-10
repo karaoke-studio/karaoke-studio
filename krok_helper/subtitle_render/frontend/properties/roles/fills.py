@@ -134,6 +134,10 @@ class GradientStopsEditor(QWidget):
     def selected_stop(self) -> tuple[float, str]:
         return self._stops[self._selected]
 
+    @property
+    def stops(self) -> list[tuple[float, str]]:
+        return list(self._stops)
+
     def set_orientation(self, mode: str) -> None:
         orientation = (
             "vertical"
@@ -778,6 +782,9 @@ class RadialGradientPad(QWidget):
     During a drag the coordinate frame stays frozen for 1:1 jitter-free tracking
     (even if the pointer leaves the widget); on release the viewport auto-fits
     so the text box, full ellipse, and all handles remain visible and grabbable.
+
+    ``expanded`` builds the resizable variant used by the expanded editor; with a
+    sample outline the box keeps the sample's aspect and the gradient fills it.
     """
 
     geometryChanged = Signal(float, float, float, float)
@@ -791,9 +798,12 @@ class RadialGradientPad(QWidget):
     _RADIUS_MIN = 1.0
     _RADIUS_MAX = 200.0
 
-    def __init__(self, parent: Optional[QWidget] = None) -> None:
+    def __init__(self, parent: Optional[QWidget] = None, *, expanded: bool = False) -> None:
         super().__init__(parent)
         self._stops: list[tuple[float, str]] = [(0.0, "#FFFFFF"), (100.0, "#FF5A6F")]
+        self._expanded = bool(expanded)
+        self._sample: Optional[QPainterPath] = None
+        self._sample_box: Optional[QRectF] = None
         self._cx = 50.0
         self._cy = 50.0
         self._rx = 50.0
@@ -803,9 +813,13 @@ class RadialGradientPad(QWidget):
         self._drag_box: Optional[QRectF] = None
         self._hover_handle: Optional[str] = None
         self._hovered = False
-        self.setFixedHeight(104)
-        self.setMinimumWidth(140)
-        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        if self._expanded:
+            self.setMinimumSize(360, 240)
+            self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
+        else:
+            self.setFixedHeight(104)
+            self.setMinimumWidth(140)
+            self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         self.setMouseTracking(True)
         bind(self.setToolTip, "拖动蓝色中心点调整位置（可移出文字框外），拖动边缘手柄调整横/纵半径；松开自动适配视野，双击恢复居中")
 
@@ -815,6 +829,22 @@ class RadialGradientPad(QWidget):
 
     def set_lock_aspect(self, locked: bool) -> None:
         self._lock_aspect = bool(locked)
+
+    def set_sample(self, path: Optional[QPainterPath], vertical_pad: float = 0.0) -> None:
+        """Show ``path`` filled with the gradient; its ink box (plus the renderer's
+        outline pad above and below) becomes the 0%..100% frame."""
+        box = path.boundingRect() if path is not None and not path.isEmpty() else None
+        if box is None or box.width() <= 0.0 or box.height() <= 0.0:
+            self._sample = None
+            self._sample_box = None
+        else:
+            pad = max(float(vertical_pad), 0.0)
+            self._sample = QPainterPath(path)
+            self._sample_box = box.adjusted(0.0, -pad, 0.0, pad)
+        self.update()
+
+    def geometry_values(self) -> tuple[float, float, float, float]:
+        return self._cx, self._cy, self._rx, self._ry
 
     def set_stops(self, stops: list[tuple[float, str]]) -> None:
         normalized = _normalize_gradient_stops(stops)
@@ -874,8 +904,16 @@ class RadialGradientPad(QWidget):
         span_y = max(max_y - min_y, 1.0)
         box_w = inner.width() / span_x
         box_h = inner.height() / span_y
-        box_left = inner.left() + (0.0 - min_x) * box_w
-        box_top = inner.top() + (0.0 - min_y) * box_h
+        offset_x = offset_y = 0.0
+        if self._sample_box is not None:
+            # A real outline must not be stretched: keep its aspect and centre the fit.
+            aspect = self._sample_box.width() / self._sample_box.height()
+            box_h = min(box_h, box_w / aspect)
+            box_w = box_h * aspect
+            offset_x = (inner.width() - span_x * box_w) / 2.0
+            offset_y = (inner.height() - span_y * box_h) / 2.0
+        box_left = inner.left() + offset_x + (0.0 - min_x) * box_w
+        box_top = inner.top() + offset_y + (0.0 - min_y) * box_h
         return QRectF(box_left, box_top, box_w, box_h)
 
     def _center_point(self) -> QPointF:
@@ -935,7 +973,8 @@ class RadialGradientPad(QWidget):
             painter.setClipPath(clip)
 
             # Subtle checkerboard underneath translucent gradients.
-            if any(display_color(c).alpha() < 255 for _p, c in self._stops):
+            translucent = any(display_color(c).alpha() < 255 for _p, c in self._stops)
+            if translucent:
                 cell = 8
                 c1, c2 = QColor("#E5E7EB"), QColor("#FFFFFF")
                 cols = int(math.ceil(pad.width() / cell))
@@ -955,14 +994,33 @@ class RadialGradientPad(QWidget):
             transform.translate(center.x(), center.y())
             transform.scale(rx_px, ry_px)
             brush.setTransform(transform)
-            painter.fillRect(pad, brush)
+            if self._sample is not None and self._sample_box is not None:
+                # Faint field over neutral grey keeps the whole ellipse readable and both
+                # light and dark stops distinct from it; the sample gets the real paint.
+                if not translucent:
+                    painter.fillRect(pad, QColor(128, 132, 140))
+                painter.setOpacity(0.3)
+                painter.fillRect(pad, brush)
+                painter.setOpacity(1.0)
+                source = self._sample_box
+                to_box = QTransform()
+                to_box.translate(box.left(), box.top())
+                to_box.scale(box.width() / source.width(), box.height() / source.height())
+                to_box.translate(-source.left(), -source.top())
+                glyph = to_box.map(self._sample)
+                painter.fillPath(glyph, brush)
+                painter.setPen(QPen(QColor(0, 0, 0, 90), 1.0))
+                painter.setBrush(Qt.BrushStyle.NoBrush)
+                painter.drawPath(glyph)
+            else:
+                painter.fillRect(pad, brush)
 
-            # Dim area outside the 0%..100% text box lightly so the text region stays unmistakable.
-            outside = QPainterPath()
-            outside.addRect(pad)
-            inner_text = QPainterPath()
-            inner_text.addRect(box)
-            painter.fillPath(outside.subtracted(inner_text), QColor(17, 24, 39, 34))
+                # Dim area outside the 0%..100% text box lightly so the text region stays unmistakable.
+                outside = QPainterPath()
+                outside.addRect(pad)
+                inner_text = QPainterPath()
+                inner_text.addRect(box)
+                painter.fillPath(outside.subtracted(inner_text), QColor(17, 24, 39, 34))
 
             # Inner text-box reference frame (0%..100%).
             frame_pen = QPen(QColor(0, 0, 0, 95), 1.0, Qt.PenStyle.DotLine)
@@ -1007,7 +1065,11 @@ class RadialGradientPad(QWidget):
             painter.drawEllipse(center, cr + 1.0, cr + 1.0)
 
             if self._hovered or self._drag_handle is not None:
-                badge = f"{self._cx:.0f}%, {self._cy:.0f}% · {self._rx:.0f}%×{self._ry:.0f}%"
+                digits = 1 if self._expanded else 0
+                badge = (
+                    f"{self._cx:.{digits}f}%, {self._cy:.{digits}f}% · "
+                    f"{self._rx:.{digits}f}%×{self._ry:.{digits}f}%"
+                )
                 font = painter.font()
                 font.setPixelSize(10)
                 painter.setFont(windows_ui_font(font, device=self))
@@ -1140,6 +1202,67 @@ class _GradientSpaceComboBox(WheelFocusedComboBox):
         return menu
 
 
+def make_gradient_space_combo(parent: QWidget, combo_factory: Callable[..., Any] | None = None) -> Any:
+    """Line/glyph scope picker shared by the property page and the expanded editor."""
+    combo = (combo_factory or _GradientSpaceComboBox)(parent)
+    compact_property_control(combo)
+    for label, value in RoleFillPagesBuilder._SPACE_ITEMS:
+        add_choice(combo, label, value)
+    combo.setCurrentIndex(combo.findData("glyph"))
+    combo.setObjectName("SubtitleGradientSpaceCombo")
+    bind(combo.setAccessibleName, "渐变范围")
+    bind(combo.setToolTip, "单字：每个字与每个注音独立显示完整渐变（默认）；整行：按同角色整行（含注音）包围盒映射")
+
+    def scope_style() -> str:
+        """用主题强调色标出范围选项，并给键盘焦点保留独立轮廓。"""
+        colors = palette()
+        base, accent = QColor(colors.input_bg), QColor(colors.accent_primary)
+
+        def tint(amount: float) -> str:
+            return QColor(*(
+                round(background * (1 - amount) + highlight * amount)
+                for background, highlight in zip(base.getRgb()[:3], accent.getRgb()[:3])
+            )).name()
+
+        return (
+            "#SubtitleGradientSpaceCombo {"
+            f" background: {tint(0.22)}; color: {_scope_text_color(colors)};"
+            f" border: 2px solid {colors.accent_primary};"
+            " border-radius: 6px; padding: 0 10px; font-weight: 700; }"
+            "#SubtitleGradientSpaceCombo:hover {"
+            f" background: {tint(0.32)}; }}"
+            "#SubtitleGradientSpaceCombo:focus {"
+            f" background: {tint(0.28)}; border-color: {colors.input_border_focus}; }}"
+            "#SubtitleGradientSpaceCombo:pressed {"
+            f" background: {tint(0.42)}; }}"
+            "#SubtitleGradientSpaceCombo:disabled {"
+            f" background: {colors.input_bg}; color: {colors.text_disabled};"
+            f" border-color: {colors.input_border}; }}"
+        )
+
+    # 隐藏的属性页首次显示时，Fluent 的延迟刷新也应保留范围控件的样式。
+    from krok_helper.theme_workbench import detach_fluent_qss
+
+    detach_fluent_qss(combo)
+    themed(combo, scope_style)
+    return combo
+
+
+def make_gradient_space_field(combo: QWidget, label: str = "渐变范围") -> QWidget:
+    field = QWidget()
+    layout = QVBoxLayout(field)
+    layout.setContentsMargins(0, 0, 0, 0)
+    layout.setSpacing(4)
+    title = caption(QLabel(label, field))
+    themed(
+        title,
+        lambda: f"color: {palette().accent_primary}; font-size: 9pt; font-weight: 600;",
+    )
+    layout.addWidget(title)
+    layout.addWidget(combo)
+    return field
+
+
 class RoleFillPagesBuilder:
     """Build fill editors while color mutations remain on the panel host."""
 
@@ -1163,63 +1286,11 @@ class RoleFillPagesBuilder:
         self._combo_factory = combo_factory or _GradientSpaceComboBox
 
     def _make_space_combo(self, parent: QWidget) -> Any:
-        combo = self._combo_factory(parent)
-        compact_property_control(combo)
-        for label, value in self._SPACE_ITEMS:
-            add_choice(combo, label, value)
-        combo.setCurrentIndex(combo.findData("glyph"))
-        combo.setObjectName("SubtitleGradientSpaceCombo")
-        bind(combo.setAccessibleName, "渐变范围")
-        bind(combo.setToolTip, "单字：每个字与每个注音独立显示完整渐变（默认）；整行：按同角色整行（含注音）包围盒映射")
-
-        def scope_style() -> str:
-            """用主题强调色标出范围选项，并给键盘焦点保留独立轮廓。"""
-            colors = palette()
-            base, accent = QColor(colors.input_bg), QColor(colors.accent_primary)
-
-            def tint(amount: float) -> str:
-                return QColor(*(
-                    round(background * (1 - amount) + highlight * amount)
-                    for background, highlight in zip(base.getRgb()[:3], accent.getRgb()[:3])
-                )).name()
-
-            return (
-                "#SubtitleGradientSpaceCombo {"
-                f" background: {tint(0.22)}; color: {_scope_text_color(colors)};"
-                f" border: 2px solid {colors.accent_primary};"
-                " border-radius: 6px; padding: 0 10px; font-weight: 700; }"
-                "#SubtitleGradientSpaceCombo:hover {"
-                f" background: {tint(0.32)}; }}"
-                "#SubtitleGradientSpaceCombo:focus {"
-                f" background: {tint(0.28)}; border-color: {colors.input_border_focus}; }}"
-                "#SubtitleGradientSpaceCombo:pressed {"
-                f" background: {tint(0.42)}; }}"
-                "#SubtitleGradientSpaceCombo:disabled {"
-                f" background: {colors.input_bg}; color: {colors.text_disabled};"
-                f" border-color: {colors.input_border}; }}"
-            )
-
-        # 隐藏的属性页首次显示时，Fluent 的延迟刷新也应保留范围控件的样式。
-        from krok_helper.theme_workbench import detach_fluent_qss
-
-        detach_fluent_qss(combo)
-        themed(combo, scope_style)
-        return combo
+        return make_gradient_space_combo(parent, self._combo_factory)
 
     @staticmethod
     def _make_space_field(combo: QWidget, label: str = "渐变范围") -> QWidget:
-        field = QWidget()
-        layout = QVBoxLayout(field)
-        layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(4)
-        title = caption(QLabel(label, field))
-        themed(
-            title,
-            lambda: f"color: {palette().accent_primary}; font-size: 9pt; font-weight: 600;",
-        )
-        layout.addWidget(title)
-        layout.addWidget(combo)
-        return field
+        return make_gradient_space_field(combo, label)
 
     @staticmethod
     def _make_quick_angle_button(label: str, tooltip: str, parent: QWidget) -> QToolButton:
@@ -1458,12 +1529,21 @@ class RoleFillPagesBuilder:
         )
         host._radial_reset_btn.setFixedWidth(44)
         host._radial_reset_btn.clicked.connect(host._radial_pad.reset_geometry)
+        host._radial_expand_btn = FluentTransparentToolButton(FIF.ZOOM_IN, radial_bottom_row)
+        bind(host._radial_expand_btn.setToolTip, "在大窗口中调整径向渐变，可按实际字形预览并输入精确数值")
+        bind(host._radial_expand_btn.setAccessibleName, "展开编辑径向渐变")
+        host._radial_expand_btn.setFixedSize(30, 30)
+        host._radial_expand_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        host._radial_expand_btn.clicked.connect(host._edit_radial_gradient)
         radial_bottom_layout.addWidget(host._radial_space_field, 1)
         radial_bottom_layout.addWidget(
             host._radial_lock_aspect_check, 0, Qt.AlignmentFlag.AlignBottom
         )
         radial_bottom_layout.addWidget(
             host._radial_reset_btn, 0, Qt.AlignmentFlag.AlignBottom
+        )
+        radial_bottom_layout.addWidget(
+            host._radial_expand_btn, 0, Qt.AlignmentFlag.AlignBottom
         )
         radial_layout.addWidget(radial_bottom_row)
         host._gradient_radial_options_grid.hide()
