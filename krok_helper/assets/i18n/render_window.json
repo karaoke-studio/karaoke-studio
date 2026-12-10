@@ -447,7 +447,11 @@
     "未检测到可用的 Intel 核显或显卡，Intel QSV 无法使用。": ["No usable Intel GPU was found, so Intel QSV is unavailable.", "使用できる Intel GPU が見つからないため、Intel QSV は使用できません。"],
     "本机 Intel 显卡的 QSV 不支持 {codec} 编码。": ["This Intel GPU's QSV does not support {codec}.", "この Intel GPU の QSV は {codec} に対応していません。"],
     "未检测到可用的 AMD 显卡或核显，AMD AMF 无法使用。": ["No usable AMD GPU was found, so AMD AMF is unavailable.", "使用できる AMD GPU が見つからないため、AMD AMF は使用できません。"],
-    "本机 AMD 显卡的 AMF 不支持 {codec} 编码。": ["This AMD GPU's AMF does not support {codec}.", "この AMD GPU の AMF は {codec} に対応していません。"],    "自动硬编已跳过 {encoder}。": ["Automatic hardware encoding skipped {encoder}.", "自動ハードウェアエンコードで {encoder} を除外しました。"],
+    "检测到 {gpu}，但自动硬编没有用它，改用了 {encoder}。": ["Found {gpu}, but automatic hardware encoding does not use it and uses {encoder} instead.", "{gpu} が見つかりましたが、自動ハードウェアエンコードはこれを使わず {encoder} を使用します。"],
+    "检测到 {gpu}，但自动硬编没有用它，改用了 CPU 编码。": ["Found {gpu}, but automatic hardware encoding does not use it and uses CPU encoding instead.", "{gpu} が見つかりましたが、自動ハードウェアエンコードはこれを使わず CPU エンコードを使用します。"],
+    "当前 FFmpeg 无法通过 {encoder} 使用这块显卡，通常是显卡驱动没装好，请重装或更新显卡驱动后再试。": ["This FFmpeg cannot reach the GPU through {encoder}, usually because the graphics driver is not installed correctly. Reinstall or update the graphics driver and try again.", "この FFmpeg は {encoder} 経由でこの GPU を使用できません。多くの場合グラフィックドライバーが正しくインストールされていないためです。ドライバーを再インストールまたは更新してから再度お試しください。"],
+    "当前 FFmpeg 没有编入 {encoder}，换用带 {encoder} 的 FFmpeg 才能用这块显卡编码。": ["This FFmpeg was built without {encoder}. Use an FFmpeg with {encoder} to encode on this GPU.", "この FFmpeg には {encoder} が含まれていません。この GPU でエンコードするには {encoder} を含む FFmpeg を使用してください。"],
+    "要用这块显卡编码，请在编码器里手动选 {encoder}。": ["To encode on this GPU, choose {encoder} as the encoder.", "この GPU でエンコードするには、エンコーダーで {encoder} を選択してください。"],    "本机 AMD 显卡的 AMF 不支持 {codec} 编码。": ["This AMD GPU's AMF does not support {codec}.", "この AMD GPU の AMF は {codec} に対応していません。"],    "自动硬编已跳过 {encoder}。": ["Automatic hardware encoding skipped {encoder}.", "自動ハードウェアエンコードで {encoder} を除外しました。"],
     "已改用 CPU 编码导出。": ["Exporting with CPU encoding instead.", "CPU エンコードに切り替えて書き出します。"]
   }
 }

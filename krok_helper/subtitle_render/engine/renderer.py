@@ -39,6 +39,7 @@ from krok_helper.subtitle_render.engine.export.encoder_select import (
     probe_encoder_mode,
     probe_kind,
     resolve_encoder_mode,
+    unused_gpu_reminder,
     resolved_encoder_label,
 )
 from krok_helper.subtitle_render.engine.export.export_command import (
@@ -168,10 +169,17 @@ def _preflight_hardware_encoder(job: RenderJob, ffmpeg_path: str, logger: Logger
     codec = normalize_video_codec(job.codec)
     if mode == ENCODER_AUTO:
         probes, _complete = auto_encoder_probes(ffmpeg_path, codec, run=True)
+        # The machine has a GPU that auto does not encode on: say so and why.
+        reminder = unused_gpu_reminder(ffmpeg_path, codec)
+        if reminder is not None:
+            for template, fields in reminder.messages:
+                logger(SourceMessage(template, **fields))
         for skipped, probe in probes:
             problem = encoder_problem(probe, codec)
             # A missing GPU is nothing to report: auto simply moves on.
             if problem is None or probe.status == STATUS_NO_DEVICE:
+                continue
+            if reminder is not None and probe.kind == reminder.kind:
                 continue
             template, fields = problem
             logger(SourceMessage(template, **fields))

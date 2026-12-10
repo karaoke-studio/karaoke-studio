@@ -25,6 +25,7 @@ import sys
 import threading
 import uuid
 from dataclasses import dataclass, replace
+from functools import lru_cache
 from pathlib import Path
 
 from krok_helper.app_paths import get_settings_path
@@ -191,6 +192,78 @@ def _windows_display_adapters() -> list[tuple[str, str]]:
                 continue
             adapters.append((provider, version))
     return adapters
+
+
+VENDOR_NVIDIA = "nvidia"
+VENDOR_AMD = "amd"
+VENDOR_INTEL = "intel"
+_PCI_VENDORS = {0x10DE: VENDOR_NVIDIA, 0x1002: VENDOR_AMD, 0x8086: VENDOR_INTEL}
+_DXGI_ADAPTER_FLAG_SOFTWARE = 2
+
+
+@lru_cache(maxsize=1)
+def present_gpus() -> tuple[tuple[str, str], ...]:
+    """(vendor, name) of each GPU actually in this machine, Windows only.
+
+    Asks DXGI rather than the registry, which keeps entries for cards that
+    were removed. Takes about 10 ms once per run.
+    """
+    if sys.platform != "win32":
+        return ()
+    try:
+        return _dxgi_gpus()
+    except (OSError, AttributeError, ValueError):
+        return ()
+
+
+def _dxgi_gpus() -> tuple[tuple[str, str], ...]:
+    import ctypes
+
+    class Guid(ctypes.Structure):
+        _fields_ = [("data1", ctypes.c_uint32), ("data2", ctypes.c_uint16),
+                    ("data3", ctypes.c_uint16), ("data4", ctypes.c_ubyte * 8)]
+
+    class AdapterDesc1(ctypes.Structure):
+        _fields_ = [
+            ("description", ctypes.c_wchar * 128), ("vendor_id", ctypes.c_uint),
+            ("device_id", ctypes.c_uint), ("subsys_id", ctypes.c_uint), ("revision", ctypes.c_uint),
+            ("dedicated_video_memory", ctypes.c_size_t), ("dedicated_system_memory", ctypes.c_size_t),
+            ("shared_system_memory", ctypes.c_size_t), ("luid_low", ctypes.c_uint32),
+            ("luid_high", ctypes.c_int32), ("flags", ctypes.c_uint),
+        ]
+
+    def method(obj: ctypes.c_void_p, index: int, *argtypes):
+        table = ctypes.cast(obj, ctypes.POINTER(ctypes.POINTER(ctypes.c_void_p))).contents
+        return ctypes.WINFUNCTYPE(ctypes.c_long, ctypes.c_void_p, *argtypes)(table[index])
+
+    iid_factory1 = Guid(0x770AAE78, 0xF26F, 0x4DBA, (ctypes.c_ubyte * 8)(0xA8, 0x29, 0x25, 0x3C, 0x83, 0xD1, 0xB3, 0x87))
+    factory = ctypes.c_void_p()
+    if ctypes.WinDLL("dxgi").CreateDXGIFactory1(ctypes.byref(iid_factory1), ctypes.byref(factory)) != 0:
+        return ()
+    gpus: list[tuple[str, str]] = []
+    try:
+        enum_adapters1 = method(factory, 12, ctypes.c_uint, ctypes.POINTER(ctypes.c_void_p))
+        for index in range(64):
+            adapter = ctypes.c_void_p()
+            result = enum_adapters1(factory, index, ctypes.byref(adapter))
+            if result != 0:  # DXGI_ERROR_NOT_FOUND past the last adapter
+                break
+            try:
+                desc = AdapterDesc1()
+                if method(adapter, 10, ctypes.POINTER(AdapterDesc1))(adapter, ctypes.byref(desc)) != 0:
+                    continue
+            finally:
+                method(adapter, 2)(adapter)
+            vendor = _PCI_VENDORS.get(desc.vendor_id)
+            if vendor is None or desc.flags & _DXGI_ADAPTER_FLAG_SOFTWARE:
+                continue
+            # One adapter shows up once per output on some laptops.
+            entry = (vendor, desc.description.strip())
+            if entry not in gpus:
+                gpus.append(entry)
+    finally:
+        method(factory, 2)(factory)
+    return tuple(gpus)
 
 
 def classify_output(kind: str, output: str, return_code: int | None) -> EncoderProbe:
@@ -373,6 +446,12 @@ QSV_NO_DEVICE = "未检测到可用的 Intel 核显或显卡，Intel QSV 无法�
 QSV_CODEC_UNSUPPORTED = "本机 Intel 显卡的 QSV 不支持 {codec} 编码。"
 AMF_NO_DEVICE = "未检测到可用的 AMD 显卡或核显，AMD AMF 无法使用。"
 AMF_CODEC_UNSUPPORTED = "本机 AMD 显卡的 AMF 不支持 {codec} 编码。"
+# A GPU is in the machine but automatic encoding does not use it.
+GPU_UNUSED = "检测到 {gpu}，但自动硬编没有用它，改用了 {encoder}。"
+GPU_UNUSED_CPU = "检测到 {gpu}，但自动硬编没有用它，改用了 CPU 编码。"
+GPU_ENCODER_NO_DEVICE = "当前 FFmpeg 无法通过 {encoder} 使用这块显卡，通常是显卡驱动没装好，请重装或更新显卡驱动后再试。"
+GPU_ENCODER_NOT_IN_FFMPEG = "当前 FFmpeg 没有编入 {encoder}，换用带 {encoder} 的 FFmpeg 才能用这块显卡编码。"
+GPU_ENCODER_CHOOSE = "要用这块显卡编码，请在编码器里手动选 {encoder}。"
 
 _NO_DEVICE_TEXT = {KIND_NVENC: NVENC_NO_DEVICE, KIND_QSV: QSV_NO_DEVICE, KIND_AMF: AMF_NO_DEVICE}
 _CODEC_UNSUPPORTED_TEXT = {

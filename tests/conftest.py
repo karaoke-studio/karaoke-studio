@@ -264,6 +264,8 @@ def _no_nvenc_trial_encodes(monkeypatch):
     from krok_helper.subtitle_render.engine.export import encoder_probe
 
     monkeypatch.setattr(encoder_probe, "PROBES_ENABLED", False)
+    # Nor see this machine's GPUs: hints would depend on where the tests run.
+    monkeypatch.setattr(encoder_probe, "present_gpus", lambda: ())
     encoder_probe.clear_memory_cache()
     yield
     encoder_probe.clear_memory_cache()

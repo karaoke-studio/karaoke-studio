@@ -296,3 +296,115 @@ def test_cpu_and_non_mp4_exports_run_no_trial(ffmpeg, listed):
     for job in (_job(encoder_mode="cpu"), _job(output_format="mov_prores")):
         assert renderer._preflight_hardware_encoder(job, ffmpeg.path, lambda _message: None) is job
     assert ffmpeg.runs == []
+
+
+GTX_1060 = (probe.VENDOR_NVIDIA, "NVIDIA GeForce GTX 1060 6GB")
+UHD_770 = (probe.VENDOR_INTEL, "Intel(R) UHD Graphics 770")
+RX_6600 = (probe.VENDOR_AMD, "AMD Radeon RX 6600")
+RYZEN_APU = (probe.VENDOR_AMD, "AMD Radeon(TM) Graphics")
+
+
+@pytest.mark.parametrize("gpus,expected", [
+    ((RYZEN_APU, (probe.VENDOR_NVIDIA, "NVIDIA GeForce RTX 3070 Ti Laptop GPU")),
+     (enc.ENCODER_NVENC, "NVIDIA GeForce RTX 3070 Ti Laptop GPU")),
+    ((UHD_770, RX_6600), (enc.ENCODER_AMF_CQP, "AMD Radeon RX 6600")),
+    ((RYZEN_APU,), (enc.ENCODER_AMF_CQP, "AMD Radeon(TM) Graphics")),
+    ((RYZEN_APU, (probe.VENDOR_INTEL, "Intel(R) Arc(TM) B580 Graphics")),
+     (enc.ENCODER_QSV, "Intel(R) Arc(TM) B580 Graphics")),
+    # Intel iGPUs alone, Core Ultra "Arc" iGPUs included, expect nothing.
+    ((UHD_770,), None),
+    (((probe.VENDOR_INTEL, "Intel(R) Arc(TM) Graphics"),), None),
+    ((), None),
+])
+def test_main_gpu_is_the_one_users_expect_auto_to_use(gpus, expected):
+    assert enc._main_gpu(gpus) == expected
+
+
+@pytest.fixture
+def machine(ffmpeg, monkeypatch):
+    """FFmpeg lists every hardware encoder; set ``gpus`` to the machine's GPUs."""
+    state = SimpleNamespace(gpus=(), encoders=set(ALL_HARDWARE))
+    monkeypatch.setattr(probe, "present_gpus", lambda: state.gpus)
+    monkeypatch.setattr(enc, "_available_encoders", lambda _path: frozenset(state.encoders))
+    return state
+
+
+NO_NVIDIA = ("[h264_nvenc @ 0] Cannot load nvcuda.dll\n", 1)
+
+
+def test_gtx_1060_with_an_old_driver_and_no_igpu_falls_to_cpu(ffmpeg, machine):
+    """The i5-12400F + GTX 1060 report: NVENC needs a newer driver than the card can take."""
+    machine.gpus = (GTX_1060,)
+    ffmpeg.outcomes.update({
+        "h264_nvenc": (DRIVER_TOO_OLD, 1), "h264_qsv": (QSV_WITHOUT_INTEL, 1), "h264_amf": (AMF_WITHOUT_AMD, 1),
+    })
+    enc.auto_encoder_probes(ffmpeg.path, "h264", run=True)
+
+    reminder = enc.unused_gpu_reminder(ffmpeg.path, "h264")
+
+    assert reminder.kind == probe.KIND_NVENC
+    head, reason = reminder.messages
+    assert head == (probe.GPU_UNUSED_CPU, {"gpu": "NVIDIA GeForce GTX 1060 6GB"})
+    assert reason == (probe.NVENC_DRIVER_TOO_OLD, {"required": "610.0", "current": "581.80"})
+
+
+def test_nvidia_card_ffmpeg_cannot_reach_falls_to_the_igpu(ffmpeg, machine):
+    machine.gpus = (UHD_770, GTX_1060)
+    ffmpeg.outcomes["h264_nvenc"] = NO_NVIDIA
+    enc.auto_encoder_probes(ffmpeg.path, "h264", run=True)
+
+    head, reason = enc.unused_gpu_reminder(ffmpeg.path, "h264").messages
+
+    assert head == (probe.GPU_UNUSED, {"gpu": "NVIDIA GeForce GTX 1060 6GB", "encoder": "Intel QSV"})
+    assert reason == (probe.GPU_ENCODER_NO_DEVICE, {"encoder": "NVENC"})
+
+
+def test_radeon_card_beside_an_intel_igpu_is_named(ffmpeg, machine):
+    """Auto tries QSV before AMF, so the iGPU wins without AMF ever failing."""
+    machine.gpus = (UHD_770, RX_6600)
+    machine.encoders.discard("h264_nvenc")
+    enc.auto_encoder_probes(ffmpeg.path, "h264", run=True)
+
+    head, reason = enc.unused_gpu_reminder(ffmpeg.path, "h264").messages
+
+    assert head == (probe.GPU_UNUSED, {"gpu": "AMD Radeon RX 6600", "encoder": "Intel QSV"})
+    assert reason == (probe.GPU_ENCODER_CHOOSE, {"encoder": "AMD AMF"})
+
+
+def test_ffmpeg_without_the_cards_encoder_is_named(ffmpeg, machine):
+    machine.gpus = (UHD_770, GTX_1060)
+    machine.encoders.discard("h264_nvenc")
+    enc.auto_encoder_probes(ffmpeg.path, "h264", run=True)
+
+    reason = enc.unused_gpu_reminder(ffmpeg.path, "h264").messages[1]
+
+    assert reason == (probe.GPU_ENCODER_NOT_IN_FFMPEG, {"encoder": "NVENC"})
+
+
+def test_no_reminder_when_auto_uses_the_main_gpu_or_answers_are_pending(ffmpeg, machine):
+    machine.gpus = (UHD_770, GTX_1060)
+    assert enc.unused_gpu_reminder(ffmpeg.path, "h264") is None  # nothing probed yet
+    enc.auto_encoder_probes(ffmpeg.path, "h264", run=True)
+    assert enc.unused_gpu_reminder(ffmpeg.path, "h264") is None
+    # An Intel iGPU alone: QSV is what users expect.
+    machine.gpus = (UHD_770,)
+    ffmpeg.outcomes["h264_nvenc"] = NO_NVIDIA
+    probe.clear_memory_cache()
+    ffmpeg.adapters.append(("Intel Corporation", "31.0.101.5186"))
+    enc.auto_encoder_probes(ffmpeg.path, "h264", run=True)
+    assert enc.resolve_encoder_mode(ffmpeg.path, "auto") == enc.ENCODER_QSV
+    assert enc.unused_gpu_reminder(ffmpeg.path, "h264") is None
+
+
+def test_export_log_names_the_unused_gpu_once(ffmpeg, machine, listed):
+    machine.gpus = (GTX_1060,)
+    ffmpeg.outcomes.update({
+        "h264_nvenc": (DRIVER_TOO_OLD, 1), "h264_qsv": (QSV_WITHOUT_INTEL, 1), "h264_amf": (AMF_WITHOUT_AMD, 1),
+    })
+    logs: list[str] = []
+
+    renderer._preflight_hardware_encoder(_job(encoder_mode="auto"), ffmpeg.path, logs.append)
+
+    assert logs[0] == "检测到 NVIDIA GeForce GTX 1060 6GB，但自动硬编没有用它，改用了 CPU 编码。"
+    assert "610.0" in logs[1] and "581.80" in logs[1]
+    assert len(logs) == 2

@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import math
+import re
 import subprocess
+from dataclasses import dataclass
 from functools import lru_cache
 from typing import Literal
 
@@ -419,6 +421,72 @@ def auto_encoder_probes(
         if not probe.definitely_unusable:
             break
     return probes, True
+
+
+Message = tuple[str, dict[str, str]]
+# Discrete Arc cards (A770, B580); Core Ultra iGPUs are "Arc(TM) Graphics" or "Arc(TM) 140V".
+_DISCRETE_ARC = re.compile(r"\bArc\(TM\)\s+[AB]\d{3}\b", re.I)
+
+
+@dataclass(frozen=True)
+class UnusedGpuReminder:
+    """A GPU this machine has whose encoder automatic encoding does not use."""
+
+    kind: str
+    messages: tuple[Message, Message]
+
+
+def _main_gpu(gpus: tuple[tuple[str, str], ...]) -> tuple[str, str] | None:
+    """(encoder mode, GPU name) users expect auto to encode on, or None.
+
+    An NVIDIA card is always the add-in GPU; a discrete Arc comes next. AMD
+    covers both a Radeon card beside an Intel iGPU and a Ryzen APU on its own.
+    An Intel iGPU alone sets no expectation: QSV is simply its encoder.
+    """
+    for vendor, mode, accept in (
+        (encoder_probe.VENDOR_NVIDIA, ENCODER_NVENC, lambda _name: True),
+        (encoder_probe.VENDOR_INTEL, ENCODER_QSV, lambda name: bool(_DISCRETE_ARC.search(name))),
+        (encoder_probe.VENDOR_AMD, ENCODER_AMF_CQP, lambda _name: True),
+    ):
+        for gpu_vendor, name in gpus:
+            if gpu_vendor == vendor and accept(name):
+                return mode, name
+    return None
+
+
+def unused_gpu_reminder(ffmpeg_path: str, codec: str = CODEC_H264) -> UnusedGpuReminder | None:
+    """Explain why auto does not encode on this machine's main GPU, or None.
+
+    Uses cached trial encodes only; None while the answer is not known yet.
+    """
+    codec = normalize_video_codec(codec)
+    if not auto_encoder_probes(ffmpeg_path, codec, run=False)[1]:
+        return None
+    main = _main_gpu(encoder_probe.present_gpus())
+    if main is None:
+        return None
+    mode, gpu = main
+    kind = probe_kind(mode)
+    actual = _best_available_hardware_encoder(ffmpeg_path, codec)
+    if actual is not None and probe_kind(actual) == kind:
+        return None
+    encoder = encoder_probe.KIND_LABELS[kind]
+    if actual is None:
+        head: Message = (encoder_probe.GPU_UNUSED_CPU, {"gpu": gpu})
+    else:
+        actual_label = encoder_probe.KIND_LABELS.get(probe_kind(actual) or "", "Apple VideoToolbox")
+        head = (encoder_probe.GPU_UNUSED, {"gpu": gpu, "encoder": actual_label})
+    reason: Message = (encoder_probe.GPU_ENCODER_CHOOSE, {"encoder": encoder})
+    if not encoder_listed(ffmpeg_path, mode, codec):
+        reason = (encoder_probe.GPU_ENCODER_NOT_IN_FFMPEG, {"encoder": encoder})
+    else:
+        probe = probe_encoder_mode(ffmpeg_path, mode, codec, run=False)
+        if probe is not None and probe.status == encoder_probe.STATUS_NO_DEVICE:
+            reason = (encoder_probe.GPU_ENCODER_NO_DEVICE, {"encoder": encoder})
+        else:
+            # Driver too old or codec unsupported; untried means auto chose earlier.
+            reason = encoder_probe.encoder_problem(probe, codec) or reason
+    return UnusedGpuReminder(kind, (head, reason))
 
 
 def _best_available_hardware_encoder(ffmpeg_path: str, codec: str = CODEC_H264) -> str | None:

@@ -133,6 +133,7 @@ from krok_helper.subtitle_render.engine.export.encoder_select import (
     probe_encoder_mode,
     probe_kind,
     resolve_encoder_mode,
+    unused_gpu_reminder,
 )
 from krok_helper.subtitle_render.engine.export import encoder_probe
 from krok_helper.subtitle_render.engine.layout.page.assignment import (
@@ -4509,40 +4510,55 @@ class SubtitleRenderWindow(QWidget):
         label = getattr(self, "_export_encoder_hint_label", None)
         if label is None:
             return
-        problem = None
-        skipped_mode = selected
+        lines: Optional[tuple[LocalizedText, LocalizedText]] = None
         codec = self._export_codec_value()
         if ffmpeg_path is not None and self._export_format_value() == OUTPUT_FORMAT_MP4:
             if selected == ENCODER_AUTO:
                 probes, complete = auto_encoder_probes(ffmpeg_path, codec, run=False)
                 if not complete:
                     self._request_encoder_probe(ffmpeg_path, codec, selected)
-                # Auto quietly moves past encoders whose GPU is not in this machine.
-                for mode, probe in probes:
-                    if probe.status != encoder_probe.STATUS_NO_DEVICE:
+                # GPU detection (DXGI, ~10 ms once) also waits for startup to settle.
+                reminder = (
+                    unused_gpu_reminder(ffmpeg_path, codec)
+                    if getattr(self, "_encoder_probes_started", False) else None
+                )
+                if reminder is not None:
+                    # A GPU in this machine goes unused: name it and say why.
+                    head, reason = reminder.messages
+                    lines = (
+                        LocalizedText("RenderWorkflow", head[0], **head[1]),
+                        LocalizedText("RenderWorkflow", reason[0], **reason[1]),
+                    )
+                else:
+                    # Auto quietly moves past encoders whose GPU is not in this machine.
+                    for mode, probe in probes:
                         problem = encoder_probe.encoder_problem(probe, codec)
-                        if problem is not None:
-                            skipped_mode = mode
+                        if problem is not None and probe.status != encoder_probe.STATUS_NO_DEVICE:
+                            lines = (
+                                LocalizedText("RenderWorkflow", problem[0], **problem[1]),
+                                LocalizedText(
+                                    "RenderWorkflow", "自动硬编会跳过 {encoder}。",
+                                    encoder=encoder_probe.KIND_LABELS[probe_kind(mode)],
+                                ),
+                            )
                             break
             elif probe_kind(selected) is not None:
                 probe = probe_encoder_mode(ffmpeg_path, selected, codec, run=False)
                 if probe is None:
                     self._request_encoder_probe(ffmpeg_path, codec, selected)
                 problem = encoder_probe.encoder_problem(probe, codec)
-        if problem is None:
+                if problem is not None:
+                    lines = (
+                        LocalizedText("RenderWorkflow", problem[0], **problem[1]),
+                        LocalizedText(
+                            "RenderWorkflow", "选 {encoder} 导出时会自动改用 CPU 编码。",
+                            encoder=encoder_probe.KIND_LABELS[probe_kind(selected)],
+                        ),
+                    )
+        if lines is None:
             label.hide()
             return
-        template, fields = problem
-        encoder = encoder_probe.KIND_LABELS[probe_kind(skipped_mode)]
-        if selected == ENCODER_AUTO:
-            action = LocalizedText("RenderWorkflow", "自动硬编会跳过 {encoder}。", encoder=encoder)
-        else:
-            action = LocalizedText("RenderWorkflow", "选 {encoder} 导出时会自动改用 CPU 编码。", encoder=encoder)
-        bind_text(
-            label.setText, "RenderWorkflow", "{problem}\n{action}",
-            problem=LocalizedText("RenderWorkflow", template, **fields),
-            action=action,
-        )
+        bind_text(label.setText, "RenderWorkflow", "{problem}\n{action}", problem=lines[0], action=lines[1])
         label.show()
 
     def _start_encoder_probes(self) -> None:

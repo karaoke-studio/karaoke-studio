@@ -1013,6 +1013,43 @@ def test_encoder_hint_covers_qsv_and_amf(qapp, monkeypatch):
         window.deleteLater()
         qapp.processEvents()
 
+
+def test_encoder_hint_names_a_gpu_auto_leaves_unused(qapp, monkeypatch):
+    """有 N 卡但 NVENC 用不了、自动硬编落到核显时，启动稳定后在编码器下方点名这块显卡。"""
+    from krok_helper.subtitle_render.engine.export import encoder_probe, encoder_select
+    from krok_helper.subtitle_render.frontend import main_window
+
+    def cached(_path, kind, _codec="h264"):
+        status = encoder_probe.STATUS_NO_DEVICE if kind == encoder_probe.KIND_NVENC else encoder_probe.STATUS_OK
+        return encoder_probe.EncoderProbe(kind, status)
+
+    monkeypatch.setattr(main_window, "find_tool", lambda *_args: "ffmpeg")
+    monkeypatch.setattr(
+        encoder_select, "_available_encoders", lambda _: frozenset({"h264_nvenc", "h264_qsv", "h264_amf"})
+    )
+    monkeypatch.setattr(encoder_probe, "cached_probe", cached)
+    monkeypatch.setattr(
+        encoder_probe, "present_gpus",
+        lambda: (("intel", "Intel(R) UHD Graphics 770"), ("nvidia", "NVIDIA GeForce GTX 1060 6GB")),
+    )
+    window = SubtitleRenderWindow(embedded=True, settings_provider=_SettingsProvider())
+    try:
+        controls = window._export_controls
+        hint = controls.encoder_hint_label
+        controls.encoder_combo.setCurrentIndex(controls.encoder_combo.findData("auto"))
+        # GPU detection waits for startup to settle.
+        assert hint.isHidden()
+        window._start_encoder_probes()
+        assert not hint.isHidden()
+        assert "NVIDIA GeForce GTX 1060 6GB" in hint.text() and "Intel QSV" in hint.text()
+        assert "驱动" in hint.text()
+        controls.encoder_combo.setCurrentIndex(controls.encoder_combo.findData("cpu"))
+        assert hint.isHidden()
+    finally:
+        window.close()
+        window.deleteLater()
+        qapp.processEvents()
+
 def test_video_bitrate_round_trips_through_preferences_and_project(qapp):
     """检查质量值与码率分别保留，并能经过偏好、工程和新建工程流程恢复。"""
     settings = _SettingsProvider()
