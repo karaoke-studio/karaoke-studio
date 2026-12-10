@@ -694,7 +694,12 @@ class SingingEffectPreviewCanvas(QWidget):
             if self._category == "stroke_flash":
                 dt = t_ms - c_start
                 if 0.0 <= dt <= self._STROKE_FLASH_MS:
-                    flash = (1.0 - dt / self._STROKE_FLASH_MS) * getattr(self._style, "stroke_flash_strength_pct", 100) / 100
+                    amount = 1.0 - dt / self._STROKE_FLASH_MS
+                    if getattr(self._style, "stroke_flash_gradient", False):
+                        attack_ms = 50
+                        amount = min(dt / attack_ms, (self._STROKE_FLASH_MS - dt) / (self._STROKE_FLASH_MS - attack_ms))
+                        amount = amount * amount * (3 - 2 * amount)
+                    flash = amount * getattr(self._style, "stroke_flash_strength_pct", 100) / 100
                     max_flash = max(max_flash, flash)
 
         if self._skia.ready:

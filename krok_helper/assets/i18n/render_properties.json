@@ -99,6 +99,7 @@
     "反向唱字动画": ["Reverse animation", "逆方向の歌唱アニメ"],
     "启用唱字闪光": ["Enable singing flash", "歌唱時の閃光を有効にする"],
     "闪光强度": ["Flash intensity", "閃光の強さ"],
+    "渐变过渡": ["Gradient transition", "グラデーション遷移"],
     "闪光颜色": ["Flash color", "閃光の色"],
     "段首 {head} · 段尾 {tail}": ["Start: {head} · End: {tail}", "段落の始め：{head} · 終わり：{tail}"],
     "反向跟随": ["Reverse: inherit", "逆方向：継承"],

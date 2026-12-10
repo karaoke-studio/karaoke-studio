@@ -45,6 +45,7 @@ struct ResolvedCell {
     int bodyPaintIndex = -1;
     float strokeFlashStrength = 1.f;
     krok::subtitle::native::RgbaColor strokeFlashColor;
+    bool strokeFlashGradient = false;
     // A reading's own pivot for affine owner motion, kept apart from the
     // singing pivot so a zoom pulse and a geometry transition compose.
     std::optional<SkPoint> affinePivot;

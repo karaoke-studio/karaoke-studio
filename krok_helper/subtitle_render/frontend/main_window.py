@@ -1001,6 +1001,7 @@ _RENDER_ONLY_ANIM_STYLE_FIELDS: frozenset[str] = frozenset({
     "karaoke_stroke_flash",
     "stroke_flash_strength_pct",
     "stroke_flash_color",
+    "stroke_flash_gradient",
     "zoom_pulse_curve_level",
     "zoom_pulse_peak_pct",
 })

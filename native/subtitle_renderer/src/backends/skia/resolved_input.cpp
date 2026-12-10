@@ -667,6 +667,7 @@ void solidUndecodableDecorationImages(RenderScene& scene) {
                 throw BackendError("Skia 版面单元轴心缺少逐字特效能力声明");
             }
             glyph.strokeFlashColor = line.strokeFlashColor;
+            glyph.strokeFlashGradient = line.strokeFlashGradient;
             glyph.strokeFlashStrength = line.strokeFlashStrength;
             if (line.strokeFlashEnabled && !glyph.path.isEmpty())
                 glyph.strokeFlashWidth = ::subtitle::skia::strokeFlashBaseWidth(paint.fontSize, paint.strokeWidth);

@@ -141,6 +141,7 @@ struct TimingLine {
     bool strokeFlashEnabled = false;
     float strokeFlashStrength = 1.0f;
     QString strokeFlashColor = QStringLiteral("#FFFFFF");
+    bool strokeFlashGradient = false;
     // 装饰粒子（Python plan_line_bursts 规划；空表兼容旧 IR）。
     struct FxBurst {
         QString kind;

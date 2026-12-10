@@ -880,6 +880,10 @@ class EffectsPropertyPageBuilder:
         bind(host._stroke_flash_check.setToolTip, "正文和注音会在各自起唱时以所选颜色闪光，约 240 毫秒后淡出")
         host._stroke_flash_color_btn = host._global_color_button("stroke_flash_color", host._style.stroke_flash_color)
         bind(host._stroke_flash_color_btn.setAccessibleName, "闪光颜色")
+        host._stroke_flash_gradient = caption(CheckBox("渐变过渡", section))
+        host._stroke_flash_gradient.toggled.connect(
+            lambda checked: host._update_style(stroke_flash_gradient=checked)
+        )
         host._stroke_flash_strength = CanvasSliderSpinBox(self._spin_factory(0, 100, suffix=" %"))
         bind(host._stroke_flash_strength.setAccessibleName, "闪光强度")
         host._stroke_flash_strength.set_slider_range(0, 100)

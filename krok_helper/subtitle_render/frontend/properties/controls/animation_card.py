@@ -193,6 +193,7 @@ class AnimationCardBody(QWidget):
         flash_layout.addWidget(host._stroke_flash_strength, 1)
         self._flash_color_field = property_field("闪光颜色", host._stroke_flash_color_btn)
         flash_column.addWidget(self._flash_color_field)
+        flash_column.addWidget(host._stroke_flash_gradient)
         flash_field = property_field("唱字闪光", flash)
         details_grid.add_widget(flash_field)
         feather_field = property_field("走字边界羽化", host._wipe_feather_control)
@@ -284,6 +285,7 @@ class AnimationCardBody(QWidget):
         self.shared_zoom.setVisible(not (forward_zoom or reverse_zoom))
         self.shared_zoom.set_summary(f"{h._zoom_pulse_peak_control.value()}% · {h._zoom_pulse_curve_combo.currentText()}")
         h._stroke_flash_strength.setVisible(h._stroke_flash_check.isChecked())
+        h._stroke_flash_gradient.setVisible(h._stroke_flash_check.isChecked())
         self._flash_color_field.setVisible(h._stroke_flash_check.isChecked())
         self._particles.fit_choices()
 

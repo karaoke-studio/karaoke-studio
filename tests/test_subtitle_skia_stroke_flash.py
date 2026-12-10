@@ -120,24 +120,47 @@ def test_invalid_flash_ir_preserves_scene(binary, project, mutation):
     assert np.array_equal(before, after)
 
 
-def test_flash_color_changes_body_and_ruby_on_gpu_and_raster(binary, reading):
+@pytest.mark.parametrize("gradient", [False, True])
+def test_flash_color_changes_body_and_ruby_on_gpu_and_raster(binary, reading, gradient):
     from test_subtitle_skia_outline_ruby import render_skia
 
     track, style = reading
     frames = []
     for color in ("#FF0000", "#0000FF"):
-        ir = upper_ir(binary, (track, replace(style, karaoke_stroke_flash=True, stroke_flash_color=color)), 1)
+        ir = upper_ir(binary, (track, replace(style, karaoke_stroke_flash=True, stroke_flash_color=color,
+                                              stroke_flash_gradient=gradient)), 1)
         line = ir["track"]["lines"][0]
         assert line["stroke_flash_color"] == color
         body_start = line["resolved_intervals"][0][0]
         ruby_start = ir["skia_layout"]["lines"][0]["ruby_groups"][0]["units"][-1]["interval_ms"][0]
         assert ruby_start >= max(pair[0] for pair in line["resolved_intervals"]) + 240
-        frames.append(render_skia(binary, ir, (body_start, ruby_start, ruby_start + 240)))
+        peak = 50 if gradient else 0
+        frames.append(render_skia(binary, ir, (body_start + peak, ruby_start + peak, ruby_start + 240)))
     for red, blue in zip(*frames, strict=True):
         for r, b in zip(red[:2], blue[:2], strict=True):
             diff = premultiplied(r) - premultiplied(b)
             assert np.any((diff[..., 0] > 50) & (diff[..., 2] < -50))
         assert np.array_equal(red[-1], blue[-1])
+
+
+@pytest.mark.parametrize("target", ["raster", "gpu"])
+def test_gradient_flash_traverses_short_arc_on_attack_and_release(binary, project, target):
+    track, style = flash_source(project)
+    look = replace(style, stroke_width_px=0, stroke_flash_color="#00FFFF", stroke_flash_gradient=True)
+    times = [200, 225, 250, 345, 440]
+    with SkiaRendererProcess(binary, selection=selection(target)) as process:
+        configure(process, ir_for(binary, (track, look)))
+        frames, _ = collect(process, times)
+        configure(process, ir_for(binary, (track, replace(look, karaoke_stroke_flash=False))))
+        plain, _ = collect(process, times, generation=2)
+    for index in (0, 4):
+        assert np.array_equal(frames[index], plain[index])
+    # Red to cyan takes the blue side of the hue wheel in both directions.
+    for index in (1, 3):
+        delta = premultiplied(frames[index]) - premultiplied(plain[index])
+        assert np.any((delta[..., 2] > 30) & (delta[..., 1] <= 1))
+    peak = premultiplied(frames[2]) - premultiplied(plain[2])
+    assert np.any((peak[..., 2] > 80) & (peak[..., 1] > 80))
 
 
 def test_ruby_flash_strength_after_body_pulse(binary, reading):
