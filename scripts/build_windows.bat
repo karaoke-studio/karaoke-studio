@@ -39,8 +39,14 @@ rem 构建依赖一次装齐（逐个 pip install 在 CI 上要 80 多秒）；�
 rem hdiffpatch 是 Updater v2 的 HDiffPatch Python 扩展（构建期装进 Updater.exe，不进主程序）。
 echo Installing build dependencies...
 set "PIP_INSTALL=%PYTHON_BIN% -m pip install"
+rem uv 的 --python 必须给解释器完整路径：只给名字时它会自行在 PATH 里挑解释器，
+rem 可能与 cmd 解析到的 python 不是同一个（例如 Inkscape 自带的 python）。
 where uv >nul 2>&1
-if not errorlevel 1 set "PIP_INSTALL=uv pip install --python %PYTHON_BIN%"
+if errorlevel 1 goto pip_install_ready
+set "PYTHON_EXE="
+for /f "delims=" %%I in ('%PYTHON_BIN% -c "import sys; print(sys.executable)"') do set "PYTHON_EXE=%%I"
+if defined PYTHON_EXE set "PIP_INSTALL=uv pip install --python "%PYTHON_EXE%""
+:pip_install_ready
 %PIP_INSTALL% pyinstaller hdiffpatch==2.6.0 "PyQt6==%PYQT6_BINDING_VERSION%" "PyQt6-Qt6==%PYQT6_QT_VERSION%" "PyQt6-WebEngine==6.11.0" "PyQt6-WebEngine-Qt6==6.11.0" fonttools PyQt6-Fluent-Widgets "yt-dlp[default]" requests segno==1.6.6 psutil sounddevice soundfile pedalboard numpy pillow pykakasi jaconv pyphen sudachipy sudachidict_small jieba pypinyin
 if errorlevel 1 (
     echo Failed to install build dependencies.

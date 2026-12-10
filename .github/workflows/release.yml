@@ -80,7 +80,7 @@ jobs:
         shell: powershell
         run: |
           python -m pip install uv
-          uv pip install --python python cmake ninja
+          uv pip install --python (python -c "import sys; print(sys.executable)") cmake ninja
 
       # all-in-one 发布只保留完整 zip + v2 清单/delta。构建 delta 需要上一版
       # 完整 zip 与（存在时的）v2 清单/签名；首个 v2 版本没有上一版 v2 清单，
