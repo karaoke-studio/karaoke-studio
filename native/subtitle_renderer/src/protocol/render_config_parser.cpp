@@ -606,6 +606,7 @@ std::optional<krok::subtitle::native::BitmapGuide> parseBitmapGuide(
     guide.fixSize = object.value(QStringLiteral("fix_size")).toBool(false);
     guide.noDecor = object.value(QStringLiteral("no_decor")).toBool(false);
     guide.forceWipeDecor = object.value(QStringLiteral("force_wipe_decor")).toBool(false);
+    guide.afterTransparent = object.value(QStringLiteral("after_transparent")).toBool(false);
     guide.marginLeft = static_cast<float>(
         object.value(QStringLiteral("margin_left_px")).toDouble(0.0)
     );

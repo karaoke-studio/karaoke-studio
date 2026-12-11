@@ -374,6 +374,7 @@ def bitmap_options_kwargs(options: dict) -> dict:
         "zoom_percent": zoom_value,
         "fix_size": str(options.get("zoom_mode") or "") == GuideBitmapOptionsRow.FIX_MODE,
         "no_decor": bool(options.get("no_decor")),
+        "after_transparent": bool(options.get("after_transparent")),
         "margin_left_px": margin_left,
         "margin_right_px": margin_right,
         "margin_bottom_px": margin_bottom,
@@ -426,6 +427,10 @@ class GuideBitmapOptionsRow(QWidget):
         self.no_decor_check = CheckBox("NoDecor", self)
         bind(self.no_decor_check.setToolTip, "不套用样式方案中的文字装饰（shadow / glow）；默认给图片加装饰。")
         row.addWidget(self.no_decor_check)
+
+        self.after_transparent_check = caption(CheckBox("走字后透明", self))
+        bind(self.after_transparent_check.setToolTip, "走字后图片留空时，走字经过后图片变透明；不勾选则一直显示走字前图片。已选择走字后图片时不起作用。")
+        row.addWidget(self.after_transparent_check)
 
         row.addSpacing(8)
         row.addWidget(caption(BodyLabel("偏移", self)))
@@ -518,6 +523,7 @@ class GuideBitmapOptionsRow(QWidget):
             "zoom_mode": self.zoom_mode_combo.currentText(),
             "zoom_value": self._edit_int(self.zoom_value_edit, 100),
             "no_decor": self.no_decor_check.isChecked(),
+            "after_transparent": self.after_transparent_check.isChecked(),
             "margin_left_px": self._edit_int(self.margin_left_px_edit, 0),
             "margin_right_px": self._edit_int(self.margin_right_px_edit, 0),
             "margin_bottom_px": self._edit_int(self.margin_bottom_px_edit, 0),
@@ -532,9 +538,14 @@ class GuideBitmapOptionsRow(QWidget):
         )
         self.zoom_value_edit.setText(str(options.get("zoom_value", 100)))
         self.no_decor_check.setChecked(bool(options.get("no_decor")))
+        self.after_transparent_check.setChecked(bool(options.get("after_transparent")))
         for key in ("margin_left_px", "margin_right_px", "margin_bottom_px"):
             getattr(self, f"{key}_edit").setText(str(options.get(key, 0)))
         self._margins_changed()
+
+    def set_after_image_selected(self, selected: bool) -> None:
+        """走字后图片已选择时「走字后透明」不起作用，置灰但保留勾选状态。"""
+        self.after_transparent_check.setEnabled(not selected)
 
     @staticmethod
     def _edit_int(edit: LineEdit, default: int) -> int:
@@ -548,8 +559,9 @@ class GuideBitmapSettingsDialog(WorkflowLanguageMixin, ModelessDialog):
     """图片导唱符设置：走字前/后图片自选槽位 + @Emoji 式选项行。
 
     与 SUG「分色标签设置助手」同构：两张图片各自带浏览按钮，选哪张放进
-    哪个槽位由用户决定（不存在「选图固定进走字前」）；留空的一侧渲染为
-    透明，两侧都留空无法应用。走字前选择 SVG 时保持原有矢量替换，此时
+    哪个槽位由用户决定（不存在「选图固定进走字前」）；走字前留空渲染为
+    透明，走字后留空时沿用走字前图片（勾选「走字后透明」则唱过后透明），两侧
+    都留空无法应用。走字前选择 SVG 时保持原有矢量替换，此时
     走字后图片与选项无效。未显式传值时按上次记忆预填。
     """
 
@@ -576,8 +588,9 @@ class GuideBitmapSettingsDialog(WorkflowLanguageMixin, ModelessDialog):
         layout.setSpacing(10)
         layout.addWidget(caption(StrongBodyLabel("图片导唱符设置", self)))
         hint = caption(CaptionLabel(
-            "走字前图片在走字到达前显示，走字后图片在走字经过后显示；"
-            "留空的一侧保持透明，两侧都留空则无法应用。"
+            "走字前图片在走字到达前显示，走字后图片在走字经过后显示。"
+            "走字前留空时走字到达前保持透明；走字后留空时一直显示走字前图片，"
+            "勾选「走字后透明」则唱过后变透明。两侧都留空则无法应用。"
             "走字前选择 SVG 时按矢量导唱符替换，走字后图片与选项无效。",
             self,
         ))
@@ -593,7 +606,7 @@ class GuideBitmapSettingsDialog(WorkflowLanguageMixin, ModelessDialog):
         layout.addLayout(before_row)
 
         self.after_edit = LineEdit(self)
-        bind(self.after_edit.setPlaceholderText, "留空 = 走字后透明")
+        bind(self.after_edit.setPlaceholderText, "留空 = 沿用走字前图片")
         after_row = self._path_row(
             "走字后图片（可选）：", self.after_edit, "after_browse_button",
             "after_clear_button",
@@ -649,6 +662,7 @@ class GuideBitmapSettingsDialog(WorkflowLanguageMixin, ModelessDialog):
             edit.setText(path)
 
     def _sync_ok_button(self, *_args) -> None:
+        self.options_row.set_after_image_selected(bool(self.after_path()))
         self.ok_button.setEnabled(bool(self.before_path() or self.after_path()))
 
     def before_path(self) -> str:
@@ -734,7 +748,8 @@ class GuidePrefixReplaceDialog(WorkflowLanguageMixin, ModelessDialog):
         layout.addWidget(caption(StrongBodyLabel("批量识别导唱标记", self)))
         hint = caption(CaptionLabel(
             "默认识别歌词行开头的连续同名打轴单元；可选择搜索句中标记。原始字幕文件不会被修改，导唱符会保留每个标记的原始时间。\n"
-            "走字前 / 走字后图片均可留空（留空一侧透明），至少选择一张；"
+            "走字前 / 走字后图片均可留空，至少选择一张；走字前留空则走字到达前透明，"
+            "走字后留空则沿用走字前图片（勾选「走字后透明」则唱过后透明）。"
             "走字前选择 SVG 时按矢量导唱符替换，走字后图片与选项对其无效。",
             self,
         ))
@@ -755,7 +770,7 @@ class GuidePrefixReplaceDialog(WorkflowLanguageMixin, ModelessDialog):
         after_row = QHBoxLayout()
         after_row.addWidget(caption(BodyLabel("走字后图片（可选）：", self)))
         self.after_edit = LineEdit(self)
-        bind(self.after_edit.setPlaceholderText, "留空 = 走字后透明")
+        bind(self.after_edit.setPlaceholderText, "留空 = 沿用走字前图片")
         self.after_browse_button = caption(PushButton("浏览…", self))
         self.after_clear_button = caption(PushButton("清空", self))
         after_row.addWidget(self.after_edit, 1)
@@ -1031,6 +1046,7 @@ class GuidePrefixReplaceDialog(WorkflowLanguageMixin, ModelessDialog):
     def _sync_ok_button(self, *_args) -> None:
         if not hasattr(self, "ok_button"):
             return
+        self.options_row.set_after_image_selected(self.after_path() is not None)
         has_selection = bool(self.selected_matches())
         self.ok_button.setEnabled(
             (self.before_path() is not None or self.after_path() is not None)

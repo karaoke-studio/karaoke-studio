@@ -167,6 +167,8 @@ class GuideSymbol:
     bitmap_fix_size: bool = False
     bitmap_no_decor: bool = False
     bitmap_force_wipe_decor: bool = False
+    bitmap_after_transparent: bool = False
+    """走字后图片留空时，唱过后变透明；默认一直显示走字前图片（与 N3 Emoji 一致）。"""
     bitmap_margin_left_px: int = 0
     bitmap_margin_right_px: int = 0
     bitmap_margin_bottom_px: int = 0

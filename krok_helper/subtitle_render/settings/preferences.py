@@ -422,6 +422,7 @@ guide_replacement.GuidePrefixReplaceDialog` 的 ``batch_settings()`` 一致；
     }
     memory["non_prefix"] = bool(value.get("non_prefix"))
     memory["no_decor"] = bool(value.get("no_decor"))
+    memory["after_transparent"] = bool(value.get("after_transparent"))
     # Zoom / Fix 与 GuideBitmapOptionsRow 的字面量一致；这里不 import 前端模块。
     memory["zoom_mode"] = "Fix" if value.get("zoom_mode") == "Fix" else "Zoom"
     memory["zoom_value"] = _bounded_int(

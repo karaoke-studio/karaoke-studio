@@ -58,6 +58,7 @@ from krok_helper.subtitle_render.domain.models import (
     guide_symbol_to_dict,
     guide_symbol_with_role_labels,
 )
+from krok_helper.subtitle_render.native.protocol import bitmap_guide_to_ir
 from krok_helper.subtitle_render.project.store import project_payload
 from krok_helper.subtitle_render.project.load import apply_track_project_data
 
@@ -272,6 +273,47 @@ def test_bitmap_guide_import_wraps_before_and_after_images(tmp_path):
         import_bitmap_guide_symbol(tmp_path / "missing.png", None)
 
 
+def test_before_only_bitmap_guide_after_transparent_option(tmp_path):
+    """走字后留空默认沿用走字前图片；勾选「走字后透明」才唱过后透明，并随存档保留。"""
+    before = _write_png(tmp_path / "before.png", "#FF0000")
+    after = _write_png(tmp_path / "after.png", "#0000FF")
+
+    plain = import_bitmap_guide_symbol(before, None)
+    assert plain.bitmap_after_transparent is False
+    assert "bitmap_after_transparent" not in guide_symbol_to_dict(plain)
+
+    clearing = import_bitmap_guide_symbol(before, None, after_transparent=True)
+    assert clearing.bitmap_after_transparent is True
+    assert guide_symbol_to_dict(clearing)["bitmap_after_transparent"] is True
+    assert guide_symbol_from_dict(guide_symbol_to_dict(clearing)) == clearing
+    assert bitmap_guide_to_ir(clearing)["after_transparent"] is True
+
+    # An after image always wins: the option has nothing to clear.
+    both = import_bitmap_guide_symbol(before, after, after_transparent=True)
+    assert both.bitmap_after_transparent is False
+    assert bitmap_guide_to_ir(replace(both, bitmap_after_transparent=True))["after_transparent"] is False
+
+
+def test_after_transparent_check_follows_after_image(tmp_path):
+    guide_replacement_module.remember_bitmap_settings({})
+    before = _write_png(tmp_path / "before.png", "#FF0000")
+    dialog = guide_replacement_module.GuideBitmapSettingsDialog(before_path=before)
+    check = dialog.options_row.after_transparent_check
+
+    assert check.isEnabled() and not check.isChecked()
+    check.setChecked(True)
+    symbol = guide_replacement_module.guide_symbol_from_bitmap_dialog(dialog)
+    assert symbol is not None and symbol.bitmap_after_transparent is True
+    assert guide_replacement_module.last_bitmap_settings()["after_transparent"] is True
+
+    dialog.after_edit.setText(str(tmp_path / "after.png"))
+    assert not check.isEnabled() and check.isChecked()
+    dialog.after_clear_button.click()
+    assert check.isEnabled()
+    dialog.close()
+    guide_replacement_module.remember_bitmap_settings({})
+
+
 def test_vector_dispatch_follows_svg_suffix(tmp_path):
     assert is_vector_guide_symbol_file(tmp_path / "lead.svg")
     assert is_vector_guide_symbol_file("a.SVG")
@@ -321,6 +363,7 @@ def test_guide_bitmap_options_row_round_trips_settings():
         "zoom_mode": "Fix",
         "zoom_value": 250,
         "no_decor": True,
+        "after_transparent": False,
         "margin_left_px": 3,
         "margin_right_px": -170,
         "margin_bottom_px": 4,
@@ -336,6 +379,7 @@ def test_guide_bitmap_options_row_round_trips_settings():
         "zoom_percent": 250,
         "fix_size": True,
         "no_decor": True,
+        "after_transparent": False,
         "margin_left_px": 3,
         "margin_right_px": -170,
         "margin_bottom_px": 4,
@@ -1410,10 +1454,13 @@ def test_prefix_replace_dialog_prefills_last_batch_settings(tmp_path):
 
         assert dialog.before_edit.text() == "D:/lead.svg"
         assert dialog.after_edit.text() == "D:/after.png"
+        # An after image is chosen, so「走字后透明」has nothing to clear.
+        assert not dialog.options_row.after_transparent_check.isEnabled()
         assert dialog.bitmap_options() == {
             "zoom_mode": "Fix",
             "zoom_value": 250,
             "no_decor": True,
+            "after_transparent": False,
             "margin_left_px": 3,
             "margin_right_px": -170,
             "margin_bottom_px": 4,

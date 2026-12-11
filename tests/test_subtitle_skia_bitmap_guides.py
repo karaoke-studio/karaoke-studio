@@ -1444,3 +1444,37 @@ def test_many_lines_with_oversized_bitmap_guide_glow_fit_scene_budget(binary, pr
     gpu, raster = render_skia(binary, ir, times)
     assert all(frame[..., 3].sum() > 0 for frame in gpu)
     assert_glow_parity(times, None, gpu, raster, 'oversized_bitmap_guide_budget', check_p00_edges=True)
+
+
+@pytest.mark.parametrize('clear_after', [False, True], ids=['keeps_before', 'after_transparent'])
+def test_before_only_bitmap_guide_after_transparent_option(binary, project, tmp_path, clear_after):
+    """A before-only guide keeps its image after the wipe unless the user asked it to wipe away."""
+    from test_subtitle_skia_outline_ruby import render_skia
+    from test_subtitle_skia_vector_guides import guide_source
+
+    track, style = guide_source(project)
+    style = replace(style, entry_anim='none', exit_anim='none', karaoke_anim='none')
+    # R == B keeps the marker colour the same in RGBA and BGRA frames.
+    path = image(tmp_path / 'before.png', 24, 24, '#18F018')
+    symbol = GuideSymbol(kind='bitmap', bitmap_before_path=path, duration_ms=300,
+                         bitmap_after_transparent=clear_after)
+    line, = track.lines
+    chars = [replace(char, start_ms=char.start_ms + 1000) for char in line.chars]
+    end = line.end_ms + 1000
+    track = replace(track, lines=[replace(line, chars=chars, end_ms=end, guide_symbol=symbol,
+                                         display_start_override_ms=0, display_end_override_ms=end + 1500)])
+    ir = ir_for(binary, (track, style))
+    guides = [c['bitmap_guide'] for c in ir['track']['lines'][0]['chars'] if c.get('bitmap_guide')]
+    assert guides and all(g['after_transparent'] is clear_after for g in guides)
+
+    def marker_pixels(frame):
+        rgb = frame[..., :3].astype(int)
+        return int(((abs(rgb - (0x18, 0xF0, 0x18)).max(axis=-1) <= 6) & (frame[..., 3] == 255)).sum())
+
+    waiting, sung = 100, end + 1000
+    for frames in render_skia(binary, ir, (waiting, sung)):
+        assert marker_pixels(frames[0]) > 100
+        if clear_after:
+            assert marker_pixels(frames[1]) == 0
+        else:
+            assert marker_pixels(frames[1]) == marker_pixels(frames[0])

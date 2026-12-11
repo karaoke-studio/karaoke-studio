@@ -35,6 +35,8 @@ struct BitmapGuide {
     bool fixSize = false;
     bool noDecor = false;
     bool forceWipeDecor = false;
+    // 走字后图片留空时唱过后变透明（默认一直显示走字前图片）。
+    bool afterTransparent = false;
     float marginLeft = 0.0f;
     float marginRight = 0.0f;
     float marginBottom = 0.0f;

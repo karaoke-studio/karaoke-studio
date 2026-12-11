@@ -137,6 +137,7 @@ def import_bitmap_guide_symbol(
     zoom_percent: int = 100,
     fix_size: bool = False,
     no_decor: bool = False,
+    after_transparent: bool = False,
     margin_left_px: int = 0,
     margin_right_px: int = 0,
     margin_bottom_px: int = 0,
@@ -144,7 +145,8 @@ def import_bitmap_guide_symbol(
     """把位图图片包装成「走字前 / 走字后」双态导唱符。
 
     ``before_path`` 是走字到达前显示的图片，``after_path`` 是走字经过后显示的
-    图片；两者都允许留空，留空的一侧渲染为透明（两侧都为空则无法导入）。
+    图片；两者都允许留空（两侧都为空则无法导入）。走字前留空时唱到前透明；
+    走字后留空时默认一直显示走字前图片，``after_transparent`` 为真则唱过后透明。
     其余选项与 ``@Emoji`` 标签对应：``zoom_percent``（按字幕行高缩放，
     默认 100）、``fix_size``（``Fix`` 保持原图尺寸）、``no_decor``（不套用
     样式方案的文字装饰 shadow / glow）与三个方向的留白像素（允许负值；
@@ -174,6 +176,7 @@ def import_bitmap_guide_symbol(
         bitmap_zoom_percent=max(int(zoom_percent), 1),
         bitmap_fix_size=bool(fix_size),
         bitmap_no_decor=bool(no_decor),
+        bitmap_after_transparent=bool(after_transparent) and not after,
         bitmap_margin_left_px=int(margin_left_px),
         bitmap_margin_right_px=int(margin_right_px),
         bitmap_margin_bottom_px=int(margin_bottom_px),

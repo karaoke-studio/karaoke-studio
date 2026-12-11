@@ -88,7 +88,9 @@ bool near(double value, double expected) { return std::abs(value - expected) <= 
         skiaStaticGlow(style), !guide.noDecor,
         std::max(style.strokeWidth + style.stroke2Width, 2.f) + 4.f, std::move(animations), guide.animAnchorMs,
         std::abs(double(guide.marginBottom)) >= contentH, {shadow.before, shadow.after}, {},
-        !guide.afterPath.empty()};
+        // A guide wipes when it has an after image, or when the user asked an
+        // empty after side to wipe the before image away to transparent.
+        !guide.afterPath.empty() || guide.afterTransparent};
     return out;
 }
 }

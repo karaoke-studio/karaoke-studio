@@ -338,6 +338,8 @@ def guide_symbol_to_dict(symbol: Optional[GuideSymbol]) -> Optional[dict[str, ob
                 "prefix_timing": symbol.prefix_timing,
             }
         )
+        if symbol.bitmap_after_transparent:
+            data["bitmap_after_transparent"] = True
     elif symbol.prefix_timing != "pre_roll":
         data["prefix_timing"] = symbol.prefix_timing
     return data
@@ -425,6 +427,7 @@ def guide_symbol_from_dict(value: object) -> Optional[GuideSymbol]:
         bitmap_fix_size=bool(value.get("bitmap_fix_size", False)),
         bitmap_no_decor=bool(value.get("bitmap_no_decor", False)),
         bitmap_force_wipe_decor=bool(value.get("bitmap_force_wipe_decor", False)),
+        bitmap_after_transparent=bool(value.get("bitmap_after_transparent", False)),
         bitmap_margin_left_px=margin_left,
         bitmap_margin_right_px=margin_right,
         bitmap_margin_bottom_px=margin_bottom,

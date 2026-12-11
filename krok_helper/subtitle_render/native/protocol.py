@@ -524,6 +524,8 @@ def bitmap_guide_to_ir(
         "fix_size": bool(getattr(symbol, "bitmap_fix_size", False)),
         "no_decor": bool(getattr(symbol, "bitmap_no_decor", False)),
         "force_wipe_decor": bool(getattr(symbol, "bitmap_force_wipe_decor", False)),
+        # 走字后图片留空时是否唱过后变透明；有走字后图片时不起作用。
+        "after_transparent": bool(getattr(symbol, "bitmap_after_transparent", False)) and not after_path,
         "margin_left_px": int(getattr(symbol, "bitmap_margin_left_px", 0)),
         "margin_right_px": int(getattr(symbol, "bitmap_margin_right_px", 0)),
         "margin_bottom_px": int(getattr(symbol, "bitmap_margin_bottom_px", 0)),

@@ -143,6 +143,7 @@ def _title_guide(payload):
                            bitmap_before_path=payload['before_path'], bitmap_after_path=payload['after_path'],
                            bitmap_fix_size=payload['fix_size'], bitmap_zoom_percent=payload['zoom_percent'],
                            bitmap_no_decor=payload['no_decor'],
+                           bitmap_after_transparent=payload.get('after_transparent', False),
                            bitmap_margin_left_px=payload['margin_left_px'],
                            bitmap_margin_right_px=payload['margin_right_px'],
                            bitmap_margin_bottom_px=payload['margin_bottom_px'])
