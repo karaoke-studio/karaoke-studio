@@ -365,6 +365,30 @@ def _target_video_codec(video_stream: dict, video_format: str = OUTPUT_SOURCE) -
     return target_video_codec(video_stream.get("codec_name"), video_format)
 
 
+# ffprobe 报的 H.264 profile 名 → libx264 的 -profile:v 取值。libx264 只认这几个名字，
+# 「High 4:4:4 Predictive」这类原样去空格后（high4:4:4predictive）会让编码器打不开。
+# Intra / CAVLC 变体归到同色度采样的档次；Baseline 不沿用（会关掉 B 帧等工具），
+# Extended 等 libx264 不支持的档次也不传，交给 libx264 按像素格式自选。
+_X264_PROFILES = {
+    "main": "main",
+    "high": "high",
+    "high10": "high10",
+    "high10intra": "high10",
+    "high4:2:2": "high422",
+    "high4:2:2intra": "high422",
+    "high4:4:4": "high444",
+    "high4:4:4predictive": "high444",
+    "high4:4:4intra": "high444",
+    "cavlc4:4:4": "high444",
+    "cavlc4:4:4intra": "high444",
+}
+
+
+def _x264_profile(source_profile: object) -> str | None:
+    key = str(source_profile or "").strip().lower().replace(" ", "")
+    return _X264_PROFILES.get(key)
+
+
 def _video_encoding_options(
     video_stream: dict,
     encode_mode: str = ENCODE_MODE_SOFTWARE,
@@ -384,9 +408,9 @@ def _video_encoding_options(
     if video_encoder == "libx264":
         # 源的 profile 只对同为 H.264 的源有意义：H.265 的 "Main 10"、VP9 的
         # "Profile 0" 交给 libx264 会直接报错。
-        profile = str(video_stream.get("profile") or "").strip().lower() if source_codec == "h264" else ""
-        if profile and "baseline" not in profile:
-            options.extend(["-profile:v", profile.replace(" ", "")])
+        profile = _x264_profile(video_stream.get("profile")) if source_codec == "h264" else None
+        if profile:
+            options.extend(["-profile:v", profile])
     crf = quality if quality >= 0 else DEFAULT_SOFTWARE_QUALITY[video_encoder]
     options.extend(["-preset", "veryfast", "-crf", str(crf)])
 

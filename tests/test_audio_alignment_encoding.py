@@ -287,3 +287,28 @@ def test_lossless_audio_with_a_pcm_bitrate_gets_the_fixed_aac_bitrate() -> None:
     )
 
     assert options[options.index("-b:a") + 1] == "320k"
+
+
+@pytest.mark.parametrize(
+    ("source_profile", "expected"),
+    [
+        ("Main", "main"),
+        ("High 10", "high10"),
+        ("High 4:2:2", "high422"),
+        ("High 4:2:2 Intra", "high422"),
+        ("High 4:4:4 Predictive", "high444"),
+        ("High 4:4:4 Intra", "high444"),
+        ("CAVLC 4:4:4", "high444"),
+    ],
+)
+def test_h264_profile_is_mapped_to_a_name_libx264_accepts(source_profile: str, expected: str) -> None:
+    options = _video_encoding_options({"codec_name": "h264", "profile": source_profile})
+
+    assert _option(options, "-profile:v") == expected
+
+
+@pytest.mark.parametrize("source_profile", ["Baseline", "Constrained Baseline", "Extended", "unknown", ""])
+def test_h264_profiles_libx264_cannot_reuse_are_left_to_the_encoder(source_profile: str) -> None:
+    options = _video_encoding_options({"codec_name": "h264", "profile": source_profile})
+
+    assert "-profile:v" not in options
