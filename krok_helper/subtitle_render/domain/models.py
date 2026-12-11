@@ -21,6 +21,7 @@ from __future__ import annotations
 import math
 
 import unicodedata
+import uuid
 from copy import deepcopy
 from dataclasses import dataclass, field, fields, replace
 from difflib import SequenceMatcher
@@ -418,6 +419,59 @@ class TitleOverlay:
     exit_effect: Literal["fade", "crystal_shatter"] = "fade"
     # 独立保存入场选择，旧工程缺省时仍使用原来的淡入。
     entry_effect: Literal["fade", "crystal_shatter"] = "fade"
+
+    title_id: str = ""
+    """工程内稳定标识，仅供 :attr:`time_source_id` 引用；空串 = 尚未被引用。
+
+    条目名可重名、可改名，不能当引用键；在该条目首次被选为时间来源时才
+    分配（见 :func:`new_title_id`），出厂默认样式保持确定值。"""
+
+    time_source_id: Optional[str] = None
+    """跟随哪个标题条目的出入场时间（``title_id``）；``None`` = 独立。
+
+    跟随时本条目的显示范围、偏移、时长、淡入淡出与自定义时间段一律取自
+    来源（见 ``engine.style.title_semantics.title_timing_source``），自身的
+    这些字段原样保留不参与渲染；入场/退场效果仍各自选择。来源缺失时按
+    独立处理，删除来源前由宿主把解析结果固化回本条目。"""
+
+
+TITLE_TIMING_FIELDS: tuple[str, ...] = (
+    "show_mode",
+    "head_offset_ms",
+    "duration_ms",
+    "tail_offset_ms",
+    "fade_in_ms",
+    "fade_out_ms",
+    "tail_duration_ms",
+    "tail_fade_in_ms",
+    "tail_fade_out_ms",
+    "custom_windows",
+)
+"""标题「出入场时间」字段：时间跟随时整组取自来源条目。"""
+
+
+def new_title_id() -> str:
+    """Return a fresh project-local title identifier."""
+    return uuid.uuid4().hex[:12]
+
+
+def dedupe_title_ids(overlays: list[TitleOverlay]) -> list[TitleOverlay]:
+    """清掉重复的 ``title_id``（保留首个），并丢弃指向自身的时间引用。"""
+    seen: set[str] = set()
+    result: list[TitleOverlay] = []
+    for overlay in overlays:
+        changes: dict[str, object] = {}
+        title_id = overlay.title_id
+        if title_id:
+            if title_id in seen:
+                changes["title_id"] = ""
+                title_id = ""
+            else:
+                seen.add(title_id)
+        if overlay.time_source_id and overlay.time_source_id == title_id:
+            changes["time_source_id"] = None
+        result.append(replace(overlay, **changes) if changes else overlay)
+    return result
 
 
 @dataclass
@@ -2789,13 +2843,13 @@ def style_from_dict(payload: object, *, legacy_project: bool = False) -> Style:
         elif key == "title_overlays":
             # 权威 key：条目列表。非法条目跳过；空列表 = 用户删除了全部标题。
             if isinstance(value, list):
-                changes[key] = [
+                changes[key] = dedupe_title_ids([
                     overlay
                     for overlay in (
                         title_overlay_from_dict(entry) for entry in value
                     )
                     if overlay is not None
-                ]
+                ])
         elif key == "singer_style_overrides":
             changes[key] = _singer_overrides_from_dict(value)
         elif key == "custom_style_schemes":
@@ -4364,6 +4418,10 @@ def title_overlay_to_dict(title: TitleOverlay) -> dict:
             title_time_window_to_dict(window) for window in title.custom_windows
         ],
     }
+    if title.title_id:
+        payload["title_id"] = title.title_id
+    if title.time_source_id:
+        payload["time_source_id"] = title.time_source_id
     if title.glow is not None:
         payload["glow"] = paint_fill_to_dict(title.glow)
     if title.shadow_blur_px:
@@ -4521,6 +4579,8 @@ def title_overlay_from_dict(payload: object) -> Optional[TitleOverlay]:
             )
             if window is not None
         ],
+        title_id=str(payload.get("title_id") or "").strip(),
+        time_source_id=str(payload.get("time_source_id") or "").strip() or None,
     )
 
 

@@ -1476,6 +1476,10 @@
     "{name} ({count})": ["{name} ({count})", "{name}（{count}）"],
     "\n这是软件预设布局：仅从当前工程移除，布局库中保留（可在布局库中重新载入）。": ["\nThis factory layout will be removed from the project. You can load it again from the layout library.", "\nこの初期レイアウトはプロジェクトからのみ削除されます。レイアウトライブラリから再度読み込めます。"],
     "\n这是自定义布局：仅从当前工程移除，布局库中保留（可在布局库管理中删除库条目）。": ["\nThis custom layout will be removed from the project. To delete its library entry, use the layout library.", "\nこのカスタムレイアウトはプロジェクトからのみ削除されます。ライブラリの項目はレイアウトライブラリで削除できます。"],
+    "时间跟随": ["Sync timing with", "タイミングの同期先"],
+    "独立": ["Independent", "独立"],
+    "让本标题与所选标题同时入场、同时退场；入场/退场效果仍各自选择。": ["Shows and hides this title together with the selected title. Each title keeps its own entry and exit effects.", "選んだタイトルと同時に表示・退場します。登場・退場の効果はタイトルごとに選べます。"],
+    "出入场时间跟随「{name}」，请在该标题中修改。": ["Timing follows “{name}”. Edit it in that title.", "表示タイミングは「{name}」に同期しています。変更はそのタイトルで行ってください。"],
     "＋ 添加标题": ["＋ Add title", "＋ タイトルを追加"]
   }
 }

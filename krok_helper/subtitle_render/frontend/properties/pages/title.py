@@ -267,6 +267,18 @@ class TitleCard:
             )
         )
         timing_grid = ResponsiveFieldGrid(time_section, min_column_width=160, max_columns=2)
+
+        # 时间跟随：选中其他标题后显示范围与各段时间取自该标题（只读回显）。
+        self.time_source_combo = WheelFocusedComboBox(section)
+        compact_property_control(self.time_source_combo)
+        add_choice(self.time_source_combo, "独立", None)
+        bind(self.time_source_combo.setToolTip, "让本标题与所选标题同时入场、同时退场；入场/退场效果仍各自选择。")
+        self.time_source_combo.currentIndexChanged.connect(
+            lambda _index: host._on_title_time_source_changed(
+                index, self.time_source_combo.currentData()
+            )
+        )
+        timing_grid.add_field("时间跟随", self.time_source_combo)
         timing_grid.add_field("显示范围", self.mode_combo)
 
         def transition_combo(label, fade_label, field):
@@ -285,6 +297,11 @@ class TitleCard:
         self.entry_effect_combo = transition_combo("标题入场", "淡入", "entry_effect")
         self.exit_effect_combo = transition_combo("标题退场", "淡出", "exit_effect")
         time_layout.addWidget(timing_grid)
+
+        self.time_source_hint = QLabel(time_section)
+        self.time_source_hint.setWordWrap(True)
+        self.time_source_hint.setVisible(False)
+        time_layout.addWidget(self.time_source_hint)
 
         def empty_window_duration(label, field):
             """无单独时间段时，可直接设定片头聚合或片尾碎裂的时长。"""
@@ -475,6 +492,44 @@ class TitleCard:
             combo.setCurrentIndex(max(0, combo.findData(target)))
         finally:
             combo.blockSignals(blocked)
+
+    def sync_time_source(
+        self, options: list[tuple[str, int]], current: Optional[int]
+    ) -> None:
+        """重建「时间跟随」下拉并按是否跟随锁定时间控件。
+
+        ``options`` 为 ``(条目名, 条目下标)``，已排除自身与会成环的条目；
+        跟随时时间控件只回显来源的值，需到来源标题里修改。
+        """
+        combo = self.time_source_combo
+        blocked = combo.blockSignals(True)
+        try:
+            while combo.count() > 1:
+                combo.removeItem(combo.count() - 1)
+            for name, option_index in options:
+                combo.addItem(name, option_index)
+            row = combo.findData(current) if current is not None else -1
+            combo.setCurrentIndex(max(0, row))
+        finally:
+            combo.blockSignals(blocked)
+        following = current is not None and row > 0
+        for widget in (
+            self.mode_combo,
+            self.head_row,
+            self.tail_row,
+            self.windows_container,
+            self.add_window_button,
+            self.empty_entry_field,
+            self.empty_crystal_field,
+        ):
+            widget.setEnabled(not following)
+        self.time_source_hint.setVisible(following)
+        if following:
+            bind(
+                self.time_source_hint.setText,
+                "出入场时间跟随「{name}」，请在该标题中修改。",
+                name=combo.itemText(row),
+            )
 
     def sync_time_visibility(self, overlay: TitleOverlay) -> None:
         mode = overlay.show_mode

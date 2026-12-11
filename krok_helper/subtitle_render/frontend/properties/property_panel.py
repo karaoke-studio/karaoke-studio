@@ -286,6 +286,7 @@ from krok_helper.subtitle_render.engine.style.style_semantics import (
     auto_appearance_basis,
     style_for_role,
 )
+from krok_helper.subtitle_render.engine.style.title_semantics import resolve_title_timing
 from krok_helper.subtitle_render.engine.text.font_weight import (
     canonical_family,
     physical_weight_styles,
@@ -4099,9 +4100,10 @@ class PropertyPanel(QWidget):
             self._rebuild_title_cards()
             return
         for card, overlay in zip(self._title_cards, overlays):
-            card.sync(overlay)
+            card.sync(resolve_title_timing(self._style, overlay))
             card.sync_layout_combo(overlay, self._style)
             card.sync_scheme_combo(overlay, self._style)
+            self._sync_title_time_source(card)
 
     def _rebuild_title_cards(self) -> None:
         builder = self._title_page_builder
@@ -4123,7 +4125,7 @@ class PropertyPanel(QWidget):
             card = TitleCard(
                 self,
                 index,
-                overlay,
+                resolve_title_timing(self._style, overlay),
                 timecode_factory=builder.timecode_factory,
             )
             name = overlay.name or f"标题 {index + 1}"
@@ -4131,10 +4133,42 @@ class PropertyPanel(QWidget):
                 card.section.set_expanded(False)
             card.sync_layout_combo(overlay, self._style)
             card.sync_scheme_combo(overlay, self._style)
+            self._sync_title_time_source(card)
             self._title_cards.append(card)
             builder.cards_layout.addWidget(card.section)
         if builder.empty_label is not None:
             builder.empty_label.setVisible(not self._style.title_overlays)
+
+    def _sync_title_time_source(self, card: TitleCard) -> None:
+        overlays = self._style.title_overlays
+        options = [
+            (overlays[i].name or f"标题 {i + 1}", i)
+            for i in self._title_controller.time_source_candidates(
+                self._style, card.index
+            )
+        ]
+        card.sync_time_source(
+            options,
+            self._title_controller.time_source_index(self._style, card.index),
+        )
+
+    def _on_title_time_source_changed(
+        self, index: int, source_index: Optional[int]
+    ) -> None:
+        if self._syncing:
+            return
+        self._title_text_change_timer.stop()
+        self._title_text_pending.clear()
+        self._style = self._title_controller.set_time_source(
+            self._style, index, source_index
+        )
+        self._syncing = True
+        try:
+            self._sync_title_controls()
+        finally:
+            self._syncing = False
+        self._pending_style_relayout_scopes.add("titles")
+        self.styleChanged.emit(self._style)
 
     def _refresh_title_layout_combo(self) -> None:
         """布局目录变化（改名/增删）后刷新所有标题卡片的布局下拉。"""

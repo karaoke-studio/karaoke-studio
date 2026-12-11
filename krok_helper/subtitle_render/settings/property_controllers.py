@@ -33,6 +33,7 @@ from krok_helper.subtitle_render.domain.models import (
     clamp_zoom_pulse_peak_pct,
     migrate_title_char_role_labels,
     migrate_title_guide_symbols,
+    new_title_id,
     normalize_glow_concentration_level,
     normalize_glow_strength,
     normalize_scanline_image_layers,
@@ -52,6 +53,9 @@ from krok_helper.subtitle_render.domain.paint import (
 from krok_helper.subtitle_render.engine.style.style_semantics import (
     materialize_independent_layout,
     materialize_independent_scheme,
+)
+from krok_helper.subtitle_render.engine.style.title_semantics import (
+    title_timing_changes,
 )
 
 
@@ -1109,9 +1113,12 @@ class TitleOverlaysController:
         self, style: Style, defaults: Optional[TitleOverlay] = None
     ) -> tuple[dict, int]:
         overlays = list(style.title_overlays)
+        # 新条目默认独立；默认值来源若带了某条目的标识，不能沿用（会重号）。
         entry = replace(
             defaults if defaults is not None else TitleOverlay(),
             name=self.next_entry_name(overlays),
+            title_id="",
+            time_source_id=None,
         )
         overlays.append(entry)
         return {"title_overlays": overlays}, len(overlays) - 1
@@ -1119,5 +1126,94 @@ class TitleOverlaysController:
     def delete_changes(self, style: Style, index: int) -> dict:
         overlays = list(style.title_overlays)
         if 0 <= index < len(overlays):
-            del overlays[index]
+            removed = overlays.pop(index)
+            if removed.title_id:
+                # 直接跟随被删条目的标题：先把当前生效的时间固化回自身再
+                # 解除引用，删除前后画面不变；间接跟随者仍跟随这些条目。
+                overlays = [
+                    replace(
+                        overlay,
+                        **title_timing_changes(style, overlay),
+                        time_source_id=None,
+                    )
+                    if overlay.time_source_id == removed.title_id
+                    else overlay
+                    for overlay in overlays
+                ]
         return {"title_overlays": overlays}
+
+    @staticmethod
+    def time_source_candidates(style: Style, index: int) -> list[int]:
+        """可作为第 ``index`` 条时间来源的条目下标（排除自身与会成环的条目）。"""
+        overlays = style.title_overlays
+        if not 0 <= index < len(overlays):
+            return []
+        target = overlays[index]
+        result: list[int] = []
+        for candidate_index, candidate in enumerate(overlays):
+            if candidate_index == index:
+                continue
+            if target.title_id and _follows(style, candidate, target.title_id):
+                continue
+            result.append(candidate_index)
+        return result
+
+    @staticmethod
+    def time_source_index(style: Style, index: int) -> Optional[int]:
+        """第 ``index`` 条直接跟随的条目下标；独立或引用悬空时为 ``None``。"""
+        overlays = style.title_overlays
+        if not 0 <= index < len(overlays):
+            return None
+        source_id = overlays[index].time_source_id
+        if not source_id:
+            return None
+        for candidate_index, candidate in enumerate(overlays):
+            if candidate.title_id == source_id and candidate_index != index:
+                return candidate_index
+        return None
+
+    def set_time_source(
+        self, style: Style, index: int, source_index: Optional[int]
+    ) -> Style:
+        """让第 ``index`` 条跟随 ``source_index`` 的出入场时间（``None`` = 独立）。
+
+        取消跟随时把当前生效的时间固化回本条目，接着在同步过的值上编辑；
+        来源还没有标识时在这里分配。会成环的选择被忽略。
+        """
+        overlays = list(style.title_overlays)
+        if not 0 <= index < len(overlays):
+            return style
+        title = overlays[index]
+        if source_index is None:
+            if not title.time_source_id:
+                return style
+            overlays[index] = replace(
+                title, **title_timing_changes(style, title), time_source_id=None
+            )
+            return replace(style, title_overlays=overlays)
+        if source_index not in self.time_source_candidates(style, index):
+            return style
+        source = overlays[source_index]
+        if not source.title_id:
+            source = replace(source, title_id=new_title_id())
+            overlays[source_index] = source
+        if not title.title_id:
+            # 目标也补标识，后续排除「跟随自己的条目」不依赖下标。
+            title = replace(title, title_id=new_title_id())
+        overlays[index] = replace(title, time_source_id=source.title_id)
+        return replace(style, title_overlays=overlays)
+
+
+def _follows(style: Style, overlay: TitleOverlay, title_id: str) -> bool:
+    """``overlay`` 是否（直接或间接）跟随 ``title_id`` 的出入场时间。"""
+    by_id = {item.title_id: item for item in style.title_overlays if item.title_id}
+    current = overlay
+    seen: set[int] = {id(overlay)}
+    while current.time_source_id:
+        if current.time_source_id == title_id:
+            return True
+        current = by_id.get(current.time_source_id)
+        if current is None or id(current) in seen:
+            return False
+        seen.add(id(current))
+    return False

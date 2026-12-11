@@ -14,6 +14,7 @@ from krok_helper.subtitle_render.engine.timing.timeline import track_duration_ms
 from krok_helper.subtitle_render.domain.timing import TimingTrack
 from krok_helper.subtitle_render.domain.models import (
     TITLE_SCHEME_NAME,
+    TITLE_TIMING_FIELDS,
     Style,
     TitleOverlay,
     title_fallback_layout,
@@ -67,6 +68,51 @@ def title_allow_biting(style: Style, title: TitleOverlay) -> bool:
     return bool(title_layout_char_value(style, title, "allow_biting"))
 
 
+def title_timing_source(style: Style, title: TitleOverlay) -> TitleOverlay:
+    """沿 ``time_source_id`` 找到实际提供出入场时间的条目。
+
+    来源本身也在跟随别人时继续向上解析；引用悬空或成环时停在最后一个
+    可解析的条目（成环时退回 ``title`` 自身），保证渲染总有确定结果。
+    """
+    by_id = {
+        overlay.title_id: overlay
+        for overlay in style.title_overlays
+        if overlay.title_id
+    }
+    current = title
+    visited: set[int] = {id(title)}
+    while current.time_source_id:
+        source = by_id.get(current.time_source_id)
+        if source is None:
+            return current
+        if id(source) in visited:
+            return title
+        visited.add(id(source))
+        current = source
+    return current
+
+
+def title_timing_changes(style: Style, title: TitleOverlay) -> dict[str, object]:
+    """跟随时需要替换进 ``title`` 的时间字段；独立或来源缺失时为空。"""
+    source = title_timing_source(style, title)
+    if source is title:
+        return {}
+    return {
+        name: (
+            list(getattr(source, name))
+            if name == "custom_windows"
+            else getattr(source, name)
+        )
+        for name in TITLE_TIMING_FIELDS
+    }
+
+
+def resolve_title_timing(style: Style, title: TitleOverlay) -> TitleOverlay:
+    """Return ``title`` with its show timing taken from its time source."""
+    changes = title_timing_changes(style, title)
+    return replace(title, **changes) if changes else title
+
+
 def resolve_title_overlay(
     style: Style, overlay: Optional[TitleOverlay] = None
 ) -> Optional[TitleOverlay]:
@@ -84,7 +130,7 @@ def resolve_title_overlay(
     scheme_name = title.scheme_name
     if not scheme_name or scheme_name not in style.custom_style_schemes:
         scheme_name = TITLE_SCHEME_NAME
-    changes: dict[str, object] = {}
+    changes: dict[str, object] = title_timing_changes(style, title)
     if scheme_name in style.custom_style_schemes:
         merged = style_for_role(style, scheme_name)
         colors = effective_karaoke_colors(merged).before
