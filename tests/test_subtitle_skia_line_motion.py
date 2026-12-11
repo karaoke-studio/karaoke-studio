@@ -1753,6 +1753,50 @@ def test_automatic_signal_uses_first_visible_cell_palette(binary, project, sourc
         assert np.count_nonzero(region) > 100
 
 
+@pytest.mark.parametrize('signal', ['volume', 'lamp'])
+@pytest.mark.parametrize('no_decor', [True, False], ids=['no_decor', 'decorated'])
+def test_automatic_signal_skips_an_undecorated_image_guide(binary, project, tmp_path, signal, no_decor):
+    """A NoDecor image wears no text style, so auto signals follow the first lyric."""
+    from krok_helper.subtitle_render.domain.models import SubtitleStyleScheme
+    from krok_helper.subtitle_render.domain.timing import GuideSymbol
+    from test_subtitle_skia_bitmap_guides import image
+    from test_subtitle_skia_outline_ruby import render_skia
+    from test_subtitle_skia_roles import colors
+
+    track, style = project
+    line, = track.lines
+    chars = [replace(char, start_ms=char.start_ms + 1000, role_label='lead') for char in line.chars]
+    avatar = image(tmp_path / 'avatar.png')
+    guide = GuideSymbol(kind='bitmap', bitmap_before_path=avatar, bitmap_after_path=avatar,
+                        bitmap_no_decor=no_decor)
+    line = replace(line, chars=chars, end_ms=line.end_ms + 1000, display_start_override_ms=0,
+                   guide_symbol=guide)
+    track = replace(track, lines=[line])
+    palette = SubtitleStyleScheme(font_family=style.font_family, font_size_px=style.font_size_px,
+                                  karaoke_colors=colors('#FF00FF', '#FF00FF'),
+                                  stroke_width_px=0, stroke2_enabled=False, decoration_kind='none')
+    style = replace(style, karaoke_colors=colors('#0045DC', '#0045DC'), stroke_width_px=0,
+                    stroke2_enabled=False, decoration_kind='none', custom_style_schemes={'lead': palette})
+    if signal == 'lamp':
+        style = replace(style, lit_enabled=True, lit_appearance_mode='auto', lit_style='square',
+                        lit_offset_y=-40, lit_transition_mode='none', lit_edge_brightness_pct=0)
+    else:
+        style = replace(style, volume_enabled=True, volume_appearance_mode='auto', volume_column_count=3,
+                        volume_duration_ms=1000, volume_flash_times=0, volume_offset_x=-10)
+    # The image's pre-roll starts singing at 200 ms; the lamp leaves then.
+    times = (0, 100) if signal == 'lamp' else (400, 800)
+    ir = ir_for(binary, (track, style))
+    first = ir['skia_layout']['lines'][0]['cells'][0]
+    left, top, _, _ = first['metrics']['ink']
+    expected, other = ([255, 0, 255], [0, 69, 220]) if no_decor else ([0, 69, 220], [255, 0, 255])
+    for frame in (frame for frames in render_skia(binary, ir, times) for frame in frames):
+        region = (frame[:round(first['baseline_y'] + top) - 3] if signal == 'lamp'
+                  else frame[:, :round(first['origin_x'] + left) - 3])
+        opaque = region[..., 3] > 250
+        assert np.count_nonzero(np.all(region[..., :3] == expected, axis=-1) & opaque) > 100
+        assert np.count_nonzero(np.all(region[..., :3] == other, axis=-1) & opaque) == 0
+
+
 @pytest.mark.parametrize('signal,entry', [
     ('lamp', 'char_fade'), ('volume', 'char_fade'), ('lamp', 'spin_flip'), ('volume', 'char_drip'),
     ('lamp', 'tracking_in'), ('volume', 'wave_in'), ('lamp', 'petal'),

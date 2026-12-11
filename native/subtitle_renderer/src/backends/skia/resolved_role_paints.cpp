@@ -75,14 +75,16 @@ std::optional<int> RolePaintBounds::leftmostRole() const {
 
 RolePaintBounds collectRolePaintBounds(const ::subtitle::skia::ResolvedLine& line, const TextLine& source,
                                       const TextStyle& base, std::span<const TextStyle> styles, float scale,
-                                      bool includeBitmaps) {
+                                      bool includeBitmaps, bool includeUndecoratedBitmaps) {
     RolePaintBounds bounds;
     for (std::size_t index = 0; index < line.cells.size(); ++index) {
         const auto& cell = line.cells[index];
         const int role = source.chars[index].styleIndex;
         if (cell.path.isEmpty()) {
             // Bitmap guides participate in the role's horizontal paint span.
-            if (includeBitmaps && cell.bitmap) bounds.roles[role].ink.join(cell.bitmap->box);
+            const auto& guide = source.chars[index].bitmapGuide;
+            if (includeBitmaps && cell.bitmap && (includeUndecoratedBitmaps || !guide || !guide->noDecor))
+                bounds.roles[role].ink.join(cell.bitmap->box);
             continue;
         }
         const auto& look = role < 0 ? base : styles[role];

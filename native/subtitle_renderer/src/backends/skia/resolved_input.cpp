@@ -571,6 +571,7 @@ void solidUndecodableDecorationImages(RenderScene& scene) {
             for (const auto& window : line.placementWindows)
                 prepared.translations.push_back({window.startMs, window.endMs, window.offsetX, window.offsetY});
         const TextStyle* firstVisiblePaint = nullptr;
+        const TextStyle* firstImagePaint = nullptr;
         for (int j = 0; j < cells.size(); ++j) {
             const auto cell = cells[j].toObject();
             const int clock = line.wipeReverse ? cells.size()-1-j : j;
@@ -670,10 +671,17 @@ void solidUndecodableDecorationImages(RenderScene& scene) {
             glyph.strokeFlashStrength = line.strokeFlashStrength;
             if (line.strokeFlashEnabled && !glyph.path.isEmpty())
                 glyph.strokeFlashWidth = ::subtitle::skia::strokeFlashBaseWidth(paint.fontSize, paint.strokeWidth);
-            if (!firstVisiblePaint && (!glyph.path.isEmpty() || glyph.bitmap))
-                firstVisiblePaint = &paint;
+            // Signals follow the first cell that wears the text style. A
+            // NoDecor image carries no text decoration, so it is skipped
+            // unless the line has nothing else to follow.
+            const bool undecoratedImage = bitmap && bitmap->noDecor;
+            if (!glyph.path.isEmpty() || glyph.bitmap) {
+                if (!firstVisiblePaint && !undecoratedImage) firstVisiblePaint = &paint;
+                if (!firstImagePaint) firstImagePaint = &paint;
+            }
             prepared.cells.push_back(std::move(glyph));
         }
+        if (!firstVisiblePaint) firstVisiblePaint = firstImagePaint;
         const auto* lampPaint = style.litAppearanceMode == "role" && projected.litDecorStyle
             ? &*projected.litDecorStyle : firstVisiblePaint;
         const auto* volumePaint = style.volumeAppearanceMode == "role" && projected.volumeDecorStyle
@@ -693,8 +701,13 @@ void solidUndecodableDecorationImages(RenderScene& scene) {
                 || std::ranges::any_of(paints, [](const auto* paint) {
                        return paint->mode == "gradient_horizontal" || isMaterialMode(paint->mode);
                    })) {
-                const auto domains = collectRolePaintBounds(prepared, line, style, projected.charStyles,
-                                                           projected.layoutReferenceScale, true);
+                // Same rule as the volume paint: NoDecor images join only when
+                // the line has nothing else.
+                auto domains = collectRolePaintBounds(prepared, line, style, projected.charStyles,
+                                                      projected.layoutReferenceScale, true, false);
+                if (domains.roles.empty())
+                    domains = collectRolePaintBounds(prepared, line, style, projected.charStyles,
+                                                     projected.layoutReferenceScale, true);
                 leftmostVolumeRole = domains.leftmostRole();
                 if (leftmostVolumeRole) volumeTextInk = domains.forRole(*leftmostVolumeRole);
             }

@@ -506,6 +506,18 @@ def test_auto_appearance_basis_counts_signal_host_lines():
     )
     assert auto_appearance_basis(style, tie_first_wins).font_size_px == 40
 
+    # 被导唱符替代的行首单元不显示，不投票：取替代后第一个可见字符。
+    from krok_helper.subtitle_render.domain.timing import GuideSymbol
+
+    replaced = mkline([("h", "副"), ("あ", "主")], 0, 1000)
+    replaced.guide_symbol = GuideSymbol(
+        kind="bitmap", bitmap_before_path="avatar.png", replacement_prefix=("h",)
+    )
+    assert (
+        auto_appearance_basis(style, TimingTrack(lines=[replaced])).font_size_px
+        == 200
+    )
+
     # 信号模块全关（无宿主行）/竖排/无轨道：回退全局主样式。
     disabled = Style(custom_style_schemes=style.custom_style_schemes)
     assert auto_appearance_basis(disabled, track) is disabled

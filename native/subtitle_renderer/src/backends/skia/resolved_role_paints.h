@@ -34,7 +34,8 @@ struct RolePaintBounds {
 };
 
 RolePaintBounds collectRolePaintBounds(const ::subtitle::skia::ResolvedLine&, const TextLine&, const TextStyle&,
-                                      std::span<const TextStyle>, float layoutScale, bool includeBitmaps = false);
+                                      std::span<const TextStyle>, float layoutScale, bool includeBitmaps = false,
+                                      bool includeUndecoratedBitmaps = true);
 void joinRubyPaintBounds(RolePaintBounds&, const QJsonObject& source, const TextLine&, const TextStyle& base,
                          std::span<const TextStyle> styles, double dpr);
 void resolveRoleBodyPaints(::subtitle::skia::ResolvedLine&, const TextLine&, const TextStyle&,

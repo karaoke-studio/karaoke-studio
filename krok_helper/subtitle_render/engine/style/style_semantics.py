@@ -275,13 +275,21 @@ def auto_appearance_basis(style: Style, track: object) -> Style:
         signal_host_context,
     )
 
+    from krok_helper.subtitle_render.domain.timing import line_visible_chars
+
     heads = signal_host_context(track, style)
     if not heads:
         return style
     schemes = style.custom_style_schemes
     counts: Counter = Counter()
     for index in sorted(heads):
-        chars = getattr(track.lines[index], "chars", None) or ()
+        line = track.lines[index]
+        # 被导唱符替代的行首单元不显示，不参与投票。
+        chars = (
+            line_visible_chars(line)
+            if hasattr(line, "guide_symbol")
+            else getattr(line, "chars", None) or ()
+        )
         first_role = next(
             (
                 char.role_label
