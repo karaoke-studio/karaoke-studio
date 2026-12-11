@@ -20,6 +20,7 @@ from typing import TextIO
 
 from krok_helper.config import APP_NAME, APP_VERSION
 from krok_helper.environment_info import cpu_description, total_memory_bytes
+from krok_helper.log_retention import rotate_plain_log
 from krok_helper.app_paths import (
     SETTINGS_APP_NAME_ENV,
     SETTINGS_DIR_ENV,
@@ -31,6 +32,9 @@ from krok_helper.app_paths import (
 LOG_DIR_ENV = "KARAOKE_STUDIO_LOG_DIR"
 LOG_FILE_NAME = "lin-k-lyrics.log"
 NATIVE_CRASH_FILE_NAME = "native-crash.log"
+#: 2026-08 改名为 Lin-K Lyrics 之前的主日志名。数据目录迁移把它连同轮转副本
+#: 一起搬进了新目录，此后再没有任何代码写它，只会永久占着空间。
+LEGACY_LOG_FILE_NAME = "karaoke-studio.log"
 MAX_LOG_BYTES = 5 * 1024 * 1024
 LOG_BACKUP_COUNT = 5
 
@@ -237,16 +241,15 @@ class _SafeFormatter(logging.Formatter):
 
 
 def _rotate_plain_file(path: Path, *, backup_count: int = 2) -> None:
-    if not path.exists() or path.stat().st_size < MAX_LOG_BYTES:
-        return
-    oldest = path.with_name(f"{path.name}.{backup_count}")
-    if oldest.exists():
-        oldest.unlink()
-    for index in range(backup_count - 1, 0, -1):
-        source = path.with_name(f"{path.name}.{index}")
-        if source.exists():
-            source.replace(path.with_name(f"{path.name}.{index + 1}"))
-    path.replace(path.with_name(f"{path.name}.1"))
+    rotate_plain_log(path, max_bytes=MAX_LOG_BYTES, backup_count=backup_count)
+
+
+def _remove_legacy_logs(log_dir: Path) -> None:
+    for stale in log_dir.glob(f"{LEGACY_LOG_FILE_NAME}*"):
+        try:
+            stale.unlink()
+        except OSError:
+            pass
 
 
 def _enable_native_crash_log(log_dir: Path) -> None:
@@ -438,6 +441,7 @@ def configure_application_logging(
     elif _configured_log_path is None:
         _configured_log_path = Path(getattr(handler, "baseFilename", log_path))
 
+    _remove_legacy_logs(target_dir)
     if enable_native_crash_log:
         _enable_native_crash_log(target_dir)
     if install_exception_hooks:

@@ -155,6 +155,12 @@ Cookie 与 `%LOCALAPPDATA%` 下的外部 PyMSS 环境各自也有回退路径。
 日志文件名 `lin-k-lyrics.log`（常量 `logging_config.LOG_FILE_NAME`），另有一个独立的 native
 崩溃日志。用户可从 **全局设置 → 关于 → 打开日志目录** 直达。
 
+所有日志都有上限：主日志按 5 MiB 轮转、留 5 份；native 崩溃日志与其他纯追加日志（分离服务的
+`server.log` / `msst.log` / `pymss-bridge.log`、Updater 的 `self-update.log`）在打开前用
+[`log_retention.rotate_plain_log`](../krok_helper/log_retention.py) 轮转；卡死快照最多 20 份，
+诊断包生成时只留最近几份旧包；改名前的 `karaoke-studio.log*` 启动时删除。新增追加写的日志时同样
+先调用 `rotate_plain_log`。
+
 ### 其他路径
 
 | 用途 | 位置 |

@@ -54,8 +54,12 @@ def _ailog(message: str) -> None:
 
         from krok_helper.settings import get_settings_path
 
+        from krok_helper.log_retention import rotate_plain_log
+
         path = get_settings_path().parent / "lyrics_timing_logs" / "ai_timing.log"
         path.parent.mkdir(parents=True, exist_ok=True)
+        # 与 SUG ailog 同口径：超过 2MB 轮转为 ai_timing.log.1。
+        rotate_plain_log(path, max_bytes=2 * 1024 * 1024)
         line = f"[{datetime.now():%Y-%m-%d %H:%M:%S}] [{os.getpid()}·host] {message}"
         with path.open("a", encoding="utf-8", errors="replace") as fh:
             fh.write(line + "\n")

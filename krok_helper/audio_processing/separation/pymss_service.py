@@ -28,6 +28,7 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
+from krok_helper.log_retention import WORKER_LOG_MAX_BYTES, rotate_plain_log
 from krok_helper.messages import SourceMessage, exception_message
 
 from krok_helper.windows import hidden_subprocess_kwargs
@@ -339,6 +340,7 @@ class PyMSSWorker:
         work.mkdir(parents=True, exist_ok=True)
         bridge = write_bridge(work)
         log_path = work / "pymss-bridge.log"
+        rotate_plain_log(log_path, max_bytes=WORKER_LOG_MAX_BYTES)
         log_stream = log_path.open("a", encoding="utf-8", errors="replace")
 
         # 桥接进程里的模型下载（pymss → modelscope / huggingface）只认环境变量代理，

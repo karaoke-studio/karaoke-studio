@@ -9,6 +9,7 @@ import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 
+from krok_helper.log_retention import WORKER_LOG_MAX_BYTES, rotate_plain_log
 from krok_helper.messages import SourceMessage
 from krok_helper.windows import hidden_subprocess_kwargs
 
@@ -267,6 +268,7 @@ class ManagedServiceProcess:
         if managed_runtime:
             env["PYTHONNOUSERSITE"] = "1"
         log_path = logs / "server.log"
+        rotate_plain_log(log_path, max_bytes=WORKER_LOG_MAX_BYTES)
         log_stream = log_path.open("a", encoding="utf-8", errors="replace")
         try:
             process = popen_factory(

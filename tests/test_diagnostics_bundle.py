@@ -236,3 +236,24 @@ def test_second_bundle_in_one_session_gets_a_suffix(
     assert second.path.parent == first.path.parent
     assert second.path.stem.endswith("-2")
     assert first.path.stem == f"LinK-Diagnostics-{bundle.get_session_id()}"
+
+
+def test_old_bundles_are_pruned_before_a_new_one(tmp_path: Path, monkeypatch) -> None:
+    _fixture(tmp_path, monkeypatch)
+    monkeypatch.setattr(bundle, "MAX_KEPT_BUNDLES", 2)
+    out = tmp_path / "out"
+    out.mkdir()
+    for index in range(4):
+        old = out / f"LinK-Diagnostics-20260101-00000{index}-aaaaaa.zip"
+        old.write_bytes(b"old")
+        os.utime(old, ns=(index * 10**9, index * 10**9))
+    unrelated = out / "notes.zip"
+    unrelated.write_bytes(b"mine")
+
+    result = bundle.create_diagnostics_bundle(destination=out)
+
+    bundles = sorted(path.name for path in out.glob("LinK-Diagnostics-*.zip"))
+    assert len(bundles) == 3  # two kept + the new one
+    assert result.path.name in bundles
+    assert "LinK-Diagnostics-20260101-000000-aaaaaa.zip" not in bundles
+    assert unrelated.read_bytes() == b"mine"

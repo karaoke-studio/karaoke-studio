@@ -47,6 +47,7 @@ from .patch import DeltaError, apply_entry_bytes, find_entry, read_delta_pack
 SELF_UPDATED_ENV = "KROK_UPDATER_SELF_UPDATED"
 #: The child truncates ``updater.log``, so the handoff keeps its own log.
 SELF_UPDATE_LOG_NAME = "self-update.log"
+SELF_UPDATE_LOG_MAX_BYTES = 1024 * 1024
 #: ``<work_dir>/<SPAWN_DIR_NAME>/<random>/Updater`` holds the handed-off binary.
 #: The parent exits right after starting it, so the next preflight reclaims it.
 SPAWN_DIR_NAME = "self-update"
@@ -64,7 +65,12 @@ def open_log(work_dir: Path) -> logging.Logger:
     if getattr(logger, "_krok_self_update_configured", False):
         return logger
     try:
-        handler = logging.FileHandler(str(Path(work_dir) / SELF_UPDATE_LOG_NAME), mode="a", encoding="utf-8")
+        from krok_helper.log_retention import rotate_plain_log
+
+        log_path = Path(work_dir) / SELF_UPDATE_LOG_NAME
+        # Appended on every update since 4.5.x; one backup is plenty for a handoff log.
+        rotate_plain_log(log_path, max_bytes=SELF_UPDATE_LOG_MAX_BYTES)
+        handler = logging.FileHandler(str(log_path), mode="a", encoding="utf-8")
         handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(message)s"))
         logger.addHandler(handler)
     except OSError:

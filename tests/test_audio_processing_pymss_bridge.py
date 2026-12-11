@@ -104,6 +104,19 @@ class TestWorkerProxyEnv:
         worker.stop(force=True)
         return worker
 
+    def test_oversized_bridge_log_is_rotated_before_start(self, monkeypatch, tmp_path) -> None:
+        from krok_helper.audio_processing.separation import pymss_service
+
+        monkeypatch.setattr(pymss_service, "WORKER_LOG_MAX_BYTES", 16)
+        log = tmp_path / "work" / "pymss-bridge.log"
+        log.parent.mkdir(parents=True)
+        log.write_text("x" * 32, encoding="utf-8")
+
+        self._start_worker(tmp_path, lambda args, **kwargs: _ReadyFakeProcess())
+
+        assert (log.parent / "pymss-bridge.log.1").read_text(encoding="utf-8") == "x" * 32
+        assert "x" * 32 not in log.read_text(encoding="utf-8")
+
     def test_env_carries_workbench_proxy(self, monkeypatch, tmp_path) -> None:
         from krok_helper import network
         from krok_helper.settings import AppSettings

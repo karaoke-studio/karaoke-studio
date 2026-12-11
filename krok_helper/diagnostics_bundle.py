@@ -31,6 +31,7 @@ from typing import Any, Callable
 from krok_helper.app_paths import get_settings_path
 from krok_helper.config import APP_VERSION
 from krok_helper.environment_info import total_memory_bytes
+from krok_helper.log_retention import prune_oldest
 from krok_helper.logging_config import get_active_log_dir, get_session_id
 from krok_helper.startup_trace import trace_path
 
@@ -39,6 +40,8 @@ __all__ = ["BundleResult", "collect_system_info", "create_diagnostics_bundle"]
 LOG_TAIL_BYTES = 2 * 1024 * 1024
 MAX_HANG_FILES = 10
 MAX_RECENT_ERRORS = 20
+#: 生成新包前，诊断目录里最多保留的旧包数；每个包可达十几 MiB。
+MAX_KEPT_BUNDLES = 4
 
 # 设置里只带诊断需要、且不含凭据或工程内容的字段。目录类字段统一做路径脱敏。
 _SAFE_SETTING_KEYS = (
@@ -357,6 +360,7 @@ def _create_zip(
 ) -> Path:
     # The session id already carries the start timestamp; only add a counter when
     # the same run writes a second bundle.
+    prune_oldest(destination.glob("LinK-Diagnostics-*.zip"), keep=MAX_KEPT_BUNDLES)
     base_name = f"LinK-Diagnostics-{session}"
     path = destination / f"{base_name}.zip"
     suffix = 2

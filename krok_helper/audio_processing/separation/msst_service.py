@@ -25,6 +25,7 @@ import threading
 from dataclasses import dataclass
 from pathlib import Path
 
+from krok_helper.log_retention import WORKER_LOG_MAX_BYTES, rotate_plain_log
 from krok_helper.messages import SourceMessage
 
 from .msst_env import find_python, locate_root
@@ -295,6 +296,7 @@ class MsstWorker:
         work.mkdir(parents=True, exist_ok=True)
         bridge = write_bridge(work)
         log_path = work / "msst.log"
+        rotate_plain_log(log_path, max_bytes=WORKER_LOG_MAX_BYTES)
         log_stream = log_path.open("a", encoding="utf-8", errors="replace")
 
         env = dict(os.environ)
