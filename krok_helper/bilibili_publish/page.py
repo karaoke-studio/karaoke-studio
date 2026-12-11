@@ -450,7 +450,10 @@ class BilibiliPublishPage(QWidget):
             return 0
         start_new = hires if new_submission is None else new_submission
         if start_new:
-            self._clear_form()
+            if self._editing is not None:
+                self._clear_form()  # the edited archive's details are not this submission's
+            else:
+                self._replace_draft_videos()
         elif self._editing is not None:
             self._leave_edit_mode()
         added = self._append_videos(valid)
@@ -459,6 +462,21 @@ class BilibiliPublishPage(QWidget):
         if added:
             self._show_compose()
         return added
+
+    def _replace_draft_videos(self) -> None:
+        """Drop the draft's 分P but keep what the user already filled in.
+
+        Users often fill in the submission before mixing finishes; the handed-over
+        videos replace the old 分P list (and their uploads), not the details.
+        """
+
+        old_names = {part.path.stem[:TITLE_MAX_LENGTH] for part in self._parts if part.path is not None}
+        if self.title_edit.text() in old_names:
+            self.title_edit.clear()  # the title only repeated an old video's file name
+        self._parts = []
+        self._render_parts()
+        self.progress.setValue(0)
+        self._set_status("")
 
     def on_download_account_changed(self) -> None:
         """Step 1 signed in or out: reload when step 7 shares its account."""

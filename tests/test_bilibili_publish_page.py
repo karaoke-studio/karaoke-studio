@@ -1374,7 +1374,7 @@ def test_desc_and_dynamic_template_one_click_fill_and_undo(tmp_path, monkeypatch
     page2.deleteLater()
 
 
-def test_hires_handoff_creates_fresh_submission_in_order_and_uploads(tmp_path, monkeypatch) -> None:
+def test_hires_handoff_replaces_parts_in_order_and_keeps_filled_details(tmp_path, monkeypatch) -> None:
     from krok_helper.bilibili_publish.presets import TitleTemplate
 
     QApplication.instance() or QApplication([])
@@ -1406,6 +1406,7 @@ def test_hires_handoff_creates_fresh_submission_in_order_and_uploads(tmp_path, m
     page._set_cover(_jpeg(1280, 720))
     page._switch_mode("manage")
     assert page.stack.currentWidget() is page.manage_page
+    partition_before = page.partition_combo.currentData()
 
     # Hand off 3 Hi-Res outputs in order
     p1 = tmp_path / "新歌_on.mkv"
@@ -1421,13 +1422,14 @@ def test_hires_handoff_creates_fresh_submission_in_order_and_uploads(tmp_path, m
     assert page.stack.currentWidget() is page.compose_page
     assert [part.path for part in page._parts] == [p1, p2, p3]
     assert [part.title for part in page._parts] == ["新歌_on", "新歌_off1", "新歌_off2"]
-    assert page.title_edit.text() == "【KTV】新歌_on"
-    assert page.desc_edit.toPlainText() == ""
-    assert page.dynamic_edit.text() == ""
-    assert page._cover_image == b""
-    assert page.tag_editor.tags() == []
+    # Details filled in before mixing finished are kept; only the 分P are replaced
+    assert page.title_edit.text() == "旧稿件标题"
+    assert page.desc_edit.toPlainText() == "旧简介"
+    assert page.dynamic_edit.text() == "旧动态"
+    assert page._cover_image != b""
+    assert page.tag_editor.tags() == ["ニコカラ", "临时标签"]
     assert page.tag_editor.pinned_tags() == ["ニコカラ"]
-    assert page.partition_combo.currentData() == 31
+    assert page.partition_combo.currentData() == partition_before
     assert page.lossless_switch.isChecked()
     # Uploads queued in exact 分P order, starting with P1
     assert [u.part.path for u in page._uploads] == [p1, p2, p3]
@@ -1436,6 +1438,66 @@ def test_hires_handoff_creates_fresh_submission_in_order_and_uploads(tmp_path, m
     assert [u.status for u in page._uploads] == ["done", "uploading", "queued"]
     page._on_upload_done(page._uploads[1], VideoPart("f2", "新歌_off1"))
     assert [u.status for u in page._uploads] == ["done", "done", "uploading"]
+    page.deleteLater()
+
+
+def test_hires_handoff_refreshes_titles_that_only_followed_the_old_video(tmp_path, monkeypatch) -> None:
+    from krok_helper.bilibili_publish.presets import TitleTemplate
+
+    QApplication.instance() or QApplication([])
+    build = _make_persisted_page(tmp_path, monkeypatch)
+    page, _settings = build()
+    monkeypatch.setattr(page, "_run", lambda *_a, **_kw: None)
+    page._on_metadata_loaded(_metadata())
+    page._prefs.title_templates = [TitleTemplate(id="t1", name="默认", template="【KTV】{filename}")]
+    page._prefs.default_title_template_id = "t1"
+    page._prefs.auto_fill_title = True
+
+    old_video = tmp_path / "旧歌.mkv"
+    new_video = tmp_path / "新歌.mkv"
+    for video in (old_video, new_video):
+        video.write_bytes(b"\0" * 8)
+    page.add_videos([old_video])
+    assert page.title_edit.text() == "【KTV】旧歌"
+    page.desc_edit.setPlainText("先写好的简介")
+
+    assert page.add_videos([new_video], hires=True) == 1
+    assert [part.path for part in page._parts] == [new_video]
+    assert page.title_edit.text() == "【KTV】新歌"
+    assert page.desc_edit.toPlainText() == "先写好的简介"
+
+    # Without a title template the fallback title is the file name; it follows the new video too
+    page._prefs.auto_fill_title = False
+    newer_video = tmp_path / "更新的歌.mkv"
+    newer_video.write_bytes(b"\0" * 8)
+    page._remove_part(0)
+    page.title_edit.clear()
+    page._auto_filled_title = None
+    page.add_videos([new_video])
+    assert page.title_edit.text() == "新歌"
+    assert page.add_videos([newer_video], hires=True) == 1
+    assert page.title_edit.text() == "更新的歌"
+    page.deleteLater()
+
+
+def test_hires_handoff_while_editing_an_archive_starts_a_clean_submission(tmp_path, monkeypatch) -> None:
+    QApplication.instance() or QApplication([])
+    build = _make_persisted_page(tmp_path, monkeypatch)
+    page, _settings = build()
+    monkeypatch.setattr(page, "_run", lambda *_a, **_kw: None)
+    page._on_metadata_loaded(_metadata())
+    page._enter_edit_mode("BV1abc", ArchiveDraft(title="编辑中", tid=24, tags=["旧标签"], aid=10), b"")
+    page.desc_edit.setPlainText("已发布稿件的简介")
+
+    video = tmp_path / "新歌_on.mkv"
+    video.write_bytes(b"\0" * 8)
+    assert page.add_videos([video], hires=True) == 1
+
+    assert page._editing is None
+    assert [part.path for part in page._parts] == [video]
+    assert page.title_edit.text() != "编辑中"
+    assert page.desc_edit.toPlainText() == ""
+    assert page.tag_editor.tags() == []
     page.deleteLater()
 
 

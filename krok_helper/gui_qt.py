@@ -1515,7 +1515,7 @@ class KrokHelperQtApp(QMainWindow):
             self._publish_account_change_pending = True
 
     def accept_publish_videos(self, paths: Sequence[Path]) -> int:
-        """第 6 步混流好的成片放进第 7 步投稿（自动新建投稿并按顺序作为分P），并切到第 7 步。"""
+        """第 6 步混流好的成片放进第 7 步投稿（按顺序替换为分P，已填的投稿信息保留），并切到第 7 步。"""
         if not self.is_publish_module_visible():
             return 0
         if self.publish_page.is_busy():
