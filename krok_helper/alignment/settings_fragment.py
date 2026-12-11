@@ -16,6 +16,7 @@
 
 from __future__ import annotations
 
+import sys
 from pathlib import Path
 
 from PyQt6.QtCore import QEvent, Qt
@@ -39,6 +40,12 @@ from qfluentwidgets import (
 
 from krok_helper.alignment.text import bind_text, text as _t
 from krok_helper.audio_alignment import (
+    HW_ENCODER_AMF,
+    HW_ENCODER_AUTO,
+    HW_ENCODER_LABELS,
+    HW_ENCODER_NVENC,
+    HW_ENCODER_QSV,
+    HW_ENCODER_VIDEOTOOLBOX,
     OUTPUT_SOURCE,
     PAD_COLOR_BLACK,
     PAD_COLOR_WHITE,
@@ -152,13 +159,22 @@ class AlignmentSettingsFragment(QWidget):
         shell.addWidget(output_panel)
 
         # 分辨率与帧率在对齐页侧栏；这里只放不常改的编码细节。
-        video_format, quality, pad_color = page.video_encoding_settings()
+        video_format, quality, pad_color, hardware_encoder = page.video_encoding_settings()
         encoding_panel, encoding = _panel("对齐导出编码")
         self._format_combo = ComboBox(self)
         add_choice(self._format_combo, "Alignment", "跟随字幕视频", userData=OUTPUT_SOURCE)
         self._format_combo.addItem("H.264", userData=VIDEO_FORMAT_H264)
         self._format_combo.addItem("H.265", userData=VIDEO_FORMAT_HEVC)
         self._format_combo.setCurrentIndex(max(0, self._format_combo.findData(video_format)))
+        self._hardware_combo = ComboBox(self)
+        add_choice(self._hardware_combo, "Alignment", "自动", userData=HW_ENCODER_AUTO)
+        hardware_choices = (
+            (HW_ENCODER_VIDEOTOOLBOX,) if sys.platform == "darwin"
+            else (HW_ENCODER_NVENC, HW_ENCODER_QSV, HW_ENCODER_AMF)
+        )
+        for key in hardware_choices:
+            self._hardware_combo.addItem(HW_ENCODER_LABELS[key], userData=key)
+        self._hardware_combo.setCurrentIndex(max(0, self._hardware_combo.findData(hardware_encoder)))
         # 最小值 -1 显示为「自动」：按编码器取默认值，与改版前的导出结果一致。
         self._quality_spin = SpinBox(self)
         self._quality_spin.setRange(VIDEO_QUALITY_AUTO, VIDEO_QUALITY_MAX)
@@ -171,34 +187,56 @@ class AlignmentSettingsFragment(QWidget):
         self._encoding_reset_button = bind_text(QPushButton(), "恢复默认")
         self._encoding_reset_button.clicked.connect(self._reset_encoding)
         # 选项都很短，拉满整行反而难读；固定宽度靠左。
-        for widget in (self._format_combo, self._quality_spin, self._pad_combo):
+        for widget in (self._format_combo, self._hardware_combo, self._quality_spin, self._pad_combo):
             widget.setFixedWidth(220)
         left = Qt.AlignmentFlag.AlignLeft
 
         encoding.addWidget(bind_text(QLabel(), "视频格式"), 1, 0)
         encoding.addWidget(self._format_combo, 1, 1, left)
-        encoding.addWidget(_hint("跟随字幕视频时沿用原视频的编码格式；硬编(GPU)只支持 H.264 和 H.265。"), 2, 1)
-        encoding.addWidget(bind_text(QLabel(), "质量值"), 3, 0)
-        encoding.addWidget(self._quality_spin, 3, 1, left)
+        encoding.addWidget(_hint("跟随字幕视频时，H.264 和 H.265 沿用原格式，VP9、AV1 等其他格式转成 H.264。"), 2, 1)
+        encoding.addWidget(bind_text(QLabel(), "硬件编码器"), 3, 0)
+        encoding.addWidget(self._hardware_combo, 3, 1, left)
+        encoding.addWidget(self._hardware_hint(), 4, 1)
+        encoding.addWidget(bind_text(QLabel(), "质量值"), 5, 0)
+        encoding.addWidget(self._quality_spin, 5, 1, left)
         encoding.addWidget(
             _hint("数值越小越清晰，文件也越大。软编(CPU)对应 CRF，硬编(GPU)对应 QP；"
                   "自动时 H.264 和硬编取 18，H.265 取 23。"),
-            4, 1,
+            6, 1,
         )
-        encoding.addWidget(bind_text(QLabel(), "补边颜色"), 5, 0)
-        encoding.addWidget(self._pad_combo, 5, 1, left)
-        encoding.addWidget(_hint("输出分辨率与字幕视频比例不同时，空出的部分用这个颜色填充。放大不会让画面更清晰。"), 6, 1)
+        encoding.addWidget(bind_text(QLabel(), "补边颜色"), 7, 0)
+        encoding.addWidget(self._pad_combo, 7, 1, left)
+        encoding.addWidget(_hint("输出分辨率与字幕视频比例不同时，空出的部分用这个颜色填充。放大不会让画面更清晰。"), 8, 1)
         reset_row = QHBoxLayout()
         reset_row.setContentsMargins(0, 0, 0, 0)
         reset_row.addWidget(self._encoding_reset_button)
         reset_row.addStretch(1)
-        encoding.addLayout(reset_row, 7, 1)
+        encoding.addLayout(reset_row, 9, 1)
         encoding.setColumnStretch(1, 1)
         shell.addWidget(encoding_panel)
 
     # ── 内部 ────────────────────────────────────────────────────
 
+    @staticmethod
+    def _hardware_hint() -> QLabel:
+        """「自动」的规则，加上本机认出的显卡，让用户知道自动会落到哪块卡上。"""
+        gpus: tuple[tuple[str, str], ...] = ()
+        if sys.platform == "win32":
+            from krok_helper.subtitle_render.engine.export import encoder_probe
+
+            gpus = encoder_probe.present_gpus()  # DXGI 一次 10-20 ms，结果进程内缓存
+        if not gpus:
+            return _hint("只在编码选「硬编(GPU)」时生效。自动：优先用独立显卡，没有时用核显；都不可用时改用软编。")
+        label = _hint("")
+        bind_text(
+            label,
+            "只在编码选「硬编(GPU)」时生效。自动：优先用独立显卡，没有时用核显；都不可用时改用软编。本机显卡：{gpus}",
+            gpus="、".join(name for _vendor, name in gpus),
+        )
+        return label
+
     def _reset_encoding(self) -> None:
+        self._hardware_combo.setCurrentIndex(self._hardware_combo.findData(HW_ENCODER_AUTO))
         self._format_combo.setCurrentIndex(self._format_combo.findData(OUTPUT_SOURCE))
         self._quality_spin.setValue(VIDEO_QUALITY_AUTO)
         self._pad_combo.setCurrentIndex(self._pad_combo.findData(PAD_COLOR_BLACK))
@@ -254,4 +292,5 @@ class AlignmentSettingsFragment(QWidget):
             self._format_combo.currentData() or OUTPUT_SOURCE,
             self._quality_spin.value(),
             self._pad_combo.currentData() or PAD_COLOR_BLACK,
+            self._hardware_combo.currentData() or HW_ENCODER_AUTO,
         )

@@ -768,10 +768,6 @@
       "Same as subtitle video",
       "字幕動画に合わせる"
     ],
-    "跟随字幕视频时沿用原视频的编码格式；硬编(GPU)只支持 H.264 和 H.265。": [
-      "Same as subtitle video keeps the original codec. GPU encoding supports H.264 and H.265 only.",
-      "「字幕動画に合わせる」では元の形式を使います。GPU エンコードは H.264 と H.265 のみ対応しています。"
-    ],
     "质量值": [
       "Quality",
       "品質値"
@@ -803,6 +799,26 @@
     "恢复默认": [
       "Restore defaults",
       "既定値に戻す"
+    ],
+    "跟随字幕视频时，H.264 和 H.265 沿用原格式，VP9、AV1 等其他格式转成 H.264。": [
+      "Following the subtitle video keeps H.264 and H.265 as they are; VP9, AV1 and other formats become H.264.",
+      "字幕動画に合わせる場合、H.264 と H.265 はそのまま、VP9・AV1 などその他の形式は H.264 に変換します。"
+    ],
+    "硬件编码器": [
+      "Hardware encoder",
+      "ハードウェアエンコーダー"
+    ],
+    "只在编码选「硬编(GPU)」时生效。自动：优先用独立显卡，没有时用核显；都不可用时改用软编。": [
+      "Only used when encoding is set to GPU. Auto prefers a discrete GPU, then integrated graphics; if neither works, software encoding is used.",
+      "エンコードが「GPU」のときだけ使います。自動では独立 GPU を優先し、なければ内蔵 GPU を使います。どちらも使えない場合はソフトウェアエンコードになります。"
+    ],
+    "只在编码选「硬编(GPU)」时生效。自动：优先用独立显卡，没有时用核显；都不可用时改用软编。本机显卡：{gpus}": [
+      "Only used when encoding is set to GPU. Auto prefers a discrete GPU, then integrated graphics; if neither works, software encoding is used. GPUs in this computer: {gpus}",
+      "エンコードが「GPU」のときだけ使います。自動では独立 GPU を優先し、なければ内蔵 GPU を使います。どちらも使えない場合はソフトウェアエンコードになります。この PC の GPU：{gpus}"
+    ],
+    "用显卡编码，速度快很多。具体用哪个编码器在「波形对齐设置」里选，默认按本机显卡自动选择。": [
+      "Encodes on the GPU, which is much faster. Choose the encoder in Alignment settings; by default it is picked automatically for this computer's GPU.",
+      "GPU でエンコードするため大幅に速くなります。使うエンコーダーは「波形位置合わせの設定」で選べます。既定ではこの PC の GPU に合わせて自動で選びます。"
     ]
   }
 }

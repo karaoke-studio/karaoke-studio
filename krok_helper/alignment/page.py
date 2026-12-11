@@ -64,6 +64,7 @@ from krok_helper.audio_alignment import (
     DEFAULT_ALIGNED_VIDEO_NAME_TEMPLATE,
     ENCODE_MODE_HARDWARE,
     ENCODE_MODE_SOFTWARE,
+    HW_ENCODER_AUTO,
     LEAD_FILL_BLACK,
     LEAD_FILL_FREEZE,
     LEAD_FILL_WHITE,
@@ -83,6 +84,7 @@ from krok_helper.audio_alignment import (
     export_aligned_video,
     extract_waveform,
     format_offset,
+    target_video_codec,
 )
 from krok_helper.background import BackgroundTask
 from krok_helper.errors import ProcessingError
@@ -126,8 +128,7 @@ def format_alignment_output_spec(source: WaveformData | None, output: AlignedVid
     canvas = output.canvas_size
     target_size = f"{canvas[0]}×{canvas[1]}" if canvas is not None else source_size
     target_fps = output.frame_rate if output.frame_rate != OUTPUT_SOURCE else source_fps
-    codec = output.video_format if output.video_format != OUTPUT_SOURCE else (source.video_codec or "")
-    codec_label = VIDEO_FORMAT_LABELS.get(codec, codec.upper())
+    codec_label = VIDEO_FORMAT_LABELS[target_video_codec(source.video_codec, output.video_format)]
 
     def spec(size: str, fps: str) -> str:
         return f"{size} · {fps} fps" if fps else size
@@ -135,8 +136,7 @@ def format_alignment_output_spec(source: WaveformData | None, output: AlignedVid
     before = spec(source_size, source_fps)
     after = spec(target_size, target_fps)
     parts = [after] if after == before else [f"{before} → {after}"]
-    if codec_label:
-        parts.append(codec_label)
+    parts.append(codec_label)
     return " · ".join(parts)
 
 
@@ -297,14 +297,24 @@ class AlignmentPage(QWidget):
     def output_dir_settings(self) -> tuple[str, str]:
         return self.align_output_dir_mode_value, self.align_output_custom_dir_text
 
-    def video_encoding_settings(self) -> tuple[str, int, str]:
-        return self.align_video_format_value, self.align_video_quality_value, self.align_pad_color_value
+    def video_encoding_settings(self) -> tuple[str, int, str, str]:
+        return (
+            self.align_video_format_value,
+            self.align_video_quality_value,
+            self.align_pad_color_value,
+            self.align_hardware_encoder_value,
+        )
 
-    def set_video_encoding_settings(self, video_format: str, quality: int, pad_color: str) -> None:
-        normalized = AlignedVideoOutput(video_format=video_format, quality=quality, pad_color=pad_color)
+    def set_video_encoding_settings(
+        self, video_format: str, quality: int, pad_color: str, hardware_encoder: str = HW_ENCODER_AUTO,
+    ) -> None:
+        normalized = AlignedVideoOutput(
+            video_format=video_format, quality=quality, pad_color=pad_color, hardware_encoder=hardware_encoder,
+        )
         self.align_video_format_value = normalized.video_format
         self.align_video_quality_value = normalized.quality
         self.align_pad_color_value = normalized.pad_color
+        self.align_hardware_encoder_value = normalized.hardware_encoder
         self._refresh_alignment_export_panels()
 
     def current_video_path(self):
@@ -462,6 +472,7 @@ class AlignmentPage(QWidget):
         self.align_video_format_value = OUTPUT_SOURCE
         self.align_video_quality_value = VIDEO_QUALITY_AUTO
         self.align_pad_color_value = PAD_COLOR_BLACK
+        self.align_hardware_encoder_value = HW_ENCODER_AUTO
         self._align_lead_fill_selection = LEAD_FILL_BLACK
         self._align_encode_selection = (
             self._host.settings.align_encode_mode
@@ -1177,6 +1188,11 @@ class AlignmentPage(QWidget):
         self.align_encode_software_radio = bind_text(QRadioButton(), "软编(CPU)")
         self.align_encode_hardware_radio = bind_text(QRadioButton(), "硬编(GPU)")
         self.align_encode_software_radio.setChecked(True)
+        bind_text(
+            self.align_encode_hardware_radio,
+            "用显卡编码，速度快很多。具体用哪个编码器在「波形对齐设置」里选，默认按本机显卡自动选择。",
+            setter="setToolTip",
+        )
         self.rb_codec_cpu = self.align_encode_software_radio
         self.rb_codec_gpu = self.align_encode_hardware_radio
         self.align_encode_group = QButtonGroup(self)
@@ -1650,6 +1666,7 @@ class AlignmentPage(QWidget):
             video_format=self.align_video_format_value,
             quality=self.align_video_quality_value,
             pad_color=self.align_pad_color_value,
+            hardware_encoder=self.align_hardware_encoder_value,
         )
 
     def _handle_alignment_output_changed(self, *_args) -> None:
@@ -1720,6 +1737,7 @@ class AlignmentPage(QWidget):
                 video_format=getattr(settings, "align_video_format", OUTPUT_SOURCE),
                 quality=getattr(settings, "align_video_quality", VIDEO_QUALITY_AUTO),
                 pad_color=getattr(settings, "align_pad_color", PAD_COLOR_BLACK),
+                hardware_encoder=getattr(settings, "align_hardware_encoder", HW_ENCODER_AUTO),
             )
             self.align_output_resolution_combo.setCurrentIndex(
                 max(0, self.align_output_resolution_combo.findData(output.resolution))
@@ -1730,6 +1748,7 @@ class AlignmentPage(QWidget):
             self.align_video_format_value = output.video_format
             self.align_video_quality_value = output.quality
             self.align_pad_color_value = output.pad_color
+            self.align_hardware_encoder_value = output.hardware_encoder
             self.align_use_video_audio_check.setChecked(bool(self._host.settings.align_export_use_video_audio))
         finally:
             self._restoring_alignment_settings = False
@@ -1756,6 +1775,7 @@ class AlignmentPage(QWidget):
         self._host.settings.align_video_format = output.video_format
         self._host.settings.align_video_quality = output.quality
         self._host.settings.align_pad_color = output.pad_color
+        self._host.settings.align_hardware_encoder = output.hardware_encoder
         if hasattr(self, "align_use_video_audio_check"):
             self._host.settings.align_export_use_video_audio = self.align_use_video_audio_check.isChecked()
         self._host.settings.align_output_dir_mode = self.align_output_dir_mode_value

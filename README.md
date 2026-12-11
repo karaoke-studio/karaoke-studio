@@ -183,7 +183,7 @@
   <td align="center">〰️</td>
   <td>
     <b>波形对齐 / Waveform alignment</b><br/>
-    <sub>把下载来的视频和你手上的无损音源在时间轴上对齐：互相关自动搜索 <b>±6.0 秒</b>窗口求偏移，也可以手动微调。前导段可选<b>补黑 / 补白 / 冻结首帧</b>三种填充方式；导出时可选软件编码或 <b>NVENC</b> 硬编，输出分辨率（720p / 1080p / 1440p / 4K）与帧率（30 / 60 / 120 fps）可分别选择，默认保持原样；视频格式、质量值与补边颜色在「波形对齐设置」里调整。<br/>
+    <sub>把下载来的视频和你手上的无损音源在时间轴上对齐：互相关自动搜索 <b>±6.0 秒</b>窗口求偏移，也可以手动微调。前导段可选<b>补黑 / 补白 / 冻结首帧</b>三种填充方式；导出时可选软件编码或 GPU 硬编（<b>NVENC / QSV / AMF</b>，默认按本机显卡自动选择，没有独显时用核显），输出分辨率（720p / 1080p / 1440p / 4K）与帧率（30 / 60 / 120 fps）可分别选择，默认保持原样；视频格式、硬件编码器、质量值与补边颜色在「波形对齐设置」里调整。<br/>
     Cross-correlation auto-alignment over a ±6.0 s window plus manual nudging, lead-in filled with black / white / a frozen first frame, software or NVENC encoding, and an optional re-encode to 1920×1080 @ 60 fps (off by default).</sub>
   </td>
 </tr>

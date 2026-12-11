@@ -222,3 +222,68 @@ def test_export_summary_shows_source_and_target() -> None:
 def test_export_summary_is_hidden_without_video_geometry() -> None:
     assert format_alignment_output_spec(None, AlignedVideoOutput()) == ""
     assert format_alignment_output_spec(_waveform(), AlignedVideoOutput(resolution="1080p")) == ""
+
+
+@pytest.mark.parametrize(
+    ("hardware", "codec", "expected"),
+    [
+        ("nvenc", "h264", ["-c:v", "h264_nvenc", "-preset", "p1", "-rc", "constqp", "-qp", "18"]),
+        ("qsv", "hevc", ["-c:v", "hevc_qsv", "-preset", "veryfast", "-global_quality", "18"]),
+        ("amf", "h264", ["-c:v", "h264_amf", "-quality", "speed", "-rc", "cqp",
+                         "-qp_i", "18", "-qp_p", "18", "-qp_b", "18"]),
+        ("amf", "hevc", ["-c:v", "hevc_amf", "-quality", "speed", "-rc", "cqp", "-qp_i", "18", "-qp_p", "18"]),
+    ],
+)
+def test_each_hardware_encoder_gets_its_own_options(hardware, codec, expected) -> None:
+    options = _video_encoding_options(
+        {"codec_name": "h264"}, ENCODE_MODE_HARDWARE, video_format=codec, hardware_encoder=hardware,
+    )
+
+    assert options == expected
+
+
+def test_unresolved_auto_falls_back_to_nvenc_options() -> None:
+    options = _video_encoding_options({"codec_name": "vp9"}, ENCODE_MODE_HARDWARE, hardware_encoder="auto")
+
+    assert options[:2] == ["-c:v", "h264_nvenc"]
+
+
+def test_auto_follows_the_shared_gpu_order(monkeypatch) -> None:
+    from krok_helper import audio_alignment
+    from krok_helper.subtitle_render.engine.export import encoder_probe, encoder_select
+
+    monkeypatch.setattr(encoder_probe, "present_gpus", lambda: ())
+    monkeypatch.setattr(encoder_select, "auto_encoder_probes", lambda *_a, **_k: ([], True))
+    monkeypatch.setattr(encoder_select, "resolve_encoder_mode", lambda *_a: encoder_select.ENCODER_QSV)
+    assert audio_alignment.resolve_hardware_encoder("ffmpeg", "auto", "h264") == "qsv"
+
+    monkeypatch.setattr(encoder_select, "resolve_encoder_mode", lambda *_a: encoder_select.ENCODER_CPU)
+    assert audio_alignment.resolve_hardware_encoder("ffmpeg", "auto", "h264") is None
+    assert audio_alignment.resolve_hardware_encoder("ffmpeg", "amf", "h264") == "amf"
+
+
+@pytest.mark.parametrize("source_codec", ["vp9", "vp8", "av1", "mpeg4", None])
+def test_software_encoding_turns_other_source_codecs_into_x264(source_codec) -> None:
+    # libvpx-vp9 without speed options ran at about 0.16x realtime on 1080p60.
+    options = _video_encoding_options({"codec_name": source_codec}, ENCODE_MODE_SOFTWARE)
+
+    assert options[:2] == ["-c:v", "libx264"]
+    assert options[-4:] == ["-preset", "veryfast", "-crf", "18"]
+
+
+def test_the_spec_summary_names_the_codec_a_vp9_source_becomes() -> None:
+    source = WaveformData(
+        path=Path("clip.webm"), duration=10.0, peaks_per_second=100, peaks=[0.0],
+        video_width=1920, video_height=1080, video_fps=60.0, video_codec="vp9",
+    )
+
+    assert format_alignment_output_spec(source, AlignedVideoOutput()).endswith("H.264")
+
+
+def test_lossless_audio_with_a_pcm_bitrate_gets_the_fixed_aac_bitrate() -> None:
+    options = _audio_encoding_options(
+        {"codec_name": "pcm_s24le", "sample_rate": "48000", "channels": 2, "bit_rate": "2304000"},
+        output_path=Path("aligned.mp4"),
+    )
+
+    assert options[options.index("-b:a") + 1] == "320k"

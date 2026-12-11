@@ -143,10 +143,22 @@ def test_applying_encoding_reaches_the_export_output(page) -> None:
 
 
 def test_restoring_encoding_defaults(page) -> None:
-    page.set_video_encoding_settings("hevc", 30, "white")
+    page.set_video_encoding_settings("hevc", 30, "white", "qsv")
     fragment = page.build_settings_fragment()
 
     fragment._encoding_reset_button.click()
     fragment.apply()
 
-    assert page.video_encoding_settings() == ("source", -1, "black")
+    assert page.video_encoding_settings() == ("source", -1, "black", "auto")
+
+
+def test_the_hardware_encoder_choice_round_trips(page, monkeypatch) -> None:
+    monkeypatch.setattr("sys.platform", "win32")
+    page.set_video_encoding_settings("source", -1, "black", "amf")
+    fragment = page.build_settings_fragment()
+
+    assert fragment._hardware_combo.currentData() == "amf"
+    fragment._hardware_combo.setCurrentIndex(fragment._hardware_combo.findData("qsv"))
+    fragment.apply()
+
+    assert page._current_alignment_output().hardware_encoder == "qsv"

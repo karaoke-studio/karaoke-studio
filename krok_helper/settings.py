@@ -47,6 +47,7 @@ from krok_helper.audio_alignment import (
     DEFAULT_ALIGNED_VIDEO_NAME_TEMPLATE,
     ENCODE_MODE_HARDWARE,
     ENCODE_MODE_SOFTWARE,
+    HW_ENCODER_AUTO,
     OUTPUT_SOURCE,
     PAD_COLOR_BLACK,
     VIDEO_QUALITY_AUTO,
@@ -97,6 +98,7 @@ class AppSettings:
     align_video_format: str = OUTPUT_SOURCE
     align_video_quality: int = VIDEO_QUALITY_AUTO
     align_pad_color: str = PAD_COLOR_BLACK
+    align_hardware_encoder: str = HW_ENCODER_AUTO
     align_export_use_video_audio: bool = False
     align_output_dir_mode: str = ALIGN_OUTPUT_DIR_SOURCE_VIDEO
     align_output_custom_dir: str = ""
@@ -468,6 +470,7 @@ def _settings_from_payload(payload: dict) -> AppSettings:
         video_format=str(payload.get("align_video_format", OUTPUT_SOURCE)),
         quality=payload.get("align_video_quality", VIDEO_QUALITY_AUTO),
         pad_color=str(payload.get("align_pad_color", PAD_COLOR_BLACK)),
+        hardware_encoder=str(payload.get("align_hardware_encoder", HW_ENCODER_AUTO)),
     )
 
     ffmpeg_dir = str(payload.get("ffmpeg_dir", ""))
@@ -492,6 +495,7 @@ def _settings_from_payload(payload: dict) -> AppSettings:
         align_video_format=align_output.video_format,
         align_video_quality=align_output.quality,
         align_pad_color=align_output.pad_color,
+        align_hardware_encoder=align_output.hardware_encoder,
         align_export_use_video_audio=bool(payload.get("align_export_use_video_audio", False)),
         align_output_dir_mode=align_output_dir_mode,
         align_output_custom_dir=str(payload.get("align_output_custom_dir", "")),

@@ -5,7 +5,7 @@ import json
 import os
 import subprocess
 import sys
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Callable
 
@@ -48,16 +48,33 @@ DEFAULT_HARDWARE_QUALITY = 18
 PAD_COLOR_BLACK = "black"
 PAD_COLOR_WHITE = "white"
 PAD_COLORS = (PAD_COLOR_BLACK, PAD_COLOR_WHITE)
+# 硬编(GPU)用哪个编码器。「自动」在导出时按显卡挑：独立显卡（NVIDIA → 独立
+# Intel Arc → AMD）优先，没有时用核显（Intel QSV / AMD AMF），与字幕视频导出的
+# 自动硬编同一套检测与试编码缓存。
+HW_ENCODER_AUTO = "auto"
+HW_ENCODER_NVENC = "nvenc"
+HW_ENCODER_QSV = "qsv"
+HW_ENCODER_AMF = "amf"
+HW_ENCODER_VIDEOTOOLBOX = "videotoolbox"
+HW_ENCODERS = (HW_ENCODER_AUTO, HW_ENCODER_NVENC, HW_ENCODER_QSV, HW_ENCODER_AMF, HW_ENCODER_VIDEOTOOLBOX)
+HW_ENCODER_LABELS = {
+    HW_ENCODER_NVENC: "NVIDIA NVENC",
+    HW_ENCODER_QSV: "Intel QSV",
+    HW_ENCODER_AMF: "AMD AMF",
+    HW_ENCODER_VIDEOTOOLBOX: "Apple VideoToolbox",
+}
+_HW_ENCODER_NAMES = {
+    HW_ENCODER_NVENC: {"h264": "h264_nvenc", "hevc": "hevc_nvenc"},
+    HW_ENCODER_QSV: {"h264": "h264_qsv", "hevc": "hevc_qsv"},
+    HW_ENCODER_AMF: {"h264": "h264_amf", "hevc": "hevc_amf"},
+    HW_ENCODER_VIDEOTOOLBOX: {"h264": "h264_videotoolbox", "hevc": "hevc_videotoolbox"},
+}
+# 软编只用 x264 / x265。VP9、VP8、AV1、MPEG-4 等源一律转 H.264：libvpx-vp9 不带
+# 速度参数时 1080p60 只有约 0.16 倍速（30 s 素材要 3 分钟，x264 只要 8 s），
+# 硬编路径本来也是这样转的。
 COMMON_VIDEO_ENCODERS = {
     "h264": "libx264",
     "hevc": "libx265",
-    "mpeg4": "mpeg4",
-    "vp8": "libvpx",
-    "vp9": "libvpx-vp9",
-}
-NVENC_VIDEO_ENCODERS = {
-    "h264": "h264_nvenc",
-    "hevc": "hevc_nvenc",
 }
 COMMON_AUDIO_ENCODERS = {
     "aac": "aac",
@@ -105,6 +122,7 @@ class AlignedVideoOutput:
     video_format: str = OUTPUT_SOURCE
     quality: int = VIDEO_QUALITY_AUTO
     pad_color: str = PAD_COLOR_BLACK
+    hardware_encoder: str = HW_ENCODER_AUTO
 
     def __post_init__(self) -> None:
         if self.resolution not in OUTPUT_RESOLUTIONS:
@@ -122,6 +140,8 @@ class AlignedVideoOutput:
         object.__setattr__(self, "quality", quality)
         if self.pad_color not in PAD_COLORS:
             object.__setattr__(self, "pad_color", PAD_COLOR_BLACK)
+        if self.hardware_encoder not in HW_ENCODERS:
+            object.__setattr__(self, "hardware_encoder", HW_ENCODER_AUTO)
 
     @property
     def canvas_size(self) -> tuple[int, int] | None:
@@ -331,10 +351,16 @@ def _channel_layout(audio_stream: dict) -> str:
     return f"{channels}c"
 
 
-def _target_video_codec(video_stream: dict, video_format: str = OUTPUT_SOURCE) -> str:
+def target_video_codec(source_codec: str | None, video_format: str = OUTPUT_SOURCE) -> str:
+    """导出用的编码格式：显式选择优先；「跟随」只保留 H.264 / H.265，其余转 H.264。"""
     if video_format in VIDEO_FORMATS:
         return video_format
-    return str(video_stream.get("codec_name") or "h264")
+    codec = str(source_codec or "").lower()
+    return codec if codec in VIDEO_FORMATS else VIDEO_FORMAT_H264
+
+
+def _target_video_codec(video_stream: dict, video_format: str = OUTPUT_SOURCE) -> str:
+    return target_video_codec(video_stream.get("codec_name"), video_format)
 
 
 def _video_encoding_options(
@@ -343,23 +369,14 @@ def _video_encoding_options(
     *,
     video_format: str = OUTPUT_SOURCE,
     quality: int = VIDEO_QUALITY_AUTO,
+    hardware_encoder: str = HW_ENCODER_NVENC,
 ) -> list[str]:
     source_codec = str(video_stream.get("codec_name") or "h264")
     video_codec = _target_video_codec(video_stream, video_format)
     if encode_mode == ENCODE_MODE_HARDWARE:
-        qp = quality if quality >= 0 else DEFAULT_HARDWARE_QUALITY
-        return [
-            "-c:v",
-            NVENC_VIDEO_ENCODERS.get(video_codec, "h264_nvenc"),
-            "-preset",
-            "p1",
-            "-rc",
-            "constqp",
-            "-qp",
-            str(qp),
-        ]
+        return _hardware_encoding_options(video_codec, hardware_encoder, quality)
 
-    video_encoder = COMMON_VIDEO_ENCODERS.get(video_codec, "libx264")
+    video_encoder = COMMON_VIDEO_ENCODERS[video_codec]
     options = ["-c:v", video_encoder]
 
     if video_encoder == "libx264":
@@ -368,11 +385,58 @@ def _video_encoding_options(
         profile = str(video_stream.get("profile") or "").strip().lower() if source_codec == "h264" else ""
         if profile and "baseline" not in profile:
             options.extend(["-profile:v", profile.replace(" ", "")])
-    if video_encoder in DEFAULT_SOFTWARE_QUALITY:
-        crf = quality if quality >= 0 else DEFAULT_SOFTWARE_QUALITY[video_encoder]
-        options.extend(["-preset", "veryfast", "-crf", str(crf)])
+    crf = quality if quality >= 0 else DEFAULT_SOFTWARE_QUALITY[video_encoder]
+    options.extend(["-preset", "veryfast", "-crf", str(crf)])
 
     return options
+
+
+def _hardware_encoding_options(video_codec: str, hardware_encoder: str, quality: int) -> list[str]:
+    """一个具体硬件编码器的参数；「自动」还没解析时按 NVENC 处理（旧版行为）。
+
+    都取各编码器最快的一档：对齐导出图的是快，画质靠固定量化参数保证。
+    """
+    if hardware_encoder not in _HW_ENCODER_NAMES:
+        hardware_encoder = HW_ENCODER_NVENC
+    codec = video_codec if video_codec in VIDEO_FORMATS else VIDEO_FORMAT_H264
+    encoder = _HW_ENCODER_NAMES[hardware_encoder][codec]
+    qp = str(quality if quality >= 0 else DEFAULT_HARDWARE_QUALITY)
+    if hardware_encoder == HW_ENCODER_QSV:
+        # QSV 的 ICQ 只接受 1-51；0 会让 FFmpeg 不走 ICQ。
+        return ["-c:v", encoder, "-preset", "veryfast", "-global_quality", str(max(1, int(qp)))]
+    if hardware_encoder == HW_ENCODER_AMF:
+        options = ["-c:v", encoder, "-quality", "speed", "-rc", "cqp", "-qp_i", qp, "-qp_p", qp]
+        if codec == VIDEO_FORMAT_H264:  # hevc_amf 没有 B 帧，也就没有 -qp_b
+            options.extend(["-qp_b", qp])
+        return options
+    if hardware_encoder == HW_ENCODER_VIDEOTOOLBOX:
+        # VideoToolbox 没有固定量化参数模式，-q:v 只在 Apple 芯片上可用；按质量值
+        # 线性映射到 1-100（越大越好），与其他编码器「越小越清晰」同向。
+        level = 100 - round(int(qp) * 99 / VIDEO_QUALITY_MAX)
+        return ["-c:v", encoder, "-allow_sw", "0", "-q:v", str(max(1, min(100, level)))]
+    return ["-c:v", encoder, "-preset", "p1", "-rc", "constqp", "-qp", qp]
+
+
+def resolve_hardware_encoder(ffmpeg_path: str, choice: str, video_codec: str) -> str | None:
+    """把用户的选择解析成具体编码器；「自动」找不到可用的硬件编码器时返回 None。
+
+    「自动」会在首次使用时跑一次试编码（约一秒，结果缓存到磁盘），只能在后台线程调用。
+    """
+    if choice in _HW_ENCODER_NAMES:
+        return choice
+    from krok_helper.subtitle_render.engine.export import encoder_probe, encoder_select
+
+    codec = video_codec if video_codec in VIDEO_FORMATS else VIDEO_FORMAT_H264
+    encoder_probe.present_gpus()  # 先认出独立显卡，自动顺序才会把它排在核显前面
+    encoder_select.auto_encoder_probes(ffmpeg_path, codec, run=True)
+    mode = encoder_select.resolve_encoder_mode(ffmpeg_path, encoder_select.ENCODER_AUTO, codec)
+    return {
+        encoder_select.ENCODER_NVENC: HW_ENCODER_NVENC,
+        encoder_select.ENCODER_QSV: HW_ENCODER_QSV,
+        encoder_select.ENCODER_AMF_CQP: HW_ENCODER_AMF,
+        encoder_select.ENCODER_AMF_QVBR: HW_ENCODER_AMF,
+        encoder_select.ENCODER_VIDEOTOOLBOX: HW_ENCODER_VIDEOTOOLBOX,
+    }.get(mode)
 
 
 def describe_output_spec(output: AlignedVideoOutput) -> tuple[str, str]:
@@ -417,15 +481,17 @@ def _audio_encoding_options(
     if channels:
         options.extend([f"-ac:a{suffix}", str(channels)])
     bit_rate = audio_stream.get("bit_rate")
-    if bit_rate and audio_encoder in {"aac", "libmp3lame", "libopus", "libvorbis"}:
-        options.extend([f"-b:a{suffix}", str(bit_rate)])
-    elif (
+    # 无损源（WAV/FLAC…）的 bit_rate 是 PCM 码率（24 bit 双声道 48 kHz 就有 2304 kb/s），
+    # 照抄给 AAC 只会被 FFmpeg 截到上限；先按无损转 MP4 的固定码率处理。
+    if (
         audio_encoder == "aac"
         and output_path is not None
         and output_path.suffix.lower() in MP4_COMPATIBLE_EXTENSIONS
         and _is_lossless_audio_codec(source_audio_codec)
     ):
         options.extend([f"-b:a{suffix}", AAC_BITRATE_FOR_LOSSLESS_MP4])
+    elif bit_rate and audio_encoder in {"aac", "libmp3lame", "libopus", "libvorbis"}:
+        options.extend([f"-b:a{suffix}", str(bit_rate)])
 
     return options
 
@@ -852,6 +918,18 @@ def export_aligned_video_v2(
     source_video_audio_streams = _audio_streams(source_payload)
     output_audio_streams = source_video_audio_streams if use_source_video_audio else audio_streams
     audio_codec = str(output_audio_streams[0].get("codec_name") or "aac") if output_audio_streams else "none"
+    if encode_mode == ENCODE_MODE_HARDWARE:
+        hardware_encoder = resolve_hardware_encoder(ffmpeg_path, output.hardware_encoder, video_codec)
+        if hardware_encoder is None:
+            logger(SourceMessage("没有检测到可用的硬件编码器，改用软编"))
+            encode_mode = ENCODE_MODE_SOFTWARE
+        else:
+            logger(SourceMessage(
+                "硬件编码器: {encoder}{auto}",
+                encoder=HW_ENCODER_LABELS[hardware_encoder],
+                auto=SourceMessage("（自动选择）") if output.hardware_encoder == HW_ENCODER_AUTO else "",
+            ))
+            output = replace(output, hardware_encoder=hardware_encoder)
     encode_label = "硬编快速" if encode_mode == ENCODE_MODE_HARDWARE else "软编省空间"
     logger(SourceMessage(
         "重编码策略: 使用滤镜处理时间轴，编码模式={encode_label}，video={video_codec}, fps={frame_rate}, audio={audio_codec}",
@@ -1138,6 +1216,7 @@ def build_aligned_video_command(
     )
     command.extend(_video_encoding_options(
         video_stream, encode_mode, video_format=output.video_format, quality=output.quality,
+        hardware_encoder=output.hardware_encoder,
     ))
     command.extend(["-pix_fmt", pixel_format, "-r", target_frame_rate])
     command.extend(_audio_encoding_options(first_audio_stream, output_path=output_path))
