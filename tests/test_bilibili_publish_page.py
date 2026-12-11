@@ -2378,3 +2378,81 @@ def test_step_1_account_change_waits_for_the_running_submission(page, monkeypatc
     widget._set_busy(False)
     QApplication.processEvents()
     assert widget._metadata is None and not widget._download_account_pending
+
+
+def _edit_two_parts(widget) -> None:
+    widget._on_metadata_loaded(_metadata())
+    widget._enter_edit_mode("BV1xx", ArchiveDraft(
+        title="旧", tid=31, tags=["a"], aid=1,
+        videos=[VideoPart("n1", "第一P", cid=11), VideoPart("n2", "第二P", cid=12)]), b"")
+
+
+def test_replacing_a_submitted_part_keeps_its_place_and_title(page, tmp_path, monkeypatch) -> None:
+    widget, calls = page
+    _edit_two_parts(widget)
+    asked = []
+    monkeypatch.setattr(page_module, "ask_fluent_confirm", lambda _parent, text, **_kw: asked.append(text) or True)
+    video = tmp_path / "新成片.mp4"
+    video.write_bytes(b"v")
+    calls.clear()
+
+    widget._part_rows[1].replaceRequested.disconnect()  # the file dialog is not under test here
+    assert widget._replace_part(1, video)
+
+    assert len(asked) == 1 and "P2" in asked[0]  # the danmaku and analytics caveats are spelled out
+    first, second = widget._parts
+    assert first.existing.cid == 11
+    assert (second.title, second.path, second.existing, second.replaces.cid) == ("第二P", video, None, 12)
+    assert [call for call in calls if call[0] == "run"]  # the new file starts uploading at once
+    assert widget._part_rows[1].restore_button.isVisibleTo(widget._part_rows[1])
+    assert not widget._part_rows[0].restore_button.isVisibleTo(widget._part_rows[0])
+    assert "将替换原视频" in widget._part_rows[1].detail_label.text()
+    parts = widget._build_plan().parts
+    assert [part.existing.cid if part.existing else None for part in parts] == [11, None]
+
+    widget._part_rows[1].restoreRequested.emit()
+    restored = widget._parts[1]
+    assert (restored.title, restored.path, restored.existing.cid) == ("第二P", None, 12)
+    assert not widget._uploads  # the replacement's upload was dropped
+
+
+def test_declining_the_replacement_keeps_the_submitted_part(page, tmp_path, monkeypatch) -> None:
+    widget, _calls = page
+    _edit_two_parts(widget)
+    monkeypatch.setattr(page_module, "ask_fluent_confirm", lambda *_a, **_kw: False)
+    video = tmp_path / "新成片.mp4"
+    video.write_bytes(b"v")
+
+    assert not widget._replace_part(0, video)
+    assert widget._parts[0].existing.cid == 11 and widget._parts[0].path is None
+
+
+def test_replacing_a_local_file_needs_no_confirmation(page, tmp_path, monkeypatch) -> None:
+    widget, _calls = page
+    widget._on_metadata_loaded(_metadata())
+    monkeypatch.setattr(page_module, "ask_fluent_confirm", lambda *_a, **_kw: pytest.fail("asked"))
+    shown = []
+    monkeypatch.setattr(page_module, "show_fluent_info", lambda _parent, text: shown.append(text))
+    old, other, new = (tmp_path / f"{name}.mp4" for name in ("初版", "伴奏", "终版"))
+    for path in (old, other, new):
+        path.write_bytes(b"v")
+    widget._append_videos([old, other])
+    widget._parts[1].title = "伴奏版"
+
+    assert not widget._replace_part(0, other) and shown  # already a part of this submission
+    assert widget._replace_part(0, new) and widget._replace_part(1, old)
+    assert [(part.title, part.path, part.replaces) for part in widget._parts] == [
+        ("终版", new, None), ("伴奏版", old, None)]  # a title that was the file name follows the file
+
+
+def test_replace_button_asks_for_a_video_file(page, tmp_path, monkeypatch) -> None:
+    widget, _calls = page
+    widget._on_metadata_loaded(_metadata())
+    old, new = tmp_path / "旧.mp4", tmp_path / "新.mp4"
+    for path in (old, new):
+        path.write_bytes(b"v")
+    widget._append_videos([old])
+    monkeypatch.setattr(page_module.QFileDialog, "getOpenFileName", lambda *_a, **_kw: (str(new), ""))
+
+    widget._part_rows[0].replace_button.click()
+    assert widget._parts[0].path == new

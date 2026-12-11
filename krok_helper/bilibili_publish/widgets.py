@@ -322,15 +322,22 @@ class VideoDropZone(_Clickable, QFrame):
 
 
 class PartRow(QFrame):
-    """One 分P: badge, editable title, file info and reorder/remove buttons."""
+    """One 分P: badge, editable title, file info and replace/reorder/remove buttons.
+
+    ``replacing`` marks a local file standing in for an already submitted part; the row then
+    offers to restore the original.
+    """
 
     titleEdited = Signal(str)
     moveUpRequested = Signal()
     moveDownRequested = Signal()
     removeRequested = Signal()
     retryRequested = Signal()
+    replaceRequested = Signal()
+    restoreRequested = Signal()
 
-    def __init__(self, title: str, detail: str, tooltip: str, uploaded: bool, parent: QWidget | None = None) -> None:
+    def __init__(self, title: str, detail: str, tooltip: str, uploaded: bool, parent: QWidget | None = None,
+                 *, replacing: bool = False) -> None:
         super().__init__(parent)
         self.setObjectName("PublishPartRow")
         self._index = self._total = 0
@@ -380,10 +387,15 @@ class PartRow(QFrame):
         column.addWidget(self.progress_host)
         layout.addLayout(column, 1)
 
+        self.restore_button = TransparentToolButton(FIF.RETURN, self)
+        self.restore_button.setVisible(replacing)
+        self.replace_button = TransparentToolButton(FIF.FOLDER, self)
         self.up_button = TransparentToolButton(FIF.UP, self)
         self.down_button = TransparentToolButton(FIF.DOWN, self)
         self.remove_button = TransparentToolButton(FIF.DELETE, self)
         for button, source, signal in (
+            (self.restore_button, "恢复原视频", self.restoreRequested),
+            (self.replace_button, "替换视频", self.replaceRequested),
             (self.up_button, "上移", self.moveUpRequested),
             (self.down_button, "下移", self.moveDownRequested),
             (self.remove_button, "移除", self.removeRequested),
@@ -410,6 +422,8 @@ class PartRow(QFrame):
         """Lock the title and buttons during an upload; the progress bar stays lit."""
 
         self.title_edit.setEnabled(editable)
+        self.restore_button.setEnabled(editable)
+        self.replace_button.setEnabled(editable)
         self.up_button.setEnabled(editable and self._index > 0)
         self.down_button.setEnabled(editable and self._index < self._total - 1)
         self.remove_button.setEnabled(editable)

@@ -1411,12 +1411,17 @@ class BilibiliPublishPage(QWidget):
                 except OSError:
                     detail = part.path.name
                 tooltip = str(part.path)
+                if part.replaces is not None:
+                    detail = f"{detail} · {_t('将替换原视频')}"
             else:
                 detail = _t("已上传，保留原视频")
                 tooltip = part.existing.filename if part.existing else ""
-            row = PartRow(part.title, detail, tooltip, part.path is None, self.parts_host)
+            row = PartRow(part.title, detail, tooltip, part.path is None, self.parts_host,
+                          replacing=part.replaces is not None)
             row.set_index(index, len(self._parts))
             row.titleEdited.connect(lambda text, i=index: self._set_part_title(i, text))
+            row.replaceRequested.connect(lambda i=index: self._choose_replacement(i))
+            row.restoreRequested.connect(lambda i=index: self._restore_part(i))
             row.moveUpRequested.connect(lambda i=index: self._move_part(i, -1))
             row.moveDownRequested.connect(lambda i=index: self._move_part(i, 1))
             row.removeRequested.connect(lambda i=index: self._remove_part(i))
@@ -1440,6 +1445,51 @@ class BilibiliPublishPage(QWidget):
         paths, _ = QFileDialog.getOpenFileNames(self, _t("选择视频"), start, f"{_t('视频文件')} ({patterns})")
         if paths:
             self._append_videos([Path(path) for path in paths])
+
+    def _choose_replacement(self, index: int) -> None:
+        if not 0 <= index < len(self._parts) or self.is_busy():
+            return
+        patterns = " ".join(f"*{ext}" for ext in sorted(VIDEO_EXTENSIONS))
+        current = self._parts[index].path or next(
+            (part.path for part in reversed(self._parts) if part.path is not None), None)
+        start = current_project_folder().dialog_start_dir(current)
+        path, _ = QFileDialog.getOpenFileName(self, _t("选择用来替换的视频"), start, f"{_t('视频文件')} ({patterns})")
+        if path:
+            self._replace_part(index, Path(path))
+
+    def _replace_part(self, index: int, path: Path) -> bool:
+        """Put ``path`` in place of 分P ``index``, keeping its position and title."""
+
+        if not 0 <= index < len(self._parts) or self.is_busy() or not path.is_file():
+            return False
+        part = self._parts[index]
+        if path == part.path:
+            return False
+        if any(other.path == path for other in self._parts if other is not part):
+            show_fluent_info(self, _t("这个视频已经在分P列表里了。"))
+            return False
+        if part.existing is not None and not ask_fluent_confirm(
+            self,
+            _t("替换后，P{number} 会作为新视频上传：原视频的弹幕不会迁移过来，个性化配置需要重新设置，"
+               "新视频的稿件趋势分析次日生效。确定替换吗？", number=index + 1),
+            yes_text=_t("替换"),
+        ):
+            return False
+        title = part.title
+        if part.path is not None and title == part.path.stem[:TITLE_MAX_LENGTH]:
+            title = path.stem[:TITLE_MAX_LENGTH]  # the title only repeated the old file's name
+        self._parts[index] = PartSource(title=title, path=path, replaces=part.existing or part.replaces)
+        self._render_parts()
+        return True
+
+    def _restore_part(self, index: int) -> None:
+        """Drop the replacement of 分P ``index`` and keep its submitted video."""
+
+        if 0 <= index < len(self._parts) and not self.is_busy():
+            part = self._parts[index]
+            if part.replaces is not None:
+                self._parts[index] = PartSource(title=part.title, existing=part.replaces)
+                self._render_parts()
 
     def _remove_part(self, index: int) -> None:
         if 0 <= index < len(self._parts) and not self.is_busy():

@@ -34,13 +34,16 @@ class PartSource:
     """One 分P: either an already submitted part (edit) or a local file to upload.
 
     ``uploaded`` is set once the page has uploaded the file in the background;
-    submitting then reuses it instead of uploading again.
+    submitting then reuses it instead of uploading again. ``replaces`` is the submitted
+    part a local file takes the place of, kept so the edit can restore it; the file goes
+    up as a new video, as when the creator center replaces one.
     """
 
     title: str
     path: Path | None = None
     existing: VideoPart | None = None
     uploaded: VideoPart | None = None
+    replaces: VideoPart | None = None
 
     @property
     def size(self) -> int:
