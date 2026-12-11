@@ -1607,23 +1607,56 @@ def test_topic_choice_goes_into_the_plan_and_clears_with_the_form(page, monkeypa
     assert widget._topic is None and widget._build_plan().draft.topic_id == 0
 
 
-def test_an_archive_fills_a_new_submission_as_a_template(page, tmp_path) -> None:
+class _FakeReuseDialog:
+    """Stands in for ArchiveReuseDialog: records what it was offered and ticks ``tick`` (None cancels)."""
+
+    shown: list = []
+    tick: tuple[str, ...] | None = None
+
+    def __init__(self, _parent, *, title, fields, skipped):
+        self.shown.append((title, list(fields), set(skipped)))
+        self.selected_fields = tuple(field.key for field in fields) if self.tick is None else self.tick
+
+    def exec(self):
+        return 0 if self.tick == () else 1
+
+    def deleteLater(self):
+        pass
+
+
+@pytest.fixture
+def reuse_dialog(monkeypatch):
+    monkeypatch.setattr(page_module, "ArchiveReuseDialog", _FakeReuseDialog)
+    _FakeReuseDialog.shown = []
+    _FakeReuseDialog.tick = None
+    return _FakeReuseDialog
+
+
+def _old_archive_draft() -> ArchiveDraft:
+    return ArchiveDraft(
+        title="【卡拉OK】旧稿", tid=24, tags=["卡拉OK", "字幕"], desc="原作者 @某人", mentions={"某人": "3"},
+        dynamic="动态", copyright=COPYRIGHT_REPRINT, source="BV1old", no_reprint=0, lossless_music=1,
+        up_close_reply=True, aid=5, dtime=1_900_000_000, cover="https://old/c.jpg",
+        videos=[VideoPart("old", "P1", cid=1)], topic_id=8, topic_name="翻唱", mission_id=0,
+    )
+
+
+def _reuse(widget, calls, draft: ArchiveDraft) -> None:
+    archive = ArchiveSummary(aid=5, bvid="BV5", title="旧稿", cover="", state=0, state_desc="", ptime=0, mid=7)
+    calls.clear()
+    widget._use_archive_as_template(archive)
+    (_kind, _runner, done), = [call for call in calls if call[0] == "run"]
+    done(draft)
+
+
+def test_an_archive_fills_a_new_submission_as_a_template(page, tmp_path, reuse_dialog) -> None:
     widget, calls = page
     widget._on_metadata_loaded(_metadata())
     video = tmp_path / "成片.mp4"
     video.write_bytes(b"v")
     widget._append_videos([video])
-    archive = ArchiveSummary(aid=5, bvid="BV5", title="旧稿", cover="", state=0, state_desc="", ptime=0, mid=7)
-    calls.clear()
 
-    widget._use_archive_as_template(archive)
-    (_kind, _runner, done), = [call for call in calls if call[0] == "run"]
-    done(ArchiveDraft(
-        title="【卡拉OK】旧稿", tid=24, tags=["卡拉OK", "字幕"], desc="原作者 @某人", mentions={"某人": "3"},
-        dynamic="动态", copyright=COPYRIGHT_REPRINT, source="BV1old", no_reprint=0, lossless_music=1,
-        up_close_reply=True, aid=5, dtime=1_900_000_000, cover="https://old/c.jpg",
-        videos=[VideoPart("old", "P1", cid=1)], topic_id=8, topic_name="翻唱", mission_id=0,
-    ))
+    _reuse(widget, calls, _old_archive_draft())
 
     assert widget._editing is None and widget.submit_button.text() == "投稿"
     assert widget.title_edit.text() == "【卡拉OK】旧稿" and widget.partition_combo.currentData() == 24
@@ -1637,17 +1670,83 @@ def test_an_archive_fills_a_new_submission_as_a_template(page, tmp_path) -> None
     assert draft.topic_id == 8  # a plain topic carries over; an activity would not
 
 
-def test_template_asks_before_replacing_what_was_typed(page, monkeypatch) -> None:
+def test_reuse_offers_the_archive_fields_that_have_values(page, reuse_dialog) -> None:
+    widget, calls = page
+    widget._on_metadata_loaded(_metadata())
+    _reuse(widget, calls, _old_archive_draft())
+
+    (title, fields, skipped), = reuse_dialog.shown
+    assert title == "【卡拉OK】旧稿" and skipped == set()
+    assert [(field.key, field.label, field.value) for field in fields] == [
+        ("title", "标题", "【卡拉OK】旧稿"),
+        ("copyright", "类型", "转载 · BV1old"),
+        ("partition", "分区", "动画 · MAD·AMV"),
+        ("tags", "标签", "卡拉OK · 字幕"),
+        ("topic", "话题", "#翻唱"),
+        ("desc", "简介", "原作者 @某人"),
+        ("dynamic", "粉丝动态", "动态"),
+        ("settings", "发布设置", "Hi-Res 无损音质 · 关闭评论"),
+    ]
+
+    # Empty fields, an activity and a partition the form no longer has are not offered, as on the upload page.
+    reuse_dialog.shown.clear()
+    _reuse(widget, calls, ArchiveDraft(title="空稿", tid=999, topic_id=3, topic_name="活动", mission_id=4))
+    (_title, fields, _skipped), = reuse_dialog.shown
+    assert [(field.key, field.value) for field in fields] == [
+        ("title", "空稿"), ("copyright", "自制 · 未经作者授权禁止转载"), ("settings", "均未开启")]
+
+
+def test_reuse_fills_only_the_ticked_fields_and_remembers_the_rest(page, reuse_dialog) -> None:
     widget, calls = page
     widget._on_metadata_loaded(_metadata())
     widget.title_edit.setText("我写的标题")
-    asked = []
-    monkeypatch.setattr(page_module, "ask_fluent_confirm", lambda *_a, **_kw: asked.append(1) or False)
-    archive = ArchiveSummary(aid=5, bvid="BV5", title="旧稿", cover="", state=0, state_desc="", ptime=0, mid=7)
-    calls.clear()
+    widget.desc_edit.setPlainText("我写的简介")
+    reuse_dialog.tick = ("partition", "tags")
 
-    widget._use_archive_as_template(archive)
-    assert asked == [1] and not [call for call in calls if call[0] == "run"]
+    _reuse(widget, calls, _old_archive_draft())
+
+    draft = widget._build_plan().draft
+    assert widget.title_edit.text() == "我写的标题" and draft.desc == "我写的简介"
+    assert draft.tid == 24 and draft.tags == ["卡拉OK", "字幕"]
+    assert draft.copyright != COPYRIGHT_REPRINT and draft.lossless_music == 0 and draft.topic_id == 0
+    assert widget._prefs.reuse_skipped_fields == ["title", "copyright", "topic", "desc", "dynamic", "settings"]
+
+    # Next time the unticked fields start unticked; one this archive lacks keeps its last choice.
+    reuse_dialog.shown.clear()
+    reuse_dialog.tick = None
+    _reuse(widget, calls, ArchiveDraft(title="新稿", tid=31))
+    (_title, fields, skipped), = reuse_dialog.shown
+    assert skipped == {"title", "copyright", "topic", "desc", "dynamic", "settings"}
+    assert widget._prefs.reuse_skipped_fields == ["topic", "desc", "dynamic"]
+
+
+def test_cancelling_the_reuse_fields_leaves_the_form(page, reuse_dialog) -> None:
+    widget, calls = page
+    widget._on_metadata_loaded(_metadata())
+    widget.title_edit.setText("我写的标题")
+    reuse_dialog.tick = ()
+
+    _reuse(widget, calls, _old_archive_draft())
+
+    assert widget.title_edit.text() == "我写的标题" and widget._build_plan().draft.tags == []
+    assert widget._prefs.reuse_skipped_fields == []
+
+
+def test_reuse_dialog_starts_with_the_remembered_ticks(qtbot) -> None:
+    from krok_helper.bilibili_publish.archive_picker import ArchiveReuseDialog, ReuseField
+
+    parent = QWidget()
+    qtbot.addWidget(parent)
+    dialog = ArchiveReuseDialog(parent, title="旧稿", fields=[
+        ReuseField("title", "标题", "旧稿"), ReuseField("tags", "标签", "a · b")], skipped={"title"})
+    qtbot.addWidget(dialog)
+    assert not dialog.checks["title"].isChecked() and dialog.checks["tags"].isChecked()
+
+    dialog.checks["tags"].setChecked(False)
+    assert not dialog.ok_button.isEnabled()  # nothing to fill in
+    dialog.checks["title"].setChecked(True)
+    dialog.ok_button.click()
+    assert dialog.result() and dialog.selected_fields == ("title",)
 
 
 def test_mention_list_shows_avatars_fetched_in_the_background(page) -> None:

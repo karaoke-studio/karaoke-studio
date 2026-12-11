@@ -10,7 +10,7 @@ import webbrowser
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Callable, Protocol, Sequence, runtime_checkable
+from typing import Any, Callable, Collection, Protocol, Sequence, runtime_checkable
 
 from PyQt6.QtCore import QDateTime, QObject, QPoint, QSize, QTime, QTimer, Qt, pyqtSignal as Signal
 from PyQt6.QtGui import QColor, QImage, QTextCursor
@@ -121,7 +121,21 @@ from .collection_panel import CollectionsPanel
 from .upload import UposUploader
 from .cover_editor import RATIO_HOME, RATIO_WIDE, CoverEditorDialog, CoverLayout
 from .mention_edit import MentionTextEdit
-from .archive_picker import PICKER_PAGE_SIZE, ArchivePickerDialog
+from .archive_picker import (
+    PICKER_PAGE_SIZE,
+    REUSE_COPYRIGHT,
+    REUSE_DESC,
+    REUSE_DYNAMIC,
+    REUSE_PARTITION,
+    REUSE_SETTINGS,
+    REUSE_TAGS,
+    REUSE_TITLE,
+    REUSE_TOPIC,
+    ArchivePickerDialog,
+    ArchiveReuseDialog,
+    ReuseField,
+    preview_text,
+)
 from .staff_picker import StaffPickerDialog, StaffRow
 from .topic_picker import TopicPickerDialog
 from .session import CreatorSession
@@ -1776,32 +1790,10 @@ class BilibiliPublishPage(QWidget):
 
     # -- archive as template -------------------------------------------------
 
-    def _form_has_content(self) -> bool:
-        """Anything the user typed; titles the page filled in (template, file name) do not count."""
-
-        pinned = set(self.tag_editor.pinned_tags())
-        title = self.title_edit.text().strip()
-        filled = {self._auto_filled_title or ""} | {
-            part.path.stem[:TITLE_MAX_LENGTH] for part in self._parts if part.path is not None}
-        return bool(
-            (title and title not in filled)
-            or self.desc_edit.toPlainText().strip()
-            or self.dynamic_edit.text().strip()
-            or any(tag not in pinned for tag in self.tag_editor.tags())
-            or self._topic is not None
-        )
-
     def _use_archive_as_template(self, archive: ArchiveSummary) -> None:
-        """Start a new submission filled from ``archive``'s settings; videos and cover stay as they are."""
+        """Load ``archive`` and let the user tick which of its fields fill a new submission."""
 
         if self.is_busy() or not archive.editable_by(self._account_mid()):
-            return
-        if self._editing is None and self._form_has_content() and not ask_fluent_confirm(
-            self,
-            _t("用稿件「{title}」的标题、分区、标签、简介和发布设置替换当前填写的内容吗？已添加的视频和封面会保留。",
-               title=archive.title),
-            yes_text=_t("替换"),
-        ):
             return
         bvid = archive.bvid
         generation = self._state_generation
@@ -1819,7 +1811,7 @@ class BilibiliPublishPage(QWidget):
             restore()
             if self.is_busy():
                 return
-            self._apply_template(draft)
+            self._choose_reuse_fields(draft)
 
         def failed(message: str) -> None:
             if generation != self._state_generation:
@@ -1829,38 +1821,107 @@ class BilibiliPublishPage(QWidget):
 
         self._run(lambda _log: CreatorApi(self._session()).load_draft(bvid=bvid), done, failed)
 
-    def _apply_template(self, draft: ArchiveDraft) -> None:
+    def _choose_reuse_fields(self, draft: ArchiveDraft) -> None:
+        fields = self._reuse_fields(draft)
+        generation = self._state_generation
+        dialog = ArchiveReuseDialog(self, title=draft.title, fields=fields,
+                                    skipped=set(self._prefs.reuse_skipped_fields))
+        chosen = dialog.selected_fields if dialog.exec() else None
+        dialog.deleteLater()
+        if chosen is None or generation != self._state_generation or self.is_busy():
+            return
+        # Remember what was left unticked; fields this archive did not offer keep their last choice.
+        offered = {field.key for field in fields}
+        skipped = [key for key in self._prefs.reuse_skipped_fields if key not in offered]
+        skipped += [field.key for field in fields if field.key not in chosen]
+        if skipped != self._prefs.reuse_skipped_fields:
+            self._prefs.reuse_skipped_fields = skipped
+            self._save_prefs()
+        self._apply_template(draft, chosen)
+
+    def _reuse_fields(self, draft: ArchiveDraft) -> list[ReuseField]:
+        """The fields ``draft`` can fill in, with its values; empty ones are left out, as on the upload page."""
+
+        fields: list[ReuseField] = []
+
+        def add(key: str, label: str, value: str) -> None:
+            if value:
+                fields.append(ReuseField(key, _t(label), value))
+
+        add(REUSE_TITLE, "标题", draft.title)
+        if draft.copyright == COPYRIGHT_REPRINT:
+            copyright_text = " · ".join(part for part in (_t("转载"), draft.source) if part)
+        else:
+            copyright_text = " · ".join([_t("自制")] + ([_t("未经作者授权禁止转载")] if draft.no_reprint else []))
+        add(REUSE_COPYRIGHT, "类型", copyright_text)
+        add(REUSE_PARTITION, "分区", self._partition_text(draft))
+        add(REUSE_TAGS, "标签", " · ".join(draft.tags))
+        topic = self._topic_of(draft)
+        # An activity may well have ended since; only a plain topic carries over.
+        add(REUSE_TOPIC, "话题", f"#{topic.name}" if topic is not None and not topic.is_activity else "")
+        add(REUSE_DESC, "简介", preview_text(draft.desc))
+        add(REUSE_DYNAMIC, "粉丝动态", preview_text(draft.dynamic))
+        enabled = [name for name, on in (
+            ("Hi-Res 无损音质", draft.lossless_music), ("仅自己可见", draft.is_only_self),
+            ("关闭弹幕", draft.up_close_danmu), ("关闭评论", draft.up_close_reply),
+        ) if on]
+        add(REUSE_SETTINGS, "发布设置", " · ".join(_t(name) for name in enabled) or _t("均未开启"))
+        return fields
+
+    def _partition_text(self, draft: ArchiveDraft) -> str:
+        """The archive's partition as the form names it; empty when the form cannot select it."""
+
+        metadata = self._metadata
+        if metadata is None:
+            return ""
+        if self._human_mode():
+            human_type = int(draft.extra.get("human_type2") or 0)
+            return next((item.name for item in metadata.human_types if item.id == human_type), "")
+        partition = next((p for p in metadata.partitions if p.tid == draft.tid), None)
+        return f"{partition.parent_name} · {partition.name}" if partition is not None else ""
+
+    def _apply_template(self, draft: ArchiveDraft, fields: Collection[str]) -> None:
+        """Fill the form's ``fields`` from ``draft``; the rest of the form stays as it is."""
+
+        fields = set(fields)
         if self._editing is not None:
             self._clear_form()  # the edited archive's own videos are not this submission's
-        self._auto_filled_title = None
-        self.title_edit.setText(draft.title)
-        self._pending_tid = draft.tid
-        self._pending_human_type = int(draft.extra.get("human_type2") or 0)
-        self._restoring_partition = True
-        try:
-            self._select_partition(draft.tid)
-        finally:
-            self._restoring_partition = False
-        self.tag_editor.set_tags(draft.tags)
-        self._suggested_tags = []
-        self._render_suggested_tags()
-        self.desc_edit.remember_mentions(draft.mentions)
-        self.desc_edit.setPlainText(draft.desc)
-        if self._prefs.remember_mentions(draft.mentions):
-            self._save_prefs()
-        # An activity may well have ended since; a plain topic carries over.
-        topic = self._topic_of(draft)
-        self._set_topic(topic if topic is not None and not topic.is_activity else None)
-        self.dynamic_edit.setText(draft.dynamic)
-        self._set_copyright(draft.copyright)
-        self.source_edit.setText(draft.source)
-        self.no_reprint_switch.setChecked(bool(draft.no_reprint))
-        self.lossless_switch.setChecked(bool(draft.lossless_music))
-        self.only_self_switch.setChecked(bool(draft.is_only_self))
-        for switch, value in ((self.close_reply_switch, draft.up_close_reply),
-                              (self.close_danmu_switch, draft.up_close_danmu)):
-            if value is not None:
-                switch.setChecked(bool(value))
+        if REUSE_TITLE in fields:
+            self._auto_filled_title = None
+            self.title_edit.setText(draft.title)
+        if REUSE_COPYRIGHT in fields:
+            self._set_copyright(draft.copyright)
+            self.source_edit.setText(draft.source)
+            self.no_reprint_switch.setChecked(bool(draft.no_reprint))
+        if REUSE_PARTITION in fields:
+            self._pending_tid = draft.tid
+            self._pending_human_type = int(draft.extra.get("human_type2") or 0)
+            self._restoring_partition = True
+            try:
+                self._select_partition(draft.tid)
+            finally:
+                self._restoring_partition = False
+        if REUSE_TAGS in fields:
+            self.tag_editor.set_tags(draft.tags)
+            self._suggested_tags = []
+            self._render_suggested_tags()
+        if REUSE_TOPIC in fields:
+            topic = self._topic_of(draft)
+            self._set_topic(topic if topic is not None and not topic.is_activity else None)
+        if REUSE_DESC in fields:
+            self.desc_edit.remember_mentions(draft.mentions)
+            self.desc_edit.setPlainText(draft.desc)
+            if self._prefs.remember_mentions(draft.mentions):
+                self._save_prefs()
+        if REUSE_DYNAMIC in fields:
+            self.dynamic_edit.setText(draft.dynamic)
+        if REUSE_SETTINGS in fields:
+            self.lossless_switch.setChecked(bool(draft.lossless_music))
+            self.only_self_switch.setChecked(bool(draft.is_only_self))
+            for switch, value in ((self.close_reply_switch, draft.up_close_reply),
+                                  (self.close_danmu_switch, draft.up_close_danmu)):
+                if value is not None:
+                    switch.setChecked(bool(value))
         self._set_status("已填入稿件「{title}」的设置，添加视频后即可投稿。", tone="info", title=draft.title)
         self._show_compose()
         self._compose_scroll.verticalScrollBar().setValue(0)

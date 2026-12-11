@@ -160,6 +160,14 @@ class DescTemplate:
                    desc=desc, dynamic=dynamic, mentions=_clean_mentions(raw.get("mentions")))
 
 
+def _clean_keys(raw: Any) -> list[str]:
+    """Distinct non-empty strings, in order; anything else is dropped."""
+
+    if not isinstance(raw, list):
+        return []
+    return list(dict.fromkeys(item for item in raw if isinstance(item, str) and item))
+
+
 # Which Bilibili account step 7 uses: its own sign-in, or the one step 1 (download) signed in.
 ACCOUNT_SOURCE_OWN = "own"
 ACCOUNT_SOURCE_DOWNLOAD = "download"
@@ -186,6 +194,8 @@ class PublishPreferences:
     # Before step 7 had an account of its own it always used step 1's; keep that until
     # the user signs in here or picks the account themselves.
     account_source: str = ACCOUNT_SOURCE_DOWNLOAD
+    # 「复用历史稿件」 fields the user left unticked last time; the rest start ticked.
+    reuse_skipped_fields: list[str] = field(default_factory=list)
 
     def remember_mentions(self, mentions: dict[str, str]) -> bool:
         """Add ``mentions`` as the most recent; True when anything changed."""
@@ -220,6 +230,7 @@ class PublishPreferences:
         self.known_mentions = _clean_mentions(self.known_mentions)
         if self.account_source not in ACCOUNT_SOURCES:
             self.account_source = ACCOUNT_SOURCE_DOWNLOAD
+        self.reuse_skipped_fields = _clean_keys(self.reuse_skipped_fields)
         title_ids = {item.id for item in self.title_templates}
         if self.default_title_template_id not in title_ids:
             self.default_title_template_id = self.title_templates[0].id if self.title_templates else ""
@@ -241,6 +252,7 @@ class PublishPreferences:
             "cover_synced": bool(self.cover_synced),
             "known_mentions": dict(self.known_mentions),
             "account_source": self.account_source,
+            "reuse_skipped_fields": list(self.reuse_skipped_fields),
         }
 
     @classmethod
@@ -279,6 +291,7 @@ class PublishPreferences:
             cover_synced=bool(raw.get("cover_synced", True)),
             known_mentions=_clean_mentions(raw.get("known_mentions")),
             account_source=str(raw.get("account_source") or ACCOUNT_SOURCE_DOWNLOAD),
+            reuse_skipped_fields=_clean_keys(raw.get("reuse_skipped_fields")),
         )
         prefs.normalize()
         return prefs

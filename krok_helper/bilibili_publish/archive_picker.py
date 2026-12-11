@@ -2,16 +2,26 @@
 
 Like the upload page's entry of the same name. Lists your own archives newest first and
 loads the next page when the list is scrolled to its end; the filter box narrows the
-loaded ones by title.
+loaded ones by title. Once the archive is loaded, ``ArchiveReuseDialog`` lets the user
+tick which of its fields to fill in, as the upload page does.
 """
 
 from __future__ import annotations
 
-from typing import Any, Callable, Mapping, Sequence
+from dataclasses import dataclass
+from typing import Any, Callable, Collection, Mapping, Sequence
 
 from PyQt6.QtCore import QSize, Qt, QTimer
 from PyQt6.QtWidgets import QAbstractItemView, QFrame, QHBoxLayout, QListWidget, QListWidgetItem, QVBoxLayout, QWidget
-from qfluentwidgets import BodyLabel, CaptionLabel, PrimaryPushButton, PushButton, SearchLineEdit, SubtitleLabel
+from qfluentwidgets import (
+    BodyLabel,
+    CaptionLabel,
+    CheckBox,
+    PrimaryPushButton,
+    PushButton,
+    SearchLineEdit,
+    SubtitleLabel,
+)
 
 from krok_helper.qfluent_compat import ModelessDialog
 
@@ -21,6 +31,35 @@ from .widgets import ArchiveThumbnail, _t, caption, format_time, palette, themed
 PICKER_PAGE_SIZE = 30
 # Start loading the next page this close to the end of the list.
 LOAD_AHEAD_PX = 120
+
+# What 「复用历史稿件」 can fill in, in the order the form shows it. Stable keys: the
+# preferences remember the ones the user leaves unticked.
+REUSE_TITLE = "title"
+REUSE_COPYRIGHT = "copyright"
+REUSE_PARTITION = "partition"
+REUSE_TAGS = "tags"
+REUSE_TOPIC = "topic"
+REUSE_DESC = "desc"
+REUSE_DYNAMIC = "dynamic"
+REUSE_SETTINGS = "settings"
+REUSE_FIELDS = (REUSE_TITLE, REUSE_COPYRIGHT, REUSE_PARTITION, REUSE_TAGS, REUSE_TOPIC, REUSE_DESC,
+                REUSE_DYNAMIC, REUSE_SETTINGS)
+# How much of a long description or post the field list previews.
+REUSE_PREVIEW_CHARS = 120
+
+
+@dataclass(frozen=True)
+class ReuseField:
+    """One field the archive can fill in: its key, the form's name for it, and the archive's value."""
+
+    key: str
+    label: str
+    value: str
+
+
+def preview_text(text: str, limit: int = REUSE_PREVIEW_CHARS) -> str:
+    text = " ".join(line.strip() for line in text.splitlines() if line.strip())
+    return text if len(text) <= limit else text[:limit].rstrip() + "…"
 
 
 class _ArchiveItem(QWidget):
@@ -76,7 +115,7 @@ class ArchivePickerDialog(ModelessDialog):
         root.setContentsMargins(24, 20, 24, 20)
         root.setSpacing(10)
         root.addWidget(SubtitleLabel(self.windowTitle(), self))
-        root.addWidget(caption("用所选稿件的标题、分区、标签、简介和发布设置填写投稿；已添加的视频和封面会保留。", self))
+        root.addWidget(caption("选好稿件后，勾选要复用的标题、分区、标签、简介等内容；已添加的视频和封面会保留。", self))
         self.filter_edit = SearchLineEdit(self)
         self.filter_edit.setPlaceholderText(_t("按标题筛选已加载的稿件"))
         self.filter_edit.textChanged.connect(lambda _text: self._render())
@@ -244,4 +283,69 @@ class ArchivePickerDialog(ModelessDialog):
         if item is None:
             return
         self.result_archive = item.data(Qt.ItemDataRole.UserRole)
+        self.accept()
+
+
+class ArchiveReuseDialog(ModelessDialog):
+    """Tick which of a loaded archive's fields fill the submission form.
+
+    Every field starts ticked except those in ``skipped``. ``selected_fields`` holds the
+    ticked keys after ``exec()`` returns true.
+    """
+
+    def __init__(self, parent: QWidget, *, title: str, fields: Sequence[ReuseField],
+                 skipped: Collection[str] = ()) -> None:
+        super().__init__(parent.window())
+        self.setWindowTitle(_t("复用历史稿件"))
+        self.resize(520, 560)
+        self.selected_fields: tuple[str, ...] = ()
+        self.checks: dict[str, CheckBox] = {}
+
+        root = QVBoxLayout(self)
+        root.setContentsMargins(24, 20, 24, 20)
+        root.setSpacing(10)
+        root.addWidget(SubtitleLabel(self.windowTitle(), self))
+        heading = BodyLabel(_t("稿件「{title}」", title=title), self)
+        heading.setWordWrap(True)
+        root.addWidget(heading)
+        root.addWidget(caption("勾选的内容会替换当前填写的内容；已添加的视频和封面会保留。", self))
+
+        rows = QVBoxLayout()
+        rows.setSpacing(8)
+        for field in fields:
+            check = CheckBox(field.label, self)
+            check.setChecked(field.key not in skipped)
+            check.stateChanged.connect(lambda _state: self._sync_buttons())
+            self.checks[field.key] = check
+            rows.addWidget(check)
+            value = CaptionLabel(field.value, self)
+            value.setWordWrap(True)
+            value.setContentsMargins(29, 0, 0, 4)  # under the label, past the box
+            themed(value, lambda: f"color: {palette().text_hint}; background: transparent;")
+            rows.addWidget(value)
+        root.addLayout(rows)
+        root.addStretch(1)
+
+        buttons = QHBoxLayout()
+        buttons.addStretch(1)
+        self.ok_button = PrimaryPushButton(_t("填入"), self)
+        self.ok_button.clicked.connect(self._accept)
+        cancel = PushButton(_t("取消"), self)
+        cancel.clicked.connect(self.reject)
+        buttons.addWidget(self.ok_button)
+        buttons.addWidget(cancel)
+        root.addLayout(buttons)
+        self._sync_buttons()
+
+    def _ticked(self) -> tuple[str, ...]:
+        return tuple(key for key, check in self.checks.items() if check.isChecked())
+
+    def _sync_buttons(self) -> None:
+        self.ok_button.setEnabled(bool(self._ticked()))
+
+    def _accept(self) -> None:
+        ticked = self._ticked()
+        if not ticked:
+            return
+        self.selected_fields = ticked
         self.accept()
