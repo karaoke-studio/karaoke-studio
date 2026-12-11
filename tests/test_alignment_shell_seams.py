@@ -52,6 +52,23 @@ class _Toggle:
         return self._checked
 
 
+class _Combo:
+    """够用的下拉框替身：只认 itemData。"""
+
+    def __init__(self, *data: str) -> None:
+        self._data = list(data)
+        self._index = 0
+
+    def findData(self, value) -> int:  # noqa: N802
+        return self._data.index(value) if value in self._data else -1
+
+    def setCurrentIndex(self, index: int) -> None:  # noqa: N802
+        self._index = index
+
+    def currentData(self):  # noqa: N802
+        return self._data[self._index]
+
+
 def _page_host(settings: AppSettings) -> SimpleNamespace:
     return SimpleNamespace(
         _host=SimpleNamespace(settings=settings),
@@ -60,8 +77,12 @@ def _page_host(settings: AppSettings) -> SimpleNamespace:
         align_target_video_radio=_Toggle(),
         align_encode_hardware_radio=_Toggle(),
         align_encode_software_radio=_Toggle(),
-        align_force_1080p60_check=_Toggle(),
+        align_output_resolution_combo=_Combo("source", "720p", "1080p", "1440p", "2160p"),
+        align_output_frame_rate_combo=_Combo("source", "30", "60", "120"),
         align_use_video_audio_check=_Toggle(),
+        align_video_format_value="source",
+        align_video_quality_value=-1,
+        align_pad_color_value="black",
     )
 
 
@@ -151,12 +172,28 @@ class TestLoadAlignmentSettings:
         assert host.align_encode_software_radio.isChecked() == (mode == ENCODE_MODE_SOFTWARE)
 
     def test_boolean_preferences_reach_their_checkboxes(self) -> None:
-        host = _page_host(AppSettings(align_force_1080p60=True, align_export_use_video_audio=True))
+        host = _page_host(AppSettings(align_export_use_video_audio=True))
 
         AlignmentPage._load_alignment_settings(host)
 
-        assert host.align_force_1080p60_check.isChecked()
         assert host.align_use_video_audio_check.isChecked()
+
+    def test_output_spec_reaches_the_combos_and_encoding_values(self) -> None:
+        host = _page_host(AppSettings(
+            align_output_resolution="1440p",
+            align_output_frame_rate="120",
+            align_video_format="hevc",
+            align_video_quality=20,
+            align_pad_color="white",
+        ))
+
+        AlignmentPage._load_alignment_settings(host)
+
+        assert host.align_output_resolution_combo.currentData() == "1440p"
+        assert host.align_output_frame_rate_combo.currentData() == "120"
+        assert (host.align_video_format_value, host.align_video_quality_value, host.align_pad_color_value) == (
+            "hevc", 20, "white",
+        )
 
 
 class TestCollectAlignmentSettings:

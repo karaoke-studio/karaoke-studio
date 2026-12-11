@@ -328,13 +328,25 @@
       "GPU",
       "GPU"
     ],
-    "重编码1080p60": [
-      "Encode 1080p60",
-      "1080p60 に変換"
+    "输出：": [
+      "Output:",
+      "出力："
     ],
-    "保留源音轨": [
-      "Keep audio",
-      "元音声を保持"
+    "原分辨率": [
+      "Source size",
+      "元の解像度"
+    ],
+    "原帧率": [
+      "Source fps",
+      "元のフレームレート"
+    ],
+    "音轨：": [
+      "Audio:",
+      "音声："
+    ],
+    "保留字幕视频音轨": [
+      "Keep subtitle video audio",
+      "字幕動画の音声を保持"
     ],
     "原唱音源偏移": [
       "Vocal offset",
@@ -743,6 +755,54 @@
     "{media}: {duration}": [
       "{media}: {duration}",
       "{media}: {duration}"
+    ],
+    "对齐导出编码": [
+      "Export encoding",
+      "書き出しのエンコード"
+    ],
+    "视频格式": [
+      "Video format",
+      "映像形式"
+    ],
+    "跟随字幕视频": [
+      "Same as subtitle video",
+      "字幕動画に合わせる"
+    ],
+    "跟随字幕视频时沿用原视频的编码格式；硬编(GPU)只支持 H.264 和 H.265。": [
+      "Same as subtitle video keeps the original codec. GPU encoding supports H.264 and H.265 only.",
+      "「字幕動画に合わせる」では元の形式を使います。GPU エンコードは H.264 と H.265 のみ対応しています。"
+    ],
+    "质量值": [
+      "Quality",
+      "品質値"
+    ],
+    "自动": [
+      "Auto",
+      "自動"
+    ],
+    "数值越小越清晰，文件也越大。软编(CPU)对应 CRF，硬编(GPU)对应 QP；自动时 H.264 和硬编取 18，H.265 取 23。": [
+      "Lower values look sharper and make larger files. CPU encoding uses CRF and GPU encoding uses QP. Auto uses 18 for H.264 and GPU encoding, and 23 for H.265.",
+      "値が小さいほど高画質になり、ファイルも大きくなります。CPU エンコードは CRF、GPU エンコードは QP として使います。自動では H.264 と GPU エンコードが 18、H.265 が 23 です。"
+    ],
+    "补边颜色": [
+      "Border color",
+      "余白の色"
+    ],
+    "黑色": [
+      "Black",
+      "黒"
+    ],
+    "白色": [
+      "White",
+      "白"
+    ],
+    "输出分辨率与字幕视频比例不同时，空出的部分用这个颜色填充。放大不会让画面更清晰。": [
+      "Fills the empty area when the output size has a different aspect ratio. Upscaling doesn't add detail.",
+      "出力解像度と字幕動画の比率が異なるとき、空いた部分をこの色で埋めます。拡大しても画質は上がりません。"
+    ],
+    "恢复默认": [
+      "Restore defaults",
+      "既定値に戻す"
     ]
   }
 }

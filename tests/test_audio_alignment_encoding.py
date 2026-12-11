@@ -2,9 +2,14 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+
+from krok_helper.alignment.page import format_alignment_output_spec
 from krok_helper.audio_alignment import (
     ENCODE_MODE_HARDWARE,
     ENCODE_MODE_SOFTWARE,
+    AlignedVideoOutput,
+    WaveformData,
     _audio_encoding_options,
     _video_encoding_options,
     build_aligned_video_command,
@@ -101,3 +106,119 @@ def test_aligned_mp4_command_uses_aac_for_pcm_replacement_audio() -> None:
         "-b:a",
         "320k",
     ]
+
+
+def _option(options: list[str], flag: str) -> str:
+    return options[options.index(flag) + 1]
+
+
+@pytest.mark.parametrize(
+    ("source", "mode", "encoder", "flag", "value"),
+    [
+        ("h264", ENCODE_MODE_SOFTWARE, "libx264", "-crf", "18"),
+        ("hevc", ENCODE_MODE_SOFTWARE, "libx265", "-crf", "23"),
+        ("h264", ENCODE_MODE_HARDWARE, "h264_nvenc", "-qp", "18"),
+    ],
+)
+def test_auto_quality_keeps_the_previous_defaults(source, mode, encoder, flag, value) -> None:
+    options = _video_encoding_options({"codec_name": source}, mode)
+
+    assert _option(options, "-c:v") == encoder
+    assert _option(options, flag) == value
+
+
+@pytest.mark.parametrize(
+    ("mode", "video_format", "encoder", "flag"),
+    [
+        (ENCODE_MODE_SOFTWARE, "hevc", "libx265", "-crf"),
+        (ENCODE_MODE_SOFTWARE, "h264", "libx264", "-crf"),
+        (ENCODE_MODE_HARDWARE, "hevc", "hevc_nvenc", "-qp"),
+    ],
+)
+def test_explicit_format_and_quality_override_the_source(mode, video_format, encoder, flag) -> None:
+    options = _video_encoding_options(
+        {"codec_name": "vp9", "profile": "Profile 0"}, mode, video_format=video_format, quality=26,
+    )
+
+    assert _option(options, "-c:v") == encoder
+    assert _option(options, flag) == "26"
+    assert "-profile:v" not in options
+
+
+def test_h264_profile_is_copied_only_from_an_h264_source() -> None:
+    from_h264 = _video_encoding_options({"codec_name": "h264", "profile": "High"})
+    from_hevc = _video_encoding_options({"codec_name": "hevc", "profile": "Main 10"}, video_format="h264")
+
+    assert _option(from_h264, "-profile:v") == "high"
+    assert "-profile:v" not in from_hevc
+
+
+def test_output_spec_normalizes_unknown_values() -> None:
+    output = AlignedVideoOutput(resolution="999p", frame_rate="75", video_format="av1", quality=60, pad_color="pink")
+
+    assert output == AlignedVideoOutput()
+
+
+_SOURCE_PAYLOAD = {
+    "streams": [
+        {"codec_type": "video", "codec_name": "h264", "avg_frame_rate": "30000/1001", "pix_fmt": "yuv420p"},
+        {"codec_type": "audio", "codec_name": "aac"},
+    ]
+}
+
+
+def _filter_graph(output: AlignedVideoOutput) -> str:
+    command = build_aligned_video_command(
+        "ffmpeg", Path("subtitle.mp4"), Path("voice.wav"), Path("aligned.mp4"), 0,
+        source_payload=_SOURCE_PAYLOAD, audio_payload=_SOURCE_PAYLOAD, output=output,
+    )
+    return command[command.index("-filter_complex") + 1], command
+
+
+def test_source_output_keeps_size_and_frame_rate() -> None:
+    graph, command = _filter_graph(AlignedVideoOutput())
+
+    assert "scale=" not in graph and "pad=" not in graph
+    assert "fps=fps=30000/1001" in graph
+    assert _option(command, "-r") == "30000/1001"
+
+
+def test_resolution_and_frame_rate_are_independent() -> None:
+    graph, command = _filter_graph(AlignedVideoOutput(resolution="2160p", frame_rate="120", pad_color="white"))
+
+    assert "scale=3840:2160:force_original_aspect_ratio=decrease" in graph
+    assert "pad=3840:2160:(ow-iw)/2:(oh-ih)/2:color=white" in graph
+    assert "fps=fps=120" in graph
+    assert _option(command, "-r") == "120"
+
+    graph, _ = _filter_graph(AlignedVideoOutput(frame_rate="60"))
+    assert "scale=" not in graph and "fps=fps=60" in graph
+
+
+def test_previous_1080p60_switch_builds_the_same_filter() -> None:
+    graph, _ = _filter_graph(AlignedVideoOutput(resolution="1080p", frame_rate="60"))
+
+    assert graph.startswith(
+        "[0:v:0]setpts=PTS-STARTPTS,scale=1920:1080:force_original_aspect_ratio=decrease,"
+        "pad=1920:1080:(ow-iw)/2:(oh-ih)/2:color=black,fps=fps=60[v]"
+    )
+
+
+def _waveform(**video) -> WaveformData:
+    return WaveformData(path=Path("subtitle.mp4"), duration=1.0, peaks_per_second=80, peaks=[], **video)
+
+
+def test_export_summary_shows_source_and_target() -> None:
+    source = _waveform(video_width=1280, video_height=720, video_fps=30000 / 1001, video_codec="h264")
+
+    assert format_alignment_output_spec(source, AlignedVideoOutput(resolution="1080p", frame_rate="60")) == (
+        "1280×720 · 29.97 fps → 1920×1080 · 60 fps · H.264"
+    )
+    assert format_alignment_output_spec(source, AlignedVideoOutput(video_format="hevc")) == (
+        "1280×720 · 29.97 fps · H.265"
+    )
+
+
+def test_export_summary_is_hidden_without_video_geometry() -> None:
+    assert format_alignment_output_spec(None, AlignedVideoOutput()) == ""
+    assert format_alignment_output_spec(_waveform(), AlignedVideoOutput(resolution="1080p")) == ""

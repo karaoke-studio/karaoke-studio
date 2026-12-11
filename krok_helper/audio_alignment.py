@@ -26,9 +26,28 @@ ENCODE_MODE_HARDWARE = "hardware"
 LEAD_FILL_BLACK = "black"
 LEAD_FILL_WHITE = "white"
 LEAD_FILL_FREEZE = "freeze"
-FORCED_OUTPUT_WIDTH = 1920
-FORCED_OUTPUT_HEIGHT = 1080
-FORCED_OUTPUT_FPS = "60"
+# 对齐视频的输出规格。「保持原样」以外的分辨率一律是 16:9 画布：等比缩放完整
+# 放入，余下补边（与字幕渲染背景的 contain 语义一致），不做裁切。
+OUTPUT_SOURCE = "source"
+OUTPUT_RESOLUTIONS: dict[str, tuple[int, int]] = {
+    "720p": (1280, 720),
+    "1080p": (1920, 1080),
+    "1440p": (2560, 1440),
+    "2160p": (3840, 2160),
+}
+OUTPUT_FRAME_RATES = ("30", "60", "120")
+VIDEO_FORMAT_H264 = "h264"
+VIDEO_FORMAT_HEVC = "hevc"
+VIDEO_FORMATS = (VIDEO_FORMAT_H264, VIDEO_FORMAT_HEVC)
+VIDEO_FORMAT_LABELS = {VIDEO_FORMAT_H264: "H.264", VIDEO_FORMAT_HEVC: "H.265"}
+# -1 表示按编码器取默认质量值：libx264 / NVENC 为 18，libx265 为 23。
+VIDEO_QUALITY_AUTO = -1
+VIDEO_QUALITY_MAX = 51
+DEFAULT_SOFTWARE_QUALITY = {"libx264": 18, "libx265": 23}
+DEFAULT_HARDWARE_QUALITY = 18
+PAD_COLOR_BLACK = "black"
+PAD_COLOR_WHITE = "white"
+PAD_COLORS = (PAD_COLOR_BLACK, PAD_COLOR_WHITE)
 COMMON_VIDEO_ENCODERS = {
     "h264": "libx264",
     "hevc": "libx265",
@@ -77,12 +96,49 @@ def _lead_fill_label(mode: str) -> str:
     return "前黑"
 
 
+@dataclass(frozen=True)
+class AlignedVideoOutput:
+    """对齐视频的输出规格与编码参数；非法值一律退回「保持原样 / 自动」。"""
+
+    resolution: str = OUTPUT_SOURCE
+    frame_rate: str = OUTPUT_SOURCE
+    video_format: str = OUTPUT_SOURCE
+    quality: int = VIDEO_QUALITY_AUTO
+    pad_color: str = PAD_COLOR_BLACK
+
+    def __post_init__(self) -> None:
+        if self.resolution not in OUTPUT_RESOLUTIONS:
+            object.__setattr__(self, "resolution", OUTPUT_SOURCE)
+        if self.frame_rate not in OUTPUT_FRAME_RATES:
+            object.__setattr__(self, "frame_rate", OUTPUT_SOURCE)
+        if self.video_format not in VIDEO_FORMATS:
+            object.__setattr__(self, "video_format", OUTPUT_SOURCE)
+        try:
+            quality = int(self.quality)
+        except (TypeError, ValueError):
+            quality = VIDEO_QUALITY_AUTO
+        if not 0 <= quality <= VIDEO_QUALITY_MAX:
+            quality = VIDEO_QUALITY_AUTO
+        object.__setattr__(self, "quality", quality)
+        if self.pad_color not in PAD_COLORS:
+            object.__setattr__(self, "pad_color", PAD_COLOR_BLACK)
+
+    @property
+    def canvas_size(self) -> tuple[int, int] | None:
+        return OUTPUT_RESOLUTIONS.get(self.resolution)
+
+
 @dataclass
 class WaveformData:
     path: Path
     duration: float
     peaks_per_second: int
     peaks: list[float]
+    # 只有带视频流的素材才有值；对齐页用它在导出卡上写「源规格 → 输出规格」。
+    video_width: int | None = None
+    video_height: int | None = None
+    video_fps: float | None = None
+    video_codec: str | None = None
 
 
 @dataclass
@@ -275,9 +331,23 @@ def _channel_layout(audio_stream: dict) -> str:
     return f"{channels}c"
 
 
-def _video_encoding_options(video_stream: dict, encode_mode: str = ENCODE_MODE_SOFTWARE) -> list[str]:
-    video_codec = str(video_stream.get("codec_name") or "h264")
+def _target_video_codec(video_stream: dict, video_format: str = OUTPUT_SOURCE) -> str:
+    if video_format in VIDEO_FORMATS:
+        return video_format
+    return str(video_stream.get("codec_name") or "h264")
+
+
+def _video_encoding_options(
+    video_stream: dict,
+    encode_mode: str = ENCODE_MODE_SOFTWARE,
+    *,
+    video_format: str = OUTPUT_SOURCE,
+    quality: int = VIDEO_QUALITY_AUTO,
+) -> list[str]:
+    source_codec = str(video_stream.get("codec_name") or "h264")
+    video_codec = _target_video_codec(video_stream, video_format)
     if encode_mode == ENCODE_MODE_HARDWARE:
+        qp = quality if quality >= 0 else DEFAULT_HARDWARE_QUALITY
         return [
             "-c:v",
             NVENC_VIDEO_ENCODERS.get(video_codec, "h264_nvenc"),
@@ -286,21 +356,31 @@ def _video_encoding_options(video_stream: dict, encode_mode: str = ENCODE_MODE_S
             "-rc",
             "constqp",
             "-qp",
-            "18",
+            str(qp),
         ]
 
     video_encoder = COMMON_VIDEO_ENCODERS.get(video_codec, "libx264")
     options = ["-c:v", video_encoder]
 
     if video_encoder == "libx264":
-        profile = str(video_stream.get("profile") or "").strip().lower()
+        # 源的 profile 只对同为 H.264 的源有意义：H.265 的 "Main 10"、VP9 的
+        # "Profile 0" 交给 libx264 会直接报错。
+        profile = str(video_stream.get("profile") or "").strip().lower() if source_codec == "h264" else ""
         if profile and "baseline" not in profile:
             options.extend(["-profile:v", profile.replace(" ", "")])
-        options.extend(["-preset", "veryfast", "-crf", "18"])
-    elif video_encoder == "libx265":
-        options.extend(["-preset", "veryfast", "-crf", "23"])
+    if video_encoder in DEFAULT_SOFTWARE_QUALITY:
+        crf = quality if quality >= 0 else DEFAULT_SOFTWARE_QUALITY[video_encoder]
+        options.extend(["-preset", "veryfast", "-crf", str(crf)])
 
     return options
+
+
+def describe_output_spec(output: AlignedVideoOutput) -> tuple[str, str]:
+    """把输出规格写成 ``("1920×1080", "60")``；保持原样的那一项为空串。"""
+    size = output.canvas_size
+    size_text = f"{size[0]}×{size[1]}" if size is not None else ""
+    fps_text = output.frame_rate if output.frame_rate in OUTPUT_FRAME_RATES else ""
+    return size_text, fps_text
 
 
 def _is_lossless_audio_codec(audio_codec: str) -> bool:
@@ -535,6 +615,10 @@ def extract_waveform(
         duration=duration,
         peaks_per_second=WAVEFORM_PEAKS_PER_SECOND,
         peaks=peaks,
+        video_width=info.video_width,
+        video_height=info.video_height,
+        video_fps=info.video_fps,
+        video_codec=info.video_codec,
     )
 
 
@@ -694,11 +778,12 @@ def export_aligned_video_v2(
     on_process_started: Callable[[subprocess.Popen | None], None] | None = None,
     encode_mode: str = ENCODE_MODE_SOFTWARE,
     lead_fill_color: str = LEAD_FILL_BLACK,
-    force_1080p60: bool = False,
+    output: AlignedVideoOutput | None = None,
     output_duration_seconds: float | None = None,
     use_source_video_audio: bool = False,
 ) -> Path:
     _raise_if_export_cancelled(should_cancel)
+    output = output or AlignedVideoOutput()
     if encode_mode not in {ENCODE_MODE_SOFTWARE, ENCODE_MODE_HARDWARE}:
         encode_mode = ENCODE_MODE_SOFTWARE
 
@@ -735,8 +820,14 @@ def export_aligned_video_v2(
             "Lead-in fill mode: {mode}",
             mode=SourceMessage(_lead_fill_label(lead_fill_color)),
         ))
-    if force_1080p60:
-        logger(SourceMessage("视频输出: 强制重编码为 1920x1080 / 60fps"))
+    size_text, fps_text = describe_output_spec(output)
+    if size_text:
+        logger(SourceMessage(
+            "视频输出: 缩放到 {size}，比例不同时补{pad}",
+            size=size_text, pad=SourceMessage("黑边" if output.pad_color == PAD_COLOR_BLACK else "白边"),
+        ))
+    if fps_text:
+        logger(SourceMessage("视频输出: 帧率转换为 {fps} fps", fps=fps_text))
     if output_duration_seconds is not None:
         logger(SourceMessage(
             "视频尾部裁剪: 输出时长限制为 {output_duration_seconds:.3f}s",
@@ -753,8 +844,10 @@ def export_aligned_video_v2(
         logger(SourceMessage("处理方式: 不改时间轴，直接重编码导出视频"))
 
     video_stream = _first_video_stream(source_payload)
-    video_codec = str(video_stream.get("codec_name") or "h264")
-    frame_rate = _parse_fraction(video_stream.get("avg_frame_rate") or video_stream.get("r_frame_rate"))
+    video_codec = _target_video_codec(video_stream, output.video_format)
+    frame_rate = output.frame_rate if output.frame_rate in OUTPUT_FRAME_RATES else _parse_fraction(
+        video_stream.get("avg_frame_rate") or video_stream.get("r_frame_rate")
+    )
     audio_streams = _audio_streams(audio_payload)
     source_video_audio_streams = _audio_streams(source_payload)
     output_audio_streams = source_video_audio_streams if use_source_video_audio else audio_streams
@@ -776,7 +869,7 @@ def export_aligned_video_v2(
         audio_payload=audio_payload,
         encode_mode=encode_mode,
         lead_fill_color=lead_fill_color,
-        force_1080p60=force_1080p60,
+        output=output,
         output_duration_seconds=output_duration_seconds,
         use_source_video_audio=use_source_video_audio,
     )
@@ -800,7 +893,7 @@ def export_aligned_video_v2(
                 audio_payload=audio_payload,
                 encode_mode=ENCODE_MODE_SOFTWARE,
                 lead_fill_color=lead_fill_color,
-                force_1080p60=force_1080p60,
+                output=output,
                 output_duration_seconds=output_duration_seconds,
                 use_source_video_audio=use_source_video_audio,
             )
@@ -947,10 +1040,11 @@ def build_aligned_video_command(
     audio_payload: dict | None = None,
     encode_mode: str = ENCODE_MODE_SOFTWARE,
     lead_fill_color: str = LEAD_FILL_BLACK,
-    force_1080p60: bool = False,
+    output: AlignedVideoOutput | None = None,
     output_duration_seconds: float | None = None,
     use_source_video_audio: bool = False,
 ) -> list[str]:
+    output = output or AlignedVideoOutput()
     command = [
         ffmpeg_path,
         "-y",
@@ -966,7 +1060,7 @@ def build_aligned_video_command(
     audio_streams = _audio_streams(audio_source_payload) if audio_source_payload is not None else []
     first_audio_stream = audio_streams[0] if audio_streams else {}
     frame_rate = _parse_fraction(video_stream.get("avg_frame_rate") or video_stream.get("r_frame_rate"))
-    target_frame_rate = FORCED_OUTPUT_FPS if force_1080p60 else frame_rate
+    target_frame_rate = output.frame_rate if output.frame_rate in OUTPUT_FRAME_RATES else frame_rate
     pixel_format = str(video_stream.get("pix_fmt") or "yuv420p")
 
     subtitle_input_index = 0
@@ -998,10 +1092,12 @@ def build_aligned_video_command(
     if not use_source_video_audio:
         command.extend(["-i", str(audio_path)])
 
-    if force_1080p60:
+    canvas = output.canvas_size
+    if canvas is not None:
+        width, height = canvas
         video_filter += (
-            f",scale={FORCED_OUTPUT_WIDTH}:{FORCED_OUTPUT_HEIGHT}:force_original_aspect_ratio=decrease,"
-            f"pad={FORCED_OUTPUT_WIDTH}:{FORCED_OUTPUT_HEIGHT}:(ow-iw)/2:(oh-ih)/2:color=black"
+            f",scale={width}:{height}:force_original_aspect_ratio=decrease,"
+            f"pad={width}:{height}:(ow-iw)/2:(oh-ih)/2:color={output.pad_color}"
         )
     video_filter += f",fps=fps={target_frame_rate}[v]"
     filters = [video_filter]
@@ -1040,7 +1136,9 @@ def build_aligned_video_command(
             "0",
         ]
     )
-    command.extend(_video_encoding_options(video_stream, encode_mode))
+    command.extend(_video_encoding_options(
+        video_stream, encode_mode, video_format=output.video_format, quality=output.quality,
+    ))
     command.extend(["-pix_fmt", pixel_format, "-r", target_frame_rate])
     command.extend(_audio_encoding_options(first_audio_stream, output_path=output_path))
     command.extend(["-c:s", "copy", "-c:d", "copy", "-c:t", "copy", str(output_path)])
@@ -1059,7 +1157,7 @@ def export_aligned_video(
     on_process_started: Callable[[subprocess.Popen | None], None] | None = None,
     encode_mode: str = ENCODE_MODE_SOFTWARE,
     lead_fill_color: str = LEAD_FILL_BLACK,
-    force_1080p60: bool = False,
+    output: AlignedVideoOutput | None = None,
     output_duration_seconds: float | None = None,
     use_source_video_audio: bool = False,
 ) -> Path:
@@ -1074,7 +1172,7 @@ def export_aligned_video(
         on_process_started=on_process_started,
         encode_mode=encode_mode,
         lead_fill_color=lead_fill_color,
-        force_1080p60=force_1080p60,
+        output=output,
         output_duration_seconds=output_duration_seconds,
         use_source_video_audio=use_source_video_audio,
     )

@@ -157,6 +157,7 @@ def probe_media(ffprobe_path: str, media_path: Path) -> MediaInfo:
     video_width = None
     video_height = None
     video_fps = None
+    video_codec = None
     video_field_order = None
     video_color_space = None
     video_color_range = None
@@ -168,6 +169,7 @@ def probe_media(ffprobe_path: str, media_path: Path) -> MediaInfo:
             video_width = int(width_raw)
         if height_raw not in (None, "N/A", ""):
             video_height = int(height_raw)
+        video_codec = str(first_video.get("codec_name") or "").strip().lower() or None
         video_color_space = _color_tag(first_video.get("color_space"))
         video_color_range = _color_tag(first_video.get("color_range"))
         field_order_raw = first_video.get("field_order")
@@ -205,6 +207,7 @@ def probe_media(ffprobe_path: str, media_path: Path) -> MediaInfo:
         video_width=video_width,
         video_height=video_height,
         video_fps=video_fps,
+        video_codec=video_codec,
         video_field_order=video_field_order,
         video_color_space=video_color_space,
         video_color_range=video_color_range,

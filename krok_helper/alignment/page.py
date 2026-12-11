@@ -39,6 +39,7 @@ from PyQt6.QtWidgets import (
 from qfluentwidgets import (
     BodyLabel,
     CheckBox as QCheckBox,
+    ComboBox,
     FluentIcon as FIF,
     PlainTextEdit as QPlainTextEdit,
     PrimaryPushButton,
@@ -51,7 +52,7 @@ from qfluentwidgets import (
 )
 
 from krok_helper.alignment.text import bind_text, text as _t
-from krok_helper.localization import localized_processing_message, refresh_bound_text
+from krok_helper.localization import add_choice, localized_processing_message, refresh_bound_text
 from krok_helper.qfluent_compat import show_fluent_error, show_fluent_info
 from krok_helper.project_folder import current_project_folder
 from krok_helper.alignment import export_naming
@@ -66,6 +67,13 @@ from krok_helper.audio_alignment import (
     LEAD_FILL_BLACK,
     LEAD_FILL_FREEZE,
     LEAD_FILL_WHITE,
+    OUTPUT_FRAME_RATES,
+    OUTPUT_RESOLUTIONS,
+    OUTPUT_SOURCE,
+    PAD_COLOR_BLACK,
+    VIDEO_FORMAT_LABELS,
+    VIDEO_QUALITY_AUTO,
+    AlignedVideoOutput,
     AlignmentPreviewProcess,
     AutoAlignResult,
     WaveformData,
@@ -99,6 +107,37 @@ from krok_helper.workflow import WORKFLOW_WAVEFORM_ALIGN
 ALIGNMENT_OUTPUT_KEY = "alignment"
 
 __all__ = ["AlignmentHost", "AlignmentPage"]
+
+
+def _format_fps(fps: float) -> str:
+    return f"{fps:.3f}".rstrip("0").rstrip(".")
+
+
+def format_alignment_output_spec(source: WaveformData | None, output: AlignedVideoOutput) -> str:
+    """导出卡上的「1280×720 · 29.97 fps → 1920×1080 · 60 fps · H.264」。
+
+    源规格未知（还没生成波形、素材没有视频流）时返回空串，导出卡不显示这一行。
+    输出与源完全一致时只写一份规格。
+    """
+    if source is None or not source.video_width or not source.video_height:
+        return ""
+    source_size = f"{source.video_width}×{source.video_height}"
+    source_fps = _format_fps(source.video_fps) if source.video_fps else ""
+    canvas = output.canvas_size
+    target_size = f"{canvas[0]}×{canvas[1]}" if canvas is not None else source_size
+    target_fps = output.frame_rate if output.frame_rate != OUTPUT_SOURCE else source_fps
+    codec = output.video_format if output.video_format != OUTPUT_SOURCE else (source.video_codec or "")
+    codec_label = VIDEO_FORMAT_LABELS.get(codec, codec.upper())
+
+    def spec(size: str, fps: str) -> str:
+        return f"{size} · {fps} fps" if fps else size
+
+    before = spec(source_size, source_fps)
+    after = spec(target_size, target_fps)
+    parts = [after] if after == before else [f"{before} → {after}"]
+    if codec_label:
+        parts.append(codec_label)
+    return " · ".join(parts)
 
 
 @runtime_checkable
@@ -258,6 +297,16 @@ class AlignmentPage(QWidget):
     def output_dir_settings(self) -> tuple[str, str]:
         return self.align_output_dir_mode_value, self.align_output_custom_dir_text
 
+    def video_encoding_settings(self) -> tuple[str, int, str]:
+        return self.align_video_format_value, self.align_video_quality_value, self.align_pad_color_value
+
+    def set_video_encoding_settings(self, video_format: str, quality: int, pad_color: str) -> None:
+        normalized = AlignedVideoOutput(video_format=video_format, quality=quality, pad_color=pad_color)
+        self.align_video_format_value = normalized.video_format
+        self.align_video_quality_value = normalized.quality
+        self.align_pad_color_value = normalized.pad_color
+        self._refresh_alignment_export_panels()
+
     def current_video_path(self):
         zone = getattr(self, "align_video_zone", None)
         return getattr(zone, "path", None)
@@ -409,6 +458,10 @@ class AlignmentPage(QWidget):
         self.align_audio_name_template_value = DEFAULT_ALIGNED_AUDIO_NAME_TEMPLATE
         self.align_output_dir_mode_value = ALIGN_OUTPUT_DIR_SOURCE_VIDEO
         self.align_output_custom_dir_text = ""
+        #: 编码细节归「波形对齐设置」对话框；侧栏只放分辨率与帧率两个下拉框。
+        self.align_video_format_value = OUTPUT_SOURCE
+        self.align_video_quality_value = VIDEO_QUALITY_AUTO
+        self.align_pad_color_value = PAD_COLOR_BLACK
         self._align_lead_fill_selection = LEAD_FILL_BLACK
         self._align_encode_selection = (
             self._host.settings.align_encode_mode
@@ -1147,23 +1200,40 @@ class AlignmentPage(QWidget):
         encode_row.addWidget(self.align_encode_row_widget, 1)
         video_layout.addLayout(encode_row)
 
-        option_row = QHBoxLayout()
-        option_row.setContentsMargins(0, 0, 0, 0)
-        option_row.setSpacing(14)
-        self.align_force_1080p60_check = bind_text(QCheckBox(), "重编码1080p60")
-        self.align_use_video_audio_check = bind_text(QCheckBox(), "保留源音轨")
-        self.chk_reencode = self.align_force_1080p60_check
+        # 输出规格：分辨率与帧率分成两个下拉框，避免「1080p60」这类组合项越加越多。
+        # 编码格式、质量值、补边颜色不常改，放在「波形对齐设置」对话框里。
+        output_row = QHBoxLayout()
+        output_row.setContentsMargins(0, 0, 0, 0)
+        output_row.setSpacing(8)
+        output_row.addWidget(bind_text(BodyLabel(), "输出："))
+        self.align_output_resolution_combo = ComboBox()
+        add_choice(self.align_output_resolution_combo, "Alignment", "原分辨率", userData=OUTPUT_SOURCE)
+        for key in OUTPUT_RESOLUTIONS:
+            self.align_output_resolution_combo.addItem("4K" if key == "2160p" else key, userData=key)
+        self.align_output_frame_rate_combo = ComboBox()
+        add_choice(self.align_output_frame_rate_combo, "Alignment", "原帧率", userData=OUTPUT_SOURCE)
+        for key in OUTPUT_FRAME_RATES:
+            self.align_output_frame_rate_combo.addItem(f"{key} fps", userData=key)
+        for combo in (self.align_output_resolution_combo, self.align_output_frame_rate_combo):
+            combo.setMinimumWidth(0)
+            combo.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+            combo.currentIndexChanged.connect(self._handle_alignment_output_changed)
+            output_row.addWidget(combo, 1)
+        video_layout.addLayout(output_row)
+
+        audio_row = QHBoxLayout()
+        audio_row.setContentsMargins(0, 0, 0, 0)
+        audio_row.setSpacing(14)
+        audio_row.addWidget(bind_text(BodyLabel(), "音轨："))
+        self.align_use_video_audio_check = bind_text(QCheckBox(), "保留字幕视频音轨")
         self.chk_keep_audio = self.align_use_video_audio_check
-        self.align_force_1080p60_card = self.align_force_1080p60_check
         self.align_use_video_audio_card = self.align_use_video_audio_check
         self.align_encode_software_card = self.align_encode_software_radio
         self.align_encode_hardware_card = self.align_encode_hardware_radio
-        self.align_force_1080p60_check.toggled.connect(self._persist_alignment_preferences)
         self.align_use_video_audio_check.toggled.connect(self._persist_alignment_preferences)
-        option_row.addWidget(self.align_force_1080p60_check)
-        option_row.addWidget(self.align_use_video_audio_check)
-        option_row.addStretch(1)
-        video_layout.addLayout(option_row)
+        audio_row.addWidget(self.align_use_video_audio_check)
+        audio_row.addStretch(1)
+        video_layout.addLayout(audio_row)
         control_layout.addWidget(self.align_video_options_widget)
 
         self.align_audio_offset_widget = QFrame()
@@ -1234,8 +1304,15 @@ class AlignmentPage(QWidget):
         self.align_export_origin_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         from krok_helper.theme_workbench import palette as _wb_pal, themed as _wb_th
         _wb_th(self.align_export_origin_label, lambda: f"color: {_wb_pal().text_secondary}; background: transparent; border: 0;")
+        # 「源规格 → 输出规格」一行：侧栏不必再写说明，导出前就能看到成品是什么。
+        self.align_export_spec_label = BodyLabel("")
+        self.align_export_spec_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.align_export_spec_label.setWordWrap(True)
+        _wb_th(self.align_export_spec_label, lambda: f"color: {_wb_pal().text_secondary}; background: transparent; border: 0;")
+        self.align_export_spec_label.hide()
         export_layout.addWidget(self.align_export_duration_label)
         export_layout.addWidget(self.align_export_origin_label)
+        export_layout.addWidget(self.align_export_spec_label)
         self.align_mode_export_button = PrimaryPushButton(_t("导出对齐视频  Ctrl+S"))
         self.align_mode_export_button.setFont(build_app_ui_font(point_size=11, bold=True))
         self.align_mode_export_button.setMinimumHeight(46)
@@ -1549,8 +1626,35 @@ class AlignmentPage(QWidget):
                     ' font-weight: 500; background: transparent; border: 0;'
                 )
                 self.align_export_origin_label.setText(_t("(原始 {original})", original=origin_text))
+            self._refresh_alignment_export_spec(video_waveform if is_video_target else None)
             self._sync_alignment_export_buttons()
             self._apply_alignment_mode_styles()
+
+    def _refresh_alignment_export_spec(self, video_waveform: WaveformData | None) -> None:
+        label = getattr(self, "align_export_spec_label", None)
+        if label is None:
+            return
+        text = format_alignment_output_spec(video_waveform, self._current_alignment_output())
+        label.setText(text)
+        label.setVisible(bool(text))
+
+    def _current_alignment_output(self) -> AlignedVideoOutput:
+        resolution = OUTPUT_SOURCE
+        frame_rate = OUTPUT_SOURCE
+        if hasattr(self, "align_output_resolution_combo"):
+            resolution = self.align_output_resolution_combo.currentData() or OUTPUT_SOURCE
+            frame_rate = self.align_output_frame_rate_combo.currentData() or OUTPUT_SOURCE
+        return AlignedVideoOutput(
+            resolution=resolution,
+            frame_rate=frame_rate,
+            video_format=self.align_video_format_value,
+            quality=self.align_video_quality_value,
+            pad_color=self.align_pad_color_value,
+        )
+
+    def _handle_alignment_output_changed(self, *_args) -> None:
+        self._refresh_alignment_export_panels()
+        self._persist_alignment_preferences()
 
     def _persist_alignment_preferences(self, *_args) -> None:
         if self._restoring_alignment_settings:
@@ -1609,7 +1713,23 @@ class AlignmentPage(QWidget):
                 self.align_encode_hardware_radio.setChecked(True)
             else:
                 self.align_encode_software_radio.setChecked(True)
-            self.align_force_1080p60_check.setChecked(bool(self._host.settings.align_force_1080p60))
+            settings = self._host.settings
+            output = AlignedVideoOutput(
+                resolution=getattr(settings, "align_output_resolution", OUTPUT_SOURCE),
+                frame_rate=getattr(settings, "align_output_frame_rate", OUTPUT_SOURCE),
+                video_format=getattr(settings, "align_video_format", OUTPUT_SOURCE),
+                quality=getattr(settings, "align_video_quality", VIDEO_QUALITY_AUTO),
+                pad_color=getattr(settings, "align_pad_color", PAD_COLOR_BLACK),
+            )
+            self.align_output_resolution_combo.setCurrentIndex(
+                max(0, self.align_output_resolution_combo.findData(output.resolution))
+            )
+            self.align_output_frame_rate_combo.setCurrentIndex(
+                max(0, self.align_output_frame_rate_combo.findData(output.frame_rate))
+            )
+            self.align_video_format_value = output.video_format
+            self.align_video_quality_value = output.quality
+            self.align_pad_color_value = output.pad_color
             self.align_use_video_audio_check.setChecked(bool(self._host.settings.align_export_use_video_audio))
         finally:
             self._restoring_alignment_settings = False
@@ -1630,8 +1750,12 @@ class AlignmentPage(QWidget):
                 ALIGN_TARGET_VIDEO if self.align_target_video_radio.isChecked() else ALIGN_TARGET_AUDIO
             )
         self._host.settings.align_encode_mode = self._current_alignment_encode_mode()
-        if hasattr(self, "align_force_1080p60_check"):
-            self._host.settings.align_force_1080p60 = self.align_force_1080p60_check.isChecked()
+        output = self._current_alignment_output()
+        self._host.settings.align_output_resolution = output.resolution
+        self._host.settings.align_output_frame_rate = output.frame_rate
+        self._host.settings.align_video_format = output.video_format
+        self._host.settings.align_video_quality = output.quality
+        self._host.settings.align_pad_color = output.pad_color
         if hasattr(self, "align_use_video_audio_check"):
             self._host.settings.align_export_use_video_audio = self.align_use_video_audio_check.isChecked()
         self._host.settings.align_output_dir_mode = self.align_output_dir_mode_value
@@ -1954,8 +2078,8 @@ class AlignmentPage(QWidget):
         self._handle_waveform_offset_changed(self.waveform_view.offset_seconds)
         bind_text(self.align_drag_offset_radio, "移动字幕视频" if is_video_target else "移动原唱音源")
         bind_text(self.align_export_button, "导出对齐视频" if is_video_target else "导出对齐音频")
-        self.align_force_1080p60_check.setEnabled(has_waveforms and is_video_target)
-        self.align_force_1080p60_card.setEnabled(has_waveforms and is_video_target)
+        self.align_output_resolution_combo.setEnabled(has_waveforms and is_video_target)
+        self.align_output_frame_rate_combo.setEnabled(has_waveforms and is_video_target)
         self.align_use_video_audio_check.setEnabled(has_waveforms and is_video_target)
         self.align_use_video_audio_card.setEnabled(has_waveforms and is_video_target)
         self._sync_align_tail_trim_controls()
@@ -2365,7 +2489,7 @@ class AlignmentPage(QWidget):
             lead_fill_color = LEAD_FILL_FREEZE
         else:
             lead_fill_color = LEAD_FILL_BLACK
-        force_1080p60 = self.align_force_1080p60_check.isChecked()
+        video_output = self._current_alignment_output()
         use_source_video_audio = self.align_use_video_audio_check.isChecked() if is_video_target else False
         video_trim_duration = self._compute_video_trim_duration() if is_video_target else None
         self._align_export_cancel_requested = False
@@ -2402,7 +2526,7 @@ class AlignmentPage(QWidget):
                         on_process_started=self._register_align_export_process,
                         encode_mode=encode_mode,
                         lead_fill_color=lead_fill_color,
-                        force_1080p60=force_1080p60,
+                        output=video_output,
                         output_duration_seconds=video_trim_duration,
                         use_source_video_audio=use_source_video_audio,
                     )

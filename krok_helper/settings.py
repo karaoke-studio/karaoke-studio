@@ -47,6 +47,10 @@ from krok_helper.audio_alignment import (
     DEFAULT_ALIGNED_VIDEO_NAME_TEMPLATE,
     ENCODE_MODE_HARDWARE,
     ENCODE_MODE_SOFTWARE,
+    OUTPUT_SOURCE,
+    PAD_COLOR_BLACK,
+    VIDEO_QUALITY_AUTO,
+    AlignedVideoOutput,
 )
 from krok_helper.pipeline import DEFAULT_OFF_NAME_TEMPLATE, DEFAULT_ON_NAME_TEMPLATE, OUTPUT_NAME_MODE_FIXED
 from krok_helper.lyrics import DEFAULT_LYRICS_PROVIDER_IDS, LYRICS_LANGUAGE_ORIGINAL, LYRICS_PREVIEW_LINE
@@ -86,7 +90,13 @@ class AppSettings:
     ffmpeg_dir: str = ""
     align_target: str = ALIGN_TARGET_VIDEO
     align_encode_mode: str = ENCODE_MODE_SOFTWARE
-    align_force_1080p60: bool = False
+    # 对齐视频的输出规格（取值见 audio_alignment.AlignedVideoOutput）。旧版的
+    # ``align_force_1080p60`` 在读取时迁移成 1080p + 60fps，不再写回。
+    align_output_resolution: str = OUTPUT_SOURCE
+    align_output_frame_rate: str = OUTPUT_SOURCE
+    align_video_format: str = OUTPUT_SOURCE
+    align_video_quality: int = VIDEO_QUALITY_AUTO
+    align_pad_color: str = PAD_COLOR_BLACK
     align_export_use_video_audio: bool = False
     align_output_dir_mode: str = ALIGN_OUTPUT_DIR_SOURCE_VIDEO
     align_output_custom_dir: str = ""
@@ -450,6 +460,16 @@ def _settings_from_payload(payload: dict) -> AppSettings:
         )
         ui_theme_raw = UI_THEME_AUTO
 
+    # 旧版只有一个「重编码1080p60」开关；两项新字段都没写过时按它迁移。
+    legacy_1080p60 = bool(payload.get("align_force_1080p60", False))
+    align_output = AlignedVideoOutput(
+        resolution=str(payload.get("align_output_resolution", "1080p" if legacy_1080p60 else OUTPUT_SOURCE)),
+        frame_rate=str(payload.get("align_output_frame_rate", "60" if legacy_1080p60 else OUTPUT_SOURCE)),
+        video_format=str(payload.get("align_video_format", OUTPUT_SOURCE)),
+        quality=payload.get("align_video_quality", VIDEO_QUALITY_AUTO),
+        pad_color=str(payload.get("align_pad_color", PAD_COLOR_BLACK)),
+    )
+
     ffmpeg_dir = str(payload.get("ffmpeg_dir", ""))
     if ffmpeg_dir.strip() == ".":
         ffmpeg_dir = ""
@@ -467,7 +487,11 @@ def _settings_from_payload(payload: dict) -> AppSettings:
         ffmpeg_dir=ffmpeg_dir,
         align_target=align_target,
         align_encode_mode=align_encode_mode,
-        align_force_1080p60=bool(payload.get("align_force_1080p60", False)),
+        align_output_resolution=align_output.resolution,
+        align_output_frame_rate=align_output.frame_rate,
+        align_video_format=align_output.video_format,
+        align_video_quality=align_output.quality,
+        align_pad_color=align_output.pad_color,
         align_export_use_video_audio=bool(payload.get("align_export_use_video_audio", False)),
         align_output_dir_mode=align_output_dir_mode,
         align_output_custom_dir=str(payload.get("align_output_custom_dir", "")),

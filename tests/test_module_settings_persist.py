@@ -35,7 +35,9 @@ SAVED_SETTINGS = {
     "align_output_dir_mode": "custom",
     "align_target": "audio",
     "align_encode_mode": "hardware",
-    "align_force_1080p60": True,
+    "align_output_resolution": "1080p",
+    "align_output_frame_rate": "60",
+    "align_video_quality": 20,
     "align_export_use_video_audio": True,
     "on_name_template": "{video_name}_我的原唱",
     "off_name_template": "{video_name}_我的伴奏",
@@ -128,10 +130,11 @@ def test_the_alignment_page_still_persists_after_startup(workbench) -> None:
     """旗从 True 起步，但加载完必须放开 —— 否则就变成"永远存不下去"。"""
     assert workbench.align_page._restoring_alignment_settings is False
 
-    workbench.align_page.align_force_1080p60_check.setChecked(False)
+    combo = workbench.align_page.align_output_resolution_combo
+    combo.setCurrentIndex(combo.findData("source"))
     QApplication.instance().processEvents()
 
-    assert _on_disk()["align_force_1080p60"] is False
+    assert _on_disk()["align_output_resolution"] == "source"
 
 
 def test_the_lyrics_page_still_persists_after_startup(workbench) -> None:

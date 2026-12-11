@@ -18,7 +18,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from PyQt6.QtCore import QEvent
+from PyQt6.QtCore import QEvent, Qt
 from PyQt6.QtWidgets import (
     QButtonGroup,
     QFileDialog,
@@ -29,10 +29,25 @@ from PyQt6.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
-from qfluentwidgets import LineEdit as QLineEdit, PushButton as QPushButton, RadioButton as QRadioButton
+from qfluentwidgets import (
+    ComboBox,
+    LineEdit as QLineEdit,
+    PushButton as QPushButton,
+    RadioButton as QRadioButton,
+    SpinBox,
+)
 
 from krok_helper.alignment.text import bind_text, text as _t
-from krok_helper.localization import refresh_bound_text
+from krok_helper.audio_alignment import (
+    OUTPUT_SOURCE,
+    PAD_COLOR_BLACK,
+    PAD_COLOR_WHITE,
+    VIDEO_FORMAT_H264,
+    VIDEO_FORMAT_HEVC,
+    VIDEO_QUALITY_AUTO,
+    VIDEO_QUALITY_MAX,
+)
+from krok_helper.localization import add_choice, refresh_bound_text
 from krok_helper.settings import (
     ALIGN_OUTPUT_DIR_CUSTOM,
     ALIGN_OUTPUT_DIR_SOURCE_VIDEO,
@@ -66,7 +81,7 @@ def _panel(title: str) -> tuple[QFrame, QGridLayout]:
 
 
 class AlignmentSettingsFragment(QWidget):
-    """对齐导出的命名与位置两块面板。"""
+    """对齐导出的命名、位置与编码三块面板。"""
 
     def __init__(self, page, *, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -136,7 +151,57 @@ class AlignmentSettingsFragment(QWidget):
         output.setColumnStretch(1, 1)
         shell.addWidget(output_panel)
 
+        # 分辨率与帧率在对齐页侧栏；这里只放不常改的编码细节。
+        video_format, quality, pad_color = page.video_encoding_settings()
+        encoding_panel, encoding = _panel("对齐导出编码")
+        self._format_combo = ComboBox(self)
+        add_choice(self._format_combo, "Alignment", "跟随字幕视频", userData=OUTPUT_SOURCE)
+        self._format_combo.addItem("H.264", userData=VIDEO_FORMAT_H264)
+        self._format_combo.addItem("H.265", userData=VIDEO_FORMAT_HEVC)
+        self._format_combo.setCurrentIndex(max(0, self._format_combo.findData(video_format)))
+        # 最小值 -1 显示为「自动」：按编码器取默认值，与改版前的导出结果一致。
+        self._quality_spin = SpinBox(self)
+        self._quality_spin.setRange(VIDEO_QUALITY_AUTO, VIDEO_QUALITY_MAX)
+        bind_text(self._quality_spin, "自动", setter="setSpecialValueText")
+        self._quality_spin.setValue(quality)
+        self._pad_combo = ComboBox(self)
+        add_choice(self._pad_combo, "Alignment", "黑色", userData=PAD_COLOR_BLACK)
+        add_choice(self._pad_combo, "Alignment", "白色", userData=PAD_COLOR_WHITE)
+        self._pad_combo.setCurrentIndex(max(0, self._pad_combo.findData(pad_color)))
+        self._encoding_reset_button = bind_text(QPushButton(), "恢复默认")
+        self._encoding_reset_button.clicked.connect(self._reset_encoding)
+        # 选项都很短，拉满整行反而难读；固定宽度靠左。
+        for widget in (self._format_combo, self._quality_spin, self._pad_combo):
+            widget.setFixedWidth(220)
+        left = Qt.AlignmentFlag.AlignLeft
+
+        encoding.addWidget(bind_text(QLabel(), "视频格式"), 1, 0)
+        encoding.addWidget(self._format_combo, 1, 1, left)
+        encoding.addWidget(_hint("跟随字幕视频时沿用原视频的编码格式；硬编(GPU)只支持 H.264 和 H.265。"), 2, 1)
+        encoding.addWidget(bind_text(QLabel(), "质量值"), 3, 0)
+        encoding.addWidget(self._quality_spin, 3, 1, left)
+        encoding.addWidget(
+            _hint("数值越小越清晰，文件也越大。软编(CPU)对应 CRF，硬编(GPU)对应 QP；"
+                  "自动时 H.264 和硬编取 18，H.265 取 23。"),
+            4, 1,
+        )
+        encoding.addWidget(bind_text(QLabel(), "补边颜色"), 5, 0)
+        encoding.addWidget(self._pad_combo, 5, 1, left)
+        encoding.addWidget(_hint("输出分辨率与字幕视频比例不同时，空出的部分用这个颜色填充。放大不会让画面更清晰。"), 6, 1)
+        reset_row = QHBoxLayout()
+        reset_row.setContentsMargins(0, 0, 0, 0)
+        reset_row.addWidget(self._encoding_reset_button)
+        reset_row.addStretch(1)
+        encoding.addLayout(reset_row, 7, 1)
+        encoding.setColumnStretch(1, 1)
+        shell.addWidget(encoding_panel)
+
     # ── 内部 ────────────────────────────────────────────────────
+
+    def _reset_encoding(self) -> None:
+        self._format_combo.setCurrentIndex(self._format_combo.findData(OUTPUT_SOURCE))
+        self._quality_spin.setValue(VIDEO_QUALITY_AUTO)
+        self._pad_combo.setCurrentIndex(self._pad_combo.findData(PAD_COLOR_BLACK))
 
     def _sync_dir_enabled(self) -> None:
         enabled = self._custom_radio.isChecked()
@@ -185,3 +250,8 @@ class AlignmentSettingsFragment(QWidget):
         # 先把两项都校验完再写，免得模板合法、目录不合法时留下写了一半的状态。
         self._page.set_output_dir_settings(mode, self._dir_edit.text().strip())
         self._page.set_name_templates(video_template, audio_template)
+        self._page.set_video_encoding_settings(
+            self._format_combo.currentData() or OUTPUT_SOURCE,
+            self._quality_spin.value(),
+            self._pad_combo.currentData() or PAD_COLOR_BLACK,
+        )

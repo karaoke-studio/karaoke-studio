@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import json
 
+import pytest
+
 from krok_helper.settings import AppSettings, load_app_settings, save_app_settings
 
 
@@ -54,7 +56,11 @@ def test_save_includes_waveform_alignment_choice_fields(tmp_path, monkeypatch) -
         AppSettings(
             align_target="audio",
             align_encode_mode="hardware",
-            align_force_1080p60=True,
+            align_output_resolution="2160p",
+            align_output_frame_rate="120",
+            align_video_format="hevc",
+            align_video_quality=22,
+            align_pad_color="white",
             align_output_dir_mode="custom",
             align_output_custom_dir="D:/Aligned",
         )
@@ -63,7 +69,12 @@ def test_save_includes_waveform_alignment_choice_fields(tmp_path, monkeypatch) -
     payload = json.loads(settings_path.read_text(encoding="utf-8"))
     assert payload["align_target"] == "audio"
     assert payload["align_encode_mode"] == "hardware"
-    assert payload["align_force_1080p60"] is True
+    assert payload["align_output_resolution"] == "2160p"
+    assert payload["align_output_frame_rate"] == "120"
+    assert payload["align_video_format"] == "hevc"
+    assert payload["align_video_quality"] == 22
+    assert payload["align_pad_color"] == "white"
+    assert "align_force_1080p60" not in payload
     assert payload["align_output_dir_mode"] == "custom"
     assert payload["align_output_custom_dir"] == "D:/Aligned"
 
@@ -118,7 +129,11 @@ def test_load_invalid_waveform_alignment_choices_falls_back(tmp_path, monkeypatc
             {
                 "align_target": "bad",
                 "align_encode_mode": "bad",
-                "align_force_1080p60": True,
+                "align_output_resolution": "999p",
+                "align_output_frame_rate": "75",
+                "align_video_format": "av1",
+                "align_video_quality": 99,
+                "align_pad_color": "pink",
                 "align_output_dir_mode": "bad",
             }
         ),
@@ -130,5 +145,36 @@ def test_load_invalid_waveform_alignment_choices_falls_back(tmp_path, monkeypatc
 
     assert settings.align_target == "video"
     assert settings.align_encode_mode == "software"
-    assert settings.align_force_1080p60 is True
+    assert settings.align_output_resolution == "source"
+    assert settings.align_output_frame_rate == "source"
+    assert settings.align_video_format == "source"
+    assert settings.align_video_quality == -1
+    assert settings.align_pad_color == "black"
     assert settings.align_output_dir_mode == "source_video"
+
+
+@pytest.mark.parametrize(
+    ("legacy", "expected"),
+    [(True, ("1080p", "60")), (False, ("source", "source"))],
+)
+def test_legacy_1080p60_switch_migrates_to_output_spec(tmp_path, monkeypatch, legacy, expected) -> None:
+    settings_path = tmp_path / "settings.json"
+    settings_path.write_text(json.dumps({"align_force_1080p60": legacy}), encoding="utf-8")
+    monkeypatch.setattr("krok_helper.settings.get_settings_path", lambda: settings_path)
+
+    settings = load_app_settings()
+
+    assert (settings.align_output_resolution, settings.align_output_frame_rate) == expected
+
+
+def test_explicit_output_spec_wins_over_the_legacy_switch(tmp_path, monkeypatch) -> None:
+    settings_path = tmp_path / "settings.json"
+    settings_path.write_text(
+        json.dumps({"align_force_1080p60": True, "align_output_resolution": "source", "align_output_frame_rate": "30"}),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr("krok_helper.settings.get_settings_path", lambda: settings_path)
+
+    settings = load_app_settings()
+
+    assert (settings.align_output_resolution, settings.align_output_frame_rate) == ("source", "30")

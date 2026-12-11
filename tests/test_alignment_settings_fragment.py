@@ -111,3 +111,42 @@ def test_the_browse_button_starts_from_the_current_video(page, tmp_path, monkeyp
     fragment._choose_output_dir()
 
     assert seen == [str(tmp_path)]
+
+
+def test_the_encoding_panel_opens_with_the_pages_values(page) -> None:
+    page.set_video_encoding_settings("hevc", 24, "white")
+
+    fragment = page.build_settings_fragment()
+
+    assert fragment._format_combo.currentData() == "hevc"
+    assert fragment._quality_spin.value() == 24
+    assert fragment._pad_combo.currentData() == "white"
+
+
+def test_auto_quality_shows_as_text(page) -> None:
+    fragment = page.build_settings_fragment()
+
+    assert fragment._quality_spin.value() == -1
+    assert fragment._quality_spin.text() == fragment._quality_spin.specialValueText() != ""
+
+
+def test_applying_encoding_reaches_the_export_output(page) -> None:
+    fragment = page.build_settings_fragment()
+    fragment._format_combo.setCurrentIndex(fragment._format_combo.findData("h264"))
+    fragment._quality_spin.setValue(16)
+    fragment._pad_combo.setCurrentIndex(fragment._pad_combo.findData("white"))
+
+    fragment.apply()
+
+    output = page._current_alignment_output()
+    assert (output.video_format, output.quality, output.pad_color) == ("h264", 16, "white")
+
+
+def test_restoring_encoding_defaults(page) -> None:
+    page.set_video_encoding_settings("hevc", 30, "white")
+    fragment = page.build_settings_fragment()
+
+    fragment._encoding_reset_button.click()
+    fragment.apply()
+
+    assert page.video_encoding_settings() == ("source", -1, "black")
