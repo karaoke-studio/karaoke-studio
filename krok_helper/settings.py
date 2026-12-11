@@ -42,6 +42,7 @@ from krok_helper.app_paths import (  # noqa: F401
     settings_path_for_app_name as _settings_path_for_app_name,
     settings_text_needs_legacy_repair,
 )
+from krok_helper.audio_loudness import LOUDNESS_MODES, LOUDNESS_OFF
 from krok_helper.audio_alignment import (
     DEFAULT_ALIGNED_AUDIO_NAME_TEMPLATE,
     DEFAULT_ALIGNED_VIDEO_NAME_TEMPLATE,
@@ -100,6 +101,10 @@ class AppSettings:
     align_pad_color: str = PAD_COLOR_BLACK
     align_hardware_encoder: str = HW_ENCODER_AUTO
     align_export_use_video_audio: bool = False
+    #: 对齐导出的响度调整：off / auto / manual。手动增益跟素材走，不持久化。
+    align_loudness_mode: str = LOUDNESS_OFF
+    #: 手动增益超出峰值上限时接限幅器，而不是把增益压到上限。
+    align_loudness_allow_limiter: bool = False
     align_output_dir_mode: str = ALIGN_OUTPUT_DIR_SOURCE_VIDEO
     align_output_custom_dir: str = ""
     lyrics_source_ids: list[str] | tuple[str, ...] = DEFAULT_LYRICS_PROVIDER_IDS
@@ -497,6 +502,12 @@ def _settings_from_payload(payload: dict) -> AppSettings:
         align_pad_color=align_output.pad_color,
         align_hardware_encoder=align_output.hardware_encoder,
         align_export_use_video_audio=bool(payload.get("align_export_use_video_audio", False)),
+        align_loudness_mode=(
+            str(payload.get("align_loudness_mode", LOUDNESS_OFF))
+            if str(payload.get("align_loudness_mode", LOUDNESS_OFF)) in LOUDNESS_MODES
+            else LOUDNESS_OFF
+        ),
+        align_loudness_allow_limiter=bool(payload.get("align_loudness_allow_limiter", False)),
         align_output_dir_mode=align_output_dir_mode,
         align_output_custom_dir=str(payload.get("align_output_custom_dir", "")),
         lyrics_source_ids=tuple(

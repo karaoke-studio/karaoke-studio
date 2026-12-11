@@ -58,6 +58,12 @@ from krok_helper.project_folder import current_project_folder
 from krok_helper.alignment import export_naming
 from krok_helper.alignment.drop_card import AlignmentDropCard
 from krok_helper.alignment.handoff_dialog import AlignmentHandoffDialog
+from krok_helper.alignment.loudness_card import (
+    MEASURE_FAILED,
+    MEASURE_READY,
+    MEASURE_RUNNING,
+    LoudnessCard,
+)
 from krok_helper.alignment.waveform_view import WaveformView
 from krok_helper.audio_alignment import (
     DEFAULT_ALIGNED_AUDIO_NAME_TEMPLATE,
@@ -86,6 +92,7 @@ from krok_helper.audio_alignment import (
     format_offset,
     target_video_codec,
 )
+from krok_helper.audio_loudness import LoudnessStats, measure_loudness
 from krok_helper.background import BackgroundTask
 from krok_helper.errors import ProcessingError
 from krok_helper.ffmpeg import _build_subprocess_kwargs, find_tool, terminate_process
@@ -229,7 +236,7 @@ class AlignmentPage(QWidget):
                 shortcut.setEnabled(active)
 
     def running_tasks(self) -> list[BackgroundTask]:
-        tasks = (self.align_analysis_task, self.align_auto_task, self.align_export_task)
+        tasks = (self.align_analysis_task, self.align_auto_task, self.align_export_task, self.align_loudness_task)
         return [t for t in tasks if t is not None and t.isRunning()]
 
     def is_busy(self) -> bool:
@@ -240,6 +247,7 @@ class AlignmentPage(QWidget):
             (self.align_analysis_task, "波形对齐－音频分析中"),
             (self.align_auto_task, "波形对齐－自动对齐中"),
             (self.align_export_task, "波形对齐－导出处理中"),
+            (self.align_loudness_task, "波形对齐－响度测量中"),
         )
         return [_t(label) for task, label in candidates if task is not None and task.isRunning()]
 
@@ -466,6 +474,15 @@ class AlignmentPage(QWidget):
         self.align_analysis_task: BackgroundTask | None = None
         self.align_auto_task: BackgroundTask | None = None
         self.align_export_task: BackgroundTask | None = None
+        self.align_loudness_task: BackgroundTask | None = None
+        self._align_loudness_request: tuple[Path, Path] | None = None
+        #: 响度测量结果按（路径 → (mtime_ns, size), 结果）缓存：换回同一素材不必重测。
+        self._align_loudness_cache: dict[Path, tuple[tuple[int, int], LoudnessStats]] = {}
+        #: 调响度时正在试听就重启预览；拖滑块会连发，合并成一次。
+        self._align_loudness_preview_timer = QTimer(self)
+        self._align_loudness_preview_timer.setSingleShot(True)
+        self._align_loudness_preview_timer.setInterval(250)
+        self._align_loudness_preview_timer.timeout.connect(lambda: self._restart_preview_after_loudness_change())
         self.align_preview_process = None
         self.align_preview_started_at = 0.0
         self.align_preview_start_seconds = 0.0
@@ -1263,6 +1280,7 @@ class AlignmentPage(QWidget):
         self.align_encode_software_card = self.align_encode_software_radio
         self.align_encode_hardware_card = self.align_encode_hardware_radio
         self.align_use_video_audio_check.toggled.connect(self._persist_alignment_preferences)
+        self.align_use_video_audio_check.toggled.connect(lambda _checked: self._sync_alignment_loudness_target())
         audio_row.addWidget(self.align_use_video_audio_check)
         audio_row.addStretch(1)
         video_layout.addLayout(audio_row)
@@ -1310,6 +1328,12 @@ class AlignmentPage(QWidget):
         self._sync_align_control_body_height()
 
         layout.addWidget(self.align_control_card, 0)
+
+        self.align_loudness_card = LoudnessCard()
+        self.align_loudness_card.planChanged.connect(self._on_alignment_loudness_plan_changed)
+        self.align_loudness_card.previewSoloChanged.connect(self._on_alignment_loudness_plan_changed)
+        self.align_loudness_card.preferencesChanged.connect(self._persist_alignment_preferences)
+        layout.addWidget(self.align_loudness_card, 0)
 
         self.align_export_card = CardWidget(radius=10, padding=(16, 16, 16, 16), spacing=12)
         self.align_export_card.setObjectName("AlignExportCard")
@@ -1496,6 +1520,7 @@ class AlignmentPage(QWidget):
         self._apply_alignment_mode_styles()
         self._sync_alignment_export_buttons()
         self._refresh_alignment_export_panels()
+        self._sync_alignment_loudness_target()
         self._persist_alignment_preferences()
 
     def _alignment_accent_color(self) -> str:
@@ -1762,6 +1787,9 @@ class AlignmentPage(QWidget):
             self.align_pad_color_value = output.pad_color
             self.align_hardware_encoder_value = output.hardware_encoder
             self.align_use_video_audio_check.setChecked(bool(self._host.settings.align_export_use_video_audio))
+            self.align_loudness_card.set_mode(getattr(settings, "align_loudness_mode", "off"))
+            self.align_loudness_card.set_allow_limiter(bool(getattr(settings, "align_loudness_allow_limiter", False)))
+            self._sync_alignment_loudness_target()
         finally:
             self._restoring_alignment_settings = False
 
@@ -1790,6 +1818,9 @@ class AlignmentPage(QWidget):
         self._host.settings.align_hardware_encoder = output.hardware_encoder
         if hasattr(self, "align_use_video_audio_check"):
             self._host.settings.align_export_use_video_audio = self.align_use_video_audio_check.isChecked()
+        if hasattr(self, "align_loudness_card"):
+            self._host.settings.align_loudness_mode = self.align_loudness_card.mode()
+            self._host.settings.align_loudness_allow_limiter = self.align_loudness_card.allow_limiter()
         self._host.settings.align_output_dir_mode = self.align_output_dir_mode_value
         self._host.settings.align_output_custom_dir = self.align_output_custom_dir_text
 
@@ -1957,6 +1988,8 @@ class AlignmentPage(QWidget):
     def _invalidate_alignment_waveforms(self) -> None:
         self._stop_alignment_preview(log_message=False)
         self.waveform_view.clear()
+        if hasattr(self, "align_loudness_card"):
+            self.align_loudness_card.reset_for_new_material()
         bind_text(self.align_status_label, "准备生成波形")
         if hasattr(self, "align_waveform_placeholder"):
             self.align_waveform_placeholder.show()
@@ -2011,6 +2044,7 @@ class AlignmentPage(QWidget):
         self._refresh_alignment_material_inputs()
         self._refresh_align_target_ui()
         self._refresh_alignment_preview_controls()
+        self._start_alignment_loudness_measurement(video_waveform.path, audio_waveform.path)
 
     def _finish_alignment_analysis_failure(self, message: str) -> None:
         self.align_progress.setRange(0, 1)
@@ -2020,6 +2054,91 @@ class AlignmentPage(QWidget):
         self._append_align_log(_t("波形生成失败: {message}", message=message))
         self._refresh_alignment_preview_controls()
         show_fluent_error(self, message)
+
+    # ---- loudness -------------------------------------------------------------
+
+    def _measure_alignment_loudness(
+        self, path: Path, ffmpeg_dir: Path | None, logger: Callable[[str], None], *, label: str,
+    ) -> LoudnessStats:
+        """测一条音轨的响度（有缓存）。在后台线程里调用。"""
+        try:
+            stat = path.stat()
+            key = (stat.st_mtime_ns, stat.st_size)
+        except OSError:
+            key = None
+        cached = self._align_loudness_cache.get(path)
+        if key is not None and cached is not None and cached[0] == key:
+            return cached[1]
+        stats = measure_loudness(path, ffmpeg_dir, logger, label=label)
+        if key is not None:
+            self._align_loudness_cache[path] = (key, stats)
+        return stats
+
+    def _start_alignment_loudness_measurement(self, video_path: Path, audio_path: Path) -> None:
+        # 还在跑的旧任务不必等：它的结果会因路径不符被丢弃。
+        self._align_loudness_request = (video_path, audio_path)
+        ffmpeg_dir = self._host.resolve_ffmpeg_dir()
+        self.align_loudness_card.set_measurement(None, None, state=MEASURE_RUNNING)
+        video_label, audio_label = _t("字幕视频音轨"), _t("原唱音源")
+
+        def runner(logger: Callable[[str], None]) -> tuple[Path, Path, LoudnessStats, LoudnessStats]:
+            video_stats = self._measure_alignment_loudness(video_path, ffmpeg_dir, logger, label=video_label)
+            audio_stats = self._measure_alignment_loudness(audio_path, ffmpeg_dir, logger, label=audio_label)
+            return video_path, audio_path, video_stats, audio_stats
+
+        task = BackgroundTask(runner)
+        task.log_message.connect(self._append_align_log)
+        task.task_succeeded.connect(self._finish_alignment_loudness_success)
+        task.task_failed.connect(self._finish_alignment_loudness_failure)
+        self._register_task("align_loudness_task", task)
+        task.start()
+
+    def _loudness_paths_current(self, video_path: Path, audio_path: Path) -> bool:
+        video_waveform = self.waveform_view.video_waveform
+        audio_waveform = self.waveform_view.audio_waveform
+        return (
+            video_waveform is not None
+            and audio_waveform is not None
+            and video_waveform.path == video_path
+            and audio_waveform.path == audio_path
+        )
+
+    @Slot(object)
+    def _finish_alignment_loudness_success(self, payload: object) -> None:
+        if not isinstance(payload, tuple) or len(payload) != 4:
+            return
+        video_path, audio_path, video_stats, audio_stats = payload
+        if not self._loudness_paths_current(video_path, audio_path):
+            return
+        self.align_loudness_card.set_measurement(video_stats, audio_stats, state=MEASURE_READY)
+
+    @Slot(str)
+    def _finish_alignment_loudness_failure(self, message: str) -> None:
+        # 失败信号不带路径：并行的旧任务失败时，只认最近一次请求且素材未变的结果。
+        request = self._align_loudness_request
+        if request is None or not self._loudness_paths_current(*request):
+            return
+        if self.align_loudness_task is not None and self.align_loudness_task is not self.sender():
+            return
+        self._append_align_log(_t("响度测量失败: {message}", message=message))
+        self.align_loudness_card.set_measurement(None, None, state=MEASURE_FAILED, message=message)
+
+    def _sync_alignment_loudness_target(self) -> None:
+        if not hasattr(self, "align_loudness_card"):
+            return
+        is_video_target = self._is_align_video_target()
+        self.align_loudness_card.set_target(
+            video_target=is_video_target,
+            keep_video_audio=is_video_target and self.align_use_video_audio_check.isChecked(),
+        )
+
+    def _on_alignment_loudness_plan_changed(self) -> None:
+        if self.align_preview_process is not None and self.align_preview_process.is_running():
+            self._align_loudness_preview_timer.start()
+
+    def _restart_preview_after_loudness_change(self) -> None:
+        if self.align_preview_process is not None and self.align_preview_process.is_running():
+            self._restart_alignment_preview_from_playhead()
 
     def _auto_align_waveforms(self) -> None:
         if self.align_auto_task is not None and self.align_auto_task.isRunning():
@@ -2363,6 +2482,8 @@ class AlignmentPage(QWidget):
                 offset_seconds=self.waveform_view.offset_seconds,
                 target_track=target_track,
                 preview_start_seconds=preview_start_seconds,
+                gain_plan=self.align_loudness_card.gain_plan(),
+                solo_track=self.align_loudness_card.preview_solo(),
             )
             ffplay_command = [
                 ffplay_path,
@@ -2524,6 +2645,12 @@ class AlignmentPage(QWidget):
         video_output = self._current_alignment_output()
         use_source_video_audio = self.align_use_video_audio_check.isChecked() if is_video_target else False
         video_trim_duration = self._compute_video_trim_duration() if is_video_target else None
+        loudness_card = self.align_loudness_card
+        loudness_card.set_target(video_target=is_video_target, keep_video_audio=use_source_video_audio)
+        gain_plan = loudness_card.gain_plan()
+        loudness_inputs_missing = loudness_card.needs_measurement()
+        # 在界面线程里定格当前的模式与手动值；补测时在后台线程按它重算增益。
+        loudness_planner = loudness_card.planner()
         self._align_export_cancel_requested = False
         self._align_export_process = None
         self._align_export_expected_outputs = [output_path]
@@ -2545,6 +2672,13 @@ class AlignmentPage(QWidget):
 
         def runner(logger: Callable[[str], None]) -> list[Path]:
             outputs: list[Path] = []
+            plan = gain_plan
+            if loudness_inputs_missing:
+                # 测量还没跑完（或失败过）：导出前补测，避免手动增益在不知道峰值时直接削波。
+                plan = loudness_planner(
+                    self._measure_alignment_loudness(video_path, ffmpeg_dir, logger, label=_t("字幕视频音轨")),
+                    self._measure_alignment_loudness(audio_path, ffmpeg_dir, logger, label=_t("原唱音源")),
+                )
             if is_video_target:
                 outputs.append(
                     export_aligned_video(
@@ -2561,6 +2695,7 @@ class AlignmentPage(QWidget):
                         output=video_output,
                         output_duration_seconds=video_trim_duration,
                         use_source_video_audio=use_source_video_audio,
+                        gain_plan=plan,
                     )
                 )
                 self._align_export_completed_outputs.append(outputs[-1])
@@ -2574,6 +2709,7 @@ class AlignmentPage(QWidget):
                         logger=logger,
                         should_cancel=lambda: self._align_export_cancel_requested,
                         on_process_started=self._register_align_export_process,
+                        gain_plan=plan,
                     )
                 )
                 self._align_export_completed_outputs.append(outputs[-1])

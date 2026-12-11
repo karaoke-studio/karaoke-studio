@@ -819,6 +819,98 @@
     "用显卡编码，速度快很多。具体用哪个编码器在「波形对齐设置」里选，默认按本机显卡自动选择。": [
       "Encodes on the GPU, which is much faster. Choose the encoder in Alignment settings; by default it is picked automatically for this computer's GPU.",
       "GPU でエンコードするため大幅に速くなります。使うエンコーダーは「波形位置合わせの設定」で選べます。既定ではこの PC の GPU に合わせて自動で選びます。"
+    ],
+    "响度": [
+      "Loudness",
+      "ラウドネス"
+    ],
+    "关闭": [
+      "Off",
+      "オフ"
+    ],
+    "手动": [
+      "Manual",
+      "手動"
+    ],
+    "以自动值为起点": [
+      "Start from auto",
+      "自動値から開始"
+    ],
+    "超出峰值上限时使用限幅器": [
+      "Use a limiter above the peak ceiling",
+      "ピーク上限を超えたらリミッターを使う"
+    ],
+    "不勾选时增益最多加到峰值上限为止；勾选后保留设定的增益，超出部分由限幅器压住（会轻微改变峰值处的波形）。": [
+      "When off, gain stops at the peak ceiling. When on, the gain is kept and a limiter holds back the excess (this slightly reshapes the peaks).",
+      "オフのときゲインはピーク上限までに抑えます。オンにすると設定したゲインを保ち、超えた分をリミッターで抑えます（ピーク付近の波形がわずかに変わります）。"
+    ],
+    "试听：": [
+      "Listen:",
+      "試聴："
+    ],
+    "混合": [
+      "Mix",
+      "ミックス"
+    ],
+    "视频音轨": [
+      "Video audio",
+      "動画音声"
+    ],
+    "调整字幕视频音轨，对齐原唱音源的响度": [
+      "Adjusts the video audio to match the vocal track",
+      "動画音声を原曲音声のラウドネスに揃えます"
+    ],
+    "调整原唱音源，对齐字幕视频音轨的响度": [
+      "Adjusts the vocal track to match the video audio",
+      "原曲音声を動画音声のラウドネスに揃えます"
+    ],
+    "不调整响度": [
+      "Loudness unchanged",
+      "ラウドネスを変更しない"
+    ],
+    "导出时保持原有响度": [
+      "Exports keep their original loudness.",
+      "書き出し時は元のラウドネスのままです。"
+    ],
+    "增益 {gain}": [
+      "Gain {gain}",
+      "ゲイン {gain}"
+    ],
+    "正在测量响度…": [
+      "Measuring loudness…",
+      "ラウドネスを測定中…"
+    ],
+    "响度测量失败：{message}": [
+      "Loudness measurement failed: {message}",
+      "ラウドネスを測定できません：{message}"
+    ],
+    "生成波形后自动测量响度": [
+      "Loudness is measured after the waveforms are generated.",
+      "波形の生成後にラウドネスを自動で測定します。"
+    ],
+    "有音轨测不出响度（可能是静音），导出时不调整": [
+      "A track has no measurable loudness (it may be silent), so exports won't be adjusted.",
+      "ラウドネスを測定できない音声があるため（無音の可能性）、書き出し時は調整しません。"
+    ],
+    "预计峰值 {peak}，超出上限的部分由限幅器处理": [
+      "Expected peak {peak}; the limiter will handle anything above the ceiling.",
+      "予想ピーク {peak}。上限を超える分はリミッターで処理します。"
+    ],
+    "受峰值上限限制，目标 {requested}，预计峰值 {peak}": [
+      "Held back by the peak ceiling (target {requested}); expected peak {peak}.",
+      "ピーク上限で制限されています（目標 {requested}）。予想ピーク {peak}。"
+    ],
+    "预计峰值 {peak}": [
+      "Expected peak {peak}",
+      "予想ピーク {peak}"
+    ],
+    "波形对齐－响度测量中": [
+      "Alignment: measuring loudness",
+      "波形位置合わせ：ラウドネス測定中"
+    ],
+    "响度测量失败: {message}": [
+      "Loudness measurement failed: {message}",
+      "ラウドネスを測定できません：{message}"
     ]
   }
 }

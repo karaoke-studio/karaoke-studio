@@ -808,6 +808,14 @@
     "请为合作成员「{name}」选择职能。": ["Choose a role for collaborator “{name}”.", "共同制作者「{name}」の担当を選んでください。"],
     "同一位合作成员只能添加一次。": ["Each collaborator can be added only once.", "同じ共同制作者は 1 回だけ追加できます。"],
     "不能把自己添加为合作成员。": ["You can't add yourself as a collaborator.", "自分を共同制作者に追加することはできません。"],
-    "B 站目前不允许本稿件发起联合投稿：所选活动可能已结束或不支持联合投稿。请换成支持的活动，或移除合作成员。": ["Bilibili doesn't allow this upload to be a joint upload right now: the chosen event may have ended or doesn't support joint uploads. Pick a supported event, or remove the collaborators.", "Bilibili は現在この投稿の共同投稿を許可していません。選んだイベントが終了したか、共同投稿に対応していない可能性があります。対応するイベントを選ぶか、共同制作者を削除してください。"]
+    "B 站目前不允许本稿件发起联合投稿：所选活动可能已结束或不支持联合投稿。请换成支持的活动，或移除合作成员。": ["Bilibili doesn't allow this upload to be a joint upload right now: the chosen event may have ended or doesn't support joint uploads. Pick a supported event, or remove the collaborators.", "Bilibili は現在この投稿の共同投稿を許可していません。選んだイベントが終了したか、共同投稿に対応していない可能性があります。対応するイベントを選ぶか、共同制作者を削除してください。"],
+    "响度测量没有输出结果。": ["Loudness measurement returned no result.", "ラウドネス測定の結果が得られませんでした。"],
+    "正在测量 {label} 响度: {name}": ["Measuring {label} loudness: {name}", "{label}のラウドネスを測定中：{name}"],
+    "{label} 响度测量失败: {name}\n{stderr}": ["Could not measure {label} loudness: {name}\n{stderr}", "{label}のラウドネスを測定できません：{name}\n{stderr}"],
+    "{label} 响度: {loudness}，真峰值 {peak}": ["{label} loudness: {loudness}, true peak {peak}", "{label}のラウドネス：{loudness}、トゥルーピーク {peak}"],
+    "响度: 缺少测量结果，{track} 不调整": ["Loudness: no measurement, {track} left unchanged", "ラウドネス：測定結果がないため{track}は調整しません"],
+    "响度: {track} 增益 {gain}，超出峰值上限的部分由限幅器处理": ["Loudness: {track} gain {gain}; a limiter handles anything above the peak ceiling", "ラウドネス：{track}のゲイン {gain}。ピーク上限を超える分はリミッターで処理"],
+    "响度: {track} 增益 {gain}（受峰值上限限制，目标 {requested}）": ["Loudness: {track} gain {gain} (held back by the peak ceiling, target {requested})", "ラウドネス：{track}のゲイン {gain}（ピーク上限で制限、目標 {requested}）"],
+    "响度: {track} 增益 {gain}": ["Loudness: {track} gain {gain}", "ラウドネス：{track}のゲイン {gain}"]
   }
 }

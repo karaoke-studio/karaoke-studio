@@ -9,6 +9,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Callable
 
+from krok_helper.audio_loudness import NO_GAIN, TRACK_AUDIO, TRACK_VIDEO, GainPlan, describe_plan, gain_filters
 from krok_helper.errors import ExportCancelled, ProcessingError
 from krok_helper.messages import SourceMessage, exception_message
 from krok_helper.ffmpeg import _build_subprocess_kwargs, find_tool, probe_media, run_command
@@ -245,11 +246,12 @@ def _preview_input_args(media_path: Path, timeline_offset: float, preview_start:
     return args, preview_delay
 
 
-def _preview_filter(input_index: int, preview_delay: float, label: str) -> str:
+def _preview_filter(input_index: int, preview_delay: float, label: str, extra: list[str] | None = None) -> str:
     filters = [f"[{input_index}:a:0]asetpts=PTS-STARTPTS"]
     if preview_delay > 0.001:
         delay_ms = max(0, int(round(preview_delay * 1000)))
         filters.append(f"adelay={delay_ms}:all=1")
+    filters.extend(extra or [])
     return ",".join(filters) + f"[{label}]"
 
 
@@ -715,6 +717,7 @@ def export_aligned_audio(
     *,
     should_cancel: Callable[[], bool] | None = None,
     on_process_started: Callable[[subprocess.Popen | None], None] | None = None,
+    gain_plan: GainPlan = NO_GAIN,
 ) -> Path:
     _raise_if_export_cancelled(should_cancel)
     ffmpeg_path = find_tool("ffmpeg.exe", ffmpeg_dir)
@@ -737,6 +740,9 @@ def export_aligned_audio(
     else:
         logger(SourceMessage("处理方式: 不改变时间轴，仅按目标格式重新封装"))
     logger(SourceMessage("音频格式: 导出 WAV PCM，保留未压缩音频形态"))
+    loudness_message = describe_plan(gain_plan)
+    if loudness_message is not None:
+        logger(loudness_message)
 
     try:
         run_command(
@@ -746,6 +752,7 @@ def export_aligned_audio(
                 output_path=output_path,
                 offset_seconds=offset_seconds,
                 source_payload=source_payload,
+                gain_plan=gain_plan,
             ),
             logger,
             should_cancel=should_cancel,
@@ -774,6 +781,7 @@ def build_aligned_audio_command(
     offset_seconds: float,
     *,
     source_payload: dict | None = None,
+    gain_plan: GainPlan = NO_GAIN,
 ) -> list[str]:
     if output_path.suffix.lower() != ".wav":
         output_path = output_path.with_suffix(".wav")
@@ -794,9 +802,12 @@ def build_aligned_audio_command(
         ]
     )
 
+    audio_filters: list[str] = []
     if offset_seconds > 0:
         delay_ms = max(0, int(round(offset_seconds * 1000)))
-        command.extend(["-af", f"adelay={delay_ms}:all=1"])
+        audio_filters.append(f"adelay={delay_ms}:all=1")
+    loudness_filters = gain_filters(gain_plan) if gain_plan.adjusted_track == TRACK_AUDIO else []
+    audio_filters.extend(loudness_filters)
 
     audio_streams = _audio_streams(source_payload) if source_payload is not None else []
     first_audio_stream = audio_streams[0] if audio_streams else {}
@@ -818,6 +829,12 @@ def build_aligned_audio_command(
         pcm_codec = "pcm_s32le"
     elif sample_bits == "8" or "u8" in sample_format:
         pcm_codec = "pcm_u8"
+    if loudness_filters and pcm_codec in {"pcm_s16le", "pcm_u8"}:
+        # 增益在浮点里算，回到 16/8 bit 时加三角抖动，避免截断失真。
+        sample_fmt = "s16" if pcm_codec == "pcm_s16le" else "u8"
+        audio_filters.append(f"aresample=osf={sample_fmt}:dither_method=triangular")
+    if audio_filters:
+        command.extend(["-af", ",".join(audio_filters)])
     command.extend(["-c:a", pcm_codec])
 
     sample_rate = first_audio_stream.get("sample_rate")
@@ -847,6 +864,7 @@ def export_aligned_video_v2(
     output: AlignedVideoOutput | None = None,
     output_duration_seconds: float | None = None,
     use_source_video_audio: bool = False,
+    gain_plan: GainPlan = NO_GAIN,
 ) -> Path:
     _raise_if_export_cancelled(should_cancel)
     output = output or AlignedVideoOutput()
@@ -881,6 +899,9 @@ def export_aligned_video_v2(
         logger(SourceMessage("Keep audio track from trimmed subtitle video"))
     else:
         logger(SourceMessage("Replace audio track with: {name}", name=audio_path.name))
+    loudness_message = describe_plan(gain_plan)
+    if loudness_message is not None:
+        logger(loudness_message)
     if offset_seconds > 0:
         logger(SourceMessage(
             "Lead-in fill mode: {mode}",
@@ -950,6 +971,7 @@ def export_aligned_video_v2(
         output=output,
         output_duration_seconds=output_duration_seconds,
         use_source_video_audio=use_source_video_audio,
+        gain_plan=gain_plan,
     )
     try:
         run_command(
@@ -974,6 +996,7 @@ def export_aligned_video_v2(
                 output=output,
                 output_duration_seconds=output_duration_seconds,
                 use_source_video_audio=use_source_video_audio,
+                gain_plan=gain_plan,
             )
             try:
                 run_command(
@@ -1007,27 +1030,44 @@ def build_alignment_preview_command(
     *,
     target_track: str,
     preview_start_seconds: float = 0.0,
+    gain_plan: GainPlan = NO_GAIN,
+    solo_track: str | None = None,
 ) -> list[str]:
+    """两条音轨混在一起试听；``solo_track`` 为 ``"video"`` / ``"audio"`` 时只放那一条。
+
+    ``gain_plan`` 只作用在它的 ``adjusted_track`` 上，与导出同口径。
+    """
     preview_start_seconds = max(0.0, preview_start_seconds)
     video_offset = offset_seconds if target_track == "video" else 0.0
     audio_offset = offset_seconds if target_track == "audio" else 0.0
     video_args, video_delay = _preview_input_args(video_path, video_offset, preview_start_seconds)
     audio_args, audio_delay = _preview_input_args(audio_path, audio_offset, preview_start_seconds)
-    filter_graph = ";".join(
-        [
-            _preview_filter(0, video_delay, "video_preview"),
-            _preview_filter(1, audio_delay, "audio_preview"),
-            "[video_preview][audio_preview]amix=inputs=2:duration=longest:dropout_transition=0,volume=0.5[out]",
-        ]
-    )
+    filters = gain_filters(gain_plan)
+    video_extra = filters if gain_plan.adjusted_track == TRACK_VIDEO else []
+    audio_extra = filters if gain_plan.adjusted_track == TRACK_AUDIO else []
+    if solo_track == TRACK_VIDEO:
+        input_args = video_args
+        # 单放时音量与两轨混合的整体音量相当（amix 先按输入数平分，再乘 0.5）。
+        filter_graph = _preview_filter(0, video_delay, "solo", video_extra) + ";[solo]volume=0.5[out]"
+    elif solo_track == TRACK_AUDIO:
+        input_args = audio_args
+        filter_graph = _preview_filter(0, audio_delay, "solo", audio_extra) + ";[solo]volume=0.5[out]"
+    else:
+        input_args = [*video_args, *audio_args]
+        filter_graph = ";".join(
+            [
+                _preview_filter(0, video_delay, "video_preview", video_extra),
+                _preview_filter(1, audio_delay, "audio_preview", audio_extra),
+                "[video_preview][audio_preview]amix=inputs=2:duration=longest:dropout_transition=0,volume=0.5[out]",
+            ]
+        )
 
     return [
         ffmpeg_path,
         "-hide_banner",
         "-v",
         "error",
-        *video_args,
-        *audio_args,
+        *input_args,
         "-filter_complex",
         filter_graph,
         "-map",
@@ -1121,6 +1161,7 @@ def build_aligned_video_command(
     output: AlignedVideoOutput | None = None,
     output_duration_seconds: float | None = None,
     use_source_video_audio: bool = False,
+    gain_plan: GainPlan = NO_GAIN,
 ) -> list[str]:
     output = output or AlignedVideoOutput()
     command = [
@@ -1180,16 +1221,20 @@ def build_aligned_video_command(
     video_filter += f",fps=fps={target_frame_rate}[v]"
     filters = [video_filter]
     maps = ["-map", "[v]"]
+    output_track = TRACK_VIDEO if use_source_video_audio else TRACK_AUDIO
+    loudness_filters = gain_filters(gain_plan) if gain_plan.adjusted_track == output_track else []
     if use_source_video_audio:
         audio_input_index = 0
         audio_filter = f"[{audio_input_index}:a:0]asetpts=PTS-STARTPTS"
         if offset_seconds > 0:
             delay_ms = max(0, int(round(offset_seconds * 1000)))
             audio_filter += f",adelay={delay_ms}:all=1"
-        audio_filter += "[a]"
     else:
         audio_input_index = subtitle_input_index + 1
-        audio_filter = f"[{audio_input_index}:a:0]asetpts=PTS-STARTPTS[a]"
+        audio_filter = f"[{audio_input_index}:a:0]asetpts=PTS-STARTPTS"
+    for loudness_filter in loudness_filters:
+        audio_filter += f",{loudness_filter}"
+    audio_filter += "[a]"
     filters.append(audio_filter)
     maps.extend(["-map", "[a]"])
 
@@ -1239,6 +1284,7 @@ def export_aligned_video(
     output: AlignedVideoOutput | None = None,
     output_duration_seconds: float | None = None,
     use_source_video_audio: bool = False,
+    gain_plan: GainPlan = NO_GAIN,
 ) -> Path:
     return export_aligned_video_v2(
         video_path=video_path,
@@ -1254,4 +1300,5 @@ def export_aligned_video(
         output=output,
         output_duration_seconds=output_duration_seconds,
         use_source_video_audio=use_source_video_audio,
+        gain_plan=gain_plan,
     )

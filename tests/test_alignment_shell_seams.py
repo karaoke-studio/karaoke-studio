@@ -69,8 +69,30 @@ class _Combo:
         return self._data[self._index]
 
 
+class _LoudnessCard:
+    """够用的响度卡片替身：只记模式与限幅器偏好。"""
+
+    def __init__(self) -> None:
+        self._mode = "off"
+        self._allow_limiter = False
+
+    def set_mode(self, mode: str) -> None:
+        self._mode = mode
+
+    def mode(self) -> str:
+        return self._mode
+
+    def set_allow_limiter(self, allowed: bool) -> None:
+        self._allow_limiter = allowed
+
+    def allow_limiter(self) -> bool:
+        return self._allow_limiter
+
+
 def _page_host(settings: AppSettings) -> SimpleNamespace:
     return SimpleNamespace(
+        align_loudness_card=_LoudnessCard(),
+        _sync_alignment_loudness_target=lambda: None,
         _host=SimpleNamespace(settings=settings),
         _restoring_alignment_settings=False,
         align_target_audio_radio=_Toggle(),
@@ -95,6 +117,7 @@ class TestInitAlignmentState:
         assert host.align_analysis_task is None
         assert host.align_auto_task is None
         assert host.align_export_task is None
+        assert host.align_loudness_task is None
         assert host.align_preview_process is None
         assert host.align_preview_started_at == 0.0
         assert host._align_export_expected_outputs == []
@@ -194,6 +217,15 @@ class TestLoadAlignmentSettings:
         assert (host.align_video_format_value, host.align_video_quality_value, host.align_pad_color_value) == (
             "hevc", 20, "white",
         )
+
+
+    def test_loudness_preferences_reach_the_card(self) -> None:
+        host = _page_host(AppSettings(align_loudness_mode="auto", align_loudness_allow_limiter=True))
+
+        AlignmentPage._load_alignment_settings(host)
+
+        assert host.align_loudness_card.mode() == "auto"
+        assert host.align_loudness_card.allow_limiter() is True
 
 
 class TestCollectAlignmentSettings:
