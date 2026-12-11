@@ -65,6 +65,7 @@ from .cookie_manager import BilibiliAccountProfile, CookieManager
 from .download_task import (
     DEFAULT_TIMEOUT,
     DownloadOptions,
+    AudioTrackOption,
     DownloadTask,
     FormatOption,
     NAMING_RULE_CUSTOM,
@@ -80,7 +81,7 @@ from .download_task import (
     TIMEOUT_CHOICES,
     VideoInfo,
 )
-from .format_parser import format_bytes
+from .format_parser import apply_audio_track, format_bytes
 from .video_logic import (
     classify_existing_task,
     find_existing_task_for_info,
@@ -1468,7 +1469,23 @@ class VideoDownloadPage(QWidget):
         self._install_single_click_combo_behavior(self.format_combo)
         settings_grid.addWidget(self.format_combo, 0, 1, 1, 4)
 
-        settings_grid.addWidget(_caption(CaptionLabel("文件命名")), 1, 0, Qt.AlignmentFlag.AlignVCenter)
+        # 只有 YouTube 多语言配音这类多音轨视频才显示。
+        self.audio_track_label = _caption(CaptionLabel("音轨"))
+        settings_grid.addWidget(self.audio_track_label, 1, 0, Qt.AlignmentFlag.AlignVCenter)
+        self.audio_track_combo = ComboBox()
+        self.audio_track_combo.setMinimumHeight(34)
+        bind_text(
+            self.audio_track_combo.setToolTip,
+            "Download",
+            "此视频有多条音轨（如多语言配音），选择要下载的一条；默认为原声。",
+        )
+        self.audio_track_combo.currentIndexChanged.connect(self._handle_audio_track_combo_changed)
+        self._install_single_click_combo_behavior(self.audio_track_combo)
+        settings_grid.addWidget(self.audio_track_combo, 1, 1, 1, 4)
+        self.audio_track_label.hide()
+        self.audio_track_combo.hide()
+
+        settings_grid.addWidget(_caption(CaptionLabel("文件命名")), 2, 0, Qt.AlignmentFlag.AlignVCenter)
         self.naming_rule_combo = StyledComboBox()
         self.naming_rule_combo.setMinimumHeight(34)
         self.naming_rule_combo.setFixedWidth(220)
@@ -1476,7 +1493,7 @@ class VideoDownloadPage(QWidget):
             self.naming_rule_combo.addItem(_t(rule), userData=rule)
         self._install_single_click_combo_behavior(self.naming_rule_combo)
         self.naming_rule_combo.currentIndexChanged.connect(self._handle_per_video_settings_changed)
-        settings_grid.addWidget(self.naming_rule_combo, 1, 1)
+        settings_grid.addWidget(self.naming_rule_combo, 2, 1)
 
         self.custom_template_container = QWidget(details)
         self.custom_template_container.setFixedHeight(34)
@@ -1488,14 +1505,14 @@ class VideoDownloadPage(QWidget):
         self.custom_template_edit.setPlaceholderText("{title} - {uploader}")
         self.custom_template_edit.textChanged.connect(self._handle_per_video_settings_changed)
         custom_template_layout.addWidget(self.custom_template_edit)
-        settings_grid.addWidget(self.custom_template_container, 1, 2)
+        settings_grid.addWidget(self.custom_template_container, 2, 2)
 
         self.per_video_merge_checkbox = _caption(CheckBox("自动合并音视频（推荐）"))
         self.per_video_thumbnail_checkbox = _caption(CheckBox("下载封面"))
         self.per_video_merge_checkbox.stateChanged.connect(self._handle_per_video_settings_changed)
         self.per_video_thumbnail_checkbox.stateChanged.connect(self._handle_per_video_settings_changed)
-        settings_grid.addWidget(self.per_video_merge_checkbox, 1, 3)
-        settings_grid.addWidget(self.per_video_thumbnail_checkbox, 1, 4)
+        settings_grid.addWidget(self.per_video_merge_checkbox, 2, 3)
+        settings_grid.addWidget(self.per_video_thumbnail_checkbox, 2, 4)
         layout.addLayout(settings_grid)
 
         self.format_summary_widget = QWidget(details)
@@ -2501,6 +2518,7 @@ class VideoDownloadPage(QWidget):
                     existing.selected_format = self._find_matching_format(existing.available_formats, previous_option_id)
                     if existing.selected_format is None:
                         existing.selected_format = self._select_default_format(info.formats)
+                    self._apply_task_audio_track(existing, existing.selected_audio_track_id)
                     existing.filesize = self._preferred_task_filesize(existing)
                 existing_count += 1
                 if not first_existing_task_id:
@@ -2657,7 +2675,12 @@ class VideoDownloadPage(QWidget):
             estimated = True
         return _file_size(size, estimated=estimated)
 
-    def _create_download_task(self, info: VideoInfo, selected_option_id: str = "") -> DownloadTask:
+    def _create_download_task(
+        self,
+        info: VideoInfo,
+        selected_option_id: str = "",
+        selected_audio_track_id: str = "",
+    ) -> DownloadTask:
         available_formats = list(info.formats)
         selected_format = self._find_matching_format(available_formats, selected_option_id)
         if selected_format is None:
@@ -2682,13 +2705,50 @@ class VideoDownloadPage(QWidget):
             merge_video_audio=bool(getattr(self.settings, "video_download_merge_video_audio", True)),
             download_thumbnail=bool(getattr(self.settings, "video_download_download_thumbnail", False)),
         )
+        if selected_audio_track_id:
+            self._apply_task_audio_track(task, selected_audio_track_id)
         task.filesize = self._preferred_task_filesize(task)
         return task
 
-    def _duplicate_completed_task_for_format(self, task: DownloadTask, option: FormatOption) -> DownloadTask | None:
+    @staticmethod
+    def _find_audio_track(info: VideoInfo | None, track_id: str) -> AudioTrackOption | None:
+        tracks = info.audio_tracks if info else []
+        for track in tracks:
+            if track.track_id == track_id:
+                return track
+        return None
+
+    def _apply_task_audio_track(self, task: DownloadTask, track_id: str) -> None:
+        """把任务的全部可选清晰度换成指定音轨；找不到该音轨时回到默认（原声）。"""
+        info = task.info
+        if info is None:
+            return
+        track = self._find_audio_track(info, track_id)
+        if track is None or track.is_default:
+            task.selected_audio_track_id = ""
+            formats = list(info.formats)
+        else:
+            task.selected_audio_track_id = track.track_id
+            formats = [apply_audio_track(option, track) for option in info.formats]
+        previous_option_id = task.selected_format.option_id if task.selected_format else ""
+        task.available_formats = formats
+        task.selected_format = self._find_matching_format(formats, previous_option_id) or self._select_default_format(
+            formats
+        )
+
+    def _duplicate_completed_task_for_format(
+        self,
+        task: DownloadTask,
+        option: FormatOption,
+        audio_track_id: str | None = None,
+    ) -> DownloadTask | None:
         if task.info is None:
             return None
-        duplicated = self._create_download_task(task.info, selected_option_id=option.option_id)
+        duplicated = self._create_download_task(
+            task.info,
+            selected_option_id=option.option_id,
+            selected_audio_track_id=task.selected_audio_track_id if audio_track_id is None else audio_track_id,
+        )
         duplicated.source = task.source
         duplicated.title = task.title
         duplicated.settings_confirmed = True
@@ -2949,6 +3009,7 @@ class VideoDownloadPage(QWidget):
         if task is None or not self._format_options:
             self._set_format_summary(None)
             self.format_hint_label.setText(_t("请先解析视频链接。"))
+            self._refresh_audio_track_combo(None)
             self._format_table_updating = False
             return
 
@@ -2974,11 +3035,76 @@ class VideoDownloadPage(QWidget):
         self.format_combo.setCurrentIndex(selected_index)
         self.format_combo.setEnabled(task.status != TASK_STATUS_DOWNLOADING)
         self._set_format_summary(self._format_options[selected_index])
-        self.format_hint_label.setText(
+        hint = (
             _t("下载中，清晰度已锁定。") if task.status == TASK_STATUS_DOWNLOADING else
             _t("已解析 {count} 种可选格式，点击上方下拉框切换清晰度。", count=len(self._format_options))
         )
+        selected = self._format_options[selected_index]
+        if self._has_audio_track_choice(task) and not selected.requires_merge:
+            hint = f"{hint}\n{_t('当前清晰度自带音频，无法切换音轨。')}"
+        self.format_hint_label.setText(hint)
+        self._refresh_audio_track_combo(task)
         self._format_table_updating = False
+
+    @staticmethod
+    def _has_audio_track_choice(task: DownloadTask | None) -> bool:
+        return bool(task and task.info and len(task.info.audio_tracks) > 1)
+
+    def _audio_track_text(self, track: AudioTrackOption) -> str:
+        name = track.name or track.language or _t("默认音轨")
+        if track.language and track.language.casefold() != name.casefold():
+            name = f"{name} [{track.language}]"
+        if track.is_original:
+            return _t("{name}（原声）", name=name)
+        if track.is_default:
+            return _t("{name}（默认）", name=name)
+        return name
+
+    def _refresh_audio_track_combo(self, task: DownloadTask | None) -> None:
+        visible = self._has_audio_track_choice(task)
+        self.audio_track_label.setVisible(visible)
+        self.audio_track_combo.setVisible(visible)
+        with QSignalBlocker(self.audio_track_combo):
+            self.audio_track_combo.clear()
+            if not visible:
+                self.audio_track_combo.setEnabled(False)
+                return
+            selected_index = 0
+            for index, track in enumerate(task.info.audio_tracks):
+                self.audio_track_combo.addItem(self._audio_track_text(track))
+                if track.track_id == task.selected_audio_track_id:
+                    selected_index = index
+            self.audio_track_combo.setCurrentIndex(selected_index)
+        self.audio_track_combo.setEnabled(
+            task.status != TASK_STATUS_DOWNLOADING
+            and bool(task.selected_format and task.selected_format.requires_merge)
+        )
+
+    def _handle_audio_track_combo_changed(self, index: int) -> None:
+        task = self._current_task()
+        if task is None or task.info is None or task.status == TASK_STATUS_DOWNLOADING:
+            return
+        tracks = task.info.audio_tracks
+        if index < 0 or index >= len(tracks):
+            return
+        track = tracks[index]
+        current_id = task.selected_audio_track_id or tracks[0].track_id
+        if track.track_id == current_id:
+            return
+        if task.status == TASK_STATUS_COMPLETED:
+            if task.selected_format is None:
+                return
+            duplicated = self._duplicate_completed_task_for_format(task, task.selected_format, track.track_id)
+            if duplicated is not None:
+                self._set_parse_status("已基于 {title} 新建一个下载任务，可继续选择清晰度后开始下载。", title=task.title)
+                self._refresh_preview()
+                self._refresh_download_table()
+            return
+        self._apply_task_audio_track(task, track.track_id)
+        task.filesize = self._preferred_task_filesize(task)
+        task.settings_confirmed = True
+        self._refresh_preview()
+        self._refresh_download_table()
 
     def _handle_format_cell_clicked(self, row: int, column: int) -> None:
         if column != 0 or row < 0 or row >= len(self._format_options):

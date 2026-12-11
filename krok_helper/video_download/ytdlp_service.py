@@ -418,6 +418,11 @@ class YtDlpService:
             preferred_audio_ext=preferred_audio_ext,
             duration=duration,
         )
+        audio_tracks = self._format_parser.parse_audio_tracks(
+            info.get("formats"),
+            preferred_audio_ext=preferred_audio_ext,
+            duration=duration,
+        )
         thumbnail_url = self._pick_thumbnail_url(info)
         webpage_url = self._coerce_webpage_url(info, fallback_url)
         title = str(info.get("title") or "未命名视频")
@@ -444,6 +449,7 @@ class YtDlpService:
             filesize=self._pick_filesize(info),
             formats=formats,
             recommended_option_id=formats[0].option_id if formats else "",
+            audio_tracks=audio_tracks if len(audio_tracks) > 1 else [],
             subtitles_available=bool(info.get("subtitles") or info.get("automatic_captions")),
             extractor_args_hint=extractor_args_hint,
         )
@@ -461,6 +467,10 @@ class YtDlpService:
         resolution = task.selected_format.resolution if task.selected_format else ""
         if not resolution and task.info and task.info.height:
             resolution = f"{task.info.height}p"
+        audio_track_tag = self._audio_track_filename_tag(task)
+        if audio_track_tag:
+            # 同一视频换音轨再下一份时不能与原声版本同名互相覆盖。
+            resolution = f"{resolution} {audio_track_tag}".strip()
         output_stem = self._build_output_stem(
             title=title,
             uploader=uploader,
@@ -1664,6 +1674,16 @@ class YtDlpService:
             return float(value or 0)
         except (TypeError, ValueError):
             return 0.0
+
+    @staticmethod
+    def _audio_track_filename_tag(task: DownloadTask) -> str:
+        selected = task.selected_format
+        if task.info is None or selected is None or not selected.requires_merge or not selected.audio_track_id:
+            return ""
+        for track in task.info.audio_tracks:
+            if track.track_id == selected.audio_track_id:
+                return "" if track.is_default else (track.language or track.name)
+        return ""
 
     @staticmethod
     def _download_separate_tracks(task: DownloadTask, options: DownloadOptions) -> bool:

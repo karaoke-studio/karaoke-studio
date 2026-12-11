@@ -7,11 +7,37 @@ from urllib.parse import unquote, urlsplit
 
 from krok_helper.messages import SourceMessage
 
-from .download_task import FormatOption
+from .download_task import AudioTrackOption, FormatOption
 
 
 QUALITY_LABEL_PATTERN = re.compile(r"(\d{3,4})p(?:\d{2})?", flags=re.IGNORECASE)
 FPS_LABEL_PATTERN = re.compile(r"(\d{2,3})帧")
+# YouTube 纯音频的 format_note 形如「English (US) original (default), medium, DRC」：
+# 逗号后的码率档与 DRC 不属于音轨本身，分组时去掉。
+AUDIO_NOTE_QUALITY_TOKENS = frozenset({"ultralow", "low", "medium", "high", "drc"})
+
+
+def apply_audio_track(option: FormatOption, track: AudioTrackOption | None) -> FormatOption:
+    """把需要合并音频的格式换成指定音轨；自带音频的格式原样返回。"""
+    if (
+        track is None
+        or not option.requires_merge
+        or not option.video_format_id
+        or not track.format_id
+        or option.audio_track_id == track.track_id
+    ):
+        return option
+    filesize = option.video_filesize + track.filesize if option.video_filesize and track.filesize else None
+    return replace(
+        option,
+        download_format=f"{option.video_format_id}+{track.format_id}",
+        filesize=filesize,
+        filesize_is_estimate=bool(
+            filesize and (option.video_filesize_is_estimate or track.filesize_is_estimate)
+        ),
+        audio_codec=FormatParser._normalize_codec(track.audio_codec),
+        audio_track_id=track.track_id,
+    )
 
 
 def format_bytes(size: int | None, *, estimated: bool = False) -> str:
@@ -41,7 +67,8 @@ class FormatParser:
         if not formats:
             return []
 
-        best_audio = self._pick_best_audio(formats, preferred_ext=preferred_audio_ext)
+        audio_tracks = self._audio_track_candidates(formats, preferred_ext=preferred_audio_ext, duration=duration)
+        default_track, best_audio = audio_tracks[0] if audio_tracks else (None, None)
         candidates: dict[str, tuple[tuple[float, float, int], FormatOption]] = {}
 
         for item in formats:
@@ -81,6 +108,8 @@ class FormatParser:
             video_size = self._coalesce_size(item)
             filesize = video_size or self._estimate_size(item, duration)
             filesize_is_estimate = not self._has_exact_size(item)
+            video_only_size = filesize
+            video_only_size_is_estimate = filesize_is_estimate
             requires_merge = acodec == "none" and best_audio is not None
             if requires_merge:
                 audio_id = str(best_audio.get("format_id") or "")
@@ -114,6 +143,10 @@ class FormatParser:
                 width=width,
                 requires_merge=requires_merge,
                 filesize_is_estimate=bool(filesize and filesize_is_estimate),
+                video_format_id=format_id if requires_merge else "",
+                video_filesize=video_only_size if requires_merge else None,
+                video_filesize_is_estimate=bool(requires_merge and video_only_size_is_estimate),
+                audio_track_id=default_track.track_id if requires_merge and default_track else "",
             )
 
             # 同一档清晰度里选谁当代表：**能报出体积的优先**。
@@ -165,6 +198,90 @@ class FormatParser:
             is_recommended=True,
         )
 
+    def parse_audio_tracks(
+        self,
+        raw_formats: list[dict[str, Any]] | None,
+        *,
+        preferred_audio_ext: str = "",
+        duration: float | None = None,
+    ) -> list[AudioTrackOption]:
+        """按语言/音轨名分组纯音频格式；第一条为默认（原声）音轨。"""
+        return [
+            track
+            for track, _item in self._audio_track_candidates(
+                list(raw_formats or []), preferred_ext=preferred_audio_ext, duration=duration
+            )
+        ]
+
+    def _audio_track_candidates(
+        self,
+        formats: list[dict[str, Any]],
+        *,
+        preferred_ext: str = "",
+        duration: float | None = None,
+    ) -> list[tuple[AudioTrackOption, dict[str, Any]]]:
+        groups: dict[str, list[dict[str, Any]]] = {}
+        labels: dict[str, tuple[str, str]] = {}
+        for item in formats:
+            if str(item.get("vcodec") or "none") != "none" or str(item.get("acodec") or "none") == "none":
+                continue
+            language = str(item.get("language") or "").strip()
+            label = self._audio_track_label(str(item.get("format_note") or "")) if language else ""
+            key = f"{language}|{label}" if language else ""
+            groups.setdefault(key, []).append(item)
+            labels.setdefault(key, (language, label))
+        if not groups:
+            return []
+        if "" in groups and len(groups) > 1:
+            # 未标语言的条目不是另一条配音，并入默认音轨，避免凭空多出一个选项。
+            orphans = groups.pop("")
+            labels.pop("")
+        else:
+            orphans = []
+
+        def preference(key: str) -> tuple[float, int]:
+            values = [
+                item.get("language_preference")
+                for item in groups[key]
+                if isinstance(item.get("language_preference"), (int, float))
+            ]
+            label = labels[key][1].lower()
+            return (max(values) if values else -1.0, 1 if "default" in label or "original" in label else 0)
+
+        keys = list(groups)
+        default_key = max(keys, key=lambda key: (preference(key), -keys.index(key)))
+        groups[default_key].extend(orphans)
+
+        result: list[tuple[AudioTrackOption, dict[str, Any]]] = []
+        for key in keys:
+            best = self._pick_best_audio(groups[key], preferred_ext=preferred_ext)
+            if best is None:
+                continue
+            language, label = labels[key]
+            name = re.sub(r"\s*\(default\)|\s+original\b", "", label, flags=re.IGNORECASE).strip()
+            size = self._coalesce_size(best) or self._estimate_size(best, duration)
+            result.append((
+                AudioTrackOption(
+                    track_id=key or "default",
+                    format_id=str(best.get("format_id") or ""),
+                    name=name or language,
+                    language=language,
+                    is_original="original" in label.lower(),
+                    is_default=key == default_key,
+                    audio_codec=str(best.get("acodec") or ""),
+                    filesize=size,
+                    filesize_is_estimate=bool(size and not self._has_exact_size(best)),
+                ),
+                best,
+            ))
+        result.sort(key=lambda entry: (not entry[0].is_default, entry[0].name.casefold(), entry[0].language))
+        return result
+
+    @staticmethod
+    def _audio_track_label(note: str) -> str:
+        parts = [part.strip() for part in note.split(",")]
+        return ", ".join(part for part in parts if part and part.lower() not in AUDIO_NOTE_QUALITY_TOKENS)
+
     def _pick_best_audio(self, formats: list[dict[str, Any]], *, preferred_ext: str = "") -> dict[str, Any] | None:
         audio_only = [
             item
@@ -181,11 +298,19 @@ class FormatParser:
         return max(
             audio_only,
             key=lambda item: (
+                # DRC（动态范围压缩）与原始音频码率相同，同档时要原始的那条。
+                not self._is_drc_audio(item),
                 float(item.get("abr") or 0),
                 float(item.get("tbr") or 0),
                 self._coalesce_size(item) or 0,
             ),
         )
+
+    @staticmethod
+    def _is_drc_audio(item: dict[str, Any]) -> bool:
+        if str(item.get("format_id") or "").lower().endswith("-drc"):
+            return True
+        return any(part.strip().lower() == "drc" for part in str(item.get("format_note") or "").split(","))
 
     def _build_resolution_label(self, item: dict[str, Any], width: int, height: int) -> str:
         base_label = self._extract_quality_label(item)
@@ -301,7 +426,8 @@ class FormatParser:
                 score += weight
         return score
 
-    def _normalize_codec(self, codec: str) -> str:
+    @staticmethod
+    def _normalize_codec(codec: str) -> str:
         if not codec or codec == "none":
             return "-"
         return codec.split(".")[0]

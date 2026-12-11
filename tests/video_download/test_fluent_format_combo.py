@@ -172,3 +172,104 @@ def test_download_workspace_panels_use_buttons_for_safe_collapsing(monkeypatch) 
         page.close()
         page.deleteLater()
         app.processEvents()
+
+
+def test_audio_track_choice_rebuilds_formats_and_output_name(monkeypatch, make_video_info):
+    from krok_helper.video_download.download_task import (
+        AudioTrackOption,
+        FormatOption,
+        TASK_STATUS_COMPLETED,
+        TASK_STATUS_DOWNLOADING,
+    )
+    from krok_helper.video_download.ytdlp_service import YtDlpService
+
+    app = QApplication.instance() or QApplication([])
+    monkeypatch.setattr(VideoDownloadPage, "_refresh_cookie_status", lambda _self: None)
+    monkeypatch.setattr(VideoDownloadPage, "_refresh_youtube_cookie_status", lambda _self: None)
+    monkeypatch.setattr(VideoDownloadPage, "_ensure_qr_login", lambda _self: None)
+    original = AudioTrackOption(
+        track_id="en|English original (default)", format_id="140-1", name="English", language="en",
+        is_original=True, is_default=True, audio_codec="mp4a.40.2", filesize=100,
+    )
+    japanese = AudioTrackOption(
+        track_id="ja|Japanese", format_id="140-2", name="Japanese", language="ja",
+        audio_codec="mp4a.40.2", filesize=200,
+    )
+    formats = [
+        FormatOption(
+            option_id="1080", download_format="137+140-1", format_label="MP4 + 音频", resolution="1080p",
+            video_codec="avc1", audio_codec="mp4a", filesize=1100, is_recommended=True, requires_merge=True,
+            video_format_id="137", video_filesize=1000, audio_track_id=original.track_id,
+        ),
+        FormatOption(
+            option_id="360", download_format="18", format_label="MP4", resolution="360p",
+            video_codec="avc1", audio_codec="mp4a",
+        ),
+    ]
+    info = make_video_info(formats=formats)
+    info.audio_tracks = [original, japanese]
+    page = VideoDownloadPage(AppSettings(), lambda: None)
+    try:
+        task = page._create_download_task(info)
+        page._tasks.append(task)
+        page._task_index[task.task_id] = task
+        page._current_task_id = task.task_id
+        page._refresh_preview()
+        assert not page.audio_track_combo.isHidden()
+        assert page.audio_track_combo.count() == 2
+        assert page.audio_track_combo.currentText() == "English [en]（原声）"
+        assert YtDlpService._audio_track_filename_tag(task) == ""
+
+        page.audio_track_combo.setCurrentIndex(1)
+        assert task.selected_audio_track_id == japanese.track_id
+        assert task.selected_format.option_id == "1080"
+        assert task.selected_format.download_format == "137+140-2"
+        assert task.selected_format.filesize == 1200
+        assert YtDlpService._audio_track_filename_tag(task) == "ja"
+        assert info.formats[0].download_format == "137+140-1"  # parsed formats stay untouched
+
+        # Progressive formats carry their own audio: the choice is kept but cannot apply.
+        page.format_combo.setCurrentIndex(1)
+        assert task.selected_format.download_format == "18"
+        assert not page.audio_track_combo.isEnabled()
+        assert YtDlpService._audio_track_filename_tag(task) == ""
+        page.format_combo.setCurrentIndex(0)
+        assert task.selected_format.download_format == "137+140-2"
+
+        task.status = TASK_STATUS_DOWNLOADING
+        page._refresh_preview()
+        assert not page.audio_track_combo.isEnabled()
+
+        # A finished download spawns a new task for another track instead of mutating it.
+        task.status = TASK_STATUS_COMPLETED
+        page._refresh_preview()
+        page.audio_track_combo.setCurrentIndex(0)
+        assert task.selected_format.download_format == "137+140-2"
+        duplicated = page._current_task()
+        assert duplicated is not task
+        assert duplicated.selected_audio_track_id == ""
+        assert duplicated.selected_format.download_format == "137+140-1"
+    finally:
+        page.close()
+        page.deleteLater()
+        app.processEvents()
+
+
+def test_single_track_video_hides_audio_track_choice(monkeypatch, make_video_info):
+    app = QApplication.instance() or QApplication([])
+    monkeypatch.setattr(VideoDownloadPage, "_refresh_cookie_status", lambda _self: None)
+    monkeypatch.setattr(VideoDownloadPage, "_refresh_youtube_cookie_status", lambda _self: None)
+    monkeypatch.setattr(VideoDownloadPage, "_ensure_qr_login", lambda _self: None)
+    page = VideoDownloadPage(AppSettings(), lambda: None)
+    try:
+        task = page._create_download_task(make_video_info())
+        page._tasks.append(task)
+        page._task_index[task.task_id] = task
+        page._current_task_id = task.task_id
+        page._refresh_preview()
+        assert page.audio_track_combo.isHidden()
+        assert page.audio_track_label.isHidden()
+    finally:
+        page.close()
+        page.deleteLater()
+        app.processEvents()

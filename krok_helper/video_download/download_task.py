@@ -41,6 +41,26 @@ class FormatOption:
     is_recommended: bool = False
     requires_merge: bool = False
     filesize_is_estimate: bool = False
+    # 需要合并独立音轨时记下视频轨本身，切换音轨（多语言配音）时据此重组格式串和体积。
+    video_format_id: str = ""
+    video_filesize: int | None = None
+    video_filesize_is_estimate: bool = False
+    audio_track_id: str = ""
+
+
+@dataclass(slots=True)
+class AudioTrackOption:
+    """同一视频的一条音轨（如 YouTube 多语言配音），取该音轨里最合适的纯音频格式。"""
+
+    track_id: str
+    format_id: str
+    name: str
+    language: str = ""
+    is_original: bool = False
+    is_default: bool = False
+    audio_codec: str = ""
+    filesize: int | None = None
+    filesize_is_estimate: bool = False
 
 
 @dataclass(slots=True)
@@ -58,6 +78,8 @@ class VideoInfo:
     filesize: int | None = None
     formats: list[FormatOption] = field(default_factory=list)
     recommended_option_id: str = ""
+    # 只有一条音轨时为空或单元素；第一条是默认（原声）音轨，formats 按它组合。
+    audio_tracks: list[AudioTrackOption] = field(default_factory=list)
     subtitles_available: bool = False
     extractor_args_hint: str = ""
 
@@ -82,6 +104,7 @@ class DownloadTask:
     cancel_requested: bool = False
     info: VideoInfo | None = None
     available_formats: list[FormatOption] = field(default_factory=list)
+    selected_audio_track_id: str = ""
     progress_total_phases: int = 1
     progress_phase_index: int = 0
     progress_phase_bytes: int = 0

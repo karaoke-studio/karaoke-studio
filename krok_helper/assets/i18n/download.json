@@ -183,6 +183,30 @@
       "Merge audio/video",
       "音声・映像を結合"
     ],
+    "音轨": [
+      "Audio track",
+      "音声トラック"
+    ],
+    "此视频有多条音轨（如多语言配音），选择要下载的一条；默认为原声。": [
+      "This video has several audio tracks, such as dubs in other languages. Choose the one to download; the original is selected by default.",
+      "この動画には複数の音声トラック（多言語の吹き替えなど）があります。ダウンロードするトラックを選択してください。初期設定は元の音声です。"
+    ],
+    "当前清晰度自带音频，无法切换音轨。": [
+      "This quality includes its own audio, so the audio track can't be changed.",
+      "この画質は音声を含むため、音声トラックを切り替えられません。"
+    ],
+    "默认音轨": [
+      "Default audio track",
+      "既定の音声トラック"
+    ],
+    "{name}（原声）": [
+      "{name} (original)",
+      "{name}（オリジナル）"
+    ],
+    "{name}（默认）": [
+      "{name} (default)",
+      "{name}（既定）"
+    ],
     "下载封面": [
       "Save thumbnail",
       "サムネイル"
