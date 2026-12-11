@@ -1694,9 +1694,9 @@ class ArchiveRow(QFrame):
         layout.setContentsMargins(12, 10, 12, 10)
         layout.setSpacing(14)
 
-        # The cover sets the row's height; keep it about as tall as the text beside it.
-        self.thumbnail = ArchiveThumbnail(archive.duration, self, size=QSize(128, 80))
-        layout.addWidget(self.thumbnail, 0, Qt.AlignmentFlag.AlignTop)
+        # Match the 100px stack of the three action buttons so the cover fills the row cleanly.
+        self.thumbnail = ArchiveThumbnail(archive.duration, self, size=QSize(160, 100))
+        layout.addWidget(self.thumbnail, 0, Qt.AlignmentFlag.AlignVCenter)
 
         column = QVBoxLayout()
         column.setSpacing(4)
