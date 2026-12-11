@@ -340,6 +340,10 @@ class AlignmentPage(QWidget):
         """
         if watched is getattr(self, "align_scroll_viewport", None) and event.type() in (QEvent.Type.Resize, QEvent.Type.Show):
             self._refresh_toolbar_direction()
+        if watched in getattr(self, "_align_control_bodies", ()) and event.type() in (
+            QEvent.Type.Show, QEvent.Type.LayoutRequest,
+        ):
+            self._sync_align_control_body_height()
         if event.type() in (QEvent.Type.Wheel, QEvent.Type.NativeGesture) and self._should_route_alignment_wheel(watched, event):
             if event.type() == QEvent.Type.Wheel:
                 self.waveform_view.wheelEvent(event)
@@ -349,6 +353,18 @@ class AlignmentPage(QWidget):
                 return True
             return False
         return super().eventFilter(watched, event)
+
+    def _sync_align_control_body_height(self) -> None:
+        """三种正文（占位 / 对齐视频选项 / 原唱偏移）等高，切换对齐目标时卡片不跳动。
+
+        高度不能只在构建时量一次：样式套上、字体或界面语言变化后控件会变高，
+        固定的旧值会把最后一行（「音轨」复选框）的下边切掉。正文的布局在
+        子控件尺寸变化时会发 LayoutRequest，这里随之重算。
+        """
+        height = max(widget.sizeHint().height() for widget in self._align_control_bodies)
+        for widget in self._align_control_bodies:
+            if widget.minimumHeight() != height or widget.maximumHeight() != height:
+                widget.setFixedHeight(height)
 
     def _refresh_toolbar_direction(self) -> None:
         if not hasattr(self, "align_toolbar_layout"):
@@ -1284,18 +1300,14 @@ class AlignmentPage(QWidget):
         control_layout.addWidget(self.align_audio_offset_widget)
         self.align_audio_offset_widget.hide()
 
-        control_body_height = max(
-            self.align_control_placeholder.sizeHint().height(),
-            self.align_video_options_widget.sizeHint().height(),
-            self.align_audio_offset_widget.sizeHint().height(),
-        )
-        for body_widget in (
+        self._align_control_bodies = (
             self.align_control_placeholder,
             self.align_video_options_widget,
             self.align_audio_offset_widget,
-        ):
-            body_widget.setMinimumHeight(control_body_height)
-            body_widget.setMaximumHeight(control_body_height)
+        )
+        for body_widget in self._align_control_bodies:
+            body_widget.installEventFilter(self)
+        self._sync_align_control_body_height()
 
         layout.addWidget(self.align_control_card, 0)
 
