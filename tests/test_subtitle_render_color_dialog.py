@@ -6,7 +6,7 @@ import sys
 
 import pytest
 from PyQt6.QtCore import QMimeData, QPoint, QPointF, Qt, QTimer, pyqtSignal
-from PyQt6.QtGui import QColor, QDragEnterEvent, QDropEvent
+from PyQt6.QtGui import QColor, QContextMenuEvent, QDragEnterEvent, QDropEvent
 from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QApplication, QColorDialog, QDialog, QLabel, QSpinBox, QWidget
 
@@ -26,12 +26,14 @@ def qapp():
 @pytest.fixture
 def dialog(qapp):
     colors.clear_recent_colors()
+    colors.clear_custom_colors()
     widget = colors._ColorDialog(QColor("#804093E9"))
     widget.show()
     qapp.processEvents()
     yield widget
     widget.close()
     colors.clear_recent_colors()
+    colors.clear_custom_colors()
 
 
 def rgba(color):
@@ -1213,3 +1215,188 @@ def test_reject_while_picking_cleans_up_overlay(dialog, monkeypatch):
     assert dialog._screen_picker is None
     assert not picker._active
     assert not picker._hover_timer.isActive()
+
+
+def _custom_values(dialog):
+    return [tile.property("colorValue") or None for tile in dialog._custom_grid.tiles]
+
+
+def test_custom_colors_start_as_clickable_plus_slots_under_the_history(dialog, qapp):
+    grid = dialog._custom_grid
+    assert len(grid.tiles) == 8
+    assert colors.custom_colors() == [None] * 8
+    for tile in grid.tiles:
+        assert tile.isVisible() and tile.isEnabled() and not tile.color.isValid()
+        assert tile.accessibleName() == "保存当前颜色"
+    caption = dialog._custom_caption
+    assert caption.text() == "自定义颜色"
+    y = lambda widget: widget.mapTo(dialog, QPoint()).y()
+    assert y(dialog._recent_list) < y(caption) < y(grid.tiles[0]) < y(dialog._delete_recent_button)
+    # Same tile size and column edges as the recent history grid.
+    colors.record_recent_color(QColor("#123456"))
+    dialog.set_recent_colors(colors.recent_colors())
+    qapp.processEvents()
+    recent, saved = dialog._recent_list.tiles[0], grid.tiles[0]
+    assert saved.height() == recent.height() == 36
+    assert saved.width() == recent.width()
+    assert saved.mapTo(dialog, QPoint()).x() == recent.mapTo(dialog, QPoint()).x()
+    assert grid.tiles[4].y() > grid.tiles[0].y() == grid.tiles[3].y()
+
+
+@pytest.mark.parametrize("mode", ["simple", "pro"])
+def test_custom_colors_fit_in_both_detail_modes(dialog, qapp, mode):
+    dialog._detail_mode_switch.setCurrentItem(mode)
+    qapp.processEvents()
+    for tile in dialog._custom_grid.tiles:
+        assert tile.isVisible()
+        assert dialog.rect().contains(tile.mapTo(dialog, tile.rect().bottomRight()))
+    assert (dialog._custom_grid.tiles[-1].mapTo(dialog, QPoint()).y()
+            < dialog._delete_recent_button.mapTo(dialog, QPoint()).y())
+
+
+def test_saving_a_custom_color_keeps_alpha_and_picking_restores_it(dialog, qapp):
+    grid = dialog._custom_grid
+    dialog.setCurrentColor(QColor("#60112233"))
+    changes = []
+    dialog.currentColorChanged.connect(changes.append)
+    QTest.mouseClick(grid.tiles[0], Qt.MouseButton.LeftButton)
+    assert colors.custom_colors()[0] == "#60112233"
+    assert changes == []  # Saving does not change or accept the color.
+    assert colors.recent_colors() == []
+    assert rgba(grid.tiles[0].color) == "#60112233"
+    assert grid.tiles[0].isChecked()
+    assert grid.tiles[0].accessibleName() == "自定义颜色 #60112233"
+    dialog.setCurrentColor(QColor("#FF445566"))
+    assert not grid.tiles[0].isChecked()
+    QTest.mouseClick(grid.tiles[0], Qt.MouseButton.LeftButton)
+    assert rgba(dialog.currentColor()) == "#60112233"
+    assert dialog._alpha_slider.alpha == 0x60
+    assert colors.custom_colors()[0] == "#60112233"  # Picking does not move or resave it.
+    assert colors.custom_colors()[1:] == [None] * 7
+
+
+def test_custom_colors_persist_beside_history_and_across_dialogs(dialog, qapp):
+    before = SubtitleRenderSettingsStore().load()
+    before.update(recent_colors=["#80112233"], future={"k": 3})
+    SubtitleRenderSettingsStore().save(before)
+    dialog.set_color_value("linear(1.5, 0.25, 0, 0.5)")
+    dialog._custom_grid.tiles[2].click()
+    dialog.setCurrentColor(QColor("#20ABCDEF"))
+    dialog._custom_grid.tiles[5].click()
+    saved = SubtitleRenderSettingsStore().load()
+    assert saved["recent_colors"] == ["#80112233"] and saved["future"] == {"k": 3}
+    assert saved["custom_colors"][2].startswith("linear(")
+    assert saved["custom_colors"][5] == "#20ABCDEF"
+    reopened = colors._ColorDialog(QColor("#FFFFFF"))
+    try:
+        values = _custom_values(reopened)
+        assert values[2].startswith("linear(") and values[5] == "#20ABCDEF"
+        assert values.count(None) == 6
+        reopened._custom_grid.tiles[2].click()
+        assert reopened.current_color_value() == saved["custom_colors"][2]
+    finally:
+        reopened.close()
+
+
+def test_saving_an_already_saved_color_does_not_duplicate_it(dialog):
+    dialog.setCurrentColor(QColor("#80445566"))
+    dialog._custom_grid.tiles[0].click()
+    dialog._custom_grid.tiles[3].click()
+    assert colors.custom_colors() == ["#80445566"] + [None] * 7
+    assert dialog._custom_grid.tiles[0].isChecked()
+    assert not dialog._custom_grid.tiles[3].color.isValid()
+    # Same RGB with another alpha is a different color.
+    dialog.setCurrentColor(QColor("#FF445566"))
+    dialog._custom_grid.tiles[3].click()
+    assert colors.custom_colors()[3] == "#FF445566"
+
+
+def test_custom_color_menu_replaces_and_removes_a_slot(dialog, monkeypatch):
+    grid = dialog._custom_grid
+    for index, value in enumerate(("#11223344", "#FF556677")):
+        dialog.setCurrentColor(QColor(value))
+        grid.tiles[index].click()
+    chosen = {}
+
+    def fake_exec(menu, position):
+        chosen["texts"] = [action.text() for action in menu.menuActions()]
+        next(a for a in menu.menuActions() if a.text() == chosen["pick"]).trigger()
+
+    monkeypatch.setattr(colors.RoundMenu, "exec", fake_exec)
+    dialog.setCurrentColor(QColor("#40ABCDEF"))
+    chosen["pick"] = "替换为当前色"
+    grid._show_menu(0, QPoint())
+    assert chosen["texts"] == ["替换为当前色", "删除"]
+    assert colors.custom_colors()[:2] == ["#40ABCDEF", "#FF556677"]
+    assert rgba(dialog.currentColor()) == "#40ABCDEF"
+    chosen["pick"] = "删除"
+    grid._show_menu(1, QPoint())
+    assert colors.custom_colors() == ["#40ABCDEF"] + [None] * 7
+    assert not grid.tiles[1].color.isValid() and grid.tiles[1].isEnabled()
+    # Delete on a focused saved slot removes it; on a "+" slot it does nothing.
+    grid.tiles[0].setFocus()
+    QTest.keyClick(grid.tiles[0], Qt.Key.Key_Delete)
+    assert colors.custom_colors() == [None] * 8
+    QTest.keyClick(grid.tiles[0], Qt.Key.Key_Delete)
+    assert colors.custom_colors() == [None] * 8
+    assert rgba(dialog.currentColor()) == "#40ABCDEF"
+
+
+def test_empty_custom_slots_have_no_context_menu(dialog, monkeypatch):
+    shown = []
+    monkeypatch.setattr(colors.RoundMenu, "exec", lambda menu, position: shown.append(menu))
+    tile = dialog._custom_grid.tiles[0]
+    QApplication.sendEvent(tile, QContextMenuEvent(QContextMenuEvent.Reason.Mouse, QPoint(4, 4)))
+    assert shown == []
+    dialog._custom_grid.tiles[0].click()
+    QApplication.sendEvent(tile, QContextMenuEvent(QContextMenuEvent.Reason.Mouse, QPoint(4, 4)))
+    assert len(shown) == 1
+
+
+def test_full_custom_slots_pick_on_click_and_still_allow_replacement(dialog):
+    grid = dialog._custom_grid
+    values = [f"#FF{index:02X}2040" for index in range(8)]
+    for index, value in enumerate(values):
+        dialog.setCurrentColor(QColor(value))
+        grid.tiles[index].click()
+    assert colors.custom_colors() == values
+    assert all(tile.color.isValid() for tile in grid.tiles)
+    dialog.setCurrentColor(QColor("#80FEDCBA"))
+    grid.tiles[7].click()  # No free slot: a click picks rather than overwriting.
+    assert rgba(dialog.currentColor()) == values[7]
+    assert colors.custom_colors() == values
+    dialog.setCurrentColor(QColor("#80FEDCBA"))
+    grid.replaceRequested.emit(4)
+    assert colors.custom_colors() == values[:4] + ["#80FEDCBA"] + values[5:]
+
+
+def test_delete_current_color_only_edits_the_history(dialog):
+    colors.record_recent_color(QColor("#80445566"))
+    dialog.set_recent_colors(colors.recent_colors())
+    dialog._recent_list.tiles[0].click()
+    dialog._custom_grid.tiles[0].click()
+    assert dialog._custom_grid.tiles[0].isChecked() and dialog._recent_list.tiles[0].isChecked()
+    dialog._delete_recent_button.click()
+    assert colors.recent_colors() == []
+    assert colors.custom_colors()[0] == "#80445566"
+    assert dialog._custom_grid.tiles[0].isChecked()
+
+
+def test_custom_color_store_ignores_stale_removals_and_bad_rows(tmp_path):
+    from krok_helper.subtitle_render.settings.recent_colors import CustomColorStore
+
+    settings = SubtitleRenderSettingsStore()
+    data = settings.load()
+    data["custom_colors"] = ["#123456", "bad", "#ff123456", None, 7, "#80ABCDEF"]
+    settings.save(data)
+    store = CustomColorStore(settings)
+    # Short RGB is opaque ARGB; invalid rows and duplicates become empty slots.
+    assert store.load() == ["#FF123456", None, None, None, None, "#80ABCDEF", None, None]
+    store.remove(0, "#80ABCDEF")
+    assert store.load()[0] == "#FF123456"
+    store.remove(0, "#123456")
+    assert store.load()[0] is None
+    assert store.store(8, "#123456") is None and store.store(0, "nope") is None
+    assert store.store(1, "#80abcdef") == 5
+    store.clear()
+    assert store.load() == [None] * 8

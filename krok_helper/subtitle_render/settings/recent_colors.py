@@ -85,3 +85,73 @@ class RecentColorStore:
         if data.get(_SETTINGS_KEY, []) != []:
             data[_SETTINGS_KEY] = []
             self._settings.save(data)
+
+
+CUSTOM_COLOR_SLOTS = 8
+_CUSTOM_SETTINGS_KEY = "custom_colors"
+
+
+def _normalize_slots(value: object) -> list[str | None]:
+    """Fixed-position user colors; a color occupies at most one slot."""
+    rows = value if isinstance(value, list) else []
+    slots: list[str | None] = []
+    seen: set[str] = set()
+    for index in range(CUSTOM_COLOR_SLOTS):
+        color = _normalize_color(rows[index]) if index < len(rows) else None
+        if color in seen:
+            color = None
+        if color is not None:
+            seen.add(color)
+        slots.append(color)
+    return slots
+
+
+class CustomColorStore:
+    """User-saved colors in fixed slots, stored beside the recent history.
+
+    Each write reloads the settings first, so another open dialog's changes
+    and unrelated fields survive. A slot is only cleared while it still holds
+    the color the caller saw, mirroring RecentColorStore's stale-UI safety.
+    """
+
+    def __init__(self, settings: SubtitleRenderSettingsStore | None = None) -> None:
+        self._settings = settings if settings is not None else SubtitleRenderSettingsStore()
+
+    def load(self) -> list[str | None]:
+        return _normalize_slots(self._settings.load().get(_CUSTOM_SETTINGS_KEY))
+
+    def store(self, index: int, value: str) -> int | None:
+        """Put ``value`` in slot ``index``; return the slot that holds it.
+
+        A color already saved elsewhere is not duplicated: its existing slot
+        is returned and nothing is written.
+        """
+        color = _normalize_color(value)
+        if color is None or not 0 <= index < CUSTOM_COLOR_SLOTS:
+            return None
+        data = self._settings.load()
+        slots = _normalize_slots(data.get(_CUSTOM_SETTINGS_KEY))
+        if color in slots:
+            return slots.index(color)
+        slots[index] = color
+        data[_CUSTOM_SETTINGS_KEY] = slots
+        self._settings.save(data)
+        return index
+
+    def remove(self, index: int, value: str) -> None:
+        color = _normalize_color(value)
+        if color is None or not 0 <= index < CUSTOM_COLOR_SLOTS:
+            return
+        data = self._settings.load()
+        slots = _normalize_slots(data.get(_CUSTOM_SETTINGS_KEY))
+        if slots[index] != color:
+            return
+        slots[index] = None
+        data[_CUSTOM_SETTINGS_KEY] = slots
+        self._settings.save(data)
+
+    def clear(self) -> None:
+        data = self._settings.load()
+        if data.get(_CUSTOM_SETTINGS_KEY, []) != []:
+            data[_CUSTOM_SETTINGS_KEY] = []
+            self._settings.save(data)

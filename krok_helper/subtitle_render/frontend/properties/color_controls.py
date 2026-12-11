@@ -10,7 +10,7 @@ from ...domain.color import (MAX_LINEAR_CHANNEL, display_hex, hsv_linear, linear
                             linear_hsv, linear_rgba, rgba_float, srgb_to_linear, linear_to_srgb)
 
 from PyQt6 import sip
-from PyQt6.QtCore import QEvent, QPoint, QPointF, QRect, QSignalBlocker, QTimer, Qt, pyqtSignal as Signal
+from PyQt6.QtCore import QEvent, QPoint, QPointF, QRect, QRectF, QSignalBlocker, QTimer, Qt, pyqtSignal as Signal
 from PyQt6.QtGui import (
     QColor,
     QCursor,
@@ -54,7 +54,9 @@ from krok_helper.qt_ui_font import windows_ui_font
 from krok_helper.subtitle_render.frontend.widgets.theme import palette, themed
 from krok_helper.ui_kit import workbench_ui_fonts
 from krok_helper.workspace_switcher import WorkspaceSwitcher
-from krok_helper.subtitle_render.settings.recent_colors import RECENT_COLOR_LIMIT, RecentColorStore
+from krok_helper.subtitle_render.settings.recent_colors import (
+    CUSTOM_COLOR_SLOTS, RECENT_COLOR_LIMIT, CustomColorStore, RecentColorStore,
+)
 from krok_helper.subtitle_render.settings.store import SubtitleRenderSettingsStore
 from .color_picker_widgets import ColorChannelSlider, ColorTile, HueSaturationPlane, HueSaturationWheel
 from .text import bind, caption, t
@@ -852,6 +854,137 @@ class _RecentColorList(FluentScrollArea):
             event.ignore()
 
 
+class _CustomColorSlot(ColorTile):
+    """A saved color, or an empty "+" slot that stays clickable."""
+
+    contextRequested = Signal(QPoint)
+    deleteRequested = Signal()
+
+    def set_color(self, color: QColor) -> None:
+        super().set_color(color)
+        # ColorTile disables empty history tiles; an empty slot is the
+        # "save here" action instead.
+        self.setEnabled(True)
+        if color.isValid():
+            hex_value = color.name(QColor.NameFormat.HexArgb).upper()
+            bind(self.setAccessibleName, "自定义颜色 {color}", color=hex_value)
+            bind(self.setToolTip, "{color}（右键可替换或删除）", color=hex_value)
+        else:
+            bind(self.setAccessibleName, "保存当前颜色")
+            bind(self.setToolTip, "保存当前颜色")
+
+    def contextMenuEvent(self, event) -> None:  # noqa: N802
+        if self.color.isValid():
+            self.contextRequested.emit(event.globalPos())
+            event.accept()
+        else:
+            event.ignore()
+
+    def keyPressEvent(self, event) -> None:  # noqa: N802
+        if self.color.isValid() and event.key() in (Qt.Key.Key_Delete, Qt.Key.Key_Backspace):
+            self.deleteRequested.emit()
+            event.accept()
+            return
+        super().keyPressEvent(event)
+
+    def paintEvent(self, event) -> None:  # noqa: N802
+        if self.color.isValid():
+            super().paintEvent(event)
+            return
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        rect = QRectF(self.rect()).adjusted(2, 2, -2, -2)
+        highlighted = self.hasFocus() or self.underMouse()
+        border = QColor(palette().accent_primary if highlighted else palette().input_border)
+        pen = QPen(border, 2 if self.hasFocus() else 1)
+        pen.setStyle(Qt.PenStyle.DashLine)
+        painter.setPen(pen)
+        painter.setBrush(QColor(palette().shell_bg))
+        painter.drawRoundedRect(rect, 5, 5)
+        plus = QPen(QColor(palette().accent_primary if highlighted else palette().text_secondary), 1.6)
+        plus.setCapStyle(Qt.PenCapStyle.RoundCap)
+        painter.setPen(plus)
+        center, arm = rect.center(), min(rect.width(), rect.height()) * 0.2
+        painter.drawLine(QPointF(center.x() - arm, center.y()), QPointF(center.x() + arm, center.y()))
+        painter.drawLine(QPointF(center.x(), center.y() - arm), QPointF(center.x(), center.y() + arm))
+        painter.end()
+
+
+class _CustomColorGrid(QWidget):
+    """Fixed user color slots under the history, aligned to its 4 columns.
+
+    Clicking an empty slot saves the dialog's current color there; clicking
+    a saved slot picks it. Saved slots are replaced or removed from their
+    context menu (or removed with Delete), so the dialog's "删除当前色"
+    button keeps its single meaning: removing an entry from the history.
+    """
+
+    valuePicked = Signal(str)
+    saveRequested = Signal(int)
+    replaceRequested = Signal(int)
+    removeRequested = Signal(int)
+
+    def __init__(self, parent: QWidget) -> None:
+        super().__init__(parent)
+        bind(self.setAccessibleName, "自定义颜色")
+        grid = QGridLayout(self)
+        # Match the history grid, including the space reserved for its
+        # scroll bar, so both grids share the same column edges.
+        grid.setContentsMargins(0, 0, 12, 0)
+        grid.setSpacing(8)
+        for column in range(4):
+            grid.setColumnStretch(column, 1)
+        self.tiles: list[_CustomColorSlot] = []
+        for index in range(CUSTOM_COLOR_SLOTS):
+            tile = _CustomColorSlot(parent=self)
+            tile.setFixedHeight(36)
+            tile.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+            tile.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+            tile.setCheckable(True)
+            tile.setProperty('colorValue', '')
+            tile.clicked.connect(lambda checked=False, i=index: self._activate(i))
+            tile.contextRequested.connect(lambda position, i=index: self._show_menu(i, position))
+            tile.deleteRequested.connect(lambda i=index: self.removeRequested.emit(i))
+            grid.addWidget(tile, index // 4, index % 4)
+            self.tiles.append(tile)
+        self._menu: Optional[RoundMenu] = None
+
+    def set_colors(self, values: list[Optional[str]]) -> None:
+        for index, tile in enumerate(self.tiles):
+            value = values[index] if index < len(values) else None
+            tile.set_color(editing_color(value) if value else QColor())
+            tile.setProperty('colorValue', value or '')
+
+    def values(self) -> list[Optional[str]]:
+        return [tile.property('colorValue') or None for tile in self.tiles]
+
+    def set_selected_color(self, color: QColor) -> None:
+        target = _normalize_hex(selected_color_value(color)) if color.isValid() else None
+        for tile in self.tiles:
+            value = tile.property('colorValue')
+            tile.setChecked(bool(value) and target is not None and _normalize_hex(value) == target)
+
+    def _activate(self, index: int) -> None:
+        tile = self.tiles[index]
+        value = tile.property('colorValue')
+        if value:
+            self.valuePicked.emit(value)
+        else:
+            # Keep the "+" slot unchecked until the save refreshes the grid.
+            tile.setChecked(False)
+            self.saveRequested.emit(index)
+
+    def _show_menu(self, index: int, position: QPoint) -> None:
+        menu = RoundMenu(parent=self)
+        replace = Action(FIF.SYNC, t("替换为当前色"), menu)
+        replace.triggered.connect(lambda: self.replaceRequested.emit(index))
+        remove = Action(FIF.DELETE, t("删除"), menu)
+        remove.triggered.connect(lambda: self.removeRequested.emit(index))
+        menu.addActions([replace, remove])
+        self._menu = menu
+        menu.exec(position)
+
+
 class _ChannelSpinBox(DoubleSpinBox):
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -1133,7 +1266,18 @@ class _ColorDialog(FramelessDialog):
         self._recent_list.valuePicked.connect(self.set_color_value)
         self._recent_list.valueDropped.connect(lambda value: self._record_dropped_color(editing_color(value)))
         right.addWidget(self._recent_list, 1)
+        self._custom_caption = caption(CaptionLabel("自定义颜色", self))
+        bind(self._custom_caption.setToolTip, "点「+」保存当前颜色；右键色块可替换或删除")
+        right.addSpacing(4)
+        right.addWidget(self._custom_caption)
+        self._custom_grid = _CustomColorGrid(self)
+        self._custom_grid.valuePicked.connect(self.set_color_value)
+        self._custom_grid.saveRequested.connect(self._save_custom_color)
+        self._custom_grid.replaceRequested.connect(self._save_custom_color)
+        self._custom_grid.removeRequested.connect(self._remove_custom_color)
+        right.addWidget(self._custom_grid)
         self._delete_recent_button = caption(FluentPushButton("删除当前色", self))
+        bind(self._delete_recent_button.setToolTip, "从「最近使用」中删除选中的颜色")
         self._delete_recent_button.setAutoDefault(False)
         self._delete_recent_button.setEnabled(False)
         self._delete_recent_button.clicked.connect(self._delete_current_color)
@@ -1191,6 +1335,7 @@ class _ColorDialog(FramelessDialog):
         themed(self, self._theme_stylesheet)
         self.set_initial_color(current)
         self.set_recent_colors(recent_colors())
+        self.set_custom_colors(custom_colors())
         available = self.screen().availableGeometry().height() if self.screen() else 800
         self.resize(760, min(640, max(480, available - 60)))
 
@@ -1297,6 +1442,7 @@ class _ColorDialog(FramelessDialog):
         self._current_swatch.set_color(display_color(self.current_color_value(), self._preview_exposure)
                                       if self._linear is not None else self._current)
         self._recent_list.set_selected_color(editing_color(self.current_color_value()))
+        self._custom_grid.set_selected_color(editing_color(self.current_color_value()))
         self._pro_channels.sync(self._current, self._hue, self._saturation, self._value, self._linear)
         linear_mode = self._pro_channels._numeric_mode == 'linear'
         for widget in (self._exposure_label, self._exposure_spin, self._linear_hint):
@@ -1504,6 +1650,21 @@ class _ColorDialog(FramelessDialog):
         self._recent_list.set_colors(colors)
         self._recent_list.set_selected_color(editing_color(self.current_color_value()))
 
+    def set_custom_colors(self, values: list[Optional[str]]) -> None:
+        self._custom_grid.set_colors(values)
+        self._custom_grid.set_selected_color(editing_color(self.current_color_value()))
+
+    def _save_custom_color(self, index: int) -> None:
+        # Saving keeps the current color; it neither picks nor accepts it.
+        save_custom_color(index, self.current_color_value())
+        self.set_custom_colors(custom_colors())
+
+    def _remove_custom_color(self, index: int) -> None:
+        value = self._custom_grid.values()[index]
+        if value:
+            remove_custom_color(index, value)
+        self.set_custom_colors(custom_colors())
+
     def _delete_current_color(self) -> None:
         selected = self._recent_list._selected_color
         if not selected.isValid():
@@ -1624,9 +1785,43 @@ def remove_recent_color(color: QColor) -> None:
             logging.getLogger(__name__).warning("删除最近颜色失败", exc_info=True)
 
 
+_custom_color_store = CustomColorStore()
+
+
+def custom_colors() -> list[Optional[str]]:
+    """User-saved slots (``None`` when empty), kept across projects and restarts."""
+    try:
+        return _custom_color_store.load()
+    except Exception:
+        logging.getLogger(__name__).warning("读取自定义颜色失败", exc_info=True)
+        return [None] * CUSTOM_COLOR_SLOTS
+
+
+def clear_custom_colors() -> None:
+    _custom_color_store.clear()
+
+
+def save_custom_color(index: int, value: str) -> Optional[int]:
+    """Save ``value`` into slot ``index``; an already saved color is not duplicated."""
+    try:
+        return _custom_color_store.store(index, value)
+    except Exception:
+        logging.getLogger(__name__).warning("保存自定义颜色失败", exc_info=True)
+        return None
+
+
+def remove_custom_color(index: int, value: str) -> None:
+    """Clear slot ``index`` only while it still holds ``value``."""
+    try:
+        _custom_color_store.remove(index, value)
+    except Exception:
+        logging.getLogger(__name__).warning("删除自定义颜色失败", exc_info=True)
+
+
 def _refresh_recent_colors(dialog: _ColorDialog) -> None:
-    """Refresh the dialog history before opening."""
+    """Refresh the dialog history and saved colors before opening."""
     dialog.set_recent_colors(recent_colors())
+    dialog.set_custom_colors(custom_colors())
 
 
 def _alive_color_dialog() -> Optional[_ColorDialog]:
