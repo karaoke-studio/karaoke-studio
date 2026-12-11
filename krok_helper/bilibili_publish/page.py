@@ -1417,10 +1417,13 @@ class BilibiliPublishPage(QWidget):
                 detail = _t("已上传，保留原视频")
                 tooltip = part.existing.filename if part.existing else ""
             row = PartRow(part.title, detail, tooltip, part.path is None, self.parts_host,
-                          replacing=part.replaces is not None)
+                          replacing=part.replaces is not None, extensions=VIDEO_EXTENSIONS)
             row.set_index(index, len(self._parts))
             row.titleEdited.connect(lambda text, i=index: self._set_part_title(i, text))
             row.replaceRequested.connect(lambda i=index: self._choose_replacement(i))
+            row.videoDropped.connect(
+                lambda path, i=index: QTimer.singleShot(0, lambda p=path, idx=i: self._replace_part(idx, p))
+            )
             row.restoreRequested.connect(lambda i=index: self._restore_part(i))
             row.moveUpRequested.connect(lambda i=index: self._move_part(i, -1))
             row.moveDownRequested.connect(lambda i=index: self._move_part(i, 1))

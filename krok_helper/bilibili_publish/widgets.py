@@ -325,7 +325,7 @@ class PartRow(QFrame):
     """One 分P: badge, editable title, file info and replace/reorder/remove buttons.
 
     ``replacing`` marks a local file standing in for an already submitted part; the row then
-    offers to restore the original.
+    offers to restore the original. Dropping one video file onto the row asks to replace it.
     """
 
     titleEdited = Signal(str)
@@ -335,12 +335,18 @@ class PartRow(QFrame):
     retryRequested = Signal()
     replaceRequested = Signal()
     restoreRequested = Signal()
+    videoDropped = Signal(object)
 
     def __init__(self, title: str, detail: str, tooltip: str, uploaded: bool, parent: QWidget | None = None,
-                 *, replacing: bool = False) -> None:
+                 *, replacing: bool = False, extensions: Iterable[str] = ()) -> None:
         super().__init__(parent)
         self.setObjectName("PublishPartRow")
         self._index = self._total = 0
+        self._detail = detail
+        self._extensions = tuple(extensions)
+        self._dragging = False
+        self._editable = True
+        self.setAcceptDrops(bool(self._extensions))
         layout = QHBoxLayout(self)
         layout.setContentsMargins(10, 8, 8, 8)
         layout.setSpacing(10)
@@ -353,6 +359,7 @@ class PartRow(QFrame):
         column = QVBoxLayout()
         column.setSpacing(4)
         self.title_edit = LineEdit(self)
+        self.title_edit.setAcceptDrops(False)  # let file drops anywhere on the row reach PartRow
         self.title_edit.setText(title)
         self.title_edit.setMaxLength(TITLE_MAX_LENGTH)
         self.title_edit.setClearButtonEnabled(False)
@@ -365,7 +372,7 @@ class PartRow(QFrame):
         info.addWidget(icon, 0, Qt.AlignmentFlag.AlignVCenter)
         self.detail_label = CaptionLabel(detail, self)
         self.detail_label.setToolTip(tooltip)
-        themed(self.detail_label, lambda: f"color: {palette().text_hint}; background: transparent;")
+        themed(self.detail_label, self._detail_qss)
         info.addWidget(self.detail_label, 1)
         column.addLayout(info)
         self.progress_host = QWidget(self)
@@ -395,7 +402,7 @@ class PartRow(QFrame):
         self.remove_button = TransparentToolButton(FIF.DELETE, self)
         for button, source, signal in (
             (self.restore_button, "恢复原视频", self.restoreRequested),
-            (self.replace_button, "替换视频", self.replaceRequested),
+            (self.replace_button, "替换视频，或将视频拖到此分P", self.replaceRequested),
             (self.up_button, "上移", self.moveUpRequested),
             (self.down_button, "下移", self.moveDownRequested),
             (self.remove_button, "移除", self.removeRequested),
@@ -404,10 +411,30 @@ class PartRow(QFrame):
             bind_text(button.setToolTip, CONTEXT, source)
             button.clicked.connect(signal.emit)
             layout.addWidget(button, 0, Qt.AlignmentFlag.AlignVCenter)
-        themed(self, lambda: (
-            f"#PublishPartRow {{ background: {palette().table_header_bg}; border: 1px solid {palette().card_border};"
+        themed(self, self._qss)
+
+    def _qss(self) -> str:
+        p = palette()
+        if self._dragging:
+            return (
+                f"#PublishPartRow {{ background: {tint(p.accent_primary, 0.14)};"
+                f" border: 2px dashed {p.accent_primary}; border-radius: 8px; }}"
+            )
+        return (
+            f"#PublishPartRow {{ background: {p.table_header_bg}; border: 1px solid {p.card_border};"
             " border-radius: 8px; }"
-        ))
+        )
+
+    def _detail_qss(self) -> str:
+        color = palette().accent_primary if self._dragging else palette().text_hint
+        return f"color: {color}; background: transparent;"
+
+    def _set_dragging(self, dragging: bool) -> None:
+        if dragging != self._dragging:
+            self._dragging = dragging
+            self.setStyleSheet(self._qss())
+            self.detail_label.setStyleSheet(self._detail_qss())
+            self.detail_label.setText(_t("松开即可替换此分P视频") if dragging else self._detail)
 
     def set_index(self, index: int, total: int) -> None:
         self.badge.setText(f"P{index + 1}")
@@ -421,12 +448,35 @@ class PartRow(QFrame):
     def set_editable(self, editable: bool) -> None:
         """Lock the title and buttons during an upload; the progress bar stays lit."""
 
+        self._editable = editable
+        if not editable:
+            self._set_dragging(False)
         self.title_edit.setEnabled(editable)
         self.restore_button.setEnabled(editable)
         self.replace_button.setEnabled(editable)
         self.up_button.setEnabled(editable and self._index > 0)
         self.down_button.setEnabled(editable and self._index < self._total - 1)
         self.remove_button.setEnabled(editable)
+
+    def dragEnterEvent(self, event) -> None:  # noqa: N802
+        if self._editable and len(_dropped_files(event.mimeData(), self._extensions)) == 1:
+            event.acceptProposedAction()
+            self._set_dragging(True)
+        else:
+            event.ignore()
+
+    def dragLeaveEvent(self, event) -> None:  # noqa: N802
+        self._set_dragging(False)
+        super().dragLeaveEvent(event)
+
+    def dropEvent(self, event) -> None:  # noqa: N802
+        self._set_dragging(False)
+        files = _dropped_files(event.mimeData(), self._extensions)
+        if self._editable and len(files) == 1:
+            event.acceptProposedAction()
+            self.videoDropped.emit(files[0])
+        else:
+            event.ignore()
 
     def set_progress(self, fraction: float | None, text: str = "", *, failed: bool = False,
                      detail: str = "") -> None:

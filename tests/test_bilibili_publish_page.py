@@ -2456,3 +2456,118 @@ def test_replace_button_asks_for_a_video_file(page, tmp_path, monkeypatch) -> No
 
     widget._part_rows[0].replace_button.click()
     assert widget._parts[0].path == new
+
+
+def _mime_for_paths(*paths: Path):
+    from PyQt6.QtCore import QMimeData, QUrl
+
+    mime = QMimeData()
+    mime.setUrls([QUrl.fromLocalFile(str(path)) for path in paths])
+    return mime
+
+
+def _drag_enter(widget, *paths: Path):
+    from PyQt6.QtCore import QPoint, Qt
+    from PyQt6.QtGui import QDragEnterEvent
+
+    mime = _mime_for_paths(*paths)
+    event = QDragEnterEvent(
+        QPoint(10, 10),
+        Qt.DropAction.CopyAction,
+        mime,
+        Qt.MouseButton.LeftButton,
+        Qt.KeyboardModifier.NoModifier,
+    )
+    widget.event(event)
+    return event
+
+
+def _drag_leave(widget):
+    from PyQt6.QtGui import QDragLeaveEvent
+
+    event = QDragLeaveEvent()
+    widget.event(event)
+    return event
+
+
+def _drop_files(widget, *paths: Path):
+    from PyQt6.QtCore import QPointF, Qt
+    from PyQt6.QtGui import QDropEvent
+
+    mime = _mime_for_paths(*paths)
+    event = QDropEvent(
+        QPointF(10, 10),
+        Qt.DropAction.CopyAction,
+        mime,
+        Qt.MouseButton.LeftButton,
+        Qt.KeyboardModifier.NoModifier,
+    )
+    widget.event(event)
+    return event
+
+
+def test_dropping_a_video_onto_a_submitted_part_replaces_it_in_place(page, tmp_path, monkeypatch) -> None:
+    widget, calls = page
+    _edit_two_parts(widget)
+    asked = []
+    monkeypatch.setattr(page_module, "ask_fluent_confirm", lambda _parent, text, **_kw: asked.append(text) or True)
+    video = tmp_path / "拖入成片.mp4"
+    video.write_bytes(b"v")
+    calls.clear()
+
+    row = widget._part_rows[1]
+    assert row.acceptDrops() and not row.title_edit.acceptDrops()
+    original_detail = row.detail_label.text()
+
+    enter = _drag_enter(row, video)
+    assert enter.isAccepted()
+    assert "替换" in row.detail_label.text()
+
+    _drag_leave(row)
+    assert row.detail_label.text() == original_detail
+
+    drop = _drop_files(row, video)
+    assert drop.isAccepted()
+    QApplication.processEvents()
+
+    assert len(asked) == 1 and "P2" in asked[0]
+    first, second = widget._parts
+    assert first.existing.cid == 11
+    assert (second.title, second.path, second.existing, second.replaces.cid) == ("第二P", video, None, 12)
+    assert [call for call in calls if call[0] == "run"]
+
+
+def test_dropping_a_video_onto_a_local_part_replaces_it_without_confirmation(page, tmp_path, monkeypatch) -> None:
+    widget, _calls = page
+    widget._on_metadata_loaded(_metadata())
+    monkeypatch.setattr(page_module, "ask_fluent_confirm", lambda *_a, **_kw: pytest.fail("asked"))
+    old, new = tmp_path / "初版.mp4", tmp_path / "终版.mp4"
+    for path in (old, new):
+        path.write_bytes(b"v")
+    widget._append_videos([old])
+
+    drop = _drop_files(widget._part_rows[0], new)
+    assert drop.isAccepted()
+    QApplication.processEvents()
+
+    assert (widget._parts[0].title, widget._parts[0].path) == ("终版", new)
+
+
+def test_part_row_ignores_multiple_videos_non_videos_and_locked_drops(page, tmp_path) -> None:
+    widget, _calls = page
+    _edit_two_parts(widget)
+    v1, v2, txt = tmp_path / "a.mp4", tmp_path / "b.mp4", tmp_path / "notes.txt"
+    for path in (v1, v2, txt):
+        path.write_bytes(b"x")
+    row = widget._part_rows[0]
+
+    assert not _drag_enter(row, v1, v2).isAccepted()
+    assert not _drop_files(row, v1, v2).isAccepted()
+    assert not _drag_enter(row, txt).isAccepted()
+    assert not _drop_files(row, txt).isAccepted()
+
+    row.set_editable(False)
+    assert not _drag_enter(row, v1).isAccepted()
+    assert not _drop_files(row, v1).isAccepted()
+    QApplication.processEvents()
+    assert widget._parts[0].existing.cid == 11 and widget._parts[0].path is None
