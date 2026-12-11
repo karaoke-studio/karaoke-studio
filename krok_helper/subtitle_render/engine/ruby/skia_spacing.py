@@ -10,11 +10,16 @@ def reading_origins(target, metrics, left, width):
     return origins[::-1] if rtl else origins
 
 
-def resolve_line_spacing(main, appearance, targets, readings):
+def resolve_line_spacing(main, appearance, targets, readings, trims=None):
     spans = [RubySpacingSpan(min(t.indices), max(t.indices), t.lower, i) for i, t in enumerate(targets)]
 
     def bounds(span, left, width, *, ink=False):
         metrics = readings[span.key]
+        if trims is not None:
+            trim_left, trim_right = trims[span.key]
+            right = left + width - trim_right
+            left += trim_left
+            width = max(right - left, 1)
         origins = reading_origins(targets[span.key], metrics, left, width)
         if not origins:
             return left, left

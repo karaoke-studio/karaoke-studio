@@ -407,3 +407,18 @@ def test_outlined_ink_sets_horizontal_edges_and_smart_page_width(binary, annotat
         aligned = replace(item, layout_style=replace(item.layout_style, line_alignments=[alignment]),
                           center_override=False)
         assert geometry.position(aligned, 640, 360).offset_x == pytest.approx(expected)
+
+
+def test_partial_cell_target_pushes_from_its_drawn_span(binary,annotated):
+    # SUG keeps "1," as one cell; a ruby on "1" is centred over that half,
+    # so interference must measure the half, not the whole cell.
+    track,style=annotated
+    line=TimingLine(chars=[TimingChar('字',200),TimingChar('AA字字',500)],end_ms=1100)
+    rubies=[RubyAnnotation('字','AAAA',pos_start_ms=200,pos_end_ms=500,target_char_start=0,target_char_end=1),
+            RubyAnnotation('A','AAAA',pos_start_ms=500,pos_end_ms=1100)]
+    main,result=prepare(binary,replace(track,lines=[line],rubies=rubies),style)
+    first,second=result.lines[0].rubies
+    width=main.lines[0].widths[1]
+    assert second.span[1]-second.span[0]==round(width/4)
+    assert second.cells[0]['layout_left']>=first.cells[-1]['layout_right']+style.ruby_interval_px
+    assert result.lines[0].gaps[1]>0

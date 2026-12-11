@@ -108,6 +108,21 @@ def upper_ruby_targets(track, index, line, appearance, clock, annotation_indices
     return targets
 
 
+def _target_trims(target, track, authored, clock, initial_ranges, prefix):
+    """Distances from the target's outer cell edges to its drawn span.
+
+    A ruby on part of an authored cell (``1`` inside ``1,``) is centred over
+    that fraction, so interference must measure the same span. The fraction
+    depends only on the cell width, so the trims survive inserted gaps.
+    """
+    original = target.effective if target.lower else track.rubies[target.annotation_index]
+    span = ruby_target_x_range(original, authored, clock, initial_ranges[prefix:])
+    if span is None:
+        return 0, 0
+    first, last = min(target.indices), max(target.indices)
+    return span[0] - initial_ranges[first][0], initial_ranges[last][1] - span[1]
+
+
 def prepare_ruby_geometry(track, style, line_styles, measured, *, resolve_font, measure, rendered_lines=None):
     """Use canonical intervals for ownership, repeated-text targets and clamping.
 
@@ -160,15 +175,18 @@ def prepare_ruby_geometry(track, style, line_styles, measured, *, resolve_font, 
             gaps, left_overflow, right_overflow = [0] * len(main.widths), 0, 0
             local = local_line_geometry(main, appearance)
             lefts = [cell['origin_x'] - pen for cell, pen in zip(local.cells, main.offsets, strict=True)]
-        else:
-            gaps, left_overflow, right_overflow = resolve_line_spacing(main, appearance, line_targets, reading_metrics)
+        initial_lefts = char_left_positions(main.widths, 0, False, appearance.letter_spacing_px,
+                                           n3_no_backtracking=appearance.layout_semantics == 'n3_1074')
+        initial_ranges = [(x, x+w) for x, w in zip(initial_lefts, main.widths, strict=True)]
+        if not appearance.right_to_left:
+            trims = [_target_trims(target, track, authored, clock[prefix:], initial_ranges, prefix)
+                     for target in line_targets]
+            gaps, left_overflow, right_overflow = resolve_line_spacing(main, appearance, line_targets,
+                                                                       reading_metrics, trims)
             local = local_line_geometry(main, appearance, char_gaps=gaps if line_targets else None)
             lefts = char_left_positions(main.widths, 0, False, appearance.letter_spacing_px, char_gaps=gaps,
                                         n3_no_backtracking=appearance.layout_semantics == 'n3_1074')
         ranges = [(x, x + w) for x, w in zip(lefts, main.widths, strict=True)]
-        initial_lefts = char_left_positions(main.widths, 0, False, appearance.letter_spacing_px,
-                                           n3_no_backtracking=appearance.layout_semantics == 'n3_1074')
-        initial_ranges = [(x, x+w) for x, w in zip(initial_lefts, main.widths, strict=True)]
         ascent = _main_box_ascent(line, appearance, main, line_targets)
         has_lower = any(t.lower for t in line_targets)
         rubies = []
