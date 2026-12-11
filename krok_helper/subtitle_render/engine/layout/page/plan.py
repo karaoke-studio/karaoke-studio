@@ -265,11 +265,12 @@ def normalize_page_plan(
                     continue
                 layout_id = str(page.layout_id or "default")
                 if (
-                    layout_id not in valid_layout_ids
-                    or layout_capacity(style, layout_id) < count
+                    layout_id in valid_layout_ids
+                    and layout_capacity(style, layout_id) >= count
                 ):
-                    layout_id = _default_layout_id(style, count)
-                pages.append(TrackPage(count, layout_id))
+                    pages.append(TrackPage(count, layout_id))
+                else:
+                    pages.extend(_fitting_default_pages(style, count))
                 remaining -= count
             if pages:
                 sections.append(TrackSection(pages))
@@ -279,11 +280,30 @@ def normalize_page_plan(
         sections.append(TrackSection())
     while remaining > 0:
         count = min(remaining, 8)
-        sections[-1].pages.append(
-            TrackPage(count, _default_layout_id(style, count))
-        )
+        sections[-1].pages.extend(_fitting_default_pages(style, count))
         remaining -= count
     return TrackPagePlan(sections)
+
+
+def _fitting_default_pages(style: Style, line_count: int) -> list[TrackPage]:
+    """Give ``line_count`` lines default layouts whose rows can hold them.
+
+    When the preset for a row count was deleted, the default mapping falls back
+    to the global default layout, which may have fewer rows.  Keeping the page
+    whole would place its trailing lines on rows the layout does not have, so
+    split it into the largest pages that still fit their default layout.
+    """
+
+    pages: list[TrackPage] = []
+    remaining = max(int(line_count), 0)
+    while remaining > 0:
+        for count in range(min(remaining, 8), 0, -1):
+            layout_id = _default_layout_id(style, count)
+            if layout_capacity(style, layout_id) >= count:
+                break
+        pages.append(TrackPage(count, layout_id))
+        remaining -= count
+    return pages
 
 
 def resolve_page_plan(

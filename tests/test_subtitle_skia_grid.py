@@ -10,7 +10,11 @@ import pytest
 from test_subtitle_skia_roles import application, binary, colors, project, roles, mixed
 from test_subtitle_skia_resolved import ir_for
 from test_subtitle_skia_protocol import collect, selection
-from krok_helper.subtitle_render.domain.models import LyricsLayout, SubtitleStyleScheme, TimingChar, TimingLine
+from krok_helper.subtitle_render.domain.models import (
+    LyricsLayout, SubtitleStyleScheme, TimingChar, TimingLine, ensure_page_layout_defaults,
+)
+from krok_helper.subtitle_render.engine.layout.page.plan import normalize_page_plan, project_page_plan_to_legacy_fields
+from krok_helper.subtitle_render.settings.property_controllers import LayoutCatalogController
 from krok_helper.subtitle_render.domain.timing import TrackDisplayTiming, TrackPage, TrackSection, TrackPagePlan
 from krok_helper.subtitle_render.engine.layout.line.skia_placement import place_horizontal_line
 from krok_helper.subtitle_render.engine.layout.display.skia_schedule import display_lines
@@ -215,6 +219,23 @@ def test_persisted_short_pages_layout_override_and_blank_lines(binary,grid,posit
     assert rows[3]['cells']==[]
     assert rows[5]['cells'][0]['baseline_y']-rows[4]['cells'][0]['baseline_y']==pytest.approx(81,abs=1e-4)
     assert rows[2]['cells'][0]['baseline_y']-rows[1]['cells'][0]['baseline_y']==pytest.approx(70,abs=1e-4)
+
+
+def test_deleting_a_used_row_preset_keeps_the_project_renderable(binary,grid):
+    # Regression: deleting the 3-row preset sent 3-line pages to a 2-row
+    # default layout and the third line failed with an invalid grid lane.
+    track,style=grid
+    style=ensure_page_layout_defaults(replace(style,line_alignments=['left','right'],line_offsets_x=[0,0]))
+    track=replace(track,lines=track.lines[:6],
+                  page_plan=TrackPagePlan([TrackSection([TrackPage(3,'builtin-3'),TrackPage(3,'builtin-3')])]))
+    project_page_plan_to_legacy_fields(track,style)
+    index=next(i for i,layout in enumerate(style.layouts,1) if layout.layout_id=='builtin-3')
+    style=ensure_page_layout_defaults(replace(style,**LayoutCatalogController.delete_changes(style,index)))
+    # MainWindow._on_layout_deleted repairs every page_plan the same way.
+    track.page_plan=normalize_page_plan(track,style)
+    project_page_plan_to_legacy_fields(track,style)
+    ir=ir_for(binary,(track,style))
+    assert [line['lane'] for line in ir['track']['lines']]==[0,1,0,0,1,0]
 
 
 @pytest.mark.parametrize('mode',['asymmetric','per_row','center'])

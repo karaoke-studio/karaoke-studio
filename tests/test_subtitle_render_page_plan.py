@@ -17,6 +17,10 @@ from krok_helper.subtitle_render.engine.layout.page.plan import (
     resolve_page_plan,
     section_edge_page_line_indices,
 )
+from krok_helper.subtitle_render.engine.layout.line.style import (
+    lane_count,
+    style_for_line,
+)
 from krok_helper.subtitle_render.engine.timing.timeline import compute_display_lines
 from krok_helper.subtitle_render.domain.models import (
     DEFAULT_LAYOUT_BY_ROW_COUNT,
@@ -357,6 +361,75 @@ def test_normalize_repairs_unknown_layout_and_total_line_count():
         for section in plan.sections
         for page in section.pages
     )
+
+
+def _without_builtin_three(style: Style) -> Style:
+    """Delete the 3-row preset from the project like the property panel does."""
+    return ensure_page_layout_defaults(
+        replace(
+            style,
+            layouts=[
+                layout for layout in style.layouts
+                if layout.layout_id != "builtin-3"
+            ],
+            hidden_builtin_layout_ids=["builtin-3"],
+        )
+    )
+
+
+def _page_shape(plan: TrackPagePlan) -> list[tuple[int, str]]:
+    return [
+        (page.line_count, page.layout_id)
+        for section in plan.sections
+        for page in section.pages
+    ]
+
+
+def test_deleted_preset_splits_pages_the_default_layout_cannot_hold():
+    style = ensure_page_layout_defaults(
+        replace(Style(), line_alignments=["left", "right"])
+    )
+    track = _track(6)
+    track.page_plan = TrackPagePlan(
+        [TrackSection([TrackPage(3, "builtin-3"), TrackPage(3, "builtin-3")])]
+    )
+    project_page_plan_to_legacy_fields(track, style)
+    deleted = _without_builtin_three(style)
+    # 删除预设后 3 行页的默认映射回落到只有 2 行的全局默认布局。
+    assert deleted.default_layout_by_row_count[3] == "default"
+
+    track.page_plan = normalize_page_plan(track, deleted)
+    project_page_plan_to_legacy_fields(track, deleted)
+
+    assert _page_shape(track.page_plan) == [
+        (2, "default"), (1, "builtin-1"), (2, "default"), (1, "builtin-1"),
+    ]
+    resolved = resolve_page_plan(track, deleted)
+    assert all(
+        line.lane < layout_capacity(deleted, line.layout_id)
+        for line in resolved.lines
+    )
+    lanes = compute_display_lines(
+        track, lead_in_ms=0, tail_ms=0, lane_gap_ms=0, lane_count=2,
+    )
+    assert all(
+        item.lane < lane_count(style_for_line(deleted, item.line))
+        for item in lanes
+    )
+
+
+def test_untracked_trailing_lines_use_pages_their_layout_can_hold():
+    style = _without_builtin_three(
+        ensure_page_layout_defaults(
+            replace(Style(), line_alignments=["left", "right"])
+        )
+    )
+    track = _track(5)
+    truncated = TrackPagePlan([TrackSection([TrackPage(2, "default")])])
+
+    plan = normalize_page_plan(track, style, truncated)
+
+    assert _page_shape(plan) == [(2, "default"), (2, "default"), (1, "builtin-1")]
 
 
 def test_projection_and_resolution_share_sections_pages_lanes():
