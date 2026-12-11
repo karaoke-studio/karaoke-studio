@@ -27,6 +27,7 @@ from krok_helper.subtitle_render.engine.export.export_command import (
     background_scale_chain,
     build_render_command as build_render_command_contract,
     untagged_video_color_params,
+    wide_gamut_conversion_filter,
 )
 from krok_helper.subtitle_render.engine.export.render_job_policy import (  # noqa: E402
     validate_render_job,
@@ -1433,6 +1434,88 @@ def test_main_video_color_params_tag_the_source(tmp_path, output_format):
     fg = fg[fg.index("-filter_complex") + 1]
 
     assert ("[1:v:0]setparams=colorspace=bt709:range=tv,scale=" in fg) == (output_format == "mp4")
+
+
+_GAMUT_2020 = "colorspace=all=bt709:iprimaries=bt2020:itrc=bt709:ispace=bt2020nc:irange=tv"
+
+
+@pytest.mark.parametrize(("args", "expected"), [
+    ((1920, 1080, "bt2020nc", "tv", "bt2020", "bt709"), _GAMUT_2020),
+    ((3840, 2160, "bt2020nc", "pc", "bt2020", "bt2020-10"),
+     "colorspace=all=bt709:iprimaries=bt2020:itrc=bt2020-10:ispace=bt2020nc:irange=pc"),
+    ((1920, 1080, "unknown", "unknown", "smpte432", "unknown"),
+     "colorspace=all=bt709:iprimaries=smpte432:itrc=bt709:ispace=bt709:irange=tv"),
+    ((720, 480, "unknown", "tv", "bt2020", "bt709"),
+     "colorspace=all=bt709:iprimaries=bt2020:itrc=bt709:ispace=smpte170m:irange=tv"),
+    # Everything below keeps the previous filter graph.
+    ((1920, 1080, "bt709", "tv", "bt709", "bt709"), ""),
+    ((1920, 1080, "unknown", "unknown", "unknown", "unknown"), ""),
+    ((720, 576, "bt470bg", "tv", "bt470bg", "bt470bg"), ""),  # BT.601 primaries unchanged
+    ((720, 480, "smpte170m", "tv", "smpte170m", "smpte170m"), ""),
+    ((3840, 2160, "bt2020nc", "tv", "bt2020", "smpte2084"), ""),  # HDR10 left alone
+    ((3840, 2160, "bt2020nc", "tv", "bt2020", "arib-std-b67"), ""),  # HLG left alone
+    ((1920, 1080, "bt2020c", "tv", "bt2020", "bt709"), ""),  # unsupported matrix
+    ((1920, 1080, None, None, None, None), ""),  # not probed
+])
+def test_wide_gamut_conversion_filter(args, expected):
+    assert wide_gamut_conversion_filter(*args) == expected
+
+
+@pytest.mark.parametrize("output_format", ["mp4", "png_composited", "png_transparent", "mov_transparent"])
+@pytest.mark.parametrize("gamut", ["", _GAMUT_2020])
+def test_main_video_gamut_filter_follows_decode(tmp_path, output_format, gamut):
+    job = replace(_format_job(tmp_path, output_format), main_background_gamut_filter=gamut)
+    job = replace(job, background_source=BackgroundSource(kind="video", path=str(job.background_video_path)))
+
+    fg = build_render_command_contract("ffmpeg", job)
+    fg = fg[fg.index("-filter_complex") + 1]
+
+    has_background = output_format in {"mp4", "png_composited"}
+    assert (f"[1:v:0]{gamut},scale=" in fg) == bool(gamut and has_background)
+    assert ("colorspace=all" in fg) == bool(gamut and has_background)
+
+
+@pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="需要 PATH 上的真实 ffmpeg")
+def test_wide_gamut_video_background_keeps_its_colours(tmp_path):
+    """BT.2020 SDR 背景导出后按 BT.709 显示仍是原色，不再发灰偏色。"""
+
+    import subprocess
+
+    ffmpeg = shutil.which("ffmpeg")
+    source = tmp_path / "bt2020.mkv"
+    # A BT.709 colour gamut-mapped into BT.2020 and tagged as such, like a BT.2020 SDR download.
+    subprocess.run(
+        [ffmpeg, "-y", "-loglevel", "error", "-f", "lavfi", "-i", "color=c=0xE86279:s=320x180:r=60:d=0.2,format=gbrp",
+         "-vf", "scale=out_color_matrix=bt709:out_range=tv,format=yuv444p,"
+                "setparams=range=tv:colorspace=bt709:color_primaries=bt709:color_trc=bt709,"
+                "colorspace=all=bt2020:trc=bt709:format=yuv444p10",
+         "-c:v", "ffv1", "-color_primaries", "bt2020", "-colorspace", "bt2020nc",
+         "-color_trc", "bt709", "-color_range", "tv", str(source)],
+        check=True,
+    )
+    duration = 0.1
+
+    def centre(gamut: str) -> np.ndarray:
+        job = replace(
+            _job(tmp_path, include_audio=False),
+            background_video_path=source,
+            background_source=BackgroundSource(kind="video", path=str(source)),
+            main_background_gamut_filter=gamut,
+        )
+        graph = background_scale_chain(job, duration).rstrip(";")
+        raw = subprocess.run(
+            [ffmpeg, "-loglevel", "error", "-f", "lavfi", "-i", "color=black:s=16x16:d=1",
+             *background_input_args(job.background_source, job, duration),
+             "-filter_complex", graph + ";[bg]scale=iw:ih:in_color_matrix=bt709:in_range=tv,format=rgb24[out]",
+             "-map", "[out]", "-frames:v", "1", "-f", "rawvideo", "-"],
+            capture_output=True, check=True,
+        ).stdout
+        return np.frombuffer(raw, np.uint8).reshape(180, 320, 3)[90, 160].astype(int)
+
+    expected = np.array([0xE8, 0x62, 0x79])
+    assert np.abs(centre(_GAMUT_2020) - expected).max() <= 4
+    # Without the conversion the BT.2020 pixels pass as BT.709: the red loses about 35 levels.
+    assert np.abs(centre("") - expected).max() > 20
 
 
 def test_build_render_command_png_transparent_skips_background(tmp_path):

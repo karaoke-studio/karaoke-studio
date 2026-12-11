@@ -220,13 +220,63 @@ def untagged_video_color_params(
     return ":".join(params)
 
 
+# Primaries wider than BT.709 that colour-managed players map to the display.
+_WIDE_GAMUT_PRIMARIES = frozenset({"bt2020", "smpte431", "smpte432"})
+# SDR transfer curves the colorspace filter can linearize. PQ/HLG (HDR) and
+# anything else are left as they are.
+_GAMUT_TRANSFERS = frozenset({
+    "bt709", "bt470m", "bt470bg", "gamma22", "gamma28", "smpte170m", "smpte240m",
+    "linear", "iec61966-2-1", "iec61966-2-4", "bt2020-10", "bt2020-12",
+})
+_GAMUT_MATRICES = frozenset({"bt709", "fcc", "bt470bg", "smpte170m", "smpte240m", "bt2020nc"})
+
+
+def wide_gamut_conversion_filter(
+    width: int | None,
+    height: int | None,
+    color_space: str | None,
+    color_range: str | None,
+    primaries: str | None,
+    transfer: str | None,
+) -> str:
+    """Map an SDR wide-gamut video (BT.2020, P3) to the BT.709 gamut.
+
+    Every background ends up tagged BT.709, and a converted matrix alone keeps
+    BT.2020 primaries in the pixels, so the result looks washed out next to a
+    colour-managed player. Only SDR wide-gamut sources are converted: BT.709,
+    BT.601 and untagged primaries, HDR transfers and unknown tags all return
+    ``""`` and keep the previous filter graph. Untagged matrix, range and
+    transfer follow :func:`untagged_video_color_params` (HD BT.709, SD BT.601,
+    limited range, BT.709 curve).
+    """
+
+    if primaries not in _WIDE_GAMUT_PRIMARIES:
+        return ""
+    transfer = "bt709" if transfer == "unknown" else transfer
+    if transfer not in _GAMUT_TRANSFERS:
+        return ""
+    if color_space == "unknown":
+        hd = (width or 0) >= 1280 or (height or 0) > 576
+        color_space = "bt709" if hd else "smpte170m"
+    if color_space not in _GAMUT_MATRICES:
+        return ""
+    color_range = color_range if color_range in {"tv", "pc"} else "tv"
+    return (
+        f"colorspace=all=bt709:iprimaries={primaries}:itrc={transfer}"
+        f":ispace={color_space}:irange={color_range}"
+    )
+
+
 def _main_source_prefix(job: RenderJob, source: BackgroundSource) -> str:
     """Filters for the main background straight after it is decoded."""
 
     mp4 = job.output_format == OUTPUT_FORMAT_MP4
     tags = (f"setparams={job.main_background_color_params},"
             if mp4 and source.kind == "video" and job.main_background_color_params else "")
-    return tags + _main_video_deinterlace_prefix(job, source)
+    gamut = (f"{job.main_background_gamut_filter},"
+             if source.kind == "video" and job.main_background_gamut_filter
+             and format_needs_background(job.output_format) else "")
+    return tags + _main_video_deinterlace_prefix(job, source) + gamut
 
 
 def still_background_hold(job: RenderJob, kind: str) -> str:

@@ -262,7 +262,10 @@ from krok_helper.subtitle_render.frontend.workflow.export_view import (
     sync_export_quality_controls,
 )
 from krok_helper.subtitle_render.engine.export.io_paths import is_remote_path
-from krok_helper.subtitle_render.engine.export.export_command import untagged_video_color_params
+from krok_helper.subtitle_render.engine.export.export_command import (
+    untagged_video_color_params,
+    wide_gamut_conversion_filter,
+)
 from krok_helper.subtitle_render.frontend.editor.edit_history import (
     redo_edit,
     undo_edit,
@@ -13053,6 +13056,18 @@ class SubtitleRenderWindow(QWidget):
                         self._video_info.video_height,
                         self._video_info.video_color_space,
                         self._video_info.video_color_range,
+                    )
+                    if self._video_info is not None
+                    else ""
+                ),
+                main_background_gamut_filter=(
+                    wide_gamut_conversion_filter(
+                        self._video_info.video_width,
+                        self._video_info.video_height,
+                        self._video_info.video_color_space,
+                        self._video_info.video_color_range,
+                        self._video_info.video_color_primaries,
+                        self._video_info.video_color_transfer,
                     )
                     if self._video_info is not None
                     else ""

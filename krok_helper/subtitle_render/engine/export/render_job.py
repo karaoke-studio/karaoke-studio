@@ -125,6 +125,10 @@ class RenderJob:
 
     由 :func:`untagged_video_color_params` 按探针事实生成；空串表示不补，
     交给 BT.709 规整步骤按 FFmpeg 默认（BT.601）换算。"""
+    main_background_gamut_filter: str = ""
+    """主背景为广色域 SDR 视频时映射到 BT.709 色域的 ``colorspace`` 滤镜。
+
+    由 :func:`wide_gamut_conversion_filter` 按探针事实生成；空串表示不转换。"""
     roll_shift_ms: int = 0
     """前黑开启且自动偏移时歌词展示层整体后移量（渲染器冻结值）。"""
     title_duration_ms: int | None = None

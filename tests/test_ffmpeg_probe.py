@@ -151,6 +151,22 @@ def test_probe_media_extracts_video_colour_tags(monkeypatch, tmp_path, tags, exp
 
 
 @pytest.mark.parametrize(
+    ("tags", "expected"),
+    [
+        ({"color_primaries": "bt2020", "color_transfer": "bt2020-10"}, ("bt2020", "bt2020-10")),
+        ({"color_primaries": "SMPTE432", "color_transfer": "smpte2084"}, ("smpte432", "smpte2084")),
+        ({}, ("unknown", "unknown")),
+    ],
+)
+def test_probe_media_extracts_video_primaries_and_transfer(monkeypatch, tmp_path, tags, expected):
+    stream = {"codec_type": "video", "width": 1920, "height": 1080, "r_frame_rate": "60/1", **tags}
+    _patch_ffprobe(monkeypatch, {"format": {"duration": "10.0"}, "streams": [stream]})
+
+    info = ffmpeg_mod.probe_media("ffprobe", tmp_path / "demo.mp4")
+    assert (info.video_color_primaries, info.video_color_transfer) == expected
+
+
+@pytest.mark.parametrize(
     ("field_order", "expected_order", "expected_interlaced"),
     [
         ("tt", "tt", True),

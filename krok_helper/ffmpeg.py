@@ -161,6 +161,8 @@ def probe_media(ffprobe_path: str, media_path: Path) -> MediaInfo:
     video_field_order = None
     video_color_space = None
     video_color_range = None
+    video_color_primaries = None
+    video_color_transfer = None
     if video_streams:
         first_video = video_streams[0]
         width_raw = first_video.get("width")
@@ -172,6 +174,8 @@ def probe_media(ffprobe_path: str, media_path: Path) -> MediaInfo:
         video_codec = str(first_video.get("codec_name") or "").strip().lower() or None
         video_color_space = _color_tag(first_video.get("color_space"))
         video_color_range = _color_tag(first_video.get("color_range"))
+        video_color_primaries = _color_tag(first_video.get("color_primaries"))
+        video_color_transfer = _color_tag(first_video.get("color_transfer"))
         field_order_raw = first_video.get("field_order")
         if isinstance(field_order_raw, str):
             normalized_field_order = field_order_raw.strip().lower()
@@ -211,6 +215,8 @@ def probe_media(ffprobe_path: str, media_path: Path) -> MediaInfo:
         video_field_order=video_field_order,
         video_color_space=video_color_space,
         video_color_range=video_color_range,
+        video_color_primaries=video_color_primaries,
+        video_color_transfer=video_color_transfer,
     )
 
 

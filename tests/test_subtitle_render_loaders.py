@@ -2631,6 +2631,8 @@ def test_export_tab_builds_render_job_from_loaded_media(qapp, monkeypatch, tmp_p
     assert job.gpu_export_enabled is True
     # Untagged HD video is treated as BT.709, so the export does not convert it per frame.
     assert job.main_background_color_params == "colorspace=bt709"
+    # Untagged primaries are not a wide gamut: no colour conversion is added.
+    assert job.main_background_gamut_filter == ""
 
 
 def test_export_output_prefills_dir_and_yurika_name(qapp, monkeypatch, tmp_path):

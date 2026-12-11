@@ -32,6 +32,9 @@ class MediaInfo:
     # 未标记时为 "unknown"；None 表示没有视频流。
     video_color_space: str | None = None
     video_color_range: str | None = None
+    # 主视频流的原色与传输特性（ffprobe color_primaries / color_transfer），取值规则同上。
+    video_color_primaries: str | None = None
+    video_color_transfer: str | None = None
 
     @property
     def is_interlaced(self) -> bool:

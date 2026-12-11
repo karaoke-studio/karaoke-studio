@@ -266,6 +266,12 @@ def test_export_job_controller_forwards_background_colour_tags(tmp_path) -> None
     assert result.job.main_background_color_params == "colorspace=bt709"
 
 
+def test_export_job_controller_forwards_background_gamut_filter(tmp_path) -> None:
+    gamut = "colorspace=all=bt709:iprimaries=bt2020:itrc=bt709:ispace=bt2020nc:irange=tv"
+    result = ExportJobController.build(replace(_inputs(tmp_path), main_background_gamut_filter=gamut))
+    assert result.job.main_background_gamut_filter == gamut
+
+
 @pytest.mark.parametrize("low_priority", [False, True])
 def test_export_job_controller_forwards_low_priority_choice(tmp_path, low_priority) -> None:
     result = ExportJobController.build(replace(_inputs(tmp_path), low_priority=low_priority))
