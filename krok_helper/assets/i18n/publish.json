@@ -42,6 +42,8 @@
     "定时发布": ["Schedule", "予約公開"],
     "未经作者授权禁止转载": ["No reposting without permission", "無断転載禁止"],
     "Hi-Res 无损音质": ["Hi-Res lossless audio", "Hi-Res ロスレス音質"],
+    "添加水印": ["Add watermark", "透かしを追加"],
+    "仅对本次上传的视频生效，位置沿用创作中心的水印设置": ["Applies only to the videos uploaded this time; the position follows the watermark settings in the Creator Center", "今回アップロードする動画にのみ適用されます。位置はクリエイターセンターの透かし設定に従います"],
     "仅自己可见": ["Only visible to me", "自分のみ表示"],
     "关闭弹幕": ["Turn off danmaku", "弾幕をオフ"],
     "关闭评论": ["Turn off comments", "コメントをオフ"],

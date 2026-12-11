@@ -423,6 +423,13 @@ class CreatorApi:
     def archive_pre(self) -> dict[str, Any]:
         return self.session.call("GET", ARCHIVE_PRE_URL, action="archive_pre") or {}
 
+    @staticmethod
+    def watermark_default(pre: dict[str, Any]) -> bool:
+        """Whether the upload page starts with the watermark on: the account's setting in ``archive/pre``."""
+
+        watermark = pre.get("watermark")
+        return isinstance(watermark, dict) and bool(watermark.get("state"))
+
     def archive_white(self) -> dict[str, Any]:
         return self.session.call("GET", ARCHIVE_WHITE_URL, action="archive_white") or {}
 

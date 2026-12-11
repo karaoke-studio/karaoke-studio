@@ -486,6 +486,24 @@ def test_new_submission_leaves_unknown_switches_to_bilibili_defaults() -> None:
     assert _draft(up_close_danmu=True).to_payload()["up_close_danmu"] is True
 
 
+def test_watermark_is_sent_like_the_upload_page() -> None:
+    assert "watermark" not in _draft().to_payload()
+    assert _draft(watermark=1).to_payload()["watermark"] == {"state": 1}
+    assert _draft(watermark=0).to_payload()["watermark"] == {"state": 0}
+    # Reposts never carry the uploader watermark.
+    assert _draft(watermark=1, copyright=2, source="BV1x").to_payload()["watermark"] == {"state": 0}
+
+
+def test_watermark_default_and_edit_state_come_from_the_creator_center() -> None:
+    assert CreatorApi.watermark_default({"watermark": {"state": 1, "position": 2}}) is True
+    assert CreatorApi.watermark_default({"watermark": {"state": 0}}) is False
+    assert CreatorApi.watermark_default({}) is False
+
+    view = {"archive": {"title": "t", "tid": 1, "aid": 5}, "videos": [], "watermark": {"state": 1, "position": 0}}
+    assert ArchiveDraft.from_archive_view(view).watermark == 1
+    assert ArchiveDraft.from_archive_view({"archive": {"title": "t", "tid": 1}}).watermark is None
+
+
 def test_archive_list_and_partitions_are_parsed() -> None:
     fake = FakeHttp()
     fake.replies["/x/web/archives"] = {"code": 0, "data": {

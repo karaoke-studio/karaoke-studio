@@ -245,6 +245,8 @@ class _Metadata:
     # Non-empty in the new partition mode: one flat list replaces the two-level choice.
     human_types: list[HumanType] = field(default_factory=list)
     staff: StaffConfig | None = None
+    # The account's watermark setting, which a new submission starts from.
+    watermark: bool = False
 
 
 def _image_to_jpeg(image: QImage, max_width: int = 1920) -> bytes:
@@ -338,6 +340,9 @@ class BilibiliPublishPage(QWidget):
         self._download_account_pending = False
         self._restoring_partition = False
         self._auto_filled_title: str | None = None
+        # The watermark switch follows the account's setting until it is chosen for this submission.
+        self._watermark_chosen = False
+        self._setting_watermark = False
         self._state_generation = 0
         self._build_ui()
         self._apply_persisted_compose_defaults()
@@ -870,6 +875,12 @@ class BilibiliPublishPage(QWidget):
         self.no_reprint_row = OptionRow(
             FIF.CERTIFICATE, "未经作者授权禁止转载", "仅自制稿件可以设置", self.no_reprint_switch, card
         )
+        self.watermark_switch = switch()
+        self.watermark_switch.checkedChanged.connect(self._on_watermark_toggled)
+        self.watermark_row = OptionRow(
+            FIF.FINGERPRINT, "添加水印", "仅对本次上传的视频生效，位置沿用创作中心的水印设置",
+            self.watermark_switch, card,
+        )
         self.lossless_switch = switch()
         self.lossless_row = OptionRow(
             FIF.MUSIC, "Hi-Res 无损音质", "成片带无损音轨时开启，例如第 6 步 Hi-Res 混流的输出", self.lossless_switch, card
@@ -890,7 +901,7 @@ class BilibiliPublishPage(QWidget):
         self.staff_list_layout.setSpacing(4)
         self.staff_list.hide()
         self._option_dividers: dict[QWidget, Divider] = {}
-        for row in (self.season_row, self.no_reprint_row, self.lossless_row, self.only_self_row,
+        for row in (self.season_row, self.no_reprint_row, self.watermark_row, self.lossless_row, self.only_self_row,
                     self.close_danmu_row, self.close_reply_row, self.staff_row):
             divider = Divider(card)
             self._option_dividers[row] = divider
@@ -1125,7 +1136,7 @@ class BilibiliPublishPage(QWidget):
                 sections = []
             avatar = _fetch(session, account.face + AVATAR_SUFFIX) if account.face else b""
             return _Metadata(account, api.partitions(pre), sections, api.schedule_window(pre), avatar,
-                             api.human_types(pre), api.staff_config(pre))
+                             api.human_types(pre), api.staff_config(pre), api.watermark_default(pre))
 
         def failed(message: str) -> None:
             if generation != self._state_generation:
@@ -1153,6 +1164,7 @@ class BilibiliPublishPage(QWidget):
         self._render_choices()
         self._render_staff()
         self._render_schedule_hint()
+        self._refresh_watermark_row()
         self.collections_panel.on_account_changed()
         if not self._archives:
             self._load_archives(1)
@@ -1398,6 +1410,7 @@ class BilibiliPublishPage(QWidget):
         return added
 
     def _render_parts(self) -> None:
+        self._refresh_watermark_row()  # an edit may set it only while it adds videos
         for row in self._part_rows:
             self.parts_layout.removeWidget(row)
             row.hide()
@@ -1585,7 +1598,38 @@ class BilibiliPublishPage(QWidget):
         reprint = self._copyright() == COPYRIGHT_REPRINT
         self.source_edit.setVisible(reprint)
         self.no_reprint_switch.setEnabled(not reprint)
+        self._refresh_watermark_row()
         self._render_staff()
+
+    def _on_watermark_toggled(self, _checked: bool) -> None:
+        if not self._setting_watermark:
+            self._watermark_chosen = True
+
+    def _set_watermark(self, on: bool) -> None:
+        self._setting_watermark = True
+        try:
+            self.watermark_switch.setChecked(bool(on))
+        finally:
+            self._setting_watermark = False
+
+    def _refresh_watermark_row(self) -> None:
+        """As on the upload page: original uploads only, and an edit sets it only for the videos it adds.
+
+        A new submission starts from the account's setting; an edit without new videos
+        shows, and sends back, the archive's own state.
+        """
+
+        visible = self._copyright() == COPYRIGHT_ORIGINAL
+        self.watermark_row.setVisible(visible)
+        self._option_dividers[self.watermark_row].setVisible(visible)
+        editing = self._editing
+        locked = editing is not None and not any(part.path is not None for part in self._parts)
+        self.watermark_switch.setEnabled(not locked)
+        if locked:
+            self._set_watermark(bool(editing.watermark))
+            self._watermark_chosen = False
+        elif editing is None and not self._watermark_chosen:
+            self._set_watermark(self._metadata.watermark if self._metadata is not None else False)
 
     def _refresh_title_counter(self) -> None:
         self.title_counter.setText(f"{len(self.title_edit.text())}/{TITLE_MAX_LENGTH}")
@@ -1915,6 +1959,7 @@ class BilibiliPublishPage(QWidget):
         add(REUSE_DESC, "简介", preview_text(draft.desc))
         add(REUSE_DYNAMIC, "粉丝动态", preview_text(draft.dynamic))
         enabled = [name for name, on in (
+            ("添加水印", draft.watermark and draft.copyright == COPYRIGHT_ORIGINAL),
             ("Hi-Res 无损音质", draft.lossless_music), ("仅自己可见", draft.is_only_self),
             ("关闭弹幕", draft.up_close_danmu), ("关闭评论", draft.up_close_reply),
         ) if on]
@@ -1969,6 +2014,9 @@ class BilibiliPublishPage(QWidget):
         if REUSE_DYNAMIC in fields:
             self.dynamic_edit.setText(draft.dynamic)
         if REUSE_SETTINGS in fields:
+            if draft.watermark is not None:
+                self._set_watermark(bool(draft.watermark))
+                self._watermark_chosen = True
             self.lossless_switch.setChecked(bool(draft.lossless_music))
             self.only_self_switch.setChecked(bool(draft.is_only_self))
             for switch, value in ((self.close_reply_switch, draft.up_close_reply),
@@ -1999,6 +2047,9 @@ class BilibiliPublishPage(QWidget):
         draft.source = self.source_edit.text().strip() if draft.copyright == COPYRIGHT_REPRINT else ""
         draft.no_reprint = int(self.no_reprint_switch.isChecked() and draft.copyright == COPYRIGHT_ORIGINAL)
         draft.lossless_music = int(self.lossless_switch.isChecked())
+        if self._editing is None or any(part.path is not None for part in self._parts):
+            # Reposts send 0 (see ``ArchiveDraft.to_payload``); an edit without new videos sends the archive's own.
+            draft.watermark = int(self.watermark_switch.isChecked())
         draft.is_only_self = int(self.only_self_switch.isChecked())
         draft.dtime = self._schedule_timestamp()
         if self._editing is None:
@@ -2023,6 +2074,7 @@ class BilibiliPublishPage(QWidget):
         self._pending_human_type = 0
         self._pending_section = 0
         self._auto_filled_title = None
+        self._watermark_chosen = False
         self._parts = []
         self.title_edit.clear()
         if restore_defaults:

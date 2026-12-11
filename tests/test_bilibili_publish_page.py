@@ -162,6 +162,64 @@ def test_edit_mode_keeps_archive_fields_and_hides_unknown_switches(page) -> None
     assert widget.close_danmu_row.isVisibleTo(widget)
 
 
+def test_watermark_starts_from_the_account_setting_until_chosen(page, tmp_path) -> None:
+    widget, _calls = page
+    metadata = _metadata()
+    metadata.watermark = True
+    widget._on_metadata_loaded(metadata)
+    video = tmp_path / "v.mp4"
+    video.write_bytes(b"\0")
+    widget.add_videos([video])
+
+    assert widget.watermark_switch.isChecked() and widget.watermark_switch.isEnabled()
+    assert widget._build_plan().draft.watermark == 1
+
+    widget.watermark_switch.setChecked(False)
+    widget._on_metadata_loaded(metadata)  # reloading the account keeps the choice
+    assert widget._build_plan().draft.watermark == 0
+
+    widget._clear_form()
+    assert widget.watermark_switch.isChecked()
+
+    widget._set_copyright(COPYRIGHT_REPRINT)
+    assert not widget.watermark_row.isVisibleTo(widget)
+    assert widget._build_plan().draft.to_payload()["watermark"] == {"state": 0}
+
+
+def test_edit_sets_the_watermark_only_for_new_videos(page, tmp_path) -> None:
+    widget, _calls = page
+    metadata = _metadata()
+    metadata.watermark = True
+    widget._on_metadata_loaded(metadata)
+    draft = ArchiveDraft(title="旧", tid=24, tags=["a"], aid=1, cover="u",
+                         videos=[VideoPart("n1", "P1", cid=1001)], watermark=0)
+
+    widget._enter_edit_mode("BV1xx", draft, b"")
+
+    assert not widget.watermark_switch.isChecked() and not widget.watermark_switch.isEnabled()
+    assert widget._build_plan().draft.watermark == 0
+
+    video = tmp_path / "p2.mp4"
+    video.write_bytes(b"\0")
+    widget._append_videos([video])
+    assert widget._editing is not None and widget.watermark_switch.isEnabled()
+    widget.watermark_switch.setChecked(True)
+    assert widget._build_plan().draft.watermark == 1
+
+    widget._parts = widget._parts[:1]  # the new video is taken out again
+    widget._render_parts()
+    assert not widget.watermark_switch.isEnabled() and not widget.watermark_switch.isChecked()
+
+
+def test_edit_of_an_archive_without_watermark_state_leaves_it_out(page) -> None:
+    widget, _calls = page
+    widget._on_metadata_loaded(_metadata())
+    widget._enter_edit_mode("BV1xx", ArchiveDraft(title="旧", tid=24, tags=["a"], aid=1, cover="u",
+                                                  videos=[VideoPart("n1", "P1", cid=1)]), b"")
+
+    assert "watermark" not in widget._build_plan().draft.to_payload()
+
+
 def test_joint_archives_of_others_cannot_be_edited(page) -> None:
     widget, _calls = page
     widget._on_metadata_loaded(_metadata())

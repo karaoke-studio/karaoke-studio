@@ -194,6 +194,9 @@ class ArchiveDraft:
     up_selection_reply: bool | None = None
     lossless_music: int = 0
     dolby: int = 0
+    # The uploader watermark burnt in while Bilibili transcodes this submission's new videos;
+    # ``None`` leaves it out. Reposts never carry one, as on the upload page.
+    watermark: int | None = None
     aid: int | None = None
     # Users @-ed in ``desc``: name → uid. Only names written as ``@name`` in ``desc`` are sent.
     mentions: dict[str, str] = field(default_factory=dict)
@@ -296,6 +299,9 @@ class ArchiveDraft:
                 payload.pop(key, None)
             else:
                 payload[key] = value
+        if self.watermark is not None:
+            state = int(bool(self.watermark)) if self.copyright == COPYRIGHT_ORIGINAL else 0
+            payload["watermark"] = {"state": state}
         if self.topic_id:
             payload["topic_id"] = self.topic_id
             if not self.aid:
@@ -344,6 +350,9 @@ class ArchiveDraft:
             value = archive.get(key, fallback)
             return None if value is None else bool(value)
 
+        watermark = data.get("watermark")
+        watermark_state = watermark.get("state") if isinstance(watermark, dict) else None
+
         return cls(
             title=str(archive.get("title") or ""),
             tid=int(archive.get("tid") or 0),
@@ -363,6 +372,7 @@ class ArchiveDraft:
             up_selection_reply=optional_flag("up_selection_reply", reply.get("up_selection")),
             lossless_music=int(archive.get("lossless_music") or 0),
             dolby=int(archive.get("dolby", archive.get("is_dolby")) or 0),
+            watermark=None if watermark_state is None else int(bool(watermark_state)),
             aid=int(archive["aid"]) if archive.get("aid") else None,
             mentions=mentions_from_desc_v2(archive.get("desc_v2")),
             topic_id=topic_id,
