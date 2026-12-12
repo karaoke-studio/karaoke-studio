@@ -2,7 +2,7 @@
 
 from krok_helper.subtitle_render.frontend.widgets.text import t
 from pathlib import Path
-from PyQt6.QtCore import QMetaObject, QPoint, QUrl, Qt, QTimer, pyqtSignal, pyqtSlot
+from PyQt6.QtCore import QMetaObject, QPoint, QUrl, Qt, QTimer, pyqtProperty, pyqtSignal, pyqtSlot
 from PyQt6.QtQuick import QQuickItem, QQuickView
 from PyQt6.QtWidgets import QWidget
 
@@ -11,11 +11,31 @@ from .skia_threaded_player import ThreadedPlayerControls
 
 
 class WorkbenchPlayerControls(ThreadedPlayerControls):
+    previewChanged = pyqtSignal()
+
     def __init__(self, window):
         super().__init__(window)
         self.status_text = 'Skia GPU'
         self._toggle_maximized_pending = False
         self._collapse_pending = False
+        window.host._live_preview_check.toggled.connect(self.previewChanged)
+        window.host.preview_panel.canvas.previewPendingChanged.connect(self.previewChanged)
+
+    @pyqtProperty(bool, notify=previewChanged)
+    def livePreview(self):
+        return self.window.host.live_preview()
+
+    @pyqtProperty(bool, notify=previewChanged)
+    def previewPending(self):
+        return self.window.host.preview_panel.canvas.preview_pending
+
+    @pyqtSlot()
+    def toggleLivePreview(self):
+        self.window.host._live_preview_check.click()
+
+    @pyqtSlot()
+    def refreshPreview(self):
+        self.window.host.refresh_preview()
 
     # Keep the QML properties and their notify signal in the base metaobject.
     # Redeclaring only some properties/signals in a subclass leaves inherited

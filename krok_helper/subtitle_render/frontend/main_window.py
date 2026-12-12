@@ -1893,6 +1893,8 @@ class SubtitleRenderWindow(QWidget):
             warn_gpu_fallback=self._show_gpu_preview_fallback,
         )
         self._transport_bar.previewQualityChanged.connect(self._on_preview_quality_changed)
+        self._preview_window.livePreviewChanged.connect(self._save_persisted_state)
+        self._preview_window.previewRefreshRequested.connect(self._flush_preview_style)
         self._preview_panel.gpuFallback.connect(self._on_gpu_preview_fallback)
         self._preview_panel.skiaFallback.connect(self._on_skia_preview_fallback)
         self._preview_panel.skiaOmitted.connect(self._on_skia_preview_omitted)
@@ -1946,6 +1948,7 @@ class SubtitleRenderWindow(QWidget):
     def _sync_playback_shortcut_scope(self) -> None:
         if hasattr(self, "_space_shortcut"):
             self._space_shortcut.setEnabled(self._playback_shortcuts_allowed())
+            self._refresh_shortcut.setEnabled(self._playback_shortcuts_allowed())
 
     def _toggle_playback_from_shortcut(self) -> None:
         if not self._playback_shortcuts_allowed():
@@ -2531,6 +2534,8 @@ class SubtitleRenderWindow(QWidget):
             self._loading_project = previous_loading
             self._defer_project_assets = False
         if applied and self._timing_track is not None:
+            if not previous_loading and not self._project_deferred_loads:
+                self._preview_window.refresh_preview()
             # 平台开关与拖入路径同款（见 _tracks_window_async_refresh_supported）：
             # 工程打开/恢复装配尾部的整轨窗口重算同样不该占 GUI 线程——恢复
             # 大工程时它与余白检查、GPU configure 并行竞争会饿死事件循环
@@ -2949,6 +2954,7 @@ class SubtitleRenderWindow(QWidget):
         if self._project_deferred_loads:
             self._project_deferred_load_timer.start(120)
         else:
+            self._preview_window.refresh_preview()
             self._clear_project_deferred_loads(
                 finish_progress=True, expected_generation=queue_generation
             )
@@ -3034,6 +3040,7 @@ class SubtitleRenderWindow(QWidget):
             )
             self._transport_bar.set_preview_quality(preview_quality)
             self._preview_panel.set_preview_quality(preview_quality)
+            self._preview_window.set_live_preview(bool(output.get("live_preview", True)))
             self._gpu_preview_check.setChecked(gpu_preview_on)
             self._preview_panel.set_gpu_preview_enabled(gpu_preview_on)
             self._gpu_export_check.setChecked(gpu_export_enabled)
@@ -3957,6 +3964,7 @@ class SubtitleRenderWindow(QWidget):
                 self._screen_settings, resolution_mode="source"
             )
             self._sync_output_size_to_video(self._video_info)
+        self._preview_window.refresh_preview()
         # 导入的是外来工程：保存时必须另存为 .yurika，因此视为未命名 + 有改动。
         missing_resources = self._run_project_io(
             lambda: self._missing_project_resources(result.project_data),
@@ -4376,6 +4384,10 @@ class SubtitleRenderWindow(QWidget):
         self._space_shortcut = QShortcut(QKeySequence(Qt.Key.Key_Space), self)
         self._space_shortcut.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
         self._space_shortcut.activated.connect(self._toggle_playback_from_shortcut)
+        self._refresh_shortcut = QShortcut(QKeySequence(Qt.Key.Key_F5), self)
+        self._refresh_shortcut.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
+        self._refresh_shortcut.setAutoRepeat(False)
+        self._refresh_shortcut.activated.connect(self._preview_window.refresh_preview)
         self._sync_playback_shortcut_scope()
 
         # 项目文件快捷键。作用域限制在本模块内（WidgetWithChildrenShortcut），
@@ -5520,6 +5532,8 @@ class SubtitleRenderWindow(QWidget):
         )
         if source_line_group is not None:
             self._set_subtitle_source_baseline(path, whole_track)
+        if not self._loading_project:
+            self._preview_window.refresh_preview()
         return track
 
     @_suspend_source_reload
@@ -5584,6 +5598,8 @@ class SubtitleRenderWindow(QWidget):
         self._refresh_transport_duration()
         self._sync_subtitle_source_watcher()
         self._mark_project_dirty()
+        if not self._loading_project:
+            self._preview_window.refresh_preview()
         return primary
 
     def load_from_sug(
@@ -5675,6 +5691,8 @@ class SubtitleRenderWindow(QWidget):
             self._project_document.subtitle_axis_name = (
                 (name_text.strip() or None) if persisted_filter is not None else None
             )
+        if not self._loading_project:
+            self._preview_window.refresh_preview()
         return track
 
     def _install_sug_axis_tracks(
@@ -5887,6 +5905,7 @@ class SubtitleRenderWindow(QWidget):
         # In-memory workflow handoff is intentionally not coupled to the SUG
         # editor.  Only files explicitly imported from disk are watched.
         self._apply_timing_track(track, source_path, watch_source=False)
+        self._preview_window.refresh_preview()
         return track
 
     def _apply_timing_track(
@@ -7923,6 +7942,10 @@ class SubtitleRenderWindow(QWidget):
     def _refresh_preview_style_soon(self) -> None:
         """纯尾沿防抖：每次样式变化只重置计时器，停手后才渲最后一版。"""
         self._preview_style_refresh_timer.start()
+
+    def _flush_preview_style(self) -> None:
+        if self._preview_style_refresh_timer.isActive():
+            self._apply_preview_style_now()
 
     def _apply_preview_style_now(self) -> None:
         self._preview_style_refresh_timer.stop()
@@ -12264,6 +12287,7 @@ class SubtitleRenderWindow(QWidget):
         quality = normalize_preview_quality(DEFAULT_PREVIEW_QUALITY)
         self._transport_bar.set_preview_quality(quality)
         self._preview_panel.set_preview_quality(quality)
+        self._preview_window.set_live_preview(True)
         # GPU 两个开关的出厂值与 _apply_output_settings 读空配置的分支一致；
         # 静默置位 + 直接下发给面板，同样不走用户点击的 apply 路径。
         gpu_preview_factory = gpu_preview_enabled()
@@ -12403,6 +12427,7 @@ class SubtitleRenderWindow(QWidget):
                 ),
                 gpu_preview_default_version=GPU_PREVIEW_DEFAULT_VERSION,
                 preview_quality=self._transport_bar.preview_quality(),
+                live_preview=self._preview_window.live_preview(),
                 gpu_export_enabled=self._gpu_export_check.isChecked(),
                 gpu_export_default_version=GPU_EXPORT_DEFAULT_VERSION,
                 directory_mode=self._export_dir_mode,

@@ -86,6 +86,9 @@ class ThreadedPlayerControls(QObject):
     def captions(self):
         return {
             "filter": t("滤镜"), "quality": t("预览质量"), "volume": t("音量"),
+            "live": t("实时预览"), "refresh": t("刷新预览 (F5)"),
+            "liveHint": t("关闭后，修改字幕时保留当前画面。按 F5 或播放时刷新。"),
+            "pending": t("预览待刷新"),
             "play": t("播放"), "pause": t("暂停"), "playHint": t("播放 / 暂停 (Space)"),
             "volumeHint": t("预览音量：{percent}%").replace("{percent}", "%1"),
             "qualities": [t(label) for _, label, _ in PREVIEW_QUALITY_OPTIONS],

@@ -335,6 +335,135 @@ def test_macos_non_authoritative_catalog_resolves_japanese_alias_and_skips_hidde
         fc.invalidate_n3_font_caches()
 
 
+def test_manual_preview_batches_edits_and_preserves_last_frame(qapp, monkeypatch):
+    from dataclasses import replace
+    from PyQt6.QtGui import QImage
+    from PyQt6.QtWidgets import QWidget
+    from krok_helper.subtitle_render.domain.models import Style
+    from krok_helper.subtitle_render.domain.timing import TimingTrack, TimingLine, TimingChar
+    from krok_helper.subtitle_render.frontend.preview.player_window import PreviewPlayerWindow
+
+    owner = QWidget()
+    window = PreviewPlayerWindow(owner)
+    panel = window.preview_panel
+    canvas = panel.canvas
+    worker = canvas._async_renderer
+    track = TimingTrack(lines=[TimingLine(chars=[TimingChar("A", 100)], end_ms=500)])
+    try:
+        panel.set_track(track)
+        frame = QImage(4, 4, QImage.Format.Format_ARGB32)
+        frame.fill(0xff443322)
+        worker.frame_ready.emit(frame, 0)
+        qapp.processEvents()
+        assert panel.current_subtitle_frame() == frame
+        assert window.live_preview()
+        window._live_preview_check.click()
+        calls = []
+        original = worker.set_state
+
+        def capture(*args, **kwargs):
+            calls.append(args)
+            original(*args, **kwargs)
+
+        monkeypatch.setattr(worker, "set_state", capture)
+        worker.requests.clear()
+        style = Style()
+        for size in range(40, 80):
+            style = replace(style, font_size_px=size)
+            panel.set_style(style)
+            panel.set_track(track)
+            panel.set_extra_tracks([track])
+            panel.set_duration(1000 + size)
+        panel.set_time(340)
+        panel.set_output_size(1280, 720)
+        worker.frame_ready.emit(QImage(8, 8, QImage.Format.Format_ARGB32), 340)
+        qapp.processEvents()
+        assert not calls and not worker.requests
+        assert panel.current_subtitle_frame() == frame
+        assert canvas.preview_pending and not window._pending_button.isHidden()
+        window._pending_button.click()
+        assert len(calls) == 1 and worker.requests == [340]
+        assert worker.state[:3] == (track, style, [track])
+        assert worker.state[3]["duration_ms"] == 1079
+        assert worker.target[:2] == (1280, 720)
+        assert not canvas.preview_pending and window._pending_button.isHidden()
+        panel.set_style(Style())
+        window._refresh_button.click()
+        assert len(calls) == 2 and not window.live_preview()
+        panel.set_track(track)
+        panel.set_playing(True)
+        assert len(calls) == 3 and not canvas.preview_pending
+        panel.set_playing(False)
+        panel.set_track(track)
+        assert canvas.preview_pending
+        window._live_preview_check.click()
+        assert len(calls) == 4 and not canvas.preview_pending and window.live_preview()
+        window.set_live_preview(False)
+        panel.set_style(style)
+        panel.set_track(None)
+        assert not canvas.preview_pending and worker.state[0] is None
+    finally:
+        window.shutdown()
+        owner.deleteLater()
+
+
+def test_manual_preview_f5_flushes_editor_debounce_and_saves_only_local_preference(qapp, monkeypatch):
+    from PyQt6.QtCore import Qt
+    from PyQt6.QtTest import QTest
+    from krok_helper.subtitle_render.domain.timing import TimingTrack
+    from krok_helper.subtitle_render.frontend.main_window import SubtitleRenderWindow
+
+    class Settings:
+        data = {"output": {"live_preview": False}}
+
+        def load(self):
+            return dict(self.data)
+
+        def save(self, data):
+            self.data = dict(data)
+
+    provider = Settings()
+    owner = SubtitleRenderWindow(embedded=True, settings_provider=provider)
+    window = owner._preview_window
+    try:
+        assert not window.live_preview()
+        owner._loading_project = True
+        owner._apply_output_settings({"live_preview": True})
+        owner._loading_project = False
+        assert not window.live_preview()
+        window._live_preview_check.click()
+        assert provider.data["output"]["live_preview"] is True
+        window._live_preview_check.click()
+        assert provider.data["output"]["live_preview"] is False
+        assert not owner._project_dirty
+        assert "live_preview" not in owner._current_project_data()["output"]
+        owner.show()
+        owner._nav_btns["preview"].click()
+        owner.activateWindow()
+        spin = owner._property_panel._font_size_spin
+        spin.setFocus()
+        qapp.processEvents()
+        canvas = owner._preview_panel.canvas
+        owner._preview_panel.set_track(TimingTrack())
+        submissions = []
+        monkeypatch.setattr(canvas, "_refresh_async_state", lambda: submissions.append(canvas._style))
+        spin.setValue(97)
+        assert owner._preview_style_refresh_timer.isActive()
+        QTest.keyClick(spin, Qt.Key.Key_F5)
+        QTest.qWait(210)
+        assert [style.font_size_px for style in submissions] == [97]
+        assert not canvas.preview_pending and not window.live_preview()
+        spin.setValue(98)
+        owner._transport_bar.set_duration(1000)
+        owner._transport_bar.play()
+        owner._transport_bar.pause()
+        assert [style.font_size_px for style in submissions] == [97, 98]
+        assert not window.live_preview()
+    finally:
+        owner.shutdown_for_host_exit()
+        owner.deleteLater()
+
+
 def test_live_player_language_preserves_media_and_transport(qapp):
     from pathlib import Path
     from PyQt6.QtTest import QSignalSpy
@@ -354,6 +483,8 @@ def test_live_player_language_preserves_media_and_transport(qapp):
         bar.set_time(1250)
         bar.set_volume(36)
         bar.set_preview_quality("low")
+        window.set_live_preview(False)
+        mode_changes = QSignalSpy(window.livePreviewChanged)
         quality_changes = QSignalSpy(bar.previewQualityChanged)
         volume_changes = QSignalSpy(bar.previewVolumeChanged)
         for code, title, quality in (
@@ -363,6 +494,11 @@ def test_live_player_language_preserves_media_and_transport(qapp):
             apply_language(code)
             window.retranslate_ui()
             assert window.windowTitle() == title
+            assert window._live_preview_check.text() == (
+                "Live preview" if code == "en_US" else "リアルタイムプレビュー"
+            )
+            assert not window.live_preview() and not len(mode_changes)
+            assert "F5" in window._refresh_button.toolTip()
             assert window._title_label.text() == "字幕视频预览"
             assert bar.current_time_ms == 1250
             assert bar._volume_slider.value() == 36

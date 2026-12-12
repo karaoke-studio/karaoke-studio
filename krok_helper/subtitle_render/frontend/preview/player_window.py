@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from krok_helper.localization import refresh_bound_text
-from krok_helper.subtitle_render.frontend.widgets.text import t
+from krok_helper.subtitle_render.frontend.widgets.text import bind, t
 
 import ctypes
 import sys
@@ -23,6 +23,7 @@ from PyQt6.QtCore import (
 )
 from PyQt6.QtGui import QCursor, QGuiApplication, QIcon, QKeySequence, QShortcut
 from PyQt6.QtWidgets import (
+    QCheckBox,
     QHBoxLayout,
     QLabel,
     QPushButton,
@@ -169,6 +170,8 @@ class PreviewPlayerWindow(QWidget):
 
     userClosed = Signal()
     gpuPreviewRequested = Signal()
+    livePreviewChanged = Signal(bool)
+    previewRefreshRequested = Signal()
     _TITLE_BAR_HEIGHT = 42
     _MIN_VIDEO_BOX = QSize(426, 240)
     _COLLAPSED_SIZE = QSize(220, 44)
@@ -228,7 +231,9 @@ class PreviewPlayerWindow(QWidget):
         transport_layout.removeWidget(self._transport_bar._preview_quality_combo)
         self._transport_bar._preview_quality_label.setParent(self._top_controls)
         self._transport_bar._preview_quality_combo.setParent(self._top_controls)
-        self._transport_bar._preview_quality_label.setFixedWidth(48)
+        self._transport_bar._preview_quality_label.setSizePolicy(
+            QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Preferred
+        )
         self._transport_bar._preview_quality_combo.setFixedSize(120, 28)
         self._transport_bar._preview_quality_combo.setObjectName(
             "PreviewQualityCombo"
@@ -239,6 +244,31 @@ class PreviewPlayerWindow(QWidget):
         self._backend_label.setObjectName("PreviewBackendLabel")
         self._backend_label.clicked.connect(self._confirm_gpu_preview)
         top_layout.addWidget(self._backend_label)
+        self._live_preview_check = QCheckBox(self._top_controls)
+        self._live_preview_check.setChecked(True)
+        bind(self._live_preview_check.setText, "实时预览")
+        bind(self._live_preview_check.setToolTip, "关闭后，修改字幕时保留当前画面。按 F5 或播放时刷新。")
+        self._live_preview_check.toggled.connect(self._on_live_preview_toggled)
+        self._live_preview_check.clicked.connect(self.livePreviewChanged)
+        self._refresh_button = QPushButton("↻", self._top_controls)
+        self._refresh_button.setFixedSize(28, 28)
+        self._refresh_button.hide()
+        self._pending_button = QPushButton(self)
+        self._pending_button.setObjectName("PreviewPendingButton")
+        bind(self._pending_button.setText, "预览待刷新")
+        self._pending_button.move(12, self._TITLE_BAR_HEIGHT + 10)
+        self._pending_button.hide()
+        for button in (self._refresh_button, self._pending_button):
+            bind(button.setToolTip, "刷新预览 (F5)")
+            bind(button.setAccessibleName, "刷新预览 (F5)")
+            button.clicked.connect(self.refresh_preview)
+        for control in (self._live_preview_check, self._refresh_button, self._pending_button):
+            control.setCursor(Qt.CursorShape.PointingHandCursor)
+            control.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        top_layout.addWidget(self._live_preview_check)
+        top_layout.addWidget(self._refresh_button)
+        canvas.previewPendingChanged.connect(self._sync_pending_button)
+        self._transport_bar.playbackStarting.connect(self.refresh_preview)
         top_layout.addWidget(self._transport_bar._preview_quality_label)
         top_layout.addWidget(self._transport_bar._preview_quality_combo)
 
@@ -308,6 +338,22 @@ class PreviewPlayerWindow(QWidget):
                 #PreviewTitleLabel {
                     color: #F8FAFC;
                     font-size: 9.5pt;
+                }
+                #PreviewTopControls QCheckBox {
+                    color: #F8FAFC;
+                    font-size: 9pt;
+                    spacing: 5px;
+                }
+                #PreviewPendingButton {
+                    background: #242B34;
+                    border: 1px solid #66788F;
+                    border-radius: 5px;
+                    padding: 4px 10px;
+                    color: #F8FAFC;
+                    font-size: 9pt;
+                }
+                #PreviewPendingButton:hover {
+                    background: #354961;
                 }
                 #PreviewTopControls QPushButton {
                     background: transparent;
@@ -548,6 +594,7 @@ class PreviewPlayerWindow(QWidget):
 
     def retranslate_ui(self) -> None:
         refresh_bound_text(self)
+        self._pending_button.adjustSize()
         self._title_label.setText(t("预览窗口") if self._collapsed else self._media_title)
         self.setWindowTitle(t("预览窗口") if self._collapsed else t("字幕视频预览"))
         self._transport_bar.retranslate_ui()
@@ -585,6 +632,7 @@ class PreviewPlayerWindow(QWidget):
         if canvas is not None:
             canvas.resize_surface()
             canvas.container.setVisible(active)
+            self._sync_pending_button()
         if active:
             self._hide_controls_timer.stop()
             self._top_controls.hide()
@@ -688,14 +736,56 @@ class PreviewPlayerWindow(QWidget):
         if confirmed:
             self.gpuPreviewRequested.emit()
 
+    def live_preview(self) -> bool:
+        return self._live_preview_check.isChecked()
+
+    def set_live_preview(self, enabled: bool) -> None:
+        self._live_preview_check.setChecked(enabled)
+
+    def _on_live_preview_toggled(self, enabled: bool) -> None:
+        if enabled:
+            self.previewRefreshRequested.emit()
+        self._preview_panel.canvas.set_live_preview(enabled)
+        self._update_quality_label_visibility()
+
+    def refresh_preview(self) -> None:
+        # The editor may still have a style change in its debounce timer.
+        self.previewRefreshRequested.emit()
+        self._preview_panel.canvas.refresh_pending_preview()
+
+    def _sync_pending_button(self) -> None:
+        visible = (
+            not self._collapsed
+            and self._preview_panel.canvas.preview_pending
+            and not (self._threaded_canvas and self._threaded_canvas.active)
+        )
+        if visible and self._pending_button.isHidden():
+            self._pending_button.adjustSize()
+            self._pending_button.raise_()
+        self._pending_button.setVisible(visible)
+
     def _update_quality_label_visibility(self) -> None:
-        """窄窗口优先保留后端提示、质量选项和窗口按钮。"""
-        caption = self._transport_bar._preview_quality_label
-        caption.setVisible(not self._collapsed)
-        if not self._collapsed and self.width() < self._top_controls.layout().minimumSize().width():
-            caption.hide()
+        """Keep the manual refresh controls reachable in small windows."""
+        expanded = not self._collapsed
+        self._live_preview_check.setVisible(expanded)
+        self._refresh_button.setVisible(expanded and not self.live_preview())
+        optional = (
+            self._transport_bar._preview_quality_label,
+            self._backend_label,
+            self._transport_bar._preview_quality_combo,
+        )
+        for widget in optional:
+            widget.setVisible(expanded)
+        if expanded:
+            for widget in optional:
+                if self.width() >= self._top_controls.layout().minimumSize().width():
+                    break
+                widget.hide()
 
     def _init_playback_shortcuts(self) -> None:
+        self._refresh_shortcut = QShortcut(QKeySequence(Qt.Key.Key_F5), self)
+        self._refresh_shortcut.setAutoRepeat(False)
+        self._refresh_shortcut.activated.connect(self.refresh_preview)
         self._space_shortcut = QShortcut(QKeySequence(Qt.Key.Key_Space), self)
         self._backward_shortcut = QShortcut(QKeySequence(Qt.Key.Key_Z), self)
         self._forward_shortcut = QShortcut(QKeySequence(Qt.Key.Key_X), self)
@@ -1050,9 +1140,8 @@ class PreviewPlayerWindow(QWidget):
         self.setMaximumSize(self._COLLAPSED_SIZE)
         self._preview_frame.hide()
         self._bottom_controls.hide()
-        self._transport_bar._preview_quality_label.hide()
-        self._transport_bar._preview_quality_combo.hide()
-        self._backend_label.hide()
+        self._update_quality_label_visibility()
+        self._sync_pending_button()
         self._minimize_button.hide()
         self._title_label.setText(t("预览窗口"))
         self.setWindowTitle(t("预览窗口"))
@@ -1071,9 +1160,8 @@ class PreviewPlayerWindow(QWidget):
         self.setMaximumSize(self._MAX_WINDOW_SIZE)
         self._exit_expanded_state()
         self._apply_minimum_window_size()
-        self._transport_bar._preview_quality_label.show()
-        self._transport_bar._preview_quality_combo.show()
-        self._backend_label.show()
+        self._update_quality_label_visibility()
+        self._sync_pending_button()
         self._minimize_button.show()
         self._title_label.setText(self._media_title)
         self.setWindowTitle(t("字幕视频预览"))

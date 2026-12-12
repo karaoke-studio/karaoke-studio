@@ -3617,8 +3617,10 @@ def test_extra_subtitle_sources_round_trip(qapp, monkeypatch, tmp_path):
     assert win2._subtitle_source_key(chorus_lrc) in win2._source_watch_states
 
 
-def test_open_project_defers_saved_media_and_extra_sources(qapp, monkeypatch, tmp_path):
+@pytest.mark.parametrize("live_preview", [True, False])
+def test_open_project_defers_saved_media_and_extra_sources(qapp, monkeypatch, tmp_path, live_preview):
     win = _make_window(qapp, monkeypatch)
+    win._preview_window.set_live_preview(live_preview)
     main_lrc = _write_demo_lrc(tmp_path / "main.lrc")
     chorus_lrc = _write_demo_lrc(
         tmp_path / "chorus.lrc",
@@ -3675,6 +3677,8 @@ def test_open_project_defers_saved_media_and_extra_sources(qapp, monkeypatch, tm
 
     assert len(win._extra_sources) == 1
     assert win._video_path == video
+    assert win._preview_window.live_preview() is live_preview
+    assert not win._preview_panel.canvas.preview_pending
     assert not win._project_dirty
     win.close()
     win.deleteLater()

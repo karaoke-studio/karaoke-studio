@@ -75,13 +75,14 @@ class SkiaQuickPreview(QObject):
         self.clock.refresh_background()
         self._canvas.set_background_source(source)
 
-    def set_target(self, width: int, height: int, dpr: float) -> None:
+    def set_target(self, width: int, height: int, dpr: float, *, reconfigure: bool = True) -> None:
         target = (width, height, dpr)
         if target != self._target:
             self._target = target
             self._canvas.set_output_size(width, height)
             self._canvas.set_subtitle_texture_size(round(width * dpr), round(height * dpr))
-            self._reconfigure()
+            if reconfigure:
+                self._reconfigure()
 
     def set_source(self, track, style, extra_tracks, duration) -> None:
         if track is None or (self._source is not None and self._source[0] is not track):

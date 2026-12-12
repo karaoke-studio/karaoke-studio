@@ -288,6 +288,7 @@ class TransportBar(QWidget):
     seekRequested = Signal(int)
     """只有显式 seek 才会开启新的媒体时间代次。"""
 
+    playbackStarting = Signal()
     playbackStateChanged = Signal(bool)
     previewFrameRateChanged = Signal(float)
     """播放 / 暂停状态变化时 emit，供视频预览层同步静音视频播放器。"""
@@ -592,6 +593,7 @@ class TransportBar(QWidget):
 
     def play(self) -> None:
         """开始播放。有音频用 ``QMediaPlayer``；无音频走视觉 tick。"""
+        self.playbackStarting.emit()
         if self._playback_is_at_end():
             self.set_time(0)
         self._tick_anchor_ms = self._slider.value()

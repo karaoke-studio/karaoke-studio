@@ -113,6 +113,10 @@ Pane {
     }
     Keys.onSpacePressed: { playerControls.toggle(); showControls() }
     Keys.onPressed: function(event) {
+        if (event.key === Qt.Key_F5 && !playerControls.experimental) {
+            if (!event.isAutoRepeat) playerControls.refreshPreview()
+            event.accepted = true
+        }
         if (event.key === Qt.Key_Z) { playerControls.seekRelative(-5000); event.accepted = true }
         if (event.key === Qt.Key_X) { playerControls.seekRelative(5000); event.accepted = true }
         if (event.key === Qt.Key_Escape) { playerControls.leaveFullscreen(); event.accepted = true }
@@ -180,7 +184,7 @@ Pane {
             Label { text: playerControls.title; color: "#F8FAFC"; font.pointSize: 9.5; elide: Text.ElideRight; Layout.fillWidth: true; Layout.minimumWidth: 0 }
             WindowButton {
                 text: playerControls.backendText
-                visible: !playerControls.experimental
+                visible: !playerControls.experimental && root.width >= root.qualityMinWidth + implicitWidth + 8
                 implicitWidth: playerControls.backendWidth
                 font.pointSize: 9
                 onClicked: playerControls.backendAction()
@@ -377,14 +381,51 @@ Pane {
                     }
                 }
             }
+            CheckBox {
+                id: liveControl
+                objectName: "livePreviewControl"
+                visible: !playerControls.experimental
+                checked: playerControls.experimental || playerControls.livePreview
+                text: playerControls.captions.live
+                font.pointSize: 9
+                padding: 0
+                spacing: 5
+                indicator: Rectangle {
+                    implicitWidth: 15; implicitHeight: 15
+                    y: (parent.height - height) / 2
+                    radius: 3
+                    color: liveControl.checked ? "#5AA9FF" : "transparent"
+                    border.color: liveControl.checked ? "#5AA9FF" : "#a0ffffff"
+                    Text { anchors.centerIn: parent; text: "✓"; visible: liveControl.checked; color: "#101820"; font.bold: true }
+                }
+                contentItem: Text {
+                    text: liveControl.text; font: liveControl.font; color: "#F8FAFC"
+                    leftPadding: liveControl.indicator.width + liveControl.spacing
+                    verticalAlignment: Text.AlignVCenter
+                }
+                HoverHandler { cursorShape: Qt.PointingHandCursor }
+                ToolTip.visible: hovered
+                ToolTip.text: playerControls.captions.liveHint
+                onClicked: playerControls.toggleLivePreview()
+            }
+            WindowButton {
+                objectName: "refreshPreviewControl"
+                visible: !playerControls.experimental && !playerControls.livePreview
+                text: "↻"
+                Accessible.name: playerControls.captions.refresh
+                ToolTip.visible: hovered
+                ToolTip.text: playerControls.captions.refresh
+                onClicked: playerControls.refreshPreview()
+            }
             Label {
                 text: playerControls.captions.quality; color: "#a0ffffff"; font.pointSize: 9
-                Layout.preferredWidth: 48; horizontalAlignment: Text.AlignRight
-                visible: !playerControls.experimental && root.width >= 560
+                horizontalAlignment: Text.AlignRight
+                visible: !playerControls.experimental && root.width >= root.qualityMinWidth + playerControls.backendWidth + implicitWidth + 16
             }
             ComboBox {
                 id: qualityCombo
                 objectName: "qualityControl"
+                visible: playerControls.experimental || root.width >= root.qualityMinWidth
                 model: playerControls.captions.qualities
                 currentIndex: playerControls.quality
                 implicitWidth: 120
@@ -423,6 +464,27 @@ Pane {
                 onClicked: playerControls.close()
             }
         }
+    }
+
+    // Margins, window buttons, quality combo and spacing, plus the translated
+    // checkbox and (in manual mode) the refresh button.
+    readonly property real qualityMinWidth: 20 + 3*28 + 120 + 5*8 + liveControl.implicitWidth
+        + (playerControls.experimental || playerControls.livePreview ? 0 : 36)
+
+    Button {
+        id: pendingButton
+        objectName: "pendingPreviewControl"
+        x: 12; y: top.height + 10
+        visible: !playerControls.experimental && playerControls.previewPending
+        text: playerControls.captions.pending
+        font.pointSize: 9
+        horizontalPadding: 10; verticalPadding: 4
+        contentItem: Text { text: pendingButton.text; font: pendingButton.font; color: "#F8FAFC" }
+        background: Rectangle { color: pendingButton.hovered ? "#354961" : "#242B34"; radius: 5; border.color: "#66788F" }
+        HoverHandler { cursorShape: Qt.PointingHandCursor }
+        ToolTip.visible: hovered
+        ToolTip.text: playerControls.captions.refresh
+        onClicked: playerControls.refreshPreview()
     }
 
     Rectangle {

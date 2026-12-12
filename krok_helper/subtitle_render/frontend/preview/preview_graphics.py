@@ -215,6 +215,7 @@ class PreviewGraphicsView(QGraphicsView):
     """Graphics View preview with native video plus the Skia subtitle layer."""
 
     framePainted = Signal()
+    previewPendingChanged = Signal(bool)
     gpuFallback = Signal(str)
     skiaFallback = Signal(str)
     skiaOmitted = Signal(str)
@@ -225,6 +226,9 @@ class PreviewGraphicsView(QGraphicsView):
     def __init__(self, parent: Optional[QWidget] = None) -> None:
         super().__init__(parent)
         self.setObjectName("PreviewGraphicsView")
+        self._live_preview = True
+        self._preview_pending = False
+        self._target_pending = False
         self._quick_preview = None
         self._quick_canvas_factory = None
         self._quick_preview_enabled = False
@@ -414,17 +418,15 @@ class PreviewGraphicsView(QGraphicsView):
 
     def set_track(self, track: Optional[TimingTrack]) -> None:
         self._subtitle_item.set_track(track)
-        self._subtitle_item.clear_async_image()
         if track is None:
             # 空轨的请求不会有帧回来，直接闭合忙碌区间，避免徽标悬死。
             self._note_frame_delivered()
-        self._refresh_async_state()
+        self._subtitle_changed()
 
     def set_extra_tracks(self, tracks: list[TimingTrack]) -> None:
         """副字幕源（N3 多歌词文件）：与主轨同帧叠绘。"""
         self._subtitle_item.set_extra_tracks(tracks)
-        self._subtitle_item.clear_async_image()
-        self._refresh_async_state()
+        self._subtitle_changed()
 
     def set_style(self, style: Style, *, relayout_scope: str | None = None) -> None:
         """样式变化后重渲当前帧。
@@ -433,19 +435,57 @@ class PreviewGraphicsView(QGraphicsView):
         注音覆盖，避免局部更新残留旧逐字符/注音派生数据。
         """
         self._subtitle_item.set_style(style)
-        self._subtitle_item.clear_async_image()
         # Scope is only an optimization hint. Even paint edits can change role
         # appearance and derived per-character/ruby state; do not retain any
         # part of the previous scene when applying property-card edits.
         self._style_relayout_scope = None
-        self._refresh_async_state()
+        self._subtitle_changed()
 
     def set_duration(self, duration_ms: int) -> None:
         normalized = max(int(duration_ms), 0)
         if normalized == self._duration_ms:
             return
         self._duration_ms = normalized
+        self._subtitle_changed()
+
+    @property
+    def preview_pending(self) -> bool:
+        return self._preview_pending
+
+    def set_live_preview(self, enabled: bool) -> None:
+        self._live_preview = enabled
+        if enabled:
+            self.refresh_pending_preview()
+
+    def _defer_subtitles(self) -> bool:
+        # Store the latest inputs, but keep the displayed image and avoid both
+        # font preparation and scene submission until the user asks for them.
+        if self._live_preview or self._video_playing or self._track is None:
+            return False
+        if not self._preview_pending:
+            self._cancel_font_preparation()
+            self._note_frame_delivered()
+            self._preview_pending = True
+            self.previewPendingChanged.emit(True)
+        return True
+
+    def _subtitle_changed(self) -> None:
+        if self._defer_subtitles():
+            return
         self._subtitle_item.clear_async_image()
+        self._submit_subtitles()
+
+    def refresh_pending_preview(self) -> None:
+        if self._preview_pending:
+            self._submit_subtitles()
+
+    def _submit_subtitles(self) -> None:
+        if self._preview_pending:
+            self._preview_pending = False
+            self.previewPendingChanged.emit(False)
+        if self._target_pending:
+            self._target_pending = False
+            self._refresh_async_target(submitting=True)
         self._refresh_async_state()
 
     def _set_quick_preview_enabled(self, enabled: bool) -> None:
@@ -454,7 +494,8 @@ class PreviewGraphicsView(QGraphicsView):
         self._quick_preview_enabled = enabled
         self._update_quick_preview()
         self._refresh_async_target()
-        self._refresh_async_state()
+        if not self._preview_pending:
+            self._refresh_async_state()
 
     def set_gpu_preview_enabled(self, enabled: bool) -> bool:
         """Switch the Skia worker between its GPU and Raster targets at runtime."""
@@ -470,7 +511,8 @@ class PreviewGraphicsView(QGraphicsView):
         # The target set while starting went to the worker; once the direct
         # preview is active again it needs its own target to produce frames.
         self._refresh_async_target()
-        self._refresh_async_state()
+        if not self._preview_pending:
+            self._refresh_async_state()
         self.renderBackendChanged.emit(self.render_backend_label())
         return True
 
@@ -562,7 +604,7 @@ class PreviewGraphicsView(QGraphicsView):
         self._apply_roll_layer_alphas()
         if self._update_quick_preview():
             self._refresh_async_target()
-        self._refresh_async_state()
+        self._subtitle_changed()
 
     def set_roll_preview_volume(self, percent: int) -> None:
         self._roll_preview.set_volume(max(0, min(100, int(percent))) / 100.0)
@@ -590,7 +632,7 @@ class PreviewGraphicsView(QGraphicsView):
         self._t_ms = t_ms
         if self._background_source.kind == "image_sequence" and not self.uses_skia_quick_preview:
             self._refresh_background_image()
-        if self._async_renderer is not None:
+        if self._async_renderer is not None and not self._preview_pending:
             self._note_render_requested()
             self._request_prepared_frame(t_ms)
         self._sync_video_position(force=not self._video_playing)
@@ -606,7 +648,7 @@ class PreviewGraphicsView(QGraphicsView):
             self._async_renderer.request(t_ms)
 
     def seek(self, t_ms: int) -> None:
-        if self.uses_skia_quick_preview:
+        if self.uses_skia_quick_preview and not self._preview_pending:
             self._quick_preview.clock.seek(t_ms)
 
     def set_preview_fps(self, fps: float) -> None:
@@ -788,6 +830,8 @@ class PreviewGraphicsView(QGraphicsView):
         )
 
     def _on_async_frame(self, image: QImage, t_ms: int) -> None:
+        if self._preview_pending:
+            return
         if getattr(self, "uses_skia_quick_preview", False) or getattr(self, "_font_preparation_timer", None) is not None:
             return
         if int(t_ms) != int(self._t_ms):
@@ -814,6 +858,7 @@ class PreviewGraphicsView(QGraphicsView):
         self._subtitle_item.set_output_size(w, h)
         self._roll_preview.set_output_size(w, h)
         self._fit_scene_to_view()
+        self._defer_subtitles()
         self._refresh_async_target()
 
     def _fit_video_item_to_scene(self) -> None:
@@ -884,12 +929,17 @@ class PreviewGraphicsView(QGraphicsView):
             self._display_device_scale(), self._preview_quality
         )
 
-    def _refresh_async_target(self) -> None:
+    def _refresh_async_target(self, *, submitting: bool = False) -> None:
+        if self._preview_pending:
+            self._target_pending = True
+            return
         raster_scale = self._scene_device_pixel_ratio()
         self._roll_preview.source.set_render_scale(raster_scale)
         if self.uses_skia_quick_preview:
             dpr = min(raster_scale, 8, 8192 / max(self._output_w, self._output_h))
-            self._quick_preview.set_target(self._output_w, self._output_h, max(0.1, dpr))
+            self._quick_preview.set_target(
+                self._output_w, self._output_h, max(0.1, dpr), reconfigure=not submitting
+            )
             return
         if self._async_renderer is None:
             return
@@ -898,6 +948,8 @@ class PreviewGraphicsView(QGraphicsView):
             self._output_h,
             raster_scale,
         )
+        if submitting:
+            return
         self._note_render_requested()
         self._request_prepared_frame(self._t_ms)
 
@@ -924,7 +976,8 @@ class PreviewGraphicsView(QGraphicsView):
         self._ensure_quick_preview()
         if self._update_quick_preview():
             self._refresh_async_target()
-            self._refresh_async_state()
+            if not self._preview_pending:
+                self._refresh_async_state()
 
     def _ensure_quick_preview(self) -> None:
         from krok_helper.subtitle_render.native.backend_selection import skia_direct_preview_requested
@@ -1142,6 +1195,8 @@ class PreviewGraphicsView(QGraphicsView):
         )
 
     def set_playing(self, playing: bool) -> None:
+        if playing:
+            self.refresh_pending_preview()
         self._video_playing = playing
         if self.uses_skia_quick_preview:
             self._quick_preview.clock.set_playing(playing)
@@ -1149,7 +1204,7 @@ class PreviewGraphicsView(QGraphicsView):
             self._roll_preview.set_playing(playing)
         if self._async_renderer is not None:
             self._async_renderer.set_playing(playing)
-        if not playing and self._async_renderer is not None and self._track is not None:
+        if not playing and not self._preview_pending and self._async_renderer is not None and self._track is not None:
             # 暂停后当前位帧可能再无来源：GPU 播放路径的当前帧依赖前瞻缓存
             # 命中，投机批次又在暂停时被渲染器丢弃。补发一帧当前位请求（命中
             # 缓存直接回帧，否则现渲染），让「字幕渲染中」徽标的无帧区间能

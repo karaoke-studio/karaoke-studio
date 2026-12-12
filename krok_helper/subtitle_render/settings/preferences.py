@@ -142,6 +142,7 @@ APP_LOCAL_ONLY_OUTPUT_FIELDS = frozenset(
         "gpu_preview_enabled",
         "gpu_preview_default_version",
         "preview_quality",
+        "live_preview",
         "gpu_export_enabled",
         "gpu_export_default_version",
         "rgb_composite",
@@ -265,6 +266,7 @@ class AppOutputPreferenceValues:
     encoding_parallelism: object = 0
     rgb_composite: bool = False
     low_priority_export: bool = False
+    live_preview: bool = True
 
 
 @dataclass(frozen=True)
@@ -746,6 +748,7 @@ def update_app_output_preferences(
     encoding_parallelism: object = 0,
     rgb_composite: bool = False,
     low_priority_export: bool = False,
+    live_preview: bool = True,
 ) -> dict:
     """Return the app-local output settings while preserving unknown keys."""
     from krok_helper.subtitle_render.engine.export.render_job import OUTPUT_FORMATS
@@ -758,6 +761,7 @@ def update_app_output_preferences(
             "gpu_preview_enabled": bool(gpu_preview_enabled),
             "gpu_preview_default_version": int(gpu_preview_default_version),
             "preview_quality": str(preview_quality),
+            "live_preview": bool(live_preview),
             "gpu_export_enabled": bool(gpu_export_enabled),
             "gpu_export_default_version": int(gpu_export_default_version),
             "directory_mode": str(directory_mode),
@@ -931,6 +935,7 @@ def prepare_app_preferences(
             gpu_preview_enabled=output.gpu_preview_enabled,
             gpu_preview_default_version=output.gpu_preview_default_version,
             preview_quality=output.preview_quality,
+            live_preview=output.live_preview,
             gpu_export_enabled=output.gpu_export_enabled,
             gpu_export_default_version=output.gpu_export_default_version,
             directory_mode=output.directory_mode,

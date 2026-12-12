@@ -135,11 +135,38 @@ transport.set_duration(4500);assert surface.controls.duration==4500
 transport.set_preview_quality('low');assert surface.controls.quality==0
 assert surface.rootObject().findChild(QQuickItem,'qualityControl').property('currentIndex')==0
 surface.controls.setQuality(2);fresh()
+click('livePreviewControl')
+assert not window.live_preview()
+revision=quick._scene._revision
+panel.set_style(replace(style,font_size_px=96))
+panel.set_track(track)
+panel.set_extra_tracks([])
+QTest.qWait(200)
+pending=surface.rootObject().findChild(QQuickItem,'pendingPreviewControl')
+assert quick._scene._revision==revision and pending.isVisible()
+click('pendingPreviewControl')
+assert quick._scene._revision==revision+1 and not pending.isVisible()
+fresh()
+panel.set_style(style)
+click('refreshPreviewControl');fresh()
+assert not graphics.preview_pending and not window.live_preview()
+panel.set_style(style)
+surface.rootObject().forceActiveFocus()
+QTest.keyClick(surface,Qt.Key.Key_F5)
+assert not graphics.preview_pending
+fresh()
+panel.set_style(style)
 surface.controls.setVolume(37);assert transport._volume_slider.value()==37
 assert surface.rootObject().findChild(QQuickItem,'volumeControl').property('value')==37
 click('playButton');wait(transport.is_playing)
+assert not graphics.preview_pending
 assert surface.rootObject().findChild(QQuickItem,'playButton').property('text')=='暂停'
 click('playButton');wait(lambda:not transport.is_playing())
+assert not window.live_preview()
+panel.set_style(style)
+assert graphics.preview_pending
+click('livePreviewControl');fresh()
+assert window.live_preview() and not graphics.preview_pending
 surface.rootObject().forceActiveFocus()
 QTest.keyClick(surface,Qt.Key.Key_Space);wait(transport.is_playing)
 QTest.keyClick(surface,Qt.Key.Key_Space);wait(lambda:not transport.is_playing())
