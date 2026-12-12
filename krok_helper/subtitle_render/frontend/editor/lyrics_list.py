@@ -1514,7 +1514,6 @@ class LyricsPanel(DropPanel):
         self._min_width_refresh_timer.timeout.connect(self._update_minimum_width)
         self._swatch_refresh_pending = False
         self.setObjectName("LyricsPanel")
-        themed(self, self._panel_qss)
 
         self._style: Style = Style()
         self._role_swatch_states: dict[str, KaraokeColorState | None] = {}
@@ -3943,11 +3942,11 @@ class LyricsPanel(DropPanel):
                 return
         self.roleChanged.emit(row, role_name)
 
-    def _panel_style_spec(self) -> tuple[str, int, str, str, int]:
+    def _style_for_state(self, state: str, p) -> tuple[str, int, str, str, int]:
         # 载入后表格铺满面板：去边框、去圆角；空态 / 拖拽态沿用基类
-        if self._populated and self._drag_state == "idle":
-            return "transparent", 0, "solid", palette().card_bg, 0
-        return super()._panel_style_spec()
+        if state == "populated":
+            return "transparent", 0, "solid", p.card_bg, 0
+        return super()._style_for_state(state, p)
 
 
 def _dominant_role(line) -> str:

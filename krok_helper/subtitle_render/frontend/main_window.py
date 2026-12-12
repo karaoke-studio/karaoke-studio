@@ -501,7 +501,7 @@ from krok_helper.subtitle_render.project.session import (
     SubtitleTrackMutation,
 )
 from krok_helper.subtitle_render.settings.store import SubtitleRenderSettingsStore
-from krok_helper.subtitle_render.frontend.widgets.theme import palette, themed
+from krok_helper.subtitle_render.frontend.widgets.theme import palette, themed, themed_container
 
 apply_qfluent_menu_lifetime_patch()
 apply_qfluent_tooltip_parent_patch()
@@ -1670,9 +1670,9 @@ class SubtitleRenderWindow(QWidget):
         self._recent_project_paths = self._load_recent_projects()
         self._apply_auto_save_timer_config()
 
-        themed(
+        themed_container(
             self,
-            lambda: f"SubtitleRenderWindow {{ background: {palette().shell_bg}; }}",
+            lambda selector, p: f"SubtitleRenderWindow{selector} {{ background: {p.shell_bg}; }}",
         )
 
         self._init_layout()

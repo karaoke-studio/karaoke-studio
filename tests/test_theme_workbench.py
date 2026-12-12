@@ -146,3 +146,115 @@ def test_progress_bar_styles_do_not_flatten_progress_rings(qapp, monkeypatch, da
         host.close()
         host.deleteLater()
         qapp.setStyleSheet(original_qss)
+
+
+def test_hidden_styles_wait_for_show_and_apply_only_latest_theme(qapp, monkeypatch):
+    from PyQt6.QtCore import QObject, pyqtSignal
+    from PyQt6.QtWidgets import QLabel
+
+    class FakeTheme(QObject):
+        changed = pyqtSignal()
+        is_dark = False
+
+    fake = FakeTheme()
+    monkeypatch.setattr(theme_workbench, "theme", fake)
+    label = QLabel("test")
+    calls = []
+
+    def style():
+        calls.append(fake.is_dark)
+        return f"color: {theme_workbench.palette().text_primary};"
+
+    theme_workbench.themed(label, style)
+    for dark in (True, False, True):
+        fake.is_dark = dark
+        fake.changed.emit()
+        qapp.processEvents()
+    assert calls == [False]
+    label.show()
+    assert calls == [False, True]
+    assert theme_workbench.palette().text_primary in label.styleSheet()
+    fake.is_dark = False
+    fake.changed.emit()
+    qapp.processEvents()
+    assert calls == [False, True, False]
+    label.close()
+
+
+def test_shell_and_subtitle_container_change_without_replacing_sheets(qapp):
+    from PyQt6.QtGui import QColor
+    from PyQt6.QtWidgets import QFrame, QMainWindow, QWidget
+    from krok_helper.subtitle_render.frontend.widgets.theme import themed_container
+
+    theme = theme_workbench.theme
+    initial = theme.mode
+    window = QMainWindow()
+    root = QWidget()
+    root.setObjectName("AppRoot")
+    window.setCentralWidget(root)
+    card = QFrame(root)
+    card.setProperty("cardWidget", True)
+    panel = QWidget(root)
+    panel.setObjectName("Panel")
+    themed_container(panel, lambda attr, p: f"#Panel{attr} {{ background: {p.panel_bg}; }}")
+
+    def prepare():
+        window.setProperty("workbenchDark", theme.is_dark)
+
+    prepare()
+    theme.changing.connect(prepare)
+    shell_qss = theme_workbench.build_shell_qss()
+    panel_qss = panel.styleSheet()
+    window.setStyleSheet(shell_qss)
+    try:
+        window.show()
+        qapp.processEvents()
+        for mode in (theme_workbench.ThemeMode.DARK, theme_workbench.ThemeMode.LIGHT):
+            panel.hide()
+            theme.mode = mode
+            panel.show()
+            qapp.processEvents()
+            p = theme_workbench.palette()
+            assert window.styleSheet() == shell_qss
+            assert panel.styleSheet() == panel_qss
+            assert root.palette().window().color() == QColor(p.shell_bg)
+            assert card.palette().window().color() == QColor(p.card_bg)
+            assert panel.palette().window().color() == QColor(p.panel_bg)
+    finally:
+        theme.changing.disconnect(prepare)
+        window.close()
+        theme.mode = initial
+
+
+def test_drop_panel_restyles_only_the_frame(qapp):
+    from PyQt6.QtCore import QEvent
+    from PyQt6.QtGui import QColor
+    from PyQt6.QtWidgets import QWidget
+    from krok_helper.subtitle_render.frontend.widgets.drop_panel import DropPanel
+
+    class Content(QWidget):
+        changes = 0
+
+        def changeEvent(self, event):
+            if event.type() == QEvent.Type.StyleChange:
+                self.changes += 1
+            super().changeEvent(event)
+
+    panel = DropPanel(extensions={".sug"}, empty_title="test", empty_hint="")
+    content = Content()
+    panel.set_content(content)
+    panel.show()
+    qapp.processEvents()
+    previous = content.changes
+    try:
+        panel._drag_state = "accept"
+        panel._apply_panel_style()
+        assert panel.frameWidth() == 2
+        assert panel.palette().window().color() == QColor(theme_workbench.palette().table_row_hover)
+        panel._drag_state = "idle"
+        panel.set_populated(True)
+        assert panel.frameWidth() == 1
+        assert panel.palette().window().color() == QColor(theme_workbench.palette().card_bg)
+        assert content.changes == previous
+    finally:
+        panel.close()

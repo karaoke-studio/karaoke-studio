@@ -69,7 +69,8 @@ def test_choosing_a_theme_actually_switches_it(monkeypatch) -> None:
 
     app = QApplication.instance() or QApplication([])
     monkeypatch.setattr(settings_page, "ensure_updater_settings", lambda _s: UpdaterSettings())
-    monkeypatch.setattr(settings_page, "save_app_settings", lambda _s: None)
+    saved = []
+    monkeypatch.setattr(settings_page, "write_app_settings_namespace", lambda k, v: saved.append((k, v)))
     built: list = []
     monkeypatch.setattr(
         settings_page.ModelessDialog, "exec", lambda dialog: (built.append(dialog), 0)[1]
@@ -96,7 +97,7 @@ def test_choosing_a_theme_actually_switches_it(monkeypatch) -> None:
         )
 
         combo.setCurrentIndex(2)  # 深色
-        # 预览是防抖的（200ms），得真的等，光转事件循环不行。
+        # 预览是防抖的，得真的等，光转事件循环不行。
         for _ in range(40):
             if fake_theme.mode is ThemeMode.DARK:
                 break
@@ -104,6 +105,7 @@ def test_choosing_a_theme_actually_switches_it(monkeypatch) -> None:
 
         assert fake_theme.mode is ThemeMode.DARK, "选了深色但没推给主题 —— 预览回调多半炸在信号槽里"
         assert host.settings.ui_theme == "dark"
+        assert saved == [("ui_theme", "dark")]
     finally:
         for dialog in built:
             dialog.close()

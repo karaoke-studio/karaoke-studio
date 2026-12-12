@@ -23,8 +23,11 @@ SUG ``theme.Theme.__init__`` 在 module-import 期就实例化单例，构造里
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from typing import Callable
+
+from PyQt6.QtCore import QEvent, QObject, QTimer
 
 from krok_helper import ensure_sug_src_path
 
@@ -48,15 +51,15 @@ from krok_helper.settings import (
 from krok_helper.ui_kit import apply_workbench_ui_font_hinting
 
 # Installing the first global style sheet resets Qt's per-class font table.
-# The SUG theme installs it when first imported and reapplies it on theme changes.
+# SUG installs it once when first imported.
 apply_workbench_ui_font_hinting()
-theme.changed.connect(apply_workbench_ui_font_hinting)
 
 __all__ = [
     "ThemeMode",
     "theme",
     "apply_settings_theme",
     "build_app_qss",
+    "build_shell_qss",
     "detach_fluent_qss",
     "drop_card_palette",
     "DropCardPalette",
@@ -64,10 +67,13 @@ __all__ = [
     "palette",
     "schedule_theme_refresh",
     "themed",
+    "themed_container",
 ]
 
 
-THEME_REFRESH_DELAY_MS = 200
+# Allow the combo popup to close before changing styles. There is no second
+# global polish pass to wait for.
+THEME_REFRESH_DELAY_MS = 32
 
 
 # ════════════════════════════════════════════════════════════════════════
@@ -418,83 +424,68 @@ def palette() -> WorkbenchPalette:
 # ════════════════════════════════════════════════════════════════════════
 
 
+class _ContainerTheme(QObject):
+    def sync(self) -> None:
+        self.parent().setProperty("containerDark", theme.is_dark)
+
+
+def themed_container(widget, rules: Callable[[str, WorkbenchPalette], str]) -> None:
+    """给大容器一次安装两套样式。rules 将属性选择器拼在容器名后。"""
+    binding = _ContainerTheme(widget)
+    binding.sync()
+    theme.changing.connect(binding.sync)
+    widget.setStyleSheet(
+        rules("", WorkbenchPalette(False))
+        + rules('[containerDark="true"]', WorkbenchPalette(True))
+    )
+
+
+class _ThemedStyle(QTimer):
+    """随控件销毁自动断开信号。隐藏期间只等一次 Show，始终取最新配色。"""
+
+    def __init__(self, widget, factory: Callable[[], str]):
+        super().__init__(widget)
+        self._factory = factory
+        self._pending_show = False
+        self.setSingleShot(True)
+        self.timeout.connect(self._refresh)
+        self._apply()
+        theme.changed.connect(self._schedule)
+
+    def _schedule(self) -> None:
+        if self.parent().isVisible():
+            self.start(0)
+        elif not self._pending_show:
+            self._pending_show = True
+            self.parent().installEventFilter(self)
+
+    def eventFilter(self, widget, event) -> bool:
+        if event.type() == QEvent.Type.Show:
+            widget.removeEventFilter(self)
+            self._pending_show = False
+            self.stop()
+            self._apply()
+        return False
+
+    def _refresh(self) -> None:
+        if self.parent().isVisible():
+            self._apply()
+        else:
+            self._schedule()
+
+    def _apply(self) -> None:
+        widget = self.parent()
+        qss = self._factory()
+        if widget.styleSheet() != qss:
+            widget.setStyleSheet(qss)
+        else:
+            # 自绘控件可能只依赖 palette()，QSS 本身没有变化。
+            widget.update()
+
+
 def themed(widget, qss_factory: Callable[[], str]) -> None:
-    """让 ``widget`` 跟随 :data:`theme` 变化自动重写 stylesheet。
-
-    用法::
-
-        from krok_helper.theme_workbench import themed, palette
-        themed(my_label, lambda: f"color: {palette().text_hint}; font-size: 9pt;")
-
-    实现要点：
-    * 立即调一次 factory 应用初始样式。
-    * 连接 :pydata:`theme.changed`，每次 emit 时通过 ``QTimer.singleShot(0)``
-      *延迟* 到下个 event loop iter 再调 factory。**这是必须的** ——
-      ``theme.changed`` 是从 SUG ``_apply_theme_change`` /
-      ``_reapply_win11_appearance`` 同步发出的，那两个方法刚做完
-      ``_refresh_all_widgets`` 递归 polish；同步链上 setStyleSheet 会与
-      Qt 内部 polish/unpolish 队列产生 native heap 竞态（Win11 + Mica +
-      qfluentwidgets lazy QSS 三件套下尤其敏感）。延迟一拍让上一轮 polish
-      彻底 settle 之后再写新 QSS。
-    * 内置 ``RuntimeError`` 兜底：widget 的 C++ 端已销毁（用户关掉 dialog
-      但 Qt 对象生命周期错位）时，捕获异常并断开连接 —— 避免内存泄漏 +
-      下次 emit 抛 native crash。
-    """
-    from PyQt6.QtCore import QTimer
-
-    timer = QTimer(widget)
-    timer.setSingleShot(True)
-    disconnected = False
-
-    def _disconnect(*, disconnect_signal: bool = True) -> None:
-        nonlocal disconnected
-        if disconnected:
-            return
-        disconnected = True
-        try:
-            timer.stop()
-        except RuntimeError:
-            pass
-        if not disconnect_signal:
-            return
-        try:
-            theme.changed.disconnect(_on_theme_changed)
-        except (RuntimeError, TypeError):
-            pass
-
-    def _apply() -> None:
-        if disconnected:
-            return
-        try:
-            widget.setStyleSheet(qss_factory())
-        except RuntimeError:
-            _disconnect()
-
-    timer.timeout.connect(_apply)
-
-    def _on_theme_changed() -> None:
-        # 同步触发改成异步 —— 避免 SUG ``_refresh_all_widgets`` 链上的 polish/
-        # setStyleSheet 竞态导致 native AV。延迟一小段时间是为了把 ``_reapply_
-        # win11_appearance`` （SUG ``theme.py`` 里 double-singleShot(0) 触发
-        # 的二次 polish）也让过去；重复 emit 只保留最后一次刷新。
-        if disconnected:
-            return
-        try:
-            timer.start(THEME_REFRESH_DELAY_MS)
-        except RuntimeError:
-            _disconnect()
-
-    _apply()
-    try:
-        # During QObject destruction Qt is already walking signal connections;
-        # disconnecting another signal from inside this callback can deadlock.
-        widget.destroyed.connect(
-            lambda _obj=None: _disconnect(disconnect_signal=False)
-        )
-    except RuntimeError:
-        _disconnect()
-        return
-    theme.changed.connect(_on_theme_changed)
+    """立即应用样式。后续换肤在下个事件循环或隐藏控件首次显示时更新。"""
+    _ThemedStyle(widget, qss_factory)
 
 
 def detach_fluent_qss(*widgets) -> None:
@@ -504,9 +495,7 @@ def detach_fluent_qss(*widgets) -> None:
     登记进 ``styleSheetManager``，主题刷新时用 ``widget.setStyleSheet()``
     **整块重写** —— 我们自绘写进去的 QSS 会被原样抹掉。两条抹除路径：
 
-    * ``setTheme(lazy=False)``：当场重写所有登记控件。SUG
-      ``_reapply_win11_appearance``（``theme.mode`` setter 的 double-
-      singleShot）在启动期就会走这条，时点正好在 ``_build_ui()`` 之后；
+    * ``setTheme(lazy=False)``：当场重写所有登记控件。
     * ``setTheme/setThemeColor(lazy=True)``：**隐藏**控件只打上
       ``dirty-qss`` 标记，等控件第一次 paint 时由 ``DirtyStyleSheetWatcher``
       重写。于是隐藏页第一次切出来才被打回 Fluent 默认样式，鼠标划一下
@@ -534,13 +523,9 @@ def detach_fluent_qss(*widgets) -> None:
 def schedule_theme_refresh(receiver, callback: Callable[[], None], *, timer_attr: str = "_theme_refresh_timer") -> None:
     """Debounce a theme-driven refresh on a QObject receiver.
 
-    ``theme.changed`` is emitted from inside SUG's polish chain and can be
-    emitted twice for one user-visible change on Win11. Restarting one timer
-    keeps rapid toggles from piling up many QSS rewrites; the running/pending
-    flags ensure a final pass is kept if a new change arrives during refresh.
+    Coalesce rapid edits and keep a final pass if a new request arrives
+    while the callback is running.
     """
-    from PyQt6.QtCore import QTimer
-
     running_attr = f"{timer_attr}_running"
     pending_attr = f"{timer_attr}_pending"
     callback_attr = f"{timer_attr}_callback"
@@ -580,13 +565,31 @@ def schedule_theme_refresh(receiver, callback: Callable[[], None], *, timer_attr
 # ════════════════════════════════════════════════════════════════════════
 
 
-def build_app_qss() -> str:
-    """生成 ``KrokHelperQtApp._apply_styles`` 那一整块 QSS。
+def build_shell_qss() -> str:
+    """一次安装两套规则，切换时只改外壳属性，由 SUG 按可见性刷新。
 
-    light/dark 自动按当前 ``theme.is_dark`` 切。MainWindow 在
-    ``theme.changed`` 回调里重新调本函数 + ``setStyleSheet``。
+    这里的 QSS 是下方模板生成的扁平规则。每个逗号分隔的选择器都要
+    限定到同一个外壳，QMainWindow 还需覆盖外壳本身。
     """
-    p = palette()
+    root = 'QMainWindow[workbenchDark="true"]'
+
+    def scoped(match: re.Match) -> str:
+        selectors = [s.strip() for s in match[1].split(",")]
+        rules = [f"{root} {s}" for s in selectors]
+        if "QMainWindow" in selectors:
+            rules.append(root)
+        return ", ".join(rules) + " {"
+
+    dark = re.sub(r"(?m)^ +([^{}\n]+)\{", scoped, _app_qss(WorkbenchPalette(True)))
+    return _app_qss(WorkbenchPalette(False)) + dark
+
+
+def build_app_qss() -> str:
+    """当前配色的独立样式表，供单独使用的窗口使用。"""
+    return _app_qss(palette())
+
+
+def _app_qss(p: WorkbenchPalette) -> str:
     return f"""
         QMainWindow, QWidget#AppRoot {{
             background: {p.shell_bg};

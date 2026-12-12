@@ -216,7 +216,7 @@ from krok_helper.subtitle_render.frontend.properties.pages.timing import (
     TimingPropertyPageBuilder,
 )
 from krok_helper.subtitle_render.frontend import SUBTITLE_RENDER_ASSET_DIR
-from krok_helper.subtitle_render.frontend.widgets.theme import palette, themed
+from krok_helper.subtitle_render.frontend.widgets.theme import palette, themed, themed_container
 from krok_helper.subtitle_render.n3.font_catalog import (
     canonicalize_n3_font_family,
     n3_font_families,
@@ -1196,18 +1196,16 @@ class PropertyPanel(QWidget):
         self._stack.setObjectName("PropertyPanelStack")
         self._stack.currentChanged.connect(self._on_page_changed)
         root.addWidget(self._stack, 1)
-        themed(
+        themed_container(
             self,
-            lambda: (
-                f"""
-                #PropertyPanel {{ background: {palette().panel_bg}; }}
-                #PropertyPanelStack {{
-                    border: 1px solid {palette().card_border};
+            lambda selector, p: f"""
+                #PropertyPanel{selector} {{ background: {p.panel_bg}; }}
+                #PropertyPanel{selector} #PropertyPanelStack {{
+                    border: 1px solid {p.card_border};
                     border-radius: 6px;
-                    background: {palette().panel_bg};
+                    background: {p.panel_bg};
                 }}
-                """
-            ),
+            """,
         )
 
         pages = build_property_pages(

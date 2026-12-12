@@ -25,7 +25,7 @@ from krok_helper.subtitle_render.engine.render.band_assets import (
     band_artwork,
     band_spec,
 )
-from krok_helper.subtitle_render.frontend.widgets.theme import palette, themed
+from krok_helper.subtitle_render.frontend.widgets.theme import palette, themed, themed_container
 from ..text import bind, caption, t
 
 
@@ -298,7 +298,7 @@ class FolderTabPanel(QWidget):
         self.content_layout.setSpacing(10)
         root.addWidget(self._content)
 
-        themed(self, self._tab_qss)
+        themed_container(self, self._tab_qss)
         self._refresh_checked()
 
     def _make_tab(self, side: str, key: str, label: str) -> QPushButton:
@@ -314,13 +314,14 @@ class FolderTabPanel(QWidget):
         return btn
 
     @staticmethod
-    def _tab_qss() -> str:
+    def _tab_qss(selector: str, p) -> str:
+        tab = f"FolderTabPanel{selector} QPushButton#FolderTabButton"
         return (
-            "QPushButton#FolderTabButton {"
+            f"{tab} {{"
             " background: transparent; border: none; padding: 0 14px;"
-            f" font-size: 9.5pt; color: {palette().text_secondary}; }}"
-            "QPushButton#FolderTabButton:checked {"
-            f" color: {palette().title_text}; font-weight: 600; }}"
+            f" font-size: 9.5pt; color: {p.text_secondary}; }}"
+            f"{tab}:checked {{"
+            f" color: {p.title_text}; font-weight: 600; }}"
         )
 
     def current_left(self) -> str:

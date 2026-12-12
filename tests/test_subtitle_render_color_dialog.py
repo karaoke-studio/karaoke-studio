@@ -936,7 +936,7 @@ def test_theme_switch_updates_dialog_and_keeps_current_rgba(dialog, qapp):
         for mode, dark in ((ThemeMode.DARK, True), (ThemeMode.LIGHT, False)):
             theme.mode = mode
             _sync_fluent_theme(dark)
-            # The host deliberately debounces its second Win11 polish pass.
+            # The host queues local styles until the next event loop turn.
             for _ in range(10):
                 QTest.qWait(THEME_REFRESH_DELAY_MS // 2)
                 if palette().panel_bg in dialog.styleSheet():

@@ -17,7 +17,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Iterable, Optional
 
-from PyQt6.QtCore import Qt, pyqtSignal as Signal
+from PyQt6.QtCore import QCoreApplication, QEvent, Qt, pyqtSignal as Signal
 from PyQt6.QtGui import QFont
 from PyQt6.QtWidgets import (
     QFrame,
@@ -29,7 +29,7 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
-from krok_helper.subtitle_render.frontend.widgets.theme import palette, themed
+from krok_helper.subtitle_render.frontend.widgets.theme import palette, themed, themed_container
 
 
 from krok_helper.localization import refresh_bound_text
@@ -138,7 +138,8 @@ class DropPanel(QFrame):
         self._stack.addWidget(self._content_page)
         self._stack.setCurrentIndex(0)
 
-        themed(self, self._panel_qss)
+        self.setProperty("dropState", self._panel_state())
+        themed_container(self, self._panel_qss)
 
     # ------------------------------------------------------------------ public
 
@@ -255,26 +256,46 @@ class DropPanel(QFrame):
 
     # ------------------------------------------------------------------ style
 
+    def _panel_state(self) -> str:
+        if self._drag_state != "idle":
+            return self._drag_state
+        if self._populated:
+            return "populated"
+        return "hover" if self._hovered else "empty"
+
     def _apply_panel_style(self) -> None:
-        self.setStyleSheet(self._panel_qss())
+        state = self._panel_state()
+        if self.property("dropState") == state:
+            return
+        # 面板可能包住整个属性编辑器。只清本控件的选择器缓存。
+        self.setProperty("dropState", state)
+        self.style().unpolish(self)
+        self.style().polish(self)
+        # QFrame 在 StyleChange 时才重新计算边框占用的布局空间。
+        QCoreApplication.sendEvent(self, QEvent(QEvent.Type.StyleChange))
+        self.update()
 
     def _panel_style_spec(self) -> tuple[str, int, str, str, int]:
-        """返回 (边框色, 边框宽, 边框线型, 背景色, 圆角)。子类可按状态覆写。"""
-        p = palette()
-        if self._drag_state == "accept":
+        return self._style_for_state(self._panel_state(), palette())
+
+    def _style_for_state(self, state: str, p) -> tuple[str, int, str, str, int]:
+        """返回 (边框色, 边框宽, 边框线型, 背景色, 圆角)。"""
+        if state == "accept":
             return p.accent_primary, 2, "dashed", p.table_row_hover, 8
-        if self._drag_state == "reject":
+        if state == "reject":
             return "#E53935", 2, "dashed", p.card_bg, 8
-        if not self._populated:
-            if self._hovered:
-                return p.input_border_focus, 1, "dashed", p.input_hover_bg, 8
+        if state == "hover":
+            return p.input_border_focus, 1, "dashed", p.input_hover_bg, 8
+        if state == "empty":
             return p.input_border, 1, "dashed", p.card_bg, 8
         return p.card_border, 1, "solid", p.card_bg, 8
 
-    def _panel_qss(self) -> str:
-        border_color, border_width, border_style, bg, radius = self._panel_style_spec()
-        return (
-            f"#{self.objectName()} {{ background-color: {bg}; "
-            f"border: {border_width}px {border_style} {border_color}; "
-            f"border-radius: {radius}px; }}"
-        )
+    def _panel_qss(self, selector: str, p) -> str:
+        rules = []
+        for state in ("empty", "hover", "accept", "reject", "populated"):
+            color, width, style, bg, radius = self._style_for_state(state, p)
+            rules.append(
+                f'DropPanel{selector}[dropState="{state}"] {{ background-color: {bg}; '
+                f"border: {width}px {style} {color}; border-radius: {radius}px; }}"
+            )
+        return "\n".join(rules)

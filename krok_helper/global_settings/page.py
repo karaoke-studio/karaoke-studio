@@ -78,6 +78,8 @@ from krok_helper.settings import (
     AI_SEPARATION_TIMEOUT_MINUTES,
     import_legacy_sug_settings,
     save_app_settings,
+    sync_baseline_field,
+    write_app_settings_namespace,
 )
 from krok_helper.ui_kit import StyledComboBox
 from krok_helper.updater import ensure_updater_settings
@@ -711,7 +713,7 @@ class SettingsDialogs(QObject):
         # ── 界面 → 主题 ────────────────────────────────────────────────
         # 实时预览：变更 ComboBox 后延迟推 ``theme.mode``。不能在
         # currentIndexChanged 同步链里直接切主题，因为此时 qfluentwidgets 的
-        # 下拉 popup 可能还没收尾，主题切换会触发全树 polish，容易和 popup
+        # 下拉 popup 可能还没收尾，直接刷新样式容易和 popup
         # 销毁/重绘撞 native crash。
         from krok_helper.theme_workbench import theme as wb_theme, ThemeMode as WBThemeMode
         from krok_helper.settings import (
@@ -758,7 +760,8 @@ class SettingsDialogs(QObject):
             if self._host.settings.ui_theme != value:
                 self._host.settings.ui_theme = value
                 try:
-                    save_app_settings(self._host.settings)
+                    write_app_settings_namespace("ui_theme", value)
+                    sync_baseline_field(self._host.settings, "ui_theme")
                 except Exception:
                     import logging
                     logging.getLogger(__name__).warning("保存界面主题设置失败", exc_info=True)

@@ -462,6 +462,7 @@ class KrokHelperQtApp(QMainWindow):
         # 品牌色 + QSS；运行时主题切换走 ``_on_theme_changed`` 回调。
         from krok_helper.theme_workbench import palette, theme
         setThemeColor(palette().accent_primary, lazy=True)
+        theme.changing.connect(self._prepare_theme)
         theme.changed.connect(self._on_theme_changed)
 
         self.setWindowTitle(APP_WINDOW_TITLE)
@@ -983,35 +984,21 @@ class KrokHelperQtApp(QMainWindow):
         self.setGeometry(left, top, target_width, target_height)
         self._last_normal_geometry = [left, top, target_width, target_height]
 
+    def _prepare_theme(self) -> None:
+        """在 Fluent 刷新之前提交品牌色和外壳选择器，免去第二轮样式更新。"""
+        from qfluentwidgets import qconfig
+        from krok_helper.theme_workbench import palette
+
+        p = palette()
+        self.setProperty("workbenchDark", p.is_dark)
+        qconfig.set(qconfig.themeColor, QColor(p.accent_primary), save=False)
+
     def _on_theme_changed(self) -> None:
-        """SUG ``theme.changed`` 回调：重应用工作台外壳 QSS + 品牌色 + 重跑
-        状态驱动样式。
-
-        **关键时序**：``theme.changed`` 是从 SUG ``_apply_theme_change`` /
-        ``_reapply_win11_appearance`` 内同步发出的；那两个方法刚刚做完
-        ``_refresh_all_widgets`` 递归 unpolish/polish 所有 widget。在它们的
-        信号链上直接 setStyleSheet + 改子控件 QSS，等于在 Qt 还没把"polish
-        完成"事件 drain 干净时就发起新一轮 QSS 替换 —— 容易触发 native
-        access-violation（Win11 上配合 Mica + qfluentwidgets lazy stylesheet
-        管理器尤其敏感）。
-
-        修复：用 adapter 的 debounce 调度器把全部重活推到短暂 settle 之后，
-        并把连续 emit 合并成最后状态的一次刷新。这样 SUG 的
-        ``_apply_theme_change`` + double-singleShot 触发的
-        ``_reapply_win11_appearance`` 两轮 polish 都先 settle，且用户连续切换时
-        不会堆积多轮宿主 QSS 替换。
-        """
         from krok_helper.theme_workbench import schedule_theme_refresh
         schedule_theme_refresh(self, self._apply_theme_refresh)
 
     def _apply_theme_refresh(self) -> None:
-        """实际执行主题切换后的样式重应用 —— 由 ``_on_theme_changed``
-        通过 debounce 延迟调度，避开 SUG 主题刷新链上的
-        重入窗口。"""
-        from krok_helper.theme_workbench import palette
         try:
-            setThemeColor(palette().accent_primary, lazy=True)
-            self._apply_styles()
             # 状态驱动的样式（依据 in-memory 计数/选中态生成 QSS）需要在主题切换时
             # 重跑，因为 themed() 只覆盖"恒等 lambda"场景。这活儿归各页自己 ——
             # 以前是外壳按**方法名**去 getattr 自己身上的一串私有方法，页面搬走之后
@@ -1026,8 +1013,9 @@ class KrokHelperQtApp(QMainWindow):
             logging.getLogger(__name__).warning("主题切换刷新失败", exc_info=True)
 
     def _apply_styles(self) -> None:
-        from krok_helper.theme_workbench import build_app_qss
-        self.setStyleSheet(build_app_qss())
+        from krok_helper.theme_workbench import build_shell_qss, theme
+        self.setProperty("workbenchDark", theme.is_dark)
+        self.setStyleSheet(build_shell_qss())
 
     def _build_ui(self) -> None:
         self._report_startup(34, "正在构建工作台框架")

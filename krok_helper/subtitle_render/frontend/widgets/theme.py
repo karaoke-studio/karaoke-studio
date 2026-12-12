@@ -81,14 +81,25 @@ def themed(widget, qss_factory: Callable[[], str]) -> None:
         widget.setStyleSheet(qss_factory())
 
 
+def themed_container(widget, rules: Callable) -> None:
+    """Install both variants once. Replacing a container's QSS also restyles
+    every hidden editor page below it. Only the selector needs to change.
+    """
+    module = _workbench_theme_module()
+    if module is None:
+        widget.setStyleSheet(rules("", palette()))
+        return
+    module.themed_container(widget, rules)
+
+
 def stage_bg() -> str:
     """预览「监视器」舞台底色：两套主题都用暗色（视频在暗底上更突出），深色更深一档。"""
     return "#141414" if palette().is_dark else "#15171A"
 
 
-def control_qss(scope: str = "") -> str:
+def control_qss(scope: str = "", *, colors=None) -> str:
     """Theme-aware QSS for plain Qt inputs/buttons used by this module."""
-    p = palette()
+    p = colors if colors is not None else palette()
     prefix = f"{scope} " if scope else ""
     return f"""
         {prefix}QLineEdit,

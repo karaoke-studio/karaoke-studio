@@ -215,14 +215,14 @@ class PanelCard(QFrame):
         self._padding = padding
         self._spacing = spacing
         self.setObjectName("PanelCard")
-        from krok_helper.theme_workbench import palette as _wb_pal, themed as _wb_th
+        from krok_helper.theme_workbench import themed_container
 
-        _wb_th(self, lambda: self._panel_qss(radius, _wb_pal()))
+        themed_container(self, lambda selector, p: self._panel_qss(radius, selector, p))
 
     @staticmethod
-    def _panel_qss(radius: int, p) -> str:
+    def _panel_qss(radius: int, selector: str, p) -> str:
         return f"""
-            QFrame#PanelCard {{
+            QFrame#PanelCard{selector} {{
                 background: {p.panel_bg};
                 border: 1px solid {p.panel_border};
                 border-radius: {radius}px;
@@ -885,9 +885,9 @@ class VideoDownloadPage(QWidget):
             del self._open_dialogs[dialog]
 
     def _build_ui(self) -> None:
-        from krok_helper.theme_workbench import themed as _wb_th
+        from krok_helper.theme_workbench import themed_container
 
-        _wb_th(self, self._page_qss)
+        themed_container(self, self._page_qss)
 
         root = QHBoxLayout(self)
         root.setContentsMargins(0, 0, 0, 0)
@@ -920,52 +920,51 @@ class VideoDownloadPage(QWidget):
             "QSplitter::handle:pressed { background: rgba(244, 63, 94, 0.30); border-radius: 4px; }"
         )
 
-    def _page_qss(self) -> str:
-        from krok_helper.theme_workbench import palette as _wb_pal
-
-        p = _wb_pal()
+    @staticmethod
+    def _page_qss(selector: str, p) -> str:
+        scope = f"VideoDownloadPage{selector}"
         return f"""
-            QLabel[panelTitle="true"] {{
+            {scope} QLabel[panelTitle="true"] {{
                 background: transparent;
                 border: 0;
                 color: {p.panel_title};
                 font-size: 13pt;
                 font-weight: 700;
             }}
-            QLabel[sectionTitle="true"] {{
+            {scope} QLabel[sectionTitle="true"] {{
                 background: transparent;
                 border: 0;
                 color: {p.text_primary};
                 font-size: 11pt;
                 font-weight: 700;
             }}
-            QLabel[hint="true"] {{
+            {scope} QLabel[hint="true"] {{
                 background: transparent;
                 border: 0;
                 color: {p.text_hint};
                 font-size: 10pt;
             }}
-            QLabel, CaptionLabel, BodyLabel {{
+            {scope} QLabel, {scope} CaptionLabel, {scope} BodyLabel {{
                 background: transparent;
                 border: 0;
                 color: {p.text_primary};
                 font-weight: 400;
             }}
-            TableWidget {{
+            {scope} TableWidget {{
                 background: {p.table_bg};
                 border: 1px solid {p.table_border};
                 border-radius: 16px;
                 gridline-color: transparent;
                 color: {p.text_primary};
             }}
-            TableWidget::item {{
+            {scope} TableWidget::item {{
                 padding: 8px 10px;
                 border-bottom: 1px solid {p.table_row_border};
             }}
-            TableWidget::item:hover {{
+            {scope} TableWidget::item:hover {{
                 background: {p.table_row_hover};
             }}
-            QHeaderView::section {{
+            {scope} QHeaderView::section {{
                 background: {p.table_header_bg};
                 color: {p.table_header_text};
                 border: 0;

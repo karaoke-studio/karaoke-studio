@@ -32,7 +32,7 @@ from krok_helper.subtitle_render.frontend.properties.controls.widgets import (
     CollapsibleSection,
     subgroup_label,
 )
-from krok_helper.subtitle_render.frontend.widgets.theme import control_qss, palette, themed
+from krok_helper.subtitle_render.frontend.widgets.theme import control_qss, palette, themed, themed_container
 
 
 _COMPACT_CONTROL_HEIGHT = 32
@@ -94,34 +94,9 @@ def property_section(
 ) -> tuple[CollapsibleSection, QVBoxLayout]:
     """Build one styled, titled and optionally switchable property card."""
     section = CollapsibleSection(title, switch=switch)
-    themed(
-        section,
-        lambda: (
-            f"""
-            QFrame#SubtitlePropertySection {{
-                background: {palette().card_bg};
-                border: 1px solid {palette().card_border};
-                border-radius: 8px;
-            }}
-            QToolButton#SubtitlePropertySectionHeader {{
-                color: {palette().title_text};
-                border: 0;
-                padding: 10px 12px;
-                font-size: 10.5pt;
-                font-weight: 700;
-                text-align: left;
-            }}
-            QToolButton#SubtitlePropertySectionHeader:hover,
-            QToolButton#SubtitlePropertySectionHeader[cardLocated="true"] {{
-                color: {palette().accent_primary};
-            }}
-            QFrame#SubtitlePropertySection QWidget {{
-                background: transparent;
-            }}
-            {control_qss("QFrame#SubtitlePropertySection")}
-            """
-        ),
-    )
+    themed_container(section, lambda selector, p: _card_qss(
+        f"QFrame#SubtitlePropertySection{selector}", p, header=True,
+    ))
     return section, section.content_layout
 
 
@@ -132,23 +107,39 @@ def plain_property_card() -> tuple[QFrame, QVBoxLayout]:
     layout = QVBoxLayout(card)
     layout.setContentsMargins(12, 12, 12, 12)
     layout.setSpacing(10)
-    themed(
-        card,
-        lambda: (
-            f"""
-            QFrame#SubtitlePropertyCard {{
-                background: {palette().card_bg};
-                border: 1px solid {palette().card_border};
-                border-radius: 8px;
-            }}
-            QFrame#SubtitlePropertyCard QWidget {{
-                background: transparent;
-            }}
-            {control_qss("QFrame#SubtitlePropertyCard")}
-            """
-        ),
-    )
+    themed_container(card, lambda selector, p: _card_qss(
+        f"QFrame#SubtitlePropertyCard{selector}", p, header=False,
+    ))
     return card, layout
+
+
+def _card_qss(scope: str, p, *, header: bool) -> str:
+    header_qss = f"""
+        {scope} QToolButton#SubtitlePropertySectionHeader {{
+            color: {p.title_text};
+            border: 0;
+            padding: 10px 12px;
+            font-size: 10.5pt;
+            font-weight: 700;
+            text-align: left;
+        }}
+        {scope} QToolButton#SubtitlePropertySectionHeader:hover,
+        {scope} QToolButton#SubtitlePropertySectionHeader[cardLocated="true"] {{
+            color: {p.accent_primary};
+        }}
+    """ if header else ""
+    return f"""
+        {scope} {{
+            background: {p.card_bg};
+            border: 1px solid {p.card_border};
+            border-radius: 8px;
+        }}
+        {header_qss}
+        {scope} QWidget {{
+            background: transparent;
+        }}
+        {control_qss(scope, colors=p)}
+    """
 
 
 def inline_property_section(
