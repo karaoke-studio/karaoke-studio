@@ -71,7 +71,7 @@ def test_timing_property_builder_routes_controls_to_style_fields(qapp) -> None:
         host,
         tooltip_installer=lambda *_args, **_kwargs: None,
     )
-    builder.make_section()
+    _section = builder.make_section()
 
     host._line_lead_spin.setValue(250)
     host._line_offset_spin.setValue(-120)
@@ -108,7 +108,7 @@ def test_timing_overlap_builder_groups_switch_and_fallback_capsule(qapp) -> None
             (widget, show_delay)
         ),
     )
-    builder.make_section()
+    _section = builder.make_section()
 
     section = builder.make_overlap_section()
 
@@ -146,8 +146,8 @@ def test_timing_overlap_builder_routes_switch_and_fallback_mode(qapp) -> None:
         host,
         tooltip_installer=lambda *_args, **_kwargs: None,
     )
-    builder.make_section()
-    builder.make_overlap_section()
+    _section = builder.make_section()
+    _overlap_section = builder.make_overlap_section()
 
     host._overlap_fallback_switch._items["lift"].click()
     host._allow_inter_page_line_overlap_check.setChecked(True)

@@ -85,7 +85,7 @@ def test_layout_viewport_builder_preserves_options_and_ranges(qapp) -> None:
 
 def test_layout_viewport_builder_routes_controls_to_style_fields(qapp) -> None:
     host = _Host()
-    LayoutPropertyPageBuilder(host).make_viewport_section()
+    _viewport_section = LayoutPropertyPageBuilder(host).make_viewport_section()
 
     host._viewport_align_combo.setCurrentIndex(4)
     host._viewport_x_spin.setValue(20)
@@ -117,7 +117,7 @@ def test_layout_vertical_builder_preserves_ranges_and_compact_controls(qapp) -> 
 
 def test_layout_vertical_builder_routes_layout_and_style_fields(qapp) -> None:
     host = _Host()
-    LayoutPropertyPageBuilder(host).make_vertical_section()
+    _vertical_section = LayoutPropertyPageBuilder(host).make_vertical_section()
 
     host._line_gap_spin.setValue(-12)
     host._vertical_check.setChecked(True)
@@ -133,7 +133,7 @@ def test_layout_vertical_builder_routes_layout_and_style_fields(qapp) -> None:
 def test_layout_vertical_box_only_lets_a_vertical_project_turn_it_off(qapp) -> None:
     """Vertical layout is closed to new use: hidden unless the project already has it."""
     host = _Host()
-    LayoutPropertyPageBuilder(host).make_vertical_section()
+    _vertical_section = LayoutPropertyPageBuilder(host).make_vertical_section()
     assert host._vertical_check.isHidden()
 
     host._vertical_check.setChecked(True)
@@ -173,7 +173,7 @@ def test_layout_ruby_builder_preserves_ranges_options_and_inline_form(qapp) -> N
 
 def test_layout_ruby_builder_routes_controls_to_layout_fields(qapp) -> None:
     host = _Host()
-    LayoutPropertyPageBuilder(host).make_ruby_section()
+    _ruby_section = LayoutPropertyPageBuilder(host).make_ruby_section()
 
     host._ruby_gap_spin.setValue(12)
     host._ruby_interval_spin.setValue(-3)

@@ -11490,6 +11490,8 @@ def test_main_window_migrates_to_g5_default_once(qapp, monkeypatch):
 def test_export_encoding_choices_persist_as_local_new_project_defaults(
     qapp, monkeypatch
 ):
+    from krok_helper.subtitle_render.engine.export.encoder_select import ENCODER_NVENC
+
     monkeypatch.setattr(mw, "fluent_error", lambda *a, **k: None)
     monkeypatch.setattr(mw, "fluent_warning", lambda *a, **k: None)
 
@@ -11506,7 +11508,7 @@ def test_export_encoding_choices_persist_as_local_new_project_defaults(
     provider = FakeSettingsProvider()
     win = mw.SubtitleRenderWindow(embedded=True, settings_provider=provider)
     win._export_encoder_combo.setCurrentIndex(
-        win._export_encoder_combo.findData(mw.ENCODER_NVENC)
+        win._export_encoder_combo.findData(ENCODER_NVENC)
     )
     win._export_codec_combo.setCurrentIndex(
         win._export_codec_combo.findData(mw.CODEC_HEVC)
@@ -11517,13 +11519,13 @@ def test_export_encoding_choices_persist_as_local_new_project_defaults(
     win._export_crf_spin.setValue(24)
     win._flush_persisted_state_save()
 
-    assert provider.data["output"]["encoder_mode"] == mw.ENCODER_NVENC
+    assert provider.data["output"]["encoder_mode"] == ENCODER_NVENC
     assert provider.data["output"]["codec"] == mw.CODEC_HEVC
     assert provider.data["output"]["preset"] == "slow"
     assert provider.data["output"]["crf"] == 24
 
     reopened = mw.SubtitleRenderWindow(embedded=True, settings_provider=provider)
-    assert reopened._export_encoder_combo.currentData() == mw.ENCODER_NVENC
+    assert reopened._export_encoder_combo.currentData() == ENCODER_NVENC
     assert reopened._export_codec_combo.currentData() == mw.CODEC_HEVC
     assert reopened._export_preset_combo.currentData() == "slow"
     assert reopened._export_crf_spin.value() == 24
@@ -11541,13 +11543,13 @@ def test_export_encoding_choices_persist_as_local_new_project_defaults(
         }
     )
     assert win._export_encoder_combo.currentData() == mw.ENCODER_CPU
-    assert provider.data["output"]["encoder_mode"] == mw.ENCODER_NVENC
+    assert provider.data["output"]["encoder_mode"] == ENCODER_NVENC
     win._save_persisted_state()
-    assert provider.data["output"]["encoder_mode"] == mw.ENCODER_NVENC
+    assert provider.data["output"]["encoder_mode"] == ENCODER_NVENC
 
     win._set_project_dirty(False)
     win._new_project()
-    assert win._export_encoder_combo.currentData() == mw.ENCODER_NVENC
+    assert win._export_encoder_combo.currentData() == ENCODER_NVENC
     assert win._export_codec_combo.currentData() == mw.CODEC_HEVC
     assert win._export_preset_combo.currentData() == "slow"
     assert win._export_crf_spin.value() == 24

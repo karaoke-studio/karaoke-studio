@@ -81,7 +81,7 @@ def test_background_screen_size_builder_preserves_control_contracts(qapp) -> Non
 
 def test_background_screen_size_builder_routes_each_change_to_host(qapp) -> None:
     host = _Host()
-    BackgroundPropertyPageBuilder(host).make_screen_size_section()
+    _screen_size_section = BackgroundPropertyPageBuilder(host).make_screen_size_section()
 
     host._screen_size_width_spin.setValue(1280)
     host._screen_size_height_spin.setValue(720)
@@ -94,7 +94,7 @@ def test_background_screen_size_builder_routes_each_change_to_host(qapp) -> None
 
 def test_background_screen_size_preset_combo_fills_values(qapp) -> None:
     host = _Host()
-    BackgroundPropertyPageBuilder(host).make_screen_size_section()
+    _screen_size_section = BackgroundPropertyPageBuilder(host).make_screen_size_section()
     combo = host._screen_size_preset_combo
 
     assert combo.currentData() == "1080p"
@@ -109,7 +109,7 @@ def test_background_screen_size_preset_combo_fills_values(qapp) -> None:
 
 def test_background_screen_size_preset_combo_jumps_to_custom_on_edit(qapp) -> None:
     host = _Host()
-    BackgroundPropertyPageBuilder(host).make_screen_size_section()
+    _screen_size_section = BackgroundPropertyPageBuilder(host).make_screen_size_section()
     combo = host._screen_size_preset_combo
 
     host._screen_size_width_spin.setValue(1234)
@@ -153,7 +153,7 @@ def test_background_source_builder_routes_fit_and_solid_color_signals(qapp) -> N
         host,
         color_button_factory=_ColorButton,
     )
-    builder.make_source_section()
+    _source_section = builder.make_source_section()
 
     host._image_fit_contain_radio.setChecked(True)
     host._solid_color_btn.colorEntered.emit("#305070")
