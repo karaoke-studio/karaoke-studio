@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from pathlib import Path
 
 from PyQt6.QtCore import QEvent, QObject, Qt, QTimer
 from PyQt6.QtWidgets import QBoxLayout, QHBoxLayout, QLabel, QLayout, QSizePolicy
@@ -153,6 +154,26 @@ def _restore_source_kana_script(source_reading: str, split_parts: list[str]) -> 
     if offset != len(source_reading):
         return split_parts
     return restored
+
+
+def may_have_timing_recovery(settings: dict) -> bool:
+    """Cheap preflight for the pinned SUG ProjectStore._crash_recovery_dirs.
+
+    Importing ProjectStore starts the audio stack. Only the actual editor
+    decides whether to prompt, including when this preflight fails.
+    """
+    from strange_uta_game import app_dirs
+
+    auto_save = settings.get("auto_save") or {}
+    dirs = {
+        app_dirs.backup_dir(auto_save.get("backup_dir") or "") / ".temp",
+        app_dirs.default_backup_dir() / ".temp",
+        app_dirs.cache_dir(),
+    }
+    legacy = auto_save.get("legacy_temp_dirs")
+    if isinstance(legacy, list):
+        dirs.update(Path(str(item)) for item in legacy)
+    return any(any(directory.glob(".*.sug.temp")) for directory in dirs)
 
 
 def apply_sug_compat_patches() -> None:

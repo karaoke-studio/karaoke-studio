@@ -186,6 +186,9 @@ class AlignmentHost(Protocol):
         """把原唱交给第 6 步 Hi-Res 混流。"""
         ...
 
+    def when_subtitle_ready(self, action: Callable[[], None]) -> None:
+        ...
+
     def set_subtitle_background_video(self, path: Path) -> bool:
         """把视频交给第 5 步字幕渲染当背景素材；返回是否真的放进去了。
 
@@ -238,6 +241,9 @@ class AlignmentPage(QWidget):
     def running_tasks(self) -> list[BackgroundTask]:
         tasks = (self.align_analysis_task, self.align_auto_task, self.align_export_task, self.align_loudness_task)
         return [t for t in tasks if t is not None and t.isRunning()]
+
+    def preview_active(self) -> bool:
+        return self.align_preview_process is not None and self.align_preview_process.is_running()
 
     def is_busy(self) -> bool:
         return bool(self.running_tasks())
@@ -2841,13 +2847,20 @@ class AlignmentPage(QWidget):
 
         if send_to_subtitle:
             background_path = output_path if is_video_target else source_video_path
-            if background_path is not None and self._host.set_subtitle_background_video(
-                Path(background_path)
-            ):
-                self._host.notify_handoff(
-                    _t("背景素材已交给字幕渲染"),
-                    _t("「{name}」已放入第 5 步字幕视频生成。", name=Path(background_path).name),
-                )
+            if background_path is not None:
+                path = Path(background_path)
+
+                def deliver_background():
+                    if self._host.set_subtitle_background_video(path):
+                        self._host.notify_handoff(
+                            _t("背景素材已交给字幕渲染"),
+                            _t("「{name}」已放入第 5 步字幕视频生成。", name=path.name),
+                        )
+
+                if hasattr(self._host, "when_subtitle_ready"):
+                    self._host.when_subtitle_ready(deliver_background)
+                else:
+                    deliver_background()
 
         if send_to_hires:
             vocal_path = source_audio_path if is_video_target else output_path

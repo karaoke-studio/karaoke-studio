@@ -14,6 +14,7 @@ from qfluentwidgets import (
     SwitchButton,
 )
 
+from krok_helper.subtitle_render.frontend.properties.pages.registry import finish_construction
 from krok_helper.subtitle_render.domain.band_presets import BAND_PRESETS
 from krok_helper.subtitle_render.domain.effect_catalog import effect_options
 from krok_helper.subtitle_render.domain.timing import VISUAL_DIRECTION_DEFAULTS, WIND_DIRECTION_LABELS
@@ -242,7 +243,11 @@ class EffectsPropertyPageBuilder:
         self._host = host
         self._spin_factory = spin_factory
 
-    def make_volume_section(self) -> QFrame:
+    def make_volume_section(self, *, incremental: bool = False):
+        steps = self._make_volume_section_steps()
+        return steps if incremental else finish_construction(steps)
+
+    def _make_volume_section_steps(self):
         """Build the line-leading volume-bar module as an independent card."""
         host = self._host
         section, layout = property_section("音量柱", switch=True)
@@ -340,6 +345,7 @@ class EffectsPropertyPageBuilder:
         self._add_canvas_spin(add, "_volume_column_count_spin", "柱数", 1, 16, "volume_column_count", "hard")
         self._add_canvas_spin(add, "_volume_column_spacing_spin", "柱间距", 0, 120, "volume_column_spacing", "short_twelfth", suffix=" px")
         self._add_canvas_spin(add, "_volume_ratio_spin", "首尾高度比", 1, 20, "volume_ratio", "hard", transform=float)
+        yield
         host._volume_align_combo = self._combo(section, (("顶部", 0), ("居中", 1), ("底部", 2)), "volume_align", transform=int)
         add("垂直对齐", host._volume_align_combo)
         offset_base = getattr(host, "_offset_base_px", None)
@@ -366,7 +372,11 @@ class EffectsPropertyPageBuilder:
         section.set_expanded(False)
         return section
 
-    def make_lit_section(self) -> QFrame:
+    def make_lit_section(self, *, incremental: bool = False):
+        steps = self._make_lit_section_steps()
+        return steps if incremental else finish_construction(steps)
+
+    def _make_lit_section_steps(self):
         host = self._host
         section, layout = property_section("指示灯", switch=True)
         host._lit_section = section
@@ -447,6 +457,7 @@ class EffectsPropertyPageBuilder:
         lit_image_layout.addWidget(host._lit_image_clear_btn)
         host._lit_image_row = lit_image_row
         add("图片", lit_image_row)
+        yield
         host._lit_appearance_mode_combo = self._combo(
             section,
             (
@@ -558,7 +569,11 @@ class EffectsPropertyPageBuilder:
         section.set_expanded(False)
         return section
 
-    def make_animation_section(self) -> QFrame:
+    def make_animation_section(self, *, incremental: bool = False):
+        steps = self._make_animation_section_steps()
+        return steps if incremental else finish_construction(steps)
+
+    def _make_animation_section_steps(self):
         host = self._host
         # 此处共用一组样式控件；扫字线和粒子设置分别挂到自己的卡片。
         section, layout = property_section("入退场/唱字动画")
@@ -676,6 +691,7 @@ class EffectsPropertyPageBuilder:
                 reverse_karaoke_anim=host._reverse_karaoke_anim_combo.currentData()
             )
         )
+        yield
         host._scanline_scope_pill = PropertyPageNavigation(host._scanline_section, compact=True)
         for label, scope in (
             ("仅正向", "forward"),
@@ -810,6 +826,7 @@ class EffectsPropertyPageBuilder:
             "拖尾。颜色/尺寸/数量在下方「粒子设置对象」切到「扫字线特效」"
             "编辑，与入退场、唱字装饰粒子彻底解耦")
         host._scanline_effect_row = host._scanline_effect_combo
+        yield
         host._zoom_pulse_curve_combo = ZoomPulseCurveComboBox(section)
         compact_property_control(host._zoom_pulse_curve_combo)
         for label, value in (
@@ -896,6 +913,7 @@ class EffectsPropertyPageBuilder:
             lambda checked: host._update_style(karaoke_stroke_flash=checked)
         )
 
+        yield
         host._fx_sing_combo = self._combo(
             host._particle_section,
             FX_SING_OPTIONS,
@@ -1033,6 +1051,7 @@ class EffectsPropertyPageBuilder:
         # 粒子参数拆成三个字段：单行塞六控件会把网格最小宽度顶到 539px，
         # 特效页在 360px 窄窗下再也降不到 1 列（响应式失效）。
 
+        yield
         host._section_edge_check = caption(CheckBox("段首尾独立动画", section))
         host._section_edge_check.toggled.connect(host._on_section_edge_toggled)
         host._section_head_anim_combo = self._animation_combo(
@@ -1110,6 +1129,7 @@ class EffectsPropertyPageBuilder:
             self._make_scanline_image_group(host._scanline_section)
         )
         # 动画卡复用原控件和信号；段落覆盖与唱字细节的展开状态只属于界面。
+        yield
         host._animation_card = AnimationCardBody(
             host, section, entry_field, exit_field,
             _effect_property("段首入场", host._section_head_anim_combo,
@@ -1315,7 +1335,11 @@ class EffectsPropertyPageBuilder:
         )
         return combo
 
-    def make_line_band_section(self) -> QFrame:
+    def make_line_band_section(self, *, incremental: bool = False):
+        steps = self._make_line_band_section_steps()
+        return steps if incremental else finish_construction(steps)
+
+    def _make_line_band_section_steps(self):
         """行背景带卡片：图源 / 端点 / 几何 / 外观四组。"""
         host = self._host
         section, layout = property_section("行背景带", switch=True)
@@ -1423,6 +1447,7 @@ class EffectsPropertyPageBuilder:
         )
 
         # 图片行独占一行：和预设下拉挤在同一排时路径会被压没。
+        yield
         host._line_band_image_label = FluentLineEdit(section)
         compact_property_control(host._line_band_image_label)
         host._line_band_image_label.setReadOnly(True)
@@ -1528,6 +1553,7 @@ class EffectsPropertyPageBuilder:
         # 图片非透明部分的投影 / 发光（作用于合成后的整张带子图）。
         # 图层效果：胶囊式分段控件（与其它特效同款），点选后显示该效果自己
         # 的配置；尺寸 0 = 关闭，没有独立的开关与强度。
+        yield
         host._line_band_fx_pill = SegmentedWidget(section)
         for key, label in (
             ("shadow", "阴影"), ("stroke", "描边"), ("glow", "发光"),
@@ -1543,6 +1569,7 @@ class EffectsPropertyPageBuilder:
         host._line_band_fx_pages: dict[str, QWidget] = {}
         host._line_band_fx_fields: dict[str, ResponsiveFieldGrid] = {}
         for key in ("shadow", "stroke", "glow"):
+            yield
             page = QWidget(section)
             page_layout = QVBoxLayout(page)
             page_layout.setContentsMargins(0, 4, 0, 0)

@@ -19,6 +19,7 @@ from qfluentwidgets import (
     SpinBox as FluentSpinBox,
 )
 
+from krok_helper.subtitle_render.frontend.properties.pages.registry import finish_construction
 from krok_helper.subtitle_render.domain.roll import (
     ROLL_FILL_FIT,
     ROLL_FILL_LABELS,
@@ -66,7 +67,11 @@ class RollsPropertyPageBuilder:
 
     # ------------------------------------------------------------------ sections
 
-    def make_rolls_section(self) -> Any:
+    def make_rolls_section(self, *, incremental: bool = False):
+        steps = self._make_rolls_section_steps()
+        return steps if incremental else finish_construction(steps)
+
+    def _make_rolls_section_steps(self):
         from PyQt6.QtCore import Qt
         from PyQt6.QtWidgets import QHBoxLayout, QVBoxLayout
 
@@ -96,6 +101,7 @@ class RollsPropertyPageBuilder:
             host._roll_segment_stack.addWidget(
                 self._make_segment_page(key, section)
             )
+            yield
         host._roll_segment_pill.changed.connect(host._on_roll_segment_pill_changed)
 
         columns = QHBoxLayout()

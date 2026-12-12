@@ -1565,6 +1565,9 @@ class MergePage(QWidget):
             self._resume_after_render = True
             self._start_export(preview=True)
 
+    def playback_active(self) -> bool:
+        return self._player_playback_active()
+
     def _player_playback_active(self) -> bool:
         from PyQt6.QtMultimedia import QMediaPlayer
 

@@ -10,6 +10,7 @@ from PyQt6.QtGui import QIcon
 from PyQt6.QtWidgets import QGridLayout, QHBoxLayout, QVBoxLayout, QWidget
 from qfluentwidgets import CheckBox, PushButton as FluentPushButton
 
+from krok_helper.subtitle_render.frontend.properties.pages.registry import finish_construction
 from krok_helper.subtitle_render.domain.models import (
     GLOW_STRENGTH_MAX,
     GLOW_STRENGTH_MIN,
@@ -63,8 +64,14 @@ class RoleColorPropertyPageBuilder:
         self._double_spin_factory = double_spin_factory or _plain_double_spin
 
     def make_section(
+        self, parent: Optional[QWidget] = None, *, inline: bool = False, incremental: bool = False
+    ):
+        steps = self._make_section_steps(parent, inline=inline)
+        return steps if incremental else finish_construction(steps)
+
+    def _make_section_steps(
         self, parent: Optional[QWidget] = None, *, inline: bool = False
-    ) -> QWidget:
+    ):
         host = self._host
         section, layout = (
             inline_property_section("颜色", parent)
@@ -259,15 +266,16 @@ class RoleColorPropertyPageBuilder:
         )
 
         host._fill_editor_stack = DynamicStackedWidget(section)
-        fill_pages = (
-            host._make_solid_fill_page(),
-            host._make_gradient_fill_page(),
-            host._make_split_fill_page(),
-            host._make_image_fill_page(),
-            host._make_material_fill_page(),
-        )
-        for page in fill_pages:
+        fill_pages = []
+        for factory in (
+            host._make_solid_fill_page, host._make_gradient_fill_page,
+            host._make_split_fill_page, host._make_image_fill_page, host._make_material_fill_page,
+        ):
+            yield
+            page = factory()
             host._fill_editor_stack.addWidget(page)
+            fill_pages.append(page)
+        yield
         for page in fill_pages:
             page_layout = page.layout()
             if page_layout is not None:

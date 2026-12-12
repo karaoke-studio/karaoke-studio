@@ -11,7 +11,7 @@ from copy import deepcopy
 from dataclasses import dataclass, replace
 import math
 from pathlib import Path
-from typing import Any, Callable, Optional, Sequence
+from typing import Any, Callable, Generator, Optional, Sequence
 
 from ..render_text import render_text
 from krok_helper.localization import refresh_bound_text
@@ -123,6 +123,7 @@ from krok_helper.subtitle_render.frontend.dialogs.fluent_dialogs import (
 from krok_helper.subtitle_render.frontend.properties.pages.registry import (
     PROPERTY_PAGE_SPECS,
     build_property_pages,
+    iter_property_pages,
     property_page_index,
 )
 from krok_helper.subtitle_render.frontend.properties.pages.rolls import (
@@ -984,10 +985,12 @@ class PropertyPanel(QWidget):
 
     def __init__(
         self, parent: Optional[QWidget] = None, *,
+        defer_pages: bool = False,
         appearance_only: bool = False, initial_style: Optional[Style] = None,
     ) -> None:
         super().__init__(parent)
         self._appearance_only = appearance_only
+        self._defer_pages = defer_pages
         self._style = (
             resolve_lit_bpm_timing(replace(initial_style))
             if initial_style is not None else Style()
@@ -1208,11 +1211,25 @@ class PropertyPanel(QWidget):
             """,
         )
 
-        pages = build_property_pages(
-            self,
-            scroll_page_factory=_scroll_page,
+        if not defer_pages:
+            self._install_pages(build_property_pages(
+                self, scroll_page_factory=self._new_scroll_page,
+                section_pair_factory=_section_pair,
+            ))
+
+    def _new_scroll_page(self):
+        return _scroll_page(self._stack)
+
+    def prepare_pages(self):
+        """Construct a hidden panel on the GUI thread, a section at a time."""
+        pages = yield from iter_property_pages(
+            self, scroll_page_factory=self._new_scroll_page,
             section_pair_factory=_section_pair,
         )
+        self._install_pages(pages)
+
+    def _install_pages(self, pages) -> None:
+        self._defer_pages = False
         for page, (route_key, label) in zip(pages, self._PAGE_SPECS):
             self._add_navigation_page(page, route_key, label)
         # 导航随特效页显示，直接借用卡片标题行的空白区域。
@@ -1914,13 +1931,13 @@ class PropertyPanel(QWidget):
 
     # ------------------------------------------------------------------ layout
 
-    def _make_font_color_section(self) -> QFrame:
-        return self._role_page_builder.make_font_color_section()
+    def _make_font_color_section(self) -> QFrame | Generator[None, None, QFrame]:
+        return self._role_page_builder.make_font_color_section(incremental=self._defer_pages)
 
     def _make_font_section(
         self, parent: Optional[QWidget] = None, *, inline: bool = False
-    ) -> QWidget:
-        return self._role_page_builder.make_font_section(parent, inline=inline)
+    ) -> QWidget | Generator[None, None, QWidget]:
+        return self._role_page_builder.make_font_section(parent, inline=inline, incremental=self._defer_pages)
 
     def _on_font_script_changed(self, script: str) -> None:
         self._sync_font_settings_page()
@@ -2920,8 +2937,8 @@ class PropertyPanel(QWidget):
 
     def _make_color_section(
         self, parent: Optional[QWidget] = None, *, inline: bool = False
-    ) -> QWidget:
-        return self._role_color_page_builder.make_section(parent, inline=inline)
+    ) -> QWidget | Generator[None, None, QWidget]:
+        return self._role_color_page_builder.make_section(parent, inline=inline, incremental=self._defer_pages)
 
     def _decoration_sync_enabled(self) -> bool:
         value = self._scheme_value("decoration_before_sync")
@@ -3416,8 +3433,8 @@ class PropertyPanel(QWidget):
 
     # ------------------------------------------------------------------ rolls page
 
-    def _make_rolls_section(self) -> QFrame:
-        return self._rolls_page_builder.make_rolls_section()
+    def _make_rolls_section(self) -> QFrame | Generator[None, None, QFrame]:
+        return self._rolls_page_builder.make_rolls_section(incremental=self._defer_pages)
 
     def _on_roll_segment_pill_changed(self, segment: str) -> None:
         seg_stack = getattr(self, "_roll_segment_stack", None)
@@ -4179,17 +4196,17 @@ class PropertyPanel(QWidget):
             return t("{count} 行布局（默认）", count=layout_capacity(style, key))
         return layout_display_name(style, key)
 
-    def _make_lit_section(self) -> QFrame:
-        return self._effects_page_builder.make_lit_section()
+    def _make_lit_section(self) -> QFrame | Generator[None, None, QFrame]:
+        return self._effects_page_builder.make_lit_section(incremental=self._defer_pages)
 
-    def _make_line_band_section(self) -> QFrame:
-        return self._effects_page_builder.make_line_band_section()
+    def _make_line_band_section(self) -> QFrame | Generator[None, None, QFrame]:
+        return self._effects_page_builder.make_line_band_section(incremental=self._defer_pages)
 
-    def _make_volume_section(self) -> QFrame:
-        return self._effects_page_builder.make_volume_section()
+    def _make_volume_section(self) -> QFrame | Generator[None, None, QFrame]:
+        return self._effects_page_builder.make_volume_section(incremental=self._defer_pages)
 
-    def _make_animation_section(self) -> QFrame:
-        return self._effects_page_builder.make_animation_section()
+    def _make_animation_section(self) -> QFrame | Generator[None, None, QFrame]:
+        return self._effects_page_builder.make_animation_section(incremental=self._defer_pages)
 
     def _make_scanline_section(self) -> QFrame:
         return self._effects_page_builder.make_scanline_section()
@@ -7979,8 +7996,8 @@ def _double_spin(
     return spin
 
 
-def _scroll_page() -> tuple[FluentScrollArea, QVBoxLayout]:
-    scroll = FluentScrollArea()
+def _scroll_page(parent=None) -> tuple[FluentScrollArea, QVBoxLayout]:
+    scroll = FluentScrollArea(parent)
     scroll.setObjectName("SubtitlePropertyScroll")
     scroll.setWidgetResizable(True)
     scroll.setFrameShape(FluentScrollArea.Shape.NoFrame)

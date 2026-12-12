@@ -40,6 +40,7 @@ def _fake_host(calls: list) -> SimpleNamespace:
         notify_handoff=lambda title, content: calls.append(("toast", title)),
         open_settings_window=lambda context: calls.append(("settings", context)),
         set_on_vocal_path=lambda path: calls.append(("vocal", path)),
+        when_subtitle_ready=lambda action: action(),
         set_subtitle_background_video=lambda path: (calls.append(("background", path)), True)[1],
     )
 

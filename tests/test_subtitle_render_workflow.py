@@ -329,22 +329,31 @@ def test_hires_success_plays_sound_and_uses_fluent_dialog(
         show_choice,
     )
 
+    monkeypatch.setattr(
+        "krok_helper.subtitle_render.frontend.dialogs.fluent_dialogs.fluent_info",
+        lambda *args, **kwargs: calls.append(("info", args, kwargs)),
+    )
+
     HiResPage._finish_hires_success(app, [output, second_output])
 
     assert ("sound",) in calls
-    dialog_call = next(call for call in calls if call[0] == "dialog")
-    args, kwargs = dialog_call[1], dialog_call[2]
+    dialogs = [call for call in calls if call[0] in ("info", "dialog")]
+    assert len(dialogs) == 1
+    kind, args, kwargs = dialogs[0]
     assert args[0] is app
     assert args[1] == "Hi-Res 导出完成"
     assert str(output) in args[2]
     assert str(second_output) in args[2]
-    assert kwargs == {"default": 0, "copyable": True}
     if publish_visible:
+        assert kind == "dialog"
+        assert kwargs == {"default": 0, "copyable": True}
         assert args[3] == ["去 B 站投稿", "确定"]
         assert published == [[output, second_output]]
     else:
         # 第 7 步隐藏时只报导出完成，不提投稿，也不转交。
-        assert args[3] == ["确定"]
+        assert kind == "info"
+        assert len(args) == 3
+        assert kwargs == {"copyable": True}
         assert "B 站" not in args[2]
         assert published == []
 

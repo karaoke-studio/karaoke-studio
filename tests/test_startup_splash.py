@@ -380,3 +380,273 @@ def test_packaged_app_requires_start_image(
     script = (Path(__file__).parents[1] / script_path).read_text(encoding="utf-8")
 
     assert packaged_start_image in script
+
+
+def test_deferred_workbench_keeps_selection_and_reuses_pages(monkeypatch, tmp_path):
+    from krok_helper import gui_qt as gui
+    from krok_helper.settings import load_app_settings, save_app_settings
+    from krok_helper.subtitle_render.frontend.main_window import SubtitleRenderWindow
+    from strange_uta_game.frontend.main_window import MainWindow as TimingWindow
+
+    monkeypatch.setenv("KARAOKE_STUDIO_SETTINGS_DIR", str(tmp_path))
+    settings = load_app_settings()
+    settings.align_output_dir_mode = "custom"
+    settings.align_output_custom_dir = str(tmp_path)
+    settings.lyrics_language = "translation"
+    settings.show_bilibili_publish = False
+    save_app_settings(settings)
+    app = QApplication.instance() or QApplication([])
+    opened = []
+    monkeypatch.setattr(SubtitleRenderWindow, "open_initial_project",
+                        lambda page, path: opened.append((page, path)))
+    monkeypatch.setattr(TimingWindow, "open_initial_project",
+                        lambda page, path: opened.append((page, Path(path))))
+    window = gui.KrokHelperQtApp(defer_pages=True)
+    loader = window._page_loader
+
+    def finish_request():
+        for _ in range(180):
+            if not loader.pending and loader.target is None:
+                return
+            loader._tick()
+        pytest.fail("page construction never completed")
+
+    try:
+        assert list(window.module_pages) == [gui.WORKFLOW_VIDEO_DOWNLOAD]
+        window._save_all_settings()
+        assert load_app_settings().lyrics_language == "translation"
+        assert load_app_settings().align_output_custom_dir == str(tmp_path)
+        # A click should acknowledge the request before constructing anything.
+        window._handle_workflow_step_clicked(4)
+        assert not window._loading_bar.isHidden()
+        assert not hasattr(window, "subtitle_render_page")
+        loader._tick()
+        window._handle_workflow_step_clicked(2)
+        finish_request()
+        assert window.active_module == gui.WORKFLOW_LYRICS_SEARCH
+        assert window._loading_bar.isHidden()
+        assert not hasattr(window, "subtitle_render_page")
+        lyrics = window.lyrics_page
+        assert not lyrics._restoring_preferences
+        window._show_module(gui.WORKFLOW_BILIBILI_PUBLISH)
+        assert loader.target is None
+        assert not hasattr(window, "publish_page")
+
+        project = tmp_path / "test.yurika"
+        project.touch()
+        window.open_project_file(project)
+        assert not window.workflow_reset_button.isEnabled()
+        # The queued handoff and project open share the in-flight constructor.
+        delivered = []
+        window.when_subtitle_ready(lambda: delivered.append(window.subtitle_render_page))
+        finish_request()
+        subtitle = window.subtitle_render_page
+        assert window.workflow_reset_button.isEnabled()
+        assert opened == [(subtitle, project)]
+        assert delivered == [subtitle]
+        assert window.active_module == gui.WORKFLOW_SUBTITLE_RENDER
+        assert subtitle._property_panel._stack.count() == 7
+        assert not subtitle.project_state().dirty
+
+        timing_path = tmp_path / "test.sug"
+        timing_path.touch()
+        window.open_project_file(timing_path)
+        finish_request()
+        assert opened[-1] == (window.lyrics_timing_page, timing_path)
+        assert window.active_module == gui.WORKFLOW_LYRICS_TIMING
+        service = window.lyrics_timing_page._timing_service
+        monkeypatch.setattr(window, "isVisible", lambda: True)
+        monkeypatch.setattr(service, "is_playing", lambda: True)
+        assert not window._can_prewarm(gui.WORKFLOW_HIRES_MIX, 10)
+        monkeypatch.setattr(service, "is_playing", lambda: False)
+        assert window._can_prewarm(gui.WORKFLOW_HIRES_MIX, 10)
+        assert not window._can_prewarm(gui.WORKFLOW_HIRES_MIX, 0.1)
+        monkeypatch.setattr(window, "isVisible", lambda: False)
+        assert window.align_page.output_dir_settings() == ("custom", str(tmp_path))
+        assert window.page_stack.indexOf(lyrics) < window.page_stack.indexOf(subtitle)
+        for _ in range(2):
+            window._show_module(gui.WORKFLOW_LYRICS_SEARCH)
+            assert window.page_stack.currentWidget() is lyrics
+            window._show_module(gui.WORKFLOW_SUBTITLE_RENDER)
+            assert window.page_stack.currentWidget() is subtitle
+        assert not loader.steps
+    finally:
+        window.close()
+        window.deleteLater()
+        app.processEvents()
+    assert loader.closed
+
+
+def test_close_during_subtitle_prewarm_cancels_remaining_work(monkeypatch, tmp_path):
+    from krok_helper import gui_qt as gui
+    from krok_helper.subtitle_render.frontend.main_window import SubtitleRenderWindow
+
+    monkeypatch.setenv("KARAOKE_STUDIO_SETTINGS_DIR", str(tmp_path))
+    app = QApplication.instance() or QApplication([])
+    window = gui.KrokHelperQtApp(defer_pages=True)
+    loader = window._page_loader
+    calls = []
+    window.when_subtitle_ready(lambda: calls.append("handoff"))
+    for _ in range(100):
+        loader._tick()
+        building = window.page_stack.findChild(SubtitleRenderWindow)
+        if building is not None:
+            break
+    assert building is not None
+    assert not hasattr(window, "subtitle_render_page")
+    loader._tick()
+    assert window.close()
+    assert building._host_exit_shutdown
+    assert not loader.timer.isActive()
+    assert not loader.steps
+    loader._tick()
+    assert not calls
+    window.deleteLater()
+    app.processEvents()
+
+
+def test_timing_recovery_preflight_covers_editor_locations(monkeypatch, tmp_path):
+    from krok_helper.sug_compat import may_have_timing_recovery
+    from strange_uta_game import app_dirs
+    from strange_uta_game.frontend.project_store import ProjectStore
+    from strange_uta_game.frontend.settings.app_settings import AppSettings
+
+    custom, default, cache, legacy = (tmp_path / name for name in ("custom", "default", "cache", "old"))
+    auto_save = {"backup_dir": str(custom), "legacy_temp_dirs": [str(legacy)]}
+    monkeypatch.setattr(app_dirs, "backup_dir", lambda path: Path(path))
+    monkeypatch.setattr(app_dirs, "default_backup_dir", lambda: default)
+    monkeypatch.setattr(app_dirs, "cache_dir", lambda: cache)
+    monkeypatch.setattr(AppSettings, "get", lambda self, key, fallback=None:
+                        auto_save.get(key.removeprefix("auto_save."), fallback))
+    settings = {"auto_save": auto_save}
+    assert not may_have_timing_recovery(settings)
+    for path in (custom / ".temp", default / ".temp", cache, legacy):
+        path.mkdir(parents=True)
+        snapshot = path / ".untitled.sug.temp"
+        snapshot.touch()
+        assert ProjectStore.has_crash_recovery()
+        assert may_have_timing_recovery(settings)
+        snapshot.unlink()
+    assert not may_have_timing_recovery(settings)
+
+
+def test_loader_pauses_on_input_and_retries_failed_page():
+    from types import SimpleNamespace
+    from PyQt6.QtTest import QTest
+    from krok_helper.workflow_loading import WorkflowLoader
+
+    app = QApplication.instance() or QApplication([])
+    host = QWidget()
+    host.module_pages = {}
+    host.workflow_stepper = SimpleNamespace(isStepVisible=lambda key: True)
+    host._can_prewarm = lambda key, idle: idle > 1
+    feedback, visits, errors, attempts = [], [], [], []
+    host._indicate_loading = feedback.append
+    host._show_module = visits.append
+    host._page_load_error = errors.append
+
+    def build():
+        attempts.append(1)
+        yield
+        if len(attempts) == 1:
+            raise ValueError("test")
+        host.module_pages["page"] = QWidget(host)
+
+    loader = WorkflowLoader(host, {"page": build})
+    try:
+        loader.last_input -= 10
+        QTest.keyClick(host, Qt.Key.Key_A)
+        loader._tick()
+        assert not attempts
+        loader.last_input -= 10
+        loader._tick()
+        assert attempts == [1]
+        loader.navigate("page")
+        loader._tick()
+        assert len(errors) == 1 and feedback[-1] is None and not visits
+        loader.navigate("page")
+        loader._tick()
+        loader._tick()
+        assert visits == ["page"] and not loader.failed
+    finally:
+        loader.stop()
+        host.deleteLater()
+        app.processEvents()
+
+
+def test_media_handoffs_to_unbuilt_pages_preserve_cards_and_navigation(monkeypatch, tmp_path):
+    from types import SimpleNamespace
+
+    from krok_helper import gui_qt as gui
+    from krok_helper.bilibili_publish.page import BilibiliPublishPage
+    from krok_helper.settings import load_app_settings
+    from krok_helper.subtitle_render.frontend.main_window import SubtitleRenderWindow
+
+    monkeypatch.setenv("KARAOKE_STUDIO_SETTINGS_DIR", str(tmp_path))
+    app = QApplication.instance() or QApplication([])
+    settings = load_app_settings()
+    settings.show_bilibili_publish = True
+    # The source dialog has finished before the deferred delivery. Keep
+    # the real destination pages, substituting only media and network I/O.
+    received = []
+    monkeypatch.setattr(SubtitleRenderWindow, "load_video",
+                        lambda page, path: received.append((page, path)) or object())
+    monkeypatch.setattr(BilibiliPublishPage, "_run", lambda *a, **k: None)
+    window = gui.KrokHelperQtApp(defer_pages=True, startup_settings=settings)
+    monkeypatch.setattr(window, "_notify_handoff", lambda *a: None)
+    loader = window._page_loader
+    video, source, off1, off2, on, off = [
+        tmp_path / name for name in ("背景.mp4", "原唱.wav", "伴奏1.wav", "伴奏2.wav", "on.mp4", "off.mp4")
+    ]
+    for path in (video, source, off1, off2, on, off):
+        path.touch()
+
+    try:
+        loader.ensure(gui.WORKFLOW_WAVEFORM_ALIGN)
+        window._show_module(gui.WORKFLOW_WAVEFORM_ALIGN)
+        align = window.align_page
+        assert not hasattr(window, "hires_page")
+        assert not hasattr(window, "subtitle_render_page")
+
+        align._alignment_handoff_dialog = SimpleNamespace(selections=lambda: (True, True))
+        align._alignment_handoff_payload = (True, video, None, source)
+        align._apply_alignment_handoff()
+        align._clear_alignment_handoff_dialog(0)
+        assert window.workflow_stepper.currentIndex() == 1
+        assert not received
+        hires = window.hires_page
+        assert hires.on_vocal_zone.path == source
+        assert window.accept_separated_accompaniment([off1]) == [off1]
+        assert window.accept_separated_accompaniment([off1, off2]) == [off2]
+        assert window.accept_source_as_on_vocal(source)
+        assert not window.accept_source_as_on_vocal(tmp_path / "missing.wav")
+
+        # A navigation click can cancel prewarming, never an accepted handoff.
+        window._show_module(gui.WORKFLOW_VIDEO_DOWNLOAD)
+        for _ in range(180):
+            if not loader.pending:
+                break
+            loader._tick()
+        assert received == [(window.subtitle_render_page, video)]
+        assert window.active_module == gui.WORKFLOW_VIDEO_DOWNLOAD
+        assert window.workflow_stepper.currentIndex() == 0
+
+        window.accept_subtitle_video(
+            video, pre_roll_ms=1200, post_roll_ms=800,
+            pre_roll_audio_path=str(off1), post_roll_audio_path=str(off2),
+        )
+        assert window.page_stack.currentWidget() is hires
+        assert hires.video_zone.path == video
+        assert hires.on_vocal_zone.path == source
+        assert hires.off_vocal_zone.paths == [off1, off2]
+        assert (hires.pre_roll_edit.text(), hires.post_roll_edit.text()) == ("1.200", "0.800")
+        assert (hires._pre_roll_audio_path, hires._post_roll_audio_path) == (off1, off2)
+        assert not hasattr(window, "publish_page")
+        assert window.accept_publish_videos([on, off]) == 2
+        assert window.page_stack.currentWidget() is window.publish_page
+        assert [part.path for part in window.publish_page._parts] == [on, off]
+        assert window.publish_page.lossless_switch.isChecked()
+    finally:
+        window.close()
+        window.deleteLater()
+        app.processEvents()

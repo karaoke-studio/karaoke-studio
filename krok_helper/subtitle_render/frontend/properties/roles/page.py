@@ -8,6 +8,7 @@ from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import QFrame, QHBoxLayout, QSizePolicy, QWidget
 from qfluentwidgets import CheckBox, PushButton
 
+from krok_helper.subtitle_render.frontend.properties.pages.registry import finish_construction, section_steps
 from krok_helper.subtitle_render.frontend.properties.controls.inputs import (
     DynamicStackedWidget,
 )
@@ -38,7 +39,11 @@ class RolePropertyPageBuilder:
         self._font_preview_factory = font_preview_factory
         self._property_pair_factory = property_pair_factory
 
-    def make_font_color_section(self) -> QFrame:
+    def make_font_color_section(self, *, incremental: bool = False):
+        steps = self._make_font_color_section_steps()
+        return steps if incremental else finish_construction(steps)
+
+    def _make_font_color_section_steps(self):
         host = self._host
         section, layout = self._plain_card_factory()
         host._scheme_section = section
@@ -49,7 +54,8 @@ class RolePropertyPageBuilder:
         row = self._property_pair_factory(section)
         row.set_spacing(6)
         host._font_color_row = row
-        host._color_section = host._make_color_section(parent=row, inline=True)
+        host._color_section = yield from section_steps(host._make_color_section(parent=row, inline=True))
+        yield
         if not getattr(host, "_appearance_only", False):
             host._font_preview_requested = True
             host._font_preview_widget = self._font_preview_factory(
@@ -58,7 +64,8 @@ class RolePropertyPageBuilder:
             color_layout = host._color_section.layout()
             if color_layout is not None:
                 color_layout.addWidget(host._font_preview_widget)
-        host._font_section = host._make_font_section(parent=row, inline=True)
+        host._font_section = yield from section_steps(host._make_font_section(parent=row, inline=True))
+        yield
         for child in (host._color_section, host._font_section):
             child.setSizePolicy(
                 QSizePolicy.Policy.Expanding,
@@ -90,8 +97,17 @@ class RolePropertyPageBuilder:
         self,
         parent: QWidget | None = None,
         *,
+        inline: bool = False, incremental: bool = False,
+    ):
+        steps = self._make_font_section_steps(parent, inline=inline)
+        return steps if incremental else finish_construction(steps)
+
+    def _make_font_section_steps(
+        self,
+        parent: QWidget | None = None,
+        *,
         inline: bool = False,
-    ) -> QWidget:
+    ):
         host = self._host
         section, layout = (
             inline_property_section("字体", parent)
@@ -123,6 +139,7 @@ class RolePropertyPageBuilder:
             )
             host._font_tab_stack.addWidget(page)
             font_pages.append(page)
+            yield
         for page in font_pages:
             page_layout = page.layout()
             if page_layout is not None:

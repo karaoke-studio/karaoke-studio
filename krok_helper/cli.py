@@ -23,7 +23,7 @@ from krok_helper.settings import load_app_settings
 from krok_helper.startup_trace import install_qt_message_capture, mark as trace
 from krok_helper.windows import enable_high_dpi_awareness, set_explicit_app_user_model_id
 
-from PyQt6.QtCore import QTimer
+from PyQt6.QtCore import QTimer, Qt
 from PyQt6.QtWidgets import QApplication
 
 
@@ -177,7 +177,13 @@ def run_gui(args: argparse.Namespace) -> int:
         ):
             qt_app.setWindowIcon(app_icon)
         # 构造起点的「正在初始化工作台 (32%)」由 KrokHelperQtApp 自身上报。
-        window = KrokHelperQtApp(startup_progress=report_startup_progress)
+        window = KrokHelperQtApp(
+            startup_progress=report_startup_progress, defer_pages=True,
+            startup_settings=startup_settings,
+        )
+        # Tear down the CLI-owned widget tree while Qt and the Python
+        # callbacks are still alive, including partially constructed pages.
+        window.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
         trace("gui.main_window_built")
         if args.video:
             window.set_video_path(args.video.expanduser())

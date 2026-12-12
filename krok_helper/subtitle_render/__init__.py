@@ -38,6 +38,7 @@ __all__ = [
     "SubtitleRenderWindow",
     "background",
     "create_embedded_subtitle_render",
+    "prepare_embedded_subtitle_render",
     "models",
     "paint",
     "timing",
@@ -58,6 +59,32 @@ def create_embedded_subtitle_render(
         settings_provider=settings_provider,
         workflow_context=workflow_context,
     )
+
+
+def prepare_embedded_subtitle_render(parent, settings_provider, workflow_context):
+    """Build the page in resumable GUI-thread steps. Closing the iterator cancels it."""
+    # The window imports the source readers, Skia layout and all controls.
+    # Split the independent import trees across event-loop turns as well.
+    from krok_helper.subtitle_render.sources import loader  # noqa: F401
+    yield
+    from krok_helper.subtitle_render.native import skia_thumbnails  # noqa: F401
+    yield
+    from krok_helper.subtitle_render.frontend.properties import property_panel  # noqa: F401
+    yield
+    from krok_helper.subtitle_render.frontend.main_window import SubtitleRenderWindow
+    yield
+    page = SubtitleRenderWindow(
+        parent=parent, embedded=True, settings_provider=settings_provider,
+        workflow_context=workflow_context, defer_layout=True,
+    )
+    try:
+        yield
+        yield from page.prepare_layout()
+    except BaseException:
+        page.shutdown_for_host_exit()
+        page.deleteLater()
+        raise
+    return page
 
 
 def __getattr__(name: str) -> Any:

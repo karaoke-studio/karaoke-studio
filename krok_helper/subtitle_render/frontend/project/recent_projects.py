@@ -40,9 +40,10 @@ class RecentProjectsController:
     def paths(self, value: list[str]) -> None:
         self._paths = [str(path) for path in value]
 
-    def load(self) -> list[str]:
+    def load(self, data: dict | None = None) -> list[str]:
         """Load valid native projects and prune stale or duplicate entries."""
-        data = self._settings_store.load()
+        if data is None:
+            data = self._settings_store.load()
         stored = data.get(self._settings_key, [])
         paths = self._policy.normalize(stored)
         if paths != stored:

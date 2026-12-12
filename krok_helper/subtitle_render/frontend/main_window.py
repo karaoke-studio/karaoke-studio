@@ -1386,8 +1386,11 @@ class SubtitleRenderWindow(QWidget):
         settings_provider: Optional[Any] = None,
         workflow_context: "SubtitleVideoSink | None" = None,
         parent: Optional[QWidget] = None,
+        *,
+        defer_layout: bool = False,
     ) -> None:
         super().__init__(parent)
+        self._playback: Optional[PlaybackController] = None
         self._embedded = embedded
         self._settings_provider = settings_provider
         self._settings_store = SubtitleRenderSettingsStore(settings_provider)
@@ -1660,14 +1663,17 @@ class SubtitleRenderWindow(QWidget):
         if app is not None:
             app.aboutToQuit.connect(self._flush_persisted_state_save)
             app.aboutToQuit.connect(self._preference_save_runtime.shutdown)
-        self._load_persisted_state()
+        # Keep a single, coherent startup snapshot through all layout steps.
+        # Later edits and refreshes must always go back to the settings store.
+        self._initial_settings = self._load_subtitle_settings()
+        self._load_persisted_state(self._initial_settings)
         self._preference_save_runtime.prime_libraries(
             style_presets=self._style_presets,
             style_presets_baseline=self._style_presets_baseline,
             layout_presets=self._layout_presets,
             layout_presets_baseline=self._layout_presets_baseline,
         )
-        self._recent_project_paths = self._load_recent_projects()
+        self._recent_project_paths = self._load_recent_projects(self._initial_settings)
         self._apply_auto_save_timer_config()
 
         themed_container(
@@ -1675,7 +1681,13 @@ class SubtitleRenderWindow(QWidget):
             lambda selector, p: f"SubtitleRenderWindow{selector} {{ background: {p.shell_bg}; }}",
         )
 
-        self._init_layout()
+        if not defer_layout:
+            for _ in self.prepare_layout():
+                pass
+
+    def prepare_layout(self):
+        """Complete a hidden embedded page before exposing it to the host."""
+        yield from self._init_layout()
         self._init_shortcuts()
         retranslate_properties(self._property_panel)
 
@@ -1776,7 +1788,8 @@ class SubtitleRenderWindow(QWidget):
                 _detach_thread(thread)
         self._roll_media_load_tasks.clear()
         self._shutdown_background_import_threads()
-        self._preview_panel.set_roll_plan(None)
+        if hasattr(self, "_preview_panel"):
+            self._preview_panel.set_roll_plan(None)
         self._clear_project_deferred_loads(finish_progress=False)
         self._clear_project_load_progress()
         # 余白检查的定时器/提示也要在关窗前收掉：否则 shutdown 后 600ms 的
@@ -1830,7 +1843,7 @@ class SubtitleRenderWindow(QWidget):
 
     # ------------------------------------------------------------------ layout
 
-    def _init_layout(self) -> None:
+    def _init_layout(self):
         # 主布局：共用项目命令栏 + 内容区。工作区导航放在命令栏正中间，
         # 不再单独占用字幕轨道下方的高度。
         root = QVBoxLayout(self)
@@ -1839,8 +1852,10 @@ class SubtitleRenderWindow(QWidget):
 
         # QStackedWidget 承载各页内容
         self._stack = QStackedWidget(self)
-        self._preview_tab = self._make_preview_tab()
+        self._preview_tab = yield from self._make_preview_tab()
+        yield
         self._export_tab = self._make_export_tab()
+        yield
         self._stack.addWidget(self._preview_tab)
         self._stack.addWidget(self._export_tab)
         self._stack.currentChanged.connect(self._on_workspace_tab_changed)
@@ -1854,8 +1869,11 @@ class SubtitleRenderWindow(QWidget):
 
         # Restoring output preferences can synchronously emit a GPU fallback.
         # Install its controller and handlers before activating any backend.
+        yield
         self._connect_preview_preferences()
-        persisted = self._load_subtitle_settings()
+        yield
+        persisted = self._initial_settings
+        del self._initial_settings
         output = persisted.get("output") if isinstance(persisted.get("output"), dict) else {}
         self._apply_output_settings(output)
         self._remember_local_export_defaults()
@@ -2120,9 +2138,9 @@ class SubtitleRenderWindow(QWidget):
         """Return the platform-normalized key used to deduplicate recent paths."""
         return RecentProjectPolicy.path_key(path)
 
-    def _load_recent_projects(self) -> list[str]:
+    def _load_recent_projects(self, data=None) -> list[str]:
         """Load valid native projects and prune stale or duplicate entries."""
-        return self._recent_projects_controller.load()
+        return self._recent_projects_controller.load(data)
 
     def _persist_recent_projects(self, paths: list[str]) -> None:
         """Persist only the recent-project field within the module namespace."""
@@ -4109,8 +4127,10 @@ class SubtitleRenderWindow(QWidget):
         )
         return True
 
-    def _make_preview_tab(self) -> QWidget:
+    def _make_preview_tab(self):
         page = PreviewWorkspaceView(
+            parent=self._stack,
+            defer_controls=True,
             owner=self,
             style=self._style,
             style_presets=self._style_presets,
@@ -4130,6 +4150,7 @@ class SubtitleRenderWindow(QWidget):
                 N3_PROJECT_FILE_SUFFIX,
             },
         )
+        yield from page.prepare_controls()
         page.layoutIssuesRequested.connect(self._show_layout_issues)
         page.previewWindowRequested.connect(self._show_preview_window)
         page.backgroundVideoRequested.connect(self._browse_video)
@@ -4256,7 +4277,6 @@ class SubtitleRenderWindow(QWidget):
         )
 
         # Preserve the existing optional unified-player runtime ownership.
-        self._playback: Optional[PlaybackController] = None
 
         self._property_panel.styleChanged.connect(self._apply_style)
         self._property_panel.undoRequested.connect(self._undo_edit)
@@ -10383,7 +10403,7 @@ class SubtitleRenderWindow(QWidget):
         """
         self._retired_skia_preference_notice = False
         try:
-            data = self._settings_store.load()
+            data = self._initial_settings
             output = data.get("output") if isinstance(data.get("output"), dict) else {}
         except Exception:
             return
@@ -12318,8 +12338,9 @@ class SubtitleRenderWindow(QWidget):
             [round(ratio * 10_000), round((1.0 - ratio) * 10_000)]
         )
 
-    def _load_persisted_state(self) -> None:
-        raw_settings = self._load_subtitle_settings()
+    def _load_persisted_state(self, raw_settings=None) -> None:
+        if raw_settings is None:
+            raw_settings = self._load_subtitle_settings()
         remembered = raw_settings.get("last_initial_file_directory")
         self._last_initial_file_directory = remembered if isinstance(remembered, str) else ""
         self._roll_defaults = roll_defaults_from_dict(

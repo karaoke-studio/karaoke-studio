@@ -146,6 +146,10 @@ class DropPanel(QFrame):
     def retranslate_empty_state(self) -> None:
         refresh_bound_text(self._empty_page)
 
+    def content_parent(self) -> QWidget:
+        """Parent for large subtrees that should not be reparented after construction."""
+        return self._content_page
+
     def set_content(self, widget: QWidget) -> None:
         """嵌入真实内容 widget。调用 :meth:`set_populated(True)` 才会切到这一页。"""
         # 清掉之前的

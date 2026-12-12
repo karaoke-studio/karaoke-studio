@@ -68,8 +68,22 @@ class PreviewWorkspaceView(QWidget):
         splitter_ratio: float,
         background_extensions: set[str],
         parent: Optional[QWidget] = None,
+        defer_controls: bool = False,
     ) -> None:
         super().__init__(parent)
+        self._construction = self._build_controls(
+            owner, style, style_presets, output_width, output_height,
+            preview_fps, splitter_ratio, background_extensions,
+        )
+        if not defer_controls:
+            for _ in self.prepare_controls():
+                pass
+
+    def prepare_controls(self):
+        yield from self._construction
+
+    def _build_controls(self, owner, style, style_presets, output_width, output_height,
+                        preview_fps, splitter_ratio, background_extensions):
         outer = QVBoxLayout(self)
         outer.setContentsMargins(24, 4, 24, 4)
         outer.setSpacing(4)
@@ -79,17 +93,35 @@ class PreviewWorkspaceView(QWidget):
         workspace = QSplitter(Qt.Orientation.Horizontal)
         workspace.setChildrenCollapsible(False)
 
-        preview_window = PreviewPlayerWindow(owner)
-        preview_panel = preview_window.preview_panel
-        preview_panel.set_style(style)
-        self._add_background_empty_actions(preview_panel)
-        transport_bar = preview_window.transport_bar
-
+        # Attach empty containers first. Moving an already populated splitter
+        # repolishes thousands of widgets at every level of the hierarchy.
+        outer.addWidget(body, 1)
+        body.addWidget(workspace)
         lyrics_panel = LyricsPanel()
         lyrics_panel.set_style(style)
         workspace.addWidget(lyrics_panel)
 
-        property_panel = PropertyPanel()
+        video_settings_panel = DropPanel(
+            extensions=set(background_extensions),
+            empty_title="拖入背景素材",
+            empty_hint=(
+                "拖入视频、静态图片、Yurika 工程（.yurika）或 N3 项目（.n3proj）；"
+                "图片序列与纯色请用下方按钮，也可在「背景/音频」卡片中选择"
+            ),
+            empty_icon="🎬",
+        )
+        # 属性卡片的最小宽度集合：角色页约 464、背景 434、布局双列约 425，
+        # 导航行约 444。Panel 自身保留 320 供独立嵌入使用，但工作区里的
+        # splitter 必须止步于 480，否则卡片右侧仍会被裁。
+        video_settings_panel.setMinimumWidth(480)
+        self._add_background_empty_actions(video_settings_panel)
+        workspace.addWidget(video_settings_panel)
+        yield
+        property_panel = PropertyPanel(video_settings_panel.content_parent(), defer_pages=True)
+        video_settings_panel.set_content(property_panel)
+        yield
+        yield from property_panel.prepare_pages()
+        yield
         layout_issues_button = FluentToolButton(
             layout_issue_icon(),
             property_panel,
@@ -117,35 +149,23 @@ class PreviewWorkspaceView(QWidget):
         property_panel.set_preset_schemes(dict(style_presets))
         property_panel.set_output_size(output_width, output_height)
 
-        video_settings_panel = DropPanel(
-            extensions=set(background_extensions),
-            empty_title="拖入背景素材",
-            empty_hint=(
-                "拖入视频、静态图片、Yurika 工程（.yurika）或 N3 项目（.n3proj）；"
-                "图片序列与纯色请用下方按钮，也可在「背景/音频」卡片中选择"
-            ),
-            empty_icon="🎬",
-        )
-        # 属性卡片的最小宽度集合：角色页约 464、背景 434、布局双列约 425，
-        # 导航行约 444。Panel 自身保留 320 供独立嵌入使用，但工作区里的
-        # splitter 必须止步于 480，否则卡片右侧仍会被裁。
-        video_settings_panel.setMinimumWidth(480)
-        self._add_background_empty_actions(video_settings_panel)
-        video_settings_panel.set_content(property_panel)
-        workspace.addWidget(video_settings_panel)
+        yield
+        preview_window = PreviewPlayerWindow(owner)
+        preview_panel = preview_window.preview_panel
+        preview_panel.set_style(style)
+        self._add_background_empty_actions(preview_panel)
+        transport_bar = preview_window.transport_bar
 
         ratio = float(splitter_ratio)
         workspace.setSizes(
             [round(ratio * 10_000), round((1.0 - ratio) * 10_000)]
         )
-        body.addWidget(workspace)
 
         tracks_view = TrackTimelineView()
         body.addWidget(tracks_view)
         body.setStretchFactor(0, 5)
         body.setStretchFactor(1, 2)
         body.setSizes([520, 180])
-        outer.addWidget(body, 1)
 
         transport_bar.previewFrameRateChanged.connect(preview_panel.set_preview_fps)
         transport_bar.set_preview_fps(preview_fps)

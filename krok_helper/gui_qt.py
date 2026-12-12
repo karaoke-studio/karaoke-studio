@@ -109,6 +109,8 @@ from krok_helper.settings import (
     read_app_settings_namespace,
     save_app_settings,
     sync_baseline_field,
+    settings_io_transaction,
+    write_app_settings_namespace,
 )
 from krok_helper.background import BackgroundTask
 from krok_helper.media_formats import (
@@ -116,7 +118,8 @@ from krok_helper.media_formats import (
     format_media_duration,
 )
 from krok_helper.sug_compat import (
-    apply_sug_compat_patches, fit_embedded_editor_toolbar, preserve_transport_on_language_change,
+    apply_sug_compat_patches, fit_embedded_editor_toolbar, may_have_timing_recovery,
+    preserve_transport_on_language_change,
 )
 from krok_helper.workflow_bar import (
     WORKFLOW_STEPS,
@@ -204,13 +207,16 @@ class KrokHelperSettingsBridge:
         sync_baseline_field(self._app_settings, "lyrics_timing")
 
     def save_partial(self, changes: dict[str, object]) -> None:
-        latest = load_app_settings()
-        config = deepcopy(latest.lyrics_timing)
-        for path, value in changes.items():
-            self._set_nested(config, path, value)
-        self.inject_host_managed_settings(config)
-        latest.lyrics_timing = config
-        save_app_settings(latest, merge_module_namespaces=False)
+        # SUG emits partial saves during construction. Avoid serializing the
+        # entire host twice, and keep competing namespace writers atomic.
+        with settings_io_transaction():
+            original = read_app_settings_namespace("lyrics_timing")
+            config = deepcopy(original)
+            for path, value in changes.items():
+                self._set_nested(config, path, value)
+            self.inject_host_managed_settings(config)
+            if config != original:
+                write_app_settings_namespace("lyrics_timing", config)
         self._app_settings.lyrics_timing = deepcopy(config)
         sync_baseline_field(self._app_settings, "lyrics_timing")
 
@@ -385,7 +391,10 @@ class KrokHelperQtApp(QMainWindow):
     ``AlignmentHost`` / ``LyricsSearchHost`` / ``HiResHost`` / ``SettingsHost``，
     页面只能透过这些接口回头找外壳。
     """
-    def __init__(self, startup_progress: Callable[[int, str], None] | None = None) -> None:
+    def __init__(
+        self, startup_progress: Callable[[int, str], None] | None = None,
+        *, defer_pages: bool = False, startup_settings: AppSettings | None = None,
+    ) -> None:
         # Also cover direct construction by embedding hosts and GUI tests.
         # This must precede the window's native handle/title-bar creation.
         install_frameless_native_sibling_guard(QApplication.instance())
@@ -394,7 +403,10 @@ class KrokHelperQtApp(QMainWindow):
         # 启动进度回调（cli.run_gui 注入，驱动 splash 的「阶段 + 百分比」展示）。
         # 必须在任何里程碑上报之前就位。
         self._startup_progress = startup_progress
-        self.settings = load_app_settings()
+        self._defer_pages = defer_pages
+        self._page_loader = None
+        self._ai_timing_host = None
+        self.settings = startup_settings if startup_settings is not None else load_app_settings()
         self.settings.ui_language = apply_language(self.settings.ui_language)
         workbench_ui_fonts().set_family(self.settings.ui_font_family)
         self._language_timer = QTimer(self)
@@ -482,6 +494,7 @@ class KrokHelperQtApp(QMainWindow):
         self._load_settings_into_ui()
         self._report_startup(97, "正在绑定快捷键")
         self._bind_shortcuts()
+        self._startup_progress = None
 
         QTimer.singleShot(800, self._check_lyrics_timing_crash_recovery)
         QTimer.singleShot(1200, self._check_subtitle_render_crash_recovery)
@@ -548,6 +561,8 @@ class KrokHelperQtApp(QMainWindow):
 
     def build_alignment_settings_fragment(self, parent=None):
         """全局设置里「波形对齐」那一页的内容，向对齐页要。"""
+        if getattr(self, "_page_loader", None) is not None and not hasattr(self, "align_page"):
+            self._page_loader.ensure(WORKFLOW_WAVEFORM_ALIGN)
         return self.align_page.build_settings_fragment(parent)
 
     def collect_page_settings(self) -> None:
@@ -584,6 +599,12 @@ class KrokHelperQtApp(QMainWindow):
 
     # ── 工作流转交入口（WorkflowHost）：素材落在 Hi-Res 页 ──────────
 
+    def _hires_destination(self):
+        loader = getattr(self, "_page_loader", None)
+        if loader is not None:
+            loader.ensure(WORKFLOW_HIRES_MIX)
+        return self.hires_page
+
     def set_video_path(
         self,
         path: Path,
@@ -593,7 +614,7 @@ class KrokHelperQtApp(QMainWindow):
         pre_roll_audio_path: str | None = None,
         post_roll_audio_path: str | None = None,
     ) -> None:
-        self.hires_page.set_video_path(
+        KrokHelperQtApp._hires_destination(self).set_video_path(
             path,
             pre_roll_ms=pre_roll_ms,
             post_roll_ms=post_roll_ms,
@@ -602,21 +623,27 @@ class KrokHelperQtApp(QMainWindow):
         )
 
     def set_on_vocal_path(self, path: Path) -> None:
-        self.hires_page.set_on_vocal_path(path)
+        KrokHelperQtApp._hires_destination(self).set_on_vocal_path(path)
 
     def set_off_vocal_path(self, path: Path) -> None:
-        self.hires_page.set_off_vocal_path(path)
+        KrokHelperQtApp._hires_destination(self).set_off_vocal_path(path)
 
     def add_off_vocal_paths(self, paths: Sequence[Path]) -> list[Path]:
-        return self.hires_page.add_off_vocal_paths(paths)
+        return KrokHelperQtApp._hires_destination(self).add_off_vocal_paths(paths)
 
     def accept_separated_accompaniment(self, paths: Sequence[Path]) -> list[Path]:
-        return self.hires_page.accept_separated_accompaniment(paths)
+        return KrokHelperQtApp._hires_destination(self).accept_separated_accompaniment(paths)
 
     def accept_source_as_on_vocal(self, path: Path) -> bool:
-        return self.hires_page.accept_source_as_on_vocal(path)
+        return KrokHelperQtApp._hires_destination(self).accept_source_as_on_vocal(path)
 
     # ── 工作流转交入口：素材落在字幕渲染页 ──────────────────────
+
+    def when_subtitle_ready(self, action: Callable[[], None]) -> None:
+        if self._page_loader is not None and WORKFLOW_SUBTITLE_RENDER not in self.module_pages:
+            self._page_loader.request(WORKFLOW_SUBTITLE_RENDER, action)
+        else:
+            action()
 
     def set_subtitle_background_video(self, path: Path) -> bool:
         """把视频放进第 5 步字幕渲染的背景素材；返回是否真的放进去了。
@@ -624,6 +651,9 @@ class KrokHelperQtApp(QMainWindow):
         对齐页的转交入口。渲染页拒收（ffprobe 读不出、没有视频流）时它自己
         会弹提示，这里只把结果如实回给调用方，免得转交提示瞎报「已放入」。
         """
+        loader = getattr(self, "_page_loader", None)
+        if loader is not None:
+            loader.ensure(WORKFLOW_SUBTITLE_RENDER)
         render_page = getattr(self, "subtitle_render_page", None)
         load_video = getattr(render_page, "load_video", None)
         if not callable(load_video):
@@ -723,6 +753,8 @@ class KrokHelperQtApp(QMainWindow):
         if not self._startup_geometry_applied:
             self._startup_geometry_applied = True
             QTimer.singleShot(0, self._apply_startup_window_geometry)
+            if self._page_loader is not None:
+                self._page_loader.start()
         super().showEvent(event)
 
     def changeEvent(self, event) -> None:  # noqa: N802
@@ -1086,8 +1118,118 @@ class KrokHelperQtApp(QMainWindow):
 
         self._report_startup(38, "正在加载视频下载模块")
         self.video_download_page = VideoDownloadPage(self.settings, self._save_all_settings, self)
+        self.module_pages = {WORKFLOW_VIDEO_DOWNLOAD: self.video_download_page}
+        self.page_stack.addWidget(self.video_download_page)
+        self.lyrics_timing_settings_bridge = KrokHelperSettingsBridge(self.settings, self._save_all_settings)
+        # Other pages can query SUG settings (e.g. compensation) before the editor exists.
+        from strange_uta_game.frontend.settings.app_settings import AppSettings as TimingSettings
+
+        TimingSettings.set_default_provider(self.lyrics_timing_settings_bridge)
+        # 第 7 步隐藏时不随第 1 步换号去重载账号、重启上传；记下来，重新显示时再补。
+        self._publish_account_change_pending = False
+        self.video_download_page.bilibiliAccountChanged.connect(self._forward_download_account_change)
+        self._sync_lyrics_timing_host_paths()
+        if self._defer_pages:
+            from krok_helper.workflow_loading import WorkflowLoader
+            from qfluentwidgets import IndeterminateProgressBar
+
+            self._register_fonts()
+            self._loading_bar = IndeterminateProgressBar(self.page_stack, start=False)
+            self._loading_bar.hide()
+            self._loading_bar.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+            self._page_loader = WorkflowLoader(self, {
+                WORKFLOW_LYRICS_SEARCH: self._build_lyrics_page,
+                WORKFLOW_HIRES_MIX: self._build_hires_page,
+                WORKFLOW_WAVEFORM_ALIGN: self._build_audio_page,
+                WORKFLOW_LYRICS_TIMING: self._build_timing_page,
+                WORKFLOW_SUBTITLE_RENDER: self._build_subtitle_page,
+                WORKFLOW_BILIBILI_PUBLISH: self._build_publish_page,
+            })
+        else:
+            # Embedders expect every page to be available before __init__ returns.
+            for build in (self._build_audio_page, self._build_lyrics_page, self._build_timing_page):
+                for _ in build():
+                    pass
+            self._register_fonts()
+            for build in (self._build_subtitle_page, self._build_hires_page, self._build_publish_page):
+                for _ in build():
+                    pass
+            self._report_startup(92, "正在组装工作流页面")
+
+        self.statusBar().hide()
+        self._apply_workflow_compact(bool(self.settings.workflow_compact))
+        self._show_module(WORKFLOW_VIDEO_DOWNLOAD)
+
+    def _install_page(self, module_id, page):
+        # Preserve navigation direction even when the pages finish out of order.
+        index = 0
+        for step in WORKFLOW_STEPS:
+            if step.module_id == module_id:
+                break
+            index += step.module_id in self.module_pages
+        self.page_stack.insertWidget(index, page)
+        self.module_pages[module_id] = page
+
+    def _indicate_loading(self, module):
+        bar = self._loading_bar
+        self.workflow_reset_button.setEnabled(not self._page_loader.pending)
+        # A background handoff (e.g. alignment → subtitle + Hi-Res) must
+        # not select a different step, even temporarily.
+        self.workflow_stepper.setCurrentModule(self._page_loader.target or self.active_module)
+        if not module:
+            bar.stop()
+            bar.hide()
+            return
+        bar.resize(self.page_stack.width(), bar.height())
+        bar.raise_()
+        bar.show()
+        bar.start()
+
+    def _page_load_error(self, error):
+        show_fluent_error(self, localized_processing_message(error))
+
+    def _can_prewarm(self, module, idle_seconds):
+        if not self.isVisible() or self._page_switch_anim is not None:
+            return False
+        # Avoid competing with playback, waveform editing and rendering.
+        if self.active_module == WORKFLOW_WAVEFORM_ALIGN:
+            if idle_seconds < 2 or self.audio_merge_page.playback_active():
+                return False
+            if self.align_page.preview_active() or self.audio_separation_page.is_busy():
+                return False
+        elif self.active_module == WORKFLOW_LYRICS_TIMING:
+            service = getattr(self.lyrics_timing_page, "_timing_service", None)
+            if idle_seconds < 2 or (service is not None and service.is_playing()):
+                return False
+        elif self.active_module in (WORKFLOW_SUBTITLE_RENDER, WORKFLOW_BILIBILI_PUBLISH):
+            return False
+        # SUG exposes one synchronous embedding operation. Allow it only
+        # after sustained idle or when explicitly requested.
+        return idle_seconds >= (2.5 if module == WORKFLOW_LYRICS_TIMING else 0.8)
+
+    def _build_lyrics_page(self):
+        self._report_startup(50, "正在加载歌词检索模块")
+        yield
+        self.lyrics_page = LyricsSearchPage(host=self, parent=self.page_stack)
+        if self._settings_loaded:
+            self.lyrics_page.restore_preferences()
+        self._install_page(WORKFLOW_LYRICS_SEARCH, self.lyrics_page)
+
+    def _build_hires_page(self):
+        self._report_startup(88, "正在加载 Hi-Res 混流模块")
+        yield
+        self.hires_page = HiResPage(host=self, parent=self.page_stack)
+        if self._settings_loaded:
+            self.hires_page.set_ffmpeg_dir_text(self.ffmpeg_dir_text)
+        self._install_page(WORKFLOW_HIRES_MIX, self.hires_page)
+
+    def _build_audio_page(self):
         self._report_startup(42, "正在加载波形对齐模块")
         self.align_page = AlignmentPage(host=self, parent=self.page_stack)
+        if self._settings_loaded:
+            self.align_page.load_settings()
+            self.align_page.sync_shortcut_scope(False)
+        yield
         # 第 2 步「音视频处理」= Pivot 容器（波形对齐 / 音频分离），模块 ID 不变。
         from krok_helper.audio_processing import AudioProcessingPage, AudioSeparationPage
 
@@ -1098,6 +1240,7 @@ class KrokHelperQtApp(QMainWindow):
             parent=self.page_stack,
             workflow_context=self,
         )
+        yield
         from krok_helper.audio_processing.merge import MergePage
 
         self.audio_merge_page = MergePage(
@@ -1106,6 +1249,7 @@ class KrokHelperQtApp(QMainWindow):
             self._save_all_settings,
             parent=self.page_stack,
         )
+        yield
         self.audio_processing_page = AudioProcessingPage(
             self.align_page,
             self.audio_separation_page,
@@ -1113,31 +1257,67 @@ class KrokHelperQtApp(QMainWindow):
             parent=self.page_stack,
             merge_page=self.audio_merge_page,
         )
-        self._report_startup(50, "正在加载歌词检索模块")
-        self.lyrics_page = LyricsSearchPage(host=self, parent=self.page_stack)
-        self._sync_lyrics_timing_host_paths()
+        self._install_page(WORKFLOW_WAVEFORM_ALIGN, self.audio_processing_page)
+        if self._settings_loaded:
+            self._sync_workflow_shortcut_scope()
+
+    def _build_timing_page(self):
+        if self._page_loader is not None:
+            yield from self._page_loader.prepare(WORKFLOW_WAVEFORM_ALIGN)
         ensure_sug_src_path()
         apply_sug_compat_patches()
+        yield
         from strange_uta_game.frontend.main_window import MainWindow as LyricsTimingMainWindow
 
-        lyrics_timing_settings = KrokHelperSettingsBridge(self.settings, self._save_all_settings)
         from krok_helper.project_folder import lyrics_timing_dir_provider
-        self.lyrics_timing_settings_bridge = lyrics_timing_settings
         self._report_startup(54, "正在初始化 AI 打轴服务")
         self._ai_timing_host = self._build_ai_timing_host()
         self._sync_ai_separation_timeout()
+        yield
         self._report_startup(58, "正在加载歌词打轴模块")
         self.lyrics_timing_page = LyricsTimingMainWindow.for_embedding(
             parent=self.page_stack,
-            settings_provider=lyrics_timing_settings,
+            settings_provider=self.lyrics_timing_settings_bridge,
             ai_timing_host=self._ai_timing_host,
             host_dir_provider=lyrics_timing_dir_provider,
         )
+        self._timing_settings_primed = False
         self.project_folder.folder_switched.connect(self.lyrics_timing_page.notify_host_dirs_changed)
         if sys.platform == "darwin":
             from krok_helper.audio_processing.separation.studio_ai import install_editor_adapter
 
             install_editor_adapter(self.lyrics_timing_page.editorInterface)
+        try:
+            self.lyrics_timing_page.export_to_next_requested.connect(
+                self._export_lyrics_timing_to_next
+            )
+        except Exception:
+            logging.getLogger(__name__).warning(
+                "连接歌词打轴模块的下一步导出入口失败", exc_info=True
+            )
+        # Re-enable timeline zoom that SUG disables in embedded mode;
+        # the host does not provide a replacement zoom control.
+        try:
+            editor = self.lyrics_timing_page.editorInterface
+            timeline = getattr(editor, "timeline", None)
+            if timeline is not None and hasattr(timeline, "set_zoom_enabled"):
+                timeline.set_zoom_enabled(True)
+        except Exception:
+            pass
+        fit_embedded_editor_toolbar(self.lyrics_timing_page.editorInterface.toolbar)
+        transport = self.lyrics_timing_page.editorInterface.transport
+        preserve_transport_on_language_change(transport)
+        # The pinned transport forces monospace through local QSS, which wins
+        # over the application's font even when the user selects a family.
+        transport.lbl_time.setStyleSheet("font-size: 12px;")
+        workbench_ui_fonts().bind_fixed(transport.lbl_time)
+        # The pinned SUG exposes its ProjectStore on the editor window. A title
+        # change is a notification only; the translated title is never parsed.
+        self.lyrics_timing_page.windowTitleChanged.connect(self._refresh_timing_step_status)
+
+        self._install_page(WORKFLOW_LYRICS_TIMING, self.lyrics_timing_page)
+
+    def _register_fonts(self):
         # Qt 6 的 Windows 字体库只登记「当前 locale + en-US」名字的族：名字表里
         # 只有 ja-JP 等其它 locale 的字体（典型是旧日文字体）整族不可见，字体
         # 列表、CPU 与 GPU 都会静默回退。这里把它们补注册成应用字体——注册后
@@ -1168,35 +1348,9 @@ class KrokHelperQtApp(QMainWindow):
             sug_font_cache.prewarm_async()
         except Exception:
             logging.getLogger(__name__).warning("SUG 字体缓存预热调度失败", exc_info=True)
-        try:
-            self.lyrics_timing_page.export_to_next_requested.connect(
-                self._export_lyrics_timing_to_next
-            )
-        except Exception:
-            logging.getLogger(__name__).warning(
-                "连接歌词打轴模块的下一步导出入口失败", exc_info=True
-            )
-        # Re-enable timeline zoom that SUG disables in embedded mode;
-        # the host does not provide a replacement zoom control.
-        try:
-            editor = self.lyrics_timing_page.editorInterface
-            timeline = getattr(editor, "timeline", None)
-            if timeline is not None and hasattr(timeline, "set_zoom_enabled"):
-                timeline.set_zoom_enabled(True)
-        except Exception:
-            pass
-        fit_embedded_editor_toolbar(self.lyrics_timing_page.editorInterface.toolbar)
-        transport = self.lyrics_timing_page.editorInterface.transport
-        preserve_transport_on_language_change(transport)
-        # The pinned transport forces monospace through local QSS, which wins
-        # over the application's font even when the user selects a family.
-        transport.lbl_time.setStyleSheet("font-size: 12px;")
-        workbench_ui_fonts().bind_fixed(transport.lbl_time)
-        # The pinned SUG exposes its ProjectStore on the editor window. A title
-        # change is a notification only; the translated title is never parsed.
-        self.lyrics_timing_page.windowTitleChanged.connect(self._refresh_timing_step_status)
 
-        from krok_helper.subtitle_render import create_embedded_subtitle_render
+    def _build_subtitle_page(self):
+        from krok_helper.subtitle_render import prepare_embedded_subtitle_render
         from krok_helper.subtitle_render.settings.bridge import (
             KrokHelperSubtitleRenderSettingsBridge,
         )
@@ -1210,22 +1364,25 @@ class KrokHelperQtApp(QMainWindow):
             from krok_helper.subtitle_render.n3.font_catalog import n3_font_families
 
             # Registration must finish first: fontDatabaseChanged invalidates
-            # these caches. Keep Qt font work on the GUI thread, yielding to
-            # the splash between preparation steps rather than on first open.
+            # these caches. Keep all Qt font work on the GUI thread.
             n3_font_families()
             for _ in iter_prepare_fonts(None, Style(), []):
                 self._report_startup(66, "正在预热字幕字体")
+                yield
         except Exception:
             logging.getLogger(__name__).warning("启动字体预热失败", exc_info=True)
         self._report_startup(70, "正在加载字幕渲染模块")
         self.subtitle_render_settings_bridge = KrokHelperSubtitleRenderSettingsBridge(
             self.settings, self._save_all_settings
         )
-        self.subtitle_render_page = create_embedded_subtitle_render(
+        language = self.settings.ui_language
+        self.subtitle_render_page = yield from prepare_embedded_subtitle_render(
             parent=self.page_stack,
             settings_provider=self.subtitle_render_settings_bridge,
             workflow_context=self,
         )
+        if language != self.settings.ui_language:
+            self.subtitle_render_page.retranslate_ui()
         try:
             self.subtitle_render_page.connect_project_state_changed(
                 self._on_subtitle_project_state_changed
@@ -1235,39 +1392,23 @@ class KrokHelperQtApp(QMainWindow):
             )
         except Exception:
             pass
-        self._report_startup(88, "正在加载 Hi-Res 混流模块")
-        self.hires_page = HiResPage(host=self, parent=self.page_stack)
-        self.publish_page = BilibiliPublishPage(host=self, parent=self.page_stack)
-        # 第 7 步隐藏时不随第 1 步换号去重载账号、重启上传；记下来，重新显示时再补。
-        self._publish_account_change_pending = False
-        self.video_download_page.bilibiliAccountChanged.connect(self._forward_download_account_change)
-        self.module_pages = {
-            WORKFLOW_VIDEO_DOWNLOAD: self.video_download_page,
-            WORKFLOW_WAVEFORM_ALIGN: self.audio_processing_page,
-            WORKFLOW_LYRICS_SEARCH: self.lyrics_page,
-            WORKFLOW_LYRICS_TIMING: self.lyrics_timing_page,
-            WORKFLOW_SUBTITLE_RENDER: self.subtitle_render_page,
-            WORKFLOW_HIRES_MIX: self.hires_page,
-            WORKFLOW_BILIBILI_PUBLISH: self.publish_page,
-        }
-        self._report_startup(92, "正在组装工作流页面")
-        self.page_stack.addWidget(self.video_download_page)
-        self.page_stack.addWidget(self.audio_processing_page)
-        self.page_stack.addWidget(self.lyrics_page)
-        self.page_stack.addWidget(self.lyrics_timing_page)
-        self.page_stack.addWidget(self.subtitle_render_page)
-        self.page_stack.addWidget(self.hires_page)
-        self.page_stack.addWidget(self.publish_page)
+        self._install_page(WORKFLOW_SUBTITLE_RENDER, self.subtitle_render_page)
 
-        self.statusBar().hide()
-        self._apply_workflow_compact(bool(self.settings.workflow_compact))
-        self._show_module(WORKFLOW_VIDEO_DOWNLOAD)
+    def _build_publish_page(self):
+        yield
+        self.publish_page = BilibiliPublishPage(host=self, parent=self.page_stack)
+        self._install_page(WORKFLOW_BILIBILI_PUBLISH, self.publish_page)
 
     def _show_module(self, module_id: str) -> None:
-        if module_id not in self.module_pages:
-            return
         if module_id == WORKFLOW_BILIBILI_PUBLISH and not self.is_publish_module_visible():
             return
+        loader = getattr(self, "_page_loader", None)
+        if module_id not in self.module_pages:
+            if loader is not None and module_id in loader.builders:
+                loader.navigate(module_id)
+            return
+        if loader is not None and loader.target is not None:
+            loader.navigate(None)
         previous_module = self.active_module
         module_changed = previous_module != module_id
         if module_changed and previous_module == WORKFLOW_LYRICS_TIMING:
@@ -1477,12 +1618,20 @@ class KrokHelperQtApp(QMainWindow):
         self.workflow_stepper.setStepVisible(WORKFLOW_BILIBILI_PUBLISH, visible)
         if not visible and self.active_module == WORKFLOW_BILIBILI_PUBLISH:
             self._show_module(WORKFLOW_HIRES_MIX)
-        if visible and self._publish_account_change_pending:
+        loader = getattr(self, "_page_loader", None)
+        if loader is not None:
+            if visible:
+                loader.start()
+            elif loader.target == WORKFLOW_BILIBILI_PUBLISH:
+                loader.navigate(None)
+        if visible and self._publish_account_change_pending and hasattr(self, "publish_page"):
             self._publish_account_change_pending = False
             self.publish_page.on_download_account_changed()
 
     def _forward_download_account_change(self) -> None:
         """第 1 步登录/退出 B 站：第 7 步显示时照常转告，隐藏时只记一笔。"""
+        if not hasattr(self, "publish_page"):
+            return  # A later constructor reads the current account directly.
         if self.is_publish_module_visible():
             self.publish_page.on_download_account_changed()
         else:
@@ -1492,6 +1641,9 @@ class KrokHelperQtApp(QMainWindow):
         """第 6 步混流好的成片放进第 7 步投稿（按顺序替换为分P，已填的投稿信息保留），并切到第 7 步。"""
         if not self.is_publish_module_visible():
             return 0
+        loader = getattr(self, "_page_loader", None)
+        if loader is not None:
+            loader.ensure(WORKFLOW_BILIBILI_PUBLISH)
         if self.publish_page.is_busy():
             show_fluent_info(
                 self,
@@ -1551,7 +1703,8 @@ class KrokHelperQtApp(QMainWindow):
 
         timing_page = getattr(self, "lyrics_timing_page", None)
         render_page = getattr(self, "subtitle_render_page", None)
-        if timing_page is None or render_page is None:
+        loader = getattr(self, "_page_loader", None)
+        if timing_page is None or (render_page is None and loader is None):
             show_fluent_warning(
                 self, _shell_text("下一步模块尚未准备好，请稍后重试。"), title=_shell_text("无法进入下一步"),
             )
@@ -1605,6 +1758,10 @@ class KrokHelperQtApp(QMainWindow):
             )
             return
 
+        if render_page is None:
+            # Recheck the saved project on completion in case the user edited it.
+            loader.request(WORKFLOW_SUBTITLE_RENDER, self._export_lyrics_timing_to_next)
+            return
         disposition = self._resolve_workflow_subtitle_disposition(
             render_page, source_path
         )
@@ -1790,6 +1947,8 @@ class KrokHelperQtApp(QMainWindow):
         return started
 
     def _refresh_timing_step_status(self) -> None:
+        if not hasattr(self, "lyrics_timing_page"):
+            return
         store = self.lyrics_timing_page._store
         if store.project is None:
             self.workflow_stepper.setStepStatus(WORKFLOW_LYRICS_TIMING, None)
@@ -1833,6 +1992,10 @@ class KrokHelperQtApp(QMainWindow):
             return
 
         lyrics_timing_page = getattr(self, "lyrics_timing_page", None)
+        loader = getattr(self, "_page_loader", None)
+        if lyrics_timing_page is None and loader is not None:
+            loader.request(WORKFLOW_LYRICS_TIMING, lambda: self.open_lyrics_timing_project(project_path))
+            return
         if lyrics_timing_page is None or not hasattr(lyrics_timing_page, "open_initial_project"):
             show_fluent_error(self, _shell_text("打轴模块尚未准备好，无法打开 .sug 项目。"))
             return
@@ -1850,6 +2013,10 @@ class KrokHelperQtApp(QMainWindow):
             return
 
         subtitle_render_page = getattr(self, "subtitle_render_page", None)
+        loader = getattr(self, "_page_loader", None)
+        if subtitle_render_page is None and loader is not None:
+            loader.request(WORKFLOW_SUBTITLE_RENDER, lambda: self.open_subtitle_render_project(project_path))
+            return
         if subtitle_render_page is None or not hasattr(
             subtitle_render_page, "open_initial_project"
         ):
@@ -1889,7 +2056,9 @@ class KrokHelperQtApp(QMainWindow):
             )
             return
 
-        projects = (self.lyrics_timing_page, self.subtitle_render_page)
+        timing = getattr(self, "lyrics_timing_page", None)
+        subtitle = getattr(self, "subtitle_render_page", None)
+        projects = tuple(page for page in (timing, subtitle) if page is not None)
         try:
             has_unsaved = any(page.has_unsaved_changes() for page in projects)
         except Exception:
@@ -1923,24 +2092,23 @@ class KrokHelperQtApp(QMainWindow):
         try:
             # Project resets come first: ordinary pages must stay intact if a
             # project could not be replaced after the save/discard decision.
-            if not self.subtitle_render_page.reset_workflow_state():
+            if subtitle is not None and not subtitle.reset_workflow_state():
                 raise RuntimeError("Yurika did not create a new project")
-            editor = self.lyrics_timing_page.editorInterface
-            store = self.lyrics_timing_page._store
-            previous_project = store.project
-            editor._on_new_project()
-            if store.project is previous_project:
-                raise RuntimeError("SUG did not create a new project")
-            self.lyrics_timing_page.switchTo(editor)
-            for page in (
-                self.video_download_page,
-                self.align_page,
-                self.audio_separation_page,
-                self.audio_merge_page,
-                self.lyrics_page,
-                self.hires_page,
+            if timing is not None:
+                editor = timing.editorInterface
+                store = timing._store
+                previous_project = store.project
+                editor._on_new_project()
+                if store.project is previous_project:
+                    raise RuntimeError("SUG did not create a new project")
+                timing.switchTo(editor)
+            for name in (
+                "video_download_page", "align_page", "audio_separation_page",
+                "audio_merge_page", "lyrics_page", "hires_page",
             ):
-                page.reset_workflow_state()
+                page = getattr(self, name, None)
+                if page is not None:
+                    page.reset_workflow_state()
             # 新的一轮不再沿用上一首的作品文件夹；文件夹里的文件原样保留。
             current_project_folder().clear()
             self._show_module(WORKFLOW_VIDEO_DOWNLOAD)
@@ -1977,7 +2145,12 @@ class KrokHelperQtApp(QMainWindow):
         self.settings.ui_font_family = family
         # Update only SUG's interface preference. Reloading its settings here
         # would discard edits pending in an open SUG settings panel.
-        timing_settings = self.lyrics_timing_page.settingInterface.get_settings()
+        if hasattr(self, "lyrics_timing_page"):
+            timing_settings = self.lyrics_timing_page.settingInterface.get_settings()
+        else:
+            from strange_uta_game.frontend.settings.app_settings import AppSettings as TimingSettings
+            timing_settings = TimingSettings(provider=self.lyrics_timing_settings_bridge)
+            self._timing_settings_primed = True
         timing_settings.set("ui.interface_font", family)
         self._settings_dialogs.ui_font_family_changed.emit(family)
         try:
@@ -2020,13 +2193,16 @@ class KrokHelperQtApp(QMainWindow):
         self._refresh_workflow_tool_labels()
         self.workflow_stepper.retranslate_ui()
         self._refresh_timing_step_status()
-        self._on_subtitle_project_state_changed(self.subtitle_render_page.project_state())
-        for page in (
-            self.video_download_page, self.audio_processing_page, self.align_page,
-            self.audio_separation_page, self.audio_merge_page, self.lyrics_page,
-            self.subtitle_render_page, self.hires_page, self.publish_page,
+        if hasattr(self, "subtitle_render_page"):
+            self._on_subtitle_project_state_changed(self.subtitle_render_page.project_state())
+        for name in (
+            "video_download_page", "audio_processing_page", "align_page",
+            "audio_separation_page", "audio_merge_page", "lyrics_page",
+            "subtitle_render_page", "hires_page", "publish_page",
         ):
-            page.retranslate_ui()
+            page = getattr(self, name, None)
+            if page is not None:
+                page.retranslate_ui()
         self._settings_dialogs.retranslate_ui()
 
     def _resume_language_change(self, _result: int) -> None:
@@ -2162,10 +2338,12 @@ class KrokHelperQtApp(QMainWindow):
         if (
             watched is getattr(self, "page_stack", None)
             and event.type() == QEvent.Type.Resize
-            and getattr(self, "_page_switch_anim", None) is not None
         ):
-            # 快照是按旧尺寸拍的，拉伸后继续播只会拉花，直接收尾露出真实页面
-            self._end_page_transition()
+            if getattr(self, "_page_switch_anim", None) is not None:
+                self._end_page_transition()
+            bar = getattr(self, "_loading_bar", None)
+            if bar is not None:
+                bar.resize(event.size().width(), bar.height())
         return super().eventFilter(watched, event)
 
 
@@ -2353,17 +2531,24 @@ class KrokHelperQtApp(QMainWindow):
             # 未命名项目取消了「保存」对话框，或当前已有保存任务在进行中。
             disconnect_callbacks()
 
-    def _import_current_lyrics_to_timing(self) -> None:
+    def _import_current_lyrics_to_timing(self, lyrics_text: str | None = None) -> None:
         """把歌词检索页选中的那条交给第 4 步打轴。
 
         "有没有可导入的歌词"由检索页自己判断（它持有候选与预览）；若打轴
         模块当前已有数据，先由用户选择「保存后新建项目 / 直接覆盖 / 取消」，
         避免静默覆写已有打轴进度。
         """
-        lyrics_text = self.lyrics_page.current_lyrics_for_timing()
+        if lyrics_text is None:
+            lyrics_text = self.lyrics_page.current_lyrics_for_timing()
         if lyrics_text is None:
             return
         lyrics_timing_page = getattr(self, "lyrics_timing_page", None)
+        loader = getattr(self, "_page_loader", None)
+        if lyrics_timing_page is None and loader is not None:
+            loader.request(
+                WORKFLOW_LYRICS_TIMING, lambda: self._import_current_lyrics_to_timing(lyrics_text)
+            )
+            return
         if lyrics_timing_page is None or not hasattr(lyrics_timing_page, "import_lyrics_from_text"):
             show_fluent_error(self, _shell_text("打轴模块尚未准备好，无法导入歌词。"))
             return
@@ -2484,6 +2669,16 @@ class KrokHelperQtApp(QMainWindow):
         再弹出"是否恢复"对话框。用户拒绝时停留在该模块，由用户自行返回。
         """
         page = getattr(self, "lyrics_timing_page", None)
+        loader = getattr(self, "_page_loader", None)
+        if page is None and loader is not None and not loader.closed:
+            try:
+                pending = may_have_timing_recovery(self.settings.lyrics_timing)
+            except Exception:
+                logging.getLogger(__name__).warning("检查恢复目录失败", exc_info=True)
+                pending = True
+            if pending:
+                loader.request(WORKFLOW_LYRICS_TIMING, self._check_lyrics_timing_crash_recovery)
+            return
         if page is None or not hasattr(page, "check_crash_recovery"):
             return
         try:
@@ -2504,6 +2699,20 @@ class KrokHelperQtApp(QMainWindow):
     def _check_subtitle_render_crash_recovery(self) -> None:
         """Let the embedded subtitle module handle pending recovery snapshots."""
         page = getattr(self, "subtitle_render_page", None)
+        loader = getattr(self, "_page_loader", None)
+        if page is None and loader is not None and not loader.closed:
+            try:
+                root = get_settings_path().parent / "subtitle_render_recovery"
+                if not root.is_dir():
+                    return
+                from krok_helper.subtitle_render.project.recovery import ProjectRecoveryPolicy
+                pending = ProjectRecoveryPolicy(root).scan().requires_attention
+            except Exception:
+                logging.getLogger(__name__).warning("检查恢复目录失败", exc_info=True)
+                pending = True
+            if pending:
+                loader.request(WORKFLOW_SUBTITLE_RENDER, self._check_subtitle_render_crash_recovery)
+            return
         if page is None or not hasattr(page, "check_crash_recovery"):
             return
         try:
@@ -2587,12 +2796,18 @@ class KrokHelperQtApp(QMainWindow):
         timing_page = getattr(self, "lyrics_timing_page", None)
         setting_interface = getattr(timing_page, "settingInterface", None)
         settings = setting_interface.get_settings() if setting_interface is not None else None
+        if settings is None and getattr(self, "_timing_settings_primed", False):
+            from strange_uta_game.frontend.settings.app_settings import AppSettings as TimingSettings
+            settings = TimingSettings(provider=bridge)
         if settings is not None:
             settings.reload()
 
     def _reload_lyrics_timing_settings(self) -> bool:
         """Reload imported SUG data without rebuilding the embedded timing page."""
         timing_page = getattr(self, "lyrics_timing_page", None)
+        if timing_page is None and getattr(self, "_page_loader", None) is not None:
+            self._sync_lyrics_timing_host_paths()
+            return True
         setting_interface = getattr(timing_page, "settingInterface", None)
         reload_from_disk = getattr(setting_interface, "reload_from_disk", None)
         store = getattr(timing_page, "_store", None)
@@ -3055,6 +3270,9 @@ class KrokHelperQtApp(QMainWindow):
         delivers ``closeEvent`` to them, so their own teardown hooks must be called
         from the host or live QThreads/QMediaPlayers get destroyed while running.
         """
+        loader = getattr(self, "_page_loader", None)
+        if loader is not None:
+            loader.stop()
         download_page = getattr(self, "video_download_page", None)
         shutdown_login = getattr(download_page, "shutdown_login", None)
         if callable(shutdown_login):
@@ -3423,7 +3641,7 @@ def launch_qt_app() -> int:
         sys.platform == "darwin" and getattr(sys, "frozen", False)
     ):
         app.setWindowIcon(app_icon)
-    window = KrokHelperQtApp()
+    window = KrokHelperQtApp(defer_pages=True)
     window.show()
     exit_code = app.exec()
     window.deleteLater()
