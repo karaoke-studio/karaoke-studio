@@ -36,6 +36,7 @@ from krok_helper.logging_config import (
     _redact_sensitive_text,
     get_active_log_dir,
     get_session_id,
+    redact_local_paths,
 )
 
 __all__ = ["UiWatchdog", "install_ui_watchdog"]
@@ -194,7 +195,14 @@ class UiWatchdog:
                     f"session={get_session_id()} version={APP_VERSION} pid={os.getpid()}\n"
                 )
                 handle.write(f"heartbeat_age={age:.1f}s\n")
-                handle.write(f"cwd={Path.cwd()}\nexecutable={sys.executable}\n")
+                # 快照会随诊断包外发；本机路径与凭据都要和主日志同口径处理。
+                handle.write(
+                    "cwd="
+                    + _redact_sensitive_text(redact_local_paths(str(Path.cwd())))
+                    + "\nexecutable="
+                    + _redact_sensitive_text(redact_local_paths(sys.executable))
+                    + "\n"
+                )
                 handle.write("--- recent log records ---\n")
                 with self._lock:
                     crumbs = list(self._crumbs)

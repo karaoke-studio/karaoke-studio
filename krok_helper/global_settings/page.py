@@ -432,10 +432,25 @@ class SettingsDialogs(QObject):
                 )
             return
         if show_message:
-            show_fluent_info(
-                self._parent,
-                _t("诊断包已生成：{path}", path=path),
-            )
+            problems = len(getattr(result, "errors", ()) or ())
+            shorts = len(getattr(result, "notes", ()) or ())
+            if problems or shorts:
+                # A bundle can succeed while individual files were missing,
+                # truncated or empty; say so instead of a bare "created".
+                show_fluent_info(
+                    self._parent,
+                    _t(
+                        "诊断包已生成：{path}\n收集问题 {errors} 条、缺失或截断 {notes} 条，详见 collection-errors.txt。",
+                        path=path,
+                        errors=problems,
+                        notes=shorts,
+                    ),
+                )
+            else:
+                show_fluent_info(
+                    self._parent,
+                    _t("诊断包已生成：{path}", path=path),
+                )
         QDesktopServices.openUrl(QUrl.fromLocalFile(str(Path(path).parent)))
 
     def _on_diagnostics_bundle_failed(self, message: str) -> None:
@@ -1175,11 +1190,7 @@ class SettingsDialogs(QObject):
         )
         about_group.addSettingCard(bundle_card)
 
-        def _screen_snapshot() -> dict:
-            app = QApplication.instance()
-            screen = app.primaryScreen() if app is not None else None
-            if screen is None:
-                return {}
+        def _screen_entry(screen) -> dict:
             geometry = screen.geometry()
             return {
                 "name": screen.name(),
@@ -1187,6 +1198,18 @@ class SettingsDialogs(QObject):
                 "device_pixel_ratio": screen.devicePixelRatio(),
                 "logical_dpi": screen.logicalDotsPerInch(),
             }
+
+        def _screen_snapshot() -> dict:
+            app = QApplication.instance()
+            screens = list(app.screens()) if app is not None else []
+            primary = app.primaryScreen() if app is not None else None
+            if primary is None and not screens:
+                return {}
+            snapshot = _screen_entry(primary) if primary is not None else {}
+            # DPI 不一致（虚拟机显卡、扩展屏、缩放 125%/150%）会改变预览与
+            # 导出的像素对齐；只记主屏会漏掉这类现场。
+            snapshot["screens"] = [_screen_entry(item) for item in screens]
+            return snapshot
 
         def generate_diagnostics_bundle() -> None:
             from krok_helper.background import BackgroundTask
