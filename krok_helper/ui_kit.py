@@ -64,6 +64,7 @@ __all__ = [
     "apply_safe_label_metrics",
     "CardWidget",
     "StyledComboBox",
+    "select_color",
     "WhiteComboBoxMenu",
     "build_lyrics_ui_font",
     "combo_box_view_qss",
@@ -87,6 +88,18 @@ DEFAULT_UI_FONT_FAMILIES = [
     "Meiryo",
     "PingFang SC",
 ]
+
+
+def select_color(current: QColor, parent: QWidget, title: str, *, rgb_only: bool = False) -> QColor:
+    """Open the shared Fluent picker. Cancel returns an invalid QColor.
+
+    Use rgb_only for opaque sRGB settings. The full editor also supports
+    transparency and linear color values. Both share swatches and history.
+    """
+    # The picker uses ui_kit fonts. Load it only when needed by the caller.
+    from .subtitle_render.frontend.properties.color_controls import _select_color
+
+    return _select_color(current, parent, title, rgb_only=rgb_only)
 
 
 def configure_korean_font_fallback() -> bool:

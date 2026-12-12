@@ -1037,9 +1037,10 @@ class _ProColorChannels(QWidget):
         mode_row.addWidget(caption(CaptionLabel("数值表示", self)))
         self._numeric_mode_switch = WorkspaceSwitcher(self)
         bind(self._numeric_mode_switch.setAccessibleName, "调色器数值范围")
-        bind(self._numeric_mode_switch.setToolTip, "常规和归一化使用 sRGB；UE 线性使用线性 RGB，RGB 与 V 可超过 1，H 使用角度")
         for mode, label in (("standard", "常规"), ("normalized", "归一化"), ("linear", "UE 线性")):
             button = self._numeric_mode_switch.addItem(mode, label)
+            if mode == "linear":
+                self._linear_button = button
             bind(button.setText, label)
             bind(button.setAccessibleName, label)
         self._numeric_mode_switch.currentItemChanged.connect(self.numericModeChanged.emit)
@@ -1051,7 +1052,8 @@ class _ProColorChannels(QWidget):
         for index, (channel, label, maximum, decimals) in enumerate(self._SPECS):
             row = QHBoxLayout()
             row.setSpacing(4)
-            row.addWidget(CaptionLabel(label, self))
+            channel_label = CaptionLabel(label, self)
+            row.addWidget(channel_label)
             slider = ColorChannelSlider(channel, self)
             slider.setMinimumWidth(40)
             spin = _ChannelSpinBox(self)
@@ -1070,8 +1072,18 @@ class _ProColorChannels(QWidget):
             row.addWidget(spin)
             layout.addLayout(row, index if index < 4 else index - 4, 0 if index < 4 else 1)
             self.sliders[channel], self.spins[channel] = slider, spin
+            if channel == "pro_alpha":
+                self._alpha_widgets = (channel_label, slider, spin)
         layout.setColumnStretch(0, 1)
         layout.setColumnStretch(1, 1)
+
+    def set_rgb_only(self, rgb_only: bool) -> None:
+        for widget in (*self._alpha_widgets, self._linear_button):
+            widget.setVisible(not rgb_only)
+        if rgb_only:
+            bind(self._numeric_mode_switch.setToolTip, "常规和归一化均使用 sRGB")
+        else:
+            bind(self._numeric_mode_switch.setToolTip, "常规和归一化使用 sRGB；UE 线性使用线性 RGB，RGB 与 V 可超过 1，H 使用角度")
 
     def set_numeric_mode(self, mode: str) -> None:
         self._numeric_mode = mode
@@ -1155,7 +1167,7 @@ class _ColorDialog(FramelessDialog):
         if event.type() == QEvent.Type.LanguageChange:
             refresh_bound_text(self)
 
-    def __init__(self, current: QColor, parent: Optional[QWidget] = None) -> None:
+    def __init__(self, current: QColor, parent: Optional[QWidget] = None, *, rgb_only: bool = False) -> None:
         super().__init__(parent)
         self.setTitleBar(FluentTitleBar(self))
         self.titleBar.setFixedHeight(36)
@@ -1236,12 +1248,10 @@ class _ColorDialog(FramelessDialog):
         self._hex_edit = FluentLineEdit(self)
         self._hex_edit.setMaxLength(9)
         bind(self._hex_edit.setAccessibleName, "十六进制色号")
-        self._hex_edit.setPlaceholderText("#RRGGBB / #AARRGGBB")
-        bind(self._hex_edit.setToolTip, "支持 RGB / ARGB 色号；8 位格式的前两位为 Alpha")
         self._hex_edit.textEdited.connect(self._edit_hex)
         self._hex_edit.editingFinished.connect(self._finish_hex)
         hex_row.addWidget(self._hex_edit, 1)
-        self._hex_hint = caption(CaptionLabel("请输入有效色号：#RRGGBB 或 #AARRGGBB", self))
+        self._hex_hint = CaptionLabel("", self)
         self._hex_hint.hide()
         body.addLayout(left, 1)
 
@@ -1263,7 +1273,7 @@ class _ColorDialog(FramelessDialog):
         self._original_swatch.clicked.connect(lambda: self.set_color_value(self._original_value))
         right.addWidget(caption(CaptionLabel("最近使用", self)))
         self._recent_list = _RecentColorList(self)
-        self._recent_list.valuePicked.connect(self.set_color_value)
+        self._recent_list.valuePicked.connect(self._pick_swatch)
         self._recent_list.valueDropped.connect(lambda value: self._record_dropped_color(editing_color(value)))
         right.addWidget(self._recent_list, 1)
         self._custom_caption = caption(CaptionLabel("自定义颜色", self))
@@ -1271,7 +1281,7 @@ class _ColorDialog(FramelessDialog):
         right.addSpacing(4)
         right.addWidget(self._custom_caption)
         self._custom_grid = _CustomColorGrid(self)
-        self._custom_grid.valuePicked.connect(self.set_color_value)
+        self._custom_grid.valuePicked.connect(self._pick_swatch)
         self._custom_grid.saveRequested.connect(self._save_custom_color)
         self._custom_grid.replaceRequested.connect(self._save_custom_color)
         self._custom_grid.removeRequested.connect(self._remove_custom_color)
@@ -1314,7 +1324,7 @@ class _ColorDialog(FramelessDialog):
         root.addWidget(self._hex_hint)
 
         footer = QHBoxLayout()
-        self._screen_button = FluentPushButton(_eyedropper_icon(), "从屏幕取色", self)
+        self._screen_button = caption(FluentPushButton(_eyedropper_icon(), "从屏幕取色", self))
         self._screen_button.setAutoDefault(False)
         self._screen_button.clicked.connect(self._pick_screen_color)
         footer.addWidget(self._screen_button)
@@ -1333,9 +1343,7 @@ class _ColorDialog(FramelessDialog):
         footer.addWidget(self._ok_button)
         root.addLayout(footer)
         themed(self, self._theme_stylesheet)
-        self.set_initial_color(current)
-        self.set_recent_colors(recent_colors())
-        self.set_custom_colors(custom_colors())
+        self.set_initial_color(current, rgb_only=rgb_only)
         available = self.screen().availableGeometry().height() if self.screen() else 800
         self.resize(760, min(640, max(480, available - 60)))
 
@@ -1349,7 +1357,21 @@ class _ColorDialog(FramelessDialog):
     def current_color_value(self) -> str:
         return linear_color(self._linear) if self._linear is not None else _normalize_hex(self._current.name(QColor.NameFormat.HexArgb))
 
+    def _pick_swatch(self, value: str) -> None:
+        self.set_color_value(value)
+        if self._rgb_only:
+            # Delete/replace must target the clicked swatch, even if another
+            # entry has the same RGB and a different alpha or linear value.
+            original = editing_color(value)
+            self._recent_list.set_selected_color(original)
+            self._custom_grid.set_selected_color(original)
+
     def set_color_value(self, value: str) -> None:
+        if self._rgb_only:
+            # A saved RGBA/HDR swatch keeps its original storage value.
+            # Only its visible RGB is used for the current theme selection.
+            self.setCurrentColor(display_color(value))
+            return
         linear = linear_rgba(value)
         if linear is None:
             self.setCurrentColor(QColor(value))
@@ -1378,12 +1400,33 @@ class _ColorDialog(FramelessDialog):
         return (ColorSelection(self._selected, self._selected_value) if self._selected_value is not None
                 and self._selected_value.startswith('linear(') else QColor(self._selected))
 
-    def set_initial_color(self, color: QColor) -> None:
-        original = selected_color_value(color) if color.isValid() else '#FFFFFF'
-        self._restore_picker_mode()
-        self._restore_detail_mode()
-        self._restore_numeric_mode()
-        color = QColor(color) if color.isValid() else QColor("#FFFFFF")
+    def set_initial_color(self, color: QColor, *, rgb_only: bool = False) -> None:
+        self._rgb_only = rgb_only
+        self._pro_channels.set_rgb_only(rgb_only)
+        if rgb_only:
+            self._hex_edit.setPlaceholderText("#RRGGBB")
+            bind(self._hex_edit.setToolTip, "请输入 RGB 色号（#RGB 或 #RRGGBB）")
+            bind(self._hex_hint.setText, "请输入 RGB 色号（#RGB 或 #RRGGBB）")
+        else:
+            self._hex_edit.setPlaceholderText("#RRGGBB / #AARRGGBB")
+            bind(self._hex_edit.setToolTip, "支持 RGB / ARGB 色号；8 位格式的前两位为 Alpha")
+            bind(self._hex_hint.setText, "请输入有效色号：#RRGGBB 或 #AARRGGBB")
+        try:
+            snapshot = self._picker_settings.load()
+        except Exception:
+            logging.getLogger(__name__).warning("读取调色器设置失败", exc_info=True)
+            snapshot = {}
+        self._restore_picker_mode(snapshot)
+        self._restore_detail_mode(snapshot)
+        self._restore_numeric_mode(snapshot)
+        self.set_recent_colors(recent_colors(snapshot=snapshot))
+        self.set_custom_colors(custom_colors(snapshot=snapshot))
+        if not color.isValid():
+            color = QColor("#FFFFFF")
+        if rgb_only:
+            color = QColor(color)
+            color.setAlpha(255)
+        original = selected_color_value(color)
         self._selected = QColor()
         self._selected_value = None
         self._linear = None
@@ -1416,6 +1459,9 @@ class _ColorDialog(FramelessDialog):
     def _apply_color(self, color: QColor, *, preserve_linear=False) -> None:
         if not preserve_linear:
             self._linear = None
+        if self._rgb_only and color.alphaF() != 1.0:
+            color = QColor(color)
+            color.setAlpha(255)
         changed = color.getRgbF() != self._current.getRgbF()
         self._current = QColor(color)
         self._sync_controls()
@@ -1470,7 +1516,7 @@ class _ColorDialog(FramelessDialog):
     def _show_detail_mode(self, mode: str) -> None:
         self._pro_channels.setVisible(mode == "pro")
         self._value_slider.setVisible(mode != "pro")
-        self._alpha_slider.setVisible(mode != "pro")
+        self._alpha_slider.setVisible(mode != "pro" and not self._rgb_only)
         # History may scroll within the upper pane on shorter screens; it must
         # not establish the minimum height of the channel area below it.
         self._recent_list.setMinimumHeight(40 if mode == "pro" else 100)
@@ -1487,12 +1533,8 @@ class _ColorDialog(FramelessDialog):
         except Exception:
             logging.getLogger(__name__).warning("保存调色器功能模式失败", exc_info=True)
 
-    def _restore_detail_mode(self) -> None:
-        try:
-            mode = self._picker_settings.load().get("color_picker_detail_mode", "simple")
-        except Exception:
-            logging.getLogger(__name__).warning("读取调色器功能模式失败", exc_info=True)
-            mode = "simple"
+    def _restore_detail_mode(self, snapshot: dict) -> None:
+        mode = snapshot.get("color_picker_detail_mode", "simple")
         if mode not in ("simple", "pro"):
             mode = "simple"
         with QSignalBlocker(self._detail_mode_switch):
@@ -1566,27 +1608,24 @@ class _ColorDialog(FramelessDialog):
         self._ok_button.setEnabled(enabled)
         try:
             data = self._picker_settings.load()
-            data["color_picker_numeric_mode"] = mode
+            data[self._numeric_mode_key] = mode
             self._picker_settings.save(data)
         except Exception:
             logging.getLogger(__name__).warning("保存调色器数值范围失败", exc_info=True)
 
-    def _restore_numeric_mode(self) -> None:
-        try:
-            mode = self._picker_settings.load().get("color_picker_numeric_mode", "standard")
-        except Exception:
-            logging.getLogger(__name__).warning("读取调色器数值范围失败", exc_info=True)
-            mode = "standard"
-        if mode not in ("standard", "normalized", "linear"):
+    @property
+    def _numeric_mode_key(self) -> str:
+        # An sRGB session must never replace the editor's UE linear preference.
+        return "color_picker_rgb_numeric_mode" if self._rgb_only else "color_picker_numeric_mode"
+
+    def _restore_numeric_mode(self, snapshot: dict) -> None:
+        mode = snapshot.get(self._numeric_mode_key, "standard")
+        if mode not in ("standard", "normalized", "linear") or (self._rgb_only and mode == "linear"):
             mode = "standard"
         self._pro_channels.set_numeric_mode(mode)
 
-    def _restore_picker_mode(self) -> None:
-        try:
-            mode = self._picker_settings.load().get("color_picker_mode", "wheel")
-        except Exception:
-            logging.getLogger(__name__).warning("读取调色模式失败", exc_info=True)
-            mode = "wheel"
+    def _restore_picker_mode(self, snapshot: dict) -> None:
+        mode = snapshot.get("color_picker_mode", "wheel")
         if mode not in ("wheel", "palette"):
             mode = "wheel"
         with QSignalBlocker(self._picker_mode_switch):
@@ -1629,8 +1668,13 @@ class _ColorDialog(FramelessDialog):
         color.setAlpha(alpha)
         self._apply_color(color)
 
+    def _parse_hex(self, text: str) -> Optional[str]:
+        if self._rgb_only and len(text.strip().removeprefix("#")) not in (3, 6):
+            return None
+        return _parse_hex_color(text)
+
     def _edit_hex(self, text: str) -> None:
-        parsed = _parse_hex_color(text)
+        parsed = self._parse_hex(text)
         if parsed is None:
             self._hex_hint.show()
             self._ok_button.setEnabled(False)
@@ -1643,7 +1687,7 @@ class _ColorDialog(FramelessDialog):
         self._hex_edit.setCursorPosition(cursor)
 
     def _finish_hex(self) -> None:
-        if _parse_hex_color(self._hex_edit.text()) is not None:
+        if self._parse_hex(self._hex_edit.text()) is not None:
             self._sync_controls()
 
     def set_recent_colors(self, colors: list[QColor]) -> None:
@@ -1712,7 +1756,7 @@ class _ColorDialog(FramelessDialog):
         picker.start()
 
     def accept(self) -> None:
-        if _parse_hex_color(self._hex_edit.text()) is None:
+        if self._parse_hex(self._hex_edit.text()) is None:
             self._hex_edit.setFocus()
             return
         self._selected = self.currentColor()
@@ -1753,10 +1797,10 @@ _shared_color_dialog: Optional[_ColorDialog] = None
 _recent_color_store = RecentColorStore()
 
 
-def recent_colors() -> list[QColor]:
+def recent_colors(*, snapshot: dict | None = None) -> list[QColor]:
     """Shared user history, newest first, including alpha and across restarts."""
     try:
-        return [editing_color(color) for color in _recent_color_store.load()]
+        return [editing_color(color) for color in _recent_color_store.load(snapshot=snapshot)]
     except Exception:
         logging.getLogger(__name__).warning("读取最近颜色失败", exc_info=True)
         return []
@@ -1788,10 +1832,10 @@ def remove_recent_color(color: QColor) -> None:
 _custom_color_store = CustomColorStore()
 
 
-def custom_colors() -> list[Optional[str]]:
+def custom_colors(*, snapshot: dict | None = None) -> list[Optional[str]]:
     """User-saved slots (``None`` when empty), kept across projects and restarts."""
     try:
-        return _custom_color_store.load()
+        return _custom_color_store.load(snapshot=snapshot)
     except Exception:
         logging.getLogger(__name__).warning("读取自定义颜色失败", exc_info=True)
         return [None] * CUSTOM_COLOR_SLOTS
@@ -1816,12 +1860,6 @@ def remove_custom_color(index: int, value: str) -> None:
         _custom_color_store.remove(index, value)
     except Exception:
         logging.getLogger(__name__).warning("删除自定义颜色失败", exc_info=True)
-
-
-def _refresh_recent_colors(dialog: _ColorDialog) -> None:
-    """Refresh the dialog history and saved colors before opening."""
-    dialog.set_recent_colors(recent_colors())
-    dialog.set_custom_colors(custom_colors())
 
 
 def _alive_color_dialog() -> Optional[_ColorDialog]:
@@ -1876,7 +1914,7 @@ def _release_color_dialog_owner(dialog: _ColorDialog) -> None:
         pass
 
 
-def _select_color(current: QColor, parent: QWidget, title: str) -> QColor:
+def _select_color(current: QColor, parent: QWidget, title: str, *, rgb_only: bool = False) -> QColor:
     """Open the regular color dialog used by the palette action.
 
     The shared instance is re-owned and reset on every open, retaining
@@ -1884,20 +1922,32 @@ def _select_color(current: QColor, parent: QWidget, title: str) -> QColor:
     """
     global _shared_color_dialog
     dialog = _alive_color_dialog()
+    if dialog is not None and dialog.isVisible():
+        # The host remains interactive during exec(). A second request must
+        # not reset the active selection or move the dialog to a new owner.
+        dialog._ensure_active()
+        return QColor()
     if dialog is None:
-        dialog = _ColorDialog(current)
+        dialog = _ColorDialog(current, rgb_only=rgb_only)
         _shared_color_dialog = dialog
+    else:
+        dialog.set_initial_color(current, rgb_only=rgb_only)
+    bind(dialog.setWindowTitle, title)
     _adopt_color_dialog_owner(dialog, parent)
-    dialog.setWindowTitle(title)
-    dialog.set_initial_color(current)
+    owner = parent.window() if parent is not None else None
+    # Transient ownership only controls stacking. A modeless settings window
+    # can finish and delete its controls while the picker is still open.
+    if isinstance(owner, QDialog):
+        owner.finished.connect(dialog.reject)
     try:
-        _refresh_recent_colors(dialog)
         if dialog.exec() != QDialog.DialogCode.Accepted:
             return QColor()
         selected = dialog.selectedColor()
         dialog.remember_selected_color(selected)
         return selected
     finally:
+        if isinstance(owner, QDialog) and not sip.isdeleted(owner) and not sip.isdeleted(dialog):
+            owner.finished.disconnect(dialog.reject)
         _release_color_dialog_owner(dialog)
 
 

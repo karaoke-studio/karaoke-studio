@@ -879,6 +879,19 @@ def test_wheel_center_preserves_hue_and_drag_outside_clamps_to_rim(dialog):
     assert wheel.saturation == 1
 
 
+def test_odd_wheel_size_allows_mouse_to_reach_gray_and_red(qapp):
+    wheel = HueSaturationWheel()
+    wheel.resize(403, 401)
+    wheel.set_color(227.5, 0.7)
+    for y in (200, 201):
+        QTest.mouseClick(wheel, Qt.MouseButton.LeftButton, pos=QPoint(201, y))
+        assert wheel.saturation == 0
+        assert wheel.hue == 227.5
+    QTest.mouseClick(wheel, Qt.MouseButton.LeftButton, pos=QPoint(302, 201))
+    assert wheel.hue == 0
+    wheel.deleteLater()
+
+
 def test_wheel_corners_do_not_change_color_and_circle_stays_round(dialog, qapp):
     wheel = dialog._color_wheel
     before = rgba(dialog.currentColor())
@@ -1167,6 +1180,107 @@ def test_shared_dialog_accept_cancel_owner_and_original_reset(qapp, monkeypatch)
     finally:
         host.close()
         colors.clear_recent_colors()
+
+
+def test_theme_picker_and_subtitle_picker_share_window_but_keep_rgb_and_linear_separate(qapp, monkeypatch):
+    from krok_helper.ui_kit import select_color
+
+    host = QWidget()
+    store = SubtitleRenderSettingsStore()
+    hdr = "linear(2.0,0.25,0.0,0.5)"
+    store.save({"color_picker_numeric_mode": "linear", "color_picker_detail_mode": "pro",
+                "recent_colors": ["#80234567", "#FF234567"], "custom_colors": [hdr]})
+    colors.prewarm_color_dialog()
+    dialog = colors._shared_color_dialog
+    controls = dialog._pro_channels
+    reads = []
+    load = dialog._picker_settings.load
+    monkeypatch.setattr(dialog._picker_settings, "load", lambda: reads.append(True) or load())
+
+    def pick_rgb():
+        dialog.show()
+        qapp.processEvents()
+        assert len(reads) == 1
+        assert dialog.current_color_value() == "#112233"
+        assert controls._numeric_mode == "standard"
+        assert controls._linear_button.isHidden()
+        assert all(w.isHidden() for w in controls._alpha_widgets)
+        assert dialog._exposure_spin.isHidden() and dialog._linear_hint.isHidden()
+        controls._numeric_mode_switch.setCurrentItem("normalized")
+        dialog._detail_mode_switch.setCurrentItem("simple")
+        assert dialog._alpha_slider.isHidden() and dialog._value_slider.isVisible()
+        dialog._detail_mode_switch.setCurrentItem("pro")
+        for invalid in ("#8123", "#80112233"):
+            dialog._hex_edit.setText(invalid)
+            dialog._edit_hex(invalid)
+            assert not dialog._ok_button.isEnabled()
+        dialog._edit_hex("#abc")
+        assert dialog.current_color_value() == "#AABBCC"
+        dialog._recent_list.tiles[0].click()
+        assert dialog.current_color_value() == "#234567"
+        assert rgba(dialog._recent_list.selected_color) == "#80234567"
+        dialog._custom_grid.tiles[0].click()
+        assert dialog.currentColor().name() == colors.display_color(hdr).name()
+        assert dialog.currentColor().alpha() == 255
+        assert dialog._linear is None
+        dialog.accept()
+        return dialog.result()
+
+    monkeypatch.setattr(dialog, "exec", pick_rgb)
+    picked = select_color(QColor("#33112233"), host, "自选颜色", rgb_only=True)
+    assert picked.alpha() == 255
+    assert colors.selected_color_value(picked).startswith("#ff")
+    saved = store.load()
+    assert saved["color_picker_numeric_mode"] == "linear"
+    assert saved["color_picker_rgb_numeric_mode"] == "normalized"
+    assert saved["custom_colors"] == [hdr]
+    assert "#80234567" in saved["recent_colors"]
+
+    def pick_subtitle():
+        dialog.show()
+        qapp.processEvents()
+        assert controls._numeric_mode == "linear"
+        assert controls._linear_button.isVisible()
+        assert all(w.isVisible() for w in controls._alpha_widgets)
+        assert dialog._exposure_spin.isVisible()
+        assert dialog.current_color_value() == hdr
+        dialog._detail_mode_switch.setCurrentItem("simple")
+        assert dialog._alpha_slider.isVisible()
+        dialog.accept()
+        return dialog.result()
+
+    monkeypatch.setattr(dialog, "exec", pick_subtitle)
+    selected = colors._select_color(colors.editing_color(hdr), host, "选择颜色")
+    assert colors.selected_color_value(selected) == hdr
+    assert dialog.windowHandle().transientParent() is None
+    host.close()
+
+
+def test_picker_keeps_active_edit_and_cancels_when_settings_close(qapp):
+    from krok_helper.ui_kit import select_color
+
+    owner = QDialog()
+    owner.show()
+    second = QWidget()
+    colors.prewarm_color_dialog()
+    picker = colors._shared_color_dialog
+    observed = []
+
+    def edit():
+        picker.setCurrentColor(QColor("#13579b"))
+        nested = select_color(QColor("#80ffffff"), second, "选择颜色")
+        observed.append((nested.isValid(), picker.current_color_value(), picker.windowTitle(),
+                         picker.windowHandle().transientParent() == owner.windowHandle()))
+        owner.close()
+        if picker.isVisible():
+            picker.accept()
+
+    QTimer.singleShot(50, edit)
+    result = select_color(QColor("#123456"), owner, "自选颜色", rgb_only=True)
+    assert observed == [(False, "#13579B", "自选颜色", True)]
+    assert not result.isValid()
+    assert picker.windowHandle().transientParent() is None
+    second.close()
 
 
 def test_escape_cancels_real_dialog_without_committing_history(dialog):

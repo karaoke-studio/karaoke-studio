@@ -54,8 +54,9 @@ class RecentColorStore:
     def __init__(self, settings: SubtitleRenderSettingsStore | None = None) -> None:
         self._settings = settings if settings is not None else SubtitleRenderSettingsStore()
 
-    def load(self) -> list[str]:
-        return _normalize_history(self._settings.load().get(_SETTINGS_KEY))
+    def load(self, *, snapshot: dict | None = None) -> list[str]:
+        data = self._settings.load() if snapshot is None else snapshot
+        return _normalize_history(data.get(_SETTINGS_KEY))
 
     def remember(self, value: str) -> None:
         color = _normalize_color(value)
@@ -117,8 +118,9 @@ class CustomColorStore:
     def __init__(self, settings: SubtitleRenderSettingsStore | None = None) -> None:
         self._settings = settings if settings is not None else SubtitleRenderSettingsStore()
 
-    def load(self) -> list[str | None]:
-        return _normalize_slots(self._settings.load().get(_CUSTOM_SETTINGS_KEY))
+    def load(self, *, snapshot: dict | None = None) -> list[str | None]:
+        data = self._settings.load() if snapshot is None else snapshot
+        return _normalize_slots(data.get(_CUSTOM_SETTINGS_KEY))
 
     def store(self, index: int, value: str) -> int | None:
         """Put ``value`` in slot ``index``; return the slot that holds it.

@@ -20,7 +20,6 @@ from PyQt6.QtGui import QColor, QDesktopServices, QFontDatabase, QIcon, QPainter
 from PyQt6.QtWidgets import (
     QApplication,
     QButtonGroup,
-    QColorDialog,
     QFileDialog,
     QFrame,
     QGridLayout,
@@ -84,7 +83,7 @@ from krok_helper.settings import (
     sync_baseline_field,
     write_appearance_settings,
 )
-from krok_helper.ui_kit import StyledComboBox
+from krok_helper.ui_kit import StyledComboBox, select_color
 from krok_helper.updater import ensure_updater_settings
 from krok_helper.updater.dialogs import UpdateSourceOrderDialog
 from krok_helper.updater.progress_text import localized_update_text
@@ -917,7 +916,7 @@ class SettingsDialogs(QObject):
         def choose_accent() -> None:
             key = accent_combo.currentData()
             initial = key if key.startswith("#") else scheme_for_accent(key).light.primary
-            color = QColorDialog.getColor(QColor(initial), dialog, _t("自选颜色"))
+            color = select_color(QColor(initial), dialog, _t("自选颜色"), rgb_only=True)
             if color.isValid():
                 accent_combo.select_custom(color.name())
                 preview("ui_accent", color.name())

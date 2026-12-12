@@ -186,9 +186,14 @@ class HueSaturationWheel(QWidget):
         self.saturation = max(0.0, min(1.0, saturation))
         self.update()
 
-    def _pick(self, position: QPointF) -> None:
+    def _pick(self, position: QPointF, *, mouse: bool = False) -> None:
         rect = self.surface_rect()
         dx, dy = position.x() - rect.center().x(), rect.center().y() - position.y()
+        if mouse:
+            # An odd-sized surface puts an axis between two logical pixels.
+            # Let either nearest mouse coordinate reach neutral gray / pure red.
+            dx = 0.0 if abs(dx) <= 0.5 else dx
+            dy = 0.0 if abs(dy) <= 0.5 else dy
         distance = math.hypot(dx, dy)
         # White has no hue: reaching the center must not erase the selected hue.
         hue = math.degrees(math.atan2(dy, dx)) % 360 if distance > 1e-9 else self.hue
@@ -205,21 +210,21 @@ class HueSaturationWheel(QWidget):
                 return
             self._dragging = True
             self.setFocus(Qt.FocusReason.MouseFocusReason)
-            self._pick(event.position())
+            self._pick(event.position(), mouse=True)
             event.accept()
         else:
             super().mousePressEvent(event)
 
     def mouseMoveEvent(self, event) -> None:  # noqa: N802
         if self._dragging and event.buttons() & Qt.MouseButton.LeftButton:
-            self._pick(event.position())
+            self._pick(event.position(), mouse=True)
             event.accept()
         else:
             super().mouseMoveEvent(event)
 
     def mouseReleaseEvent(self, event) -> None:  # noqa: N802
         if event.button() == Qt.MouseButton.LeftButton and self._dragging:
-            self._pick(event.position())
+            self._pick(event.position(), mouse=True)
             self._dragging = False
             event.accept()
         else:

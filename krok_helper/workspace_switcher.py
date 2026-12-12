@@ -63,6 +63,7 @@ class _FallbackPalette:
     card_border: str = "#E5EAF2"
     input_border: str = "#D9DEE8"
     accent_primary: str = "#FF5A6F"
+    on_accent: str = "#FFFFFF"
     progress_bg: str = "#ECEFF5"
 
 
@@ -77,7 +78,7 @@ def palette():
 
 
 class _WorkspaceSwitchItem(QAbstractButton):
-    """单个切换项：透明底，自绘图标 + 文字（选中白字 / 未选中次级灰）。"""
+    """单个切换项：透明底，自绘图标 + 文字（选中项使用主题色上的前景色）。"""
 
     def __init__(
         self,
@@ -107,7 +108,7 @@ class _WorkspaceSwitchItem(QAbstractButton):
         enabled = self.isEnabled()
         checked = self.isChecked()
         if checked:
-            foreground = QColor("#FFFFFF")
+            foreground = QColor(p.on_accent)
         elif not enabled:
             foreground = QColor(p.text_disabled)
         else:

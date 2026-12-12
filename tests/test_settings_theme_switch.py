@@ -309,15 +309,35 @@ def test_custom_accent_accept_cancel_and_reopen(dialogs, monkeypatch):
     choose = dialog.findChild(page.QPushButton, "WorkbenchCustomAccent")
     combo.setCurrentIndex(combo.findData("mint"))
     _wait_for(lambda: calls == ["mint"])
-    monkeypatch.setattr(page.QColorDialog, "getColor", lambda *_: QColor())
+    from krok_helper.subtitle_render.frontend.properties import color_controls as colors
+
+    opened = []
+    choices = iter([None, "#225588", "#fe98a5"])
+
+    def pick(picker):
+        opened.append((picker, picker.currentColor().name(), picker.windowTitle(), picker._rgb_only))
+        color = next(choices)
+        if color is None:
+            picker.setCurrentColor(QColor("#000000"))
+            picker.reject()
+        else:
+            picker.setCurrentColor(QColor(color))
+            picker.accept()
+        return picker.result()
+
+    monkeypatch.setattr(colors._ColorDialog, "exec", pick)
     choose.click()
     assert combo.currentData() == "mint"
     for value in ("#225588", "#fe98a5"):
-        monkeypatch.setattr(page.QColorDialog, "getColor", lambda *_: QColor(value))
         choose.click()
         assert combo.currentData() == value
         assert combo.count() == len(settings.UI_ACCENTS) + 1
+    mint = wb.scheme_for_accent("mint").light.primary
+    assert opened == [(colors._shared_color_dialog, key, "自选颜色", True)
+                      for key in (mint, mint, "#225588")]
+    assert colors._shared_color_dialog.windowHandle().transientParent() is None
     _wait_for(lambda: calls[-1] == "#fe98a5")
+    assert "#000000" not in calls
     dialog.close()
     dialogs.flush_theme_save()
     loaded = settings.load_app_settings()
