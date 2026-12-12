@@ -16,6 +16,8 @@
 class SkCanvas;
 
 namespace subtitle::skia {
+struct CharacterTransformState;
+
 struct BitmapGuideFrame {
     sk_sp<SkImage> image;
     std::int64_t endMs = 0;
@@ -101,8 +103,10 @@ public:
     float clipPad() const { return clipPad_; }
     bool usesLineFront() const { return useLineFront_; }
     void draw(SkCanvas&, bool after, float opacity, int mediaTimeMs = 0) const;
+    void drawTransitionHalo(SkCanvas&, bool after, int mediaTimeMs, const CharacterTransformState&, float fontPx) const;
 
 private:
+    const SkImage* imageAt(bool after, int mediaTimeMs) const;
     struct HaloGeometry {
         int workW = 0;
         int workH = 0;

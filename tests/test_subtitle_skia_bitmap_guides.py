@@ -301,7 +301,7 @@ def test_rtl_bitmap_guides_match_gpu_raster(binary, project, tmp_path):
 
 
 @pytest.mark.parametrize('effect', ['spin_flip', 'utopia'])
-def test_bitmap_guide_keeps_its_fixed_rectangle_during_character_entry(binary, project, tmp_path, effect):
+def test_bitmap_guide_scales_with_character_entry_and_exit(binary, project, tmp_path, effect):
     from test_subtitle_skia_character_transform import transform_source
     from test_subtitle_skia_outline_ruby import render_skia
     from test_subtitle_skia_static_glow import assert_glow_parity
@@ -313,9 +313,9 @@ def test_bitmap_guide_keeps_its_fixed_rectangle_during_character_entry(binary, p
                         bitmap_no_decor=False, bitmap_fix_size=True, bitmap_margin_bottom_px=18)
     line, = track.lines
     track = replace(track, lines=[replace(line, inline_guide_symbols={1: guide})])
-    times = (85, 180, 260, 480, 700, 2580, 2680, 2750)
+    times = (85, 180, 260, 480, 700, 1100, 2580, 2680, 2750)
     if effect == 'utopia':
-        times = (55, 180, 260, 480, 700, 2020, 2280, 2580)
+        times = (55, 180, 260, 480, 700, 1100, 2020, 2280, 2580)
     dpr = 3
     reference = None
     from skia_reference import render_raster_reference
@@ -336,7 +336,66 @@ def test_bitmap_guide_keeps_its_fixed_rectangle_during_character_entry(binary, p
             parts.append((int(a[pixels].max()) if pixels.any() else 0, int(pixels.sum())))
         assert parts[0] == (0, 0)
         assert 0 < parts[1][0] < parts[2][0] < parts[4][0] == 255
-        assert parts[1][1] == parts[2][1] == parts[4][1]
+        assert 0 < parts[1][1] < parts[2][1] < parts[4][1]
+        assert parts[4] == parts[5]  # Singing alone does not pulse the image.
+        assert 0 < parts[6][1] < parts[4][1]
+        assert parts[-1] == (0, 0)
+
+
+@pytest.mark.parametrize('entry,exit_', [
+    ('wave_in', 'scatter_out'), ('tracking_in', 'converge_out'), ('char_drip', 'char_drip'),
+])
+def test_added_bitmap_guide_moves_with_character_transitions(binary, project, tmp_path, entry, exit_):
+    from test_subtitle_skia_character_transform import transform_source
+    from test_subtitle_skia_outline_ruby import render_skia
+
+    track, style = transform_source(project, entry, exit_)
+    guide = GuideSymbol(kind='bitmap', duration_ms=200, bitmap_fix_size=True, bitmap_no_decor=True,
+                        bitmap_before_path=image(tmp_path / 'marker.png', 36, 32, '#FF00FF'))
+    track = replace(track, lines=[replace(track.lines[0], guide_symbol=guide)])
+    ir = ir_for(binary, (track, style))
+
+    def center(frame):
+        r, g, b, a = np.moveaxis(frame, -1, 0)
+        y, x = np.where((r > 220) & (b > 220) & (g < 30) & (a > 20))
+        assert x.size
+        return np.array([x.mean(), y.mean()])
+
+    for frames in render_skia(binary, ir, (75, 800, 2520)):
+        entering, steady, leaving = map(center, frames)
+        if entry == 'tracking_in':
+            assert entering[0] < steady[0] - 5
+        elif entry == 'wave_in':
+            assert entering[1] > steady[1] + 5
+        else:
+            assert entering[1] < steady[1] - 5
+        assert np.linalg.norm(leaving - steady) > 5
+
+
+@pytest.mark.parametrize('kind', ['stretch', 'glow'])
+def test_bitmap_transition_halo_uses_visible_image_alpha(binary, project, tmp_path, kind):
+    from test_subtitle_skia_character_transform import transform_source, white_coverage
+    from test_subtitle_skia_outline_ruby import render_skia
+
+    track, style = transform_source(project, kind + '_in', kind + '_out')
+    picture = QImage(40, 80, QImage.Format.Format_ARGB32)
+    picture.fill(QColor('transparent'))
+    for y in range(30, 50):
+        for x in range(10, 30):
+            picture.setPixelColor(x, y, QColor('red'))
+    path = tmp_path / 'cutout.png'
+    assert picture.save(str(path))
+    guide = GuideSymbol(kind='bitmap', bitmap_fix_size=True, bitmap_before_path=str(path))
+    line, = track.lines
+    track = replace(track, lines=[replace(line, chars=line.chars[:1], inline_guide_symbols={0: guide})])
+    ir = ir_for(binary, (track, style))
+    for entering, steady, leaving in render_skia(binary, ir, (80, 900, 2520)):
+        assert not white_coverage(steady).any()
+        for frame in (entering, leaving):
+            white = white_coverage(frame)
+            assert white.max() > 20
+            # A rectangular placeholder would light up the full 80-pixel box.
+            assert np.ptp(np.where(white > 10)[0]) < 75
 
 
 @pytest.mark.parametrize('placement,done', [('prefix', 600), ('replacement', 900), ('inline', 1400)])

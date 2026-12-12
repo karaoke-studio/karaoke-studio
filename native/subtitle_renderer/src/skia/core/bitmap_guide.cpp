@@ -1,4 +1,5 @@
 #include "bitmap_guide.h"
+#include "character_halo.h"
 #include "include/core/SkCanvas.h"
 #include "include/core/SkColorFilter.h"
 #include "include/core/SkPaint.h"
@@ -212,15 +213,41 @@ BitmapGuideHaloPasses PreparedBitmapGuide::buildHalo(const SkImage& image,
     return passes;
 }
 
-void PreparedBitmapGuide::draw(SkCanvas& canvas, bool after, float opacity, int mediaTimeMs) const {
-    const SkImage* image = (after ? after_ : before_).get();
+const SkImage* PreparedBitmapGuide::imageAt(bool after, int mediaTimeMs) const {
     if (const auto& animation = animations_[after]; animation && !animation->empty()) {
         const auto elapsed = std::max(std::int64_t(mediaTimeMs) - animationAnchorMs_, std::int64_t(0));
         const auto phase = elapsed % animation->back().endMs;
         const auto frame = std::upper_bound(animation->begin(), animation->end(), phase,
             [](auto t, const BitmapGuideFrame& item) { return t < item.endMs; });
-        image = frame->image.get();
+        return frame->image.get();
     }
+    return (after ? after_ : before_).get();
+}
+
+void PreparedBitmapGuide::drawTransitionHalo(SkCanvas& canvas, bool after, int mediaTimeMs,
+                                              const CharacterTransformState& state, float fontPx) const {
+    const auto* image = imageAt(after, mediaTimeMs);
+    if (!image) return;
+    // The canvas already carries the horizontal stretch. Keep the halo widths
+    // and echo spacing in line coordinates, as for a transformed glyph path.
+    const float scaleX = state.matrix.getScaleX();
+    SkPaint paint;
+    paint.setAntiAlias(true);
+    paint.setColorFilter(SkColorFilters::Blend(SK_ColorWHITE, SkBlendMode::kSrcIn));
+    forEachCharacterHaloPass(state, fontPx, 1.f, [&](float offset, float width, float alpha) {
+        if (width > 0) {
+            const float ry = width * .5f, rx = ry / scaleX;
+            auto outer = SkImageFilters::Dilate(rx, ry, nullptr);
+            auto inner = SkImageFilters::Erode(rx, ry, nullptr);
+            paint.setImageFilter(SkImageFilters::Arithmetic(0, 1, -1, 0, true, std::move(inner), std::move(outer)));
+        }
+        paint.setAlphaf(alpha);
+        canvas.drawImageRect(image, box_.makeOffset(offset / scaleX, 0), SkSamplingOptions(SkFilterMode::kLinear), &paint);
+    });
+}
+
+void PreparedBitmapGuide::draw(SkCanvas& canvas, bool after, float opacity, int mediaTimeMs) const {
+    const auto* image = imageAt(after, mediaTimeMs);
     if (!image || opacity <= 0) return;
     const SkSamplingOptions linear(SkFilterMode::kLinear, SkMipmapMode::kNone);
     const auto imageRect = SkRect::MakeIWH(image->width(), image->height());

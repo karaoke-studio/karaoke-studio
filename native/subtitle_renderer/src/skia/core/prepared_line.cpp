@@ -126,8 +126,8 @@ void PreparedScene::drawLine(SkCanvas& canvas, const Line& line, int tMs, bool t
     const int fadeSide = line.characterFade.side(tMs, line.startMs, line.endMs);
     const bool utopia = !geometryPhase && (line.singingScale.active || line.utopiaTransition.active())
         && fadeSide == 0;
-    const bool rubyUtopiaEntry = utopia && !line.rubyGroups.empty()
-        && line.utopiaTransition.inEntryWindow(tMs, line.startMs);
+    const bool utopiaEntry = utopia && line.utopiaTransition.inEntryWindow(tMs, line.startMs);
+    const bool rubyUtopiaEntry = utopiaEntry && !line.rubyGroups.empty();
     const bool fadeActive = fadeSide != 0;
     const bool lineSpins = fadeActive && (fadeSide < 0 ? line.characterFade.entryKind
                                                        : line.characterFade.exitKind) == CharacterFade::Kind::Spin;
@@ -248,11 +248,14 @@ void PreparedScene::drawLine(SkCanvas& canvas, const Line& line, int tMs, bool t
             const int followingEnd = wipeEnd(line.cells[index+1]);
             wiping = start < tMs && tMs < followingEnd && start != followingEnd;
         }
-        auto transform = [&] {
+        const auto transform = [&] {
             if (utopia) {
                 const int following = line.utopiaTransition.leave ? line.followingDone[index] : 0;
-                return line.utopiaTransition.at(tMs, line.startMs, int(index), int(line.cells.size()), following,
-                                               cell.pivot, line.singingScale, start, end);
+                const auto pose = line.utopiaTransition.at(tMs, line.startMs, int(index), int(line.cells.size()),
+                                                           following, cell.pivot, line.singingScale, start, end);
+                // Guides follow entry and exit, but keep their size during singing.
+                if (cell.bitmap && !utopiaEntry && !pose.utopiaExit) return CharacterTransformState{};
+                return pose;
             }
             // Like the GPU, a zoom pulse keeps shrinking back while an exit
             // transition takes the cell (it multiplies into the exit pose).
@@ -271,9 +274,6 @@ void PreparedScene::drawLine(SkCanvas& canvas, const Line& line, int tMs, bool t
             }
             return faded;
         }();
-        // Bitmap guides keep their fixed box until the cell's Utopia exit.
-        if (cell.bitmap && !transform.utopiaExit)
-            transform = CharacterTransformState{.opacity = transform.opacity};
         std::optional<SkPath> animatedInk;
         if (!cell.bitmap && transform.transformed && transform.opacity > 0
             && (cell.outline || cell.outerOutline || cell.bodyPaintIndex >= 0 || lineBodyShader
@@ -311,11 +311,11 @@ void PreparedScene::drawLine(SkCanvas& canvas, const Line& line, int tMs, bool t
     // image) in the body pass. A wiping guide clips each side around its own
     // box by the stroke pad; after its own clock the front is the next
     // outlined cell's front, else its own front extrapolated past the end.
-    const auto drawBitmapGuide = [&](std::size_t index) {
+    const auto drawBitmapGuide = [&](std::size_t index, bool transitionHalo = false) {
         const auto& cell = line.cells[index];
         const auto& guide = *cell.bitmap;
         if (!line.titleWindows.empty()) {
-            guide.draw(canvas, false, titleOpacity, mediaTimeMs);
+            if (!transitionHalo) guide.draw(canvas, false, titleOpacity, mediaTimeMs);
             return;
         }
         const auto& transform = states[index].transform;
@@ -323,6 +323,12 @@ void PreparedScene::drawLine(SkCanvas& canvas, const Line& line, int tMs, bool t
         if (opacity <= 0) return;
         SkAutoCanvasRestore restore(&canvas, transform.transformed);
         if (transform.transformed) canvas.concat(transform.matrix);
+        const auto draw = [&](bool after) {
+            if (transitionHalo)
+                guide.drawTransitionHalo(canvas, after, tMs, transform, line.characterGeometry.fontPx);
+            else
+                guide.draw(canvas, after, opacity, tMs);
+        };
         const auto phase = states[index].phase;
         if (!guide.wipes() || phase != Phase::Wiping) {
             if (guide.wipes() && phase == Phase::Before && !line.bitmapClipInk.isEmpty()
@@ -335,7 +341,7 @@ void PreparedScene::drawLine(SkCanvas& canvas, const Line& line, int tMs, bool t
                 const float start = line.vertical ? (rtl ? ink.bottom() : ink.top()) : (rtl ? ink.right() : ink.left());
                 const float edge = lineWipeFront(line.cells, tMs, start, line.scanline.restingPad, rtl, line.vertical);
                 if (!line.vertical && (rtl ? edge >= start : edge <= start)) {
-                    guide.draw(canvas, false, opacity, tMs);
+                    draw(false);
                     return;
                 }
                 // Like the GPU, a horizontal row clips its unsung side to the line's ink and pad.
@@ -344,10 +350,10 @@ void PreparedScene::drawLine(SkCanvas& canvas, const Line& line, int tMs, bool t
                     : band(rtl ? ink.left() - pad : edge, rtl ? edge : ink.right() + pad);
                 SkAutoCanvasRestore keep(&canvas, true);
                 canvas.clipRect(clip, SkClipOp::kIntersect, true);
-                guide.draw(canvas, false, opacity, tMs);
+                draw(false);
                 return;
             }
-            guide.draw(canvas, guide.wipes() && phase == Phase::After, opacity, tMs);
+            draw(guide.wipes() && phase == Phase::After);
             return;
         }
         float edge = front(cell, rawProgress(cell));
@@ -383,7 +389,7 @@ void PreparedScene::drawLine(SkCanvas& canvas, const Line& line, int tMs, bool t
                                   box.right() + pad, leading ? edge : box.bottom() + pad)
                 : band(leading ? box.left() - pad : edge, leading ? edge : box.right() + pad);
             clipViewportWipe(canvas, clip, wipeViewportHeight);
-            guide.draw(canvas, sung, opacity, tMs);
+            draw(sung);
         }
     };
     float featherFront = 0.f;
@@ -609,7 +615,10 @@ void PreparedScene::drawLine(SkCanvas& canvas, const Line& line, int tMs, bool t
     if (geometry && line.characterGeometry.hasHalo()) {
         for (std::size_t i = 0; i < line.cells.size(); ++i) {
             const auto& state = states[i];
-            if (state.transform.opacity > 0)
+            if (state.transform.opacity <= 0 || state.transform.glowAlpha <= 0) continue;
+            if (line.cells[i].bitmap)
+                drawBitmapGuide(i, true);
+            else
                 drawCharacterHalo(canvas, state.animatedInk ? *state.animatedInk : line.cells[i].path,
                                   state.transform, line.characterGeometry.fontPx);
         }
