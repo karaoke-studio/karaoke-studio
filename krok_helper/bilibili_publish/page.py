@@ -606,14 +606,20 @@ class BilibiliPublishPage(QWidget):
     def _build_edit_banner(self) -> QWidget:
         self.edit_banner = QFrame()
         self.edit_banner.setObjectName("PublishEditBanner")
-        themed(self.edit_banner, lambda: (
-            f"#PublishEditBanner {{ background: {tint(palette().accent_primary, 0.08)};"
-            f" border: 1px solid {tint(palette().accent_primary, 0.35)}; border-radius: 10px; }}"
-        ))
         layout = QHBoxLayout(self.edit_banner)
         layout.setContentsMargins(16, 10, 12, 10)
         layout.setSpacing(12)
-        icon = IconWidget(FIF.EDIT.icon(color=QColor(palette().accent_primary)), self.edit_banner)
+        icon = IconWidget(FIF.EDIT, self.edit_banner)
+
+        def banner_style() -> str:
+            accent = palette().accent_primary
+            icon.setIcon(FIF.EDIT.icon(color=QColor(accent)))
+            return (
+                f"#PublishEditBanner {{ background: {tint(accent, 0.08)};"
+                f" border: 1px solid {tint(accent, 0.35)}; border-radius: 10px; }}"
+            )
+
+        themed(self.edit_banner, banner_style)
         icon.setFixedSize(20, 20)
         layout.addWidget(icon, 0, Qt.AlignmentFlag.AlignVCenter)
         texts = QVBoxLayout()

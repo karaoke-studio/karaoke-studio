@@ -26,6 +26,7 @@ from __future__ import annotations
 import logging
 import re
 from dataclasses import dataclass
+from functools import cached_property
 from typing import Callable
 
 from PyQt6.QtCore import QEvent, QObject, QTimer
@@ -65,10 +66,16 @@ __all__ = [
     "build_shell_qss",
     "install_shell_palette",
     "style_lyrics_page",
+    "style_settings_button",
     "detach_fluent_qss",
     "drop_card_palette",
     "DropCardPalette",
     "WorkbenchPalette",
+    "AccentColors",
+    "ColorScheme",
+    "DEFAULT_SCHEME",
+    "set_color_scheme",
+    "color_scheme",
     "palette",
     "schedule_theme_refresh",
     "refresh_page_when_visible",
@@ -126,6 +133,59 @@ def apply_settings_theme(settings: AppSettings) -> None:
 # ════════════════════════════════════════════════════════════════════════
 
 
+@dataclass(frozen=True, slots=True)
+class AccentColors:
+    """界面强调色。工程、轨道和警告色不随配色方案变化。"""
+
+    primary: str
+    search: str
+    hover: str
+    pressed: str
+    disabled_bg: str
+    focus: str
+    selection_bg: str
+    subtle_bg: str
+    step_bg: str
+    step_title: str
+    step_desc: str
+    hover_border: str
+    result_text: str
+    badge_text: str
+
+
+@dataclass(frozen=True)
+class ColorScheme:
+    """A pair of accents independent of the user's auto/light/dark preference."""
+
+    light: AccentColors
+    dark: AccentColors
+
+    @cached_property
+    def light_palette(self) -> WorkbenchPalette:
+        return WorkbenchPalette(False, self.light)
+
+    @cached_property
+    def dark_palette(self) -> WorkbenchPalette:
+        return WorkbenchPalette(True, self.dark)
+
+
+DEFAULT_SCHEME = ColorScheme(
+    light=AccentColors(
+        primary="#FF5A6F", search="#D85C6C", hover="#C94F60", pressed="#B94455",
+        disabled_bg="#E8B5BD", focus="#D87886", selection_bg="#FAD7DE", subtle_bg="#FFF1F2",
+        step_bg="#FFF6F7", step_title="#BC495A", step_desc="#8F5B64", hover_border="#F3A8B3",
+        result_text="#B94D5D", badge_text="#FF5A6F",
+    ),
+    dark=AccentColors(
+        primary="#FF7A8C", search="#FF7A8C", hover="#FF5A6F", pressed="#C94F60",
+        disabled_bg="#5A3A40", focus="#FF8FA0", selection_bg="#5A3A40", subtle_bg="#3A2A2C",
+        step_bg="#3A2A2C", step_title="#FFB3BE", step_desc="#C58A92", hover_border="#FF7A8C",
+        result_text="#FF9AAA", badge_text="#FF8A9A",
+    ),
+)
+_scheme = DEFAULT_SCHEME
+
+
 class WorkbenchPalette:
     """工作台专属语义化色板（light/dark 二选一）。
 
@@ -137,10 +197,23 @@ class WorkbenchPalette:
     ``theme.is_dark``。
     """
 
-    __slots__ = ("_d",)
+    __slots__ = ("_d", "_accent")
 
-    def __init__(self, is_dark: bool):
+    def __init__(self, is_dark: bool, accent: AccentColors | None = None):
         self._d = is_dark
+        self._accent = accent or (_scheme.dark if is_dark else _scheme.light)
+
+    @property
+    def accent_subtle_bg(self) -> str:
+        return self._accent.subtle_bg
+
+    @property
+    def result_accent_text(self) -> str:
+        return self._accent.result_text
+
+    @property
+    def accent_badge_text(self) -> str:
+        return self._accent.badge_text
 
     @property
     def is_dark(self) -> bool:
@@ -194,15 +267,15 @@ class WorkbenchPalette:
 
     @property
     def step_active_bg(self) -> str:
-        return "#3A2A2C" if self._d else "#FFF6F7"
+        return self._accent.step_bg
 
     @property
     def step_active_title(self) -> str:
-        return "#FFB3BE" if self._d else "#BC495A"
+        return self._accent.step_title
 
     @property
     def step_active_desc(self) -> str:
-        return "#C58A92" if self._d else "#8F5B64"
+        return self._accent.step_desc
 
     @property
     def step_hover_bg(self) -> str:
@@ -231,34 +304,32 @@ class WorkbenchPalette:
 
     @property
     def input_border_focus(self) -> str:
-        # 浅色用偏粉的品牌补色，深色用稍亮变体保对比度。
-        return "#FF8FA0" if self._d else "#D87886"
+        return self._accent.focus
 
     @property
     def input_hover_bg(self) -> str:
         return "#333333" if self._d else "#FBFCFE"
 
-    # ── 品牌主色（红） ──
+    # ── 品牌主色 ──
     @property
     def accent_primary(self) -> str:
-        # 用作 ``setThemeColor`` 与 ImportButton 主色。深色下亮一档保对比度。
-        return "#FF7A8C" if self._d else "#FF5A6F"
+        return self._accent.primary
 
     @property
     def accent_search(self) -> str:
-        return "#FF7A8C" if self._d else "#D85C6C"
+        return self._accent.search
 
     @property
     def accent_hover(self) -> str:
-        return "#FF5A6F" if self._d else "#C94F60"
+        return self._accent.hover
 
     @property
     def accent_pressed(self) -> str:
-        return "#C94F60" if self._d else "#B94455"
+        return self._accent.pressed
 
     @property
     def accent_disabled_bg(self) -> str:
-        return "#5A3A40" if self._d else "#E8B5BD"
+        return self._accent.disabled_bg
 
     @property
     def accent_disabled_text(self) -> str:
@@ -292,11 +363,11 @@ class WorkbenchPalette:
     # ── GlobalSettingsButton hover ──
     @property
     def global_settings_hover_bg(self) -> str:
-        return "#3A2A2C" if self._d else "#FFF6F7"
+        return self._accent.step_bg
 
     @property
     def global_settings_hover_border(self) -> str:
-        return "#FF7A8C" if self._d else "#F3A8B3"
+        return self._accent.hover_border
 
     # ── 标题文字（与 text_primary 区分用） ──
     @property
@@ -376,7 +447,7 @@ class WorkbenchPalette:
 
     @property
     def preview_selection_bg(self) -> str:
-        return "#5A3A40" if self._d else "#FAD7DE"
+        return self._accent.selection_bg
 
     @property
     def preview_selection_text(self) -> str:
@@ -444,16 +515,31 @@ class WorkbenchPalette:
         return "#CCCCCC" if self._d else "#475569"
 
 
-_LIGHT = WorkbenchPalette(False)
-_DARK = WorkbenchPalette(True)
+def color_scheme() -> ColorScheme:
+    return _scheme
+
+
+def set_color_scheme(scheme: ColorScheme) -> None:
+    """Switch the workbench's in-memory scheme, without touching ui_theme or disk."""
+    global _scheme
+    if scheme == _scheme:
+        return
+    install_shell_palette()
+    _scheme = scheme
+    theme.refresh_accent()
 
 
 def palette() -> WorkbenchPalette:
-    return _DARK if theme.is_dark else _LIGHT
+    return _scheme.dark_palette if theme.is_dark else _scheme.light_palette
 
 
 def _set_shell_roles(qt: QPalette, dark: bool) -> None:
-    p = _DARK if dark else _LIGHT
+    from qfluentwidgets import qconfig
+
+    p = _scheme.dark_palette if dark else _scheme.light_palette
+    # SUG and the workbench share Fluent's UI accent. Timeline and warning
+    # colors still belong to SUG's editor and are intentionally independent.
+    qconfig.set(qconfig.themeColor, QColor(p.accent_primary), save=False)
     role = QPalette.ColorRole
     qt.setColor(role.Window, QColor(p.shell_bg))
     qt.setColor(role.WindowText, QColor(p.text_primary))
@@ -471,22 +557,6 @@ def install_shell_palette() -> None:
 # ════════════════════════════════════════════════════════════════════════
 # themed(widget, factory)：把内联 setStyleSheet 转成主题感知版本
 # ════════════════════════════════════════════════════════════════════════
-
-
-class _ContainerTheme(QObject):
-    def sync(self) -> None:
-        self.parent().setProperty("containerDark", theme.is_dark)
-
-
-def themed_container(widget, rules: Callable[[str, WorkbenchPalette], str]) -> None:
-    """给大容器一次安装两套样式。rules 将属性选择器拼在容器名后。"""
-    binding = _ContainerTheme(widget)
-    binding.sync()
-    theme.changing.connect(binding.sync)
-    widget.setStyleSheet(
-        rules("", _LIGHT)
-        + rules('[containerDark="true"]', _DARK)
-    )
 
 
 class _ThemeRefresh(QTimer):
@@ -538,6 +608,62 @@ class _ThemeRefresh(QTimer):
         if self._pending:
             self._pending = False
             self.schedule(self._callback)
+
+
+class _ContainerTheme(_ThemeRefresh):
+    """Only keep the current scheme's two modes. Hidden containers wait for Show."""
+
+    def __init__(self, widget: QWidget, rules: Callable[[str, WorkbenchPalette], str]):
+        super().__init__(widget, 0)
+        self._rules = rules
+        self._scheme = None
+        self.parent().setProperty("containerDark", theme.is_dark)
+        self._install()
+        theme.changing.connect(self.sync)
+
+    def _install(self) -> None:
+        if self._scheme is _scheme:
+            return
+        self._scheme = _scheme
+        qss = self._rules("", _scheme.light_palette) + self._rules(
+            '[containerDark="true"]', _scheme.dark_palette
+        )
+        if self.parent().styleSheet() != qss:
+            self.parent().setStyleSheet(qss)
+
+    def sync(self) -> None:
+        self.parent().setProperty("containerDark", theme.is_dark)
+        if self._scheme is not _scheme:
+            self._callback = self._install
+            self._refresh()
+
+
+def themed_container(widget, rules: Callable[[str, WorkbenchPalette], str]) -> None:
+    _ContainerTheme(widget, rules)
+
+
+class _SettingsButtonTheme(QObject):
+    def __init__(self, button):
+        super().__init__(button)
+        self._scheme = None
+        self.sync()
+        theme.changing.connect(self.sync)
+
+    def sync(self) -> None:
+        if self._scheme is _scheme:
+            return
+        from qfluentwidgets import setCustomStyleSheet
+
+        def hover(p: WorkbenchPalette) -> str:
+            return (f"ToolButton#GlobalSettingsButton:hover {{ background: {p.global_settings_hover_bg}; "
+                    f"border-color: {p.global_settings_hover_border}; }}")
+
+        self._scheme = _scheme
+        setCustomStyleSheet(self.parent(), hover(_scheme.light_palette), hover(_scheme.dark_palette))
+
+
+def style_settings_button(button) -> None:
+    _SettingsButtonTheme(button)
 
 
 class _ThemedStyle(_ThemeRefresh):
@@ -637,8 +763,8 @@ def _scope_qss(qss: str, root: str) -> str:
 
 def build_shell_qss() -> str:
     """静态规则只装一次。明暗切换只改外壳属性，由 SUG 按可见性刷新。"""
-    dark = _scope_qss(_app_qss(_DARK), 'QMainWindow[workbenchDark="true"]')
-    return _STATIC_QSS + _app_qss(_LIGHT) + dark
+    dark = _scope_qss(_app_qss(_scheme.dark_palette, shell=True), 'QMainWindow[workbenchDark="true"]')
+    return _STATIC_QSS + _app_qss(_scheme.light_palette, shell=True) + dark
 
 
 def build_app_qss() -> str:
@@ -737,7 +863,8 @@ _STATIC_QSS = """
         """
 
 
-def _app_qss(p: WorkbenchPalette) -> str:
+def _app_qss(p: WorkbenchPalette, *, shell: bool = False) -> str:
+    chunk = "palette(accent)" if shell else p.progress_chunk
     return f"""
         QFrame[cardWidget="true"] {{
             background: {p.card_bg};
@@ -763,10 +890,6 @@ def _app_qss(p: WorkbenchPalette) -> str:
             border: 1px solid {p.secondary_button_border};
             border-radius: 8px;
             padding: 4px;
-        }}
-        ToolButton#GlobalSettingsButton:hover {{
-            background: {p.global_settings_hover_bg};
-            border-color: {p.global_settings_hover_border};
         }}
         QLabel#PageTitle {{
             color: {p.title_text};
@@ -803,7 +926,7 @@ def _app_qss(p: WorkbenchPalette) -> str:
             border-radius: 5px;
         }}
         .QProgressBar::chunk, .ProgressBar::chunk {{
-            background: {p.progress_chunk};
+            background: {chunk};
             border-radius: 5px;
         }}
         QLineEdit, QComboBox, QDoubleSpinBox {{

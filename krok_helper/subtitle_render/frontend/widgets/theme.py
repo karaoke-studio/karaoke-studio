@@ -37,6 +37,7 @@ class _FallbackPalette:
     table_row_hover: str = "#F8FAFC"
     title_text: str = "#1f2937"
     accent_primary: str = "#FF5A6F"
+    accent_badge_text: str = "#FF5A6F"
     secondary_button_bg: str = "#FFFFFF"
     secondary_button_border: str = "#D7DEE9"
     secondary_button_hover_bg: str = "#F8FAFC"

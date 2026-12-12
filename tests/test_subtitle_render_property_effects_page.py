@@ -106,7 +106,8 @@ class _Host:
 
 def test_grouped_animation_combos_categorize_and_filter_all_options(qapp) -> None:
     host = _Host()
-    EffectsPropertyPageBuilder(host).make_animation_section()
+    # The section owns the child widgets. Keep it alive as the real panel does.
+    _section = EffectsPropertyPageBuilder(host).make_animation_section()
 
     for combo, expected_groups in (
         (host._entry_anim_combo, ENTRY_ANIMATION_GROUPS),
@@ -201,7 +202,7 @@ def test_grouped_animation_menu_hover_shows_switches_and_hides_preview(qapp) -> 
     from PyQt6.QtCore import Qt
 
     host = _Host()
-    EffectsPropertyPageBuilder(host).make_animation_section()
+    _section = EffectsPropertyPageBuilder(host).make_animation_section()
 
     for combo, expected_dir, sample_key_a, sample_key_b in (
         (host._entry_anim_combo, "entry", "random_zoom", "lightning"),
@@ -274,7 +275,7 @@ def test_grouped_animation_menu_hides_preview_when_cursor_moves_away(qapp, monke
     )
 
     host = _Host()
-    EffectsPropertyPageBuilder(host).make_animation_section()
+    _section = EffectsPropertyPageBuilder(host).make_animation_section()
     menu = host._entry_anim_combo.build_grouped_menu()
     try:
         menu.show()
@@ -328,7 +329,7 @@ def test_zoom_pulse_curve_combo_hover_previews_all_levels_and_hides_on_leave(
     )
 
     host = _Host()
-    EffectsPropertyPageBuilder(host).make_animation_section()
+    _section = EffectsPropertyPageBuilder(host).make_animation_section()
     combo = host._zoom_pulse_curve_combo
     assert isinstance(combo, ap.ZoomPulseCurveComboBox)
 
@@ -586,7 +587,7 @@ def test_effects_animation_builder_preserves_options_and_layout(qapp) -> None:
 
 def test_effects_section_edge_builder_defaults_and_order(qapp) -> None:
     host = _Host()
-    EffectsPropertyPageBuilder(host).make_animation_section()
+    _section = EffectsPropertyPageBuilder(host).make_animation_section()
 
     assert host._section_edge_check.text() == "段首尾独立动画"
     assert host._section_edge_both_check.text() == "同时设置出入场"
@@ -615,7 +616,7 @@ def test_effects_section_edge_builder_defaults_and_order(qapp) -> None:
 
 def test_effects_section_edge_builder_routes_controls_to_style_fields(qapp) -> None:
     host = _Host()
-    EffectsPropertyPageBuilder(host).make_animation_section()
+    _section = EffectsPropertyPageBuilder(host).make_animation_section()
 
     host._section_edge_check.setChecked(True)
     host._section_edge_both_check.setChecked(True)
@@ -635,7 +636,7 @@ def test_effects_section_edge_builder_routes_controls_to_style_fields(qapp) -> N
 
 def test_effects_animation_builder_routes_controls_to_style_fields(qapp) -> None:
     host = _Host()
-    EffectsPropertyPageBuilder(host).make_animation_section()
+    _section = EffectsPropertyPageBuilder(host).make_animation_section()
 
     host._entry_anim_combo.setCurrentIndex(1)
     host._entry_lead_spin.setValue(250)
@@ -729,8 +730,8 @@ def test_effects_volume_builder_is_independent_and_compact(qapp) -> None:
 def test_effects_role_source_combos_route_to_style_fields(qapp) -> None:
     host = _Host()
     builder = EffectsPropertyPageBuilder(host)
-    builder.make_volume_section()
-    builder.make_lit_section()
+    _volume = builder.make_volume_section()
+    _lit = builder.make_lit_section()
 
     # 下拉条目由宿主按方案表重建（_refresh_role_source_combo，重建期间
     # blockSignals）；这里同样屏蔽填充信号，builder 契约只验证字段路由。
@@ -754,8 +755,8 @@ def test_effects_role_source_combos_route_to_style_fields(qapp) -> None:
 def test_effects_lit_builder_routes_transformed_values(qapp) -> None:
     host = _Host()
     builder = EffectsPropertyPageBuilder(host)
-    builder.make_volume_section()
-    builder.make_lit_section()
+    _volume = builder.make_volume_section()
+    _lit = builder.make_lit_section()
 
     host._volume_enabled_switch.setChecked(True)
     host._lit_enabled_switch.setChecked(True)
@@ -800,8 +801,8 @@ def test_core_effect_combos_hover_previews_render_and_hide_on_leave(
 
     host = _Host()
     builder = EffectsPropertyPageBuilder(host)
-    builder.make_animation_section()
-    builder.make_lit_section()
+    _animation = builder.make_animation_section()
+    _lit = builder.make_lit_section()
 
     combos = [
         (host._karaoke_anim_combo, "karaoke_anim", ep.KARAOKE_ANIM_META, False),
@@ -912,7 +913,7 @@ def test_stroke_flash_strength_roundtrip_and_control(qapp):
         look = style_from_dict({"stroke_flash_strength_pct": raw})
         assert style_to_dict(look)["stroke_flash_strength_pct"] == expected
     host = _Host()
-    EffectsPropertyPageBuilder(host).make_animation_section()
+    _section = EffectsPropertyPageBuilder(host).make_animation_section()
     host._stroke_flash_check.setChecked(True)
     host._stroke_flash_strength.setValue(35)
     assert {"stroke_flash_strength_pct": 35} in host.updates
@@ -982,7 +983,7 @@ def test_effects_wipe_feather_and_scanline_blend_mode_controls(qapp) -> None:
     )
 
     host = _Host()
-    EffectsPropertyPageBuilder(host).make_animation_section()
+    _section = EffectsPropertyPageBuilder(host).make_animation_section()
     assert isinstance(host._wipe_feather_control, CanvasSliderSpinBox)
     assert host._scanline_blend_pill.currentRouteKey() == "normal"
 

@@ -709,7 +709,7 @@ class AnimationPreviewPopover(PropertyPopover):
             alpha = 32 if not dark else 52
             pill_bg = f"rgba({accent.red()}, {accent.green()}, {accent.blue()}, {alpha})"
             pill_border = p.accent_primary
-            pill_fg = p.accent_primary if not dark else "#FF8A9A"
+            pill_fg = p.accent_badge_text
         else:
             pill_bg = p.preview_bg
             pill_border = p.card_border
@@ -1623,7 +1623,7 @@ class ZoomPulseCurvePopover(PropertyPopover):
             alpha = 32 if not dark else 52
             pill_bg = f"rgba({accent.red()}, {accent.green()}, {accent.blue()}, {alpha})"
             pill_border = p.accent_primary
-            pill_fg = p.accent_primary if not dark else "#FF8A9A"
+            pill_fg = p.accent_badge_text
         else:
             pill_bg = p.preview_bg
             pill_border = p.card_border
@@ -2139,7 +2139,7 @@ class PreviewPopoverFrame(PropertyPopover):
             alpha = 32 if not dark else 52
             pill_bg = f"rgba({accent.red()}, {accent.green()}, {accent.blue()}, {alpha})"
             pill_border = p.accent_primary
-            pill_fg = p.accent_primary if not dark else "#FF8A9A"
+            pill_fg = p.accent_badge_text
         else:
             pill_bg = p.preview_bg
             pill_border = p.card_border

@@ -57,7 +57,6 @@ from qfluentwidgets import (
     LineEdit as QLineEdit,
     PlainTextEdit as QPlainTextEdit,
     PushButton as QPushButton,
-    setThemeColor,
     ToolButton,
 )
 
@@ -460,8 +459,7 @@ class KrokHelperQtApp(QMainWindow):
         # qfluentwidgets Theme + QApplication palette settle 到目标模式
         # （依据 ``settings.ui_theme``）。这里只需按当前 ``palette`` 同步
         # 品牌色 + QSS；运行时主题切换走 ``_on_theme_changed`` 回调。
-        from krok_helper.theme_workbench import palette, theme
-        setThemeColor(palette().accent_primary, lazy=True)
+        from krok_helper.theme_workbench import theme
         theme.changing.connect(self._prepare_theme)
         theme.changed.connect(self._on_theme_changed)
 
@@ -985,13 +983,10 @@ class KrokHelperQtApp(QMainWindow):
         self._last_normal_geometry = [left, top, target_width, target_height]
 
     def _prepare_theme(self) -> None:
-        """在 Fluent 刷新之前提交品牌色和外壳选择器，免去第二轮样式更新。"""
-        from qfluentwidgets import qconfig
-        from krok_helper.theme_workbench import palette
+        """在 Fluent 刷新之前同步外壳选择器和局部配色。"""
+        from krok_helper.theme_workbench import theme
 
-        p = palette()
-        self.setProperty("workbenchDark", p.is_dark)
-        qconfig.set(qconfig.themeColor, QColor(p.accent_primary), save=False)
+        self.setProperty("workbenchDark", theme.is_dark)
 
     def _on_theme_changed(self) -> None:
         from krok_helper.theme_workbench import schedule_theme_refresh
@@ -1062,8 +1057,11 @@ class KrokHelperQtApp(QMainWindow):
         # 界面语言统一在全局设置中切换，隐藏右上角快捷按钮。
         self.language_button.hide()
 
+        from krok_helper.theme_workbench import style_settings_button
+
         self.global_settings_button = ToolButton(FIF.SETTING)
         self.global_settings_button.setObjectName("GlobalSettingsButton")
+        style_settings_button(self.global_settings_button)
         self._refresh_workflow_tool_labels()
         self.global_settings_button.setFixedSize(48, 48)
         self.global_settings_button.setIconSize(QSize(20, 20))

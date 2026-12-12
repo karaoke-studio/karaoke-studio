@@ -136,7 +136,6 @@ class LyricsResultsDelegate(TableItemDelegate):
     def __init__(self, parent) -> None:
         super().__init__(parent)
         self.margin = 1
-        self.setCheckedColor("#D85C6C", "#D85C6C")
 
     def initStyleOption(self, option: QStyleOptionViewItem, index) -> None:
         # Qt resolves the item's size/weight against the table font. Fluent's
@@ -170,7 +169,7 @@ class LyricsResultsDelegate(TableItemDelegate):
         elif column == 3:
             color = p.text_hint if p.is_dark else "#475569"
         elif column == 4:
-            color = "#FF9AAA" if p.is_dark else "#B94D5D"
+            color = p.result_accent_text
         else:
             color = p.text_primary
         text_color = QColor(color)

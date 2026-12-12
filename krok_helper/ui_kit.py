@@ -282,7 +282,7 @@ def combo_box_view_qss() -> str:
     from krok_helper.theme_workbench import palette
 
     p = palette()
-    selected_bg = "#3A2A2C" if p.is_dark else "#FFF1F2"
+    selected_bg = p.accent_subtle_bg
     selected_text = p.text_primary if p.is_dark else "#111827"
     hover_bg = p.input_hover_bg if p.is_dark else "#F8FAFC"
     return f"""

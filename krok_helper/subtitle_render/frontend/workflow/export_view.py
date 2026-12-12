@@ -103,6 +103,11 @@ EXPORT_FORMAT_SUFFIX_LABELS = {
 """导出文件名输入框后缀徽标文案（PNG 序列以导出名建子文件夹）。"""
 
 
+def _accent_tint(p, light: float, dark: float) -> str:
+    color = QColor(p.accent_primary)
+    return f"rgba({color.red()}, {color.green()}, {color.blue()}, {dark if p.is_dark else light})"
+
+
 def make_card_icon_badge(icon: FIF) -> QLabel:
     """Build the themed icon badge shared by export cards."""
     badge = QLabel()
@@ -116,11 +121,7 @@ def make_card_icon_badge(icon: FIF) -> QLabel:
         badge.setPixmap(
             icon.icon(color=QColor(p.accent_primary)).pixmap(QSize(14, 14))
         )
-        tint = (
-            "rgba(255, 122, 140, 0.18)"
-            if p.is_dark
-            else "rgba(255, 90, 111, 0.12)"
-        )
+        tint = _accent_tint(p, 0.12, 0.18)
         return f"#SrExportCardBadge {{ background: {tint}; border-radius: 8px; }}"
 
     themed(badge, _qss)
@@ -788,11 +789,7 @@ class ExportWorkspaceView(WorkflowLanguageMixin, QWidget):
                 " font-size: 9pt; font-weight: 600; }}"
             ).format(
                 fg=palette().accent_primary,
-                bg=(
-                    "rgba(255, 122, 140, 0.16)"
-                    if palette().is_dark
-                    else "rgba(255, 90, 111, 0.10)"
-                ),
+                bg=_accent_tint(palette(), 0.10, 0.16),
             ),
         )
         name_row.addWidget(name_edit, 1)

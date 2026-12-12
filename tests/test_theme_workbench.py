@@ -296,3 +296,148 @@ def test_pending_page_theme_refresh_runs_once_on_show(qapp):
     finally:
         page.close()
         page.deleteLater()
+
+
+# Deliberately test-only. Adding a scheme must not add a fourth ui_theme mode.
+BLUE = theme_workbench.ColorScheme(
+    light=theme_workbench.AccentColors(
+        primary="#2463D4", search="#2459C4", hover="#174BAC", pressed="#123B8C",
+        disabled_bg="#C5D4F0", focus="#467DC8", selection_bg="#D6E6FF", subtle_bg="#EFF6FF",
+        step_bg="#F2F7FF", step_title="#194CB2", step_desc="#45628F", hover_border="#A6C3FA",
+        result_text="#1A50A6", badge_text="#2463D4",
+    ),
+    dark=theme_workbench.AccentColors(
+        primary="#75AEFF", search="#75AEFF", hover="#5495EE", pressed="#377BDB",
+        disabled_bg="#344862", focus="#82B9FF", selection_bg="#234670", subtle_bg="#243554",
+        step_bg="#242E46", step_title="#BBD6FF", step_desc="#8DA7DB", hover_border="#75AEFF",
+        result_text="#94BDFF", badge_text="#8CBDFF",
+    ),
+)
+
+
+def test_same_mode_scheme_reaches_native_fluent_and_hidden_pages(qapp):
+    from PyQt6.QtGui import QColor
+    from PyQt6.QtWidgets import QMainWindow, QProgressBar, QVBoxLayout, QWidget
+    from qfluentwidgets import FluentIcon, PrimaryPushButton, ToolButton, qconfig, themeColor
+    from krok_helper.ui_kit import combo_box_view_qss
+    from krok_helper.workflow_bar import WORKFLOW_STEPS, WorkflowStepper
+
+    wb = theme_workbench
+    theme = wb.theme
+    initial, original = theme.mode, wb.color_scheme()
+    customizer, accent = theme._palette_customizer, qconfig.get(qconfig.themeColor)
+    wb.install_shell_palette()
+    theme.mode = wb.ThemeMode.LIGHT
+    window = QMainWindow()
+    root = QWidget()
+    root.setObjectName("AppRoot")
+    window.setCentralWidget(root)
+    layout = QVBoxLayout(root)
+    steps = WorkflowStepper(WORKFLOW_STEPS)
+    steps.setCurrentIndex(1)
+    button = PrimaryPushButton("save")
+    settings = ToolButton(FluentIcon.SETTING)
+    settings.setObjectName("GlobalSettingsButton")
+    wb.style_settings_button(settings)
+    progress = QProgressBar()
+    progress.setValue(100)
+    progress.setTextVisible(False)
+    for widget in (steps, button, settings, progress):
+        layout.addWidget(widget)
+    window.setStyleSheet(wb.build_shell_qss())
+    panel = QWidget(root)
+    panel.setObjectName("AccentPanel")
+    wb.themed_container(panel, lambda attr, p: f"#AccentPanel{attr} {{ background: {p.accent_subtle_bg}; }}")
+    panel.hide()
+    hidden = panel.styleSheet()
+    shell = window.styleSheet()
+    changes = []
+
+    def prepare():
+        window.setProperty("workbenchDark", theme.is_dark)
+        changes.append(theme.is_dark)
+
+    theme.changing.connect(prepare)
+    try:
+        window.show()
+        qapp.processEvents()
+        for mode in (wb.ThemeMode.LIGHT, wb.ThemeMode.DARK, wb.ThemeMode.AUTO):
+            theme.mode = mode
+            for scheme in (BLUE, wb.DEFAULT_SCHEME):
+                dark = theme.is_dark
+                expected = scheme.dark if dark else scheme.light
+                edits = (theme.accent_primary, theme.accent_warning, wb.drop_card_palette("red"))
+                changes.clear()
+                wb.set_color_scheme(scheme)
+                wb.set_color_scheme(scheme)
+                qapp.processEvents()
+                assert changes == [dark]
+                assert theme.mode == mode
+                assert window.styleSheet() == shell
+                assert wb.build_shell_qss() == shell
+                assert wb.palette().accent_primary == expected.primary
+                assert qconfig.get(qconfig.themeColor) == QColor(expected.primary)
+                assert themeColor().name() in button.styleSheet().lower()
+                assert expected.step_bg in settings.styleSheet()
+                assert expected.subtle_bg in combo_box_view_qss()
+                assert steps._items[1].title_label.palette().windowText().color() == QColor(expected.step_title)
+                assert (theme.accent_primary, theme.accent_warning, wb.drop_card_palette("red")) == edits
+                assert progress.palette().accent().color() == QColor(expected.primary)
+                image = progress.grab().toImage()
+                assert image.pixelColor(image.width() // 4, image.height() // 2) == QColor(expected.primary)
+                assert panel.styleSheet() == hidden
+                panel.show()
+                qapp.processEvents()
+                assert panel.palette().window().color() == QColor(expected.subtle_bg)
+                assert panel.styleSheet().count("{") == 2
+                hidden = panel.styleSheet()
+                panel.hide()
+    finally:
+        theme.changing.disconnect(prepare)
+        window.close()
+        window.deleteLater()
+        wb.set_color_scheme(original)
+        theme.mode = initial
+        theme.set_palette_customizer(customizer)
+        qconfig.set(qconfig.themeColor, accent, save=False)
+
+
+def test_scheme_recolors_existing_effect_and_mention_without_rewriting_text(qapp):
+    from PyQt6.QtGui import QColor
+    from PyQt6.QtWidgets import QStyleOptionViewItem, QTableWidget, QTableWidgetItem
+    from qfluentwidgets import qconfig
+    from krok_helper.bilibili_publish.mention_edit import MentionTextEdit
+    from krok_helper.subtitle_render.frontend.editor.lyrics_list import COL_EFFECT, _ReadOnlyDelegate, _swatch_icon
+
+    wb = theme_workbench
+    theme = wb.theme
+    original = wb.color_scheme()
+    customizer, accent = theme._palette_customizer, qconfig.get(qconfig.themeColor)
+    table = QTableWidget(1, COL_EFFECT + 1)
+    delegate = _ReadOnlyDelegate(table)
+    item = QTableWidgetItem(_swatch_icon(QColor(wb.palette().accent_primary)), "effect")
+    table.setItem(0, COL_EFFECT, item)
+    edit = MentionTextEdit()
+    edit.setPlainText("Hi @Someone ")
+    edit.set_known_mentions({"Someone": "42"})
+    try:
+        wb.set_color_scheme(BLUE)
+        expected = QColor(wb.palette().accent_primary)
+        option = QStyleOptionViewItem()
+        delegate.initStyleOption(option, table.model().index(0, COL_EFFECT))
+        assert option.palette.text().color() == expected
+        assert option.icon.cacheKey() == _swatch_icon(expected).cacheKey()
+        assert table.item(0, COL_EFFECT) is item
+        edit.show()
+        qapp.processEvents()
+        assert edit.toPlainText() == "Hi @Someone "
+        assert edit.mentions() == {"Someone": "42"}
+        spans = edit.document().firstBlock().layout().formats()
+        assert any(span.format.foreground().color() == expected for span in spans)
+    finally:
+        edit.close()
+        edit.deleteLater()
+        table.deleteLater()
+        wb.set_color_scheme(original)
+        theme.set_palette_customizer(customizer)
+        qconfig.set(qconfig.themeColor, accent, save=False)

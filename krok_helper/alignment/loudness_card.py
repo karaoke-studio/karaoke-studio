@@ -54,7 +54,7 @@ _SLIDER_STEPS_PER_DB = 10
 
 def _segment_style() -> str:
     p = wb_palette()
-    hover_bg = "#3A2A2C" if p.is_dark else "#fff1f2"
+    hover_bg = p.accent_subtle_bg
     return (
         "QPushButton {"
         f" background: {p.input_bg}; color: {p.text_primary};"

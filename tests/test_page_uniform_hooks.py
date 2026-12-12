@@ -44,8 +44,6 @@ def test_the_theme_refresh_reaches_every_page(monkeypatch) -> None:
     pages = [_Page("align"), _Page("lyrics"), _Page("hires")]
     shell = gui_qt.KrokHelperQtApp.__new__(gui_qt.KrokHelperQtApp)
     monkeypatch.setattr(gui_qt.KrokHelperQtApp, "_workflow_pages", lambda _self: pages)
-    monkeypatch.setattr(gui_qt.KrokHelperQtApp, "_apply_styles", lambda _self: None)
-    monkeypatch.setattr(gui_qt, "setThemeColor", lambda *a, **k: None)
 
     gui_qt.KrokHelperQtApp._apply_theme_refresh(shell)
 
@@ -54,7 +52,7 @@ def test_the_theme_refresh_reaches_every_page(monkeypatch) -> None:
     )
 
 
-def test_one_page_blowing_up_does_not_stop_the_others() -> None:
+def test_one_page_blowing_up_does_not_stop_the_others(monkeypatch) -> None:
     """一页重绘炸了，剩下的还得刷 —— 主题是全局的，不能刷一半。"""
     from krok_helper import gui_qt
 
@@ -73,17 +71,7 @@ def test_one_page_blowing_up_does_not_stop_the_others() -> None:
 
     fine = _Fine()
     shell = gui_qt.KrokHelperQtApp.__new__(gui_qt.KrokHelperQtApp)
-    original_pages = gui_qt.KrokHelperQtApp._workflow_pages
-    original_styles = gui_qt.KrokHelperQtApp._apply_styles
-    original_color = gui_qt.setThemeColor
-    gui_qt.KrokHelperQtApp._workflow_pages = lambda _self: [_Boom(), fine]
-    gui_qt.KrokHelperQtApp._apply_styles = lambda _self: None
-    gui_qt.setThemeColor = lambda *a, **k: None
-    try:
-        gui_qt.KrokHelperQtApp._apply_theme_refresh(shell)
-    finally:
-        gui_qt.KrokHelperQtApp._workflow_pages = original_pages
-        gui_qt.KrokHelperQtApp._apply_styles = original_styles
-        gui_qt.setThemeColor = original_color
+    monkeypatch.setattr(gui_qt.KrokHelperQtApp, "_workflow_pages", lambda _self: [_Boom(), fine])
+    gui_qt.KrokHelperQtApp._apply_theme_refresh(shell)
 
     assert fine.rerendered

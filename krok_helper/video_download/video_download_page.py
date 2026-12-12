@@ -167,14 +167,6 @@ TASK_SWITCH_TITLE_PIXELS = 610
 PLATFORM_STATUS_LOGGED_IN = "#22c55e"
 PLATFORM_STATUS_LOGGED_OUT = "#f43f5e"
 PLATFORM_STATUS_PENDING = "#b45309"
-SEGMENT_STYLE_NORMAL = (
-    "QFrame { background: transparent; border: 0; border-radius: 7px; }"
-)
-SEGMENT_STYLE_SELECTED = (
-    "QFrame { background: #FFF1F2; border: 1px solid #fda4af; border-radius: 7px; }"
-)
-SEGMENT_TITLE_COLOR_NORMAL = "#475467"
-SEGMENT_TITLE_COLOR_SELECTED = "#111827"
 DOWNLOAD_TABLE_FIXED_WIDTHS = {
     0: 88,
     2: 92,

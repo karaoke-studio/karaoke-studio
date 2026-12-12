@@ -170,17 +170,29 @@ class MentionTextEdit(PlainTextEdit):
         self._avatars: dict[str, bytes] = {}  # uid → face, kept for later searches
         self._shown: list[MentionUser] = []
         self._query: tuple[int, str] | None = None
+        self._dismiss_timer = QTimer(self)
+        self._dismiss_timer.setSingleShot(True)
+        self._dismiss_timer.timeout.connect(self._dismiss_if_unfocused)
         self._search_timer = QTimer(self)
         self._search_timer.setSingleShot(True)
         self._search_timer.setInterval(SEARCH_DELAY_MS)
         self._search_timer.timeout.connect(self._emit_search)
         self.popup = MentionPopup(self)
         self.popup.chosen.connect(self.choose)
+        from krok_helper.theme_workbench import theme
+
         self._highlighter = _MentionHighlighter(self)
+        theme.changed.connect(self._refresh_mention_colors)
         self.textChanged.connect(self._update_query)
         self.cursorPositionChanged.connect(self._update_query)
 
     # -- mentions ------------------------------------------------------------
+
+    def _refresh_mention_colors(self) -> None:
+        if self._known:
+            from krok_helper.theme_workbench import schedule_theme_refresh
+
+            schedule_theme_refresh(self, self._highlighter.rehighlight)
 
     def known_mentions(self) -> dict[str, str]:
         return dict(self._known)
@@ -291,7 +303,11 @@ class MentionTextEdit(PlainTextEdit):
     def focusOutEvent(self, event) -> None:  # noqa: N802
         super().focusOutEvent(event)
         # A click on the list arrives after focus left; let it land first.
-        QTimer.singleShot(200, lambda: None if self.hasFocus() or self.popup.underMouse() else self.close_popup())
+        self._dismiss_timer.start(200)
+
+    def _dismiss_if_unfocused(self) -> None:
+        if not self.hasFocus() and not self.popup.underMouse():
+            self.close_popup()
 
     def hideEvent(self, event) -> None:  # noqa: N802
         self.close_popup()

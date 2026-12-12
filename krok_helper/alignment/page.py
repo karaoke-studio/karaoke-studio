@@ -435,7 +435,7 @@ class AlignmentPage(QWidget):
             " padding: 6px 12px;"
             "}"
             "QPushButton:hover {"
-            f" background: {'#3A2A2C' if p.is_dark else '#fff1f2'};"
+            f" background: {p.accent_subtle_bg};"
             f" border: 1px solid {p.accent_primary};"
             f" color: {p.accent_primary};"
             "}"

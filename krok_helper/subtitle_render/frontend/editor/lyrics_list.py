@@ -39,7 +39,7 @@ from PyQt6.QtCore import (
     QTimer,
     pyqtSignal as Signal,
 )
-from PyQt6.QtGui import QBrush, QColor, QFont, QIcon, QKeySequence, QPainter, QPen, QPixmap
+from PyQt6.QtGui import QColor, QFont, QIcon, QKeySequence, QPainter, QPalette, QPen, QPixmap
 from PyQt6.QtWidgets import (
     QAbstractItemView,
     QApplication,
@@ -813,7 +813,7 @@ class _GroupBackgroundDelegate(QStyledItemDelegate):
     def paint(self, painter, option, index):  # type: ignore[override]
         # 选中态自己画：qfluentwidgets 表格 QSS 的 ::item:selected 会把文字刷成
         # 白色，压在浅底上完全看不清。剥掉 State_Selected（QSS 选中规则不再命中，
-        # 文字保持正常深色），底色换成主题浅粉。
+        # 文字保持正常颜色），底色换成主题选中色。
         opt = QStyleOptionViewItem(option)
         selected = bool(opt.state & QStyle.StateFlag.State_Selected)
         if selected:
@@ -836,7 +836,21 @@ class _GroupBackgroundDelegate(QStyledItemDelegate):
 
 
 class _ReadOnlyDelegate(_GroupBackgroundDelegate):
-    """禁止编辑的委托——轨 / 内容列使用。"""
+    """禁止编辑的委托。轨和特效列按当前配色绘制，不遍历整张表改色。"""
+
+    def initStyleOption(self, option, index) -> None:  # noqa: N802
+        super().initStyleOption(option, index)
+        if index.column() not in (COL_LANE, COL_EFFECT):
+            return
+        p = palette()
+        if index.column() == COL_EFFECT and not option.icon.isNull():
+            # The item keeps an icon for width measurement. Only the effect
+            # indicator follows the UI accent, never a role's actual fill.
+            color = QColor(p.accent_primary)
+            option.icon = _swatch_icon(color)
+        else:
+            color = QColor(p.text_hint)
+        option.palette.setColor(QPalette.ColorRole.Text, color)
 
     def createEditor(self, parent, option, index):  # type: ignore[override]
         return None
@@ -1560,8 +1574,9 @@ class LyricsPanel(DropPanel):
         self._page_drag_indicator.setAttribute(
             Qt.WidgetAttribute.WA_TransparentForMouseEvents
         )
-        self._page_drag_indicator.setStyleSheet(
-            f"background: {palette().accent_primary}; border: none;"
+        themed(
+            self._page_drag_indicator,
+            lambda: f"background: {palette().accent_primary}; border: none;",
         )
         self._page_drag_indicator.hide()
 
@@ -1859,7 +1874,6 @@ class LyricsPanel(DropPanel):
         """布局档变化的窄刷新：轨标 / 内容对齐 / 布局名（不动色点/特效列）。"""
         style = self._style
         dual = bool(style.dual_line_layout)
-        lane_color = QColor(palette().text_hint)
         self._table.setColumnHidden(
             COL_LANE, False if self._title_mode else not dual
         )
@@ -1907,7 +1921,6 @@ class LyricsPanel(DropPanel):
                 layout_item.setToolTip(
                     t("当前页面使用“{value}”。单击可选择同容量或更大容量的布局。", value=layout_item.text())
                 )
-                lane_item.setForeground(QBrush(lane_color))
                 lane_font = lane_item.font()
                 lane_font.setPointSizeF(8.0)
                 lane_item.setFont(lane_font)
@@ -1955,12 +1968,10 @@ class LyricsPanel(DropPanel):
                 )
                 if line.animation_override is None and line.post_filter_override is None:
                     effect_item.setIcon(QIcon())
-                    effect_item.setForeground(QBrush(QColor(palette().text_hint)))
                 else:
                     effect_item.setIcon(
                         _swatch_icon(QColor(palette().accent_primary))
                     )
-                    effect_item.setForeground(QBrush(QColor(palette().accent_primary)))
                 effect_item.setToolTip(t("双击编辑该行特效；右键可批量设置选中行。"))
         finally:
             self._table.blockSignals(False)
@@ -3038,7 +3049,6 @@ class LyricsPanel(DropPanel):
         """按当前 Style 刷新：轨标 / 内容对齐 / 角色色点 / 单行页居中。"""
         style = self._style
         dual = bool(style.dual_line_layout)
-        lane_color = QColor(palette().text_hint)
         edge_flags = self._section_edge_flags()
 
         self._table.setColumnHidden(COL_LANE, False if self._title_mode else not dual)
@@ -3108,7 +3118,6 @@ class LyricsPanel(DropPanel):
                 layout_item.setToolTip(
                     t("当前页面使用“{value}”。单击可选择同容量或更大容量的布局。", value=layout_item.text())
                 )
-                lane_item.setForeground(QBrush(lane_color))
                 lane_font = lane_item.font()
                 lane_font.setPointSizeF(8.0)
                 lane_item.setFont(lane_font)
@@ -3183,10 +3192,8 @@ class LyricsPanel(DropPanel):
                     )
                     if line.animation_override is None and line.post_filter_override is None:
                         effect_item.setIcon(QIcon())
-                        effect_item.setForeground(QBrush(QColor(palette().text_hint)))
                     else:
                         effect_item.setIcon(_swatch_icon(QColor(palette().accent_primary)))
-                        effect_item.setForeground(QBrush(QColor(palette().accent_primary)))
                     effect_item.setToolTip(
                         t("双击编辑该行特效；右键可批量设置选中行。")
                     )
