@@ -4787,6 +4787,8 @@ def test_font_preview_restores_open_state_after_page_round_trip(qapp):
 
 
 def test_font_preview_survives_repeated_panel_teardown(qapp):
+    from PyQt6 import sip
+
     for _index in range(20):
         panel = PropertyPanel()
         panel.show()
@@ -4795,6 +4797,9 @@ def test_font_preview_survives_repeated_panel_teardown(qapp):
         panel._font_preview_button.click()
         panel.close()
         panel.deleteLater()
+        # processEvents alone does not drain DeferredDelete in this tight loop.
+        QApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+        assert sip.isdeleted(panel)
         qapp.processEvents()
 
 
