@@ -437,3 +437,79 @@ def test_single_concurrent_slot_drains_queue_and_retry_skips_cancelled(page, mak
     qtbot.waitUntil(lambda: not page._running_workers)
     assert calls == ["0", "1", "2", "1"]
     assert [task.status for task in page._tasks] == [TASK_STATUS_COMPLETED] * 3 + [TASK_STATUS_CANCELLED]
+
+
+def test_detail_navigation_shows_position_and_preserves_individual_titles(page, make_video_info, qtbot):
+    from krok_helper.video_download.video_download_page import ParsedBatch
+
+    page._handle_parse_finished(ParsedBatch([
+        make_video_info(url=f"https://example.org/{i}", title=f"Live session {i}")
+        for i in range(1, 4)
+    ], []))
+    qtbot.waitUntil(page.task_switch_row.isVisible)
+    assert page.task_switch_combo.text() == "1 / 3"
+    assert "Live session 2" in page.task_switch_combo.itemText(1)
+    page.next_task_button.click()
+    assert page.task_switch_combo.text() == "2 / 3"
+    assert page.info_value_labels["title"].toolTip() == "Live session 2"
+    page.task_switch_combo.setCurrentIndex(2)
+    assert page.task_switch_combo.text() == "3 / 3"
+    assert page.download_table.currentRow() == 2
+    assert not page.next_task_button.isEnabled()
+    page.prev_task_button.click()
+    page._delete_current_task()
+    assert page.task_switch_combo.text() == "2 / 2"
+    assert page.task_switch_combo.toolTip() == "Live session 3"
+
+
+def test_detail_controls_reflow_without_changing_the_current_task(page, make_video_info, qtbot):
+    from krok_helper.video_download.download_task import AudioTrackOption
+    from krok_helper.video_download.video_download_page import ParsedBatch
+
+    info = make_video_info()
+    info.audio_tracks = [AudioTrackOption("ja", "1", "日本語"), AudioTrackOption("en", "2", "English")]
+    page._handle_parse_finished(ParsedBatch([info], []))
+    page.naming_rule_combo.setCurrentIndex(2)
+    page.custom_template_edit.setText("{title} - MV")
+    current = page._current_task()
+    controls = (page.format_combo, page.audio_track_combo, page.naming_rule_combo)
+    for width, compact in ((1400, False), (1000, True), (1400, False)):
+        page.resize(width, 800)
+        qtbot.waitUntil(lambda: page.detail_body._compact == compact and
+                        page.video_details_scroll.verticalScrollBar().maximum() == 0)
+        positions = [control.mapTo(page, control.rect().topLeft()) for control in controls]
+        assert len({pos.x() for pos in positions}) == 1
+        assert len({control.height() for control in controls}) == 1
+        cover_bottom = page.thumbnail_label.mapTo(page, page.thumbnail_label.rect().bottomRight()).y()
+        assert (positions[0].y() > cover_bottom) == compact
+        assert page._current_task() is current
+        assert page.custom_template_edit.text() == "{title} - MV"
+        assert not page.filename_preview.visibleRegion().isEmpty()
+
+
+def test_long_details_fit_without_shortening_the_task_or_selected_options(page, make_video_info, qtbot):
+    from krok_helper.video_download.download_task import AudioTrackOption
+    from krok_helper.video_download.video_download_page import ParsedBatch
+
+    title = "Studio Live " * 50 + "P2"
+    info = make_video_info(title=title)
+    info.formats[0].video_codec = "High dynamic range " * 20 + "H.264"
+    info.formats[0].requires_merge = True
+    info.audio_tracks = [
+        AudioTrackOption("ja", "1", "Studio Mix " * 30, is_default=True),
+        AudioTrackOption("en", "2", "English"),
+    ]
+    page._handle_parse_finished(ParsedBatch([info, make_video_info(url="https://example.org/2")], []))
+    assert page.task_switch_combo.itemText(0).endswith("P2")
+    assert len(page.task_switch_combo.itemText(0)) < len(title)
+    label = page.info_value_labels["title"]
+    for width, compact in ((1000, True), (1600, False)):
+        page.resize(width, 800)
+        qtbot.waitUntil(lambda: page.detail_body._compact == compact and page.audio_track_combo.isVisible())
+        assert page._current_task().title == label.toolTip() == title
+        assert len(label.text()) < len(title) and label.text().endswith("P2")
+        assert len(page.filename_preview.text()) < len(page.filename_preview.toolTip())
+        for combo in (page.format_combo, page.audio_track_combo):
+            assert combo.currentText() in combo.toolTip()
+            assert len(combo.text()) < len(combo.currentText())
+            assert combo.fontMetrics().horizontalAdvance(combo.text()) < combo.width() - 20
