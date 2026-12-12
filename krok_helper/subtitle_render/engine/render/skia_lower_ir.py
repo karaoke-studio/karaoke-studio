@@ -50,6 +50,8 @@ def _gradient_payload(fill):
         payload['radial_center_y_pct'] = float(fill.radial_center_y_pct)
         payload['radial_radius_x_pct'] = float(fill.radial_radius_x_pct)
         payload['radial_radius_y_pct'] = float(fill.radial_radius_y_pct)
+        if fill.radial_rotation_deg:
+            payload['radial_rotation_deg'] = round(float(fill.radial_rotation_deg), 3) % 360.0
     return payload
 
 

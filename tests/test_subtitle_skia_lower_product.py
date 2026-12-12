@@ -798,6 +798,24 @@ def test_lower_reading_image_outlines_and_glow_match_gpu_raster(binary, applicat
     assert_ruby_transition_gpu_parity(binary, replace(case, style=style), times)
 
 
+def test_lower_reading_rotated_ellipse_reaches_native_paint(binary, independent):
+    track, style, resolve = independent
+    style = lower_gradient_style(style, False)
+    fill = style.lower_ruby_style['ruby_karaoke_colors']['before']['text']
+    fill.update(mode='gradient_radial', radial_rotation_deg=45, radial_radius_x_pct=90, radial_radius_y_pct=25)
+    ir = ir_for(binary, (track, style, resolve))
+    group = next(g for g in ir['skia_layout']['lines'][0]['ruby_groups'] if g.get('lower'))
+    paint = group['static_fill_gradient']['before']
+    assert paint['radial_rotation_deg'] == 45
+    with SkiaRendererProcess(binary, selection=selection('raster')) as process:
+        configure(process, ir)
+        rotated, _ = collect(process, [400, 950])
+        paint['radial_rotation_deg'] = 0
+        configure(process, ir)
+        upright, _ = collect(process, [400, 950], generation=2)
+    assert not np.array_equal(rotated, upright)
+
+
 def test_lower_reading_gradient_keeps_existing_scene_after_invalid_paint(binary, independent):
     track, style, resolve = independent
     valid = ir_for(binary, (track, lower_gradient_style(style, True), resolve))

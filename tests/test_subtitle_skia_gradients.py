@@ -626,6 +626,15 @@ def test_skia_radial_gradient_and_ellipse_gpu_raster_parity(binary, project):
     _assert_gpu_raster_close(gpu_e, raster_e, 'radial_shifted_ellipse')
     assert not np.array_equal(gpu_c[0], gpu_e[0])
 
+    # A stored linear angle is inactive. Only the dedicated ellipse rotation acts here.
+    legacy = replace(shifted_ellipse, gradient_angle_deg=37)
+    rotated = replace(legacy, radial_rotation_deg=37)
+    gpu_l, _ = _render_skia_pair(binary, ir_for(binary, _style_with_text_fill(project, legacy)))
+    gpu_r, raster_r = _render_skia_pair(binary, ir_for(binary, _style_with_text_fill(project, rotated)))
+    _assert_gpu_raster_close(gpu_r, raster_r, 'radial_rotated')
+    assert np.array_equal(gpu_l[0], gpu_e[0])
+    assert not np.array_equal(gpu_r[0], gpu_e[0])
+
 
 def test_skia_gradient_spaces_line_canvas_glyph_distinct_and_parity(binary, project):
     frames_by_space = {}

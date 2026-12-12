@@ -111,7 +111,7 @@ def test_role_color_builder_preserves_tabs_layers_and_editor_order(qapp) -> None
 
 def test_role_color_builder_routes_fill_and_decoration_controls(qapp) -> None:
     host = _Host()
-    _builder(host).make_section()
+    _section = _builder(host).make_section()  # Keep the Qt parent alive through the edits.
 
     host._fill_mode_combo.setCurrentIndex(1)
     host._shadow_x_spin.setValue(4)
@@ -642,6 +642,92 @@ def test_radial_gradient_dialog_throttles_drags_and_forwards_history(qapp) -> No
     assert history == ["undo", "redo"]
     # Pending edits land before the history step, so undo never skips them.
     assert panel._current_paint_fill().radial_center_x_pct == 30.0
+    dialog.close()
+    panel.close()
+
+
+@pytest.mark.parametrize("expanded", [False, True])
+def test_radial_pad_rotates_at_edge_and_resizes_along_rotated_axes(qapp, expanded):
+    from PyQt6.QtCore import QEvent, QPointF
+    from PyQt6.QtGui import QMouseEvent
+    from krok_helper.subtitle_render.frontend.properties.roles.fills import RadialGradientPad
+
+    pad = RadialGradientPad(expanded=expanded)
+    pad.resize(*((480, 320) if expanded else (260, 104)))
+    pad.set_geometry_values(42, 53, 42, 32)
+    pad.set_lock_aspect(False)
+    left = Qt.MouseButton.LeftButton
+
+    def mouse(kind, pos, modifiers=Qt.KeyboardModifier.NoModifier):
+        event = QMouseEvent(kind, pos, pad.mapToGlobal(pos),
+                            Qt.MouseButton.NoButton if kind == QEvent.Type.MouseMove else left,
+                            left, modifiers)
+        qapp.sendEvent(pad, event)
+
+    original = pad.geometry_values()
+    box = pad._box_rect()
+    center = pad._center_point()
+    radius = pad._rx_handle_point() - center
+    start = center - radius
+    assert pad._hit_test(start) == "rotate"
+    assert pad._hit_test(center + radius) == "rx"
+    mouse(QEvent.Type.MouseButtonPress, start)
+    mouse(QEvent.Type.MouseMove, center - QPointF(100, 70))
+    assert pad.rotation_deg == pytest.approx(35, abs=0.1)
+    mouse(QEvent.Type.MouseMove, center - QPointF(100, 70), Qt.KeyboardModifier.ShiftModifier)
+    assert pad.rotation_deg == 30
+    end = center - QPointF(0, 40)
+    mouse(QEvent.Type.MouseMove, end)
+    assert pad.rotation_deg == 90 and pad._box_rect() == box
+    assert pad.geometry_values() == original
+    mouse(QEvent.Type.MouseButtonRelease, end)
+    assert pad._pad_rect().contains(pad._ellipse_path().boundingRect())
+
+    center = pad._center_point()
+    assert pad._hit_test(pad._rx_handle_point()) == "rx"
+    mouse(QEvent.Type.MouseButtonPress, pad._rx_handle_point())
+    target = center + QPointF(7, pad._box_rect().width() * 0.6)
+    mouse(QEvent.Type.MouseMove, target)
+    mouse(QEvent.Type.MouseButtonRelease, target)
+    assert pad.geometry_values() == (42, 53, 60, 32)
+    center = pad._center_point()
+    mouse(QEvent.Type.MouseButtonDblClick, center - (pad._rx_handle_point() - center))
+    assert pad.rotation_deg == 0 and pad.geometry_values() == (42, 53, 60, 32)
+    pad.close()
+
+
+def test_radial_rotation_controls_and_saved_angles_are_independent(qapp):
+    from PyQt6.QtCore import QPoint
+    from PyQt6.QtTest import QTest
+    from krok_helper.subtitle_render.frontend.properties.property_panel import PropertyPanel
+    from krok_helper.subtitle_render.serialization.paint import paint_fill_from_dict, paint_fill_to_dict
+
+    panel = PropertyPanel()
+    panel._update_current_fill(mode="gradient_horizontal", gradient_angle_deg=37)
+    panel._fill_mode_pill._buttons["gradient_radial"].click()
+    panel._radial_expand_btn.click()
+    dialog = panel._radial_gradient_dialog
+    legacy = paint_fill_to_dict(panel._current_paint_fill())
+    assert "radial_rotation_deg" not in legacy
+    assert paint_fill_from_dict(legacy).radial_rotation_deg == 0
+    assert paint_fill_from_dict(dict(legacy, radial_rotation_deg="NaN")).radial_rotation_deg == 0
+
+    dialog.rotation_spin.setValue(352.5)
+    dialog.flush_edits()
+    assert panel._radial_pad.rotation_deg == dialog.pad.rotation_deg == 352.5
+    icon = dialog.rotation_handle
+    left = Qt.MouseButton.LeftButton
+    QTest.mousePress(icon, left, pos=QPoint(5, 10))
+    QTest.mouseMove(icon, QPoint(20, 10))
+    QTest.mouseRelease(icon, left, pos=QPoint(20, 10))
+    fill = paint_fill_from_dict(paint_fill_to_dict(panel._current_paint_fill()))
+    assert fill.radial_rotation_deg == 7.5 and fill.gradient_angle_deg == 37
+    QTest.mouseDClick(icon, left)
+    assert panel._radial_pad.rotation_deg == dialog.rotation_spin.value() == 0
+    panel._radial_pad.rotationChanged.emit(45)
+    assert dialog.rotation_spin.value() == 45
+    panel._radial_reset_btn.click()
+    assert dialog.rotation_spin.value() == panel._current_paint_fill().radial_rotation_deg == 0
     dialog.close()
     panel.close()
 

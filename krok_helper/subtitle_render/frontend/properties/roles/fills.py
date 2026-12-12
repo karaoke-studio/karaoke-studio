@@ -10,10 +10,12 @@ from PyQt6.QtCore import QPointF, QRectF, QSize, Qt, pyqtSignal as Signal
 from PyQt6.QtGui import (
     QBrush,
     QColor,
+    QCursor,
     QImage,
     QLinearGradient,
     QPainter,
     QPainterPath,
+    QPainterPathStroker,
     QPen,
     QPolygonF,
     QRadialGradient,
@@ -792,6 +794,7 @@ class RadialGradientPad(QWidget):
     """
 
     geometryChanged = Signal(float, float, float, float)
+    rotationChanged = Signal(float)
     #: A handle drag ended (mouse released); throttled hosts flush on it.
     editFinished = Signal()
     #: Expanded view zoom factor changed (Ctrl+wheel, reset_view).
@@ -821,6 +824,10 @@ class RadialGradientPad(QWidget):
         self._cy = 50.0
         self._rx = 50.0
         self._ry = 50.0
+        self.rotation_deg = 0.0
+        self._rotation_offset = 0.0
+        self._rotation_pointer = QPointF()
+        self._rotation_cursor = QCursor(FIF.ROTATE.icon().pixmap(22, 22))
         self._lock_aspect = True
         self._drag_handle: Optional[str] = None
         self._drag_box: Optional[QRectF] = None
@@ -841,7 +848,7 @@ class RadialGradientPad(QWidget):
             self.setMinimumWidth(140)
             self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         self.setMouseTracking(True)
-        bind(self.setToolTip, "拖动蓝色中心点调整位置（可移出文字框外），拖动边缘手柄调整横/纵半径；松开自动适配视野，双击恢复居中")
+        bind(self.setToolTip, "拖动蓝点移动中心，拖动白点调整半径。拖动椭圆虚线旋转，按住 Shift 每 15° 吸附，双击虚线将角度归零。")
 
     @property
     def lock_aspect(self) -> bool:
@@ -928,9 +935,29 @@ class RadialGradientPad(QWidget):
         self._cx, self._cy, self._rx, self._ry = cx, cy, rx, ry
         self.update()
 
+    def set_rotation(self, angle: float) -> None:
+        angle %= 360.0
+        if self.rotation_deg != angle:
+            self.rotation_deg = angle
+            self.update()
+
+    def freeze_view(self) -> None:
+        self._drag_box = self._box_rect()
+
+    def release_view(self) -> None:
+        self._drag_box = None
+        self.update()
+
+    def _rotate_to(self, angle: float) -> None:
+        angle = round(angle, 1) % 360.0
+        if angle != self.rotation_deg:
+            self.set_rotation(angle)
+            self.rotationChanged.emit(angle)
+
     def reset_geometry(self) -> None:
         self._drag_handle = None
         self._drag_box = None
+        self.rotation_deg = 0.0
         self._cx, self._cy, self._rx, self._ry = 50.0, 50.0, 50.0, 50.0
         self.update()
         self.geometryChanged.emit(self._cx, self._cy, self._rx, self._ry)
@@ -964,6 +991,13 @@ class RadialGradientPad(QWidget):
         cy = self._cy / 100.0
         rx = self._rx / 100.0
         ry = self._ry / 100.0
+        # Rotation acts on pixel radii. Keep a fixed box aspect while fitting
+        # so a tilted ellipse cannot change its own axes as the view resizes.
+        aspect = (self._sample_box.width() / self._sample_box.height()
+                  if self._sample_box is not None else inner.width() / inner.height())
+        angle = math.radians(self.rotation_deg)
+        c, s = math.cos(angle), math.sin(angle)
+        rx, ry = math.hypot(rx * c, ry * s / aspect), math.hypot(rx * s * aspect, ry * c)
         # Fit both the [0, 1] text box and the full ellipse + handles inside inner.
         min_x = min(0.0, cx - rx)
         max_x = max(1.0, cx + rx)
@@ -976,16 +1010,10 @@ class RadialGradientPad(QWidget):
         max_y = max(1.0, cy + ry)
         span_x = max(max_x - min_x, 1.0)
         span_y = max(max_y - min_y, 1.0)
-        box_w = inner.width() / span_x
-        box_h = inner.height() / span_y
-        offset_x = offset_y = 0.0
-        if self._sample_box is not None:
-            # A real outline must not be stretched: keep its aspect and centre the fit.
-            aspect = self._sample_box.width() / self._sample_box.height()
-            box_h = min(box_h, box_w / aspect)
-            box_w = box_h * aspect
-            offset_x = (inner.width() - span_x * box_w) / 2.0
-            offset_y = (inner.height() - span_y * box_h) / 2.0
+        box_h = min(inner.height() / span_y, inner.width() / (span_x * aspect))
+        box_w = box_h * aspect
+        offset_x = (inner.width() - span_x * box_w) / 2.0
+        offset_y = (inner.height() - span_y * box_h) / 2.0
         box_left = inner.left() + offset_x + (0.0 - min_x) * box_w
         box_top = inner.top() + offset_y + (0.0 - min_y) * box_h
         return QRectF(box_left, box_top, box_w, box_h)
@@ -997,15 +1025,21 @@ class RadialGradientPad(QWidget):
             box.top() + box.height() * (self._cy / 100.0),
         )
 
-    def _rx_handle_point(self) -> QPointF:
-        box = self._box_rect()
+    def _ellipse_transform(self) -> QTransform:
         center = self._center_point()
-        return QPointF(center.x() + box.width() * (self._rx / 100.0), center.y())
+        return QTransform().translate(center.x(), center.y()).rotate(self.rotation_deg)
+
+    def _ellipse_path(self) -> QPainterPath:
+        box = self._box_rect()
+        path = QPainterPath()
+        path.addEllipse(QPointF(), box.width() * self._rx / 100, box.height() * self._ry / 100)
+        return self._ellipse_transform().map(path)
+
+    def _rx_handle_point(self) -> QPointF:
+        return self._ellipse_transform().map(QPointF(self._box_rect().width() * self._rx / 100, 0))
 
     def _ry_handle_point(self) -> QPointF:
-        box = self._box_rect()
-        center = self._center_point()
-        return QPointF(center.x(), center.y() + box.height() * (self._ry / 100.0))
+        return self._ellipse_transform().map(QPointF(0, self._box_rect().height() * self._ry / 100))
 
     def _hit_test(self, pos: QPointF) -> Optional[str]:
         def dist(a: QPointF, b: QPointF) -> float:
@@ -1017,15 +1051,23 @@ class RadialGradientPad(QWidget):
             return "rx"
         if dist(pos, self._ry_handle_point()) <= 10.0:
             return "ry"
+        edge = QPainterPathStroker()
+        edge.setWidth(12.0)
+        if edge.createStroke(self._ellipse_path()).contains(pos):
+            return "rotate"
         return None
 
     def _update_cursor(self, handle: Optional[str]) -> None:
-        if self._drag_handle == "center":
+        handle = self._drag_handle or handle
+        if handle == "rotate":
+            self.setCursor(self._rotation_cursor)
+        elif self._drag_handle == "center":
             self.setCursor(Qt.CursorShape.ClosedHandCursor)
-        elif handle == "rx" or self._drag_handle == "rx":
-            self.setCursor(Qt.CursorShape.SizeHorCursor)
-        elif handle == "ry" or self._drag_handle == "ry":
-            self.setCursor(Qt.CursorShape.SizeVerCursor)
+        elif handle in {"rx", "ry"}:
+            angle = self.rotation_deg + (90 if handle == "ry" else 0)
+            cursors = (Qt.CursorShape.SizeHorCursor, Qt.CursorShape.SizeFDiagCursor,
+                       Qt.CursorShape.SizeVerCursor, Qt.CursorShape.SizeBDiagCursor)
+            self.setCursor(cursors[int((angle + 22.5) // 45) % 4])
         elif handle == "center":
             self.setCursor(Qt.CursorShape.OpenHandCursor)
         else:
@@ -1073,8 +1115,8 @@ class RadialGradientPad(QWidget):
             pad = self._pad_rect()
             box = self._box_rect()
             center = self._center_point()
-            rx_px = max(box.width() * (self._rx / 100.0), 1.0)
-            ry_px = max(box.height() * (self._ry / 100.0), 1.0)
+            rx_px = box.width() * (self._rx / 100.0)
+            ry_px = box.height() * (self._ry / 100.0)
 
             clip = QPainterPath()
             clip.addRoundedRect(pad, 6.0, 6.0)
@@ -1099,8 +1141,7 @@ class RadialGradientPad(QWidget):
             for position, color in self._stops:
                 gradient.setColorAt(position / 100.0, display_color(color))
             brush = QBrush(gradient)
-            transform = QTransform()
-            transform.translate(center.x(), center.y())
+            transform = self._ellipse_transform()
             transform.scale(rx_px, ry_px)
             brush.setTransform(transform)
             if self._sample is not None and self._sample_box is not None:
@@ -1137,13 +1178,14 @@ class RadialGradientPad(QWidget):
             painter.drawRect(box.adjusted(0.5, 0.5, -0.5, -0.5))
 
             # Dashed ellipse for 100% stop boundary.
-            ellipse_rect = QRectF(
-                center.x() - rx_px, center.y() - ry_px, rx_px * 2.0, ry_px * 2.0
-            )
+            ellipse = self._ellipse_path()
+            rotating = self._drag_handle == "rotate"
+            highlight = (self._drag_handle or self._hover_handle) == "rotate"
             painter.setPen(QPen(QColor(0, 0, 0, 120), 2.2, Qt.PenStyle.DashLine))
-            painter.drawEllipse(ellipse_rect)
-            painter.setPen(QPen(QColor(255, 255, 255, 230), 1.2, Qt.PenStyle.DashLine))
-            painter.drawEllipse(ellipse_rect)
+            painter.drawPath(ellipse)
+            edge = QColor("#0B84FF") if highlight else QColor(255, 255, 255, 230)
+            painter.setPen(QPen(edge, 2.4 if highlight else 1.2, Qt.PenStyle.DashLine))
+            painter.drawPath(ellipse)
 
             rx_pt = self._rx_handle_point()
             ry_pt = self._ry_handle_point()
@@ -1170,19 +1212,27 @@ class RadialGradientPad(QWidget):
             painter.setPen(QPen(QColor(0, 0, 0, 110), 0.9))
             painter.drawEllipse(center, cr + 1.0, cr + 1.0)
 
-            if self._hovered or self._drag_handle is not None:
+            if self._hovered or self._drag_handle is not None or highlight:
                 digits = 1 if self._expanded else 0
                 badge = (
                     f"{self._cx:.{digits}f}%, {self._cy:.{digits}f}% · "
                     f"{self._rx:.{digits}f}%×{self._ry:.{digits}f}%"
                 )
+                if highlight:
+                    badge = f"{self.rotation_deg:.1f}°"
                 font = painter.font()
-                font.setPixelSize(10)
+                font.setPixelSize(13 if highlight else 10)
                 painter.setFont(windows_ui_font(font, device=self))
                 fm = painter.fontMetrics()
                 tw = fm.horizontalAdvance(badge) + 10
                 th = fm.height() + 4
                 pill = QRectF(pad.left() + 5.0, pad.top() + 5.0, tw, th)
+                if rotating:
+                    pt = self._rotation_pointer
+                    x = pt.x() + 12 if pt.x() + 12 + tw < pad.right() else pt.x() - tw - 12
+                    y = pt.y() - th - 12 if pt.y() > th + 12 else pt.y() + 12
+                    pill.moveTo(max(3., min(x, pad.right() - tw - 3)),
+                                max(3., min(y, pad.bottom() - th - 3)))
                 painter.setBrush(QColor(17, 24, 39, 170))
                 painter.setPen(Qt.PenStyle.NoPen)
                 painter.drawRoundedRect(pill, 4.0, 4.0)
@@ -1196,7 +1246,19 @@ class RadialGradientPad(QWidget):
         finally:
             painter.end()
 
+    def _pointer_angle(self, pos: QPointF) -> float:
+        delta = pos - self._center_point()
+        return math.degrees(math.atan2(delta.y(), delta.x()))
+
     def _apply_drag(self, pos: QPointF, modifiers: Qt.KeyboardModifier) -> None:
+        if self._drag_handle == "rotate":
+            self._rotation_pointer = pos
+            angle = self._pointer_angle(pos) + self._rotation_offset
+            if modifiers & Qt.KeyboardModifier.ShiftModifier:
+                angle = round(angle / 15) * 15
+            self._rotate_to(angle)
+            self.update()
+            return
         box = self._box_rect()
         if box.width() <= 0.0 or box.height() <= 0.0:
             return
@@ -1216,30 +1278,15 @@ class RadialGradientPad(QWidget):
                 ),
                 1,
             )
-        elif self._drag_handle == "rx":
-            center = self._center_point()
-            rx = round(
-                max(
-                    self._RADIUS_MIN,
-                    min(self._RADIUS_MAX, abs(pos.x() - center.x()) / box.width() * 100.0),
-                ),
-                1,
-            )
-            self._rx = rx
-            if uniform:
-                self._ry = rx
-        elif self._drag_handle == "ry":
-            center = self._center_point()
-            ry = round(
-                max(
-                    self._RADIUS_MIN,
-                    min(self._RADIUS_MAX, abs(pos.y() - center.y()) / box.height() * 100.0),
-                ),
-                1,
-            )
-            self._ry = ry
-            if uniform:
-                self._rx = ry
+        elif self._drag_handle in {"rx", "ry"}:
+            local = self._ellipse_transform().inverted()[0].map(pos)
+            horizontal = self._drag_handle == "rx"
+            fraction = local.x() / box.width() if horizontal else local.y() / box.height()
+            radius = round(max(self._RADIUS_MIN, min(self._RADIUS_MAX, abs(fraction) * 100)), 1)
+            if horizontal or uniform:
+                self._rx = radius
+            if not horizontal or uniform:
+                self._ry = radius
         self.update()
         self.geometryChanged.emit(self._cx, self._cy, self._rx, self._ry)
 
@@ -1282,9 +1329,14 @@ class RadialGradientPad(QWidget):
             return
         pos = event.position()
         hit = self._hit_test(pos)
-        self._drag_box = self._box_rect()
+        self.freeze_view()
         self._drag_handle = hit or "center"
         self._update_cursor(self._drag_handle)
+        if hit == "rotate":
+            self._rotation_offset = self.rotation_deg - self._pointer_angle(pos)
+            self._rotation_pointer = pos
+            self.update()
+            return
         self._apply_drag(pos, event.modifiers())
 
     def mouseMoveEvent(self, event) -> None:  # noqa: N802
@@ -1309,16 +1361,21 @@ class RadialGradientPad(QWidget):
             self._update_cursor(self._hit_test(event.position()))
             return
         if self._drag_handle is not None:
+            if self._drag_handle == "rotate" and event.position() != self._rotation_pointer:
+                self._apply_drag(event.position(), event.modifiers())
             self._drag_handle = None
-            self._drag_box = None
+            self.release_view()
             self._hover_handle = self._hit_test(event.position())
             self._update_cursor(self._hover_handle)
-            self.update()
             self.editFinished.emit()
 
     def mouseDoubleClickEvent(self, event) -> None:  # noqa: N802
         if event.button() == Qt.MouseButton.LeftButton:
-            self.reset_geometry()
+            if self._hit_test(event.position()) == "rotate":
+                self._rotate_to(0)
+                self.editFinished.emit()
+            else:
+                self.reset_geometry()
 
 
 def _scope_text_color(colors) -> str:
@@ -1636,12 +1693,16 @@ class RoleFillPagesBuilder:
         radial_layout.setContentsMargins(0, 0, 0, 0)
         radial_layout.setSpacing(6)
         host._radial_pad = RadialGradientPad(host._gradient_radial_options_grid)
+        host._radial_pad.rotationChanged.connect(
+            lambda angle: host._update_current_fill(radial_rotation_deg=angle)
+        )
         host._radial_pad.geometryChanged.connect(
             lambda cx, cy, rx, ry: host._update_current_fill(
                 radial_center_x_pct=cx,
                 radial_center_y_pct=cy,
                 radial_radius_x_pct=rx,
                 radial_radius_y_pct=ry,
+                radial_rotation_deg=host._radial_pad.rotation_deg,
             )
         )
         radial_layout.addWidget(host._radial_pad)
@@ -1664,7 +1725,7 @@ class RoleFillPagesBuilder:
             host._radial_pad.set_lock_aspect
         )
         host._radial_reset_btn = self._make_quick_angle_button(
-            "重置", "恢复中心居中 (50%, 50%) 与默认半径", radial_bottom_row
+            "重置", "恢复默认中心和半径，旋转角度归零", radial_bottom_row
         )
         host._radial_reset_btn.setFixedWidth(44)
         host._radial_reset_btn.clicked.connect(host._radial_pad.reset_geometry)

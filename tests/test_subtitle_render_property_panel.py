@@ -6047,8 +6047,7 @@ def test_selected_gradient_stop_pointer_keeps_size_and_uses_blue_fill(qapp):
     editor, image = _render_vertical_gradient_stop_editor(qapp)
     regular = editor._marker_polygon(50, selected=False)  # noqa: SLF001
     selected = editor._marker_polygon(50, selected=True)  # noqa: SLF001
-    center = editor._marker_center(50)  # noqa: SLF001
-
+    center = editor._marker_center(50) * image.devicePixelRatio()  # noqa: SLF001
     fill = image.pixelColor(round(center.x()), round(center.y()))
 
     assert selected.boundingRect() == regular.boundingRect()
@@ -6066,7 +6065,7 @@ def test_gradient_stop_pointer_uses_compact_geometry(qapp):
 
 def test_unselected_gradient_stop_pointer_uses_neutral_fill(qapp):
     editor, image = _render_vertical_gradient_stop_editor(qapp)
-    center = editor._marker_center(25)  # noqa: SLF001
+    center = editor._marker_center(25) * image.devicePixelRatio()  # noqa: SLF001
     fill = image.pixelColor(round(center.x()), round(center.y()))
 
     assert fill == QColor(pp.palette().input_bg)
@@ -9067,7 +9066,7 @@ def test_style_preset_swatches_use_saved_matrix_and_keep_list_concise(qapp, tmp_
     before = KaraokeColorState(text=after, stroke=PaintFill(color="#123456"))
     role_scheme = replace(scheme, karaoke_colors=KaraokeColors(before=before))
     state = role_swatch_state(Style(custom_style_schemes={"测试角色": role_scheme}), "测试角色")
-    role_image = role_swatch_icon(state).pixmap(24, 24).toImage()
+    role_image = role_swatch_icon(state).pixmap(QSize(24, 24), 1.0).toImage()
     assert role_image.pixelColor(4, 12) == QColor("#123456")
     if mode in {"solid", "image"}:
         assert role_image.pixelColor(12, 12) == QColor("#FF0000")

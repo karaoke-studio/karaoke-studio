@@ -54,7 +54,10 @@ sk_sp<SkShader> subtitleGradient(const krok::subtitle::native::PaintStyle& paint
         const float rx = std::max(bounds.width() * std::clamp(paint.radialRadiusX, 0.01f, 2.f), 1e-4f);
         const float ry = std::max(bounds.height() * std::clamp(paint.radialRadiusY, 0.01f, 2.f), 1e-4f);
         SkMatrix local;
-        local.setScaleTranslate(rx, ry, cx, cy);
+        // Scale the unit circle in pixel space, then rotate about the gradient centre.
+        local.setRotate(paint.radialRotationDeg);
+        local.preScale(rx, ry);
+        local.postTranslate(cx, cy);
         const SkGradient gradient({colors, positions, SkTileMode::kClamp, space}, interpolation);
         auto shader = SkShaders::RadialGradient({0.f, 0.f}, 1.f, gradient, &local);
         if (!shader) throw std::runtime_error("Skia 无法创建径向渐变");

@@ -385,11 +385,16 @@ def test_radial_gradient_dialog_retranslates(qapp, monkeypatch):
     panel._fill_mode_pill._buttons["gradient_radial"].click()
     panel._radial_expand_btn.click()
     dialog = panel._radial_gradient_dialog
+    dialog.rotation_spin.setValue(32.5)
+    dialog.flush_edits()
+    assert dialog.rotation_spin.accessibleName() == "Radial gradient rotation"
     assert dialog.windowTitle() == "Radial gradient"
     assert dialog.target_label.text().startswith("Editing: ")
     _use_catalog(monkeypatch, "ja_JP")
     qapp.sendEvent(dialog, QEvent(QEvent.Type.LanguageChange))
     assert dialog.windowTitle() == t("径向渐变") != "Radial gradient"
     assert dialog.target_label.text().startswith("編集中：")
+    assert dialog.rotation_spin.accessibleName() == "放射状グラデーションの回転角度"
+    assert dialog.rotation_spin.value() == panel._current_paint_fill().radial_rotation_deg == 32.5
     dialog.close()
     panel.close()

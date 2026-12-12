@@ -136,8 +136,14 @@ PaintStyle lowerGradient(const QJsonObject& authored, const char* phase, const Q
             const auto key = it.key();
             if (key != "mode" && key != "stops" && key != "gradient_angle_deg" && key != "gradient_space"
                 && key != "radial_center_x_pct" && key != "radial_center_y_pct"
-                && key != "radial_radius_x_pct" && key != "radial_radius_y_pct")
+                && key != "radial_radius_x_pct" && key != "radial_radius_y_pct" && key != "radial_rotation_deg")
                 throw BackendError("Skia 下方注音渐变画笔参数无效");
+        }
+        if (paint.contains("radial_rotation_deg")) {
+            const double angle = paint.value("radial_rotation_deg").toDouble(std::numeric_limits<double>::quiet_NaN());
+            if (!std::isfinite(angle) || angle < 0.0 || angle > 360.0)
+                throw BackendError("Skia 下方注音径向渐变参数无效");
+            fill.radialRotationDeg = float(angle);
         }
         if (paint.contains("gradient_angle_deg")) {
             const double angle = paint.value("gradient_angle_deg").toDouble(std::numeric_limits<double>::quiet_NaN());

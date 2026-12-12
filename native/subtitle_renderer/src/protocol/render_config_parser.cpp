@@ -236,6 +236,7 @@ PaintFillSpec paintFillSpec(const QJsonObject &object, const QString &fallback) 
     fill.radialCenterYPct = radialNumber(QStringLiteral("radial_center_y_pct"), 50.0, -50.0, 150.0);
     fill.radialRadiusXPct = radialNumber(QStringLiteral("radial_radius_x_pct"), 50.0, 1.0, 200.0);
     fill.radialRadiusYPct = radialNumber(QStringLiteral("radial_radius_y_pct"), 50.0, 1.0, 200.0);
+    fill.radialRotationDeg = radialNumber(QStringLiteral("radial_rotation_deg"), 0.0, 0.0, 360.0);
     const QString matKind = stringValue(object, QStringLiteral("material_kind"), QStringLiteral("chrome"));
     fill.materialKind = krok::subtitle::native::isKnownMaterialKind(matKind.toStdString())
         ? matKind

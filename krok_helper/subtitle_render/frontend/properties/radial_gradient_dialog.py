@@ -110,6 +110,45 @@ def sample_outline(
     return path
 
 
+class _RotationHandle(TransparentToolButton):
+    """Scrub clockwise by dragging right. A click focuses the exact value."""
+
+    dragStarted = Signal()
+    dragFinished = Signal()
+
+    def __init__(self, spin: WheelFocusedDoubleSpinBox, parent: QWidget) -> None:
+        super().__init__(parent)
+        self.setIcon(FIF.ROTATE)
+        self._spin = spin
+        self._origin = None
+        self.setCursor(Qt.CursorShape.SizeHorCursor)
+        self.setFixedSize(30, 30)
+        icon_tip(self, "左右拖动图标旋转，双击归零")
+        self.clicked.connect(lambda: spin.setFocus())
+
+    def mousePressEvent(self, event) -> None:  # noqa: N802
+        if event.button() == Qt.MouseButton.LeftButton:
+            self._origin = event.globalPosition().x(), self._spin.value()
+            self.dragStarted.emit()
+        super().mousePressEvent(event)
+
+    def mouseMoveEvent(self, event) -> None:  # noqa: N802
+        if self._origin is not None:
+            x, angle = self._origin
+            self._spin.setValue((angle + event.globalPosition().x() - x) % 360)
+        super().mouseMoveEvent(event)
+
+    def mouseReleaseEvent(self, event) -> None:  # noqa: N802
+        self._origin = None
+        super().mouseReleaseEvent(event)
+        self.dragFinished.emit()
+
+    def mouseDoubleClickEvent(self, event) -> None:  # noqa: N802
+        if event.button() == Qt.MouseButton.LeftButton:
+            self._spin.setValue(0)
+            self.dragFinished.emit()
+
+
 class RadialGradientDialog(PropertyDialog):
     """Live, larger view of the property panel's radial controls.
 
@@ -184,13 +223,13 @@ class RadialGradientDialog(PropertyDialog):
 
         self.pad = RadialGradientPad(self, expanded=True)
         self.pad.geometryChanged.connect(self._on_pad_geometry)
+        self.pad.rotationChanged.connect(self._on_rotation)
         self.pad.editFinished.connect(self.flush_edits)
         self.pad.viewChanged.connect(self._show_zoom)
         root.addWidget(self.pad, 1)
 
         self.hint_label = caption(CaptionLabel(
-            "虚线框即渐变的 0%–100% 范围，按预览字形的实际墨迹（含描边余量）计算。"
-            "Ctrl+滚轮缩放视图，右键或中键拖动平移；按住 Shift 拖动半径保持等比。",
+            "拖动椭圆虚线旋转，双击虚线归零。按住 Shift 旋转时每 15° 吸附，拖动半径时保持等比。Ctrl+滚轮缩放视图，右键或中键拖动平移。",
             self,
         ))
         self.hint_label.setWordWrap(True)
@@ -220,6 +259,22 @@ class RadialGradientDialog(PropertyDialog):
         bind(self.lock_check.setToolTip, "勾选时拖动手柄保持横纵半径比例一致；取消可自由拉伸椭圆")
         self.lock_check.toggled.connect(self._on_lock_toggled)
         options.addWidget(self.lock_check)
+        self.rotation_spin = WheelFocusedDoubleSpinBox(self)
+        self.rotation_spin.setDecimals(1)
+        self.rotation_spin.setRange(0, 359.9)
+        self.rotation_spin.setWrapping(True)
+        self.rotation_spin.setSingleStep(0.1)
+        self.rotation_spin.setSuffix("°")
+        self.rotation_spin.setFixedWidth(92)
+        bind(self.rotation_spin.setAccessibleName, "径向渐变旋转角度")
+        self.rotation_spin.valueChanged.connect(self._on_rotation)
+        self.rotation_spin.editingFinished.connect(self.flush_edits)
+        self.rotation_handle = _RotationHandle(self.rotation_spin, self)
+        self.rotation_handle.dragStarted.connect(self.pad.freeze_view)
+        self.rotation_handle.dragFinished.connect(self.pad.release_view)
+        self.rotation_handle.dragFinished.connect(self.flush_edits)
+        options.addWidget(self.rotation_handle)
+        options.addWidget(self.rotation_spin)
         options.addStretch(1)
         self.zoom_label = CaptionLabel("100%", self)
         bind(self.zoom_label.setToolTip, "视图缩放比例（只影响显示，不改变渐变）")
@@ -229,7 +284,7 @@ class RadialGradientDialog(PropertyDialog):
         self.fit_view_button.clicked.connect(self.pad.reset_view)
         options.addWidget(self.fit_view_button)
         self.reset_button = caption(PushButton("重置", self))
-        bind(self.reset_button.setToolTip, "恢复中心居中 (50%, 50%) 与默认半径")
+        bind(self.reset_button.setToolTip, "恢复默认中心和半径，旋转角度归零")
         self.reset_button.clicked.connect(self.pad.reset_geometry)
         options.addWidget(self.reset_button)
         root.addLayout(options)
@@ -288,6 +343,7 @@ class RadialGradientDialog(PropertyDialog):
         self._editors = (
             self.pad, self.space_combo, self.center_x_spin, self.center_y_spin,
             self.radius_x_spin, self.radius_y_spin, self.lock_check, self.reset_button,
+            self.rotation_spin, self.rotation_handle,
             self.stops_editor, self.stop_color_button, self.stop_position_spin,
             self.stop_delete_button,
         )
@@ -417,6 +473,7 @@ class RadialGradientDialog(PropertyDialog):
         try:
             stops = _gradient_stops(fill)
             self.pad.set_stops(stops)
+            self.pad.set_rotation(fill.radial_rotation_deg)
             self.pad.set_geometry_values(
                 fill.radial_center_x_pct, fill.radial_center_y_pct,
                 fill.radial_radius_x_pct, fill.radial_radius_y_pct,
@@ -468,11 +525,21 @@ class RadialGradientDialog(PropertyDialog):
     def _show_zoom(self, zoom: float) -> None:
         self.zoom_label.setText(f"{zoom * 100:.0f}%")
 
+    def _on_rotation(self, angle: float) -> None:
+        if self._syncing:
+            return
+        self.pad.set_rotation(angle)
+        if self.rotation_spin.value() != angle:
+            with QSignalBlocker(self.rotation_spin):
+                self.rotation_spin.setValue(angle)
+        self._emit(radial_rotation_deg=angle)
+
     def _on_pad_geometry(self, cx: float, cy: float, rx: float, ry: float) -> None:
         self._show_geometry(cx, cy, rx, ry)
         self._emit(
             radial_center_x_pct=cx, radial_center_y_pct=cy,
             radial_radius_x_pct=rx, radial_radius_y_pct=ry,
+            radial_rotation_deg=self.pad.rotation_deg,
         )
 
     def _on_spin(self, name: str) -> None:
@@ -496,6 +563,7 @@ class RadialGradientDialog(PropertyDialog):
             for spin, value in (
                 (self.center_x_spin, cx), (self.center_y_spin, cy),
                 (self.radius_x_spin, rx), (self.radius_y_spin, ry),
+                (self.rotation_spin, self.pad.rotation_deg),
             ):
                 if abs(spin.value() - value) > 1e-6:
                     spin.setValue(value)

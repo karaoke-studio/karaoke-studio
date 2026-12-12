@@ -161,6 +161,7 @@ def radial_gradient_brush(fill: PaintFill, rect: QRectF) -> QBrush:
     brush = QBrush(gradient)
     transform = QTransform()
     transform.translate(cx, cy)
+    transform.rotate(fill.radial_rotation_deg)
     transform.scale(rx, ry)
     brush.setTransform(transform)
     return brush
@@ -289,6 +290,7 @@ def fill_signature(fill: PaintFill) -> tuple:
         fill.radial_center_y_pct,
         fill.radial_radius_x_pct,
         fill.radial_radius_y_pct,
+        fill.radial_rotation_deg,
         fill.material_kind,
         fill.material_speed_pct,
         fill.material_scale_pct,

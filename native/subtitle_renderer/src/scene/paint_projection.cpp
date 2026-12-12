@@ -66,6 +66,7 @@ krok::subtitle::native::PaintStyle projectPaint(
     paint.radialCenterX = static_cast<float>(std::clamp(source.radialCenterXPct, -50.0, 150.0) / 100.0);
     paint.radialCenterY = static_cast<float>(std::clamp(source.radialCenterYPct, -50.0, 150.0) / 100.0);
     paint.radialRadiusX = static_cast<float>(std::clamp(source.radialRadiusXPct, 1.0, 200.0) / 100.0);
+    paint.radialRotationDeg = static_cast<float>(source.radialRotationDeg);
     paint.radialRadiusY = static_cast<float>(std::clamp(source.radialRadiusYPct, 1.0, 200.0) / 100.0);
     if (krok::subtitle::native::isKnownMaterialKind(source.materialKind.toStdString())) {
         paint.materialKind = source.materialKind.toStdString();

@@ -83,6 +83,8 @@ def paint_fill_to_dict(fill: PaintFill) -> dict:
         result["radial_radius_x_pct"] = round(float(fill.radial_radius_x_pct), 3)
     if fill.radial_radius_y_pct != 50.0:
         result["radial_radius_y_pct"] = round(float(fill.radial_radius_y_pct), 3)
+    if fill.radial_rotation_deg:
+        result["radial_rotation_deg"] = round(float(fill.radial_rotation_deg), 3) % 360.0
     if fill.mode == "material" or fill.material_kind != "chrome":
         result["material_kind"] = fill.material_kind
     if fill.mode == "material" or fill.material_speed_pct != 40:
@@ -192,15 +194,14 @@ def paint_fill_from_dict(payload: object, *, fallback: str = "#FFFFFF") -> Paint
             (split_position_pct, split_bottom_color),
             (100, split_bottom_color),
         ]
-    raw_angle = payload.get("gradient_angle_deg")
-    gradient_angle_deg: Optional[float] = None
-    if raw_angle is not None:
+
+    def _angle(key: str) -> Optional[float]:
         try:
-            parsed_angle = float(raw_angle)
-            if math.isfinite(parsed_angle):
-                gradient_angle_deg = round(parsed_angle % 360.0, 3)
-        except (TypeError, ValueError):
-            gradient_angle_deg = None
+            value = float(payload.get(key))
+        except (TypeError, ValueError, OverflowError):
+            return None
+        return round(value % 360.0, 3) if math.isfinite(value) else None
+
     # 材质沿用旧版纹理范围；渐变缺字段时跟随画笔的单字默认值。
     missing_space = "line" if mode == "material" else default.gradient_space
     raw_space = str(payload.get("gradient_space", missing_space))
@@ -253,7 +254,8 @@ def paint_fill_from_dict(payload: object, *, fallback: str = "#FFFFFF") -> Paint
         image_scale_pct=max(
             1, min(_int_value(payload.get("image_scale_pct"), 100), 1000)
         ),
-        gradient_angle_deg=gradient_angle_deg,
+        gradient_angle_deg=_angle("gradient_angle_deg"),
+        radial_rotation_deg=(_angle("radial_rotation_deg") or 0.0) % 360.0,
         gradient_space=gradient_space,  # type: ignore[arg-type]
         radial_center_x_pct=_clamped_pct("radial_center_x_pct", 50.0, -50.0, 150.0),
         radial_center_y_pct=_clamped_pct("radial_center_y_pct", 50.0, -50.0, 150.0),

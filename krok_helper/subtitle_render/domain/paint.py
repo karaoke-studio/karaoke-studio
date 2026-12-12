@@ -81,6 +81,7 @@ class PaintFill:
     radial_center_y_pct: float = 50.0
     radial_radius_x_pct: float = 50.0
     radial_radius_y_pct: float = 50.0
+    radial_rotation_deg: float = 0.0  # Clockwise, independent of inactive linear/split angles.
     material_kind: str = "chrome"
     material_speed_pct: int = 40
     material_scale_pct: int = 100

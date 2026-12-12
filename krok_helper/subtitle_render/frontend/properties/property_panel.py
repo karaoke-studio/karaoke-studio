@@ -5717,6 +5717,7 @@ class PropertyPanel(QWidget):
                     self._gradient_space_combo.setCurrentIndex(space_idx)
             elif is_radial:
                 self._radial_pad.set_stops(gradient_stops)
+                self._radial_pad.set_rotation(fill.radial_rotation_deg)
                 self._radial_pad.set_geometry_values(
                     fill.radial_center_x_pct,
                     fill.radial_center_y_pct,

@@ -53,6 +53,7 @@ struct PaintStyle {
     float radialCenterY = 0.5f;
     float radialRadiusX = 0.5f;
     float radialRadiusY = 0.5f;
+    float radialRotationDeg = 0.f;
     std::string materialKind = "chrome";
     int materialSpeedPct = 40;
     int materialScalePct = 100;

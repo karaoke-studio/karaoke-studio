@@ -77,6 +77,7 @@ struct PaintFillSpec {
     double radialCenterYPct = 50.0;
     double radialRadiusXPct = 50.0;
     double radialRadiusYPct = 50.0;
+    double radialRotationDeg = 0.0;
     QString materialKind = QStringLiteral("chrome");
     int materialSpeedPct = 40;
     int materialScalePct = 100;
