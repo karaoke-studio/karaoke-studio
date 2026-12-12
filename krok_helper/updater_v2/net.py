@@ -15,27 +15,31 @@ from .hashing import sha256_file
 
 _RELEASE_MARKERS = ("/releases/download/", "/download/")
 
+#: Connect timeout for every verified download.  The read timeout keeps the
+#: HTTP client default (30 s); only the handshake is tightened, so an
+#: unreachable host (blocked CDN, dead proxy) fails in seconds instead of
+#: stacking the default 10 s across candidates and retries.
+CONNECT_TIMEOUT_SECONDS = 3.0
+
 
 @dataclass(frozen=True)
 class DownloadResult:
     """Outcome of :func:`download_verified`.
 
     Truthy only when the asset is on disk and its hash matched.  ``retryable``
-    is advisory: it tells the retry loop whether another pass could plausibly
-    help, without changing the candidate order or the hash checks.
+    is advisory: ``True`` only for failures another pass could plausibly fix
+    (a network error, a corrupted transfer).  ``cancelled`` means a sibling
+    download had already failed for good and this one was stopped on purpose.
+    ``detail`` carries the last per-source error for the log.
     """
 
     ok: bool
     retryable: bool = False
+    cancelled: bool = False
     detail: str = ""
 
     def __bool__(self) -> bool:
         return self.ok
-
-
-def _is_transient_status(status: int) -> bool:
-    """``status == 0`` means no HTTP response at all (network/proxy error)."""
-    return status == 0 or status in (403, 408, 429) or status >= 500
 
 
 def proxies_for(proxy_url: str) -> dict[str, str] | None:
@@ -129,14 +133,18 @@ def download_verified(
 
     ``progress_cb(done, total)`` is forwarded to the HTTP client for callers that
     show download progress (the Updater self-update preflight).
-    ``cancel_check`` lets a concurrent chain download stop its siblings when one
-    hop already failed and the caller is about to fall back to the full package.
+    ``cancel_check`` stops this download as soon as a sibling hop has failed for
+    good: the chain can no longer be applied, so the caller is about to fall
+    back to the full package.  A cancelled download is neither an error nor
+    retryable.
 
-    The result is truthy only on success.  ``retryable`` says whether trying the
-    whole candidate list again could plausibly help: network errors, 5xx,
-    408/429 and hash mismatches are transient, while a missing asset (404) or a
-    rejected request is not — the concurrent retry loop uses this flag so a
-    permanent failure falls back to the full package without wasting passes.
+    Every failure is logged; the final attempt also logs ``detail``.
+
+    The result is truthy only on success.  ``retryable`` is set for failures a
+    fresh pass could plausibly fix — a network error (no HTTP response) or a
+    hash mismatch from a corrupted transfer.  Missing assets, rejected
+    requests, local write errors and protocol violations are permanent: the
+    concurrent retry loop skips them and falls back immediately.
     """
     expected = expected_sha256.lower()
     if dest.is_file():
@@ -148,10 +156,14 @@ def download_verified(
     seen: set[str] = set()
     retryable = False
     last_error = ""
+    timeout = (CONNECT_TIMEOUT_SECONDS, http_client.DEFAULT_TIMEOUT[1])
     for source_id, url in candidates:
         if url in seen:
             continue
         seen.add(url)
+        if cancel_check is not None and cancel_check():
+            log.info("[v2] 取消 %s 的下载（链上其他包已失败）", dest.name)
+            return DownloadResult(False, cancelled=True, detail=last_error)
         temporary = dest.with_name(dest.name + ".part")
         temporary.unlink(missing_ok=True)
         log.info("[v2][%s] 下载 %s", source_id, url)
@@ -159,15 +171,19 @@ def download_verified(
             url,
             str(temporary),
             proxies=proxies,
+            timeout=timeout,
             expected_size=expected_size,
             progress_cb=progress_cb,
             cancel_check=cancel_check,
         )
         if not result.ok:
             last_error = f"{source_id}: {result.error}"
-            retryable = retryable or _is_transient_status(result.status)
             log.warning("[v2][%s] 下载失败：%s", source_id, result.error)
             temporary.unlink(missing_ok=True)
+            if result.kind == "cancel" or (cancel_check is not None and cancel_check()):
+                log.info("[v2] 取消 %s 的下载（链上其他包已失败）", dest.name)
+                return DownloadResult(False, cancelled=True, detail=last_error)
+            retryable = retryable or result.kind == "network"
             continue
         if sha256_file(temporary) != expected:
             # A truncated/corrupted transfer is worth another pass.
@@ -179,6 +195,8 @@ def download_verified(
         os.replace(temporary, dest)
         log.info("[v2] 已下载 %s（%d 字节）", dest.name, dest.stat().st_size)
         return DownloadResult(True)
+    if last_error:
+        log.warning("[v2] 下载最终失败（%s，%d 个源）：%s", dest.name, len(seen), last_error)
     return DownloadResult(False, retryable=retryable, detail=last_error)
 
 
