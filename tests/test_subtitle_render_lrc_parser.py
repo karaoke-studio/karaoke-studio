@@ -7,6 +7,10 @@ import pytest
 from krok_helper.subtitle_render.domain.models import Style
 from krok_helper.subtitle_render.domain.timing import timing_line_start_ms
 from krok_helper.subtitle_render.engine.guide.metrics import vector_glyph_width
+from krok_helper.subtitle_render.engine.ruby.selection import (
+    active_rubies_for_line,
+    ruby_target_indices,
+)
 from krok_helper.subtitle_render.engine.timing.timeline import compute_char_intervals
 from krok_helper.subtitle_render.sources.subtitles import (
     apply_head_offset,
@@ -1162,6 +1166,67 @@ def test_repeated_ruby_base_in_one_line_gets_one_annotation_each():
     assert sorted(
         (ruby.target_char_start, ruby.reading) for ruby in track.rubies
     ) == [(0, "け"), (1, "ろ"), (2, "け"), (3, "ろ")]
+
+
+def _cmon_line(first_word: str = "C'mon", twins: int = 4) -> str:
+    words = first_word + "C'mon" * 3
+    entries = "".join(
+        f"@Ruby{index + 1}=C'mon,カモン,[00:01:00],[00:02:00]\n"
+        for index in range(twins)
+    )
+    return f"[00:01:00]{words}[00:02:00]\n\n{entries}"
+
+
+def test_identical_ruby_twins_each_claim_one_repeat():
+    """SUG writes one identical ``@RubyN`` per repeat; each twin takes one.
+
+    N3's tie rule alone kept choosing the first twin, so the other three stayed
+    unmatched, fell back to text search and stacked on the first ``C'mon``;
+    the upper-ruby push then opened a large gap before that word.
+    """
+
+    track = parse_nicokara_lrc(_cmon_line())
+
+    assert [
+        (ruby.target_line_index, ruby.target_char_start, ruby.target_char_end)
+        for ruby in track.rubies
+    ] == [(0, 0, 5), (0, 5, 10), (0, 10, 15), (0, 15, 20)]
+
+
+def test_leftover_identical_twin_is_not_stacked_by_text_search():
+    """A twin beyond the repeats must not fall back onto the first case match.
+
+    With the first word lowercased only three ``C'mon`` remain; the fourth
+    twin used to resolve by case-sensitive search onto the second word and
+    push it away from ``c'mon``.
+    """
+
+    track = parse_nicokara_lrc(_cmon_line("c'mon"))
+    line = track.lines[0]
+    intervals = compute_char_intervals(line)
+
+    assert [ruby.target_char_start for ruby in track.rubies] == [5, 10, 15]
+    assert [
+        ruby_target_indices(ruby, line, intervals)[0]
+        for ruby in active_rubies_for_line(track.rubies, line)
+    ] == [5, 10, 15]
+
+
+def test_tied_rubies_with_different_readings_keep_n3_first_match():
+    """Only true twins are consumed in turn; differing readings keep N3 order."""
+
+    text = (
+        "[00:01:00]ケ[00:01:20]ケ[00:01:40]\n"
+        "\n"
+        "@Ruby1=ケ,け,[00:01:00],[00:01:40]\n"
+        "@Ruby2=ケ,げ,[00:01:00],[00:01:40]\n"
+    )
+
+    track = parse_nicokara_lrc(text)
+
+    assert [
+        (ruby.reading, ruby.target_char_start) for ruby in track.rubies
+    ] == [("け", 0), ("け", 1), ("げ", None)]
 
 
 def test_untimed_trailing_space_dropped_like_sug_nicokara_export():

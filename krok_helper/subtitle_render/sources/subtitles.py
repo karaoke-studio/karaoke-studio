@@ -1066,6 +1066,15 @@ def _resolve_positioned_rubies(
     renderers consume it directly rather than re-deriving it by text search.
     Entries that match nowhere are kept unchanged: the parser stays lossless for
     metadata round-trips, and they remain subject to the historical fallback.
+
+    Exporters such as SUG write one identical entry per repeat (``C'mon`` four
+    times in a line gives four equal ``@RubyN``).  N3's tie rule alone keeps
+    picking the first of them, leaving the twins unmatched; their text-search
+    fallback then stacked every twin on the first case-sensitive match and the
+    upper-ruby push opened a large gap there.  So on an exact tie between
+    identical entries a still-unused twin is taken, and a twin left over after
+    that is dropped rather than drawn a second time.  Entries that differ in
+    any field keep the N3 order unchanged.
     """
 
     # Longest base first; ``sorted`` is stable so equal lengths keep file order,
@@ -1137,6 +1146,15 @@ def _resolve_positioned_rubies(
                     and (end_bound - group_end) < (best_end - group_end)
                 ):
                     best = (order, entry, span, group_start, group_end)
+                elif (
+                    begin_bound == best_begin
+                    and end_bound == best_end
+                    and best[0] in matched_orders
+                    and order not in matched_orders
+                    and _ruby_entry_identity(entry) == _ruby_entry_identity(best_entry)
+                ):
+                    # Exact tie with an identical twin: consume each repeat once.
+                    best = (order, entry, span, group_start, group_end)
             if best is None:
                 index += 1
                 continue
@@ -1157,14 +1175,32 @@ def _resolve_positioned_rubies(
             )
             index += span
 
+    matched_identities = {
+        _ruby_entry_identity(entries[order]) for order in matched_orders
+    }
     unmatched = [
         (order, entry.ruby)
         for order, entry in enumerate(entries)
         if order not in matched_orders
+        and _ruby_entry_identity(entry) not in matched_identities
     ]
     combined = unmatched + resolved
     combined.sort(key=lambda item: item[0])
     return [ruby for _order, ruby in combined]
+
+
+def _ruby_entry_identity(entry: _ParsedRubyEntry) -> tuple:
+    """Every field an ``@RubyN`` entry carries; equal identities are true twins."""
+
+    ruby = entry.ruby
+    return (
+        ruby.kanji,
+        ruby.reading,
+        tuple(ruby.reading_parts),
+        tuple(ruby.reading_part_ms),
+        entry.position_start_ms,
+        entry.position_end_ms,
+    )
 
 
 def _backfill_leader_checkpoint_ms(
