@@ -620,3 +620,45 @@ def test_bilibili_publish_module_is_hidden_unless_turned_on(tmp_path: Path):
     save_app_settings(settings)
     assert json.loads(path.read_text(encoding="utf-8"))["show_bilibili_publish"] is True
     assert load_app_settings().show_bilibili_publish is True
+
+
+def test_appearance_save_keeps_nested_fields_and_avoids_reencoding_presets(tmp_path, monkeypatch):
+    from krok_helper import settings
+
+    path = _settings_path(tmp_path)
+    presets = {"ui_theme": "nested", "ui_accent": "nested", "text": '\n  "ui_theme": "red"'}
+    save_app_settings(AppSettings(subtitle_render=presets))
+    with monkeypatch.context() as patch:
+        def fail(*args, **kwargs):
+            pytest.fail("appearance-only writes should reuse our serialized settings")
+
+        patch.setattr(settings, "_write_raw_settings", fail)
+        patch.setattr(settings.json, "loads", fail)
+        settings.write_appearance_settings({"ui_theme": "dark", "ui_accent": "#165fc3"})
+        settings.write_appearance_settings({"ui_theme": "auto"})
+    saved = json.loads(path.read_text(encoding="utf-8"))
+    assert saved["ui_theme"] == "auto" and saved["ui_accent"] == "#165fc3"
+    assert saved["subtitle_render"] == presets
+
+    # An external file may have the same indentation on nested and root keys.
+    path.write_text('{ "future": {\n  "ui_accent": "nested" }, "ui_theme": "dark" }', encoding="utf-8")
+    settings.write_appearance_settings({"ui_accent": "mint"})
+    assert json.loads(path.read_text(encoding="utf-8")) == {
+        "future": {"ui_accent": "nested"}, "ui_theme": "dark", "ui_accent": "mint",
+    }
+    assert load_app_settings().ui_accent == "mint"
+
+
+def test_appearance_write_leaves_broken_file_intact_and_accepts_legacy_keys(tmp_path):
+    from krok_helper import settings
+
+    path = _settings_path(tmp_path)
+    settings.write_appearance_settings({"ui_theme": "light"})
+    assert load_app_settings().ui_accent == "red"
+    path.write_text('{"ui_theme":"dark","ui_accent":[]}', encoding="utf-8")
+    loaded = load_app_settings()
+    assert (loaded.ui_theme, loaded.ui_accent) == ("dark", "red")
+    path.write_text('{"broken":', encoding="utf-8")
+    with pytest.raises(ValueError):
+        settings.write_appearance_settings({"ui_accent": "blue"})
+    assert path.read_text(encoding="utf-8") == '{"broken":'

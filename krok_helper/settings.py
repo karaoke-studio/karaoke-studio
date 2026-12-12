@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 import shutil
 from collections.abc import Iterable
 from copy import deepcopy
@@ -76,6 +77,15 @@ UI_THEME_AUTO = "auto"
 UI_THEME_LIGHT = "light"
 UI_THEME_DARK = "dark"
 UI_THEMES = {UI_THEME_AUTO, UI_THEME_LIGHT, UI_THEME_DARK}
+DEFAULT_UI_ACCENT = "red"
+UI_ACCENTS = ("red", "blue", "violet", "mint", "amber")
+
+
+def normalize_ui_accent(value: object) -> str:
+    if isinstance(value, str) and (value in UI_ACCENTS or re.fullmatch(r"#[0-9a-fA-F]{6}", value)):
+        return value.lower()
+    return DEFAULT_UI_ACCENT
+
 
 AI_SEPARATION_TIMEOUT_MINUTES = (10, 15, 20)
 
@@ -138,6 +148,7 @@ class AppSettings:
     # 页面共享同一份主题状态（由 ``theme_workbench`` 单例驱动）。非法值在
     # ``load_app_settings`` 中 fallback 到 ``auto`` 并 warn。
     ui_theme: str = UI_THEME_AUTO
+    ui_accent: str = DEFAULT_UI_ACCENT
     ui_language: str = DEFAULT_UI_LANGUAGE
     ui_font_family: str = ""  # An empty family follows the interface language.
 
@@ -244,7 +255,17 @@ def load_app_settings() -> AppSettings:
 # 入的内容；别的实例改盘会使 stat 变化自然失效。``repair_clean`` 记录这份
 # 内容跑过修复遍历且无事可修——命中时跳过遍历，改名迁移自愈只在文件真正
 # 变化后再跑一次。
-_RAW_SETTINGS_TEXT_CACHE: tuple[Path, tuple[int, int], str, bool] | None = None
+@dataclass(slots=True)
+class _SettingsText:
+    path: Path
+    stat_key: tuple[int, int]
+    text: str
+    repair_clean: bool = False
+    # Only our writer guarantees two-space indentation at the root.
+    canonical: bool = False
+
+
+_RAW_SETTINGS_TEXT_CACHE: _SettingsText | None = None
 
 
 def _reset_raw_settings_text_cache() -> None:
@@ -263,13 +284,13 @@ def _read_settings_text(path: Path) -> str | None:
         return None
     key = (stat.st_mtime_ns, stat.st_size)
     cached = _RAW_SETTINGS_TEXT_CACHE
-    if cached is not None and cached[0] == path and cached[1] == key:
-        return cached[2]
+    if cached is not None and cached.path == path and cached.stat_key == key:
+        return cached.text
     try:
         text = path.read_text(encoding="utf-8")
     except Exception:  # noqa: BLE001 - 读取失败按"没有配置"处理
         return None
-    _RAW_SETTINGS_TEXT_CACHE = (path, key, text, False)
+    _RAW_SETTINGS_TEXT_CACHE = _SettingsText(path, key, text)
     return text
 
 
@@ -277,17 +298,16 @@ def _settings_text_repair_clean(path: Path, key: tuple[int, int]) -> bool:
     cached = _RAW_SETTINGS_TEXT_CACHE
     return (
         cached is not None
-        and cached[0] == path
-        and cached[1] == key
-        and cached[3]
+        and cached.path == path
+        and cached.stat_key == key
+        and cached.repair_clean
     )
 
 
 def _mark_settings_text_repair_clean(path: Path, key: tuple[int, int]) -> None:
-    global _RAW_SETTINGS_TEXT_CACHE
     cached = _RAW_SETTINGS_TEXT_CACHE
-    if cached is not None and cached[0] == path and cached[1] == key:
-        _RAW_SETTINGS_TEXT_CACHE = (path, key, cached[2], True)
+    if cached is not None and cached.path == path and cached.stat_key == key:
+        cached.repair_clean = True
 
 
 def _cache_written_settings_text(path: Path, text: str) -> None:
@@ -297,11 +317,8 @@ def _cache_written_settings_text(path: Path, text: str) -> None:
     except OSError:
         _RAW_SETTINGS_TEXT_CACHE = None
         return
-    _RAW_SETTINGS_TEXT_CACHE = (
-        path,
-        (stat.st_mtime_ns, stat.st_size),
-        text,
-        True,
+    _RAW_SETTINGS_TEXT_CACHE = _SettingsText(
+        path, (stat.st_mtime_ns, stat.st_size), text, repair_clean=True, canonical=True,
     )
 
 
@@ -329,7 +346,7 @@ def _read_app_settings() -> AppSettings:
     # 改名迁移自愈的全树遍历按内容变化次数付费：文本里连一个已知应用数据
     # 目录名都没出现时必然空手，直接跳过；跑过一遍且无事可修的同一份内容
     # （stat 相同）也不再重跑。
-    stat_key = _RAW_SETTINGS_TEXT_CACHE[1] if _RAW_SETTINGS_TEXT_CACHE else None
+    stat_key = _RAW_SETTINGS_TEXT_CACHE.stat_key if _RAW_SETTINGS_TEXT_CACHE else None
     if stat_key is not None and not _settings_text_repair_clean(
         path, stat_key
     ) and settings_text_needs_legacy_repair(text):
@@ -385,14 +402,52 @@ def _write_raw_settings(payload: dict) -> Path:
     视角、只动盘上原始 JSON」的调用方（修复写回 / 命名空间级写）共用。
     """
 
+    return _replace_settings_text(json.dumps(payload, ensure_ascii=False, indent=2))
+
+
+def _replace_settings_text(text: str) -> Path:
+    """Called under the settings lock with our own canonical JSON only."""
     path = get_settings_path()
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.parent / f"{path.name}.tmp"
-    text = json.dumps(payload, ensure_ascii=False, indent=2)
     tmp.write_text(text, encoding="utf-8")
     os.replace(tmp, path)
     _cache_written_settings_text(path, text)
     return path
+
+
+@_serialized_settings_io
+def write_appearance_settings(changes: dict[str, str]) -> Path:
+    """Merge only the appearance keys changed by this window in one atomic write."""
+    if not changes or not changes.keys() <= {"ui_theme", "ui_accent"}:
+        raise ValueError("Expected appearance settings")
+    path = get_settings_path()
+    text = _read_settings_text(path)
+    cached = _RAW_SETTINGS_TEXT_CACHE
+    if text is not None and cached is not None and cached.canonical and cached.text is text:
+        # In our indent=2 output, only root keys start a line with exactly two
+        # spaces. String newlines are escaped. Never assume this for external JSON.
+        updated = text
+        for key, value in changes.items():
+            prefix = f'\n  "{key}": '
+            pos = updated.find(prefix)
+            if pos < 0:
+                break
+            start = pos + len(prefix)
+            old, end = json.JSONDecoder().raw_decode(updated, start)
+            if not isinstance(old, str):
+                break
+            updated = updated[:start] + json.dumps(value, ensure_ascii=False) + updated[end:]
+        else:
+            return _replace_settings_text(updated)
+
+    if text is None and path.exists():
+        raise OSError("Cannot read existing settings")
+    payload = asdict(AppSettings()) if text is None else json.loads(text)
+    if not isinstance(payload, dict):
+        raise ValueError("Expected a settings object")
+    payload.update(changes)
+    return _write_raw_settings(payload)
 
 
 @_serialized_settings_io
@@ -551,6 +606,7 @@ def _settings_from_payload(payload: dict) -> AppSettings:
         ),
         updater=_safe_dict(payload.get("updater")),
         ui_theme=ui_theme_raw,
+        ui_accent=normalize_ui_accent(payload.get("ui_accent")),
         ui_language=normalize_language(payload.get("ui_language")),
         ui_font_family=normalize_ui_font_family(payload.get("ui_font_family", legacy_ui.get("interface_font"))),
         ai_separation_timeout_minutes=separation_timeout,

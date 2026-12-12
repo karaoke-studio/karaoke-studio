@@ -2683,13 +2683,17 @@ class KrokHelperQtApp(QMainWindow):
         def finish(result: object) -> None:
             if self._update_checker is checker:
                 self._update_checker = None
-            if trigger_button is not None:
+            # The settings dialog may have closed while the request was in flight.
+            from PyQt6 import sip
+
+            if trigger_button is not None and not sip.isdeleted(trigger_button):
                 trigger_button.setEnabled(True)
+            live_label = status_label if status_label is not None and not sip.isdeleted(status_label) else None
             self._handle_workbench_update_result(
                 result,
                 manual=manual,
                 checker_settings=settings,
-                status_label=status_label,
+                status_label=live_label,
             )
 
         checker.finished.connect(finish)

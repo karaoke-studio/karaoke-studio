@@ -747,13 +747,13 @@ class _SelectedTagPill(QFrame):
         p = palette()
         return (
             f"#PublishSelectedTagPill {{ background: {p.accent_primary}; border: none; border-radius: 5px; }}"
-            "#PublishSelectedTagPill QLabel { color: #FFFFFF; background: transparent; font-size: 12px; }"
+            f"#PublishSelectedTagPill QLabel {{ color: {p.on_accent}; background: transparent; font-size: 12px; }}"
             "#PublishSelectedTagClose { background: transparent; border: none; border-radius: 8px; padding: 0; }"
             "#PublishSelectedTagClose:hover { background: rgba(255, 255, 255, 0.24); }"
         )
 
     def restyle(self) -> None:
-        self.close_button.setIcon(FIF.CLOSE.icon(color=QColor("#FFFFFF")))
+        self.close_button.setIcon(FIF.CLOSE.icon(color=QColor(palette().on_accent)))
         self.close_button.setToolTip(_t("移除"))
         self.setStyleSheet(self._qss())
 
@@ -1011,7 +1011,7 @@ class _PoolTagChip(QFrame):
                 f"#PublishTagChip {{ background: {p.accent_primary};"
                 f" border: 1px solid {p.accent_primary}; border-radius: 6px; }}"
                 f"#PublishTagChip:hover {{ background: {p.accent_hover}; border-color: {p.accent_hover}; }}"
-                "#PublishTagChip QLabel { color: #FFFFFF; background: transparent; font-size: 13px; }"
+                f"#PublishTagChip QLabel {{ color: {p.on_accent}; background: transparent; font-size: 13px; }}"
             )
         if self.pinned:
             return (
@@ -1367,7 +1367,7 @@ class SuggestedTagButton(QPushButton):
             return (
                 "QPushButton {"
                 f" background: {p.accent_primary}; border: 1px solid {p.accent_primary};"
-                " border-radius: 6px; padding: 0 11px; color: #FFFFFF; font-size: 13px;"
+                f" border-radius: 6px; padding: 0 11px; color: {p.on_accent}; font-size: 13px;"
                 "}"
                 f"QPushButton:hover {{ background: {p.accent_hover}; border-color: {p.accent_hover}; }}"
             )
@@ -1484,7 +1484,7 @@ class _FilterChip(QAbstractButton):
             pill_width = QFontMetrics(small).horizontalAdvance(count) + 12
             pill = QRectF(x, rect.center().y() - 9, pill_width, 18)
             if checked:
-                pill_fill, pill_text = accent, QColor("#ffffff")
+                pill_fill, pill_text = accent, QColor(colors.on_accent)
             else:
                 pill_fill = QColor(colors.text_secondary)
                 pill_fill.setAlphaF(0.12)

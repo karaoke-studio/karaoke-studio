@@ -420,7 +420,7 @@ class AlignmentPage(QWidget):
         selected_style = (
             "QPushButton {"
             f" background: {p.accent_primary};"
-            " color: white;"
+            f" color: {p.on_accent};"
             " border: none;"
             " border-radius: 6px;"
             " padding: 6px 12px;"

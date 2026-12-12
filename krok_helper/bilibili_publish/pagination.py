@@ -97,7 +97,7 @@ class _PageButton(QAbstractButton):
             painter.end()
             return
         if self.current:
-            color = QColor("#FFFFFF")
+            color = QColor(p.on_accent)
         elif hovered:
             color = QColor(p.accent_primary)
         else:

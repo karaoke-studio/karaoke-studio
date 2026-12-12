@@ -42,6 +42,14 @@
       "Follow the Windows 10 or 11 theme, or choose Light or Dark to override the system Mica material.",
       "Windows 10／11 のシステム設定に従います。ライトまたはダークを指定すると、システムの Mica 素材を上書きします。"
     ],
+    "界面配色": ["Accent color", "アクセントカラー"],
+    "按钮和选中项会随明暗模式调整色调，不影响字幕颜色。": ["Buttons and selections adapt to light and dark modes. Subtitle colors stay unchanged.", "ボタンや選択項目の色はライト・ダークモードに合わせて調整されます。字幕の色は変わりません。"],
+    "凛红": ["Lin-K Red", "凛レッド"],
+    "海蓝": ["Ocean Blue", "オーシャンブルー"],
+    "藤紫": ["Wisteria", "藤紫"],
+    "薄荷": ["Mint", "ミント"],
+    "琥珀": ["Amber", "琥珀"],
+    "自选颜色": ["Custom color", "色を選ぶ"],
     "界面语言": [
       "Interface language",
       "表示言語"

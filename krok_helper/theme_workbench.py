@@ -26,7 +26,7 @@ from __future__ import annotations
 import logging
 import re
 from dataclasses import dataclass
-from functools import cached_property
+from functools import cached_property, lru_cache
 from typing import Callable
 
 from PyQt6.QtCore import QEvent, QObject, QTimer
@@ -48,6 +48,8 @@ from strange_uta_game.frontend.theme import (  # noqa: F401  (re-export)
 
 from krok_helper.settings import (
     AppSettings,
+    DEFAULT_UI_ACCENT,
+    normalize_ui_accent,
     UI_THEME_AUTO,
     UI_THEME_DARK,
     UI_THEME_LIGHT,
@@ -62,6 +64,8 @@ __all__ = [
     "ThemeMode",
     "theme",
     "apply_settings_theme",
+    "apply_appearance",
+    "scheme_for_accent",
     "build_app_qss",
     "build_shell_qss",
     "install_shell_palette",
@@ -123,8 +127,7 @@ def apply_settings_theme(settings: AppSettings) -> None:
     控件仍为浅色"的半亮半暗界面。因此这里始终根据 ``theme.is_dark``
     显式推送一次 Fluent Theme。
     """
-    mode = _UI_THEME_TO_MODE.get(settings.ui_theme, ThemeMode.AUTO)
-    theme.mode = mode
+    apply_appearance(settings)
     _sync_fluent_theme(theme.is_dark)
 
 
@@ -151,6 +154,7 @@ class AccentColors:
     hover_border: str
     result_text: str
     badge_text: str
+    on_accent: str = "#FFFFFF"
 
 
 @dataclass(frozen=True)
@@ -185,6 +189,69 @@ DEFAULT_SCHEME = ColorScheme(
 )
 _scheme = DEFAULT_SCHEME
 
+# Base hues. The original red retains its hand-tuned values in both modes.
+_ACCENT_SEEDS = {"blue": "#2463D4", "violet": "#834AD6", "mint": "#008462", "amber": "#B96008"}
+
+
+def _derive_accent(seed: QColor, dark: bool) -> AccentColors:
+    """Keep the chosen hue and limit brightness so buttons remain legible."""
+    hue, saturation, lightness, _ = seed.getHslF()
+    saturation = min(0.90, saturation)
+
+    def shade(level: float, strength: float = 1.0) -> str:
+        return QColor.fromHslF(hue, saturation * strength, level).name()
+
+    # Bound even saturated yellows and blues against the actual button text.
+    # Do this once per cached scheme, never while painting.
+    def linear(channel: float) -> float:
+        return channel / 12.92 if channel <= 0.04045 else ((channel + 0.055) / 1.055) ** 2.4
+
+    low, high = 0.0, 1.0
+    for _ in range(10):
+        level = (low + high) / 2
+        r, g, b, _ = QColor(shade(level)).getRgbF()
+        brightness = 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b)
+        if brightness < (0.23 if dark else 0.18):
+            low = level
+        else:
+            high = level
+    if dark:
+        level = max(high + 0.08, min(0.78, max(0.70, lightness)))
+        primary = shade(level)
+        return AccentColors(
+            primary=primary, search=primary, hover=shade(level - 0.04), pressed=shade(level - 0.08),
+            disabled_bg=shade(0.27, 0.45), focus=shade(0.77), selection_bg=shade(0.28, 0.60),
+            subtle_bg=shade(0.20, 0.40), step_bg=shade(0.20, 0.40), step_title=shade(0.85),
+            step_desc=shade(0.73, 0.60), hover_border=primary, result_text=shade(0.81),
+            badge_text=shade(0.80), on_accent="#111827",
+        )
+    level = max(low - 0.06, min(low, lightness))
+    primary = shade(level)
+    return AccentColors(
+        primary=primary, search=primary, hover=shade(level * 0.88), pressed=shade(level * 0.76),
+        disabled_bg=shade(0.84, 0.55), focus=shade(0.61), selection_bg=shade(0.91),
+        subtle_bg=shade(0.96), step_bg=shade(0.97), step_title=shade(level * 0.84),
+        step_desc=shade(level * 0.91, 0.56), hover_border=shade(0.77), result_text=shade(level * 0.82),
+        badge_text=primary,
+    )
+
+
+@lru_cache(maxsize=16)
+def scheme_for_accent(key: str) -> ColorScheme:
+    key = normalize_ui_accent(key)
+    if key == DEFAULT_UI_ACCENT:
+        return DEFAULT_SCHEME
+    seed = QColor(_ACCENT_SEEDS.get(key, key))
+    return ColorScheme(_derive_accent(seed, False), _derive_accent(seed, True))
+
+
+def apply_appearance(settings: AppSettings) -> None:
+    """Coalesce a mode and accent change into a single visual update."""
+    set_color_scheme(
+        scheme_for_accent(settings.ui_accent),
+        mode=_UI_THEME_TO_MODE.get(settings.ui_theme, ThemeMode.AUTO),
+    )
+
 
 class WorkbenchPalette:
     """工作台专属语义化色板（light/dark 二选一）。
@@ -202,6 +269,10 @@ class WorkbenchPalette:
     def __init__(self, is_dark: bool, accent: AccentColors | None = None):
         self._d = is_dark
         self._accent = accent or (_scheme.dark if is_dark else _scheme.light)
+
+    @property
+    def on_accent(self) -> str:
+        return self._accent.on_accent
 
     @property
     def accent_subtle_bg(self) -> str:
@@ -519,14 +590,20 @@ def color_scheme() -> ColorScheme:
     return _scheme
 
 
-def set_color_scheme(scheme: ColorScheme) -> None:
-    """Switch the workbench's in-memory scheme, without touching ui_theme or disk."""
+def set_color_scheme(scheme: ColorScheme, *, mode: ThemeMode | None = None) -> None:
+    """Apply both preferences together. A mode switch already refreshes the accent."""
     global _scheme
     if scheme == _scheme:
+        if mode is not None:
+            theme.mode = mode
         return
-    install_shell_palette()
+    was_dark = theme.is_dark
     _scheme = scheme
-    theme.refresh_accent()
+    install_shell_palette()
+    if mode is not None:
+        theme.mode = mode
+    if theme.is_dark == was_dark:
+        theme.refresh_accent()
 
 
 def palette() -> WorkbenchPalette:
@@ -1028,7 +1105,7 @@ def _lyrics_qss(p: WorkbenchPalette) -> str:
             background: {p.accent_search};
             border: 1px solid {p.accent_search};
             border-radius: 8px;
-            color: #FFFFFF;
+            color: {p.on_accent};
             font-weight: 700;
             padding: 8px 18px;
         }}
@@ -1064,7 +1141,7 @@ def _lyrics_qss(p: WorkbenchPalette) -> str:
             background: {p.accent_primary};
             border: 1px solid {p.accent_primary};
             border-radius: 8px;
-            color: #FFFFFF;
+            color: {p.on_accent};
             padding: 7px 14px;
             font-weight: 700;
         }}

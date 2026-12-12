@@ -309,6 +309,13 @@ def test_language_switch_preserves_open_settings_drafts_and_scroll(qapp, monkeyp
             combo.setCurrentIndex(combo.findData(code))
             qapp.processEvents()
             assert combo.currentData() == code
+            accent = dialog.findChild(settings_page._AccentCombo)
+            assert accent.currentData() == "red"
+            assert accent.currentText() == localization.tr("Settings", "凛红")
+            assert accent.accessibleName() == localization.tr("Settings", "界面配色")
+            assert dialog.findChild(settings_page.QPushButton, "WorkbenchCustomAccent").text() == localization.tr(
+                "Settings", "自选颜色"
+            )
             assert timeout.currentData() == 15
             assert timeout.currentText() == localization.tr("Settings", "{minutes} 分钟").format(minutes=15)
             assert timeout.accessibleName() == localization.tr("Settings", "人声分离无响应时限")
@@ -660,8 +667,10 @@ def test_reopened_dialog_card_follows_a_running_bundle(monkeypatch, tmp_path) ->
         assert card.isEnabled()
     finally:
         release.set()
+        from PyQt6 import sip
         for dialog in opened:
-            dialog.close()
+            if not sip.isdeleted(dialog):
+                dialog.close()
         host.close()
         app.processEvents()
 
@@ -724,3 +733,66 @@ def test_diagnostics_messages_skip_deleted_parent(qapp) -> None:
     assert not dialogs._parent_alive()
     # 父窗口已销毁时不再尝试弹提示（以前会在 RuntimeError 里丢掉这次回调）。
     dialogs._on_diagnostics_bundle_failed("boom")
+
+
+def test_closed_settings_release_controls_and_keep_other_window_in_sync(qapp, monkeypatch):
+    from PyQt6 import sip
+    from PyQt6.QtCore import QEvent
+    from krok_helper import theme_workbench
+
+    host = _SettingsHost()
+    owner = settings_page.SettingsDialogs(host=host, parent=host)
+    opened = []
+    monkeypatch.setattr(settings_page, "ensure_updater_settings", lambda _: UpdaterSettings())
+    monkeypatch.setattr(settings_page.ModelessDialog, "exec", lambda dialog: opened.append(dialog) or 0)
+    monkeypatch.setattr(settings_page, "write_appearance_settings", lambda changes: None)
+    monkeypatch.setattr(theme_workbench, "apply_appearance", lambda _: None)
+    try:
+        for _ in range(2):
+            owner.open_global_settings()
+            opened[-1].show()
+        first, second = (d.findChild(settings_page._AccentCombo) for d in opened)
+        first.setCurrentIndex(first.findData("mint"))
+        assert second.currentData() == "mint"
+        opened[0].close()
+        qapp.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+        assert sip.isdeleted(first)
+        owner.retranslate_ui()
+        second.setCurrentIndex(second.findData("amber"))
+        assert host.settings.ui_accent == "amber"
+        opened[1].close()
+        qapp.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+        assert not host.findChildren(settings_page._AccentCombo)
+    finally:
+        owner.flush_theme_save()
+        host.deleteLater()
+
+
+def test_manual_update_check_finishes_after_settings_close(qapp, monkeypatch):
+    from types import SimpleNamespace
+    from PyQt6.QtCore import QObject, pyqtSignal, QEvent
+    from PyQt6.QtWidgets import QLabel, QPushButton
+    from krok_helper import gui_qt
+
+    class Checker(QObject):
+        finished = pyqtSignal(object)
+
+        def __init__(self, *_args, **_kwargs):
+            super().__init__()
+
+        def start(self):
+            pass
+
+    monkeypatch.setattr(gui_qt, "UpdateChecker", Checker)
+    results = []
+    host = SimpleNamespace(_update_checker=None, _handle_workbench_update_result=lambda result, **kw: results.append(kw))
+    dialog = QWidget()
+    gui_qt.KrokHelperQtApp._start_workbench_update_check(
+        host, manual=True, updater_settings=UpdaterSettings(),
+        status_label=QLabel(dialog), trigger_button=QPushButton(dialog),
+    )
+    dialog.deleteLater()
+    qapp.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+    host._update_checker.finished.emit(object())
+    assert host._update_checker is None
+    assert results[0]["status_label"] is None

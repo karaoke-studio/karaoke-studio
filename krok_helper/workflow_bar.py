@@ -299,7 +299,7 @@ class WorkflowStepButton(QWidget):
         from krok_helper.theme_workbench import palette
 
         p = palette()
-        _set_text_color(self.number_label, "#FFFFFF" if self._active else p.step_number_text)
+        _set_text_color(self.number_label, p.on_accent if self._active else p.step_number_text)
         _set_text_color(self.title_label, p.step_active_title if self._active else p.text_primary)
         _set_text_color(self.desc_label, p.step_active_desc if self._active else p.text_hint)
         self.update()

@@ -64,7 +64,7 @@ def _segment_style() -> str:
         f" background: {hover_bg}; border: 1px solid {p.accent_primary}; color: {p.accent_primary};"
         "}"
         "QPushButton:checked {"
-        f" background: {p.accent_primary}; color: white; border: 1px solid {p.accent_primary};"
+        f" background: {p.accent_primary}; color: {p.on_accent}; border: 1px solid {p.accent_primary};"
         "}"
     )
 

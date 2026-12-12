@@ -180,7 +180,7 @@ class WizardStepper(QWidget):
             painter.drawEllipse(rect)
 
             # 编号 / 对勾
-            painter.setPen(QColor("#FFFFFF") if (done or active) else muted)
+            painter.setPen(QColor(p.on_accent) if (done or active) else muted)
             font.setWeight(QFont.Weight.DemiBold if active else QFont.Weight.Normal)
             painter.setFont(windows_ui_font(font, device=self))
             painter.drawText(
@@ -295,7 +295,7 @@ class _RadioIndicator(QWidget):
             painter.setPen(Qt.PenStyle.NoPen)
             painter.setBrush(accent)
             painter.drawEllipse(rect)
-            painter.setBrush(QColor("#FFFFFF"))
+            painter.setBrush(QColor(p.on_accent))
             painter.drawEllipse(rect.adjusted(5.0, 5.0, -5.0, -5.0))
         else:
             painter.setPen(QPen(QColor(p.input_border), 1.4))
@@ -936,7 +936,7 @@ class _CheckIndicator(QWidget):
             painter.setPen(Qt.PenStyle.NoPen)
             painter.setBrush(QColor(p.accent_primary))
             painter.drawRoundedRect(rect, radius, radius)
-            pen = QPen(QColor("#FFFFFF"), 2.0)
+            pen = QPen(QColor(p.on_accent), 2.0)
             pen.setCapStyle(Qt.PenCapStyle.RoundCap)
             painter.setPen(pen)
             painter.drawLine(

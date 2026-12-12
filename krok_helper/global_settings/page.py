@@ -16,10 +16,11 @@ from pathlib import Path
 from typing import Protocol, runtime_checkable
 
 from PyQt6.QtCore import QEvent, QObject, QSignalBlocker, QThread, QTimer, QUrl, Qt, pyqtSignal
-from PyQt6.QtGui import QDesktopServices, QFontDatabase, QIcon, QTextDocument
+from PyQt6.QtGui import QColor, QDesktopServices, QFontDatabase, QIcon, QPainter, QPixmap, QTextDocument
 from PyQt6.QtWidgets import (
     QApplication,
     QButtonGroup,
+    QColorDialog,
     QFileDialog,
     QFrame,
     QGridLayout,
@@ -76,10 +77,12 @@ from krok_helper.qfluent_compat import (
 )
 from krok_helper.settings import (
     AI_SEPARATION_TIMEOUT_MINUTES,
+    DEFAULT_UI_ACCENT,
+    normalize_ui_accent,
     import_legacy_sug_settings,
     save_app_settings,
     sync_baseline_field,
-    write_app_settings_namespace,
+    write_appearance_settings,
 )
 from krok_helper.ui_kit import StyledComboBox
 from krok_helper.updater import ensure_updater_settings
@@ -352,18 +355,65 @@ class _InterfaceFontCombo(ComboBox):
             self.setText(self.currentText())
 
 
-class _ThemeWrite(QThread):
-    """Only an immutable theme key crosses into the settings I/O thread."""
+class _AccentCombo(StyledComboBox):
+    _options = (("凛红", "red"), ("海蓝", "blue"), ("藤紫", "violet"), ("薄荷", "mint"), ("琥珀", "amber"))
 
-    def __init__(self, value: str) -> None:
+    def __init__(self, key: str, parent: QWidget):
+        super().__init__(parent)
+        self.setObjectName("WorkbenchAccentCombo")
+        self.setFixedWidth(150)
+        for label, value in self._options:
+            self.addItem(_t(label), self._swatch(value), userData=value)
+        key = normalize_ui_accent(key)
+        if key.startswith("#"):
+            self.select_custom(key)
+        else:
+            self.setCurrentIndex(self.findData(key))
+
+    @staticmethod
+    def _swatch(key: str) -> QIcon:
+        from krok_helper.theme_workbench import scheme_for_accent
+
+        pixmap = QPixmap(40, 40)
+        pixmap.fill(Qt.GlobalColor.transparent)
+        painter = QPainter(pixmap)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.setPen(QColor(128, 128, 128, 120))
+        painter.setBrush(QColor(key if key.startswith("#") else scheme_for_accent(key).light.primary))
+        painter.drawEllipse(3, 3, 34, 34)
+        painter.end()
+        return QIcon(pixmap)
+
+    def setCurrentIndex(self, index: int) -> None:  # noqa: N802
+        super().setCurrentIndex(index)
+        if 0 <= index < self.count():
+            self.setIcon(self.itemIcon(index))
+
+    def select_custom(self, key: str) -> None:
+        with QSignalBlocker(self):
+            if self.count() > len(self._options):
+                self.removeItem(len(self._options))
+            self.addItem(key.upper(), self._swatch(key), userData=key)
+            self.setCurrentIndex(self.count() - 1)
+
+    def retranslate(self) -> None:
+        self.setAccessibleName(_t("界面配色"))
+        with QSignalBlocker(self):
+            for i, (label, _) in enumerate(self._options):
+                self.setItemText(i, _t(label))
+
+
+class _ThemeWrite(QThread):
+    """The worker owns a copy of the changed keys, never the live settings."""
+
+    def __init__(self, changes: dict[str, str]) -> None:
         super().__init__(QApplication.instance())
-        self.value = value
+        self.changes = changes.copy()
         self.saved = False
 
     def run(self) -> None:
         try:
-            # The namespace writer locks the entire read/merge/atomic replace.
-            write_app_settings_namespace("ui_theme", self.value)
+            write_appearance_settings(self.changes)
             self.saved = True
         except Exception:
             logging.getLogger(__name__).warning("保存界面主题设置失败", exc_info=True)
@@ -375,7 +425,7 @@ class _ThemeSaveQueue(QObject):
     def __init__(self, host: SettingsHost, parent: QObject) -> None:
         super().__init__(parent)
         self._host = host
-        self._pending: str | None = None
+        self._pending: dict[str, str] = {}
         self._worker: _ThemeWrite | None = None
         self._timer = QTimer(self)
         self._timer.setSingleShot(True)
@@ -383,14 +433,14 @@ class _ThemeSaveQueue(QObject):
         self._timer.timeout.connect(self._start)
         QApplication.instance().aboutToQuit.connect(self.flush)
 
-    def request(self, value: str) -> None:
-        if value != self._host.settings.ui_theme:
-            self._host.settings.ui_theme = value
-            self._pending = value
+    def request(self, value: str, *, field: str = "ui_theme") -> None:
+        if value != getattr(self._host.settings, field):
+            setattr(self._host.settings, field, value)
+            self._pending[field] = value
             self._timer.start()
 
     def _start(self) -> None:
-        if self._worker is not None or self._pending is None:
+        if self._worker is not None or not self._pending:
             return
         task = self._worker = _ThemeWrite(self._pending)
         task.finished.connect(self._finished)
@@ -402,18 +452,20 @@ class _ThemeSaveQueue(QObject):
         if task is None or task is not self.sender():
             return  # Already drained on shutdown.
         self._worker = None
-        if task.value == self._pending:
-            if task.saved:
-                self._mark_saved()
-        elif not self._timer.isActive():
-            # Another choice outlasted its debounce while the disk was busy.
+        newer = self._pending != task.changes
+        if task.saved:
+            self._mark_saved(task.changes)
+        if newer and not self._timer.isActive():
             self._start()
 
-    def _mark_saved(self) -> None:
-        self._timer.stop()
-        if self._host.settings.ui_theme == self._pending:
-            sync_baseline_field(self._host.settings, "ui_theme")
-        self._pending = None
+    def _mark_saved(self, changes: dict[str, str]) -> None:
+        for field, value in changes.items():
+            if self._pending.get(field) == value:
+                del self._pending[field]
+                if getattr(self._host.settings, field) == value:
+                    sync_baseline_field(self._host.settings, field)
+        if not self._pending:
+            self._timer.stop()
 
     def flush(self) -> None:
         """Drain before Qt stops delivering timers and queued finished signals."""
@@ -422,15 +474,16 @@ class _ThemeSaveQueue(QObject):
         if task is not None:
             task.wait()
             self._worker = None
-            if task.saved and task.value == self._pending:
-                self._mark_saved()
-        if self._pending is not None:
+            if task.saved:
+                self._mark_saved(task.changes)
+        if self._pending:
+            changes = self._pending.copy()
             try:
-                write_app_settings_namespace("ui_theme", self._pending)
+                write_appearance_settings(changes)
             except Exception:
                 logging.getLogger(__name__).warning("退出前保存界面主题设置失败", exc_info=True)
             else:
-                self._mark_saved()
+                self._mark_saved(changes)
 
 
 class SettingsDialogs(QObject):
@@ -445,6 +498,7 @@ class SettingsDialogs(QObject):
     source_order_saved = pyqtSignal(list)
     ui_font_family_changed = pyqtSignal(str)
     _language_changed = pyqtSignal()
+    _appearance_changed = pyqtSignal(str, str)
 
     def retranslate_ui(self) -> None:
         self._language_changed.emit()
@@ -692,12 +746,14 @@ class SettingsDialogs(QObject):
             status.refresh()
             dialog.setWindowTitle(f"{APP_TITLE} - {_t(title)}")
 
+        def dispose() -> None:
+            self._language_changed.disconnect(refresh)
+            dialog.deleteLater()
+
         refresh()
         self._language_changed.connect(refresh)
-        try:
-            dialog.exec()
-        finally:
-            self._language_changed.disconnect(refresh)
+        dialog.finished.connect(dispose)
+        dialog.exec()
 
     def _choose_ffmpeg_for_dialog(self, parent: QWidget, target: QLineEdit) -> None:
         path = QFileDialog.getExistingDirectory(parent, _t("选择 ffmpeg 所在目录"))
@@ -801,7 +857,7 @@ class SettingsDialogs(QObject):
         # currentIndexChanged 同步链里直接切主题，因为此时 qfluentwidgets 的
         # 下拉 popup 可能还没收尾，直接刷新样式容易和 popup
         # 销毁/重绘撞 native crash。
-        from krok_helper.theme_workbench import theme as wb_theme, ThemeMode as WBThemeMode
+        from krok_helper.theme_workbench import apply_appearance, schedule_theme_refresh, scheme_for_accent
         from krok_helper.settings import (
             UI_THEME_AUTO as _T_AUTO,
             UI_THEME_LIGHT as _T_LIGHT,
@@ -817,43 +873,58 @@ class SettingsDialogs(QObject):
         )
         theme_combo = StyledComboBox(theme_card)
         _theme_options = [("跟随系统", _T_AUTO), ("浅色", _T_LIGHT), ("深色", _T_DARK)]
-        theme_combo.addItems([label for label, _v in _theme_options])
-        _initial_theme = getattr(self._host.settings, "ui_theme", _T_AUTO)
-        for _i, (_lbl, _val) in enumerate(_theme_options):
-            if _val == _initial_theme:
-                theme_combo.setCurrentIndex(_i)
-                break
+        theme_combo.setObjectName("WorkbenchThemeCombo")
+        for label, key in _theme_options:
+            theme_combo.addItem(label, userData=key)
+        theme_combo.setCurrentIndex(max(0, theme_combo.findData(self._host.settings.ui_theme)))
         theme_combo.setMinimumWidth(150)
         self._host.install_single_click_combo_behavior(theme_combo)
         add_setting_card_actions(theme_card, theme_combo)
         theme_group.addSettingCard(theme_card)
 
-        def _selected_theme_value() -> str:
-            idx = theme_combo.currentIndex()
-            return _theme_options[idx][1] if 0 <= idx < len(_theme_options) else _T_AUTO
+        accent_card = SettingCard(
+            FIF.BRUSH,
+            "界面配色",
+            "按钮和选中项会随明暗模式调整色调，不影响字幕颜色。",
+            theme_group,
+        )
+        accent_combo = _AccentCombo(getattr(self._host.settings, "ui_accent", DEFAULT_UI_ACCENT), accent_card)
+        self._host.install_single_click_combo_behavior(accent_combo)
+        custom_accent = QPushButton("自选颜色", accent_card)
+        custom_accent.setObjectName("WorkbenchCustomAccent")
+        add_setting_card_actions(accent_card, accent_combo, custom_accent)
+        theme_group.addSettingCard(accent_card)
 
-        def _theme_mode_for_value(value: str) -> WBThemeMode:
-            return {
-                _T_AUTO: WBThemeMode.AUTO,
-                _T_LIGHT: WBThemeMode.LIGHT,
-                _T_DARK: WBThemeMode.DARK,
-            }.get(value, WBThemeMode.AUTO)
+        def sync_appearance(field: str, value: str) -> None:
+            combo = theme_combo if field == "ui_theme" else accent_combo
+            if combo.currentData() == value:
+                return
+            with QSignalBlocker(combo):
+                if value.startswith("#"):
+                    accent_combo.select_custom(value)
+                else:
+                    combo.setCurrentIndex(combo.findData(value))
 
-        def _apply_theme_combo_preview() -> None:
-            target = _theme_mode_for_value(self._host.settings.ui_theme)
-            if wb_theme.mode != target:
-                wb_theme.mode = target
-
-        def _on_theme_combo_changed(_idx: int) -> None:
-            self._theme_saves.request(_selected_theme_value())
-            from krok_helper.theme_workbench import schedule_theme_refresh
+        def preview(field: str, value: str) -> None:
+            self._theme_saves.request(value, field=field)
+            self._appearance_changed.emit(field, value)
             schedule_theme_refresh(
                 self,
-                _apply_theme_combo_preview,
+                lambda: apply_appearance(self._host.settings),
                 timer_attr="_global_settings_theme_preview_timer",
             )
 
-        theme_combo.currentIndexChanged.connect(_on_theme_combo_changed)
+        def choose_accent() -> None:
+            key = accent_combo.currentData()
+            initial = key if key.startswith("#") else scheme_for_accent(key).light.primary
+            color = QColorDialog.getColor(QColor(initial), dialog, _t("自选颜色"))
+            if color.isValid():
+                accent_combo.select_custom(color.name())
+                preview("ui_accent", color.name())
+
+        custom_accent.clicked.connect(choose_accent)
+        theme_combo.currentIndexChanged.connect(lambda _: preview("ui_theme", theme_combo.currentData()))
+        accent_combo.currentIndexChanged.connect(lambda _: preview("ui_accent", accent_combo.currentData()))
 
         language_card = SettingCard(FIF.LANGUAGE, "界面语言", "同步切换工作台和歌词打轴的界面语言。", theme_group)
         language_combo = StyledComboBox(language_card)
@@ -1326,7 +1397,7 @@ class SettingsDialogs(QObject):
 
         def _relax_all_setting_cards(available_width: int = 740) -> None:
             for _card in (
-                theme_card, language_card, font_card, publish_module_card, ffmpeg_card, ffmpeg_setup_card, timeout_card,
+                theme_card, accent_card, language_card, font_card, publish_module_card, ffmpeg_card, ffmpeg_setup_card, timeout_card,
                 import_card, folder_root_card, folder_unify_card, proxy_mode_card, proxy_manual_card, proxy_status_card,
                 auto_update_card, startup_check_card, interval_card, order_card, check_now_card,
                 product_card, github_card, log_card, bundle_card,
@@ -1388,12 +1459,12 @@ class SettingsDialogs(QObject):
             update_status.set("设置已保存到本地。")
 
         groups = (theme_group, modules_group, tools_group, timing_group, folder_group, migrate_group, proxy_group, update_group, about_group)
-        static_cards = (theme_card, language_card, font_card, publish_module_card, ffmpeg_card, ffmpeg_setup_card, import_card,
+        static_cards = (theme_card, accent_card, language_card, font_card, publish_module_card, ffmpeg_card, ffmpeg_setup_card, import_card,
                         timeout_card, folder_root_card, folder_unify_card,
                         proxy_mode_card, proxy_manual_card, auto_update_card, startup_check_card,
                         interval_card, log_card, bundle_card)
         captions = _DialogTexts(
-            heading, save_button, close_button, hours_label,
+            heading, save_button, close_button, hours_label, custom_accent,
             choose_button, system_button, folder_root_button, auto_detect_button, test_proxy_button, edit_order_button,
             check_now_button, import_card.button, ffmpeg_setup_card.button, log_card.button, bundle_card.button,
             github_card.linkButton,
@@ -1420,6 +1491,8 @@ class SettingsDialogs(QObject):
                 timeout_combo.setAccessibleName(timeout_card.titleLabel.text())
                 for i, minutes in enumerate(AI_SEPARATION_TIMEOUT_MINUTES):
                     timeout_combo.setItemText(i, _t("{minutes} 分钟", minutes=minutes))
+            theme_combo.setAccessibleName(_t("界面主题"))
+            accent_combo.retranslate()
             font_combo.retranslate()
             for switch in (updater_enabled_check, startup_check, folder_unify_switch, publish_module_switch):
                 switch.setOnText(_t("开"))
@@ -1433,18 +1506,26 @@ class SettingsDialogs(QObject):
                 update_status.refresh()
             refit.timer.start(0)
 
+        def dispose() -> None:
+            # A second modeless settings window may still own the innermost
+            # event loop. Disconnect on close, not when the older exec returns.
+            self.source_order_saved.disconnect(apply_saved_source_order)
+            self.ui_font_family_changed.disconnect(font_combo.select_family)
+            self._appearance_changed.disconnect(sync_appearance)
+            self._language_changed.disconnect(refresh)
+            if self._diagnostics_card is bundle_card:
+                self._diagnostics_card = None
+            dialog.deleteLater()
+
+        _relax_all_setting_cards()
+        refresh()
         save_button.clicked.connect(save_global_settings)
         self.source_order_saved.connect(apply_saved_source_order)
         self.ui_font_family_changed.connect(font_combo.select_family)
+        self._appearance_changed.connect(sync_appearance)
         self._language_changed.connect(refresh)
-        try:
-            _relax_all_setting_cards()
-            refresh()
-            dialog.exec()
-        finally:
-            self.source_order_saved.disconnect(apply_saved_source_order)
-            self.ui_font_family_changed.disconnect(font_combo.select_family)
-            self._language_changed.disconnect(refresh)
+        dialog.finished.connect(dispose)
+        dialog.exec()
 
     def _save_settings_payload(
         self,

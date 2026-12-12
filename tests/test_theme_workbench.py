@@ -298,21 +298,7 @@ def test_pending_page_theme_refresh_runs_once_on_show(qapp):
         page.deleteLater()
 
 
-# Deliberately test-only. Adding a scheme must not add a fourth ui_theme mode.
-BLUE = theme_workbench.ColorScheme(
-    light=theme_workbench.AccentColors(
-        primary="#2463D4", search="#2459C4", hover="#174BAC", pressed="#123B8C",
-        disabled_bg="#C5D4F0", focus="#467DC8", selection_bg="#D6E6FF", subtle_bg="#EFF6FF",
-        step_bg="#F2F7FF", step_title="#194CB2", step_desc="#45628F", hover_border="#A6C3FA",
-        result_text="#1A50A6", badge_text="#2463D4",
-    ),
-    dark=theme_workbench.AccentColors(
-        primary="#75AEFF", search="#75AEFF", hover="#5495EE", pressed="#377BDB",
-        disabled_bg="#344862", focus="#82B9FF", selection_bg="#234670", subtle_bg="#243554",
-        step_bg="#242E46", step_title="#BBD6FF", step_desc="#8DA7DB", hover_border="#75AEFF",
-        result_text="#94BDFF", badge_text="#8CBDFF",
-    ),
-)
+BLUE = theme_workbench.scheme_for_accent("blue")
 
 
 def test_same_mode_scheme_reaches_native_fluent_and_hidden_pages(qapp):
@@ -439,5 +425,61 @@ def test_scheme_recolors_existing_effect_and_mention_without_rewriting_text(qapp
         edit.deleteLater()
         table.deleteLater()
         wb.set_color_scheme(original)
+        theme.set_palette_customizer(customizer)
+        qconfig.set(qconfig.themeColor, accent, save=False)
+
+
+@pytest.mark.parametrize("key", [
+    "blue", "mint", "violet", "amber", "#ffffff", "#000000", "#777777",
+    "#ffff00", "#00ff00", "#00ffff", "#ff00ff", "#0000ff",
+])
+def test_derived_button_colors_keep_text_legible(key):
+    from PyQt6.QtGui import QColor
+
+    def brightness(value):
+        color = QColor(value)
+        assert color.isValid()
+        rgb = [c / 255 for c in color.getRgb()[:3]]
+        linear = [c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4 for c in rgb]
+        return sum(w * c for w, c in zip((0.2126, 0.7152, 0.0722), linear))
+
+    scheme = theme_workbench.scheme_for_accent(key)
+    for p in (scheme.light, scheme.dark):
+        for fill in (p.primary, p.search, p.hover, p.pressed):
+            low, high = sorted([brightness(p.on_accent), brightness(fill)])
+            assert (high + 0.05) / (low + 0.05) >= 4.5
+
+
+def test_combined_appearance_request_and_startup_restore_apply_once(qapp):
+    from qfluentwidgets import qconfig
+    from PyQt6.QtGui import QColor
+
+    wb = theme_workbench
+    theme = wb.theme
+    initial, original = theme.mode, wb.color_scheme()
+    customizer, accent = theme._palette_customizer, qconfig.get(qconfig.themeColor)
+    changes = []
+
+    def record():
+        changes.append((theme.is_dark, wb.palette().accent_primary))
+
+    try:
+        wb.install_shell_palette()
+        wb.apply_appearance(AppSettings(ui_theme="light", ui_accent="red"))
+        theme.changed.connect(record)
+        prefs = AppSettings(ui_theme="dark", ui_accent="#123456")
+        wb.apply_appearance(prefs)
+        expected = wb.scheme_for_accent("#123456").dark.primary
+        assert changes == [(True, expected)]
+        wb.apply_appearance(prefs)
+        assert changes == [(True, expected)]
+        wb.apply_appearance(AppSettings(ui_theme="light", ui_accent="red"))
+        wb.apply_settings_theme(prefs)
+        assert qapp.palette().accent().color() == QColor(expected)
+        assert qconfig.get(qconfig.themeColor) == QColor(expected)
+        assert theme.mode == wb.ThemeMode.DARK
+    finally:
+        theme.changed.disconnect(record)
+        wb.set_color_scheme(original, mode=initial)
         theme.set_palette_customizer(customizer)
         qconfig.set(qconfig.themeColor, accent, save=False)
