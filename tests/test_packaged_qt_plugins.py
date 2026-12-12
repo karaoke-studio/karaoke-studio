@@ -54,6 +54,18 @@ def test_macos_package_keeps_the_tiff_plugin() -> None:
     assert "libqtiff" not in removed
 
 
+def test_linux_package_uses_host_alsa_and_patches_qt_va_symbol() -> None:
+    linux_script = (SCRIPT.parent / "build_linux.sh").read_text(encoding="utf-8")
+    shim = (SCRIPT.parent / "linux_va_compat.c").read_text(encoding="utf-8")
+    assert 'rm -f "$APP_INTERNAL/libasound.so.2"' in linux_script
+    assert "patchelf --add-needed libkrok-va-compat.so" in linux_script
+    assert 'install -m 0755 "$VA_COMPAT_LIB" "$APP_INTERNAL/libkrok-va-compat.so"' in linux_script
+    assert 'patchelf --set-rpath \'$ORIGIN:$ORIGIN/../../..\'' in linux_script
+    assert "--package-multimedia-smoke" in linux_script
+    assert "VAStatus vaMapBuffer2" in shim
+    assert "return vaMapBuffer(display, buffer, data);" in shim
+
+
 @pytest.mark.parametrize("script", ["build_windows.bat", "build_macos.command"])
 def test_webengine_runtime_is_bundled_without_trimming_dependencies(script):
     text = (SCRIPT.parent / script).read_text(encoding="utf-8")

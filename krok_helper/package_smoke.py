@@ -99,7 +99,48 @@ def run_skia_subtitle_smoke() -> int:
 
 
 def run_audio_smoke() -> int:
-    """Load PortAudio the way SUG's playback engine does (Linux bundles it)."""
+    """Load PortAudio and open its default output device."""
     import sounddevice
 
-    return 0 if sounddevice.get_portaudio_version()[0] > 0 else 1
+    if sounddevice.get_portaudio_version()[0] <= 0:
+        return 1
+    sounddevice.query_devices(kind="output")
+    import numpy as np
+
+    samples = np.zeros((4_800, 2), dtype="float32")
+    samples[:, 0] = np.sin(np.arange(4_800, dtype="float32") * (2 * np.pi * 440 / 48_000)) * 0.05
+    samples[:, 1] = samples[:, 0]
+    with sounddevice.OutputStream(samplerate=48_000, channels=2, dtype="float32") as stream:
+        stream.write(samples)
+    return 0
+
+
+def run_multimedia_smoke() -> int:
+    """Resolve the bundled Qt plugin, then test the system FFmpeg separately."""
+    import ctypes
+    import os
+    import shutil
+    import subprocess
+    import sys
+    import tempfile
+    from pathlib import Path
+
+    ffmpeg = shutil.which("ffmpeg")
+    if ffmpeg is None:
+        raise RuntimeError("ffmpeg is required for the packaged multimedia smoke")
+    bundle_root = Path(getattr(sys, "_MEIPASS", Path(sys.executable).parent / "_internal"))
+    plugin = bundle_root / "PyQt6/Qt6/plugins/multimedia/libffmpegmediaplugin.so"
+    ctypes.CDLL(str(plugin), mode=os.RTLD_NOW)
+    with tempfile.TemporaryDirectory(prefix="krok-media-smoke-") as directory:
+        media = Path(directory) / "smoke.mp4"
+        subprocess.run([
+            ffmpeg, "-v", "error", "-f", "lavfi", "-i",
+            "color=c=black:s=160x90:r=10:d=1", "-f", "lavfi", "-i",
+            "sine=frequency=440:duration=1", "-c:v", "libx264", "-pix_fmt",
+            "yuv420p", "-c:a", "aac", "-shortest", str(media),
+        ], check=True, timeout=30)
+        subprocess.run([
+            ffmpeg, "-v", "error", "-i", str(media), "-map", "0:v:0", "-map", "0:a:0",
+            "-f", "null", "-",
+        ], check=True, timeout=30)
+        return 0
