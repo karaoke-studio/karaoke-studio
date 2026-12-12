@@ -8,7 +8,8 @@
 # that distribution or newer. Requirements on the build machine:
 #   - Python 3.12 with pip, clang 21.1.8 (skia.lock.json), cmake/ninja
 #   - Qt 6.11.0 gcc_64 SDK with qtbase + qtdeclarative (SKIA_QT_ROOT)
-#   - libportaudio2 (bundled for users without it)
+#   - libportaudio2 (bundled for users without it), patchelf, binutils, ffmpeg
+#   - a default audio output (CI uses a PulseAudio null sink)
 set -euo pipefail
 
 PROJECT_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -149,6 +150,11 @@ fi
 echo "Building GUI Updater..."
 "$PYTHON_BIN" krok_helper/updater_app/build_updater.py
 
+echo "Checking Linux packaging tools..."
+for tool in patchelf objdump ffmpeg; do
+  command -v "$tool" >/dev/null || { echo "$tool is required."; exit 1; }
+done
+
 mkdir -p "$DIST_PATH" "$WORK_PATH" "$SPEC_PATH"
 rm -rf "$APP_DIST"
 
@@ -214,6 +220,31 @@ done
 echo "Building Linux package..."
 "$PYTHON_BIN" -m PyInstaller "${PYINSTALLER_ARGS[@]}" app.py
 
+# Qt 6.11's FFmpeg requests vaMapBuffer2, but its bundled VA stub only exports
+# vaMapBuffer. Add the ABI-compatible default-flags entry point beside Qt's
+# libavutil and make it an explicit dependency so the loader resolves it before
+# multimedia initialization (including software decoding).
+echo "Adding the Qt FFmpeg VA compatibility shim..."
+if command -v cc >/dev/null 2>&1; then
+  C_COMPILER=cc
+elif command -v gcc-12 >/dev/null 2>&1; then
+  C_COMPILER=gcc-12
+else
+  echo "A C compiler (cc or gcc-12) is required for the Qt VA compatibility shim."
+  exit 1
+fi
+FFMPEG_AVUTIL="$APP_INTERNAL/PyQt6/Qt6/lib/libavutil.so.59"
+if [ ! -f "$FFMPEG_AVUTIL" ]; then
+  echo "Qt FFmpeg libavutil.so.59 was not collected."
+  exit 1
+fi
+VA_COMPAT_LIB="$(dirname "$FFMPEG_AVUTIL")/libkrok-va-compat.so"
+"$C_COMPILER" -shared -fPIC -O2 -Wl,-soname,libkrok-va-compat.so \
+  "$PROJECT_ROOT/scripts/linux_va_compat.c" -o "$VA_COMPAT_LIB"
+install -m 0755 "$VA_COMPAT_LIB" "$APP_INTERNAL/libkrok-va-compat.so"
+patchelf --add-needed libkrok-va-compat.so "$FFMPEG_AVUTIL"
+patchelf --set-rpath '$ORIGIN:$ORIGIN/../../..' "$FFMPEG_AVUTIL"
+
 # The embedded AI timing worker runs SUG sources in an external interpreter
 # (runpy), so the bundle needs the real .py tree, as on macOS.
 echo "Copying SUG source tree for the AI timing worker..."
@@ -237,10 +268,17 @@ install -m 0755 "$SKIA_NATIVE_DIR/$SKIA_RENDERER_NAME" "$APP_DIST/$SKIA_RENDERER
 echo "Removing bundled libstdc++.so.6 and libgcc_s.so.1..."
 rm -f "$APP_INTERNAL"/libstdc++.so.6* "$APP_INTERNAL"/libgcc_s.so.1*
 
+# ALSA plugins are selected at runtime using distribution-specific paths. A
+# build-host libasound.so.2 makes ALSA search the builder's path on every host.
+echo "Using the host ALSA library and plugin set..."
+rm -f "$APP_INTERNAL/libasound.so.2"
+
 echo "Validating Linux package contents..."
 REQUIRED_ROOT=("$APP_NAME" "Updater" "$SKIA_RENDERER_NAME")
 REQUIRED_INTERNAL=(
   "libportaudio.so.2"
+  "libkrok-va-compat.so"
+  "PyQt6/Qt6/lib/libkrok-va-compat.so"
   "krok_helper/assets/logo/logo.jpg"
   "krok_helper/assets/platforms/youtube.svg"
   "krok_helper/assets/i18n/workbench.en_US.qm"
@@ -277,6 +315,20 @@ done
 if [ "$missing" -ne 0 ]; then
   exit 1
 fi
+if [ -e "$APP_INTERNAL/libasound.so.2" ]; then
+  echo "Host ALSA library must not be shadowed by a bundled libasound.so.2."
+  exit 1
+fi
+if ! objdump -T "$FFMPEG_AVUTIL" | grep 'DF \*UND\*.*vaMapBuffer2' >/dev/null; then
+  echo "Qt FFmpeg no longer needs vaMapBuffer2; revalidate the compatibility shim."
+  exit 1
+fi
+ldd -r "$APP_INTERNAL/PyQt6/Qt6/plugins/multimedia/libffmpegmediaplugin.so" 2>&1 \
+  | tee "$PROJECT_ROOT/build/linux-multimedia-link-check.log"
+if grep -q 'undefined symbol: vaMapBuffer2' "$PROJECT_ROOT/build/linux-multimedia-link-check.log"; then
+  echo "Qt FFmpeg VA symbol validation failed."
+  exit 1
+fi
 echo "Package content validation passed."
 
 # Build machines are usually headless; the smoke checks need no window.
@@ -286,6 +338,8 @@ echo "Validating packaged Skia subtitle renderer..."
 QT_QPA_PLATFORM=offscreen "$APP_DIST/$APP_NAME" --package-skia-smoke
 echo "Validating packaged PortAudio..."
 QT_QPA_PLATFORM=offscreen "$APP_DIST/$APP_NAME" --package-audio-smoke
+echo "Validating packaged Qt plugin loading and system FFmpeg decoding..."
+QT_QPA_PLATFORM=offscreen "$APP_DIST/$APP_NAME" --package-multimedia-smoke
 echo "Packaged smoke checks passed."
 
 echo "Creating $ASSET_NAME and $TAR_ASSET_NAME..."
