@@ -72,6 +72,7 @@ from .api import (
     ARCHIVE_STATUS_PUBLISHED,
     ARCHIVE_STATUS_REJECTED,
     Account,
+    CollectionEpisode,
     CreatorApi,
     HumanType,
     MentionUser,
@@ -146,6 +147,7 @@ from .widgets import (
     COLOR_SETTINGS,
     COLOR_VIDEO,
     ArchiveRow,
+    ArchiveSearchBox,
     AutoConfirmTimePicker,
     AvatarLabel,
     CoverView,
@@ -308,6 +310,7 @@ class BilibiliPublishPage(QWidget):
         self._cover_layout: CoverLayout | None = None
         self._editing: ArchiveDraft | None = None
         self._editing_bvid = ""
+        self._edit_request = 0
         self._topic: Topic | None = None
         self._staff: list[StaffMember] = []
         self._staff_faces: dict[int, bytes] = {}
@@ -327,9 +330,10 @@ class BilibiliPublishPage(QWidget):
         self._archive_rows: list[ArchiveRow] = []
         self._spare_archive_rows: list[ArchiveRow] = []
         self._archives_loading = False
-        # Last page seen per (status, page): switching filters shows it at once while it refreshes.
+        self._archive_error = ""
+        # Only cache pages for the current keyword. Switching filters shows them while refreshing.
         self._archive_cache: dict[tuple[str, int], ArchivePage] = {}
-        self._archive_request: tuple[str, int] = ("", 0)
+        self._archive_request = 0
         self._thumbnails: dict[str, bytes] = {}
         self._suggested_tags: list[str] = []
         self._status_source: tuple[str, dict] = ("", {})
@@ -414,15 +418,8 @@ class BilibiliPublishPage(QWidget):
         self._metadata = None
         self._metadata_loading = False
         self._metadata_error = ""
-        self._archive_page = 1
-        self._archive_total = 0
-        self._archive_counts = {}
         self._archive_status = ARCHIVE_STATUS_ALL
-        self._archives = []
-        self._archive_cache.clear()
-        self._archive_request = ("", 0)
-        self._archives_loading = False
-        self._thumbnails.clear()
+        self._reset_archive_list()
         self.status_filter.setCurrentItem(ARCHIVE_STATUS_ALL)
         self.collections_panel.reset_workflow_state()
         self._clear_form(restore_defaults=True)
@@ -525,6 +522,7 @@ class BilibiliPublishPage(QWidget):
         self.stack.addWidget(self.manage_page)
         self.collections_panel = CollectionsPanel(self)
         self.collections_panel.collectionsChanged.connect(self._on_collections_changed)
+        self.collections_panel.editArchiveRequested.connect(self._edit_archive)
         self.stack.addWidget(self.collections_panel)
         shell.addWidget(self.stack, 1)
 
@@ -978,13 +976,13 @@ class BilibiliPublishPage(QWidget):
         self.status_filter.currentChanged.connect(self._select_status)
         toolbar.addWidget(self.status_filter, 0, Qt.AlignmentFlag.AlignVCenter)
         toolbar.addStretch(1)
-        self.pagination = Pagination(page)
-        self.pagination.pageRequested.connect(self._load_archives)
+        self.archive_search = ArchiveSearchBox(page)
+        self.archive_search.setFixedWidth(280)
+        self.archive_search.keywordChanged.connect(self._search_archives)
+        toolbar.addWidget(self.archive_search)
         self.reload_archives_button = ToolButton(FIF.SYNC, page)
         bind_text(self.reload_archives_button.setToolTip, CONTEXT, "刷新")
         self.reload_archives_button.clicked.connect(lambda: self._load_archives(self._archive_page))
-        toolbar.addWidget(self.pagination, 0, Qt.AlignmentFlag.AlignVCenter)
-        toolbar.addSpacing(6)
         toolbar.addWidget(self.reload_archives_button)
         layout.addLayout(toolbar)
 
@@ -998,6 +996,9 @@ class BilibiliPublishPage(QWidget):
         self.archive_list.addStretch(1)
         self._manage_scroll = _transparent_scroll(self.archive_body)
         layout.addWidget(self._manage_scroll, 1)
+        self.pagination = Pagination(page)
+        self.pagination.pageRequested.connect(self._load_archives)
+        layout.addWidget(self.pagination, 0, Qt.AlignmentFlag.AlignHCenter)
         self._render_status_filter()
         self._render_archive_rows()
         return page
@@ -1110,14 +1111,7 @@ class BilibiliPublishPage(QWidget):
         self._metadata = None
         self._metadata_loading = False
         self._metadata_error = ""
-        self._archive_page = 1
-        self._archive_total = 0
-        self._archive_counts = {}
-        self._archives = []
-        self._archive_cache.clear()
-        self._archive_request = ("", 0)
-        self._archives_loading = False
-        self._thumbnails.clear()
+        self._reset_archive_list()
         self.collections_panel.reset_workflow_state()
         if self._editing is not None:
             # The archive being edited belongs to the previous account.
@@ -1224,8 +1218,8 @@ class BilibiliPublishPage(QWidget):
 
         dialog = ArchivePickerDialog(
             self,
-            load=lambda page: CreatorApi(self._session()).archives(ARCHIVE_STATUS_ALL, page, PICKER_PAGE_SIZE,
-                                                                   coop=False),
+            load=lambda page, keyword: CreatorApi(self._session()).archives(
+                ARCHIVE_STATUS_ALL, page, PICKER_PAGE_SIZE, coop=False, keyword=keyword),
             fetch_covers=fetch_covers, run=self._run, own_mid=self._account_mid(), covers=self._thumbnails,
         )
         chosen = dialog.result_archive if dialog.exec() else None
@@ -1263,6 +1257,7 @@ class BilibiliPublishPage(QWidget):
         self.login_button.setVisible(metadata is None and not self._metadata_loading)
         logged_in = metadata is not None
         self.submit_button.setEnabled(logged_in and not self.is_busy())
+        self.archive_search.setEnabled(logged_in)
         self.reload_archives_button.setEnabled(logged_in and not self._archives_loading)
 
     def _human_mode(self) -> bool:
@@ -2685,6 +2680,25 @@ class BilibiliPublishPage(QWidget):
             self._archive_status = status
             self._load_archives(1)
 
+    def _reset_archive_list(self) -> None:
+        self.archive_search.reset_search()
+        self._thumbnails.clear()
+        self._archives_loading = False
+        self._clear_archive_results()
+
+    def _clear_archive_results(self) -> None:
+        self._archive_cache.clear()
+        self._archive_error = ""
+        self._archive_counts = {}
+        self._archive_total = 0
+        self._archive_page = 1
+        self._archives = []
+
+    def _search_archives(self) -> None:
+        self._clear_archive_results()
+        self._render_status_filter()
+        self._load_archives(1)
+
     def _render_status_filter(self) -> None:
         counts = self._archive_counts
         self.status_filter.retranslate()
@@ -2698,10 +2712,13 @@ class BilibiliPublishPage(QWidget):
         generation = self._state_generation
         page = max(1, page)
         status = self._archive_status
-        request = self._archive_request = (status, page)
+        keyword = self.archive_search.keyword
+        self._archive_request += 1
+        request = self._archive_request
         self.reload_archives_button.setEnabled(False)
         self._archives_loading = True
-        cached = self._archive_cache.get(request)
+        self._archive_error = ""
+        cached = self._archive_cache.get((status, page))
         if cached is not None:
             self._show_archive_page(cached)
         else:
@@ -2711,14 +2728,9 @@ class BilibiliPublishPage(QWidget):
                 self._render_archive_rows()
 
         def done(result: ArchivePage) -> None:
-            if generation != self._state_generation:
+            if generation != self._state_generation or request != self._archive_request:
                 return
-            self._archive_cache[request] = result
-            if result.counts:
-                self._archive_counts = dict(result.counts)
-                self._render_status_filter()
-            if request != self._archive_request:
-                return  # the user has moved on to another filter or page
+            self._archive_cache[status, page] = result
             self._archives_loading = False
             self.reload_archives_button.setEnabled(True)
             self._show_archive_page(result)
@@ -2728,10 +2740,13 @@ class BilibiliPublishPage(QWidget):
                 return
             self._archives_loading = False
             self.reload_archives_button.setEnabled(True)
+            self._archive_error = message
             self._render_archive_rows()
-            show_fluent_error(self, message)
+            if self._archives or not keyword:
+                show_fluent_error(self, message)
 
-        self._run(lambda _log: CreatorApi(self._session()).archives(status, page, ARCHIVE_PAGE_SIZE), done, failed)
+        self._run(lambda _log: CreatorApi(self._session()).archives(status, page, ARCHIVE_PAGE_SIZE,
+                                                                   keyword=keyword), done, failed)
 
     def _show_archive_page(self, result: ArchivePage) -> None:
         self._archive_page = result.page
@@ -2777,6 +2792,10 @@ class BilibiliPublishPage(QWidget):
                 self.archive_empty.set_text("登录后查看稿件", "登录 B 站后，这里会列出你的投稿。")
             elif self._archives_loading:
                 self.archive_empty.set_text("正在加载稿件…")
+            elif self._archive_error:
+                self.archive_empty.set_text("读取失败，请刷新或重新登录", "加载稿件失败：{message}", message=self._archive_error)
+            elif self.archive_search.keyword:
+                self.archive_empty.set_text("没有找到匹配的稿件", "试试其他关键词或切换稿件状态。")
             else:
                 self.archive_empty.set_text("还没有稿件", "这个分类下暂时没有稿件。")
         self._render_archive_paging()
@@ -2835,41 +2854,51 @@ class BilibiliPublishPage(QWidget):
         if self._editing_bvid:
             webbrowser.open(f"https://www.bilibili.com/video/{self._editing_bvid}")
 
-    def _edit_archive(self, archive: ArchiveSummary) -> None:
-        if self.is_busy() or not archive.editable_by(self._account_mid()):
+    def _edit_archive(self, archive: ArchiveSummary | CollectionEpisode) -> None:
+        mid = self._account_mid()
+        if self.is_busy() or not mid or not (archive.bvid or archive.aid):
             return
+        # The archive list includes other creators' joint uploads. Collection episodes
+        # have no owner field, so load the signed-in creator's editable view directly.
+        if isinstance(archive, ArchiveSummary) and not archive.editable_by(mid):
+            return
+        self._edit_request += 1
+        request = self._edit_request
         bvid = archive.bvid
         generation = self._state_generation
         row = next((r for r in self._archive_rows if r.archive is archive), None)
         if row is not None:
             row.edit_button.setEnabled(False)
 
-        def restore() -> None:
-            if row is not None and row in self._archive_rows:
+        def still_current() -> bool:
+            if generation != self._state_generation:
+                return False
+            if row is not None and row in self._archive_rows and row.archive is archive:
                 row.edit_button.setEnabled(not self.is_busy())
+            return request == self._edit_request and not self.is_busy() and self._account_mid() == mid
 
         def runner(_log):
             api = CreatorApi(self._session())
-            draft = api.load_draft(bvid=bvid)
+            draft = api.load_draft(bvid=bvid) if bvid else api.load_draft(aid=archive.aid)
             cover = _fetch(api.session, draft.cover) if draft.cover else b""
             cover43 = _fetch(api.session, draft.cover43) if draft.cover43 else b""
             return draft, cover, cover43
 
         def done(result) -> None:
-            if generation != self._state_generation:
+            if not still_current():
                 return
-            restore()
             draft, cover, cover43 = result
             if draft.staffs:
                 show_fluent_info(self, _t("暂不支持在应用内修改联合投稿，请在 B 站创作中心网页修改。"))
                 return
-            self._enter_edit_mode(bvid, draft, cover, cover43)
+            if not draft.aid or (archive.aid and draft.aid != archive.aid):
+                show_fluent_error(self, _t("无法读取该稿件的编辑信息。"))
+                return
+            self._enter_edit_mode(bvid or f"av{archive.aid}", draft, cover, cover43)
 
         def failed(message: str) -> None:
-            if generation != self._state_generation:
-                return
-            restore()
-            show_fluent_error(self, message)
+            if still_current():
+                show_fluent_error(self, message)
 
         self._run(runner, done, failed)
 

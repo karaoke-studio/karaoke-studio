@@ -305,6 +305,67 @@ def test_collections_tab_lists_and_reorders(page) -> None:
     assert panel._saved_order == [2, 1, 3] and not panel.order_bar.isVisibleTo(panel)
 
 
+def test_collection_edit_opens_the_archive_and_keeps_unsaved_order(page, monkeypatch) -> None:
+    from PyQt6.QtCore import Qt
+    from PyQt6.QtTest import QTest
+    from krok_helper.bilibili_publish.collection_panel import _EPISODE_ACTIONS
+
+    widget, calls = page
+    widget._on_metadata_loaded(_metadata())
+    widget._switch_mode("collections")
+    panel = widget.collections_panel
+    calls[-1][2](_collections())
+    calls[-1][2](_episodes())
+    panel._move(2, -1)
+    episodes = panel.episode_list
+    episodes.resize(650, 220)
+    position = next(i for i, (key, _, _) in enumerate(_EPISODE_ACTIONS) if key == "edit")
+    button = episodes._button_rect(episodes.slot_rect(1), position)
+    QTest.mouseClick(episodes, Qt.MouseButton.LeftButton, pos=button.center())
+    draft = ArchiveDraft(title="原稿标题", tid=31, aid=103, videos=[VideoPart("n1", "P1", cid=5)])
+    requests = []
+    monkeypatch.setattr(widget, "_session", lambda: None)
+    monkeypatch.setattr(page_module.CreatorApi, "load_draft",
+                        lambda self, **kw: requests.append(kw) or draft)
+    _, runner, done = calls[-1]
+    done(runner(None))
+    assert requests == [{"bvid": "BV3"}]
+    assert widget.stack.currentWidget() is widget.compose_page
+    assert widget._editing is draft and widget._editing_bvid == "BV3"
+    assert widget.title_edit.text() == "原稿标题" and widget._parts[0].existing.cid == 5
+    widget._switch_mode("collections")
+    assert [e.id for e in panel._episodes] == [1, 3, 2] and panel._order_changed()
+
+
+def test_collection_edit_uses_aid_and_ignores_stale_or_joint_drafts(page, monkeypatch) -> None:
+    from dataclasses import replace
+
+    widget, calls = page
+    widget._on_metadata_loaded(_metadata())
+    widget._switch_mode("collections")
+    panel = widget.collections_panel
+    episodes = _episodes()
+    panel._set_episodes([episodes[0], replace(episodes[1], bvid=""), replace(episodes[2], bvid="", aid=0)])
+    assert not panel.episode_list.action_enabled(2, "edit")
+    info = []
+    monkeypatch.setattr(page_module, "show_fluent_info", lambda _parent, message: info.append(message))
+    panel.episode_list.trigger(0, "edit")
+    old = calls[-1][2]
+    panel.episode_list.trigger(1, "edit")
+    old((ArchiveDraft(title="旧", tid=31, aid=101), b"", b""))
+    assert widget._editing is None
+    joint = ArchiveDraft(title="联合", tid=31, aid=102, extra={"staffs": [{"mid": 5}]})
+    calls[-1][2]((joint, b"", b""))
+    assert widget.stack.currentWidget() is panel and "联合投稿" in info[0]
+    monkeypatch.setattr(widget, "_session", lambda: None)
+    monkeypatch.setattr(page_module.CreatorApi, "load_draft",
+                        lambda self, *, aid: ArchiveDraft(title="稿件", tid=31, aid=aid))
+    panel.episode_list.trigger(1, "edit")
+    _, runner, done = calls[-1]
+    done(runner(None))
+    assert widget._editing_bvid == "av102" and widget._editing.aid == 102
+
+
 def test_collections_tab_waits_for_sign_in(page) -> None:
     widget, calls = page
     widget._switch_mode("collections")
@@ -662,6 +723,71 @@ def test_archive_filters_reuse_rows_and_show_cached_pages_at_once(page) -> None:
     widget._select_status("is_pubing,pubed,not_pubed")
     assert [row.title_label.text() for row in widget._archive_rows] == ["稿件1", "稿件2"]  # from the cache
     assert widget._archive_rows == rows  # the hidden spare row came back
+
+
+def test_archive_search_tracks_status_pages_and_ignores_old_replies(page, monkeypatch, qtbot) -> None:
+    from PyQt6.QtCore import Qt
+    from krok_helper.bilibili_publish.models import ArchivePage
+
+    widget, calls = page
+    monkeypatch.setattr(widget, "_session", lambda: None)
+    monkeypatch.setattr(page_module.CreatorApi, "archives",
+                        lambda self, status, page, size, *, keyword: (status, page, keyword))
+    widget._on_metadata_loaded(_metadata())
+    initial = calls[-1][2]
+    search = widget.archive_search
+    search.setText("  演唱会  ")
+    qtbot.keyClick(search, Qt.Key.Key_Return)
+    assert calls[-1][1](None) == (page_module.ARCHIVE_STATUS_ALL, 1, "演唱会")
+    old = calls[-1][2]
+    widget._select_status("pubed")
+    assert calls[-1][1](None) == ("pubed", 1, "演唱会")
+    match = ArchiveSummary(42, "BV42", "演唱会", "", 0, "", 5, mid=7)
+    calls[-1][2](ArchivePage((match,), 1, 20, 21, {"pubed": 21}))
+    widget.pagination.next_button.click()
+    assert calls[-1][1](None) == ("pubed", 2, "演唱会")
+    calls[-1][2](ArchivePage((match,), 2, 20, 21))
+    search.setText("BV1xx")
+    search.searchButton.click()
+    assert calls[-1][1](None) == ("pubed", 1, "BV1xx")
+    assert not widget._archives and widget.pagination.pages == 1
+    calls[-1][2](ArchivePage((), 1, 20, 0))
+    initial(ArchivePage((match,), 1, 20, 42, {"pubed": 42}))
+    old(ArchivePage((match,), 1, 20, 21, {"pubed": 21}))
+    assert not widget._archives and not widget._archive_counts
+    assert widget.archive_empty.title_label.text() == "没有找到匹配的稿件"
+    try:
+        for language, placeholder in (("en_US", "Search by title or BV ID"), ("ja_JP", "投稿タイトルまたは BV 番号で検索")):
+            apply_language(language)
+            widget.retranslate_ui()
+            assert search.placeholderText() == placeholder and search.text() == "BV1xx"
+    finally:
+        apply_language("zh_CN")
+        widget.retranslate_ui()
+    search.clearButton.click()
+    assert calls[-1][1](None) == ("pubed", 1, "")
+    search.setText("下一首")
+    qtbot.waitUntil(lambda: search.keyword == "下一首")
+    assert calls[-1][1](None) == ("pubed", 1, "下一首")
+    widget._on_account_changed()
+    assert not search.text() and not search.keyword
+
+
+def test_archive_search_failure_can_refresh_the_same_query(page, monkeypatch) -> None:
+    from krok_helper.bilibili_publish.models import ArchivePage
+
+    widget, _calls = page
+    widget._on_metadata_loaded(_metadata())
+    jobs = []
+    monkeypatch.setattr(widget, "_run", lambda runner, done, failed: jobs.append((done, failed)))
+    widget.archive_search.setText("翻唱")
+    widget.archive_search.search()
+    jobs[0][1]("连接超时")
+    assert "连接超时" in widget.archive_empty.hint_label.text()
+    widget.reload_archives_button.click()
+    assert widget.archive_search.keyword == "翻唱"
+    jobs[1][0](ArchivePage((), 1, 20, 0))
+    assert widget.archive_empty.title_label.text() == "没有找到匹配的稿件"
 
 
 def test_collection_episodes_are_painted_with_a_skeleton_while_loading(page) -> None:
@@ -2187,8 +2313,11 @@ def test_archive_picker_keeps_loading_own_archives_and_filters(qtbot) -> None:
     }
     loaded, covers_asked = [], []
 
-    def load(page):
+    def load(page, keyword):
         loaded.append(page)
+        if keyword:
+            assert keyword == "混"
+            return ArchivePage(pages[2].items, 1, 2, 1)
         return pages[page]
 
     def fetch_covers(urls):
@@ -2209,9 +2338,30 @@ def test_archive_picker_keeps_loading_own_archives_and_filters(qtbot) -> None:
     assert dialog.status_label.text() == "已加载 2 / 3 个稿件"
 
     dialog.filter_edit.setText("混")
-    assert titles() == ["混剪"] and loaded == [1, 2]
+    qtbot.keyClick(dialog.filter_edit, Qt.Key.Key_Return)
+    assert dialog.isVisible() and titles() == ["混剪"] and loaded == [1, 2, 1]
     dialog._accept()
     assert dialog.result_archive.aid == 3
+    dialog.deleteLater()
+
+
+def test_archive_picker_discards_late_pages_and_errors_after_clearing_search(qtbot) -> None:
+    from krok_helper.bilibili_publish.archive_picker import ArchivePickerDialog
+    from krok_helper.bilibili_publish.models import ArchivePage
+
+    parent = QWidget()
+    qtbot.addWidget(parent)
+    jobs = []
+    dialog = ArchivePickerDialog(parent, load=lambda page, keyword: None, fetch_covers=lambda urls: {},
+                                 run=lambda runner, done, failed: jobs.append((done, failed)), own_mid=7)
+    dialog.filter_edit.setText("旧")
+    dialog.filter_edit.search()
+    dialog.filter_edit.clear()
+    jobs[0][0](ArchivePage((ArchiveSummary(1, "BV1", "旧稿", "", 0, "", 0, mid=7),), 1, 20, 1))
+    jobs[1][1]("连接超时")
+    assert dialog._loading and not dialog.list.count() and not dialog._failed
+    jobs[2][0](ArchivePage((), 1, 20, 0))
+    assert not dialog._loading and dialog.status_label.text() == "还没有可以复用的稿件。"
     dialog.deleteLater()
 
 
@@ -2225,7 +2375,7 @@ def test_archive_picker_waits_for_retry_after_a_failed_page(qtbot) -> None:
                     RuntimeError("网络错误"), ArchivePage((ArchiveSummary(2, "BV2", "二", "", 0, "", 5, mid=7),), 2, 1, 2)])
     loaded = []
 
-    def load(page):
+    def load(page, keyword):
         loaded.append(page)
         answer = next(answers)
         if isinstance(answer, Exception):
@@ -2295,8 +2445,11 @@ def test_collection_picker_lists_own_archives_page_after_page(qtbot) -> None:
     requests = []
 
     class FakeApi:
-        def archives(self, status, page, page_size, *, coop=True):
+        def archives(self, status, page, page_size, *, coop=True, keyword=""):
             requests.append((page, page_size, coop))
+            if keyword:
+                assert page == 1 and keyword == "BV3" and not coop
+                return ArchivePage(pages[2].items, 1, 30, 1)
             return pages[page]
 
     class FakePanel:
@@ -2330,6 +2483,15 @@ def test_collection_picker_lists_own_archives_page_after_page(qtbot) -> None:
     assert dialog.chosen() == [(3, "三"), (2, "二")]
     qtbot.wait(20)
     assert len(requests) == 2  # nothing more to ask for
+    dialog.search_edit.setText("BV3")
+    dialog.search_edit.searchButton.click()
+    assert len(dialog._rows) == 1 and dialog._rows[0].check.isChecked()
+    assert dialog.chosen() == [(3, "三"), (2, "二")]
+    dialog._rows[0].check.setChecked(False)
+    dialog.search_edit.clear()
+    qtbot.waitUntil(lambda: len(dialog._rows) == 2)
+    assert [row.check.isChecked() for row in dialog._rows] == [True, False]
+    assert dialog.chosen() == [(2, "二")]
     dialog.reject()
     dialog.deleteLater()
 

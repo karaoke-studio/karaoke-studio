@@ -62,6 +62,7 @@ from .autoscroll import enable_middle_button_scrolling
 from .models import TITLE_MAX_LENGTH, ArchiveSummary
 from .widgets import (
     CONTEXT,
+    ArchiveSearchBox,
     ArchiveThumbnail,
     CollectionCard,
     CoverView,
@@ -289,6 +290,9 @@ class ArchivePickerDialog(ModelessDialog):
         layout.setSpacing(10)
         layout.addWidget(SubtitleLabel(self.windowTitle(), self))
         layout.addWidget(caption("已在这个合集里的稿件不会列出。稿件按选择的先后顺序加入合集末尾。", self))
+        self.search_edit = ArchiveSearchBox(self)
+        self.search_edit.keywordChanged.connect(self._search)
+        layout.addWidget(self.search_edit)
         body = QWidget()
         body.setObjectName("PublishPickerBody")
         self.list_layout = QVBoxLayout(body)
@@ -339,6 +343,18 @@ class ArchivePickerDialog(ModelessDialog):
         self.ok_button.setText(_t("加入所选（{count}）", count=len(self._chosen)))
         self.ok_button.setEnabled(bool(self._chosen))
 
+    def _search(self) -> None:
+        if not self._alive:
+            return
+        # Keep _chosen (and its insertion order) across searches.
+        _clear(self.list_layout)
+        self.list_layout.addStretch(1)
+        self._rows.clear()
+        self.scroll.verticalScrollBar().setValue(0)
+        self._page = self._seen = self._total = 0
+        self._loading = False
+        self._load_more()
+
     def _has_more(self) -> bool:
         return self._seen < self._total
 
@@ -363,9 +379,11 @@ class ArchivePickerDialog(ModelessDialog):
         page = self._page + 1
         self.status.setText(_t("正在加载稿件…"))
         mid = self._panel.account_mid()
+        revision = self.search_edit.revision
+        keyword = self.search_edit.keyword
 
         def done(result) -> None:
-            if not self._alive:
+            if not self._alive or revision != self.search_edit.revision:
                 return
             self._loading = False
             self._page = page
@@ -379,7 +397,7 @@ class ArchivePickerDialog(ModelessDialog):
             self._check_timer.start()  # a short page may leave the list without a scroll bar
 
         def failed(message: str) -> None:
-            if self._alive:
+            if self._alive and revision == self.search_edit.revision:
                 self._loading = False
                 self._failed = True
                 self.status.setText(message)
@@ -387,7 +405,8 @@ class ArchivePickerDialog(ModelessDialog):
 
         # Without others' joint submissions you are part of: only your own can join your collection.
         self._panel.run(
-            lambda _log: self._panel.api().archives(ARCHIVE_STATUS_ALL, page, PICKER_PAGE_SIZE, coop=False),
+            lambda _log: self._panel.api().archives(ARCHIVE_STATUS_ALL, page, PICKER_PAGE_SIZE,
+                                                    coop=False, keyword=keyword),
             done, failed,
         )
 
@@ -453,6 +472,7 @@ _EPISODE_ACTIONS = (
     ("open", FIF.LINK, "在浏览器中打开"),
     ("up", FIF.UP, "上移"),
     ("down", FIF.DOWN, "下移"),
+    ("edit", FIF.EDIT, "修改稿件"),
     ("remove", FIF.DELETE, "移出合集"),
 )
 
@@ -613,6 +633,9 @@ class EpisodeList(QWidget):
             return False
         if action == "open":
             return bool(self._episodes[index].bvid)
+        if action == "edit":
+            episode = self._episodes[index]
+            return bool(episode.bvid or episode.aid)
         if action == "up":
             return index > 0
         if action == "down":
@@ -904,6 +927,11 @@ class EpisodeList(QWidget):
         position = next(i for i, (key, _icon, _tip) in enumerate(_EPISODE_ACTIONS) if key == area)
         return _t(_EPISODE_ACTIONS[position][2]), self._button_rect(row, position)
 
+    def changeEvent(self, event) -> None:  # noqa: N802
+        super().changeEvent(event)
+        if event.type() == QEvent.Type.LanguageChange and self._tip and self._tip.isVisible():
+            self._show_tip()
+
     def _show_tip(self) -> None:
         tip = self._tip_text()
         if tip is None or not self.isVisible():
@@ -1082,6 +1110,7 @@ class CollectionsPanel(QWidget):
     """The 合集管理 tab. Background work and the account come from the step 7 page."""
 
     collectionsChanged = Signal(list)
+    editArchiveRequested = Signal(object)  # CollectionEpisode, independent of the current archive list page
 
     def __init__(self, page: "BilibiliPublishPage", parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -1528,6 +1557,8 @@ class CollectionsPanel(QWidget):
         if action == "open":
             if episode.bvid:
                 webbrowser.open(f"https://www.bilibili.com/video/{episode.bvid}")
+        elif action == "edit":
+            self.editArchiveRequested.emit(episode)
         elif action == "up":
             self._move(index, -1)
         elif action == "down":

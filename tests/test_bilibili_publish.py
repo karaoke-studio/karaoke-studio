@@ -1145,5 +1145,7 @@ def test_archive_list_can_leave_out_others_joint_submissions() -> None:
     api = CreatorApi(make_session(fake))
     api.archives(page_size=30)
     assert fake.calls[-1]["params"]["coop"] == 1
-    api.archives(page_size=30, coop=False)
+    assert "keyword" not in fake.calls[-1]["params"]
+    api.archives(page_size=30, coop=False, keyword="  歌 BV1xx  ")
     assert fake.calls[-1]["params"]["coop"] == 0
+    assert fake.calls[-1]["params"]["keyword"] == "歌 BV1xx"

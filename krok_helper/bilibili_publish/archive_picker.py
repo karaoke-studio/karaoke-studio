@@ -1,8 +1,8 @@
 """「复用历史稿件」: pick one of your recent archives to fill a new submission from.
 
 Like the upload page's entry of the same name. Lists your own archives newest first and
-loads the next page when the list is scrolled to its end; the filter box narrows the
-loaded ones by title. Once the archive is loaded, ``ArchiveReuseDialog`` lets the user
+loads the next page of the current search when the list is scrolled to its end.
+Once the archive is loaded, ``ArchiveReuseDialog`` lets the user
 tick which of its fields to fill in, as the upload page does.
 """
 
@@ -11,7 +11,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any, Callable, Collection, Mapping, Sequence
 
-from PyQt6.QtCore import QSize, Qt, QTimer
+from PyQt6.QtCore import QEvent, QSize, Qt, QTimer
 from PyQt6.QtWidgets import QAbstractItemView, QFrame, QHBoxLayout, QListWidget, QListWidgetItem, QVBoxLayout, QWidget
 from qfluentwidgets import (
     BodyLabel,
@@ -19,14 +19,13 @@ from qfluentwidgets import (
     CheckBox,
     PrimaryPushButton,
     PushButton,
-    SearchLineEdit,
     SubtitleLabel,
 )
 
 from krok_helper.qfluent_compat import ModelessDialog
 
 from .models import ARCHIVE_KIND_SCHEDULED, ArchivePage, ArchiveSummary
-from .widgets import ArchiveThumbnail, _t, caption, format_time, palette, themed, tint
+from .widgets import ArchiveSearchBox, ArchiveThumbnail, _t, caption, format_time, palette, themed, tint
 
 PICKER_PAGE_SIZE = 30
 # Start loading the next page this close to the end of the list.
@@ -91,7 +90,7 @@ class _ArchiveItem(QWidget):
 class ArchivePickerDialog(ModelessDialog):
     """``result_archive`` holds the chosen archive after ``exec()`` returns true."""
 
-    def __init__(self, parent: QWidget, *, load: Callable[[int], ArchivePage],
+    def __init__(self, parent: QWidget, *, load: Callable[[int, str], ArchivePage],
                  fetch_covers: Callable[[list[str]], Mapping[str, bytes]], run: Callable[..., Any],
                  own_mid: int, covers: dict[str, bytes] | None = None) -> None:
         super().__init__(parent.window())
@@ -116,9 +115,8 @@ class ArchivePickerDialog(ModelessDialog):
         root.setSpacing(10)
         root.addWidget(SubtitleLabel(self.windowTitle(), self))
         root.addWidget(caption("选好稿件后，勾选要复用的标题、分区、标签、简介等内容；已添加的视频和封面会保留。", self))
-        self.filter_edit = SearchLineEdit(self)
-        self.filter_edit.setPlaceholderText(_t("按标题筛选已加载的稿件"))
-        self.filter_edit.textChanged.connect(lambda _text: self._render())
+        self.filter_edit = ArchiveSearchBox(self)
+        self.filter_edit.keywordChanged.connect(self._search)
         root.addWidget(self.filter_edit)
 
         self.list = QListWidget(self)
@@ -171,21 +169,37 @@ class ArchivePickerDialog(ModelessDialog):
         super().showEvent(event)
         self._check_timer.start()
 
+    def changeEvent(self, event) -> None:  # noqa: N802
+        super().changeEvent(event)
+        if event.type() == QEvent.Type.LanguageChange and hasattr(self, "status_label"):
+            self._refresh_status()
+
     def _closed(self, _code: int = 0) -> None:
         self._alive = False
         self._check_timer.stop()
+
+    def _search(self) -> None:
+        if not self._alive:
+            return
+        self._archives.clear()
+        self.list.clear()
+        self._page = self._seen = self._total = 0
+        self._loading = False
+        self._load_more()
 
     def _load_more(self) -> None:
         if self._loading:
             return
         self._loading = True
         page = self._page + 1
+        revision = self.filter_edit.revision
+        keyword = self.filter_edit.keyword
         self._failed = False
         self.more_button.hide()
-        self.status_label.setText(_t("正在加载稿件…"))
+        self._refresh_status()
 
         def done(result: ArchivePage) -> None:
-            if not self._alive:
+            if not self._alive or revision != self.filter_edit.revision:
                 return
             self._loading = False
             self._page = page
@@ -202,13 +216,13 @@ class ArchivePickerDialog(ModelessDialog):
             self._check_timer.start()  # a short page may leave the list without a scroll bar
 
         def failed(message: str) -> None:
-            if self._alive:
+            if self._alive and revision == self.filter_edit.revision:
                 self._loading = False
                 self._failed = True
                 self.status_label.setText(message)
                 self.more_button.setVisible(True)
 
-        self._run(lambda _log: self._load_page(page), done, failed)
+        self._run(lambda _log: self._load_page(page, keyword), done, failed)
 
     def _has_more(self) -> bool:
         return self._seen < self._total
@@ -227,14 +241,12 @@ class ArchivePickerDialog(ModelessDialog):
             self._load_more()
 
     def _render(self) -> None:
-        keyword = self.filter_edit.text().strip().casefold()
         current = self.list.currentItem()
         selected = current.data(Qt.ItemDataRole.UserRole).aid if current is not None else 0
         bar = self.list.verticalScrollBar()
         position = bar.value()  # appending a page keeps the reader where they were
         self.list.clear()
-        shown = [archive for archive in self._archives if keyword in archive.title.casefold()]
-        for archive in shown:
+        for archive in self._archives:
             item = QListWidgetItem(self.list)
             item.setData(Qt.ItemDataRole.UserRole, archive)
             widget = _ArchiveItem(archive, self._covers.get(archive.cover, b""), self.list)
@@ -243,19 +255,23 @@ class ArchivePickerDialog(ModelessDialog):
             if archive.aid == selected:
                 self.list.setCurrentItem(item)
         if self.list.currentItem() is None and self.list.count():
-            self.list.setCurrentRow(0)  # the selected archive is filtered out, or nothing was selected yet
+            self.list.setCurrentRow(0)
         self.list.doItemsLayout()
         bar.setValue(position)
-        if not self._loading:
-            if not self._archives:
-                self.status_label.setText(_t("还没有可以复用的稿件。"))
-            elif not shown:
-                self.status_label.setText(_t("已加载的稿件里没有匹配的标题。"))
-            else:
-                self.status_label.setText(_t("已加载 {count} / {total} 个稿件", count=len(self._archives),
-                                             total=max(self._total, len(self._archives))))
+        self._refresh_status()
         self.more_button.setVisible(self._failed)
         self._sync_buttons()
+
+    def _refresh_status(self) -> None:
+        if self._failed:
+            return  # keep the server's message
+        if self._loading:
+            self.status_label.setText(_t("正在加载稿件…"))
+        elif self._archives:
+            self.status_label.setText(_t("已加载 {count} / {total} 个稿件", count=len(self._archives),
+                                         total=max(self._total, len(self._archives))))
+        else:
+            self.status_label.setText(_t("没有找到匹配的稿件") if self.filter_edit.keyword else _t("还没有可以复用的稿件。"))
 
     def _load_covers(self, urls: Sequence[str]) -> None:
         wanted = [url for url in dict.fromkeys(urls) if url and url not in self._covers]

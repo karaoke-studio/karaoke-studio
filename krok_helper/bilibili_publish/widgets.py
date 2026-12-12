@@ -36,6 +36,7 @@ from qfluentwidgets import (
     LineEdit,
     ProgressBar,
     PushButton,
+    SearchLineEdit,
     StrongBodyLabel,
     TimePicker,
     ToolButton,
@@ -44,7 +45,7 @@ from qfluentwidgets import (
 )
 from qfluentwidgets.components.date_time.picker_base import PickerPanel
 
-from krok_helper.localization import bind_text, tr
+from krok_helper.localization import bind_text, refresh_bound_text, tr
 
 from .models import (
     ARCHIVE_KIND_PRIVATE,
@@ -1495,6 +1496,58 @@ class _FilterChip(QAbstractButton):
             painter.setPen(pill_text)
             painter.drawText(pill, Qt.AlignmentFlag.AlignCenter, count)
         painter.end()
+
+
+class ArchiveSearchBox(SearchLineEdit):
+    """Debounce typing, but apply Enter, the search button and clearing immediately."""
+
+    keywordChanged = Signal()
+
+    def __init__(self, parent: QWidget) -> None:
+        super().__init__(parent)
+        self.keyword = ""
+        self.revision = 0
+        self._delay = QTimer(self)
+        self._delay.setSingleShot(True)
+        self._delay.setInterval(350)
+        self._delay.timeout.connect(self._apply)
+        self.textChanged.connect(self._changed)
+        self.returnPressed.connect(self._apply)
+        self.searchSignal.connect(self._apply)
+        bind_text(self.setPlaceholderText, CONTEXT, "搜索稿件标题或 BV 号")
+        bind_text(self.setAccessibleName, CONTEXT, "搜索稿件标题或 BV 号")
+        bind_text(self.searchButton.setAccessibleName, CONTEXT, "搜索稿件")
+        bind_text(self.clearButton.setAccessibleName, CONTEXT, "清除搜索")
+
+    def keyPressEvent(self, event) -> None:  # noqa: N802
+        super().keyPressEvent(event)
+        if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
+            event.accept()  # searching must not also click a picker's default button
+
+    def changeEvent(self, event) -> None:  # noqa: N802
+        super().changeEvent(event)
+        if event.type() == QEvent.Type.LanguageChange:
+            refresh_bound_text(self)
+
+    def _changed(self, text: str) -> None:
+        if text.strip():
+            self._delay.start()
+        else:
+            self._apply()
+
+    def _apply(self) -> None:
+        self._delay.stop()
+        keyword = self.text().strip()
+        if keyword != self.keyword:
+            self.keyword = keyword
+            self.revision += 1
+            self.keywordChanged.emit()
+
+    def reset_search(self) -> None:
+        """Forget the previous account's search without requesting a page."""
+        self._delay.stop()
+        self.keyword = ""
+        self.clear()
 
 
 class StatusFilterBar(QWidget):
