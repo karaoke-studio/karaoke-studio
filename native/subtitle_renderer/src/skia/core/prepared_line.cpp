@@ -271,11 +271,11 @@ void PreparedScene::drawLine(SkCanvas& canvas, const Line& line, int tMs, bool t
             }
             return faded;
         }();
-        // A bitmap keeps its image box and inherits its owning character's opacity.
-        // Like the GPU, a bitmap guide keeps its image box and takes only the opacity.
-        if (cell.bitmap) transform = CharacterTransformState{.opacity = transform.opacity};
+        // Bitmap guides keep their fixed box until the cell's Utopia exit.
+        if (cell.bitmap && !transform.utopiaExit)
+            transform = CharacterTransformState{.opacity = transform.opacity};
         std::optional<SkPath> animatedInk;
-        if (transform.transformed && transform.opacity > 0
+        if (!cell.bitmap && transform.transformed && transform.opacity > 0
             && (cell.outline || cell.outerOutline || cell.bodyPaintIndex >= 0 || lineBodyShader
                 || transform.glowAlpha > 0 || !line.glow.empty() || !line.roleGlows.empty() || line.hasStrokeFlash))
             animatedInk = cell.path.makeTransform(transform.matrix);
@@ -318,8 +318,11 @@ void PreparedScene::drawLine(SkCanvas& canvas, const Line& line, int tMs, bool t
             guide.draw(canvas, false, titleOpacity, mediaTimeMs);
             return;
         }
-        const float opacity = titleOpacity * states[index].transform.opacity;
+        const auto& transform = states[index].transform;
+        const float opacity = titleOpacity * transform.opacity;
         if (opacity <= 0) return;
+        SkAutoCanvasRestore restore(&canvas, transform.transformed);
+        if (transform.transformed) canvas.concat(transform.matrix);
         const auto phase = states[index].phase;
         if (!guide.wipes() || phase != Phase::Wiping) {
             if (guide.wipes() && phase == Phase::Before && !line.bitmapClipInk.isEmpty()

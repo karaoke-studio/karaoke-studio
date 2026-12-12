@@ -301,7 +301,7 @@ def test_rtl_bitmap_guides_match_gpu_raster(binary, project, tmp_path):
 
 
 @pytest.mark.parametrize('effect', ['spin_flip', 'utopia'])
-def test_bitmap_guide_uses_the_character_opacity_with_its_fixed_rectangle(binary, project, tmp_path, effect):
+def test_bitmap_guide_keeps_its_fixed_rectangle_during_character_entry(binary, project, tmp_path, effect):
     from test_subtitle_skia_character_transform import transform_source
     from test_subtitle_skia_outline_ruby import render_skia
     from test_subtitle_skia_static_glow import assert_glow_parity
@@ -337,6 +337,33 @@ def test_bitmap_guide_uses_the_character_opacity_with_its_fixed_rectangle(binary
         assert parts[0] == (0, 0)
         assert 0 < parts[1][0] < parts[2][0] < parts[4][0] == 255
         assert parts[1][1] == parts[2][1] == parts[4][1]
+
+
+@pytest.mark.parametrize('placement,done', [('prefix', 600), ('replacement', 900), ('inline', 1400)])
+def test_bitmap_guide_follows_utopia_exit_after_next_cell(binary, project, tmp_path, placement, done):
+    from test_subtitle_skia_outline_ruby import render_skia
+    from test_subtitle_skia_vector_guides import guide_source
+
+    marker = image(tmp_path / 'marker.png', 48, 32, '#FF00FF')
+    guide = GuideSymbol(kind='bitmap', duration_ms=200, bitmap_fix_size=True,
+                        bitmap_no_decor=True, bitmap_before_path=marker)
+    if placement == 'replacement':
+        guide = replace(guide, bitmap_no_decor=False, bitmap_before_path=image(tmp_path / 'before.png'),
+                        bitmap_after_path=marker)
+    track, style = guide_source(project, placement, guide, effect='utopia' if placement == 'inline' else 'none')
+    ir = ir_for(binary, (track, replace(style, exit_anim='utopia')))
+
+    def marker_x(frame):
+        r, g, b, a = np.moveaxis(frame, -1, 0)
+        return np.where((r > 220) & (b > 220) & (g < 30) & (a > 20))[1]
+
+    # The guide waits for the next visible cell, then spins and shrinks over 750 ms.
+    for frames in render_skia(binary, ir, (done - 50, done, done + 200, done + 750)):
+        waiting, start, moving, gone = map(marker_x, frames)
+        assert start.size > 500 and np.array_equal(waiting, start)
+        assert 0 < moving.size < start.size * .6
+        assert moving.mean() < start.mean() - 10
+        assert gone.size == 0
 
 
 @pytest.mark.parametrize('entry', ['none', 'fade'])
