@@ -600,6 +600,51 @@ def test_videos_upload_in_the_background_as_soon_as_added(page, tmp_path) -> Non
     assert uploads["b.mp4"].status == "uploading"
 
 
+def test_workflow_reset_keeps_draft_and_continues_upload_queue(page, tmp_path, monkeypatch) -> None:
+    from krok_helper import gui_qt
+
+    widget, _calls = page
+    videos = [tmp_path / "a.mp4", tmp_path / "b.mp4"]
+    for path in videos:
+        path.write_bytes(b"0123456789")
+    widget.add_videos(videos)
+    widget.title_edit.setText("上一首")
+    widget._on_metadata_loaded(_metadata())
+    first, second = widget._uploads
+    widget._on_upload_progress(first, 5)
+    assert widget.is_uploading()
+
+    shown = []
+    local_page = SimpleNamespace(reset_workflow_state=lambda: None)
+    store = SimpleNamespace(project=object())
+    app = SimpleNamespace(
+        lyrics_timing_page=SimpleNamespace(
+            editorInterface=SimpleNamespace(_on_new_project=lambda: setattr(store, "project", object())),
+            _store=store, has_unsaved_changes=lambda: False, switchTo=lambda _page: None,
+        ),
+        subtitle_render_page=SimpleNamespace(
+            has_unsaved_changes=lambda: False, reset_workflow_state=lambda: True,
+        ),
+        video_download_page=local_page, align_page=local_page, audio_separation_page=local_page,
+        audio_merge_page=local_page, lyrics_page=local_page, hires_page=local_page,
+        publish_page=widget,
+        is_publish_module_visible=lambda: True,
+        _show_module=shown.append,
+    )
+    app._active_update_task_labels = lambda **kw: gui_qt.KrokHelperQtApp._active_update_task_labels(app, **kw)
+    monkeypatch.setattr(gui_qt, "ask_fluent_confirm", lambda *_a, **_kw: True)
+    monkeypatch.setattr(gui_qt, "show_fluent_info", lambda _app, message, **_kw: pytest.fail(str(message)))
+    gui_qt.KrokHelperQtApp._reset_workflow(app)
+
+    assert shown == [gui_qt.WORKFLOW_VIDEO_DOWNLOAD]
+    assert widget.title_edit.text() == "上一首"
+    assert widget._part_rows[0].progress.value() == 500
+    assert not first.cancel.is_set()
+    widget._on_upload_done(first, VideoPart("n_a", "a"))
+    assert widget._parts[0].uploaded.filename == "n_a"
+    assert second.status == "uploading"
+
+
 def test_upload_progress_reaches_the_ui_at_a_bounded_rate(page, tmp_path, monkeypatch) -> None:
     from krok_helper.bilibili_publish import page as page_module
 

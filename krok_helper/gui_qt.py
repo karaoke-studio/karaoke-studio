@@ -655,13 +655,8 @@ class KrokHelperQtApp(QMainWindow):
             tasks.extend(running)
         return tasks
 
-    def _active_update_task_labels(self, *, include_hidden_publish: bool = True) -> list[str]:
-        """Describe work that must finish before handing files to Updater.
-
-        ``include_hidden_publish=False`` leaves out step 7 while it is hidden in
-        settings: a reset does not touch the hidden page, so its upload must not
-        block one. Closing and updating still wait for it.
-        """
+    def _active_update_task_labels(self, *, include_publish: bool = True) -> list[str]:
+        """Updates must wait for publishing, but restarting steps 1–6 can run alongside it."""
 
         labels: list[str] = []
         settings_dialogs = getattr(self, "_settings_dialogs", None)
@@ -677,11 +672,7 @@ class KrokHelperQtApp(QMainWindow):
             ("音频合成", "audio_merge_page"),
             ("字幕视频生成", "subtitle_render_page"),
         ):
-            if (
-                attr_name == "publish_page"
-                and not include_hidden_publish
-                and not self.is_publish_module_visible()
-            ):
+            if attr_name == "publish_page" and not include_publish:
                 continue
             page = getattr(self, attr_name, None)
             blocking_labels = getattr(page, "update_blocking_labels", None) if page is not None else None
@@ -1887,8 +1878,8 @@ class KrokHelperQtApp(QMainWindow):
         self._show_module(self.workflow_stepper.moduleIdAt(index))
 
     def _reset_workflow(self) -> None:
-        """Start a fresh workflow without stopping an idle separation service."""
-        running = self._active_update_task_labels(include_hidden_publish=False)
+        """Start a new local project, leaving Bilibili drafts and uploads intact."""
+        running = self._active_update_task_labels(include_publish=False)
         if running:
             show_fluent_info(
                 self,
@@ -1911,15 +1902,15 @@ class KrokHelperQtApp(QMainWindow):
         elif not ask_fluent_confirm(
             self,
             _with_project_folder_note(
-                _shell_text("清空各模块的当前素材与结果，并为打轴和字幕视频生成新建项目？已生成的文件和设置会保留。")
+                _shell_text("清空前 6 步的当前素材与结果，并新建打轴和字幕项目？已生成的文件、设置和 B 站投稿草稿会保留，上传会继续。")
             ),
-            title=_shell_text("重新开始整个工作流"),
+            title=_shell_text("重新开始前 6 步"),
             yes_text="重新开始",
         ):
             return
 
         # A queued task may have started while the modal confirmation was open.
-        running = self._active_update_task_labels(include_hidden_publish=False)
+        running = self._active_update_task_labels(include_publish=False)
         if running:
             show_fluent_info(
                 self,
@@ -1948,8 +1939,6 @@ class KrokHelperQtApp(QMainWindow):
                 self.audio_merge_page,
                 self.lyrics_page,
                 self.hires_page,
-                # 第 7 步在设置里隐藏时不参与重新开始，草稿与上传原样留着。
-                *((self.publish_page,) if self.is_publish_module_visible() else ()),
             ):
                 page.reset_workflow_state()
             # 新的一轮不再沿用上一首的作品文件夹；文件夹里的文件原样保留。
@@ -2052,7 +2041,7 @@ class KrokHelperQtApp(QMainWindow):
             (self.global_settings_button, "全局设置"),
         ]
         if hasattr(self, "workflow_reset_button"):
-            buttons.insert(0, (self.workflow_reset_button, "重新开始整个工作流"))
+            buttons.insert(0, (self.workflow_reset_button, "重新开始前 6 步"))
         for button, source in buttons:
             label = tr("Workflow", source)
             button.setToolTip(label)
@@ -3163,7 +3152,7 @@ class KrokHelperQtApp(QMainWindow):
 
         question = (
             _with_project_folder_note(
-                _shell_text("重新开始将清空各模块的当前素材与结果，并新建打轴和字幕项目。以下项目有未保存的更改：\n\n{projects}\n\n要如何处理这些更改？已生成文件和设置会保留。",
+                _shell_text("重新开始将清空前 6 步的当前素材与结果，并新建打轴和字幕项目。已生成的文件、设置和 B 站投稿草稿会保留，上传会继续。\n\n以下项目有未保存的更改：\n\n{projects}\n\n要如何处理这些更改？",
                             projects="\n".join(f"• {label}" for label, _page in dirty_pages))
             )
             if purpose == "reset"

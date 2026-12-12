@@ -404,7 +404,7 @@ def test_save_project_page_for_close_requires_dirty_state_to_clear() -> None:
 
 
 @pytest.mark.parametrize("publish_visible", [True, False])
-def test_workflow_reset_starts_both_projects_and_clears_each_step(monkeypatch, publish_visible) -> None:
+def test_workflow_reset_starts_both_projects_and_preserves_publish(monkeypatch, publish_visible) -> None:
     calls = []
     store = SimpleNamespace(project=object())
     editor = SimpleNamespace(_on_new_project=lambda: setattr(store, "project", object()))
@@ -438,10 +438,9 @@ def test_workflow_reset_starts_both_projects_and_clears_each_step(monkeypatch, p
 
     KrokHelperQtApp._reset_workflow(app)
 
-    # A step hidden in settings keeps its draft through a reset.
     assert calls == [
         "yurika", ("timing_view", editor), "download", "align", "separate",
-        "merge", "search", "hires", *(["publish"] if publish_visible else []),
+        "merge", "search", "hires",
         ("show", gui_qt.WORKFLOW_VIDEO_DOWNLOAD),
     ]
 
@@ -477,6 +476,7 @@ def test_workflow_reset_closes_the_project_folder(monkeypatch, tmp_path) -> None
     KrokHelperQtApp._reset_workflow(app)
 
     assert "Song" in messages[0]
+    assert "B 站投稿" in messages[0]
     assert current_project_folder().active_dir() is None
     assert created.is_dir()
 
@@ -625,6 +625,7 @@ def test_workflow_reset_unsaved_prompt_saves_both_projects(monkeypatch) -> None:
     assert KrokHelperQtApp._confirm_unsaved_projects(app, None, purpose="reset")
     assert timing_page.save_count == subtitle_page.save_count == 1
     assert "新建打轴和字幕项目" in captured["content"]
+    assert "B 站投稿" in captured["content"]
     assert captured["buttons"] == ("保存并重新开始", "放弃并重新开始", "取消")
 
 
@@ -935,11 +936,11 @@ def test_hidden_publish_step_ignores_step_one_account_until_shown(monkeypatch) -
     assert calls == ["account", "account"]
 
 
-@pytest.mark.parametrize("include_hidden", [True, False])
-def test_hidden_publish_upload_blocks_update_but_not_reset(include_hidden) -> None:
+@pytest.mark.parametrize("publish_visible", [True, False])
+def test_publish_upload_blocks_update_but_not_reset(publish_visible) -> None:
     app = SimpleNamespace(
-        is_publish_module_visible=lambda: False,
+        is_publish_module_visible=lambda: publish_visible,
         publish_page=SimpleNamespace(update_blocking_labels=lambda: ["B 站投稿－上传中"]),
     )
-    labels = KrokHelperQtApp._active_update_task_labels(app, include_hidden_publish=include_hidden)
-    assert labels == (["B 站投稿－上传中"] if include_hidden else [])
+    assert KrokHelperQtApp._active_update_task_labels(app) == ["B 站投稿－上传中"]
+    assert not KrokHelperQtApp._active_update_task_labels(app, include_publish=False)

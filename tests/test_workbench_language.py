@@ -353,6 +353,9 @@ def _exercise_editor(tmp_path, monkeypatch):
             for _ in range(4):
                 app.processEvents()
             assert load_app_settings().ui_language == code
+            reset_label = localization.tr("Workflow", "重新开始前 6 步")
+            assert window.workflow_reset_button.toolTip() == reset_label
+            assert window.workflow_reset_button.accessibleName() == reset_label
             assert_interface_font(ruby_family)
             assert all(getattr(preview, name) == font for name, font in lyric_fonts.items())
             errors = []

@@ -1,11 +1,11 @@
 {
   "Shell": {
-    "重新开始整个工作流": ["Start over", "ワークフローを最初からやり直す"],
+    "重新开始前 6 步": ["Restart steps 1–6", "ステップ 1～6 をやり直す"],
     "暂时无法重新开始": ["Cannot start over yet", "まだ最初からやり直せません"],
     "请等待以下任务结束后再重新开始：\n{tasks}": ["Wait for these tasks to finish before starting over:\n{tasks}", "次のタスクが完了してから最初からやり直してください：\n{tasks}"],
     "无法确认项目的保存状态，请稍后重试。": ["Could not check whether the projects are saved. Try again shortly.", "プロジェクトの保存状態を確認できません。しばらくしてから再試行してください。"],
-    "清空各模块的当前素材与结果，并为打轴和字幕视频生成新建项目？已生成的文件和设置会保留。": ["Clear the current inputs and results in every step and create new timing and subtitle projects? Generated files and settings will be kept.", "各ステップの現在の素材と結果を消去し、タイミング編集と字幕作成のプロジェクトを新規作成しますか？生成済みファイルと設定は保持されます。"],
-    "重新开始将清空各模块的当前素材与结果，并新建打轴和字幕项目。以下项目有未保存的更改：\n\n{projects}\n\n要如何处理这些更改？已生成文件和设置会保留。": ["Starting over will clear current inputs and results in every step and create new timing and subtitle projects. These projects have unsaved changes:\n\n{projects}\n\nHow should they be handled? Generated files and settings will be kept.", "最初からやり直すと、各ステップの現在の素材と結果を消去し、タイミング編集と字幕作成のプロジェクトを新規作成します。次のプロジェクトに未保存の変更があります：\n\n{projects}\n\n変更をどう扱いますか？生成済みファイルと設定は保持されます。"],
+    "清空前 6 步的当前素材与结果，并新建打轴和字幕项目？已生成的文件、设置和 B 站投稿草稿会保留，上传会继续。": ["Clear the inputs and results from steps 1–6 and create new timing and subtitle projects? Generated files, settings and Bilibili drafts will be kept. Uploads will continue.", "ステップ 1～6 の素材と結果を消去し、タイミング編集と字幕作成のプロジェクトを新規作成しますか？生成済みのファイル、設定、Bilibili 投稿の下書きは保持され、アップロードは続行されます。"],
+    "重新开始将清空前 6 步的当前素材与结果，并新建打轴和字幕项目。已生成的文件、设置和 B 站投稿草稿会保留，上传会继续。\n\n以下项目有未保存的更改：\n\n{projects}\n\n要如何处理这些更改？": ["Starting over will clear the inputs and results from steps 1–6 and create new timing and subtitle projects. Generated files, settings and Bilibili drafts will be kept. Uploads will continue.\n\nThese projects have unsaved changes:\n\n{projects}\n\nWhat would you like to do with these changes?", "ステップ 1～6 の素材と結果を消去し、タイミング編集と字幕作成のプロジェクトを新規作成します。生成済みのファイル、設定、Bilibili 投稿の下書きは保持され、アップロードは続行されます。\n\n次のプロジェクトに未保存の変更があります：\n\n{projects}\n\n変更をどうしますか？"],
     "作品文件夹「{name}」也会关闭，里面的文件不受影响。": ["The project folder \"{name}\" will also be closed. Its files will not be touched.", "作品フォルダー「{name}」も閉じます。中のファイルはそのまま残ります。"],
     "{message}\n\n{note}": ["{message}\n\n{note}", "{message}\n\n{note}"],
     "保存并重新开始": ["Save and start over", "保存して最初からやり直す"],
