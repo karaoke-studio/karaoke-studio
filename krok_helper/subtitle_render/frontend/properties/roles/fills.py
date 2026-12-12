@@ -10,6 +10,7 @@ from PyQt6.QtCore import QPointF, QRectF, QSize, Qt, pyqtSignal as Signal
 from PyQt6.QtGui import (
     QBrush,
     QColor,
+    QImage,
     QLinearGradient,
     QPainter,
     QPainterPath,
@@ -42,8 +43,11 @@ from qfluentwidgets import (
 )
 
 from krok_helper.qt_ui_font import windows_ui_font
-from krok_helper.subtitle_render.domain.paint import MATERIAL_KIND_LABELS, PaintFill
+from krok_helper.subtitle_render.domain.paint import (
+    MATERIAL_KIND_LABELS, ColorLayerKey, KaraokeColorState, PaintFill,
+)
 from krok_helper.subtitle_render.domain.color import linear_rgba, rgba_float, linear_color
+from krok_helper.subtitle_render.engine.render.fill_brushes import brush_for_fill
 from krok_helper.subtitle_render.frontend.dialogs.fluent_dialogs import (
     fluent_button_row,
 )
@@ -810,6 +814,9 @@ class RadialGradientPad(QWidget):
         self._expanded = bool(expanded)
         self._sample: Optional[QPainterPath] = None
         self._sample_box: Optional[QRectF] = None
+        self._sample_stroke = self._sample_stroke2 = 0.0
+        self._sample_colors: Optional[KaraokeColorState] = None
+        self._sample_layer: ColorLayerKey = "text"
         self._cx = 50.0
         self._cy = 50.0
         self._rx = 50.0
@@ -843,9 +850,18 @@ class RadialGradientPad(QWidget):
     def set_lock_aspect(self, locked: bool) -> None:
         self._lock_aspect = bool(locked)
 
-    def set_sample(self, path: Optional[QPainterPath], vertical_pad: float = 0.0) -> None:
-        """Show ``path`` filled with the gradient; its ink box (plus the renderer's
-        outline pad above and below) becomes the 0%..100% frame."""
+    def set_sample_colors(self, state: KaraokeColorState, layer: ColorLayerKey) -> None:
+        """Change the live brush target without rebuilding the path or resetting zoom."""
+        self._sample_colors = state
+        self._sample_layer = layer
+        self.update()
+
+    def set_sample(
+        self, path: Optional[QPainterPath], vertical_pad: float = 0.0, *,
+        stroke: float = 0.0, stroke2: float = 0.0,
+    ) -> None:
+        """Keep the gradient frame on the ink box plus vertical outline padding."""
+        self._sample_stroke, self._sample_stroke2 = stroke, stroke2
         box = path.boundingRect() if path is not None and not path.isEmpty() else None
         if box is None or box.width() <= 0.0 or box.height() <= 0.0:
             self._sample = None
@@ -951,6 +967,11 @@ class RadialGradientPad(QWidget):
         # Fit both the [0, 1] text box and the full ellipse + handles inside inner.
         min_x = min(0.0, cx - rx)
         max_x = max(1.0, cx + rx)
+        if self._sample_box is not None:
+            # Fit the side strokes without moving the gradient's 0% and 100% edges.
+            overhang = (self._sample_stroke + self._sample_stroke2) / (2 * self._sample_box.width())
+            min_x = min(min_x, -overhang)
+            max_x = max(max_x, 1.0 + overhang)
         min_y = min(0.0, cy - ry)
         max_y = max(1.0, cy + ry)
         span_x = max(max_x - min_x, 1.0)
@@ -1010,6 +1031,41 @@ class RadialGradientPad(QWidget):
         else:
             self.setCursor(Qt.CursorShape.CrossCursor)
 
+    def _paint_sample(
+        self, painter: QPainter, glyph: QPainterPath, box: QRectF, scale: float, live: QBrush,
+    ) -> None:
+        state = self._sample_colors
+        if state is None or self._sample_layer not in {"text", "stroke", "stroke2"}:
+            painter.fillPath(glyph, live)
+            painter.strokePath(glyph, QPen(QColor(0, 0, 0, 90), 1.0))
+            return
+
+        def brush(layer: str) -> QBrush:
+            fill = getattr(state, layer)
+            if layer == self._sample_layer and fill.mode == "gradient_radial":
+                return live
+            return brush_for_fill(fill, box)
+
+        # Replace covered pixels on an isolated surface so a translucent body or
+        # inner stroke reveals the backdrop, never the stroke underneath it.
+        dpr = self.devicePixelRatioF()
+        image = QImage(self.size() * dpr, QImage.Format.Format_ARGB32_Premultiplied)
+        image.setDevicePixelRatio(dpr)
+        image.fill(Qt.GlobalColor.transparent)
+        with QPainter(image) as ink:
+            ink.setRenderHint(QPainter.RenderHint.Antialiasing)
+            ink.setCompositionMode(QPainter.CompositionMode.CompositionMode_Source)
+            for layer, width, total in (
+                ("stroke2", self._sample_stroke2, self._sample_stroke + self._sample_stroke2),
+                ("stroke", self._sample_stroke, self._sample_stroke),
+            ):
+                if width > 0:
+                    pen = QPen(brush(layer), total * scale)
+                    pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+                    ink.strokePath(glyph, pen)
+            ink.fillPath(glyph, brush("text"))
+        painter.drawImage(0, 0, image)
+
     def paintEvent(self, event) -> None:  # noqa: N802, ARG002
         painter = QPainter(self)
         try:
@@ -1061,10 +1117,7 @@ class RadialGradientPad(QWidget):
                 to_box.scale(box.width() / source.width(), box.height() / source.height())
                 to_box.translate(-source.left(), -source.top())
                 glyph = to_box.map(self._sample)
-                painter.fillPath(glyph, brush)
-                painter.setPen(QPen(QColor(0, 0, 0, 90), 1.0))
-                painter.setBrush(Qt.BrushStyle.NoBrush)
-                painter.drawPath(glyph)
+                self._paint_sample(painter, glyph, box, to_box.m11(), brush)
             else:
                 painter.fillRect(pad, brush)
 

@@ -6135,7 +6135,10 @@ class PropertyPanel(QWidget):
         ]
         dialog.set_target_label(" · ".join(parts))
         dialog.set_sample(self._radial_preview_sample())
-        dialog.set_fill(self._current_paint_fill())
+        colors = self._current_editing_karaoke_colors()
+        dialog.set_target(
+            getattr(colors, self._current_color_state_key()), self._current_color_layer_key()
+        )
 
     def _radial_preview_sample(self):
         """The edited role's first glyph (or guide symbol) and line in the main track."""
@@ -6173,18 +6176,27 @@ class PropertyPanel(QWidget):
                 glyph_text = chars[0] if chars else ""
                 line_text = "".join(chars)
                 found = True
-        stroke = max(int(self._scheme_value("stroke_width_px") or 0), 0)
-        stroke2 = max(int(self._scheme_value("stroke2_width_px") or 0), 0)
-        if self._scheme_value("stroke2_enabled") is False:
-            stroke2 = 0
-        font_size = max(float(self._scheme_value("font_size_px") or 0), 1.0)
+        style = style_for_role(self._style, role)
+        if self._current_color_subject_key() == "ruby":
+            from krok_helper.subtitle_render.engine.ruby.style_semantics import (
+                font_style_for_ruby_cell, ruby_stroke_width, ruby_stroke2_width,
+            )
+
+            stroke, stroke2 = ruby_stroke_width(style), ruby_stroke2_width(style)
+            style, _ = font_style_for_ruby_cell(style, "")
+        else:
+            stroke = max(style.stroke_width_px, 0)
+            stroke2 = max(style.stroke2_width_px, 0) if style.stroke2_enabled else 0
+        font_size = max(style.font_size_px, 1)
         return RadialPreviewSample(
             glyph_text=glyph_text or "字",
             line_text=line_text or ("" if guide is not None else "字"),
             guide_symbol=guide,
             guide_symbols=tuple(vector_symbols),
-            font_family=str(self._scheme_value("font_family") or ""),
+            font_family=style.font_family,
             outline_pad_em=math.ceil((stroke + stroke2) / 2.0) / font_size,
+            stroke_em=stroke / font_size,
+            stroke2_em=stroke2 / font_size,
         )
 
     def _sync_gradient_stop_controls(self) -> None:
@@ -6919,6 +6931,8 @@ class PropertyPanel(QWidget):
                 self._sync_font_stroke_controls()
             if "color" in groups:
                 self._sync_scheme_color_controls()
+            elif groups & {"font", "stroke"}:
+                self._sync_radial_gradient_dialog()
         finally:
             self._syncing = was_syncing
 

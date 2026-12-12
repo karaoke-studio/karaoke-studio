@@ -538,6 +538,80 @@ def test_radial_gradient_dialog_previews_the_roles_own_outline(qapp) -> None:
     panel.close()
 
 
+def test_radial_gradient_dialog_paints_the_selected_outline_on_a_guide(qapp) -> None:
+    from dataclasses import replace
+
+    from krok_helper.subtitle_render.domain.paint import PaintFill
+    from krok_helper.subtitle_render.domain.timing import GuideSymbol, TimingLine, TimingTrack
+    from krok_helper.subtitle_render.frontend.properties.property_panel import PropertyPanel
+
+    panel = PropertyPanel()
+    guide = GuideSymbol(path_commands=(
+        ("M", 0, -800), ("L", 800, -800), ("L", 800, 0), ("L", 0, 0), ("Z",),
+    ))
+    panel.set_auto_appearance_track(TimingTrack(lines=[TimingLine(guide_symbol=guide)]))
+    colors = panel._current_karaoke_colors()
+
+    def radial(color):
+        return PaintFill(
+            mode="gradient_radial", gradient_stops=[(0, color), (100, color)],
+            radial_radius_x_pct=100, radial_radius_y_pct=100,
+        )
+
+    panel.set_style(replace(
+        panel.subtitle_style, font_size_px=100, stroke_width_px=16,
+        stroke2_enabled=True, stroke2_width_px=16,
+        karaoke_colors=replace(
+            colors,
+            after=replace(
+                colors.after, text=radial("#112233"), stroke=radial("#FF8800"),
+                stroke2=radial("#2244CC"),
+            ),
+            before=replace(
+                colors.before, text=PaintFill(color="#443322"), stroke=radial("#FF8800"),
+                stroke2=PaintFill(color="#2244CC"),
+            ),
+        ),
+    ))
+    panel._on_color_layer_pill_changed("stroke")
+    panel._radial_expand_btn.click()
+    dialog = panel._radial_gradient_dialog
+    qapp.processEvents()
+
+    def sample_colors():
+        pad = dialog.pad
+        box = pad._box_rect()
+        image = pad.grab().toImage()
+        ratio = image.devicePixelRatio()
+        # 0.8 em wide, with two 0.08 em rings outside. Avoid the handles and axes.
+        y = round((box.center().y() - box.width() * 0.25) * ratio)
+        return [
+            image.pixelColor(round((box.left() + box.width() * x) * ratio), y).name()
+            for x in (0.25, -0.05, -0.15)
+        ]
+
+    assert sample_colors() == ["#112233", "#ff8800", "#2244cc"]
+    dialog.pad.zoom_view(1.1)
+    for layer, index in (("stroke", 1), ("stroke2", 2), ("text", 0)):
+        panel._on_color_layer_pill_changed(layer)
+        before = sample_colors()
+        dialog.stops_editor.set_selected_color("#00FF00")
+        dialog.flush_edits()
+        after = sample_colors()
+        assert [i for i in range(3) if before[i] != after[i]] == [index]
+        assert dialog.pad.view_zoom == 1.1
+
+    panel._on_color_layer_pill_changed("stroke")
+    panel._on_color_state_tab_changed("before")
+    assert sample_colors() == ["#443322", "#ff8800", "#2244cc"]
+    panel._update_style(stroke2_enabled=False)
+    body, inner, outer = sample_colors()
+    assert (body, inner) == ("#443322", "#ff8800")
+    assert outer not in {body, inner, "#2244cc"}
+    dialog.close()
+    panel.close()
+
+
 def test_radial_gradient_dialog_throttles_drags_and_forwards_history(qapp) -> None:
     from krok_helper.subtitle_render.frontend.properties.property_panel import (
         PropertyPanel,

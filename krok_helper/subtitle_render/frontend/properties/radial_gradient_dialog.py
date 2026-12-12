@@ -18,7 +18,7 @@ from qfluentwidgets import (
     TransparentToolButton,
 )
 
-from krok_helper.subtitle_render.domain.paint import PaintFill
+from krok_helper.subtitle_render.domain.paint import ColorLayerKey, KaraokeColorState, PaintFill
 from krok_helper.subtitle_render.domain.timing import GuideSymbol
 from krok_helper.subtitle_render.frontend.properties.color_controls import (
     ColorButton,
@@ -68,6 +68,8 @@ class RadialPreviewSample:
     font_family: str = ""
     outline_pad_em: float = 0.0
     """Renderer's vertical box pad, ``ceil((stroke + stroke2) / 2)``, over font size."""
+    stroke_em: float = 0.0
+    stroke2_em: float = 0.0
 
 
 def _symbol_outline(symbol: GuideSymbol) -> QPainterPath:
@@ -394,8 +396,10 @@ class RadialGradientDialog(PropertyDialog):
             return
         self.select_preview_symbol(symbol)
 
-    def set_fill(self, fill: PaintFill) -> None:
+    def set_target(self, state: KaraokeColorState, layer: ColorLayerKey) -> None:
         """Show the panel's current fill; anything but a radial gradient is read-only."""
+        fill = getattr(state, layer) or state.shadow
+        self.pad.set_sample_colors(state, layer)
         radial = fill.mode == "gradient_radial"
         for editor in self._editors:
             editor.setEnabled(radial)
@@ -553,5 +557,9 @@ class RadialGradientDialog(PropertyDialog):
             self.sample_edit.text() if typed else "",
             self._selected_symbol(),
         )
-        self.pad.set_sample(path, self._sample.outline_pad_em * _SAMPLE_PX)
+        self.pad.set_sample(
+            path, self._sample.outline_pad_em * _SAMPLE_PX,
+            stroke=self._sample.stroke_em * _SAMPLE_PX,
+            stroke2=self._sample.stroke2_em * _SAMPLE_PX,
+        )
 
