@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Callable, Protocol, runtime_checkable
 
 from PyQt6.QtCore import QEvent, QSize, QTimer, Qt, pyqtSignal as Signal
-from PyQt6.QtGui import QBrush, QColor, QFont, QFontMetrics, QPainter, QPalette
+from PyQt6.QtGui import QColor, QFont, QFontMetrics, QPainter, QPalette
 from PyQt6.QtWidgets import (
     QAbstractItemView,
     QApplication,
@@ -160,13 +160,20 @@ class LyricsResultsDelegate(TableItemDelegate):
         elif is_hovered:
             background = p.table_row_hover
 
-        text_brush = index.data(Qt.ItemDataRole.ForegroundRole)
+        # Resolve colors while painting; stored ForegroundRole brushes would
+        # override the palette when Qt initializes its final style option.
+        column = index.column()
         if is_selected:
-            text_color = QColor(p.preview_selection_text)
-        elif text_brush is not None:
-            text_color = QBrush(text_brush).color()
+            color = p.preview_selection_text
+        elif column in (1, 2) or index.data(Qt.ItemDataRole.UserRole) is None:
+            color = p.text_secondary
+        elif column == 3:
+            color = p.text_hint if p.is_dark else "#475569"
+        elif column == 4:
+            color = "#FF9AAA" if p.is_dark else "#B94D5D"
         else:
-            text_color = QColor(p.text_primary)
+            color = p.text_primary
+        text_color = QColor(color)
         opt.palette.setColor(QPalette.ColorRole.Text, text_color)
         opt.palette.setColor(QPalette.ColorRole.HighlightedText, text_color)
         opt.state &= ~QStyle.StateFlag.State_Selected
@@ -331,10 +338,7 @@ class LyricsSearchPage(QWidget):
     def rerender_after_theme_change(self) -> None:
         """随主题更新选源指引的链接颜色和自绘结果表。"""
         self._refresh_lyrics_source_guide()
-        if not self.lyrics_search_results:
-            return
-        selected = self.lyrics_selected_candidate
-        self._render_lyrics_results_table(selected_key=selected.key if selected is not None else "")
+        self.lyrics_results_table.viewport().update()
 
     def current_lyrics_for_timing(self) -> str | None:
         """当前选中歌词的正文，供外壳交给第 4 步打轴。
@@ -421,7 +425,10 @@ class LyricsSearchPage(QWidget):
             layout.setStretch(1, 6)
 
     def _build_ui(self) -> None:
+        from krok_helper.theme_workbench import style_lyrics_page
+
         self.setObjectName("LyricsPage")
+        style_lyrics_page(self)
         shell = QVBoxLayout(self)
         shell.setContentsMargins(18, 18, 18, 18)
         shell.setSpacing(14)
@@ -806,12 +813,6 @@ class LyricsSearchPage(QWidget):
         self.lyrics_results_table.setColumnWidth(4, source_width)
 
     def _render_lyrics_results_table(self, *, selected_key: str = "") -> None:
-        from krok_helper.theme_workbench import palette
-
-        p = palette()
-        muted_text = p.text_secondary
-        duration_text_color = p.text_hint if p.is_dark else "#475569"
-        source_text = "#FF9AAA" if p.is_dark else "#B94D5D"
         row_count = len(self.lyrics_search_results) + (1 if self._lyrics_loading_more and self.lyrics_search_results else 0)
         self.lyrics_results_table.clearSpans()
         self.lyrics_results_table.setRowCount(row_count)
@@ -837,15 +838,11 @@ class LyricsSearchPage(QWidget):
                 item.setData(Qt.ItemDataRole.UserRole, row)
                 if column == 0:
                     item.setFont(title_font)
-                if column in (1, 2):
-                    item.setForeground(QBrush(QColor(muted_text)))
                 if column == 3:
                     item.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
-                    item.setForeground(QBrush(QColor(duration_text_color)))
                 elif column == 4:
                     item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
                     item.setFont(source_font)
-                    item.setForeground(QBrush(QColor(source_text)))
                 else:
                     item.setTextAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
                 self.lyrics_results_table.setItem(row, column, item)
@@ -857,7 +854,6 @@ class LyricsSearchPage(QWidget):
             loading_item = QTableWidgetItem(_t("加载中..."))
             loading_item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
             loading_item.setFont(detail_font)
-            loading_item.setForeground(QBrush(QColor(muted_text)))
             loading_item.setFlags(Qt.ItemFlag.ItemIsEnabled)
             self.lyrics_results_table.setSpan(loading_row, 0, 1, self.lyrics_results_table.columnCount())
             self.lyrics_results_table.setItem(loading_row, 0, loading_item)

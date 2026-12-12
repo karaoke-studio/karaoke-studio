@@ -999,16 +999,10 @@ class KrokHelperQtApp(QMainWindow):
 
     def _apply_theme_refresh(self) -> None:
         try:
-            # 状态驱动的样式（依据 in-memory 计数/选中态生成 QSS）需要在主题切换时
-            # 重跑，因为 themed() 只覆盖"恒等 lambda"场景。这活儿归各页自己 ——
-            # 以前是外壳按**方法名**去 getattr 自己身上的一串私有方法，页面搬走之后
-            # 那串名字全成了 None，配着 `if fn is None: continue` 一声不响地空转，
-            # 换主题后对齐页的卡片/模式按钮/导出面板就一直留在旧配色里。
+            from krok_helper.theme_workbench import refresh_page_when_visible
+
             for page in self._workflow_pages():
-                try:
-                    page.rerender_after_theme_change()
-                except Exception:
-                    logging.getLogger(__name__).warning("页面重绘失败：%s", type(page).__name__, exc_info=True)
+                refresh_page_when_visible(page)
         except Exception:
             logging.getLogger(__name__).warning("主题切换刷新失败", exc_info=True)
 

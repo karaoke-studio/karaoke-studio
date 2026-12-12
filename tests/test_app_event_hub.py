@@ -110,3 +110,28 @@ def test_other_runtime_errors_still_propagate(app):
     finally:
         app.removeEventFilter(hub)
         hub.deleteLater()
+
+
+def test_embedded_sug_observer_receives_only_subscribed_events(app, monkeypatch):
+    from strange_uta_game.frontend.app_events import observe_app_events, set_event_subscriber
+
+    hub = app_event_hub(app)
+    monkeypatch.setattr(app, "_sug_event_subscriber", None, raising=False)
+    set_event_subscriber(app, hub.subscribe)
+    target = QObject()
+    seen = []
+
+    class Observer(QObject):
+        def eventFilter(self, obj, event):
+            if obj is target:
+                seen.append(event.type())
+            return False
+
+    observer = Observer()
+    try:
+        observe_app_events(app, observer, (QEvent.Type.User,))
+        app.sendEvent(target, QEvent(QEvent.Type.User))
+        target.setProperty("unrelated", 42)
+        assert seen == [QEvent.Type.User]
+    finally:
+        observer.deleteLater()

@@ -22,7 +22,8 @@ from typing import Protocol, runtime_checkable
 
 from krok_helper.app_paths import temp_dir
 
-from PyQt6.QtCore import Qt, QUrl, pyqtSignal
+from PyQt6.QtCore import QRectF, Qt, QUrl, pyqtSignal
+from PyQt6.QtGui import QColor, QPainter
 from PyQt6.QtWidgets import (
     QFileDialog,
     QFrame,
@@ -118,8 +119,6 @@ _CLIP_BADGE_COLORS = ("#2F6BFF", "#F04452", "#2e9e5b", "#c07f1a")
 
 
 def _tint(color: str, alpha: float) -> str:
-    from PyQt6.QtGui import QColor
-
     c = QColor(color)
     return f"rgba({c.red()}, {c.green()}, {c.blue()}, {alpha:.2f})"
 
@@ -296,8 +295,6 @@ def _description(source: str, parent: QWidget) -> CaptionLabel:
 
 def _card_header(title: str, icon: FIF, color: str, parent: QWidget) -> QHBoxLayout:
     """卡片标题行：彩色图标 + 标题（参照分离页任务卡 / 对齐页素材卡）。"""
-    from PyQt6.QtGui import QColor
-
     header = QHBoxLayout()
     header.setContentsMargins(0, 0, 0, 0)
     header.setSpacing(8)
@@ -393,7 +390,8 @@ class _MergeDropZone(QFrame):
 
     def _apply_theme_refresh(self) -> None:
         try:
-            self._refresh_zone()
+            self._apply_style()
+            self._refresh_zone(dragging=self._dragging)
         except RuntimeError:  # C++ 侧已销毁
             pass
 
@@ -403,8 +401,6 @@ class _MergeDropZone(QFrame):
             self._apply_style()
 
     def _refresh_zone(self, *, dragging: bool = False) -> None:
-        from PyQt6.QtGui import QColor
-
         accent = _palette().accent_primary
         emphasis = f"color: {accent}; font-weight: 600; background: transparent;"
         plain = "background: transparent;"
@@ -479,6 +475,29 @@ class _MergeDropZone(QFrame):
         return matched
 
 
+def _clip_button_qss(selector: str, palette) -> str:
+    # Keep the Fluent icon painting and button events. All clip actions share
+    # one sheet instead of loading the entire Fluent button sheet per action.
+    base = f"#MergeClipList{selector} ToolButton"
+    if palette.is_dark:
+        fill, hover, pressed = "255,255,255,0.0605", "255,255,255,0.0837", "255,255,255,0.0326"
+        border, edge, shadow = "255,255,255,0.053", "top", "255,255,255,0.08"
+    else:
+        fill, hover, pressed = "255,255,255,0.7", "249,249,249,0.5", "249,249,249,0.3"
+        border, edge, shadow = "0,0,0,0.073", "bottom", "0,0,0,0.183"
+    return f"""
+        {base} {{
+            background: rgba({fill}); border: 1px solid rgba({border});
+            border-{edge}: 1px solid rgba({shadow}); border-radius: 5px;
+            padding: 5px 9px 6px 8px; outline: none;
+        }}
+        {base}:hover {{ background: rgba({hover}); }}
+        {base}:pressed, {base}:disabled {{
+            background: rgba({pressed}); border: 1px solid rgba({border});
+        }}
+    """
+
+
 class _ClipRow(QFrame):
     """剪辑列表的一行：序号 + 文件名 + 状态 + 上移/下移/试听/移除。"""
 
@@ -521,6 +540,8 @@ class _ClipRow(QFrame):
         text_col.addWidget(self._info_label)
         layout.addLayout(text_col, 1)
 
+        from krok_helper.theme_workbench import detach_fluent_qss
+
         self._status_label = CaptionLabel("未分析", self)
         layout.addWidget(self._status_label, 0, Qt.AlignmentFlag.AlignVCenter)
 
@@ -541,6 +562,10 @@ class _ClipRow(QFrame):
         self._remove_button.clicked.connect(self.removeRequested.emit)
         layout.addWidget(self._remove_button)
 
+        buttons = (self._play_button, self._up_button, self._down_button, self._remove_button)
+        detach_fluent_qss(self._status_label, *buttons)
+        for button in buttons:
+            button.setStyleSheet("")
         self.refresh()
 
     def set_index(self, index: int, total: int) -> None:
@@ -557,13 +582,13 @@ class _ClipRow(QFrame):
         if selected == self._selected:
             return
         self._selected = selected
-        self._apply_style()
+        self.update()
 
     def set_playing(self, playing: bool) -> None:
         if playing == self._playing:
             return
         self._playing = playing
-        self._play_button.setIcon(FIF.PAUSE.icon() if playing else FIF.PLAY.icon())
+        self._play_button.setIcon(FIF.PAUSE if playing else FIF.PLAY)
 
     def refresh(self) -> None:
         status = self.clip.status_text()
@@ -585,20 +610,18 @@ class _ClipRow(QFrame):
         else:
             self._info_label.setText(tr("Merge", "等待分析…"))
             self._info_label.setToolTip("")
-        self._apply_style()
 
-    def _apply_style(self) -> None:
+    def paintEvent(self, event) -> None:  # noqa: N802
+        # Keep the row and its children intact on selection and theme changes.
         p = _palette()
+        background = QColor(p.accent_primary if self._selected else p.input_bg)
         if self._selected:
-            self.setStyleSheet(
-                f"#MergeClipRow {{ background: {_tint(p.accent_primary, 0.08)}; "
-                f"border: 1px solid {p.accent_primary}; border-radius: 8px; }}"
-            )
-        else:
-            self.setStyleSheet(
-                f"#MergeClipRow {{ background: {p.input_bg}; "
-                f"border: 1px solid {p.card_border}; border-radius: 8px; }}"
-            )
+            background.setAlphaF(0.08)
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.setBrush(background)
+        painter.setPen(QColor(p.accent_primary if self._selected else p.card_border))
+        painter.drawRoundedRect(QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5), 8, 8)
 
     def mousePressEvent(self, event) -> None:  # noqa: N802
         if event.button() == Qt.MouseButton.LeftButton:
@@ -675,14 +698,6 @@ class MergePage(QWidget):
 
         self._build_ui()
         self._restore_settings()
-        from krok_helper.theme_workbench import theme as _wb_theme
-
-        _wb_theme.changed.connect(self._on_theme_changed)
-
-    def _on_theme_changed(self) -> None:
-        from krok_helper.theme_workbench import schedule_theme_refresh
-
-        schedule_theme_refresh(self, self._apply_theme_refresh)
 
     def retranslate_ui(self) -> None:
         refresh_bound_text(self)
@@ -693,14 +708,6 @@ class MergePage(QWidget):
         for row in self._clip_rows:
             row.refresh()
         self._timeline.update()
-
-    def _apply_theme_refresh(self) -> None:
-        """明暗主题切换后重刷自绘样式（行样式、徽章、拖放区边框）。"""
-        try:
-            self._rebuild_clip_rows()
-            self._refresh_selected_clip()
-        except RuntimeError:  # C++ 侧已销毁
-            pass
 
     # ── UI 组装 ────────────────────────────────────────────────
 
@@ -752,9 +759,15 @@ class MergePage(QWidget):
         self._drop_zone.filesDropped.connect(self._on_files_dropped)
         layout.addWidget(self._drop_zone)
 
-        self._clip_rows_layout = QVBoxLayout()
+        from krok_helper.theme_workbench import themed_container
+
+        clip_list = QWidget(card)
+        clip_list.setObjectName("MergeClipList")
+        themed_container(clip_list, _clip_button_qss)
+        self._clip_rows_layout = QVBoxLayout(clip_list)
+        self._clip_rows_layout.setContentsMargins(0, 0, 0, 0)
         self._clip_rows_layout.setSpacing(6)
-        layout.addLayout(self._clip_rows_layout)
+        layout.addWidget(clip_list)
         self._empty_hint = bound_widget(CaptionLabel("拖入多条音频后自动分析静音并生成波形。", card), "Merge")
         self._clip_rows_layout.addWidget(self._empty_hint)
         return card
@@ -1141,7 +1154,7 @@ class MergePage(QWidget):
             self._clip_rows_layout.addWidget(self._empty_hint)
             return
         for index, clip in enumerate(self._clips):
-            row = _ClipRow(clip, self)
+            row = _ClipRow(clip, self._clip_rows_layout.parentWidget())
             row.set_index(index, len(self._clips))
             row.set_selected(index == self._selected_index)
             row.set_playing(self._playing_clip is clip)

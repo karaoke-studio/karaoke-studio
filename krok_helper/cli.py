@@ -118,7 +118,11 @@ def run_gui(args: argparse.Namespace) -> int:
     # select the subtitle rendering backend.
     select_quick_graphics_api()
     qt_app = QApplication.instance() or QApplication(sys.argv)
+    from krok_helper.app_event_hub import app_event_hub
+    from strange_uta_game.frontend.app_events import set_event_subscriber
     from strange_uta_game.frontend.dialog_policy import install_frameless_native_sibling_guard
+
+    set_event_subscriber(qt_app, app_event_hub(qt_app).subscribe)
 
     # The host owns QApplication: opt in before the splash or any native
     # dialog can promote the custom title bar and page stack to native siblings.

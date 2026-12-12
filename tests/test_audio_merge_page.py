@@ -132,6 +132,31 @@ class TestMergePageBasics:
         _wait_for_idle(page)
         assert len(page._clips) == 1
 
+    def test_theme_change_keeps_rows_playback_and_uncommitted_trim(self, page, tmp_path, monkeypatch):
+        from krok_helper.theme_workbench import theme, ThemeMode
+        from qfluentwidgets import FluentIcon, ToolButton
+
+        monkeypatch.setattr(merge_page_module, "analyze_clip", lambda *a, **k: _analysis())
+        page._on_files_dropped([str(_fake_wav(tmp_path, "clip.wav"))])
+        _wait_for_idle(page)
+        page.show()
+        row = page._clip_rows[0]
+        row.set_playing(True)
+        page._trim_start_edit.setText("1:23")
+        original = theme.mode
+        try:
+            theme.mode = ThemeMode.LIGHT if theme.is_dark else ThemeMode.DARK
+            QTest.qWait(80)
+            assert page._clip_rows[0] is row
+            assert row._playing and row._selected
+            assert page._trim_start_edit.text() == "1:23"
+            assert row.parentWidget().property("containerDark") == theme.is_dark
+            assert not row._up_button.isEnabled()
+            assert row._play_button.sizeHint() == ToolButton(FluentIcon.PLAY, page).sizeHint()
+            assert row._STATUS_COLORS[row.clip.status_text()] in row._status_label.styleSheet()
+        finally:
+            theme.mode = original
+
     def test_language_change_preserves_clip_output_and_trim_draft(self, page, tmp_path, monkeypatch):
         from krok_helper.localization import apply_language
 

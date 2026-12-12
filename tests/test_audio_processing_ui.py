@@ -1553,12 +1553,17 @@ class TestDropZoneFollowsTheme:
         card._refresh_zone = lambda **_kw: calls.append(1)  # type: ignore[method-assign]
 
         theme.changed.emit()
-        deadline = 0
-        while not calls and deadline < 60:
-            QTest.qWait(20)
-            deadline += 1
-
-        assert calls, "theme.changed 之后应当重跑 _refresh_zone"
+        theme.changed.emit()
+        QTest.qWait(80)
+        assert not calls
+        _host.show()
+        try:
+            assert calls == [1]
+            theme.changed.emit()
+            QTest.qWait(80)
+            assert calls == [1, 1]
+        finally:
+            _host.close()
 
     def test_zone_icon_is_refetched_on_refresh(self) -> None:
         """空态刷新要重新取一次图标（而不是沿用构造期烘好的那张）。"""

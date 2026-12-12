@@ -23,11 +23,13 @@ SUG ``theme.Theme.__init__`` 在 module-import 期就实例化单例，构造里
 
 from __future__ import annotations
 
+import logging
 import re
 from dataclasses import dataclass
 from typing import Callable
 
 from PyQt6.QtCore import QEvent, QObject, QTimer
+from PyQt6.QtWidgets import QWidget
 
 from krok_helper import ensure_sug_src_path
 
@@ -60,12 +62,14 @@ __all__ = [
     "apply_settings_theme",
     "build_app_qss",
     "build_shell_qss",
+    "style_lyrics_page",
     "detach_fluent_qss",
     "drop_card_palette",
     "DropCardPalette",
     "WorkbenchPalette",
     "palette",
     "schedule_theme_refresh",
+    "refresh_page_when_visible",
     "themed",
     "themed_container",
 ]
@@ -440,38 +444,66 @@ def themed_container(widget, rules: Callable[[str, WorkbenchPalette], str]) -> N
     )
 
 
-class _ThemedStyle(QTimer):
-    """随控件销毁自动断开信号。隐藏期间只等一次 Show，始终取最新配色。"""
+class _ThemeRefresh(QTimer):
+    """合并连续请求。隐藏控件只等一次 Show，非控件接收者照常运行。"""
 
-    def __init__(self, widget, factory: Callable[[], str]):
-        super().__init__(widget)
-        self._factory = factory
+    def __init__(self, receiver: QObject, delay: int):
+        super().__init__(receiver)
         self._pending_show = False
+        self._running = False
+        self._pending = False
         self.setSingleShot(True)
+        self.setInterval(delay)
         self.timeout.connect(self._refresh)
-        self._apply()
-        theme.changed.connect(self._schedule)
 
-    def _schedule(self) -> None:
-        if self.parent().isVisible():
-            self.start(0)
-        elif not self._pending_show:
+    def schedule(self, callback: Callable[[], None]) -> None:
+        self._callback = callback
+        if self._running:
+            self._pending = True
+        elif not self._wait_for_show():
+            self.start()
+
+    def _wait_for_show(self) -> bool:
+        widget = self.parent()
+        if not isinstance(widget, QWidget) or widget.isVisible():
+            return False
+        if not self._pending_show:
             self._pending_show = True
-            self.parent().installEventFilter(self)
+            widget.installEventFilter(self)
+        self.stop()
+        return True
 
     def eventFilter(self, widget, event) -> bool:
         if event.type() == QEvent.Type.Show:
             widget.removeEventFilter(self)
             self._pending_show = False
-            self.stop()
-            self._apply()
+            self._run()
         return False
 
     def _refresh(self) -> None:
-        if self.parent().isVisible():
-            self._apply()
-        else:
-            self._schedule()
+        if not self._wait_for_show():
+            self._run()
+
+    def _run(self) -> None:
+        self._running = True
+        try:
+            self._callback()
+        finally:
+            self._running = False
+        if self._pending:
+            self._pending = False
+            self.schedule(self._callback)
+
+
+class _ThemedStyle(_ThemeRefresh):
+    def __init__(self, widget, factory: Callable[[], str]):
+        super().__init__(widget, 0)
+        self._factory = factory
+        self._apply()
+        theme.changed.connect(self._schedule)
+
+    def _schedule(self) -> None:
+        self.schedule(self._apply)
 
     def _apply(self) -> None:
         widget = self.parent()
@@ -521,43 +553,26 @@ def detach_fluent_qss(*widgets) -> None:
 
 
 def schedule_theme_refresh(receiver, callback: Callable[[], None], *, timer_attr: str = "_theme_refresh_timer") -> None:
-    """Debounce a theme-driven refresh on a QObject receiver.
-
-    Coalesce rapid edits and keep a final pass if a new request arrives
-    while the callback is running.
-    """
-    running_attr = f"{timer_attr}_running"
-    pending_attr = f"{timer_attr}_pending"
-    callback_attr = f"{timer_attr}_callback"
-    setattr(receiver, callback_attr, callback)
+    """Debounce a refresh, waiting for hidden widgets to be shown."""
     timer = getattr(receiver, timer_attr, None)
-
     if timer is None:
-        timer = QTimer(receiver)
-        timer.setSingleShot(True)
-
-        def _run() -> None:
-            setattr(receiver, running_attr, True)
-            try:
-                latest_callback = getattr(receiver, callback_attr, None)
-                if latest_callback is not None:
-                    latest_callback()
-            finally:
-                setattr(receiver, running_attr, False)
-            if getattr(receiver, pending_attr, False):
-                setattr(receiver, pending_attr, False)
-                timer.start(THEME_REFRESH_DELAY_MS)
-
-        timer.timeout.connect(_run)
+        timer = _ThemeRefresh(receiver, THEME_REFRESH_DELAY_MS)
         setattr(receiver, timer_attr, timer)
-        setattr(receiver, running_attr, False)
-        setattr(receiver, pending_attr, False)
+    timer.schedule(callback)
 
-    if getattr(receiver, running_attr, False):
-        setattr(receiver, pending_attr, True)
-        return
 
-    timer.start(THEME_REFRESH_DELAY_MS)
+def refresh_page_when_visible(page) -> None:
+    """外壳已做过防抖，可见页面立即刷新，隐藏页面等下次显示。"""
+    def refresh() -> None:
+        try:
+            page.rerender_after_theme_change()
+        except Exception:
+            logging.getLogger(__name__).warning("页面重绘失败：%s", type(page).__name__, exc_info=True)
+
+    if isinstance(page, QWidget) and not page.isVisible():
+        schedule_theme_refresh(page, refresh, timer_attr="_page_theme_timer")
+    else:
+        refresh()
 
 
 # ════════════════════════════════════════════════════════════════════════
@@ -565,14 +580,8 @@ def schedule_theme_refresh(receiver, callback: Callable[[], None], *, timer_attr
 # ════════════════════════════════════════════════════════════════════════
 
 
-def build_shell_qss() -> str:
-    """一次安装两套规则，切换时只改外壳属性，由 SUG 按可见性刷新。
-
-    这里的 QSS 是下方模板生成的扁平规则。每个逗号分隔的选择器都要
-    限定到同一个外壳，QMainWindow 还需覆盖外壳本身。
-    """
-    root = 'QMainWindow[workbenchDark="true"]'
-
+def _scope_qss(qss: str, root: str) -> str:
+    """下方模板只使用扁平规则；逗号分隔的选择器需逐一限定作用域。"""
     def scoped(match: re.Match) -> str:
         selectors = [s.strip() for s in match[1].split(",")]
         rules = [f"{root} {s}" for s in selectors]
@@ -580,13 +589,89 @@ def build_shell_qss() -> str:
             rules.append(root)
         return ", ".join(rules) + " {"
 
-    dark = re.sub(r"(?m)^ +([^{}\n]+)\{", scoped, _app_qss(WorkbenchPalette(True)))
-    return _app_qss(WorkbenchPalette(False)) + dark
+    return re.sub(r"(?m)^ +([^{}\n]+)\{", scoped, qss)
+
+
+def build_shell_qss() -> str:
+    """静态规则只装一次。明暗切换只改外壳属性，由 SUG 按可见性刷新。"""
+    dark = _scope_qss(_app_qss(WorkbenchPalette(True)), 'QMainWindow[workbenchDark="true"]')
+    return _STATIC_QSS + _app_qss(WorkbenchPalette(False)) + dark
 
 
 def build_app_qss() -> str:
     """当前配色的独立样式表，供单独使用的窗口使用。"""
-    return _app_qss(palette())
+    p = palette()
+    return _STATIC_QSS + _app_qss(p) + _lyrics_qss(p)
+
+
+def style_lyrics_page(page: QWidget) -> None:
+    """歌词检索规则只参与本页子控件的样式匹配。"""
+    def rules(selector: str, p: WorkbenchPalette) -> str:
+        qss = _lyrics_qss(p)
+        return _scope_qss(qss, f"QWidget#LyricsPage{selector}") if selector else qss
+
+    themed_container(page, rules)
+
+
+_STATIC_QSS = """
+        QLabel, BodyLabel, CaptionLabel {
+            background: transparent;
+            font-weight: 400;
+        }
+        StrongBodyLabel {
+            background: transparent;
+            font-weight: 700;
+        }
+        Pivot {
+            background: transparent;
+            border: 0;
+        }
+        QFrame#TrimRow {
+            background: transparent;
+            border: 0;
+        }
+        ToolButton#AlignMaterialSettingsButton {
+            background: transparent;
+            border: 1px solid transparent;
+            border-radius: 8px;
+            padding: 2px;
+        }
+        QPushButton[compact="true"] {
+            padding: 3px 8px;
+            font-size: 10pt;
+        }
+        QCheckBox {
+            background: transparent;
+        }
+        QScrollBar:vertical {
+            background: transparent;
+            border: 0;
+            width: 12px;
+            margin: 4px 0 4px 0;
+        }
+        QScrollBar:horizontal {
+            background: transparent;
+            border: 0;
+            height: 12px;
+            margin: 0 4px 0 4px;
+        }
+        QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {
+            height: 0;
+            background: transparent;
+            border: 0;
+        }
+        QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal {
+            width: 0;
+            background: transparent;
+            border: 0;
+        }
+        QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical {
+            background: transparent;
+        }
+        QScrollBar::add-page:horizontal, QScrollBar::sub-page:horizontal {
+            background: transparent;
+        }
+        """
 
 
 def _app_qss(p: WorkbenchPalette) -> str:
@@ -595,17 +680,6 @@ def _app_qss(p: WorkbenchPalette) -> str:
             background: {p.shell_bg};
             color: {p.text_primary};
             font-size: 10.5pt;
-        }}
-        QLabel, BodyLabel, CaptionLabel {{
-            background: transparent;
-            font-weight: 400;
-        }}
-        StrongBodyLabel {{
-            background: transparent;
-            font-weight: 700;
-        }}
-        QWidget#AppRoot {{
-            background: {p.shell_bg};
         }}
         QFrame[cardWidget="true"] {{
             background: {p.card_bg};
@@ -622,21 +696,8 @@ def _app_qss(p: WorkbenchPalette) -> str:
             border: 1px solid {p.panel_border};
             border-radius: 8px;
         }}
-        Pivot {{
-            background: transparent;
-            border: 0;
-        }}
         QWidget#LyricsPage {{
             background: {p.shell_bg};
-        }}
-        QFrame#LyricsSearchPanel, QFrame#LyricsResultPanel, QFrame#LyricsPreviewPanel {{
-            background: {p.panel_bg};
-            border: 1px solid {p.panel_border};
-            border-radius: 10px;
-        }}
-        QFrame#TrimRow {{
-            background: transparent;
-            border: 0;
         }}
         QLabel#AppTitle {{
             color: {p.title_text};
@@ -646,12 +707,6 @@ def _app_qss(p: WorkbenchPalette) -> str:
         QLabel#AppSubtitle {{
             color: {p.subtitle_text};
             font-size: 10.5pt;
-        }}
-        ToolButton#AlignMaterialSettingsButton {{
-            background: transparent;
-            border: 1px solid transparent;
-            border-radius: 8px;
-            padding: 2px;
         }}
         ToolButton#AlignMaterialSettingsButton:hover {{
             background: {p.secondary_button_hover_bg};
@@ -678,6 +733,71 @@ def _app_qss(p: WorkbenchPalette) -> str:
             font-size: 12.5pt;
             font-weight: 700;
         }}
+        QPlainTextEdit#LogText {{
+            background: {p.log_bg};
+            border: 0;
+            color: {p.log_text};
+            font-size: 10pt;
+        }}
+        QHeaderView::section {{
+            background: {p.header_bg};
+            color: {p.header_text};
+            border: 0;
+            border-right: 1px solid {p.header_separator};
+            border-bottom: 1px solid {p.header_separator};
+            padding: 6px 8px;
+            font-weight: 700;
+        }}
+        /* Match exact bar classes: ProgressRing also inherits QProgressBar. */
+        .QProgressBar, .ProgressBar {{
+            border: 0;
+            background: {p.progress_bg};
+            min-height: 10px;
+            max-height: 10px;
+            border-radius: 5px;
+        }}
+        .QProgressBar::chunk, .ProgressBar::chunk {{
+            background: {p.progress_chunk};
+            border-radius: 5px;
+        }}
+        QRadioButton:disabled, QCheckBox:disabled, QLabel:disabled {{
+            color: {p.text_disabled};
+        }}
+        QLineEdit, QComboBox, QDoubleSpinBox {{
+            background: {p.input_bg};
+            border: 1px solid {p.input_border};
+            padding: 8px 10px;
+            border-radius: 12px;
+            color: {p.text_primary};
+        }}
+        QScrollBar::handle:vertical {{
+            background: {p.scrollbar_handle};
+            border-radius: 6px;
+            min-height: 48px;
+            margin: 2px;
+        }}
+        QScrollBar::handle:horizontal {{
+            background: {p.scrollbar_handle};
+            border-radius: 6px;
+            min-width: 48px;
+            margin: 2px;
+        }}
+        QScrollBar::handle:vertical:hover {{
+            background: {p.scrollbar_handle_hover};
+        }}
+        QScrollBar::handle:horizontal:hover {{
+            background: {p.scrollbar_handle_hover};
+        }}
+        """
+
+
+def _lyrics_qss(p: WorkbenchPalette) -> str:
+    return f"""
+        QFrame#LyricsSearchPanel, QFrame#LyricsResultPanel, QFrame#LyricsPreviewPanel {{
+            background: {p.panel_bg};
+            border: 1px solid {p.panel_border};
+            border-radius: 10px;
+        }}
         QLabel#LyricsPageDescription {{
             color: {p.description_text};
             font-size: 10pt;
@@ -695,12 +815,6 @@ def _app_qss(p: WorkbenchPalette) -> str:
             font-size: 14pt;
             font-weight: 700;
         }}
-        QPlainTextEdit#LogText {{
-            background: {p.log_bg};
-            border: 0;
-            color: {p.log_text};
-            font-size: 10pt;
-        }}
         QPlainTextEdit#LyricsPreviewText {{
             background: {p.preview_bg};
             border: 1px solid {p.preview_border};
@@ -715,7 +829,7 @@ def _app_qss(p: WorkbenchPalette) -> str:
             border: 1px solid {p.input_border_focus};
             background: {p.preview_focus_bg};
         }}
-        QTableWidget#LyricsResultsTable, QTableView#LyricsResultsTable, TableWidget#LyricsResultsTable {{
+        QTableWidget#LyricsResultsTable {{
             background: {p.table_bg};
             alternate-background-color: {p.table_bg};
             border: 1px solid {p.table_border};
@@ -725,22 +839,22 @@ def _app_qss(p: WorkbenchPalette) -> str:
             outline: 0;
             border-radius: 8px;
         }}
-        QTableWidget#LyricsResultsTable::item, QTableView#LyricsResultsTable::item, TableWidget#LyricsResultsTable::item {{
+        QTableWidget#LyricsResultsTable::item {{
             padding: 12px 12px;
             border: 0;
             border-bottom: 1px solid {p.table_row_border};
         }}
-        QTableWidget#LyricsResultsTable::item:hover, QTableView#LyricsResultsTable::item:hover, TableWidget#LyricsResultsTable::item:hover {{
+        QTableWidget#LyricsResultsTable::item:hover {{
             background: {p.table_row_hover};
         }}
-        QTableWidget#LyricsResultsTable::item:selected, QTableView#LyricsResultsTable::item:selected, TableWidget#LyricsResultsTable::item:selected {{
+        QTableWidget#LyricsResultsTable::item:selected {{
             background: {p.preview_selection_bg};
             color: {p.preview_selection_text};
         }}
-        QTableWidget#LyricsResultsTable::item:selected:hover, QTableView#LyricsResultsTable::item:selected:hover, TableWidget#LyricsResultsTable::item:selected:hover {{
+        QTableWidget#LyricsResultsTable::item:selected:hover {{
             background: {p.preview_selection_bg};
         }}
-        QTableWidget#LyricsResultsTable QHeaderView::section, QTableView#LyricsResultsTable QHeaderView::section, TableWidget#LyricsResultsTable QHeaderView::section {{
+        QTableWidget#LyricsResultsTable QHeaderView::section {{
             background: {p.table_header_bg};
             color: {p.table_header_text};
             border: 0;
@@ -748,7 +862,7 @@ def _app_qss(p: WorkbenchPalette) -> str:
             padding: 9px 10px;
             font-weight: 700;
         }}
-        QPushButton#LyricsSearchButton, PrimaryPushButton#LyricsSearchButton {{
+        QPushButton#LyricsSearchButton {{
             background: {p.accent_search};
             border: 1px solid {p.accent_search};
             border-radius: 8px;
@@ -756,15 +870,15 @@ def _app_qss(p: WorkbenchPalette) -> str:
             font-weight: 700;
             padding: 8px 18px;
         }}
-        QPushButton#LyricsSearchButton:hover, PrimaryPushButton#LyricsSearchButton:hover {{
+        QPushButton#LyricsSearchButton:hover {{
             background: {p.accent_hover};
             border-color: {p.accent_hover};
         }}
-        QPushButton#LyricsSearchButton:pressed, PrimaryPushButton#LyricsSearchButton:pressed {{
+        QPushButton#LyricsSearchButton:pressed {{
             background: {p.accent_pressed};
             border-color: {p.accent_pressed};
         }}
-        QPushButton#LyricsSearchButton:disabled, PrimaryPushButton#LyricsSearchButton:disabled {{
+        QPushButton#LyricsSearchButton:disabled {{
             background: {p.accent_disabled_bg};
             border-color: {p.accent_disabled_bg};
             color: {p.accent_disabled_text};
@@ -809,44 +923,6 @@ def _app_qss(p: WorkbenchPalette) -> str:
             color: {p.check_label};
             spacing: 7px;
         }}
-        QHeaderView::section {{
-            background: {p.header_bg};
-            color: {p.header_text};
-            border: 0;
-            border-right: 1px solid {p.header_separator};
-            border-bottom: 1px solid {p.header_separator};
-            padding: 6px 8px;
-            font-weight: 700;
-        }}
-        QPushButton[compact="true"] {{
-            padding: 3px 8px;
-            font-size: 10pt;
-        }}
-        /* Match exact bar classes: ProgressRing also inherits QProgressBar. */
-        .QProgressBar, .ProgressBar {{
-            border: 0;
-            background: {p.progress_bg};
-            min-height: 10px;
-            max-height: 10px;
-            border-radius: 5px;
-        }}
-        .QProgressBar::chunk, .ProgressBar::chunk {{
-            background: {p.progress_chunk};
-            border-radius: 5px;
-        }}
-        QRadioButton:disabled, QCheckBox:disabled, QLabel:disabled {{
-            color: {p.text_disabled};
-        }}
-        QCheckBox {{
-            background: transparent;
-        }}
-        QLineEdit, QComboBox, QDoubleSpinBox {{
-            background: {p.input_bg};
-            border: 1px solid {p.input_border};
-            padding: 8px 10px;
-            border-radius: 12px;
-            color: {p.text_primary};
-        }}
         QLineEdit#LyricsKeywordEdit, QLineEdit#LyricsArtistEdit, QComboBox#LyricsSourceCombo, QComboBox#LyricsPreviewModeCombo {{
             background: {p.lyrics_keyword_bg};
             border: 1px solid {p.lyrics_keyword_border};
@@ -862,52 +938,6 @@ def _app_qss(p: WorkbenchPalette) -> str:
         QLineEdit#LyricsKeywordEdit:focus, QLineEdit#LyricsArtistEdit:focus, QComboBox#LyricsSourceCombo:focus, QComboBox#LyricsPreviewModeCombo:focus {{
             border: 1px solid {p.input_border_focus};
             background: {p.lyrics_keyword_bg};
-        }}
-        QScrollBar:vertical {{
-            background: transparent;
-            border: 0;
-            width: 12px;
-            margin: 4px 0 4px 0;
-        }}
-        QScrollBar:horizontal {{
-            background: transparent;
-            border: 0;
-            height: 12px;
-            margin: 0 4px 0 4px;
-        }}
-        QScrollBar::handle:vertical {{
-            background: {p.scrollbar_handle};
-            border-radius: 6px;
-            min-height: 48px;
-            margin: 2px;
-        }}
-        QScrollBar::handle:horizontal {{
-            background: {p.scrollbar_handle};
-            border-radius: 6px;
-            min-width: 48px;
-            margin: 2px;
-        }}
-        QScrollBar::handle:vertical:hover {{
-            background: {p.scrollbar_handle_hover};
-        }}
-        QScrollBar::handle:horizontal:hover {{
-            background: {p.scrollbar_handle_hover};
-        }}
-        QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {{
-            height: 0;
-            background: transparent;
-            border: 0;
-        }}
-        QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal {{
-            width: 0;
-            background: transparent;
-            border: 0;
-        }}
-        QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical {{
-            background: transparent;
-        }}
-        QScrollBar::add-page:horizontal, QScrollBar::sub-page:horizontal {{
-            background: transparent;
         }}
         """
 

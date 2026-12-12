@@ -258,3 +258,29 @@ def test_drop_panel_restyles_only_the_frame(qapp):
         assert content.changes == previous
     finally:
         panel.close()
+
+
+def test_pending_page_theme_refresh_runs_once_on_show(qapp):
+    from PyQt6.QtWidgets import QWidget
+
+    calls = []
+
+    class Page(QWidget):
+        def rerender_after_theme_change(self):
+            calls.append(self.isVisible())
+
+    page = Page()
+    try:
+        theme_workbench.refresh_page_when_visible(page)
+        theme_workbench.refresh_page_when_visible(page)
+        assert not calls
+        page.show()
+        assert calls == [True]
+        page.hide()
+        page.show()
+        assert calls == [True]
+        theme_workbench.refresh_page_when_visible(page)
+        assert calls == [True, True]
+    finally:
+        page.close()
+        page.deleteLater()

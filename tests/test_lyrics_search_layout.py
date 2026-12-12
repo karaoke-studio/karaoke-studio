@@ -93,3 +93,40 @@ def test_populated_result_rows_inherit_the_current_table_font(page) -> None:
             assert option.font.bold() == (column in (0, 4))
             if column == 4:
                 assert option.font.pointSizeF() == 9.5
+
+
+def test_theme_switch_keeps_results_selection_and_scroll(page, monkeypatch):
+    from krok_helper.lyrics import LyricsSearchCandidate
+    from krok_helper.theme_workbench import ThemeMode, build_shell_qss, palette, theme
+
+    widget, app = page
+    widget.lyrics_search_results = [
+        LyricsSearchCandidate("test", "test", str(i), f"title {i}", "artist", "album", 120,
+                              lyrics_loaded=True, plain_lyrics="line")
+        for i in range(100)
+    ]
+    widget._render_lyrics_results_table(selected_key="test:33")
+    _settle(app)
+    table = widget.lyrics_results_table
+    item = table.item(33, 2)
+    bar = table.verticalScrollBar()
+    bar.setValue(bar.maximum() // 2)
+    position = bar.value()
+    assert position > 0
+    selected = widget.lyrics_selected_candidate
+    loads = []
+    monkeypatch.setattr(widget, "_ensure_selected_lyrics_loaded", lambda: loads.append(True))
+    assert "LyricsResultsTable" not in build_shell_qss()
+    original = theme.mode
+    try:
+        for mode in (ThemeMode.DARK, ThemeMode.LIGHT):
+            theme.mode = mode
+            widget.rerender_after_theme_change()
+            _settle(app)
+            assert widget.lyrics_preview_title_label.palette().windowText().color().name() == palette().preview_title.lower()
+            assert table.item(33, 2) is item
+            assert widget.lyrics_selected_candidate is selected
+            assert bar.value() == position
+            assert not loads
+    finally:
+        theme.mode = original
