@@ -81,15 +81,15 @@ def test_the_parse_buttons_survive_the_squeeze(page) -> None:
         assert button.isVisible()
 
 
-def test_the_download_table_keeps_a_header_and_a_row(page) -> None:
+def test_the_download_table_keeps_a_full_two_line_row(page) -> None:
     """拖到最矮时至少还看得见一条任务，而不是只剩一条表头线。"""
     page.resize(1400, 560)
     page.content_splitter.setSizes([1, 1, 1])
     QApplication.instance().processEvents()
 
-    header = page.download_table.horizontalHeader().sizeHint().height()
-    assert page.download_table.minimumHeight() > header
-    assert page.download_table.height() > header
+    from krok_helper.video_download.video_download_page import DOWNLOAD_TABLE_ROW_HEIGHT
+    assert page.download_table.horizontalHeader().isHidden()
+    assert page.download_table.viewport().height() >= DOWNLOAD_TABLE_ROW_HEIGHT
 
 
 def test_new_users_get_compact_top_cards_by_default(page) -> None:
@@ -165,9 +165,11 @@ def test_info_card_minimum_no_longer_dominated_by_details_content(page) -> None:
     """信息卡的最小高度由标题行兜底，而不是视频详情内容的真实高度。"""
     info_card = _cards(page)[1]
     assert hasattr(page, "video_details_scroll")
-    # 滚动容器本身的最小高度远小于它包住的内容（详情页最小 236px 起）。
+    # 空态应完整可见，详情页的最小高度仍不会顶死分隔条。
+    assert page.video_details_scroll.verticalScrollBar().maximum() == 0
+    _show_details(page)
     assert info_card.minimumSizeHint().height() <= 180
-    assert page.video_details_stack.minimumSizeHint().height() > 180
+    assert page.video_details_stack.minimumSizeHint().height() > page.video_details_scroll.minimumSizeHint().height()
 
 
 def test_saved_region_sizes_are_restored_after_show(monkeypatch) -> None:
@@ -249,8 +251,13 @@ def test_the_row_delete_button_is_a_tool_button_too(page) -> None:
 
 
 def _show_details(page: VideoDownloadPage) -> None:
-    page.video_details_stack.setCurrentIndex(1)
-    page._sync_task_switch_row_visibility()
+    from krok_helper.video_download.download_task import VideoInfo
+    from krok_helper.video_download.video_download_page import ParsedBatch
+
+    page._handle_parse_finished(ParsedBatch([
+        VideoInfo(f"https://example.org/{i}", "YouTube", f"Track {i}", "Author", 123)
+        for i in range(2)
+    ], []))
     QApplication.instance().processEvents()
 
 
@@ -310,7 +317,8 @@ def test_theme_change_keeps_account_selection_and_recolors_empty_state(page):
     title = page.video_details_stack.findChild(QLabel, "EmptyTitle")
     account_sheet = page.account_segment_row.styleSheet()
     try:
-        page._switch_account_platform(SOURCE_YOUTUBE)
+        page.youtube_status_row.action.click()
+        assert page.account_dialog.isVisible()
         for mode in (ThemeMode.DARK, ThemeMode.LIGHT):
             theme.mode = mode
             QApplication.processEvents()
@@ -324,3 +332,105 @@ def test_theme_change_keeps_account_selection_and_recolors_empty_state(page):
         assert page.bilibili_segment.title_label.palette().windowText().color() == QColor(p.panel_title)
     finally:
         theme.mode = original
+
+
+def test_single_video_options_and_live_filename_are_visible(page, make_video_info, qtbot):
+    from krok_helper.video_download.video_download_page import ParsedBatch
+
+    page.resize(1090, 710)
+    page._handle_parse_finished(ParsedBatch([make_video_info(title="Evening")], []))
+    qtbot.waitUntil(lambda: page.video_details_scroll.verticalScrollBar().maximum() == 0
+                    and not page.format_combo.visibleRegion().isEmpty())
+    assert not page.task_switch_row.isVisible()
+    assert page.download_table.columnWidth(1) > 250
+    page.naming_rule_combo.setCurrentIndex(2)
+    page.custom_template_edit.setText("{uploader} - {title}")
+    qtbot.waitUntil(lambda: not page.filename_preview.visibleRegion().isEmpty())
+    assert "Uploader - Evening [1080p]" in page.filename_preview.toolTip()
+    page.custom_template_edit.setText("{invalid}")
+    assert "模板无效" in page.filename_preview.toolTip()
+    assert not page.settings.video_download_content_splitter_sizes
+
+
+def test_multiline_entry_retries_only_failed_links(page, monkeypatch, qtbot, make_video_info):
+    from krok_helper.video_download.video_download_page import YtDlpService
+
+    calls = []
+    def extract(self, url, cookie_file):
+        calls.append(url)
+        if url.endswith("2") and len(calls) == 2:
+            raise ValueError("fixture")
+        return [make_video_info(url=url)]
+
+    monkeypatch.setattr(YtDlpService, "extract_infos", extract)
+    first, second = "https://www.youtube.com/watch?v=1", "https://www.youtube.com/watch?v=2"
+    initial_height = page.link_input.height()
+    page.link_input.setPlainText(first)
+    qtbot.keyClick(page.link_input, Qt.Key.Key_Return, Qt.KeyboardModifier.ShiftModifier)
+    # setPlainText starts the caret at the beginning.
+    assert page.link_input.blockCount() == 2
+    page.link_input.setPlainText(first + "\n" + second)
+    qtbot.waitUntil(lambda: page.link_input.height() > initial_height)
+    qtbot.keyClick(page.link_input, Qt.Key.Key_Return)
+    qtbot.waitUntil(lambda: page._parse_worker is None)
+    assert calls == [first, second]
+    assert page.retry_parse_button.isVisible()
+    page.retry_parse_button.click()
+    qtbot.waitUntil(lambda: page._parse_worker is None)
+    assert calls == [first, second, second]
+    assert len(page._tasks) == 2
+    assert not page.retry_parse_button.isVisible()
+    assert page.link_input.toPlainText() == first + "\n" + second
+
+
+def test_filter_bulk_options_and_clear_completed_keep_other_tasks(page, make_video_info):
+    from krok_helper.video_download.download_task import TASK_STATUS_COMPLETED, TASK_STATUS_FAILED
+    from krok_helper.video_download.video_download_page import ParsedBatch
+
+    page._handle_parse_finished(ParsedBatch([
+        make_video_info(url=f"https://example.org/{i}") for i in range(4)
+    ], []))
+    current, waiting, completed, failed = page._tasks
+    completed.status = TASK_STATUS_COMPLETED
+    failed.status = TASK_STATUS_FAILED
+    page._refresh_download_table()
+    page.naming_rule_combo.setCurrentIndex(2)
+    page.custom_template_edit.setText("{title} - live")
+    page.per_video_thumbnail_checkbox.setChecked(True)
+    page._apply_options_to_waiting()
+    assert waiting.download_thumbnail and waiting.custom_template == current.custom_template
+    assert not completed.download_thumbnail and not failed.download_thumbnail
+    page.task_filter.setCurrentIndex(page.task_filter.findData(TASK_STATUS_FAILED))
+    assert [page.download_table.isRowHidden(i) for i in range(4)] == [True, True, True, False]
+    assert page._current_task() is failed
+    page._clear_completed()
+    assert page._tasks == [current, waiting, failed]
+    assert page._current_task() is failed
+    assert not page.download_table.isRowHidden(2)
+
+
+def test_single_concurrent_slot_drains_queue_and_retry_skips_cancelled(page, make_video_info, qtbot, monkeypatch):
+    from krok_helper.video_download.download_task import TASK_STATUS_COMPLETED, TASK_STATUS_CANCELLED
+    from krok_helper.video_download.video_download_page import ParsedBatch, YtDlpService
+
+    calls = []
+    def download(self, task, options, progress):
+        calls.append(task.title)
+        if task.title == "1" and len(calls) == 2:
+            raise ValueError("fixture")
+
+    monkeypatch.setattr(YtDlpService, "download", download)
+    page.concurrent_combo.setCurrentText("1")
+    assert page.settings.video_download_concurrent_count == 1
+    page._handle_parse_finished(ParsedBatch([
+        make_video_info(url=f"https://example.org/{i}", title=str(i)) for i in range(4)
+    ], []))
+    page._cancel_task(page._tasks[3].task_id)
+    page.start_all_button.click()
+    qtbot.waitUntil(lambda: not page._running_workers)
+    assert calls == ["0", "1", "2"]
+    assert "重试失败任务" in page.start_all_button.text()
+    page.start_all_button.click()
+    qtbot.waitUntil(lambda: not page._running_workers)
+    assert calls == ["0", "1", "2", "1"]
+    assert [task.status for task in page._tasks] == [TASK_STATUS_COMPLETED] * 3 + [TASK_STATUS_CANCELLED]

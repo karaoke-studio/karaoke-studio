@@ -462,21 +462,7 @@ class YtDlpService:
     ) -> None:
         save_dir = Path(options.save_dir).expanduser()
         save_dir.mkdir(parents=True, exist_ok=True)
-        title = task.title or (task.info.title if task.info else "未命名视频")
-        uploader = task.info.uploader if task.info else ""
-        resolution = task.selected_format.resolution if task.selected_format else ""
-        if not resolution and task.info and task.info.height:
-            resolution = f"{task.info.height}p"
-        audio_track_tag = self._audio_track_filename_tag(task)
-        if audio_track_tag:
-            # 同一视频换音轨再下一份时不能与原声版本同名互相覆盖。
-            resolution = f"{resolution} {audio_track_tag}".strip()
-        output_stem = self._build_output_stem(
-            title=title,
-            uploader=uploader,
-            resolution=resolution,
-            options=options,
-        )
+        output_stem = self.output_stem(task, options)
         outtmpl = str(save_dir / f"{output_stem}.%(ext)s")
         selected_format = task.selected_format.download_format if task.selected_format else "best"
         if self._download_separate_tracks(task, options):
@@ -1567,6 +1553,24 @@ class YtDlpService:
                 return response.read()
         except Exception:
             return b""
+
+    def output_stem(self, task: DownloadTask, options: DownloadOptions) -> str:
+        """Shared by the live filename preview and the actual download."""
+        title = task.title or (task.info.title if task.info else "未命名视频")
+        uploader = task.info.uploader if task.info else ""
+        resolution = task.selected_format.resolution if task.selected_format else ""
+        if not resolution and task.info and task.info.height:
+            resolution = f"{task.info.height}p"
+        audio_track_tag = self._audio_track_filename_tag(task)
+        if audio_track_tag:
+            # 同一视频换音轨再下一份时不能与原声版本同名互相覆盖。
+            resolution = f"{resolution} {audio_track_tag}".strip()
+        return self._build_output_stem(
+            title=title,
+            uploader=uploader,
+            resolution=resolution,
+            options=options,
+        )
 
     def _build_output_stem(self, *, title: str, uploader: str, resolution: str, options: DownloadOptions) -> str:
         safe_title = self._sanitize_filename(title or "未命名视频")

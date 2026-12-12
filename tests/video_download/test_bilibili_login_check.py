@@ -85,19 +85,22 @@ def test_page_construction_does_not_wait_for_login_probe(monkeypatch, qr_starts)
         assert page.cookie_status_text_label.text() == "已登录"
         assert page.account_name_label.text() == "测试用户"
         assert qr_starts == []
-        # Startup status refresh and QR check share a single network probe.
+        # Startup only checks account status.
         assert probe.calls == 1
 
 
-def test_startup_starts_qr_login_when_not_logged_in(monkeypatch, qr_starts) -> None:
+def test_qr_login_starts_only_when_account_is_opened(monkeypatch, qr_starts) -> None:
     probe = _BlockingProbe(None)
     probe.release.set()
     for page in _make_page(monkeypatch, probe):
+        _wait_until(lambda: page.cookie_status_text_label.text() == "未登录")
+        assert not qr_starts and probe.calls == 1
+        page.bilibili_status_row.action.click()
         _wait_until(lambda: bool(qr_starts))
 
         assert qr_starts == [False]
         assert page.cookie_status_text_label.text() == "未登录"
-        assert probe.calls == 1
+        assert probe.calls == 2
 
 
 def test_logout_discards_in_flight_login_result(monkeypatch, qr_starts) -> None:
@@ -128,9 +131,9 @@ def test_request_during_probe_runs_a_fresh_probe(monkeypatch, qr_starts) -> None
         _wait_until(lambda: probe.calls == 2 and page._bilibili_check_inflight is None)
 
 
-@pytest.mark.parametrize("action", ["complete", "cancel_queued", "destroy_during_poll"])
+@pytest.mark.parametrize("action", ["complete", "cancel_queued", "close_dialog", "destroy_during_poll"])
 def test_qr_result_only_commits_while_its_page_owns_the_login(monkeypatch, tmp_path, action):
-    """真实页面自动启动扫码。覆盖主窗口销毁时的在途请求，以及已排队的扫码成功回调。"""
+    """打开账号窗口启动扫码。覆盖主窗口销毁时的在途请求，以及已排队的扫码成功回调。"""
     cookie = tmp_path / "bilibili.txt"
     monkeypatch.setattr(CookieManager, "resolved_cookie_path", lambda *args: cookie)
     monkeypatch.setattr(CookieManager, "get_account_profile", lambda *args: None)
@@ -159,6 +162,7 @@ def test_qr_result_only_commits_while_its_page_owns_the_login(monkeypatch, tmp_p
     changes: list[bool] = []
     page.bilibiliAccountChanged.connect(lambda: changes.append(True))
     try:
+        page.bilibili_status_row.action.click()
         _wait_until(entered.is_set)
         assert page.parent() is stack
         assert not page.findChildren(QThread, options=Qt.FindChildOption.FindDirectChildrenOnly)
@@ -174,6 +178,8 @@ def test_qr_result_only_commits_while_its_page_owns_the_login(monkeypatch, tmp_p
             assert "qa-cookie" in cookie.read_text(encoding="utf-8")
             assert changes == [True]
         else:
+            if action == "close_dialog":
+                page.account_dialog.close()
             if action == "cancel_queued":
                 page.shutdown_login()
             QApplication.processEvents()
