@@ -9,6 +9,9 @@ from __future__ import annotations
 
 import logging
 import shutil
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
 from . import discovery as discovery_module
@@ -22,7 +25,7 @@ from .install import (
     write_local_manifests,
 )
 from .manifest import ChainError, ManifestError, Hop, plan_chain, safe_relative_path
-from .net import candidates_for_asset, download_verified, progress_logger, proxies_for
+from .net import DownloadResult, candidates_for_asset, download_verified, progress_logger, proxies_for
 from .patch import (
     DeltaError,
     apply_delta_pack,
@@ -32,6 +35,23 @@ from .patch import (
 
 #: Conservative headroom for the in-place copy and update log.
 _DISK_HEADROOM = 96 * 1024 * 1024
+
+#: Concurrent delta downloads.  Chains are short in practice (1–3 hops), so a
+#: long chain is what benefits here; the cap keeps a 30-hop plan from opening
+#: 30 connections against the release CDN or the user's proxy at once.  Four
+#: parallel connections already saturate a typical home link and leave the
+#: Updater's own HTTP traffic (manifests, self-update) room to breathe.
+DOWNLOAD_WORKERS = 4
+
+#: Retries for a hop that failed inside the concurrent phase.  Several parallel
+#: connections make a transient network error likely, so the whole hop — source
+#: order included, because this wraps ``download_verified`` rather than
+#: replacing it — is attempted again before parallelism is given up.  Only
+#: failures reported as retryable take part; a permanent failure stops the
+#: chain immediately.
+DOWNLOAD_RETRIES = 3
+#: Pause before retry N, multiplied by the attempt number.
+_RETRY_BACKOFF_SECONDS = 1.0
 
 RC_V2_REFUSED = 31
 RC_V2_DOWNLOAD = 32
@@ -51,9 +71,28 @@ _APPLY_UNITS = 1000
 
 
 class V2Abort(RuntimeError):
-    def __init__(self, code: int, message: str):
+    def __init__(self, code: int, message: str, *, retryable: bool = False, cancelled: bool = False):
         super().__init__(message)
         self.code = code
+        #: ``True`` when a retry of the whole hop (source list included) could
+        #: help — a network error or a corrupted transfer.  A missing asset, a
+        #: rejected request, a local write error or a protocol violation is
+        #: permanent and is not retried.
+        self.retryable = retryable
+        #: ``True`` when a sibling hop failed for good and this download was
+        #: stopped on purpose; it is neither an error of its own nor retryable.
+        self.cancelled = cancelled
+
+
+def _download_abort(message: str, result: DownloadResult) -> V2Abort:
+    """Turn a failed ``DownloadResult`` into an abort that keeps its detail."""
+    detail = f"（{result.detail}）" if result.detail else ""
+    return V2Abort(
+        RC_V2_DOWNLOAD,
+        f"{message}{detail}",
+        retryable=result.retryable,
+        cancelled=result.cancelled,
+    )
 
 
 def _free_bytes(path: Path) -> int:
@@ -106,6 +145,7 @@ def _verify_hop_manifest(
     discovery: Discovery,
     deltas_dir: Path,
     log: logging.Logger,
+    cancel_check=None,
 ) -> None:
     """Fetch an intermediate manifest pinned by the signed target chain.
 
@@ -123,14 +163,16 @@ def _verify_hop_manifest(
         entry.manifest_asset,
         preferred_source=discovery.source_id,
     )
-    if not download_verified(
+    result = download_verified(
         dest,
         candidates,
         entry.manifest_sha256,
         proxies=proxies_for(str(getattr(args, "proxy_url", "") or "")),
         log=log,
-    ):
-        raise V2Abort(RC_V2_DOWNLOAD, f"链上中间清单下载失败：v{hop.to_version}")
+        cancel_check=cancel_check,
+    )
+    if not result:
+        raise _download_abort(f"链上中间清单下载失败：v{hop.to_version}", result)
 
 
 def _download_hop(
@@ -141,8 +183,11 @@ def _download_hop(
     deltas_dir: Path,
     log: logging.Logger,
     progress_cb,
+    cancel_check=None,
 ) -> Path:
-    _verify_hop_manifest(hop, args=args, discovery=discovery, deltas_dir=deltas_dir, log=log)
+    _verify_hop_manifest(
+        hop, args=args, discovery=discovery, deltas_dir=deltas_dir, log=log, cancel_check=cancel_check,
+    )
     delta = hop.delta
     dest = deltas_dir / delta.asset
     candidates = candidates_for_asset(
@@ -155,7 +200,7 @@ def _download_hop(
     # Until a per-hop manifest is materialised, use the target release's own
     # source order only.  The target source is tried first by the caller's
     # existing ordering.
-    if not download_verified(
+    result = download_verified(
         dest,
         candidates,
         delta.sha256,
@@ -163,8 +208,10 @@ def _download_hop(
         log=log,
         expected_size=delta.size,
         progress_cb=progress_cb,
-    ):
-        raise V2Abort(RC_V2_DOWNLOAD, f"差分包下载失败：{delta.asset}")
+        cancel_check=cancel_check,
+    )
+    if not result:
+        raise _download_abort(f"差分包下载失败：{delta.asset}", result)
     return dest
 
 
@@ -194,27 +241,159 @@ def _apply_hop(
     return result.changed, result.removed
 
 
-def _download_hops(hops: list[Hop], *, args, discovery: Discovery, deltas_dir: Path, log) -> list[Path]:
-    """Download every hop first, reporting one progress across the whole chain."""
-    total = sum(hop.delta.size for hop in hops)
-    report = progress_logger(log, DOWNLOAD_PROGRESS)
-    report(0, total)
-    paths: list[Path] = []
-    offset = 0
-    for hop in hops:
-        def hop_progress(done: int, _total: int, base: int = offset) -> None:
-            report(base + done, total)
+class _ChainProgress:
+    """Sum the live byte counts of every running hop into one percentage.
 
-        paths.append(_download_hop(
-            hop, args=args, discovery=discovery, deltas_dir=deltas_dir, log=log, progress_cb=hop_progress,
-        ))
-        # A reused (already verified) file reports nothing while "downloading".
-        offset += hop.delta.size
-        report(offset, total)
-    return paths
+    Chain downloads run in parallel, so a single worker's byte count can also
+    move backwards (a source retry restarts that hop's ``.part``).  The chain
+    line must stay monotonic for the Updater ring, so only increases are
+    reported; the lock also serialises the logger closure, which keeps its own
+    "last percent" state.
+    """
+
+    def __init__(self, sizes: list[int], log: logging.Logger):
+        self._total = sum(sizes)
+        self._per_hop = [0] * len(sizes)
+        self._lock = threading.Lock()
+        self._reported = 0
+        self._report = progress_logger(log, DOWNLOAD_PROGRESS)
+
+    def start(self) -> None:
+        self._report(0, self._total)
+
+    def advance(self, index: int, done: int) -> None:
+        with self._lock:
+            self._per_hop[index] = done
+            aggregate = sum(self._per_hop)
+            if aggregate <= self._reported:
+                return
+            self._reported = aggregate
+            self._report(aggregate, self._total)
+
+    def finish(self) -> None:
+        # A reused pack reports nothing of its own; make sure the ring lands on
+        # 100 % once every hop is accounted for.
+        self._report(self._total, self._total)
+
+
+def _download_hops(hops: list[Hop], *, args, discovery: Discovery, deltas_dir: Path, log) -> list[Path]:
+    """Download every hop concurrently and return the packs in chain order.
+
+    Every hop is submitted as soon as the plan exists, so a multi-version chain
+    keeps the link busy instead of paying one round trip after another.  A hop
+    that fails for a transient reason (network error, corrupted transfer) is
+    retried as a whole, and only after the retries are exhausted is the
+    remaining set downloaded one by one — a single connection is the last
+    resort for a flaky network.
+
+    A hop that cannot succeed at all — missing asset, rejected request, local
+    write error, protocol violation — decides the whole chain: the sibling
+    downloads are cancelled at once and the caller falls back to the full
+    package instead of spending the user's bandwidth on a chain that can never
+    be applied.  The apply phase is untouched: it still consumes the packs
+    strictly in chain order after all of them are verified.
+    """
+    if not hops:
+        return []
+    progress = _ChainProgress([hop.delta.size for hop in hops], log)
+    progress.start()
+    paths: list[Path | None] = [None] * len(hops)
+    errors: dict[int, str] = {}
+    #: Hops that failed for a reason a retry cannot fix (missing asset, 4xx, …).
+    permanent: set[int] = set()
+    #: Hops stopped because a sibling hop had already failed for good.
+    cancelled: set[int] = set()
+    cancel = threading.Event()
+
+    def run_one(index: int, cancel: threading.Event | None) -> None:
+        if cancel is not None and cancel.is_set():
+            cancelled.add(index)
+            log.info("[v2] 跳过差分包 %s：链上其他包已无法下载", hops[index].delta.asset)
+            return
+        try:
+            path = _download_hop(
+                hops[index],
+                args=args,
+                discovery=discovery,
+                deltas_dir=deltas_dir,
+                log=log,
+                progress_cb=lambda done, _total, slot=index: progress.advance(slot, done),
+                cancel_check=cancel.is_set if cancel is not None else None,
+            )
+        except V2Abort as exc:
+            if exc.cancelled:
+                cancelled.add(index)
+                log.info("[v2] 已取消差分包下载 %s（链上其他包无法下载）", hops[index].delta.asset)
+                return
+            errors[index] = str(exc)
+            log.warning("[v2] 差分包下载失败（%s）：%s", hops[index].delta.asset, exc)
+            if not exc.retryable:
+                permanent.add(index)
+                if cancel is not None:
+                    # One unrecoverable pack means the chain cannot be applied:
+                    # stop the siblings now and let the caller fall back.
+                    cancel.set()
+            return
+        paths[index] = path
+        progress.advance(index, hops[index].delta.size)
+
+    def run_parallel(indices: list[int]) -> None:
+        pool = ThreadPoolExecutor(
+            max_workers=min(DOWNLOAD_WORKERS, len(indices)), thread_name_prefix="v2-download"
+        )
+        futures = {pool.submit(run_one, index, cancel): index for index in indices}
+        try:
+            for future in as_completed(futures):
+                future.result()
+        except BaseException:
+            # Only an unexpected failure escapes ``run_one``; stop the sibling
+            # downloads before the caller falls back to the full package.
+            cancel.set()
+            for future in futures:
+                future.cancel()
+            pool.shutdown(wait=True, cancel_futures=True)
+            raise
+        pool.shutdown(wait=True)
+
+    remaining = list(range(len(hops)))
+    for attempt in range(1, DOWNLOAD_RETRIES + 2):
+        remaining = [
+            index for index in remaining
+            if paths[index] is None and index not in permanent and index not in cancelled
+        ]
+        if not remaining or permanent:
+            break
+        if attempt > 1:
+            log.info("[v2] 并发下载重试第 %d/%d 次（%d 个差分包）", attempt - 1, DOWNLOAD_RETRIES, len(remaining))
+            time.sleep(_RETRY_BACKOFF_SECONDS * (attempt - 1))
+        run_parallel(remaining)
+
+    retryable_missing = [
+        index for index, path in enumerate(paths)
+        if path is None and index not in permanent and index not in cancelled
+    ]
+    if retryable_missing and not permanent:
+        log.warning("[v2] 并发下载重试 %d 次后仍失败，退回单线程逐个下载（%d 个）", DOWNLOAD_RETRIES, len(retryable_missing))
+        for index in retryable_missing:
+            run_one(index, None)
+            if paths[index] is None:
+                break
+    missing = [index for index, path in enumerate(paths) if path is None]
+    if missing:
+        # Never hand a short list to the apply phase: ``zip`` would silently
+        # install a prefix of the chain.  Report the permanent cause, not a
+        # cancellation that only happened because of it.
+        source = min(permanent) if permanent else missing[0]
+        detail = errors.get(source, "")
+        raise V2Abort(RC_V2_DOWNLOAD, f"差分包下载失败：{len(missing)}/{len(hops)} 跳（{detail}）")
+    progress.finish()
+    return [path for path in paths if path is not None]
 
 
 def _apply_hops(hops: list[Hop], paths: list[Path], *, app_dir: Path, stage_dir: Path, log):
+    if len(paths) != len(hops):
+        # ``zip`` below would silently apply only a prefix of the chain.
+        raise V2Abort(RC_V2_DOWNLOAD, f"差分包数量与版本链不一致：{len(paths)} != {len(hops)}")
     total = len(hops) * _APPLY_UNITS
     last = -5
 
@@ -359,6 +538,8 @@ __all__ = [
     "DOWNLOAD_PROGRESS",
     "APPLY_PROGRESS",
     "INSTALL_STARTED",
+    "DOWNLOAD_WORKERS",
+    "DOWNLOAD_RETRIES",
     "RC_V2_REFUSED",
     "RC_V2_DOWNLOAD",
     "RC_V2_PATCH",

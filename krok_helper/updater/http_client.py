@@ -48,6 +48,9 @@ class HttpResult:
     body: Optional[object] = None
     # ``download`` 使用：实际保存到的本地路径
     file_path: str = ""
+    # ``download`` 使用：失败类型，供调用方判断是否值得重试。
+    # ``network``（无 HTTP 响应）/ ``http``（非 2xx）/ ``cancel`` / ``write`` / ``protocol``。
+    kind: str = "ok"
 
 
 def get_json(
@@ -184,9 +187,10 @@ def download(
     """
     http = session or requests
     last_error = ""
+    last_kind = "network"
     for attempt in range(1, DOWNLOAD_RETRY_COUNT + 1):
         if cancel_check and cancel_check():
-            return HttpResult(ok=False, error="用户取消")
+            return HttpResult(ok=False, error="用户取消", kind="cancel")
         try:
             existing_size = 0
             if os.path.exists(dest_path):
@@ -214,16 +218,21 @@ def download(
                     return HttpResult(ok=True, status=416, file_path=dest_path)
                 elif resp.status_code != 200:
                     last_error = f"HTTP {resp.status_code}"
-                    if attempt < DOWNLOAD_RETRY_COUNT:
+                    last_kind = "http"
+                    # 4xx 是确定性失败（资产被移除、请求被拒），重试只会拖慢回退。
+                    transient = resp.status_code >= 500 or resp.status_code in (408, 429)
+                    if transient and attempt < DOWNLOAD_RETRY_COUNT:
                         time.sleep(DOWNLOAD_RETRY_INTERVAL)
                         continue
-                    return HttpResult(ok=False, status=resp.status_code, error=last_error)
+                    return HttpResult(ok=False, status=resp.status_code, error=last_error, kind="http")
 
                 total = int(resp.headers.get("Content-Length") or 0)
                 if existing_size > 0 and resp.status_code == 206:
                     total += existing_size
                 if expected_size is not None and total > expected_size:
-                    return HttpResult(ok=False, error=UpdateStatus("更新包超过清单声明的大小"))
+                    return HttpResult(
+                        ok=False, error=UpdateStatus("更新包超过清单声明的大小"), kind="protocol",
+                    )
                 done = existing_size
 
                 os.makedirs(os.path.dirname(os.path.abspath(dest_path)), exist_ok=True)
@@ -231,11 +240,13 @@ def download(
                 with open(dest_path, mode) as f:
                     for chunk in resp.iter_content(CHUNK_SIZE):
                         if cancel_check and cancel_check():
-                            return HttpResult(ok=False, error="用户取消")
+                            return HttpResult(ok=False, error="用户取消", kind="cancel")
                         if not chunk:
                             continue
                         if expected_size is not None and done + len(chunk) > expected_size:
-                            return HttpResult(ok=False, error=UpdateStatus("更新包超过清单声明的大小"))
+                            return HttpResult(
+                                ok=False, error=UpdateStatus("更新包超过清单声明的大小"), kind="protocol",
+                            )
                         f.write(chunk)
                         done += len(chunk)
                         if progress_cb:
@@ -246,15 +257,17 @@ def download(
             return HttpResult(ok=True, status=200, file_path=dest_path)
         except requests.RequestException as e:
             last_error = UpdateStatus("网络错误: {error}", error=str(e))
+            last_kind = "network"
         except OSError as e:
             if raise_file_error:
                 raise
             last_error = UpdateStatus("写文件失败: {error}", error=str(e))
+            last_kind = "write"
 
         if attempt < DOWNLOAD_RETRY_COUNT:
             time.sleep(DOWNLOAD_RETRY_INTERVAL)
 
-    return HttpResult(ok=False, error=last_error)
+    return HttpResult(ok=False, error=last_error, kind=last_kind)
 
 
 def download_range(

@@ -215,10 +215,19 @@ delta**；第一项没有 delta。新清单由上一版 v2 清单的链续接，
 2. 规划链：本地版本（交接环境变量 `KROK_UPDATE_SOURCE_VERSION`）必须在链上、
    ≥ `min_supported` 且目标版本更高。
 3. 预检（未触碰安装目录）：app 与 runtime 不再区分，所有目标文件都按 v2 清单
-   的 `old_sha256`/`new_sha256` 校验。按跳下载 delta pack，校验 zip 的 sha256
-   与 `index.json`；在 `%TEMP%/KaraokeStudioUpdater/v2/stage` 按链顺序应用补丁——
-   同一文件跨多跳时从 staging 读取上一跳结果，否则读本地安装。最后核对目标
-   清单全部文件哈希、文件集合与磁盘空间。
+   的 `old_sha256`/`new_sha256` 校验。通过「差分总量不小于全量包」与磁盘空间
+   检查后，链上每个 hop 的 delta pack **立即并发下载**（默认最多 4 路，每路
+   各自按源顺序回退并校验 sha256；已由自更新预检缓存的包只做哈希复用）。
+   每个源的连接超时为 3 秒（读取沿用默认 30 秒），被墙的 CDN 或失效代理不再
+   叠加 10 秒握手。失败按类型分流：只有**网络错误**（没有 HTTP 响应）和传输
+   损坏（哈希不匹配）会整跳重试——重试仍从候选源列表开头走完整换源流程，
+   最多 3 次，仍不行则退回**单线程逐个**下载；HTTP 错误、写文件失败、协议
+   违规等永久失败不重试。**任意一跳永久失败即判定整条链不可用**：立刻取消
+   其余并发下载并回退全量包，不再等它们下完。所有失败连同逐源详情都写入更新
+   日志，界面只显示通用状态。全部到齐后才进入应用；在
+   `%TEMP%/KaraokeStudioUpdater/v2/stage` 按链顺序应用补丁——同一文件跨多跳时
+   从 staging 读取上一跳结果，否则读本地安装。最后核对目标清单全部文件哈希、
+   文件集合与磁盘空间。
 4. 全部通过后才原地替换：每个目标先 rename 为 `.bak`（`Updater.exe` 为 `.old`），
    再复制 staging 内容；失败按备份回滚。按用户 2026-12 决策，不做 patch 中途事务，
    重点放在预检与失败回退。
@@ -281,7 +290,7 @@ Direct2D sidecar，Linux 目前为空但同样会执行删除），回收逻辑�
 | 没有 v2 清单（旧 release / 未启用签名） | 下载完整 zip | 旧客户端迁移或全量兜底 |
 | v2 清单签名/schema/平台校验失败 | 本 tag 直接走全量 | 不信任同 tag 的其他清单，避免降级/篡改 |
 | 本地版本不在 v2 链上、低于 `min_supported` 或链超过 30 版 | 走全量 | 首个 v2 版本强制全量迁移 |
-| 某一跳 delta 下载/哈希/补丁/目标文件哈希失败 | v2 中止，改下完整 zip | staging 删除，安装目录尚未修改 |
+| 某一跳 delta 下载/哈希/补丁/目标文件哈希失败 | v2 立即中止（其余并发下载一并取消），改下完整 zip | staging 删除，安装目录尚未修改；网络错误先整跳重试 |
 | v2 预检通过但原地替换失败 | 提示更新失败 | 按 `.bak` 回滚；不做多文件事务保证 |
 | 全量下载失败 | GUI 更新器显示失败和日志 | 安装目录不变，用户关闭更新器 |
 | 全量 SHA-256 不匹配 | 提示校验失败 | 退出码 4，不替换文件 |
@@ -563,6 +572,6 @@ C:\Python314\python.exe -m pytest tests\
 
 更新器测试按职责拆分为 sources、settings、proxy、version、manifest、installer、
 HTTP/check、self-update、Updater apply、canonical release tree，以及 v2 的
-manifest/chain、Ed25519、delta pack、runner 和 `build_delta` 发布脚本测试。涉及发布资产或安装替换的
+manifest/chain、Ed25519、delta pack、net（下载失败分类）、runner 和 `build_delta` 发布脚本测试。涉及发布资产或安装替换的
 改动，除单元测试外还需按 [`release-process.md`](./release-process.md) 的自动更新验收
 执行真实旧客户端测试。
