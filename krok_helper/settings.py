@@ -77,6 +77,8 @@ UI_THEME_LIGHT = "light"
 UI_THEME_DARK = "dark"
 UI_THEMES = {UI_THEME_AUTO, UI_THEME_LIGHT, UI_THEME_DARK}
 
+AI_SEPARATION_TIMEOUT_MINUTES = (10, 15, 20)
+
 # StrangeUtaGame 一次性迁移使用的 marker。
 # True 表示已经检测过老路径并完成（或确认无须）导入，不再重复。
 LYRICS_TIMING_MIGRATED_KEY = "lyrics_timing_migrated_v1"
@@ -157,6 +159,9 @@ class AppSettings:
     window_geometry: list[int] = field(default_factory=list)
     window_maximized: bool = False
     window_fullscreen: bool = False
+
+    # 工作台分离与 AI 打轴内置分离共用的连续无响应时限。
+    ai_separation_timeout_minutes: int = AI_SEPARATION_TIMEOUT_MINUTES[0]
 
     # ── 歌词打轴模块（StrangeUtaGame）的设置 namespace ──
     # 由 frontend/settings/app_settings.py 中 AppSettings 的 dotted-key 树
@@ -450,6 +455,9 @@ def _persist_repaired_payload(payload: dict, notes: list[str]) -> None:
 
 def _settings_from_payload(payload: dict) -> AppSettings:
     timing_settings = _safe_dict(payload.get("lyrics_timing"))
+    separation_timeout = payload.get("ai_separation_timeout_minutes")
+    if not isinstance(separation_timeout, int) or separation_timeout not in AI_SEPARATION_TIMEOUT_MINUTES:
+        separation_timeout = AI_SEPARATION_TIMEOUT_MINUTES[0]
     legacy_ui = _safe_dict(timing_settings.get("ui"))
     align_target = str(payload.get("align_target", ALIGN_TARGET_VIDEO))
     if align_target not in {ALIGN_TARGET_VIDEO, ALIGN_TARGET_AUDIO}:
@@ -545,6 +553,7 @@ def _settings_from_payload(payload: dict) -> AppSettings:
         ui_theme=ui_theme_raw,
         ui_language=normalize_language(payload.get("ui_language")),
         ui_font_family=normalize_ui_font_family(payload.get("ui_font_family", legacy_ui.get("interface_font"))),
+        ai_separation_timeout_minutes=separation_timeout,
         lyrics_timing=timing_settings,
         lyrics_timing_dictionary=_safe_list(payload.get("lyrics_timing_dictionary")),
         lyrics_timing_singers=_safe_list(payload.get("lyrics_timing_singers")),

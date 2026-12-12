@@ -31,6 +31,9 @@ class _Host(QWidget):
 
     def set_ffmpeg_dir(self, path) -> None: ...
 
+    def set_bilibili_publish_visible(self, visible: bool) -> None:
+        self.settings.show_bilibili_publish = visible
+
     def sync_ffmpeg_labels(self) -> None: ...
 
     def sync_lyrics_timing_host_paths(self) -> None: ...

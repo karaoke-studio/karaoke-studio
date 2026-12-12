@@ -75,6 +75,7 @@ from krok_helper.qfluent_compat import (
     show_fluent_info,
 )
 from krok_helper.settings import (
+    AI_SEPARATION_TIMEOUT_MINUTES,
     import_legacy_sug_settings,
     save_app_settings,
 )
@@ -826,6 +827,23 @@ class SettingsDialogs(QObject):
         self._media_tools.configured.connect(ffmpeg_display.setText)
         tools_group.addSettingCard(ffmpeg_setup_card)
 
+        timing_group = SettingCardGroup("AI 打轴", dialog)
+        timeout_card = SettingCard(
+            FIF.HISTORY,
+            "人声分离无响应时限",
+            "分离期间每次收到进度或输出都会重新计时。连续无响应达到所选时长后，自动取消分离。",
+            timing_group,
+        )
+        timeout_combo = StyledComboBox(timeout_card)
+        timeout_combo.setObjectName("AiSeparationTimeoutCombo")
+        for minutes in AI_SEPARATION_TIMEOUT_MINUTES:
+            timeout_combo.addItem(_t("{minutes} 分钟", minutes=minutes), userData=minutes)
+        timeout_combo.setCurrentIndex(timeout_combo.findData(self._host.settings.ai_separation_timeout_minutes))
+        timeout_combo.setMinimumWidth(150)
+        self._host.install_single_click_combo_behavior(timeout_combo)
+        add_setting_card_actions(timeout_card, timeout_combo)
+        timing_group.addSettingCard(timeout_card)
+
         from krok_helper.project_folder import current_project_folder
 
         project_folder = current_project_folder()
@@ -1207,7 +1225,7 @@ class SettingsDialogs(QObject):
 
         def _relax_all_setting_cards(available_width: int = 740) -> None:
             for _card in (
-                theme_card, language_card, font_card, publish_module_card, ffmpeg_card, ffmpeg_setup_card,
+                theme_card, language_card, font_card, publish_module_card, ffmpeg_card, ffmpeg_setup_card, timeout_card,
                 import_card, folder_root_card, folder_unify_card, proxy_mode_card, proxy_manual_card, proxy_status_card,
                 auto_update_card, startup_check_card, interval_card, order_card, check_now_card,
                 product_card, github_card, log_card, bundle_card,
@@ -1225,7 +1243,7 @@ class SettingsDialogs(QObject):
             for group in groups:
                 group.adjustSize()
 
-        settings_stack.addWidget(build_settings_tab_page(settings_stack, [tools_group, folder_group, migrate_group]))
+        settings_stack.addWidget(build_settings_tab_page(settings_stack, [tools_group, timing_group, folder_group, migrate_group]))
         settings_stack.addWidget(build_settings_tab_page(settings_stack, [theme_group, modules_group]))
         settings_stack.addWidget(build_settings_tab_page(settings_stack, [proxy_group, update_group]))
         settings_stack.addWidget(build_settings_tab_page(settings_stack, [about_group]))
@@ -1254,6 +1272,7 @@ class SettingsDialogs(QObject):
 
             self._host.set_ffmpeg_dir(ffmpeg_dir)
             self._host.settings.ffmpeg_dir = self._host.ffmpeg_dir_text
+            self._host.settings.ai_separation_timeout_minutes = timeout_combo.currentData()
             project_folder.set_root_dir(folder_root_edit.text().strip())
             project_folder.set_unify_output(folder_unify_switch.isChecked())
             # 写入新选择的界面主题。``UpdaterSettings.save`` 内部
@@ -1273,9 +1292,9 @@ class SettingsDialogs(QObject):
             self._host.sync_lyrics_timing_host_paths()
             update_status.set("设置已保存到本地。")
 
-        groups = (theme_group, modules_group, tools_group, folder_group, migrate_group, proxy_group, update_group, about_group)
+        groups = (theme_group, modules_group, tools_group, timing_group, folder_group, migrate_group, proxy_group, update_group, about_group)
         static_cards = (theme_card, language_card, font_card, publish_module_card, ffmpeg_card, ffmpeg_setup_card, import_card,
-                        folder_root_card, folder_unify_card,
+                        timeout_card, folder_root_card, folder_unify_card,
                         proxy_mode_card, proxy_manual_card, auto_update_card, startup_check_card,
                         interval_card, log_card, bundle_card)
         captions = _DialogTexts(
@@ -1302,6 +1321,10 @@ class SettingsDialogs(QObject):
                         combo.setItemText(i, _t(label))
             with QSignalBlocker(language_combo):
                 language_combo.setCurrentIndex(language_combo.findData(self._host.settings.ui_language))
+            with QSignalBlocker(timeout_combo):
+                timeout_combo.setAccessibleName(timeout_card.titleLabel.text())
+                for i, minutes in enumerate(AI_SEPARATION_TIMEOUT_MINUTES):
+                    timeout_combo.setItemText(i, _t("{minutes} 分钟", minutes=minutes))
             font_combo.retranslate()
             for switch in (updater_enabled_check, startup_check, folder_unify_switch, publish_module_switch):
                 switch.setOnText(_t("开"))

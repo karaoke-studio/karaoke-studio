@@ -527,6 +527,7 @@ class KrokHelperQtApp(QMainWindow):
 
     def sync_lyrics_timing_host_paths(self) -> None:
         self._sync_lyrics_timing_host_paths()
+        self._sync_ai_separation_timeout()
 
     def reload_lyrics_timing_settings(self) -> bool:
         return self._reload_lyrics_timing_settings()
@@ -1151,12 +1152,13 @@ class KrokHelperQtApp(QMainWindow):
         from krok_helper.project_folder import lyrics_timing_dir_provider
         self.lyrics_timing_settings_bridge = lyrics_timing_settings
         self._report_startup(54, "正在初始化 AI 打轴服务")
-        ai_timing_host = self._build_ai_timing_host()
+        self._ai_timing_host = self._build_ai_timing_host()
+        self._sync_ai_separation_timeout()
         self._report_startup(58, "正在加载歌词打轴模块")
         self.lyrics_timing_page = LyricsTimingMainWindow.for_embedding(
             parent=self.page_stack,
             settings_provider=lyrics_timing_settings,
-            ai_timing_host=ai_timing_host,
+            ai_timing_host=self._ai_timing_host,
             host_dir_provider=lyrics_timing_dir_provider,
         )
         self.project_folder.folder_switched.connect(self.lyrics_timing_page.notify_host_dirs_changed)
@@ -2553,6 +2555,15 @@ class KrokHelperQtApp(QMainWindow):
             logging.getLogger(__name__).warning(
                 "处理字幕项目恢复数据失败", exc_info=True
             )
+
+    def _sync_ai_separation_timeout(self) -> None:
+        from strange_uta_game.backend.application.ai_timing import separation
+
+        seconds = self.settings.ai_separation_timeout_minutes * 60
+        if self._ai_timing_host is not None:
+            self._ai_timing_host.stall_timeout_s = seconds
+        # 第 2 步未配置时走内置分离。当前 SUG 只提供进程级的无输出时限。
+        separation._STALL_KILL_S = seconds
 
     def _build_ai_timing_host(self):
         """构建注入 SUG「AI 打轴」的宿主能力（阶段 G 嵌入契约）。

@@ -9,10 +9,12 @@
 
 from __future__ import annotations
 
+import threading
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
-from PyQt6.QtCore import QObject, pyqtSignal
+from PyQt6.QtCore import QObject, QThread, pyqtSignal
 
 from krok_helper.audio_processing.separation.ai_timing_host import (
     AiTimingHostError,
@@ -713,11 +715,89 @@ class TestSeparateVocalHardening:
             host.separate_vocal(media, lambda *a: None, lambda: False)
         assert backend.model_downloads == 1
 
-    def test_stall_watchdog_cancels_task(self, tmp_path, qapp, media):
-        """无任何进展超过看门狗时限：取消任务并给出中文报错。"""
+    def test_cross_thread_progress_and_result_during_blocking_wait(
+        self, tmp_path, qapp, media, monkeypatch
+    ):
+        """模拟 AI 打轴的 QThread 阻塞等待，后端从另一线程报告进度和结果。"""
+        from krok_helper.audio_processing.separation import ai_timing_host
+
         backend = _StubBackend()
         host = self._fast_host(tmp_path, backend)
-        host._STALL_TIMEOUT_S = 0.3
-        with pytest.raises(AiTimingHostError, match="长时间无响应"):
-            host.separate_vocal(media, lambda *a: None, lambda: False)
+        vocal = media.parent / "song_人声.wav"
+        vocal.write_bytes(b"v")
+        now = 0
+        monkeypatch.setattr(ai_timing_host, "time", SimpleNamespace(monotonic=lambda: now))
+        progress = []
+        results = []
+        submitted = threading.Event()
+        checked = threading.Event()
+        stop = threading.Event()
+        backend.on_request = submitted.set
+        original_snapshot = backend.snapshot
+
+        def snapshot():
+            # _fast_host 在每次看门狗检查通过后读取一次快照。
+            if now == 610:
+                checked.set()
+            return original_snapshot()
+
+        backend.snapshot = snapshot
+
+        class TimingWorker(QThread):
+            def run(self):
+                try:
+                    results.append(host.separate_vocal(
+                        media, lambda _, pct, msg: progress.append(pct), stop.is_set
+                    ))
+                except Exception as exc:
+                    results.append(exc)
+
+        worker = TimingWorker()
+        worker.start()
+        try:
+            assert submitted.wait(3)
+            now = 590
+            backend.taskProgressChanged.emit(TaskProgress(processing_done=98, processing_total=100))
+            now = 610
+            assert checked.wait(3)
+            backend.resultReady.emit(_record(TaskType.VOCAL, vocal))
+            assert worker.wait(3000)
+        finally:
+            stop.set()
+            assert worker.wait(3000)
+        assert results == [vocal]
+        assert progress == [98]
+        assert not backend.cancelled
+
+    @pytest.mark.parametrize("minutes", [10, 15, 20])
+    def test_stall_watchdog_cancels_task(self, tmp_path, qapp, media, monkeypatch, minutes):
+        """只有连续无进展超过所选时限才取消，报错使用实际分钟数。"""
+        from krok_helper.audio_processing.separation import ai_timing_host
+        from krok_helper.gui_qt import KrokHelperQtApp
+        from krok_helper.settings import AppSettings
+        from strange_uta_game.backend.application.ai_timing import separation
+
+        backend = _StubBackend()
+        host = self._fast_host(tmp_path, backend)
+        monkeypatch.setattr(separation, "_STALL_KILL_S", 600)
+        app = SimpleNamespace(
+            settings=AppSettings(ai_separation_timeout_minutes=minutes),
+            _ai_timing_host=host,
+        )
+        KrokHelperQtApp._sync_ai_separation_timeout(app)
+        assert separation._STALL_KILL_S == minutes * 60
+        now = 0
+        monkeypatch.setattr(ai_timing_host, "time", SimpleNamespace(monotonic=lambda: now))
+        checks = []
+
+        def tick():
+            nonlocal now
+            if backend.requests:
+                checks.append(now)
+                now = minutes * 60 - 1 if len(checks) == 1 else minutes * 60 + 1
+            return len(checks) > 2
+
+        with pytest.raises(AiTimingHostError, match=f"{minutes} 分钟无进展"):
+            host.separate_vocal(media, lambda *a: None, tick)
+        assert len(checks) == 2
         assert backend.cancelled is True

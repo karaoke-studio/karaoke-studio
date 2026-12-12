@@ -1,5 +1,9 @@
 {
   "Settings": {
+    "AI 打轴": ["AI timing", "AI タイミング"],
+    "人声分离无响应时限": ["Vocal separation inactivity timeout", "ボーカル分離の無応答タイムアウト"],
+    "分离期间每次收到进度或输出都会重新计时。连续无响应达到所选时长后，自动取消分离。": ["Each progress update or output resets the timer. Vocal separation stops automatically if there is no activity for the selected time.", "進捗や出力を受け取るたびにタイマーがリセットされます。指定した時間応答がないと、ボーカル分離を自動的に中止します。"],
+    "{minutes} 分钟": ["{minutes} minutes", "{minutes} 分"],
     "作品文件夹": ["Project folder", "作品フォルダー"],
     "新建位置": ["Location for new folders", "新規作成の場所"],
     "第 1 步「新建」作品文件夹时，在这个目录下建文件夹。": ["Step 1 creates new project folders inside this folder.", "ステップ 1 で作品フォルダーを作成するときは、このフォルダー内に作成します。"],

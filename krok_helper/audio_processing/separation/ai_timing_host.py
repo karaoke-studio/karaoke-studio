@@ -20,6 +20,8 @@ import time
 from pathlib import Path
 from typing import Callable
 
+from PyQt6.QtCore import Qt
+
 from krok_helper.messages import SourceMessage
 from .ui_text import service_error, t
 from krok_helper.audio_processing.separation.backend import SeparationBackend
@@ -96,10 +98,8 @@ class KaraokeAiTimingHost:
         self._session_results: list = []
         self._lock = threading.Lock()
 
-    #: 等待分离结果期间无任何进展（进度/结果/状态信号）的上限：正常
-    #: 静默窗口（模型下载有进度、Runtime 全量校验哈希数 GB）远小于此；
-    #: 超过即视为宿主分离链路僵死，主动取消并报错，不再永久挂起
-    _STALL_TIMEOUT_S = 600.0
+    #: 连续无进展时限（秒），由工作台在启动和保存设置时同步。
+    stall_timeout_s = 600.0
 
     #: 快照轮询周期（每 N 次 0.2s 等待循环读一次快照）
     _SNAPSHOT_POLL_EVERY = 5
@@ -245,7 +245,7 @@ class KaraokeAiTimingHost:
         2026-09 用户反馈「AI 打轴卡在分离」的根因之一）。因此等待
         循环额外轮询快照：进入错误/硬终态立即报错；``MODEL_REQUIRED``
         停车（后端在等页面上点「下载模型」）自动触发一次下载续跑；
-        超过 ``_STALL_TIMEOUT_S`` 无任何进展则看门狗取消并报错。
+        超过 ``stall_timeout_s`` 无任何进展则看门狗取消并报错。
         """
         source = Path(source_path)
         if not source.is_file():
@@ -275,11 +275,11 @@ class KaraokeAiTimingHost:
                 pass
 
         def _on_result(result) -> None:
-            _touch()
             # 并发场景（第 2 步批次在跑）下 resultReady 会带来其他任务
             # 类型的结果——只认人声任务，否则会把伴奏产物当人声返回
             if getattr(result, "task", None) not in (TaskType.VOCAL, None):
                 return
+            _touch()
             outcome["result"] = result
             done.set()
 
@@ -302,14 +302,16 @@ class KaraokeAiTimingHost:
             except Exception:
                 pass
 
-        # 监听当前后端（模式切换后端实例已替换时，以提交时刻的后端为准）
+        # AI 打轴的 QThread 在下方阻塞等待，无法处理排队的 Qt 信号。
+        # 直接在发信线程记录进度和结果，界面更新仍由 SUG 的 progress 信号转发。
+        connections = (
+            (backend.taskProgressChanged, _on_progress),
+            (backend.resultReady, _on_result),
+            (backend.snapshotChanged, _on_snapshot),
+        )
         try:
-            backend.taskProgressChanged.connect(_on_progress)
-            backend.resultReady.connect(_on_result)
-            backend.snapshotChanged.connect(_on_snapshot)
-        except TypeError:
-            pass
-        try:
+            for signal, slot in connections:
+                signal.connect(slot, Qt.ConnectionType.DirectConnection)
             _ailog(f"提交人声分离任务：{source.name}")
             backend.request_task(
                 TaskType.VOCAL,
@@ -328,16 +330,17 @@ class KaraokeAiTimingHost:
                     raise AiTimingHostError(
                         "分离后端已切换，请重新执行 AI 打轴"
                     )
-                if time.monotonic() - last_activity > self._STALL_TIMEOUT_S:
+                timeout_s = self.stall_timeout_s
+                if time.monotonic() - last_activity > timeout_s:
                     _cancel_backend()
                     _ailog(
-                        f"人声分离 {int(self._STALL_TIMEOUT_S)}s 无任何进展，"
+                        f"人声分离 {int(timeout_s)}s 无任何进展，"
                         f"看门狗已取消任务：{source.name}"
                     )
                     raise AiTimingHostError(
                         SourceMessage(
                             "人声分离长时间无响应（{minutes} 分钟无进展），已自动取消。请到第 2 步「音频分离」页检查分离环境与显卡驱动后重试",
-                            minutes=int(self._STALL_TIMEOUT_S // 60),
+                            minutes=int(timeout_s // 60),
                         )
                     )
                 # 按周期读一次快照：捕获「不发结果信号的终态」——信号
@@ -399,11 +402,7 @@ class KaraokeAiTimingHost:
             _ailog(f"人声分离完成但未找到人声 wav（{elapsed:.1f}s）：{source.name}")
             raise AiTimingHostError("分离完成但未找到输出的人声文件")
         finally:
-            for signal, slot in (
-                (backend.taskProgressChanged, _on_progress),
-                (backend.resultReady, _on_result),
-                (backend.snapshotChanged, _on_snapshot),
-            ):
+            for signal, slot in connections:
                 try:
                     signal.disconnect(slot)
                 except (TypeError, RuntimeError):

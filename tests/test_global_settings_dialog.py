@@ -296,6 +296,8 @@ def test_language_switch_preserves_open_settings_drafts_and_scroll(qapp, monkeyp
                      if edit.placeholderText().startswith("http://"))
         proxy.setText("http://手動.example:5432")
         combo = dialog.findChild(settings_page.StyledComboBox, "WorkbenchLanguageCombo")
+        timeout = dialog.findChild(settings_page.StyledComboBox, "AiSeparationTimeoutCombo")
+        timeout.setCurrentIndex(timeout.findData(15))
         font_combo = dialog.findChild(settings_page.ComboBox, "WorkbenchFontCombo")
         assert font_combo.currentData() == missing_family
         assert font_combo.toolTip().startswith(missing_family)
@@ -307,6 +309,10 @@ def test_language_switch_preserves_open_settings_drafts_and_scroll(qapp, monkeyp
             combo.setCurrentIndex(combo.findData(code))
             qapp.processEvents()
             assert combo.currentData() == code
+            assert timeout.currentData() == 15
+            assert timeout.currentText() == localization.tr("Settings", "{minutes} 分钟").format(minutes=15)
+            assert timeout.accessibleName() == localization.tr("Settings", "人声分离无响应时限")
+            assert host.settings.ai_separation_timeout_minutes == 10
             assert font_combo.currentData() == missing_family
             assert font_combo.toolTip() == localization.tr("Settings", "{family}（不可用）").format(family=missing_family)
             assert font_combo.itemText(0) == localization.tr("Settings", "跟随界面语言")
@@ -411,6 +417,26 @@ def test_saved_source_in_update_prompt_syncs_open_settings_page(qapp, monkeypatc
     monkeypatch.setattr(settings_page.ModelessDialog, "exec", change_source_while_page_is_open)
     dialogs.open_global_settings()
     assert UpdaterSettings.load(host.settings).source_order == preferred
+    host.close()
+
+
+def test_ai_separation_timeout_saved_in_minutes(tmp_path, monkeypatch) -> None:
+    from krok_helper.settings import load_app_settings
+
+    monkeypatch.setenv("KARAOKE_STUDIO_SETTINGS_DIR", str(tmp_path))
+    (tmp_path / "settings.json").write_text('{"ai_separation_timeout_minutes": -1}', encoding="utf-8")
+    assert load_app_settings().ai_separation_timeout_minutes == 10
+    app, dialog, host = _open_global_settings_dialog(monkeypatch)
+    combo = dialog.findChild(settings_page.StyledComboBox, "AiSeparationTimeoutCombo")
+    assert combo.currentData() == 10
+    assert [combo.itemData(i) for i in range(combo.count())] == [10, 15, 20]
+    combo.setCurrentIndex(combo.findData(20))
+    next(button for button in dialog.findChildren(settings_page.QPushButton)
+         if button.text() == "保存设置").click()
+    app.processEvents()
+    assert host.settings.ai_separation_timeout_minutes == 20
+    assert load_app_settings().ai_separation_timeout_minutes == 20
+    dialog.close()
     host.close()
 
 
