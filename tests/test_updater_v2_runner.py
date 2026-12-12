@@ -385,7 +385,10 @@ def test_discard_work_tree_is_scoped_and_idempotent(tmp_path):
 
 
 def _fake_hops(count: int) -> list:
-    return [SimpleNamespace(delta=SimpleNamespace(size=100)) for _ in range(count)]
+    return [
+        SimpleNamespace(delta=SimpleNamespace(size=100, asset=f"pack-{index}.zip"))
+        for index in range(count)
+    ]
 
 
 def test_delta_downloads_start_concurrently(monkeypatch):
@@ -409,29 +412,91 @@ def test_delta_downloads_start_concurrently(monkeypatch):
     assert len(started) == len(hops)
 
 
-def test_failed_delta_download_cancels_sibling_downloads(monkeypatch):
-    hops = _fake_hops(3)
-    started = threading.Barrier(len(hops), timeout=10)
-    cancelled: list[bool] = []
+def test_transient_delta_failure_is_retried(monkeypatch):
+    hops = _fake_hops(1)
+    attempts: list[bool] = []
 
     def fake_hop(hop, *, progress_cb, cancel_check=None, **_kwargs):
-        started.wait()
-        if hop is hops[0]:
-            raise runner.V2Abort(runner.RC_V2_DOWNLOAD, "boom")
-        deadline = time.monotonic() + 10
-        while time.monotonic() < deadline and not (cancel_check and cancel_check()):
-            time.sleep(0.01)
-        cancelled.append(bool(cancel_check and cancel_check()))
-        raise runner.V2Abort(runner.RC_V2_DOWNLOAD, "cancelled")
+        attempts.append(cancel_check is not None)
+        if len(attempts) == 1:
+            raise runner.V2Abort(runner.RC_V2_DOWNLOAD, "timeout", retryable=True)
+        progress_cb(100, 100)
+        return Path("pack.zip")
 
     monkeypatch.setattr(runner, "_download_hop", fake_hop)
+    monkeypatch.setattr(runner, "_RETRY_BACKOFF_SECONDS", 0)
+
+    paths = runner._download_hops(
+        hops, args=None, discovery=None, deltas_dir=Path("deltas"), log=logging.getLogger("t")
+    )
+
+    assert len(paths) == 1
+    # One failed concurrent attempt, one successful concurrent retry.
+    assert attempts == [True, True]
+
+
+def test_delta_downloads_fall_back_to_single_thread_after_retries(monkeypatch):
+    hops = _fake_hops(2)
+    concurrent: list[bool] = []
+
+    def fake_hop(hop, *, progress_cb, cancel_check=None, **_kwargs):
+        concurrent.append(cancel_check is not None)
+        if cancel_check is not None:  # every concurrent attempt fails
+            raise runner.V2Abort(runner.RC_V2_DOWNLOAD, "network", retryable=True)
+        progress_cb(100, 100)
+        return Path("pack.zip")
+
+    monkeypatch.setattr(runner, "_download_hop", fake_hop)
+    monkeypatch.setattr(runner, "_RETRY_BACKOFF_SECONDS", 0)
+
+    paths = runner._download_hops(
+        hops, args=None, discovery=None, deltas_dir=Path("deltas"), log=logging.getLogger("t")
+    )
+
+    assert len(paths) == len(hops)
+    assert concurrent.count(True) == len(hops) * (runner.DOWNLOAD_RETRIES + 1)
+    assert concurrent.count(False) == len(hops)
+
+
+def test_delta_download_failure_keeps_the_last_error(monkeypatch):
+    hops = _fake_hops(2)
+    calls: list[bool] = []
+
+    def fake_hop(hop, *, progress_cb, cancel_check=None, **_kwargs):
+        calls.append(cancel_check is not None)
+        raise runner.V2Abort(runner.RC_V2_DOWNLOAD, "offline", retryable=True)
+
+    monkeypatch.setattr(runner, "_download_hop", fake_hop)
+    monkeypatch.setattr(runner, "_RETRY_BACKOFF_SECONDS", 0)
+
+    with pytest.raises(runner.V2Abort) as excinfo:
+        runner._download_hops(
+            hops, args=None, discovery=None, deltas_dir=Path("deltas"), log=logging.getLogger("t")
+        )
+
+    assert "offline" in str(excinfo.value)
+    # Every concurrent attempt, plus one sequential attempt that stops fast.
+    assert len(calls) == len(hops) * (runner.DOWNLOAD_RETRIES + 1) + 1
+
+
+def test_permanent_delta_failure_is_not_retried(monkeypatch):
+    hops = _fake_hops(2)
+    calls: list[bool] = []
+
+    def fake_hop(hop, *, progress_cb, cancel_check=None, **_kwargs):
+        calls.append(cancel_check is not None)
+        raise runner.V2Abort(runner.RC_V2_DOWNLOAD, "asset missing", retryable=False)
+
+    monkeypatch.setattr(runner, "_download_hop", fake_hop)
+    monkeypatch.setattr(runner, "_RETRY_BACKOFF_SECONDS", 0)
 
     with pytest.raises(runner.V2Abort):
         runner._download_hops(
             hops, args=None, discovery=None, deltas_dir=Path("deltas"), log=logging.getLogger("t")
         )
 
-    assert cancelled == [True, True]
+    # A missing asset stays a single concurrent pass: no retries, no sequential.
+    assert len(calls) == len(hops)
 
 
 def test_chain_progress_stays_monotonic_when_a_hop_retries():

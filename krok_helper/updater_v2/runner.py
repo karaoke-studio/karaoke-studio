@@ -10,6 +10,7 @@ from __future__ import annotations
 import logging
 import shutil
 import threading
+import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
@@ -40,6 +41,14 @@ _DISK_HEADROOM = 96 * 1024 * 1024
 #: 30 connections against the release CDN or the user's proxy at once.
 DOWNLOAD_WORKERS = 8
 
+#: Retries for a hop that failed inside the concurrent phase.  Several parallel
+#: connections make a transient network error likely, so the whole hop — source
+#: order included, because this wraps ``download_verified`` rather than
+#: replacing it — is attempted again before parallelism is given up.
+DOWNLOAD_RETRIES = 3
+#: Pause before retry N, multiplied by the attempt number.
+_RETRY_BACKOFF_SECONDS = 1.0
+
 RC_V2_REFUSED = 31
 RC_V2_DOWNLOAD = 32
 RC_V2_PATCH = 33
@@ -58,9 +67,13 @@ _APPLY_UNITS = 1000
 
 
 class V2Abort(RuntimeError):
-    def __init__(self, code: int, message: str):
+    def __init__(self, code: int, message: str, *, retryable: bool = False):
         super().__init__(message)
         self.code = code
+        #: ``True`` when a retry of the whole hop (source list included) could
+        #: help — network jitter, 5xx/429 or a hash mismatch.  A missing asset
+        #: or a rejected request is permanent and is not retried.
+        self.retryable = retryable
 
 
 def _free_bytes(path: Path) -> int:
@@ -131,15 +144,20 @@ def _verify_hop_manifest(
         entry.manifest_asset,
         preferred_source=discovery.source_id,
     )
-    if not download_verified(
+    result = download_verified(
         dest,
         candidates,
         entry.manifest_sha256,
         proxies=proxies_for(str(getattr(args, "proxy_url", "") or "")),
         log=log,
         cancel_check=cancel_check,
-    ):
-        raise V2Abort(RC_V2_DOWNLOAD, f"链上中间清单下载失败：v{hop.to_version}")
+    )
+    if not result:
+        raise V2Abort(
+            RC_V2_DOWNLOAD,
+            f"链上中间清单下载失败：v{hop.to_version}",
+            retryable=bool(getattr(result, "retryable", False)),
+        )
 
 
 def _download_hop(
@@ -167,7 +185,7 @@ def _download_hop(
     # Until a per-hop manifest is materialised, use the target release's own
     # source order only.  The target source is tried first by the caller's
     # existing ordering.
-    if not download_verified(
+    result = download_verified(
         dest,
         candidates,
         delta.sha256,
@@ -176,8 +194,13 @@ def _download_hop(
         expected_size=delta.size,
         progress_cb=progress_cb,
         cancel_check=cancel_check,
-    ):
-        raise V2Abort(RC_V2_DOWNLOAD, f"差分包下载失败：{delta.asset}")
+    )
+    if not result:
+        raise V2Abort(
+            RC_V2_DOWNLOAD,
+            f"差分包下载失败：{delta.asset}",
+            retryable=bool(getattr(result, "retryable", False)),
+        )
     return dest
 
 
@@ -246,52 +269,86 @@ def _download_hops(hops: list[Hop], *, args, discovery: Discovery, deltas_dir: P
     """Download every hop concurrently and return the packs in chain order.
 
     Every hop is submitted as soon as the plan exists, so a multi-version chain
-    keeps the link busy instead of paying one round trip after another.  The
-    apply phase is untouched: it still consumes the packs strictly in chain
+    keeps the link busy instead of paying one round trip after another.  A hop
+    that fails is retried as a whole (source fallback and hash check included),
+    and only after the retries are exhausted is the remaining set downloaded
+    one by one — a single connection is the last resort for a flaky network.
+    The apply phase is untouched: it still consumes the packs strictly in chain
     order after all of them are verified.
     """
     if not hops:
         return []
     progress = _ChainProgress([hop.delta.size for hop in hops], log)
     progress.start()
-    cancel = threading.Event()
-
-    def worker(index: int, hop: Hop) -> Path:
-        def hop_progress(done: int, _total: int, slot: int = index) -> None:
-            progress.advance(slot, done)
-
-        return _download_hop(
-            hop,
-            args=args,
-            discovery=discovery,
-            deltas_dir=deltas_dir,
-            log=log,
-            progress_cb=hop_progress,
-            cancel_check=cancel.is_set,
-        )
-
-    pool = ThreadPoolExecutor(max_workers=min(DOWNLOAD_WORKERS, len(hops)), thread_name_prefix="v2-download")
-    futures = {pool.submit(worker, index, hop): index for index, hop in enumerate(hops)}
     paths: list[Path | None] = [None] * len(hops)
-    try:
-        for future in as_completed(futures):
-            index = futures[future]
-            paths[index] = future.result()
-            progress.advance(index, hops[index].delta.size)
-    except BaseException:
-        # Stop the sibling downloads before the caller falls back to the full
-        # package; ``cancel_check`` aborts each one at the next chunk.
-        cancel.set()
-        for future in futures:
-            future.cancel()
-        pool.shutdown(wait=True, cancel_futures=True)
-        raise
-    pool.shutdown(wait=True)
+    errors: dict[int, str] = {}
+    #: Hops that failed for a reason a retry cannot fix (missing asset, 4xx).
+    permanent: set[int] = set()
+
+    def run_one(index: int, cancel: threading.Event | None) -> None:
+        try:
+            path = _download_hop(
+                hops[index],
+                args=args,
+                discovery=discovery,
+                deltas_dir=deltas_dir,
+                log=log,
+                progress_cb=lambda done, _total, slot=index: progress.advance(slot, done),
+                cancel_check=cancel.is_set if cancel is not None else None,
+            )
+        except V2Abort as exc:
+            errors[index] = str(exc)
+            if not exc.retryable:
+                permanent.add(index)
+            log.warning("[v2] 差分包下载失败（%s）：%s", hops[index].delta.asset, exc)
+            return
+        paths[index] = path
+        progress.advance(index, hops[index].delta.size)
+
+    def run_parallel(indices: list[int]) -> None:
+        cancel = threading.Event()
+        pool = ThreadPoolExecutor(
+            max_workers=min(DOWNLOAD_WORKERS, len(indices)), thread_name_prefix="v2-download"
+        )
+        futures = {pool.submit(run_one, index, cancel): index for index in indices}
+        try:
+            for future in as_completed(futures):
+                future.result()
+        except BaseException:
+            # Only an unexpected failure escapes ``run_one``; stop the sibling
+            # downloads before the caller falls back to the full package.
+            cancel.set()
+            for future in futures:
+                future.cancel()
+            pool.shutdown(wait=True, cancel_futures=True)
+            raise
+        pool.shutdown(wait=True)
+
+    remaining = list(range(len(hops)))
+    for attempt in range(1, DOWNLOAD_RETRIES + 2):
+        remaining = [index for index in remaining if paths[index] is None and index not in permanent]
+        if not remaining:
+            break
+        if attempt > 1:
+            log.info("[v2] 并发下载重试第 %d/%d 次（%d 个差分包）", attempt - 1, DOWNLOAD_RETRIES, len(remaining))
+            time.sleep(_RETRY_BACKOFF_SECONDS * (attempt - 1))
+        run_parallel(remaining)
+
+    retryable_missing = [
+        index for index, path in enumerate(paths) if path is None and index not in permanent
+    ]
+    if retryable_missing:
+        log.warning("[v2] 并发下载重试 %d 次后仍失败，退回单线程逐个下载（%d 个）", DOWNLOAD_RETRIES, len(retryable_missing))
+        for index in retryable_missing:
+            run_one(index, None)
+            if paths[index] is None:
+                break
     missing = [index for index, path in enumerate(paths) if path is None]
     if missing:
         # Never hand a short list to the apply phase: ``zip`` would silently
         # install a prefix of the chain.
-        raise V2Abort(RC_V2_DOWNLOAD, f"差分包下载未完成：{len(missing)}/{len(hops)} 跳")
+        detail = errors.get(missing[0], "")
+        raise V2Abort(RC_V2_DOWNLOAD, f"差分包下载失败：{len(missing)}/{len(hops)} 跳（{detail}）")
     progress.finish()
     return [path for path in paths if path is not None]
 
@@ -445,6 +502,7 @@ __all__ = [
     "APPLY_PROGRESS",
     "INSTALL_STARTED",
     "DOWNLOAD_WORKERS",
+    "DOWNLOAD_RETRIES",
     "RC_V2_REFUSED",
     "RC_V2_DOWNLOAD",
     "RC_V2_PATCH",

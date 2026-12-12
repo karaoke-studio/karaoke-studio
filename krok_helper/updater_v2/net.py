@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import os
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Iterable
 from urllib.parse import quote
@@ -13,6 +14,28 @@ from krok_helper.updater import http_client
 from .hashing import sha256_file
 
 _RELEASE_MARKERS = ("/releases/download/", "/download/")
+
+
+@dataclass(frozen=True)
+class DownloadResult:
+    """Outcome of :func:`download_verified`.
+
+    Truthy only when the asset is on disk and its hash matched.  ``retryable``
+    is advisory: it tells the retry loop whether another pass could plausibly
+    help, without changing the candidate order or the hash checks.
+    """
+
+    ok: bool
+    retryable: bool = False
+    detail: str = ""
+
+    def __bool__(self) -> bool:
+        return self.ok
+
+
+def _is_transient_status(status: int) -> bool:
+    """``status == 0`` means no HTTP response at all (network/proxy error)."""
+    return status == 0 or status in (403, 408, 429) or status >= 500
 
 
 def proxies_for(proxy_url: str) -> dict[str, str] | None:
@@ -101,22 +124,30 @@ def download_verified(
     expected_size: int | None = None,
     progress_cb: Callable[[int, int], None] | None = None,
     cancel_check: Callable[[], bool] | None = None,
-) -> bool:
+) -> DownloadResult:
     """Download ``dest`` from the first candidate whose file hash matches.
 
     ``progress_cb(done, total)`` is forwarded to the HTTP client for callers that
     show download progress (the Updater self-update preflight).
     ``cancel_check`` lets a concurrent chain download stop its siblings when one
     hop already failed and the caller is about to fall back to the full package.
+
+    The result is truthy only on success.  ``retryable`` says whether trying the
+    whole candidate list again could plausibly help: network errors, 5xx,
+    408/429 and hash mismatches are transient, while a missing asset (404) or a
+    rejected request is not — the concurrent retry loop uses this flag so a
+    permanent failure falls back to the full package without wasting passes.
     """
     expected = expected_sha256.lower()
     if dest.is_file():
         if sha256_file(dest) == expected:
             log.info("[v2] 复用已校验文件 %s", dest.name)
-            return True
+            return DownloadResult(True)
         dest.unlink(missing_ok=True)
     dest.parent.mkdir(parents=True, exist_ok=True)
     seen: set[str] = set()
+    retryable = False
+    last_error = ""
     for source_id, url in candidates:
         if url in seen:
             continue
@@ -133,20 +164,26 @@ def download_verified(
             cancel_check=cancel_check,
         )
         if not result.ok:
+            last_error = f"{source_id}: {result.error}"
+            retryable = retryable or _is_transient_status(result.status)
             log.warning("[v2][%s] 下载失败：%s", source_id, result.error)
             temporary.unlink(missing_ok=True)
             continue
         if sha256_file(temporary) != expected:
+            # A truncated/corrupted transfer is worth another pass.
+            retryable = True
+            last_error = f"{source_id}: 哈希不匹配"
             log.warning("[v2][%s] 哈希不匹配，换源重试", source_id)
             temporary.unlink(missing_ok=True)
             continue
         os.replace(temporary, dest)
         log.info("[v2] 已下载 %s（%d 字节）", dest.name, dest.stat().st_size)
-        return True
-    return False
+        return DownloadResult(True)
+    return DownloadResult(False, retryable=retryable, detail=last_error)
 
 
 __all__ = [
+    "DownloadResult",
     "release_prefix",
     "asset_url",
     "candidates_for_asset",
