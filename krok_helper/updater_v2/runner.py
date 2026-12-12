@@ -38,8 +38,10 @@ _DISK_HEADROOM = 96 * 1024 * 1024
 
 #: Concurrent delta downloads.  Chains are short in practice (1–3 hops), so a
 #: long chain is what benefits here; the cap keeps a 30-hop plan from opening
-#: 30 connections against the release CDN or the user's proxy at once.
-DOWNLOAD_WORKERS = 8
+#: 30 connections against the release CDN or the user's proxy at once.  Four
+#: parallel connections already saturate a typical home link and leave the
+#: Updater's own HTTP traffic (manifests, self-update) room to breathe.
+DOWNLOAD_WORKERS = 4
 
 #: Retries for a hop that failed inside the concurrent phase.  Several parallel
 #: connections make a transient network error likely, so the whole hop — source
