@@ -183,7 +183,7 @@ def test_hidden_styles_wait_for_show_and_apply_only_latest_theme(qapp, monkeypat
 
 def test_shell_and_subtitle_container_change_without_replacing_sheets(qapp):
     from PyQt6.QtGui import QColor
-    from PyQt6.QtWidgets import QFrame, QMainWindow, QWidget
+    from PyQt6.QtWidgets import QFrame, QLabel, QLineEdit, QMainWindow, QWidget
     from krok_helper.subtitle_render.frontend.widgets.theme import themed_container
 
     theme = theme_workbench.theme
@@ -192,6 +192,11 @@ def test_shell_and_subtitle_container_change_without_replacing_sheets(qapp):
     root = QWidget()
     root.setObjectName("AppRoot")
     window.setCentralWidget(root)
+    page = QWidget(root)
+    label = QLabel("normal", page)
+    disabled = QLabel("disabled", page)
+    disabled.setEnabled(False)
+    edit = QLineEdit(page)
     card = QFrame(root)
     card.setProperty("cardWidget", True)
     panel = QWidget(root)
@@ -203,6 +208,7 @@ def test_shell_and_subtitle_container_change_without_replacing_sheets(qapp):
 
     prepare()
     theme.changing.connect(prepare)
+    theme_workbench.install_shell_palette()
     shell_qss = theme_workbench.build_shell_qss()
     panel_qss = panel.styleSheet()
     window.setStyleSheet(shell_qss)
@@ -218,11 +224,17 @@ def test_shell_and_subtitle_container_change_without_replacing_sheets(qapp):
             assert window.styleSheet() == shell_qss
             assert panel.styleSheet() == panel_qss
             assert root.palette().window().color() == QColor(p.shell_bg)
+            assert page.palette().window().color() == QColor(p.shell_bg)
+            assert label.palette().windowText().color() == QColor(p.text_primary)
+            assert disabled.palette().windowText().color() == QColor(p.text_disabled)
+            assert edit.palette().base().color() == QColor(p.input_bg)
+            assert edit.palette().text().color() == QColor(p.text_primary)
             assert card.palette().window().color() == QColor(p.card_bg)
             assert panel.palette().window().color() == QColor(p.panel_bg)
     finally:
         theme.changing.disconnect(prepare)
         window.close()
+        theme.set_palette_customizer(None)
         theme.mode = initial
 
 

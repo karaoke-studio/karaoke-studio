@@ -29,6 +29,7 @@ from dataclasses import dataclass
 from typing import Callable
 
 from PyQt6.QtCore import QEvent, QObject, QTimer
+from PyQt6.QtGui import QColor, QPalette
 from PyQt6.QtWidgets import QWidget
 
 from krok_helper import ensure_sug_src_path
@@ -62,6 +63,7 @@ __all__ = [
     "apply_settings_theme",
     "build_app_qss",
     "build_shell_qss",
+    "install_shell_palette",
     "style_lyrics_page",
     "detach_fluent_qss",
     "drop_card_palette",
@@ -127,15 +129,15 @@ def apply_settings_theme(settings: AppSettings) -> None:
 class WorkbenchPalette:
     """工作台专属语义化色板（light/dark 二选一）。
 
-    每次 :func:`palette` 调用都新建实例 —— 不缓存，因 ``theme.is_dark``
-    会随主题切换变化。要节流的话由 caller 在 ``theme.changed`` 回调里
-    取一次后局部用。
+    明暗各一份；每次绘制按主题实时选择，不在控件上缓存上一次的颜色。
 
     与 SUG ``ThemeColors`` 关系：SUG 那套覆盖卡拉 OK 预览 / 波形 / 编辑器
     专属色；这里只覆盖 *工作台外壳层* 的 token（卡片、面板、按钮、表格、
     滚动条、输入框、日志框、品牌色）。两个 palette 共享同一份
     ``theme.is_dark``。
     """
+
+    __slots__ = ("_d",)
 
     def __init__(self, is_dark: bool):
         self._d = is_dark
@@ -189,6 +191,30 @@ class WorkbenchPalette:
     @property
     def panel_border(self) -> str:
         return "#3E3E3E" if self._d else "#E1E7F0"
+
+    @property
+    def step_active_bg(self) -> str:
+        return "#3A2A2C" if self._d else "#FFF6F7"
+
+    @property
+    def step_active_title(self) -> str:
+        return "#FFB3BE" if self._d else "#BC495A"
+
+    @property
+    def step_active_desc(self) -> str:
+        return "#C58A92" if self._d else "#8F5B64"
+
+    @property
+    def step_hover_bg(self) -> str:
+        return "#2A2A2A" if self._d else "#F6F8FB"
+
+    @property
+    def step_number_border(self) -> str:
+        return self.card_border if self._d else "#CBD5E1"
+
+    @property
+    def step_number_text(self) -> str:
+        return self.text_secondary if self._d else self.text_hint
 
     # ── 输入框 ──
     @property
@@ -401,7 +427,7 @@ class WorkbenchPalette:
 
     @property
     def progress_chunk(self) -> str:
-        return "#FF7A8C" if self._d else "#FF5A6F"
+        return self.accent_primary
 
     # ── 滚动条 ──
     @property
@@ -418,9 +444,28 @@ class WorkbenchPalette:
         return "#CCCCCC" if self._d else "#475569"
 
 
+_LIGHT = WorkbenchPalette(False)
+_DARK = WorkbenchPalette(True)
+
+
 def palette() -> WorkbenchPalette:
-    """返回当前主题对应的工作台 palette（每次新建，不缓存）。"""
-    return WorkbenchPalette(theme.is_dark)
+    return _DARK if theme.is_dark else _LIGHT
+
+
+def _set_shell_roles(qt: QPalette, dark: bool) -> None:
+    p = _DARK if dark else _LIGHT
+    role = QPalette.ColorRole
+    qt.setColor(role.Window, QColor(p.shell_bg))
+    qt.setColor(role.WindowText, QColor(p.text_primary))
+    qt.setColor(role.Base, QColor(p.input_bg))
+    qt.setColor(role.Text, QColor(p.text_primary))
+    qt.setColor(role.Accent, QColor(p.accent_primary))
+    for disabled in (role.WindowText, role.Text, role.ButtonText):
+        qt.setColor(QPalette.ColorGroup.Disabled, disabled, QColor(p.text_disabled))
+
+
+def install_shell_palette() -> None:
+    theme.set_palette_customizer(_set_shell_roles)
 
 
 # ════════════════════════════════════════════════════════════════════════
@@ -439,8 +484,8 @@ def themed_container(widget, rules: Callable[[str, WorkbenchPalette], str]) -> N
     binding.sync()
     theme.changing.connect(binding.sync)
     widget.setStyleSheet(
-        rules("", WorkbenchPalette(False))
-        + rules('[containerDark="true"]', WorkbenchPalette(True))
+        rules("", _LIGHT)
+        + rules('[containerDark="true"]', _DARK)
     )
 
 
@@ -585,8 +630,6 @@ def _scope_qss(qss: str, root: str) -> str:
     def scoped(match: re.Match) -> str:
         selectors = [s.strip() for s in match[1].split(",")]
         rules = [f"{root} {s}" for s in selectors]
-        if "QMainWindow" in selectors:
-            rules.append(root)
         return ", ".join(rules) + " {"
 
     return re.sub(r"(?m)^ +([^{}\n]+)\{", scoped, qss)
@@ -594,14 +637,28 @@ def _scope_qss(qss: str, root: str) -> str:
 
 def build_shell_qss() -> str:
     """静态规则只装一次。明暗切换只改外壳属性，由 SUG 按可见性刷新。"""
-    dark = _scope_qss(_app_qss(WorkbenchPalette(True)), 'QMainWindow[workbenchDark="true"]')
-    return _STATIC_QSS + _app_qss(WorkbenchPalette(False)) + dark
+    dark = _scope_qss(_app_qss(_DARK), 'QMainWindow[workbenchDark="true"]')
+    return _STATIC_QSS + _app_qss(_LIGHT) + dark
 
 
 def build_app_qss() -> str:
     """当前配色的独立样式表，供单独使用的窗口使用。"""
     p = palette()
-    return _STATIC_QSS + _app_qss(p) + _lyrics_qss(p)
+    # Independent windows may run without the workbench's application palette.
+    colors = f"""
+        QMainWindow, QWidget#AppRoot, QWidget#LyricsPage {{
+            background: {p.shell_bg};
+            color: {p.text_primary};
+        }}
+        QRadioButton:disabled, QCheckBox:disabled, QLabel:disabled {{
+            color: {p.text_disabled};
+        }}
+        QLineEdit, QComboBox, QDoubleSpinBox {{
+            background: {p.input_bg};
+            color: {p.text_primary};
+        }}
+    """
+    return _STATIC_QSS + colors + _app_qss(p) + _lyrics_qss(p)
 
 
 def style_lyrics_page(page: QWidget) -> None:
@@ -614,8 +671,14 @@ def style_lyrics_page(page: QWidget) -> None:
 
 
 _STATIC_QSS = """
-        QLabel, BodyLabel, CaptionLabel {
-            background: transparent;
+        QMainWindow, QWidget#AppRoot {
+            font-size: 10.5pt;
+        }
+        QLineEdit, QComboBox, QDoubleSpinBox {
+            padding: 8px 10px;
+            border-radius: 12px;
+        }
+        SubtitleLabel#GlobalSettingsTitle {
             font-weight: 400;
         }
         StrongBodyLabel {
@@ -676,11 +739,6 @@ _STATIC_QSS = """
 
 def _app_qss(p: WorkbenchPalette) -> str:
     return f"""
-        QMainWindow, QWidget#AppRoot {{
-            background: {p.shell_bg};
-            color: {p.text_primary};
-            font-size: 10.5pt;
-        }}
         QFrame[cardWidget="true"] {{
             background: {p.card_bg};
             border: 1px solid {p.card_border};
@@ -695,18 +753,6 @@ def _app_qss(p: WorkbenchPalette) -> str:
             background: {p.panel_bg};
             border: 1px solid {p.panel_border};
             border-radius: 8px;
-        }}
-        QWidget#LyricsPage {{
-            background: {p.shell_bg};
-        }}
-        QLabel#AppTitle {{
-            color: {p.title_text};
-            font-size: 18pt;
-            font-weight: 700;
-        }}
-        QLabel#AppSubtitle {{
-            color: {p.subtitle_text};
-            font-size: 10.5pt;
         }}
         ToolButton#AlignMaterialSettingsButton:hover {{
             background: {p.secondary_button_hover_bg};
@@ -760,15 +806,8 @@ def _app_qss(p: WorkbenchPalette) -> str:
             background: {p.progress_chunk};
             border-radius: 5px;
         }}
-        QRadioButton:disabled, QCheckBox:disabled, QLabel:disabled {{
-            color: {p.text_disabled};
-        }}
         QLineEdit, QComboBox, QDoubleSpinBox {{
-            background: {p.input_bg};
             border: 1px solid {p.input_border};
-            padding: 8px 10px;
-            border-radius: 12px;
-            color: {p.text_primary};
         }}
         QScrollBar::handle:vertical {{
             background: {p.scrollbar_handle};

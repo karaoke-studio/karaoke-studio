@@ -10,6 +10,9 @@
 
 from __future__ import annotations
 
+from threading import Event, get_ident
+
+import pytest
 from PyQt6.QtCore import QObject
 from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QApplication, QWidget
@@ -96,7 +99,10 @@ def test_choosing_a_theme_actually_switches_it(monkeypatch) -> None:
             if c.count() == 3 and c.itemText(0) == "跟随系统"
         )
 
+        combo.setCurrentIndex(1)
         combo.setCurrentIndex(2)  # 深色
+        assert host.settings.ui_theme == "dark"
+        assert not saved
         # 预览是防抖的，得真的等，光转事件循环不行。
         for _ in range(40):
             if fake_theme.mode is ThemeMode.DARK:
@@ -105,9 +111,150 @@ def test_choosing_a_theme_actually_switches_it(monkeypatch) -> None:
 
         assert fake_theme.mode is ThemeMode.DARK, "选了深色但没推给主题 —— 预览回调多半炸在信号槽里"
         assert host.settings.ui_theme == "dark"
+        _wait_for(lambda: dialogs._theme_saves._pending is None)
         assert saved == [("ui_theme", "dark")]
     finally:
         for dialog in built:
             dialog.close()
         host.close()
         host.deleteLater()
+
+
+def _wait_for(condition):
+    for _ in range(200):
+        if condition():
+            return
+        QTest.qWait(10)
+    pytest.fail("theme write did not settle")
+
+
+@pytest.fixture
+def dialogs(qapp):
+    host = _Host()
+    owner = SettingsDialogs(host=host, parent=host)
+    yield owner
+    owner.flush_theme_save()
+    host.deleteLater()
+
+
+def test_debounce_saves_only_last_choice_on_worker(dialogs, monkeypatch):
+    from krok_helper.global_settings import page
+
+    writes = []
+    monkeypatch.setattr(page, "write_app_settings_namespace",
+                        lambda key, value: writes.append((key, value, get_ident())))
+    for value in ("light", "dark", "auto", "dark"):
+        dialogs._theme_saves.request(value)
+        QTest.qWait(35)
+    assert not writes
+    _wait_for(lambda: dialogs._theme_saves._pending is None)
+    assert len(writes) == 1
+    assert writes[0][:2] == ("ui_theme", "dark")
+    assert writes[0][2] != get_ident()
+
+
+def test_new_choice_while_write_in_progress_survives_shutdown(dialogs, monkeypatch):
+    from krok_helper.global_settings import page
+
+    writes = []
+    started, release = Event(), Event()
+
+    def write(key, value):
+        if not writes:
+            started.set()
+            assert release.wait(3)
+        writes.append(value)
+
+    monkeypatch.setattr(page, "write_app_settings_namespace", write)
+    dialogs._theme_saves.request("dark")
+    try:
+        _wait_for(started.is_set)
+        dialogs._theme_saves.request("light")
+        assert dialogs._host.settings.ui_theme == "light"
+        assert not writes
+    finally:
+        release.set()
+    dialogs.flush_theme_save()
+    QTest.qWait(50)
+    dialogs.flush_theme_save()
+    assert writes == ["dark", "light"]
+
+
+def test_theme_write_preserves_concurrent_namespace_and_external_edits(dialogs):
+    from krok_helper import settings
+
+    dialogs._host.settings = settings.load_app_settings()
+    with settings.settings_io_transaction():
+        dialogs._theme_saves.request("dark")
+        _wait_for(lambda: dialogs._theme_saves._worker is not None)
+        settings.write_app_settings_namespace("subtitle_render", {"recent_colors": ["#123456"]})
+    _wait_for(lambda: dialogs._theme_saves._pending is None)
+    latest = settings.load_app_settings()
+    assert latest.ui_theme == "dark"
+    assert latest.subtitle_render["recent_colors"] == ["#123456"]
+    settings.write_app_settings_namespace("ui_theme", "light")
+    settings.save_app_settings(dialogs._host.settings)
+    assert settings.load_app_settings().ui_theme == "light"
+
+
+def test_failed_write_retried_on_exit(dialogs, monkeypatch):
+    from krok_helper.global_settings import page
+
+    attempts = []
+
+    def write(key, value):
+        attempts.append(value)
+        if len(attempts) == 1:
+            raise OSError("busy")
+
+    monkeypatch.setattr(page, "write_app_settings_namespace", write)
+    dialogs._theme_saves.request("dark")
+    _wait_for(lambda: attempts and dialogs._theme_saves._worker is None)
+    dialogs.flush_theme_save()
+    assert attempts == ["dark", "dark"]
+    assert dialogs._theme_saves._pending is None
+
+
+def test_write_during_another_save_replays_latest_after_debounce(dialogs, monkeypatch):
+    from krok_helper.global_settings import page
+
+    started, release = Event(), Event()
+    writes = []
+
+    def write(key, value):
+        writes.append(value)
+        if value == "dark":
+            started.set()
+            assert release.wait(3)
+
+    monkeypatch.setattr(page, "write_app_settings_namespace", write)
+    queue = dialogs._theme_saves
+    queue.request("dark")
+    try:
+        _wait_for(started.is_set)
+        queue.request("auto")
+        queue.request("light")
+        _wait_for(lambda: not queue._timer.isActive())
+        assert writes == ["dark"]
+    finally:
+        release.set()
+    _wait_for(lambda: queue._pending is None)
+    assert writes == ["dark", "light"]
+
+
+def test_update_exit_flushes_choice_before_preview_timer(dialogs, monkeypatch):
+    from types import SimpleNamespace
+    from krok_helper.global_settings import page
+    from krok_helper.gui_qt import KrokHelperQtApp
+
+    calls = []
+    monkeypatch.setattr(page, "write_app_settings_namespace", lambda key, value: calls.append(value))
+    host = SimpleNamespace(
+        _settings_dialogs=dialogs,
+        _shutdown_audio_separation=lambda **_: True,
+        _save_all_settings=lambda: calls.append("settings"),
+    )
+    dialogs._theme_saves.request("dark")
+    KrokHelperQtApp._prepare_force_quit_for_update(host)
+    dialogs.flush_theme_save()
+    assert calls == ["dark", "settings"]

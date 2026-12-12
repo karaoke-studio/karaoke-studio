@@ -109,3 +109,32 @@ def test_hidden_step_drops_out_with_its_separator(qapp):
     # Hiding a step in the middle keeps exactly one separator between its neighbours.
     bar.setStepVisible(WORKFLOW_HIRES_MIX, False)
     assert bar._separators[middle].isHidden() and not bar._separators[middle - 1].isHidden()
+
+
+def test_workflow_steps_use_live_colors_without_replacing_styles(qapp):
+    from PyQt6.QtGui import QColor
+    from krok_helper.theme_workbench import ThemeMode, palette, theme
+
+    initial = theme.mode
+    bar = WorkflowStepper(WORKFLOW_STEPS)
+    bar.resize(1100, 60)
+    bar.show()
+    try:
+        for compact, mode in ((True, ThemeMode.DARK), (False, ThemeMode.LIGHT)):
+            bar.setCompact(compact)
+            theme.mode = mode
+            bar.setCurrentIndex(1)
+            qapp.processEvents()
+            p = palette()
+            idle, active = bar._items[:2]
+            assert active.title_label.palette().windowText().color() == QColor(p.step_active_title)
+            assert active.title_label.font().pixelSize() == (13 if compact else 14)
+            assert idle.title_label.palette().windowText().color() == QColor(p.text_primary)
+            assert bar._separators[0].palette().windowText().color() == QColor(p.text_disabled)
+            assert not active.styleSheet()
+            assert not bar._separators[0].styleSheet()
+            assert not bar._underline.styleSheet()
+    finally:
+        bar.close()
+        bar.deleteLater()
+        theme.mode = initial

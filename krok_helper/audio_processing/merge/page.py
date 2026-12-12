@@ -22,7 +22,7 @@ from typing import Protocol, runtime_checkable
 
 from krok_helper.app_paths import temp_dir
 
-from PyQt6.QtCore import QRectF, Qt, QUrl, pyqtSignal
+from PyQt6.QtCore import QPoint, QRect, QRectF, QSize, Qt, QUrl, pyqtSignal
 from PyQt6.QtGui import QColor, QPainter
 from PyQt6.QtWidgets import (
     QFileDialog,
@@ -32,6 +32,7 @@ from PyQt6.QtWidgets import (
     QLabel,
     QPlainTextEdit,
     QSizePolicy,
+    QToolButton,
     QVBoxLayout,
     QWidget,
 )
@@ -475,27 +476,47 @@ class _MergeDropZone(QFrame):
         return matched
 
 
-def _clip_button_qss(selector: str, palette) -> str:
-    # Keep the Fluent icon painting and button events. All clip actions share
-    # one sheet instead of loading the entire Fluent button sheet per action.
-    base = f"#MergeClipList{selector} ToolButton"
-    if palette.is_dark:
-        fill, hover, pressed = "255,255,255,0.0605", "255,255,255,0.0837", "255,255,255,0.0326"
-        border, edge, shadow = "255,255,255,0.053", "top", "255,255,255,0.08"
-    else:
-        fill, hover, pressed = "255,255,255,0.7", "249,249,249,0.5", "249,249,249,0.3"
-        border, edge, shadow = "0,0,0,0.073", "bottom", "0,0,0,0.183"
-    return f"""
-        {base} {{
-            background: rgba({fill}); border: 1px solid rgba({border});
-            border-{edge}: 1px solid rgba({shadow}); border-radius: 5px;
-            padding: 5px 9px 6px 8px; outline: none;
-        }}
-        {base}:hover {{ background: rgba({hover}); }}
-        {base}:pressed, {base}:disabled {{
-            background: rgba({pressed}); border: 1px solid rgba({border});
-        }}
-    """
+class _ClipAction(QToolButton):
+    """Keep native button behavior and Fluent icons without per-action QSS."""
+
+    def __init__(self, icon: FIF, button_size: QSize, parent: QWidget) -> None:
+        super().__init__(parent)
+        self.setIcon(icon.qicon())
+        self.setIconSize(QSize(16, 16))
+        self.setFixedSize(button_size)
+        self.setAttribute(Qt.WidgetAttribute.WA_Hover)
+
+    def sizeHint(self) -> QSize:  # noqa: N802
+        return self.size()
+
+    def paintEvent(self, event) -> None:  # noqa: N802
+        dark = _palette().is_dark
+        muted = self.isDown() or not self.isEnabled()
+        # Same resting, hover and pressed fills as the adjacent Fluent controls.
+        if dark:
+            alpha = 8 if muted else (21 if self.underMouse() else 15)
+            fill = QColor(255, 255, 255, alpha)
+            edge = QColor(255, 255, 255, 14)
+        else:
+            fill = QColor(255, 255, 255, 178)
+            if muted or self.underMouse():
+                fill = QColor(249, 249, 249, 76 if muted else 128)
+            edge = QColor(0, 0, 0, 19)
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.setBrush(fill)
+        painter.setPen(edge)
+        rect = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
+        painter.drawRoundedRect(rect, 5, 5)
+        if not muted:
+            y = rect.top() if dark else rect.bottom()
+            painter.setPen(QColor(255, 255, 255, 7) if dark else QColor(0, 0, 0, 30))
+            painter.drawLine(5, int(y), self.width() - 5, int(y))
+        if muted:
+            painter.setOpacity(0.63 if self.isEnabled() else 0.43)
+        icon_rect = QRect(QPoint(), self.iconSize())
+        icon_rect.moveCenter(self.rect().center())
+        self.icon().paint(painter, icon_rect)
 
 
 class _ClipRow(QFrame):
@@ -515,7 +536,7 @@ class _ClipRow(QFrame):
         "手动裁剪": "#c07f1a",
     }
 
-    def __init__(self, clip: MergeClip, parent: QWidget | None = None) -> None:
+    def __init__(self, clip: MergeClip, parent: QWidget, button_size: QSize) -> None:
         super().__init__(parent)
         self.clip = clip
         self.setObjectName("MergeClipRow")
@@ -545,27 +566,24 @@ class _ClipRow(QFrame):
         self._status_label = CaptionLabel("未分析", self)
         layout.addWidget(self._status_label, 0, Qt.AlignmentFlag.AlignVCenter)
 
-        self._play_button = ToolButton(FIF.PLAY, self)
+        self._play_button = _ClipAction(FIF.PLAY, button_size, self)
         bind_text(self._play_button.setToolTip, "Merge", "试听")
         self._play_button.clicked.connect(self.playRequested.emit)
         layout.addWidget(self._play_button)
-        self._up_button = ToolButton(FIF.CARE_UP_SOLID, self)
+        self._up_button = _ClipAction(FIF.CARE_UP_SOLID, button_size, self)
         bind_text(self._up_button.setToolTip, "Merge", "上移")
         self._up_button.clicked.connect(self.moveUpRequested.emit)
         layout.addWidget(self._up_button)
-        self._down_button = ToolButton(FIF.CARE_DOWN_SOLID, self)
+        self._down_button = _ClipAction(FIF.CARE_DOWN_SOLID, button_size, self)
         bind_text(self._down_button.setToolTip, "Merge", "下移")
         self._down_button.clicked.connect(self.moveDownRequested.emit)
         layout.addWidget(self._down_button)
-        self._remove_button = ToolButton(FIF.DELETE, self)
+        self._remove_button = _ClipAction(FIF.DELETE, button_size, self)
         bind_text(self._remove_button.setToolTip, "Merge", "移除")
         self._remove_button.clicked.connect(self.removeRequested.emit)
         layout.addWidget(self._remove_button)
 
-        buttons = (self._play_button, self._up_button, self._down_button, self._remove_button)
-        detach_fluent_qss(self._status_label, *buttons)
-        for button in buttons:
-            button.setStyleSheet("")
+        detach_fluent_qss(self._status_label)
         self.refresh()
 
     def set_index(self, index: int, total: int) -> None:
@@ -588,7 +606,7 @@ class _ClipRow(QFrame):
         if playing == self._playing:
             return
         self._playing = playing
-        self._play_button.setIcon(FIF.PAUSE if playing else FIF.PLAY)
+        self._play_button.setIcon((FIF.PAUSE if playing else FIF.PLAY).qicon())
 
     def refresh(self) -> None:
         status = self.clip.status_text()
@@ -748,10 +766,10 @@ class MergePage(QWidget):
         layout = card.createVBoxLayout()
 
         header = _card_header("音频素材", FIF.MUSIC, COLOR_SPLICE, card)
-        add_button = ToolButton(FIF.ADD, card)
-        bind_text(add_button.setToolTip, "Merge", "添加文件")
-        add_button.clicked.connect(self._browse_files)
-        header.addWidget(add_button)
+        self._add_clip_button = ToolButton(FIF.ADD, card)
+        bind_text(self._add_clip_button.setToolTip, "Merge", "添加文件")
+        self._add_clip_button.clicked.connect(self._browse_files)
+        header.addWidget(self._add_clip_button)
         layout.addLayout(header)
 
         self._drop_zone = _MergeDropZone(card)
@@ -759,11 +777,8 @@ class MergePage(QWidget):
         self._drop_zone.filesDropped.connect(self._on_files_dropped)
         layout.addWidget(self._drop_zone)
 
-        from krok_helper.theme_workbench import themed_container
-
         clip_list = QWidget(card)
         clip_list.setObjectName("MergeClipList")
-        themed_container(clip_list, _clip_button_qss)
         self._clip_rows_layout = QVBoxLayout(clip_list)
         self._clip_rows_layout.setContentsMargins(0, 0, 0, 0)
         self._clip_rows_layout.setSpacing(6)
@@ -1153,8 +1168,9 @@ class MergePage(QWidget):
             self._empty_hint = bound_widget(CaptionLabel("拖入多条音频后自动分析静音并生成波形。", self), "Merge")
             self._clip_rows_layout.addWidget(self._empty_hint)
             return
+        button_size = self._add_clip_button.sizeHint()
         for index, clip in enumerate(self._clips):
-            row = _ClipRow(clip, self._clip_rows_layout.parentWidget())
+            row = _ClipRow(clip, self._clip_rows_layout.parentWidget(), button_size)
             row.set_index(index, len(self._clips))
             row.set_selected(index == self._selected_index)
             row.set_playing(self._playing_clip is clip)

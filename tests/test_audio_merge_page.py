@@ -144,13 +144,15 @@ class TestMergePageBasics:
         row.set_playing(True)
         page._trim_start_edit.setText("1:23")
         original = theme.mode
+        before = row._play_button.grab().toImage()
         try:
             theme.mode = ThemeMode.LIGHT if theme.is_dark else ThemeMode.DARK
             QTest.qWait(80)
             assert page._clip_rows[0] is row
             assert row._playing and row._selected
             assert page._trim_start_edit.text() == "1:23"
-            assert row.parentWidget().property("containerDark") == theme.is_dark
+            assert row._play_button.grab().toImage() != before
+            assert not row._play_button.styleSheet()
             assert not row._up_button.isEnabled()
             assert row._play_button.sizeHint() == ToolButton(FluentIcon.PLAY, page).sizeHint()
             assert row._STATUS_COLORS[row.clip.status_text()] in row._status_label.styleSheet()

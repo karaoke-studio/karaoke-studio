@@ -15,7 +15,7 @@ import math
 from pathlib import Path
 from typing import Protocol, runtime_checkable
 
-from PyQt6.QtCore import QEvent, QObject, QSignalBlocker, QTimer, QUrl, Qt, pyqtSignal
+from PyQt6.QtCore import QEvent, QObject, QSignalBlocker, QThread, QTimer, QUrl, Qt, pyqtSignal
 from PyQt6.QtGui import QDesktopServices, QFontDatabase, QIcon, QTextDocument
 from PyQt6.QtWidgets import (
     QApplication,
@@ -352,6 +352,87 @@ class _InterfaceFontCombo(ComboBox):
             self.setText(self.currentText())
 
 
+class _ThemeWrite(QThread):
+    """Only an immutable theme key crosses into the settings I/O thread."""
+
+    def __init__(self, value: str) -> None:
+        super().__init__(QApplication.instance())
+        self.value = value
+        self.saved = False
+
+    def run(self) -> None:
+        try:
+            # The namespace writer locks the entire read/merge/atomic replace.
+            write_app_settings_namespace("ui_theme", self.value)
+            self.saved = True
+        except Exception:
+            logging.getLogger(__name__).warning("保存界面主题设置失败", exc_info=True)
+
+
+class _ThemeSaveQueue(QObject):
+    """One in-flight write and one latest choice, owned by the workbench."""
+
+    def __init__(self, host: SettingsHost, parent: QObject) -> None:
+        super().__init__(parent)
+        self._host = host
+        self._pending: str | None = None
+        self._worker: _ThemeWrite | None = None
+        self._timer = QTimer(self)
+        self._timer.setSingleShot(True)
+        self._timer.setInterval(300)
+        self._timer.timeout.connect(self._start)
+        QApplication.instance().aboutToQuit.connect(self.flush)
+
+    def request(self, value: str) -> None:
+        if value != self._host.settings.ui_theme:
+            self._host.settings.ui_theme = value
+            self._pending = value
+            self._timer.start()
+
+    def _start(self) -> None:
+        if self._worker is not None or self._pending is None:
+            return
+        task = self._worker = _ThemeWrite(self._pending)
+        task.finished.connect(self._finished)
+        task.finished.connect(task.deleteLater)
+        task.start()
+
+    def _finished(self) -> None:
+        task = self._worker
+        if task is None or task is not self.sender():
+            return  # Already drained on shutdown.
+        self._worker = None
+        if task.value == self._pending:
+            if task.saved:
+                self._mark_saved()
+        elif not self._timer.isActive():
+            # Another choice outlasted its debounce while the disk was busy.
+            self._start()
+
+    def _mark_saved(self) -> None:
+        self._timer.stop()
+        if self._host.settings.ui_theme == self._pending:
+            sync_baseline_field(self._host.settings, "ui_theme")
+        self._pending = None
+
+    def flush(self) -> None:
+        """Drain before Qt stops delivering timers and queued finished signals."""
+        self._timer.stop()
+        task = self._worker
+        if task is not None:
+            task.wait()
+            self._worker = None
+            if task.saved and task.value == self._pending:
+                self._mark_saved()
+        if self._pending is not None:
+            try:
+                write_app_settings_namespace("ui_theme", self._pending)
+            except Exception:
+                logging.getLogger(__name__).warning("退出前保存界面主题设置失败", exc_info=True)
+            else:
+                self._mark_saved()
+
+
 class SettingsDialogs(QObject):
     """按需搭建并弹出两个设置对话框。
 
@@ -371,6 +452,7 @@ class SettingsDialogs(QObject):
     def __init__(self, *, host: SettingsHost, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self._host = host
+        self._theme_saves = _ThemeSaveQueue(host, self)
         #: 对话框的父窗口，只用于定位与继承图标 —— 和 ``host`` 分开传，
         #: 这样 ``SettingsHost`` 不必顺带要求"你还得是个 QWidget"。
         self._parent = parent
@@ -383,6 +465,9 @@ class SettingsDialogs(QObject):
             directory=lambda: self._host.ffmpeg_dir_text,
             apply_directory=self._apply_media_tools_directory,
         )
+
+    def flush_theme_save(self) -> None:
+        self._theme_saves.flush()
 
     def _apply_media_tools_directory(self, path: Path) -> None:
         previous = self._host.settings.ffmpeg_dir
@@ -694,6 +779,7 @@ class SettingsDialogs(QObject):
         header_layout.setSpacing(10)
 
         heading = SubtitleLabel("全局设置", dialog)
+        heading.setObjectName("GlobalSettingsTitle")
         save_button = PrimaryPushButton(FIF.SAVE, "保存设置", dialog)
         close_button = QPushButton("关闭", dialog)
         close_button.clicked.connect(dialog.close)
@@ -753,24 +839,13 @@ class SettingsDialogs(QObject):
                 _T_DARK: WBThemeMode.DARK,
             }.get(value, WBThemeMode.AUTO)
 
-        _pending_theme_value: list[str] = [_initial_theme]
-
         def _apply_theme_combo_preview() -> None:
-            value = _pending_theme_value[0]
-            if self._host.settings.ui_theme != value:
-                self._host.settings.ui_theme = value
-                try:
-                    write_app_settings_namespace("ui_theme", value)
-                    sync_baseline_field(self._host.settings, "ui_theme")
-                except Exception:
-                    import logging
-                    logging.getLogger(__name__).warning("保存界面主题设置失败", exc_info=True)
-            target = _theme_mode_for_value(value)
+            target = _theme_mode_for_value(self._host.settings.ui_theme)
             if wb_theme.mode != target:
                 wb_theme.mode = target
 
         def _on_theme_combo_changed(_idx: int) -> None:
-            _pending_theme_value[0] = _selected_theme_value()
+            self._theme_saves.request(_selected_theme_value())
             from krok_helper.theme_workbench import schedule_theme_refresh
             schedule_theme_refresh(
                 self,
@@ -1301,12 +1376,6 @@ class SettingsDialogs(QObject):
             self._host.settings.ai_separation_timeout_minutes = timeout_combo.currentData()
             project_folder.set_root_dir(folder_root_edit.text().strip())
             project_folder.set_unify_output(folder_unify_switch.isChecked())
-            # 写入新选择的界面主题。``UpdaterSettings.save`` 内部
-            # 会调 ``save_app_settings(self._host.settings)``，连同 ``ui_theme``
-            # 一起持久化。这里只需更新 in-memory 字段即可。
-            _selected_idx = theme_combo.currentIndex()
-            if 0 <= _selected_idx < len(_theme_options):
-                self._host.settings.ui_theme = _theme_options[_selected_idx][1]
             updated = UpdaterSettings.load(self._host.settings)
             updated.enabled = updater_enabled_check.isChecked()
             updated.check_on_startup = startup_check.isChecked()

@@ -1341,8 +1341,11 @@ class VideoDownloadPage(QWidget):
             ))
 
     def _build_video_empty_state(self, parent: QWidget) -> QWidget:
+        from krok_helper.theme_workbench import themed_container
+
         empty = QWidget(parent)
-        empty.setStyleSheet("background: transparent; border: 0;")
+        empty.setObjectName("VideoEmpty")
+        themed_container(empty, self._empty_state_qss)
         layout = QVBoxLayout(empty)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(8)
@@ -1351,20 +1354,30 @@ class VideoDownloadPage(QWidget):
         icon = QLabel("↓")
         icon.setFixedSize(96, 96)
         icon.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        icon.setStyleSheet(
-            "background: #f8fafc; border: 1px solid #e5e7eb; border-radius: 48px; color: #cbd5e1; font-size: 34pt;"
-        )
-        title = _caption(BodyLabel("输入链接或 BV 号并点击解析"))
+        icon.setObjectName("EmptyIcon")
+        title = _caption(QLabel("输入链接或 BV 号并点击解析"))
+        title.setObjectName("EmptyTitle")
         title.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        title.setStyleSheet("color: #334155; font-size: 13pt; font-weight: 700;")
-        hint = _caption(CaptionLabel("解析后将在这里显示视频信息与每个视频独立的下载设置"))
+        hint = _caption(QLabel("解析后将在这里显示视频信息与每个视频独立的下载设置"))
+        hint.setObjectName("EmptyHint")
         hint.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        hint.setStyleSheet("color: #64748b;")
         layout.addWidget(icon, 0, Qt.AlignmentFlag.AlignHCenter)
         layout.addWidget(title)
         layout.addWidget(hint)
         layout.addStretch(1)
         return empty
+
+    @staticmethod
+    def _empty_state_qss(selector: str, p) -> str:
+        scope = f"#VideoEmpty{selector}"
+        return f"""
+            {scope} #EmptyIcon {{
+                background: {p.table_row_hover}; border: 1px solid {p.panel_border};
+                border-radius: 48px; color: {p.text_disabled}; font-size: 34pt;
+            }}
+            {scope} #EmptyTitle {{ color: {p.secondary_button_text}; font-size: 13pt; font-weight: 700; }}
+            {scope} #EmptyHint {{ color: {p.text_hint}; font-size: 12px; }}
+        """
 
     def _build_task_switch_row(self, parent: QWidget) -> QWidget:
         """「← 第 N 个：标题 ▾ / 总数 →」那一行。
@@ -1560,9 +1573,9 @@ class VideoDownloadPage(QWidget):
 
         self.account_segment_row = QWidget(account_card)
         self.account_segment_row.setObjectName("AccountSegmentRow")
-        from krok_helper.theme_workbench import palette as _wb_pal, theme as _wb_theme, themed as _wb_th
+        from krok_helper.theme_workbench import themed_container
 
-        _wb_th(self.account_segment_row, lambda: self._account_segment_row_qss(_wb_pal()))
+        themed_container(self.account_segment_row, self._account_segment_row_qss)
         segment_layout = QHBoxLayout(self.account_segment_row)
         segment_layout.setContentsMargins(0, 0, 0, 0)
         segment_layout.setSpacing(0)
@@ -1580,63 +1593,35 @@ class VideoDownloadPage(QWidget):
         self.account_stack.addWidget(self._build_youtube_account_panel(account_card))
         account_layout.addWidget(self.account_stack)
         self._switch_account_platform(SOURCE_BILIBILI)
-        _wb_theme.changed.connect(self._schedule_account_theme_refresh)
-
         return account_card
 
     @staticmethod
-    def _account_segment_row_qss(p) -> str:
+    def _account_segment_row_qss(selector: str, p) -> str:
+        row = f"#AccountSegmentRow{selector}"
+        segment = f"{row} #AccountSegment"
         return f"""
-            QWidget#AccountSegmentRow {{
-                background: {p.input_bg};
-                border: 1px solid {p.input_border};
-                border-radius: 8px;
+            {row} {{
+                background: {p.input_bg}; border: 1px solid {p.input_border}; border-radius: 8px;
             }}
-        """
-
-    @staticmethod
-    def _segment_qss(selected: bool, p) -> str:
-        if not selected:
-            return "QFrame { background: transparent; border: 0; border-radius: 7px; }"
-        return f"""
-            QFrame {{
+            {segment} {{ background: transparent; border: 0; border-radius: 7px; }}
+            {segment}[selected="true"] {{
                 background: {p.global_settings_hover_bg};
                 border: 1px solid {p.global_settings_hover_border};
-                border-radius: 7px;
             }}
+            {segment} QLabel {{ color: {p.text_secondary}; font-size: 14px; font-weight: 400; }}
+            {segment}[selected="true"] QLabel {{ color: {p.panel_title}; font-weight: 600; }}
         """
 
-    @staticmethod
-    def _segment_title_qss(selected: bool, p) -> str:
-        color = p.panel_title if selected else p.text_secondary
-        weight = 600 if selected else 400
-        return f"background: transparent; border: 0; color: {color}; font-weight: {weight};"
-
-    def _schedule_account_theme_refresh(self) -> None:
-        from krok_helper.theme_workbench import schedule_theme_refresh
-
-        schedule_theme_refresh(
-            self, self._refresh_account_theme, timer_attr="_video_account_theme_refresh_timer",
-        )
-
-    def _refresh_account_theme(self) -> None:
-        if not hasattr(self, "account_stack"):
-            return
-        platform = SOURCE_YOUTUBE if self.account_stack.currentIndex() == 1 else SOURCE_BILIBILI
-        self._switch_account_platform(platform)
-
     def _create_account_segment(self, title: str) -> ClickableFrame:
-        from krok_helper.theme_workbench import palette as _wb_pal
-
         segment = ClickableFrame()
+        segment.setObjectName("AccountSegment")
         segment.setFixedHeight(34)
-        segment.setStyleSheet(self._segment_qss(False, _wb_pal()))
+        segment.setStyleSheet("")
         layout = QHBoxLayout(segment)
         layout.setContentsMargins(10, 0, 10, 0)
         layout.setSpacing(8)
         layout.addStretch(1)
-        title_label = BodyLabel(title)
-        title_label.setStyleSheet(self._segment_title_qss(False, _wb_pal()))
+        title_label = QLabel(title)
         dot = QFrame(segment)
         dot.setFixedSize(10, 10)
         dot.setStyleSheet(f"background: {PLATFORM_STATUS_LOGGED_OUT}; border-radius: 5px;")
@@ -1911,19 +1896,19 @@ class VideoDownloadPage(QWidget):
     def _switch_account_platform(self, platform: str) -> None:
         if not hasattr(self, "account_stack"):
             return
-        from krok_helper.theme_workbench import palette as _wb_pal
-
-        p = _wb_pal()
         index = 1 if platform == SOURCE_YOUTUBE else 0
         self.account_stack.setCurrentIndex(index)
-        for segment, selected in (
-            (self.bilibili_segment, platform == SOURCE_BILIBILI),
-            (self.youtube_segment, platform == SOURCE_YOUTUBE),
-        ):
-            segment.setStyleSheet(self._segment_qss(selected, p))
-            title_label = getattr(segment, "title_label", None)
-            if title_label is not None:
-                title_label.setStyleSheet(self._segment_title_qss(selected, p))
+        for i, segment in enumerate((self.bilibili_segment, self.youtube_segment)):
+            selected = i == index
+            if segment.property("selected") == selected:
+                continue
+            segment.setProperty("selected", selected)
+            # Only an actual selection change needs the property selector rerun.
+            for widget in (segment, segment.title_label):
+                style = widget.style()
+                style.unpolish(widget)
+                style.polish(widget)
+                widget.update()
 
     def _set_platform_dot(self, widget: QWidget, color: str) -> None:
         widget.setStyleSheet(f"background: {color}; border-radius: 5px;")

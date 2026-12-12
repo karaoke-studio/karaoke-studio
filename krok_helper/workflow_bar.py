@@ -14,11 +14,12 @@ from PyQt6.QtCore import (
     QEvent,
     QPropertyAnimation,
     QRect,
+    QRectF,
     QTimer,
     Qt,
     pyqtSignal as Signal,
-    pyqtSlot,
 )
+from PyQt6.QtGui import QColor, QFont, QPainter, QPalette
 from PyQt6.QtWidgets import (
     QFrame,
     QHBoxLayout,
@@ -29,6 +30,7 @@ from PyQt6.QtWidgets import (
 )
 
 from krok_helper.localization import tr
+from krok_helper.qt_ui_font import windows_ui_font
 from krok_helper.ui_kit import ElidedLabel
 from krok_helper.workflow import (
     WORKFLOW_BILIBILI_PUBLISH,
@@ -61,6 +63,30 @@ WORKFLOW_STEPS = [
     WorkflowStepItem(WORKFLOW_HIRES_MIX, 6, "Hi-Res 混流", "音视频混流导出", True),
     WorkflowStepItem(WORKFLOW_BILIBILI_PUBLISH, 7, "B 站投稿", "上传并管理稿件", True),
 ]
+
+
+def _set_text_color(label: QLabel, color: str) -> None:
+    colors = label.palette()
+    colors.setColor(QPalette.ColorRole.WindowText, QColor(color))
+    label.setPalette(colors)
+
+
+def _set_label_font(label: QLabel, pixels: int, weight: QFont.Weight) -> None:
+    font = QFont()
+    font.setPixelSize(pixels)
+    font.setWeight(weight)
+    label.setFont(windows_ui_font(font, device=label))
+
+
+class _StepUnderline(QFrame):
+    def paintEvent(self, event) -> None:  # noqa: N802
+        from krok_helper.theme_workbench import palette
+
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(QColor(palette().accent_search))
+        painter.drawRoundedRect(self.rect(), 1, 1)
 
 
 class WorkflowStepButton(QWidget):
@@ -112,7 +138,7 @@ class WorkflowStepButton(QWidget):
         # Labels display the step's content; the whole button owns hover and clicks.
         for label in (self.number_label, self.title_label, self.desc_label):
             label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
-        self.bottom_line = QFrame(self)
+        self.bottom_line = _StepUnderline(self)
         self.bottom_line.setObjectName("WorkflowStepUnderline")
         self.bottom_line.setFixedHeight(2)
         self.bottom_line.hide()
@@ -124,25 +150,12 @@ class WorkflowStepButton(QWidget):
         self._content_layout.addLayout(self._text_layout, 1)
         outer_layout.addLayout(self._content_layout)
         outer_layout.addWidget(self.bottom_line)
+        self._update_fonts()
         self._refresh_style()
         self.retranslate_ui()
         self.title_label.installEventFilter(self)
-        # 跟随主题切换重刷颜色 —— 延迟到下个 event loop iter 避免与 SUG
-        # ``_refresh_all_widgets`` 同步链上的 polish 操作重入（Win11 上
-        # 与 Mica + qfluentwidgets lazy QSS 共同时序敏感）。
         from krok_helper.theme_workbench import theme
-        theme.changed.connect(self._on_theme_changed)
-
-    @pyqtSlot()
-    def _on_theme_changed(self) -> None:
-        from krok_helper.theme_workbench import schedule_theme_refresh
-        schedule_theme_refresh(self, self._refresh_style_safe)
-
-    def _refresh_style_safe(self) -> None:
-        try:
-            self._refresh_style()
-        except RuntimeError:
-            pass
+        theme.changed.connect(self._refresh_style)
 
     def setActive(self, active: bool) -> None:
         if self._active == active:
@@ -226,6 +239,7 @@ class WorkflowStepButton(QWidget):
             return
         self._compact = compact
         self._apply_compact_layout()
+        self._update_fonts()
         self._refresh_style()
         self._render_text()
 
@@ -245,12 +259,12 @@ class WorkflowStepButton(QWidget):
 
     def enterEvent(self, event) -> None:  # noqa: N802
         self._hovered = True
-        self._refresh_style()
+        self.update()
         super().enterEvent(event)
 
     def leaveEvent(self, event) -> None:  # noqa: N802
         self._hovered = False
-        self._refresh_style()
+        self.update()
         super().leaveEvent(event)
 
     def mouseReleaseEvent(self, event) -> None:  # noqa: N802
@@ -260,91 +274,35 @@ class WorkflowStepButton(QWidget):
             return
         super().mouseReleaseEvent(event)
 
+    def _update_fonts(self) -> None:
+        _set_label_font(self.number_label, 11 if self._compact else 12, QFont.Weight.Bold)
+        _set_label_font(self.title_label, 13 if self._compact else 14, QFont.Weight.Bold)
+        _set_label_font(self.desc_label, 11, QFont.Weight.Normal)
+
+    def paintEvent(self, event) -> None:  # noqa: N802
+        from krok_helper.theme_workbench import palette
+
+        p = palette()
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        if self._active or self._hovered:
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(QColor(p.step_active_bg if self._active else p.step_hover_bg))
+            painter.drawRoundedRect(self.rect(), 10, 10)
+        # The number remains a real label for layout, accessibility and font changes.
+        circle = QRectF(self.number_label.geometry()).adjusted(0.5, 0.5, -0.5, -0.5)
+        painter.setPen(QColor(p.accent_search if self._active else p.step_number_border))
+        painter.setBrush(QColor(p.accent_search if self._active else p.input_bg))
+        painter.drawEllipse(circle)
+
     def _refresh_style(self) -> None:
         from krok_helper.theme_workbench import palette
+
         p = palette()
-        # 工作流步骤色板 —— light/dark 各一套，状态分 active/hover/idle
-        if p.is_dark:
-            _active_bg     = "#3A2A2C"
-            _active_title  = "#FFB3BE"
-            _active_desc   = "#C58A92"
-            _hover_bg      = "#2A2A2A"
-            _idle_bg       = "transparent"
-            _idle_title    = p.text_primary
-            _idle_desc     = p.text_hint
-            _num_bg        = "#2D2D2D"
-            _num_border    = "#3E3E3E"
-            _num_text      = p.text_secondary
-        else:
-            _active_bg     = "#FFF6F7"
-            _active_title  = "#BC495A"
-            _active_desc   = "#8F5B64"
-            _hover_bg      = "#F6F8FB"
-            _idle_bg       = "transparent"
-            _idle_title    = "#1F2937"
-            _idle_desc     = "#64748B"
-            _num_bg        = "#FFFFFF"
-            _num_border    = "#CBD5E1"
-            _num_text      = "#64748B"
-
-        if self._active:
-            background = _active_bg
-            title_color = _active_title
-            desc_color = _active_desc
-            number_background = p.accent_search
-            number_color = "#FFFFFF"
-            number_border = p.accent_search
-        elif self._hovered:
-            background = _hover_bg
-            title_color = _idle_title
-            desc_color = _idle_desc
-            number_background = _num_bg
-            number_color = _num_text
-            number_border = _num_border
-        else:
-            background = _idle_bg
-            title_color = _idle_title
-            desc_color = _idle_desc
-            number_background = _num_bg
-            number_color = _num_text
-            number_border = _num_border
-
-        # 紧凑模式下编号圆点缩到 22px（对应 radius 11、字号 11），同时把活跃步标题字号收一档
-        number_radius = 11 if self._compact else 16
-        number_font_size = 11 if self._compact else 12
-        title_font_size = 13 if self._compact else 14
-
-        self.setStyleSheet(
-            f"""
-            QWidget#WorkflowStepItem {{
-                background: {background};
-                border: 0;
-                border-radius: 10px;
-            }}
-            QLabel#WorkflowStepNumber {{
-                background: {number_background};
-                border: 1px solid {number_border};
-                border-radius: {number_radius}px;
-                color: {number_color};
-                font-size: {number_font_size}px;
-                font-weight: 700;
-            }}
-            QLabel#WorkflowStepTitle {{
-                color: {title_color};
-                font-size: {title_font_size}px;
-                font-weight: 700;
-            }}
-            QLabel#WorkflowStepDescription {{
-                color: {desc_color};
-                font-size: 11px;
-            }}
-            QFrame#WorkflowStepUnderline {{
-                background: {p.accent_search};
-                border: 0;
-                border-radius: 1px;
-            }}
-            """
-        )
+        _set_text_color(self.number_label, "#FFFFFF" if self._active else p.step_number_text)
+        _set_text_color(self.title_label, p.step_active_title if self._active else p.text_primary)
+        _set_text_color(self.desc_label, p.step_active_desc if self._active else p.text_hint)
+        self.update()
         # 紧凑模式下不显示底部下划线，避免活跃步的下划线把窄行撑出 2px 错位；
         # 共享滑块模式下静态线让位给 stepper 的滑动下划线
         self.bottom_line.setVisible(self._active and not self._compact and not self._shared_underline)
@@ -374,13 +332,7 @@ class WorkflowStepper(QWidget):
             if index < len(steps) - 1:
                 separator = QLabel("›")
                 separator.setAlignment(Qt.AlignmentFlag.AlignCenter)
-                from krok_helper.theme_workbench import palette as _wb_palette, themed as _wb_themed
-                # 用闭包 + self 引用，避免主题切换覆盖紧凑模式下缩小的字号
-                _wb_themed(
-                    separator,
-                    lambda _s=self: f"color: {_wb_palette().text_disabled}; "
-                    f"font-size: {12 if _s._compact else 18}px; font-weight: 500;",
-                )
+                _set_label_font(separator, 18, QFont.Weight.Medium)
                 separator.setFixedWidth(24)
                 self._layout.addWidget(separator, 0, Qt.AlignmentFlag.AlignVCenter)
                 self._separators.append(separator)
@@ -388,20 +340,26 @@ class WorkflowStepper(QWidget):
         # 共享滑动下划线：替代各按钮内部的静态下划线，切换步骤时在按钮间平滑滑动。
         # 浮在 stepper 上绘制，不拦截鼠标；几何位置与按钮 bottom_line 完全一致。
         self._underline_anim: QPropertyAnimation | None = None
-        self._underline = QFrame(self)
+        self._underline = _StepUnderline(self)
         self._underline.setObjectName("WorkflowStepUnderlineSlider")
         self._underline.setFixedHeight(2)
         self._underline.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
-        from krok_helper.theme_workbench import palette as _wb_palette, themed as _wb_themed
-        _wb_themed(
-            self._underline,
-            lambda: f"background: {_wb_palette().accent_search}; border: 0; border-radius: 1px;",
-        )
+        from krok_helper.theme_workbench import theme
+        theme.changed.connect(self._refresh_accents)
+        self._refresh_accents()
         self._underline.hide()
         for item in self._items:
             item.setSharedUnderline(True)
 
         self.updateStepStyles()
+
+    def _refresh_accents(self) -> None:
+        from krok_helper.theme_workbench import palette
+
+        color = palette().text_disabled
+        for separator in self._separators:
+            _set_text_color(separator, color)
+        self._underline.update()
 
     def createStepItem(self, index: int) -> WorkflowStepButton:
         item = WorkflowStepButton(self._steps[index], index, self)
@@ -558,15 +516,9 @@ class WorkflowStepper(QWidget):
         self._compact = compact
         for item in self._items:
             item.setCompact(compact)
-        # 分隔符 › 的字号在它的 themed 闭包里读 self._compact，这里只要重跑 QSS
-        from krok_helper.theme_workbench import palette as _wb_palette
-        sep_width = 12 if compact else 24
         for sep in self._separators:
-            sep.setFixedWidth(sep_width)
-            sep.setStyleSheet(
-                f"color: {_wb_palette().text_disabled}; "
-                f"font-size: {12 if compact else 18}px; font-weight: 500;"
-            )
+            sep.setFixedWidth(12 if compact else 24)
+            _set_label_font(sep, 12 if compact else 18, QFont.Weight.Medium)
         # 滑动下划线遵循原按钮下划线语义：紧凑模式隐藏；展开时等布局排完后贴回
         self._stop_underline_anim()
         if compact:

@@ -1007,7 +1007,8 @@ class KrokHelperQtApp(QMainWindow):
             logging.getLogger(__name__).warning("主题切换刷新失败", exc_info=True)
 
     def _apply_styles(self) -> None:
-        from krok_helper.theme_workbench import build_shell_qss, theme
+        from krok_helper.theme_workbench import build_shell_qss, install_shell_palette, theme
+        install_shell_palette()
         self.setProperty("workbenchDark", theme.is_dark)
         self.setStyleSheet(build_shell_qss())
 
@@ -2957,6 +2958,9 @@ class KrokHelperQtApp(QMainWindow):
         if getattr(self, "_update_exit_prepared", False):
             return
         self._update_exit_prepared = True
+        settings_dialogs = getattr(self, "_settings_dialogs", None)
+        if settings_dialogs is not None:
+            settings_dialogs.flush_theme_save()
 
         align_page = getattr(self, "align_page", None)
         if align_page is not None:
@@ -3044,6 +3048,8 @@ class KrokHelperQtApp(QMainWindow):
             )
             event.ignore()
             return
+        if settings_dialogs is not None:
+            settings_dialogs.flush_theme_save()
         try:
             self._save_all_settings()
         except Exception:

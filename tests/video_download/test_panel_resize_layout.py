@@ -298,3 +298,29 @@ def test_expanding_restores_it_only_when_there_is_a_video(page) -> None:
     _show_details(page)
 
     assert page.task_switch_row.isVisible()
+
+
+def test_theme_change_keeps_account_selection_and_recolors_empty_state(page):
+    from PyQt6.QtGui import QColor
+    from PyQt6.QtWidgets import QLabel
+    from krok_helper.theme_workbench import ThemeMode, palette, theme
+    from krok_helper.video_download.video_download_page import SOURCE_YOUTUBE, SOURCE_BILIBILI
+
+    original = theme.mode
+    title = page.video_details_stack.findChild(QLabel, "EmptyTitle")
+    account_sheet = page.account_segment_row.styleSheet()
+    try:
+        page._switch_account_platform(SOURCE_YOUTUBE)
+        for mode in (ThemeMode.DARK, ThemeMode.LIGHT):
+            theme.mode = mode
+            QApplication.processEvents()
+            p = palette()
+            assert page.account_stack.currentIndex() == 1
+            assert page.account_segment_row.styleSheet() == account_sheet
+            assert page.youtube_segment.title_label.palette().windowText().color() == QColor(p.panel_title)
+            assert page.bilibili_segment.title_label.palette().windowText().color() == QColor(p.text_secondary)
+            assert title.palette().windowText().color() == QColor(p.secondary_button_text)
+        page._switch_account_platform(SOURCE_BILIBILI)
+        assert page.bilibili_segment.title_label.palette().windowText().color() == QColor(p.panel_title)
+    finally:
+        theme.mode = original
