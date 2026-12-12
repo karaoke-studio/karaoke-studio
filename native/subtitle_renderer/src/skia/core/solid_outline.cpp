@@ -108,6 +108,41 @@ void appendSimplifiedRun(const std::vector<SkPoint>& run, SkPathBuilder& out) {
         if (keep[i]) out.lineTo(run[i]);
 }
 
+// A closed contour traversed the other way: it starts where the last segment
+// ends, and close() supplies the reversed closing edge.
+SkPath reversedContour(const SkPath& contour) {
+    struct Segment {
+        SkPath::Verb verb;
+        SkPoint points[4];
+        float weight;
+    };
+    std::vector<Segment> segments;
+    SkPath::Iter iterator(contour, false);
+    Segment segment{};
+    for (auto verb = iterator.next(segment.points); verb != SkPath::kDone_Verb; verb = iterator.next(segment.points)) {
+        if (verb != SkPath::kMove_Verb && verb != SkPath::kClose_Verb) {
+            segment.verb = verb;
+            segment.weight = verb == SkPath::kConic_Verb ? iterator.conicWeight() : 1;
+            segments.push_back(segment);
+        }
+    }
+    SkPathBuilder out(contour.getFillType());
+    if (segments.empty()) return out.detach();
+    const auto end = [](const Segment& s) {
+        return s.points[s.verb == SkPath::kLine_Verb ? 1 : s.verb == SkPath::kCubic_Verb ? 3 : 2];
+    };
+    out.moveTo(end(segments.back()));
+    for (auto it = segments.rbegin(); it != segments.rend(); ++it) {
+        const auto& p = it->points;
+        if (it->verb == SkPath::kLine_Verb) out.lineTo(p[0]);
+        else if (it->verb == SkPath::kQuad_Verb) out.quadTo(p[1], p[0]);
+        else if (it->verb == SkPath::kConic_Verb) out.conicTo(p[1], p[0], it->weight);
+        else out.cubicTo(p[2], p[1], p[0]);
+    }
+    out.close();
+    return out.detach();
+}
+
 SkPath simplifiedDenseBody(const SkPath& body) {
     if (body.countPoints() <= kDenseOutlinePoints) return body;
     SkPathBuilder out(body.getFillType());
@@ -163,15 +198,41 @@ SkPath prepareOutlinePath(const SkPath& sourceBody, float width, bool includeBod
         return std::abs(contour.area);
     });
     if (outer == contours.end()) return path;
-    SkPathBuilder counters;
+    std::vector<const BodyContour*> counters;
     for (const auto& contour : contours) {
         const auto bounds = contour.path.computeTightBounds();
         if (contour.area * outer->area < 0 && std::min(bounds.width(), bounds.height()) <= width)
-            counters.addPath(contour.path);
+            counters.push_back(&contour);
     }
-    if (counters.isEmpty()) return path;
+    if (counters.empty()) return path;
+    // Skia appends the body after its stroke, reversed (contour order too)
+    // when that keeps the fill winding with the stroke. Inside a body counter
+    // the stroke and that copy wind only the way of the copy's outer contour,
+    // or cancel to zero where the counter is left open. A counter added with
+    // that winding therefore unions exactly under the nonzero rule, and every
+    // other edge keeps the stroker's own curves. PathOps re-fits all of them,
+    // takes minutes on traced artwork with thousands of curves, and can fail.
+    const auto stroked = bodyContours(path);
+    const auto outerIndex = std::size_t(outer - contours.begin());
+    if (stroked.size() >= contours.size()) {
+        const auto tail = stroked.size() - contours.size();
+        const auto outerBounds = outer->path.computeTightBounds();
+        for (const auto index : {tail + outerIndex, tail + contours.size() - 1 - outerIndex}) {
+            const auto& copy = stroked[index];
+            if (copy.path.computeTightBounds() != outerBounds || !(copy.area * outer->area != 0)) continue;
+            // In the body counters wind against the outer contour: keep them
+            // so only when the copy was reversed.
+            const bool reverse = copy.area * outer->area > 0;
+            SkPathBuilder united(path);
+            for (const auto* counter : counters)
+                united.addPath(reverse ? reversedContour(counter->path) : counter->path);
+            return united.detach();
+        }
+    }
+    SkPathBuilder merged;
+    for (const auto* counter : counters) merged.addPath(counter->path);
     // On failure keep the stroked fill: the counter is then only left open.
-    if (auto united = Op(path, counters.detach(), kUnion_SkPathOp); united && united->isFinite())
+    if (auto united = Op(path, merged.detach(), kUnion_SkPathOp); united && united->isFinite())
         return std::move(*united);
     return path;
 }

@@ -867,8 +867,11 @@ def test_role_shadows_survive_a_role_guide_on_another_line_like_actual_gpu(binar
                                       (2700, 3100, 3500, 3900), dpr=dpr)
 
 
-def _staircase_guide(steps=2500):
-    """A bitmap-traced silhouette: a disc drawn as one-unit pixel stairs, with a small hole."""
+def _staircase_guide(steps=2500, curved=False):
+    """A bitmap-traced silhouette: a disc drawn as one-unit pixel stairs, with a small hole.
+
+    ``curved`` draws every step as a short cubic, as VTracer's spline mode does.
+    """
     import math
 
     def stairs(cx, cy, radius, clockwise):
@@ -880,7 +883,11 @@ def _staircase_guide(steps=2500):
                 px, py = points[-1]
                 points.append((x, py))  # horizontal then vertical step
             points.append((x, y))
-        return [('M', *points[0])] + [('L', *point) for point in points[1:]] + [('Z',)]
+        if not curved:
+            return [('M', *points[0])] + [('L', *point) for point in points[1:]] + [('Z',)]
+        steps_ = [('C', px + (x - px) / 3, py + (y - py) / 3 + 0.1, px + 2 * (x - px) / 3,
+                   py + 2 * (y - py) / 3 - 0.1, x, y) for (px, py), (x, y) in zip(points, points[1:])]
+        return [('M', *points[0])] + steps_ + [('Z',)]
 
     commands = stairs(1024, -1024, 900, False) + stairs(1024, -1024, 40, True)
     return replace(SQUARE, path_commands=tuple(commands), units_per_em=2048, advance_width=2048)
@@ -895,6 +902,20 @@ def test_dense_traced_guide_outline_configures_promptly(binary, project, layers)
     assert len(symbol.path_commands) > 5000
     track, style = guide_source(project, symbol=symbol)
     style = outlined(replace(style, font_size_px=150), layers)  # opaque body: outline includes counters
+    gpu, raster = render_skia(binary, ir_for(binary, (track, style)), (199, 600))
+    for frames in (gpu, raster):
+        assert all(frame[..., 3].any() for frame in frames)
+
+
+@pytest.mark.parametrize('layers', [1, 2])
+def test_curve_traced_guide_outline_configures_promptly(binary, project, layers):
+    """Traced curves are not simplified; the narrow counter still closes without a PathOps union."""
+    from test_subtitle_skia_outline_ruby import outlined, render_skia
+
+    symbol = _staircase_guide(curved=True)
+    assert sum(command[0] == 'C' for command in symbol.path_commands) > 5000
+    track, style = guide_source(project, symbol=symbol)
+    style = outlined(replace(style, font_size_px=150), layers)
     gpu, raster = render_skia(binary, ir_for(binary, (track, style)), (199, 600))
     for frames in (gpu, raster):
         assert all(frame[..., 3].any() for frame in frames)
