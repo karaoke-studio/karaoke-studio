@@ -344,6 +344,10 @@ def _add_file(
                 if size > tail:
                     handle.seek(size - tail)
                     notes.append(f"{arcname}: 仅保留最后 {_format_bytes(tail)}")
+                else:
+                    # 文件本身没超过上限时必须回到开头，否则 read() 从 EOF
+                    # 读起，包里会得到一个 0 字节的“空日志”。
+                    handle.seek(0)
             archive.writestr(arcname, handle.read())
         return True
     except Exception as exc:  # noqa: BLE001

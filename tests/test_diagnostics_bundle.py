@@ -155,8 +155,33 @@ def test_truncated_log_is_noted(tmp_path: Path, monkeypatch) -> None:
 
     with zipfile.ZipFile(result.path) as archive:
         errors = archive.read("collection-errors.txt").decode("utf-8")
+        assert archive.read("logs/lin-k-lyrics.log") == b"x" * 8
     assert "notes" in errors
     assert "仅保留最后 8 B" in errors
+
+
+def test_files_below_the_tail_limit_are_bundled_whole(
+    tmp_path: Path, monkeypatch
+) -> None:
+    log_dir, _settings = _fixture(tmp_path, monkeypatch)
+
+    result = bundle.create_diagnostics_bundle(destination=tmp_path / "out")
+
+    with zipfile.ZipFile(result.path) as archive:
+        assert archive.read("logs/lin-k-lyrics.log") == (
+            log_dir / "lin-k-lyrics.log"
+        ).read_bytes()
+        assert b"boom" in archive.read("logs/lin-k-lyrics.log")
+        assert archive.read("logs/lin-k-lyrics.log.1") == (
+            log_dir / "lin-k-lyrics.log.1"
+        ).read_bytes()
+        assert archive.read("native-crash.log") == (
+            log_dir / "native-crash.log"
+        ).read_bytes()
+        assert archive.read("startup-trace.log") == bundle.trace_path().read_bytes()
+        assert archive.read(
+            "hang/hang-s-20260101-000000.log"
+        ) == (log_dir / "hang-s-20260101-000000.log").read_bytes()
 
 
 def test_invalid_settings_do_not_abort_bundle(tmp_path: Path, monkeypatch) -> None:
