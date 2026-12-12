@@ -129,6 +129,25 @@ def _detach(qapp) -> None:
         delattr(qapp, "_krok_ui_watchdog")
 
 
+def test_dump_redacts_local_paths_and_credentials(tmp_path: Path, monkeypatch) -> None:
+    import krok_helper.ui_watchdog as watchdog_module
+
+    home = Path.home()
+    monkeypatch.setattr(
+        watchdog_module.Path,
+        "cwd",
+        classmethod(lambda cls: home / "secret-project"),
+    )
+    watchdog = _watchdog(tmp_path, hard_timeout=8.0)
+    watchdog.breadcrumb("Authorization: Bearer abc123")
+
+    watchdog._dump(9.0)
+
+    text = next(tmp_path.glob("hang-*.log")).read_text(encoding="utf-8")
+    assert str(home) not in text
+    assert "Authorization: ***" in text
+
+
 def test_install_ui_watchdog_is_idempotent_and_stops_cleanly(qapp, tmp_path) -> None:
     root_logger = logging.getLogger()
     _detach(qapp)

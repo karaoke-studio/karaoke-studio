@@ -216,6 +216,34 @@ def _current_locale() -> str:
     return value or os.environ.get("LANG") or os.environ.get("LC_ALL") or "unknown"
 
 
+def redact_local_paths(text: str) -> str:
+    """Replace this machine's user/temp roots with ``%USERPROFILE%``-style tokens.
+
+    Shared by the diagnostics bundle and the hang-snapshot header; the main log
+    itself keeps original paths so a report can be matched to a local machine.
+    """
+
+    roots = [
+        (os.environ.get("LOCALAPPDATA", ""), "%LOCALAPPDATA%"),
+        (os.environ.get("APPDATA", ""), "%APPDATA%"),
+        (str(Path.home()), "%USERPROFILE%" if os.name == "nt" else "%HOME%"),
+    ]
+    if os.name != "nt":
+        # Windows temp lives under %LOCALAPPDATA% and is covered above; a
+        # standalone %TEMP% token there would be dead and a short root such as
+        # ``C:\T`` could mangle unrelated text. POSIX /tmp is not under $HOME.
+        roots.insert(0, (tempfile.gettempdir(), "%TEMP%"))
+    for value, token in roots:
+        if value:
+            text = text.replace(value, token)
+    # Paths under another account (e.g. %USERPROFILE% of the reporter) should
+    # not leak the account name either. Both separators are accepted because
+    # user-typed directories and Qt may store forward slashes.
+    text = re.sub(r"(?i)[A-Z]:[\\/]+Users[\\/]+[^\\/\s]+", "%USERPROFILE%", text)
+    text = re.sub(r"(?i)/home/[^/\s]+", "%HOME%", text)
+    return text
+
+
 def _redact_sensitive_text(text: str) -> str:
     text = re.sub(
         r"(?i)(https?://)([^\s/@:]+):([^\s/@]+)@",

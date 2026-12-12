@@ -212,6 +212,26 @@ class _RenderWorker(QObject):
             self._job.height,
             self._job.fps,
         )
+        # 生效参数写进日志：诊断包里的 settings.json 只在字幕模块保存过偏好
+        # 后才带 subtitle_render.output，默认值不会落盘；这行保证每次导出都
+        # 能看出实际走的是哪条 GPU/编码路径。getattr 兜底：诊断日志不能
+        # 因为导出任务的替身/旧结构缺字段而打断导出本身。
+        job = self._job
+        worker_log.info(
+            "字幕视频导出参数 gpu_export=%s format=%s codec=%s encoder_mode=%s "
+            "preset=%s crf=%s bitrate_mbps=%s parallelism=%s rgb_composite=%s "
+            "low_priority=%s",
+            getattr(job, "gpu_export_enabled", None),
+            getattr(job, "output_format", "?"),
+            getattr(job, "codec", "?"),
+            getattr(job, "encoder_mode", "?"),
+            getattr(job, "preset", "?"),
+            getattr(job, "crf", "?"),
+            getattr(job, "bitrate_mbps", "?"),
+            getattr(job, "encoding_parallelism", "?"),
+            getattr(job, "rgb_composite", "?"),
+            getattr(job, "low_priority", "?"),
+        )
 
         def emit_log(message: str) -> None:
             worker_log.info("字幕视频导出: %s", message)

@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import json
 import os
+import tempfile
+import time
 import zipfile
 from pathlib import Path
 
@@ -30,6 +32,9 @@ def _fixture(tmp_path: Path, monkeypatch) -> tuple[Path, Path]:
                 "ui_language": "zh_CN",
                 "ui_theme": "auto",
                 "ffmpeg_dir": r"C:\Users\alice\bin",
+                "align_output_resolution": "1920x1080",
+                "align_video_format": "mp4",
+                "align_hardware_encoder": "h264_nvenc",
                 "video_download_cookie_path": "secret-cookie.txt",
                 "updater": {"proxy_manual_url": "http://user:pass@proxy"},
                 "subtitle_render": {
@@ -96,6 +101,9 @@ def test_bundle_contains_mandatory_items_and_records_errors(
         assert "updater" not in settings
         assert "alice" not in settings["ffmpeg_dir"]
         assert settings["ffmpeg_dir"].startswith("%USERPROFILE%")
+        assert settings["align_output_resolution"] == "1920x1080"
+        assert settings["align_video_format"] == "mp4"
+        assert settings["align_hardware_encoder"] == "h264_nvenc"
 
         assert settings["subtitle_render.output"] == {
             "gpu_preview_enabled": False,
@@ -135,13 +143,14 @@ def test_report_lists_only_files_that_were_bundled(
         names = set(archive.namelist())
         report = archive.read("report.txt").decode("utf-8")
     listed = {
-        line.strip()[2:]
+        line.strip()[2:].split(" (")[0]
         for line in report.splitlines()
         if line.startswith("  - ")
     }
     assert "native-crash.log" not in listed
     assert "startup-trace.log" not in listed
     assert "logs/lin-k-lyrics.log" in listed
+    assert "logs/lin-k-lyrics.log (" in report
     assert listed <= names
 
 
@@ -182,6 +191,96 @@ def test_files_below_the_tail_limit_are_bundled_whole(
         assert archive.read(
             "hang/hang-s-20260101-000000.log"
         ) == (log_dir / "hang-s-20260101-000000.log").read_bytes()
+
+
+def test_empty_log_is_reported_instead_of_looking_healthy(
+    tmp_path: Path, monkeypatch
+) -> None:
+    _fixture(tmp_path, monkeypatch)
+    log_dir = bundle.get_active_log_dir()
+    (log_dir / "lin-k-lyrics.log").write_bytes(b"")
+
+    result = bundle.create_diagnostics_bundle(destination=tmp_path / "out")
+
+    with zipfile.ZipFile(result.path) as archive:
+        assert archive.getinfo("logs/lin-k-lyrics.log").file_size == 0
+        report = archive.read("report.txt").decode("utf-8")
+        errors = archive.read("collection-errors.txt").decode("utf-8")
+    assert "logs/lin-k-lyrics.log: 空文件（0 B）" in errors
+    assert "logs/lin-k-lyrics.log (0 B)" in report
+
+
+def test_crash_log_rotations_are_bundled(tmp_path: Path, monkeypatch) -> None:
+    log_dir, _settings = _fixture(tmp_path, monkeypatch)
+    rotated = log_dir / "native-crash.log.1"
+    rotated.write_text("previous session crash\n", encoding="utf-8")
+
+    result = bundle.create_diagnostics_bundle(destination=tmp_path / "out")
+
+    with zipfile.ZipFile(result.path) as archive:
+        assert archive.read("native-crash.log.1") == rotated.read_bytes()
+        report = archive.read("report.txt").decode("utf-8")
+    assert "native-crash.log.1" in report
+
+
+def test_recent_errors_include_rotated_log(tmp_path: Path, monkeypatch) -> None:
+    log_dir, _settings = _fixture(tmp_path, monkeypatch)
+    current = log_dir / "lin-k-lyrics.log"
+    previous = log_dir / "lin-k-lyrics.log.1"
+    current.write_text(
+        "2026-01-01 00:00:02.000 INFO     [s 1:MainThread] x: ok\n",
+        encoding="utf-8",
+    )
+    previous.write_text(
+        "2026-01-01 00:00:01.000 ERROR    [s 1:MainThread] x: previous boom\n",
+        encoding="utf-8",
+    )
+    now = time.time()
+    os.utime(current, (now, now))
+    os.utime(previous, (now - 60, now - 60))
+
+    result = bundle.create_diagnostics_bundle(destination=tmp_path / "out")
+
+    with zipfile.ZipFile(result.path) as archive:
+        report = archive.read("report.txt").decode("utf-8")
+    assert "previous boom" in report
+
+
+def _write_bundle_stub(path: Path) -> None:
+    with zipfile.ZipFile(path, "w") as archive:
+        archive.writestr("report.txt", "stub")
+
+
+def test_corrupt_bundle_is_discarded_before_pruning(
+    tmp_path: Path, monkeypatch
+) -> None:
+    _fixture(tmp_path, monkeypatch)
+    out = tmp_path / "out"
+    out.mkdir()
+    good = out / "LinK-Diagnostics-20260101-000000-aaaaaa.zip"
+    _write_bundle_stub(good)
+    bad = out / "LinK-Diagnostics-20260101-000001-bbbbbb.zip"
+    bad.write_bytes(b"truncated")
+    os.utime(good, (1, 1))
+    os.utime(bad, (2, 2))
+    monkeypatch.setattr(bundle, "MAX_KEPT_BUNDLES", 1)
+
+    result = bundle.create_diagnostics_bundle(destination=out)
+
+    names = {item.name for item in out.glob("LinK-Diagnostics-*.zip")}
+    assert bad.name not in names
+    assert good.name in names
+    assert result.path.name in names
+    assert not list(out.glob("*.tmp"))
+
+
+def test_temp_paths_are_sanitized() -> None:
+    temporary = str(Path(tempfile.gettempdir()) / "krok.log")
+    result = bundle._sanitize_text(temporary)
+    assert result != temporary
+    assert str(Path.home()) not in result
+    if os.name != "nt":
+        assert result.startswith("%TEMP%")
 
 
 def test_invalid_settings_do_not_abort_bundle(tmp_path: Path, monkeypatch) -> None:
@@ -270,7 +369,7 @@ def test_old_bundles_are_pruned_before_a_new_one(tmp_path: Path, monkeypatch) ->
     out.mkdir()
     for index in range(4):
         old = out / f"LinK-Diagnostics-20260101-00000{index}-aaaaaa.zip"
-        old.write_bytes(b"old")
+        _write_bundle_stub(old)
         os.utime(old, ns=(index * 10**9, index * 10**9))
     unrelated = out / "notes.zip"
     unrelated.write_bytes(b"mine")

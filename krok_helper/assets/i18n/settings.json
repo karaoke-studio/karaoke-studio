@@ -274,6 +274,10 @@
       "Diagnostic bundle created: {path}",
       "診断パッケージを作成しました：{path}"
     ],
+    "诊断包已生成：{path}\n收集问题 {errors} 条、缺失或截断 {notes} 条，详见 collection-errors.txt。": [
+      "Diagnostic bundle created: {path}\nCollection problems: {errors}; missing or truncated: {notes}. See collection-errors.txt.",
+      "診断パッケージを作成しました：{path}\n収集上の問題 {errors} 件、欠落または切り詰め {notes} 件。詳細は collection-errors.txt をご覧ください。"
+    ],
     "生成诊断包失败：{error}": [
       "Failed to create diagnostic bundle: {error}",
       "診断パッケージの作成に失敗しました：{error}"

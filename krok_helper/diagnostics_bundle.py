@@ -18,7 +18,6 @@ import json
 import locale
 import os
 import platform
-import re
 import subprocess
 import sys
 import tempfile
@@ -32,7 +31,11 @@ from krok_helper.app_paths import get_settings_path
 from krok_helper.config import APP_VERSION
 from krok_helper.environment_info import total_memory_bytes
 from krok_helper.log_retention import prune_oldest
-from krok_helper.logging_config import get_active_log_dir, get_session_id
+from krok_helper.logging_config import (
+    get_active_log_dir,
+    get_session_id,
+    redact_local_paths,
+)
 from krok_helper.startup_trace import trace_path
 
 __all__ = ["BundleResult", "collect_system_info", "create_diagnostics_bundle"]
@@ -52,6 +55,13 @@ _SAFE_SETTING_KEYS = (
     "align_target",
     "align_encode_mode",
     "align_export_use_video_audio",
+    "align_output_resolution",
+    "align_output_frame_rate",
+    "align_video_format",
+    "align_video_quality",
+    "align_hardware_encoder",
+    "align_pad_color",
+    "align_output_dir_mode",
     "lyrics_source_ids",
     "lyrics_preview_mode",
     "lyrics_language",
@@ -101,20 +111,7 @@ class BundleResult:
 
 
 def _sanitize_text(text: str) -> str:
-    for value, token in (
-        (os.environ.get("LOCALAPPDATA", ""), "%LOCALAPPDATA%"),
-        (os.environ.get("APPDATA", ""), "%APPDATA%"),
-        (str(Path.home()), "%USERPROFILE%" if os.name == "nt" else "%HOME%"),
-        (tempfile.gettempdir(), "%TEMP%"),
-    ):
-        if value:
-            text = text.replace(value, token)
-    # Paths under another account (e.g. %USERPROFILE% of the reporter) should
-    # not leak the account name either. Both separators are accepted because
-    # user-typed directories and Qt may store forward slashes.
-    text = re.sub(r"(?i)[A-Z]:[\\/]+Users[\\/]+[^\\/\s]+", "%USERPROFILE%", text)
-    text = re.sub(r"(?i)/home/[^/\s]+", "%HOME%", text)
-    return text
+    return redact_local_paths(text)
 
 
 def _sanitize_value(value: Any) -> Any:
@@ -248,40 +245,73 @@ def collect_settings(errors: list[str]) -> dict[str, Any]:
     return settings
 
 
-def _read_tail(path: Path, limit: int) -> bytes:
+def _read_tail_bytes(path: Path, limit: int | None) -> tuple[bytes, bool]:
+    """Read the whole file, or its last ``limit`` bytes; report truncation.
+
+    ``_add_file`` and the recent-error report share this: when they each had
+    their own seek logic, the <limit branch in one of them read from EOF and
+    produced empty zip entries.
+    """
+
+    if limit is None:
+        return path.read_bytes(), False
     with path.open("rb") as handle:
         handle.seek(0, os.SEEK_END)
         size = handle.tell()
         if size > limit:
             handle.seek(size - limit)
-        else:
-            handle.seek(0)
-        return handle.read()
+            return handle.read(), True
+        handle.seek(0)
+        return handle.read(), False
+
+
+def _log_paths_by_recency() -> list[Path]:
+    """Current main log first, then its rotations newest to oldest."""
+
+    try:
+        files = list(get_active_log_dir().glob("lin-k-lyrics.log*"))
+    except OSError:
+        return []
+
+    def modified(item: Path) -> int:
+        try:
+            return item.stat().st_mtime_ns
+        except OSError:
+            return 0
+
+    return sorted(files, key=modified, reverse=True)
 
 
 def _recent_error_lines(errors: list[str]) -> list[str]:
-    path = get_active_log_dir() / "lin-k-lyrics.log"
-    try:
-        text = _read_tail(path, LOG_TAIL_BYTES).decode("utf-8", errors="replace")
-    except FileNotFoundError:
-        return []
-    except Exception as exc:  # noqa: BLE001
-        errors.append(f"report.recent_errors: {type(exc).__name__}: {exc}")
-        return []
-    hits = [
-        line
-        for line in text.splitlines()
-        if " ERROR " in line or " CRITICAL " in line
-    ]
-    return hits[-MAX_RECENT_ERRORS:]
+    hits: list[str] = []
+    for path in _log_paths_by_recency():
+        try:
+            data, _truncated = _read_tail_bytes(path, LOG_TAIL_BYTES)
+        except FileNotFoundError:
+            continue
+        except Exception as exc:  # noqa: BLE001
+            errors.append(
+                f"report.recent_errors: {path.name}: {type(exc).__name__}: {exc}"
+            )
+            continue
+        text = data.decode("utf-8", errors="replace")
+        for line in reversed(text.splitlines()):
+            if " ERROR " in line or " CRITICAL " in line:
+                hits.append(line)
+                if len(hits) >= MAX_RECENT_ERRORS:
+                    break
+        if len(hits) >= MAX_RECENT_ERRORS:
+            break
+    hits.reverse()
+    return hits
 
 
 def _build_report(
     session: str,
-    system: dict[str, Any],
     errors: list[str],
     notes: list[str],
-    included: list[str],
+    included: list[tuple[str, int]],
+    text_names: list[str],
     recent_errors: list[str],
 ) -> str:
     lines = [
@@ -295,24 +325,30 @@ def _build_report(
         f"日志目录: {get_active_log_dir()}",
         "",
         "包含文件:",
-        *[f"  - {item}" for item in included],
+        *[f"  - {name} ({_format_bytes(size)})" for name, size in included],
+        *[f"  - {name}" for name in text_names],
         "",
         f"收集错误: {len(errors)} 条（详见 collection-errors.txt）",
-        f"补充说明: {len(notes)} 条（缺失文件/截断）",
+        f"补充说明: {len(notes)} 条（缺失文件/截断/空文件）",
     ]
     if recent_errors:
-        lines += ["", "最近错误（最多 20 条）:"]
+        lines += ["", f"最近错误（最多 {MAX_RECENT_ERRORS} 条，含轮转日志）:"]
         lines += [f"  {line}" for line in recent_errors]
     return "\n".join(lines) + "\n"
 
 
 def _add_text(
     archive: zipfile.ZipFile, errors: list[str], arcname: str, text: str
-) -> None:
+) -> int | None:
+    """Add ``text`` as ``arcname``; return the byte count or ``None`` on failure."""
+
     try:
-        archive.writestr(arcname, text)
+        payload = text.encode("utf-8")
+        archive.writestr(arcname, payload)
+        return len(payload)
     except Exception as exc:  # noqa: BLE001
         errors.append(f"{arcname}: {type(exc).__name__}: {exc}")
+        return None
 
 
 def _format_bytes(value: int) -> str:
@@ -331,28 +367,43 @@ def _add_file(
     source: Path,
     *,
     tail: int | None = None,
-) -> bool:
-    """Add ``source`` as ``arcname``; return whether it ended up in the zip."""
+) -> int | None:
+    """Add ``source`` as ``arcname``; return the bundled byte count or ``None``."""
     try:
         if not source.is_file():
             notes.append(f"{arcname}: not present: {source}")
-            return False
-        with source.open("rb") as handle:
-            if tail is not None:
-                handle.seek(0, os.SEEK_END)
-                size = handle.tell()
-                if size > tail:
-                    handle.seek(size - tail)
-                    notes.append(f"{arcname}: 仅保留最后 {_format_bytes(tail)}")
-                else:
-                    # 文件本身没超过上限时必须回到开头，否则 read() 从 EOF
-                    # 读起，包里会得到一个 0 字节的“空日志”。
-                    handle.seek(0)
-            archive.writestr(arcname, handle.read())
-        return True
+            return None
+        data, truncated = _read_tail_bytes(source, tail)
+        if truncated:
+            notes.append(f"{arcname}: 仅保留最后 {_format_bytes(tail)}")
+        elif not data:
+            # A 0-byte entry must never look like a healthy file: the earlier
+            # <limit bug shipped empty logs while the report claimed success.
+            notes.append(f"{arcname}: 空文件（0 B）")
+        archive.writestr(arcname, data)
+        return len(data)
     except Exception as exc:  # noqa: BLE001
         errors.append(f"{arcname}: {type(exc).__name__}: {exc}")
-        return False
+        return None
+
+
+def _discard_broken_bundles(destination: Path) -> None:
+    """Remove bundles a crashed run left unreadable before pruning by mtime.
+
+    Those files are newer than the last good bundle, so leaving them in place
+    makes ``prune_oldest`` delete proven-good evidence first.
+    """
+
+    try:
+        candidates = list(destination.glob("LinK-Diagnostics-*.zip"))
+    except OSError:
+        return
+    for item in candidates:
+        try:
+            if item.is_file() and not zipfile.is_zipfile(item):
+                item.unlink()
+        except OSError:
+            pass
 
 
 def _create_zip(
@@ -364,6 +415,7 @@ def _create_zip(
 ) -> Path:
     # The session id already carries the start timestamp; only add a counter when
     # the same run writes a second bundle.
+    _discard_broken_bundles(destination)
     prune_oldest(destination.glob("LinK-Diagnostics-*.zip"), keep=MAX_KEPT_BUNDLES)
     base_name = f"LinK-Diagnostics-{session}"
     path = destination / f"{base_name}.zip"
@@ -373,52 +425,88 @@ def _create_zip(
         suffix += 1
     log_dir = get_active_log_dir()
     log_files = sorted(log_dir.glob("lin-k-lyrics.log*"))
+    crash_files = sorted(log_dir.glob("native-crash.log*")) or [
+        log_dir / "native-crash.log"
+    ]
     hang_files = sorted(log_dir.glob("hang-*.log"))[-MAX_HANG_FILES:]
     sources: list[tuple[str, Path, int | None]] = [
         (f"logs/{item.name}", item, LOG_TAIL_BYTES) for item in log_files
     ]
-    sources.append(("native-crash.log", log_dir / "native-crash.log", LOG_TAIL_BYTES))
+    # Crash-log rotations matter: the crash that ended the previous session is
+    # usually in ``native-crash.log.1`` after the next start rotates it.
+    sources += [(item.name, item, LOG_TAIL_BYTES) for item in crash_files]
     sources += [(f"hang/{item.name}", item, None) for item in hang_files]
     trace = _safe(errors, "startup-trace.log", trace_path, None)
     if trace is not None:
         sources.append(("startup-trace.log", Path(trace), None))
 
-    with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as archive:
-        # 「包含文件」只列真正写进 zip 的条目；缺失或读失败的已进 notes/errors。
-        included = [
-            arcname
-            for arcname, source, tail in sources
-            if _add_file(archive, errors, notes, arcname, source, tail=tail)
-        ]
-        included += ["system.json", "settings.json", "report.txt", "collection-errors.txt"]
+    # Write next to the target and swap in at the end: a crash or a full disk
+    # must not leave a truncated ``.zip`` that looks like the newest bundle.
+    temporary = path.with_name(path.name + ".tmp")
+    try:
+        with zipfile.ZipFile(temporary, "w", zipfile.ZIP_DEFLATED) as archive:
+            # 「包含文件」只列真正写进 zip 的条目，并带上字节数——0 字节的
+            # 日志如果出现，必须在 report.txt 里一眼能看到。
+            included: list[tuple[str, int]] = []
+            for arcname, source, tail in sources:
+                size = _add_file(archive, errors, notes, arcname, source, tail=tail)
+                if size is not None:
+                    included.append((arcname, size))
 
-        system = _safe(
-            errors,
-            "system",
-            lambda: collect_system_info(errors, screen=screen),
-            {},
-        )
-        settings = _safe(errors, "settings", lambda: collect_settings(errors), {})
-        _add_text(
-            archive,
-            errors,
-            "system.json",
-            json.dumps(_sanitize_value(system), ensure_ascii=False, indent=2),
-        )
-        _add_text(
-            archive,
-            errors,
-            "settings.json",
-            json.dumps(_sanitize_value(settings), ensure_ascii=False, indent=2),
-        )
-        report = _build_report(
-            session, system, errors, notes, included, _recent_error_lines(errors)
-        )
-        _add_text(archive, errors, "report.txt", _sanitize_text(report))
-        error_text = "\n".join(errors) or "none"
-        if notes:
-            error_text += "\n\n--- notes ---\n" + "\n".join(notes)
-        _add_text(archive, errors, "collection-errors.txt", _sanitize_text(error_text))
+            system = _safe(
+                errors,
+                "system",
+                lambda: collect_system_info(errors, screen=screen),
+                {},
+            )
+            settings = _safe(errors, "settings", lambda: collect_settings(errors), {})
+            text_names: list[str] = []
+            if (
+                _add_text(
+                    archive,
+                    errors,
+                    "system.json",
+                    json.dumps(_sanitize_value(system), ensure_ascii=False, indent=2),
+                )
+                is not None
+            ):
+                text_names.append("system.json")
+            if (
+                _add_text(
+                    archive,
+                    errors,
+                    "settings.json",
+                    json.dumps(_sanitize_value(settings), ensure_ascii=False, indent=2),
+                )
+                is not None
+            ):
+                text_names.append("settings.json")
+            report = _build_report(
+                session,
+                errors,
+                notes,
+                included,
+                [*text_names, "report.txt", "collection-errors.txt"],
+                _recent_error_lines(errors),
+            )
+            _add_text(archive, errors, "report.txt", _sanitize_text(report))
+            error_text = "\n".join(errors) or "none"
+            if notes:
+                error_text += "\n\n--- notes ---\n" + "\n".join(notes)
+            _add_text(
+                archive,
+                errors,
+                "collection-errors.txt",
+                _sanitize_text(error_text),
+            )
+        os.replace(temporary, path)
+    finally:
+        try:
+            temporary.unlink()
+        except FileNotFoundError:
+            pass
+        except OSError:
+            pass
     return path
 
 
