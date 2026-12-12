@@ -1226,11 +1226,21 @@ class HiResPage(QWidget):
         if path:
             self.set_video_path(Path(path))
 
+    def _audio_start_dir(self, current_audio: Path | None) -> str:
+        folder = current_project_folder()
+        project = folder.active_dir()
+        if project is not None:
+            return str(project)
+        video = self.video_zone.path
+        if video is not None and video.parent.is_dir():
+            return str(video.parent)
+        return folder.dialog_start_dir(current_audio)
+
     def _choose_on_audio(self) -> None:
         path, _ = QFileDialog.getOpenFileName(
             self,
             _t("选择原唱音频"),
-            current_project_folder().dialog_start_dir(self.on_vocal_zone.path),
+            self._audio_start_dir(self.on_vocal_zone.path),
             _t("音频文件 (*.flac *.wav *.mp3 *.m4a *.aac *.ape *.alac *.mkv *.mp4);;所有文件 (*.*)"),
         )
         if path:
@@ -1241,7 +1251,7 @@ class HiResPage(QWidget):
         paths, _ = QFileDialog.getOpenFileNames(
             self,
             _t("选择伴奏音频（可多选）"),
-            current_project_folder().dialog_start_dir(self.off_vocal_zone.path),
+            self._audio_start_dir(self.off_vocal_zone.path),
             _t("音频文件 (*.flac *.wav *.mp3 *.m4a *.aac *.ape *.alac *.mkv *.mp4);;所有文件 (*.*)"),
         )
         if paths:

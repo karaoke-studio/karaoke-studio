@@ -15,14 +15,16 @@ import ast
 import pathlib
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import patch
 
 import pytest
 from PyQt6.QtCore import QMimeData, QPointF, Qt, QUrl
 from PyQt6.QtGui import QDropEvent
 from PyQt6.QtTest import QTest
-from PyQt6.QtWidgets import QApplication
+from PyQt6.QtWidgets import QApplication, QFileDialog
 
 from krok_helper.hires.page import HiResHost, HiResPage
+from krok_helper.project_folder import current_project_folder
 from krok_helper.settings import AppSettings
 
 PAGE = pathlib.Path(__file__).resolve().parents[1] / "krok_helper" / "hires" / "page.py"
@@ -97,6 +99,44 @@ def test_material_handoff_lands_in_the_cards(page) -> None:
     assert widget.on_vocal_zone.path == Path("D:/tmp/原唱.flac")
     assert len(accepted) == 2
     assert ("toast", "伴奏已交给下一步") in calls
+
+
+def test_audio_cards_prefer_project_then_dropped_video_then_own_audio(page, tmp_path):
+    widget, _ = page
+    video = tmp_path / "视频" / "成片.mp4"
+    vocal = tmp_path / "原唱" / "原唱.flac"
+    backing = tmp_path / "伴奏" / "伴奏.wav"
+    for path in (video, vocal, backing):
+        path.parent.mkdir()
+        path.touch()
+
+    def check_directories(on_dir, off_dir):
+        with (
+            patch.object(QFileDialog, "getOpenFileName", return_value=("", "")) as single,
+            patch.object(QFileDialog, "getOpenFileNames", return_value=([], "")) as multi,
+        ):
+            QTest.mouseClick(widget.on_vocal_zone, Qt.MouseButton.LeftButton)
+            QTest.mouseClick(widget.off_vocal_zone, Qt.MouseButton.LeftButton)
+            assert single.call_args.args[2] == str(on_dir)
+            assert multi.call_args.args[2] == str(off_dir)
+
+    check_directories("", "")
+    widget.set_on_vocal_path(vocal)
+    widget.set_off_vocal_path(backing)
+    check_directories(vocal.parent, backing.parent)
+
+    mime = QMimeData()
+    mime.setUrls([QUrl.fromLocalFile(str(video))])
+    widget.video_zone.dropEvent(QDropEvent(
+        QPointF(5, 5), Qt.DropAction.CopyAction, mime,
+        Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier,
+    ))
+    check_directories(video.parent, video.parent)
+    folder = current_project_folder()
+    project = folder.create("作品", root=tmp_path)
+    check_directories(project, project)
+    folder.clear()
+    check_directories(video.parent, video.parent)
 
 
 def test_long_material_paths_fit_a_narrow_workbench(page):
