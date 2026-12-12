@@ -100,11 +100,14 @@ def download_verified(
     log: logging.Logger,
     expected_size: int | None = None,
     progress_cb: Callable[[int, int], None] | None = None,
+    cancel_check: Callable[[], bool] | None = None,
 ) -> bool:
     """Download ``dest`` from the first candidate whose file hash matches.
 
     ``progress_cb(done, total)`` is forwarded to the HTTP client for callers that
     show download progress (the Updater self-update preflight).
+    ``cancel_check`` lets a concurrent chain download stop its siblings when one
+    hop already failed and the caller is about to fall back to the full package.
     """
     expected = expected_sha256.lower()
     if dest.is_file():
@@ -127,6 +130,7 @@ def download_verified(
             proxies=proxies,
             expected_size=expected_size,
             progress_cb=progress_cb,
+            cancel_check=cancel_check,
         )
         if not result.ok:
             log.warning("[v2][%s] 下载失败：%s", source_id, result.error)

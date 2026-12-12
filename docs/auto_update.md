@@ -215,10 +215,12 @@ delta**；第一项没有 delta。新清单由上一版 v2 清单的链续接，
 2. 规划链：本地版本（交接环境变量 `KROK_UPDATE_SOURCE_VERSION`）必须在链上、
    ≥ `min_supported` 且目标版本更高。
 3. 预检（未触碰安装目录）：app 与 runtime 不再区分，所有目标文件都按 v2 清单
-   的 `old_sha256`/`new_sha256` 校验。按跳下载 delta pack，校验 zip 的 sha256
-   与 `index.json`；在 `%TEMP%/KaraokeStudioUpdater/v2/stage` 按链顺序应用补丁——
-   同一文件跨多跳时从 staging 读取上一跳结果，否则读本地安装。最后核对目标
-   清单全部文件哈希、文件集合与磁盘空间。
+   的 `old_sha256`/`new_sha256` 校验。通过「差分总量不小于全量包」与磁盘空间
+   检查后，链上每个 hop 的 delta pack **立即并发下载**（默认最多 8 路，每路
+   各自按源顺序回退并校验 sha256；已由自更新预检缓存的包只做哈希复用），
+   全部到齐后才进入应用；在 `%TEMP%/KaraokeStudioUpdater/v2/stage` 按链顺序
+   应用补丁——同一文件跨多跳时从 staging 读取上一跳结果，否则读本地安装。
+   最后核对目标清单全部文件哈希、文件集合与磁盘空间。
 4. 全部通过后才原地替换：每个目标先 rename 为 `.bak`（`Updater.exe` 为 `.old`），
    再复制 staging 内容；失败按备份回滚。按用户 2026-12 决策，不做 patch 中途事务，
    重点放在预检与失败回退。

@@ -10,7 +10,9 @@ import logging
 import re
 import shutil
 import threading
+import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -380,3 +382,74 @@ def test_discard_work_tree_is_scoped_and_idempotent(tmp_path):
 
     assert not (work / "v2").exists()
     assert keep.read_text() == "log"
+
+
+def _fake_hops(count: int) -> list:
+    return [SimpleNamespace(delta=SimpleNamespace(size=100)) for _ in range(count)]
+
+
+def test_delta_downloads_start_concurrently(monkeypatch):
+    hops = _fake_hops(3)
+    barrier = threading.Barrier(len(hops), timeout=10)
+    started: list[int] = []
+
+    def fake_hop(hop, *, progress_cb, cancel_check=None, **_kwargs):
+        started.append(id(hop))
+        barrier.wait()  # only passes when every hop downloads at the same time
+        progress_cb(100, 100)
+        return Path(f"pack-{len(started)}.zip")
+
+    monkeypatch.setattr(runner, "_download_hop", fake_hop)
+
+    paths = runner._download_hops(
+        hops, args=None, discovery=None, deltas_dir=Path("deltas"), log=logging.getLogger("t")
+    )
+
+    assert len(paths) == len(hops)
+    assert len(started) == len(hops)
+
+
+def test_failed_delta_download_cancels_sibling_downloads(monkeypatch):
+    hops = _fake_hops(3)
+    started = threading.Barrier(len(hops), timeout=10)
+    cancelled: list[bool] = []
+
+    def fake_hop(hop, *, progress_cb, cancel_check=None, **_kwargs):
+        started.wait()
+        if hop is hops[0]:
+            raise runner.V2Abort(runner.RC_V2_DOWNLOAD, "boom")
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline and not (cancel_check and cancel_check()):
+            time.sleep(0.01)
+        cancelled.append(bool(cancel_check and cancel_check()))
+        raise runner.V2Abort(runner.RC_V2_DOWNLOAD, "cancelled")
+
+    monkeypatch.setattr(runner, "_download_hop", fake_hop)
+
+    with pytest.raises(runner.V2Abort):
+        runner._download_hops(
+            hops, args=None, discovery=None, deltas_dir=Path("deltas"), log=logging.getLogger("t")
+        )
+
+    assert cancelled == [True, True]
+
+
+def test_chain_progress_stays_monotonic_when_a_hop_retries():
+    log = logging.getLogger("tests.v2-chain-progress")
+    log.setLevel(logging.INFO)
+    handler = _ListHandler()
+    log.addHandler(handler)
+    try:
+        progress = runner._ChainProgress([100, 100], log)
+        progress.start()
+        progress.advance(0, 60)
+        progress.advance(0, 10)  # a source retry restarts this hop's .part file
+        progress.advance(1, 100)
+        progress.finish()
+    finally:
+        log.removeHandler(handler)
+
+    percents = _percents(handler.messages, "[v2] 下载差分包")
+    assert percents == sorted(percents)
+    assert percents[-1] == 100
+    assert 30 in percents  # the restarted byte count must never be reported
