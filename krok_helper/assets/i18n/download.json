@@ -1,8 +1,5 @@
 {
   "Download": {
-    "平台账号": ["Platform accounts", "アカウント"],
-    "登录": ["Sign in", "ログイン"],
-    "管理": ["Manage", "管理"],
     "下载偏好": ["Download preferences", "ダウンロード設定"],
     "保存到": ["Save to", "保存先"],
     "视频链接": ["Video links", "動画リンク"],

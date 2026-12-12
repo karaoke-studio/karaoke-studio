@@ -317,8 +317,10 @@ def test_theme_change_keeps_account_selection_and_recolors_empty_state(page):
     title = page.video_details_stack.findChild(QLabel, "EmptyTitle")
     account_sheet = page.account_segment_row.styleSheet()
     try:
-        page.youtube_status_row.action.click()
-        assert page.account_dialog.isVisible()
+        assert page.account_stack.isVisible() and page.qr_placeholder.isVisible()
+        assert page.account_stack.window() is page.window()
+        page.youtube_status_row.clicked.emit()
+        assert page.youtube_login_button.isVisible()
         for mode in (ThemeMode.DARK, ThemeMode.LIGHT):
             theme.mode = mode
             QApplication.processEvents()
@@ -328,7 +330,8 @@ def test_theme_change_keeps_account_selection_and_recolors_empty_state(page):
             assert page.youtube_segment.title_label.palette().windowText().color() == QColor(p.panel_title)
             assert page.bilibili_segment.title_label.palette().windowText().color() == QColor(p.text_secondary)
             assert title.palette().windowText().color() == QColor(p.secondary_button_text)
-        page._switch_account_platform(SOURCE_BILIBILI)
+        page.bilibili_status_row.clicked.emit()
+        assert page.qr_placeholder.isVisible()
         assert page.bilibili_segment.title_label.palette().windowText().color() == QColor(p.panel_title)
     finally:
         theme.mode = original

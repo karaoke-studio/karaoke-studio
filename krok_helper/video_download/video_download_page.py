@@ -161,7 +161,7 @@ TIMEOUT_OPTIONS = tuple(str(value) for value in TIMEOUT_CHOICES)
 RETRY_COUNT_OPTIONS = ("1", "2", "3", "4", "5")
 # 「视频信息与下载设置」折叠后仅保留标题栏；另外两个面板严格复用此高度。
 VIDEO_INFO_COLLAPSED_HEIGHT = 64
-DEFAULT_MAIN_SPLITTER_SIZES = (288, 1100)
+DEFAULT_MAIN_SPLITTER_SIZES = (320, 1100)
 SPLITTER_SAVE_DELAY_MS = 300
 DOWNLOAD_TABLE_ROW_HEIGHT = 62
 DOWNLOAD_TABLE_ACTION_COLUMN = 6
@@ -169,7 +169,7 @@ DOWNLOAD_PROGRESS_REFRESH_MS = 100
 TASK_SWITCH_COMBO_WIDTH = 300
 TASK_SWITCH_TITLE_PIXELS = 186
 PLATFORM_STATUS_LOGGED_IN = "#22c55e"
-PLATFORM_STATUS_LOGGED_OUT = "#808b9b"
+PLATFORM_STATUS_LOGGED_OUT = "#f43f5e"
 PLATFORM_STATUS_PENDING = "#b45309"
 DOWNLOAD_TABLE_FIXED_WIDTHS = {0: 114, 4: 178, 6: 134}
 TASK_FILTERS = ("全部任务", TASK_STATUS_WAITING, TASK_STATUS_DOWNLOADING, TASK_STATUS_COMPLETED,
@@ -821,6 +821,7 @@ class VideoDownloadPage(QWidget):
         self.qr_placeholder.set_message("正在检查登录状态…")
         self._refresh_cookie_status()
         self._refresh_youtube_cookie_status()
+        self._ensure_qr_login()
         self._refresh_preview()
         self._refresh_download_table()
 
@@ -998,19 +999,13 @@ class VideoDownloadPage(QWidget):
         """
 
     def _build_left_panel(self) -> QWidget:
-        panel = QWidget(self)
-        layout = QVBoxLayout(panel)
-        layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(12)
-        layout.addWidget(self._build_project_folder_card(panel))
-        layout.addWidget(self._build_account_status_card(panel))
+        panel = PanelCard(self, padding=(12, 12, 12, 12), spacing=12)
+        panel.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Expanding)
+        layout = panel.create_vbox()
 
-        self.account_dialog = QDialog(self)
-        self.account_dialog.setMinimumWidth(364)
-        bind_text(self.account_dialog.setWindowTitle, "Download", "平台账号")
-        dialog_layout = QVBoxLayout(self.account_dialog)
-        dialog_layout.addWidget(self._build_account_card(self.account_dialog))
-        self.account_dialog.finished.connect(self._account_dialog_closed)
+        layout.addWidget(self._build_project_folder_card(panel), 0)
+        layout.addWidget(self._build_account_card(panel), 0)
+        layout.addWidget(self._build_account_status_card(panel), 0)
 
         settings = PanelCard(panel)
         prefs = settings.create_vbox()
@@ -1053,20 +1048,6 @@ class VideoDownloadPage(QWidget):
     def _change_concurrency(self) -> None:
         self.settings.video_download_concurrent_count = self._combo_int_value(self.concurrent_combo, 3)
         self._persist_settings()
-
-    def _open_account(self, platform: str) -> None:
-        already_open = self.account_dialog.isVisible()
-        self._switch_account_platform(platform)
-        self.account_dialog.show()
-        self.account_dialog.raise_()
-        self.account_dialog.activateWindow()
-        if not already_open and platform == SOURCE_BILIBILI:
-            self._ensure_qr_login()
-
-    def _account_dialog_closed(self) -> None:
-        self._stop_qr_login()
-        if self._cookie_status_source in ("等待确认", "二维码已过期", "待扫码"):
-            self._set_cookie_status_display("未登录", PLATFORM_STATUS_LOGGED_OUT)
 
     def _build_center_panel(self) -> QWidget:
         panel = QWidget(self)
@@ -1833,7 +1814,7 @@ class VideoDownloadPage(QWidget):
     def _build_account_status_card(self, parent: QWidget) -> QWidget:
         card = PanelCard(parent, padding=(16, 16, 16, 16), spacing=10)
         layout = card.create_vbox()
-        layout.addWidget(self._create_panel_title("平台账号"))
+        layout.addWidget(self._create_panel_title("账号状态"))
 
         status_box = QFrame(card)
         status_box.setObjectName("AccountStatusBox")
@@ -1841,8 +1822,8 @@ class VideoDownloadPage(QWidget):
 
         _wb_th(status_box, lambda: f"""
             QFrame#AccountStatusBox {{
-                background: transparent;
-                border: 0;
+                background: {_wb_pal().input_bg};
+                border: 1px solid {_wb_pal().input_border};
                 border-radius: 8px;
             }}
             QFrame[accountRow="true"] {{
@@ -1867,8 +1848,8 @@ class VideoDownloadPage(QWidget):
     def _create_account_status_row(self, title: str, platform: str) -> ClickableFrame:
         row = ClickableFrame()
         row.setProperty("accountRow", True)
-        row.setFixedHeight(58)
-        row.clicked.connect(lambda: self._open_account(platform))
+        row.setFixedHeight(46)
+        row.clicked.connect(lambda platform=platform: self._switch_account_platform(platform))
         layout = QHBoxLayout(row)
         layout.setContentsMargins(10, 0, 10, 0)
         layout.setSpacing(8)
@@ -1883,22 +1864,11 @@ class VideoDownloadPage(QWidget):
         status_label = BodyLabel("未登录")
         status_label.setStyleSheet(f"color: {PLATFORM_STATUS_LOGGED_OUT}; font-weight: 400;")
 
-        layout.addWidget(icon)
-        text = QVBoxLayout()
-        text.setSpacing(2)
-        text.addWidget(name_label)
-        status = QHBoxLayout()
-        status.setSpacing(6)
-        status.addWidget(dot)
-        status_label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
-        status_label.setTextFormat(Qt.TextFormat.PlainText)
-        status.addWidget(status_label, 1)
-        text.addLayout(status)
-        layout.addLayout(text, 1)
-        action = PushButton()
-        action.clicked.connect(lambda: self._open_account(platform))
-        layout.addWidget(action)
-        row.action = action
+        layout.addWidget(icon, 0, Qt.AlignmentFlag.AlignVCenter)
+        layout.addWidget(name_label, 1, Qt.AlignmentFlag.AlignVCenter)
+        layout.addWidget(dot, 0, Qt.AlignmentFlag.AlignVCenter)
+        layout.addWidget(status_label, 0, Qt.AlignmentFlag.AlignVCenter)
+
         row.platform_icon = icon  # type: ignore[attr-defined]
         row.status_dot = dot  # type: ignore[attr-defined]
         row.status_label = status_label  # type: ignore[attr-defined]
@@ -1958,13 +1928,7 @@ class VideoDownloadPage(QWidget):
         if not hasattr(self, "account_stack"):
             return
         index = 1 if platform == SOURCE_YOUTUBE else 0
-        changed = self.account_stack.currentIndex() != index
         self.account_stack.setCurrentIndex(index)
-        if changed and self.account_dialog.isVisible():
-            if index == 0:
-                self._ensure_qr_login()
-            else:
-                self._stop_qr_login()
         for i, segment in enumerate((self.bilibili_segment, self.youtube_segment)):
             selected = i == index
             if segment.property("selected") == selected:
@@ -1983,16 +1947,11 @@ class VideoDownloadPage(QWidget):
     def _refresh_account_status_rows(self) -> None:
         if hasattr(self, "bilibili_segment"):
             bili_logged_in = self._bilibili_profile is not None
-            self.bilibili_status_row.action.setText(_t("管理" if bili_logged_in else "登录"))
-            invalid = getattr(self, "_cookie_status_source", "") == "Cookie 无效"
-            bili_color = PLATFORM_STATUS_LOGGED_IN if bili_logged_in else (
-                PLATFORM_STATUS_PENDING if invalid else PLATFORM_STATUS_LOGGED_OUT
-            )
+            bili_color = PLATFORM_STATUS_LOGGED_IN if bili_logged_in else PLATFORM_STATUS_LOGGED_OUT
             self._set_platform_dot(self.bilibili_segment.status_dot, bili_color)  # type: ignore[attr-defined]
             self._set_platform_dot(self.bilibili_status_row.status_dot, bili_color)  # type: ignore[attr-defined]
             self.bilibili_status_row.status_label.setText(  # type: ignore[attr-defined]
-                (self._bilibili_profile.nickname or _t("已登录")) if bili_logged_in else
-                _t("Cookie 无效" if invalid else "未登录")
+                _t("已登录" if self._bilibili_profile else "未登录")
             )
             self.bilibili_status_row.status_label.setStyleSheet(  # type: ignore[attr-defined]
                 f"color: {bili_color}; font-weight: 400;"
@@ -2005,7 +1964,6 @@ class VideoDownloadPage(QWidget):
 
         if hasattr(self, "youtube_segment"):
             yt_logged_in = self._youtube_profile is not None
-            self.youtube_status_row.action.setText(_t("管理" if yt_logged_in else "登录"))
             yt_color = (PLATFORM_STATUS_LOGGED_IN if self._youtube_profile.nickname == "已验证" else PLATFORM_STATUS_PENDING) if yt_logged_in else PLATFORM_STATUS_LOGGED_OUT
             self._set_platform_dot(self.youtube_segment.status_dot, yt_color)  # type: ignore[attr-defined]
             self._set_platform_dot(self.youtube_status_row.status_dot, yt_color)  # type: ignore[attr-defined]
@@ -2182,7 +2140,6 @@ class VideoDownloadPage(QWidget):
         if self._login_shut_down:
             return
         self._login_shut_down = True
-        self.account_dialog.close()
         self._bilibili_check_generation += 1
         self._bilibili_check_queued.clear()
         self._stop_qr_login()
@@ -2206,7 +2163,7 @@ class VideoDownloadPage(QWidget):
     def _start_qr_login_unless_logged_in(
         self, profile: BilibiliAccountProfile | None, force_restart: bool = False
     ) -> None:
-        if self._login_shut_down or not self.account_dialog.isVisible() or self.account_stack.currentIndex() != 0:
+        if self._login_shut_down:
             return
         if profile is not None:
             self._apply_account_profile(profile)
