@@ -386,9 +386,83 @@ def test_discard_work_tree_is_scoped_and_idempotent(tmp_path):
 
 def _fake_hops(count: int) -> list:
     return [
-        SimpleNamespace(delta=SimpleNamespace(size=100, asset=f"pack-{index}.zip"))
+        SimpleNamespace(
+            delta=SimpleNamespace(size=100, asset=f"pack-{index}.zip", sha256="0" * 64),
+            entry=SimpleNamespace(tag="v2", manifest_asset=None),
+        )
         for index in range(count)
     ]
+
+
+def test_permanent_failure_returns_while_another_response_is_stalled(tmp_path):
+    started = threading.Event()
+    release_body = threading.Event()
+    timed_out = threading.Event()
+
+    class Handler(_Handler):
+        def do_GET(self):
+            if self.path == "/pack-0.zip":
+                self.send_response(200)
+                self.send_header("Content-Length", "100")
+                self.end_headers()
+                self.wfile.write(b"x")
+                started.set()
+                if not release_body.wait(10):
+                    timed_out.set()
+                self.wfile.write(b"x" * 99)
+            else:
+                started.wait(5)
+                self.send_error(404)
+
+    with http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        try:
+            base = f"http://127.0.0.1:{server.server_port}"
+            with pytest.raises(runner.V2Abort, match="pack-1.zip.*404"):
+                runner._download_hops(
+                    _fake_hops(2), args=_args(tmp_path, base), discovery=SimpleNamespace(source_id="local"),
+                    deltas_dir=tmp_path, log=logging.getLogger("t"),
+                )
+            assert started.is_set() and not timed_out.is_set()
+        finally:
+            release_body.set()
+            server.shutdown()
+    deadline = time.monotonic() + 5
+    while list(tmp_path.glob("*.part")) and time.monotonic() < deadline:
+        time.sleep(0.01)
+    assert not list(tmp_path.iterdir())
+
+
+def test_chain_has_one_retry_budget_and_disk_failure_stops_all_sources(tmp_path, monkeypatch):
+    from unittest.mock import MagicMock
+
+    from krok_helper.updater import http_client
+
+    monkeypatch.setattr(runner, "_RETRY_BACKOFF_SECONDS", 0)
+    monkeypatch.setattr(http_client, "DOWNLOAD_RETRY_INTERVAL", 0)
+    args = SimpleNamespace(urls=[("one", "https://one.invalid/a"), ("two", "https://two.invalid/a")])
+    get = MagicMock(side_effect=http_client.requests.ConnectTimeout("timeout"))
+    monkeypatch.setattr(http_client.requests, "get", get)
+
+    def run():
+        runner._download_hops(
+            _fake_hops(1), args=args, discovery=SimpleNamespace(source_id="one"),
+            deltas_dir=tmp_path, log=logging.getLogger("t"),
+        )
+
+    with pytest.raises(runner.V2Abort, match="timeout"):
+        run()
+    # One initial pass, bounded retries and one final serial pass.
+    assert get.call_count == len(args.urls) * (runner.DOWNLOAD_RETRIES + 2)
+
+    get.reset_mock(side_effect=True)
+    response = get.return_value.__enter__.return_value
+    response.status_code = 200
+    response.headers = {}
+    monkeypatch.setattr(http_client, "open", MagicMock(side_effect=OSError("disk full")), raising=False)
+    with pytest.raises(runner.V2Abort, match="disk full"):
+        run()
+    assert get.call_count == 1
 
 
 def test_delta_downloads_start_concurrently(monkeypatch):

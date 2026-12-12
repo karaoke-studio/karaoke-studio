@@ -8,8 +8,10 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Iterable
 from urllib.parse import quote
+from uuid import uuid4
 
 from krok_helper.updater import http_client
+from krok_helper.updater.progress_text import UpdateStatus
 
 from .hashing import sha256_file
 
@@ -128,6 +130,7 @@ def download_verified(
     expected_size: int | None = None,
     progress_cb: Callable[[int, int], None] | None = None,
     cancel_check: Callable[[], bool] | None = None,
+    max_attempts: int | None = None,
 ) -> DownloadResult:
     """Download ``dest`` from the first candidate whose file hash matches.
 
@@ -146,6 +149,8 @@ def download_verified(
     requests, local write errors and protocol violations are permanent: the
     concurrent retry loop skips them and falls back immediately.
     """
+    if cancel_check and cancel_check():
+        return DownloadResult(False, cancelled=True)
     expected = expected_sha256.lower()
     if dest.is_file():
         if sha256_file(dest) == expected:
@@ -164,35 +169,41 @@ def download_verified(
         if cancel_check is not None and cancel_check():
             log.info("[v2] 取消 %s 的下载（链上其他包已失败）", dest.name)
             return DownloadResult(False, cancelled=True, detail=last_error)
-        temporary = dest.with_name(dest.name + ".part")
-        temporary.unlink(missing_ok=True)
+        # A cancelled reader can still be unwinding when a new attempt starts.
+        # Never share its partial file with another request.
+        temporary = dest.with_name(f"{dest.name}.{uuid4().hex}.part")
         log.info("[v2][%s] 下载 %s", source_id, url)
-        result = http_client.download(
-            url,
-            str(temporary),
-            proxies=proxies,
-            timeout=timeout,
-            expected_size=expected_size,
-            progress_cb=progress_cb,
-            cancel_check=cancel_check,
-        )
-        if not result.ok:
-            last_error = f"{source_id}: {result.error}"
-            log.warning("[v2][%s] 下载失败：%s", source_id, result.error)
+        try:
+            result = http_client.download(
+                url,
+                str(temporary),
+                proxies=proxies,
+                timeout=timeout,
+                expected_size=expected_size,
+                progress_cb=progress_cb,
+                cancel_check=cancel_check,
+                max_attempts=max_attempts,
+            )
+            if (cancel_check and cancel_check()) or (not result.ok and result.kind == "cancel"):
+                return DownloadResult(False, cancelled=True)
+            if not result.ok:
+                last_error = UpdateStatus("{source}: {error}", source=source_id, error=result.error)
+                log.warning("[v2][%s] 下载失败：%s", source_id, result.error)
+                if result.kind == "write":
+                    return DownloadResult(False, detail=last_error)
+                retryable = retryable or result.kind == "network"
+                continue
+            digest = sha256_file(temporary)
+            if cancel_check and cancel_check():
+                return DownloadResult(False, cancelled=True)
+            if digest != expected:
+                retryable = True
+                last_error = UpdateStatus("{source}: 哈希不匹配", source=source_id)
+                log.warning("[v2][%s] 哈希不匹配，换源重试", source_id)
+                continue
+            os.replace(temporary, dest)
+        finally:
             temporary.unlink(missing_ok=True)
-            if result.kind == "cancel" or (cancel_check is not None and cancel_check()):
-                log.info("[v2] 取消 %s 的下载（链上其他包已失败）", dest.name)
-                return DownloadResult(False, cancelled=True, detail=last_error)
-            retryable = retryable or result.kind == "network"
-            continue
-        if sha256_file(temporary) != expected:
-            # A truncated/corrupted transfer is worth another pass.
-            retryable = True
-            last_error = f"{source_id}: 哈希不匹配"
-            log.warning("[v2][%s] 哈希不匹配，换源重试", source_id)
-            temporary.unlink(missing_ok=True)
-            continue
-        os.replace(temporary, dest)
         log.info("[v2] 已下载 %s（%d 字节）", dest.name, dest.stat().st_size)
         return DownloadResult(True)
     if last_error:

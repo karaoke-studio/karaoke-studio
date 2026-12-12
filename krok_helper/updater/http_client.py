@@ -175,6 +175,7 @@ def download(
     cancel_check: Optional[Callable[[], bool]] = None,
     expected_size: Optional[int] = None,
     raise_file_error: bool = False,
+    max_attempts: int | None = None,
 ) -> HttpResult:
     """流式下载到 ``dest_path``，支持断点续传和重试。
 
@@ -182,13 +183,14 @@ def download(
         progress_cb: ``(bytes_done, bytes_total)``；total 未知时为 ``0``。
         cancel_check: 每次写入前调用；返回 ``True`` 立即放弃下载。
         raise_file_error: 将本地写入异常交给调用方，便于区分缓存故障和更新源故障。
+        max_attempts: 由差分链统一重试时，每个源每轮只请求一次。
 
     成功时返回 ``HttpResult.file_path`` 指向已写入的文件。
     """
     http = session or requests
     last_error = ""
-    last_kind = "network"
-    for attempt in range(1, DOWNLOAD_RETRY_COUNT + 1):
+    attempts = DOWNLOAD_RETRY_COUNT if max_attempts is None else max(1, max_attempts)
+    for attempt in range(1, attempts + 1):
         if cancel_check and cancel_check():
             return HttpResult(ok=False, error="用户取消", kind="cancel")
         try:
@@ -208,6 +210,8 @@ def download(
                 allow_redirects=True,
                 stream=True,
             ) as resp:
+                if cancel_check and cancel_check():
+                    return HttpResult(ok=False, error="用户取消", kind="cancel")
                 if existing_size > 0 and resp.status_code == 200:
                     # 服务器不支持 Range，从头重下
                     existing_size = 0
@@ -218,10 +222,9 @@ def download(
                     return HttpResult(ok=True, status=416, file_path=dest_path)
                 elif resp.status_code != 200:
                     last_error = f"HTTP {resp.status_code}"
-                    last_kind = "http"
                     # 4xx 是确定性失败（资产被移除、请求被拒），重试只会拖慢回退。
                     transient = resp.status_code >= 500 or resp.status_code in (408, 429)
-                    if transient and attempt < DOWNLOAD_RETRY_COUNT:
+                    if transient and attempt < attempts:
                         time.sleep(DOWNLOAD_RETRY_INTERVAL)
                         continue
                     return HttpResult(ok=False, status=resp.status_code, error=last_error, kind="http")
@@ -257,17 +260,15 @@ def download(
             return HttpResult(ok=True, status=200, file_path=dest_path)
         except requests.RequestException as e:
             last_error = UpdateStatus("网络错误: {error}", error=str(e))
-            last_kind = "network"
         except OSError as e:
             if raise_file_error:
                 raise
-            last_error = UpdateStatus("写文件失败: {error}", error=str(e))
-            last_kind = "write"
+            return HttpResult(ok=False, error=UpdateStatus("写文件失败: {error}", error=str(e)), kind="write")
 
-        if attempt < DOWNLOAD_RETRY_COUNT:
+        if attempt < attempts:
             time.sleep(DOWNLOAD_RETRY_INTERVAL)
 
-    return HttpResult(ok=False, error=last_error, kind=last_kind)
+    return HttpResult(ok=False, error=last_error, kind="network")
 
 
 def download_range(

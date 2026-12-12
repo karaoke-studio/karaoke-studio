@@ -1054,6 +1054,66 @@
       "[self-update] Downloading the full package: %3d%%  (%.1f / %.1f MB)",
       "[self-update] 完全パッケージをダウンロード中：%3d%%（%.1f / %.1f MB）"
     ],
+    "[v2] 并发下载重试第 %d/%d 次（%d 个差分包）": [
+      "[v2] Parallel download retry %d/%d (%d delta packages)",
+      "[v2] 並列ダウンロードを再試行中 %d/%d（差分パッケージ %d 件）"
+    ],
+    "[v2] 并发下载重试 %d 次后仍失败，退回单线程逐个下载（%d 个）": [
+      "[v2] Parallel download failed after %d retries. Downloading the remaining %d packages one at a time.",
+      "[v2] 並列ダウンロードが %d 回の再試行後も失敗したため、残り %d 件を順番にダウンロードします。"
+    ],
+    "[v2] 取消 %s 的下载（链上其他包已失败）": [
+      "[v2] Cancelling download of %s because another package failed",
+      "[v2] 別のパッケージの取得に失敗したため、%s のダウンロードを中止します"
+    ],
+    "[v2] 下载最终失败（%s，%d 个源）：%s": [
+      "[v2] Download failed for %s after trying %d sources: %s",
+      "[v2] %s のダウンロードに失敗しました（%d 件の配信元を試行）：%s"
+    ],
+    "[v2][%s] 下载 %s": [
+      "[v2][%s] Downloading %s",
+      "[v2][%s] %s をダウンロード中"
+    ],
+    "[v2][%s] 下载失败：%s": [
+      "[v2][%s] Download failed: %s",
+      "[v2][%s] ダウンロードに失敗しました：%s"
+    ],
+    "[v2][%s] 哈希不匹配，换源重试": [
+      "[v2][%s] Hash mismatch. Trying another source.",
+      "[v2][%s] ハッシュが一致しません。別の配信元を試します。"
+    ],
+    "[v2] 已下载 %s（%d 字节）": [
+      "[v2] Downloaded %s (%d bytes)",
+      "[v2] %s をダウンロードしました（%d バイト）"
+    ],
+    "[v2] 复用已校验文件 %s": [
+      "[v2] Reusing verified file %s",
+      "[v2] 検証済みのファイル %s を再利用します"
+    ],
+    "链上中间清单下载失败：v{version}": [
+      "Failed to download the intermediate manifest for v{version}",
+      "中間バージョン v{version} のマニフェストをダウンロードできませんでした"
+    ],
+    "差分包下载失败：{asset}": [
+      "Failed to download delta package {asset}",
+      "差分パッケージ {asset} をダウンロードできませんでした"
+    ],
+    "{message}（{detail}）": [
+      "{message} ({detail})",
+      "{message}（{detail}）"
+    ],
+    "{source}: 哈希不匹配": [
+      "{source}: hash mismatch",
+      "{source}：ハッシュが一致しません"
+    ],
+    "网络错误: {error}": [
+      "Network error: {error}",
+      "ネットワークエラー：{error}"
+    ],
+    "更新包超过清单声明的大小": [
+      "The update package exceeds the size declared in the manifest",
+      "更新パッケージがマニフェストに記載されたサイズを超えています"
+    ],
     "[v2] 下载差分包：%3d%%  (%.1f / %.1f MB)": [
       "[v2] Downloading delta packages: %3d%%  (%.1f / %.1f MB)",
       "[v2] 差分パッケージをダウンロード中：%3d%%（%.1f / %.1f MB）"

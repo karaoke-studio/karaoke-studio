@@ -166,6 +166,20 @@ def test_standalone_updater_uses_its_own_catalog_for_controls_and_logs(qapp, tmp
         assert "校验.exe" in visible
         assert "安装失败" not in visible and "找不到" not in visible
         assert record.getMessage() == "Linux 完整包安装失败：更新包中找不到 校验.exe"
+        from krok_helper.updater_v2 import net, runner
+
+        retry = "[v2] 并发下载重试第 %d/%d 次（%d 个差分包）"
+        handler.emit(logging.LogRecord("updater", logging.INFO, "", 0, retry, (1, 3, 2), None))
+        visible = window._log.toPlainText().splitlines()[-1]
+        assert "1/3" in visible and "并发下载" not in visible
+        error = runner._download_abort(
+            SourceMessage("差分包下载失败：{asset}", asset="校验.zip"),
+            net.DownloadResult(False, detail=SourceMessage("{source}: 哈希不匹配", source="github")),
+        )
+        handler.emit(logging.LogRecord("updater", logging.ERROR, "", 0, "[v2] %s", error.args, None))
+        visible = window._log.toPlainText().splitlines()[-1]
+        assert "校验.zip" in visible and "github" in visible
+        assert "下载失败" not in visible and "哈希不匹配" not in visible
         diagnostic = "User filename: 校验 SHA-256 中... / 46%"
         handler.emit(logging.LogRecord("updater", logging.INFO, "", 0, diagnostic, (), None))
         assert diagnostic in window._log.toPlainText()
