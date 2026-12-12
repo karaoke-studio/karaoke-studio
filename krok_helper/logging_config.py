@@ -224,18 +224,22 @@ def redact_local_paths(text: str) -> str:
     """
 
     roots = [
+        (tempfile.gettempdir(), "%TEMP%"),
         (os.environ.get("LOCALAPPDATA", ""), "%LOCALAPPDATA%"),
         (os.environ.get("APPDATA", ""), "%APPDATA%"),
         (str(Path.home()), "%USERPROFILE%" if os.name == "nt" else "%HOME%"),
     ]
-    if os.name != "nt":
-        # Windows temp lives under %LOCALAPPDATA% and is covered above; a
-        # standalone %TEMP% token there would be dead and a short root such as
-        # ``C:\T`` could mangle unrelated text. POSIX /tmp is not under $HOME.
-        roots.insert(0, (tempfile.gettempdir(), "%TEMP%"))
-    for value, token in roots:
-        if value:
-            text = text.replace(value, token)
+    # TEMP can be redirected outside the user profile on Windows. Match
+    # complete directory names so a short root cannot consume a longer one.
+    for value, token in sorted(roots, key=lambda pair: len(pair[0]), reverse=True):
+        value = value.rstrip("\\/")
+        if not value:
+            continue
+        pattern = re.escape(value)
+        if os.name == "nt":
+            pattern = pattern.replace(r"\\", r"[\\/]")
+        text = re.sub(pattern + r"(?=$|[\\/\s'\"),;])", token, text,
+                      flags=re.IGNORECASE if os.name == "nt" else 0)
     # Paths under another account (e.g. %USERPROFILE% of the reporter) should
     # not leak the account name either. Both separators are accepted because
     # user-typed directories and Qt may store forward slashes.

@@ -14,6 +14,7 @@
 
 from __future__ import annotations
 
+import io
 import json
 import locale
 import os
@@ -387,23 +388,23 @@ def _add_file(
         return None
 
 
-def _discard_broken_bundles(destination: Path) -> None:
-    """Remove bundles a crashed run left unreadable before pruning by mtime.
-
-    Those files are newer than the last good bundle, so leaving them in place
-    makes ``prune_oldest`` delete proven-good evidence first.
-    """
-
-    try:
-        candidates = list(destination.glob("LinK-Diagnostics-*.zip"))
-    except OSError:
-        return
-    for item in candidates:
+def _prune_bundles(destination: Path) -> None:
+    """Keep unreadable files out of both corruption checks and age pruning."""
+    verified = []
+    for item in destination.glob("LinK-Diagnostics-*.zip"):
         try:
-            if item.is_file() and not zipfile.is_zipfile(item):
+            if not item.is_file() or item.is_symlink():
+                continue
+            # is_zipfile(path) swallows I/O errors. Read the tail ourselves
+            # (end records plus the maximum 65535-byte ZIP comment).
+            tail, _ = _read_tail_bytes(item, 68 * 1024)
+            if zipfile.is_zipfile(io.BytesIO(tail)):
+                verified.append(item)
+            else:
                 item.unlink()
         except OSError:
-            pass
+            continue
+    prune_oldest(verified, keep=MAX_KEPT_BUNDLES)
 
 
 def _create_zip(
@@ -415,8 +416,7 @@ def _create_zip(
 ) -> Path:
     # The session id already carries the start timestamp; only add a counter when
     # the same run writes a second bundle.
-    _discard_broken_bundles(destination)
-    prune_oldest(destination.glob("LinK-Diagnostics-*.zip"), keep=MAX_KEPT_BUNDLES)
+    _prune_bundles(destination)
     base_name = f"LinK-Diagnostics-{session}"
     path = destination / f"{base_name}.zip"
     suffix = 2
@@ -424,10 +424,9 @@ def _create_zip(
         path = destination / f"{base_name}-{suffix}.zip"
         suffix += 1
     log_dir = get_active_log_dir()
-    log_files = sorted(log_dir.glob("lin-k-lyrics.log*"))
-    crash_files = sorted(log_dir.glob("native-crash.log*")) or [
-        log_dir / "native-crash.log"
-    ]
+    # Always check the current logs, even when only rotations are present.
+    log_files = [log_dir / "lin-k-lyrics.log", *sorted(log_dir.glob("lin-k-lyrics.log.*"))]
+    crash_files = [log_dir / "native-crash.log", *sorted(log_dir.glob("native-crash.log.*"))]
     hang_files = sorted(log_dir.glob("hang-*.log"))[-MAX_HANG_FILES:]
     sources: list[tuple[str, Path, int | None]] = [
         (f"logs/{item.name}", item, LOG_TAIL_BYTES) for item in log_files

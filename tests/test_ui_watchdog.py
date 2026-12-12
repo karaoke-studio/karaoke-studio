@@ -140,11 +140,18 @@ def test_dump_redacts_local_paths_and_credentials(tmp_path: Path, monkeypatch) -
     )
     watchdog = _watchdog(tmp_path, hard_timeout=8.0)
     watchdog.breadcrumb("Authorization: Bearer abc123")
+    watchdog.breadcrumb(f"opening {home / 'demo.yurika'}")
+
+    def dump(*, file, all_threads):
+        file.write(f'  File "{home / "module.py"}", line 1\n'.encode())
+
+    monkeypatch.setattr(watchdog_module.faulthandler, "dump_traceback", dump)
 
     watchdog._dump(9.0)
 
     text = next(tmp_path.glob("hang-*.log")).read_text(encoding="utf-8")
     assert str(home) not in text
+    assert "demo.yurika" in text and "module.py" in text
     assert "Authorization: ***" in text
 
 

@@ -223,6 +223,17 @@ def test_crash_log_rotations_are_bundled(tmp_path: Path, monkeypatch) -> None:
     assert "native-crash.log.1" in report
 
 
+def test_rotations_do_not_hide_missing_current_logs(tmp_path, monkeypatch):
+    log_dir, _ = _fixture(tmp_path, monkeypatch)
+    (log_dir / "lin-k-lyrics.log").unlink()
+    (log_dir / "native-crash.log").rename(log_dir / "native-crash.log.1")
+    result = bundle.create_diagnostics_bundle(destination=tmp_path / "out")
+    assert any("logs/lin-k-lyrics.log: not present" in note for note in result.notes)
+    assert any("native-crash.log: not present" in note for note in result.notes)
+    with zipfile.ZipFile(result.path) as archive:
+        assert archive.read("native-crash.log.1") == (log_dir / "native-crash.log.1").read_bytes()
+
+
 def test_recent_errors_include_rotated_log(tmp_path: Path, monkeypatch) -> None:
     log_dir, _settings = _fixture(tmp_path, monkeypatch)
     current = log_dir / "lin-k-lyrics.log"
@@ -272,6 +283,28 @@ def test_corrupt_bundle_is_discarded_before_pruning(
     assert good.name in names
     assert result.path.name in names
     assert not list(out.glob("*.tmp"))
+
+
+def test_pruning_preserves_unreadable_archives(tmp_path, monkeypatch):
+    path = tmp_path / "LinK-Diagnostics-locked.zip"
+    _write_bundle_stub(path)
+    original = Path.open
+
+    def locked(item, *args, **kwargs):
+        if item == path:
+            raise PermissionError("busy")
+        return original(item, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "open", locked)
+    monkeypatch.setattr(bundle, "MAX_KEPT_BUNDLES", 0)
+    bundle._prune_bundles(tmp_path)
+    assert path.exists()
+
+
+def test_custom_temp_root_matches_whole_directories(monkeypatch):
+    monkeypatch.setattr(tempfile, "gettempdir", lambda: r"D:\T")
+    assert bundle._sanitize_text(r"D:\T\log") == r"%TEMP%\log"
+    assert bundle._sanitize_text(r"D:\Tools\log") == r"D:\Tools\log"
 
 
 def test_temp_paths_are_sanitized() -> None:

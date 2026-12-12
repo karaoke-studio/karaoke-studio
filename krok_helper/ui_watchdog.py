@@ -25,6 +25,7 @@ import faulthandler
 import logging
 import os
 import sys
+import tempfile
 import threading
 import time
 from collections import deque
@@ -206,11 +207,17 @@ class UiWatchdog:
                 handle.write("--- recent log records ---\n")
                 with self._lock:
                     crumbs = list(self._crumbs)
-                for line in crumbs:
-                    handle.write(line + "\n")
+                if crumbs:
+                    handle.write(redact_local_paths("\n".join(crumbs)) + "\n")
                 handle.write("--- python thread stacks ---\n")
                 handle.flush()
-                faulthandler.dump_traceback(file=handle, all_threads=True)
+                # faulthandler writes directly to a file descriptor, bypassing
+                # Python text wrappers. Scrub stack paths before publishing.
+                with tempfile.TemporaryFile(dir=self._log_dir) as stacks:
+                    faulthandler.dump_traceback(file=stacks, all_threads=True)
+                    stacks.seek(0)
+                    text = stacks.read().decode("utf-8", errors="replace")
+                handle.write(_redact_sensitive_text(redact_local_paths(text)))
                 handle.write("--- end ---\n")
                 handle.flush()
         except Exception:
