@@ -479,24 +479,42 @@ def test_delta_download_failure_keeps_the_last_error(monkeypatch):
     assert len(calls) == len(hops) * (runner.DOWNLOAD_RETRIES + 1) + 1
 
 
-def test_permanent_delta_failure_is_not_retried(monkeypatch):
-    hops = _fake_hops(2)
-    calls: list[bool] = []
+def test_permanent_delta_failure_cancels_the_chain(monkeypatch):
+    hops = _fake_hops(3)
+    # All three hops must enter the fake before one of them fails, so the
+    # cancellation is exercised inside the download instead of by the entry
+    # check in ``run_one``.
+    started = threading.Barrier(len(hops), timeout=10)
+    calls: list[str] = []
 
     def fake_hop(hop, *, progress_cb, cancel_check=None, **_kwargs):
-        calls.append(cancel_check is not None)
-        raise runner.V2Abort(runner.RC_V2_DOWNLOAD, "asset missing", retryable=False)
+        calls.append(hop.delta.asset)
+        started.wait()
+        if hop.delta.asset == "pack-0.zip":
+            raise runner.V2Abort(
+                runner.RC_V2_DOWNLOAD, "asset missing", retryable=False
+            )
+        assert cancel_check is not None
+        deadline = time.monotonic() + 5
+        while not cancel_check() and time.monotonic() < deadline:
+            time.sleep(0.01)
+        assert cancel_check(), "a sibling of the failed hop must be cancelled"
+        raise runner.V2Abort(
+            runner.RC_V2_DOWNLOAD, "用户取消", cancelled=True
+        )
 
     monkeypatch.setattr(runner, "_download_hop", fake_hop)
     monkeypatch.setattr(runner, "_RETRY_BACKOFF_SECONDS", 0)
 
-    with pytest.raises(runner.V2Abort):
+    with pytest.raises(runner.V2Abort) as excinfo:
         runner._download_hops(
             hops, args=None, discovery=None, deltas_dir=Path("deltas"), log=logging.getLogger("t")
         )
 
-    # A missing asset stays a single concurrent pass: no retries, no sequential.
+    # One concurrent pass: no retry passes and no single-threaded fallback, and
+    # the reported cause is the hop that failed for good, not the cancellation.
     assert len(calls) == len(hops)
+    assert "asset missing" in str(excinfo.value)
 
 
 def test_chain_progress_stays_monotonic_when_a_hop_retries():

@@ -25,7 +25,7 @@ from .install import (
     write_local_manifests,
 )
 from .manifest import ChainError, ManifestError, Hop, plan_chain, safe_relative_path
-from .net import candidates_for_asset, download_verified, progress_logger, proxies_for
+from .net import DownloadResult, candidates_for_asset, download_verified, progress_logger, proxies_for
 from .patch import (
     DeltaError,
     apply_delta_pack,
@@ -44,7 +44,9 @@ DOWNLOAD_WORKERS = 8
 #: Retries for a hop that failed inside the concurrent phase.  Several parallel
 #: connections make a transient network error likely, so the whole hop — source
 #: order included, because this wraps ``download_verified`` rather than
-#: replacing it — is attempted again before parallelism is given up.
+#: replacing it — is attempted again before parallelism is given up.  Only
+#: failures reported as retryable take part; a permanent failure stops the
+#: chain immediately.
 DOWNLOAD_RETRIES = 3
 #: Pause before retry N, multiplied by the attempt number.
 _RETRY_BACKOFF_SECONDS = 1.0
@@ -67,13 +69,28 @@ _APPLY_UNITS = 1000
 
 
 class V2Abort(RuntimeError):
-    def __init__(self, code: int, message: str, *, retryable: bool = False):
+    def __init__(self, code: int, message: str, *, retryable: bool = False, cancelled: bool = False):
         super().__init__(message)
         self.code = code
         #: ``True`` when a retry of the whole hop (source list included) could
-        #: help — network jitter, 5xx/429 or a hash mismatch.  A missing asset
-        #: or a rejected request is permanent and is not retried.
+        #: help — a network error or a corrupted transfer.  A missing asset, a
+        #: rejected request, a local write error or a protocol violation is
+        #: permanent and is not retried.
         self.retryable = retryable
+        #: ``True`` when a sibling hop failed for good and this download was
+        #: stopped on purpose; it is neither an error of its own nor retryable.
+        self.cancelled = cancelled
+
+
+def _download_abort(message: str, result: DownloadResult) -> V2Abort:
+    """Turn a failed ``DownloadResult`` into an abort that keeps its detail."""
+    detail = f"（{result.detail}）" if result.detail else ""
+    return V2Abort(
+        RC_V2_DOWNLOAD,
+        f"{message}{detail}",
+        retryable=result.retryable,
+        cancelled=result.cancelled,
+    )
 
 
 def _free_bytes(path: Path) -> int:
@@ -153,11 +170,7 @@ def _verify_hop_manifest(
         cancel_check=cancel_check,
     )
     if not result:
-        raise V2Abort(
-            RC_V2_DOWNLOAD,
-            f"链上中间清单下载失败：v{hop.to_version}",
-            retryable=bool(getattr(result, "retryable", False)),
-        )
+        raise _download_abort(f"链上中间清单下载失败：v{hop.to_version}", result)
 
 
 def _download_hop(
@@ -196,11 +209,7 @@ def _download_hop(
         cancel_check=cancel_check,
     )
     if not result:
-        raise V2Abort(
-            RC_V2_DOWNLOAD,
-            f"差分包下载失败：{delta.asset}",
-            retryable=bool(getattr(result, "retryable", False)),
-        )
+        raise _download_abort(f"差分包下载失败：{delta.asset}", result)
     return dest
 
 
@@ -270,11 +279,17 @@ def _download_hops(hops: list[Hop], *, args, discovery: Discovery, deltas_dir: P
 
     Every hop is submitted as soon as the plan exists, so a multi-version chain
     keeps the link busy instead of paying one round trip after another.  A hop
-    that fails is retried as a whole (source fallback and hash check included),
-    and only after the retries are exhausted is the remaining set downloaded
-    one by one — a single connection is the last resort for a flaky network.
-    The apply phase is untouched: it still consumes the packs strictly in chain
-    order after all of them are verified.
+    that fails for a transient reason (network error, corrupted transfer) is
+    retried as a whole, and only after the retries are exhausted is the
+    remaining set downloaded one by one — a single connection is the last
+    resort for a flaky network.
+
+    A hop that cannot succeed at all — missing asset, rejected request, local
+    write error, protocol violation — decides the whole chain: the sibling
+    downloads are cancelled at once and the caller falls back to the full
+    package instead of spending the user's bandwidth on a chain that can never
+    be applied.  The apply phase is untouched: it still consumes the packs
+    strictly in chain order after all of them are verified.
     """
     if not hops:
         return []
@@ -282,10 +297,17 @@ def _download_hops(hops: list[Hop], *, args, discovery: Discovery, deltas_dir: P
     progress.start()
     paths: list[Path | None] = [None] * len(hops)
     errors: dict[int, str] = {}
-    #: Hops that failed for a reason a retry cannot fix (missing asset, 4xx).
+    #: Hops that failed for a reason a retry cannot fix (missing asset, 4xx, …).
     permanent: set[int] = set()
+    #: Hops stopped because a sibling hop had already failed for good.
+    cancelled: set[int] = set()
+    cancel = threading.Event()
 
     def run_one(index: int, cancel: threading.Event | None) -> None:
+        if cancel is not None and cancel.is_set():
+            cancelled.add(index)
+            log.info("[v2] 跳过差分包 %s：链上其他包已无法下载", hops[index].delta.asset)
+            return
         try:
             path = _download_hop(
                 hops[index],
@@ -297,16 +319,23 @@ def _download_hops(hops: list[Hop], *, args, discovery: Discovery, deltas_dir: P
                 cancel_check=cancel.is_set if cancel is not None else None,
             )
         except V2Abort as exc:
+            if exc.cancelled:
+                cancelled.add(index)
+                log.info("[v2] 已取消差分包下载 %s（链上其他包无法下载）", hops[index].delta.asset)
+                return
             errors[index] = str(exc)
+            log.warning("[v2] 差分包下载失败（%s）：%s", hops[index].delta.asset, exc)
             if not exc.retryable:
                 permanent.add(index)
-            log.warning("[v2] 差分包下载失败（%s）：%s", hops[index].delta.asset, exc)
+                if cancel is not None:
+                    # One unrecoverable pack means the chain cannot be applied:
+                    # stop the siblings now and let the caller fall back.
+                    cancel.set()
             return
         paths[index] = path
         progress.advance(index, hops[index].delta.size)
 
     def run_parallel(indices: list[int]) -> None:
-        cancel = threading.Event()
         pool = ThreadPoolExecutor(
             max_workers=min(DOWNLOAD_WORKERS, len(indices)), thread_name_prefix="v2-download"
         )
@@ -326,8 +355,11 @@ def _download_hops(hops: list[Hop], *, args, discovery: Discovery, deltas_dir: P
 
     remaining = list(range(len(hops)))
     for attempt in range(1, DOWNLOAD_RETRIES + 2):
-        remaining = [index for index in remaining if paths[index] is None and index not in permanent]
-        if not remaining:
+        remaining = [
+            index for index in remaining
+            if paths[index] is None and index not in permanent and index not in cancelled
+        ]
+        if not remaining or permanent:
             break
         if attempt > 1:
             log.info("[v2] 并发下载重试第 %d/%d 次（%d 个差分包）", attempt - 1, DOWNLOAD_RETRIES, len(remaining))
@@ -335,9 +367,10 @@ def _download_hops(hops: list[Hop], *, args, discovery: Discovery, deltas_dir: P
         run_parallel(remaining)
 
     retryable_missing = [
-        index for index, path in enumerate(paths) if path is None and index not in permanent
+        index for index, path in enumerate(paths)
+        if path is None and index not in permanent and index not in cancelled
     ]
-    if retryable_missing:
+    if retryable_missing and not permanent:
         log.warning("[v2] 并发下载重试 %d 次后仍失败，退回单线程逐个下载（%d 个）", DOWNLOAD_RETRIES, len(retryable_missing))
         for index in retryable_missing:
             run_one(index, None)
@@ -346,8 +379,10 @@ def _download_hops(hops: list[Hop], *, args, discovery: Discovery, deltas_dir: P
     missing = [index for index, path in enumerate(paths) if path is None]
     if missing:
         # Never hand a short list to the apply phase: ``zip`` would silently
-        # install a prefix of the chain.
-        detail = errors.get(missing[0], "")
+        # install a prefix of the chain.  Report the permanent cause, not a
+        # cancellation that only happened because of it.
+        source = min(permanent) if permanent else missing[0]
+        detail = errors.get(source, "")
         raise V2Abort(RC_V2_DOWNLOAD, f"差分包下载失败：{len(missing)}/{len(hops)} 跳（{detail}）")
     progress.finish()
     return [path for path in paths if path is not None]
