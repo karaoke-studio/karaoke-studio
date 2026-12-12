@@ -56,8 +56,6 @@ class _FakeRenderer:
 
 
 def test_benchmark_uses_same_clip_and_saves_only_completed_winner(tmp_path, monkeypatch):
-    from krok_helper.subtitle_render.engine import renderer as renderer_module
-
     binary = tmp_path / "sidecar.exe"
     binary.write_bytes(b"sidecar")
     monkeypatch.setattr(bench, "resolve_skia_renderer_path", lambda: binary)
@@ -73,9 +71,8 @@ def test_benchmark_uses_same_clip_and_saves_only_completed_winner(tmp_path, monk
         clock[0] += {1: 10.0, 2: 6.0, 3: 7.0}[job.render_workers]
         job.output_path.write_bytes(b"video")
 
-    monkeypatch.setattr(renderer_module, "render_subtitle_video", render)
     job = _job(tmp_path)
-    winner, scores = bench.benchmark_export_workers(job)
+    winner, scores = bench.benchmark_export_workers(job, render=render)
     assert winner == 2
     assert scores == {1: 10.0, 2: 6.0, 3: 7.0}
     assert len(calls) == 6
@@ -84,13 +81,11 @@ def test_benchmark_uses_same_clip_and_saves_only_completed_winner(tmp_path, monk
     assert bench.load_workers(_FakeRenderer.skia_info, binary, bench.profile_context(job)) == 2
 
     with pytest.raises(ExportCancelled):
-        bench.benchmark_export_workers(job, should_cancel=lambda: True)
+        bench.benchmark_export_workers(job, render=render, should_cancel=lambda: True)
     assert bench.load_workers(_FakeRenderer.skia_info, binary, bench.profile_context(job)) == 2
 
 
 def test_unavailable_high_worker_count_does_not_discard_valid_scores(tmp_path, monkeypatch):
-    from krok_helper.subtitle_render.engine import renderer as renderer_module
-
     binary = tmp_path / "sidecar.exe"
     binary.write_bytes(b"sidecar")
     monkeypatch.setattr(bench, "resolve_skia_renderer_path", lambda: binary)
@@ -107,9 +102,8 @@ def test_unavailable_high_worker_count_does_not_discard_valid_scores(tmp_path, m
         clock[0] += {1: 5.0, 2: 8.0}[job.render_workers]
         job.output_path.write_bytes(b"video")
 
-    monkeypatch.setattr(renderer_module, "render_subtitle_video", render)
     winner, scores = bench.benchmark_export_workers(
-        _job(tmp_path), on_progress=lambda *args: progress.append(args))
+        _job(tmp_path), render=render, on_progress=lambda *args: progress.append(args))
     assert winner == 1
     assert set(scores) == {1, 2}
     assert any(workers == 16 and seconds == 0 for _, _, workers, seconds in progress)

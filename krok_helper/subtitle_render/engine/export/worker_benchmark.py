@@ -89,7 +89,7 @@ def sample_range(job: RenderJob, duration_ms: int = 10000) -> tuple[int, int]:
 
 
 def benchmark_export_workers(
-    job: RenderJob, *, ffmpeg_dir: Path | None = None,
+    job: RenderJob, *, render: Callable[..., object], ffmpeg_dir: Path | None = None,
     should_cancel: Callable[[], bool] | None = None,
     on_progress: Callable[[int, int, int, float], None] | None = None,
 ) -> tuple[int, dict[int, float]]:
@@ -126,10 +126,9 @@ def benchmark_export_workers(
                            export_end_ms=end, include_audio=False, render_workers=workers)
             began = time.perf_counter()
             try:
-                from krok_helper.subtitle_render.engine.renderer import render_subtitle_video
                 messages = []
-                render_subtitle_video(clip, ffmpeg_dir=ffmpeg_dir, should_cancel=should_cancel,
-                                      logger=messages.append)
+                render(clip, ffmpeg_dir=ffmpeg_dir, should_cancel=should_cancel,
+                       logger=messages.append)
                 if any("使用 Skia Raster 从头重新导出" in str(message)
                        or "自动切换 CPU 编码" in str(message) for message in messages):
                     raise RuntimeError("测速期间渲染或编码设备回退")
