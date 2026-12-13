@@ -334,6 +334,31 @@ def _card(qtbot):
     return card
 
 
+def test_compact_card_keeps_measurements_and_audition_visible(qtbot):
+    from krok_helper.alignment.loudness_card import MEASURE_READY
+
+    card = _card(qtbot)
+    card.setFixedWidth(380)
+    card.set_measurement(_stats(-9.0, -0.5), _stats(-14.0, -6.0), state=MEASURE_READY)
+    card.show()
+    card._solo_buttons[TRACK_AUDIO].click()
+
+    heights = {}
+    for mode in (LOUDNESS_MANUAL, LOUDNESS_AUTO, LOUDNESS_OFF):
+        card._mode_buttons[mode].click()
+        card.adjustSize()
+        card.layout().activate()
+        heights[mode] = card.height()
+        assert card.video_value.isVisible() and card.audio_value.isVisible()
+        assert card.preview_solo() == TRACK_AUDIO
+        assert card.note_label.isVisible() == (mode != LOUDNESS_OFF)
+        assert card.manual_widget.isVisible() == (mode == LOUDNESS_MANUAL)
+        for top, bottom in zip(card._mode_buttons.values(), card._solo_buttons.values()):
+            assert bottom.isVisible() and top.x() == bottom.x()
+            assert bottom.geometry().bottom() < card.height()
+    assert heights[LOUDNESS_OFF] < heights[LOUDNESS_AUTO] < heights[LOUDNESS_MANUAL]
+
+
 def test_card_auto_mode_follows_target_and_measurement(qtbot):
     from krok_helper.alignment.loudness_card import MEASURE_READY
 

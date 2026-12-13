@@ -78,7 +78,7 @@ class LoudnessCard(CardWidget):
     previewSoloChanged = Signal()
 
     def __init__(self, parent: QWidget | None = None) -> None:
-        super().__init__(parent, radius=10, padding=(16, 16, 16, 16), spacing=10)
+        super().__init__(parent, radius=10)
         self.setObjectName("AlignLoudnessCard")
         wb_themed(self, lambda: (
             "QFrame#AlignLoudnessCard {{"
@@ -97,30 +97,33 @@ class LoudnessCard(CardWidget):
         self._manual_touched = False
         self._syncing_manual = False
 
-        layout = self.createVBoxLayout()
-        layout.addWidget(bind_text(StrongBodyLabel(), "响度"))
+        # Mode and audition controls share columns, including after a language change.
+        layout = QGridLayout(self)
+        layout.setContentsMargins(16, 12, 16, 12)
+        layout.setSpacing(6)
+        layout.addWidget(bind_text(StrongBodyLabel(), "响度"), 0, 0)
 
         self._mode_group = QButtonGroup(self)
         self._mode_group.setExclusive(True)
         self._mode_buttons: dict[str, PushButton] = {}
-        mode_row = QHBoxLayout()
-        mode_row.setContentsMargins(0, 0, 0, 0)
-        mode_row.setSpacing(8)
-        for mode, caption in ((LOUDNESS_OFF, "关闭"), (LOUDNESS_AUTO, "自动"), (LOUDNESS_MANUAL, "手动")):
+        modes = ((LOUDNESS_OFF, "关闭"), (LOUDNESS_AUTO, "自动"), (LOUDNESS_MANUAL, "手动"))
+        for column, (mode, caption) in enumerate(modes, start=1):
             button = bind_text(PushButton(), caption)
             button.setCheckable(True)
             wb_themed(button, _segment_style)
             self._mode_group.addButton(button)
             self._mode_buttons[mode] = button
             button.clicked.connect(lambda _checked=False, value=mode: self._on_mode_clicked(value))
-            mode_row.addWidget(button, 1)
+            layout.addWidget(button, 0, column)
+            layout.setColumnStretch(column, 1)
         self._mode_buttons[LOUDNESS_OFF].setChecked(True)
-        layout.addLayout(mode_row)
+        bind_text(self._mode_buttons[LOUDNESS_OFF], "导出时保持原有响度", setter="setToolTip")
+        bind_text(self._mode_buttons[LOUDNESS_OFF], "不调整响度", setter="setAccessibleName")
 
         stats = QGridLayout()
         stats.setContentsMargins(0, 0, 0, 0)
         stats.setHorizontalSpacing(10)
-        stats.setVerticalSpacing(4)
+        stats.setVerticalSpacing(2)
         self.video_caption = bind_text(BodyLabel(), "字幕视频音轨")
         self.audio_caption = bind_text(BodyLabel(), "原唱音源")
         self.video_value = BodyLabel("—")
@@ -132,27 +135,30 @@ class LoudnessCard(CardWidget):
         stats.addWidget(self.audio_caption, 1, 0)
         stats.addWidget(self.audio_value, 1, 1)
         stats.setColumnStretch(1, 1)
-        layout.addLayout(stats)
+        layout.addLayout(stats, 1, 0, 1, 4)
 
         self.direction_label = CaptionLabel()
         self.direction_label.setWordWrap(True)
         wb_themed(self.direction_label, lambda: f"color: {wb_palette().text_secondary};")
-        layout.addWidget(self.direction_label)
+        layout.addWidget(self.direction_label, 2, 0, 1, 4)
 
         self.gain_label = StrongBodyLabel()
-        layout.addWidget(self.gain_label)
         self.note_label = CaptionLabel()
         self.note_label.setWordWrap(True)
         self._note_warn = False
         wb_themed(self.note_label, self._note_style)
-        layout.addWidget(self.note_label)
+        summary = QHBoxLayout()
+        summary.setSpacing(8)
+        summary.addWidget(self.gain_label)
+        summary.addWidget(self.note_label, 1)
+        layout.addLayout(summary, 3, 0, 1, 4)
 
         self.manual_widget = QWidget()
         self.manual_widget.setStyleSheet("background: transparent; border: 0;")
         manual_layout = QGridLayout(self.manual_widget)
         manual_layout.setContentsMargins(0, 0, 0, 0)
         manual_layout.setHorizontalSpacing(8)
-        manual_layout.setVerticalSpacing(8)
+        manual_layout.setVerticalSpacing(5)
         limit = int(MANUAL_GAIN_LIMIT_DB * _SLIDER_STEPS_PER_DB)
         self.manual_slider = Slider(Qt.Orientation.Horizontal)
         self.manual_slider.setRange(-limit, limit)
@@ -176,32 +182,28 @@ class LoudnessCard(CardWidget):
             setter="setToolTip",
         )
         self.limiter_check.toggled.connect(self._on_limiter_toggled)
-        manual_layout.addWidget(self.manual_slider, 0, 0, 1, 2)
-        manual_layout.addWidget(self.manual_spin, 0, 2)
+        manual_layout.addWidget(self.manual_slider, 0, 0)
+        manual_layout.addWidget(self.manual_spin, 0, 1)
         manual_layout.addWidget(self.manual_from_auto_button, 1, 0)
         manual_layout.addWidget(self.manual_reset_button, 1, 1)
-        manual_layout.addWidget(self.limiter_check, 2, 0, 1, 3)
+        manual_layout.addWidget(self.limiter_check, 2, 0, 1, 2)
         manual_layout.setColumnStretch(0, 1)
-        manual_layout.setColumnStretch(1, 1)
-        layout.addWidget(self.manual_widget)
+        layout.addWidget(self.manual_widget, 4, 0, 1, 4)
 
-        solo_row = QHBoxLayout()
-        solo_row.setContentsMargins(0, 0, 0, 0)
-        solo_row.setSpacing(6)
-        solo_row.addWidget(bind_text(BodyLabel(), "试听："))
+        layout.addWidget(bind_text(BodyLabel(), "试听："), 5, 0)
         self._solo_group = QButtonGroup(self)
         self._solo_group.setExclusive(True)
         self._solo_buttons: dict[str, PushButton] = {}
-        for key, caption in ((PREVIEW_MIX, "混合"), (TRACK_VIDEO, "视频音轨"), (TRACK_AUDIO, "原唱音源")):
+        sources = ((PREVIEW_MIX, "混合"), (TRACK_VIDEO, "视频音轨"), (TRACK_AUDIO, "原唱音源"))
+        for column, (key, caption) in enumerate(sources, start=1):
             button = bind_text(PushButton(), caption)
             button.setCheckable(True)
             wb_themed(button, _segment_style)
             self._solo_group.addButton(button)
             self._solo_buttons[key] = button
             button.clicked.connect(lambda _checked=False: self.previewSoloChanged.emit())
-            solo_row.addWidget(button, 1)
+            layout.addWidget(button, 5, column)
         self._solo_buttons[PREVIEW_MIX].setChecked(True)
-        layout.addLayout(solo_row)
 
         self._refresh()
 
@@ -382,14 +384,12 @@ class LoudnessCard(CardWidget):
             bind_text(self.direction_label, "调整字幕视频音轨，对齐原唱音源的响度")
         else:
             bind_text(self.direction_label, "调整原唱音源，对齐字幕视频音轨的响度")
-        self.direction_label.setVisible(mode != LOUDNESS_OFF)
+        for label in (self.direction_label, self.gain_label, self.note_label):
+            label.setVisible(mode != LOUDNESS_OFF)
 
         plan = self.gain_plan()
         warn = False
-        if mode == LOUDNESS_OFF:
-            bind_text(self.gain_label, "不调整响度")
-            bind_text(self.note_label, "导出时保持原有响度")
-        else:
+        if mode != LOUDNESS_OFF:
             bind_text(self.gain_label, "增益 {gain}", gain=format_gain(plan.gain_db))
             if self._measure_state == MEASURE_RUNNING:
                 bind_text(self.note_label, "正在测量响度…")
