@@ -11,6 +11,7 @@ from krok_helper import diagnostics_bundle as bundle
 
 
 def _fixture(tmp_path: Path, monkeypatch) -> tuple[Path, Path]:
+    monkeypatch.setattr(tempfile, "gettempdir", lambda: str(tmp_path))
     log_dir = tmp_path / "logs"
     log_dir.mkdir()
     (log_dir / "lin-k-lyrics.log").write_text(
@@ -128,6 +129,88 @@ def test_missing_startup_trace_is_recorded_not_raised(
     with zipfile.ZipFile(result.path) as archive:
         errors = archive.read("collection-errors.txt").decode("utf-8")
     assert "startup-trace.log: not present" in errors
+
+
+def test_updater_logs_are_optional(tmp_path, monkeypatch):
+    _fixture(tmp_path, monkeypatch)
+    monkeypatch.setattr(bundle, "_gpu_adapters", lambda: None)
+    result = bundle.create_diagnostics_bundle(destination=tmp_path / "out")
+    assert not result.errors and not result.notes
+    assert not (tmp_path / "KaraokeStudioUpdater").exists()
+
+
+def test_updater_logs_include_recent_attempts_and_redact_secrets(tmp_path, monkeypatch):
+    _fixture(tmp_path, monkeypatch)
+    root = tmp_path / "KaraokeStudioUpdater"
+    history = root / "log-history"
+    history.mkdir(parents=True)
+    current = root / "updater.log"
+    original = (
+        "[16:13:39] [v2] staging 完成\n"
+        r"C:\Users\alice\Lin-K Lyrics.exe" "\n"
+        "https://user:pass@proxy.example/path?token=secret&sig=signed-value\n"
+        "Authorization: Bearer private-value\n"
+    )
+    current.write_text(original, encoding="utf-8")
+    (root / "self-update.log").write_text(
+        "self-update socks5://name:password@proxy.example\n", encoding="utf-8"
+    )
+    (root / "self-update.log.1").write_text("previous\n", encoding="utf-8")
+    (root / "Updater.exe").write_bytes(b"binary")
+    (root / "extra.log").write_bytes(b"unrelated")
+    (history / "other.log").write_bytes(b"unrelated")
+    (history / "updater-unrelated.log").write_bytes(b"unrelated")
+    attempts = []
+    for index in range(4):
+        attempt = history / f"updater-20261213-16140{index}-123456-pid123.log"
+        attempt.write_text("previous\n", encoding="utf-8")
+        attempts.append(attempt)
+
+    result = bundle.create_diagnostics_bundle(destination=tmp_path / "out")
+    with zipfile.ZipFile(result.path) as archive:
+        expected = {
+            "updater/updater.log",
+            "updater/self-update.log",
+            "updater/self-update.log.1",
+            *(f"updater/log-history/{item.name}" for item in attempts[-3:]),
+        }
+        assert {name for name in archive.namelist() if name.startswith("updater/")} == expected
+        report = archive.read("report.txt").decode()
+        assert all(name in report for name in expected)
+        assert b"name:password" not in archive.read("updater/self-update.log")
+        text = archive.read("updater/updater.log").decode()
+        assert "[16:13:39] [v2] staging 完成" in text
+        assert "proxy.example" in text
+        for secret in ("alice", "user:pass", "secret", "signed-value", "private-value"):
+            assert secret not in text
+    assert current.read_text(encoding="utf-8") == original
+
+
+def test_updater_log_read_failure_and_truncation_are_isolated(tmp_path, monkeypatch):
+    _fixture(tmp_path, monkeypatch)
+    root = tmp_path / "KaraokeStudioUpdater"
+    root.mkdir()
+    current = root / "updater.log"
+    current.write_bytes(b"Authorization: Bearer confidential\nlast line\n")
+    locked = root / "self-update.log"
+    locked.write_bytes(b"busy")
+    original = bundle._read_tail_bytes
+
+    def read_tail(path, limit):
+        if path == locked:
+            raise PermissionError("busy")
+        return original(path, limit)
+
+    monkeypatch.setattr(bundle, "LOG_TAIL_BYTES", 16)
+    monkeypatch.setattr(bundle, "_read_tail_bytes", read_tail)
+    result = bundle.create_diagnostics_bundle(destination=tmp_path / "out")
+    with zipfile.ZipFile(result.path) as archive:
+        assert archive.read("updater/updater.log") == b"last line\n"
+        assert "updater/self-update.log" not in archive.namelist()
+        assert "logs/lin-k-lyrics.log" in archive.namelist()
+        errors = archive.read("collection-errors.txt").decode()
+        assert "updater/updater.log: 仅保留最后 16 B" in errors
+        assert "updater/self-update.log: PermissionError" in errors
 
 
 def test_report_lists_only_files_that_were_bundled(

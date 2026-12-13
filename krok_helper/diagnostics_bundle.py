@@ -2,13 +2,13 @@
 
 设计口径：
 
-* 只收集必选项：主日志、native 崩溃日志、卡死快照、启动面包屑、系统信息、
-  脱敏后的设置、报告与错误清单。
+* 收集主日志、native 崩溃日志、卡死快照、启动面包屑、系统信息、脱敏后的设置、
+  报告与错误清单。独立更新器的日志存在时，脱敏后一起收集。
 * 每个收集动作单独 try/except。某个文件读不到、GPU 查询超时、设置解析失败，
   都只写进 ``collection-errors.txt``，不中断其余打包。
 * 不打包工程内容、Cookie、令牌或完整设置命名空间。``system.json``、``settings.json``、
   ``report.txt`` 与 ``collection-errors.txt`` 里的本机路径统一替换为
-  ``%USERPROFILE%`` / ``%APPDATA%`` 之类的占位符；日志文件本身按原文保留
+  ``%USERPROFILE%`` / ``%APPDATA%`` 之类的占位符；主程序日志按原文保留
   （写日志时已做凭据脱敏），排障时需要它的原始上下文。
 """
 
@@ -19,30 +19,37 @@ import json
 import locale
 import os
 import platform
+import re
+import stat
 import subprocess
 import sys
 import tempfile
 import time
 import zipfile
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any
 
 from krok_helper.app_paths import get_settings_path
 from krok_helper.config import APP_VERSION
 from krok_helper.environment_info import total_memory_bytes
 from krok_helper.log_retention import prune_oldest
 from krok_helper.logging_config import (
+    _redact_sensitive_text,
     get_active_log_dir,
     get_session_id,
     redact_local_paths,
 )
 from krok_helper.startup_trace import trace_path
+from krok_helper.updater.installer import TMP_DIR_NAME as UPDATER_TMP_DIR_NAME
+from krok_helper.updater_app.diagnostics import redact_text as redact_updater_text
 
 __all__ = ["BundleResult", "collect_system_info", "create_diagnostics_bundle"]
 
 LOG_TAIL_BYTES = 2 * 1024 * 1024
 MAX_HANG_FILES = 10
+MAX_UPDATER_HISTORY = 3
 MAX_RECENT_ERRORS = 20
 #: 生成新包前，诊断目录里最多保留的旧包数；每个包可达十几 MiB。
 MAX_KEPT_BUNDLES = 4
@@ -146,6 +153,7 @@ def _gpu_adapters() -> list[dict[str, Any]] | None:
     )
     completed = subprocess.run(
         ["powershell", "-NoProfile", "-NonInteractive", "-Command", command],
+        check=False,
         capture_output=True,
         text=True,
         encoding="utf-8",
@@ -368,6 +376,7 @@ def _add_file(
     source: Path,
     *,
     tail: int | None = None,
+    sanitize: Callable[[str], str] | None = None,
 ) -> int | None:
     """Add ``source`` as ``arcname``; return the bundled byte count or ``None``."""
     try:
@@ -381,11 +390,69 @@ def _add_file(
             # A 0-byte entry must never look like a healthy file: the earlier
             # <limit bug shipped empty logs while the report claimed success.
             notes.append(f"{arcname}: 空文件（0 B）")
+        if sanitize is not None:
+            # 截断处可能只剩凭据的后半段，缺少识别它所需的字段名。
+            if truncated:
+                data = data.partition(b"\n")[2]
+            data = sanitize(data.decode("utf-8", errors="replace")).encode("utf-8")
         archive.writestr(arcname, data)
         return len(data)
     except Exception as exc:  # noqa: BLE001
         errors.append(f"{arcname}: {type(exc).__name__}: {exc}")
         return None
+
+
+def _sanitize_updater_log(text: str) -> str:
+    # 独立更新器的 FileHandler 不经过主程序的 _SafeFormatter。
+    text = re.sub(r"(?i)((?:https?|socks[45]h?)://)[^/\s]+@", r"\1<redacted>@", text)
+    return _redact_sensitive_text(redact_updater_text(redact_local_paths(text)))
+
+
+def _add_updater_logs(
+    archive: zipfile.ZipFile,
+    errors: list[str],
+    notes: list[str],
+    included: list[tuple[str, int]],
+) -> None:
+    """Collect only known logs. A fresh install may have no updater work tree."""
+    root = Path(tempfile.gettempdir()) / UPDATER_TMP_DIR_NAME
+
+    def eligible(path: Path) -> bool:
+        # Temporary directories can be shared across accounts on Linux.
+        try:
+            info = path.lstat()
+        except FileNotFoundError:
+            return False
+        if os.name == "nt":
+            return not (info.st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT)
+        return not stat.S_ISLNK(info.st_mode) and info.st_uid == os.getuid()
+
+    def add(path: Path) -> None:
+        arcname = "updater/" + path.relative_to(root).as_posix()
+        if not _safe(errors, arcname, lambda: eligible(path), False):
+            return
+        size = _add_file(
+            archive, errors, notes, arcname, path,
+            tail=LOG_TAIL_BYTES,
+            sanitize=_sanitize_updater_log,
+        )
+        if size is not None:
+            included.append((arcname, size))
+
+    if not eligible(root):
+        return
+    for name in ("updater.log", "self-update.log", "self-update.log.1"):
+        add(root / name)
+    history = root / "log-history"
+    if eligible(history):
+        # The archive name embeds the rotation timestamp down to microseconds.
+        attempts = sorted(
+            path
+            for path in history.glob("updater-*.log")
+            if re.fullmatch(r"updater-\d{8}-\d{6}-\d{6}-pid\d+\.log", path.name)
+        )
+        for path in attempts[-MAX_UPDATER_HISTORY:]:
+            add(path)
 
 
 def _prune_bundles(destination: Path) -> None:
@@ -451,6 +518,12 @@ def _create_zip(
                 size = _add_file(archive, errors, notes, arcname, source, tail=tail)
                 if size is not None:
                     included.append((arcname, size))
+            _safe(
+                errors,
+                "updater",
+                lambda: _add_updater_logs(archive, errors, notes, included),
+                None,
+            )
 
             system = _safe(
                 errors,
