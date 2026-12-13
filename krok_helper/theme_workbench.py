@@ -959,6 +959,82 @@ def build_app_qss() -> str:
     return _STATIC_QSS + colors + _app_qss(p) + _lyrics_qss(p)
 
 
+def style_language_menu(menu: QWidget) -> None:
+    """A fresh native menu opens for each invocation, using the current palette."""
+    p = palette()
+    menu.setStyleSheet(f"""
+        QMenu {{
+            background: {p.card_bg};
+            color: {p.text_primary};
+            border: 1px solid {p.input_border};
+            padding: 5px;
+        }}
+        QMenu::item {{
+            color: {p.text_primary};
+            padding: 7px 18px 7px 14px;
+            border-radius: 6px;
+        }}
+        QMenu::item:checked {{
+            background: {p.accent_subtle_bg};
+            color: {p.result_accent_text};
+        }}
+        QMenu::item:selected {{
+            background: {p.table_row_hover};
+            color: {p.text_primary};
+        }}
+        QMenu::item:checked:selected {{
+            background: {p.preview_selection_bg};
+            color: {p.preview_selection_text};
+        }}
+    """)
+
+
+def style_message_dialog(dialog) -> None:
+    from qfluentwidgets import setCustomStyleSheet
+
+    def rules(p: WorkbenchPalette) -> str:
+        return f"""
+            QDialog {{ background: {p.card_bg}; }}
+            QLabel#titleLabel {{ color: {p.title_text}; font-weight: 600; }}
+            #buttonGroup {{
+                background: {p.input_bg};
+                border-top: 1px solid {p.card_border};
+            }}
+        """
+
+    setCustomStyleSheet(dialog, rules(_scheme.light_palette), rules(_scheme.dark_palette))
+    style_description(dialog.contentLabel)
+    style_primary_button(dialog.yesButton)
+
+
+def style_lyrics_results(table: QWidget) -> None:
+    """Fluent installs a widget-local sheet, so style the header at that level."""
+    from qfluentwidgets import setCustomStyleSheet
+
+    def rules(p: WorkbenchPalette) -> str:
+        return f"""
+            QTableView#LyricsResultsTable QHeaderView::section:horizontal {{
+                background: {p.table_header_bg};
+                color: {p.table_header_text};
+                padding: 0 8px;
+                height: 38px;
+                border: none;
+                border-bottom: 1px solid {p.table_border};
+                font-weight: 600;
+            }}
+            QTableView#LyricsResultsTable QHeaderView::section:horizontal:first {{
+                padding-left: 14px;
+                border-top-left-radius: 7px;
+            }}
+            QTableView#LyricsResultsTable QHeaderView::section:horizontal:last {{
+                padding-right: 18px;
+                border-top-right-radius: 7px;
+            }}
+        """
+
+    setCustomStyleSheet(table, rules(_scheme.light_palette), rules(_scheme.dark_palette))
+
+
 def style_lyrics_page(page: QWidget) -> None:
     """歌词检索规则只参与本页子控件的样式匹配。"""
     def rules(selector: str, p: WorkbenchPalette) -> str:
@@ -1165,39 +1241,6 @@ def _lyrics_qss(p: WorkbenchPalette) -> str:
             border: 1px solid {p.input_border_focus};
             background: {p.preview_focus_bg};
         }}
-        QTableWidget#LyricsResultsTable {{
-            background: {p.table_bg};
-            alternate-background-color: {p.table_bg};
-            border: 1px solid {p.table_border};
-            gridline-color: transparent;
-            selection-background-color: transparent;
-            selection-color: {p.table_select_text};
-            outline: 0;
-            border-radius: 8px;
-        }}
-        QTableWidget#LyricsResultsTable::item {{
-            padding: 12px 12px;
-            border: 0;
-            border-bottom: 1px solid {p.table_row_border};
-        }}
-        QTableWidget#LyricsResultsTable::item:hover {{
-            background: {p.table_row_hover};
-        }}
-        QTableWidget#LyricsResultsTable::item:selected {{
-            background: {p.preview_selection_bg};
-            color: {p.preview_selection_text};
-        }}
-        QTableWidget#LyricsResultsTable::item:selected:hover {{
-            background: {p.preview_selection_bg};
-        }}
-        QTableWidget#LyricsResultsTable QHeaderView::section {{
-            background: {p.table_header_bg};
-            color: {p.table_header_text};
-            border: 0;
-            border-bottom: 1px solid {p.table_border};
-            padding: 9px 10px;
-            font-weight: 700;
-        }}
         QPushButton#LyricsSearchButton {{
             background: {p.accent_search};
             border: 1px solid {p.accent_search};
@@ -1233,27 +1276,6 @@ def _lyrics_qss(p: WorkbenchPalette) -> str:
         }}
         QPushButton#LyricsCopyButton:pressed {{
             background: {p.secondary_button_pressed_bg};
-        }}
-        QPushButton#LyricsImportButton {{
-            background: {p.accent_primary};
-            border: 1px solid {p.accent_primary};
-            border-radius: 8px;
-            color: {p.on_accent};
-            padding: 7px 14px;
-            font-weight: 700;
-        }}
-        QPushButton#LyricsImportButton:hover {{
-            background: {p.accent_hover};
-            border-color: {p.accent_hover};
-        }}
-        QPushButton#LyricsImportButton:pressed {{
-            background: {p.accent_pressed};
-            border-color: {p.accent_pressed};
-        }}
-        QPushButton#LyricsImportButton:disabled {{
-            background: {p.accent_disabled_bg};
-            border-color: {p.accent_disabled_bg};
-            color: {p.accent_disabled_text};
         }}
         QCheckBox#LyricsStripIntroCheck {{
             color: {p.check_label};

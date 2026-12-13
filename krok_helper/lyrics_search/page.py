@@ -10,11 +10,12 @@
 from __future__ import annotations
 
 import logging
+from html import escape
 from pathlib import Path
 from typing import Callable, Protocol, runtime_checkable
 
-from PyQt6.QtCore import QEvent, QSize, QTimer, Qt, pyqtSignal as Signal
-from PyQt6.QtGui import QColor, QFont, QFontMetrics, QPainter, QPalette
+from PyQt6.QtCore import QEvent, QRectF, QRegularExpression, QSize, QTimer, Qt, pyqtSignal as Signal
+from PyQt6.QtGui import QColor, QFont, QFontMetrics, QPainter, QSyntaxHighlighter
 from PyQt6.QtWidgets import (
     QAbstractItemView,
     QApplication,
@@ -132,10 +133,37 @@ def _t(source: str) -> str:
     return tr("LyricsSearch", source)
 
 
+class _TimestampHighlighter(QSyntaxHighlighter):
+    """Format LRC tags without editing the text used by copy and import."""
+
+    _tag = QRegularExpression(r"[\[<]\d{1,3}:\d{2}(?:[.:]\d{2,3})?[\]>]")
+
+    def __init__(self, document) -> None:
+        super().__init__(document)
+        self.refresh_color()
+
+    def refresh_color(self) -> None:
+        from krok_helper.theme_workbench import palette
+
+        color = QColor(palette().text_hint)
+        if color != getattr(self, "_color", None):
+            self._color = color
+            self.rehighlight()
+
+    def highlightBlock(self, text: str) -> None:
+        if "[" not in text and "<" not in text:
+            return
+        # Qt 的位置按 UTF-16 计算，歌词含表情或扩展汉字也能对准下一处时间码。
+        matches = self._tag.globalMatch(text)
+        while matches.hasNext():
+            match = matches.next()
+            self.setFormat(match.capturedStart(), match.capturedLength(), self._color)
+
+
 class LyricsResultsDelegate(TableItemDelegate):
     def __init__(self, parent) -> None:
         super().__init__(parent)
-        self.margin = 1
+        self.margin = 2
 
     def initStyleOption(self, option: QStyleOptionViewItem, index) -> None:
         # Qt resolves the item's size/weight against the table font. Fluent's
@@ -151,44 +179,40 @@ class LyricsResultsDelegate(TableItemDelegate):
         opt = QStyleOptionViewItem(option)
         self.initStyleOption(opt, index)
 
-        is_selected = index.row() in self.selectedRows or bool(option.state & QStyle.StateFlag.State_Selected)
-        is_hovered = self.hoverRow == index.row() or bool(option.state & QStyle.StateFlag.State_MouseOver)
-        background = ""
-        if is_selected:
-            background = p.preview_selection_bg
-        elif is_hovered:
-            background = p.table_row_hover
-
-        # Resolve colors while painting; stored ForegroundRole brushes would
-        # override the palette when Qt initializes its final style option.
         column = index.column()
-        if is_selected:
-            color = p.preview_selection_text
-        elif column in (1, 2) or index.data(Qt.ItemDataRole.UserRole) is None:
-            color = p.text_secondary
-        elif column == 3:
-            color = p.text_hint if p.is_dark else "#475569"
-        elif column == 4:
+        loading = index.data(Qt.ItemDataRole.UserRole) is None
+        selected = index.row() in self.selectedRows or bool(option.state & QStyle.StateFlag.State_Selected)
+        hovered = self.hoverRow == index.row() or bool(option.state & QStyle.StateFlag.State_MouseOver)
+        rect = option.rect
+        painter.save()
+        painter.setFont(opt.font)
+        painter.setPen(Qt.PenStyle.NoPen)
+        if not loading and (selected or hovered):
+            # Each cell owns its clip. Only round the two outer ends of the row.
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+            painter.setClipRect(rect, Qt.ClipOperation.IntersectClip)
+            bg = QRectF(rect).adjusted(0, self.margin, 0, -self.margin)
+            painter.setBrush(QColor(p.preview_selection_bg if selected else p.table_row_hover))
+            if column == 0:
+                painter.drawRoundedRect(bg.adjusted(0, 0, 8, 0), 8, 8)
+                if selected:
+                    painter.setBrush(QColor(p.accent_primary))
+                    marker = QRectF(bg.left() + 4, bg.top() + 9, 3, bg.height() - 18)
+                    painter.drawRoundedRect(marker, 1.5, 1.5)
+            elif column == 4:
+                painter.drawRoundedRect(bg.adjusted(-8, 0, -10, 0), 8, 8)
+            else:
+                painter.drawRect(bg)
+
+        text_rect = rect.adjusted(14 if column == 0 else 8, 0, -8, 0)
+        color = p.text_primary if column == 0 and not loading else p.text_secondary
+        if column == 4:
+            text_rect.adjust(0, 0, -10, 0)
             color = p.result_accent_text
-        else:
-            color = p.text_primary
-        text_color = QColor(color)
-        opt.palette.setColor(QPalette.ColorRole.Text, text_color)
-        opt.palette.setColor(QPalette.ColorRole.HighlightedText, text_color)
-        opt.state &= ~QStyle.StateFlag.State_Selected
-        opt.state &= ~QStyle.StateFlag.State_MouseOver
-
-        if background:
-            bg_rect = option.rect.adjusted(0, self.margin, 0, -self.margin)
-            painter.save()
-            painter.setPen(Qt.PenStyle.NoPen)
-            painter.fillRect(bg_rect, QColor(background))
-            if index.column() == 0:
-                accent_height = max(4, bg_rect.height() - 10)
-                painter.fillRect(bg_rect.left(), bg_rect.top() + 5, 3, accent_height, QColor(p.accent_primary))
-            painter.restore()
-
-        QStyledItemDelegate.paint(self, painter, opt, index)
+        painter.setPen(QColor(p.preview_selection_text if selected else color))
+        text = opt.fontMetrics.elidedText(opt.text, opt.textElideMode, text_rect.width())
+        painter.drawText(text_rect, opt.displayAlignment, text)
+        painter.restore()
 
 
 class LyricsKeywordLineEdit(QLineEdit):
@@ -308,6 +332,11 @@ class LyricsSearchPage(QWidget):
         self._sync_lyrics_artist_visibility()
         self._refresh_lyrics_source_guide()
         self.lyrics_results_table.setHorizontalHeaderLabels([_t(s) for s in ("歌曲", "艺术家", "专辑", "时长", "来源")])
+        for column in range(3):
+            self.lyrics_results_table.horizontalHeaderItem(column).setTextAlignment(
+                Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter
+            )
+        self._resize_lyrics_results_columns()
         for row, candidate in enumerate(self.lyrics_search_results):
             item = self.lyrics_results_table.item(row, 4)
             if item is not None:
@@ -338,6 +367,7 @@ class LyricsSearchPage(QWidget):
         """随主题更新选源指引的链接颜色和自绘结果表。"""
         self._refresh_lyrics_source_guide()
         self.lyrics_results_table.viewport().update()
+        self._timestamps.refresh_color()
 
     def current_lyrics_for_timing(self) -> str | None:
         """当前选中歌词的正文，供外壳交给第 4 步打轴。
@@ -361,6 +391,7 @@ class LyricsSearchPage(QWidget):
         """Keep the result columns proportional to the available width."""
         if watched is getattr(self, "lyrics_results_table", None) and event.type() in {
             QEvent.Type.Resize,
+            QEvent.Type.FontChange,
             QEvent.Type.Show,
         }:
             QTimer.singleShot(0, self._resize_lyrics_results_columns)
@@ -424,7 +455,9 @@ class LyricsSearchPage(QWidget):
             layout.setStretch(1, 6)
 
     def _build_ui(self) -> None:
-        from krok_helper.theme_workbench import style_inset_edit, style_lyrics_page, style_primary_button
+        from krok_helper.theme_workbench import (
+            style_inset_edit, style_lyrics_page, style_lyrics_results, style_primary_button,
+        )
 
         self.setObjectName("LyricsPage")
         style_lyrics_page(self)
@@ -529,6 +562,7 @@ class LyricsSearchPage(QWidget):
         self.lyrics_results_table.setRowCount(0)
         self.lyrics_results_table.setColumnCount(5)
         self.lyrics_results_table.setObjectName("LyricsResultsTable")
+        style_lyrics_results(self.lyrics_results_table)
         self.lyrics_results_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
         self.lyrics_results_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.lyrics_results_table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
@@ -611,7 +645,8 @@ class LyricsSearchPage(QWidget):
         self.lyrics_preview_mode_combo.currentIndexChanged.connect(self._persist_lyrics_preferences)
         self._host.install_single_click_combo_behavior(self.lyrics_preview_mode_combo)
         preview_controls.addWidget(self.lyrics_preview_mode_combo)
-        self.import_lyrics_to_timing_button = QPushButton(preview_panel)
+        self.import_lyrics_to_timing_button = PrimaryPushButton(preview_panel)
+        style_primary_button(self.import_lyrics_to_timing_button)
         self.import_lyrics_to_timing_button.setObjectName("LyricsImportButton")
         self.import_lyrics_to_timing_button.setIcon(FIF.SEND)
         self.import_lyrics_to_timing_button.setIconSize(QSize(16, 16))
@@ -639,6 +674,7 @@ class LyricsSearchPage(QWidget):
         self.lyrics_preview_edit = QPlainTextEdit()
         style_inset_edit(self.lyrics_preview_edit)
         self.lyrics_preview_edit.setReadOnly(True)
+        self._timestamps = _TimestampHighlighter(self.lyrics_preview_edit.document())
         self.lyrics_preview_edit.setObjectName("LyricsPreviewText")
         self.lyrics_preview_edit.setFont(build_lyrics_ui_font(point_size=11))
         self.lyrics_preview_edit.setLineWrapMode(QPlainTextEdit.LineWrapMode.NoWrap)
@@ -798,12 +834,20 @@ class LyricsSearchPage(QWidget):
         self.lyrics_results_summary_label.setText(summary)
 
     def _resize_lyrics_results_columns(self) -> None:
-        viewport_width = self.lyrics_results_table.viewport().width()
+        table = self.lyrics_results_table
+        viewport_width = table.viewport().width()
         if viewport_width <= 0:
             return
 
-        duration_width = 92
-        source_width = 96
+        duration_width = max(90, table.fontMetrics().horizontalAdvance("88:88.888") + 18)
+        source_font = QFont(table.font())
+        source_font.setPointSizeF(9.5)
+        source_font.setBold(True)
+        source_metrics = QFontMetrics(source_font, table)
+        longest_source = max(
+            source_metrics.horizontalAdvance(_t(name)) for name, _ in LYRICS_SOURCE_OPTIONS[1:]
+        )
+        source_width = max(100, longest_source + 30)
         remaining = max(120, viewport_width - duration_width - source_width)
         song_width = int(remaining * 0.36)
         artist_width = int(remaining * 0.27)
@@ -839,6 +883,8 @@ class LyricsSearchPage(QWidget):
             ]
             for column, item in enumerate(items):
                 item.setData(Qt.ItemDataRole.UserRole, row)
+                if column < 3:
+                    item.setToolTip(f"<qt>{escape(item.text())}</qt>")
                 if column == 0:
                     item.setFont(title_font)
                 if column == 3:
@@ -919,6 +965,8 @@ class LyricsSearchPage(QWidget):
     def _refresh_lyrics_preview(self) -> None:
         candidate = self.lyrics_selected_candidate
         self._update_lyrics_language_combo_state(candidate)
+        self.lyrics_preview_meta_label.setVisible(candidate is not None)
+        self.lyrics_match_summary_label.setVisible(candidate is not None)
         if candidate is None:
             self.lyrics_preview_title_label.setText(_t("未选择歌曲"))
             self.lyrics_preview_meta_label.setText(_t("来源: -"))

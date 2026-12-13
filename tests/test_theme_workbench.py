@@ -273,6 +273,34 @@ def test_existing_eyedropper_icon_tracks_theme_and_scale(qapp, monkeypatch):
         assert any(color == QColor(p.text_primary) for color in pixels)
 
 
+def test_language_menu_and_open_message_use_current_theme(qapp, monkeypatch):
+    from PyQt6.QtGui import QColor
+    from PyQt6.QtWidgets import QMenu
+    from krok_helper.qfluent_compat import HostFluentMessageDialog
+
+    theme = theme_workbench.theme
+    initial = theme.mode
+    monkeypatch.setattr(HostFluentMessageDialog, "_ensure_active", lambda self: None)
+    dialog = HostFluentMessageDialog("Title", "Content")
+    try:
+        dialog.show()
+        for mode in (theme_workbench.ThemeMode.DARK, theme_workbench.ThemeMode.LIGHT):
+            theme.mode = mode
+            qapp.processEvents()
+            p = theme_workbench.palette()
+            menu = QMenu(dialog)
+            theme_workbench.style_language_menu(menu)
+            menu.addAction("English")
+            menu.ensurePolished()
+            assert menu.palette().windowText().color() == QColor(p.text_primary)
+            assert menu.palette().window().color() == QColor(p.card_bg)
+            assert dialog.palette().window().color() == QColor(p.card_bg)
+            assert dialog.contentLabel.palette().windowText().color() == QColor(p.text_secondary)
+    finally:
+        dialog.close()
+        theme.mode = initial
+
+
 def test_drop_panel_restyles_only_the_frame(qapp):
     from PyQt6.QtCore import QEvent
     from PyQt6.QtGui import QColor

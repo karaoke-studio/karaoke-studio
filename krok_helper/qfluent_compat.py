@@ -100,8 +100,11 @@ class HostFluentMessageDialog(Dialog):
     """
 
     def __init__(self, title: str, content: str, parent=None) -> None:
+        from krok_helper.theme_workbench import style_message_dialog
+
         anchor = resolve_fluent_dialog_parent(parent)
         super().__init__(title, content, anchor)
+        style_message_dialog(self)
         self._message_title = title
         self._message_body = content
         self.setTitleBarVisible(False)

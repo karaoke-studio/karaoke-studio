@@ -2184,7 +2184,10 @@ class KrokHelperQtApp(QMainWindow):
             logging.getLogger(__name__).warning("保存 workflow_compact 失败", exc_info=True)
 
     def _open_language_menu(self) -> None:
+        from krok_helper.theme_workbench import style_language_menu
+
         menu = QMenu(self.language_button)
+        style_language_menu(menu)
         for code, label in language_options():
             action = menu.addAction(label)
             action.setCheckable(True)
