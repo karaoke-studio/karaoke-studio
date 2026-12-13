@@ -1142,7 +1142,10 @@ class KrokHelperQtApp(QMainWindow):
                 return False
             if module == WORKFLOW_LYRICS_TIMING:
                 return True
-        elif self.active_module in (WORKFLOW_SUBTITLE_RENDER, WORKFLOW_BILIBILI_PUBLISH):
+        elif self.active_module == WORKFLOW_SUBTITLE_RENDER:
+            return (module == WORKFLOW_SUBTITLE_RENDER and idle_seconds >= 1.2
+                    and self.subtitle_render_page.can_prepare_optional_controls())
+        elif self.active_module == WORKFLOW_BILIBILI_PUBLISH:
             return False
         # Give users time to start working with the page they just chose.
         # The download screen can still warm the rest of the workflow.
@@ -1381,6 +1384,10 @@ class KrokHelperQtApp(QMainWindow):
         except Exception:
             pass
         self._install_page(WORKFLOW_SUBTITLE_RENDER, self.subtitle_render_page)
+        if self._page_loader is not None:
+            self._page_loader.prepare_controls_when_idle(
+                WORKFLOW_SUBTITLE_RENDER, self.subtitle_render_page.prepare_optional_controls(),
+            )
 
     def _build_publish_page(self):
         yield

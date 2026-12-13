@@ -79,6 +79,11 @@ def _build_timing_page(host: Any, scroll_page: Callable, _section_pair: Callable
 
 def _build_effects_page(host: Any, scroll_page: Callable, _section_pair: Callable) -> Any:
     scroll, layout = scroll_page()
+    yield from iter_effects_sections(host, layout)
+    return scroll
+
+
+def iter_effects_sections(host: Any, layout: Any):
     animation = yield from section_steps(host._make_animation_section())
     layout.addWidget(animation)
     yield
@@ -98,8 +103,6 @@ def _build_effects_page(host: Any, scroll_page: Callable, _section_pair: Callabl
     line_band = yield from section_steps(host._make_line_band_section())
     layout.addWidget(line_band)
     layout.addStretch(1)
-    yield
-    return scroll
 
 
 def _build_title_page(host: Any, scroll_page: Callable, _section_pair: Callable) -> Any:
@@ -159,10 +162,15 @@ def iter_property_pages(
     *,
     scroll_page_factory: Callable[[], Any],
     section_pair_factory: Callable[[Any, Any], Any],
+    defer_effects: bool = False,
 ) -> Generator[None, None, tuple[Any, ...]]:
     """Yield between sections while keeping the unfinished pages private."""
     pages = []
     for definition in PROPERTY_PAGE_DEFINITIONS:
+        if defer_effects and definition.route_key == "effects":
+            scroll, _ = scroll_page_factory()
+            pages.append(scroll)
+            continue
         page = yield from definition.builder(host, scroll_page_factory, section_pair_factory)
         pages.append(page)
     return tuple(pages)

@@ -542,6 +542,22 @@ def test_deferred_workbench_keeps_selection_and_reuses_pages(monkeypatch, tmp_pa
         assert delivered == [subtitle]
         assert window.active_module == gui.WORKFLOW_SUBTITLE_RENDER
         assert subtitle._property_panel._stack.count() == 7
+        assert not hasattr(subtitle._property_panel, "_animation_card")
+        with monkeypatch.context() as patch:
+            patch.setattr(window, "isVisible", lambda: True)
+            patch.setattr(subtitle._transport_bar, "is_playing", lambda: True)
+            assert not window._can_prewarm(gui.WORKFLOW_SUBTITLE_RENDER, 10)
+            patch.setattr(subtitle._transport_bar, "is_playing", lambda: False)
+            assert not window._can_prewarm(gui.WORKFLOW_SUBTITLE_RENDER, 0.1)
+            assert not window._can_prewarm(gui.WORKFLOW_HIRES_MIX, 10)
+            loader.last_input -= 10
+            for _ in range(60):
+                if gui.WORKFLOW_SUBTITLE_RENDER not in loader._idle_controls:
+                    break
+                _advance_loading_step(loader)
+        assert subtitle._property_panel._effects_steps is None
+        assert subtitle._property_panel._animation_card is not None
+        assert subtitle._property_panel.currentIndex() == 0
         assert not subtitle.project_state().dirty
 
         timing_path = tmp_path / "test.sug"

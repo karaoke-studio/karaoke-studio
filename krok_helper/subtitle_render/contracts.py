@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Callable, Protocol, runtime_checkable
+from typing import Any, Callable, Generator, Protocol, runtime_checkable
 
 
 @dataclass(frozen=True)
@@ -66,6 +66,14 @@ class SubtitleRenderPage(Protocol):
     model objects.  Concrete callers inside ``subtitle_render`` retain their
     precise types.
     """
+
+    def prepare_optional_controls(self) -> Generator[None, None, None]:
+        """Build optional controls in idle GUI turns after page installation."""
+        ...
+
+    def can_prepare_optional_controls(self) -> bool:
+        """Protect playback and active work from background construction."""
+        ...
 
     def connect_project_state_changed(
         self, callback: Callable[[SubtitleProjectState], Any]

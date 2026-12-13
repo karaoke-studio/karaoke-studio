@@ -70,11 +70,12 @@ class PreviewWorkspaceView(QWidget):
         background_extensions: set[str],
         parent: Optional[QWidget] = None,
         defer_controls: bool = False,
+        defer_effects: bool = False,
     ) -> None:
         super().__init__(parent)
         self._construction = self._build_controls(
             owner, style, style_presets, output_width, output_height,
-            preview_fps, splitter_ratio, background_extensions,
+            preview_fps, splitter_ratio, background_extensions, defer_effects,
         )
         if not defer_controls:
             for _ in self.prepare_controls():
@@ -84,7 +85,7 @@ class PreviewWorkspaceView(QWidget):
         yield from self._construction
 
     def _build_controls(self, owner, style, style_presets, output_width, output_height,
-                        preview_fps, splitter_ratio, background_extensions):
+                        preview_fps, splitter_ratio, background_extensions, defer_effects):
         outer = QVBoxLayout(self)
         outer.setContentsMargins(24, 4, 24, 4)
         outer.setSpacing(4)
@@ -125,7 +126,7 @@ class PreviewWorkspaceView(QWidget):
         )
         video_settings_panel.set_content(property_panel)
         yield
-        yield from property_panel.prepare_pages()
+        yield from property_panel.prepare_pages(defer_effects=defer_effects)
         yield
         layout_issues_button = FluentToolButton(
             layout_issue_icon(),

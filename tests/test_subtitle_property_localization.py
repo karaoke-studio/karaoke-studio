@@ -20,6 +20,63 @@ def _use_catalog(monkeypatch, language):
     monkeypatch.setattr(localization, "_catalog", translator)
 
 
+def test_deferred_effects_use_latest_project_and_language(qtbot, monkeypatch):
+    from krok_helper.subtitle_render.frontend.properties import property_panel as pp
+
+    _use_catalog(monkeypatch, "zh_CN")
+    warmed = []
+    monkeypatch.setattr(pp, "prewarm_color_dialog", lambda: warmed.append(True))
+    panel = PropertyPanel(defer_pages=True)
+    qtbot.addWidget(panel)
+    list(panel.prepare_pages(defer_effects=True))
+    panel.setAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen)
+    panel.show()
+    assert panel.count() == 7 and not hasattr(panel, "_entry_anim_combo")
+    assert not warmed
+    writes = []
+    panel.styleChanged.connect(writes.append)
+    panel.set_lit_bpm_source_provider(lambda: ("audio", None, 42))
+    panel.refresh_lit_bpm_source()
+    panel.cancel_lit_bpm_detection()
+    idle = panel.prepare_optional_controls()
+    next(idle)
+    entry = panel._entry_anim_combo
+    index = pp.property_page_index("effects")
+    panel.setCurrentIndex(index)
+    assert panel._effects_timer.isActive()
+    panel.setCurrentIndex(0)
+    assert not panel._effects_timer.isActive()
+    _use_catalog(monkeypatch, "en_US")
+    retranslate_properties(panel)
+    panel.set_style(Style(entry_anim="pudding_bounce", scanline_color="#12AB34",
+                          scanline_width_px=16, lit_enabled=True, volume_enabled=True,
+                          custom_style_schemes={"Alice": pp.SubtitleStyleScheme()}))
+    panel.set_roles(["Alice"])
+    panel.set_rescaled_style(panel.subtitle_style)
+    panel.set_output_size(3840, 2160)
+    panel.set_auto_appearance_track(None)
+    _use_catalog(monkeypatch, "ja_JP")
+    retranslate_properties(panel)
+    panel.setCurrentIndex(index)
+    qtbot.waitUntil(lambda: panel._effects_steps is None, timeout=15000)
+    list(idle)
+    assert warmed == [True]
+    assert not panel._effects_timer.isActive()
+    assert not panel.widget(index).widget().isHidden()
+    assert panel._card_tabs.isVisible()
+    assert panel._entry_anim_combo is entry
+    assert entry.currentData() == "pudding_bounce"
+    assert entry.currentText() == str(t("布丁回弹"))
+    assert panel._scanline_color_btn.color == "#12AB34"
+    assert panel._scanline_width_spin.value() == 32
+    assert panel._scanline_role_combo.findData("Alice") >= 0
+    assert panel._lit_bpm_controls._source == ("audio", None, 42)
+    assert panel._lit_enabled_switch.isChecked() and panel._volume_enabled_switch.isChecked()
+    assert not writes
+    panel._scanline_width_spin.setValue(100)
+    assert writes[-1].scanline_width_px == 50
+
+
 def test_particle_lifetime_mode_keeps_value_across_languages(qapp, monkeypatch):
     _use_catalog(monkeypatch, "zh_CN")
     panel = PropertyPanel()

@@ -64,6 +64,7 @@ from qfluentwidgets import (
     CheckBox,
     ComboBox as FluentComboBox,
     FluentIcon as FIF,
+    IndeterminateProgressBar,
     InfoBar,
     LineEdit as FluentLineEdit,
     PushButton as FluentPushButton,
@@ -124,6 +125,7 @@ from krok_helper.subtitle_render.frontend.properties.pages.registry import (
     PROPERTY_PAGE_SPECS,
     build_property_pages,
     finish_construction,
+    iter_effects_sections,
     iter_property_pages,
     property_page_index,
 )
@@ -1006,6 +1008,8 @@ class PropertyPanel(QWidget):
         super().__init__(parent)
         self._appearance_only = appearance_only
         self._defer_pages = defer_pages
+        self._effects_steps = None
+        self._lit_bpm_source_provider = None
         self._section_parent = None
         self._style = (
             resolve_lit_bpm_timing(replace(initial_style))
@@ -1247,15 +1251,79 @@ class PropertyPanel(QWidget):
     def _new_section(self, title, *, switch=False):
         return _section(title, switch=switch, parent=self._section_parent)
 
-    def prepare_pages(self):
+    def prepare_pages(self, *, defer_effects=False):
         """Construct a hidden panel on the GUI thread, a section at a time."""
-        prewarm_color_dialog()
-        yield
+        if not defer_effects:
+            prewarm_color_dialog()
+            yield
         pages = yield from iter_property_pages(
             self, scroll_page_factory=self._new_scroll_page,
             section_pair_factory=_section_pair,
+            defer_effects=defer_effects,
         )
+        if defer_effects:
+            scroll = pages[property_page_index("effects")]
+            scroll.widget().hide()
+            self._effects_steps = iter_effects_sections(self, scroll.widget().layout())
+            self._effects_timer = QTimer(self)
+            self._effects_timer.timeout.connect(self._advance_effects)
+            self._effects_progress = IndeterminateProgressBar(scroll.viewport(), start=False)
+            scroll.installEventFilter(self)
         self._install_pages(pages)
+
+    def prepare_optional_controls(self):
+        """Idle work shares the same iterator as an early visit to Effects."""
+        while self._effects_steps is not None:
+            if not self._effects_timer.isActive():
+                self._advance_effects()
+            yield
+        prewarm_color_dialog()
+
+    def eventFilter(self, watched, event) -> bool:  # noqa: N802
+        # Only the pending effects scroll area installs this filter. Hiding
+        # the workspace or switching tabs hands the remaining steps to idle.
+        if event.type() == QEvent.Type.Show:
+            self._effects_progress.start()
+            self._effects_timer.start(1)
+        elif event.type() == QEvent.Type.Hide:
+            self._effects_timer.stop()
+            self._effects_progress.stop()
+        elif event.type() == QEvent.Type.Resize:
+            self._effects_progress.resize(watched.width(), self._effects_progress.height())
+        return super().eventFilter(watched, event)
+
+    def _advance_effects(self) -> None:
+        scroll = self.widget(property_page_index("effects"))
+        # Only hold construction flags for this turn. Other pages can still
+        # be edited, or a different project loaded, between two sections.
+        self._section_parent = scroll.widget()
+        self._syncing = True
+        try:
+            try:
+                next(self._effects_steps)
+                return
+            except StopIteration:
+                self._effects_steps = None
+            scroll.removeEventFilter(self)
+            self._effects_timer.stop()
+            self._effects_progress.stop()
+            self._effects_progress.hide()
+            self._card_tabs = EffectsCardTabs(scroll)
+            self._refresh_canvas_slider_ranges()
+            self._sync_scanline_size_controls()
+            self._refresh_scanline_role_combo()
+            self._sync_effects_controls()
+            if self._lit_bpm_source_provider is not None:
+                self._lit_bpm_controls.set_source_provider(self._lit_bpm_source_provider)
+                self.refresh_lit_bpm_source()
+            refresh_bound_text(scroll)
+            self._animation_card.refresh()
+            scroll.widget().show()
+            # A child added after the scroll area was shown stays hidden.
+            self._card_tabs.show()
+        finally:
+            self._section_parent = None
+            self._syncing = False
 
     def _install_pages(self, pages) -> None:
         self._defer_pages = False
@@ -1263,8 +1331,8 @@ class PropertyPanel(QWidget):
         for page, (route_key, label) in zip(pages, self._PAGE_SPECS):
             self._add_navigation_page(page, route_key, label)
         # 导航随特效页显示，直接借用卡片标题行的空白区域。
-        effects_page = self.widget(property_page_index("effects"))
-        self._card_tabs = EffectsCardTabs(effects_page)
+        if self._effects_steps is None:
+            self._card_tabs = EffectsCardTabs(self.widget(property_page_index("effects")))
         self._refresh_canvas_slider_ranges()
         self.setCurrentIndex(0)
         self.set_roles([])
@@ -1347,7 +1415,7 @@ class PropertyPanel(QWidget):
             )
             if index == 0 and self._font_preview_requested:
                 self._sync_font_preview()
-        if index == property_page_index("effects"):
+        if index == property_page_index("effects") and self._effects_steps is None:
             # 特效页颜色条依赖 set_style 全量同步；任何只刷新子集的路径
             # 漏掉它们时，用户首次切到特效页会看到默认白色，点一下才显示
             # 项目颜色。切页时从当前样式重灌一遍，等值时 set_color 内部
@@ -1542,11 +1610,12 @@ class PropertyPanel(QWidget):
 
     def _sync_scanline_size_controls(self) -> None:
         """按当前输出高度回显扫字线像素 spin 并缩放其编辑上限。"""
-        if not hasattr(self, "_scanline_width_spin"):
+        if self._effects_steps is not None or not hasattr(self, "_scanline_width_spin"):
             return
         scale = self._n3_template_target_height / 1080
         width_max = max(400, int(round(400 * scale)))
         glow_max = max(200, int(round(200 * scale)))
+        was_syncing = self._syncing
         self._syncing = True
         try:
             self._scanline_width_spin.setRange(1, width_max)
@@ -1587,7 +1656,7 @@ class PropertyPanel(QWidget):
                         )
                     )
         finally:
-            self._syncing = False
+            self._syncing = was_syncing
 
     def set_output_size(self, width: int, height: int) -> None:
         """Update output-dependent preset resolution and layout schematic."""
@@ -1684,148 +1753,153 @@ class PropertyPanel(QWidget):
             )
             self._sync_sync_each_page_enabled()
             self._apply_timing_scope_controls_state()
-            self._entry_anim_combo.setCurrentIndex(
-                max(0, self._entry_anim_combo.findData(timing.entry_anim))
-            )
-            self._entry_lead_spin.setValue(timing.entry_lead_ms)
-            self._exit_anim_combo.setCurrentIndex(
-                max(0, self._exit_anim_combo.findData(timing.exit_anim))
-            )
-            self._exit_fade_spin.setValue(timing.exit_fade_ms)
-            self._karaoke_anim_combo.setCurrentIndex(
-                max(
-                    0,
-                    self._karaoke_anim_combo.findData(
-                        timing.karaoke_anim
-                        if timing.karaoke_anim
-                        in {
-                            "none", "no_wipe", "utopia", "scanline", "utopia_scanline",
-                            "zoom_pulse", "zoom_pulse_scanline"
-                        }
-                        else effective_karaoke_animation(self._style)
-                    ),
-                )
-            )
-            _scanline_mode = self._style.scanline_mode
-            self._scanline_mode_combo.setCurrentIndex(
-                max(
-                    0,
-                    self._scanline_mode_combo.findData(
-                        _scanline_mode
-                        if _scanline_mode
-                        in {
-                            "default",
-                            "color",
-                            "brighten",
-                            "follow_before",
-                            "follow_after",
-                            "role",
-                        }
-                        else "color"
-                    ),
-                )
-            )
-            self._scanline_width_spin.setValue(
-                max(self._scanline_display_px(self._style.scanline_width_px), 1)
-            )
-            self._scanline_glow_spin.setValue(
-                max(self._scanline_display_px(self._style.scanline_glow_px), 0)
-            )
-            if hasattr(self, "_wipe_feather_control"):
-                self._wipe_feather_control.setValue(
-                    max(
-                        self._scanline_display_px(
-                            int(getattr(self._style, "wipe_feather_px", 0) or 0)
-                        ),
-                        0,
-                    )
-                )
-            self._scanline_brightness_spin.setValue(
-                min(max(int(self._style.scanline_brightness_pct), 0), 100)
-            )
-            self._scanline_color_btn.set_color(self._style.scanline_color)
-            self._stroke_flash_check.setChecked(
-                bool(getattr(self._style, "karaoke_stroke_flash", False))
-            )
-            self._stroke_flash_strength.setValue(self._style.stroke_flash_strength_pct)
-            self._stroke_flash_color_btn.set_color(self._style.stroke_flash_color)
-            self._stroke_flash_strength.setEnabled(self._style.karaoke_stroke_flash)
-            self._fx_sing_combo.setCurrentIndex(
-                max(
-                    0,
-                    self._fx_sing_combo.findData(
-                        getattr(self._style, "sing_fx", "none")
-                    ),
-                )
-            )
-            self._zoom_pulse_curve_combo.setCurrentIndex(
-                max(
-                    0,
-                    self._zoom_pulse_curve_combo.findData(
-                        min(
-                            max(
-                                int(
-                                    getattr(
-                                        self._style, "zoom_pulse_curve_level", 1
-                                    )
-                                ),
-                                0,
-                            ),
-                            5,
-                        )
-                    ),
-                )
-            )
-            self._zoom_pulse_peak_control.setValue(
-                clamp_zoom_pulse_peak_pct(
-                    getattr(
-                        self._style,
-                        "zoom_pulse_peak_pct",
-                        ZOOM_PULSE_PEAK_PCT_DEFAULT,
-                    )
-                )
-            )
-            self._sync_scanline_controls()
-            self._sync_fx_particle_controls()
-            self._sync_post_filter_controls()
-            self._reverse_karaoke_anim_combo.setCurrentIndex(
-                max(
-                    0,
-                    self._reverse_karaoke_anim_combo.findData(
-                        timing.reverse_karaoke_anim
-                    ),
-                )
-            )
-            self._section_edge_check.setChecked(timing.section_edge_anim_enabled)
-            self._section_edge_both_check.setChecked(timing.section_edge_both_animations)
-            self._section_head_anim_combo.setCurrentIndex(
-                max(
-                    0,
-                    self._section_head_anim_combo.findData(timing.section_head_anim),
-                )
-            )
-            self._section_tail_anim_combo.setCurrentIndex(
-                max(
-                    0,
-                    self._section_tail_anim_combo.findData(timing.section_tail_anim),
-                )
-            )
-            self._sync_section_edge_controls()
-            for field, combo in self._animation_direction_combos.items():
-                combo.setCurrentIndex(max(0, combo.findData(getattr(self._style, field))))
-            self._sync_animation_directions()
-            self._sync_lit_controls()
-            self._sync_line_band_controls()
+            if self._effects_steps is None:
+                self._sync_effects_controls()
             self._sync_subtitle_scheme_controls()
             self._sync_title_controls()
-            # 工程回填结束后统一重算详情摘要，覆盖信号被屏蔽的控件。
-            self._animation_card.refresh()
         finally:
             self._syncing = False
         self._style_synced = True
         self._sync_font_preview()
         if emit:
             self.styleChanged.emit(self._style)
+
+    def _sync_effects_controls(self) -> None:
+        timing = self._style.timing
+        self._entry_anim_combo.setCurrentIndex(
+            max(0, self._entry_anim_combo.findData(timing.entry_anim))
+        )
+        self._entry_lead_spin.setValue(timing.entry_lead_ms)
+        self._exit_anim_combo.setCurrentIndex(
+            max(0, self._exit_anim_combo.findData(timing.exit_anim))
+        )
+        self._exit_fade_spin.setValue(timing.exit_fade_ms)
+        self._karaoke_anim_combo.setCurrentIndex(
+            max(
+                0,
+                self._karaoke_anim_combo.findData(
+                    timing.karaoke_anim
+                    if timing.karaoke_anim
+                    in {
+                        "none", "no_wipe", "utopia", "scanline", "utopia_scanline",
+                        "zoom_pulse", "zoom_pulse_scanline"
+                    }
+                    else effective_karaoke_animation(self._style)
+                ),
+            )
+        )
+        _scanline_mode = self._style.scanline_mode
+        self._scanline_mode_combo.setCurrentIndex(
+            max(
+                0,
+                self._scanline_mode_combo.findData(
+                    _scanline_mode
+                    if _scanline_mode
+                    in {
+                        "default",
+                        "color",
+                        "brighten",
+                        "follow_before",
+                        "follow_after",
+                        "role",
+                    }
+                    else "color"
+                ),
+            )
+        )
+        self._scanline_width_spin.setValue(
+            max(self._scanline_display_px(self._style.scanline_width_px), 1)
+        )
+        self._scanline_glow_spin.setValue(
+            max(self._scanline_display_px(self._style.scanline_glow_px), 0)
+        )
+        if hasattr(self, "_wipe_feather_control"):
+            self._wipe_feather_control.setValue(
+                max(
+                    self._scanline_display_px(
+                        int(getattr(self._style, "wipe_feather_px", 0) or 0)
+                    ),
+                    0,
+                )
+            )
+        self._scanline_brightness_spin.setValue(
+            min(max(int(self._style.scanline_brightness_pct), 0), 100)
+        )
+        self._scanline_color_btn.set_color(self._style.scanline_color)
+        self._stroke_flash_check.setChecked(
+            bool(getattr(self._style, "karaoke_stroke_flash", False))
+        )
+        self._stroke_flash_strength.setValue(self._style.stroke_flash_strength_pct)
+        self._stroke_flash_color_btn.set_color(self._style.stroke_flash_color)
+        self._stroke_flash_strength.setEnabled(self._style.karaoke_stroke_flash)
+        self._fx_sing_combo.setCurrentIndex(
+            max(
+                0,
+                self._fx_sing_combo.findData(
+                    getattr(self._style, "sing_fx", "none")
+                ),
+            )
+        )
+        self._zoom_pulse_curve_combo.setCurrentIndex(
+            max(
+                0,
+                self._zoom_pulse_curve_combo.findData(
+                    min(
+                        max(
+                            int(
+                                getattr(
+                                    self._style, "zoom_pulse_curve_level", 1
+                                )
+                            ),
+                            0,
+                        ),
+                        5,
+                    )
+                ),
+            )
+        )
+        self._zoom_pulse_peak_control.setValue(
+            clamp_zoom_pulse_peak_pct(
+                getattr(
+                    self._style,
+                    "zoom_pulse_peak_pct",
+                    ZOOM_PULSE_PEAK_PCT_DEFAULT,
+                )
+            )
+        )
+        self._sync_scanline_controls()
+        self._sync_fx_particle_controls()
+        self._sync_post_filter_controls()
+        self._reverse_karaoke_anim_combo.setCurrentIndex(
+            max(
+                0,
+                self._reverse_karaoke_anim_combo.findData(
+                    timing.reverse_karaoke_anim
+                ),
+            )
+        )
+        self._section_edge_check.setChecked(timing.section_edge_anim_enabled)
+        self._section_edge_both_check.setChecked(timing.section_edge_both_animations)
+        self._section_head_anim_combo.setCurrentIndex(
+            max(
+                0,
+                self._section_head_anim_combo.findData(timing.section_head_anim),
+            )
+        )
+        self._section_tail_anim_combo.setCurrentIndex(
+            max(
+                0,
+                self._section_tail_anim_combo.findData(timing.section_tail_anim),
+            )
+        )
+        self._sync_section_edge_controls()
+        for field, combo in self._animation_direction_combos.items():
+            combo.setCurrentIndex(max(0, combo.findData(getattr(self._style, field))))
+        self._sync_animation_directions()
+        self._sync_lit_controls()
+        self._sync_line_band_controls()
+        # 工程回填结束后统一重算详情摘要，覆盖信号被屏蔽的控件。
+        self._animation_card.refresh()
 
     def set_auto_appearance_track(self, track: object) -> None:
         """推送「跟随字体」大小推导基准的主轨（auto/role 档回显同源渲染）。
@@ -1862,31 +1936,9 @@ class PropertyPanel(QWidget):
             self._sync_layout_editor_controls()
             self._sync_subtitle_scheme_controls()
             self._sync_title_controls()
-            # 扫字线像素字段存 1080 基准:高度重算不改基准值,但编辑/显示值
-            # 要按新输出高度重新映射(模式、颜色、亮度无量纲,不随画布变化)。
-            self._sync_scanline_size_controls()
-            # 颜色不随高度重算，但该路径只刷新子集；补齐三颗特效页颜色条，
-            # 与 set_style 的全量同步保持 parity，避免依赖随后的等值回流
-            # 走快路径而漏显。
-            self._scanline_color_btn.set_color(self._style.scanline_color)
-            fields = PARTICLE_TARGET_FIELDS.get(self._fx_target, {})
-            self._fx_color_btn.set_color(
-                getattr(
-                    self._style,
-                    fields.get("color", "fx_particle_color"),
-                    "#FFFFFF",
-                )
-            )
-            self._fx_color_btn2.set_color(
-                getattr(
-                    self._style,
-                    fields.get("color2", "fx_particle_color2"),
-                    "#FFFFFF",
-                )
-            )
-            if hasattr(self, "_volume_appearance_mode_combo"):
-                # auto 外观模式的音量柱大小随字号重算，回显要跟着刷新
-                # （其余音量柱字段不随高度变化，复用既有同步最省心）。
+            if self._effects_steps is None:
+                self._sync_scanline_size_controls()
+                self._refresh_effects_page_color_buttons()
                 self._sync_lit_controls()
         finally:
             self._syncing = False
@@ -2651,6 +2703,8 @@ class PropertyPanel(QWidget):
 
         四个下拉同一套来源表与回显规则：见 :meth:`_refresh_role_source_combo`。
         """
+        if self._effects_steps is not None:
+            return
         for attribute, field in (
             ("_scanline_role_combo", "scanline_role_name"),
             ("_lit_role_combo", "lit_role_name"),
@@ -3751,13 +3805,17 @@ class PropertyPanel(QWidget):
             audio_edit.setText(text)
 
     def set_lit_bpm_source_provider(self, provider) -> None:
-        self._lit_bpm_controls.set_source_provider(provider)
+        self._lit_bpm_source_provider = provider
+        if self._effects_steps is None:
+            self._lit_bpm_controls.set_source_provider(provider)
 
     def refresh_lit_bpm_source(self) -> None:
-        self._lit_bpm_controls.source_changed()
+        if self._effects_steps is None:
+            self._lit_bpm_controls.source_changed()
 
     def cancel_lit_bpm_detection(self) -> None:
-        self._lit_bpm_controls.cancel()
+        if self._effects_steps is None:
+            self._lit_bpm_controls.cancel()
 
     # ---------------------------------------------------- 标题（多条目卡片列表）
 
@@ -4237,16 +4295,16 @@ class PropertyPanel(QWidget):
         return layout_display_name(style, key)
 
     def _make_lit_section(self) -> QFrame | Generator[None, None, QFrame]:
-        return self._effects_page_builder.make_lit_section(incremental=self._defer_pages)
+        return self._effects_page_builder.make_lit_section(incremental=True)
 
     def _make_line_band_section(self) -> QFrame | Generator[None, None, QFrame]:
-        return self._effects_page_builder.make_line_band_section(incremental=self._defer_pages)
+        return self._effects_page_builder.make_line_band_section(incremental=True)
 
     def _make_volume_section(self) -> QFrame | Generator[None, None, QFrame]:
-        return self._effects_page_builder.make_volume_section(incremental=self._defer_pages)
+        return self._effects_page_builder.make_volume_section(incremental=True)
 
     def _make_animation_section(self) -> QFrame | Generator[None, None, QFrame]:
-        return self._effects_page_builder.make_animation_section(incremental=self._defer_pages)
+        return self._effects_page_builder.make_animation_section(incremental=True)
 
     def _make_scanline_section(self) -> QFrame:
         return self._effects_page_builder.make_scanline_section()
@@ -7218,7 +7276,7 @@ class PropertyPanel(QWidget):
 
     def _sync_line_band_controls(self) -> None:
         """把行背景带的样式值回填到控件（调用方负责 _syncing 门）。"""
-        if not hasattr(self, "_line_band_enabled_switch"):
+        if self._effects_steps is not None or not hasattr(self, "_line_band_enabled_switch"):
             return
         style = self._style
         self._line_band_enabled_switch.setChecked(bool(style.line_band_enabled))
@@ -7394,7 +7452,7 @@ class PropertyPanel(QWidget):
                 )
 
     def _sync_lit_controls(self) -> None:
-        if not hasattr(self, "_lit_enabled_switch"):
+        if self._effects_steps is not None or not hasattr(self, "_lit_enabled_switch"):
             return
         self._lit_enabled_switch.setChecked(self._style.lit_enabled)
         self._volume_enabled_switch.setChecked(self._style.volume_enabled)
@@ -7666,6 +7724,91 @@ class PropertyPanel(QWidget):
             or changed.intersection({"layouts", "hidden_builtin_layout_ids"})
         )
 
+    def _sync_effects_changes(self, changes) -> None:
+        if (
+            self._style.karaoke_anim == "inherit"
+            and {"entry_anim", "exit_anim"}.intersection(changes)
+        ):
+            self._karaoke_anim_combo.setCurrentIndex(
+                max(
+                    0,
+                    self._karaoke_anim_combo.findData(
+                        effective_karaoke_animation(self._style)
+                    ),
+                )
+            )
+        if {
+            "karaoke_anim",
+            "reverse_karaoke_anim",
+            "scanline_enabled",
+            "scanline_reverse_enabled",
+            "scanline_forward_enabled",
+            "scanline_mode",
+            "scanline_blend_mode",
+            "scanline_role_name",
+            "scanline_effect",
+            "scanline_effect_size_pct",
+            "scanline_effect_count",
+            "scanline_shape",
+            "scanline_image_path",
+            "scanline_image_band_enabled",
+            "scanline_image_offset_x_px",
+            "scanline_image_offset_y_px",
+            "scanline_image_color_layers",
+            "scanline_image_scale_pct",
+            "scanline_image_tint_strength_pct",
+        }.intersection(changes):
+            self._sync_scanline_controls()
+        if {
+            "fx_particle_color_mode",
+            "fx_particle_color",
+            "fx_particle_color2",
+            "fx_particle_color_layers",
+            "fx_particle_role_name",
+            "fx_particle_size_em",
+            "fx_particle_count",
+            "fx_particle_speed_pct",
+            "fx_particle_life_mode",
+            "fx_particle_life_min_ms",
+            "fx_particle_life_max_ms",
+            "anim_fx_color_mode",
+            "anim_fx_color",
+            "anim_fx_color2",
+            "anim_fx_color_layers",
+            "anim_fx_role_name",
+            "anim_fx_size_em",
+            "anim_fx_speed_pct",
+            "scanline_effect_color_mode",
+            "scanline_effect_color",
+            "scanline_effect_color2",
+            "scanline_effect_color_layers",
+            "scanline_effect_role_name",
+            "scanline_effect_size_pct",
+            "scanline_effect_count",
+            "scanline_effect_speed_pct",
+            "scanline_effect_life_mode",
+            "scanline_effect_life_min_ms",
+            "scanline_effect_life_max_ms",
+            "fx_apply_to_entry_exit",
+        }.intersection(changes):
+            self._sync_fx_particle_controls()
+        if {
+            "post_filter_enabled",
+            "post_filter_kind",
+            "post_filter_starburst_mode",
+            "post_filter_turbulence_preset",
+            "post_filter_trigger",
+            "post_filter_strength_pct",
+            "post_filter_param_pct",
+        }.intersection(changes):
+            self._sync_post_filter_controls()
+        if "stroke_flash_color" in changes:
+            self._stroke_flash_color_btn.set_color(self._style.stroke_flash_color)
+        if "scanline_color" in changes:
+            # 扫字线颜色不在方案/指示灯的再同步集合里：选色后按钮必须
+            # 立即回显新值（宿主回流 set_style 会走等值快路径跳过）。
+            self._scanline_color_btn.set_color(self._style.scanline_color)
+
     def _update_style(self, _force_global: bool = False, **changes) -> None:
         if self._syncing:
             return
@@ -7749,7 +7892,7 @@ class PropertyPanel(QWidget):
         )
         self._style = result.style
         changes = result.changed_fields
-        if "vertical" in changes:
+        if "vertical" in changes and self._effects_steps is None:
             # “沿书写方向”的入退场样片需要随横竖排即时切换。
             self._sync_animation_directions()
         if {"vertical", "include_ruby_in_line_width"} & changes or any(
@@ -7761,89 +7904,8 @@ class PropertyPanel(QWidget):
         )
         self._syncing = True
         try:
-            if (
-                self._style.karaoke_anim == "inherit"
-                and {"entry_anim", "exit_anim"}.intersection(changes)
-            ):
-                self._karaoke_anim_combo.setCurrentIndex(
-                    max(
-                        0,
-                        self._karaoke_anim_combo.findData(
-                            effective_karaoke_animation(self._style)
-                        ),
-                    )
-                )
-            if {
-                "karaoke_anim",
-                "reverse_karaoke_anim",
-                "scanline_enabled",
-                "scanline_reverse_enabled",
-                "scanline_forward_enabled",
-                "scanline_mode",
-                "scanline_blend_mode",
-                "scanline_role_name",
-                "scanline_effect",
-                "scanline_effect_size_pct",
-                "scanline_effect_count",
-                "scanline_shape",
-                "scanline_image_path",
-                "scanline_image_band_enabled",
-                "scanline_image_offset_x_px",
-                "scanline_image_offset_y_px",
-                "scanline_image_color_layers",
-                "scanline_image_scale_pct",
-                "scanline_image_tint_strength_pct",
-            }.intersection(changes):
-                self._sync_scanline_controls()
-            if {
-                "fx_particle_color_mode",
-                "fx_particle_color",
-                "fx_particle_color2",
-                "fx_particle_color_layers",
-                "fx_particle_role_name",
-                "fx_particle_size_em",
-                "fx_particle_count",
-                "fx_particle_speed_pct",
-                "fx_particle_life_mode",
-                "fx_particle_life_min_ms",
-                "fx_particle_life_max_ms",
-                "anim_fx_color_mode",
-                "anim_fx_color",
-                "anim_fx_color2",
-                "anim_fx_color_layers",
-                "anim_fx_role_name",
-                "anim_fx_size_em",
-                "anim_fx_speed_pct",
-                "scanline_effect_color_mode",
-                "scanline_effect_color",
-                "scanline_effect_color2",
-                "scanline_effect_color_layers",
-                "scanline_effect_role_name",
-                "scanline_effect_size_pct",
-                "scanline_effect_count",
-                "scanline_effect_speed_pct",
-                "scanline_effect_life_mode",
-                "scanline_effect_life_min_ms",
-                "scanline_effect_life_max_ms",
-                "fx_apply_to_entry_exit",
-            }.intersection(changes):
-                self._sync_fx_particle_controls()
-            if {
-                "post_filter_enabled",
-                "post_filter_kind",
-                "post_filter_starburst_mode",
-                "post_filter_turbulence_preset",
-                "post_filter_trigger",
-                "post_filter_strength_pct",
-                "post_filter_param_pct",
-            }.intersection(changes):
-                self._sync_post_filter_controls()
-            if "stroke_flash_color" in changes:
-                self._stroke_flash_color_btn.set_color(self._style.stroke_flash_color)
-            if "scanline_color" in changes:
-                # 扫字线颜色不在方案/指示灯的再同步集合里：选色后按钮必须
-                # 立即回显新值（宿主回流 set_style 会走等值快路径跳过）。
-                self._scanline_color_btn.set_color(self._style.scanline_color)
+            if self._effects_steps is None:
+                self._sync_effects_changes(changes)
             if set(changes).intersection(
                 _SCHEME_FIELDS | {"singer_style_overrides", "custom_style_schemes"}
             ):
