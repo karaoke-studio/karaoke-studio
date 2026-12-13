@@ -42,9 +42,7 @@ from qfluentwidgets import (
     ComboBox,
     FluentIcon as FIF,
     PlainTextEdit as QPlainTextEdit,
-    PrimaryPushButton,
     ProgressBar as QProgressBar,
-    PushButton as QPushButton,
     RadioButton as QRadioButton,
     Slider as QSlider,
     StrongBodyLabel,
@@ -52,6 +50,7 @@ from qfluentwidgets import (
     TransparentToolButton,
 )
 
+from krok_helper.ui_motion import ActionButton as QPushButton, PrimaryActionButton as PrimaryPushButton
 from krok_helper.alignment.text import bind_text, text as _t
 from krok_helper.localization import add_choice, localized_processing_message, refresh_bound_text
 from krok_helper.qfluent_compat import show_fluent_error, show_fluent_info

@@ -27,11 +27,11 @@ from PyQt6.QtWidgets import (
 from qfluentwidgets import (
     BodyLabel,
     FluentIcon as FIF,
-    PushButton as QPushButton,
     StrongBodyLabel,
     ToolButton,
 )
 
+from krok_helper.ui_motion import ActionButton as QPushButton, DropHighlight
 from krok_helper.alignment.text import bind_text, text as _t
 from krok_helper.ui_kit import CardWidget, build_app_ui_font, foreground_icon
 
@@ -64,7 +64,7 @@ class _DurationLabel(BodyLabel):
                            duration=self.duration or _t("时长未知")))
 
 
-class AlignmentDropCard(CardWidget):
+class AlignmentDropCard(DropHighlight, CardWidget):
     pathChanged = Signal(Path)
     browseRequested = Signal()
     removeRequested = Signal()
@@ -84,7 +84,6 @@ class AlignmentDropCard(CardWidget):
         super().__init__(parent, radius=18, padding=(16, 16, 16, 16), spacing=12)
         self.extensions = {ext.lower() for ext in extensions}
         self.path: Path | None = None
-        self._hovered = False
         self._drag_state = "idle"
         self._theme = theme
         self._display_mode = "empty"
@@ -321,15 +320,10 @@ class AlignmentDropCard(CardWidget):
         self._balanced_height = height
         self._refresh_style()
 
-    def enterEvent(self, event) -> None:  # noqa: N802
-        self._hovered = True
-        self._refresh_style()
-        super().enterEvent(event)
+    _hover_radius = 18
 
-    def leaveEvent(self, event) -> None:  # noqa: N802
-        self._hovered = False
-        self._refresh_style()
-        super().leaveEvent(event)
+    def _highlight_color(self) -> str | None:
+        return self._theme_palette["accent"] if self._drag_state == "idle" else None
 
     def mousePressEvent(self, event) -> None:  # noqa: N802
         if event.button() == Qt.MouseButton.LeftButton:
@@ -419,14 +413,6 @@ class AlignmentDropCard(CardWidget):
             action_background = palette["selected_action_background"]
             action_border = palette["accent_border"]
             action_text = "点击更换文件，或拖入新文件覆盖"
-        elif self._hovered:
-            background = palette["hover_background"]
-            border = palette["accent_border"]
-            accent = palette["accent"]
-            border_width = 1
-            action_background = palette["action_background"]
-            action_border = palette["accent_border"]
-            action_text = self._default_action_text
         else:
             background = _p_state.input_bg
             border = _p_state.input_border
@@ -491,7 +477,7 @@ class AlignmentDropCard(CardWidget):
         )
         self.title_label.setFont(build_app_ui_font(point_size=11.5 if is_chip else 16, bold=True))
         self._sync_chip_title()
-        # 直接 setStyleSheet（不再用 _wb_th —— 本方法每次拖拽/hover 都跑，
+        # 直接 setStyleSheet（不再用 _wb_th —— 本方法每次拖拽都跑，
         # 在循环里加 connect 会泄漏 listener）；颜色取当前主题 palette。
         from krok_helper.theme_workbench import palette as _wb_pal_inner
         _p2 = _wb_pal_inner()

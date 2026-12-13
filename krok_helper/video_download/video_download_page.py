@@ -36,8 +36,6 @@ from qfluentwidgets import (
     LineEdit,
     RoundMenu,
     Action,
-    PrimaryPushButton,
-    PushButton,
     ScrollArea as FluentScrollArea,
     SubtitleLabel,
     TableWidget,
@@ -46,6 +44,7 @@ from qfluentwidgets import (
     ToolTipPosition,
     TransparentToolButton,
 )
+from krok_helper.ui_motion import ActionButton as PushButton, PrimaryActionButton as PrimaryPushButton
 from krok_helper.messages import SourceMessage, exception_message
 from krok_helper.background_throttle import UiActivityGuard, ui_active
 from krok_helper.localization import LocalizedText, bind_text, bound_widget, refresh_bound_text, tr

@@ -47,10 +47,13 @@ from qfluentwidgets import (
     TransparentToolButton,
     LineEdit as FluentLineEdit,
     PlainTextEdit as QPlainTextEdit,
-    PrimaryPushButton,
-    PushButton as QPushButton,
 )
 
+from krok_helper.ui_motion import (
+    ActionButton as QPushButton,
+    DropHighlight,
+    PrimaryActionButton as PrimaryPushButton,
+)
 from krok_helper.qfluent_compat import show_fluent_error, show_fluent_info
 from krok_helper.background import BackgroundTask
 from krok_helper.config import FFMPEG_DIR_PLACEHOLDER
@@ -241,7 +244,7 @@ class CardFlipOverlay(QWidget):
                            QRectF(0, 0, self._pixmap.width(), self._pixmap.height()))
 
 
-class DropZoneCard(CardWidget):
+class DropZoneCard(DropHighlight, CardWidget):
     pathChanged = Signal(Path)
     #: 点击移除角标后发出，供页面同步依赖该素材的字段。
     pathsChanged = Signal()
@@ -267,7 +270,6 @@ class DropZoneCard(CardWidget):
         self.paths: list[Path] = []
         self.multiple = multiple
         self._index = 0
-        self._hovered = False
         self._drag_state = "idle"
         self._source_title = title
         self._default_action_text = "点击选择文件，或直接拖进这个区域"
@@ -536,15 +538,15 @@ class DropZoneCard(CardWidget):
         self._flip_anim = forward
         forward.start(QAbstractAnimation.DeletionPolicy.DeleteWhenStopped)
 
-    def enterEvent(self, event) -> None:  # noqa: N802
-        self._hovered = True
-        self._refresh_style()
-        super().enterEvent(event)
+    _hover_radius = 10
 
-    def leaveEvent(self, event) -> None:  # noqa: N802
-        self._hovered = False
-        self._refresh_style()
-        super().leaveEvent(event)
+    def _highlight_color(self) -> str | None:
+        from krok_helper.theme_workbench import palette, scheme_for_accent
+
+        if self._drag_state != "idle":
+            return None
+        scheme = scheme_for_accent(self._accent_key)
+        return (scheme.dark if palette().is_dark else scheme.light).primary
 
     def mousePressEvent(self, event) -> None:  # noqa: N802
         if event.button() == Qt.MouseButton.LeftButton:
@@ -610,13 +612,11 @@ class DropZoneCard(CardWidget):
             background, border = role.subtle_bg, role.primary
             target, accent = role.primary, role.on_accent
             action_text = "松开鼠标即可导入这个文件"
-        elif self._hovered:
-            border, target = role.hover_border, role.selection_bg
         elif selected:
             border = p.input_border
 
         target_border = role.hover_border if self._drag_state == "idle" else border
-        target_line = "solid" if selected or self._hovered or self._drag_state != "idle" else "dashed"
+        target_line = "solid" if selected or self._drag_state != "idle" else "dashed"
         self.action_label.setText(_t(action_text))
         self.placeholder_label.setVisible(not selected and self._has_placeholder and self._drag_state == "idle")
         self._status_badge.setVisible(selected)

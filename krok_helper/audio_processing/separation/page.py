@@ -21,10 +21,10 @@ from PyQt6.QtWidgets import (
 )
 from qfluentwidgets import (
     CaptionLabel,
-    PrimaryPushButton,
     ScrollArea as FluentScrollArea,
 )
 
+from krok_helper.ui_motion import PrimaryActionButton as PrimaryPushButton
 from krok_helper.media_formats import HIRES_AUDIO_EXTENSIONS
 from krok_helper.workflow_host import AccompanimentSink, OnVocalSink
 from krok_helper.audio_processing.responsive import ResponsiveGrid

@@ -20,6 +20,11 @@ from datetime import datetime
 from pathlib import Path
 from typing import Protocol, runtime_checkable
 
+from krok_helper.ui_motion import (
+    ActionButton as PushButton,
+    DropHighlight,
+    PrimaryActionButton as PrimaryPushButton,
+)
 from krok_helper.app_paths import temp_dir
 
 from PyQt6.QtCore import QPoint, QRect, QRectF, QSize, Qt, QUrl, pyqtSignal
@@ -46,8 +51,6 @@ from qfluentwidgets import (
     IndeterminateProgressBar,
     LineEdit,
     MessageBox,
-    PrimaryPushButton,
-    PushButton,
     StrongBodyLabel,
     ToolButton,
 )
@@ -344,7 +347,7 @@ class _MergeOutputCard(OutputSettingsCard):
         layout.addLayout(action_row)
 
 
-class _MergeDropZone(QFrame):
+class _MergeDropZone(DropHighlight, QFrame):
     """多文件拖放区：点击选择或一次拖入多条音频。
 
     视觉与音频分离页的 ``_DropZoneFrame`` 同款：居中竖排「图标 + 主文案 +
@@ -428,7 +431,6 @@ class _MergeDropZone(QFrame):
 
     def _apply_style(self) -> None:
         p = _palette()
-        hover = ""
         if self._dragging:
             border, width, style = p.accent_primary, 2, "dashed"
             background = _tint(p.accent_primary, 0.16)
@@ -438,13 +440,9 @@ class _MergeDropZone(QFrame):
         else:
             border, width, style = p.input_border_hover, 1, "dashed"
             background = p.input_bg
-            hover = (
-                f"#MergeDropZone:hover {{ border-color: {p.accent_hover}; "
-                f"background: {_tint(p.accent_primary, 0.07)}; }}"
-            )
         self.setStyleSheet(
             f"#MergeDropZone {{ border: {width}px {style} {border}; "
-            f"border-radius: 8px; background: {background}; }}{hover}"
+            f"border-radius: 8px; background: {background}; }}"
         )
 
     def mousePressEvent(self, event) -> None:  # noqa: N802

@@ -37,12 +37,11 @@ from qfluentwidgets import (
     InfoBarPosition,
     LineEdit as QLineEdit,
     PlainTextEdit as QPlainTextEdit,
-    PrimaryPushButton,
-    PushButton as QPushButton,
     TableWidget as QTableWidget,
 )
 from qfluentwidgets.components.widgets.table_view import TableItemDelegate
 
+from krok_helper.ui_motion import ActionButton as QPushButton, PrimaryActionButton as PrimaryPushButton
 from krok_helper.background import BackgroundTask
 from krok_helper.localization import tr
 from krok_helper.lyrics import (

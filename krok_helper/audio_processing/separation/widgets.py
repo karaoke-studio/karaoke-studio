@@ -30,13 +30,16 @@ from qfluentwidgets import (
     IconWidget,
     IndeterminateProgressBar,
     LineEdit,
-    PrimaryPushButton,
     ProgressBar,
-    PushButton,
     StrongBodyLabel,
     ToolButton,
 )
 
+from krok_helper.ui_motion import (
+    ActionButton as PushButton,
+    DropHighlight,
+    PrimaryActionButton as PrimaryPushButton,
+)
 from krok_helper.audio_processing.separation.states import (
     STATE_META,
     TASK_SPECS,
@@ -559,7 +562,7 @@ def _tint(color: str, alpha: float) -> str:
     return f"rgba({c.red()}, {c.green()}, {c.blue()}, {alpha:.2f})"
 
 
-class _DropZoneFrame(QFrame):
+class _DropZoneFrame(DropHighlight, QFrame):
     """素材卡内的拖放区：可点击选择，也可拖入音频或视频文件。
 
     四档视觉状态各自可辨（§9.1）：空闲是灰色虚线；鼠标悬停加一层浅色底并把边框
@@ -580,7 +583,6 @@ class _DropZoneFrame(QFrame):
         self.setMinimumHeight(96)
         # 卡片被拉高时由拖放区吸收多余高度，而不是把标题和提示撑散。
         self.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Expanding)
-        self._hovered = False
         self._dragging = False
         self._filled = False
         self._apply_style()
@@ -599,9 +601,6 @@ class _DropZoneFrame(QFrame):
         elif self._filled:
             border, width, style = p.accent_primary, 1, "solid"
             background = _tint(p.accent_primary, 0.07)
-        elif self._hovered:
-            border, width, style = p.accent_hover, 1, "dashed"
-            background = _tint(p.accent_primary, 0.07)
         else:
             # 用输入框的悬停描边色：card_border 太淡，虚线框会几乎看不见。
             border, width, style = p.input_border_hover, 1, "dashed"
@@ -612,16 +611,6 @@ class _DropZoneFrame(QFrame):
         )
 
     # ── 鼠标 ────────────────────────────────────────────────────
-    def enterEvent(self, event) -> None:
-        self._hovered = True
-        self._apply_style()
-        super().enterEvent(event)
-
-    def leaveEvent(self, event) -> None:
-        self._hovered = False
-        self._apply_style()
-        super().leaveEvent(event)
-
     def mousePressEvent(self, event) -> None:
         if event.button() == Qt.MouseButton.LeftButton:
             self.clicked.emit()
@@ -739,7 +728,8 @@ class AudioInputCard(CardWidget):
 
     def _apply_theme_refresh(self) -> None:
         try:
-            self._refresh_zone()
+            self._drop_zone._apply_style()
+            self._refresh_zone(dragging=self._drop_zone._dragging)
         except RuntimeError:  # C++ 侧已销毁
             pass
 

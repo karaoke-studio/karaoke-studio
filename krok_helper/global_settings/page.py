@@ -39,7 +39,6 @@ from qfluentwidgets import (
     HyperlinkCard,
     LineEdit as QLineEdit,
     Pivot,
-    PrimaryPushButton,
     PushButton as QPushButton,
     PushSettingCard,
     ScrollArea as FluentScrollArea,
@@ -52,6 +51,7 @@ from qfluentwidgets import (
 
 from qfluentwidgets.components.widgets.combo_box import ComboBoxMenu
 
+from krok_helper.ui_motion import ActionButton, PrimaryActionButton
 from krok_helper.config import (
     APP_LOGO_PATH,
     APP_TITLE,
@@ -866,9 +866,9 @@ class SettingsDialogs(QObject):
         heading.setObjectName("GlobalSettingsTitle")
         from krok_helper.theme_workbench import style_inset_edit, style_primary_button
 
-        save_button = PrimaryPushButton(FIF.SAVE, "保存设置", dialog)
+        save_button = PrimaryActionButton(FIF.SAVE, "保存设置", dialog)
         style_primary_button(save_button)
-        close_button = QPushButton("关闭", dialog)
+        close_button = ActionButton("关闭", dialog)
         close_button.clicked.connect(dialog.close)
 
         header_layout.addWidget(heading, 0, Qt.AlignmentFlag.AlignVCenter)
@@ -936,7 +936,7 @@ class SettingsDialogs(QObject):
         )
         accent_combo = _AccentCombo(getattr(self._host.settings, "ui_accent", DEFAULT_UI_ACCENT), accent_card)
         self._host.install_single_click_combo_behavior(accent_combo)
-        custom_accent = QPushButton("自选颜色", accent_card)
+        custom_accent = ActionButton("自选颜色", accent_card)
         custom_accent.setObjectName("WorkbenchCustomAccent")
         add_setting_card_actions(accent_card, accent_combo, custom_accent)
         theme_group.addSettingCard(accent_card)
@@ -1023,9 +1023,9 @@ class SettingsDialogs(QObject):
         ffmpeg_display.setText(self._host.ffmpeg_dir_text)
         ffmpeg_display.setPlaceholderText(FFMPEG_DIR_PLACEHOLDER)
         ffmpeg_display.setMinimumWidth(160)
-        choose_button = QPushButton("选择目录", ffmpeg_card)
+        choose_button = ActionButton("选择目录", ffmpeg_card)
         choose_button.clicked.connect(lambda: self._choose_ffmpeg_for_dialog(dialog, ffmpeg_display))
-        system_button = QPushButton("使用系统 PATH", ffmpeg_card)
+        system_button = ActionButton("使用系统 PATH", ffmpeg_card)
         system_button.clicked.connect(lambda: ffmpeg_display.setText(""))
         add_setting_card_actions(ffmpeg_card, ffmpeg_display, choose_button, system_button)
         tools_group.addSettingCard(ffmpeg_card)
@@ -1069,7 +1069,7 @@ class SettingsDialogs(QObject):
         style_inset_edit(folder_root_edit)
         folder_root_edit.setText(str(project_folder.root_dir()))
         folder_root_edit.setMinimumWidth(220)
-        folder_root_button = QPushButton("选择目录", folder_root_card)
+        folder_root_button = ActionButton("选择目录", folder_root_card)
 
         def _choose_folder_root() -> None:
             start = folder_root_edit.text().strip() or str(project_folder.root_dir())
@@ -1152,8 +1152,8 @@ class SettingsDialogs(QObject):
         )
         proxy_status_label = proxy_status_card.contentLabel
         proxy_status = _StatusText(proxy_status_label)
-        auto_detect_button = QPushButton("自动检测", proxy_status_card)
-        test_proxy_button = QPushButton("测试连通性", proxy_status_card)
+        auto_detect_button = ActionButton("自动检测", proxy_status_card)
+        test_proxy_button = ActionButton("测试连通性", proxy_status_card)
         add_setting_card_actions(proxy_status_card, auto_detect_button, test_proxy_button)
         proxy_group.addSettingCard(proxy_status_card)
 
@@ -1261,7 +1261,7 @@ class SettingsDialogs(QObject):
             update_group,
         )
         source_order_label = order_card.contentLabel
-        edit_order_button = QPushButton("编辑顺序", order_card)
+        edit_order_button = ActionButton("编辑顺序", order_card)
         add_setting_card_actions(order_card, edit_order_button)
         update_group.addSettingCard(order_card)
 
@@ -1274,7 +1274,7 @@ class SettingsDialogs(QObject):
         update_status_label = check_now_card.contentLabel
         update_status = _StatusText(update_status_label)
         update_status.set("当前版本 v{version}", version=APP_VERSION)
-        check_now_button = QPushButton("检查更新", check_now_card)
+        check_now_button = ActionButton("检查更新", check_now_card)
         add_setting_card_actions(check_now_card, check_now_button)
         update_group.addSettingCard(check_now_card)
 

@@ -29,6 +29,42 @@ def test_white_combo_menu_is_a_fluent_menu() -> None:
     assert issubclass(WhiteComboBoxMenu, ComboBoxMenu)
 
 
+@pytest.mark.parametrize("primary", [False, True])
+def test_button_motion_reverses_and_stops_without_restyling(qtbot, monkeypatch, primary):
+    from PyQt6.QtCore import QAbstractAnimation, QEvent, QPointF, Qt
+    from PyQt6.QtGui import QEnterEvent
+    from PyQt6.QtWidgets import QApplication
+    from krok_helper import ui_motion
+
+    monkeypatch.setattr(ui_motion, "can_animate", lambda w: w.isEnabled() and w.isVisible())
+    button = (ui_motion.PrimaryActionButton if primary else ui_motion.ActionButton)("Test")
+    qtbot.addWidget(button)
+    button.setAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen)
+    button.show()
+    style = button.styleSheet()
+    size = button.size()
+    idle = button.grab().toImage()
+    pos = QPointF(5, 5)
+    QApplication.sendEvent(button, QEnterEvent(pos, pos, pos))
+    animation = button._hover_animation
+    animation.setCurrentTime(animation.duration() // 2)
+    progress = button.hover_progress()
+    assert 0 < progress < 1
+    assert button.grab().toImage() != idle
+    QApplication.sendEvent(button, QEvent(QEvent.Type.Leave))
+    assert animation.direction() == QAbstractAnimation.Direction.Backward
+    assert button.hover_progress() == progress
+    button.setEnabled(False)
+    assert animation.state() == QAbstractAnimation.State.Stopped
+    assert button.hover_progress() == 0
+    button.setEnabled(True)
+    button._set_hover(True)
+    button.hide()
+    assert animation.state() == QAbstractAnimation.State.Stopped
+    assert button.hover_progress() == 0
+    assert button.styleSheet() == style and button.size() == size
+
+
 def test_interface_fonts_preserve_size_weight_and_content_hinting(qapp):
     from PyQt6.QtWidgets import QGraphicsView, QLabel
     from krok_helper.ui_kit import build_app_ui_font, workbench_ui_fonts

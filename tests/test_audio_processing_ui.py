@@ -1394,27 +1394,31 @@ class TestDropZoneFeedback:
 
         card = self._card()
         zone = card._drop_zone
-        seen = {"idle": zone.styleSheet()}
-
-        zone._hovered = True
-        zone._apply_style()
-        seen["hover"] = zone.styleSheet()
-        zone._hovered = False
+        card.show()
+        QApplication.processEvents()
+        zone._set_hover(False)
+        idle_style = zone.styleSheet()
+        assert f"background: {palette().input_bg}" in idle_style
+        assert "dashed" in idle_style
+        idle = zone.grab().toImage()
+        zone._set_hover(True)
+        zone._hover_animation.setCurrentTime(zone._hover_animation.duration())
+        hover = zone.grab().toImage()
+        assert zone.styleSheet() == idle_style
+        assert idle.pixelColor(20, 20) != hover.pixelColor(20, 20)
 
         zone.dragEnterEvent(self._drag(self.SONG))
-        seen["drag"] = zone.styleSheet()
+        drag = zone.grab().toImage()
+        assert "rgba(" in zone.styleSheet()
         zone._set_dragging(False)
-
         card.set_path(self.SONG, emit=False)
-        seen["filled"] = zone.styleSheet()
-
-        assert len(set(seen.values())) == 4, seen
-        assert f"background: {palette().input_bg}" in seen["idle"]
-        assert "dashed" in seen["idle"]
-        assert "solid" in seen["filled"]
-        # 交互时叠加强调色，只改边框颜色太不显眼。
-        for key in ("hover", "drag", "filled"):
-            assert "rgba(" in seen[key], key
+        filled = zone.grab().toImage()
+        assert "solid" in zone.styleSheet()
+        assert "rgba(" in zone.styleSheet()
+        states = [idle, hover, drag, filled]
+        for i, state in enumerate(states):
+            assert state not in states[:i]
+        card.close()
 
     def test_drag_over_changes_the_wording_too(self) -> None:
         """只靠颜色不够：拖到框上时要明说「松手就收」。"""
