@@ -4591,6 +4591,47 @@ def test_lyrics_table_effect_column_uses_measured_semantic_minimum(qapp):
     qapp.processEvents()
 
 
+def test_lyrics_table_elides_long_effects_within_auto_and_manual_widths(qapp):
+    panel = lyrics_list.LyricsPanel()
+    panel.resize(900, 480)
+    panel.show()
+    line = TimingLine(chars=[TimingChar("一段需要完整显示的歌词", 1000)], end_ms=2000)
+    track = TimingTrack(lines=[line])
+    panel.set_track(track)
+    qapp.processEvents()
+    table = panel.table_widget
+    header = table.horizontalHeader()
+    effect = lyrics_list.COL_EFFECT
+    minimum = table.minimumWidth()
+
+    line.animation_override = LineAnimationOverride(
+        entry_anim="slide_in", exit_anim="fade", karaoke_anim="none",
+        scanline_enabled=False, karaoke_stroke_flash=False,
+    )
+    line.volume_head_override = line.lit_head_override = False
+    panel.set_track(track)
+    qapp.processEvents()
+    summary = table.item(0, effect).text()
+    assert table.fontMetrics().horizontalAdvance(summary) > lyrics_list._EFFECT_HINT_W
+    assert header.sectionSize(effect) <= lyrics_list._EFFECT_HINT_W
+    assert table.minimumWidth() == minimum
+    assert table.textElideMode() == Qt.TextElideMode.ElideRight
+    assert not table.wordWrap()
+    assert summary in table.item(0, effect).toolTip()
+
+    for width in (112, 240):
+        header.resizeSection(effect, width)
+        panel.set_track(track)
+        qapp.processEvents()
+        assert header.sectionSize(effect) == width
+        assert table.item(0, effect).text() == summary
+        lyric = table.item(0, lyrics_list.COL_CONTENT).text()
+        assert header.sectionSize(lyrics_list.COL_CONTENT) > table.fontMetrics().horizontalAdvance(lyric)
+    panel.close()
+    panel.deleteLater()
+    qapp.processEvents()
+
+
 def test_lyrics_table_clamps_columns_to_viewport_and_exposes_minimum_width(qapp):
     """列宽双向钳制：拖不出 viewport、面板缩窄自动回收、最小宽传给 splitter。"""
     panel = lyrics_list.LyricsPanel()

@@ -282,8 +282,7 @@ def _animation_summary(
 # 变长后，经条目 sizeHint 参与 Qt 布局几何测量，会与 qframeless 主窗的
 # win32 几何路径构成 resize 反馈环（user32→qwindows→Qt 信号→PyQt 槽→
 # pywin32，纯 C 栈溢出 0xC000041D，无 Python 帧、递归上限不设防）。
-# 钉住条目 sizeHint 切断该通路；列宽语义测量由 _cell_width_hint 字体直测
-# 另行供给，不受影响。
+# 委托限制自动测量宽度；用户拖动后仍按实际列宽绘制。
 _EFFECT_HINT_W = 160
 
 
@@ -833,7 +832,8 @@ class _GroupBackgroundDelegate(QStyledItemDelegate):
         # 只居中文字、图标仍钉在左缘，所以改为把绘制矩形收窄到内容理想宽
         # 后居中放置，再按默认左对齐绘制；空间不足时保持原样走省略号。
         if index.column() in (COL_ROLE, COL_EFFECT):
-            hint = self.sizeHint(option, index).width()
+            # 居中用自然宽度，避免自动测量的上限截短用户手动拉宽的列。
+            hint = super().sizeHint(option, index).width()
             if 0 < hint < opt.rect.width():
                 dx = (opt.rect.width() - hint) // 2
                 opt.rect = opt.rect.adjusted(dx, 0, -dx, 0)
@@ -842,6 +842,12 @@ class _GroupBackgroundDelegate(QStyledItemDelegate):
 
 class _ReadOnlyDelegate(_GroupBackgroundDelegate):
     """禁止编辑的委托。轨和特效列按当前配色绘制，不遍历整张表改色。"""
+
+    def sizeHint(self, option, index):  # noqa: N802
+        hint = super().sizeHint(option, index)
+        if index.column() == COL_EFFECT:
+            hint.setWidth(min(hint.width(), _EFFECT_HINT_W))
+        return hint
 
     def initStyleOption(self, option, index) -> None:  # noqa: N802
         super().initStyleOption(option, index)
@@ -1525,7 +1531,7 @@ class LyricsPanel(DropPanel):
         self._swatch_refresh_timer.setSingleShot(True)
         self._swatch_refresh_timer.setInterval(_SWATCH_REFRESH_DEBOUNCE_MS)
         self._swatch_refresh_timer.timeout.connect(self._flush_swatch_refresh)
-        # 窄刷新（布局列组 / 特效列）后的表格最小宽重算：尾沿合并，避免
+        # 布局列组窄刷新后的表格最小宽重算：尾沿合并，避免
         # 连续调参期间反复逐单元格量尺寸。
         self._min_width_refresh_timer = QTimer(self)
         self._min_width_refresh_timer.setSingleShot(True)
@@ -1956,11 +1962,32 @@ class LyricsPanel(DropPanel):
         self._schedule_min_width_refresh()
         self._table.viewport().update()
 
+    def _update_effect_item(
+        self,
+        item: QTableWidgetItem,
+        line: TimingLine,
+        edge_flags: tuple[bool, bool],
+    ) -> None:
+        summary = _animation_summary(
+            self._style,
+            line.animation_override,
+            edge_flags,
+            wipe_reverse=bool(line.wipe_reverse),
+            volume_host=line.volume_head_override,
+            lit_host=line.lit_head_override,
+            post_filter=line.post_filter_override,
+        )
+        item.setText(summary)
+        if line.animation_override is None and line.post_filter_override is None:
+            item.setIcon(QIcon())
+        else:
+            item.setIcon(_swatch_icon(QColor(palette().accent_primary)))
+        item.setToolTip(summary + "\n" + t("双击编辑该行特效；右键可批量设置选中行。"))
+
     def _refresh_effect_column(self) -> None:
         """动画档变化的窄刷新：只重写「特效」列摘要（标题模式下该列隐藏）。"""
         if self._title_mode:
             return
-        style = self._style
         edge_flags = self._section_edge_flags()
         self._table.blockSignals(True)
         try:
@@ -1974,28 +2001,11 @@ class LyricsPanel(DropPanel):
                 if line is None:
                     continue
                 track_index = self._presentation_rows[row].track_line_index
-                effect_item.setSizeHint(QSize(_EFFECT_HINT_W, -1))
-                effect_item.setText(
-                    _animation_summary(
-                        style,
-                        line.animation_override,
-                        edge_flags.get(track_index, (False, False)),
-                        wipe_reverse=bool(line.wipe_reverse),
-                        volume_host=line.volume_head_override,
-                        lit_host=line.lit_head_override,
-                        post_filter=line.post_filter_override,
-                    )
+                self._update_effect_item(
+                    effect_item, line, edge_flags.get(track_index, (False, False))
                 )
-                if line.animation_override is None and line.post_filter_override is None:
-                    effect_item.setIcon(QIcon())
-                else:
-                    effect_item.setIcon(
-                        _swatch_icon(QColor(palette().accent_primary))
-                    )
-                effect_item.setToolTip(t("双击编辑该行特效；右键可批量设置选中行。"))
         finally:
             self._table.blockSignals(False)
-        self._schedule_min_width_refresh()
         self._table.viewport().update()
 
     def _refresh_role_swatch_column(self) -> None:
@@ -2275,7 +2285,6 @@ class LyricsPanel(DropPanel):
                     if line is not None
                     else ""
                 )
-                effect_item.setSizeHint(QSize(_EFFECT_HINT_W, -1))
                 effect_item.setFlags(effect_item.flags() & ~Qt.ItemFlag.ItemIsEditable)
                 if blank:
                     effect_item.setFlags(Qt.ItemFlag.NoItemFlags)
@@ -2512,13 +2521,10 @@ class LyricsPanel(DropPanel):
 
     def _cell_width_hint(self, row: int, column: int) -> int:
         item = self._table.item(row, column)
-        if item is None:
+        if item is None or column == COL_EFFECT:
             index = self._table.model().index(row, column)
             hint = self._table.sizeHintForIndex(index)
             return max(hint.width(), 0)
-        # 字体直测而非 sizeHintForIndex：特效列条目的 sizeHint 被钉成有界宽
-        #（见 _EFFECT_HINT_W——2026-10-07 栈溢出闪退修复），列宽语义测量必须
-        # 绕开被钉住的 sizeHint，仍按真实文本宽度供给最小宽逻辑。
         fm = self._table.fontMetrics()
         margin = 2 * self._table.style().pixelMetric(
             QStyle.PixelMetric.PM_FocusFrameHMargin
@@ -2547,21 +2553,12 @@ class LyricsPanel(DropPanel):
         )
 
     def _effect_minimum_width(self) -> int:
-        """Measure the most common visible effect summary as the semantic minimum."""
-        candidates: list[tuple[str, int]] = []
-        for row in self._visible_rows():
-            item = self._table.item(row, COL_EFFECT)
-            if item is not None and item.text():
-                candidates.append((item.text(), row))
-        if not candidates:
-            return self._header_width_hint(COL_EFFECT)
-        typical = Counter(text for text, _row in candidates).most_common(1)[0][0]
-        typical_width = max(
-            self._cell_width_hint(row, COL_EFFECT)
-            for text, row in candidates
-            if text == typical
+        """只给表头、色点和省略号留空间，摘要长度不参与最小宽度计算。"""
+        return (
+            self._header_width_hint(COL_EFFECT)
+            + self._table.iconSize().width()
+            + self._table.fontMetrics().horizontalAdvance("…")
         )
-        return max(self._header_width_hint(COL_EFFECT), typical_width)
 
     def _content_minimum_width(self) -> int:
         """内容列语义下限：表头 + 至少能看清几个 CJK 字，宽度随当前字体缩放。"""
@@ -3198,28 +3195,12 @@ class LyricsPanel(DropPanel):
                     role_item.setIcon(self._role_swatch_icon_for(line, role))
                 role_item.setToolTip(self._role_swatch_tooltip_for(line, role))
                 if line is not None and not self._title_mode:
-                    effect_item.setSizeHint(QSize(_EFFECT_HINT_W, -1))
-                    effect_item.setText(
-                        _animation_summary(
-                            style,
-                            line.animation_override,
-                            edge_flags.get(track_index, (False, False)),
-                            wipe_reverse=bool(line.wipe_reverse),
-                            volume_host=line.volume_head_override,
-                            lit_host=line.lit_head_override,
-                            post_filter=line.post_filter_override,
-                        )
-                    )
-                    if line.animation_override is None and line.post_filter_override is None:
-                        effect_item.setIcon(QIcon())
-                    else:
-                        effect_item.setIcon(_swatch_icon(QColor(palette().accent_primary)))
-                    effect_item.setToolTip(
-                        t("双击编辑该行特效；右键可批量设置选中行。")
+                    self._update_effect_item(
+                        effect_item, line, edge_flags.get(track_index, (False, False))
                     )
         finally:
             self._table.blockSignals(False)
-        # 轨列显隐 / 特效摘要变化都会改变各列语义下限 → 重算表格最小宽。
+        # 轨列显隐会改变表格最小宽。
         # 纯改色不会动任何列宽，跳过这一步（它会逐单元格量尺寸，很贵）。
         if update_widths:
             self._update_minimum_width()
