@@ -510,7 +510,6 @@ class BilibiliPublishPage(QWidget):
         top = QHBoxLayout()
         top.setSpacing(12)
         self.mode_switch = WorkspaceSwitcher(self)
-        self.entry_widgets = (self.mode_switch,)
         for key, source, icon in (("compose", "新建投稿", FIF.SEND), ("manage", "稿件管理", FIF.LIBRARY),
                                   ("collections", "合集管理", FIF.ALBUM)):
             button = self.mode_switch.addItem(

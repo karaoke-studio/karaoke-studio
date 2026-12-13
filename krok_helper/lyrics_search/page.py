@@ -477,7 +477,6 @@ class LyricsSearchPage(QWidget):
             Qt.TextInteractionFlag.LinksAccessibleByMouse | Qt.TextInteractionFlag.LinksAccessibleByKeyboard
         )
         self.lyrics_source_guide.linkActivated.connect(self._select_recommended_lyrics_source)
-        self.entry_widgets = (self.lyrics_page_title, self.lyrics_source_guide)
         header.addWidget(self.lyrics_page_title)
         header.addWidget(self.lyrics_source_guide)
         shell.addLayout(header)

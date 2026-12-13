@@ -1,4 +1,4 @@
-"""Short, interruptible feedback for workbench controls."""
+"""Short, interruptible transitions for workbench pages and controls."""
 
 from __future__ import annotations
 
@@ -6,10 +6,10 @@ from PyQt6.QtCore import (
     QAbstractAnimation, QEasingCurve, QEvent, QRectF, QSequentialAnimationGroup,
     QSize, Qt, QVariantAnimation, pyqtSignal,
 )
-from PyQt6.QtGui import QColor, QLinearGradient, QPainter, QPainterPath, QPalette, QPen
+from PyQt6.QtGui import QColor, QLinearGradient, QPainter, QPainterPath, QPalette, QPen, QPixmap
 from PyQt6.QtWidgets import (
     QAbstractButton, QButtonGroup, QGraphicsEffect, QLabel, QLayout, QSizePolicy,
-    QStyle, QVBoxLayout, QWidget, QWIDGETSIZE_MAX,
+    QStackedWidget, QStyle, QVBoxLayout, QWidget, QWIDGETSIZE_MAX,
 )
 from qfluentwidgets import PrimaryPushButton, ProgressBar, PushButton
 
@@ -19,6 +19,106 @@ def can_animate(widget: QWidget) -> bool:
         widget.isVisible() and widget.isEnabled()
         and widget.style().styleHint(QStyle.StyleHint.SH_Widget_Animate, None, widget)
     )
+
+
+class PageTransition(QWidget):
+    """Slide two snapshots, keeping the live stack at its final geometry."""
+
+    def __init__(self, stack: QStackedWidget):
+        from krok_helper.app_event_hub import app_event_hub
+        from krok_helper.theme_workbench import theme
+
+        container = stack.parentWidget()
+        super().__init__(container)
+        self._stack = stack
+        self.hide()
+        self.setAttribute(Qt.WidgetAttribute.WA_OpaquePaintEvent)
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        self._old = self._new = QPixmap()
+        self._direction = 1
+        self.motion = QVariantAnimation(self)
+        self.motion.setDuration(200)
+        self.motion.setStartValue(0.0)
+        self.motion.setEndValue(1.0)
+        self.motion.valueChanged.connect(lambda _: self.update())
+        self.motion.finished.connect(self.stop)
+        container.installEventFilter(self)
+        theme.changing.connect(self.stop)
+        app_event_hub().subscribe((
+            QEvent.Type.MouseButtonPress, QEvent.Type.Wheel, QEvent.Type.KeyPress,
+            QEvent.Type.TouchBegin, QEvent.Type.DragEnter,
+        ), self._on_input)
+
+    def _on_input(self, obj, event) -> None:
+        if self.isVisible() and isinstance(obj, QWidget) and self.parentWidget().isAncestorOf(obj):
+            self.stop()
+
+    def eventFilter(self, obj, event) -> bool:
+        if event.type() in (QEvent.Type.Resize, QEvent.Type.Hide, QEvent.Type.DevicePixelRatioChange):
+            self.stop()
+        return False
+
+    def capture(self, target: QWidget) -> QPixmap | None:
+        container = self.parentWidget()
+        if not can_animate(container) or container.window().isMinimized():
+            self.stop()
+            return None
+        # Capture the current composite on a second click. The live stack may
+        # already be a whole page ahead of what the user can see.
+        if self.isVisible():
+            frame = self.grab()
+            self.stop()
+        else:
+            frame = container.grab()
+        self._direction = 1 if self._stack.indexOf(target) > self._stack.currentIndex() else -1
+        return None if frame.isNull() else frame
+
+    def play(self, outgoing: QPixmap) -> None:
+        container = self.parentWidget()
+        # Capture the margins too. The two editors extend 24 px further on
+        # both sides, so page-local coordinates would jump at the endpoints.
+        container.layout().activate()
+        self._stack.layout().activate()
+        incoming = container.grab()
+        if (incoming.isNull() or incoming.size() != outgoing.size()
+                or incoming.devicePixelRatio() != outgoing.devicePixelRatio()):
+            return
+        self._old, self._new = outgoing, incoming
+        self.setGeometry(container.rect())
+        # The embedded editor can promote the stack to a native child window.
+        # In that case only a native sibling can cover it.
+        if self._stack.testAttribute(Qt.WidgetAttribute.WA_NativeWindow):
+            self.setAttribute(Qt.WidgetAttribute.WA_NativeWindow)
+        self.show()
+        self.raise_()
+        self.motion.start()
+
+    def stop(self) -> None:
+        self.motion.stop()
+        self.hide()
+        self._old = self._new = QPixmap()
+
+    @staticmethod
+    def _smoothstep(t: float) -> float:
+        t = max(0.0, min(1.0, t))
+        return t * t * (3 - 2 * t)
+
+    def paintEvent(self, event) -> None:
+        from krok_helper.theme_workbench import palette
+
+        t = self.motion.currentValue()
+        # Stagger the two curves so dense text never crosses at full contrast.
+        leaving = 1 - self._smoothstep(t / 0.36)
+        entering = self._smoothstep((t - 0.12) / 0.36)
+        distance = self._direction * min(48, self.width() * 0.035)
+        with QPainter(self) as painter:
+            painter.fillRect(self.rect(), QColor(palette().shell_bg))
+            if leaving:
+                painter.setOpacity(leaving)
+                painter.drawPixmap(-round(distance * t), 0, self._old)
+            if entering:
+                painter.setOpacity(entering)
+                painter.drawPixmap(round(distance * (1 - t) ** 2), 0, self._new)
 
 
 class _Arrival(QGraphicsEffect):

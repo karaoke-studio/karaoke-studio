@@ -133,7 +133,7 @@ from krok_helper.workflow import (
     WORKFLOW_VIDEO_DOWNLOAD,
     WORKFLOW_WAVEFORM_ALIGN,
 )
-from krok_helper.ui_motion import reveal_content
+from krok_helper.ui_motion import PageTransition
 from krok_helper.ui_kit import (
     CardWidget,
     ElidedLabel,
@@ -1045,6 +1045,7 @@ class KrokHelperQtApp(QMainWindow):
         self._page_stack_container_layout.setContentsMargins(*self._page_stack_normal_margins)
         self._page_stack_container_layout.setSpacing(0)
         self._page_stack_container_layout.addWidget(self.page_stack)
+        self._page_transition = PageTransition(self.page_stack)
 
         # Attach the empty shell before any page exists. Building ~4k widgets under
         # an orphan page stack and reparenting them into the styled main window
@@ -1117,6 +1118,7 @@ class KrokHelperQtApp(QMainWindow):
             bar.stop()
             bar.hide()
             return
+        self._page_transition.stop()
         bar.resize(self.page_stack.width(), bar.height())
         bar.raise_()
         bar.show()
@@ -1126,7 +1128,7 @@ class KrokHelperQtApp(QMainWindow):
         show_fluent_error(self, localized_processing_message(error))
 
     def _can_prewarm(self, module, idle_seconds):
-        if not self.isVisible():
+        if not self.isVisible() or self._page_transition.isVisible():
             return False
         # Avoid competing with playback, waveform editing and rendering.
         if self.active_module == WORKFLOW_WAVEFORM_ALIGN:
@@ -1399,6 +1401,13 @@ class KrokHelperQtApp(QMainWindow):
             loader.navigate(None)
         previous_module = self.active_module
         module_changed = previous_module != module_id
+        page = self.module_pages[module_id]
+        transition = getattr(self, "_page_transition", None)
+        loading = getattr(self, "_loading_bar", None)
+        outgoing = None
+        if (module_changed and previous_module and transition is not None
+                and (loading is None or loading.isHidden())):
+            outgoing = transition.capture(page)
         if module_changed and previous_module == WORKFLOW_LYRICS_TIMING:
             self._notify_lyrics_timing_host_visibility(False)
         # 离开波形对齐页就把预览停掉。这一段原先查的是外壳自己的
@@ -1415,13 +1424,9 @@ class KrokHelperQtApp(QMainWindow):
         if module_changed and loader is not None:
             loader.note_navigation()
         self._sync_page_stack_margins(module_id)
-        page = self.module_pages[module_id]
         self.page_stack.setCurrentWidget(page)
-        # Only opted-in headings and selectors enter. Never capture the page or
-        # move its native children, particularly the timing and preview canvases.
-        loading = getattr(self, "_loading_bar", None)
-        if module_changed and previous_module and (loading is None or loading.isHidden()):
-            reveal_content(*getattr(page, "entry_widgets", ()))
+        if outgoing is not None:
+            transition.play(outgoing)
         self.workflow_stepper.setCurrentModule(module_id)
         self._sync_workflow_shortcut_scope()
         if module_changed and module_id == WORKFLOW_LYRICS_TIMING:

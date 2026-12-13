@@ -382,7 +382,47 @@ def test_packaged_app_requires_start_image(
     assert packaged_start_image in script
 
 
-def test_workflow_entry_animates_only_opted_in_controls(monkeypatch, tmp_path, qtbot):
+def test_page_slide_retargets_visible_frame_and_yields_to_input(monkeypatch, qtbot):
+    from PyQt6.QtWidgets import QPushButton, QStackedWidget, QVBoxLayout
+    from krok_helper import ui_motion
+
+    monkeypatch.setattr(ui_motion, "can_animate", lambda w: w.isVisible())
+    container = QWidget()
+    qtbot.addWidget(container)
+    container.setAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen)
+    layout = QVBoxLayout(container)
+    layout.setContentsMargins(24, 0, 24, 16)
+    stack = QStackedWidget()
+    layout.addWidget(stack)
+    first, second = QPushButton("A"), QPushButton("B")
+    stack.addWidget(first)
+    stack.addWidget(second)
+    slide = ui_motion.PageTransition(stack)
+    container.resize(640, 360)
+    container.show()
+
+    def switch(page, margin):
+        outgoing = slide.capture(page)
+        layout.setContentsMargins(margin, 0, margin, 16)
+        stack.setCurrentWidget(page)
+        slide.play(outgoing)
+
+    switch(second, 0)
+    assert stack.width() == container.width()
+    slide.motion.setCurrentTime(80)
+    visible = slide.grab().toImage()
+    switch(first, 24)
+    assert stack.width() == container.width() - 48
+    assert slide.grab().toImage() == visible
+    with qtbot.waitSignal(first.clicked):
+        qtbot.mouseClick(first, Qt.MouseButton.LeftButton)
+    assert slide.isHidden()
+    switch(second, 0)
+    container.resize(660, 360)
+    assert slide.isHidden() and slide._old.isNull() and slide._new.isNull()
+
+
+def test_workflow_slide_keeps_live_pages_stationary(monkeypatch, tmp_path, qtbot):
     from krok_helper import gui_qt as gui, ui_motion
 
     monkeypatch.setenv("KARAOKE_STUDIO_SETTINGS_DIR", str(tmp_path))
@@ -391,8 +431,10 @@ def test_workflow_entry_animates_only_opted_in_controls(monkeypatch, tmp_path, q
     window.setAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen)
     try:
         window.show()
-        for page in window.module_pages.values():
-            monkeypatch.setattr(page, "grab", lambda *_: pytest.fail("whole page capture"))
+        transition = window._page_transition
+        assert transition.isHidden()
+        container = window.page_stack.parentWidget()
+        previous_index = window.page_stack.currentIndex()
         for module in (gui.WORKFLOW_LYRICS_SEARCH, gui.WORKFLOW_LYRICS_TIMING,
                        gui.WORKFLOW_SUBTITLE_RENDER, gui.WORKFLOW_WAVEFORM_ALIGN,
                        gui.WORKFLOW_HIRES_MIX, gui.WORKFLOW_VIDEO_DOWNLOAD):
@@ -400,11 +442,30 @@ def test_workflow_entry_animates_only_opted_in_controls(monkeypatch, tmp_path, q
             current = window.page_stack.currentWidget()
             assert current is window.module_pages[module]
             assert current.graphicsEffect() is None
-            if module in (gui.WORKFLOW_LYRICS_TIMING, gui.WORKFLOW_SUBTITLE_RENDER):
-                assert not getattr(current, "entry_widgets", ())
-            else:
-                assert any(isinstance(w.graphicsEffect(), ui_motion._Arrival) for w in current.entry_widgets)
-        qtbot.waitUntil(lambda: all(w.graphicsEffect() is None for w in current.entry_widgets))
+            index = window.page_stack.currentIndex()
+            assert transition.isVisible()
+            assert transition._direction == (1 if index > previous_index else -1)
+            assert transition.geometry() == container.rect()
+            assert transition._old.size() == transition._new.size()
+            assert not transition._new.isNull()
+            previous_index = index
+            rect = current.geometry()
+            transition.motion.setCurrentTime(90)
+            assert current.geometry() == rect
+        qtbot.waitUntil(transition.isHidden)
+        assert transition._old.isNull() and transition._new.isNull()
+        window._show_module(gui.WORKFLOW_VIDEO_DOWNLOAD)
+        assert transition.isHidden()
+        window._loading_bar = QWidget(window.page_stack)
+        window._loading_bar.show()
+        monkeypatch.setattr(container, "grab", lambda: pytest.fail("cold navigation"))
+        window._show_module(gui.WORKFLOW_LYRICS_SEARCH)
+        assert transition.isHidden()
+        window._loading_bar.hide()
+        monkeypatch.setattr(ui_motion, "can_animate", lambda w: False)
+        monkeypatch.setattr(container, "grab", lambda: pytest.fail("motion disabled"))
+        window._show_module(gui.WORKFLOW_VIDEO_DOWNLOAD)
+        assert transition.isHidden()
     finally:
         window.close()
         window.deleteLater()

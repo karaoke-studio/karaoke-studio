@@ -791,7 +791,6 @@ class HiResPage(QWidget):
         desc.setWordWrap(True)
         from krok_helper.theme_workbench import palette as _wb_pal, themed as _wb_th
         _wb_th(desc, lambda: f"color: {_wb_pal().text_secondary}; font-size: 10.5pt;")
-        self.entry_widgets = (title, desc)
         header.addWidget(title)
         header.addWidget(desc)
         shell.addLayout(header)
