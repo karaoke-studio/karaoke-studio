@@ -24,6 +24,8 @@ class _FallbackPalette:
     text_disabled: str = "#94A3B8"
     card_bg: str = "#FFFFFF"
     card_border: str = "#E5EAF2"
+    raised_edge_qss: str = ""
+    inset_edge_qss: str = ""
     panel_bg: str = "#FFFFFF"
     input_bg: str = "#FFFFFF"
     input_border: str = "#D9DEE8"
@@ -110,6 +112,7 @@ def control_qss(scope: str = "", *, colors=None) -> str:
             background: {p.input_bg};
             color: {p.text_primary};
             border: 1px solid {p.input_border};
+            {p.inset_edge_qss}
             border-radius: 6px;
             padding: 0 8px;
             font-size: 9.5pt;

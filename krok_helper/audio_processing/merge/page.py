@@ -248,6 +248,9 @@ class _TimecodeEdit(LineEdit):
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
+        from krok_helper.theme_workbench import style_inset_edit
+
+        style_inset_edit(self)
         self.setPlaceholderText("hh:mm:ss:mmm")
         self.setMinimumWidth(148)
         self._seconds = 0.0
@@ -289,7 +292,10 @@ def _section_header(text: str, color: str, parent: QWidget) -> QWidget:
 
 
 def _description(source: str, parent: QWidget) -> CaptionLabel:
+    from krok_helper.theme_workbench import style_description
+
     label = bound_widget(CaptionLabel(source, parent), "Merge")
+    style_description(label)
     label.setWordWrap(True)
     return label
 
@@ -316,7 +322,7 @@ class _MergeOutputCard(OutputSettingsCard):
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent, title="输出", output_key="merge")
 
-        from PyQt6.QtWidgets import QVBoxLayout as _QVBL  # noqa: F401
+        from krok_helper.theme_workbench import style_inset_edit, style_primary_button
 
         layout = self.layout()
         name_row = QHBoxLayout()
@@ -324,6 +330,7 @@ class _MergeOutputCard(OutputSettingsCard):
         name_row.setSpacing(10)
         name_row.addWidget(bound_widget(CaptionLabel("输出文件名", self), "Merge"))
         self.name_edit = LineEdit(self)
+        style_inset_edit(self.name_edit)
         bind_text(self.name_edit.setPlaceholderText, "Merge", "留空则按 合成_日期时间 命名")
         name_row.addWidget(self.name_edit, 1)
         layout.addLayout(name_row)
@@ -333,6 +340,7 @@ class _MergeOutputCard(OutputSettingsCard):
         action_row.setSpacing(10)
         action_row.addStretch(1)
         self.merge_button = bound_widget(PrimaryPushButton("合成", self), "Merge")
+        style_primary_button(self.merge_button)
         self.merge_button.setMinimumWidth(170)
         action_row.addWidget(self.merge_button)
         layout.addLayout(action_row)
@@ -405,7 +413,7 @@ class _MergeDropZone(QFrame):
         accent = _palette().accent_primary
         emphasis = f"color: {accent}; font-weight: 600; background: transparent;"
         plain = "background: transparent;"
-        self._hint.setStyleSheet(plain)
+        self._hint.setStyleSheet(f"color: {_palette().text_secondary}; {plain}")
         if dragging:
             self._icon.setIcon(FIF.DOWNLOAD.icon(color=QColor(accent)))
             self._label.setText(tr("Merge", "松开即可载入"))
@@ -421,6 +429,7 @@ class _MergeDropZone(QFrame):
 
     def _apply_style(self) -> None:
         p = _palette()
+        hover = ""
         if self._dragging:
             border, width, style = p.accent_primary, 2, "dashed"
             background = _tint(p.accent_primary, 0.16)
@@ -429,10 +438,14 @@ class _MergeDropZone(QFrame):
             background = _tint(p.accent_primary, 0.07)
         else:
             border, width, style = p.input_border_hover, 1, "dashed"
-            background = "transparent"
+            background = p.input_bg
+            hover = (
+                f"#MergeDropZone:hover {{ border-color: {p.accent_hover}; "
+                f"background: {_tint(p.accent_primary, 0.07)}; }}"
+            )
         self.setStyleSheet(
             f"#MergeDropZone {{ border: {width}px {style} {border}; "
-            f"border-radius: 8px; background: {background}; }}"
+            f"border-radius: 8px; background: {background}; }}{hover}"
         )
 
     def mousePressEvent(self, event) -> None:  # noqa: N802
@@ -792,7 +805,7 @@ class MergePage(QWidget):
         self._clip_rows_layout.setContentsMargins(0, 0, 0, 0)
         self._clip_rows_layout.setSpacing(6)
         layout.addWidget(clip_list)
-        self._empty_hint = bound_widget(CaptionLabel("拖入多条音频后自动分析静音并生成波形。", card), "Merge")
+        self._empty_hint = _description("拖入多条音频后自动分析静音并生成波形。", card)
         self._clip_rows_layout.addWidget(self._empty_hint)
         return card
 
@@ -819,6 +832,10 @@ class MergePage(QWidget):
         # 横向滚动条：内容放大超宽时由时间轴自身驱动范围（内建偏移平移，
         # 不嵌套 QScrollArea——嵌套滚动区在宿主布局里实测拿不到宽度）。
         self._timeline_hscroll = QScrollBar(Qt.Orientation.Horizontal, card)
+        # 缩放时隐藏没有可滚动范围的滑块，保留下方播放按钮的位置。
+        policy = self._timeline_hscroll.sizePolicy()
+        policy.setRetainSizeWhenHidden(True)
+        self._timeline_hscroll.setSizePolicy(policy)
         self._timeline.attach_scrollbar(self._timeline_hscroll)
         layout.addWidget(self._timeline_hscroll)
 
@@ -892,7 +909,10 @@ class MergePage(QWidget):
         mode_row = QHBoxLayout()
         mode_row.setSpacing(10)
         mode_row.addWidget(bound_widget(CaptionLabel("拼接方式", card), "Merge"))
+        from krok_helper.theme_workbench import style_combo_box
+
         self._splice_combo = ComboBox(card)
+        style_combo_box(self._splice_combo)
         self._splice_modes = ("直拼（截断后拼接）", "交叉淡化（重叠切歌）")
         for source in self._splice_modes:
             self._splice_combo.addItem(tr("Merge", source))
@@ -1174,7 +1194,7 @@ class MergePage(QWidget):
         self._clip_rows = []
         self._drop_zone.set_filled(bool(self._clips))
         if not self._clips:
-            self._empty_hint = bound_widget(CaptionLabel("拖入多条音频后自动分析静音并生成波形。", self), "Merge")
+            self._empty_hint = _description("拖入多条音频后自动分析静音并生成波形。", self)
             self._clip_rows_layout.addWidget(self._empty_hint)
             return
         button_size = self._add_clip_button.sizeHint()

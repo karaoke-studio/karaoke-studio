@@ -429,8 +429,8 @@ class AlignmentDropCard(CardWidget):
             action_border = palette["accent_border"]
             action_text = self._default_action_text
         else:
-            background = _p_state.card_bg
-            border = _p_state.card_border
+            background = _p_state.input_bg
+            border = _p_state.input_border
             accent = palette["accent"]
             border_width = 1
             action_background = palette["action_background"]

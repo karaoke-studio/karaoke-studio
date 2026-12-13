@@ -552,6 +552,21 @@ class TestArrangementView:
         assert emitted == []
         assert view._clips[0].trim_start == pytest.approx(1.0)
 
+    def test_horizontal_scrollbar_only_shows_when_clips_overflow(self) -> None:
+        from PyQt6.QtWidgets import QScrollBar
+
+        view = self._view()
+        bar = QScrollBar(Qt.Orientation.Horizontal, view)
+        view.attach_scrollbar(bar)
+        assert bar.isHidden()
+        view.zoom_in()
+        assert bar.maximum() > 0 and not bar.isHidden()
+        view.fit_width()
+        assert bar.isHidden()
+        view.zoom_in()
+        view.set_clips([], gap_seconds=0.0)
+        assert bar.isHidden()
+
     def test_zoom_and_fit_width(self) -> None:
         view = self._view()
         fit_pps = view._pixels_per_second()

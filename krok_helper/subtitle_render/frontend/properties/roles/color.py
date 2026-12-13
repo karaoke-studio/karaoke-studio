@@ -30,6 +30,7 @@ from krok_helper.subtitle_render.frontend.properties.controls.layout import (
 from krok_helper.subtitle_render.frontend.properties.pages.timing import timing_spin
 from krok_helper.subtitle_render.frontend.properties.controls.widgets import FolderTabPanel, PillSelector
 from krok_helper.subtitle_render.frontend.widgets.theme import palette, themed
+from krok_helper.ui_kit import foreground_icon
 from ..text import add_choice, bind, caption
 
 
@@ -125,7 +126,7 @@ class RoleColorPropertyPageBuilder:
             section,
         )
         host._color_state_swap_button.setObjectName("ColorStateSwapButton")
-        host._color_state_swap_button.setIcon(QIcon(str(self._color_state_swap_icon)))
+        host._color_state_swap_button.setIcon(foreground_icon(QIcon(str(self._color_state_swap_icon))))
         host._color_state_swap_button.setIconSize(QSize(16, 16))
         host._color_state_swap_button.setFixedSize(22, 22)
         host._color_state_swap_button.setFocusPolicy(Qt.FocusPolicy.NoFocus)

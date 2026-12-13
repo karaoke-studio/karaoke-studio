@@ -52,7 +52,7 @@ from qframelesswindow.titlebar.title_bar_buttons import TitleBarButtonState
 
 from krok_helper.qt_ui_font import windows_ui_font
 from krok_helper.subtitle_render.frontend.widgets.theme import palette, themed
-from krok_helper.ui_kit import workbench_ui_fonts
+from krok_helper.ui_kit import foreground_icon, workbench_ui_fonts
 from krok_helper.workspace_switcher import WorkspaceSwitcher
 from krok_helper.subtitle_render.settings.recent_colors import (
     CUSTOM_COLOR_SLOTS, RECENT_COLOR_LIMIT, CustomColorStore, RecentColorStore,
@@ -130,12 +130,13 @@ def _parse_hex_color(value: str) -> Optional[str]:
 
 def _eyedropper_icon() -> QIcon:
     """Small theme-aware eyedropper icon without an external bitmap asset."""
-    pixmap = QPixmap(20, 20)
+    pixmap = QPixmap(40, 40)
     pixmap.fill(Qt.GlobalColor.transparent)
     painter = QPainter(pixmap)
     try:
+        painter.scale(2, 2)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-        pen = QPen(QColor(palette().text_primary), 1.8)
+        pen = QPen(Qt.GlobalColor.black, 1.8)
         pen.setCapStyle(Qt.PenCapStyle.RoundCap)
         pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
         painter.setPen(pen)
@@ -153,7 +154,7 @@ def _eyedropper_icon() -> QIcon:
         painter.drawLine(QPointF(4.5, 15.5), QPointF(3.0, 17.0))
     finally:
         painter.end()
-    return QIcon(pixmap)
+    return foreground_icon(QIcon(pixmap))
 
 
 class _ColorSwatchButton(QPushButton):
@@ -1351,7 +1352,6 @@ class _ColorDialog(FramelessDialog):
         self.resize(760, min(640, max(480, available - 60)))
 
     def _theme_stylesheet(self) -> str:
-        self._screen_button.setIcon(_eyedropper_icon())
         return f"QDialog#SubtitleColorDialog {{ background: {palette().panel_bg}; }}"
 
     def currentColor(self) -> QColor:  # noqa: N802

@@ -49,6 +49,7 @@ from qfluentwidgets import (
     Slider as QSlider,
     StrongBodyLabel,
     ToolButton,
+    TransparentToolButton,
 )
 
 from krok_helper.alignment.text import bind_text, text as _t
@@ -108,7 +109,7 @@ from krok_helper.settings import (
     ALIGN_TARGET_VIDEO,
     save_app_settings,
 )
-from krok_helper.ui_kit import CardWidget, build_app_ui_font, workbench_ui_fonts
+from krok_helper.ui_kit import CardWidget, build_app_ui_font, foreground_icon, workbench_ui_fonts
 from krok_helper.windows import open_in_explorer
 from krok_helper.workflow import WORKFLOW_WAVEFORM_ALIGN
 
@@ -719,7 +720,7 @@ class AlignmentPage(QWidget):
         clear_button.setSizePolicy(clear_button_policy)
 
         self.align_stop_export_button = bind_text(QPushButton(), "停止导出")
-        self.align_stop_export_button.setIcon(FIF.CLOSE.icon())
+        self.align_stop_export_button.setIcon(foreground_icon(FIF.CLOSE.icon()))
         self.align_stop_export_button.clicked.connect(self._stop_alignment_export)
         self.align_stop_export_button.setEnabled(False)
         self.align_stop_export_button.setMinimumHeight(36)
@@ -818,7 +819,7 @@ class AlignmentPage(QWidget):
         _wb_th(self.align_waveform_placeholder, lambda: f"color: {_wb_pal().text_secondary}; font-size: 12pt;")
         stage_grid.addWidget(self.align_waveform_placeholder, 0, 0, alignment=Qt.AlignmentFlag.AlignCenter)
         self.align_drag_mode_button = ToolButton(waveform_stage)
-        self.align_drag_mode_button.setIcon(FIF.MOVE.icon())
+        self.align_drag_mode_button.setIcon(foreground_icon(FIF.MOVE.icon()))
         bind_text(self.align_drag_mode_button, "切换拖动模式 (Alt+V)", setter="setToolTip")
         self.align_drag_mode_button.clicked.connect(self._handle_align_drag_mode_shortcut)
         self.align_drag_mode_button.setFixedSize(34, 34)
@@ -867,7 +868,7 @@ class AlignmentPage(QWidget):
             " border: 0; background: transparent;"
         ))
         clear_log_button = bind_text(QPushButton(), "清空日志")
-        clear_log_button.setIcon(FIF.DELETE.icon())
+        clear_log_button.setIcon(foreground_icon(FIF.DELETE.icon()))
         clear_log_button.hide()
         self.align_clear_log_button = clear_log_button
         log_header.addWidget(self.align_log_toggle_button, 1)
@@ -912,6 +913,8 @@ class AlignmentPage(QWidget):
     def _build_waveform_toolbar(self) -> QWidget:
         from PyQt6.QtCore import QSize
 
+        from krok_helper.theme_workbench import style_primary_button
+
         toolbar_card = CardWidget(radius=10, padding=(14, 12, 14, 12), spacing=10)
         toolbar_card.setMinimumWidth(0)
         toolbar_card.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
@@ -921,16 +924,17 @@ class AlignmentPage(QWidget):
         self.align_toolbar_layout.addLayout(layout)
 
         self.align_analyze_button = bind_text(QPushButton(), "生成波形")
-        self.align_analyze_button.setIcon(FIF.MUSIC.icon())
+        self.align_analyze_button.setIcon(foreground_icon(FIF.MUSIC.icon()))
         self.align_analyze_button.clicked.connect(self._start_alignment_analysis)
         bind_text(self.align_analyze_button, "生成波形 (空格)", setter="setToolTip")
         self.align_auto_button = bind_text(PrimaryPushButton(), "自动对齐")
-        self.align_auto_button.setIcon(FIF.SYNC.icon())
+        style_primary_button(self.align_auto_button)
+        self.align_auto_button.setIcon(FIF.SYNC)
         self.align_auto_button.clicked.connect(self._auto_align_waveforms)
         bind_text(self.align_auto_button, "自动对齐 (Ctrl+D)", setter="setToolTip")
         self.btn_auto_align = self.align_auto_button
         self.align_preview_button = bind_text(QPushButton(), "播放")
-        self.align_preview_button.setIcon(FIF.PLAY.icon())
+        self.align_preview_button.setIcon(foreground_icon(FIF.PLAY.icon()))
         self.align_preview_button.clicked.connect(self._toggle_alignment_preview)
         bind_text(self.align_preview_button, "播放 (空格)", setter="setToolTip")
 
@@ -962,11 +966,10 @@ class AlignmentPage(QWidget):
         self.align_drag_offset_radio.hide()
         self.align_drag_pan_radio.hide()
 
-        volume_button = ToolButton(toolbar_card)
-        volume_button.setIcon(FIF.VOLUME.icon())
+        volume_button = TransparentToolButton(toolbar_card)
+        volume_button.setIcon(foreground_icon(FIF.VOLUME.icon()))
         volume_button.setIconSize(QSize(18, 18))
         volume_button.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
-        volume_button.setStyleSheet("ToolButton { background: transparent; border: 0; }")
         layout.addWidget(volume_button)
 
         self.align_volume_slider = QSlider(Qt.Orientation.Horizontal)
@@ -983,7 +986,7 @@ class AlignmentPage(QWidget):
         layout.setSpacing(6)
         self.align_toolbar_layout.addLayout(layout, 1)
         self.align_reset_view_button = bind_text(QPushButton(), "回到开头")
-        self.align_reset_view_button.setIcon(FIF.SKIP_BACK.icon())
+        self.align_reset_view_button.setIcon(foreground_icon(FIF.SKIP_BACK.icon()))
         self.align_reset_view_button.setMinimumHeight(36)
         self.align_reset_view_button.setMaximumHeight(36)
         self.align_reset_view_button.setMinimumWidth(104)
@@ -993,7 +996,7 @@ class AlignmentPage(QWidget):
         layout.addWidget(self.align_reset_view_button)
 
         self.align_jump_to_end_button = bind_text(QPushButton(), "跳到末尾")
-        self.align_jump_to_end_button.setIcon(FIF.SKIP_FORWARD.icon())
+        self.align_jump_to_end_button.setIcon(foreground_icon(FIF.SKIP_FORWARD.icon()))
         self.align_jump_to_end_button.setMinimumHeight(36)
         self.align_jump_to_end_button.setMaximumHeight(36)
         self.align_jump_to_end_button.setMinimumWidth(104)
@@ -1002,11 +1005,10 @@ class AlignmentPage(QWidget):
         self.align_jump_to_end_button.clicked.connect(self.waveform_view.jump_to_end)
         layout.addWidget(self.align_jump_to_end_button)
 
-        zoom_out = ToolButton(toolbar_card)
-        zoom_out.setIcon(FIF.ZOOM_OUT.icon())
+        zoom_out = TransparentToolButton(toolbar_card)
+        zoom_out.setIcon(foreground_icon(FIF.ZOOM_OUT.icon()))
         zoom_out.setIconSize(QSize(18, 18))
         zoom_out.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
-        zoom_out.setStyleSheet("ToolButton { background: transparent; border: 0; }")
         layout.addWidget(zoom_out)
 
         self.align_zoom_slider = QSlider(Qt.Orientation.Horizontal)
@@ -1018,11 +1020,10 @@ class AlignmentPage(QWidget):
         self.align_zoom_slider.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         layout.addWidget(self.align_zoom_slider)
 
-        zoom_in = ToolButton(toolbar_card)
-        zoom_in.setIcon(FIF.ZOOM_IN.icon())
+        zoom_in = TransparentToolButton(toolbar_card)
+        zoom_in.setIcon(foreground_icon(FIF.ZOOM_IN.icon()))
         zoom_in.setIconSize(QSize(18, 18))
         zoom_in.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
-        zoom_in.setStyleSheet("ToolButton { background: transparent; border: 0; }")
         layout.addWidget(zoom_in)
 
         self.align_progress = QProgressBar()
@@ -1056,11 +1057,11 @@ class AlignmentPage(QWidget):
         from krok_helper.theme_workbench import palette as _wb_pal3, themed as _wb_th3
         _wb_th3(self.align_control_card, lambda: (
             "QFrame#AlignControlCard {{"
-            " background: {bg}; border: 1px solid {border}; border-radius: 10px;"
+            " background: {bg}; border: 1px solid {border}; {edge} border-radius: 10px;"
             "}}"
             "QFrame#AlignControlCard QLabel {{ background: transparent; border: 0; }}"
             "QFrame#AlignControlCard QCheckBox {{ background: transparent; }}"
-        ).format(bg=_wb_pal3().card_bg, border=_wb_pal3().card_border))
+        ).format(bg=_wb_pal3().card_bg, border=_wb_pal3().card_border, edge=_wb_pal3().raised_edge_qss))
         self.subtitle_adjust_card = self.align_control_card
         self.SubtitleAdjust = self.align_control_card
         self.original_adjust_card = self.align_control_card
@@ -1074,13 +1075,13 @@ class AlignmentPage(QWidget):
         segment.setMinimumHeight(36)
         _wb_th3(segment, lambda: (
             "QWidget#AlignTargetSegment {{"
-            " background: transparent;"
+            " background: {bg};"
             " border: 1px solid {border};"
             " border-radius: 8px;"
             "}}"
-        ).format(border=_wb_pal3().card_border))
+        ).format(bg=_wb_pal3().input_bg, border=_wb_pal3().input_border))
         segment_layout = QHBoxLayout(segment)
-        segment_layout.setContentsMargins(0, 0, 0, 0)
+        segment_layout.setContentsMargins(3, 3, 3, 3)
         segment_layout.setSpacing(0)
         self.align_target_video_radio = bind_text(QRadioButton(), "对齐字幕视频")
         self.align_target_audio_radio = bind_text(QRadioButton(), "对齐原唱音频")
@@ -1115,7 +1116,7 @@ class AlignmentPage(QWidget):
         placeholder_layout.setContentsMargins(18, 20, 18, 20)
         placeholder_layout.setSpacing(12)
         placeholder_icon = ToolButton(self.align_control_placeholder)
-        placeholder_icon.setIcon(FIF.SETTING.icon())
+        placeholder_icon.setIcon(foreground_icon(FIF.SETTING.icon()))
         placeholder_icon.setEnabled(False)
         placeholder_layout.addWidget(placeholder_icon, 0, Qt.AlignmentFlag.AlignVCenter)
         placeholder_label = bind_text(BodyLabel(), "请先导入素材并生成波形")
@@ -1283,7 +1284,10 @@ class AlignmentPage(QWidget):
         add_choice(self.align_output_frame_rate_combo, "Alignment", "原帧率", userData=OUTPUT_SOURCE)
         for key in OUTPUT_FRAME_RATES:
             self.align_output_frame_rate_combo.addItem(f"{key} fps", userData=key)
+        from krok_helper.theme_workbench import style_combo_box
+
         for combo in (self.align_output_resolution_combo, self.align_output_frame_rate_combo):
+            style_combo_box(combo)
             combo.setMinimumWidth(0)
             combo.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
             combo.currentIndexChanged.connect(self._handle_alignment_output_changed)
@@ -1361,10 +1365,10 @@ class AlignmentPage(QWidget):
         self.align_export_card.setObjectName("AlignExportCard")
         _wb_th3(self.align_export_card, lambda: (
             "QFrame#AlignExportCard {{"
-            " background: {bg}; border: 1px solid {border}; border-radius: 10px;"
+            " background: {bg}; border: 1px solid {border}; {edge} border-radius: 10px;"
             "}}"
             "QFrame#AlignExportCard QLabel {{ background: transparent; border: 0; }}"
-        ).format(bg=_wb_pal3().card_bg, border=_wb_pal3().card_border))
+        ).format(bg=_wb_pal3().card_bg, border=_wb_pal3().card_border, edge=_wb_pal3().raised_edge_qss))
         export_layout = self.align_export_card.createVBoxLayout()
         export_layout.setSpacing(12)
         export_layout.addWidget(bind_text(StrongBodyLabel(), "导出"))
@@ -1557,7 +1561,7 @@ class AlignmentPage(QWidget):
         # 各组件的"非品牌部分"按主题分浅深
         seg_text     = p.text_primary
         seg_dis_text = p.text_disabled
-        btn_dis_bg   = "#2D2D2D" if p.is_dark else "#E5E7EB"
+        btn_dis_bg   = p.progress_bg
         btn_dis_text = p.text_disabled
         nudge_bg     = p.card_bg
         nudge_border = p.card_border
@@ -1570,7 +1574,10 @@ class AlignmentPage(QWidget):
             color: {seg_text};
             border: 0;
             border-radius: 7px;
-            padding: 8px 12px;
+            padding: 5px 9px;
+        }}
+        QPushButton:enabled:!checked:hover {{
+            background: {p.secondary_button_hover_bg};
         }}
         QPushButton:checked {{
             background: {accent};
@@ -2406,11 +2413,11 @@ class AlignmentPage(QWidget):
         self.align_preview_button.setEnabled(is_playing or (has_waveforms and not is_busy))
         if is_playing:
             bind_text(self.align_preview_button, "停止")
-            self.align_preview_button.setIcon(FIF.PAUSE.icon())
+            self.align_preview_button.setIcon(foreground_icon(FIF.PAUSE.icon()))
             bind_text(self.align_preview_button, "停止 (空格)", setter="setToolTip")
         else:
             bind_text(self.align_preview_button, "播放")
-            self.align_preview_button.setIcon(FIF.PLAY.icon())
+            self.align_preview_button.setIcon(foreground_icon(FIF.PLAY.icon()))
             bind_text(self.align_preview_button, "播放 (空格)", setter="setToolTip")
         self.align_export_button.setEnabled(has_waveforms and not is_playing and not is_busy)
         self.align_stop_export_button.setEnabled(is_exporting)

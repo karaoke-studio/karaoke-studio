@@ -1211,7 +1211,7 @@ class PropertyPanel(QWidget):
                 #PropertyPanel{selector} #PropertyPanelStack {{
                     border: 1px solid {p.card_border};
                     border-radius: 6px;
-                    background: {p.panel_bg};
+                    background: {p.shell_bg};
                 }}
             """,
         )

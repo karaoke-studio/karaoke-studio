@@ -124,6 +124,7 @@ class ArrangementView(QWidget):
         self._scrollbar_syncing = True
         try:
             self._hscroll.setRange(0, maximum)
+            self._hscroll.setVisible(bool(self._clips) and maximum > 0)
             self._hscroll.setPageStep(max(1, int(float(self.width()) * 0.9)))
             self._hscroll.setSingleStep(60)
             self._hscroll.setValue(int(self._offset_px))
@@ -509,6 +510,9 @@ class ArrangementView(QWidget):
         painter.fillRect(self.rect(), QColor(p.card_bg))
         if not self._clips:
             painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+            painter.setBrush(QColor(p.input_bg))
+            painter.setPen(QColor(p.input_border))
+            painter.drawRoundedRect(QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5), 8, 8)
             painter.setPen(QColor(p.text_hint))
             label_font = self.font()
             label_font.setPointSize(10)

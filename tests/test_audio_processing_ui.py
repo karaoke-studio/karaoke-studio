@@ -1390,6 +1390,8 @@ class TestDropZoneFeedback:
 
     def test_the_four_states_look_different(self) -> None:
         """空闲/悬停/拖拽经过/已载入必须各自可辨，否则用户得不到任何提示。"""
+        from krok_helper.theme_workbench import palette
+
         card = self._card()
         zone = card._drop_zone
         seen = {"idle": zone.styleSheet()}
@@ -1407,8 +1409,10 @@ class TestDropZoneFeedback:
         seen["filled"] = zone.styleSheet()
 
         assert len(set(seen.values())) == 4, seen
-        assert "transparent" in seen["idle"]
-        # 除空闲外都要有底色：只改边框颜色太不显眼。
+        assert f"background: {palette().input_bg}" in seen["idle"]
+        assert "dashed" in seen["idle"]
+        assert "solid" in seen["filled"]
+        # 交互时叠加强调色，只改边框颜色太不显眼。
         for key in ("hover", "drag", "filled"):
             assert "rgba(" in seen[key], key
 

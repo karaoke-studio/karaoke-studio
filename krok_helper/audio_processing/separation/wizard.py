@@ -41,6 +41,7 @@ from qfluentwidgets import (
     ToolButton,
 )
 
+from krok_helper.ui_kit import foreground_icon
 from krok_helper.audio_processing.separation.backend import (
     ExternalModelCandidate,
     FLOW_EXISTING,
@@ -116,25 +117,29 @@ class EntryCard(CardWidget):
     def __init__(self, icon: FIF, title: str, description: str, parent: QWidget | None = None) -> None:
         super().__init__(parent, padding=(18, 16, 18, 16), spacing=6)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
-        layout = self.createVBoxLayout()
+        from krok_helper.theme_workbench import style_description
 
-        header = QHBoxLayout()
-        header.setContentsMargins(0, 0, 0, 0)
-        header.setSpacing(12)
-        icon_widget = IconWidget(icon.icon(), self)
-        icon_widget.setFixedSize(30, 30)
-        header.addWidget(icon_widget, 0, Qt.AlignmentFlag.AlignVCenter)
+        self.setObjectName("SeparationEntry")
+        layout = QHBoxLayout()
+        self.createVBoxLayout().addLayout(layout)
+        layout.setSpacing(16)
+        icon_widget = IconWidget(foreground_icon(icon.icon()), self)
+        icon_widget.setFixedSize(26, 26)
+        layout.addWidget(icon_widget, 0, Qt.AlignmentFlag.AlignVCenter)
+
+        labels = QVBoxLayout()
+        labels.setSpacing(4)
         self._title = caption(StrongBodyLabel(title, self))
-        header.addWidget(self._title, 0, Qt.AlignmentFlag.AlignVCenter)
-        header.addStretch(1)
-        arrow = IconWidget(FIF.CHEVRON_RIGHT_MED.icon(), self)
-        arrow.setFixedSize(16, 16)
-        header.addWidget(arrow, 0, Qt.AlignmentFlag.AlignVCenter)
-        layout.addLayout(header)
-
+        labels.addWidget(self._title)
         desc = caption(BodyLabel(description, self))
+        style_description(desc)
         desc.setWordWrap(True)
-        layout.addWidget(desc)
+        labels.addWidget(desc)
+        layout.addLayout(labels, 1)
+
+        arrow = IconWidget(foreground_icon(FIF.CHEVRON_RIGHT_MED.icon()), self)
+        arrow.setFixedSize(16, 16)
+        layout.addWidget(arrow, 0, Qt.AlignmentFlag.AlignVCenter)
 
     def mouseReleaseEvent(self, event) -> None:
         if event.button() == Qt.MouseButton.LeftButton and self.rect().contains(event.pos()):
@@ -155,14 +160,14 @@ class WelcomeView(QWidget):
         outer.addStretch(1)
         column = QWidget(self)
         column.setMaximumWidth(WIZARD_COLUMN_MAX_WIDTH)
-        outer.addWidget(column, 1)
+        outer.addWidget(column, 2)
         outer.addStretch(1)
 
         layout = QVBoxLayout(column)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(12)
 
-        icon = IconWidget(FIF.MIX_VOLUMES.icon(), column)
+        icon = IconWidget(foreground_icon(FIF.MIX_VOLUMES.icon()), column)
         icon.setFixedSize(40, 40)
         layout.addWidget(icon, 0, Qt.AlignmentFlag.AlignHCenter)
         layout.addWidget(caption(TitleLabel("音频分离", column)), 0, Qt.AlignmentFlag.AlignHCenter)
@@ -1089,7 +1094,10 @@ class WizardView(QWidget):
         self._back_button.clicked.connect(self._go_back)
         self._cancel_button = caption(PushButton(FIF.CLOSE, "取消", column))
         self._cancel_button.clicked.connect(self._cancel)
+        from krok_helper.theme_workbench import style_primary_button
+
         self._primary_button = caption(PrimaryPushButton("下一步", column))
+        style_primary_button(self._primary_button)
         self._primary_button.setMinimumWidth(120)
         self._primary_button.clicked.connect(self._go_next)
         footer.addWidget(self._back_button)

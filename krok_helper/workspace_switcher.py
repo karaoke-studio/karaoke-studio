@@ -4,7 +4,7 @@
 供其他模块的同级 Tab 复用（如第 2 步「波形对齐 / 音频分离」）。设计目标：
 
 * 总高固定 32px，不改变宿主命令栏的纵向布局；
-* 选中项用品牌主色实心药丸 + 白字 + 图标，一眼可辨当前分区，
+* 选中项用品牌主色药丸和与之对比的文字、图标，一眼可辨当前分区，
   并与二级分类导航（小号 ``SegmentedWidget``）拉开层级；
 * 切换时药丸带滑移动画（``QVariantAnimation`` 对矩形插值）；
 * 配色全部在 ``paintEvent`` 里实时读 :func:`palette`，跟随主题切换。
@@ -33,7 +33,7 @@ from PyQt6.QtCore import (
     QVariantAnimation,
     pyqtSignal as Signal,
 )
-from PyQt6.QtGui import QColor, QFont, QIcon, QPainter
+from PyQt6.QtGui import QColor, QFont, QIcon, QLinearGradient, QPainter
 from PyQt6.QtWidgets import QAbstractButton, QButtonGroup, QHBoxLayout, QWidget
 
 from qfluentwidgets import FluentIconBase
@@ -89,6 +89,8 @@ class _WorkspaceSwitchItem(QAbstractButton):
         super().__init__(parent)
         self.setText(text)
         self._icon = icon
+        self._icon_color = QColor()
+        self._tinted_icon = QIcon()
         self.setCheckable(True)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
@@ -138,7 +140,11 @@ class _WorkspaceSwitchItem(QAbstractButton):
             icon_rect = QRectF(
                 x, (self.height() - _ICON_SIZE) / 2.0, _ICON_SIZE, _ICON_SIZE
             )
-            self._icon.icon(color=foreground).paint(
+            # 滑块动画会持续重绘，前景色变化时才重新着色 SVG。
+            if self._icon_color != foreground:
+                self._tinted_icon = self._icon.icon(color=foreground)
+                self._icon_color = foreground
+            self._tinted_icon.paint(
                 painter,
                 icon_rect.toRect(),
                 Qt.AlignmentFlag.AlignCenter,
@@ -295,11 +301,14 @@ class WorkspaceSwitcher(QWidget):
         # 轨道底：浅灰药丸 + 1px 描边
         track = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
         track_radius = self.height() / 2.0
-        painter.setPen(QColor(p.card_border))
-        painter.setBrush(QColor(p.progress_bg))
+        recess = QLinearGradient(track.topLeft(), track.bottomLeft())
+        recess.setColorAt(0, QColor(p.progress_bg).darker(109 if p.is_dark else 103))
+        recess.setColorAt(0.5, QColor(p.progress_bg))
+        painter.setPen(QColor(p.input_border))
+        painter.setBrush(recess)
         painter.drawRoundedRect(track, track_radius, track_radius)
 
-        # 选中 thumb：主色实心药丸 + 底部一层轻投影；禁用态整体置灰
+        # 只给滑块上沿加高光，文字下方保留原主题色。
         thumb = self._current_thumb_rect()
         if thumb.isValid() and thumb.width() > 0 and thumb.height() > 0:
             thumb_radius = thumb.height() / 2.0
@@ -308,9 +317,12 @@ class WorkspaceSwitcher(QWidget):
             painter.drawRoundedRect(
                 thumb.adjusted(0.0, 1.0, 0.0, 1.5), thumb_radius, thumb_radius
             )
-            painter.setBrush(
-                QColor(p.accent_primary)
-                if self.isEnabled()
-                else QColor(p.text_disabled)
-            )
+            if self.isEnabled():
+                accent = QColor(p.accent_primary)
+                surface = QLinearGradient(thumb.topLeft(), thumb.bottomLeft())
+                surface.setColorAt(0, accent.lighter(115))
+                surface.setColorAt(0.32, accent)
+                painter.setBrush(surface)
+            else:
+                painter.setBrush(QColor(p.text_disabled))
             painter.drawRoundedRect(thumb, thumb_radius, thumb_radius)

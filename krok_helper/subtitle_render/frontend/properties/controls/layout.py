@@ -134,6 +134,7 @@ def _card_qss(scope: str, p, *, header: bool) -> str:
         {scope} {{
             background: {p.card_bg};
             border: 1px solid {p.card_border};
+            {p.raised_edge_qss}
             border-radius: 8px;
         }}
         {header_qss}

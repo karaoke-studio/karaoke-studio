@@ -433,7 +433,10 @@ class StatusActionBar(CardWidget):
         )
         top.addWidget(self._secondary_button, 0, Qt.AlignmentFlag.AlignVCenter)
 
+        from krok_helper.theme_workbench import style_primary_button
+
         self._primary_button = caption(PrimaryPushButton("开始配置", self))
+        style_primary_button(self._primary_button)
         self._primary_button.clicked.connect(
             lambda: self.primaryRequested.emit(self._primary_action)
         )
@@ -568,7 +571,7 @@ class _DropZoneFrame(QFrame):
         else:
             # 用输入框的悬停描边色：card_border 太淡，虚线框会几乎看不见。
             border, width, style = p.input_border_hover, 1, "dashed"
-            background = "transparent"
+            background = p.input_bg
         self.setStyleSheet(
             f"#SeparationDropZone {{ border: {width}px {style} {border}; "
             f"border-radius: 8px; background: {background}; }}"
@@ -727,7 +730,7 @@ class AudioInputCard(CardWidget):
         # 因此每一档都显式写上 background: transparent。
         emphasis = f"color: {accent}; font-weight: 600; background: transparent;"
         plain = "background: transparent;"
-        self._zone_hint.setStyleSheet(plain)
+        self._zone_hint.setStyleSheet(f"color: {_palette().text_secondary}; {plain}")
         if dragging:
             self._zone_icon.setIcon(FIF.DOWNLOAD.icon(color=QColor(accent)))
             self._zone_label.setText(t("松开即可载入"))
@@ -822,7 +825,10 @@ class OutputSettingsCard(CardWidget):
         dir_row = QHBoxLayout()
         dir_row.setContentsMargins(0, 0, 0, 0)
         dir_row.setSpacing(8)
+        from krok_helper.theme_workbench import style_combo_box, style_inset_edit
+
         self._dir_edit = LineEdit(self)
+        style_inset_edit(self._dir_edit)
         self._dir_edit.setReadOnly(True)
         bind(self._dir_edit.setPlaceholderText, "选择输出目录（默认同素材目录）")
         dir_row.addWidget(self._dir_edit, 1)
@@ -840,6 +846,7 @@ class OutputSettingsCard(CardWidget):
         format_row.setSpacing(8)
         format_row.addWidget(caption(CaptionLabel("输出格式", self)))
         self._format_combo = ComboBox(self)
+        style_combo_box(self._format_combo)
         for label, _value in self.FORMATS:
             self._format_combo.addItem(t(label))
         self._format_combo.setMinimumWidth(140)

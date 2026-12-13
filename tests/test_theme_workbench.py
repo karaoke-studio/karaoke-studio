@@ -238,6 +238,41 @@ def test_shell_and_subtitle_container_change_without_replacing_sheets(qapp):
         theme.mode = initial
 
 
+def test_switcher_reuses_tinted_icons_until_foreground_changes(qapp, monkeypatch):
+    from PyQt6.QtGui import QIcon
+    from krok_helper import workspace_switcher
+
+    colors = []
+
+    def tint(*, color):
+        colors.append(color.name())
+        return QIcon()
+
+    switcher = workspace_switcher.WorkspaceSwitcher()
+    item = switcher.addItem("a", "A", icon=SimpleNamespace(icon=tint))
+    for dark in (False, True):
+        p = theme_workbench.WorkbenchPalette(dark)
+        monkeypatch.setattr(workspace_switcher, "palette", lambda: p)
+        item.grab()
+        item.grab()
+    assert colors == [theme_workbench.WorkbenchPalette(dark).on_accent.lower() for dark in (False, True)]
+
+
+def test_existing_eyedropper_icon_tracks_theme_and_scale(qapp, monkeypatch):
+    from PyQt6.QtCore import QSize
+    from PyQt6.QtGui import QColor
+    from krok_helper.subtitle_render.frontend.properties.color_controls import _eyedropper_icon
+
+    icon = _eyedropper_icon()
+    for dark, scale in ((False, 1.0), (True, 1.0), (True, 2.0), (False, 2.0)):
+        p = theme_workbench.WorkbenchPalette(dark)
+        monkeypatch.setattr(theme_workbench, "palette", lambda: p)
+        image = icon.pixmap(QSize(16, 16), scale).toImage()
+        assert image.width() == 16 * scale
+        pixels = (image.pixelColor(x, y) for x in range(image.width()) for y in range(image.height()))
+        assert any(color == QColor(p.text_primary) for color in pixels)
+
+
 def test_drop_panel_restyles_only_the_frame(qapp):
     from PyQt6.QtCore import QEvent
     from PyQt6.QtGui import QColor

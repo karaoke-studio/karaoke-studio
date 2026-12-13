@@ -329,6 +329,9 @@ class _InterfaceFontCombo(ComboBox):
 
     def __init__(self, family: str, parent: QWidget) -> None:
         super().__init__(parent)
+        from krok_helper.theme_workbench import style_combo_box
+
+        style_combo_box(self)
         self.setFixedWidth(226)
         self.setMaxVisibleItems(12)
         self.setObjectName("WorkbenchFontCombo")
@@ -674,9 +677,13 @@ class SettingsDialogs(QObject):
                 template_radio.setChecked(True)
             else:
                 fixed_radio.setChecked(True)
+            from krok_helper.theme_workbench import style_inset_edit
+
             on_template_edit = QLineEdit(dialog)
+            style_inset_edit(on_template_edit)
             on_template_edit.setText(self._host.on_name_template_value)
             off_template_edit = QLineEdit(dialog)
+            style_inset_edit(off_template_edit)
             off_template_edit.setText(self._host.off_name_template_value)
 
             def sync_template_enabled() -> None:
@@ -857,7 +864,10 @@ class SettingsDialogs(QObject):
 
         heading = SubtitleLabel("全局设置", dialog)
         heading.setObjectName("GlobalSettingsTitle")
+        from krok_helper.theme_workbench import style_inset_edit, style_primary_button
+
         save_button = PrimaryPushButton(FIF.SAVE, "保存设置", dialog)
+        style_primary_button(save_button)
         close_button = QPushButton("关闭", dialog)
         close_button.clicked.connect(dialog.close)
 
@@ -1009,6 +1019,7 @@ class SettingsDialogs(QObject):
             tools_group,
         )
         ffmpeg_display = QLineEdit(ffmpeg_card)
+        style_inset_edit(ffmpeg_display)
         ffmpeg_display.setText(self._host.ffmpeg_dir_text)
         ffmpeg_display.setPlaceholderText(FFMPEG_DIR_PLACEHOLDER)
         ffmpeg_display.setMinimumWidth(160)
@@ -1055,6 +1066,7 @@ class SettingsDialogs(QObject):
             folder_group,
         )
         folder_root_edit = QLineEdit(folder_root_card)
+        style_inset_edit(folder_root_edit)
         folder_root_edit.setText(str(project_folder.root_dir()))
         folder_root_edit.setMinimumWidth(220)
         folder_root_button = QPushButton("选择目录", folder_root_card)
@@ -1125,6 +1137,7 @@ class SettingsDialogs(QObject):
             proxy_group,
         )
         proxy_manual_edit = QLineEdit(proxy_manual_card)
+        style_inset_edit(proxy_manual_edit)
         proxy_manual_edit.setText(updater_settings.proxy_manual_url)
         proxy_manual_edit.setPlaceholderText("http://127.0.0.1:7890")
         proxy_manual_edit.setMinimumWidth(240)
@@ -1233,6 +1246,7 @@ class SettingsDialogs(QObject):
             update_group,
         )
         interval_edit = QLineEdit(interval_card)
+        style_inset_edit(interval_edit)
         interval_edit.setText(str(updater_settings.min_check_interval_hours))
         interval_edit.setFixedWidth(72)
         hours_label = BodyLabel("小时", interval_card)

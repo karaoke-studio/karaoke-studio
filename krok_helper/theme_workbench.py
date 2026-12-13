@@ -384,6 +384,12 @@ class WorkbenchPalette:
         return "#383B45" if self._d else "#D8DCE4"
 
     @property
+    def inset_edge_qss(self) -> str:
+        top = "#101116" if self._d else "#C9CFDA"
+        bottom = "#40434D" if self._d else "#E5E8EF"
+        return f"border-top-color: {top}; border-bottom-color: {bottom};"
+
+    @property
     def input_border_hover(self) -> str:
         return "#575D6A" if self._d else "#ADB5C4"
 
@@ -766,8 +772,7 @@ def style_inset_edit(edit: QWidget) -> None:
             LineEdit:enabled:!focus, PlainTextEdit:enabled:!focus {{
                 background: {p.input_bg};
                 border: 1px solid {p.input_border};
-                border-top-color: {"#101116" if p.is_dark else "#C9CFDA"};
-                border-bottom-color: {"#40434D" if p.is_dark else "#E5E8EF"};
+                {p.inset_edge_qss}
             }}
             LineEdit:enabled:hover:!focus, PlainTextEdit:enabled:hover:!focus {{
                 background: {p.input_hover_bg};
@@ -779,6 +784,36 @@ def style_inset_edit(edit: QWidget) -> None:
     setCustomStyleSheet(edit, rules(_scheme.light_palette), rules(_scheme.dark_palette))
 
 
+def style_description(label) -> None:
+    """Fluent 辅助文字随主题切换，保留标签自身的字体和布局。"""
+    label.setTextColor(_scheme.light_palette.text_secondary, _scheme.dark_palette.text_secondary)
+
+
+def style_combo_box(combo: QWidget) -> None:
+    """下拉框沿用按钮表面，保留 Fluent 的箭头、占位文字和禁用态。"""
+    from qfluentwidgets import setCustomStyleSheet
+
+    def rules(p: WorkbenchPalette) -> str:
+        return f"""
+            ComboBox {{ border-radius: 7px; }}
+            ComboBox:enabled {{
+                background: {p.secondary_button_bg};
+                border: 1px solid {p.secondary_button_border};
+                border-bottom-color: {p.input_border_hover};
+            }}
+            ComboBox:enabled:hover {{
+                background: {p.secondary_button_hover_bg};
+                border-color: {p.secondary_button_hover_border};
+            }}
+            ComboBox:enabled:pressed {{
+                background: {p.secondary_button_pressed_bg};
+                border-color: {p.secondary_button_border};
+            }}
+        """
+
+    setCustomStyleSheet(combo, rules(_scheme.light_palette), rules(_scheme.dark_palette))
+
+
 def style_primary_button(button: QWidget) -> None:
     """仅在静止时加一层高光。强调色占位符随 Fluent 本身的明暗及选色刷新。"""
     from qfluentwidgets import setCustomStyleSheet
@@ -787,10 +822,20 @@ def style_primary_button(button: QWidget) -> None:
         PrimaryPushButton { border-radius: 7px; }
         PrimaryPushButton:enabled:!hover:!pressed {
             background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
-                stop:0 --ThemeColorLight1, stop:1 --ThemeColorPrimary);
+                stop:0 --ThemeColorLight1, stop:0.30 --ThemeColorPrimary);
         }
     """
-    setCustomStyleSheet(button, qss, qss)
+
+    def rules(p: WorkbenchPalette) -> str:
+        return qss + f"""
+            PrimaryPushButton:disabled {{
+                background: {p.progress_bg};
+                border-color: {p.card_border};
+                color: {p.text_hint};
+            }}
+        """
+
+    setCustomStyleSheet(button, rules(_scheme.light_palette), rules(_scheme.dark_palette))
 
 
 class _ThemedStyle(_ThemeRefresh):
@@ -998,6 +1043,10 @@ def _app_qss(p: WorkbenchPalette, *, shell: bool = False) -> str:
             border: 1px solid {p.card_border};
             {p.raised_edge_qss}
             border-radius: 10px;
+        }}
+        QFrame#SeparationEntry:hover {{
+            background: {p.secondary_button_hover_bg};
+            border-color: {p.secondary_button_hover_border};
         }}
         QFrame#WorkflowBar {{
             background: {p.workflow_bar_brush};
@@ -1257,7 +1306,7 @@ class DropCardPalette:
 _DROP_CARD_VARIANTS: dict[str, dict[bool, DropCardPalette]] = {
     "blue": {
         False: DropCardPalette(
-            accent="#4C8DFF",
+            accent="#225DC0",
             accent_border="#CFE0FF",
             icon_background="#EEF5FF",
             action_background="#F5F9FF",
@@ -1267,7 +1316,7 @@ _DROP_CARD_VARIANTS: dict[str, dict[bool, DropCardPalette]] = {
             selected_action_background="#E4EEFF",
         ),
         True: DropCardPalette(
-            accent="#5B9DFF",
+            accent="#80B4FF",
             accent_border="#2E4A7A",
             icon_background="#1F2C40",
             action_background="#1B2638",
@@ -1279,7 +1328,7 @@ _DROP_CARD_VARIANTS: dict[str, dict[bool, DropCardPalette]] = {
     },
     "red": {
         False: DropCardPalette(
-            accent="#FF5D72",
+            accent="#BD294B",
             accent_border="#FFD7DE",
             icon_background="#FFF0F3",
             action_background="#FFF7F8",

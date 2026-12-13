@@ -16,7 +16,7 @@ from weakref import WeakSet
 
 from PyQt6 import sip
 from PyQt6.QtCore import QChar, QObject, Qt, pyqtProperty, pyqtSignal
-from PyQt6.QtGui import QColor, QFont, QFontDatabase, QFontMetrics, QGuiApplication, QPainter, QPen
+from PyQt6.QtGui import QColor, QFont, QFontDatabase, QFontMetrics, QGuiApplication, QIcon, QIconEngine, QPainter, QPen
 from PyQt6.QtWidgets import (
     QFrame,
     QGraphicsDropShadowEffect,
@@ -291,13 +291,51 @@ class ControlBar(CardWidget):
                 button.setMinimumHeight(34)
 
 
+class _ForegroundIcon(QIconEngine):
+    """Tint a monochrome icon on demand, including after a live theme switch."""
+
+    def __init__(self, source: QIcon):
+        super().__init__()
+        self.source = source
+        self._key = None
+
+    def clone(self):
+        return _ForegroundIcon(self.source)
+
+    def paint(self, painter, rect, mode, state):
+        pixmap = self.scaledPixmap(rect.size(), mode, state, painter.device().devicePixelRatioF())
+        painter.drawPixmap(rect, pixmap)
+
+    def pixmap(self, size, mode, state):
+        return self.scaledPixmap(size, mode, state, 1.0)
+
+    def scaledPixmap(self, size, mode, state, scale):  # noqa: N802
+        from krok_helper.theme_workbench import palette
+
+        p = palette()
+        color = p.text_disabled if mode == QIcon.Mode.Disabled else p.text_primary
+        key = (size.width(), size.height(), scale, color)
+        if key != self._key:
+            pixmap = self.source.pixmap(size, scale)
+            if pixmap.isNull():
+                return pixmap
+            with QPainter(pixmap) as painter:
+                painter.setCompositionMode(QPainter.CompositionMode.CompositionMode_SourceIn)
+                painter.fillRect(pixmap.rect(), QColor(color))
+            self._pixmap = pixmap
+            self._key = key
+        return self._pixmap
+
+
+def foreground_icon(source: QIcon) -> QIcon:
+    return QIcon(_ForegroundIcon(source))
+
+
 def combo_box_view_qss() -> str:
     from krok_helper.theme_workbench import palette
 
     p = palette()
     selected_bg = p.accent_subtle_bg
-    selected_text = p.text_primary if p.is_dark else "#111827"
-    hover_bg = p.input_hover_bg if p.is_dark else "#F8FAFC"
     return f"""
     QAbstractItemView {{
         background-color: transparent;
@@ -307,7 +345,7 @@ def combo_box_view_qss() -> str:
         outline: none;
         color: {p.text_primary};
         selection-background-color: {selected_bg};
-        selection-color: {selected_text};
+        selection-color: {p.text_primary};
     }}
 
     QAbstractItemView::item {{
@@ -318,12 +356,12 @@ def combo_box_view_qss() -> str:
     }}
 
     QAbstractItemView::item:hover {{
-        background-color: {hover_bg};
+        background-color: {p.table_row_hover};
     }}
 
     QAbstractItemView::item:selected {{
         background-color: {selected_bg};
-        color: {selected_text};
+        color: {p.text_primary};
     }}
     """
 
@@ -366,13 +404,16 @@ class WhiteComboBoxMenu(ComboBoxMenu):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         painter.setPen(QPen(QColor(p.input_border), 1))
-        painter.setBrush(QColor(p.input_bg))
+        painter.setBrush(QColor(p.card_bg))
         painter.drawRoundedRect(self.rect().adjusted(1, 1, -1, -1), 8, 8)
 
 
 class StyledComboBox(QComboBox):
     def __init__(self, parent: QWidget | None = None) -> None:
+        from krok_helper.theme_workbench import style_combo_box
+
         super().__init__(parent)
+        style_combo_box(self)
 
     def _createComboMenu(self):
         return WhiteComboBoxMenu(self)
