@@ -41,6 +41,9 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 from qfluentwidgets import (
+    FluentIcon as FIF,
+    IconWidget,
+    TransparentToolButton,
     LineEdit as FluentLineEdit,
     PlainTextEdit as QPlainTextEdit,
     PrimaryPushButton,
@@ -212,8 +215,8 @@ class DropZoneCard(CardWidget):
         hint: str,
         extensions: set[str],
         min_height: int = 220,
-        icon_text: str = "",
-        placeholder_icon: str = "",
+        icon_text: str | FIF = "",
+        placeholder_icon: str | FIF = "",
         accent_bg: str = "#f6f8fb",
         multiple: bool = False,
         parent: QWidget | None = None,
@@ -245,9 +248,19 @@ class DropZoneCard(CardWidget):
 
         # 带 self 作 parent：无父 QLabel 在 setVisible(True) 时会作为独立
         # 顶层窗口闪现，随后 addWidget reparent 才把它收回（启动闪小窗根因）。
-        self.icon_label = QLabel(icon_text, self)
+        # Avoid loading a full color emoji face at several sizes on first
+        # paint. Keep text support for custom drop zones.
+        def symbol(value, size):
+            if isinstance(value, FIF):
+                widget = IconWidget(value, self)
+                widget.setFixedSize(size, size)
+                return widget
+            label = QLabel(value, self)
+            label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            return label
+
+        self.icon_label = symbol(icon_text, 20)
         self.icon_label.setObjectName("DropZoneIcon")
-        self.icon_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.icon_label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
         self.icon_label.setVisible(bool(icon_text))
 
@@ -267,9 +280,9 @@ class DropZoneCard(CardWidget):
         self.hint_label.setWordWrap(True)
         self.hint_label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
 
-        self.placeholder_label = QLabel(placeholder_icon)
+        self._has_placeholder = bool(placeholder_icon)
+        self.placeholder_label = symbol(placeholder_icon, 44)
         self.placeholder_label.setObjectName("DropZonePlaceholder")
-        self.placeholder_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.placeholder_label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
 
         self.path_label = QLabel("未选择文件")
@@ -629,7 +642,7 @@ class DropZoneCard(CardWidget):
             action_text = self._default_action_text
 
         self.action_label.setText(_t(action_text))
-        self.placeholder_label.setVisible(self.path is None and bool(self.placeholder_label.text()))
+        self.placeholder_label.setVisible(self.path is None and self._has_placeholder)
         self._status_badge.setVisible(selected)
         # 翻转覆盖层要用卡片当前底色铺满，才能压住下面没变的内容。
         self._background_color = background
@@ -718,7 +731,9 @@ class HiResPage(QWidget):
     与外壳的全部往来都经过 :class:`HiResHost`；除此之外它只碰自己的成员。
     """
 
-    def __init__(self, *, host: HiResHost, parent: QWidget | None = None) -> None:
+    def __init__(
+        self, *, host: HiResHost, parent: QWidget | None = None, defer_layout: bool = False,
+    ) -> None:
         super().__init__(parent)
         self._host = host
         self._task: BackgroundTask | None = None
@@ -734,7 +749,14 @@ class HiResPage(QWidget):
         self._status_source = "准备就绪"
         self._status_values = {}
         self._ffmpeg_dir_text = ""
-        self._build_ui()
+        if not defer_layout:
+            for _ in self.prepare_layout():
+                pass
+
+    def prepare_layout(self):
+        """Keep the page private until all controls and bindings are ready."""
+        yield from self._build_ui()
+        current_project_folder().changed.connect(self._refresh_output_dir_label)
         self.retranslate_ui()
 
     def _register_task(self, task: BackgroundTask) -> BackgroundTask:
@@ -809,7 +831,7 @@ class HiResPage(QWidget):
         self._host.notify_handoff(_t("原唱已交给下一步"), detail)
         return True
 
-    def _build_ui(self) -> None:
+    def _build_ui(self):
         from krok_helper.theme_workbench import style_inset_edit, style_primary_button
 
         def bind_captions(*widgets):
@@ -850,12 +872,12 @@ class HiResPage(QWidget):
         _wb_th(ffmpeg_title, lambda: f'font-size: 11pt; font-weight: 400; color: {_wb_pal().text_secondary};')
         self.hires_ffmpeg_label = QLabel(FFMPEG_DIR_PLACEHOLDER)
         self.hires_ffmpeg_label.setWordWrap(True)
-        settings_button = QPushButton("⚙ 设置")
+        settings_button = QPushButton(FIF.SETTING, "设置")
         settings_button.clicked.connect(lambda: self._host.open_settings_window("hires"))
         settings_layout.addWidget(output_label, 0, 0)
         settings_layout.addWidget(self.output_dir_label, 0, 1)
-        current_project_folder().changed.connect(self._refresh_output_dir_label)
         settings_layout.addWidget(settings_button, 0, 2)
+        yield
         settings_layout.setColumnStretch(1, 1)
 
         timing_hint = (
@@ -887,8 +909,7 @@ class HiResPage(QWidget):
             style_inset_edit(path_edit)
             path_edit.setReadOnly(True)
             path_edit.setPlaceholderText("未设置（从原视频截取）")
-            tag = QLabel("【原视频截取】")
-            tag.setVisible(True)
+            tag = QLabel("【原视频截取】", settings_card)
             _wb_th(
                 tag,
                 lambda: f"font-size: 10.5pt; color: {_wb_pal().accent_primary};",
@@ -931,6 +952,7 @@ class HiResPage(QWidget):
             1,
             3,
         )
+        yield
         settings_layout.addLayout(
             _make_roll_row(
                 "视频内后黑时长：",
@@ -942,6 +964,7 @@ class HiResPage(QWidget):
             3,
         )
         shell.addWidget(settings_card)
+        yield
 
         card_row = QHBoxLayout()
         card_row.setContentsMargins(0, 0, 0, 0)
@@ -951,8 +974,8 @@ class HiResPage(QWidget):
             hint="支持 mkv / mp4 / mov / avi\n这里会决定输出文件名和输出目录。",
             extensions=VIDEO_EXTENSIONS,
             min_height=190,
-            icon_text="🎬",
-            placeholder_icon="🎞",
+            icon_text=FIF.MOVIE,
+            placeholder_icon=FIF.VIDEO,
             accent_bg="#EEF4FF",
         )
         self.video_zone.browseRequested.connect(self._choose_video)
@@ -964,8 +987,8 @@ class HiResPage(QWidget):
             hint="支持 flac / wav / mp3 / m4a / aac / ape / alac / mkv / mp4\n可单独生成原唱 Hi-Res 视频，也可和伴奏一起生成。",
             extensions=HIRES_AUDIO_EXTENSIONS,
             min_height=190,
-            icon_text="🎤",
-            placeholder_icon="🎙",
+            icon_text=FIF.MICROPHONE,
+            placeholder_icon=FIF.MICROPHONE,
             accent_bg="#F3EEFF",
         )
         self.on_vocal_zone.browseRequested.connect(self._choose_on_audio)
@@ -976,8 +999,8 @@ class HiResPage(QWidget):
             hint="支持 flac / wav / mp3 / m4a / aac / ape / alac / mkv / mp4\n可放入多条伴奏，每条各出一个视频；也可只放原唱。",
             extensions=HIRES_AUDIO_EXTENSIONS,
             min_height=190,
-            icon_text="🎵",
-            placeholder_icon="♪",
+            icon_text=FIF.MUSIC,
+            placeholder_icon=FIF.HEADPHONE,
             accent_bg="#EAF7F4",
             multiple=True,
         )
@@ -990,6 +1013,7 @@ class HiResPage(QWidget):
         card_row.addWidget(self.video_zone, 1)
         card_row.addWidget(self.on_vocal_zone, 1)
         card_row.addWidget(self.off_vocal_zone, 1)
+        yield
         shell.addLayout(card_row)
 
         log_panel = CardWidget(radius=10, padding=(16, 16, 16, 16), spacing=12)
@@ -998,24 +1022,13 @@ class HiResPage(QWidget):
         log_layout.setVerticalSpacing(12)
         log_title = QLabel("处理日志")
         log_title.setObjectName("PanelTitle")
-        def _log_button_qss():
-            p = _wb_pal()
-            return (
-                "QPushButton {{"
-                " background: transparent; border: 0; border-radius: 6px;"
-                " color: {color}; font-size: 12pt;"
-                "}}"
-                "QPushButton:hover {{ background: {hover}; }}"
-            ).format(color=p.text_secondary, hover=p.secondary_button_hover_bg)
-        copy_log_btn = QPushButton("📋")
+        copy_log_btn = TransparentToolButton(FIF.COPY)
         copy_log_btn.setFixedSize(28, 28)
         copy_log_btn.setToolTip("复制全部日志")
-        _wb_th(copy_log_btn, _log_button_qss)
         copy_log_btn.clicked.connect(self._copy_hires_log)
-        clear_log_btn = QPushButton("🗑")
+        clear_log_btn = TransparentToolButton(FIF.DELETE)
         clear_log_btn.setFixedSize(28, 28)
         clear_log_btn.setToolTip("清空日志")
-        _wb_th(clear_log_btn, _log_button_qss)
         self.hires_log = QPlainTextEdit()
         self.hires_log.setObjectName("LogText")
         workbench_ui_fonts().bind_fixed(self.hires_log)
@@ -1043,6 +1056,7 @@ class HiResPage(QWidget):
         log_layout.setColumnStretch(0, 1)
         log_layout.setRowStretch(1, 1)
         shell.addWidget(log_panel, 1)
+        yield
 
         controls_bar = ControlBar()
         controls = controls_bar.createHBoxLayout()
@@ -1054,7 +1068,7 @@ class HiResPage(QWidget):
         self.hires_cancel_button.clicked.connect(self._stop_hires)
         clear_button = QPushButton("✕  清空已选文件")
         clear_button.clicked.connect(self._clear_hires_inputs)
-        open_output_button = QPushButton("📁  打开输出目录")
+        open_output_button = QPushButton(FIF.FOLDER, "打开输出目录")
         open_output_button.clicked.connect(self._open_hires_output_dir)
         self.hires_progress = QProgressBar()
         self.hires_progress.setRange(0, 1)

@@ -200,11 +200,19 @@ class AlignmentHost(Protocol):
 class AlignmentPage(QWidget):
     """波形对齐页 —— 独立控件，与外壳的往来只经 :class:`AlignmentHost`。"""
 
-    def __init__(self, *, host: AlignmentHost, parent: QWidget | None = None) -> None:
+    def __init__(
+        self, *, host: AlignmentHost, parent: QWidget | None = None, defer_layout: bool = False,
+    ) -> None:
         super().__init__(parent)
         self._host = host
         self._init_alignment_state()
-        self._build_ui()
+        if not defer_layout:
+            for _ in self.prepare_layout():
+                pass
+
+    def prepare_layout(self):
+        """Keep the page private until all controls and bindings are ready."""
+        yield from self._build_ui()
         self._bind_alignment_shortcuts()
 
     # ── 外壳会调的公开入口 ────────────────────────────────────────
@@ -607,7 +615,7 @@ class AlignmentPage(QWidget):
             self.align_zoom_slider.setValue(self._pps_to_slider(self.waveform_view.pixels_per_second))
             self.align_zoom_slider.blockSignals(False)
 
-    def _build_ui(self) -> None:
+    def _build_ui(self):
         from PyQt6.QtCore import QSize
 
         class AlignmentExportProxyButton(PrimaryPushButton):
@@ -620,14 +628,14 @@ class AlignmentPage(QWidget):
                 super().setEnabled(enabled)
                 self._owner._sync_alignment_export_buttons()
 
-        scroll = QScrollArea()
+        scroll = QScrollArea(self)
         self.align_scroll_area = scroll
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QFrame.Shape.NoFrame)
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         scroll.installEventFilter(self)
 
-        content = QWidget()
+        content = QWidget(scroll.viewport())
         shell = QVBoxLayout(content)
         shell.setContentsMargins(0, 0, 0, 0)
         shell.setSpacing(14)
@@ -760,8 +768,10 @@ class AlignmentPage(QWidget):
         material_body_layout.addWidget(self.align_audio_zone, 1)
         material_layout.addWidget(self.align_material_body)
         shell.addWidget(self.align_material_card)
+        yield
 
         shell.addWidget(self._build_waveform_toolbar())
+        yield
 
         main_row = QWidget()
         main_row.setMinimumWidth(0)
@@ -834,13 +844,15 @@ class AlignmentPage(QWidget):
         waveform_grid.addWidget(waveform_stage, 1, 0)
         waveform_grid.addWidget(self.align_nudge_panel, 2, 0, alignment=Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignBottom)
         main_layout.addWidget(self.align_waveform_card, 1)
+        yield
 
-        right_sidebar = self._build_adjustment_panels()
+        right_sidebar = yield from self._build_adjustment_panels()
         right_sidebar.setFixedWidth(380)
         main_layout.addWidget(right_sidebar, 0)
         main_layout.setStretch(0, 1)
         main_layout.setStretch(1, 0)
         shell.addWidget(main_row)
+        yield
 
         self.align_log_panel = CardWidget(radius=10, padding=(14, 12, 14, 12), spacing=8)
         log_layout = self.align_log_panel.createVBoxLayout()
@@ -1031,7 +1043,7 @@ class AlignmentPage(QWidget):
         layout.addWidget(self.align_status_label, 1)
         return toolbar_card
 
-    def _build_adjustment_panels(self) -> QWidget:
+    def _build_adjustment_panels(self):
         wrapper = QWidget()
         wrapper.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Expanding)
         wrapper.setStyleSheet("background: transparent; border: 0;")
@@ -1112,6 +1124,7 @@ class AlignmentPage(QWidget):
         _wb_th(placeholder_label, lambda: f"color: {_wb_pal().text_disabled};")
         placeholder_layout.addWidget(placeholder_label, 1, Qt.AlignmentFlag.AlignVCenter)
         control_layout.addWidget(self.align_control_placeholder)
+        yield
 
         self.align_video_options_widget = QWidget()
         self.align_video_options_widget.setStyleSheet("background: transparent; border: 0;")
@@ -1165,6 +1178,7 @@ class AlignmentPage(QWidget):
             button.clicked.connect(lambda _checked=False, k=key, r=radio: select_head_mode(k, r))
             lead_row.addWidget(button, 1)
         video_layout.addWidget(self.align_lead_row_widget)
+        yield
 
         self.align_head_trim_row_widget = QWidget()
         self.align_head_trim_row_widget.setStyleSheet("background: transparent; border: 0;")
@@ -1291,6 +1305,7 @@ class AlignmentPage(QWidget):
         audio_row.addStretch(1)
         video_layout.addLayout(audio_row)
         control_layout.addWidget(self.align_video_options_widget)
+        yield
 
         self.align_audio_offset_widget = QFrame()
         self.align_audio_offset_widget.setObjectName("AlignAudioOffsetPanel")
@@ -1322,6 +1337,7 @@ class AlignmentPage(QWidget):
         audio_offset_layout.addWidget(self.align_offset_label)
         audio_offset_layout.addStretch(1)
         control_layout.addWidget(self.align_audio_offset_widget)
+        yield
         self.align_audio_offset_widget.hide()
 
         self._align_control_bodies = (

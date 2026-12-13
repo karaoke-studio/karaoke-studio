@@ -42,6 +42,7 @@ def property_field(
     label_text: str,
     control: QWidget,
     *,
+    parent: Optional[QWidget] = None,
     wrap_label: bool = False,
     label_suffix: Optional[QWidget] = None,
 ) -> QWidget:
@@ -53,13 +54,13 @@ def property_field(
     ``label_suffix`` optionally places a compact inline widget (such as a help
     badge) immediately after the label text.
     """
-    box = QWidget()
+    box = QWidget(parent)
     box.setObjectName("SubtitlePropertyField")
     themed(box, lambda: "#SubtitlePropertyField { background: transparent; }")
     layout = QVBoxLayout(box)
     layout.setContentsMargins(0, 0, 0, 0)
     layout.setSpacing(4)
-    label = QLabel()
+    label = QLabel(box)
     bind(label.setText, label_text)
     label.setWordWrap(wrap_label)
     themed(label, lambda: f"color: {palette().text_secondary}; font-size: 9pt;")
@@ -91,18 +92,19 @@ def property_section(
     title: str,
     *,
     switch: bool = False,
+    parent: Optional[QWidget] = None,
 ) -> tuple[CollapsibleSection, QVBoxLayout]:
     """Build one styled, titled and optionally switchable property card."""
-    section = CollapsibleSection(title, switch=switch)
+    section = CollapsibleSection(title, parent, switch=switch)
     themed_container(section, lambda selector, p: _card_qss(
         f"QFrame#SubtitlePropertySection{selector}", p, header=True,
     ))
     return section, section.content_layout
 
 
-def plain_property_card() -> tuple[QFrame, QVBoxLayout]:
+def plain_property_card(parent: Optional[QWidget] = None) -> tuple[QFrame, QVBoxLayout]:
     """Build an untitled, non-collapsible property card."""
-    card = QFrame()
+    card = QFrame(parent)
     card.setObjectName("SubtitlePropertyCard")
     layout = QVBoxLayout(card)
     layout.setContentsMargins(12, 12, 12, 12)
@@ -389,10 +391,11 @@ class ResponsiveFieldGrid(QWidget):
         *,
         label_suffix: Optional[QWidget] = None,
     ) -> None:
-        self.add_widget(property_field(label_text, control, label_suffix=label_suffix))
+        self.add_widget(property_field(label_text, control, parent=self, label_suffix=label_suffix))
 
     def add_widget(self, widget: QWidget) -> None:
-        widget.setParent(self)
+        if widget.parentWidget() is not self:
+            widget.setParent(self)
         self._items.append(widget)
         self._relayout(force=True)
 

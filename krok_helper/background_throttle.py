@@ -26,7 +26,7 @@ from __future__ import annotations
 
 from typing import Callable, Optional
 
-from PyQt6.QtCore import QEvent, QObject, pyqtSignal
+from PyQt6.QtCore import QEvent, QObject, QTimer, pyqtSignal
 
 # 触发重估的窗口事件。ShowToParent/HideToParent 覆盖页面（QStackedWidget
 # 换页）显隐；WindowStateChange 覆盖最小化/还原（此时子 widget 不发 Hide）。
@@ -49,6 +49,12 @@ class BackgroundThrottle(QObject):
     def __init__(self, app, parent=None):
         super().__init__(parent)
         self._app = app
+        # A page change sends Show/Hide for every descendant. Re-evaluate
+        # once after the tree settles instead of scanning every window for
+        # every button. Explicit host overrides remain synchronous.
+        self._visibility_timer = QTimer(self)
+        self._visibility_timer.setSingleShot(True)
+        self._visibility_timer.timeout.connect(self._refresh_visibility)
         app.applicationStateChanged.connect(self._refresh_visibility)
         # 不单独装应用级过滤器：每多一个 Python 过滤器，全应用每个事件都要多
         # 付一次 Python 调用和 event.type() 转换（启动期约 25 万个事件）。
@@ -72,8 +78,8 @@ class BackgroundThrottle(QObject):
 
     def handle(self, obj, event) -> None:
         """React to one of ``_REEVALUATE_EVENTS`` (delivered by the app event hub)."""
-        if obj.isWidgetType():
-            self._refresh_visibility()
+        if obj.isWidgetType() and not self._visibility_timer.isActive():
+            self._visibility_timer.start(0)
 
     def _refresh_visibility(self, *args) -> None:
         # 无条件广播：各消费方按自己的 widget（而非全局可见性）重估，

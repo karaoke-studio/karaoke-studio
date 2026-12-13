@@ -674,7 +674,7 @@ class ExportWorkspaceView(WorkflowLanguageMixin, QWidget):
         outer.setSpacing(10)
 
         # 内容列限制最大宽度并水平居中，宽屏下表单不再拉满整行。
-        column = QWidget()
+        column = QWidget(self)
         column.setObjectName("SrExportColumn")
         themed(column, lambda: "#SrExportColumn { background: transparent; }")
         column.setMaximumWidth(1200)

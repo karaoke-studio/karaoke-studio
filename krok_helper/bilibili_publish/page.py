@@ -288,7 +288,9 @@ PROGRESS_INTERVAL = 0.1  # seconds between upload progress repaints
 
 
 class BilibiliPublishPage(QWidget):
-    def __init__(self, host: PublishHost, parent: QWidget | None = None) -> None:
+    def __init__(
+        self, host: PublishHost, parent: QWidget | None = None, *, defer_layout: bool = False,
+    ) -> None:
         super().__init__(parent)
         apply_qfluent_popup_dwm_patch()
         self._host = host
@@ -348,7 +350,12 @@ class BilibiliPublishPage(QWidget):
         self._watermark_chosen = False
         self._setting_watermark = False
         self._state_generation = 0
-        self._build_ui()
+        if not defer_layout:
+            for _ in self.prepare_layout():
+                pass
+
+    def prepare_layout(self):
+        yield from self._build_ui()
         self._apply_persisted_compose_defaults()
         self._refresh_template_buttons()
         self._set_status("")
@@ -495,7 +502,7 @@ class BilibiliPublishPage(QWidget):
 
     # -- ui ------------------------------------------------------------------
 
-    def _build_ui(self) -> None:
+    def _build_ui(self):
         shell = QVBoxLayout(self)
         shell.setContentsMargins(20, 14, 20, 16)
         shell.setSpacing(12)
@@ -516,10 +523,13 @@ class BilibiliPublishPage(QWidget):
         shell.addLayout(top)
 
         self.stack = QStackedWidget(self)
-        self.compose_page = self._build_compose_page()
-        self.manage_page = self._build_manage_page()
+        yield
+        self.compose_page = yield from self._build_compose_page()
         self.stack.addWidget(self.compose_page)
+        yield
+        self.manage_page = self._build_manage_page()
         self.stack.addWidget(self.manage_page)
+        yield
         self.collections_panel = CollectionsPanel(self)
         self.collections_panel.collectionsChanged.connect(self._on_collections_changed)
         self.collections_panel.editArchiveRequested.connect(self._edit_archive)
@@ -560,8 +570,8 @@ class BilibiliPublishPage(QWidget):
         layout.addWidget(self.refresh_account_button, 0, Qt.AlignmentFlag.AlignVCenter)
         return chip
 
-    def _build_compose_page(self) -> QWidget:
-        page = QWidget()
+    def _build_compose_page(self):
+        page = QWidget(self.stack)
         outer = QVBoxLayout(page)
         outer.setContentsMargins(0, 0, 0, 0)
         outer.setSpacing(12)
@@ -579,15 +589,20 @@ class BilibiliPublishPage(QWidget):
         columns.addLayout(left, 5)
         columns.addLayout(right, 6)
 
+        # Attach the scroll body before populating the cards. Reparenting a
+        # complete form would repolish every Fluent input in a single turn.
+        self._compose_scroll = _transparent_scroll(body)
+        outer.addWidget(self._compose_scroll, 1)
         left.addWidget(self._build_videos_card())
         left.addWidget(self._build_cover_card())
         left.addStretch(1)
+        yield
         right.addWidget(self._build_info_card())
+        yield
         right.addWidget(self._build_desc_card())
         right.addWidget(self._build_settings_card())
         right.addStretch(1)
-        self._compose_scroll = _transparent_scroll(body)
-        outer.addWidget(self._compose_scroll, 1)
+        yield
         outer.addWidget(self._build_action_bar())
 
         detach_fluent(self.title_counter, self.desc_counter, self.account_status)

@@ -617,8 +617,7 @@ class _FilterableFontMenu(ComboBoxMenu):
         self._search.textChanged.connect(self._apply_filter)
         # 聚焦定时器只在构造时建一个：菜单会跨打开缓存复用，exec 里现建
         # 会给 search 堆一堆用完即弃的 QTimer 子对象。
-        # 定时器挂在 search 之下：菜单先关再触发时定时器随其销毁，回调不会
-        # 摸到已删除的 C++ 对象（PyQt6 没有 QPointer 可用）。
+        # 缓存的菜单关闭时只隐藏，不销毁。hideEvent 必须取消尚未执行的聚焦。
         self._focus_timer = QTimer(self._search)
         self._focus_timer.setSingleShot(True)
         self._focus_timer.timeout.connect(self._focus_search)
@@ -754,6 +753,7 @@ class _FilterableFontMenu(ComboBoxMenu):
         return super().eventFilter(obj, event)
 
     def hideEvent(self, event) -> None:  # noqa: N802 - Qt API
+        self._focus_timer.stop()
         app = QApplication.instance()
         if app is not None:
             app.removeEventFilter(self)
@@ -780,6 +780,8 @@ class _FilterableFontMenu(ComboBoxMenu):
 
     def _focus_search(self) -> None:
         """Re-pin the filter box once layout settles, then take keyboard focus."""
+        if not self.isVisible():
+            return
         self._place_search()
         # Tool 窗口必须先成为活动窗口，IME 才会挂到筛选框上；只 setFocus
         # 不足以激活输入法。
@@ -890,10 +892,7 @@ class WheelFocusedFontComboBox(WheelFocusedComboBox):
     #: 弹层条目数达到该值才启用筛选框，避免短列表出现无意义的输入框。
     filter_min_items = 12
 
-    #: 后台预热的起始延迟与相邻字体槽之间的错峰间隔（毫秒）。
-    _FONT_MENU_WARMUP_BASE_MS = 500
-    _FONT_MENU_WARMUP_STAGGER_MS = 150
-    _font_menu_warmup_index = 0
+    _FONT_MENU_BATCH_SIZE = 80
 
     def __init__(
         self,
@@ -916,6 +915,10 @@ class WheelFocusedFontComboBox(WheelFocusedComboBox):
         # 长目录筛选菜单跨打开复用（每次重建 500+ 条目要花约 200ms，
         # 是打开瞬间卡顿的主因）；短目录仍走上游的一次性菜单。
         self._cached_font_menu: Optional[_FilterableFontMenu] = None
+        self._menu_catalog_size = 0
+        self._warmup_timer = QTimer(self)
+        self._warmup_timer.setSingleShot(True)
+        self._warmup_timer.timeout.connect(self._warm_up_font_menu)
         self.addItems(tuple(font_families_provider()))
         from PyQt6.QtGui import QGuiApplication
         application = QGuiApplication.instance()
@@ -924,7 +927,6 @@ class WheelFocusedFontComboBox(WheelFocusedComboBox):
         self.currentIndexChanged.connect(self._on_font_index_changed)
         if self.count() >= self.filter_min_items:
             bind(self.setToolTip, "展开后可在顶部输入框输入关键字筛选字体")
-            self._schedule_font_menu_warmup()
 
     def _on_font_index_changed(self, index: int) -> None:
         if index >= 0:
@@ -1034,34 +1036,35 @@ class WheelFocusedFontComboBox(WheelFocusedComboBox):
         if self.count() < self.filter_min_items:
             return super()._createComboMenu()
         cached = self._cached_font_menu
-        # menuActions() 还包含空提示行（addWidget 也进 _actions），要多算一行
-        if (
-            cached is not None
-            and len(cached.menuActions()) == len(self.items) + cached._FIRST_ITEM_ROW
-        ):
+        # A click during warmup reuses the rows already created.
+        if cached is not None and self._menu_catalog_size == len(self.items):
             return cached
         if cached is not None:
             # 条目数对不上（理论上构造完成后不会发生）：旧菜单整只换新
             cached.deleteLater()
+        self._menu_catalog_size = len(self.items)
         self._cached_font_menu = _FilterableFontMenu(self)
         return self._cached_font_menu
 
-    def _ensure_menu_populated(self, menu) -> None:
+    def _ensure_menu_populated(self, menu, batch_size=None) -> None:
         """Populate ``menu`` with the catalog rows unless it already has them."""
         row_offset = (
             menu._FIRST_ITEM_ROW if isinstance(menu, _FilterableFontMenu) else 0
         )
-        if len(menu.menuActions()) == len(self.items) + row_offset:
+        start = len(menu.menuActions()) - row_offset
+        if start == len(self.items):
             return
+        end = start + batch_size if batch_size is not None else len(self.items)
+        items = self.items[start:end]
         actions = [
             QAction(
                 item.icon,
                 item.text,
                 triggered=lambda _checked, index=i: self._onItemClicked(index),
             )
-            for i, item in enumerate(self.items)
+            for i, item in enumerate(items, start)
         ]
-        for action, item in zip(actions, self.items):
+        for action, item in zip(actions, items):
             action.setEnabled(item.isEnabled)
         if isinstance(menu, _FilterableFontMenu):
             menu.add_font_actions(actions)
@@ -1069,26 +1072,22 @@ class WheelFocusedFontComboBox(WheelFocusedComboBox):
             for action in actions:
                 menu.addAction(action)
 
-    def _schedule_font_menu_warmup(self) -> None:
-        """后台预热缓存菜单，让第一次点开也不用现建 500+ 条目。
+    def showEvent(self, event) -> None:
+        super().showEvent(event)
+        if self.count() >= self.filter_min_items:
+            self._warmup_timer.start(500)
 
-        定时器挂在本控件之下（控件销毁即取消）；多个字体槽错峰预热，
-        避免同时各花几十 ms 把界面卡一下。
-        """
-        delay_ms = self._FONT_MENU_WARMUP_BASE_MS + (
-            type(self)._font_menu_warmup_index * self._FONT_MENU_WARMUP_STAGGER_MS
-        )
-        type(self)._font_menu_warmup_index += 1
-        timer = QTimer(self)
-        timer.setSingleShot(True)
-        timer.timeout.connect(self._warm_up_font_menu)
-        timer.start(delay_ms)
+    def hideEvent(self, event) -> None:
+        self._warmup_timer.stop()
+        super().hideEvent(event)
 
     def _warm_up_font_menu(self) -> None:
-        if self._cached_font_menu is not None:
-            return  # 用户已抢先点开过，菜单已在缓存里
+        """Only visible slots warm up, one small batch per event loop turn."""
         menu = self._createComboMenu()
-        self._ensure_menu_populated(menu)
+        if isinstance(menu, _FilterableFontMenu):
+            self._ensure_menu_populated(menu, self._FONT_MENU_BATCH_SIZE)
+            if len(menu.menuActions()) < len(self.items) + menu._FIRST_ITEM_ROW:
+                self._warmup_timer.start(32)
 
     def _showComboMenu(self) -> None:  # noqa: N802 - qfluentwidgets hook
         """Open the popup, offsetting the default action past the filter rows."""
@@ -1097,6 +1096,7 @@ class WheelFocusedFontComboBox(WheelFocusedComboBox):
             return
         if not self.items:
             return
+        self._warmup_timer.stop()
         menu = self._createComboMenu()
         self._ensure_menu_populated(menu)
 

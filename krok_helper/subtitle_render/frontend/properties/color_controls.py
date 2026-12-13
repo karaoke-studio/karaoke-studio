@@ -1167,7 +1167,10 @@ class _ColorDialog(FramelessDialog):
         if event.type() == QEvent.Type.LanguageChange:
             refresh_bound_text(self)
 
-    def __init__(self, current: QColor, parent: Optional[QWidget] = None, *, rgb_only: bool = False) -> None:
+    def __init__(
+        self, current: QColor, parent: Optional[QWidget] = None, *,
+        rgb_only: bool = False, prewarm: bool = False,
+    ) -> None:
         super().__init__(parent)
         self.setTitleBar(FluentTitleBar(self))
         self.titleBar.setFixedHeight(36)
@@ -1343,7 +1346,7 @@ class _ColorDialog(FramelessDialog):
         footer.addWidget(self._ok_button)
         root.addLayout(footer)
         themed(self, self._theme_stylesheet)
-        self.set_initial_color(current, rgb_only=rgb_only)
+        self.set_initial_color(current, rgb_only=rgb_only, snapshot={} if prewarm else None)
         available = self.screen().availableGeometry().height() if self.screen() else 800
         self.resize(760, min(640, max(480, available - 60)))
 
@@ -1400,7 +1403,9 @@ class _ColorDialog(FramelessDialog):
         return (ColorSelection(self._selected, self._selected_value) if self._selected_value is not None
                 and self._selected_value.startswith('linear(') else QColor(self._selected))
 
-    def set_initial_color(self, color: QColor, *, rgb_only: bool = False) -> None:
+    def set_initial_color(
+        self, color: QColor, *, rgb_only: bool = False, snapshot: dict | None = None,
+    ) -> None:
         self._rgb_only = rgb_only
         self._pro_channels.set_rgb_only(rgb_only)
         if rgb_only:
@@ -1411,11 +1416,12 @@ class _ColorDialog(FramelessDialog):
             self._hex_edit.setPlaceholderText("#RRGGBB / #AARRGGBB")
             bind(self._hex_edit.setToolTip, "支持 RGB / ARGB 色号；8 位格式的前两位为 Alpha")
             bind(self._hex_hint.setText, "请输入有效色号：#RRGGBB 或 #AARRGGBB")
-        try:
-            snapshot = self._picker_settings.load()
-        except Exception:
-            logging.getLogger(__name__).warning("读取调色器设置失败", exc_info=True)
-            snapshot = {}
+        if snapshot is None:
+            try:
+                snapshot = self._picker_settings.load()
+            except Exception:
+                logging.getLogger(__name__).warning("读取调色器设置失败", exc_info=True)
+                snapshot = {}
         self._restore_picker_mode(snapshot)
         self._restore_detail_mode(snapshot)
         self._restore_numeric_mode(snapshot)
@@ -1879,7 +1885,7 @@ def prewarm_color_dialog() -> None:
     global _shared_color_dialog
     if _alive_color_dialog() is not None:
         return
-    dialog = _ColorDialog(QColor("#FFFFFF"))
+    dialog = _ColorDialog(QColor("#FFFFFF"), prewarm=True)
     # sizeHint() forces the internal layout pass so the later exec() only
     # needs to show the already-built widget tree.
     dialog.sizeHint()

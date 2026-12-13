@@ -394,7 +394,7 @@ def test_krok_helper_settings_bridge_injects_current_host_ffmpeg_and_proxy(monke
     }
 
 
-def test_krok_helper_settings_bridge_protects_host_values_when_sug_saves(monkeypatch):
+def test_krok_helper_settings_bridge_protects_host_values_when_sug_saves(monkeypatch, tmp_path):
     from krok_helper import gui_qt
     from krok_helper.gui_qt import KrokHelperSettingsBridge
 
@@ -403,9 +403,9 @@ def test_krok_helper_settings_bridge_protects_host_values_when_sug_saves(monkeyp
         updater={"proxy": {"mode": "off", "manual_url": ""}},
     )
     latest = HostSettings(lyrics_timing={"audio": {"default_volume": 80}})
-    saved = []
-    monkeypatch.setattr(gui_qt, "load_app_settings", lambda: latest)
-    monkeypatch.setattr(gui_qt, "save_app_settings", lambda settings, **_kwargs: saved.append(settings))
+    monkeypatch.setenv("KARAOKE_STUDIO_SETTINGS_DIR", str(tmp_path))
+    latest.subtitle_render = {"presets": ["untouched"]}
+    save_app_settings(latest)
     monkeypatch.setattr(gui_qt, "find_tool", lambda _name, _directory: "D:/new/ffmpeg/ffmpeg.exe")
 
     KrokHelperSettingsBridge(host, lambda: None).save(
@@ -421,7 +421,10 @@ def test_krok_helper_settings_bridge_protects_host_values_when_sug_saves(monkeyp
         }
     )
 
-    config = saved[-1].lyrics_timing
+    saved = load_app_settings()
+    assert saved.subtitle_render == latest.subtitle_render
+    config = saved.lyrics_timing
+    assert host.lyrics_timing == config
     assert config["audio"]["default_volume"] == 66
     assert config["tools"]["ffmpeg_path"] == "D:/new/ffmpeg/ffmpeg.exe"
     assert config["updater"]["proxy"] == {"mode": "off", "manual_url": ""}
@@ -475,3 +478,46 @@ def test_reload_lyrics_timing_settings_falls_back_when_page_is_unavailable():
     host = SimpleNamespace(lyrics_timing_page=None)
 
     assert gui_qt.KrokHelperQtApp._reload_lyrics_timing_settings(host) is False
+
+
+def test_timing_namespaces_are_isolated_and_follow_external_replacement(monkeypatch, tmp_path):
+    from krok_helper.gui_qt import KrokHelperSettingsBridge
+    from krok_helper import settings
+
+    monkeypatch.setenv("KARAOKE_STUDIO_SETTINGS_DIR", str(tmp_path))
+    host = HostSettings()
+    bridge = KrokHelperSettingsBridge(host, lambda: None)
+    path = save_app_settings(host)
+    original = json.loads(path.read_text(encoding="utf8"))
+    # Noncanonical external JSON can even have a nested name at column 3.
+    raw = '{"other": {\n  "lyrics_timing": {"wrong": true}}, "lyrics_timing":{"real":1}}'
+    path.write_text(raw, encoding="utf8")
+    assert load_app_settings().lyrics_timing == {"real": 1}
+    config = settings.read_app_settings_namespace("lyrics_timing")
+    config.clear()
+    assert settings.read_app_settings_namespace("lyrics_timing") == {"real": 1}
+    bridge.save_extra("singers", [{"name": "A"}])
+    assert json.loads(path.read_text(encoding="utf8"))["other"] == {"lyrics_timing": {"wrong": True}}
+    save_app_settings(host)
+    before = json.loads(path.read_text(encoding="utf8"))
+    with monkeypatch.context() as patch:
+        patch.setattr(settings, "_read_raw_settings", lambda: pytest.fail("unrelated JSON parsed"))
+        for name, value in (
+            ("dictionary", [{"word": "猫", "reading": "ねこ"}]),
+            ("singers", [{"name": 'A\n  "lyrics_timing": {"not": "a key"}'}]),
+            ("network", {"a": ["b"]}),
+        ):
+            bridge.save_extra(name, value)
+            restored = bridge.load_extra(name, None)
+            assert restored == value
+            restored.clear()
+            assert bridge.load_extra(name, None) == value
+            before[bridge._EXTRA_FIELDS[name]] = value
+        bridge.save_partial({"audio.volume": 25})
+    actual = json.loads(path.read_text(encoding="utf8"))
+    assert actual.pop("lyrics_timing")["audio"]["volume"] == 25
+    before.pop("lyrics_timing")
+    assert actual == before
+    original["lyrics_timing"] = {"external": True}
+    path.write_text(json.dumps(original), encoding="utf8")
+    assert settings.read_app_settings_namespace("lyrics_timing") == {"external": True}

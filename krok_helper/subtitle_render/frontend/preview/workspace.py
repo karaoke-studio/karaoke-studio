@@ -117,7 +117,11 @@ class PreviewWorkspaceView(QWidget):
         self._add_background_empty_actions(video_settings_panel)
         workspace.addWidget(video_settings_panel)
         yield
-        property_panel = PropertyPanel(video_settings_panel.content_parent(), defer_pages=True)
+        # Build directly against the restored style. Otherwise every title,
+        # role and font control is populated twice during the first visit.
+        property_panel = PropertyPanel(
+            video_settings_panel.content_parent(), defer_pages=True, initial_style=style,
+        )
         video_settings_panel.set_content(property_panel)
         yield
         yield from property_panel.prepare_pages()
@@ -145,7 +149,6 @@ class PreviewWorkspaceView(QWidget):
         property_panel.set_navigation_actions(
             [layout_issues_button, show_preview_button]
         )
-        property_panel.set_style(style)
         property_panel.set_preset_schemes(dict(style_presets))
         property_panel.set_output_size(output_width, output_height)
 

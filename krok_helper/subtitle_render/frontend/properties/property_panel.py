@@ -123,6 +123,7 @@ from krok_helper.subtitle_render.frontend.dialogs.fluent_dialogs import (
 from krok_helper.subtitle_render.frontend.properties.pages.registry import (
     PROPERTY_PAGE_SPECS,
     build_property_pages,
+    finish_construction,
     iter_property_pages,
     property_page_index,
 )
@@ -991,6 +992,7 @@ class PropertyPanel(QWidget):
         super().__init__(parent)
         self._appearance_only = appearance_only
         self._defer_pages = defer_pages
+        self._section_parent = None
         self._style = (
             resolve_lit_bpm_timing(replace(initial_style))
             if initial_style is not None else Style()
@@ -1073,6 +1075,7 @@ class PropertyPanel(QWidget):
         )
         self._rolls_page_builder = RollsPropertyPageBuilder(
             self,
+            section_factory=self._new_section,
             color_button_factory=ColorButton,
         )
         # 前黑/后黑控件容器（builder 填充；set_rolls_state 回填）。
@@ -1095,19 +1098,20 @@ class PropertyPanel(QWidget):
         self._roll_self_transition_combos: dict[str, object] = {}
         self._effects_page_builder = EffectsPropertyPageBuilder(
             self,
+            section_factory=self._new_section,
             spin_factory=_spin,
         )
         self._layout_page_builder = LayoutPropertyPageBuilder(
             self,
             spin_factory=_spin,
-            plain_card_factory=_plain_card,
+            plain_card_factory=lambda: _plain_card(self._section_parent),
             glyph_segment_factory=_GlyphSegment,
             layout_schematic_factory=_LayoutSchematic,
             schematic_board_factory=_SchematicBoard,
         )
         self._role_page_builder = RolePropertyPageBuilder(
             self,
-            plain_card_factory=_plain_card,
+            plain_card_factory=lambda: _plain_card(self._section_parent),
             role_header_factory=_ResponsiveRoleHeader,
             font_preview_factory=lambda parent: _FontPreviewWidget(
                 parent, compact=True
@@ -1144,7 +1148,8 @@ class PropertyPanel(QWidget):
         self._color_edit_style_snapshot: Optional[Style] = None
         self._screen_color_picker: Optional[ScreenColorPicker] = None
         # 面板创建时后台建好共享取色对话框，首次点击不再付构建成本。
-        prewarm_color_dialog()
+        if not defer_pages:
+            prewarm_color_dialog()
         self._n3_template_target_height = 1080
         self._n3_template_lyrics_dir: Optional[Path] = None
 
@@ -1218,10 +1223,19 @@ class PropertyPanel(QWidget):
             ))
 
     def _new_scroll_page(self):
-        return _scroll_page(self._stack)
+        # Each builder finishes one page before starting the next. Give its
+        # cards their final parent before adding hundreds of styled children.
+        scroll, layout = _scroll_page(self._stack)
+        self._section_parent = scroll.widget()
+        return scroll, layout
+
+    def _new_section(self, title, *, switch=False):
+        return _section(title, switch=switch, parent=self._section_parent)
 
     def prepare_pages(self):
         """Construct a hidden panel on the GUI thread, a section at a time."""
+        prewarm_color_dialog()
+        yield
         pages = yield from iter_property_pages(
             self, scroll_page_factory=self._new_scroll_page,
             section_pair_factory=_section_pair,
@@ -1230,6 +1244,7 @@ class PropertyPanel(QWidget):
 
     def _install_pages(self, pages) -> None:
         self._defer_pages = False
+        self._section_parent = None
         for page, (route_key, label) in zip(pages, self._PAGE_SPECS):
             self._add_navigation_page(page, route_key, label)
         # 导航随特效页显示，直接借用卡片标题行的空白区域。
@@ -3734,10 +3749,14 @@ class PropertyPanel(QWidget):
 
     # ---------------------------------------------------- 标题（多条目卡片列表）
 
-    def _make_title_page(self) -> QWidget:
-        page = self._title_page_builder.make_page()
-        self._rebuild_title_cards()
-        return page
+    def _make_title_page(self) -> QWidget | Generator[None, None, QWidget]:
+        page = self._title_page_builder.make_page(self._section_parent)
+
+        def steps():
+            yield from self._title_card_steps()
+            return page
+
+        return steps() if self._defer_pages else finish_construction(steps())
 
     def _title_card(self, index: int) -> Optional[TitleCard]:
         if 0 <= index < len(self._title_cards):
@@ -4121,6 +4140,9 @@ class PropertyPanel(QWidget):
             self._sync_title_time_source(card)
 
     def _rebuild_title_cards(self) -> None:
+        finish_construction(self._title_card_steps())
+
+    def _title_card_steps(self):
         builder = self._title_page_builder
         if builder.cards_layout is None:
             return
@@ -4137,12 +4159,17 @@ class PropertyPanel(QWidget):
             card.section.deleteLater()
         self._title_cards = []
         for index, overlay in enumerate(self._style.title_overlays):
+            timing = resolve_title_timing(self._style, overlay)
             card = TitleCard(
                 self,
                 index,
-                resolve_title_timing(self._style, overlay),
+                timing,
                 timecode_factory=builder.timecode_factory,
+                parent=builder.cards_layout.parentWidget(),
+                incremental=True,
             )
+            yield
+            yield from card.prepare_controls(timing)
             name = overlay.name or f"标题 {index + 1}"
             if name in expanded_by_name and not expanded_by_name[name]:
                 card.section.set_expanded(False)
@@ -4151,6 +4178,7 @@ class PropertyPanel(QWidget):
             self._sync_title_time_source(card)
             self._title_cards.append(card)
             builder.cards_layout.addWidget(card.section)
+            yield
         if builder.empty_label is not None:
             builder.empty_label.setVisible(not self._style.title_overlays)
 
@@ -8002,7 +8030,7 @@ def _scroll_page(parent=None) -> tuple[FluentScrollArea, QVBoxLayout]:
     scroll.setWidgetResizable(True)
     scroll.setFrameShape(FluentScrollArea.Shape.NoFrame)
     scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-    page = QWidget()
+    page = QWidget(scroll.viewport())
     page.setObjectName("SubtitlePropertyPage")
     page.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
     themed(page, lambda: "#SubtitlePropertyPage { background: transparent; }")

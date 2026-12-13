@@ -104,7 +104,8 @@ def _build_effects_page(host: Any, scroll_page: Callable, _section_pair: Callabl
 
 def _build_title_page(host: Any, scroll_page: Callable, _section_pair: Callable) -> Any:
     scroll, layout = scroll_page()
-    layout.addWidget(host._make_title_page())
+    title = yield from section_steps(host._make_title_page())
+    layout.addWidget(title)
     layout.addStretch(1)
     yield
     return scroll

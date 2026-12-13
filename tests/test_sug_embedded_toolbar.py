@@ -34,6 +34,10 @@ def _exercise_toolbar():
     new_project = QSignalSpy(toolbar.new_project_clicked)
     fulltext = QSignalSpy(toolbar.open_fulltext_clicked)
     offsets = QSignalSpy(toolbar.offset_changed)
+    file_menu = toolbar.btn_load.menu()
+    first_action = file_menu.actions()[0]
+    offset = toolbar.edit_offset
+    toolbar.set_recent_projects(["song.sug"])
     window.show()
     try:
         for language, draft in (("en_US", "-432"), ("ja_JP", ""), ("zh_CN", "75")):
@@ -41,7 +45,16 @@ def _exercise_toolbar():
             apply_language(language)
             for _ in range(5):
                 app.processEvents()
-            assert toolbar.edit_offset.text() == draft
+            assert toolbar.edit_offset is offset
+            assert offset.text() == draft
+            assert toolbar.btn_load.menu() is file_menu
+            assert file_menu.actions()[0] is first_action
+            assert first_action.text() == toolbar.tr("新建项目")
+            assert file_menu.view.item(0).text().strip() == first_action.text()
+            recent = toolbar._recent_menu
+            assert recent.menuItem.text().strip() == recent.title() == toolbar.tr("最近打开的文件")
+            assert recent.actions()[0].text().startswith("song.sug")
+            assert recent.actions()[-1].text() == toolbar.tr("清除最近打开记录")
             buttons = (toolbar.btn_load, toolbar.btn_edit, toolbar.btn_ruby, toolbar.btn_singer,
                        toolbar.btn_fulltext, toolbar.btn_timestamp, toolbar.btn_ai_timing)
             for width in (1109, 2400, 1109):

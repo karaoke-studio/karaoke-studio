@@ -70,6 +70,42 @@ def values(**changes):
     ), **changes)
 
 
+@pytest.mark.parametrize("cancel", [True, False])
+def test_initial_preferences_only_adopt_detached_data_on_gui_thread(monkeypatch, cancel):
+    from krok_helper.subtitle_render.frontend.main_window import SubtitleRenderWindow
+
+    app = QApplication.instance() or QApplication([])
+    provider = Provider()
+    owner = get_ident()
+    read_threads = []
+    original = provider.backend.load
+
+    def load():
+        read_threads.append(get_ident())
+        return original()
+
+    monkeypatch.setattr(provider.backend, "load", load)
+    steps = SubtitleRenderWindow.prepare_preferences(provider)
+    work = next(steps)
+    prepared = work.result(timeout=15)
+    assert len(read_threads) == 1 and read_threads[0] != owner
+    assert not provider.accepted
+    if cancel:
+        steps.close()
+        assert not provider.accepted
+        return
+    with pytest.raises(StopIteration) as done:
+        next(steps)
+    assert done.value.value is prepared
+    [(thread, host, baseline)] = provider.accepted
+    assert thread is app.thread()
+    host["unknown_future_field"]["keep"] = False
+    assert baseline["unknown_future_field"]["keep"]
+    assert prepared.data["unknown_future_field"]["keep"]
+    assert prepared.snapshots["layout_presets"] == prepared.loaded.layout_presets
+    assert prepared.snapshots["layout_presets"] is not prepared.loaded.layout_presets
+
+
 def test_last_initial_file_directory_survives_unrelated_preference_save(tmp_path):
     directory = str(tmp_path)
     saved = prepare_app_preferences(

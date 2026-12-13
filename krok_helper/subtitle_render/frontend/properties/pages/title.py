@@ -38,9 +38,9 @@ from krok_helper.subtitle_render.frontend.properties.controls.layout import (
     property_section,
 )
 from krok_helper.subtitle_render.frontend.properties.controls.widgets import (
-    CollapsibleSection,
     subgroup_label,
 )
+from .registry import finish_construction
 from ..text import add_choice, bind, caption, t
 
 
@@ -146,11 +146,17 @@ class TitleCard:
         overlay: TitleOverlay,
         *,
         timecode_factory: Callable[[int, int], TimecodeEdit],
+        parent: Optional[QWidget] = None,
+        incremental: bool = False,
     ) -> None:
         self._host = host
         self.index = index
+        self._timecode_factory = timecode_factory
         name = overlay.name or f"标题 {index + 1}"
-        section, content = _card_section(t("{name}", name=overlay.name) if overlay.name else t("标题 {number}", number=index + 1))
+        section, content = property_section(
+            t("{name}", name=overlay.name) if overlay.name else t("标题 {number}", number=index + 1),
+            switch=True, parent=parent,
+        )
         self.section = section
 
         # 头部只保留：折叠标题（动态显示条目名）+ 启用开关 + 删除按钮。
@@ -221,9 +227,18 @@ class TitleCard:
         )
         text_row_layout.addWidget(self.tags_button, 0, Qt.AlignmentFlag.AlignTop)
 
-        info_layout.addWidget(property_field("标题文字", text_row))
+        info_layout.addWidget(property_field("标题文字", text_row, parent=info_section))
         content.addWidget(info_section)
 
+        if not incremental:
+            finish_construction(self.prepare_controls(overlay))
+
+    def prepare_controls(self, overlay: TitleOverlay):
+        """Finish a hidden card in groups before adding it to the panel."""
+        host, index = self._host, self.index
+        section = self.section
+        content = section.content_layout
+        timecode_factory = self._timecode_factory
         # ---- 外观（三个控件同一行）----
         style_section, style_layout = inline_property_section("外观", section)
         grid = ResponsiveFieldGrid(style_section, min_column_width=170, max_columns=3)
@@ -255,9 +270,10 @@ class TitleCard:
         style_layout.addWidget(grid)
         content.addWidget(style_section)
 
+        yield
         # ---- 显示时段 ----
         time_section, time_layout = inline_property_section("显示时段", section)
-        self.mode_combo = WheelFocusedComboBox(section)
+        self.mode_combo = WheelFocusedComboBox(time_section)
         compact_property_control(self.mode_combo)
         for label, value in _TITLE_MODE_OPTIONS:
             add_choice(self.mode_combo, label, value)
@@ -269,7 +285,7 @@ class TitleCard:
         timing_grid = ResponsiveFieldGrid(time_section, min_column_width=160, max_columns=2)
 
         # 时间跟随：选中其他标题后显示范围与各段时间取自该标题（只读回显）。
-        self.time_source_combo = WheelFocusedComboBox(section)
+        self.time_source_combo = WheelFocusedComboBox(time_section)
         compact_property_control(self.time_source_combo)
         add_choice(self.time_source_combo, "独立", None)
         bind(self.time_source_combo.setToolTip, "让本标题与所选标题同时入场、同时退场；入场/退场效果仍各自选择。")
@@ -309,15 +325,16 @@ class TitleCard:
             editor.setRange(0, 10000)
             editor.setSuffix(" ms")
             editor.valueChanged.connect(lambda ms: host._update_title(index, **{field: ms}))
-            row = property_field(label, editor)
+            row = property_field(label, editor, parent=time_section)
             time_layout.addWidget(row)
             return editor, row
 
         self.empty_entry_duration, self.empty_entry_field = empty_window_duration("片头聚合时长", "fade_in_ms")
         self.empty_crystal_duration, self.empty_crystal_field = empty_window_duration("片尾碎裂时长", "fade_out_ms")
 
+        yield
         self.head_row, self.head_row_label, self.head_edits = _build_head_tail_row(
-            section,
+            time_section,
             host,
             index,
             timecode_factory,
@@ -331,8 +348,9 @@ class TitleCard:
         )
         time_layout.addWidget(self.head_row)
 
+        yield
         self.tail_row, self.tail_row_label, self.tail_edits = _build_head_tail_row(
-            section,
+            time_section,
             host,
             index,
             timecode_factory,
@@ -346,13 +364,13 @@ class TitleCard:
         )
         time_layout.addWidget(self.tail_row)
 
-        self.windows_container = QWidget(section)
+        self.windows_container = QWidget(time_section)
         self.windows_layout = QVBoxLayout(self.windows_container)
         self.windows_layout.setContentsMargins(0, 0, 0, 0)
         self.windows_layout.setSpacing(8)
         time_layout.addWidget(self.windows_container)
 
-        self.add_window_button = caption(FluentPushButton("＋ 添加时间段", section))
+        self.add_window_button = caption(FluentPushButton("＋ 添加时间段", time_section))
         self.add_window_button.setMinimumHeight(30)
         bind(self.add_window_button.setToolTip, "为「自定义」模式增加一个显示时间段。")
         self.add_window_button.clicked.connect(
@@ -588,8 +606,8 @@ class TitlePropertyPageBuilder:
     def timecode_factory(self) -> Callable[[int, int], TimecodeEdit]:
         return self._timecode_factory
 
-    def make_page(self) -> QWidget:
-        page = QWidget()
+    def make_page(self, parent: Optional[QWidget] = None) -> QWidget:
+        page = QWidget(parent)
         layout = QVBoxLayout(page)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(10)
@@ -613,10 +631,6 @@ class TitlePropertyPageBuilder:
 
         layout.addStretch(1)
         return page
-
-
-def _card_section(name: str) -> tuple[CollapsibleSection, QVBoxLayout]:
-    return property_section(name, switch=True)
 
 
 def _build_head_tail_row(

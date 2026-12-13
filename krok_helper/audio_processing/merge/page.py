@@ -682,6 +682,8 @@ class MergePage(QWidget):
         settings,
         save_settings,
         parent: QWidget | None = None,
+        *,
+        defer_layout: bool = False,
     ) -> None:
         super().__init__(parent)
         self._host = host
@@ -714,7 +716,12 @@ class MergePage(QWidget):
         # 上次会话崩溃/强退可能留下整体预览临时文件，构造时顺手清掉。
         purge_stale_preview_files()
 
-        self._build_ui()
+        if not defer_layout:
+            for _ in self.prepare_layout():
+                pass
+
+    def prepare_layout(self):
+        yield from self._build_ui()
         self._restore_settings()
 
     def retranslate_ui(self) -> None:
@@ -729,7 +736,7 @@ class MergePage(QWidget):
 
     # ── UI 组装 ────────────────────────────────────────────────
 
-    def _build_ui(self) -> None:
+    def _build_ui(self):
         root = QVBoxLayout(self)
         root.setContentsMargins(0, 0, 0, 0)
         scroll = FluentScrollArea(self)
@@ -738,7 +745,7 @@ class MergePage(QWidget):
         scroll.enableTransparentBackground()
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
 
-        content = QWidget(scroll)
+        content = QWidget(scroll.viewport())
         layout = QVBoxLayout(content)
         layout.setContentsMargins(2, 2, 10, 8)
         layout.setSpacing(12)
@@ -752,9 +759,11 @@ class MergePage(QWidget):
         self._merge_button = self._output_card.merge_button
         self._merge_button.clicked.connect(self._on_merge_clicked)
         layout.addWidget(self._materials_grid)
-
+        yield
         layout.addWidget(self._build_timeline_card())
+        yield
         layout.addWidget(self._build_settings_card())
+        yield
         layout.addWidget(self._build_action_card())
         layout.addStretch(1)
 

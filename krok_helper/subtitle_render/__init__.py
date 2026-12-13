@@ -61,7 +61,7 @@ def create_embedded_subtitle_render(
     )
 
 
-def prepare_embedded_subtitle_render(parent, settings_provider, workflow_context):
+def prepare_embedded_subtitle_render(parent, settings_provider, workflow_context, *, background=False):
     """Build the page in resumable GUI-thread steps. Closing the iterator cancels it."""
     # The window imports the source readers, Skia layout and all controls.
     # Split the independent import trees across event-loop turns as well.
@@ -71,11 +71,20 @@ def prepare_embedded_subtitle_render(parent, settings_provider, workflow_context
     yield
     from krok_helper.subtitle_render.frontend.properties import property_panel  # noqa: F401
     yield
+    from krok_helper.subtitle_render.engine.export import render_job  # noqa: F401
+    yield
+    from krok_helper.subtitle_render.frontend.preview import workspace  # noqa: F401
+    yield
+    from krok_helper.subtitle_render.frontend.workflow import export_controller  # noqa: F401
+    yield
     from krok_helper.subtitle_render.frontend.main_window import SubtitleRenderWindow
     yield
+    prepared = None
+    if background:
+        prepared = yield from SubtitleRenderWindow.prepare_preferences(settings_provider)
     page = SubtitleRenderWindow(
         parent=parent, embedded=True, settings_provider=settings_provider,
-        workflow_context=workflow_context, defer_layout=True,
+        workflow_context=workflow_context, defer_layout=True, prepared_preferences=prepared,
     )
     try:
         yield

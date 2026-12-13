@@ -5,6 +5,7 @@ import logging
 import time
 from collections import deque
 from collections.abc import Callable, Generator
+from concurrent.futures import Future
 
 from PyQt6.QtCore import QEvent, QObject, QTimer, Qt
 from PyQt6.QtWidgets import QApplication
@@ -19,13 +20,15 @@ class WorkflowLoader(QObject):
     navigation click. No nested event loop runs inside a page constructor.
     """
 
-    def __init__(self, host, builders: dict[str, Callable[[], Generator[None, None, None]]]):
+    def __init__(self, host, builders: dict[str, Callable[[], Generator[Future | None, None, None]]]):
         super().__init__(host)
         self.host = host
         self.builders = builders
         self.steps = {}
+        self.waiting: dict[str, Future] = {}
         self.failed = set()
         self.pending = deque()
+        self._idle_controls = {}
         self.target = None
         self.closed = False
         self.running = False
@@ -43,9 +46,18 @@ class WorkflowLoader(QObject):
     def _input(self, obj, event):
         self.last_input = time.monotonic()
 
+    def note_navigation(self):
+        # Construction itself may have consumed the entire idle interval.
+        self.last_input = time.monotonic()
+
     def start(self):
         if not self.closed and not self.timer.isActive():
             self.timer.start(400)
+
+    def prepare_controls_when_idle(self, module, steps):
+        """Warm optional controls without delaying installation or a handoff."""
+        self._idle_controls[module] = steps
+        self.start()
 
     def navigate(self, module):
         self.target = module
@@ -72,7 +84,12 @@ class WorkflowLoader(QObject):
         if module not in self.steps:
             self.steps[module] = self.builders[module]()
         try:
-            next(self.steps[module])
+            # Synchronous ensure() resumes directly and the generator joins
+            # its future. Timer-driven navigation never waits on a worker.
+            self.waiting.pop(module, None)
+            work = next(self.steps[module])
+            if work is not None:
+                self.waiting[module] = work
         except StopIteration:
             del self.steps[module]
             if module not in self.host.module_pages:
@@ -101,10 +118,17 @@ class WorkflowLoader(QObject):
             return
         module = self.pending[0][0] if self.pending else self.target
         foreground = module is not None
+        controls = None
         if not foreground:
             module = next((key for key in self.builders
                            if key not in self.host.module_pages and key not in self.failed
                            and self.host.workflow_stepper.isStepVisible(key)), None)
+            # Prepare controls for the current editor first. On other pages
+            # finish all visible workflow modules before spending idle time.
+            active = getattr(self.host, "active_module", None)
+            if active in self._idle_controls or (module is None and self._idle_controls):
+                module = active if active in self._idle_controls else next(iter(self._idle_controls))
+                controls = self._idle_controls[module]
             if module is None:
                 return
             if (QApplication.activeModalWidget() or QApplication.activePopupWidget()
@@ -112,8 +136,21 @@ class WorkflowLoader(QObject):
                     or not self.host._can_prewarm(module, time.monotonic() - self.last_input)):
                 self.timer.start(150)
                 return
+        work = self.waiting.get(module)
+        if work is not None and not work.done():
+            self.timer.start(12 if foreground else 50)
+            return
         self.running = True
         try:
+            if controls is not None:
+                try:
+                    next(controls)
+                except StopIteration:
+                    self._idle_controls.pop(module, None)
+                except Exception:
+                    self._idle_controls.pop(module, None)
+                    logging.getLogger(__name__).exception("预加载模块控件失败 %s", module)
+                return
             if not self._advance(module) or self.closed:
                 return
             if self.pending and self.pending[0][0] == module:
@@ -156,9 +193,13 @@ class WorkflowLoader(QObject):
             self._release_steps()
 
     def _release_steps(self):
-        for steps in self.steps.values():
+        for steps in (*self.steps.values(), *self._idle_controls.values()):
             try:
                 steps.close()
             except Exception:
                 logging.getLogger(__name__).exception("释放未加载完成的页面失败")
         self.steps.clear()
+        self._idle_controls.clear()
+        for work in self.waiting.values():
+            work.cancel()
+        self.waiting.clear()

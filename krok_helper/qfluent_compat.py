@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from functools import lru_cache
 from typing import Callable
 
 from PyQt6.QtCore import QEvent, QEventLoop, Qt, QTimer
@@ -133,6 +134,31 @@ class HostFluentMessageDialog(Dialog):
 
     def exec(self) -> int:
         return exec_modeless_dialog(self)
+
+
+def apply_qfluent_stylesheet_cache() -> None:
+    """Reuse template substitutions without caching widgets or their styles."""
+    from qfluentwidgets.common import style_sheet as sheets
+
+    render = getattr(sheets, "renderQss", None)
+    if not callable(render) or getattr(render, "_krok_cached", False):
+        return
+    config = sheets.qconfig
+
+    @lru_cache(maxsize=128)
+    def rendered(qss, dark, accent, families):
+        return render(qss)
+
+    def render_qss(qss):
+        # Include the actual template, including any custom and per-widget
+        # rules. Read live inputs so previews and switches need no invalidation.
+        return rendered(
+            qss, sheets.isDarkTheme(), config.get(config._cfg.themeColor).getHsvF(),
+            tuple(config.get(config.fontFamilies)),
+        )
+
+    render_qss._krok_cached = True
+    sheets.renderQss = render_qss
 
 
 def apply_qfluent_menu_lifetime_patch() -> None:

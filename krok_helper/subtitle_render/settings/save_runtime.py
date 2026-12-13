@@ -180,14 +180,14 @@ class _SaveTask:
 class AppPreferenceSaveRuntime(QObject):
     completed = pyqtSignal(int, object, object, object)
 
-    def __init__(self, store, parent=None):
+    def __init__(self, store, parent=None, *, initial_snapshots=None):
         super().__init__(parent)
         self.store = store
         self.backend = store.background_backend()
         self.revision = 0
         self.running = None
         self.pending = None
-        self._library_snapshots = {}
+        self._library_snapshots = initial_snapshots or {}
         self._processor = (_ProjectionProcess() if getattr(self.backend, 'isolate_projection', False) else None)
 
     def prime_libraries(self, **libraries):

@@ -239,9 +239,11 @@ class EffectsPropertyPageBuilder:
         host: Any,
         *,
         spin_factory: Callable[..., Any] = timing_spin,
+        section_factory: Callable[..., Any] = property_section,
     ) -> None:
         self._host = host
         self._spin_factory = spin_factory
+        self._section_factory = section_factory
 
     def make_volume_section(self, *, incremental: bool = False):
         steps = self._make_volume_section_steps()
@@ -250,7 +252,7 @@ class EffectsPropertyPageBuilder:
     def _make_volume_section_steps(self):
         """Build the line-leading volume-bar module as an independent card."""
         host = self._host
-        section, layout = property_section("音量柱", switch=True)
+        section, layout = self._section_factory("音量柱", switch=True)
         host._volume_section = section
         host._volume_enabled_switch = section.header_switch
         host._volume_enabled_switch.toggled.connect(
@@ -316,6 +318,7 @@ class EffectsPropertyPageBuilder:
         )
         host._volume_role_combo.hide()
         add("配色来源", host._volume_role_combo)
+        yield
         self._add_canvas_spin(
             add,
             "_volume_auto_size_ratio_spin",
@@ -362,6 +365,7 @@ class EffectsPropertyPageBuilder:
         self._add_spin(add, "_volume_flash_duration_spin", "闪烁占比", 0, 100, "volume_flash_duration_ratio", suffix=" %", transform=lambda value: value / 100.0)
         self._add_spin(add, "_volume_transition_ratio_spin", "覆盖过渡", 0, 100, "volume_transition_ratio_pct", suffix=" %")
 
+        yield
         add = group("外观", max_columns=3)
         self._add_spin(add, "_volume_stroke_width_spin", "描边宽度", 0, 40, "volume_stroke_width", suffix=" px")
         self._add_spin(add, "_volume_opacity_spin", "透明度", 0, 100, "volume_opacity_pct", suffix=" %")
@@ -378,7 +382,7 @@ class EffectsPropertyPageBuilder:
 
     def _make_lit_section_steps(self):
         host = self._host
-        section, layout = property_section("指示灯", switch=True)
+        section, layout = self._section_factory("指示灯", switch=True)
         host._lit_section = section
         host._lit_enabled_switch = section.header_switch
         host._lit_enabled_switch.toggled.connect(
@@ -490,6 +494,7 @@ class EffectsPropertyPageBuilder:
         )
         host._lit_role_combo.hide()
         add("配色来源", host._lit_role_combo)
+        yield
         self._add_canvas_spin(
             add,
             "_lit_auto_size_ratio_spin",
@@ -520,6 +525,7 @@ class EffectsPropertyPageBuilder:
             suffix=" px", transform=offset_base,
         )
 
+        yield
         add = group("时序", max_columns=3)
         self._add_spin(add, "_lit_duration_spin", "持续时间", 0, 60_000, "signals_duration_ms", suffix=" ms")
         self._add_spin(add, "_lit_waiting_time_spin", "结束等待", 0, 60_000, "lit_waiting_time_ms", suffix=" ms")
@@ -529,6 +535,7 @@ class EffectsPropertyPageBuilder:
             lambda enabled, bpm: host._update_style(lit_bpm_enabled=enabled, lit_bpm=bpm)
         )
         layout.addWidget(host._lit_bpm_controls)
+        yield
         add = group("外观", max_columns=4)
         self._add_color(add, "_lit_fill_btn", "填充颜色", "lit_fill_color")
         self._add_color(add, "_lit_stroke_btn", "描边颜色", "lit_stroke_color")
@@ -576,8 +583,8 @@ class EffectsPropertyPageBuilder:
     def _make_animation_section_steps(self):
         host = self._host
         # 此处共用一组样式控件；扫字线和粒子设置分别挂到自己的卡片。
-        section, layout = property_section("入退场/唱字动画")
-        host._scanline_section, host._scanline_layout = property_section(
+        section, layout = self._section_factory("入退场/唱字动画")
+        host._scanline_section, host._scanline_layout = self._section_factory(
             "扫字线", switch=True
         )
         host._scanline_enabled_switch = host._scanline_section.header_switch
@@ -586,7 +593,7 @@ class EffectsPropertyPageBuilder:
         host._scanline_enabled_switch.toggled.connect(
             lambda checked: host._update_style(scanline_enabled=checked)
         )
-        host._particle_section, host._particle_layout = property_section("粒子设置")
+        host._particle_section, host._particle_layout = self._section_factory("粒子设置")
         host._entry_anim_combo = self._animation_combo(
             section,
             ENTRY_ANIMATION_OPTIONS,
@@ -1139,6 +1146,7 @@ class EffectsPropertyPageBuilder:
             make_variant_field(host._fx_sing_combo, "sing_fx"),
         )
         layout.addWidget(host._animation_card)
+        yield
         # 粒子设置对象药丸单独成行。
         host._fx_target_row = QWidget(section)
         fx_target_layout = QHBoxLayout(host._fx_target_row)
@@ -1188,7 +1196,7 @@ class EffectsPropertyPageBuilder:
     def make_post_filter_section(self) -> QFrame:
         """画面后期可折叠卡片：作用于文字本体与字内扫字高亮带，绕开行背景与粒子挂件。"""
         host = self._host
-        section, layout = property_section("画面后期", switch=True)
+        section, layout = self._section_factory("画面后期", switch=True)
         host._post_filter_section = section
         host._post_filter_enabled_switch = section.header_switch
 
@@ -1342,7 +1350,7 @@ class EffectsPropertyPageBuilder:
     def _make_line_band_section_steps(self):
         """行背景带卡片：图源 / 端点 / 几何 / 外观四组。"""
         host = self._host
-        section, layout = property_section("行背景带", switch=True)
+        section, layout = self._section_factory("行背景带", switch=True)
         host._line_band_section = section
         host._line_band_enabled_switch = section.header_switch
         host._line_band_enabled_switch.toggled.connect(
@@ -1489,6 +1497,7 @@ class EffectsPropertyPageBuilder:
         # 端点不再单独给数字输入框：直接在预览图上拖把手（用户口径
         # 2026-10-24）。保留属性名占位，同步代码按存在性判断，缺控件也不会崩。
 
+        yield
         add, _geometry_grid = group("几何", max_columns=2)
         for attribute, label, field_name in (
             ("_line_band_pad_top_spin", "上边距", "line_band_pad_top_px"),

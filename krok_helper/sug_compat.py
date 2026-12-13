@@ -53,7 +53,6 @@ class _EmbeddedEditorToolbar(QObject):
         self.toolbar = toolbar
         self.layout = None
         self.rows = ()
-        self.empty_offset = None
         self.refresh = QTimer(self)
         self.refresh.setSingleShot(True)
         self.refresh.timeout.connect(self.update_rows)
@@ -63,11 +62,6 @@ class _EmbeddedEditorToolbar(QObject):
 
     def eventFilter(self, toolbar, event) -> bool:
         kind = event.type()
-        if kind == QEvent.Type.LanguageChange:
-            # SUG restores nonempty offsets on rebuild, but replaces an unfinished
-            # empty edit with "-100". Keep that draft as well.
-            if not toolbar.edit_offset.text():
-                self.empty_offset = toolbar.edit_offset
         if kind in (QEvent.Type.LanguageChange, QEvent.Type.FontChange, QEvent.Type.LayoutRequest,
                     QEvent.Type.Resize, QEvent.Type.Show):
             self.refresh.start(0)
@@ -79,7 +73,6 @@ class _EmbeddedEditorToolbar(QObject):
         if not isinstance(layout, QHBoxLayout):
             return
         if layout is not self.layout:
-            # The pinned toolbar creates a fresh layout on LanguageChange.
             # Keep each original widget, menu, signal connection and tab order.
             rows = (QHBoxLayout(), QHBoxLayout())
             for row in rows:
@@ -96,10 +89,6 @@ class _EmbeddedEditorToolbar(QObject):
             rows[0].setAlignment(Qt.AlignmentFlag.AlignLeft)
             self.rows = rows
             self.layout = layout
-        if self.empty_offset is not None and self.empty_offset is not toolbar.edit_offset:
-            if toolbar.edit_offset.text() == "-100":
-                toolbar.edit_offset.clear()
-            self.empty_offset = None
         first, last = self.rows
         margins = layout.contentsMargins()
         available = toolbar.width() - margins.left() - margins.right()

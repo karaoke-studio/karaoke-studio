@@ -121,3 +121,36 @@ def test_delayed_tooltip_requires_visible_hover_owner_and_expires(qtbot, monkeyp
     monkeypatch.setattr(QApplication, "widgetAt", lambda pos: None)
     enter()
     assert not hover._tooltip.isVisible()
+
+
+def test_stylesheet_cache_tracks_live_theme_fonts_and_accent(qapp, monkeypatch):
+    from PyQt6.QtGui import QColor
+    from qfluentwidgets.common import style_sheet as sheets
+    from krok_helper.qfluent_compat import apply_qfluent_stylesheet_cache
+
+    apply_qfluent_stylesheet_cache()
+    render = sheets.renderQss
+    apply_qfluent_stylesheet_cache()
+    assert sheets.renderQss is render
+    config = sheets.qconfig
+    read = config.get
+    fonts = ["Example A"]
+    color = QColor("#2288CC")
+
+    def setting(item):
+        if item is config._cfg.themeColor:
+            return color
+        if item is config.fontFamilies:
+            return fonts
+        return read(item)
+
+    monkeypatch.setattr(config, "get", setting)
+    template = "color: --ThemeColorPrimary; font-family: --FontFamilies;"
+    for dark in (False, True):
+        monkeypatch.setattr(sheets, "isDarkTheme", lambda: dark)
+        for name, rgb in (("Example A", "#2288CC"), ("Example B", "#2288CC"), ("Example B", "#B23C41")):
+            fonts[0] = name
+            color = QColor(rgb)
+            expected = f"color: {sheets.ThemeColor.PRIMARY.name()}; font-family: '{name}';"
+            assert render(template) == expected
+            assert render(template + " border: none;") == expected + " border: none;"

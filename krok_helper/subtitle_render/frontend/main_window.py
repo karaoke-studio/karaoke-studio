@@ -25,7 +25,7 @@ from __future__ import annotations
 
 from functools import wraps
 from copy import deepcopy
-from dataclasses import fields as dataclass_fields, replace
+from dataclasses import dataclass, fields as dataclass_fields, replace
 from math import isfinite
 import logging
 import os
@@ -35,7 +35,7 @@ import subprocess
 import sys
 import tempfile
 import threading
-from ..settings.save_runtime import AppPreferenceSaveRuntime
+from ..settings.save_runtime import AppPreferenceSaveRuntime, value_snapshot
 import time
 from typing import Any, Callable, Collection, Optional, TYPE_CHECKING
 
@@ -433,6 +433,7 @@ from krok_helper.subtitle_render.settings.property_controllers import (
 from krok_helper.subtitle_render.settings.preferences import (
     AppOutputPreferenceValues,
     AppPreferenceSaveInput,
+    LoadedAppPreferences,
     BUILTIN_SCHEME_STYLE_FIELDS as _BUILTIN_SCHEME_STYLE_FIELDS,
     DEFAULT_AUTO_SAVE_INTERVAL_MINUTES,
     DEFAULT_PREVIEW_SPLITTER_RATIO,
@@ -1111,6 +1112,16 @@ def _sug_software_compensation_ms() -> int:
         return 0
 
 
+@dataclass(frozen=True)
+class _StartupPreferences:
+    data: dict
+    loaded: LoadedAppPreferences
+    baselines: tuple[dict, list]
+    snapshots: dict
+    host_data: dict | None
+    host_baseline: dict | None
+
+
 class SubtitleRenderWindow(QWidget):
     """字幕视频渲染模块主 widget。"""
 
@@ -1388,6 +1399,7 @@ class SubtitleRenderWindow(QWidget):
         parent: Optional[QWidget] = None,
         *,
         defer_layout: bool = False,
+        prepared_preferences: _StartupPreferences | None = None,
     ) -> None:
         super().__init__(parent)
         self._playback: Optional[PlaybackController] = None
@@ -1651,7 +1663,10 @@ class SubtitleRenderWindow(QWidget):
         # 编辑手感直接被拖垮。改成脏标记 + 空闲定时器，真正的写在停手后 / 隐藏 /
         # 关闭 / 退出时发生。
         self._persisted_state_dirty = False
-        self._preference_save_runtime = AppPreferenceSaveRuntime(self._settings_store, self)
+        self._preference_save_runtime = AppPreferenceSaveRuntime(
+            self._settings_store, self,
+            initial_snapshots=prepared_preferences.snapshots if prepared_preferences else None,
+        )
         self._preference_save_runtime.completed.connect(self._on_preference_save_completed)
         self._persisted_state_save_timer = QTimer(self)
         self._persisted_state_save_timer.setSingleShot(True)
@@ -1665,14 +1680,18 @@ class SubtitleRenderWindow(QWidget):
             app.aboutToQuit.connect(self._preference_save_runtime.shutdown)
         # Keep a single, coherent startup snapshot through all layout steps.
         # Later edits and refreshes must always go back to the settings store.
-        self._initial_settings = self._load_subtitle_settings()
-        self._load_persisted_state(self._initial_settings)
-        self._preference_save_runtime.prime_libraries(
-            style_presets=self._style_presets,
-            style_presets_baseline=self._style_presets_baseline,
-            layout_presets=self._layout_presets,
-            layout_presets_baseline=self._layout_presets_baseline,
-        )
+        if prepared_preferences is None:
+            self._initial_settings = self._load_subtitle_settings()
+            self._load_persisted_state(self._initial_settings)
+            self._preference_save_runtime.prime_libraries(
+                style_presets=self._style_presets,
+                style_presets_baseline=self._style_presets_baseline,
+                layout_presets=self._layout_presets,
+                layout_presets_baseline=self._layout_presets_baseline,
+            )
+        else:
+            self._initial_settings = prepared_preferences.data
+            self._load_persisted_state(self._initial_settings, prepared_preferences)
         self._recent_project_paths = self._load_recent_projects(self._initial_settings)
         self._apply_auto_save_timer_config()
 
@@ -4434,6 +4453,7 @@ class SubtitleRenderWindow(QWidget):
         # Skia is the only renderer: the GPU toggles pick Skia GPU or Skia
         # Raster on every platform.
         page = ExportWorkspaceView(
+            parent=self._stack,
             fps_options=SCREEN_FPS_OPTIONS,
             gpu_preview_checked=gpu_preview_enabled(),
         )
@@ -12338,7 +12358,75 @@ class SubtitleRenderWindow(QWidget):
             [round(ratio * 10_000), round((1.0 - ratio) * 10_000)]
         )
 
-    def _load_persisted_state(self, raw_settings=None) -> None:
+    @staticmethod
+    def _preset_baselines(data):
+        # Compare against the original on-disk libraries. The loaded versions
+        # may contain migrated layouts or normalized fonts that must be saved.
+        layouts = data.get("layout_presets")
+        return (
+            _style_presets_from_dict(data.get("style_presets")),
+            _layout_presets_from_dict(layouts) if isinstance(layouts, list) else [],
+        )
+
+    @staticmethod
+    def _preference_options():
+        return dict(
+            chorus_begin_default=DEFAULT_CHORUS_BEGIN_CHARS,
+            chorus_end_default=DEFAULT_CHORUS_END_CHARS,
+            font_catalog=get_n3_font_catalog(),
+        )
+
+    @staticmethod
+    def prepare_preferences(settings_provider):
+        """Only the isolated settings data and font snapshot reach the worker."""
+        from concurrent.futures import ThreadPoolExecutor
+
+        store = SubtitleRenderSettingsStore(settings_provider)
+        backend = store.background_backend()
+        options = SubtitleRenderWindow._preference_options()
+        # Custom providers without an explicit worker port stay GUI-affine.
+        raw = {}
+        if backend is None:
+            try:
+                raw = store.load()
+            except Exception:
+                pass
+
+        def decode():
+            data = raw
+            host_data = host_baseline = None
+            if backend is not None:
+                try:
+                    data = backend.load()
+                except Exception:
+                    data = {}
+                else:
+                    host_data = value_snapshot(data)
+                    host_baseline = value_snapshot(data)
+            loaded = load_app_preferences(
+                {**data, "screen": screen_settings_to_dict(ScreenSettings())}, **options
+            )
+            baselines = SubtitleRenderWindow._preset_baselines(data)
+            snapshots = value_snapshot(dict(
+                style_presets=loaded.style_presets,
+                style_presets_baseline=baselines[0],
+                layout_presets=loaded.layout_presets,
+                layout_presets_baseline=baselines[1],
+            ))
+            return _StartupPreferences(data, loaded, baselines, snapshots, host_data, host_baseline)
+
+        pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="SubtitlePreferences")
+        try:
+            future = pool.submit(decode)
+            yield future
+            result = future.result()
+            if result.host_data is not None:
+                store.accept_background_result(result)
+            return result
+        finally:
+            pool.shutdown(wait=False, cancel_futures=True)
+
+    def _load_persisted_state(self, raw_settings=None, prepared=None) -> None:
         if raw_settings is None:
             raw_settings = self._load_subtitle_settings()
         remembered = raw_settings.get("last_initial_file_directory")
@@ -12353,12 +12441,14 @@ class SubtitleRenderWindow(QWidget):
             )
         # Fresh workspaces use 1080p/60 until a video is available. Resolve the
         # style at that height once; opened projects restore their own canvas.
-        loaded = load_app_preferences(
-            {**raw_settings, "screen": screen_settings_to_dict(ScreenSettings())},
-            chorus_begin_default=DEFAULT_CHORUS_BEGIN_CHARS,
-            chorus_end_default=DEFAULT_CHORUS_END_CHARS,
-            font_catalog=get_n3_font_catalog(),
-        )
+        if prepared is None:
+            loaded = load_app_preferences(
+                {**raw_settings, "screen": screen_settings_to_dict(ScreenSettings())},
+                **self._preference_options(),
+            )
+            baselines = self._preset_baselines(raw_settings)
+        else:
+            loaded, baselines = prepared.loaded, prepared.baselines
         self._subtitle_loading_defaults = loaded.subtitle_loading_defaults
         self._local_output_preferences = migrate_encoding_defaults(loaded.output)
         # 旧偏好里的 legacy "amf" 在此归一为 CQP，后续读写都只用新值。
@@ -12380,24 +12470,9 @@ class SubtitleRenderWindow(QWidget):
         remember_bitmap_settings({})
         remember_bitmap_settings(loaded.guide_replacement)
         self._style_presets = loaded.style_presets
-        # 布局预设库：正常读回；首次升级时 load 内部把旧隐形库全量转入。
-        # 基线必须是**磁盘原样**而不是 loaded 的结果：迁移分支下磁盘尚无
-        # layout_presets 键，拿迁移产物当基线会让首次保存把全部条目判成
-        # 「未改动」、写出空库（与样式预设库同教训）。
-        raw_layout_presets = raw_settings.get("layout_presets")
         self._layout_presets = loaded.layout_presets
-        self._layout_presets_baseline = (
-            _layout_presets_from_dict(raw_layout_presets)
-            if isinstance(raw_layout_presets, list)
-            else []
-        )
         self._new_project_title_layout_name = loaded.title_layout_name
-        # 预设库是多实例共享的，保存时要靠这份基线区分「自己改的」和「别人加的」。
-        # 基线必须是**磁盘原样**，不能用 loaded 的结果：加载会顺手做字体别名归一化，
-        # 拿归一化后的值当基线会让这次归一化不算增量，于是永远写不回磁盘。
-        self._style_presets_baseline = _style_presets_from_dict(
-            raw_settings.get("style_presets")
-        )
+        self._style_presets_baseline, self._layout_presets_baseline = baselines
         self._screen_settings = loaded.screen
         self._selected_scheme_key = loaded.selected_scheme_key
         self._preview_splitter_ratio = loaded.preview_splitter_ratio

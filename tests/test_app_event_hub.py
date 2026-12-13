@@ -135,3 +135,29 @@ def test_embedded_sug_observer_receives_only_subscribed_events(app, monkeypatch)
         assert seen == [QEvent.Type.User]
     finally:
         observer.deleteLater()
+
+
+def test_child_visibility_burst_is_coalesced(app):
+    from krok_helper.background_throttle import background_throttle
+
+    throttle = background_throttle()
+    parent = QWidget()
+    children = [QWidget(parent) for _ in range(100)]
+    calls = []
+
+    def record():
+        calls.append(True)
+
+    parent.show()
+    app.processEvents()
+    throttle.visibility_maybe_changed.connect(record)
+    try:
+        for child in children:
+            child.hide()
+        assert not calls
+        app.processEvents()
+        assert len(calls) == 1
+    finally:
+        throttle.visibility_maybe_changed.disconnect(record)
+        parent.close()
+        parent.deleteLater()

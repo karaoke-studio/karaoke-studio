@@ -263,6 +263,7 @@ class _SettingsText:
     repair_clean: bool = False
     # Only our writer guarantees two-space indentation at the root.
     canonical: bool = False
+    timing_json: str | None = None
 
 
 _RAW_SETTINGS_TEXT_CACHE: _SettingsText | None = None
@@ -355,6 +356,12 @@ def _read_app_settings() -> AppSettings:
             _persist_repaired_payload(payload, notes)
         else:
             _mark_settings_text_repair_clean(path, stat_key)
+    # On launch the text may have arbitrary formatting. Only keep the small
+    # timing config from this validated parse. Each caller gets a fresh object.
+    cached = _RAW_SETTINGS_TEXT_CACHE
+    if cached is not None and cached.text is text and not cached.canonical:
+        if cached.timing_json is None:
+            cached.timing_json = json.dumps(payload.get("lyrics_timing"))
     return _settings_from_payload(payload)
 
 
@@ -450,6 +457,27 @@ def write_appearance_settings(changes: dict[str, str]) -> Path:
     return _write_raw_settings(payload)
 
 
+def _timing_value_span(text: str | None, name: str):
+    """Only our own indent=2 writer guarantees the exact root-key prefix."""
+    cached = _RAW_SETTINGS_TEXT_CACHE
+    if (text is None or cached is None or cached.text is not text or not cached.canonical
+            or name not in _TIMING_COLLECTIONS):
+        return None
+    prefix = f'\n  "{name}": '
+    pos = text.find(prefix)
+    if pos < 0:
+        return None
+    start = pos + len(prefix)
+    value, end = json.JSONDecoder().raw_decode(text, start)
+    return start, end, value
+
+
+_TIMING_COLLECTIONS = {
+    "lyrics_timing": dict, "lyrics_timing_singers": list,
+    "lyrics_timing_dictionary": list, "lyrics_timing_network_dictionary": dict,
+}
+
+
 @_serialized_settings_io
 def write_app_settings_namespace(namespace: str, data: object) -> Path:
     """设置桥专用：在盘上原始 JSON 里只替换一个命名空间后原子写回。
@@ -464,14 +492,41 @@ def write_app_settings_namespace(namespace: str, data: object) -> Path:
     兼容口径一致。
     """
 
+    if namespace in _TIMING_COLLECTIONS:
+        text = _read_settings_text(get_settings_path())
+        span = _timing_value_span(text, namespace)
+        if span is not None:
+            start, end, _ = span
+            replacement = json.dumps(data, ensure_ascii=False, indent=2).replace("\n", "\n  ")
+            return _replace_settings_text(text[:start] + replacement + text[end:])
+
     raw = _read_raw_settings()
     payload = asdict(AppSettings()) if raw is None else raw
     payload[namespace] = data
     return _write_raw_settings(payload)
 
 
+def read_timing_collection(namespace: str) -> dict | list:
+    """Read one SUG collection without copying the host's entire preset library."""
+    expected = _TIMING_COLLECTIONS[namespace]
+    text = _read_settings_text(get_settings_path())
+    cached = _RAW_SETTINGS_TEXT_CACHE
+    span = _timing_value_span(text, namespace)
+    if span is not None:
+        value = span[2]
+    elif (namespace == "lyrics_timing" and cached is not None
+          and cached.text is text and cached.timing_json is not None):
+        value = json.loads(cached.timing_json)
+    else:
+        raw = _read_raw_settings()
+        value = getattr(load_app_settings(), namespace) if raw is None else raw.get(namespace)
+    return value if isinstance(value, expected) else expected()
+
+
 def read_app_settings_namespace(namespace: str) -> dict:
     """Read an independent namespace without constructing unrelated settings."""
+    if namespace == "lyrics_timing":
+        return read_timing_collection(namespace)
     raw = _read_raw_settings()
     if raw is None:
         value = getattr(load_app_settings(), namespace, {})

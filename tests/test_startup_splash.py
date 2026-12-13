@@ -382,6 +382,13 @@ def test_packaged_app_requires_start_image(
     assert packaged_start_image in script
 
 
+def _advance_loading_step(loader):
+    # Drive the same readiness boundary without spinning the Qt event loop.
+    for work in loader.waiting.values():
+        work.result(timeout=15)
+    loader._tick()
+
+
 def test_deferred_workbench_keeps_selection_and_reuses_pages(monkeypatch, tmp_path):
     from krok_helper import gui_qt as gui
     from krok_helper.settings import load_app_settings, save_app_settings
@@ -408,7 +415,7 @@ def test_deferred_workbench_keeps_selection_and_reuses_pages(monkeypatch, tmp_pa
         for _ in range(180):
             if not loader.pending and loader.target is None:
                 return
-            loader._tick()
+            _advance_loading_step(loader)
         pytest.fail("page construction never completed")
 
     try:
@@ -420,7 +427,7 @@ def test_deferred_workbench_keeps_selection_and_reuses_pages(monkeypatch, tmp_pa
         window._handle_workflow_step_clicked(4)
         assert not window._loading_bar.isHidden()
         assert not hasattr(window, "subtitle_render_page")
-        loader._tick()
+        _advance_loading_step(loader)
         window._handle_workflow_step_clicked(2)
         finish_request()
         assert window.active_module == gui.WORKFLOW_LYRICS_SEARCH
@@ -462,6 +469,14 @@ def test_deferred_workbench_keeps_selection_and_reuses_pages(monkeypatch, tmp_pa
         assert window._can_prewarm(gui.WORKFLOW_HIRES_MIX, 10)
         assert not window._can_prewarm(gui.WORKFLOW_HIRES_MIX, 0.1)
         monkeypatch.setattr(window, "isVisible", lambda: False)
+        assert not hasattr(window, "align_page")
+        assert not hasattr(window, "audio_merge_page")
+        separation = window.audio_separation_page
+        assert window._ai_timing_host.open_separation_page()
+        finish_request()
+        assert window.active_module == gui.WORKFLOW_WAVEFORM_ALIGN
+        assert window.audio_separation_page is separation
+        assert window._ai_timing_host._backend is separation.backend
         assert window.align_page.output_dir_settings() == ("custom", str(tmp_path))
         assert window.page_stack.indexOf(lyrics) < window.page_stack.indexOf(subtitle)
         for _ in range(2):
@@ -477,6 +492,72 @@ def test_deferred_workbench_keeps_selection_and_reuses_pages(monkeypatch, tmp_pa
     assert loader.closed
 
 
+def test_navigation_can_leave_an_unfinished_worker_and_cancel_it(monkeypatch, tmp_path):
+    from concurrent.futures import Future
+    from krok_helper import gui_qt as gui
+
+    monkeypatch.setenv("KARAOKE_STUDIO_SETTINGS_DIR", str(tmp_path))
+    app = QApplication.instance() or QApplication([])
+    window = gui.KrokHelperQtApp(defer_pages=True)
+    loader = window._page_loader
+    work = Future()
+    resumed = []
+
+    def prepare():
+        yield work
+        resumed.append(True)
+
+    loader.builders[gui.WORKFLOW_SUBTITLE_RENDER] = prepare
+    loader.navigate(gui.WORKFLOW_SUBTITLE_RENDER)
+    loader._tick()
+    loader._tick()
+    assert not resumed
+    loader.navigate(gui.WORKFLOW_LYRICS_SEARCH)
+    loader._tick()
+    loader._tick()
+    assert window.active_module == gui.WORKFLOW_LYRICS_SEARCH
+    assert window.close()
+    assert work.cancelled()
+    assert not resumed and not loader.waiting
+    window.deleteLater()
+    app.processEvents()
+
+
+def test_close_during_timing_construction_releases_partial_editor(monkeypatch, tmp_path):
+    from krok_helper import gui_qt as gui
+    from strange_uta_game.frontend.editor.timing_interface import EditorInterface
+
+    monkeypatch.setenv("KARAOKE_STUDIO_SETTINGS_DIR", str(tmp_path))
+    app = QApplication.instance() or QApplication([])
+    window = gui.KrokHelperQtApp(defer_pages=True)
+    loader = window._page_loader
+    created, released = [], []
+    original_init = EditorInterface.__init__
+    original_release = EditorInterface.release_resources
+
+    def init(editor, *args, **kwargs):
+        original_init(editor, *args, **kwargs)
+        created.append(editor)
+
+    def release(editor):
+        released.append(editor)
+        original_release(editor)
+
+    monkeypatch.setattr(EditorInterface, "__init__", init)
+    monkeypatch.setattr(EditorInterface, "release_resources", release)
+    loader.navigate(gui.WORKFLOW_LYRICS_TIMING)
+    for _ in range(30):
+        _advance_loading_step(loader)
+        if created:
+            break
+    assert created and not hasattr(window, "lyrics_timing_page")
+    assert window.close()
+    assert released == created
+    assert not loader.steps
+    window.deleteLater()
+    app.processEvents()
+
+
 def test_close_during_subtitle_prewarm_cancels_remaining_work(monkeypatch, tmp_path):
     from krok_helper import gui_qt as gui
     from krok_helper.subtitle_render.frontend.main_window import SubtitleRenderWindow
@@ -488,18 +569,18 @@ def test_close_during_subtitle_prewarm_cancels_remaining_work(monkeypatch, tmp_p
     calls = []
     window.when_subtitle_ready(lambda: calls.append("handoff"))
     for _ in range(100):
-        loader._tick()
+        _advance_loading_step(loader)
         building = window.page_stack.findChild(SubtitleRenderWindow)
         if building is not None:
             break
     assert building is not None
     assert not hasattr(window, "subtitle_render_page")
-    loader._tick()
+    _advance_loading_step(loader)
     assert window.close()
     assert building._host_exit_shutdown
     assert not loader.timer.isActive()
     assert not loader.steps
-    loader._tick()
+    _advance_loading_step(loader)
     assert not calls
     window.deleteLater()
     app.processEvents()
@@ -626,7 +707,7 @@ def test_media_handoffs_to_unbuilt_pages_preserve_cards_and_navigation(monkeypat
         for _ in range(180):
             if not loader.pending:
                 break
-            loader._tick()
+            _advance_loading_step(loader)
         assert received == [(window.subtitle_render_page, video)]
         assert window.active_module == gui.WORKFLOW_VIDEO_DOWNLOAD
         assert window.workflow_stepper.currentIndex() == 0
@@ -650,3 +731,40 @@ def test_media_handoffs_to_unbuilt_pages_preserve_cards_and_navigation(monkeypat
         window.close()
         window.deleteLater()
         app.processEvents()
+
+
+def test_idle_control_warmup_yields_to_handoffs_and_closes_with_loader():
+    from types import SimpleNamespace
+    from krok_helper.workflow_loading import WorkflowLoader
+
+    app = QApplication.instance() or QApplication([])
+    host = QWidget()
+    host.module_pages = {"page": QWidget(host)}
+    host.workflow_stepper = SimpleNamespace(isStepVisible=lambda key: True)
+    host._can_prewarm = lambda key, idle: idle > 1
+    host._indicate_loading = lambda module: None
+    calls = []
+
+    def controls():
+        try:
+            calls.append("warm")
+            yield
+            calls.append("unexpected")
+        finally:
+            calls.append("closed")
+
+    loader = WorkflowLoader(host, {})
+    try:
+        loader.prepare_controls_when_idle("page", controls())
+        loader._tick()
+        assert not calls
+        loader.last_input -= 10
+        loader._tick()
+        loader.request("page", lambda: calls.append("handoff"))
+        loader._tick()
+        assert calls == ["warm", "handoff"]
+    finally:
+        loader.stop()
+        host.deleteLater()
+        app.processEvents()
+    assert calls == ["warm", "handoff", "closed"]

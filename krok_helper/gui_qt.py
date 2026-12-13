@@ -63,6 +63,7 @@ from qfluentwidgets import (
 
 from krok_helper.qfluent_compat import (
     apply_qfluent_menu_lifetime_patch,
+    apply_qfluent_stylesheet_cache,
     apply_qfluent_popup_dwm_patch,
     apply_qfluent_tooltip_parent_patch,
     ask_fluent_confirm,
@@ -108,6 +109,7 @@ from krok_helper.settings import (
     load_app_settings,
     migrate_strange_uta_game_settings,
     read_app_settings_namespace,
+    read_timing_collection,
     save_app_settings,
     sync_baseline_field,
     settings_io_transaction,
@@ -148,6 +150,7 @@ from krok_helper.updater.settings import UpdaterSettings
 from krok_helper.video_download import VideoDownloadPage
 from krok_helper.windows import set_explicit_app_user_model_id
 
+apply_qfluent_stylesheet_cache()
 apply_qfluent_menu_lifetime_patch()
 apply_qfluent_popup_dwm_patch()
 apply_qfluent_tooltip_parent_patch()
@@ -197,13 +200,10 @@ class KrokHelperSettingsBridge:
         return deepcopy(self._app_settings.lyrics_timing)
 
     def save(self, data: dict) -> None:
-        latest = load_app_settings()
         config = deepcopy(data)
         self.inject_host_managed_settings(config)
-        latest.lyrics_timing = config
-        # 这里要写的正是模块命名空间，合并回盘上的旧值等于把自己的改动丢掉。
-        save_app_settings(latest, merge_module_namespaces=False)
-        self._app_settings.lyrics_timing = deepcopy(latest.lyrics_timing)
+        write_app_settings_namespace("lyrics_timing", config)
+        self._app_settings.lyrics_timing = config
         # 宿主的整份写盘不该再把这一段当成"自己的改动"端出去。
         sync_baseline_field(self._app_settings, "lyrics_timing")
 
@@ -225,8 +225,7 @@ class KrokHelperSettingsBridge:
         field_name = self._EXTRA_FIELDS.get(key)
         if field_name is None:
             return deepcopy(default)
-        latest = load_app_settings()
-        setattr(self._app_settings, field_name, deepcopy(getattr(latest, field_name, default)))
+        setattr(self._app_settings, field_name, read_timing_collection(field_name))
         sync_baseline_field(self._app_settings, field_name)
         return deepcopy(getattr(self._app_settings, field_name, default))
 
@@ -234,10 +233,9 @@ class KrokHelperSettingsBridge:
         field_name = self._EXTRA_FIELDS.get(key)
         if field_name is None:
             return
-        latest = load_app_settings()
-        setattr(latest, field_name, deepcopy(data))
-        save_app_settings(latest, merge_module_namespaces=False)
-        setattr(self._app_settings, field_name, deepcopy(data))
+        snapshot = deepcopy(data)
+        write_app_settings_namespace(field_name, snapshot)
+        setattr(self._app_settings, field_name, snapshot)
         sync_baseline_field(self._app_settings, field_name)
 
     @staticmethod
@@ -1202,11 +1200,15 @@ class KrokHelperQtApp(QMainWindow):
             service = getattr(self.lyrics_timing_page, "_timing_service", None)
             if idle_seconds < 2 or (service is not None and service.is_playing()):
                 return False
+            if module == WORKFLOW_LYRICS_TIMING:
+                return True
         elif self.active_module in (WORKFLOW_SUBTITLE_RENDER, WORKFLOW_BILIBILI_PUBLISH):
             return False
-        # SUG exposes one synchronous embedding operation. Allow it only
-        # after sustained idle or when explicitly requested.
-        return idle_seconds >= (2.5 if module == WORKFLOW_LYRICS_TIMING else 0.8)
+        # Give users time to start working with the page they just chose.
+        # The download screen can still warm the rest of the workflow.
+        if self.active_module != WORKFLOW_VIDEO_DOWNLOAD:
+            return idle_seconds >= 8
+        return idle_seconds >= (3.5 if module == WORKFLOW_LYRICS_TIMING else 1.2)
 
     def _build_lyrics_page(self):
         self._report_startup(50, "正在加载歌词检索模块")
@@ -1216,40 +1218,47 @@ class KrokHelperQtApp(QMainWindow):
             self.lyrics_page.restore_preferences()
         self._install_page(WORKFLOW_LYRICS_SEARCH, self.lyrics_page)
 
+    def _prepare_page(self, page):
+        """Publish only complete widgets, even when shutdown interrupts a build."""
+        language = self.settings.ui_language
+        try:
+            yield from page.prepare_layout()
+            if language != self.settings.ui_language:
+                page.retranslate_ui()
+        except BaseException:
+            page.deleteLater()
+            raise
+        return page
+
     def _build_hires_page(self):
         self._report_startup(88, "正在加载 Hi-Res 混流模块")
         yield
-        self.hires_page = HiResPage(host=self, parent=self.page_stack)
+        self.hires_page = yield from self._prepare_page(
+            HiResPage(host=self, parent=self.page_stack, defer_layout=True)
+        )
         if self._settings_loaded:
             self.hires_page.set_ffmpeg_dir_text(self.ffmpeg_dir_text)
         self._install_page(WORKFLOW_HIRES_MIX, self.hires_page)
 
     def _build_audio_page(self):
         self._report_startup(42, "正在加载波形对齐模块")
-        self.align_page = AlignmentPage(host=self, parent=self.page_stack)
+        self.align_page = yield from self._prepare_page(
+            AlignmentPage(host=self, parent=self.page_stack, defer_layout=True)
+        )
         if self._settings_loaded:
             self.align_page.load_settings()
             self.align_page.sync_shortcut_scope(False)
         yield
         # 第 2 步「音视频处理」= Pivot 容器（波形对齐 / 音频分离），模块 ID 不变。
-        from krok_helper.audio_processing import AudioProcessingPage, AudioSeparationPage
+        from krok_helper.audio_processing import AudioProcessingPage
 
-        self._report_startup(46, "正在加载音频处理模块")
-        self.audio_separation_page = AudioSeparationPage(
-            self.settings,
-            self._save_all_settings,
-            parent=self.page_stack,
-            workflow_context=self,
-        )
+        self._ensure_separation_page()
         yield
         from krok_helper.audio_processing.merge import MergePage
 
-        self.audio_merge_page = MergePage(
-            self,
-            self.settings,
-            self._save_all_settings,
-            parent=self.page_stack,
-        )
+        self.audio_merge_page = yield from self._prepare_page(MergePage(
+            self, self.settings, self._save_all_settings, parent=self.page_stack, defer_layout=True,
+        ))
         yield
         self.audio_processing_page = AudioProcessingPage(
             self.align_page,
@@ -1262,10 +1271,41 @@ class KrokHelperQtApp(QMainWindow):
         if self._settings_loaded:
             self._sync_workflow_shortcut_scope()
 
+    def _ensure_separation_page(self):
+        # AI timing only needs the shared separation backend. Do not construct
+        # the waveform and mix editors just to reach the timing editor.
+        if hasattr(self, "audio_separation_page"):
+            return
+        from krok_helper.audio_processing import AudioSeparationPage
+
+        self._report_startup(46, "正在加载音频处理模块")
+        self.audio_separation_page = AudioSeparationPage(
+            self.settings,
+            self._save_all_settings,
+            parent=self.page_stack,
+            workflow_context=self,
+        )
+
     def _build_timing_page(self):
-        if self._page_loader is not None:
-            yield from self._page_loader.prepare(WORKFLOW_WAVEFORM_ALIGN)
+        if not hasattr(self, "audio_separation_page"):
+            self._ensure_separation_page()
+            yield
         ensure_sug_src_path()
+        if self._page_loader is not None:
+            # Import the audio libraries, exporters and AI models before the
+            # editor pulls them in. No widgets or service instances here.
+            from concurrent.futures import ThreadPoolExecutor
+
+            def import_backend():
+                from strange_uta_game.backend import application  # noqa: F401
+
+            pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="TimingImport")
+            try:
+                work = pool.submit(import_backend)
+                yield work
+                work.result()
+            finally:
+                pool.shutdown(wait=False, cancel_futures=True)
         apply_sug_compat_patches()
         yield
         from strange_uta_game.frontend.main_window import MainWindow as LyricsTimingMainWindow
@@ -1276,11 +1316,12 @@ class KrokHelperQtApp(QMainWindow):
         self._sync_ai_separation_timeout()
         yield
         self._report_startup(58, "正在加载歌词打轴模块")
-        self.lyrics_timing_page = LyricsTimingMainWindow.for_embedding(
+        self.lyrics_timing_page = yield from LyricsTimingMainWindow.prepare_embedding(
             parent=self.page_stack,
             settings_provider=self.lyrics_timing_settings_bridge,
             ai_timing_host=self._ai_timing_host,
             host_dir_provider=lyrics_timing_dir_provider,
+            background_audio=self._page_loader is not None,
         )
         self._timing_settings_primed = False
         self.project_folder.folder_switched.connect(self.lyrics_timing_page.notify_host_dirs_changed)
@@ -1317,6 +1358,11 @@ class KrokHelperQtApp(QMainWindow):
         self.lyrics_timing_page.windowTitleChanged.connect(self._refresh_timing_step_status)
 
         self._install_page(WORKFLOW_LYRICS_TIMING, self.lyrics_timing_page)
+        if self._page_loader is not None:
+            self._page_loader.prepare_controls_when_idle(
+                WORKFLOW_LYRICS_TIMING,
+                self.lyrics_timing_page.settingInterface.prepare_embedded_tabs(),
+            )
 
     def _register_fonts(self):
         # Qt 6 的 Windows 字体库只登记「当前 locale + en-US」名字的族：名字表里
@@ -1381,6 +1427,7 @@ class KrokHelperQtApp(QMainWindow):
             parent=self.page_stack,
             settings_provider=self.subtitle_render_settings_bridge,
             workflow_context=self,
+            background=self._page_loader is not None,
         )
         if language != self.settings.ui_language:
             self.subtitle_render_page.retranslate_ui()
@@ -1397,7 +1444,9 @@ class KrokHelperQtApp(QMainWindow):
 
     def _build_publish_page(self):
         yield
-        self.publish_page = BilibiliPublishPage(host=self, parent=self.page_stack)
+        self.publish_page = yield from self._prepare_page(
+            BilibiliPublishPage(host=self, parent=self.page_stack, defer_layout=True)
+        )
         self._install_page(WORKFLOW_BILIBILI_PUBLISH, self.publish_page)
 
     def _show_module(self, module_id: str) -> None:
@@ -1425,6 +1474,8 @@ class KrokHelperQtApp(QMainWindow):
         ):
             align_page.stop_preview()
         self.active_module = module_id
+        if module_changed and loader is not None:
+            loader.note_navigation()
         # 旧页快照必须抢在 setCurrentWidget 之前拍 —— 之后它就被 stack 隐藏了。
         # getattr 容忍测试里的 SimpleNamespace 假 app
         capture_outgoing = getattr(self, "_capture_outgoing_page", None)
@@ -1464,6 +1515,11 @@ class KrokHelperQtApp(QMainWindow):
         """
         # getattr 容忍测试里的 SimpleNamespace 假 app
         if not getattr(self, "isVisible", lambda: False)():
+            return None
+        # A cold navigation already showed loading feedback. Grabbing both
+        # pages now would synchronously paint the entire new editor twice.
+        loading = getattr(self, "_loading_bar", None)
+        if loading is not None and not loading.isHidden():
             return None
         previous_page = self.module_pages.get(previous_module) if previous_module else None
         if previous_page is None:
@@ -2761,6 +2817,9 @@ class KrokHelperQtApp(QMainWindow):
 
             def _open_separation_page():
                 # SUG AI 打轴引导「去音频分离」：切到第 2 步并选中分离页签
+                if not hasattr(self, "audio_processing_page"):
+                    self._page_loader.request(WORKFLOW_WAVEFORM_ALIGN, _open_separation_page)
+                    return
                 self._show_module(WORKFLOW_WAVEFORM_ALIGN)
                 wrapper = getattr(self, "audio_processing_page", None)
                 switch_tab = getattr(wrapper, "switch_tab", None)

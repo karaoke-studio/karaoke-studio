@@ -25,6 +25,7 @@ from PyQt6.QtWidgets import (
     QGridLayout,
     QHBoxLayout,
     QLabel,
+    QListWidget,
     QScrollArea,
     QSizePolicy,
     QStackedWidget,
@@ -48,6 +49,8 @@ from qfluentwidgets import (
     SubtitleLabel,
     SwitchButton,
 )
+
+from qfluentwidgets.components.widgets.combo_box import ComboBoxMenu
 
 from krok_helper.config import (
     APP_LOGO_PATH,
@@ -234,7 +237,7 @@ def build_settings_tab_page(parent: QWidget, groups: list[SettingCardGroup]) -> 
     page.setWidgetResizable(True)
     page.setFrameShape(QFrame.Shape.NoFrame)
     page.enableTransparentBackground()
-    content = QWidget(page)
+    content = QWidget(page.viewport())
     layout = QVBoxLayout(content)
     layout.setContentsMargins(2, 8, 10, 4)
     layout.setSpacing(18)
@@ -305,6 +308,22 @@ class _CardLayoutRefit(QObject):
         return False
 
 
+class _InterfaceFontMenu(ComboBoxMenu):
+    """Font names never have icons. Size the menu once after adding all rows."""
+
+    def _hasItemIcon(self) -> bool:
+        return False
+
+    def addAction(self, action) -> None:
+        # ComboBox calls setMaxVisibleItems after filling the menu, which
+        # sizes both view and menu. Skip the per-item scan of every prior row.
+        create_item = getattr(self, "_createActionItem", None)
+        if callable(create_item) and isinstance(self.view, QListWidget):
+            QListWidget.addItem(self.view, create_item(action))
+        else:
+            super().addAction(action)
+
+
 class _InterfaceFontCombo(ComboBox):
     """Keep the selector compact while allowing the installed font list to scroll."""
 
@@ -321,6 +340,9 @@ class _InterfaceFontCombo(ComboBox):
                 self.addItem(name, userData=name)
         self._missing_family = ""
         self.select_family(family)
+
+    def _createComboMenu(self):
+        return _InterfaceFontMenu(self)
 
     def select_family(self, family: str) -> None:
         family = self._families_by_name.get(family.casefold(), family)
@@ -851,6 +873,21 @@ class SettingsDialogs(QObject):
         settings_stack = QStackedWidget(dialog)
         outer.addWidget(settings_stack, 1)
 
+        # Parent cards under their final viewport from the start. Moving a
+        # populated group twice would propagate font, palette and style events
+        # through every label and control each time.
+        tools_page, ui_page, network_page, about_page = (
+            build_settings_tab_page(settings_stack, []) for _ in range(4)
+        )
+        for page in (tools_page, ui_page, network_page, about_page):
+            settings_stack.addWidget(page)
+
+        def add_group(page, title):
+            content = page.widget()
+            group = SettingCardGroup(title, content)
+            content.layout().insertWidget(content.layout().count() - 1, group)
+            return group
+
         # ── 界面 → 主题 ────────────────────────────────────────────────
         # 实时预览：变更 ComboBox 后延迟推 ``theme.mode``。不能在
         # currentIndexChanged 同步链里直接切主题，因为此时 qfluentwidgets 的
@@ -863,7 +900,7 @@ class SettingsDialogs(QObject):
             UI_THEME_DARK as _T_DARK,
         )
 
-        theme_group = SettingCardGroup("外观", dialog)
+        theme_group = add_group(ui_page, "外观")
         theme_card = SettingCard(
             FIF.PALETTE,
             "界面主题",
@@ -949,7 +986,7 @@ class SettingsDialogs(QObject):
             Qt.ConnectionType.QueuedConnection,
         )
 
-        modules_group = SettingCardGroup("工作流模块", dialog)
+        modules_group = add_group(ui_page, "工作流模块")
         publish_module_card = SettingCard(
             FIF.SEND,
             "显示 B 站投稿模块",
@@ -963,7 +1000,7 @@ class SettingsDialogs(QObject):
         modules_group.addSettingCard(publish_module_card)
         publish_module_switch.checkedChanged.connect(self._host.set_bilibili_publish_visible)
 
-        tools_group = SettingCardGroup("外部工具", dialog)
+        tools_group = add_group(tools_page, "外部工具")
         ffmpeg_card = SettingCard(
             FIF.FOLDER,
             "FFmpeg 目录",
@@ -990,7 +1027,7 @@ class SettingsDialogs(QObject):
         self._media_tools.configured.connect(ffmpeg_display.setText)
         tools_group.addSettingCard(ffmpeg_setup_card)
 
-        timing_group = SettingCardGroup("AI 打轴", dialog)
+        timing_group = add_group(tools_page, "AI 打轴")
         timeout_card = SettingCard(
             FIF.HISTORY,
             "人声分离无响应时限",
@@ -1010,7 +1047,7 @@ class SettingsDialogs(QObject):
         from krok_helper.project_folder import current_project_folder
 
         project_folder = current_project_folder()
-        folder_group = SettingCardGroup("作品文件夹", dialog)
+        folder_group = add_group(tools_page, "作品文件夹")
         folder_root_card = SettingCard(
             FIF.FOLDER_ADD,
             "新建位置",
@@ -1048,7 +1085,7 @@ class SettingsDialogs(QObject):
         add_setting_card_actions(folder_unify_card, folder_unify_switch)
         folder_group.addSettingCard(folder_unify_card)
 
-        migrate_group = SettingCardGroup("数据迁移", dialog)
+        migrate_group = add_group(tools_page, "数据迁移")
         import_card = PushSettingCard(
             "选择旧版 SUG 数据目录…",
             FIF.DOWNLOAD,
@@ -1061,7 +1098,7 @@ class SettingsDialogs(QObject):
         import_card.clicked.connect(lambda: self._import_legacy_sug_for_dialog(dialog))
         migrate_group.addSettingCard(import_card)
 
-        proxy_group = SettingCardGroup("网络与代理", dialog)
+        proxy_group = add_group(network_page, "网络与代理")
 
         proxy_mode_card = SettingCard(
             FIF.GLOBE,
@@ -1161,7 +1198,7 @@ class SettingsDialogs(QObject):
         auto_detect_button.clicked.connect(auto_detect_proxy)
         test_proxy_button.clicked.connect(test_proxy_connectivity)
 
-        update_group = SettingCardGroup("应用更新", dialog)
+        update_group = add_group(network_page, "应用更新")
 
         auto_update_card = SettingCard(
             FIF.UPDATE,
@@ -1287,7 +1324,7 @@ class SettingsDialogs(QObject):
         sync_proxy_manual_enabled()
 
         github_url = "https://github.com/karaoke-studio/karaoke-studio"
-        about_group = SettingCardGroup("关于", dialog)
+        about_group = add_group(about_page, "关于")
 
         product_icon: QIcon | FIF = QIcon(str(APP_LOGO_PATH)) if APP_LOGO_PATH.exists() else FIF.INFO
         product_card = SettingCard(
@@ -1394,30 +1431,21 @@ class SettingsDialogs(QObject):
         # 会动态变长（连通性 / 检查结果），按两行预留。
         _card_min_lines = {proxy_status_card: 2, check_now_card: 2, bundle_card: 2}
 
-        def _relax_all_setting_cards(available_width: int = 740) -> None:
-            for _card in (
-                theme_card, accent_card, language_card, font_card, publish_module_card, ffmpeg_card, ffmpeg_setup_card, timeout_card,
-                import_card, folder_root_card, folder_unify_card, proxy_mode_card, proxy_manual_card, proxy_status_card,
-                auto_update_card, startup_check_card, interval_card, order_card, check_now_card,
-                product_card, github_card, log_card, bundle_card,
-            ):
-                relax_setting_card_height(
-                    _card,
-                    available_width=available_width,
-                    min_content_lines=_card_min_lines.get(_card, 0),
-                )
-
         def _refit_setting_cards() -> None:
+            # Only the current tab has a reliable viewport width. Measuring
+            # hidden tabs also forces the layout of every off-screen card.
             page = settings_stack.currentWidget()
-            if page:
-                _relax_all_setting_cards(available_width=page.viewport().width() - 12)
-            for group in groups:
+            width = page.viewport().width() - 12 if page.isVisible() else 740
+            for card in page.findChildren(SettingCard):
+                relax_setting_card_height(
+                    card,
+                    available_width=width,
+                    min_content_lines=_card_min_lines.get(card, 0),
+                )
+            for group in page.findChildren(SettingCardGroup):
                 group.adjustSize()
 
-        settings_stack.addWidget(build_settings_tab_page(settings_stack, [tools_group, timing_group, folder_group, migrate_group]))
-        settings_stack.addWidget(build_settings_tab_page(settings_stack, [theme_group, modules_group]))
-        settings_stack.addWidget(build_settings_tab_page(settings_stack, [proxy_group, update_group]))
-        settings_stack.addWidget(build_settings_tab_page(settings_stack, [about_group]))
+        settings_stack.currentChanged.connect(_refit_setting_cards)
         tabs = (("tools", "工具"), ("ui", "界面"), ("network", "网络与更新"), ("about", "关于"))
         for index, (route, caption) in enumerate(tabs):
             pivot.addItem(routeKey=route, text=caption,
@@ -1516,8 +1544,8 @@ class SettingsDialogs(QObject):
                 self._diagnostics_card = None
             dialog.deleteLater()
 
-        _relax_all_setting_cards()
         refresh()
+        _refit_setting_cards()
         save_button.clicked.connect(save_global_settings)
         self.source_order_saved.connect(apply_saved_source_order)
         self.ui_font_family_changed.connect(font_combo.select_family)

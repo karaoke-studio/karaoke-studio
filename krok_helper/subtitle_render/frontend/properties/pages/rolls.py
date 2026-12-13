@@ -60,10 +60,12 @@ class RollsPropertyPageBuilder:
         *,
         segment_pages: Iterable[tuple[str, str, str]] = _ROLL_KIND_PAGES,
         color_button_factory: Callable[..., Any] | None = None,
+        section_factory: Callable[..., Any] = property_section,
     ) -> None:
         self._host = host
         self._kind_pages = tuple(segment_pages)
         self._color_button_factory = color_button_factory
+        self._section_factory = section_factory
 
     # ------------------------------------------------------------------ sections
 
@@ -83,7 +85,7 @@ class RollsPropertyPageBuilder:
         )
 
         host = self._host
-        section, layout = property_section("前黑 / 后黑")
+        section, layout = self._section_factory("前黑 / 后黑")
         hint = caption(CaptionLabel(
             "前黑插入片头、后黑追加片尾，两段参数互不联动；"
             "过渡只作用于背景画面，不影响字幕渲染。"
@@ -98,9 +100,8 @@ class RollsPropertyPageBuilder:
         )
         host._roll_segment_stack = DynamicStackedWidget(section)
         for key in _SEGMENT_KEYS:
-            host._roll_segment_stack.addWidget(
-                self._make_segment_page(key, section)
-            )
+            page = yield from self._make_segment_page(key, host._roll_segment_stack)
+            host._roll_segment_stack.addWidget(page)
             yield
         host._roll_segment_pill.changed.connect(host._on_roll_segment_pill_changed)
 
@@ -133,7 +134,7 @@ class RollsPropertyPageBuilder:
 
         # 0 总开关：卡片头开关，关闭即该段完全不参与计算。
         seg_section, seg_layout = property_section(
-            f"{label}设置", switch=True
+            f"{label}设置", switch=True, parent=page
         )
         host._roll_enabled_switches[segment] = seg_section.header_switch
         seg_section.header_switch.toggled.connect(
@@ -175,10 +176,11 @@ class RollsPropertyPageBuilder:
         host._roll_path_edits[segment] = {}
         for kind, _text, placeholder in self._kind_pages:
             detail_stack.addWidget(
-                self._make_kind_detail(segment, kind, placeholder, kind_pill_holder)
+                self._make_kind_detail(segment, kind, placeholder, detail_stack)
             )
         kind_layout.addWidget(detail_stack)
         seg_layout.addWidget(kind_pill_holder)
+        yield
 
         grid = QGridLayout()
         grid.setContentsMargins(0, 0, 0, 0)
@@ -294,6 +296,7 @@ class RollsPropertyPageBuilder:
         )
         grid.addWidget(property_field("自我过渡风格", self_style), 2, 1)
         seg_layout.addLayout(grid)
+        yield
 
         # 3 独立音频（可留空，填写后取代背景素材声音）。
         audio_widget = self._make_audio_row(segment, seg_section)

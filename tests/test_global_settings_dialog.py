@@ -796,3 +796,37 @@ def test_manual_update_check_finishes_after_settings_close(qapp, monkeypatch):
     host._update_checker.finished.emit(object())
     assert host._update_checker is None
     assert results[0]["status_label"] is None
+
+
+def test_interface_font_menu_sizes_once_and_preserves_actions(qapp, monkeypatch):
+    names = [f"Example font {i}" for i in range(160)]
+    monkeypatch.setattr(settings_page, "QFontDatabase", SimpleNamespace(
+        families=lambda: names, isSmoothlyScalable=lambda name: True,
+        isPrivateFamily=lambda name: False,
+    ))
+    combo = settings_page._InterfaceFontCombo("Unavailable family", None)
+    combo.retranslate()
+    combo.show()
+    menu = combo._createComboMenu()
+    monkeypatch.setattr(combo, "_createComboMenu", lambda: menu)
+    calls = []
+    adjust = menu.view.adjustSize
+
+    def count_layouts(*args, **kwargs):
+        calls.append(menu.view.count())
+        return adjust(*args, **kwargs)
+
+    monkeypatch.setattr(menu.view, "adjustSize", count_layouts)
+    try:
+        combo._showComboMenu()
+        assert menu.view.count() == combo.count() == len(names) + 2
+        assert calls and all(count == combo.count() for count in calls)
+        assert menu.view.width() >= combo.width()
+        assert not menu.actions()[-1].isEnabled()
+        assert not menu.view.item(combo.count() - 1).flags() & Qt.ItemFlag.ItemIsEnabled
+        menu.actions()[100].trigger()
+        assert combo.currentData() == names[99]
+    finally:
+        menu.close()
+        combo.close()
+        combo.deleteLater()

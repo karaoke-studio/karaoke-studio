@@ -142,12 +142,12 @@ class AudioSeparationPage(QWidget):
         root.addWidget(self._view_stack)
 
         # ── 视图 1：首次配置欢迎页 ─────────────────────────────────
-        self._welcome = WelcomeView(self)
+        self._welcome = WelcomeView(self._view_stack)
         self._welcome.flowSelected.connect(self._start_flow)
         self._view_stack.addWidget(self._welcome)
 
         # ── 视图 2：向导 ──────────────────────────────────────────
-        self._wizard = WizardView(self._backend, self)
+        self._wizard = WizardView(self._backend, self._view_stack)
         self._wizard.finished.connect(self._on_wizard_finished)
         self._wizard.cancelled.connect(self._on_wizard_cancelled)
         self._view_stack.addWidget(self._wizard)
@@ -211,17 +211,18 @@ class AudioSeparationPage(QWidget):
 
     # ── 工作区组装 ────────────────────────────────────────────────
     def _build_workspace(self) -> QWidget:
-        scroll = FluentScrollArea(self)
+        scroll = FluentScrollArea(self._view_stack)
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QFrame.Shape.NoFrame)
         scroll.enableTransparentBackground()
         # §3.7：页面统一纵向滚动，任何宽度下都不出现横向滚动条。
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
 
-        content = QWidget(scroll)
+        content = QWidget(scroll.viewport())
         layout = QVBoxLayout(content)
         layout.setContentsMargins(2, 2, 10, 8)
         layout.setSpacing(12)
+        scroll.setWidget(content)
 
         self._status_bar = StatusActionBar(content)
         self._status_bar.primaryRequested.connect(self._dispatch_action)
@@ -274,7 +275,6 @@ class AudioSeparationPage(QWidget):
         layout.addWidget(self._results_panel)
 
         layout.addStretch(1)
-        scroll.setWidget(content)
         return scroll
 
     # ── 视图切换 ──────────────────────────────────────────────────

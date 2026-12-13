@@ -379,10 +379,17 @@ def test_property_font_combo_reuses_cached_menu_across_opens(qapp) -> None:
     assert isinstance(first, _FilterableFontMenu)
 
     first.close()
+    assert not first._focus_timer.isActive()
     combo._showComboMenu()
 
     # 500+ 条目每次重建约 200ms（打开瞬间卡顿主因），重开必须复用同一实例
     assert combo.dropMenu is first
+    assert first._focus_timer.isActive()
+    # Keep the parent combo alive through native popup painting. A parentless
+    # test combo can otherwise be collected in pytest-qt's post-test event pass.
+    qapp.processEvents()
+    first.close()
+    assert not first._focus_timer.isActive()
 
 
 def test_property_font_combo_reopen_resets_stale_filter(qapp) -> None:
@@ -397,6 +404,8 @@ def test_property_font_combo_reopen_resets_stale_filter(qapp) -> None:
     assert combo.dropMenu is menu
     assert menu._search.text() == ""
     assert len(_visible_font_texts(menu)) == 20
+    qapp.processEvents()
+    menu.close()
 
 
 def test_property_font_combo_popup_opens_without_slide_animation(qapp) -> None:
@@ -409,6 +418,8 @@ def test_property_font_combo_popup_opens_without_slide_animation(qapp) -> None:
     # （NONE 类型会把弹层按全屏高度算尺寸并窜位，不能用它关动画）。
     assert menu.aniManager.ani.state() == QPropertyAnimation.State.Stopped
     assert menu.pos() == menu.aniManager._endPosition(menu._exec_pos)
+    qapp.processEvents()
+    menu.close()
 
 
 def test_property_font_menu_reuse_does_not_stack_focus_timers(qapp) -> None:
@@ -421,6 +432,32 @@ def test_property_font_menu_reuse_does_not_stack_focus_timers(qapp) -> None:
         combo._showComboMenu()
 
     assert len(menu._search.findChildren(QTimer)) == 1
+    qapp.processEvents()
+    menu.close()
+
+
+def test_visible_font_combo_resumes_warmup_and_click_completes_menu(qapp) -> None:
+    combo = WheelFocusedFontComboBox(
+        font_families_provider=lambda: tuple(f"F{i:03d}" for i in range(250))
+    )
+    assert not combo._warmup_timer.isActive()
+    combo.show()
+    assert combo._warmup_timer.isActive()
+    combo._warm_up_font_menu()
+    menu = combo._cached_font_menu
+    assert len(menu.menuActions()) == combo._FONT_MENU_BATCH_SIZE + 1
+    combo.hide()
+    assert not combo._warmup_timer.isActive()
+    combo.show()
+    combo._warm_up_font_menu()
+    combo._showComboMenu()
+    assert combo.dropMenu is menu
+    assert not combo._warmup_timer.isActive()
+    assert [a.text() for a in menu.menuActions()[1:]] == [f"F{i:03d}" for i in range(250)]
+    menu.menuActions()[-1].trigger()
+    assert combo.currentIndex() == 249
+    menu.close()
+    combo.close()
 
 
 def test_property_font_combo_warmup_prebuilds_cached_menu(qapp) -> None:
