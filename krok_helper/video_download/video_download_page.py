@@ -208,25 +208,37 @@ class PanelCard(QFrame):
         self,
         parent: QWidget | None = None,
         *,
-        radius: int = 16,
+        surface: str = "structure",
+        radius: int = 12,
         padding: tuple[int, int, int, int] = (16, 16, 16, 16),
         spacing: int = 12,
     ) -> None:
         super().__init__(parent)
+        if surface not in {"structure", "work"}:
+            raise ValueError(f"Unknown panel surface: {surface}")
         self._padding = padding
         self._spacing = spacing
         self.setObjectName("PanelCard")
+        self.setProperty("surfaceRole", surface)
         from krok_helper.theme_workbench import themed_container
 
-        themed_container(self, lambda selector, p: self._panel_qss(radius, selector, p))
+        themed_container(self, lambda selector, p: self._panel_qss(surface, radius, selector, p))
+        if surface == "work":
+            from krok_helper.ui_kit import apply_card_shadow
+
+            apply_card_shadow(self, alpha=16, blur_radius=18, y_offset=3)
 
     @staticmethod
-    def _panel_qss(radius: int, selector: str, p) -> str:
+    def _panel_qss(surface: str, radius: int, selector: str, p) -> str:
+        structural = surface == "structure"
+        background = p.structural_panel_bg if structural else p.panel_bg
+        border = p.structural_panel_border if structural else p.panel_border
+        edges = p.structural_edge_qss if structural else p.work_panel_edge_qss
         return f"""
             QFrame#PanelCard{selector} {{
-                background: {p.panel_bg};
-                border: 1px solid {p.panel_border};
-                {p.raised_edge_qss}
+                background: {background};
+                border: 1px solid {border};
+                {edges}
                 border-radius: {radius}px;
             }}
         """
@@ -292,11 +304,11 @@ class ExpandablePanelCard(PanelCard):
         parent: QWidget | None = None,
         *,
         expanded: bool = True,
-        radius: int = 16,
+        radius: int = 12,
         padding: tuple[int, int, int, int] = (16, 16, 16, 16),
         spacing: int = 12,
     ) -> None:
-        super().__init__(parent, radius=radius, padding=padding, spacing=spacing)
+        super().__init__(parent, surface="work", radius=radius, padding=padding, spacing=spacing)
         self._expanded = expanded
 
         outer_layout = self.create_vbox()
@@ -957,15 +969,15 @@ class VideoDownloadPage(QWidget):
                 background: transparent;
                 border: 0;
                 color: {p.panel_title};
-                font-size: 13pt;
-                font-weight: 700;
+                font-size: 12.5pt;
+                font-weight: 600;
             }}
             {scope} QLabel[sectionTitle="true"] {{
                 background: transparent;
                 border: 0;
                 color: {p.text_primary};
                 font-size: 11pt;
-                font-weight: 700;
+                font-weight: 600;
             }}
             {scope} QLabel[hint="true"] {{
                 background: transparent;
@@ -997,7 +1009,7 @@ class VideoDownloadPage(QWidget):
             {scope} TableWidget {{
                 background: {p.table_bg};
                 border: 1px solid {p.table_border};
-                border-radius: 16px;
+                border-radius: 10px;
                 gridline-color: transparent;
                 color: {p.text_primary};
             }}
@@ -1083,7 +1095,7 @@ class VideoDownloadPage(QWidget):
         self.content_splitter = QSplitter(Qt.Orientation.Vertical, panel)
         self._configure_splitter(self.content_splitter)
 
-        input_card = PanelCard(panel, padding=(16, 10, 16, 12), spacing=6)
+        input_card = PanelCard(panel, surface="work", padding=(16, 10, 16, 12), spacing=6)
         input_layout = input_card.create_vbox()
         header = QHBoxLayout()
         header.addWidget(self._create_panel_title("视频链接"))
@@ -1122,7 +1134,7 @@ class VideoDownloadPage(QWidget):
         input_row.addWidget(self.parse_button)
         input_layout.addLayout(input_row)
 
-        info_card = PanelCard(panel, padding=(16, 12, 16, 14), spacing=10)
+        info_card = PanelCard(panel, surface="work", padding=(16, 12, 16, 14), spacing=10)
         info_card.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Expanding)
         info_layout = info_card.create_vbox()
         info_title_row = QHBoxLayout()
@@ -1157,7 +1169,7 @@ class VideoDownloadPage(QWidget):
         self.video_details_scroll.setWidget(self.video_details_stack)
         info_layout.addWidget(self.video_details_scroll, 1)
 
-        download_card = PanelCard(panel)
+        download_card = PanelCard(panel, surface="work")
         download_card.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Expanding)
         download_layout = download_card.create_vbox()
         download_title_row = QHBoxLayout()
@@ -1208,7 +1220,7 @@ class VideoDownloadPage(QWidget):
         from krok_helper.theme_workbench import themed_container
         themed_container(self.empty_queue, lambda selector, p: (
             f"#DownloadEmpty{selector} {{ color: {p.text_secondary}; background: {p.input_bg};"
-            f" border: 1px dashed {p.input_border_hover}; border-radius: 10px; }}"
+            f" border: 1px solid {p.input_border}; border-radius: 10px; }}"
         ))
         self.empty_queue.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.empty_queue.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
@@ -1726,8 +1738,8 @@ class VideoDownloadPage(QWidget):
         _wb_th(self.account_profile_widget, lambda: f"""
             QWidget#AccountProfileWidget {{
                 background: {_wb_pal().preview_bg};
-                border: 1px solid {_wb_pal().preview_border};
-                border-radius: 16px;
+                border: 0;
+                border-radius: 10px;
             }}
             QWidget#AccountProfileWidget QLabel,
             QWidget#AccountProfileWidget BodyLabel,
@@ -1863,8 +1875,8 @@ class VideoDownloadPage(QWidget):
 
         _wb_th(status_box, lambda: f"""
             QFrame#AccountStatusBox {{
-                background: {_wb_pal().input_bg};
-                border: 1px solid {_wb_pal().input_border};
+                background: transparent;
+                border: 0;
                 border-radius: 8px;
             }}
             QFrame[accountRow="true"] {{

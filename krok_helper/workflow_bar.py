@@ -85,7 +85,9 @@ class _StepUnderline(QFrame):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(QColor(palette().accent_search))
+        color = QColor(palette().accent_search)
+        color.setAlpha(72)
+        painter.setBrush(color)
         painter.drawRoundedRect(self.rect(), 1, 1)
 
 
@@ -288,10 +290,10 @@ class WorkflowStepButton(QWidget):
         if self._active:
             fill = QColor(p.step_active_bg)
             sheen = QLinearGradient(0, 0, 0, self.height())
-            sheen.setColorAt(0, fill.lighter(116 if p.is_dark else 104))
+            sheen.setColorAt(0, fill.lighter(110 if p.is_dark else 103))
             sheen.setColorAt(1, fill)
             edge = QColor(p.accent_search)
-            edge.setAlpha(48)
+            edge.setAlpha(32)
             painter.setPen(edge)
             painter.setBrush(sheen)
             painter.drawRoundedRect(QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5), 10, 10)

@@ -431,11 +431,17 @@ def apply_safe_label_metrics(
     label.setMinimumHeight(QFontMetrics(font).height() + top_padding + bottom_padding)
 
 
-def apply_card_shadow(widget: QWidget, *, alpha: int = 20) -> None:
+def apply_card_shadow(
+    widget: QWidget,
+    *,
+    alpha: int = 20,
+    blur_radius: int = 12,
+    y_offset: int = 2,
+) -> None:
     shadow = QGraphicsDropShadowEffect(widget)
-    shadow.setBlurRadius(12)
+    shadow.setBlurRadius(blur_radius)
     shadow.setXOffset(0)
-    shadow.setYOffset(2)
+    shadow.setYOffset(y_offset)
     shadow.setColor(QColor(16, 24, 40, alpha))
     widget.setGraphicsEffect(shadow)
 

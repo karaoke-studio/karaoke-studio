@@ -49,6 +49,41 @@ def _cards(page: VideoDownloadPage) -> list:
     return [page.content_splitter.widget(index) for index in range(3)]
 
 
+def test_main_and_sidebar_cards_have_distinct_material_levels(page) -> None:
+    from PyQt6.QtWidgets import QGraphicsDropShadowEffect
+    from krok_helper.theme_workbench import palette
+    from krok_helper.video_download.video_download_page import PanelCard
+
+    p = palette()
+    sidebar_cards = page.main_splitter.widget(0).findChildren(PanelCard)
+    assert len(sidebar_cards) == 4
+
+    for card in _cards(page):
+        assert card.property("surfaceRole") == "work"
+        assert p.work_panel_edge_qss in card.styleSheet()
+        effect = card.graphicsEffect()
+        assert isinstance(effect, QGraphicsDropShadowEffect)
+        assert effect.blurRadius() == 18
+        assert effect.yOffset() == 3
+        assert effect.color().alpha() == 16
+
+    for card in sidebar_cards:
+        assert card.property("surfaceRole") == "structure"
+        assert p.structural_edge_qss in card.styleSheet()
+        assert card.graphicsEffect() is None
+
+
+def test_nested_information_surfaces_avoid_repeated_frames(page) -> None:
+    assert "border: 0;" in page.project_folder_panel.info_box.styleSheet()
+    assert "border: 0;" in page.account_profile_widget.styleSheet()
+
+    status_box = page.bilibili_status_row.parentWidget()
+    assert status_box.objectName() == "AccountStatusBox"
+    assert "background: transparent;" in status_box.styleSheet()
+    assert "border: 1px solid" not in status_box.styleSheet()
+    assert "dashed" not in page.empty_queue.styleSheet()
+
+
 def test_no_card_declares_a_minimum_below_its_layout(page) -> None:
     """写死的下限必须让位给布局算出来的下限。"""
     for key, card in zip(PANEL_KEYS, _cards(page)):

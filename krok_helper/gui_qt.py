@@ -2298,7 +2298,7 @@ class KrokHelperQtApp(QMainWindow):
                 self._workflow_bar_layout.setContentsMargins(10, 8, 10, 8)
                 self._workflow_bar_layout.setSpacing(10)
         button_size = 32 if compact else 48
-        icon_size = QSize(14, 14) if compact else QSize(20, 20)
+        icon_size = QSize(14, 14) if compact else QSize(18, 18)
         if hasattr(self, "global_settings_button"):
             self.global_settings_button.setFixedSize(button_size, button_size)
             self.global_settings_button.setIconSize(icon_size)
@@ -2310,7 +2310,7 @@ class KrokHelperQtApp(QMainWindow):
             self.language_button.setIconSize(icon_size)
         if hasattr(self, "workflow_compact_button"):
             self.workflow_compact_button.setFixedSize(button_size, button_size)
-            self.workflow_compact_button.setIconSize(QSize(12, 12) if compact else QSize(16, 16))
+            self.workflow_compact_button.setIconSize(icon_size)
             self.workflow_compact_button.setIcon(FIF.DOWN if compact else FIF.UP)
             self._refresh_workflow_tool_labels()
 

@@ -306,7 +306,7 @@ class ProjectFolderPanel(QWidget):
         _wb_th(self.info_box, lambda: f"""
             QFrame#ProjectFolderInfo {{
                 background: {_wb_pal().input_bg};
-                border: 1px solid {_wb_pal().input_border};
+                border: 0;
                 border-radius: 8px;
             }}
             QFrame#ProjectFolderInfo QLabel {{ background: transparent; border: 0; }}

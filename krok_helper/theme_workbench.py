@@ -351,6 +351,28 @@ class WorkbenchPalette:
         return self.card_border
 
     @property
+    def structural_panel_bg(self) -> str:
+        """Low-emphasis surfaces that group controls without floating above the canvas."""
+        return "#1B1D22" if self._d else "#F5F6F9"
+
+    @property
+    def structural_panel_border(self) -> str:
+        return "#2F323A" if self._d else "#E0E4EA"
+
+    @property
+    def structural_edge_qss(self) -> str:
+        top = "#383B44" if self._d else "#FFFFFF"
+        bottom = "#26282F" if self._d else "#D7DCE4"
+        return f"border-top-color: {top}; border-bottom-color: {bottom};"
+
+    @property
+    def work_panel_edge_qss(self) -> str:
+        """A quieter light model for raised work surfaces and the workflow bar."""
+        top = "#3B3E47" if self._d else "#FFFFFF"
+        bottom = "#292B32" if self._d else "#D5DAE3"
+        return f"border-top-color: {top}; border-bottom-color: {bottom};"
+
+    @property
     def step_active_bg(self) -> str:
         return self._accent.step_bg
 
@@ -1152,7 +1174,7 @@ def _app_qss(p: WorkbenchPalette, *, shell: bool = False) -> str:
         QFrame#WorkflowBar {{
             background: {p.workflow_bar_brush};
             border: 1px solid {p.workflow_bar_border};
-            {p.raised_edge_qss}
+            {p.work_panel_edge_qss}
             border-radius: 12px;
         }}
         QFrame#WhitePanel {{
