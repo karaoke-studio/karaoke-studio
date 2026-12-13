@@ -21,7 +21,6 @@ from PyQt6.QtWidgets import (
     QLabel,
     QLayout,
     QLayoutItem,
-    QLineEdit,
     QPushButton,
     QSizePolicy,
     QVBoxLayout,
@@ -43,6 +42,7 @@ from qfluentwidgets import (
     TransparentToolButton,
 )
 from qfluentwidgets.components.date_time.picker_base import PickerPanel
+from strange_uta_game.frontend.fluent_widgets import ThemedMenuLineEdit
 
 from krok_helper.localization import bind_text, refresh_bound_text, tr
 from krok_helper.ui_motion import TaskProgressBar
@@ -759,7 +759,7 @@ class _SelectedTagPill(QFrame):
         self.setStyleSheet(self._qss())
 
 
-class _TagLineEdit(QLineEdit):
+class _TagLineEdit(ThemedMenuLineEdit):
     """Borderless text input living inline after the selected tag pills."""
 
     backspaceOnEmpty = Signal()

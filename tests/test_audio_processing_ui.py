@@ -551,6 +551,10 @@ class TestSwitcherAndWidgets:
 
         step._scan()
 
+        from krok_helper.ui_kit import StyledComboBox
+
+        assert all(isinstance(combo, StyledComboBox) for combo in step._combos.values())
+        assert step._combos[TaskType.VOCAL].itemData(0) == ""
         assert step._combos[TaskType.VOCAL].isEnabled()
         assert step._combos[TaskType.VOCAL].currentData() == "msst:big_beta5e"
         assert not step._combos[TaskType.INSTRUMENTAL].isEnabled()
@@ -867,6 +871,9 @@ class TestTaskModelSelection:
         picker = ModelPickerDialog(backend, TaskType.HARMONY, "", "")
         QApplication.instance().processEvents()
 
+        from qfluentwidgets import ListWidget
+
+        assert isinstance(picker._list, ListWidget)
         assert picker._list.count() > 0
         assert not picker._ok.isEnabled(), "未选模型时不能确定"
 

@@ -36,7 +36,6 @@ from PyQt6.QtWidgets import (
     QScrollBar,
     QHBoxLayout,
     QLabel,
-    QPlainTextEdit,
     QSizePolicy,
     QToolButton,
     QVBoxLayout,
@@ -47,6 +46,7 @@ from qfluentwidgets import (
     CaptionLabel,
     CheckBox,
     ComboBox,
+    PlainTextEdit,
     FluentIcon as FIF,
     IconWidget,
     IndeterminateProgressBar,
@@ -1043,7 +1043,7 @@ class MergePage(QWidget):
         self._progress.setVisible(False)
         layout.addWidget(self._progress)
 
-        self._log_view = QPlainTextEdit(card)
+        self._log_view = PlainTextEdit(card)
         self._log_view.setObjectName("LogText")
         workbench_ui_fonts().bind_fixed(self._log_view)
         self._log_view.setReadOnly(True)

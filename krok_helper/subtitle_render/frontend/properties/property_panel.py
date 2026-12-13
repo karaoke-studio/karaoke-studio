@@ -15,7 +15,7 @@ from typing import Any, Callable, Generator, Optional, Sequence
 
 from ..render_text import render_text
 from krok_helper.localization import bind_text, refresh_bound_text
-from .text import add_choice, bind, caption, icon_tip, t
+from .text import PropertyDialog, add_choice, bind, caption, icon_tip, t
 
 from PyQt6.QtCore import (
     QEvent,
@@ -41,15 +41,12 @@ from PyQt6.QtGui import (
 )
 from PyQt6.QtWidgets import (
     QBoxLayout,
-    QColorDialog,
     QDialog,
     QFileDialog,
     QFrame,
     QGridLayout,
     QHBoxLayout,
     QLabel,
-    QListWidget,
-    QPushButton,
     QSizePolicy,
     QStackedWidget,
     QToolButton,
@@ -67,6 +64,8 @@ from qfluentwidgets import (
     IndeterminateProgressBar,
     InfoBar,
     LineEdit as FluentLineEdit,
+    ListWidget as FluentListWidget,
+    PrimaryPushButton,
     PushButton as FluentPushButton,
     RadioButton,
     ScrollArea as FluentScrollArea,
@@ -857,7 +856,7 @@ _TITLE_TAG_DISPLAY_NAMES = {
 }
 
 
-class _TitleTagDialog(QDialog):
+class _TitleTagDialog(PropertyDialog):
     """列出当前字幕源的可用标签；点选插入 ``{占位符}``，可连续插入多个。"""
 
     tagChosen = Signal(str)
@@ -869,7 +868,6 @@ class _TitleTagDialog(QDialog):
     ) -> None:
         super().__init__(parent)
         bind(self.setWindowTitle, "可用标签")
-        self.setModal(True)
         self.setMinimumSize(420, 300)
         self._tag_rows = list(tags)
 
@@ -884,18 +882,7 @@ class _TitleTagDialog(QDialog):
         themed(hint, lambda: f"color: {palette().text_secondary}; font-size: 9pt;")
         layout.addWidget(hint)
 
-        self._list = QListWidget(self)
-        themed(
-            self._list,
-            lambda: (
-                f"QListWidget {{ background: {palette().input_bg}; "
-                f"border: 1px solid {palette().input_border}; border-radius: 6px; "
-                f"color: {palette().text_primary}; font-size: 10pt; }}"
-                f"QListWidget::item {{ padding: 6px 8px; }}"
-                f"QListWidget::item:selected {{ background: {palette().accent_primary}; "
-                f"color: {palette().on_accent}; }}"
-            ),
-        )
+        self._list = FluentListWidget(self)
         for name, value in tags:
             display_name = _TITLE_TAG_DISPLAY_NAMES.get(name.lower(), name)
             item_text = f"@{display_name} = {value}    →  {{{name}}}"
@@ -909,11 +896,11 @@ class _TitleTagDialog(QDialog):
         button_layout = QHBoxLayout(button_row)
         button_layout.setContentsMargins(0, 0, 0, 0)
         button_layout.setSpacing(8)
-        insert_button = caption(QPushButton("插入", button_row))
+        insert_button = caption(PrimaryPushButton("插入", button_row))
         insert_button.setMinimumHeight(32)
         insert_button.setDefault(True)
         insert_button.clicked.connect(self._emit_chosen)
-        close_button = caption(QPushButton("关闭", button_row))
+        close_button = caption(FluentPushButton("关闭", button_row))
         close_button.setMinimumHeight(32)
         close_button.clicked.connect(self.accept)
         button_layout.addStretch(1)
@@ -3992,9 +3979,11 @@ class PropertyPanel(QWidget):
                 t("当前字幕源没有读到可用的标签；先在前面步骤加载字幕文件。"),
             )
             return
+        from krok_helper.qfluent_compat import show_modeless_dialog
+
         dialog = _TitleTagDialog(tags, self)
         dialog.tagChosen.connect(card.insert_tag_placeholder)
-        dialog.exec()
+        show_modeless_dialog(dialog)
 
     def _on_title_enabled_toggled(self, index: int, checked: bool) -> None:
         self._update_title(index, enabled=checked)

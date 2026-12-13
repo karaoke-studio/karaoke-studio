@@ -12,8 +12,8 @@ import weakref
 from PyQt6 import sip
 from PyQt6.QtCore import QEvent, QObject, QTimer, QUrl, pyqtSignal as Signal, pyqtSlot as Slot
 from PyQt6.QtGui import QDesktopServices
-from PyQt6.QtWidgets import QApplication, QFileDialog, QHBoxLayout, QPlainTextEdit, QVBoxLayout, QWidget
-from qfluentwidgets import BodyLabel, PrimaryPushButton, PushButton, SubtitleLabel
+from PyQt6.QtWidgets import QApplication, QFileDialog, QHBoxLayout, QVBoxLayout, QWidget
+from qfluentwidgets import BodyLabel, PlainTextEdit, PrimaryPushButton, PushButton, SubtitleLabel
 
 from krok_helper.background import BackgroundTask
 from krok_helper.errors import MissingMediaToolError
@@ -179,18 +179,17 @@ class MediaToolsController(QObject):
             button.clicked.connect(lambda _checked=False, target=url: QDesktopServices.openUrl(QUrl(target)))
             help_row.addWidget(button)
         layout.addLayout(help_row)
-        self._log = QPlainTextEdit(dialog)
+        self._log = PlainTextEdit(dialog)
         self._log.setReadOnly(True)
         self._log.document().setMaximumBlockCount(1500)
         layout.addWidget(self._log, 1)
         close_button = bound_widget(PushButton("关闭", dialog), "MediaTools")
         close_button.clicked.connect(dialog.close)
         layout.addWidget(close_button)
-        from krok_helper.theme_workbench import palette, themed
+        from krok_helper.theme_workbench import palette, style_inset_edit, themed
 
-        themed(dialog, lambda: f"QDialog {{ background: {palette().shell_bg}; }}"
-               f"QPlainTextEdit {{ background: {palette().input_bg}; color: {palette().text_primary};"
-               f" border: 1px solid {palette().input_border}; border-radius: 6px; }}")
+        style_inset_edit(self._log)
+        themed(dialog, lambda: f"QDialog {{ background: {palette().shell_bg}; }}")
         QTimer.singleShot(0, self.check)
 
     def _choose_directory(self) -> None:

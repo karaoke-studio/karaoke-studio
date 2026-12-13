@@ -309,7 +309,8 @@ def test_existing_eyedropper_icon_tracks_theme_and_scale(qapp, monkeypatch):
 
 def test_language_menu_and_open_message_use_current_theme(qapp, monkeypatch):
     from PyQt6.QtGui import QColor
-    from PyQt6.QtWidgets import QMenu
+    from qfluentwidgets import CheckableMenu
+    from krok_helper.gui_qt import KrokHelperQtApp
     from krok_helper.qfluent_compat import HostFluentMessageDialog
 
     theme = theme_workbench.theme
@@ -322,12 +323,19 @@ def test_language_menu_and_open_message_use_current_theme(qapp, monkeypatch):
             theme.mode = mode
             qapp.processEvents()
             p = theme_workbench.palette()
-            menu = QMenu(dialog)
-            theme_workbench.style_language_menu(menu)
-            menu.addAction("English")
+            selected = []
+            opened = []
+            monkeypatch.setattr(CheckableMenu, "exec", lambda menu, pos: opened.append(menu))
+            host = SimpleNamespace(language_button=dialog.yesButton, settings=AppSettings(ui_language="ja_JP"),
+                                   set_ui_language=selected.append)
+            KrokHelperQtApp._open_language_menu(host)
+            menu, = opened
             menu.ensurePolished()
-            assert menu.palette().windowText().color() == QColor(p.text_primary)
-            assert menu.palette().window().color() == QColor(p.card_bg)
+            assert [a.data() for a in menu.actions() if a.isChecked()] == ["ja_JP"]
+            next(a for a in menu.actions() if a.data() == "en_US").trigger()
+            assert selected == ["en_US"]
+            assert menu.view.palette().windowText().color() == QColor(p.text_primary)
+            assert menu.view.palette().window().color() == QColor(p.card_bg)
             assert dialog.palette().window().color() == QColor(p.card_bg)
             assert dialog.contentLabel.palette().windowText().color() == QColor(p.text_secondary)
     finally:

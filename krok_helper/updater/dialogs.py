@@ -15,7 +15,6 @@ from PyQt6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QListWidgetItem,
-    QTextBrowser,
     QVBoxLayout,
     QWidget,
 )
@@ -26,13 +25,14 @@ from qfluentwidgets import (
     ListWidget as FluentListWidget,
     PrimaryPushButton,
     PushButton as QPushButton,
+    TextBrowser,
     TitleLabel,
 )
 
 from krok_helper.config import APP_TITLE
 from krok_helper.localization import add_choice, bind_text, bound_widget, refresh_bound_text, tr
 from krok_helper.qfluent_compat import ModelessDialog
-from krok_helper.theme_workbench import palette, themed
+from krok_helper.theme_workbench import detach_fluent_qss, palette, themed
 from krok_helper.ui_kit import StyledComboBox
 from krok_helper.updater.sources import SOURCE_IDS, SOURCE_LABELS, normalize_order
 
@@ -303,7 +303,10 @@ class WorkbenchUpdateDialog(_UpdateDialog):
         content_label.setObjectName("UpdateContentLabel")
         layout.addWidget(content_label)
 
-        body_view = QTextBrowser()
+        body_view = TextBrowser()
+        # Keep the Fluent menu and scrolling, let the dialog theme the rich text.
+        detach_fluent_qss(body_view)
+        body_view.setStyleSheet("")
         body_view.setObjectName("UpdateChangelog")
         body_view.setReadOnly(True)
         body_view.setOpenExternalLinks(True)

@@ -40,7 +40,6 @@ from PyQt6.QtWidgets import (
     QDoubleSpinBox,
     QLabel,
     QMainWindow,
-    QMenu,
     QStackedWidget,
     QVBoxLayout,
     QWidget,
@@ -117,7 +116,7 @@ from krok_helper.media_formats import (
     format_media_duration,
 )
 from krok_helper.sug_compat import (
-    apply_sug_compat_patches, fit_embedded_editor_toolbar, may_have_timing_recovery,
+    apply_sug_compat_patches, fit_embedded_editor_toolbar, fit_inline_values, may_have_timing_recovery,
     preserve_transport_on_language_change,
 )
 from krok_helper.workflow_bar import (
@@ -1292,6 +1291,7 @@ class KrokHelperQtApp(QMainWindow):
         fit_embedded_editor_toolbar(self.lyrics_timing_page.editorInterface.toolbar)
         transport = self.lyrics_timing_page.editorInterface.transport
         preserve_transport_on_language_change(transport)
+        fit_inline_values(transport.lbl_speed_value, self.lyrics_timing_page.editorInterface.timeline.zoom_label)
         # The pinned transport forces monospace through local QSS, which wins
         # over the application's font even when the user selects a family.
         transport.lbl_time.setStyleSheet("font-size: 12px;")
@@ -2035,18 +2035,24 @@ class KrokHelperQtApp(QMainWindow):
             logging.getLogger(__name__).warning("保存 workflow_compact 失败", exc_info=True)
 
     def _open_language_menu(self) -> None:
-        from krok_helper.theme_workbench import style_language_menu
+        from qfluentwidgets import Action, CheckableMenu
 
-        menu = QMenu(self.language_button)
-        style_language_menu(menu)
+        from krok_helper.theme_workbench import palette
+
+        menu = CheckableMenu(parent=self.language_button)
+        p = palette()
+        menu.view.setStyleSheet(
+            f"#checkableListWidget {{ background: {p.card_bg}; color: {p.text_primary}; }}"
+        )
+        menu.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
         for code, label in language_options():
-            action = menu.addAction(label)
+            action = Action(label, menu)
             action.setCheckable(True)
             action.setChecked(code == self.settings.ui_language)
             action.setData(code)
-        menu.triggered.connect(lambda action: self.set_ui_language(action.data()))
-        menu.aboutToHide.connect(menu.deleteLater)
-        menu.popup(self.language_button.mapToGlobal(self.language_button.rect().bottomLeft()))
+            action.triggered.connect(lambda _checked, key=code: self.set_ui_language(key))
+            menu.addAction(action)
+        menu.exec(self.language_button.mapToGlobal(self.language_button.rect().bottomLeft()))
 
     def set_ui_font_family(self, family: str) -> None:
         family = normalize_ui_font_family(family)

@@ -23,7 +23,6 @@ from PyQt6.QtWidgets import (
     QSplitter,
     QStackedWidget,
     QTableWidgetItem,
-    QScrollArea,
     QVBoxLayout,
     QWidget,
 )
@@ -57,6 +56,7 @@ from krok_helper.qfluent_compat import (
 )
 from krok_helper.qt_ui_font import windows_ui_font
 from krok_helper.ui_kit import StyledComboBox
+from krok_helper.theme_workbench import style_description
 from krok_helper.project_folder import current_project_folder
 from krok_helper.windows import open_in_explorer
 
@@ -1758,7 +1758,7 @@ class VideoDownloadPage(QWidget):
         _wb_th(self.account_name_label, lambda: f"color: {_wb_pal().text_primary}; font-size: 12pt; font-weight: 400;")
         self.account_hint_label = _caption(CaptionLabel("当前已登录 Bilibili 账号"))
         self.account_hint_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.account_hint_label.setStyleSheet("color: #64748b;")
+        style_description(self.account_hint_label)
         account_layout.addWidget(self.account_avatar_label, 0, Qt.AlignmentFlag.AlignHCenter)
         account_layout.addWidget(self.account_name_label, 0, Qt.AlignmentFlag.AlignHCenter)
         account_layout.addWidget(self.account_hint_label, 0, Qt.AlignmentFlag.AlignHCenter)
@@ -1815,7 +1815,7 @@ class VideoDownloadPage(QWidget):
         for text in ("点击登录，在弹出的网页中完成账号验证。", "也可导入任意浏览器导出的 cookies.txt 文件。"):
             step_label = _caption(CaptionLabel(text))
             step_label.setWordWrap(True)
-            step_label.setStyleSheet("color: #64748b;")
+            style_description(step_label)
             steps_layout.addWidget(step_label)
         layout.addWidget(steps)
 
@@ -2482,7 +2482,7 @@ class VideoDownloadPage(QWidget):
         aria2c_hint = CaptionLabel()
         aria2c_hint.setWordWrap(True)
         self._set_aria2c_hint(aria2c_hint)
-        aria2c_hint.setStyleSheet("color: #64748b;")
+        style_description(aria2c_hint)
         form_layout.addWidget(aria2c_checkbox)
         form_layout.addWidget(aria2c_hint)
 
@@ -2493,7 +2493,7 @@ class VideoDownloadPage(QWidget):
         ytdlp_version_label = CaptionLabel()
         ytdlp_version_label.setWordWrap(True)
         self._set_current_ytdlp_version(ytdlp_version_label)
-        ytdlp_version_label.setStyleSheet("color: #64748b;")
+        style_description(ytdlp_version_label)
         ytdlp_update_button = _caption(PushButton(FIF.UPDATE, "更新 yt-dlp"))
         ytdlp_update_button.clicked.connect(lambda: self._start_ytdlp_update(ytdlp_version_label, ytdlp_update_button))
         ytdlp_row.addWidget(ytdlp_version_label, 1, Qt.AlignmentFlag.AlignVCenter)
@@ -2686,12 +2686,12 @@ class VideoDownloadPage(QWidget):
 
         hint = _caption(CaptionLabel("检测到这是一个 Bilibili 多分 P 视频。勾选需要下载的分 P 后再添加到下载列表。"))
         hint.setWordWrap(True)
-        hint.setStyleSheet("color: #64748b;")
+        style_description(hint)
         shell.addWidget(hint)
 
-        scroll_area = QScrollArea(dialog)
+        scroll_area = FluentScrollArea(dialog)
         scroll_area.setWidgetResizable(True)
-        scroll_area.setStyleSheet("QScrollArea { background: transparent; border: 1px solid #e5e7eb; border-radius: 8px; }")
+        scroll_area.setFrameShape(QFrame.Shape.NoFrame)
         content = QWidget(scroll_area)
         content.setStyleSheet("background: transparent; border: 0;")
         content_layout = QVBoxLayout(content)

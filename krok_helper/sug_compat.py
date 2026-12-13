@@ -1,12 +1,14 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from functools import cache
 from pathlib import Path
 
-from PyQt6.QtCore import QEvent, QObject, Qt, QTimer
+from PyQt6.QtCore import QCoreApplication, QEvent, QObject, Qt, QTimer
 from PyQt6.QtWidgets import QBoxLayout, QHBoxLayout, QLabel, QLayout, QSizePolicy
 
 from krok_helper import ensure_sug_src_path
+from krok_helper.localization import LocalizedText
 
 
 _ORIGINAL_UTATEN_SPLIT = "_krok_helper_original_legacy_utaten_split"
@@ -109,6 +111,14 @@ def fit_embedded_editor_toolbar(toolbar) -> None:
     _EmbeddedEditorToolbar(toolbar)
 
 
+def fit_inline_values(speed, zoom) -> None:
+    """Leave room for the percentage suffix and a four-digit zoom multiplier."""
+    for label, sample in ((speed, "100%"), (zoom, "1000.0")):
+        label.editor.ensurePolished()
+        width = label.editor.fontMetrics().horizontalAdvance(sample) + 12
+        label.setMinimumWidth(max(label.minimumWidth(), width))
+
+
 def _kata_to_hira(text: str) -> str:
     chars: list[str] = []
     for ch in text:
@@ -165,11 +175,138 @@ def may_have_timing_recovery(settings: dict) -> bool:
     return any(any(directory.glob(".*.sug.temp")) for directory in dirs)
 
 
+class _EmbeddedCaption(LocalizedText):
+    """Resolve SUG-owned prompts through its installed Qt catalogs on LanguageChange."""
+
+    @staticmethod
+    def _format(context, source, fields):
+        return QCoreApplication.translate(context, source).format(**fields)
+
+
+class _SingerColorDialog:
+    @staticmethod
+    def getColor(current, parent, title):
+        from krok_helper.ui_kit import select_color
+
+        # SUG stores opaque hex colours. A modeless picker can outlive the
+        # split slot being edited, e.g. when another singer is loaded.
+        if title == parent.tr("选择演唱者颜色"):
+            title = _EmbeddedCaption("SingerEditDialog", "选择演唱者颜色")
+        else:
+            title = _EmbeddedCaption("SingerEditDialog", "选择颜色 {n}", n=parent._active_split_idx + 1)
+        original = parent._all_split_colors()
+        selected = select_color(current, parent, title, rgb_only=True)
+        if selected.isValid() and parent._all_split_colors() != original:
+            from PyQt6.QtGui import QColor
+
+            return QColor()
+        return selected
+
+
+class _DictionaryInputDialog:
+    @staticmethod
+    def getText(parent, title, label):
+        from PyQt6 import sip
+        from krok_helper.subtitle_render.frontend.dialogs.fluent_dialogs import FluentTextInputDialog
+
+        context = "NetworkDictionaryDialog"
+        source = "源名称：" if label == parent.tr("源名称：") else "源 URL（RL kakuteiyominet.php 兼容）："
+        dialog = FluentTextInputDialog(
+            _EmbeddedCaption(context, "添加源"), _EmbeddedCaption(context, source), parent=parent,
+        )
+        parent.finished.connect(dialog.reject)
+        accepted = dialog.exec() == dialog.DialogCode.Accepted
+        if sip.isdeleted(dialog):
+            return "", False
+        value = dialog.value()
+        dialog.deleteLater()
+        return value, accepted
+
+
+def _show_singer_color_menu(dialog) -> None:
+    from PyQt6.QtGui import QIcon
+    from qfluentwidgets import Action, RoundMenu
+    from strange_uta_game.frontend.singer.singer_interface import _make_singer_icon
+
+    def load(source):
+        # Use the stored colours even for older projects with stale color_mode.
+        dialog._color = source.color
+        dialog._split_colors = list(source.split_colors or ())
+        dialog._active_split_idx = 0
+        dialog._color_mode = "split" if dialog._split_colors else "solid"
+        (dialog._rb_split if dialog._split_colors else dialog._rb_solid).setChecked(True)
+        dialog._refresh_solid_swatch()
+        dialog._rebuild_split_rows()
+        dialog._update_panel_visibility()
+
+    button = dialog._btn_load_color
+    menu = RoundMenu(parent=button)
+    menu.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+    for singer in dialog._existing_singers:
+        label = singer.name + (f"  [{singer.group}]" if singer.group else "")
+        icon = QIcon(_make_singer_icon(singer.get_all_colors(), 32, 18))
+        action = Action(icon, label, menu)
+        action.triggered.connect(lambda _checked=False, source=singer: load(source))
+        menu.addAction(action)
+    menu.exec(button.mapToGlobal(button.rect().bottomLeft()))
+
+
+@cache
+def _patch_embedded_controls() -> None:
+    """Adapt only the pinned SUG modules' local imports, never PyQt classes."""
+    from qfluentwidgets import LineEdit, ListWidget, TableWidget, TransparentPushButton, setCustomStyleSheet
+    from strange_uta_game.frontend.editor import line_interface
+    from strange_uta_game.frontend.editor.timing import (
+        auto_guide_dialog, dialogs, dict_candidate_dialog, inline_edit_label,
+    )
+    from strange_uta_game.frontend.fluent_widgets import ThemedMenuLineEdit
+    from strange_uta_game.frontend.settings import dictionary_dialog, network_dictionary_dialog
+    from strange_uta_game.frontend.settings.sub_interfaces import dictionary
+    from strange_uta_game.frontend.singer import singer_interface
+
+    def song_part(text, parent):
+        edit = LineEdit(parent)
+        edit.setText(text)
+        return edit
+
+    def inline_value(parent):
+        # The timeline gives the editor exactly the label's rectangle. The
+        # shell's form padding would leave only 8 px for the zoom value.
+        edit = ThemedMenuLineEdit(parent)
+        edit.setStyleSheet("QLineEdit { padding: 0; border-radius: 4px; font-size: 12px; }")
+        return edit
+
+    def detail_button(text):
+        button = TransparentPushButton(text)
+        compact = "TransparentPushButton { padding: 0; font-size: 12px; }"
+        setCustomStyleSheet(button, compact, compact)
+        return button
+
+    class EmbeddedTable(TableWidget):
+        def __init__(self, rows, columns, parent):
+            super().__init__(parent)
+            self.setColumnCount(columns)
+            self.setRowCount(rows)
+            self.setSelectionBehavior(self.SelectionBehavior.SelectItems)
+
+    singer_interface.QColorDialog = _SingerColorDialog
+    singer_interface.SingerEditDialog._on_load_from_singer = _show_singer_color_menu
+    network_dictionary_dialog.QInputDialog = _DictionaryInputDialog
+    line_interface.QLineEdit = song_part
+    inline_edit_label.QLineEdit = inline_value
+    dialogs.QPushButton = detail_button
+    for module in (dialogs, auto_guide_dialog, dictionary):
+        module.QListWidget = ListWidget
+    for module in (dialogs, dict_candidate_dialog, dictionary_dialog, network_dictionary_dialog):
+        module.QTableWidget = EmbeddedTable
+
+
 def apply_sug_compat_patches() -> None:
     """Apply host-side compatibility patches for the embedded SUG runtime."""
 
     ensure_sug_src_path()
     _patch_preview_font_families()
+    _patch_embedded_controls()
     from strange_uta_game.frontend.editor.timing import lyric_loader
 
     original_utaten_split: Callable[[str, str], tuple[list[str], bool]] | None = getattr(

@@ -20,6 +20,31 @@ def _use_catalog(monkeypatch, language):
     monkeypatch.setattr(localization, "_catalog", translator)
 
 
+def test_available_title_tags_keep_selection_and_repeat_insertion(qapp, monkeypatch):
+    from qfluentwidgets import ListWidget, PrimaryPushButton
+    from krok_helper.subtitle_render.frontend.properties.property_panel import _TitleTagDialog
+
+    dialog = _TitleTagDialog([("title", "上移"), ("artist", "关闭")])
+    chosen = []
+    dialog.tagChosen.connect(chosen.append)
+    dialog.show()
+    try:
+        assert isinstance(dialog._list, ListWidget)
+        dialog._list.setCurrentRow(1)
+        insert = dialog.findChild(PrimaryPushButton)
+        for language in ("en_US", "ja_JP", "zh_CN"):
+            _use_catalog(monkeypatch, language)
+            qapp.sendEvent(dialog, QEvent(QEvent.Type.LanguageChange))
+            assert insert.text() == t("插入")
+            assert dialog._list.currentRow() == 1
+            assert "关闭" in dialog._list.currentItem().text()
+            insert.click()
+            assert dialog.isVisible()
+        assert chosen == ["artist"] * 3
+    finally:
+        dialog.close()
+
+
 def test_deferred_editors_restore_imports_and_prioritize_the_visible_tab(qtbot, monkeypatch):
     from krok_helper.subtitle_render.domain.models import LyricsLayout, SubtitleStyleScheme
     from krok_helper.subtitle_render.domain.roll import RollSegmentConfig

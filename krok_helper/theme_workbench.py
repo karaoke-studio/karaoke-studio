@@ -1006,36 +1006,6 @@ def build_app_qss() -> str:
     return _STATIC_QSS + colors + _app_qss(p) + _lyrics_qss(p)
 
 
-def style_language_menu(menu: QWidget) -> None:
-    """A fresh native menu opens for each invocation, using the current palette."""
-    p = palette()
-    menu.setStyleSheet(f"""
-        QMenu {{
-            background: {p.card_bg};
-            color: {p.text_primary};
-            border: 1px solid {p.input_border};
-            padding: 5px;
-        }}
-        QMenu::item {{
-            color: {p.text_primary};
-            padding: 7px 18px 7px 14px;
-            border-radius: 6px;
-        }}
-        QMenu::item:checked {{
-            background: {p.accent_subtle_bg};
-            color: {p.result_accent_text};
-        }}
-        QMenu::item:selected {{
-            background: {p.table_row_hover};
-            color: {p.text_primary};
-        }}
-        QMenu::item:checked:selected {{
-            background: {p.preview_selection_bg};
-            color: {p.preview_selection_text};
-        }}
-    """)
-
-
 def style_message_dialog(dialog) -> None:
     from qfluentwidgets import setCustomStyleSheet
 

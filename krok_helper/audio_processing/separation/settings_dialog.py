@@ -17,7 +17,6 @@ from PyQt6.QtWidgets import (
     QFileDialog,
     QFrame,
     QHBoxLayout,
-    QListWidget,
     QListWidgetItem,
     QStackedWidget,
     QVBoxLayout,
@@ -31,6 +30,7 @@ from qfluentwidgets import (
     LineEdit,
     Pivot,
     PrimaryPushButton,
+    ListWidget,
     PlainTextEdit,
     PushButton,
     ScrollArea as FluentScrollArea,
@@ -138,7 +138,7 @@ class ModelPickerDialog(ModelessDialog):
         self._search.textChanged.connect(self._apply_filter)
         layout.addWidget(self._search)
 
-        self._list = QListWidget(self)
+        self._list = ListWidget(self)
         self._list.currentItemChanged.connect(self._on_model_selected)
         layout.addWidget(self._list, 1)
 

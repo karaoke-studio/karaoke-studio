@@ -18,7 +18,6 @@ from pathlib import Path
 
 from PyQt6.QtCore import Qt, pyqtSignal
 from PyQt6.QtWidgets import (
-    QComboBox,
     QFileDialog,
     QFrame,
     QHBoxLayout,
@@ -41,7 +40,7 @@ from qfluentwidgets import (
     ToolButton,
 )
 
-from krok_helper.ui_kit import foreground_icon
+from krok_helper.ui_kit import StyledComboBox, foreground_icon
 from krok_helper.ui_motion import TaskProgressBar
 from krok_helper.audio_processing.separation.backend import (
     ExternalModelCandidate,
@@ -520,7 +519,7 @@ class MsstMappingStep(WizardStep):
         super().__init__(wizard)
         self._candidates: list[ExternalModelCandidate] = []
         self._scanning = False
-        self._combos: dict[TaskType, QComboBox] = {}
+        self._combos: dict[TaskType, StyledComboBox] = {}
         self._status_pills: dict[TaskType, PillLabel] = {}
         self._detail_labels: dict[TaskType, CaptionLabel] = {}
 
@@ -563,7 +562,7 @@ class MsstMappingStep(WizardStep):
             head.addWidget(details_button)
             row_layout.addLayout(head)
 
-            combo = QComboBox(row_card)
+            combo = StyledComboBox(row_card)
             combo.setEnabled(False)
             combo.currentIndexChanged.connect(
                 lambda _index, t=task: self._update_candidate_detail(t)
@@ -640,9 +639,9 @@ class MsstMappingStep(WizardStep):
             combo.clear()
             task_candidates = [c for c in self._candidates if c.task is task]
             bindable = [candidate for candidate in task_candidates if candidate.bindable]
-            combo.addItem(t("不映射（以后按需下载推荐模型）"), "")
+            combo.addItem(t("不映射（以后按需下载推荐模型）"), userData="")
             for candidate in bindable:
-                combo.addItem(candidate.display_name, candidate.candidate_id)
+                combo.addItem(candidate.display_name, userData=candidate.candidate_id)
             if bindable:
                 combo.setEnabled(True)
                 current_id = self.backend.bound_external_candidate(task)

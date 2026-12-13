@@ -11,7 +11,6 @@ from PyQt6.QtWidgets import (
     QFormLayout,
     QHBoxLayout,
     QListWidgetItem,
-    QPlainTextEdit,
     QVBoxLayout,
     QWidget,
 )
@@ -21,6 +20,7 @@ from qfluentwidgets import (
     CheckBox,
     ComboBox as FluentComboBox,
     ListWidget as FluentListWidget,
+    PlainTextEdit,
     PrimaryPushButton as FluentPrimaryPushButton,
     PushButton as FluentPushButton,
     SpinBox as FluentSpinBox,
@@ -112,7 +112,7 @@ class LayoutIssuesDialog(WorkflowLanguageMixin, ModelessDialog):
         self._list_widget.itemClicked.connect(self._on_item_clicked)
         layout.addWidget(self._list_widget, 1)
 
-        self._detail = QPlainTextEdit(self)
+        self._detail = PlainTextEdit(self)
         self._detail.setObjectName("LayoutIssueDetail")
         self._detail.setReadOnly(True)
         self._detail.setMinimumHeight(150)

@@ -14,7 +14,8 @@ def main(argv=None) -> int:
     args = parser.parse_args(argv)
 
     from PyQt6.QtCore import QFileSystemWatcher, Qt, QUrl, QThread, QTimer, pyqtSignal
-    from PyQt6.QtWidgets import QApplication, QDialog, QVBoxLayout, QHBoxLayout, QLabel, QPushButton
+    from PyQt6.QtWidgets import QApplication, QDialog, QVBoxLayout, QHBoxLayout
+    from qfluentwidgets import BodyLabel, CaptionLabel, PrimaryPushButton, PushButton
     # WebEngine and its proxy/OpenGL setup stay entirely in this child process.
     from PyQt6.QtWebEngineCore import QWebEngineProfile, QWebEnginePage
     from PyQt6.QtWebEngineWidgets import QWebEngineView
@@ -23,6 +24,9 @@ def main(argv=None) -> int:
     from krok_helper.settings import get_settings_path
     from krok_helper.network import load_current_app_settings, proxy_url_for_app_settings
     from krok_helper.ui_kit import workbench_ui_fonts
+    from krok_helper.theme_workbench import (
+        apply_settings_theme, install_shell_palette, style_description, style_primary_button,
+    )
     from krok_helper.video_download.cookie_manager import CookieManager
     from krok_helper.video_download.youtube_web_login import WebViewCookieSnapshot, verify_and_import
 
@@ -30,6 +34,8 @@ def main(argv=None) -> int:
     app = QApplication(sys.argv[:1])
     settings = load_current_app_settings()
     language = apply_language(settings.ui_language)
+    apply_settings_theme(settings)
+    install_shell_palette()
     ui_fonts = workbench_ui_fonts()
     ui_fonts.set_family(settings.ui_font_family)
     manager = CookieManager(app_settings=settings)
@@ -84,11 +90,14 @@ def main(argv=None) -> int:
             self.worker = None
             self.verified = False
             layout = QVBoxLayout(self)
-            hint = QLabel()
+            layout.setContentsMargins(20, 16, 20, 16)
+            layout.setSpacing(10)
+            hint = BodyLabel(self)
             bind_text(hint.setText, "Download", "请在网页中手动登录并完成验证，再点击「完成登录」。每次启动使用全新会话。")
             hint.setWordWrap(True)
             layout.addWidget(hint)
-            self.address = QLabel()
+            self.address = CaptionLabel(self)
+            style_description(self.address)
             self.address.setTextFormat(Qt.TextFormat.PlainText)
             layout.addWidget(self.address)
             # Off-the-record profile: no password/cache/session persistence on disk.
@@ -108,22 +117,25 @@ def main(argv=None) -> int:
             store.cookieAdded.connect(self.cookie_added)
             store.cookieRemoved.connect(self.cookies.removed)
             layout.addWidget(self.view, 1)
-            self.status = QLabel()
+            self.status = BodyLabel(self)
             bind_text(self.status.setText, "Download", "等待网页登录。")
             self.status.setWordWrap(True)
             self.status.setTextFormat(Qt.TextFormat.PlainText)
             layout.addWidget(self.status)
             row = QHBoxLayout()
-            back = QPushButton("返回")
+            back = PushButton("返回")
             back.clicked.connect(self.view.back)
-            reload_button = QPushButton("重新加载")
+            reload_button = PushButton("重新加载")
             reload_button.clicked.connect(self.view.reload)
-            self.verify_button = QPushButton("完成登录")
+            self.verify_button = PrimaryPushButton("完成登录")
+            style_primary_button(self.verify_button)
             self.verify_button.clicked.connect(self.verify)
-            close = QPushButton("关闭")
+            close = PushButton("关闭")
             close.clicked.connect(self.close)
             for button in (back, reload_button, self.verify_button, close):
                 bind_text(button.setText, "Download", button.text())
+                if button is self.verify_button:
+                    row.addStretch(1)
                 row.addWidget(button)
             layout.addLayout(row)
             if args.smoke:
@@ -203,12 +215,17 @@ def main(argv=None) -> int:
     # settings.json is replaced atomically by the host. Watching its directory
     # keeps the dialog in sync while preserving the active Chromium session.
     def sync_appearance():
-        nonlocal language
+        nonlocal language, settings
         latest = load_current_app_settings()
         if latest.ui_language != language:
             language = apply_language(latest.ui_language)
             refresh_bound_text(dialog)
+        if (latest.ui_theme, latest.ui_accent) != (settings.ui_theme, settings.ui_accent):
+            apply_settings_theme(latest)
+            style_description(dialog.address)
+            style_primary_button(dialog.verify_button)
         ui_fonts.set_family(latest.ui_font_family)
+        settings = latest
 
     watcher = QFileSystemWatcher([str(get_settings_path().parent)], dialog)
     watcher.directoryChanged.connect(sync_appearance)

@@ -21,6 +21,107 @@ from krok_helper.ui_kit import StyledComboBox, WhiteComboBoxMenu
 from krok_helper.ui_kit import configure_korean_font_fallback
 
 
+def test_embedded_fluent_editors_fit_shell_and_keep_input(qtbot):
+    from PyQt6.QtCore import Qt
+    from PyQt6.QtWidgets import QMainWindow
+    from qfluentwidgets import LineEdit
+    from krok_helper.sug_compat import _patch_embedded_controls, fit_inline_values
+    from krok_helper.theme_workbench import build_shell_qss
+    from strange_uta_game.frontend.editor.line_interface import LineDetailDialog, Sentence
+    from strange_uta_game.frontend.editor.timing.inline_edit_label import InlineEditableCaptionLabel
+    from strange_uta_game.frontend.fluent_widgets import ThemedMenuLineEdit
+
+    _patch_embedded_controls()
+    host = QMainWindow()
+    qtbot.addWidget(host)
+    host.setStyleSheet(build_shell_qss())
+    host.show()
+    sentence = Sentence(singer_id="1")
+    sentence.song_part = "Chorus"
+    detail = LineDetailDialog(sentence, parent=host)
+    assert isinstance(detail.edit_song_part, LineEdit)
+    assert detail.edit_song_part.text() == "Chorus"
+
+    speed = InlineEditableCaptionLabel("1.00x", host, edit_scale=100, edit_suffix="%")
+    zoom = InlineEditableCaptionLabel("1000.0x", host)
+    fit_inline_values(speed, zoom)
+    for label, expected in ((zoom, "1000.0"), (speed, "100")):
+        label.resize(label.minimumWidth(), 24)
+        label.show()
+        label.begin_edit()
+        edit = label.editor
+        assert isinstance(edit, ThemedMenuLineEdit)
+        assert edit.text() == expected
+        assert edit.sizeHint().height() <= edit.height()
+        assert edit.fontMetrics().horizontalAdvance(expected) <= edit.width()
+        with qtbot.waitSignal(label.value_committed) as committed:
+            qtbot.keyClick(edit, Qt.Key.Key_Return)
+        assert committed.args == [expected + ("%" if label is speed else "")]
+
+
+def test_embedded_singer_menu_preserves_legacy_split_colors(qtbot, monkeypatch):
+    from qfluentwidgets import RoundMenu
+    from krok_helper.sug_compat import _patch_embedded_controls
+    from strange_uta_game.backend.domain import Singer
+    from strange_uta_game.frontend.singer.singer_interface import SingerEditDialog
+
+    _patch_embedded_controls()
+    source = Singer(name="Lead", group="A", color="#00aabb", split_colors=["#112233"])
+    other = Singer(name="Solo", color="#334455")
+    dialog = SingerEditDialog(existing_singers=[source, other])
+    qtbot.addWidget(dialog)
+    opened = []
+    monkeypatch.setattr(RoundMenu, "exec", lambda menu, pos: opened.append(menu))
+    dialog._btn_load_color.click()
+    menu, = opened
+    assert "Lead" in menu.actions()[0].text()
+    assert not menu.actions()[0].icon().isNull()
+    menu.actions()[0].trigger()
+    assert dialog.get_data()["color_mode"] == "split"
+    assert dialog._all_split_colors() == ["#00aabb", "#112233"]
+    dialog._split_colors[0] = "#777777"
+    assert source.split_colors == ["#112233"]
+    menu.actions()[1].trigger()
+    assert dialog.get_data()["color_mode"] == "solid"
+    assert dialog._all_split_colors() == ["#334455"]
+
+
+def test_embedded_dictionary_uses_fluent_inputs_and_keeps_editable_entries(qtbot, monkeypatch):
+    from PyQt6.QtCore import Qt
+    from qfluentwidgets import LineEdit, TableWidget
+    from krok_helper.sug_compat import _patch_embedded_controls
+    from krok_helper.subtitle_render.frontend.dialogs.fluent_dialogs import FluentTextInputDialog
+    from strange_uta_game.frontend.settings.network_dictionary_dialog import NetworkDictionaryDialog
+
+    _patch_embedded_controls()
+    sources = NetworkDictionaryDialog({"sources": []}, cache_path=None)
+    qtbot.addWidget(sources)
+    responses = iter(["Demo", None, "Demo", "https://example.com/"])
+
+    def respond(dialog):
+        assert isinstance(dialog.control, LineEdit)
+        response = next(responses)
+        if response is None:
+            return dialog.DialogCode.Rejected
+        dialog.control.setText(response)
+        return dialog.DialogCode.Accepted
+
+    monkeypatch.setattr(FluentTextInputDialog, "exec", respond)
+    sources._on_add_source()
+    assert not sources._doc["sources"]
+    sources._on_add_source()
+    table = sources._table
+    assert isinstance(table, TableWidget)
+    assert table.rowCount() == 1
+    assert table.item(0, 1).text() == "Demo"
+    assert table.item(0, 2).text() == "https://example.com/"
+    table.item(0, 0).setCheckState(Qt.CheckState.Unchecked)
+    table.item(0, 1).setText("Edited")
+    sources._collect_table_into_doc()
+    assert sources._doc["sources"][0]["name"] == "Edited"
+    assert not sources._doc["sources"][0]["enabled"]
+
+
 def test_styled_combo_box_is_a_fluent_combo() -> None:
     assert issubclass(StyledComboBox, ComboBox)
 

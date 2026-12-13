@@ -1148,6 +1148,49 @@ def test_dropping_on_scroll_viewport_reaches_the_history_list(dialog, qapp):
     assert rgba(dialog._recent_list.tiles[0].color) == "#40123456"
 
 
+def test_embedded_singer_reuses_picker_for_solid_and_split_without_overwriting_edits(qapp, monkeypatch):
+    from krok_helper.sug_compat import _patch_embedded_controls
+    from strange_uta_game.frontend.singer.singer_interface import SingerEditDialog
+
+    _patch_embedded_controls()
+    singer = SingerEditDialog()
+    singer.show()
+    colors.prewarm_color_dialog()
+    picker = colors._shared_color_dialog
+    opened = []
+    results = iter([True, False, True, True])
+
+    def choose(self):
+        assert self is picker
+        assert self._rgb_only
+        assert self.windowHandle().transientParent() == singer.windowHandle()
+        opened.append(self.currentColor().name())
+        self.setCurrentColor(QColor("#80224466"))
+        if len(opened) == 4:
+            singer._split_colors.clear()
+        if next(results):
+            self.accept()
+        else:
+            self.reject()
+        return self.result()
+
+    monkeypatch.setattr(colors._ColorDialog, "exec", choose)
+    monkeypatch.setattr(picker, "remember_selected_color", lambda color: None)
+    original = singer._color
+    singer._on_pick_solid()
+    assert singer._color == "#224466"
+    singer._rb_split.setChecked(True)
+    singer._split_colors = ["#112233", "#445566"]
+    singer._on_pick_split_color(1)
+    assert singer._split_colors == ["#112233", "#445566"]
+    singer._on_pick_split_color(2)
+    assert singer._split_colors == ["#112233", "#224466"]
+    singer._on_pick_split_color(1)
+    assert singer._split_colors == []
+    assert opened == [original.lower(), "#112233", "#445566", "#112233"]
+    singer.close()
+
+
 def test_shared_dialog_accept_cancel_owner_and_original_reset(qapp, monkeypatch):
     host = QWidget()
     host.show()
