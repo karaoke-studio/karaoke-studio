@@ -33,7 +33,7 @@ from qfluentwidgets import (
 )
 
 from krok_helper.alignment.text import bind_text, text as _t
-from krok_helper.ui_kit import CardWidget, build_app_ui_font
+from krok_helper.ui_kit import CardWidget, build_app_ui_font, foreground_icon
 
 __all__ = ["AlignmentDropCard"]
 
@@ -115,7 +115,7 @@ class AlignmentDropCard(CardWidget):
         header.setSpacing(14)
 
         self.icon_button = ToolButton(self)
-        self.icon_button.setIcon(icon.icon())
+        self.icon_button.setIcon(foreground_icon(icon.icon()))
         self.icon_button.setIconSize(QSize(34, 34))
         self.icon_button.setFixedSize(68, 68)
         self.icon_button.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
@@ -190,7 +190,6 @@ class AlignmentDropCard(CardWidget):
         action_layout.setSpacing(10)
 
         self.action_icon = ToolButton(self.action_frame)
-        self.action_icon.setIcon(FIF.UP.icon())
         self.action_icon.setIconSize(QSize(20, 20))
         self.action_icon.setFixedSize(28, 28)
         self.action_icon.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
@@ -476,9 +475,8 @@ class AlignmentDropCard(CardWidget):
         self.remove_button.setVisible(False)
         self.detail_label.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignTop)
         self.action_label.setText(_t(action_text))
-        self.action_icon.setIcon(
-            (FIF.UPDATE if is_selected and self._drag_state == "idle" else FIF.UP).icon()
-        )
+        action = FIF.UPDATE if is_selected and self._drag_state == "idle" else FIF.UP
+        self.action_icon.setIcon(foreground_icon(action.icon()))
         if is_chip and self.path is not None:
             # 收起态是「文件名 · 时长」一行。文件名长起来会把时长顶出可视区
             # （QLabel 从右边截断，正好把时长切没），所以只截文件名、时长整段留着。

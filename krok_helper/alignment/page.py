@@ -229,7 +229,7 @@ class AlignmentPage(QWidget):
         self._refresh_alignment_export_panels()
         self._refresh_align_trim_status(self.waveform_view.trim_end_seconds)
         self._refresh_toolbar_direction()
-        self.waveform_view.update()
+        self.waveform_view.invalidate_layer()
 
     def collect_settings(self) -> None:
         """把本页的设置全部写进 settings 对象（不落盘）。
@@ -1550,7 +1550,9 @@ class AlignmentPage(QWidget):
         self._persist_alignment_preferences()
 
     def _alignment_accent_color(self) -> str:
-        return "#F04452" if self._is_align_video_target() else "#2F6BFF"
+        from krok_helper.theme_workbench import drop_card_palette
+
+        return drop_card_palette("red" if self._is_align_video_target() else "blue").accent
 
     def _apply_alignment_mode_styles(self) -> None:
         if not hasattr(self, "align_target_video_radio"):
@@ -1558,6 +1560,7 @@ class AlignmentPage(QWidget):
         from krok_helper.theme_workbench import palette as _wb_pal
         p = _wb_pal()
         accent = self._alignment_accent_color()
+        on_accent = "#15171C" if p.is_dark else "#FFFFFF"
         # 各组件的"非品牌部分"按主题分浅深
         seg_text     = p.text_primary
         seg_dis_text = p.text_disabled
@@ -1581,7 +1584,7 @@ class AlignmentPage(QWidget):
         }}
         QPushButton:checked {{
             background: {accent};
-            color: #FFFFFF;
+            color: {on_accent};
             border: 0;
         }}
         QPushButton:disabled {{
@@ -1604,7 +1607,7 @@ class AlignmentPage(QWidget):
         button_style = f"""
         QPushButton {{
             background: {accent};
-            color: #FFFFFF;
+            color: {on_accent};
             border: 0;
             border-radius: 8px;
             padding: 7px 14px;
@@ -2329,7 +2332,6 @@ class AlignmentPage(QWidget):
         self.align_offset_label.setText(format_offset(seconds))
         self._refresh_align_trim_status(self.waveform_view.trim_end_seconds)
         self._refresh_alignment_export_panels()
-        self._apply_alignment_mode_styles()
 
     def _handle_playhead_changed(self, seconds: float) -> None:
         if (

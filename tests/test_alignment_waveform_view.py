@@ -55,6 +55,57 @@ def test_paints_with_waveforms(view) -> None:
     assert image.width() > 0 and image.height() > 0
 
 
+def test_static_layer_tracks_view_changes_but_not_playback(view, monkeypatch) -> None:
+    draws = []
+    original = view._draw_layer
+
+    def draw(*args):
+        draws.append(view.view_start_seconds)
+        original(*args)
+
+    monkeypatch.setattr(view, "_draw_layer", draw)
+    view.set_waveforms(video_waveform=_waveform(0.0), audio_waveform=_waveform(1.7))
+    initial = view.grab().toImage()
+    view.set_playhead(3.5)
+    moved = view.grab().toImage()
+    assert moved != initial
+    view.set_trim_end(12.0)
+    assert view.grab().toImage() != moved
+    assert len(draws) == 1
+
+    view.set_offset(0.35)
+    view.grab()
+    view.set_target_track(ALIGN_TARGET_AUDIO)
+    view.grab()
+    view.set_zoom(90.0)
+    view.grab()
+    view.set_playhead(23.0, keep_visible=True)
+    view.grab()
+    assert len(draws) == 5
+    assert draws[-1] > draws[-2]
+    QApplication.sendEvent(view, QEvent(QEvent.Type.LanguageChange))
+    view.grab()
+    assert len(draws) == 6
+    view.clear()
+    assert view._layer is None
+
+
+def test_offscreen_markers_do_not_cover_track_labels_or_controls(view) -> None:
+    view.set_waveforms(video_waveform=_waveform(0.0), audio_waveform=_waveform(1.7))
+    view.view_start_seconds = 2.0
+    view.set_playhead(18.0)
+    before = view.grab()
+    view.set_playhead(0.0)
+    view.set_trim_end(0.5)
+    after = view.grab()
+    assert after.toImage() != before.toImage()
+    left = int(view.track_label_width * before.devicePixelRatio())
+    right = int(view.right_reserved_width * before.devicePixelRatio())
+    for x, width in ((0, left), (before.width() - right, right)):
+        area = (x, 0, width, before.height())
+        assert before.copy(*area).toImage() == after.copy(*area).toImage()
+
+
 def test_offset_and_target_track_round_trip(view) -> None:
     view.set_waveforms(video_waveform=_waveform(0.0), audio_waveform=_waveform(1.0))
 

@@ -10,8 +10,8 @@ import math
 import sys
 import time
 
-from PyQt6.QtCore import QEvent, Qt, pyqtSignal as Signal
-from PyQt6.QtGui import QColor, QInputDevice, QPainter, QPen
+from PyQt6.QtCore import QEvent, QPoint, QRect, Qt, pyqtSignal as Signal
+from PyQt6.QtGui import QColor, QInputDevice, QPainter, QPen, QPixmap, QPolygon
 from PyQt6.QtWidgets import QSizePolicy, QWidget
 
 from krok_helper.alignment.text import bind_text, text as _t
@@ -43,6 +43,8 @@ class WaveformView(QWidget):
         self._drag_start_x = 0.0
         self._drag_start_offset = 0.0
         self._drag_start_view = 0.0
+        self._layer: QPixmap | None = None
+        self._layer_key = None
         self.track_label_width = 190
         self.right_reserved_width = 58
         self._auto_fit_view = True
@@ -87,8 +89,13 @@ class WaveformView(QWidget):
             or time.monotonic() < self._manual_view_until
         )
 
+    def invalidate_layer(self) -> None:
+        self._layer = None
+        self.update()
+
     def clear(self) -> None:
         self._reset_navigation()
+        self._layer = None
         self.video_waveform = None
         self.audio_waveform = None
         self.offset_seconds = 0.0
@@ -100,6 +107,7 @@ class WaveformView(QWidget):
 
     def set_waveforms(self, *, video_waveform: WaveformData, audio_waveform: WaveformData) -> None:
         self._reset_navigation()
+        self._layer = None
         self.video_waveform = video_waveform
         self.audio_waveform = audio_waveform
         self.offset_seconds = 0.0
@@ -126,11 +134,19 @@ class WaveformView(QWidget):
         self.set_offset(self.offset_seconds + delta_seconds)
 
     def set_playhead(self, seconds: float, *, keep_visible: bool = False) -> None:
+        old_time = self.playhead_seconds
+        old_start = self.view_start_seconds
         self.playhead_seconds = max(0.0, seconds)
         if keep_visible and not self._following_suspended():
             self._ensure_visible(self.playhead_seconds)
         self.playheadChanged.emit(self.playhead_seconds)
-        self.update()
+        if old_start != self.view_start_seconds:
+            self.update()
+        elif old_time != self.playhead_seconds:
+            for position in (old_time, self.playhead_seconds):
+                x = self._time_to_x(position, self.track_label_width)
+                if self.track_label_width <= x < self.width() - self.right_reserved_width:
+                    self.update(int(x) - 7, 0, 15, self.height())
 
     def set_trim_end(self, seconds: float) -> None:
         self.trim_end_seconds = max(0.0, seconds)
@@ -270,6 +286,8 @@ class WaveformView(QWidget):
         return True
 
     def event(self, event) -> bool:
+        if event.type() in (QEvent.Type.Hide, QEvent.Type.LanguageChange):
+            self._layer = None
         if event.type() == QEvent.Type.NativeGesture:
             if self.handle_native_gesture(event):
                 return True
@@ -322,78 +340,82 @@ class WaveformView(QWidget):
 
         p = palette()
         painter = QPainter(self)
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing, False)
-        painter.fillRect(self.rect(), QColor(p.card_bg))
-        if self._auto_fit_view and self.video_waveform and self.audio_waveform:
+        if not self.video_waveform or not self.audio_waveform:
+            painter.fillRect(self.rect(), QColor(p.card_bg))
+            return
+        if self._auto_fit_view:
             _plot_left, plot_width = self._plot_bounds()
             fitted = max(0.5, min(1200.0, max(1.0, plot_width - 8.0) / 15.0))
             if abs(fitted - self.pixels_per_second) > 0.01:
                 self.pixels_per_second = fitted
                 self.zoomChanged.emit(self.pixels_per_second)
 
-        if not self.video_waveform or not self.audio_waveform:
+        plot = self.rect().adjusted(self.track_label_width, 0, -self.right_reserved_width, -1)
+        if plot.isEmpty():
+            painter.fillRect(self.rect(), QColor(p.card_bg))
             return
+        ruler = QRect(plot.left(), 0, plot.width(), 24)
+        tracks = plot.adjusted(0, ruler.height(), 0, 0)
+        video = QRect(tracks.left(), tracks.top(), tracks.width(), tracks.height() // 2)
+        audio = tracks.adjusted(0, video.height(), 0, 0)
 
-        outer_rect = self.rect().adjusted(0, 0, -self.right_reserved_width, -1)
-        label_width = self.track_label_width
+        # Only keep the current viewport. Seeking and trimming do not change the peaks.
+        dpr = self.devicePixelRatioF()
+        key = (self.size(), dpr, self.font(), p, plot, self.view_start_seconds,
+               self.pixels_per_second, self.target_track, self.offset_seconds)
+        if self._drag_kind in ("pan", "offset"):
+            painter.save()
+            self._draw_layer(painter, ruler, video, audio)
+            painter.restore()
+        else:
+            if self._layer is None or self._layer_key != key:
+                self._layer = QPixmap(math.ceil(self.width() * dpr), math.ceil(self.height() * dpr))
+                self._layer.setDevicePixelRatio(dpr)
+                with QPainter(self._layer) as layer:
+                    self._draw_layer(layer, ruler, video, audio)
+                self._layer_key = key
+            painter.drawPixmap(0, 0, self._layer)
 
-        ruler_rect = outer_rect.adjusted(label_width, 0, 0, -(outer_rect.height() - 24))
-        painter.setPen(QColor(p.card_bg))
-        painter.drawLine(ruler_rect.left() + 1, ruler_rect.top(), ruler_rect.right() - 1, ruler_rect.top())
-        painter.setPen(QColor(p.table_border))
-        painter.drawLine(ruler_rect.left(), ruler_rect.top() + 1, ruler_rect.left(), ruler_rect.bottom())
-        painter.drawLine(ruler_rect.right(), ruler_rect.top() + 1, ruler_rect.right(), ruler_rect.bottom())
-        painter.drawLine(ruler_rect.left(), ruler_rect.bottom(), ruler_rect.right(), ruler_rect.bottom())
-
-        content_rect = outer_rect.adjusted(0, 24, 0, 0)
-        track_gap = 0
-        track_height = max(68, int((content_rect.height() - track_gap) / 2))
-        video_label_rect = content_rect.adjusted(0, 0, -(content_rect.width() - label_width), -(content_rect.height() - track_height))
-        video_rect = content_rect.adjusted(label_width, 0, 0, -(content_rect.height() - track_height))
-        audio_label_rect = content_rect.adjusted(0, track_height + track_gap, -(content_rect.width() - label_width), 0)
-        audio_rect = content_rect.adjusted(label_width, track_height + track_gap, 0, 0)
-
-        self._draw_ruler(painter, ruler_rect)
-        video_offset = self.offset_seconds if self.target_track == ALIGN_TARGET_VIDEO else 0.0
-        audio_offset = self.offset_seconds if self.target_track == ALIGN_TARGET_AUDIO else 0.0
-        self._draw_label_block(
-            painter,
-            video_label_rect,
-            _t("字幕视频音轨"),
-            format_offset(video_offset) if self.target_track == ALIGN_TARGET_VIDEO else "",
-            QColor("#F04452"),
-        )
-        self._draw_label_block(
-            painter,
-            audio_label_rect,
-            _t("原唱音源"),
-            format_offset(audio_offset) if self.target_track == ALIGN_TARGET_AUDIO else "",
-            QColor("#2F6BFF"),
-        )
-
-        self._draw_track(
-            painter,
-            video_rect,
-            self.video_waveform,
-            QColor("#F04452"),
-            self.offset_seconds if self.target_track == ALIGN_TARGET_VIDEO else 0.0,
-        )
-        self._draw_track(
-            painter,
-            audio_rect,
-            self.audio_waveform,
-            QColor("#2F6BFF"),
-            self.offset_seconds if self.target_track == ALIGN_TARGET_AUDIO else 0.0,
-        )
-
-        playhead_x = self._time_to_x(self.playhead_seconds, video_rect.left())
-        painter.setPen(QPen(QColor("#F04452"), 2))
-        painter.drawLine(int(playhead_x), ruler_rect.top(), int(playhead_x), audio_rect.bottom())
-
+        painter.setClipRect(plot)
         if self.trim_end_seconds is not None:
-            trim_x = self._time_to_x(self.trim_end_seconds, video_rect.left())
-            painter.setPen(QPen(QColor("#eab308"), 2, Qt.PenStyle.DashLine))
-            painter.drawLine(int(trim_x), video_rect.top(), int(trim_x), video_rect.bottom())
+            x = int(self._time_to_x(self.trim_end_seconds, plot.left()))
+            if x <= plot.right():
+                amber = QColor("#F4BD64" if p.is_dark else "#A9660A")
+                shade = QColor(amber)
+                shade.setAlpha(28)
+                painter.fillRect(video.adjusted(max(0, x - plot.left()), 0, 0, 0), shade)
+                if x >= plot.left():
+                    painter.setPen(QPen(amber, 2, Qt.PenStyle.DashLine))
+                    painter.drawLine(x, video.top(), x, video.bottom())
+
+        x = self._time_to_x(self.playhead_seconds, plot.left())
+        if plot.left() <= x < plot.right() + 1:
+            x = int(x)
+            ink = QColor(p.text_primary)
+            painter.setPen(QPen(QColor(p.input_bg), 4))
+            painter.drawLine(x, video.top(), x, plot.bottom())
+            painter.setPen(QPen(ink, 2))
+            painter.drawLine(x, ruler.bottom(), x, plot.bottom())
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(ink)
+            y = ruler.bottom()
+            painter.drawPolygon(QPolygon([QPoint(x - 5, y - 5), QPoint(x + 5, y - 5), QPoint(x, y + 2)]))
+
+    def _draw_layer(self, painter: QPainter, ruler: QRect, video: QRect, audio: QRect) -> None:
+        from krok_helper.theme_workbench import drop_card_palette, palette
+
+        painter.fillRect(self.rect(), QColor(palette().card_bg))
+        for rect, source, target, title, variant in (
+            (video, self.video_waveform, ALIGN_TARGET_VIDEO, _t("字幕视频音轨"), "red"),
+            (audio, self.audio_waveform, ALIGN_TARGET_AUDIO, _t("原唱音源"), "blue"),
+        ):
+            color = QColor(drop_card_palette(variant).accent)
+            active = self.target_track == target
+            offset = self.offset_seconds if active else 0.0
+            label = QRect(0, rect.top(), rect.left(), rect.height())
+            self._draw_label_block(painter, label, title, format_offset(offset) if active else "", color)
+            self._draw_track(painter, rect, source, color, offset)
+        self._draw_ruler(painter, ruler)
 
     def _draw_track(
         self,
@@ -406,12 +428,14 @@ class WaveformView(QWidget):
         from krok_helper.theme_workbench import palette
 
         p = palette()
+        painter.save()
+        painter.setClipRect(rect)
         painter.fillRect(rect, QColor(p.input_bg))
         painter.setPen(QColor(p.table_border))
-        painter.drawRect(rect)
+        painter.drawRect(rect.adjusted(0, 0, -1, -1))
 
         center_y = rect.center().y()
-        painter.setPen(QPen(QColor(p.table_row_border), 1))
+        painter.setPen(QColor(p.table_border))
         painter.drawLine(rect.left() + 1, center_y, rect.right() - 1, center_y)
 
         painter.setPen(QPen(color, 1))
@@ -447,12 +471,19 @@ class WaveformView(QWidget):
             label_font.setPointSize(8)
             painter.setFont(windows_ui_font(label_font, device=self))
             painter.drawText(end_x_int + 4, rect.top() + 12, _t("结束"))
+        painter.restore()
 
     def _draw_label_block(self, painter: QPainter, rect, title: str, offset_text: str, title_color: QColor) -> None:
         from krok_helper.theme_workbench import palette
 
-        painter.fillRect(rect, QColor(palette().card_bg))
-        text_rect = rect.adjusted(10, 8, -10, -8)
+        if offset_text:
+            tint = QColor(title_color)
+            tint.setAlpha(18)
+            painter.fillRect(rect, tint)
+            painter.fillRect(rect.left(), rect.top(), 3, rect.height(), title_color)
+        painter.setPen(QColor(palette().table_border))
+        painter.drawLine(rect.bottomLeft(), rect.bottomRight())
+        text_rect = rect.adjusted(14, 8, -10, -8)
         title_font = self.font()
         title_font.setPointSize(11)
         title_font.setBold(True)
@@ -472,6 +503,7 @@ class WaveformView(QWidget):
             title_display,
         )
         if offset_text:
+            painter.setPen(QColor(palette().text_primary))
             offset_display = metrics.elidedText(offset_text, Qt.TextElideMode.ElideRight, text_rect.width())
             painter.drawText(
                 text_rect.left(),
@@ -491,7 +523,14 @@ class WaveformView(QWidget):
                 step = candidate
                 break
             step = candidate
-        painter.setPen(QColor("#94a3b8"))
+        from krok_helper.theme_workbench import palette
+
+        p = palette()
+        painter.setClipRect(QRect(rect.left(), 0, rect.width(), self.height()))
+        painter.setFont(windows_ui_font(self.font(), device=self))
+        painter.fillRect(rect, QColor(p.panel_bg))
+        guide = QColor(p.text_secondary)
+        guide.setAlpha(35)
         start_tick = int(self.view_start_seconds // step)
         end_tick = int((self.view_start_seconds + visible_seconds) // step) + 1
         for tick in range(start_tick, end_tick):
@@ -499,9 +538,13 @@ class WaveformView(QWidget):
             x = self._time_to_x(tick_seconds, rect.left())
             if x < rect.left() or x > rect.right():
                 continue
-            painter.drawLine(int(x), rect.bottom() - 6, int(x), rect.bottom())
+            painter.setPen(guide)
+            painter.drawLine(int(x), rect.bottom() + 1, int(x), self.height() - 2)
+            painter.setPen(QColor(p.text_secondary))
+            painter.drawLine(int(x), rect.bottom() - 5, int(x), rect.bottom())
             label = f"{tick_seconds:.1f}s" if step < 10 else f"{tick_seconds:.0f}s"
-            painter.drawText(int(x) + 2, rect.top() + 14, label)
+            if x + 4 + painter.fontMetrics().horizontalAdvance(label) <= rect.right():
+                painter.drawText(int(x) + 4, rect.top() + 15, label)
 
     def _plot_bounds(self) -> tuple[float, float]:
         plot_left = float(self.track_label_width)
