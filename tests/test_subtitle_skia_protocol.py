@@ -859,8 +859,8 @@ def selection(target="gpu", fallback="none"):
     return SkiaSelection(target, fallback, os.environ.get("KROK_SUBTITLE_SKIA_REQUIRE_HARDWARE", "1") != "0")
 
 
-def collect(process, times, generation=1, pixel_format="rgba8888"):
-    process._send({"cmd": "render_range", "t_ms": times, "generation": generation, "threads": 1,
+def collect(process, times, generation=1, pixel_format="rgba8888", *, threads=1):
+    process._send({"cmd": "render_range", "t_ms": times, "generation": generation, "threads": threads,
                    "ring_slots": len(times), "shm_key": "krok-p04-test-" + uuid.uuid4().hex,
                    "pixel_format": pixel_format})
     process._expect_ok(process._read_until_event("range_started"))
@@ -1177,6 +1177,23 @@ def test_yuva420_range_is_the_exact_conversion_of_rgba(binary, target):
                 elif event["event"] == "range_done":
                     break
             assert planar == [_reference_yuva420(frame) for frame in rgba]
+
+@pytest.mark.parametrize("target", ["gpu", "raster"])
+def test_range_worker_count_follows_downsizing_and_regrowth(binary, target):
+    times = [200, 350, 550, 650, 900, 1100]
+    track, style = sample()
+    with SkiaRendererProcess(binary, selection=selection(target)) as process:
+        process.configure(track, replace(style, decoration_kind="glow"), width=320, height=180, fps=60,
+                          duration_ms=1600)
+        expected, _ = collect(process, times)
+        requests = [(workers, times) for workers in (4, 3, 2, 1, 2, 2, 2, 2, 2, 4)]
+        requests.append((4, times[:2]))  # Only two frames remain.
+        for generation, (workers, batch) in enumerate(requests, 2):
+            frames, events = collect(process, batch, generation, threads=workers)
+            assert [e["t_ms"] for e in events] == batch
+            assert {e["workers"] for e in events} == {min(workers, len(batch))}
+            assert np.array_equal(frames, expected[:len(batch)])
+
 
 def test_queued_range_starts_after_the_running_range(binary):
     keys = ["krok-skia-queued-a-" + uuid.uuid4().hex, "krok-skia-queued-b-" + uuid.uuid4().hex]

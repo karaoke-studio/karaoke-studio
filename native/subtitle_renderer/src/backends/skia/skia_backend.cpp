@@ -23,6 +23,7 @@ namespace {
 using Clock = std::chrono::steady_clock;
 using FrameStore = std::function<void(std::size_t, const SkiaBackend::SequenceFrame&)>;
 constexpr int kMaxSequenceWorkers = 16;
+constexpr int kIdleRangesBeforeRetirement = 4;
 
 double msSince(Clock::time_point from) {
     return std::chrono::duration<double, std::milli>(Clock::now() - from).count();
@@ -172,6 +173,8 @@ void streamFrames(const FrameTarget& target, const std::vector<int>& times, cons
 // prepared scene keeps per-instance caches (glow passes, bitmap halos).
 class SequenceWorker {
 public:
+    int idleRanges = 0;  // Only accessed by the backend owner between ranges.
+
     SequenceWorker() : thread_([this] { run(); }) {}
     ~SequenceWorker() {
         {
@@ -310,10 +313,20 @@ struct SkiaBackend::Impl {
         return out;
     }
 
-    // Grows the pool towards `wanted` workers and returns its size. A worker
-    // whose device cannot be created lowers the limit instead of failing.
-    int ensureWorkers(int wanted) {
+    // Return only the active prefix. Keep spare devices through brief tuner
+    // reversals, then join idle workers here, after the previous range drained.
+    int selectWorkers(int wanted) {
         wanted = std::min(wanted, workerLimit);
+        if (wanted < 2) wanted = 0;  // Single-threaded ranges run on the owner.
+        for (int i = 0; i < int(workers.size()); ++i) {
+            auto& idle = workers[std::size_t(i)]->idleRanges;
+            if (i < wanted) idle = 0;
+            else ++idle;
+        }
+        // Higher indices have been idle at least as long as lower ones.
+        while (!workers.empty() && workers.back()->idleRanges >= kIdleRangesBeforeRetirement)
+            workers.pop_back();
+
         while (int(workers.size()) < wanted) {
             auto worker = std::make_unique<SequenceWorker>();
             // Shared: the worker may still be inside set_value when get() returns.
@@ -346,7 +359,7 @@ struct SkiaBackend::Impl {
             }
             workers.push_back(std::move(worker));
         }
-        return int(workers.size());
+        return std::min(wanted, int(workers.size()));
     }
 };
 SkiaBackend::SkiaBackend(const SkiaOptions& options) : impl_(std::make_unique<Impl>()) {
@@ -473,8 +486,7 @@ int SkiaBackend::renderSequence(const std::vector<int>& times, int workers, cons
     // Workers prepare their own scene copies from the resolved input.
     if (!impl_->input) wanted = 1;
     wanted = int(std::min<std::size_t>(std::size_t(wanted), count));
-    // One worker would only add a device: the owner renders that sequence.
-    const int pool = wanted > 1 ? impl_->ensureWorkers(wanted) : 0;
+    const int pool = impl_->selectWorkers(wanted);
     if (pool < 2) return renderOnOwner();
 
     // Shared with the jobs, which may still be releasing the lock when the

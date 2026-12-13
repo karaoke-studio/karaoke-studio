@@ -1,4 +1,5 @@
 #include "backends/backend_factory.h"
+#include "backends/skia/skia_backend.h"
 #include "runtime/owner_backend_session.h"
 #include <atomic>
 #include <future>
@@ -7,6 +8,29 @@
 
 using namespace krok::subtitle::native;
 using namespace krok::subtitle::native::runtime;
+
+static void checkWorkerRetirement(SkiaBackend& backend) {
+    auto input = std::make_shared<::subtitle::skia::ResolvedSubtitleInput>();
+    input->width = 320;
+    input->height = 180;
+    backend.configurePrepared(std::make_shared<::subtitle::skia::PreparedScene>(*input), input);
+    // Each prepared worker keeps the input alive until it releases its scene.
+    const auto baseline = input.use_count();
+    const SkiaBackend::SequenceSink sink{
+        [](std::size_t, const SkiaBackend::SequenceFrame&) {}, [](std::size_t, int) {}};
+    const auto run = [&](int workers) {
+        if (backend.renderSequence({0, 20}, workers, [] { return false; }, sink) != workers)
+            throw std::runtime_error("unexpected sequence worker count");
+    };
+    run(2);
+    run(1);
+    if (input.use_count() <= baseline) throw std::runtime_error("brief dip discarded warm workers");
+    run(2);
+    for (int i = 0; i < 4; ++i) run(1);
+    if (input.use_count() != baseline) throw std::runtime_error("idle workers retained their scenes");
+    run(2);
+}
+
 int main(int argc, char** argv) {
     try {
         SkiaOptions options{SkiaTarget::Raster};
@@ -40,6 +64,7 @@ int main(int argc, char** argv) {
             const auto diagnostics = backend.diagnostics();
             if (diagnostics.realizationEnabled || diagnostics.realizationSupported || diagnostics.resourceCacheEnabled)
                 throw std::runtime_error("Direct2D cache features must not leak into Skia diagnostics");
+            checkWorkerRetirement(static_cast<SkiaBackend&>(backend));
         }, [&](JobCompletion r) { done.set_value(r); });
         if (!accepted) throw std::runtime_error("fresh session rejected its first job");
         auto result = future.get();
