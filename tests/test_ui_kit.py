@@ -65,6 +65,83 @@ def test_button_motion_reverses_and_stops_without_restyling(qtbot, monkeypatch, 
     assert button.styleSheet() == style and button.size() == size
 
 
+def test_progress_retargets_without_lagging_reported_values(qtbot, monkeypatch):
+    from PyQt6.QtCore import QAbstractAnimation, Qt
+    from krok_helper import ui_motion
+
+    monkeypatch.setattr(ui_motion, "can_animate", lambda w: w.isVisible())
+    bar = ui_motion.TaskProgressBar()
+    qtbot.addWidget(bar)
+    bar.setAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen)
+    bar.setRange(0, 1000)
+    bar.show()
+    seen = []
+    bar.valueChanged.connect(seen.append)
+    bar.setValue(500)
+    bar.ani.setCurrentTime(40)
+    midway = bar.val
+    assert 0 < midway < 500 and bar.value() == 500
+    bar.setValue(800)
+    assert bar.val == midway and seen == [500, 800]
+    bar.setValue(0)
+    assert bar.val == 0 and bar.ani.state() == QAbstractAnimation.State.Stopped
+    bar.setValue(600)
+    bar.hide()
+    assert bar.val == 600 and bar.ani.state() == QAbstractAnimation.State.Stopped
+    bar.setValue(950)
+    assert bar.val == 950
+    bar.show()
+    bar.setValue(1000)
+    bar.reset()
+    assert bar.val == 0 and bar.ani.state() == QAbstractAnimation.State.Stopped
+
+
+def test_task_color_retargets_and_finishes_when_hidden(qtbot, monkeypatch):
+    from PyQt6.QtCore import QAbstractAnimation, Qt
+    from PyQt6.QtGui import QColor
+    from krok_helper import ui_motion
+    from krok_helper.theme_workbench import palette
+
+    monkeypatch.setattr(ui_motion, "can_animate", lambda w: w.isVisible())
+    label = ui_motion.TaskStatusLabel()
+    qtbot.addWidget(label)
+    label.setAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen)
+    label.show()
+    label.set_role("processing")
+    label._color.setCurrentTime(70)
+    midway = label.palette().windowText().color()
+    assert midway not in (QColor(palette().text_secondary), QColor(palette().processing_text))
+    label.set_role("success")
+    assert label.palette().windowText().color() == midway
+    label.hide()
+    assert label._color.state() == QAbstractAnimation.State.Stopped
+    assert label.palette().windowText().color() == QColor(palette().success_text)
+
+
+def test_success_mark_is_temporary_and_never_intercepts_input(qtbot, monkeypatch):
+    from PyQt6.QtCore import Qt
+    from krok_helper import ui_motion
+
+    monkeypatch.setattr(ui_motion, "can_animate", lambda w: w.isVisible())
+    button = ui_motion.ActionButton("Copy")
+    qtbot.addWidget(button)
+    button.setAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen)
+    button.show()
+    initial = button.grab().toImage()
+    for _ in range(2):
+        ui_motion.show_success(button)
+    mark, = button.findChildren(ui_motion._SuccessMark)
+    assert mark.testAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+    mark._sequence.setCurrentTime(250)
+    assert button.text() == "Copy" and button.grab().toImage() != initial
+    mark._sequence.setCurrentTime(mark._sequence.duration())
+    assert mark.isHidden() and button.grab().toImage() == initial
+    ui_motion.show_success(button)
+    button.hide()
+    button.show()
+    assert mark.isHidden()
+
+
 def test_interface_fonts_preserve_size_weight_and_content_hinting(qapp):
     from PyQt6.QtWidgets import QGraphicsView, QLabel
     from krok_helper.ui_kit import build_app_ui_font, workbench_ui_fonts

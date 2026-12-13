@@ -52,6 +52,9 @@ from qfluentwidgets import (
 from krok_helper.ui_motion import (
     ActionButton as QPushButton,
     DropHighlight,
+    TaskStatusLabel,
+    reveal_material,
+    show_success,
     PrimaryActionButton as PrimaryPushButton,
 )
 from krok_helper.qfluent_compat import show_fluent_error, show_fluent_info
@@ -417,10 +420,13 @@ class DropZoneCard(DropHighlight, CardWidget):
 
     def set_path(self, path: Path) -> None:
         """设为唯一一条（多文件模式下等于清空后重放）。"""
+        changed = self.path != path
         self.paths = [path]
         self._index = 0
         self._drag_state = "idle"
         self._refresh_paths_ui()
+        if changed:
+            reveal_material(self.path_label)
 
     def add_paths(self, paths: Sequence[Path]) -> list[Path]:
         """追加若干条并跳到第一条新加入的；返回真正加进去的（去重后）。"""
@@ -437,6 +443,8 @@ class DropZoneCard(DropHighlight, CardWidget):
         self.paths.extend(added)
         self._drag_state = "idle"
         self._go_to(first_new, animate=bool(first_new))
+        if not first_new:
+            reveal_material(self.path_label)
         return added
 
     def remove_current(self) -> None:
@@ -678,7 +686,6 @@ class HiResPage(QWidget):
         self._hires_expected_outputs: list[Path] = []
         self._hires_completed_outputs: list[Path] = []
         self._hires_preexisting_outputs: set[Path] = set()
-        self._status_role: str | None = None
         self._pre_roll_audio_path: Path | None = None
         self._post_roll_audio_path: Path | None = None
         self._static_texts: list[tuple[Callable[[str], None], str]] = []
@@ -951,6 +958,7 @@ class HiResPage(QWidget):
         copy_log_btn.setFixedSize(28, 28)
         copy_log_btn.setToolTip("复制全部日志")
         copy_log_btn.clicked.connect(self._copy_hires_log)
+        self._copy_log_button = copy_log_btn
         clear_log_btn = TransparentToolButton(FIF.DELETE)
         clear_log_btn.setFixedSize(28, 28)
         clear_log_btn.setToolTip("清空日志")
@@ -1003,7 +1011,8 @@ class HiResPage(QWidget):
         self.hires_progress.setMinimumWidth(60)
         self.hires_progress.setFixedHeight(6)
         self.hires_progress.setTextVisible(False)
-        self.hires_status_label = QLabel("准备就绪")
+        self.hires_status_label = TaskStatusLabel("准备就绪")
+        self.hires_status_label.setStyleSheet("font-size: 10pt; font-weight: 400;")
         # 由 ``_set_hires_status_color`` 在状态变化时单独驱动 —— 不挂 themed()，
         # 否则会把动态 success/error/processing 颜色覆盖回 idle 文字色。
         self._set_hires_status_color(None)
@@ -1247,25 +1256,17 @@ class HiResPage(QWidget):
         """
 
     def rerender_after_theme_change(self) -> None:
-        self._set_hires_status_color(self._status_role)
+        self._set_hires_status_color(self.hires_status_label.role)
         self.hires_progress.update()
 
     def _set_hires_status_color(self, role: str | None) -> None:
-        from krok_helper.theme_workbench import palette
-
-        self._status_role = role
-        p = palette()
-        color = {
-            "processing": p.processing_text,
-            "success": p.success_text,
-            "error": p.error_text,
-        }.get(role, p.text_secondary)
-        self.hires_status_label.setStyleSheet(
-            f'font-size: 10pt; font-weight: 400; color: {color};'
-        )
+        self.hires_status_label.set_role(role)
 
     def _copy_hires_log(self) -> None:
-        QApplication.clipboard().setText(self.hires_log.toPlainText())
+        text = self.hires_log.toPlainText()
+        QApplication.clipboard().setText(text)
+        if text:
+            show_success(self._copy_log_button)
 
     def _is_hires_running(self) -> bool:
         return self._task is not None and self._task.isRunning()

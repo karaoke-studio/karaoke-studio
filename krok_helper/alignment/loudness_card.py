@@ -40,7 +40,7 @@ from krok_helper.audio_loudness import (
 )
 from krok_helper.theme_workbench import palette as wb_palette, themed as wb_themed
 from krok_helper.ui_kit import CardWidget
-from krok_helper.ui_motion import ActionButton, SegmentButton, SegmentGroup
+from krok_helper.ui_motion import ActionButton, RevealSection, SegmentButton, SegmentGroup
 
 MEASURE_IDLE = "idle"
 MEASURE_RUNNING = "running"
@@ -84,8 +84,7 @@ class LoudnessCard(CardWidget):
         layout = QGridLayout(self)
         layout.setContentsMargins(16, 12, 16, 12)
         # Adjacent hit areas let the moving highlight cross the gaps between faces.
-        layout.setHorizontalSpacing(0)
-        layout.setVerticalSpacing(6)
+        layout.setSpacing(0)
         layout.addWidget(bind_text(StrongBodyLabel(), "响度"), 0, 0)
 
         self._mode_group = SegmentGroup(self)
@@ -102,7 +101,7 @@ class LoudnessCard(CardWidget):
         bind_text(self._mode_buttons[LOUDNESS_OFF], "不调整响度", setter="setAccessibleName")
 
         stats = QGridLayout()
-        stats.setContentsMargins(0, 0, 0, 0)
+        stats.setContentsMargins(0, 6, 0, 6)
         stats.setHorizontalSpacing(10)
         stats.setVerticalSpacing(2)
         self.video_caption = bind_text(BodyLabel(), "字幕视频音轨")
@@ -118,10 +117,17 @@ class LoudnessCard(CardWidget):
         stats.setColumnStretch(1, 1)
         layout.addLayout(stats, 1, 0, 1, 4)
 
+        details = QWidget()
+        details_layout = QGridLayout(details)
+        details_layout.setContentsMargins(0, 0, 0, 0)
+        details_layout.setVerticalSpacing(6)
+        self._details = RevealSection(details)
+        self._details.layout().setContentsMargins(0, 0, 0, 6)
+        layout.addWidget(self._details, 2, 0, 1, 4)
         self.direction_label = CaptionLabel()
         self.direction_label.setWordWrap(True)
         wb_themed(self.direction_label, lambda: f"color: {wb_palette().text_secondary};")
-        layout.addWidget(self.direction_label, 2, 0, 1, 4)
+        details_layout.addWidget(self.direction_label, 0, 0)
 
         self.gain_label = StrongBodyLabel()
         self.note_label = CaptionLabel()
@@ -132,7 +138,7 @@ class LoudnessCard(CardWidget):
         summary.setSpacing(8)
         summary.addWidget(self.gain_label)
         summary.addWidget(self.note_label, 1)
-        layout.addLayout(summary, 3, 0, 1, 4)
+        details_layout.addLayout(summary, 1, 0)
 
         self.manual_widget = QWidget()
         self.manual_widget.setStyleSheet("background: transparent; border: 0;")
@@ -169,9 +175,11 @@ class LoudnessCard(CardWidget):
         manual_layout.addWidget(self.manual_reset_button, 1, 1)
         manual_layout.addWidget(self.limiter_check, 2, 0, 1, 2)
         manual_layout.setColumnStretch(0, 1)
-        layout.addWidget(self.manual_widget, 4, 0, 1, 4)
+        self._manual = RevealSection(self.manual_widget)
+        self._manual.layout().setContentsMargins(0, 0, 0, 6)
+        layout.addWidget(self._manual, 3, 0, 1, 4)
 
-        layout.addWidget(bind_text(BodyLabel(), "试听："), 5, 0)
+        layout.addWidget(bind_text(BodyLabel(), "试听："), 4, 0)
         self._solo_group = SegmentGroup(self)
         self._solo_buttons: dict[str, SegmentButton] = {}
         sources = ((PREVIEW_MIX, "混合"), (TRACK_VIDEO, "视频音轨"), (TRACK_AUDIO, "原唱音源"))
@@ -179,7 +187,7 @@ class LoudnessCard(CardWidget):
             button = bind_text(SegmentButton(self._solo_group), caption)
             self._solo_buttons[key] = button
             button.clicked.connect(lambda _checked=False: self.previewSoloChanged.emit())
-            layout.addWidget(button, 5, column)
+            layout.addWidget(button, 4, column)
         self._solo_buttons[PREVIEW_MIX].setChecked(True)
 
         self._refresh()
@@ -331,7 +339,7 @@ class LoudnessCard(CardWidget):
             self._set_manual_gain(value, touched=True)
 
     def _on_mode_clicked(self, _mode: str) -> None:
-        self._refresh()
+        self._refresh(animate=True)
         self.preferencesChanged.emit()
         self.planChanged.emit()
 
@@ -340,10 +348,9 @@ class LoudnessCard(CardWidget):
         self.preferencesChanged.emit()
         self.planChanged.emit()
 
-    def _refresh(self) -> None:
+    def _refresh(self, *, animate: bool = False) -> None:
         mode = self.mode()
         track = self.adjusted_track()
-        self.manual_widget.setVisible(mode == LOUDNESS_MANUAL)
         self.manual_from_auto_button.setEnabled(self._auto_gain() is not None)
 
         for label, stats in ((self.video_value, self._video_stats), (self.audio_value, self._audio_stats)):
@@ -361,8 +368,6 @@ class LoudnessCard(CardWidget):
             bind_text(self.direction_label, "调整字幕视频音轨，对齐原唱音源的响度")
         else:
             bind_text(self.direction_label, "调整原唱音源，对齐字幕视频音轨的响度")
-        for label in (self.direction_label, self.gain_label, self.note_label):
-            label.setVisible(mode != LOUDNESS_OFF)
 
         plan = self.gain_plan()
         warn = False
@@ -395,6 +400,9 @@ class LoudnessCard(CardWidget):
         if warn != self._note_warn:
             self._note_warn = warn
             self.note_label.setStyleSheet(self._note_style())
+
+        self._details.set_expanded(mode != LOUDNESS_OFF, animate=animate)
+        self._manual.set_expanded(mode == LOUDNESS_MANUAL, animate=animate)
 
     def _note_style(self) -> str:
         color = "#D97706" if self._note_warn else wb_palette().text_secondary

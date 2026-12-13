@@ -346,6 +346,8 @@ def test_compact_card_keeps_measurements_and_audition_visible(qtbot):
     heights = {}
     for mode in (LOUDNESS_MANUAL, LOUDNESS_AUTO, LOUDNESS_OFF):
         card._mode_buttons[mode].click()
+        qtbot.waitUntil(lambda: all(section._motion.state() == section._motion.State.Stopped
+                                    for section in (card._manual, card._details)))
         card.adjustSize()
         card.layout().activate()
         heights[mode] = card.height()

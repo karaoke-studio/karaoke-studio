@@ -110,7 +110,8 @@ def test_progress_bar_styles_do_not_flatten_progress_rings(qapp, monkeypatch, da
     original_qss = qapp.styleSheet()
     host = QWidget()
     layout = QVBoxLayout(host)
-    bars = [QProgressBar(host), ProgressBar(host)]
+    from krok_helper.ui_motion import TaskProgressBar
+    bars = [QProgressBar(host), ProgressBar(host), TaskProgressBar(host)]
     rings = [ProgressRing(host, useAni=False), ProgressRing(host, useAni=False)]
     for ring, size in zip(rings, (48, 100)):
         ring.setFixedSize(size, size)

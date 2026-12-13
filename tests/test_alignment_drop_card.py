@@ -65,6 +65,30 @@ def test_set_and_clear_path(tmp_path: Path, card) -> None:
     assert card.file_name_label.text() == "未选择文件"
 
 
+def test_material_reveal_follows_the_visible_filename_and_releases_effects(card, monkeypatch):
+    from PyQt6.QtCore import Qt
+    from krok_helper import ui_motion
+
+    monkeypatch.setattr(ui_motion, "can_animate", lambda w: w.isVisible())
+    card.setAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen)
+    card.show()
+    card.set_path(Path("song.mkv"))
+    card.detail_label.setText("字幕视频: 03:21")
+    card.set_display_mode("ready")
+    assert card.ready_duration_label.graphicsEffect() is not None
+    card.set_display_mode("chip")
+    card.set_path(Path("new.mkv"))
+    assert card.title_label.toolTip().startswith("new.mkv")
+    animation = card.title_label.graphicsEffect().motion
+    animation.setCurrentTime(40)
+    card.grab()
+    animation.setCurrentTime(animation.duration())
+    assert card.title_label.graphicsEffect() is None
+    card.hide()
+    card.set_path(Path("hidden.mkv"))
+    assert card.title_label.graphicsEffect() is None
+
+
 def test_duration_text_change_emits_signal(card) -> None:
     """时长文案变化要通知宿主刷新导出面板（原来是直接回调宿主私有方法）。"""
     seen: list[int] = []

@@ -34,7 +34,6 @@ from qfluentwidgets import (
     IconWidget,
     LineEdit,
     PrimaryPushButton,
-    ProgressBar,
     PushButton,
     StrongBodyLabel,
     SubtitleLabel,
@@ -43,6 +42,7 @@ from qfluentwidgets import (
 )
 
 from krok_helper.ui_kit import foreground_icon
+from krok_helper.ui_motion import TaskProgressBar
 from krok_helper.audio_processing.separation.backend import (
     ExternalModelCandidate,
     FLOW_EXISTING,
@@ -458,7 +458,7 @@ class ProgressStep(WizardStep):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 8, 0, 0)
         layout.setSpacing(8)
-        self._bar = ProgressBar(self)
+        self._bar = TaskProgressBar(self)
         self._bar.setRange(0, 1000)
         layout.addWidget(self._bar)
         self._status = caption(CaptionLabel("准备下载…", self))

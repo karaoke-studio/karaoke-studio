@@ -2,10 +2,16 @@
 
 from __future__ import annotations
 
-from PyQt6.QtCore import QAbstractAnimation, QEasingCurve, QEvent, QRectF, QSize, Qt, QVariantAnimation
-from PyQt6.QtGui import QColor, QLinearGradient, QPainter, QPainterPath, QPen
-from PyQt6.QtWidgets import QAbstractButton, QButtonGroup, QSizePolicy, QStyle, QWidget
-from qfluentwidgets import PrimaryPushButton, PushButton
+from PyQt6.QtCore import (
+    QAbstractAnimation, QEasingCurve, QEvent, QRectF, QSequentialAnimationGroup,
+    QSize, Qt, QVariantAnimation, pyqtSignal,
+)
+from PyQt6.QtGui import QColor, QLinearGradient, QPainter, QPainterPath, QPalette, QPen
+from PyQt6.QtWidgets import (
+    QAbstractButton, QButtonGroup, QGraphicsEffect, QLabel, QLayout, QSizePolicy,
+    QStyle, QVBoxLayout, QWidget, QWIDGETSIZE_MAX,
+)
+from qfluentwidgets import PrimaryPushButton, ProgressBar, PushButton
 
 
 def can_animate(widget: QWidget) -> bool:
@@ -13,6 +19,224 @@ def can_animate(widget: QWidget) -> bool:
         widget.isVisible() and widget.isEnabled()
         and widget.style().styleHint(QStyle.StyleHint.SH_Widget_Animate, None, widget)
     )
+
+
+class _Arrival(QGraphicsEffect):
+    """Translate only the new text, leaving its layout and hit areas alone."""
+
+    def __init__(self, label: QWidget):
+        super().__init__(label)
+        self.motion = QVariantAnimation(self)
+        self.motion.setDuration(150)
+        self.motion.setEasingCurve(QEasingCurve.Type.OutCubic)
+        self.motion.setStartValue(0.0)
+        self.motion.setEndValue(1.0)
+        self.motion.valueChanged.connect(lambda _: self.update())
+        self.motion.finished.connect(self._remove)
+        label.installEventFilter(self)
+
+    def draw(self, painter: QPainter) -> None:
+        t = self.motion.currentValue()
+        painter.save()
+        painter.setOpacity(t)
+        painter.translate(0, round(4 * (1 - t)))
+        pixmap, offset = self.sourcePixmap()
+        painter.drawPixmap(offset, pixmap)
+        painter.restore()
+
+    def _remove(self) -> None:
+        self.parent().setGraphicsEffect(None)
+
+    def eventFilter(self, obj, event) -> bool:
+        if event.type() == QEvent.Type.Hide:
+            self.motion.stop()
+            self.setEnabled(False)
+            self.deleteLater()
+        return False
+
+
+def reveal_material(*labels: QWidget) -> None:
+    for label in labels:
+        if not can_animate(label):
+            continue
+        effect = label.graphicsEffect()
+        if effect is None or isinstance(effect, _Arrival):
+            arrival = _Arrival(label)
+            label.setGraphicsEffect(arrival)
+            arrival.motion.start()
+
+
+class TaskStatusLabel(QLabel):
+    """Change the message immediately and ease just its foreground color."""
+
+    def __init__(self, text: str = ""):
+        super().__init__(text)
+        self.role = None
+        self._color = QVariantAnimation(self)
+        self._color.setDuration(150)
+        self._color.valueChanged.connect(self._apply_color)
+        self.set_role(None)
+
+    def _apply_color(self, color: QColor) -> None:
+        colors = self.palette()
+        colors.setColor(QPalette.ColorRole.WindowText, color)
+        self.setPalette(colors)
+
+    def set_role(self, role: str | None) -> None:
+        from krok_helper.theme_workbench import palette
+
+        p = palette()
+        target = QColor({
+            "processing": p.processing_text, "success": p.success_text, "error": p.error_text,
+        }.get(role, p.text_secondary))
+        changed = self.role != role
+        self.role = role
+        self._color.stop()
+        if changed and can_animate(self):
+            self._color.setStartValue(self.palette().windowText().color())
+            self._color.setEndValue(target)
+            self._color.start()
+        else:
+            self._apply_color(target)
+
+    def hideEvent(self, event) -> None:
+        if self._color.state() == QAbstractAnimation.State.Running:
+            self.set_role(self.role)
+        super().hideEvent(event)
+
+
+class TaskProgressBar(ProgressBar):
+    """Reuse Fluent's visual value, keeping value() and signals synchronous."""
+
+    def _onValueChanged(self, value: int) -> None:
+        self.ani.stop()
+        if not self.useAni or value <= self.minimum() or value < self.val or not can_animate(self):
+            self.setVal(float(value))
+            return
+        self.ani.setDuration(120)
+        self.ani.setEasingCurve(QEasingCurve.Type.OutCubic)
+        self.ani.setStartValue(float(self.val))
+        self.ani.setEndValue(float(value))
+        self.ani.start()
+
+    def reset(self) -> None:
+        self.ani.stop()
+        super().reset()
+        self.setVal(float(self.minimum()))
+
+    def hideEvent(self, event) -> None:
+        self.ani.stop()
+        self.setVal(float(max(self.minimum(), self.value())))
+        super().hideEvent(event)
+
+
+class _SuccessMark(QWidget):
+    """A mouse-transparent badge that never replaces the action's icon or text."""
+
+    def __init__(self, button: QAbstractButton):
+        super().__init__(button)
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        self.setFixedSize(16, 16)
+        self._sequence = QSequentialAnimationGroup(self)
+        self._sequence.finished.connect(self.hide)
+        self._enter = QVariantAnimation(self)
+        self._enter.setDuration(200)
+        self._enter.setStartValue(0.0)
+        self._enter.setEndValue(1.0)
+        self._enter.valueChanged.connect(lambda _: self.update())
+        self._sequence.addAnimation(self._enter)
+        self._sequence.addPause(550)
+
+    def play(self) -> None:
+        self._sequence.stop()
+        self.move(self.parentWidget().width() - self.width() - 1, 1)
+        self.show()
+        self.raise_()
+        self._sequence.start()
+
+    def hideEvent(self, event) -> None:
+        self._sequence.stop()
+        self.hide()
+        super().hideEvent(event)
+
+    def paintEvent(self, event) -> None:
+        from krok_helper.theme_workbench import palette
+
+        p = palette()
+        t = self._enter.currentValue()
+        with QPainter(self) as painter:
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+            painter.setOpacity(min(1.0, t * 3))
+            painter.setBrush(QColor(p.success_bg))
+            painter.setPen(QColor(p.success_text))
+            painter.drawEllipse(QRectF(0.5, 0.5, 15, 15))
+            painter.setPen(QPen(QColor(p.success_text), 1.8, cap=Qt.PenCapStyle.RoundCap))
+            check = QPainterPath()
+            check.moveTo(4, 8)
+            check.lineTo(7, 11)
+            check.lineTo(12, 5)
+            painter.drawPath(check.trimmed(0, t))
+
+
+def show_success(button: QAbstractButton) -> None:
+    if can_animate(button):
+        mark = button.findChild(_SuccessMark) or _SuccessMark(button)
+        mark.play()
+
+
+class RevealSection(QWidget):
+    """Clip the content during a short resize, then return sizing to the layout."""
+
+    settled = pyqtSignal()
+
+    def __init__(self, content: QWidget, duration: int = 160):
+        super().__init__()
+        self.expanded = True
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSizeConstraint(QLayout.SizeConstraint.SetNoConstraint)
+        layout.addWidget(content)
+        self._motion = QVariantAnimation(self)
+        self._motion.setDuration(duration)
+        self._motion.setEasingCurve(QEasingCurve.Type.OutCubic)
+        self._motion.valueChanged.connect(self.setFixedHeight)
+        self._motion.finished.connect(self._settle)
+
+    def set_expanded(self, expanded: bool, *, animate: bool, full_height: int | None = None) -> None:
+        if self.expanded == expanded:
+            return
+        self.expanded = expanded
+        self._motion.stop()
+        parent = self.parentWidget()
+        if not animate or parent is None or not can_animate(parent):
+            self._settle()
+            return
+        start = 0 if self.isHidden() else self.height()
+        if full_height is None:
+            layout = self.layout()
+            width = parent.layout().contentsRect().width() if parent.layout() else parent.width()
+            full_height = layout.heightForWidth(width) if layout.hasHeightForWidth() else layout.sizeHint().height()
+        end = full_height if expanded else 0
+        if start == end:
+            self._settle()
+            return
+        self._motion.setStartValue(start)
+        self._motion.setEndValue(end)
+        self.setFixedHeight(start)
+        self.show()
+        self._motion.start()
+
+    def _settle(self) -> None:
+        self._motion.stop()
+        self.setVisible(self.expanded)
+        self.setMinimumHeight(0)
+        self.setMaximumHeight(QWIDGETSIZE_MAX)
+        self.settled.emit()
+
+    def hideEvent(self, event) -> None:
+        if self._motion.state() == QAbstractAnimation.State.Running:
+            self._settle()
+        super().hideEvent(event)
 
 
 class HoverMotion:

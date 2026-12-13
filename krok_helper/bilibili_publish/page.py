@@ -38,7 +38,6 @@ from qfluentwidgets import (
     LineEdit,
     PlainTextEdit,
     PrimaryPushButton,
-    ProgressBar,
     PushButton,
     RadioButton,
     RoundMenu,
@@ -64,6 +63,7 @@ from krok_helper.qfluent_compat import (
 from krok_helper.settings import AppSettings, sync_baseline_field, write_app_settings_namespace
 from krok_helper.ui_kit import CardWidget, ControlBar, apply_card_shadow
 from krok_helper.workspace_switcher import WorkspaceSwitcher
+from krok_helper.ui_motion import TaskProgressBar
 
 from .api import (
     ARCHIVE_MANAGER_URL,
@@ -958,7 +958,7 @@ class BilibiliPublishPage(QWidget):
         self.status_label = BodyLabel(bar)
         self.status_label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         layout.addWidget(self.status_label, 1)
-        self.progress = ProgressBar(bar)
+        self.progress = TaskProgressBar(bar)
         self.progress.setRange(0, 1000)
         self.progress.setValue(0)
         self.progress.setFixedWidth(240)

@@ -31,7 +31,7 @@ from qfluentwidgets import (
     ToolButton,
 )
 
-from krok_helper.ui_motion import ActionButton as QPushButton, DropHighlight
+from krok_helper.ui_motion import ActionButton as QPushButton, DropHighlight, reveal_material
 from krok_helper.alignment.text import bind_text, text as _t
 from krok_helper.ui_kit import CardWidget, build_app_ui_font, foreground_icon
 
@@ -279,10 +279,19 @@ class AlignmentDropCard(DropHighlight, CardWidget):
         return path.is_file() and path.suffix.lower() in self.extensions
 
     def set_path(self, path: Path) -> None:
+        changed = self.path != path
         self.path = path
         self.file_name_label.setText(path.name)
         self._drag_state = "idle"
         self._refresh_style()
+        if changed:
+            self._reveal_file()
+
+    def _reveal_file(self) -> None:
+        if self._display_mode == "chip":
+            reveal_material(self.title_label)
+        else:
+            reveal_material(self.file_name_label, self.ready_duration_label)
 
     def clear_path(self) -> None:
         self.path = None
@@ -312,9 +321,12 @@ class AlignmentDropCard(DropHighlight, CardWidget):
         self.title_label.setToolTip(self._chip_name + self._chip_suffix)
 
     def set_display_mode(self, mode: str, *, missing_text: str = "") -> None:
+        previous = self._display_mode
         self._display_mode = mode if mode in {"empty", "ready", "chip"} else "empty"
         self._missing_text = missing_text
         self._refresh_style()
+        if self.path is not None and self._display_mode != previous:
+            self._reveal_file()
 
     def set_balanced_height(self, height: int | None) -> None:
         self._balanced_height = height

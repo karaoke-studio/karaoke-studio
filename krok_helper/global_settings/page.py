@@ -51,7 +51,7 @@ from qfluentwidgets import (
 
 from qfluentwidgets.components.widgets.combo_box import ComboBoxMenu
 
-from krok_helper.ui_motion import ActionButton, PrimaryActionButton
+from krok_helper.ui_motion import ActionButton, PrimaryActionButton, show_success
 from krok_helper.config import (
     APP_LOGO_PATH,
     APP_TITLE,
@@ -761,6 +761,7 @@ class SettingsDialogs(QObject):
                 return
 
             status.set("设置已保存到本地。")
+            show_success(save_button)
             show_fluent_info(dialog, _t("设置已保存：\n{path}", path=saved_path))
 
         save_button.clicked.connect(save_settings_from_dialog)
@@ -1498,6 +1499,7 @@ class SettingsDialogs(QObject):
             updated.save(self._host.settings)
             self._host.sync_lyrics_timing_host_paths()
             update_status.set("设置已保存到本地。")
+            show_success(save_button)
 
         groups = (theme_group, modules_group, tools_group, timing_group, folder_group, migrate_group, proxy_group, update_group, about_group)
         static_cards = (theme_card, accent_card, language_card, font_card, publish_module_card, ffmpeg_card, ffmpeg_setup_card, import_card,

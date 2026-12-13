@@ -42,7 +42,6 @@ from qfluentwidgets import (
     ComboBox,
     FluentIcon as FIF,
     PlainTextEdit as QPlainTextEdit,
-    ProgressBar as QProgressBar,
     RadioButton as QRadioButton,
     Slider as QSlider,
     StrongBodyLabel,
@@ -53,8 +52,11 @@ from qfluentwidgets import (
 from krok_helper.ui_motion import (
     ActionButton as QPushButton,
     PrimaryActionButton as PrimaryPushButton,
+    RevealSection,
     SegmentButton,
     SegmentGroup,
+    TaskProgressBar,
+    TaskStatusLabel,
 )
 from krok_helper.alignment.text import bind_text, text as _t
 from krok_helper.localization import add_choice, localized_processing_message, refresh_bound_text
@@ -121,6 +123,12 @@ from krok_helper.workflow import WORKFLOW_WAVEFORM_ALIGN
 ALIGNMENT_OUTPUT_KEY = "alignment"
 
 __all__ = ["AlignmentHost", "AlignmentPage"]
+
+
+def _bind_status(label: QLabel, source: str, role: str | None = None, **values) -> None:
+    bind_text(label, source, **values)
+    if isinstance(label, TaskStatusLabel):
+        label.set_role(role)
 
 
 def _format_fps(fps: float) -> str:
@@ -305,6 +313,7 @@ class AlignmentPage(QWidget):
         self._stop_alignment_preview(log_message=False)
 
     def rerender_after_theme_change(self) -> None:
+        self.align_status_label.set_role(self.align_status_label.role)
         self._refresh_alignment_material_inputs()
         self._apply_alignment_mode_styles()
         self._refresh_alignment_export_panels()
@@ -641,6 +650,9 @@ class AlignmentPage(QWidget):
         scroll.installEventFilter(self)
 
         content = QWidget(scroll.viewport())
+        # Both layouts grow downwards. Resizing the sidebar should not invalidate
+        # the unchanged waveform at the top left on every animation frame.
+        content.setAttribute(Qt.WidgetAttribute.WA_StaticContents)
         shell = QVBoxLayout(content)
         shell.setContentsMargins(0, 0, 0, 0)
         shell.setSpacing(14)
@@ -780,6 +792,7 @@ class AlignmentPage(QWidget):
         yield
 
         main_row = QWidget()
+        main_row.setAttribute(Qt.WidgetAttribute.WA_StaticContents)
         main_row.setMinimumWidth(0)
         main_row.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
         main_layout = QHBoxLayout(main_row)
@@ -863,7 +876,7 @@ class AlignmentPage(QWidget):
         shell.addWidget(main_row)
         yield
 
-        self.align_log_panel = CardWidget(radius=10, padding=(14, 12, 14, 12), spacing=8)
+        self.align_log_panel = CardWidget(radius=10, padding=(14, 12, 14, 12), spacing=0)
         log_layout = self.align_log_panel.createVBoxLayout()
         log_header = QHBoxLayout()
         log_header.setContentsMargins(0, 0, 0, 0)
@@ -877,15 +890,13 @@ class AlignmentPage(QWidget):
         ))
         clear_log_button = bind_text(QPushButton(), "清空日志")
         clear_log_button.setIcon(foreground_icon(FIF.DELETE.icon()))
+        policy = clear_log_button.sizePolicy()
+        policy.setRetainSizeWhenHidden(True)
+        clear_log_button.setSizePolicy(policy)
         self.align_clear_log_button = clear_log_button
         log_header.addWidget(self.align_log_toggle_button, 1)
         log_header.addWidget(clear_log_button)
         log_layout.addLayout(log_header)
-        self.align_log_container = QWidget()
-        _wb_th2(self.align_log_container, lambda: f"background: {_wb_pal2().card_bg}; border: 0;")
-        log_body_layout = QVBoxLayout(self.align_log_container)
-        log_body_layout.setContentsMargins(0, 0, 0, 0)
-        log_body_layout.setSpacing(0)
         self.align_log = QPlainTextEdit()
         self.align_log.setObjectName("LogText")
         workbench_ui_fonts().bind_fixed(self.align_log)
@@ -893,17 +904,33 @@ class AlignmentPage(QWidget):
         self.align_log.setMinimumHeight(120)
         self.log_text = self.align_log
         clear_log_button.clicked.connect(self.align_log.clear)
-        log_body_layout.addWidget(self.align_log)
+        self.align_log_container = RevealSection(self.align_log, duration=180)
+        self.align_log_container.layout().setContentsMargins(0, 8, 0, 0)
+        _wb_th2(self.align_log_container, lambda: f"background: {_wb_pal2().card_bg}; border: 0;")
         log_layout.addWidget(self.align_log_container)
         workspace.addWidget(self.align_log_panel, 1)
         workspace.addStretch()
 
-        def toggle_log() -> None:
-            expanded = self.align_log_container.isHidden()
+        def settle_log() -> None:
+            expanded = self.align_log_container.expanded
             workspace.setStretch(1, int(expanded))
             workspace.setStretch(2, int(not expanded))
-            self.align_log_container.setVisible(expanded)
+
+        self.align_log_container.settled.connect(settle_log)
+
+        def toggle_log() -> None:
+            expanded = not self.align_log_container.expanded
             self.align_clear_log_button.setVisible(expanded)
+            # Let the spacer absorb the free space until the log can stretch again.
+            workspace.setStretch(1, 0)
+            workspace.setStretch(2, 1)
+            header = self.align_log_panel.height()
+            if not self.align_log_container.isHidden():
+                header -= self.align_log_container.height()
+            available = workspace.geometry().height() - self.align_waveform_card.height() - workspace.spacing() - header
+            self.align_log_container.set_expanded(
+                expanded, animate=True, full_height=max(self.align_log_container.minimumSizeHint().height(), available),
+            )
             bind_text(self.align_log_toggle_button, "▾  对齐日志" if expanded else "▸  对齐日志")
 
         self.align_log_toggle_button.clicked.connect(toggle_log)
@@ -1034,7 +1061,7 @@ class AlignmentPage(QWidget):
         zoom_in.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
         layout.addWidget(zoom_in)
 
-        self.align_progress = QProgressBar()
+        self.align_progress = TaskProgressBar()
         self.align_progress.setRange(0, 1)
         self.align_progress.setValue(0)
         self.align_progress.setMinimumWidth(40)
@@ -1043,12 +1070,11 @@ class AlignmentPage(QWidget):
         self.align_progress.setTextVisible(False)
         layout.addWidget(self.align_progress)
 
-        self.align_status_label = bind_text(BodyLabel(), "准备生成波形")
+        self.align_status_label = bind_text(TaskStatusLabel(), "准备生成波形")
         self.align_status_label.setWordWrap(True)
         self.align_status_label.setMinimumWidth(210)
         self.align_status_label.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
-        from krok_helper.theme_workbench import palette as _wb_pal, themed as _wb_th
-        _wb_th(self.align_status_label, lambda: f"color: {_wb_pal().text_secondary}; font-weight: 400;")
+        self.align_status_label.setFont(build_app_ui_font(point_size=10.5))
         layout.addWidget(self.align_status_label, 1)
         return toolbar_card
 
@@ -1990,7 +2016,7 @@ class AlignmentPage(QWidget):
         self.waveform_view.clear()
         if hasattr(self, "align_loudness_card"):
             self.align_loudness_card.reset_for_new_material()
-        bind_text(self.align_status_label, "准备生成波形")
+        _bind_status(self.align_status_label, "准备生成波形")
         if hasattr(self, "align_waveform_placeholder"):
             self.align_waveform_placeholder.show()
         if hasattr(self, "align_nudge_panel"):
@@ -2015,7 +2041,7 @@ class AlignmentPage(QWidget):
         self.align_auto_button.setEnabled(False)
         self.align_preview_button.setEnabled(False)
         self.align_progress.setRange(0, 0)
-        bind_text(self.align_status_label, "生成波形中…")
+        _bind_status(self.align_status_label, "生成波形中…", "processing")
 
         def runner(logger: Callable[[str], None]) -> tuple[WaveformData, WaveformData]:
             video_waveform = extract_waveform(video_path, ffmpeg_dir, logger, label=_t("字幕视频音轨"))
@@ -2039,7 +2065,7 @@ class AlignmentPage(QWidget):
         self.waveform_view.set_waveforms(video_waveform=video_waveform, audio_waveform=audio_waveform)
         self.align_video_info_label.setText(_t("字幕视频: {duration}", duration=format_media_duration(video_waveform.duration)))
         self.align_audio_info_label.setText(_t("原唱音源: {duration}", duration=format_media_duration(audio_waveform.duration)))
-        bind_text(self.align_status_label, "波形已生成")
+        _bind_status(self.align_status_label, "波形已生成", "success")
         self._sync_alignment_zoom_slider()
         self._refresh_alignment_material_inputs()
         self._refresh_align_target_ui()
@@ -2050,7 +2076,7 @@ class AlignmentPage(QWidget):
         self.align_progress.setRange(0, 1)
         self.align_progress.setValue(0)
         self.align_analyze_button.setEnabled(True)
-        bind_text(self.align_status_label, "波形生成失败")
+        _bind_status(self.align_status_label, "波形生成失败", "error")
         self._append_align_log(_t("波形生成失败: {message}", message=message))
         self._refresh_alignment_preview_controls()
         show_fluent_error(self, message)
@@ -2156,7 +2182,7 @@ class AlignmentPage(QWidget):
         self.align_export_button.setEnabled(False)
         self.align_preview_button.setEnabled(False)
         self.align_progress.setRange(0, 0)
-        bind_text(self.align_status_label, "自动对齐中…")
+        _bind_status(self.align_status_label, "自动对齐中…", "processing")
         self._append_align_log(
             _t("自动对齐分析从当前视图左边界开始: 视频 {video_start_seconds:.3f}s，音频 {audio_start_seconds:.3f}s", video_start_seconds=video_start_seconds, audio_start_seconds=audio_start_seconds)
         )
@@ -2185,7 +2211,7 @@ class AlignmentPage(QWidget):
         self.waveform_view.set_offset(payload.target_offset_seconds)
         self.waveform_view.set_playhead(max(0.0, payload.media_offset_seconds), keep_visible=True)
         confidence_percent = int(round(payload.confidence * 100))
-        bind_text(self.align_status_label, "自动对齐完成，置信度 {confidence_percent}%", confidence_percent=confidence_percent)
+        _bind_status(self.align_status_label, "自动对齐完成，置信度 {confidence_percent}%", "success", confidence_percent=confidence_percent)
         target_label = _t("字幕视频") if self._is_align_video_target() else _t("原唱音源")
         self._append_align_log(
             _t(
@@ -2213,7 +2239,7 @@ class AlignmentPage(QWidget):
         self.align_progress.setRange(0, 1)
         self.align_progress.setValue(0)
         self.align_analyze_button.setEnabled(True)
-        bind_text(self.align_status_label, "自动对齐失败")
+        _bind_status(self.align_status_label, "自动对齐失败", "error")
         self._refresh_alignment_preview_controls()
         show_fluent_error(self, message)
 
@@ -2404,11 +2430,11 @@ class AlignmentPage(QWidget):
             self.align_volume_slider.setEnabled(has_waveforms)
         if not has_inputs and not is_busy and not is_playing:
             if self.align_video_zone.path is None and self.align_audio_zone.path is not None:
-                bind_text(self.align_status_label, "还需导入字幕视频后即可生成波形")
+                _bind_status(self.align_status_label, "还需导入字幕视频后即可生成波形")
             elif self.align_video_zone.path is not None and self.align_audio_zone.path is None:
-                bind_text(self.align_status_label, "还需导入原唱音频后即可生成波形")
+                _bind_status(self.align_status_label, "还需导入原唱音频后即可生成波形")
             elif self.waveform_view.video_waveform is None and self.waveform_view.audio_waveform is None:
-                bind_text(self.align_status_label, "准备生成波形")
+                _bind_status(self.align_status_label, "准备生成波形")
         self._sync_alignment_export_buttons()
 
     def _queue_alignment_preview_volume_refresh(self, _value: int) -> None:
@@ -2448,7 +2474,7 @@ class AlignmentPage(QWidget):
             return
         if not self._align_export_cancel_requested:
             self._align_export_cancel_requested = True
-            bind_text(self.align_status_label, "正在停止导出…")
+            _bind_status(self.align_status_label, "正在停止导出…")
             self._append_align_log(_t("正在停止导出…"))
         process = self._align_export_process
         if process is not None:
@@ -2530,7 +2556,7 @@ class AlignmentPage(QWidget):
 
         self.align_preview_started_at = time.monotonic()
         self.align_preview_start_seconds = preview_start_seconds
-        bind_text(self.align_status_label, "正在播放预览")
+        _bind_status(self.align_status_label, "正在播放预览", "processing")
         self.preview_timer.start()
         self._refresh_alignment_preview_controls()
 
@@ -2564,7 +2590,7 @@ class AlignmentPage(QWidget):
         self.align_preview_process = None
         self.align_preview_started_at = 0.0
         self.align_preview_start_seconds = 0.0
-        bind_text(self.align_status_label, "预览播放结束")
+        _bind_status(self.align_status_label, "预览播放结束")
         self._append_align_log(_t("播放预览结束"))
         self._refresh_alignment_preview_controls()
 
@@ -2667,7 +2693,7 @@ class AlignmentPage(QWidget):
         self.align_export_button.setEnabled(False)
         self.align_preview_button.setEnabled(False)
         self.align_progress.setRange(0, 0)
-        bind_text(self.align_status_label, "导出中…")
+        _bind_status(self.align_status_label, "导出中…", "processing")
 
         def runner(logger: Callable[[str], None]) -> list[Path]:
             outputs: list[Path] = []
@@ -2765,12 +2791,12 @@ class AlignmentPage(QWidget):
         self.align_analyze_button.setEnabled(True)
         if was_cancelled:
             self._cleanup_incomplete_align_exports()
-            bind_text(self.align_status_label, "导出已停止")
+            _bind_status(self.align_status_label, "导出已停止")
             self._refresh_alignment_preview_controls()
             self._reset_align_export_state()
             self._append_align_log(_t("导出任务已终止，未完成的输出文件已清理。"))
             return
-        bind_text(self.align_status_label, "导出完成" if success else "导出失败")
+        _bind_status(self.align_status_label, "导出完成" if success else "导出失败", "success" if success else "error")
         self._refresh_alignment_preview_controls()
         self._reset_align_export_state()
         if success and isinstance(output_paths, list):
@@ -2885,7 +2911,7 @@ class AlignmentPage(QWidget):
         self._refresh_media_info_labels()
         self._refresh_align_target_ui()
         self._refresh_alignment_preview_controls()
-        bind_text(self.align_status_label, "准备生成波形")
+        _bind_status(self.align_status_label, "准备生成波形")
 
     def reset_workflow_state(self) -> None:
         if self.is_busy():

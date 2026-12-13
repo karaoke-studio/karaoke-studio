@@ -30,7 +30,6 @@ from qfluentwidgets import (
     IconWidget,
     IndeterminateProgressBar,
     LineEdit,
-    ProgressBar,
     StrongBodyLabel,
     ToolButton,
 )
@@ -38,6 +37,8 @@ from qfluentwidgets import (
 from krok_helper.ui_motion import (
     ActionButton as PushButton,
     DropHighlight,
+    TaskProgressBar,
+    reveal_material,
     PrimaryActionButton as PrimaryPushButton,
 )
 from krok_helper.audio_processing.separation.states import (
@@ -773,12 +774,15 @@ class AudioInputCard(CardWidget):
             self._zone_hint.setText(t(self._FORMAT_HINT))
 
     def set_path(self, path: str, *, emit: bool = True) -> None:
+        changed = self._path != path
         self._path = path
         self._drop_zone.setToolTip(path)
         has = bool(path)
         self._clear_button.setVisible(has)
         self._drop_zone.set_filled(has)
         self._refresh_zone()
+        if has and changed:
+            reveal_material(self._zone_label, self._zone_hint)
         if emit and has:
             self.fileSelected.emit(path)
 
@@ -1183,7 +1187,7 @@ class CurrentTaskPanel(CardWidget):
         download_layout = QHBoxLayout(self._download_row)
         download_layout.setContentsMargins(0, 0, 0, 0)
         download_layout.setSpacing(8)
-        self._download_bar = ProgressBar(self._download_row)
+        self._download_bar = TaskProgressBar(self._download_row)
         self._download_bar.setRange(0, 1000)
         download_layout.addWidget(self._download_bar, 1)
         self._download_text = CaptionLabel("", self._download_row)

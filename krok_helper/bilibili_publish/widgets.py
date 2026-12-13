@@ -34,7 +34,6 @@ from qfluentwidgets import (
     FluentIcon as FIF,
     IconWidget,
     LineEdit,
-    ProgressBar,
     PushButton,
     SearchLineEdit,
     StrongBodyLabel,
@@ -46,6 +45,7 @@ from qfluentwidgets import (
 from qfluentwidgets.components.date_time.picker_base import PickerPanel
 
 from krok_helper.localization import bind_text, refresh_bound_text, tr
+from krok_helper.ui_motion import TaskProgressBar
 
 from .models import (
     ARCHIVE_KIND_PRIVATE,
@@ -380,7 +380,7 @@ class PartRow(QFrame):
         progress_row = QHBoxLayout(self.progress_host)
         progress_row.setContentsMargins(0, 2, 0, 0)
         progress_row.setSpacing(8)
-        self.progress = ProgressBar(self.progress_host)
+        self.progress = TaskProgressBar(self.progress_host)
         self.progress.setRange(0, 1000)
         progress_row.addWidget(self.progress, 1, Qt.AlignmentFlag.AlignVCenter)
         self.progress_label = CaptionLabel(self.progress_host)  # coloured by set_progress

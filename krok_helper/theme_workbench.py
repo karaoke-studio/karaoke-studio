@@ -1214,14 +1214,14 @@ def _app_qss(p: WorkbenchPalette, *, shell: bool = False) -> str:
             font-weight: 700;
         }}
         /* Match exact bar classes: ProgressRing also inherits QProgressBar. */
-        .QProgressBar, .ProgressBar {{
+        .QProgressBar, .ProgressBar, .TaskProgressBar {{
             border: 0;
             background: {p.progress_bg};
             min-height: 10px;
             max-height: 10px;
             border-radius: 5px;
         }}
-        .QProgressBar::chunk, .ProgressBar::chunk {{
+        .QProgressBar::chunk, .ProgressBar::chunk, .TaskProgressBar::chunk {{
             background: {chunk};
             border-radius: 5px;
         }}

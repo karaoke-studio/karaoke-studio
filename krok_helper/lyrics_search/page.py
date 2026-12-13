@@ -41,7 +41,7 @@ from qfluentwidgets import (
 )
 from qfluentwidgets.components.widgets.table_view import TableItemDelegate
 
-from krok_helper.ui_motion import ActionButton as QPushButton, PrimaryActionButton as PrimaryPushButton
+from krok_helper.ui_motion import ActionButton as QPushButton, PrimaryActionButton as PrimaryPushButton, show_success
 from krok_helper.background import BackgroundTask
 from krok_helper.localization import tr
 from krok_helper.lyrics import (
@@ -1044,7 +1044,10 @@ class LyricsSearchPage(QWidget):
         clipboard = QApplication.clipboard()
         if clipboard is None:
             return
-        clipboard.setText(self.lyrics_preview_edit.toPlainText())
+        text = self.lyrics_preview_edit.toPlainText()
+        clipboard.setText(text)
+        if text:
+            show_success(self.copy_lyrics_button)
         show_fluent_tooltip(
             _t("歌词已复制到剪切板"),
             parent=self.copy_lyrics_button,

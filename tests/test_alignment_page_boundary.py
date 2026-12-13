@@ -130,7 +130,7 @@ def test_target_switch_resets_once_and_dragging_preserves_mode_styles(page, monk
 
 
 @pytest.mark.parametrize("width", [1100, 1400])
-def test_waveform_stays_compact_and_expanded_log_aligns_with_export_card(page, width):
+def test_waveform_stays_compact_and_expanded_log_aligns_with_export_card(page, width, qtbot):
     widget, _ = page
     widget.resize(width, 820)
     widget.show()
@@ -163,17 +163,42 @@ def test_waveform_stays_compact_and_expanded_log_aligns_with_export_card(page, w
     height = wave.height()
     assert height <= 300
 
-    widget.align_log_toggle_button.click()
+    with qtbot.waitSignal(widget.align_log_container.settled):
+        widget.align_log_toggle_button.click()
     QApplication.processEvents()
     assert not widget.align_log.isVisible()
     assert not widget.align_clear_log_button.isVisible()
     assert wave.height() == height
-    widget.align_log_toggle_button.click()
+    with qtbot.waitSignal(widget.align_log_container.settled):
+        widget.align_log_toggle_button.click()
     QApplication.processEvents()
     assert widget.align_log.isVisible() and widget.align_log.toPlainText() == "test"
     assert wave.height() == height
     assert bottom(log) == bottom(widget.align_export_card)
     assert wave.pixels_per_second == 90 and wave.playhead_seconds == 5
+
+
+def test_log_reverses_at_its_current_height_and_releases_layout(page, monkeypatch):
+    from PyQt6.QtWidgets import QWIDGETSIZE_MAX
+    from krok_helper import ui_motion
+
+    monkeypatch.setattr(ui_motion, "can_animate", lambda w: w.isVisible())
+    widget, _ = page
+    widget.setAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen)
+    widget.resize(1200, 850)
+    widget.show()
+    QApplication.processEvents()
+    log = widget.align_log_container
+    height = log.height()
+    widget.align_log_toggle_button.click()
+    log._motion.setCurrentTime(45)
+    midway = log.height()
+    assert 0 < midway < height
+    widget.align_log_toggle_button.click()
+    assert log.height() == midway
+    widget.hide()
+    assert log.expanded and not log.isHidden()
+    assert log.minimumHeight() == 0 and log.maximumHeight() == QWIDGETSIZE_MAX
 
 
 def test_mac_gestures_route_from_scroll_viewport_and_sync_zoom_slider(page, monkeypatch):

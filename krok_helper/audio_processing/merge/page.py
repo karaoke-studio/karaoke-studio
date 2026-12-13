@@ -23,6 +23,7 @@ from typing import Protocol, runtime_checkable
 from krok_helper.ui_motion import (
     ActionButton as PushButton,
     DropHighlight,
+    reveal_material,
     PrimaryActionButton as PrimaryPushButton,
 )
 from krok_helper.app_paths import temp_dir
@@ -1232,7 +1233,9 @@ class MergePage(QWidget):
         self._syncing_ui = True
         try:
             if selected is not None and selected.analyzed():
-                self._selected_name_label.setText(selected.path.name)
+                if self._selected_name_label.text() != selected.path.name:
+                    self._selected_name_label.setText(selected.path.name)
+                    reveal_material(self._selected_name_label)
                 self._trim_start_edit.set_seconds(selected.trim_start)
                 self._trim_end_edit.set_seconds(selected.effective_end())
                 self._trim_start_edit.setEnabled(True)
