@@ -2179,7 +2179,7 @@ class SubtitleRenderWindow(QWidget):
         self._recent_projects_controller.open(
             file_path,
             parent=self,
-            rebuild=self._rebuild_recent_projects_menu,
+            run_io=self._run_project_io,
             show_warning=fluent_warning,
             open_project=self._open_project_path,
         )

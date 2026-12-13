@@ -15,6 +15,10 @@ from qfluentwidgets import RoundMenu  # noqa: E402
 from krok_helper.subtitle_render.frontend.project.recent_projects import (  # noqa: E402
     RecentProjectsController,
 )
+from krok_helper.subtitle_render.frontend.project.tasks import (  # noqa: E402
+    ProjectTaskCanceled,
+    ProjectTaskTimeout,
+)
 from krok_helper.subtitle_render.project.recent import RecentProjectPolicy  # noqa: E402
 
 
@@ -44,7 +48,7 @@ def _controller(store: _MemoryStore) -> RecentProjectsController:
     )
 
 
-def test_recent_projects_controller_prunes_and_persists_on_load(
+def test_recent_projects_controller_deduplicates_without_dropping_offline_paths(
     tmp_path: Path,
 ) -> None:
     valid = tmp_path / "valid.yurika"
@@ -55,8 +59,28 @@ def test_recent_projects_controller_prunes_and_persists_on_load(
 
     paths = _controller(store).load()
 
-    assert paths == [str(valid.absolute())]
+    assert paths == [str(tmp_path / "missing.yurika"), str(valid)]
     assert store.saved[-1]["recent_projects"] == paths
+
+
+def test_load_and_record_never_probe_history(tmp_path, monkeypatch):
+    offline = tmp_path / "offline.yurika"
+    current = tmp_path / "current.yurika"
+    store = _MemoryStore({"recent_projects": [str(offline)]})
+    controller = _controller(store)
+
+    def unexpected_probe(path, *args, **kwargs):
+        pytest.fail(f"history must not probe {path}")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "stat", unexpected_probe)
+        patch.setattr(Path, "is_file", unexpected_probe)
+        controller.paths = controller.load()
+        assert store.saved == []
+        controller.record(current, rebuild=lambda: None)
+
+    assert controller.paths == [str(current), str(offline)]
+    assert store.data["recent_projects"] == controller.paths
 
 
 def test_recent_projects_controller_rebuilds_only_after_state_changes(
@@ -124,26 +148,49 @@ def test_recent_projects_controller_rebuild_does_not_accumulate_separator_rows(
     assert menu.view.count() == len(controller.paths) + 2
 
 
-def test_recent_projects_controller_warns_and_prunes_a_missing_selection(
-    tmp_path: Path,
-) -> None:
-    missing = tmp_path / "missing.yurika"
-    store = _MemoryStore({"recent_projects": [str(missing)]})
+@pytest.mark.parametrize(
+    "error",
+    [
+        FileNotFoundError("missing"),
+        PermissionError("denied"),
+        OSError(0, "device unavailable", "offline.yurika", 433),
+        ProjectTaskTimeout(),
+        ProjectTaskCanceled(),
+    ],
+)
+def test_failed_selection_preserves_history_and_can_be_retried(tmp_path, error):
+    selected = tmp_path / "offline.yurika"
+    history = [str(selected), str(tmp_path / "other.yurika")]
+    store = _MemoryStore({"recent_projects": history})
     controller = _controller(store)
-    controller.paths = [str(missing)]
+    controller.paths = controller.load()
     warnings: list[tuple] = []
-    rebuilds: list[None] = []
+    opened = []
 
-    controller.open(
-        str(missing),
-        parent="parent",
-        rebuild=lambda: rebuilds.append(None),
-        show_warning=lambda *args: warnings.append(args),
-        open_project=lambda _path: pytest.fail("missing path must not open"),
-    )
+    def fail_io(work, *, label):
+        raise error
 
-    assert controller.paths == []
-    assert rebuilds == [None]
-    assert warnings == [
-        ("parent", "文件不存在", "最近打开的项目已被移动或删除。")
-    ]
+    def select(run_io):
+        controller.open(
+            str(selected),
+            parent="parent",
+            run_io=run_io,
+            show_warning=lambda *args: warnings.append(args),
+            open_project=opened.append,
+        )
+
+    select(fail_io)
+    assert opened == []
+    assert controller.paths == history
+    assert store.saved == []
+    if type(error) is ProjectTaskCanceled:
+        assert not warnings
+    else:
+        assert len(warnings) == 1
+        assert str(selected) in warnings[0][2]
+        if isinstance(error, OSError):
+            assert str(error) in warnings[0][2]
+
+    selected.write_text("{}", encoding="utf-8")
+    select(lambda work, **kwargs: work())
+    assert opened == [selected]

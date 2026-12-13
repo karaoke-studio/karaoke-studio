@@ -2,14 +2,19 @@
 
 from __future__ import annotations
 
-from krok_helper.subtitle_render.frontend.widgets.text import t
-
 import logging
 from pathlib import Path
+from stat import S_ISREG
 from typing import Any, Callable
 
 from qfluentwidgets import Action, FluentIcon as FIF, RoundMenu
 
+from krok_helper.subtitle_render.frontend.project.tasks import (
+    ProjectTaskCanceled,
+    ProjectTaskTimeout,
+)
+from krok_helper.subtitle_render.frontend.render_text import render_text
+from krok_helper.subtitle_render.frontend.widgets.text import t
 from krok_helper.subtitle_render.project.recent import RecentProjectPolicy
 from krok_helper.subtitle_render.settings.store import SubtitleRenderSettingsStore
 
@@ -41,7 +46,7 @@ class RecentProjectsController:
         self._paths = [str(path) for path in value]
 
     def load(self, data: dict | None = None) -> list[str]:
-        """Load valid native projects and prune stale or duplicate entries."""
+        """Remove malformed and duplicate entries, keeping offline projects."""
         if data is None:
             data = self._settings_store.load()
         stored = data.get(self._settings_key, [])
@@ -136,17 +141,32 @@ class RecentProjectsController:
         file_path: str,
         *,
         parent: Any,
-        rebuild: RebuildCallback,
+        run_io: Callable[..., Any],
         show_warning: Callable[..., Any],
         open_project: Callable[[Path], Any],
     ) -> None:
         path = Path(file_path)
-        if not path.is_file():
-            self.set_paths(self.load(), rebuild=rebuild)
+        # Check only the selected file before asking to discard unsaved work.
+        # stat() preserves device and permission errors even on Python 3.14.
+        try:
+            info = run_io(path.stat, label=render_text("读取工程文件"))
+        except ProjectTaskTimeout:
             show_warning(
                 parent,
-                t("文件不存在"),
-                t("最近打开的项目已被移动或删除。"),
+                render_text("加载超时"),
+                render_text("读取工程文件超时，当前工程保持不变：\n{path}", path=path),
             )
+            return
+        except ProjectTaskCanceled:
+            return
+        except (OSError, ValueError) as exc:
+            show_warning(
+                parent,
+                render_text("打开项目失败"),
+                render_text("无法读取项目文件：\n{path}\n\n{exc}", path=path, exc=exc),
+            )
+            return
+        if not S_ISREG(info.st_mode):
+            show_warning(parent, t("文件不存在"), file_path)
             return
         open_project(path)

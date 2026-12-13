@@ -1439,7 +1439,7 @@ def test_recent_projects_refreshes_only_its_submenu(qapp, monkeypatch, tmp_path)
     assert rebuilds == ["recent-menu"]
 
 
-def test_recent_projects_persist_prune_and_clear(qapp, monkeypatch, tmp_path):
+def test_recent_projects_keep_offline_entries_until_cleared(qapp, monkeypatch, tmp_path):
     monkeypatch.setenv("KARAOKE_STUDIO_SETTINGS_DIR", str(tmp_path / "settings"))
     valid = tmp_path / "valid.yurika"
     missing = tmp_path / "missing.yurika"
@@ -1453,11 +1453,34 @@ def test_recent_projects_persist_prune_and_clear(qapp, monkeypatch, tmp_path):
     }
     mw.save_app_settings(settings, merge_module_namespaces=False)
 
+    probes = []
+    original_stat = Path.stat
+
+    def device_offline(path, *args, **kwargs):
+        if path == missing:
+            probes.append(path)
+            raise OSError(0, "device unavailable", str(path), 433)
+        return original_stat(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "stat", device_offline)
     win = _make_window(qapp, monkeypatch)
-    assert win._recent_project_paths == [str(valid.absolute())]
-    assert mw.load_app_settings().subtitle_render["recent_projects"] == [
-        str(valid.absolute())
-    ]
+    history = [str(missing), str(valid)]
+    assert win._recent_project_paths == history
+    assert mw.load_app_settings().subtitle_render["recent_projects"] == history
+    assert probes == []
+
+    warnings = []
+    monkeypatch.setattr(mw, "fluent_warning", lambda *args: warnings.append(args))
+    monkeypatch.setattr(
+        win, "_confirm_discard_changes", lambda: pytest.fail("premature discard prompt")
+    )
+    win._open_recent_project(str(missing))
+    assert probes == [missing]
+    assert len(warnings) == 1
+    assert str(missing) in warnings[0][2]
+    assert "device unavailable" in warnings[0][2]
+    assert win._recent_project_paths == history
+    assert mw.load_app_settings().subtitle_render["recent_projects"] == history
 
     win._clear_recent_projects()
     assert win._recent_project_paths == []

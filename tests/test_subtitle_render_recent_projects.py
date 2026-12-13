@@ -11,23 +11,22 @@ def test_recent_project_policy_prunes_invalid_duplicate_and_excess_paths(
     first = tmp_path / "first.yurika"
     second = tmp_path / "second.yurika"
     foreign = tmp_path / "foreign.n3proj"
-    for path in (first, second, foreign):
-        path.write_text("content", encoding="utf-8")
-    policy = RecentProjectPolicy(project_suffix=".yurika", limit=1)
+    policy = RecentProjectPolicy(project_suffix=".yurika", limit=2)
 
     normalized = policy.normalize(
         [
             "",
             3,
-            str(tmp_path / "missing.yurika"),
+            "invalid\0name.yurika",
             str(foreign),
             str(first),
             str(first),
             str(second),
+            str(tmp_path / "third.yurika"),
         ]
     )
 
-    assert normalized == [str(first.absolute())]
+    assert normalized == [str(first.absolute()), str(second.absolute())]
 
 
 def test_recent_project_policy_moves_recorded_path_to_front(tmp_path: Path) -> None:

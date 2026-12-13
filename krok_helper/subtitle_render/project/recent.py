@@ -19,22 +19,22 @@ class RecentProjectPolicy:
         return os.path.normcase(os.path.abspath(os.fspath(path)))
 
     def normalize(self, stored: object) -> list[str]:
-        """Return existing native projects in stable, deduplicated order."""
+        """Normalize history without probing removable disks or network shares."""
         if self._limit == 0:
             return []
         raw_paths = stored if isinstance(stored, list) else []
         paths: list[str] = []
         seen: set[str] = set()
         for value in raw_paths:
-            if not isinstance(value, str) or not value.strip():
+            if not isinstance(value, str) or not value.strip() or "\0" in value:
                 continue
-            path = Path(value).expanduser().absolute()
-            key = self.path_key(path)
-            if (
-                key in seen
-                or path.suffix.lower() != self._project_suffix
-                or not path.is_file()
-            ):
+            try:
+                path = Path(value).expanduser().absolute()
+                key = self.path_key(path)
+            except (OSError, RuntimeError, ValueError):
+                # A malformed path or an unknown home must not block the page.
+                continue
+            if key in seen or path.suffix.lower() != self._project_suffix:
                 continue
             seen.add(key)
             paths.append(str(path))
