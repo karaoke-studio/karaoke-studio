@@ -105,7 +105,11 @@ std::optional<GlyphGeometry> GlyphOutlineSource::load(SkGlyphID glyph) const {
     out.advance = float(slot->linearHoriAdvance) / 65536;
     out.leftBearing = float(m.horiBearingX) / 64;
     out.rightBearing = float(m.horiAdvance - m.horiBearingX - m.width) / 64;
-    const auto boldUnits = in.bold && slot->outline.n_points > 0 ? syntheticBoldDesignUnits(in.face->units_per_EM) : 0;
+    // A space can have a single point (SimSun U+0020). FreeType can't
+    // embolden it, and its advance must stay unchanged as in boldGlyphAdvance.
+    const bool hasExtent = m.width != 0 || m.height != 0;
+    const auto boldUnits = in.bold && slot->outline.n_points > 0 && hasExtent
+        ? syntheticBoldDesignUnits(in.face->units_per_EM) : 0;
     SkRect boldBounds = SkRect::MakeEmpty();
     if (boldUnits > 0) {
         if (out.advance > 0) out.advance += boldUnits;
@@ -114,10 +118,11 @@ std::optional<GlyphGeometry> GlyphOutlineSource::load(SkGlyphID glyph) const {
         // design metric box. The CFF outline grows by the full strength.
         const auto verticalUnits = boldUnits - int(in.trueTypeOutlines);
         const auto normal = outlinePath(slot->outline).computeTightBounds();
-        if (!normal.isEmpty())
+        if (!normal.isEmpty()) {
             boldBounds = SkRect::MakeLTRB(normal.left(), normal.top() - verticalUnits,
                                           normal.right() + boldUnits, normal.bottom());
-        check(FT_Outline_EmboldenXY(&slot->outline, FT_Pos(boldUnits) * 64, FT_Pos(verticalUnits) * 64));
+            check(FT_Outline_EmboldenXY(&slot->outline, FT_Pos(boldUnits) * 64, FT_Pos(verticalUnits) * 64));
+        }
     }
     if (in.italic) {
         // DirectWrite derives synthetic bearings from the sheared design

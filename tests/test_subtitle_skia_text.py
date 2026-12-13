@@ -109,6 +109,34 @@ def test_synthetic_bold_expands_vector_geometry_and_keeps_empty_glyph_advances(b
         assert mark['design_right_bearing'] == upright[3]['design_right_bearing'] - 20
 
 
+def test_synthetic_bold_preserves_single_point_space_in_title(binary, tmp_path):
+    from fontTools.pens.ttGlyphPen import TTGlyphPen
+    from fontTools.ttLib import TTFont
+    from skia_text_fixture import make_font
+
+    path = make_font(tmp_path / 'point-space.ttf')
+    with TTFont(path, recalcTimestamp=False) as font:
+        # SimSun encodes U+0020 as one point, rather than an empty glyph.
+        pen = TTGlyphPen(None)
+        pen.moveTo((0, 0))
+        pen.lineTo((0, 0))
+        pen.closePath()
+        font['glyf']['space'] = pen.glyph()
+        assert len(font['glyf']['space'].coordinates) == 1
+        font.save(path)
+
+    with SkiaTextMetricsProcess(binary) as process:
+        plain, = run(process, path, [' '], size=50)
+        space, letter, title = run(process, path, [' ', 'A', 'A A'], size=50, synthetic_bold=True)
+
+    assert space['outline_available'] and space['ink'] == plain['ink'] == [0, 0, 0, 0]
+    assert space['design_advance'] == plain['design_advance'] == 250
+    assert space['advance'] == plain['advance'] == 12.5
+    assert letter['design_advance'] == 620
+    assert title['glyphs'][2]['x'] == letter['advance'] + space['advance']
+    assert title['advance'] == 2 * letter['advance'] + space['advance']
+
+
 def test_synthetic_bold_preserves_ink_origin_for_slanted_corners(binary, tmp_path):
     from fontTools.pens.ttGlyphPen import TTGlyphPen
     from fontTools.ttLib import TTFont
