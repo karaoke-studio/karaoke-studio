@@ -75,6 +75,14 @@ def _fake_wav(tmp_path: Path, name: str) -> Path:
 
 
 class TestMergePageBasics:
+    def test_drop_caption_follows_material_changes_without_switching_theme(self, page):
+        zone = page._drop_zone
+        empty = zone._label.text()
+        zone.set_filled(True)
+        assert zone._label.text() == "继续拖入可追加素材"
+        zone.set_filled(False)
+        assert zone._label.text() == empty
+
     def test_workflow_reset_clears_arrangement_and_keeps_output_preferences(self, page: MergePage) -> None:
         output_dir = page._output_card.output_dir()
         page._clips.append(MergeClip(path=Path("song.wav")))
@@ -155,7 +163,8 @@ class TestMergePageBasics:
             assert not row._play_button.styleSheet()
             assert not row._up_button.isEnabled()
             assert row._play_button.sizeHint() == ToolButton(FluentIcon.PLAY, page).sizeHint()
-            assert row._STATUS_COLORS[row.clip.status_text()] in row._status_label.styleSheet()
+            assert row._status_label.styleSheet() == row._status_qss()
+            assert merge_page_module._palette().success_text in row._status_label.styleSheet()
         finally:
             theme.mode = original
 
@@ -525,6 +534,37 @@ class TestArrangementView:
         view = self._view()
         view.set_playhead(1.5)
         view.grab()
+
+    def test_zoomed_waveform_reads_only_the_visible_peaks(self) -> None:
+        class Peaks(list):
+            reads = 0
+
+            def __getitem__(self, index):
+                self.reads += 1
+                return super().__getitem__(index)
+
+        view = self._view()
+        clips = self._clips()
+        for clip in clips:
+            clip.waveform.peaks = Peaks(clip.waveform.peaks)
+        view.set_clips(clips, gap_seconds=0.0)
+        view._apply_zoom(4000.0, anchor_x=8)
+        view._set_offset(12000.0)
+        view.grab()
+        assert clips[0].waveform.peaks.reads == 0
+        assert 0 < clips[1].waveform.peaks.reads <= view.width() // 2 + 4
+
+    def test_playhead_requests_narrow_updates_until_scrolling(self, monkeypatch) -> None:
+        view = self._view()
+        updates = []
+        monkeypatch.setattr(view, "update", lambda *args: updates.append(args))
+        view.set_playhead(1.5)
+        assert len(updates) == 2
+        assert all(0 < width < 24 for _, _, width, _ in updates)
+        view.zoom_in()
+        updates.clear()
+        view.set_playhead(5.9, from_player=True)
+        assert () in updates
 
     def test_empty_state_paints(self) -> None:
         from krok_helper.audio_processing.merge.timeline_view import ArrangementView

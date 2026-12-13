@@ -16,7 +16,9 @@
 
 from __future__ import annotations
 
-from PyQt6.QtCore import QPoint, QRectF, Qt, pyqtSignal
+import math
+
+from PyQt6.QtCore import QPoint, QRect, QRectF, Qt, pyqtSignal
 from PyQt6.QtGui import QColor, QPainter, QPen
 from PyQt6.QtWidgets import QSizePolicy, QWidget
 
@@ -43,8 +45,8 @@ _BAR_V_MARGIN = 10
 _BAR_RADIUS = 6
 _LEFT_MARGIN = 8.0
 #: 条目循环配色（页面剪辑徽章同款）。
-DEFAULT_BAR_COLORS = ("#2F6BFF", "#F04452", "#2e9e5b", "#c07f1a")
-_PLAYHEAD_COLOR = "#F04452"
+DEFAULT_BAR_COLORS = ("#245FC4", "#BD3555", "#167650", "#91590F")
+_DARK_WAVE_COLORS = ("#86B8FF", "#FF8B9D", "#77D9AA", "#F5C37D")
 
 
 def _tint(color: str, alpha: float) -> QColor:
@@ -226,10 +228,15 @@ class ArrangementView(QWidget):
         self.update()
 
     def set_playhead(self, seconds: float, *, from_player: bool = False) -> None:
+        previous = self._playhead
         self._playhead = max(0.0, seconds)
         if from_player:
-            self._ensure_playhead_visible()
-        self.update()
+            self._ensure_playhead_visible()  # A scroll already schedules a full repaint.
+        if self._playhead != previous:
+            for position in (previous, self._playhead):
+                x = self._time_to_x(position)
+                if -7 < x < self.width() + 7:
+                    self.update(int(x) - 7, 0, 15, self.height())
 
     def playhead(self) -> float:
         return self._playhead
@@ -294,9 +301,13 @@ class ArrangementView(QWidget):
         left, _width = self._plot_bounds()
         return max(0.0, (x - left + self._offset_px) / self._pixels_per_second())
 
-    def _bar_rect(self, span: tuple[float, float]) -> tuple[float, float, float, float]:
-        x0 = self._time_to_x(span[0])
-        x1 = self._time_to_x(span[1])
+    def _bar_rect(
+        self, span: tuple[float, float], pps: float | None = None,
+    ) -> tuple[float, float, float, float]:
+        if pps is None:
+            pps = self._pixels_per_second()
+        x0 = _LEFT_MARGIN + span[0] * pps - self._offset_px
+        x1 = _LEFT_MARGIN + span[1] * pps - self._offset_px
         top = _RULER_HEIGHT + _BAR_V_MARGIN
         height = max(24.0, float(self.height()) - top - _BAR_V_MARGIN)
         return x0, top, max(2.0, x1 - x0), height
@@ -331,8 +342,9 @@ class ArrangementView(QWidget):
     def _bar_index_at(self, x: float) -> int:
         # 交叉淡化下相邻条目重叠，后画的条目在上层，从后往前命中。
         spans = self._bar_spans()
+        pps = self._pixels_per_second()
         for index in range(len(spans) - 1, -1, -1):
-            x0, _t, width, _h = self._bar_rect(spans[index])
+            x0, _t, width, _h = self._bar_rect(spans[index], pps)
             if x0 - _GRAB_RADIUS_PX <= x <= x0 + width + _GRAB_RADIUS_PX:
                 return index
         return -1
@@ -495,13 +507,12 @@ class ArrangementView(QWidget):
         seconds = min(max(0.0, self._x_to_time(x)), self._timeline_end())
         if abs(seconds - self._playhead) < 1e-6:
             return
-        self._playhead = seconds
+        self.set_playhead(seconds)
         self.playheadChanged.emit(seconds)
-        self.update()
 
     # ── 绘制 ────────────────────────────────────────────────────
 
-    def paintEvent(self, _event) -> None:  # noqa: N802
+    def paintEvent(self, event) -> None:  # noqa: N802
         from krok_helper.theme_workbench import palette
 
         p = palette()
@@ -537,23 +548,33 @@ class ArrangementView(QWidget):
         # 先画未拖动的条目，再画拖动中的（虚影浮在最上层）。
         dragging = self._drag_clip if self._drag_kind == "bar" else None
         spans = self._bar_spans()
+        pps = self._pixels_per_second()
+        dirty = event.rect().adjusted(-2, 0, 2, 0)
         for index, clip in enumerate(self._clips):
             if clip is not dragging:
-                self._draw_bar(painter, p, clip, spans[index], index, lane_height)
+                # During crossfades keep the earlier title out of the next clip's header.
+                label_end = spans[index + 1][0] if index + 1 < len(spans) else spans[index][1]
+                self._draw_bar(painter, p, clip, spans[index], index, pps, dirty, label_end)
         if dragging is not None:
-            self._draw_bar(painter, p, dragging, spans[self._clips.index(dragging)], self._clips.index(dragging), lane_height)
+            index = self._clips.index(dragging)
+            self._draw_bar(painter, p, dragging, spans[index], index, pps, dirty, spans[index][1])
         self._draw_handles(painter, p)
 
-        # 播放头（贯穿刻度尺与轨道）
-        playhead_x = int(self._time_to_x(self._playhead))
-        painter.setPen(QPen(QColor(_PLAYHEAD_COLOR), 2))
-        painter.drawLine(playhead_x, 2, playhead_x, int(top + lane_height))
+        x = int(self._time_to_x(self._playhead))
+        if not -5 <= x <= self.width() + 5:
+            return
+        ink = QColor(p.text_primary)
+        bottom = int(top + lane_height)
+        painter.setPen(QPen(QColor(p.input_bg), 4))
+        painter.drawLine(x, _RULER_HEIGHT, x, bottom)
+        painter.setPen(QPen(ink, 2))
+        painter.drawLine(x, _RULER_HEIGHT, x, bottom)
         painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(QColor(_PLAYHEAD_COLOR))
+        painter.setBrush(ink)
         painter.drawPolygon(
-            QPoint(playhead_x - 5, 2),
-            QPoint(playhead_x + 5, 2),
-            QPoint(playhead_x, 10),
+            QPoint(x - 5, _RULER_HEIGHT - 6),
+            QPoint(x + 5, _RULER_HEIGHT - 6),
+            QPoint(x, _RULER_HEIGHT + 2),
         )
 
     def _draw_bar(
@@ -563,18 +584,25 @@ class ArrangementView(QWidget):
         clip: MergeClip,
         span: tuple[float, float],
         index: int,
-        lane_height: float,
+        pps: float,
+        dirty: QRect,
+        label_end: float,
     ) -> None:
         color = self._bar_colors[index % len(self._bar_colors)]
-        x, top, width, _h = self._bar_rect(span)
+        x, top, width, lane_height = self._bar_rect(span, pps)
         rect = QRectF(x, float(top), width, float(lane_height))
         dragging = self._drag_kind == "bar" and self._drag_clip is clip
         if dragging:
             rect = rect.translated(self._drag_current_x - self._drag_start_x, 0.0)
+        elif rect.right() < dirty.left() or rect.left() > dirty.right():
+            return
+        wave = color
+        if p.is_dark and self._bar_colors == DEFAULT_BAR_COLORS:
+            wave = _DARK_WAVE_COLORS[index % len(_DARK_WAVE_COLORS)]
 
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(_tint(color, 0.16))
+        painter.setBrush(_tint(wave, 0.17 if self._selected is clip else 0.10))
         painter.drawRoundedRect(rect, _BAR_RADIUS, _BAR_RADIUS)
         if dragging:
             painter.setPen(QPen(QColor(p.text_hint), 1, Qt.PenStyle.DashLine))
@@ -584,13 +612,18 @@ class ArrangementView(QWidget):
         # 迷你波形：把裁剪区间内的峰值映射到条目内部。
         if clip.waveform is not None and width > 8:
             waveform = clip.waveform
-            center_y = rect.center().y()
-            usable = rect.height() * 0.36
-            painter.setPen(QPen(QColor(color), 1))
+            center_y = rect.center().y() + 12
+            usable = max(1.0, (rect.height() - 36) * 0.44)
+            painter.setPen(QPen(QColor(wave), 1))
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing, False)
             source_start = clip.trim_start
             source_span = max(1e-6, self._trimmed_duration(clip))
-            px = int(rect.left()) + 1
-            while px < int(rect.right()) - 1:
+            # Keep the two-pixel sampling grid anchored to the clip on partial paints.
+            first = int(rect.left()) + 1
+            start = max(first, dirty.left())
+            start += (start - first) % 2
+            stop = min(int(rect.right()) - 1, dirty.right() + 1)
+            for px in range(start, stop, 2):
                 fraction = (px - rect.left()) / rect.width()
                 source_time = source_start + fraction * source_span
                 if source_time >= waveform.duration:
@@ -601,35 +634,41 @@ class ArrangementView(QWidget):
                     painter.drawLine(
                         px, int(center_y - amplitude * usable), px, int(center_y + amplitude * usable)
                     )
-                px += 2
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing)
 
         if self._selected is clip and not dragging:
             painter.setPen(QPen(QColor(p.accent_primary), 2))
             painter.setBrush(Qt.BrushStyle.NoBrush)
             painter.drawRoundedRect(rect.adjusted(1, 1, -1, -1), _BAR_RADIUS, _BAR_RADIUS)
 
-        painter.setPen(QColor("#FFFFFF"))
+        # Keep identifiers visible while scrolling through a long clip.
+        left = max(_LEFT_MARGIN, rect.left()) + 6
+        right = min(self.width() - _LEFT_MARGIN, rect.right(), rect.left() + (label_end - span[0]) * pps) - 6
         badge_font = self.font()
         badge_font.setPointSize(9)
         badge_font.setBold(True)
         painter.setFont(windows_ui_font(badge_font, device=self))
-        painter.drawText(
-            QRectF(rect.left() + 6, rect.top() + 2, 20.0, 16.0),
-            Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
-            str(index + 1),
-        )
-        if width > 90:
-            name_font = self.font()
-            name_font.setPointSize(8)
-            painter.setFont(windows_ui_font(name_font, device=self))
-            metrics = painter.fontMetrics()
-            elided = metrics.elidedText(clip.path.name, Qt.TextElideMode.ElideRight, int(width - 34))
-            painter.setPen(QColor(p.text_primary))
-            painter.drawText(
-                QRectF(rect.left() + 26, rect.bottom() - 16.0, width - 32, 14.0),
-                Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
-                elided,
-            )
+        number = str(index + 1)
+        badge_width = max(20, painter.fontMetrics().horizontalAdvance(number) + 10)
+        if right - left >= badge_width:
+            badge = QRectF(left, rect.top() + 6, badge_width, 20)
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(QColor(color))
+            painter.drawRoundedRect(badge, 10, 10)
+            painter.setPen(QColor("#FFFFFF"))
+            painter.drawText(badge, Qt.AlignmentFlag.AlignCenter, number)
+            name_left = badge.right() + 6
+            if right - name_left > 42:
+                badge_font.setBold(False)
+                painter.setFont(windows_ui_font(badge_font, device=self))
+                name = painter.fontMetrics().elidedText(
+                    clip.path.name, Qt.TextElideMode.ElideMiddle, int(right - name_left)
+                )
+                painter.setPen(QColor(p.text_primary))
+                painter.drawText(
+                    QRectF(name_left, badge.top(), right - name_left, badge.height()),
+                    Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, name,
+                )
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, False)
 
     def _draw_handles(self, painter: QPainter, p) -> None:
@@ -659,18 +698,18 @@ class ArrangementView(QWidget):
                 step = candidate
                 break
             step = candidate
-        painter.setPen(QColor("#94a3b8"))
+        painter.setPen(QColor(p.text_secondary))
         label_font = self.font()
         label_font.setPointSize(8)
         painter.setFont(windows_ui_font(label_font, device=self))
         left, width = self._plot_bounds()
-        tick = 0
-        while tick * step <= total + 1e-9:
+        first = max(0, math.floor(self._offset_px / (step * pixels_per_second)))
+        last = math.floor(min(total + 1e-9, (self._offset_px + width) / pixels_per_second) / step)
+        for tick in range(first, last + 1):
             seconds = tick * step
-            x = int(self._time_to_x(seconds))
+            x = int(left + seconds * pixels_per_second - self._offset_px)
             if left <= x <= left + width:
                 painter.drawLine(x, _RULER_HEIGHT - 5, x, _RULER_HEIGHT - 1)
                 label = f"{seconds:.1f}s" if step < 10 else f"{seconds:.0f}s"
-                painter.drawText(x + 2, _RULER_HEIGHT - 7, label)
-            tick += 1
-        _ = p
+                if x + 3 + painter.fontMetrics().horizontalAdvance(label) <= left + width:
+                    painter.drawText(x + 3, _RULER_HEIGHT - 9, label)

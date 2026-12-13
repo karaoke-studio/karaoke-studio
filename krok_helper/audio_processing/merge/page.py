@@ -78,7 +78,7 @@ from krok_helper.audio_processing.merge.model import (
     TRIM_SOURCE_FULL,
     TRIM_SOURCE_MANUAL,
 )
-from krok_helper.audio_processing.merge.timeline_view import ArrangementView
+from krok_helper.audio_processing.merge.timeline_view import DEFAULT_BAR_COLORS, ArrangementView
 from krok_helper.audio_processing.responsive import ResponsiveGrid
 from krok_helper.audio_processing.separation.audio_io import (
     ACCEPTED_AUDIO_EXTENSIONS,
@@ -115,8 +115,6 @@ class MergeHost(Protocol):
 #: 与品牌色一致、不随明暗主题变化（对齐页轨道配色同款做法）。
 COLOR_SPLICE = "#2F6BFF"  # 拼接与淡化（蓝，音频轨同款）
 COLOR_DETECT = "#c07f1a"  # 静音检测（橙，警告态同款）
-#: 剪辑行序号徽章的循环色。
-_CLIP_BADGE_COLORS = ("#2F6BFF", "#F04452", "#2e9e5b", "#c07f1a")
 
 
 def _tint(color: str, alpha: float) -> str:
@@ -408,6 +406,7 @@ class _MergeDropZone(QFrame):
         if filled != self._filled:
             self._filled = filled
             self._apply_style()
+            self._refresh_zone(dragging=self._dragging)
 
     def _refresh_zone(self, *, dragging: bool = False) -> None:
         accent = _palette().accent_primary
@@ -541,14 +540,6 @@ class _ClipRow(QFrame):
     removeRequested = pyqtSignal()
     playRequested = pyqtSignal()
 
-    _STATUS_COLORS = {
-        "未分析": "#94a3b8",
-        "分析失败": "#d64545",
-        "未处理": "#94a3b8",
-        "已去静音": "#2e9e5b",
-        "手动裁剪": "#c07f1a",
-    }
-
     def __init__(self, clip: MergeClip, parent: QWidget, button_size: QSize) -> None:
         super().__init__(parent)
         self.clip = clip
@@ -570,12 +561,13 @@ class _ClipRow(QFrame):
         text_col.setSpacing(1)
         self._name_label = ElidedLabel(clip.path.name, self)
         text_col.addWidget(self._name_label)
-        self._info_label = CaptionLabel("", self)
+        self._info_label = ElidedLabel("", self)
         text_col.addWidget(self._info_label)
         layout.addLayout(text_col, 1)
 
-        from krok_helper.theme_workbench import detach_fluent_qss
+        from krok_helper.theme_workbench import detach_fluent_qss, themed
 
+        themed(self._info_label, lambda: f"color: {_palette().text_secondary}; background: transparent;")
         self._status_label = CaptionLabel("未分析", self)
         layout.addWidget(self._status_label, 0, Qt.AlignmentFlag.AlignVCenter)
 
@@ -597,11 +589,23 @@ class _ClipRow(QFrame):
         layout.addWidget(self._remove_button)
 
         detach_fluent_qss(self._status_label)
+        themed(self._status_label, self._status_qss)
         self.refresh()
+
+    def _status_qss(self) -> str:
+        p = _palette()
+        text, bg = {
+            "分析失败": (p.error_text, p.error_bg),
+            "已去静音": (p.success_text, p.success_bg),
+            "手动裁剪": (p.processing_text, p.processing_bg),
+        }.get(self.clip.status_text(), (p.text_secondary, p.progress_bg))
+        return f"color: {text}; background: {bg}; padding: 2px 7px; border-radius: 8px;"
 
     def set_index(self, index: int, total: int) -> None:
         self._index_badge.setText(str(index + 1))
-        color = _CLIP_BADGE_COLORS[index % len(_CLIP_BADGE_COLORS)]
+        number_width = self._index_badge.fontMetrics().horizontalAdvance(str(index + 1))
+        self._index_badge.setFixedWidth(max(22, number_width + 8))
+        color = DEFAULT_BAR_COLORS[index % len(DEFAULT_BAR_COLORS)]
         self._index_badge.setStyleSheet(
             f"background: {color}; color: #FFFFFF; border-radius: 11px; "
             f"font-weight: 600; border: none;"
@@ -624,12 +628,12 @@ class _ClipRow(QFrame):
     def refresh(self) -> None:
         status = self.clip.status_text()
         self._status_label.setText(tr("Merge", status))
-        color = self._STATUS_COLORS.get(status, "#94a3b8")
-        self._status_label.setStyleSheet(f"color: {color};")
+        qss = self._status_qss()
+        if qss != self._status_label.styleSheet():
+            self._status_label.setStyleSheet(qss)
         if self.clip.error:
             detail = localized_processing_message(self.clip.error)
             self._info_label.setText(detail)
-            self._info_label.setToolTip(detail)
         elif self.clip.duration > 0:
             trim = ""
             if self.clip.trim_source != "full":
@@ -637,10 +641,8 @@ class _ClipRow(QFrame):
                     start=self.clip.trim_start, end=self.clip.effective_end(), kept=self.clip.trimmed_duration(),
                 )
             self._info_label.setText(tr("Merge", "时长 {duration:.3f}s{trim}").format(duration=self.clip.duration, trim=trim))
-            self._info_label.setToolTip("")
         else:
             self._info_label.setText(tr("Merge", "等待分析…"))
-            self._info_label.setToolTip("")
 
     def paintEvent(self, event) -> None:  # noqa: N802
         # Keep the row and its children intact on selection and theme changes.
@@ -823,7 +825,6 @@ class MergePage(QWidget):
         )
 
         self._timeline = ArrangementView(card)
-        self._timeline.set_bar_colors(_CLIP_BADGE_COLORS)
         self._timeline.clipSelected.connect(self._on_timeline_clip_selected)
         self._timeline.clipsReordered.connect(self._on_timeline_reordered)
         self._timeline.clipTrimChanged.connect(self._on_timeline_trim)
