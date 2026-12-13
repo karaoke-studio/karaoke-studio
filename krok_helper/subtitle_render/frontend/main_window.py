@@ -6152,13 +6152,13 @@ class SubtitleRenderWindow(QWidget):
             if self._subtitle_source_key(state.path.parent) == directory_key
         ]
         for key in matched:
-            self._queue_subtitle_source_reload(key)
+            self._queue_subtitle_source_reload(key, force_parse=False)
         if self._source_reload_suspended():
             return
         self._sync_subtitle_source_watcher()
 
-    def _queue_subtitle_source_reload(self, key: str) -> None:
-        self._source_watch_runtime.queue(key)
+    def _queue_subtitle_source_reload(self, key: str, *, force_parse: bool = True) -> None:
+        self._source_watch_runtime.queue(key, force_parse=force_parse)
 
     def _source_reload_suspended(self) -> bool:
         return bool(

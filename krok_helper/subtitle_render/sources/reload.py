@@ -238,8 +238,8 @@ def merge_reloaded_track(
         and baseline != candidate
     )
     merged = deepcopy(candidate)
-    if current.source_line_group is not None:
-        merged.display_timing = deepcopy(current.display_timing)
+    # 显示时间策略由工程按轨保存，与源文件的歌词时间戳、分组方式无关。
+    merged.display_timing = deepcopy(current.display_timing)
     merged.page_plan = deepcopy(current.page_plan) if preserve_page_structure else None
     merged.loading_settings_mode = current.loading_settings_mode
     merged.loading_settings = deepcopy(current.loading_settings)

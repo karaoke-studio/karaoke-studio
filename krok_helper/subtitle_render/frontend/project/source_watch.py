@@ -128,7 +128,7 @@ def _read_payload(
 
     Returns ``candidate=None`` when the content is byte-identical to
     ``seen_digest`` (the caller then skips parsing entirely).  ``force_parse``
-    must be set when a change event is already queued: the digest may have been
+    must be set for a direct file change: the digest may have been
     read *after* that change, so equality can no longer prove "unchanged".
     """
 
@@ -389,12 +389,12 @@ class SubtitleSourceWatchRuntime(QObject):
             self._watcher.addPaths(list(plan.directories))
 
     # -- queue / retry --------------------------------------------------
-    def queue(self, key: str) -> None:
+    def queue(self, key: str, *, force_parse: bool = True) -> None:
         self._pending_keys.add(key)
         state = self._states.get(key)
-        if state is not None:
-            # 已排队 = 文件确实变了：摘要短路必须失效，否则「摘要计算期间发生的
-            # 改动」会被当成内容相同（DUPLICATE）而静默丢弃。
+        if state is not None and force_parse:
+            # 文件通知须防止摘要计算期间的改动被漏掉。目录通知可能仅来自
+            # 同目录的 .autosave，沿用已知摘要，也不清除已有的强制解析请求。
             state.digest_pending = True
         if not self._reload_suspended():
             self._timer.start()

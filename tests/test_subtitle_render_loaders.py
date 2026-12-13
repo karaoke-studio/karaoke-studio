@@ -841,6 +841,66 @@ def _save_timing_sug(path: Path, lines: list[tuple[str, int, int]]) -> None:
     SugProjectParser.save(Project(singers=[singer], sentences=sentences), str(path))
 
 
+def test_sug_directory_change_preserves_translation_timing(qapp, monkeypatch, tmp_path):
+    """同目录自动保存不应重载，原子替换改轴时应保留翻译轨的独立时间。"""
+    main = tmp_path / "main.sug"
+    translation = tmp_path / "translation.sug"
+    _save_timing_sug(main, [("歌", 1000, 1800)])
+    _save_timing_sug(translation, [("词", 3300, 4100)])
+    win = _make_window(qapp, monkeypatch)
+    # 只投递目录通知，覆盖平台未送达 fileChanged 的原子替换路径。
+    win._source_watcher.blockSignals(True)
+    assert win.load_from_sug(main) is not None
+    assert win.add_sug_as_extra_source(translation) is not None
+
+    def settled():
+        return (
+            not win._watch_sync_inflight
+            and not win._source_reload_inflight
+            and not win._source_watch_runtime.pending_keys
+        )
+
+    assert _pump_until(qapp, settled)
+    panel = win._property_panel
+    panel._timing_scope_combo.setCurrentIndex(1)
+    panel._timing_follow_check.setChecked(False)
+    panel._line_lead_spin.setValue(1234)
+    panel._line_tail_spin.setValue(2345)
+    track = win._extra_sources[0].track
+    overrides = dict(track.display_timing.overrides)
+    win._project_dirty = False
+    parsed = []
+    load_axes = win._subtitle_source_loader.load_sug_axes
+
+    def record_parse(path, **kwargs):
+        parsed.append(path)
+        return load_axes(path, **kwargs)
+
+    monkeypatch.setattr(win._subtitle_source_loader, "load_sug_axes", record_parse)
+    monkeypatch.setattr(mw.InfoBar, "success", lambda **kwargs: None)
+    (tmp_path / "main.sug.autosave").write_bytes(main.read_bytes())
+    win._on_subtitle_source_directory_changed(str(tmp_path))
+    assert _pump_until(qapp, settled)
+    assert win._extra_sources[0].track is track
+    assert not win._project_dirty
+    assert not parsed
+
+    replacement = tmp_path / "replacement.sug"
+    _save_timing_sug(replacement, [("词", 4400, 5200)])
+    replacement.replace(translation)
+    win._on_subtitle_source_directory_changed(str(tmp_path))
+    assert _pump_until(qapp, settled)
+    assert parsed == [translation]
+    updated = win._extra_sources[0].track
+    assert updated.lines[0].chars[0].start_ms == 4400
+    assert not updated.display_timing.follow_main
+    assert updated.display_timing.overrides == overrides
+    assert not panel._timing_follow_check.isChecked()
+    assert panel._line_lead_spin.value() == 1234
+    assert panel._line_tail_spin.value() == 2345
+    assert win._project_dirty
+
+
 def _save_grouped_sug(
     path: Path,
     lines: list[tuple[str, str, int, int]],
@@ -1229,6 +1289,8 @@ def test_hot_reload_updates_plain_extra_on_grouped_sug(qapp, monkeypatch, tmp_pa
     win._extra_sources.append(
         ExtraSubtitleSource(name="整份", path=sug, track=plain_track)
     )
+    win._extra_sources[0].track.display_timing.follow_main = False
+    win._extra_sources[0].track.display_timing.overrides = {"timing_offset_ms": 320}
     win._sync_subtitle_source_watcher()
     monkeypatch.setattr(
         mw,
@@ -1248,8 +1310,12 @@ def test_hot_reload_updates_plain_extra_on_grouped_sug(qapp, monkeypatch, tmp_pa
     assert plain.sug_axis_singer_ids is None
     assert plain.track.lines[0].chars[0].start_ms == 1300
     assert plain.track.lines[1].chars[0].start_ms == 2300
+    assert plain.track.display_timing.follow_main
     # 分轴副源仍按自己的口径更新
     assert win._extra_sources[0].track.lines[0].chars[0].start_ms == 2300
+    timing = win._extra_sources[0].track.display_timing
+    assert not timing.follow_main
+    assert timing.overrides == {"timing_offset_ms": 320}
 
 
 def test_axis_extra_source_cannot_replace_file(qapp, monkeypatch, tmp_path):
@@ -4024,7 +4090,7 @@ def test_in_memory_sug_handoff_parses_off_thread(qapp, monkeypatch, tmp_path):
 
 
 def test_queue_marks_digest_pending_so_a_change_is_parsed(qapp, tmp_path):
-    """事件排队即视为内容已变：摘要短路必须失效（force parse）。"""
+    """目录通知可以复用摘要，但不能覆盖文件通知的强制解析请求。"""
     path = tmp_path / "changed.lrc"
     path.write_text("[00:01:00]a[00:02:00]", encoding="utf-8")
     track = TimingTrack(lines=[TimingLine(chars=[TimingChar("a", 1000)], end_ms=2000)])
@@ -4034,7 +4100,10 @@ def test_queue_marks_digest_pending_so_a_change_is_parsed(qapp, tmp_path):
     plan = SubtitleSourceWatchRuntime.prepare_watch_sync(runtime.watch_entries())
     runtime.apply_watch_sync(plan)
     assert runtime.state(key).digest_pending is False
+    runtime.queue(key, force_parse=False)
+    assert runtime.state(key).digest_pending is False
     runtime.queue(key)
+    runtime.queue(key, force_parse=False)
     assert runtime.state(key).digest_pending is True
     runtime.shutdown()
 

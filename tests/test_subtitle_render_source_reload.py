@@ -44,6 +44,8 @@ def _guide(*, prefix: tuple[str, ...] = ()) -> GuideSymbol:
 def test_timestamp_only_reload_preserves_all_renderer_overlays() -> None:
     baseline = _track()
     current = deepcopy(baseline)
+    current.display_timing.follow_main = False
+    current.display_timing.overrides = {"line_lead_in_ms": 1234, "timing_offset_ms": -200}
     line = current.lines[0]
     line.layout_index = 2
     line.break_before = "page"
@@ -57,6 +59,8 @@ def test_timestamp_only_reload_preserves_all_renderer_overlays() -> None:
     assert result.timing_only is True
     assert result.structure_changed is False
     assert result.conflicts == ()
+    assert result.track.display_timing == current.display_timing
+    assert result.track.display_timing.overrides is not current.display_timing.overrides
     assert [char.start_ms for char in result.track.lines[0].chars] == [2200, 2700]
     assert result.track.lines[0].end_ms == 3200
     assert result.track.lines[0].layout_index == 2
