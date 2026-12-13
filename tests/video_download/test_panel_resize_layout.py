@@ -363,6 +363,42 @@ def test_theme_change_keeps_account_selection_and_recolors_empty_state(page):
         theme.mode = original
 
 
+def test_queue_recolors_without_resetting_progress_or_selection(page, make_video_info):
+    from PyQt6.QtGui import QColor
+    from krok_helper.theme_workbench import ThemeMode, palette, theme
+    from krok_helper.video_download.download_task import TASK_STATUS_DOWNLOADING, TASK_STATUS_FAILED
+    from krok_helper.video_download.video_download_page import ParsedBatch
+
+    page._handle_parse_finished(ParsedBatch([
+        make_video_info(url=f"https://example.org/{i}") for i in range(2)
+    ], []))
+    active, failed = page._tasks
+    active.status, active.progress = TASK_STATUS_DOWNLOADING, 63.4
+    failed.status = TASK_STATUS_FAILED
+    page._refresh_download_table()
+    table = page.download_table
+    table.selectRow(1)
+    action = table.cellWidget(0, 6)
+    assert action is not None
+    original = theme.mode
+    try:
+        for mode in (ThemeMode.DARK, ThemeMode.LIGHT):
+            theme.mode = mode
+            QApplication.processEvents()
+            assert page._current_task() is failed
+            assert page.task_switch_combo.currentIndex() == 1
+            assert table.cellWidget(0, 6) is action
+            assert table.item(0, 4).text() == "63%"
+            image = table.viewport().grab().toImage()
+            for row, bg in enumerate((palette().processing_bg, palette().error_bg)):
+                center = table.visualItemRect(table.item(row, 0)).center()
+                # Sample inside the badge above the translated text.
+                ratio = image.devicePixelRatio()
+                assert image.pixelColor(round(center.x() * ratio), round((center.y() - 9) * ratio)) == QColor(bg)
+    finally:
+        theme.mode = original
+
+
 def test_single_video_options_and_live_filename_are_visible(page, make_video_info, qtbot):
     from krok_helper.video_download.video_download_page import ParsedBatch
 

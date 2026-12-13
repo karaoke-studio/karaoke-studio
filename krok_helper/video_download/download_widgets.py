@@ -5,6 +5,8 @@ from PyQt6.QtGui import QColor, QFont, QPainter, QPainterPath
 from PyQt6.QtWidgets import QGridLayout, QLabel, QSizePolicy, QWidget
 from qfluentwidgets import PlainTextEdit, TableItemDelegate
 
+from .download_task import TASK_STATUS_CANCELLED, TASK_STATUS_COMPLETED, TASK_STATUS_DOWNLOADING, TASK_STATUS_FAILED
+
 
 class LinkInput(PlainTextEdit):
     submitted = pyqtSignal()
@@ -128,14 +130,26 @@ class DownloadDelegate(TableItemDelegate):
     detail_role = Qt.ItemDataRole.UserRole
     progress_role = Qt.ItemDataRole.UserRole + 1
 
+    @staticmethod
+    def status_colors(status, p):
+        if status == TASK_STATUS_FAILED:
+            return p.error_text, p.error_bg
+        if status == TASK_STATUS_COMPLETED:
+            return p.success_text, p.success_bg
+        if status == TASK_STATUS_DOWNLOADING:
+            return p.processing_text, p.processing_bg
+        if status == TASK_STATUS_CANCELLED:
+            return p.text_hint, None
+        return p.text_secondary, p.input_bg
+
     def initStyleOption(self, option, index):  # noqa: N802
         super().initStyleOption(option, index)
-        if index.column() in (1, 4):
+        if index.column() in (0, 1, 4):
             option.text = ""
 
     def paint(self, painter, option, index):
         super().paint(painter, option, index)
-        if index.column() not in (1, 4):
+        if index.column() not in (0, 1, 4):
             return
         from krok_helper.theme_workbench import palette
 
@@ -145,6 +159,7 @@ class DownloadDelegate(TableItemDelegate):
         painter.setClipRect(rect)
         title = index.data() or ""
         detail = index.data(self.detail_role) or ""
+        status = detail if index.column() == 0 else index.siblingAtColumn(0).data(self.detail_role)
         progress = index.data(self.progress_role)
         font = QFont(option.font)
         font.setPixelSize(14)
@@ -152,33 +167,50 @@ class DownloadDelegate(TableItemDelegate):
         painter.setFont(font)
         painter.setPen(QColor(p.text_primary))
         align = Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft
-        if index.column() == 1:
+        if index.column() == 0:
+            foreground, background = self.status_colors(status, p)
+            font.setPixelSize(12)
+            painter.setFont(font)
+            metrics = painter.fontMetrics()
+            badge = QRectF(0, 0, min(rect.width(), max(64, metrics.horizontalAdvance(title) + 16)), 24)
+            badge.moveCenter(QRectF(rect).center())
+            if background:
+                painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+                painter.setPen(Qt.PenStyle.NoPen)
+                painter.setBrush(QColor(background))
+                painter.drawRoundedRect(badge, 7, 7)
+            painter.setPen(QColor(foreground))
+            painter.drawText(badge, Qt.AlignmentFlag.AlignCenter,
+                             metrics.elidedText(title, Qt.TextElideMode.ElideRight, rect.width() - 8))
+        elif index.column() == 1:
             top = rect.adjusted(0, 0, 0, -21)
             painter.drawText(top, align, painter.fontMetrics().elidedText(title, Qt.TextElideMode.ElideMiddle, rect.width()))
             font.setWeight(QFont.Weight.Normal)
             font.setPixelSize(12)
             painter.setFont(font)
-            painter.setPen(QColor(p.text_secondary))
+            painter.setPen(QColor(p.error_text if status == TASK_STATUS_FAILED else p.text_secondary))
             painter.drawText(rect.adjusted(0, 21, 0, 0), align,
                              painter.fontMetrics().elidedText(detail, Qt.TextElideMode.ElideRight, rect.width()))
         elif progress is not None:
             painter.setRenderHint(QPainter.RenderHint.Antialiasing)
             top = rect.adjusted(0, 0, 0, -14)
             painter.drawText(top, align, title)
+            remaining = rect.width() - painter.fontMetrics().horizontalAdvance(title) - 10
             font.setWeight(QFont.Weight.Normal)
             font.setPixelSize(12)
             painter.setFont(font)
             painter.setPen(QColor(p.text_secondary))
-            if painter.fontMetrics().horizontalAdvance(title + "    " + detail) < rect.width():
+            if painter.fontMetrics().horizontalAdvance(detail) <= remaining:
                 painter.drawText(top, Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight, detail)
-            bar = QRectF(rect.left(), rect.center().y() + 9, rect.width(), 4)
+            bar = QRectF(rect.left(), rect.center().y() + 9, rect.width(), 6)
             painter.setPen(Qt.PenStyle.NoPen)
-            painter.setBrush(QColor(p.input_border))
-            painter.drawRoundedRect(bar, 2, 2)
+            painter.setBrush(QColor(p.progress_bg))
+            painter.drawRoundedRect(bar, 3, 3)
             bar.setWidth(bar.width() * min(100, max(0, progress)) / 100)
-            painter.setBrush(QColor(p.accent_primary))
-            painter.drawRoundedRect(bar, 2, 2)
+            if bar.width() > 0:
+                painter.setBrush(QColor(p.progress_chunk))
+                painter.drawRoundedRect(bar, 3, 3)
         else:
-            painter.setPen(QColor(p.text_secondary))
+            painter.setPen(QColor(p.success_text if status == TASK_STATUS_COMPLETED else p.text_hint))
             painter.drawText(rect, Qt.AlignmentFlag.AlignCenter, title)
         painter.restore()

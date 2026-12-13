@@ -149,7 +149,40 @@ def test_long_material_paths_fit_a_narrow_workbench(page):
     assert widget.width() == 988
     assert widget.minimumSizeHint().width() <= 988
     assert widget.video_zone.toolTip() == str(path)
+    assert widget.video_zone.path_label.text() == str(path)
     assert widget.output_dir_label.toolTip() == widget.output_dir_label.text()
+    assert not widget.output_dir_label.wordWrap()
+    assert widget.video_zone.geometry().bottom() < widget.hires_log.parentWidget().y()
+
+
+def test_mux_status_and_materials_survive_theme_switches(page):
+    from PyQt6.QtGui import QColor
+    from krok_helper.theme_workbench import ThemeMode, palette, theme
+
+    widget, _ = page
+    widget.resize(988, 665)
+    widget.show()
+    zone = widget.off_vocal_zone
+    tracks = [Path(f"track-{i}.flac") for i in range(12)]
+    zone.add_paths(tracks)
+    zone._go_to(10, animate=False)
+    widget._set_hires_status_color("success")
+    widget.hires_progress.setValue(1)
+    original = theme.mode
+    try:
+        for mode in (ThemeMode.DARK, ThemeMode.LIGHT):
+            theme.mode = mode
+            widget.rerender_after_theme_change()
+            QApplication.processEvents()
+            assert zone.path == tracks[10]
+            assert zone._page_badge.text() == "11 / 12"
+            assert zone._page_badge.geometry().right() < zone._remove_badge.x()
+            assert zone.title_label.geometry().right() < zone._status_badge.x()
+            assert widget.hires_status_label.palette().windowText().color() == QColor(palette().success_text)
+            image = widget.hires_progress.grab().toImage()
+            assert image.pixelColor(image.rect().center()) == QColor(palette().success_text)
+    finally:
+        theme.mode = original
 
 
 def test_retranslate_while_muxing_keeps_inputs_task_and_log(page, tmp_path, monkeypatch):

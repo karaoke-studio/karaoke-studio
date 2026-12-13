@@ -582,6 +582,31 @@ class WorkbenchPalette:
     def log_text(self) -> str:
         return self.text_primary
 
+    # ── 任务状态（独立于用户选取的强调色）──
+    @property
+    def processing_text(self) -> str:
+        return "#A6C8FF" if self._d else "#2154A5"
+
+    @property
+    def processing_bg(self) -> str:
+        return "#23354F" if self._d else "#E6F0FF"
+
+    @property
+    def success_text(self) -> str:
+        return "#78DDB1" if self._d else "#146B49"
+
+    @property
+    def success_bg(self) -> str:
+        return "#203830" if self._d else "#E3F5EB"
+
+    @property
+    def error_text(self) -> str:
+        return "#FFA0A4" if self._d else "#B32637"
+
+    @property
+    def error_bg(self) -> str:
+        return "#42272F" if self._d else "#FDEBEE"
+
     # ── 进度条 ──
     @property
     def progress_bg(self) -> str:

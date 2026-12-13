@@ -30,10 +30,11 @@ from PyQt6.QtCore import (
     pyqtSignal as Signal,
     pyqtSlot,
 )
-from PyQt6.QtGui import QColor, QDoubleValidator, QPainter, QPixmap
+from PyQt6.QtGui import QBrush, QColor, QDoubleValidator, QPainter, QPixmap
 from PyQt6.QtWidgets import (
     QApplication,
     QFileDialog,
+    QProgressBar,
     QHBoxLayout,
     QLabel,
     QSizePolicy,
@@ -47,7 +48,6 @@ from qfluentwidgets import (
     LineEdit as FluentLineEdit,
     PlainTextEdit as QPlainTextEdit,
     PrimaryPushButton,
-    ProgressBar as QProgressBar,
     PushButton as QPushButton,
 )
 
@@ -69,7 +69,7 @@ from krok_helper.pipeline import (
 from krok_helper.ui_kit import (
     CardWidget,
     ControlBar,
-    apply_card_shadow,
+    foreground_icon,
     apply_safe_label_metrics,
     workbench_ui_fonts,
 )
@@ -129,6 +129,45 @@ class HiResHost(Protocol):
     def accept_publish_videos(self, paths: Sequence[Path]) -> int:
         """把导出的成片交给第 7 步 B 站投稿（作为分P），返回实际放入的个数。"""
         ...
+
+
+class _MaterialPath(QLabel):
+    """Keep the complete path for accessibility and elide only its painted text."""
+
+    def __init__(self, text: str):
+        super().__init__(text)
+        self.setTextFormat(Qt.TextFormat.PlainText)
+        self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
+
+    def paintEvent(self, event) -> None:  # noqa: N802
+        rect = self.contentsRect()
+        text = self.fontMetrics().elidedText(self.text(), Qt.TextElideMode.ElideMiddle, rect.width())
+        painter = QPainter(self)
+        painter.setPen(self.palette().windowText().color())
+        painter.drawText(rect, Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, text)
+
+
+class _MuxProgress(QProgressBar):
+    """Mixing has no measured percentage. Use a static striped track while busy."""
+
+    def paintEvent(self, event) -> None:  # noqa: N802
+        from krok_helper.theme_workbench import palette
+
+        p = palette()
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.setPen(Qt.PenStyle.NoPen)
+        track = QRectF(self.rect())
+        radius = track.height() / 2
+        painter.setBrush(QColor(p.progress_bg))
+        painter.drawRoundedRect(track, radius, radius)
+        if self.minimum() == self.maximum():
+            painter.setBrush(QBrush(QColor(p.progress_chunk), Qt.BrushStyle.BDiagPattern))
+        elif self.value() == self.maximum():
+            painter.setBrush(QColor(p.success_text))
+        else:
+            return
+        painter.drawRoundedRect(track, radius, radius)
 
 
 class CornerBadge(QLabel):
@@ -217,13 +256,13 @@ class DropZoneCard(CardWidget):
         min_height: int = 220,
         icon_text: str | FIF = "",
         placeholder_icon: str | FIF = "",
-        accent_bg: str = "#f6f8fb",
+        accent_key: str = "blue",
         multiple: bool = False,
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
         self.extensions = {ext.lower() for ext in extensions}
-        self.accent_bg = accent_bg
+        self._accent_key = accent_key
         #: 唯一真相；单文件模式下最多一个元素，``path`` 只是它的视图。
         self.paths: list[Path] = []
         self.multiple = multiple
@@ -239,8 +278,8 @@ class DropZoneCard(CardWidget):
         self.setMinimumHeight(min_height)
 
         layout = self.createVBoxLayout()
-        layout.setContentsMargins(16, 14, 16, 14)
-        layout.setSpacing(8)
+        layout.setContentsMargins(16, 12, 16, 12)
+        layout.setSpacing(6)
 
         title_row = QHBoxLayout()
         title_row.setContentsMargins(0, 0, 0, 0)
@@ -252,7 +291,7 @@ class DropZoneCard(CardWidget):
         # paint. Keep text support for custom drop zones.
         def symbol(value, size):
             if isinstance(value, FIF):
-                widget = IconWidget(value, self)
+                widget = IconWidget(foreground_icon(value.icon()), self)
                 widget.setFixedSize(size, size)
                 return widget
             label = QLabel(value, self)
@@ -281,18 +320,13 @@ class DropZoneCard(CardWidget):
         self.hint_label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
 
         self._has_placeholder = bool(placeholder_icon)
-        self.placeholder_label = symbol(placeholder_icon, 44)
+        self.placeholder_label = symbol(placeholder_icon, 18)
         self.placeholder_label.setObjectName("DropZonePlaceholder")
         self.placeholder_label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
 
-        self.path_label = QLabel("未选择文件")
+        self.path_label = _MaterialPath("未选择文件")
         self.path_label.setObjectName("DropZonePath")
         workbench_ui_fonts().bind_fixed(self.path_label)
-        self.path_label.setWordWrap(True)
-        policy = self.path_label.sizePolicy()
-        policy.setHorizontalPolicy(QSizePolicy.Policy.Ignored)
-        self.path_label.setSizePolicy(policy)
-        self.path_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         self.path_label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
 
         self.action_label = QLabel(self._default_action_text)
@@ -305,18 +339,6 @@ class DropZoneCard(CardWidget):
         self._status_badge.setFixedSize(22, 22)
         self._status_badge.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
         self._status_badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self._status_badge.setStyleSheet(
-            """
-            QLabel#DropZoneStatusBadge {
-                background: #10B981;
-                color: white;
-                border-radius: 11px;
-                font-size: 13pt;
-                font-weight: 700;
-                qproperty-alignment: AlignCenter;
-            }
-            """
-        )
         self._status_badge.hide()
 
         # 多文件卡用序号翻页，所有卡片都可移除当前素材。
@@ -335,15 +357,27 @@ class DropZoneCard(CardWidget):
         self._remove_badge.clicked.connect(self._on_remove_clicked)
         self._remove_badge.hide()
 
+        title_row.addWidget(self._status_badge)
+        title_row.addWidget(self._page_badge)
+        title_row.addWidget(self._remove_badge)
         self._flip_overlay = CardFlipOverlay(self)
         self._flip_anim: QPropertyAnimation | None = None
 
         layout.addLayout(title_row)
         layout.addWidget(self.hint_label)
         layout.addStretch(1)
-        layout.addWidget(self.placeholder_label, 0, Qt.AlignmentFlag.AlignCenter)
         layout.addWidget(self.path_label)
-        layout.addWidget(self.action_label)
+        action = QWidget(self)
+        action.setObjectName("DropZoneTarget")
+        action.setAttribute(Qt.WidgetAttribute.WA_StyledBackground)
+        action.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        row = QHBoxLayout(action)
+        row.setContentsMargins(10, 9, 10, 9)
+        row.setSpacing(8)
+        row.addWidget(self.placeholder_label)
+        self.action_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        row.addWidget(self.action_label, 1)
+        layout.addWidget(action)
         self.retranslate_ui()
         # 跟随主题切换重刷颜色（延迟到下个 event loop iter，参见
         # WorkflowStepButton 同名说明）。
@@ -512,10 +546,6 @@ class DropZoneCard(CardWidget):
         self._refresh_style()
         super().leaveEvent(event)
 
-    def resizeEvent(self, event) -> None:  # noqa: N802
-        super().resizeEvent(event)
-        self._position_status_badge()
-
     def mousePressEvent(self, event) -> None:  # noqa: N802
         if event.button() == Qt.MouseButton.LeftButton:
             self.browseRequested.emit()
@@ -562,167 +592,73 @@ class DropZoneCard(CardWidget):
         self.remove_current()
         self.pathsChanged.emit()
 
-    def _position_status_badge(self) -> None:
-        right = max(0, self.width() - 32)
-        self._status_badge.move(right, 10)
-        self._status_badge.raise_()
-        # 角标从右往左排：✓ 之后是序号，再往左是移除按钮。
-        cursor = right
-        if self._status_badge.isVisibleTo(self):
-            cursor -= 6
-        if self._page_badge.isVisibleTo(self):
-            cursor -= self._page_badge.width()
-            self._page_badge.move(max(0, cursor), 10)
-            self._page_badge.raise_()
-            cursor -= 6
-        if self._remove_badge.isVisibleTo(self):
-            cursor -= self._remove_badge.width()
-            self._remove_badge.move(max(0, cursor), 10)
-            self._remove_badge.raise_()
-
     def _refresh_style(self) -> None:
-        from krok_helper.theme_workbench import palette
+        from krok_helper.theme_workbench import palette, scheme_for_accent
+
         p = palette()
-        selected = bool(getattr(self, "_path", None) or self.path)
-        border_width = "1.5"
-        border_style = "dashed"
-        # 拖拽/选中/idle 各态色板：light/dark 各一套
-        if p.is_dark:
-            _accept_bg, _accept_border, _accept_accent = "#1F2C40", "#5B9DFF", "#A6C8FF"
-            _reject_bg, _reject_border, _reject_accent = "#3A1A1A", "#EF5A5A", "#FF9C9C"
-            _hover_bg, _idle_bg = p.input_bg, p.card_bg
-            _hover_border, _hover_accent = "#5B9DFF", "#5B9DFF"
-            _selected_bg, _selected_border, _selected_accent = p.card_bg, "#3DB37D", "#6FE3A4"
-            _idle_border, _idle_accent = "#3E3E3E", "#5B9DFF"
-            _title_color, _hint_color, _placeholder_color, _path_color = (
-                p.text_primary, p.text_secondary, "#525252", p.text_primary,
-            )
-        else:
-            _accept_bg, _accept_border, _accept_accent = "#dbeafe", "#2f6fed", "#1d4ed8"
-            _reject_bg, _reject_border, _reject_accent = "#fef2f2", "#ef4444", "#b91c1c"
-            _hover_bg, _idle_bg = self.accent_bg, self.accent_bg
-            _hover_border, _hover_accent = "#2f6fed", "#2f6fed"
-            _selected_bg, _selected_border, _selected_accent = "#FFFFFF", "#10B981", "#177245"
-            _idle_border, _idle_accent = "#C2CAD8", "#2f6fed"
-            _title_color, _hint_color, _placeholder_color, _path_color = (
-                "#1f2937", "#5b6677", "#C2CAD8", "#111827",
-            )
-
-        if self._drag_state == "accept":
-            background = _accept_bg
-            border = _accept_border
-            accent = _accept_accent
-            border_width = "2"
-            border_style = "solid"
-            action_text = "松开鼠标即可导入这个文件"
-        elif self._drag_state == "reject":
-            background = _reject_bg
-            border = _reject_border
-            accent = _reject_accent
-            border_width = "2"
-            border_style = "solid"
+        scheme = scheme_for_accent(self._accent_key)
+        role = scheme.dark if p.is_dark else scheme.light
+        selected = self.path is not None
+        action_text = self._default_action_text
+        background, border = p.card_bg, p.card_border
+        target, accent = role.subtle_bg, role.result_text
+        if self._drag_state == "reject":
+            background, border = p.error_bg, p.error_text
+            target, accent = p.card_bg, p.error_text
             action_text = "这个文件类型不支持，请换一个文件"
+        elif self._drag_state == "accept":
+            background, border = role.subtle_bg, role.primary
+            target, accent = role.primary, role.on_accent
+            action_text = "松开鼠标即可导入这个文件"
         elif self._hovered:
-            background = _hover_bg
-            border = _hover_border
-            accent = _hover_accent
-            border_width = "2"
-            border_style = "solid"
-            action_text = self._default_action_text
+            border, target = role.hover_border, role.selection_bg
         elif selected:
-            background = _selected_bg
-            border = _selected_border
-            accent = _selected_accent
-            border_style = "solid"
-            action_text = self._default_action_text
-        else:
-            background = _idle_bg
-            border = _idle_border
-            accent = _idle_accent
-            action_text = self._default_action_text
+            border = p.input_border
 
+        target_border = role.hover_border if self._drag_state == "idle" else border
+        target_line = "solid" if selected or self._hovered or self._drag_state != "idle" else "dashed"
         self.action_label.setText(_t(action_text))
-        self.placeholder_label.setVisible(self.path is None and self._has_placeholder)
+        self.placeholder_label.setVisible(not selected and self._has_placeholder and self._drag_state == "idle")
         self._status_badge.setVisible(selected)
-        # 翻转覆盖层要用卡片当前底色铺满，才能压住下面没变的内容。
         self._background_color = background
-        self._page_badge.setStyleSheet(
-            f"""
-            QLabel#DropZonePageBadge {{
-                background: {accent};
-                color: white;
-                border-radius: 11px;
-                padding: 0 8px;
-                font-size: 9.5pt;
-                font-weight: 700;
-            }}
-            """
-        )
-        self._remove_badge.setStyleSheet(
-            f"""
-            QLabel#DropZoneRemoveBadge {{
-                background: transparent;
-                border: 1px solid {border};
-                border-radius: 11px;
-                color: {_hint_color};
-                font-size: 10pt;
-                font-weight: 700;
-            }}
-            QLabel#DropZoneRemoveBadge:hover {{
-                background: {_reject_bg};
-                border-color: {_reject_border};
-                color: {_reject_accent};
-            }}
-            """
-        )
-
-        self.setStyleSheet(
-            f"""
+        # Changing the current file or paging through accompaniments usually
+        # needs only a label update. Avoid repolishing the entire card then.
+        sheet = f"""
             QFrame#DropZoneCard {{
                 background: {background};
-                border: {border_width}px {border_style} {border};
+                border: 1px solid {border};
+                {p.raised_edge_qss if border == p.card_border else ""}
                 border-radius: 10px;
             }}
-            QLabel#DropZoneIcon {{
-                background: transparent;
-                border: 0;
-                font-size: 16pt;
-            }}
+            QFrame#DropZoneCard QLabel {{ background: transparent; border: 0; }}
             QLabel#DropZoneTitle {{
-                background: transparent;
-                border: 0;
-                color: {_title_color};
-                font-size: 12pt;
-                font-weight: 700;
+                color: {p.title_text}; font-size: 12pt; font-weight: 700;
             }}
-            QLabel#DropZoneHint {{
-                background: transparent;
-                border: 0;
-                color: {_hint_color};
-                font-size: 10pt;
-            }}
-            QLabel#DropZonePlaceholder {{
-                background: transparent;
-                border: 0;
-                color: {_placeholder_color};
-                font-size: 48px;
-            }}
+            QLabel#DropZoneHint {{ color: {p.text_secondary}; font-size: 10pt; }}
             QLabel#DropZonePath {{
-                background: transparent;
-                border: 0;
-                color: {_path_color};
-                font-size: 10pt;
+                color: {p.text_primary if selected else p.text_hint}; font-size: 10pt;
             }}
-            QLabel#DropZoneAction {{
-                background: transparent;
-                border: 0;
-                color: {accent};
-                font-size: 10pt;
-                font-weight: 700;
+            QWidget#DropZoneTarget {{
+                background: {target}; border-radius: 7px;
+                border: 1px {target_line} {target_border};
             }}
-            """
-        )
-        self._position_status_badge()
+            QLabel#DropZoneAction {{ color: {accent}; font-size: 10pt; font-weight: 600; }}
+            QFrame#DropZoneCard QLabel#DropZoneStatusBadge,
+            QFrame#DropZoneCard QLabel#DropZonePageBadge {{
+                background: {p.success_bg}; color: {p.success_text};
+                border-radius: 11px; font-size: 10pt; font-weight: 700;
+            }}
+            QFrame#DropZoneCard QLabel#DropZonePageBadge {{ padding: 0 8px; }}
+            QFrame#DropZoneCard QLabel#DropZoneRemoveBadge {{
+                background: {p.input_bg}; color: {p.text_secondary};
+                border: 1px solid {p.input_border}; border-radius: 11px;
+            }}
+            QFrame#DropZoneCard QLabel#DropZoneRemoveBadge:hover {{
+                background: {p.error_bg}; border-color: {p.error_text}; color: {p.error_text};
+            }}
+        """
+        if sheet != self.styleSheet():
+            self.setStyleSheet(sheet)
 
 
 class HiResPage(QWidget):
@@ -742,7 +678,7 @@ class HiResPage(QWidget):
         self._hires_expected_outputs: list[Path] = []
         self._hires_completed_outputs: list[Path] = []
         self._hires_preexisting_outputs: set[Path] = set()
-        self._status_color: str | None = None
+        self._status_role: str | None = None
         self._pre_roll_audio_path: Path | None = None
         self._post_roll_audio_path: Path | None = None
         self._static_texts: list[tuple[Callable[[str], None], str]] = []
@@ -838,8 +774,8 @@ class HiResPage(QWidget):
             self._static_texts.extend((w.setText, w.text()) for w in widgets)
 
         shell = QVBoxLayout(self)
-        shell.setContentsMargins(20, 20, 20, 20)
-        shell.setSpacing(16)
+        shell.setContentsMargins(20, 14, 20, 14)
+        shell.setSpacing(12)
 
         header = QVBoxLayout()
         header.setContentsMargins(0, 0, 0, 0)
@@ -855,17 +791,12 @@ class HiResPage(QWidget):
         shell.addLayout(header)
 
         settings_card = CardWidget(radius=10, padding=(16, 16, 16, 16), spacing=10)
-        apply_card_shadow(settings_card)
         settings_layout = settings_card.createGridLayout()
         settings_layout.setHorizontalSpacing(14)
         settings_layout.setVerticalSpacing(10)
         output_label = QLabel("输出目录")
         _wb_th(output_label, lambda: f'font-size: 11pt; font-weight: 400; color: {_wb_pal().text_secondary};')
-        self.output_dir_label = QLabel("跟随字幕视频所在目录")
-        self.output_dir_label.setWordWrap(True)
-        policy = self.output_dir_label.sizePolicy()
-        policy.setHorizontalPolicy(QSizePolicy.Policy.Ignored)
-        self.output_dir_label.setSizePolicy(policy)
+        self.output_dir_label = _MaterialPath("跟随字幕视频所在目录")
         _wb_th(self.output_dir_label, lambda: f'font-size: 11pt; color: {_wb_pal().text_primary}; font-weight: 500;')
         ffmpeg_title = QLabel("FFmpeg 目录 ⓘ")
         ffmpeg_title.setToolTip('FFmpeg 目录、输出命名等偏好设置可在"设置"窗口中调整并保存到本地。')
@@ -912,7 +843,7 @@ class HiResPage(QWidget):
             tag = QLabel("【原视频截取】", settings_card)
             _wb_th(
                 tag,
-                lambda: f"font-size: 10.5pt; color: {_wb_pal().accent_primary};",
+                lambda: f"font-size: 10.5pt; color: {_wb_pal().result_accent_text};",
             )
             browse = QPushButton("浏览")
             browse.setMinimumHeight(30)
@@ -975,8 +906,7 @@ class HiResPage(QWidget):
             extensions=VIDEO_EXTENSIONS,
             min_height=190,
             icon_text=FIF.MOVIE,
-            placeholder_icon=FIF.VIDEO,
-            accent_bg="#EEF4FF",
+            accent_key="blue",
         )
         self.video_zone.browseRequested.connect(self._choose_video)
         self.video_zone.pathChanged.connect(self.set_video_path)
@@ -988,8 +918,7 @@ class HiResPage(QWidget):
             extensions=HIRES_AUDIO_EXTENSIONS,
             min_height=190,
             icon_text=FIF.MICROPHONE,
-            placeholder_icon=FIF.MICROPHONE,
-            accent_bg="#F3EEFF",
+            accent_key="violet",
         )
         self.on_vocal_zone.browseRequested.connect(self._choose_on_audio)
         self.on_vocal_zone.pathChanged.connect(self.set_on_vocal_path)
@@ -1000,15 +929,12 @@ class HiResPage(QWidget):
             extensions=HIRES_AUDIO_EXTENSIONS,
             min_height=190,
             icon_text=FIF.MUSIC,
-            placeholder_icon=FIF.HEADPHONE,
-            accent_bg="#EAF7F4",
+            accent_key="mint",
             multiple=True,
         )
         self.off_vocal_zone.browseRequested.connect(self._choose_off_audio)
         # 不接 pathChanged -> set_off_vocal_path：多文件卡在拖放里已经把自己更新好了，
         # 再回写一次等于 set_path，会把整份列表塌成一条。
-        for drop_zone in (self.video_zone, self.on_vocal_zone, self.off_vocal_zone):
-            apply_card_shadow(drop_zone)
 
         card_row.addWidget(self.video_zone, 1)
         card_row.addWidget(self.on_vocal_zone, 1)
@@ -1016,10 +942,9 @@ class HiResPage(QWidget):
         yield
         shell.addLayout(card_row)
 
-        log_panel = CardWidget(radius=10, padding=(16, 16, 16, 16), spacing=12)
-        apply_card_shadow(log_panel)
+        log_panel = CardWidget(radius=10, padding=(16, 12, 16, 12), spacing=8)
         log_layout = log_panel.createGridLayout()
-        log_layout.setVerticalSpacing(12)
+        log_layout.setVerticalSpacing(8)
         log_title = QLabel("处理日志")
         log_title.setObjectName("PanelTitle")
         copy_log_btn = TransparentToolButton(FIF.COPY)
@@ -1033,6 +958,7 @@ class HiResPage(QWidget):
         self.hires_log.setObjectName("LogText")
         workbench_ui_fonts().bind_fixed(self.hires_log)
         self.hires_log.setReadOnly(True)
+        self.hires_log.setMinimumHeight(52)
         clear_log_btn.clicked.connect(self.hires_log.clear)
         self.hires_log.setPlaceholderText("运行后将在此显示 FFmpeg 输出与处理进度...")
         _wb_th(self.hires_log, lambda: (
@@ -1070,19 +996,13 @@ class HiResPage(QWidget):
         clear_button.clicked.connect(self._clear_hires_inputs)
         open_output_button = QPushButton(FIF.FOLDER, "打开输出目录")
         open_output_button.clicked.connect(self._open_hires_output_dir)
-        self.hires_progress = QProgressBar()
+        self.hires_progress = _MuxProgress()
         self.hires_progress.setRange(0, 1)
         self.hires_progress.setValue(0)
-        self.hires_progress.setFixedWidth(220)
-        self.hires_progress.setFixedHeight(10)
-        self.hires_progress.setTextVisible(True)
-        _wb_th(self.hires_progress, lambda: (
-            "QProgressBar {{"
-            " border: 0; border-radius: 5px;"
-            " background: {bg}; text-align: center; color: transparent;"
-            "}}"
-            "QProgressBar::chunk {{ background: #2f6fed; border-radius: 5px; }}"
-        ).format(bg=_wb_pal().progress_bg))
+        self.hires_progress.setMaximumWidth(220)
+        self.hires_progress.setMinimumWidth(60)
+        self.hires_progress.setFixedHeight(6)
+        self.hires_progress.setTextVisible(False)
         self.hires_status_label = QLabel("准备就绪")
         # 由 ``_set_hires_status_color`` 在状态变化时单独驱动 —— 不挂 themed()，
         # 否则会把动态 success/error/processing 颜色覆盖回 idle 文字色。
@@ -1092,7 +1012,7 @@ class HiResPage(QWidget):
         controls.addWidget(clear_button)
         controls.addWidget(open_output_button)
         controls.addStretch(1)
-        controls.addWidget(self.hires_progress)
+        controls.addWidget(self.hires_progress, 1)
         controls.addSpacing(12)
         controls.addWidget(self.hires_status_label)
         controls_bar.apply_button_metrics(self.hires_start_button, self.hires_cancel_button, clear_button, open_output_button)
@@ -1327,17 +1247,19 @@ class HiResPage(QWidget):
         """
 
     def rerender_after_theme_change(self) -> None:
-        """主题切换后重上状态色 —— idle 那一档是跟着配色走的，不重上会留在旧主题。"""
-        self._set_hires_status_color(self._status_color)
+        self._set_hires_status_color(self._status_role)
+        self.hires_progress.update()
 
-    def _set_hires_status_color(self, color: str | None) -> None:
-        # ``None`` 表示 idle —— 用当前主题的 ``text_secondary``；其它显式色
-        # （success/error/processing）按原值传给 QSS，深色背景下这些状态色
-        # 都有足够对比度。
-        self._status_color = color
-        if color is None:
-            from krok_helper.theme_workbench import palette as _wb_pal
-            color = _wb_pal().text_secondary
+    def _set_hires_status_color(self, role: str | None) -> None:
+        from krok_helper.theme_workbench import palette
+
+        self._status_role = role
+        p = palette()
+        color = {
+            "processing": p.processing_text,
+            "success": p.success_text,
+            "error": p.error_text,
+        }.get(role, p.text_secondary)
         self.hires_status_label.setStyleSheet(
             f'font-size: 10pt; font-weight: 400; color: {color};'
         )
@@ -1438,7 +1360,7 @@ class HiResPage(QWidget):
         self.hires_progress.setRange(0, 0)
         total = len(self._hires_expected_outputs)
         self._set_hires_status("处理中…" if total < 2 else "处理中…（共 {total} 个输出）", total=total)
-        self._set_hires_status_color("#2f6fed")
+        self._set_hires_status_color("processing")
 
         def runner(logger: Callable[[str], None]) -> list[Path]:
             (
@@ -1500,7 +1422,7 @@ class HiResPage(QWidget):
             self._reset_hires_cancel_state()
             return
         self._set_hires_status("完成")
-        self._set_hires_status_color("#10B981")
+        self._set_hires_status_color("success")
         self._reset_hires_cancel_state()
         paths = [Path(path) for path in outputs] if isinstance(outputs, list) else [Path(str(outputs))]
         lines = "\n".join(str(path) for path in paths)
@@ -1542,7 +1464,7 @@ class HiResPage(QWidget):
             self._reset_hires_cancel_state()
             return
         self._set_hires_status("失败")
-        self._set_hires_status_color("#EF4444")
+        self._set_hires_status_color("error")
         self._reset_hires_cancel_state()
         self._append_hires_log(_t("处理失败: {message}", message=message))
         show_fluent_error(self, message)

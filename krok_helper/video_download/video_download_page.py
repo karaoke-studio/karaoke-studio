@@ -44,6 +44,7 @@ from qfluentwidgets import (
     Theme,
     ToolButton,
     ToolTipPosition,
+    TransparentToolButton,
 )
 from krok_helper.messages import SourceMessage, exception_message
 from krok_helper.background_throttle import UiActivityGuard, ui_active
@@ -135,24 +136,25 @@ def _format_label(option: FormatOption) -> str:
     return _t("默认") if option.format_label == "默认" else option.format_label
 
 
-DELETE_BUTTON_QSS = (
-    "QPushButton { background: transparent; border: 1px solid #e5e7eb; border-radius: 8px; padding: 0; }"
-    "QPushButton:hover { background: #fff1f2; border-color: #fda4af; }"
-)
-
-
 def _create_delete_button(tooltip: str) -> ToolButton:
     """纯图标的删除按钮。
 
     必须是 ``ToolButton`` —— ``PushButton(icon, "")`` 会按"图标 + 文字"整体居中，
     文字为空时仍占位，图标于是被挤得偏右（两个垃圾桶看起来歪的就是这个原因）。
     """
-    button = ToolButton(FIF.DELETE)
+    button = TransparentToolButton(FIF.DELETE)
     button.setFixedSize(30, 30)
     bind_text(button.setToolTip, "Download", tooltip)
     bind_text(button.setAccessibleName, "Download", tooltip)
     install_fluent_tooltip(button, 300, ToolTipPosition.TOP)
-    button.setStyleSheet(DELETE_BUTTON_QSS.replace("QPushButton", "QToolButton"))
+    from qfluentwidgets import setCustomStyleSheet
+    from krok_helper.theme_workbench import color_scheme
+
+    def hover(p):
+        return f"TransparentToolButton:enabled:hover {{ background: {p.error_bg}; }}"
+
+    colors = color_scheme()
+    setCustomStyleSheet(button, hover(colors.light_palette), hover(colors.dark_palette))
     return button
 
 
@@ -310,9 +312,8 @@ class ExpandablePanelCard(PanelCard):
         self.title_label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
         header_layout.addWidget(self.title_label, 1)
 
-        self.toggle_button = ToolButton(self.header)
+        self.toggle_button = TransparentToolButton(self.header)
         self.toggle_button.setFixedSize(28, 28)
-        self.toggle_button.setStyleSheet("QToolButton { background: transparent; border: 0; }")
         header_layout.addWidget(self.toggle_button, 0, Qt.AlignmentFlag.AlignRight)
 
         self.content_widget = QWidget(self)
@@ -333,7 +334,7 @@ class ExpandablePanelCard(PanelCard):
         self._expanded = expanded
         self.content_widget.setVisible(expanded)
         icon = FIF.CHEVRON_DOWN_MED if expanded else FIF.CHEVRON_RIGHT_MED
-        self.toggle_button.setIcon(icon.icon())
+        self.toggle_button.setIcon(icon)
 
     def toggle_expanded(self) -> None:
         self.set_expanded(not self._expanded)
@@ -824,6 +825,13 @@ class VideoDownloadPage(QWidget):
         self._ensure_qr_login()
         self._refresh_preview()
         self._refresh_download_table()
+        from krok_helper.theme_workbench import theme
+        theme.changed.connect(self._refresh_task_colors)
+
+    def _refresh_task_colors(self) -> None:
+        if self._tasks:
+            self.download_table.viewport().update()
+            self._refresh_task_switcher()
 
     def _set_parse_status(self, source: str, **values) -> None:
         self._parse_status_source = source
@@ -1196,7 +1204,12 @@ class VideoDownloadPage(QWidget):
         # The delegate puts metadata on the second line, so there is no separate header.
         self.download_table.setMinimumHeight(DOWNLOAD_TABLE_ROW_HEIGHT + 2 * self.download_table.frameWidth())
         self.empty_queue = QLabel()
-        self.empty_queue.setProperty("hint", True)
+        self.empty_queue.setObjectName("DownloadEmpty")
+        from krok_helper.theme_workbench import themed_container
+        themed_container(self.empty_queue, lambda selector, p: (
+            f"#DownloadEmpty{selector} {{ color: {p.text_secondary}; background: {p.input_bg};"
+            f" border: 1px dashed {p.input_border_hover}; border-radius: 10px; }}"
+        ))
         self.empty_queue.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.empty_queue.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
         QVBoxLayout(self.download_table.viewport()).addWidget(self.empty_queue)
@@ -1331,7 +1344,7 @@ class VideoDownloadPage(QWidget):
             log.warning("保存视频下载页区域尺寸失败", exc_info=True)
 
     def _create_panel_collapse_button(self, panel_key: str) -> ToolButton:
-        button = ToolButton(FIF.UP)
+        button = TransparentToolButton(FIF.CHEVRON_DOWN_MED)
         button.setFixedSize(30, 30)
         button.setToolTip("折叠面板")
         button.clicked.connect(lambda _checked=False, key=panel_key: self._toggle_panel_collapsed(key))
@@ -1423,14 +1436,7 @@ class VideoDownloadPage(QWidget):
         for panel_key, button in self._panel_collapse_buttons.items():
             collapsed = panel_key in self._collapsed_panels
             can_toggle = collapsed or expanded_count > 1
-            if collapsed:
-                button.setIcon(FIF.DOWN)
-            elif can_toggle:
-                button.setIcon(FIF.UP)
-            else:
-                from krok_helper.theme_workbench import palette as _wb_pal
-
-                button.setIcon(FIF.UP.icon(color=QColor(_wb_pal().text_disabled)))
+            button.setIcon(FIF.CHEVRON_RIGHT_MED if collapsed else FIF.CHEVRON_DOWN_MED)
             button.setEnabled(can_toggle)
             button.setToolTip(_t(
                 "展开面板"
@@ -1640,8 +1646,8 @@ class VideoDownloadPage(QWidget):
 
         themed_container(self.account_segment_row, self._account_segment_row_qss)
         segment_layout = QHBoxLayout(self.account_segment_row)
-        segment_layout.setContentsMargins(0, 0, 0, 0)
-        segment_layout.setSpacing(0)
+        segment_layout.setContentsMargins(3, 3, 3, 3)
+        segment_layout.setSpacing(2)
         self.bilibili_segment = self._create_account_segment("Bilibili")
         self.youtube_segment = self._create_account_segment("YouTube")
         self.bilibili_segment.clicked.connect(lambda: self._switch_account_platform(SOURCE_BILIBILI))
@@ -1665,8 +1671,10 @@ class VideoDownloadPage(QWidget):
         return f"""
             {row} {{
                 background: {p.input_bg}; border: 1px solid {p.input_border}; border-radius: 8px;
+                {p.inset_edge_qss}
             }}
-            {segment} {{ background: transparent; border: 0; border-radius: 7px; }}
+            {segment} {{ background: transparent; border: 0; border-radius: 6px; }}
+            {segment}:hover {{ background: {p.input_hover_bg}; }}
             {segment}[selected="true"] {{
                 background: {p.global_settings_hover_bg};
                 border: 1px solid {p.global_settings_hover_border};
@@ -1678,7 +1686,7 @@ class VideoDownloadPage(QWidget):
     def _create_account_segment(self, title: str) -> ClickableFrame:
         segment = ClickableFrame()
         segment.setObjectName("AccountSegment")
-        segment.setFixedHeight(34)
+        segment.setFixedHeight(30)
         segment.setStyleSheet("")
         layout = QHBoxLayout(segment)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -2846,16 +2854,6 @@ class VideoDownloadPage(QWidget):
                 return row
         return -1
 
-    def _task_status_color(self, task: DownloadTask) -> str:
-        if task.status == TASK_STATUS_FAILED:
-            return "#e05260"
-        if task.status == TASK_STATUS_DOWNLOADING:
-            from krok_helper.theme_workbench import palette
-            return palette().accent_primary
-        if task.status == TASK_STATUS_COMPLETED:
-            return PLATFORM_STATUS_LOGGED_IN
-        return "#94a3b8"
-
     def _status_dot_icon(self, color: str) -> QIcon:
         pixmap = QPixmap(12, 12)
         pixmap.fill(Qt.GlobalColor.transparent)
@@ -2870,20 +2868,19 @@ class VideoDownloadPage(QWidget):
     def _refresh_task_switcher(self) -> None:
         if not hasattr(self, "task_switch_combo"):
             return
+        from krok_helper.theme_workbench import palette
+
         self._selection_syncing = True
+        p = palette()
         signature = tuple(
-            (task.task_id, task.title or _t("未命名视频"), self._task_status_color(task)) for task in self._tasks
+            (task.task_id, task.title or _t("未命名视频"), DownloadDelegate.status_colors(task.status, p)[0])
+            for task in self._tasks
         )
         if signature != self._task_switcher_signature:
             self._task_switcher_signature = signature
             self.task_switch_combo.clear()
-            for row, task in enumerate(self._tasks):
-                title = task.title or _t("未命名视频")
-                display_text = self._task_switcher_text(row, title)
-                self.task_switch_combo.addItem(
-                    display_text,
-                    self._status_dot_icon(self._task_status_color(task)),
-                )
+            for row, (_, title, color) in enumerate(signature):
+                self.task_switch_combo.addItem(self._task_switcher_text(row, title), self._status_dot_icon(color))
         current_row = self._current_task_row()
         if current_row >= 0:
             self.task_switch_combo.setCurrentIndex(current_row)
@@ -3295,7 +3292,6 @@ class VideoDownloadPage(QWidget):
         status = self.download_table.item(row, 0)
         if status.data(Qt.ItemDataRole.UserRole) != task.status:
             status.setData(Qt.ItemDataRole.UserRole, task.status)
-            status.setIcon(self._status_dot_icon(self._task_status_color(task)))
         self._write_task_cell(
             row,
             1,
