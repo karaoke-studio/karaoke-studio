@@ -537,7 +537,7 @@ class AlignmentPage(QWidget):
         #: 上次的导出目录/编码方式原样冲掉（外壳的 ``_build_ui`` 在
         #: ``_load_settings_into_ui`` 之前）。加载过一次才允许回写。
         self._restoring_alignment_settings = True
-        self.align_control_panel: QFrame | None = None
+        self.align_control_panel: QWidget | None = None
         self.align_open_output_button: QPushButton | None = None
         self.align_clear_button: QPushButton | None = None
         self.align_jump_to_end_button: QPushButton | None = None
@@ -665,7 +665,8 @@ class AlignmentPage(QWidget):
         self._align_volume_refresh_timer.timeout.connect(self._apply_alignment_preview_volume)
         self.waveform_view.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
         self.waveform_view.zoomChanged.connect(self._sync_alignment_zoom_slider)
-        self.waveform_view.setMinimumHeight(300)
+        # A 24px ruler and two 128px tracks. Extra height belongs to the log.
+        self.waveform_view.setFixedHeight(280)
         self.wave_view = self.waveform_view
 
         self.align_export_button = AlignmentExportProxyButton(self)
@@ -777,14 +778,13 @@ class AlignmentPage(QWidget):
         main_row = QWidget()
         main_row.setMinimumWidth(0)
         main_row.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
-        self.align_control_panel = main_row
         main_layout = QHBoxLayout(main_row)
         main_layout.setContentsMargins(0, 0, 0, 0)
         main_layout.setSpacing(12)
 
         self.align_waveform_card = CardWidget(radius=10, padding=(16, 16, 16, 16), spacing=8)
         self.align_waveform_card.setMinimumWidth(0)
-        self.align_waveform_card.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
+        self.align_waveform_card.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         waveform_grid = QGridLayout(self.align_waveform_card)
         waveform_grid.setContentsMargins(16, 16, 16, 16)
         waveform_grid.setVerticalSpacing(8)
@@ -844,10 +844,14 @@ class AlignmentPage(QWidget):
             nudge_layout.addWidget(button)
         waveform_grid.addWidget(waveform_stage, 1, 0)
         waveform_grid.addWidget(self.align_nudge_panel, 2, 0, alignment=Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignBottom)
-        main_layout.addWidget(self.align_waveform_card, 1)
+        workspace = QVBoxLayout()
+        workspace.setSpacing(12)
+        workspace.addWidget(self.align_waveform_card)
+        main_layout.addLayout(workspace, 1)
         yield
 
         right_sidebar = yield from self._build_adjustment_panels()
+        self.align_control_panel = right_sidebar
         right_sidebar.setFixedWidth(380)
         main_layout.addWidget(right_sidebar, 0)
         main_layout.setStretch(0, 1)
@@ -860,7 +864,7 @@ class AlignmentPage(QWidget):
         log_header = QHBoxLayout()
         log_header.setContentsMargins(0, 0, 0, 0)
         log_header.setSpacing(10)
-        self.align_log_toggle_button = bind_text(QPushButton(), "▸  对齐日志")
+        self.align_log_toggle_button = bind_text(QPushButton(), "▾  对齐日志")
         self.align_log_toggle_button.setFlat(True)
         from krok_helper.theme_workbench import palette as _wb_pal2, themed as _wb_th2
         _wb_th2(self.align_log_toggle_button, lambda: (
@@ -869,7 +873,6 @@ class AlignmentPage(QWidget):
         ))
         clear_log_button = bind_text(QPushButton(), "清空日志")
         clear_log_button.setIcon(foreground_icon(FIF.DELETE.icon()))
-        clear_log_button.hide()
         self.align_clear_log_button = clear_log_button
         log_header.addWidget(self.align_log_toggle_button, 1)
         log_header.addWidget(clear_log_button)
@@ -888,16 +891,18 @@ class AlignmentPage(QWidget):
         clear_log_button.clicked.connect(self.align_log.clear)
         log_body_layout.addWidget(self.align_log)
         log_layout.addWidget(self.align_log_container)
-        self.align_log_container.hide()
+        workspace.addWidget(self.align_log_panel, 1)
+        workspace.addStretch()
 
         def toggle_log() -> None:
-            expanded = not self.align_log_container.isVisible()
+            expanded = self.align_log_container.isHidden()
+            workspace.setStretch(1, int(expanded))
+            workspace.setStretch(2, int(not expanded))
             self.align_log_container.setVisible(expanded)
             self.align_clear_log_button.setVisible(expanded)
             bind_text(self.align_log_toggle_button, "▾  对齐日志" if expanded else "▸  对齐日志")
 
         self.align_log_toggle_button.clicked.connect(toggle_log)
-        shell.addWidget(self.align_log_panel)
         shell.addStretch(1)
 
         self._refresh_alignment_material_inputs()
@@ -2312,6 +2317,7 @@ class AlignmentPage(QWidget):
             self._update_head_mode_buttons(None)
         if self.align_control_panel is not None:
             self.align_control_panel.setEnabled(has_waveforms)
+            self.align_waveform_card.setEnabled(has_waveforms)
         self.waveform_view.setEnabled(has_waveforms)
         if hasattr(self, "align_control_placeholder"):
             self.align_control_placeholder.setVisible(not has_waveforms)

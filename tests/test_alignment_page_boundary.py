@@ -101,6 +101,53 @@ def test_the_page_builds_without_the_main_window(page) -> None:
     assert not widget.is_busy()
 
 
+@pytest.mark.parametrize("width", [1100, 1400])
+def test_waveform_stays_compact_and_expanded_log_aligns_with_export_card(page, width):
+    widget, _ = page
+    widget.resize(width, 820)
+    widget.show()
+    QApplication.processEvents()
+    assert widget.align_log_toggle_button.isEnabled()
+    assert widget.align_log.isVisible()
+    widget.align_log.setPlainText("test")
+    widget.align_clear_log_button.click()
+    assert not widget.align_log.toPlainText()
+
+    wave = widget.waveform_view
+    sample = WaveformData(path=Path("test.wav"), duration=20, peaks_per_second=1, peaks=[.5] * 20)
+    wave.set_waveforms(video_waveform=sample, audio_waveform=sample)
+    widget._refresh_align_target_ui()
+    # The control body posts a second layout request after the tracks appear.
+    QApplication.processEvents()
+    QApplication.processEvents()
+    wave.set_zoom(90)
+    wave.set_playhead(5)
+    widget.align_log.setPlainText("test")
+    log = widget.align_log_panel
+    card = widget.align_waveform_card
+    assert log.x() == card.x() and log.width() == card.width()
+    assert log.y() > card.geometry().bottom()
+
+    def bottom(panel):
+        return panel.mapTo(widget, panel.rect().bottomLeft()).y()
+
+    assert bottom(log) == bottom(widget.align_export_card)
+    height = wave.height()
+    assert height <= 300
+
+    widget.align_log_toggle_button.click()
+    QApplication.processEvents()
+    assert not widget.align_log.isVisible()
+    assert not widget.align_clear_log_button.isVisible()
+    assert wave.height() == height
+    widget.align_log_toggle_button.click()
+    QApplication.processEvents()
+    assert widget.align_log.isVisible() and widget.align_log.toPlainText() == "test"
+    assert wave.height() == height
+    assert bottom(log) == bottom(widget.align_export_card)
+    assert wave.pixels_per_second == 90 and wave.playhead_seconds == 5
+
+
 def test_mac_gestures_route_from_scroll_viewport_and_sync_zoom_slider(page, monkeypatch):
     from krok_helper.alignment import waveform_view as module
     monkeypatch.setattr(module, 'sys', SimpleNamespace(platform='darwin'))
