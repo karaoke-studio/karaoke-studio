@@ -301,7 +301,7 @@ class ProjectFolderPanel(QWidget):
 
         self.info_box = QFrame(self)
         self.info_box.setObjectName("ProjectFolderInfo")
-        from krok_helper.theme_workbench import palette as _wb_pal, themed as _wb_th
+        from krok_helper.theme_workbench import palette as _wb_pal, style_primary_button, themed as _wb_th
 
         _wb_th(self.info_box, lambda: f"""
             QFrame#ProjectFolderInfo {{
@@ -329,6 +329,7 @@ class ProjectFolderPanel(QWidget):
         row.setContentsMargins(0, 0, 0, 0)
         row.setSpacing(8)
         self.create_button = PrimaryPushButton(FIF.ADD, "", self)
+        style_primary_button(self.create_button)
         bind_text(self.create_button.setText, CONTEXT, "新建")
         bind_text(self.create_button.setToolTip, CONTEXT, "在新建位置下建一个文件夹，名称默认取当前解析的视频标题。")
         self.create_button.clicked.connect(self._create)

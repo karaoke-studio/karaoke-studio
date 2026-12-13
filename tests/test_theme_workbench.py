@@ -304,7 +304,7 @@ BLUE = theme_workbench.scheme_for_accent("blue")
 def test_same_mode_scheme_reaches_native_fluent_and_hidden_pages(qapp):
     from PyQt6.QtGui import QColor
     from PyQt6.QtWidgets import QMainWindow, QProgressBar, QVBoxLayout, QWidget
-    from qfluentwidgets import FluentIcon, PrimaryPushButton, ToolButton, qconfig, themeColor
+    from qfluentwidgets import FluentIcon, LineEdit, PrimaryPushButton, TransparentToolButton, qconfig, themeColor
     from krok_helper.ui_kit import combo_box_view_qss
     from krok_helper.workflow_bar import WORKFLOW_STEPS, WorkflowStepper
 
@@ -322,13 +322,16 @@ def test_same_mode_scheme_reaches_native_fluent_and_hidden_pages(qapp):
     steps = WorkflowStepper(WORKFLOW_STEPS)
     steps.setCurrentIndex(1)
     button = PrimaryPushButton("save")
-    settings = ToolButton(FluentIcon.SETTING)
+    wb.style_primary_button(button)
+    edit = LineEdit()
+    wb.style_inset_edit(edit)
+    settings = TransparentToolButton(FluentIcon.SETTING)
     settings.setObjectName("GlobalSettingsButton")
     wb.style_settings_button(settings)
     progress = QProgressBar()
     progress.setValue(100)
     progress.setTextVisible(False)
-    for widget in (steps, button, settings, progress):
+    for widget in (steps, button, edit, settings, progress):
         layout.addWidget(widget)
     window.setStyleSheet(wb.build_shell_qss())
     panel = QWidget(root)
@@ -364,6 +367,8 @@ def test_same_mode_scheme_reaches_native_fluent_and_hidden_pages(qapp):
                 assert wb.palette().accent_primary == expected.primary
                 assert qconfig.get(qconfig.themeColor) == QColor(expected.primary)
                 assert themeColor().name() in button.styleSheet().lower()
+                assert "stop:1 " + themeColor().name() in button.styleSheet().lower()
+                assert wb.palette().input_bg in edit.styleSheet()
                 assert expected.step_bg in settings.styleSheet()
                 assert expected.subtle_bg in combo_box_view_qss()
                 assert steps._items[1].title_label.palette().windowText().color() == QColor(expected.step_title)
@@ -430,10 +435,10 @@ def test_scheme_recolors_existing_effect_and_mention_without_rewriting_text(qapp
 
 
 @pytest.mark.parametrize("key", [
-    "blue", "mint", "violet", "amber", "#ffffff", "#000000", "#777777",
+    "red", "blue", "mint", "violet", "amber", "#ffffff", "#000000", "#777777",
     "#ffff00", "#00ff00", "#00ffff", "#ff00ff", "#0000ff",
 ])
-def test_derived_button_colors_keep_text_legible(key):
+def test_button_colors_keep_text_legible(key):
     from PyQt6.QtGui import QColor
 
     def brightness(value):

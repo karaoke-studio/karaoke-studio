@@ -307,6 +307,32 @@ def test_expanding_restores_it_only_when_there_is_a_video(page) -> None:
     assert page.task_switch_row.isVisible()
 
 
+def test_qr_placeholder_follows_theme_but_scan_margin_stays_white(page):
+    from PyQt6.QtGui import QColor
+    from krok_helper.theme_workbench import ThemeMode, palette, theme
+    from krok_helper.video_download.bilibili_auth import render_qr_png
+
+    qr = page.qr_placeholder
+    url = "https://example.com/login"
+    png = render_qr_png(url)
+
+    def margin():
+        image = qr.grab().toImage()
+        return image.pixelColor(image.width() // 2, round(8 * image.devicePixelRatio()))
+
+    original = theme.mode
+    try:
+        for mode in (ThemeMode.DARK, ThemeMode.LIGHT):
+            theme.mode = mode
+            QApplication.processEvents()
+            qr.set_message("…")
+            assert margin() == QColor(palette().input_bg)
+            qr.set_qr_image(png, url)
+            assert margin() == QColor("white")
+    finally:
+        theme.mode = original
+
+
 def test_theme_change_keeps_account_selection_and_recolors_empty_state(page):
     from PyQt6.QtGui import QColor
     from PyQt6.QtWidgets import QLabel

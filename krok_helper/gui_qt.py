@@ -58,6 +58,7 @@ from qfluentwidgets import (
     PlainTextEdit as QPlainTextEdit,
     PushButton as QPushButton,
     ToolButton,
+    TransparentToolButton,
 )
 
 from krok_helper.qfluent_compat import (
@@ -1057,7 +1058,7 @@ class KrokHelperQtApp(QMainWindow):
         self.project_folder_chip = ProjectFolderChip(self.workflow_bar)
         self._workflow_bar_layout.addWidget(self.project_folder_chip, 0, Qt.AlignmentFlag.AlignVCenter)
 
-        self.workflow_reset_button = ToolButton(FIF.ROTATE)
+        self.workflow_reset_button = TransparentToolButton(FIF.ROTATE)
         self.workflow_reset_button.setObjectName("WorkflowResetButton")
         self.workflow_reset_button.setFixedSize(48, 48)
         self.workflow_reset_button.setIconSize(QSize(18, 18))
@@ -1065,7 +1066,7 @@ class KrokHelperQtApp(QMainWindow):
         self._workflow_bar_layout.addWidget(self.workflow_reset_button, 0, Qt.AlignmentFlag.AlignVCenter)
 
         # 折叠/展开按钮：紧凑模式 ↔ 完整模式的开关，状态持久化到 settings.workflow_compact
-        self.workflow_compact_button = ToolButton(FIF.UP)
+        self.workflow_compact_button = TransparentToolButton(FIF.UP)
         self.workflow_compact_button.setObjectName("WorkflowCompactButton")
         self.workflow_compact_button.setFixedSize(48, 48)
         self.workflow_compact_button.setIconSize(QSize(16, 16))
@@ -1082,7 +1083,7 @@ class KrokHelperQtApp(QMainWindow):
 
         from krok_helper.theme_workbench import style_settings_button
 
-        self.global_settings_button = ToolButton(FIF.SETTING)
+        self.global_settings_button = TransparentToolButton(FIF.SETTING)
         self.global_settings_button.setObjectName("GlobalSettingsButton")
         style_settings_button(self.global_settings_button)
         self._refresh_workflow_tool_labels()

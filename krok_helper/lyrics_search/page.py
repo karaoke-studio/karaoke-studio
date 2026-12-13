@@ -424,7 +424,7 @@ class LyricsSearchPage(QWidget):
             layout.setStretch(1, 6)
 
     def _build_ui(self) -> None:
-        from krok_helper.theme_workbench import style_lyrics_page
+        from krok_helper.theme_workbench import style_inset_edit, style_lyrics_page, style_primary_button
 
         self.setObjectName("LyricsPage")
         style_lyrics_page(self)
@@ -467,6 +467,7 @@ class LyricsSearchPage(QWidget):
         self.lyrics_source_combo.currentIndexChanged.connect(self._sync_lyrics_artist_visibility)
 
         self.lyrics_keyword_edit = LyricsKeywordLineEdit()
+        style_inset_edit(self.lyrics_keyword_edit)
         self.lyrics_keyword_edit.setObjectName("LyricsKeywordEdit")
         # 与来源下拉/搜索按钮保持同一个 42px 高度；QLineEdit 自身可能带
         # 更小的 max-height，只设 minimum 会被它和布局拉扯成不同高度。
@@ -475,6 +476,7 @@ class LyricsSearchPage(QWidget):
         # UtaTen 专属：歌名框保留整串标题（标题里允许空格），歌手单独输入。
         # 其它来源完全不显示这个控件，避免改变它们原有的检索体验。
         self.lyrics_artist_edit = QLineEdit()
+        style_inset_edit(self.lyrics_artist_edit)
         self.lyrics_artist_edit.setObjectName("LyricsArtistEdit")
         self.lyrics_artist_edit.setFixedHeight(42)
         self.lyrics_artist_edit.returnPressed.connect(self._start_lyrics_search)
@@ -488,6 +490,7 @@ class LyricsSearchPage(QWidget):
         search_fields_layout.addWidget(self.lyrics_keyword_edit, 1)
         search_fields_layout.addWidget(self.lyrics_artist_edit, 1)
         self.lyrics_search_button = PrimaryPushButton()
+        style_primary_button(self.lyrics_search_button)
         self.lyrics_search_button.setObjectName("LyricsSearchButton")
         self.lyrics_search_button.setFixedSize(128, 42)
         self.lyrics_search_button.clicked.connect(self._start_lyrics_search)
@@ -576,7 +579,7 @@ class LyricsSearchPage(QWidget):
 
         self.copy_lyrics_button = QPushButton()
         self.copy_lyrics_button.setObjectName("LyricsCopyButton")
-        self.copy_lyrics_button.setIcon(FIF.COPY.icon())
+        self.copy_lyrics_button.setIcon(FIF.COPY)
         self.copy_lyrics_button.setIconSize(QSize(16, 16))
         self.copy_lyrics_button.clicked.connect(self._copy_current_lyrics_preview)
         self.copy_lyrics_button.setFixedHeight(36)
@@ -610,7 +613,7 @@ class LyricsSearchPage(QWidget):
         preview_controls.addWidget(self.lyrics_preview_mode_combo)
         self.import_lyrics_to_timing_button = QPushButton(preview_panel)
         self.import_lyrics_to_timing_button.setObjectName("LyricsImportButton")
-        self.import_lyrics_to_timing_button.setIcon(FIF.SEND.icon())
+        self.import_lyrics_to_timing_button.setIcon(FIF.SEND)
         self.import_lyrics_to_timing_button.setIconSize(QSize(16, 16))
         self.import_lyrics_to_timing_button.clicked.connect(self._host.import_current_lyrics_to_timing)
         self.import_lyrics_to_timing_button.setFixedSize(138, 36)
@@ -634,6 +637,7 @@ class LyricsSearchPage(QWidget):
         self.lyrics_preview_hint_label.setFont(build_lyrics_ui_font(point_size=9.5))
 
         self.lyrics_preview_edit = QPlainTextEdit()
+        style_inset_edit(self.lyrics_preview_edit)
         self.lyrics_preview_edit.setReadOnly(True)
         self.lyrics_preview_edit.setObjectName("LyricsPreviewText")
         self.lyrics_preview_edit.setFont(build_lyrics_ui_font(point_size=11))

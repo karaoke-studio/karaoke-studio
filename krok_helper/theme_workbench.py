@@ -70,6 +70,8 @@ __all__ = [
     "build_shell_qss",
     "install_shell_palette",
     "style_lyrics_page",
+    "style_inset_edit",
+    "style_primary_button",
     "style_settings_button",
     "detach_fluent_qss",
     "drop_card_palette",
@@ -175,21 +177,21 @@ class ColorScheme:
 
 DEFAULT_SCHEME = ColorScheme(
     light=AccentColors(
-        primary="#FF5A6F", search="#D85C6C", hover="#C94F60", pressed="#B94455",
+        primary="#CF3357", search="#CF3357", hover="#C32C4F", pressed="#A92344",
         disabled_bg="#E8B5BD", focus="#D87886", selection_bg="#FAD7DE", subtle_bg="#FFF1F2",
-        step_bg="#FFF6F7", step_title="#BC495A", step_desc="#8F5B64", hover_border="#F3A8B3",
-        result_text="#B94D5D", badge_text="#FF5A6F",
+        step_bg="#FCE8ED", step_title="#AB2547", step_desc="#885062", hover_border="#EDB5C2",
+        result_text="#B52F50", badge_text="#C52F51",
     ),
     dark=AccentColors(
-        primary="#FF7A8C", search="#FF7A8C", hover="#FF5A6F", pressed="#C94F60",
-        disabled_bg="#5A3A40", focus="#FF8FA0", selection_bg="#5A3A40", subtle_bg="#3A2A2C",
-        step_bg="#3A2A2C", step_title="#FFB3BE", step_desc="#C58A92", hover_border="#FF7A8C",
-        result_text="#FF9AAA", badge_text="#FF8A9A",
+        primary="#FF8296", search="#FF8296", hover="#FF95A6", pressed="#EC6984",
+        disabled_bg="#563944", focus="#FF8FA0", selection_bg="#603647", subtle_bg="#392831",
+        step_bg="#402A36", step_title="#FFB3C1", step_desc="#D8A0AC", hover_border="#995368",
+        result_text="#FF9AAA", badge_text="#FF8A9A", on_accent="#21151C",
     ),
 )
 _scheme = DEFAULT_SCHEME
 
-# Base hues. The original red retains its hand-tuned values in both modes.
+# Base hues. The default red is tuned separately in both modes.
 _ACCENT_SEEDS = {"blue": "#2463D4", "violet": "#834AD6", "mint": "#008462", "amber": "#B96008"}
 
 
@@ -293,48 +295,60 @@ class WorkbenchPalette:
     # ── 外壳层 ──
     @property
     def shell_bg(self) -> str:
-        return "#1E1E1E" if self._d else "#F4F7FB"
+        return "#131418" if self._d else "#EEF0F4"
 
     @property
     def text_primary(self) -> str:
-        return "#E6E6E6" if self._d else "#1f2937"
+        return "#EAEBF0" if self._d else "#21242C"
 
     @property
     def text_secondary(self) -> str:
-        return "#A0A0A0" if self._d else "#667085"
+        return "#B0B3BE" if self._d else "#5D6473"
 
     @property
     def text_hint(self) -> str:
-        return "#808080" if self._d else "#64748B"
+        return "#969BA9" if self._d else "#676E7D"
 
     @property
     def text_disabled(self) -> str:
-        return "#5A5A5A" if self._d else "#94a3b8"
+        return "#747985" if self._d else "#9197A3"
 
     # ── 卡片 / 面板 ──
     @property
     def card_bg(self) -> str:
-        return "#252526" if self._d else "#FFFFFF"
+        return "#1E2025" if self._d else "#FCFDFE"
 
     @property
     def card_border(self) -> str:
-        return "#3E3E3E" if self._d else "#E5EAF2"
+        return "#33363D" if self._d else "#DFE3EA"
+
+    @property
+    def raised_edge_qss(self) -> str:
+        """上下沿模拟受光和接触阴影，保留面板的纯色填充和 1px 边宽。"""
+        top = "#41444E" if self._d else "#FFFFFF"
+        bottom = "#292B33" if self._d else "#CDD2DD"
+        return f"border-top-color: {top}; border-bottom-color: {bottom};"
+
+    @property
+    def workflow_bar_brush(self) -> str:
+        top = "#2B2D35" if self._d else "#FFFFFF"
+        return f"qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 {top}, stop:1 {self.workflow_bar_bg})"
 
     @property
     def workflow_bar_bg(self) -> str:
-        return "#2D2D2D" if self._d else "#FBFCFE"
+        return "#22242B" if self._d else "#F7F8FB"
 
     @property
     def workflow_bar_border(self) -> str:
-        return "#3E3E3E" if self._d else "#E3E8F0"
+        return self.card_border
 
     @property
     def panel_bg(self) -> str:
-        return "#252526" if self._d else "#FFFFFF"
+        return self.card_bg
 
     @property
     def panel_border(self) -> str:
-        return "#3E3E3E" if self._d else "#E1E7F0"
+        return self.card_border
 
     @property
     def step_active_bg(self) -> str:
@@ -350,11 +364,11 @@ class WorkbenchPalette:
 
     @property
     def step_hover_bg(self) -> str:
-        return "#2A2A2A" if self._d else "#F6F8FB"
+        return "#30333B" if self._d else "#ECEFF5"
 
     @property
     def step_number_border(self) -> str:
-        return self.card_border if self._d else "#CBD5E1"
+        return "#434750" if self._d else "#D2D7E0"
 
     @property
     def step_number_text(self) -> str:
@@ -363,15 +377,15 @@ class WorkbenchPalette:
     # ── 输入框 ──
     @property
     def input_bg(self) -> str:
-        return "#2D2D2D" if self._d else "#FFFFFF"
+        return "#17181D" if self._d else "#F2F4F7"
 
     @property
     def input_border(self) -> str:
-        return "#3E3E3E" if self._d else "#d9dee8"
+        return "#383B45" if self._d else "#D8DCE4"
 
     @property
     def input_border_hover(self) -> str:
-        return "#525252" if self._d else "#B6C2D2"
+        return "#575D6A" if self._d else "#ADB5C4"
 
     @property
     def input_border_focus(self) -> str:
@@ -379,7 +393,7 @@ class WorkbenchPalette:
 
     @property
     def input_hover_bg(self) -> str:
-        return "#333333" if self._d else "#FBFCFE"
+        return "#1A1C22" if self._d else "#F7F8FA"
 
     # ── 品牌主色 ──
     @property
@@ -409,27 +423,27 @@ class WorkbenchPalette:
     # ── 副按钮（CopyButton / GlobalSettingsButton） ──
     @property
     def secondary_button_bg(self) -> str:
-        return "#2D2D2D" if self._d else "#FFFFFF"
+        return "#2B2E36" if self._d else "#FFFFFF"
 
     @property
     def secondary_button_border(self) -> str:
-        return "#3E3E3E" if self._d else "#D7DEE9"
+        return "#40444E" if self._d else "#D8DCE5"
 
     @property
     def secondary_button_text(self) -> str:
-        return "#E6E6E6" if self._d else "#334155"
+        return self.text_primary
 
     @property
     def secondary_button_hover_bg(self) -> str:
-        return "#3E3E3E" if self._d else "#F8FAFC"
+        return "#353842" if self._d else "#F4F6FA"
 
     @property
     def secondary_button_hover_border(self) -> str:
-        return "#525252" if self._d else "#C6D0DE"
+        return "#535865" if self._d else "#C3C9D6"
 
     @property
     def secondary_button_pressed_bg(self) -> str:
-        return "#424242" if self._d else "#EEF2F7"
+        return "#202229" if self._d else "#E7EAF0"
 
     # ── GlobalSettingsButton hover ──
     @property
@@ -443,28 +457,28 @@ class WorkbenchPalette:
     # ── 标题文字（与 text_primary 区分用） ──
     @property
     def title_text(self) -> str:
-        return "#FFFFFF" if self._d else "#1f2937"
+        return "#F4F5F8" if self._d else "#181C25"
 
     @property
     def subtitle_text(self) -> str:
-        return "#A0A0A0" if self._d else "#6B7280"
+        return self.text_secondary
 
     @property
     def panel_title(self) -> str:
-        return "#FFFFFF" if self._d else "#111827"
+        return self.title_text
 
     @property
     def description_text(self) -> str:
-        return "#A0A0A0" if self._d else "#667085"
+        return self.text_secondary
 
     # ── 表格（LyricsResultsTable） ──
     @property
     def table_bg(self) -> str:
-        return "#252526" if self._d else "#FFFFFF"
+        return self.panel_bg
 
     @property
     def table_border(self) -> str:
-        return "#3E3E3E" if self._d else "#DDE5EF"
+        return self.card_border
 
     @property
     def table_row_border(self) -> str:
@@ -472,15 +486,15 @@ class WorkbenchPalette:
 
     @property
     def table_header_bg(self) -> str:
-        return "#2D2D2D" if self._d else "#F8FAFC"
+        return "#25272E" if self._d else "#F5F6FA"
 
     @property
     def table_header_text(self) -> str:
-        return "#CCCCCC" if self._d else "#64748B"
+        return "#C8CBD4" if self._d else "#5D6473"
 
     @property
     def table_row_hover(self) -> str:
-        return "#2D2D2D" if self._d else "#F8FAFC"
+        return "#2B2E36" if self._d else "#EFF2F7"
 
     @property
     def table_select_text(self) -> str:
@@ -489,32 +503,32 @@ class WorkbenchPalette:
     # ── 通用 QHeaderView ──
     @property
     def header_bg(self) -> str:
-        return "#2D2D2D" if self._d else "#eef2f7"
+        return self.table_header_bg
 
     @property
     def header_text(self) -> str:
-        return "#E6E6E6" if self._d else "#111827"
+        return self.text_primary
 
     @property
     def header_separator(self) -> str:
-        return "#3E3E3E" if self._d else "#d5dce6"
+        return self.card_border
 
     # ── LyricsPreviewText ──
     @property
     def preview_bg(self) -> str:
-        return "#1E1E1E" if self._d else "#F8FAFC"
+        return self.input_bg
 
     @property
     def preview_border(self) -> str:
-        return "#3E3E3E" if self._d else "#DDE5EF"
+        return self.input_border
 
     @property
     def preview_focus_bg(self) -> str:
-        return "#252526" if self._d else "#FBFCFE"
+        return "#1B1D23" if self._d else "#FFFFFF"
 
     @property
     def preview_text(self) -> str:
-        return "#E6E6E6" if self._d else "#1E293B"
+        return self.text_primary
 
     @property
     def preview_selection_bg(self) -> str:
@@ -526,46 +540,46 @@ class WorkbenchPalette:
 
     @property
     def preview_title(self) -> str:
-        return "#FFFFFF" if self._d else "#0F172A"
+        return self.title_text
 
     @property
     def preview_meta(self) -> str:
-        return "#A0A0A0" if self._d else "#64748B"
+        return self.text_secondary
 
     # ── 关键字输入（LyricsKeywordEdit / LyricsSourceCombo） ──
     @property
     def lyrics_keyword_bg(self) -> str:
-        return "#2D2D2D" if self._d else "#FFFFFF"
+        return self.input_bg
 
     @property
     def lyrics_keyword_border(self) -> str:
-        return "#3E3E3E" if self._d else "#CBD5E1"
+        return self.input_border
 
     @property
     def lyrics_keyword_hover_border(self) -> str:
-        return "#525252" if self._d else "#B6C2D2"
+        return self.input_border_hover
 
     @property
     def lyrics_keyword_hover_bg(self) -> str:
-        return "#333333" if self._d else "#FBFCFE"
+        return self.input_hover_bg
 
     @property
     def lyrics_keyword_text(self) -> str:
-        return "#E6E6E6" if self._d else "#111827"
+        return self.text_primary
 
     # ── 日志框 ──
     @property
     def log_bg(self) -> str:
-        return "#1E1E1E" if self._d else "#FFFFFF"
+        return self.input_bg
 
     @property
     def log_text(self) -> str:
-        return "#CCCCCC" if self._d else "#1f2937"
+        return self.text_primary
 
     # ── 进度条 ──
     @property
     def progress_bg(self) -> str:
-        return "#2D2D2D" if self._d else "#eceff5"
+        return "#31343E" if self._d else "#E5E8EE"
 
     @property
     def progress_chunk(self) -> str:
@@ -574,11 +588,11 @@ class WorkbenchPalette:
     # ── 滚动条 ──
     @property
     def scrollbar_handle(self) -> str:
-        return "#424242" if self._d else "#cbd3df"
+        return "#484C58" if self._d else "#C1C7D2"
 
     @property
     def scrollbar_handle_hover(self) -> str:
-        return "#525252" if self._d else "#aeb8c8"
+        return "#606574" if self._d else "#A4ABBA"
 
     # ── LyricsStripIntroCheck ──
     @property
@@ -741,6 +755,42 @@ class _SettingsButtonTheme(QObject):
 
 def style_settings_button(button) -> None:
     _SettingsButtonTheme(button)
+
+
+def style_inset_edit(edit: QWidget) -> None:
+    """Fluent 的控件级 QSS 优先于面板规则。只调整常态，保留焦点指示和禁用态。"""
+    from qfluentwidgets import setCustomStyleSheet
+
+    def rules(p: WorkbenchPalette) -> str:
+        return f"""
+            LineEdit:enabled:!focus, PlainTextEdit:enabled:!focus {{
+                background: {p.input_bg};
+                border: 1px solid {p.input_border};
+                border-top-color: {"#101116" if p.is_dark else "#C9CFDA"};
+                border-bottom-color: {"#40434D" if p.is_dark else "#E5E8EF"};
+            }}
+            LineEdit:enabled:hover:!focus, PlainTextEdit:enabled:hover:!focus {{
+                background: {p.input_hover_bg};
+                border-color: {p.input_border_hover};
+            }}
+            LineEdit, PlainTextEdit {{ border-radius: 8px; }}
+        """
+
+    setCustomStyleSheet(edit, rules(_scheme.light_palette), rules(_scheme.dark_palette))
+
+
+def style_primary_button(button: QWidget) -> None:
+    """仅在静止时加一层高光。强调色占位符随 Fluent 本身的明暗及选色刷新。"""
+    from qfluentwidgets import setCustomStyleSheet
+
+    qss = """
+        PrimaryPushButton { border-radius: 7px; }
+        PrimaryPushButton:enabled:!hover:!pressed {
+            background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
+                stop:0 --ThemeColorLight1, stop:1 --ThemeColorPrimary);
+        }
+    """
+    setCustomStyleSheet(button, qss, qss)
 
 
 class _ThemedStyle(_ThemeRefresh):
@@ -946,27 +996,24 @@ def _app_qss(p: WorkbenchPalette, *, shell: bool = False) -> str:
         QFrame[cardWidget="true"] {{
             background: {p.card_bg};
             border: 1px solid {p.card_border};
-            border-radius: 8px;
+            {p.raised_edge_qss}
+            border-radius: 10px;
         }}
         QFrame#WorkflowBar {{
-            background: {p.workflow_bar_bg};
+            background: {p.workflow_bar_brush};
             border: 1px solid {p.workflow_bar_border};
-            border-radius: 8px;
+            {p.raised_edge_qss}
+            border-radius: 12px;
         }}
         QFrame#WhitePanel {{
             background: {p.panel_bg};
             border: 1px solid {p.panel_border};
+            {p.raised_edge_qss}
             border-radius: 8px;
         }}
         ToolButton#AlignMaterialSettingsButton:hover {{
             background: {p.secondary_button_hover_bg};
             border-color: {p.secondary_button_hover_border};
-        }}
-        ToolButton#GlobalSettingsButton {{
-            background: {p.secondary_button_bg};
-            border: 1px solid {p.secondary_button_border};
-            border-radius: 8px;
-            padding: 4px;
         }}
         QLabel#PageTitle {{
             color: {p.title_text};
@@ -1035,7 +1082,8 @@ def _lyrics_qss(p: WorkbenchPalette) -> str:
         QFrame#LyricsSearchPanel, QFrame#LyricsResultPanel, QFrame#LyricsPreviewPanel {{
             background: {p.panel_bg};
             border: 1px solid {p.panel_border};
-            border-radius: 10px;
+            {p.raised_edge_qss}
+            border-radius: 12px;
         }}
         QLabel#LyricsPageDescription {{
             color: {p.description_text};

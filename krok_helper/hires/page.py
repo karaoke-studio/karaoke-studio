@@ -810,6 +810,8 @@ class HiResPage(QWidget):
         return True
 
     def _build_ui(self) -> None:
+        from krok_helper.theme_workbench import style_inset_edit, style_primary_button
+
         def bind_captions(*widgets):
             self._static_texts.extend((w.setText, w.text()) for w in widgets)
 
@@ -849,23 +851,6 @@ class HiResPage(QWidget):
         self.hires_ffmpeg_label = QLabel(FFMPEG_DIR_PLACEHOLDER)
         self.hires_ffmpeg_label.setWordWrap(True)
         settings_button = QPushButton("⚙ 设置")
-        _wb_th(settings_button, lambda: (
-            "QPushButton {{"
-            " background: transparent;"
-            " border: 1px solid {border};"
-            " border-radius: 6px;"
-            " padding: 6px 14px;"
-            " color: {color};"
-            " font-size: 10.5pt;"
-            "}}"
-            "QPushButton:hover {{"
-            " background: {hover};"
-            "}}"
-        ).format(
-            border=_wb_pal().input_border,
-            color=_wb_pal().text_secondary,
-            hover=_wb_pal().secondary_button_hover_bg,
-        ))
         settings_button.clicked.connect(lambda: self._host.open_settings_window("hires"))
         settings_layout.addWidget(output_label, 0, 0)
         settings_layout.addWidget(self.output_dir_label, 0, 1)
@@ -890,6 +875,7 @@ class HiResPage(QWidget):
                 lambda: f"font-size: 11pt; color: {_wb_pal().text_secondary};",
             )
             time_edit = self._make_roll_seconds_edit(timing_hint)
+            style_inset_edit(time_edit)
             time_edit.setFixedWidth(80)
             seconds_label = QLabel("秒")
             path_label = QLabel("音频路径：")
@@ -898,6 +884,7 @@ class HiResPage(QWidget):
                 lambda: f"font-size: 11pt; color: {_wb_pal().text_secondary};",
             )
             path_edit = FluentLineEdit(self)
+            style_inset_edit(path_edit)
             path_edit.setReadOnly(True)
             path_edit.setPlaceholderText("未设置（从原视频截取）")
             tag = QLabel("【原视频截取】")
@@ -1060,6 +1047,7 @@ class HiResPage(QWidget):
         controls_bar = ControlBar()
         controls = controls_bar.createHBoxLayout()
         self.hires_start_button = PrimaryPushButton("▶  开始生成")
+        style_primary_button(self.hires_start_button)
         self.hires_start_button.clicked.connect(self._start_hires)
         self.hires_cancel_button = QPushButton("■  取消生成")
         self.hires_cancel_button.setEnabled(False)

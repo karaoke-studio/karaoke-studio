@@ -41,6 +41,7 @@ from qfluentwidgets import (
     ScrollArea as FluentScrollArea,
     SubtitleLabel,
     TableWidget,
+    Theme,
     ToolButton,
     ToolTipPosition,
 )
@@ -223,6 +224,7 @@ class PanelCard(QFrame):
             QFrame#PanelCard{selector} {{
                 background: {p.panel_bg};
                 border: 1px solid {p.panel_border};
+                {p.raised_edge_qss}
                 border-radius: {radius}px;
             }}
         """
@@ -344,6 +346,7 @@ class QrPlaceholder(QLabel):
         self.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self._pixmap = QPixmap()
+        self._placeholder_icons = {False: FIF.QRCODE.icon(Theme.LIGHT), True: FIF.QRCODE.icon(Theme.DARK)}
         self._message = "正在准备二维码…"
         self._login_url = ""
 
@@ -375,12 +378,16 @@ class QrPlaceholder(QLabel):
         super().mouseReleaseEvent(event)
 
     def paintEvent(self, event) -> None:  # noqa: N802
+        from krok_helper.theme_workbench import palette
+
         del event
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         rect = self.rect().adjusted(1, 1, -1, -1)
-        painter.setPen(QPen(QColor("#e5e7eb"), 1))
-        painter.setBrush(QColor("#f8fafc"))
+        p = palette()
+        # 仅真实二维码保留白底和静区，检查登录时不亮起整块白色占位图。
+        painter.setPen(QPen(QColor(p.input_border), 1))
+        painter.setBrush(QColor(p.input_bg if self._pixmap.isNull() else "#FFFFFF"))
         painter.drawRoundedRect(rect, 18, 18)
 
         if not self._pixmap.isNull():
@@ -395,21 +402,15 @@ class QrPlaceholder(QLabel):
             painter.drawPixmap(target_x, target_y, scaled)
             return
 
-        painter.setPen(QPen(QColor("#111827"), 5))
-        box = rect.adjusted(26, 26, -26, -26)
-        size = 32
-        for x, y in (
-            (box.left(), box.top()),
-            (box.right() - size, box.top()),
-            (box.left(), box.bottom() - size),
-        ):
-            painter.drawRect(x, y, size, size)
+        painter.setOpacity(0.45)
+        self._placeholder_icons[p.is_dark].paint(painter, rect.adjusted(70, 47, -70, -93))
+        painter.setOpacity(1)
 
-        painter.setPen(QColor("#94a3b8"))
+        painter.setPen(QColor(p.text_secondary))
         font = QFont(self.font())
         font.setPointSize(10)
         painter.setFont(windows_ui_font(font, device=self))
-        painter.drawText(rect.adjusted(12, 136, -12, -8),
+        painter.drawText(rect.adjusted(12, 124, -12, -8),
                          Qt.AlignmentFlag.AlignCenter | Qt.TextFlag.TextWordWrap, _t(self._message))
 
 
@@ -1011,9 +1012,11 @@ class VideoDownloadPage(QWidget):
         """
 
     def _build_left_panel(self) -> QWidget:
-        panel = PanelCard(self, padding=(12, 12, 12, 12), spacing=12)
+        panel = QWidget(self)
         panel.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Expanding)
-        layout = panel.create_vbox()
+        layout = QVBoxLayout(panel)
+        layout.setContentsMargins(0, 0, 8, 0)
+        layout.setSpacing(12)
 
         layout.addWidget(self._build_project_folder_card(panel), 0)
         layout.addWidget(self._build_account_card(panel), 0)
@@ -1062,6 +1065,8 @@ class VideoDownloadPage(QWidget):
         self._persist_settings()
 
     def _build_center_panel(self) -> QWidget:
+        from krok_helper.theme_workbench import style_inset_edit, style_primary_button
+
         panel = QWidget(self)
         layout = QVBoxLayout(panel)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -1089,6 +1094,7 @@ class VideoDownloadPage(QWidget):
         input_layout.addLayout(header)
         input_row = QHBoxLayout()
         self.link_input = LinkInput()
+        style_inset_edit(self.link_input)
         bind_text(self.link_input.setPlaceholderText, "Download", "粘贴 YouTube、Bilibili 链接或 BV 号，每行一个")
         bind_text(self.link_input.setToolTip, "Download", "Enter 解析，Shift + Enter 换行")
         bind_text(self.link_input.setAccessibleName, "Download", "视频链接")
@@ -1103,6 +1109,7 @@ class VideoDownloadPage(QWidget):
         self.clear_input_button.clicked.connect(self.link_input.clear)
         input_row.addWidget(self.clear_input_button)
         self.parse_button = PrimaryPushButton(FIF.LINK, _t("解析"))
+        style_primary_button(self.parse_button)
         self.parse_button.clicked.connect(self._start_parse)
         input_row.addWidget(self.parse_button)
         input_layout.addLayout(input_row)
@@ -1203,6 +1210,7 @@ class VideoDownloadPage(QWidget):
         self.open_folder_button.clicked.connect(self._open_save_folder)
         action_row.addWidget(self.open_folder_button)
         self.start_all_button = PrimaryPushButton(FIF.DOWNLOAD, _t("全部开始"))
+        style_primary_button(self.start_all_button)
         self.start_all_button.clicked.connect(self._start_all_downloads)
         self.cancel_all_button = _caption(PushButton(FIF.CANCEL, "全部取消"))
         self.cancel_all_button.clicked.connect(self._cancel_all_downloads)

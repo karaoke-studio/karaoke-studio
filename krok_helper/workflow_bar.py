@@ -19,7 +19,7 @@ from PyQt6.QtCore import (
     Qt,
     pyqtSignal as Signal,
 )
-from PyQt6.QtGui import QColor, QFont, QPainter, QPalette
+from PyQt6.QtGui import QColor, QFont, QLinearGradient, QPainter, QPalette
 from PyQt6.QtWidgets import (
     QFrame,
     QHBoxLayout,
@@ -285,14 +285,24 @@ class WorkflowStepButton(QWidget):
         p = palette()
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        if self._active or self._hovered:
+        if self._active:
+            fill = QColor(p.step_active_bg)
+            sheen = QLinearGradient(0, 0, 0, self.height())
+            sheen.setColorAt(0, fill.lighter(116 if p.is_dark else 104))
+            sheen.setColorAt(1, fill)
+            edge = QColor(p.accent_search)
+            edge.setAlpha(48)
+            painter.setPen(edge)
+            painter.setBrush(sheen)
+            painter.drawRoundedRect(QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5), 10, 10)
+        elif self._hovered:
             painter.setPen(Qt.PenStyle.NoPen)
-            painter.setBrush(QColor(p.step_active_bg if self._active else p.step_hover_bg))
+            painter.setBrush(QColor(p.step_hover_bg))
             painter.drawRoundedRect(self.rect(), 10, 10)
         # The number remains a real label for layout, accessibility and font changes.
         circle = QRectF(self.number_label.geometry()).adjusted(0.5, 0.5, -0.5, -0.5)
         painter.setPen(QColor(p.accent_search if self._active else p.step_number_border))
-        painter.setBrush(QColor(p.accent_search if self._active else p.input_bg))
+        painter.setBrush(QColor(p.accent_search if self._active else p.secondary_button_bg))
         painter.drawEllipse(circle)
 
     def _refresh_style(self) -> None:
@@ -384,7 +394,8 @@ class WorkflowStepper(QWidget):
     def _underline_rect(self, index: int) -> QRect:
         """第 ``index`` 个按钮对应的下划线矩形（stepper 自身坐标系）。"""
         geo = self._items[index].geometry()
-        return QRect(geo.x(), geo.y() + geo.height() - 2, geo.width(), 2)
+        inset = min(16, geo.width() // 5)
+        return QRect(geo.x() + inset, geo.bottom() - 1, geo.width() - 2 * inset, 2)
 
     def _stop_underline_anim(self) -> None:
         anim, self._underline_anim = self._underline_anim, None
