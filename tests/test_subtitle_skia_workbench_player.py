@@ -94,6 +94,15 @@ def fresh():
     revision=quick._scene._revision
     wait(lambda:frames and frames[-1][0]==revision)
 
+def focus_preview():
+    # QQuickItem focus alone cannot activate a native window after switching
+    # workspaces. Window-scoped shortcuts require an active preview.
+    window.raise_()
+    window.activateWindow()
+    surface.requestActivate()
+    surface.rootObject().forceActiveFocus()
+    wait(lambda: surface.isActive() and surface.rootObject().hasActiveFocus())
+
 def click(name):
     QTest.qWait(50)
     item=surface.rootObject().findChild(QQuickItem,name)
@@ -151,7 +160,7 @@ panel.set_style(style)
 click('refreshPreviewControl');fresh()
 assert not graphics.preview_pending and not window.live_preview()
 panel.set_style(style)
-surface.rootObject().forceActiveFocus()
+focus_preview()
 QTest.keyClick(surface,Qt.Key.Key_F5)
 assert not graphics.preview_pending
 fresh()
@@ -167,7 +176,7 @@ panel.set_style(style)
 assert graphics.preview_pending
 click('livePreviewControl');fresh()
 assert window.live_preview() and not graphics.preview_pending
-surface.rootObject().forceActiveFocus()
+focus_preview()
 QTest.keyClick(surface,Qt.Key.Key_Space);wait(transport.is_playing)
 QTest.keyClick(surface,Qt.Key.Key_Space);wait(lambda:not transport.is_playing())
 surface.controls.seek(900);assert transport.current_time_ms==900
