@@ -114,6 +114,32 @@ def test_cli_import_does_not_eagerly_load_main_window_module() -> None:
     assert result.stdout.strip().splitlines()[-1] == "False"
 
 
+def test_render_startup_defers_sug_import_service_until_kra_read(tmp_path) -> None:
+    # Other tests import the timing editor during collection. Only a fresh
+    # process exercises a direct jump from the download page to rendering.
+    path = tmp_path / "first.kra"
+    path.write_text("[00:01.00]<00:01.00>A<00:02.00>B<00:03.00>", encoding="utf-8")
+    script = """
+import sys
+from concurrent.futures import ThreadPoolExecutor
+from krok_helper.subtitle_render import preload_subtitle_dependencies
+list(preload_subtitle_dependencies())
+from krok_helper.subtitle_render.frontend.main_window import SubtitleRenderWindow
+from krok_helper.subtitle_render.sources.loader import SubtitleSourceLoader
+assert "strange_uta_game.backend.application.project_import_service" not in sys.modules
+with ThreadPoolExecutor(max_workers=1) as pool:
+    track = pool.submit(SubtitleSourceLoader.load_file, sys.argv[1]).result()
+assert [char.start_ms for char in track.lines[0].chars] == [1000, 2000]
+"""
+    result = subprocess.run(
+        [sys.executable, "-c", script, str(path)],
+        cwd=Path(__file__).parents[1],
+        env={**os.environ, "QT_QPA_PLATFORM": "offscreen"},
+        capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60,
+    )
+    assert result.returncode == 0, result.stderr
+
+
 def test_startup_splash_set_progress_updates_status_text_and_shows_bar() -> None:
     from krok_helper.startup_splash import StartupSplashWindow
 
@@ -550,6 +576,9 @@ def test_deferred_workbench_keeps_selection_and_reuses_pages(monkeypatch, tmp_pa
             patch.setattr(subtitle._transport_bar, "is_playing", lambda: True)
             assert not window._can_prewarm(gui.WORKFLOW_SUBTITLE_RENDER, 10)
             patch.setattr(subtitle._transport_bar, "is_playing", lambda: False)
+            with monkeypatch.context() as io:
+                io.setattr(subtitle, "_io_scope", object())
+                assert not window._can_prewarm(gui.WORKFLOW_SUBTITLE_RENDER, 10)
             assert not window._can_prewarm(gui.WORKFLOW_SUBTITLE_RENDER, 0.1)
             assert not window._can_prewarm(gui.WORKFLOW_HIRES_MIX, 10)
             loader.last_input -= 10

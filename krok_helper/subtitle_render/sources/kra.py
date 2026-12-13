@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from strange_uta_game.backend.application.project_import_service import ProjectImportService
 from strange_uta_game.backend.domain import Project
 from strange_uta_game.backend.infrastructure.parsers.encoding import decode_lyric_bytes
 from strange_uta_game.backend.infrastructure.parsers.lyric_parser import NicokaraParser
@@ -26,6 +25,10 @@ def load_kra_timing_track(
             base_dir=source_path.parent,
             keep_singer_label_text=keep_singer_label_text,
         )
+    # Importing SUG's application package also loads its exporters and AI
+    # timing services. Only the LRC-style KRA path needs this parser.
+    from strange_uta_game.backend.application.project_import_service import ProjectImportService
+
     project = Project()
     project.sentences = ProjectImportService.load_lyrics_from_file(
         str(source_path), project.singers[0].id

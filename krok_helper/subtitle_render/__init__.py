@@ -38,6 +38,7 @@ __all__ = [
     "SubtitleRenderWindow",
     "background",
     "create_embedded_subtitle_render",
+    "preload_subtitle_dependencies",
     "prepare_embedded_subtitle_render",
     "models",
     "paint",
@@ -61,10 +62,8 @@ def create_embedded_subtitle_render(
     )
 
 
-def prepare_embedded_subtitle_render(parent, settings_provider, workflow_context, *, background=False):
-    """Build the page in resumable GUI-thread steps. Closing the iterator cancels it."""
-    # The window imports the source readers, Skia layout and all controls.
-    # Split the independent import trees across event-loop turns as well.
+def preload_subtitle_dependencies():
+    """Split independent window imports across GUI turns while fonts are scanned."""
     from krok_helper.subtitle_render.sources import loader  # noqa: F401
     yield
     from krok_helper.subtitle_render.native import skia_thumbnails  # noqa: F401
@@ -77,6 +76,10 @@ def prepare_embedded_subtitle_render(parent, settings_provider, workflow_context
     yield
     from krok_helper.subtitle_render.frontend.workflow import export_controller  # noqa: F401
     yield
+
+
+def prepare_embedded_subtitle_render(parent, settings_provider, workflow_context, *, background=False):
+    """Build the page in resumable GUI-thread steps. Closing the iterator cancels it."""
     from krok_helper.subtitle_render.frontend.main_window import SubtitleRenderWindow
     yield
     prepared = None

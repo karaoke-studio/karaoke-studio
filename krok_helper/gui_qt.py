@@ -1340,11 +1340,17 @@ class KrokHelperQtApp(QMainWindow):
             logging.getLogger(__name__).warning("SUG 字体缓存预热调度失败", exc_info=True)
 
     def _build_subtitle_page(self):
-        from krok_helper.subtitle_render import prepare_embedded_subtitle_render
+        from krok_helper.subtitle_render import (
+            preload_subtitle_dependencies,
+            prepare_embedded_subtitle_render,
+        )
         from krok_helper.subtitle_render.settings.bridge import (
             KrokHelperSubtitleRenderSettingsBridge,
         )
 
+        # Give SUG's background alias scan time to populate its cache. An
+        # early synchronous lookup can otherwise scan the same files again.
+        yield from preload_subtitle_dependencies()
         self._report_startup(66, "正在预热字幕字体")
         try:
             from krok_helper.subtitle_render.engine.text.font_preparation import (
