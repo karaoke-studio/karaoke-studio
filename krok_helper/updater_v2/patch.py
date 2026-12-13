@@ -14,17 +14,23 @@ import json
 import os
 import shutil
 import stat
+import time
 import zipfile
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable
 
-from .hashing import file_mode, sha256_bytes, sha256_path
+from krok_helper.messages import SourceMessage
+
+from .hashing import file_mode, link_target, sha256_bytes, sha256_file, sha256_path, tree_paths
 from .manifest import ManifestError, safe_relative_path, version_key
 
 DELTA_SCHEMA = 1
 SUPPORTED_FORMAT = "hdiffpatch"
 SUPPORTED_COMPRESSION = "zstd"
+VERIFY_WORKERS = 4
+VERIFY_PROGRESS = "[v2] 校验文件：%3d%%（%d/%d）"
 
 _HDIFF_IMPORT_ERROR = (
     "Updater 缺少 HDiffPatch 运行库（hdiffpatch）。"
@@ -335,30 +341,80 @@ def apply_entry_bytes(archive: zipfile.ZipFile, entry: PatchEntry, old_bytes: by
     return bytes(data)
 
 
+def _verify_target(path: Path, rel: str, digest: str, symlinks: dict[str, str] | None) -> None:
+    try:
+        mode = path.lstat().st_mode
+        if stat.S_ISLNK(mode):
+            target = link_target(path)
+            if symlinks is not None and symlinks.get(rel) != target:
+                raise DeltaError(SourceMessage("目标文件类型或链接不符：{path}", path=rel))
+            actual = sha256_bytes(target.encode("utf-8"))
+        elif stat.S_ISREG(mode) and not (symlinks and rel in symlinks):
+            actual = sha256_file(path)
+        else:
+            raise DeltaError(SourceMessage("目标文件类型或链接不符：{path}", path=rel))
+    except FileNotFoundError as exc:
+        raise DeltaError(SourceMessage("目标文件缺失：{path}", path=rel)) from exc
+    except OSError as exc:
+        raise DeltaError(SourceMessage("无法读取目标文件：{path}（{error}）", path=rel, error=exc)) from exc
+    if actual != digest:
+        raise DeltaError(SourceMessage("目标文件哈希不匹配：{path}", path=rel))
+
+
 def verify_staged_and_local(
     stage_dir: Path,
     old_root: Path,
     expected: dict[str, str],
     *,
     skip: set[str] | frozenset[str] = frozenset(),
+    staged: set[str] | None = None,
+    symlinks: dict[str, str] | None = None,
     log=None,
 ) -> None:
-    """Verify every target file using staged content when present."""
-    for rel, digest in expected.items():
-        if rel in skip:
-            continue
-        candidate = _stage_path(stage_dir, rel)
-        path = candidate if candidate is not None else (old_root / rel)
-        if not (path.exists() or path.is_symlink()):
-            raise DeltaError(f"目标文件缺失：{rel}")
-        actual, _size, _target = sha256_path(path)
-        if actual != digest:
-            raise DeltaError(f"目标文件哈希不匹配：{rel}")
+    """Hash every target. Only the coordinator reports successful completions."""
+    started = time.monotonic()
+    if staged is None:
+        staged = tree_paths(stage_dir)
+    total = len(expected) - len(expected.keys() & skip)
+    paths = (rel for rel in expected if rel not in skip)
+    done = 0
+    last_percent = -5
+    last_time = started
+
+    def report() -> None:
+        nonlocal last_percent, last_time
+        if log is None:
+            return
+        percent = done * 100 // total if total else 100
+        now = time.monotonic()
+        if percent >= last_percent + 5 or now - last_time >= 0.25 or done == total:
+            log.info(VERIFY_PROGRESS, percent, done, total)
+            last_percent, last_time = percent, now
+
+    report()
+    # Keep the queue small and wait for readers to close before any fallback
+    # can replace the installation. Never retry a missing staged file locally.
+    with ThreadPoolExecutor(max_workers=VERIFY_WORKERS, thread_name_prefix="v2-verify") as pool:
+        pending = set()
+        while done < total:
+            while len(pending) < 2 * VERIFY_WORKERS:
+                rel = next(paths, None)
+                if rel is None:
+                    break
+                path = (stage_dir if rel in staged else old_root) / rel
+                pending.add(pool.submit(_verify_target, path, rel, expected[rel], symlinks))
+            finished, pending = wait(pending, return_when=FIRST_COMPLETED)
+            for future in finished:
+                future.result()
+            done += len(finished)
+            report()
     if log is not None:
-        log.info("[v2] 已校验 %d 个目标文件哈希", len(expected) - len(skip))
+        log.info("[v2] 已校验 %d 个目标文件哈希，耗时 %.2f 秒", done, time.monotonic() - started)
 
 
 __all__ = [
+    "VERIFY_WORKERS",
+    "VERIFY_PROGRESS",
     "DELTA_SCHEMA",
     "SUPPORTED_FORMAT",
     "SUPPORTED_COMPRESSION",

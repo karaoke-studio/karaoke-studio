@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import shutil
+import threading
 import zipfile
 from pathlib import Path
 
@@ -11,6 +12,59 @@ import pytest
 
 from krok_helper.updater_v2 import patch
 from tests.updater_v2_fixtures import load_build_delta, make_app
+
+
+def test_verifier_reads_each_file_once_with_bounded_concurrency(tmp_path, monkeypatch):
+    stage = tmp_path / "stage"
+    stage.mkdir()
+    expected = {}
+    for index in range(40):
+        name = f"file-{index}"
+        data = name.encode()
+        (tmp_path / name).write_bytes(data)
+        if index % 2:
+            data += b"-updated"
+            (stage / name).write_bytes(data)
+        expected[name] = patch.sha256_bytes(data)
+
+    barrier = threading.Barrier(2, timeout=5)
+    readers = set()
+    reads = []
+    lock = threading.Lock()
+    original = patch.sha256_file
+
+    def read(path):
+        with lock:
+            readers.add(threading.get_ident())
+            reads.append(path.name)
+            first_pair = len(reads) <= 2
+        if first_pair:
+            barrier.wait()
+        return original(path)
+
+    monkeypatch.setattr(patch, "VERIFY_WORKERS", 2)
+    monkeypatch.setattr(patch, "sha256_file", read)
+    patch.verify_staged_and_local(stage, tmp_path, expected)
+    assert sorted(reads) == sorted(expected)
+    assert len(readers) == 2
+    assert not readers.intersection(thread.ident for thread in threading.enumerate())
+
+
+def test_verifier_rejects_missing_stage_even_when_local_hash_matches(tmp_path):
+    (tmp_path / "file").write_bytes(b"contents")
+    with pytest.raises(patch.DeltaError, match="缺失"):
+        patch.verify_staged_and_local(
+            tmp_path / "stage", tmp_path, {"file": patch.sha256_bytes(b"contents")}, staged={"file"},
+        )
+
+
+def test_verifier_rejects_regular_file_with_same_digest_as_link(tmp_path):
+    (tmp_path / "link").write_bytes(b"target")
+    with pytest.raises(patch.DeltaError, match="类型或链接"):
+        patch.verify_staged_and_local(
+            tmp_path / "stage", tmp_path, {"link": patch.sha256_bytes(b"target")},
+            staged=set(), symlinks={"link": "target"},
+        )
 
 
 def _pack(tmp_path: Path, old_marker: str, new_marker: str, *, extra=None, removed=None):

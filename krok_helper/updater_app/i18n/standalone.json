@@ -56,6 +56,14 @@
       "Verifying…",
       "検証しています…"
     ],
+    "正在应用补丁…": [
+      "Applying patches…",
+      "パッチを適用しています…"
+    ],
+    "正在校验文件（{done}/{total}）": [
+      "Verifying files ({done}/{total})",
+      "ファイルを検証しています（{done}/{total}）"
+    ],
     "正在解压…": [
       "Extracting…",
       "展開しています…"
@@ -1121,6 +1129,42 @@
     "[v2] 增量更新：应用补丁 %3d%%": [
       "[v2] Incremental update: applying patches %3d%%",
       "[v2] 差分更新：パッチを適用中 %3d%%"
+    ],
+    "[v2] 校验文件：%3d%%（%d/%d）": [
+      "[v2] Verifying files: %3d%% (%d/%d)",
+      "[v2] ファイルを検証中：%3d%%（%d/%d）"
+    ],
+    "[v2] 已校验 %d 个目标文件哈希，耗时 %.2f 秒": [
+      "[v2] Verified %d file hashes in %.2f seconds",
+      "[v2] %d 件のファイルのハッシュを検証しました（%.2f 秒）"
+    ],
+    "[v2] 无法枚举暂存文件：%s": [
+      "[v2] Could not list staged files: %s",
+      "[v2] 一時ファイルの一覧を取得できませんでした：%s"
+    ],
+    "[v2] 暂存文件与目标清单不一致": [
+      "[v2] Staged files do not match the target manifest",
+      "[v2] 一時ファイルが更新先のマニフェストと一致しません"
+    ],
+    "[v2] 目标文件校验失败：%s": [
+      "[v2] File verification failed: %s",
+      "[v2] ファイルの検証に失敗しました：%s"
+    ],
+    "目标文件类型或链接不符：{path}": [
+      "Unexpected file type or link target: {path}",
+      "ファイルの種類またはリンク先が一致しません：{path}"
+    ],
+    "目标文件缺失：{path}": [
+      "Missing file: {path}",
+      "ファイルが見つかりません：{path}"
+    ],
+    "无法读取目标文件：{path}（{error}）": [
+      "Could not read {path} ({error})",
+      "ファイルを読み取れません：{path}（{error}）"
+    ],
+    "目标文件哈希不匹配：{path}": [
+      "File hash mismatch: {path}",
+      "ファイルのハッシュが一致しません：{path}"
     ],
     "[v2] 写入新文件：%d 个改动，%d 个删除": [
       "[v2] Writing new files: %d changed, %d removed",

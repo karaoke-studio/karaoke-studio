@@ -14,11 +14,12 @@ import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
+from krok_helper.messages import exception_message
 from krok_helper.updater.progress_text import UpdateStatus
 
 from . import discovery as discovery_module
 from .discovery import Discovery
-from .hashing import sha256_tree
+from .hashing import tree_paths
 from .install import (
     InstallError,
     install_staged,
@@ -443,9 +444,18 @@ def run_v2_update(args, stub: dict, work_dir: Path, log: logging.Logger) -> int:
         log.error("[v2] 补丁应用失败：%s", exc)
         return RC_V2_PATCH
 
-    staged = sha256_tree(stage_dir)
+    try:
+        staged = tree_paths(stage_dir)
+    except OSError as exc:
+        log.error("[v2] 无法枚举暂存文件：%s", exc)
+        return RC_V2_VERIFY
+    # A changed file can disappear on a later hop, but only if the signed
+    # target no longer contains it. Never install unlisted staging leftovers.
+    removed_set = set(removed) - staged
+    if staged != set(changed).intersection(manifest.files) or not removed_set.isdisjoint(manifest.files):
+        log.error("[v2] 暂存文件与目标清单不一致")
+        return RC_V2_VERIFY
     final_changed = sorted(staged)
-    removed_set = {path for path in removed if path not in staged}
     # Files recorded by the previous v2 install but absent from the target are
     # managed orphans; delete them too.  We never infer paths outside the local
     # v2 manifest.
@@ -462,14 +472,15 @@ def run_v2_update(args, stub: dict, work_dir: Path, log: logging.Logger) -> int:
     log.info("[v2] staging 完成：%d 个改动文件，%d 个删除", len(final_changed), len(removed_set))
 
     expected = {path: info.sha256 for path, info in manifest.files.items()}
+    symlinks = {path: info.symlink for path, info in manifest.files.items() if info.symlink is not None}
     try:
-        verify_staged_and_local(stage_dir, app_dir, expected, log=log)
-    except DeltaError as exc:
-        log.error("[v2] 目标文件校验失败：%s", exc)
+        verify_staged_and_local(stage_dir, app_dir, expected, staged=staged, symlinks=symlinks, log=log)
+        staged_bytes = sum((stage_dir / rel).lstat().st_size for rel in final_changed)
+    except (DeltaError, OSError) as exc:
+        log.error("[v2] 目标文件校验失败：%s", exception_message(exc))
         return RC_V2_VERIFY
     # Old files are renamed to backups and the new ones copied in, so the
     # install volume must hold every staged file at once plus headroom.
-    staged_bytes = sum((stage_dir / rel).lstat().st_size for rel in final_changed)
     if _free_bytes(app_dir) < staged_bytes + _DISK_HEADROOM:
         log.warning(
             "[v2] 安装目录磁盘空间不足（需要 %.1f MB）",

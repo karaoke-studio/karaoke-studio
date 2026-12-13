@@ -58,6 +58,11 @@ def _walk(root: Path):
                     yield path
 
 
+def tree_paths(root: Path) -> set[str]:
+    """Index the sparse stage without reading file contents before verification."""
+    return {path.relative_to(root).as_posix() for path in _walk(root)}
+
+
 def sha256_tree(root: Path, *, exclude: set[str] | None = None) -> dict[str, tuple[str, int, int, str | None]]:
     """Hash every regular file/symlink below ``root`` (POSIX relative paths)."""
     excluded = exclude or set()
@@ -76,6 +81,7 @@ __all__ = [
     "sha256_file",
     "sha256_path",
     "sha256_tree",
+    "tree_paths",
     "file_mode",
     "link_target",
 ]

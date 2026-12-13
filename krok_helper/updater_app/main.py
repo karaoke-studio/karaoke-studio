@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -1655,7 +1656,7 @@ def _enable_gui() -> None:
     """Expose SUG's package-local GUI under its legacy top-level import name."""
 
     from PyQt6.QtCore import QTimer
-    from krok_helper.updater_app.language import LocalizedLogArguments, load_translator
+    from krok_helper.updater_app.language import LocalizedLogArguments, load_translator, ui_text
     from updater_app import gui as updater_gui
 
     updater_gui._load_translator = load_translator
@@ -1665,6 +1666,27 @@ def _enable_gui() -> None:
 
         updater_gui._SignalLogHandler = _WorkbenchLogHandler
     window_class = updater_gui._UpdaterWindow
+    if not getattr(window_class, "_workbench_progress_patch", False):
+        original_parse_progress = window_class._parse_progress
+
+        def _parse_progress(self, text):
+            # SUG updates the ring and returns early on percentage lines. Use
+            # the untranslated source to update the phase on those lines too.
+            original_parse_progress(self, text)
+            if text.startswith("[v2] 校验文件："):
+                match = re.fullmatch(r"\[v2\] 校验文件：\s*\d+%（(\d+)/(\d+)）", text)
+                if match:
+                    self._status.setText(ui_text(
+                        "正在校验文件（{done}/{total}）", done=match[1], total=match[2],
+                    ))
+            elif text.startswith("[v2] 增量更新：应用补丁 "):
+                self._status.setText(ui_text("正在应用补丁…"))
+            elif text.startswith(("[v2] 下载差分包：", "[self-update] 下载差分包：", "[self-update] 下载完整包：")):
+                self._status.setText(ui_text("正在下载…"))
+
+        window_class._parse_progress = _parse_progress
+        window_class._workbench_progress_patch = True
+
     if not getattr(window_class, "_workbench_foreground_patch", False):
         original_show_event = window_class.showEvent
 

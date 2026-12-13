@@ -7,6 +7,7 @@ import functools
 import http.server
 import json
 import logging
+import os
 import re
 import shutil
 import threading
@@ -144,15 +145,70 @@ def test_delta_update_drives_updater_ring_through_each_phase(release, tmp_path, 
     assert rc == 0
     download = _percents(messages, "[v2] 下载差分包")
     apply = _percents(messages, "[v2] 增量更新：应用补丁")
+    verify = _percents(messages, "[v2] 校验文件")
     assert download[0] == 0 and download[-1] == 100 and download == sorted(download)
     assert apply[0] == 0 and apply[-1] == 100 and apply == sorted(apply)
+    assert verify[0] == 0 and verify[-1] == 100 and verify == sorted(verify)
+    count = len(parsed.files)
+    assert any(f"100%（{count}/{count}）" in m for m in messages)
+    assert any(f"已校验 {count} 个目标文件哈希，耗时" in m for m in messages)
     # The Updater ring reads the first ``NN%`` of every line: only the phase
     # progress lines may carry one, and the status keywords follow the phases.
-    assert all(m.startswith(("[v2] 下载差分包", "[v2] 增量更新")) for m in messages if re.search(r"\d+%", m))
+    assert all(m.startswith(("[v2] 下载差分包", "[v2] 增量更新", "[v2] 校验文件"))
+               for m in messages if re.search(r"\d+%", m))
     first_apply = next(i for i, m in enumerate(messages) if m.startswith("[v2] 增量更新"))
     last_download = max(i for i, m in enumerate(messages) if m.startswith("[v2] 下载差分包"))
     writing = next(i for i, m in enumerate(messages) if m.startswith("[v2] 写入新文件"))
-    assert last_download < first_apply < writing
+    first_verify = next(i for i, m in enumerate(messages) if m.startswith("[v2] 校验文件"))
+    assert last_download < first_apply < first_verify < writing
+
+
+@pytest.mark.parametrize("damage", ["unchanged", "staged", "missing", "extra", "unreadable"])
+def test_verify_failure_never_starts_install(release, tmp_path, monkeypatch, damage):
+    from krok_helper.updater_v2 import patch
+
+    old_app, _, _, base, _, _, parsed = release
+    install_dir = tmp_path / "install"
+    shutil.copytree(old_app, install_dir)
+    monkeypatch.setenv("KROK_UPDATE_SOURCE_VERSION", "4.5.1")
+    unchanged = install_dir / "_internal/base_library.zip"
+    if damage == "unchanged":
+        # Same size and mtime: metadata must never substitute for a digest.
+        info = unchanged.stat()
+        unchanged.write_bytes(b"x" * info.st_size)
+        os.utime(unchanged, ns=(info.st_atime_ns, info.st_mtime_ns))
+    elif damage == "unreadable":
+        original = patch.sha256_file
+
+        def read(path):
+            if path == unchanged:
+                raise PermissionError("busy")
+            return original(path)
+
+        monkeypatch.setattr(patch, "sha256_file", read)
+    else:
+        original_apply = runner._apply_hops
+
+        def apply(*args, **kwargs):
+            result = original_apply(*args, **kwargs)
+            stage = kwargs["stage_dir"]
+            if damage == "staged":
+                (stage / "Updater.exe").write_bytes(b"tampered")
+            elif damage == "missing":
+                (stage / "Updater.exe").unlink()
+            else:
+                (stage / "unexpected.exe").write_bytes(b"extra")
+            return result
+
+        monkeypatch.setattr(runner, "_apply_hops", apply)
+
+    monkeypatch.setattr(runner, "preflight_targets", lambda *_: pytest.fail("preflight before verification"))
+    rc, messages = _run_logged(_args(install_dir, base), _stub(parsed, base), tmp_path / "work")
+    assert rc == runner.RC_V2_VERIFY
+    assert 100 not in _percents(messages, "[v2] 校验文件")
+    assert not any(m.startswith("[v2] 写入新文件") for m in messages)
+    assert (install_dir / "Updater.exe").read_bytes() == (old_app / "Updater.exe").read_bytes()
+    assert not (install_dir / "_internal/krok_helper/new.py").exists()
 
 
 def test_reused_delta_pack_still_completes_download_progress(release, tmp_path, monkeypatch):

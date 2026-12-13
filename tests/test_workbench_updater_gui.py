@@ -193,6 +193,53 @@ def test_standalone_updater_uses_its_own_catalog_for_controls_and_logs(qapp, tmp
         qapp.setFont(original_font)
 
 
+@pytest.mark.parametrize(("locale", "applying", "checking"), [
+    ("zh_CN", "正在应用补丁…", "正在校验文件（1854/3708）"),
+    ("en_US", "Applying patches…", "Verifying files (1854/3708)"),
+    ("ja_JP", "パッチを適用しています…", "ファイルを検証しています（1854/3708）"),
+])
+def test_v2_progress_updates_ring_and_status(qapp, tmp_path, locale, applying, checking):
+    from PyQt6.QtCore import QTranslator
+    from krok_helper.updater_v2 import patch, runner
+
+    workbench_updater._enable_gui()
+    from updater_app import gui
+
+    original_font = qapp.font()
+    translator = gui._load_translator(qapp, str(tmp_path), locale)
+    window = gui._UpdaterWindow("v5.0")
+    try:
+        window.show()
+        bridge = gui._SignalBridge(window)
+        bridge.log_signal.connect(window.append_log)
+        handler = gui._SignalLogHandler(bridge)
+
+        def emit(template, *args):
+            handler.emit(logging.LogRecord("updater", logging.INFO, "", 0, template, args, None))
+
+        emit(runner.DOWNLOAD_PROGRESS, 100, 4.2, 4.2)
+        assert window._status.text() == gui._tr("正在下载…")
+        emit(runner.APPLY_PROGRESS, 100)
+        assert window._status.text() == applying
+        emit(patch.VERIFY_PROGRESS, 0, 0, 3708)
+        assert window._ring.value() == 0 and "0/3708" in window._status.text()
+        emit(patch.VERIFY_PROGRESS, 50, 1854, 3708)
+        assert window._status.text() == checking and window._ring.value() == 50
+        assert "1854/3708" in window._log.toPlainText()
+        assert window._status.fontMetrics().horizontalAdvance(checking) <= window._status.width()
+        emit(patch.VERIFY_PROGRESS, 100, 3708, 3708)
+        assert window._ring.value() == 100
+        emit(runner.INSTALL_STARTED, 26, 0)
+        assert window._status.text() == gui._tr("正在写入文件…")
+    finally:
+        window._running = False
+        window.close()
+        for child in translator.findChildren(QTranslator):
+            qapp.removeTranslator(child)
+        qapp.removeTranslator(translator)
+        qapp.setFont(original_font)
+
+
 def test_workbench_registers_sug_gui_import_alias() -> None:
     previous = sys.modules.pop("gui", None)
     try:
