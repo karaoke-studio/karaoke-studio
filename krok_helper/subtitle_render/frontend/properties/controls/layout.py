@@ -88,6 +88,13 @@ def compact_property_control(widget: QWidget) -> None:
     widget.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
 
 
+def style_property_section(frame: QFrame) -> None:
+    """Bind the card and its detached header host to the same theme rules."""
+    themed_container(frame, lambda selector, p: _card_qss(
+        f"QFrame#SubtitlePropertySection{selector}", p, header=True,
+    ))
+
+
 def property_section(
     title: str,
     *,
@@ -96,9 +103,7 @@ def property_section(
 ) -> tuple[CollapsibleSection, QVBoxLayout]:
     """Build one styled, titled and optionally switchable property card."""
     section = CollapsibleSection(title, parent, switch=switch)
-    themed_container(section, lambda selector, p: _card_qss(
-        f"QFrame#SubtitlePropertySection{selector}", p, header=True,
-    ))
+    style_property_section(section)
     return section, section.content_layout
 
 

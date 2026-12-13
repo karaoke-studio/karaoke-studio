@@ -225,6 +225,33 @@ def test_vertical_browsing_and_wide_narrow_wide_reflow(qtbot, effects_panel):
     assert panel.subtitle_style == before and len(writes) == 0
 
 
+def test_effects_header_tracks_theme_while_docked(qapp, effects_panel):
+    """标题吸顶、原地切换主题和滚回卡片时，背景与文字都应跟随当前主题。"""
+    from krok_helper.theme_workbench import ThemeMode, theme
+
+    _, page, _, _, cards = effects_panel
+    card = cards[CARD_TITLES[0]]
+    row = card.header.parentWidget()
+    scroll = page.verticalScrollBar()
+    original = theme.mode
+    try:
+        for mode, docked in (
+            (ThemeMode.DARK, False), (ThemeMode.DARK, True),
+            (ThemeMode.LIGHT, True), (ThemeMode.DARK, True), (ThemeMode.DARK, False),
+        ):
+            theme.mode = mode
+            scroll.setValue(3 * row.height() if docked else 0)
+            qapp.processEvents()
+            assert (row.parentWidget() is not card) == docked
+            # 标题左侧的内边距只绘制背景，避开箭头和文字。
+            image = row.grab().toImage()
+            dark = mode == ThemeMode.DARK
+            assert (image.pixelColor(3, image.height() // 2).lightness() < 128) == dark
+            assert (card.header.palette().buttonText().color().lightness() > 128) == dark
+    finally:
+        theme.mode = original
+
+
 def test_docking_keeps_preview_action_and_other_pages_accessible(qtbot, effects_panel):
     """宽窄面板都从主导航下方直接显示卡片，预览按钮与其他属性页可正常访问。"""
     panel, page, bar, tabs, cards = effects_panel

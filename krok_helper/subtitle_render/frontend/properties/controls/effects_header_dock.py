@@ -3,6 +3,7 @@
 from PyQt6.QtCore import QMargins, QPoint, Qt
 from PyQt6.QtWidgets import QApplication, QFrame, QScrollArea, QWIDGETSIZE_MAX
 
+from .layout import style_property_section
 from .widgets import CollapsibleSection
 
 
@@ -18,6 +19,8 @@ class EffectsHeaderDock:
         self.adjusting = False
         self._host = QFrame(scroll)
         self._host.setObjectName("SubtitlePropertySection")
+        # 深色选择器取决于容器自己的主题属性，复制卡片的样式表会丢失该状态。
+        style_property_section(self._host)
         self._host.hide()
 
     @staticmethod
@@ -98,9 +101,6 @@ class EffectsHeaderDock:
                     focus.setFocus(Qt.FocusReason.OtherFocusReason)
             width = self._header_width(active)
             if pinned is not None:
-                # 复用卡片样式，保证吸顶前后的字体、主题和标题高亮一致。
-                if self._host.styleSheet() != pinned.styleSheet():
-                    self._host.setStyleSheet(pinned.styleSheet())
                 viewport = scroll.viewport().geometry()
                 x = pinned.mapTo(scroll, QPoint()).x()
                 contents = pinned.contentsRect()
