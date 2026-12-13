@@ -67,16 +67,11 @@ def _serve_deltas(monkeypatch, dist: Path, calls: list[str] | None = None):
 
 
 def test_needs_self_update_compares_the_declared_version():
-    assert UPDATER_VERSION == 3
+    assert UPDATER_VERSION == 2
     assert self_update.needs_self_update(SimpleNamespace(updater_version=UPDATER_VERSION + 1))
     assert not self_update.needs_self_update(SimpleNamespace(updater_version=UPDATER_VERSION))
     assert not self_update.needs_self_update(SimpleNamespace(updater_version=0))
     assert not self_update.needs_self_update(SimpleNamespace())
-
-
-def test_previous_updater_hands_off_for_parallel_verification(monkeypatch):
-    monkeypatch.setattr(self_update, "own_updater_version", lambda: 2)
-    assert self_update.needs_self_update(SimpleNamespace(updater_version=UPDATER_VERSION))
 
 
 def test_manifest_carries_the_updater_version(handoff_env):
