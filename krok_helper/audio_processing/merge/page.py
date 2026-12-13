@@ -712,6 +712,7 @@ class MergePage(QWidget):
         self._cancel_requested = False
         self._merge_process: subprocess.Popen | None = None
         self._merge_after_analysis = False
+        self._analysis_result: list | None = None
         self._last_output: Path | None = None
         self._preview_path: Path | None = None
         self._player = None
@@ -1363,6 +1364,7 @@ class MergePage(QWidget):
         try:
             ffmpeg_dir = self._host.resolve_ffmpeg_dir()
         except ProcessingError as exc:
+            self._merge_after_analysis = False
             show_fluent_error(self.window(), localized_processing_message(exc))
             return
         threshold_db = self._threshold_row.value()
@@ -1411,17 +1413,25 @@ class MergePage(QWidget):
 
         task = BackgroundTask(runner)
         task.log_message.connect(self._append_log)
-        task.task_succeeded.connect(self._on_analysis_succeeded)
+        task.task_succeeded.connect(self._record_analysis_result)
         task.task_failed.connect(self._on_analysis_failed)
         self.merge_analysis_task = self._register_task("merge_analysis_task", task)
         task.start()
 
-    def _on_analysis_succeeded(self, failures: object) -> None:
+    def _record_analysis_result(self, failures: object) -> None:
+        # task_succeeded is emitted inside run(). Starting the next job here
+        # can still hit the busy guard. Consume this result on finished.
+        self._analysis_result = list(failures or [])
+
+    def _on_analysis_succeeded(self, failed: list) -> None:
         self._set_busy(False, "素材分析完成")
-        self._mark_preview_dirty()
+        if self._merge_after_analysis:
+            # Rebuilding a playing preview here would take the export slot.
+            self._preview_dirty = True
+        else:
+            self._mark_preview_dirty()
         self._rebuild_clip_rows()
         self._refresh_selected_clip()
-        failed = list(failures or [])
         if failed:
             self._append_log(tr("Merge", "有 {count} 条素材分析失败，已保留原样，可移除后重试。").format(count=len(failed)))
             show_fluent_error(self, tr("Merge", "以下素材分析失败：\n{files}").format(files="\n".join(failed)))
@@ -1430,7 +1440,8 @@ class MergePage(QWidget):
             if failed:
                 bind_text(self._status_label.setText, "Merge", "有素材分析失败，已取消自动合成")
                 return
-            self._start_export()
+            if not self._cancel_requested:
+                self._start_export()
 
     def _on_analysis_failed(self, message: str) -> None:
         self._merge_after_analysis = False
@@ -1766,19 +1777,28 @@ class MergePage(QWidget):
 
     def _register_task(self, slot: str, task: BackgroundTask) -> BackgroundTask:
         setattr(self, slot, task)
-        task.finished.connect(lambda slot=slot, task=task: self._forget_task(slot, task))
+        self._update_action_state()
+        task.finished.connect(self._on_task_finished)
         return self._host.track_background_task(task)
 
-    def _forget_task(self, slot: str, task: BackgroundTask) -> None:
-        if getattr(self, slot, None) is task:
-            setattr(self, slot, None)
+    def _on_task_finished(self) -> None:
+        task = self.sender()
+        if task is self.merge_analysis_task:
+            self.merge_analysis_task = None
+            if self._analysis_result is not None:
+                failed, self._analysis_result = self._analysis_result, None
+                self._on_analysis_succeeded(failed)
+        elif task is self.merge_export_task:
+            self.merge_export_task = None
+        self._update_action_state()
 
     def running_tasks(self) -> list[BackgroundTask]:
         tasks = (self.merge_analysis_task, self.merge_export_task)
         return [t for t in tasks if t is not None and t.isRunning()]
 
     def is_busy(self) -> bool:
-        return bool(self.running_tasks())
+        # Include queued completion callbacks between analysis and export.
+        return self.merge_analysis_task is not None or self.merge_export_task is not None
 
     def reset_workflow_state(self) -> None:
         """Clear the arrangement and temporary preview, preserving export preferences."""

@@ -349,6 +349,43 @@ class TestMergePageBasics:
         assert page._clips[1].trim_start == pytest.approx(0.5)
         assert exports and exports[0] == ("a.wav", "b.wav")
 
+    @pytest.mark.parametrize("cancel", [False, True])
+    def test_auto_merge_waits_for_analysis_thread_exit(self, page, tmp_path, monkeypatch, cancel):
+        from threading import Event
+
+        monkeypatch.setattr(merge_page_module, "analyze_clip", lambda *a, **k: _analysis())
+        page._on_files_dropped([str(_fake_wav(tmp_path, "song.wav"))])
+        _wait_for_idle(page)
+        page._clips[0].reset_to_full()
+        release = Event()
+        original = merge_page_module.BackgroundTask.run
+
+        def delayed_exit(task):
+            original(task)
+            release.wait(5)
+
+        exports = []
+        monkeypatch.setattr(merge_page_module.BackgroundTask, "run", delayed_exit)
+        monkeypatch.setattr(page, "_player_playback_active", lambda: True)
+        monkeypatch.setattr(page, "_start_export", lambda *, preview=False: exports.append((preview, page.is_busy())))
+        page._on_merge_clicked()
+        try:
+            for _ in range(100):
+                QTest.qWait(10)
+                if page._analysis_result is not None:
+                    break
+            assert page._analysis_result == []
+            assert page.is_busy() and not exports
+            page._on_merge_clicked()
+            if cancel:
+                page._on_stop_clicked()
+        finally:
+            release.set()
+            _wait_for_idle(page)
+        assert exports == ([] if cancel else [(False, False)])
+        assert not page._merge_after_analysis
+        assert not page.is_busy()
+
     def test_output_card_title_and_button(self, page: MergePage) -> None:
         from qfluentwidgets import PrimaryPushButton
 
