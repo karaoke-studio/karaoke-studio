@@ -38,7 +38,15 @@ class _FallbackPalette:
     preview_selection_text: str = "#111827"
     table_row_hover: str = "#F8FAFC"
     title_text: str = "#1f2937"
-    accent_primary: str = "#FF5A6F"
+    accent_primary: str = "#CF3357"
+    accent_hover: str = "#C32C4F"
+    accent_pressed: str = "#A92344"
+    on_accent: str = "#FFFFFF"
+    accent_subtle_bg: str = "#FFF1F2"
+    result_accent_text: str = "#B52F50"
+    workflow_bar_brush: str = "#F7F8FB"
+    error_text: str = "#B32637"
+    error_bg: str = "#FDEBEE"
     accent_badge_text: str = "#FF5A6F"
     secondary_button_bg: str = "#FFFFFF"
     secondary_button_border: str = "#D7DEE9"
@@ -142,6 +150,7 @@ def control_qss(scope: str = "", *, colors=None) -> str:
             background: {p.secondary_button_bg};
             color: {p.secondary_button_text};
             border: 1px solid {p.secondary_button_border};
+            {p.raised_edge_qss}
             border-radius: 6px;
             padding: 0 12px;
             font-size: 9.5pt;
@@ -150,8 +159,12 @@ def control_qss(scope: str = "", *, colors=None) -> str:
             background: {p.secondary_button_hover_bg};
             border-color: {p.secondary_button_hover_border};
         }}
+        {prefix}QPushButton:focus {{
+            border-color: {p.input_border_focus};
+        }}
         {prefix}QPushButton:pressed {{
             background: {p.secondary_button_pressed_bg};
+            {p.inset_edge_qss}
         }}
         {prefix}QPushButton:disabled {{
             color: {p.text_disabled};

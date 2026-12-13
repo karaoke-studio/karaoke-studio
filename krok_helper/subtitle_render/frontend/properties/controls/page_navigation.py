@@ -4,7 +4,7 @@ from PyQt6.QtCore import (
     QAbstractAnimation, QEasingCurve, QEvent, QPropertyAnimation, QRectF, QSize,
     Qt, QVariantAnimation,
 )
-from PyQt6.QtGui import QColor, QPainter, QPainterPath, QPen
+from PyQt6.QtGui import QColor, QLinearGradient, QPainter, QPainterPath, QPen
 from PyQt6.QtWidgets import QAbstractButton, QFrame, QScrollArea, QSizePolicy, QWidget
 from qfluentwidgets import SegmentedWidget
 from qfluentwidgets.components.navigation.segmented_widget import SegmentedItem
@@ -123,21 +123,28 @@ class _PropertyNavigationItem(SegmentedItem):
     def paintEvent(self, event):  # noqa: N802
         p = palette()
         selected = self.isSelected
-        background = p.accent_primary if selected else p.secondary_button_hover_bg
-        if self.isDown():
-            background = p.accent_pressed if selected else p.secondary_button_pressed_bg
-        elif self.underMouse():
-            background = p.accent_hover if selected else p.secondary_button_pressed_bg
-        foreground = "#FFFFFF" if selected else p.text_primary
+        foreground = p.on_accent if selected else p.text_primary
         painter = QPainter(self)
         if not self.isEnabled():
             painter.setOpacity(.45)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        bounds = QRectF(self.rect()).adjusted(1, 1, -1, -1)
         painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(QColor(background))
-        painter.drawRoundedRect(QRectF(self.rect()).adjusted(1, 1, -1, -1), 7, 7)
+        if selected:
+            base = QColor(
+                p.accent_pressed if self.isDown() else
+                p.accent_hover if self.underMouse() else p.accent_primary
+            )
+            surface = QLinearGradient(bounds.topLeft(), bounds.bottomLeft())
+            surface.setColorAt(0, base.darker(108) if self.isDown() else base.lighter(108))
+            surface.setColorAt(.4, base)
+            painter.setBrush(surface)
+            painter.drawRoundedRect(bounds, 7, 7)
+        elif self.isDown() or self.underMouse():
+            painter.setBrush(QColor(p.secondary_button_pressed_bg if self.isDown() else p.card_bg))
+            painter.drawRoundedRect(bounds, 7, 7)
         if self.hasFocus():
-            painter.setPen(QPen(QColor(p.input_border_focus), 1.5))
+            painter.setPen(QPen(QColor(p.on_accent if selected else p.input_border_focus), 1.5))
             painter.setBrush(Qt.BrushStyle.NoBrush)
             painter.drawRoundedRect(QRectF(self.rect()).adjusted(2, 2, -2, -2), 6, 6)
         font = self.font()
@@ -188,8 +195,8 @@ class PropertyPageNavigation(SegmentedWidget):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         p = palette()
-        painter.setPen(QPen(QColor(p.card_border), 1))
-        painter.setBrush(QColor(p.card_bg))
+        painter.setPen(QPen(QColor(p.input_border), 1))
+        painter.setBrush(QColor(p.input_bg))
         painter.drawRoundedRect(QRectF(self.rect()).adjusted(.5, .5, -.5, -.5), 10, 10)
 
     def refresh_caption_widths(self):

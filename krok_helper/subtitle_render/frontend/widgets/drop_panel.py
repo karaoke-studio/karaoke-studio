@@ -18,7 +18,7 @@ from pathlib import Path
 from typing import Iterable, Optional
 
 from PyQt6.QtCore import QCoreApplication, QEvent, Qt, pyqtSignal as Signal
-from PyQt6.QtGui import QFont
+from PyQt6.QtGui import QColor, QPainter
 from PyQt6.QtWidgets import (
     QFrame,
     QHBoxLayout,
@@ -29,11 +29,30 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
-from krok_helper.subtitle_render.frontend.widgets.theme import palette, themed, themed_container
-
+from qfluentwidgets import FluentIcon
 
 from krok_helper.localization import refresh_bound_text
+from krok_helper.subtitle_render.frontend.widgets.theme import palette, themed, themed_container
 from .text import caption
+
+
+class _DropIcon(QWidget):
+    """Draw the same vector glyph at every scale without loading an emoji font."""
+
+    def __init__(self, icon: FluentIcon, parent: QWidget):
+        super().__init__(parent)
+        self._icon = icon
+        self.setFixedSize(60, 60)
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+
+    def paintEvent(self, event) -> None:  # noqa: N802
+        p = palette()
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.setPen(QColor(p.input_border))
+        painter.setBrush(QColor(p.accent_subtle_bg))
+        painter.drawRoundedRect(self.rect().adjusted(1, 1, -1, -1), 16, 16)
+        self._icon.render(painter, self.rect().adjusted(16, 16, -16, -16), fill=p.result_accent_text)
 
 
 class DropPanel(QFrame):
@@ -51,7 +70,7 @@ class DropPanel(QFrame):
         extensions: Iterable[str],
         empty_title: str,
         empty_hint: str,
-        empty_icon: str = "",
+        empty_icon: Optional[FluentIcon] = None,
         parent: Optional[QWidget] = None,
     ) -> None:
         super().__init__(parent)
@@ -78,20 +97,7 @@ class DropPanel(QFrame):
         empty_layout.addStretch(1)
 
         if empty_icon:
-            # 圆形浅色徽章托住图标，空态视觉重心更聚焦
-            self._icon_label = QLabel(empty_icon, self._empty_page)
-            self._icon_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-            self._icon_label.setFixedSize(72, 72)
-            icon_font = QFont("Segoe UI Emoji", 26)
-            self._icon_label.setFont(icon_font)
-            self._icon_label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
-            themed(
-                self._icon_label,
-                lambda: (
-                    f"background: {palette().preview_selection_bg}; "
-                    "border-radius: 36px;"
-                ),
-            )
+            self._icon_label = _DropIcon(empty_icon, self._empty_page)
             empty_layout.addWidget(
                 self._icon_label, 0, Qt.AlignmentFlag.AlignHCenter
             )
@@ -126,7 +132,7 @@ class DropPanel(QFrame):
         self._empty_actions.setSpacing(6)
         self._empty_actions.setAlignment(Qt.AlignmentFlag.AlignHCenter)
         empty_layout.addLayout(self._empty_actions)
-        empty_layout.addStretch(2)
+        empty_layout.addStretch(1)
 
         # 第 1 页：真实内容（由子类 / 调用方塞进来）
         self._content_page = QWidget(self._stack)
@@ -168,11 +174,12 @@ class DropPanel(QFrame):
         themed(
             button,
             lambda: (
-                f"QPushButton {{ color: {palette().text_secondary}; "
-                f"background: {palette().input_bg}; border: 1px solid {palette().input_border}; "
-                "border-radius: 5px; padding: 4px 9px; } "
-                f"QPushButton:hover {{ background: {palette().input_hover_bg}; "
-                f"border-color: {palette().input_border_focus}; }}"
+                f"QPushButton {{ color: {palette().secondary_button_text}; "
+                f"background: {palette().secondary_button_bg}; border: 1px solid {palette().input_border}; "
+                f"{palette().raised_edge_qss} border-radius: 7px; padding: 6px 12px; }} "
+                f"QPushButton:hover, QPushButton:focus {{ background: {palette().accent_subtle_bg}; "
+                f"border-color: {palette().input_border_focus}; color: {palette().result_accent_text}; }} "
+                f"QPushButton:pressed {{ background: {palette().preview_selection_bg}; {palette().inset_edge_qss} }}"
             ),
         )
         self._empty_actions.addWidget(button)
@@ -287,11 +294,11 @@ class DropPanel(QFrame):
         if state == "accept":
             return p.accent_primary, 2, "dashed", p.table_row_hover, 8
         if state == "reject":
-            return "#E53935", 2, "dashed", p.card_bg, 8
+            return p.error_text, 2, "dashed", p.error_bg, 8
         if state == "hover":
             return p.input_border_focus, 1, "dashed", p.input_hover_bg, 8
         if state == "empty":
-            return p.input_border, 1, "dashed", p.card_bg, 8
+            return p.input_border_hover, 1, "dashed", p.card_bg, 10
         return p.card_border, 1, "solid", p.card_bg, 8
 
     def _panel_qss(self, selector: str, p) -> str:

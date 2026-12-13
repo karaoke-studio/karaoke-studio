@@ -783,6 +783,15 @@ class _WheelFocusedSpinBox(WheelFocusedSpinBox):
         super().__init__(parent, commit_delay_ms=EDIT_COMMIT_DEBOUNCE_MS)
 
 
+class _CharacterSpacingSpinBox(_WheelFocusedSpinBox):
+    """Give both spacing inputs equal room while allowing a narrow board to shrink."""
+
+    def sizeHint(self) -> QSize:  # noqa: N802
+        hint = super().sizeHint()
+        hint.setWidth(120)
+        return hint
+
+
 class _LineOffsetSpinBox(_WheelFocusedSpinBox):
     """Reserve room for a signed value and its unit in the compact row editor."""
 
@@ -878,7 +887,7 @@ class _TitleTagDialog(QDialog):
                 f"color: {palette().text_primary}; font-size: 10pt; }}"
                 f"QListWidget::item {{ padding: 6px 8px; }}"
                 f"QListWidget::item:selected {{ background: {palette().accent_primary}; "
-                f"color: #FFFFFF; }}"
+                f"color: {palette().on_accent}; }}"
             ),
         )
         for name, value in tags:
@@ -1209,8 +1218,9 @@ class PropertyPanel(QWidget):
             lambda selector, p: f"""
                 #PropertyPanel{selector} {{ background: {p.panel_bg}; }}
                 #PropertyPanel{selector} #PropertyPanelStack {{
-                    border: 1px solid {p.card_border};
-                    border-radius: 6px;
+                    border: 1px solid {p.input_border};
+                    {p.inset_edge_qss}
+                    border-radius: 8px;
                     background: {p.shell_bg};
                 }}
             """,
@@ -2865,11 +2875,10 @@ class PropertyPanel(QWidget):
         fields_layout.setSpacing(8)
 
         self._letter_spacing_spin = _spin(
-            -_LAYOUT_SIZE_MAX_PX, _LAYOUT_SIZE_MAX_PX, suffix=" px"
+            -_LAYOUT_SIZE_MAX_PX, _LAYOUT_SIZE_MAX_PX, suffix=" px", cls=_CharacterSpacingSpinBox
         )
-        self._letter_spacing_spin.setFixedWidth(120)
         self._letter_spacing_spin.setSizePolicy(
-            QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed
+            QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed
         )
         bind(self._letter_spacing_spin.setToolTip,
             "同一行内相邻字形之间的额外间距（N3 字間），可为负让文字收紧；"
@@ -2880,10 +2889,9 @@ class PropertyPanel(QWidget):
         )
         fields_layout.addWidget(_field("字间距", self._letter_spacing_spin))
 
-        self._space_width_spin = _spin(10, 100, suffix=" %")
-        self._space_width_spin.setFixedWidth(120)
+        self._space_width_spin = _spin(10, 100, suffix=" %", cls=_CharacterSpacingSpinBox)
         self._space_width_spin.setSizePolicy(
-            QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed
+            QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed
         )
         bind(self._space_width_spin.setToolTip,
             "半角空格的渲染宽度相对原字体的百分比；日文歌词里的英文词间距用它微调。"

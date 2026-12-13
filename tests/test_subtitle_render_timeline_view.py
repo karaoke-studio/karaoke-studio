@@ -334,6 +334,44 @@ def test_cached_timeline_labels_follow_widget_font_and_display_scale(qapp, monke
     assert widget._lanes_pixmap.width() == round(widget.width() * 1.5)
 
 
+def test_playhead_reuses_static_tracks_and_only_invalidates_changed_strips(qapp, monkeypatch):
+    from krok_helper.subtitle_render.frontend.editor import timeline_view
+
+    view = TrackTimelineView()
+    view.resize(960, 190)
+    view.set_tracks([("Main", _make_track())])
+    view.set_duration(30000)
+    view.grab()
+    cached = view._lanes_pixmap.cacheKey()
+    updates = []
+    scans = []
+    original = timeline_view._lanes_end_ms
+
+    def counted(lanes):
+        scans.append(len(lanes))
+        return original(lanes)
+
+    monkeypatch.setattr(timeline_view, "_lanes_end_ms", counted)
+    monkeypatch.setattr(view, "update", lambda *args: updates.append(args))
+    view.set_time(3200)
+    assert len(updates) == 2
+    for (left, _, width, _), ms in zip(updates, (0, 3200)):
+        x = view._x_for_ms(ms)
+        assert left <= x - 5 and left + width >= x + 5
+        assert width < view.width() / 10
+    view.grab()
+    assert view._lanes_pixmap.cacheKey() == cached
+    assert not scans
+    view.set_time(19000)
+    assert updates[-1] == ()
+    view.grab()
+    assert view._lanes_pixmap.cacheKey() != cached
+    view.set_tracks([])
+    view.set_duration(0)
+    assert view._timeline_duration_ms() == 1
+    assert scans == [0]
+
+
 def test_timeline_accepts_focus_for_host_shortcuts(qapp) -> None:
     widget = TrackTimelineView()
     assert widget.focusPolicy() == Qt.FocusPolicy.StrongFocus

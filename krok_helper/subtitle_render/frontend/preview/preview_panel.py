@@ -9,6 +9,7 @@ from typing import Callable, Optional
 from PyQt6.QtCore import pyqtSignal as Signal
 from PyQt6.QtGui import QImage
 from PyQt6.QtWidgets import QWidget
+from qfluentwidgets import FluentIcon as FIF
 
 from krok_helper.subtitle_render.domain.background import BackgroundSource
 from krok_helper.subtitle_render.domain.models import Style
@@ -34,7 +35,7 @@ class PreviewPanel(DropPanel):
             },
             empty_title="拖入背景素材",
             empty_hint="拖入视频、静态图片、Yurika 工程（.yurika）\n或 N3 项目（.n3proj），也可用下方按钮选择图片序列 / 纯色\n\n（仅加载字幕也可直接预览）",
-            empty_icon="🎬",
+            empty_icon=FIF.MOVIE,
             parent=parent,
         )
         # 延迟 import：QGraphicsVideoItem 依赖 QtMultimediaWidgets。

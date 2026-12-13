@@ -117,6 +117,11 @@ def plain_property_card(parent: Optional[QWidget] = None) -> tuple[QFrame, QVBox
 
 def _card_qss(scope: str, p, *, header: bool) -> str:
     header_qss = f"""
+        {scope} QWidget#SubtitlePropertySectionHeaderRow {{
+            background: {p.workflow_bar_brush};
+            border-top-left-radius: 7px;
+            border-top-right-radius: 7px;
+        }}
         {scope} QToolButton#SubtitlePropertySectionHeader {{
             color: {p.title_text};
             border: 0;
@@ -127,7 +132,7 @@ def _card_qss(scope: str, p, *, header: bool) -> str:
         }}
         {scope} QToolButton#SubtitlePropertySectionHeader:hover,
         {scope} QToolButton#SubtitlePropertySectionHeader[cardLocated="true"] {{
-            color: {p.accent_primary};
+            color: {p.result_accent_text};
         }}
     """ if header else ""
     return f"""
@@ -588,7 +593,7 @@ class _GlyphToggleButton(QToolButton):
         if self.isChecked():
             bg = QColor(p.accent_primary)
             border = QColor(p.accent_primary)
-            fg = QColor("#FFFFFF")
+            fg = QColor(p.on_accent)
         elif self.underMouse():
             bg = QColor(p.secondary_button_hover_bg)
             border = QColor(p.secondary_button_hover_border)

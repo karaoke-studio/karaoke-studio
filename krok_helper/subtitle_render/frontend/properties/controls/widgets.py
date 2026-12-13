@@ -55,7 +55,11 @@ class ToggleSwitch(QAbstractButton):
             checked = self.isChecked()
             track = QColor(p.accent_primary if checked else p.input_border)
             if not self.isEnabled():
-                track.setAlpha(90)
+                painter.setOpacity(.5)
+            elif self.isDown():
+                track = QColor(p.accent_pressed if checked else p.input_border_hover)
+            elif self.underMouse():
+                track = QColor(p.accent_hover if checked else p.input_border_hover)
             radius = self.height() / 2
             painter.setPen(Qt.PenStyle.NoPen)
             painter.setBrush(track)
@@ -64,7 +68,7 @@ class ToggleSwitch(QAbstractButton):
             )
             knob = self.height() - 6
             x = self.width() - knob - 3 if checked else 3
-            painter.setBrush(QColor("#FFFFFF"))
+            painter.setBrush(QColor(p.on_accent if checked else p.text_secondary))
             painter.drawEllipse(QRectF(x, 3, knob, knob))
         finally:
             painter.end()
@@ -223,7 +227,7 @@ class PillSelector(QWidget):
                 }}
                 QPushButton#ColorPillCell:checked {{
                     background: {palette().accent_primary};
-                    color: #FFFFFF;
+                    color: {palette().on_accent};
                     border-color: {palette().accent_primary};
                     font-weight: 600;
                 }}

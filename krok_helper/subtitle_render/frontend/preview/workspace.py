@@ -10,6 +10,7 @@ from typing import Mapping, Optional
 from PyQt6.QtCore import QSize, Qt, pyqtSignal as Signal
 from PyQt6.QtWidgets import QSplitter, QVBoxLayout, QWidget
 from qfluentwidgets import (
+    FluentIcon as FIF,
     PushButton as FluentPushButton,
     ToolButton as FluentToolButton,
 )
@@ -108,7 +109,7 @@ class PreviewWorkspaceView(QWidget):
                 "拖入视频、静态图片、Yurika 工程（.yurika）或 N3 项目（.n3proj）；"
                 "图片序列与纯色请用下方按钮，也可在「背景/音频」卡片中选择"
             ),
-            empty_icon="🎬",
+            empty_icon=FIF.MOVIE,
         )
         # 属性卡片的最小宽度集合：角色页约 464、背景 434、布局双列约 425，
         # 导航行约 444。Panel 自身保留 320 供独立嵌入使用，但工作区里的

@@ -6,6 +6,7 @@ import os
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import pytest
+from PyQt6.QtCore import QSize
 from PyQt6.QtGui import QColor
 from PyQt6.QtWidgets import QApplication, QWidget
 
@@ -81,6 +82,44 @@ def test_page_markers_layout_column_and_boundary_drag_mapping(qapp):
     assert {1, 2, 3} <= selected
     panel.deleteLater()
     qapp.processEvents()
+
+
+@pytest.mark.parametrize("explicit_plan", [False, True])
+def test_lyrics_group_tint_follows_computed_pages(qapp, explicit_plan):
+    track = _track()
+    if not explicit_plan:
+        track.page_plan = None
+    panel = LyricsPanel()
+    panel.set_style(Style())
+    panel.set_track(track)
+    tinted = [i for i in range(panel.table_widget.rowCount()) if panel._group_bg_for_row(i) is not None]
+    assert tinted == ([5, 6] if explicit_plan else [2, 3])
+    panel.deleteLater()
+
+
+def test_lyrics_header_follows_live_theme_without_replacing_rows(qapp):
+    from krok_helper.theme_workbench import ThemeMode, theme
+
+    panel = LyricsPanel()
+    panel.set_track(_track())
+    panel.resize(660, 420)
+    panel.show()
+    table = panel.table_widget
+    table.selectRow(2)
+    item = table.item(2, COL_CONTENT)
+    original = theme.mode
+    try:
+        for mode in (ThemeMode.LIGHT, ThemeMode.DARK, ThemeMode.LIGHT):
+            theme.mode = mode
+            qapp.processEvents()
+            image = table.horizontalHeader().grab().toImage()
+            assert (image.pixelColor(5, 5).lightness() < 128) == (mode == ThemeMode.DARK)
+            assert table.item(2, COL_CONTENT) is item
+            assert item.isSelected()
+    finally:
+        theme.mode = original
+        panel.close()
+        panel.deleteLater()
 
 
 def test_boundary_drag_mapping_allows_adjacent_sections(qapp):
@@ -160,6 +199,11 @@ def test_render_only_style_change_skips_full_table_refresh(qapp):
     qapp.processEvents()
 
 
+def _swatch_image(icon):
+    # The sample points below are in a 24x24 image, even on a scaled desktop.
+    return icon.pixmap(QSize(24, 24), 1.0).toImage()
+
+
 def test_swatch_flush_updates_role_column_only(qapp):
     """色点停手刷新是窄刷新：只重画角色列图标，其余列一律不碰。"""
     from PyQt6.QtCore import QPoint
@@ -183,7 +227,7 @@ def test_swatch_flush_updates_role_column_only(qapp):
     role_item = panel.table_widget.item(lyric_row, COL_ROLE)
 
     def icon_center_color() -> QColor:
-        image = role_item.icon().pixmap(24, 24).toImage()
+        image = _swatch_image(role_item.icon())
         return image.pixelColor(QPoint(12, 12))
 
     before = icon_center_color()
@@ -203,7 +247,7 @@ def test_swatch_flush_updates_role_column_only(qapp):
         replace(style, base_color="#FF0000", stroke_color="#112233", line_alignments=["left", "left"])
     )
     assert icon_center_color().name().lower() == after.name().lower()
-    assert role_item.icon().pixmap(24, 24).toImage().pixelColor(4, 12) == QColor("#112233")
+    assert _swatch_image(role_item.icon()).pixelColor(4, 12) == QColor("#112233")
 
     panel.deleteLater()
     qapp.processEvents()
@@ -223,10 +267,10 @@ def test_gradient_swatch_refresh_invalidates_cached_icons_without_rebuilding_row
     role_item = panel.table_widget.item(2, COL_ROLE)
     content_item = panel.table_widget.item(2, COL_CONTENT)
     content_item.setText("sentinel")
-    first = role_item.icon().pixmap(24, 24).toImage()
+    first = _swatch_image(role_item.icon())
     second_role = KaraokeColorState(text=PaintFill(color="#112233"), stroke=PaintFill(color="#445566"))
     first_mixed = _mixed_swatch_icon([state, second_role])
-    mixed_image = first_mixed.pixmap(24, 24).toImage()
+    mixed_image = _swatch_image(first_mixed)
     assert mixed_image.pixelColor(4, 12) == QColor("#FFCC00")
     assert mixed_image.pixelColor(19, 12) == QColor("#445566")
     assert mixed_image.pixelColor(13, 12) == QColor("#112233")
@@ -235,7 +279,7 @@ def test_gradient_swatch_refresh_invalidates_cached_icons_without_rebuilding_row
     changed_state = replace(state, text=changed)
     panel.set_style(replace(style, karaoke_colors=KaraokeColors(before=changed_state)))
     panel._flush_swatch_refresh()
-    current = role_item.icon().pixmap(24, 24).toImage()
+    current = _swatch_image(role_item.icon())
     assert current.pixelColor(7, 12).green() > first.pixelColor(7, 12).green() + 100
     assert "#00FF00" in role_item.toolTip()
     assert panel.table_widget.item(2, COL_CONTENT) is content_item

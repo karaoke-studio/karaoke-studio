@@ -823,7 +823,12 @@ class _GroupBackgroundDelegate(QStyledItemDelegate):
             if color is not None:
                 painter.fillRect(opt.rect, color)
         if selected:
-            painter.fillRect(opt.rect, QColor(palette().preview_selection_bg))
+            p = palette()
+            painter.fillRect(opt.rect, QColor(p.preview_selection_bg))
+            if index.column() == COL_LANE:
+                marker = opt.rect.adjusted(0, 4, 0, -4)
+                marker.setWidth(3)
+                painter.fillRect(marker, QColor(p.accent_primary))
         # 角色 / 特效列把「色点图标 + 文本」整组水平居中。setTextAlignment
         # 只居中文字、图标仍钉在左缘，所以改为把绘制矩形收窄到内容理想宽
         # 后居中放置，再按默认左对齐绘制；空间不足时保持原样走省略号。
@@ -1509,7 +1514,7 @@ class LyricsPanel(DropPanel):
             extensions={".sug", ".lrc", ".kra", ".yurika", ".n3proj"},
             empty_title="拖入字幕文件",
             empty_hint="拖入 SUG、LRC 等字幕文件\nYurika 工程（.yurika）或 N3 项目（.n3proj）",
-            empty_icon="📝",
+            empty_icon=FIF.DOCUMENT,
             parent=parent,
         )
         # 色点只是配色的一个指示，不必跟住拖动配色时的每一个中间值。整表换色
@@ -1586,7 +1591,22 @@ class LyricsPanel(DropPanel):
         # 两级宽度策略：轨列按内容紧凑测量，角色 / 特效允许用户调整，内容列
         # Stretch 填满 viewport 剩余空间。这样拖宽角色 / 特效时由内容列吸收，
         # 不会把表格的绘制区域推到右侧属性面板下面。
-        hh = self._table.horizontalHeader()
+        # Retain the Python wrapper for Qt's built-in header. Otherwise its
+        # child theme listener can be collected while the C++ header lives on.
+        self._lyrics_header = hh = self._table.horizontalHeader()
+        themed(hh, lambda: f"""
+            QHeaderView::section:horizontal {{
+                background: {palette().workflow_bar_brush};
+                color: {palette().text_secondary};
+                border: 0;
+                border-right: 1px solid {palette().card_border};
+                border-bottom: 1px solid {palette().input_border};
+                font-weight: 600;
+                padding: 0 6px;
+                height: 36px;
+            }}
+            QHeaderView::section:horizontal:last {{ border-right: 0; }}
+        """)
         hh.setSectionResizeMode(COL_LANE, QHeaderView.ResizeMode.ResizeToContents)
         hh.setSectionResizeMode(COL_ROLE, QHeaderView.ResizeMode.Interactive)
         hh.setSectionResizeMode(COL_EFFECT, QHeaderView.ResizeMode.Interactive)
@@ -3028,15 +3048,15 @@ class LyricsPanel(DropPanel):
         if row < 0 or row >= len(self._row_meta):
             return None
         presentation = self._presentation_rows[row]
-        group = (
-            int(presentation.global_page_index)
-            if presentation.global_page_index is not None
-            else -1
-        )
-        if presentation.kind != "lyric" or group % 2 != 1:
+        # Imported files without an explicit page plan still have computed
+        # page groups. Use the same mapping as the lane column in both cases.
+        index = presentation.render_line_index
+        if presentation.kind != "lyric" or index is None or not 0 <= index < len(self._render_groups):
+            return None
+        if self._render_groups[index] % 2 == 0:
             return None
         color = QColor(palette().accent_primary)
-        color.setAlpha(38 if getattr(palette(), "is_dark", False) else 24)
+        color.setAlpha(24 if palette().is_dark else 16)
         return color
 
     def _refresh_presentation(

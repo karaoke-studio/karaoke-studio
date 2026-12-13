@@ -2044,14 +2044,22 @@ class SubtitleRenderWindow(QWidget):
     def _make_project_bar(self) -> QWidget:
         bar = QWidget()
         bar.setObjectName("SrProjectBar")
-        themed(bar, lambda: "#SrProjectBar { background: transparent; }")
+        bar.setAttribute(Qt.WidgetAttribute.WA_StyledBackground)
+        themed_container(bar, lambda selector, p: f"""
+            #SrProjectBar{selector} {{
+                margin: 0 24px;
+                background: {p.workflow_bar_brush};
+                border: 1px solid {p.card_border};
+                {p.raised_edge_qss}
+                border-radius: 10px;
+            }}
+        """)
         layout = QHBoxLayout(bar)
-        layout.setContentsMargins(24, 4, 24, 0)
+        layout.setContentsMargins(32, 6, 32, 6)
         layout.setSpacing(8)
 
         left = QWidget(bar)
         left.setObjectName("SrProjectBarLeft")
-        themed(left, lambda: "#SrProjectBarLeft { background: transparent; }")
         left_layout = QHBoxLayout(left)
         left_layout.setContentsMargins(0, 0, 0, 0)
         left_layout.setSpacing(8)
@@ -2096,7 +2104,7 @@ class SubtitleRenderWindow(QWidget):
         self._file_menu_btn.setMenu(menu)
         left_layout.addWidget(self._file_menu_btn)
 
-        self._background_menu_btn = DropDownPushButton("添加背景素材")
+        self._background_menu_btn = DropDownPushButton(FIF.MOVIE, "添加背景素材")
         bind_text(self._background_menu_btn.setText, "RenderWindow", "添加背景素材")
         self._background_menu_btn.setFixedHeight(30)
         background_menu = RoundMenu(parent=self._background_menu_btn)

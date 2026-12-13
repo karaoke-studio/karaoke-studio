@@ -365,6 +365,8 @@ class TrackTimelineView(QWidget):
         self.setMinimumHeight(120)
         self.setMouseTracking(True)
         self._lanes: tuple[Lane, ...] = ()
+        self._duration_lanes = self._lanes
+        self._lanes_end = 0
         self._track_names: list[str] = []
         self._track_refs: list[TimingTrack] = []
         """与 ``_lanes`` 对齐的 TimingTrack 引用，把手拖动直接写覆盖字段。"""
@@ -411,7 +413,7 @@ class TrackTimelineView(QWidget):
             self,
             lambda: (
                 f"#TrackTimelineView {{ background: {palette().panel_bg}; "
-                f"border: 1px solid {palette().card_border}; "
+                f"border: 1px solid {palette().card_border}; {palette().raised_edge_qss} "
                 f"border-radius: 8px; }}"
             ),
         )
@@ -605,11 +607,17 @@ class TrackTimelineView(QWidget):
         ms = max(int(ms), 0)
         if ms == self._time_ms:
             return
-        self._time_ms = ms
-        if self._follow_playhead(ms):
-            self.update()
+        previous, self._time_ms = self._time_ms, ms
+        if not self._lanes or self._follow_playhead(ms):
+            # _set_view already scheduled a full repaint when the viewport moved.
             return
-        self.update()
+        # Only the two playhead strips change within a stationary viewport.
+        # Include the 10px pointer and its antialiased edges at fractional DPI.
+        duration = self._timeline_duration_ms()
+        for position in (previous, ms):
+            x = self._x_for_ms(min(position, duration))
+            if self._plot_left() <= x <= self.width() - _PAD_X:
+                self.update(round(x) - 7, 0, 15, self.height())
 
     def select_line(self, lane_index: int, line_index: int) -> bool:
         """宿主联动入口：选中某句并把句块带回视口（不发 ``lineSelected``）。
@@ -651,7 +659,12 @@ class TrackTimelineView(QWidget):
     # ------------------------------------------------------------ viewport
 
     def _timeline_duration_ms(self) -> int:
-        return max(self._duration_ms, _lanes_end_ms(self._lanes), 1)
+        # Lanes and their blocks are immutable. Scan their end times just
+        # once per replacement, never on every playback tick.
+        if self._duration_lanes is not self._lanes:
+            self._lanes_end = _lanes_end_ms(self._lanes)
+            self._duration_lanes = self._lanes
+        return max(self._duration_ms, self._lanes_end, 1)
 
     def _clamp_view(self) -> None:
         total = float(self._timeline_duration_ms())
@@ -1361,7 +1374,7 @@ class TrackTimelineView(QWidget):
 
     def _theme_key(self) -> tuple:
         p = palette()
-        return (p.panel_bg, p.accent_primary, p.text_secondary, p.card_border)
+        return (p.is_dark, p.accent_primary, p.panel_bg, p.text_secondary, p.card_border)
 
     def changeEvent(self, event) -> None:
         if event.type() == QEvent.Type.LanguageChange:
@@ -1443,7 +1456,8 @@ class TrackTimelineView(QWidget):
         p = palette()
         rect = self._ruler_rect()
         baseline = rect.bottom() - 0.5
-        painter.setPen(QColor(p.card_border))
+        painter.fillRect(rect.adjusted(0, 1, 0, 0), QColor(p.input_bg))
+        painter.setPen(QColor(p.input_border))
         painter.drawLine(QPointF(rect.left(), baseline), QPointF(rect.right(), baseline))
 
         # 主格挡位：让相邻主刻度标签间距 ≥ 72px
@@ -1454,11 +1468,14 @@ class TrackTimelineView(QWidget):
         )
         minor = max(major // 5, 200)
 
-        font = self._timeline_label_font(7.5)
+        font = self._timeline_label_font(8)
         painter.setFont(font)
         metrics = QFontMetrics(font)
-        tick_color = QColor(p.text_hint)
+        tick_color = QColor(p.input_border_hover)
         label_color = QColor(p.text_secondary)
+        grid = QColor(p.card_border)
+        grid.setAlpha(130)
+        grid_end = self._zoombar_rect().top()
 
         start = int(self._view_start_ms // minor) * minor
         end = int(self._view_start_ms + self._view_span_ms) + minor
@@ -1469,17 +1486,19 @@ class TrackTimelineView(QWidget):
             if x < rect.left() - 1 or x > rect.right() + 1:
                 continue
             is_major = t % major == 0
-            tick_h = 6.0 if is_major else 3.0
-            painter.setPen(tick_color)
+            tick_h = 4.0 if is_major else 2.0
+            painter.setPen(label_color if is_major else tick_color)
             painter.drawLine(QPointF(x, baseline - tick_h), QPointF(x, baseline))
             if is_major:
+                painter.setPen(grid)
+                painter.drawLine(QPointF(x, baseline + 1), QPointF(x, grid_end))
                 label = _format_ms(t)
                 w = metrics.horizontalAdvance(label)
                 painter.setPen(label_color)
                 painter.drawText(
                     QPointF(
                         min(max(x - w / 2, rect.left()), rect.right() - w),
-                        baseline - tick_h - 3,
+                        baseline - tick_h - 2,
                     ),
                     label,
                 )
@@ -1490,23 +1509,30 @@ class TrackTimelineView(QWidget):
         label_font = self._timeline_label_font(8.5, semibold=True)
         metrics = QFontMetrics(label_font)
         for index, (lane, rect) in enumerate(self._lane_geometry()):
-            # 左侧轨道名：T1 主字幕
+            # Split the track number and name only where both lines fit.
             painter.setFont(label_font)
+            label_rect = QRectF(_PAD_X, rect.top(), _LABEL_GUTTER_W - _PAD_X - 6, rect.height())
+            number = f"T{index + 1}"
+            if rect.height() >= metrics.height() + 21:
+                badge = QRectF(label_rect.left(), rect.center().y() - 18, 30, 17)
+                painter.setPen(Qt.PenStyle.NoPen)
+                painter.setBrush(QColor(p.accent_subtle_bg))
+                painter.drawRoundedRect(badge, 5, 5)
+                painter.setPen(QColor(p.result_accent_text))
+                painter.drawText(badge, Qt.AlignmentFlag.AlignCenter, number)
+                label_rect.setTop(badge.bottom() + 1)
+                label = lane.name
+            else:
+                label = f"{number} {lane.name}"
             painter.setPen(QColor(p.text_secondary))
-            label = metrics.elidedText(
-                f"T{index + 1} {lane.name}",
-                Qt.TextElideMode.ElideRight,
-                _LABEL_GUTTER_W - _PAD_X - 6,
-            )
             painter.drawText(
-                QRectF(_PAD_X, rect.top(), _LABEL_GUTTER_W - _PAD_X - 6, rect.height()),
+                label_rect,
                 Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
-                label,
+                metrics.elidedText(label, Qt.TextElideMode.ElideRight, int(label_rect.width())),
             )
-            # 轨道底槽
-            painter.setPen(Qt.PenStyle.NoPen)
-            painter.setBrush(QColor(p.progress_bg))
-            painter.drawRoundedRect(rect, 4.0, 4.0)
+            painter.setPen(QColor(p.input_border))
+            painter.setBrush(QColor(p.input_bg))
+            painter.drawRoundedRect(rect, 5.0, 5.0)
             painter.save()
             painter.setClipRect(rect.adjusted(0, -_ROW_BADGE_H, 0, 0))
             self._paint_lane_blocks(painter, lane, rect, dark)
@@ -1555,11 +1581,11 @@ class TrackTimelineView(QWidget):
         height = rect.height() - 4
         char_font = self._timeline_label_font(max(6.5, min(10.5, height * 0.42)))
         char_metrics = QFontMetrics(char_font)
-        text_color = QColor("#1F2937")
+        text_color = QColor(palette().text_primary)
 
         hue = self._block_hue(block)
-        border = QColor.fromHsvF(hue, 0.55, 0.72 if not dark else 0.80)
-        fill = QColor.fromHsvF(hue, 0.34, 0.93)
+        border = QColor.fromHsvF(hue, 0.50, 0.72)
+        fill = QColor.fromHsvF(hue, 0.52, 0.42) if dark else QColor.fromHsvF(hue, 0.30, 0.95)
 
         left = self._x_for_ms(vis_start)
         right = self._x_for_ms(vis_end)
@@ -1594,13 +1620,12 @@ class TrackTimelineView(QWidget):
         height = rect.height() - 4
         char_font = self._timeline_label_font(max(6.5, min(10.5, height * 0.42)))
         char_metrics = QFontMetrics(char_font)
-        text_color = QColor("#1F2937")  # 淡色块上固定深色文字（对标 Sayatoo）
-
+        text_color = QColor(palette().text_primary)
+        # Keep singer/row hues independent of the lightness of the workspace.
         hue = self._block_hue(block)
-        # Sayatoo 式外观：淡色底 + 饱和描边 + 字符分隔线
-        fill = QColor.fromHsvF(hue, 0.20, 0.97)
-        border = QColor.fromHsvF(hue, 0.55, 0.72 if not dark else 0.80)
-        separator = QColor.fromHsvF(hue, 0.40, 0.82)
+        fill = QColor.fromHsvF(hue, 0.43, 0.33) if dark else QColor.fromHsvF(hue, 0.14, 0.99)
+        border = QColor.fromHsvF(hue, 0.44, 0.70 if dark else 0.80)
+        separator = QColor.fromHsvF(hue, 0.32, 0.49 if dark else 0.87)
 
         x0 = self._x_for_ms(_block_body_start_ms(block))
         x1 = max(self._x_for_ms(block.end_ms), x0 + 2)
@@ -1618,6 +1643,7 @@ class TrackTimelineView(QWidget):
             _paint_host_override_markers(painter, block_rect, border, block)
 
         painter.setFont(char_font)
+        compact_font = compact_metrics = None
         for cell in block.cells:
             cx0 = self._x_for_ms(cell.start_ms)
             cx1 = self._x_for_ms(cell.end_ms)
@@ -1629,14 +1655,26 @@ class TrackTimelineView(QWidget):
                 painter.drawLine(
                     QPointF(cx0, top + 1), QPointF(cx0, top + height - 1)
                 )
-            # 单元够宽才画字符，避免缩小后糊成一团
-            if cell_w >= char_metrics.horizontalAdvance(cell.text) + 2:
-                painter.setPen(text_color)
-                painter.drawText(
-                    QRectF(cx0, top, cell_w, height),
-                    Qt.AlignmentFlag.AlignCenter,
-                    cell.text,
-                )
+            # At narrow widths a short syllable may still fit a 12px glyph.
+            # Measure the smaller face lazily, only when building the static layer.
+            compact = cell_w < char_metrics.horizontalAdvance(cell.text) + 2
+            if compact:
+                if cell_w < 12 or char_font.pointSizeF() <= 9:
+                    continue
+                if compact_metrics is None:
+                    compact_font = self._timeline_label_font(9)
+                    compact_metrics = QFontMetrics(compact_font)
+                if cell_w < compact_metrics.horizontalAdvance(cell.text) + 2:
+                    continue
+                painter.setFont(compact_font)
+            painter.setPen(text_color)
+            painter.drawText(
+                QRectF(cx0, top, cell_w, height),
+                Qt.AlignmentFlag.AlignCenter,
+                cell.text,
+            )
+            if compact:
+                painter.setFont(char_font)
 
         badge = self._row_badge_rect(block, rect)
         if badge is not None:
@@ -1785,13 +1823,16 @@ class TrackTimelineView(QWidget):
         rect = self._ruler_rect()
         if x < rect.left() or x > rect.right():
             return
-        # 一条直线从顶贯穿到底（缩放条是全曲坐标系，不穿过）
-        pen_color = QColor(palette().accent_primary)
-        pen_color.setAlpha(230)
-        painter.setPen(pen_color)
-        painter.drawLine(
-            QPointF(x, 1.0), QPointF(x, float(self.height() - _ZOOMBAR_H))
-        )
+        # Keep ruler labels readable. Only the playhead moves on playback.
+        accent = QColor(palette().accent_primary)
+        y = rect.bottom()
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(accent)
+        painter.drawPolygon(QPolygonF([
+            QPointF(x - 5, y - 4), QPointF(x + 5, y - 4), QPointF(x, y + 3),
+        ]))
+        painter.setPen(QPen(accent, 1.5))
+        painter.drawLine(QPointF(x, y), QPointF(x, self._zoombar_rect().top()))
 
     def _drag_badge_content(self) -> Optional[tuple[str, str, int]]:
         """Return the SUG-style delta and absolute time for a margin drag."""
