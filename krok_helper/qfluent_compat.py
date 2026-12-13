@@ -5,9 +5,11 @@ from __future__ import annotations
 from functools import lru_cache
 from typing import Callable
 
-from PyQt6.QtCore import QEvent, QEventLoop, Qt, QTimer
+from PyQt6.QtCore import QAbstractAnimation, QEasingCurve, QEvent, QEventLoop, QPoint, Qt, QTimer
 from PyQt6.QtWidgets import QDialog, QWidget
-from qfluentwidgets import Dialog
+from qfluentwidgets import Dialog, ToolTip
+
+from krok_helper.ui_motion import can_animate
 
 
 _PATCH_MARKER = "_krok_menu_lifetime_safe"
@@ -206,6 +208,42 @@ def apply_qfluent_menu_lifetime_patch() -> None:
     MenuAnimationManager._updateMenuViewport = _update_menu_viewport_if_alive
 
 
+def _tune_menu_motion(menu) -> None:
+    from qfluentwidgets.components.widgets.combo_box import ComboBoxBase, ComboBoxMenu
+    from qfluentwidgets.components.widgets.menu import (
+        DropDownMenuAnimationManager, FadeInDropDownMenuAnimationManager,
+        FadeInPullUpMenuAnimationManager, PullUpMenuAnimationManager,
+    )
+
+    manager = getattr(menu, "aniManager", None)
+    if not isinstance(manager, (DropDownMenuAnimationManager, PullUpMenuAnimationManager,
+                                FadeInDropDownMenuAnimationManager, FadeInPullUpMenuAnimationManager)):
+        return
+    motion = getattr(manager, "aniGroup", manager.ani)
+    if motion.state() != QAbstractAnimation.State.Running:
+        return
+    # The embedded theme turns even PULL_UP into a downward fade. Keep its
+    # native window handling, but restore the anchor above a low combo box.
+    owner = menu.parentWidget()
+    if (isinstance(menu, ComboBoxMenu) and isinstance(owner, ComboBoxBase)
+            and isinstance(manager, FadeInDropDownMenuAnimationManager)):
+        top = owner.mapToGlobal(QPoint()).y()
+        end = manager.ani.endValue()
+        above = top - menu.height() + 2
+        if end.y() < top + owner.height() // 2 and above >= owner.screen().availableGeometry().top():
+            end.setY(above)
+            manager.ani.setStartValue(end + QPoint(0, 8))
+            manager.ani.setEndValue(end)
+
+    if not can_animate(menu):
+        motion.setCurrentTime(motion.duration())
+        return
+    for animation in (manager.ani, getattr(manager, "opacityAni", None)):
+        if animation is not None:
+            animation.setDuration(120)
+            animation.setEasingCurve(QEasingCurve.Type.OutCubic)
+
+
 def apply_qfluent_popup_dwm_patch() -> None:
     """Remove the Windows 11 DWM outer border drawn around translucent Fluent popups.
 
@@ -236,12 +274,55 @@ def apply_qfluent_popup_dwm_patch() -> None:
                     self._krok_fusion_applied = True
                 original(self, event)
                 ui_kit.disable_dwm_popup_frame(self)
+                if isinstance(self, RoundMenu):
+                    _tune_menu_motion(self)
 
             setattr(_clean_popup_show, _POPUP_DWM_PATCH_MARKER, True)
             setattr(_clean_popup_show, "_krok_original", original)
             return _clean_popup_show
 
         cls.showEvent = _make_show(current_show, force_fusion)
+
+
+class _WorkbenchToolTip(ToolTip):
+    """Reverse Fluent's opacity animation on leave, including a second hover."""
+
+    def __init__(self, text: str):
+        super().__init__(text)
+        self.opacityAni.setEasingCurve(QEasingCurve.Type.InOutSine)
+        self.opacityAni.finished.connect(self._finish_fade)
+
+    def showEvent(self, event) -> None:
+        self.opacityAni.setDirection(QAbstractAnimation.Direction.Forward)
+        self.opacityAni.setDuration(100 if can_animate(self) else 0)
+        super().showEvent(event)
+
+    def show(self) -> None:
+        if not self.isVisible():
+            super().show()
+            return
+        # Reusing a still-visible tooltip does not generate another showEvent.
+        self.opacityAni.setDirection(QAbstractAnimation.Direction.Forward)
+        self.timer.stop()
+        if self.duration() > 0:
+            self.timer.start(self.duration() + self.opacityAni.duration() - self.opacityAni.currentTime())
+
+    def hide(self) -> None:
+        self.timer.stop()
+        if not self.opacityAni.currentTime() or not can_animate(self):
+            super().hide()
+            return
+        self.opacityAni.setDirection(QAbstractAnimation.Direction.Backward)
+        if self.opacityAni.state() != QAbstractAnimation.State.Running:
+            self.opacityAni.start()
+
+    def _finish_fade(self) -> None:
+        if self.opacityAni.direction() == QAbstractAnimation.Direction.Backward:
+            super().hide()
+
+    def hideEvent(self, event) -> None:
+        self.opacityAni.stop()
+        super().hideEvent(event)
 
 
 def apply_qfluent_tooltip_parent_patch() -> None:
@@ -254,7 +335,6 @@ def apply_qfluent_tooltip_parent_patch() -> None:
     qfluentwidgets' own transparent top-level popup behavior intact.
     """
 
-    from qfluentwidgets import ToolTip
     from qfluentwidgets.components.widgets.tool_tip import ToolTipFilter
     from PyQt6.QtGui import QCursor
     from PyQt6.QtWidgets import QApplication
@@ -278,7 +358,7 @@ def apply_qfluent_tooltip_parent_patch() -> None:
         return
 
     def _create_parentless_tooltip(self):
-        tip = ToolTip(self.parent().toolTip())
+        tip = _WorkbenchToolTip(self.parent().toolTip())
         self.destroyed.connect(tip.deleteLater)
         return tip
 
@@ -342,13 +422,13 @@ def show_fluent_tooltip(
         hide_fluent_tooltip(parent=parent)
         return
 
-    from qfluentwidgets import ToolTip, ToolTipPosition
+    from qfluentwidgets import ToolTipPosition
 
     apply_qfluent_tooltip_parent_patch()
     key = id(parent) if parent is not None else 0
     tooltip = _manual_tooltips.get(key)
     if tooltip is None:
-        tooltip = ToolTip(text)
+        tooltip = _WorkbenchToolTip(text)
         _manual_tooltips[key] = tooltip
         tooltip.destroyed.connect(
             lambda _obj=None, tooltip_key=key: _manual_tooltips.pop(tooltip_key, None)

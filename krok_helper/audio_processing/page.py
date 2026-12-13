@@ -47,6 +47,7 @@ class AudioProcessingPage(QWidget):
         switcher_row = QHBoxLayout()
         switcher_row.setContentsMargins(4, 2, 4, 10)
         self._pivot = WorkspaceSwitcher(self)
+        self.entry_widgets = (self._pivot,)
         tabs = [
             (TAB_ALIGNMENT, "波形对齐", FIF.ALIGNMENT),
             (TAB_SEPARATION, "音频分离", FIF.MIX_VOLUMES),

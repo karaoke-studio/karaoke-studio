@@ -551,7 +551,7 @@ class DropZoneCard(DropHighlight, CardWidget):
     def _highlight_color(self) -> str | None:
         from krok_helper.theme_workbench import palette, scheme_for_accent
 
-        if self._drag_state != "idle":
+        if self._drag_state == "reject":
             return None
         scheme = scheme_for_accent(self._accent_key)
         return (scheme.dark if palette().is_dark else scheme.light).primary
@@ -610,18 +610,16 @@ class DropZoneCard(DropHighlight, CardWidget):
         role = scheme.dark if p.is_dark else scheme.light
         selected = self.path is not None
         action_text = self._default_action_text
-        background, border = p.card_bg, p.card_border
+        background, border = p.card_bg, p.input_border if selected else p.card_border
+        self._set_drop_active(self._drag_state == "accept")
         target, accent = role.subtle_bg, role.result_text
         if self._drag_state == "reject":
             background, border = p.error_bg, p.error_text
             target, accent = p.card_bg, p.error_text
             action_text = "这个文件类型不支持，请换一个文件"
         elif self._drag_state == "accept":
-            background, border = role.subtle_bg, role.primary
             target, accent = role.primary, role.on_accent
             action_text = "松开鼠标即可导入这个文件"
-        elif selected:
-            border = p.input_border
 
         target_border = role.hover_border if self._drag_state == "idle" else border
         target_line = "solid" if selected or self._drag_state != "idle" else "dashed"
@@ -793,6 +791,7 @@ class HiResPage(QWidget):
         desc.setWordWrap(True)
         from krok_helper.theme_workbench import palette as _wb_pal, themed as _wb_th
         _wb_th(desc, lambda: f"color: {_wb_pal().text_secondary}; font-size: 10.5pt;")
+        self.entry_widgets = (title, desc)
         header.addWidget(title)
         header.addWidget(desc)
         shell.addLayout(header)

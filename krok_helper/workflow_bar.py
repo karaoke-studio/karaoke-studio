@@ -32,6 +32,7 @@ from PyQt6.QtWidgets import (
 from krok_helper.localization import tr
 from krok_helper.qt_ui_font import windows_ui_font
 from krok_helper.ui_kit import ElidedLabel
+from krok_helper.ui_motion import FeedbackMotion, HoverMotion, can_animate
 from krok_helper.workflow import (
     WORKFLOW_BILIBILI_PUBLISH,
     WORKFLOW_HIRES_MIX,
@@ -91,7 +92,7 @@ class _StepUnderline(QFrame):
         painter.drawRoundedRect(self.rect(), 1, 1)
 
 
-class WorkflowStepButton(QWidget):
+class WorkflowStepButton(HoverMotion, QWidget):
     clicked = Signal(int)
 
     def __init__(self, step: WorkflowStepItem, index: int, parent: QWidget | None = None) -> None:
@@ -99,7 +100,7 @@ class WorkflowStepButton(QWidget):
         self.step = step
         self.index = index
         self._active = False
-        self._hovered = False
+        self._selection = FeedbackMotion(self, 160)
         self._compact = False
         # 宿主 WorkflowStepper 置 True 后，活跃下划线由 stepper 的共享滑块绘制，
         # 本按钮内的静态 bottom_line 不再显示（避免双线）。
@@ -163,6 +164,7 @@ class WorkflowStepButton(QWidget):
         if self._active == active:
             return
         self._active = active
+        self._selection.set_active(active)
         self._refresh_style()
 
     def setSharedUnderline(self, shared: bool) -> None:
@@ -259,15 +261,9 @@ class WorkflowStepButton(QWidget):
             self._content_layout.setSpacing(10)
             self.number_label.setFixedSize(32, 32)
 
-    def enterEvent(self, event) -> None:  # noqa: N802
-        self._hovered = True
-        self.update()
-        super().enterEvent(event)
-
-    def leaveEvent(self, event) -> None:  # noqa: N802
-        self._hovered = False
-        self.update()
-        super().leaveEvent(event)
+    def hideEvent(self, event) -> None:  # noqa: N802
+        self._selection.set_active(self._active, animate=False)
+        super().hideEvent(event)
 
     def mouseReleaseEvent(self, event) -> None:  # noqa: N802
         if event.button() == Qt.MouseButton.LeftButton and self.rect().contains(event.position().toPoint()):
@@ -287,7 +283,15 @@ class WorkflowStepButton(QWidget):
         p = palette()
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        if self._active:
+        selected = self._selection.currentValue()
+        hover = self.hover_progress() * (1 - selected)
+        if hover:
+            painter.setOpacity(hover)
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(QColor(p.step_hover_bg))
+            painter.drawRoundedRect(self.rect(), 10, 10)
+        if selected:
+            painter.setOpacity(selected)
             fill = QColor(p.step_active_bg)
             sheen = QLinearGradient(0, 0, 0, self.height())
             sheen.setColorAt(0, fill.lighter(110 if p.is_dark else 103))
@@ -297,12 +301,19 @@ class WorkflowStepButton(QWidget):
             painter.setPen(edge)
             painter.setBrush(sheen)
             painter.drawRoundedRect(QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5), 10, 10)
-        elif self._hovered:
-            painter.setPen(Qt.PenStyle.NoPen)
-            painter.setBrush(QColor(p.step_hover_bg))
-            painter.drawRoundedRect(self.rect(), 10, 10)
+        painter.setOpacity(1.0)
         # The number remains a real label for layout, accessibility and font changes.
         circle = QRectF(self.number_label.geometry()).adjusted(0.5, 0.5, -0.5, -0.5)
+        # Keep the number and its contrasting fill in sync. Only the rim and
+        # surrounding light follow the transition, including in compact mode.
+        glow = 4 * selected * (1 - selected) if self._active else 0.0
+        if glow or hover:
+            tint = QColor(p.accent_search)
+            tint.setAlpha(round(48 * glow + 26 * hover))
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(tint)
+            pad = (1 if self._compact else 3) * max(glow, hover)
+            painter.drawEllipse(circle.adjusted(-pad, -pad, pad, pad))
         painter.setPen(QColor(p.accent_search if self._active else p.step_number_border))
         painter.setBrush(QColor(p.accent_search if self._active else p.secondary_button_bg))
         painter.drawEllipse(circle)
@@ -440,14 +451,14 @@ class WorkflowStepper(QWidget):
             if start.width() <= 0:
                 start = target
             self._stop_underline_anim()
-            if start == target or not self.isVisible():
+            if start == target or not can_animate(self):
                 self._underline.setGeometry(target)
                 self._underline.show()
                 return
             self._underline.setGeometry(start)
             self._underline.show()
             anim = QPropertyAnimation(self._underline, b"geometry", self)
-            anim.setDuration(260)
+            anim.setDuration(160)
             anim.setStartValue(start)
             anim.setEndValue(target)
             anim.setEasingCurve(QEasingCurve.Type.OutCubic)
@@ -457,6 +468,10 @@ class WorkflowStepper(QWidget):
             self._underline_anim = anim
         except RuntimeError:
             pass
+
+    def hideEvent(self, event) -> None:  # noqa: N802
+        self._stop_underline_anim()
+        super().hideEvent(event)
 
     def showEvent(self, event) -> None:  # noqa: N802
         super().showEvent(event)

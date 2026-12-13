@@ -162,6 +162,30 @@ def test_imported_sug_settings_are_applied_without_restart(monkeypatch) -> None:
     host.close()
 
 
+def test_settings_entry_keeps_window_geometry_and_content_stable(monkeypatch, qtbot):
+    from PyQt6.QtCore import Qt
+    from krok_helper import ui_motion
+
+    monkeypatch.setattr(ui_motion, "can_animate", lambda widget: widget.isVisible())
+    dialog = settings_page._SettingsDialog()
+    qtbot.addWidget(dialog)
+    dialog.setAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen)
+    layout = settings_page.QVBoxLayout(dialog)
+    heading = settings_page.QLabel("Settings")
+    layout.addWidget(heading)
+    body = settings_page.QWidget()
+    layout.addWidget(body)
+    dialog.entry_widgets = (heading,)
+    dialog.show()
+    geometry = dialog.geometry()
+    assert body.graphicsEffect() is None and dialog.graphicsEffect() is None
+    motion = heading.graphicsEffect().motion
+    motion.setCurrentTime(60)
+    dialog.grab()
+    motion.setCurrentTime(motion.duration())
+    assert dialog.geometry() == geometry and heading.graphicsEffect() is None
+
+
 def test_global_settings_actions_stay_outside_scroll_area(monkeypatch) -> None:
     _app, dialog, host = _open_global_settings_dialog(monkeypatch)
     scroll_areas = dialog.findChildren(QScrollArea)

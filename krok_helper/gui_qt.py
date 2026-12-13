@@ -27,17 +27,13 @@ def _schedule_hard_process_exit(delay_seconds: float = 2.0) -> None:
     timer.start()
 
 from PyQt6.QtCore import (
-    QAbstractAnimation,
-    QEasingCurve,
     QEvent,
-    QPropertyAnimation,
     QRect,
     QSize,
     QTimer,
     Qt,
-    pyqtProperty,
 )
-from PyQt6.QtGui import QColor, QIcon, QKeySequence, QPainter, QPixmap, QShortcut
+from PyQt6.QtGui import QIcon, QKeySequence, QShortcut
 from PyQt6.QtWidgets import (
     QApplication,
     QDialog,
@@ -137,6 +133,7 @@ from krok_helper.workflow import (
     WORKFLOW_VIDEO_DOWNLOAD,
     WORKFLOW_WAVEFORM_ALIGN,
 )
+from krok_helper.ui_motion import reveal_content
 from krok_helper.ui_kit import (
     CardWidget,
     ElidedLabel,
@@ -154,10 +151,6 @@ apply_qfluent_stylesheet_cache()
 apply_qfluent_menu_lifetime_patch()
 apply_qfluent_popup_dwm_patch()
 apply_qfluent_tooltip_parent_patch()
-
-
-#: 换页动画 240ms；转交提示要等它跑完再弹，否则 InfoBar 的滑入动画会被卡住。
-PAGE_TRANSITION_SETTLE_MS = 320
 
 
 def _shell_text(source: str, /, **values) -> LocalizedText:
@@ -312,58 +305,6 @@ def load_taskbar_icon() -> QIcon | None:
     return load_app_icon()
 
 
-class PageTransitionOverlay(QWidget):
-    """工作流换页动画的快照覆盖层。
-
-    动画期间只把两张已光栅化的位图按偏移贴出来，完全不碰真实页面 —— 真实
-    的 ``setCurrentWidget`` 在动画开始前就做完了，页面已排好版并被本覆盖层
-    遮住。这样每帧的代价固定为两次 blit，与页面复杂度无关。
-
-    对比直接动 ``page.pos``：那种做法每帧都要把入场页整棵子树重绘一遍（页面
-    是 native HWND，拿不到 backingstore 的 blit 快路径），帧间隔实测等于该页
-    一次全量重绘的耗时，重页会掉到 30fps 上下。
-    """
-
-    def __init__(self, parent: QWidget) -> None:
-        super().__init__(parent)
-        self._old_pixmap = QPixmap()
-        self._new_pixmap = QPixmap()
-        self._distance = 0
-        self._offset = 0.0
-        self.setAttribute(Qt.WidgetAttribute.WA_OpaquePaintEvent, True)
-        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
-        # page_stack 下的各页都是 native HWND（SUG 侧的 winId() 把整条祖先链连同
-        # 重叠的兄弟页一起提升了），native 窗口恒在非 native 兄弟之上合成。覆盖层
-        # 自己也必须是 native，raise_() 才真的能压住页面。
-        self.setAttribute(Qt.WidgetAttribute.WA_NativeWindow, True)
-        self.hide()
-
-    def start(self, old_pixmap: QPixmap, new_pixmap: QPixmap, distance: int) -> None:
-        self._old_pixmap = old_pixmap
-        self._new_pixmap = new_pixmap
-        self._distance = distance
-        self._offset = float(distance)
-
-    def _get_offset(self) -> float:
-        return self._offset
-
-    def _set_offset(self, value: float) -> None:
-        self._offset = float(value)
-        self.update()
-
-    offset = pyqtProperty(float, fget=_get_offset, fset=_set_offset)
-
-    def paintEvent(self, event) -> None:  # noqa: N802
-        from krok_helper.theme_workbench import palette as _wb_palette
-
-        painter = QPainter(self)
-        # 换页同时改边距时（打轴/字幕预览走贴边边距），新旧两张快照宽度会差 48px，
-        # 先铺一层底避免露出未定义像素 —— WA_OpaquePaintEvent 承诺画满每个像素。
-        painter.fillRect(self.rect(), QColor(_wb_palette().shell_bg))
-        painter.drawPixmap(int(self._offset) - self._distance, 0, self._old_pixmap)
-        painter.drawPixmap(int(self._offset), 0, self._new_pixmap)
-
-
 def _valid_window_geometry(value: object) -> tuple[int, int, int, int] | None:
     """校验持久化的主窗口几何 ``[x, y, width, height]``，无效返回 ``None``。
 
@@ -462,8 +403,6 @@ class KrokHelperQtApp(QMainWindow):
         self._normal_geometry_capture_pending = False
         self._macos_fullscreen_transition = False
         self._macos_fullscreen_observers: list[object] = []
-        self._page_transition_overlay: PageTransitionOverlay | None = None
-        self._page_switch_anim: QPropertyAnimation | None = None
         self._settings_dialogs = SettingsDialogs(host=self, parent=self)
 
         # 主题：``apply_settings_theme`` 已在 ``cli.run_gui`` 启动期把
@@ -1098,7 +1037,6 @@ class KrokHelperQtApp(QMainWindow):
 
         self.page_stack = QStackedWidget()
         self.page_stack.setObjectName("PageStack")
-        # 换页动画期间窗口被拉伸的话，覆盖层上的快照就过期了，直接中断动画
         self.page_stack.installEventFilter(self)
         page_stack_container = QWidget()
         self._page_stack_container_layout = QVBoxLayout(page_stack_container)
@@ -1160,7 +1098,7 @@ class KrokHelperQtApp(QMainWindow):
         self._show_module(WORKFLOW_VIDEO_DOWNLOAD)
 
     def _install_page(self, module_id, page):
-        # Preserve navigation direction even when the pages finish out of order.
+        # Preserve workflow order even when the pages finish out of order.
         index = 0
         for step in WORKFLOW_STEPS:
             if step.module_id == module_id:
@@ -1188,7 +1126,7 @@ class KrokHelperQtApp(QMainWindow):
         show_fluent_error(self, localized_processing_message(error))
 
     def _can_prewarm(self, module, idle_seconds):
-        if not self.isVisible() or self._page_switch_anim is not None:
+        if not self.isVisible():
             return False
         # Avoid competing with playback, waveform editing and rendering.
         if self.active_module == WORKFLOW_WAVEFORM_ALIGN:
@@ -1476,15 +1414,14 @@ class KrokHelperQtApp(QMainWindow):
         self.active_module = module_id
         if module_changed and loader is not None:
             loader.note_navigation()
-        # 旧页快照必须抢在 setCurrentWidget 之前拍 —— 之后它就被 stack 隐藏了。
-        # getattr 容忍测试里的 SimpleNamespace 假 app
-        capture_outgoing = getattr(self, "_capture_outgoing_page", None)
-        outgoing = capture_outgoing(previous_module, module_id) if capture_outgoing is not None else None
         self._sync_page_stack_margins(module_id)
-        self.page_stack.setCurrentWidget(self.module_pages[module_id])
-        animate_page = getattr(self, "_animate_page_switch", None)
-        if animate_page is not None and outgoing is not None:
-            animate_page(self.module_pages[module_id], outgoing)
+        page = self.module_pages[module_id]
+        self.page_stack.setCurrentWidget(page)
+        # Only opted-in headings and selectors enter. Never capture the page or
+        # move its native children, particularly the timing and preview canvases.
+        loading = getattr(self, "_loading_bar", None)
+        if module_changed and previous_module and (loading is None or loading.isHidden()):
+            reveal_content(*getattr(page, "entry_widgets", ()))
         self.workflow_stepper.setCurrentModule(module_id)
         self._sync_workflow_shortcut_scope()
         if module_changed and module_id == WORKFLOW_LYRICS_TIMING:
@@ -1505,101 +1442,6 @@ class KrokHelperQtApp(QMainWindow):
                 exc_info=True,
             )
 
-    def _capture_outgoing_page(
-        self, previous_module: str | None, module_id: str
-    ) -> tuple[QPixmap, int] | None:
-        """拍下即将离场页面的快照，并算出滑动方向。
-
-        必须在 ``setCurrentWidget`` 之前调用。返回 ``None`` 表示这次切换不做
-        动画（窗口没显示、没有上一页、或前后是同一页）。
-        """
-        # getattr 容忍测试里的 SimpleNamespace 假 app
-        if not getattr(self, "isVisible", lambda: False)():
-            return None
-        # A cold navigation already showed loading feedback. Grabbing both
-        # pages now would synchronously paint the entire new editor twice.
-        loading = getattr(self, "_loading_bar", None)
-        if loading is not None and not loading.isHidden():
-            return None
-        previous_page = self.module_pages.get(previous_module) if previous_module else None
-        if previous_page is None:
-            return None
-        old_index = self.page_stack.indexOf(previous_page)
-        new_index = self.page_stack.indexOf(self.module_pages[module_id])
-        if old_index < 0 or new_index < 0 or old_index == new_index:
-            return None
-        try:
-            snapshot = previous_page.grab()
-        except RuntimeError:
-            return None
-        if snapshot.isNull():
-            return None
-        return snapshot, (48 if new_index > old_index else -48)
-
-    def _animate_page_switch(self, page: QWidget, outgoing: tuple[QPixmap, int]) -> None:
-        """新页面沿工作流方向滑入的过渡动画（纯视觉，不影响布局与功能）。
-
-        走快照过渡：真实换页在动画开始前已经完成（布局照常跑完），动画期间
-        只有覆盖层在动，每帧固定两次位图 blit。直接动 ``page.pos`` 的老做法
-        每帧要重绘入场页整棵子树，重页会掉到 30fps 上下；而且那种做法为了压住
-        延迟的 LayoutRequest 得冻结 stack 布局，反过来又让首访页面在整段动画里
-        停在未排版的默认几何（左上角 100x30），动画结束才炸开到全幅。
-        """
-        old_pixmap, distance = outgoing
-        self._end_page_transition()
-
-        # 换页后布局本来要等一次延迟的 LayoutRequest 才结算，这里先手动跑完，
-        # 保证拍新页快照时它已经是全幅几何。
-        container = self.page_stack.parentWidget()
-        if container is not None and container.layout() is not None:
-            container.layout().activate()
-        stack_layout = self.page_stack.layout()
-        if stack_layout is not None:
-            stack_layout.activate()
-
-        rect = self.page_stack.contentsRect()
-        if rect.width() <= 0 or rect.height() <= 0:
-            return
-        try:
-            new_pixmap = page.grab()
-        except RuntimeError:
-            return
-        if new_pixmap.isNull():
-            return
-
-        overlay = self._page_transition_overlay
-        if overlay is None:
-            overlay = PageTransitionOverlay(self.page_stack)
-            self._page_transition_overlay = overlay
-        overlay.setGeometry(rect)
-        overlay.start(old_pixmap, new_pixmap, distance)
-        overlay.show()
-        overlay.raise_()
-
-        anim = QPropertyAnimation(overlay, b"offset", self)
-        anim.setDuration(240)
-        anim.setStartValue(float(distance))
-        anim.setEndValue(0.0)
-        anim.setEasingCurve(QEasingCurve.Type.OutCubic)
-        anim.finished.connect(self._end_page_transition)
-        anim.start(QAbstractAnimation.DeletionPolicy.DeleteWhenStopped)
-        self._page_switch_anim = anim
-
-    def _end_page_transition(self) -> None:
-        """收尾／中断换页动画：停掉动画并撤下覆盖层，露出底下的真实页面。"""
-        anim, self._page_switch_anim = getattr(self, "_page_switch_anim", None), None
-        if anim is not None:
-            try:
-                anim.stop()
-            except RuntimeError:
-                pass
-        overlay = self._page_transition_overlay
-        if overlay is not None:
-            try:
-                overlay.hide()
-            except RuntimeError:
-                self._page_transition_overlay = None
-
     def _notify_handoff(self, title: str, content: str) -> None:
         """转交产物时右下角提示一条。
 
@@ -1613,16 +1455,7 @@ class KrokHelperQtApp(QMainWindow):
         InfoBar 的滑入动画不推进（``slideAni`` 一直停在 currentTime=0），提示
         条就卡在起始位置 —— 也就是窗口右边缘之外 —— 用户什么也看不到。挂
         ``page_stack`` 动画正常，位置也更合理：贴在内容区右下角。
-
-        换页动画在跑的时候同样会把滑入动画卡住（``accept_subtitle_video`` 就是
-        先跳页再提示），所以这种情况下等它跑完再弹。
         """
-        if getattr(self, "_page_switch_anim", None) is not None:
-            QTimer.singleShot(
-                PAGE_TRANSITION_SETTLE_MS,
-                lambda: self._show_handoff_toast(title, content),
-            )
-            return
         self._show_handoff_toast(title, content)
 
     def _show_handoff_toast(self, title: str, content: str) -> None:
@@ -2399,8 +2232,6 @@ class KrokHelperQtApp(QMainWindow):
             watched is getattr(self, "page_stack", None)
             and event.type() == QEvent.Type.Resize
         ):
-            if getattr(self, "_page_switch_anim", None) is not None:
-                self._end_page_transition()
             bar = getattr(self, "_loading_bar", None)
             if bar is not None:
                 bar.resize(event.size().width(), bar.height())

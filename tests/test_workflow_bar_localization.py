@@ -111,6 +111,37 @@ def test_hidden_step_drops_out_with_its_separator(qapp):
     assert bar._separators[middle].isHidden() and not bar._separators[middle - 1].isHidden()
 
 
+def test_selection_and_underline_reverse_in_place_and_stop_when_hidden(qtbot, monkeypatch):
+    from PyQt6.QtCore import QAbstractAnimation
+    from krok_helper import ui_motion
+
+    monkeypatch.setattr(workflow_bar, "can_animate", lambda widget: widget.isVisible())
+    monkeypatch.setattr(ui_motion, "can_animate", lambda widget: widget.isVisible())
+    bar = WorkflowStepper(WORKFLOW_STEPS)
+    qtbot.addWidget(bar)
+    bar.setAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen)
+    bar.resize(1280, 60)
+    bar.show()
+    bar._snap_underline()
+    first, second = bar._items[:2]
+    bar.setCurrentIndex(1)
+    assert bar.currentIndex() == 1 and second._active
+    second._selection.setCurrentTime(64)
+    bar._underline_anim.setCurrentTime(64)
+    midway = second._selection.currentValue()
+    underline = bar._underline.geometry()
+    assert 0 < midway < 1
+    assert bar._underline_rect(0).x() < underline.x() < bar._underline_rect(1).x()
+    bar.grab()
+    bar.setCurrentIndex(0)
+    assert bar._underline.geometry() == underline
+    assert second._selection.currentValue() == midway
+    assert second._selection.direction() == QAbstractAnimation.Direction.Backward
+    bar.hide()
+    assert bar._underline_anim is None
+    assert first._selection.currentValue() == 1 and second._selection.currentValue() == 0
+
+
 def test_workflow_steps_use_live_colors_without_replacing_styles(qapp):
     from PyQt6.QtGui import QColor
     from krok_helper.theme_workbench import ThemeMode, palette, theme

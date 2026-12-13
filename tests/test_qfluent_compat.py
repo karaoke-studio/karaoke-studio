@@ -123,6 +123,57 @@ def test_delayed_tooltip_requires_visible_hover_owner_and_expires(qtbot, monkeyp
     assert not hover._tooltip.isVisible()
 
 
+@pytest.mark.parametrize("up", [True, False])
+def test_combo_menu_motion_follows_the_available_side(qtbot, monkeypatch, up):
+    from PyQt6.QtCore import QPoint, Qt
+    from PyQt6.QtGui import QAction
+    from krok_helper import qfluent_compat
+    from krok_helper.ui_kit import StyledComboBox
+
+    qfluent_compat.apply_qfluent_popup_dwm_patch()
+    monkeypatch.setattr(qfluent_compat, "can_animate", lambda w: True)
+    owner = StyledComboBox()
+    qtbot.addWidget(owner)
+    owner.setAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen)
+    owner.resize(160, 32)
+    available = owner.screen().availableGeometry()
+    owner.move(available.center().x(), available.bottom() - 55 if up else available.top() + 40)
+    owner.show()
+    menu = owner._createComboMenu()
+    menu.setAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen)
+    for text in ("A", "B", "C"):
+        menu.addAction(QAction(text, menu))
+    anchor = owner.mapToGlobal(QPoint(0, 0 if up else owner.height()))
+    menu.exec(anchor, aniType=MenuAnimationType.PULL_UP if up else MenuAnimationType.DROP_DOWN)
+    animation = menu.aniManager.ani
+    assert animation.duration() == 120
+    assert (animation.startValue().y() > animation.endValue().y()) == up
+    assert (animation.endValue().y() < owner.mapToGlobal(QPoint()).y()) == up
+    menu.close()
+
+
+def test_tooltip_reentry_reverses_the_fade_and_restarts_timeout(qtbot, monkeypatch):
+    from PyQt6.QtCore import QAbstractAnimation, Qt
+    from krok_helper import qfluent_compat
+
+    monkeypatch.setattr(qfluent_compat, "can_animate", lambda w: True)
+    tip = qfluent_compat._WorkbenchToolTip("Test")
+    qtbot.addWidget(tip)
+    tip.setAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen)
+    tip.setDuration(60)
+    tip.show()
+    assert tip.opacityAni.duration() == 100
+    tip.opacityAni.setCurrentTime(55)
+    tip.hide()
+    assert tip.opacityAni.direction() == QAbstractAnimation.Direction.Backward
+    assert not tip.timer.isActive()
+    tip.show()
+    assert tip.opacityAni.direction() == QAbstractAnimation.Direction.Forward
+    assert tip.opacityAni.currentTime() == 55 and tip.timer.isActive()
+    qtbot.waitUntil(lambda: not tip.isVisible())
+    assert not tip.timer.isActive()
+
+
 def test_stylesheet_cache_tracks_live_theme_fonts_and_accent(qapp, monkeypatch):
     from PyQt6.QtGui import QColor
     from qfluentwidgets.common import style_sheet as sheets

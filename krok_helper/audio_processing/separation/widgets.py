@@ -596,9 +596,10 @@ class _DropZoneFrame(DropHighlight, QFrame):
 
     def _apply_style(self) -> None:
         p = _palette()
+        self._set_drop_active(self._dragging)
         if self._dragging:
-            border, width, style = p.accent_primary, 2, "dashed"
-            background = _tint(p.accent_primary, 0.16)
+            border, width, style = p.input_border_hover, 1, "dashed"
+            background = _tint(p.accent_primary, 0.05)
         elif self._filled:
             border, width, style = p.accent_primary, 1, "solid"
             background = _tint(p.accent_primary, 0.07)

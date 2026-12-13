@@ -22,18 +22,19 @@ def can_animate(widget: QWidget) -> bool:
 
 
 class _Arrival(QGraphicsEffect):
-    """Translate only the new text, leaving its layout and hit areas alone."""
+    """Animate small pieces of content without moving their layout or hit areas."""
 
-    def __init__(self, label: QWidget):
-        super().__init__(label)
+    def __init__(self, widget: QWidget, duration: int, scale_from: float):
+        super().__init__(widget)
+        self._scale_from = scale_from
         self.motion = QVariantAnimation(self)
-        self.motion.setDuration(150)
+        self.motion.setDuration(duration)
         self.motion.setEasingCurve(QEasingCurve.Type.OutCubic)
         self.motion.setStartValue(0.0)
         self.motion.setEndValue(1.0)
         self.motion.valueChanged.connect(lambda _: self.update())
         self.motion.finished.connect(self._remove)
-        label.installEventFilter(self)
+        widget.installEventFilter(self)
 
     def draw(self, painter: QPainter) -> None:
         t = self.motion.currentValue()
@@ -41,6 +42,12 @@ class _Arrival(QGraphicsEffect):
         painter.setOpacity(t)
         painter.translate(0, round(4 * (1 - t)))
         pixmap, offset = self.sourcePixmap()
+        if self._scale_from != 1.0:
+            center = self.sourceBoundingRect().center()
+            scale = self._scale_from + (1 - self._scale_from) * t
+            painter.translate(center)
+            painter.scale(scale, scale)
+            painter.translate(-center)
         painter.drawPixmap(offset, pixmap)
         painter.restore()
 
@@ -55,15 +62,19 @@ class _Arrival(QGraphicsEffect):
         return False
 
 
-def reveal_material(*labels: QWidget) -> None:
-    for label in labels:
-        if not can_animate(label):
+def reveal_content(*widgets: QWidget, duration: int = 180, scale_from: float = 1.0) -> None:
+    for widget in widgets:
+        if not can_animate(widget):
             continue
-        effect = label.graphicsEffect()
+        effect = widget.graphicsEffect()
         if effect is None or isinstance(effect, _Arrival):
-            arrival = _Arrival(label)
-            label.setGraphicsEffect(arrival)
+            arrival = _Arrival(widget, duration, scale_from)
+            widget.setGraphicsEffect(arrival)
             arrival.motion.start()
+
+
+def reveal_material(*labels: QWidget) -> None:
+    reveal_content(*labels, duration=150)
 
 
 class TaskStatusLabel(QLabel):
@@ -239,36 +250,45 @@ class RevealSection(QWidget):
         super().hideEvent(event)
 
 
+class FeedbackMotion(QVariantAnimation):
+    """A reversible 0..1 transition that repaints only its owner."""
+
+    def __init__(self, owner: QWidget, duration: int):
+        super().__init__(owner)
+        self.setDuration(duration)
+        self.setEasingCurve(QEasingCurve.Type.InOutSine)
+        self.setStartValue(0.0)
+        self.setEndValue(1.0)
+        self.valueChanged.connect(self._repaint)
+
+    def _repaint(self, _value) -> None:
+        self.parent().update()
+
+    def set_active(self, active: bool, *, animate: bool = True) -> None:
+        target = self.duration() if active else 0
+        if self.currentTime() == target or not animate or not can_animate(self.parent()):
+            self.stop()
+            self.setCurrentTime(target)
+            return
+        self.setDirection(
+            QAbstractAnimation.Direction.Forward if active else QAbstractAnimation.Direction.Backward
+        )
+        if self.state() != QAbstractAnimation.State.Running:
+            self.start()
+
+
 class HoverMotion:
     """Mixin for small controls. Allocate only on first hover, reverse in place."""
 
-    _hover_animation: QVariantAnimation | None = None
+    _hover_animation: FeedbackMotion | None = None
     _hover_duration = 110
 
     def _set_hover(self, active: bool) -> None:
-        animation = self._hover_animation
-        if not active and animation is None:
-            return
-        if animation is None:
-            animation = self._hover_animation = QVariantAnimation(self)
-            animation.setDuration(self._hover_duration)
-            animation.setEasingCurve(QEasingCurve.Type.InOutSine)
-            animation.setStartValue(0.0)
-            animation.setEndValue(1.0)
-            animation.valueChanged.connect(self._hover_changed)
-        target = animation.duration() if active else 0
-        if not can_animate(self) or animation.currentTime() == target:
-            animation.stop()
-            animation.setCurrentTime(target)
-            return
-        animation.setDirection(
-            QAbstractAnimation.Direction.Forward if active else QAbstractAnimation.Direction.Backward
-        )
-        if animation.state() != QAbstractAnimation.State.Running:
-            animation.start()
-
-    def _hover_changed(self, _value) -> None:
-        self.update()
+        if self._hover_animation is None:
+            if not active:
+                return
+            self._hover_animation = FeedbackMotion(self, self._hover_duration)
+        self._hover_animation.set_active(active)
 
     def hover_progress(self) -> float:
         return self._hover_animation.currentValue() if self._hover_animation is not None else 0.0
@@ -284,8 +304,7 @@ class HoverMotion:
 
     def hideEvent(self, event) -> None:
         if self._hover_animation is not None:
-            self._hover_animation.stop()
-            self._hover_animation.setCurrentTime(0)
+            self._hover_animation.set_active(False, animate=False)
         super().hideEvent(event)
 
     def changeEvent(self, event) -> None:
@@ -340,29 +359,44 @@ class DropHighlight(HoverMotion):
 
     _hover_duration = 150
     _hover_radius = 8
+    _drop_animation: FeedbackMotion | None = None
+
+    def _set_drop_active(self, active: bool) -> None:
+        if self._drop_animation is None:
+            if not active:
+                return
+            self._drop_animation = FeedbackMotion(self, 150)
+        self._drop_animation.set_active(active)
+
+    def hideEvent(self, event) -> None:
+        if self._drop_animation is not None:
+            self._drop_animation.set_active(False, animate=False)
+        super().hideEvent(event)
 
     def _highlight_color(self) -> str | None:
         from krok_helper.theme_workbench import palette
 
-        return palette().accent_primary if not self._dragging else None
+        return palette().accent_primary
 
     def paintEvent(self, event) -> None:
         super().paintEvent(event)
-        amount = self.hover_progress()
-        if not amount:
+        drag = self._drop_animation.currentValue() if self._drop_animation is not None else 0.0
+        amount = self.hover_progress() * (1 - drag)
+        if not (amount or drag):
             return
         color = self._highlight_color()
         if not color:
             return
-        rect = QRectF(self.rect()).adjusted(0.75, 0.75, -0.75, -0.75)
+        inset = 0.75 + 0.5 * drag
+        rect = QRectF(self.rect()).adjusted(inset, inset, -inset, -inset)
         tint = QColor(color)
         with QPainter(self) as painter:
             painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-            tint.setAlpha(round(185 * amount))
-            painter.setPen(QPen(tint, 1.25))
-            tint.setAlpha(round(16 * amount))
+            tint.setAlpha(round(185 * amount + 245 * drag))
+            painter.setPen(QPen(tint, 1.25 + drag))
+            tint.setAlpha(round(16 * amount + 30 * drag))
             painter.setBrush(tint)
-            radius = self._hover_radius - 0.75
+            radius = self._hover_radius - inset
             painter.drawRoundedRect(rect, radius, radius)
 
 

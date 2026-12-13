@@ -1420,6 +1420,33 @@ class TestDropZoneFeedback:
             assert state not in states[:i]
         card.close()
 
+    def test_drag_border_reverses_without_delaying_acceptance(self, qtbot, monkeypatch):
+        from PyQt6.QtCore import QAbstractAnimation
+        from PyQt6.QtGui import QDragLeaveEvent
+        from krok_helper import ui_motion
+
+        monkeypatch.setattr(ui_motion, "can_animate", lambda w: w.isVisible())
+        card = self._card()
+        qtbot.addWidget(card)
+        card.setAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen)
+        card.show()
+        zone = card._drop_zone
+        event = self._drag(self.SONG)
+        zone.dragEnterEvent(event)
+        assert event.isAccepted() and zone._dragging
+        style = zone.styleSheet()
+        start = zone.grab().toImage()
+        animation = zone._drop_animation
+        animation.setCurrentTime(80)
+        assert zone.grab().toImage() != start
+        assert zone.styleSheet() == style
+        zone.dragLeaveEvent(QDragLeaveEvent())
+        assert not zone._dragging
+        assert animation.currentTime() == 80
+        assert animation.direction() == QAbstractAnimation.Direction.Backward
+        card.hide()
+        assert animation.currentValue() == 0 and animation.state() == QAbstractAnimation.State.Stopped
+
     def test_drag_over_changes_the_wording_too(self) -> None:
         """只靠颜色不够：拖到框上时要明说「松手就收」。"""
         card = self._card()

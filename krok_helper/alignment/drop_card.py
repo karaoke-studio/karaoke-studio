@@ -335,7 +335,7 @@ class AlignmentDropCard(DropHighlight, CardWidget):
     _hover_radius = 18
 
     def _highlight_color(self) -> str | None:
-        return self._theme_palette["accent"] if self._drag_state == "idle" else None
+        return self._theme_palette["accent"] if self._drag_state != "reject" else None
 
     def mousePressEvent(self, event) -> None:  # noqa: N802
         if event.button() == Qt.MouseButton.LeftButton:
@@ -396,11 +396,12 @@ class AlignmentDropCard(DropHighlight, CardWidget):
             self.file_name_label.setText(_t("未选择文件"))
         from krok_helper.theme_workbench import palette as _wb_pal_state
         _p_state = _wb_pal_state()
+        self._set_drop_active(self._drag_state == "accept")
         if self._drag_state == "accept":
-            background = _p_state.card_bg
-            border = palette["accent"]
+            background = palette["selected_background"] if is_selected else _p_state.input_bg
+            border = palette["accent"] if is_selected else _p_state.input_border
             accent = palette["accent"]
-            border_width = 2
+            border_width = 2 if is_selected else 1
             action_background = palette["action_background"]
             action_border = palette["accent_border"]
             action_text = "松开鼠标即可导入这个文件"

@@ -215,7 +215,6 @@ def _workflow_host(previous_module: str, target_module: str):
         workflow_stepper=SimpleNamespace(setCurrentModule=lambda _module: None),
         lyrics_timing_page=timing_page,
         _sync_page_stack_margins=lambda _module: None,
-        _capture_outgoing_page=lambda *_args: None,
         _sync_workflow_shortcut_scope=lambda: None,
         _notify_lyrics_timing_host_visibility=lambda visible: (
             KrokHelperQtApp._notify_lyrics_timing_host_visibility(app, visible)

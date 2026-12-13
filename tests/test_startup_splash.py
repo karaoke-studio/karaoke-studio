@@ -382,6 +382,34 @@ def test_packaged_app_requires_start_image(
     assert packaged_start_image in script
 
 
+def test_workflow_entry_animates_only_opted_in_controls(monkeypatch, tmp_path, qtbot):
+    from krok_helper import gui_qt as gui, ui_motion
+
+    monkeypatch.setenv("KARAOKE_STUDIO_SETTINGS_DIR", str(tmp_path))
+    monkeypatch.setattr(ui_motion, "can_animate", lambda w: w.isVisible())
+    window = gui.KrokHelperQtApp()
+    window.setAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen)
+    try:
+        window.show()
+        for page in window.module_pages.values():
+            monkeypatch.setattr(page, "grab", lambda *_: pytest.fail("whole page capture"))
+        for module in (gui.WORKFLOW_LYRICS_SEARCH, gui.WORKFLOW_LYRICS_TIMING,
+                       gui.WORKFLOW_SUBTITLE_RENDER, gui.WORKFLOW_WAVEFORM_ALIGN,
+                       gui.WORKFLOW_HIRES_MIX, gui.WORKFLOW_VIDEO_DOWNLOAD):
+            window._show_module(module)
+            current = window.page_stack.currentWidget()
+            assert current is window.module_pages[module]
+            assert current.graphicsEffect() is None
+            if module in (gui.WORKFLOW_LYRICS_TIMING, gui.WORKFLOW_SUBTITLE_RENDER):
+                assert not getattr(current, "entry_widgets", ())
+            else:
+                assert any(isinstance(w.graphicsEffect(), ui_motion._Arrival) for w in current.entry_widgets)
+        qtbot.waitUntil(lambda: all(w.graphicsEffect() is None for w in current.entry_widgets))
+    finally:
+        window.close()
+        window.deleteLater()
+
+
 def _advance_loading_step(loader):
     # Drive the same readiness boundary without spinning the Qt event loop.
     for work in loader.waiting.values():

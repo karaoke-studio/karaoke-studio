@@ -933,6 +933,7 @@ class VideoDownloadPage(QWidget):
         root.setContentsMargins(0, 0, 0, 0)
         root.setSpacing(0)
 
+        self.entry_widgets: list[QLabel] = []
         left_panel = self._build_left_panel()
         center_panel = self._build_center_panel()
 
@@ -1946,6 +1947,7 @@ class VideoDownloadPage(QWidget):
     def _create_panel_title(self, text: str) -> QLabel:
         label = _caption(QLabel(text))
         label.setProperty("panelTitle", True)
+        self.entry_widgets.append(label)
         return label
 
     def _create_section_title(self, text: str) -> QLabel:

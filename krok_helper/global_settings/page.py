@@ -51,7 +51,7 @@ from qfluentwidgets import (
 
 from qfluentwidgets.components.widgets.combo_box import ComboBoxMenu
 
-from krok_helper.ui_motion import ActionButton, PrimaryActionButton, show_success
+from krok_helper.ui_motion import ActionButton, PrimaryActionButton, reveal_content, show_success
 from krok_helper.config import (
     APP_LOGO_PATH,
     APP_TITLE,
@@ -257,6 +257,17 @@ def set_update_status(label: QLabel, source: str, **values) -> None:
     text = tr("Shell", source).format(**values)
     label.setProperty("workbenchUpdateStatus", (source, values, text))
     label.setText(text)
+
+
+class _SettingsDialog(ModelessDialog):
+    """Keep window geometry stable while the heading and actions ease in."""
+
+    entry_widgets: tuple[QWidget, ...] = ()
+
+    def showEvent(self, event) -> None:
+        super().showEvent(event)
+        if not event.spontaneous():
+            reveal_content(*self.entry_widgets, duration=160, scale_from=0.975)
 
 
 class _DialogTexts:
@@ -627,7 +638,7 @@ class SettingsDialogs(QObject):
             )
 
     def open_page_settings(self, context: str) -> None:
-        dialog = ModelessDialog(self._parent)
+        dialog = _SettingsDialog(self._parent)
         title = "波形对齐设置" if context == "align" else "Hi-Res 生成设置"
         dialog.setWindowTitle(f"{APP_TITLE} - {title}")
         dialog.resize(860, 540)
@@ -733,6 +744,7 @@ class SettingsDialogs(QObject):
         save_button = QPushButton("保存设置")
         close_button = QPushButton("关闭")
         close_button.clicked.connect(dialog.close)
+        dialog.entry_widgets = (heading, save_button, close_button)
 
         def save_settings_from_dialog() -> None:
             try:
@@ -849,7 +861,7 @@ class SettingsDialogs(QObject):
 
     def open_global_settings(self) -> None:
         updater_settings = ensure_updater_settings(self._host.settings)
-        dialog = ModelessDialog(self._parent)
+        dialog = _SettingsDialog(self._parent)
         dialog.setWindowTitle(f"{APP_TITLE} - 全局设置")
         dialog.resize(880, 640)
         dialog.setMinimumSize(820, 560)
@@ -871,6 +883,7 @@ class SettingsDialogs(QObject):
         style_primary_button(save_button)
         close_button = ActionButton("关闭", dialog)
         close_button.clicked.connect(dialog.close)
+        dialog.entry_widgets = (heading, save_button, close_button)
 
         header_layout.addWidget(heading, 0, Qt.AlignmentFlag.AlignVCenter)
         header_layout.addStretch(1)
