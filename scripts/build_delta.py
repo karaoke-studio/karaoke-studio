@@ -542,7 +542,7 @@ def run(args) -> int:
         "platform": platform,
         "version": new_version,
         "tag": new_tag,
-        # Updater 的行为版本（不是发布版本）：只有 Updater 自身逻辑变化时才递增，
+        # Updater 的行为版本独立于发布版本，只有用户明确允许时才可提升，
         # 客户端据此决定是否在安装前替换自己（docs/auto_update.md §8.4）。
         "min_supported": chain[0]["version"],
         "files": {rel: {

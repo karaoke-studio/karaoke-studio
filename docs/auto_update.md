@@ -499,9 +499,8 @@ v2 的 Updater 平时只在**安装结束时**被换成新版本（下一个 rel
   字节，因此新旧清单双向兼容，不会触发全量回退。
 - **常量**：`krok_helper/updater_app/version.py::UPDATER_VERSION`，同时烘进 Updater
   （它据此知道自己的版本）并由 `scripts/build_delta.py` 写进清单的 `updater.version`。
-  **只有 Updater 行为变化时才 +1**（`krok_helper/updater_app`、`krok_helper/updater`、
-  `krok_helper/updater_v2` 或 SUG `updater_app` 的逻辑改动）；只改 `APP_VERSION` 不算。
-  忘记递增的后果是「这一版不自更新、下一版才生效」，属于安全降级而不是故障。
+  **仅在用户明确允许时才可提升更新器行为版本**（见 AGENTS.md §0 第 9 条）。更新器改动默认随常规更新分发。
+  本地与目标行为版本相同时，由现有 Updater 完成本次安装，新 Updater 从下次更新起生效。
 - **触发**：工作台把 SUG 的 `run()` 包成 `_run_workbench`，自更新预检在**更新窗口的
   worker 线程里、SUG `run()` 之前**执行，所以拉清单和下载差分包/完整包时窗口可见，
   进度环随 `[self-update] 下载差分包/完整包：NN%` 日志刷新（每进程只预检一次，占用恢复的

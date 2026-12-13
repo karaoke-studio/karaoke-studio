@@ -186,8 +186,8 @@ class V2Manifest:
     runtime_files: tuple[str, ...]
     updater_path: str
     updater_sha256: str
-    #: ``updater.version``：0 = 未声明（旧清单）。只有 Updater 行为变化时
-    #: 才递增，见 ``krok_helper/updater_app/version.py`` 与 docs/auto_update.md §8.4。
+    #: ``updater.version``：0 = 未声明（旧清单）。仅在用户明确允许时才可提升，
+    #: 见 ``krok_helper/updater_app/version.py`` 与 docs/auto_update.md §8.4。
     updater_version: int
     full: FullPackage
     delta: DeltaRef | None
