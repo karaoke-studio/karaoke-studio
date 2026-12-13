@@ -170,6 +170,50 @@ def _process_created_ticks(pid: int) -> int | None:
         return None
 
 
+def _is_orphaned_worker(process, executable: Path, user: str, pid_exists) -> bool:
+    """Recognize only the exact frozen Windows spawn command of this install."""
+    if Path(process.exe()) != executable or process.username() != user:
+        return False
+    parent = process.ppid()
+    argv = process.cmdline()
+    if (parent <= 0 or len(argv) != 4 or Path(argv[0]) != executable
+            or argv[1] != "--multiprocessing-fork" or argv[2] != f"parent_pid={parent}"):
+        return False
+    key, _, pipe = argv[3].partition("=")
+    return (key == "pipe_handle" and pipe.isascii() and pipe.isdecimal()
+            and int(pipe) > 0 and not pid_exists(parent))
+
+
+def reap_orphaned_worker(pid: int, executable: Path, created_ticks: int | None) -> bool:
+    """Pin the observed process for both identity checks and termination.
+
+    Old frozen workers lack the parent watcher. Never infer orphanhood from
+    window visibility, age, CPU usage or the executable name alone.
+    """
+    if os.name != "nt" or not created_ticks or pid <= 0 or pid == os.getpid():
+        return False
+    import _winapi
+    import psutil
+
+    try:
+        handle = _winapi.OpenProcess(_winapi.SYNCHRONIZE | 0x0001, False, pid)
+        try:
+            if _process_created_ticks(pid) != created_ticks:
+                return False
+            if not _is_orphaned_worker(
+                psutil.Process(pid), executable, psutil.Process().username(), psutil.pid_exists
+            ):
+                return False
+            if _winapi.WaitForSingleObject(handle, 0) != _winapi.WAIT_TIMEOUT:
+                return False
+            _winapi.TerminateProcess(handle, 1)
+            return _winapi.WaitForSingleObject(handle, 5000) == _winapi.WAIT_OBJECT_0
+        finally:
+            _winapi.CloseHandle(handle)
+    except (OSError, ValueError, psutil.Error):
+        return False
+
+
 def process_snapshot_details(
     snapshot: Iterable[ProcessTreeEntry],
     *,
@@ -271,12 +315,13 @@ class RestartManagerResult:
     coverage: dict[str, Any] = field(default_factory=dict)
     reboot_reasons: int = 0
     end_session_error: int | None = None
+    created_ticks: dict[int, int] = field(default_factory=dict)
 
     def as_dict(self) -> dict[str, Any]:
         return {
             "status": self.status,
             "entries": [
-                {"pid": pid, "application_name": name}
+                {"pid": pid, "application_name": name, "created_filetime": self.created_ticks.get(pid)}
                 for pid, name in self.entries
             ],
             "stage": self.stage,
@@ -388,6 +433,12 @@ def _rm_lockers(paths: List[str]) -> RestartManagerResult:
                 (int(infos[index].Process.dwProcessId), str(infos[index].strAppName))
                 for index in range(count.value)
             ]
+            for index in range(count.value):
+                process = infos[index].Process
+                stamp = process.ProcessStartTime
+                result.created_ticks[int(process.dwProcessId)] = (
+                    int(stamp.dwHighDateTime) << 32
+                ) | int(stamp.dwLowDateTime)
             result.status = "found" if result.entries else "none"
             result.stage = "complete"
             result.win32_error = None

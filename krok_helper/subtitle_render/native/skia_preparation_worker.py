@@ -109,6 +109,9 @@ class PreparationWorker:
 
 
 def _initialize(executable):
+    from krok_helper.worker_lifetime import watch_pool_parent
+    watch_pool_parent()
+
     from ..engine.render_progress import mark_isolated_layout_thread
     from multiprocessing.util import Finalize
     from .skia_layout_diagnostics import SkiaEditorLayout, SkiaEditorMetrics

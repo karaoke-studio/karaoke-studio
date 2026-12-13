@@ -70,6 +70,49 @@ def values(**changes):
     ), **changes)
 
 
+def _projection_host(channel):
+    from krok_helper.subtitle_render.settings.save_runtime import _ProjectionProcess, PreferenceSnapshot
+
+    processor = _ProjectionProcess()
+    processor.compute({}, PreferenceSnapshot(values(), {}), prepare_app_preferences)
+    channel.send(processor.executor.submit(os.getpid).result(timeout=20))
+    if channel.recv():
+        processor.shutdown()
+    else:
+        os._exit(77)
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows spawn parent handle")
+@pytest.mark.parametrize("clean", [True, False])
+def test_preference_worker_exits_with_host(clean):
+    import multiprocessing as mp
+    import psutil
+
+    ctx = mp.get_context("spawn")
+    channel, child = ctx.Pipe()
+    host = ctx.Process(target=_projection_host, args=(child,))
+    host.start()
+    child.close()
+    worker = None
+    try:
+        assert channel.poll(30)
+        worker = psutil.Process(channel.recv())
+        assert worker.ppid() == host.pid
+        channel.send(clean)
+        host.join(10)
+        assert host.exitcode == (0 if clean else 77)
+        worker.wait(timeout=10)
+    finally:
+        channel.close()
+        if host.is_alive():
+            host.terminate()
+            host.join(5)
+        if worker is not None and worker.is_running() and worker.ppid() == host.pid:
+            worker.terminate()
+            worker.wait(timeout=5)
+        host.close()
+
+
 @pytest.mark.parametrize("cancel", [True, False])
 def test_initial_preferences_only_adopt_detached_data_on_gui_thread(monkeypatch, cancel):
     from krok_helper.subtitle_render.frontend.main_window import SubtitleRenderWindow

@@ -240,6 +240,54 @@ def test_v2_progress_updates_ring_and_status(qapp, tmp_path, locale, applying, c
         qapp.setFont(original_font)
 
 
+@pytest.mark.parametrize("locale,accept", [("zh_CN", True), ("en_US", False), ("ja_JP", True)])
+def test_incremental_lock_prompt_runs_on_gui_thread(qapp, tmp_path, monkeypatch, locale, accept):
+    from concurrent.futures import ThreadPoolExecutor
+    from PyQt6.QtCore import QThread, QTimer, QTranslator
+    from PyQt6.QtTest import QTest
+    from krok_helper.updater_app.lock_dialog import LockRecoveryDialog
+    from krok_helper.updater_app.language import ui_text
+
+    workbench_updater._enable_gui()
+    from updater_app import gui
+
+    original_font = qapp.font()
+    translator = gui._load_translator(qapp, str(tmp_path), locale)
+    window = gui._UpdaterWindow("v5.0")
+    handler = gui._SignalLogHandler(gui._SignalBridge(window))
+    shown = []
+    original_exec = LockRecoveryDialog.exec
+
+    def respond(dialog):
+        shown.append((QThread.currentThread(), dialog.yesButton.text(), dialog.contentLabel.text()))
+        QTimer.singleShot(0, (dialog.yesButton if accept else dialog.cancelButton).click)
+        return original_exec(dialog)
+
+    monkeypatch.setattr(LockRecoveryDialog, "exec", respond)
+    try:
+        window.show()
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            future = pool.submit(handler.target_prompt.ask, "Lin-K Lyrics.exe", [(4528, "Editor")])
+            for _ in range(500):
+                if future.done():
+                    break
+                QTest.qWait(10)
+            handler.target_prompt._closing.set()
+            assert future.result(timeout=2) is accept
+        thread, button, content = shown[0]
+        assert thread == qapp.thread()
+        assert button == ui_text("重试")
+        assert "Lin-K Lyrics.exe" in content and "4528" in content
+        assert ("已下载的差分包" in content) == (locale == "zh_CN")
+    finally:
+        window._running = False
+        window.close()
+        for child in translator.findChildren(QTranslator):
+            qapp.removeTranslator(child)
+        qapp.removeTranslator(translator)
+        qapp.setFont(original_font)
+
+
 def test_workbench_registers_sug_gui_import_alias() -> None:
     previous = sys.modules.pop("gui", None)
     try:

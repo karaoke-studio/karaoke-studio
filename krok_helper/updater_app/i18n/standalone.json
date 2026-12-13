@@ -1,5 +1,13 @@
 {
   "UpdaterGUI": {
+    "暂时无法写入 {name}": [
+      "Cannot write to {name}",
+      "{name} に書き込めません"
+    ],
+    "请保存工作并关闭占用文件的程序，或检查写入权限。重试将继续使用已下载的差分包。": [
+      "Save your work and close any apps using the file, or check write permissions. Retry will reuse the downloaded patch.",
+      "作業を保存してファイルを使用中のアプリを閉じるか、書き込み権限を確認してください。再試行にはダウンロード済みの差分を使います。"
+    ],
     "关闭": [
       "Close",
       "閉じる"
@@ -146,6 +154,18 @@
     ]
   },
   "UpdaterLog": {
+    "已结束失去主程序的后台进程（PID %d）": [
+      "Stopped the background worker whose parent exited (PID %d)",
+      "親プロセスが終了したバックグラウンドプロセス（PID %d）を停止しました"
+    ],
+    "[v2] 目标文件被占用或不可写：%s": [
+      "[v2] Target file is in use or not writable: %s",
+      "[v2] 対象ファイルは使用中か書き込みできません：%s"
+    ],
+    "[v2] 文件仍不可写，已停止更新，未下载完整包。": [
+      "[v2] The file is still not writable. Update stopped without downloading the full package.",
+      "[v2] ファイルに書き込めないため、完全版パッケージをダウンロードせずに更新を中止しました。"
+    ],
     "  [%s] %s": [
       "  [%s] %s",
       "  [%s] %s"

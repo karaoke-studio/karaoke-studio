@@ -128,8 +128,10 @@ class _ProjectionProcess:
         from concurrent.futures import ProcessPoolExecutor
         from concurrent.futures.process import BrokenProcessPool
         from multiprocessing import get_context
+        from krok_helper.worker_lifetime import watch_pool_parent
         if self.executor is None:
-            self.executor = ProcessPoolExecutor(max_workers=1, mp_context=get_context('spawn'))
+            self.executor = ProcessPoolExecutor(
+                max_workers=1, mp_context=get_context('spawn'), initializer=watch_pool_parent)
         try:
             return self.executor.submit(_prepare_snapshot, existing, snapshot, prepare).result()
         except BrokenProcessPool:

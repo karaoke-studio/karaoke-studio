@@ -32,6 +32,20 @@ class InstallError(OSError):
     """The installation tree could not be replaced."""
 
 
+class TargetAccessError(InstallError):
+    """Opening one existing Windows target for writing was denied."""
+
+    def __init__(self, path: Path, cause: OSError):
+        super().__init__(str(cause))
+        self.path = path
+
+
+def probe_target(path: Path) -> None:
+    # No O_TRUNC: checking the mapped executable must never change its contents.
+    fd = os.open(path, os.O_WRONLY)
+    os.close(fd)
+
+
 @dataclass
 class _Backup:
     original: Path
@@ -80,18 +94,18 @@ def preflight_targets(app_dir: Path, changed: set[str]) -> None:
             probe.unlink()
         except OSError:
             pass
-    # Opening an existing file for writing proves it is not held by the old
-    # process; O_WRONLY without O_TRUNC does not modify content.
     for rel in sorted(changed):
         target = app_dir / rel
         if not target.exists() or target.is_symlink():
             continue
         try:
-            fd = os.open(target, os.O_WRONLY)
+            probe_target(target)
         except OSError as exc:
+            if os.name == "nt" and (
+                isinstance(exc, PermissionError) or getattr(exc, "winerror", None) in (5, 32, 33)
+            ):
+                raise TargetAccessError(target, exc) from exc
             raise InstallError(f"目标文件被占用或不可写：{rel}（{exc}）") from exc
-        else:
-            os.close(fd)
 
 
 def _backup_target(path: Path, *, use_old: bool) -> _Backup:
@@ -268,6 +282,8 @@ def write_local_manifests(
 __all__ = [
     "LOCAL_V2_MANIFEST_FILENAME",
     "InstallError",
+    "TargetAccessError",
+    "probe_target",
     "preflight_targets",
     "install_staged",
     "local_v2_manifest_path",

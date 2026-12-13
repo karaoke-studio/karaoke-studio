@@ -1,8 +1,7 @@
 """Preflight, staging and installation of a chain of v2 delta packs.
 
-Failure of *any* step returns a non-zero code.  The caller deliberately treats a
-non-zero v2 result as "fall back to the full package": the installation tree is
-only touched after every hop has been downloaded, verified and staged.
+Non-zero results request full-package fallback. A persistent target lock
+instead raises TargetAccessError to stop the host before that fallback.
 """
 
 from __future__ import annotations
@@ -13,6 +12,7 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
+from typing import Callable
 
 from krok_helper.messages import exception_message
 from krok_helper.updater.progress_text import UpdateStatus
@@ -22,6 +22,7 @@ from .discovery import Discovery
 from .hashing import tree_paths
 from .install import (
     InstallError,
+    TargetAccessError,
     install_staged,
     preflight_targets,
     read_local_v2_manifest,
@@ -397,7 +398,10 @@ def _apply_hops(hops: list[Hop], paths: list[Path], *, app_dir: Path, stage_dir:
     return changed, removed
 
 
-def run_v2_update(args, stub: dict, work_dir: Path, log: logging.Logger) -> int:
+def run_v2_update(
+    args, stub: dict, work_dir: Path, log: logging.Logger,
+    recover_target: Callable[[TargetAccessError], bool] | None = None,
+) -> int:
     discovery_obj = stub.get("_v2")
     if not isinstance(discovery_obj, Discovery):
         log.error("[v2] 内部错误：缺少已校验的 v2 清单")
@@ -473,25 +477,30 @@ def run_v2_update(args, stub: dict, work_dir: Path, log: logging.Logger) -> int:
 
     expected = {path: info.sha256 for path, info in manifest.files.items()}
     symlinks = {path: info.symlink for path, info in manifest.files.items() if info.symlink is not None}
-    try:
-        verify_staged_and_local(stage_dir, app_dir, expected, staged=staged, symlinks=symlinks, log=log)
-        staged_bytes = sum((stage_dir / rel).lstat().st_size for rel in final_changed)
-    except (DeltaError, OSError) as exc:
-        log.error("[v2] 目标文件校验失败：%s", exception_message(exc))
-        return RC_V2_VERIFY
-    # Old files are renamed to backups and the new ones copied in, so the
-    # install volume must hold every staged file at once plus headroom.
-    if _free_bytes(app_dir) < staged_bytes + _DISK_HEADROOM:
-        log.warning(
-            "[v2] 安装目录磁盘空间不足（需要 %.1f MB）",
-            (staged_bytes + _DISK_HEADROOM) / 1024 / 1024,
-        )
-        return RC_V2_REFUSED
-    try:
-        preflight_targets(app_dir, set(final_changed))
-    except (InstallError, OSError) as exc:
-        log.error("[v2] 安装目录预检失败：%s", exc)
-        return RC_V2_VERIFY
+    while True:
+        # A user may leave the dialog open. Revalidate staged and local files
+        # after the wait, without downloading or applying the chain again.
+        try:
+            verify_staged_and_local(stage_dir, app_dir, expected, staged=staged, symlinks=symlinks, log=log)
+            staged_bytes = sum((stage_dir / rel).lstat().st_size for rel in final_changed)
+        except (DeltaError, OSError) as exc:
+            log.error("[v2] 目标文件校验失败：%s", exception_message(exc))
+            return RC_V2_VERIFY
+        if _free_bytes(app_dir) < staged_bytes + _DISK_HEADROOM:
+            log.warning(
+                "[v2] 安装目录磁盘空间不足（需要 %.1f MB）",
+                (staged_bytes + _DISK_HEADROOM) / 1024 / 1024,
+            )
+            return RC_V2_REFUSED
+        try:
+            preflight_targets(app_dir, set(final_changed))
+            break
+        except TargetAccessError as exc:
+            if recover_target is None or not recover_target(exc):
+                raise
+        except OSError as exc:
+            log.error("[v2] 安装目录预检失败：%s", exc)
+            return RC_V2_VERIFY
 
     log.info(INSTALL_STARTED, len(final_changed), len(removed_set))
     try:

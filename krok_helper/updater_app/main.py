@@ -24,6 +24,7 @@ from krok_helper.updater_app.retired_files import (
     delete_retired_root_file as _delete_retired_root_file,
     remove_retired_root_files,
 )
+from krok_helper.updater_v2.install import TargetAccessError, probe_target
 
 ensure_sug_root_path()
 from updater_app import main as updater_main
@@ -37,13 +38,14 @@ _LOG_HISTORY_KEEP_COUNT = 10
 
 # 更新器只能结束明确属于本产品的进程。未知进程、Explorer、系统进程和安全软件
 # 一律只展示；黑名单无法穷举，白名单才不会误伤用户的其他程序。
+_HOST_IMAGE = "lin-k lyrics.exe"
 _TERMINABLE_PROCESS_IMAGES = frozenset({
-    "lin-k lyrics.exe",
     "karaoke studio.exe",
     "krok_subtitle_renderer.exe",
     "krok_skia_subtitle_renderer.exe",
 })
 _MANAGED_DESCENDANT_PROCESS_IMAGES = _TERMINABLE_PROCESS_IMAGES | frozenset({
+    _HOST_IMAGE,
     "python.exe",
     "pythonw.exe",
     "ffmpeg.exe",
@@ -75,6 +77,17 @@ _blocked_lock: BlockedLockInfo | None = None
 _retry_context: tuple | None = None
 _diagnostic_app_dir = None
 _diagnostic_host_pid = None
+
+
+def _reap_orphaned_workers(app_dir, diagnosis, log):
+    """Consider only Restart Manager's exact process identities, even across runs."""
+    if not app_dir:
+        return
+    for pid, _ in diagnosis.entries:
+        if lock_diag.reap_orphaned_worker(
+            pid, Path(app_dir) / PRIMARY_APP_EXE_NAME, diagnosis.created_ticks.get(pid)
+        ):
+            log.info("已结束失去主程序的后台进程（PID %d）", pid)
 
 
 def _reap_verified_product_lockers(entries, handle_entries, log) -> int:
@@ -301,6 +314,7 @@ def _retry_workbench(op_desc, func, log, max_retries=None, interval=FILE_LOCK_RE
     holders = lock_diag.format_lockers(entries) if entries else ""
     if holders:
         log.warning("%s 诊断发现可能使用目标路径的进程：%s", op_desc, holders)
+        _best_effort_diagnostic(_reap_orphaned_workers, _diagnostic_app_dir, diagnosis, log)
     elif handle_entries:
         shown = "、".join(
             f"{item.get('process_name') or '未知进程'}(PID {item.get('pid')})"
@@ -529,6 +543,18 @@ def _wait_for_pid_exit_workbench(pid, log, timeout=None) -> bool:
                 log.warning("无法验证残留子进程身份，保留并写入诊断: PID=%d", entry.pid)
             elif entry.image_name and current_name.casefold() != entry.image_name.casefold():
                 outcome = "pid_reused_skipped"
+            elif current_name.casefold() == _HOST_IMAGE:
+                # A second editor opened by this host can have unsaved work.
+                # Only a confirmed frozen worker may be reaped automatically.
+                stamp = next((row.get("created_filetime") for row in before_relevant
+                              if row["pid"] == entry.pid), None)
+                if _diagnostic_app_dir and _best_effort_diagnostic(
+                    lock_diag.reap_orphaned_worker, entry.pid,
+                    Path(_diagnostic_app_dir) / PRIMARY_APP_EXE_NAME, stamp,
+                ):
+                    outcome = "terminated"
+                else:
+                    outcome = "unverified_worker_skipped"
             elif current_name.casefold() not in _MANAGED_DESCENDANT_PROCESS_IMAGES:
                 outcome = "unmanaged_process_skipped"
                 log.warning(
@@ -681,12 +707,51 @@ def _try_fetch_manifest_workbench(args, log):
     return v2_bridge.legacy_stub(found)
 
 
+def _recover_incremental_target(args, error: TargetAccessError, log, *, auto_retry=True) -> bool:
+    """Diagnose the exact target and stay on the staged delta until retry or close."""
+    path = error.path
+    log.warning("[v2] 目标文件被占用或不可写：%s", path.name)
+    started = time.monotonic_ns()
+    diagnosis = _best_effort_diagnostic(lock_diag.diagnose_lockers, [path])
+    if diagnosis is None:
+        diagnosis = lock_diag.RestartManagerResult(status="failed", stage="exception")
+    diagnostics.record_restart_manager(str(path), diagnosis, started_ns=started)
+    entries = diagnosis.entries
+    if entries:
+        log.warning("[v2] %s", lock_diag.format_lockers(entries))
+        _best_effort_diagnostic(_reap_orphaned_workers, args.app_dir, diagnosis, log)
+    _flush_logger(log)
+    _persist_diagnostic_failure(
+        "incremental_target_access", exc=error.__cause__ or error, extra_paths=[path]
+    )
+    # A transient lock can clear during diagnosis. Do not spin indefinitely
+    # rehashing the installation if another program keeps reopening the file.
+    if auto_retry:
+        try:
+            probe_target(path)
+            return True
+        except OSError:
+            pass
+    prompt = getattr(args, "retry_target", None)
+    if prompt is not None and prompt(path.name, entries):
+        return True
+    log.error("[v2] 文件仍不可写，已停止更新，未下载完整包。")
+    return False
+
+
 def _run_incremental_workbench(args, manifest, work_dir, log):
-    """唯一的增量路径：签名 v2 差分链；非 0 一律交给 SUG 的全量兜底。"""
+    """可恢复的占用在增量路径内重试，其他非零结果保留全量兜底。"""
     global _blocked_lock
     from krok_helper.updater_v2 import runner as v2_runner
 
-    rc = v2_runner.run_v2_update(args, manifest, work_dir, log)
+    retried = set()
+
+    def recover(error):
+        first = error.path not in retried
+        retried.add(error.path)
+        return _recover_incremental_target(args, error, log, auto_retry=first)
+
+    rc = v2_runner.run_v2_update(args, manifest, work_dir, log, recover)
     if rc == 0:
         return 0
     # Do not let SUG's full fallback write the adapted v2 stub as the local
@@ -1662,7 +1727,10 @@ def _enable_gui() -> None:
     updater_gui._load_translator = load_translator
     if not issubclass(updater_gui._SignalLogHandler, LocalizedLogArguments):
         class _WorkbenchLogHandler(LocalizedLogArguments, updater_gui._SignalLogHandler):
-            pass
+            def __init__(self, bridge):
+                super().__init__(bridge)
+                from krok_helper.updater_app.lock_dialog import TargetRetryPrompt
+                self.target_prompt = TargetRetryPrompt(bridge.parentWidget())
 
         updater_gui._SignalLogHandler = _WorkbenchLogHandler
     window_class = updater_gui._UpdaterWindow
@@ -1738,6 +1806,9 @@ def _enable_gui() -> None:
             global _retry_context
 
             def diagnosed_run(run_args, *extra_args, **kwargs):
+                handler = kwargs.get("extra_log_handler")
+                if hasattr(handler, "target_prompt"):
+                    run_args.retry_target = handler.target_prompt.ask
                 return _run_with_diagnostics(
                     run_args,
                     run_func,
@@ -1856,7 +1927,12 @@ def _run_workbench(args, *run_args, extra_log_handler=None, **run_kwargs):
     if code is not None:
         return code
     relocates = _relocates_before_install(args)
-    code = _original_run(args, *run_args, extra_log_handler=extra_log_handler, **run_kwargs)
+    try:
+        code = _original_run(args, *run_args, extra_log_handler=extra_log_handler, **run_kwargs)
+    except TargetAccessError:
+        # Any nonzero return *inside* SUG's incremental hook downloads the
+        # full archive, which cannot resolve a lock on the same installation.
+        return 6
     if code == 0 and not relocates:
         # The install is finished (delta, full package or already up to date).
         # A handoff (self-update above, or SUG's relocation) returns 0 before

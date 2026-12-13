@@ -11,8 +11,11 @@ Qt::Dialog 类型位后甚至会在 exec() 阶段触发 Qt 原生层 fail-fast�
 
 from __future__ import annotations
 
+from concurrent.futures import Future
+from threading import Event
 from typing import Optional
 
+from PyQt6.QtCore import QCoreApplication, QObject, pyqtSignal, pyqtSlot
 from qfluentwidgets import MessageBox
 from krok_helper.updater_app.language import ui_text
 
@@ -53,3 +56,44 @@ class LockRecoveryDialog(MessageBox):
 
     def _mark_retry(self) -> None:
         self.retry_requested = True
+
+
+class TargetRetryPrompt(QObject):
+    """Pause only the update worker while the GUI offers a non-destructive retry."""
+
+    requested = pyqtSignal(str, object, object)
+
+    def __init__(self, window):
+        super().__init__(window)
+        self._closing = Event()
+        QCoreApplication.instance().aboutToQuit.connect(self._closing.set)
+        self.requested.connect(self._show)
+
+    def ask(self, name, entries) -> bool:
+        answer = Future()
+        self.requested.emit(name, entries, answer)
+        while not self._closing.is_set():
+            try:
+                return answer.result(timeout=0.25)
+            except TimeoutError:
+                continue
+        return False
+
+    @pyqtSlot(str, object, object)
+    def _show(self, name, entries, answer):
+        try:
+            detail = "\n".join(ui_text("{name}（PID {pid}）", name=label, pid=pid)
+                               for pid, label in entries[:4])
+            dialog = LockRecoveryDialog(
+                ui_text("暂时无法写入 {name}", name=name),
+                detail,
+                ui_text("重试"),
+                parent=self.parent(),
+                informative_text=ui_text(
+                    "请保存工作并关闭占用文件的程序，或检查写入权限。重试将继续使用已下载的差分包。"
+                ),
+            )
+            dialog.exec()
+            answer.set_result(dialog.retry_requested)
+        except Exception:
+            answer.set_result(False)

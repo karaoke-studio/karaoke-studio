@@ -110,6 +110,73 @@ def test_runner_installs_delta_and_writes_local_manifest(release, tmp_path, monk
     assert not (tmp_path / "work" / "v2").exists()
 
 
+@pytest.mark.parametrize("action", ["release", "cancel", "tamper", "relock"])
+def test_target_busy_reuses_delta_and_rechecks_before_install(
+    release, tmp_path, monkeypatch, action
+):
+    from krok_helper.updater_app import main
+
+    old, new, _, base, _, _, parsed = release
+    app = tmp_path / "install"
+    shutil.copytree(old, app)
+    monkeypatch.setenv("KROK_UPDATE_SOURCE_VERSION", "4.5.1")
+    work = tmp_path / "work"
+    args = _args(app, base)
+    exe = app / args.app_exe
+    calls = []
+    apply = runner._apply_hops
+    preflight = runner.preflight_targets
+
+    def apply_once(*a, **kw):
+        calls.append(kw["stage_dir"])
+        return apply(*a, **kw)
+
+    def busy(root, changed):
+        if action != "relock":
+            monkeypatch.setattr(runner, "preflight_targets", preflight)
+        raise install.TargetAccessError(exe, PermissionError("busy"))
+
+    probes = []
+
+    def probe(path):
+        probes.append(path)
+        assert len(probes) == 1
+        if action != "relock":
+            raise PermissionError("still busy")
+
+    def ask(name, entries):
+        assert name == exe.name and entries == [(42, "Editor")]
+        assert exe.read_bytes() == (old / exe.name).read_bytes()
+        if action == "tamper":
+            (calls[0] / exe.name).write_bytes(b"changed during wait")
+        return action not in ("cancel", "relock")
+
+    args.retry_target = ask
+    monkeypatch.setattr(runner, "_apply_hops", apply_once)
+    monkeypatch.setattr(runner, "preflight_targets", busy)
+    monkeypatch.setattr(main.lock_diag, "diagnose_lockers", lambda paths:
+                        main.lock_diag.RestartManagerResult("found", [(42, "Editor")]))
+    monkeypatch.setattr(main, "probe_target", probe)
+    monkeypatch.setattr(main, "_persist_diagnostic_failure", lambda *a, **kw: None)
+    monkeypatch.setattr(main, "_self_update_preflight", lambda *a: None)
+    monkeypatch.setattr(main, "_relocates_before_install", lambda _: False)
+    monkeypatch.setattr(main, "_reclaim_v2_work_tree", lambda: None)
+
+    def run(args, **kw):
+        rc = main._run_incremental_workbench(args, _stub(parsed, base), work, logging.getLogger("t"))
+        if action in ("cancel", "relock"):
+            pytest.fail("SUG would download the full archive")
+        return rc
+
+    monkeypatch.setattr(main, "_original_run", run)
+    expected_code = {"release": 0, "cancel": 6, "relock": 6, "tamper": runner.RC_V2_VERIFY}
+    assert main._run_workbench(args) == expected_code[action]
+    assert probes == [exe]
+    assert len(calls) == 1
+    expected = new if action == "release" else old
+    assert exe.read_bytes() == (expected / exe.name).read_bytes()
+
+
 class _ListHandler(logging.Handler):
     def __init__(self):
         super().__init__()

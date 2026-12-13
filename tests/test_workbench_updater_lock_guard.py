@@ -27,6 +27,41 @@ def _rm_diagnosis(entries=None, *, status: str | None = None):
     )
 
 
+def test_orphan_check_requires_exact_frozen_worker_of_same_install(tmp_path):
+    from types import SimpleNamespace
+
+    exe = tmp_path / "Lin-K Lyrics.exe"
+    argv = [str(exe), "--multiprocessing-fork", "parent_pid=123", "pipe_handle=12"]
+    proc = SimpleNamespace(exe=lambda: str(exe), ppid=lambda: 123,
+                           username=lambda: "owner", cmdline=lambda: argv)
+    check = lock_diag._is_orphaned_worker
+    assert check(proc, exe, "owner", lambda pid: False)
+    assert not check(proc, exe, "owner", lambda pid: pid == 123)
+    assert not check(proc, exe, "other", lambda pid: False)
+    assert not check(proc, tmp_path / "other" / exe.name, "owner", lambda pid: False)
+    for command in ([str(exe)], argv + ["project"], argv[:2] + ["parent_pid=9", argv[3]],
+                    argv[:3] + ["pipe_handle=invalid"]):
+        proc.cmdline = lambda: command
+        assert not check(proc, exe, "owner", lambda pid: False)
+
+
+def test_incremental_reaps_only_confirmed_worker_and_reprobes(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    exe = tmp_path / workbench_updater.PRIMARY_APP_EXE_NAME
+    diagnosis = _rm_diagnosis([(42, "worker")])
+    diagnosis.created_ticks[42] = 12345
+    calls = []
+    monkeypatch.setattr(lock_diag, "diagnose_lockers", lambda paths: diagnosis if paths == [exe] else None)
+    monkeypatch.setattr(lock_diag, "reap_orphaned_worker", lambda *a: calls.append(a) or True)
+    monkeypatch.setattr(workbench_updater, "probe_target", calls.append)
+    monkeypatch.setattr(workbench_updater, "_persist_diagnostic_failure", lambda *a, **kw: None)
+    args = SimpleNamespace(app_dir=tmp_path, retry_target=lambda *_: pytest.fail("already released"))
+    error = workbench_updater.TargetAccessError(exe, PermissionError("busy"))
+    assert workbench_updater._recover_incremental_target(args, error, logging.getLogger("t"))
+    assert calls == [(42, exe, 12345), exe]
+
+
 def test_configure_product_registers_lock_guard_patches() -> None:
     workbench_updater._configure_product()
 
@@ -518,6 +553,7 @@ def test_classify_lock_entries_uses_image_name_and_protects_critical(
         222: r"C:\Windows\System32\svchost.exe",
         333: r"C:\Program Files\Safe\MsMpEng.exe",
         444: r"G:\nicokara\Karaoke Studio\Karaoke Studio.exe",
+        445: "Lin-K Lyrics.exe",
         os.getpid(): r"C:\Temp\Updater.exe",
     }
     monkeypatch.setattr(
@@ -532,6 +568,7 @@ def test_classify_lock_entries_uses_image_name_and_protects_critical(
             (222, "Service"),
             (333, "MsMpEng"),
             (444, "Karaoke Studio"),
+            (445, "Lin-K Lyrics"),
             (os.getpid(), "self"),
         ]
     )
@@ -540,7 +577,7 @@ def test_classify_lock_entries_uses_image_name_and_protects_critical(
     blocked_pids = [pid for pid, _name, _image in blocked]
     # 只有本程序家族可结束；Explorer、系统进程和安全软件都只展示。
     assert killable_pids == [444]
-    assert blocked_pids == [111, 222, 333]
+    assert blocked_pids == [111, 222, 333, 445]
 
 
 def test_classify_lock_entries_falls_back_to_friendly_name(
