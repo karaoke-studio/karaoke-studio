@@ -79,11 +79,6 @@ def _build_timing_page(host: Any, scroll_page: Callable, _section_pair: Callable
 
 def _build_effects_page(host: Any, scroll_page: Callable, _section_pair: Callable) -> Any:
     scroll, layout = scroll_page()
-    yield from iter_effects_sections(host, layout)
-    return scroll
-
-
-def iter_effects_sections(host: Any, layout: Any):
     animation = yield from section_steps(host._make_animation_section())
     layout.addWidget(animation)
     yield
@@ -103,6 +98,7 @@ def iter_effects_sections(host: Any, layout: Any):
     line_band = yield from section_steps(host._make_line_band_section())
     layout.addWidget(line_band)
     layout.addStretch(1)
+    return scroll
 
 
 def _build_title_page(host: Any, scroll_page: Callable, _section_pair: Callable) -> Any:
@@ -162,14 +158,22 @@ def iter_property_pages(
     *,
     scroll_page_factory: Callable[[], Any],
     section_pair_factory: Callable[[Any, Any], Any],
-    defer_effects: bool = False,
+    deferred: dict[str, Generator] | None = None,
 ) -> Generator[None, None, tuple[Any, ...]]:
     """Yield between sections while keeping the unfinished pages private."""
     pages = []
     for definition in PROPERTY_PAGE_DEFINITIONS:
-        if defer_effects and definition.route_key == "effects":
-            scroll, _ = scroll_page_factory()
-            pages.append(scroll)
+        route = definition.route_key
+        # The output controls read screen settings even for an empty project.
+        if deferred is not None and route != "background":
+            # Keep the final scroll area in the stack, so neither the route
+            # nor the parent of partially constructed controls ever changes.
+            slot = scroll_page_factory()
+            steps = definition.builder(host, lambda slot=slot: slot, section_pair_factory)
+            if route == "font":
+                next(steps)  # Role navigation is used even by a hidden editor.
+            deferred[route] = steps
+            pages.append(slot[0])
             continue
         page = yield from definition.builder(host, scroll_page_factory, section_pair_factory)
         pages.append(page)

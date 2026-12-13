@@ -1705,9 +1705,9 @@ class SubtitleRenderWindow(QWidget):
             for _ in self.prepare_layout():
                 pass
 
-    def prepare_layout(self, *, defer_effects=False):
+    def prepare_layout(self, *, defer_editors=False):
         """Complete a hidden embedded page before exposing it to the host."""
-        yield from self._init_layout(defer_effects=defer_effects)
+        yield from self._init_layout(defer_editors=defer_editors)
         self._init_shortcuts()
         retranslate_properties(self._property_panel)
 
@@ -1715,7 +1715,8 @@ class SubtitleRenderWindow(QWidget):
         yield from self._property_panel.prepare_optional_controls()
 
     def can_prepare_optional_controls(self) -> bool:
-        return not (self._loading_project or self.is_busy() or self._transport_bar.is_playing())
+        return not (self._loading_project or self._io_scope is not None
+                    or self.is_busy() or self._transport_bar.is_playing())
 
     def retranslate_ui(self) -> None:
         """Update the workspace in place, including open menus and active exports."""
@@ -1869,7 +1870,7 @@ class SubtitleRenderWindow(QWidget):
 
     # ------------------------------------------------------------------ layout
 
-    def _init_layout(self, *, defer_effects=False):
+    def _init_layout(self, *, defer_editors=False):
         # 主布局：共用项目命令栏 + 内容区。工作区导航放在命令栏正中间，
         # 不再单独占用字幕轨道下方的高度。
         root = QVBoxLayout(self)
@@ -1878,7 +1879,7 @@ class SubtitleRenderWindow(QWidget):
 
         # QStackedWidget 承载各页内容
         self._stack = QStackedWidget(self)
-        self._preview_tab = yield from self._make_preview_tab(defer_effects=defer_effects)
+        self._preview_tab = yield from self._make_preview_tab(defer_editors=defer_editors)
         yield
         self._export_tab = self._make_export_tab()
         yield
@@ -4161,11 +4162,11 @@ class SubtitleRenderWindow(QWidget):
         )
         return True
 
-    def _make_preview_tab(self, *, defer_effects=False):
+    def _make_preview_tab(self, *, defer_editors=False):
         page = PreviewWorkspaceView(
             parent=self._stack,
             defer_controls=True,
-            defer_effects=defer_effects,
+            defer_editors=defer_editors,
             owner=self,
             style=self._style,
             style_presets=self._style_presets,

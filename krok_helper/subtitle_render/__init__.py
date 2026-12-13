@@ -88,7 +88,7 @@ def prepare_embedded_subtitle_render(parent, settings_provider, workflow_context
     )
     try:
         yield
-        yield from page.prepare_layout(defer_effects=background)
+        yield from page.prepare_layout(defer_editors=background)
     except BaseException:
         page.shutdown_for_host_exit()
         page.deleteLater()

@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Any, Callable, Generator, Optional, Sequence
 
 from ..render_text import render_text
-from krok_helper.localization import refresh_bound_text
+from krok_helper.localization import bind_text, refresh_bound_text
 from .text import add_choice, bind, caption, icon_tip, t
 
 from PyQt6.QtCore import (
@@ -125,7 +125,6 @@ from krok_helper.subtitle_render.frontend.properties.pages.registry import (
     PROPERTY_PAGE_SPECS,
     build_property_pages,
     finish_construction,
-    iter_effects_sections,
     iter_property_pages,
     property_page_index,
 )
@@ -1008,7 +1007,12 @@ class PropertyPanel(QWidget):
         super().__init__(parent)
         self._appearance_only = appearance_only
         self._defer_pages = defer_pages
-        self._effects_steps = None
+        self._pending_pages: dict[str, Generator] = {}
+        self._pending_layout_index = 0
+        self._pending_rolls = (None, None)
+        self._pending_before_state = False
+        self._role_sample_allowed = True
+        self._layout_output_size = None
         self._lit_bpm_source_provider = None
         self._section_parent = None
         self._style = (
@@ -1031,7 +1035,7 @@ class PropertyPanel(QWidget):
         # （分组名）」）；follows/override_views 与副字幕源一一对应。宿主经
         # set_timing_context 推送；源增删/重排后 scope 重置为 0，杜绝把 A 轴
         # 的编辑写进 B 轴。
-        self._timing_scope_names: list[str] = ["主字幕"]
+        self._timing_scope_names: list[str] = []
         self._timing_follows: list[bool] = [True]
         self._timing_override_views: list[Optional[dict]] = [None]
         self._timing_scope_index: int = 0
@@ -1251,63 +1255,120 @@ class PropertyPanel(QWidget):
     def _new_section(self, title, *, switch=False):
         return _section(title, switch=switch, parent=self._section_parent)
 
-    def prepare_pages(self, *, defer_effects=False):
-        """Construct a hidden panel on the GUI thread, a section at a time."""
-        if not defer_effects:
+    def prepare_pages(self, *, defer_editors=False):
+        """Keep the page order and the controls needed for project import ready."""
+        if not defer_editors:
             prewarm_color_dialog()
             yield
         pages = yield from iter_property_pages(
             self, scroll_page_factory=self._new_scroll_page,
             section_pair_factory=_section_pair,
-            defer_effects=defer_effects,
+            deferred=self._pending_pages if defer_editors else None,
         )
-        if defer_effects:
-            scroll = pages[property_page_index("effects")]
-            scroll.widget().hide()
-            self._effects_steps = iter_effects_sections(self, scroll.widget().layout())
-            self._effects_timer = QTimer(self)
-            self._effects_timer.timeout.connect(self._advance_effects)
-            self._effects_progress = IndeterminateProgressBar(scroll.viewport(), start=False)
-            scroll.installEventFilter(self)
+        if self._pending_pages:
+            for route in self._pending_pages:
+                pages[property_page_index(route)].widget().hide()
+            self._page_timer = QTimer(self)
+            self._page_timer.timeout.connect(self._advance_visible_page)
+            self._page_loading = QWidget(self._stack)
+            loading = QVBoxLayout(self._page_loading)
+            loading.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            message = QLabel(self._page_loading)
+            bind_text(message.setText, "Startup", "正在加载...")
+            loading.addWidget(message, 0, Qt.AlignmentFlag.AlignHCenter)
+            self._page_progress = IndeterminateProgressBar(self._page_loading, start=False)
+            self._page_progress.setFixedWidth(160)
+            loading.addWidget(self._page_progress)
+            self._page_loading.hide()
+            self._stack.installEventFilter(self)
         self._install_pages(pages)
 
     def prepare_optional_controls(self):
-        """Idle work shares the same iterator as an early visit to Effects."""
-        while self._effects_steps is not None:
-            if not self._effects_timer.isActive():
-                self._advance_effects()
+        """An early tab visit and idle prewarming share each page's iterator."""
+        while self._pending_pages:
+            if not self._page_timer.isActive():
+                self._advance_page(next(iter(self._pending_pages)))
             yield
         prewarm_color_dialog()
 
     def eventFilter(self, watched, event) -> bool:  # noqa: N802
-        # Only the pending effects scroll area installs this filter. Hiding
-        # the workspace or switching tabs hands the remaining steps to idle.
         if event.type() == QEvent.Type.Show:
-            self._effects_progress.start()
-            self._effects_timer.start(1)
+            self._update_page_loading(self.currentIndex())
         elif event.type() == QEvent.Type.Hide:
-            self._effects_timer.stop()
-            self._effects_progress.stop()
+            self._update_page_loading(-1)
         elif event.type() == QEvent.Type.Resize:
-            self._effects_progress.resize(watched.width(), self._effects_progress.height())
+            self._page_loading.setGeometry(watched.rect())
         return super().eventFilter(watched, event)
 
-    def _advance_effects(self) -> None:
-        scroll = self.widget(property_page_index("effects"))
-        # Only hold construction flags for this turn. Other pages can still
-        # be edited, or a different project loaded, between two sections.
+    def _update_page_loading(self, index: int) -> None:
+        if index >= 0 and self._PAGE_SPECS[index][0] in self._pending_pages:
+            self._page_loading.show()
+            self._page_loading.raise_()
+            self._page_progress.start()
+            self._page_timer.start(1)
+        else:
+            self._page_timer.stop()
+            self._page_progress.stop()
+            self._page_loading.hide()
+
+    def _advance_visible_page(self) -> None:
+        # Project I/O uses a nested event loop. Service its completion before
+        # constructing more widgets, even if the visible editor just changed.
+        if self.thread().loopLevel() > 1:
+            return
+        route = self._PAGE_SPECS[self.currentIndex()][0]
+        if route in self._pending_pages:
+            self._advance_page(route)
+
+    def _advance_page(self, route: str) -> None:
+        scroll = self.widget(property_page_index(route))
+        # No construction flags may leak across turns. Other tabs can be
+        # edited, or a different project loaded, between two sections.
         self._section_parent = scroll.widget()
+        self._defer_pages = True
         self._syncing = True
         try:
             try:
-                next(self._effects_steps)
+                next(self._pending_pages[route])
                 return
             except StopIteration:
-                self._effects_steps = None
-            scroll.removeEventFilter(self)
-            self._effects_timer.stop()
-            self._effects_progress.stop()
-            self._effects_progress.hide()
+                del self._pending_pages[route]
+            self._update_page_loading(-1)
+            if not self._pending_pages:
+                self._stack.removeEventFilter(self)
+            refresh_bound_text(scroll)
+            self._populate_page(route, scroll)
+            scroll.widget().show()
+        finally:
+            self._section_parent = None
+            self._defer_pages = False
+            self._syncing = False
+
+    def _populate_page(self, route: str, scroll: QWidget) -> None:
+        """Read current model values once, without resetting other editors."""
+        if route == "font":
+            self._sync_subtitle_scheme_controls()
+            if self._pending_before_state:
+                self._select_before_state()
+            self._font_preview_widget.setVisible(self.currentIndex() == 0)
+            self.set_role_sample_context_allowed(self._role_sample_allowed)
+            self._sync_font_preview()
+            for combo in scroll.findChildren(WheelFocusedFontComboBox):
+                combo.refresh_inheritance_caption()
+        elif route == "layout":
+            self._sync_layout_controls(self._pending_layout_index)
+            if self._layout_output_size:
+                self._sync_schematic_size(*self._layout_output_size)
+        elif route == "timing":
+            self._sync_timing_controls()
+            if self._timing_scope_names:
+                self._sync_timing_context()
+        elif route == "title":
+            self._sync_title_controls()
+        elif route == "rolls":
+            self.set_rolls_state(*self._pending_rolls)
+            self._pending_rolls = (None, None)
+        elif route == "effects":
             self._card_tabs = EffectsCardTabs(scroll)
             self._refresh_canvas_slider_ranges()
             self._sync_scanline_size_controls()
@@ -1316,14 +1377,7 @@ class PropertyPanel(QWidget):
             if self._lit_bpm_source_provider is not None:
                 self._lit_bpm_controls.set_source_provider(self._lit_bpm_source_provider)
                 self.refresh_lit_bpm_source()
-            refresh_bound_text(scroll)
-            self._animation_card.refresh()
-            scroll.widget().show()
-            # A child added after the scroll area was shown stays hidden.
             self._card_tabs.show()
-        finally:
-            self._section_parent = None
-            self._syncing = False
 
     def _install_pages(self, pages) -> None:
         self._defer_pages = False
@@ -1331,7 +1385,7 @@ class PropertyPanel(QWidget):
         for page, (route_key, label) in zip(pages, self._PAGE_SPECS):
             self._add_navigation_page(page, route_key, label)
         # 导航随特效页显示，直接借用卡片标题行的空白区域。
-        if self._effects_steps is None:
+        if "effects" not in self._pending_pages:
             self._card_tabs = EffectsCardTabs(self.widget(property_page_index("effects")))
         self._refresh_canvas_slider_ranges()
         self.setCurrentIndex(0)
@@ -1409,13 +1463,15 @@ class PropertyPanel(QWidget):
         self._navigation_next.setEnabled(bar.value() < bar.maximum())
 
     def _on_page_changed(self, index: int) -> None:
-        if hasattr(self, "_font_preview_widget"):
+        if self._pending_pages and self._stack.isVisible():
+            self._update_page_loading(index)
+        if "font" not in self._pending_pages and hasattr(self, "_font_preview_widget"):
             self._font_preview_widget.setVisible(
                 index == 0 and self._font_preview_requested
             )
             if index == 0 and self._font_preview_requested:
                 self._sync_font_preview()
-        if index == property_page_index("effects") and self._effects_steps is None:
+        if index == property_page_index("effects") and "effects" not in self._pending_pages:
             # 特效页颜色条依赖 set_style 全量同步；任何只刷新子集的路径
             # 漏掉它们时，用户首次切到特效页会看到默认白色，点一下才显示
             # 项目颜色。切页时从当前样式重灌一遍，等值时 set_color 内部
@@ -1610,7 +1666,7 @@ class PropertyPanel(QWidget):
 
     def _sync_scanline_size_controls(self) -> None:
         """按当前输出高度回显扫字线像素 spin 并缩放其编辑上限。"""
-        if self._effects_steps is not None or not hasattr(self, "_scanline_width_spin"):
+        if "effects" in self._pending_pages or not hasattr(self, "_scanline_width_spin"):
             return
         scale = self._n3_template_target_height / 1080
         width_max = max(400, int(round(400 * scale)))
@@ -1668,6 +1724,11 @@ class PropertyPanel(QWidget):
         self.set_n3_template_target_height(height)
         if hasattr(self, '_line_band_enabled_switch'):
             self._sync_line_band_controls()
+        self._layout_output_size = (width, height)
+        if "layout" not in self._pending_pages:
+            self._sync_schematic_size(width, height)
+
+    def _sync_schematic_size(self, width: int, height: int) -> None:
         if hasattr(self, "_layout_schematic"):
             self._layout_schematic.set_output_size(width, height)
         if hasattr(self, "_schematic_board"):
@@ -1712,48 +1773,11 @@ class PropertyPanel(QWidget):
         self._syncing = True
         try:
             self._refresh_scheme_combo(current_key)
-            self._viewport_align_combo.setCurrentIndex(
-                max(0, self._viewport_align_combo.findData(self._style.viewport_align))
-            )
-            self._viewport_x_spin.setValue(self._style.viewport_offset_x)
-            self._viewport_y_spin.setValue(self._style.viewport_offset_y)
-            self._viewport_scale_spin.setValue(self._style.viewport_scale_pct)
-            self._viewport_rotation_spin.setValue(self._style.viewport_rotation_deg)
-            self._rtl_check.setChecked(self._style.right_to_left)
-            self._vertical_check.setChecked(self._style.vertical)
-            self._vertical_check.setVisible(self._style.vertical)
-            self._refresh_layout_combo()
-            self._sync_layout_editor_controls()
-            timing = self._style.timing
-            self._line_lead_spin.setValue(timing.line_lead_in_ms)
-            self._line_tail_spin.setValue(timing.line_tail_ms)
-            self._line_offset_spin.setValue(timing.timing_offset_ms)
-            self._ruby_main_reading_units_check.setChecked(
-                self._style.ruby_main_progress_mode == "reading_units"
-            )
-            self._section_gap_spin.setValue(timing.section_gap_ms)
-            self._lane_gap_spin.setValue(timing.line_lane_gap_ms)
-            self._line_protect_spin.setValue(timing.line_protect_ms)
-            self._entry_anim_protect_spin.setValue(timing.entry_anim_protect_ms)
-            self._exit_anim_protect_spin.setValue(timing.exit_anim_protect_ms)
-            # 时间卡片显示值按当前轴 scope 刷新（跟随副轴显示主轴值，
-            # 非跟随副轴显示叠加 overrides 后的值）。
-            self._sync_timing_scope_values()
-            self._section_ending_combo.setCurrentIndex(
-                max(0, self._section_ending_combo.findData(timing.section_ending_mode))
-            )
-            self._sync_entry_check.setChecked(timing.sync_entry)
-            self._sync_ending_check.setChecked(timing.sync_ending)
-            self._allow_animation_overlap_check.setChecked(
-                timing.allow_entry_exit_animation_overlap
-            )
-            self._sync_each_page_check.setChecked(timing.sync_each_page)
-            self._auto_fill_section_time_check.setChecked(
-                timing.auto_fill_section_time
-            )
-            self._sync_sync_each_page_enabled()
-            self._apply_timing_scope_controls_state()
-            if self._effects_steps is None:
+            if "layout" not in self._pending_pages:
+                self._sync_layout_controls()
+            if "timing" not in self._pending_pages:
+                self._sync_timing_controls()
+            if "effects" not in self._pending_pages:
                 self._sync_effects_controls()
             self._sync_subtitle_scheme_controls()
             self._sync_title_controls()
@@ -1763,6 +1787,51 @@ class PropertyPanel(QWidget):
         self._sync_font_preview()
         if emit:
             self.styleChanged.emit(self._style)
+
+    def _sync_layout_controls(self, selected: int | None = None) -> None:
+        self._viewport_align_combo.setCurrentIndex(
+            max(0, self._viewport_align_combo.findData(self._style.viewport_align))
+        )
+        self._viewport_x_spin.setValue(self._style.viewport_offset_x)
+        self._viewport_y_spin.setValue(self._style.viewport_offset_y)
+        self._viewport_scale_spin.setValue(self._style.viewport_scale_pct)
+        self._viewport_rotation_spin.setValue(self._style.viewport_rotation_deg)
+        self._rtl_check.setChecked(self._style.right_to_left)
+        self._vertical_check.setChecked(self._style.vertical)
+        self._vertical_check.setVisible(self._style.vertical)
+        self._refresh_layout_combo(selected)
+        self._sync_layout_editor_controls()
+
+    def _sync_timing_controls(self) -> None:
+        timing = self._style.timing
+        self._line_lead_spin.setValue(timing.line_lead_in_ms)
+        self._line_tail_spin.setValue(timing.line_tail_ms)
+        self._line_offset_spin.setValue(timing.timing_offset_ms)
+        self._ruby_main_reading_units_check.setChecked(
+            self._style.ruby_main_progress_mode == "reading_units"
+        )
+        self._section_gap_spin.setValue(timing.section_gap_ms)
+        self._lane_gap_spin.setValue(timing.line_lane_gap_ms)
+        self._line_protect_spin.setValue(timing.line_protect_ms)
+        self._entry_anim_protect_spin.setValue(timing.entry_anim_protect_ms)
+        self._exit_anim_protect_spin.setValue(timing.exit_anim_protect_ms)
+        # 时间卡片显示值按当前轴 scope 刷新（跟随副轴显示主轴值，
+        # 非跟随副轴显示叠加 overrides 后的值）。
+        self._sync_timing_scope_values()
+        self._section_ending_combo.setCurrentIndex(
+            max(0, self._section_ending_combo.findData(timing.section_ending_mode))
+        )
+        self._sync_entry_check.setChecked(timing.sync_entry)
+        self._sync_ending_check.setChecked(timing.sync_ending)
+        self._allow_animation_overlap_check.setChecked(
+            timing.allow_entry_exit_animation_overlap
+        )
+        self._sync_each_page_check.setChecked(timing.sync_each_page)
+        self._auto_fill_section_time_check.setChecked(
+            timing.auto_fill_section_time
+        )
+        self._sync_sync_each_page_enabled()
+        self._apply_timing_scope_controls_state()
 
     def _sync_effects_controls(self) -> None:
         timing = self._style.timing
@@ -1936,7 +2005,7 @@ class PropertyPanel(QWidget):
             self._sync_layout_editor_controls()
             self._sync_subtitle_scheme_controls()
             self._sync_title_controls()
-            if self._effects_steps is None:
+            if "effects" not in self._pending_pages:
                 self._sync_scanline_size_controls()
                 self._refresh_effects_page_color_buttons()
                 self._sync_lit_controls()
@@ -2031,7 +2100,7 @@ class PropertyPanel(QWidget):
         return self._font_tab_panel.current_left() or "japanese"
 
     def _sync_font_preview(self) -> None:
-        if not hasattr(self, "_font_preview_widget"):
+        if "font" in self._pending_pages or not hasattr(self, "_font_preview_widget"):
             return
         inline_visible = self._font_preview_requested and self.currentIndex() == 0
         if not inline_visible and not self._font_preview_widget.sample_window_visible():
@@ -2044,6 +2113,7 @@ class PropertyPanel(QWidget):
 
     def set_role_sample_context_allowed(self, allowed: bool) -> None:
         """让独立样字窗跟随编辑工作区，恢复时补上隐藏期间的角色和样式修改。"""
+        self._role_sample_allowed = allowed
         preview = getattr(self, "_font_preview_widget", None)
         if preview is None:
             return
@@ -2703,7 +2773,7 @@ class PropertyPanel(QWidget):
 
         四个下拉同一套来源表与回显规则：见 :meth:`_refresh_role_source_combo`。
         """
-        if self._effects_steps is not None:
+        if "effects" in self._pending_pages:
             return
         for attribute, field in (
             ("_scanline_role_combo", "scanline_role_name"),
@@ -3546,6 +3616,9 @@ class PropertyPanel(QWidget):
         post: RollSegmentConfig | None,
     ) -> None:
         """回填前黑/后黑两段配置（程序侧同步，不发信号）。"""
+        if "rolls" in self._pending_pages:
+            self._pending_rolls = (pre, post)
+            return
         self._syncing = True
         try:
             for segment, config in (("pre", pre), ("post", post)):
@@ -3806,15 +3879,15 @@ class PropertyPanel(QWidget):
 
     def set_lit_bpm_source_provider(self, provider) -> None:
         self._lit_bpm_source_provider = provider
-        if self._effects_steps is None:
+        if "effects" not in self._pending_pages:
             self._lit_bpm_controls.set_source_provider(provider)
 
     def refresh_lit_bpm_source(self) -> None:
-        if self._effects_steps is None:
+        if "effects" not in self._pending_pages:
             self._lit_bpm_controls.source_changed()
 
     def cancel_lit_bpm_detection(self) -> None:
-        if self._effects_steps is None:
+        if "effects" not in self._pending_pages:
             self._lit_bpm_controls.cancel()
 
     # ---------------------------------------------------- 标题（多条目卡片列表）
@@ -3823,8 +3896,11 @@ class PropertyPanel(QWidget):
         page = self._title_page_builder.make_page(self._section_parent)
 
         def steps():
-            yield from self._title_card_steps()
-            return page
+            while True:
+                overlays = self._style.title_overlays
+                yield from self._title_card_steps()
+                if overlays == self._style.title_overlays:
+                    return page
 
         return steps() if self._defer_pages else finish_construction(steps())
 
@@ -4193,7 +4269,7 @@ class PropertyPanel(QWidget):
 
     def _sync_title_controls(self) -> None:
         builder = self._title_page_builder
-        if builder.cards_layout is None:
+        if "title" in self._pending_pages or builder.cards_layout is None:
             return
         overlays = list(self._style.title_overlays)
         names = [
@@ -4228,8 +4304,11 @@ class PropertyPanel(QWidget):
             card.section.setParent(None)
             card.section.deleteLater()
         self._title_cards = []
-        for index, overlay in enumerate(self._style.title_overlays):
-            timing = resolve_title_timing(self._style, overlay)
+        # A project may be replaced between two construction steps. Build
+        # against one list and resolve references only after it is complete.
+        style = self._style
+        for index, overlay in enumerate(style.title_overlays):
+            timing = resolve_title_timing(style, overlay)
             card = TitleCard(
                 self,
                 index,
@@ -4243,12 +4322,15 @@ class PropertyPanel(QWidget):
             name = overlay.name or f"标题 {index + 1}"
             if name in expanded_by_name and not expanded_by_name[name]:
                 card.section.set_expanded(False)
-            card.sync_layout_combo(overlay, self._style)
-            card.sync_scheme_combo(overlay, self._style)
-            self._sync_title_time_source(card)
+            if "title" not in self._pending_pages:
+                card.sync_layout_combo(overlay, self._style)
+                card.sync_scheme_combo(overlay, self._style)
+                self._sync_title_time_source(card)
             self._title_cards.append(card)
             builder.cards_layout.addWidget(card.section)
             yield
+            if style.title_overlays != self._style.title_overlays:
+                return
         if builder.empty_label is not None:
             builder.empty_label.setVisible(not self._style.title_overlays)
 
@@ -4285,6 +4367,8 @@ class PropertyPanel(QWidget):
 
     def _refresh_title_layout_combo(self) -> None:
         """布局目录变化（改名/增删）后刷新所有标题卡片的布局下拉。"""
+        if "title" in self._pending_pages:
+            return
         for card in self._title_cards:
             overlay = self._title_controller.current(self._style, card.index)
             card.sync_layout_combo(overlay, self._style)
@@ -4559,6 +4643,8 @@ class PropertyPanel(QWidget):
     # ------------------------------------------------------------- 布局方案
 
     def _current_layout_index(self) -> int:
+        if "layout" in self._pending_pages:
+            return self._pending_layout_index if self._pending_layout_index <= len(self._style.layouts) else 0
         if not hasattr(self, "_layout_combo"):
             return 0
         try:
@@ -4594,6 +4680,9 @@ class PropertyPanel(QWidget):
         """选中某个布局条目（布局库「载入到当前工程」后的落位提示）。"""
         resolved = int(index)
         if not 0 <= resolved <= len(self._style.layouts):
+            return
+        if "layout" in self._pending_pages:
+            self._pending_layout_index = resolved
             return
         self._refresh_layout_combo(selected=resolved)
         self._sync_layout_editor_controls()
@@ -4648,7 +4737,7 @@ class PropertyPanel(QWidget):
         把控件刷回来：否则面板继续显示旧值、渲染却已按新值走，用户看到的就
         是「布局里的字符排版失效」。
         """
-        if not hasattr(self, "_letter_spacing_spin"):
+        if "layout" in self._pending_pages or not hasattr(self, "_letter_spacing_spin"):
             return
         values = self._current_layout_values()
         was_syncing = self._syncing
@@ -4669,6 +4758,8 @@ class PropertyPanel(QWidget):
             self._syncing = was_syncing
 
     def _sync_layout_editor_controls(self) -> None:
+        if "layout" in self._pending_pages:
+            return
         self._sync_project_ruby_controls()
         values = self._current_layout_values()
         was_syncing = self._syncing
@@ -4959,7 +5050,7 @@ class PropertyPanel(QWidget):
         self._rebuild_line_alignment_rows()
 
     def _refresh_layout_schematic(self) -> None:
-        if not hasattr(self, "_layout_schematic"):
+        if "layout" in self._pending_pages or not hasattr(self, "_layout_schematic"):
             return
         values = self._current_layout_values()
         style = self._style
@@ -5021,12 +5112,16 @@ class PropertyPanel(QWidget):
         self._timing_override_views = views
         if self._timing_scope_index >= len(safe_names):
             self._timing_scope_index = 0
+        if "timing" not in self._pending_pages:
+            self._sync_timing_context()
+
+    def _sync_timing_context(self) -> None:
         combo = getattr(self, "_timing_scope_combo", None)
         if combo is not None:
             combo.blockSignals(True)
             try:
                 combo.clear()
-                combo.addItems(safe_names)
+                combo.addItems(self._timing_scope_names)
                 combo.setCurrentIndex(self._timing_scope_index)
             finally:
                 combo.blockSignals(False)
@@ -6814,15 +6909,15 @@ class PropertyPanel(QWidget):
             self._scheme_announce_suppressed = False
         # 标题不走字，渲染固定取走字前配色与装饰；打开标题方案时切到
         # 「走字前」页，避免用户在走字后页改了半天却看不到标题变化。
-        if (
-            prefer_before_state
-            or key == f"{_CUSTOM_SCHEME_PREFIX}{TITLE_SCHEME_NAME}"
-        ) and self._singer_combo.itemData(index) == key and hasattr(
-            self, "_color_state_combo"
-        ):
-            before_index = self._color_state_combo.findData("before")
-            if before_index >= 0:
-                self._color_state_combo.setCurrentIndex(before_index)
+        before = (prefer_before_state or key == f"{_CUSTOM_SCHEME_PREFIX}{TITLE_SCHEME_NAME}")
+        self._pending_before_state = before and self._singer_combo.itemData(index) == key
+        if self._pending_before_state and "font" not in self._pending_pages:
+            self._select_before_state()
+
+    def _select_before_state(self) -> None:
+        before_index = self._color_state_combo.findData("before")
+        if before_index >= 0:
+            self._color_state_combo.setCurrentIndex(before_index)
 
     def _on_scheme_combo_changed(self, _index: int) -> None:
         name = self._current_custom_scheme_name()
@@ -7034,6 +7129,8 @@ class PropertyPanel(QWidget):
         if not hasattr(self, "_singer_combo"):
             return
         self._sync_role_target_identity()
+        if "font" in self._pending_pages:
+            return
         if groups is None:
             groups = {"font", "stroke", "color"}
         was_syncing = self._syncing
@@ -7276,7 +7373,7 @@ class PropertyPanel(QWidget):
 
     def _sync_line_band_controls(self) -> None:
         """把行背景带的样式值回填到控件（调用方负责 _syncing 门）。"""
-        if self._effects_steps is not None or not hasattr(self, "_line_band_enabled_switch"):
+        if "effects" in self._pending_pages or not hasattr(self, "_line_band_enabled_switch"):
             return
         style = self._style
         self._line_band_enabled_switch.setChecked(bool(style.line_band_enabled))
@@ -7452,7 +7549,7 @@ class PropertyPanel(QWidget):
                 )
 
     def _sync_lit_controls(self) -> None:
-        if self._effects_steps is not None or not hasattr(self, "_lit_enabled_switch"):
+        if "effects" in self._pending_pages or not hasattr(self, "_lit_enabled_switch"):
             return
         self._lit_enabled_switch.setChecked(self._style.lit_enabled)
         self._volume_enabled_switch.setChecked(self._style.volume_enabled)
@@ -7644,7 +7741,7 @@ class PropertyPanel(QWidget):
         return groups or None
 
     def _sync_project_ruby_controls(self) -> None:
-        if not hasattr(self, "_lower_ruby_enabled_check"):
+        if "layout" in self._pending_pages or not hasattr(self, "_lower_ruby_enabled_check"):
             return
         syncing = self._syncing
         self._syncing = True
@@ -7892,7 +7989,7 @@ class PropertyPanel(QWidget):
         )
         self._style = result.style
         changes = result.changed_fields
-        if "vertical" in changes and self._effects_steps is None:
+        if "vertical" in changes and "effects" not in self._pending_pages:
             # “沿书写方向”的入退场样片需要随横竖排即时切换。
             self._sync_animation_directions()
         if {"vertical", "include_ruby_in_line_width"} & changes or any(
@@ -7904,7 +8001,7 @@ class PropertyPanel(QWidget):
         )
         self._syncing = True
         try:
-            if self._effects_steps is None:
+            if "effects" not in self._pending_pages:
                 self._sync_effects_changes(changes)
             if set(changes).intersection(
                 _SCHEME_FIELDS | {"singer_style_overrides", "custom_style_schemes"}

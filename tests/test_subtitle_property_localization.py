@@ -20,6 +20,90 @@ def _use_catalog(monkeypatch, language):
     monkeypatch.setattr(localization, "_catalog", translator)
 
 
+def test_deferred_editors_restore_imports_and_prioritize_the_visible_tab(qtbot, monkeypatch):
+    from krok_helper.subtitle_render.domain.models import LyricsLayout, SubtitleStyleScheme
+    from krok_helper.subtitle_render.domain.roll import RollSegmentConfig
+    from krok_helper.subtitle_render.frontend.properties.pages.registry import property_page_index
+
+    panel = PropertyPanel(defer_pages=True)
+    qtbot.addWidget(panel)
+    list(panel.prepare_pages(defer_editors=True))
+    idle = panel.prepare_optional_controls()
+    next(idle)
+    assert not hasattr(panel, "_font_size_spin")
+    writes = []
+    panel.styleChanged.connect(writes.append)
+    panel.rollConfigChanged.connect(lambda *args: writes.append(args))
+    panel.trackTimingChanged.connect(lambda *args: writes.append(args))
+    panel.set_style(Style(
+        custom_style_schemes={"Alice": SubtitleStyleScheme(font_size_px=72)},
+        layouts=[LyricsLayout(name="Test", line_gap_px=47)],
+        viewport_offset_x=23,
+        line_lead_in_ms=1234,
+    ))
+    panel.set_roles(["Alice"])
+    panel.set_current_scheme_key("custom:Alice", prefer_before_state=True)
+    panel.set_output_size(1280, 720)
+    panel.select_layout_index(1)
+    panel.set_timing_context(["T1", "T2"], [True, False], [None, {"line_lead_in_ms": 456}])
+    panel.set_rolls_state(RollSegmentConfig(enabled=True, duration_ms=4700), None)
+    panel.setAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen)
+    panel.show()
+    assert panel._page_timer.isActive()
+    panel.setCurrentIndex(property_page_index("rolls"))
+    panel._advance_visible_page()
+    panel.hide()
+    assert not panel._page_timer.isActive()
+    panel.set_rolls_state(RollSegmentConfig(enabled=True, duration_ms=5200), None)
+    panel.show()
+    qtbot.waitUntil(lambda: "rolls" not in panel._pending_pages, timeout=15000)
+    assert panel._roll_enabled_switches["pre"].isChecked()
+    assert panel._roll_duration_spins["pre"].value() == 5.2
+    assert "font" in panel._pending_pages
+    for route, language in (("layout", "en_US"), ("timing", "ja_JP"), ("font", "zh_CN")):
+        _use_catalog(monkeypatch, language)
+        retranslate_properties(panel)
+        panel.setCurrentIndex(property_page_index(route))
+        qtbot.waitUntil(lambda: route not in panel._pending_pages, timeout=15000)
+    assert panel.current_scheme_key() == "custom:Alice"
+    assert panel._font_size_spin.value() == 72
+    assert panel._color_state_combo.currentData() == "before"
+    assert panel.current_layout_index() == 1 and panel._line_gap_spin.value() == 47
+    assert panel._viewport_x_spin.value() == 23
+    assert panel._line_lead_spin.value() == 1234
+    assert panel._timing_scope_combo.itemText(1) == "T2"
+    panel._timing_scope_combo.setCurrentIndex(1)
+    assert panel._line_lead_spin.value() == 456
+    assert not writes
+    assert panel._font_size_spin.isVisible()
+    panel._font_size_spin.setValue(73)
+    assert writes[-1].custom_style_schemes["Alice"].font_size_px == 73
+    idle.close()
+
+
+def test_deferred_titles_can_change_projects_while_building(qtbot):
+    from krok_helper.subtitle_render.frontend.properties.pages.registry import property_page_index
+
+    panel = PropertyPanel(defer_pages=True)
+    qtbot.addWidget(panel)
+    list(panel.prepare_pages(defer_editors=True))
+    writes = []
+    panel.styleChanged.connect(writes.append)
+    panel.set_style(Style(title_overlays=[TitleOverlay(name="A"), TitleOverlay(name="B")]))
+    panel.setCurrentIndex(property_page_index("title"))
+    panel.setAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen)
+    panel.show()
+    panel._advance_visible_page()
+    assert "title" in panel._pending_pages
+    panel.set_style(Style(title_overlays=[TitleOverlay(name="C", text_template="current")]))
+    qtbot.waitUntil(lambda: "title" not in panel._pending_pages, timeout=15000)
+    assert len(panel._title_cards) == 1
+    card = panel._title_cards[0]
+    assert card.name_edit.text() == "C" and card.text_edit.toPlainText() == "current"
+    assert card.scheme_combo.count() > 0 and card.layout_combo.count() > 0
+    assert not writes
+
+
 def test_deferred_effects_use_latest_project_and_language(qtbot, monkeypatch):
     from krok_helper.subtitle_render.frontend.properties import property_panel as pp
 
@@ -28,7 +112,8 @@ def test_deferred_effects_use_latest_project_and_language(qtbot, monkeypatch):
     monkeypatch.setattr(pp, "prewarm_color_dialog", lambda: warmed.append(True))
     panel = PropertyPanel(defer_pages=True)
     qtbot.addWidget(panel)
-    list(panel.prepare_pages(defer_effects=True))
+    list(panel.prepare_pages(defer_editors=True))
+    panel.setCurrentIndex(pp.property_page_index("background"))
     panel.setAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen)
     panel.show()
     assert panel.count() == 7 and not hasattr(panel, "_entry_anim_combo")
@@ -39,13 +124,16 @@ def test_deferred_effects_use_latest_project_and_language(qtbot, monkeypatch):
     panel.refresh_lit_bpm_source()
     panel.cancel_lit_bpm_detection()
     idle = panel.prepare_optional_controls()
-    next(idle)
+    for _ in range(60):
+        if hasattr(panel, "_entry_anim_combo"):
+            break
+        next(idle)
     entry = panel._entry_anim_combo
     index = pp.property_page_index("effects")
     panel.setCurrentIndex(index)
-    assert panel._effects_timer.isActive()
+    assert panel._page_timer.isActive()
     panel.setCurrentIndex(0)
-    assert not panel._effects_timer.isActive()
+    assert not panel._page_timer.isActive()
     _use_catalog(monkeypatch, "en_US")
     retranslate_properties(panel)
     panel.set_style(Style(entry_anim="pudding_bounce", scanline_color="#12AB34",
@@ -58,10 +146,10 @@ def test_deferred_effects_use_latest_project_and_language(qtbot, monkeypatch):
     _use_catalog(monkeypatch, "ja_JP")
     retranslate_properties(panel)
     panel.setCurrentIndex(index)
-    qtbot.waitUntil(lambda: panel._effects_steps is None, timeout=15000)
+    qtbot.waitUntil(lambda: "effects" not in panel._pending_pages, timeout=15000)
     list(idle)
     assert warmed == [True]
-    assert not panel._effects_timer.isActive()
+    assert not panel._page_timer.isActive()
     assert not panel.widget(index).widget().isHidden()
     assert panel._card_tabs.isVisible()
     assert panel._entry_anim_combo is entry

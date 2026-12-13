@@ -50,6 +50,8 @@ class RolePropertyPageBuilder:
         if not getattr(host, "_appearance_only", False):
             role_navigation = host._make_scheme_navigation(section)
             layout.addWidget(role_navigation, 0, Qt.AlignmentFlag.AlignLeft)
+            # Project loading needs the scheme selector before the editor.
+            yield
 
         row = self._property_pair_factory(section)
         row.set_spacing(6)
