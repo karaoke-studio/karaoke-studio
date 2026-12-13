@@ -786,9 +786,14 @@ class _WheelFocusedSpinBox(WheelFocusedSpinBox):
 class _CharacterSpacingSpinBox(_WheelFocusedSpinBox):
     """Give both spacing inputs equal room while allowing a narrow board to shrink."""
 
+    def __init__(self, parent: Optional[QWidget] = None) -> None:
+        super().__init__(parent)
+        # Qt's minimumSizeHint for the signed px range can exceed the preferred width.
+        self.setMaximumWidth(120)
+
     def sizeHint(self) -> QSize:  # noqa: N802
         hint = super().sizeHint()
-        hint.setWidth(120)
+        hint.setWidth(self.maximumWidth())
         return hint
 
 
