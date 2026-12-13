@@ -33,12 +33,13 @@ from PyQt6.QtCore import (
     QVariantAnimation,
     pyqtSignal as Signal,
 )
-from PyQt6.QtGui import QColor, QFont, QIcon, QLinearGradient, QPainter
+from PyQt6.QtGui import QColor, QFont, QIcon, QLinearGradient, QPainter, QPainterPath
 from PyQt6.QtWidgets import QAbstractButton, QButtonGroup, QHBoxLayout, QWidget
 
 from qfluentwidgets import FluentIconBase
 from krok_helper.localization import tr
 from krok_helper.qt_ui_font import windows_ui_font
+from krok_helper.ui_motion import HoverMotion, can_animate
 
 _WIDGET_HEIGHT = 32
 _TRACK_MARGIN = 3
@@ -77,7 +78,7 @@ def palette():
         return _FallbackPalette()
 
 
-class _WorkspaceSwitchItem(QAbstractButton):
+class _WorkspaceSwitchItem(HoverMotion, QAbstractButton):
     """单个切换项：透明底，自绘图标 + 文字（选中项使用主题色上的前景色）。"""
 
     def __init__(
@@ -89,8 +90,7 @@ class _WorkspaceSwitchItem(QAbstractButton):
         super().__init__(parent)
         self.setText(text)
         self._icon = icon
-        self._icon_color = QColor()
-        self._tinted_icon = QIcon()
+        self._icons: dict[bool, tuple[QColor, QIcon]] = {}
         self.setCheckable(True)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
@@ -107,27 +107,37 @@ class _WorkspaceSwitchItem(QAbstractButton):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
 
-        enabled = self.isEnabled()
         checked = self.isChecked()
-        if checked:
-            foreground = QColor(p.on_accent)
-        elif not enabled:
-            foreground = QColor(p.text_disabled)
-        else:
-            foreground = QColor(p.text_primary if self.underMouse() else p.text_secondary)
-            if self.underMouse():
-                hover = (
-                    QColor(255, 255, 255, 160)
-                    if not p.is_dark
-                    else QColor(255, 255, 255, 24)
-                )
-                painter.setPen(Qt.PenStyle.NoPen)
-                painter.setBrush(hover)
-                radius = self.height() / 2.0
-                painter.drawRoundedRect(QRectF(self.rect()), radius, radius)
+        owner = self.parentWidget()
+        moving = owner._animation.state() == QAbstractAnimation.State.Running
+        if not moving and not checked and self.hover_progress():
+            hover = QColor(255, 255, 255, round((24 if p.is_dark else 160) * self.hover_progress()))
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(hover)
+            radius = self.height() / 2.0
+            painter.drawRoundedRect(QRectF(self.rect()), radius, radius)
 
+        normal = p.text_primary if self.underMouse() else p.text_secondary
+        if not self.isEnabled():
+            normal = p.text_disabled
+        if not moving:
+            self._draw_content(painter, QColor(p.on_accent if checked else normal), checked)
+            return
+        # Keep the text legible on both sides of the moving selection edge.
+        thumb = owner._current_thumb_rect().translated(-self.x(), -self.y())
+        area = QPainterPath()
+        area.addRect(QRectF(self.rect()))
+        selected = QPainterPath()
+        selected.addRoundedRect(thumb, thumb.height() / 2, thumb.height() / 2)
+        painter.setClipPath(area.subtracted(selected))
+        self._draw_content(painter, QColor(normal), False)
+        if thumb.intersects(QRectF(self.rect())):
+            painter.setClipPath(selected)
+            self._draw_content(painter, QColor(p.on_accent), True)
+
+    def _draw_content(self, painter: QPainter, foreground: QColor, highlighted: bool) -> None:
         font = self.font()
-        if checked:
+        if self.isChecked():
             font.setWeight(QFont.Weight.DemiBold)
         painter.setFont(windows_ui_font(font, device=self))
         text_width = painter.fontMetrics().horizontalAdvance(self.text())
@@ -141,10 +151,10 @@ class _WorkspaceSwitchItem(QAbstractButton):
                 x, (self.height() - _ICON_SIZE) / 2.0, _ICON_SIZE, _ICON_SIZE
             )
             # 滑块动画会持续重绘，前景色变化时才重新着色 SVG。
-            if self._icon_color != foreground:
-                self._tinted_icon = self._icon.icon(color=foreground)
-                self._icon_color = foreground
-            self._tinted_icon.paint(
+            cached = self._icons.get(highlighted)
+            if cached is None or cached[0] != foreground:
+                cached = self._icons[highlighted] = (foreground, self._icon.icon(color=foreground))
+            cached[1].paint(
                 painter,
                 icon_rect.toRect(),
                 Qt.AlignmentFlag.AlignCenter,
@@ -197,6 +207,8 @@ class WorkspaceSwitcher(QWidget):
     # ------------------------------------------------------------------
     def changeEvent(self, event) -> None:
         super().changeEvent(event)
+        if event.type() == QEvent.Type.EnabledChange and not self.isEnabled():
+            self._finish_slide()
         if event.type() == QEvent.Type.LanguageChange:
             self.setAccessibleName(tr("Workflow", "工作区切换"))
 
@@ -225,7 +237,7 @@ class WorkspaceSwitcher(QWidget):
             return
         if routeKey == self._current_key:
             return
-        self._apply_current(routeKey, animate=self.isVisible())
+        self._apply_current(routeKey, animate=can_animate(self))
 
     def currentRouteKey(self) -> Optional[str]:
         return self._current_key
@@ -244,6 +256,8 @@ class WorkspaceSwitcher(QWidget):
             self._thumb_from = self._current_thumb_rect()
             self._thumb_to = target
             self._animation.stop()
+            # The first start need not emit valueChanged(0) for an initial value of 0.
+            self._thumb_progress = 0.0
             self._animation.start()
         else:
             self._animation.stop()
@@ -284,9 +298,17 @@ class WorkspaceSwitcher(QWidget):
         self._thumb_progress = 1.0
         self.update()
 
+    def _finish_slide(self) -> None:
+        self._animation.stop()
+        self._snap_thumb_to_current()
+
+    def hideEvent(self, event) -> None:
+        self._finish_slide()
+        super().hideEvent(event)
+
     def resizeEvent(self, event) -> None:
         super().resizeEvent(event)
-        self._snap_thumb_to_current()
+        self._finish_slide()
 
     def showEvent(self, event) -> None:
         super().showEvent(event)

@@ -50,7 +50,12 @@ from qfluentwidgets import (
     TransparentToolButton,
 )
 
-from krok_helper.ui_motion import ActionButton as QPushButton, PrimaryActionButton as PrimaryPushButton
+from krok_helper.ui_motion import (
+    ActionButton as QPushButton,
+    PrimaryActionButton as PrimaryPushButton,
+    SegmentButton,
+    SegmentGroup,
+)
 from krok_helper.alignment.text import bind_text, text as _t
 from krok_helper.localization import add_choice, localized_processing_message, refresh_bound_text
 from krok_helper.qfluent_compat import show_fluent_error, show_fluent_info
@@ -905,7 +910,6 @@ class AlignmentPage(QWidget):
         shell.addStretch(1)
 
         self._refresh_alignment_material_inputs()
-        self._refresh_align_target_ui()
         self._on_alignment_target_changed()
         self._refresh_alignment_preview_controls()
         scroll.setWidget(content)
@@ -1100,10 +1104,9 @@ class AlignmentPage(QWidget):
         self.rb_adjust_original = self.align_target_audio_radio
         self.align_target_video_radio.hide()
         self.align_target_audio_radio.hide()
-        self.align_target_video_button = bind_text(QPushButton(), "对齐字幕视频")
-        self.align_target_audio_button = bind_text(QPushButton(), "对齐原唱音频")
-        self.align_target_video_button.setCheckable(True)
-        self.align_target_audio_button.setCheckable(True)
+        targets = SegmentGroup(segment)
+        self.align_target_video_button = bind_text(SegmentButton(targets, variant="red"), "对齐字幕视频")
+        self.align_target_audio_button = bind_text(SegmentButton(targets, variant="blue"), "对齐原唱音频")
         self.align_target_video_button.clicked.connect(lambda _checked=False: self.align_target_video_radio.setChecked(True))
         self.align_target_audio_button.clicked.connect(lambda _checked=False: self.align_target_audio_radio.setChecked(True))
         segment_layout.addWidget(self.align_target_video_button, 1)
@@ -1425,12 +1428,9 @@ class AlignmentPage(QWidget):
         layout.addWidget(self.align_export_card, 0)
         layout.addStretch(1)
 
-        self.waveform_view.offsetChanged.connect(self._refresh_original_adjustment_panel)
-        self.waveform_view.offsetChanged.connect(self._refresh_alignment_export_panels)
         self.waveform_view.trimChanged.connect(lambda _value: self._refresh_alignment_export_panels())
         self._update_head_mode_buttons("black")
-        self._refresh_original_adjustment_panel(self.waveform_view.offset_seconds)
-        self._refresh_alignment_export_panels()
+        self._handle_waveform_offset_changed(self.waveform_view.offset_seconds)
         return wrapper
 
     def _on_offset_finalized(self, seconds: float) -> None:
@@ -1525,7 +1525,10 @@ class AlignmentPage(QWidget):
         self.waveform_view.reset_view()
         self._sync_alignment_zoom_slider()
 
-    def _on_alignment_target_changed(self, *_args) -> None:
+    def _on_alignment_target_changed(self, checked: bool = True) -> None:
+        # Both radios emit toggled. Reset the waveform once, on the incoming target.
+        if not checked:
+            return
         target_track = ALIGN_TARGET_VIDEO if self.align_target_video_radio.isChecked() else ALIGN_TARGET_AUDIO
         if hasattr(self, "preview_timer"):
             self._stop_alignment_preview(log_message=False)
@@ -1535,21 +1538,11 @@ class AlignmentPage(QWidget):
         if self.subtitle_adjust_card is not self.original_adjust_card:
             self._host.set_panel_enabled(self.subtitle_adjust_card, is_subtitle_target)
             self._host.set_panel_enabled(self.original_adjust_card, not is_subtitle_target)
-        has_waveforms = self.waveform_view.video_waveform is not None and self.waveform_view.audio_waveform is not None
-        if hasattr(self, "align_control_placeholder"):
-            self.align_control_placeholder.setVisible(not has_waveforms)
-        if hasattr(self, "align_video_options_widget"):
-            self.align_video_options_widget.setVisible(has_waveforms and is_subtitle_target)
-        if hasattr(self, "align_audio_offset_widget"):
-            self.align_audio_offset_widget.setVisible(has_waveforms and not is_subtitle_target)
         if not is_subtitle_target and hasattr(self, "align_lead_trim_radio"):
             self.align_lead_trim_radio.setChecked(False)
             if hasattr(self, "align_head_trim_row_widget"):
                 self.align_head_trim_row_widget.setVisible(False)
             self.align_lead_trim_seconds_spin.setEnabled(False)
-        self._apply_alignment_mode_styles()
-        self._sync_alignment_export_buttons()
-        self._refresh_alignment_export_panels()
         self._sync_alignment_loudness_target()
         self._persist_alignment_preferences()
 
@@ -1566,8 +1559,6 @@ class AlignmentPage(QWidget):
         accent = self._alignment_accent_color()
         on_accent = "#15171C" if p.is_dark else "#FFFFFF"
         # 各组件的"非品牌部分"按主题分浅深
-        seg_text     = p.text_primary
-        seg_dis_text = p.text_disabled
         btn_dis_bg   = p.progress_bg
         btn_dis_text = p.text_disabled
         nudge_bg     = p.card_bg
@@ -1575,33 +1566,9 @@ class AlignmentPage(QWidget):
         nudge_border_rgba = (
             "rgba(255, 255, 255, 0.08)" if p.is_dark else "rgba(229, 231, 235, 0.75)"
         )
-        segment_button_style = f"""
-        QPushButton {{
-            background: transparent;
-            color: {seg_text};
-            border: 0;
-            border-radius: 7px;
-            padding: 5px 9px;
-        }}
-        QPushButton:enabled:!checked:hover {{
-            background: {p.secondary_button_hover_bg};
-        }}
-        QPushButton:checked {{
-            background: {accent};
-            color: {on_accent};
-            border: 0;
-        }}
-        QPushButton:disabled {{
-            background: transparent;
-            color: {seg_dis_text};
-            border: 0;
-        }}
-        """
         if hasattr(self, "align_target_video_button"):
             self.align_target_video_button.setChecked(self.align_target_video_radio.isChecked())
             self.align_target_audio_button.setChecked(self.align_target_audio_radio.isChecked())
-            self.align_target_video_button.setStyleSheet(segment_button_style)
-            self.align_target_audio_button.setStyleSheet(segment_button_style)
             self.align_target_video_button.setFont(
                 build_app_ui_font(point_size=10.5, bold=self.align_target_video_button.isChecked())
             )
@@ -1652,10 +1619,6 @@ class AlignmentPage(QWidget):
                 """
             )
 
-    def _refresh_original_adjustment_panel(self, seconds: float) -> None:
-        if hasattr(self, "align_offset_label"):
-            self.align_offset_label.setText(format_offset(seconds))
-
     def _on_align_duration_text_changed(self) -> None:
         """素材卡片的时长文案变了 —— 导出面板跟着刷新。
 
@@ -1703,21 +1666,22 @@ class AlignmentPage(QWidget):
             export_seconds = video_duration_seconds if is_video_target else audio_duration_seconds
             if export_seconds is None or export_seconds <= 0:
                 self.align_export_duration_label.setText(_t("预计时长 —:—（时长未知）"))
-                self.align_export_duration_label.setStyleSheet(
+                duration_style = (
                     f'color: {p.text_secondary}; font-size: 16pt;'
                     ' font-weight: 500; background: transparent; border: 0;'
                 )
                 self.align_export_origin_label.setText("")
             else:
                 self.align_export_duration_label.setText(_t("预计时长 {duration}", duration=duration_text))
-                self.align_export_duration_label.setStyleSheet(
+                duration_style = (
                     f'color: {p.text_primary}; font-size: 18pt;'
                     ' font-weight: 500; background: transparent; border: 0;'
                 )
                 self.align_export_origin_label.setText(_t("(原始 {original})", original=origin_text))
+            if self.align_export_duration_label.styleSheet() != duration_style:
+                self.align_export_duration_label.setStyleSheet(duration_style)
             self._refresh_alignment_export_spec(video_waveform if is_video_target else None)
             self._sync_alignment_export_buttons()
-            self._apply_alignment_mode_styles()
 
     def _refresh_alignment_export_spec(self, video_waveform: WaveformData | None) -> None:
         label = getattr(self, "align_export_spec_label", None)
@@ -2262,7 +2226,6 @@ class AlignmentPage(QWidget):
     def _refresh_align_target_ui(self) -> None:
         is_video_target = self._is_align_video_target()
         has_waveforms = self.waveform_view.video_waveform is not None and self.waveform_view.audio_waveform is not None
-        self._handle_waveform_offset_changed(self.waveform_view.offset_seconds)
         bind_text(self.align_drag_offset_radio, "移动字幕视频" if is_video_target else "移动原唱音源")
         bind_text(self.align_export_button, "导出对齐视频" if is_video_target else "导出对齐音频")
         self.align_output_resolution_combo.setEnabled(has_waveforms and is_video_target)
@@ -2330,7 +2293,7 @@ class AlignmentPage(QWidget):
             self.align_nudge_panel.setVisible(has_waveforms)
         if hasattr(self, "align_drag_mode_button"):
             self.align_drag_mode_button.setEnabled(has_waveforms)
-        self._refresh_align_trim_status(self.waveform_view.trim_end_seconds)
+        self._handle_waveform_offset_changed(self.waveform_view.offset_seconds)
         self._apply_alignment_mode_styles()
 
     def _handle_waveform_offset_changed(self, seconds: float) -> None:

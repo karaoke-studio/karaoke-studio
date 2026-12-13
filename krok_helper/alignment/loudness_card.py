@@ -10,13 +10,12 @@ from __future__ import annotations
 from typing import Callable
 
 from PyQt6.QtCore import Qt, pyqtSignal as Signal
-from PyQt6.QtWidgets import QButtonGroup, QGridLayout, QHBoxLayout, QWidget
+from PyQt6.QtWidgets import QGridLayout, QHBoxLayout, QWidget
 from qfluentwidgets import (
     BodyLabel,
     CaptionLabel,
     CheckBox,
     DoubleSpinBox,
-    PushButton,
     Slider,
     StrongBodyLabel,
 )
@@ -41,6 +40,7 @@ from krok_helper.audio_loudness import (
 )
 from krok_helper.theme_workbench import palette as wb_palette, themed as wb_themed
 from krok_helper.ui_kit import CardWidget
+from krok_helper.ui_motion import ActionButton, SegmentButton, SegmentGroup
 
 MEASURE_IDLE = "idle"
 MEASURE_RUNNING = "running"
@@ -50,23 +50,6 @@ MEASURE_FAILED = "failed"
 PREVIEW_MIX = "mix"
 
 _SLIDER_STEPS_PER_DB = 10
-
-
-def _segment_style() -> str:
-    p = wb_palette()
-    hover_bg = p.accent_subtle_bg
-    return (
-        "QPushButton {"
-        f" background: {p.input_bg}; color: {p.text_primary};"
-        f" border: 1px solid {p.input_border}; border-radius: 6px; padding: 5px 10px;"
-        "}"
-        "QPushButton:hover {"
-        f" background: {hover_bg}; border: 1px solid {p.accent_primary}; color: {p.accent_primary};"
-        "}"
-        "QPushButton:checked {"
-        f" background: {p.accent_primary}; color: {p.on_accent}; border: 1px solid {p.accent_primary};"
-        "}"
-    )
 
 
 class LoudnessCard(CardWidget):
@@ -100,18 +83,16 @@ class LoudnessCard(CardWidget):
         # Mode and audition controls share columns, including after a language change.
         layout = QGridLayout(self)
         layout.setContentsMargins(16, 12, 16, 12)
-        layout.setSpacing(6)
+        # Adjacent hit areas let the moving highlight cross the gaps between faces.
+        layout.setHorizontalSpacing(0)
+        layout.setVerticalSpacing(6)
         layout.addWidget(bind_text(StrongBodyLabel(), "响度"), 0, 0)
 
-        self._mode_group = QButtonGroup(self)
-        self._mode_group.setExclusive(True)
-        self._mode_buttons: dict[str, PushButton] = {}
+        self._mode_group = SegmentGroup(self)
+        self._mode_buttons: dict[str, SegmentButton] = {}
         modes = ((LOUDNESS_OFF, "关闭"), (LOUDNESS_AUTO, "自动"), (LOUDNESS_MANUAL, "手动"))
         for column, (mode, caption) in enumerate(modes, start=1):
-            button = bind_text(PushButton(), caption)
-            button.setCheckable(True)
-            wb_themed(button, _segment_style)
-            self._mode_group.addButton(button)
+            button = bind_text(SegmentButton(self._mode_group), caption)
             self._mode_buttons[mode] = button
             button.clicked.connect(lambda _checked=False, value=mode: self._on_mode_clicked(value))
             layout.addWidget(button, 0, column)
@@ -171,9 +152,9 @@ class LoudnessCard(CardWidget):
         self.manual_spin.setMinimumWidth(120)
         self.manual_slider.valueChanged.connect(self._on_manual_slider_changed)
         self.manual_spin.valueChanged.connect(self._on_manual_spin_changed)
-        self.manual_from_auto_button = bind_text(PushButton(), "以自动值为起点")
+        self.manual_from_auto_button = bind_text(ActionButton(), "以自动值为起点")
         self.manual_from_auto_button.clicked.connect(self._apply_auto_gain_to_manual)
-        self.manual_reset_button = bind_text(PushButton(), "归零")
+        self.manual_reset_button = bind_text(ActionButton(), "归零")
         self.manual_reset_button.clicked.connect(lambda: self._set_manual_gain(0.0, touched=True))
         self.limiter_check = bind_text(CheckBox(), "超出峰值上限时使用限幅器")
         bind_text(
@@ -191,15 +172,11 @@ class LoudnessCard(CardWidget):
         layout.addWidget(self.manual_widget, 4, 0, 1, 4)
 
         layout.addWidget(bind_text(BodyLabel(), "试听："), 5, 0)
-        self._solo_group = QButtonGroup(self)
-        self._solo_group.setExclusive(True)
-        self._solo_buttons: dict[str, PushButton] = {}
+        self._solo_group = SegmentGroup(self)
+        self._solo_buttons: dict[str, SegmentButton] = {}
         sources = ((PREVIEW_MIX, "混合"), (TRACK_VIDEO, "视频音轨"), (TRACK_AUDIO, "原唱音源"))
         for column, (key, caption) in enumerate(sources, start=1):
-            button = bind_text(PushButton(), caption)
-            button.setCheckable(True)
-            wb_themed(button, _segment_style)
-            self._solo_group.addButton(button)
+            button = bind_text(SegmentButton(self._solo_group), caption)
             self._solo_buttons[key] = button
             button.clicked.connect(lambda _checked=False: self.previewSoloChanged.emit())
             layout.addWidget(button, 5, column)

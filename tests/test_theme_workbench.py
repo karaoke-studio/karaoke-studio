@@ -258,6 +258,39 @@ def test_switcher_reuses_tinted_icons_until_foreground_changes(qapp, monkeypatch
     assert colors == [theme_workbench.WorkbenchPalette(dark).on_accent.lower() for dark in (False, True)]
 
 
+def test_switcher_interrupts_slides_and_caches_both_icon_colors(qtbot, monkeypatch):
+    from PyQt6.QtCore import QAbstractAnimation, QRectF, Qt
+    from PyQt6.QtGui import QIcon
+    from krok_helper import workspace_switcher
+
+    monkeypatch.setattr(workspace_switcher, "can_animate", lambda widget: widget.isVisible())
+    colors = []
+
+    def tint(*, color):
+        colors.append(color.name())
+        return QIcon()
+
+    switcher = workspace_switcher.WorkspaceSwitcher()
+    qtbot.addWidget(switcher)
+    switcher.setAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen)
+    first = switcher.addItem("a", "A", icon=SimpleNamespace(icon=tint))
+    switcher.addItem("b", "B")
+    switcher.show()
+    switcher.grab()
+    switcher.setCurrentItem("b")
+    assert switcher._current_thumb_rect() == QRectF(first.geometry())
+    for ms in (15, 20, 25):
+        switcher._animation.setCurrentTime(ms)
+        switcher.grab()
+    assert len(colors) == 2
+    midway = switcher._current_thumb_rect()
+    switcher.setCurrentItem("a")
+    assert switcher._current_thumb_rect() == midway
+    switcher.hide()
+    assert switcher._animation.state() == QAbstractAnimation.State.Stopped
+    assert switcher._current_thumb_rect() == QRectF(first.geometry())
+
+
 def test_existing_eyedropper_icon_tracks_theme_and_scale(qapp, monkeypatch):
     from PyQt6.QtCore import QSize
     from PyQt6.QtGui import QColor

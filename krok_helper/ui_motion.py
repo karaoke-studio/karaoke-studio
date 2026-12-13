@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-from PyQt6.QtCore import QAbstractAnimation, QEasingCurve, QEvent, QRectF, Qt, QVariantAnimation
-from PyQt6.QtGui import QColor, QLinearGradient, QPainter, QPen
-from PyQt6.QtWidgets import QStyle, QWidget
+from PyQt6.QtCore import QAbstractAnimation, QEasingCurve, QEvent, QRectF, QSize, Qt, QVariantAnimation
+from PyQt6.QtGui import QColor, QLinearGradient, QPainter, QPainterPath, QPen
+from PyQt6.QtWidgets import QAbstractButton, QButtonGroup, QSizePolicy, QStyle, QWidget
 from qfluentwidgets import PrimaryPushButton, PushButton
 
 
@@ -140,3 +140,111 @@ class DropHighlight(HoverMotion):
             painter.setBrush(tint)
             radius = self._hover_radius - 0.75
             painter.drawRoundedRect(rect, radius, radius)
+
+
+class SegmentGroup(QButtonGroup):
+    """Exclusive siblings. The selection is immediate, only its fill travels."""
+
+    def __init__(self, parent: QWidget):
+        super().__init__(parent)
+        self._selected = None
+        self._slide = QVariantAnimation(self)
+        self._slide.setDuration(160)
+        self._slide.setEasingCurve(QEasingCurve.Type.OutCubic)
+        self._slide.valueChanged.connect(self._repaint)
+        self.buttonToggled.connect(self._selection_changed)
+
+    def _repaint(self, _value=None) -> None:
+        for button in self.buttons():
+            button.update()
+
+    def _selection_changed(self, button, checked: bool) -> None:
+        if not checked:
+            return
+        previous = self._selected
+        if previous is not None and previous.isVisible() and can_animate(button):
+            start = self.highlight_rect()
+            self._slide.stop()
+            self._slide.setStartValue(start)
+            self._slide.setEndValue(QRectF(button.geometry()))
+            self._slide.start()
+        else:
+            self._slide.stop()
+        self._selected = button
+        self._repaint()
+
+    def finish(self) -> None:
+        self._slide.stop()
+
+    def highlight_rect(self) -> QRectF:
+        if self._slide.state() == QAbstractAnimation.State.Running:
+            return self._slide.currentValue()
+        return QRectF(self._selected.geometry())
+
+
+class SegmentButton(HoverMotion, QAbstractButton):
+    """Clip the moving fill and contrasting text to this button's surface."""
+
+    def __init__(self, group: SegmentGroup, *, variant: str = ""):
+        super().__init__(group.parent())
+        self.variant = variant
+        self.setCheckable(True)
+        self.setSizePolicy(QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Fixed)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        group.addButton(self)
+
+    def sizeHint(self) -> QSize:
+        metrics = self.fontMetrics()
+        return QSize(metrics.horizontalAdvance(self.text()) + 20, max(30, metrics.height() + 10))
+
+    def hideEvent(self, event) -> None:
+        self.group().finish()
+        super().hideEvent(event)
+
+    def changeEvent(self, event) -> None:
+        super().changeEvent(event)
+        if event.type() == QEvent.Type.EnabledChange and not self.isEnabled() and self.group():
+            self.group().finish()
+
+    def paintEvent(self, event) -> None:
+        from krok_helper.theme_workbench import drop_card_palette, palette
+
+        p = palette()
+        group = self.group()
+        selected = group.checkedButton()
+        inset = 0 if self.variant else 3
+        bounds = QRectF(self.rect()).adjusted(inset + 0.5, 0.5, -inset - 0.5, -0.5)
+        face = QPainterPath()
+        face.addRoundedRect(bounds, 6, 6)
+        with QPainter(self) as painter:
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+            if not self.variant:
+                painter.setBrush(QColor(p.input_bg))
+                painter.setPen(QColor(p.input_border))
+                painter.drawPath(face)
+            if self.hover_progress() or self.isDown():
+                tint = QColor(p.accent_primary)
+                tint.setAlpha(42 if self.isDown() else round(26 * self.hover_progress()))
+                painter.fillPath(face, tint)
+            painter.setPen(QColor(p.text_primary if self.isEnabled() else p.text_disabled))
+            painter.drawText(bounds, Qt.AlignmentFlag.AlignCenter, self.text())
+            if selected is not None and self.isEnabled():
+                thumb = group.highlight_rect()
+                thumb = QRectF(thumb.x() - self.x() + inset, 0, thumb.width() - 2 * inset, self.height())
+                if thumb.intersects(QRectF(self.rect())):
+                    fill, ink = p.accent_primary, p.on_accent
+                    if selected.variant:
+                        fill = drop_card_palette(selected.variant).accent
+                        ink = "#15171C" if p.is_dark else "#FFFFFF"
+                    painter.save()
+                    slide = QPainterPath()
+                    slide.addRoundedRect(thumb, 6, 6)
+                    painter.fillPath(slide, QColor(fill))
+                    painter.setClipPath(slide)
+                    painter.setPen(QColor(ink))
+                    painter.drawText(bounds, Qt.AlignmentFlag.AlignCenter, self.text())
+                    painter.restore()
+            if self.hasFocus() and self.testAttribute(Qt.WidgetAttribute.WA_KeyboardFocusChange):
+                painter.setBrush(Qt.BrushStyle.NoBrush)
+                painter.setPen(QPen(QColor(p.text_primary), 1, Qt.PenStyle.DotLine))
+                painter.drawRoundedRect(bounds.adjusted(2, 2, -2, -2), 4, 4)

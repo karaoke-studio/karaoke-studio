@@ -101,6 +101,34 @@ def test_the_page_builds_without_the_main_window(page) -> None:
     assert not widget.is_busy()
 
 
+def test_target_switch_resets_once_and_dragging_preserves_mode_styles(page, monkeypatch):
+    widget, _ = page
+    wave = widget.waveform_view
+    sample = WaveformData(path=Path("test.wav"), duration=20, peaks_per_second=1, peaks=[.5] * 20)
+    wave.set_waveforms(video_waveform=sample, audio_waveform=sample)
+    widget._refresh_align_target_ui()
+    offsets = []
+    wave.offsetChanged.connect(offsets.append)
+    styles = []
+    apply_styles = widget._apply_alignment_mode_styles
+
+    def record_styles():
+        styles.append(wave.target_track)
+        apply_styles()
+
+    monkeypatch.setattr(widget, "_apply_alignment_mode_styles", record_styles)
+    for button in (widget.align_target_audio_button, widget.align_target_video_button):
+        offsets.clear()
+        styles.clear()
+        button.click()
+        assert button.isChecked()
+        assert offsets == [0.0]
+        initial = widget.align_offset_label.text()
+        wave.set_offset(1.25)
+        assert widget.align_offset_label.text() != initial
+        assert styles == [wave.target_track]
+
+
 @pytest.mark.parametrize("width", [1100, 1400])
 def test_waveform_stays_compact_and_expanded_log_aligns_with_export_card(page, width):
     widget, _ = page

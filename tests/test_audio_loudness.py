@@ -359,6 +359,37 @@ def test_compact_card_keeps_measurements_and_audition_visible(qtbot):
     assert heights[LOUDNESS_OFF] < heights[LOUDNESS_AUTO] < heights[LOUDNESS_MANUAL]
 
 
+def test_segment_motion_retargets_without_delaying_selection(qtbot, monkeypatch):
+    from PyQt6.QtCore import QAbstractAnimation, QRectF, Qt
+    from krok_helper import ui_motion
+
+    monkeypatch.setattr(ui_motion, "can_animate", lambda widget: widget.isVisible())
+    card = _card(qtbot)
+    card.setAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen)
+    card.setFixedWidth(380)
+    card.show()
+    group = card._mode_group
+    manual = card._mode_buttons[LOUDNESS_MANUAL]
+    auto = card._mode_buttons[LOUDNESS_AUTO]
+    manual.click()
+    assert card.mode() == LOUDNESS_MANUAL
+    group._slide.setCurrentTime(30)
+    midway = group.highlight_rect()
+    assert 0 < midway.x() < manual.x()
+    card.grab()
+    auto.click()
+    assert card.mode() == LOUDNESS_AUTO
+    assert group.highlight_rect() == midway
+    card.hide()
+    assert group._slide.state() == QAbstractAnimation.State.Stopped
+    assert group.highlight_rect() == QRectF(auto.geometry())
+    card.show()
+    monkeypatch.setattr(ui_motion, "can_animate", lambda widget: False)
+    manual.click()
+    assert group._slide.state() == QAbstractAnimation.State.Stopped
+    assert group.highlight_rect() == QRectF(manual.geometry())
+
+
 def test_card_auto_mode_follows_target_and_measurement(qtbot):
     from krok_helper.alignment.loudness_card import MEASURE_READY
 
