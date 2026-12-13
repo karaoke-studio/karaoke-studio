@@ -130,6 +130,7 @@ C:\Python314\python.exe -c "from PyQt6.QtWidgets import QApplication; app=QAppli
 **规则**：
 
 - **不要直接改 `krok_helper/lyrics_timing/src/strange_uta_game/` 里的代码**。要改先去 SUG 仓库提 PR，merge 后再 bump submodule。
+- 同步 SUG 时，先 fetch 并核对上游 `origin/main` 最新提交。指针已一致时无需重复提交。同步和发版的边界见 §6。
 - 嵌入主程序的入口是 [`krok_helper/gui_qt.py`](krok_helper/gui_qt.py) 里的 `self.lyrics_timing_page`（由 `LyricsTimingMainWindow.for_embedding(...)` 构造）。SUG 自己暴露 `MainWindow` class，宿主把它当一个 Qt widget 挂上去。
 - 嵌入契约见 SUG 仓库的 `docs/EMBEDDING.md`（在 submodule 内）。
 - [`krok_helper/__init__.py`](krok_helper/__init__.py) 会自动把 `lyrics_timing/src/` 加进 `sys.path`，所以 `import strange_uta_game` 在主程序里直接可用。
@@ -160,10 +161,8 @@ git submodule status
 
 所有发版规则在 [`docs/release-process.md`](docs/release-process.md)，**必读**。要点：
 
-- 工作台与 submodule **不会同时发版**，分两条流程：
-  - **流程 A · 工作台更新**：SemVer 3 段 bump（`3.0.2 → 3.0.3` 等）。
-  - **流程 B · Submodule 更新**：第 4 段递增（`3.0.2 → 3.0.2.1`）。
-- **废弃 SUG 与 Lin-K 大版本联动**：同步 SUG 或 SUG 自身提升主/次版本，不自动要求 Lin-K 提升 MAJOR / MINOR。纯子模块同步仍递增第 4 段；Lin-K 自身的版本升级按实际改动性质决定。
+- **更新 SUG 指针无需单独发版（2026-12-13 用户明确指令）**。只要求同步时，验证后提交、推送指针即可，不改 Lin-K 版本号、不打标签。工作台和 SUG 有改动时可以一起发布，无需拆版或回退指针。
+- Lin-K 与 SUG 独立编号。发布 Lin-K 时按用户指定版本或实际改动选择三段 SemVer，不因同步 SUG 追加第 4 段。历史四段版本继续兼容。
 - Tag 格式 `vX.Y.Z[.N]`，push tag 触发 [`.github/workflows/release.yml`](.github/workflows/release.yml) 自动打包+发 release。
 - 发版准备统一运行 `python scripts/release.py prepare X.Y.Z[.N]`：它会同步 `APP_VERSION` 与 [`README.md`](README.md) 顶部「当前版本」，并在 `CHANGELOG.md` 插入当天的占位段。补全 CHANGELOG 后运行 `python scripts/release.py notes X.Y.Z[.N]` 生成中文 release body。
 - **release body 由 CI 从 `CHANGELOG.md` 当前 tag 的版本段提取**，更新弹窗会原样展示，所以必须是中文；打 tag 前必须先跑上面的 notes 命令校验，避免更新弹窗展示错误内容。
@@ -285,7 +284,7 @@ git submodule status
 
 ## 9. 字幕渲染模块
 
-第 5 步「字幕视频生成」，目标对标 NicoKaraMaker3，按工作台流程 A 直接在 `main` 开发。代码在 `krok_helper/subtitle_render/`（`domain` / `engine` / `frontend` / `n3` / `native` / `project` / `serialization` / `settings` / `sources` 子包），C++ sidecar 在 `native/subtitle_renderer/`。字幕源支持 `.sug` / `.lrc` / `.n3proj`，工程文件为 `.yurika`。
+第 5 步「字幕视频生成」，目标对标 NicoKaraMaker3，直接在 `main` 开发。代码在 `krok_helper/subtitle_render/`（`domain` / `engine` / `frontend` / `n3` / `native` / `project` / `serialization` / `settings` / `sources` 子包），C++ sidecar 在 `native/subtitle_renderer/`。字幕源支持 `.sug` / `.lrc` / `.n3proj`，工程文件为 `.yurika`。
 
 ### 接手前必读
 

@@ -1,17 +1,15 @@
 # Lin-K Lyrics 发版流程
 
-工作台与 SUG submodule **不会同时发版**——一次 release 要么仅工作台代码改动，要么仅 submodule 同步。两条流程在版本号规则和操作步骤上不同，CI 触发与 release body 处理共用。
+**更新 SUG 子模块指针无需单独发布 Lin-K。** 工作台和 SUG 的改动可以包含在同一个 Lin-K 版本中。
 
 本地补充（venv 路径、个人 cheat sheet）见 [`release-runbook.local.md`](./release-runbook.local.md)（gitignored）。
 
 ---
 
-## 1. 选哪条流程
+## 1. 确定任务范围
 
-- 你这次只改了 `krok_helper/**` 主程序代码、`scripts/`、`build/`、`.github/`、文档或者打包脚本（**`krok_helper/lyrics_timing` 的 gitlink 不动**）→ **流程 A · 工作台更新**。
-- 你这次只把 `krok_helper/lyrics_timing` gitlink 推到了 SUG 上游（主程序代码不动）→ **流程 B · Submodule 更新**。
-
-如果发现两边都动了：停手，回退其中一边到原状态，分两次发版。
+- 只要求同步 SUG 时，按 §5 验证并提交指针即可，不运行发版脚本、不打标签。
+- 要求发布 Lin-K 时，按 §2–4、§6–9 执行。若同时要求同步 SUG，先完成 §5。已提交的指针变更随本版一起发布，无需回退或拆版。
 
 ---
 
@@ -19,16 +17,9 @@
 
 `APP_VERSION` 在 [`krok_helper/config.py`](../krok_helper/config.py) 第 2 行；[`README.md`](../README.md) 顶部「当前版本」文本同步。
 
-**Lin-K 与 SUG 的版本号独立，废弃“SUG 更新就必须提升 Lin-K 大版本”的联动规则。**
-同步子模块、SUG 自身提升主版本或次版本，都不自动要求 Lin-K 提升 MAJOR / MINOR。
-纯子模块同步仍按流程 B 递增第 4 段；Lin-K 自身的版本升级按实际改动性质决定。
+Lin-K 与 SUG 独立编号。发布时优先采用用户指定的版本，否则按 Lin-K 实际变化选择三段 SemVer。修复或重构升 PATCH，新增用户可见功能升 MINOR，破坏性接口变更升 MAJOR。同步指针或 SUG 自身升版均不触发 Lin-K 升版，也不追加第 4 段。
 
-| 流程 | bump 规则 | 例子 |
-|---|---|---|
-| A · 工作台 | SemVer 3 段：PATCH（修复/重构）/ MINOR（用户可见功能）/ MAJOR（破坏性接口变更）。若上一版有第 4 段，**丢掉它**。 | `3.0.2.1` → `3.0.3`（修复） / `3.1.0`（新功能） |
-| B · Submodule | 第 4 段递增。不论 SUG 改的是修复还是功能。 | `3.0.2` → `3.0.2.1`；`3.0.2.1` → `3.0.2.2` |
-
-理由（流程 B 为什么不走 SemVer）：主程序代码没动，差异只在嵌入的 SUG 模块。用 SemVer 的 PATCH 会和主程序自己的修复混淆，第 4 段专门标记 SUG 同步轮次，回溯时一眼能看出哪些 release 是纯子模块刷新。
+上一版若为历史四段版本，从前三段递增，例如 `5.0.1.1` → `5.0.2`。保留旧标签和更新链对四段版本的支持。
 
 Updater 的 [`_version_key`](../krok_helper/updater/worker.py) 按段比较且自动补零（`3.0.2 < 3.0.2.1 < 3.0.3`），4 段版本对自动更新无副作用。
 
@@ -47,11 +38,11 @@ git submodule status           # 当前 gitlink 是否符合预期
 
 ---
 
-## 4. 流程 A · 工作台更新发版
+## 4. 发布 Lin-K
 
 ### 4.1 改代码
 
-主程序代码、scripts、CI、文档等等。**不要碰 `krok_helper/lyrics_timing/` 的 gitlink。** 如果发现需要 SUG 改动，切去流程 B 单独发版。
+核对上个发布标签以来的工作台改动和 SUG 指针。若指针有变化，按 §5 核对相关提交和嵌入功能。
 
 ### 4.2 本地验证
 
@@ -105,21 +96,20 @@ Release X.Y.Z
 
 ---
 
-## 5. 流程 B · Submodule 更新发版
+## 5. 同步 SUG 指针
 
-### 5.1 把 submodule 推到 origin/main
+### 5.1 核对上游并更新指针
 
-> **硬性规则：决定要更新就推到 `karaoke-studio/StrangeUtaGame` `origin/main` 的 HEAD，不允许停在中间 commit。**
+同步到 `karaoke-studio/StrangeUtaGame` 的 `origin/main` 最新提交，不停在中间提交。
 
 ```powershell
-git -C krok_helper/lyrics_timing fetch --tags
-git -C krok_helper/lyrics_timing checkout origin/main
-git -C krok_helper/lyrics_timing log --oneline <旧gitlink>..HEAD   # 用于写 changelog
-git -C krok_helper/lyrics_timing tag --points-at HEAD               # 看是不是恰好落在 SUG tag 上
-git add krok_helper/lyrics_timing
+git -C krok_helper/lyrics_timing fetch origin main --tags
+git -C krok_helper/lyrics_timing status -sb
+git -C krok_helper/lyrics_timing rev-parse HEAD origin/main
+git ls-tree HEAD krok_helper/lyrics_timing
 ```
 
-如果 `--points-at HEAD` 拿到 tag，commit message 与 CHANGELOG 一律引用 tag 名（例如 `SUGv1.1.5`）；否则引用短 SHA。
+本地检出和主仓库指针都与上游一致时，无需重复提交。需要更新检出时，先确认子模块工作区干净，再执行 `git -C krok_helper/lyrics_timing checkout --detach origin/main`。用 `git -C krok_helper/lyrics_timing tag --points-at HEAD` 查询标签，提交信息与更新日志优先引用标签，无标签时引用短 SHA。
 
 ### 5.2 冒烟测试
 
@@ -131,33 +121,11 @@ $env:QT_QPA_PLATFORM='offscreen'
 
 如果 SUG 涉及自动检测/打轴/LLM 流程，再跑一遍 SUG 自己的回归脚本。
 
-### 5.3 准备版本号与 CHANGELOG
+### 5.3 提交与后续发布
 
-第 4 段递增，按 §2，运行：
+指针有变化时，在主仓库执行 `git add krok_helper/lyrics_timing`，验证后提交并推送到当前分支。仅同步时到此结束，保留现有版本号。
 
-```powershell
-C:\Python314\python.exe scripts\release.py prepare X.Y.Z.N
-```
-
-### 5.4 补全 CHANGELOG 并校验 release notes
-
-补全新版本段。**必须**额外有一行：`更新 StrangeUtaGame 子模块到 SUGvX.Y.Z`
-（或短 SHA），第一段标注「仅 submodule 同步，主程序代码无改动」。然后运行：
-
-```powershell
-C:\Python314\python.exe scripts\release.py notes X.Y.Z.N
-```
-
-### 5.5 两笔 Commit
-
-```
-chore(submodule): bump StrangeUtaGame to SUGvX.Y.Z   # 只动 gitlink
-Release X.Y.Z.N                                       # APP_VERSION + README + CHANGELOG
-```
-
-分开是为了 `git log` 一眼区分 submodule 移动和版本发布。
-
-进入 §7 触发 CI。
+发布 Lin-K 时，以**上个发布标签**中的 gitlink 为起点，用 `git -C krok_helper/lyrics_timing log <旧gitlink>..HEAD --format='%an <%ae> %s'` 核对期间的改动与作者。将同步到的标签或短 SHA 和用户可见变化写入同一版 CHANGELOG。
 
 ---
 
@@ -296,10 +264,10 @@ gh release view vX.Y.Z[.N] --json body --jq .body
   git push origin vX.Y.Z
   ```
   不要用 `--force` 推**已经创建过 GitHub Release** 的 tag——已经下载过的用户不会重拉。
-- **release 已发布但有问题**：在 GitHub Release 页面把它标 prerelease，按流程 A 出一个 PATCH 修复版（`x.y.(z+1)`），CHANGELOG 写明被替代的版本。
+- **release 已发布但有问题**：在 GitHub Release 页面把它标 prerelease，按 §4 出一个 PATCH 修复版（`x.y.(z+1)`），CHANGELOG 写明被替代的版本。
 - **SUG 改了 URL/路径**：同步改 [`.gitmodules`](../.gitmodules)，跑 `git submodule sync --recursive`。
-- **SUG 新 API 主程序还没接进去**：仍按流程 B 推到 `origin/main`，CHANGELOG **只列已经接好的能力**；未接的能力等主程序集成完，按流程 A 和实际改动性质选择版本号，不因 SUG 更新强制提升 Lin-K 大版本。
-- **回滚 SUG**：把 gitlink checkout 回旧 commit（这是唯一允许停在历史 commit 的情况），按流程 B 第 4 段递增发版，CHANGELOG 写明回滚原因与目标 commit。
+- **SUG 新 API 主程序还没接进去**：按 §5 同步，CHANGELOG 只列已经接好的能力。
+- **回滚 SUG**：将 gitlink 指向指定旧提交，验证并提交。回滚本身无需单独发版，下次发布时写明回滚原因与目标提交。
 
 ---
 
